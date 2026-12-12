@@ -1,0 +1,66 @@
+using System.Text.Json;
+
+namespace Longe.Core;
+
+// R-1..R-5. Only the explicit initializer allocates a fresh profile. A missing or unreadable
+// registry is not a fresh profile. The signed package, pending operation, counters and receipts
+// are committed by a single atomic file replacement, separate from user content.
+public sealed record Draft(int Schema, string Identity, string Text, long Revision)
+{
+    public static Draft Empty() => new(1, VerifiedPackage.Identity, "", 0);
+    internal bool IsReadable => Schema == 1 && Identity == VerifiedPackage.Identity &&
+        Text is { Length: <= 24000 } && Revision is >= 0 and < Registry.MaxInteger;
+}
+
+public sealed record Intent(Receipt Operation, string SourceState, string SourceHash, string DraftHash);
+
+public sealed record Registry(
+    int Schema, string Identity, string State, long Revision, long Generation, SignedBundle? Active,
+    Intent? Pending, Receipt[] Receipts)
+{
+    internal const long MaxInteger = 9007199254740991L; // JSON numbers crossing the browser boundary.
+    public static Registry NewProfile() =>
+        new(1, VerifiedPackage.Identity, "fresh", 0, 0, null, null, []);
+
+    internal static string HashCopy(SignedBundle? bundle) =>
+        VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(bundle, DevelopmentProfile.Json));
+
+    internal bool Valid()
+    {
+        if (Schema != 1 || Identity != VerifiedPackage.Identity || Lifecycle.Startup(State) == "diagnostics" ||
+            Revision is < 0 or >= MaxInteger || Generation < 0 || Generation > Revision ||
+            Receipts is null || Receipts.LongLength != Revision ||
+            (State == "fresh") != (Revision == 0) ||
+            (State is "fresh" or "removed") && Active is not null ||
+            (State is "active" or "disabled") && Generation == 0)
+            return false;
+
+        long rev = 0;
+        long generation = 0;
+        var state = "fresh";
+        var seen = new HashSet<(string, string)>();
+        foreach (var receipt in Receipts)
+        {
+            if (receipt is null || receipt.RequestId is null || receipt.Fingerprint is not { Length: 64 } ||
+                !seen.Add((receipt.Actor,receipt.RequestId)) || receipt.Revision != ++rev ||
+                receipt.Phase is not ("applied" or "failed")) return false;
+            var success = receipt.Phase == "applied";
+            var next = Lifecycle.Transition(state,receipt.Action,receipt.Actor,success);
+            if (next == null || (receipt.Code == "OK") != success) return false;
+            generation = Lifecycle.Advance(generation,next,success);
+            if (receipt.Generation != generation) return false;
+            state = next;
+        }
+        if (Generation != generation || State != state) return false;
+        if (Pending == null) return true;
+        var p = Pending.Operation;
+        return p != null && p.RequestId is { Length: 32 } && p.Fingerprint is { Length: 64 }
+            && !seen.Contains((p.Actor,p.RequestId)) && p.Code == "PENDING"
+            && p.Phase is "probing" or "draining" or "checking" or "reconciling"
+            && Lifecycle.Transition(State,p.Action,p.Actor,true) != null;
+    }
+
+    internal bool CanReconcile(Intent intent) =>
+        intent.SourceState == State && intent.SourceHash == HashCopy(Active)
+        && intent.Operation.Generation == Generation && intent.Operation.Revision == Revision;
+}
