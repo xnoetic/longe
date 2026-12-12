@@ -1,0 +1,16 @@
+{
+  "project": "longe",
+  "host": "linux",
+  "artifacts": [
+    "tests/**/TestResults/**/*.trx",
+    "artifacts/verification/*.json",
+    "artifacts/verification/*.xml",
+    "artifacts/verification/*.trx",
+    "artifacts/verification/*.png"
+  ],
+  "tasks": {
+    "verify": ["bash", "build/verify.sh"],
+    "workspace": ["bash", "build/check-workspace.sh"],
+    "model": ["bash", "formal/gate/model-check.sh"]
+  }
+}
