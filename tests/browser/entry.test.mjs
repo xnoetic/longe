@@ -83,7 +83,7 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
     }
   })
 
-  const started = run('bash','build/local.sh','up','--open')
+  const started = run('./desktop/Longe.command')
   running = true
   const second = run('bash','build/local.sh','up')
   assert.equal(started.reused,false)
@@ -156,7 +156,7 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   assert.equal(run('./lg','api','state').receiptCount,1)
 
   // Real independent views. Window B commits a stale choice after A loses the reply to its upgrade.
-  run('./lg','login','--open','--apps','--write')
+  assert.equal(run('./desktop/应用管理.command').reused,true)
   const b = await pageWithTicket(context,take(),'#details')
   await clickAction(b,'停用')
   let sends = 0, id
@@ -200,7 +200,7 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   for (let i = 0; i < 2; i++) {
     run('bash','build/local.sh','down')
     running = false
-    again = run('bash','build/local.sh','up','--open')
+    again = run('./desktop/Longe.command')
     running = true
     origin = again.origin
     last = await pageWithTicket(context,take(),'#details')

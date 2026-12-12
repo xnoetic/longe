@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync } from 'node:fs'
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -32,6 +32,12 @@ function physical(path) {
   return join(physical(dirname(path)), basename(path))
 }
 
+function developmentEnv() {
+  return { ...process.env, LONGE_DEV_HOME: home, LONGE_REVISION: revision(), LONGE_NODE: process.execPath,
+    DOTNET_CLI_TELEMETRY_OPTOUT:'1', DOTNET_ENVIRONMENT:'Development', ASPNETCORE_ENVIRONMENT:'Development',
+    ASPNETCORE_URLS:'', DOTNET_URLS:'' }
+}
+
 export function checkHome() {
   const dir = physical(home)
   const project = realpathSync(root)
@@ -42,6 +48,17 @@ export function checkHome() {
     if (!s.isDirectory() || s.isSymbolicLink() ||
         (process.getuid && (s.uid !== process.getuid() || (s.mode & 0o077) !== 0)) ||
         !existsSync(join(home, '.longe-dev-v1'))) throw new Failure('READ_ONLY')
+    try {
+      for (const file of ['.longe-dev-v1','owner.key','endpoint.json']) {
+        const path = join(home,file)
+        if (file === 'endpoint.json' && !existsSync(path)) continue
+        const item = lstatSync(path)
+        if (!item.isFile() || item.size > 2048 || item.isSymbolicLink() ||
+            (process.getuid && (item.uid !== process.getuid() || (item.mode & 0o077) !== 0)))
+          throw new Failure('READ_ONLY')
+      }
+      if (readFileSync(join(home,'.longe-dev-v1'),'utf8') !== 'longe-dev-v1\n') throw new Failure('READ_ONLY')
+    } catch { throw new Failure('READ_ONLY') }
   }
 }
 
@@ -60,9 +77,7 @@ export async function start() {
     await connect()
     return { ...active, reused: true, ms: Math.round(performance.now() - started) }
   }
-  const env = { ...process.env, LONGE_DEV_HOME: home, LONGE_REVISION: revision(), LONGE_NODE: process.execPath,
-    DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_ENVIRONMENT: 'Development',
-    ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: '' }
+  const env = developmentEnv()
   if (process.env.LONGE_DEV_PREBUILT !== '1')
     command('dotnet', ['build', 'host/Longe.slnx', '-c', 'Debug', '--nologo', '--verbosity', 'quiet'], env)
 
@@ -114,8 +129,10 @@ export async function reset() {
   checkHome()
   if (!existsSync(home)) return { reset: true, archived: false }
   if (await running() || existsSync(info)) throw new Failure('PENDING', 1, { step: 'stopFirst' })
-  const target = home + '.archive-' + randomUUID()
-  renameSync(home, target)
+  const suffix = randomUUID()
+  const target = home + '.archive-' + suffix
+  // Acquire the runtime's own file lease as well, so an in-progress startup cannot be moved.
+  command('dotnet', [output('Longe.Migrate'), 'archive', suffix], developmentEnv())
   return { reset: true, archived: true, archive: basename(target) }
 }
 
