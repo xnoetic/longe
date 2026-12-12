@@ -1,0 +1,6 @@
+{
+  "manifest": "{\"format\":1,\"id\":\"com.xnoetic.longe.workbench\",\"publisher\":\"Longe Development\",\"version\":\"2.0\",\"api\":1,\"data\":2,\"entry\":\"index.html\",\"digest\":\"1eff4d4eaf5f436c949d84847a89291c740f95d22bdbd8829b65625f984995a6\"}",
+  "signature": "5GWsU24BoxHrQ2m2N5cqlsisST/qlOjgQDQUEeHx5olI1YaEWKsekBc+IsuEPTWzzisLxQQBzoZy01JaG8qehQ==",
+  "runtime": "// This same entry is run on a private copy at startup and when the editor opens.\nexport function openWorkbench(draft) {\n  if (draft?.schema !== 1 || typeof draft?.text !== 'string' || draft.text.length > 24000 ||\n      !Number.isSafeInteger(draft.revision) || draft.revision < 0)\n    throw new Error('INCOMPATIBLE_DRAFT')\n  const text = draft.text\n  const title = Array.from(text.trim().split(/\\n/)[0]).slice(0, 40).join('')\n  return { text, revision: draft.revision, title: title || '空白草稿' }\n}",
+  "html": "<!doctype html><title>Schema 2 fixture only</title>"
+}

@@ -1,0 +1,6 @@
+{
+  "manifest": "{\"format\":1,\"id\":\"com.xnoetic.longe.workbench\",\"publisher\":\"Longe Development\",\"version\":\"2.0\",\"api\":1,\"data\":1,\"entry\":\"index.html\",\"digest\":\"a62b4214ed5c85b2a3dbe783992a1069f200a1470b2da81662001646d7182475\"}",
+  "signature": "1VNnypk48AkluDoOjHzeq6wgCER078wzz/qGyaGh2Bl4qfUCUtDwZ1sgrohwaet2C2HvstWM75aNlpj0bA1ytg==",
+  "runtime": "export function openWorkbench() { throw new Error('BEFORE_READY') }",
+  "html": "<!doctype html><title>Fixture only</title>"
+}
