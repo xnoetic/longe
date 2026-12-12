@@ -2,7 +2,9 @@
 
 [构建顺序](build-order.md) · [默认 Agent](agent.md) · [第三方应用](apps.md)
 
-## 建议改名
+## 已确定的名称与产品边界
+
+底座名称采用 [D-2](../semantics/decisions.md)。本页描述长期分工。M1 已提供本机调试版，入口见[首次运行](m1-start.md)。下文涉及模型、系统菜单、第三方安装、窗口注册和跨应用授权的部分仍属目标。
 
 **工程名用 Longe Host，界面写「应用管理」，角落按钮写「应用」。** [DSH 的 Cordis](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/docs/cordis-primer.zh.md)处理插件、上下文、服务和事件。Longe 的用户需要安装、升级、移除甚至救回工作台。Host 能说明谁承载谁，用户也无需学习一个新品牌。将来即便内部使用 Cordis，应用作者也只面向 Longe 的包与能力契约。
 

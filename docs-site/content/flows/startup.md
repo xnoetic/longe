@@ -29,4 +29,4 @@ R-2 要求版本满足所有条件。收到下载回执时，应用可能还无�
 
 ## 实现入口
 
-模型用 `sym:startup` 决定去向，用 `sym:eligible` 表达包准入。S-1、S-2 的运行验证和模型证明分别记录。
+模型用 `sym:startup` 决定去向，用 `sym:eligible` 表达包准入。调试版由 `sym:HostService` 检查安装记录，`sym:VerifiedPackage` 核对身份、签名、摘要和数据格式，`sym:NodeProbe` 用草稿副本启动工作台的读取入口。只有宿主启动时才会首装。只读页面无权触发安装。

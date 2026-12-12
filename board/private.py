@@ -37,7 +37,10 @@ def render(data):
         "# Longe · 私有进度看板", "",
         "[全局规划](global-plan.md) · [GitHub 里程碑](https://github.com/xnoetic/longe/milestone/1) · "
         "[宿主验收](../semantics/host/06-acceptance.md) · [裁定记录](../semantics/decisions.md)", "",
-        "本页从当前分支的 XP 语义包生成。场景通过验收后再计入完成，代码提交和 Issue 状态单独跟踪。", "",
+        "[运行开发版](m1-start.md) · [验收证据和限制](m1-verification.md) · "
+        "[草稿 PR #7](https://github.com/xnoetic/longe/pull/7)", "",
+        "场景进度来自当前分支的 XP 语义包。主线的「已实现」要求代码与测试已合入。"
+        "尚在评审的实现保留原阶段，实际运行结果见各场景备注。", "",
         "## 里程碑", "", "| 阶段 | 目标 | 状态 | 场景验收 |", "| --- | --- | --- | --- |",
     ]
     sections = []
