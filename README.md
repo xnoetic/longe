@@ -6,6 +6,12 @@
 
 已按 XP 开始 M1。查看[私有进度看板](docs/board.md)、[宿主进度](semantics/host/progress.md)和[首批任务](https://github.com/xnoetic/longe/milestone/1)。下文是产品目标。原型使用合成数据，安装、签名、支付和 Agent 调用均为演示。
 
+## M1 开发入口
+
+[首次运行与四条体验路径](docs/m1-start.md) · [验证证据与限制](docs/m1-verification.md) · [草稿 PR #7](https://github.com/xnoetic/longe/pull/7)
+
+在 macOS 或 Linux 上准备好 .NET 10 SDK、Node.js 24+ 与 Python 3.11+。在仓库根执行 `bash build/local.sh up --open`，也可使用 `bash build/local.sh up --apps --open` 直接打开应用管理。当前是本机浏览器开发版，未接模型、第三方分发或支付。
+
 ## 第一件要做的事
 
 把工作台做成 **Longe Host 安装的第一个应用**。第一次启动只看到工作台。即使工作台升级失败，用户也能打开独立的「应用管理」，离线回到上一个可用版本。用户主动卸载工作台后，下一次启动尊重这个选择。

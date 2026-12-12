@@ -1,0 +1,24 @@
+# lg 本机调试命令
+
+从仓库根用 `./lg` 调用。只依赖 Node.js 内置库。每条命令的标准输出只有一份 JSON。`status` 表示调用结果，`code` 是[稳定错误码](../../contracts/errors.json)，`result` 是结构化数据，`next` 指出可直接运行的后续命令。诊断日志写标准错误。
+
+| 需要什么 | 命令 |
+| --- | --- |
+| 查看命令范围 | `./lg help` |
+| 只读检查运行条件 | `./lg doctor` |
+| 查看服务存活、启动、就绪及版本、提交 | `./lg status` |
+| 核对本机身份 | `./lg login` 或 `./lg whoami` |
+| 单次打开工作台或独立管理页 | `./lg login --open --write` 或 `./lg login --apps --open --write` |
+| 实际的安装状态与最近回执 | `./lg api state` |
+| 当前为什么不允许升级 | `./lg why upgrade` |
+| 解释包错误 | `./lg code BAD_PACKAGE` |
+| 预览或写合成草稿 | `./lg data seed` 或 `./lg data seed --write` |
+| 启动和停止 | `./lg up --write`、`./lg down --write` |
+| 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |
+| 运行项目验证 | 调度机执行 `ct run verify`。`./lg verify --write` 仅供已分配的 Linux 作业调用。 |
+
+命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断。是否允许要看 `result.allowed`。
+
+`lg` 不接受口令、任意目标地址、任意 API 路径或绕过 Host 的写入请求。使用 `LONGE_DEV_HOME` 选开发配置，先核对回环实例和随机挑战证明，再发送本地凭据。只有版本和健康状态可以脱离调试身份读取。`./lg status` 把本地提交和实例报告分开，缺少实例信息不会拿本地提交号填补。
+
+启动、预检和环境恢复步骤见[首次运行](../../docs/m1-start.md)。
