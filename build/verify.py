@@ -108,10 +108,12 @@ def browser():
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
-    run(["python3","-B","build/check-results.py","entry.json","browser.xml"])
-    for name in ("workbench-1120","workbench-390","management-1120","management-390","removed-1120"):
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","browser.xml"])
+    for name in ("workbench-1120","workbench-390","management-1120","management-390","removed-1120",
+                 "recovery-1120","recovery-390","diagnostics-1120"):
         output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
+    evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence
 

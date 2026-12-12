@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -12,7 +12,7 @@ const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYW
   '/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/opt/google/chrome/google-chrome',
   '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
 
-function launcher(dir) {
+function launcher(dir, repo = root) {
   const ticketFile = join(dir,'launch-url')
   const env = { ...process.env, LONGE_DEV_HOME: join(dir,'profile'), LONGE_DEV_PREBUILT:'1',
     PATH:dir + ':' + process.env.PATH, LONGE_TEST_FILE: ticketFile }
@@ -21,7 +21,7 @@ function launcher(dir) {
   writeFileSync(opener,'#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n')
   chmodSync(opener,0o700)
   function run(...args) {
-    const proc = spawnSync(args[0],args.slice(1),{cwd:root, env, encoding:'utf8', timeout:55000})
+    const proc = spawnSync(args[0],args.slice(1),{cwd:repo, env, encoding:'utf8', timeout:55000})
     assert.equal(proc.status,0,'Local launcher failed: ' + proc.stdout.slice(0,450))
     return JSON.parse(proc.stdout).result
   }
@@ -238,4 +238,129 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
   console.log('entry evidence',JSON.stringify(evidence))
+})
+
+// S-2. Damage only an isolated copy. Exercise the same direct entry with an unready
+// candidate, an unusable installed package, no viable fallback, and unreadable metadata.
+test('S-2 / recover independently, keep the draft when both copies are unusable', {timeout:120000}, async t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-recovery-'))
+  const repo = join(dir,'repo')
+  const distro = 'host/Longe.Host/bin/Debug/net10.0'
+  const {run,take} = launcher(dir,repo)
+  const browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  const context = await browser.newContext({viewport:{width:1120,height:700},locale:'zh-CN'})
+  context.setDefaultTimeout(10000)
+  let origin, running = false
+  const outside = [], errors = []
+  context.on('page',page => page.on('pageerror',e => errors.push(e.name)))
+  await context.route('**/*',route => {
+    const url = new URL(route.request().url())
+    if (url.origin === origin) return route.continue()
+    outside.push(url.protocol)
+    return route.abort()
+  })
+  function stop() {
+    if (running) run('bash','build/local.sh','down')
+    running = false
+  }
+  t.after(async () => {
+    try { await browser.close() }
+    finally {
+      stop()
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  async function open() {
+    const info = run('./desktop/应用管理.command')
+    running = true
+    origin = info.origin
+    const page = await pageWithTicket(context,take(),'#details')
+    assert.equal(new URL(page.url()).pathname,'/apps')
+    assert.equal(await page.locator('#app').getAttribute('srcdoc'),null)
+    return page
+  }
+  for (const path of ['build','tools/lg','contracts','desktop','lg',distro,'host/Longe.Migrate/bin/Debug/net10.0']) {
+    cpSync(join(root,path),join(repo,path),{recursive:true})
+  }
+  const registry = join(dir,'profile/registry.json')
+  const draft = join(dir,'profile/workbench.json')
+  const bundles = join(repo,distro,'packages')
+  const recoveryPackage = join(bundles,'bundled.json')
+  const trustedCopy = readFileSync(recoveryPackage)
+  cpSync(join(root,'tests/fixtures/exits-before-ready.json'),join(bundles,'candidate.json'))
+
+  // Start at the independent entry. The trial really exits before sending its ready signal.
+  const start = await open()
+  run('./lg','data','seed','--write')
+  const originalDraft = readFileSync(draft)
+  await confirm(start,'升级到 2.0')
+  await text(start,'#feedback','未就绪')
+  await text(start,'#appName','1.0')
+  const preserved = run('./lg','api','state')
+  assert.equal(preserved.latest.code,'NOT_READY')
+  assert.equal(preserved.generation,1)
+  assert.deepEqual(readFileSync(draft),originalDraft)
+  await start.close()
+  stop()
+
+  // With two bad copies, users can still diagnose and export, never force activation.
+  const copy = JSON.parse(readFileSync(registry))
+  copy.active.html += '<!-- broken local copy -->'
+  writeFileSync(registry,JSON.stringify(copy))
+  cpSync(join(root,'tests/fixtures/cannot-migrate.json'),recoveryPackage)
+  const rescue = await open()
+  await text(rescue,'#heading','无法启动')
+  await text(rescue,'#restricted','恢复不可用')
+  assert.equal(await rescue.getByRole('button',{name:'恢复到 1.0'}).count(),0)
+  const download = rescue.waitForEvent('download')
+  await rescue.locator('#export').click()
+  assert.equal(readFileSync(await (await download).path(),'utf8'),'第一章')
+  const unchanged = readFileSync(registry)
+  await rescue.locator('#diagnosticsTab').click()
+  await rescue.locator('#check').click()
+  await rescue.locator('#detailsTab').click()
+  await text(rescue,'#heading','无法启动')
+  assert.deepEqual(readFileSync(registry),unchanged)
+  assert.deepEqual(readFileSync(draft),originalDraft)
+
+  // A compatible local copy returning does not itself grant consent.
+  writeFileSync(recoveryPackage,trustedCopy)
+  await rescue.locator('#refresh').click()
+  await rescue.getByRole('button',{name:'恢复到 1.0'}).waitFor()
+  assert.deepEqual(readFileSync(registry),unchanged)
+  for (const [width,height] of [[1120,700],[390,844]]) {
+    await rescue.setViewportSize({width,height})
+    await geometry(rescue)
+    await rescue.screenshot({path:join(report,'recovery-'+width+'.png'),fullPage:true})
+  }
+  await confirm(rescue,'恢复到 1.0')
+  await rescue.locator('#actions').getByText('打开工作台').click()
+  const editor = workbench(rescue).locator('#draft:enabled')
+  await editor.waitFor()
+  assert.equal(await editor.inputValue(),'第一章')
+  const restored = run('./lg','api','state')
+  assert.equal(restored.generation,2)
+  assert.equal(restored.latest.action,'restore')
+  assert.deepEqual(readFileSync(draft),originalDraft)
+  await rescue.close()
+  stop()
+
+  writeFileSync(registry,'{')
+  const diagnostics = await open()
+  await text(diagnostics,'#heading','无法读取')
+  await geometry(diagnostics)
+  await diagnostics.screenshot({path:join(report,'diagnostics-1120.png'),fullPage:true})
+  assert.deepEqual(await diagnostics.locator('#actions button').allTextContents(),['重新检查'])
+  assert.equal(await diagnostics.locator('#export').isEnabled(),true)
+  await diagnostics.locator('#diagnosticsTab').click()
+  await diagnostics.locator('#check').click()
+  await text(diagnostics,'#facts','只读')
+  assert.equal(readFileSync(registry,'utf8'),'{')
+  assert.deepEqual(readFileSync(draft),originalDraft)
+  assert.deepEqual(outside,[])
+  assert.deepEqual(errors,[])
+  assert.equal(context.serviceWorkers().length,0)
+  const evidence = {pass:true,tests:1,refused:'NOT_READY',generation:restored.generation,
+    preservedDraft:true,allowExport:true,readOnly:true,externalRequests:outside.length}
+  writeFileSync(join(report,'recovery.json'),JSON.stringify(evidence,null,2)+'\n')
 })
