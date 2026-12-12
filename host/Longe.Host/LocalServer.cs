@@ -51,7 +51,7 @@ internal static class LocalServer
             response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
             response.Headers["Content-Security-Policy"] =
                 "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; " +
-                "img-src 'self' data:; connect-src 'self'; frame-src 'self'; " +
+                "img-src 'self' data:; connect-src 'self'; frame-src 'self'; worker-src 'none'; " +
                 "frame-ancestors 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
             var endpoint = "127.0.0.1:" + context.Connection.LocalPort;
             var origin = request.Headers.Origin.ToString();

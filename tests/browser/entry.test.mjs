@@ -89,7 +89,9 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   assert.equal(started.reused,false)
   assert.equal(second.reused,true)
   assert.equal(started.instance,second.instance)
-  const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',serviceWorkers:'block'})
+  // The host forbids workers by CSP. Playwright's optional blocking shim itself tries to
+  // access navigator.serviceWorker in the opaque editor, which Chrome correctly rejects.
+  const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'})
   context.setDefaultTimeout(12000)
   const outside = [], errors = [], managementReads = []
   let origin = started.origin
@@ -102,7 +104,12 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
     return route.continue()
   })
   context.on('page', page => {
-    page.on('pageerror', e => errors.push(e.name))
+    page.on('pageerror', e => {
+      // The fixture is synthetic. Exclude one-time URLs or credentials from diagnostics.
+      const detail = [e.name,e.message,e.stack?.split('\n').slice(1,3).join(' ')].join(' ')
+        .replace(/https?:\/\/[^\s)]+/g,'[local]').replace(/[a-fA-F0-9]{32,}/g,'[redacted]')
+      if (!errors.includes(detail)) errors.push(detail)
+    })
     page.on('request', request => {
       const path = new URL(request.url()).pathname
       if (new URL(page.url()).pathname === '/apps' && path === '/api/workbench') managementReads.push(path)
@@ -113,6 +120,7 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   assert.equal(await page.locator('#app').getAttribute('sandbox'),'allow-scripts allow-forms')
   const policy = (await context.request.get(origin + '/')).headers()['content-security-policy']
   assert.match(policy,/form-action 'none'/)
+  assert.match(policy,/worker-src 'none'/)
   await editor.waitFor()
   assert.equal(await editor.inputValue(),'')
   for (const [width,height] of [[1440,900],[1120,700],[820,900],[390,844],[320,640]]) {
@@ -220,6 +228,7 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   const result = run('./lg','api','state')
   assert.equal(result.generation,3)
   assert.equal(result.receiptCount,4)
+  assert.equal(context.serviceWorkers().length,0)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
   assert.deepEqual(managementReads,[])
