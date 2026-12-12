@@ -1,0 +1,227 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { chromium } from 'playwright-core'
+import { root } from '../../tools/lg/client.mjs'
+
+const report = join(root,'artifacts/verification')
+const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  '/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/opt/google/chrome/google-chrome',
+  '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
+
+function launcher(dir) {
+  const ticketFile = join(dir,'launch-url')
+  const env = { ...process.env, LONGE_DEV_HOME: join(dir,'profile'), LONGE_DEV_PREBUILT:'1',
+    PATH:dir + ':' + process.env.PATH, LONGE_TEST_FILE: ticketFile }
+  const opener = join(dir,'xdg-open')
+  // This is the only test adapter. The host, login ticket, apps, frames and HTTP requests are real.
+  writeFileSync(opener,'#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n')
+  chmodSync(opener,0o700)
+  function run(...args) {
+    const proc = spawnSync(args[0],args.slice(1),{cwd:root, env, encoding:'utf8', timeout:55000})
+    assert.equal(proc.status,0,'Local launcher failed: ' + proc.stdout.slice(0,450))
+    return JSON.parse(proc.stdout).result
+  }
+  function take() {
+    const target = readFileSync(ticketFile,'utf8')
+    unlinkSync(ticketFile)
+    const url = new URL(target)
+    assert.equal(url.hostname,'127.0.0.1')
+    assert.ok(/^#ticket=[a-f0-9]{64}$/.test(url.hash))
+    return target
+  }
+  return {run,take}
+}
+async function geometry(page, selector = 'body') {
+  const result = await page.locator(selector).evaluate(node => {
+    const view = node.ownerDocument.defaultView
+    const width = view.innerWidth
+    const visible = [...node.querySelectorAll('button,a,textarea,h1,dd,aside,form')]
+      .filter(x => x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden')
+    return { width, scroll:node.ownerDocument.documentElement.scrollWidth,
+      clipped:visible.filter(x => x.getBoundingClientRect().right > width + 2 ||
+        x.getBoundingClientRect().left < -2).map(x => x.id || x.tagName) }
+  })
+  assert.ok(result.scroll <= result.width + 2, JSON.stringify(result))
+  assert.deepEqual(result.clipped,[])
+}
+async function pageWithTicket(context,ticket,expected) {
+  const page = await context.newPage()
+  try { await page.goto(ticket) } catch { throw Error('Could not open the local launcher target') }
+  await page.locator(expected).waitFor()
+  assert.equal(new URL(page.url()).hash,'')
+  return page
+}
+async function clickAction(page,name) {
+  const action = page.locator('#actions').getByRole('button',{name,exact:true})
+  await action.click()
+  await page.locator('#confirmation[open]').waitFor()
+}
+async function confirm(page,name) {
+  await clickAction(page,name)
+  await page.locator('#confirm').click()
+}
+const text = (page,selector,expected) => page.waitForFunction(
+  ([sel,needle]) => document.querySelector(sel)?.textContent.includes(needle),[selector,expected],{timeout:15000})
+const workbench = page => page.frameLocator('#app')
+
+test('S-1..S-4 / real browser and launcher, synthetic local data, no outside requests', {timeout:180000}, async t => {
+  assert.ok(chrome,'The Linux worker needs a system Chrome or Chromium binary')
+  mkdirSync(report,{recursive:true})
+  const dir = mkdtempSync(join(tmpdir(),'longe-browser-'))
+  const {run,take} = launcher(dir)
+  const browser = await chromium.launch({executablePath:chrome, headless:true, args:['--disable-background-networking']})
+  let running = false
+  t.after(async () => {
+    try { await browser.close() }
+    finally {
+      if (running) run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+
+  const started = run('bash','build/local.sh','up','--open')
+  running = true
+  const second = run('bash','build/local.sh','up')
+  assert.equal(started.reused,false)
+  assert.equal(second.reused,true)
+  assert.equal(started.instance,second.instance)
+  const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',serviceWorkers:'block'})
+  context.setDefaultTimeout(12000)
+  const outside = [], errors = [], managementReads = []
+  let origin = started.origin
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url())
+    if (url.origin !== origin) {
+      outside.push(url.protocol)
+      return route.abort()
+    }
+    return route.continue()
+  })
+  context.on('page', page => {
+    page.on('pageerror', e => errors.push(e.name))
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (new URL(page.url()).pathname === '/apps' && path === '/api/workbench') managementReads.push(path)
+    })
+  })
+  const page = await pageWithTicket(context,take(),'#openPanel')
+  const editor = workbench(page).locator('#draft')
+  await editor.waitFor()
+  assert.equal(await editor.inputValue(),'')
+  for (const [width,height] of [[1440,900],[1120,700],[820,900],[390,844],[320,640]]) {
+    await page.setViewportSize({width,height})
+    await geometry(page)
+    await geometry(workbench(page))
+    if (width === 1120 || width === 390)
+      await page.screenshot({path:join(report,'workbench-'+width+'.png')})
+    if (width === 390) {
+      await workbench(page).locator('#menu').click()
+      await workbench(page).locator('#fold').click()
+      await workbench(page).locator('#menu').waitFor()
+    }
+  }
+  await page.setViewportSize({width:1120,height:700})
+  await editor.fill('第一章')
+  await workbench(page).locator('#save').click()
+  await workbench(page).getByText('已保存到本机',{exact:true}).waitFor()
+  await page.reload()
+  await workbench(page).locator('#draft:enabled').waitFor()
+  assert.equal(await editor.inputValue(),'第一章')
+  await page.locator('#openPanel').click()
+  await page.keyboard.press('Escape')
+  await page.locator('#openPanel:focus').waitFor()
+  const pop = context.waitForEvent('page')
+  await page.locator('#openPanel').click()
+  await page.locator('#newWindow').click()
+  const a = await pop
+  await a.locator('#actions').getByText('打开工作台').waitFor()
+  assert.equal(new URL(a.url()).pathname,'/apps')
+  assert.equal(await a.locator('#app').getAttribute('srcdoc'),null)
+  assert.equal(await editor.inputValue(),'第一章')
+
+  for (const [width,height] of [[1120,700],[768,1024],[390,844],[320,640]]) {
+    await a.setViewportSize({width,height})
+    await geometry(a)
+    if (width === 1120 || width === 390)
+      await a.screenshot({path:join(report,'management-'+width+'.png'),fullPage:true})
+  }
+  await a.setViewportSize({width:1120,height:700})
+  await a.locator('#diagnosticsTab').click()
+  await a.locator('#check').click()
+  await a.locator('#detailsTab').click()
+  assert.equal(run('./lg','api','state').receiptCount,1)
+
+  // Real independent views. Window B commits a stale choice after A loses the reply to its upgrade.
+  run('./lg','login','--open','--apps','--write')
+  const b = await pageWithTicket(context,take(),'#details')
+  await clickAction(b,'停用')
+  let sends = 0, id
+  await a.route('**/api/actions',async route => {
+    sends++
+    id = route.request().postDataJSON().requestId
+    const reply = await route.fetch()
+    assert.equal(reply.status(),200)
+    assert.equal((await reply.json()).phase,'applied')
+    await route.abort('failed')
+  })
+  await confirm(a,'升级到 2.0')
+  await a.locator('#actions').getByText('查询原请求').click()
+  await text(a,'#feedback','已生效')
+  assert.equal(sends,1)
+  assert.equal(run('./lg','api','state').latest.requestId,id)
+  await b.locator('#confirm').click()
+  await text(b,'#feedback','重新核对')
+  await text(b,'#appName','2.0')
+  assert.equal(run('./lg','api','state').receiptCount,2)
+  await a.unroute('**/api/actions')
+  await b.close()
+  await page.bringToFront()
+  await page.locator('#expired').waitFor()
+  await page.close()
+
+  await a.bringToFront()
+  await clickAction(a,'卸载')
+  assert.match(await a.locator('#impact').innerText(),/草稿/)
+  await a.getByRole('button',{name:'取消'}).click()
+  assert.equal(run('./lg','api','state').state,'active')
+  await confirm(a,'卸载')
+  await text(a,'#heading','已卸载')
+  await a.screenshot({path:join(report,'removed-1120.png'),fullPage:true})
+  const download = a.waitForEvent('download')
+  await a.locator('#export').click()
+  assert.equal(readFileSync(await (await download).path(),'utf8'),'第一章')
+  assert.equal(await a.locator('#back').isVisible(),false)
+  await a.close()
+  let last, again
+  for (let i = 0; i < 2; i++) {
+    run('bash','build/local.sh','down')
+    running = false
+    again = run('bash','build/local.sh','up','--open')
+    running = true
+    origin = again.origin
+    last = await pageWithTicket(context,take(),'#details')
+    assert.equal(new URL(last.url()).pathname,'/apps')
+    await text(last,'#heading','已卸载')
+    if (i === 0) await last.close()
+  }
+  await confirm(last,'重新安装 1.0')
+  await last.locator('#actions').getByText('打开工作台').click()
+  await workbench(last).locator('#draft:enabled').waitFor()
+  assert.equal(await workbench(last).locator('#draft').inputValue(),'第一章')
+  const result = run('./lg','api','state')
+  assert.equal(result.generation,3)
+  assert.equal(result.receiptCount,4)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+  assert.deepEqual(managementReads,[])
+  const evidence = { pass:true, tests:1, chrome:browser.version(), firstProfileMs:started.ms,
+    alreadyUpMs:second.ms,restartMs:again.ms, externalRequests:outside.length,
+    managementAppLoads:managementReads.length, upgradeCalls:sends,
+    finalGeneration:result.generation, receipts:result.receiptCount }
+  writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
+  console.log('entry evidence',JSON.stringify(evidence))
+})
