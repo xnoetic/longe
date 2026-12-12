@@ -1,0 +1,32 @@
+{
+  "status": "proposal",
+  "scope": "M1.host.workbench",
+  "default": "reject",
+  "startupView": {
+    "fresh": "firstInstall",
+    "active": "workbench",
+    "disabled": "management",
+    "removed": "management",
+    "repair": "management"
+  },
+  "transitions": [
+    { "from": "fresh",    "action": "bootstrap", "actor": "host", "pass": "active",   "fail": "repair" },
+    { "from": "active",   "action": "upgrade",   "actor": "user", "pass": "active",   "fail": "active" },
+    { "from": "active",   "action": "disable",   "actor": "user", "pass": "disabled", "fail": "active" },
+    { "from": "active",   "action": "uninstall", "actor": "user", "pass": "removed",  "fail": "active" },
+    { "from": "active",   "action": "damage",    "actor": "host", "pass": "repair",   "fail": "active" },
+    { "from": "disabled", "action": "enable",    "actor": "user", "pass": "active",   "fail": "disabled" },
+    { "from": "disabled", "action": "uninstall", "actor": "user", "pass": "removed",  "fail": "disabled" },
+    { "from": "removed",  "action": "reinstall", "actor": "user", "pass": "active",   "fail": "removed" },
+    { "from": "repair",   "action": "restore",   "actor": "user", "pass": "active",   "fail": "repair" },
+    { "from": "repair",   "action": "uninstall", "actor": "user", "pass": "removed",  "fail": "repair" }
+  ],
+  "operationEdges": {
+    "checking": ["probing", "draining", "applied", "failed"],
+    "probing": ["draining", "applied", "failed", "reconciling"],
+    "draining": ["applied", "failed", "reconciling"],
+    "reconciling": ["applied", "failed"],
+    "applied": [],
+    "failed": []
+  }
+}

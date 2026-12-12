@@ -1,0 +1,42 @@
+{
+  "status": "examples, not execution results",
+  "startup": [
+    { "id": "A-1",  "record": "fresh",      "view": "firstInstall", "automaticInstalls": 1 },
+    { "id": "A-2",  "record": "unreadable", "view": "diagnostics",  "automaticInstalls": 0 },
+    { "id": "A-3",  "record": "active",     "view": "workbench",    "automaticInstalls": 0 },
+    { "id": "A-4",  "record": "repair",     "view": "management",   "automaticInstalls": 0 },
+    { "id": "A-5",  "record": "disabled",   "view": "management",   "automaticInstalls": 0 },
+    { "id": "A-6",  "record": "removed",    "view": "management",   "automaticInstalls": 0 },
+    { "id": "A-7",  "record": "unknown",    "view": "diagnostics",  "automaticInstalls": 0 }
+  ],
+  "transitionColumns": ["id", "from", "action", "actor", "evidence", "expected", "newGenerationCount"],
+  "transitions": [
+    ["A-8",  "fresh",    "bootstrap", "host", "pass", "active",   1],
+    ["A-9",  "fresh",    "bootstrap", "host", "fail", "repair",   0],
+    ["A-10", "fresh",    "upgrade",   "user", "pass", "reject",   0],
+    ["A-11", "active",   "upgrade",   "user", "pass", "active",   1],
+    ["A-12", "active",   "upgrade",   "user", "fail", "active",   0],
+    ["A-13", "active",   "damage",    "host", "pass", "repair",   0],
+    ["A-14", "repair",   "restore",   "user", "pass", "active",   1],
+    ["A-15", "repair",   "restore",   "user", "fail", "repair",   0],
+    ["A-16", "repair",   "bootstrap", "host", "pass", "reject",   0],
+    ["A-17", "active",   "disable",   "user", "pass", "disabled", 0],
+    ["A-18", "disabled", "enable",    "user", "pass", "active",   1],
+    ["A-19", "disabled", "bootstrap", "host", "pass", "reject",   0],
+    ["A-20", "active",   "uninstall", "user", "pass", "removed",  0],
+    ["A-21", "removed",  "bootstrap", "host", "pass", "reject",   0],
+    ["A-22", "removed",  "reinstall", "user", "pass", "active",   1],
+    ["A-23", "removed",  "reinstall", "user", "fail", "removed",  0],
+    ["A-24", "active",   "disable",   "host", "pass", "reject",   0],
+    ["A-25", "disabled", "uninstall", "user", "pass", "removed",  0],
+    ["A-26", "repair",   "uninstall", "user", "pass", "removed",  0]
+  ],
+  "raceCases": [
+    { "id": "A-27", "initialGeneration": 8, "events": ["upgrade#1", "applied#1", "responseLost", "retry#1"], "result": "sameReceipt", "activations": 1, "finalGeneration": 9 },
+    { "id": "A-28", "initialGeneration": 8, "events": ["upgrade#1", "applied#1", "disable#2@8"], "result": "staleGeneration", "activations": 1, "finalGeneration": 9 },
+    { "id": "A-29", "initialGeneration": 8, "events": ["upgrade#1", "disconnect", "outcomeUnknown", "retry#1"], "result": "reconciling", "duplicateStarts": 0 },
+    { "id": "A-30", "initialGeneration": 8, "events": ["uninstall#1", "applied#1", "reinstall#2", "applied#2", "lateReply@8"], "result": "staleGeneration", "finalGeneration": 9, "restoredGrants": 0 },
+    { "id": "A-31", "initialGeneration": 8, "events": ["upgrade#1@v2", "upgrade#1@v3"], "result": "requestConflict", "duplicateStarts": 0 },
+    { "id": "A-32", "initialGeneration": 8, "events": ["inspect", "diagnose", "inspect"], "result": "unchanged", "businessWrites": 0, "finalGeneration": 8 }
+  ]
+}
