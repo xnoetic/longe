@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../Longe.Core/Longe.Core.csproj" />
+    <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../apps/workbench/src/mark.svg;../../apps/workbench/src/ridge.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="web/**/*.html;web/**/*.js;web/**/*.css;web/**/*.svg" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../apps/workbench/dist/*.json" Link="packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

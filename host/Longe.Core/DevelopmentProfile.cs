@@ -1,0 +1,110 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Longe.Core;
+
+/// <summary>Local debug builds only. No auto-migration, default credentials or remote listeners.</summary>
+public static class DevelopmentProfile
+{
+    public const string Marker = ".longe-dev-v1";
+    public const string OwnerKey = "owner.key";
+    public const string Endpoint = "endpoint.json";
+    public const string Registry = "registry.json";
+    public const string Draft = "workbench.json";
+    const UnixFileMode FileMode600 = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    const UnixFileMode DirMode700 = FileMode600 | UnixFileMode.UserExecute;
+
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        PropertyNameCaseInsensitive = false,
+        NumberHandling = JsonNumberHandling.Strict,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+    };
+
+    public static string Home()
+    {
+        var home = Environment.GetEnvironmentVariable("LONGE_DEV_HOME");
+        if (OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT") != "Development" ||
+            Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") != "Development" ||
+            string.IsNullOrWhiteSpace(home) || !Path.IsPathFullyQualified(home) ||
+            Path.GetDirectoryName(home) is null)
+            throw new InvalidOperationException("Explicit local development profile required.");
+        return Path.GetFullPath(home);
+    }
+
+    public static string Secret() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
+    // A brand new directory is published in one rename. Existing or unreadable data is never initialized here.
+    public static void Initialize<TRegistry, TDraft>(string home, TRegistry registry, TDraft draft)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        if (Directory.Exists(home) || File.Exists(home)) throw new IOException("Profile exists.");
+        var staging = home + ".new-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(staging, DirMode700);
+        try
+        {
+            Store(staging, Registry, registry);
+            Store(staging, Draft, draft);
+            Write(staging, OwnerKey, System.Text.Encoding.ASCII.GetBytes(Secret()));
+            Write(staging, Marker, "longe-dev-v1\n"u8);
+            Directory.Move(staging, home);
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        }
+    }
+
+    public static FileStream Acquire(string home)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var info = new DirectoryInfo(home);
+        if (!info.Exists || info.LinkTarget != null || (info.UnixFileMode & ~DirMode700) != 0 ||
+            !Read(home, Marker, 32).AsSpan().SequenceEqual("longe-dev-v1\n"u8))
+            throw new IOException("Unreadable or unsafe development profile.");
+        var path = Path.Combine(home, "host.lock");
+        if (new FileInfo(path).LinkTarget != null) throw new IOException("Invalid lock.");
+        return new FileStream(path, new FileStreamOptions
+        {
+            Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite,
+            Share = FileShare.None, UnixCreateMode = FileMode600
+        });
+    }
+
+    public static byte[] Read(string home, string file, int limit)
+    {
+        var info = new FileInfo(Path.Combine(home, file));
+        if (!info.Exists || info.LinkTarget != null || info.Length > limit)
+            throw new IOException("Invalid file.");
+        return File.ReadAllBytes(info.FullName);
+    }
+
+    public static T Load<T>(string home, string file, int limit) where T : class =>
+        JsonSerializer.Deserialize<T>(Read(home, file, limit), Json) ?? throw new JsonException("Missing document.");
+
+    public static void Store<T>(string home, string file, T value) =>
+        Write(home, file, JsonSerializer.SerializeToUtf8Bytes(value, Json));
+
+    static void Write(string home, string file, ReadOnlySpan<byte> content)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var path = Path.Combine(home, file);
+        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var stream = new FileStream(temp, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write,
+                Share = FileShare.None, UnixCreateMode = FileMode600
+            }))
+            {
+                stream.Write(content);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { File.Delete(temp); }
+    }
+}

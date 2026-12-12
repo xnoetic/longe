@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Longe.Core/Longe.Core.csproj" />
+  <Project Path="Longe.Host/Longe.Host.csproj" />
+  <Project Path="Longe.Migrate/Longe.Migrate.csproj" />
+</Solution>

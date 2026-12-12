@@ -60,7 +60,7 @@ export async function start() {
     await connect()
     return { ...active, reused: true, ms: Math.round(performance.now() - started) }
   }
-  const env = { ...process.env, LONGE_DEV_HOME: home, LONGE_REVISION: revision(),
+  const env = { ...process.env, LONGE_DEV_HOME: home, LONGE_REVISION: revision(), LONGE_NODE: process.execPath,
     DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_ENVIRONMENT: 'Development',
     ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: '' }
   if (process.env.LONGE_DEV_PREBUILT !== '1')
