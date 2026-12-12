@@ -138,7 +138,7 @@ function display(s) {
   update('eyebrow', readOnly ? '只读诊断' : '本机应用')
   update('heading', ({
     active:'工作台', disabled:'工作台已停用', removed:'工作台已卸载', repair:'工作台无法启动',
-    fresh:'正在准备工作台', diagnostics:'安装记录暂时无法读取',
+    fresh:'正在准备工作台', diagnostics:s.data.readable ? '安装记录暂时无法读取' : '本地草稿暂时无法读取',
   })[s.state])
   const lead = {
     active:'在这里更新或停用工作台。应用管理可在工作台关闭时独立打开。',
@@ -158,10 +158,10 @@ function display(s) {
   el('status').className = 'state ' + (active ? '' : repair || readOnly ? 'warn' : 'muted')
   const candidate = s.actions.find(x => x.targetVersion && x.allowed && x.action !== 'enable')
   const rows = [['安装来源','本机随附的开发包']]
-  if (readOnly) rows.splice(0,1,['读取结果',message('READ_ONLY')])
+  if (readOnly) rows.splice(0,1,['可用操作',s.data.readable ? '查看诊断，导出已保存的草稿' : '查看诊断，检查草稿文件和应用身份'])
   if (candidate) rows.push(['可用版本', candidate.targetVersion + ' · 已核验签名与摘要'])
   if (s.version && s.digest && !repair) rows.push(['当前版本',s.version + ' · 第 ' + s.generation + ' 代'])
-  rows.push(['数据影响','停用、卸载和恢复都会保留已保存的草稿'])
+  rows.push(['数据影响',readOnly ? '已暂停所有更改，原文件保持不变' : '停用、卸载和恢复都会保留已保存的草稿'])
   table('overview', rows)
   const area = el('actions')
   area.replaceChildren()
@@ -182,7 +182,9 @@ function display(s) {
       area.append(button(actionText(item), cls, () => confirmAction(item,s)))
     }
     if (readOnly || (repair && !resume)) area.prepend(button('重新检查','primary', () => refresh(true)))
-    if (s.diagnostic) alertUser(message(s.diagnostic))
+    if (readOnly) alertUser('')
+    else if (repair && s.latest?.action === 'damage') alertUser('原工作台副本未通过启动检查，已停止加载。')
+    else if (s.diagnostic) alertUser(message(s.diagnostic))
     else if (s.latest?.phase === 'failed') alertUser(actions[s.latest.action] + '未生效。' + message(s.latest.code))
   }
   const blocked = s.actions.find(x => x.code === 'BAD_PACKAGE')

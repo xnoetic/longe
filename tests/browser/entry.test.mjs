@@ -168,9 +168,32 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   await a.locator('#detailsTab').click()
   assert.equal(run('./lg','api','state').receiptCount,1)
 
+  // Reach the exact A-27/A-28 snapshot through confirmed user actions. Never edit the registry.
+  for (let generation = 2; generation <= 8; generation++) {
+    await confirm(a,'停用')
+    await text(a,'#heading','已停用')
+    await confirm(a,'启用')
+    await text(a,'#overview','第 ' + generation + ' 代')
+  }
+  await page.close()
+  assert.equal(run('./desktop/Longe.command').reused,true)
+  const current = await pageWithTicket(context,take(),'#openPanel')
+  await workbench(current).locator('#draft:enabled').waitFor()
+  assert.equal(await workbench(current).locator('#draft').inputValue(),'第一章')
+  const atEight = run('./lg','api','state')
+  assert.equal(atEight.generation,8)
+  assert.equal(atEight.receiptCount,15)
+
   // Real independent views. Window B commits a stale choice after A loses the reply to its upgrade.
   assert.equal(run('./desktop/应用管理.command').reused,true)
   const b = await pageWithTicket(context,take(),'#details')
+  for (const view of [a,b]) {
+    await view.locator('#diagnosticsTab').click()
+    await view.locator('#check').click()
+    await view.locator('#detailsTab').click()
+    await text(view,'#overview','第 8 代')
+  }
+  assert.deepEqual(run('./lg','api','state'),atEight)
   await clickAction(b,'停用')
   let sends = 0, id
   await a.route('**/api/actions',async route => {
@@ -189,12 +212,20 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   await b.locator('#confirm').click()
   await text(b,'#feedback','重新核对')
   await text(b,'#appName','2.0')
-  assert.equal(run('./lg','api','state').receiptCount,2)
+  await text(b,'#overview','第 9 代')
+  const atNine = run('./lg','api','state')
+  assert.equal(atNine.generation,9)
+  assert.equal(atNine.receiptCount,atEight.receiptCount+1)
   await a.unroute('**/api/actions')
   await b.close()
-  await page.bringToFront()
-  await page.locator('#expired').waitFor()
-  await page.close()
+  await current.bringToFront()
+  await current.locator('#expired').waitFor()
+  await current.close()
+  assert.equal(run('./desktop/Longe.command').reused,true)
+  const upgraded = await pageWithTicket(context,take(),'#openPanel')
+  await workbench(upgraded).locator('#draft:enabled').waitFor()
+  assert.equal(await workbench(upgraded).locator('#count').textContent(),'3 字')
+  await upgraded.close()
 
   await a.bringToFront()
   await clickAction(a,'卸载')
@@ -226,8 +257,8 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   await workbench(last).locator('#draft:enabled').waitFor()
   assert.equal(await workbench(last).locator('#draft').inputValue(),'第一章')
   const result = run('./lg','api','state')
-  assert.equal(result.generation,3)
-  assert.equal(result.receiptCount,4)
+  assert.equal(result.generation,10)
+  assert.equal(result.receiptCount,18)
   assert.equal(context.serviceWorkers().length,0)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
@@ -235,6 +266,7 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   const evidence = { pass:true, tests:1, chrome:browser.version(), firstProfileMs:started.ms,
     alreadyUpMs:second.ms,restartMs:again.ms, externalRequests:outside.length,
     managementAppLoads:managementReads.length, upgradeCalls:sends,
+    observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
   console.log('entry evidence',JSON.stringify(evidence))
@@ -327,6 +359,9 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   writeFileSync(recoveryPackage,trustedCopy)
   await rescue.locator('#refresh').click()
   await rescue.getByRole('button',{name:'恢复到 1.0'}).waitFor()
+  assert.equal(await rescue.locator('#actions button').first().textContent(),'恢复到 1.0')
+  assert.equal(await rescue.locator('#actions .primary').textContent(),'恢复到 1.0')
+  await text(rescue,'#feedback','原工作台副本')
   assert.deepEqual(readFileSync(registry),unchanged)
   for (const [width,height] of [[1120,700],[390,844]]) {
     await rescue.setViewportSize({width,height})

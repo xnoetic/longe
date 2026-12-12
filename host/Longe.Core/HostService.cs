@@ -9,7 +9,7 @@ namespace Longe.Core;
 public sealed partial class HostService(string home, string packages, IStartupProbe probe)
 {
     private readonly object gate = new();
-    private static readonly string[] Actions = ["upgrade","disable","uninstall","enable","reinstall","restore"];
+    private static readonly string[] Actions = ["upgrade","enable","reinstall","restore","disable","uninstall"];
     private const int RegistryLimit = 16 * 1024 * 1024;
 
     private T? Read<T>(string file, int limit) where T : class
