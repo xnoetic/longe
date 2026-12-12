@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHmac, randomBytes } from 'node:crypto'
+import { connect, info, root, status, validateEndpoint, tokenFile } from '../tools/lg/client.mjs'
+
+const record = { port: 19231, instance: '9'.repeat(32) }
+const health = { ok: true, instance: record.instance, environment: 'development' }
+const token = randomBytes(32).toString('hex')
+const read = path => {
+  if (path === info) return JSON.stringify(record)
+  if (path === tokenFile) return token
+  throw new Error('unexpected file')
+}
+
+test('R-6. Never turn a cached endpoint or its extra fields into an arbitrary target', () => {
+  for (const value of [null, {}, { ...record, port: -1 }, { ...record, port: 65536 },
+    { ...record, port: '4444' }, { ...record, instance: 'invalid' }])
+    assert.throws(() => validateEndpoint(value), { code: 'INVALID_TARGET' })
+  assert.equal(validateEndpoint({ ...record, origin: 'https://invalid.invalid' }), 'http://127.0.0.1:19231')
+})
+
+test('R-6. Offline status is not satisfied from disk', async () => {
+  await assert.rejects(connect({ read: () => '{', send: () => assert.fail() }), { code: 'OFFLINE' })
+  await assert.rejects(status({ read, send: async (_, path) => path === '/health/ready' ?
+    { ...health, ok: false } : health }), { code: 'UNAVAILABLE' })
+})
+
+test('R-6. Production exposes only health and version. No owner key read on that path', async () => {
+  const calls = []
+  const opts = {
+    read: path => { assert.equal(path, info); return read(path) },
+    send: async (_, path, opts) => {
+      assert.equal(opts?.headers?.Authorization, undefined)
+      calls.push(path)
+      return { ...health, environment: 'production', version: '1' }
+    },
+  }
+  assert.equal((await status(opts)).version, '1')
+  assert.deepEqual(calls, ['/health/live','/health/startup','/health/ready'])
+  await assert.rejects(connect(opts), { code: 'NOT_DEVELOPMENT' })
+  assert.equal(calls.length, 4)
+})
+
+test('Wrong instance, proof and key are rejected before an owner credential is sent', async () => {
+  for (const res of [{ ...health, instance: '0'.repeat(32) }, { ...health, proof: 'f'.repeat(64) }, health]) {
+    const send = async (_, path, opts) => {
+      assert.equal(path, '/health/live')
+      assert.equal(opts.headers.Authorization, undefined)
+      return res
+    }
+    await assert.rejects(connect({ read, send }), { code: 'INVALID_TARGET' })
+  }
+  await assert.rejects(connect({ read: key => key === info ? read(key) : 'bad',
+    send: async () => health }), { code: 'UNAUTHORIZED' })
+})
+
+test('Owner credential is only used after the current challenge was signed', async () => {
+  const challenges = new Set()
+  const send = async (_, path, { headers }) => {
+    if (path === '/health/live') {
+      assert.equal(headers.Authorization, undefined)
+      const nonce = headers['X-Longe-Challenge']
+      challenges.add(nonce)
+      return { ...health, proof: createHmac('sha256', token).update(nonce + ':' + record.instance).digest('hex') }
+    }
+    assert.equal(headers.Authorization, 'Bearer ' + token)
+    assert.equal(headers['X-Longe-Client'], 'lg')
+    return { ok: true }
+  }
+  for (let i = 0; i < 2; i++) assert.equal((await (await connect({ read, send })).api('/api/state')).ok, true)
+  assert.equal(challenges.size, 2)
+})
+
+function cli(dir, args, expect) {
+  const proc = spawnSync('./lg', args, { cwd: root, env: { ...process.env, LONGE_DEV_HOME: join(dir,'profile') },
+    encoding: 'utf8', timeout: 10000 })
+  assert.equal(proc.status, expect, proc.stderr)
+  assert.equal(proc.stdout.trim().split('\n').length, 1)
+  assert.equal((proc.stdout + proc.stderr).includes(token), false)
+  const output = JSON.parse(proc.stdout)
+  assert.ok(output.message && Object.hasOwn(output, 'next'))
+  return output
+}
+
+test('CLI default writes are previews, invalid credentials and remote overrides are never echoed', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-lg-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  for (const args of [['up'],['down'],['reset'],['verify'],['login','--open'],['data','seed']])
+    assert.equal(cli(dir, args, 0).status, 'preview')
+  for (const args of [['status','--password',token],['--token='+token],['api','https://invalid.invalid'],
+    ['whoami','--origin'],['code','constructor'],['data','reset','--write']])
+    assert.equal(cli(dir, args, 2).code, 'USAGE')
+  assert.equal(cli(dir, ['status'], 3).code, 'OFFLINE')
+  assert.equal(cli(dir, ['why','upgrade'], 3).code, 'OFFLINE')
+  assert.equal(cli(dir, ['code','BAD_PACKAGE'], 0).result.code, 'BAD_PACKAGE')
+  assert.deepEqual(readdirSync(dir), [])
+})
