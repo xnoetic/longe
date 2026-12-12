@@ -129,8 +129,8 @@ class LocalHost(unittest.TestCase):
         for item in ("build", "tools/lg", "contracts", "host", "web", "apps/workbench"):
             shutil.copytree(ROOT / item, self.root / item,
                             ignore=shutil.ignore_patterns("bin","obj","node_modules","__pycache__"))
-        for item in ("Directory.Build.props","lg"):
-            shutil.copy2(ROOT / item,self.root / item)
+        # Directory.Build.props is included in host/ above. The root only supplies the CLI.
+        shutil.copy2(ROOT / "lg",self.root / "lg")
         self.env.pop("LONGE_DEV_PREBUILT",None)
         self.assertFalse((self.root / "host/Longe.Host/bin").exists())
         self.assertTrue(self.command("./lg","doctor")["result"]["ready"])
