@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- 改造点：加载器从测试的输出目录往上找，第一个含有 FormalRootMarker 这个文件的目录当作根；
+         向量目录是根下面的 FormalVectorsPath。默认值对应「加载器和测试都放在 Lean 工程目录里」。
+         测试项目放在别处时，改成仓库根的标志文件和相对路径，例如 MyProject.sln 与 formal/vectors。
+         两个值都可以在命令行或上层 Directory.Build.props 里覆盖，不用改这个文件。 -->
+    <FormalRootMarker Condition="'$(FormalRootMarker)' == ''">lean-toolchain</FormalRootMarker>
+    <FormalVectorsPath Condition="'$(FormalVectorsPath)' == ''">vectors</FormalVectorsPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="FormalRootMarker" Value="$(FormalRootMarker)" />
+    <AssemblyMetadata Include="FormalVectorsPath" Value="$(FormalVectorsPath)" />
+  </ItemGroup>
+
+</Project>

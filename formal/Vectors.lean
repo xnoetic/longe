@@ -1,0 +1,12 @@
+import Formal.HostVectors
+
+/-!
+向量生成入口：`lake exe vectors [输出目录]`，不给目录时写到 `vectors/`。
+每个模型的向量文件在 `manifest` 里登记一行。
+-/
+
+def manifest : List Formal.VectorFile :=
+  [ Formal.Host.vectorFile ]
+
+def main (args : List String) : IO Unit :=
+  Formal.writeVectorFiles (System.FilePath.mk (args.head?.getD "vectors")) manifest

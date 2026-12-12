@@ -30,7 +30,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 | --- | --- | --- | --- | --- |
 | ① | 语义文档 | `semantics/` | 先改词表、场景、规则与验收 | 已有 M1 初稿及裁定记录 |
 | ② | 私有文档 | `docs/`、`docs-site/` | [全局规划](docs/global-plan.md)、[本机预览](docs-site/README.md) | 流转、词表与模块，禁止公开部署 |
-| ③ | 形式化验证 | `formal/` | `bash formal/gate/formal-gate.sh` | 待搭建 |
+| ③ | 形式化验证 | `formal/` | `ct run model` 和 `ct run verify` | 工作台模型、八条性质、311 条向量及公理审计 |
 | ④ | 调试 CLI | `tools/lg/` | `lg doctor`、`lg why` | 待搭建 |
 | ⑤ | 本地运行 | `build/` | `bash build/local.sh up` | 待搭建 |
 | ⑥ | 一条命令验证 | `build/` | `bash build/verify.sh` | 待搭建 |
@@ -89,5 +89,6 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 | `foundation/agents-md` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `AGENTS.md` | 按 Longe 的项目范围和 D-7 调整 |
 | `foundation/board` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `board/` | 保留脚本和测试，新增 GitHub 可读的私有视图 |
 | `foundation/docs-site` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `docs-site/` | 移除示例与公开发布入口，改由宿主词表及三条主线生成 |
+| `formal/lean-kit` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `formal/` | 保留向量加载器和门禁，移除示例，以 Host 的真实决策回放 |
 
 复制来的代码里成熟的通用改进，可以按 xp 的 `harvest` 技能收回 xp。
