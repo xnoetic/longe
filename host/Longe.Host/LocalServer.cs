@@ -32,6 +32,8 @@ internal static class LocalServer
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.PropertyNameCaseInsensitive = false;
+            options.SerializerOptions.RespectRequiredConstructorParameters = true;
+            options.SerializerOptions.AllowDuplicateProperties = false;
             options.SerializerOptions.NumberHandling = DevelopmentProfile.Json.NumberHandling;
             options.SerializerOptions.UnmappedMemberHandling = DevelopmentProfile.Json.UnmappedMemberHandling;
         });
@@ -76,6 +78,10 @@ internal static class LocalServer
             try
             {
                 await next(context);
+            }
+            catch (HostError failure) when (!response.HasStarted)
+            {
+                await Error(failure.Code, failure.HttpStatus).ExecuteAsync(context);
             }
             catch (Exception ex) when (!response.HasStarted &&
                 ex is BadHttpRequestException or JsonException or IOException or InvalidOperationException or UnauthorizedAccessException)
