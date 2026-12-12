@@ -122,6 +122,24 @@ class LocalHost(unittest.TestCase):
             generation = self.state()["generation"]
         return self.request("/api/draft", dict(text=text, revision=revision, generation=generation), expected)
 
+    def test_s1_unbuilt_source_checkout_and_launcher_with_spaces(self):
+        # Replay the user's command including its implicit dotnet build. No existing bin or obj.
+        self.root = self.home.parent / "首次构建 Longe"
+        self.root.mkdir()
+        for item in ("build", "tools/lg", "contracts", "host", "web", "apps/workbench"):
+            shutil.copytree(ROOT / item, self.root / item,
+                            ignore=shutil.ignore_patterns("bin","obj","node_modules","__pycache__"))
+        for item in ("Directory.Build.props","lg"):
+            shutil.copy2(ROOT / item,self.root / item)
+        self.env.pop("LONGE_DEV_PREBUILT",None)
+        self.assertFalse((self.root / "host/Longe.Host/bin").exists())
+        self.assertTrue(self.command("./lg","doctor")["result"]["ready"])
+        state = self.start()
+        self.assertEqual((state["state"],state["generation"],state["receiptCount"]),("active",1,1))
+        self.assertTrue((self.root / "host/Longe.Host/bin/Debug/net10.0/Longe.Host.dll").is_file())
+        self.assertEqual(self.save("冷启动")["revision"],1)
+        self.assertEqual(self.request("/api/export")["text"],"冷启动")
+
     def test_s1_first_launch_and_pure_management(self):
         # A-1, A-3, A-32. Reopening either view must not update a receipt or user data.
         s = self.start()
@@ -129,7 +147,10 @@ class LocalHost(unittest.TestCase):
         self.assertEqual(s["latest"]["action"], "bootstrap")
         self.assertEqual(s["latest"]["phase"], "applied")
         self.assertEqual(self.command("./lg","whoami")["result"]["subject"], "local-owner")
-        self.assertTrue(self.command("./lg","why","uninstall")["result"]["allowed"])
+        decision = self.command("./lg","why","uninstall")["result"]
+        self.assertTrue(decision["allowed"])
+        self.assertIn("确认",decision["reason"])
+        self.assertNotIn("已完成",decision["reason"])
         self.assertTrue(self.command("bash","build/local.sh","up")["result"]["reused"])
         for name in ("live","ready","startup"):
             self.assertTrue(self.request("/health/"+name,auth=False)["ok"])

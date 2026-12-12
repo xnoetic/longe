@@ -78,7 +78,8 @@ async function run() {
     const a = state?.actions?.find(e => e.action === arg)
     if (!a || typeof a.allowed !== 'boolean' || !Object.hasOwn(errors, a.code))
       throw new Failure('INVALID_COMMAND')
-    return reply('OK', { action: arg, allowed: a.allowed, reason: errors[a.code], code: a.code })
+    const reason = a.allowed ? '当前允许此操作，仍需在应用管理中确认。' : errors[a.code]
+    return reply('OK', { action: arg, allowed: a.allowed, reason, code: a.code })
   }
   return reply('OK', await session.api(cmd === 'api' && arg === 'state' ? '/api/state' : '/api/whoami'))
 }
