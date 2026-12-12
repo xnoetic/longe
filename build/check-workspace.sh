@@ -24,7 +24,7 @@ python3 build/check-docs.py
 )
 python3 -B board/board.py check
 python3 -B board/private.py --check
-python3 build/check-python.py board/tests 'test_*.py' "$report/board.json"
+python3 -B build/check-board.py
 npm --prefix tests/browser ci --prefer-offline --ignore-scripts --no-audit --no-fund
 node --test --test-reporter=junit --test-reporter-destination="$report/docs-browser.xml" tests/browser/docs.test.mjs || {
   head -c 4100 "$report/docs-browser.xml" >&2

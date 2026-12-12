@@ -10,7 +10,7 @@ from support import HERE, board, template
 # vmap 代码里写死的键：seed 是默认档，public 是 release_progress 判定「能不能关闭」的那一档
 SIX_KEYS = ["seed", "obligation", "scoped", "public", "bridged", "mature"]
 ZH_LABELS = ["提出", "语义定稿", "已实现", "验收通过", "形式化对拍通过", "稳定"]
-SPEC = HERE.parents[3] / "method" / "semantic-package.md"  # 复制进项目后没有这份文档，相关用例跳过
+SPEC = HERE / "xp-progress.md"  # Pinned, independently authored XP progress contract
 
 
 class ConfigTemplate(unittest.TestCase):
@@ -95,7 +95,6 @@ class ConfigTemplate(unittest.TestCase):
         )
 
 
-@unittest.skipUnless(SPEC.is_file(), "没有找到 method/semantic-package.md：这个用例只在 xp 仓库里跑")
 class StillMatchesTheSpec(unittest.TestCase):
     """脚本里的阶段名、状态名和规格文档（method/semantic-package.md）逐字一致，防止两边漂开。"""
 

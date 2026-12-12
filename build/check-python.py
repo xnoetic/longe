@@ -1,4 +1,4 @@
-"""Run an explicit unittest suite and persist its real test counts. Optional XP skips stay visible."""
+"""Run an explicit unittest suite. A missing or skipped test fails the private gate."""
 import json
 import os
 import sys
@@ -15,11 +15,9 @@ report = {
     "failed": len(result.failures) + len(result.errors) + len(result.unexpectedSuccesses),
     "skips": [test.id() for test, reason in result.skipped],
 }
-if result.skipped and directory != "board/tests":
-    report["pass"] = False
-if any(not test.startswith(("test_config.", "test_integration.")) for test in report["skips"]):
+if result.skipped:
     report["pass"] = False
 Path(target).write_text(json.dumps(report, indent=2) + "\n")
-print(f"{directory}: {report['tests']} discovered, {len(report['skips'])} optional XP skips")
+print(f"{directory}: {report['tests']} discovered, {len(report['skips'])} skipped")
 if not report["pass"]:
     raise SystemExit(1)
