@@ -122,6 +122,42 @@ public sealed class OperationScenarios : IDisposable
         Assert.Equal("第一章",service.Export().Text);
     }
 
+    [Fact]
+    public async Task A29_DivergentDraftDoesNotTurnUncertainOutcomeIntoAReceiptOnRestart()
+    {
+        var before = await AtEight("A-29");
+        var request = For(before,"upgrade");
+        probe.Hold = true;
+        var attempt = service.ApplyAsync(request);
+        await probe.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var registryFile = Path.Combine(home,DevelopmentProfile.Registry);
+        var observed = File.ReadAllBytes(registryFile);
+
+        // Model an inconsistent backup restored by the user at the point of interruption.
+        // Without a matching snapshot, neither a retry nor a failed receipt is justified.
+        var different = service.Export() with { Revision=2, Text="来自另一份备份" };
+        DevelopmentProfile.Store(home,DevelopmentProfile.Draft,different);
+        var recoveryProbe = new ControlledProbe();
+        var restarted = new HostService(home,Bundles,recoveryProbe);
+        await restarted.StartAsync();
+        await restarted.StartAsync();
+        var pending = restarted.Find(request.RequestId);
+        Assert.Equal(("PENDING","reconciling"),(pending.Code,pending.Phase));
+        Assert.Equal(pending,restarted.State().Pending);
+        Assert.Equal(pending,await restarted.ApplyAsync(request));
+        var busy = await Assert.ThrowsAsync<HostError>(() => restarted.ApplyAsync(For(before,"disable")));
+        Assert.Equal("PENDING",busy.Code);
+        Assert.DoesNotContain(restarted.State().Actions,a => a.Allowed);
+        Assert.Equal(0,recoveryProbe.Calls);
+        Assert.Equal(before.ReceiptCount,restarted.State().ReceiptCount);
+        Assert.Equal(before.Generation,restarted.State().Generation);
+        probe.Resume.SetResult(true);
+        var stale = await Assert.ThrowsAsync<HostError>(() => attempt);
+        Assert.Equal("STALE",stale.Code);
+        Assert.Equal(different,restarted.Export());
+        Assert.Equal(observed,File.ReadAllBytes(registryFile));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

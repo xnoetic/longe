@@ -71,6 +71,15 @@ public sealed partial class HostService(string home, string packages, IStartupPr
             new Plan(new Offer(action,true,"OK",candidate.Version,candidate.Digest),candidate);
     }
 
+    // A query must never imply an application is still starting if its preconditions have
+    // diverged. Project the unresolved operation without changing the persisted evidence.
+    private static Receipt? Outstanding(Registry? snapshot, Draft? draft)
+    {
+        if (snapshot?.Pending is not { } intent) return null;
+        return snapshot.CanReconcile(intent) && draft != null && Hash(draft) == intent.DraftHash ?
+            intent.Operation : intent.Operation with { Phase="reconciling" };
+    }
+
     public HostState State()
     {
         lock (gate)
@@ -89,7 +98,7 @@ public sealed partial class HostService(string home, string packages, IStartupPr
             var view = invalid ? "diagnostics" : r!.Pending != null ? "management" : Lifecycle.Startup(r.State);
             return new HostState(invalid ? "diagnostics" : r!.State,view,pkg?.Version,r?.Generation,r?.Revision,
                 VerifiedPackage.Publisher,VerifiedPackage.Fingerprint,pkg?.Digest,data,offers,diagnostic,
-                r?.Receipts.Length ?? 0,r?.Receipts.LastOrDefault(),r?.Pending?.Operation);
+                r?.Receipts.Length ?? 0,r?.Receipts.LastOrDefault(),Outstanding(r,draft));
         }
     }
 
@@ -98,7 +107,8 @@ public sealed partial class HostService(string home, string packages, IStartupPr
         lock (gate)
         {
             var r = Required();
-            if (r.Pending?.Operation is { } pending && pending.RequestId == requestId) return pending;
+            if (r.Pending != null && Outstanding(r,Content()) is { } pending &&
+                pending.RequestId == requestId) return pending;
             return r.Receipts.LastOrDefault(x => x.RequestId == requestId) ?? throw new HostError("PENDING",404);
         }
     }

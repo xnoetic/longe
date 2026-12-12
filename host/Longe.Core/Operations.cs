@@ -103,7 +103,8 @@ public sealed partial class HostService
             var r = Required();
             var fingerprint = Hash(input);
             var replay = Existing(r,input,fingerprint);
-            if (replay != null) return replay;
+            if (replay != null)
+                return replay.Code == "PENDING" ? Outstanding(r,Content())! : replay;
             draft = ReadDraft();
             var installed = Installed(r);
             if (r.State == "active" && installed == null) throw new HostError("READ_ONLY");
