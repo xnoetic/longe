@@ -489,7 +489,7 @@ export class Doc {
     return { pathId, index };
   }
 
-  addPulse({ pathId, begin = 3, cycle = 5, t0 = 0.2, t1 = 1.2, color = '#1A4480' }) {
+  addPulse({ pathId, begin = 3, cycle = 5, t0 = 0.2, t1 = 1.2, color = tone('navy').strong }) {
     const cn = cycle;
     const keyTimes = keyTimesFor(t0, t1, cn).join(';');
     this.pulses.push(

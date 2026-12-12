@@ -77,20 +77,22 @@ test('AA：浅色与深色的「文字 / 底色」组合都 ≥ 4.5:1', () => {
 });
 
 test('深色规则：只为用到的颜色生成，两个上下文各一份', () => {
-  const colors = collectColors('<rect fill="#FFFFFF" stroke="#94A3B8"/><text fill="#1a4480">…</text>');
+  const accent = TONES.navy.strong.toUpperCase();
+  const colors = collectColors('<rect fill="#FFFFFF" stroke="#94A3B8"/><text fill="' + accent.toLowerCase() + '">…</text>');
   // 按用法分开收集：图形填充 / 文字填充 / 描边
-  assert.deepEqual(colors, { textFill: ['#1A4480'], shapeFill: ['#FFFFFF'], stroke: ['#94A3B8'] });
+  assert.deepEqual(colors, { textFill: [accent], shapeFill: ['#FFFFFF'], stroke: ['#94A3B8'] });
 
   const css = buildDarkCss(colors);
   assert.match(css, /^html\.dark svg\.dg\.dg-inline /);
   assert.match(css, /:not\(text\):not\(tspan\)\[fill="#FFFFFF"\]\{fill:#1E242F\}/);
-  assert.match(css, /text\[fill="#1A4480"\]\{fill:/);
+  const textRule = 'text[fill="' + accent + '"]{fill:' + darkFor(accent, 'text') + '}';
+  assert.equal(css.split(textRule).length - 1, 2);
   assert.match(css, /\[stroke="#94A3B8"\]\{stroke:#7C8899\}/);
   assert.match(css, /@media \(prefers-color-scheme:dark\)\{svg\.dg:not\(\.dg-inline\) /);
   // 没在图上出现的颜色不生成规则（控制体积）
   assert.ok(!css.includes('#FDEEEC'), '未用到的颜色不应生成规则');
   // 文字不当图形、图形不当文字
-  assert.ok(!/^html\.dark svg\.dg\.dg-inline :not\(text\):not\(tspan\)\[fill="#1A4480"\]/.test(css));
+  assert.ok(!css.includes(':not(text):not(tspan)[fill="' + accent + '"]'));
   // 深色下阴影/箭头不能留浅色
   assert.ok(!/fill-opacity/.test(css));
 });

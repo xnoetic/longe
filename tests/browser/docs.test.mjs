@@ -1,0 +1,63 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { chromium } from 'playwright-core'
+import { root } from '../../tools/lg/client.mjs'
+
+const docs = join(root,'docs-site')
+const resolve = createRequire(join(docs,'package.json')).resolve
+const {preview} = await import(pathToFileURL(resolve('vite')).href)
+const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  '/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/opt/google/chrome/google-chrome',
+  '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
+
+test('Private handbook: follow the real links, load the three generated diagrams and glossary', async t => {
+  assert.ok(chrome,'System Chrome required')
+  const site = await preview({ root:docs, configFile:false, logLevel:'error',
+    preview:{host:'127.0.0.1',open:false,port:0} })
+  t.after(() => site.close())
+  const origin = 'http://127.0.0.1:' + site.httpServer.address().port
+  const browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  t.after(() => browser.close())
+  const page = await browser.newPage({viewport:{width:1280,height:900},locale:'zh-CN',reducedMotion:'reduce'})
+  const errors = []
+  page.on('pageerror',e => errors.push(e.name))
+  page.setDefaultTimeout(12000)
+  await page.route('**/*',route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue()
+    errors.push('External request')
+    return route.abort()
+  })
+  await page.goto(origin)
+  const heading = text => page.getByRole('heading',{name:text,level:1,exact:true}).waitFor()
+  await heading('Longe 开发手册')
+  await page.locator('a[href="#/flows"]').filter({visible:true}).first().click()
+  await heading('工作台的三条路径')
+  for (const [path,title] of [['startup','首次启动与恢复'],['retention','主动移除与再次添加'],['receipts','两个窗口同时管理']]) {
+    await page.locator('a[data-internal]').filter({hasText:title}).first().click()
+    await heading(title)
+    assert.equal(new URL(page.url()).hash,'#/flows/'+path)
+    const diagram = page.locator('figure[data-dg-diagram]')
+    await diagram.scrollIntoViewIfNeeded()
+    await page.waitForFunction(() => {
+      const stage = document.querySelector('figure[data-dg-diagram] .dg-stage')
+      return Boolean(stage && (stage.querySelector('svg') || stage.querySelector('img')?.naturalWidth))
+    })
+    if (path === 'startup') {
+      await page.screenshot({path:join(root,'artifacts/verification/handbook.png')})
+      await page.setViewportSize({width:390,height:844})
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+      await page.screenshot({path:join(root,'artifacts/verification/handbook-mobile.png')})
+      await page.setViewportSize({width:1280,height:900})
+    }
+    await page.goBack()
+    await heading('工作台的三条路径')
+  }
+  await page.locator('a[data-internal]').filter({hasText:'术语'}).first().click()
+  await heading('术语')
+  await page.getByText('安装代次',{exact:true}).first().waitFor()
+  assert.deepEqual(errors,[])
+})
