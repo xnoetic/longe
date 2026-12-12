@@ -110,6 +110,9 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   })
   const page = await pageWithTicket(context,take(),'#openPanel')
   const editor = workbench(page).locator('#draft')
+  assert.equal(await page.locator('#app').getAttribute('sandbox'),'allow-scripts allow-forms')
+  const policy = (await context.request.get(origin + '/')).headers()['content-security-policy']
+  assert.match(policy,/form-action 'none'/)
   await editor.waitFor()
   assert.equal(await editor.inputValue(),'')
   for (const [width,height] of [[1440,900],[1120,700],[820,900],[390,844],[320,640]]) {
@@ -126,7 +129,9 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
   }
   await page.setViewportSize({width:1120,height:700})
   await editor.fill('第一章')
+  const saved = page.waitForResponse(r => r.url() === origin + '/api/draft' && r.request().method() === 'POST')
   await workbench(page).locator('#save').click()
+  assert.equal((await saved).status(),200)
   await workbench(page).getByText('已保存到本机',{exact:true}).waitFor()
   await page.reload()
   await workbench(page).locator('#draft:enabled').waitFor()
