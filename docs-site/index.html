@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>%SITE_NAME%</title>
+    <meta
+      name="description"
+      content="%SITE_DESCRIPTION%"
+    />
+    <meta name="theme-color" id="site-theme-color" content="%THEME_COLOR_LIGHT%" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="%SITE_NAME%" />
+    <meta
+      property="og:description"
+      content="%SITE_DESCRIPTION%"
+    />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <script>
+      /* 首帧之前定好主题：深色下刷新不会先闪白。偏好存 localStorage 的 docs-theme（system / light / dark）。
+         %…% 占位由 vite.config.ts 里的插件在构建时换成 site.config.json 的值。 */
+      (function () {
+        var KEY = 'docs-theme'
+        var mode = 'system'
+        try {
+          var saved = localStorage.getItem(KEY)
+          if (saved === 'light' || saved === 'dark' || saved === 'system') mode = saved
+        } catch (error) {
+          /* 隐私模式读不到 localStorage 时按系统处理 */
+        }
+        var dark =
+          mode === 'dark' ||
+          (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        var root = document.documentElement
+        if (dark) root.classList.add('dark')
+        root.dataset.theme = mode
+        root.style.colorScheme = dark ? 'dark' : 'light'
+        var meta = document.getElementById('site-theme-color')
+        if (meta) meta.setAttribute('content', dark ? '%THEME_COLOR_DARK%' : '%THEME_COLOR_LIGHT%')
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,62 @@
+{
+  "name": "Longe 开发手册",
+  "mark": "L",
+  "description": "工作台如何安装、恢复和移除，用户内容与授权在什么时候发生变化。",
+  "footer": "Longe 私有开发文档 · 以当前分支的语义包与验证记录为准",
+  "themeColor": {
+    "light": "#28493F",
+    "dark": "#17231F"
+  },
+  "collections": [
+    {
+      "id": "flows",
+      "title": "业务流转",
+      "tagline": "从首次启动、恢复工作台到多个窗口同时操作。",
+      "layout": "flow"
+    },
+    {
+      "id": "glossary",
+      "title": "术语",
+      "tagline": "从项目和宿主词表自动生成，列出概念的边界与反例。"
+    },
+    {
+      "id": "modules",
+      "title": "模块",
+      "tagline": "查看产品范围、宿主职责和验证状态。"
+    }
+  ],
+  "semantics": {
+    "dir": "../semantics",
+    "glossaryPage": "content/glossary/index.md"
+  },
+  "symbols": {
+    "marker": "sym:",
+    "sourceDirs": [
+      "../formal/Formal",
+      "../host"
+    ],
+    "extensions": [
+      ".cs",
+      ".ts",
+      ".tsx",
+      ".js",
+      ".mjs",
+      ".py",
+      ".go",
+      ".java",
+      ".kt",
+      ".rs",
+      ".sql",
+      ".lean"
+    ],
+    "ignoreDirs": [
+      "node_modules",
+      "bin",
+      "obj",
+      "dist",
+      "build",
+      "target",
+      ".git"
+    ]
+  }
+}

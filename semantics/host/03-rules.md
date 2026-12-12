@@ -2,6 +2,8 @@
 
 [场景](02-scenarios.md) · [状态表](specs/lifecycle.json) · [验收样例](06-acceptance.md)
 
+各主线的流程图由[首次启动与恢复](specs/startup.diagram.json)、[主动移除与再次添加](specs/retention.diagram.json)和[双窗操作](specs/receipts.diagram.json)三份规格生成。状态判定以本页和状态表为准。
+
 以下为拟定规则和待证明的性质。表格检查只验证提案内部是否一致，不表示已有实现或形式化证明。
 
 ## 两个不同的问题
