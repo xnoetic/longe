@@ -18,9 +18,9 @@
 
 这条路径要在没有模型、账号、网络和第三方商店的机器上成立。[查看第一批验收样例](semantics/host/06-acceptance.md)
 
-[![独立应用管理页的恢复流程设计稿](docs/assets/recovery.svg)](semantics/host/05-ui.md)
+[![Longe 工作台开发版实拍](docs/assets/m1-workbench.png)](docs/m1-start.md)
 
-*独立应用管理页面的静态设计稿。工作台不能启动时，恢复入口依然可用。*
+*从 Longe 启动器打开的本机工作台。查看[独立恢复页面实拍](docs/assets/m1-recovery.png)、[窄屏工作台](docs/assets/m1-workbench-mobile.png)和[设计稿](semantics/host/05-ui.md)。*
 
 ## 构建次序
 
