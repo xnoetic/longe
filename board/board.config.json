@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "products": [
+    {
+      "key": "default",
+      "label": {
+        "en": "Default",
+        "zh": "默认"
+      }
+    }
+  ],
+  "closure_tiers": [
+    {
+      "key": "seed",
+      "label": {
+        "en": "Proposed",
+        "zh": "提出"
+      },
+      "color": "#94a3b8",
+      "trigger": {
+        "en": "Main line written into the scenario file",
+        "zh": "主线已写进场景文件"
+      }
+    },
+    {
+      "key": "obligation",
+      "label": {
+        "en": "Semantics settled",
+        "zh": "语义定稿"
+      },
+      "color": "#38bdf8",
+      "trigger": {
+        "en": "Terms, scenarios and rules settled by a human ruling; open questions for this line cleared; rules marked for formalization list the properties to prove, and their models and vectors are merged",
+        "zh": "词、场景、规则经人裁定，这条主线相关的待裁定清单已清空；标了「要形式化」的规则写明了要证的性质，模型和向量已合入"
+      }
+    },
+    {
+      "key": "scoped",
+      "label": {
+        "en": "Implemented",
+        "zh": "已实现"
+      },
+      "color": "#a78bfa",
+      "trigger": {
+        "en": "Code and unit tests merged",
+        "zh": "代码和单元测试已合入"
+      }
+    },
+    {
+      "key": "public",
+      "label": {
+        "en": "Acceptance passed",
+        "zh": "验收通过"
+      },
+      "color": "#fdba74",
+      "trigger": {
+        "en": "Acceptance examples for every scenario under this line replay green",
+        "zh": "这条主线下所有场景的验收样例回放通过"
+      }
+    },
+    {
+      "key": "bridged",
+      "label": {
+        "en": "Formally cross-checked",
+        "zh": "形式化对拍通过"
+      },
+      "color": "#2dd4bf",
+      "trigger": {
+        "en": "Every property listed in the semantic package is proved, the vectors replay identically on the real implementation, and the axiom audit passes; lines with no such rules skip this stage",
+        "zh": "语义包里列出的性质全部证完，向量在真实实现上回放一致，公理审计通过；没有这类规则的主线跳过这一步"
+      }
+    },
+    {
+      "key": "mature",
+      "label": {
+        "en": "Stable",
+        "zh": "稳定"
+      },
+      "color": "#34d399",
+      "trigger": {
+        "en": "No defect rework for a period after go-live; the project decides how long",
+        "zh": "上线后一段时间没有因缺陷返工；多长时间由项目定"
+      }
+    }
+  ],
+  "formal_levels": [
+    {
+      "key": "none",
+      "label": {
+        "en": "No automation",
+        "zh": "无自动化"
+      }
+    },
+    {
+      "key": "sop",
+      "label": {
+        "en": "Has SOP / runbook",
+        "zh": "有 SOP / runbook"
+      }
+    },
+    {
+      "key": "checked",
+      "label": {
+        "en": "Has CI / tests",
+        "zh": "有自动化测试 / CI"
+      }
+    },
+    {
+      "key": "audited",
+      "label": {
+        "en": "Has monitoring + SLO",
+        "zh": "有监控 / 告警 / SLO"
+      }
+    }
+  ],
+  "focus_quarter": {
+    "label": {
+      "en": "Current focus",
+      "zh": "当前焦点"
+    },
+    "border_color": "#f43f5e",
+    "border_width": 3
+  },
+  "archive_rule": {
+    "after_mature_days": 30,
+    "opacity": 0.35
+  },
+  "ui": {
+    "title": {
+      "en": "Vibe Region Map",
+      "zh": "Vibe Region Map"
+    },
+    "default_lang": "zh"
+  }
+}

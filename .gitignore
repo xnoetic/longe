@@ -1,0 +1,26 @@
+# Local builds and per-user state
+**/bin/
+**/obj/
+**/TestResults/
+**/__pycache__/
+*.pyc
+*.user
+*.suo
+.DS_Store
+.idea/
+.vs/
+artifacts/
+.longe/
+.env
+.env.local
+*.pem
+*.key
+*.pfx
+*.p12
+*.db
+*.db-shm
+*.db-wal
+node_modules/
+docs-site/dist/
+docs-site/public/board/
+docs-site/*.tsbuildinfo

@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Render a GitHub-readable private view of XP's canonical board, with no network."""
+from pathlib import Path
+import argparse
+import json
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGE = ROOT / "docs" / "board.md"
+TASKS = (
+    ("XP 文档、看板与统一验证", "工程基础"),
+    ("Lean 生命周期与回放", "R-1 至 R-5"),
+    ("独立管理入口与调试工具", "S-1、S-2、S-4"),
+    ("随附签名包和离线首装", "S-1"),
+    ("恢复、停用、卸载和重装", "S-2、S-3"),
+    ("双窗口回执和整体回放", "S-4"),
+)
+
+
+def cell(value):
+    return str(value or "—").replace("|", r"\|").replace("\n", " ")
+
+
+def read_board():
+    result = subprocess.run(
+        [sys.executable, "-B", "board/board.py", "status", "--json"],
+        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    if result.returncode:
+        raise SystemExit(result.stderr or result.stdout)
+    return json.loads(result.stdout)
+
+
+def render(data):
+    lines = [
+        "# Longe · 私有进度看板", "",
+        "[全局规划](global-plan.md) · [GitHub 里程碑](https://github.com/xnoetic/longe/milestone/1) · "
+        "[宿主验收](../semantics/host/06-acceptance.md) · [裁定记录](../semantics/decisions.md)", "",
+        "本页从当前分支的 XP 语义包生成。场景通过验收后再计入完成，代码提交和 Issue 状态单独跟踪。", "",
+        "## 里程碑", "", "| 阶段 | 目标 | 状态 | 场景验收 |", "| --- | --- | --- | --- |",
+    ]
+    sections = []
+    for milestone in data["milestones"]:
+        flows = milestone["mainlines"]
+        cases = [s for line in flows for s in line["scenarios"]]
+        passed = sum(s["status"] == "完成" for s in cases)
+        count = f"{passed} / {len(cases)}" if cases else "待拆分"
+        lines.append(f"| {milestone['key']} | {cell(milestone['name'])} | {milestone['status']} | {count} |")
+        for line in flows:
+            src = "../semantics/" + line["module"]
+            sections.extend([
+                "", f"### {line['ref']}　{line['title']}", "",
+                f"**{line['stage']}**　{cell(line['note'])}", "",
+                f"[场景]({src}/02-scenarios.md) · [规则]({src}/03-rules.md) · [进度原文]({src}/progress.md)", "",
+                "| 场景 | 状态 | 当前说明 |", "| --- | --- | --- |",
+            ])
+            for s in line["scenarios"]:
+                sections.append(f"| S-{s['num']} {cell(s['title'])} | {s['status']} | {cell(s['note'])} |")
+    lines.extend(["", "## 主线", *sections, "", "## M1 的 GitHub 任务", "",
+                  "| Issue | 验收范围 |", "| --- | --- |"])
+    for number, (title, scope) in enumerate(TASKS, 1):
+        lines.append(f"| [#{number} {title}](https://github.com/xnoetic/longe/issues/{number}) | {scope} |")
+    lines.extend(["", "更新场景后运行 `python3 board/private.py`。使用 `--check` 检查本页是否与语义包一致。", ""])
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    page = render(read_board())
+    if args.check:
+        if not PAGE.exists() or PAGE.read_text(encoding="utf-8") != page:
+            raise SystemExit("看板与语义包不一致，运行 python3 board/private.py 后提交文档。")
+    else:
+        PAGE.write_text(page, encoding="utf-8")
+    print("OK", PAGE.relative_to(ROOT))

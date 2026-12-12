@@ -4,7 +4,7 @@
 
 [全局规划](docs/global-plan.md) · [构建顺序](docs/build-order.md) · [应用管理与多窗口](docs/host.md) · [Longe Agent 与内置教程](docs/agent.md) · [独立应用](docs/apps.md) · [交互原型](https://docs.xnoetic.com/longe-cordis-demo/)
 
-已按 XP 开始 M1。查看[里程碑](semantics/milestones.md)、[宿主进度](semantics/host/progress.md)和[首批任务](https://github.com/xnoetic/longe/issues)。下文是产品目标。原型使用合成数据，安装、签名、支付和 Agent 调用均为演示。
+已按 XP 开始 M1。查看[私有进度看板](docs/board.md)、[宿主进度](semantics/host/progress.md)和[首批任务](https://github.com/xnoetic/longe/milestone/1)。下文是产品目标。原型使用合成数据，安装、签名、支付和 Agent 调用均为演示。
 
 ## 第一件要做的事
 

@@ -35,7 +35,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 | ⑤ | 本地运行 | `build/` | `bash build/local.sh up` | 待搭建 |
 | ⑥ | 一条命令验证 | `build/` | `bash build/verify.sh` | 待搭建 |
 | ⑦ | 本文件 | 仓库根 | 每项变更自查 | 已搭建 |
-| ⑧ | 私有看板 | [里程碑](semantics/milestones.md)、[场景进度](semantics/host/progress.md) | 由语义包生成 | 进度已建，脚本待引入 |
+| ⑧ | [私有看板](docs/board.md) | [使用说明](board/README.md)、[场景进度](semantics/host/progress.md) | `python3 board/board.py check`、`status`、`set`，随后 `python3 board/private.py` | 仓库内可读，vmap 仅本机渲染 |
 | ⑨ | 发行 | `deploy/`、`delivery/` | 按 XP 发行、交付规范另行授权 | 暂缓，未发布、未演练 |
 
 按 D-7 调整 XP 立项顺序，先做私有文档、看板和 M1。公开 Pages、演示部署及回滚不在本轮授权内。其余项目按实际验证逐项更新。引入脚本前不声称这些命令已经可执行。
@@ -87,5 +87,6 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 | 资源 | xp 提交 | 复制到 | 改了什么 |
 | --- | --- | --- | --- |
 | `foundation/agents-md` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `AGENTS.md` | 按 Longe 的项目范围和 D-7 调整 |
+| `foundation/board` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `board/` | 保留脚本和测试，新增 GitHub 可读的私有视图 |
 
 复制来的代码里成熟的通用改进，可以按 xp 的 `harvest` 技能收回 xp。
