@@ -163,7 +163,7 @@ def browser():
     if any(layout.get(k) != val for k,val in workspace_checks.items()):
         raise ValueError("Incomplete workspace evidence")
     expected = {"hostSha256": steps["host-build"]["evidence"]["hostSha256"],
-                "platform":"linux","appVersion":"1.0.0","launchers":["Longe","应用管理"],
+                "platform":sys.platform,"appVersion":"1.0.0","launchers":["Longe","应用管理"],
                 "noProject":True,"emptyAfterCancel":True,"installReceipts":1,"externalRequests":0,
                 "preservedDisabled":True,"restoredAfterEnable":True,"physicalCheck":False,"nativeOpener":False}
     if (any(prepared.get(key) != val for key,val in expected.items())
@@ -255,6 +255,8 @@ if steps["cordis-runtime"]["ok"]:
     storage = steps["cordis-runtime"]["evidence"]["dotnet"]["storage"]
     if storage["procfd"] == "unmapped-proc-refused":
         result["outsideScope"].append("successful fallback via root-owned procfs")
+    if storage["procfd"] == "linux-only":
+        result["outsideScope"].append("Linux procfs directory protection")
     if storage["socket"] == "socket-inode":
         result["outsideScope"].append("live Unix socket bind")
 if steps["browser"]["ok"]:

@@ -186,7 +186,7 @@ M1 的 9 个场景中 **8 个已通过**。S-5 按[运行时边界](cordis-confo
 - [本机启动与 HTTP](../tests/host/test_local_host.py)、[真实浏览器](../tests/browser/entry.test.mjs)对应 `acceptance.json`、`entry.json`、`recovery.json`、`consumer.json`、`prepared.json`、`layout.json`、`loopback.xml`、`browser.xml` 和截图。
 - [应用与隔离](../tests/Longe.Host.Tests/CenterScenarios.cs)、[服务交接](../tests/Longe.Host.Tests/InjectedServiceTests.cs)、[时序与失败恢复](../tests/Longe.Host.Tests/OperationScenarios.cs)对应 `host.trx`。`model.trx` 另查向量回放数量。
 - [旧运行时](../build/verify-cordis.py)对应 `cordis.json`、各工程 TRX、`cordis-parity.xml`、`upstream-browser.xml`、`cordis-console.xml`、`console-recovery.json`、`cordis-console.png` 和 `cordis-restored.png`。`cordis-lean.json` 另查编译器与公理检查。
-- 本机文件边界见 `cordis.json` 的 `dotnet.storage`。当系统禁止创建 Unix 通信端点时，测试用真实的套接字文件验证拒读。若 Linux 将 `/proc` 和 `/proc/self` 的所有者都显示为未映射的 UID 65534，还要验证原生路径设置私有权限成功、强制兼容路径被拒且目标保持原状。此时未验证受信 procfs 上的兼容路径成功，也未绑定通信端点。
+- 本机文件边界见 `cordis.json` 的 `dotnet.storage`。当系统禁止创建 Unix 通信端点时，测试用真实的套接字文件验证拒读。若 Linux 将 `/proc` 和 `/proc/self` 的所有者都显示为未映射的 UID 65534，还要验证原生路径设置私有权限成功、强制兼容路径被拒且目标保持原状。此时未验证受信 procfs 上的兼容路径成功，也未绑定通信端点。macOS 没有这条兼容路径，`procfd` 记为 `linux-only`，这次运行不说明该路径是否正确。
 
 [原单应用报告](https://github.com/xnoetic/longe/blob/4d59b84ee14f9e7d0a593089b114dc038a3a8637/docs/m1-verification.md)只说明早期开发过程。原型、样例包、静态设计稿和早期通过数均不计入本轮放行。
 

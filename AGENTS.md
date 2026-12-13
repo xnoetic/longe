@@ -33,7 +33,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 | ③ | 形式化验证 | `formal/` | 本机运行 `bash formal/gate/model-check.sh`（只核对模型）和 `bash formal/gate/formal-gate.sh`（门禁） | 宿主生命周期、向量回放及公理审计 |
 | ④ | 调试 CLI | [命令表](tools/lg/README.md) | `./lg doctor`、`./lg why upgrade` | 本机调试命令，写操作需显式确认 |
 | ⑤ | 本地运行 | [使用说明](docs/m1-start.md) | `bash build/local.sh up --open` | 回环调试版，独立启动器和管理页 |
-| ⑥ | 一条命令验证 | [本机环境](docs/m1-start.md#本机验收) · [证据范围](docs/m1-verification.md) | 在会话本机的 Linux 环境运行 `bash build/verify.sh` | 读取 `artifacts/verification/result.json`，核对系统、架构、提交、工作区状态与未覆盖项 |
+| ⑥ | 一条命令验证 | [本机环境](docs/m1-start.md#本机验收) · [证据范围](docs/m1-verification.md) | 在会话本机的 Linux 或 macOS 环境运行 `bash build/verify.sh` | 读取 `artifacts/verification/result.json`，核对系统、架构、提交、工作区状态与未覆盖项 |
 | ⑦ | 本文件 | 仓库根 | 每项变更自查 | 已搭建 |
 | ⑧ | [进度看板](docs/board.md) | [使用说明](board/README.md)、[场景进度](semantics/host/progress.md) | `python3 board/board.py check`、`status`、`set`，随后 `python3 board/private.py` | 仓库内可读，vmap 仅本机渲染 |
 | ⑨ | 发行 | `deploy/`、`delivery/` | 按 XP 发行、交付规范另行授权 | 暂缓，未发布、未演练 |
@@ -66,7 +66,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 
 全文见 xp 的 `method/development-discipline.md`，这里是要点：
 
-- **验证只在本机做，不投递 calltable。** 按 [D-20](semantics/decisions.md)，构建、单测、门禁和 Lean 都在当前会话本机运行。在仓库根运行 `bash build/verify.sh` 或 `./lg verify --write`。证据写本机、操作系统、架构、提交和工作区状态，不写作业号或主机组。完整检查要求 Linux，包含目录保护、独立控制台和 vmap 渲染。其他系统可分项运行，跑不了的写「本机未验证」。地址、令牌、密钥路径不写进仓库。
+- **验证只在本机做，不投递 calltable。** 按 [D-20](semantics/decisions.md)，构建、单测、门禁和 Lean 都在当前会话本机运行。在仓库根运行 `bash build/verify.sh` 或 `./lg verify --write`。证据写本机、操作系统、架构、提交和工作区状态，不写作业号或主机组。完整检查在 Linux 或 macOS 上运行，包含独立控制台和 vmap 渲染。依赖 Linux procfs 的目录保护只在 Linux 上验证，macOS 的结果把它列进 `outsideScope`。其他系统可分项运行，跑不了的写「本机未验证」。地址、令牌、密钥路径不写进仓库。
 - **不用 GitHub Actions。** 不建 `.github/workflows/`；确实绕不开时先问负责人。
 - **什么直接推，什么开 PR。** 文档改动和简单的代码改动，验证通过后直接推 `origin/main`；整块功能或一个里程碑的实现才开 PR。拿不准就开 PR。跟着功能走的语义包和流转页改动，和代码放在同一个 PR 里。
 - **worktree 用完就清。** 分支推到远端或合入后立刻删本地 worktree，不等 PR 合并；清之前确认没有未提交、未推送的东西。收尾时 `git worktree list` 自查。不是自己建的不动。

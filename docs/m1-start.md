@@ -69,7 +69,7 @@ export LONGE_DEV_PREBUILT=1
 
 ## 本机验收
 
-在当前会话的 Linux 本机准备 Git、.NET 10 SDK、Node.js 24+ 和 npm、Python 3.11+、Lean 4.24.0 与 Lake、Chrome 或 Chromium。浏览器不在常用位置时，用 `CHROME_BIN` 指向可执行文件。首次运行要能恢复 NuGet 和 npm 锁定依赖。若机器限制并行构建，可设置 `DOTNET_PROCESSOR_COUNT=1`。
+在当前会话的 Linux 或 macOS 本机准备 Git、.NET 10 SDK、Node.js 24+ 和 npm、Python 3.11+、Lean 4.24.0 与 Lake、Chrome 或 Chromium。浏览器不在常用位置时，用 `CHROME_BIN` 指向可执行文件。macOS 上默认使用「应用程序」里的 Chrome 或 Chromium。首次运行要能恢复 NuGet 和 npm 锁定依赖。若机器限制并行构建，可设置 `DOTNET_PROCESSOR_COUNT=1`。
 
 从干净检出的仓库根目录运行以下命令。只使用隔离的测试档案和合成数据。
 
@@ -77,6 +77,6 @@ export LONGE_DEV_PREBUILT=1
 bash build/verify.sh
 ```
 
-也可运行 `./lg verify --write`。未加 `--write` 时仅预览。完整检查包含 Linux 专用的文件权限、控制台和看板渲染用例。其他平台可以按[仓库约定](../AGENTS.md)单独检查可运行的部分。
+也可运行 `./lg verify --write`。未加 `--write` 时仅预览。完整检查在 Linux 和 macOS 上包含文件权限、控制台和看板渲染用例。依赖 Linux procfs 的目录保护只在 Linux 上验证，macOS 的结果在 `outsideScope` 里列出 `Linux procfs directory protection`。其他平台可以按[仓库约定](../AGENTS.md)单独检查可运行的部分。
 
 读取 `artifacts/verification/result.json`，确认 `pass` 为真、`execution` 为 `local`，核对 `os`、`architecture` 和 `revision`。若 `dirty` 为真，结果还包含未提交的内容。各组证据和未覆盖项分别见 `steps` 和 `outsideScope`。原始报告留在本机。

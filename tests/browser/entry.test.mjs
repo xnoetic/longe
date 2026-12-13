@@ -63,6 +63,16 @@ const text = (page,selector,expected) => page.waitForFunction(
 const row = (page,name) => page.locator('#list article').filter({has:page.getByRole('heading',{name,exact:true})})
 // A-35. Parked and side documents stay mounted. Locate the visible main document explicitly.
 const frame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
+// Pages of one context share a headless window, and the last viewport change sized it. On macOS,
+// mouse input outside that window never reaches a sandboxed application frame.
+async function fitWindow(page) {
+  if (process.platform !== 'darwin') return
+  const session = await page.context().newCDPSession(page)
+  try {
+    const {windowId} = await session.send('Browser.getWindowForTarget')
+    await session.send('Browser.setWindowBounds',{windowId,bounds:page.viewportSize()})
+  } finally { await session.detach() }
+}
 const beside = page => page.frameLocator('#surface .appPane[data-slot="side"]:not([hidden]) iframe')
 const menu = (page,name) => row(page,name).getByRole('button',{name:'管理'+name}).click()
 const dialogAction = (page,name) => page.locator('#modal').getByRole('button',{name,exact:true}).click()
@@ -180,7 +190,7 @@ async function writeNote(page,body) {
 }
 
 test('S-1..S-9 / real browser and launcher, synthetic local data, no outside requests', {timeout:180000}, async t => {
-  assert.ok(chrome,'The Linux worker needs a system Chrome or Chromium binary')
+  assert.ok(chrome,'The local machine needs a system Chrome or Chromium binary')
   mkdirSync(report,{recursive:true})
   const dir = mkdtempSync(join(tmpdir(),'longe-browser-'))
   const {run,take} = launcher(dir)
@@ -463,6 +473,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),afterPeer)
   await b.close()
   await editor.bringToFront()
+  await fitWindow(editor)
   await text(editor,'#surface .appPane:not([hidden]) .pageWarning','请复制')
   assert.equal(await draft.inputValue(),'尚未保存')
   await draft.evaluate(async () => {

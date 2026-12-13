@@ -1,10 +1,11 @@
-"""Local Linux runtime verification. No external account, customer data, or production service."""
+"""Local runtime verification. No external account, customer data, or production service."""
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 from xml.etree import ElementTree as ET
 
@@ -57,12 +58,18 @@ def storage_coverage(results):
             raise ValueError(f"Unexpected test coverage: {title}")
         return value
 
+    socket = observed("RegularFileReaderTests.Unix_rejects_socket_as_non_regular",
+                      {"bound-socket", "socket-inode"})
+    procfd = "OwnerOnlyPathTests.Linux_restrictive_creation_checks_procfd_authority_on_older_kernels"
+    if sys.platform != "linux":
+        # There is no procfs fallback outside Linux. The test returns before it reports anything,
+        # so this run says nothing about that path.
+        observed(procfd, {""})
+        return {"socket": socket, "procfd": "linux-only"}
     unmapped = all(Path(name).lstat().st_uid == 65534 for name in ("/proc", "/proc/self"))
     return {
-        "socket": observed("RegularFileReaderTests.Unix_rejects_socket_as_non_regular",
-                           {"bound-socket", "socket-inode"}),
-        "procfd": observed("OwnerOnlyPathTests.Linux_restrictive_creation_checks_procfd_authority_on_older_kernels",
-                           {"unmapped-proc-refused" if unmapped else "trusted-proc-normalized"}),
+        "socket": socket,
+        "procfd": observed(procfd, {"unmapped-proc-refused" if unmapped else "trusted-proc-normalized"}),
     }
 
 
@@ -180,7 +187,7 @@ def verify():
 
 evidence = verify()
 (OUT/"cordis.json").write_text(json.dumps(evidence,indent=2)+"\n")
-print("Cordis Linux gate:", evidence["dotnet"]["passed"], "passed,",
+print("Cordis gate:", evidence["dotnet"]["passed"], "passed,",
       len(evidence["dotnet"]["windowsOnly"]), "Windows-only tests excluded,",
       evidence["dsh"], "DSH reference cases,", sum(evidence["vendorSpecs"].values()),
       "upstream and legacy lifecycle cases, console browser passed.")

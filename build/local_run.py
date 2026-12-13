@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def local_context():
-    if sys.platform != "linux":
-        raise SystemExit("Full Longe verification requires Linux.")
+    if sys.platform not in ("linux", "darwin"):
+        raise SystemExit("Full Longe verification requires Linux or macOS.")
 
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()

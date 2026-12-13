@@ -18,10 +18,14 @@ class LocalVerification(unittest.TestCase):
         expected = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         self.assertEqual(here["execution"], "local")
         self.assertEqual(here["revision"], expected)
-        self.assertEqual(here["os"], "Linux")
+        self.assertIn(here["os"], ("Linux", "Darwin"))
         self.assertTrue(here["architecture"])
         self.assertIs(type(here["dirty"]), bool)
         self.assertNotIn("jobId", here)
+
+    def test_unsupported_system_is_refused(self):
+        with patch("local_run.sys.platform", "win32"), self.assertRaises(SystemExit):
+            local_context()
 
     def test_reject_missing_or_different_evidence(self):
         here = local_context()

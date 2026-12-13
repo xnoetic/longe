@@ -40,8 +40,8 @@
 
 ## 怎样重跑
 
-按[本机环境说明](../../docs/m1-start.md#本机验收)从仓库根在 Linux 本机运行。不同文件系统的实际覆盖见 `cordis.json` 中的 `dotnet.storage`。
+按[本机环境说明](../../docs/m1-start.md#本机验收)从仓库根在 Linux 或 macOS 本机运行。不同文件系统的实际覆盖见 `cordis.json` 中的 `dotnet.storage`。
 
-- `bash build/verify-cordis.sh` 检验来源、运行时工程、8 套 .NET 测试、DSH 对照及浏览器控制台。`cordis.json` 逐项目记数。`upstream-browser.xml` 单列原始规格和旧仓归因。只有固定的 6 个 Windows 用例允许在 Linux 跳过。
+- `bash build/verify-cordis.sh` 检验来源、运行时工程、8 套 .NET 测试、DSH 对照及浏览器控制台。`cordis.json` 逐项目记数。`upstream-browser.xml` 单列原始规格和旧仓归因。只有固定的 6 个 Windows 用例允许在 Linux 和 macOS 跳过。
 - `bash build/cordis-model.sh` 在临时副本编译全部 17 个旧模型。优先使用旧仓的 Lean 4.34.1。只有已装 XP 的 4.24.0 时才启用[兼容转换](../../build/cordis-model.py)，涉及旧库中的字符串、条件定理名称和一处多余的证明步骤。仅在副本中让 5 个私有定理的名字可见。`cordis-lean.json` 记录实际编译器、改动文件和 473 条具名定理的公理检查。旧仓实现锚点留作复核，未重新证明每个锚点与 C# 实现等价。
 - `bash build/verify.sh` 汇总两组检查和应用管理、签名包、双窗、用户数据、模型回放、CLI、文档及看板。每次都核对新生成的报告。单独运行任何一项均不能作为 M1 的放行结论。
