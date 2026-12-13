@@ -848,6 +848,11 @@ public sealed class EffectScope : IAsyncDisposable
                 }
             }
 
+            if (cleanupResidue is null && childCleanupResidue is null)
+            {
+                ReleaseOwnedInjections();
+            }
+
             _cts.Dispose();
             lock (_gate)
             {
@@ -956,6 +961,16 @@ public sealed class EffectScope : IAsyncDisposable
 
             throw new AggregateException("One or more cleanup residue callbacks failed.", failures);
         }
+
+        ReleaseOwnedInjections();
+    }
+
+    // A-33. Child forks share the view. Only the owning activation can release it,
+    // after the last failed cleanup (including child cleanup) has been retried.
+    private void ReleaseOwnedInjections()
+    {
+        var owner = Context.Activation;
+        if (owner is not null && ReferenceEquals(owner.Scope, this)) owner.Injections?.Release();
     }
 
     internal static bool IsInlineCleanupWithin(EffectScope owner)

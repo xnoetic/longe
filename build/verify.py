@@ -76,7 +76,13 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    return {"passed": check_trx("host.trx", 53)}
+    passed = check_trx("host.trx", 58)
+    records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
+    binding = {row.attrib["testName"] for row in records
+               if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
+    if len(binding) < 5:
+        raise ValueError("Missing A-33 injected service identity cases")
+    return {"passed": passed, "injectionCases": len(binding)}
 
 
 def formal():

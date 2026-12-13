@@ -7,10 +7,21 @@ namespace Cordis;
 /// </summary>
 public sealed class PluginHandle : IAsyncDisposable
 {
+    // S-5, A-33. Identity is per activation. A closed view still masks the same keys,
+    // so a retained context can never fall through to a newer provider in the root.
+    internal sealed class InjectionView(IReadOnlySet<Type> keys, Dictionary<Type, object> values)
+    {
+        private Dictionary<Type, object>? _values = values;
+        public bool Declares(Type key) => keys.Contains(key);
+        public object? Read(Type key) => Volatile.Read(ref _values)?.GetValueOrDefault(key);
+        public void Release() => Interlocked.Exchange(ref _values, null);
+    }
+
     internal sealed class Activation(
         long desiredState,
         CleanupCauseSet? inheritedCleanupCauses,
-        ServicePublicationBatch publications)
+        ServicePublicationBatch publications,
+        InjectionView? injections)
     {
         public long DesiredState { get; } = desiredState;
 
@@ -19,6 +30,8 @@ public sealed class PluginHandle : IAsyncDisposable
         public CleanupCauseSet CleanupCauses { get; } = new(inheritedCleanupCauses);
 
         public ServicePublicationBatch Publications { get; } = publications;
+
+        public InjectionView? Injections { get; } = injections;
 
         private readonly object _childrenGate = new();
         private readonly List<(PluginHandle Handle, TaskCompletionSource<Exception?> Outcome)> _children = [];
@@ -115,6 +128,7 @@ public sealed class PluginHandle : IAsyncDisposable
         public long DesiredState { get; } = desiredState;
         public bool Active { get; } = active;
         public bool Restart { get; } = restart;
+        public InjectionView? Injections { get; set; }
         public Activation? DeactivationTarget { get; } = deactivationTarget;
         public Task<Exception?> Predecessor { get; } = predecessor;
         public IDisposable? CleanupCauseLease { get; } = cleanupCauseLease;
@@ -297,8 +311,9 @@ public sealed class PluginHandle : IAsyncDisposable
     internal bool IsCurrent(ReconcileRequest request)
         => IsCurrent(request.DesiredState);
 
-    private Task Activate(long desiredState)
+    private Task Activate(ReconcileRequest request)
     {
+        var desiredState = request.DesiredState;
         Activation activation;
         lock (_stateGate)
         {
@@ -317,7 +332,8 @@ public sealed class PluginHandle : IAsyncDisposable
             activation = new Activation(
                 desiredState,
                 _parent.Scope.CleanupCauses,
-                Registry.CreatePublicationBatch());
+                Registry.CreatePublicationBatch(),
+                request.Injections);
             _activation = activation;
             Completion = activation.Completion.Task;
         }
@@ -702,7 +718,7 @@ public sealed class PluginHandle : IAsyncDisposable
                 await DeactivateCoreAsync(CurrentActivation());
                 if (!IsDisposed && !_parent.Scope.IsDisposed && IsCurrent(request.DesiredState))
                 {
-                    completion = Activate(request.DesiredState);
+                    completion = Activate(request);
                 }
             }
         }

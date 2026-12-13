@@ -12,6 +12,15 @@ REVIEWED = {
         "992fa2ce1b32ac18978ebadec959882a21ddb466076b039409454f5510788b76",
     "tests/Longe.LocalStorage.Tests/RegularFileReaderTests.cs":
         "42d70b1a790cced883828bf8ab9a135868ffc5c916fd2076a5783ead96036e7b",
+    # A-33. Hold declared service identities through asynchronous disposal and failed cleanup retries.
+    "src/Cordis/Context.cs":
+        "479df9d6bd374ba2bb5b367a6c47e01d33742bfee913191847384eb072728ed4",
+    "src/Cordis/EffectScope.cs":
+        "3f77e2120379d5e9fa7345a8837827e0e025151885ad8d938335f41e20703fa7",
+    "src/Cordis/PluginHandle.cs":
+        "e0c6b4305460e3dc62bdd881a91c8a964671e03a63bab604b730f88b457baa45",
+    "src/Cordis/Registry.cs":
+        "ff3023d457d53b69f3c9ad28a0c93aba338b0d31343b6cfee955eba2cd213d30",
     # S-5, A-33. Retain legacy log origin and adopt the pinned configuration and service lifecycles.
     "web/vendor/cordis/src/context.ts":
         "4649347d9235572aaf0df37573fe6942b9c6efb663e97745ce44b40771506851",

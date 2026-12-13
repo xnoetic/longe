@@ -221,24 +221,34 @@ public class Context
 
     // ---- services ----
 
-    /// <inheritdoc cref="Registry.Get{T}"/>
+    // A-33. A plain fork inherits its activation's declared dependencies. An unrelated
+    // observation is live. Keep binding through the registration boundary on every read.
+    private object? Lookup(Type key)
+    {
+        var view = Activation?.Injections;
+        if (view is null || !view.Declares(key)) return Registry.Get(key);
+        // A failed disposer can later retry, including across an await. A stale caller
+        // outside that cleanup flow cannot use an already disposed context.
+        if (Scope.State == EffectScopeState.Disposed && !LifecycleFlow.IsActiveScopeCleanupWithin(Scope))
+            return null;
+        return view.Read(key);
+    }
+
+    /// <summary>Reads the activation's injected instance or a live undeclared service.</summary>
     public T? Get<T>() where T : class
     {
-        var service = Registry.Get<T>();
+        var service = Lookup(typeof(T));
         return service is null
             ? null
             : (T)(RegistrationBoundary?.BindService(this, typeof(T), service) ?? service);
     }
 
-    /// <inheritdoc cref="Registry.Require{T}"/>
+    /// <summary>Reads a service visible to this activation or throws if it is absent.</summary>
     public T Require<T>() where T : class
-    {
-        var service = Registry.Require<T>();
-        return (T)(RegistrationBoundary?.BindService(this, typeof(T), service) ?? service);
-    }
+        => Get<T>() ?? throw new ServiceNotFoundException(typeof(T));
 
-    /// <inheritdoc cref="Registry.Has{T}"/>
-    public bool Has<T>() => Registry.Has<T>();
+    /// <summary>Whether the service is visible to this activation.</summary>
+    public bool Has<T>() => Lookup(typeof(T)) is not null;
 
     /// <summary>
     /// Provides a service owned by this context's scope. The returned

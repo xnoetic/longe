@@ -403,6 +403,22 @@ public sealed class Registry
 
         if (request.Active)
         {
+            // A-33. Bind the service identities under the same registry lock as eligibility.
+            // No plugin code or scope locks here. A later mutation creates a different request.
+            if (entry.Inject.Count != 0)
+            {
+                var values = new Dictionary<Type, object>(entry.Inject.Count);
+                foreach (var key in entry.Inject)
+                {
+                    if (_services.TryGetValue(key, out var service) && service.Published)
+                    {
+                        values.Add(key, service.Value);
+                    }
+                }
+
+                request.Injections = new PluginHandle.InjectionView(entry.Handle.Inject, values);
+            }
+
             entry.Phase = FiberPhase.Loading;
         }
         else if (bucket == FiberBucket.Pending)
