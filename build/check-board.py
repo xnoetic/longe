@@ -1,7 +1,7 @@
 """Run the whole upstream board contract, including the real pinned vmap renderer.
 
-Fetch a public development tool, never publish project input. No global installation, no
-GitHub credentials. LONGE_VMAP_ARCHIVE can point at a previously downloaded, identical file.
+Use the upstream release archives checked into this private worktree. No installation or network.
+LONGE_VMAP_ARCHIVE can point at a previously downloaded, identical archive.
 """
 from hashlib import sha256
 import json
@@ -27,17 +27,15 @@ arch = "arm64" if platform.machine() == "aarch64" else platform.machine()
 if arch not in DIGEST:
     raise SystemExit("No verified Linux renderer for this worker architecture.")
 name = "vmap-linux-" + arch
-url = f"https://github.com/xnoetic/vibe-map/releases/download/{VERSION}/{name}.tar.gz"
+archives = ROOT / "build/third-party/vmap" / VERSION
+for kind, digest in DIGEST.items():
+    item = archives / f"vmap-linux-{kind}.tar.gz"
+    if item.is_symlink() or item.stat().st_size > 1048576 or sha256(item.read_bytes()).hexdigest() != digest:
+        raise SystemExit(f"Unverified vmap archive for {kind}.")
 
 with TemporaryDirectory(prefix="longe-board-") as scratch:
     tmp = Path(scratch)
-    if os.environ.get("LONGE_VMAP_ARCHIVE"):
-        archive = Path(os.environ["LONGE_VMAP_ARCHIVE"])
-    else:
-        archive = tmp / "vmap.tar.gz"
-        subprocess.run(["curl","-q","--fail","--location","--silent","--show-error",
-                        "--proto","=https","--max-time","35","--max-filesize","1048576",
-                        "--retry","1","--output",str(archive),url],check=True)
+    archive = Path(os.environ.get("LONGE_VMAP_ARCHIVE") or (archives / f"{name}.tar.gz"))
     if sha256(archive.read_bytes()).hexdigest() != DIGEST[arch]:
         raise SystemExit("vmap release digest mismatch.")
     binary = tmp / "vmap"
