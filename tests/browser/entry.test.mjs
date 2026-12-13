@@ -122,9 +122,12 @@ const deliverLate = (page,body) => page.evaluate(async body => {
       Authorization:'Bearer '+sessionStorage.getItem('longe:session') } })
   return reply.json()
 },body)
+// The resize event arrives with the next frame. Measure and capture the layout it produced, not the one before it.
+const settled = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
 async function sizes(page, name, widths=[1120,390,320]) {
   for (const width of widths) {
     await page.setViewportSize({width,height:width>760 ? 700 : 844})
+    await settled(page)
     await geometry(page)
     if (width === 1120 || width === 390)
       await page.screenshot({path:join(report,name+'-'+width+'.png'),fullPage:true})
@@ -1330,8 +1333,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
 
   for (const width of [1120,940,939,760,759,390,320]) {
     await page.setViewportSize({width,height:844})
-    // The resize event arrives with the next frame. Measure the layout it produced, not the one before it.
-    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    await settled(page)
     await page.waitForFunction(width => document.querySelector('#layout').classList.contains('stack')===(width<760)
       && document.querySelector('#rail').hidden===(width<940),width)
     await pair()
