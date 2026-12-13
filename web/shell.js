@@ -65,8 +65,11 @@ function button(text, fn, cls = '') {
 }
 function rows(items) {
   const box = node('dl')
-  for (const [key,value,mono] of items) {
-    if (value != null) box.append(node('dt',key),node('dd',value,mono ? 'mono' : ''))
+  for (const [key,value,mono,hint] of items) {
+    if (value == null) continue
+    const term = node('dt',key)
+    if (hint) term.title = hint
+    box.append(term,node('dd',value,mono ? 'mono' : ''))
   }
   return box
 }
@@ -278,7 +281,7 @@ function navigate(view) {
   el('title').focus()
 }
 function identity(id, fingerprint, digest) {
-  return more('签名与内容摘要',[['应用 ID',id,true],['公钥指纹',fingerprint,true],['SHA-256',digest,true]])
+  return more('签名与内容摘要',[['应用 ID',id,true],['公钥指纹',fingerprint,true],['内容摘要',digest,true,'SHA-256']])
 }
 async function exportData(app) {
   const {text} = await api(app ? 'export/'+app.key : 'previous')

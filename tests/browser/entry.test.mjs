@@ -78,10 +78,12 @@ async function uniformDialog(page) {
     const lefts = [...body.querySelectorAll('dd')].map(dd => Math.round(dd.getBoundingClientRect().left))
     const borders = [...body.querySelectorAll('.split button')].map(b => getComputedStyle(b).borderTopStyle)
     groups.forEach(d => { d.open = false })
-    return { lefts:[...new Set(lefts)], borders:[...new Set(borders)] }
+    const latin = [...body.querySelectorAll('dt,summary,h2,p')].filter(n => /[A-Za-z]{3,}/.test(n.textContent)).map(n => n.textContent)
+    return { lefts:[...new Set(lefts)], borders:[...new Set(borders)], latin }
   })
   assert.equal(layout.lefts.length,1,JSON.stringify(layout))
   assert.ok(layout.borders.every(style => style === 'solid'),JSON.stringify(layout))
+  assert.deepEqual(layout.latin,[],JSON.stringify(layout))
 }
 const stateFor = (run, id='dev.longe.notes') =>
   run('./lg','api','state').applications.find(item => item.id === id).installation
@@ -298,11 +300,6 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await text(page,'#stale','上次的记录')
   await page.locator('#stale').waitFor()
   assert.equal(await page.locator('#reopen').isVisible(),false)
-  // A restarted Host listens on a new port and revoked this session. A failed retry says how to reopen.
-  await page.locator('#reconnect').click()
-  await page.locator('#reopen').waitFor()
-  assert.match(await page.locator('#reopen').textContent(),/从本机重新打开应用管理/)
-  assert.equal(await page.locator('#reopen code').textContent(),'./lg login --open --write')
   assert.equal(await page.locator('#ready').textContent(),'未连接')
   assert.equal(await page.locator('#ready.ok').count(),0)
   await row(page,'随记').waitFor()
@@ -313,6 +310,13 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await menu(page,'随记')
   await expectAccess(page,declared,'待刷新')
   await page.keyboard.press('Escape')
+  // A restarted Host listens on a new port and revoked this session. A failed retry says how to reopen.
+  await page.locator('#reconnect').click()
+  await page.locator('#reopen').waitFor()
+  assert.match(await page.locator('#reopen').textContent(),/从本机重新打开应用管理/)
+  assert.equal(await page.locator('#reopen code').textContent(),'./lg login --open --write')
+  assert.equal(await page.locator('#list .status').filter({hasText:'待刷新'}).count(),2)
+  await sizes(page,'reopen',[1120,390,320])
   await page.unroute('**/api/state')
   await page.locator('#reconnect').click()
   await page.locator('#stale').waitFor({state:'hidden'})
