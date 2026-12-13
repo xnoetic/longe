@@ -76,6 +76,10 @@ internal static class Contracts
         if (reply.Text.Length>128*1024 || reply.Calls.Length>32) throw new ModelError("LIMIT",true);
         if (reply.Calls.Length==0 && string.IsNullOrWhiteSpace(reply.Text))
             throw new ModelError("EMPTY_RESPONSE",true);
+        // A text-only completion cannot fulfil the approved draft, regardless
+        // of what it says. Only a validated proposal can reach document review.
+        if (turn.Stage==Stage.Propose && reply.Calls.Length==0)
+            throw new ModelError("NO_PROPOSAL",true);
         if (reply.Calls.Select(c=>c.Id).Distinct(StringComparer.Ordinal).Count()!=reply.Calls.Length)
             throw new ModelError("DUPLICATE_CALL",true);
         foreach (var call in reply.Calls)

@@ -6,6 +6,53 @@ namespace Longe.Agent.Tests;
 
 public sealed class AgentDeskTests
 {
+    // S-2 / R-3, R-6. A final text response is valid for a question. During
+    // drafting, a successful claim without a document tool call is no proposal.
+    private sealed class NoProposal(string statement) : IModel
+    {
+        private readonly PracticeModel exercise=new();
+        public ModelProfile Profile=>exercise.Profile;
+        internal int DraftCalls;
+        public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+        {
+            if (turn.Stage!=Stage.Propose) return exercise.BeginAsync(turn,onText,token);
+            DraftCalls++;
+            onText(statement);
+            return Task.FromResult(new Completion(statement,[],new(4,3)));
+        }
+    }
+
+    [Theory]
+    [InlineData("已经写入文件。")]
+    [InlineData("这里是候选的全部内容，但没有工具。")]
+    public async Task T02_T13_AnUnverifiedClaimAfterPlanApprovalCannotCompleteADocument(string statement)
+    {
+        var model=new NoProposal(statement);
+        await using var t=new TestSession([model]);
+        t.Editor("install");
+        t.Editor("enable");
+        t.Grant();
+        var submission=t.Send(write:true);
+        var plan=await t.Wait("plan");
+        t.Decide(plan,true);
+        var end=await t.Wait();
+        Assert.Equal(1,model.DraftCalls);
+        Assert.False(File.Exists(t.FilePath));
+        Assert.Empty(t.Notes("receipt"));
+        Assert.Empty(t.Notes("issuing"));
+        Assert.Empty(t.Notes("review"));
+        Assert.Equal("failed",end.GetProperty("phase").GetString());
+        Assert.Equal("NO_PROPOSAL",Assert.Single(t.Notes("failed")).GetProperty("code").GetString());
+        Assert.Empty(t.Notes("answer"));
+        Assert.Contains(t.Notes("attemptFailed"),e=>e.GetProperty("text").GetString()==statement);
+        Assert.DoesNotContain(statement,t.Call("handoff",new {session=t.Id},true).GetRawText());
+        await t.Restart(model);
+        Assert.Equal("failed",t.Snapshot().GetProperty("phase").GetString());
+        Assert.Equal("accepted",t.Call("submit",submission).GetProperty("state").GetString());
+        Assert.Equal(1,model.DraftCalls);
+        Assert.False(File.Exists(t.FilePath));
+    }
+
     [Theory]
     [InlineData(10,false)]
     [InlineData(0,false)]

@@ -107,7 +107,7 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 379)
+    passed = check_trx("workbench.trx", 381)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
@@ -118,6 +118,7 @@ def workbench():
     counts = {}
     for method, expected in (("OrderingTests.RegressionOrder", 240), ("CrashTests.T07_", 11),
                              ("ContextTests.T11_OneHundredTurns", 3), ("ContextTests.T11_Repeated", 1),
+                             ("AgentDeskTests.T02_T13_AnUnverifiedClaim", 2),
                              ("GoContractTests.T14_G3_AllEighteenJobs", 1)):
         counts[method] = sum(("." + method) in name for name in names)
         if counts[method] != expected:

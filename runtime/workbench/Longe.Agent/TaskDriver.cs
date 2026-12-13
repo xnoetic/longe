@@ -268,7 +268,8 @@ public sealed partial class AgentDesk
                 {
                     observing=false;
                     Check(job,false);
-                    log.Append(job.Session,new Note("attemptFailed",job.Visible.ToString(),job.Id,
+                    var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
+                    log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage));
                     job.Visible.Clear();
                     if (delay==null) throw;
