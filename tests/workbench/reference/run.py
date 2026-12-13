@@ -81,7 +81,7 @@ def materialize():
 
 
 def runtimes():
-    node = shutil.which("node")
+    node = shutil.which(os.environ.get("LONGE_DSH_NODE", "node"))
     if not node:
         raise ValueError("Node is required")
     actual = subprocess.check_output([node, "-p", "process.versions.node"], text=True).strip()

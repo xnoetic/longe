@@ -12,6 +12,7 @@ import time
 from xml.etree import ElementTree as ET
 
 from local_run import check_context, local_context
+import workbench_evidence
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "artifacts/verification"
@@ -69,7 +70,7 @@ def build():
         raise ValueError("Host or runtime missing")
     if any((dll.parent / "packages").glob("*.json")):
         raise ValueError("Unexpected package bundled in the Host output")
-    return {"hostSha256": sha256(dll.read_bytes()).hexdigest()}
+    return {"hostSha256": sha256(dll.read_bytes()).hexdigest(), "candidate": workbench_evidence.candidate()}
 
 
 def unit():
@@ -243,6 +244,11 @@ def browser():
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
     evidence["workbench"]["cycles"] = cycles["opens"]
+    evidence["workbench"]["afterClose"] = {k: cycles[k] for k in ("documents", "listeners", "nodes", "heap")}
+    timings = sorted(cycles["openMs"])
+    if len(timings) != 29 or any(type(n) is not int or n < 0 for n in timings):
+        raise ValueError("Incomplete reopen timings")
+    evidence["workbench"]["reopenMs"] = {"median": timings[14], "p95": timings[27]}
     evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
     evidence["consumer"] = json.loads(output("consumer.json").read_bytes())
     consumer = {"generations":[1,2],"stops":1,"staleWrite":"DENIED","peerSaved":True,
@@ -350,6 +356,15 @@ def cordis_models():
     return evidence
 
 
+def frozen_evidence():
+    built = steps["host-build"].get("evidence", {}).get("candidate")
+    if built != workbench_evidence.candidate():
+        raise ValueError("Changed binaries or catalogue after Host build")
+    report = workbench_evidence.reports(output, os.environ.get("LONGE_VERIFY_DSH_SOURCES") == "1")
+    return {**report, "tools": workbench_evidence.tools(),
+            "provider": "loopback only", "realProviderRequests": 0, "physicalAcceptance": "not run"}
+
+
 step("workbench-sources",lambda: python_suite("build/tests","workbench-sources.json"))
 step("host-build",build)
 step("host-tests",unit)
@@ -362,6 +377,7 @@ step("workspace",workspace)
 step("cordis-runtime",cordis)
 step("dsh-output-retention",dsh_harness)
 step("cordis-lean",cordis_models)
+step("m2-evidence", frozen_evidence, requires="browser")
 
 unchanged = local_context() == CONTEXT
 if not unchanged:
@@ -369,9 +385,9 @@ if not unchanged:
 result = {
     "pass": unchanged and all(s["ok"] for s in steps.values()),
     **CONTEXT,
-    "scope": "M1 development build",
+    "scope": "M1 Host and M2 Workbench offline development checks",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
-                     "physical offline test", "Windows-specific behavior", "full DSH equivalence"],
+                     "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence"],
     "steps": steps,
 }
 if steps["cordis-runtime"]["ok"]:
@@ -387,5 +403,5 @@ if steps["browser"]["ok"]:
 (OUT/"result.json").write_text(json.dumps(result,indent=2,ensure_ascii=False)+"\n")
 for name, info in steps.items():
     print(f"{name}: {'pass' if info['ok'] else 'FAIL'} {info.get('seconds',0)}s")
-print("Local M1 verification:", "PASS" if result["pass"] else "FAILED")
+print("Local Host and Workbench verification:", "PASS" if result["pass"] else "FAILED")
 sys.exit(0 if result["pass"] else 1)

@@ -74,7 +74,7 @@ python3 -B tests/workbench/reference/run.py
 dotnet test tests/Longe.Agent.Tests --filter FullyQualifiedName~PairedTests
 ```
 
-第一条只下载公开源码和准备依赖。第二条用空的用户目录并限制 TCP 到回环，验收上游 644 条原断言与 14 组共享输入。文件数、用例数和 A01–A14 标识必须齐全，跳过、失败和漏项都报错。结果只写本机 `artifacts/verification/dsh-source.xml`。第三条可单独重跑 Longe 一侧。支持本机完整入口时，可在准备之后用 `LONGE_VERIFY_DSH_SOURCES=1 ./lg verify --write` 合验。未指定环境变量时，常规验证只运行随库的 40 条上游裁剪断言、9 个裁剪对照和 Longe 一侧的共享输入。完整上游对照明确记为未请求。
+如果系统默认版本不同，可以把兼容的 Node 可执行文件路径设为环境变量 `LONGE_DSH_NODE`，只影响上游对照。第一条只下载公开源码和准备依赖。第二条用空的用户目录并限制 TCP 到回环，验收上游 644 条原断言与 14 组共享输入。文件数、用例数和 A01–A14 标识必须齐全，跳过、失败和漏项都报错。结果只写本机 `artifacts/verification/dsh-source.xml`。第三条可单独重跑 Longe 一侧。支持本机完整入口时，可在准备之后用 `LONGE_VERIFY_DSH_SOURCES=1 ./lg verify --write` 合验。未指定环境变量时，常规验证只运行随库的 40 条上游裁剪断言、9 个裁剪对照和 Longe 一侧的共享输入。完整上游对照明确记为未请求。
 
 ### 假服务的用量核对
 
