@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+
+from local_run import local_context
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "runtime/cordis/formal/lean"
@@ -41,8 +42,7 @@ def adapt(directory):
 
 
 def check(out, compiler, upstream, tree):
-    if sys.platform != "linux" or not os.environ.get("CALLTABLE_JOB_ID"):
-        raise SystemExit("Use ct run cordis-model.")
+    context = local_context()
     for name in ("LongeFormal.lean", "lakefile.toml", "lean-toolchain"):
         shutil.copyfile(SOURCE / name, tree / name)
     subdir = "LongeFormal/Cordis"
@@ -96,7 +96,7 @@ def check(out, compiler, upstream, tree):
     if errors or actual != set(names) or len(records) != len(names):
         raise ValueError(f"Incomplete audit: {errors[:5]}")
     result = dict(compiler=compiler, upstream=upstream, exactCompiler=compiler == upstream, modules=len(files),
-                  job=os.environ["CALLTABLE_JOB_ID"], compatibilityFiles=changes, privateNamesExposed=private,
+                  compatibilityFiles=changes, privateNamesExposed=private, **context,
                   namedTheorems=len(records), auditSHA256=hashlib.sha256(run.stdout.encode()).hexdigest(),
                   compiled=True, standardAxiomsOnly=True)
     print(result)

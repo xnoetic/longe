@@ -3,6 +3,6 @@
     <ProjectReference Include="../Longe.Core/Longe.Core.csproj" />
     <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/mark.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../web/index.html;../../web/shell.js;../../web/shell.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/index.html;../../web/shell.js;../../web/workspace.js;../../web/shell.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,6 @@
-# Sourced on a calltable Linux worker. Only use installed toolchains.
-if [[ -z "${CALLTABLE_JOB_ID:-}" ]] || [[ "$(uname -s)" != Linux ]]; then
-  echo "Use ct run verify from the project root (longe, linux)." >&2
+# Local Linux prerequisites shared by the full gate and focused checks.
+if [[ "$(uname -s)" != Linux ]]; then
+  echo "Full verification requires Linux (host permissions, console and vmap)." >&2
   exit 2
 fi
 export PATH="$HOME/.elan/bin:$PATH"
@@ -13,7 +13,7 @@ export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 export npm_config_audit=false npm_config_fund=false npm_config_fetch_retries=1
 report="$PWD/artifacts/verification"
 mkdir -p "$report"
-printf 'calltable=%s revision=%s\n' "$CALLTABLE_JOB_ID" "$(git rev-parse HEAD)"
+printf 'local verification revision=%s\n' "$(git rev-parse HEAD)"
 node -v
 npm -v
 python3 --version

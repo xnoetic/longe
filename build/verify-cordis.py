@@ -1,19 +1,19 @@
-"""Private Linux runtime verification. No external account, customer data, or production service."""
+"""Local Linux runtime verification. No external account, customer data, or production service."""
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import time
 from xml.etree import ElementTree as ET
+
+from local_run import local_context
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "runtime/cordis"
 OUT = ROOT / "artifacts/verification"
-if sys.platform != "linux" or not os.environ.get("CALLTABLE_JOB_ID"):
-    raise SystemExit("Use ct run cordis on the Linux group.")
+CONTEXT = local_context()
 os.chdir(ROOT)
 OUT.mkdir(parents=True, exist_ok=True)
 STARTED = time.time_ns()
@@ -45,8 +45,29 @@ def report(file):
     return file
 
 
+def storage_coverage(results):
+    """D-20. A fail-closed procfs check is different from a successful legacy fallback."""
+    def observed(test, variants):
+        title = "Longe.LocalStorage.Tests." + test
+        matches = [r for r in results if r.get("testName") == title and r.get("outcome") == "Passed"]
+        if len(matches) != 1:
+            raise ValueError(f"Missing or ambiguous result: {title}")
+        value = matches[0].findtext("./{*}Output/{*}StdOut", "").strip()
+        if value not in variants:
+            raise ValueError(f"Unexpected test coverage: {title}")
+        return value
+
+    unmapped = all(Path(name).lstat().st_uid == 65534 for name in ("/proc", "/proc/self"))
+    return {
+        "socket": observed("RegularFileReaderTests.Unix_rejects_socket_as_non_regular",
+                           {"bound-socket", "socket-inode"}),
+        "procfd": observed("OwnerOnlyPathTests.Linux_restrictive_creation_checks_procfd_authority_on_older_kernels",
+                           {"unmapped-proc-refused" if unmapped else "trusted-proc-normalized"}),
+    }
+
+
 def dotnet_tests():
-    run("dotnet","build","runtime/cordis/Longe.slnx","--nologo","-m:2")
+    run("dotnet","build","runtime/cordis/Longe.slnx","--nologo","-m:1")
     tests = RUNTIME / "tests"
     selected = {n.attrib['Path'] for n in ET.parse(RUNTIME / "Longe.slnx").iter('Project')
                 if n.attrib['Path'].endswith('.Tests.csproj')}
@@ -56,7 +77,7 @@ def dotnet_tests():
     discovered = {f.relative_to(RUNTIME).as_posix() for f in tests.rglob("*.Tests.csproj")}
     if selected != expected or discovered != expected | archived:
         raise ValueError(f"Unexpected project set: {selected ^ expected}, {discovered ^ (expected | archived)}")
-    passed, skipped = {}, set()
+    passed, skipped, storage = {}, set(), None
     for name, minimum in PROJECTS.items():
         filename = "runtime-" + name + ".trx"
         run("dotnet","test",str(tests / (name + ".Tests")),"--no-build","--nologo",
@@ -75,10 +96,16 @@ def dotnet_tests():
             if r.attrib["outcome"] != "NotExecuted" or title not in WINDOWS_ONLY or title in skipped:
                 raise ValueError(f"Unexpected outcome: {title} ({r.attrib['outcome']})")
             skipped.add(title)
+        if name == "Longe.LocalStorage":
+            storage = storage_coverage(results)
         passed[name] = good
     if skipped != WINDOWS_ONLY:
         raise ValueError(f"Missing Windows test declarations: {sorted(WINDOWS_ONLY - skipped)}")
-    return {"projects": passed, "passed": sum(passed.values()), "windowsOnly": sorted(skipped)}
+    if not storage:
+        raise ValueError("Missing storage coverage")
+    print("Local storage coverage:", storage, flush=True)
+    return {"projects": passed, "passed": sum(passed.values()), "windowsOnly": sorted(skipped),
+            "storage": storage}
 
 
 def browser_suite(script, cwd, filename, minimum):
@@ -129,16 +156,26 @@ def verify():
     run("python3","-B","build/check-cordis.py")
     ci = ("npm","ci","--prefer-offline","--ignore-scripts","--no-audit","--no-fund")
     run(*ci, cwd=RUNTIME / "web")
-    parity = browser_suite("scripts/behavior.test.mjs", RUNTIME / "web", "cordis-parity.xml", 25)
+    parity = browser_suite("scripts/behavior.test.mjs", RUNTIME / "web", "cordis-parity.xml", 26)
+    if not any(case.get("name") == "A-33 shared event inputs"
+               for case in ET.parse(OUT / "cordis-parity.xml").iter("testcase")):
+        raise ValueError("Missing shared A-33 event inputs")
     specs = vendor_specs()
     libraries = dotnet_tests()
     run(*ci, cwd=ROOT / "tests/browser")
-    run("dotnet","build","tests/Cordis.BrowserFixture","--nologo","-m:2")
+    run("dotnet","build","tests/Cordis.BrowserFixture","--nologo","-m:1")
     console = browser_suite("tests/browser/console.test.mjs", ROOT, "cordis-console.xml", 1)
     report(OUT / "cordis-console.png")
-    return {"pass": True, "job": os.environ["CALLTABLE_JOB_ID"],
-            "revision": subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
-            "dotnet": libraries, "dsh": parity, "vendorSpecs": specs, "consoleBrowser": console}
+    report(OUT / "cordis-restored.png")
+    recovery = json.loads(report(OUT / "console-recovery.json").read_bytes())
+    expected = {"pass": True, "confirmed": 4, "panels": 10, "duplicate": "rolledback",
+                "receiptMatched": True, "incidentAfterReconnect": True, "dependencyRestored": True,
+                "externalRequests": 0}
+    if recovery["sessions"] < 3 or any(recovery.get(k) != value for k,value in expected.items()):
+        raise ValueError("Console recovery evidence incomplete")
+    return {"pass": True, **CONTEXT,
+            "dotnet": libraries, "dsh": parity, "vendorSpecs": specs, "consoleBrowser": console,
+            "consoleRecovery": recovery}
 
 
 evidence = verify()

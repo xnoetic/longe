@@ -8,12 +8,23 @@ namespace Longe.Core;
 public sealed record RuntimeView(bool Ready, long Revision, int Active, int Pending, int Failed,
     string[] Services, IReadOnlyList<RunningApp> Applications);
 public sealed record RunningApp(string Key, long Generation, string Fiber);
-internal sealed record AppLease(RunningApp Info, string Token, string[] Capabilities);
+// Cooperative cancellation for trusted in-process consumers only. Never serialize this lease.
+internal sealed record AppLease(RunningApp Info, string Token, string[] Capabilities, CancellationToken Stopping);
 
 public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
 {
     private const string InspectEvent = "longe/application/inspect";
-    private readonly Context root = new();
+    private readonly Context root;
+    public HostRuntime() : this(new Context()) { }
+
+    // Only a trusted composition root can supply the process services. Ownership transfers to
+    // the runtime, so every extension drains with the same root, including on startup failure.
+    internal HostRuntime(Context services)
+    {
+        if (!services.IsRoot || services.Scope.IsDisposed) throw new ArgumentException("Expected a live root.",nameof(services));
+        root = services;
+    }
+
     private MountedComposition? mounted;
 
     private sealed class Inspection(string key)
@@ -53,23 +64,33 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
         }
     }
 
+    internal const string CoreComposition = """
+        plugins:
+          - { id: supervision, name: supervision }
+          - { id: applications, name: application-directory }
+        """;
+
     public async Task StartAsync()
     {
+        // Keep the trusted composition handle inside the process.
+        _ = await StartTrustedAsync(new PluginCatalog());
+    }
+
+    // One composition per process root. Only a trusted in-process author may add providers
+    // to its catalog. Normal startup loads no user files, script runner, console or watcher.
+    internal async Task<MountedComposition> StartTrustedAsync(PluginCatalog catalog)
+    {
         if (mounted != null) throw new InvalidOperationException();
-        var catalog = new PluginCatalog();
         catalog.Register("supervision",() => new LifecycleSupervisorPlugin());
         catalog.Register("application-directory",() => Plugin.From(ctx =>
         {
             ctx.Provide(new DirectoryService());
         },typeof(ILifecycleSupervisor)));
         var loader = new CompositionLoader(catalog);
-        mounted = await loader.LoadAsync(root,"""
-            plugins:
-              - { id: supervision, name: supervision }
-              - { id: applications, name: application-directory }
-            """);
+        mounted = await loader.LoadAsync(root,CoreComposition);
         await root.StartAsync();
         _ = root.Require<DirectoryService>();
+        return mounted;
     }
 
     // R-2. The admission trial uses an isolated, non-publishing fiber. It cannot announce a
@@ -94,7 +115,8 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
         var handle = root.Plugin(Plugin.From(ctx =>
         {
             var directory = ctx.Require<DirectoryService>();
-            var entry = new AppLease(new RunningApp(key,generation,ctx.FiberId!),DevelopmentProfile.Secret(),capabilities);
+            var entry = new AppLease(new RunningApp(key,generation,ctx.FiberId!),
+                DevelopmentProfile.Secret(),capabilities,ctx.Scope.Cancellation);
             ctx.On<Inspection>(InspectEvent,query =>
             {
                 if (query.Key == key) query.Count++;

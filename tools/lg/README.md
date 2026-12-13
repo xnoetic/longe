@@ -16,7 +16,7 @@
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write` |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |
-| 运行项目验证 | 调度机执行 `ct run verify`。`./lg verify --write` 仅供已分配的 Linux 作业调用。 |
+| 运行项目验证 | 在 Linux 本机运行 `./lg verify --write` 或 `bash build/verify.sh`。用 `./lg verify` 预览。[环境和取证](../../docs/m1-start.md#本机验收) |
 
 命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断。指定一个应用时查看 `result.allowed`，有多个应用时看 `result.applications`。升级要求选择具体的签名包。预检前不会把未知的升级报告为可执行。
 

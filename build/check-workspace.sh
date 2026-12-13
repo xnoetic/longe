@@ -31,4 +31,4 @@ node --test --test-reporter=junit --test-reporter-destination="$report/docs-brow
   exit 1
 }
 python3 build/check-results.py lg.xml docs.json docs-tests.xml docs-browser.xml board.json
-echo 'XP private workspace checks passed'
+echo 'XP workspace checks passed'

@@ -6,7 +6,7 @@
 
 ## 命令
 
-本项目通过 calltable 运行。下面列出验证机在本目录下调用的组成命令。
+在本机进入本目录，可以分别运行下面的命令。
 
 | 做什么 | 命令 |
 | --- | --- |
@@ -72,7 +72,7 @@
 
 ## Longe Host 的覆盖范围
 
-从仓库根通过 `ct run verify` 在 Linux 组执行。仅核对模型时用 `ct run model`，调度与取证见 [AGENTS](../AGENTS.md)。模板的预订示例已移出项目。
+从仓库根在 Linux 本机运行 `bash build/verify.sh`。仅核对模型时用 `bash formal/gate/model-check.sh`，取证见 [AGENTS](../AGENTS.md)。模板的预订示例已移出项目。
 
 - [模型](Formal/Host.lean)针对 [R-1 至 R-5](../semantics/host/03-rules.md)。八条性质分别覆盖停用或移除后的任意次重启、Agent 无权变更安装、准入所需全部证据、失败升级保持原状态、新代次排除旧实例、执行要求和待核对时禁止再次执行。
 - [向量](vectors/host-vectors.json)覆盖 7 项启动判定、240 项状态与操作者组合、32 项准入证据组合和 32 项请求判定。回放直接调用 [Lifecycle](../host/Longe.Core/Lifecycle.cs) 的函数。独立验收数据另由 [SemanticExamples](../tests/Longe.Host.Tests/SemanticExamples.cs) 读取。

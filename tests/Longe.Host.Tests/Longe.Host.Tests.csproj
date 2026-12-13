@@ -13,6 +13,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../host/Longe.Core/Longe.Core.csproj" />
+    <ProjectReference Include="../../runtime/cordis/src/Cordis.Hmr/Cordis.Hmr.csproj" />
     <Content Include="../../semantics/host/specs/lifecycle.json;../../semantics/host/specs/cases.json" Link="specs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../fixtures/workbench/dist/*.json" Link="packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../tests/fixtures/*.json" Link="fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

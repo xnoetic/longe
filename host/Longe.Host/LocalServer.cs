@@ -140,6 +140,7 @@ internal static class LocalServer
             ("/apps", "index.html", "text/html; charset=utf-8"),
             ("/mark.svg", "mark.svg", "image/svg+xml"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
+            ("/workspace.js", "workspace.js", "text/javascript; charset=utf-8"),
             ("/shell.css", "shell.css", "text/css; charset=utf-8"),
             ("/errors.json", "errors.json", "application/json; charset=utf-8")
         })

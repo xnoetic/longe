@@ -1,11 +1,12 @@
 using System.Runtime.InteropServices;
+using Xunit.Abstractions;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Longe.LocalStorage;
 
 namespace Longe.LocalStorage.Tests;
 
-public sealed class OwnerOnlyPathTests : IDisposable
+public sealed class OwnerOnlyPathTests(ITestOutputHelper output) : IDisposable
 {
     private readonly string _root = OwnerOnlyTempDirectory.Create("longe-owner-path-");
 
@@ -1187,25 +1188,59 @@ public sealed class OwnerOnlyPathTests : IDisposable
     }
 
     [Fact]
-    public void Linux_restrictive_creation_uses_an_exact_procfd_fallback_on_older_kernels()
+    public void Linux_restrictive_creation_checks_procfd_authority_on_older_kernels()
     {
         if (!OperatingSystem.IsLinux()) return;
 
         var directory = Path.Combine(_root, "linux-procfd-fallback");
-        var created = OwnerOnlyPath.EnsureDirectory(
-            directory,
-            tightenExisting: true,
-            new OwnerOnlyPathTestHooks
+        LocalEntry? restricted = null;
+        LocalEntry Create(string path, bool forceFallback) =>
+            OwnerOnlyPath.EnsureDirectory(path, tightenExisting: true, new OwnerOnlyPathTestHooks
             {
-                AfterDirectoryCreate = path =>
-                    SetUnixMode(path, UnixFileMode.None),
-                ForceLinuxProcFdChmodFallback = true,
+                AfterDirectoryCreate = child =>
+                {
+                    SetUnixMode(child, UnixFileMode.None);
+                    restricted = PathSecurity.Inspect(child);
+                },
+                ForceLinuxProcFdChmodFallback = forceFallback,
             });
 
-        Assert.Equal(
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
-            created.UnixMode);
-        Assert.Equal(created, PathSecurity.Inspect(directory));
+        void CheckNormalized(string path, LocalEntry created)
+        {
+            Assert.NotNull(restricted);
+            Assert.True(restricted.SameObject(created));
+            Assert.Equal(UnixFileMode.None, restricted.UnixMode);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, created.UnixMode);
+            Assert.Equal(created, PathSecurity.Inspect(path));
+        }
+
+        // D-20. The ordinary exact-handle path must still work on this kernel.
+        var native = Path.Combine(_root, "linux-native");
+        CheckNormalized(native, Create(native, false));
+        restricted = null;
+        if (UnixPathSecurity.Inspect("/proc").Owner == "65534"
+            && UnixPathSecurity.Inspect("/proc/self").Owner == "65534")
+        {
+            // Unmapped root in a user namespace. The forced fallback must refuse the untrusted link.
+            try
+            {
+                var failure = Assert.Throws<LocalPathSecurityException>(() => Create(directory, true));
+                Assert.Equal(LocalPathSecurityFailure.ReparsePoint, failure.Failure);
+                Assert.EndsWith("/proc/self", failure.Message);
+                Assert.NotNull(restricted);
+                Assert.Equal(UnixFileMode.None, restricted.UnixMode);
+                Assert.Equal(restricted, PathSecurity.Inspect(directory));
+                output.WriteLine("unmapped-proc-refused");
+            }
+            finally
+            {
+                if (restricted?.SameObject(PathSecurity.Inspect(directory)) == true)
+                    Directory.Delete(directory);
+            }
+            return;
+        }
+        CheckNormalized(directory, Create(directory, true));
+        output.WriteLine("trusted-proc-normalized");
     }
 
     [Fact]
