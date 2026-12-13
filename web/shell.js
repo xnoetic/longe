@@ -332,14 +332,17 @@ function detail(app) {
   if (waiting(app)) {
     options.append(checkButton(app,true))
   } else if (snapshot.view !== 'diagnostics') {
-    for (const action of ['disable','enable','restore','uninstall']) {
+    for (const action of ['disable','enable','restore']) {
       const offer = offered(app,action)
       if (!offer) continue
       const title = action === 'restore' ? '恢复到 '+offer.targetVersion : actionNames[action]
-      options.append(button(title,() => confirmAction(app,offer),action === 'uninstall' ? 'secondary remove' : 'secondary'))
+      options.append(button(title,() => confirmAction(app,offer),'secondary'))
     }
     if (['repair','removed','active','fresh'].includes(s.state))
       options.append(button('选择安装包',() => { close(); choose(app.key) },'secondary'))
+    // Removal stays last and apart from the everyday actions.
+    const removal = offered(app,'uninstall')
+    if (removal) options.append(button(actionNames.uninstall,() => confirmAction(app,removal),'secondary remove'))
   }
   facts.push(options)
   modal(app.name,facts)

@@ -117,7 +117,8 @@ details dl { margin-top:0 }
 /* Every field group in one dialog shares a label column, so values start on one edge. */
 #body dl { grid-template-columns:6.2em minmax(0,1fr) }
 footer { margin-top:22px;justify-content:flex-end;gap:8px;flex-wrap:wrap }
-.split { gap:8px;flex-wrap:wrap;justify-content:space-between;margin-top:17px }
+.split { gap:8px;flex-wrap:wrap;margin-top:17px }
+.split .remove { margin-left:auto }
 @media(max-width:760px) {
   #layout { display:flex;flex-direction:column }
   aside { position:static;height:auto;padding:14px 20px 10px;border:0;border-bottom:1px solid var(--line);gap:10px }

@@ -71,19 +71,22 @@ async function expectAccess(page,requested,available) {
   assert.equal(await fact(page,'当前可用权限').textContent(),available)
 }
 // UI spec item 5. Field groups in one dialog share the value edge; secondary actions look alike.
-async function uniformDialog(page) {
+async function uniformDialog(page,actions = false) {
   const layout = await page.locator('#body').evaluate(body => {
     const groups = [...body.querySelectorAll('details')]
     groups.forEach(d => { d.open = true })
     const lefts = [...body.querySelectorAll('dd')].map(dd => Math.round(dd.getBoundingClientRect().left))
     const borders = [...body.querySelectorAll('.split button')].map(b => getComputedStyle(b).borderTopStyle)
     groups.forEach(d => { d.open = false })
+    const removal = body.querySelector('.split .remove')
+    const removalLast = !removal || removal === removal.parentElement.lastElementChild
     const latin = [...body.querySelectorAll('dt,summary,h2,p')].filter(n => /[A-Za-z]{3,}/.test(n.textContent)).map(n => n.textContent)
-    return { lefts:[...new Set(lefts)], borders:[...new Set(borders)], latin }
+    return { lefts:[...new Set(lefts)], borders:[...new Set(borders)], latin, removalLast }
   })
   assert.equal(layout.lefts.length,1,JSON.stringify(layout))
   assert.ok(layout.borders.every(style => style === 'solid'),JSON.stringify(layout))
   assert.deepEqual(layout.latin,[],JSON.stringify(layout))
+  if (actions) assert.ok(layout.borders.length && layout.removalLast,JSON.stringify(layout))
 }
 const stateFor = (run, id='dev.longe.notes') =>
   run('./lg','api','state').applications.find(item => item.id === id).installation
@@ -231,7 +234,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await sizes(page,'management',[1440,1120,820,390,320])
   await menu(page,'随记')
   await expectAccess(page,declared,declared)
-  await uniformDialog(page)
+  await uniformDialog(page,true)
   await page.keyboard.press('Escape')
   await page.locator('#runtime').click()
   await text(page,'#health','2 个运行中')
