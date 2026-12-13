@@ -17,22 +17,30 @@ test('S-5 / real developer console, ten panels, live status and reconnect', { ti
   assert.ok(chrome && process.platform === 'linux' && process.env.CALLTABLE_JOB_ID)
   const dll = join(root,'tests/Cordis.BrowserFixture/bin/Debug/net10.0/Cordis.BrowserFixture.dll')
   assert.ok(existsSync(dll))
-  const env = Object.fromEntries(['LANG','PATH','DOTNET_ROOT','CALLTABLE_JOB_ID','HOME','TMPDIR']
+  // Keep the worker's preinstalled .NET globalization runtime, not the whole caller environment.
+  const env = Object.fromEntries(['LANG','PATH','DOTNET_ROOT','CALLTABLE_JOB_ID','HOME','TMPDIR',
+    'LD_LIBRARY_PATH','DOTNET_ICU_VERSION_OVERRIDE','DOTNET_SYSTEM_GLOBALIZATION_INVARIANT',
+    'DOTNET_SYSTEM_GLOBALIZATION_APPLOCALICU']
     .filter(key=>process.env[key]).map(key=>[key,process.env[key]]))
   const child = spawn('dotnet',[dll],{ cwd:root, env, stdio:['pipe','pipe','inherit'] })
   const exit = once(child,'exit')
+  child.stdin.on('error', error => {
+    if (error.code !== 'EPIPE') throw error
+  })
   const deadline = setTimeout(()=>child.kill(),75000)
   let browser
   t.after(async () => {
     try { await browser?.close() }
     finally {
-      if (child.exitCode == null && !child.killed) child.stdin.end('stop\n')
+      if (child.exitCode == null && child.signalCode == null && child.stdin.writable && !child.killed)
+        child.stdin.end('stop\n')
       try { assert.deepEqual(await exit,[0,null]) }
       finally { clearTimeout(deadline) }
     }
   })
   let origin
-  for await (const line of createInterface({input:child.stdout})) {
+  const output = createInterface({input:child.stdout})
+  for await (const line of output) {
     if (line.startsWith('ready ')) { origin = new URL(line.slice(6)).origin;break }
   }
   assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/)

@@ -12,6 +12,7 @@
     "verify": ["bash", "build/verify.sh"],
     "workspace": ["bash", "build/check-workspace.sh"],
     "model": ["bash", "formal/gate/model-check.sh"],
+    "cordis": ["bash", "build/verify-cordis.sh"],
     "cordis-model": ["bash", "build/cordis-model.sh"]
   }
 }
