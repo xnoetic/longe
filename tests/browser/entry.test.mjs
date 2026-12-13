@@ -278,6 +278,8 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   const initialLoads = managementReads.length
   await writeNote(page,'第一章')
   await row(page,'待办').getByRole('button',{name:'打开'}).click()
+  // The click starts a Host request. Count both sandboxes only after the new document arrives.
+  await page.locator('#surface .appPane[data-slot="main"]:not([hidden]) iframe[title="待办"]').waitFor()
   assert.deepEqual(await page.locator('#surface iframe').evaluateAll(items=>items.map(f=>f.getAttribute('sandbox'))),
     ['allow-scripts','allow-scripts'])
   await frame(page).getByText('已打开',{exact:true}).waitFor()
@@ -1090,6 +1092,7 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
   await row(second.page,'随记').getByRole('button',{name:'启用'}).click()
   await approve(second.page,'启用')
   assert.equal(await (await openNote(second.page)).inputValue(),'断网验收用稿')
+  assert.ok(!await second.page.locator('#toggleSide').isVisible())
   const restored = stateFor(run)
   assert.deepEqual([restored.state,restored.generation,restored.receiptCount],['active',2,3])
   await second.context.close()
@@ -1144,7 +1147,6 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   const [notes,tasks] = run('./lg','data','seed','--write').files
   await install(page,notes,'随记',true)
   await install(page,tasks,'待办')
-  await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
   await click('#runtime')
   await click('#manage')
   assert.equal(await at('#surface iframe').count(),0)
@@ -1177,6 +1179,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     assert.ok(await at(main).isVisible() && await at(side).isVisible())
   }
   await pair()
+  assert.ok(!await at('#pickSide').isVisible())
   await image('pair-1440')
   await click('#promote')
   assert.equal(await frame(page).getByLabel('新待办').inputValue(),next)
@@ -1188,6 +1191,8 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await click('#toggleSide')
   await click('#manage')
   assert.ok(await at('#library').isVisible() && await at(side).isVisible())
+  await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
+  assert.ok(await at('#pickSide').isVisible())
   await click('#runtime')
   assert.ok(await at('#health').isVisible() && await at(side).isVisible())
   await at('#pinned .appLink').getByText('随记',{exact:true}).click()
@@ -1239,6 +1244,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   const left = async selector => (await at(selector).boundingBox()).x
   await click('#navPosition [data-dock="right"]')
   assert.ok(await left(main)<await left(side) && await left(side)<await left('#rail'))
+  assert.ok(await left('#toggleNav')>await left('#arrange'))
   await click('#sidePosition [data-dock="left"]')
   assert.ok(await left(side)<await left(main) && await left(main)<await left('#rail'))
   await click('#togglePages')
@@ -1252,6 +1258,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await click('#focusMode')
   assert.ok(!await at('#workbar').isVisible() && !await at('#rail').isVisible())
   assert.ok(await at(main).isVisible() && !await at(side).isVisible())
+  assert.equal((await at('#leaveFocus').innerText()).trim(),'退出专注')
   await image('focus-1440')
   await click('#leaveFocus')
   await pair()
@@ -1364,6 +1371,11 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await frame(page).getByRole('checkbox',{name:'完成 '+next}).waitFor()
   await at('#pinned .appLink').getByText('选题草稿',{exact:true}).click()
   assert.equal(await frame(page).getByLabel('正文').inputValue(),'只在当前窗口保留的输入')
+  await click('#showPages')
+  await at('#pageList').getByRole('button',{name:'关闭选题草稿的页面'}).click()
+  await dialogAction(page,'关闭页面')
+  await at(main+' iframe[title="项目周报"]').waitFor()
+  assert.equal(await at('#surface iframe').count(),4)
   assert.equal(opens,8)
   assert.equal(outside,0)
   assert.deepEqual(errors,[])

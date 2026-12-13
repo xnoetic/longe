@@ -723,6 +723,11 @@ function requestClose(page) {
     if (busy) return
     close()
     const wasActive = active===page
+    // Continue with the next tab, or the previous one at the end of the list.
+    // Closing a main document should never take a visible companion out of its slot.
+    const candidates = [...pages].filter(p=>p!==companion || !workspace.side)
+    const index = candidates.indexOf(page)
+    const neighbor = candidates[index+1] || candidates[index-1]
     if (page===companion) {
       sideRequest++
       companion = null
@@ -730,8 +735,9 @@ function requestClose(page) {
       workspace.showSide(false)
     }
     releasePage(page)
-    if (wasActive) navigate('library')
-    else draw()
+    if (!wasActive) draw()
+    else if (neighbor) activate(neighbor)
+    else navigate('library')
     el('title').focus({preventScroll:true})
   },'primary')])
 }
@@ -773,18 +779,20 @@ function renderPages() {
   if (!snapshot) return
   const usable = snapshot.applications.filter(activeEntry)
   const side = workspace.side && !choosing ? companion : null
+  const displays = (page,app) => page?.key===app.key && !page.expired
+  const choices = usable.filter(app=>!displays(active,app) && !displays(companion,app))
   const hasPages = pages.size>0
   const opened = el('opened')
   const tabs = workspace.tabs && hasPages
   el('showPages').hidden = !hasPages
-  el('toggleSide').hidden = !workspace.side && !usable.length && !hasPages
+  el('toggleSide').hidden = !workspace.side && !companion && !choices.length
   el('shortcuts').hidden = !usable.length
   el('sideHead').hidden = !workspace.side
   el('sideChoices').hidden = !workspace.side || !!side
-  el('pickSide').hidden = !side
+  el('pickSide').hidden = !side || !choices.length
   el('promote').hidden = !side
-  const promotion = active?'交换两个页面':'移到主区'
-  el('promote').textContent = active?'交换位置':'移到主区'
+  const promotion = active?'交换位置':'移到主区'
+  el('promote').textContent = promotion
   el('promote').title = promotion
   el('promote').setAttribute('aria-label',promotion)
   opened.hidden = !tabs
@@ -803,7 +811,11 @@ function renderPages() {
     const line = node('div',null,'railItem')
     const main = railButton(app)
     line.append(main)
-    if (app.key!==active?.key || active.expired)
+    if (displays(side,app)) {
+      main.title = app.name+'，在辅助栏'
+      main.setAttribute('aria-label',main.title)
+      main.append(icon('pair'))
+    } else if (!displays(active,app))
       line.append(namedIcon('pair','在辅助栏打开'+app.name,() => openApp(app,true)))
     return line
   }))
@@ -816,7 +828,6 @@ function renderPages() {
   if (side) title.replaceChildren(glyph(side),node('span',pageName(side),'truncate'))
   else title.textContent = '并排打开'
   if (workspace.side && !side) {
-    const choices = usable.filter(a=>a.key!==active?.key || active.expired)
     const heading = node('p',choices.length?'选择一个应用，与主区一起使用。':'没有其他可并排打开的应用。')
     el('sideChoices').replaceChildren(heading,...choices.map(app=>railButton(app,true)))
     if (companion && choosing) el('sideChoices').append(button('取消',() => {

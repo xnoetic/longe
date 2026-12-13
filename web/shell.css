@@ -69,7 +69,8 @@ code { padding:8px 12px;border-radius:6px;background:var(--soft) }
 .stack.show-side #messages { max-height:16dvh }
 .focus#layout { --bar:44px }
 .focus#layout :is(#sideHead,#sideChoices,.appPane[data-slot=side]) { display:none }
-#leaveFocus { justify-self:end;margin-right:8px }
+#leaveFocus { justify-self:end;margin-right:8px;padding:0 12px;font-size:var(--small);color:var(--muted) }
+#leaveFocus svg { width:17px;height:17px }
 #desk { overflow:auto;container-type:inline-size;overscroll-behavior:contain }
 .appPane { display:flex;flex-direction:column;overflow:hidden;background:var(--paper) }
 iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;background:var(--paper) }
@@ -101,7 +102,8 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 .railItem { gap:0;min-width:0;border-radius:var(--r) }
 #rail .railItem .appLink { flex:1;padding:0 8px 0 10px;gap:10px }
 .railItem .appLink:focus-visible,#opened button:focus-visible { outline-offset:-2px }
-.railItem .icon svg { width:16px;height:16px }
+.railItem .icon svg,.railItem .appLink svg { width:16px;height:16px }
+.railItem .appLink svg { margin-left:auto;margin-right:6px;color:var(--muted) }
 @media(hover:hover) and (pointer:fine) {
   .railItem:not(:hover):not(:focus-within) .icon { opacity:0 }
 }
@@ -143,7 +145,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #promote { color:var(--muted);font-size:var(--small);padding:0 8px;flex:none }
 .utility { margin-left:auto;gap:0;flex:none }
 /* One affordance per visible destination. The open companion owns its collapse button. */
-#toggleNav[aria-expanded=true]+#back,#toggleSide[aria-expanded=true] { display:none }
+#workbar:has(#toggleNav[aria-expanded=true]) #back,#toggleSide[aria-expanded=true] { display:none }
 body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--soft) }
 #opened,.place,.placeName { display:flex;align-items:center;gap:4px;min-width:0 }
 #opened { overflow-x:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1 }

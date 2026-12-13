@@ -48,7 +48,7 @@ export function createLayout(onSide,onPages) {
     const extra = bar.classList.contains('overflow') ? byId('showPages').offsetWidth+4 : 0
     const more = opened.clientWidth>0 && opened.scrollWidth>opened.clientWidth+extra+1
     bar.classList.toggle('overflow',more)
-    opened.querySelector('[aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+    opened.querySelector('.place.selected')?.scrollIntoView({block:'nearest',inline:'nearest'})
     placeMenu()
   }
   new ResizeObserver(() => requestAnimationFrame(measureTabs)).observe(opened)
@@ -108,6 +108,9 @@ export function createLayout(onSide,onPages) {
       '['+(i ? order[i-1]+'-end ' : '')+k+'-start] '+tracks[k]).join(' ')+' ['+order[2]+'-end]'
     root.style.setProperty('--side-height',Math.max(0,sh-48)+'px')
     root.style.setProperty('--side-head',sh?'48px':'0px')
+    // Keep the visible edge and keyboard order in sync. Never move an app document.
+    if (pref.nav==='right' && bar.lastElementChild!==navButton) bar.append(navButton)
+    if (pref.nav==='left' && bar.firstElementChild!==navButton) bar.prepend(navButton)
     root.dataset.nav = pref.nav
     root.dataset.side = pref.side
     root.classList.toggle('stack',stack)
