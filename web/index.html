@@ -44,7 +44,7 @@
         <button class="primary" id="add" hidden><svg><use href="#i-plus"/></svg>添加应用</button>
         <button id="reload" class="icon" aria-label="刷新运行状态" hidden><svg><use href="#i-refresh"/></svg></button>
       </header>
-      <section id="stale" class="warning" hidden><span role="alert">暂时无法连接本机服务，当前显示上次的记录。</span><button class="secondary" id="reconnect">重试</button></section>
+      <section id="stale" class="warning" hidden><span role="alert">暂时无法连接本机服务，当前显示上次的记录。</span><button class="secondary" id="reconnect">重试</button><p id="reopen" role="status" hidden>仍然无法连接。Longe 重新启动后，原页面不能继续使用，请从本机重新打开应用管理。<code>./lg login --open --write</code></p></section>
       <div id="note" role="status" aria-live="polite" hidden></div>
       <div class="warning" id="warning" role="alert" hidden></div>
       <section id="pending" hidden><p id="unanswered" role="status"></p><button class="secondary" id="query">查询结果</button></section>

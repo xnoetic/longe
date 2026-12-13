@@ -70,6 +70,19 @@ async function expectAccess(page,requested,available) {
   assert.equal(await fact(page,'声明能力').textContent(),requested)
   assert.equal(await fact(page,'当前可用权限').textContent(),available)
 }
+// UI spec item 5. Field groups in one dialog share the value edge; secondary actions look alike.
+async function uniformDialog(page) {
+  const layout = await page.locator('#body').evaluate(body => {
+    const groups = [...body.querySelectorAll('details')]
+    groups.forEach(d => { d.open = true })
+    const lefts = [...body.querySelectorAll('dd')].map(dd => Math.round(dd.getBoundingClientRect().left))
+    const borders = [...body.querySelectorAll('.split button')].map(b => getComputedStyle(b).borderTopStyle)
+    groups.forEach(d => { d.open = false })
+    return { lefts:[...new Set(lefts)], borders:[...new Set(borders)] }
+  })
+  assert.equal(layout.lefts.length,1,JSON.stringify(layout))
+  assert.ok(layout.borders.every(style => style === 'solid'),JSON.stringify(layout))
+}
 const stateFor = (run, id='dev.longe.notes') =>
   run('./lg','api','state').applications.find(item => item.id === id).installation
 
@@ -109,6 +122,8 @@ async function approve(page,name) {
 async function install(page,path,name,first=false) {
   await selectFile(page,path,'安装「'+name+'」',page.locator(first?'#first':'#add'))
   await approve(page,'安装')
+  // A first installation is not in the earlier list. The notice still names the application.
+  await text(page,'#note','「'+name+'」已安装')
   await row(page,name).getByText('运行中').waitFor()
 }
 async function openNote(page) {
@@ -197,6 +212,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await selectFile(page,notes,'安装「随记」',page.locator('#first'))
   for (const detail of ['本机开发者','1.0.0','读取自己的数据','保存自己的数据','notebook.longe'])
     await text(page,'#body',detail)
+  await uniformDialog(page)
   await sizes(page,'preview')
   assert.equal(await page.locator('iframe').count(),0)
   assert.equal(trialRequests,0)
@@ -213,10 +229,14 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await sizes(page,'management',[1440,1120,820,390,320])
   await menu(page,'随记')
   await expectAccess(page,declared,declared)
+  await uniformDialog(page)
   await page.keyboard.press('Escape')
   await page.locator('#runtime').click()
   await text(page,'#health','2 个运行中')
   await text(page,'#health','生命周期监督')
+  // UI spec. Services are listed in Chinese only; the runtime's type name is on hover.
+  assert.equal(await page.locator('#health').evaluate(n => /[A-Za-z]{3,}/.test(n.innerText.replaceAll('Longe Host',''))),false)
+  assert.equal(await page.locator('#health .service[title="ILifecycleSupervisor"]').count(),1)
   await sizes(page,'runtime',[1120,320])
   await page.locator('#manage').click()
   assert.deepEqual(managementReads,[])
@@ -277,6 +297,12 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await page.locator('#manage').click()
   await text(page,'#stale','上次的记录')
   await page.locator('#stale').waitFor()
+  assert.equal(await page.locator('#reopen').isVisible(),false)
+  // A restarted Host listens on a new port and revoked this session. A failed retry says how to reopen.
+  await page.locator('#reconnect').click()
+  await page.locator('#reopen').waitFor()
+  assert.match(await page.locator('#reopen').textContent(),/从本机重新打开应用管理/)
+  assert.equal(await page.locator('#reopen code').textContent(),'./lg login --open --write')
   assert.equal(await page.locator('#ready').textContent(),'未连接')
   assert.equal(await page.locator('#ready.ok').count(),0)
   await row(page,'随记').waitFor()
@@ -290,6 +316,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await page.unroute('**/api/state')
   await page.locator('#reconnect').click()
   await page.locator('#stale').waitFor({state:'hidden'})
+  assert.equal(await page.locator('#reopen').isVisible(),false)
   assert.equal(await page.locator('#ready').textContent(),'已连接')
   assert.equal(await page.locator('#list .status.running').count(),2)
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)

@@ -16,7 +16,9 @@ let token, snapshot, busy = false, errors = {}, filter = 'installed', current = 
 // R-5, S-4/S-7. Reconcile lost replies by application. Persist identifiers only.
 const unanswered = new Map()
 const checking = new Map(), delayed = new Map()
-let sequence = 0, navigationId = 0, stateUnavailable = false, detailView
+// A failed retry after the first lost read: the Host may have restarted on a new port and
+// revoked this session, so this page can no longer reach it.
+let sequence = 0, navigationId = 0, stateUnavailable = false, stateFailures = 0, detailView
 const message = code => errors[code] || '暂时无法确认结果，请检查本机服务。'
 const failure = code => Object.assign(new Error(message(code)),{ code })
 const offered = (app, action) => app.installation.actions.find(choice => choice.allowed && choice.action === action)
@@ -163,6 +165,7 @@ function checkButton(app,fromDetail = false) {
 function renderConnection() {
   const connected = !stateUnavailable && snapshot.runtime.ready
   el('stale').hidden = !stateUnavailable
+  el('reopen').hidden = !stateUnavailable || stateFailures < 2
   el('ready').classList.toggle('ok',connected)
   el('ready').classList.toggle('lost',stateUnavailable)
   el('ready').textContent = stateUnavailable ? '未连接' : connected ? '已连接' : '未就绪'
@@ -248,8 +251,9 @@ function renderList() {
 function renderRuntime() {
   const r = snapshot.runtime
   const services = { DirectoryService:'应用运行记录', ILifecycleSupervisor:'生命周期监督', IBoundaryStateRegistry:'边界状态', RenderedComposition:'运行配置' }
-  function line(a,b) {
+  function line(a,b,technical) {
     const item = node('div',null,'service')
+    if (technical) item.title = technical
     item.append(node('span',a),node('span',b))
     return item
   }
@@ -261,7 +265,8 @@ function renderRuntime() {
     out.push(line(app?.name || '应用','第 '+entry.generation+' 代'))
   }
   if (!r.applications.length) out.push(node('p','没有正在运行的应用。'))
-  out.push(node('h2','宿主服务'),...r.services.map(name => line(services[name] || name,services[name] ? name : '已注册')))
+  // The runtime's type names stay out of the Chinese UI; hover shows them for diagnostics.
+  out.push(node('h2','宿主服务'),...r.services.map(name => line(services[name] || '其他服务','已注册',name)))
   el('health').replaceChildren(...out)
 }
 function navigate(view) {
@@ -320,7 +325,7 @@ function detail(app) {
     ['目标版本',last.targetVersion],['安装代次',last.generation],['请求号',last.requestId,true]]))
   facts.push(identity(app.id,s.fingerprint,s.digest))
   const options = node('div',null,'split')
-  if (canExport(s)) options.append(button('导出数据',() => exportData(app)))
+  if (canExport(s)) options.append(button('导出数据',() => exportData(app),'secondary'))
   if (waiting(app)) {
     options.append(checkButton(app,true))
   } else if (snapshot.view !== 'diagnostics') {
@@ -328,7 +333,7 @@ function detail(app) {
       const offer = offered(app,action)
       if (!offer) continue
       const title = action === 'restore' ? '恢复到 '+offer.targetVersion : actionNames[action]
-      options.append(button(title,() => confirmAction(app,offer),action === 'uninstall' ? 'remove' : 'secondary'))
+      options.append(button(title,() => confirmAction(app,offer),action === 'uninstall' ? 'secondary remove' : 'secondary'))
     }
     if (['repair','removed','active','fresh'].includes(s.state))
       options.append(button('选择安装包',() => { close(); choose(app.key) },'secondary'))
@@ -350,7 +355,7 @@ function confirmAction(app,choice) {
   modal(actionNames[action]+'「'+app.name+'」？',[node('p',reasons[action])],
     [button('取消',close,'secondary'),button('确认'+actionNames[action],() => commit({
       key:app.key,change:{ action,digest:choice.digest,generation:s.generation,revision:s.revision,requestId:nextId() }
-    }),action === 'uninstall' ? 'danger' : 'primary')])
+    },app.name),action === 'uninstall' ? 'danger' : 'primary')])
 }
 let expectedKey
 function choose(key) {
@@ -382,7 +387,7 @@ async function preview(file) {
     const change = { action:review.action, digest:review.digest, generation:review.generation,
       revision:review.revision, requestId:nextId() }
     modal(text+'「'+app.name+'」',facts,[button('取消',close,'secondary'),
-      button('确认'+text,() => commit({ key:review.key, change, package:bundle, seal:review.seal }),'primary')])
+      button('确认'+text,() => commit({ key:review.key, change, package:bundle, seal:review.seal },app.name),'primary')])
   } catch (e) {
     modal('无法添加应用',[node('p',message(e.code))],[button('取消',close,'secondary'),
       button('重新选择',() => { close(); choose(expectedKey) },'primary')])
@@ -402,7 +407,8 @@ function remember(key,requestId) {
   } else sessionStorage.removeItem(pendingKey)
   renderPending()
 }
-function completed(key,requestId,receipt,queried = false) {
+// The name is passed beside the request: a first installation is not in the snapshot yet.
+function completed(key,requestId,receipt,queried = false,name) {
   if (receipt.requestId !== requestId || !['applied','failed'].includes(receipt.phase)) return
   if (unanswered.get(key) === requestId) remember(key,null)
   if (!queried && receipt.phase === 'applied') {
@@ -411,8 +417,8 @@ function completed(key,requestId,receipt,queried = false) {
   }
   // S-4. A background answer cannot navigate away from another app's confirmation.
   if (!queried || (!busy && !el('modal').open && current === 'library')) {
-    const app = snapshot.applications.find(item => item.key === key)
-    if (receipt.phase === 'applied') notice((app ? '「'+app.name+'」' : '')+'已'+actionNames[receipt.action]+'。')
+    const label = snapshot.applications.find(item => item.key === key)?.name ?? name
+    if (receipt.phase === 'applied') notice((label ? '「'+label+'」' : '')+'已'+actionNames[receipt.action]+'。')
     else notice(message(receipt.code),true)
   }
   changes.postMessage('changed')
@@ -518,7 +524,7 @@ function runTrial(copy) {
     document.body.append(frame)
   })
 }
-async function commit(input) {
+async function commit(input,name) {
   if (busy || outstanding().has(input.key)) return
   busy = true
   el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
@@ -535,7 +541,7 @@ async function commit(input) {
     remember(input.key,input.change.requestId)
     const receipt = await api('actions',input)
     el('modal').close()
-    completed(input.key,input.change.requestId,receipt)
+    completed(input.key,input.change.requestId,receipt,false,name)
   } catch (e) {
     el('modal').close()
     const sent = unanswered.get(input.key) === input.change.requestId
@@ -639,11 +645,13 @@ async function refresh() {
     if (id !== sequence) return
     if (!snapshot || error.code !== 'OFFLINE') throw error
     stateUnavailable = true
+    stateFailures++
     draw()
     return
   }
   if (id !== sequence) return
   stateUnavailable = false
+  stateFailures = 0
   snapshot = data
   if (active && !data.applications.some(a => a.key === active.key && activeEntry(a) &&
     a.installation.generation === active.generation)) {

@@ -90,6 +90,8 @@ header h1 { min-width:0;overflow-wrap:anywhere;margin-right:auto }
 #pending { margin-top:18px;padding:12px 16px;border-radius:10px;background:#faf4e8;color:#6c4d23 }
 #pending p { color:inherit }
 #stale span { flex:1;min-width:10em }
+#reopen { flex-basis:100%;color:inherit;overflow-wrap:anywhere }
+#reopen code { display:block;width:fit-content;max-width:100%;margin-top:8px;background:#fffaf6 }
 #ready.lost { color:var(--red) }
 #unanswered { flex:1;min-width:9em;overflow-wrap:anywhere }
 #health { max-width:800px;padding-top:35px }
@@ -112,6 +114,8 @@ dd { overflow-wrap:anywhere }
 details { margin:16px 0;border-top:1px solid var(--line) }
 summary { line-height:44px;font-size:.88rem;font-weight:540 }
 details dl { margin-top:0 }
+/* Every field group in one dialog shares a label column, so values start on one edge. */
+#body dl { grid-template-columns:6.2em minmax(0,1fr) }
 footer { margin-top:22px;justify-content:flex-end;gap:8px;flex-wrap:wrap }
 .split { gap:8px;flex-wrap:wrap;justify-content:space-between;margin-top:17px }
 @media(max-width:760px) {
