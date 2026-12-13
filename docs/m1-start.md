@@ -36,14 +36,15 @@ bash build/local.sh up --open
 确认设备已经断开外网，保留本机回环。在仓库根目录使用专用临时档案。以下命令不更改网络。
 
 ```sh
-export LONGE_DEV_HOME="$(mktemp -d)/profile"
+test_dir="$(mktemp -d)" || exit 1
+export LONGE_DEV_HOME="$test_dir/profile"
 export LONGE_DEV_PREBUILT=1
 ./desktop/Longe.command
 ```
 
 1. 在系统实际打开的管理页中核对空态。执行 `./lg data seed --write`，选中随记，取消一次。列表仍为空。再选择并确认，只有一条安装记录。
 2. 在随记中保存一段合成文字，回到管理页停用随记。执行 `bash build/local.sh down`，确认已停止。
-3. 保持断网，在同一终端执行 `./desktop/应用管理.command`。确认随记仍停用，重新启用后读回同一段文字。执行 `bash build/local.sh down`，随后 `unset LONGE_DEV_PREBUILT LONGE_DEV_HOME`。
+3. 保持断网，在同一终端执行 `./desktop/应用管理.command`。确认随记仍停用，重新启用后读回同一段文字。执行 `bash build/local.sh down`，随后 `unset LONGE_DEV_PREBUILT LONGE_DEV_HOME test_dir`。
 4. 记录上述各步的实际结果、时间和错误，注明有无在线登录、更新或依赖下载提示。记录里不要包含正文、账号、档案路径、票据或密钥。保留测试档案，确认后自行清理。
 
 自动验证的 `prepared.json` 会核对无工程文件的启动副本、取消、保存、两次冷启动与停用恢复。它记录进程是否只看见回环接口，但接管了系统打开命令，不计入实体设备结果。

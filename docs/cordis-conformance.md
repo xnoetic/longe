@@ -1,8 +1,8 @@
-# M1 运行时还差什么
+# M1 运行时对照与验收
 
 [六步规划](build-order.md) · [架构评审](cordis-review.md) · [源码与许可](../runtime/cordis/README.md) · [验收总表](m1-verification.md) · [任务 #13](https://github.com/xnoetic/longe/issues/13)
 
-**只比较同一行为。** 在 TypeScript 中通过某项测试，不能推断 .NET 也有同一语义。运行时库通过的用例还需在真实入口检查。#13 按下面的差异收口，保留在 M1。
+**只比较同一行为。** 在 TypeScript 中通过某项测试，不能推断 .NET 也有同一语义。运行时库通过的用例还需在真实入口检查。#13 的验收范围见[实际入口与差异](#s-5-验收边界)。
 
 ## 为什么原有测试还不够
 
@@ -53,13 +53,22 @@ dotnet test tests/Longe.Host.Tests --nologo --filter FullyQualifiedName~Injected
 | [loader-resolve](../runtime/cordis/web/tests/dsh/cordis-loader-resolve.spec.ts) | 5 | 按配置所在项目解析依赖，区分子路径、同名包和辅助文件不可写。 |
 | [vendor-hmr-include](../runtime/cordis/web/tests/dsh/cordis-vendor-hmr-include.spec.ts) | 1 | 旧仓真实监听器遇到 Include 刷新被拒，报告错误且不遗留未处理的 Promise。 |
 
-上表合计 86 项。另有[旧仓的 7 项生命周期错误归因](../runtime/cordis/web/tests/cordis-lifecycle-origin.client.spec.ts)。即使同一错误被激活和清理各抛一次，仍能区分原始来源。复制或篡改错误元信息不能伪造来源。[另外的 25 组对照](../runtime/cordis/web/scripts/behavior.test.mjs)比较两个独立加载的实现，覆盖范围有重合，不能相加当成功能总数。
+上表合计 86 项。另有[旧仓的 7 项生命周期错误归因](../runtime/cordis/web/tests/cordis-lifecycle-origin.client.spec.ts)。即使同一错误被激活和清理各抛一次，仍能区分原始来源。复制或篡改错误元信息不能伪造来源。[另外的 26 组对照](../runtime/cordis/web/scripts/behavior.test.mjs)比较两个独立加载的实现，覆盖范围有重合，不能相加当成功能总数。
 
-## M1 还要验证
+## S-5 验收边界
 
-| 按优先顺序 | 关闭条件 |
-| --- | --- |
-| 两端事件语义 | DSH 同步 `emit` 继续通知并汇总异常。[旧 .NET 测试](../runtime/cordis/tests/Cordis.Tests/EventsTests.cs)要求 `EmitAsync` 顺序等待且遇错停止，`EmitContained` 才会继续并记录失败。核对跨端调用者选择的 API、顺序、错误传递、取消和诊断。保留旧调用者依赖的语义。 |
-| 嵌套依赖和隔离 | 通过管理入口切换包含嵌套依赖的受信扩展。检查旧实例、子作用域、重新绑定和失败重试，验证窗口、服务观察和权限回收的一致性。 |
-| 配置和热更新 | 从受信入口使用真实配置文件，变更共享依赖，重复通知，候选失败后回退，观察控制台重连和监督告警。检查禁用后的重新计算和文件损坏恢复。保留普通包不能执行配置、脚本或管理请求的反例。 |
-| 平台与交接 | [Windows 6 项旧库测试](m1-verification.md#d-19-语义定稿与平台复验)已在原生工作机逐一通过。仍需实体设备断网、宿主启动和可取消任务的回收证据。旧版 Lean 4.34.1 已在 [macOS 复验](m1-verification.md#合入前的界面复核)，Linux 兼容构建单列。见 [#14](https://github.com/xnoetic/longe/issues/14)。 |
+验收针对 M1 的本地可信包和受信运行时。不同入口分别留证，任务号和版本见[宿主实测](m1-verification.md)。不将独立控制台的调试能力授予应用。
+
+| 入口 | 检查结果 | 证据 |
+| --- | --- | --- |
+| 事件分发 | 让三个监听依次抛出 A、正常返回、抛出 B。DSH 与本仓浏览器端的同步通知执行全部监听，最后交还 A、B。.NET 的等待调用在 A 处停止，取消第一个异步监听时不调用下一个。通知入口继续投递并记录错误。两端并行调用都汇总 A、B，短路时跳过 false 和 null，0 是有效结果。 | [共用输入](../tests/fixtures/runtime-events.json) · [DSH 与浏览器对照](../runtime/cordis/web/scripts/behavior.test.mjs) · [.NET Host](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) |
+| 嵌套依赖 | 同一宿主中挂载两个应用，受信消费者在两层子作用域内取得服务和监听。停用第一个应用，等待任务接到取消并释放。清理仍看到原实例，之后旧上下文取不到服务，原监听不再触发。另一实例未重建。 | [宿主交接](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) · [异步清理与失败重试](../tests/Longe.Host.Tests/InjectedServiceTests.cs) |
+| 可信配置 | 宿主只挂载一份组合。实际替换临时 YAML 文件，文件监听触发刷新。重复输入保留同一服务。语法错误和未知插件在加载前被拒绝。已通过解析但启动失败的候选触发回滚，监督记录关联同一更新。停用再启用只保留一个有效订阅。 | [宿主中的真实文件监听](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) |
+| 独立开发控制台 | 从界面预览并确认添加提供者及依赖方。重复注册同一服务导致回退。回执、实时事实和重新连接后的监督记录具有相同更新编号。再停用、启用提供者，核对两个服务一起消失再各恢复一个。普通管理页不会加载该控制台。 | [独立进程](../tests/Cordis.BrowserFixture/Program.cs) · [浏览器](../tests/browser/console.test.mjs) · `console-recovery.json` |
+| 签名应用 | 一次终止通知释放输入监听，旧窗口仍可复制，迟到写入被 Host 拒绝。新代次可读写，另一应用可以继续保存。用户继续输入时，迟到的回执只确认当时提交的内容。 | [双窗实测与截图](m1-experience.md) · `consumer.json` |
+
+### 不作推论
+
+- 文件重载与开发控制台分别在可信测试环境启动。普通包无权自行挂载服务、执行宿主脚本或读写配置文件。此轮不证明 DSH 全部开发工具或旧产品服务已接入。
+- 进程内的任务依赖运行作用域的取消信号。页面的 `AbortSignal` 用于协作式回收。拒绝过期调用始终由 Host 决定。未验证不合作的第三方脚本停止执行，也未接入真实 Agent。
+- [Windows 6 项旧库测试](m1-verification.md#d-19-语义定稿与平台复验)在原生工作机单列。旧版 Lean 4.34.1 已在 [macOS 复验](m1-verification.md#合入前的界面复核)，Linux 兼容构建另计。实体设备断网见 [#14](https://github.com/xnoetic/longe/issues/14)。

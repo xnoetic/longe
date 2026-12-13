@@ -34,7 +34,7 @@
 对照版本为 [deepseek-harness bb6cdc3](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87)。[行为对照表](../../docs/cordis-conformance.md)记录基线、失败实例及待查边界。
 
 - [移植来源](parity/port.json)列出 19 个 DSH 文件。17 个将包作用域改回 `@longe` 后可逐字节还原。另 2 个在 fiber 与 logger 保留旧仓的生命周期归因，实现与[旧仓测试](web/tests/cordis-lifecycle-origin.client.spec.ts)一起检查。迁入和改动清单有重合，不相加。
-- [独立比较样本](parity/dsh.json)固定 29 个 Git 对象。[25 组对照](web/scripts/behavior.test.mjs)分别装载参照实现与本仓实现，逐条检查明确的预期值。基础函数共用字节相同的 cosmokit。部分模块采用同版上游逻辑，因此另需产品与历史反例。
+- [独立比较样本](parity/dsh.json)固定 29 个 Git 对象。[26 组对照](web/scripts/behavior.test.mjs)分别装载参照实现与本仓实现，逐条检查明确的预期值。基础函数共用字节相同的 cosmokit。部分模块采用同版上游逻辑，因此另需产品与历史反例。
 - [13 份原始规格和 MIT 许可](web/tests/dsh/upstream.json)逐项核对 Git 对象。[运行配置](web/vitest.config.mjs)让原始规格直接执行本仓的 Cordis、Loader、Include、Timer、Schemastery 和 Longe 监听器。只有受信的热更新测试子进程可访问 Node 模块缓存。正式的应用管理入口不会开启开发者加载器。
 
 ## 怎样重跑
