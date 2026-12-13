@@ -1,119 +1,83 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<title>Longe</title>
-<link rel="icon" href="/mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/shell.css">
-<script src="/shell.js" type="module"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>应用管理 · Longe Host</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/shell.css">
+  <script type="module" src="/shell.js"></script>
 </head>
 <body>
-<main id="connecting" class="center">
-  <img src="/mark.svg" width="44" height="44" alt="Longe">
-  <h1 id="opening">正在打开工作台…</h1>
-  <p id="hint" role="status"></p>
-  <code id="command" hidden></code>
-  <a id="fallback" class="secondary" href="/apps" hidden>打开应用管理</a>
-  <noscript>请启用 JavaScript，或在本机执行 ./lg status 核对实例。</noscript>
-</main>
-
-<div id="workbench" hidden>
-  <!-- Permit the editor's submit event. CSP form-action 'none' still forbids navigation.
-       Keep the frame on an opaque origin, without top navigation, popups or downloads. -->
-  <iframe title="工作台" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" id="app"></iframe>
-  <button id="openPanel" aria-haspopup="dialog" class="secondary top"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7M17.5 14v7"/></svg>应用</button>
-  <div id="expired" role="alert" hidden>工作台已在另一窗口更改，当前内容仅供导出。<a href="/apps">查看应用管理</a></div>
-</div>
-
-<dialog id="panel" aria-labelledby="panelTitle">
-  <div class="panelHead"><h2 id="panelTitle">应用</h2>
-    <button type="button" class="icon" aria-label="关闭应用面板" id="closePanel"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
-  </div>
-  <div class="panelBody">
-    <div class="appLine">
-      <img src="/mark.svg" alt="" width="38" height="38">
-      <div><strong>工作台</strong><p id="panelState"></p></div>
-    </div>
-    <p id="panelNotice" role="status"></p>
-    <a class="secondary" href="/apps" target="_blank" rel="opener" id="newWindow">
-      在独立窗口管理 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 4h7v7M20 4 9 15M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
-    </a>
-    <a class="link" href="/apps" id="sameWindow">在此窗口管理</a>
-  </div>
-</dialog>
-
-<div id="management" class="layout" hidden>
-  <aside>
-    <a class="brand" href="/apps"><img src="/mark.svg" width="32" height="32" alt="">Longe</a>
-    <nav aria-label="应用管理">
-      <a href="#details" id="detailsTab" aria-current="page"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M14 17.5h7M17.5 14v7"/></svg>应用管理</a>
-      <a href="#diagnostics" id="diagnosticsTab"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h3"/></svg>诊断与回执</a>
-    </nav>
-    <div class="system"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg><span>Longe Host<small>本机工作区</small></span></div>
-  </aside>
-  <main class="main">
-    <header><span id="crumb">应用管理</span>
-      <button class="icon" title="刷新状态" aria-label="刷新状态" id="refresh"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5"/><path d="M20 11A8 8 0 0 0 6 6M4 13a8 8 0 0 0 14 5"/></svg></button>
-      <a id="back" class="link" href="/" hidden>返回工作台 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg></a>
-    </header>
-    <article aria-labelledby="heading" id="details">
-      <div class="intro">
-        <div>
-          <p class="eyebrow" id="eyebrow"></p>
-          <h1 id="heading">工作台</h1>
-          <p id="lead" class="lead"></p>
-        </div>
-        <img id="scenery" src="/ridge.svg" alt="" hidden>
-      </div>
-      <p class="feedback" id="feedback" role="status" aria-live="polite" hidden></p>
-      <section class="package" id="package">
-        <div class="appLine">
-          <img src="/mark.svg" alt="" width="42" height="42">
-          <div><strong id="appName">工作台</strong><p id="publisher"></p></div>
-          <span class="state" id="status"></span>
-        </div>
-        <dl id="overview"></dl>
-        <div id="actions" class="buttons"></div>
-        <p class="subtext" id="restricted" hidden></p>
-      </section>
-      <section class="data">
-        <div>
-          <h2>本机草稿</h2>
-          <p id="retention"></p>
-        </div>
-        <button id="export" class="secondary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>导出草稿</button>
-      </section>
-      <div class="more">
-        <a class="link" href="#diagnostics">查看诊断与回执 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></a>
-      </div>
-    </article>
-    <article id="diagnostics" aria-labelledby="diagHeading" hidden>
-      <p class="eyebrow">Longe Host</p>
-      <h1 id="diagHeading">诊断与回执</h1>
-      <p class="lead">只展示这台设备上的安装记录。查看本页不会运行工作台或修改草稿。</p>
-      <div class="sectiontitle"><h2>当前安装</h2><button class="secondary" id="check">重新检查</button></div>
-      <dl id="facts"></dl>
-      <div class="sectiontitle"><h2>最近一次操作</h2></div>
-      <dl id="receipt"></dl>
-      <p id="queryResult" role="status"></p>
-      <div id="queries" class="buttons"></div>
-      <div class="more"><a class="link" href="#details">返回应用管理</a></div>
-    </article>
+  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-apps" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.4"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5M4 18v-5h5M20 11a8 8 0 0 0-14-4m-2 6a8 8 0 0 0 14 4"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+  </svg>
+  <main class="opening" id="gate">
+    <img alt="" src="/mark.svg" width="42" height="42">
+    <h1 id="opening">正在打开应用管理…</h1>
+    <p id="hint" role="status"></p>
+    <code id="command" hidden></code>
+    <noscript>请开启 JavaScript。</noscript>
   </main>
-</div>
-
-<dialog id="confirmation" aria-labelledby="question">
-  <form method="dialog">
-    <h2 id="question"></h2>
-    <p id="impact"></p>
-    <dl id="target"></dl>
-    <div class="buttons">
-      <button class="secondary" value="cancel" autofocus>取消</button>
-      <button id="confirm" class="primary" value="confirm">确认</button>
-    </div>
-  </form>
-</dialog>
+  <div id="layout" hidden>
+    <aside>
+      <div class="brand"><img alt="" src="/mark.svg" width="34" height="34">Longe Host</div>
+      <nav aria-label="宿主">
+        <button id="manage"><svg><use href="#i-apps"/></svg>应用管理</button>
+        <button id="runtime"><svg><use href="#i-pulse"/></svg>运行状态</button>
+      </nav>
+      <div id="shortcuts" hidden><h2>应用</h2><div id="pinned"></div></div>
+      <div id="machine"><svg><use href="#i-device"/></svg>本机<span id="ready"></span></div>
+    </aside>
+    <main class="page" id="page">
+      <header><button class="icon" id="back" aria-label="返回应用管理" hidden><svg><use href="#i-back"/></svg></button>
+        <h1 tabindex="-1" id="title">应用管理</h1>
+        <button class="primary" id="add" hidden><svg><use href="#i-plus"/></svg>添加应用</button>
+        <button id="reload" class="icon" aria-label="刷新运行状态" hidden><svg><use href="#i-refresh"/></svg></button>
+      </header>
+      <div id="note" role="status" aria-live="polite" hidden></div>
+      <div class="warning" id="warning" role="alert" hidden></div>
+      <section id="pending" hidden><p>正在核对上次操作的结果。</p><button class="secondary" id="query">查询结果</button></section>
+      <section id="library">
+        <div id="empty" hidden>
+          <svg class="drawing" viewBox="0 0 172 134" aria-hidden="true">
+            <defs><linearGradient id="paper" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eeede8"/></linearGradient></defs>
+            <ellipse cx="87" cy="119" rx="54" ry="4" fill="#eeeDE9"/>
+            <g stroke="#b9b8b0" stroke-width="1.5" stroke-linejoin="round">
+              <path d="m37 55 46-19 51 19v42l-48 21-49-20z" fill="#e5e4df"/>
+              <path d="M37 55 25 40l44-19 14 15zm46-19 15-14 47 18-11 15" fill="#f6f5f1"/>
+              <g transform="rotate(-10 84 55)"><rect x="60" y="19" width="52" height="59" rx="9" fill="url(#paper)"/><path d="M70 30h13M70 36h20" stroke="#d6d3cb" stroke-linecap="round" stroke-width="2"/></g>
+              <g transform="rotate(9 95 52)"><rect x="74" y="28" width="45" height="47" rx="11" fill="#fff"/><g fill="#b0412f" stroke="none"><rect x="84" y="38" width="10" height="10" rx="3"/><rect x="98" y="38" width="10" height="10" rx="3"/><rect x="84" y="52" width="10" height="10" rx="3"/><rect x="98" y="52" width="10" height="10" rx="3"/></g></g>
+              <path d="m37 55 49 20v43L37 98z" fill="url(#paper)"/><path d="M86 75l48-20v42l-48 21z" fill="#e5e3dc"/>
+              <path d="M37 55 22 69l49 21 15-15zm49 20 16 14 47-20-15-14z" fill="#fafaf7"/>
+            </g>
+          </svg>
+          <h2>还没有安装应用</h2>
+          <p>选择本机的签名包，核对发布者和权限后安装。</p>
+          <button class="primary" id="first"><svg><use href="#i-plus"/></svg>添加应用</button>
+        </div>
+        <div class="tools" id="filters" hidden><div id="tabs"></div><input id="search" type="search" aria-label="搜索应用" placeholder="搜索应用" hidden></div>
+        <div id="list"></div>
+        <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>
+      </section>
+      <section id="health" hidden></section>
+      <section id="surface" hidden></section>
+    </main>
+  </div>
+  <input type="file" id="file" accept=".longe,.json" hidden>
+  <dialog id="modal" aria-labelledby="heading">
+    <div class="dialogTop"><h2 id="heading"></h2><button class="icon" id="dismiss" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div id="body"></div><div class="warning" id="dialogError" role="alert" hidden></div>
+    <footer id="actions"></footer>
+  </dialog>
 </body>
 </html>

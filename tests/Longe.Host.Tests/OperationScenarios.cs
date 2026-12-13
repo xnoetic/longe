@@ -17,8 +17,8 @@ public sealed class OperationScenarios : IDisposable
 
     public OperationScenarios()
     {
-        DevelopmentProfile.Initialize(home, Registry.NewProfile(), Draft.Empty());
-        service = new HostService(home, Bundles, probe);
+        DevelopmentProfile.Initialize(home, Registry.NewProfile(TestPackages.Identity), Draft.Empty(TestPackages.Identity));
+        service = new HostService(home,TestPackages.From(Bundles), probe);
     }
 
     public void Dispose()
@@ -55,6 +55,7 @@ public sealed class OperationScenarios : IDisposable
         var row = definitions.EnumerateArray().Single(entry => entry.GetProperty("id").GetString() == example);
         var generation = row.GetProperty("initialGeneration").GetInt64();
         await service.StartAsync();
+        await service.ApplyAsync(For(service.State(),"install"));
         service.Save(new DraftEdit("第一章", 0, 1));
         for (long i = 1; i < generation; i++)
         {
@@ -73,7 +74,7 @@ public sealed class OperationScenarios : IDisposable
         var request = For(initial,"upgrade");
         var starts = probe.Calls;
         var receipt = await service.ApplyAsync(request);
-        var reopened = new HostService(home,Bundles,probe);
+        var reopened = new HostService(home,TestPackages.From(Bundles),probe);
         Assert.Equal(receipt, reopened.Find(request.RequestId));
         Assert.Equal(receipt, await reopened.ApplyAsync(request));
         Assert.Equal(starts+1,probe.Calls);
@@ -138,7 +139,7 @@ public sealed class OperationScenarios : IDisposable
         var different = service.Export() with { Revision=2, Text="来自另一份备份" };
         DevelopmentProfile.Store(home,DevelopmentProfile.Draft,different);
         var recoveryProbe = new ControlledProbe();
-        var restarted = new HostService(home,Bundles,recoveryProbe);
+        var restarted = new HostService(home,TestPackages.From(Bundles),recoveryProbe);
         await restarted.StartAsync();
         await restarted.StartAsync();
         var pending = restarted.Find(request.RequestId);
@@ -171,7 +172,7 @@ public sealed class OperationScenarios : IDisposable
 
         // Recreate a process at the last persisted intent. The old process is represented only by its delayed callback.
         // Production holds the outer process lease. Here two writer objects isolate the check at the final file write.
-        var restarted = new HostService(home,Bundles,new ControlledProbe());
+        var restarted = new HostService(home,TestPackages.From(Bundles),new ControlledProbe());
         await restarted.StartAsync();
         Assert.Equal("failed",restarted.Find(request.RequestId).Phase);
         Assert.Equal(8L,restarted.State().Generation);
@@ -212,7 +213,7 @@ public sealed class OperationScenarios : IDisposable
             return Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))) + File.GetLastWriteTimeUtc(file).Ticks;
         }
         var fingerprints = files.Select(Evidence).ToArray();
-        var view = new HostService(home,Bundles,probe);
+        var view = new HostService(home,TestPackages.From(Bundles),probe);
         for (var i=0; i<5; i++)
         {
             Assert.Equal(8L,view.State().Generation);
@@ -228,6 +229,7 @@ public sealed class OperationScenarios : IDisposable
     public async Task SignerChangeCannotTakeDataEvenWithTheSameApplicationName()
     {
         await service.StartAsync();
+        await service.ApplyAsync(For(service.State(),"install"));
         service.Save(new DraftEdit("第一章",0,1));
         await service.ApplyAsync(For(service.State(),"uninstall"));
         var draft = service.Export() with { Identity = new string('f',64) };

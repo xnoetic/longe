@@ -26,7 +26,7 @@ internal static class LocalServer
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.AddServerHeader = false;
-            options.Limits.MaxRequestBodySize = 192 * 1024;
+            options.Limits.MaxRequestBodySize = 1024 * 1024;
             options.Listen(IPAddress.Loopback, 0);
         });
         builder.Services.ConfigureHttpJsonOptions(options =>
@@ -131,13 +131,14 @@ internal static class LocalServer
         });
 
         // Explicit allowlist. Never serve the profile, file paths, package directory or raw app scripts.
+        // The browser preserves the one-use fragment while following this same-origin redirect.
+        app.MapGet("/", () => Results.Redirect("/apps"));
         var webRoot = Path.Combine(AppContext.BaseDirectory, "web");
         foreach (var (route, file, mime) in new[]
         {
-            ("/", "index.html", "text/html; charset=utf-8"),
+
             ("/apps", "index.html", "text/html; charset=utf-8"),
             ("/mark.svg", "mark.svg", "image/svg+xml"),
-            ("/ridge.svg", "ridge.svg", "image/svg+xml"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
             ("/shell.css", "shell.css", "text/css; charset=utf-8"),
             ("/errors.json", "errors.json", "application/json; charset=utf-8")

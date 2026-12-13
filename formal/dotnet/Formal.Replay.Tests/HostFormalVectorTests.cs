@@ -33,6 +33,10 @@ public sealed class HostFormalVectorTests
                 Assert.Equal(B("expected"), Lifecycle.Eligible(B("identity"), B("signature"),
                     B("digest"), B("compatible"), B("ready")));
                 break;
+            case "call":
+                Assert.Equal(B("expected"), Lifecycle.CanCall(B("issued"), B("identity"),
+                    B("generation"), B("live"), B("allowed")));
+                break;
             case "gate":
                 Assert.Equal(S("expected"), Lifecycle.RequestGate(S("seen"), B("busy"),
                     B("revision"), B("generation")));
@@ -43,13 +47,14 @@ public sealed class HostFormalVectorTests
     }
 
     [Fact]
-    public void AllFourDomainsHaveTheirFullExpectedSize()
+    public void AllFiveDomainsHaveTheirFullExpectedSize()
     {
         var counts = FormalVectors.All(FileName).GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
-        Assert.Equal(new[] { "startup", "transition", "admit", "gate" }, counts.Keys);
+        Assert.Equal(new[] { "startup", "transition", "admit", "gate", "call" }, counts.Keys);
         Assert.Equal(7, counts["startup"]);
-        Assert.Equal(5 * 8 * 3 * 2, counts["transition"]);
+        Assert.Equal(5 * 9 * 3 * 2, counts["transition"]);
         Assert.Equal(1 << 5, counts["admit"]);
+        Assert.Equal(1 << 5, counts["call"]);
         Assert.Equal(4 * 2 * 2 * 2, counts["gate"]);
     }
 }

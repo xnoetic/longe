@@ -15,7 +15,6 @@ public sealed record HostState(
     IReadOnlyList<Offer> Actions, string? Diagnostic, int ReceiptCount, Receipt? Latest, Receipt? Pending);
 
 public sealed record DraftEdit(string Text, long Revision, long Generation);
-public sealed record WorkbenchView(string Html, string Version, long Generation, Draft Draft);
 
 public sealed class HostError(string code, int httpStatus = 409) : Exception(code)
 {

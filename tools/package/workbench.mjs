@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const dist = 'apps/workbench/dist'
+const dist = 'tests/fixtures/workbench/dist'
 const fixture = 'tests/fixtures'
-const pin = 'host/Longe.Core/DevelopmentTrust.g.cs'
+const pin = 'tests/Longe.Host.Tests/DevelopmentTrust.g.cs'
 const read = p => readFileSync(join(root, p), 'utf8')
-const source = p => read('apps/workbench/src/' + p).trim()
+const source = p => read('tests/fixtures/workbench/src/' + p).trim()
 function write(file, content) { writeFileSync(join(root, file), content) }
 const digest = s => createHash('sha256').update(s,'utf8').digest('hex')
 const mode = process.argv[2]

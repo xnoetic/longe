@@ -1,0 +1,13 @@
+{
+  "packageId": "dev.longe.tasks",
+  "name": "待办",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "tasks.html",
+  "api": 1,
+  "data": 1,
+  "capabilities": [
+    "data.read",
+    "data.write"
+  ]
+}

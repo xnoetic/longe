@@ -40,7 +40,7 @@ public sealed class PackageIntegrity : IDisposable
         var home = Path.Combine(folder,"home");
         var packages = Path.Combine(folder,"packages");
         Directory.CreateDirectory(packages);
-        DevelopmentProfile.Initialize(home, Registry.NewProfile(), Draft.Empty());
+        DevelopmentProfile.Initialize(home, Registry.NewProfile(TestPackages.Identity), Draft.Empty(TestPackages.Identity));
 
         var source = Path.Combine(AppContext.BaseDirectory,"packages","bundled.json");
         var target = Path.Combine(packages,"bundled.json");
@@ -71,16 +71,21 @@ public sealed class PackageIntegrity : IDisposable
             });
 
         var counter = new Counter();
-        var host = new HostService(home,packages,counter);
+        var host = new HostService(home,TestPackages.From(packages),counter);
         await host.StartAsync();
         await host.StartAsync();
         var current = host.State();
         Assert.Equal(0,counter.Started);
-        Assert.Equal("repair",current.State);
-        Assert.Equal("BAD_PACKAGE",current.Latest!.Code);
-        Assert.Equal(1,current.ReceiptCount);
+        Assert.Equal("fresh",current.State);
+        Assert.Null(current.Latest);
+        Assert.Equal(0,current.ReceiptCount);
+        Assert.False(Assert.Single(current.Actions, item => item.Action == "install").Allowed);
+        var denied = await Assert.ThrowsAsync<HostError>(() => host.ApplyAsync(
+            new Command(Guid.NewGuid().ToString("N"),"install",0,0,null)));
+        Assert.Equal("BAD_PACKAGE",denied.Code);
+        Assert.Equal(0,counter.Started);
         Assert.Equal(0L,current.Generation);
-        Assert.Throws<HostError>(() => host.Open());
+        Assert.Throws<HostError>(() => host.Active());
     }
 
     [Fact]
@@ -89,12 +94,14 @@ public sealed class PackageIntegrity : IDisposable
         var home = Path.Combine(folder,"home");
         var packages = Path.Combine(folder,"packages");
         Directory.CreateDirectory(packages);
-        DevelopmentProfile.Initialize(home,Registry.NewProfile(),Draft.Empty());
+        DevelopmentProfile.Initialize(home,Registry.NewProfile(TestPackages.Identity),Draft.Empty(TestPackages.Identity));
         foreach (var file in Directory.EnumerateFiles(Path.Combine(AppContext.BaseDirectory,"packages"),"*.json"))
             File.Copy(file,Path.Combine(packages,Path.GetFileName(file)));
         var counter = new Counter();
-        var host = new HostService(home,packages,counter);
+        var host = new HostService(home,TestPackages.From(packages),counter);
         await host.StartAsync();
+        var install = Assert.Single(host.State().Actions, a => a.Action == "install" && a.Allowed);
+        await host.ApplyAsync(new Command(Guid.NewGuid().ToString("N"),"install",0,0,install.Digest));
         var snapshot = host.State();
         var offer = Assert.Single(snapshot.Actions,a => a.Action == "upgrade" && a.Allowed);
         var cmd = new Command(Guid.NewGuid().ToString("N"),"upgrade",snapshot.Revision!.Value,

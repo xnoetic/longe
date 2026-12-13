@@ -1,5 +1,5 @@
 import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
@@ -67,6 +67,36 @@ export async function running() {
     if (e.code !== 'OFFLINE') throw e
     return null
   }
+}
+
+// S-9. Authoring never changes the running application's state. The local profile is explicit.
+export function pack(directory, destination) {
+  checkHome()
+  if (!existsSync(home)) throw new Failure('OFFLINE',3)
+  const file = resolve(destination)
+  const source = resolve(directory)
+  if (existsSync(file) || !separate(source,file)) throw new Failure('INVALID_TARGET')
+  command('dotnet',[output('Longe.Migrate'),'pack',source,file],developmentEnv())
+  return { file }
+}
+
+// Test-only developer assets live in tests/, never in the Host output. No automatic installation.
+export function seed() {
+  checkHome()
+  if (!existsSync(home)) throw new Failure('OFFLINE',3)
+  const folder = join(home,'samples')
+  mkdirSync(folder,{ recursive:true,mode:0o700 })
+  if (lstatSync(folder).isSymbolicLink() || realpathSync(folder) !== join(realpathSync(home),'samples'))
+    throw new Failure('INVALID_TARGET')
+  const samples = ['notebook','tasks']
+  const files = samples.map(name => {
+    const path = join(folder,name + '.longe')
+    if (!existsSync(path)) return pack(join(root,'tests','applications',name),path).file
+    const entry = lstatSync(path)
+    if (!entry.isFile() || entry.isSymbolicLink()) throw new Failure('INVALID_TARGET')
+    return path
+  })
+  return { files,installed:0 }
 }
 
 export async function start() {

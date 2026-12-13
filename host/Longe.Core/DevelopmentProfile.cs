@@ -11,7 +11,8 @@ public static class DevelopmentProfile
     public const string OwnerKey = "owner.key";
     public const string Endpoint = "endpoint.json";
     public const string Registry = "registry.json";
-    public const string Draft = "workbench.json";
+    public const string Draft = "content.json";
+    public const string PreviousDraft = "workbench.json";
     const UnixFileMode FileMode600 = UnixFileMode.UserRead | UnixFileMode.UserWrite;
     const UnixFileMode DirMode700 = FileMode600 | UnixFileMode.UserExecute;
 
@@ -39,6 +40,8 @@ public static class DevelopmentProfile
     public static string Secret() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
 
     // A brand new directory is published in one rename. Existing or unreadable data is never initialized here.
+    public static void InitializeHost(string home) => Initialize<object?,object?>(home,null,null);
+
     public static void Initialize<TRegistry, TDraft>(string home, TRegistry registry, TDraft draft)
     {
         if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
@@ -47,10 +50,33 @@ public static class DevelopmentProfile
         Directory.CreateDirectory(staging, DirMode700);
         try
         {
-            Store(staging, Registry, registry);
-            Store(staging, Draft, draft);
+            if (registry is null && draft is null)
+                Directory.CreateDirectory(Path.Combine(staging,"applications"),DirMode700);
+            else
+            {
+                Store(staging, Registry, registry);
+                Store(staging, Draft, draft);
+            }
             Write(staging, OwnerKey, System.Text.Encoding.ASCII.GetBytes(Secret()));
             Write(staging, Marker, "longe-dev-v1\n"u8);
+            Directory.Move(staging, home);
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        }
+    }
+
+    internal static void InitializeApp(string home, AppLabel label)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var staging = home + ".new-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(staging, DirMode700);
+        try
+        {
+            Store(staging, "identity.json", label);
+            Store(staging, Registry, Longe.Core.Registry.NewProfile(label.Identity));
+            Store(staging, Draft, Longe.Core.Draft.Empty(label.Identity));
             Directory.Move(staging, home);
         }
         finally

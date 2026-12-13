@@ -62,8 +62,10 @@ def step(name, fn, *, requires=None):
 def build():
     run(["dotnet","build","host/Longe.slnx","--nologo","-c","Debug","-m:2"])
     dll = ROOT / "host/Longe.Host/bin/Debug/net10.0/Longe.Host.dll"
-    if not dll.is_file() or not (dll.parent / "packages/bundled.json").exists():
-        raise ValueError("Host or bundled package missing")
+    if not dll.is_file() or not (dll.parent / "Cordis.dll").is_file():
+        raise ValueError("Host or runtime missing")
+    if any((dll.parent / "packages").glob("*.json")):
+        raise ValueError("Unexpected package bundled in the Host output")
     return {"hostSha256": sha256(dll.read_bytes()).hexdigest()}
 
 
@@ -80,7 +82,7 @@ def formal():
     run(["bash","formal/gate/formal-gate.sh"], env=env)
     vectors = (ROOT / "formal/vectors/host-vectors.json").read_bytes()
     count = len(json.loads(vectors)["vectors"])
-    if count != 311:
+    if count != 373:
         raise ValueError("Incomplete Longe vector coverage")
     cases = ET.parse(output("model.trx")).findall(".//{*}UnitTestResult")
     replayed = [r for r in cases if "HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
@@ -109,8 +111,8 @@ def browser():
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
     run(["python3","-B","build/check-results.py","entry.json","recovery.json","browser.xml"])
-    for name in ("workbench-1120","workbench-390","management-1120","management-390","removed-1120",
-                 "recovery-1120","recovery-390","diagnostics-1120"):
+    for name in ("empty-1120","empty-390","management-1120","management-390","removed-1120",
+                 "preview-1120","runtime-1120","application-390","recovery-1120","recovery-390","diagnostics-1120"):
         output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
     evidence["recovery"] = json.loads(output("recovery.json").read_bytes())

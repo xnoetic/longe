@@ -14,7 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="../../host/Longe.Core/Longe.Core.csproj" />
     <Content Include="../../semantics/host/specs/lifecycle.json;../../semantics/host/specs/cases.json" Link="specs/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../apps/workbench/dist/*.json" Link="packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../fixtures/workbench/dist/*.json" Link="packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../tests/fixtures/*.json" Link="fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

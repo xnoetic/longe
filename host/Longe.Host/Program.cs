@@ -6,31 +6,33 @@ try
     var home = DevelopmentProfile.Home();
     using var lease = DevelopmentProfile.Acquire(home);
     var access = new LocalAccess(home, TimeProvider.System);
-    var packages = Path.Combine(AppContext.BaseDirectory, "packages");
-    var service = new HostService(home, packages, new NodeProbe());
+    await using var runtime = new HostRuntime();
+    await runtime.StartAsync();
+    await using var center = new ApplicationCenter(home,runtime);
+    await center.StartAsync();
     await using var app = LocalServer.Create(access);
 
-    // R-6. Only this explicit process startup may bootstrap. Reading a route never installs anything.
-    await service.StartAsync();
-
-    app.MapGet("/api/state", () => Results.Json(service.State()));
-    app.MapGet("/api/receipt/{requestId}", (string requestId) => Results.Json(service.Find(requestId)));
-    app.MapGet("/api/workbench", () => Results.Json(service.Open()));
-    app.MapGet("/api/export", () => Results.Json(new { service.Export().Text }));
-    app.MapPost("/api/actions", async (Command input) => Results.Json(await service.ApplyAsync(input)));
-    app.MapPost("/api/draft", (DraftEdit input) => Results.Json(new { service.Save(input).Revision }));
-    app.MapPost("/api/seed", (HttpRequest request) =>
+    // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
+    app.MapGet("/api/state", () => Results.Json(center.State()));
+    app.MapGet("/api/receipt/{key}/{requestId}", (string key,string requestId) =>
+        Results.Json(center.Find(key,requestId)));
+    app.MapPost("/api/preview", (SignedBundle package) => Results.Json(center.Inspect(package)));
+    app.MapPost("/api/actions", async (Decision input) => Results.Json(await center.ApplyAsync(input)));
+    app.MapGet("/api/open/{key}", async (string key) => Results.Json(await center.OpenAsync(key)));
+    app.MapPost("/api/call", async (AppCall input) =>
     {
-        if (!access.Authorize(request, ownerOnly: true)) return LocalServer.Error("UNAUTHORIZED", 403);
-        return Results.Json(new { created = service.Seed() });
+        var data = await center.CallAsync(input);
+        return Results.Json(new { data.Text,data.Revision });
     });
+    app.MapGet("/api/export/{key}", (string key) => Results.Json(new { center.Export(key).Text }));
+    app.MapGet("/api/previous", () => Results.Json(new { center.PreviousContent().Text }));
 
-    await LocalServer.RunAsync(app, access, home);
+    await LocalServer.RunAsync(app,access,home);
     return 0;
 }
 catch (Exception ex)
 {
-    // Do not log data paths, arguments or exception messages that could contain user data.
+    // Never log profile paths, arguments, credentials or user content.
     Console.Error.WriteLine("Local Host unavailable: " + ex.GetType().Name);
     return 1;
 }

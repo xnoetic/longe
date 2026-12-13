@@ -1,12 +1,16 @@
 using Longe.Core;
 
-// Version 1 supports new directories only. Unknown existing schemas require an explicit future migration.
+// S-9. Only this explicit development command can create a local author key or sign a bundle.
 try
 {
     var home = DevelopmentProfile.Home();
     if (args is ["init"])
     {
-        DevelopmentProfile.Initialize(home, Registry.NewProfile(), Draft.Empty());
+        DevelopmentProfile.InitializeHost(home);
+    }
+    else if (args is ["pack", var directory, var destination])
+    {
+        await LocalAuthor.PackAsync(home,directory,destination);
     }
     else if (args is ["archive", var suffix] && Guid.TryParseExact(suffix, "D", out _))
     {
@@ -16,13 +20,13 @@ try
     }
     else
     {
-        Console.Error.WriteLine("Usage: Longe.Migrate init | archive <uuid>");
+        Console.Error.WriteLine("Usage: Longe.Migrate init | pack <directory> <file> | archive <uuid>");
         return 2;
     }
     return 0;
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine("Unable to initialize or archive the local profile: " + ex.GetType().Name);
+    Console.Error.WriteLine("Local development operation failed: " + ex.GetType().Name);
     return 1;
 }

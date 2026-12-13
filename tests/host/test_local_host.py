@@ -36,13 +36,11 @@ class LocalHost(unittest.TestCase):
         self.root = Path(sandbox.name) / "repo"
         self.home = Path(sandbox.name) / "profile"
         self.env = dict(os.environ, LONGE_DEV_HOME=str(self.home), LONGE_DEV_PREBUILT="1")
-        for component in ("build", "tools/lg", "contracts", "host/Longe.Migrate/bin/Debug/net10.0",
+        for component in ("build", "tools/lg", "contracts", "tests/applications", "host/Longe.Migrate/bin/Debug/net10.0",
                           "host/Longe.Host/bin/Debug/net10.0"):
             shutil.copytree(ROOT / component, self.root / component)
         shutil.copy2(ROOT / "lg", self.root / "lg")
-        self.packages = self.root / "host/Longe.Host/bin/Debug/net10.0/packages"
-        self.registry = self.home / "registry.json"
-        self.draft = self.home / "workbench.json"
+        self.directory = self.home / "applications"
         self.addCleanup(self.cleanup)
         self.online = False
 
@@ -108,65 +106,134 @@ class LocalHost(unittest.TestCase):
     def state(self):
         return self.request("/api/state")
 
-    def action(self, state, name):
+    def samples(self):
+        result = self.command("./lg", "data", "seed", "--write")["result"]
+        self.assertEqual(result["installed"], 0)
+        self.assertEqual(len(result["files"]), 2)
+        self.assertEqual(stat.S_IMODE((self.home/"local-author.pk8").stat().st_mode), 0o600)
+        return [read_json(Path(f)) for f in result["files"]]
+
+    def next_package(self, version, *, entry=None, scopes=None):
+        src = self.home.parent / ("app-" + version)
+        out = self.home.parent / (version + ".longe")
+        shutil.copytree(self.root / "tests/applications/notebook", src)
+        meta = src / "longe-plugin.json"
+        app = dict(read_json(meta), version=version)
+        if entry is not None:
+            (src/app["entry"]).write_text(entry)
+        if scopes is not None:
+            app["capabilities"] = scopes
+        meta.write_text(json.dumps(app, ensure_ascii=False))
+        self.command("./lg", "pack", str(src), str(out), "--write")
+        return read_json(out)
+
+    def choose(self, package):
+        preview = self.request("/api/preview", package)
+        command = {name:preview[name] for name in ("action", "generation", "revision", "digest")}
+        return dict(key=preview["key"], package=package, seal=preview["seal"],
+                    change=dict(command, requestId=uuid4().hex))
+
+    def install(self, package):
+        command = self.choose(package)
+        receipt = self.request("/api/actions", command)
+        self.assertEqual(receipt["phase"], "applied")
+        self.assertEqual(receipt["action"], command["change"]["action"])
+        return command["key"]
+
+    def app(self, key):
+        return next(a for a in self.state()["applications"] if a["key"] == key)
+
+    def status(self, key):
+        return self.app(key)["installation"]
+
+    def action(self, key, name):
+        state = self.status(key)
         offered = next(a for a in state["actions"] if a["action"] == name)
         self.assertTrue(offered["allowed"], (name, offered["code"]))
-        return dict(requestId=uuid4().hex, revision=state["revision"], generation=state["generation"],
-                    action=name, digest=offered["digest"])
+        change = dict(requestId=uuid4().hex, revision=state["revision"], generation=state["generation"],
+                      action=name, digest=offered["digest"])
+        return dict(key=key, change=change)
 
-    def apply(self, name):
-        return self.request("/api/actions", self.action(self.state(), name))
+    def apply(self, key, name):
+        return self.request("/api/actions", self.action(key, name))
 
-    def save(self, text="第一章", revision=0, generation=None, expected=200):
-        if generation is None:
-            generation = self.state()["generation"]
-        return self.request("/api/draft", dict(text=text, revision=revision, generation=generation), expected)
+    def session(self, key):
+        opened = self.request("/api/open/" + key)
+        return {name:opened[name] for name in ("key", "generation", "token")}
+
+    def save(self, session, text="第一章", revision=0, expected=200):
+        edit = dict(text=text, revision=revision, generation=session["generation"])
+        return self.request("/api/call", dict(session, operation="data.write", edit=edit), expected)
+
+    def read(self, session, expected=200):
+        return self.request("/api/call", dict(session, operation="data.read"), expected)
+
+    def export(self, key):
+        return self.request("/api/export/" + key)["text"]
 
     def test_s1_unbuilt_source_checkout_and_launcher_with_spaces(self):
-        # Replay the user's command including its implicit dotnet build. No existing bin or obj.
         self.root = self.home.parent / "首次构建 Longe"
         self.root.mkdir()
-        for item in ("build", "tools/lg", "contracts", "host", "web", "apps/workbench"):
+        for item in ("build", "tools/lg", "contracts", "host", "web", "runtime/cordis", "tests/applications"):
             shutil.copytree(ROOT / item, self.root / item,
-                            ignore=shutil.ignore_patterns("bin","obj","node_modules","__pycache__"))
-        # Directory.Build.props is included in host/ above. The root only supplies the CLI.
-        shutil.copy2(ROOT / "lg",self.root / "lg")
-        self.env.pop("LONGE_DEV_PREBUILT",None)
+                            ignore=shutil.ignore_patterns("bin", "obj", "node_modules", "__pycache__", ".lake"))
+        shutil.copy2(ROOT / "lg", self.root / "lg")
+        self.env.pop("LONGE_DEV_PREBUILT", None)
         self.assertFalse((self.root / "host/Longe.Host/bin").exists())
-        self.assertTrue(self.command("./lg","doctor")["result"]["ready"])
+        self.assertTrue(self.command("./lg", "doctor")["result"]["ready"])
         state = self.start()
-        self.assertEqual((state["state"],state["generation"],state["receiptCount"]),("active",1,1))
-        self.assertTrue((self.root / "host/Longe.Host/bin/Debug/net10.0/Longe.Host.dll").is_file())
-        self.assertEqual(self.save("冷启动")["revision"],1)
-        self.assertEqual(self.request("/api/export")["text"],"冷启动")
+        self.assertEqual((state["view"],state["applications"]), ("management",[]))
+        output = self.root / "host/Longe.Host/bin/Debug/net10.0"
+        self.assertTrue((output/"Longe.Host.dll").is_file())
+        self.assertFalse((output/"packages").exists())
+        key = self.install(self.samples()[0])
+        self.assertEqual(self.save(self.session(key), "冷启动")["revision"], 1)
+        self.assertEqual(self.export(key), "冷启动")
 
-    def test_s1_first_launch_and_pure_management(self):
-        # A-1, A-3, A-32. Reopening either view must not update a receipt or user data.
+    def test_s1_s6_first_launch_preview_and_pure_management(self):
+        # A-1, A-32, A-34. No installations, signing credentials or application data on launch.
         s = self.start()
-        self.assertEqual((s["state"],s["version"],s["generation"],s["receiptCount"]), ("active","1.0",1,1))
-        self.assertEqual(s["latest"]["action"], "bootstrap")
-        self.assertEqual(s["latest"]["phase"], "applied")
+        self.assertEqual((s["view"],s["applications"],s["runtime"]["applications"]), ("management",[],[]))
+        self.assertTrue(s["runtime"]["ready"])
+        self.assertIn("ILifecycleSupervisor", s["runtime"]["services"])
+        self.assertFalse((self.home/"local-author.pk8").exists())
         self.assertEqual(self.command("./lg","whoami")["result"]["subject"], "local-owner")
-        decision = self.command("./lg","why","uninstall")["result"]
-        self.assertTrue(decision["allowed"])
-        self.assertIn("确认",decision["reason"])
-        self.assertNotIn("已完成",decision["reason"])
         self.assertTrue(self.command("bash","build/local.sh","up")["result"]["reused"])
         for name in ("live","ready","startup"):
             self.assertTrue(self.request("/health/"+name,auth=False)["ok"])
-        hashes = (sha(self.registry), sha(self.draft))
+        html = self.request("/apps", auth=False, text=True)
+        self.assertIn("应用管理", html)
+        for stale in ("工作台","升级到 2.0","随记","待办"):
+            self.assertNotIn(stale, html)
+        self.assertEqual(self.command("./lg","data","seed")["status"], "preview")
+        self.assertFalse((self.home/"samples").exists())
+        a,b = self.samples()
+        request = self.choose(a)
+        self.assertEqual(self.request("/api/actions", dict(request, package=b), 409)["code"], "STALE")
+        self.assertEqual(self.request("/api/actions", dict(request, seal=None), 409)["code"], "STALE")
+        self.assertEqual(list(self.directory.iterdir()), [])
+        self.assertEqual(self.state()["applications"], [])
+        key = self.install(a)
+        decision = self.command("./lg","why","uninstall","dev.longe.notes")["result"]
+        self.assertTrue(decision["allowed"])
+        self.assertIn("确认", decision["reason"])
+        session = self.session(key)
+        self.assertEqual(self.save(session)["revision"],1)
+        self.assertEqual(self.save(session,"旧草稿",expected=409)["code"],"DRAFT_CONFLICT")
+        folder = self.directory / key
+        snapshot = {f:sha(f) for f in folder.iterdir()}
+        current = self.state()
         for _ in range(3):
-            self.assertIn("应用管理", self.request("/apps", auth=False, text=True))
-            self.assertEqual(self.request("/api/receipt/" + s["latest"]["requestId"]),s["latest"])
-            self.assertEqual(self.command("./lg","api","state")["result"], s)
-        self.assertEqual(hashes,(sha(self.registry),sha(self.draft)))
-        self.assertEqual(self.save()["revision"],1)
-        self.assertEqual(self.save("旧草稿",expected=409)["code"], "DRAFT_CONFLICT")
-        self.assertEqual(self.restart(), self.state())
-        self.assertEqual(self.state()["receiptCount"], 1)
-        self.assertEqual(self.request("/api/workbench")["draft"]["text"], "第一章")
-        self.assertNotIn("第一章", (self.home/"host.log").read_text())
-        self.assertNotIn(self.key, (self.home/"host.log").read_text())
+            self.assertEqual(self.command("./lg","api","state")["result"], current)
+            latest = self.status(key)["latest"]
+            self.assertEqual(self.request("/api/receipt/" + key + "/" + latest["requestId"]), latest)
+        self.assertEqual(snapshot, {f:sha(f) for f in folder.iterdir()})
+        self.restart()
+        self.assertEqual(self.status(key)["receiptCount"], 1)
+        self.assertEqual(self.export(key), "第一章")
+        self.assertEqual(self.read(session,403)["code"], "DENIED")
+        for secret in ("第一章", session["token"], self.key):
+            self.assertNotIn(secret, (self.home/"host.log").read_text())
 
     def test_owner_ui_origin_and_single_use_ticket(self):
         self.start()
@@ -183,125 +250,154 @@ class LocalHost(unittest.TestCase):
         self.request("/api/session",{"ticket":ticket},expected=401,auth=False,headers=headers)
         headers["Authorization"] = "Bearer " + res["session"]
         self.assertEqual(self.request("/api/whoami",headers=headers)["client"],"ui")
-        for path in ("/api/ticket","/api/shutdown","/api/seed"):
+        for path in ("/api/ticket","/api/shutdown"):
             self.request(path,{},expected=403,headers=headers)
         self.restart()
         self.request("/api/state",expected=401,headers={"X-Longe-Client":"ui",
                      "Authorization":headers["Authorization"]})
 
-    def test_unreadable_registry_has_no_fresh_default(self):
-        # A-2, A-7. Malformed, empty, unknown and absent all fail closed.
+    def test_s7_s8_distinct_scopes_and_independent_faults(self):
+        # A-33, A-35, A-36. Matching epochs do not grant access to another application.
         self.start()
-        self.save()
+        a,b = self.samples()
+        ka,kb = self.install(a),self.install(b)
+        ca,cb = self.session(ka),self.session(kb)
+        self.assertEqual(ca["generation"],cb["generation"])
+        self.save(ca)
+        self.save(cb,"事项")
+        self.assertEqual(self.read(dict(ca,key=kb),403)["code"],"DENIED")
+        self.assertEqual(self.save(dict(ca,key=kb),"覆盖",1,403)["code"],"DENIED")
+        self.request("/api/call",dict(ca,operation="control.uninstall"),403)
+        before = self.app(kb)
+        self.apply(ka,"disable")
+        self.assertEqual(before,self.app(kb))
+        self.assertEqual(self.read(cb)["text"],"事项")
+        self.assertEqual(self.read(ca,403)["code"],"DENIED")
+        self.assertEqual([i["key"] for i in self.state()["runtime"]["applications"]], [kb])
+        self.apply(ka,"enable")
         self.stop()
-        original = read_json(self.registry)
+        registry = self.directory / ka / "registry.json"
+        registry.write_text("{")
+        self.start()
+        self.assertEqual(self.status(ka)["state"],"diagnostics")
+        self.assertFalse(any(a["allowed"] for a in self.status(ka)["actions"]))
+        self.assertEqual(self.export(ka),"第一章")
+        self.assertEqual(self.read(self.session(kb))["text"],"事项")
+        self.assertEqual(registry.read_text(),"{")
+
+    def test_s1_unreadable_registry_never_reinitialized(self):
+        self.start()
+        ka = self.install(self.samples()[0])
+        self.save(self.session(ka))
+        self.stop()
+        registry = self.directory / ka / "registry.json"
+        original = read_json(registry)
         for raw in (b"", b"{", b"{}", json.dumps(dict(original,state="unexpected")).encode(), None):
             with self.subTest(raw_length=None if raw is None else len(raw)):
                 if raw is None:
-                    self.registry.unlink()
+                    registry.unlink()
                 else:
-                    self.registry.write_bytes(raw)
-                s = self.start()
-                self.assertEqual(s["state"], "diagnostics")
-                self.assertFalse(any(a["allowed"] for a in s["actions"]))
-                self.assertEqual(self.request("/api/workbench",expected=409)["code"],"READ_ONLY")
-                self.assertEqual(self.request("/api/export")["text"],"第一章")
+                    registry.write_bytes(raw)
+                self.start()
+                self.assertEqual(self.status(ka)["state"],"diagnostics")
+                self.request("/api/open/"+ka,expected=409)
+                self.assertEqual(self.export(ka),"第一章")
                 self.stop()
-                self.assertEqual(self.registry.read_bytes() if self.registry.exists() else None, raw)
+                self.assertEqual(registry.read_bytes() if registry.exists() else None,raw)
 
-    def test_reject_tampered_first_package_once(self):
-        # A-9. No execution or silent retry. Repair is a separate explicit command.
-        file = self.packages/"bundled.json"
-        original = file.read_bytes()
-        pkg = read_json(file)
-        pkg["runtime"] += "\nthrow new Error('MUST_NOT_EXECUTE')"
-        file.write_text(json.dumps(pkg))
-        s = self.start()
-        self.assertEqual((s["state"],s["receiptCount"],s["generation"]),("repair",1,0))
-        self.assertEqual(s["latest"]["code"],"BAD_PACKAGE")
-        self.assertEqual(self.restart()["receiptCount"], 1)
-        self.stop()
-        file.write_bytes(original)
-        self.assertEqual(self.start()["state"],"repair")
-        self.assertEqual(self.apply("restore")["phase"],"applied")
-        self.assertEqual(self.state()["generation"],1)
+    def test_s9_signature_and_unsupported_legacy_commands(self):
+        self.start()
+        a,b = self.samples()
+        bad = dict(a,signature=b["signature"])
+        self.assertEqual(self.request("/api/preview",bad,400)["code"],"BAD_SIGNATURE")
+        self.assertEqual(self.request("/api/preview",dict(a,manifest=b["manifest"]),400)["code"],"BAD_PACKAGE")
+        cmd = self.choose(a)
+        for name in ("bootstrap","upgrade","damage"):
+            illegal = dict(cmd,change=dict(cmd["change"],action=name))
+            self.request("/api/actions",illegal,409)
+        self.assertEqual(list(self.directory.iterdir()),[])
+        self.assertEqual(self.state()["applications"],[])
 
-    def test_confirmed_corruption_preserves_draft_and_recovery(self):
-        # A-13, A-14. Only damage confirmed by the host can change this status.
-        s = self.start()
-        self.save()
-        self.stop()
-        raw = read_json(self.registry)
-        raw["active"]["html"] += "<!-- corrupted -->"
-        self.registry.write_text(json.dumps(raw))
-        damaged = self.start()
-        self.assertEqual((damaged["state"],damaged["latest"]["action"]),("repair","damage"))
-        self.assertEqual(self.request("/api/export")["text"],"第一章")
-        self.assertEqual(self.apply("restore")["phase"], "applied")
-        self.assertEqual(self.state()["generation"], s["generation"]+1)
-        self.assertEqual(self.request("/api/workbench")["draft"]["text"],"第一章")
-
-    def test_s2_candidate_exits_before_ready_and_schema_rejected(self):
-        # A-12. Both are legitimately signed by the same dev key. Neither may damage the active copy.
-        file = self.packages/"candidate.json"
-        shutil.copy2(ROOT/"tests/fixtures/exits-before-ready.json",file)
-        original = self.start()
-        self.save()
-        draft = sha(self.draft)
-        failed = self.apply("upgrade")
-        self.assertEqual((failed["phase"],failed["code"]),("failed","NOT_READY"))
+    def test_s2_failure_and_recovery_keep_contents(self):
+        self.start()
+        a,b = self.samples()
+        ka,kb = self.install(a), self.install(b)
+        ca = self.session(ka)
+        self.save(ca)
+        untouched = self.app(kb)
+        older = self.status(ka)
+        bad = self.next_package("1.1.0",entry="<title>not ready</title>")
+        failure = self.request("/api/actions",self.choose(bad))
+        self.assertEqual((failure["phase"],failure["code"]),("failed","NOT_READY"))
         for key in ("version","generation","digest","state"):
-            self.assertEqual(self.state()[key],original[key])
-        self.assertEqual(sha(self.draft),draft)
+            self.assertEqual(self.status(ka)[key],older[key])
+        self.assertEqual(self.read(ca)["text"], "第一章")
+        self.assertEqual(self.app(kb),untouched)
         self.stop()
-        shutil.copy2(ROOT/"tests/fixtures/cannot-migrate.json",file)
-        s = self.start()
-        self.assertEqual(s["version"],"1.0")
-        self.assertFalse(next(x for x in s["actions"] if x["action"] == "upgrade")["allowed"])
-        self.assertEqual(self.command("./lg","why","upgrade")["result"]["code"],"BAD_PACKAGE")
-        self.assertEqual(sha(self.draft),draft)
+        registry = self.directory / ka / "registry.json"
+        stored = read_json(registry)
+        stored["active"]["signature"] = b["signature"]
+        registry.write_text(json.dumps(stored))
+        self.start()
+        current = self.status(ka)
+        self.assertEqual((current["state"],current["latest"]["action"]),("repair","damage"))
+        self.assertEqual(self.export(ka),"第一章")
+        self.assertEqual(self.apply(ka,"restore")["phase"],"applied")
+        self.assertEqual(self.status(ka)["generation"],older["generation"]+1)
+        self.assertEqual(self.read(self.session(ka))["text"], "第一章")
+        self.assertEqual(self.app(kb),untouched)
 
     def test_s3_disable_remove_reinstall_and_stale_generation(self):
-        # A-5, A-6, A-17..A-22, A-30. The same publisher does not imply the same generation.
-        s = self.start()
-        self.save()
-        self.assertEqual(self.apply("disable")["phase"],"applied")
+        self.start()
+        a = self.samples()[0]
+        key = self.install(a)
+        self.save(self.session(key))
+        self.assertEqual(self.apply(key,"disable")["phase"],"applied")
         for _ in range(2):
-            self.assertEqual(self.restart()["state"],"disabled")
-            self.request("/api/workbench",expected=409)
-        self.assertEqual(self.apply("enable")["generation"],s["generation"]+1)
-        old = self.state()
-        remove = self.action(old,"uninstall")
+            self.restart()
+            self.assertEqual(self.status(key)["state"],"disabled")
+            self.request("/api/open/"+key,expected=409)
+        self.assertEqual(self.apply(key,"enable")["generation"],2)
+        old = self.session(key)
+        remove = self.action(key,"uninstall")
         receipt = self.request("/api/actions",remove)
         for _ in range(2):
-            self.assertEqual(self.restart()["state"],"removed")
-            self.assertIsNone(read_json(self.registry)["active"])
-            self.assertEqual(self.request("/api/export")["text"],"第一章")
-        self.assertEqual(self.apply("reinstall")["generation"],old["generation"]+1)
-        after = self.state()
+            self.restart()
+            self.assertEqual(self.status(key)["state"],"removed")
+            registry = read_json(self.directory / key / "registry.json")
+            self.assertIsNone(registry["active"])
+            self.assertIsNone(registry["recovery"])
+            self.assertEqual(self.export(key),"第一章")
+        self.assertEqual(self.install(a),key)
+        self.assertEqual(self.status(key)["generation"],3)
+        after = self.app(key)
         self.assertEqual(self.request("/api/actions",remove),receipt)
-        self.assertEqual(self.save("迟到",revision=1,generation=old["generation"],expected=409)["code"],"STALE")
-        self.assertEqual(self.state(),after)
-        self.assertEqual(self.request("/api/workbench")["draft"]["text"],"第一章")
+        self.assertEqual(self.save(old,"迟到",revision=1,expected=403)["code"],"DENIED")
+        self.assertEqual(self.app(key),after)
+        self.assertEqual(self.read(self.session(key))["text"],"第一章")
 
     def test_s4_replay_lost_response_and_conflict(self):
-        # A-27, A-28, A-31. Lost response is obtained from durable storage after a restart.
         self.start()
-        a = self.action(self.state(),"upgrade")
-        b = self.action(self.state(),"disable")
-        receipt = self.request("/api/actions",a)
+        key = self.install(self.samples()[0])
+        update = self.choose(self.next_package("1.2.0",scopes=["data.read"]))
+        before = self.action(key,"disable")
+        receipt = self.request("/api/actions",update)
         self.assertEqual(receipt["phase"],"applied")
-        current = self.restart()
-        self.assertEqual((current["generation"],current["version"]),(2,"2.0"))
-        self.assertEqual(self.request("/api/receipt/"+a["requestId"]),receipt)
-        self.assertEqual(self.request("/api/actions",a),receipt)
-        self.assertEqual(self.request("/api/actions",dict(a,digest="1"*64),409)["code"],"CONFLICT")
-        self.assertEqual(self.request("/api/actions",b,409)["code"],"STALE")
-        self.assertEqual(current,self.state())
+        self.assertEqual(self.request("/api/actions",update),receipt)
+        self.assertEqual(self.request("/api/actions",before,409)["code"],"STALE")
+        self.assertEqual(self.save(self.session(key),expected=403)["code"],"DENIED")
+        self.restart()
+        self.assertEqual(self.request("/api/receipt/"+key+"/"+update["change"]["requestId"]),receipt)
+        self.assertEqual(self.status(key)["receiptCount"],2)
+        self.assertEqual(self.status(key)["generation"],2)
+        other = self.action(key,"disable")
+        other["change"]["requestId"] = update["change"]["requestId"]
+        self.assertEqual(self.request("/api/actions",other,409)["code"],"CONFLICT")
 
     def test_two_clients_racing_on_same_revision(self):
-        start = self.start()
-        commands = (self.action(start,"disable"),self.action(start,"uninstall"))
+        self.start()
+        key = self.install(self.samples()[0])
+        commands = [self.action(key,kind) for kind in ("disable","uninstall")]
         def attempt(command):
             conn = HTTPConnection("127.0.0.1", self.port,timeout=20)
             try:
@@ -315,23 +411,19 @@ class LocalHost(unittest.TestCase):
             replies = list(pool.map(attempt,commands))
         self.assertEqual(sorted(code for code,_ in replies),[200,409])
         self.assertIn(next(why for code,why in replies if code == 409),("STALE","PENDING"))
-        self.assertEqual(self.state()["receiptCount"],start["receiptCount"]+1)
+        self.assertEqual(self.status(key)["receiptCount"],2)
 
     def test_cli_seed_reset_and_profile_ownership(self):
         self.start()
-        draft = sha(self.draft)
-        self.assertEqual(self.command("./lg","data","seed")["status"],"preview")
-        self.assertEqual(sha(self.draft),draft)
-        self.command("./lg","data","seed","--write")
-        self.assertEqual(self.request("/api/export")["text"],"第一章")
-        self.save("不要覆盖",revision=1)
-        self.command("./lg","data","seed","--write")
-        self.assertEqual(self.request("/api/export")["text"],"不要覆盖")
+        key = self.install(self.samples()[0])
+        self.save(self.session(key),"不要覆盖")
+        self.samples()
+        self.assertEqual(self.export(key),"不要覆盖")
         self.assertEqual(self.command("./lg","reset","--write",expected=1)["code"],"PENDING")
         self.stop()
         self.assertEqual(self.command("./lg","reset")["status"],"preview")
         archived = self.command("./lg","reset","--write")["result"]
-        self.assertEqual(read_json(self.home.parent/archived["archive"]/"workbench.json")["text"],"不要覆盖")
+        self.assertEqual(read_json(self.home.parent/archived["archive"]/"applications"/key/"content.json")["text"],"不要覆盖")
         self.assertFalse(self.home.exists())
         self.home.mkdir(mode=0o700)
         (self.home/"unrelated").write_text("keep")

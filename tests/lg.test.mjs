@@ -89,7 +89,7 @@ function cli(dir, args, expect) {
 test('CLI default writes are previews, invalid credentials and remote overrides are never echoed', t => {
   const dir = mkdtempSync(join(tmpdir(),'longe-lg-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  for (const args of [['up'],['down'],['reset'],['verify'],['login','--open'],['data','seed']])
+  for (const args of [['up'],['down'],['reset'],['verify'],['login','--open'],['data','seed'],['pack','source','test.longe']])
     assert.equal(cli(dir, args, 0).status, 'preview')
   for (const args of [['status','--password',token],['--token='+token],['api','https://invalid.invalid'],
     ['whoami','--origin'],['code','constructor'],['data','reset','--write']])

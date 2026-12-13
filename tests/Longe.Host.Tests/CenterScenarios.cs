@@ -1,0 +1,205 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Longe.Core;
+using Longe.LocalStorage;
+using Longe.PluginArtifacts;
+using Xunit;
+
+namespace Longe.Host.Tests;
+
+// Direct integration, no stubbed verifier, plugin implementation, or effect disposer.
+public sealed class CenterScenarios : IDisposable
+{
+    private readonly string home = Path.Combine(Path.GetTempPath(), "longe-center-" + Guid.NewGuid().ToString("N"));
+    private readonly ECDsa author = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
+    public CenterScenarios()
+    {
+        DevelopmentProfile.InitializeHost(home);
+        File.WriteAllBytes(Path.Combine(home,VerifiedPackage.TrustFile),author.ExportSubjectPublicKeyInfo());
+    }
+
+    public void Dispose()
+    {
+        author.Dispose();
+        if (Directory.Exists(home)) Directory.Delete(home,true);
+    }
+
+    private SignedBundle Make(string id, string version = "1.0.0", string[]? scopes = null, int api = 1,
+        string? html = null, ECDsa? other = null, bool extra = false)
+    {
+        var app = new ApplicationManifest("test." + id,id,version,"bundle",id + ".html",api,1,
+            scopes ?? ["data.read","data.write"]);
+        var json = JsonSerializer.Serialize(app,DevelopmentProfile.Json);
+        var files = new Dictionary<string,byte[]>
+        {
+            [PluginArtifactArchive.ManifestPath] = Encoding.UTF8.GetBytes(json),
+            [app.Entry] = Encoding.UTF8.GetBytes(html ?? "<!doctype html><html><body>" + id + "</body></html>")
+        };
+        if (extra) files.Add("hidden.dll", [1,2,3]);
+        var bytes = PluginArtifactArchive.Encode(LocalContentSnapshot.FromFiles(files));
+        var signature = (other ?? author).SignData(bytes,HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        return new SignedBundle(json,Convert.ToBase64String(signature),Archive:Convert.ToBase64String(bytes));
+    }
+
+    private static Decision Choose(ApplicationCenter center, SignedBundle package)
+    {
+        var view = center.Inspect(package);
+        return new Decision(view.Key,new Command(Guid.NewGuid().ToString("N"),view.Action,
+            view.Revision,view.Generation,view.Digest),package,view.Seal);
+    }
+
+    private static Decision Request(ApplicationCenter center, string key, string action)
+    {
+        var state = Assert.Single(center.State().Applications,x => x.Key == key).Installation;
+        var choice = Assert.Single(state.Actions,x => x.Action == action && x.Allowed);
+        return new Decision(key,new Command(Guid.NewGuid().ToString("N"),action,
+            state.Revision!.Value,state.Generation!.Value,choice.Digest));
+    }
+
+    [Fact]
+    public async Task A33_FibersAndListenersHaveExactlyOneLifetimeEach()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home,runtime);
+        await center.StartAsync();
+        var empty = center.State();
+        Assert.True(empty.Runtime.Ready);
+        Assert.Contains("ILifecycleSupervisor",empty.Runtime.Services);
+        Assert.Empty(empty.Applications);
+        var a = Choose(center,Make("a"));
+        var b = Choose(center,Make("b"));
+        Assert.Empty(center.State().Runtime.Applications);
+        var receipt = await center.ApplyAsync(a);
+        Assert.Equal("applied",receipt.Phase);
+        Assert.Equal(receipt,await center.ApplyAsync(a));
+        await center.ApplyAsync(b);
+        var state = center.State().Runtime;
+        Assert.Equal(empty.Runtime.Active+2,state.Active);
+        Assert.Equal(2,state.Applications.Count);
+        var first = Assert.Single(state.Applications,x => x.Key == a.Key);
+        var second = Assert.Single(state.Applications,x => x.Key == b.Key);
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Equal(state.Revision,center.State().Runtime.Revision);
+            Assert.Equal(1,await runtime.ListenersAsync(a.Key));
+            Assert.Equal(1,await runtime.ListenersAsync(b.Key));
+        }
+
+        await center.ApplyAsync(Request(center,a.Key,"disable"));
+        Assert.Null(runtime.Lookup(a.Key));
+        Assert.Equal(0,await runtime.ListenersAsync(a.Key));
+        Assert.Equal(second,Assert.Single(center.State().Runtime.Applications));
+        Assert.Equal(1,await runtime.ListenersAsync(b.Key));
+        await center.ApplyAsync(Request(center,a.Key,"enable"));
+        Assert.Equal(1,await runtime.ListenersAsync(a.Key));
+        Assert.NotEqual(first.Fiber,runtime.Lookup(a.Key)!.Info.Fiber);
+        Assert.Equal(second,runtime.Lookup(b.Key)!.Info);
+        await center.ApplyAsync(Request(center,a.Key,"uninstall"));
+        Assert.Equal(0,await runtime.ListenersAsync(a.Key));
+        Assert.Equal(second,Assert.Single(center.State().Runtime.Applications));
+    }
+
+    [Fact]
+    public async Task A35A36_AuthorityNeverFollowsTheEpochAlone()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home,runtime);
+        await center.StartAsync();
+        var a = Choose(center,Make("alpha"));
+        var b = Choose(center,Make("beta",scopes:["data.read"]));
+        await center.ApplyAsync(a);
+        await center.ApplyAsync(b);
+        var alice = await center.OpenAsync(a.Key);
+        var bob = await center.OpenAsync(b.Key);
+        Assert.Equal(alice.Generation,bob.Generation);
+        Assert.NotEqual(alice.Token,bob.Token);
+        var save = new AppCall(a.Key,alice.Generation,alice.Token,"data.write",new DraftEdit("第一章",0,alice.Generation));
+        Assert.Equal(1L,(await center.CallAsync(save)).Revision);
+        var read = save with { Operation="data.read",Edit=null };
+        Assert.Equal("第一章",(await center.CallAsync(read)).Text);
+        Assert.Equal("",(await center.CallAsync(read with { Key=b.Key,Token=bob.Token })).Text);
+        foreach (var wrong in new[] {
+            read with { Key=b.Key }, read with { Token=bob.Token }, read with { Generation=2 },
+            save with { Key=b.Key,Token=bob.Token }, read with { Operation="host.install" }
+        })
+            Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.CallAsync(wrong))).Code);
+        await center.ApplyAsync(Request(center,a.Key,"uninstall"));
+        Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.CallAsync(read))).Code);
+        Assert.Equal("第一章",center.Export(a.Key).Text);
+        await center.ApplyAsync(Choose(center,a.Package!));
+        var again = await center.OpenAsync(a.Key);
+        Assert.Equal(alice.Generation+1,again.Generation);
+        Assert.NotEqual(alice.Token,again.Token);
+        var forged = read with { Generation=again.Generation };
+        Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.CallAsync(forged))).Code);
+        Assert.Equal("第一章",(await center.CallAsync(forged with { Token=again.Token })).Text);
+        Assert.Equal(bob.Token,(await center.OpenAsync(b.Key)).Token);
+    }
+
+    [Fact]
+    public async Task A37_AdmissionAndConfirmationAreIndependentOfTheFileName()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home,runtime);
+        await center.StartAsync();
+        using var impostor = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var a = Make("first");
+        var b = Make("second");
+        foreach (var (file,code) in new[] {
+            (Make("first",other:impostor),"BAD_SIGNATURE"),
+            (Make("first",api:2),"INCOMPATIBLE"),
+            (Make("first",scopes:["data.read","data.read"]),"UNSUPPORTED_PERMISSION"),
+            (Make("first",scopes:["host.admin"]),"UNSUPPORTED_PERMISSION"),
+            (Make("first",extra:true),"BAD_PACKAGE"),
+            (a with { Manifest=b.Manifest },"BAD_PACKAGE"),
+            (a with { Runtime="unwanted" },"BAD_PACKAGE")
+        }) Assert.Equal(code,Assert.Throws<HostError>(() => center.Inspect(file)).Code);
+
+        var original = Choose(center,a);
+        foreach (var attempt in new[] {
+            original with { Package=b }, original with { Seal=null },
+            original with { Change=original.Change with { Action="upgrade" } }
+        })
+            Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() => center.ApplyAsync(attempt))).Code);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(home,"applications")));
+        Assert.Empty(center.State().Runtime.Applications);
+        await center.ApplyAsync(original);
+        Assert.Equal("VERSION_CONFLICT",Assert.Throws<HostError>(() => center.Inspect(a)).Code);
+        var first = await center.OpenAsync(original.Key);
+        var bad = Choose(center,Make("first","1.1.0",html:"<title>invalid entry</title>"));
+        Assert.Equal("NOT_READY",(await center.ApplyAsync(bad)).Code);
+        Assert.Equal(first.Token,(await center.OpenAsync(original.Key)).Token);
+        Assert.Equal(1,await runtime.ListenersAsync(original.Key));
+    }
+
+    [Fact]
+    public async Task A13_AnOtherwiseValidButUnacceptedRecoveryCopyIsNeverOffered()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        string path;
+        await using (var center = new ApplicationCenter(home,runtime))
+        {
+            await center.StartAsync();
+            var a = Choose(center,Make("first"));
+            await center.ApplyAsync(a);
+            path = Path.Combine(home,"applications",a.Key);
+        }
+        var record = DevelopmentProfile.Load<Registry>(path,DevelopmentProfile.Registry,4194304);
+        DevelopmentProfile.Store(path,DevelopmentProfile.Registry,record with {
+            Active=Make("first","1.5.0"), Recovery=Make("first","1.4.0")
+        });
+        await using var restarted = new ApplicationCenter(home,runtime);
+        await restarted.StartAsync();
+        var status = Assert.Single(restarted.State().Applications).Installation;
+        Assert.Equal("repair",status.State);
+        Assert.DoesNotContain(status.Actions,a => a.Action == "restore" && a.Allowed);
+        Assert.Empty(restarted.State().Runtime.Applications);
+    }
+}

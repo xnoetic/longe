@@ -5,9 +5,7 @@ public static class Lifecycle
 {
     public static string Startup(string? state) => state switch
     {
-        "fresh" => "firstInstall",
-        "active" => "workbench",
-        "disabled" or "removed" or "repair" => "management",
+        "fresh" or "active" or "disabled" or "removed" or "repair" => "management",
         _ => "diagnostics"
     };
 
@@ -16,7 +14,7 @@ public static class Lifecycle
     {
         var target = (state, action, actor) switch
         {
-            ("fresh", "bootstrap", "host") => "active",
+            ("fresh", "install", "user") => "active",
             ("active", "damage", "host") => "repair",
             ("active", "upgrade", "user") => "active",
             ("active", "disable", "user") => "disabled",
@@ -43,6 +41,10 @@ public static class Lifecycle
         ArgumentOutOfRangeException.ThrowIfNegative(generation);
         return ok && target == "active" ? checked(generation + 1) : generation;
     }
+
+    // R-7. The process authorizes each call at the target, never by matching generation alone.
+    public static bool CanCall(bool issued, bool identity, bool generation, bool live, bool allowed) =>
+        issued && identity && generation && live && allowed;
 
     // R-4/R-5. Look up an operation identity BEFORE checking the submitted snapshot.
     public static string RequestGate(string seen, bool busy, bool sameRevision, bool sameGeneration) => seen switch

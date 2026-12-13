@@ -14,7 +14,7 @@ public sealed partial class HostService
     {
         // Leave enough room for a final receipt and one retained app copy. Never produce
         // a record larger than this reader will accept, even on a long-lived debug profile.
-        if (!r.Valid() || JsonSerializer.SerializeToUtf8Bytes(r,DevelopmentProfile.Json).Length >
+        if (!r.Valid(source.Identity) || JsonSerializer.SerializeToUtf8Bytes(r,DevelopmentProfile.Json).Length >
             RegistryLimit - (r.Pending == null ? 0 : 2 * 1024 * 1024))
             throw new HostError("UNAVAILABLE",503);
         DevelopmentProfile.Store(home,DevelopmentProfile.Registry,r);
@@ -79,6 +79,9 @@ public sealed partial class HostService
         Publish(r with
         {
             State=target, Active=copy, Pending=null, Revision=receipt.Revision,
+            // R-2. Only keep a separately verified recovery copy. Uninstall forgets both payloads.
+            Recovery=target == "removed" ? null : ok && target == "active" ?
+                (operation.Action == "upgrade" ? r.Active : copy) : r.Recovery,
             Generation=receipt.Generation, Receipts=[..r.Receipts,receipt]
         });
         return receipt;
@@ -91,7 +94,7 @@ public sealed partial class HostService
         lock (gate) return Finish(intent,candidate,candidate.CanActivate(ready),"NOT_READY");
     }
 
-    public async Task<Receipt> ApplyAsync(Command input)
+    public async Task<Receipt> ApplyAsync(Command input, VerifiedPackage? selected = null)
     {
         Intent intent;
         VerifiedPackage? candidate;
@@ -108,7 +111,7 @@ public sealed partial class HostService
             draft = ReadDraft();
             var installed = Installed(r);
             if (r.State == "active" && installed == null) throw new HostError("READ_ONLY");
-            var plan = Prepare(r,input.Action,installed);
+            var plan = Prepare(r,input.Action,installed,selected);
             if (!plan.Offer.Allowed) throw new HostError(plan.Offer.Code);
             if (plan.Offer.Digest != input.Digest) throw new HostError("STALE");
             candidate = plan.Candidate;
@@ -124,10 +127,9 @@ public sealed partial class HostService
     // any HTTP request. No constructor or GET handler attempts startup or reconciliation.
     public async Task StartAsync()
     {
-        Registry source;
+        Registry original;
         Draft draft;
         VerifiedPackage? package;
-        Intent? bootstrap = null;
         lock (gate)
         {
             var snapshot = Snapshot();
@@ -144,35 +146,16 @@ public sealed partial class HostService
                 Finish(interrupted,null,false,"NOT_READY");
                 snapshot = Required();
             }
-            source = snapshot;
-            switch (Lifecycle.Startup(source.State))
-            {
-                case "firstInstall":
-                    package = VerifiedPackage.Read(packages,"bundled.json","1.0");
-                    bootstrap = HostIntent(source,draft,"bootstrap",package);
-                    if (package == null)
-                    {
-                        Finish(bootstrap,null,false,"BAD_PACKAGE");
-                        return;
-                    }
-                    break;
-                case "workbench":
-                    package = Installed(source);
-                    break;
-                default: return;
-            }
+            original = snapshot;
+            if (original.State != "active") return;
+            package = Installed(original);
         }
 
-        if (bootstrap != null)
-        {
-            await TrialAsync(bootstrap,package!,draft);
-            return;
-        }
         if (package != null && package.CanActivate(await probe.StartAsync(package,draft))) return;
         lock (gate)
         {
-            if (Hash(Required()) != Hash(source) || ReadDraft() != draft) throw new HostError("STALE");
-            Finish(HostIntent(source,draft,"damage",null),null,true,"OK");
+            if (Hash(Required()) != Hash(original) || ReadDraft() != draft) throw new HostError("STALE");
+            Finish(HostIntent(original,draft,"damage",null),null,true,"OK");
         }
     }
 

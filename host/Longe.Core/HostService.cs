@@ -6,10 +6,10 @@ namespace Longe.Core;
 /// S-1..S-4. A process-wide lease owns the profile. The gate serializes local commits and
 /// snapshot reads, never waiting on application code while held. All reads are side-effect free.
 /// </summary>
-public sealed partial class HostService(string home, string packages, IStartupProbe probe)
+public sealed partial class HostService(string home, PackageSource source, IStartupProbe probe)
 {
     private readonly object gate = new();
-    private static readonly string[] Actions = ["upgrade","enable","reinstall","restore","disable","uninstall"];
+    private static readonly string[] Actions = ["install","upgrade","enable","reinstall","restore","disable","uninstall"];
     private const int RegistryLimit = 16 * 1024 * 1024;
 
     private T? Read<T>(string file, int limit) where T : class
@@ -24,13 +24,13 @@ public sealed partial class HostService(string home, string packages, IStartupPr
     private Registry? Snapshot()
     {
         var value = Read<Registry>(DevelopmentProfile.Registry,RegistryLimit);
-        return value is not null && value.Valid() ? value : null;
+        return value is not null && value.Valid(source.Identity) ? value : null;
     }
 
     private Draft? Content()
     {
         var value = Read<Draft>(DevelopmentProfile.Draft,256 * 1024);
-        return value is { IsReadable:true } ? value : null;
+        return value != null && value.ReadableBy(source.Identity) ? value : null;
     }
 
     private Registry Required() => Snapshot() ?? throw new HostError("READ_ONLY");
@@ -38,37 +38,53 @@ public sealed partial class HostService(string home, string packages, IStartupPr
 
     // S-2. Also bind the installed copy to the last accepted activation. A different, validly
     // signed package cannot be swapped in simply by replacing its bytes on disk.
-    private static VerifiedPackage? Installed(Registry r)
+    private VerifiedPackage? Installed(Registry r)
     {
         if (r.State is not ("active" or "disabled")) return null;
-        var active = VerifiedPackage.Check(r.Active);
+        var active = source.Verify(r.Active);
         var last = r.Receipts.LastOrDefault(x => x.Phase == "applied" &&
-            x.Action is "bootstrap" or "upgrade" or "restore" or "enable" or "reinstall");
+            x.Action is "bootstrap" or "install" or "upgrade" or "restore" or "enable" or "reinstall");
         return active != null && last != null && last.Digest == active.Digest &&
             last.TargetVersion == active.Version ? active : null;
+    }
+
+    // A recovery copy must correspond to the specific last accepted release (or, immediately
+    // after an upgrade, the previous good release). Signing an unrelated build is insufficient.
+    private VerifiedPackage? Recovery(Registry record)
+    {
+        var candidate = source.Verify(record.Recovery);
+        if (candidate == null) return null;
+        var accepted = record.Receipts.Reverse().TakeWhile(r => r is not { Action:"uninstall",Phase:"applied" })
+            .Where(r => r.Phase == "applied" &&
+                r.Action is "bootstrap" or "install" or "upgrade" or "enable" or "reinstall" or "restore")
+            .Take(2).ToArray();
+        var expected = accepted.FirstOrDefault()?.Action == "upgrade" ?
+            accepted.ElementAtOrDefault(1) : accepted.FirstOrDefault();
+        return expected != null && expected.TargetVersion == candidate.Version &&
+            expected.Digest == candidate.Digest ? candidate : null;
     }
 
     private sealed record Plan(Offer Offer, VerifiedPackage? Candidate);
 
     // R-6. The screen, lg why and actual commands all use this decision.
-    private Plan Prepare(Registry r, string action, VerifiedPackage? installed)
+    private Plan Prepare(Registry r, string action, VerifiedPackage? installed, VerifiedPackage? selected)
     {
         Plan Block(string code) => new(new Offer(action,false,code,null,null),null);
         if (r.Pending != null) return Block("PENDING");
         if (Lifecycle.Transition(r.State,action,"user",true) is null) return Block("INVALID_COMMAND");
         if (action is "disable" or "uninstall")
             return new Plan(new Offer(action,true,"OK",null,null),null);
-        if (action == "upgrade" && installed?.Version != "1.0")
-            return Block(installed is null ? "BAD_PACKAGE" : "INVALID_COMMAND");
-
         var candidate = action switch
         {
-            "upgrade" => VerifiedPackage.Read(packages,"candidate.json","2.0"),
             "enable" => installed,
-            _ => VerifiedPackage.Read(packages,"bundled.json","1.0")
+            "restore" => selected ?? Recovery(r) ?? source.LocalCopy?.Invoke(action),
+            _ => selected ?? source.LocalCopy?.Invoke(action)
         };
-        return candidate is null ? Block("BAD_PACKAGE") :
-            new Plan(new Offer(action,true,"OK",candidate.Version,candidate.Digest),candidate);
+        if (candidate == null || candidate.Owner != source.Identity)
+            return Block("BAD_PACKAGE");
+        if (action == "upgrade" && (installed == null || !candidate.NewerThan(installed)))
+            return Block("VERSION_CONFLICT");
+        return new Plan(new Offer(action,true,"OK",candidate.Version,candidate.Digest),candidate);
     }
 
     // A query must never imply an application is still starting if its preconditions have
@@ -80,7 +96,7 @@ public sealed partial class HostService(string home, string packages, IStartupPr
             intent.Operation : intent.Operation with { Phase="reconciling" };
     }
 
-    public HostState State()
+    public HostState State(VerifiedPackage? selected = null)
     {
         lock (gate)
         {
@@ -91,13 +107,13 @@ public sealed partial class HostService(string home, string packages, IStartupPr
             var invalid = r == null || draft == null ||
                 (r.State == "active" && pkg == null && r.Pending == null);
             var offers = Actions.Select(action => invalid ?
-                new Offer(action,false,"READ_ONLY",null,null) : Prepare(r!,action,pkg).Offer).ToArray();
+                new Offer(action,false,"READ_ONLY",null,null) : Prepare(r!,action,pkg,selected).Offer).ToArray();
             var diagnostic = invalid ? "READ_ONLY" : r!.Pending != null ? "PENDING" :
                 r.State == "repair" ? (r.Receipts.LastOrDefault() is { Phase:"failed" } failed ?
                     failed.Code : "BAD_PACKAGE") : null;
             var view = invalid ? "diagnostics" : r!.Pending != null ? "management" : Lifecycle.Startup(r.State);
             return new HostState(invalid ? "diagnostics" : r!.State,view,pkg?.Version,r?.Generation,r?.Revision,
-                VerifiedPackage.Publisher,VerifiedPackage.Fingerprint,pkg?.Digest,data,offers,diagnostic,
+                source.Publisher,source.Fingerprint,pkg?.Digest,data,offers,diagnostic,
                 r?.Receipts.Length ?? 0,r?.Receipts.LastOrDefault(),Outstanding(r,draft));
         }
     }
@@ -113,20 +129,24 @@ public sealed partial class HostService(string home, string packages, IStartupPr
         }
     }
 
-    private static VerifiedPackage RequireActive(Registry r)
+    private VerifiedPackage RequireActive(Registry r)
     {
         if (r.Pending != null) throw new HostError("PENDING");
         if (r.State != "active") throw new HostError("NO_APP");
         return Installed(r) ?? throw new HostError("READ_ONLY");
     }
 
-    public WorkbenchView Open()
+    internal VerifiedPackage Active()
+    {
+        lock (gate) return RequireActive(Required());
+    }
+
+    internal ApplicationManifest? Description()
     {
         lock (gate)
         {
-            var r = Required();
-            var package = RequireActive(r);
-            return new WorkbenchView(package.Bundle.Html,package.Version,r.Generation,ReadDraft());
+            var record = Snapshot();
+            return record == null ? null : (Installed(record) ?? Recovery(record))?.Application;
         }
     }
 
@@ -147,21 +167,9 @@ public sealed partial class HostService(string home, string packages, IStartupPr
             var draft = ReadDraft();
             if (draft.Revision != edit.Revision) throw new HostError("DRAFT_CONFLICT");
             var next = draft with { Text=edit.Text, Revision=checked(draft.Revision + 1) };
-            if (!next.IsReadable) throw new HostError("BAD_INPUT",400);
+            if (!next.ReadableBy(source.Identity)) throw new HostError("BAD_INPUT",400);
             DevelopmentProfile.Store(home,DevelopmentProfile.Draft,next);
             return next;
-        }
-    }
-
-    public bool Seed()
-    {
-        lock (gate)
-        {
-            var r = Required();
-            RequireActive(r);
-            if (ReadDraft() != Draft.Empty()) return false;
-            Save(new DraftEdit("第一章",0,r.Generation));
-            return true;
         }
     }
 }

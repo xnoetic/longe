@@ -55,8 +55,8 @@ public class SemanticExamples
     {
         var states = Table.GetProperty("startupView").EnumerateObject().Select(v => v.Name).ToArray();
         var rules = Table.GetProperty("transitions").EnumerateArray().ToArray();
-        var actions = rules.Select(row => row.GetProperty("action").GetString()!).Distinct().ToArray();
-        Assert.Equal((5, 10, 8), (states.Length, rules.Length, actions.Length));
+        var actions = rules.Select(row => row.GetProperty("action").GetString()!).Append("bootstrap").Distinct().ToArray();
+        Assert.Equal((5, 10, 9), (states.Length, rules.Length, actions.Length));
         Assert.Equal("reject", Table.GetProperty("default").GetString());
         var evaluated = 0;
         foreach (var s in states)
@@ -71,7 +71,7 @@ public class SemanticExamples
             Assert.Equal(expected, Lifecycle.Transition(s, a, actor, ok));
             evaluated++;
         }
-        Assert.Equal(240, evaluated);
+        Assert.Equal(270, evaluated);
     }
 
     [Fact]

@@ -1,0 +1,13 @@
+{
+  "packageId": "dev.longe.notes",
+  "name": "随记",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "note.html",
+  "api": 1,
+  "data": 1,
+  "capabilities": [
+    "data.read",
+    "data.write"
+  ]
+}

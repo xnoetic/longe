@@ -1,404 +1,481 @@
-// S-1 and S-2. The management branch never asks for a workbench frame or runs app code.
+// S-1..S-9. The management shell never reads the contents of a user application on startup.
 const el = id => document.getElementById(id)
-const management = location.pathname === '/apps'
 const credential = 'longe:session'
-const originalRequest = 'longe:pending'
-const actions = {
-  bootstrap:'首次安装', upgrade:'升级', disable:'停用', enable:'启用', uninstall:'卸载',
-  reinstall:'重新安装', restore:'恢复', damage:'损坏检查',
-}
-const labels = { active:'已启用', disabled:'已停用', removed:'已卸载', repair:'需修复',
-  fresh:'首次安装', diagnostics:'只读' }
-const phases = { checking:'正在检查', probing:'正在试启动', draining:'正在停用旧实例',
-  reconciling:'待核对', applied:'已生效', failed:'未生效' }
-let token, errors = {}, snapshot, busy = false, dirty = false, port, frameGeneration
-let queued = null, stateSequence = 0, revoked = false
+const pendingKey = 'longe:operation'
+const changes = new BroadcastChannel('longe:app-changes')
+const actionNames = { install:'安装', reinstall:'重新安装', upgrade:'升级', disable:'停用', enable:'启用',
+  uninstall:'卸载', restore:'恢复', damage:'损坏检查', bootstrap:'安装' }
+const labels = { active:'已启用', disabled:'已停用', removed:'已卸载', fresh:'待安装', repair:'需修复', diagnostics:'只读' }
+const scopes = { 'data.read':'读取自己的数据', 'data.write':'保存自己的数据' }
+const phases = { probing:'正在试启动', draining:'正在停止', checking:'正在检查', applied:'已生效', failed:'未生效', reconciling:'待核对' }
+const permissions = arr => arr.map(name => scopes[name] || name).join('、') || '无需数据权限'
+const nextId = () => crypto.randomUUID().replaceAll('-','')
+let token, snapshot, busy = false, errors = {}, filter = 'installed', current = 'library', active, pending
+let sequence = 0, navigationId = 0
+const message = code => errors[code] || '暂时无法确认结果，请检查本机服务。'
+const failure = code => Object.assign(new Error(message(code)),{ code })
+const offered = (app, action) => app.installation.actions.find(choice => choice.allowed && choice.action === action)
 
-function message(code) { return errors[code] || '暂时无法确认结果，请检查本机实例。' }
-function failure(code) { return Object.assign(new Error(message(code)), { code }) }
-function update(node, value) { el(node).textContent = value ?? '—' }
-function alertUser(text, warn = true) {
-  update('feedback', text)
-  el('feedback').hidden = !text
-  el('feedback').classList.toggle('warn', warn)
-}
-function exportText(text) {
-  const a = document.createElement('a')
-  const uri = URL.createObjectURL(new Blob([text], { type:'text/plain;charset=utf-8' }))
-  a.download = 'Longe-草稿.txt'
-  a.href = uri
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(uri), 2000)
-}
-function stopScreen(error) {
-  el('connecting').hidden = false
-  el('management').hidden = el('workbench').hidden = true
-  const auth = error.code === 'UNAUTHORIZED'
-  update('opening', auth ? '请从这台设备重新打开' : '暂时无法打开' + (management ? '应用管理' : '工作台'))
-  update('hint', auth ? '在 Longe 目录执行下面的命令，使用一次性链接进入。' : message(error.code))
-  update('command', auth ? './lg login --open --write' + (management ? ' --apps' : '') : './lg status')
-  el('command').hidden = false
-  el('fallback').hidden = auth || management
-}
-
-async function api(path, body) {
+async function api(path, body, raw = false) {
   const headers = { 'X-Longe-Client':'ui' }
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
     redirect:'error', headers, cache:'no-store', signal:AbortSignal.timeout(15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
-    opts.body = JSON.stringify(body)
+    opts.body = raw ? body : JSON.stringify(body)
   }
   let response, value
   try {
     response = await fetch('/api/' + path, opts)
     value = await response.json()
   } catch { throw failure('OFFLINE') }
-  if (!response.ok) throw failure(value.code || 'UNAVAILABLE')
+  if (!response.ok) throw Object.assign(failure(value.code || 'UNAVAILABLE'),{ confirmed: response.status < 500 })
   return value
 }
 
-function table(id, pairs) {
-  const list = document.createDocumentFragment()
-  for (const [name,value,mono] of pairs) {
-    const key = document.createElement('dt')
-    key.textContent = name
-    const v = document.createElement('dd')
-    v.textContent = value ?? '—'
-    if (mono) v.classList.add('mono')
-    list.append(key,v)
-  }
-  el(id).replaceChildren(list)
+
+function node(tag, text, cls) {
+  const item = document.createElement(tag)
+  if (text != null) item.textContent = text
+  if (cls) item.className = cls
+  return item
 }
-function button(text, cls, click) {
-  const b = document.createElement('button')
-  b.textContent = text
-  b.className = cls
-  b.onclick = click
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns,'svg')
+  svg.setAttribute('aria-hidden','true')
+  const use = document.createElementNS(ns,'use')
+  use.setAttribute('href','#i-' + name)
+  svg.append(use)
+  return svg
+}
+function button(text, fn, cls = '') {
+  const b = node('button',text,cls)
+  b.type = 'button'
+  b.onclick = () => Promise.resolve().then(fn).catch(report)
   return b
 }
-function actionText(a) {
-  if (a.action === 'upgrade') return '升级到 ' + a.targetVersion
-  if (a.action === 'restore') return '恢复到 ' + a.targetVersion
-  if (a.action === 'reinstall') return '重新安装 ' + a.targetVersion
-  return actions[a.action]
-}
-
-function confirmAction(a, seen) {
-  if (busy || queued || seen.pending || !a.allowed) return
-  const impact = {
-    upgrade:'在草稿副本上试启动。新版本未就绪时保留原版。请先保存其他窗口的修改。',
-    restore:'使用已核验的本机副本重新启动。保留已保存的草稿，原有授权不会恢复。',
-    disable:'工作台入口会关闭，当前窗口的权限失效。安装包和已保存的草稿会留在本机。',
-    enable:'检查这份安装包后重新打开工作台。不会恢复此前的授权。',
-    reinstall:'安装同一发布者的工作台。已保存的草稿仍在，之前的授权不会恢复。',
-    uninstall:'移除当前应用包和入口，旧窗口及授权失效。已保存的草稿仍可导出，重启不会自动装回。请先保存其他窗口的修改。',
+function rows(items) {
+  const box = node('dl')
+  for (const [key,value,mono] of items) {
+    if (value != null) box.append(node('dt',key),node('dd',value,mono ? 'mono' : ''))
   }
-  const dlg = el('confirmation')
-  const destructive = a.action === 'uninstall'
-  update('question', actions[a.action] + '工作台？')
-  update('impact', impact[a.action])
-  table('target', [['发布者', seen.publisher], ['版本', a.targetVersion ?? seen.version ?? '尚未安装'],
-    ...a.digest ? [['制品摘要', a.digest, true]] : [], ['草稿', '保留在本机']])
-  update('confirm', '确认' + actions[a.action])
-  el('confirm').classList.toggle('danger',destructive)
-  dlg.returnValue = 'cancel'
-  dlg.onclose = () => {
-    if (dlg.returnValue === 'confirm') submitAction(a, seen)
-  }
-  dlg.showModal()
+  return box
 }
-function showReceipt(r) {
-  if (!r) {
-    table('receipt', [['回执','尚无操作记录']])
-    return
-  }
-  table('receipt', [['操作',actions[r.action]], ['进度',phases[r.phase]],
-    ['请求号',r.requestId,true], ['结果', message(r.code)], ['目标版本',r.targetVersion],
-    ['制品摘要',r.digest,true], ['操作后代次',r.generation]])
+function more(label,items) {
+  const d = node('details')
+  d.append(node('summary',label),rows(items))
+  return d
 }
-function diagnosis(s) {
-  table('facts', [['状态',labels[s.state]], ['工作台版本',s.version], ['安装代次',s.generation],
-    ['记录修订',s.revision], ['发布者指纹',s.fingerprint,true], ['在用摘要',s.digest,true],
-    ['回执数',s.receiptCount], ['诊断',s.diagnostic ? message(s.diagnostic) : '未发现安装异常']])
-  showReceipt(s.pending || s.latest)
-  el('queries').replaceChildren()
-  const req = queued || s.pending?.requestId || s.latest?.requestId
-  if (req) el('queries').append(button('查询原请求','secondary', () => query(req)))
+function notice(text = '',bad = false) {
+  el('note').textContent = text
+  el('note').className = bad ? 'warning' : ''
+  el('note').hidden = !text
 }
-
-function display(s) {
-  el('connecting').hidden = el('workbench').hidden = true
-  el('management').hidden = false
-  const active = s.state === 'active'
-  const readOnly = s.state === 'diagnostics'
-  const repair = s.state === 'repair'
-  const resume = s.actions.find(x => x.action === 'restore' && x.allowed)
-  update('eyebrow', readOnly ? '只读诊断' : '本机应用')
-  update('heading', ({
-    active:'工作台', disabled:'工作台已停用', removed:'工作台已卸载', repair:'工作台无法启动',
-    fresh:'正在准备工作台', diagnostics:s.data.readable ? '安装记录暂时无法读取' : '本地草稿暂时无法读取',
-  })[s.state])
-  const lead = {
-    active:'在这里更新或停用工作台。应用管理可在工作台关闭时独立打开。',
-    disabled:'安装包还在这台设备上。需要继续时，可以重新启用。',
-    removed:'重启不会自动安装。需要时，使用随附的签名包重新安装。',
-    repair:resume ? '可以从本机恢复工作台 ' + resume.targetVersion + '。恢复时保留已保存的草稿。'
-      : '暂时没有可用的兼容副本。请核对诊断，保留原件。',
-    fresh:'首次安装只检查本机随附的签名包。',
-    diagnostics:'已停止自动安装和修复。请保留原文件，检查本机存储后重新读取。',
-  }
-  update('lead', lead[s.state])
-  el('scenery').hidden = !repair
+function report(error) {
+  if (error.code === 'UNAUTHORIZED') return stopped(error)
+  if (el('modal').open) {
+    el('dialogError').textContent = message(error.code)
+    el('dialogError').hidden = false
+  } else notice(message(error.code),true)
+}
+function stopped(error) {
+  disconnect()
+  el('modal').close()
+  el('layout').hidden = true
+  el('gate').hidden = false
+  const login = error.code === 'UNAUTHORIZED'
+  el('opening').textContent = login ? '请从本机重新打开应用管理' : '暂时无法连接 Longe Host'
+  el('hint').textContent = message(error.code)
+  el('command').textContent = login ? './lg login --open --write' : './lg doctor'
+  el('command').hidden = false
+}
+function modal(label,content,actions = []) {
+  el('heading').textContent = label
+  el('body').replaceChildren(...content)
+  el('dialogError').hidden = true
+  el('actions').hidden = !actions.length
+  el('actions').replaceChildren(...actions)
+  if (!el('modal').open) el('modal').showModal()
+  el('dismiss').focus()
+}
+function close() { if (!busy) el('modal').close() }
+function glyph(app) {
+  const item = node('span',Array.from(app.name)[0], 'glyph c' + (parseInt(app.key[0],16) % 4))
+  item.setAttribute('aria-hidden','true')
+  return item
+}
+function pageTitle(title) {
+  el('title').textContent = title
+  document.title = title + ' · Longe Host'
+}
+function mark(b,selected) {
+  if (selected) b.setAttribute('aria-current','page')
+  else b.removeAttribute('aria-current')
+}
+function activeEntry(entry) {
+  return entry.running && entry.installation.state === 'active' && !entry.installation.pending
+}
+function draw() {
+  el('gate').hidden = true
+  el('layout').hidden = false
+  const apps = snapshot.applications
+  const isList = current === 'library', isHealth = current === 'health'
+  mark(el('manage'),isList)
+  mark(el('runtime'),isHealth)
+  el('page').classList.toggle('app',!!active)
+  for (const view of ['library','health','surface']) el(view).hidden = current !== view
+  el('ready').classList.toggle('ok',snapshot.runtime.ready)
+  el('ready').textContent = snapshot.runtime.ready ? '已连接' : '未就绪'
+  const sidebar = apps.filter(activeEntry).map(app => {
+    const b = button(null,() => openApp(app))
+    mark(b,active?.key === app.key)
+    b.append(glyph(app),node('span',app.name))
+    return b
+  })
+  el('pinned').replaceChildren(...sidebar)
+  el('shortcuts').hidden = sidebar.length === 0
+  el('warning').hidden = !snapshot.diagnostic
+  el('warning').textContent = snapshot.diagnostic ? message(snapshot.diagnostic) : ''
+  const empty = !apps.length && !snapshot.diagnostic && !snapshot.previousContent
+  el('add').hidden = !isList || empty || snapshot.view === 'diagnostics'
+  el('first').disabled = el('add').disabled = busy || !!pending
+  el('empty').hidden = !empty
+  el('previous').hidden = !snapshot.previousContent
+  el('filters').hidden = !apps.length
   el('back').hidden = !active
-  update('appName', '工作台' + (s.version ? ' ' + s.version : ''))
-  update('publisher', s.publisher)
-  update('status', labels[s.state])
-  el('status').className = 'state ' + (active ? '' : repair || readOnly ? 'warn' : 'muted')
-  const candidate = s.actions.find(x => x.targetVersion && x.allowed && x.action !== 'enable')
-  const rows = [['安装来源','本机随附的开发包']]
-  if (readOnly) rows.splice(0,1,['可用操作',s.data.readable ? '查看诊断，导出已保存的草稿' : '查看诊断，检查草稿文件和应用身份'])
-  if (candidate) rows.push(['可用版本', candidate.targetVersion + ' · 已核验签名与摘要'])
-  if (s.version && s.digest && !repair) rows.push(['当前版本',s.version + ' · 第 ' + s.generation + ' 代'])
-  rows.push(['数据影响',readOnly ? '已暂停所有更改，原文件保持不变' : '停用、卸载和恢复都会保留已保存的草稿'])
-  table('overview', rows)
-  const area = el('actions')
-  area.replaceChildren()
-  if (s.pending || queued) {
-    const id = queued || s.pending.requestId
-    area.append(button('查询原请求', 'primary', () => query(id)))
-    alertUser('操作结果待核对。请查询原请求，暂时不能发起其他操作。')
-  } else {
-    if (active) {
-      const a = document.createElement('a')
-      a.href = '/'
-      a.textContent = '打开工作台'
-      a.className = 'primary'
-      area.append(a)
+  el('reload').hidden = !isHealth
+  el('pending').hidden = !pending
+  pageTitle(isList ? '应用管理' : isHealth ? '运行状态' : active.name)
+  if (isList) renderList()
+  if (isHealth) renderRuntime()
+}
+function renderList() {
+  const apps = snapshot.applications
+  const removed = apps.filter(app => app.installation.state === 'removed').length
+  if (!removed) filter = 'installed'
+  const tabs = [['installed','已安装',apps.length-removed],['removed','已卸载',removed]]
+  el('tabs').replaceChildren(...tabs.filter(t => t[0] === 'installed' || t[2]).map(([value,label,total]) => {
+    const b = button(label + '  ' + total,() => { filter = value; renderList() })
+    b.setAttribute('aria-pressed',String(value === filter))
+    return b
+  }))
+  el('search').hidden = apps.length < 5
+  const term = el('search').hidden ? '' : el('search').value.trim().toLowerCase()
+  const list = apps.filter(app => (app.installation.state === 'removed') === (filter === 'removed') &&
+    (app.id+' '+app.name).toLowerCase().includes(term))
+  el('list').replaceChildren(...list.map(app => {
+    const row = node('article',null,'row'), state = app.installation
+    const title = node('div',null,'meta')
+    const caption = state.state === 'removed' ? (state.data.saved ? '内容保留在本机' : '已移除安装包') :
+      [state.publisher,state.version].filter(Boolean).join(' · ')
+    title.append(node('h3',app.name),node('p',caption))
+    const status = state.pending ? '待核对' : app.problem ? '启动失败' :
+      activeEntry(app) ? '运行中' : labels[state.state]
+    row.append(glyph(app),title,node('span',status,'status ' + (activeEntry(app) ? 'running' :
+      state.diagnostic || app.problem ? 'bad' : '')))
+    let primary
+    if (activeEntry(app)) primary = button('打开',() => openApp(app),'secondary')
+    else if (offered(app,'enable')) primary = button('启用',() => confirmAction(app,offered(app,'enable')),'secondary')
+    else if (state.state === 'removed') primary = button('重装',() => choose(app.key),'secondary')
+    else primary = button('查看',() => detail(app),'secondary')
+    const menu = button(null,() => detail(app),'icon')
+    menu.append(icon('more'))
+    menu.setAttribute('aria-label','管理' + app.name)
+    row.append(primary,menu)
+    return row
+  }))
+  if (!list.length && apps.length) el('list').append(node('p',term ? '没有匹配的应用' : '当前没有已安装的应用'))
+}
+function renderRuntime() {
+  const r = snapshot.runtime
+  const services = { DirectoryService:'应用运行记录', ILifecycleSupervisor:'生命周期监督', IBoundaryStateRegistry:'边界状态' }
+  function line(a,b) {
+    const item = node('div',null,'service')
+    item.append(node('span',a),node('span',b))
+    return item
+  }
+  const out = [node('h2','Longe Host'),rows([['宿主',r.ready ? '运行中' : '未就绪'],
+    ['应用',r.applications.length+' 个运行中'],['插件实例',r.active+' 个活跃，'+r.pending+' 个等待，'+r.failed+' 个失败']]),
+    node('h2','运行中的应用')]
+  for (const entry of r.applications) {
+    const app = snapshot.applications.find(a => a.key === entry.key)
+    out.push(line(app?.name || '应用','第 '+entry.generation+' 代'))
+  }
+  if (!r.applications.length) out.push(node('p','没有正在运行的应用。'))
+  out.push(node('h2','宿主服务'),...r.services.map(name => line(services[name] || name,services[name] ? name : '已注册')))
+  el('health').replaceChildren(...out)
+}
+function navigate(view) {
+  navigationId++
+  if (active) disconnect()
+  notice()
+  current = view
+  draw()
+  el('title').focus()
+}
+function identity(id, fingerprint, digest) {
+  return more('签名与内容摘要',[['应用 ID',id,true],['公钥指纹',fingerprint,true],['SHA-256',digest,true]])
+}
+async function exportData(app) {
+  const {text} = await api(app ? 'export/'+app.key : 'previous')
+  const url = URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}))
+  const a = node('a')
+  a.href = url
+  a.download = (app?.id || 'Longe-本地草稿') + '.txt'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url),2000)
+}
+function detail(app) {
+  const s = app.installation
+  const facts = [rows([['状态',app.running ? '运行中' : labels[s.state]],['当前版本',s.version],
+    ['发布者',s.publisher],['数据',s.data.readable ? (s.data.saved ? '已保存在本机' : '尚无内容') : '无法读取'],
+    ['权限',s.state === 'removed' ? '已失效' : permissions(app.capabilities)]])]
+  if (s.diagnostic || app.problem) facts.push(node('p', message(app.problem || s.diagnostic),'warning'))
+  const last = s.pending || s.latest
+  if (last) facts.push(more('最近操作',[['动作',actionNames[last.action]],['结果',phases[last.phase]],
+    ['目标版本',last.targetVersion],['安装代次',last.generation],['请求号',last.requestId,true]]))
+  facts.push(identity(app.id,s.fingerprint,s.digest))
+  const options = node('div',null,'split')
+  if (s.data.readable && s.data.saved) options.append(button('导出数据',() => exportData(app)))
+  if (!s.pending && !pending && snapshot.view !== 'diagnostics') {
+    for (const action of ['disable','enable','restore','uninstall']) {
+      const offer = offered(app,action)
+      if (!offer) continue
+      const title = action === 'restore' ? '恢复到 '+offer.targetVersion : actionNames[action]
+      options.append(button(title,() => confirmAction(app,offer),action === 'uninstall' ? 'remove' : 'secondary'))
     }
-    for (const item of s.actions.filter(x => x.allowed)) {
-      const cls = item.action === 'uninstall' ? 'danger' : area.childElementCount ? 'secondary' : 'primary'
-      area.append(button(actionText(item), cls, () => confirmAction(item,s)))
-    }
-    if (readOnly || (repair && !resume)) area.prepend(button('重新检查','primary', () => refresh(true)))
-    if (readOnly) alertUser('')
-    else if (repair && s.latest?.action === 'damage') alertUser('原工作台副本未通过启动检查，已停止加载。')
-    else if (s.diagnostic) alertUser(message(s.diagnostic))
-    else if (s.latest?.phase === 'failed') alertUser(actions[s.latest.action] + '未生效。' + message(s.latest.code))
+    if (['repair','removed','active','fresh'].includes(s.state))
+      options.append(button('选择安装包',() => { close(); choose(app.key) },'secondary'))
   }
-  const blocked = s.actions.find(x => x.code === 'BAD_PACKAGE')
-  el('restricted').hidden = !blocked
-  if (blocked) update('restricted', actions[blocked.action] + '不可用。' + message(blocked.code))
-  el('export').disabled = !s.data.readable || !s.data.saved
-  update('retention', !s.data.readable ? '暂时无法读取，原文件未改动。' :
-    s.data.saved ? '已保留一份草稿。可随时将它导出为文本。' : '尚未保存草稿。')
-  diagnosis(s)
-  route()
+  facts.push(options)
+  modal(app.name,facts)
 }
-function route() {
-  const diag = location.hash === '#diagnostics'
-  for (const [id,on] of [['details',!diag],['diagnostics',diag]]) {
-    el(id).hidden = !on
-    if (on) el(id + 'Tab').setAttribute('aria-current','page')
-    else el(id + 'Tab').removeAttribute('aria-current')
+function confirmAction(app,choice) {
+  if (!choice || pending || busy) return
+  const s = app.installation
+  const reasons = {
+    disable:'关闭应用入口并撤销当前调用权限。已保存的内容和安装包留在本机。',
+    uninstall:'移除安装包、运行入口和当前权限。已保存的内容保留在本机，重装后仍可使用。',
+    restore:'使用已核验的本机副本恢复到 '+choice.targetVersion+'。保留已保存的内容，旧权限继续失效。',
+    enable:'重新核验安装包并启用应用。之前窗口的调用凭据仍然失效。'
   }
-  update('crumb', diag ? '诊断与回执' : '应用管理')
+  const action = choice.action
+  modal(actionNames[action]+'「'+app.name+'」？',[node('p',reasons[action])],
+    [button('取消',close,'secondary'),button('确认'+actionNames[action],() => commit({
+      key:app.key,change:{ action,digest:choice.digest,generation:s.generation,revision:s.revision,requestId:nextId() }
+    }),action === 'uninstall' ? 'danger' : 'primary')])
 }
-async function refresh(clear = false) {
-  const seq = ++stateSequence
-  if (clear) {
-    alertUser('')
-    update('queryResult','')
-  }
-  try {
-    const s = await api('state')
-    if (seq !== stateSequence) return
-    snapshot = s
-    display(s)
-  } catch (e) {
-    if (!snapshot || e.code === 'UNAUTHORIZED') stopScreen(e)
-    else {
-      alertUser(message(e.code))
-      update('queryResult',message(e.code))
-      el('actions').replaceChildren(button('重新检查','secondary',() => refresh(true)))
-    }
-  }
+let expectedKey
+function choose(key) {
+  if (busy || pending) return
+  expectedKey = key
+  el('file').value = ''
+  el('file').click()
 }
-function remember(id) {
-  queued = id
-  if (id) sessionStorage.setItem(originalRequest,id)
-  else sessionStorage.removeItem(originalRequest)
-}
-async function query(id) {
-  if (busy) return
+async function preview(file) {
+  if (!file || busy || pending) return
   busy = true
-  el('queryResult').textContent = '正在查询…'
+  notice()
   try {
-    const receipt = await api('receipt/' + id)
-    if (receipt.requestId !== id) throw failure('PENDING')
-    const final = receipt.phase === 'failed' || receipt.phase === 'applied'
-    if (final && queued === id) remember(null)
-    await refresh(true)
-    showReceipt(receipt)
-    const result = actions[receipt.action] + ' · ' + phases[receipt.phase] + '。' + message(receipt.code)
-    update('queryResult',result)
-    alertUser(result,receipt.phase !== 'applied')
+    if (file.size > 1024*1024) throw failure('BAD_PACKAGE')
+    let bundle
+    const source = await file.text()
+    try { bundle = JSON.parse(source) } catch { throw failure('BAD_PACKAGE') }
+    if (!bundle || Array.isArray(bundle) || typeof bundle !== 'object') throw failure('BAD_PACKAGE')
+    // Forward the original bytes; duplicate JSON names must be rejected at the .NET boundary.
+    const review = await api('preview',source,true)
+    if (expectedKey && expectedKey !== review.key) throw failure('BAD_PACKAGE')
+    const app = review.application, text = actionNames[review.action]
+    const facts = [node('p','签名验证通过。请核对这份本机安装包。'),
+      rows([['发布者',review.publisher],['版本',review.currentVersion ? review.currentVersion+' → '+app.version : app.version],
+        ['来源',file.name],['权限',permissions(app.capabilities)]]),
+      identity(app.packageId,review.fingerprint,review.digest)]
+    if (review.action !== 'install') facts.push(node('p','保留已有数据。当前窗口的凭据将在切换后失效。'))
+    const change = { action:review.action, digest:review.digest, generation:review.generation,
+      revision:review.revision, requestId:nextId() }
+    modal(text+'「'+app.name+'」',facts,[button('取消',close,'secondary'),
+      button('确认'+text,() => commit({ key:review.key, change, package:bundle, seal:review.seal }),'primary')])
   } catch (e) {
-    const msg = message(e.code)
-    update('queryResult',msg)
-    alertUser(msg)
+    modal('无法添加应用',[node('p',message(e.code))],[button('取消',close,'secondary'),
+      button('重新选择',() => { close(); choose(expectedKey) },'primary')])
   } finally { busy = false }
 }
-async function submitAction(a, s) {
-  if (busy || queued) return
+function remember(value) {
+  pending = value
+  if (value) sessionStorage.setItem(pendingKey,JSON.stringify(value))
+  else sessionStorage.removeItem(pendingKey)
+  el('pending').hidden = !pending
+}
+function completed(receipt) {
+  if (!['applied','failed'].includes(receipt.phase)) return
+  remember(null)
+  filter = 'installed'
+  el('search').value = ''
+  if (receipt.phase === 'applied') notice('已'+actionNames[receipt.action]+'。')
+  else notice(message(receipt.code),true)
+  changes.postMessage('changed')
+}
+async function commit(input) {
+  if (busy || pending) return
   busy = true
-  const id = crypto.randomUUID().replaceAll('-','')
-  remember(id)
-  ++stateSequence
-  el('actions').replaceChildren()
-  alertUser('正在' + actions[a.action] + '，请稍候…',false)
-  let note, warn
+  el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
+  remember({ key:input.key,requestId:input.change.requestId })
   try {
-    const r = await api('actions', { requestId:id, action:a.action, revision:s.revision,
-      generation:s.generation, digest:a.digest })
-    if (r.requestId !== id || !['applied','failed'].includes(r.phase)) throw failure('PENDING')
-    remember(null)
-    warn = r.phase === 'failed'
-    note = actions[a.action] + ' · ' + phases[r.phase] + '。' + (warn ? message(r.code) : '')
+    const receipt = await api('actions',input)
+    el('modal').close()
+    completed(receipt)
   } catch (e) {
-    if (!['OFFLINE','PENDING','UNAVAILABLE'].includes(e.code)) remember(null)
-    note = message(queued ? 'PENDING' : e.code)
-    warn = true
+    el('modal').close()
+    if (e.confirmed) remember(null)
+    report(e)
   } finally {
     busy = false
-    await refresh(true)
-    alertUser(note,warn)
+    el('dismiss').disabled = false
+    await refresh()
   }
 }
-el('export').onclick = async () => {
-  try { exportText((await api('export')).text) }
-  catch (e) { alertUser(message(e.code)) }
-}
-el('refresh').onclick = el('check').onclick = () => { if (!busy) refresh(true) }
-window.addEventListener('hashchange', () => { if (management) route() })
-
-// The editor has a unique opaque origin. Its single message port cannot invoke install or grant APIs.
-function invalidate(code = 'STALE') {
-  if (revoked) return
-  revoked = true
-  el('expired').hidden = false
-  port?.postMessage({ type:'error', message:message(code) })
-}
-async function handleEditor(data, payload) {
-  if (!data || typeof data !== 'object') return
-  if (data.type === 'ready') {
-    port.postMessage({ type:'init', draft:payload.draft, version:payload.version })
-    return
-  }
-  if (data.type === 'dirty') dirty = data.value === true
-  if (data.type === 'escape') el('panel').close()
-  if (data.type === 'export' && typeof data.text === 'string' && data.text.length <= 24000)
-    exportText(data.text)
-  if (data.type === 'reload') location.reload()
-  if (data.type !== 'save' || revoked || !Number.isSafeInteger(data.revision) ||
-      typeof data.text !== 'string' || data.text.length > 24000) return
+async function query() {
+  if (!pending || busy) return
+  busy = true
   try {
-    const result = await api('draft', { text:data.text, generation:frameGeneration, revision:data.revision })
-    if (!revoked) port.postMessage({ type:'saved', seq:data.seq, revision:result.revision })
-  } catch (e) {
-    if (['NO_APP','STALE','UNAUTHORIZED'].includes(e.code)) invalidate(e.code)
-    else port.postMessage({ type:'error', message:message(e.code) })
-  }
+    const result = await api('receipt/'+pending.key+'/'+pending.requestId)
+    completed(result)
+  } catch (e) { report(e) }
+  finally { busy = false; await refresh() }
 }
-async function startEditor() {
-  const s = await api('state')
-  if (s.view !== 'workbench') return location.replace('/apps')
-  const payload = await api('workbench')
-  const frame = el('app')
-  frameGeneration = payload.generation
-  snapshot = s
-  let resolve, reject
-  const started = new Promise((ok,no) => { resolve = ok; reject = no })
-  const timer = setTimeout(() => reject(failure('NO_APP')),8000)
-  const bind = ev => {
-    if (port || ev.source !== frame.contentWindow || ev.origin !== 'null' ||
-        ev.data?.type !== 'longe:workbench') return
+function disconnect() {
+  if (!active) return
+  window.removeEventListener('message',active.bind)
+  active.port?.close()
+  el('surface').replaceChildren()
+  active = null
+}
+async function openApp(app) {
+  if (busy || pending?.key === app.key || (active?.key === app.key && !active.expired)) return
+  const navigation = ++navigationId
+  const payload = await api('open/'+app.key)
+  if (navigation !== navigationId) return
+  if (app.installation.generation !== payload.generation) { await refresh(); throw failure('STALE') }
+  disconnect()
+  const frame = node('iframe')
+  frame.setAttribute('sandbox','allow-scripts')
+  frame.referrerPolicy = 'no-referrer'
+  frame.title = app.name
+  const nonce = nextId()
+  const target = { key:app.key, name:app.name, generation:payload.generation }
+  active = target
+  // R-7. The owner credential, the application token and the choice of target stay in Host.
+  // No message can substitute a URL, an identity, another generation or a management command.
+  target.bind = event => {
+    if (active !== target || target.expired || target.port || event.source !== frame.contentWindow ||
+        event.origin !== 'null' || event.data?.hello !== nonce) return
+    window.removeEventListener('message',target.bind)
     const channel = new MessageChannel()
-    port = channel.port1
-    port.onmessage = ({data}) => {
-      if (data?.type === 'ready') resolve()
-      handleEditor(data,payload)
+    target.port = channel.port1
+    target.port.onmessage = async ({data}) => {
+      if (active !== target || !Number.isSafeInteger(data?.id)) return
+      const reply = result => { if (active === target) target.port.postMessage({ id:data.id,...result }) }
+      if (target.expired) return reply({ error:'DENIED' })
+      const operation = data.operation
+      if (!['data.read','data.write'].includes(operation)) return reply({ error:'DENIED' })
+      const edit = operation === 'data.write' ?
+        { text:data.text, revision:data.revision, generation:target.generation } : null
+      if (edit && (typeof edit.text !== 'string' || edit.text.length > 24000 || !Number.isSafeInteger(edit.revision)))
+        return reply({ error:'BAD_INPUT' })
+      try {
+        const value = await api('call',{ key:target.key,generation:target.generation,token:payload.token,operation,edit })
+        reply({ value })
+      } catch (error) { reply({ error:error.code || 'DENIED' }) }
     }
-    frame.contentWindow.postMessage({ type:'bind' }, '*', [channel.port2])
+    frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
   }
-  window.addEventListener('message',bind)
-  frame.srcdoc = payload.html
-  try { await started }
-  finally {
-    clearTimeout(timer)
-    window.removeEventListener('message',bind)
+  window.addEventListener('message',target.bind)
+  const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+    <script>(() => {
+      const pending = new Map()
+      let sequence = 0
+      const available = new Promise(resolve => {
+        function receive(event) {
+          if (event.source !== parent || event.data?.bind !== '${nonce}' || !event.ports[0]) return
+          removeEventListener('message',receive)
+          const port = event.ports[0]
+          port.onmessage = ({data}) => {
+            const item = pending.get(data.id)
+            if (!item) return
+            pending.delete(data.id)
+            if (data.error) item.reject(new Error(data.error))
+            else item.resolve(data.value)
+          }
+          resolve(port)
+        }
+        addEventListener('message',receive)
+        parent.postMessage({ hello:'${nonce}' },'*')
+      })
+      async function call(operation,text,revision) {
+        const port = await available
+        return new Promise((resolve,reject) => {
+          const id = ++sequence
+          pending.set(id,{resolve,reject})
+          port.postMessage({ id,operation,text,revision })
+        })
+      }
+      Object.defineProperty(window,'Longe',{value:Object.freeze({
+        read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
+      })})
+    })()</script>`
+  frame.srcdoc = '<!doctype html><meta charset="utf-8">' + bridge + payload.html.replace(/<!doctype html>/i,'')
+  el('surface').replaceChildren(frame)
+  current = 'surface'
+  notice()
+  draw()
+}
+async function refresh() {
+  const id = ++sequence
+  const data = await api('state')
+  if (id !== sequence) return
+  snapshot = data
+  if (active && !data.applications.some(a => a.key === active.key && activeEntry(a) &&
+    a.installation.generation === active.generation)) {
+    // Preserve unsaved text for the owner to copy, but sever all authority to save it.
+    active.expired = true
+    notice('应用已停止或版本已改变。请复制未保存的内容，再重新打开。',true)
   }
-  el('connecting').hidden = true
-  el('workbench').hidden = false
-  window.addEventListener('beforeunload',ev => {
-    if (dirty) {
-      ev.preventDefault()
-      ev.returnValue = ''
-    }
-  })
-  window.addEventListener('focus', () => checkFrame())
-  window.addEventListener('pageshow', () => checkFrame())
-  setInterval(() => {
-    if (!document.hidden && !revoked) checkFrame()
-  }, 4000)
+  draw()
 }
-async function checkFrame() {
-  try {
-    const s = await api('state')
-    if (s.generation !== frameGeneration || s.state !== 'active') invalidate()
-    const last = s.pending || s.latest
-    update('panelState', labels[s.state] + (s.version ? ' · ' + s.version : ''))
-    update('panelNotice', last ? actions[last.action] + ' · ' + phases[last.phase] +
-      '。可在应用管理中查看回执。' : '可在应用管理中查看详情。')
-  } catch (e) {
-    update('panelState','暂时无法读取')
-    update('panelNotice',message(e.code))
-    if (e.code === 'UNAUTHORIZED') invalidate(e.code)
-  }
-}
-el('openPanel').onclick = () => {
-  el('panel').showModal()
-  checkFrame()
-}
-el('closePanel').onclick = () => el('panel').close()
-el('panel').onclose = () => el('openPanel').focus()
-el('panel').onclick = ev => {
-  const rect = el('panel').getBoundingClientRect()
-  if (ev.target === el('panel') && (ev.clientX < rect.left || ev.clientX > rect.right ||
-    ev.clientY < rect.top || ev.clientY > rect.bottom)) el('panel').close()
-}
-el('newWindow').addEventListener('click', () => el('panel').close())
-
 async function start() {
   const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket')
-  if (ticket !== null) history.replaceState(null,'',location.pathname)
-  document.title = (management ? '应用管理' : '工作台') + ' · Longe'
-  if (management) update('opening','正在打开应用管理…')
-  errors = await (await fetch('/errors.json', { cache:'no-store', credentials:'omit' })).json()
+  if (ticket !== null) history.replaceState(null,'','/apps')
+  errors = await (await fetch('/errors.json',{cache:'no-store',credentials:'omit'})).json()
   if (ticket) {
-    const session = await api('session',{ ticket })
-    token = session.session
+    token = (await api('session',{ ticket })).session
     sessionStorage.setItem(credential,token)
   } else token = sessionStorage.getItem(credential)
   if (!token) throw failure('UNAUTHORIZED')
-  if (management) {
-    queued = sessionStorage.getItem(originalRequest)
-    window.addEventListener('focus', () => {
-      if (!busy && !el('confirmation').open && snapshot) refresh(true)
-    })
-    await refresh()
-    if (queued) await query(queued)
-  } else await startEditor()
+  const previous = sessionStorage.getItem(pendingKey)
+  if (previous) {
+    try {
+      const value = JSON.parse(previous)
+      if (/^[a-f0-9]{64}$/.test(value.key) && /^[a-f0-9]{32}$/.test(value.requestId)) pending = value
+    } catch { sessionStorage.removeItem(pendingKey) }
+  }
+  await refresh()
+  if (pending) await query()
 }
-start().catch(stopScreen)
+el('manage').onclick = el('back').onclick = () => { navigate('library'); refresh().catch(report) }
+el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
+el('reload').onclick = () => refresh().catch(report)
+el('first').onclick = el('add').onclick = () => choose()
+el('file').onchange = e => preview(e.target.files[0]).catch(report)
+el('search').oninput = renderList
+el('query').onclick = () => query().catch(report)
+el('exportOld').onclick = () => exportData(null).catch(report)
+el('dismiss').onclick = close
+el('modal').oncancel = e => { if (busy) e.preventDefault() }
+function autoRefresh() {
+  if (!busy && snapshot && !el('modal').open) refresh().catch(report)
+}
+window.addEventListener('focus',autoRefresh)
+changes.onmessage = autoRefresh
+start().catch(stopped)

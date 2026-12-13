@@ -55,20 +55,69 @@ async function pageWithTicket(context,ticket,expected) {
   assert.equal(new URL(page.url()).hash,'')
   return page
 }
-async function clickAction(page,name) {
-  const action = page.locator('#actions').getByRole('button',{name,exact:true})
-  await action.click()
-  await page.locator('#confirmation[open]').waitFor()
+
+const text = (page,selector,expected) => page.waitForFunction(
+  ([sel,needle]) => document.querySelector(sel)?.textContent.includes(needle),[selector,expected],{timeout:12000})
+const row = (page,name) => page.locator('#list article').filter({has:page.getByRole('heading',{name,exact:true})})
+const frame = page => page.frameLocator('#surface iframe')
+const menu = (page,name) => row(page,name).getByRole('button',{name:'管理'+name}).click()
+const dialogAction = (page,name) => page.locator('#modal').getByRole('button',{name,exact:true}).click()
+const stateFor = (run, id='dev.longe.notes') =>
+  run('./lg','api','state').applications.find(item => item.id === id).installation
+
+function revision(run,dir,version,entry) {
+  const src = join(dir,version)
+  cpSync(join(root,'tests/applications/notebook'),src,{recursive:true})
+  const meta = join(src,'longe-plugin.json')
+  writeFileSync(meta,JSON.stringify({ ...JSON.parse(readFileSync(meta)), version }))
+  if (entry) writeFileSync(join(src,'note.html'),entry)
+  return run('./lg','pack',src,join(dir,version+'.longe'),'--write').file
+}
+async function sizes(page, name, widths=[1120,390,320]) {
+  for (const width of widths) {
+    await page.setViewportSize({width,height:width>760 ? 700 : 844})
+    await geometry(page)
+    if (width === 1120 || width === 390)
+      await page.screenshot({path:join(report,name+'-'+width+'.png'),fullPage:true})
+  }
+  await page.setViewportSize({width:1120,height:700})
+}
+async function selectFile(page,path,heading,button) {
+  const pick = page.waitForEvent('filechooser')
+  await button.click()
+  await (await pick).setFiles(path)
+  await page.locator('#modal[open]').waitFor()
+  await text(page,'#heading',heading)
 }
 async function confirm(page,name) {
-  await clickAction(page,name)
-  await page.locator('#confirm').click()
+  await dialogAction(page,'确认'+name)
+  await page.locator('#modal').waitFor({state:'hidden'})
 }
-const text = (page,selector,expected) => page.waitForFunction(
-  ([sel,needle]) => document.querySelector(sel)?.textContent.includes(needle),[selector,expected],{timeout:15000})
-const workbench = page => page.frameLocator('#app')
+async function approve(page,name) {
+  await confirm(page,name)
+  await text(page,'#note','已'+name)
+  await page.locator('#add:enabled').waitFor()
+}
+async function install(page,path,name,first=false) {
+  await selectFile(page,path,'安装「'+name+'」',page.locator(first?'#first':'#add'))
+  await approve(page,'安装')
+  await row(page,name).getByText('运行中').waitFor()
+}
+async function openNote(page) {
+  await row(page,'随记').getByRole('button',{name:'打开'}).click()
+  const app = frame(page)
+  await app.getByText('已打开',{exact:true}).waitFor()
+  return app.locator('textarea')
+}
+async function writeNote(page,body) {
+  const entry = await openNote(page)
+  await entry.fill(body)
+  await frame(page).locator('#save').click()
+  await frame(page).getByText('已保存',{exact:true}).waitFor()
+  await page.locator('#back').click()
+}
 
-test('S-1..S-4 / real browser and launcher, synthetic local data, no outside requests', {timeout:180000}, async t => {
+test('S-1..S-9 / real browser and launcher, synthetic local data, no outside requests', {timeout:180000}, async t => {
   assert.ok(chrome,'The Linux worker needs a system Chrome or Chromium binary')
   mkdirSync(report,{recursive:true})
   const dir = mkdtempSync(join(tmpdir(),'longe-browser-'))
@@ -112,134 +161,131 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
     })
     page.on('request', request => {
       const path = new URL(request.url()).pathname
-      if (new URL(page.url()).pathname === '/apps' && path === '/api/workbench') managementReads.push(path)
+      if (path === '/api/workbench' || path.startsWith('/api/open/')) managementReads.push('open')
     })
   })
-  const page = await pageWithTicket(context,take(),'#openPanel')
-  const editor = workbench(page).locator('#draft')
-  assert.equal(await page.locator('#app').getAttribute('sandbox'),'allow-scripts allow-forms')
-  const policy = (await context.request.get(origin + '/')).headers()['content-security-policy']
+  const page = await pageWithTicket(context,take(),'#first')
+  assert.equal(new URL(page.url()).pathname,'/apps')
+  assert.equal(await page.title(),'应用管理 · Longe Host')
+  assert.equal(await page.locator('iframe').count(),0)
+  assert.equal(await page.getByText(/工作台|升级到|随记|待办/).count(),0)
+  const direct = await context.request.get(origin + '/')
+  assert.equal(new URL(direct.url()).pathname,'/apps')
+  const policy = direct.headers()['content-security-policy']
   assert.match(policy,/form-action 'none'/)
   assert.match(policy,/worker-src 'none'/)
-  await editor.waitFor()
-  assert.equal(await editor.inputValue(),'')
-  for (const [width,height] of [[1440,900],[1120,700],[820,900],[390,844],[320,640]]) {
-    await page.setViewportSize({width,height})
-    await geometry(page)
-    await geometry(workbench(page))
-    if (width === 1120 || width === 390)
-      await page.screenshot({path:join(report,'workbench-'+width+'.png')})
-    if (width === 390) {
-      await workbench(page).locator('#menu').click()
-      await workbench(page).locator('#fold').click()
-      await workbench(page).locator('#menu').waitFor()
-    }
-  }
-  await page.setViewportSize({width:1120,height:700})
-  await editor.fill('第一章')
-  const saved = page.waitForResponse(r => r.url() === origin + '/api/draft' && r.request().method() === 'POST')
-  await workbench(page).locator('#save').click()
-  assert.equal((await saved).status(),200)
-  await workbench(page).getByText('已保存到本机',{exact:true}).waitFor()
-  await page.reload()
-  await workbench(page).locator('#draft:enabled').waitFor()
-  assert.equal(await editor.inputValue(),'第一章')
-  await page.locator('#openPanel').click()
-  await page.keyboard.press('Escape')
-  await page.locator('#openPanel:focus').waitFor()
-  const pop = context.waitForEvent('page')
-  await page.locator('#openPanel').click()
-  await page.locator('#newWindow').click()
-  const a = await pop
-  await a.locator('#actions').getByText('打开工作台').waitFor()
-  assert.equal(new URL(a.url()).pathname,'/apps')
-  assert.equal(await a.locator('#app').getAttribute('srcdoc'),null)
-  assert.equal(await editor.inputValue(),'第一章')
-
-  for (const [width,height] of [[1120,700],[768,1024],[390,844],[320,640]]) {
-    await a.setViewportSize({width,height})
-    await geometry(a)
-    if (width === 1120 || width === 390)
-      await a.screenshot({path:join(report,'management-'+width+'.png'),fullPage:true})
-  }
-  await a.setViewportSize({width:1120,height:700})
-  await a.locator('#diagnosticsTab').click()
-  await a.locator('#check').click()
-  await a.locator('#detailsTab').click()
-  assert.equal(run('./lg','api','state').receiptCount,1)
-
-  // Reach the exact A-27/A-28 snapshot through confirmed user actions. Never edit the registry.
+  assert.deepEqual(run('./lg','api','state').applications,[])
+  await sizes(page,'empty',[1440,1120,820,390,320])
+  const [notes,tasks] = run('./lg','data','seed','--write').files
+  const altered = join(dir,'altered.longe')
+  writeFileSync(altered,JSON.stringify({...JSON.parse(readFileSync(notes)),signature:JSON.parse(readFileSync(tasks)).signature}))
+  await selectFile(page,altered,'无法添加应用',page.locator('#first'))
+  await text(page,'#body','签名')
+  await dialogAction(page,'取消')
+  await selectFile(page,notes,'安装「随记」',page.locator('#first'))
+  for (const detail of ['本机开发者','1.0.0','读取自己的数据','保存自己的数据','notebook.longe'])
+    await text(page,'#body',detail)
+  await sizes(page,'preview')
+  await dialogAction(page,'取消')
+  assert.deepEqual(run('./lg','api','state').applications,[])
+  await install(page,notes,'随记',true)
+  await install(page,tasks,'待办')
+  await sizes(page,'management',[1440,1120,820,390,320])
+  await page.locator('#runtime').click()
+  await text(page,'#health','2 个运行中')
+  await text(page,'#health','生命周期监督')
+  await sizes(page,'runtime',[1120,320])
+  await page.locator('#manage').click()
+  assert.deepEqual(managementReads,[])
+  const initialLoads = managementReads.length
+  await writeNote(page,'第一章')
+  await row(page,'待办').getByRole('button',{name:'打开'}).click()
+  assert.equal(await page.locator('iframe').getAttribute('sandbox'),'allow-scripts')
+  await frame(page).getByText('已打开',{exact:true}).waitFor()
+  await frame(page).getByLabel('新待办').fill('一件独立的事')
+  await frame(page).getByRole('button',{name:'添加'}).click()
+  await frame(page).getByText('已保存',{exact:true}).waitFor()
+  await sizes(page,'application',[390,320])
+  await page.locator('#manage').click()
+  const beforeTasks = stateFor(run,'dev.longe.tasks')
   for (let generation = 2; generation <= 8; generation++) {
-    await confirm(a,'停用')
-    await text(a,'#heading','已停用')
-    await confirm(a,'启用')
-    await text(a,'#overview','第 ' + generation + ' 代')
+    await menu(page,'随记')
+    await dialogAction(page,'停用')
+    await approve(page,'停用')
+    await row(page,'随记').getByText('已停用',{exact:true}).waitFor()
+    await row(page,'随记').getByRole('button',{name:'启用'}).click()
+    await approve(page,'启用')
+    await row(page,'随记').getByText('运行中').waitFor()
   }
-  await page.close()
-  assert.equal(run('./desktop/Longe.command').reused,true)
-  const current = await pageWithTicket(context,take(),'#openPanel')
-  await workbench(current).locator('#draft:enabled').waitFor()
-  assert.equal(await workbench(current).locator('#draft').inputValue(),'第一章')
-  const atEight = run('./lg','api','state')
+  const atEight = stateFor(run)
   assert.equal(atEight.generation,8)
   assert.equal(atEight.receiptCount,15)
-
-  // Real independent views. Window B commits a stale choice after A loses the reply to its upgrade.
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
+  assert.equal(run('./desktop/Longe.command').reused,true)
+  const editor = await pageWithTicket(context,take(),'#library')
+  const draft = await openNote(editor)
+  assert.equal(await draft.inputValue(),'第一章')
+  await draft.fill('尚未保存')
   assert.equal(run('./desktop/应用管理.command').reused,true)
-  const b = await pageWithTicket(context,take(),'#details')
-  for (const view of [a,b]) {
-    await view.locator('#diagnosticsTab').click()
-    await view.locator('#check').click()
-    await view.locator('#detailsTab').click()
-    await text(view,'#overview','第 8 代')
+  const b = await pageWithTicket(context,take(),'#library')
+  for (const view of [page,b]) {
+    await view.locator('#runtime').click()
+    await view.locator('#reload').click()
+    await text(view,'#health','第 8 代')
+    await view.locator('#manage').click()
   }
-  assert.deepEqual(run('./lg','api','state'),atEight)
-  await clickAction(b,'停用')
+  assert.deepEqual(stateFor(run),atEight)
+  await menu(b,'随记')
+  await dialogAction(b,'停用')
+  const update = revision(run,dir,'1.2.0')
+  await selectFile(page,update,'升级「随记」',page.locator('#add'))
+  await text(page,'#body','1.0.0 → 1.2.0')
   let sends = 0, id
-  await a.route('**/api/actions',async route => {
+  await page.route('**/api/actions',async route => {
     sends++
-    id = route.request().postDataJSON().requestId
+    id = route.request().postDataJSON().change.requestId
     const reply = await route.fetch()
     assert.equal(reply.status(),200)
     assert.equal((await reply.json()).phase,'applied')
     await route.abort('failed')
   })
-  await confirm(a,'升级到 2.0')
-  await a.locator('#actions').getByText('查询原请求').click()
-  await text(a,'#feedback','已生效')
+  await confirm(page,'升级')
+  await text(page,'#note','不可达')
+  await page.locator('#query').click()
+  await text(page,'#note','已升级')
   assert.equal(sends,1)
-  assert.equal(run('./lg','api','state').latest.requestId,id)
-  await b.locator('#confirm').click()
-  await text(b,'#feedback','重新核对')
-  await text(b,'#appName','2.0')
-  await text(b,'#overview','第 9 代')
-  const atNine = run('./lg','api','state')
+  assert.equal(stateFor(run).latest.requestId,id)
+  await confirm(b,'停用')
+  await text(b,'#note','重新核对')
+  await row(b,'随记').getByText(/1\.2\.0/).waitFor()
+  const atNine = stateFor(run)
   assert.equal(atNine.generation,9)
   assert.equal(atNine.receiptCount,atEight.receiptCount+1)
-  await a.unroute('**/api/actions')
+  await page.unroute('**/api/actions')
   await b.close()
-  await current.bringToFront()
-  await current.locator('#expired').waitFor()
-  await current.close()
-  assert.equal(run('./desktop/Longe.command').reused,true)
-  const upgraded = await pageWithTicket(context,take(),'#openPanel')
-  await workbench(upgraded).locator('#draft:enabled').waitFor()
-  assert.equal(await workbench(upgraded).locator('#count').textContent(),'3 字')
-  await upgraded.close()
-
-  await a.bringToFront()
-  await clickAction(a,'卸载')
-  assert.match(await a.locator('#impact').innerText(),/草稿/)
-  await a.getByRole('button',{name:'取消'}).click()
-  assert.equal(run('./lg','api','state').state,'active')
-  await confirm(a,'卸载')
-  await text(a,'#heading','已卸载')
-  await a.screenshot({path:join(report,'removed-1120.png'),fullPage:true})
-  const download = a.waitForEvent('download')
-  await a.locator('#export').click()
+  await editor.bringToFront()
+  await text(editor,'#note','请复制')
+  assert.equal(await draft.inputValue(),'尚未保存')
+  await frame(editor).locator('#save').click()
+  await frame(editor).getByText(/保存失败/).waitFor()
+  await editor.close()
+  await page.bringToFront()
+  await menu(page,'随记')
+  await dialogAction(page,'卸载')
+  await text(page,'#body','内容保留')
+  await dialogAction(page,'取消')
+  assert.equal(stateFor(run).state,'active')
+  await menu(page,'随记')
+  await dialogAction(page,'卸载')
+  await approve(page,'卸载')
+  await page.locator('#tabs').getByText(/已卸载/).click()
+  await row(page,'随记').getByText('内容保留在本机').waitFor()
+  await sizes(page,'removed',[1120])
+  await menu(page,'随记')
+  const download = page.waitForEvent('download')
+  await dialogAction(page,'导出数据')
   assert.equal(readFileSync(await (await download).path(),'utf8'),'第一章')
-  assert.equal(await a.locator('#back').isVisible(),false)
-  await a.close()
+  await page.close()
   let last, again
   for (let i = 0; i < 2; i++) {
     run('bash','build/local.sh','down')
@@ -247,25 +293,29 @@ test('S-1..S-4 / real browser and launcher, synthetic local data, no outside req
     again = run('./desktop/Longe.command')
     running = true
     origin = again.origin
-    last = await pageWithTicket(context,take(),'#details')
+    last = await pageWithTicket(context,take(),'#library')
     assert.equal(new URL(last.url()).pathname,'/apps')
-    await text(last,'#heading','已卸载')
+    assert.equal(await last.locator('iframe').count(),0)
+    assert.equal(stateFor(run).state,'removed')
+    await row(last,'待办').getByRole('button',{name:'打开'}).click()
+    await frame(last).getByText('一件独立的事').waitFor()
+    await last.locator('#back').click()
     if (i === 0) await last.close()
   }
-  await confirm(last,'重新安装 1.0')
-  await last.locator('#actions').getByText('打开工作台').click()
-  await workbench(last).locator('#draft:enabled').waitFor()
-  assert.equal(await workbench(last).locator('#draft').inputValue(),'第一章')
-  const result = run('./lg','api','state')
+  await last.locator('#tabs').getByText(/已卸载/).click()
+  await selectFile(last,notes,'重新安装「随记」',row(last,'随记').getByRole('button',{name:'重装'}))
+  await approve(last,'重新安装')
+  assert.equal(await (await openNote(last)).inputValue(),'第一章')
+  const result = stateFor(run)
   assert.equal(result.generation,10)
   assert.equal(result.receiptCount,18)
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
   assert.equal(context.serviceWorkers().length,0)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
-  assert.deepEqual(managementReads,[])
   const evidence = { pass:true, tests:1, chrome:browser.version(), firstProfileMs:started.ms,
-    alreadyUpMs:second.ms,restartMs:again.ms, externalRequests:outside.length,
-    managementAppLoads:managementReads.length, upgradeCalls:sends,
+    alreadyUpMs:second.ms,restartMs:again.ms,externalRequests:outside.length,
+    managementAppLoads:initialLoads,upgradeCalls:sends,applications:2,
     observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
@@ -306,96 +356,71 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
     const info = run('./desktop/应用管理.command')
     running = true
     origin = info.origin
-    const page = await pageWithTicket(context,take(),'#details')
+    const page = await pageWithTicket(context,take(),'#library')
     assert.equal(new URL(page.url()).pathname,'/apps')
-    assert.equal(await page.locator('#app').getAttribute('srcdoc'),null)
+    assert.equal(await page.locator('iframe').count(),0)
     return page
   }
-  for (const path of ['build','tools/lg','contracts','desktop','lg',distro,'host/Longe.Migrate/bin/Debug/net10.0']) {
+  for (const path of ['build','tools/lg','contracts','tests/applications','desktop','lg',distro,'host/Longe.Migrate/bin/Debug/net10.0']) {
     cpSync(join(root,path),join(repo,path),{recursive:true})
   }
-  const registry = join(dir,'profile/registry.json')
-  const draft = join(dir,'profile/workbench.json')
-  const bundles = join(repo,distro,'packages')
-  const recoveryPackage = join(bundles,'bundled.json')
-  const trustedCopy = readFileSync(recoveryPackage)
-  cpSync(join(root,'tests/fixtures/exits-before-ready.json'),join(bundles,'candidate.json'))
-
-  // Start at the independent entry. The trial really exits before sending its ready signal.
   const start = await open()
-  run('./lg','data','seed','--write')
+  const [notes,tasks] = run('./lg','data','seed','--write').files
+  await install(start,notes,'随记',true)
+  await install(start,tasks,'待办')
+  await writeNote(start,'第一章')
+  const key = run('./lg','api','state').applications.find(a => a.id === 'dev.longe.notes').key
+  const dirA = join(dir,'profile/applications',key)
+  const registry = join(dirA,'registry.json'), draft = join(dirA,'content.json')
   const originalDraft = readFileSync(draft)
-  await confirm(start,'升级到 2.0')
-  await text(start,'#feedback','未就绪')
-  await text(start,'#appName','1.0')
-  const preserved = run('./lg','api','state')
+  const broken = revision(run,dir,'1.1.0','<title>no application entry</title>')
+  await selectFile(start,broken,'升级「随记」',start.locator('#add'))
+  await confirm(start,'升级')
+  await text(start,'#note','未就绪')
+  const preserved = stateFor(run)
   assert.equal(preserved.latest.code,'NOT_READY')
   assert.equal(preserved.generation,1)
   assert.deepEqual(readFileSync(draft),originalDraft)
   await start.close()
   stop()
-
-  // With two bad copies, users can still diagnose and export, never force activation.
   const copy = JSON.parse(readFileSync(registry))
-  copy.active.html += '<!-- broken local copy -->'
+  copy.active.signature = copy.recovery.signature = JSON.parse(readFileSync(tasks)).signature
   writeFileSync(registry,JSON.stringify(copy))
-  cpSync(join(root,'tests/fixtures/cannot-migrate.json'),recoveryPackage)
   const rescue = await open()
-  await text(rescue,'#heading','无法启动')
-  await text(rescue,'#restricted','恢复不可用')
-  assert.equal(await rescue.getByRole('button',{name:'恢复到 1.0'}).count(),0)
+  await row(rescue,'随记').getByText('需修复').waitFor()
+  await row(rescue,'待办').getByText('运行中').waitFor()
+  await menu(rescue,'随记')
+  assert.equal(await rescue.getByRole('button',{name:/恢复到/}).count(),0)
   const download = rescue.waitForEvent('download')
-  await rescue.locator('#export').click()
+  await dialogAction(rescue,'导出数据')
   assert.equal(readFileSync(await (await download).path(),'utf8'),'第一章')
   const unchanged = readFileSync(registry)
-  await rescue.locator('#diagnosticsTab').click()
-  await rescue.locator('#check').click()
-  await rescue.locator('#detailsTab').click()
-  await text(rescue,'#heading','无法启动')
+  await sizes(rescue,'recovery',[1120,390,320])
   assert.deepEqual(readFileSync(registry),unchanged)
   assert.deepEqual(readFileSync(draft),originalDraft)
-
-  // A compatible local copy returning does not itself grant consent.
-  writeFileSync(recoveryPackage,trustedCopy)
-  await rescue.locator('#refresh').click()
-  await rescue.getByRole('button',{name:'恢复到 1.0'}).waitFor()
-  assert.equal(await rescue.locator('#actions button').first().textContent(),'恢复到 1.0')
-  assert.equal(await rescue.locator('#actions .primary').textContent(),'恢复到 1.0')
-  await text(rescue,'#feedback','原工作台副本')
-  assert.deepEqual(readFileSync(registry),unchanged)
-  for (const [width,height] of [[1120,700],[390,844]]) {
-    await rescue.setViewportSize({width,height})
-    await geometry(rescue)
-    await rescue.screenshot({path:join(report,'recovery-'+width+'.png'),fullPage:true})
-  }
-  await confirm(rescue,'恢复到 1.0')
-  await rescue.locator('#actions').getByText('打开工作台').click()
-  const editor = workbench(rescue).locator('#draft:enabled')
-  await editor.waitFor()
-  assert.equal(await editor.inputValue(),'第一章')
-  const restored = run('./lg','api','state')
+  await selectFile(rescue,notes,'恢复「随记」',rescue.getByRole('button',{name:'选择安装包'}))
+  await approve(rescue,'恢复')
+  assert.equal(await (await openNote(rescue)).inputValue(),'第一章')
+  const restored = stateFor(run)
   assert.equal(restored.generation,2)
   assert.equal(restored.latest.action,'restore')
   assert.deepEqual(readFileSync(draft),originalDraft)
   await rescue.close()
   stop()
-
   writeFileSync(registry,'{')
   const diagnostics = await open()
-  await text(diagnostics,'#heading','无法读取')
+  await row(diagnostics,'随记').getByText('只读').waitFor()
+  await menu(diagnostics,'随记')
+  await text(diagnostics,'#body','无法读取安装记录')
   await geometry(diagnostics)
   await diagnostics.screenshot({path:join(report,'diagnostics-1120.png'),fullPage:true})
-  assert.deepEqual(await diagnostics.locator('#actions button').allTextContents(),['重新检查'])
-  assert.equal(await diagnostics.locator('#export').isEnabled(),true)
-  await diagnostics.locator('#diagnosticsTab').click()
-  await diagnostics.locator('#check').click()
-  await text(diagnostics,'#facts','只读')
+  assert.deepEqual(await diagnostics.locator('#body button').allTextContents(),['导出数据'])
   assert.equal(readFileSync(registry,'utf8'),'{')
   assert.deepEqual(readFileSync(draft),originalDraft)
   assert.deepEqual(outside,[])
   assert.deepEqual(errors,[])
   assert.equal(context.serviceWorkers().length,0)
-  const evidence = {pass:true,tests:1,refused:'NOT_READY',generation:restored.generation,
+  const evidence = {pass:true,tests:1,refused:preserved.latest.code,generation:restored.generation,
     preservedDraft:true,allowExport:true,readOnly:true,externalRequests:outside.length}
   writeFileSync(join(report,'recovery.json'),JSON.stringify(evidence,null,2)+'\n')
 })

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>随记</title>
+<style>
+body{max-width:680px;margin:5vh auto;padding:0 24px;color:#272922;font:16px/1.6 system-ui,sans-serif}
+h1{font-size:26px}input,textarea,button{font:inherit;border:1px solid #dedfd8;padding:10px;border-radius:9px}
+textarea{width:100%;box-sizing:border-box;display:block;margin-bottom:16px;resize:vertical}
+button{cursor:pointer;padding:10px 24px;background:#293028;color:white;border:0}p{color:#566157;font-size:14px}
+ul{padding:0;list-style:none}li{padding:12px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}input[type=checkbox]{margin-right:12px}
+form{display:flex;gap:10px}form input{min-width:0;flex:1}
+</style></head><body><h1>随记</h1>
+<textarea aria-label="正文" placeholder="写下第一行…" rows="9"></textarea>
+<button id="save">保存</button><p role="status"></p>
+<script>
+const text = document.querySelector('textarea')
+let revision
+const status = document.querySelector('[role=status]')
+window.Longe.read().then(data => { text.value = data.text; revision = data.revision; status.textContent = '已打开' })
+document.getElementById('save').onclick = async () => {
+  try {
+    const result = await window.Longe.save(text.value,revision)
+    revision = result.revision
+    status.textContent = '已保存'
+  } catch { status.textContent = '保存失败，请保留原文并重新打开。' }
+}
+</script>
+</body></html>

@@ -7,8 +7,8 @@ namespace Longe.Core;
 // are committed by a single atomic file replacement, separate from user content.
 public sealed record Draft(int Schema, string Identity, string Text, long Revision)
 {
-    public static Draft Empty() => new(1, VerifiedPackage.Identity, "", 0);
-    internal bool IsReadable => Schema == 1 && Identity == VerifiedPackage.Identity &&
+    public static Draft Empty(string identity) => new(1, identity, "", 0);
+    internal bool ReadableBy(string identity) => Schema == 1 && Identity == identity &&
         Text is { Length: <= 24000 } && Revision is >= 0 and < Registry.MaxInteger;
 }
 
@@ -16,22 +16,22 @@ public sealed record Intent(Receipt Operation, string SourceState, string Source
 
 public sealed record Registry(
     int Schema, string Identity, string State, long Revision, long Generation, SignedBundle? Active,
-    Intent? Pending, Receipt[] Receipts)
+    Intent? Pending, Receipt[] Receipts, SignedBundle? Recovery = null)
 {
     internal const long MaxInteger = 9007199254740991L; // JSON numbers crossing the browser boundary.
-    public static Registry NewProfile() =>
-        new(1, VerifiedPackage.Identity, "fresh", 0, 0, null, null, []);
+    public static Registry NewProfile(string identity) =>
+        new(1, identity, "fresh", 0, 0, null, null, []);
 
     internal static string HashCopy(SignedBundle? bundle) =>
         VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(bundle, DevelopmentProfile.Json));
 
-    internal bool Valid()
+    internal bool Valid(string identity)
     {
-        if (Schema != 1 || Identity != VerifiedPackage.Identity || Lifecycle.Startup(State) == "diagnostics" ||
+        if (Schema != 1 || Identity != identity || Lifecycle.Startup(State) == "diagnostics" ||
             Revision is < 0 or >= MaxInteger || Generation < 0 || Generation > Revision ||
             Receipts is null || Receipts.LongLength != Revision ||
             (State == "fresh") != (Revision == 0) ||
-            (State is "fresh" or "removed") && Active is not null ||
+            (State is "fresh" or "removed") && (Active is not null || Recovery is not null) ||
             (State is "active" or "disabled") && Generation == 0)
             return false;
 
@@ -45,7 +45,11 @@ public sealed record Registry(
                 !seen.Add((receipt.Actor,receipt.RequestId)) || receipt.Revision != ++rev ||
                 receipt.Phase is not ("applied" or "failed")) return false;
             var success = receipt.Phase == "applied";
-            var next = Lifecycle.Transition(state,receipt.Action,receipt.Actor,success);
+            // D-9. Read the first receipt of a pre-D-9 profile without admitting bootstrap as a command.
+            var initial = rev == 1 && identity == PreviousProfile.Identity &&
+                receipt is { Action:"bootstrap", Actor:"host" };
+            var next = initial ? Lifecycle.Transition(state,"install","user",success) :
+                Lifecycle.Transition(state,receipt.Action,receipt.Actor,success);
             if (next == null || (receipt.Code == "OK") != success) return false;
             generation = Lifecycle.Advance(generation,next,success);
             if (receipt.Generation != generation) return false;
