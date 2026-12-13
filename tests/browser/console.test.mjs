@@ -150,7 +150,7 @@ test('S-5 / real developer console, ten panels, live status and reconnect', { ti
     await page.reload({waitUntil:'domcontentloaded'})
     await stream.locator('.cc-dot.ok').waitFor()
     await incident(rejected.updateId)
-    await page.screenshot({path:join(shots,'cordis-restored.png')})
+    await page.screenshot({path:join(shots,'cordis-restored.png'),fullPage:true})
     await services(true)
     await apply('patches: [{id: sample, disabled: true}]','completed')
     await services(false)

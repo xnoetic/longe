@@ -70,7 +70,11 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
           - { id: applications, name: application-directory }
         """;
 
-    public Task StartAsync() => StartTrustedAsync(new PluginCatalog());
+    public async Task StartAsync()
+    {
+        // Keep the trusted composition handle inside the process.
+        _ = await StartTrustedAsync(new PluginCatalog());
+    }
 
     // One composition per process root. Only a trusted in-process author may add providers
     // to its catalog. Normal startup loads no user files, script runner, console or watcher.

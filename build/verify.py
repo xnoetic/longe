@@ -76,7 +76,7 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 59)
+    passed = check_trx("host.trx", 71)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
     binding = {row.attrib["testName"] for row in records
                if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
@@ -140,7 +140,7 @@ def browser():
     evidence["consumer"] = json.loads(output("consumer.json").read_bytes())
     consumer = {"generations":[1,2],"stops":1,"staleWrite":"DENIED","peerSaved":True,
                 "listenerRemoved":True,"originalPreserved":True,"freshSaved":True,"externalRequests":0,
-                "editsAfterSave":2}
+                "editsAfterSave":2,"uninstallStopped":True}
     prepared = json.loads(output("prepared.json").read_bytes())
     evidence["prepared"] = prepared
     expected = {"hostSha256": steps["host-build"]["evidence"]["hostSha256"],
@@ -156,8 +156,8 @@ def browser():
                "directOwnerExport": True, "declaredAndAvailable": True, "peerEnabledBeforeFirstReply": True,
                "openDetailUpdated": True, "voidCalls": 3, "lateOriginalsAfterVoid": 4,
                "acceptedFirstReturnedReceipt": True, "voidedFirstInstall": True,
-               "externalRequests": 0, "managementAppLoads": 0, "observedGenerations": [8, 9, 10]}
-    rescue = {"scriptFailureBeforeReady": True, "preservedDraft": True, "allowExport": True,
+               "externalRequests": 0, "managementAppLoads": 0, "upgradeStopped": True, "observedGenerations": [8, 9, 10]}
+    rescue = {"scriptFailureBeforeReady": True, "preservedDraft": True, "oldSessionRetained": True, "allowExport": True,
               "readOnly": True, "externalRequests": 0, "refused": "NOT_READY"}
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
@@ -185,7 +185,7 @@ def cordis():
             or len(evidence["dotnet"]["projects"]) != 8 or evidence["dotnet"]["passed"] < 1205
             or len(evidence["dotnet"]["windowsOnly"]) != 6 or evidence["dsh"] < 26
             or len(evidence["vendorSpecs"]) != 14 or sum(evidence["vendorSpecs"].values()) < 93
-            or evidence["consoleBrowser"] < 1):
+            or evidence["consoleBrowser"] < 1 or evidence["consoleRecovery"]["dependencyRestored"] is not True):
         raise ValueError("Incomplete Cordis evidence")
     return evidence
 

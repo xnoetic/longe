@@ -73,13 +73,15 @@ public sealed partial class CenterScenarios
         Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.CallAsync(stale))).Code);
         var fresh = await center.OpenAsync(a.Key);
         Assert.NotEqual(page.Generation,fresh.Generation);
-        Assert.False(runtime.Lookup(a.Key)!.Stopping.IsCancellationRequested);
+        var replacement = Assert.IsType<AppLease>(runtime.Lookup(a.Key));
+        Assert.False(replacement.Stopping.IsCancellationRequested);
         Assert.Equal("fresh",(await center.CallAsync(new AppCall(a.Key,fresh.Generation,fresh.Token,
             "data.write",new DraftEdit("fresh",0,fresh.Generation)))).Text);
         Assert.Same(peer,runtime.Lookup(b.Key));
         Assert.False(peer.Stopping.IsCancellationRequested);
         Assert.Equal(1,await runtime.ListenersAsync(b.Key));
         await center.ApplyAsync(Request(center,a.Key,"uninstall"));
+        Assert.True(replacement.Stopping.IsCancellationRequested);
         Assert.Null(runtime.Lookup(a.Key));
     }
 
@@ -126,6 +128,26 @@ public sealed partial class CenterScenarios
         Assert.Equal(handlers,trace);
         Assert.Equal(failures,reported);
         Assert.Contains(root.Require<ILifecycleSupervisor>().Snapshot().Incidents,i => i.Source == topic);
+
+        // The awaited .NET entry point must not translate cancellation into a
+        // successful notification, or dispatch the second listener while waiting.
+        const string pending = "handoff/pending";
+        using var cancellation = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var later = false;
+        root.On(pending,(Func<ValueTask>)(async () =>
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan,cancellation.Token);
+        }));
+        root.On(pending,() => { later = true; });
+        var delivery = root.EmitAsync(pending).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(delivery.IsCompleted);
+        Assert.False(later);
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => delivery.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(later);
 
         const string stop = "handoff/value";
         int calls = 0;

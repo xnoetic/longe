@@ -444,6 +444,13 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await editor.bringToFront()
   await text(editor,'#note','请复制')
   assert.equal(await draft.inputValue(),'尚未保存')
+  await draft.evaluate(async () => {
+    const signal = window.Longe.signal
+    if (!signal.aborted) await new Promise((resolve,reject) => {
+      const timer = setTimeout(() => reject(new Error('Old generation did not stop')),5000)
+      signal.addEventListener('abort',() => { clearTimeout(timer); resolve() },{once:true})
+    })
+  })
   await frame(editor).locator('#save').click()
   await frame(editor).getByText(/保存失败/).waitFor()
   await editor.close()
@@ -600,7 +607,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     stateReadRecovery:true,independentReconciliation:true,restoredRequests:queried.length,peerDisableCalls:peerSends,
     voidCalls:voids.length,lateOriginalsAfterVoid:lateVoided,acceptedFirstReturnedReceipt:true,voidedFirstInstall:true,
     directOwnerExport:true,declaredAndAvailable:true,peerEnabledBeforeFirstReply:true,openDetailUpdated:true,
-    observedGenerations:[atEight.generation,atNine.generation,result.generation],
+    upgradeStopped:true,observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
   console.log('entry evidence',JSON.stringify(evidence))
@@ -669,6 +676,10 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   const registry = join(dirA,'registry.json'), draft = join(dirA,'content.json')
   const originalDraft = readFileSync(draft)
   const peer = stateFor(run,'dev.longe.tasks')
+  // A-33. Do not cancel the original consumer on a candidate's failure.
+  const retained = await open()
+  const liveDraft = await openNote(retained)
+  await liveDraft.fill('继续使用旧版')
   // A-12. This valid signed entry actually edits its trial copy and throws, before ready.
   // If the wrong data arrived or the bridge rejected a permitted edit, the page would signal
   // ready and the assertions below would fail. The current notebook must stay usable.
@@ -706,6 +717,14 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   assert.equal(preserved.latest.code,'NOT_READY')
   assert.equal(preserved.generation,1)
   assert.deepEqual(readFileSync(draft),originalDraft)
+  await retained.bringToFront()
+  assert.equal(await liveDraft.inputValue(),'继续使用旧版')
+  const oldState = await liveDraft.evaluate(async () => {
+    const saved = await window.Longe.read()
+    return [saved.text,window.Longe.signal.aborted]
+  })
+  assert.deepEqual(oldState,['第一章',false])
+  await retained.close()
   await start.close()
   stop()
   const copy = JSON.parse(readFileSync(registry))
@@ -747,7 +766,8 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   assert.deepEqual(errors,[])
   assert.equal(context.serviceWorkers().length,0)
   const evidence = {pass:true,tests:1,refused:preserved.latest.code,generation:restored.generation,
-    preservedDraft:true,allowExport:true,readOnly:true,scriptFailureBeforeReady:crashResult === false,
+    preservedDraft:true,oldSessionRetained:true,allowExport:true,readOnly:true,
+    scriptFailureBeforeReady:crashResult === false,
     externalRequests:outside.length}
   writeFileSync(join(report,'recovery.json'),JSON.stringify(evidence,null,2)+'\n')
 })
@@ -838,6 +858,14 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   })
   await sizes(app,'consumer-running',[1120,390])
   const entered = Promise.withResolvers(), delivered = Promise.withResolvers()
+  const deadline = async (pending,label) => {
+    let timer
+    try {
+      return await Promise.race([pending,new Promise((_,reject) => {
+        timer = setTimeout(() => reject(new Error(label)),14000)
+      })])
+    } finally { clearTimeout(timer) }
+  }
   // The original signed-in UI issues the request. Only its delivery is delayed.
   await app.route('**/api/call',async route => {
     if (route.request().postDataJSON().operation !== 'data.write') return route.continue()
@@ -847,10 +875,10 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
       const response = await route.fetch()
       delivered.resolve([response.status(),(await response.json()).code])
       await route.fulfill({response})
-    } catch (error) { delivered.reject(error) }
+    } catch (error) { delivered.resolve([0,error.name]) }
   },{times:1})
   await view.getByRole('button',{name:'保存'}).click()
-  await entered.promise
+  await deadline(entered.promise,'The first save did not reach the transport')
   await menu(manager,'字数统计')
   await dialogAction(manager,'停用')
   await approve(manager,'停用')
@@ -875,7 +903,7 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   const second = stateFor(run,'dev.longe.observer').generation
   assert.equal(second,first+1)
   release.resolve()
-  const rejection = await delivered.promise
+  const rejection = await deadline(delivered.promise,'The late save did not return')
   assert.deepEqual(rejection,[403,'DENIED'])
   const fresh = await windowFor('字数统计')
   await frame(fresh).getByText('运行中',{exact:true}).waitFor()
@@ -888,11 +916,19 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   await frame(fresh).getByText('已保存',{exact:true}).waitFor()
   const reread = await next.evaluate(async () => (await window.Longe.read()).text)
   assert.equal(reread,'第三稿')
+  await next.fill('卸载前未保存的输入')
+  await menu(manager,'字数统计')
+  await dialogAction(manager,'卸载')
+  await approve(manager,'卸载')
+  await frame(fresh).locator('#status').filter({hasText:'已停止'}).waitFor()
+  assert.equal(await next.inputValue(),'卸载前未保存的输入')
+  assert.equal(await next.evaluate(() => window.Longe.signal.aborted),true)
+  assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
   const result = {pass:true,tests:1,chrome:browser.version(),generations:[first,second],stops:(await old())[0],
     staleWrite:rejection[1],peerSaved:true,listenerRemoved:true,originalPreserved:true,freshSaved:true,
-    editsAfterSave:2,
+    editsAfterSave:2,uninstallStopped:true,
     externalRequests:outside.length}
   writeFileSync(join(report,'consumer.json'),JSON.stringify(result,null,2)+'\n')
 })
