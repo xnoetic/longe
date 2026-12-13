@@ -295,4 +295,70 @@ public sealed class CenterScenarios : IDisposable
         Assert.DoesNotContain(status.Actions,a => a.Action == "restore" && a.Allowed);
         Assert.Empty(restarted.State().Runtime.Applications);
     }
+
+    // A-38-4, R-10. A first install that never arrived has no journal. Its void is kept by this
+    // process, checked under the lock that creates journals, so it can never create one later.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A38_VoidedFirstInstallCannotCreateTheApplicationLater(bool lateFirst)
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home,runtime);
+        await center.StartAsync();
+        var package = Make("a");
+        var lost = Choose(center,package);
+        Assert.Equal("NO_APP",Assert.Throws<HostError>(() => center.Find(lost.Key,lost.Change.RequestId)).Code);
+
+        var voided = await center.VoidAsync(new VoidRequest(lost.Key,lost.Change));
+        Assert.Equal(("voided","VOIDED","install"),(voided.Phase,voided.Code,voided.Action));
+        Assert.Equal(voided,await center.VoidAsync(new VoidRequest(lost.Key,lost.Change)));
+        Assert.Equal(voided,center.Find(lost.Key,lost.Change.RequestId));
+        Assert.Equal("CONFLICT",(await Assert.ThrowsAsync<HostError>(() => center.VoidAsync(
+            new VoidRequest(lost.Key,lost.Change with { Digest=new string('0',64) })))).Code);
+        Assert.Empty(center.State().Applications);
+        Assert.False(Directory.Exists(Path.Combine(home,"applications",lost.Key)));
+
+        var again = Choose(center,package);
+        Receipt late, confirmed;
+        if (lateFirst)
+        {
+            late = await center.ApplyAsync(lost);
+            Assert.Empty(center.State().Applications);
+            confirmed = await center.ApplyAsync(again);
+        }
+        else
+        {
+            confirmed = await center.ApplyAsync(again);
+            late = await center.ApplyAsync(lost);
+        }
+        Assert.Equal(voided,late);
+        Assert.Equal("applied",confirmed.Phase);
+        var app = Assert.Single(center.State().Applications);
+        Assert.Equal(("active",1L,1),(app.Installation.State,app.Installation.Generation!.Value,app.Installation.ReceiptCount));
+        Assert.Equal(1,await runtime.ListenersAsync(lost.Key));
+    }
+
+    // R-10. A void needs a journal or a first install at revision 0. After a restart the voided
+    // install's seal and trial stamp no longer verify, so it cannot run there either.
+    [Fact]
+    public async Task A38_VoidedFirstInstallStaysUnrunnableAcrossRestart()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        Decision lost;
+        await using (var center = new ApplicationCenter(home,runtime))
+        {
+            await center.StartAsync();
+            lost = Choose(center,Make("a"));
+            await center.VoidAsync(new VoidRequest(lost.Key,lost.Change));
+            Assert.Equal("NO_APP",(await Assert.ThrowsAsync<HostError>(() => center.VoidAsync(new VoidRequest(
+                lost.Key,lost.Change with { RequestId=Guid.NewGuid().ToString("N"),Action="disable",Revision=1 })))).Code);
+        }
+        await using var restarted = new ApplicationCenter(home,runtime);
+        await restarted.StartAsync();
+        Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() => restarted.ApplyAsync(lost))).Code);
+        Assert.Empty(restarted.State().Applications);
+    }
 }

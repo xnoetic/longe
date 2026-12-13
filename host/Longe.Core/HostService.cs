@@ -114,7 +114,7 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             var offers = Actions.Select(action => invalid ?
                 new Offer(action,false,"READ_ONLY",null,null) : Prepare(r!,action,pkg,selected).Offer).ToArray();
             var diagnostic = invalid ? "READ_ONLY" : r!.Pending != null ? "PENDING" :
-                r.State == "repair" ? (r.Receipts.LastOrDefault() is { Phase:"failed" } failed ?
+                r.State == "repair" ? (r.Receipts.LastOrDefault(x => x.Phase != "voided") is { Phase:"failed" } failed ?
                     failed.Code : "BAD_PACKAGE") : null;
             var view = invalid ? "diagnostics" : r!.Pending != null ? "management" : Lifecycle.Startup(r.State);
             return new HostState(invalid ? "diagnostics" : r!.State,view,pkg?.Version,r?.Generation,r?.Revision,

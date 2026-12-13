@@ -74,6 +74,23 @@ def requestVectors : List String :=
             ("revision", boolJson rev), ("generation", boolJson gen)]
             (strJson (verdictName (gate seen busy rev gen)))
 
+def voidVerdictName : VoidVerdict → String
+  | .void => "void"
+  | .replay => "replay"
+  | .reconcile => "reconcile"
+  | .reject => "reject"
+  | .expired => "expired"
+
+def voidVectors : List String :=
+  receipts.flatMap fun (name, seen) =>
+    bits.flatMap fun busy =>
+      bits.flatMap fun rev =>
+        bits.map fun gen =>
+          let id := name ++ "-" ++ String.intercalate "-" ([busy,rev,gen].map boolJson)
+          vec "void" id [("seen", strJson name), ("busy", boolJson busy),
+            ("revision", boolJson rev), ("generation", boolJson gen)]
+            (strJson (voidVerdictName (voidGate seen busy rev gen)))
+
 def callVectors : List String :=
   bits.flatMap fun i =>
     bits.flatMap fun a =>
@@ -87,6 +104,7 @@ def callVectors : List String :=
 
 def vectorFile : VectorFile :=
   { fileName := "host-vectors.json"
-    vectors := startupVectors ++ lifecycleVectors ++ eligibilityVectors ++ requestVectors ++ callVectors }
+    vectors := startupVectors ++ lifecycleVectors ++ eligibilityVectors ++ requestVectors ++ voidVectors ++
+      callVectors }
 
 end Formal.Host

@@ -248,6 +248,139 @@ public sealed class OperationScenarios : IDisposable
         Assert.Equal(before.ReceiptCount,view.State().ReceiptCount);
     }
 
+    // A-38, R-10. The confirmation never reached the Host. Its window finds nothing and voids it.
+    // The late original and the re-confirmed request then arrive in either order: one change only.
+    [Theory]
+    [InlineData("A-38-1", true)]
+    [InlineData("A-38-2", false)]
+    public async Task A38_VoidedRequestNeverRunsWhicheverArrivesFirst(string example, bool lateFirst)
+    {
+        var initial = await AtEight(example);
+        var lost = For(initial,"disable");
+        var starts = probe.Calls;
+        Assert.Equal("PENDING",Assert.Throws<HostError>(() => service.Find(lost.RequestId)).Code);
+
+        var voided = service.Void(lost);
+        Assert.Equal(("voided","VOIDED",8L),(voided.Phase,voided.Code,voided.Generation));
+        Assert.Equal(voided,service.Void(lost));
+        Assert.Equal(voided,service.Find(lost.RequestId));
+        var after = service.State();
+        Assert.Equal(("active",8L,initial.Revision + 1),(after.State,after.Generation!.Value,after.Revision));
+        Assert.Equal(voided,after.Latest);
+        // Every other confirmation made against the same view is stale as well.
+        Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() =>
+            service.ApplyAsync(For(initial,"uninstall")))).Code);
+
+        var again = For(after,"disable");
+        Receipt late, confirmed;
+        if (lateFirst)
+        {
+            late = await service.ApplyAsync(lost);
+            confirmed = await service.ApplyAsync(again);
+        }
+        else
+        {
+            confirmed = await service.ApplyAsync(again);
+            late = await service.ApplyAsync(lost);
+        }
+        Assert.Equal(voided,late);
+        Assert.Equal(("applied","disable"),(confirmed.Phase,confirmed.Action));
+
+        var reopened = new HostService(home,TestPackages.From(Bundles),probe);
+        var final = reopened.State();
+        Assert.Equal(("disabled",8L),(final.State,final.Generation!.Value));
+        Assert.Equal(initial.ReceiptCount + 2,final.ReceiptCount);
+        Assert.Equal(voided,reopened.Find(lost.RequestId));
+        Assert.Equal(voided,await reopened.ApplyAsync(lost));
+        Assert.Equal(starts,probe.Calls);
+        Assert.Equal("第一章",reopened.Export().Text);
+    }
+
+    // A-38, R-10. The request reached the Host after the window's query. Voiding answers its receipt.
+    [Fact]
+    public async Task A38_RequestAcceptedFirstIsNeverVoided()
+    {
+        var initial = await AtEight("A-38-3");
+        var request = For(initial,"disable");
+        Assert.Equal("PENDING",Assert.Throws<HostError>(() => service.Find(request.RequestId)).Code);
+        var receipt = await service.ApplyAsync(request);
+        Assert.Equal(receipt,service.Void(request));
+        Assert.Equal("CONFLICT",Assert.Throws<HostError>(() =>
+            service.Void(request with { Action="uninstall" })).Code);
+        var state = service.State();
+        Assert.Equal(("disabled",8L,initial.ReceiptCount + 1),(state.State,state.Generation!.Value,state.ReceiptCount));
+        Assert.Equal(receipt,state.Latest);
+    }
+
+    // A-38, R-5, R-10. An accepted request still running is reconciled, never voided. Nothing else
+    // is voided while it runs, and a confirmation that can no longer execute is only answered.
+    [Fact]
+    public async Task A38_PendingOperationIsReconciledAndNoVoidIsRecorded()
+    {
+        var initial = await AtEight("A-38-3");
+        var request = For(initial,"upgrade");
+        var other = For(initial,"disable");
+        probe.Hold = true;
+        var inFlight = service.ApplyAsync(request);
+        try
+        {
+            await probe.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var pending = service.Void(request);
+            Assert.Equal(("PENDING",request.RequestId),(pending.Code,pending.RequestId));
+            Assert.Equal(service.Find(request.RequestId),pending);
+            Assert.Equal("PENDING",Assert.Throws<HostError>(() => service.Void(other)).Code);
+            Assert.Equal(initial.ReceiptCount,service.State().ReceiptCount);
+        }
+        finally { probe.Resume.TrySetResult(true); }
+        Assert.Equal("applied",(await inFlight).Phase);
+        Assert.Equal("STALE",Assert.Throws<HostError>(() => service.Void(other)).Code);
+        Assert.Equal(initial.ReceiptCount + 1,service.State().ReceiptCount);
+        Assert.Equal(9L,service.State().Generation);
+    }
+
+    // R-10. A void on a journal that never installed anything keeps it fresh and readable.
+    [Fact]
+    public async Task A38_VoidOnAFreshJournalKeepsItFresh()
+    {
+        await service.StartAsync();
+        var lost = For(service.State(),"install");
+        var voided = service.Void(lost);
+        var reopened = new HostService(home,TestPackages.From(Bundles),probe);
+        var state = reopened.State();
+        Assert.Equal(("fresh","management",1L,0L),(state.State,state.View,state.Revision!.Value,state.Generation!.Value));
+        Assert.Equal(voided,await reopened.ApplyAsync(lost));
+        Assert.Equal(0,probe.Calls);
+        var installed = await reopened.ApplyAsync(For(reopened.State(),"install"));
+        Assert.Equal(("applied",1L),(installed.Phase,installed.Generation));
+        Assert.Equal(2,reopened.State().ReceiptCount);
+    }
+
+    // A-38, R-10. Real concurrency: the void and the late original race on two threads.
+    // Both answers name the same single decision.
+    [Fact]
+    public async Task A38_ConcurrentVoidAndLateOriginalDecideOnce()
+    {
+        await AtEight("A-38-1");
+        var outcomes = new HashSet<string>();
+        for (var i = 0; i < 40; i++)
+        {
+            var current = service.State();
+            var lost = For(current,"disable");
+            var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var voiding = Task.Run(async () => { await start.Task; return service.Void(lost); });
+            var late = Task.Run(async () => { await start.Task; return await service.ApplyAsync(lost); });
+            start.SetResult();
+            var (v,l) = (await voiding,await late);
+            Assert.Equal(v,l);
+            Assert.Contains(v.Phase,new[] { "voided","applied" });
+            outcomes.Add(v.Phase);
+            Assert.Equal(current.ReceiptCount + 1,service.State().ReceiptCount);
+            Assert.Equal(v.Phase == "applied" ? "disabled" : "active",service.State().State);
+            if (service.State().State == "disabled") await service.ApplyAsync(For(service.State(),"enable"));
+        }
+        Assert.NotEmpty(outcomes);
+    }
+
     [Fact]
     public async Task SignerChangeCannotTakeDataEvenWithTheSameApplicationName()
     {

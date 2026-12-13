@@ -130,4 +130,162 @@ theorem fresh_survives_boots (attempts : List Bool) :
 theorem home_is_management (s : Slot) : startup (some s) = "management" := by
   rfl
 
+/-
+R-10. The original window could not find its request and asks the Host to void it.
+Mapping: voidGate → Lifecycle.VoidGate. The Host decides on the same facts as `gate`,
+inside the same exclusive update as execution. A single "not found" answer is never enough.
+-/
+inductive VoidVerdict where
+  | void | replay | reconcile | reject | expired
+
+def voidGate (seen : Seen) (busy sameRevision sameGeneration : Bool) : VoidVerdict :=
+  match seen with
+  | .sameReceipt => .replay
+  | .samePending => .reconcile
+  | .conflict => .reject
+  | .newRequest =>
+    if busy then .reconcile
+    else if sameRevision && sameGeneration then .void else .expired
+
+-- R-10. Only an unaccepted request, with nothing pending and a still-current confirmation, is voided.
+theorem void_requires_unaccepted_idle_current (seen : Seen) (busy rev gen : Bool)
+    (h : voidGate seen busy rev gen = .void) :
+    seen = .newRequest ∧ busy = false ∧ rev = true ∧ gen = true := by
+  cases seen <;> cases busy <;> cases rev <;> cases gen <;> simp_all [voidGate]
+
+-- R-10. Voiding claims a request id exactly when that request could still execute.
+theorem void_exactly_when_executable (seen : Seen) (busy rev gen : Bool) :
+    voidGate seen busy rev gen = .void ↔ gate seen busy rev gen = .execute := by
+  cases seen <;> cases busy <;> cases rev <;> cases gen <;> simp [voidGate, gate]
+
+theorem pending_blocks_void (seen : Seen) (rev gen : Bool) :
+    voidGate seen true rev gen ≠ .void := by
+  cases seen <;> simp [voidGate]
+
+/-
+R-4, R-10. One application's journal as seen by the single writer. A receipt pairs a user
+request id with `true` for an applied state change or `false` for a voided request. Execution
+is taken as one atomic step here; the pending phase is the separate `busy` fact above.
+Assumption: content conflicts (same id, other content) are rejected like replays and are
+covered by `gate`/`voidGate` vectors, not by this ledger.
+-/
+structure Ledger where
+  revision : Nat
+  generation : Nat
+  receipts : List (Nat × Bool)
+  pending : Option Nat
+
+/-- A user's confirmation carries the revision and generation it was made against. -/
+structure Cmd where
+  id : Nat
+  revision : Nat
+  generation : Nat
+
+def Ledger.seen (l : Ledger) (id : Nat) : Seen :=
+  if l.receipts.any (fun r => r.1 == id) then .sameReceipt
+  else if l.pending == some id then .samePending
+  else .newRequest
+
+def submit (l : Ledger) (c : Cmd) : Ledger :=
+  match gate (l.seen c.id) l.pending.isSome (c.revision == l.revision) (c.generation == l.generation) with
+  | .execute => { l with revision := l.revision + 1, receipts := (c.id, true) :: l.receipts }
+  | _ => l
+
+def voidRequest (l : Ledger) (c : Cmd) : Ledger :=
+  match voidGate (l.seen c.id) l.pending.isSome (c.revision == l.revision) (c.generation == l.generation) with
+  | .void => { l with revision := l.revision + 1, receipts := (c.id, false) :: l.receipts }
+  | _ => l
+
+/-- State changes: applied receipts only. A voided request changes no installation state. -/
+def changes (l : Ledger) : Nat := (l.receipts.filter (·.2)).length
+
+theorem seen_never_conflict (l : Ledger) (id : Nat) : l.seen id ≠ .conflict := by
+  unfold Ledger.seen
+  split
+  · simp
+  · split <;> simp
+
+-- R-10. Voiding never changes the installation: no applied receipt, same generation.
+theorem void_changes_nothing (l : Ledger) (c : Cmd) :
+    changes (voidRequest l c) = changes l ∧ (voidRequest l c).generation = l.generation := by
+  unfold voidRequest
+  split <;> simp [changes]
+
+/-- The journal right after a successful void of `a`. -/
+theorem void_records (l : Ledger) (a : Cmd)
+    (h : voidGate (l.seen a.id) l.pending.isSome (a.revision == l.revision)
+      (a.generation == l.generation) = .void) :
+    voidRequest l a = ⟨l.revision + 1, l.generation, (a.id, false) :: l.receipts, l.pending⟩ := by
+  unfold voidRequest
+  rw [h]
+
+-- R-10. Once voided, the original request (with any snapshot) only replays its void receipt.
+theorem voided_request_never_executes (l : Ledger) (a c : Cmd) (same : c.id = a.id)
+    (h : voidGate (l.seen a.id) l.pending.isSome (a.revision == l.revision)
+      (a.generation == l.generation) = .void) :
+    submit (voidRequest l a) c = voidRequest l a := by
+  rw [void_records l a h]
+  have seen : Ledger.seen ⟨l.revision + 1, l.generation, (a.id, false) :: l.receipts, l.pending⟩ c.id
+      = .sameReceipt := by
+    simp [Ledger.seen, same]
+  unfold submit
+  rw [seen]
+  rfl
+
+-- D-14 acceptance. The late original request and the re-confirmed request `b` can arrive in
+-- either order after the void. Exactly one state change results either way.
+theorem one_change_whichever_arrives_first (l : Ledger) (a late b : Cmd)
+    (h : voidGate (l.seen a.id) l.pending.isSome (a.revision == l.revision)
+      (a.generation == l.generation) = .void)
+    (same : late.id = a.id) (other : b.id ≠ a.id)
+    (unseen : l.receipts.any (fun r => r.1 == b.id) = false)
+    (rev : b.revision = l.revision + 1) (gen : b.generation = l.generation) :
+    changes (submit (submit (voidRequest l a) late) b) = changes l + 1 ∧
+    changes (submit (submit (voidRequest l a) b) late) = changes l + 1 := by
+  have idle : l.pending = none := by
+    have busy := (void_requires_unaccepted_idle_current _ _ _ _ h).2.1
+    cases hp : l.pending with
+    | none => rfl
+    | some _ => simp [hp] at busy
+  have first : submit (voidRequest l a) late = voidRequest l a :=
+    voided_request_never_executes l a late same h
+  have ne : (a.id == b.id) = false := by
+    simp only [beq_eq_false_iff_ne, ne_eq]
+    exact fun e => other e.symm
+  let voided : Ledger := ⟨l.revision + 1, l.generation, (a.id, false) :: l.receipts, l.pending⟩
+  let next : Ledger := ⟨l.revision + 2, l.generation, (b.id, true) :: (a.id, false) :: l.receipts, l.pending⟩
+  have fresh : voided.seen b.id = .newRequest := by
+    simp [voided, Ledger.seen, ne, unseen, idle]
+  have run : submit voided b = next := by
+    unfold submit
+    rw [fresh]
+    simp [voided, next, gate, idle, rev, gen]
+  have replayed : next.seen late.id = .sameReceipt := by
+    simp [next, Ledger.seen, same]
+  have last : submit next late = next := by
+    unfold submit
+    rw [replayed]
+    rfl
+  have counted : changes next = changes l + 1 := by
+    simp [next, changes]
+  refine ⟨?_, ?_⟩
+  · rw [first, void_records l a h]
+    exact (congrArg changes run).trans counted
+  · rw [void_records l a h]
+    show changes (submit (submit voided b) late) = changes l + 1
+    rw [run, last]
+    exact counted
+
+-- D-14 acceptance. If the original request was accepted first (finished or still pending),
+-- voiding changes nothing and the window goes back to the original receipt.
+theorem accepted_request_is_not_voided (l : Ledger) (a : Cmd) (h : l.seen a.id ≠ .newRequest) :
+    voidRequest l a = l ∧
+    (voidGate (l.seen a.id) l.pending.isSome (a.revision == l.revision)
+      (a.generation == l.generation) = .replay ∨
+     voidGate (l.seen a.id) l.pending.isSome (a.revision == l.revision)
+      (a.generation == l.generation) = .reconcile) := by
+  have nc := seen_never_conflict l a.id
+  unfold voidRequest
+  cases hs : l.seen a.id <;> simp_all [voidGate]
+
 end Formal.Host

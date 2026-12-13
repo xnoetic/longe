@@ -92,7 +92,7 @@ def formal():
     run(["bash","formal/gate/formal-gate.sh"], env=env)
     vectors = (ROOT / "formal/vectors/host-vectors.json").read_bytes()
     count = len(json.loads(vectors)["vectors"])
-    if count != 373:
+    if count != 405:
         raise ValueError("Incomplete Longe vector coverage")
     cases = ET.parse(output("model.trx")).findall(".//{*}UnitTestResult")
     replayed = [r for r in cases if "HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
@@ -124,14 +124,17 @@ def browser():
     for name in ("empty-1120","empty-390","management-1120","management-390","removed-1120",
                  "disabled-1120","disabled-390","removed-390",
                  "preview-1120","runtime-1120","application-390","recovery-1120","recovery-390","diagnostics-1120",
-                 "reconcile-1120","reconcile-390","connection-1120","connection-390"):
+                 "reconcile-1120","reconcile-390","connection-1120","connection-390",
+                 "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390"):
         output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
     evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
-    require = {"applications": 2, "keyboardCancel": True, "upgradeCalls": 1,
+    # A-38 adds a third application, installed once after its first install was voided.
+    require = {"applications": 3, "keyboardCancel": True, "upgradeCalls": 1,
                "stateReadRecovery": True, "independentReconciliation": True, "restoredRequests": 2, "peerDisableCalls": 1,
                "directOwnerExport": True, "declaredAndAvailable": True, "peerEnabledBeforeFirstReply": True,
-               "openDetailUpdated": True,
+               "openDetailUpdated": True, "voidCalls": 3, "lateOriginalsAfterVoid": 4,
+               "acceptedFirstReturnedReceipt": True, "voidedFirstInstall": True,
                "externalRequests": 0, "managementAppLoads": 0, "observedGenerations": [8, 9, 10]}
     rescue = {"scriptFailureBeforeReady": True, "preservedDraft": True, "allowExport": True,
               "readOnly": True, "externalRequests": 0, "refused": "NOT_READY"}

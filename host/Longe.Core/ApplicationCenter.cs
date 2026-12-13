@@ -18,6 +18,8 @@ public sealed record Preview(string Key, ApplicationManifest Application, string
 public sealed record Decision(string Key, Command Change, SignedBundle? Package = null, string? Seal = null,
     TrialResult? Trial = null);
 public sealed record TrialResult(string Stamp, bool Ready);
+// R-10. The original window sends back exactly the command it confirmed.
+public sealed record VoidRequest(string Key, Command Change);
 public sealed record TrialPage(string Stamp, string Html, string[] Capabilities, string? Text, long Revision);
 public sealed record OpenedApplication(string Key, string Html, string Version, long Generation,
     string Token, string[] Capabilities);
@@ -39,6 +41,9 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
     private readonly ConcurrentDictionary<string,Slot> slots = new(StringComparer.Ordinal);
     private readonly Lock creation = new();
     private readonly byte[] previewSecret = RandomNumberGenerator.GetBytes(32);
+    // R-10. Voided first installs, which have no journal yet. Guarded by `creation`. The seal and
+    // trial stamp an install needs are bound to `previewSecret`, so this process is their lifetime.
+    private readonly Dictionary<(string Key,string RequestId),Receipt> voidedInstalls = new();
     private readonly string directory = Path.Combine(home,"applications");
     private bool legacy;
     private bool unavailable;
@@ -213,11 +218,20 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
             action,candidate.Digest,rev,generation,state?.Version,Seal(key,action,candidate.Digest,rev,generation));
     }
 
-    private Slot GetOrCreate(Decision input, VerifiedPackage? selected)
+    private Receipt? VoidedInstall(string key, Command command)
+    {
+        if (!voidedInstalls.TryGetValue((key,command.RequestId),out var receipt)) return null;
+        return receipt.Fingerprint == HostService.Fingerprint(command) ? receipt : throw new HostError("CONFLICT");
+    }
+
+    // R-10. Checked before the slot, under the same lock that creates it: a voided first install
+    // cannot create a journal later, even after another confirmation created one.
+    private (Slot? Slot,Receipt? Voided) GetOrCreate(Decision input, VerifiedPackage? selected)
     {
         lock (creation)
         {
-            if (slots.ContainsKey(input.Key)) return Resolve(input.Key);
+            if (VoidedInstall(input.Key,input.Change) is { } voided) return (null,voided);
+            if (slots.ContainsKey(input.Key)) return (Resolve(input.Key),null);
             if (selected == null || input.Change is not { Action:"install",Revision:0,Generation:0 })
                 throw new HostError("NO_APP",404);
             var label = new AppLabel(selected.Owner,selected.Application!.Name);
@@ -225,7 +239,7 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
             if (Directory.Exists(path) || new DirectoryInfo(path).LinkTarget != null)
                 throw new HostError("READ_ONLY");
             DevelopmentProfile.InitializeApp(path,label);
-            return Load(input.Key,label);
+            return (Load(input.Key,label),null);
         }
     }
 
@@ -291,8 +305,9 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         }
         if (selected != null && !slots.ContainsKey(input.Key))
             _ = VerifyTrial(Draft.Empty(selected.Owner));
-        var slot = GetOrCreate(input,selected);
-        await slot.Gate.WaitAsync();
+        var (slot,voided) = GetOrCreate(input,selected);
+        if (voided != null) return voided;
+        await slot!.Gate.WaitAsync();
         try
         {
             var result = await slot.Service.ApplyAsync(cmd,selected,activation ? VerifyTrial : null);
@@ -302,7 +317,41 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         finally { slot.Gate.Release(); }
     }
 
-    public Receipt Find(string key,string request) => Resolve(key).Service.Find(request);
+    public Receipt Find(string key,string request)
+    {
+        lock (creation)
+            if (voidedInstalls.TryGetValue((key,request),out var voided)) return voided;
+        return Resolve(key).Service.Find(request);
+    }
+
+    // R-10, S-4. Only the user's management window calls this, for its own unanswered request.
+    // Takes the application's own gate (never another application's) and the same journal gate
+    // as execution. Nothing is resent here: the window shows the current version again.
+    public async Task<Receipt> VoidAsync(VoidRequest input)
+    {
+        if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
+        if (input == null || !IsKey(input.Key)) throw new HostError("BAD_INPUT",400);
+        var cmd = input.Change;
+        HostService.RequireWellFormed(cmd);
+        lock (creation)
+        {
+            if (VoidedInstall(input.Key,cmd) is { } earlier) return earlier;
+            if (!slots.ContainsKey(input.Key))
+            {
+                // The only request that could create this journal is a first install at 0/0.
+                if (cmd is not { Action:"install",Revision:0,Generation:0 }) throw new HostError("NO_APP",404);
+                if (Directory.Exists(Path.Combine(directory,input.Key))) throw new HostError("READ_ONLY");
+                var receipt = new Receipt("user",cmd.RequestId,HostService.Fingerprint(cmd),cmd.Action,
+                    "voided","VOIDED",null,cmd.Digest,0,0);
+                voidedInstalls.Add((input.Key,cmd.RequestId),receipt);
+                return receipt;
+            }
+        }
+        var slot = Resolve(input.Key);
+        await slot.Gate.WaitAsync();
+        try { return slot.Service.Void(cmd); }
+        finally { slot.Gate.Release(); }
+    }
     public Draft Export(string key) => Resolve(key).Service.Export();
 
     public async Task<OpenedApplication> OpenAsync(string key)

@@ -30,7 +30,6 @@ public sealed record Registry(
         if (Schema != 1 || Identity != identity || Lifecycle.Startup(State) == "diagnostics" ||
             Revision is < 0 or >= MaxInteger || Generation < 0 || Generation > Revision ||
             Receipts is null || Receipts.LongLength != Revision ||
-            (State == "fresh") != (Revision == 0) ||
             (State is "fresh" or "removed") && (Active is not null || Recovery is not null) ||
             (State is "active" or "disabled") && Generation == 0)
             return false;
@@ -43,18 +42,25 @@ public sealed record Registry(
         {
             if (receipt is null || receipt.RequestId is null || receipt.Fingerprint is not { Length: 64 } ||
                 !seen.Add((receipt.Actor,receipt.RequestId)) || receipt.Revision != ++rev ||
-                receipt.Phase is not ("applied" or "failed")) return false;
+                receipt.Phase is not ("applied" or "failed" or "voided")) return false;
+            if (receipt.Phase == "voided")
+            {
+                // R-10. A voided user request never ran: state and generation stay as they were.
+                if (receipt is not { Actor:"user", Code:"VOIDED" } || receipt.Generation != generation) return false;
+                continue;
+            }
             var success = receipt.Phase == "applied";
             // D-9. Read the first receipt of a pre-D-9 profile without admitting bootstrap as a command.
             var initial = rev == 1 && identity == PreviousProfile.Identity &&
                 receipt is { Action:"bootstrap", Actor:"host" };
             var next = initial ? Lifecycle.Transition(state,"install","user",success) :
                 Lifecycle.Transition(state,receipt.Action,receipt.Actor,success);
-            if (next == null || (receipt.Code == "OK") != success) return false;
+            if (next == null || (receipt.Code == "OK") != success || receipt.Code == "VOIDED") return false;
             generation = Lifecycle.Advance(generation,next,success);
             if (receipt.Generation != generation) return false;
             state = next;
         }
+        // Replaying from "fresh" also proves that a fresh record holds voided receipts only.
         if (Generation != generation || State != state) return false;
         if (Pending == null) return true;
         var p = Pending.Operation;

@@ -55,4 +55,15 @@ public static class Lifecycle
         "newRequest" => sameRevision && sameGeneration ? "execute" : "stale",
         _ => "reject"
     };
+
+    // R-10. Mapping: voidGate. Voiding is allowed on exactly the facts that would let the
+    // original request execute, so the void and a late original are mutually exclusive.
+    public static string VoidGate(string seen, bool busy, bool sameRevision, bool sameGeneration) => seen switch
+    {
+        "sameReceipt" => "replay",
+        "samePending" => "reconcile",
+        "newRequest" when busy => "reconcile",
+        "newRequest" => sameRevision && sameGeneration ? "void" : "expired",
+        _ => "reject"
+    };
 }

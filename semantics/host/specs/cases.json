@@ -37,6 +37,10 @@
     { "id": "A-29", "initialGeneration": 8, "events": ["upgrade#1", "disconnect", "outcomeUnknown", "retry#1"], "result": "reconciling", "duplicateStarts": 0 },
     { "id": "A-30", "initialGeneration": 8, "events": ["uninstall#1", "applied#1", "reinstall#2", "applied#2", "lateReply@8"], "result": "staleGeneration", "finalGeneration": 9, "restoredGrants": 0 },
     { "id": "A-31", "initialGeneration": 8, "events": ["upgrade#1@v2", "upgrade#1@v3"], "result": "requestConflict", "duplicateStarts": 0 },
-    { "id": "A-32", "initialGeneration": 8, "events": ["inspect", "diagnose", "inspect"], "result": "unchanged", "businessWrites": 0, "finalGeneration": 8 }
+    { "id": "A-32", "initialGeneration": 8, "events": ["inspect", "diagnose", "inspect"], "result": "unchanged", "businessWrites": 0, "finalGeneration": 8 },
+    { "id": "A-38-1", "initialGeneration": 8, "events": ["disable#1", "lostBeforeHost", "query#1:notFound", "void#1", "late#1", "disable#2"], "result": "voided", "lateResult": "sameReceipt", "stateChanges": 1, "finalState": "disabled", "finalGeneration": 8 },
+    { "id": "A-38-2", "initialGeneration": 8, "events": ["disable#1", "lostBeforeHost", "query#1:notFound", "void#1", "disable#2", "late#1"], "result": "voided", "lateResult": "sameReceipt", "stateChanges": 1, "finalState": "disabled", "finalGeneration": 8 },
+    { "id": "A-38-3", "initialGeneration": 8, "events": ["disable#1", "query#1:notFound", "accepted#1", "void#1"], "result": "sameReceipt", "voidRecorded": 0, "stateChanges": 1, "finalState": "disabled", "finalGeneration": 8 },
+    { "id": "A-38-4", "initialGeneration": 0, "events": ["install#1", "lostBeforeHost", "void#1", "late#1", "restart", "late#1"], "result": "voided", "lateResult": "sameReceipt", "afterRestart": "stale", "stateChanges": 0, "finalState": "none" }
   ]
 }

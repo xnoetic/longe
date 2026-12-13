@@ -23,3 +23,12 @@ import Formal
 #print axioms Formal.Host.different_application_denied
 #print axioms Formal.Host.fresh_survives_boots
 #print axioms Formal.Host.home_is_management
+#print axioms Formal.Host.void_requires_unaccepted_idle_current
+#print axioms Formal.Host.void_exactly_when_executable
+#print axioms Formal.Host.pending_blocks_void
+#print axioms Formal.Host.seen_never_conflict
+#print axioms Formal.Host.void_changes_nothing
+#print axioms Formal.Host.void_records
+#print axioms Formal.Host.voided_request_never_executes
+#print axioms Formal.Host.one_change_whichever_arrives_first
+#print axioms Formal.Host.accepted_request_is_not_voided
