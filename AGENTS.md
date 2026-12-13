@@ -2,7 +2,7 @@
 
 本文件约束在本仓库工作的人和编码助手。
 
-**每个新任务开工先查 fleet。** 在所有者机器上，用 `gh api repos/xnoetic/fleet/git/ref/heads/main --jq .object.sha` 核对 fleet 的远端 `origin/main`，读该 SHA 的[变更记录](https://github.com/xnoetic/fleet/blob/main/CHANGELOG.md)与适用规则，不只读本地缓存。calltable 怎么用看 [fleet 手册](https://github.com/xnoetic/fleet/blob/main/CALLTABLE.md)，在哪跑看[验证路由](https://github.com/xnoetic/fleet/blob/main/VERIFICATION.md)。没有私有 fleet 权限的外部贡献者按项目说明做；所有者机器临时不能核对时说明原因，不绕过验证机。
+**每个新任务开工先查 fleet。** 在所有者机器上，用 `gh api repos/xnoetic/fleet/git/ref/heads/main --jq .object.sha` 核对 fleet 的远端 `origin/main`，读该 SHA 的[变更记录](https://github.com/xnoetic/fleet/blob/main/CHANGELOG.md)与适用规则，不只读本地缓存。本项目的验证按 [D-20](semantics/decisions.md) 只在本机做，不投递 calltable，做法以第 6 节为准，不按 fleet 的[验证路由](https://github.com/xnoetic/fleet/blob/main/VERIFICATION.md)选机器。fleet 的其余规则照常适用，包括不在本机起容器。没有私有 fleet 权限的外部贡献者按项目说明做；所有者机器临时不能核对 fleet 时说明原因。
 
 ## 1. 这个项目是什么
 
@@ -30,10 +30,10 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 | --- | --- | --- | --- | --- |
 | ① | 语义文档 | `semantics/` | 先改词表、场景、规则与验收 | 已有 M1 初稿及裁定记录 |
 | ② | 私有文档 | `docs/`、`docs-site/` | [全局规划](docs/global-plan.md)、[本机预览](docs-site/README.md) | 流转、词表与模块，禁止公开部署 |
-| ③ | 形式化验证 | `formal/` | `ct run model` 和 `ct run verify` | 宿主生命周期、向量回放及公理审计 |
+| ③ | 形式化验证 | `formal/` | 本机运行 `bash formal/gate/model-check.sh`（只核对模型）和 `bash formal/gate/formal-gate.sh`（门禁） | 宿主生命周期、向量回放及公理审计 |
 | ④ | 调试 CLI | [命令表](tools/lg/README.md) | `./lg doctor`、`./lg why upgrade` | 本机调试命令，写操作需显式确认 |
 | ⑤ | 本地运行 | [使用说明](docs/m1-start.md) | `bash build/local.sh up --open` | 回环调试版，独立启动器和管理页 |
-| ⑥ | 一条命令验证 | [证据范围](docs/m1-verification.md) | 调度机 `ct run verify` | Linux 组调用 `bash build/verify.sh`，检查结果文件 |
+| ⑥ | 一条命令验证 | [证据范围](docs/m1-verification.md) | 本机逐项运行 [verify.py](build/verify.py) 各步里的命令 | 未达到一条命令：`bash build/verify.sh` 只接受 calltable 的 Linux 作业，在本机拒绝运行，尚未按 D-20 改 |
 | ⑦ | 本文件 | 仓库根 | 每项变更自查 | 已搭建 |
 | ⑧ | [私有看板](docs/board.md) | [使用说明](board/README.md)、[场景进度](semantics/host/progress.md) | `python3 board/board.py check`、`status`、`set`，随后 `python3 board/private.py` | 仓库内可读，vmap 仅本机渲染 |
 | ⑨ | 发行 | `deploy/`、`delivery/` | 按 XP 发行、交付规范另行授权 | 暂缓，未发布、未演练 |
@@ -51,7 +51,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 5. **流转变了**：更新 `docs-site/` 里的流转页和图示规格。
 6. **新增了场景**：补演示数据，`lg data seed` 能造出来。
 7. **服务有增减，或者依赖、挂的入口变了**：更新 `delivery/` 里的服务清单。业务代码里不写许可和服务开通的判断。
-8. **跑 `bash build/verify.sh`**（经 calltable，见第 6 节），通过才算完。
+8. **在本机跑完项目验证**（做法见第 6 节），通过才算完。
 9. **更新进度**：在该模块的 `progress.md` 里改场景的状态和主线的阶段，和这次改动一起提交。验收没通过的不标完成。
 
 不改行为的改动（重构、依赖升级、文案）只需要第 8 步。没有标「要形式化」的规则时，第 2、4 步跳过。
@@ -66,7 +66,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 
 全文见 xp 的 `method/development-discipline.md`，这里是要点：
 
-- **验证走 calltable。** 本项目的注册名为 `longe`，专用主机组为 `linux`；跑本项目规定的门禁，按 fleet 手册投递和取证。不就绪就报告，不退回开发机硬跑。地址、令牌、密钥路径不写进仓库。
+- **验证只在本机做，不投递 calltable。** 这是所有者的裁定 [D-20](semantics/decisions.md)，替代 D-6 里的验证位置。构建、单测、门禁和 Lean 都在本机运行。证据写「本机」、操作系统、架构和提交，不写作业号和主机组。`bash build/verify.sh` 和它调用的脚本目前只接受 calltable 的 Linux 作业，改好之前逐项运行 [verify.py](build/verify.py) 各步里的命令，并写明哪些没有跑。独立控制台的浏览器用例、`Cordis.BrowserFixture` 和 vmap 渲染限定 Linux，前两项目前还要求作业号。跑不了的写「本机未验证」，不算通过。地址、令牌、密钥路径不写进仓库。
 - **不用 GitHub Actions。** 不建 `.github/workflows/`；确实绕不开时先问负责人。
 - **什么直接推，什么开 PR。** 文档改动和简单的代码改动，验证通过后直接推 `origin/main`；整块功能或一个里程碑的实现才开 PR。拿不准就开 PR。跟着功能走的语义包和流转页改动，和代码放在同一个 PR 里。
 - **worktree 用完就清。** 分支推到远端或合入后立刻删本地 worktree，不等 PR 合并；清之前确认没有未提交、未推送的东西。收尾时 `git worktree list` 自查。不是自己建的不动。
