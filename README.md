@@ -4,11 +4,15 @@
 
 [构建顺序与验收](docs/build-order.md) · [全局规划](docs/global-plan.md) · [私有看板](docs/board.md) · [M1 任务](https://github.com/xnoetic/longe/milestone/1) · [开发中的 PR #7](https://github.com/xnoetic/longe/pull/7)
 
+[![全新档案直接进入应用管理](docs/assets/m1-empty.png)](docs/m1-experience.md)
+
+[真实运行截图](docs/m1-experience.md) · [本机添加应用](docs/m1-start.md) · [逐应用迁移依赖](docs/legacy-apps.md)
+
 ## 先验证底座
 
 | 要核对什么 | 在哪里看 |
 | --- | --- |
-| 运行时能否复用，旧代码哪些要适配 | [工程顺序与复用纪律](docs/build-order.md) · [旧仓源码](https://github.com/xnoetic/longe-legacy) |
+| 运行时能否复用，旧代码哪些要适配 | [底座和 DSH 对照](docs/cordis-review.md) · [旧仓源码](https://github.com/xnoetic/longe-legacy) |
 | 断网、空档案、双应用、故障和旧授权 | [九个验收场景](semantics/host/02-scenarios.md) · [项目裁定](semantics/decisions.md) |
 | 怎么运行，验证到哪里 | [本机启动](docs/m1-start.md) · [验证记录](docs/m1-verification.md) |
 | 宿主与应用的关系 | [应用管理](docs/host.md) · [Agent](docs/agent.md) · [应用与开放分发](docs/apps.md) |
