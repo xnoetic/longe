@@ -108,6 +108,10 @@ function another(run,dir,id,name) {
   cpSync(join(root,'tests/applications/notebook'),src,{recursive:true})
   const meta = join(src,'longe-plugin.json')
   writeFileSync(meta,JSON.stringify({ ...JSON.parse(readFileSync(meta)), packageId:id, name }))
+  // Give the copies distinct headings as well as independent manifests.
+  assert.match(name,/^\p{Script=Han}+$/u)
+  const html = join(src,'note.html')
+  writeFileSync(html,readFileSync(html,'utf8').replaceAll('随记',name))
   return run('./lg','pack',src,join(dir,id+'.longe'),'--write').file
 }
 // A-38. The network finally delivers the original bytes of a request that was cut off earlier.
@@ -155,12 +159,20 @@ async function openNote(page) {
   await app.locator('textarea:enabled').waitFor()
   return app.locator('textarea')
 }
+async function library(page) {
+  const rail = page.locator('#manage')
+  if (await rail.isVisible()) return rail.click()
+  const direct = page.locator('#back')
+  if (await direct.isVisible()) return direct.click()
+  await page.locator('#toggleNav').click()
+  await rail.click()
+}
 async function writeNote(page,body) {
   const entry = await openNote(page)
   await entry.fill(body)
   await frame(page).locator('#save').click()
   await frame(page).getByText('已保存',{exact:true}).waitFor()
-  await page.locator('#back').click()
+  await library(page)
 }
 
 test('S-1..S-9 / real browser and launcher, synthetic local data, no outside requests', {timeout:180000}, async t => {
@@ -500,7 +512,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     assert.equal(stateFor(run).state,'removed')
     await row(last,'待办').getByRole('button',{name:'打开'}).click()
     await frame(last).getByText('一件独立的事').waitFor()
-    await last.locator('#back').click()
+    await library(last)
     if (i === 0) await last.close()
   }
   await last.locator('#tabs').getByText(/已卸载/).click()
@@ -514,7 +526,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
 
   // A-38, R-10. The confirmation never reaches the Host. The original window finds nothing,
   // voids it on request, and the person confirms again. The late original changes nothing.
-  await last.locator('#back').click()
+  await library(last)
   let lateVoided = 0
   const late = async body => {
     const reply = await deliverLate(last,body)
@@ -711,7 +723,7 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),peer)
   assert.deepEqual(readFileSync(draft),originalDraft)
   assert.equal(await (await openNote(start)).inputValue(),'第一章')
-  await start.locator('#back').click()
+  await library(start)
   const broken = revision(run,dir,'1.1.0','<title>no application entry</title>')
   await selectFile(start,broken,'升级「随记」',start.locator('#add'))
   await confirm(start,'升级')
@@ -1201,6 +1213,15 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     await page.mouse.up()
     assert.equal(await measure(id),before+growth)
   }
+  await at('#navGrip').press('Home')
+  assert.equal(await measure('nav'),184)
+  await at('#navGrip').dblclick()
+  assert.equal(await measure('nav'),224)
+  await click('#arrange')
+  await at('#sideRange').press('ArrowRight')
+  assert.equal(await measure('side'),361)
+  await at('#sideRange').press('ArrowLeft')
+  await page.keyboard.press('Escape')
   await drag('nav',32,0,32)
   await drag('side',-36,0,36)
   await at('#navGrip').press('ArrowRight')
@@ -1209,6 +1230,11 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.equal(await measure('side'),408)
   await click('#arrange')
   await at('#settings').waitFor()
+  const anchored = async (trigger,popup) => {
+    const a = await at(trigger).boundingBox(), b = await at(popup).boundingBox()
+    assert.ok(Math.abs(a.x+a.width-b.x-b.width)<2 && b.y>=a.y+a.height)
+  }
+  await anchored('#arrange','#settings')
   await image('layout-1440')
   const left = async selector => (await at(selector).boundingBox()).x
   await click('#navPosition [data-dock="right"]')
@@ -1228,6 +1254,10 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.ok(await at(main).isVisible() && !await at(side).isVisible())
   await image('focus-1440')
   await click('#leaveFocus')
+  await pair()
+  await click('#arrange')
+  await click('#focusMode')
+  await page.keyboard.press('Escape')
   await pair()
   await image('reversed-1440')
   await click('#arrange')
@@ -1259,6 +1289,10 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
       await image('drawer-390')
       await page.keyboard.press('Escape')
       assert.equal(await at('#toggleNav').getAttribute('aria-expanded'),'false')
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
+      await click('#toggleNav')
+      await at('#pinned .appLink').getByText('随记',{exact:true}).click()
+      assert.ok(!await at('#rail').isVisible())
       await click('#showPages')
       await at('#pageList').getByRole('button',{name:'随记',exact:true}).click()
     }
@@ -1300,11 +1334,42 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await row(page,'随记').waitFor()
   assert.equal(await measure('nav'),224)
   assert.equal(opens,3)
+
+  // The installed list, page list and primary editor serve different purposes.
+  // These are additional test packages, all using the same independent note fixture.
+  for (const [id,name] of [['minutes','访谈纪要'],['projects','项目周报'],['ideas','选题草稿']])
+    await install(page,another(run,dir,'dev.longe.'+id,name),name)
+  await at('#search').fill('访谈')
+  assert.equal(await at('#list article').count(),1)
+  assert.equal(await at('#pinned .appLink').count(),5)
+  await at('#search').clear()
+  await click('#runtime')
+  await click('#manage')
+  await image('library-1440')
+  await page.setViewportSize({width:820,height:800})
+  for (const name of ['待办','资料摘录','访谈纪要','项目周报','选题草稿']) {
+    await at('#pinned .appLink').getByText(name,{exact:true}).click()
+    await at(main+' iframe[title="'+name+'"]').waitFor()
+    await frame(page).getByText('已打开',{exact:true}).waitFor()
+  }
+  await frame(page).getByLabel('正文').fill('只在当前窗口保留的输入')
+  await at('#showPages').waitFor()
+  assert.ok(await at('#opened').evaluate(list=>list.scrollWidth>list.clientWidth))
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))
+  await click('#showPages')
+  assert.equal(await at('#pageList .placeName').count(),5)
+  await anchored('#showPages','#pagesMenu')
+  await page.screenshot({path:join(report,'workspace-pages-820.png'),animations:'disabled'})
+  await at('#pageList .placeName').filter({hasText:'待办'}).click()
+  await frame(page).getByRole('checkbox',{name:'完成 '+next}).waitFor()
+  await at('#pinned .appLink').getByText('选题草稿',{exact:true}).click()
+  assert.equal(await frame(page).getByLabel('正文').inputValue(),'只在当前窗口保留的输入')
+  assert.equal(opens,8)
   assert.equal(outside,0)
   assert.deepEqual(errors,[])
   writeFileSync(join(report,'layout.json'),JSON.stringify({
     pass:true,tests:1,failed:0,opens,externalRequests:outside,retainedDrafts:2,
     independentStop:true,resizable:true,keyboard:true,sameEdge:true,stacked:true,
-    preferencesOnly:true,focusRestored:true,minimumWidth:320
+    preferencesOnly:true,focusRestored:true,minimumWidth:320,overflowPages:5
   },null,2))
 })

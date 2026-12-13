@@ -1,15 +1,33 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>待办</title>
 <style>
-body{max-width:680px;margin:5vh auto;padding:0 24px;color:#272922;font:16px/1.6 system-ui,sans-serif}
-h1{font-size:26px}input,textarea,button{font:inherit;border:1px solid #dedfd8;padding:10px;border-radius:9px}
-textarea{width:100%;box-sizing:border-box;display:block;margin-bottom:16px;resize:vertical}
-button{cursor:pointer;padding:10px 24px;background:#293028;color:white;border:0}p{color:#566157;font-size:14px}
-ul{padding:0;list-style:none}li{padding:12px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}input[type=checkbox]{margin-right:12px}
-.entry{display:flex;gap:10px}.entry input{min-width:0;flex:1}
-</style></head><body><h1>待办</h1>
+/* S-7. The same application can have a full page or a narrow companion pane. */
+* { box-sizing:border-box }
+body {
+  margin:0 auto;padding:clamp(16px,5vw,44px);color:#252621;
+  font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+header { display:flex;align-items:center;gap:12px;margin-bottom:20px }
+h1 { margin:0;font-size:clamp(19px,3.2vw,25px);font-weight:620;letter-spacing:-.018em;line-height:1.4 }
+p { margin:0 0 0 auto;color:#64675e;font-size:13px;overflow-wrap:anywhere }
+button { border:0;padding:0 18px;min-height:44px;border-radius:9px;cursor:pointer;background:#292a25;color:white;font:inherit;font-weight:540;font-size:14px;flex:none }
+button:not(:disabled):hover { background:#41433e }
+button:disabled { cursor:default;opacity:.6 }
+:focus-visible { outline:2px solid #ac3f2e;outline-offset:2px }
+::placeholder { color:#71736b;opacity:1 }
+@media (max-height:410px) { body { padding-block:10px } header { margin-bottom:10px } }
+body { max-width:740px }
+.entry { display:flex;gap:8px }
+.entry input { min-width:0;flex:1;border:1px solid #d9d9d1;padding:0 12px;border-radius:9px;font:inherit;color:inherit }
+ul { list-style:none;margin:18px 0 0;padding:0 }
+li { border-bottom:1px solid #ecece7 }
+label { cursor:pointer;display:flex;align-items:center;min-height:52px;gap:12px;font-size:15px;overflow-wrap:anywhere }
+input[type=checkbox] { flex:none;margin:0;width:17px;height:17px;accent-color:#29644b;cursor:pointer }
+@media (max-height:410px) { ul { margin-top:8px } label { min-height:44px } }
+</style></head><body>
+<header><h1>待办</h1><p role="status"></p></header>
 <div class="entry"><input aria-label="新待办" placeholder="下一件事"><button type="button">添加</button></div>
-<ul></ul><p role="status"></p>
+<ul></ul>
 <script>
 const list = document.querySelector('ul')
 const input = document.querySelector('input')
@@ -21,7 +39,9 @@ function draw() {
     box.type = 'checkbox'
     box.setAttribute('aria-label','完成 '+title)
     box.onchange = () => update(items.filter((_,n) => n !== i))
-    li.append(box,document.createTextNode(title))
+    const label = document.createElement('label')
+    label.append(box,document.createTextNode(title))
+    li.append(label)
     return li
   }))
 }

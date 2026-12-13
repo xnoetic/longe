@@ -32,13 +32,26 @@ export function createLayout(onSide,onPages) {
   function save() {
     try { localStorage.setItem(storageKey,JSON.stringify(pref)) } catch { /* Memory only. */ }
   }
+  const opened = byId('opened'), bar = byId('workbar'), pagesMenu = byId('pagesMenu')
   function placeMenu() {
-    if (!settings.matches(':popover-open')) return
-    const rect = byId('arrange').getBoundingClientRect()
-    const x = clamp(rect.right-settings.offsetWidth,8,innerWidth-settings.offsetWidth-8)
-    settings.style.left = x+'px'
-    settings.style.top = Math.min(rect.bottom+6,innerHeight-settings.offsetHeight-8)+'px'
+    const menu = settings.matches(':popover-open') ? settings : pagesMenu
+    if (!menu.matches(':popover-open')) return
+    const button = byId(menu===settings ? 'arrange':'showPages')
+    if (!button.getClientRects().length) { menu.hidePopover();return }
+    const rect = button.getBoundingClientRect()
+    menu.style.left = clamp(rect.right-menu.offsetWidth,8,innerWidth-menu.offsetWidth-8)+'px'
+    menu.style.top = clamp(rect.bottom+6,8,innerHeight-menu.offsetHeight-8)+'px'
   }
+  // A mouse without horizontal scrolling must still reach every page. Include the space
+  // taken by the list button when measuring, to avoid oscillating near the threshold.
+  function measureTabs() {
+    const extra = bar.classList.contains('overflow') ? byId('showPages').offsetWidth+4 : 0
+    const more = opened.clientWidth>0 && opened.scrollWidth>opened.clientWidth+extra+1
+    bar.classList.toggle('overflow',more)
+    opened.querySelector('[aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+    placeMenu()
+  }
+  new ResizeObserver(() => requestAnimationFrame(measureTabs)).observe(opened)
   function measure(id,visible,size,min,max,dock,vertical = false) {
     const grip = byId(id+'Grip'), range = byId(id+'Range')
     const name = id === 'nav' ? '应用栏' : '辅助栏'
@@ -62,7 +75,8 @@ export function createLayout(onSide,onPages) {
     byId(id+'Size').value = size+' px'
     const buttons = byId(id+'Position')
     buttons.hidden = vertical || (id==='nav' && overlay)
-    buttons.closest('fieldset').hidden = buttons.hidden && !visible
+    buttons.closest('fieldset').hidden = buttons.hidden && !visible ||
+      (id==='side' && !visible && sideButton.hidden)
     for (const b of buttons.children) b.setAttribute('aria-pressed',String(b.dataset.dock===dock))
   }
   function arrange() {
@@ -84,7 +98,9 @@ export function createLayout(onSide,onPages) {
     const minHeight = Math.min(200,Math.floor(height*.4))
     const maxHeight = Math.max(minHeight,Math.min(720,Math.floor(height*.64),height-224))
     const sh = stack && shown ? clamp(pref.sideHeight,minHeight,maxHeight) : 0
-    const tracks = {nav:nw+'px',side:sw+'px',main:'minmax(0,1fr)'}
+    root.style.setProperty('--nav-width',nw+'px')
+    root.style.setProperty('--side-width',sw+'px')
+    const tracks = {nav:'var(--nav-width)',side:'var(--side-width)',main:'minmax(0,1fr)'}
     const order = pref.side==='left' ? ['side','main'] : ['main','side']
     if (pref.nav==='left') order.unshift('nav')
     else order.push('nav')
@@ -98,8 +114,7 @@ export function createLayout(onSide,onPages) {
     root.classList.toggle('drawer',drawer)
     root.classList.toggle('focus',focus)
     root.classList.toggle('show-side',shown)
-    root.classList.toggle('tabs-hidden',!pref.tabs)
-    byId('compactHint').hidden = !stack
+    byId('compactHint').hidden = !stack || sideButton.hidden
     byId('workbar').hidden = focus
     byId('leaveFocus').hidden = !focus
     byId('togglePages').setAttribute('aria-pressed',String(pref.tabs))
@@ -113,7 +128,7 @@ export function createLayout(onSide,onPages) {
     describe(navButton,nav?'收起应用栏':'展开应用栏',pref.nav)
     describe(byId('hideRail'),'收起应用栏',pref.nav)
     navButton.setAttribute('aria-expanded',String(nav))
-    describe(sideButton,shown?'收起辅助栏':'展开辅助栏',stack?'below':pref.side)
+    describe(sideButton,shown?'收起辅助栏':'展开辅助栏',stack?'below':'pair')
     describe(byId('hideSide'),'收起辅助栏',stack?'below':pref.side)
     sideButton.setAttribute('aria-expanded',String(shown))
     measure('nav',railShown,nw||minNav,minNav,maxNav,pref.nav)
@@ -210,7 +225,17 @@ export function createLayout(onSide,onPages) {
   }
   byId('focusMode').onclick = () => setFocus(true)
   byId('leaveFocus').onclick = () => setFocus(false)
-  settings.addEventListener('toggle',placeMenu)
+  for (const [menu,button] of [[settings,byId('arrange')],[pagesMenu,byId('showPages')]]) {
+    // Popover toggle fires asynchronously. Set the starting point before the first paint.
+    menu.addEventListener('beforetoggle',e => {
+      if (e.newState!=='open') return
+      const rect = button.getBoundingClientRect()
+      const width = Math.min(304,innerWidth-16)
+      menu.style.left = clamp(rect.right-width,8,innerWidth-width-8)+'px'
+      menu.style.top = rect.bottom+6+'px'
+    })
+    menu.addEventListener('toggle',placeMenu)
+  }
   document.addEventListener('keydown',e => {
     if (drawer && e.key==='Tab') {
       const items = [...rail.querySelectorAll('button:enabled')].filter(b=>b.getClientRects().length)
@@ -228,6 +253,12 @@ export function createLayout(onSide,onPages) {
   return {
     get side() { return side },
     get tabs() { return pref.tabs },
+    pagesChanged() {
+      byId('togglePages').hidden = byId('showPages').hidden
+      byId('sideOptions').hidden = sideButton.hidden || stack && !side
+      byId('compactHint').hidden = !stack || sideButton.hidden
+      measureTabs()
+    },
     showSide(value) { side=value;hideDrawer(false);arrange() },
     dismissDrawer() { hideDrawer(false) }
   }

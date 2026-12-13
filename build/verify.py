@@ -128,7 +128,8 @@ def browser():
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
     run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml"])
-    for name in ("workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
+    for name in ("workspace-library-1440","workspace-pages-820",
+                 "workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
                  "workspace-reversed-1440","workspace-focus-1440","workspace-pair-1120",
                  "workspace-pair-390","workspace-drawer-390","empty-1120","empty-390","management-1120","management-390","removed-1120",
                  "disabled-1120","disabled-390","removed-390",
@@ -149,7 +150,7 @@ def browser():
     evidence["prepared"] = prepared
     layout = json.loads(output("layout.json").read_bytes())
     evidence["layout"] = layout
-    workspace_checks = {"opens":3,"externalRequests":0,"retainedDrafts":2,"independentStop":True,
+    workspace_checks = {"opens":8,"overflowPages":5,"externalRequests":0,"retainedDrafts":2,"independentStop":True,
                         "resizable":True,"keyboard":True,"sameEdge":True,"stacked":True,
                         "preferencesOnly":True,"focusRestored":True,"minimumWidth":320}
     if any(layout.get(k) != val for k,val in workspace_checks.items()):

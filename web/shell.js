@@ -105,6 +105,7 @@ function stopped(error) {
   sequence++
   disconnect()
   el('modal').close()
+  for (const menu of document.querySelectorAll(':popover-open')) menu.hidePopover()
   el('layout').hidden = true
   el('gate').hidden = false
   const login = error.code === 'UNAUTHORIZED'
@@ -767,7 +768,7 @@ function railButton(app,side=false) {
   else mark(b,active?.key===app.key && !active.expired)
   return b
 }
-let pageSignature
+let pageSignature, documentNumber = 0
 function renderPages() {
   if (!snapshot) return
   const usable = snapshot.applications.filter(activeEntry)
@@ -783,6 +784,7 @@ function renderPages() {
   el('pickSide').hidden = !side
   el('promote').hidden = !side
   const promotion = active?'交换两个页面':'移到主区'
+  el('promote').textContent = active?'交换位置':'移到主区'
   el('promote').title = promotion
   el('promote').setAttribute('aria-label',promotion)
   opened.hidden = !tabs
@@ -807,7 +809,9 @@ function renderPages() {
   }))
   opened.replaceChildren(...[...pages].map(tabFor))
   el('pageList').replaceChildren(...[...pages].map(tabFor))
-  opened.querySelector('[aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+  workspace.pagesChanged()
+  for (const id of ['toggleSide','sideGrip','hideSide'])
+    el(id).setAttribute('aria-controls','sideHead '+(side?.pane.id || 'sideChoices'))
   const title = el('sideTitle')
   if (side) title.replaceChildren(glyph(side),node('span',pageName(side),'truncate'))
   else title.textContent = '并排打开'
@@ -880,6 +884,7 @@ async function openApp(app,side=false) {
   frame.referrerPolicy = 'no-referrer'
   frame.title = app.name
   const pane = node('section',null,'appPane')
+  pane.id = 'document-'+String(++documentNumber)
   pane.setAttribute('aria-label',app.name)
   const banner = node('p','应用已停止或版本已改变。请复制未保存的内容，再重新打开。','pageWarning')
   banner.setAttribute('role','status')

@@ -75,6 +75,7 @@ code { padding:8px 12px;border-radius:6px;background:var(--soft) }
 iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;background:var(--paper) }
 #layout.resizing { user-select:none }
 #layout.resizing iframe { pointer-events:none }
+#layout.resizing:has(.divider[data-edge=bottom]:active) { cursor:row-resize }
 #rail {
   grid-column:nav;grid-row:1/-1;padding:0 12px;display:flex;flex-direction:column;
   background:var(--rail);overflow:auto;overscroll-behavior:contain;
@@ -100,7 +101,6 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 .railItem { gap:0;min-width:0;border-radius:var(--r) }
 #rail .railItem .appLink { flex:1;padding:0 8px 0 10px;gap:10px }
 .railItem .appLink:focus-visible,#opened button:focus-visible { outline-offset:-2px }
-#rail .railItem .icon { width:36px }
 .railItem .icon svg { width:16px;height:16px }
 @media(hover:hover) and (pointer:fine) {
   .railItem:not(:hover):not(:focus-within) .icon { opacity:0 }
@@ -140,8 +140,11 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #workbar h1 { margin:0 8px;font-weight:var(--strong) }
 #sideTitle { font-size:.95rem;flex:1;gap:8px;margin-left:4px }
 #sideHead { padding:0 8px;gap:0 }
+#promote { color:var(--muted);font-size:var(--small);padding:0 8px;flex:none }
 .utility { margin-left:auto;gap:0;flex:none }
-#toggleSide[aria-expanded=true],body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--soft) }
+/* One affordance per visible destination. The open companion owns its collapse button. */
+#toggleNav[aria-expanded=true]+#back,#toggleSide[aria-expanded=true] { display:none }
+body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--soft) }
 #opened,.place,.placeName { display:flex;align-items:center;gap:4px;min-width:0 }
 #opened { overflow-x:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1 }
 #opened .place { flex:0 0 auto;max-width:min(200px,100%) }
@@ -149,23 +152,19 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 .place.selected { background:var(--hover);color:var(--ink) }
 .place .placeName { justify-content:start;padding:0 6px 0 10px;gap:8px;font-size:.86rem }
 .place .placeName svg { width:15px;height:15px }
-.place .icon { width:30px }
 .place .icon svg { width:16px;height:16px }
 .place .icon:not(:disabled):hover { background:var(--active) }
 #pageList .placeName { flex:1 }
 #pageList { display:grid;gap:4px }
-#pageList .icon { width:44px }
 @container toolbar (min-width:550px) {
   .app #workbar.has-tabs #title { position:absolute;overflow:hidden;clip-path:inset(50%);width:1px;height:1px }
-  #workbar.has-tabs #showPages { display:none }
+  #workbar.has-tabs:not(.overflow) #showPages { display:none }
 }
 @container toolbar (max-width:549.99px) {
   #opened { display:none }
   #workbar h1 { flex:1;margin:0 2px;font-size:1rem }
-  .utility .icon,#workbar>.icon { width:40px }
 }
 @container toolbar (max-width:355px) {
-  #workbar>.icon,.utility .icon { width:36px }
   #workbar #back { display:none }
   #workbar h1 { font-size:.94rem }
 }
@@ -180,7 +179,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #empty .drawing { width:158px;height:auto;display:block;margin-bottom:12px }
 #empty h2 { font-size:1.26rem }
 #empty button { margin-top:14px;padding:0 20px }
-#empty p { max-width:26em }
+#empty p { max-width:26em;text-wrap:balance }
 .tools { padding-bottom:16px;gap:16px;justify-content:space-between;border-bottom:1px solid var(--line) }
 #add,#first { padding-left:12px }
 #filters { justify-content:space-between;min-width:0;flex:1 }
@@ -297,7 +296,8 @@ footer { margin-top:24px;justify-content:flex-end;gap:8px;flex-wrap:wrap }
 .split { gap:8px;flex-wrap:wrap;margin-top:16px }
 .split .remove { margin-left:auto }
 [popover] { position:fixed;inset:auto;margin:0;top:56px;right:12px;width:min(304px,calc(100% - 16px));max-height:calc(100dvh - 72px);padding:12px }
-#settings { right:auto;padding:16px }
+#settings,#pagesMenu { right:auto }
+#settings { padding:16px }
 [popover] h2 { font-size:.98rem }
 .settingsHeading { justify-content:space-between;margin:-8px -8px 8px 0 }
 #resetLayout { font-size:var(--small);padding:0 8px;color:var(--muted) }
@@ -306,18 +306,27 @@ footer { margin-top:24px;justify-content:flex-end;gap:8px;flex-wrap:wrap }
 legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 .segments,.measure { display:flex;align-items:center;gap:4px }
 .segments { background:var(--soft);border-radius:10px;padding:3px }
-.segments button { gap:8px;flex:1;min-height:38px;font-size:.85rem;color:var(--muted) }
+.segments button { gap:8px;flex:1;min-height:44px;font-size:.85rem;color:var(--muted) }
 .segments svg { width:17px;height:17px }
 .segments button[aria-pressed=true] { background:var(--paper);box-shadow:0 0 0 1px var(--control);color:var(--ink) }
 .measure { gap:16px }
-.measure input { flex:1;min-height:36px;cursor:ew-resize }
+.measure input { flex:1;min-height:44px;cursor:ew-resize }
 .measure output { font-variant-numeric:tabular-nums;font-size:var(--small);color:var(--muted);min-width:52px;text-align:right }
 .setting { width:100%;justify-content:start;padding:0 8px;gap:12px }
 .setting svg { width:18px;height:18px }
 #togglePages { margin-top:12px }
 #togglePages[aria-pressed=false] svg { visibility:hidden }
 #pagesHeading { padding:8px 8px 12px }
+/* Release borrowed space in the same style pass as a viewport change.
+   The resize event that updates the grips can arrive a frame later. */
+@media(max-width:939px) {
+  #layout.show-side { --nav-width:0px !important }
+  #layout.show-side:not(.drawer) #rail,#layout.show-side #navGrip { display:none }
+}
 @media(max-width:759px) {
+  #layout { --nav-width:0px !important;--side-width:0px !important }
+  #layout:not(.drawer) #rail,#navGrip { display:none }
+  #layout:not(.stack) :is(#sideGrip,#sideHead,#sideChoices,.appPane[data-slot=side]) { display:none }
   :root { --bar:54px }
   #workbar { padding:0 8px;gap:0 }
   #messages>div,#messages>section { margin:8px 12px 0 }
