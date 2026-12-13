@@ -27,9 +27,9 @@ public sealed partial class CenterScenarios : IDisposable
     }
 
     private SignedBundle Make(string id, string version = "1.0.0", string[]? scopes = null, int api = 1,
-        string? html = null, ECDsa? other = null, bool extra = false)
+        string? html = null, ECDsa? other = null, bool extra = false, int data = 1)
     {
-        var app = new ApplicationManifest("test." + id,id,version,"bundle",id + ".html",api,1,
+        var app = new ApplicationManifest("test." + id,id,version,"bundle",id + ".html",api,data,
             scopes ?? ["data.read","data.write"]);
         var json = JsonSerializer.Serialize(app,DevelopmentProfile.Json);
         var files = new Dictionary<string,byte[]>

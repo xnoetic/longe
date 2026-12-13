@@ -7,6 +7,7 @@
     <Deterministic>true</Deterministic>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../cordis/src/Longe.LocalStorage/Longe.LocalStorage.csproj" />
     <InternalsVisibleTo Include="Longe.Agent.Tests" />
     <InternalsVisibleTo Include="Formal.Replay.Tests" />
   </ItemGroup>

@@ -70,12 +70,13 @@ public sealed partial class VerifiedPackage
                 signed,
                 artifact.ArtifactDigest == Hash(bytes) &&
                     frozen.ReadBytes(PluginArtifactArchive.ManifestPath).AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(bundle.Manifest)),
-                app.Api == 1 && app.Data == 1);
+                app.Api == 1 && app.Data == 1 || app.Api == 2 && app.Data == 2);
             if (!facts.Accepted)
                 throw new HostError(facts.Identity && facts.Digest ? "INCOMPATIBLE" : "BAD_PACKAGE",400);
-            if (app.Capabilities == null || app.Capabilities.Length > 2 ||
-                app.Capabilities.Distinct().Count() != app.Capabilities.Length ||
-                app.Capabilities.Any(c => c is not ("data.read" or "data.write")))
+            if (app.Capabilities == null || app.Capabilities.Distinct().Count() != app.Capabilities.Length ||
+                (app.Api == 1 ? app.Capabilities.Length > 2 ||
+                    app.Capabilities.Any(c => c is not ("data.read" or "data.write")) :
+                    !ServiceProtocol.Valid(app.Capabilities)))
                 throw new HostError("UNSUPPORTED_PERMISSION",400);
             return new VerifiedPackage(bundle,app,artifact,Hash(trustedKey),facts);
         }

@@ -1,0 +1,212 @@
+using System.Text;
+using System.Text.Json;
+using Longe.LocalStorage;
+
+namespace Longe.Agent;
+
+// Format 1, one private directory per installation identity. No paths, credentials or provider
+// envelopes in the public export. A single writer owns the partition, including recovery.
+internal sealed class Journal(string root, string identity, TimeProvider clock) : IDisposable
+{
+    private const int MaxBytes=32*1024*1024, MaxEntry=512*1024;
+    private sealed record Envelope(int Version, string Owner, string Session, string Previous, Entry Event);
+    private sealed record Frame(string Hash, byte[] Payload);
+    private sealed record Cursor(int Version,string Owner,string Session,long Seq,string Hash);
+    private readonly string directory=Wire.Absolute(root);
+    private readonly Dictionary<string,(Conversation Projection,long Size,LocalPathIdentity File,LocalFileContentVersion Version)> cache=[];
+    private FileStream? writer;
+    private bool closed;
+    internal Action<string>? Fault { get; init; }
+
+    private string FileAt(string id)=>Path.Combine(directory,Wire.RequireId(id)+".events");
+    private string HeadAt(string id)=>Path.Combine(directory,Wire.RequireId(id)+".head");
+    internal string DirectoryPath=>directory;
+    private static DeskError Broken()=>new("HISTORY_BROKEN");
+
+    private bool Present()
+    {
+        if (LocalPathProbe.InspectKind(directory)==null) return false;
+        OwnerOnlyPath.ValidateDirectory(directory,false);
+        LocalPathProbe.RequireOwnerControlledDirectoryChain(directory);
+        return true;
+    }
+
+    internal void Own()
+    {
+        if (closed) throw new DeskError("READ_ONLY");
+        if (writer==null)
+        {
+            if (!Present()) OwnerOnlyPath.EnsureDirectory(directory);
+            try { writer=OwnerOnlyPath.OpenExclusiveLease(Path.Combine(directory,"writer.lock")); }
+            catch (IOException) { throw new DeskError("BUSY"); }
+            cache.Clear();
+        }
+        OwnerOnlyPath.ValidateFile(writer,OwnerOnlyPath.CaptureFile(writer,false),false);
+    }
+
+    internal string[] List()
+    {
+        if (!Present()) return [];
+        return Directory.EnumerateFiles(directory,"*.events").Select(Path.GetFileNameWithoutExtension)
+            .OfType<string>().Where(Wire.ValidId).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    private static T Decode<T>(ReadOnlySpan<byte> data) where T:class =>
+        JsonSerializer.Deserialize<T>(data,Wire.Json) ?? throw Broken();
+
+    // Reads never truncate or repair. An unterminated tail is not a committed event. An invalid
+    // complete record cannot be skipped; a head ahead of the trusted prefix is corruption too.
+    internal Conversation Read(string id)
+    {
+        var path=FileAt(id);
+        if (!Present() || LocalPathProbe.InspectKind(path)==null) throw new DeskError("NO_SESSION");
+        var file=OwnerOnlyPath.CaptureFile(path,false);
+        using var handle=RegularFileReader.OpenRead(path);
+        OwnerOnlyPath.ValidateFile(handle,file,false);
+        var version=OwnerOnlyPath.CaptureContentVersion(handle);
+        if (handle.Length>MaxBytes) throw Broken();
+        if (cache.TryGetValue(id,out var prior) && prior.Version.Equals(version) && prior.Size==handle.Length)
+        {
+            OwnerOnlyPath.ValidateFile(handle,prior.File,false);
+            return prior.Projection;
+        }
+        var data=new byte[(int)handle.Length];
+        handle.ReadExactly(data);
+        if (!version.Equals(OwnerOnlyPath.CaptureContentVersion(handle))) throw Broken();
+        OwnerOnlyPath.ValidateFile(handle,file,false);
+        var result=new Conversation(id);
+        var head=HeadAt(id);
+        Cursor? sync=null;
+        // A missing cursor means publication stopped before projection. Rebuild in memory.
+        if (LocalPathProbe.InspectKind(head)!=null)
+        {
+            sync=Decode<Cursor>(Wire.Read(head,4096));
+            if (sync.Version!=1 || sync.Owner!=identity || sync.Session!=id || sync.Seq<1) throw Broken();
+        }
+        for (var start=0;start<data.Length;)
+        {
+            var end=Array.IndexOf(data,(byte)'\n',start);
+            if (end<0) { result.Torn=true; break; }
+            if (end-start is <=0 or >MaxEntry) throw Broken();
+            var f=Decode<Frame>(data.AsSpan(start,end-start));
+            if (f.Payload==null || Wire.Hash(f.Payload)!=f.Hash) throw Broken();
+            var body=Decode<Envelope>(f.Payload);
+            if (body.Version!=1 || body.Owner!=identity || body.Session!=id ||
+                body.Previous!=result.Head || body.Event==null) throw Broken();
+            result.Apply(body.Event,f.Hash);
+            if (sync?.Seq==result.Seq && sync.Hash!=f.Hash) throw Broken();
+            start=end+1;
+        }
+        if (result.Seq==0 || sync?.Seq>result.Seq) throw Broken();
+        cache[id]=(result,handle.Length,file,version);
+        return result;
+    }
+
+    internal Conversation Create(string id)
+    {
+        Own();
+        if (LocalPathProbe.InspectKind(FileAt(id))!=null) return Read(id);
+        if (LocalPathProbe.InspectKind(HeadAt(id))!=null) throw Broken();
+        var session=new Conversation(id);
+        Append(session,new Note("created"));
+        return session;
+    }
+
+    // Every dispatch, decision and receipt is durable BEFORE its effect is allowed to proceed.
+    internal Entry Append(Conversation session, Note item)
+    {
+        Own();
+        if (session.ReadOnly) throw new DeskError("READ_ONLY");
+        var path=FileAt(session.Id);
+        var entry=new Entry(session.Seq+1,clock.GetUtcNow(),item);
+        var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,session.Id,session.Head,entry),Wire.Json);
+        var hash=Wire.Hash(payload);
+        var frame=Wire.Utf8.GetBytes(Wire.Text(new Frame(hash,payload))+"\n");
+        if (frame.Length>MaxEntry) throw new DeskError("LIMIT");
+        var first=session.Seq==0;
+        try
+        {
+            if (!first && Read(session.Id).Head!=session.Head) throw new DeskError("STALE");
+            Fault?.Invoke("before:"+item.Kind);
+            using (var output=OwnerOnlyPath.OpenFileRequiringExactCurrentOwner(path,
+                first ? FileMode.CreateNew : FileMode.Open,FileAccess.ReadWrite,FileShare.Read,FileOptions.None))
+            {
+                if (!first)
+                {
+                    var previous=cache[session.Id];
+                    OwnerOnlyPath.ValidateFile(output,previous.File,false);
+                    if (output.Length!=previous.Size || !previous.Version.Equals(OwnerOnlyPath.CaptureContentVersion(output)))
+                        throw new DeskError("STALE");
+                }
+                if (output.Length+frame.Length>MaxBytes) throw new DeskError("LIMIT");
+                output.Position=output.Length;
+                output.Write(frame);
+                output.Flush(true);
+                var file=OwnerOnlyPath.CaptureFile(output,false);
+                cache[session.Id]=(session,output.Length,file,OwnerOnlyPath.CaptureContentVersion(output));
+            }
+            if (first) OwnerOnlyPath.SyncDirectory(directory);
+            Fault?.Invoke("committed:"+item.Kind);
+            session.Apply(entry,hash);
+            Wire.Write(HeadAt(session.Id),JsonSerializer.SerializeToUtf8Bytes(
+                new Cursor(1,identity,session.Id,session.Seq,hash),Wire.Json));
+            Fault?.Invoke("projected:"+item.Kind);
+            return entry;
+        }
+        catch
+        {
+            session.Broken=true;
+            cache.Remove(session.Id);
+            throw;
+        }
+    }
+
+    internal void Recover(Conversation session)
+    {
+        if (!session.Busy || session.ReadOnly) return;
+        var next=Decisions.Advance(session.Phase!.Value,JobSignal.Interrupt) ?? throw Broken();
+        Append(session,new Note("interrupt","上次执行已中断。请先核对原操作。",session.Task,next,
+            Code:"RESTART",Document:session.RecoveredDocument()));
+    }
+
+    // Rebuild from authoritative records, even if no application or live execution instance exists.
+    internal string? Export()
+    {
+        var ids=List();
+        if (ids.Length==0) return null;
+        var parts=new StringBuilder();
+        foreach (var id in ids)
+        {
+            try
+            {
+                var session=Read(id);
+                var projection=new
+                {
+                    version=1, owner=identity, session=id, sequence=session.Seq, digest=session.Head,
+                    status=session.Torn ? "incomplete-tail" : "verified",
+                    session.Title, session.Draft, session.Model, session.Workspace,
+                    events=session.Events.Where(e=>e.Item.Kind!="draft").Select(e=>new
+                    {
+                        e.Seq,e.Time,e.Item.Kind,e.Item.Task,e.Item.Request,e.Item.Phase,e.Item.Model,
+                        e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document
+                    })
+                };
+                var data=Wire.Text(projection);
+                parts.AppendLine(Wire.Text(new {sha256=Wire.Hash(Wire.Utf8.GetBytes(data)),snapshot=projection}));
+            }
+            catch (Exception e) when (e is DeskError or IOException or JsonException or UnauthorizedAccessException)
+            {
+                parts.AppendLine(Wire.Text(new {version=1,session=id,error="会话校验失败，未导出该会话"}));
+            }
+            if (parts.Length>32*1024*1024) throw new DeskError("LIMIT");
+        }
+        return parts.ToString();
+    }
+
+    public void Dispose()
+    {
+        closed=true;
+        writer?.Dispose();
+        cache.Clear();
+    }
+}
