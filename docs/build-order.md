@@ -27,6 +27,8 @@
 
 ## 后续阶段如何接入
 
+[逐应用复用清单](legacy-apps.md)列出旧组合包、服务来源和各应用迁出前要验证的反例。
+
 | 阶段 | 从旧仓先审什么 | 新版要证明什么 |
 | --- | --- | --- |
 | M2 · Longe Agent 与 Agent 工作台 | `Longe.Core.AgentLoop`、`Longe.Core.Agent`、`Longe.Session.*`、`Longe.Workspace`、会话界面和审批组件 | 第一个默认应用通过同一宿主契约接入。真实模型完成选择工作区、计划、预览、批准或拒绝、取消、恢复。此时才交付工作台。 |
