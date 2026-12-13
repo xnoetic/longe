@@ -8,6 +8,8 @@
 
 [真实运行截图](docs/m1-experience.md) · [本机添加应用](docs/m1-start.md) · [逐应用迁移依赖](docs/legacy-apps.md)
 
+**当前进度**　[9 个验收场景](docs/board.md)已有 7 个在开发版通过。M1 仍有两项未完成。需要在设备断网时确认完整安装路径，还要逐项补齐 [DSH 运行时差异](docs/cordis-review.md)。测试记录和未覆盖范围见[验证报告](docs/m1-verification.md)。
+
 ## 先验证底座
 
 | 要核对什么 | 在哪里看 |

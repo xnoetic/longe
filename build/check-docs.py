@@ -7,7 +7,7 @@ from urllib.parse import unquote
 root = Path(__file__).resolve().parents[1]
 files = [*root.glob("docs/**/*.md"), *root.glob("semantics/**/*.md"),
          root / "README.md", root / "AGENTS.md", root / "board/README.md", root / "docs-site/README.md",
-         root / "delivery/README.md", root / "web/README.md",
+         root / "delivery/README.md", root / "web/README.md", root / "runtime/cordis/README.md",
          *root.glob("apps/*/README.md"), *root.glob("tools/*/README.md")]
 links = 0
 for file in files:
@@ -24,6 +24,6 @@ for file in files:
 for file in root.glob("semantics/**/*.json"):
     json.loads(file.read_bytes())
 decisions = (root / "semantics/decisions.md").read_text()
-if any(f"D-{i} " not in decisions for i in range(1, 9)):
-    raise SystemExit("Missing initial XP decisions")
+if any(f"D-{i} " not in decisions for i in range(1, 12)):
+    raise SystemExit("Missing XP decisions through D-11")
 print(f"Private docs: {len(files)} files, {links} local links")

@@ -76,7 +76,7 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    return {"passed": check_trx("host.trx", 52)}
+    return {"passed": check_trx("host.trx", 53)}
 
 
 def formal():
@@ -120,6 +120,14 @@ def browser():
         output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
     evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
+    require = {"applications": 2, "keyboardCancel": True, "upgradeCalls": 1,
+               "externalRequests": 0, "managementAppLoads": 0, "observedGenerations": [8, 9, 10]}
+    rescue = {"scriptFailureBeforeReady": True, "preservedDraft": True, "allowExport": True,
+              "readOnly": True, "externalRequests": 0, "refused": "NOT_READY"}
+    if (any(evidence.get(k) != val for k,val in require.items())
+            or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 2):
+        raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence
 
@@ -133,6 +141,28 @@ def workspace():
     return {name:sha256(output(name).read_bytes()).hexdigest() for name in names}
 
 
+def cordis():
+    run(["bash","build/verify-cordis.sh"], timeout=1800)
+    evidence = json.loads(output("cordis.json").read_bytes())
+    if (evidence["pass"] is not True or evidence["job"] != os.environ["CALLTABLE_JOB_ID"]
+            or evidence["revision"] != subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+            or len(evidence["dotnet"]["projects"]) != 8 or evidence["dotnet"]["passed"] < 1205
+            or len(evidence["dotnet"]["windowsOnly"]) != 6 or evidence["dsh"] < 25
+            or evidence["consoleBrowser"] < 1):
+        raise ValueError("Incomplete Cordis evidence")
+    return evidence
+
+
+def cordis_models():
+    run(["bash","build/cordis-model.sh"])
+    evidence = json.loads(output("cordis-lean.json").read_bytes())
+    if (evidence["job"] != os.environ["CALLTABLE_JOB_ID"] or evidence["compiled"] is not True
+            or evidence["modules"] != 17 or evidence["namedTheorems"] != 473
+            or evidence["standardAxiomsOnly"] is not True):
+        raise ValueError("Incomplete Cordis model audit")
+    return evidence
+
+
 step("host-build",build)
 step("host-tests",unit)
 step("formal-tools",lambda: python_suite("formal/tests","formal-tools.json"))
@@ -140,13 +170,16 @@ step("lean-and-replay",formal)
 step("local-acceptance",lambda: python_suite("tests/host","acceptance.json"),requires="host-build")
 step("browser",browser,requires="host-build")
 step("private-workspace",workspace)
+step("cordis-runtime",cordis)
+step("cordis-lean",cordis_models)
 
 result = {
     "pass": all(s["ok"] for s in steps.values()),
     "jobId": os.environ["CALLTABLE_JOB_ID"],
     "revision": subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
     "scope": "private M1 development build",
-    "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment"],
+    "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
+                     "physical offline test", "Windows-specific behavior", "full DSH equivalence"],
     "steps": steps,
 }
 (OUT/"result.json").write_text(json.dumps(result,indent=2,ensure_ascii=False)+"\n")
