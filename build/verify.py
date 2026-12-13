@@ -190,7 +190,8 @@ def browser():
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
     run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml",
-         "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json"])
+         "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json",
+         "workbench-competition.json","workbench-revocation.json"])
     for name in ("agent-start-1024","agent-review-702","agent-declined-702","agent-mobile-390",
                  "agent-published-1024","agent-reading-702","workspace-library-1440","workspace-pages-820",
                  "workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
@@ -207,6 +208,17 @@ def browser():
     cycles = json.loads(output("workbench-cycles.json").read_bytes())
     stream = json.loads(output("workbench-stream.json").read_bytes())
     void = json.loads(output("workbench-void.json").read_bytes())
+    competition = json.loads(output("workbench-competition.json").read_bytes())
+    revocation = json.loads(output("workbench-revocation.json").read_bytes())
+    if (any(competition.get(k) != v for k,v in
+            {"windows":2, "lateRejected":2, "conflicts":1, "published":1, "receipts":1,
+             "preservedFormat":True, "unrelatedChanges":0, "externalRequests":0}.items()) or
+            any(revocation.get(k) != v for k,v in
+                {"decisions":1, "code":"DENIED", "writes":0, "receipts":0, "externalRequests":0,
+                 "authorityRestored":False}.items())):
+        raise ValueError("Incomplete competing decisions or revocation evidence")
+    evidence["workbench"]["competition"] = competition
+    evidence["workbench"]["revocation"] = revocation
     growth = stream.get("logBytes", [])
     if (len(growth) != 3 or not all(type(n) is int for n in growth) or
             not 0 < growth[0] < growth[1] < growth[2] or
@@ -227,7 +239,7 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",7)):
+    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",9)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
     evidence["workbench"]["cycles"] = cycles["opens"]
@@ -276,7 +288,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 13):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 15):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence

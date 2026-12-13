@@ -79,20 +79,20 @@ async function select(page,task,write){
   await button(owner,'预览材料').click()
   await owner.getByText('核对可用内容').waitFor()
   assert.doesNotMatch(await owner.innerText(),/NOT_SELECTED_|已过期/)
-  if(write)await owner.getByLabel(/提议新建/).check()
+  if(write)await owner.getByLabel(/提议(新建|替换)/).check()
   await button(owner,'确认授权').click()
   await owner.waitFor({state:'hidden'})
   await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
   if(write)await desk.locator('#write').check()
 }
-async function propose(page,question){
+async function propose(page,question,replace=false){
   const desk=app(page), owner=dialog(page)
   await desk.locator('#input').fill(question)
   await desk.locator('#send').click()
   await button(desk,'查看计划').click()
   await button(owner,'接受计划').click()
   await button(desk,'审阅文档').click()
-  await owner.getByText('核对新文档').waitFor()
+  await owner.getByText(replace?'核对文档修改':'核对新文档').waitFor()
   return owner.locator('.after pre').textContent()
 }
 async function entry(t){
@@ -323,6 +323,165 @@ test('S-2 S-4 S-13 S-17 / exercise setup, zero gap, missing decision, lost ackno
   }
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
+})
+
+test('S-3 S-5 / competing windows, a changed file, and one byte-exact replacement',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const seed=meetingSeed(13)
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const sample=seed.scenarios[0]
+  const target=join(sample.project,sample.target)
+  const before=Buffer.from('\ufeff旧版\r\n保持末行')
+  const newer=Buffer.from('\ufeff外部修订\r\n这份内容需要重新确认')
+  writeFileSync(target,before,{mode:0o600,flag:'wx'})
+  const otherFiles=()=>readdirSync(sample.project,{recursive:true}).sort().flatMap(relative=>{
+    const path=join(sample.project,relative)
+    if(path===target)return []
+    const file=statSync(path)
+    return [[relative,file.mode,file.isDirectory()?'directory':hash(readFileSync(path))]]
+  })
+  const unaffected=otherFiles(), permissions=statSync(target).mode
+  const left=await launch()
+  await install(left)
+  const one=await openApp(left)
+  const requested=Promise.withResolvers(),release=Promise.withResolvers()
+  await left.route('**/api/service',async route=>{
+    if(route.request().postDataJSON().operation==='create'){
+      requested.resolve()
+      await release.promise
+    }
+    await route.fallback()
+  })
+  await one.locator('#start').click()
+  try{
+    await requested.promise
+    for(const id of ['start','sample','new','history','editor'])
+      assert.equal(await one.locator('#'+id).isDisabled(),true)
+  }finally{release.resolve()}
+  await one.locator('#editor').click()
+  const a=dialog(left)
+  await button(a,'安装文档编辑').click()
+  await button(a,'启用文档编辑').click()
+  await a.waitFor({state:'hidden'})
+  await select(left,sample,true)
+  const right=await launch('应用管理')
+  const two=await openApp(right)
+  await two.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
+  const b=dialog(right)
+  const compare=async(current)=>{
+    const content=await propose(left,seed.question,true)
+    await button(two,'审阅文档').click()
+    await b.getByText('核对文档修改').waitFor()
+    assert.equal(await b.locator('.after pre').textContent(),content)
+    assert.match(content,/\r\n/)
+    assert.ok(!content.endsWith('\n'))
+    const candidate=Buffer.from('\ufeff'+content)
+    for(const owner of [a,b]){
+      assert.equal(await owner.locator('.before pre').textContent(),current.toString('utf8').slice(1))
+      assert.match(await owner.innerText(),/UTF-8 BOM · CRLF · 末尾无换行/)
+      await owner.getByText('内容摘要和操作号',{exact:true}).click()
+      await owner.getByText(hash(current),{exact:true}).waitFor()
+      await owner.getByText(hash(candidate),{exact:true}).waitFor()
+    }
+    return candidate
+  }
+  const late=async(page,owner,buttonText)=>{
+    await button(owner,buttonText).click()
+    await owner.getByRole('alert').filter({hasText:'内容或权限已变化'}).waitFor()
+    await page.keyboard.press('Escape')
+    await owner.waitFor({state:'hidden'})
+  }
+  await compare(before)
+  await button(a,'拒绝修改').click()
+  await late(right,b,'批准写入')
+  await two.locator('#phase').filter({hasText:'未采纳'}).waitFor()
+  assert.deepEqual(readFileSync(target),before)
+  await propose(left,seed.question,true)
+  writeFileSync(target,newer)
+  await button(a,'批准写入').click()
+  await a.getByRole('alert').filter({hasText:'文件已经改变。请重新选择并审阅。'}).waitFor()
+  await left.keyboard.press('Escape')
+  await one.locator('#phase').filter({hasText:'执行中断'}).waitFor()
+  await two.locator('#phase').filter({hasText:'执行中断'}).waitFor()
+  assert.deepEqual(readFileSync(target),newer)
+  assert.equal(await one.locator('[data-kind=receipt]').count(),0)
+  await select(left,sample,true)
+  const bytes=await compare(newer)
+  await button(b,'批准写入').click()
+  await late(left,a,'拒绝修改')
+  for(const pane of [one,two]){
+    await pane.locator('[data-kind=receipt]').waitFor()
+    assert.equal(await pane.locator('[data-kind=receipt]').count(),1)
+    assert.equal((await pane.locator('#evidence').textContent()).match(/提交文档/g).length,1)
+  }
+  assert.deepEqual(readFileSync(target),bytes)
+  assert.equal(statSync(target).mode,permissions)
+  assert.deepEqual(otherFiles(),unaffected)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+  writeFileSync(join(output,'workbench-competition.json'),JSON.stringify({pass:true,tests:1,
+    windows:2,lateRejected:2,conflicts:1,published:1,receipts:1,preservedFormat:true,unrelatedChanges:0,externalRequests:0}))
+})
+
+test('S-6 / a delayed decision from a disabled generation cannot publish after re-enable',
+  {timeout:70000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const seed=meetingSeed(27)
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const sample=seed.scenarios[0], target=join(sample.project,sample.target)
+  const page=await launch()
+  await install(page)
+  const peer=await launch('应用管理')
+  const desk=await openApp(page),owner=dialog(page)
+  await desk.locator('#start').click()
+  await desk.locator('#editor').click()
+  await button(owner,'安装文档编辑').click()
+  await button(owner,'启用文档编辑').click()
+  await owner.waitFor({state:'hidden'})
+  await select(page,sample,true)
+  await propose(page,seed.question)
+  const arrived=Promise.withResolvers(),resume=Promise.withResolvers(),done=Promise.withResolvers()
+  let decisions=0
+  await page.route('**/api/authority',async route=>{
+    if(route.request().postDataJSON().operation!=='decide')return route.fallback()
+    decisions++
+    arrived.resolve()
+    await resume.promise
+    try{
+      const response=await route.fetch({maxRedirects:0})
+      const {code}=await response.json()
+      done.resolve({status:response.status(),code})
+      await route.fulfill({response})
+    }catch{done.reject(new Error('No rejection from the local Host'))}
+  })
+  try{
+    await button(owner,'批准写入').click()
+    await arrived.promise
+    assert.equal(existsSync(target),false)
+    await button(row(peer),'管理'+appName).click()
+    await button(peer.locator('#modal'),'停用').click()
+    await managed(peer,'停用')
+    await desk.locator('#input[readonly]').waitFor()
+    await owner.waitFor({state:'hidden'})
+    await button(row(peer),'启用').click()
+    await managed(peer,'启用')
+  }finally{resume.resolve()}
+  const rejection=await done.promise
+  assert.ok(rejection.status>=400&&rejection.status<500)
+  assert.equal(rejection.code,'DENIED')
+  assert.equal(decisions,1)
+  assert.equal(existsSync(target),false)
+  const reopened=await openApp(peer)
+  await reopened.locator('#entry').waitFor()
+  await reopened.locator('#phase').filter({hasText:'已终止'}).waitFor()
+  assert.equal(await reopened.locator('#writeLabel').isVisible(),false)
+  assert.equal(await reopened.locator('[data-kind=receipt]').count(),0)
+  assert.equal(await desk.locator('#send').isDisabled(),true)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+  writeFileSync(join(output,'workbench-revocation.json'),JSON.stringify({pass:true,tests:1,decisions,
+    code:rejection.code,writes:0,receipts:0,externalRequests:0,authorityRestored:false}))
 })
 
 test('S-4 / dropped before admission, void the original and keep a later draft',

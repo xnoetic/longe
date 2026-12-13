@@ -258,19 +258,22 @@ reading.addEventListener('scroll',()=>{
   $('latest').hidden=pinned
 },{passive:true})
 function actions(){
+  const locked=aborted||opening||sending
+  $('start').disabled=$('sample').disabled=$('editor').disabled=locked||!!pending
+  $('new').disabled=$('history').disabled=locked
   if(!state)return
+  input.readOnly=aborted||opening||state.readOnly
   $('send').hidden=state.busy
   $('stop').hidden=!state.busy
-  $('stop').disabled=state.phase==='stopping'||aborted
-  $('send').disabled=aborted||sending||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly
-  $('model').disabled=aborted||state.readOnly||state.busy||sending||!!pending
-  $('materials').disabled=aborted||state.readOnly||sending||!!pending
-  $('compact').disabled=aborted||state.readOnly||state.busy||sending||!!pending
-  $('editor').disabled=aborted||sending||!!pending
+  $('stop').disabled=state.phase==='stopping'||aborted||opening
+  $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly
+  $('model').disabled=locked||state.readOnly||state.busy||!!pending
+  $('materials').disabled=locked||state.readOnly||!!pending
+  $('compact').disabled=locked||state.readOnly||state.busy||!!pending
+  $('confirm').disabled=locked||!!pending
   $('writeLabel').hidden=!state.canWrite
   if(!state.canWrite)$('write').checked=false
-  $('write').disabled=state.busy||sending||!!pending
-  $('new').disabled=$('history').disabled=aborted||sending||opening
+  $('write').disabled=locked||state.readOnly||state.busy||!!pending
   $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value?'草稿已保存':''
 }
 function renderEvent(entry){
@@ -528,6 +531,7 @@ async function present(view){
 async function choose(next,exercise=false){
   if(sending||opening||aborted)return
   opening=true
+  actions()
   try{
     await flush()
     if(dirty||conflict||pending){
@@ -624,8 +628,13 @@ Longe.signal.addEventListener('abort',()=>{
   if(state)$('phase').textContent='已停止 · 未保存的内容可以复制'
 },{once:true})
 async function boot(){
-  const {sessions}=await call('list',{})
-  const recent=sessions.find(s=>!s.broken)
+  opening=true
+  actions()
+  let recent
+  try{
+    const {sessions}=await call('list',{})
+    recent=sessions.find(s=>!s.broken)
+  }finally{opening=false;actions()}
   if(recent)await choose(recent.session)
 }
 Longe.ready()
