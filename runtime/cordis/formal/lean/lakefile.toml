@@ -1,0 +1,6 @@
+name = "longe-cordis"
+defaultTargets = ["LongeFormal"]
+
+[[lean_lib]]
+name = "LongeFormal"
+srcDir = "."

@@ -1,0 +1,25 @@
+{
+  "repository": "deepseek-ai/deepseek-harness",
+  "commit": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
+  "files": {
+    "web/vendor/cordis/LICENSE": "9fdec8c979b135b9433ad31949828f42a8eaa8a6",
+    "parity/reference/vendor/cordis/src/context.ts": "5cbb27d6c6ed6b865e58410c3d8a4b181607070a",
+    "parity/reference/vendor/cordis/src/events.ts": "7aeb4547b66857ec31aa645fc073cb60cff45065",
+    "parity/reference/vendor/cordis/src/fiber.ts": "08a75215d6c8e6837d9e6219f6a3d8678752db9f",
+    "parity/reference/vendor/cordis/src/index.ts": "5c27008b44d50b8319ab3828ba02bd94adc5aa16",
+    "parity/reference/vendor/cordis/src/logger.ts": "ff35b70de5d408b700178815c3be42bd5db59de9",
+    "parity/reference/vendor/cordis/src/reflect.ts": "41456a75bc993093b443e8148f7a7ca11d00cb6a",
+    "parity/reference/vendor/cordis/src/registry.ts": "fe988a2b14b3812473876f7b9c9e0f6c3098666e",
+    "parity/reference/vendor/cordis/src/service.ts": "c6ac63e30f4ed0db8821fbc60b30a0e26feab7f0",
+    "parity/reference/vendor/cordis/src/utils.ts": "4337b9d6c213ef90f47b982675e92302ba117f9a",
+    "web/vendor/cosmokit/LICENSE": "9fdec8c979b135b9433ad31949828f42a8eaa8a6",
+    "web/vendor/cosmokit/src/array.ts": "18ed5e407fe6932b2ca9eb2267d63deffca3a8cf",
+    "web/vendor/cosmokit/src/index.ts": "b6b7144168ae62cf1242fe051baa4ba35babcaa7",
+    "web/vendor/cosmokit/src/misc.ts": "11ed0a8597b12314f99cf39db10fec71cede8067",
+    "web/vendor/cosmokit/src/string.ts": "6f7084488196e9d73075dfcdb72cd5998ba6dfe6",
+    "web/vendor/cosmokit/src/time.ts": "6f9065493e56e8a5592704858a51a5d25f605a88",
+    "web/vendor/cosmokit/src/types.ts": "0aab4420c16776750ae4c5891ec3d6c3a1a8231b",
+    "web/vendor/cosmokit/src/volatile.ts": "a64c35f253e1619c20b8f95ee32fab0e1eb2684b",
+    "parity/reference/vendor/cordis/LICENSE": "9fdec8c979b135b9433ad31949828f42a8eaa8a6"
+  }
+}
