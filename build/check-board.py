@@ -5,6 +5,7 @@ GitHub credentials. LONGE_VMAP_ARCHIVE can point at a previously downloaded, ide
 """
 from hashlib import sha256
 import json
+import re
 import os
 from pathlib import Path
 import platform
@@ -57,6 +58,10 @@ with TemporaryDirectory(prefix="longe-board-") as scratch:
     subprocess.run([sys.executable,"-B","board/board.py","render","--name","Longe",
                     "--out",str(tmp / "board" / "index.html")],cwd=ROOT,env=env,check=True)
     html = (tmp / "board" / "index.html").read_text()
-    for title in ("首次启动与恢复","主动移除与再次添加","两个窗口同时管理"):
+    scenarios = (ROOT / "semantics/host/02-scenarios.md").read_text()
+    flows = re.findall(r"^## (F-[0-9]+) +(.+)$", scenarios, flags=re.MULTILINE)
+    if len(flows) < 5 or len(dict(flows)) != len(flows):
+        raise SystemExit("Missing or duplicate project mainline.")
+    for key, title in flows:
         if title not in html:
-            raise SystemExit("Missing project mainline from temporary HTML.")
+            raise SystemExit(f"Missing {key} {title} from temporary HTML.")

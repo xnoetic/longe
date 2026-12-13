@@ -6,9 +6,9 @@ h1{font-size:26px}input,textarea,button{font:inherit;border:1px solid #dedfd8;pa
 textarea{width:100%;box-sizing:border-box;display:block;margin-bottom:16px;resize:vertical}
 button{cursor:pointer;padding:10px 24px;background:#293028;color:white;border:0}p{color:#566157;font-size:14px}
 ul{padding:0;list-style:none}li{padding:12px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}input[type=checkbox]{margin-right:12px}
-form{display:flex;gap:10px}form input{min-width:0;flex:1}
+.entry{display:flex;gap:10px}.entry input{min-width:0;flex:1}
 </style></head><body><h1>待办</h1>
-<form><input aria-label="新待办" required placeholder="下一件事"><button>添加</button></form>
+<div class="entry"><input aria-label="新待办" placeholder="下一件事"><button type="button">添加</button></div>
 <ul></ul><p role="status"></p>
 <script>
 const list = document.querySelector('ul')
@@ -40,10 +40,19 @@ window.Longe.read().then(data => {
   draw()
   status.textContent = '已打开'
 })
-document.querySelector('form').onsubmit = event => {
-  event.preventDefault()
-  if (input.value.trim()) update([...items,input.value.trim()])
-  input.value = ''
+// The host deliberately refuses form submissions from applications.
+const add = document.querySelector('button')
+add.onclick = async () => {
+  const title = input.value.trim()
+  if (!title || add.disabled || revision == null) return
+  add.disabled = true
+  const before = revision
+  await update([...items, title])
+  if (before !== revision && input.value.trim() === title) input.value = ''
+  add.disabled = false
+}
+input.onkeydown = event => {
+  if (!event.isComposing && event.key === 'Enter') add.click()
 }
 </script>
 </body></html>
