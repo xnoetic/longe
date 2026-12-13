@@ -36,6 +36,7 @@ internal sealed class LoopbackGo : IAsyncDisposable
     internal bool Broken;
     internal Func<JsonElement,string>? Reply;
     internal int Probes;
+    internal readonly ConcurrentQueue<(string Path,string? Session)> Metadata=[];
     internal LoopbackGo()
     {
         using var port=new TcpListener(IPAddress.Loopback,0);
@@ -91,14 +92,18 @@ internal sealed class LoopbackGo : IAsyncDisposable
                 bool marked=request.Headers["Authorization"]=="Bearer "+Expected;
                 var output="";
                 reply.ContentType="application/json";
-                if (!header || path.EndsWith("completions",StringComparison.Ordinal) && string.IsNullOrWhiteSpace(session))
+                if (!header || string.IsNullOrWhiteSpace(session))
                 {
                     Interlocked.Increment(ref Rejections);
                     reply.StatusCode=400;
                 }
                 else if (!marked) reply.StatusCode=401;
-                else if (path=="/v1/models") output=Wire.Text(new{data=new[]{CatalogRow(GoClient.First),CatalogRow(GoClient.Second)}});
-                else if (path=="/v1/usage") { Interlocked.Increment(ref Probes); output=Wire.Text(Windows()); }
+                else if (path=="/v1/models")
+                {
+                    Metadata.Enqueue((path,session));
+                    output=Wire.Text(new{data=new[]{CatalogRow(GoClient.First),CatalogRow(GoClient.Second)}});
+                }
+                else if (path=="/v1/usage") { Metadata.Enqueue((path,session)); Interlocked.Increment(ref Probes); output=Wire.Text(Windows()); }
                 else if (path=="/openai/v1/chat/completions" && request.HttpMethod=="POST")
                 {
                     using var body=await JsonDocument.ParseAsync(request.InputStream);

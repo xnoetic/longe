@@ -20,7 +20,7 @@ public sealed partial class GoContractTests
         string stage="normal",bool save=true,long[]? handoff=null)
     {
         if (save) t.Call("credential",new {action="save",secret=marker},true);
-        t.Call("credential",new {action="check",plan="go",balanceOff=true},true);
+        t.Call("credential",new {action="check",session=t.Id,plan="go",balanceOff=true},true);
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(5));
         JsonElement status;
         do
@@ -29,7 +29,8 @@ public sealed partial class GoContractTests
             status=t.Call("connection",new {},true);
         } while (status.GetProperty("status").GetString()=="checking");
         if (status.TryGetProperty("issue",out var issue)) return issue.GetString()!;
-        t.Call("credential",new {action="arm",model,session=t.Id,plan="go",stage,cap=1,confirmed=true,balanceOff=true},true);
+        t.Call("credential",new {action="arm",model,session=t.Id,plan="go",stage,cap=1,confirmed=true,balanceOff=true,
+            rechecked=stage is "smokeB" or "task" or "regression"},true);
         t.Route(model,handoff ?? [],true);
         return "armed";
     }
@@ -92,22 +93,31 @@ public sealed partial class GoContractTests
         Assert.NotEqual(requests[0].Session,requests[^1].Session);
         Assert.True(requests[2].RoleTool && requests[2].PrivateReturned);
         Assert.DoesNotContain(requests.Skip(3),r=>r.PrivateReturned);
+        Assert.Equal(8,server.Metadata.Count);
+        for (int i=0;i<4;i++)
+        {
+            var session=(i==3 ? requests[^1] : requests[0]).Session;
+            var probes=server.Metadata.Skip(2*i).Take(2).ToArray();
+            Assert.Equal(new[]{"/v1/models","/v1/usage"},probes.Select(r=>r.Path));
+            Assert.All(probes,p=>Assert.Equal(session,p.Session));
+        }
         Assert.Equal(13,secret.Reads); // four two-step checks + five inference attempts
         var export=AgentDesk.Export(t.Store,t.App.Identity)!;
         Assert.DoesNotContain("PRIVATE_FIXTURE",export);
         Assert.DoesNotContain(server.Expected,export);
         Assert.DoesNotContain(server.Expected,t.Call("connection",new {},true).GetRawText());
+        foreach (var path in new[]{"openai/v1/chat/completions","v1/models","v1/usage"})
         foreach (var omit in new[]{"user-agent","session"})
         {
             using var plain=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false});
-            using var bad=new HttpRequestMessage(HttpMethod.Post,new Uri(server.Endpoint,"openai/v1/chat/completions"));
+            using var bad=new HttpRequestMessage(path.StartsWith("openai",StringComparison.Ordinal) ? HttpMethod.Post : HttpMethod.Get,new Uri(server.Endpoint,path));
             if (omit!="user-agent") bad.Headers.UserAgent.ParseAdd("Longe/0.1");
             if (omit!="session") bad.Headers.Add("x-opencode-session","fixture");
-            bad.Content=new StringContent(Wire.Text(new{model}));
+            if (bad.Method==HttpMethod.Post) bad.Content=new StringContent(Wire.Text(new{model}));
             using var response=await plain.SendAsync(bad);
             Assert.Equal(400,(int)response.StatusCode);
         }
-        Assert.Equal(2,server.Rejections);
+        Assert.Equal(6,server.Rejections);
         t.Call("credential",new {action="clear"},true);
         Assert.Throws<DeskError>(()=>secret.Resolve());
     }

@@ -7,7 +7,8 @@ using Longe.LocalStorage;
 namespace Longe.Agent;
 
 internal sealed record GoAction(string Action,string? Secret=null,string? Plan=null,bool BalanceOff=false,
-    string? Model=null,string? Session=null,string? Stage=null,decimal Cap=0,bool Confirmed=false,bool Rechecked=false);
+    string? Model=null,string? Session=null,string? Stage=null,decimal Cap=0,bool Confirmed=false,bool Rechecked=false,
+    bool Resume=false);
 
 // Only the owner surface can arm a bounded job. Checking the account is a separate action,
 // makes no inference and sends no conversation. No credential is resolved on startup.
@@ -24,7 +25,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
     private readonly object gate=new();
     private string Marker=>Path.Combine(folder,"configured.json");
     private string status="unconfigured";
-    private string? issue,plan;
+    private string? issue,plan,checkedSession;
     private GoPrice[] catalogue=[];
     private GoWindows? windows;
     private GoPermit? armed;
@@ -71,7 +72,8 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
     public object Describe()
     {
         lock (gate) return new {available=secret.Available,status,issue,plan,destination=Api,windows,
-            models=catalogue.Select(p=>p.Model).ToArray(),armed=armed?.Price.Model,
+            models=catalogue.Select(p=>p.Model).ToArray(),calibration=new {first=First,second=Second},
+            armed=armed?.Price.Model,
             stage=armed?.Limit.Stage,until=armed?.Until,inFlight,meter=ledger.Summary()};
     }
 
@@ -96,17 +98,20 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
             if (request.Action=="arm")
             {
                 if (status!="verified" || windows==null || request.Plan!=plan || !request.BalanceOff ||
+                    request.Session!=checkedSession ||
                     !request.Confirmed || request.Cap is <=0 or >1) throw new DeskError("CHECK_ACCOUNT");
                 ledger.RequireSettled();
                 var selected=catalogue.SingleOrDefault(m=>m.Model==request.Model) ?? throw new DeskError("UNSUPPORTED");
                 var limit=GoLimit.For(request.Stage!);
                 var now=clock.GetUtcNow();
                 windows.Require(.000001m,now);
-                armed=new(Wire.Id(),Wire.RequireId(request.Session),selected,plan!,windows,limit,
+                var permit=new GoPermit(Wire.Id(),Wire.RequireId(request.Session),selected,plan!,windows,limit,
                     request.Cap,now.AddMinutes(10),request.Rechecked);
+                armed=ledger.Arm(permit,ConversationId(permit.Session),request.Resume);
                 return Describe();
             }
             windows=null;
+            checkedSession=null;
             catalogue=[];
             plan=null;
             if (request.Action=="save")
@@ -133,23 +138,29 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
             {
                 if (request.Plan is not ("go" or "go-plus" or "go-teams") || !request.BalanceOff)
                     throw new DeskError("BALANCE");
+                var selectedSession=Wire.RequireId(request.Session);
                 status="checking";
                 plan=request.Plan;
                 var token=stop.Token;
-                probe=Task.Run(()=>ProbeAsync(request.Plan,token));
+                probe=Task.Run(()=>ProbeAsync(request.Plan,selectedSession,token));
             }
             else throw new DeskError("BAD_INPUT");
             return Describe();
         }
     }
 
-    private HttpRequestMessage Request(HttpMethod method,string path,string? session)
+    // Use the same opaque partition for this conversation on every allowed route. No
+    // application name, path, user identifier or provider credential is sent as the header.
+    private string ConversationId(string session)=>Wire.Digest(new {app.Identity,
+        store=Wire.Hash(Wire.Utf8.GetBytes(app.Store)),Session=Wire.RequireId(session),provider="opencode-go"});
+
+    private HttpRequestMessage Request(HttpMethod method,string path,string session)
     {
         if (path is not ("v1/models" or "v1/usage" or "openai/v1/chat/completions")) throw new DeskError("DENIED");
         var message=new HttpRequestMessage(method,path);
         message.Headers.UserAgent.ParseAdd("Longe/"+(typeof(GoClient).Assembly.GetName().Version?.ToString() ?? "1.0"));
         message.Headers.ConnectionClose=true;
-        if (session!=null) message.Headers.Add("x-opencode-session",session);
+        message.Headers.Add("x-opencode-session",session);
         var bytes=secret.Resolve();
         try
         {
@@ -174,7 +185,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         throw new ModelError(code,false,after);
     }
 
-    private async Task<JsonElement> PublicDataAsync(string path,CancellationToken token)
+    private async Task<JsonElement> PublicDataAsync(string path,string session,CancellationToken token)
     {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -188,7 +199,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
                 {
                     timeout.Token.ThrowIfCancellationRequested();
                     if (closed) throw new DeskError("DENIED");
-                    request=Request(HttpMethod.Get,path,null);
+                    request=Request(HttpMethod.Get,path,ConversationId(session));
                     pending=http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
                 }
             },timeout.Token).ConfigureAwait(false);
@@ -248,19 +259,20 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         return windows;
     }
 
-    private async Task ProbeAsync(string tier,CancellationToken token)
+    private async Task ProbeAsync(string tier,string session,CancellationToken token)
     {
         try
         {
-            var models=await PublicDataAsync("v1/models",token).ConfigureAwait(false);
+            var models=await PublicDataAsync("v1/models",session,token).ConfigureAwait(false);
             var prices=models.GetProperty("data").EnumerateArray().Select(row=>Price(row,tier)).OfType<GoPrice>().ToArray();
             if (prices.Length==0 || prices.Select(p=>p.Model).Distinct().Count()!=prices.Length)
                 throw new DeskError("UNSUPPORTED");
-            var usage=await PublicDataAsync("v1/usage",token).ConfigureAwait(false);
+            var usage=await PublicDataAsync("v1/usage",session,token).ConfigureAwait(false);
             var checkedWindows=CheckWindows(usage,clock.GetUtcNow());
             lock (gate)
             {
                 if (closed || token.IsCancellationRequested) return;
+                checkedSession=session;
                 catalogue=prices;
                 windows=checkedWindows;
                 status="verified";
@@ -292,18 +304,30 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         lock (gate) return armed?.Price.Model==model && armed.Limit.Stage=="normal";
     }
 
+    private GoPermit Validate(string model,Turn turn)
+    {
+        Require(model,turn.Session,turn.Task);
+        var permit=armed!;
+        if (inFlight) throw new DeskError("CHECK_ACCOUNT");
+        if (permit.Limit.Stage.StartsWith("smoke",StringComparison.Ordinal) &&
+            (turn.Sources.Length!=0 || turn.Tools.Length!=0 || turn.Stage!=Stage.Answer ||
+             turn.Messages.Length!=2 || turn.Messages[0].Role!="system" || turn.Messages[1].Role!="user"))
+            throw new DeskError("BUDGET");
+        return permit;
+    }
+
+    // No keychain lookup, charge or I/O to the provider during admission.
+    internal void Preflight(string model,Turn turn,int estimated)
+    {
+        lock (gate) ledger.Check(Validate(model,turn),ConversationId(turn.Session),estimated);
+    }
+
     internal Task<Completion> SendAsync(string model,Turn turn,Action<string> display,CancellationToken token)
     {
         lock (gate)
         {
-            Require(model,turn.Session,turn.Task);
-            var permit=armed!;
-            if (inFlight) throw new DeskError("CHECK_ACCOUNT");
-            if (permit.Limit.Stage.StartsWith("smoke",StringComparison.Ordinal) &&
-                (turn.Sources.Length!=0 || turn.Tools.Length!=0 || turn.Stage!=Stage.Answer))
-                throw new DeskError("BUDGET");
-            var session=Wire.Digest(new {app.Identity,store=Wire.Hash(Wire.Utf8.GetBytes(app.Store)),
-                turn.Session,provider="opencode-go"});
+            var permit=Validate(model,turn);
+            var session=ConversationId(turn.Session);
             var payload=GoModel.Serialize(model,turn,permit.Limit.Output);
             token.ThrowIfCancellationRequested();
             var request=Request(HttpMethod.Post,"openai/v1/chat/completions",session);
@@ -324,6 +348,14 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         using var message=request;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(100));
+        var start=clock.GetTimestamp();
+        long? firstText=null;
+        long Elapsed()=>(long)clock.GetElapsedTime(start).TotalMilliseconds;
+        void Display(string text)
+        {
+            if (text.Length>0) firstText??=Elapsed();
+            display(text);
+        }
         try
         {
             using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token)
@@ -331,13 +363,13 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
             CheckResponse(response);
             if (response.Content.Headers.ContentType?.MediaType!="text/event-stream") throw new ModelError("BAD_STREAM");
             await using var body=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-            var reply=await GoStream.ReadAsync(body,permit.Price.Model,display,timeout.Token).ConfigureAwait(false);
-            ledger.Settle(permit,hold,reply.Usage,"settled");
+            var reply=await GoStream.ReadAsync(body,permit.Price.Model,Display,timeout.Token).ConfigureAwait(false);
+            ledger.Settle(permit,hold,reply.Usage,"settled",firstText,Elapsed());
             return reply;
         }
         catch (ModelError err)
         {
-            if (err.Usage!=null) ledger.Settle(permit,hold,err.Usage,"failed");
+            if (err.Usage!=null) ledger.Settle(permit,hold,err.Usage,"failed",firstText,Elapsed(),err.Code);
             throw;
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new ModelError("TIMEOUT"); }

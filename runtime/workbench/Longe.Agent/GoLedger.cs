@@ -36,7 +36,8 @@ internal sealed record GoPermit(string Id,string Session,GoPrice Price,string Pl
     GoLimit Limit,decimal Cap,DateTimeOffset Until,bool Rechecked);
 internal sealed record Charge(string Id,string Job,string Stage,string Model,string Plan,string Conversation,
     int ReservedInput,int ReservedOutput,decimal ReservedCost,decimal ReservedPoints,
-    Usage? Actual=null,decimal? Points=null,string State="pending");
+    Usage? Actual=null,decimal? Points=null,string State="pending",
+    DateTimeOffset? ReservedAt=null,long? FirstTextMs=null,long? ElapsedMs=null,string? Error=null);
 internal sealed record Charging(int Version,string Owner,Charge[] Rows);
 
 internal sealed class GoLedger(string root,string owner,TimeProvider clock)
@@ -67,18 +68,52 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
     internal object Summary()
     {
         var rows=Read().Rows;
-        return new {requests=rows.Length,
+        // W13. Local ordinals distinguish jobs, attempts and conversations. Do not
+        // export routing headers, credentials, prompts, application paths or traces.
+        var jobs=rows.Select(row=>row.Job).Distinct().ToList();
+        var sessions=rows.Select(row=>row.Conversation).Distinct().ToList();
+        var attempts=rows.Select((row,index)=>new
+        {
+            number=index+1,job=jobs.IndexOf(row.Job)+1,conversation=sessions.IndexOf(row.Conversation)+1,
+            row.Stage,row.Model,row.Plan,protocol="chat-completions",row.ReservedAt,row.ReservedInput,
+            row.ReservedOutput,row.ReservedPoints,row.State,row.Actual,row.Points,row.Error,
+            row.FirstTextMs,row.ElapsedMs,missing=row.Actual==null,
+            // A settled Go response with a nonzero balance charge is rejected in ReadUsage.
+            balanceCost=row.Actual!=null ? (decimal?)0 : null
+        }).ToArray();
+        return new {requests=rows.Length,attempts,
             input=rows.Sum(x=>x.Actual?.Input ?? x.ReservedInput),
             output=rows.Sum(x=>x.Actual?.Output ?? x.ReservedOutput),
             points=rows.Sum(x=>x.Points ?? x.ReservedPoints),
-            blocked=rows.Any(x=>x.State is "pending" or "blocked"),last=rows.LastOrDefault()};
+            blocked=rows.Any(x=>x.State is "pending" or "blocked")};
     }
 
-    internal Charge Reserve(GoPermit permit,string conversation,int estimated)
+    // G1 and G2 advance only after an explicit review. A regression handoff is a
+    // fresh consent, but inherits the previous job's request cap across restarts.
+    internal GoPermit Arm(GoPermit permit,string conversation,bool resume)
     {
-        using var lease=Own();
-        var book=Read();
-        var rows=book.Rows;
+        var rows=Read().Rows;
+        var stage=permit.Limit.Stage;
+        if (stage is "smokeB" or "task" or "regression" && !permit.Rechecked)
+            throw new DeskError("STAGE");
+        if (resume)
+        {
+            var prior=rows.LastOrDefault();
+            if (stage!="regression" || permit.Price.Model!=GoClient.Second ||
+                prior is not {Stage:"regression",State:"settled",Model:GoClient.First} ||
+                prior.Plan!=permit.Plan || prior.Conversation!=conversation)
+                throw new DeskError("STAGE");
+            permit=permit with {Id=prior.Job};
+        }
+        Preview(permit,conversation,1,rows);
+        return permit;
+    }
+
+    internal void Check(GoPermit permit,string conversation,int estimated) =>
+        Preview(permit,conversation,estimated,Read().Rows);
+
+    private Charge Preview(GoPermit permit,string conversation,int estimated,Charge[] rows)
+    {
         if (rows.Any(x=>x.State is "pending" or "blocked")) throw new DeskError("UNSETTLED");
         var now=clock.GetUtcNow();
         var price=permit.Price;
@@ -97,33 +132,50 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
         var batch=rows.Where(x=>(x.Stage=="normal")==(limit.Stage=="normal")).ToArray();
         var stage=batch.Where(x=>x.Stage==limit.Stage).ToArray();
         var spent=rows.Sum(x=>x.Points ?? x.ReservedPoints);
-        var tokens=batch.Sum(x=>(x.Actual?.Input ?? x.ReservedInput)+(x.Actual?.Output ?? x.ReservedOutput));
+        var inputs=batch.Sum(x=>x.Actual?.Input ?? x.ReservedInput);
+        var outputs=batch.Sum(x=>x.Actual?.Output ?? x.ReservedOutput);
+        var tokens=inputs+outputs;
         var count=stage.Count(x=>x.Job==permit.Id);
         var jobs=stage.Select(x=>x.Job).Append(permit.Id).Distinct().Count();
+        if (limit.Stage=="task" && (stage.Any(row=>row.Conversation!=conversation) ||
+            price.Model!=(jobs==4 ? GoClient.Second : GoClient.First))) throw new DeskError("STAGE");
         if (jobs>limit.Jobs || count>=limit.Requests || batch.Length>=90 ||
+            inputs+estimated>659456 || outputs+limit.Output>164864 ||
             tokens+estimated+limit.Output>824320 || spent+points>permit.Cap ||
             !permit.Rechecked && (spent>=permit.Cap*.80m || tokens>=824320*.80m || batch.Length>=72 ||
                 count>=limit.Requests*.80m)) throw new DeskError("BUDGET");
         permit.Windows.Require(spent+points,now);
-        var hold=new Charge(Wire.Id(),permit.Id,limit.Stage,price.Model,permit.Plan,conversation,
-            estimated,limit.Output,cost,points);
-        Save(book with { Rows=[..rows,hold] });
+        return new Charge(Wire.Id(),permit.Id,limit.Stage,price.Model,permit.Plan,conversation,
+            estimated,limit.Output,cost,points,ReservedAt:now);
+    }
+
+    internal Charge Reserve(GoPermit permit,string conversation,int estimated)
+    {
+        using var lease=Own();
+        var book=Read();
+        var hold=Preview(permit,conversation,estimated,book.Rows);
+        Save(book with { Rows=[..book.Rows,hold] });
         return hold;
     }
 
-    internal void Settle(GoPermit permit,Charge hold,Usage usage,string state)
+    internal void Settle(GoPermit permit,Charge hold,Usage usage,string state,
+        long? firstTextMs=null,long? elapsedMs=null,string? error=null)
     {
         using var lease=Own();
         var book=Read();
         if (book.Rows.LastOrDefault()!=hold || hold.State!="pending" || hold.Job!=permit.Id)
             throw new DeskError("UNSETTLED");
-        if (usage.Input<1 || usage.Output<0 || usage.Input>hold.ReservedInput ||
+        if (state is not ("settled" or "failed") || usage.Input<1 || usage.Output<0 ||
+            usage.Reasoning<0 || usage.Reasoning>usage.Output || usage.CacheRead<0 || usage.CacheRead>usage.Input ||
+            usage.Input>hold.ReservedInput || usage.Allowance<0 || usage.ListCost<0 ||
             usage.Output>hold.ReservedOutput || usage.BillingSource!=permit.Plan || usage.ListCost==null ||
             usage.ListCost>hold.ReservedCost || usage.Allowance==null || usage.Allowance>hold.ReservedCost ||
-            usage.Write1h+usage.Write5m>0) throw new DeskError("BILLING");
+            usage.Write1h!=0 || usage.Write5m!=0) throw new DeskError("BILLING");
         var points=usage.Allowance.Value*100m/permit.Price.Monthly;
         if (points>hold.ReservedPoints) throw new DeskError("BILLING");
-        book.Rows[^1]=hold with {Actual=usage,Points=points,State=state};
+        book.Rows[^1]=hold with {Actual=usage,Points=points,State=state,FirstTextMs=firstTextMs,
+            ElapsedMs=elapsedMs,Error=error is "REFUSAL" or "TRUNCATED" or "INVALID_TOOL_ARGUMENTS" or
+                "EMPTY_RESPONSE" ? error : null};
         Save(book);
     }
 }

@@ -27,6 +27,7 @@ internal interface IModel
     ModelProfile Profile { get; }
     bool AllowRetry => true;
     void Check(string session,string? task) { }
+    void Preflight(Turn turn) { }
     int Measure(Turn turn) => Wire.Utf8.GetByteCount(Wire.Text(turn));
     Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token);
 }

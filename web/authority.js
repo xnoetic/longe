@@ -17,7 +17,7 @@ const errors={
   EXPIRED:'本次预览已过期。请重新提议。', OFFLINE:'与宿主失去连接。请先核对已保存的结果。',
   UNSUPPORTED:'当前服务暂不支持所选模型或操作。', UNAVAILABLE:'此设备暂不支持系统选择器。可以手动填写路径。',
   AUTH:'凭据验证失败。', FORBIDDEN:'账户无权使用此服务或模型。', BUDGET:'请求超出已确认的额度。',
-  STAGE:'前一阶段还没有完整记录。', INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。'
+  STAGE:'请核对阶段、模型和会话，并明确复核上一阶段结果。', INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。'
 }
 const explain=e=>errors[e.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
 function node(tag,text,cls){
@@ -329,11 +329,30 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
       timer=setTimeout(()=>{if(!closed)run(connection)},550)
     } else if(config.status!=='unconfigured') {
       rows.push(plan.box,balance.box,
-        button('检查模型和额度',()=>update({action:'check',plan:plan.item.value,balanceOff:balance.item.checked})),
+        button('检查模型和额度',()=>update({action:'check',session,plan:plan.item.value,balanceOff:balance.item.checked})),
         node('p','只查询当前账户可用模型和额度，不发送会话内容。'))
     }
-    if(config.meter?.requests)rows.push(info('本机计量',config.meter.requests+' 次 · 输入 '+config.meter.input+
-      ' · 输出 '+config.meter.output+' · 套餐占额 '+config.meter.points.toFixed(5)+' 个百分点（含预留）'))
+    if(config.meter?.requests){
+      const meter=config.meter
+      rows.push(info('本机计量',meter.requests+' 次 · 输入 '+meter.input+
+        ' · 输出 '+meter.output+' · 套餐占额 '+meter.points.toFixed(5)+' 个百分点（含预留）'))
+      const exportUsage=button('导出用量记录',()=>{
+        const bytes=JSON.stringify({version:1,provider:'OpenCode Go',meter},null,2)
+        const url=URL.createObjectURL(new Blob([bytes],{type:'application/json'}))
+        const link=node('a')
+        link.href=url
+        link.download='Longe-模型用量.json'
+        link.click()
+        setTimeout(()=>URL.revokeObjectURL(url),2000)
+      })
+      rows.push(details('逐次用量',node('p','仅包含本机编号、时间、模型和计量等信息，不含密钥、原文、文件路径或请求头。'),
+        exportUsage,...meter.attempts.slice().reverse().map(item=>{
+          const actual=item.actual
+          const reading=actual?'输入 '+actual.input+'（缓存 '+actual.cacheRead+'） · 输出 '+actual.output+
+            '（含推理 '+actual.reasoning+'） · 套餐占用 '+actual.allowance+' 美元':'用量待核对 · 已预留 '+item.reservedPoints.toFixed(5)+' 个百分点'
+          return info('#'+item.number+' · '+item.model,reading)
+        })))
+    }
     if(config.meter?.blocked)rows.push(node('p',errors.UNSETTLED,'ownerProblem'))
     else if(config.status==='verified' && config.windows){
       const w=config.windows
@@ -343,6 +362,7 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
         ['smokeB','校准 B · 1 次 · 2,048 入 / 512 出'],
         ['task','任务验收 · 最多 4 次 · 每次 4,096 入 / 1,024 出'],
         ['regression','回归验收 · 最多 6 次 · 每次 8,192 入 / 2,048 出'],
+        ['resume','回归换模 · 用 B 接续上次 A，共用 6 次限额'],
         ['normal','日常任务 · 含重试最多 6 次 · 每次 8,192 入 / 2,048 出']
       ])
       const cap=field('本机累计套餐上限（百分点，最多 1）','1','number')
@@ -350,10 +370,12 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
       const ok=toggle('我已确认模型、计量和本次限额，允许下一项任务使用套餐。验收只使用合成项目。')
       const checked=toggle('已复核剩余用量和上一阶段结果，批准继续。')
       rows.push(info('当前已用', '5 小时 '+w.rolling+'% · 本周 '+w.weekly+'% · 本月 '+w.monthly+'%'),
-        chosen.box,stage.box,cap.box,node('p','批准后仍需返回模型选择并发送。验收任务不自动重试，用量缺失时暂停。'),
+        info('验收模型','A　'+config.calibration.first+' · B　'+config.calibration.second),
+        chosen.box,stage.box,cap.box,node('p','批准后仍需确认模型并发送。验收任务不自动重试，用量缺失时暂停。从校准 B 开始，每项验收都要先复核上一阶段。'),
         checked.box,ok.box)
       actions.push(button('批准一次任务',async()=>{
-        await call('credential',{action:'arm',session,model:chosen.item.value,stage:stage.item.value,
+        await call('credential',{action:'arm',session,model:chosen.item.value,
+          stage:stage.item.value==='resume'?'regression':stage.item.value,resume:stage.item.value==='resume',
           cap:Number(cap.item.value),balanceOff:balance.item.checked,plan:plan.item.value,
           confirmed:ok.item.checked,rechecked:checked.item.checked})
         await model()

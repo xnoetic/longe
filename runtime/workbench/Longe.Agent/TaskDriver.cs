@@ -241,6 +241,7 @@ public sealed partial class AgentDesk
                         job.Frame=0;
                         turn=job.NextTurn();
                         if (!Fits(job,turn)) throw new DeskError("CAPACITY");
+                        job.Model.Preflight(turn);
                         log.Append(job.Session,new Note("modelIntent",Task:job.Id,Step:step,
                             Model:job.Model.Profile.Id,Fingerprint:Wire.Digest(turn)));
                         Check(job);

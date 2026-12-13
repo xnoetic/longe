@@ -133,6 +133,21 @@ public sealed partial class GoContractTests(ITestOutputHelper output)
         Assert.False(meter.GetProperty("blocked").GetBoolean());
         Assert.Equal(80*all.Length,meter.GetProperty("input").GetInt32());
         Assert.Equal(22*all.Length,meter.GetProperty("output").GetInt32());
+        var attempts=meter.GetProperty("attempts").EnumerateArray().ToArray();
+        Assert.Equal(11,attempts.Length);
+        Assert.Equal(6,attempts.Select(x=>x.GetProperty("job").GetInt32()).Distinct().Count());
+        Assert.All(attempts,attempt=>
+        {
+            Assert.Equal(1,attempt.GetProperty("conversation").GetInt32());
+            Assert.False(attempt.GetProperty("missing").GetBoolean());
+            Assert.Equal(0m,attempt.GetProperty("balanceCost").GetDecimal());
+            Assert.True(attempt.GetProperty("elapsedMs").GetInt64()>=0);
+            Assert.Equal(10,attempt.GetProperty("actual").GetProperty("reasoning").GetInt32());
+        });
+        Assert.Contains(attempts,x=>x.TryGetProperty("firstTextMs",out var elapsed) &&
+            elapsed.GetInt64()<=x.GetProperty("elapsedMs").GetInt64());
+        foreach (var privateValue in new[]{t.Id,t.Root,decision,server.Expected,all[0].Session!})
+            Assert.DoesNotContain(privateValue,meter.GetRawText());
         var counts=samples.ToArray();
         Assert.Equal(all.Select(x=>x.Length),counts.Select(x=>x.Bytes));
         Assert.All(counts,x=>

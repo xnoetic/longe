@@ -500,6 +500,80 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
   assert.deepEqual(outside,[])
 })
 
+// Exercise the trusted controls with synthetic account state only. Real catalogue parsing,
+// transport, credential isolation and metering are separate loopback tests in GoContractTests.
+test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or touching a vault',
+  {timeout:60000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const page=await launch()
+  await install(page)
+  const desk=await openApp(page)
+  await desk.locator('#start').click()
+  await desk.locator('#input').waitFor()
+  const owner=dialog(page)
+  const first='deepseek-v4.1-flash',second='glm-5.3-flash'
+  const meter={requests:1,input:80,output:22,points:.00003,blocked:false,
+    attempts:[{number:1,job:1,conversation:1,stage:'regression',model:first,
+      actual:{input:80,output:22,reasoning:10,cacheRead:12,allowance:.00003}}]}
+  const actions=[]
+  let checked=false,session,submitted=0
+  page.on('request',req=>{
+    if(new URL(req.url()).pathname==='/api/service'&&req.postDataJSON().operation==='submit')submitted++
+  })
+  await page.route('**/api/authority',async route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='handoff'){session=input.session;return route.fallback()}
+    if(operation==='connection')return route.fulfill({json:{
+      available:true,status:checked?'verified':'unverified',plan:'go',
+      models:[first,second],calibration:{first,second},destination:'OpenCode Go',
+      windows:checked?{rolling:10,weekly:9,monthly:8}:null,meter
+    }})
+    if(operation==='credential'){
+      actions.push(input.action)
+      assert.ok(input.session===session&&input.balanceOff&&input.plan==='go'&&!input.secret)
+      if(input.action==='check')checked=true
+      else assert.ok(input.action==='arm'&&checked&&input.confirmed&&input.rechecked&&input.resume&&
+        input.stage==='regression'&&input.model===second&&input.cap===.75)
+      return route.fulfill({json:{}})
+    }
+    throw Error('Unexpected authority call')
+  })
+  await desk.locator('#model').click()
+  await button(owner,'管理模型连接').click()
+  await owner.getByText('逐次用量',{exact:true}).click()
+  await checkGeometry(page,390,740,true)
+  const waiting=page.waitForEvent('download')
+  await button(owner,'导出用量记录').click()
+  const file=await waiting
+  const path=join(temp,'usage.json')
+  await file.saveAs(path)
+  assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),{version:1,provider:'OpenCode Go',meter})
+  assert.deepEqual(actions,[])
+  await owner.getByLabel(/Use balance/).check()
+  await button(owner,'检查模型和额度').click()
+  await owner.getByLabel('本次限额',{exact:true}).selectOption('resume')
+  await owner.getByLabel('允许使用的模型').selectOption(second)
+  await owner.getByLabel(/本机累计套餐上限/).fill('0.75')
+  await owner.getByLabel(/Use balance/).check()
+  await owner.getByLabel(/已复核剩余用量/).check()
+  await owner.getByLabel(/我已确认模型/).check()
+  await button(owner,'批准一次任务').press('Enter')
+  assert.deepEqual(actions,['check'])
+  await button(owner,'批准一次任务').click()
+  const model=owner.getByLabel('下一次任务使用的模型')
+  await model.waitFor()
+  assert.equal(await model.inputValue(),second)
+  assert.deepEqual(actions,['check','arm'])
+  await button(owner,'确认使用').click()
+  await owner.getByRole('alert').filter({hasText:'外发范围'}).waitFor()
+  await page.keyboard.press('Escape')
+  await owner.waitFor({state:'hidden'})
+  assert.match(await desk.locator('#label').innerText(),/离线练习/)
+  assert.equal(submitted,0)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
 test('S-17 / thirty real close and reopen cycles with a long retained draft',
   {timeout:180000},async t=>{
   const {launch,errors,outside}=await entry(t)
