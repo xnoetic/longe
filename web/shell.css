@@ -84,7 +84,9 @@ header h1 { min-width:0;overflow-wrap:anywhere;margin-right:auto }
 #previous,#pending { padding:18px 0;justify-content:space-between;flex-wrap:wrap }
 #list>p { padding:40px 0;text-align:center }
 #note,.warning { padding:13px 16px;border-radius:10px;font-size:.9rem;margin-top:15px;background:#eff6f0;overflow-wrap:anywhere }
-.warning { background:#fff2eb;color:#8b3622 }
+#note.warning,.warning { background:#fff2eb;color:#8b3622 }
+#pending { gap:12px }
+#unanswered { flex:1;min-width:9em;overflow-wrap:anywhere }
 #health { max-width:800px;padding-top:35px }
 #health h2 { font-size:1.06rem;margin:26px 0 8px }
 #health h2:first-child { margin-top:0 }

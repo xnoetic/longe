@@ -252,10 +252,11 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   const update = revision(run,dir,'1.2.0')
   await selectFile(page,update,'升级「随记」',page.locator('#add'))
   await text(page,'#body','1.0.0 → 1.2.0')
-  let sends = 0, id
+  let sends = 0, id, peerId, peerSends = 0
   await page.route('**/api/actions',async route => {
-    sends++
-    id = route.request().postDataJSON().change.requestId
+    const command = route.request().postDataJSON().change
+    if (command.action === 'upgrade') { sends++; id = command.requestId }
+    else { assert.equal(command.action,'disable'); peerSends++; peerId = command.requestId }
     const reply = await route.fetch()
     assert.equal(reply.status(),200)
     assert.equal((await reply.json()).phase,'applied')
@@ -263,6 +264,51 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   })
   await confirm(page,'升级')
   await text(page,'#note','不可达')
+  // A-29 / S-7. This unresolved acknowledgement cannot disable the second app's controls.
+  await row(page,'随记').getByRole('button',{name:'核对'}).waitFor()
+  await text(page,'#unanswered','随记')
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
+  assert.equal(await page.locator('#add').isEnabled(),true)
+  await menu(page,'随记')
+  assert.equal(await page.locator('#body').getByRole('button',{name:'停用'}).count(),0)
+  await page.keyboard.press('Escape')
+  await menu(page,'待办')
+  await dialogAction(page,'停用')
+  await confirm(page,'停用')
+  await row(page,'待办').getByRole('button',{name:'核对'}).waitFor()
+  await text(page,'#unanswered','2 个应用')
+  assert.equal(peerSends,1)
+  assert.notEqual(peerId,id)
+  const peerDisabled = stateFor(run,'dev.longe.tasks')
+  assert.equal(peerDisabled.latest.requestId,peerId)
+  assert.equal(peerDisabled.state,'disabled')
+  await sizes(page,'reconcile',[1120,390,320])
+
+  // Reload with two lost replies. Only the second receipt is reachable.
+  const queried = []
+  await page.route('**/api/receipt/**',async route => {
+    const receiptId = new URL(route.request().url()).pathname.split('/').at(-1)
+    queried.push(receiptId)
+    if (receiptId === id) await route.abort('failed')
+    else await route.continue()
+  })
+  await page.reload({waitUntil:'domcontentloaded'})
+  await row(page,'待办').getByRole('button',{name:'启用'}).waitFor()
+  await row(page,'随记').getByRole('button',{name:'核对'}).waitFor()
+  await text(page,'#unanswered','随记')
+  assert.deepEqual(queried.slice().sort(),[id,peerId].sort())
+  assert.equal(sends,1)
+  assert.equal(peerSends,1)
+  await page.unroute('**/api/receipt/**')
+  await page.unroute('**/api/actions')
+  await row(page,'待办').getByRole('button',{name:'启用'}).click()
+  await approve(page,'启用')
+  await row(page,'待办').getByText('运行中').waitFor()
+  await text(page,'#unanswered','随记')
+  const afterPeer = stateFor(run,'dev.longe.tasks')
+  assert.equal(afterPeer.generation,beforeTasks.generation+1)
+  assert.equal(afterPeer.receiptCount,beforeTasks.receiptCount+2)
+  assert.equal(afterPeer.state,'active')
   await page.locator('#query').click()
   await text(page,'#note','已升级')
   assert.equal(sends,1)
@@ -273,7 +319,8 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   const atNine = stateFor(run)
   assert.equal(atNine.generation,9)
   assert.equal(atNine.receiptCount,atEight.receiptCount+1)
-  await page.unroute('**/api/actions')
+  await page.locator('#pending').waitFor({state:'hidden'})
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),afterPeer)
   await b.close()
   await editor.bringToFront()
   await text(editor,'#note','请复制')
@@ -321,13 +368,14 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   const result = stateFor(run)
   assert.equal(result.generation,10)
   assert.equal(result.receiptCount,18)
-  assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),afterPeer)
   assert.equal(context.serviceWorkers().length,0)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
   const evidence = { pass:true, tests:1, chrome:browser.version(), firstProfileMs:started.ms,
     alreadyUpMs:second.ms,restartMs:again.ms,externalRequests:outside.length,
     managementAppLoads:initialLoads,upgradeCalls:sends,applications:2,trialRequests,keyboardCancel:true,
+    independentReconciliation:true,restoredRequests:queried.length,peerDisableCalls:peerSends,
     observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
