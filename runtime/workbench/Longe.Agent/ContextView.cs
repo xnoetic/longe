@@ -4,7 +4,12 @@ namespace Longe.Agent;
 
 // S-11, S-12. The original journal is never rewritten. Build one disposable, destination-
 // bound view. No provider thinking, raw tool arguments, open tool halves, or drafts.
-internal sealed record HistoryItem(long Seq,string Kind,string Text);
+internal sealed record HistoryItem(long Seq,string Kind,string Text)
+{
+    // Local projection only. A handoff sends precisely the text shown in the chooser.
+    internal bool HasSources { get; init; }
+    internal bool NeedsInput { get; init; }
+}
 internal sealed record Condensed(string Text,long[] References,int Before,int After);
 internal static class ContextView
 {
@@ -14,7 +19,10 @@ internal static class ContextView
     {
         var start=s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0;
         return s.Events.Where(e=>e.Seq>start && CanShare(e) && !string.IsNullOrWhiteSpace(e.Item.Text))
-            .Select(e=>new HistoryItem(e.Seq,e.Item.Kind,e.Item.Text)).ToArray();
+            .Select(e=>new HistoryItem(e.Seq,e.Item.Kind,e.Item.Text)
+            {
+                HasSources=e.Item.Sources is {Length:>0}, NeedsInput=e.Item.Code=="NEEDS_INPUT"
+            }).ToArray();
     }
 
     internal static HistoryItem[] Select(Conversation s,long[] refs)
@@ -66,7 +74,9 @@ internal static class ContextView
         var result=new StringBuilder("历史摘录（原文按序号可查）");
         foreach (var row in goal)
         {
-            if (row.Kind is "published" or "approvedPlan" or "declined")
+            // R-10. A previously selected excerpt can contain a whole sequence of decisions.
+            // Never truncate it again or expand its references into unselected original text.
+            if (row.NeedsInput || row.Kind is "summary" or "plan" or "published" or "approvedPlan" or "declined")
                 result.Append($"\n#{row.Seq} {row.Text}");
             else
             {
@@ -74,6 +84,7 @@ internal static class ContextView
                 if (text.Length<row.Text.Length) text+="…";
                 result.Append($"\n#{row.Seq} {text}");
             }
+            if (row.HasSources) result.Append($"（材料见 #{row.Seq}）");
         }
         var body=result.ToString();
         int before=Wire.Utf8.GetByteCount(Wire.Text(Lines(goal)));

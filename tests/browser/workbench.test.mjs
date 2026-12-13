@@ -461,6 +461,45 @@ test('S-9 S-17 / keep the reading position, cancel a long stream and send the re
     retainedScroll:true}))
 })
 
+test('S-11 / compact in the installed app and inspect an original by keyboard',
+  {timeout:70000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch()
+  await install(page)
+  const desk=await openApp(page)
+  await desk.locator('#start').click()
+  await checkGeometry(page,702,587)
+  const input=desk.locator('#input')
+  const messages=[]
+  for(let n=1;n<=4;n++){
+    const text='第 '+n+' 项，核对会议规则。'+'材料 '.repeat(190)+'专属尾标 '+n
+    messages.push(text)
+    await input.fill(text)
+    await input.press('Enter')
+    await desk.locator('[data-kind=answer]').nth(n-1).waitFor()
+  }
+  await desk.locator('#compact').click()
+  const result=desk.locator('[data-kind=summary]')
+  await result.locator('summary').click()
+  await desk.locator('#hideError').click()
+  await desk.locator('#trace summary').click()
+  const visible=await desk.locator('#available').textContent()
+  const excerpt=await result.locator('pre').textContent()
+  assert.equal((visible.match(/#\d+/g)||[]).length,3)
+  assert.equal(await result.locator('option').count(),6)
+  assert.match(excerpt,/第 1 项/)
+  assert.doesNotMatch(excerpt,/专属尾标/)
+  assert.match(await desk.locator('#evidence').textContent(),/整理了 6 条记录.*字节（本机）/)
+  await checkGeometry(page,390,740)
+  await button(result,'查看原文').press('Enter')
+  const first=desk.locator('[data-kind=accepted]').first()
+  assert.equal(await first.evaluate(el=>document.activeElement===el),true)
+  assert.equal(await first.textContent(),messages[0])
+  assert.equal(await desk.locator('[data-kind=answer]').count(),4)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
 test('S-17 / thirty real close and reopen cycles with a long retained draft',
   {timeout:180000},async t=>{
   const {launch,errors,outside}=await entry(t)

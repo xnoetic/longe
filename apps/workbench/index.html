@@ -64,6 +64,9 @@ article.note+article.note{margin-top:-7px}
 article.done button{background:#fff;border:1px solid #ceded2;color:var(--green);margin-top:10px}
 article details{margin-top:9px;font-size:.86rem}
 article summary,details summary{cursor:pointer;font-size:.9rem;color:var(--muted);padding:5px 0}
+.original{margin-block:8px 12px;flex-wrap:wrap}
+.original select{min-height:40px;max-width:100%;padding:0 10px;border:1px solid var(--line);border-radius:8px;color:inherit;background:white;font:inherit}
+.original select:focus-visible,article:focus{outline:2px solid var(--focus);outline-offset:2px}
 #trace{margin-top:16px;padding:6px 0;border-top:1px solid var(--line)}
 #trace pre{font:.81rem/1.65 ui-monospace,monospace;color:#50524b;margin:8px 0}
 #live{margin-bottom:18px}
@@ -164,7 +167,7 @@ dialog .row{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--
   <section class="wrap" id="thread" hidden>
     <div id="record"></div>
     <section id="live" hidden><h3 id="streamTitle">Longe Agent</h3><pre id="stream"></pre></section>
-    <details id="trace" hidden><summary>过程与用量</summary><pre id="evidence"></pre></details>
+    <details id="trace" hidden><summary>过程与用量</summary><pre id="available"></pre><pre id="evidence"></pre></details>
   </section>
 </main>
 <section id="dock" class="wrap" aria-label="任务输入">
@@ -215,7 +218,8 @@ const causes={BAD_INPUT:'请核对输入。',DRAFT_CHANGED:'另一个窗口已�
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
   review:'文档提案',approvedPlan:'已接受计划',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执'}
-const stepLabels={running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
+const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',declined:'未采纳',published:'已发布',
+  route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
   tool:'工具请求',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
   issuing:'提交文档',receipt:'发布回执',unknown:'结果待核对',expired:'授权到期',notExecuted:'未执行',grant:'授权范围'}
 const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
@@ -273,6 +277,8 @@ function renderEvent(entry){
   const e=entry.item, doc=e.document
   if(stepLabels[e.kind]||e.usage){
     const pieces=['#'+entry.seq+'　'+(stepLabels[e.kind]||noteLabels[e.kind]||'步骤')]
+    if(e.kind==='summary')pieces.push('整理了 '+(e.references||[]).length+' 条记录')
+    if(e.kind==='toolInterrupted')pieces.push(e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知')
     if(e.step)pieces.push('步骤 '+e.step.split('/').slice(0,2).join(' / '))
     if(e.sources)for(const source of e.sources)pieces.push(source.name+' · '+source.digest)
     if(e.usage)pieces.push('输入 '+e.usage.input+' · 输出 '+e.usage.output+(e.code==='LOCAL_BYTES'?' 字节（本机）':' token'))
@@ -285,10 +291,35 @@ function renderEvent(entry){
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
   const block=node('article',null,type)
   block.dataset.kind=e.kind
+  block.id='event-'+entry.seq
+  block.tabIndex=-1
   if(['user','note'].includes(type)===false)block.append(node('h3',noteLabels[e.kind]))
   if(e.kind==='summary'){
     const details=node('details')
     details.append(node('summary','已整理上下文 · 原记录仍可查阅'),node('pre',e.text))
+    if(e.references?.length){
+      const row=node('div',null,'row original'), select=node('select')
+      select.setAttribute('aria-label','整理前的记录')
+      for(const seq of e.references){
+        const target=$('event-'+seq)
+        if(!target)continue
+        const option=node('option','#'+seq+' · '+(noteLabels[target.dataset.kind]||'原文'))
+        option.value=target.id
+        select.append(option)
+      }
+      if(select.length){
+        const open=node('button','查看原文','outline')
+        open.onclick=()=>{
+          const target=$(select.value)
+          if(!target)return
+          pinned=false
+          target.focus({preventScroll:true})
+          target.scrollIntoView({block:'start'})
+        }
+        row.append(select,open)
+        details.append(row)
+      }
+    }
     block.append(details)
   } else if(e.kind==='receipt'&&doc){
     block.append(node('pre',doc.target+'　·　'+doc.format))
@@ -314,6 +345,8 @@ function render(){
   $('entry').hidden=false
   $('phase').textContent=s.orphan?'上次执行已中断':phases[s.phase]||(s.external?'在线模型':'离线练习')
   $('label').textContent=s.label
+  const available=s.available.length?'当前模型可用的历史　'+s.available.map(n=>'#'+n).join('、'):'尚未交接历史'
+  if($('available').textContent!==available)$('available').textContent=available
   const info=[...s.sources.map(m=>m.name),s.target&&s.canWrite?'可提议修改 '+s.target:''].filter(Boolean)
   $('sourceInfo').replaceChildren(...info.map(label=>{
     const tag=node('span',label,label.startsWith('可提议')?'target':'')

@@ -67,6 +67,42 @@ public sealed class ContextTests
     }
 
     [Fact]
+    public void T11_RepeatedCompactionKeepsThePlanSourceAndOutstandingQuestion()
+    {
+        var s=new Conversation(Wire.Id());
+        void Add(Note n)=>s.Apply(new Entry(s.Seq+1,DateTimeOffset.UnixEpoch,n),Wire.Id());
+        void Ask(int i)=>Add(new("accepted","Question "+i+": "+new string('x',1200),
+            Request:Wire.Id(),Sources:[new(Wire.Id(),"not-for-handoff.txt",Wire.Id(),false,false)]));
+        Add(new("created"));
+        Ask(1);
+        Add(new("plan",new string('p',300)+" active decision D-0123456789abcdef"));
+        Add(new("approvedPlan","plan approved, no write"));
+        Ask(2);
+        Add(new("answer",new string('y',340)+" outstanding: check the timezone",Code:"NEEDS_INPUT"));
+        Ask(3);
+        Add(new("answer","third"));
+        for (int i=4;i<=6;i++)
+        {
+            var rows=ContextView.Authorized(s,0,[]);
+            var condensed=ContextView.Compact(s,rows);
+            Assert.Contains("active decision D-0123456789abcdef",condensed.Text);
+            Assert.Contains("plan approved, no write",condensed.Text);
+            Assert.Contains("outstanding: check the timezone",condensed.Text);
+            Assert.Contains("材料见 #2",condensed.Text);
+            Assert.DoesNotContain("not-for-handoff",condensed.Text);
+            Assert.Equal(rows[..^2].Select(row=>row.Seq),condensed.References);
+            Assert.True(condensed.After<condensed.Before);
+            Add(new("summary",condensed.Text,References:condensed.References));
+            var next=ContextView.Authorized(s,0,[]);
+            Assert.Equal(new[] {s.Seq,rows[^2].Seq,rows[^1].Seq},next.Select(r=>r.Seq));
+            Ask(i);
+            Add(new("answer","answer "+i));
+        }
+        Add(new("revoke"));
+        Assert.Empty(ContextView.Authorized(s,0,[]));
+    }
+
+    [Fact]
     public async Task T11_WindowThresholdAutoCompactsOrPreservesDraft()
     {
         var adapter=new Counter();

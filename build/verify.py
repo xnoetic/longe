@@ -104,7 +104,7 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 364)
+    passed = check_trx("workbench.trx", 365)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
@@ -114,7 +114,7 @@ def workbench():
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
     for method, expected in (("OrderingTests.RegressionOrder", 240), ("CrashTests.T07_", 11),
-                             ("ContextTests.T11_OneHundredTurns", 3)):
+                             ("ContextTests.T11_OneHundredTurns", 3), ("ContextTests.T11_Repeated", 1)):
         counts[method] = sum(("." + method) in name for name in names)
         if counts[method] != expected:
             raise ValueError(f"Incomplete {method} coverage: {counts[method]} != {expected}")
@@ -226,7 +226,7 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",5)):
+    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",6)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
     evidence["workbench"]["cycles"] = cycles["opens"]
@@ -275,7 +275,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 11):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 12):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence
