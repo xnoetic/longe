@@ -111,7 +111,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private Access View(Conversation s)
     {
         if (!access.TryGetValue(s.Id,out var view))
-            access[s.Id]=view=new Access(s.Workspace,s.Model,s.Seq);
+        {
+            // A purely local conversation can reconstruct its derived context. A file-backed
+            // or external session needs a fresh selection before any old text is transferred.
+            var boundary=s.Events.LastOrDefault(e=>e.Item.Kind is "grant" or "revoke" or "route");
+            var local=adapters.TryGetValue(s.Model,out var m) && !m.Profile.External &&
+                (boundary==null || boundary.Item.Kind=="revoke");
+            access[s.Id]=view=new Access(s.Workspace,s.Model,local ? boundary?.Seq ?? 0 : s.Seq);
+        }
         return view;
     }
     private IModel Adapter(string? model)=>model!=null && adapters.TryGetValue(model,out var m) ?

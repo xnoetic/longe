@@ -78,13 +78,17 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 71)
+    passed = check_trx("host.trx", 75)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
     binding = {row.attrib["testName"] for row in records
                if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
     if len(binding) < 5:
         raise ValueError("Missing A-33 injected service identity cases")
-    required = {"A33_HandoffCancelsTheOldConsumerOnly",
+    required = {"T19_OnlyDeclaredChannelsCanReachTheExactOperationSet",
+                "T01_T06_T19_ServicesRequireTheirLiveChannelAndDeclaredVersion",
+                "T01_IncludedAuthorityDoesNotChangeProfileTrustOrStartAnApp",
+                "T19_EnvelopeDoesNotWidenV1OrAcceptUnknownOrDuplicateServices",
+                "A33_HandoffCancelsTheOldConsumerOnly",
                 "A33_HandoffSharesEventInputsWithDsh",
                 "A33_HandoffReloadsTheTrustedFileAndRestoresAfterFailure"}
     actual = {row.attrib["testName"].split(".")[-1] for row in records
@@ -98,14 +102,21 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 82)
+    passed = check_trx("workbench.trx", 339)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
-                  "AgentDeskTests", "JournalTests", "GoContractTests"):
+                  "AgentDeskTests", "JournalTests", "GoContractTests",
+                  "OrderingTests", "ContextTests", "CrashTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
-    return {"passed": passed, "skipped": 0}
+    counts = {}
+    for method, expected in (("OrderingTests.RegressionOrder", 240), ("CrashTests.T07_", 11),
+                             ("ContextTests.T11_OneHundredTurns", 3)):
+        counts[method] = sum(("." + method) in name for name in names)
+        if counts[method] != expected:
+            raise ValueError(f"Incomplete {method} coverage: {counts[method]} != {expected}")
+    return {"passed": passed, "skipped": 0, "coverage": counts}
 
 
 def formal():

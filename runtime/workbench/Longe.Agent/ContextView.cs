@@ -32,13 +32,20 @@ internal static class ContextView
     {
         var rows=Candidates(s).Where(x=>x.Seq>from || handoff.Contains(x.Seq)).ToArray();
         var closed=new HashSet<long>();
+        var positions=new Dictionary<long,long>();
+        foreach (var row in rows)
+        {
+            var source=s.Events[checked((int)row.Seq-1)].Item.References;
+            positions[row.Seq]=row.Kind=="summary" && source is {Length:>0} ?
+                source.Min(x=>positions.GetValueOrDefault(x,x)) : row.Seq;
+        }
         foreach (var row in rows.Where(x=>x.Kind=="summary").Reverse())
         {
             // A covered summary still contributes its transitive references.
             var source=s.Events[checked((int)row.Seq-1)].Item.References ?? [];
             foreach (var seq in source.Where(no=>no<row.Seq)) closed.Add(seq);
         }
-        return rows.Where(x=>!closed.Contains(x.Seq)).ToArray();
+        return rows.Where(x=>!closed.Contains(x.Seq)).OrderBy(x=>positions[x.Seq]).ToArray();
     }
 
     internal static Line[] Lines(HistoryItem[] rows)=>rows.Select(x=>
@@ -71,7 +78,9 @@ internal static class ContextView
         var body=result.ToString();
         int before=Wire.Utf8.GetByteCount(Wire.Text(Lines(goal)));
         int after=Wire.Utf8.GetByteCount(Wire.Text(new[]{new Line("assistant",body)}));
-        if (after>=before || after>96*1024) throw new DeskError("NO_SAVING");
+        // Saving per-message JSON overhead alone cannot justify adding a longer summary.
+        if (after>=before || after>96*1024 || Wire.Utf8.GetByteCount(body)>=goal.Sum(x=>Wire.Utf8.GetByteCount(x.Text)))
+            throw new DeskError("NO_SAVING");
         return new(body,goal.Select(x=>x.Seq).ToArray(),before,after);
     }
 }

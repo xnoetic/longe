@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="../../cordis/src/Longe.LocalStorage/Longe.LocalStorage.csproj" />
     <InternalsVisibleTo Include="Longe.Agent.Tests" />
+    <InternalsVisibleTo Include="Longe.Agent.CrashFixture" />
     <InternalsVisibleTo Include="Formal.Replay.Tests" />
   </ItemGroup>
 </Project>

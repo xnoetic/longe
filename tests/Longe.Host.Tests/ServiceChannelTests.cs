@@ -114,6 +114,34 @@ public sealed partial class CenterScenarios
     }
 
     [Fact]
+    public void T19_OnlyDeclaredChannelsCanReachTheExactOperationSet()
+    {
+        var expected = new (bool Owner, string Service, string Methods)[]
+        {
+            (false, "sessions@1", "list create snapshot draft lookup"),
+            (false, "agent@1", "submit void stop compress reconcile"),
+            (true, "agent@1", "review decide"),
+            (true, "materials@1", "select grant revoke picker practice"),
+            (true, "documents@1", "editor publication"),
+            (true, "models@1", "connection credential handoff route"),
+        };
+        var count = 0;
+        foreach (var (owner, service, methods) in expected)
+            foreach (var method in methods.Split(' '))
+            {
+                Assert.Equal(service, ServiceProtocol.Required(method, owner));
+                Assert.Null(ServiceProtocol.Required(method, !owner));
+                count++;
+            }
+        Assert.Equal(count, ServiceProtocol.Operations.Count);
+        foreach (var method in new[] { "Decide", "decide ", "filesystem", "extension", "shell", "agent@2" })
+        {
+            Assert.Null(ServiceProtocol.Required(method, false));
+            Assert.Null(ServiceProtocol.Required(method, true));
+        }
+    }
+
+    [Fact]
     public void T19_EnvelopeDoesNotWidenV1OrAcceptUnknownOrDuplicateServices()
     {
         foreach (var invalid in new[] {

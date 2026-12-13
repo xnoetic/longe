@@ -91,7 +91,7 @@ internal sealed class TestSession : IAsyncDisposable
             }
             if (pending!=null && state.TryGetProperty("pending",out var p) && p.GetString()==pending)
                 return Call("review",new {session=Id,task=Current},true);
-            await Task.Delay(12,stop.Token);
+            await Task.Delay(5,stop.Token);
         }
     }
     internal JsonElement Decide(JsonElement preview,bool approve)=>Call("decide",new

@@ -160,6 +160,9 @@ public sealed partial class AgentDesk
                     if (s.Task!=job.Id || s.ReadOnly || !s.Busy) return;
                     foreach (var step in job.PendingTools)
                         log.Append(s,new Note("toolInterrupted",Task:job.Id,Step:step));
+                    if (job.Visible.Length>0 && job.Cancel.IsCancellationRequested && !closed &&
+                        View(s).Grant.Revision==job.Grant.Revision)
+                        log.Append(s,new Note("attemptFailed",job.Visible.ToString(),job.Id,Code:"CANCELLED",Step:job.Step));
                     if (s.Phase==JobState.Stopping)
                     {
                         Move(job,JobSignal.Halted,"stopped","已终止。");
@@ -278,6 +281,7 @@ public sealed partial class AgentDesk
                 log.Append(job.Session,new Note("tool","读取 "+source.Name,job.Id,Step:call.Key,Sources:[source]));
                 job.PendingTools.Add(call.Key);
             }
+            foreach (var call in calls) log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:call.Key));
             job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
         }
         // Run independent reads concurrently. Never let completion order reassign a correlation.

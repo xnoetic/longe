@@ -11,6 +11,7 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <ProjectReference Include="../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
+    <ProjectReference Include="../Longe.Agent.CrashFixture/Longe.Agent.CrashFixture.csproj" />
     <Using Include="Xunit" />
     <Content Include="../workbench/clip-cases.json" Link="clip-cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

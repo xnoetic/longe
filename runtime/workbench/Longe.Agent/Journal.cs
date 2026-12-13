@@ -173,6 +173,17 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
     internal void Recover(Conversation session)
     {
         if (!session.Busy || session.ReadOnly) return;
+        var steps=session.Events.Where(e=>e.Item.Task==session.Task && !string.IsNullOrEmpty(e.Item.Step))
+            .GroupBy(e=>e.Item.Step).Select(g=>(Step:g.Key,Items:g.Select(e=>e.Item.Kind).ToHashSet())).ToArray();
+        foreach (var (step,kinds) in steps)
+        {
+            if (kinds.Contains("tool") && !kinds.Overlaps(["toolResult","toolInterrupted"]))
+                Append(session,new Note("toolInterrupted",Task:session.Task,Step:step,
+                    Code:kinds.Contains("toolStarted") ? "TOOL_OUTCOME_UNKNOWN" : "TOOL_NOT_STARTED"));
+            if (kinds.Contains("modelIntent") && !kinds.Overlaps(["settled","attemptFailed","modelInterrupted"]))
+                Append(session,new Note("modelInterrupted",Task:session.Task,Step:step,
+                    Code:kinds.Contains("dispatch") ? "MODEL_OUTCOME_UNKNOWN" : "MODEL_NOT_STARTED"));
+        }
         var next=Decisions.Advance(session.Phase!.Value,JobSignal.Interrupt) ?? throw Broken();
         Append(session,new Note("interrupt","上次执行已中断。请先核对原操作。",session.Task,next,
             Code:"RESTART",Document:session.RecoveredDocument()));
@@ -197,7 +208,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
                     events=session.Events.Where(e=>e.Item.Kind!="draft").Select(e=>new
                     {
                         e.Seq,e.Time,e.Item.Kind,e.Item.Task,e.Item.Request,e.Item.Phase,e.Item.Model,
-                        e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document
+                        e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document,e.Item.References,e.Item.Step
                     })
                 };
                 var data=Wire.Text(projection);

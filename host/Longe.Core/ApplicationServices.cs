@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -33,16 +34,36 @@ internal static class ServiceProtocol
         (!grants.Contains("documents@1") || grants.Contains("materials@1") && grants.Contains("agent@1")) &&
         (!grants.Contains("models@1") || grants.Contains("agent@1"));
 
-    internal static string? Required(string method, bool owner) => (owner, method) switch
-    {
-        (false,"list" or "create" or "snapshot" or "draft" or "lookup") => "sessions@1",
-        (false,"submit" or "void" or "stop" or "compress" or "reconcile") => "agent@1",
-        (true,"review" or "decide") => "agent@1",
-        (true,"select" or "grant" or "revoke" or "picker" or "practice") => "materials@1",
-        (true,"editor" or "publication") => "documents@1",
-        (true,"connection" or "credential" or "handoff" or "route") => "models@1",
-        _ => null
-    };
+    // T19. One immutable method table is used for dispatch and the complete surface audit.
+    internal static readonly FrozenDictionary<(bool Owner, string Method), string> Operations =
+        new Dictionary<(bool, string), string>
+        {
+            [(false, "list")] = "sessions@1",
+            [(false, "create")] = "sessions@1",
+            [(false, "snapshot")] = "sessions@1",
+            [(false, "draft")] = "sessions@1",
+            [(false, "lookup")] = "sessions@1",
+            [(false, "submit")] = "agent@1",
+            [(false, "void")] = "agent@1",
+            [(false, "stop")] = "agent@1",
+            [(false, "compress")] = "agent@1",
+            [(false, "reconcile")] = "agent@1",
+            [(true, "review")] = "agent@1",
+            [(true, "decide")] = "agent@1",
+            [(true, "select")] = "materials@1",
+            [(true, "grant")] = "materials@1",
+            [(true, "revoke")] = "materials@1",
+            [(true, "picker")] = "materials@1",
+            [(true, "practice")] = "materials@1",
+            [(true, "editor")] = "documents@1",
+            [(true, "publication")] = "documents@1",
+            [(true, "connection")] = "models@1",
+            [(true, "credential")] = "models@1",
+            [(true, "handoff")] = "models@1",
+            [(true, "route")] = "models@1",
+        }.ToFrozenDictionary();
+
+    internal static string? Required(string method, bool owner) => Operations.GetValueOrDefault((owner, method));
 }
 
 public sealed partial class ApplicationCenter
