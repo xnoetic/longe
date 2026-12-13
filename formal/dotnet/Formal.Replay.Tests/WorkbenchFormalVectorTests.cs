@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-// Workbench R-2, R-3, R-6 and R-7. Include every denied pair and all invalid bindings.
+// Workbench R-2, R-3, R-6, R-7 and R-10. Include every denied pair and all invalid bindings.
 public sealed class WorkbenchFormalVectorTests
 {
     private const string FileName = "workbench-vectors.json";
@@ -30,6 +30,10 @@ public sealed class WorkbenchFormalVectorTests
             "job" => Label(Decisions.Advance(Read<JobState>("job"), Read<JobSignal>("signal"))),
             "operation" => Label(Decisions.Step(Read<OperationState>("phase"),
                 Read<OperationCommand>("command"), v.GetBoolean("valid"))),
+            "compact" => ContextView.Balanced(v.GetString("edges").Select(symbol =>
+                ((string?)char.ToUpperInvariant(symbol).ToString(),char.IsUpper(symbol)))) ? "paired" : "denied",
+            "restore" => ContextView.RecoverFrom(13,6,v.GetBoolean("external"),v.GetBoolean("bound"))
+                .ToString(System.Globalization.CultureInfo.InvariantCulture),
             _ => throw new InvalidDataException("Unknown workbench operation: " + op),
         };
         Assert.Equal(v.GetString("expected"), actual);
@@ -39,10 +43,12 @@ public sealed class WorkbenchFormalVectorTests
     public void EntireDomainsIncludingInvalidInputsAreReplayed()
     {
         var cases = FormalVectors.All(FileName);
-        Assert.Equal(291, cases.Count);
+        Assert.Equal(636, cases.Count);
         Assert.Equal(48, cases.Count(v => v.Op == "request"));
         Assert.Equal(81, cases.Count(v => v.Op == "job"));
         Assert.Equal(162, cases.Count(v => v.Op == "operation"));
+        Assert.Equal(341, cases.Count(v => v.Op == "compact"));
+        Assert.Equal(4, cases.Count(v => v.Op == "restore"));
         Assert.Equal(3, Enum.GetValues<RequestState>().Length);
         Assert.Equal(9, Enum.GetValues<JobState>().Length);
         Assert.Equal(9, Enum.GetValues<JobSignal>().Length);

@@ -1,5 +1,5 @@
 /-
-Workbench R-2/R-3/R-6/R-7. Decisions of a serialized writer, before any IO.
+Workbench R-2/R-3/R-6/R-7/R-10. Decisions of a serialized writer, before any IO.
 "valid" represents proof of the actor, snapshot, authority and target at this step.
 "published" and "absent" are authenticated receipts for this operation ONLY.
 The filesystem and the identity checks that produce these facts require their own tests.
@@ -152,5 +152,50 @@ theorem issued_at_most_once (es : List (Command × Bool)) (v : Bool) :
 
 theorem published_survives_stop (c : Command) (v : Bool) :
     step .published c v = none := by cases c <;> rfl
+
+/-- R-10. Project one invocation identity out of a possibly interleaved journal.
+A close is a result or an explicit interruption. Neither duplicates nor an orphan
+close may be hidden by compacting a later prefix. -/
+inductive PairState where
+  | absent | pending | paired | invalid
+  deriving DecidableEq
+
+abbrev Edge := Nat × Bool
+
+def observe (key : Nat) (s : PairState) (e : Edge) : PairState :=
+  if key != e.1 then s else
+  match s, e.2 with
+  | .absent, true => .pending
+  | .pending, false => .paired
+  | _, _ => .invalid
+
+def balanced (events : List Edge) : Bool :=
+  events.all fun edge => decide (events.foldl (observe edge.1) .absent = .paired)
+
+theorem compact_only_paired (events : List Edge) (edge : Edge)
+    (ok : balanced events = true) (member : edge ∈ events) :
+    events.foldl (observe edge.1) .absent = .paired := by
+  unfold balanced at ok
+  exact of_decide_eq_true ((List.all_eq_true.mp ok) edge member)
+
+theorem malformed_pair_stays_invalid (key : Nat) (events : List Edge) :
+    events.foldl (observe key) .invalid = .invalid := by
+  induction events with
+  | nil => rfl
+  | cons e rest ih =>
+    have same : observe key .invalid e = .invalid := by simp [observe]
+    rw [List.foldl_cons, same, ih]
+
+/-- Cold views carry no selection or file grant. Keep even local history strictly
+after the last revocation. A prior grant or route always requires new consent. -/
+def recoverFrom (last barrier : Nat) (external bound : Bool) : Nat :=
+  if external || bound then last else barrier
+
+theorem recovery_preserves_barrier (last barrier : Nat) (external bound : Bool)
+    (valid : barrier ≤ last) : barrier ≤ recoverFrom last barrier external bound := by
+  cases external <;> cases bound <;> simp [recoverFrom, valid]
+
+theorem external_history_requires_consent (last barrier : Nat) (bound : Bool) :
+    recoverFrom last barrier true bound = last := by simp [recoverFrom]
 
 end Formal.Workbench

@@ -157,7 +157,7 @@ def formal():
     workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
     inputs = json.loads(workbench)["vectors"]
     runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(inputs) != 291 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
+    if len(inputs) != 636 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
         raise ValueError("Incomplete or duplicate workbench replay")
     return {"passed":check_trx("model.trx", count + len(inputs)), "hostVectors":count,
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),

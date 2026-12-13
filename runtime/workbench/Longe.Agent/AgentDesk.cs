@@ -115,9 +115,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
             // A purely local conversation can reconstruct its derived context. A file-backed
             // or external session needs a fresh selection before any old text is transferred.
             var boundary=s.Events.LastOrDefault(e=>e.Item.Kind is "grant" or "revoke" or "route");
-            var local=adapters.TryGetValue(s.Model,out var m) && !m.Profile.External &&
-                (boundary==null || boundary.Item.Kind=="revoke");
-            access[s.Id]=view=new Access(s.Workspace,s.Model,local ? boundary?.Seq ?? 0 : s.Seq);
+            var external=!adapters.TryGetValue(s.Model,out var m) || m.Profile.External;
+            var start=ContextView.RecoverFrom(s.Seq,boundary?.Seq ?? 0,external,
+                boundary?.Item.Kind is "grant" or "route");
+            access[s.Id]=view=new Access(s.Workspace,s.Model,start);
         }
         return view;
     }

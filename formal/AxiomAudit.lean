@@ -49,3 +49,7 @@ import Formal
 #print axioms Formal.Workbench.unknown_never_retries
 #print axioms Formal.Workbench.issued_at_most_once
 #print axioms Formal.Workbench.published_survives_stop
+#print axioms Formal.Workbench.compact_only_paired
+#print axioms Formal.Workbench.malformed_pair_stays_invalid
+#print axioms Formal.Workbench.recovery_preserves_barrier
+#print axioms Formal.Workbench.external_history_requires_consent

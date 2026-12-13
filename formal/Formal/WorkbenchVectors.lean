@@ -111,8 +111,31 @@ def operations : List String :=
           [("phase", strJson name), ("command", strJson cmd), ("valid", boolJson valid)]
           (strJson (((step phase command valid).map phaseName).getD "denied"))
 
+-- Exhaust every interleaving over two invocation keys and up to four edges,
+-- including duplicates, close-before-open, missing outcomes and opposite order.
+def alphabet : List (String × Edge) :=
+  [("A", (0,true)), ("a", (0,false)), ("B", (1,true)), ("b", (1,false))]
+
+def words : Nat → List (String × List Edge)
+  | 0 => [("", [])]
+  | n+1 => (words n).flatMap fun (name, es) =>
+    alphabet.map fun (symbol,e) => (name ++ symbol, es ++ [e])
+
+def toolWindows : List String :=
+  (List.range 5).flatMap fun n =>
+    (words n).map fun (name, es) =>
+      vec "compact" ("edges-" ++ name) [("edges", strJson name)]
+        (strJson (if balanced es then "paired" else "denied"))
+
+def coldViews : List String :=
+  bits.flatMap fun external =>
+    bits.map fun bound =>
+      vec "restore" (boolJson external ++ "-" ++ boolJson bound)
+        [("external", boolJson external), ("bound", boolJson bound)]
+        (strJson (toString (recoverFrom 13 6 external bound)))
+
 def vectorFile : VectorFile :=
   { fileName := "workbench-vectors.json"
-    vectors := requests ++ jobs ++ operations }
+    vectors := requests ++ jobs ++ operations ++ toolWindows ++ coldViews }
 
 end Formal.Workbench

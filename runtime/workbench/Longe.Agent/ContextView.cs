@@ -13,6 +13,30 @@ internal sealed record HistoryItem(long Seq,string Kind,string Text)
 internal sealed record Condensed(string Text,long[] References,int Before,int After);
 internal static class ContextView
 {
+    // R-10. Check the journal prefix by invocation identity, even with parallel reads.
+    // A count alone would silently accept an orphan close and a duplicate registration.
+    internal static bool Balanced(IEnumerable<(string? Step,bool Registration)> events)
+    {
+        var calls=new Dictionary<string,bool>(StringComparer.Ordinal);
+        foreach (var (step,registration) in events)
+        {
+            if (string.IsNullOrEmpty(step)) return false;
+            if (registration)
+            {
+                if (!calls.TryAdd(step,false)) return false;
+            }
+            else
+            {
+                if (!calls.TryGetValue(step,out var settled) || settled) return false;
+                calls[step]=true;
+            }
+        }
+        return calls.Values.All(settled=>settled);
+    }
+
+    internal static long RecoverFrom(long latest,long barrier,bool external,bool bound) =>
+        external || bound ? latest : barrier;
+
     private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "answer" or "plan" or
         "approvedPlan" or "declined" or "published" or "summary";
     internal static HistoryItem[] Candidates(Conversation s)
@@ -64,13 +88,10 @@ internal static class ContextView
         if (session.Busy || session.ReadOnly || rows.Length<5) throw new DeskError("NO_SAVING");
         var goal=rows[..^2];
         var boundary=goal[^1].Seq;
-        var open=new HashSet<string>(StringComparer.Ordinal);
-        foreach (var e in session.Events.Where(e=>e.Seq<=boundary))
-        {
-            if (e.Item is {Kind:"tool",Step:not null}) open.Add(e.Item.Step);
-            if (e.Item is {Kind:"toolResult" or "toolInterrupted",Step:not null}) open.Remove(e.Item.Step);
-        }
-        if (open.Count!=0) throw new DeskError("TOOL_OPEN");
+        var calls=session.Events.TakeWhile(e=>e.Seq<=boundary)
+            .Where(e=>e.Item.Kind is "tool" or "toolResult" or "toolInterrupted")
+            .Select(e=>(e.Item.Step,e.Item.Kind=="tool"));
+        if (!Balanced(calls)) throw new DeskError("TOOL_OPEN");
         var result=new StringBuilder("历史摘录（原文按序号可查）");
         foreach (var row in goal)
         {
