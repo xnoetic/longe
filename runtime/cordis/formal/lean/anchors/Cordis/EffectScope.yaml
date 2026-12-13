@@ -1,0 +1,61 @@
+model: Cordis/EffectScope.lean
+reviewedAt: 13e3d6f5651c36d97ed58996df2b7dbb14f18d71
+anchors:
+- symbol: Cordis.EffectScope.TryRunWhileHierarchyActive(Action)
+  pathHint: src/Cordis/EffectScope.cs
+  role: guard
+  claims:
+  - markForest_eq_map
+  - disposeSteps_markTree
+  assumptions:
+  - root-to-leaf-lock-chain-requires-every-ancestor-active
+  normalizedSignatureHash: sha256:2a887d18bd2e1684a91caca83b053931b82a3a00d96214bf9d4c6b467251c3f2
+  normalizedBodyHash: sha256:1eacb170f9845cd16da895c3dddfc9c63fa636e88e8605ca5f523b55c3e8354a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.EffectScope.RequestDisposal
+  pathHint: src/Cordis/EffectScope.cs
+  role: transition
+  claims:
+  - markForest_eq_map
+  - forest_markForest
+  assumptions:
+  - first-disposal-marks-subtree-unloading-and-snapshots-effects
+  normalizedSignatureHash: sha256:88383ebae36636ca44317ce066fbd9095d332a5b47eedf14d02947d16bb63df0
+  normalizedBodyHash: sha256:52ec3a32cc623451c2d88f57a330a98a324a2267d3fbcfed553dbf3b5d8f6d1a
+  referencedSymbolsHash: sha256:dcdbf1f0e1a05c8a7fee9b30a13a75239d838bd2f5739f9212b5f471b0d9185f
+  disposition: mapped
+- symbol: Cordis.EffectScope.MarkTreeUnloadingLocked
+  pathHint: src/Cordis/EffectScope.cs
+  role: transition
+  claims:
+  - markForest_eq_map
+  assumptions:
+  - stops-descending-at-non-active-child-scope
+  normalizedSignatureHash: sha256:99c14dbc295c9b1531ad081656e32d1b882f74850e27aa58e314b52650e994eb
+  normalizedBodyHash: sha256:8857d7806d04820c5ebcfeebc3347c896e63e140dc438d6bf75b2def690f3753
+  referencedSymbolsHash: sha256:261a4b232a1de8883abee153d1049288495ccfb6e6c17169f6fc38dccf734dad
+  disposition: mapped
+- symbol: Cordis.EffectScope.DisposeCoreAsync
+  pathHint: src/Cordis/EffectScope.cs
+  role: transition
+  claims:
+  - forestStepsRev_eq
+  - disposeSteps_markTree
+  assumptions:
+  - lifo-children-then-dispose-event-then-own-disposers
+  normalizedSignatureHash: sha256:1ba7e44e4715f7de37605a2b3e19d339af38e7942c41213a678099f2090b096e
+  normalizedBodyHash: sha256:0add895bea56e9550c778041bd5bbbe231ee5f2bce13e50145a7127f691ec88d
+  referencedSymbolsHash: sha256:c69467b61452d7b3eda9a942f61669277ec7375d26959ed9b91c8bbc0e7df48f
+  disposition: mapped
+- symbol: Cordis.EffectScope.IsInlineCleanupWithin
+  pathHint: src/Cordis/EffectScope.cs
+  role: guard
+  claims:
+  - disposeSteps_markTree
+  assumptions:
+  - thread-static-cleanup-frame-identifies-synchronous-prefix
+  normalizedSignatureHash: sha256:5b281684d4bba8e7f301f2b8cd5bbaabaf76826ff1eaef0e80e333348c4ce47f
+  normalizedBodyHash: sha256:8bde9596e415737acb260da126432876147283d3e7c37b52ee9a8d17deee7bbe
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

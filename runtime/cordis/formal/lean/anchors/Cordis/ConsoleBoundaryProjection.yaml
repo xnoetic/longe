@@ -1,0 +1,185 @@
+model: Cordis/ConsoleBoundaryProjection.lean
+reviewedAt: 1358a6f8282f7a55aad10c019cccc7cf7e0d6ba9
+anchors:
+- symbol: Cordis.Console.ConsoleBoundaryProjection.Version
+  pathHint: src/Cordis.Console/ConsoleBoundaryProjection.cs
+  role: schema
+  claims:
+  - unknown_version_is_unsupported
+  assumptions:
+  - console-projection-version-is-compared-before-any-entry-is-trusted
+  normalizedSignatureHash: sha256:6d20213b2b5971c715e4a458d51568fb34eae88eef56e40203396e3270d40c15
+  normalizedBodyHash: sha256:3bcb9755e55c7edfeaa1e216972286a27109f0b5b6147384d48549cbb1762d5f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Console.ConsoleInvocationEvidenceSnapshot
+  pathHint: src/Cordis.Console/ConsoleBoundaryProjection.cs
+  role: schema
+  claims:
+  - absent_never_claims_not_retained
+  - unsupported_never_claims_not_retained
+  - available_reports_retention
+  assumptions:
+  - record-shape-with-explicit-availability-is-covered-by-console-projection-tests
+  normalizedSignatureHash: sha256:32de95fda4a34877bb7e677f76e7b124a97c18dfe6cfb60ed0b4aed969050856
+  normalizedBodyHash: sha256:ff684ac55c9871e08052fadf318d04c635ec5303086412f57f84595aec3d260f
+  referencedSymbolsHash: sha256:dadc54e3394424960ab7f399b72e08feb8acc53c0eacf435d8abfbeaf077684d
+  disposition: mapped
+- symbol: Cordis.Console.ConsoleApi.ProjectBoundary
+  pathHint: src/Cordis.Console/ConsoleApi.cs
+  role: transition
+  claims:
+  - absent_hides_entries
+  - unsupported_hides_entries
+  assumptions:
+  - unavailable-registry-is-rendered-as-explicitly-unavailable-not-as-an-empty-green-list
+  normalizedSignatureHash: sha256:dbb295ce7815108f352bd88d735766fb040c89cabce980cfcb8c0b9b42bc945d
+  normalizedBodyHash: sha256:1b00bc5b422799b75d31f1c2fd8e06aee952d2c7ee4405ba0bab601dc47b87d9
+  referencedSymbolsHash: sha256:cadff743ee497d1853352a99336bba23c54aeb5edf6070d0dc57f3c86bfb98a8
+  disposition: mapped
+- symbol: Cordis.Console.ConsoleApi.ProjectInvocationEvidenceAsync
+  pathHint: src/Cordis.Console/ConsoleApi.cs
+  role: transition
+  claims:
+  - absent_never_claims_not_retained
+  - unsupported_never_claims_not_retained
+  - available_reports_retention
+  assumptions:
+  - a-missing-evidence-source-yields-no-claim-not-a-history-not-retained-claim
+  normalizedSignatureHash: sha256:210d5cd705a2dbc83e7ced204051b88c9c4d9e84e88e5fa21474c2a05f5fe6cf
+  normalizedBodyHash: sha256:455569b825c85a5c6314bc8450c9af98bf13ee752528d873433fc2c4d9d2174f
+  referencedSymbolsHash: sha256:cadff743ee497d1853352a99336bba23c54aeb5edf6070d0dc57f3c86bfb98a8
+  disposition: mapped
+- symbol: Cordis.Console.ConsoleApi.BoundaryStateName
+  pathHint: src/Cordis.Console/ConsoleApi.cs
+  role: guard
+  claims: []
+  assumptions:
+  - pure-enum-to-wire-name-mapping-is-covered-by-console-projection-tests-and-not-a-state-transition
+  normalizedSignatureHash: sha256:33a8a1b65a61d19ef5de37b434f29521568ed0ec68d36b9eed2d659cf3370964
+  normalizedBodyHash: sha256:cd96409653c8f52606081c5efac5b56f83e2fa5c866ec9c57d19955cbe41ae98
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Web.CordisConsole.ConsoleInvocationEvidenceBridge.SnapshotAsync
+  pathHint: src/Longe.Web.CordisConsole/ConsoleInvocationEvidenceBridge.cs
+  role: transition
+  claims: []
+  assumptions:
+  - bounded-live-session-paging-is-outside-the-consumption-model-and-covered-by-real-C-sharp-bridge-tests-over-SessionQueryService
+  normalizedSignatureHash: sha256:36691715af2eb3f27d9e7c7b7b30b0b46d8178f749ab6fa391c0baa07b78a515
+  normalizedBodyHash: sha256:08e6073f282a2015bd4abb7ee69a10c890c1d82ca1c18fb26f2ae127cfefb0b8
+  referencedSymbolsHash: sha256:a36f8a01bd9ca9ed783e99a6b1be8a6ec576538426d3e6af1cd3633a5fbe993d
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Web.CordisConsole.ConsoleInvocationEvidenceBridge.Project
+  pathHint: src/Longe.Web.CordisConsole/ConsoleInvocationEvidenceBridge.cs
+  role: guard
+  claims:
+  - only_explicit_not_dispatched
+  - unrecognized_never_not_dispatched
+  - unknown_never_completed
+  - completed_keeps_delivery_axis
+  - old_rule_amplifies_unknown
+  - fixed_rule_keeps_unknown
+  - fixation_changes_unknown
+  assumptions:
+  - persisted-invocation-is-validated-before-trusting-enum-fields
+  normalizedSignatureHash: sha256:4076ef731980f2d26a9689afa558ba4e7fcf54f8f45976d2aefda6b2786c0dbc
+  normalizedBodyHash: sha256:2f3cb9d7c8534b1500d13c21f0fd036866b72c74647f399912ab43e49f119e3c
+  referencedSymbolsHash: sha256:15c3bc52ff9875cc82a1add39dbd6f2c891e201f18e66e638c2528ce80239968
+  disposition: mapped
+- symbol: Longe.Web.CordisConsole.ConsoleInvocationEvidenceBridge.ReadEnum
+  pathHint: src/Longe.Web.CordisConsole/ConsoleInvocationEvidenceBridge.cs
+  role: guard
+  claims: []
+  assumptions:
+  - strict-enum-name-reading-rejects-numbers-numeric-strings-and-combinations-and-is-covered-by-bridge-unit-tests
+  normalizedSignatureHash: sha256:e79181136688d64ec381c7981519027ecbf0131ae1ae192bba8f6662f902128d
+  normalizedBodyHash: sha256:3482b28a8580ac749a9bdf06b74446b8c3ecc623563f3145236afc6250942847
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Web.CordisConsole.ConsoleInvocationEvidenceBridge.ProjectionResult
+  pathHint: src/Longe.Web.CordisConsole/ConsoleInvocationEvidenceBridge.cs
+  role: schema
+  claims: []
+  assumptions:
+  - skip-parsed-unsupported-discriminator-is-covered-by-bridge-unit-tests
+  normalizedSignatureHash: sha256:a1a1aada868a48263fef75349301ad9775dea1f7f39f8ca02262060f8dbbaea4
+  normalizedBodyHash: sha256:9fc62dbdbb021e4a8435d58408ab4b8cd95c9cf15b75b41f8d6f38bff7f3b754
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: boundaryAvailability
+  pathHint: web/packages/longe/client-cordis-health/src/client/boundary-view.ts
+  language: typescript
+  role: guard
+  claims:
+  - absent_hides_entries
+  - unsupported_hides_entries
+  assumptions:
+  - ts-consumer-treats-absent-or-unsupported-projection-as-unusable
+  normalizedSignatureHash: sha256:a5010807a7cdace681f3e22f88ffeee0f025dbfaae064e8fdf2fc868e64d8cc1
+  normalizedBodyHash: sha256:a36c6225dfc80e82f3fa76d5650e7e8e1f65c06d4f040648e56b285e5eda308b
+  referencedSymbolsHash: sha256:dc19267dacbe770df52de588a54775b974067faf7afdeff10034f27fc0e7dc64
+  disposition: mapped
+- symbol: boundaryStateBadge
+  pathHint: web/packages/longe/client-cordis-health/src/client/boundary-view.ts
+  language: typescript
+  role: transition
+  claims:
+  - exposed_ok_only_from_ready
+  assumptions:
+  - only-ready-renders-the-ok-badge-in-the-ts-consumer
+  normalizedSignatureHash: sha256:13b06ec91c65a90b63d9ab87dcb4b9a1cdd93d82ec67907cc98d4a0da6606a5b
+  normalizedBodyHash: sha256:f62e40f51e9200ae0ffba7f18fcf7e28881cef5d3eeb61cab389e87365b906c8
+  referencedSymbolsHash: sha256:5a2e5b5f415768fc2963367f7ff1233f0009d69c835263fe0f1110b1edc839bf
+  disposition: mapped
+- symbol: evidenceAvailability
+  pathHint: web/packages/longe/client-cordis-health/src/client/boundary-view.ts
+  language: typescript
+  role: guard
+  claims:
+  - absent_never_claims_not_retained
+  - unsupported_never_claims_not_retained
+  assumptions:
+  - ts-consumer-keeps-history-retention-unknown-when-the-source-is-unavailable
+  normalizedSignatureHash: sha256:602e07d888551a9d093d6206c9397eb3c95f85625fed5e0c17d43fc8cee52789
+  normalizedBodyHash: sha256:553123a6478b087deba60d24daa6f2a72dc9318324775873fd361ce2d7c03762
+  referencedSymbolsHash: sha256:dc19267dacbe770df52de588a54775b974067faf7afdeff10034f27fc0e7dc64
+  disposition: mapped
+- symbol: evidenceEntryView
+  pathHint: web/packages/longe/client-cordis-health/src/client/boundary-view.ts
+  language: typescript
+  role: transition
+  claims:
+  - unrecognized_is_unknown_and_may_have_executed
+  - only_explicit_may_not_have_executed
+  assumptions:
+  - ts-consumer-maps-unrecognized-certainty-to-unknown-instead-of-not-dispatched
+  normalizedSignatureHash: sha256:5c31175f3669cf583c6a368e3c448759828178e67476db7f46d2ea98235625f5
+  normalizedBodyHash: sha256:186480349ebccc58d9a1c39bb039537e084a55142e0740548b17fd024e1b2afe
+  referencedSymbolsHash: sha256:803abccb7ae76743b2e787c481ece326e8ae539669ab6dcfe3e66ae87c1ce1b0
+  disposition: mapped
+- symbol: evidenceBoundaryStatus
+  pathHint: web/packages/longe/client-cordis-health/src/client/boundary-view.ts
+  language: typescript
+  role: transition
+  claims:
+  - link_current_all_equal
+  - current_implies_all_known_equal
+  - none_field_not_current
+  - differing_epoch_not_current
+  - changed_token_same_mount_is_stale
+  - same_known_fields_is_current
+  - missing_mount_is_unverified
+  - second_wasm_package_is_current
+  - second_wasm_package_order_irrelevant
+  - ambiguous_wasm_mount_is_unverified
+  - unmatched_wasm_mount_is_stale
+  - old_first_match_misjudges_second_wasm_package
+  - fixed_rule_judges_second_wasm_package
+  - fixation_changes_wasm_association
+  assumptions:
+  - candidate-array-order-must-not-change-the-association-verdict
+  normalizedSignatureHash: sha256:69ce118281a8867a78791acb76a9b5aee822b0aa277225555a0f755dbc8644c2
+  normalizedBodyHash: sha256:dab591503a328226bfe1c7679739aa73956eba048b9f4e8542a23ddb37e7d003
+  referencedSymbolsHash: sha256:c99468b7ff1241f21020e38495530752298559359b1aebf22fbf5a5d54a1d72f
+  disposition: mapped

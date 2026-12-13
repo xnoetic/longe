@@ -1,0 +1,64 @@
+model: Cordis/Inspect.lean
+reviewedAt: 4766dd0aa50bdc30ead0105bce7ecbc328d47d08
+anchors:
+- symbol: Longe.Extensions.CordisExtensionsPlugin.Apply
+  pathHint: src/Longe.Extensions/CordisExtensionsPlugin.cs
+  role: transition
+  claims:
+  - sdk_read_only
+  assumptions:
+  - inspect-only-returns-before-dynamic-service-registration
+  normalizedSignatureHash: sha256:af6be6ec36aab0c66eaf2649ca8e2d545dc902d5c9d6c349ddc77e6cf9bb9b81
+  normalizedBodyHash: sha256:7f4fdf5ced34c2fae65c01c32329a835cd90aabfbf5708995028e02ad7dc414d
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Extensions.CordisExtensionsPlugin.InspectTool
+  pathHint: src/Longe.Extensions/CordisExtensionsPlugin.cs
+  role: transition
+  claims:
+  - empty_lists
+  - invalid_never_dispatches
+  assumptions:
+  - json-schema-and-provider-validation-are-trusted
+  normalizedSignatureHash: sha256:9942907f16eadfc48f9cf758d899c650c1b85d13bdb517b1e19c574266b96d9d
+  normalizedBodyHash: sha256:792983df636c6cdece6004825178d852d1b501ab2b125bf7e78de51c84341fbc
+  referencedSymbolsHash: sha256:7314194cfa59591c229c9f0966ef0bde0c0ff56f1f1485b289a1327b1c5bfc86
+  disposition: mapped
+- symbol: Longe.Extensions.CordisInspectRegistry.ResolveClientQuery
+  pathHint: src/Longe.Extensions/CordisInspectRegistry.cs
+  role: transition
+  claims:
+  - wrong_owner_or_request
+  - failure_does_not_claim
+  - at_most_once
+  - old_replacement_claims
+  assumptions:
+  - exact-agent-and-request-are-required
+  normalizedSignatureHash: sha256:cf2ae829b961639b4488a5032f26c1af4b81bcdfdfa8c2df19c8de203b00ed10
+  normalizedBodyHash: sha256:7f3df1093721e55b2b82913d0358f50e4642bbc9d51e3517d2313138aff7434c
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Extensions.CordisInspectRegistry.QueryClientAsync
+  pathHint: src/Longe.Extensions/CordisInspectRegistry.cs
+  role: transition
+  claims:
+  - offline_client_fails
+  - withdrawn_not_claimable
+  assumptions:
+  - query-id-is-fresh-timeout-eventually-fires
+  normalizedSignatureHash: sha256:375e3509d52796261c79b2c51e4f09ccadb8d5401942a069eac6e55f691da853
+  normalizedBodyHash: sha256:5fce4e72843d1fb72c1294c6d0c53291ea3f61fa936475989568593781eb0308
+  referencedSymbolsHash: sha256:d3eb90ec9347abe625c6b74367db5a23394f97fbd96a8a2de0d468d7ea36b85b
+  disposition: mapped
+- symbol: Longe.Web.Client.DynamicRunnerRemoteFace.Handlers
+  pathHint: src/Longe.Web.Client/DynamicRunnerRemoteFace.cs
+  role: transition
+  claims:
+  - live_child_can_reply
+  - old_child_times_out
+  assumptions:
+  - registry-supplies-only-live-instances
+  normalizedSignatureHash: sha256:d128d0b4ce739cc685e1147759a36213befc1d1bdaef18d7ac23e512ede5c608
+  normalizedBodyHash: sha256:0076c7aba6985008f851e7f6f529acce3e5de654c39f7de4c6a432edabbeff86
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

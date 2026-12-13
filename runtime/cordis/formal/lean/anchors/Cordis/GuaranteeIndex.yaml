@@ -1,0 +1,126 @@
+model: Cordis/GuaranteeIndex.lean
+reviewedAt: 1a6526a6f15a749322585f5c5614c96f7d4efce2
+anchors:
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Checker_accepts_shipped_index
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims:
+  - honest_passes_fixed_rule
+  assumptions:
+  - evidence-anchor-runs-the-real-node-checker-on-the-shipped-index-not-a-production-implementation-anchor
+  normalizedSignatureHash: sha256:466ea006728af8ddcdacc120d1bdf8c8efa1d55ea5769a49ad1abb9848500edc
+  normalizedBodyHash: sha256:9e6e6e6b4d90e62e6b6beff2d0c3fd9fae3388f6bb9f6dd85e441ae9846cd4d5
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Checker_rejects_empty_backlink_ids
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims:
+  - empty_backlink_fails
+  - dangling_backlink_fails
+  - fixed_pass_backlinks_nonempty_registered
+  assumptions:
+  - evidence-anchor-runs-the-real-node-checker-on-a-mutated-index
+  normalizedSignatureHash: sha256:0bcb3cffb48a5a40a87a238a0a078da97c1359b0bb6489143db2c11dfdf0a938
+  normalizedBodyHash: sha256:0d06a1de405be10bf75138b87bdbbac475cb018aa55e090a37d168ec400f9532
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Checker_rejects_blank_na_reason
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims:
+  - blank_reason_fails
+  - na_without_reason_fails
+  assumptions:
+  - evidence-anchor-runs-the-real-node-checker-on-a-mutated-index
+  normalizedSignatureHash: sha256:fa6bcb02f1f4fd82af6ed403f27519a47fb457801b723c37aeea80136748ebc5
+  normalizedBodyHash: sha256:40d9b95c5dda0c707e00416a73f04005afa8fcb20fc4cc4b40a0ea4dc4fdf62b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Checker_rejects_nbsp_only_na_reason
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims:
+  - nbsp_reason_passes_old_whitespace_rule
+  - nbsp_reason_fails_fixed_whitespace_rule
+  - oldIsWs_nbsp_is_false
+  assumptions:
+  - evidence-anchor-runs-the-real-node-checker-on-a-mutated-index-with-a-single-nbsp-na-reason
+  normalizedSignatureHash: sha256:f3f753744a1f52abed60ceb51e1ad1960a8e919c50adb0082139a59a52f075d9
+  normalizedBodyHash: sha256:513aa6cf38edf3a9772c54fd348543eca4764801ffb59f6f4b87eecf4ab8a68b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Checker_accepts_nel_only_na_reason
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims:
+  - nel_reason_passes_fixed_rule
+  - nel_is_not_trim_ws
+  - zwsp_reason_passes_fixed_rule
+  - zwsp_is_not_trim_ws
+  assumptions:
+  - evidence-anchor-runs-the-real-node-checker-on-a-mutated-index-with-a-single-nel-na-reason
+  normalizedSignatureHash: sha256:ffe5feacbcb15ee80dffd5db8fb3253e3c53a19fa08c6e1f88e394a54717f728
+  normalizedBodyHash: sha256:49f168967eec0feb14e1143bcdf8fdc3ef05a76d7df3b04040167b659a52e5c3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Checker_rejects_blank_blocked_note
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims:
+  - blank_blocked_note_fails
+  - blocked_without_note_fails
+  assumptions:
+  - evidence-anchor-runs-the-real-node-checker-on-a-mutated-index
+  normalizedSignatureHash: sha256:b27709a7416ba97a5b6e96f701583d595f97d127e2fdc72ea757c89cfd44142f
+  normalizedBodyHash: sha256:69b7bffb3c4e24d3fc5ca9fe3a1b3281d542406dedaf309d5dca58080bf6409d
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Checker_rejects_deleted_required_adapter_row_with_cells_kept
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims:
+  - dangling_adapter_row_fails
+  - fixed_pass_declares_required_adapters
+  - fixed_pass_cell_keys_reference_declared_axes
+  assumptions:
+  - evidence-anchor-runs-the-real-node-checker-on-a-mutated-index
+  normalizedSignatureHash: sha256:26f00fe839cd21a6787354e7900c5c318b84717e4bc4f98040c9c49a0887b19d
+  normalizedBodyHash: sha256:c053b0216aad818c656a4a23a11e293bbf4b6be4dcc223ea3fcab730695eb8c5
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Checker_rejects_deleted_required_adapter_row_and_cells
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims:
+  - escape_passes_old_rule
+  - escape_fails_fixed_rule
+  - fixed_pass_implies_old_pass
+  - fixed_pass_keeps_required_cells
+  assumptions:
+  - evidence-anchor-runs-the-real-node-checker-and-guards-the-required-adapter-and-union-completeness-checks-against-removal
+  normalizedSignatureHash: sha256:4d757fd62bc90d2ed9f319a14fe3b51b42baef98b90bf1dc9b7a63f74e304407
+  normalizedBodyHash: sha256:1de0d66984278eceea609229d46dc2c87444bd7f352837eda7bd5305bbec872c
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Checker_rejects_missing_frozen_platform
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims:
+  - frozen_platform_subset_fails
+  assumptions:
+  - evidence-anchor-runs-the-real-node-checker-on-a-mutated-index
+  normalizedSignatureHash: sha256:9a468ed80a9484f620bbda042010760f1b8c6c93ff7b8d175808a64f13706eb2
+  normalizedBodyHash: sha256:7cc33223d1d59db09601068c26048b99b775a8d33317b83742b892fb42c6c363
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Evidence.Tests.CordisGuaranteesCheckerBridgeTests.Harness_drains_filled_stderr_without_deadlock
+  pathHint: tests/Longe.Evidence.Tests/CordisGuaranteesCheckerBridgeTests.cs
+  role: evidence
+  claims: []
+  assumptions:
+  - controlled-fixture-fills-the-os-pipe-buffer-and-does-not-carry-checker-semantics
+  normalizedSignatureHash: sha256:aec7e6364fc7cdae6c973dfe1e3257156f4e0f31bdfa696dd30935bcf545674f
+  normalizedBodyHash: sha256:05566a1cedea07c329b7fae66616fd93a70bfd6f1fecccc053cafd1b50de2b63
+  referencedSymbolsHash: sha256:2d07f09c0856f7e82c3c27f05c3e43260bbfc31d9eb56d7b16ad96899141c07a
+  disposition: mapped

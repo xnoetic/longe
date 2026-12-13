@@ -1,0 +1,60 @@
+model: Cordis/Supervision.lean
+reviewedAt: 13e3d6f5651c36d97ed58996df2b7dbb14f18d71
+anchors:
+- symbol: Cordis.Supervision.LifecycleSupervisorPlugin.Supervisor.Record
+  pathHint: src/Cordis.Supervision/LifecycleSupervisorPlugin.cs
+  role: transition
+  claims:
+  - applyHealth_preserves_faulted
+  - record_preserves_faulted
+  assumptions:
+  - faulted-health-state-is-monotonic-until-explicit-recovery
+  normalizedSignatureHash: sha256:1c9de5a49bf6a7af4a52a0ab354f7f3fdcc131633532cf3786e4ac1dd71809ea
+  normalizedBodyHash: sha256:8654899d9266f13b731fdb59b2e42d8061313ff4e5aeaa5f0039cdceda29b765
+  referencedSymbolsHash: sha256:542e27e49da3e712f2d5187e22ff425c8b7b8b4f5a94bf6b12f5dec32574481b
+  disposition: mapped
+- symbol: Cordis.Supervision.LifecycleSupervisorPlugin.Supervisor.ApplyCurrentHealthLocked
+  pathHint: src/Cordis.Supervision/LifecycleSupervisorPlugin.cs
+  role: transition
+  claims:
+  - applyHealth_preserves_faulted
+  - apply_preserves_faulted
+  assumptions:
+  - health-transition-computed-under-supervisor-gate
+  normalizedSignatureHash: sha256:540797fb41223116f304cdbb13cf1bc8eca6e547e4f8edf04d2a59c403316226
+  normalizedBodyHash: sha256:5983ce03677ce423248aef754a40988019fb526d0085979a8182fe12952eb29f
+  referencedSymbolsHash: sha256:68b149237f91a0938be0ad8da3a1cb665c8ab048eaf4f9fcf4124d0e78841579
+  disposition: mapped
+- symbol: Cordis.Supervision.LifecycleSupervisorPlugin.RecordError
+  pathHint: src/Cordis.Supervision/LifecycleSupervisorPlugin.cs
+  role: transition
+  claims:
+  - recordError_preserves_faulted
+  assumptions:
+  - internal-error-events-recorded-into-supervisor-ledger
+  normalizedSignatureHash: sha256:04c7514d7531e461a5ea395c58012cb9fc252677644dd710ce894d04217c21ac
+  normalizedBodyHash: sha256:f9966510f93304fe05bc66a3cf4b0a2dcd66543fa3835ccc81dde9c9e26a9000
+  referencedSymbolsHash: sha256:75bc5103bcc0f37a18bc69d4b302d75c7e0236230a924e21cf4080264cb7076a
+  disposition: mapped
+- symbol: Cordis.Supervision.LifecycleSupervisorPlugin.RecordFiberFailure
+  pathHint: src/Cordis.Supervision/LifecycleSupervisorPlugin.cs
+  role: transition
+  claims:
+  - recordFiberFailure_preserves_faulted
+  assumptions:
+  - fiber-crash-transitions-supervised-health
+  normalizedSignatureHash: sha256:3ffb4eb7980438d60793757049662c1efaf4d2d7ca97b288ce423634f5e0caaa
+  normalizedBodyHash: sha256:0cddd3a8860fc786d4287bfacb907bd553d2ae5b5f13074b87479b2d83127575
+  referencedSymbolsHash: sha256:75bc5103bcc0f37a18bc69d4b302d75c7e0236230a924e21cf4080264cb7076a
+  disposition: mapped
+- symbol: Cordis.Supervision.LifecycleSupervisorPlugin.DeliveryTarget.Offer
+  pathHint: src/Cordis.Supervision/LifecycleSupervisorPlugin.cs
+  role: transition
+  claims:
+  - apply_preserves_faulted
+  assumptions:
+  - bounded-subscriber-queue-Serializes-health-notifications
+  normalizedSignatureHash: sha256:d51dd897914f6e90a4bd9b79405d1b3fb003cd23fb5db597549dab5e24e359dd
+  normalizedBodyHash: sha256:1384576b83980839417b0f4c9a6862b12018bcb2b219e9f176f7d38509e44da1
+  referencedSymbolsHash: sha256:2e5e8d02d060ea9de7e8dd448bff6237d8a3ce2f01c1041fc066ee913e5ddb1b
+  disposition: mapped

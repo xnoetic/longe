@@ -1,0 +1,19 @@
+<Project>
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/TestEnvironmentIsolation.cs"
+             Link="TestSupport/TestEnvironmentIsolation.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/TestBuildConfiguration.cs"
+             Link="TestSupport/TestBuildConfiguration.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseOwnerOnlyTempDirectory)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/OwnerOnlyTempDirectory.cs"
+             Link="OwnerOnlyTempDirectory.cs" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src/Longe.LocalStorage/Longe.LocalStorage.csproj"
+                      Condition="'$(MSBuildProjectName)' != 'Longe.LocalStorage.Tests'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseEventually)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/Eventually.cs"
+             Link="TestSupport/Eventually.cs" />
+    <Using Include="Longe.TestSupport.Eventually" Static="true" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,110 @@
+model: Cordis/LifecycleFlow.lean
+reviewedAt: d0f94d41857bf2cb15c2d957f8aa5cf72617e597
+anchors:
+- symbol: Cordis.LifecycleFlow.EnterScopeCleanup
+  pathHint: src/Cordis/LifecycleFlow.cs
+  role: transition
+  claims:
+  - enterScopeCleanup_is_inlineSelf
+  - exitInline_transitions_inline_to_yielded
+  - forked_child_sees_yielded_not_inline
+  - disposeScopeCleanup_expires_inherited_child
+  assumptions:
+  - pushes-both-thread-static-inline-frame-and-async-local-active-frame
+  normalizedSignatureHash: sha256:3726abf7b2fda1afa65099122f465041e2c4fa905199c0f9a5cb3b94146f650b
+  normalizedBodyHash: sha256:36d0ec96d1a1c15f15ca02581e28579d37f4ee68bcec3a88da3c012da7a70850
+  referencedSymbolsHash: sha256:5b27bccd1b554a3a2270d27d56baa0eaa1008d961ea52808df043f0c9db2a32e
+  disposition: mapped
+- symbol: Cordis.LifecycleFlow.ScopeCleanupLease.ExitInline
+  pathHint: src/Cordis/LifecycleFlow.cs
+  role: transition
+  claims:
+  - exitInline_transitions_inline_to_yielded
+  - causal_service_cleanup_respects_exact_subtree_boundary
+  assumptions:
+  - first-await-yield-restores-thread-static-inline-stack-only
+  normalizedSignatureHash: sha256:0d9a4d5d35e931e8dd1db81370b11e493162afc69ab40225d6c416363d3b29ba
+  normalizedBodyHash: sha256:c911105d973b2e9e0b613692aa4b06afeab13c5d053263940c79edcf515405a0
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.LifecycleFlow.ActiveFrame.Deactivate
+  pathHint: src/Cordis/LifecycleFlow.cs
+  role: transition
+  claims:
+  - legacy_value_frame_leaks_in_outliving_child
+  - disposeScopeCleanup_expires_inherited_child
+  - isActive_false_on_singleton_deactivated
+  - stripCleanup_propagates_origin_deactivation
+  assumptions:
+  - interlocked-exchange-clears-owner-and-target-on-origin-cell
+  normalizedSignatureHash: sha256:192f8f070d65d7d263ecddf34b841840c4c006377104055412711cd9a4d1d8a8
+  normalizedBodyHash: sha256:b7ca6a236ca777f338c05ffc91abf0e42a2de9fd5ee2968d6aa6ae352263436f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.LifecycleFlow.EnterActive
+  pathHint: src/Cordis/LifecycleFlow.cs
+  role: transition
+  claims:
+  - nonScope_enterActive_preserves_scope_queries
+  - composition_and_package_never_trigger_scope_cleanup
+  - packageCleanup_exact_target_isolation
+  assumptions:
+  - pushes-async-local-active-frame-without-touching-inline-scope-stack
+  normalizedSignatureHash: sha256:06810dfe7025b1a48111b560f1861b92366f208e143a430b3c741ae63717e362
+  normalizedBodyHash: sha256:5aac52213df74155deb3c95bd59f4fa5383e53b42d4594634d72bf36f1f254db
+  referencedSymbolsHash: sha256:e44b88793d3b572f6ff0a75efb1e2cdb6cfd3ed1e9883f31d7385c64addfd016
+  disposition: mapped
+- symbol: Cordis.LifecycleFlow.ClassifyScopeCleanup
+  pathHint: src/Cordis/LifecycleFlow.cs
+  role: guard
+  claims:
+  - enterScopeCleanup_is_inlineSelf
+  - exitInline_transitions_inline_to_yielded
+  - forked_child_sees_yielded_not_inline
+  - disposeScopeCleanup_expires_inherited_child
+  - nonScope_enterActive_preserves_scope_queries
+  assumptions:
+  - inline-prefix-checked-before-active-async-flow
+  normalizedSignatureHash: sha256:98cf6d240dd07bbaeafa4d68c6d2a675dd50ff23092a2ab1eeaf253072780aa6
+  normalizedBodyHash: sha256:bb8088de39783ced521ae5bd3a4cd8f801bac2e80bcb098a0e0fb8415a0548f5
+  referencedSymbolsHash: sha256:c640443fb34b6b9539a78daf55c47ddd3f8037988211a910b30b96de6ab2f004
+  disposition: mapped
+- symbol: Cordis.LifecycleFlow.ClassifyServiceCleanup
+  pathHint: src/Cordis/LifecycleFlow.cs
+  role: guard
+  claims:
+  - causal_service_cleanup_respects_exact_subtree_boundary
+  assumptions:
+  - inline-registration-cause-checked-before-yielded-owner-or-cause
+  normalizedSignatureHash: sha256:f9c1d3339ba54ce89d86ce84538093253a7f280577e6ca119f1f7aa6e4585ad8
+  normalizedBodyHash: sha256:976dfee7a9530307d57c7a9e03c7d100bf1a35b82f84bc9d260ce2116e032bfc
+  referencedSymbolsHash: sha256:c640443fb34b6b9539a78daf55c47ddd3f8037988211a910b30b96de6ab2f004
+  disposition: mapped
+- symbol: Cordis.LifecycleFlow.IsActive
+  pathHint: src/Cordis/LifecycleFlow.cs
+  role: guard
+  claims:
+  - isActive_false_on_singleton_deactivated
+  - composition_and_package_never_trigger_scope_cleanup
+  - packageCleanup_exact_target_isolation
+  - runOutsideCleanup_preserves_composition
+  assumptions:
+  - reference-equality-matches-exact-owner-and-optional-target
+  normalizedSignatureHash: sha256:495bd728e601310a4b33ae424015d3fde18fc7fe07208c7f246d078c26cdce84
+  normalizedBodyHash: sha256:552e6aff3c4685b00bdcead96bbcdb435c0311ad8aa3f852ac82e9cebfed34d2
+  referencedSymbolsHash: sha256:ae033137a912a5a731ab1f3648f1d0b7cf411293c8ecbedc9e445bf824f64661
+  disposition: mapped
+- symbol: Cordis.LifecycleFlow.StripCleanupFrames
+  pathHint: src/Cordis/LifecycleFlow.cs
+  role: transition
+  claims:
+  - runOutsideCleanup_clears_scope_and_package_cleanup
+  - runOutsideCleanup_preserves_composition
+  - naiveStripCopy_leaks_after_origin_deactivated
+  - stripCleanup_propagates_origin_deactivation
+  assumptions:
+  - relink-preserves-origin-deactivation-cell-while-dropping-cleanup-kinds
+  normalizedSignatureHash: sha256:d5f92eec5bc7cca1e613ad86b21a23dfb94eacf82fb2859d144bd8a359bd427a
+  normalizedBodyHash: sha256:f4046326574fad0c60beba13eda477c0281909a3e2e0bc60036f66563819b69e
+  referencedSymbolsHash: sha256:fedf966d22982c39020e2692f156eb33e083f42065628cc0b0904961e3a25719
+  disposition: mapped

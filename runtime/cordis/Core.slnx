@@ -1,0 +1,18 @@
+<Solution>
+  <Project Path="src/Cordis.Hmr/Cordis.Hmr.csproj" />
+  <Project Path="src/Cordis.Loader/Cordis.Loader.csproj" />
+  <Project Path="src/Cordis.PluginLoading/Cordis.PluginLoading.csproj" />
+  <Project Path="src/Cordis.Scripting/Cordis.Scripting.csproj" />
+  <Project Path="src/Cordis.Supervision/Cordis.Supervision.csproj" />
+  <Project Path="src/Cordis/Cordis.csproj" />
+  <Project Path="src/Longe.LocalStorage/Longe.LocalStorage.csproj" />
+  <Project Path="src/Longe.PluginArtifacts/Longe.PluginArtifacts.csproj" />
+  <Project Path="tests/Cordis.Hmr.Tests/Cordis.Hmr.Tests.csproj" />
+  <Project Path="tests/Cordis.Loader.Tests/Cordis.Loader.Tests.csproj" />
+  <Project Path="tests/Cordis.PluginLoading.Tests/Cordis.PluginLoading.Tests.csproj" />
+  <Project Path="tests/Cordis.Scripting.Tests/Cordis.Scripting.Tests.csproj" />
+  <Project Path="tests/Cordis.Supervision.HangupFixture/Cordis.Supervision.HangupFixture.csproj" />
+  <Project Path="tests/Cordis.Supervision.Tests/Cordis.Supervision.Tests.csproj" />
+  <Project Path="tests/Cordis.Tests/Cordis.Tests.csproj" />
+  <Project Path="tests/Longe.LocalStorage.Tests/Longe.LocalStorage.Tests.csproj" />
+</Solution>

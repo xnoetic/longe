@@ -1,0 +1,116 @@
+model: Cordis/HmrWatcher.lean
+reviewedAt: 5a1794d4abcc2832b55e360b00b251692810b1b0
+anchors:
+- symbol: Cordis.Hmr.HotReloadWatcher.OnFileEvent
+  pathHint: src/Cordis.Hmr/HotReloadWatcher.cs
+  role: transition
+  claims:
+  - mem_ins
+  - mem_foldl_ins
+  assumptions:
+  - dirty-set-accumulates-changes-within-debounce-and-max-quiet-window
+  normalizedSignatureHash: sha256:8100af447b182085710b8fda0017b8a67c0153b81c1f565ac4ccf976ca7b2c6d
+  normalizedBodyHash: sha256:257481b452e4b8a601b0ab269c6565675cf2bf8479c610d2d0b9cd0928c2b47e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadWatcher.OnDeleted
+  pathHint: src/Cordis.Hmr/HotReloadWatcher.cs
+  role: transition
+  claims:
+  - deleted_recheck_preserves_lastgood
+  - deleted_missing_unmounts
+  assumptions:
+  - delete-event-schedules-serialized-unmount-recheck
+  normalizedSignatureHash: sha256:cceae4ff72b6201bfbbac3a9f3bddeeb3b84e70c5c5ec87dbe0f7284f35581be
+  normalizedBodyHash: sha256:f184433ec16a0e7228841b8d3673fc7f4425fe1d1789ebccedcd165a7f4ce121
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadWatcher.OnRenamed
+  pathHint: src/Cordis.Hmr/HotReloadWatcher.cs
+  role: transition
+  claims:
+  - deleted_recheck_preserves_lastgood
+  assumptions:
+  - rename-clears-dirty-and-schedules-serialized-rename-handler
+  normalizedSignatureHash: sha256:8c1a0e440520c143baaaa7474cc3c58f35ae1164835440782a12bc9a77a03a8f
+  normalizedBodyHash: sha256:28db4a2abc8950976275b41cdad68ac51e8f5800fb1c3aedd200af5b22f463b3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadWatcher.FlushAsync
+  pathHint: src/Cordis.Hmr/HotReloadWatcher.cs
+  role: transition
+  claims:
+  - deleted_recheck_preserves_lastgood
+  - deleted_missing_unmounts
+  assumptions:
+  - operations-semaphore-serializes-flush-and-file-existence-recheck
+  normalizedSignatureHash: sha256:5e74e485a72a4df83f164cd66e77f5656d78bae3e092eb6523f7f529ef757891
+  normalizedBodyHash: sha256:a3a44f9892e17ff236e599eb63dc6213ebe2adf9e42f44bdc542df146b1530d7
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadWatcher.ReloadCandidateAsync
+  pathHint: src/Cordis.Hmr/HotReloadWatcher.cs
+  role: transition
+  claims: []
+  assumptions:
+  - old-handle-disposal-precedes-new-apply-completion-while-old-bookkeeping-key-remains
+  - observation-projection-only-full-replacement-lifecycle-and-continuous-service-are-out-of-scope
+  normalizedSignatureHash: sha256:7abf8ea932727b203674c3171bb5038ccb460c4fac4edaf404f5b2439348885b
+  normalizedBodyHash: sha256:978cf3601cc74f626d5643504c2c8601c6c9d3576d765a8347beb81ed77e9b1b
+  referencedSymbolsHash: sha256:c86c883368168a912a17638581406f096941d25fd427a9c505a6f81e2f4e22db
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Hmr.Tests.HotReloadReliabilityTests.Reconciliation_completion_waits_for_service_after_mounted_bookkeeping_window
+  pathHint: tests/Cordis.Hmr.Tests/HotReloadReliabilityTests.cs
+  role: evidence
+  claims:
+  - bookkeeping_gate_admits_missing_service
+  - completion_gate_excludes_inflight
+  - healthy_completion_exposes_service
+  - completed_degraded_can_lack_service
+  - completed_service_assertion_accepts_only_healthy
+  assumptions:
+  - real-replacement-apply-is-paused-after-old-service-disposal
+  - degraded-completion-is-an-explicit-model-boundary-not-a-behavior-asserted-by-this-successful-test
+  normalizedSignatureHash: sha256:3f71f2eba54e98707a01bed51ebed2b93212ebf9acb56a3e8c5f8b0541fe83c0
+  normalizedBodyHash: sha256:b8e689e5a37f3a56d0361ce04d878cb00d782df9907c9bd157213c3edebfe995
+  referencedSymbolsHash: sha256:8b22b9ab303bb48bf21adc1687f71c9760432d0d2d83676b88df0ce8c297aae8
+  disposition: mapped
+- symbol: Cordis.Hmr.Tests.HotReloadReliabilityTests.Overflow_error_triggers_reconciliation_converging_to_disk
+  pathHint: tests/Cordis.Hmr.Tests/HotReloadReliabilityTests.cs
+  role: evidence
+  claims:
+  - reconcile_mounted_iff
+  - healthy_completion_exposes_service
+  assumptions:
+  - watcher-events-disabled-to-model-overflow-loss-and-disk-addition-occurs-after-first-snapshot
+  - await-original-reconciliation-before-exact-set-and-both-service-value-assertions
+  - real-onwatchererror-entry-is-covered-by-overflow-reloads-an-already-mounted-file-after-lost-change-event
+  normalizedSignatureHash: sha256:05f13d89679e1a2db261984d285fe434e712564f6256294b63c4779e4646a5db
+  normalizedBodyHash: sha256:9adb9217988a5ccabcea2a88e3e27ddcde8d97697deaedabb66b1c81e888bb56
+  referencedSymbolsHash: sha256:4e46896ad456608a0104aa6e15bfda1b83aa8ecafa4180a422088b6a46288cd9
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadWatcher.PublishFact
+  pathHint: src/Cordis.Hmr/HotReloadWatcher.cs
+  role: transition
+  claims:
+  - outer_only_collapses_cleanup_and_restore
+  - with_causes_separates_cleanup_and_restore
+  - fenced_row_has_no_generation
+  assumptions:
+  - fact-failure-text-is-the-projected-exception-graph-outer-stage-first
+  normalizedSignatureHash: sha256:fe011c68b5979693b60216468cbc148dac3dbe1bbd2a2615a8f27f16419e68b0
+  normalizedBodyHash: sha256:d723420b55bbbdfbb7d84991851aa7706b3b80f16718479a0f1ca0b1f04a43c5
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadWatcher.ProjectFailure
+  pathHint: src/Cordis.Hmr/HotReloadWatcher.cs
+  role: transition
+  claims:
+  - with_causes_row_injective
+  - restored_row_has_generation
+  assumptions:
+  - projection-keeps-only-strings-so-the-fact-cannot-pin-a-collectible-alc
+  normalizedSignatureHash: sha256:67ca66621eae41dd597c33520397a7482b59cd5da3e4efe2cc5c400898fea6ca
+  normalizedBodyHash: sha256:de84bc8f4f37cc37f72d54c5c99b7410252977a617a2bd35186459aa11bd1121
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

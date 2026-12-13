@@ -1,0 +1,262 @@
+model: Cordis/HmrCoordinator.lean
+reviewedAt: 13e3d6f5651c36d97ed58996df2b7dbb14f18d71
+anchors:
+- symbol: Cordis.Hmr.HotReloadCoordinator.RunExclusiveAsync(Func<CancellationToken, Task>, CancellationToken)
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims: []
+  assumptions:
+  - public-entry-forwards-to-the-generic-enqueue-so-nesting-and-ordering-are-covered-there
+  normalizedSignatureHash: sha256:0e5bfc0b50407803e140869c8ebf4a3da12aa412276f9f33d922dc332dc4e785
+  normalizedBodyHash: sha256:c6e6f3b0c0d572e4b00f2d6122b50540798c299578ff58c5c10b4e6702f73b46
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.RunExclusiveAsync(Func<CancellationToken, Task<T>>, CancellationToken)
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims: []
+  assumptions:
+  - generic-public-entry-forwards-to-the-generic-enqueue-so-nesting-and-ordering-are-covered-there
+  normalizedSignatureHash: sha256:13f1dbf72afb031f41ca0b316eca6fd311d3ca016e0bc7ba913bd764514f38eb
+  normalizedBodyHash: sha256:c6e6f3b0c0d572e4b00f2d6122b50540798c299578ff58c5c10b4e6702f73b46
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.EnqueueAsync(Func<CancellationToken, Task>, CancellationToken)
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims: []
+  assumptions:
+  - non-generic-overload-only-wraps-the-operation-and-forwards-to-the-generic-enqueue
+  normalizedSignatureHash: sha256:5ce47a14aaa84e840cb6ffb5b744a5c69a65feb62cc4f687a1070b3a4745f45c
+  normalizedBodyHash: sha256:3616e2affe3300c84f508835bc324c3263bc1a24a68eb8e085b52a8ef5995aa2
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.EnqueueAsync(Func<CancellationToken, Task<T>>, CancellationToken)
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims:
+  - enqueue_serial_fifo
+  - faulted_op_tail_continues
+  assumptions:
+  - tail-continuation-serializes-exclusive-operations
+  - faulted-operations-are-swallowed-by-the-continuation-so-the-tail-keeps-running
+  - nested-calls-are-rejected-by-the-executing-flag-before-touching-the-tail
+  normalizedSignatureHash: sha256:b24fcda880aa2f7cdc96fe1d363fd0421a118c6a31235028b8e5aba6af99e45d
+  normalizedBodyHash: sha256:2ac007781709795e0c5f63053eb77db504e6527a11a049879d03dd044ec89845
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.ExecuteAsync
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: guard
+  claims:
+  - nested_enqueue_rejected
+  assumptions:
+  - async-local-flag-rejects-reentrant-exclusive-calls
+  normalizedSignatureHash: sha256:bdd9fa6b8d057705d7a8b14b915848f80f37c3901163cbfde1f3b87a3ea355c9
+  normalizedBodyHash: sha256:c03997d6f67fc33224569868e256bfe89e185d8685c06ebeb5b065e3b9b991e1
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.DisposeAsync
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims: []
+  assumptions:
+  - dispose-flags-the-coordinator-then-drains-every-watch-and-the-tail-without-rethrowing-stale-failures
+  - drain-and-swallow-behaviour-is-covered-by-the-existing-xunit-suite
+  normalizedSignatureHash: sha256:2a4ea258b171ca68a8af657fdbe9ea35aca5bf50c6f65e9af809d9d8a9329eb4
+  normalizedBodyHash: sha256:62dc31dfe44645db329ab0ce0ecb757f220c06d46c72e6fb8de2dac5b80bd12d
+  referencedSymbolsHash: sha256:12a59dc89770583109442541cd7e7213f5d6eac1ff987a951153fb909f2b7984
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.WatchConfigAsync
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims: []
+  assumptions:
+  - registering-a-watch-never-creates-directories-and-the-first-arm-comes-from-start
+  - watch-identity-and-disposer-ownership-are-modelled-as-the-single-configwatch-state
+  normalizedSignatureHash: sha256:8b144932d76c8e4899ae1afc3fe2f19886897dee52f411038e6bb29ec06917d6
+  normalizedBodyHash: sha256:7d2329fa7cf6c732ca2dd1d4eaae62dcc8b4c4164ba94c44295b4c95fbcce5ce
+  referencedSymbolsHash: sha256:12a59dc89770583109442541cd7e7213f5d6eac1ff987a951153fb909f2b7984
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.RaiseFileEventForTesting
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: guard
+  claims: []
+  assumptions:
+  - test-only-injection-seam-reuses-the-file-level-onchainevent-path-and-touches-no-disk
+  - return-values-and-the-single-watch-lookup-are-out-of-scope
+  normalizedSignatureHash: sha256:ac33035f01cf747d1da8dd637f3cb8f5c5d4dda27fd0996c3775f9b4abc3b88f
+  normalizedBodyHash: sha256:dfe51ea75761b27f6de6c2877a67f64a6021fe2c0bc0c77f3ff85b7f93c6446a
+  referencedSymbolsHash: sha256:12a59dc89770583109442541cd7e7213f5d6eac1ff987a951153fb909f2b7984
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Hmr.HotReloadCoordinator.ConfigWatch.Start
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims: []
+  assumptions:
+  - start-records-the-parent-and-runs-the-initial-arm
+  normalizedSignatureHash: sha256:5cdc287c51545ae5d2d103123f52f2bb3deea7814ea62c67b189b10c86b4f746
+  normalizedBodyHash: sha256:7737167adf433358c8d052551de60c8951ef345fbd6911293f2dccdf9ad71cfa
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.ConfigWatch.Arm
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims:
+  - arm_alone_does_not_schedule
+  - fixture_arm_matches_source_path
+  - fixture_arm_alone_does_not_schedule
+  - arm_transitions_do_not_schedule
+  - armed_chain_starts_at_fs_root
+  - arm_descends_and_refreshes
+  - arm_partial_descent_swaps
+  - arm_gap_converges_to_leaf
+  - gap_write_now_refreshes
+  - armed_root_delete_recovers
+  - arm_ctor_race_converges_at_ancestor
+  assumptions:
+  - bounded-rearm-loop-installs-new-watcher-chain-before-disposing-old
+  - arm-itself-never-schedules-only-onchainevent-dispatches-a-refresh
+  - ctor-and-enable-races-caught-as-argument-exception-or-ioexception-retreat-to-an-existing-ancestor
+  normalizedSignatureHash: sha256:b6479651da0520a18ed58c49fb833825b49180fc63c309bfec335699cdae5fb2
+  normalizedBodyHash: sha256:67a5da0004739257e0d5bfce7a01187f0d766cbe8e55cb759f6850a840f5b8d3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.ConfigWatch.ComputeChain
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: schema
+  claims: []
+  assumptions:
+  - chain-covers-every-existing-ancestor-from-the-filesystem-root-to-the-deepest-existing-prefix
+  - the-deepest-level-watches-the-file-name-when-its-parent-exists-otherwise-the-first-missing-segment
+  - path-string-handling-and-getdirectoryname-edge-cases-are-abstracted-into-segment-lists
+  normalizedSignatureHash: sha256:d05206fd4d0c98146da713a7392a6a35e17fc566a392454c65ac4ee6ad9a3351
+  normalizedBodyHash: sha256:8bc323f15ceece06b09e15e5f653ea7bfe50eba234e18061a081702d55154f6b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.ConfigWatch.BuildChain
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims: []
+  assumptions:
+  - every-level-subscribes-created-changed-deleted-and-renamed-without-a-name-filter
+  - a-partially-built-chain-is-disposed-when-construction-or-enable-fails
+  - notifyfilters-latency-and-bcl-delivery-order-are-out-of-scope
+  normalizedSignatureHash: sha256:b500d2f1164752ec143530c11ea774b97dd1bfaadf2562994335de3d8f5d6bc2
+  normalizedBodyHash: sha256:272e8bb76dff0863bf06db59cac4869956ecebe01ddc1fb540c89539709fe048
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.ConfigWatch.OnChainEvent
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims:
+  - file_delete_schedules_like_write
+  - old_fixture_quiet_after_arm_assumption_counterexample
+  - testFilter_eq
+  - runFiltered_eq_run_of_kept
+  - test_filter_keeps_control_events
+  - run_filtered_control_events_eq_run
+  - test_filter_drops_ancestor_changed
+  - test_filter_keeps_target_file_delete
+  - test_filter_without_delete_does_not_refresh
+  assumptions:
+  - name-matching-covers-new-and-renamed-old-names-manually-because-no-watcher-filter-is-set
+  - file-level-notifications-only-schedule-while-segment-level-notifications-arm-then-schedule
+  - the-test-only-filter-sits-inside-onchainevent-and-only-describes-the-fixture-input-domain-of-file-level-deleted-and-late-ancestor-changed
+  - filter-pass-through-and-kept-event-lemmas-are-properties-of-the-model-not-claims-about-the-full-csharp-filter-domain
+  normalizedSignatureHash: sha256:c4ddf36ded5945a8abccf200bd24200301f43e36af1a61be7dc2c72f35dc9e1c
+  normalizedBodyHash: sha256:6530d86f06dee6212b2120457414eee1a8d87f79d5d01cb0134617eb6c17069f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.ConfigWatch.Schedule
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims:
+  - schedule_idempotent
+  assumptions:
+  - one-debounce-timer-per-watch-so-repeated-schedules-collapse-into-one-pending-refresh
+  - the-model-abstraets-the-debounce-timer-into-a-single-pending-flag
+  normalizedSignatureHash: sha256:c2d4c944dfb551147b0f2e0701fd1fbb013a17c6a9e3ec58ac7f281dfb632f03
+  normalizedBodyHash: sha256:b7c8d1a4fd32b1ad88a476ac7c6250daf0686c699ec63a8d4fd6bd5e07a4b0fd
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.ConfigWatch.QueueRefresh
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims: []
+  assumptions:
+  - enqueueing-goes-through-the-exclusive-queue-and-an-already-disposed-owner-is-swallowed-as-objectdisposedexception
+  - refresh-failures-belong-to-that-refresh-and-never-break-the-tail
+  normalizedSignatureHash: sha256:22184931db6a9dde5a7f0debbcd1a1f624b5350f77f776a8618b927afe5997e3
+  normalizedBodyHash: sha256:8547d50c23fe2a2abe8c5737f263f36833bc0d69b95b0fd0854bf13e844df53e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.ConfigWatch.DisposeAsync
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: transition
+  claims:
+  - cancel_drops_refresh
+  assumptions:
+  - dispose-cancels-the-watch-token-before-awaiting-the-last-queued-refresh
+  - a-cancelled-refresh-job-is-dropped-by-the-cancellation-gate-instead-of-running
+  - stale-failures-of-the-last-refresh-are-not-rethrown
+  normalizedSignatureHash: sha256:2a4ea258b171ca68a8af657fdbe9ea35aca5bf50c6f65e9af809d9d8a9329eb4
+  normalizedBodyHash: sha256:758992744c8daab1f8db3696ce3250dad86da938acba6c5d6e09b5d7b1893db1
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Hmr.HotReloadCoordinator.ArmSwapHookForTesting
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: guard
+  claims: []
+  assumptions:
+  - test-only-arm-window-seam-invoked-before-the-replacement-chain-is-built
+  - the-hook-body-and-its-synchronous-side-effects-are-out-of-scope
+  normalizedSignatureHash: sha256:54886152eda2c161cd203cf7591330ca5b85c8faad62347b1340306787f29c7b
+  normalizedBodyHash: sha256:f062c1ef147c86db2e52990985ad8fabc638ac57606c9b8dfb05c62609b9b175
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Hmr.HotReloadCoordinator.RefreshQueuedHookForTesting
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: guard
+  claims: []
+  assumptions:
+  - test-only-observation-seam-fired-after-a-refresh-was-queued
+  - the-hook-body-and-its-timing-relative-to-publication-are-out-of-scope
+  normalizedSignatureHash: sha256:040b3e3f66b1711d36e3bbc9f92eab88029d29c3a4931f918e893f8d6b8b8251
+  normalizedBodyHash: sha256:f062c1ef147c86db2e52990985ad8fabc638ac57606c9b8dfb05c62609b9b175
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Hmr.HotReloadCoordinator.ScheduleHookForTesting
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: guard
+  claims: []
+  assumptions:
+  - test-only-schedule-observation-seam-called-on-every-schedule-request
+  - the-scheduled-counter-itself-is-not-modelled-only-the-pending-and-refresh-observables
+  normalizedSignatureHash: sha256:c79f888cedff365cd89956b85d8c4a162ff3986cb3bf3e832e09dbbc61c6830d
+  normalizedBodyHash: sha256:f062c1ef147c86db2e52990985ad8fabc638ac57606c9b8dfb05c62609b9b175
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Hmr.HotReloadCoordinator.ChainEventFilterForTesting
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: guard
+  claims: []
+  assumptions:
+  - test-only-observation-seam-used-by-HmrCoordinatorFindingsTests-only-the-predicate-over-external-fsw-notifications-is-modeled
+  - the-modeled-equivalence-is-limited-to-the-fixture-input-domain-of-file-level-deleted-and-late-ancestor-changed
+  - hook-invocation-count-return-values-and-per-notification-side-effects-are-out-of-scope
+  normalizedSignatureHash: sha256:5b4755c3e467b3de1a86a600065e309c9f5b8151217f0ea1d1374c02c7fd2256
+  normalizedBodyHash: sha256:f062c1ef147c86db2e52990985ad8fabc638ac57606c9b8dfb05c62609b9b175
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Hmr.HotReloadCoordinator.ConfigWatch.RaiseFileEventForTesting
+  pathHint: src/Cordis.Hmr/HotReloadCoordinator.cs
+  role: guard
+  claims: []
+  assumptions:
+  - test-only-injection-seam-reuses-the-file-level-onchainevent-path-and-touches-no-disk
+  - the-return-value-and-the-disposed-guard-are-out-of-scope
+  normalizedSignatureHash: sha256:ac33035f01cf747d1da8dd637f3cb8f5c5d4dda27fd0996c3775f9b4abc3b88f
+  normalizedBodyHash: sha256:5c8e41c4fae41dcc9c7db5d0bb9a3db97ae027ce57269474bffedaa777d391d1
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
