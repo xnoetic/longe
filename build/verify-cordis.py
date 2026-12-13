@@ -101,6 +101,9 @@ SPECS = {
     "cordis-core-emit.spec.ts": 4, "cordis-core-events-removal.spec.ts": 9,
     "cordis-core-lifecycle.spec.ts": 12, "cordis-core-rc12.spec.ts": 9,
     "cordis-timer.spec.ts": 7, "cordis-lifecycle-origin.client.spec.ts": 7,
+    "cordis-entry-commit.spec.ts": 6, "cordis-entry-yaml.spec.ts": 6,
+    "cordis-include-journal.spec.ts": 12, "cordis-loader-rc9.spec.ts": 9,
+    "cordis-loader-resolve.spec.ts": 5, "cordis-vendor-hmr-include.spec.ts": 1,
 }
 
 

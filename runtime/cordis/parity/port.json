@@ -1,0 +1,85 @@
+{
+  "repository": "deepseek-ai/deepseek-harness",
+  "commit": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
+  "replacements": {
+    "@deepseek-ai/": "@longe/"
+  },
+  "files": {
+    "vendor/cordis/src/context.ts": {
+      "blob": "5cbb27d6c6ed6b865e58410c3d8a4b181607070a",
+      "adaptation": "scope"
+    },
+    "vendor/cordis/src/events.ts": {
+      "blob": "7aeb4547b66857ec31aa645fc073cb60cff45065",
+      "adaptation": "scope"
+    },
+    "vendor/cordis/src/fiber.ts": {
+      "blob": "08a75215d6c8e6837d9e6219f6a3d8678752db9f",
+      "adaptation": "scope+legacy-origin"
+    },
+    "vendor/cordis/src/logger.ts": {
+      "blob": "ff35b70de5d408b700178815c3be42bd5db59de9",
+      "adaptation": "scope+legacy-origin"
+    },
+    "vendor/cordis/src/reflect.ts": {
+      "blob": "41456a75bc993093b443e8148f7a7ca11d00cb6a",
+      "adaptation": "scope"
+    },
+    "vendor/cordis/src/registry.ts": {
+      "blob": "fe988a2b14b3812473876f7b9c9e0f6c3098666e",
+      "adaptation": "scope"
+    },
+    "vendor/cordis/src/service.ts": {
+      "blob": "c6ac63e30f4ed0db8821fbc60b30a0e26feab7f0",
+      "adaptation": "scope"
+    },
+    "vendor/cordis/src/utils.ts": {
+      "blob": "4337b9d6c213ef90f47b982675e92302ba117f9a",
+      "adaptation": "scope"
+    },
+    "vendor/include/src/index.ts": {
+      "blob": "d60c4eb2c1a8d0c584b7d9f019052916891826c6",
+      "adaptation": "scope"
+    },
+    "vendor/include/src/journal.ts": {
+      "blob": "7b52685ce953fd34c7240905b06be30c39155aed",
+      "adaptation": "scope"
+    },
+    "vendor/include/src/patch.ts": {
+      "blob": "c132f0a29d0cfed6c9eb4cc2db29ba8e5dc95347",
+      "adaptation": "scope"
+    },
+    "vendor/loader/src/config/entry.ts": {
+      "blob": "f8f3ed241c0b9eff7b0e6e58e749f4348e1df2e3",
+      "adaptation": "scope"
+    },
+    "vendor/loader/src/config/group.ts": {
+      "blob": "d8c205ef95faf32fc7fa5a0717fb17bdee30147b",
+      "adaptation": "scope"
+    },
+    "vendor/loader/src/config/isolate.ts": {
+      "blob": "43747992cef8db4fac468b72eda12901b4d2f671",
+      "adaptation": "scope"
+    },
+    "vendor/loader/src/config/tree.ts": {
+      "blob": "b0db124059df8d067230d24cd957d2abb1273879",
+      "adaptation": "scope"
+    },
+    "vendor/loader/src/config/utils.ts": {
+      "blob": "bcc3e912a8347f858d49cf1974cacd6791e482a3",
+      "adaptation": "scope"
+    },
+    "vendor/loader/src/index.ts": {
+      "blob": "3582bc13609a4b1e0abb13c4ce7205814130ed16",
+      "adaptation": "scope"
+    },
+    "vendor/loader/src/resolve.ts": {
+      "blob": "9aa014d9f23e2d6ac5e56a6654d91ea3564bae9f",
+      "adaptation": "scope"
+    },
+    "vendor/timer/src/index.ts": {
+      "blob": "8d133e5c7ffab583e4612d51217d203b7913de72",
+      "adaptation": "scope"
+    }
+  }
+}

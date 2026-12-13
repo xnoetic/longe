@@ -25,6 +25,10 @@
     "zustand": "4.4.7"
   },
   "devDependencies": {
-    "vitest": "4.1.11"
+    "@babel/code-frame": "7.29.0",
+    "chokidar": "4.0.3",
+    "picomatch": "4.0.7",
+    "vitest": "4.1.11",
+    "yaml": "2.9.0"
   }
 }

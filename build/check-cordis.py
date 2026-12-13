@@ -31,19 +31,23 @@ REVIEWED = {
         "302b2cc00df92cb3b91cd29fc1f8627730d65f4bd0f5614505f01c4ad16767af",
     # Translate nested entries, reload and isolation onto the new lifecycle. Preserve overlay and literal fixes.
     "web/packages/boot/hmr/src/index.ts":
-        "ab2f530d5743b1a70810d250044db00c9c44222a5d2f1d49b3e592f619c98dbe",
+        "fa9c242373246857833b70ecd295db528b12c310b4747935b8643abb784f5eb1",
+    "web/vendor/include/package.json":
+        "657daa49cd62b733cae3bae2f1f48f161321e9ab657aad409c497ede84899981",
     "web/vendor/include/src/index.ts":
-        "5aa13bf4eda5c0eaa33367010b4078dc33aa2956388f20e8d0feed0f7208cab3",
+        "b8993f8ae403ed6cdffe2bb7cd8e2a7861b6d4a27aa4cb34443340d8bf211132",
     "web/vendor/loader/src/config/entry.ts":
-        "115e8d051e22230941aa3dae19d41a90bf1efaf9603ef9ae551bf19e23c3d1d5",
+        "077a528e7b332bb9273ee21802d0532e28246cd0e3c985da1d2adae364151241",
     "web/vendor/loader/src/config/group.ts":
-        "546747b51d8f25abb3746d47c3a1c185fabc49be1aea99341b15d1db5226d65b",
+        "86628eb33742e7383dea165204cf7b01f3dc045dd7b7b47a9f556ca42b46fbe7",
     "web/vendor/loader/src/config/isolate.ts":
         "17e520322e9e9e1ae4d1336119691c320ba4d593ffc9a9812e2a0b1beec84a30",
+    "web/vendor/loader/src/config/tree.ts":
+        "e58f99e89ab3fa80bb3288061190038b85b2b4fc2414e2239015930fd6200932",
     "web/vendor/loader/src/config/utils.ts":
-        "7d43cf8ef77f4897742d167c9cb7d21070eb58bb9c05167aeb34b00bfdcca585",
+        "ba784b03348807d46310d47ae50cb85b1d55a7e40d347c6d852582d467dd1aaf",
     "web/vendor/loader/src/index.ts":
-        "6faad8f11209a2912c9feec31b75324e88fa11678ff17273136ea8406db4f03c",
+        "8e45d82306a8020da51970b7636dac85a4e6fcbb944be525e9fc0669e6b62530",
     # Settle each timer waiter and drop calls after owner disposal.
     "web/vendor/timer/src/index.ts":
         "74ae52800527a3534170e8981cc723c788ca8bd7612f92a28ae7760ca9587a41",
@@ -73,10 +77,10 @@ def check():
     if digest("parity/dsh.json") != "5c958d239ca68575f3154319c5ffbe02f98e5856378fdb4afd12ea80eceb8e4f":
         raise ValueError("Unexpected DSH inventory.")
     spec = "web/tests/dsh/upstream.json"
-    if digest(spec) != "34d25b1b7b0c9cf582bbe9d4c57a992990b28fb3d553aff5ad36014ca7ea2722":
+    if digest(spec) != "a9da601962788fe771a57c73e036f43e21b734e340c4489873f7cd577f08b876":
         raise ValueError("Unexpected DSH specifications.")
     manifest = json.loads((ROOT / spec).read_bytes())
-    if manifest["commit"] != "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87" or len(manifest["files"]) != 8:
+    if manifest["commit"] != "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87" or len(manifest["files"]) != 14:
         raise ValueError("Incomplete DSH specifications.")
     for name, oid in manifest["files"].items():
         file = (ROOT / spec).parent / name
@@ -85,6 +89,20 @@ def check():
         data = file.read_bytes()
         if hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest() != oid:
             raise ValueError(f"Changed DSH reference: {name}")
+    if digest("parity/port.json") != "013454091acee245957876c6bd5de95302dfd694620f06dfd46d9405e2d6b610":
+        raise ValueError("Unexpected Cordis source reference.")
+    port = json.loads((ROOT / "parity/port.json").read_bytes())
+    if port["commit"] != manifest["commit"] or len(port["files"]) != 19:
+        raise ValueError("Incomplete Cordis source reference.")
+    for name, source in port["files"].items():
+        target = "web/" + name
+        if source["adaptation"] == "scope+legacy-origin" and target in REVIEWED:
+            # The legacy origin extension has its own per-file SHA-256 and regression tests.
+            continue
+        digest(target)
+        data = (ROOT / target).read_bytes().replace(b"@longe/", b"@deepseek-ai/")
+        if hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest() != source["blob"]:
+            raise ValueError(f"Changed port of DSH: {name}")
     # A new model must be imported by the build, not just kept in the source directory.
     model_dir = ROOT / "formal/lean"
     imports = (model_dir / "LongeFormal.lean").read_text().splitlines()

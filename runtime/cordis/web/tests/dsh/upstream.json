@@ -9,7 +9,13 @@
     "cordis-core-events-removal.spec.ts": "1668efe30faf647d555ca26d534b88c79c1e96dc",
     "cordis-core-lifecycle.spec.ts": "21c698d1a3f56fb0accff741717fa53a6a23248d",
     "cordis-core-rc12.spec.ts": "ef6a8e95642a0a97f23053fc79a78bf6752246ff",
+    "cordis-entry-commit.spec.ts": "98e68ea8b419119bf9179f0ecbbcf91918db333d",
+    "cordis-entry-yaml.spec.ts": "a91d8b96d9f98361bf2d028005fe3dfc58180f3d",
+    "cordis-include-journal.spec.ts": "a98050dc8447efd166a35faeb9ab4109f01d8c30",
+    "cordis-loader-rc9.spec.ts": "0a48a324b7717cb60c92687d0260429031a1fc37",
+    "cordis-loader-resolve.spec.ts": "fac3fcb8ff540974fb3bac25a42836cbe3dd9d9c",
     "cordis-timer.spec.ts": "f2eb2583524e1f0c306561888a42f83db8dc5dcd",
+    "cordis-vendor-hmr-include.spec.ts": "64f7447f69520e8f5a2faacde530612627c158fb",
     "LICENSE": "c1f7a78e89e4e4dc7b86664c3b3c76eb5eee1785"
   }
 }

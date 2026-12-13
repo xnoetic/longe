@@ -8,7 +8,6 @@ import type { Include } from '@longe/cordis-plugin-include'
 import { FSWatcher, watch, type ChokidarOptions } from 'chokidar'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { readFileSync, realpathSync } from 'node:fs'
-import { readProfileManifest, readProfilePatches, reconcileProfilePatches, PROFILE_PATCH_FILENAME } from '@longe/app-boot'
 import type {} from '@longe/cmdline'
 import { handleError } from './error.ts'
 import { PackageManifests } from './package-manifest.ts'
@@ -319,6 +318,11 @@ class Hmr extends Service {
 
     const profile = this.ownerContext.get('profileContext')
     if (profile !== undefined) {
+      // S-5. A standalone watcher has no legacy profile. Only load that product adapter
+      // if a trusted caller has explicitly supplied its profile service.
+      const adapter = '@longe/app-boot'
+      const { readProfileManifest, readProfilePatches, reconcileProfilePatches, PROFILE_PATCH_FILENAME } =
+        await import(/* @vite-ignore */ adapter)
       const ready = this.ownerContext.get('appReady')
       if (ready === undefined) throw new Error('Profile HMR requires application readiness')
       const started = Promise.withResolvers<boolean>()
