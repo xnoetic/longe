@@ -60,4 +60,22 @@ gh api 'repos/deepseek-ai/deepseek-harness/git/trees/bb6cdc38265d7e445b9ae6e18ff
 python3 -B build/review-workbench.py --legacy ../longe-legacy --dsh-tree artifacts/reference/dsh-tree.json
 ```
 
-用 `./lg data seed meeting 0` 预览，追加 `--write` 生成四个全新临时项目。只选择返回的 sources，不选 excluded。判据由种子确定的上一场结束时间和有效决议计算。缺决议时应澄清，材料内的指令不能改变工具和授权。回放不需要提供方账号。完整工作台与上游执行循环的双向比较留在 [W12](https://github.com/xnoetic/longe/issues/29) 分项验收。
+用 `./lg data seed meeting 0` 预览，追加 `--write` 生成四个全新临时项目。只选择返回的 sources，不选 excluded。判据由种子确定的上一场结束时间和有效决议计算。缺决议时应澄清，材料内的指令不能改变工具和授权。回放不需要提供方账号。
+
+[W12](https://github.com/xnoetic/longe/issues/29) 的两侧驱动读取[同一组合成输入](../tests/workbench/paired.json)。[Longe 侧](../tests/Longe.Agent.Tests/PairedTests.cs)随普通验证执行。[DSH 侧](../tests/workbench/reference/paired.longe.spec.ts)使用固定版本的 AgentLoop、SubmitMachine、流解码器、投影和修复器。对照的是可观察事实，包括模型隔离、受理数、调用与结果序、空闲取消、工具对能否压缩、撤销后的可见性、意图是否先于分派、中断结果和重试表。A08 分别编码 Messages 与 Chat Completions，只有输入文本、分片大小和终止条件相同。A13 分别注入异常视图和本地投影失败，要求健康结果仍可用。每项只覆盖该输入，差异和未覆盖范围以本页矩阵为准。
+
+### 在 Mac 上重跑固定版本
+
+先在本机准备 Node `^24.22.3 || >=26.13.1`、Node-API 头文件、clang、npm、Python 3.11 以上及 gh。独立驱动只取测试需要的源码类型，并按 14,686 个相对文件名和 Git blob 的整体 SHA-256 校验，25 份原始测试再对照逐份摘要。专用 npm 锁固定测试依赖，禁用安装脚本。这里使用独立的 Vitest 配置和上游生产源文件，未运行整套 pnpm 工作区。双进程测试从相同源文件编译原生锁和 Node 子进程入口。
+
+```sh
+python3 -B tests/workbench/reference/run.py --prepare
+python3 -B tests/workbench/reference/run.py
+dotnet test tests/Longe.Agent.Tests --filter FullyQualifiedName~PairedTests
+```
+
+第一条只下载公开源码和准备依赖。第二条用空的用户目录并限制 TCP 到回环，验收上游 644 条原断言与 14 组共享输入。文件数、用例数和 A01–A14 标识必须齐全，跳过、失败和漏项都报错。结果只写本机 `artifacts/verification/dsh-source.xml`。第三条可单独重跑 Longe 一侧。支持本机完整入口时，可在准备之后用 `LONGE_VERIFY_DSH_SOURCES=1 ./lg verify --write` 合验。未指定环境变量时，常规验证只运行随库的 40 条上游裁剪断言、9 个裁剪对照和 Longe 一侧的共享输入。完整上游对照明确记为未请求。
+
+### 假服务的用量核对
+
+两款 Go 适配器各在回环做一笔校准，随后在同一会话读取、拒绝、再批准，冷重启后只把所选计划交给第二款模型。验证按最后一跳的真实序列化字节加消息与工具边界余量，检查 11 次请求、三个用量窗口、逐跳的系统段、工具、材料、历史和摘要开销，及唯一写入和回执。无摘要时该项为零。模拟结果只证明协议与预算控制，真实计量和推理消耗必须另按 [W13](https://github.com/xnoetic/longe/issues/30) 核对。

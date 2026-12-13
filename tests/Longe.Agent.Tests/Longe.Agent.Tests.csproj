@@ -13,6 +13,7 @@
     <ProjectReference Include="../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
     <ProjectReference Include="../Longe.Agent.CrashFixture/Longe.Agent.CrashFixture.csproj" />
     <Using Include="Xunit" />
+    <Content Include="../workbench/paired.json" Link="paired.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../workbench/clip-cases.json" Link="clip-cases.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

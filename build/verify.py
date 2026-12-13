@@ -102,7 +102,7 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 344)
+    passed = check_trx("workbench.trx", 358)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
@@ -116,6 +116,12 @@ def workbench():
         counts[method] = sum(("." + method) in name for name in names)
         if counts[method] != expected:
             raise ValueError(f"Incomplete {method} coverage: {counts[method]} != {expected}")
+    paired = {f'Longe.Agent.Tests.PairedTests.SharedScenario(key: "A{i:02d}")' for i in range(1, 15)}
+    order = {f'Longe.Agent.Tests.OrderingTests.RegressionOrder(scenario: "T{scenario:02d}", seed: {seed}, first: {first})'
+             for scenario in (3, 4, 6, 7, 9, 10) for seed in range(1, 21) for first in (True, False)}
+    if not (paired | order) <= names:
+        raise ValueError("Missing shared inputs or ordering seeds")
+    counts["shared"] = len(paired)
     rows = [line.partition("G2-METRICS ")[2]
             for record in records for line in (record.findtext(".//{*}StdOut") or "").splitlines()
             if line.startswith("G2-METRICS ")]
@@ -291,7 +297,15 @@ def dsh_harness():
     if len(suites) != 2 or counts != {"comparison.spec.ts": 9,
                                      "packages/util/output-retention/tests/output-retention.spec.ts": 40}:
         raise ValueError("Missing or unexpected DSH reference cases")
-    return {"reference": 40, "shared": 9, "scope": "output retention only"}
+    result = {"reference": 40, "shared": 9, "scope": "output retention only",
+              "fullSourceComparison": "not requested"}
+    if os.environ.get("LONGE_VERIFY_DSH_SOURCES") == "1":
+        run(["python3", "-B", "tests/workbench/reference/run.py"])
+        source = output("dsh-source.xml")
+        run(["python3", "-B", "build/check-results.py", source.name])
+        result["fullSourceComparison"] = {"original": 644, "shared": 14, "skipped": 0,
+                                          "sha256": sha256(source.read_bytes()).hexdigest()}
+    return result
 
 
 def cordis_models():

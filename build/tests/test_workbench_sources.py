@@ -48,6 +48,24 @@ class ReferenceLock(unittest.TestCase):
                 self.assertIn(name.split("#")[0], DATA["dshFiles"])
             self.assertTrue(re.search(r"T[01][0-9]", row["expected"]))
 
+    def test_all_comparisons_have_their_original_suites_and_paired_oracles(self):
+        reference = ROOT / "tests/workbench/reference"
+        inputs = json.loads((reference.parent / "paired.json").read_bytes())
+        suites = json.loads((reference / "counts.longe.json").read_bytes())
+        self.assertEqual(list(inputs), [row["id"] for row in DATA["comparisons"]])
+        self.assertEqual(set(suites), {path.split("#")[0] for row in DATA["comparisons"]
+                                      for path in row["sources"] if "/tests/" in path})
+        self.assertEqual((len(suites), sum(suites.values())), (25, 644))
+        for row in inputs.values():
+            self.assertTrue(row["input"])
+            self.assertTrue(row["facts"])
+        packages = json.loads((reference / "package-lock.json").read_bytes())["packages"]
+        self.assertEqual(packages[""]["dependencies"], json.loads((reference / "package.json").read_bytes())["dependencies"])
+        for path, package in packages.items():
+            if path:
+                self.assertTrue(package["resolved"].startswith("https://registry.npmjs.org/"))
+                self.assertTrue(package["integrity"].startswith("sha512-"))
+
     def test_legacy_unchanged_and_storage_not_forked(self):
         mappings = {
             "LICENSE": "runtime/workbench/Longe.Agent/Legacy/LICENSE",
