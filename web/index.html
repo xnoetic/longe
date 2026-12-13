@@ -36,7 +36,7 @@
         <button id="runtime"><svg><use href="#i-pulse"/></svg>运行状态</button>
       </nav>
       <div id="shortcuts" hidden><h2>应用</h2><div id="pinned"></div></div>
-      <div id="machine"><svg><use href="#i-device"/></svg>本机<span id="ready"></span></div>
+      <div id="machine"><svg><use href="#i-device"/></svg>本机<span id="ready" role="status"></span></div>
     </aside>
     <main class="page" id="page">
       <header><button class="icon" id="back" aria-label="返回应用管理" hidden><svg><use href="#i-back"/></svg></button>
@@ -44,6 +44,7 @@
         <button class="primary" id="add" hidden><svg><use href="#i-plus"/></svg>添加应用</button>
         <button id="reload" class="icon" aria-label="刷新运行状态" hidden><svg><use href="#i-refresh"/></svg></button>
       </header>
+      <section id="stale" class="warning" hidden><span role="alert">暂时无法连接本机服务，当前显示上次的记录。</span><button class="secondary" id="reconnect">重试</button></section>
       <div id="note" role="status" aria-live="polite" hidden></div>
       <div class="warning" id="warning" role="alert" hidden></div>
       <section id="pending" hidden><p id="unanswered" role="status"></p><button class="secondary" id="query">查询结果</button></section>

@@ -246,6 +246,21 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     await text(view,'#health','第 8 代')
     await view.locator('#manage').click()
   }
+  // A-29. Failure to refresh state is distinct from a missing receipt. Preserve both rows on retry.
+  await page.route('**/api/state',route => route.abort('failed'))
+  await page.locator('#manage').click()
+  await text(page,'#stale','上次的记录')
+  await page.locator('#stale').waitFor()
+  assert.equal(await page.locator('#ready').textContent(),'未连接')
+  assert.equal(await page.locator('#ready.ok').count(),0)
+  await row(page,'随记').waitFor()
+  await row(page,'待办').waitFor()
+  await sizes(page,'connection',[1120,390,320])
+  await page.unroute('**/api/state')
+  await page.locator('#reconnect').click()
+  await page.locator('#stale').waitFor({state:'hidden'})
+  assert.equal(await page.locator('#ready').textContent(),'已连接')
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
   assert.deepEqual(stateFor(run),atEight)
   await menu(b,'随记')
   await dialogAction(b,'停用')
@@ -263,7 +278,10 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     await route.abort('failed')
   })
   await confirm(page,'升级')
-  await text(page,'#note','不可达')
+  await text(page,'#unanswered','无需重复操作')
+  assert.equal(await page.locator('#note').isVisible(),false)
+  assert.equal(await page.locator('#stale').isVisible(),false)
+  assert.equal(await page.locator('#ready').textContent(),'已连接')
   // A-29 / S-7. This unresolved acknowledgement cannot disable the second app's controls.
   await row(page,'随记').getByRole('button',{name:'核对'}).waitFor()
   await text(page,'#unanswered','随记')
@@ -296,6 +314,9 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await row(page,'待办').getByRole('button',{name:'启用'}).waitFor()
   await row(page,'随记').getByRole('button',{name:'核对'}).waitFor()
   await text(page,'#unanswered','随记')
+  await text(page,'#unanswered','稍后再查')
+  assert.equal(await page.locator('#stale').isVisible(),false)
+  assert.equal((await page.locator('#note').textContent()).includes('不可达'),false)
   assert.deepEqual(queried.slice().sort(),[id,peerId].sort())
   assert.equal(sends,1)
   assert.equal(peerSends,1)
@@ -375,7 +396,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   const evidence = { pass:true, tests:1, chrome:browser.version(), firstProfileMs:started.ms,
     alreadyUpMs:second.ms,restartMs:again.ms,externalRequests:outside.length,
     managementAppLoads:initialLoads,upgradeCalls:sends,applications:2,trialRequests,keyboardCancel:true,
-    independentReconciliation:true,restoredRequests:queried.length,peerDisableCalls:peerSends,
+    stateReadRecovery:true,independentReconciliation:true,restoredRequests:queried.length,peerDisableCalls:peerSends,
     observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')

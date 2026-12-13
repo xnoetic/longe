@@ -13,7 +13,7 @@ const nextId = () => crypto.randomUUID().replaceAll('-','')
 let token, snapshot, busy = false, errors = {}, filter = 'installed', current = 'library', active
 // R-5, S-4/S-7. Reconcile lost replies by application. Persist identifiers only.
 const unanswered = new Map()
-let sequence = 0, navigationId = 0
+let sequence = 0, navigationId = 0, stateUnavailable = false, queryDelayed = false
 const message = code => errors[code] || '暂时无法确认结果，请检查本机服务。'
 const failure = code => Object.assign(new Error(message(code)),{ code })
 const offered = (app, action) => app.installation.actions.find(choice => choice.allowed && choice.action === action)
@@ -136,8 +136,17 @@ function renderPending() {
   el('pending').hidden = !requests.size
   el('query').disabled = busy
   const subject = snapshot.applications.find(a => requests.has(a.key))
-  el('unanswered').textContent = requests.size > 1 ? requests.size+' 个应用的操作结果待核对。'
+  const summary = requests.size > 1 ? requests.size+' 个应用的操作结果待核对。'
     : subject ? '「'+subject.name+'」的操作结果待核对。' : '上次操作的结果待核对。'
+  el('unanswered').textContent = summary+(queryDelayed ? '暂未收到结果，请稍后再查。' : '无需重复操作。')
+}
+// A-29. The latest state read measures connectivity. A lost write response is not a failed read.
+function renderConnection() {
+  const connected = !stateUnavailable && snapshot.runtime.ready
+  el('stale').hidden = !stateUnavailable
+  el('ready').classList.toggle('ok',connected)
+  el('ready').classList.toggle('lost',stateUnavailable)
+  el('ready').textContent = stateUnavailable ? '未连接' : connected ? '已连接' : '未就绪'
 }
 function draw() {
   el('gate').hidden = true
@@ -148,8 +157,7 @@ function draw() {
   mark(el('runtime'),isHealth)
   el('page').classList.toggle('app',!!active)
   for (const view of ['library','health','surface']) el(view).hidden = current !== view
-  el('ready').classList.toggle('ok',snapshot.runtime.ready)
-  el('ready').textContent = snapshot.runtime.ready ? '已连接' : '未就绪'
+  renderConnection()
   const sidebar = apps.filter(activeEntry).map(app => {
     const b = button(null,() => openApp(app))
     mark(b,active?.key === app.key)
@@ -343,7 +351,8 @@ function completed(key,requestId,receipt) {
   if (unanswered.get(key) === requestId) remember(key,null)
   filter = 'installed'
   el('search').value = ''
-  if (receipt.phase === 'applied') notice('已'+actionNames[receipt.action]+'。')
+  const app = snapshot.applications.find(item => item.key === key)
+  if (receipt.phase === 'applied') notice((app ? '「'+app.name+'」' : '')+'已'+actionNames[receipt.action]+'。')
   else notice(message(receipt.code),true)
   changes.postMessage('changed')
 }
@@ -461,14 +470,17 @@ async function commit(input) {
       input.trial = { stamp:copy.stamp, ready:await runTrial(copy) }
     }
     // Only this request can publish an installation. A missing response must be reconciled.
+    queryDelayed = false
+    notice()
     remember(input.key,input.change.requestId)
     const receipt = await api('actions',input)
     el('modal').close()
     completed(input.key,input.change.requestId,receipt)
   } catch (e) {
     el('modal').close()
-    if (e.confirmed && unanswered.get(input.key) === input.change.requestId) remember(input.key,null)
-    report(e)
+    const sent = unanswered.get(input.key) === input.change.requestId
+    if (e.confirmed && sent) remember(input.key,null)
+    if (!sent || e.code !== 'OFFLINE') report(e)
   } finally {
     busy = false
     el('dismiss').disabled = false
@@ -488,7 +500,8 @@ async function query(onlyKey) {
     for (const [i,result] of answers.entries()) {
       if (result.status === 'fulfilled') completed(...entries[i],result.value)
     }
-    const error = answers.find(result => result.status === 'rejected')
+    queryDelayed = answers.some(result => result.status === 'rejected' && result.reason.code === 'OFFLINE')
+    const error = answers.find(result => result.status === 'rejected' && result.reason.code !== 'OFFLINE')
     if (error) report(error.reason)
   } finally {
     busy = false
@@ -551,8 +564,17 @@ async function openApp(app) {
 }
 async function refresh() {
   const id = ++sequence
-  const data = await api('state')
+  let data
+  try { data = await api('state') }
+  catch (error) {
+    if (id !== sequence) return
+    if (!snapshot || error.code !== 'OFFLINE') throw error
+    stateUnavailable = true
+    renderConnection()
+    return
+  }
   if (id !== sequence) return
+  stateUnavailable = false
   snapshot = data
   if (active && !data.applications.some(a => a.key === active.key && activeEntry(a) &&
     a.installation.generation === active.generation)) {
@@ -589,7 +611,7 @@ async function start() {
 }
 el('manage').onclick = el('back').onclick = () => { navigate('library'); refresh().catch(report) }
 el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
-el('reload').onclick = () => refresh().catch(report)
+el('reconnect').onclick = el('reload').onclick = () => refresh().catch(report)
 el('first').onclick = el('add').onclick = () => choose()
 el('file').onchange = e => preview(e.target.files[0]).catch(report)
 el('search').oninput = renderList
