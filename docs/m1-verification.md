@@ -136,9 +136,9 @@
 
 从调度机运行 `ct run verify`。在 `artifacts/verification/result.json` 中核对实际作业号、提交、分项结果和未覆盖项。排查使用以下对应材料。
 
-- [本机启动与 HTTP](../tests/host/test_local_host.py)、[真实浏览器](../tests/browser/entry.test.mjs)对应 `acceptance.json`、`entry.json`、`recovery.json`、`browser.xml` 和截图。
+- [本机启动与 HTTP](../tests/host/test_local_host.py)、[真实浏览器](../tests/browser/entry.test.mjs)对应 `acceptance.json`、`entry.json`、`recovery.json`、`consumer.json`、`prepared.json`、`browser.xml` 和截图。
 - [应用与隔离](../tests/Longe.Host.Tests/CenterScenarios.cs)、[服务交接](../tests/Longe.Host.Tests/InjectedServiceTests.cs)、[时序与失败恢复](../tests/Longe.Host.Tests/OperationScenarios.cs)对应 `host.trx`。`model.trx` 另查向量回放数量。
-- [旧运行时](../build/verify-cordis.py)对应 `cordis.json`、各工程 TRX、`cordis-parity.xml`、`upstream-browser.xml`、`cordis-console.xml` 和 `cordis-console.png`。`cordis-lean.json` 另查编译器与公理检查。
+- [旧运行时](../build/verify-cordis.py)对应 `cordis.json`、各工程 TRX、`cordis-parity.xml`、`upstream-browser.xml`、`cordis-console.xml`、`console-recovery.json`、`cordis-console.png` 和 `cordis-restored.png`。`cordis-lean.json` 另查编译器与公理检查。
 
 [原单应用报告](https://github.com/xnoetic/longe/blob/4d59b84ee14f9e7d0a593089b114dc038a3a8637/docs/m1-verification.md)只说明早期开发过程。原型、样例包、静态设计稿和早期通过数均不计入本轮放行。
 

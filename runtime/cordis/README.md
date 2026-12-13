@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 用户启动的 Host | [核心项目](../../host/Longe.Core/Longe.Core.csproj)的引用、[HostRuntime](../../host/Longe.Core/HostRuntime.cs) 和 [ApplicationCenter](../../host/Longe.Core/ApplicationCenter.cs) | 用真实的上下文、组合装载、监督和制品读取。每个应用按身份和代次注册。检查 A 停用后服务及监听消失、B 的调用与实例保持有效。 |
 | 受信运行时的独立测试 | [解决方案](Longe.slnx)内的加载器、插件程序集、热替换、脚本和控制台 | 保留原始测试的成功及失败路径。普通安装包无法据此获得向宿主注入程序集、执行配置或修改其他应用的能力。 |
-| 开发者控制台 | [专用测试进程](../../tests/Cordis.BrowserFixture/Program.cs)和[真实浏览器](../../tests/browser/console.test.mjs) | 在独立回环地址启动监督服务和控制台，打开 9 个面板模块及内置动态包页，再加载页面并重新连接状态流。正常启动不开放这套编程入口。 |
+| 开发者控制台 | [专用测试进程](../../tests/Cordis.BrowserFixture/Program.cs)和[真实浏览器](../../tests/browser/console.test.mjs) | 在独立回环地址启动监督服务和控制台，打开 9 个面板模块及内置动态包页。A-33 通过界面预览并确认两个依赖服务，重复注册引发真实回退。核对回执、状态流和重连后的监督记录，再停用和恢复提供者。正常启动不开放这套编程入口。 |
 | 后续应用适配 | [旧扩展](src/Longe.Extensions)、[扩展契约](src/Longe.Extensions.Contracts)、[旧产品控制台接线](src/Longe.Web.CordisConsole) | 保留来源。它们依赖旧产品服务。`Longe.Extensions.Tests` 尚未接入，不能计为通过。详见[逐应用依赖](../../docs/legacy-apps.md)。 |
 
 ![独立进程中的 Cordis 控制台和实时状态](../../docs/assets/cordis-developer.png)

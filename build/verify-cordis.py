@@ -139,9 +139,17 @@ def verify():
     run("dotnet","build","tests/Cordis.BrowserFixture","--nologo","-m:2")
     console = browser_suite("tests/browser/console.test.mjs", ROOT, "cordis-console.xml", 1)
     report(OUT / "cordis-console.png")
+    report(OUT / "cordis-restored.png")
+    recovery = json.loads(report(OUT / "console-recovery.json").read_bytes())
+    expected = {"pass": True, "confirmed": 4, "panels": 10, "duplicate": "rolledback",
+                "receiptMatched": True, "incidentAfterReconnect": True, "dependencyRestored": True,
+                "externalRequests": 0}
+    if recovery["sessions"] < 3 or any(recovery.get(k) != value for k,value in expected.items()):
+        raise ValueError("Console recovery evidence incomplete")
     return {"pass": True, "job": os.environ["CALLTABLE_JOB_ID"],
             "revision": subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
-            "dotnet": libraries, "dsh": parity, "vendorSpecs": specs, "consoleBrowser": console}
+            "dotnet": libraries, "dsh": parity, "vendorSpecs": specs, "consoleBrowser": console,
+            "consoleRecovery": recovery}
 
 
 evidence = verify()
