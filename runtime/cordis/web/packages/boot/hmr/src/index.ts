@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { watchConfig as watchExactConfig } from './watch-config.ts'
-import { Context, Inject, Service, type Fiber, type Plugin } from '@longe/cordis'
+import { Context, Service, type Fiber, type Plugin } from '@longe/cordis'
 import type { ModuleLoader, ModuleJob, ResolveResult } from '@longe/cordis-plugin-loader'
 import type { Include } from '@longe/cordis-plugin-include'
 import { FSWatcher, watch, type ChokidarOptions } from 'chokidar'
@@ -203,9 +203,11 @@ class ReloadModules {
 }
 
 /** Hot reload service with Cordis-compatible module configuration and events. */
-@Inject('loader')
-@Inject('timer')
 class Hmr extends Service {
+  // A-33. Declare the same dependencies as the original class decorators. This
+  // source also runs under Node transforms that preserve decorator tokens.
+  static inject = ['timer', 'loader']
+
   /** Cordis-compatible watcher defaults. */
   static Config: z<HmrConfig> = z.object({
     base: z.string(),

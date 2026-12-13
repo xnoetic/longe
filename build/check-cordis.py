@@ -44,7 +44,7 @@ REVIEWED = {
     "web/packages/boot/hmr/tsconfig.json":
         "eeea3137a668db3b7bb884e72117c9bb745ab747351ea1e6fe2268775c4c98d0",
     "web/packages/boot/hmr/src/index.ts":
-        "606bf760bf1abf3ef6ce83a2606374bf06b27a79871a196917a09bdee851b120",
+        "b23b3c4495a8e4509e5b2b285227b6f6e34dfafa9f0982ea7ca5c536d692bf09",
     "web/vendor/include/package.json":
         "657daa49cd62b733cae3bae2f1f48f161321e9ab657aad409c497ede84899981",
     "web/vendor/include/src/index.ts":
