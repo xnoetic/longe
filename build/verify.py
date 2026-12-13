@@ -150,6 +150,7 @@ def cordis():
             or evidence["revision"] != subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
             or len(evidence["dotnet"]["projects"]) != 8 or evidence["dotnet"]["passed"] < 1205
             or len(evidence["dotnet"]["windowsOnly"]) != 6 or evidence["dsh"] < 25
+            or len(evidence["vendorSpecs"]) != 8 or sum(evidence["vendorSpecs"].values()) < 54
             or evidence["consoleBrowser"] < 1):
         raise ValueError("Incomplete Cordis evidence")
     return evidence

@@ -95,11 +95,39 @@ def browser_suite(script, cwd, filename, minimum):
     return len(cases)
 
 
+# S-5 / A-33. Expand each parameterized specification and require the legacy cases as well.
+SPECS = {
+    "cordis-access-error.spec.ts": 2, "cordis-config-access.spec.ts": 4,
+    "cordis-core-emit.spec.ts": 4, "cordis-core-events-removal.spec.ts": 9,
+    "cordis-core-lifecycle.spec.ts": 12, "cordis-core-rc12.spec.ts": 9,
+    "cordis-timer.spec.ts": 7, "cordis-lifecycle-origin.client.spec.ts": 7,
+}
+
+
+def vendor_specs():
+    path = OUT / "upstream-browser.xml"
+    run("node", "./node_modules/vitest/vitest.mjs", "run", "--config", "vitest.config.mjs",
+        "--reporter=default", "--reporter=junit", "--outputFile.junit=" + str(path), cwd=RUNTIME / "web")
+    counts = {}
+    for suite in ET.parse(report(path)).iter("testsuite"):
+        name = Path(suite.attrib["name"]).name
+        cases = suite.findall("testcase")
+        if (name in counts or name not in SPECS or len(cases) < SPECS[name]
+                or len({c.attrib["name"] for c in cases}) != len(cases)
+                or any(c.tag in {"skipped", "failure", "error"} for c in suite.iter())):
+            raise ValueError(f"Incomplete or repeated Cordis specification: {name}")
+        counts[name] = len(cases)
+    if counts.keys() != SPECS.keys():
+        raise ValueError(f"Missing Cordis specifications: {sorted(SPECS.keys() - counts.keys())}")
+    return counts
+
+
 def verify():
     run("python3","-B","build/check-cordis.py")
     ci = ("npm","ci","--prefer-offline","--ignore-scripts","--no-audit","--no-fund")
     run(*ci, cwd=RUNTIME / "web")
     parity = browser_suite("scripts/behavior.test.mjs", RUNTIME / "web", "cordis-parity.xml", 25)
+    specs = vendor_specs()
     libraries = dotnet_tests()
     run(*ci, cwd=ROOT / "tests/browser")
     run("dotnet","build","tests/Cordis.BrowserFixture","--nologo","-m:2")
@@ -107,11 +135,12 @@ def verify():
     report(OUT / "cordis-console.png")
     return {"pass": True, "job": os.environ["CALLTABLE_JOB_ID"],
             "revision": subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
-            "dotnet": libraries, "dsh": parity, "consoleBrowser": console}
+            "dotnet": libraries, "dsh": parity, "vendorSpecs": specs, "consoleBrowser": console}
 
 
 evidence = verify()
 (OUT/"cordis.json").write_text(json.dumps(evidence,indent=2)+"\n")
 print("Cordis Linux gate:", evidence["dotnet"]["passed"], "passed,",
       len(evidence["dotnet"]["windowsOnly"]), "Windows-only tests excluded,",
-      evidence["dsh"], "DSH reference cases and console browser passed.")
+      evidence["dsh"], "DSH reference cases,", sum(evidence["vendorSpecs"].values()),
+      "upstream and legacy lifecycle cases, console browser passed.")

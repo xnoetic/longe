@@ -341,7 +341,7 @@ class Hmr extends Service {
         })])
         if (inputs === lastInputs) return
         const patches = readProfilePatches('longe', profile)
-        const warnings = await reconcileProfilePatches(this.ownerContext.root, patches, 'longe')
+        const warnings = await reconcileProfilePatches(this.ownerContext[Context.root], patches, 'longe')
         lastInputs = inputs
         lastBundles = bundles
         for (const diagnostic of warnings) this.ctx.logger.warn(diagnostic)
@@ -633,7 +633,7 @@ class Hmr extends Service {
       ...info, previous,
       fibers: [...info.runtime?.fibers ?? []].map((fiber) => {
         const entry = fiber.entry?.fiber?.uid === fiber.uid ? fiber.entry : undefined
-        const config: unknown = entry === undefined ? fiber._config : entry.options.config
+        const config: unknown = entry === undefined ? fiber.rawConfig : entry.options.config
         return { fiber, entry, config, moduleNamespace: entry?.moduleNamespace }
       }),
     }))

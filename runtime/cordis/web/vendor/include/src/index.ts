@@ -90,16 +90,15 @@ export class Include extends EntryTree {
     this.readonly = !this.type
     this.ctx.baseUrl = new URL('.', pathToFileURL(this.filename)).href
 
-    ctx.on('internal/update', (config, _, next) => {
+    ctx.on('internal/update', (config, next) => {
       if (config.path !== this.config.path) return next()
-      // Veto the fiber restart (children update in place), but persist the new
-      // config ourselves — `Fiber.update` only assigns `this.config` behind
-      // `next()`, and a stale `this.config.patches` would make the next
-      // `refresh()` re-apply the old overlay.
-      this.config = config
-      this.root.update(this.applyPatches(this.data!, config.patches)).catch((error) => {
+      // This Include owns its live overlay. Publish it only when its child update completes.
+      return this.root.update(this.applyPatches(this.data!, config.patches)).then(() => {
+        this.config = config
+      }).catch((error) => {
         this.ctx.logger.warn('config update at %C failed', this.filename)
         this.ctx.logger.warn(error)
+        throw error
       })
     })
   }
@@ -141,7 +140,7 @@ export class Include extends EntryTree {
 
   private applyPatches(data: EntryOptions[], patches = this.config.patches): EntryOptions[] {
     return applyEntryPatches(data, patches, (message, ...args) => {
-      this.ctx.root.logger?.('loader').warn(message, ...args)
+      this.ctx[Context.root].logger?.('loader').warn(message, ...args)
     })
   }
 
@@ -230,8 +229,8 @@ export class Include extends EntryTree {
     )
     this.writeQueue = run
     void run.catch((error) => {
-      this.ctx.root.logger?.('loader').warn('failed to write config file %C', this.filename)
-      this.ctx.root.logger?.('loader').warn(error)
+      this.ctx[Context.root].logger?.('loader').warn('failed to write config file %C', this.filename)
+      this.ctx[Context.root].logger?.('loader').warn(error)
     })
     return run
   }

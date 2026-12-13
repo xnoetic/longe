@@ -1,5 +1,5 @@
 import { Context, FiberState, Inject, Service, type Fiber } from '@longe/cordis'
-import { defineProperty, isNullable, type Dict } from '@longe/cosmokit'
+import { defineProperty, isNullable, type Awaitable, type Dict } from '@longe/cosmokit'
 import { ModuleLoader } from './internal.ts'
 import { Entry, type EntryOptions } from './config/entry.ts'
 import { EntryGroup } from './config/group.ts'
@@ -38,7 +38,7 @@ declare module '@longe/cordis' {
      * @param next - continue context refresh and Loader's config update.
      * @mode waterfall
      */
-    'loader/patch-context'(entry: Entry, next: () => void): void
+    'loader/patch-context'(entry: Entry, next: () => Awaitable<void>): Awaitable<void>
   }
 
   interface Context {
@@ -75,7 +75,7 @@ export namespace Loader {
  * Subclasses provide persistence by implementing `write()` on `EntryTree`.
  */
 export class Loader extends EntryTree {
-  declare [Service.config]: Loader.Intercept
+  declare [Service.metadata]: Loader.Intercept
 
   public envData = process.env.CORDIS_SHARED
     ? JSON.parse(process.env.CORDIS_SHARED)
@@ -101,26 +101,26 @@ export class Loader extends EntryTree {
 
     ctx.reflect.provide('loader', this, this[Service.check])
 
-    ctx.on('internal/config', function (this: Fiber, _config, next) {
+    // A-33. Interpolate inside the owner context. The default validator consumes this result.
+    ctx.on('internal/config', (fiber, next) => {
       const config = next()
-      if (!this.entry || this.parent.fiber?.entry === this.entry) return config
-      // Tree carriers (Group, Include) keep their configs literal: their
-      // entry and patch lists hold other rows' configs, whose `!!js`
-      // expressions belong to those rows' own fibers.
-      const plugin = this.runtime?.callback as Record<PropertyKey, unknown> | undefined
+      if (!fiber.entry || fiber.parent.fiber?.entry === fiber.entry) return config
+      // Tree carriers retain their children's raw expressions.
+      const plugin = fiber.runtime?.callback as Record<PropertyKey, unknown> | undefined
       if (plugin?.[EntryGroup.key]) return config
-      return interpolate(this.ctx, config)
-    }, { global: true })
+      return interpolate(fiber.ctx, config)
+    })
 
-    ctx.on('internal/update', function (config, noSave, next) {
-      if (!this.entry || noSave || this.parent.fiber?.entry === this.entry) return next()
-      const unparse = this.runtime?.Config?.['simplify']
-      this.entry.options.config = unparse ? unparse.call(this.runtime!.Config, config) : config
-      this.entry.parent.tree.write()
-      return next()
-    }, { global: true, prepend: true })
+    // Only explicit saves reach this hook. A reload passes noSave and cannot write the file back.
+    ctx.on('internal/commit', (fiber, config) => {
+      if (!fiber.entry || fiber.parent.fiber?.entry === fiber.entry) return
+      const schema = fiber.runtime?.Config
+      const unparse = schema?.['simplify']
+      fiber.entry.options.config = unparse ? unparse.call(schema, config) : config
+      fiber.entry.parent.tree.write()
+    })
 
-    ctx.on('internal/update', function (config, _, next) {
+    ctx.on('internal/update', function (config, next) {
       if (!this.entry || this.parent.fiber?.entry === this.entry) return next()
       self.showLog(this.entry, 'reload')
       return next()
@@ -173,14 +173,14 @@ export class Loader extends EntryTree {
   }
 
   [Service.check]() {
-    const config: Loader.Intercept = Service.prototype[Service.resolveConfig].call(this)
+    const config: Loader.Intercept = Service.prototype[Service.resolveIntercept].call(this)
     if (config.await && this.getTasks().length) return false
     return true
   }
 
   showLog(entry: Entry, type: string) {
     if (entry.options.group || !entry.parent.tree.enableLogs) return
-    this.ctx.root.logger?.('loader').info('%s plugin %C', type, entry.options.name)
+    this.ctx[Context.root].logger?.('loader').info('%s plugin %C', type, entry.options.name)
   }
 
   /** Return the loader entry id that owns `fiber`, if any. */
