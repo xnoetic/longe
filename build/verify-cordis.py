@@ -9,6 +9,7 @@ import sys
 import time
 from xml.etree import ElementTree as ET
 
+from cordis_storage import check_directory_tests, directory_exclusions
 from local_run import local_context
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,12 +61,9 @@ def storage_coverage(results):
 
     socket = observed("RegularFileReaderTests.Unix_rejects_socket_as_non_regular",
                       {"bound-socket", "socket-inode"})
-    procfd = "OwnerOnlyPathTests.Linux_restrictive_creation_checks_procfd_authority_on_older_kernels"
-    if sys.platform != "linux":
-        # There is no procfs fallback outside Linux. The test returns before it reports anything,
-        # so this run says nothing about that path.
-        observed(procfd, {""})
+    if sys.platform == "darwin":
         return {"socket": socket, "procfd": "linux-only"}
+    procfd = "OwnerOnlyPathTests.Linux_restrictive_creation_checks_procfd_authority_on_older_kernels"
     unmapped = all(Path(name).lstat().st_uid == 65534 for name in ("/proc", "/proc/self"))
     return {
         "socket": socket,
@@ -85,6 +83,7 @@ def dotnet_tests():
     if selected != expected or discovered != expected | archived:
         raise ValueError(f"Unexpected project set: {selected ^ expected}, {discovered ^ (expected | archived)}")
     passed, skipped, storage = {}, set(), None
+    excluded = directory_exclusions()
     for name, minimum in PROJECTS.items():
         filename = "runtime-" + name + ".trx"
         run("dotnet","test",str(tests / (name + ".Tests")),"--no-build","--nologo",
@@ -93,6 +92,11 @@ def dotnet_tests():
         results = root.findall(".//{*}UnitTestResult")
         counter = root.find(".//{*}Counters")
         good = sum(r.attrib["outcome"] == "Passed" for r in results)
+        if name == "Longe.LocalStorage":
+            check_directory_tests(results)
+            # Maintain the full project inventory. Only the exact non-native tests may skip.
+            minimum -= len(excluded)
+            storage = storage_coverage(results)
         if (counter is None or good < minimum or int(counter.attrib["passed"]) != good
                 or int(counter.attrib["total"]) != len(results)):
             raise ValueError(f"Incomplete test report: {filename}")
@@ -100,11 +104,11 @@ def dotnet_tests():
             if r.attrib["outcome"] == "Passed":
                 continue
             title = r.attrib["testName"]
+            if name == "Longe.LocalStorage" and title in excluded:
+                continue  # Already checked for exactly one NotExecuted result.
             if r.attrib["outcome"] != "NotExecuted" or title not in WINDOWS_ONLY or title in skipped:
                 raise ValueError(f"Unexpected outcome: {title} ({r.attrib['outcome']})")
             skipped.add(title)
-        if name == "Longe.LocalStorage":
-            storage = storage_coverage(results)
         passed[name] = good
     if skipped != WINDOWS_ONLY:
         raise ValueError(f"Missing Windows test declarations: {sorted(WINDOWS_ONLY - skipped)}")
@@ -112,7 +116,7 @@ def dotnet_tests():
         raise ValueError("Missing storage coverage")
     print("Local storage coverage:", storage, flush=True)
     return {"projects": passed, "passed": sum(passed.values()), "windowsOnly": sorted(skipped),
-            "storage": storage}
+            "directorySkips": sorted(excluded), "storage": storage}
 
 
 def browser_suite(script, cwd, filename, minimum):
@@ -189,5 +193,6 @@ evidence = verify()
 (OUT/"cordis.json").write_text(json.dumps(evidence,indent=2)+"\n")
 print("Cordis gate:", evidence["dotnet"]["passed"], "passed,",
       len(evidence["dotnet"]["windowsOnly"]), "Windows-only tests excluded,",
+      len(evidence["dotnet"]["directorySkips"]), "non-native directory tests excluded,",
       evidence["dsh"], "DSH reference cases,", sum(evidence["vendorSpecs"].values()),
       "upstream and legacy lifecycle cases, console browser passed.")

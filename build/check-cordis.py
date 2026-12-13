@@ -7,13 +7,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "runtime/cordis"
 REVIEWED = {
-    # Omit unrelated friend assemblies. D-20 keeps Linux fixtures tied to actual file types and owners.
+    # Omit unrelated friend assemblies. D-20 checks real file types, owners and platform exclusions.
     "src/Cordis/Cordis.csproj":
         "992fa2ce1b32ac18978ebadec959882a21ddb466076b039409454f5510788b76",
     "tests/Longe.LocalStorage.Tests/RegularFileReaderTests.cs":
         "b8db61bed4c436e65f509e5c15f54916eb7ed5a3269e1792f0855db6f4e0a492",
     "tests/Longe.LocalStorage.Tests/OwnerOnlyPathTests.cs":
-        "7b037bee93126b030a44241392c1fc69123289a3c34d6f55e892cf58965b268a",
+        "4b16b26c2f9114fd2c9ec8e39b78a5c24e4e9266d8b27c4e42ab040cbc1036e2",
+    # S-5 / A-33. Wait for the actual client publication after the registry snapshot.
+    "tests/Cordis.Scripting.Tests/DynamicPackageRegistryTests.cs":
+        "b589555c790f5d06900c7e382785f9a494373164d306ade284beb523c427ab49",
     # A-33. Hold declared service identities through asynchronous disposal and failed cleanup retries.
     "src/Cordis/Context.cs":
         "479df9d6bd374ba2bb5b367a6c47e01d33742bfee913191847384eb072728ed4",

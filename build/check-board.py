@@ -4,6 +4,7 @@ Use the upstream release archives checked into this worktree. No installation or
 LONGE_VMAP_ARCHIVE can point at a previously downloaded, identical archive.
 """
 from hashlib import sha256
+from io import BytesIO
 import json
 import re
 import os
@@ -29,18 +30,38 @@ if target not in DIGEST:
     raise SystemExit(f"No verified vmap {VERSION} renderer for {target}.")
 name = "vmap-" + target
 archives = ROOT / "build/third-party/vmap" / VERSION
-for kind, digest in DIGEST.items():
-    item = archives / f"vmap-{kind}.tar.gz"
-    if item.is_symlink() or item.stat().st_size > 1048576 or sha256(item.read_bytes()).hexdigest() != digest:
+
+
+def verified_bytes(path, kind):
+    if not path.is_file():
+        raise SystemExit(f"Missing vmap archive for {kind}.")
+    with path.open("rb") as src:
+        data = src.read(1_048_577)
+    if len(data) > 1_048_576 or sha256(data).hexdigest() != DIGEST[kind]:
         raise SystemExit(f"Unverified vmap archive for {kind}.")
+    return data
+
+
+for kind in DIGEST:
+    item = archives / f"vmap-{kind}.tar.gz"
+    if item.is_symlink():
+        raise SystemExit(f"Unexpected link to vmap archive for {kind}.")
+    data = verified_bytes(item, kind)
+    if kind == target:
+        payload = data
+
+if override := os.environ.get("LONGE_VMAP_ARCHIVE"):
+    payload = verified_bytes(Path(override), target)
+if sys.argv[1:] == ["--check-target"]:
+    # D-20. Refuse an unsupported machine before starting any build or test.
+    print(f"Verified vmap {VERSION} for {target}.")
+    raise SystemExit(0)
 
 with TemporaryDirectory(prefix="longe-board-") as scratch:
     tmp = Path(scratch)
-    archive = Path(os.environ.get("LONGE_VMAP_ARCHIVE") or (archives / f"{name}.tar.gz"))
-    if sha256(archive.read_bytes()).hexdigest() != DIGEST[target]:
-        raise SystemExit("vmap release digest mismatch.")
     binary = tmp / "vmap"
-    with tarfile.open(archive,mode="r:gz") as package:
+    # Only extract the bytes we hashed, including when the caller supplied the path.
+    with tarfile.open(fileobj=BytesIO(payload), mode="r:gz") as package:
         member = package.getmember(name + "/vmap")
         if not member.isfile() or not 0 < member.size < 10_000_000:
             raise SystemExit("Unexpected vmap release contents.")

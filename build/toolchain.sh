@@ -3,7 +3,7 @@ case "$(uname -s)" in
   Linux) ;;
   Darwin)
     # The browser checks use an installed browser. macOS keeps it inside an application bundle.
-    if [[ -z "${CHROME_BIN:-}" ]]; then
+    if [[ -z "${CHROME_BIN:-}" && ! -x "${CHROME_PATH:-}" && ! -x "${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" ]]; then
       for candidate in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
                        "/Applications/Chromium.app/Contents/MacOS/Chromium"; do
         if [[ -x "$candidate" ]]; then

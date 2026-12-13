@@ -1135,10 +1135,10 @@ public sealed class OwnerOnlyPathTests(ITestOutputHelper output) : IDisposable
         AssertOwnerOnly(new DirectoryInfo(directory).GetAccessControl(), directory: true);
     }
 
-    [Fact]
+    [SkippableFact]
     public void Linux_restrictive_creation_normalization_never_chmods_a_symlink_target()
     {
-        if (!OperatingSystem.IsLinux()) return;
+        if (!OperatingSystem.IsLinux()) throw new SkipException("Linux 受限目录创建与符号链接保护。");
 
         var outside = Path.Combine(_root, "normalization-outside");
         OwnerOnlyPath.EnsureDirectory(outside);
@@ -1187,10 +1187,10 @@ public sealed class OwnerOnlyPathTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void Linux_restrictive_creation_checks_procfd_authority_on_older_kernels()
     {
-        if (!OperatingSystem.IsLinux()) return;
+        if (!OperatingSystem.IsLinux()) throw new SkipException("Linux procfs 兼容路径。");
 
         var directory = Path.Combine(_root, "linux-procfd-fallback");
         LocalEntry? restricted = null;
@@ -1298,10 +1298,10 @@ public sealed class OwnerOnlyPathTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void MacOS_missing_directory_below_the_trusted_tmp_symlink_is_created_owner_only()
     {
-        if (!OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsMacOS()) throw new SkipException("macOS 受信 /tmp 符号链接。");
 
         var directory = Path.Combine("/tmp", "longe-owner-tmp-link-" + Guid.NewGuid().ToString("N"));
         try
