@@ -400,6 +400,11 @@ class LocalHost(unittest.TestCase):
         self.assertEqual(self.save(old,"迟到",revision=1,expected=403)["code"],"DENIED")
         self.assertEqual(self.app(key),after)
         self.assertEqual(self.read(self.session(key))["text"],"第一章")
+        # S-3 / T-16. Deliberately saving an empty text is different from never saving.
+        self.save(self.session(key), text="", revision=1)
+        self.apply(key, "uninstall")
+        self.assertEqual(self.status(key)["data"], {"readable": True, "saved": True})
+        self.assertEqual(self.export(key), "")
 
     def test_s4_replay_lost_response_and_conflict(self):
         self.start()

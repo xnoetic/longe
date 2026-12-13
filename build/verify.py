@@ -122,6 +122,7 @@ def browser():
         raise
     run(["python3","-B","build/check-results.py","entry.json","recovery.json","browser.xml"])
     for name in ("empty-1120","empty-390","management-1120","management-390","removed-1120",
+                 "disabled-1120","disabled-390","removed-390",
                  "preview-1120","runtime-1120","application-390","recovery-1120","recovery-390","diagnostics-1120",
                  "reconcile-1120","reconcile-390","connection-1120","connection-390"):
         output(name + ".png")
@@ -130,6 +131,7 @@ def browser():
     require = {"applications": 2, "keyboardCancel": True, "upgradeCalls": 1,
                "stateReadRecovery": True, "independentReconciliation": True, "restoredRequests": 2, "peerDisableCalls": 1,
                "directOwnerExport": True, "declaredAndAvailable": True, "peerEnabledBeforeFirstReply": True,
+               "openDetailUpdated": True,
                "externalRequests": 0, "managementAppLoads": 0, "observedGenerations": [8, 9, 10]}
     rescue = {"scriptFailureBeforeReady": True, "preservedDraft": True, "allowExport": True,
               "readOnly": True, "externalRequests": 0, "refused": "NOT_READY"}

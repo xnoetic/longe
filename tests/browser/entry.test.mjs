@@ -231,12 +231,21 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await sizes(page,'application',[390,320])
   await page.locator('#manage').click()
   const beforeTasks = stateFor(run,'dev.longe.tasks')
+  // A-32 / S-3. A detail left open in another window must stop advertising old access.
+  assert.equal(run('./desktop/应用管理.command').reused,true)
+  const observer = await pageWithTicket(context,take(),'#library')
+  await menu(observer,'随记')
+  await expectAccess(observer,declared,declared)
   for (let generation = 2; generation <= 8; generation++) {
     await menu(page,'随记')
     await dialogAction(page,'停用')
     await approve(page,'停用')
     await row(page,'随记').getByText('已停用',{exact:true}).waitFor()
     if (generation === 2) {
+      await fact(observer,'当前可用权限').filter({hasText:/^无$/}).waitFor()
+      await expectAccess(observer,declared,'无')
+      await observer.locator('#body').getByRole('button',{name:'启用',exact:true}).waitFor()
+      await observer.close()
       await menu(page,'随记')
       await expectAccess(page,declared,'无')
       await sizes(page,'disabled')
@@ -449,7 +458,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     alreadyUpMs:second.ms,restartMs:again.ms,externalRequests:outside.length,
     managementAppLoads:initialLoads,upgradeCalls:sends,applications:2,trialRequests,keyboardCancel:true,
     stateReadRecovery:true,independentReconciliation:true,restoredRequests:queried.length,peerDisableCalls:peerSends,
-    directOwnerExport:true,declaredAndAvailable:true,peerEnabledBeforeFirstReply:true,
+    directOwnerExport:true,declaredAndAvailable:true,peerEnabledBeforeFirstReply:true,openDetailUpdated:true,
     observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
