@@ -48,9 +48,14 @@ def report(file):
 def dotnet_tests():
     run("dotnet","build","runtime/cordis/Longe.slnx","--nologo","-m:2")
     tests = RUNTIME / "tests"
-    actual = {f.parent.name.removesuffix(".Tests") for f in tests.glob("*.Tests/*.Tests.csproj")}
-    if actual != PROJECTS.keys():
-        raise ValueError(f"Unexpected test project set: {actual}")
+    selected = {n.attrib['Path'] for n in ET.parse(RUNTIME / "Longe.slnx").iter('Project')
+                if n.attrib['Path'].endswith('.Tests.csproj')}
+    expected = {f"tests/{name}.Tests/{name}.Tests.csproj" for name in PROJECTS}
+    # Its account, session and Agent references do not belong to the standalone Host.
+    archived = {"tests/Longe.Extensions.Tests/Longe.Extensions.Tests.csproj"}
+    discovered = {f.relative_to(RUNTIME).as_posix() for f in tests.rglob("*.Tests.csproj")}
+    if selected != expected or discovered != expected | archived:
+        raise ValueError(f"Unexpected project set: {selected ^ expected}, {discovered ^ (expected | archived)}")
     passed, skipped = {}, set()
     for name, minimum in PROJECTS.items():
         filename = "runtime-" + name + ".trx"
@@ -94,7 +99,7 @@ def verify():
     run("python3","-B","build/check-cordis.py")
     ci = ("npm","ci","--prefer-offline","--ignore-scripts","--no-audit","--no-fund")
     run(*ci, cwd=RUNTIME / "web")
-    parity = browser_suite("scripts/behavior.test.mjs", RUNTIME / "web", "cordis-parity.xml", 11)
+    parity = browser_suite("scripts/behavior.test.mjs", RUNTIME / "web", "cordis-parity.xml", 25)
     libraries = dotnet_tests()
     run(*ci, cwd=ROOT / "tests/browser")
     run("dotnet","build","tests/Cordis.BrowserFixture","--nologo","-m:2")

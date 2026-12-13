@@ -23,7 +23,7 @@ export function interpolate(ctx: object, value: any) {
 
 /** Return true when a value is a serialized loader JavaScript expression. */
 export function isJsExpr(value: any): value is JsExpr {
-  return value instanceof Object && '__jsExpr' in value
+  return value instanceof Object && typeof value.__jsExpr === 'string'
 }
 
 /** Serialized JavaScript expression produced by the include YAML tag. */

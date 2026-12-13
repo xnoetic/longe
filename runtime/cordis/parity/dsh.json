@@ -20,6 +20,16 @@
     "web/vendor/cosmokit/src/time.ts": "6f9065493e56e8a5592704858a51a5d25f605a88",
     "web/vendor/cosmokit/src/types.ts": "0aab4420c16776750ae4c5891ec3d6c3a1a8231b",
     "web/vendor/cosmokit/src/volatile.ts": "a64c35f253e1619c20b8f95ee32fab0e1eb2684b",
-    "parity/reference/vendor/cordis/LICENSE": "9fdec8c979b135b9433ad31949828f42a8eaa8a6"
+    "parity/reference/vendor/cordis/LICENSE": "9fdec8c979b135b9433ad31949828f42a8eaa8a6",
+    "parity/reference/vendor/timer/src/index.ts": "8d133e5c7ffab583e4612d51217d203b7913de72",
+    "parity/reference/vendor/loader/src/config/utils.ts": "bcc3e912a8347f858d49cf1974cacd6791e482a3",
+    "parity/reference/vendor/loader/src/config/diff.ts": "e97d53e5adeaa0fce38927a6d3b321148c3b0ab3",
+    "parity/reference/vendor/schemastery/src/index.ts": "6edc132c49e2d0a2d845ddd00a8dae7d2d525380",
+    "parity/reference/vendor/include/src/patch.ts": "c132f0a29d0cfed6c9eb4cc2db29ba8e5dc95347",
+    "parity/reference/vendor/include/src/journal.ts": "7b52685ce953fd34c7240905b06be30c39155aed",
+    "web/vendor/timer/LICENSE": "9fdec8c979b135b9433ad31949828f42a8eaa8a6",
+    "web/vendor/loader/LICENSE": "9fdec8c979b135b9433ad31949828f42a8eaa8a6",
+    "web/vendor/schemastery/LICENSE": "9fdec8c979b135b9433ad31949828f42a8eaa8a6",
+    "web/vendor/include/LICENSE": "9fdec8c979b135b9433ad31949828f42a8eaa8a6"
   }
 }

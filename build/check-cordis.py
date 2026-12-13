@@ -14,6 +14,12 @@ REVIEWED = {
         "42d70b1a790cced883828bf8ab9a135868ffc5c916fd2076a5783ead96036e7b",
     # Use the DSH dispatch rules with the existing local service/lifecycle types.
     "web/vendor/cordis/src/events.ts": "e053c0566f9b3474c225cd35220471e5fbe5690e60370b1b5e5e275d1c26dfb0",
+    # S-5, A-33. Resolve every waiter and forbid callbacks after disposal (DSH timer, local import).
+    "web/vendor/timer/src/index.ts": "74ae52800527a3534170e8981cc723c788ca8bd7612f92a28ae7760ca9587a41",
+    # Literal config objects must not be mistaken for a loader expression.
+    "web/vendor/loader/src/config/utils.ts": "7d43cf8ef77f4897742d167c9cb7d21070eb58bb9c05167aeb34b00bfdcca585",
+    # Extract the real overlay algorithm for deterministic tests without a filesystem loader.
+    "web/vendor/include/src/index.ts": "5ad0726d7582b9eecaf5d2909cb8f7360abca2748b885dc370aa51c10a0648ce",
 }
 
 
@@ -37,7 +43,7 @@ def check():
     changes = {name: value for name, value in actual.items() if value != entries[name]}
     if changes != REVIEWED:
         raise ValueError(f"Unreviewed runtime difference: {sorted(changes.items() ^ REVIEWED.items())}")
-    if digest("parity/dsh.json") != "289426695e8f21b4d9aa0c4221536c2a2ffcca19b6b82203b76a16c90a72b82b":
+    if digest("parity/dsh.json") != "5c958d239ca68575f3154319c5ffbe02f98e5856378fdb4afd12ea80eceb8e4f":
         raise ValueError("Unexpected DSH inventory.")
     # A new model must be imported by the build, not just kept in the source directory.
     model_dir = ROOT / "formal/lean"
