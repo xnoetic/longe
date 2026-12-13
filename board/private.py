@@ -9,12 +9,19 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "docs" / "board.md"
 TASKS = (
-    ("XP 文档、看板与统一验证", "工程基础"),
-    ("Lean 生命周期与回放", "R-1 至 R-5"),
-    ("独立管理入口与调试工具", "S-1、S-2、S-4"),
-    ("随附签名包和离线首装", "S-1"),
-    ("恢复、停用、卸载和重装", "S-2、S-3"),
-    ("双窗口回执和整体回放", "S-4"),
+    (1, "XP 文档、看板与统一验证", "工程基础"),
+    (2, "Lean 生命周期与回放", "R-1 至 R-5"),
+    (3, "独立管理入口与调试工具", "S-1、S-2、S-4"),
+    (4, "本地签名包预检与确认", "S-1"),
+    (5, "恢复、停用、卸载和重装", "S-2、S-3"),
+    (6, "双窗口回执和整体回放", "S-4"),
+    (8, "复用 Cordis 运行时和验证资产", "S-5"),
+    (9, "默认打开应用管理", "S-6"),
+    (10, "应用契约和作者接入", "S-1、S-9"),
+    (11, "多应用安装与隔离", "S-3、S-4、S-7"),
+    (12, "最小能力与撤销", "S-8"),
+    (13, "对拍 DSH Cordis", "S-5"),
+    (14, "宿主验收与后续接入评审", "S-1 至 S-9"),
 )
 
 
@@ -62,7 +69,7 @@ def render(data):
                 sections.append(f"| S-{s['num']} {cell(s['title'])} | {s['status']} | {cell(s['note'])} |")
     lines.extend(["", "## 主线", *sections, "", "## M1 的 GitHub 任务", "",
                   "| Issue | 验收范围 |", "| --- | --- |"])
-    for number, (title, scope) in enumerate(TASKS, 1):
+    for number, title, scope in TASKS:
         lines.append(f"| [#{number} {title}](https://github.com/xnoetic/longe/issues/{number}) | {scope} |")
     lines.extend(["", "更新场景后运行 `python3 board/private.py`。使用 `--check` 检查本页是否与语义包一致。", ""])
     return "\n".join(lines)

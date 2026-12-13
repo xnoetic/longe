@@ -6,7 +6,7 @@
 
 ## 1. 这个项目是什么
 
-Longe 是以默认 Agent 工作台为入口、从统一签名包分发应用的桌面产品。参阅[全局规划](docs/global-plan.md)和[项目裁定](semantics/decisions.md)。
+Longe 是从统一签名包分发应用的桌面产品。M1 默认打开应用管理。M2 才提供 Agent 工作台。参阅[全局规划](docs/global-plan.md)和[项目裁定](semantics/decisions.md)。
 
 本项目基于 xp（XNoetic Platform，`xnoetic/xnoetic-platform`）开发，立项时对应 xp 提交 `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04`。XP 提供源代码和方法，复制进来的资源由本仓库独立维护。
 
@@ -20,7 +20,7 @@ Longe 是以默认 Agent 工作台为入口、从统一签名包分发应用的�
 
 ## 3. 命名和范围
 
-产品和命名空间使用 Longe。底座使用 Longe Host，界面写「应用管理」。Cordis 用于引用 DSH 与旧产品，不作为新宿主名称。调试 CLI 使用仓库内的 `lg`，不覆盖系统命令。第一里程碑是宿主和默认工作台。
+产品和命名空间使用 Longe。底座使用 Longe Host，界面写「应用管理」。保留 Cordis 作为内部运行时的技术名称。调试 CLI 使用仓库内的 `lg`，不覆盖系统命令。第一里程碑是 Longe Host 与应用管理。按 D-10 复用旧仓源码和测试，先审架构与实现，记录来源、差异与验证。
 
 ## 4. 九项必备
 
@@ -30,7 +30,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 | --- | --- | --- | --- | --- |
 | ① | 语义文档 | `semantics/` | 先改词表、场景、规则与验收 | 已有 M1 初稿及裁定记录 |
 | ② | 私有文档 | `docs/`、`docs-site/` | [全局规划](docs/global-plan.md)、[本机预览](docs-site/README.md) | 流转、词表与模块，禁止公开部署 |
-| ③ | 形式化验证 | `formal/` | `ct run model` 和 `ct run verify` | 工作台模型、八条性质、311 条向量及公理审计 |
+| ③ | 形式化验证 | `formal/` | `ct run model` 和 `ct run verify` | 宿主生命周期、向量回放及公理审计 |
 | ④ | 调试 CLI | [命令表](tools/lg/README.md) | `./lg doctor`、`./lg why upgrade` | 本机调试命令，写操作需显式确认 |
 | ⑤ | 本地运行 | [使用说明](docs/m1-start.md) | `bash build/local.sh up --open` | 回环调试版，独立启动器和管理页 |
 | ⑥ | 一条命令验证 | [证据范围](docs/m1-verification.md) | 调度机 `ct run verify` | Linux 组调用 `bash build/verify.sh`，检查结果文件 |
@@ -88,7 +88,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 | --- | --- | --- | --- |
 | `foundation/agents-md` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `AGENTS.md` | 按 Longe 的项目范围和 D-7 调整 |
 | `foundation/board`、`method/semantic-package.md` 进度规范 | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `board/` | 新增 GitHub 可读的私有视图，固定上游规格并验证 vmap 实际输出 |
-| `foundation/docs-site` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `docs-site/` | 移除示例与公开发布入口，改由宿主词表及三条主线生成 |
+| `foundation/docs-site` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `docs-site/` | 移除示例与公开发布入口，改由宿主词表及场景主线生成 |
 | `formal/lean-kit` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `formal/` | 保留向量加载器和门禁，移除示例，以 Host 的真实决策回放 |
 
 复制来的代码里成熟的通用改进，可以按 xp 的 `harvest` 技能收回 xp。
