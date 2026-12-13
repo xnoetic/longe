@@ -2,7 +2,7 @@
 
 [从启动到卸载的截图](m1-experience.md) · [进度看板](board.md) · [本机包契约](local-package.md) · [调试命令](../tools/lg/README.md) · [验证记录](m1-verification.md)
 
-本文对应 [PR #7](https://github.com/xnoetic/longe/pull/7) 的多应用开发分支。当前验证范围见[验收证据](m1-verification.md)。M1 使用本机回环服务和浏览器。安装器、系统菜单与远程安装另行验收。
+本文对应 [PR #7](https://github.com/xnoetic/longe/pull/7) 合入主线的多应用开发版。当前验证范围见[验收证据](m1-verification.md)。M1 使用本机回环服务和浏览器。安装器、系统菜单与远程安装另行验收。
 
 ## 启动和退出
 

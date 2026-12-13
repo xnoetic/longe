@@ -1,6 +1,6 @@
 # Longe 的构建顺序
 
-[全局规划](global-plan.md) · [M1 看板](board.md) · [Cordis 复用评审](cordis-review.md) · [任务](https://github.com/xnoetic/longe/milestone/1) · [验收场景](../semantics/host/02-scenarios.md) · [评审中的代码](https://github.com/xnoetic/longe/pull/7)
+[全局规划](global-plan.md) · [M1 看板](board.md) · [Cordis 复用评审](cordis-review.md) · [任务](https://github.com/xnoetic/longe/milestone/1) · [验收场景](../semantics/host/02-scenarios.md) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
 
 ## M1 要交付什么
 

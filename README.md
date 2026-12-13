@@ -2,7 +2,7 @@
 
 **M1 交付 Longe Host 和应用管理中心。** 打开 Longe 先看本机的应用、添加应用或处理故障。管理页由宿主直接提供。M2 的「Agent 工作台」是用来对话、运行任务和审阅改动的独立应用。
 
-[构建顺序与验收](docs/build-order.md) · [全局规划](docs/global-plan.md) · [私有看板](docs/board.md) · [M1 任务](https://github.com/xnoetic/longe/milestone/1) · [开发中的 PR #7](https://github.com/xnoetic/longe/pull/7)
+[构建顺序与验收](docs/build-order.md) · [全局规划](docs/global-plan.md) · [私有看板](docs/board.md) · [M1 任务](https://github.com/xnoetic/longe/milestone/1) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
 
 [![全新档案直接进入应用管理](docs/assets/m1-empty.png)](docs/m1-experience.md)
 

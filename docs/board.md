@@ -2,9 +2,9 @@
 
 [全局规划](global-plan.md) · [GitHub 里程碑](https://github.com/xnoetic/longe/milestone/1) · [宿主验收](../semantics/host/06-acceptance.md) · [裁定记录](../semantics/decisions.md)
 
-[六步规划](build-order.md) · [运行开发版](m1-start.md) · [实测截图](m1-experience.md) · [验收证据和限制](m1-verification.md) · [草稿 PR #7](https://github.com/xnoetic/longe/pull/7)
+[六步规划](build-order.md) · [运行开发版](m1-start.md) · [实测截图](m1-experience.md) · [验收证据和限制](m1-verification.md) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
 
-场景进度来自当前分支的 XP 语义包。主线的「已实现」要求代码与测试已合入。尚在评审的实现保留原阶段，实际运行结果见各场景备注。
+场景进度来自当前分支的 XP 语义包。主线的「已实现」要求代码与测试已合入。主线须先经人裁定语义定稿，才能标为已实现。实际运行结果见各场景备注。
 
 ## 里程碑
 
