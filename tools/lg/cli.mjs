@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { meetingSeed } from './meeting.mjs'
 import { connect, errors, Failure, root, status } from './client.mjs'
 import { checkHome, openApp, pack, reset, revision, seed, start, stop } from './local.mjs'
 
@@ -25,11 +26,14 @@ function tool(name, args) {
 async function run() {
   if (!allowed.has(cmd) || [...flags].some(x => !['--write','--open','--apps'].includes(x))) usage()
   if ((flags.has('--open') || flags.has('--apps')) && !['up','login'].includes(cmd)) usage()
+  const meeting = cmd === 'data' && values[0] === 'seed' && values[1] === 'meeting'
+  if (meeting && (values.length !== 3 || !/^(0|[1-9][0-9]{0,9})$/.test(values[2]) ||
+      Number(values[2]) > 0xffffffff)) usage()
   const needsArg = ['api','code','why','data'].includes(cmd)
-  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== Number(needsArg)) usage()
+  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting ? 3 : Number(needsArg))) usage()
   const [arg] = values
   if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','code NAME','why ACTION','login'],
-    change: ['up','login --open [--apps]','down','reset','data seed','pack DIRECTORY FILE','verify'], flag: '--write' })
+    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','pack DIRECTORY FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()
     return reply('OK', { code: arg, description: errors[arg] })
@@ -38,6 +42,7 @@ async function run() {
   if (cmd === 'data' && arg !== 'seed') usage()
   const mutating = ['up','down','reset','data','pack','verify'].includes(cmd) || flags.has('--open')
   if (mutating && !write) return reply('PREVIEW', { action: cmd, changed: false })
+  if (meeting) return reply('OK',meetingSeed(Number(values[2])))
   if (cmd === 'verify') {
     if (process.platform !== 'linux') throw new Failure('UNAVAILABLE', 3, { step: 'linux' })
     const run = spawnSync('bash',['build/verify.sh'],{ cwd: root, stdio: ['ignore', 2, 2] })

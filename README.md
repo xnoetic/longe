@@ -14,6 +14,8 @@
 
 **在本机验收**　准备好[Linux 本机环境](docs/m1-start.md#本机验收)，从仓库根目录运行 `bash build/verify.sh`。代码、文档和进度随公开仓库维护。验证报告留在本机，发布和部署另行授权。见[项目裁定 D-20、D-21](semantics/decisions.md)。
 
+M2 已开始。参阅[工作台场景](semantics/workbench/02-scenarios.md)、[旧仓迁移与上游对照](docs/workbench-reference.md)和[里程碑任务](https://github.com/xnoetic/longe/issues/32)。当前回放与本机练习不计作真实模型验收。
+
 ## 先验证底座
 
 | 要核对什么 | 在哪里看 |

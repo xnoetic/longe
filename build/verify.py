@@ -94,6 +94,18 @@ def unit():
     return {"passed": passed, "injectionCases": len(binding), "handoff": sorted(required)}
 
 
+def workbench():
+    run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
+         "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
+    passed = check_trx("workbench.trx", 16)
+    records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
+    names = {r.attrib["testName"] for r in records}
+    for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests"):
+        if not any(("." + suite + ".") in name for name in names):
+            raise ValueError(f"Missing workbench suite: {suite}")
+    return {"passed": passed, "skipped": 0}
+
+
 def formal():
     env = dict(os.environ, LONGE_FORMAL_REPORT=str(OUT / "model.trx"))
     env.pop("FORMAL_VECTORS_DIR", None)
@@ -107,8 +119,15 @@ def formal():
     replayed = [r for r in cases if "HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(replayed) != count:
         raise ValueError(f"Expected one real replay per vector, ran {len(replayed)}")
-    return {"passed":check_trx("model.trx", count), "hostVectors":count,
-            "sha256":sha256(vectors).hexdigest()}
+    workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
+    inputs = json.loads(workbench)["vectors"]
+    runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(inputs) != 291 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
+        raise ValueError("Incomplete or duplicate workbench replay")
+    return {"passed":check_trx("model.trx", count + len(inputs)), "hostVectors":count,
+            "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
+            "workbenchSha256":sha256(workbench).hexdigest(),
+            "workbenchDenials":sum(v["expected"] == "denied" for v in inputs)}
 
 
 def python_suite(path, name):
@@ -219,6 +238,21 @@ def cordis():
     return evidence
 
 
+def dsh_harness():
+    # The preceding Cordis lane installed the pinned Vitest runner. Do not use npx or a global tool.
+    report = "dsh-harness.xml"
+    run(["node", "runtime/cordis/web/node_modules/vitest/vitest.mjs", "run",
+         "--config", "tests/workbench/dsh/vitest.config.mjs", "--reporter=default", "--reporter=junit",
+         "--outputFile.junit=" + str(OUT / report)])
+    run(["python3", "-B", "build/check-results.py", report])
+    suites = ET.parse(output(report)).findall("testsuite")
+    counts = {s.attrib["name"]: len(s.findall("testcase")) for s in suites}
+    if len(suites) != 2 or counts != {"comparison.spec.ts": 9,
+                                     "packages/util/output-retention/tests/output-retention.spec.ts": 40}:
+        raise ValueError("Missing or unexpected DSH reference cases")
+    return {"reference": 40, "shared": 9, "scope": "output retention only"}
+
+
 def cordis_models():
     run(["bash","build/cordis-model.sh"])
     evidence = json.loads(output("cordis-lean.json").read_bytes())
@@ -230,14 +264,17 @@ def cordis_models():
     return evidence
 
 
+step("workbench-sources",lambda: python_suite("build/tests","workbench-sources.json"))
 step("host-build",build)
 step("host-tests",unit)
+step("workbench-tests",workbench)
 step("formal-tools",lambda: python_suite("formal/tests","formal-tools.json"))
 step("lean-and-replay",formal)
 step("local-acceptance",lambda: python_suite("tests/host","acceptance.json"),requires="host-build")
 step("browser",browser,requires="host-build")
 step("workspace",workspace)
 step("cordis-runtime",cordis)
+step("dsh-output-retention",dsh_harness)
 step("cordis-lean",cordis_models)
 
 unchanged = local_context() == CONTEXT
