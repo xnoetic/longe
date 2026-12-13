@@ -201,9 +201,9 @@ function renderList() {
     const caption = state.state === 'removed' ? (state.data.saved ? '内容保留在本机' : '已移除安装包') :
       [state.publisher,state.version].filter(Boolean).join(' · ')
     title.append(node('h3',app.name),node('p',caption))
-    const status = waiting(app) ? '待核对' : app.problem ? '启动失败' :
+    const status = waiting(app) ? '待核对' : stateUnavailable ? '待刷新' : app.problem ? '启动失败' :
       activeEntry(app) ? '运行中' : labels[state.state]
-    row.append(glyph(app),title,node('span',status,'status ' + (activeEntry(app) ? 'running' :
+    row.append(glyph(app),title,node('span',status,'status ' + (stateUnavailable ? '' : activeEntry(app) ? 'running' :
       state.diagnostic || app.problem ? 'bad' : '')))
     let primary
     if (waiting(app)) primary = button('核对',() => query(app.key),'secondary')
@@ -227,7 +227,7 @@ function renderRuntime() {
     item.append(node('span',a),node('span',b))
     return item
   }
-  const out = [node('h2','Longe Host'),rows([['宿主',r.ready ? '运行中' : '未就绪'],
+  const out = [node('h2',stateUnavailable ? 'Longe Host · 上次记录' : 'Longe Host'),rows([['宿主',r.ready ? '运行中' : '未就绪'],
     ['应用',r.applications.length+' 个运行中'],['插件实例',r.active+' 个活跃，'+r.pending+' 个等待，'+r.failed+' 个失败']]),
     node('h2','运行中的应用')]
   for (const entry of r.applications) {
@@ -260,7 +260,7 @@ async function exportData(app) {
 }
 function detail(app) {
   const s = app.installation
-  const facts = [rows([['状态',waiting(app) ? '待核对' : app.running ? '运行中' : labels[s.state]],['当前版本',s.version],
+  const facts = [rows([['状态',waiting(app) ? '待核对' : stateUnavailable ? '待刷新' : app.running ? '运行中' : labels[s.state]],['当前版本',s.version],
     ['发布者',s.publisher],['数据',s.data.readable ? (s.data.saved ? '已保存在本机' : '尚无内容') : '无法读取'],
     ['权限',s.state === 'removed' ? '已失效' :
       ['diagnostics','repair','fresh'].includes(s.state) ? '未启用' : permissions(app.capabilities)]])]
@@ -570,7 +570,7 @@ async function refresh() {
     if (id !== sequence) return
     if (!snapshot || error.code !== 'OFFLINE') throw error
     stateUnavailable = true
-    renderConnection()
+    draw()
     return
   }
   if (id !== sequence) return
