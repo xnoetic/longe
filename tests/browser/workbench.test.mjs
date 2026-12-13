@@ -2,7 +2,7 @@
 // Exercise the real signed archive, parent decision surfaces, lifecycle and on-disk output.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -50,6 +50,16 @@ async function openApp(page){
 }
 async function checkGeometry(page,width,height,owner=false){
   await page.setViewportSize({width,height})
+  // CDP can size the outer headless window to the emulated viewport on macOS.
+  // Leave room for the title bar so bottom-row pointer events reach the iframe.
+  if(process.platform==='darwin'){
+    const session=await page.context().newCDPSession(page)
+    try{
+      const {windowId}=await session.send('Browser.getWindowForTarget')
+      await session.send('Browser.setWindowBounds',{windowId,bounds:{width,height:height+140}})
+    }finally{await session.detach()}
+  }
+  assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height])
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
   const values=await (owner?dialog(page):app(page).locator('body')).evaluate(root=>{
     const box=root.getBoundingClientRect()
@@ -315,6 +325,142 @@ test('S-2 S-4 S-13 S-17 / exercise setup, zero gap, missing decision, lost ackno
   assert.deepEqual(outside,[])
 })
 
+test('S-4 / dropped before admission, void the original and keep a later draft',
+  {timeout:60000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch()
+  await install(page)
+  const desk=await openApp(page)
+  await desk.locator('#start').click()
+  const input=desk.locator('#input')
+  const first='这份请求在受理前断开。'
+  const second='下一条 ✍️ 只是草稿，核对结束后由我再发送。'
+  const submissions=[]
+  let voids=0,lookups=0
+  await page.route('**/api/service',async route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='submit'){
+      submissions.push(input.request)
+      if(submissions.length===1)return route.abort('failed')
+    }else if(operation==='lookup'||operation==='void'){
+      assert.ok(input.request===submissions[0])
+      if(operation==='lookup')lookups++
+      else{
+        assert.equal(input.text,first)
+        voids++
+      }
+    }
+    await route.fallback()
+  })
+  await input.fill(first)
+  await input.press('Enter')
+  await button(desk,'核对原请求').waitFor()
+  assert.equal(await desk.locator('#send').isDisabled(),true)
+  assert.equal(await page.evaluate(value=>Object.values(sessionStorage).some(s=>s.includes(value)),first),false)
+  await input.fill(second)
+  await input.press('Enter')
+  await button(desk,'核对原请求').click()
+  await button(desk,'作废原请求').click()
+  await desk.locator('#banner').waitFor({state:'hidden'})
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  assert.equal(await input.inputValue(),second)
+  assert.equal(await desk.locator('[data-kind=accepted]').count(),0)
+  assert.deepEqual([submissions.length,voids,lookups],[1,1,2])
+  await desk.locator('#send').click()
+  await desk.locator('#phase').filter({hasText:'已完成'}).waitFor()
+  const accepted=desk.locator('[data-kind=accepted]')
+  assert.equal(await accepted.count(),1)
+  assert.equal(await accepted.innerText(),second)
+  assert.equal(submissions.length,2)
+  assert.ok(submissions[0]!==submissions[1])
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+  writeFileSync(join(output,'workbench-void.json'),JSON.stringify({pass:true,tests:1,submits:submissions.length,
+    lookups,voids,accepted:1,externalRequests:0,retainedDraft:true}))
+})
+
+test('S-9 S-17 / keep the reading position, cancel a long stream and send the retained next draft',
+  {timeout:100000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const seed=meetingSeed(41)
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const page=await launch()
+  await install(page)
+  const desk=await openApp(page)
+  await desk.locator('#start').click()
+  const input=desk.locator('#input')
+  await input.waitFor()
+  await select(page,seed.scenarios[0],false)
+  await checkGeometry(page,702,587)
+  const logSize=()=>{
+    const dir=join(temp,'home','applications')
+    return readdirSync(dir,{recursive:true}).filter(n=>n.endsWith('.events'))
+      .reduce((n,p)=>n+statSync(join(dir,p)).size,0)
+  }
+  const initial=logSize()
+  const times=Array.from({length:540},(_,n)=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0'))
+  const question=seed.question+'\n再逐项核对这些时间。\n'+times.join(' ')+'\n'+'~~~\n'+
+    'const title = "合成内容，不执行"\n'.repeat(80)+'~~~'
+  await input.fill(question)
+  const start=performance.now()
+  await input.press('Enter')
+  const stream=desk.locator('#stream')
+  await stream.waitFor()
+  const firstFrameMs=Math.round(performance.now()-start)
+  const reader=desk.locator('#reading')
+  const before=await reader.evaluate(el=>{
+    const distance=el.scrollHeight-el.clientHeight
+    el.scrollTop=0
+    return distance
+  })
+  assert.ok(before>200)
+  await desk.locator('#latest').waitFor()
+  const prefix=await stream.textContent()
+  assert.ok(prefix.length>0)
+  await stream.evaluate((element,length)=>new Promise((resolve,reject)=>{
+    const finish=()=>{observer.disconnect();clearTimeout(expiry);resolve()}
+    const observer=new MutationObserver(()=>{if(element.textContent.length>length)finish()})
+    const expiry=setTimeout(()=>{observer.disconnect();reject(Error('No new stream frame'))},8000)
+    observer.observe(element,{childList:true,characterData:true,subtree:true})
+    if(element.textContent.length>length)finish()
+  }),prefix.length)
+  assert.ok(await reader.evaluate(el=>el.scrollTop<=2),'stream stole the reading position')
+  await checkGeometry(page,702,587)
+  await shot(page,'reading-702')
+  const next=seed.question
+  await input.fill(next)
+  await input.press('Enter')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  assert.equal(await desk.locator('[data-kind=accepted]').count(),1)
+  const streaming=logSize()
+  const stop=performance.now()
+  const stopAck=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/service' &&
+    response.request().postDataJSON().operation==='stop')
+  const [reply]=await Promise.all([stopAck,desk.locator('#stop').click()])
+  assert.equal(reply.status(),200)
+  await desk.locator('#phase').filter({hasText:'已终止'}).waitFor()
+  const stopMs=Math.round(performance.now()-stop)
+  assert.equal(await desk.locator('[data-kind=stopped]').count(),1)
+  assert.equal(await desk.locator('[data-kind=answer]').count(),0)
+  const interrupted=desk.locator('[data-kind=attemptFailed]')
+  assert.ok((await interrupted.textContent()).includes(prefix))
+  assert.equal(await input.inputValue(),next)
+  await desk.locator('#latest').click()
+  assert.ok(await reader.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight<36))
+  await input.press('Enter')
+  await desk.locator('#phase').filter({hasText:'已完成'}).waitFor()
+  assert.equal(await desk.locator('[data-kind=accepted]').count(),2)
+  assert.equal(await desk.locator('[data-kind=answer]').count(),1)
+  assert.equal(await desk.locator('[data-kind=receipt]').count(),0)
+  const final=logSize()
+  assert.ok(initial>0&&streaming>initial&&final>streaming)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+  writeFileSync(join(output,'workbench-stream.json'),JSON.stringify({pass:true,tests:1,firstFrameMs,stopMs,
+    logBytes:[initial,streaming,final],stops:1,answers:1,receipts:0,externalRequests:0,retainedDraft:true,
+    retainedScroll:true}))
+})
+
 test('S-17 / thirty real close and reopen cycles with a long retained draft',
   {timeout:180000},async t=>{
   const {launch,errors,outside}=await entry(t)
@@ -357,9 +503,15 @@ test('S-17 / thirty real close and reopen cycles with a long retained draft',
   assert.ok(after<=before+12,'Document listeners accumulated after close')
   const [oldDocs,newDocs]=compare('documents')
   assert.ok(newDocs<=oldDocs+1,'A document remained alive after close')
+  const [oldNodes,newNodes]=compare('nodes')
+  const [oldHeap,newHeap]=compare('heap')
+  // Account for JIT and browser cache growth after the first few cycles. A retained
+  // iframe adds hundreds of nodes, a document and dozens of handlers each time.
+  assert.ok(newNodes<=oldNodes+120,'Detached nodes accumulated after close')
+  assert.ok(newHeap<=oldHeap+2*1024*1024,'Heap continued growing across closed pages')
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
   writeFileSync(join(output,'workbench-cycles.json'),JSON.stringify({pass:true,tests:30,opens:30,
-    externalRequests:0,activeFramesAfterClose:0,openMs:times,heap:compare('heap'),listeners:[before,after],
-    documents:[oldDocs,newDocs],nodes:compare('nodes'),samples:counts}))
+    externalRequests:0,activeFramesAfterClose:0,openMs:times,heap:[oldHeap,newHeap],listeners:[before,after],
+    documents:[oldDocs,newDocs],nodes:[oldNodes,newNodes],samples:counts}))
 })

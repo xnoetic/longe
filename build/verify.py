@@ -78,13 +78,15 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 75)
+    passed = check_trx("host.trx", 77)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
     binding = {row.attrib["testName"] for row in records
                if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
     if len(binding) < 5:
         raise ValueError("Missing A-33 injected service identity cases")
-    required = {"T19_OnlyDeclaredChannelsCanReachTheExactOperationSet",
+    required = {"T16_UpgradeAndReinstallKeepWorkButNeverCarryAuthorityAcrossLeases",
+                "T16_SameNameWithDifferentPublisherCannotOpenOrExportAnOldSession",
+                "T19_OnlyDeclaredChannelsCanReachTheExactOperationSet",
                 "T01_T06_T19_ServicesRequireTheirLiveChannelAndDeclaredVersion",
                 "T01_IncludedAuthorityDoesNotChangeProfileTrustOrStartAnApp",
                 "T19_EnvelopeDoesNotWidenV1OrAcceptUnknownOrDuplicateServices",
@@ -102,12 +104,12 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 358)
+    passed = check_trx("workbench.trx", 364)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests",
-                  "OrderingTests", "ContextTests", "CrashTests"):
+                  "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -187,8 +189,9 @@ def browser():
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
     run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml",
-         "workbench.json","workbench-cycles.json"])
-    for name in ("workspace-library-1440","workspace-pages-820",
+         "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json"])
+    for name in ("agent-start-1024","agent-review-702","agent-declined-702","agent-mobile-390",
+                 "agent-published-1024","agent-reading-702","workspace-library-1440","workspace-pages-820",
                  "workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
                  "workspace-reversed-1440","workspace-focus-1440","workspace-pair-1120",
                  "workspace-pair-390","workspace-drawer-390","empty-1120","empty-390","management-1120","management-390","removed-1120",
@@ -201,6 +204,21 @@ def browser():
     evidence = json.loads(output("entry.json").read_bytes())
     evidence["workbench"] = json.loads(output("workbench.json").read_bytes())
     cycles = json.loads(output("workbench-cycles.json").read_bytes())
+    stream = json.loads(output("workbench-stream.json").read_bytes())
+    void = json.loads(output("workbench-void.json").read_bytes())
+    growth = stream.get("logBytes", [])
+    if (len(growth) != 3 or not all(type(n) is int for n in growth) or
+            not 0 < growth[0] < growth[1] < growth[2] or
+            not all(type(stream.get(k)) is int and stream[k] > 0 for k in ("stopMs", "firstFrameMs")) or
+            any(stream.get(key) != value for key, value in
+                {"stops":1, "answers":1, "receipts":0, "externalRequests":0,
+                 "retainedDraft":True, "retainedScroll":True}.items()) or
+            any(void.get(key) != value for key, value in
+                {"submits":2, "lookups":2, "voids":1, "accepted":1,
+                 "externalRequests":0, "retainedDraft":True}.items())):
+        raise ValueError("Incomplete long-stream or admission evidence")
+    evidence["workbench"]["stream"] = stream
+    evidence["workbench"]["void"] = void
     if (cycles.get("opens") != 30 or len(cycles.get("samples", [])) != 30 or
             cycles.get("externalRequests") != 0 or cycles.get("activeFramesAfterClose") != 0 or
             any(evidence["workbench"].get(key) != value for key, value in
@@ -208,7 +226,7 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",3)):
+    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",5)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
     evidence["workbench"]["cycles"] = cycles["opens"]
@@ -257,7 +275,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 9):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 11):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence

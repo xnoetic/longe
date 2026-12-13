@@ -159,15 +159,15 @@ public sealed partial class AgentDesk
                 {
                     if (s.Task!=job.Id || s.ReadOnly || !s.Busy) return;
                     foreach (var step in job.PendingTools)
-                        log.Append(s,new Note("toolInterrupted",Task:job.Id,Step:step));
+                    {
+                        var started=s.Events.Any(e=>e.Item.Task==job.Id && e.Item.Step==step && e.Item.Kind=="toolStarted");
+                        log.Append(s,new Note("toolInterrupted",Task:job.Id,Step:step,
+                            Code:started ? "TOOL_OUTCOME_UNKNOWN" : "TOOL_NOT_STARTED"));
+                    }
                     if (job.Visible.Length>0 && job.Cancel.IsCancellationRequested && !closed &&
                         View(s).Grant.Revision==job.Grant.Revision)
                         log.Append(s,new Note("attemptFailed",job.Visible.ToString(),job.Id,Code:"CANCELLED",Step:job.Step));
-                    if (s.Phase==JobState.Stopping)
-                    {
-                        Move(job,JobSignal.Halted,"stopped","已终止。");
-                        return;
-                    }
+                    if (s.Phase==JobState.Stopping) return; // The last callback still owns the turn.
                     var code=err switch
                     {
                         ModelError e=>e.Code, DeskError e=>e.Code,
@@ -186,10 +186,22 @@ public sealed partial class AgentDesk
             {
                 job.Pending=null;
                 cleanup=job.Cleanup;
-                active.Remove(job.Session.Id);
             }
             try { await cleanup.ConfigureAwait(false); }
-            catch (Exception e) when (e is not OutOfMemoryException) { /* stop is already durable */ }
+            catch (Exception e) when (e is not OutOfMemoryException) { /* preserve the first stop reason */ }
+            lock (sync)
+            {
+                var s=job.Session;
+                try
+                {
+                    // S-9. Keep the slot occupied until callbacks have drained. One durable
+                    // terminal event and the release of the slot are visible together.
+                    if (s.Task==job.Id && !s.ReadOnly && s.Phase==JobState.Stopping)
+                        Move(job,JobSignal.Halted,"stopped","已终止。");
+                }
+                catch (Exception e) when (e is not OutOfMemoryException) { s.Broken=true; }
+                finally { active.Remove(s.Id); }
+            }
             job.Cancel.Dispose();
         }
     }
