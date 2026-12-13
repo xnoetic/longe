@@ -87,6 +87,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"reconcile")=>Reconcile(input.Input<SessionVersion>()),
                     (true,"review")=>Review(input.Input<StopInput>()),
                     (true,"decide")=>Decide(input.Input<ReviewInput>()),
+                    (true,"practice")=>Practice(input.Input<SessionInput>()),
+                    (true,"picker")=>new {available=OperatingSystem.IsMacOS()},
+                    (true,"publication")=>Publication(input.Input<SessionInput>()),
                     (true,"select")=>Select(input.Input<ProjectInput>()),
                     (true,"grant")=>Grant(input.Input<GrantInput>()),
                     (true,"revoke")=>Revoke(input.Input<SessionInput>()),
@@ -165,7 +168,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             busy=job!=null,pending=job?.Pending?.Kind,stream=job?.Visible.ToString() ?? "",attempt=job?.Step,
             project=view.RootLabel,bound=s.Workspace.Length>0,grant.Revision,
             sources=grant.Materials.Select(m=>m.Source),target=grant.Target?.Name,
-            editor=editor.State,canWrite=editor.State=="enabled" && grant.Target!=null,
+            editor=editor.State,canWrite=editor.State=="enabled" && grant.TargetId!=null,
             history=history.Where(e=>e.Item.Kind!="draft"),through=history.LastOrDefault()?.Seq ?? input.After,
             available=ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq)
         };
@@ -213,7 +216,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         }
         var model=Adapter(s.Model);
         var editor=ReadEditor();
-        if (input.Write && (editor.State!="enabled" || grant.Target==null || !binding.Services.Contains("documents@1")))
+        if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
         ValidateModel(model,grant,input.Write);
         grant.Check();

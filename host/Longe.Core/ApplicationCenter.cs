@@ -10,7 +10,7 @@ public sealed record AppLabel(string Identity, string Name);
 // T-14, T-15. Capabilities is the verified declaration (when a package is installed).
 // AvailableCapabilities is an observation for the owner, never a credential.
 public sealed record AppSummary(string Key, string Id, string Name, string[] Capabilities,
-    HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities);
+    HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities, bool HasSessions=false);
 public sealed record CenterView(string View, AppSummary[] Applications, RuntimeView Runtime,
     bool PreviousContent, string? Diagnostic);
 public sealed record Preview(string Key, ApplicationManifest Application, string Publisher, string Fingerprint,
@@ -186,7 +186,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 var state = slot.Service.Describe(out var meta);
                 var lease = CurrentLease(pair.Key,slot,state);
                 summary.Add(new AppSummary(pair.Key,slot.Label.Identity.Split('@')[0],meta?.Name ?? slot.Label.Name,
-                    meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? []));
+                    meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? [],
+                    extensions != null && Directory.Exists(Owner(pair.Key,slot).Store)));
             }
             catch (Exception error) when (BadFile(error) || error is HostError) { broken = true; }
         }

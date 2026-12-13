@@ -95,12 +95,14 @@ def unit():
 
 
 def workbench():
+    run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 16)
+    passed = check_trx("workbench.trx", 82)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
-    for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests"):
+    for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
+                  "AgentDeskTests", "JournalTests", "GoContractTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     return {"passed": passed, "skipped": 0}
@@ -146,14 +148,16 @@ def browser():
         cwd=ROOT/"tests/browser")
     try:
         run(["node","--test","--test-reporter=junit",
-             "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs"])
+             "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs",
+             "tests/browser/workbench.test.mjs"])
     except subprocess.CalledProcessError:
         # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
         import re
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
-    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml"])
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml",
+         "workbench.json","workbench-cycles.json"])
     for name in ("workspace-library-1440","workspace-pages-820",
                  "workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
                  "workspace-reversed-1440","workspace-focus-1440","workspace-pair-1120",
@@ -165,6 +169,19 @@ def browser():
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390"):
         output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
+    evidence["workbench"] = json.loads(output("workbench.json").read_bytes())
+    cycles = json.loads(output("workbench-cycles.json").read_bytes())
+    if (cycles.get("opens") != 30 or len(cycles.get("samples", [])) != 30 or
+            cycles.get("externalRequests") != 0 or cycles.get("activeFramesAfterClose") != 0 or
+            any(evidence["workbench"].get(key) != value for key, value in
+                {"published":1, "declined":1, "handoff":True, "exported":True,
+                 "restarted":True, "externalRequests":0}.items())):
+        raise ValueError("Incomplete workbench and lifecycle evidence")
+    cases = list(ET.parse(output("browser.xml")).iter("testcase"))
+    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",3)):
+        if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
+            raise ValueError("Missing browser suite: " + name)
+    evidence["workbench"]["cycles"] = cycles["opens"]
     evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
     evidence["consumer"] = json.loads(output("consumer.json").read_bytes())
     consumer = {"generations":[1,2],"stops":1,"staleWrite":"DENIED","peerSaved":True,
@@ -210,7 +227,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 5):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 9):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence

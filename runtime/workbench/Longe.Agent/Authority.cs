@@ -5,7 +5,7 @@ namespace Longe.Agent;
 
 public sealed partial class AgentDesk
 {
-    private sealed record Editor(string Owner,string Version,string State,string Revision);
+    private sealed record Editor(string Owner,string Version,string State,string Revision,long Generation=0);
     private string EditorFile=>Path.Combine(log.DirectoryPath,"editor.json");
     private Editor ReadEditor()
     {
@@ -18,7 +18,8 @@ public sealed partial class AgentDesk
             var descriptor=JsonSerializer.Deserialize<Editor>(Wire.Read(EditorFile,4096),Wire.Json);
             if (descriptor?.Owner==binding.Identity && descriptor.Version==binding.EditorVersion &&
                 descriptor.State is "absent" or "disabled" or "enabled" && Wire.ValidId(descriptor.Revision))
-                return descriptor;
+                return descriptor.State=="enabled" && descriptor.Generation!=binding.Generation ?
+                    descriptor with {State="disabled"} : descriptor;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
         return new(binding.Identity,binding.EditorVersion,"unavailable","");
@@ -38,7 +39,7 @@ public sealed partial class AgentDesk
             _=>throw new DeskError("DENIED")
         };
         log.Own();
-        var next=current with {Revision=Wire.Id(),State=state};
+        var next=current with {Revision=Wire.Id(),State=state,Generation=binding.Generation};
         Wire.Write(EditorFile,JsonSerializer.SerializeToUtf8Bytes(next,Wire.Json));
         if (state!="enabled")
         {
@@ -75,6 +76,26 @@ public sealed partial class AgentDesk
         if (s.ReadOnly) throw new DeskError("READ_ONLY");
     }
 
+    // S-2. Explicit development exercise, maintained as user files outside the signed bundle.
+    private object Practice(SessionInput input)
+    {
+        var s=log.Read(input.Session);
+        Idle(s);
+        if (s.Workspace.Length!=0 || Adapter(s.Model).Profile.External) throw new DeskError("WORKSPACE");
+        log.Own();
+        var root=Path.Combine(log.DirectoryPath,"practice",s.Id);
+        if (LocalPathProbe.InspectKind(root)==null)
+        {
+            OwnerOnlyPath.EnsureDirectory(Path.Combine(root,"docs"));
+            var decision=Wire.Id()[..16];
+            Wire.Write(Path.Combine(root,"会议室规则.md"),
+                Wire.Utf8.GetBytes("# 会议室规则\n\n上一场结束后，下一场可适当延迟开始。\n"),true);
+            Wire.Write(Path.Combine(root,"生效决议.md"),Wire.Utf8.GetBytes(
+                "# 生效决议 D-"+decision+"\n\n两场会议之间最少留空 10 分钟。\n"),true);
+        }
+        return new {root,files=new[]{"会议室规则.md","生效决议.md"},target="docs/turnaround.md"};
+    }
+
     private object Select(ProjectInput input)
     {
         var s=log.Read(input.Session);
@@ -98,7 +119,7 @@ public sealed partial class AgentDesk
         log.Append(s,new Note("grant","已选择材料",Workspace:grant.Workspace,Model:s.Model,
             Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision));
         view.From=s.Seq;
-        view.Handoff=[];
+        if (view.Grant.Materials.Length>0) view.Handoff=[];
         view.Grant=grant;
         view.RootLabel=Path.GetFileName(selected.Root);
         view.Selection=null;
@@ -164,6 +185,17 @@ public sealed partial class AgentDesk
         if (files) job.Grant.Check();
     }
 
+    private object Publication(SessionInput input)
+    {
+        var s=log.Read(input.Session);
+        var grant=View(s).Grant;
+        if (s.Document is not {State:OperationState.Published} fact || grant.Target is not { } target ||
+            target.Key!=fact.TargetKey || !documents.Proven(fact)) throw new DeskError("DENIED");
+        var current=ProjectFile.Read(target.Root,target.Name);
+        if (current.Digest!=fact.After || current.Key!=fact.TargetKey) throw new DeskError("CHANGED");
+        return new {fact,text=Wire.Utf8.GetString(current.Bytes).TrimStart('\ufeff')};
+    }
+
     private object Review(StopInput input)
     {
         var job=Waiting(input.Session,input.Task);
@@ -203,6 +235,7 @@ public sealed partial class AgentDesk
             else if (wait.Proposal!=null)
             {
                 var done=documents.Commit(binding,log,s,job.Grant,wait.Proposal);
+                View(s).Grant=job.Grant with {TargetId=null};
                 Move(job,JobSignal.Resume,"confirmed","已记录文档决定。");
                 Move(job,JobSignal.Finish,"published","已写入 "+done.Target+"。可按操作号核对回执。");
                 wait.Answer.TrySetResult(false);

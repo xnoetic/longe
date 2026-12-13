@@ -1,5 +1,6 @@
 // S-1..S-9. The management shell never reads the contents of a user application on startup.
 import { createLayout } from './workspace.js'
+import { present, dismissAuthority } from './authority.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -7,7 +8,9 @@ const changes = new BroadcastChannel('longe:app-changes')
 const actionNames = { install:'安装', reinstall:'重新安装', upgrade:'升级', disable:'停用', enable:'启用',
   uninstall:'卸载', restore:'恢复', damage:'损坏检查', bootstrap:'安装' }
 const labels = { active:'已启用', disabled:'已停用', removed:'已卸载', fresh:'待安装', repair:'需修复', diagnostics:'只读' }
-const scopes = { 'data.read':'读取自己的数据', 'data.write':'保存自己的数据' }
+const scopes = { 'data.read':'读取自己的数据', 'data.write':'保存自己的数据',
+  'sessions@1':'保存会话和草稿','agent@1':'运行 Agent 任务','materials@1':'读取选定材料',
+  'documents@1':'提议修改一份文档，逐次批准','models@1':'按确认范围连接模型' }
 const phases = { probing:'正在试启动', draining:'正在停止', checking:'正在检查', applied:'已生效', failed:'未生效',
   voided:'已作废', reconciling:'待核对' }
 const permissions = arr => arr.map(name => scopes[name] || name).join('、') || '无需数据权限'
@@ -35,7 +38,7 @@ async function api(path, body, raw = false) {
   const headers = { 'X-Longe-Client':'ui' }
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
-    redirect:'error', headers, cache:'no-store', signal:AbortSignal.timeout(15000) }
+    redirect:'error', headers, cache:'no-store', signal:AbortSignal.timeout(path==='picker' ? 120000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -218,6 +221,8 @@ function draw() {
   el('warning').textContent = snapshot.diagnostic ? message(snapshot.diagnostic) : ''
   const empty = !apps.length && !snapshot.diagnostic && !snapshot.previousContent
   el('add').hidden = !isList || empty || snapshot.view === 'diagnostics'
+  el('addActions').hidden = el('add').hidden
+  el('firstBundled').disabled = el('bundled').disabled = busy
   el('first').disabled = el('add').disabled = busy
   el('empty').hidden = !empty
   el('previous').hidden = !snapshot.previousContent
@@ -308,12 +313,12 @@ function navigate(view) {
 function identity(id, fingerprint, digest) {
   return more('签名与内容摘要',[['应用 ID',id,true],['公钥指纹',fingerprint,true],['内容摘要',digest,true,'SHA-256']])
 }
-async function exportData(app) {
-  const {text} = await api(app ? 'export/'+app.key : 'previous')
+async function exportData(app,history=false) {
+  const {text} = await api(history ? 'history/'+app.key : app ? 'export/'+app.key : 'previous')
   const url = URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}))
   const a = node('a')
   a.href = url
-  a.download = (app?.id || 'Longe-本地草稿') + '.txt'
+  a.download = (app?.id || 'Longe-本地草稿') + (history ? '-会话.jsonl' : '.txt')
   a.click()
   setTimeout(() => URL.revokeObjectURL(url),2000)
 }
@@ -358,6 +363,7 @@ function detail(app,note) {
   facts.push(identity(app.id,s.fingerprint,s.digest))
   const options = node('div',null,'split')
   if (canExport(s)) options.append(button('导出数据',() => exportData(app),'secondary'))
+  if (app.hasSessions) options.append(button('导出会话',() => exportData(app,true),'secondary'))
   if (waiting(app)) {
     options.append(checkButton(app,true))
     if (canReconfirm(app.key)) options.append(reconfirmButton(app))
@@ -464,6 +470,49 @@ function completed(key,requestId,receipt,queried = false,name) {
 }
 // R-2, A-12. This channel has no network adapter and no app token. It operates exclusively
 // on the ephemeral data copy bound to the selected package, request and original revision.
+// W03/W05. Only the parent knows the generation token. Retain the unanswered envelope
+// for this page without storing the user's text or any credential in browser storage.
+async function scoped(target,payload,data) {
+  const live=()=>pages.has(target) && !target.expired
+  if (!live() || !payload.capabilities.includes('sessions@1')) throw failure('DENIED')
+  const op=data.text, input=data.revision
+  const session=input?.session
+  const request=(path,operation,body)=> {
+    if (!live()) throw failure('DENIED')
+    return api(path,{key:target.key,generation:target.generation,token:payload.token,operation,input:body})
+  }
+  const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
+  if (data.operation==='authority') {
+    if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
+        !['materials','model','editor','review','publication'].includes(op)) throw failure('DENIED')
+    return present({view:op,session,task:input.task,owner:target,pageName:target.name,
+      snapshot:()=>request('service','snapshot',{session}),
+      call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args)})
+  }
+  if (data.operation!=='service' || (!valid && op!=='list')) throw failure('DENIED')
+  const key='longe:request:'+target.key+':'+session
+  if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
+  if (!['list','create','snapshot','draft','lookup','submit','void','stop','compress','reconcile'].includes(op))
+    throw failure('DENIED')
+  if (op==='submit' && typeof input.request==='string') {
+    const pending=JSON.parse(sessionStorage.getItem(key)||'null')
+    if (pending && pending.request!==input.request) throw failure('PENDING')
+    const {request,expected,draftVersion,revision,model,write}=input
+    sessionStorage.setItem(key,JSON.stringify({session,request,expected,draftVersion,revision,model,write}))
+  }
+  const clear=()=> {
+    if (JSON.parse(sessionStorage.getItem(key)||'null')?.request===input.request) sessionStorage.removeItem(key)
+  }
+  try {
+    const result=await request('service',op,input)
+    if (['submit','void','lookup'].includes(op) && ['accepted','voided'].includes(result.state)) clear()
+    return result
+  } catch (e) {
+    if (op==='submit' && e.confirmed && !['STORAGE','UNAVAILABLE'].includes(e.code)) clear()
+    throw e
+  }
+}
+
 function applicationDocument(html,nonce,checking) {
   const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
     <script>(() => {
@@ -524,7 +573,9 @@ function applicationDocument(html,nonce,checking) {
         },{ once:true })
       }
       Object.defineProperty(window,'Longe',{value:Object.freeze({
-        signal:lifetime.signal,
+        signal:lifetime.signal, checking,
+        service:(operation,input={})=>call('service',operation,input),
+        present:(view,session,task)=>call('authority',view,{session,task}),
         ready:()=>announce(true), read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
       })})
     })()</script>`
@@ -690,6 +741,7 @@ async function reconfirm(key) {
 // A page can be visible, beside another one, or parked in the same window. Closing the
 // page is the only navigation action that destroys it. Deactivation stops its authority.
 function releasePage(page) {
+  dismissAuthority(page)
   pages.delete(page)
   window.removeEventListener('message',page.bind)
   page.port?.close()
@@ -709,6 +761,7 @@ function expirePages() {
   for (const page of pages) {
     if (page.expired || runningVersion(page)) continue
     page.expired = true
+    dismissAuthority(page)
     page.port?.postMessage({stopped:true})
     page.banner.hidden = false
     if (page===active) notice()
@@ -921,6 +974,11 @@ async function openApp(app,side=false) {
       const reply = result => { if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result }) }
       if (target.expired) return
       const operation = data.operation
+      if (operation==='service' || operation==='authority') {
+        try { reply({value:await scoped(target,payload,data)}) }
+        catch(e) { reply({error:e.code || 'DENIED'}) }
+        return
+      }
       if (!['data.read','data.write'].includes(operation)) return reply({ error:'DENIED' })
       const edit = operation === 'data.write' ?
         { text:data.text, revision:data.revision, generation:target.generation } : null
@@ -1007,6 +1065,17 @@ el('manage').onclick = el('back').onclick = () => { navigate('library'); refresh
 el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
 el('reconnect').onclick = el('reload').onclick = () => refresh().catch(report)
 el('first').onclick = el('add').onclick = () => choose()
+el('bundled').onclick = el('firstBundled').onclick = async () => {
+  if (busy) return
+  try {
+    const available=await api('catalogue')
+    if (!available.length) throw failure('UNAVAILABLE')
+    expectedKey=null
+    const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'))
+    if (available.length===1) await select(available[0])
+    else modal('随附应用',available.map(row=>button(row.name,()=>select(row),'secondary')))
+  } catch(e) { report(e) }
+}
 el('file').onchange = e => preview(e.target.files[0]).catch(report)
 el('search').oninput = renderList
 el('query').onclick = () => query().catch(report)

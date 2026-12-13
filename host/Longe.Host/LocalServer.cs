@@ -79,6 +79,10 @@ internal static class LocalServer
             {
                 await next(context);
             }
+            catch (Longe.Agent.DeskError failure) when (!response.HasStarted)
+            {
+                await Error(failure.Code, failure.Code=="DENIED" ? 403 : 409).ExecuteAsync(context);
+            }
             catch (HostError failure) when (!response.HasStarted)
             {
                 await Error(failure.Code, failure.HttpStatus).ExecuteAsync(context);
@@ -138,6 +142,8 @@ internal static class LocalServer
         {
 
             ("/apps", "index.html", "text/html; charset=utf-8"),
+            ("/authority.js", "authority.js", "text/javascript; charset=utf-8"),
+            ("/authority.css", "authority.css", "text/css; charset=utf-8"),
             ("/help.js", "help.js", "text/javascript; charset=utf-8"),
             ("/help.css", "help.css", "text/css; charset=utf-8"),
             ("/help-cover.css", "help-cover.css", "text/css; charset=utf-8"),

@@ -38,8 +38,8 @@ internal static class ServiceProtocol
         (false,"list" or "create" or "snapshot" or "draft" or "lookup") => "sessions@1",
         (false,"submit" or "void" or "stop" or "compress" or "reconcile") => "agent@1",
         (true,"review" or "decide") => "agent@1",
-        (true,"select" or "grant" or "revoke") => "materials@1",
-        (true,"editor") => "documents@1",
+        (true,"select" or "grant" or "revoke" or "picker" or "practice") => "materials@1",
+        (true,"editor" or "publication") => "documents@1",
         (true,"connection" or "credential" or "handoff" or "route") => "models@1",
         _ => null
     };

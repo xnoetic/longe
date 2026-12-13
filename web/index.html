@@ -7,6 +7,7 @@
   <title>应用管理 · Longe Host</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/shell.css">
+  <link rel="stylesheet" href="/authority.css">
   <link rel="stylesheet" href="/help.css">
   <link rel="stylesheet" href="/help-cover.css">
   <script type="module" src="/shell.js"></script>
@@ -103,14 +104,20 @@
             <svg class="drawing" viewBox="0 0 172 134" aria-hidden="true"><use href="#packageArt"/></svg>
             <h2>还没有安装应用</h2>
             <p>选择本机签名包，核对发布者和权限。</p>
-            <button class="primary" id="first"><svg><use href="#i-plus"/></svg>添加应用</button>
+            <div class="bundleActions">
+              <button class="primary" id="first"><svg><use href="#i-plus"/></svg>添加应用</button>
+              <button class="secondary" id="firstBundled">随附应用</button>
+            </div>
           </div>
           <div class="tools" id="tools">
             <div id="filters" hidden>
               <div id="tabs"></div>
               <label id="find" hidden><svg aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" aria-label="搜索应用" placeholder="搜索应用"></label>
             </div>
-            <button class="primary" id="add" hidden><svg aria-hidden="true"><use href="#i-plus"/></svg>添加应用</button>
+            <div class="bundleActions" id="addActions" hidden>
+              <button id="bundled">随附应用</button>
+              <button class="primary" id="add" hidden><svg aria-hidden="true"><use href="#i-plus"/></svg>添加应用</button>
+            </div>
           </div>
           <div id="list"></div>
           <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>

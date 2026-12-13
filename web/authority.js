@@ -1,0 +1,369 @@
+// W03, W06, W07, W09. Trusted controls live in the Host document. The sandbox can
+// request a view by name, never supply its wording, checkboxes, credential or decision.
+const sessions=new WeakMap()
+const errors={
+  STALE:'内容或权限已变化。请关闭后重新核对。', BUSY:'当前任务尚未结束。请先停止任务。',
+  NO_ROUTE:'请核对目的地并明确确认外发范围。',
+  DENIED:'当前应用或材料没有这项授权。', BAD_PATH:'请选择本人拥有的普通目录和文件，不能包含链接或上级路径。',
+  BAD_INPUT:'请核对选项和填写的内容。', STORAGE:'无法安全读取或保存。请检查路径、文件与可用空间。',
+  CHANGED:'文件已经改变。请重新选择并审阅。', NOT_TEXT:'只支持有效的 UTF-8 文本文件。',
+  LIMIT:'材料过大。请减少文件或缩短内容。', WORKSPACE:'一个会话只关联一个项目。请新建会话后选择其他项目。',
+  RESULT_UNKNOWN:'写入结果待核对。请按原操作号检查，切勿重新写入。', NO_EDITOR:'请先安装并启用文档编辑。',
+  CAPACITY:'所选内容超出模型的可用容量。请减少交接内容，或核对模型连接。',
+  MODEL:'请先选择可用模型。', KEYCHAIN:'无法读取设备钥匙串。', BALANCE:'请先核实 Use balance 已关闭。',
+  NO_KEYCHAIN:'当前设备没有可用的安全存储。', NO_CREDENTIAL:'请在设备上保存凭据。',
+  CHECK_ACCOUNT:'请先检查账户并确认本次任务限额。', BAD_CREDENTIAL:'请核对输入，不能含空格或换行。',
+  USAGE_LIMIT:'套餐窗口的可用额度不足。请稍后再检查。', UNSETTLED:'仍有用量待核对，已暂停新请求。',
+  EXPIRED:'本次预览已过期。请重新提议。', OFFLINE:'与宿主失去连接。请先核对已保存的结果。',
+  UNSUPPORTED:'当前服务暂不支持所选模型或操作。', UNAVAILABLE:'此设备暂不支持系统选择器。可以手动填写路径。',
+  AUTH:'凭据验证失败。', FORBIDDEN:'账户无权使用此服务或模型。', BUDGET:'请求超出已确认的额度。',
+  STAGE:'前一阶段还没有完整记录。', INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。'
+}
+const explain=e=>errors[e.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
+function node(tag,text,cls){
+  const e=document.createElement(tag)
+  if(text!=null)e.textContent=text
+  if(cls)e.className=cls
+  return e
+}
+function group(...children){
+  const row=node('div',null,'ownerRow')
+  row.append(...children)
+  return row
+}
+function info(label,text) {
+  const box=node('div',null,'ownerItem')
+  box.append(node('span',label),node('strong',text))
+  return box
+}
+function details(title,...content) {
+  const box=node('details')
+  box.append(node('summary',title),...content)
+  return box
+}
+function field(label,placeholder='',type='text'){
+  const box=node('label',label,'ownerField')
+  const item=node(type==='textarea'?'textarea':'input')
+  if(type!=='textarea')item.type=type
+  item.setAttribute('aria-label',label)
+  item.autocomplete=type==='password'?'new-password':'off'
+  item.spellcheck=false
+  item.placeholder=placeholder
+  box.append(item)
+  return {box,item}
+}
+function toggle(label,checked=false) {
+  const box=node('label',null,'ownerCheck'),item=node('input')
+  item.type='checkbox'
+  item.checked=checked
+  box.append(item,node('span',label))
+  return {box,item}
+}
+function menu(label,items){
+  const box=node('label',label,'ownerField'),item=node('select')
+  for(const [value,title] of items)item.add(new Option(title,value))
+  item.setAttribute('aria-label',label)
+  box.append(item)
+  return {box,item}
+}
+function time(value){return new Date(value).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}
+function facts(sources) {
+  return sources.map(source=>info(source.name,source.digest))
+}
+
+export function dismissAuthority(owner){ sessions.get(owner)?.() }
+
+export async function present({owner,view,session,task,call,snapshot,pageName}) {
+  if(sessions.has(owner))return false
+  const dialog=node('dialog',null,'ownerSheet')
+  dialog.setAttribute('aria-labelledby','authorityHeading')
+  const heading=node('h2','正在核对…')
+  heading.id='authorityHeading'
+  const context=node('small','Longe Host　/　'+pageName)
+  const title=node('div')
+  title.append(context,heading)
+  const exit=node('button','关闭','secondary')
+  const bar=group(title,exit)
+  bar.classList.add('ownerBar')
+  const body=node('div',null,'ownerBody')
+  const footer=node('div',null,'ownerActions')
+  const problem=node('p',null,'ownerProblem')
+  problem.setAttribute('role','alert')
+  problem.hidden=true
+  dialog.append(bar,body,problem,footer)
+  document.body.append(dialog)
+  let waiting=false,done,closed=false,timer
+  const result=new Promise(resolve=>{done=resolve})
+  function finish(value=false){
+    if(closed)return
+    closed=true
+    clearTimeout(timer)
+    sessions.delete(owner)
+    dialog.close()
+    dialog.replaceChildren()
+    dialog.remove()
+    done(value)
+  }
+  sessions.set(owner,finish)
+  exit.onclick=()=>finish()
+  dialog.oncancel=e=>{e.preventDefault();finish()}
+  dialog.addEventListener('keydown',e=>{
+    if(e.key==='Enter' && e.target.matches('[data-confirm]'))e.preventDefault()
+  })
+  dialog.showModal()
+  exit.focus()
+  async function run(action){
+    if(waiting||closed)return
+    waiting=true
+    problem.hidden=true
+    dialog.setAttribute('aria-busy','true')
+    try { await action() }
+    catch(e){if(!closed){problem.textContent=explain(e);problem.hidden=false}}
+    finally { waiting=false; dialog.removeAttribute('aria-busy') }
+  }
+  function button(text,action,cls='secondary',confirm=false){
+    const b=node('button',text,cls)
+    b.type='button'
+    if(confirm)b.dataset.confirm='true'
+    b.onclick=e=>{if(e.isTrusted)run(action)}
+    return b
+  }
+  function page(label,rows,actions=[]){
+    if(closed)return
+    heading.textContent=label
+    body.replaceChildren(...rows.filter(Boolean))
+    footer.replaceChildren(...actions.filter(Boolean))
+    footer.hidden=!footer.childElementCount
+    body.scrollTop=0
+    exit.focus({preventScroll:true})
+  }
+  const back=()=>button('取消',()=>finish())
+  const commit=(title,method,args,cls='primary')=>button(title,async()=>{
+    await call(method,typeof args==='function'?args():args)
+    finish(true)
+  },cls,true)
+  async function editor(){
+    const value=await call('editor',{action:'inspect'})
+    const descriptors={absent:'未安装',disabled:'已安装，尚未启用',enabled:'已启用',unavailable:'版本无法核验'}
+    const change=(label,action,cls)=>button(label,async()=>{
+      await call('editor',{action,revision:value.revision})
+      if(action==='install')await editor()
+      else finish(true)
+    },cls,true)
+    const state=value.state
+    page('文档编辑',[
+      info('当前状态',descriptors[state]),
+      node('p','允许 Agent 提议修改一份选定的 UTF-8 文档。每次都由你核对目标与全文，再决定是否写入。'),
+      state==='absent' && node('p','来自 Longe 随附的签名组件。安装后需要另行启用。'),
+      state==='enabled' && node('p','停用或移除会停止正在起草的任务，撤回当前的修改授权。对话和材料读取仍可继续。'),
+      info('组件版本',value.version||'不可用')
+    ],[
+      state==='absent' && change('安装文档编辑','install','primary'),
+      ['disabled','enabled'].includes(state) && change('移除','remove','remove'),
+      state==='disabled' && change('启用文档编辑','enable','primary'),
+      state==='enabled' && change('停用文档编辑','disable','secondary')
+    ])
+  }
+  async function materials(){
+    const state=await snapshot()
+    const revoke=commit('撤回授权','revoke',{session},'remove')
+    if(state.busy){
+      page('当前材料',[node('p','撤回会停止正在进行的任务，后续请求无法再使用这些材料。已发送的内容无法收回。'),...facts(state.sources)],[back(),revoke])
+      return
+    }
+    const root=field('项目文件夹','请填写完整路径')
+    const files=field('材料路径（每行一个）','例如 selected/rules.md','textarea')
+    const target=field('允许提议修改的文档','例如 docs/turnaround.md')
+    const automatic=toggle('在项目范围内查找 AGENTS.md 等说明文件')
+    const current=field('当前目录','相对项目的目录，留空从项目根查找')
+    const personal=field('用户说明文件夹','仅在这里查找用户级说明')
+    const selectFolder=button('选择文件夹',async()=>{
+      const {root:path}=await call('picker',{session})
+      if(path)root.item.value=path
+    })
+    const enabled=state.editor==='enabled'
+    const practice=button('创建练习项目',async()=>{
+      const sample=await call('practice',{session})
+      root.item.value=sample.root
+      files.item.value=sample.files.join('\n')
+      if(enabled)target.item.value=sample.target
+      root.box.scrollIntoView({block:'nearest'})
+    })
+    const inspect=button('预览材料',async()=>{
+      const values=files.item.value.split('\n').map(v=>v.trim()).filter(Boolean)
+      const reference=target.item.value.trim()
+      if(!root.item.value || !values.length && !reference && !automatic.item.checked && !personal.item.value)
+        throw {code:'BAD_INPUT'}
+      const value=await call('select',{session,root:root.item.value.trim(),files:values,
+        target:reference||null,current:current.item.value.trim()||null,
+        userInstructions:personal.item.value.trim()||null,discover:automatic.item.checked})
+      if(closed)return
+      const rows=[info('项目',value.root),info('使用范围',state.destination+' · '+state.label),
+        node('p','只交付勾选的段落。未选文件和取消勾选的内容不交付给模型。项目说明不能替你授权。')]
+      const chosen=value.sources.map(({source,parts})=>{
+        const all=toggle(source.name+(source.truncated?'（已截断）':''),true)
+        const items=parts.map((line,i)=>toggle((i+1)+'　'+(line||'空行'),true))
+        const lines=node('div',null,'ownerLines')
+        lines.append(...items.map(p=>p.box))
+        all.item.onchange=()=>items.forEach(p=>p.item.checked=all.item.checked)
+        lines.onchange=()=>{
+          const count=items.filter(p=>p.item.checked).length
+          all.item.checked=count===items.length
+          all.item.indeterminate=count>0 && count<items.length
+        }
+        const section=node('section')
+        section.append(all.box,node('code',source.digest),lines)
+        rows.push(section)
+        return ()=>({id:source.id,parts:items.flatMap((p,i)=>p.item.checked?[i]:[])})
+      })
+      const modify=toggle((value.exists?'提议替换 ':'提议新建 ')+(value.target||''))
+      if(value.target)rows.push(modify.box)
+      const send=toggle('允许本会话将上述选中内容和任务发给 '+state.label+'。发送后无法收回。')
+      if(state.external)rows.push(send.box)
+      rows.push(node('p','本次选择会替代之前的材料授权。预览有效至 '+time(value.until)+'。'))
+      page('核对可用内容',rows,[button('重新选择',materials),commit('确认授权','grant',()=>{
+        const values=chosen.map(get=>get()).filter(item=>item.parts.length)
+        if(!values.length && !modify.item.checked)throw {code:'BAD_INPUT'}
+        return {session,selection:value.selection,materials:values,write:modify.item.checked,external:send.item.checked}
+      })])
+    })
+    page('选择材料',[
+      state.sources.length>0 && details('当前已选 '+state.sources.length+' 份材料',...facts(state.sources)),
+      !state.bound && !state.external && group(practice,node('p','在本机新建两份会议室材料。')),
+      root.box,selectFolder,files.box,enabled ? target.box : node('p','如需起草并写入文档，请先在「编辑能力」中安装和启用文档编辑。'),
+      node('p','填写相对于项目的 .md 或 .txt 路径。目标必须在已有目录内。'),
+      details('附加项目或用户说明',automatic.box,current.box,personal.box)
+    ],[state.bound && revoke,back(),inspect])
+  }
+
+  async function review(){
+    const data=await call('review',{session,task})
+    const decide=approve=>({session,task,decision:data.decision,approve})
+    const plan=data.kind==='plan'
+    const rows=[info('目标',data.target),info('模型',data.model)]
+    if(plan)rows.push(node('pre',data.text),node('p','接受后继续起草，写入前还会请你核对完整内容。'))
+    else {
+      const comparison=node('div',null,'ownerDiff')
+      function pane(title,text,cls){
+        const box=node('section',null,cls)
+        box.append(node('h3',title),node('pre',text))
+        return box
+      }
+      if(!data.create)comparison.append(pane('原文',data.original,'before'))
+      comparison.append(pane(data.create?'拟新建的全文':'拟替换的全文',data.proposed,'after'))
+      rows.push(info('写入格式',data.fact.format+' · '+data.bytes+' 字节'),comparison,
+        details('内容摘要和操作号',info('原版本',data.create?'不存在':data.fact.before),
+          info('候选 SHA-256',data.fact.after),info('操作号',data.fact.id),info('审批指纹',data.decision)))
+    }
+    rows.push(details('材料来源',...facts(data.sources)),node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。'))
+    page(plan?'核对计划':data.create?'核对新文档':'核对文档修改',rows,[
+      commit(plan?'拒绝计划':'拒绝修改','decide',decide(false),'secondary'),
+      commit(plan?'接受计划':'批准写入','decide',decide(true))
+    ])
+  }
+  async function publication(){
+    const {fact,text}=await call('publication',{session})
+    page('已写入的文档',[info('文件',fact.target),node('pre',text),info('格式',fact.format),
+      info('核对后的 SHA-256',fact.after),info('操作号',fact.id)])
+  }
+  async function model(){
+    const data=await call('handoff',{session})
+    const selector=menu('下一次任务使用的模型',data.models.map(m=>[m.id,m.label+' · '+m.destination]))
+    selector.item.value=data.model
+    const choices=data.history.map(item=>({seq:item.seq, ...toggle('#'+item.seq+'　'+item.text)}))
+    const dest=node('p')
+    const send=toggle('允许把勾选的历史和接下来的任务发给所选服务。已发送的内容无法收回。')
+    function describe(){
+      const next=data.models.find(m=>m.id===selector.item.value)
+      dest.textContent=next.external?'目的地　https://opencode.ai/inference/go/ · '+next.id:
+        '仅在本机按会议室材料练习，不连接在线模型。'
+      send.box.hidden=!next.external
+      send.item.checked=false
+    }
+    selector.item.onchange=describe
+    describe()
+    const history=node('section',null,'ownerHandoff')
+    history.append(node('h3','选择要交接的内容'),...choices.map(c=>c.box))
+    page('模型与交接',[
+      selector.box,dest,button('管理模型连接',connection),
+      choices.length?history:node('p','当前没有可交接的历史。'),
+      node('p','只带走你选中的原文。模型的内部状态、凭据和文件授权不会交接。切换后请重新选择材料。'),
+      send.box
+    ],[back(),commit('确认使用','route',()=>{
+      const model=selector.item.value
+      const external=data.models.find(m=>m.id===model).external
+      if(external && !send.item.checked)throw {code:'NO_ROUTE'}
+      return {session,model,external,expected:data.seq,references:choices.filter(c=>c.item.checked).map(c=>c.seq)}
+    })])
+  }
+
+  async function connection(){
+    const config=await call('connection')
+    if(closed)return
+    const backToModel=button('返回模型选择',model)
+    if(!config.available){
+      page('模型连接',[node('p','此设备当前没有可用的系统安全存储。可以继续离线练习。')],[backToModel])
+      return
+    }
+    const labels={unconfigured:'未配置',unverified:'已保存在设备上，尚未核对',checking:'正在检查目录和额度…',
+      verified:'已核对',stopped:'已停止',failed:'检查未通过'}
+    const secret=field('OpenCode Go 密钥','只存入本机系统钥匙串','password')
+    secret.item.setAttribute('autocapitalize','none')
+    const update=async args=>{await call('credential',args);if(!closed)await connection()}
+    const save=button(config.status==='unconfigured'?'保存到钥匙串':'更换凭据',async()=>{
+      const value=secret.item.value
+      secret.item.value=''
+      await update({action:'save',secret:value})
+    },'secondary',true)
+    const controls=group(save)
+    if(config.status!=='unconfigured')controls.append(button('清除凭据',()=>update({action:'clear'}),'remove',true))
+    const rows=[info('服务地址',config.destination),info('状态',labels[config.status]),
+      config.issue && node('p',explain(config.issue),'ownerProblem'),secret.box,controls,
+      node('p','请在本机输入，勿粘贴到聊天。更换或清除会撤回对应模型的授权。')]
+    const plan=menu('账户套餐',[['go','Go'],['go-plus','Go Plus'],['go-teams','Go Teams']])
+    plan.item.value=config.plan||'go'
+    const balance=toggle('我已在 OpenCode 控制台核实 Use balance 已关闭。')
+    const stop=button('停止在线调用',()=>update({action:'stop'}),'remove')
+    const actions=[stop,backToModel]
+    if(config.status==='checking'){
+      timer=setTimeout(()=>{if(!closed)run(connection)},550)
+    } else if(config.status!=='unconfigured') {
+      rows.push(plan.box,balance.box,
+        button('检查模型和额度',()=>update({action:'check',plan:plan.item.value,balanceOff:balance.item.checked})),
+        node('p','只查询当前账户可用模型和额度，不发送会话内容。'))
+    }
+    if(config.meter?.requests)rows.push(info('本机计量',config.meter.requests+' 次 · 输入 '+config.meter.input+
+      ' · 输出 '+config.meter.output+' · 套餐占额 '+config.meter.points.toFixed(5)+' 个百分点（含预留）'))
+    if(config.meter?.blocked)rows.push(node('p',errors.UNSETTLED,'ownerProblem'))
+    else if(config.status==='verified' && config.windows){
+      const w=config.windows
+      const chosen=menu('允许使用的模型',config.models.map(id=>[id,id]))
+      const stage=menu('本次限额',[
+        ['smokeA','首次校准 A · 1 次 · 2,048 入 / 512 出'],
+        ['smokeB','校准 B · 1 次 · 2,048 入 / 512 出'],
+        ['task','任务验收 · 最多 4 次 · 每次 4,096 入 / 1,024 出'],
+        ['regression','回归验收 · 最多 6 次 · 每次 8,192 入 / 2,048 出'],
+        ['normal','日常任务 · 含重试最多 6 次 · 每次 8,192 入 / 2,048 出']
+      ])
+      const cap=field('本机累计套餐上限（百分点，最多 1）','1','number')
+      cap.item.step='0.01';cap.item.min='0.01';cap.item.max='1';cap.item.value='1'
+      const ok=toggle('我已确认模型、计量和本次限额，允许下一项任务使用套餐。验收只使用合成项目。')
+      const checked=toggle('已复核剩余用量和上一阶段结果，批准继续。')
+      rows.push(info('当前已用', '5 小时 '+w.rolling+'% · 本周 '+w.weekly+'% · 本月 '+w.monthly+'%'),
+        chosen.box,stage.box,cap.box,node('p','批准后仍需返回模型选择并发送。验收任务不自动重试，用量缺失时暂停。'),
+        checked.box,ok.box)
+      actions.push(button('批准一次任务',async()=>{
+        await call('credential',{action:'arm',session,model:chosen.item.value,stage:stage.item.value,
+          cap:Number(cap.item.value),balanceOff:balance.item.checked,plan:plan.item.value,
+          confirmed:ok.item.checked,rechecked:checked.item.checked})
+        await model()
+        const dropdown=body.querySelector('select')
+        dropdown.value=chosen.item.value
+        dropdown.dispatchEvent(new Event('change'))
+      },'primary',true))
+    }
+    page('管理模型连接',rows,actions)
+  }
+  await run(({materials,editor,model,review,publication})[view])
+  return result
+}
