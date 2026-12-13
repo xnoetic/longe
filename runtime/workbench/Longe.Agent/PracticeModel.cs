@@ -1,0 +1,76 @@
+using System.Text.RegularExpressions;
+
+namespace Longe.Agent;
+
+// S-2. This adapter is explicitly labelled as a local exercise. It reads results of the very
+// same scoped tool as online adapters. No fixture filenames, seed table, or expected answers.
+internal sealed class PracticeModel(bool alternate=false) : IModel
+{
+    public ModelProfile Profile { get; }=new(alternate ? "practice-alt" : "practice",
+        alternate ? "交接复核（离线练习）" : "会议室（离线练习）","本机",false,262144,16384,true,240*1024);
+    private static readonly Regex Active=new(@"(?m)^#\s*生效决议\s+(D-[a-f0-9]{16})\s*$",RegexOptions.CultureInvariant);
+    private static readonly Regex Gap=new(@"最少留空\s*(\d{1,3})\s*分钟",RegexOptions.CultureInvariant);
+    private static readonly Regex Time=new(@"(?<!\d)([01]\d|2[0-3]):([0-5]\d)(?!\d)",RegexOptions.CultureInvariant);
+    private static readonly Regex End=new(@"上一场(?:会议)?\s*([01]\d|2[0-3]):([0-5]\d)\s*结束",RegexOptions.CultureInvariant);
+    private static readonly Regex Prior=new(@"依据 (D-[a-f0-9]{16})，最少留空 (\d{1,3}) 分钟。上一场 (\d\d:\d\d) 结束，最早 (\d\d:\d\d) 开始。",RegexOptions.CultureInvariant);
+    private static int Minute(Match match)=>int.Parse(match.Groups[1].Value)*60+int.Parse(match.Groups[2].Value);
+    private static string Clock(int value)=>$"{(value/60)%24:00}:{value%60:00}";
+
+    public async Task<Completion> BeginAsync(Turn t,Action<string> onText,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var result=Run(t);
+        var words=result.Text.EnumerateRunes().ToArray();
+        for (int i=0;i<words.Length;i+=12)
+        {
+            await Task.Delay(12,token).ConfigureAwait(false);
+            onText(string.Concat(words.Skip(i).Take(12)));
+        }
+        return result with { Usage=new(((IModel)this).Measure(t),Wire.Utf8.GetByteCount(Wire.Text(result))) };
+    }
+
+    private static Completion Run(Turn t)
+    {
+        static Completion Say(string text,bool needsInput=false)=>new(text,[],new(0,0),needsInput);
+        var outputs=t.Messages.Where(l=>l.Role=="tool").Select(l=>l.Content).ToArray();
+        if (t.Sources.Length>0 && outputs.Length==0)
+            return new("",t.Sources.Select((s,n)=>new ToolCall("read-"+n,Contracts.Read,
+                Wire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),new(0,0));
+        if (outputs.Length==0)
+        {
+            var past=t.Messages.Where(l=>l.Role=="assistant").Select(l=>Prior.Match(l.Content))
+                .LastOrDefault(m=>m.Success);
+            if (past!=null && t.Stage==Stage.Answer)
+                return Say("按交接的计划，"+past.Value+"提前一分钟会"+
+                    (past.Groups[2].Value=="0" ? "与上一场重叠。" : "少留一分钟，未满足最短间隔。"));
+            return Say("这是本机会议室练习。请先选择规则和生效决议，或在「模型」中选择要交接的计划。",true);
+        }
+
+        var docs=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize<ReadResult>(body,Wire.Json)!)
+            .Where(d=>!d.Source.Instruction).ToArray();
+        var rules=docs.FirstOrDefault(d=>d.Text.Contains("适当延迟",StringComparison.Ordinal));
+        var decisions=docs.Where(d=>Active.IsMatch(d.Text)).ToArray();
+        if (rules==null || decisions.Length!=1 || Active.Matches(decisions[0].Text).Count!=1 ||
+            Gap.Matches(decisions[0].Text).Count!=1)
+            return Say("需要确认。请选择一份含有原规则的材料和唯一的生效决议，资料缺失或冲突时请先裁定。",true);
+        var decision=decisions[0];
+        var gap=int.Parse(Gap.Match(decision.Text).Groups[1].Value);
+        var id=Active.Match(decision.Text).Groups[1].Value;
+        var match=End.Match(t.Question);
+        if (!match.Success || Minute(match)+gap>=1440)
+            return Say("需要确认。请注明上一场的结束时间，并使用同一天的时点。",true);
+        var end=Minute(match);
+        var start=end+gap;
+        var limits=Time.Matches(t.Question).Select(Minute).Distinct().Order().ToArray();
+        var source=$"依据 {id}，最少留空 {gap} 分钟。上一场 {Clock(end)} 结束，最早 {Clock(start)} 开始。";
+        var rows=string.Join('\n',limits.Select(min=>$"- {Clock(min)}　"+(min>=start ? "可以" :
+            min<end ? "不可以，上一场尚未结束" : "不可以，留空时间不足")));
+        var refs=$"来源　{rules.Source.Name}、{decision.Source.Name}";
+        var content="「适当延迟」没有说明最短间隔。"+source+"\n\n"+rows+"\n\n"+refs;
+        if (t.Stage!=Stage.Propose)
+            return Say(content+(t.Stage==Stage.Plan ? "\n\n拟写入一份说明，列出决议、计算规则和各时点的判断。" : ""));
+        return new("",[new("candidate",Contracts.Propose,
+            Wire.Text(new Contracts.ProposalArgs(t.Target!,"# 会议室间隔说明\n\n"+content+"\n")))],new(0,0));
+    }
+}
+internal sealed record ReadResult(SourceStamp Source,string Text);

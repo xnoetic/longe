@@ -36,7 +36,7 @@ internal static class ServiceProtocol
     internal static string? Required(string method, bool owner) => (owner, method) switch
     {
         (false,"list" or "create" or "snapshot" or "draft" or "lookup") => "sessions@1",
-        (false,"submit" or "void" or "stop" or "compress") => "agent@1",
+        (false,"submit" or "void" or "stop" or "compress" or "reconcile") => "agent@1",
         (true,"review" or "decide") => "agent@1",
         (true,"select" or "grant" or "revoke") => "materials@1",
         (true,"editor") => "documents@1",

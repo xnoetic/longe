@@ -1,0 +1,77 @@
+using System.Text;
+
+namespace Longe.Agent;
+
+// S-11, S-12. The original journal is never rewritten. Build one disposable, destination-
+// bound view. No provider thinking, raw tool arguments, open tool halves, or drafts.
+internal sealed record HistoryItem(long Seq,string Kind,string Text);
+internal sealed record Condensed(string Text,long[] References,int Before,int After);
+internal static class ContextView
+{
+    private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "answer" or "plan" or
+        "approvedPlan" or "declined" or "published" or "summary";
+    internal static HistoryItem[] Candidates(Conversation s)
+    {
+        var start=s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0;
+        return s.Events.Where(e=>e.Seq>start && CanShare(e) && !string.IsNullOrWhiteSpace(e.Item.Text))
+            .Select(e=>new HistoryItem(e.Seq,e.Item.Kind,e.Item.Text)).ToArray();
+    }
+
+    internal static HistoryItem[] Select(Conversation s,long[] refs)
+    {
+        if (refs==null || refs.Length>128 || !refs.SequenceEqual(refs.Distinct().Order()))
+            throw new DeskError("BAD_INPUT");
+        var selected=Candidates(s).Where(x=>refs.Contains(x.Seq)).ToArray();
+        if (selected.Length!=refs.Length) throw new DeskError("STALE");
+        return selected;
+    }
+
+    // The grant object and the set of selected historical rows are ephemeral. A cold start
+    // can display the old history but requires explicit handoff before sending it again.
+    internal static HistoryItem[] Authorized(Conversation s,long from,long[] handoff)
+    {
+        var rows=Candidates(s).Where(x=>x.Seq>from || handoff.Contains(x.Seq)).ToArray();
+        var closed=new HashSet<long>();
+        foreach (var row in rows.Where(x=>x.Kind=="summary").Reverse())
+        {
+            if (closed.Contains(row.Seq)) continue;
+            var source=s.Events[checked((int)row.Seq-1)].Item.References ?? [];
+            foreach (var seq in source.Where(no=>no<row.Seq)) closed.Add(seq);
+        }
+        return rows.Where(x=>!closed.Contains(x.Seq)).ToArray();
+    }
+
+    internal static Line[] Lines(HistoryItem[] rows)=>rows.Select(x=>
+        new Line(x.Kind=="accepted" ? "user" : "assistant",x.Text)).ToArray();
+
+    internal static Condensed Compact(Conversation session,HistoryItem[] rows)
+    {
+        if (session.Busy || session.ReadOnly || rows.Length<5) throw new DeskError("NO_SAVING");
+        var goal=rows[..^2];
+        var boundary=goal[^1].Seq;
+        var open=new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in session.Events.Where(e=>e.Seq<=boundary))
+        {
+            if (e.Item is {Kind:"tool",Step:not null}) open.Add(e.Item.Step);
+            if (e.Item is {Kind:"toolResult" or "toolInterrupted",Step:not null}) open.Remove(e.Item.Step);
+        }
+        if (open.Count!=0) throw new DeskError("TOOL_OPEN");
+        var result=new StringBuilder("历史摘录（原文按序号可查）");
+        foreach (var row in goal)
+        {
+            if (row.Kind is "published" or "approvedPlan" or "declined")
+                result.Append($"\n#{row.Seq} {row.Text}");
+            else
+            {
+                var text=string.Concat(row.Text.EnumerateRunes().Take(144));
+                if (text.Length<row.Text.Length) text+="…";
+                result.Append($"\n#{row.Seq} {text}");
+            }
+        }
+        var body=result.ToString();
+        int before=Wire.Utf8.GetByteCount(Wire.Text(Lines(goal)));
+        int after=Wire.Utf8.GetByteCount(Wire.Text(new[]{new Line("assistant",body)}));
+        if (after>=before || after>96*1024) throw new DeskError("NO_SAVING");
+        return new(body,goal.Select(x=>x.Seq).ToArray(),before,after);
+    }
+}

@@ -1,0 +1,250 @@
+using System.Text.Json;
+using Longe.LocalStorage;
+
+namespace Longe.Agent;
+
+public sealed partial class AgentDesk
+{
+    private sealed record Editor(string Owner,string Version,string State,string Revision);
+    private string EditorFile=>Path.Combine(log.DirectoryPath,"editor.json");
+    private Editor ReadEditor()
+    {
+        if (!binding.Services.Contains("documents@1") || string.IsNullOrEmpty(binding.EditorVersion))
+            return new(binding.Identity,"","unavailable","");
+        if (LocalPathProbe.InspectKind(EditorFile)==null)
+            return new(binding.Identity,binding.EditorVersion,"absent","");
+        try
+        {
+            var descriptor=JsonSerializer.Deserialize<Editor>(Wire.Read(EditorFile,4096),Wire.Json);
+            if (descriptor?.Owner==binding.Identity && descriptor.Version==binding.EditorVersion &&
+                descriptor.State is "absent" or "disabled" or "enabled" && Wire.ValidId(descriptor.Revision))
+                return descriptor;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
+        return new(binding.Identity,binding.EditorVersion,"unavailable","");
+    }
+
+    private object ConfigureEditor(EditorInput input)
+    {
+        var current=ReadEditor();
+        if (input.Action=="inspect") return current;
+        if (current.Revision!=input.Revision) throw new DeskError("STALE");
+        var state=(current.State,input.Action) switch
+        {
+            ("absent","install")=>"disabled",
+            ("disabled","enable")=>"enabled",
+            ("enabled","disable")=>"disabled",
+            ("disabled" or "enabled","remove")=>"absent",
+            _=>throw new DeskError("DENIED")
+        };
+        log.Own();
+        var next=current with {Revision=Wire.Id(),State=state};
+        Wire.Write(EditorFile,JsonSerializer.SerializeToUtf8Bytes(next,Wire.Json));
+        if (state!="enabled")
+        {
+            foreach (var view in access.Values)
+            {
+                view.Selection=null;
+                if (view.Grant.Target!=null)
+                    view.Grant=view.Grant with {Target=null,TargetId=null};
+            }
+            foreach (var job in active.Values.Where(x=>x.Write)) Cancel(job,"EDITOR_REMOVED");
+        }
+        return next;
+    }
+
+    private object ConfigureConnection(JsonElement input)
+    {
+        if (settings==null) throw new DeskError("UNSUPPORTED");
+        foreach (var job in active.Values.Where(x=>x.Model.Profile.External)) Cancel(job,"CREDENTIAL_CHANGED");
+        foreach (var view in access.Values.Where(x=>x.Grant.External))
+        {
+            view.Grant=AccessGrant.Empty(view.Grant.Workspace,view.Grant.Model);
+            view.Selection=null;
+            view.Handoff=[];
+            view.From=long.MaxValue;
+        }
+        return settings.Update(input);
+    }
+
+    private static void Idle(Conversation s)
+    {
+        if (s.Busy) throw new DeskError("BUSY");
+        if (s.ReadOnly) throw new DeskError("READ_ONLY");
+    }
+
+    private object Select(ProjectInput input)
+    {
+        var s=log.Read(input.Session);
+        Idle(s);
+        if (input.Target!=null && !binding.Services.Contains("documents@1")) throw new DeskError("DENIED");
+        var view=View(s);
+        view.Selection=null;
+        view.Selection=ProjectSelection.Prepare(input,s.Model,s.Workspace,Now);
+        return view.Selection.Review();
+    }
+
+    private object Grant(GrantInput input)
+    {
+        var s=log.Read(input.Session);
+        Idle(s);
+        var view=View(s);
+        var selected=view.Selection ?? throw new DeskError("STALE");
+        if (input.Write && ReadEditor().State!="enabled") throw new DeskError("NO_EDITOR");
+        var grant=selected.Accept(input,s.Model,Now);
+        if (input.External && !Adapter(s.Model).Profile.External) throw new DeskError("DENIED");
+        log.Append(s,new Note("grant","已选择材料",Workspace:grant.Workspace,Model:s.Model,
+            Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision));
+        view.From=s.Seq;
+        view.Handoff=[];
+        view.Grant=grant;
+        view.RootLabel=Path.GetFileName(selected.Root);
+        view.Selection=null;
+        return new {s.Seq,grant.Revision};
+    }
+
+    private object Revoke(SessionInput input)
+    {
+        var s=log.Read(input.Session);
+        var view=View(s);
+        view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
+        view.From=long.MaxValue;
+        view.Selection=null;
+        view.Handoff=[];
+        if (active.TryGetValue(s.Id,out var job)) Cancel(job,"REVOKED");
+        log.Append(s,new Note("revoke","已撤回材料、外发和本次修改授权。"));
+        view.From=s.Seq;
+        return new {s.Seq};
+    }
+
+    private object PreviewRoute(SessionInput input)
+    {
+        var s=log.Read(input.Session);
+        Idle(s);
+        return new {s.Seq,s.Model,models=adapters.Values.Select(m=>m.Profile),history=ContextView.Candidates(s),
+            sources=View(s).Grant.Materials.Select(m=>m.Source)};
+    }
+
+    private object Route(RouteInput input)
+    {
+        var s=log.Read(input.Session);
+        Fresh(s,input.Expected);
+        Idle(s);
+        var view=View(s);
+        var model=Adapter(input.Model);
+        if (model.Profile.External!=input.External) throw new DeskError("NO_ROUTE");
+        var grant=AccessGrant.Empty(s.Workspace,input.Model) with {External=input.External};
+        var rows=ContextView.Select(s,input.References);
+        ValidateModel(model,grant,false);
+        if (!model.Profile.SupportsTools) throw new DeskError("UNSUPPORTED");
+        var trial=new Job(s,Wire.Id(),grant,model,s.Draft,false,"");
+        SetHistory(trial,rows);
+        if (!Fits(trial,trial.NextTurn())) throw new DeskError("CAPACITY");
+        log.Append(s,new Note("route","已切换至"+model.Profile.Label,Model:input.Model,References:input.References));
+        view.From=s.Seq;
+        view.Handoff=input.References;
+        view.Grant=grant;
+        view.Selection=null;
+        return new {s.Seq,grant.Revision};
+    }
+
+    private void Check(Job job,bool files=true)
+    {
+        var s=job.Session;
+        if (closed || job.Cancel.IsCancellationRequested || s.Task!=job.Id || !s.Busy || s.ReadOnly ||
+            !active.TryGetValue(s.Id,out var current) || !ReferenceEquals(current,job))
+            throw new OperationCanceledException();
+        if (s.Model!=job.Model.Profile.Id || View(s).Grant.Revision!=job.Grant.Revision)
+            throw new DeskError("REVOKED");
+        if (job.Write && (ReadEditor() is not {State:"enabled"} editor || editor.Revision!=job.Editor))
+            throw new DeskError("NO_EDITOR");
+        if (files) job.Grant.Check();
+    }
+
+    private object Review(StopInput input)
+    {
+        var job=Waiting(input.Session,input.Task);
+        var wait=job.Pending!;
+        var p=wait.Proposal;
+        return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
+            model=job.Model.Profile.Label, sources=job.Grant.Materials.Select(m=>m.Source),
+            target=job.Grant.Target!.Name,create=p!=null && !p.File.Exists,original=p?.Bytes.Original,
+            proposed=p?.Bytes.Proposed,bytes=p?.Bytes.Data.Length,fact=p?.Fact};
+    }
+
+    private Job Waiting(string session,string task)
+    {
+        if (!active.TryGetValue(session,out var job) || job.Id!=task || job.Pending==null ||
+            job.Session.Phase!=JobState.Waiting) throw new DeskError("STALE");
+        return job;
+    }
+
+    private object Decide(ReviewInput input)
+    {
+        var job=Waiting(input.Session,input.Task);
+        var wait=job.Pending!;
+        var s=job.Session;
+        if (input.Decision!=wait.Id) throw new DeskError("STALE");
+        try
+        {
+            Check(job,false);
+            if (Now>=wait.Until) throw new DeskError("EXPIRED");
+            if (!input.Approve)
+            {
+                var rejected=wait.Proposal==null ? null :
+                    DocumentService.Change(wait.Proposal.Fact,OperationCommand.Reject);
+                Move(job,JobSignal.Decline,"declined",wait.Proposal==null ? "未采纳计划。" : "已拒绝修改，文件未变。",
+                    document:rejected);
+                wait.Answer.TrySetResult(false);
+            }
+            else if (wait.Proposal!=null)
+            {
+                var done=documents.Commit(binding,log,s,job.Grant,wait.Proposal);
+                Move(job,JobSignal.Resume,"confirmed","已记录文档决定。");
+                Move(job,JobSignal.Finish,"published","已写入 "+done.Target+"。可按操作号核对回执。");
+                wait.Answer.TrySetResult(false);
+            }
+            else
+            {
+                Check(job);
+                job.Grant.Target!.Check();
+                Move(job,JobSignal.Resume,"approvedPlan","已接受计划，尚未批准写入。");
+                wait.Answer.TrySetResult(true);
+            }
+            return new {s.Seq,s.Phase,s.Document};
+        }
+        catch
+        {
+            wait.Answer.TrySetException(new DeskError(s.Document?.State==OperationState.Unknown ?
+                "RESULT_UNKNOWN" : "DECISION_FAILED"));
+            throw;
+        }
+        finally { job.Pending=null; }
+    }
+
+    private object Stop(StopInput input)
+    {
+        if (!active.TryGetValue(input.Session,out var job) || job.Id!=input.Task) throw new DeskError("STALE");
+        Cancel(job,"USER_STOP");
+        return new {job.Session.Phase};
+    }
+
+    private void Cancel(Job job,string reason)
+    {
+        var s=job.Session;
+        if (!s.Busy || s.Phase==JobState.Stopping || job.Cancel.IsCancellationRequested) return;
+        try
+        {
+            var expired=s.Document is {State:OperationState.Review} pending ?
+                DocumentService.Change(pending,OperationCommand.Revoke) : null;
+            Move(job,JobSignal.Stop,"stopping","正在停止。",reason,expired);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { s.Broken=true; }
+        finally
+        {
+            job.Pending?.Answer.TrySetCanceled();
+            job.Pending=null;
+            job.Cleanup=job.Cancel.CancelAsync();
+        }
+    }
+}
