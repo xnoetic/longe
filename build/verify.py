@@ -140,7 +140,9 @@ def browser():
     evidence["consumer"] = json.loads(output("consumer.json").read_bytes())
     consumer = {"generations":[1,2],"stops":1,"staleWrite":"DENIED","peerSaved":True,
                 "listenerRemoved":True,"originalPreserved":True,"freshSaved":True,"externalRequests":0,
-                "editsAfterSave":2,"uninstallStopped":True}
+                "editsAfterSave":2,"uninstallStopped":True,
+                "committedBeforeStop":{"writes":1,"revisionDelta":1,
+                                        "oldInputPreserved":True,"oldPageAsksToCheck":True}}
     prepared = json.loads(output("prepared.json").read_bytes())
     evidence["prepared"] = prepared
     expected = {"hostSha256": steps["host-build"]["evidence"]["hostSha256"],

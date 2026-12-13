@@ -61,7 +61,8 @@ document.querySelector('button').onclick = async () => {
     revision = result.revision
   } catch (error) {
     // 保留尚未保存的文字，让用户核对，不能静默覆盖。
-    document.querySelector('[role=status]').textContent = '保存失败，请先保留原文。'
+    document.querySelector('[role=status]').textContent = error.message === 'DENIED' ?
+      '保存失败，请保留原文并重新打开。' : '请先保留原文，再核对保存结果。'
   }
 }
 window.Longe.ready()

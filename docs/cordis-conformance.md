@@ -65,7 +65,7 @@ dotnet test tests/Longe.Host.Tests --nologo --filter FullyQualifiedName~Injected
 | 嵌套依赖 | 同一宿主中挂载两个应用，受信消费者在两层子作用域内取得服务和监听。停用第一个应用，等待任务接到取消并释放。清理仍看到原实例，之后旧上下文取不到服务，原监听不再触发。另一实例未重建。 | [宿主交接](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) · [异步清理与失败重试](../tests/Longe.Host.Tests/InjectedServiceTests.cs) |
 | 可信配置 | 宿主只挂载一份组合。实际替换临时 YAML 文件，文件监听触发刷新。重复输入保留同一服务。语法错误和未知插件在加载前被拒绝。已通过解析但启动失败的候选触发回滚，监督记录关联同一更新。停用再启用只保留一个有效订阅。 | [宿主中的真实文件监听](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) |
 | 独立开发控制台 | 从界面预览并确认添加提供者及依赖方。重复注册同一服务导致回退。回执、实时事实和重新连接后的监督记录具有相同更新编号。再停用、启用提供者，核对两个服务一起消失再各恢复一个。普通管理页不会加载该控制台。 | [独立进程](../tests/Cordis.BrowserFixture/Program.cs) · [浏览器](../tests/browser/console.test.mjs) · `console-recovery.json` |
-| 签名应用 | 一次终止通知释放输入监听，旧窗口仍可复制，迟到写入被 Host 拒绝。新代次可读写，另一应用可以继续保存。用户继续输入时，迟到的回执只确认当时提交的内容。 | [双窗实测与截图](m1-experience.md) · `consumer.json` |
+| 签名应用 | 一次终止通知释放输入监听，旧窗口仍可复制，迟到写入被 Host 拒绝。新代次可读写，另一应用可以继续保存。若停用前已经写入，旧页保留输入、提示核对，不补发。新窗口核实修订号只增加一次。 | [双窗实测与截图](m1-experience.md) · `consumer.json` |
 
 ### 不作推论
 

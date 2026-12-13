@@ -800,6 +800,55 @@ async function saveWhileEditing(page,submitted,newer) {
   assert.equal(await note.evaluate(async () => (await window.Longe.read()).text),submitted)
 }
 
+// D-18, A-33. This time the Host commits first. Delay only its response, then revoke.
+// Inspect the text and revision through a new window rather than issuing a second write.
+async function stopBeforeReceipt(peer,manager,windowFor,deadline) {
+  const note = frame(peer).getByLabel('正文')
+  const warning = frame(peer).getByText('请先保留原文，再核对保存结果。',{exact:true})
+  const before = await note.evaluate(async () => (await window.Longe.read()).revision)
+  const committed = Promise.withResolvers(), release = Promise.withResolvers(), done = Promise.withResolvers()
+  let writes = 0
+  await peer.route('**/api/call',async route => {
+    if (route.request().postDataJSON().operation !== 'data.write') return route.continue()
+    writes++
+    try {
+      const response = await route.fetch()
+      committed.resolve([response.status(),(await response.json()).revision])
+      await release.promise
+      await route.fulfill({response})
+      done.resolve(true)
+    } catch (error) {
+      committed.resolve([0,error.name])
+      done.resolve(false)
+    }
+  })
+  try {
+    await note.fill('停用前提交的正文')
+    await frame(peer).locator('#save').click()
+    assert.deepEqual(await deadline(committed.promise,'Missing committed write'),[200,before+1])
+    await note.fill('停用时尚未提交的输入')
+    await menu(manager,'随记')
+    await dialogAction(manager,'停用')
+    await approve(manager,'停用')
+    await warning.waitFor()
+    assert.equal(await note.evaluate(() => window.Longe.signal.aborted),true)
+  } finally { release.resolve() }
+  assert.equal(await deadline(done.promise,'Missing delayed response'),true)
+  await row(manager,'随记').getByRole('button',{name:'启用'}).click()
+  await approve(manager,'启用')
+  const current = await windowFor('随记')
+  await frame(current).getByText('已打开',{exact:true}).waitFor()
+  const saved = await frame(current).getByLabel('正文').evaluate(async el => {
+    const content = await window.Longe.read()
+    return [el.value,content.text,content.revision]
+  })
+  assert.deepEqual(saved,['停用前提交的正文','停用前提交的正文',before+1])
+  assert.equal(await note.inputValue(),'停用时尚未提交的输入')
+  assert.equal(await warning.isVisible(),true)
+  assert.equal(writes,1)
+  return {writes,revisionDelta:saved[2]-before,oldInputPreserved:true,oldPageAsksToCheck:true}
+}
+
 // S-5, A-33. Exercise a real consumer without a privileged session or host-specific plug-in.
 test('A-33 / signed consumer stops, stale work is rejected and its peer remains live', {timeout:120000}, async t => {
   const dir = mkdtempSync(join(tmpdir(),'longe-consumer-'))
@@ -924,11 +973,12 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   assert.equal(await next.inputValue(),'卸载前未保存的输入')
   assert.equal(await next.evaluate(() => window.Longe.signal.aborted),true)
   assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
+  const committedBeforeStop = await stopBeforeReceipt(peer,manager,windowFor,deadline)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
   const result = {pass:true,tests:1,chrome:browser.version(),generations:[first,second],stops:(await old())[0],
     staleWrite:rejection[1],peerSaved:true,listenerRemoved:true,originalPreserved:true,freshSaved:true,
-    editsAfterSave:2,uninstallStopped:true,
+    editsAfterSave:2,uninstallStopped:true,committedBeforeStop,
     externalRequests:outside.length}
   writeFileSync(join(report,'consumer.json'),JSON.stringify(result,null,2)+'\n')
 })
