@@ -27,7 +27,7 @@ order: 1
 
 来源：`semantics/host/01-glossary.md`
 
-M1 提案 · 场景 · 规则 · 界面 · 验收
+M1 定稿 D-19 · 场景 · 规则 · 界面 · 验收
 
 按 [XP 语义包](https://docs.xnoetic.com/xnoetic-platform/#/method/semantic-package)的写法。描述应用管理与宿主运行时。首次实现不向外部 Agent 开放安装命令，故本模块暂省第 ④ 层。
 

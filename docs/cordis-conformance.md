@@ -62,4 +62,4 @@ dotnet test tests/Longe.Host.Tests --nologo --filter FullyQualifiedName~Injected
 | 两端事件语义 | DSH 同步 `emit` 继续通知并汇总异常。[旧 .NET 测试](../runtime/cordis/tests/Cordis.Tests/EventsTests.cs)要求 `EmitAsync` 顺序等待且遇错停止，`EmitContained` 才会继续并记录失败。核对跨端调用者选择的 API、顺序、错误传递、取消和诊断。保留旧调用者依赖的语义。 |
 | 嵌套依赖和隔离 | 通过管理入口切换包含嵌套依赖的受信扩展。检查旧实例、子作用域、重新绑定和失败重试，验证窗口、服务观察和权限回收的一致性。 |
 | 配置和热更新 | 从受信入口使用真实配置文件，变更共享依赖，重复通知，候选失败后回退，观察控制台重连和监督告警。检查禁用后的重新计算和文件损坏恢复。保留普通包不能执行配置、脚本或管理请求的反例。 |
-| 平台与交接 | 核对 Windows 的 6 项系统行为、实体设备断网、宿主启动和可取消任务的回收证据。旧版 Lean 4.34.1 已在 [macOS 复验](m1-verification.md#合入前的界面复核)，Linux 兼容构建单列。见 [#14](https://github.com/xnoetic/longe/issues/14)。 |
+| 平台与交接 | [Windows 6 项旧库测试](m1-verification.md#d-19-语义定稿与平台复验)已在原生工作机逐一通过。仍需实体设备断网、宿主启动和可取消任务的回收证据。旧版 Lean 4.34.1 已在 [macOS 复验](m1-verification.md#合入前的界面复核)，Linux 兼容构建单列。见 [#14](https://github.com/xnoetic/longe/issues/14)。 |
