@@ -56,6 +56,8 @@ public sealed partial class AgentDesk
     private object ConfigureConnection(JsonElement input)
     {
         if (settings==null) throw new DeskError("UNSUPPORTED");
+        var action=input.Input<GoAction>().Action;
+        if (action is "arm" or "check") return settings.Update(input);
         foreach (var job in active.Values.Where(x=>x.Model.Profile.External)) Cancel(job,"CREDENTIAL_CHANGED");
         foreach (var view in access.Values.Where(x=>x.Grant.External))
         {
@@ -133,6 +135,7 @@ public sealed partial class AgentDesk
         var view=View(s);
         var model=Adapter(input.Model);
         if (model.Profile.External!=input.External) throw new DeskError("NO_ROUTE");
+        model.Check();
         var grant=AccessGrant.Empty(s.Workspace,input.Model) with {External=input.External};
         var rows=ContextView.Select(s,input.References);
         ValidateModel(model,grant,false);

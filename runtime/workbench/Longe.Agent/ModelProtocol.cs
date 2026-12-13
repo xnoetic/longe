@@ -8,10 +8,12 @@ internal enum Stage { Answer, Plan, Propose }
 internal sealed record ModelProfile(string Id,string Label,string Destination,bool External,int Capacity,
     int Reserve,bool SupportsTools=true,int MaxInput=96*1024);
 internal sealed record ToolCall(string Id,string Name,string Arguments);
-internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,string? Correlation=null);
+internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,string? Correlation=null,
+    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
 internal sealed record Turn(string Session,string Task,string Step,Stage Stage,string Question,Line[] Messages,
     SourceStamp[] Sources,string? Target,string[] Tools);
-internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false);
+internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false,
+    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
 internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null) : Exception(code)
 {
     internal string Code { get; }=code;

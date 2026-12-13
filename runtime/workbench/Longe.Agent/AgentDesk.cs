@@ -47,7 +47,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private bool closed;
     private DateTimeOffset Now=>time.GetUtcNow();
 
-    public AgentDesk(DeskBinding app) : this(app,[new PracticeModel(),new PracticeModel(true)]) { }
+    public AgentDesk(DeskBinding app) : this(app,app.Services.Contains("models@1") ? new GoClient(app) : null) { }
+    private AgentDesk(DeskBinding app,GoClient? client)
+        : this(app,[new PracticeModel(),new PracticeModel(true),..client?.Models() ?? []],connections:client) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null)
     {
@@ -260,6 +262,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         try { await Task.WhenAll(tasks).ConfigureAwait(false); }
         finally
         {
+            if (settings is IAsyncDisposable lifetime) await lifetime.DisposeAsync().ConfigureAwait(false);
             lock (sync)
             {
                 access.Clear();

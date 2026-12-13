@@ -34,7 +34,7 @@ internal static class ContextView
         var closed=new HashSet<long>();
         foreach (var row in rows.Where(x=>x.Kind=="summary").Reverse())
         {
-            if (closed.Contains(row.Seq)) continue;
+            // A covered summary still contributes its transitive references.
             var source=s.Events[checked((int)row.Seq-1)].Item.References ?? [];
             foreach (var seq in source.Where(no=>no<row.Seq)) closed.Add(seq);
         }

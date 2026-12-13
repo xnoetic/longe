@@ -79,7 +79,8 @@ internal static class Wire
 internal sealed record SourceStamp(string Id, string Name, string Digest, bool Instruction, bool Truncated);
 internal sealed record DocumentFact(string Id, string Target, string TargetKey, string Before,
     string After, string Binding, string Format, OperationState State);
-internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Allowance=null);
+internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Allowance=null,
+    int CacheRead=0,int Write5m=0,int Write1h=0,decimal? ListCost=null,string? BillingSource=null);
 internal sealed record Note(string Kind, string Text="", string? Task=null, JobState? Phase=null,
     string? Request=null, string? Fingerprint=null, string? Model=null, string? Workspace=null,
     string? Code=null, DocumentFact? Document=null, string? Step=null, Usage? Usage=null,

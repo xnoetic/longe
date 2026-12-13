@@ -278,7 +278,7 @@ public sealed partial class AgentDesk
                 log.Append(job.Session,new Note("tool","读取 "+source.Name,job.Id,Step:call.Key,Sources:[source]));
                 job.PendingTools.Add(call.Key);
             }
-            job.Messages.Add(new("assistant",reply.Text,reply.Calls));
+            job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
         }
         // Run independent reads concurrently. Never let completion order reassign a correlation.
         var token=job.Cancel.Token;
