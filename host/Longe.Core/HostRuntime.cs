@@ -64,23 +64,29 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
         }
     }
 
-    public async Task StartAsync()
+    internal const string CoreComposition = """
+        plugins:
+          - { id: supervision, name: supervision }
+          - { id: applications, name: application-directory }
+        """;
+
+    public Task StartAsync() => StartTrustedAsync(new PluginCatalog());
+
+    // One composition per process root. Only a trusted in-process author may add providers
+    // to its catalog. Normal startup loads no user files, script runner, console or watcher.
+    internal async Task<MountedComposition> StartTrustedAsync(PluginCatalog catalog)
     {
         if (mounted != null) throw new InvalidOperationException();
-        var catalog = new PluginCatalog();
         catalog.Register("supervision",() => new LifecycleSupervisorPlugin());
         catalog.Register("application-directory",() => Plugin.From(ctx =>
         {
             ctx.Provide(new DirectoryService());
         },typeof(ILifecycleSupervisor)));
         var loader = new CompositionLoader(catalog);
-        mounted = await loader.LoadAsync(root,"""
-            plugins:
-              - { id: supervision, name: supervision }
-              - { id: applications, name: application-directory }
-            """);
+        mounted = await loader.LoadAsync(root,CoreComposition);
         await root.StartAsync();
         _ = root.Require<DirectoryService>();
+        return mounted;
     }
 
     // R-2. The admission trial uses an isolated, non-publishing fiber. It cannot announce a

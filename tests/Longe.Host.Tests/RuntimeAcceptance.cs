@@ -163,25 +163,27 @@ public sealed partial class CenterScenarios
     {
         var root = new Context();
         await using var runtime = new HostRuntime(root);
-        await runtime.StartAsync();
-        await using var center = new ApplicationCenter(home,runtime);
-        await center.StartAsync();
-        var peer = Choose(center,Make("peer"));
-        await center.ApplyAsync(peer);
-        var alive = Assert.IsType<AppLease>(runtime.Lookup(peer.Key));
-
         var catalog = new PluginCatalog();
         catalog.Register<WatchOptions>("value",options => Plugin.From(ctx =>
         {
             ctx.Provide(new WatchService(options.Value));
         }));
         catalog.Register("failing",() => Plugin.From(_ => throw new InvalidOperationException("apply failed")));
+        var mounted = await runtime.StartTrustedAsync(catalog);
         var loader = new CompositionLoader(catalog);
+        var core = mounted.HandlesById["applications"];
+        var supervisor = root.Require<ILifecycleSupervisor>();
+        await using var center = new ApplicationCenter(home,runtime);
+        await center.StartAsync();
+        var peer = Choose(center,Make("peer"));
+        await center.ApplyAsync(peer);
+        var alive = Assert.IsType<AppLease>(runtime.Lookup(peer.Key));
         var file = Path.Combine(home,"trusted.yaml");
-        const string original = "plugins: [{id: example, name: value, config: {value: original}}]";
-        const string changed = "plugins: [{id: example, name: value, config: {value: changed}}]";
+        const string prefix = HostRuntime.CoreComposition + "\n  - ";
+        const string original = prefix + "{id: example, name: value, config: {value: original}}";
+        const string changed = prefix + "{id: example, name: value, config: {value: changed}}";
         await File.WriteAllTextAsync(file,original);
-        await using var mounted = await loader.LoadFileAsync(root,file);
+        await mounted.ReplaceAsync(await loader.RenderFileAsync(file));
         var first = root.Require<WatchService>();
         Assert.Equal("original",first.Value);
         var actions = new List<WatchService>();
@@ -230,18 +232,26 @@ public sealed partial class CenterScenarios
         Assert.Same(second,Assert.Single(actions));
         actions.Clear();
 
-        // A malformed candidate must not start a replacement. A valid one that fails
-        // during apply must roll back and report the exact update to the supervisor.
+        // Duplicate delivery cannot install another listener or restart either provider.
+        await mounted.ReplaceAsync(await loader.RenderFileAsync(file));
+        Assert.Same(second,root.Require<WatchService>());
+        Assert.Same(core,mounted.HandlesById["applications"]);
+        await root.EmitAsync(topic);
+        Assert.Same(second,Assert.Single(actions));
+        actions.Clear();
+
+        // Bad YAML and unknown plugins must not start a replacement. A valid candidate
+        // that fails during apply must restore the previous composition and report its id.
         updates.Clear();
-        await File.WriteAllTextAsync(file,"plugins: [{id: invalid, name: unknown}]");
+        await File.WriteAllTextAsync(file,"plugins: [");
+        await Assert.ThrowsAsync<CompositionException>(() => loader.RenderFileAsync(file).AsTask());
+        Assert.Same(second,root.Require<WatchService>());
+        await File.WriteAllTextAsync(file,prefix + "{id: invalid, name: unknown}");
         await Assert.ThrowsAsync<CompositionException>(() => loader.RenderFileAsync(file).AsTask());
         Assert.Same(second,root.Require<WatchService>());
         Assert.Empty(updates);
-        await File.WriteAllTextAsync(file,"""
-            plugins:
-              - {id: example, name: value, config: {value: candidate}}
-              - {id: broken, name: failing}
-            """);
+        await File.WriteAllTextAsync(file,prefix +
+            "{id: example, name: value, config: {value: candidate}}\n  - {id: broken, name: failing}");
         var candidate = await loader.RenderFileAsync(file);
         await Assert.ThrowsAsync<CompositionException>(() => queue.RunExclusiveAsync(
             _ => mounted.ReplaceAsync(candidate).AsTask()));
@@ -253,7 +263,8 @@ public sealed partial class CenterScenarios
         await root.EmitAsync(topic);
         Assert.Same(restored,Assert.Single(actions));
         actions.Clear();
-        await File.WriteAllTextAsync(file,"plugins: []");
+        await File.WriteAllTextAsync(file,prefix +
+            "{id: example, name: value, disabled: true, config: {value: changed}}");
         await mounted.ReplaceAsync(await loader.RenderFileAsync(file));
         Assert.Null(root.Get<WatchService>());
         await root.EmitAsync(topic);
@@ -261,6 +272,16 @@ public sealed partial class CenterScenarios
         Assert.All(releases,r => Assert.Same(r.Bound,r.Seen));
         Assert.All(children,c => Assert.Null(c.Get<WatchService>()));
         Assert.Equal(children.Count,releases.Count);
+        Assert.DoesNotContain("example",mounted.HandlesById.Keys);
+        await File.WriteAllTextAsync(file,original);
+        await mounted.ReplaceAsync(await loader.RenderFileAsync(file));
+        var rebound = root.Require<WatchService>();
+        Assert.NotSame(first,rebound);
+        Assert.Equal("original",rebound.Value);
+        await root.EmitAsync(topic);
+        Assert.Same(rebound,Assert.Single(actions));
+        Assert.Same(core,mounted.HandlesById["applications"]);
+        Assert.Same(supervisor,root.Require<ILifecycleSupervisor>());
         Assert.Same(alive,runtime.Lookup(peer.Key));
         Assert.False(alive.Stopping.IsCancellationRequested);
         Assert.Equal(1,await runtime.ListenersAsync(peer.Key));
