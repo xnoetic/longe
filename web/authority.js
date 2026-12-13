@@ -10,7 +10,7 @@ const errors={
   LIMIT:'材料过大。请减少文件或缩短内容。', WORKSPACE:'一个会话只关联一个项目。请新建会话后选择其他项目。',
   RESULT_UNKNOWN:'写入结果待核对。请按原操作号检查，切勿重新写入。', NO_EDITOR:'请先安装并启用文档编辑。',
   CAPACITY:'所选内容超出模型的可用容量。请减少交接内容，或核对模型连接。',
-  MODEL:'请先选择可用模型。', KEYCHAIN:'无法读取设备钥匙串。', BALANCE:'请先核实 Use balance 已关闭。',
+  MODEL:'请先选择可用模型。', KEYCHAIN:'无法使用设备的安全存储。', BALANCE:'请先核实 Use balance 已关闭。',
   NO_KEYCHAIN:'当前设备没有可用的安全存储。', NO_CREDENTIAL:'请在设备上保存凭据。',
   CHECK_ACCOUNT:'请先检查账户并确认本次任务限额。', BAD_CREDENTIAL:'请核对输入，不能含空格或换行。',
   USAGE_LIMIT:'套餐窗口的可用额度不足。请稍后再检查。', UNSETTLED:'仍有用量待核对，已暂停新请求。',
@@ -194,7 +194,7 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
       const reference=target.item.value.trim()
       if(!root.item.value || !values.length && !reference && !automatic.item.checked && !personal.item.value)
         throw {code:'BAD_INPUT'}
-      const value=await call('select',{session,root:root.item.value.trim(),files:values,
+      const value=await call('select',{session,root:root.item.value,files:values,
         target:reference||null,current:current.item.value.trim()||null,
         userInstructions:personal.item.value.trim()||null,discover:automatic.item.checked})
       if(closed)return
@@ -307,10 +307,10 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
     }
     const labels={unconfigured:'未配置',unverified:'已保存在设备上，尚未核对',checking:'正在检查目录和额度…',
       verified:'已核对',stopped:'已停止',failed:'检查未通过'}
-    const secret=field('OpenCode Go 密钥','只存入本机系统钥匙串','password')
+    const secret=field('OpenCode Go 密钥','只存入本机系统的安全存储','password')
     secret.item.setAttribute('autocapitalize','none')
     const update=async args=>{await call('credential',args);if(!closed)await connection()}
-    const save=button(config.status==='unconfigured'?'保存到钥匙串':'更换凭据',async()=>{
+    const save=button(config.status==='unconfigured'?'保存到设备':'更换凭据',async()=>{
       const value=secret.item.value
       secret.item.value=''
       await update({action:'save',secret:value})

@@ -79,8 +79,10 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 77)
+    passed = check_trx("host.trx", 89)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
+    if sum(row.attrib["testName"].startswith("Longe.Host.Tests.ProjectPickerTests.") for row in records) < 12:
+        raise ValueError("Missing desktop chooser contract cases")
     binding = {row.attrib["testName"] for row in records
                if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
     if len(binding) < 5:
@@ -105,11 +107,11 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 372)
+    passed = check_trx("workbench.trx", 379)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
-                  "AgentDeskTests", "JournalTests", "GoContractTests",
+                  "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
                   "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")

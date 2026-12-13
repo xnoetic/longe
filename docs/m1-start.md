@@ -13,7 +13,7 @@
 bash build/local.sh up --open
 ```
 
-两个桌面开发入口 [Longe.command](../desktop/Longe.command) 和 [应用管理.command](../desktop/应用管理.command) 也都打开「应用管理」。后续调用会复用已有进程。再次打开可用 `./lg login --open --write`。用 `./lg status` 比较本地提交和实际运行的版本。切换代码前先保存内容并用 `bash build/local.sh down` 停止旧进程，随后重新启动。
+在 macOS 的 Finder 中打开 [Longe.command](../desktop/Longe.command) 或 [应用管理.command](../desktop/应用管理.command)，两者都进入「应用管理」。Linux 可在终端运行同一对脚本。验证真实桌面入口时需要先[生成并安装用户菜单项](#linux-桌面入口)。后续调用会复用已有进程。再次打开可用 `./lg login --open --write`。用 `./lg status` 比较本地提交和实际运行的版本。切换代码前先保存内容并用 `bash build/local.sh down` 停止旧进程，随后重新启动。
 
 ## 查阅帮助
 
@@ -45,6 +45,29 @@ bash build/local.sh up --open
 - **窄屏使用**　应用栏临时浮在内容上，选择应用后自动收起。用「已打开的页面」切换。屏幕更窄时，辅助栏移到下方，拖动横向分隔线调整高度。回到宽屏后沿用原来的宽度。
 
 切换、并排和收起都保留当前窗口内的输入。点页面的关闭按钮会先请求确认。关闭页面、刷新网页或退出浏览器前，请先在应用里保存。只有应用管理里的停用、卸载等操作才会改变应用的安装状态。
+
+## Linux 桌面入口
+
+在目标 Linux 桌面用专用测试用户操作。确认桌面启动环境中有 Bash、Node.js、.NET 和 xdg-open，安装有 desktop-file-utils。先在受信目录核对代码和启动脚本，构建后固定该目录和提交。下面只用于开发版。预览不会写入文件。写入命令要求一个全新目录，不会自动修改应用菜单或信任设置。
+
+```sh
+dotnet build host/Longe.slnx
+python3 -B desktop/linux.py --prebuilt
+mkdir -p artifacts
+python3 -B desktop/linux.py --prebuilt --write artifacts/linux-entries
+desktop-file-validate artifacts/linux-entries/*.desktop
+```
+
+核对生成的两条 Exec 都指向这份代码的启动脚本。在新用户的菜单中确认同名条目不存在，再逐项安装。若桌面需要额外确认，先核对来源。
+
+```sh
+menu="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mkdir -p "$menu"
+desktop-file-install --dir="$menu" artifacts/linux-entries/ai.longe.Development.desktop
+desktop-file-install --dir="$menu" artifacts/linux-entries/ai.longe.Management.desktop
+```
+
+从应用菜单分别点「Longe」和「Longe 应用管理」。两条入口共用该用户的开发档案。加上 `--prebuilt` 时跳过启动时的构建，适合已预构建的离线验收。切换目录或提交后重新构建并重新核对菜单项。保留窗口、联网情况与重启结果。终端调用或检查菜单文件只覆盖准备步骤。专用设备的完整操作见 [M2 验收](m2-verification.md)。
 
 ## 断网验收
 

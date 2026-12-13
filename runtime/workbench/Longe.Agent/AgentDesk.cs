@@ -88,7 +88,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"review")=>Review(input.Input<StopInput>()),
                     (true,"decide")=>Decide(input.Input<ReviewInput>()),
                     (true,"practice")=>Practice(input.Input<SessionInput>()),
-                    (true,"picker")=>new {available=OperatingSystem.IsMacOS()},
+                    (true,"picker")=>new {available=OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()},
                     (true,"publication")=>Publication(input.Input<SessionInput>()),
                     (true,"select")=>Select(input.Input<ProjectInput>()),
                     (true,"grant")=>Grant(input.Input<GrantInput>()),
