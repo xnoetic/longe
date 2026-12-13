@@ -41,7 +41,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
             catch (IOException) { throw new DeskError("BUSY"); }
             cache.Clear();
         }
-        OwnerOnlyPath.ValidateFile(writer,OwnerOnlyPath.CaptureFile(writer,false),false);
+        OwnerOnlyPath.ValidateFile(writer,OwnerOnlyPath.CaptureFile(Path.Combine(directory,"writer.lock"),false),false);
     }
 
     internal string[] List()
@@ -68,7 +68,16 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
         if (cache.TryGetValue(id,out var prior) && prior.Version.Equals(version) && prior.Size==handle.Length)
         {
             OwnerOnlyPath.ValidateFile(handle,prior.File,false);
-            return prior.Projection;
+            var index=HeadAt(id);
+            if (LocalPathProbe.InspectKind(index)!=null)
+            {
+                var seen=Decode<Cursor>(Wire.Read(index,4096));
+                if (seen.Version!=1 || seen.Owner!=identity || seen.Session!=id ||
+                    seen.Seq>prior.Projection.Seq || seen.Seq<1 ||
+                    seen.Seq==prior.Projection.Seq && seen.Hash!=prior.Projection.Head) throw Broken();
+                if (seen.Seq==prior.Projection.Seq) return prior.Projection;
+            }
+            else return prior.Projection;
         }
         var data=new byte[(int)handle.Length];
         handle.ReadExactly(data);

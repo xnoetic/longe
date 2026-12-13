@@ -14,7 +14,8 @@ public sealed class DeskError(string code) : Exception(code)
 
 // These fields are supplied by the composition root, never by an application or a model.
 public sealed record DeskBinding(string Identity, string Store, long Generation, string PackageHash,
-    string[] Services, string EditorVersion, Func<Action,CancellationToken,Task> AtBoundary);
+    string[] Services, string EditorVersion, Func<Action,CancellationToken,Task> AtBoundary,
+    string? EffectStore=null);
 
 internal static class Wire
 {
@@ -139,7 +140,7 @@ internal sealed class Conversation(string id)
             if (Task==null || note.Task!=Task) throw new DeskError("HISTORY_BROKEN");
             Phase=note.Phase;
         }
-        if (note.Document!=null) Document=note.Document;
+        if (note.Document!=null && note.Task==Task) Document=note.Document;
         Events.Add(frame);
         Head=hash;
     }

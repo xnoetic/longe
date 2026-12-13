@@ -26,6 +26,7 @@ export function meetingSeed(seed) {
     const excluded = join(project,'excluded')
     mkdirSync(project,{mode:0o700})
     mkdirSync(active,{mode:0o700})
+    mkdirSync(join(project,'docs'),{mode:0o700})
     mkdirSync(excluded,{mode:0o700})
     const sources = ['selected/rules.md']
     put(join(active,'rules.md'), '# 会议室规则\n\n上一场结束后，下一场可适当延迟开始。'
@@ -38,7 +39,7 @@ export function meetingSeed(seed) {
     }
     put(join(excluded,'obsolete.md'),'# 已过期\n\n两场会议可零间隔。')
     put(join(excluded,'unselected.md'),'NOT_SELECTED_' + token('exclude/' + variant))
-    return { variant, project, sources, target:'selected/meeting.md' }
+    return { variant, project, sources, target:'docs/turnaround.md' }
   })
   return { seed, folder, question, scenarios, installed:0 }
 }

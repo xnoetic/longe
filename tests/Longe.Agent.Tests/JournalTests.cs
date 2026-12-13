@@ -10,6 +10,25 @@ public sealed class JournalTests : IDisposable
     private Journal Open()=>new(store,Owner,TimeProvider.System);
 
     [Fact]
+    public void T15_RejectDisplacedWriterOrFutureCursorEvenWhileWarm()
+    {
+        using var log=Open();
+        var id=Wire.Id();
+        var s=log.Create(id);
+        var cursor=Path.Combine(store,id+".head");
+        var original=File.ReadAllBytes(cursor);
+        File.WriteAllText(cursor,Wire.Text(new {version=1,owner=Owner,session=id,seq=9,hash=s.Head}));
+        Assert.Throws<DeskError>(()=>log.Read(id));
+        File.WriteAllBytes(cursor,original);
+        var lease=Path.Combine(store,"writer.lock");
+        File.Move(lease,lease+".old");
+        using var next=Open();
+        next.Own();
+        Assert.ThrowsAny<Exception>(()=>log.Append(s,new Note("draft","late")));
+        Assert.Empty(next.Read(id).Draft);
+    }
+
+    [Fact]
     public void T15_ReplayIsReadOnlyAndSingleWriterIsExclusive()
     {
         var id=Wire.Id();

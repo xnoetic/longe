@@ -129,6 +129,8 @@ test('meeting seed is deterministic and independent of an installed profile', t 
   for (const [i,s] of first.scenarios.entries()) {
     assert.equal(s.project,join(first.folder,s.variant))
     assert.deepEqual(s.sources,s.variant === 'missing' ? ['selected/rules.md'] : ['selected/rules.md','selected/decision.md'])
+    assert.equal(s.target,'docs/turnaround.md')
+    assert.deepEqual(readdirSync(join(s.project,'docs')),[])
     assert.equal(existsSync(join(s.project,s.target)),false)
     assert.equal(existsSync(join(s.project,'selected/decision.md')),s.variant !== 'missing')
     const selected = s.sources.map(file=>read(s,file)).join('\n')
