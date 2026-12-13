@@ -94,7 +94,23 @@ public sealed partial class HostService
         lock (gate) return Finish(intent,candidate,candidate.CanActivate(ready),"NOT_READY");
     }
 
-    public async Task<Receipt> ApplyAsync(Command input, VerifiedPackage? selected = null)
+    // A-12. Take data and the chosen payload from one view. No window can swap in a second
+    // payload or reuse an old successful trial after an intervening edit.
+    internal (VerifiedPackage Package,Draft Copy) TrialSource(Command input, VerifiedPackage? selected)
+    {
+        lock (gate)
+        {
+            var r = Required();
+            if (input.Revision != r.Revision || input.Generation != r.Generation) throw new HostError("STALE");
+            var plan = Prepare(r,input.Action,Installed(r),selected);
+            if (!plan.Offer.Allowed) throw new HostError(plan.Offer.Code);
+            if (plan.Candidate == null || input.Digest != plan.Offer.Digest) throw new HostError("STALE");
+            return (plan.Candidate,ReadDraft());
+        }
+    }
+
+    internal async Task<Receipt> ApplyAsync(Command input, VerifiedPackage? selected = null,
+        Func<Draft,bool>? verifyTrial = null)
     {
         Intent intent;
         VerifiedPackage? candidate;
@@ -115,10 +131,14 @@ public sealed partial class HostService
             if (!plan.Offer.Allowed) throw new HostError(plan.Offer.Code);
             if (plan.Offer.Digest != input.Digest) throw new HostError("STALE");
             candidate = plan.Candidate;
+            // The owner reports whether its page opened. This is never used as evidence of
+            // package identity, permission, or validity of the current installation.
+            var pageReady = candidate == null || verifyTrial == null || verifyTrial(draft);
             intent = Begin(r,draft,"user",input.Action,input.RequestId,fingerprint,candidate);
             // Draft operations are synchronous under this gate. No outstanding writer can
             // outlive deactivation. The next write must see the new state and generation.
             if (candidate == null) return Finish(intent,null,true,"OK");
+            if (!pageReady) return Finish(intent,candidate,false,"NOT_READY");
         }
         return await TrialAsync(intent,candidate,draft);
     }

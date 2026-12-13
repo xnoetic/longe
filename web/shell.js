@@ -190,7 +190,7 @@ function renderList() {
 }
 function renderRuntime() {
   const r = snapshot.runtime
-  const services = { DirectoryService:'应用运行记录', ILifecycleSupervisor:'生命周期监督', IBoundaryStateRegistry:'边界状态' }
+  const services = { DirectoryService:'应用运行记录', ILifecycleSupervisor:'生命周期监督', IBoundaryStateRegistry:'边界状态', RenderedComposition:'运行配置' }
   function line(a,b) {
     const item = node('div',null,'service')
     item.append(node('span',a),node('span',b))
@@ -231,7 +231,8 @@ function detail(app) {
   const s = app.installation
   const facts = [rows([['状态',app.running ? '运行中' : labels[s.state]],['当前版本',s.version],
     ['发布者',s.publisher],['数据',s.data.readable ? (s.data.saved ? '已保存在本机' : '尚无内容') : '无法读取'],
-    ['权限',s.state === 'removed' ? '已失效' : permissions(app.capabilities)]])]
+    ['权限',s.state === 'removed' ? '已失效' :
+      ['diagnostics','repair','fresh'].includes(s.state) ? '未启用' : permissions(app.capabilities)]])]
   if (s.diagnostic || app.problem) facts.push(node('p', message(app.problem || s.diagnostic),'warning'))
   const last = s.pending || s.latest
   if (last) facts.push(more('最近操作',[['动作',actionNames[last.action]],['结果',phases[last.phase]],
@@ -317,12 +318,121 @@ function completed(receipt) {
   else notice(message(receipt.code),true)
   changes.postMessage('changed')
 }
+// R-2, A-12. This channel has no network adapter and no app token. It operates exclusively
+// on the ephemeral data copy bound to the selected package, request and original revision.
+function applicationDocument(html,nonce,checking) {
+  const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+    <script>(() => {
+      const pending = new Map()
+      let sequence = 0
+      const available = new Promise(resolve => {
+        function receive(event) {
+          if (event.source !== parent || event.data?.bind !== '${nonce}' || !event.ports[0]) return
+          removeEventListener('message',receive)
+          const port = event.ports[0]
+          port.onmessage = ({data}) => {
+            const item = pending.get(data.id)
+            if (!item) return
+            pending.delete(data.id)
+            if (data.error) item.reject(new Error(data.error))
+            else item.resolve(data.value)
+          }
+          resolve(port)
+        }
+        addEventListener('message',receive)
+        parent.postMessage({ hello:'${nonce}' },'*')
+      })
+      async function call(operation,text,revision) {
+        const port = await available
+        return new Promise((resolve,reject) => {
+          const id = ++sequence
+          pending.set(id,{resolve,reject})
+          port.postMessage({ id,operation,text,revision })
+        })
+      }
+      const checking = ${checking}
+      let announced = false
+      const announce = ready => {
+        if (!checking || announced) return
+        announced = true
+        available.then(port => port.postMessage({ ready }))
+      }
+      if (checking) {
+        const failure = e => { e.preventDefault(); announce(false) }
+        addEventListener('error',failure,true)
+        addEventListener('unhandledrejection',failure)
+        addEventListener('load',() => {
+          // The only script in a static document is the host bridge itself.
+          if (document.scripts.length === 1) announce(true)
+        },{ once:true })
+      }
+      Object.defineProperty(window,'Longe',{value:Object.freeze({
+        ready:()=>announce(true), read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
+      })})
+    })()</script>`
+  return '<!doctype html><meta charset="utf-8">' + bridge + html.replace(/<!doctype html>/i,'')
+}
+function runTrial(copy) {
+  if (!/<!doctype html>/i.test(copy.html)) return Promise.resolve(false)
+  return new Promise(resolve => {
+    const frame = node('iframe')
+    frame.hidden = true
+    frame.title = '试运行'
+    frame.referrerPolicy = 'no-referrer'
+    frame.setAttribute('sandbox','allow-scripts')
+    const nonce = nextId()
+    let revision = copy.revision, text = copy.text, port, done = false
+    const stop = ready => {
+      if (done) return
+      done = true
+      clearTimeout(deadline)
+      window.removeEventListener('message',connect)
+      port?.close()
+      frame.remove()
+      resolve(ready)
+    }
+    function connect(event) {
+      if (port || done || event.source !== frame.contentWindow || event.origin !== 'null' ||
+          event.data?.hello !== nonce) return
+      window.removeEventListener('message',connect)
+      const channel = new MessageChannel()
+      port = channel.port1
+      port.onmessage = ({data}) => {
+        if (done) return
+        if (typeof data?.ready === 'boolean') return stop(data.ready)
+        if (!Number.isSafeInteger(data?.id)) return
+        const reply = result => port.postMessage({ id:data.id,...result })
+        if (!copy.capabilities.includes(data.operation)) return reply({error:'DENIED'})
+        if (data.operation === 'data.write') {
+          if (data.revision !== revision) return reply({error:'DRAFT_CONFLICT'})
+          if (typeof data.text !== 'string' || data.text.length > 24000) return reply({error:'BAD_INPUT'})
+          text = data.text
+          revision++
+        } else if (data.operation !== 'data.read') return reply({error:'DENIED'})
+        reply({value:{ text,revision }})
+      }
+      frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
+    }
+    const deadline = setTimeout(()=>stop(false),8000)
+    window.addEventListener('message',connect)
+    frame.srcdoc = applicationDocument(copy.html,nonce,true)
+    document.body.append(frame)
+  })
+}
 async function commit(input) {
   if (busy || pending) return
   busy = true
   el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
-  remember({ key:input.key,requestId:input.change.requestId })
   try {
+    if (input.change.digest != null) {
+      const progress = node('p','正在用副本试运行…')
+      progress.setAttribute('role','status')
+      el('body').append(progress)
+      const copy = await api('trial',input)
+      input.trial = { stamp:copy.stamp, ready:await runTrial(copy) }
+    }
+    // Only this request can publish an installation. A missing response must be reconciled.
+    remember({ key:input.key,requestId:input.change.requestId })
     const receipt = await api('actions',input)
     el('modal').close()
     completed(receipt)
@@ -392,40 +502,7 @@ async function openApp(app) {
     frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
   }
   window.addEventListener('message',target.bind)
-  const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
-    <script>(() => {
-      const pending = new Map()
-      let sequence = 0
-      const available = new Promise(resolve => {
-        function receive(event) {
-          if (event.source !== parent || event.data?.bind !== '${nonce}' || !event.ports[0]) return
-          removeEventListener('message',receive)
-          const port = event.ports[0]
-          port.onmessage = ({data}) => {
-            const item = pending.get(data.id)
-            if (!item) return
-            pending.delete(data.id)
-            if (data.error) item.reject(new Error(data.error))
-            else item.resolve(data.value)
-          }
-          resolve(port)
-        }
-        addEventListener('message',receive)
-        parent.postMessage({ hello:'${nonce}' },'*')
-      })
-      async function call(operation,text,revision) {
-        const port = await available
-        return new Promise((resolve,reject) => {
-          const id = ++sequence
-          pending.set(id,{resolve,reject})
-          port.postMessage({ id,operation,text,revision })
-        })
-      }
-      Object.defineProperty(window,'Longe',{value:Object.freeze({
-        read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
-      })})
-    })()</script>`
-  frame.srcdoc = '<!doctype html><meta charset="utf-8">' + bridge + payload.html.replace(/<!doctype html>/i,'')
+  frame.srcdoc = applicationDocument(payload.html,nonce,false)
   el('surface').replaceChildren(frame)
   current = 'surface'
   notice()

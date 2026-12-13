@@ -17,6 +17,7 @@ try
     app.MapGet("/api/receipt/{key}/{requestId}", (string key,string requestId) =>
         Results.Json(center.Find(key,requestId)));
     app.MapPost("/api/preview", (SignedBundle package) => Results.Json(center.Inspect(package)));
+    app.MapPost("/api/trial", (Decision input) => Results.Json(center.PrepareTrial(input)));
     app.MapPost("/api/actions", async (Decision input) => Results.Json(await center.ApplyAsync(input)));
     app.MapGet("/api/open/{key}", async (string key) => Results.Json(await center.OpenAsync(key)));
     app.MapPost("/api/call", async (AppCall input) =>

@@ -19,8 +19,16 @@ internal static class PreviousProfile
     internal const string Identity = "com.xnoetic.longe.workbench@a0bf8daec2ac6f68005baccebfaf2d612389763cd1d08302736458a5b59c64a2";
 }
 
+// R-2. These are the verification results from the immutable bytes, not claims from a manifest.
+internal readonly record struct AdmissionFacts(bool Identity, bool Signature, bool Digest, bool Compatible)
+{
+    internal bool Accepted => Lifecycle.Preflight(Identity, Signature, Digest, Compatible);
+    internal bool Eligible(bool ready) => Lifecycle.Eligible(Identity, Signature, Digest, Compatible, ready);
+}
+
 public sealed partial class VerifiedPackage
 {
+    private readonly AdmissionFacts admission;
     public string Owner { get; }
     public string Html { get; }
     public SignedBundle Bundle { get; }
@@ -31,8 +39,10 @@ public sealed partial class VerifiedPackage
     public string Version { get; }
 
     internal VerifiedPackage(SignedBundle bundle, string owner, string fingerprint,
-        string version, string digest, string html)
+        string version, string digest, string html, AdmissionFacts facts)
     {
+        if (!facts.Accepted) throw new HostError("BAD_PACKAGE",400);
+        admission = facts;
         Owner = owner;
         KeyFingerprint = fingerprint;
         Bundle = bundle;
@@ -43,7 +53,5 @@ public sealed partial class VerifiedPackage
 
     internal static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-    internal bool CanActivate(bool ready) => Lifecycle.Eligible(
-        Owner.Length > 0, Bundle.Signature.Length > 0, Digest.Length == 64,
-        Application is null or { Api:1,Data:1 }, ready);
+    internal bool CanActivate(bool ready) => admission.Eligible(ready);
 }

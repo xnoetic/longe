@@ -18,15 +18,12 @@ public sealed partial class VerifiedPackage
     public ApplicationManifest? Application { get; }
     public string KeyFingerprint { get; }
 
-    private VerifiedPackage(SignedBundle bundle, ApplicationManifest app, PluginArtifactDigests digests, string fingerprint)
+    private VerifiedPackage(SignedBundle bundle, ApplicationManifest app, PluginArtifactDigests digests,
+        string fingerprint, AdmissionFacts facts)
+        : this(bundle,app.PackageId + "@" + fingerprint,fingerprint,app.Version,digests.ArtifactDigest,
+            digests.Snapshot.ReadText(app.Entry),facts)
     {
-        Bundle = bundle;
-        Version = app.Version;
         Application = app;
-        Owner = app.PackageId + "@" + fingerprint;
-        KeyFingerprint = fingerprint;
-        Digest = digests.ArtifactDigest;
-        Html = digests.Snapshot.ReadText(app.Entry);
     }
 
     // This format deliberately admits neither native assemblies nor host scripts. Browser markup
@@ -44,10 +41,11 @@ public sealed partial class VerifiedPackage
             key.ImportSubjectPublicKeyInfo(trustedKey,out var read);
             if (bytes.Length > MaxPayload || signature.Length != 64 || read != trustedKey.Length ||
                 key.KeySize != 256 || Convert.ToBase64String(bytes) != bundle.Archive ||
-                Convert.ToBase64String(signature) != bundle.Signature ||
-                !key.VerifyData(bytes,signature,HashAlgorithmName.SHA256,
-                    DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+                Convert.ToBase64String(signature) != bundle.Signature)
                 throw new HostError("BAD_SIGNATURE",400);
+            var signed = key.VerifyData(bytes,signature,HashAlgorithmName.SHA256,
+                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            if (!signed) throw new HostError("BAD_SIGNATURE",400);
 
             var app = JsonSerializer.Deserialize<ApplicationManifest>(bundle.Manifest,DevelopmentProfile.Json);
             if (app == null || app.PackageId is not { Length: > 0 and <= 128 } ||
@@ -64,15 +62,22 @@ public sealed partial class VerifiedPackage
             var frozen = artifact.Snapshot;
             if (frozen.Paths.Count != 2 || !frozen.Paths.Contains(app.Entry,StringComparer.Ordinal) ||
                 frozen.TotalBytes > MaxPayload ||
-                !frozen.ReadBytes(PluginArtifactArchive.ManifestPath).AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(bundle.Manifest)) ||
                 string.IsNullOrWhiteSpace(frozen.ReadText(app.Entry)) || frozen.ReadText(app.Entry).Contains('\0'))
                 throw new HostError("BAD_PACKAGE",400);
-            if (app.Api != 1 || app.Data != 1) throw new HostError("INCOMPATIBLE",400);
+            var facts = new AdmissionFacts(
+                key.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(trustedKey) &&
+                    artifact.PackageId == app.PackageId && artifact.Version == app.Version && artifact.Kind == app.Kind,
+                signed,
+                artifact.ArtifactDigest == Hash(bytes) &&
+                    frozen.ReadBytes(PluginArtifactArchive.ManifestPath).AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(bundle.Manifest)),
+                app.Api == 1 && app.Data == 1);
+            if (!facts.Accepted)
+                throw new HostError(facts.Identity && facts.Digest ? "INCOMPATIBLE" : "BAD_PACKAGE",400);
             if (app.Capabilities == null || app.Capabilities.Length > 2 ||
                 app.Capabilities.Distinct().Count() != app.Capabilities.Length ||
                 app.Capabilities.Any(c => c is not ("data.read" or "data.write")))
                 throw new HostError("UNSUPPORTED_PERMISSION",400);
-            return new VerifiedPackage(bundle,app,artifact,Hash(trustedKey));
+            return new VerifiedPackage(bundle,app,artifact,Hash(trustedKey),facts);
         }
         catch (Exception error) when (error is FormatException or ArgumentException or InvalidOperationException
             or JsonException or IOException or InvalidDataException or CryptographicException or OverflowException

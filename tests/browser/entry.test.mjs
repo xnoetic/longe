@@ -165,6 +165,10 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     })
   })
   const page = await pageWithTicket(context,take(),'#first')
+  let trialRequests = 0
+  page.on('request',request=>{
+    if (new URL(request.url()).pathname === '/api/trial') trialRequests++
+  })
   assert.equal(new URL(page.url()).pathname,'/apps')
   assert.equal(await page.title(),'应用管理 · Longe Host')
   assert.equal(await page.locator('iframe').count(),0)
@@ -186,10 +190,18 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   for (const detail of ['本机开发者','1.0.0','读取自己的数据','保存自己的数据','notebook.longe'])
     await text(page,'#body',detail)
   await sizes(page,'preview')
-  await dialogAction(page,'取消')
+  assert.equal(await page.locator('iframe').count(),0)
+  assert.equal(trialRequests,0)
+  assert.equal(await page.evaluate(() => document.activeElement.id),'dismiss')
+  await page.keyboard.press('Escape')
+  await page.locator('#modal').waitFor({state:'hidden'})
+  assert.equal(await page.evaluate(() => document.activeElement.id),'first')
+  assert.equal(trialRequests,0)
   assert.deepEqual(run('./lg','api','state').applications,[])
   await install(page,notes,'随记',true)
   await install(page,tasks,'待办')
+  assert.equal(trialRequests,2)
+  assert.equal(await page.locator('iframe').count(),0)
   await sizes(page,'management',[1440,1120,820,390,320])
   await page.locator('#runtime').click()
   await text(page,'#health','2 个运行中')
@@ -315,7 +327,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.deepEqual(outside,[])
   const evidence = { pass:true, tests:1, chrome:browser.version(), firstProfileMs:started.ms,
     alreadyUpMs:second.ms,restartMs:again.ms,externalRequests:outside.length,
-    managementAppLoads:initialLoads,upgradeCalls:sends,applications:2,
+    managementAppLoads:initialLoads,upgradeCalls:sends,applications:2,trialRequests,keyboardCancel:true,
     observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
@@ -373,6 +385,36 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   const dirA = join(dir,'profile/applications',key)
   const registry = join(dirA,'registry.json'), draft = join(dirA,'content.json')
   const originalDraft = readFileSync(draft)
+  const peer = stateFor(run,'dev.longe.tasks')
+  // A-12. This valid signed entry actually edits its trial copy and throws, before ready.
+  // If the wrong data arrived or the bridge rejected a permitted edit, the page would signal
+  // ready and the assertions below would fail. The current notebook must stay usable.
+  const crash = revision(run,dir,'1.0.1',`<!doctype html><html lang="zh-CN"><body>
+    <script>
+      window.Longe.read().then(async copy=>{
+        if (copy.text !== '第一章') return window.Longe.ready()
+        const changed = await window.Longe.save('只改副本',copy.revision).catch(()=>null)
+        if (changed?.text !== '只改副本') return window.Longe.ready()
+        throw new Error('before ready')
+      },()=>window.Longe.ready())
+    </script></body></html>`)
+  let crashResult
+  const onSend = request => {
+    if (new URL(request.url()).pathname === '/api/actions') crashResult = request.postDataJSON().trial?.ready
+  }
+  start.on('request',onSend)
+  await selectFile(start,crash,'升级「随记」',start.locator('#add'))
+  await confirm(start,'升级')
+  await text(start,'#note','未就绪')
+  start.off('request',onSend)
+  assert.equal(crashResult,false)
+  assert.equal(stateFor(run).latest.code,'NOT_READY')
+  assert.equal(stateFor(run).version,'1.0.0')
+  assert.equal(stateFor(run).generation,1)
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),peer)
+  assert.deepEqual(readFileSync(draft),originalDraft)
+  assert.equal(await (await openNote(start)).inputValue(),'第一章')
+  await start.locator('#back').click()
   const broken = revision(run,dir,'1.1.0','<title>no application entry</title>')
   await selectFile(start,broken,'升级「随记」',start.locator('#add'))
   await confirm(start,'升级')
@@ -421,6 +463,7 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   assert.deepEqual(errors,[])
   assert.equal(context.serviceWorkers().length,0)
   const evidence = {pass:true,tests:1,refused:preserved.latest.code,generation:restored.generation,
-    preservedDraft:true,allowExport:true,readOnly:true,externalRequests:outside.length}
+    preservedDraft:true,allowExport:true,readOnly:true,scriptFailureBeforeReady:crashResult === false,
+    externalRequests:outside.length}
   writeFileSync(join(report,'recovery.json'),JSON.stringify(evidence,null,2)+'\n')
 })

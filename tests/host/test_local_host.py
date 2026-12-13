@@ -130,8 +130,18 @@ class LocalHost(unittest.TestCase):
     def choose(self, package):
         preview = self.request("/api/preview", package)
         command = {name:preview[name] for name in ("action", "generation", "revision", "digest")}
-        return dict(key=preview["key"], package=package, seal=preview["seal"],
-                    change=dict(command, requestId=uuid4().hex))
+        return self.with_trial(dict(key=preview["key"], package=package, seal=preview["seal"],
+                                    change=dict(command, requestId=uuid4().hex)))
+
+    def with_trial(self, selection):
+        # The HTTP suite exercises the protocol peer. Playwright runs the actual app and the
+        # failure-before-ready case; a positive peer response cannot override server checks.
+        if selection["change"]["digest"] is None:
+            return selection
+        trial = self.request("/api/trial", selection)
+        self.assertEqual(set(trial), {"stamp","html","capabilities","text","revision"})
+        self.assertNotIn(self.key, json.dumps(trial))
+        return dict(selection, trial={"stamp":trial["stamp"], "ready":True})
 
     def install(self, package):
         command = self.choose(package)
@@ -152,7 +162,7 @@ class LocalHost(unittest.TestCase):
         self.assertTrue(offered["allowed"], (name, offered["code"]))
         change = dict(requestId=uuid4().hex, revision=state["revision"], generation=state["generation"],
                       action=name, digest=offered["digest"])
-        return dict(key=key, change=change)
+        return self.with_trial(dict(key=key, change=change))
 
     def apply(self, key, name):
         return self.request("/api/actions", self.action(key, name))
@@ -211,6 +221,9 @@ class LocalHost(unittest.TestCase):
         request = self.choose(a)
         self.assertEqual(self.request("/api/actions", dict(request, package=b), 409)["code"], "STALE")
         self.assertEqual(self.request("/api/actions", dict(request, seal=None), 409)["code"], "STALE")
+        self.assertEqual(self.request("/api/actions", dict(request, trial=None), 409)["code"], "STALE")
+        other_id = dict(request,change=dict(request["change"],requestId=uuid4().hex))
+        self.assertEqual(self.request("/api/actions",other_id,409)["code"], "STALE")
         self.assertEqual(list(self.directory.iterdir()), [])
         self.assertEqual(self.state()["applications"], [])
         key = self.install(a)

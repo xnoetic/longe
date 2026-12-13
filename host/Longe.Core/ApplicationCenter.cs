@@ -13,7 +13,10 @@ public sealed record CenterView(string View, AppSummary[] Applications, RuntimeV
     bool PreviousContent, string? Diagnostic);
 public sealed record Preview(string Key, ApplicationManifest Application, string Publisher, string Fingerprint,
     string Action, string Digest, long Revision, long Generation, string? CurrentVersion, string Seal);
-public sealed record Decision(string Key, Command Change, SignedBundle? Package = null, string? Seal = null);
+public sealed record Decision(string Key, Command Change, SignedBundle? Package = null, string? Seal = null,
+    TrialResult? Trial = null);
+public sealed record TrialResult(string Stamp, bool Ready);
+public sealed record TrialPage(string Stamp, string Html, string[] Capabilities, string? Text, long Revision);
 public sealed record OpenedApplication(string Key, string Html, string Version, long Generation,
     string Token, string[] Capabilities);
 public sealed record AppCall(string Key, long Generation, string Token, string Operation, DraftEdit? Edit = null);
@@ -215,7 +218,7 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         }
     }
 
-    public async Task<Receipt> ApplyAsync(Decision input)
+    private VerifiedPackage? Validate(Decision input)
     {
         if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
         var cmd = input.Change;
@@ -230,11 +233,58 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
                 throw new HostError("STALE");
         }
         else if (cmd.Action is "install" or "upgrade" or "reinstall") throw new HostError("BAD_PACKAGE");
+        return selected;
+    }
+
+    // A-12. An authenticated management client can run this copy only after confirmation.
+    // Bind it to this process, command (including digest and request id), identity and exact data.
+    // Never issue a live app lease or make any changes while preparing the copy.
+    private string TrialStamp(Decision input, Draft copy)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { input.Key,input.Change,copy });
+        return Convert.ToHexStringLower(HMACSHA256.HashData(previewSecret,bytes));
+    }
+
+    public TrialPage PrepareTrial(Decision input)
+    {
+        var selected = Validate(input);
+        if (input.Trial != null || input.Change.Digest == null) throw new HostError("BAD_INPUT",400);
+        VerifiedPackage candidate;
+        Draft copy;
+        if (slots.ContainsKey(input.Key))
+            (candidate,copy) = Resolve(input.Key).Service.TrialSource(input.Change,selected);
+        else
+        {
+            if (selected == null || input.Change is not { Action:"install",Revision:0,Generation:0 } ||
+                Directory.Exists(Path.Combine(directory,input.Key))) throw new HostError("STALE");
+            candidate = selected;
+            copy = Draft.Empty(candidate.Owner);
+        }
+        var capabilities = candidate.Application?.Capabilities ?? throw new HostError("BAD_PACKAGE");
+        return new TrialPage(TrialStamp(input,copy),candidate.Html,capabilities,
+            capabilities.Contains("data.read") ? copy.Text : null,copy.Revision);
+    }
+
+    public async Task<Receipt> ApplyAsync(Decision input)
+    {
+        var selected = Validate(input);
+        var cmd = input.Change;
+        var activation = cmd.Action is "install" or "upgrade" or "enable" or "restore" or "reinstall";
+        if (activation != (input.Trial != null)) throw new HostError("STALE");
+        bool VerifyTrial(Draft copy)
+        {
+            if (input.Trial is not { Stamp.Length:64 } trial || !trial.Stamp.All(char.IsAsciiHexDigitLower) ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(trial.Stamp),
+                    Encoding.ASCII.GetBytes(TrialStamp(input,copy)))) throw new HostError("STALE");
+            return trial.Ready;
+        }
+        if (selected != null && !slots.ContainsKey(input.Key))
+            _ = VerifyTrial(Draft.Empty(selected.Owner));
         var slot = GetOrCreate(input,selected);
         await slot.Gate.WaitAsync();
         try
         {
-            var result = await slot.Service.ApplyAsync(cmd,selected);
+            var result = await slot.Service.ApplyAsync(cmd,selected,activation ? VerifyTrial : null);
             await SynchronizeAsync(input.Key,slot);
             return result;
         }

@@ -47,16 +47,25 @@ public sealed class CenterScenarios : IDisposable
     private static Decision Choose(ApplicationCenter center, SignedBundle package)
     {
         var view = center.Inspect(package);
-        return new Decision(view.Key,new Command(Guid.NewGuid().ToString("N"),view.Action,
+        var chosen = new Decision(view.Key,new Command(Guid.NewGuid().ToString("N"),view.Action,
             view.Revision,view.Generation,view.Digest),package,view.Seal);
+        return Report(center,chosen);
+    }
+
+    // Transport-level peer. Actual script execution is verified in tests/browser/entry.test.mjs.
+    private static Decision Report(ApplicationCenter center, Decision input)
+    {
+        if (input.Change.Digest == null) return input;
+        var trial = center.PrepareTrial(input);
+        return input with { Trial=new TrialResult(trial.Stamp,true) };
     }
 
     private static Decision Request(ApplicationCenter center, string key, string action)
     {
         var state = Assert.Single(center.State().Applications,x => x.Key == key).Installation;
         var choice = Assert.Single(state.Actions,x => x.Action == action && x.Allowed);
-        return new Decision(key,new Command(Guid.NewGuid().ToString("N"),action,
-            state.Revision!.Value,state.Generation!.Value,choice.Digest));
+        return Report(center,new Decision(key,new Command(Guid.NewGuid().ToString("N"),action,
+            state.Revision!.Value,state.Generation!.Value,choice.Digest)));
     }
 
     [Fact]
@@ -175,6 +184,39 @@ public sealed class CenterScenarios : IDisposable
         var bad = Choose(center,Make("first","1.1.0",html:"<title>invalid entry</title>"));
         Assert.Equal("NOT_READY",(await center.ApplyAsync(bad)).Code);
         Assert.Equal(first.Token,(await center.OpenAsync(original.Key)).Token);
+        Assert.Equal(1,await runtime.ListenersAsync(original.Key));
+    }
+
+    [Fact]
+    public async Task A12_ReadinessIsForTheExactRequestAndOriginalDataOnly()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home,runtime);
+        await center.StartAsync();
+        var original = Choose(center,Make("trial"));
+        foreach (var invalid in new[] {
+            original with { Trial=null },
+            original with { Change=original.Change with { RequestId=Guid.NewGuid().ToString("N") } },
+            original with { Trial=new TrialResult(new string('0',64),true) }
+        })
+            Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() => center.ApplyAsync(invalid))).Code);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(home,"applications")));
+        await center.ApplyAsync(original);
+        var older = await center.OpenAsync(original.Key);
+        var update = Choose(center,Make("trial","1.1.0"));
+        var edit = new AppCall(older.Key,older.Generation,older.Token,"data.write",new DraftEdit("第一章",0,1));
+        await center.CallAsync(edit);
+        Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() => center.ApplyAsync(update))).Code);
+        Assert.Equal("第一章",center.Export(original.Key).Text);
+        var restricted = Choose(center,Make("trial","1.2.0",scopes:[]));
+        var page = center.PrepareTrial(restricted with { Trial=null });
+        Assert.Null(page.Text);
+        var failed = restricted with { Trial=new TrialResult(page.Stamp,false) };
+        var receipt = await center.ApplyAsync(failed);
+        Assert.Equal("NOT_READY",receipt.Code);
+        Assert.Equal(receipt,await center.ApplyAsync(failed));
+        Assert.Equal(older.Token,(await center.OpenAsync(original.Key)).Token);
         Assert.Equal(1,await runtime.ListenersAsync(original.Key));
     }
 

@@ -39,6 +39,7 @@ window.Longe.read().then(data => {
   items = data.text ? JSON.parse(data.text) : []
   draw()
   status.textContent = '已打开'
+  window.Longe.ready()
 })
 // The host deliberately refuses form submissions from applications.
 const add = document.querySelector('button')

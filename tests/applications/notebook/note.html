@@ -14,7 +14,7 @@ form{display:flex;gap:10px}form input{min-width:0;flex:1}
 const text = document.querySelector('textarea')
 let revision
 const status = document.querySelector('[role=status]')
-window.Longe.read().then(data => { text.value = data.text; revision = data.revision; status.textContent = '已打开' })
+window.Longe.read().then(data => { text.value = data.text; revision = data.revision; status.textContent = '已打开'; window.Longe.ready() })
 document.getElementById('save').onclick = async () => {
   try {
     const result = await window.Longe.save(text.value,revision)

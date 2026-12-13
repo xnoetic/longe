@@ -4,6 +4,7 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -70,9 +71,12 @@ def build():
 
 
 def unit():
+    node = shutil.which("node")
+    if not node:
+        raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
-         "--results-directory",str(OUT)])
-    return {"passed": check_trx("host.trx", 6)}
+         "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
+    return {"passed": check_trx("host.trx", 52)}
 
 
 def formal():

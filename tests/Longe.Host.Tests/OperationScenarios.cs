@@ -67,6 +67,29 @@ public sealed class OperationScenarios : IDisposable
         return original;
     }
 
+    // A-12. Only the historical signed test fixture uses this process adapter. The application
+    // manager does not ship NodeProbe, a demo key, or the synthetic upgrade.
+    [Fact]
+    public async Task A12_ChildExitingBeforeReadyLeavesVersionAndDraftAlone()
+    {
+        var failing = TestPackages.Read(Path.Combine(AppContext.BaseDirectory,"fixtures"),
+            "exits-before-ready.json","2.0");
+        Assert.NotNull(failing);
+        var subject = new HostService(home,TestPackages.From(Bundles),new NodeProbe());
+        await subject.StartAsync();
+        var installed = await subject.ApplyAsync(For(subject.State(),"install"));
+        Assert.Equal("applied",installed.Phase);
+        var original = subject.Save(new DraftEdit("第一章",0,1));
+        var offer = For(subject.State(failing),"upgrade");
+        var result = await subject.ApplyAsync(offer,failing);
+        Assert.Equal("failed",result.Phase);
+        Assert.Equal("NOT_READY",result.Code);
+        Assert.Equal("1.0",subject.State().Version);
+        Assert.Equal(1,subject.State().Generation);
+        Assert.Equal(original,subject.Export());
+        Assert.Equal(result,subject.Find(offer.RequestId));
+    }
+
     [Fact]
     public async Task A27_ResponseLostReplayIsDurable()
     {

@@ -55,8 +55,9 @@ internal static class TestPackages
             var digest = VerifiedPackage.Hash(Encoding.UTF8.GetBytes(bundle.Runtime + "\0" + bundle.Html)) == m.Digest;
             var compatible = m is { Format: 1, Api: 1, Data: 1, Entry: "index.html", Version.Length: > 0 and <= 32 }
                 && (expectedVersion == null || m.Version == expectedVersion);
-            return Lifecycle.Preflight(identity, validSignature, digest, compatible) ?
-                new VerifiedPackage(bundle,Identity,Fingerprint,m.Version,m.Digest,bundle.Html) : null;
+            var facts = new AdmissionFacts(identity,validSignature,digest,compatible);
+            return facts.Accepted ?
+                new VerifiedPackage(bundle,Identity,Fingerprint,m.Version,m.Digest,bundle.Html,facts) : null;
         }
         catch (Exception error) when (error is FormatException or JsonException or CryptographicException)
         {
