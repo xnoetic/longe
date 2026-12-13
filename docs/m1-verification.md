@@ -29,6 +29,8 @@ Mac mini 只负责调度和接收验证产物。下表为 `longe` 项目的干�
 | [62f3ff0](https://github.com/xnoetic/longe/commit/62f3ff040c683de6b8b618882121571483ce6280) | `job-20261213103647-273dc0` · lazyprod | 修正两个验收应用的提示。加入预构建双入口与私有目录检查，9 组通过，301 秒，退出 0。 |
 | [04194e6](https://github.com/xnoetic/longe/commit/04194e6802e901f08059ac6ff24df4fbe25b4de8) | `job-20261213104125-594188` · lazyprod | 独立控制台浏览器定向通过，10 个页签、3 次实时连接与 4 次确认，26 秒，退出 0。 |
 | [f313f02](https://github.com/xnoetic/longe/commit/f313f0236245803f57d7be4ecc85214a749a3310) | `job-20261213104712-177ce3` · lazyprod | 增加升级成败的对照，核对旧任务和告警回执。9 组通过，249 秒，退出 0。 |
+| [ac23370](https://github.com/xnoetic/longe/commit/ac233701d2152f83bcfe49e09b29bb99b83b673b) | `job-20261213105731-ec4135` · lazyprod | 验收文档、实测截图、场景看板与代码一起验证。9 组通过，约 241 秒，退出 0。 |
+| [a5746ec](https://github.com/xnoetic/longe/commit/a5746ecf442316e998c954d9f5b3b7b603326b80) | `job-20261213110327-9e1093` | 加入先写入后停用的反例。浏览器测试在卸载字数统计后仍从「已卸载」查找随记，未能执行停用。复测先确认选中的页签，再切回「已安装」。 |
 
 合入评审时还要核对分支末次完整作业，作业号随评审记录保存。`committedBeforeStop` 在 `ac23370` 后补充，早期作业不含该断言。
 

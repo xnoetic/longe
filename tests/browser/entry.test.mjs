@@ -973,6 +973,12 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   assert.equal(await next.inputValue(),'卸载前未保存的输入')
   assert.equal(await next.evaluate(() => window.Longe.signal.aborted),true)
   assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
+  // Uninstall takes the owner to the removed list. Return to the installed peer
+  // before holding its response so the test cannot time out looking in the wrong tab.
+  const tabs = manager.locator('#tabs')
+  await tabs.getByRole('button',{name:/已卸载/,pressed:true}).waitFor()
+  await tabs.getByRole('button',{name:/已安装/}).click()
+  await row(manager,'随记').waitFor()
   const committedBeforeStop = await stopBeforeReceipt(peer,manager,windowFor,deadline)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
