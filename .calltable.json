@@ -11,6 +11,7 @@
   "tasks": {
     "verify": ["bash", "build/verify.sh"],
     "workspace": ["bash", "build/check-workspace.sh"],
-    "model": ["bash", "formal/gate/model-check.sh"]
+    "model": ["bash", "formal/gate/model-check.sh"],
+    "cordis-model": ["bash", "build/cordis-model.sh"]
   }
 }
