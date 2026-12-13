@@ -16,25 +16,7 @@ else
   exit 2
 fi
 export ELAN_TOOLCHAIN="$toolchain"
-cd runtime/cordis/formal/lean
 echo "Legacy pin $legacy / using $toolchain"
 lean --version
-lake build
-python3 -B - "$report" "$toolchain" "$legacy" <<'PY'
-import json, re, sys
-from pathlib import Path
-out, actual, pin = sys.argv[1:]
-sources = list(Path("LongeFormal/Cordis").glob("*.lean"))
-if len(sources) != 17:
-    raise SystemExit("Missing legacy models.")
-declarations = 0
-for source in sources:
-    artifact = Path(".lake/build/lib/lean") / source.with_suffix(".olean")
-    if not artifact.is_file() or artifact.stat().st_size == 0:
-        raise SystemExit(f"Missing {artifact}")
-    declarations += len(re.findall(r"^theorem ", source.read_text(), flags=re.M))
-result = dict(compiler=actual, upstream=pin, exact=pin == actual, modules=len(sources),
-              theoremDeclarations=declarations, compiled=True)
-print(result)
-(Path(out) / "cordis-lean.json").write_text(json.dumps(result,indent=2)+"\n")
-PY
+python3 -B build/check-cordis.py
+python3 -B build/cordis-model.py "$report" "$toolchain" "$legacy"
