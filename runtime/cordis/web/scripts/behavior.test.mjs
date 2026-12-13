@@ -78,6 +78,28 @@ pair('synchronous emit reports all failures after delivering to later listeners'
   catch (e) { assert.ok(e instanceof AggregateError);return [called,...e.errors.map(x=>x.message)] }
   return [called]
 })
+// S-5, A-33 item 4. Same input as tests/Longe.Host.Tests/CrossEndEventTests.cs. The legacy .NET
+// EmitAsync (stop at the first failure, rethrow it unwrapped) corresponds to serial, not to emit.
+pair('cross-end input per dispatch mode',{
+  emit:{seen:['A','second','B'],error:['AggregateError','one or more listeners of event "custom/cross-end-emit" failed','A','B']},
+  serial:{seen:['A'],error:['Error','A']},
+  parallel:{seen:['A','second','B'],error:['AggregateError','one or more listeners of event "custom/cross-end-parallel" failed','A','B']},
+  bail:{seen:['A'],error:['Error','A']},
+},async ctx => {
+  const result = {}
+  for (const mode of ['emit','serial','parallel','bail']) {
+    const seen = [], name = 'custom/cross-end-'+mode
+    ctx.on(name,()=>{ seen.push('A'); throw new Error('A') })
+    ctx.on(name,()=>{ seen.push('second') })
+    ctx.on(name,()=>{ seen.push('B'); throw new Error('B') })
+    let error
+    try { await ctx[mode](name) } catch (e) { error = e }
+    result[mode] = {seen, error: error instanceof AggregateError
+      ? ['AggregateError',error.message,...error.errors.map(x=>x.message)]
+      : [error.constructor.name,error.message]}
+  }
+  return result
+})
 pair('parallel joins every listener and aggregates failures',[1,'A','B'],async ctx => {
   let called = 0
   ctx.on('custom/parallel',async ()=>{ throw new Error('A') })

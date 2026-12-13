@@ -76,13 +76,19 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 59)
+    passed = check_trx("host.trx", 80)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
-    binding = {row.attrib["testName"] for row in records
-               if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
+    names = [row.attrib["testName"] for row in records]
+    binding = {name for name in names if name.startswith("Longe.Host.Tests.InjectedServiceTests.")}
     if len(binding) < 5:
         raise ValueError("Missing A-33 injected service identity cases")
-    return {"passed": passed, "injectionCases": len(binding)}
+    # A-33. Same-input event modes and the three-level dependency chain, pinned case by case.
+    crossEnd = {r for r in names if r.startswith("Longe.Host.Tests.CrossEndEventTests.")}
+    nested = {r for r in names if r.startswith("Longe.Host.Tests.NestedDependencyTests.")}
+    if len(crossEnd) < 5 or len(nested) < 7:
+        raise ValueError("Missing A-33 cross-end event or nested dependency cases")
+    return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(crossEnd),
+            "nestedCases": len(nested)}
 
 
 def formal():
@@ -161,7 +167,7 @@ def cordis():
     if (evidence["pass"] is not True or evidence["job"] != os.environ["CALLTABLE_JOB_ID"]
             or evidence["revision"] != subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
             or len(evidence["dotnet"]["projects"]) != 8 or evidence["dotnet"]["passed"] < 1205
-            or len(evidence["dotnet"]["windowsOnly"]) != 6 or evidence["dsh"] < 25
+            or len(evidence["dotnet"]["windowsOnly"]) != 6 or evidence["dsh"] < 26
             or len(evidence["vendorSpecs"]) != 14 or sum(evidence["vendorSpecs"].values()) < 93
             or evidence["consoleBrowser"] < 1):
         raise ValueError("Incomplete Cordis evidence")

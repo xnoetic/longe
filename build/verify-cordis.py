@@ -20,7 +20,7 @@ STARTED = time.time_ns()
 PROJECTS = {
     "Cordis": 317, "Cordis.Loader": 197, "Cordis.Hmr": 71,
     "Cordis.PluginLoading": 18, "Cordis.Scripting": 128,
-    "Cordis.Supervision": 70, "Cordis.Console": 106, "Longe.LocalStorage": 298,
+    "Cordis.Supervision": 70, "Cordis.Console": 108, "Longe.LocalStorage": 298,
 }
 # The six existing tests require real Windows console signals or Windows deny-delete sharing.
 # A different skip (even if the count is unchanged) is a failure.
@@ -129,7 +129,7 @@ def verify():
     run("python3","-B","build/check-cordis.py")
     ci = ("npm","ci","--prefer-offline","--ignore-scripts","--no-audit","--no-fund")
     run(*ci, cwd=RUNTIME / "web")
-    parity = browser_suite("scripts/behavior.test.mjs", RUNTIME / "web", "cordis-parity.xml", 25)
+    parity = browser_suite("scripts/behavior.test.mjs", RUNTIME / "web", "cordis-parity.xml", 26)
     specs = vendor_specs()
     libraries = dotnet_tests()
     run(*ci, cwd=ROOT / "tests/browser")
