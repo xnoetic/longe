@@ -127,7 +127,7 @@ def browser():
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
-    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","browser.xml"])
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","browser.xml"])
     for name in ("empty-1120","empty-390","management-1120","management-390","removed-1120",
                  "disabled-1120","disabled-390","removed-390",
                  "preview-1120","runtime-1120","application-390","recovery-1120","recovery-390","diagnostics-1120",
@@ -139,7 +139,17 @@ def browser():
     evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
     evidence["consumer"] = json.loads(output("consumer.json").read_bytes())
     consumer = {"generations":[1,2],"stops":1,"staleWrite":"DENIED","peerSaved":True,
-                "listenerRemoved":True,"originalPreserved":True,"freshSaved":True,"externalRequests":0}
+                "listenerRemoved":True,"originalPreserved":True,"freshSaved":True,"externalRequests":0,
+                "editsAfterSave":2}
+    prepared = json.loads(output("prepared.json").read_bytes())
+    evidence["prepared"] = prepared
+    expected = {"hostSha256": steps["host-build"]["evidence"]["hostSha256"],
+                "platform":"linux","appVersion":"1.0.0","launchers":["Longe","应用管理"],
+                "noProject":True,"emptyAfterCancel":True,"installReceipts":1,"externalRequests":0,
+                "preservedDisabled":True,"restoredAfterEnable":True,"physicalCheck":False,"nativeOpener":False}
+    if (any(prepared.get(key) != val for key,val in expected.items())
+            or [s["stage"] for s in prepared["stages"]] != ["start","empty","disabled","between","finished"]):
+        raise ValueError("Incomplete prebuilt entry evidence")
     # A-38 adds a third application, installed once after its first install was voided.
     require = {"applications": 3, "keyboardCancel": True, "upgradeCalls": 1,
                "stateReadRecovery": True, "independentReconciliation": True, "restoredRequests": 2, "peerDisableCalls": 1,
@@ -152,7 +162,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 3):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 4):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence

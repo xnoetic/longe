@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { arch, networkInterfaces, platform, release as osRelease, tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
@@ -16,7 +17,7 @@ function launcher(dir, repo = root) {
   const ticketFile = join(dir,'launch-url')
   const env = { ...process.env, LONGE_DEV_HOME: join(dir,'profile'), LONGE_DEV_PREBUILT:'1',
     PATH:dir + ':' + process.env.PATH, LONGE_TEST_FILE: ticketFile }
-  const opener = join(dir,'xdg-open')
+  const opener = join(dir,process.platform === 'darwin' ? 'open' : 'xdg-open')
   // This is the only test adapter. The host, login ticket, apps, frames and HTTP requests are real.
   writeFileSync(opener,'#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n')
   chmodSync(opener,0o700)
@@ -751,6 +752,34 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   writeFileSync(join(report,'recovery.json'),JSON.stringify(evidence,null,2)+'\n')
 })
 
+// D-18. Deliver the real acknowledgement only after the editor contains newer input.
+async function saveWhileEditing(page,submitted,newer) {
+  const app = frame(page)
+  const note = app.getByLabel('正文')
+  const save = app.locator('#save')
+  const release = Promise.withResolvers()
+  const sent = page.waitForRequest(r => r.url().endsWith('/api/call') &&
+    r.postDataJSON()?.operation === 'data.write')
+  await page.route('**/api/call',async route => {
+    const response = await route.fetch()
+    await release.promise
+    await route.fulfill({response})
+  },{times:1})
+  try {
+    await note.fill(submitted)
+    await app.getByText('有修改未保存',{exact:true}).waitFor()
+    await save.click()
+    await sent
+    await app.getByText('保存中…',{exact:true}).waitFor()
+    await note.fill(newer)
+    assert.equal(await save.isDisabled(),true)
+  } finally { release.resolve() }
+  await app.locator('#save:enabled').waitFor()
+  await app.getByText('有修改未保存',{exact:true}).waitFor()
+  assert.equal(await note.inputValue(),newer)
+  assert.equal(await note.evaluate(async () => (await window.Longe.read()).text),submitted)
+}
+
 // S-5, A-33. Exercise a real consumer without a privileged session or host-specific plug-in.
 test('A-33 / signed consumer stops, stale work is rejected and its peer remains live', {timeout:120000}, async t => {
   const dir = mkdtempSync(join(tmpdir(),'longe-consumer-'))
@@ -801,6 +830,7 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   await status.filter({hasText:'已保存'}).waitFor()
   const first = stateFor(run,'dev.longe.observer').generation
   await input.fill('尚未保存的输入')
+  await status.filter({hasText:'有修改未保存'}).waitFor()
   await view.locator('#count').filter({hasText:'7 字'}).waitFor()
   await input.evaluate(() => {
     window.stops = 0
@@ -838,9 +868,7 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
     return [window.stops,window.Longe.signal.aborted,document.querySelector('#count').textContent,refused]
   })
   assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
-  await frame(peer).getByLabel('正文').fill('继续处理')
-  await frame(peer).locator('#save').click()
-  await frame(peer).getByText('已保存',{exact:true}).waitFor()
+  await saveWhileEditing(peer,'继续处理','继续处理，补充')
   assert.equal(stateFor(run).generation,peerGeneration)
   await row(manager,'字数统计').getByRole('button',{name:'启用'}).click()
   await approve(manager,'启用')
@@ -854,16 +882,119 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
   const next = frame(fresh).getByLabel('正文')
   assert.equal(await next.inputValue(),'初稿')
   assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
-  await next.fill('第二稿')
+  await saveWhileEditing(fresh,'第二稿','第三稿')
   await frame(fresh).locator('#count').filter({hasText:'3 字'}).waitFor()
   await frame(fresh).getByRole('button',{name:'保存'}).click()
   await frame(fresh).getByText('已保存',{exact:true}).waitFor()
   const reread = await next.evaluate(async () => (await window.Longe.read()).text)
-  assert.equal(reread,'第二稿')
+  assert.equal(reread,'第三稿')
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
   const result = {pass:true,tests:1,chrome:browser.version(),generations:[first,second],stops:(await old())[0],
     staleWrite:rejection[1],peerSaved:true,listenerRemoved:true,originalPreserved:true,freshSaved:true,
+    editsAfterSave:2,
     externalRequests:outside.length}
   writeFileSync(join(report,'consumer.json'),JSON.stringify(result,null,2)+'\n')
+})
+
+// S-1 / A-1, A-34. Copy only prepared binaries and launch files. The staging directory
+// has no source project, no package, no developer credentials, no samples and no profile.
+// This checks the process environment; it cannot attest to a physical cable or native window.
+test('S-1 / prepared launchers preserve disabled content across a cold start',{timeout:125000},async t => {
+  const stages = []
+  const isolated = process.env.LONGE_CHECK_LOOPBACK_ONLY === '1'
+  function observeNetwork(stage) {
+    const addresses = Object.values(networkInterfaces()).flat().filter(Boolean)
+    assert.ok(addresses.some(a => a.internal && a.address === '127.0.0.1'),'IPv4 loopback required')
+    const loopbackOnly = addresses.every(a => a.internal)
+    stages.push({stage,loopbackOnly})
+    if (isolated) assert.ok(loopbackOnly,'External interface present at ' + stage)
+  }
+  observeNetwork('start')
+  assert.ok(chrome)
+  mkdirSync(report,{recursive:true})
+  const dir = mkdtempSync(join(tmpdir(),'longe-prepared-'))
+  const folder = join(dir,'Longe 启动')
+  const {run,take} = launcher(dir,folder)
+  let running = false, browser, origin
+  t.after(async () => {
+    try { await browser?.close() }
+    finally {
+      if (running) run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  for (const item of ['lg','build/local.sh','tools/lg','desktop','contracts/errors.json',
+    'host/Longe.Host/bin/Debug/net10.0','host/Longe.Migrate/bin/Debug/net10.0'])
+    cpSync(join(root,item),join(folder,item),{recursive:true})
+  const output = join(folder,'host/Longe.Host/bin/Debug/net10.0')
+  for (const path of ['host/Longe.slnx','tests','node_modules','.git'])
+    assert.equal(existsSync(join(folder,path)),false)
+  assert.equal(existsSync(join(output,'packages')),false)
+  assert.equal(existsSync(join(dir,'profile')),false)
+  const hostSha256 = createHash('sha256').update(readFileSync(join(output,'Longe.Host.dll'))).digest('hex')
+  browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  let externalRequests = 0
+  const errors = []
+  async function boot(name,selector) {
+    const start = run('./desktop/'+name+'.command')
+    running = true
+    assert.equal(start.reused,false)
+    origin = start.origin
+    const context = await browser.newContext({viewport:{width:1120,height:700},locale:'zh-CN'})
+    context.setDefaultTimeout(10000)
+    context.on('page',p => p.on('pageerror',e => errors.push(e.name)))
+    await context.route('**/*',route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue()
+      externalRequests++
+      return route.abort()
+    })
+    const page = await pageWithTicket(context,take(),selector)
+    assert.equal(new URL(page.url()).pathname,'/apps')
+    return {context,page,start}
+  }
+  const first = await boot('Longe','#first')
+  assert.deepEqual(run('./lg','api','state').applications,[])
+  observeNetwork('empty')
+  const pack = run('./lg','pack',join(root,'tests/applications/notebook'),join(dir,'notebook.longe'),'--write').file
+  await selectFile(first.page,pack,'安装「随记」',first.page.locator('#first'))
+  await first.page.keyboard.press('Escape')
+  await first.page.locator('#modal').waitFor({state:'hidden'})
+  assert.deepEqual(run('./lg','api','state').applications,[])
+  await install(first.page,pack,'随记',true)
+  const installed = stateFor(run)
+  assert.deepEqual([installed.state,installed.receiptCount,installed.generation],['active',1,1])
+  await writeNote(first.page,'断网验收用稿')
+  await menu(first.page,'随记')
+  await dialogAction(first.page,'停用')
+  await approve(first.page,'停用')
+  const disabled = stateFor(run)
+  assert.equal(disabled.state,'disabled')
+  observeNetwork('disabled')
+  await first.context.close()
+  assert.equal(run('bash','build/local.sh','down').stopped,true)
+  running = false
+  observeNetwork('between')
+  const second = await boot('应用管理','#library')
+  assert.notEqual(first.start.instance,second.start.instance)
+  await row(second.page,'随记').getByText('已停用',{exact:true}).waitFor()
+  assert.deepEqual(stateFor(run),disabled)
+  assert.deepEqual(run('./lg','api','state').runtime.applications,[])
+  await row(second.page,'随记').getByRole('button',{name:'启用'}).click()
+  await approve(second.page,'启用')
+  assert.equal(await (await openNote(second.page)).inputValue(),'断网验收用稿')
+  const restored = stateFor(run)
+  assert.deepEqual([restored.state,restored.generation,restored.receiptCount],['active',2,3])
+  await second.context.close()
+  assert.equal(run('bash','build/local.sh','down').stopped,true)
+  running = false
+  observeNetwork('finished')
+  assert.deepEqual(errors,[])
+  assert.equal(externalRequests,0)
+  const evidence = {pass:true,tests:1,platform:platform(),kernel:osRelease(),arch:arch(),chrome:browser.version(),
+    hostSha256,appVersion:installed.version,launchers:['Longe','应用管理'],stages,
+    loopbackOnlyRequired:isolated,physicalCheck:false,nativeOpener:false,
+    noProject:true,emptyAfterCancel:true,installReceipts:installed.receiptCount,externalRequests,
+    preservedDisabled:true,restoredAfterEnable:true}
+  writeFileSync(join(report,'prepared.json'),JSON.stringify(evidence,null,2)+'\n')
 })

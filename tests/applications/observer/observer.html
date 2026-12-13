@@ -36,14 +36,20 @@
     note.value = saved.text
     note.disabled = save.disabled = false
     update()
-    note.addEventListener('input',update,{signal})
+    note.addEventListener('input',() => {
+      update()
+      statusLine.textContent = '有修改未保存'
+    },{signal})
     let revision = saved.revision
     save.addEventListener('click',async () => {
       save.disabled = true
+      const submitted = note.value
+      statusLine.textContent = '保存中…'
       try {
-        const result = await api.save(note.value,revision)
+        const result = await api.save(submitted,revision)
         revision = result.revision
-        if (!signal.aborted) statusLine.textContent = '已保存'
+        if (!signal.aborted)
+          statusLine.textContent = note.value === submitted ? '已保存' : '有修改未保存'
       } catch {
         if (!signal.aborted) statusLine.textContent = '请先保留原文，再核对保存结果。'
       } finally { if (!signal.aborted) save.disabled = false }

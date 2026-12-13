@@ -14,13 +14,29 @@ form{display:flex;gap:10px}form input{min-width:0;flex:1}
 const text = document.querySelector('textarea')
 let revision
 const status = document.querySelector('[role=status]')
-window.Longe.read().then(data => { text.value = data.text; revision = data.revision; status.textContent = '已打开'; window.Longe.ready() })
-document.getElementById('save').onclick = async () => {
+const save = document.getElementById('save')
+text.disabled = save.disabled = true
+window.Longe.read().then(data => {
+  text.value = data.text
+  revision = data.revision
+  text.disabled = save.disabled = false
+  status.textContent = '已打开'
+  window.Longe.ready()
+})
+// D-18. A receipt confirms only the submitted text, including when the user kept typing.
+text.addEventListener('input',() => { status.textContent = '有修改未保存' })
+save.onclick = async () => {
+  const submitted = text.value
+  save.disabled = true
+  status.textContent = '保存中…'
   try {
-    const result = await window.Longe.save(text.value,revision)
+    const result = await window.Longe.save(submitted,revision)
     revision = result.revision
-    status.textContent = '已保存'
-  } catch { status.textContent = '保存失败，请保留原文并重新打开。' }
+    status.textContent = text.value === submitted ? '已保存' : '有修改未保存'
+  } catch (error) {
+    status.textContent = error.message === 'DENIED' ? '保存失败，请保留原文并重新打开。' :
+      '请先保留原文，再核对保存结果。'
+  } finally { save.disabled = false }
 }
 </script>
 </body></html>
