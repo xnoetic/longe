@@ -1,6 +1,6 @@
 # 宿主：词表
 
-M1 提案 · [场景](02-scenarios.md) · [规则](03-rules.md) · [界面](05-ui.md) · [验收](06-acceptance.md)
+[M1 定稿 D-19](../decisions.md) · [场景](02-scenarios.md) · [规则](03-rules.md) · [界面](05-ui.md) · [验收](06-acceptance.md)
 
 按 [XP 语义包](https://docs.xnoetic.com/xnoetic-platform/#/method/semantic-package)的写法。描述应用管理与宿主运行时。首次实现不向外部 Agent 开放安装命令，故本模块暂省第 ④ 层。
 

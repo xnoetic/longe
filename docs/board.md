@@ -21,7 +21,7 @@
 
 ### host/F-1　添加应用与故障恢复
 
-**提出**　首页与签名确认已实测。设备断网待验。
+**已实现**　D-19 定稿。安装、签名和失败恢复已实现，S-1 待实体设备断网验收。
 
 [场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
 
@@ -32,7 +32,7 @@
 
 ### host/F-2　主动移除与再次添加
 
-**提出**　测试重启和重装，旧代次在重装后失效。
+**验收通过**　已保存的内容可独立导出。卸载后重启不重装，重装不恢复旧权限。
 
 [场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
 
@@ -42,7 +42,7 @@
 
 ### host/F-3　两个窗口同时管理
 
-**提出**　双窗冲突和失联回执已在开发版回放。未送达的请求可在原窗作废后重新确认。
+**验收通过**　D-14 已合入。回执丢失时只查原请求，未受理的请求须先作废再确认。
 
 [场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
 
@@ -52,7 +52,7 @@
 
 ### host/F-4　运行时和独立应用管理
 
-**提出**　管理入口已验证。运行时继续逐项核对 DSH。
+**已实现**　管理入口和 Cordis 作用域已合入。S-5 待核对跨端行为、热更新与任务回收。
 
 [场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
 
@@ -63,7 +63,7 @@
 
 ### host/F-5　多应用契约与隔离
 
-**提出**　已用两个不同入口的本地包验证接入。
+**验收通过**　两个独立本地签名包按同一契约接入。同代次的应用无法互用凭据。
 
 [场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
 

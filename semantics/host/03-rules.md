@@ -4,7 +4,7 @@
 
 各主线的流程图由[添加应用与故障恢复](specs/startup.diagram.json)、[主动移除与再次添加](specs/retention.diagram.json)、[双窗操作](specs/receipts.diagram.json)、[运行时](specs/runtime.diagram.json)和[多应用隔离](specs/isolation.diagram.json)五份规格生成。状态判定以本页和状态表为准。
 
-以下为 M1 的语义提案。[Lean 模型](../../formal/Formal/Host.lean)处理纯判定，[宿主实现](../../host/Longe.Core/HostService.cs)处理本机操作。模型只覆盖列明的性质，存储、签名、进程与界面分别见[验收记录](../../docs/m1-verification.md)。
+以下为 [D-19](../decisions.md) 确认的 M1 规则。[Lean 模型](../../formal/Formal/Host.lean)处理纯判定，[宿主实现](../../host/Longe.Core/HostService.cs)处理本机操作。模型只覆盖列明的性质，存储、签名、进程与界面分别见[验收记录](../../docs/m1-verification.md)。
 
 ## 两个不同的问题
 
