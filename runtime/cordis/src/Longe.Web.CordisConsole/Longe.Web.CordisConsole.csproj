@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="Cordis 控制台" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="Cordis 框架运行时拓扑、事件流与插件图可视化。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="界面" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\Cordis.Console\Cordis.Console.csproj" />
+    <ProjectReference Include="..\Longe.Composition\Longe.Composition.csproj" />
+    <ProjectReference Include="..\Longe.Core.Contracts\Longe.Core.Contracts.csproj" />
+    <ProjectReference Include="..\Longe.Session.Query\Longe.Session.Query.csproj" />
+    <ProjectReference Include="..\Longe.Web.ClientModules\Longe.Web.ClientModules.csproj" />
+    <ProjectReference Include="..\Longe.WebServer\Longe.WebServer.csproj" />
+  </ItemGroup>
+
+
+</Project>

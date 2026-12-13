@@ -1,0 +1,39 @@
+/* Smoothstep edge-fade color-stop ramps.
+ * Formula: s(t) = t^2 * (3 - 2t) evaluated at t in [0, 1/8, ..., 1].
+ *
+ * Specificity:
+ * Uses :where([data-longe-edge-fade]) so that these default variables carry zero
+ * specificity (0, 0, 0). ui-theme global stylesheets are dynamically appended to <head>
+ * on plugin activation, which occurs after component styles are mounted. With zero
+ * specificity, component class rules (e.g. .tabTitle, .summary, .path) can reliably override
+ * --longe-edge-fade-size and --longe-edge-fade-inset without being overwritten by injection order.
+ *
+ * Usage:
+ *   Single side (start edge): linear-gradient(to right, var(--longe-edge-fade-start))
+ *   Single side (end edge):   linear-gradient(to right, var(--longe-edge-fade-end))
+ *   Both sides:               linear-gradient(to right, var(--longe-edge-fade-start), var(--longe-edge-fade-end))
+ */
+:where([data-longe-edge-fade]) {
+  --longe-edge-fade-size: 24px;
+  --longe-edge-fade-inset: 0px;
+  --longe-edge-fade-start:
+    rgba(0, 0, 0, 0) calc(var(--longe-edge-fade-inset) + var(--longe-edge-fade-size) * 0),
+    rgba(0, 0, 0, 0.043) calc(var(--longe-edge-fade-inset) + var(--longe-edge-fade-size) * 0.125),
+    rgba(0, 0, 0, 0.156) calc(var(--longe-edge-fade-inset) + var(--longe-edge-fade-size) * 0.25),
+    rgba(0, 0, 0, 0.316) calc(var(--longe-edge-fade-inset) + var(--longe-edge-fade-size) * 0.375),
+    rgba(0, 0, 0, 0.5) calc(var(--longe-edge-fade-inset) + var(--longe-edge-fade-size) * 0.5),
+    rgba(0, 0, 0, 0.684) calc(var(--longe-edge-fade-inset) + var(--longe-edge-fade-size) * 0.625),
+    rgba(0, 0, 0, 0.844) calc(var(--longe-edge-fade-inset) + var(--longe-edge-fade-size) * 0.75),
+    rgba(0, 0, 0, 0.957) calc(var(--longe-edge-fade-inset) + var(--longe-edge-fade-size) * 0.875),
+    rgba(0, 0, 0, 1) calc(var(--longe-edge-fade-inset) + var(--longe-edge-fade-size) * 1);
+  --longe-edge-fade-end:
+    rgba(0, 0, 0, 1) calc(100% - var(--longe-edge-fade-inset) - var(--longe-edge-fade-size) * 1),
+    rgba(0, 0, 0, 0.957) calc(100% - var(--longe-edge-fade-inset) - var(--longe-edge-fade-size) * 0.875),
+    rgba(0, 0, 0, 0.844) calc(100% - var(--longe-edge-fade-inset) - var(--longe-edge-fade-size) * 0.75),
+    rgba(0, 0, 0, 0.684) calc(100% - var(--longe-edge-fade-inset) - var(--longe-edge-fade-size) * 0.625),
+    rgba(0, 0, 0, 0.5) calc(100% - var(--longe-edge-fade-inset) - var(--longe-edge-fade-size) * 0.5),
+    rgba(0, 0, 0, 0.316) calc(100% - var(--longe-edge-fade-inset) - var(--longe-edge-fade-size) * 0.375),
+    rgba(0, 0, 0, 0.156) calc(100% - var(--longe-edge-fade-inset) - var(--longe-edge-fade-size) * 0.25),
+    rgba(0, 0, 0, 0.043) calc(100% - var(--longe-edge-fade-inset) - var(--longe-edge-fade-size) * 0.125),
+    rgba(0, 0, 0, 0) calc(100% - var(--longe-edge-fade-inset) - var(--longe-edge-fade-size) * 0);
+}

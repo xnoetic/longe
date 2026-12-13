@@ -1,0 +1,22 @@
+/* Chrome appearance toggle: a quiet icon button in the persistent host chrome
+ * band. Sits beside the mode entry; uses theme tokens so it follows both
+ * schemes without its own palette. The shared focus.css paints its ring. */
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: var(--longe-radius-sm);
+  background: transparent;
+  color: var(--longe-alias-label-secondary);
+  cursor: pointer;
+}
+
+.toggle:hover {
+  color: var(--longe-alias-label-primary);
+  background: var(--longe-alias-interactive-bg-hover);
+}

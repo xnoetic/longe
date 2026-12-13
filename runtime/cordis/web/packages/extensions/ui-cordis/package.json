@@ -1,0 +1,73 @@
+{
+  "name": "@longe/client-ui-cordis",
+  "description": "Cordis dynamic-plugin definition card: the keyed cordis_define tool row with its run/stop switch",
+  "version": "0.2.1-alpha.1",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xnoetic/longe.git",
+    "directory": "web/packages/extensions/ui-cordis"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "longe": {
+    "client": {
+      "inject": [
+        "@longe/client-connection",
+        "@longe/cordis-client-runner",
+        "@longe/api-remotes",
+        "@longe/client-locale",
+        "@longe/client-ui-renderer",
+        "@longe/client-ui-session",
+        "@longe/client-ui-tool",
+        "@longe/client-ui-sidebar"
+      ],
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "bundle": "tsdown",
+    "watch": "tsdown --watch"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "@longe/cordis": "workspace:~"
+  },
+  "devDependencies": {
+    "@longe/api-remotes": "workspace:*",
+    "@longe/client-connection": "workspace:*",
+    "@longe/cordis-client-runner": "workspace:*",
+    "@longe/client-locale": "workspace:*",
+    "@longe/session": "workspace:*",
+    "@longe/client-ui-primitives": "workspace:*",
+    "@longe/client-ui-sidebar": "workspace:*",
+    "@longe/client-ui-renderer": "workspace:*",
+    "@longe/client-ui-session": "workspace:*",
+    "@longe/client-ui-slots": "workspace:*",
+    "@longe/client-ui-tool": "workspace:*",
+    "@longe/util-values": "workspace:*",
+    "@types/react": "~18.3.1",
+    "@longe/cordis": "workspace:~",
+    "react": "^18.2.0"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "lib/types/**/*.d.ts"
+  ]
+}

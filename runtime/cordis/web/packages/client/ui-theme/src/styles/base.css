@@ -1,0 +1,65 @@
+/* Base variables referenced by the token sheets and component CSS but defined
+ * upstream (deepsuite theme/global.css) — supplied here so the composite
+ * --longe-font-* variables resolve and motion rides the upstream curve. Code
+ * font stack deliberately omits a bare `monospace` tail (Windows CJK falls
+ * back to SimSun otherwise). */
+:root {
+  --longe-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --longe-font-family-brand: 'Montserrat', var(--longe-font-family);
+  --longe-font-family-code: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas,
+    'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei';
+  /* 古典展示字体：干支大字、远征标题等少量展示位；正文不用。只列系统自带或常见的宋体/
+     思源宋体，不加载未登记的网络字体，缺失时退回系统 serif。 */
+  --longe-font-family-serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'Source Han Serif SC', serif;
+  --longe-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --longe-transition-duration: 0.2s;
+  --longe-transition-duration-fast: 0.1s;
+  --longe-transition-duration-slow: 0.3s;
+  --longe-radius-xs: 4px;
+  --longe-radius-sm: 8px;
+  --longe-radius-md: 12px;
+  --longe-radius-lg: 16px;
+  --longe-radius-xl: 20px;
+  --longe-radius-panel: 28px;
+  --longe-radius-pill: 999px;
+
+  /* 间距走 4pt 尺度；现有组件里的字面量在后续批次逐步迁移。 */
+  --longe-space-1: 4px;
+  --longe-space-2: 8px;
+  --longe-space-3: 12px;
+  --longe-space-4: 16px;
+  --longe-space-5: 20px;
+  --longe-space-6: 24px;
+  --longe-space-8: 32px;
+  --longe-space-10: 40px;
+  --longe-space-12: 48px;
+
+  /* 动效：进场慢出、退场快回，模式切换用统一的中等时长。 */
+  --longe-ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --longe-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --longe-duration-enter: 180ms;
+  --longe-duration-exit: 120ms;
+  --longe-duration-mode: 220ms;
+}
+
+/* 断点约定（CSS 变量不能用于 @media，只能在这里登记，
+   改动时同步 web/packages/client/ui-layout/src/client/columns.ts 的
+   SIDEBAR_AUTO_COLLAPSE = 1024）：
+   compact  < 600px   单列、收起侧栏
+   narrow   < 1024px  侧栏自动折叠
+   wide     ≥ 1024px  四窗并列 */
+
+::selection {
+  background: var(--longe-seed-selection, var(--longe-alias-interactive-bg-active));
+}
+
+body {
+  --longe-alias-settings-card-fill: var(--longe-alias-bg-layer-2);
+  --longe-alias-settings-card-stroke: var(--longe-alias-border-l4);
+}
+
+[data-longe-automatic-focus]:focus,
+[data-longe-automatic-focus]:focus:focus-visible {
+  outline: none;
+}

@@ -1,0 +1,249 @@
+{
+  "cordis_inspect": {
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "object",
+          "properties": {
+            "platform": {
+              "type": "string",
+              "description": "Runtime platform that owns the Provider.",
+              "enum": [
+                "host",
+                "client"
+              ]
+            },
+            "provider": {
+              "type": "string",
+              "description": "Exact provider ID returned by cordis_inspect({})."
+            },
+            "method": {
+              "type": "string",
+              "description": "Exact method name declared by the Provider manifest."
+            },
+            "input": {
+              "description": "Optional query input; it must satisfy the method input schema."
+            }
+          },
+          "required": [
+            "platform",
+            "provider",
+            "method"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "output": {}
+  },
+  "cordis_inspect_self": {
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string",
+          "description": "Stable Plugin ID returned by cordis_define or injected by @pluginId; omit it to list every current Plugin."
+        },
+        "packageId": {
+          "type": "string",
+          "description": "Exact immutable Package ID owned by pluginId; when specified, source and diagnostics are returned."
+        }
+      }
+    },
+    "output": {}
+  },
+  "cordis_define": {
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "new"
+                },
+                "idPrefix": {
+                  "type": "string",
+                  "description": "Suggested semantic prefix of 3–6 lowercase English letters; the Host adds a unique numeric suffix."
+                }
+              },
+              "required": [
+                "kind",
+                "idPrefix"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "existing"
+                },
+                "pluginId": {
+                  "type": "string",
+                  "description": "Exact ID of an existing Plugin; the new Package is appended to that instance."
+                }
+              },
+              "required": [
+                "kind",
+                "pluginId"
+              ]
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Short, readable Package name."
+        },
+        "purpose": {
+          "type": "string",
+          "description": "One-sentence, user-facing description of the Package purpose."
+        },
+        "code": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "type": "string",
+              "description": "C# source for the Host-half Cordis Plugin: exactly one public non-abstract class implementing IPlugin with a parameterless constructor."
+            },
+            "client": {
+              "type": "string",
+              "description": "Plain JavaScript function body that returns the browser Client-half Cordis Plugin."
+            }
+          }
+        }
+      },
+      "required": [
+        "plugin",
+        "name",
+        "purpose",
+        "code"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pluginId": {
+          "type": "string"
+        },
+        "packageId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "hasHostHalf": {
+          "type": "boolean"
+        },
+        "hasClientHalf": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pluginId",
+        "packageId",
+        "name",
+        "purpose",
+        "hasHostHalf",
+        "hasClientHalf"
+      ]
+    }
+  },
+  "cordis_run": {
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string",
+          "description": "Stable Plugin ID returned by cordis_define."
+        },
+        "packageId": {
+          "type": "string",
+          "description": "Exact immutable Package ID to activate under that Plugin."
+        },
+        "mode": {
+          "type": "string",
+          "description": "Use run for the first activation, restarting current, or rollback; use update to switch from current to a different Package.",
+          "enum": [
+            "run",
+            "update"
+          ]
+        }
+      },
+      "required": [
+        "pluginId",
+        "packageId",
+        "mode"
+      ]
+    },
+    "output": {}
+  },
+  "cordis_stop": {
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string",
+          "description": "Stable dynamic Plugin ID to stop."
+        }
+      },
+      "required": [
+        "pluginId"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pluginId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pluginId"
+      ]
+    }
+  },
+  "cordis_undefine": {
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string",
+          "description": "Stable dynamic Plugin ID to remove permanently."
+        }
+      },
+      "required": [
+        "pluginId"
+      ]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pluginId": {
+          "type": "string"
+        },
+        "wasRunning": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pluginId",
+        "wasRunning"
+      ]
+    }
+  }
+}

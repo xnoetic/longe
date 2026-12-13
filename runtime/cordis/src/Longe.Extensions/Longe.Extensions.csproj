@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="宿主扩展" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="外部扩展接入点与第三方插件加载支持。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="扩展" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\Cordis.Loader\Cordis.Loader.csproj" />
+    <ProjectReference Include="..\Cordis.Scripting\Cordis.Scripting.csproj" />
+    <ProjectReference Include="..\Cordis.Supervision\Cordis.Supervision.csproj" />
+    <ProjectReference Include="..\Longe.Core.AgentLoop\Longe.Core.AgentLoop.csproj" />
+    <ProjectReference Include="..\Longe.Core.Contracts\Longe.Core.Contracts.csproj" />
+    <ProjectReference Include="..\Longe.Core.Tools\Longe.Core.Tools.csproj" />
+    <ProjectReference Include="..\Longe.Composition\Longe.Composition.csproj" />
+    <ProjectReference Include="..\Longe.Extensions.Contracts\Longe.Extensions.Contracts.csproj" />
+    <ProjectReference Include="..\Longe.Presets.Definitions\Longe.Presets.Definitions.csproj" />
+    <ProjectReference Include="..\Longe.Sandbox\Longe.Sandbox.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\*.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Extensions.Tests" />
+  </ItemGroup>
+
+</Project>

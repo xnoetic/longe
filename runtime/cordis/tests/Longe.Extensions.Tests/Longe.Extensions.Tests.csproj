@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <UseFakeAgentBase>true</UseFakeAgentBase>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Longe.Core.Agent\Longe.Core.Agent.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Session.Projection.Runtime\Longe.Session.Projection.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Core.SystemPrompt\Longe.Core.SystemPrompt.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Core.Session\Longe.Core.Session.csproj" />
+    <ProjectReference Include="..\..\src\Cordis.Supervision\Cordis.Supervision.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Extensions\Longe.Extensions.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Interaction\Longe.Interaction.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Presets\Longe.Presets.csproj" />
+  </ItemGroup>
+
+</Project>
