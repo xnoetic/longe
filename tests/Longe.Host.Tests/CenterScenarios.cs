@@ -112,6 +112,57 @@ public sealed class CenterScenarios : IDisposable
         Assert.Equal(second,Assert.Single(center.State().Runtime.Applications));
     }
 
+    // S-3, A-32, A-36. App access and owner export have different lifetimes.
+    [Fact]
+    public async Task A36_DeclaredCapabilitiesAreIndependentOfTheLiveProvider()
+    {
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        await using var center = new ApplicationCenter(home,runtime);
+        await center.StartAsync();
+        var install = Choose(center,Make("notes"));
+        await center.ApplyAsync(install);
+        var key = install.Key;
+        AppSummary Summary() => Assert.Single(center.State().Applications);
+        var opened = await center.OpenAsync(key);
+        var save = new AppCall(key,opened.Generation,opened.Token,"data.write",
+            new DraftEdit("第一章",0,opened.Generation));
+        await center.CallAsync(save);
+        var live = Summary();
+        Assert.Equal(new[] { "data.read","data.write" },live.Capabilities);
+        Assert.Equal(live.Capabilities,live.AvailableCapabilities);
+        await center.ApplyAsync(Request(center,key,"disable"));
+        var disabled = Summary();
+        Assert.False(disabled.Running);
+        Assert.Equal(live.Capabilities,disabled.Capabilities);
+        Assert.Empty(disabled.AvailableCapabilities);
+        Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.CallAsync(save))).Code);
+        Assert.Equal("第一章",center.Export(key).Text);
+        await center.ApplyAsync(Request(center,key,"uninstall"));
+        var removed = Summary();
+        Assert.Empty(removed.Capabilities);
+        Assert.Empty(removed.AvailableCapabilities);
+        Assert.Null(removed.Installation.Digest);
+        Assert.Equal("第一章",center.Export(key).Text);
+        Assert.Equal(removed.Installation.ReceiptCount,Summary().Installation.ReceiptCount);
+
+        await center.ApplyAsync(Choose(center,Make("notes","1.1.0",scopes:["data.read"])));
+        var again = Summary();
+        Assert.Equal(new[] { "data.read" },again.AvailableCapabilities);
+        var reader = await center.OpenAsync(key);
+        Assert.Equal("第一章",(await center.CallAsync(new AppCall(key,reader.Generation,reader.Token,"data.read"))).Text);
+        var denied = new AppCall(key,reader.Generation,reader.Token,"data.write",
+            new DraftEdit("第二章",1,reader.Generation));
+        Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.CallAsync(denied))).Code);
+        await center.ApplyAsync(Choose(center,Make("notes","1.2.0",scopes:[])));
+        var noScopes = Summary();
+        Assert.True(noScopes.Running);
+        Assert.NotNull(noScopes.Installation.Digest);
+        Assert.Empty(noScopes.Capabilities);
+        Assert.Empty(noScopes.AvailableCapabilities);
+        Assert.Equal("第一章",center.Export(key).Text);
+    }
+
     [Fact]
     public async Task A35A36_AuthorityNeverFollowsTheEpochAlone()
     {

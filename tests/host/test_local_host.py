@@ -354,6 +354,9 @@ class LocalHost(unittest.TestCase):
         self.start()
         current = self.status(ka)
         self.assertEqual((current["state"],current["latest"]["action"]),("repair","damage"))
+        # S-2, T-14. The working recovery copy is not the installed package.
+        self.assertEqual(self.app(ka)["capabilities"], [])
+        self.assertEqual(self.app(ka)["availableCapabilities"], [])
         self.assertEqual(self.export(ka),"第一章")
         self.assertEqual(self.apply(ka,"restore")["phase"],"applied")
         self.assertEqual(self.status(ka)["generation"],older["generation"]+1)
@@ -365,10 +368,16 @@ class LocalHost(unittest.TestCase):
         a = self.samples()[0]
         key = self.install(a)
         self.save(self.session(key))
+        declared = self.app(key)["capabilities"]
+        self.assertEqual(declared, ["data.read","data.write"])
+        self.assertEqual(self.app(key)["availableCapabilities"], declared)
         self.assertEqual(self.apply(key,"disable")["phase"],"applied")
         for _ in range(2):
             self.restart()
             self.assertEqual(self.status(key)["state"],"disabled")
+            self.assertEqual(self.app(key)["capabilities"], declared)
+            self.assertEqual(self.app(key)["availableCapabilities"], [])
+            self.assertEqual(self.export(key), "第一章")
             self.request("/api/open/"+key,expected=409)
         self.assertEqual(self.apply(key,"enable")["generation"],2)
         old = self.session(key)
@@ -377,6 +386,8 @@ class LocalHost(unittest.TestCase):
         for _ in range(2):
             self.restart()
             self.assertEqual(self.status(key)["state"],"removed")
+            self.assertEqual(self.app(key)["capabilities"], [])
+            self.assertEqual(self.app(key)["availableCapabilities"], [])
             registry = read_json(self.directory / key / "registry.json")
             self.assertIsNone(registry["active"])
             self.assertIsNone(registry["recovery"])
@@ -384,6 +395,7 @@ class LocalHost(unittest.TestCase):
         self.assertEqual(self.install(a),key)
         self.assertEqual(self.status(key)["generation"],3)
         after = self.app(key)
+        self.assertEqual(after["availableCapabilities"], declared)
         self.assertEqual(self.request("/api/actions",remove),receipt)
         self.assertEqual(self.save(old,"迟到",revision=1,expected=403)["code"],"DENIED")
         self.assertEqual(self.app(key),after)

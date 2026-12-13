@@ -62,6 +62,14 @@ const row = (page,name) => page.locator('#list article').filter({has:page.getByR
 const frame = page => page.frameLocator('#surface iframe')
 const menu = (page,name) => row(page,name).getByRole('button',{name:'管理'+name}).click()
 const dialogAction = (page,name) => page.locator('#modal').getByRole('button',{name,exact:true}).click()
+const fact = (page,label) => page.locator('#body > dl').getByText(label,{exact:true})
+  .locator('xpath=following-sibling::dd[1]')
+const declared = '读取自己的数据、保存自己的数据'
+async function expectAccess(page,requested,available) {
+  await fact(page,'声明能力').waitFor()
+  assert.equal(await fact(page,'声明能力').textContent(),requested)
+  assert.equal(await fact(page,'当前可用权限').textContent(),available)
+}
 const stateFor = (run, id='dev.longe.notes') =>
   run('./lg','api','state').applications.find(item => item.id === id).installation
 
@@ -203,6 +211,9 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.equal(trialRequests,2)
   assert.equal(await page.locator('iframe').count(),0)
   await sizes(page,'management',[1440,1120,820,390,320])
+  await menu(page,'随记')
+  await expectAccess(page,declared,declared)
+  await page.keyboard.press('Escape')
   await page.locator('#runtime').click()
   await text(page,'#health','2 个运行中')
   await text(page,'#health','生命周期监督')
@@ -225,6 +236,12 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     await dialogAction(page,'停用')
     await approve(page,'停用')
     await row(page,'随记').getByText('已停用',{exact:true}).waitFor()
+    if (generation === 2) {
+      await menu(page,'随记')
+      await expectAccess(page,declared,'无')
+      await sizes(page,'disabled')
+      await page.keyboard.press('Escape')
+    }
     await row(page,'随记').getByRole('button',{name:'启用'}).click()
     await approve(page,'启用')
     await row(page,'随记').getByText('运行中').waitFor()
@@ -258,6 +275,9 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.equal(await page.locator('#list .status.running').count(),0)
   assert.equal(await page.locator('#list .status').filter({hasText:'待刷新'}).count(),2)
   await sizes(page,'connection',[1120,390,320])
+  await menu(page,'随记')
+  await expectAccess(page,declared,'待刷新')
+  await page.keyboard.press('Escape')
   await page.unroute('**/api/state')
   await page.locator('#reconnect').click()
   await page.locator('#stale').waitFor({state:'hidden'})
@@ -291,6 +311,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
   assert.equal(await page.locator('#add').isEnabled(),true)
   await menu(page,'随记')
+  await expectAccess(page,declared,'待核对')
   assert.equal(await page.locator('#body').getByRole('button',{name:'停用'}).count(),0)
   await page.keyboard.press('Escape')
   await menu(page,'待办')
@@ -305,30 +326,45 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.equal(peerDisabled.state,'disabled')
   await sizes(page,'reconcile',[1120,390,320])
 
-  // Reload with two lost replies. Only the second receipt is reachable.
+  // A-29, S-7. Hold the first receipt open until the other app has been enabled.
+  // A page lock or waiting for the whole batch before updating either row would deadlock.
   const queried = []
+  let releaseReceipt
+  const holdReceipt = new Promise(resolve => { releaseReceipt = resolve })
   await page.route('**/api/receipt/**',async route => {
     const receiptId = new URL(route.request().url()).pathname.split('/').at(-1)
     queried.push(receiptId)
-    if (receiptId === id) await route.abort('failed')
-    else await route.continue()
+    if (receiptId === id) {
+      await holdReceipt
+      return route.abort('failed')
+    }
+    return route.continue()
   })
-  await page.reload({waitUntil:'domcontentloaded'})
-  await row(page,'待办').getByRole('button',{name:'启用'}).waitFor()
-  await row(page,'随记').getByRole('button',{name:'核对'}).waitFor()
-  await text(page,'#unanswered','随记')
+  try {
+    await page.reload({waitUntil:'domcontentloaded'})
+    await row(page,'待办').getByRole('button',{name:'启用'}).waitFor()
+    const checking = row(page,'随记').getByRole('button',{name:'核对中'})
+    await checking.waitFor()
+    assert.equal(await checking.isDisabled(),true)
+    assert.equal(await page.locator('#query').isDisabled(),true)
+    assert.equal(await page.locator('#stale').isVisible(),false)
+    assert.deepEqual(queried.slice().sort(),[id,peerId].sort())
+    await page.unroute('**/api/actions')
+    await row(page,'待办').getByRole('button',{name:'启用'}).click()
+    await approve(page,'启用')
+    await row(page,'待办').getByText('运行中').waitFor()
+    assert.equal(await checking.isVisible(),true)
+    await text(page,'#unanswered','随记')
+    assert.deepEqual(queried.slice().sort(),[id,peerId].sort())
+    assert.equal(sends,1)
+    assert.equal(peerSends,1)
+  } finally {
+    releaseReceipt()
+  }
+  await row(page,'随记').getByRole('button',{name:'核对',exact:true}).waitFor()
   await text(page,'#unanswered','稍后再查')
-  assert.equal(await page.locator('#stale').isVisible(),false)
   assert.equal((await page.locator('#note').textContent()).includes('不可达'),false)
-  assert.deepEqual(queried.slice().sort(),[id,peerId].sort())
-  assert.equal(sends,1)
-  assert.equal(peerSends,1)
   await page.unroute('**/api/receipt/**')
-  await page.unroute('**/api/actions')
-  await row(page,'待办').getByRole('button',{name:'启用'}).click()
-  await approve(page,'启用')
-  await row(page,'待办').getByText('运行中').waitFor()
-  await text(page,'#unanswered','随记')
   const afterPeer = stateFor(run,'dev.longe.tasks')
   assert.equal(afterPeer.generation,beforeTasks.generation+1)
   assert.equal(afterPeer.receiptCount,beforeTasks.receiptCount+2)
@@ -361,13 +397,26 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await menu(page,'随记')
   await dialogAction(page,'卸载')
   await approve(page,'卸载')
-  await page.locator('#tabs').getByText(/已卸载/).click()
-  await row(page,'随记').getByText('内容保留在本机').waitFor()
-  await sizes(page,'removed',[1120])
+  // S-3, A-32. Owner export is a direct read. No app load, trial or reinstallation.
+  await row(page,'随记').getByText('已保存的内容仍在本机').waitFor()
+  await sizes(page,'removed',[1120,820,390,320])
+  const removed = stateFor(run)
+  const beforeExport = {loads:managementReads.length,trials:trialRequests}
+  const directDownload = page.waitForEvent('download')
+  const exportButton = row(page,'随记').getByRole('button',{name:'导出数据',exact:true})
+  await exportButton.focus()
+  await page.keyboard.press('Enter')
+  const exported = await directDownload
+  assert.equal(exported.suggestedFilename(),'dev.longe.notes.txt')
+  assert.equal(readFileSync(await exported.path(),'utf8'),'第一章')
+  assert.equal(await page.locator('#modal').isVisible(),false)
   await menu(page,'随记')
+  await expectAccess(page,'已移除安装包','无')
   const download = page.waitForEvent('download')
   await dialogAction(page,'导出数据')
   assert.equal(readFileSync(await (await download).path(),'utf8'),'第一章')
+  assert.deepEqual({loads:managementReads.length,trials:trialRequests},beforeExport)
+  assert.deepEqual(stateFor(run),removed)
   await page.close()
   let last, again
   for (let i = 0; i < 2; i++) {
@@ -400,6 +449,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     alreadyUpMs:second.ms,restartMs:again.ms,externalRequests:outside.length,
     managementAppLoads:initialLoads,upgradeCalls:sends,applications:2,trialRequests,keyboardCancel:true,
     stateReadRecovery:true,independentReconciliation:true,restoredRequests:queried.length,peerDisableCalls:peerSends,
+    directOwnerExport:true,declaredAndAvailable:true,peerEnabledBeforeFirstReply:true,
     observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
@@ -452,6 +502,17 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   const [notes,tasks] = run('./lg','data','seed','--write').files
   await install(start,notes,'随记',true)
   await install(start,tasks,'待办')
+  // S-3. Never offer an export for a record that has not been saved.
+  await menu(start,'待办')
+  await dialogAction(start,'卸载')
+  await approve(start,'卸载')
+  await row(start,'待办').getByText('尚无内容').waitFor()
+  assert.equal(await row(start,'待办').getByRole('button',{name:'导出数据'}).count(),0)
+  await menu(start,'待办')
+  assert.equal(await start.locator('#body').getByRole('button',{name:'导出数据'}).count(),0)
+  await start.keyboard.press('Escape')
+  await selectFile(start,tasks,'重新安装「待办」',row(start,'待办').getByRole('button',{name:'重装'}))
+  await approve(start,'重新安装')
   await writeNote(start,'第一章')
   const key = run('./lg','api','state').applications.find(a => a.id === 'dev.longe.notes').key
   const dirA = join(dir,'profile/applications',key)
@@ -504,6 +565,7 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   await row(rescue,'随记').getByText('需修复').waitFor()
   await row(rescue,'待办').getByText('运行中').waitFor()
   await menu(rescue,'随记')
+  await expectAccess(rescue,'无可核验的安装包','无')
   assert.equal(await rescue.getByRole('button',{name:/恢复到/}).count(),0)
   const download = rescue.waitForEvent('download')
   await dialogAction(rescue,'导出数据')

@@ -7,8 +7,10 @@ using Cordis;
 namespace Longe.Core;
 
 public sealed record AppLabel(string Identity, string Name);
+// T-14, T-15. Capabilities is the verified declaration (when a package is installed).
+// AvailableCapabilities is an observation for the owner, never a credential.
 public sealed record AppSummary(string Key, string Id, string Name, string[] Capabilities,
-    HostState Installation, bool Running, string? Problem);
+    HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities);
 public sealed record CenterView(string View, AppSummary[] Applications, RuntimeView Runtime,
     bool PreviousContent, string? Diagnostic);
 public sealed record Preview(string Key, ApplicationManifest Application, string Publisher, string Fingerprint,
@@ -151,6 +153,17 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         }
     }
 
+    // S-3, R-7. The directory can still hold an earlier generation during a handoff.
+    // Report only the provider that can serve this exact installation.
+    private AppLease? CurrentLease(string key, Slot slot, HostState state)
+    {
+        if (unavailable || state is not { State:"active", Pending:null } ||
+            slot.Handle is not { IsActive:true }) return null;
+        var lease = runtime.Lookup(key);
+        return lease != null && lease.Info.Key == key && lease.Info.Generation == state.Generation ?
+            lease : null;
+    }
+
     public CenterView State()
     {
         var summary = new List<AppSummary>();
@@ -160,12 +173,10 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
             try
             {
                 var slot = Resolve(pair.Key);
-                var state = slot.Service.State();
-                var meta = slot.Service.Description();
-                var running = state.State == "active" && state.Pending == null &&
-                    runtime.Lookup(pair.Key)?.Info.Generation == state.Generation;
+                var state = slot.Service.Describe(out var meta);
+                var lease = CurrentLease(pair.Key,slot,state);
                 summary.Add(new AppSummary(pair.Key,slot.Label.Identity.Split('@')[0],meta?.Name ?? slot.Label.Name,
-                    meta?.Capabilities ?? [],state,running,slot.Problem));
+                    meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? []));
             }
             catch (Exception error) when (BadFile(error) || error is HostError) { broken = true; }
         }
@@ -302,9 +313,9 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         try
         {
             var active = slot.Service.Active();
-            var lease = runtime.Lookup(key);
-            if (lease == null || lease.Info.Generation != slot.Service.State().Generation) throw new HostError("NO_APP");
-            return new OpenedApplication(key,active.Html,active.Version,lease.Info.Generation,lease.Token,lease.Capabilities);
+            var lease = CurrentLease(key,slot,slot.Service.State()) ?? throw new HostError("NO_APP");
+            return new OpenedApplication(key,active.Html,active.Version,lease.Info.Generation,lease.Token,
+                lease.Capabilities.ToArray());
         }
         finally { slot.Gate.Release(); }
     }
@@ -318,8 +329,8 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         await slot.Gate.WaitAsync();
         try
         {
-            var lease = runtime.Lookup(input.Key);
             var state = slot.Service.State();
+            var lease = CurrentLease(input.Key,slot,state);
             var authorized = Lifecycle.CanCall(lease != null && input.Token is { Length:64 } &&
                     CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(lease.Token),Encoding.ASCII.GetBytes(input.Token)),
                 lease?.Info.Key == input.Key,lease?.Info.Generation == input.Generation && state.Generation == input.Generation,

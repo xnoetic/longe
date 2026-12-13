@@ -76,7 +76,7 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 58)
+    passed = check_trx("host.trx", 59)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
     binding = {row.attrib["testName"] for row in records
                if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
@@ -129,6 +129,7 @@ def browser():
     evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
     require = {"applications": 2, "keyboardCancel": True, "upgradeCalls": 1,
                "stateReadRecovery": True, "independentReconciliation": True, "restoredRequests": 2, "peerDisableCalls": 1,
+               "directOwnerExport": True, "declaredAndAvailable": True, "peerEnabledBeforeFirstReply": True,
                "externalRequests": 0, "managementAppLoads": 0, "observedGenerations": [8, 9, 10]}
     rescue = {"scriptFailureBeforeReady": True, "preservedDraft": True, "allowExport": True,
               "readOnly": True, "externalRequests": 0, "refused": "NOT_READY"}

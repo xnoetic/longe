@@ -9,11 +9,14 @@ const labels = { active:'已启用', disabled:'已停用', removed:'已卸载', 
 const scopes = { 'data.read':'读取自己的数据', 'data.write':'保存自己的数据' }
 const phases = { probing:'正在试启动', draining:'正在停止', checking:'正在检查', applied:'已生效', failed:'未生效', reconciling:'待核对' }
 const permissions = arr => arr.map(name => scopes[name] || name).join('、') || '无需数据权限'
+// T-14..T-16. A user's export is independent of the app's ability to read its data.
+const canExport = state => state.data.readable && state.data.saved
 const nextId = () => crypto.randomUUID().replaceAll('-','')
 let token, snapshot, busy = false, errors = {}, filter = 'installed', current = 'library', active
 // R-5, S-4/S-7. Reconcile lost replies by application. Persist identifiers only.
 const unanswered = new Map()
-let sequence = 0, navigationId = 0, stateUnavailable = false, queryDelayed = false
+const checking = new Map(), delayed = new Map()
+let sequence = 0, navigationId = 0, stateUnavailable = false, detailView
 const message = code => errors[code] || '暂时无法确认结果，请检查本机服务。'
 const failure = code => Object.assign(new Error(message(code)),{ code })
 const offered = (app, action) => app.installation.actions.find(choice => choice.allowed && choice.action === action)
@@ -83,6 +86,9 @@ function report(error) {
   } else notice(message(error.code),true)
 }
 function stopped(error) {
+  // A late response from a different receipt must not reopen an expired session.
+  token = null
+  sequence++
   disconnect()
   el('modal').close()
   el('layout').hidden = true
@@ -94,6 +100,7 @@ function stopped(error) {
   el('command').hidden = false
 }
 function modal(label,content,actions = []) {
+  detailView = null
   el('heading').textContent = label
   el('body').replaceChildren(...content)
   el('dialogError').hidden = true
@@ -134,11 +141,23 @@ function outstanding() {
 function renderPending() {
   const requests = outstanding()
   el('pending').hidden = !requests.size
-  el('query').disabled = busy
+  const allChecking = requests.size > 0 && [...requests].every(([key,id]) => checking.get(key) === id)
+  const retry = [...requests].some(([key,id]) => delayed.get(key) === id)
+  el('query').disabled = busy || allChecking
+  el('query').textContent = allChecking ? '核对中' : '查询结果'
   const subject = snapshot.applications.find(a => requests.has(a.key))
   const summary = requests.size > 1 ? requests.size+' 个应用的操作结果待核对。'
     : subject ? '「'+subject.name+'」的操作结果待核对。' : '上次操作的结果待核对。'
-  el('unanswered').textContent = summary+(queryDelayed ? '暂未收到结果，请稍后再查。' : '无需重复操作。')
+  el('unanswered').textContent = summary+(retry ? '暂未收到结果，请稍后再查。' : '无需重复操作。')
+}
+function checkButton(app,fromDetail = false) {
+  const inProgress = checking.has(app.key)
+  const b = button(inProgress ? '核对中' : fromDetail ? '查询结果' : '核对',() => {
+    if (fromDetail) close()
+    return query(app.key)
+  },'secondary')
+  b.disabled = inProgress
+  return b
 }
 // A-29. The latest state read measures connectivity. A lost write response is not a failed read.
 function renderConnection() {
@@ -180,6 +199,7 @@ function draw() {
   pageTitle(isList ? '应用管理' : isHealth ? '运行状态' : active.name)
   if (isList) renderList()
   if (isHealth) renderRuntime()
+  if (detailView && el('modal').open) refreshDetail()
 }
 function renderList() {
   const apps = snapshot.applications
@@ -198,7 +218,8 @@ function renderList() {
   el('list').replaceChildren(...list.map(app => {
     const row = node('article',null,'row'), state = app.installation
     const title = node('div',null,'meta')
-    const caption = state.state === 'removed' ? (state.data.saved ? '内容保留在本机' : '已移除安装包') :
+    const caption = state.state === 'removed' ?
+      (!state.data.readable ? '无法读取已保存的内容' : state.data.saved ? '已保存的内容仍在本机' : '尚无内容') :
       [state.publisher,state.version].filter(Boolean).join(' · ')
     title.append(node('h3',app.name),node('p',caption))
     const status = waiting(app) ? '待核对' : stateUnavailable ? '待刷新' : app.problem ? '启动失败' :
@@ -206,7 +227,7 @@ function renderList() {
     row.append(glyph(app),title,node('span',status,'status ' + (stateUnavailable ? '' : activeEntry(app) ? 'running' :
       state.diagnostic || app.problem ? 'bad' : '')))
     let primary
-    if (waiting(app)) primary = button('核对',() => query(app.key),'secondary')
+    if (waiting(app)) primary = checkButton(app)
     else if (activeEntry(app)) primary = button('打开',() => openApp(app),'secondary')
     else if (offered(app,'enable')) primary = button('启用',() => confirmAction(app,offered(app,'enable')),'secondary')
     else if (state.state === 'removed') primary = button('重装',() => choose(app.key),'secondary')
@@ -214,7 +235,12 @@ function renderList() {
     const menu = button(null,() => detail(app),'icon')
     menu.append(icon('more'))
     menu.setAttribute('aria-label','管理' + app.name)
-    row.append(primary,menu)
+    // S-3. Let the owner take a copy even if the publisher is no longer available.
+    if (state.state === 'removed' && canExport(state)) {
+      const actions = node('div',null,'retained')
+      actions.append(button('导出数据',() => exportData(app),'secondary'),primary)
+      row.append(actions,menu)
+    } else row.append(primary,menu)
     return row
   }))
   if (!list.length && apps.length) el('list').append(node('p',term ? '没有匹配的应用' : '当前没有已安装的应用'))
@@ -258,21 +284,45 @@ async function exportData(app) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(url),2000)
 }
+// S-3, S-4. Only a read-only detail follows cross-window changes. A confirmation
+// keeps the revision the person actually reviewed and may be rejected as stale.
+function detailRevision(app) {
+  return JSON.stringify([app,stateUnavailable,unanswered.get(app.key),checking.get(app.key),snapshot.view])
+}
+function refreshDetail() {
+  const app = snapshot.applications.find(item => item.key === detailView.key)
+  if (!app) { close(); return }
+  if (detailView.revision === detailRevision(app)) return
+  const body = el('body')
+  const expanded = [...body.querySelectorAll('details[open] summary')].map(x => x.textContent)
+  const focused = body.contains(document.activeElement) ? document.activeElement.textContent : null
+  detail(app)
+  for (const title of body.querySelectorAll('summary')) {
+    if (expanded.includes(title.textContent)) title.parentNode.open = true
+  }
+  if (focused) [...body.querySelectorAll('button,summary')].find(x => x.textContent === focused)?.focus()
+}
 function detail(app) {
   const s = app.installation
-  const facts = [rows([['状态',waiting(app) ? '待核对' : stateUnavailable ? '待刷新' : app.running ? '运行中' : labels[s.state]],['当前版本',s.version],
-    ['发布者',s.publisher],['数据',s.data.readable ? (s.data.saved ? '已保存在本机' : '尚无内容') : '无法读取'],
-    ['权限',s.state === 'removed' ? '已失效' :
-      ['diagnostics','repair','fresh'].includes(s.state) ? '未启用' : permissions(app.capabilities)]])]
+  const unknown = stateUnavailable ? '待刷新' : waiting(app) ? '待核对' : null
+  const status = unknown ?? (app.problem ? '启动失败' : app.running ? '运行中' : labels[s.state])
+  const declared = s.digest != null ? permissions(app.capabilities) :
+    s.state === 'removed' ? '已移除安装包' : '无可核验的安装包'
+  // R-7. Never infer live access from a declaration or an old state response.
+  const available = unknown ?? (app.availableCapabilities.length ? permissions(app.availableCapabilities) : '无')
+  const facts = [rows([['状态',status],['当前版本',s.version],['发布者',s.publisher],
+    ['数据',s.data.readable ? (s.data.saved ? '已保存在本机' : '尚无内容') : '无法读取'],
+    ['声明能力',declared],['当前可用权限',available]])]
   if (s.diagnostic || app.problem) facts.push(node('p', message(app.problem || s.diagnostic),'warning'))
-  const last = s.pending || s.latest
+  const pendingId = unanswered.get(app.key)
+  const last = pendingId ? { phase:'reconciling',requestId:pendingId } : s.pending || s.latest
   if (last) facts.push(more('最近操作',[['动作',actionNames[last.action]],['结果',phases[last.phase]],
     ['目标版本',last.targetVersion],['安装代次',last.generation],['请求号',last.requestId,true]]))
   facts.push(identity(app.id,s.fingerprint,s.digest))
   const options = node('div',null,'split')
-  if (s.data.readable && s.data.saved) options.append(button('导出数据',() => exportData(app)))
+  if (canExport(s)) options.append(button('导出数据',() => exportData(app)))
   if (waiting(app)) {
-    options.append(button('查询结果',() => { close(); return query(app.key) },'secondary'))
+    options.append(checkButton(app,true))
   } else if (snapshot.view !== 'diagnostics') {
     for (const action of ['disable','enable','restore','uninstall']) {
       const offer = offered(app,action)
@@ -285,13 +335,14 @@ function detail(app) {
   }
   facts.push(options)
   modal(app.name,facts)
+  detailView = { key:app.key,revision:detailRevision(app) }
 }
 function confirmAction(app,choice) {
   if (!choice || waiting(app) || busy) return
   const s = app.installation
   const reasons = {
     disable:'关闭应用入口并撤销当前调用权限。已保存的内容和安装包留在本机。',
-    uninstall:'移除安装包、运行入口和当前权限。已保存的内容保留在本机，重装后仍可使用。',
+    uninstall:'移除安装包、运行入口和当前权限。已保存的内容保留在本机，可从「已卸载」直接导出。',
     restore:'使用已核验的本机副本恢复到 '+choice.targetVersion+'。保留已保存的内容，旧权限继续失效。',
     enable:'重新核验安装包并启用应用。之前窗口的调用凭据仍然失效。'
   }
@@ -325,7 +376,7 @@ async function preview(file) {
     const app = review.application, text = actionNames[review.action]
     const facts = [node('p','签名验证通过。请核对这份本机安装包。'),
       rows([['发布者',review.publisher],['版本',review.currentVersion ? review.currentVersion+' → '+app.version : app.version],
-        ['来源',file.name],['权限',permissions(app.capabilities)]]),
+        ['来源',file.name],['声明能力',permissions(app.capabilities)]]),
       identity(app.packageId,review.fingerprint,review.digest)]
     if (review.action !== 'install') facts.push(node('p','保留已有数据。当前窗口的凭据将在切换后失效。'))
     const change = { action:review.action, digest:review.digest, generation:review.generation,
@@ -335,9 +386,14 @@ async function preview(file) {
   } catch (e) {
     modal('无法添加应用',[node('p',message(e.code))],[button('取消',close,'secondary'),
       button('重新选择',() => { close(); choose(expectedKey) },'primary')])
-  } finally { busy = false }
+  } finally {
+    busy = false
+    el('first').disabled = el('add').disabled = false
+    renderPending()
+  }
 }
 function remember(key,requestId) {
+  delayed.delete(key)
   if (requestId) unanswered.set(key,requestId)
   else unanswered.delete(key)
   if (unanswered.size) {
@@ -346,14 +402,19 @@ function remember(key,requestId) {
   } else sessionStorage.removeItem(pendingKey)
   renderPending()
 }
-function completed(key,requestId,receipt) {
+function completed(key,requestId,receipt,queried = false) {
   if (receipt.requestId !== requestId || !['applied','failed'].includes(receipt.phase)) return
   if (unanswered.get(key) === requestId) remember(key,null)
-  filter = 'installed'
-  el('search').value = ''
-  const app = snapshot.applications.find(item => item.key === key)
-  if (receipt.phase === 'applied') notice((app ? '「'+app.name+'」' : '')+'已'+actionNames[receipt.action]+'。')
-  else notice(message(receipt.code),true)
+  if (!queried && receipt.phase === 'applied') {
+    filter = receipt.action === 'uninstall' ? 'removed' : 'installed'
+    el('search').value = ''
+  }
+  // S-4. A background answer cannot navigate away from another app's confirmation.
+  if (!queried || (!busy && !el('modal').open && current === 'library')) {
+    const app = snapshot.applications.find(item => item.key === key)
+    if (receipt.phase === 'applied') notice((app ? '「'+app.name+'」' : '')+'已'+actionNames[receipt.action]+'。')
+    else notice(message(receipt.code),true)
+  }
   changes.postMessage('changed')
 }
 // R-2, A-12. This channel has no network adapter and no app token. It operates exclusively
@@ -470,7 +531,6 @@ async function commit(input) {
       input.trial = { stamp:copy.stamp, ready:await runTrial(copy) }
     }
     // Only this request can publish an installation. A missing response must be reconciled.
-    queryDelayed = false
     notice()
     remember(input.key,input.change.requestId)
     const receipt = await api('actions',input)
@@ -488,26 +548,34 @@ async function commit(input) {
     await refresh()
   }
 }
+// A-29 / S-7. A read never takes the page's submission lock. Render each result as
+// it arrives, even when a different app's receipt is still waiting on the network.
+async function queryOne(key,id) {
+  try {
+    const receipt = await api('receipt/'+key+'/'+id)
+    if (outstanding().get(key) === id) completed(key,id,receipt,true)
+  } catch (error) {
+    if (error.code === 'UNAUTHORIZED') throw error
+    if (outstanding().get(key) === id) {
+      delayed.set(key,id)
+      if (error.code !== 'OFFLINE' && !busy && !el('modal').open) report(error)
+    }
+  } finally {
+    if (checking.get(key) === id) checking.delete(key)
+  }
+  await refresh()
+}
 async function query(onlyKey) {
   if (busy) return
-  const entries = [...outstanding()].filter(([key]) => !onlyKey || onlyKey === key)
+  const entries = [...outstanding()].filter(([key]) => (!onlyKey || onlyKey === key) && !checking.has(key))
   if (!entries.length) return
-  busy = true
-  renderPending()
-  try {
-    // One unavailable receipt must not hide a completed request for a different app.
-    const answers = await Promise.allSettled(entries.map(([key,id]) => api('receipt/'+key+'/'+id)))
-    for (const [i,result] of answers.entries()) {
-      if (result.status === 'fulfilled') completed(...entries[i],result.value)
-    }
-    queryDelayed = answers.some(result => result.status === 'rejected' && result.reason.code === 'OFFLINE')
-    const error = answers.find(result => result.status === 'rejected' && result.reason.code !== 'OFFLINE')
-    if (error) report(error.reason)
-  } finally {
-    busy = false
-    renderPending()
-    await refresh()
+  for (const [key,id] of entries) {
+    delayed.delete(key)
+    checking.set(key,id)
   }
+  renderPending()
+  if (current === 'library') renderList()
+  await Promise.all(entries.map(([key,id]) => queryOne(key,id)))
 }
 function disconnect() {
   if (!active) return
@@ -563,6 +631,7 @@ async function openApp(app) {
   draw()
 }
 async function refresh() {
+  if (!token) return
   const id = ++sequence
   let data
   try { data = await api('state') }
@@ -607,7 +676,7 @@ async function start() {
     } catch { sessionStorage.removeItem(pendingKey) }
   }
   await refresh()
-  if (unanswered.size) await query()
+  if (unanswered.size) query().catch(report)
 }
 el('manage').onclick = el('back').onclick = () => { navigate('library'); refresh().catch(report) }
 el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
@@ -620,7 +689,7 @@ el('exportOld').onclick = () => exportData(null).catch(report)
 el('dismiss').onclick = close
 el('modal').oncancel = e => { if (busy) e.preventDefault() }
 function autoRefresh() {
-  if (!busy && snapshot && !el('modal').open) refresh().catch(report)
+  if (!busy && snapshot && (!el('modal').open || detailView)) refresh().catch(report)
 }
 window.addEventListener('focus',autoRefresh)
 changes.onmessage = autoRefresh

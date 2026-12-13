@@ -96,7 +96,11 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             intent.Operation : intent.Operation with { Phase="reconciling" };
     }
 
-    public HostState State(VerifiedPackage? selected = null)
+    public HostState State(VerifiedPackage? selected = null) => Describe(out _,selected);
+
+    // S-3, R-6. Resolve both installation and declarations from one registry read.
+    // A recovery copy is a candidate, never the installed package's declaration.
+    internal HostState Describe(out ApplicationManifest? manifest, VerifiedPackage? selected = null)
     {
         lock (gate)
         {
@@ -104,6 +108,7 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             var draft = Content();
             var data = new DataSummary(draft != null,draft?.Revision > 0);
             var pkg = r == null ? null : Installed(r);
+            manifest = pkg?.Application;
             var invalid = r == null || draft == null ||
                 (r.State == "active" && pkg == null && r.Pending == null);
             var offers = Actions.Select(action => invalid ?
@@ -139,15 +144,6 @@ public sealed partial class HostService(string home, PackageSource source, IStar
     internal VerifiedPackage Active()
     {
         lock (gate) return RequireActive(Required());
-    }
-
-    internal ApplicationManifest? Description()
-    {
-        lock (gate)
-        {
-            var record = Snapshot();
-            return record == null ? null : (Installed(record) ?? Recovery(record))?.Application;
-        }
     }
 
     // S-3. Export belongs to the local owner. It is independent of both the installation and
