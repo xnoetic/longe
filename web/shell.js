@@ -759,8 +759,9 @@ function tabFor(page) {
   select.title = name
   select.append(glyph(page),node('span',name,'truncate'))
   mark(select,active===page)
+  // The outline offers the side panel, the filled half says a page is already there.
   if (workspace.side && !choosing && companion===page) {
-    select.append(icon('pair'))
+    select.append(icon('beside'))
     select.setAttribute('aria-label',name+'，在辅助栏')
   }
   tab.append(select,namedIcon('close','关闭'+name+'的页面',() => requestClose(page)))
@@ -785,6 +786,9 @@ function renderPages() {
   const opened = el('opened')
   const tabs = workspace.tabs && hasPages
   el('showPages').hidden = !hasPages
+  el('pageCount').textContent = pages.size
+  el('showPages').title = '已打开的页面，'+pages.size+' 个'
+  el('showPages').setAttribute('aria-label',el('showPages').title)
   el('toggleSide').hidden = !workspace.side && !companion && !choices.length
   el('shortcuts').hidden = !usable.length
   el('sideHead').hidden = !workspace.side
@@ -814,7 +818,7 @@ function renderPages() {
     if (displays(side,app)) {
       main.title = app.name+'，在辅助栏'
       main.setAttribute('aria-label',main.title)
-      main.append(icon('pair'))
+      main.append(icon('beside'))
     } else if (!displays(active,app))
       line.append(namedIcon('pair','在辅助栏打开'+app.name,() => openApp(app,true)))
     return line

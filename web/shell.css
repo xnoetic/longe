@@ -145,7 +145,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #workbar h1 { margin:0 8px;font-weight:var(--strong) }
 #sideTitle { font-size:.95rem;flex:1;gap:8px;margin-left:4px }
 #sideHead { gap:0 }
-#promote { color:var(--muted);font-size:var(--small);padding:0 8px;flex:none }
+#promote,#pickSide { color:var(--muted);font-size:var(--small);min-width:44px;padding:0 8px;flex:none }
 .utility { margin-left:auto;gap:0;flex:none }
 /* Only collapsed panels need an opening control in the main toolbar. */
 #workbar:has(#toggleNav[aria-expanded=true]) #back,#toggleSide[aria-expanded=true] { display:none }
@@ -159,11 +159,15 @@ body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--so
 .place .placeName svg { width:15px;height:15px }
 .place .icon svg { width:16px;height:16px }
 .place .icon:not(:disabled):hover { background:var(--active) }
+/* The count tells this control apart from the panel toggles next to it. */
+#showPages { width:auto;min-width:44px;padding:0 10px;gap:6px;font-size:var(--small);font-variant-numeric:tabular-nums }
 #pageList .placeName { flex:1 }
 #pageList { display:grid;gap:4px }
 @container toolbar (min-width:550px) {
   .app #workbar.has-tabs #title { position:absolute;overflow:hidden;clip-path:inset(50%);width:1px;height:1px }
   #workbar.has-tabs:not(.overflow) #showPages { display:none }
+  /* Management and status are places, not pages: a rule keeps their title out of the tab strip. */
+  #page:not(.app) #workbar.has-tabs #title { padding-right:16px;border-right:1px solid var(--control) }
 }
 @container toolbar (max-width:549.99px) {
   #opened { display:none }

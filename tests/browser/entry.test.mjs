@@ -1191,6 +1191,9 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   }
   await pair()
   assert.ok(!await at('#pickSide').isVisible())
+  // UI item 4. A filled half marks the page in the side panel. An outline offers the panel.
+  for (const list of ['#pinned','#opened'])
+    assert.equal(await at(list+' [aria-label="待办，在辅助栏"] use').getAttribute('href'),'#i-beside')
   await panelEdges('left','right')
   await image('pair-1440')
   await click('#promote')
@@ -1207,6 +1210,10 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.ok(await at('#library').isVisible() && await at(side).isVisible())
   await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
   assert.ok(await at('#pickSide').isVisible())
+  assert.equal((await at('#pickSide').innerText()).trim(),'更换')
+  // The management icon leads to management, and to nothing else.
+  assert.deepEqual(await page.evaluate(() =>
+    [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['manage','back'])
   await click('#runtime')
   assert.ok(await at('#health').isVisible() && await at(side).isVisible())
   await at('#pinned .appLink').getByText('随记',{exact:true}).click()
@@ -1323,6 +1330,8 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
 
   for (const width of [1120,940,939,760,759,390,320]) {
     await page.setViewportSize({width,height:844})
+    // The resize event arrives with the next frame. Measure the layout it produced, not the one before it.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     await page.waitForFunction(width => document.querySelector('#layout').classList.contains('stack')===(width<760)
       && document.querySelector('#rail').hidden===(width<940),width)
     await pair()
@@ -1415,6 +1424,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))
   await click('#showPages')
   assert.equal(await at('#pageList .placeName').count(),5)
+  assert.equal(await at('#pageCount').textContent(),'5')
   await anchored('#showPages','#pagesMenu')
   await image('pages-820')
   await at('#pageList .placeName').filter({hasText:'待办'}).click()

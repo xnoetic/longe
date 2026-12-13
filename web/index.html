@@ -21,6 +21,8 @@
     <symbol id="i-right" viewBox="0 0 24 24"><rect x="2.75" y="4" width="18.5" height="16" rx="3"/><path d="M15 4v16M18 8v.1M18 11v.1"/></symbol>
     <symbol id="i-below" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M10 17h4"/></symbol>
     <symbol id="i-pair" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></symbol>
+    <symbol id="i-beside" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4h6a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-6z" fill="currentColor"/></symbol>
+    <symbol id="i-adjust" viewBox="0 0 24 24"><path d="M4 8h8m6 0h2M4 16h2m6 0h8"/><circle cx="15" cy="8" r="3"/><circle cx="9" cy="16" r="3"/></symbol>
     <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="18" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3m8 0h3a1 1 0 0 0 1-1v-3"/></symbol>
     <symbol id="i-done" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
@@ -57,10 +59,10 @@
         <button class="icon" id="back" aria-label="返回应用管理" title="返回应用管理" hidden><svg aria-hidden="true"><use href="#i-apps"/></svg></button>
         <h1 id="title" tabindex="-1">应用管理</h1>
         <div id="opened" role="group" aria-label="已打开的页面" hidden></div>
-        <button class="icon" id="showPages" title="已打开的页面" aria-label="已打开的页面" aria-haspopup="dialog" popovertarget="pagesMenu" hidden><svg aria-hidden="true"><use href="#i-alternate"/></svg></button>
+        <button class="icon" id="showPages" title="已打开的页面" aria-label="已打开的页面" aria-haspopup="dialog" popovertarget="pagesMenu" hidden><svg aria-hidden="true"><use href="#i-alternate"/></svg><span id="pageCount" aria-hidden="true"></span></button>
         <div class="utility">
           <button class="icon" id="reload" aria-label="刷新运行状态" title="刷新运行状态" hidden>刷新</button>
-          <button class="icon" id="arrange" aria-label="布局" title="布局" popovertarget="settings" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-layout"/></svg></button>
+          <button class="icon" id="arrange" aria-label="布局" title="布局" popovertarget="settings" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-adjust"/></svg></button>
         </div>
         <button class="icon" id="toggleSide" aria-label="展开辅助栏" title="展开辅助栏" aria-controls="sideHead sideChoices" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-pair"/></svg></button>
       </header>
@@ -107,7 +109,7 @@
     <header id="sideHead" hidden>
       <h2 id="sideTitle" tabindex="-1">辅助栏</h2>
       <button id="promote" hidden>移到主区</button>
-      <button class="icon" id="pickSide" aria-label="更换并排应用" title="更换并排应用" hidden><svg aria-hidden="true"><use href="#i-apps"/></svg></button>
+      <button id="pickSide" aria-label="更换并排应用" title="更换并排应用" hidden>更换</button>
       <button class="icon" id="hideSide" aria-expanded="true" aria-label="收起辅助栏" title="收起辅助栏"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
     </header>
     <section id="sideChoices" aria-label="选择并排应用" hidden></section>
