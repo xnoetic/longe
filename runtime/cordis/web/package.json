@@ -23,5 +23,8 @@
     "react-dom": "18.3.1",
     "use-sync-external-store": "1.4.0",
     "zustand": "4.4.7"
+  },
+  "devDependencies": {
+    "vitest": "4.1.11"
   }
 }

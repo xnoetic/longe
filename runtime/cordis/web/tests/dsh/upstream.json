@@ -1,0 +1,15 @@
+{
+  "repository": "deepseek-ai/deepseek-harness",
+  "commit": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
+  "source": "scripts/",
+  "files": {
+    "cordis-access-error.spec.ts": "9f1520cc32bf8d8358c25433d84e84bb0bc33017",
+    "cordis-config-access.spec.ts": "02c5515aab3bfef3ff037fcfb5695f0bb2c409d9",
+    "cordis-core-emit.spec.ts": "bfe5f35be4ece053b83cb996b9590fab1207b2ae",
+    "cordis-core-events-removal.spec.ts": "1668efe30faf647d555ca26d534b88c79c1e96dc",
+    "cordis-core-lifecycle.spec.ts": "21c698d1a3f56fb0accff741717fa53a6a23248d",
+    "cordis-core-rc12.spec.ts": "ef6a8e95642a0a97f23053fc79a78bf6752246ff",
+    "cordis-timer.spec.ts": "f2eb2583524e1f0c306561888a42f83db8dc5dcd",
+    "LICENSE": "c1f7a78e89e4e4dc7b86664c3b3c76eb5eee1785"
+  }
+}
