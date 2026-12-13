@@ -21,7 +21,7 @@
 }
 ```
 
-`journal.html` 可从[随记的页面](../tests/applications/notebook/note.html)改起。另一种数据结构和操作方式见[待办](../tests/applications/tasks/tasks.html)。文档从 `<!doctype html>` 开始，样式和脚本写在文件内。不要引用外部资源。使用普通 HTML 文本输出，避免把用户正文作为 HTML 解释。
+`journal.html` 可从[随记的页面](../tests/applications/notebook/note.html)改起。另一种数据结构和操作方式见[待办](../tests/applications/tasks/tasks.html)。文档从 `<!doctype html>` 开始，样式和脚本写在文件内。不要引用外部资源。表单直接提交会被拦截，按钮和键盘操作都应调用应用 API。使用普通 HTML 文本输出，避免把用户正文作为 HTML 解释。
 
 | 字段 | 当前约束 | 改动的影响 |
 | --- | --- | --- |
@@ -48,19 +48,27 @@
 
 Host 通过独立页面通道暴露 `window.Longe`。当前每个应用的私有内容是一段最长 24,000 个 UTF-16 代码单元的文本和一个修订号。保存时提交上次读到的修订，处理拒绝后再决定是否重读。
 
+加载完页面和必要数据后，调用 `window.Longe.ready()`。只含静态内容的页面可不调用。下例放在应用页面的内联模块脚本中。
+
 ```js
-const { text, revision } = await window.Longe.read()
-try {
-  const saved = await window.Longe.save(text + '\n今天', revision)
-  console.log(saved.revision)
-} catch (error) {
-  // 保留用户尚未保存的文字，不用新修订静默覆盖另一个窗口。
-  console.warn(error.message)
+const editor = document.querySelector('textarea')
+const saved = await window.Longe.read()
+editor.value = saved.text
+let revision = saved.revision
+document.querySelector('button').onclick = async () => {
+  try {
+    const result = await window.Longe.save(editor.value, revision)
+    revision = result.revision
+  } catch (error) {
+    // 保留尚未保存的文字，让用户核对，不能静默覆盖。
+    document.querySelector('[role=status]').textContent = '保存失败，请先保留原文。'
+  }
 }
+window.Longe.ready()
 ```
 
 Host 持有管理会话与应用调用凭据。应用页无权指定另一个应用、修改代次或执行管理命令。管理用户能单独导出自己的数据。停用、卸载、版本替换、进程重新启动后，旧调用一律重新校验。
 
 ## 仍要证明
 
-当前试启动检查受信入口的格式、数据和 Cordis 作用域。网页里的业务脚本、长期健康、任意外部代码的进程隔离和正式签名者信任仍需独立证据。内联页面与浏览器沙箱不能替代第三方程序安全评审。商店、URL 分发、密钥轮换、跨版本迁移和真实交易均不在本机开发契约内。
+管理页在用户确认后试运行候选入口。试运行使用同一份受限页面接口，只对临时副本操作。未就绪就抛错、未收到就绪信号或副本已过时都不能使候选生效。进程重启只恢复已经确认的运行作用域，不会在后台执行应用网页。受信管理页报告就绪，Host 绑定请求、候选和原件并另行检查 Cordis 作用域。页面在就绪后的长期健康、任意外部代码的进程隔离和正式签名者信任仍需独立证据。内联页面与浏览器沙箱不能替代第三方程序安全评审。商店、URL 分发、密钥轮换、跨版本迁移和真实交易均不在本机开发契约内。
