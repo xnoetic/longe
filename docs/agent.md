@@ -30,9 +30,11 @@ Longe Agent 随桌面版交付并默认选中，不要求先装任何外部 CLI�
 
 | 用户动作 | 技能怎样工作 | 候选产物 |
 | --- | --- | --- |
-| 厘清术语 | 访谈参与者和目标，区分同名异义，记录相邻概念、边界和实例。 | `01-glossary.md`、`02-scenarios.md` |
-| 寻找反例 | 对每个概念找边界值、拒绝路径、时序冲突。遇到歧义保留候选及后果交给人。 | `03-rules.md`、`open-questions.md`，涉及 Agent 或界面时补能力和页面草案 |
-| 生成验收 | 将场景写成给定、操作、预期，生成正例、反例和回放输入。 | `06-acceptance.md` 与 `specs/`，保留规则编号和来源 |
+| [厘清术语](https://github.com/xnoetic/longe/blob/main/.agents/skills/longe-clarify-terms/SKILL.md) | 访谈参与者和目标，区分同名异义，记录相邻概念、边界和实例。 | `01-glossary.md`、`02-scenarios.md` |
+| [寻找反例](https://github.com/xnoetic/longe/blob/main/.agents/skills/longe-find-counterexamples/SKILL.md) | 对每个概念找边界值、拒绝路径、时序冲突。遇到歧义保留候选及后果交给人。 | `03-rules.md`、`open-questions.md`，涉及 Agent 或界面时补能力和页面草案 |
+| [生成验收](https://github.com/xnoetic/longe/blob/main/.agents/skills/longe-generate-acceptance/SKILL.md) | 将场景写成给定、操作、预期，生成正例、反例和回放输入。 | `06-acceptance.md` 与 `specs/`，保留规则编号和来源 |
+
+仓库里的三项技能可按需单独试用。[调用示例、离线练习与双窗验收设计](https://github.com/xnoetic/longe/blob/main/docs/m3-skills.md)说明如何从一次真实任务开始。M3 工作台接入与运行验证仍待完成。
 
 这三项是 **Longe 拟交付的用户动作**。XP 的[方法总览](https://docs.xnoetic.com/xnoetic-platform/#/method/overview)中列出的阶段名不能直接当作现成的可安装技能。首版围绕同一份[语义包](https://docs.xnoetic.com/xnoetic-platform/#/method/semantic-package)组织它们。人裁定意义，Agent 给出假设、反例和改动建议。技能没有代替用户批准的权限。
 
