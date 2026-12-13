@@ -82,7 +82,14 @@ def unit():
                if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
     if len(binding) < 5:
         raise ValueError("Missing A-33 injected service identity cases")
-    return {"passed": passed, "injectionCases": len(binding)}
+    required = {"A33_HandoffCancelsTheOldConsumerOnly",
+                "A33_HandoffSharesEventInputsWithDsh",
+                "A33_HandoffReloadsTheTrustedFileAndRestoresAfterFailure"}
+    actual = {row.attrib["testName"].split(".")[-1] for row in records
+              if row.attrib["testName"].startswith("Longe.Host.Tests.CenterScenarios.")}
+    if required - actual:
+        raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
+    return {"passed": passed, "injectionCases": len(binding), "handoff": sorted(required)}
 
 
 def formal():
@@ -120,15 +127,19 @@ def browser():
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
-    run(["python3","-B","build/check-results.py","entry.json","recovery.json","browser.xml"])
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","browser.xml"])
     for name in ("empty-1120","empty-390","management-1120","management-390","removed-1120",
                  "disabled-1120","disabled-390","removed-390",
                  "preview-1120","runtime-1120","application-390","recovery-1120","recovery-390","diagnostics-1120",
                  "reconcile-1120","reconcile-390","connection-1120","connection-390",
-                 "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390"):
+                 "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390",
+                 "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390"):
         output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
     evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
+    evidence["consumer"] = json.loads(output("consumer.json").read_bytes())
+    consumer = {"generations":[1,2],"stops":1,"staleWrite":"DENIED","peerSaved":True,
+                "listenerRemoved":True,"originalPreserved":True,"freshSaved":True,"externalRequests":0}
     # A-38 adds a third application, installed once after its first install was voided.
     require = {"applications": 3, "keyboardCancel": True, "upgradeCalls": 1,
                "stateReadRecovery": True, "independentReconciliation": True, "restoredRequests": 2, "peerDisableCalls": 1,
@@ -140,7 +151,8 @@ def browser():
               "readOnly": True, "externalRequests": 0, "refused": "NOT_READY"}
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 2):
+            or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 3):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence
@@ -161,7 +173,7 @@ def cordis():
     if (evidence["pass"] is not True or evidence["job"] != os.environ["CALLTABLE_JOB_ID"]
             or evidence["revision"] != subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
             or len(evidence["dotnet"]["projects"]) != 8 or evidence["dotnet"]["passed"] < 1205
-            or len(evidence["dotnet"]["windowsOnly"]) != 6 or evidence["dsh"] < 25
+            or len(evidence["dotnet"]["windowsOnly"]) != 6 or evidence["dsh"] < 26
             or len(evidence["vendorSpecs"]) != 14 or sum(evidence["vendorSpecs"].values()) < 93
             or evidence["consoleBrowser"] < 1):
         raise ValueError("Incomplete Cordis evidence")

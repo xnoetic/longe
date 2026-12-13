@@ -165,7 +165,8 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         if (unavailable || state is not { State:"active", Pending:null } ||
             slot.Handle is not { IsActive:true }) return null;
         var lease = runtime.Lookup(key);
-        return lease != null && lease.Info.Key == key && lease.Info.Generation == state.Generation ?
+        return lease != null && !lease.Stopping.IsCancellationRequested &&
+            lease.Info.Key == key && lease.Info.Generation == state.Generation ?
             lease : null;
     }
 

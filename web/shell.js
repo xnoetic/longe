@@ -465,6 +465,17 @@ function applicationDocument(html,nonce,checking) {
   const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
     <script>(() => {
       const pending = new Map()
+      // S-5, A-33. Cooperative cleanup belongs to this document. Host access still
+      // goes through R-7 on every call, independently of whether the page cooperates.
+      const lifetime = new AbortController()
+      function stop() {
+        if (lifetime.signal.aborted) return
+        lifetime.abort()
+        // A result in transit may already have committed. Do not label it a failed write.
+        for (const call of pending.values()) call.reject(lifetime.signal.reason)
+        pending.clear()
+      }
+      addEventListener('pagehide',stop,{once:true})
       let sequence = 0
       const available = new Promise(resolve => {
         function receive(event) {
@@ -472,6 +483,7 @@ function applicationDocument(html,nonce,checking) {
           removeEventListener('message',receive)
           const port = event.ports[0]
           port.onmessage = ({data}) => {
+            if (data.stopped === true) return stop()
             const item = pending.get(data.id)
             if (!item) return
             pending.delete(data.id)
@@ -485,6 +497,7 @@ function applicationDocument(html,nonce,checking) {
       })
       async function call(operation,text,revision) {
         const port = await available
+        if (lifetime.signal.aborted) throw new Error('DENIED')
         return new Promise((resolve,reject) => {
           const id = ++sequence
           pending.set(id,{resolve,reject})
@@ -508,6 +521,7 @@ function applicationDocument(html,nonce,checking) {
         },{ once:true })
       }
       Object.defineProperty(window,'Longe',{value:Object.freeze({
+        signal:lifetime.signal,
         ready:()=>announce(true), read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
       })})
     })()</script>`
@@ -694,15 +708,15 @@ async function openApp(app) {
   // R-7. The owner credential, the application token and the choice of target stay in Host.
   // No message can substitute a URL, an identity, another generation or a management command.
   target.bind = event => {
-    if (active !== target || target.expired || target.port || event.source !== frame.contentWindow ||
+    if (active !== target || target.port || event.source !== frame.contentWindow ||
         event.origin !== 'null' || event.data?.hello !== nonce) return
     window.removeEventListener('message',target.bind)
     const channel = new MessageChannel()
     target.port = channel.port1
     target.port.onmessage = async ({data}) => {
       if (active !== target || !Number.isSafeInteger(data?.id)) return
-      const reply = result => { if (active === target) target.port.postMessage({ id:data.id,...result }) }
-      if (target.expired) return reply({ error:'DENIED' })
+      const reply = result => { if (active === target && !target.expired) target.port.postMessage({ id:data.id,...result }) }
+      if (target.expired) return
       const operation = data.operation
       if (!['data.read','data.write'].includes(operation)) return reply({ error:'DENIED' })
       const edit = operation === 'data.write' ?
@@ -715,6 +729,8 @@ async function openApp(app) {
       } catch (error) { reply({ error:error.code || 'DENIED' }) }
     }
     frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
+    // Deactivation can win the race with the frame's first binding message.
+    if (target.expired) target.port.postMessage({stopped:true})
   }
   window.addEventListener('message',target.bind)
   frame.srcdoc = applicationDocument(payload.html,nonce,false)
@@ -743,7 +759,10 @@ async function refresh() {
   if (active && !data.applications.some(a => a.key === active.key && activeEntry(a) &&
     a.installation.generation === active.generation)) {
     // Preserve unsaved text for the owner to copy, but sever all authority to save it.
-    active.expired = true
+    if (!active.expired) {
+      active.expired = true
+      active.port?.postMessage({stopped:true})
+    }
     notice('应用已停止或版本已改变。请复制未保存的内容，再重新打开。',true)
   }
   draw()

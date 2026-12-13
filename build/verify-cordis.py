@@ -129,7 +129,10 @@ def verify():
     run("python3","-B","build/check-cordis.py")
     ci = ("npm","ci","--prefer-offline","--ignore-scripts","--no-audit","--no-fund")
     run(*ci, cwd=RUNTIME / "web")
-    parity = browser_suite("scripts/behavior.test.mjs", RUNTIME / "web", "cordis-parity.xml", 25)
+    parity = browser_suite("scripts/behavior.test.mjs", RUNTIME / "web", "cordis-parity.xml", 26)
+    if not any(case.get("name") == "A-33 shared event inputs"
+               for case in ET.parse(OUT / "cordis-parity.xml").iter("testcase")):
+        raise ValueError("Missing shared A-33 event inputs")
     specs = vendor_specs()
     libraries = dotnet_tests()
     run(*ci, cwd=ROOT / "tests/browser")

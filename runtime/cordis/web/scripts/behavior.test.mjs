@@ -254,3 +254,30 @@ pair('failed patches warn without changing the target',[true,4],
     const result = overlay(data,patches,m=>warnings.push(m))
     return [JSON.stringify(data)===JSON.stringify(result),warnings.length]
   })
+
+// A-33. RuntimeAcceptance.cs feeds the same probe to the real .NET Host. The
+// differences between a synchronous notification and awaited emit are deliberate.
+const probe = JSON.parse(readFileSync(resolve(base,'../../tests/fixtures/runtime-events.json')))
+pair('A-33 shared event inputs',[probe.handlers,probe.failures,probe.failures,
+  [probe.expectedCalls,probe.result],[probe.expectedCalls,probe.result]],async ctx => {
+  const trace = []
+  for (const name of probe.handlers) ctx.on('handoff/notify',()=>{
+    trace.push(name)
+    if (name !== 'ok') throw new Error(name)
+  })
+  let sync, parallel
+  try { ctx.emit('handoff/notify') }
+  catch (e) { assert.ok(e instanceof AggregateError); sync=e.errors.map(x=>x.message) }
+  const delivered = [...trace]
+  trace.length = 0
+  try { await ctx.parallel('handoff/notify') }
+  catch (e) { assert.ok(e instanceof AggregateError); parallel=e.errors.map(x=>x.message) }
+  assert.deepEqual(trace,probe.handlers)
+  let calls = 0
+  for (const value of probe.shortCircuit) ctx.on('handoff/value',()=>{calls++;return value})
+  const bailed = ctx.bail('handoff/value')
+  const bail = [calls,bailed]
+  calls = 0
+  const serial = await ctx.serial('handoff/value')
+  return [delivered,sync,parallel,bail,[calls,serial]]
+})

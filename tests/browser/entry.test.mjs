@@ -750,3 +750,120 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
     externalRequests:outside.length}
   writeFileSync(join(report,'recovery.json'),JSON.stringify(evidence,null,2)+'\n')
 })
+
+// S-5, A-33. Exercise a real consumer without a privileged session or host-specific plug-in.
+test('A-33 / signed consumer stops, stale work is rejected and its peer remains live', {timeout:120000}, async t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-consumer-'))
+  const {run,take} = launcher(dir)
+  const browser = await chromium.launch({executablePath:chrome, headless:true, args:['--disable-background-networking']})
+  const context = await browser.newContext({viewport:{width:1120,height:700},locale:'zh-CN'})
+  context.setDefaultTimeout(10000)
+  let running = false
+  const release = Promise.withResolvers()
+  t.after(async () => {
+    release.resolve()
+    try { await browser.close() }
+    finally {
+      if (running) run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  const {origin} = run('./desktop/Longe.command')
+  running = true
+  const outside = [], errors = []
+  context.on('page',p => p.on('pageerror',e => errors.push(e.name)))
+  await context.route('**/*',route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue()
+    outside.push(route.request().method())
+    return route.abort()
+  })
+  const manager = await pageWithTicket(context,take(),'#library')
+  const pack = run('./lg','pack',join(root,'tests/applications/observer'),join(dir,'observer.longe'),'--write').file
+  const [notes] = run('./lg','data','seed','--write').files
+  await install(manager,pack,'字数统计',true)
+  await install(manager,notes,'随记')
+  async function windowFor(name) {
+    assert.equal(run('./desktop/应用管理.command').reused,true)
+    const page = await pageWithTicket(context,take(),'#library')
+    await row(page,name).getByRole('button',{name:'打开'}).click()
+    return page
+  }
+  const peer = await windowFor('随记')
+  await frame(peer).getByText('已打开',{exact:true}).waitFor()
+  const peerGeneration = stateFor(run).generation
+  const app = await windowFor('字数统计')
+  const view = frame(app)
+  const input = view.getByLabel('正文')
+  const status = view.locator('#status')
+  await status.filter({hasText:'运行中'}).waitFor()
+  await input.fill('初稿')
+  await view.getByRole('button',{name:'保存'}).click()
+  await status.filter({hasText:'已保存'}).waitFor()
+  const first = stateFor(run,'dev.longe.observer').generation
+  await input.fill('尚未保存的输入')
+  await view.locator('#count').filter({hasText:'7 字'}).waitFor()
+  await input.evaluate(() => {
+    window.stops = 0
+    window.Longe.signal.addEventListener('abort',() => window.stops++)
+  })
+  await sizes(app,'consumer-running',[1120,390])
+  const entered = Promise.withResolvers(), delivered = Promise.withResolvers()
+  // The original signed-in UI issues the request. Only its delivery is delayed.
+  await app.route('**/api/call',async route => {
+    if (route.request().postDataJSON().operation !== 'data.write') return route.continue()
+    entered.resolve()
+    await release.promise
+    try {
+      const response = await route.fetch()
+      delivered.resolve([response.status(),(await response.json()).code])
+      await route.fulfill({response})
+    } catch (error) { delivered.reject(error) }
+  },{times:1})
+  await view.getByRole('button',{name:'保存'}).click()
+  await entered.promise
+  await menu(manager,'字数统计')
+  await dialogAction(manager,'停用')
+  await approve(manager,'停用')
+  await status.filter({hasText:'已停止'}).waitFor()
+  assert.equal(await input.inputValue(),'尚未保存的输入')
+  assert.equal(await input.isEditable(),false)
+  await sizes(app,'consumer-stopped',[1120,390,320])
+  const old = () => input.evaluate(async el => {
+    const original = el.value
+    el.value = 'x'
+    el.dispatchEvent(new Event('input'))
+    el.value = original
+    let refused
+    try { await window.Longe.read() } catch (e) { refused = e.message }
+    return [window.stops,window.Longe.signal.aborted,document.querySelector('#count').textContent,refused]
+  })
+  assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
+  await frame(peer).getByLabel('正文').fill('继续处理')
+  await frame(peer).locator('#save').click()
+  await frame(peer).getByText('已保存',{exact:true}).waitFor()
+  assert.equal(stateFor(run).generation,peerGeneration)
+  await row(manager,'字数统计').getByRole('button',{name:'启用'}).click()
+  await approve(manager,'启用')
+  const second = stateFor(run,'dev.longe.observer').generation
+  assert.equal(second,first+1)
+  release.resolve()
+  const rejection = await delivered.promise
+  assert.deepEqual(rejection,[403,'DENIED'])
+  const fresh = await windowFor('字数统计')
+  await frame(fresh).getByText('运行中',{exact:true}).waitFor()
+  const next = frame(fresh).getByLabel('正文')
+  assert.equal(await next.inputValue(),'初稿')
+  assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
+  await next.fill('第二稿')
+  await frame(fresh).locator('#count').filter({hasText:'3 字'}).waitFor()
+  await frame(fresh).getByRole('button',{name:'保存'}).click()
+  await frame(fresh).getByText('已保存',{exact:true}).waitFor()
+  const reread = await next.evaluate(async () => (await window.Longe.read()).text)
+  assert.equal(reread,'第二稿')
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+  const result = {pass:true,tests:1,chrome:browser.version(),generations:[first,second],stops:(await old())[0],
+    staleWrite:rejection[1],peerSaved:true,listenerRemoved:true,originalPreserved:true,freshSaved:true,
+    externalRequests:outside.length}
+  writeFileSync(join(report,'consumer.json'),JSON.stringify(result,null,2)+'\n')
+})
