@@ -2,6 +2,10 @@
   <ItemGroup>
     <ProjectReference Include="../Longe.Core/Longe.Core.csproj" />
     <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/help.js;../../web/help.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/help-cover.js;../../web/help-cover.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/help-detail/index.js" Link="web/help-detail/index.js" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/brand/*.svg;../../web/brand/LICENSE*" Link="web/brand/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/mark.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/index.html;../../web/shell.js;../../web/workspace.js;../../web/shell.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

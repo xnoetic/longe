@@ -213,7 +213,20 @@ class LocalHost(unittest.TestCase):
             self.assertTrue(self.request("/health/"+name,auth=False)["ok"])
         html = self.request("/apps", auth=False, text=True)
         self.assertIn("应用管理", html)
-        for stale in ("工作台","升级到 2.0","随记","待办"):
+        # S-6. The closed, offline guide can mention the workbench. Nothing else on
+        # a first launch may offer it. The browser also checks the actual visible UI.
+        marker = '<dialog id="helpReader"'
+        self.assertEqual(html.count(marker), 1)
+        management, _, rest = html.partition(marker)
+        attributes, _, rest = rest.partition(">")
+        self.assertNotRegex(attributes, r"(?i)\sopen\b")
+        guide, end, after = rest.partition("</dialog>")
+        self.assertTrue(end)
+        self.assertIn("Agent 工作台", guide)
+        self.assertIn("功能示意", guide)
+        self.assertNotIn("<iframe", guide)
+        self.assertNotIn("工作台", management + attributes + after)
+        for stale in ("升级到 2.0","随记","待办"):
             self.assertNotIn(stale, html)
         self.assertEqual(self.command("./lg","data","seed")["status"], "preview")
         self.assertFalse((self.home/"samples").exists())

@@ -1,0 +1,18 @@
+# Longe 帮助的原版资源
+
+以下文件来自 `xnoetic/longe-legacy` 的 `7d9f6a6c78c72ac2d0db4843995c2861809e18a4`。主标、吊坠和字标按原字节保存，日景与字体许可仅清理文件末尾多余空行。保留 MIT 和 Jacquard 24 的 OFL 许可。此处仅用于 Longe 内置帮助。
+
+| 本机文件 | 上游路径 |
+| --- | --- |
+| `seal.svg` | `public/favicon.svg` |
+| `pendant.svg` | `open-design/proposal/logo/v3/pendant-l/svg/s1k-128-wax.svg` |
+| `wordmark-display.svg` | `web/packages/longe/client-ui-brand/assets/themes/xiliu/brand/wordmark-display.svg` |
+| `LICENSE-jacquard.txt` | `web/packages/longe/client-ui-brand/assets/themes/xiliu/fonts/LICENSE-jacquard.txt` |
+| `LICENSE` | `LICENSE` |
+| `day-far.svg` | `web/packages/longe/client-ui-brand/assets/themes/xiliu/scenes/day-far.svg` |
+| `day-mid.svg` | `web/packages/longe/client-ui-brand/assets/themes/xiliu/scenes/day-mid.svg` |
+| `day-near.svg` | `web/packages/longe/client-ui-brand/assets/themes/xiliu/scenes/day-near.svg` |
+| `day-clouds.svg` | `web/packages/longe/client-ui-brand/assets/themes/xiliu/scenes/day-clouds.svg` |
+| `day-orb.svg` | `web/packages/longe/client-ui-brand/assets/themes/xiliu/scenes/day-orb.svg` |
+
+`help-cover.css` 的色值取自同版本 `web/packages/longe/client-ui-brand/assets/themes/xiliu/tokens.css` 的日间主题。吊坠摆幅取自 `web/packages/longe/client-ui-brand/src/client/brand.css.ts`。所有动效只短暂播放，正文沿用宿主字体。
