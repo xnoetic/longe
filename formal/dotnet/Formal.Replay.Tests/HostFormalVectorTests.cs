@@ -41,20 +41,25 @@ public sealed class HostFormalVectorTests
                 Assert.Equal(S("expected"), Lifecycle.RequestGate(S("seen"), B("busy"),
                     B("revision"), B("generation")));
                 break;
+            case "void":
+                Assert.Equal(S("expected"), Lifecycle.VoidGate(S("seen"), B("busy"),
+                    B("revision"), B("generation")));
+                break;
             default:
                 throw new InvalidDataException("Case has no implementation replay: " + op);
         }
     }
 
     [Fact]
-    public void AllFiveDomainsHaveTheirFullExpectedSize()
+    public void AllSixDomainsHaveTheirFullExpectedSize()
     {
         var counts = FormalVectors.All(FileName).GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
-        Assert.Equal(new[] { "startup", "transition", "admit", "gate", "call" }, counts.Keys);
+        Assert.Equal(new[] { "startup", "transition", "admit", "gate", "void", "call" }, counts.Keys);
         Assert.Equal(7, counts["startup"]);
         Assert.Equal(5 * 9 * 3 * 2, counts["transition"]);
         Assert.Equal(1 << 5, counts["admit"]);
         Assert.Equal(1 << 5, counts["call"]);
         Assert.Equal(4 * 2 * 2 * 2, counts["gate"]);
+        Assert.Equal(4 * 2 * 2 * 2, counts["void"]);
     }
 }

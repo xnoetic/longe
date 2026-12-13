@@ -99,6 +99,21 @@ function revision(run,dir,version,entry) {
   if (entry) writeFileSync(join(src,'note.html'),entry)
   return run('./lg','pack',src,join(dir,version+'.longe'),'--write').file
 }
+// A third application for the first-installation case. Same signed fixture, another identity.
+function another(run,dir,id,name) {
+  const src = join(dir,id)
+  cpSync(join(root,'tests/applications/notebook'),src,{recursive:true})
+  const meta = join(src,'longe-plugin.json')
+  writeFileSync(meta,JSON.stringify({ ...JSON.parse(readFileSync(meta)), packageId:id, name }))
+  return run('./lg','pack',src,join(dir,id+'.longe'),'--write').file
+}
+// A-38. The network finally delivers the original bytes of a request that was cut off earlier.
+const deliverLate = (page,body) => page.evaluate(async body => {
+  const reply = await fetch('/api/actions',{ method:'POST',credentials:'omit',body,
+    headers:{ 'Content-Type':'application/json','X-Longe-Client':'ui',
+      Authorization:'Bearer '+sessionStorage.getItem('longe:session') } })
+  return reply.json()
+},body)
 async function sizes(page, name, widths=[1120,390,320]) {
   for (const width of widths) {
     await page.setViewportSize({width,height:width>760 ? 700 : 844})
@@ -485,13 +500,104 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.equal(result.generation,10)
   assert.equal(result.receiptCount,18)
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),afterPeer)
+
+  // A-38, R-10. The confirmation never reaches the Host. The original window finds nothing,
+  // voids it on request, and the person confirms again. The late original changes nothing.
+  await last.locator('#back').click()
+  let lateVoided = 0
+  const late = async body => {
+    const reply = await deliverLate(last,body)
+    if (reply.phase === 'voided') lateVoided++
+    return reply
+  }
+  const voids = []
+  last.on('request',r => { if (new URL(r.url()).pathname === '/api/void') voids.push(r.postDataJSON()) })
+  let cut
+  await last.route('**/api/actions',async route => { cut = route.request().postData(); await route.abort('failed') })
+  await menu(last,'随记')
+  await dialogAction(last,'停用')
+  await confirm(last,'停用')
+  await row(last,'随记').getByRole('button',{name:'核对'}).waitFor()
+  await last.unroute('**/api/actions')
+  assert.deepEqual(stateFor(run),result)
+  await row(last,'随记').getByRole('button',{name:'核对'}).click()
+  await text(last,'#unanswered','未查到这次操作，可以重新确认')
+  const offer = row(last,'随记').getByRole('button',{name:'重新确认'})
+  await offer.waitFor()
+  assert.equal(voids.length,0)
+  assert.equal(await last.locator('#reconfirm').isVisible(),false)
+  await sizes(last,'void-offer',[1120,390,320])
+  await offer.click()
+  await text(last,'#body','原请求没有被受理，已作废')
+  assert.equal(voids.length,1)
+  assert.equal(voids[0].change.requestId,JSON.parse(cut).change.requestId)
+  const afterVoid = stateFor(run)
+  assert.deepEqual([afterVoid.state,afterVoid.generation,afterVoid.receiptCount,afterVoid.latest.phase],
+    ['active',result.generation,result.receiptCount+1,'voided'])
+  assert.equal(await fact(last,'当前版本').textContent(),afterVoid.version)
+  await expectAccess(last,declared,declared)
+  await uniformDialog(last,true)
+  await sizes(last,'void-detail',[1120,390,320])
+  assert.equal((await late(cut)).phase,'voided')
+  assert.deepEqual(stateFor(run),afterVoid)
+  await dialogAction(last,'停用')
+  await confirm(last,'停用')
+  await text(last,'#note','已停用')
+  const once = stateFor(run)
+  assert.deepEqual([once.state,once.generation,once.receiptCount],['disabled',result.generation,result.receiptCount+2])
+  assert.equal((await late(cut)).phase,'voided')
+  assert.deepEqual(stateFor(run),once)
+  assert.equal(await last.locator('#pending').isVisible(),false)
+
+  // A-38. Accepted after the window's query: re-confirmation returns to the original receipt.
+  await last.route('**/api/actions',async route => { cut = route.request().postData(); await route.abort('failed') })
+  await row(last,'随记').getByRole('button',{name:'启用'}).click()
+  await confirm(last,'启用')
+  await row(last,'随记').getByRole('button',{name:'核对'}).click()
+  await last.unroute('**/api/actions')
+  await row(last,'随记').getByRole('button',{name:'重新确认'}).waitFor()
+  const accepted = await late(cut)
+  assert.equal(accepted.phase,'applied')
+  await row(last,'随记').getByRole('button',{name:'重新确认'}).click()
+  await text(last,'#note','「随记」已启用')
+  assert.equal(voids.length,2)
+  const enabled = stateFor(run)
+  assert.deepEqual([enabled.state,enabled.receiptCount,enabled.latest.requestId],
+    ['active',once.receiptCount+1,accepted.requestId])
+  await last.locator('#pending').waitFor({state:'hidden'})
+
+  // A-38-4. A first installation that never arrived has no row. The banner offers the void,
+  // and the late original cannot create the application afterwards.
+  const journal = another(run,dir,'dev.longe.journal','日记')
+  await last.route('**/api/actions',async route => { cut = route.request().postData(); await route.abort('failed') })
+  await selectFile(last,journal,'安装「日记」',last.locator('#add'))
+  await confirm(last,'安装')
+  await text(last,'#unanswered','「日记」的操作结果待核对')
+  await last.unroute('**/api/actions')
+  await last.locator('#query').click()
+  await text(last,'#unanswered','未查到这次操作')
+  await last.locator('#reconfirm').click()
+  await text(last,'#heading','安装「日记」')
+  await text(last,'#body','原请求没有被受理，已作废。「日记」尚未安装。')
+  assert.equal(voids.length,3)
+  assert.equal((await late(cut)).phase,'voided')
+  assert.equal(run('./lg','api','state').applications.some(item => item.id === 'dev.longe.journal'),false)
+  await selectFile(last,journal,'安装「日记」',last.locator('#modal').getByRole('button',{name:'选择安装包'}))
+  await text(last,'#body','签名验证通过')
+  await approve(last,'安装')
+  await text(last,'#note','「日记」已安装')
+  assert.equal((await late(cut)).phase,'voided')
+  const installedOnce = stateFor(run,'dev.longe.journal')
+  assert.deepEqual([installedOnce.state,installedOnce.generation,installedOnce.receiptCount],['active',1,1])
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),afterPeer)
   assert.equal(context.serviceWorkers().length,0)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
   const evidence = { pass:true, tests:1, chrome:browser.version(), firstProfileMs:started.ms,
     alreadyUpMs:second.ms,restartMs:again.ms,externalRequests:outside.length,
-    managementAppLoads:initialLoads,upgradeCalls:sends,applications:2,trialRequests,keyboardCancel:true,
+    managementAppLoads:initialLoads,upgradeCalls:sends,applications:run('./lg','api','state').applications.length,trialRequests,keyboardCancel:true,
     stateReadRecovery:true,independentReconciliation:true,restoredRequests:queried.length,peerDisableCalls:peerSends,
+    voidCalls:voids.length,lateOriginalsAfterVoid:lateVoided,acceptedFirstReturnedReceipt:true,voidedFirstInstall:true,
     directOwnerExport:true,declaredAndAvailable:true,peerEnabledBeforeFirstReply:true,openDetailUpdated:true,
     observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }

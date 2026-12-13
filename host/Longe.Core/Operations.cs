@@ -10,6 +10,14 @@ public sealed partial class HostService
     private static bool LowerHex(string? s, int length) =>
         s != null && s.Length == length && s.All(char.IsAsciiHexDigitLower);
 
+    internal static string Fingerprint(Command command) => Hash(command);
+
+    internal static void RequireWellFormed(Command? input)
+    {
+        if (input == null || !LowerHex(input.RequestId,32) || input.Action is not { Length: > 0 and <= 32 } ||
+            (input.Digest != null && !LowerHex(input.Digest,64))) throw new HostError("BAD_INPUT",400);
+    }
+
     private void Publish(Registry r)
     {
         // Leave enough room for a final receipt and one retained app copy. Never produce
@@ -20,9 +28,7 @@ public sealed partial class HostService
         DevelopmentProfile.Store(home,DevelopmentProfile.Registry,r);
     }
 
-    // R-4. This lookup deliberately precedes validating the *current* activation and revision.
-    // A lost reply must be recoverable even after upgrades, uninstall, restart or a failed trial.
-    private static Receipt? Existing(Registry r, Command command, string fingerprint)
+    private static (string Seen, Receipt? Previous) Lookup(Registry r, Command command, string fingerprint)
     {
         bool Matches(Receipt item) => item.Actor == "user" && item.RequestId == command.RequestId;
         var found = r.Receipts.LastOrDefault(Matches);
@@ -30,6 +36,15 @@ public sealed partial class HostService
         var previous = found ?? (pending != null && Matches(pending) ? pending : null);
         var seen = previous == null ? "newRequest" : previous.Fingerprint != fingerprint ?
             "conflict" : found != null ? "sameReceipt" : "samePending";
+        return (seen,previous);
+    }
+
+    // R-4. This lookup deliberately precedes validating the *current* activation and revision.
+    // A lost reply must be recoverable even after upgrades, uninstall, restart or a failed trial.
+    // A voided request (R-10) is found here too, so a late original only replays its void receipt.
+    private static Receipt? Existing(Registry r, Command command, string fingerprint)
+    {
+        var (seen,previous) = Lookup(r,command,fingerprint);
         return Lifecycle.RequestGate(seen,r.Pending != null,command.Revision == r.Revision,
             command.Generation == r.Generation) switch
         {
@@ -117,8 +132,7 @@ public sealed partial class HostService
         Draft draft;
         lock (gate)
         {
-            if (!LowerHex(input.RequestId,32) || input.Action is not { Length: > 0 and <= 32 } ||
-                (input.Digest != null && !LowerHex(input.Digest,64))) throw new HostError("BAD_INPUT",400);
+            RequireWellFormed(input);
             var r = Required();
             var fingerprint = Hash(input);
             var replay = Existing(r,input,fingerprint);
@@ -141,6 +155,42 @@ public sealed partial class HostService
             if (!pageReady) return Finish(intent,candidate,false,"NOT_READY");
         }
         return await TrialAsync(intent,candidate,draft);
+    }
+
+    // R-10, S-4. Mapping: voidGate. Decided under the same gate as Existing and Begin, so the
+    // original request either was accepted first (answer its receipt) or finds this void receipt
+    // when it arrives late. Never both. A single "not found" in the window is not evidence: the
+    // journal is read here, in the same exclusive update that records the void.
+    internal Receipt Void(Command input)
+    {
+        lock (gate)
+        {
+            RequireWellFormed(input);
+            var r = Required();
+            var fingerprint = Hash(input);
+            var (seen,previous) = Lookup(r,input,fingerprint);
+            switch (Lifecycle.VoidGate(seen,r.Pending != null,input.Revision == r.Revision,
+                input.Generation == r.Generation))
+            {
+                case "void":
+                    break;
+                case "replay":
+                    return previous!;
+                case "reconcile":
+                    return previous != null ? Outstanding(r,Content())! : throw new HostError("PENDING");
+                case "expired":
+                    // The confirmation can no longer execute: the revision never goes back.
+                    throw new HostError("STALE");
+                default:
+                    throw new HostError("CONFLICT");
+            }
+            // No state, generation, package or draft changes. The revision moves on so that every
+            // other confirmation made against the same view is stale as well.
+            var receipt = new Receipt("user",input.RequestId,fingerprint,input.Action,"voided","VOIDED",
+                null,input.Digest,r.Generation,checked(r.Revision + 1));
+            Publish(r with { Revision=receipt.Revision, Receipts=[..r.Receipts,receipt] });
+            return receipt;
+        }
     }
 
     // S-1. Called only by process startup under an exclusive profile lease, before accepting

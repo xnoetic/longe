@@ -7,15 +7,18 @@ const actionNames = { install:'安装', reinstall:'重新安装', upgrade:'升�
   uninstall:'卸载', restore:'恢复', damage:'损坏检查', bootstrap:'安装' }
 const labels = { active:'已启用', disabled:'已停用', removed:'已卸载', fresh:'待安装', repair:'需修复', diagnostics:'只读' }
 const scopes = { 'data.read':'读取自己的数据', 'data.write':'保存自己的数据' }
-const phases = { probing:'正在试启动', draining:'正在停止', checking:'正在检查', applied:'已生效', failed:'未生效', reconciling:'待核对' }
+const phases = { probing:'正在试启动', draining:'正在停止', checking:'正在检查', applied:'已生效', failed:'未生效',
+  voided:'已作废', reconciling:'待核对' }
 const permissions = arr => arr.map(name => scopes[name] || name).join('、') || '无需数据权限'
 // T-14..T-16. A user's export is independent of the app's ability to read its data.
 const canExport = state => state.data.readable && state.data.saved
 const nextId = () => crypto.randomUUID().replaceAll('-','')
 let token, snapshot, busy = false, errors = {}, filter = 'installed', current = 'library', active
-// R-5, S-4/S-7. Reconcile lost replies by application. Persist identifiers only.
-const unanswered = new Map()
-const checking = new Map(), delayed = new Map()
+// R-5, S-4/S-7. Reconcile lost replies by application. Persist the request this window sent,
+// never a package or user content, so that R-10 can name exactly that request to the Host.
+const unanswered = new Map(), sentCommands = new Map()
+// R-10. The Host answered "not found" for this request. Only then is re-confirmation offered.
+const checking = new Map(), delayed = new Map(), missing = new Map()
 // A failed retry after the first lost read: the Host may have restarted on a new port and
 // revoked this session, so this page can no longer reach it.
 let sequence = 0, navigationId = 0, stateUnavailable = false, stateFailures = 0, detailView
@@ -37,7 +40,8 @@ async function api(path, body, raw = false) {
     response = await fetch('/api/' + path, opts)
     value = await response.json()
   } catch { throw failure('OFFLINE') }
-  if (!response.ok) throw Object.assign(failure(value.code || 'UNAVAILABLE'),{ confirmed: response.status < 500 })
+  if (!response.ok) throw Object.assign(failure(value.code || 'UNAVAILABLE'),
+    { confirmed: response.status < 500, status: response.status })
   return value
 }
 
@@ -148,12 +152,30 @@ function renderPending() {
   el('pending').hidden = !requests.size
   const allChecking = requests.size > 0 && [...requests].every(([key,id]) => checking.get(key) === id)
   const retry = [...requests].some(([key,id]) => delayed.get(key) === id)
+  const unfound = [...requests].filter(([key]) => canReconfirm(key))
+  // A first installation has no row yet; its re-confirmation lives in this banner.
+  const rowless = unfound.find(([key]) => !snapshot.applications.some(a => a.key === key))
+  el('reconfirm').hidden = !rowless
+  el('reconfirm').disabled = busy
+  el('reconfirm').onclick = rowless ? () => reconfirm(rowless[0]).catch(report) : null
   el('query').disabled = busy || allChecking
   el('query').textContent = allChecking ? '核对中' : '查询结果'
-  const subject = snapshot.applications.find(a => requests.has(a.key))
+  // A first installation is not in the snapshot yet; this window kept the name it confirmed.
+  const subject = snapshot.applications.find(a => requests.has(a.key))?.name ??
+    [...requests.keys()].map(key => sentCommands.get(key)?.name).find(Boolean)
   const summary = requests.size > 1 ? requests.size+' 个应用的操作结果待核对。'
-    : subject ? '「'+subject.name+'」的操作结果待核对。' : '上次操作的结果待核对。'
-  el('unanswered').textContent = summary+(retry ? '暂未收到结果，请稍后再查。' : '无需重复操作。')
+    : subject ? '「'+subject+'」的操作结果待核对。' : '上次操作的结果待核对。'
+  const hint = unfound.length ? (requests.size > 1 ? '部分操作未查到，可以重新确认。' : '未查到这次操作，可以重新确认。') :
+    retry ? '暂未收到结果，请稍后再查。' : '无需重复操作。'
+  el('unanswered').textContent = summary+hint
+}
+function canReconfirm(key) {
+  return !!unanswered.get(key) && missing.get(key) === unanswered.get(key) && sentCommands.has(key) && !checking.has(key)
+}
+function reconfirmButton(app) {
+  const b = button('重新确认',() => { close(); return reconfirm(app.key) },'secondary')
+  b.disabled = busy
+  return b
 }
 function checkButton(app,fromDetail = false) {
   const inProgress = checking.has(app.key)
@@ -233,7 +255,7 @@ function renderList() {
     row.append(glyph(app),title,node('span',status,'status ' + (stateUnavailable ? '' : activeEntry(app) ? 'running' :
       state.diagnostic || app.problem ? 'bad' : '')))
     let primary
-    if (waiting(app)) primary = checkButton(app)
+    if (waiting(app)) primary = canReconfirm(app.key) ? reconfirmButton(app) : checkButton(app)
     else if (activeEntry(app)) primary = button('打开',() => openApp(app),'secondary')
     else if (offered(app,'enable')) primary = button('启用',() => confirmAction(app,offered(app,'enable')),'secondary')
     else if (state.state === 'removed') primary = button('重装',() => choose(app.key),'secondary')
@@ -295,7 +317,8 @@ async function exportData(app) {
 // S-3, S-4. Only a read-only detail follows cross-window changes. A confirmation
 // keeps the revision the person actually reviewed and may be rejected as stale.
 function detailRevision(app) {
-  return JSON.stringify([app,stateUnavailable,unanswered.get(app.key),checking.get(app.key),snapshot.view])
+  return JSON.stringify([app,stateUnavailable,unanswered.get(app.key),checking.get(app.key),missing.get(app.key),
+    snapshot.view])
 }
 function refreshDetail() {
   const app = snapshot.applications.find(item => item.key === detailView.key)
@@ -304,13 +327,15 @@ function refreshDetail() {
   const body = el('body')
   const expanded = [...body.querySelectorAll('details[open] summary')].map(x => x.textContent)
   const focused = body.contains(document.activeElement) ? document.activeElement.textContent : null
-  detail(app)
+  detail(app,detailView.note)
   for (const title of body.querySelectorAll('summary')) {
     if (expanded.includes(title.textContent)) title.parentNode.open = true
   }
   if (focused) [...body.querySelectorAll('button,summary')].find(x => x.textContent === focused)?.focus()
 }
-function detail(app) {
+// R-10. After a void, `note` says so above the current version and impact, and the person
+// confirms again from the same actions as always. Nothing is resent automatically.
+function detail(app,note) {
   const s = app.installation
   const unknown = stateUnavailable ? '待刷新' : waiting(app) ? '待核对' : null
   const status = unknown ?? (app.problem ? '启动失败' : app.running ? '运行中' : labels[s.state])
@@ -318,9 +343,10 @@ function detail(app) {
     s.state === 'removed' ? '已移除安装包' : '无可核验的安装包'
   // R-7. Never infer live access from a declaration or an old state response.
   const available = unknown ?? (app.availableCapabilities.length ? permissions(app.availableCapabilities) : '无')
-  const facts = [rows([['状态',status],['当前版本',s.version],['发布者',s.publisher],
+  const facts = note ? [node('p',note,'note')] : []
+  facts.push(rows([['状态',status],['当前版本',s.version],['发布者',s.publisher],
     ['数据',s.data.readable ? (s.data.saved ? '已保存在本机' : '尚无内容') : '无法读取'],
-    ['声明能力',declared],['当前可用权限',available]])]
+    ['声明能力',declared],['当前可用权限',available]]))
   if (s.diagnostic || app.problem) facts.push(node('p', message(app.problem || s.diagnostic),'warning'))
   const pendingId = unanswered.get(app.key)
   const last = pendingId ? { phase:'reconciling',requestId:pendingId } : s.pending || s.latest
@@ -331,6 +357,7 @@ function detail(app) {
   if (canExport(s)) options.append(button('导出数据',() => exportData(app),'secondary'))
   if (waiting(app)) {
     options.append(checkButton(app,true))
+    if (canReconfirm(app.key)) options.append(reconfirmButton(app))
   } else if (snapshot.view !== 'diagnostics') {
     for (const action of ['disable','enable','restore']) {
       const offer = offered(app,action)
@@ -346,7 +373,7 @@ function detail(app) {
   }
   facts.push(options)
   modal(app.name,facts)
-  detailView = { key:app.key,revision:detailRevision(app) }
+  detailView = { key:app.key,revision:detailRevision(app),note }
 }
 function confirmAction(app,choice) {
   if (!choice || waiting(app) || busy) return
@@ -403,19 +430,22 @@ async function preview(file) {
     renderPending()
   }
 }
-function remember(key,requestId) {
+function remember(key,requestId,change,name) {
   delayed.delete(key)
+  missing.delete(key)
   if (requestId) unanswered.set(key,requestId)
   else unanswered.delete(key)
+  if (requestId && change) sentCommands.set(key,{ change:{ ...change },name })
+  else if (!requestId) sentCommands.delete(key)
   if (unanswered.size) {
-    const entries = Array.from(unanswered,([key,requestId]) => ({key,requestId}))
+    const entries = Array.from(unanswered,([key,requestId]) => ({key,requestId,...sentCommands.get(key)}))
     sessionStorage.setItem(pendingKey,JSON.stringify(entries))
   } else sessionStorage.removeItem(pendingKey)
   renderPending()
 }
 // The name is passed beside the request: a first installation is not in the snapshot yet.
 function completed(key,requestId,receipt,queried = false,name) {
-  if (receipt.requestId !== requestId || !['applied','failed'].includes(receipt.phase)) return
+  if (receipt.requestId !== requestId || !['applied','failed','voided'].includes(receipt.phase)) return
   if (unanswered.get(key) === requestId) remember(key,null)
   if (!queried && receipt.phase === 'applied') {
     filter = receipt.action === 'uninstall' ? 'removed' : 'installed'
@@ -425,7 +455,7 @@ function completed(key,requestId,receipt,queried = false,name) {
   if (!queried || (!busy && !el('modal').open && current === 'library')) {
     const label = snapshot.applications.find(item => item.key === key)?.name ?? name
     if (receipt.phase === 'applied') notice((label ? '「'+label+'」' : '')+'已'+actionNames[receipt.action]+'。')
-    else notice(message(receipt.code),true)
+    else notice(message(receipt.code),receipt.phase === 'failed')
   }
   changes.postMessage('changed')
 }
@@ -544,7 +574,7 @@ async function commit(input,name) {
     }
     // Only this request can publish an installation. A missing response must be reconciled.
     notice()
-    remember(input.key,input.change.requestId)
+    remember(input.key,input.change.requestId,input.change,name)
     const receipt = await api('actions',input)
     el('modal').close()
     completed(input.key,input.change.requestId,receipt,false,name)
@@ -568,7 +598,11 @@ async function queryOne(key,id) {
     if (outstanding().get(key) === id) completed(key,id,receipt,true)
   } catch (error) {
     if (error.code === 'UNAUTHORIZED') throw error
-    if (outstanding().get(key) === id) {
+    // R-10. Neither a receipt nor an unfinished operation exists for this request (and for a
+    // first installation, no installation record yet). Offer re-confirmation; never void here.
+    const unfound = error.status === 404 && ['PENDING','NO_APP'].includes(error.code)
+    if (outstanding().get(key) === id && unfound && unanswered.get(key) === id) missing.set(key,id)
+    else if (outstanding().get(key) === id) {
       delayed.set(key,id)
       if (error.code !== 'OFFLINE' && !busy && !el('modal').open) report(error)
     }
@@ -583,11 +617,58 @@ async function query(onlyKey) {
   if (!entries.length) return
   for (const [key,id] of entries) {
     delayed.delete(key)
+    missing.delete(key)
     checking.set(key,id)
   }
   renderPending()
   if (current === 'library') renderList()
   await Promise.all(entries.map(([key,id]) => queryOne(key,id)))
+}
+// R-10, S-4. The Host decides in the same exclusive update as execution: it voids the request only
+// if it was never accepted and nothing is pending. If it was accepted first, its own receipt is
+// the answer. After a void the person sees the current version and confirms again, or not.
+async function reconfirm(key) {
+  const requestId = unanswered.get(key), record = sentCommands.get(key)
+  if (busy || !canReconfirm(key)) return
+  busy = true
+  notice()
+  renderPending()
+  if (current === 'library') renderList()
+  let receipt, code
+  try {
+    receipt = await api('void',{ key,change:record.change })
+  } catch (e) {
+    // STALE: the confirmation can no longer execute, since the revision never goes back.
+    if (e.code !== 'STALE') {
+      if (e.code === 'PENDING') missing.delete(key)
+      report(e)
+      return
+    }
+    code = 'STALE'
+  } finally {
+    busy = false
+    renderPending()
+  }
+  if (receipt && receipt.requestId === requestId && ['applied','failed'].includes(receipt.phase)) {
+    completed(key,requestId,receipt,false,record.name)
+    return refresh()
+  }
+  if (receipt && receipt.requestId === requestId && receipt.code === 'PENDING') {
+    // Accepted after the window's query and still running: keep checking the original only.
+    missing.delete(key)
+    notice(message('PENDING'))
+    return refresh()
+  }
+  if (!code && !(receipt?.requestId === requestId && receipt.phase === 'voided')) return refresh()
+  remember(key,null)
+  changes.postMessage('changed')
+  await refresh()
+  const app = snapshot.applications.find(item => item.key === key)
+  const label = '「'+(record.name || '应用')+'」'
+  if (app) detail(app,message(code || 'VOIDED'))
+  else modal(actionNames[record.change.action]+label,
+    [node('p','原请求没有被受理，已作废。'+label+'尚未安装。')],
+    [button('取消',close,'secondary'),button('选择安装包',() => { close(); choose(key) },'primary')])
 }
 function disconnect() {
   if (!active) return
@@ -685,6 +766,12 @@ async function start() {
         if (typeof record?.key === 'string' && typeof record.requestId === 'string' &&
             /^[a-f0-9]{64}$/.test(record.key) && /^[a-f0-9]{32}$/.test(record.requestId)) {
           unanswered.set(record.key,record.requestId)
+          // Earlier builds kept the identifier only: such a request can still be checked.
+          const c = record.change
+          if (c && c.requestId === record.requestId && typeof c.action === 'string' && c.action.length <= 32 &&
+              Number.isSafeInteger(c.revision) && c.revision >= 0 && Number.isSafeInteger(c.generation) &&
+              c.generation >= 0 && (c.digest === null || /^[a-f0-9]{64}$/.test(c.digest ?? '')))
+            sentCommands.set(record.key,{ change:c,name:typeof record.name === 'string' ? record.name.slice(0,48) : undefined })
         }
       }
     } catch { sessionStorage.removeItem(pendingKey) }

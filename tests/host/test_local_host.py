@@ -424,6 +424,44 @@ class LocalHost(unittest.TestCase):
         other["change"]["requestId"] = update["change"]["requestId"]
         self.assertEqual(self.request("/api/actions",other,409)["code"],"CONFLICT")
 
+    def test_s4_void_unaccepted_request_in_original_window(self):
+        # A-38, R-10. The request never reached the Host. The window voids it, then confirms again.
+        self.start()
+        notes, tasks = self.samples()
+        key = self.install(notes)
+        lost = self.action(key,"disable")
+        receipt_path = "/api/receipt/"+key+"/"+lost["change"]["requestId"]
+        self.assertEqual(self.request(receipt_path,expected=404)["code"],"PENDING")
+        voided = self.request("/api/void",dict(key=key,change=lost["change"]))
+        self.assertEqual((voided["phase"],voided["code"],voided["generation"]),("voided","VOIDED",1))
+        self.assertEqual(self.request("/api/void",dict(key=key,change=lost["change"])),voided)
+        self.assertEqual(self.request(receipt_path),voided)
+        self.assertEqual(self.request("/api/actions",lost),voided)
+        self.assertEqual((self.status(key)["state"],self.status(key)["receiptCount"]),("active",2))
+        again = self.action(key,"disable")
+        confirmed = self.request("/api/actions",again)
+        self.assertEqual(confirmed["phase"],"applied")
+        # Accepted first: voiding answers the original receipt and records nothing.
+        self.assertEqual(self.request("/api/void",dict(key=key,change=again["change"])),confirmed)
+        self.assertEqual(self.request("/api/actions",lost),voided)
+        self.restart()
+        self.assertEqual(self.request(receipt_path),voided)
+        self.assertEqual(self.request("/api/actions",lost),voided)
+        state = self.status(key)
+        self.assertEqual((state["state"],state["generation"],state["receiptCount"]),("disabled",1,3))
+        # A first installation that never arrived: no record exists, and none can appear later.
+        first = self.choose(tasks)
+        pending = "/api/receipt/"+first["key"]+"/"+first["change"]["requestId"]
+        self.assertEqual(self.request(pending,expected=404)["code"],"NO_APP")
+        dropped = self.request("/api/void",dict(key=first["key"],change=first["change"]))
+        self.assertEqual((dropped["phase"],dropped["action"]),("voided","install"))
+        self.assertEqual(self.request(pending),dropped)
+        self.assertEqual(self.request("/api/actions",first),dropped)
+        self.assertEqual([a["key"] for a in self.state()["applications"]],[key])
+        self.assertEqual(self.install(tasks),first["key"])
+        self.assertEqual(self.request("/api/actions",first),dropped)
+        self.assertEqual(self.status(first["key"])["receiptCount"],1)
+
     def test_two_clients_racing_on_same_revision(self):
         self.start()
         key = self.install(self.samples()[0])
