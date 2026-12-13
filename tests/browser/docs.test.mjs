@@ -14,7 +14,7 @@ const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYW
   '/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/opt/google/chrome/google-chrome',
   '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
 
-test('Private handbook: follow the real links, load the three generated diagrams and glossary', async t => {
+test('Private handbook: follow the real links, load the five generated diagrams and glossary', async t => {
   assert.ok(chrome,'System Chrome required')
   const site = await preview({ root:docs, configFile:false, logLevel:'error',
     preview:{host:'127.0.0.1',open:false,port:0} })
@@ -35,8 +35,9 @@ test('Private handbook: follow the real links, load the three generated diagrams
   const heading = text => page.getByRole('heading',{name:text,level:1,exact:true}).waitFor()
   await heading('Longe 开发手册')
   await page.locator('a[href="#/flows"]').filter({visible:true}).first().click()
-  await heading('工作台的三条路径')
-  for (const [path,title] of [['startup','首次启动与恢复'],['retention','主动移除与再次添加'],['receipts','两个窗口同时管理']]) {
+  await heading('应用管理的五条路径')
+  for (const [path,title] of [['startup','添加应用与故障恢复'],['retention','主动移除与再次添加'],['receipts','两个窗口同时管理'],
+    ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离']]) {
     await page.locator('a[data-internal]').filter({hasText:title}).first().click()
     await heading(title)
     assert.equal(new URL(page.url()).hash,'#/flows/'+path)
@@ -54,7 +55,7 @@ test('Private handbook: follow the real links, load the three generated diagrams
       await page.setViewportSize({width:1280,height:900})
     }
     await page.goBack()
-    await heading('工作台的三条路径')
+    await heading('应用管理的五条路径')
   }
   await page.locator('a[data-internal]').filter({hasText:'术语'}).first().click()
   await heading('术语')

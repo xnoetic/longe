@@ -2,7 +2,7 @@
 
 [场景](02-scenarios.md) · [状态表](specs/lifecycle.json) · [验收样例](06-acceptance.md)
 
-各主线的流程图由[首次启动与恢复](specs/startup.diagram.json)、[主动移除与再次添加](specs/retention.diagram.json)和[双窗操作](specs/receipts.diagram.json)三份规格生成。状态判定以本页和状态表为准。
+各主线的流程图由[添加应用与故障恢复](specs/startup.diagram.json)、[主动移除与再次添加](specs/retention.diagram.json)、[双窗操作](specs/receipts.diagram.json)、[运行时](specs/runtime.diagram.json)和[多应用隔离](specs/isolation.diagram.json)五份规格生成。状态判定以本页和状态表为准。
 
 以下为 M1 的语义提案。[Lean 模型](../../formal/Formal/Host.lean)处理纯判定，[宿主实现](../../host/Longe.Core/HostService.cs)处理本机操作。模型只覆盖列明的性质，存储、签名、进程与界面分别见[验收记录](../../docs/m1-verification.md)。
 
@@ -15,8 +15,8 @@
 | `fresh` 首次初始化 | 进入应用管理 | 用户确认安装 |
 | `active` 已启用 | 恢复运行作用域，用户界面仍进入应用管理 | 用户升级、停用或卸载，Host 确认损坏 |
 | `disabled` 已停用 | 进入管理页 | 用户启用或卸载 |
-| `removed` 已卸载 | 进入管理页，显示保留的数据 | 用户重装 |
-| `repair` 需修复 | 打开恢复页 | 用户从可信副本恢复或卸载 |
+| `removed` 已卸载 | 进入应用管理，在「已卸载」中显示保留的数据 | 用户重装 |
+| `repair` 需修复 | 进入应用管理，按需查看恢复方式 | 用户从可信副本恢复或卸载 |
 
 **这次操作办完了吗？** 操作按主体和请求号标识，具有自己的阶段，和在用版本分开。首次安装、启用、重装、恢复走检查 → 试启动 → 生效。升级还要在切换前关停旧实例。停用和卸载跳过试启动，先阻断新调用再等待在途操作结束。确认损坏只由 Host 在检查获得明确证据后记录。无法确认结果时进入待核对，不能用定时器推断失败。
 

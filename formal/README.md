@@ -28,12 +28,12 @@
 | `gate/` | 门禁脚本、检查用的 Python、`native_decide` 白名单 |
 | `dotnet/Formal.Vectors/` | 向量加载器，回放测试用它读向量 |
 | `dotnet/Formal.Replay.Tests/` | 回放测试和加载器的契约测试 |
-| `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5 的决策模型、八条性质与向量生成器 |
+| `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9 的决策模型、十二条性质与向量生成器 |
 | `tests/` | 门禁脚本的单元测试和自测 |
 
 ## 加一个模型
 
-以工作台的启停和安装为例。下面用 `<模型>` 代表模型名，例如 `Host`。
+以应用的启停和安装为例。下面用 `<模型>` 代表模型名，例如 `Host`。
 
 顺序是先模型、后实现：第 1 到 5 步在写实现之前做，映射表先只写对应的规则编号，等实现有了再补全；第 6 步的回放要等实现写好。门禁不接受没证完的定理，还没证完的性质先留在分支上。
 

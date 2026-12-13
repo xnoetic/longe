@@ -8,16 +8,17 @@
 | 只读检查运行条件 | `./lg doctor` |
 | 查看服务存活、启动、就绪及版本、提交 | `./lg status` |
 | 核对本机身份 | `./lg login` 或 `./lg whoami` |
-| 单次打开工作台或独立管理页 | `./lg login --open --write` 或 `./lg login --apps --open --write` |
+| 单次打开应用管理 | `./lg login --open --write` 或 `./lg login --apps --open --write` |
 | 实际的安装状态与最近回执 | `./lg api state` |
-| 当前为什么不允许升级 | `./lg why upgrade` |
+| 当前为什么不允许升级 | `./lg why upgrade` 或 `./lg why upgrade dev.longe.notes` |
 | 解释包错误 | `./lg code BAD_PACKAGE` |
-| 预览或写合成草稿 | `./lg data seed` 或 `./lg data seed --write` |
+| 预览或制作两个测试包，不安装 | `./lg data seed` 或 `./lg data seed --write` |
+| 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write` |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |
 | 运行项目验证 | 调度机执行 `ct run verify`。`./lg verify --write` 仅供已分配的 Linux 作业调用。 |
 
-命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断。是否允许要看 `result.allowed`。
+命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断。指定一个应用时查看 `result.allowed`，有多个应用时看 `result.applications`。升级要求选择具体的签名包。预检前不会把未知的升级报告为可执行。
 
 `lg` 不接受口令、任意目标地址、任意 API 路径或绕过 Host 的写入请求。使用 `LONGE_DEV_HOME` 选开发配置，先核对回环实例和随机挑战证明，再发送本地凭据。只有版本和健康状态可以脱离调试身份读取。`./lg status` 把本地提交和实例报告分开，缺少实例信息不会拿本地提交号填补。
 
