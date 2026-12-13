@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>字数统计</title>
+<style>
+  :root { --ink:#272922; --paper:#fff; --muted:#50564e; --line:#777e73; --action:#293028 }
+  body { margin:32px auto; max-width:640px; padding:0 20px; font:16px/1.6 system-ui,sans-serif; color:var(--ink); background:var(--paper) }
+  h1 { margin:0 0 16px; font-size:24px }
+  textarea,button { font:inherit; border:1px solid var(--line); border-radius:8px; padding:8px 12px }
+  textarea { display:block; margin:8px 0 12px; width:100%; box-sizing:border-box; color:inherit; background:var(--paper); resize:vertical }
+  output { font-variant-numeric:tabular-nums; color:var(--muted) }
+  button { min-height:44px; padding:8px 24px; background:var(--action); color:var(--paper); border-color:var(--action); cursor:pointer }
+  button:disabled { background:var(--muted); cursor:default }
+  button:enabled:hover { background:var(--ink) }
+  :focus-visible { outline:2px solid var(--ink); outline-offset:3px }
+  #status { color:var(--muted); margin-top:12px }
+</style>
+<h1>字数统计</h1>
+<label for="note">正文</label>
+<textarea id="note" rows="5" disabled></textarea>
+<output id="count" for="note"></output>
+<p><button type="button" id="save" disabled>保存</button></p>
+<p id="status" role="status">正在打开…</p>
+<script>
+  // A-33. An ordinary signed app. The same read, save and signal work in its trial copy.
+  const api = window.Longe
+  const note = document.querySelector('#note')
+  const save = document.querySelector('#save')
+  const count = document.querySelector('#count')
+  const statusLine = document.querySelector('#status')
+  const { signal } = api
+  const update = () => { count.textContent = Array.from(note.value).length + ' 字' }
+  async function observe() {
+    const saved = await api.read()
+    if (signal.aborted) return
+    note.value = saved.text
+    note.disabled = save.disabled = false
+    update()
+    note.addEventListener('input',() => {
+      update()
+      statusLine.textContent = '有修改未保存'
+    },{signal})
+    let revision = saved.revision
+    save.addEventListener('click',async () => {
+      save.disabled = true
+      const submitted = note.value
+      statusLine.textContent = '保存中…'
+      try {
+        const result = await api.save(submitted,revision)
+        revision = result.revision
+        if (!signal.aborted)
+          statusLine.textContent = note.value === submitted ? '已保存' : '有修改未保存'
+      } catch {
+        if (!signal.aborted) statusLine.textContent = '请先保留原文，再核对保存结果。'
+      } finally { if (!signal.aborted) save.disabled = false }
+    },{signal})
+    statusLine.textContent = '运行中'
+    api.ready()
+    await new Promise(resolve => signal.addEventListener('abort',resolve,{once:true}))
+    save.disabled = true
+    note.readOnly = true
+    statusLine.textContent = '已停止，可复制正文。'
+  }
+  observe().catch(error => { if (!signal.aborted) throw error })
+</script>
+</html>

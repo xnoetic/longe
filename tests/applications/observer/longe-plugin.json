@@ -1,0 +1,13 @@
+{
+  "packageId": "dev.longe.observer",
+  "name": "字数统计",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "observer.html",
+  "api": 1,
+  "data": 1,
+  "capabilities": [
+    "data.read",
+    "data.write"
+  ]
+}

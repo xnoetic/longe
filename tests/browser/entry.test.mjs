@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { arch, platform, release as osRelease, tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { sampleNetwork } from './loopback.mjs'
 
 const report = join(root,'artifacts/verification')
 const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -16,7 +18,7 @@ function launcher(dir, repo = root) {
   const ticketFile = join(dir,'launch-url')
   const env = { ...process.env, LONGE_DEV_HOME: join(dir,'profile'), LONGE_DEV_PREBUILT:'1',
     PATH:dir + ':' + process.env.PATH, LONGE_TEST_FILE: ticketFile }
-  const opener = join(dir,'xdg-open')
+  const opener = join(dir,process.platform === 'darwin' ? 'open' : 'xdg-open')
   // This is the only test adapter. The host, login ticket, apps, frames and HTTP requests are real.
   writeFileSync(opener,'#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n')
   chmodSync(opener,0o700)
@@ -59,7 +61,9 @@ async function pageWithTicket(context,ticket,expected) {
 const text = (page,selector,expected) => page.waitForFunction(
   ([sel,needle]) => document.querySelector(sel)?.textContent.includes(needle),[selector,expected],{timeout:12000})
 const row = (page,name) => page.locator('#list article').filter({has:page.getByRole('heading',{name,exact:true})})
-const frame = page => page.frameLocator('#surface iframe')
+// A-35. Parked and side documents stay mounted. Locate the visible main document explicitly.
+const frame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
+const beside = page => page.frameLocator('#surface .appPane[data-slot="side"]:not([hidden]) iframe')
 const menu = (page,name) => row(page,name).getByRole('button',{name:'管理'+name}).click()
 const dialogAction = (page,name) => page.locator('#modal').getByRole('button',{name,exact:true}).click()
 const fact = (page,label) => page.locator('#body > dl').getByText(label,{exact:true})
@@ -105,6 +109,10 @@ function another(run,dir,id,name) {
   cpSync(join(root,'tests/applications/notebook'),src,{recursive:true})
   const meta = join(src,'longe-plugin.json')
   writeFileSync(meta,JSON.stringify({ ...JSON.parse(readFileSync(meta)), packageId:id, name }))
+  // Give the copies distinct headings as well as independent manifests.
+  assert.match(name,/^\p{Script=Han}+$/u)
+  const html = join(src,'note.html')
+  writeFileSync(html,readFileSync(html,'utf8').replaceAll('随记',name))
   return run('./lg','pack',src,join(dir,id+'.longe'),'--write').file
 }
 // A-38. The network finally delivers the original bytes of a request that was cut off earlier.
@@ -149,15 +157,23 @@ async function install(page,path,name,first=false) {
 async function openNote(page) {
   await row(page,'随记').getByRole('button',{name:'打开'}).click()
   const app = frame(page)
-  await app.getByText('已打开',{exact:true}).waitFor()
+  await app.locator('textarea:enabled').waitFor()
   return app.locator('textarea')
+}
+async function library(page) {
+  const rail = page.locator('#manage')
+  if (await rail.isVisible()) return rail.click()
+  const direct = page.locator('#back')
+  if (await direct.isVisible()) return direct.click()
+  await page.locator('#toggleNav').click()
+  await rail.click()
 }
 async function writeNote(page,body) {
   const entry = await openNote(page)
   await entry.fill(body)
   await frame(page).locator('#save').click()
   await frame(page).getByText('已保存',{exact:true}).waitFor()
-  await page.locator('#back').click()
+  await library(page)
 }
 
 test('S-1..S-9 / real browser and launcher, synthetic local data, no outside requests', {timeout:180000}, async t => {
@@ -263,7 +279,10 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   const initialLoads = managementReads.length
   await writeNote(page,'第一章')
   await row(page,'待办').getByRole('button',{name:'打开'}).click()
-  assert.equal(await page.locator('iframe').getAttribute('sandbox'),'allow-scripts')
+  // The click starts a Host request. Count both sandboxes only after the new document arrives.
+  await page.locator('#surface .appPane[data-slot="main"]:not([hidden]) iframe[title="待办"]').waitFor()
+  assert.deepEqual(await page.locator('#surface iframe').evaluateAll(items=>items.map(f=>f.getAttribute('sandbox'))),
+    ['allow-scripts','allow-scripts'])
   await frame(page).getByText('已打开',{exact:true}).waitFor()
   await frame(page).getByLabel('新待办').fill('一件独立的事')
   await frame(page).getByRole('button',{name:'添加'}).click()
@@ -441,8 +460,15 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),afterPeer)
   await b.close()
   await editor.bringToFront()
-  await text(editor,'#note','请复制')
+  await text(editor,'#surface .appPane:not([hidden]) .pageWarning','请复制')
   assert.equal(await draft.inputValue(),'尚未保存')
+  await draft.evaluate(async () => {
+    const signal = window.Longe.signal
+    if (!signal.aborted) await new Promise((resolve,reject) => {
+      const timer = setTimeout(() => reject(new Error('Old generation did not stop')),5000)
+      signal.addEventListener('abort',() => { clearTimeout(timer); resolve() },{once:true})
+    })
+  })
   await frame(editor).locator('#save').click()
   await frame(editor).getByText(/保存失败/).waitFor()
   await editor.close()
@@ -489,7 +515,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     assert.equal(stateFor(run).state,'removed')
     await row(last,'待办').getByRole('button',{name:'打开'}).click()
     await frame(last).getByText('一件独立的事').waitFor()
-    await last.locator('#back').click()
+    await library(last)
     if (i === 0) await last.close()
   }
   await last.locator('#tabs').getByText(/已卸载/).click()
@@ -503,7 +529,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
 
   // A-38, R-10. The confirmation never reaches the Host. The original window finds nothing,
   // voids it on request, and the person confirms again. The late original changes nothing.
-  await last.locator('#back').click()
+  await library(last)
   let lateVoided = 0
   const late = async body => {
     const reply = await deliverLate(last,body)
@@ -599,7 +625,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     stateReadRecovery:true,independentReconciliation:true,restoredRequests:queried.length,peerDisableCalls:peerSends,
     voidCalls:voids.length,lateOriginalsAfterVoid:lateVoided,acceptedFirstReturnedReceipt:true,voidedFirstInstall:true,
     directOwnerExport:true,declaredAndAvailable:true,peerEnabledBeforeFirstReply:true,openDetailUpdated:true,
-    observedGenerations:[atEight.generation,atNine.generation,result.generation],
+    upgradeStopped:true,observedGenerations:[atEight.generation,atNine.generation,result.generation],
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
   console.log('entry evidence',JSON.stringify(evidence))
@@ -668,6 +694,10 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   const registry = join(dirA,'registry.json'), draft = join(dirA,'content.json')
   const originalDraft = readFileSync(draft)
   const peer = stateFor(run,'dev.longe.tasks')
+  // A-33. Do not cancel the original consumer on a candidate's failure.
+  const retained = await open()
+  const liveDraft = await openNote(retained)
+  await liveDraft.fill('继续使用旧版')
   // A-12. This valid signed entry actually edits its trial copy and throws, before ready.
   // If the wrong data arrived or the bridge rejected a permitted edit, the page would signal
   // ready and the assertions below would fail. The current notebook must stay usable.
@@ -696,7 +726,7 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),peer)
   assert.deepEqual(readFileSync(draft),originalDraft)
   assert.equal(await (await openNote(start)).inputValue(),'第一章')
-  await start.locator('#back').click()
+  await library(start)
   const broken = revision(run,dir,'1.1.0','<title>no application entry</title>')
   await selectFile(start,broken,'升级「随记」',start.locator('#add'))
   await confirm(start,'升级')
@@ -705,6 +735,14 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   assert.equal(preserved.latest.code,'NOT_READY')
   assert.equal(preserved.generation,1)
   assert.deepEqual(readFileSync(draft),originalDraft)
+  await retained.bringToFront()
+  assert.equal(await liveDraft.inputValue(),'继续使用旧版')
+  const oldState = await liveDraft.evaluate(async () => {
+    const saved = await window.Longe.read()
+    return [saved.text,window.Longe.signal.aborted]
+  })
+  assert.deepEqual(oldState,['第一章',false])
+  await retained.close()
   await start.close()
   stop()
   const copy = JSON.parse(readFileSync(registry))
@@ -746,7 +784,654 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   assert.deepEqual(errors,[])
   assert.equal(context.serviceWorkers().length,0)
   const evidence = {pass:true,tests:1,refused:preserved.latest.code,generation:restored.generation,
-    preservedDraft:true,allowExport:true,readOnly:true,scriptFailureBeforeReady:crashResult === false,
+    preservedDraft:true,oldSessionRetained:true,allowExport:true,readOnly:true,
+    scriptFailureBeforeReady:crashResult === false,
     externalRequests:outside.length}
   writeFileSync(join(report,'recovery.json'),JSON.stringify(evidence,null,2)+'\n')
+})
+
+// D-18. Deliver the real acknowledgement only after the editor contains newer input.
+async function saveWhileEditing(page,submitted,newer) {
+  const app = frame(page)
+  const note = app.getByLabel('正文')
+  const save = app.locator('#save')
+  const release = Promise.withResolvers()
+  const sent = page.waitForRequest(r => r.url().endsWith('/api/call') &&
+    r.postDataJSON()?.operation === 'data.write')
+  await page.route('**/api/call',async route => {
+    const response = await route.fetch()
+    await release.promise
+    await route.fulfill({response})
+  },{times:1})
+  try {
+    await note.fill(submitted)
+    await app.getByText('有修改未保存',{exact:true}).waitFor()
+    await save.click()
+    await sent
+    await app.getByText('保存中…',{exact:true}).waitFor()
+    await note.fill(newer)
+    assert.equal(await save.isDisabled(),true)
+  } finally { release.resolve() }
+  await app.locator('#save:enabled').waitFor()
+  await app.getByText('有修改未保存',{exact:true}).waitFor()
+  assert.equal(await note.inputValue(),newer)
+  assert.equal(await note.evaluate(async () => (await window.Longe.read()).text),submitted)
+}
+
+// D-18, A-33. This time the Host commits first. Delay only its response, then revoke.
+// Inspect the text and revision through a new window rather than issuing a second write.
+async function stopBeforeReceipt(peer,manager,windowFor,deadline) {
+  const note = frame(peer).getByLabel('正文')
+  const warning = frame(peer).getByText('请先保留原文，再核对保存结果。',{exact:true})
+  const before = await note.evaluate(async () => (await window.Longe.read()).revision)
+  const committed = Promise.withResolvers(), release = Promise.withResolvers(), done = Promise.withResolvers()
+  let writes = 0
+  await peer.route('**/api/call',async route => {
+    if (route.request().postDataJSON().operation !== 'data.write') return route.continue()
+    writes++
+    try {
+      const response = await route.fetch()
+      committed.resolve([response.status(),(await response.json()).revision])
+      await release.promise
+      await route.fulfill({response})
+      done.resolve(true)
+    } catch (error) {
+      committed.resolve([0,error.name])
+      done.resolve(false)
+    }
+  })
+  try {
+    await note.fill('停用前提交的正文')
+    await frame(peer).locator('#save').click()
+    assert.deepEqual(await deadline(committed.promise,'Missing committed write'),[200,before+1])
+    await note.fill('停用时尚未提交的输入')
+    await menu(manager,'随记')
+    await dialogAction(manager,'停用')
+    await approve(manager,'停用')
+    await warning.waitFor()
+    assert.equal(await note.evaluate(() => window.Longe.signal.aborted),true)
+  } finally { release.resolve() }
+  assert.equal(await deadline(done.promise,'Missing delayed response'),true)
+  await row(manager,'随记').getByRole('button',{name:'启用'}).click()
+  await approve(manager,'启用')
+  const current = await windowFor('随记')
+  await frame(current).getByText('已打开',{exact:true}).waitFor()
+  const saved = await frame(current).getByLabel('正文').evaluate(async el => {
+    const content = await window.Longe.read()
+    return [el.value,content.text,content.revision]
+  })
+  assert.deepEqual(saved,['停用前提交的正文','停用前提交的正文',before+1])
+  assert.equal(await note.inputValue(),'停用时尚未提交的输入')
+  assert.equal(await warning.isVisible(),true)
+  assert.equal(writes,1)
+  return {writes,revisionDelta:saved[2]-before,oldInputPreserved:true,oldPageAsksToCheck:true}
+}
+
+// S-5, A-33. Exercise a real consumer without a privileged session or host-specific plug-in.
+test('A-33 / signed consumer stops, stale work is rejected and its peer remains live', {timeout:120000}, async t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-consumer-'))
+  const {run,take} = launcher(dir)
+  const browser = await chromium.launch({executablePath:chrome, headless:true, args:['--disable-background-networking']})
+  const context = await browser.newContext({viewport:{width:1120,height:700},locale:'zh-CN'})
+  context.setDefaultTimeout(10000)
+  let running = false
+  const release = Promise.withResolvers()
+  t.after(async () => {
+    release.resolve()
+    try { await browser.close() }
+    finally {
+      if (running) run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  const {origin} = run('./desktop/Longe.command')
+  running = true
+  const outside = [], errors = []
+  context.on('page',p => p.on('pageerror',e => errors.push(e.name)))
+  await context.route('**/*',route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue()
+    outside.push(route.request().method())
+    return route.abort()
+  })
+  const manager = await pageWithTicket(context,take(),'#library')
+  const pack = run('./lg','pack',join(root,'tests/applications/observer'),join(dir,'observer.longe'),'--write').file
+  const [notes] = run('./lg','data','seed','--write').files
+  await install(manager,pack,'字数统计',true)
+  await install(manager,notes,'随记')
+  async function windowFor(name) {
+    assert.equal(run('./desktop/应用管理.command').reused,true)
+    const page = await pageWithTicket(context,take(),'#library')
+    await row(page,name).getByRole('button',{name:'打开'}).click()
+    return page
+  }
+  const peer = await windowFor('随记')
+  await frame(peer).getByText('已打开',{exact:true}).waitFor()
+  const peerGeneration = stateFor(run).generation
+  const app = await windowFor('字数统计')
+  const view = frame(app)
+  const input = view.getByLabel('正文')
+  const status = view.locator('#status')
+  await status.filter({hasText:'运行中'}).waitFor()
+  await input.fill('初稿')
+  await view.getByRole('button',{name:'保存'}).click()
+  await status.filter({hasText:'已保存'}).waitFor()
+  const first = stateFor(run,'dev.longe.observer').generation
+  await input.fill('尚未保存的输入')
+  await status.filter({hasText:'有修改未保存'}).waitFor()
+  await view.locator('#count').filter({hasText:'7 字'}).waitFor()
+  await input.evaluate(() => {
+    window.stops = 0
+    window.Longe.signal.addEventListener('abort',() => window.stops++)
+  })
+  await sizes(app,'consumer-running',[1120,390])
+  const entered = Promise.withResolvers(), delivered = Promise.withResolvers()
+  const deadline = async (pending,label) => {
+    let timer
+    try {
+      return await Promise.race([pending,new Promise((_,reject) => {
+        timer = setTimeout(() => reject(new Error(label)),14000)
+      })])
+    } finally { clearTimeout(timer) }
+  }
+  // The original signed-in UI issues the request. Only its delivery is delayed.
+  await app.route('**/api/call',async route => {
+    if (route.request().postDataJSON().operation !== 'data.write') return route.continue()
+    entered.resolve()
+    await release.promise
+    try {
+      const response = await route.fetch()
+      delivered.resolve([response.status(),(await response.json()).code])
+      await route.fulfill({response})
+    } catch (error) { delivered.resolve([0,error.name]) }
+  },{times:1})
+  await view.getByRole('button',{name:'保存'}).click()
+  await deadline(entered.promise,'The first save did not reach the transport')
+  await menu(manager,'字数统计')
+  await dialogAction(manager,'停用')
+  await approve(manager,'停用')
+  await status.filter({hasText:'已停止'}).waitFor()
+  assert.equal(await input.inputValue(),'尚未保存的输入')
+  assert.equal(await input.isEditable(),false)
+  await sizes(app,'consumer-stopped',[1120,390,320])
+  const old = () => input.evaluate(async el => {
+    const original = el.value
+    el.value = 'x'
+    el.dispatchEvent(new Event('input'))
+    el.value = original
+    let refused
+    try { await window.Longe.read() } catch (e) { refused = e.message }
+    return [window.stops,window.Longe.signal.aborted,document.querySelector('#count').textContent,refused]
+  })
+  assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
+  await saveWhileEditing(peer,'继续处理','继续处理，补充')
+  assert.equal(stateFor(run).generation,peerGeneration)
+  await row(manager,'字数统计').getByRole('button',{name:'启用'}).click()
+  await approve(manager,'启用')
+  const second = stateFor(run,'dev.longe.observer').generation
+  assert.equal(second,first+1)
+  release.resolve()
+  const rejection = await deadline(delivered.promise,'The late save did not return')
+  assert.deepEqual(rejection,[403,'DENIED'])
+  const fresh = await windowFor('字数统计')
+  await frame(fresh).getByText('运行中',{exact:true}).waitFor()
+  const next = frame(fresh).getByLabel('正文')
+  assert.equal(await next.inputValue(),'初稿')
+  assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
+  await saveWhileEditing(fresh,'第二稿','第三稿')
+  await frame(fresh).locator('#count').filter({hasText:'3 字'}).waitFor()
+  await frame(fresh).getByRole('button',{name:'保存'}).click()
+  await frame(fresh).getByText('已保存',{exact:true}).waitFor()
+  const reread = await next.evaluate(async () => (await window.Longe.read()).text)
+  assert.equal(reread,'第三稿')
+  await next.fill('卸载前未保存的输入')
+  await menu(manager,'字数统计')
+  await dialogAction(manager,'卸载')
+  await approve(manager,'卸载')
+  await frame(fresh).locator('#status').filter({hasText:'已停止'}).waitFor()
+  assert.equal(await next.inputValue(),'卸载前未保存的输入')
+  assert.equal(await next.evaluate(() => window.Longe.signal.aborted),true)
+  assert.deepEqual(await old(),[1,true,'7 字','DENIED'])
+  // Uninstall takes the owner to the removed list. Return to the installed peer
+  // before holding its response so the test cannot time out looking in the wrong tab.
+  const tabs = manager.locator('#tabs')
+  await tabs.getByRole('button',{name:/已卸载/,pressed:true}).waitFor()
+  await tabs.getByRole('button',{name:/已安装/}).click()
+  await row(manager,'随记').waitFor()
+  const committedBeforeStop = await stopBeforeReceipt(peer,manager,windowFor,deadline)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+  const result = {pass:true,tests:1,chrome:browser.version(),generations:[first,second],stops:(await old())[0],
+    staleWrite:rejection[1],peerSaved:true,listenerRemoved:true,originalPreserved:true,freshSaved:true,
+    editsAfterSave:2,uninstallStopped:true,committedBeforeStop,
+    externalRequests:outside.length}
+  writeFileSync(join(report,'consumer.json'),JSON.stringify(result,null,2)+'\n')
+})
+
+// S-1 / A-1, A-34. Copy only prepared binaries and launch files. The staging directory
+// has no source project, no package, no developer credentials, no samples and no profile.
+// This checks the process environment; it cannot attest to a physical cable or native window.
+test('S-1 / prepared launchers preserve disabled content across a cold start',{timeout:125000},async t => {
+  const stages = []
+  const isolated = process.env.LONGE_CHECK_LOOPBACK_ONLY === '1'
+  stages.push(await sampleNetwork('start', isolated))
+  assert.ok(chrome)
+  mkdirSync(report,{recursive:true})
+  const dir = mkdtempSync(join(tmpdir(),'longe-prepared-'))
+  const folder = join(dir,'Longe 启动')
+  const {run,take} = launcher(dir,folder)
+  let running = false, browser, origin
+  t.after(async () => {
+    try { await browser?.close() }
+    finally {
+      if (running) run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  for (const item of ['lg','build/local.sh','tools/lg','desktop','contracts/errors.json',
+    'host/Longe.Host/bin/Debug/net10.0','host/Longe.Migrate/bin/Debug/net10.0'])
+    cpSync(join(root,item),join(folder,item),{recursive:true})
+  const output = join(folder,'host/Longe.Host/bin/Debug/net10.0')
+  for (const path of ['host/Longe.slnx','tests','node_modules','.git'])
+    assert.equal(existsSync(join(folder,path)),false)
+  assert.equal(existsSync(join(output,'packages')),false)
+  assert.equal(existsSync(join(dir,'profile')),false)
+  const hostSha256 = createHash('sha256').update(readFileSync(join(output,'Longe.Host.dll'))).digest('hex')
+  browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  let externalRequests = 0
+  const errors = []
+  async function boot(name,selector) {
+    const start = run('./desktop/'+name+'.command')
+    running = true
+    assert.equal(start.reused,false)
+    origin = start.origin
+    const context = await browser.newContext({viewport:{width:1120,height:700},locale:'zh-CN'})
+    context.setDefaultTimeout(10000)
+    context.on('page',p => p.on('pageerror',e => errors.push(e.name)))
+    await context.route('**/*',route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue()
+      externalRequests++
+      return route.abort()
+    })
+    const page = await pageWithTicket(context,take(),selector)
+    assert.equal(new URL(page.url()).pathname,'/apps')
+    return {context,page,start}
+  }
+  const first = await boot('Longe','#first')
+  assert.deepEqual(run('./lg','api','state').applications,[])
+  stages.push(await sampleNetwork('empty', isolated))
+  const pack = run('./lg','pack',join(root,'tests/applications/notebook'),join(dir,'notebook.longe'),'--write').file
+  await selectFile(first.page,pack,'安装「随记」',first.page.locator('#first'))
+  await first.page.keyboard.press('Escape')
+  await first.page.locator('#modal').waitFor({state:'hidden'})
+  assert.deepEqual(run('./lg','api','state').applications,[])
+  await install(first.page,pack,'随记',true)
+  const installed = stateFor(run)
+  assert.deepEqual([installed.state,installed.receiptCount,installed.generation],['active',1,1])
+  await writeNote(first.page,'断网验收用稿')
+  await menu(first.page,'随记')
+  await dialogAction(first.page,'停用')
+  await approve(first.page,'停用')
+  const disabled = stateFor(run)
+  assert.equal(disabled.state,'disabled')
+  stages.push(await sampleNetwork('disabled', isolated))
+  await first.context.close()
+  assert.equal(run('bash','build/local.sh','down').stopped,true)
+  running = false
+  stages.push(await sampleNetwork('between', isolated))
+  const second = await boot('应用管理','#library')
+  assert.notEqual(first.start.instance,second.start.instance)
+  await row(second.page,'随记').getByText('已停用',{exact:true}).waitFor()
+  assert.deepEqual(stateFor(run),disabled)
+  assert.deepEqual(run('./lg','api','state').runtime.applications,[])
+  await row(second.page,'随记').getByRole('button',{name:'启用'}).click()
+  await approve(second.page,'启用')
+  assert.equal(await (await openNote(second.page)).inputValue(),'断网验收用稿')
+  assert.ok(!await second.page.locator('#toggleSide').isVisible())
+  const restored = stateFor(run)
+  assert.deepEqual([restored.state,restored.generation,restored.receiptCount],['active',2,3])
+  await second.context.close()
+  assert.equal(run('bash','build/local.sh','down').stopped,true)
+  running = false
+  stages.push(await sampleNetwork('finished', isolated))
+  assert.deepEqual(errors,[])
+  assert.equal(externalRequests,0)
+  const evidence = {pass:true,tests:1,platform:platform(),kernel:osRelease(),arch:arch(),chrome:browser.version(),
+    hostSha256,appVersion:installed.version,launchers:['Longe','应用管理'],stages,
+    loopbackOnlyRequired:isolated,physicalCheck:false,nativeOpener:false,
+    noProject:true,emptyAfterCancel:true,installReceipts:installed.receiptCount,externalRequests,
+    preservedDisabled:true,restoredAfterEnable:true}
+  writeFileSync(join(report,'prepared.json'),JSON.stringify(evidence,null,2)+'\n')
+})
+
+test('A-34..36 / multiple pages retain drafts, resize and stop independently', {timeout:120000}, async t => {
+  assert.ok(chrome)
+  mkdirSync(report,{recursive:true})
+  const dir = mkdtempSync(join(tmpdir(),'longe-workspace-'))
+  const {run,take} = launcher(dir)
+  const browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  let running = false
+  t.after(async () => {
+    try { await browser.close() }
+    finally {
+      if (running) run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  const {origin} = run('./desktop/Longe.command')
+  running = true
+  const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'})
+  context.setDefaultTimeout(10000)
+  let outside = 0, opens = 0, actions = 0
+  const errors = []
+  context.on('page',p=>p.on('pageerror',e=>errors.push(e.name)))
+  await context.route('**/*',route=>{
+    const url = new URL(route.request().url())
+    if (url.origin!==origin) { outside++;return route.abort() }
+    if (url.pathname.startsWith('/api/open/')) opens++
+    if (url.pathname==='/api/actions') actions++
+    return route.continue()
+  })
+  const page = await pageWithTicket(context,take(),'#first')
+  const at = selector => page.locator(selector)
+  const click = selector => at(selector).click()
+  const image = async name => {
+    await geometry(page)
+    await page.screenshot({path:join(report,'workspace-'+name+'.png'),animations:'disabled'})
+  }
+  // A-35. Test actual rendered geometry and focus, not just the stored dock.
+  const edge = async (container,button,onLeft) => {
+    assert.equal(await at(container+' '+button).count(),1)
+    const box = await at(container).boundingBox(), control = await at(button).boundingBox()
+    assert.ok(box && control && control.width>=44 && control.height>=44,button)
+    const distance = onLeft ? control.x-box.x : box.x+box.width-control.x-control.width
+    assert.ok(distance>=8 && distance<=14,button+' inset '+distance)
+    assert.ok(control.y>=box.y && control.y+control.height<=box.y+box.height,button)
+  }
+  const panelEdges = async (nav,aux) => {
+    await edge('#rail','#hideRail',nav==='right')
+    await edge('#sideHead','#hideSide',aux==='right')
+    assert.ok(!await at('#toggleNav').isVisible() && !await at('#toggleSide').isVisible())
+    const a = await at('#hideRail').boundingBox(), b = await at('#hideSide').boundingBox()
+    assert.ok(Math.abs(a.y-b.y)<1)
+  }
+  const [notes,tasks] = run('./lg','data','seed','--write').files
+  await install(page,notes,'随记',true)
+  await install(page,tasks,'待办')
+  await click('#runtime')
+  await click('#manage')
+  assert.equal(await at('#surface iframe').count(),0)
+  assert.equal(opens,0)
+  await image('management-1440')
+
+  const saved = '周五 · 第一次内测\n\n上午整理邀请名单，下午把试用包交给第一批朋友。'
+  const draft = saved+'\n\n重点观察\n他们在写东西时，能不能顺手记下待办？\n切回来的时候，刚才写的字还在吗？'
+  const next = '约好下次访谈时间'
+  await (await openNote(page)).fill(saved)
+  await frame(page).locator('#save').click()
+  await frame(page).getByText('已保存',{exact:true}).waitFor()
+  await frame(page).getByLabel('正文').fill(draft)
+  await click('#toggleSide')
+  await at('#sideChoices').getByRole('button',{name:'选择待办并排打开'}).click()
+  const todo = beside(page).getByLabel('新待办')
+  await beside(page).getByText('已打开',{exact:true}).waitFor()
+  for (const name of ['整理邀请名单','准备试用包','汇总访谈记录']) {
+    await todo.fill(name)
+    await todo.press('Enter')
+    await beside(page).getByRole('checkbox',{name:'完成 '+name}).waitFor()
+  }
+  await todo.fill(next)
+  await click('#sideTitle')
+  const main = '#surface .appPane[data-slot="main"]:not([hidden])'
+  const side = '#surface .appPane[data-slot="side"]:not([hidden])'
+  const pair = async () => {
+    assert.equal(await frame(page).getByLabel('正文').inputValue(),draft)
+    assert.equal(await todo.inputValue(),next)
+    assert.equal(await beside(page).getByRole('status').textContent(),'尚未添加')
+    assert.ok(await at(main).isVisible() && await at(side).isVisible())
+  }
+  await pair()
+  assert.ok(!await at('#pickSide').isVisible())
+  await panelEdges('left','right')
+  await image('pair-1440')
+  await click('#promote')
+  assert.equal(await frame(page).getByLabel('新待办').inputValue(),next)
+  assert.equal(await beside(page).getByLabel('正文').inputValue(),draft)
+  await click('#promote')
+  await click('#hideSide')
+  assert.equal(await at('#toggleSide').getAttribute('aria-expanded'),'false')
+  await edge('#workbar','#toggleSide',false)
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleSide')
+  assert.equal(await at(side).count(),0)
+  await click('#toggleSide')
+  await click('#manage')
+  assert.ok(await at('#library').isVisible() && await at(side).isVisible())
+  await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
+  assert.ok(await at('#pickSide').isVisible())
+  await click('#runtime')
+  assert.ok(await at('#health').isVisible() && await at(side).isVisible())
+  await at('#pinned .appLink').getByText('随记',{exact:true}).click()
+  await pair()
+  assert.equal(opens,2)
+  await click('#pickSide')
+  await at('#sideChoices').getByRole('button',{name:'选择资料摘录并排打开'}).click()
+  await beside(page).getByLabel('正文').fill('另一份摘录')
+  await at('#pinned').getByRole('button',{name:'在辅助栏打开待办'}).click()
+  await pair()
+  assert.equal(await at('#surface iframe').count(),3)
+  await at('#hideRail').press('Enter')
+  assert.equal(await at('#rail').isVisible(),false)
+  await edge('#workbar','#toggleNav',true)
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
+  await page.keyboard.press('Enter')
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'hideRail')
+  await panelEdges('left','right')
+
+  const measure = async id => Number(await at('#'+id+'Grip').getAttribute('aria-valuenow'))
+  async function drag(id,dx,dy,growth) {
+    const before = await measure(id)
+    const {x,y,width,height} = await at('#'+id+'Grip').boundingBox()
+    await page.mouse.move(x+width/2,y+height/2)
+    await page.mouse.down()
+    await page.mouse.move(x+width/2+dx,y+height/2+dy,{steps:6})
+    await page.mouse.up()
+    assert.equal(await measure(id),before+growth)
+  }
+  await at('#navGrip').press('Home')
+  assert.equal(await measure('nav'),184)
+  await panelEdges('left','right')
+  assert.ok(await at('#rail').evaluate(e=>e.scrollWidth<=e.clientWidth))
+  await at('#navGrip').dblclick()
+  assert.equal(await measure('nav'),224)
+  await click('#arrange')
+  await at('#sideRange').press('ArrowRight')
+  assert.equal(await measure('side'),361)
+  await at('#sideRange').press('ArrowLeft')
+  await page.keyboard.press('Escape')
+  await drag('nav',32,0,32)
+  await drag('side',-36,0,36)
+  await at('#navGrip').press('ArrowRight')
+  await at('#sideGrip').press('ArrowLeft')
+  assert.equal(await measure('nav'),268)
+  assert.equal(await measure('side'),408)
+  await click('#arrange')
+  await at('#settings').waitFor()
+  const anchored = async (trigger,popup) => {
+    const a = await at(trigger).boundingBox(), b = await at(popup).boundingBox()
+    assert.ok(Math.abs(a.x+a.width-b.x-b.width)<2 && b.y>=a.y+a.height)
+  }
+  await anchored('#arrange','#settings')
+  await image('layout-1440')
+  const left = async selector => (await at(selector).boundingBox()).x
+  await click('#navPosition [data-dock="right"]')
+  assert.ok(await left(main)<await left(side) && await left(side)<await left('#rail'))
+  await panelEdges('right','right')
+  await page.keyboard.press('Escape')
+  await click('#hideRail')
+  await click('#hideSide')
+  await edge('#workbar','#toggleNav',false)
+  assert.ok(await left('#arrange')<await left('#toggleSide') && await left('#toggleSide')<await left('#toggleNav'))
+  await click('#toggleSide')
+  await click('#toggleNav')
+  await pair()
+  await click('#arrange')
+  await click('#sidePosition [data-dock="left"]')
+  assert.ok(await left(side)<await left(main) && await left(main)<await left('#rail'))
+  await panelEdges('right','left')
+  await click('#navPosition [data-dock="left"]')
+  await panelEdges('left','left')
+  await page.keyboard.press('Escape')
+  await click('#hideRail')
+  await click('#hideSide')
+  await edge('#workbar','#toggleNav',true)
+  assert.ok(await left('#toggleNav')<await left('#toggleSide') && await left('#toggleSide')<await left('#arrange'))
+  await click('#toggleNav')
+  await edge('#workbar','#toggleSide',true)
+  await click('#toggleSide')
+  await pair()
+  await click('#arrange')
+  await click('#navPosition [data-dock="right"]')
+  await panelEdges('right','left')
+  await click('#togglePages')
+  await page.keyboard.press('Escape')
+  assert.ok(!await at('#opened').isVisible() && await at('#showPages').isVisible())
+  await click('#showPages')
+  await at('#pageList').getByRole('button',{name:'关闭随记的页面'}).click()
+  await dialogAction(page,'取消')
+  await pair()
+  await click('#arrange')
+  await click('#focusMode')
+  assert.ok(!await at('#workbar').isVisible() && !await at('#rail').isVisible())
+  assert.ok(await at(main).isVisible() && !await at(side).isVisible())
+  assert.equal((await at('#leaveFocus').innerText()).trim(),'退出专注')
+  await image('focus-1440')
+  await click('#leaveFocus')
+  await pair()
+  await click('#arrange')
+  await click('#focusMode')
+  await page.keyboard.press('Escape')
+  await pair()
+  await image('reversed-1440')
+  await click('#arrange')
+  await click('#togglePages')
+  await page.keyboard.press('Escape')
+  await at('#opened').getByRole('button',{name:'关闭资料摘录的页面'}).click()
+  await dialogAction(page,'关闭页面')
+  assert.equal(await at('#surface iframe').count(),2)
+  assert.equal(opens,3)
+  const managementChanges = actions
+  await pair()
+
+  for (const width of [1120,940,939,760,759,390,320]) {
+    await page.setViewportSize({width,height:844})
+    await page.waitForFunction(width => document.querySelector('#layout').classList.contains('stack')===(width<760)
+      && document.querySelector('#rail').hidden===(width<940),width)
+    await pair()
+    await geometry(page)
+    const a = await at(main).boundingBox(), b = await at(side).boundingBox()
+    if (width<760) {
+      assert.ok(a.y+a.height<=b.y && a.width>=width-2 && b.width>=width-2)
+      await edge('#sideHead','#hideSide',false)
+    } else assert.ok(a.width>=392 && b.width>=304 && b.x+b.width<=a.x)
+    if ([1120,390].includes(width)) await image('pair-'+width)
+    if (width===390) {
+      await drag('side',0,-30,30)
+      await at('#sideGrip').press('ArrowUp')
+      assert.equal(await measure('side'),372)
+      await click('#toggleNav')
+      await edge('#rail','#hideRail',true)
+      await image('drawer-390')
+      await page.keyboard.press('Escape')
+      assert.equal(await at('#toggleNav').getAttribute('aria-expanded'),'false')
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
+      await click('#toggleNav')
+      await at('#pinned .appLink').getByText('随记',{exact:true}).click()
+      assert.ok(!await at('#rail').isVisible())
+      await click('#showPages')
+      await at('#pageList').getByRole('button',{name:'随记',exact:true}).click()
+    }
+  }
+  await page.setViewportSize({width:1440,height:900})
+  await at('#navGrip').waitFor()
+  await pair()
+  assert.equal(await measure('nav'),268)
+  assert.equal(await measure('side'),408)
+  assert.equal(actions,managementChanges)
+  assert.equal(opens,3)
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('longe:layout:1'))),{
+    nav:'right',side:'left',navWidth:268,sideWidth:408,sideHeight:372,rail:true,tabs:true})
+
+  // An app that has no visible pane still receives its stop. Other apps keep working.
+  await click('#manage')
+  await menu(page,'随记')
+  await dialogAction(page,'停用')
+  await approve(page,'停用')
+  await text(page,'#opened','已停止')
+  assert.equal(await page.frameLocator('iframe[title="随记"]').locator('textarea')
+    .evaluate(()=>window.Longe.signal.aborted),true)
+  await at('#opened .placeName').filter({hasText:'随记'}).click()
+  await pair()
+  await at(main+' .pageWarning').waitFor()
+  await todo.press('Enter')
+  await beside(page).getByRole('checkbox',{name:'完成 '+next}).waitFor()
+  await beside(page).getByText('已保存',{exact:true}).waitFor()
+  await page.reload()
+  await row(page,'随记').waitFor()
+  assert.equal(await at('#surface iframe').count(),0)
+  assert.equal(await measure('nav'),268)
+  assert.equal(await at('#layout').getAttribute('data-side'),'left')
+  await click('#arrange')
+  await click('#resetLayout')
+  assert.equal(await measure('nav'),224)
+  assert.equal(await at('#layout').getAttribute('data-nav'),'left')
+  await page.evaluate(()=>localStorage.setItem('longe:layout:1','{'))
+  await page.reload()
+  await row(page,'随记').waitFor()
+  assert.equal(await measure('nav'),224)
+  assert.equal(opens,3)
+
+  // The installed list, page list and primary editor serve different purposes.
+  // These are additional test packages, all using the same independent note fixture.
+  for (const [id,name] of [['minutes','访谈纪要'],['projects','项目周报'],['ideas','选题草稿']])
+    await install(page,another(run,dir,'dev.longe.'+id,name),name)
+  await at('#search').fill('访谈')
+  assert.equal(await at('#list article').count(),1)
+  assert.equal(await at('#pinned .appLink').count(),5)
+  await at('#search').clear()
+  await click('#runtime')
+  await click('#manage')
+  await image('library-1440')
+  await page.setViewportSize({width:820,height:800})
+  for (const name of ['待办','资料摘录','访谈纪要','项目周报','选题草稿']) {
+    await at('#pinned .appLink').getByText(name,{exact:true}).click()
+    await at(main+' iframe[title="'+name+'"]').waitFor()
+    await frame(page).getByText('已打开',{exact:true}).waitFor()
+  }
+  await frame(page).getByLabel('正文').fill('只在当前窗口保留的输入')
+  await at('#showPages').waitFor()
+  assert.ok(await at('#opened .place[hidden]').count()>0)
+  assert.ok(await at('#opened .selected').isVisible())
+  assert.ok(await at('#opened').evaluate(list=>list.scrollWidth<=list.clientWidth+1))
+  await geometry(page)
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))
+  await click('#showPages')
+  assert.equal(await at('#pageList .placeName').count(),5)
+  await anchored('#showPages','#pagesMenu')
+  await image('pages-820')
+  await at('#pageList .placeName').filter({hasText:'待办'}).click()
+  await frame(page).getByRole('checkbox',{name:'完成 '+next}).waitFor()
+  await at('#pinned .appLink').getByText('选题草稿',{exact:true}).click()
+  assert.equal(await frame(page).getByLabel('正文').inputValue(),'只在当前窗口保留的输入')
+  await click('#showPages')
+  await at('#pageList').getByRole('button',{name:'关闭选题草稿的页面'}).click()
+  await dialogAction(page,'关闭页面')
+  await at(main+' iframe[title="项目周报"]').waitFor()
+  assert.equal(await at('#surface iframe').count(),4)
+  assert.equal(opens,8)
+  assert.equal(outside,0)
+  assert.deepEqual(errors,[])
+  writeFileSync(join(report,'layout.json'),JSON.stringify({
+    pass:true,tests:1,failed:0,opens,externalRequests:outside,retainedDrafts:2,
+    independentStop:true,resizable:true,keyboard:true,sameEdge:true,stacked:true,
+    panelEdges:true,preferencesOnly:true,focusRestored:true,minimumWidth:320,overflowPages:5
+  },null,2))
 })

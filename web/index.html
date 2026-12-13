@@ -16,10 +16,17 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.4"/></symbol>
-    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
-    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5M4 18v-5h5M20 11a8 8 0 0 0-14-4m-2 6a8 8 0 0 0 14 4"/></symbol>
-    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
     <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><rect x="2.75" y="4" width="18.5" height="16" rx="3"/><path d="M9 4v16M6 8v.1M6 11v.1"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><rect x="2.75" y="4" width="18.5" height="16" rx="3"/><path d="M15 4v16M18 8v.1M18 11v.1"/></symbol>
+    <symbol id="i-below" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M10 17h4"/></symbol>
+    <symbol id="i-pair" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="18" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3m8 0h3a1 1 0 0 0 1-1v-3"/></symbol>
+    <symbol id="i-done" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-alternate" viewBox="0 0 24 24"><rect x="3" y="4" width="12" height="12" rx="2"/><path d="M9 20h10a2 2 0 0 0 2-2V9"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></symbol>
   </svg>
   <main class="opening" id="gate">
     <img alt="" src="/mark.svg" width="42" height="42">
@@ -29,50 +36,114 @@
     <noscript>请开启 JavaScript。</noscript>
   </main>
   <div id="layout" hidden>
-    <aside>
-      <div class="brand"><img alt="" src="/mark.svg" width="34" height="34">Longe Host</div>
+    <div id="shade" aria-hidden="true" hidden></div>
+    <aside id="rail" aria-label="应用栏">
+      <div class="brand"><img alt="" src="/mark.svg" width="30" height="30">Longe
+        <button class="icon" id="hideRail" aria-label="收起应用栏" title="收起应用栏" aria-controls="rail" aria-expanded="true"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+      </div>
       <nav aria-label="宿主">
-        <button id="manage"><svg><use href="#i-apps"/></svg>应用管理</button>
-        <button id="runtime"><svg><use href="#i-pulse"/></svg>运行状态</button>
+        <button id="manage"><svg aria-hidden="true"><use href="#i-apps"/></svg>应用管理</button>
       </nav>
       <div id="shortcuts" hidden><h2>应用</h2><div id="pinned"></div></div>
-      <div id="machine"><svg><use href="#i-device"/></svg>本机<span id="ready" role="status"></span></div>
+      <div class="railBottom">
+        <button id="runtime"><svg aria-hidden="true"><use href="#i-pulse"/></svg>运行状态</button>
+        <div id="machine"><svg aria-hidden="true"><use href="#i-device"/></svg>本机<span id="ready" role="status"></span></div>
+      </div>
     </aside>
-    <main class="page" id="page">
-      <header><button class="icon" id="back" aria-label="返回应用管理" hidden><svg><use href="#i-back"/></svg></button>
-        <h1 tabindex="-1" id="title">应用管理</h1>
-        <button class="primary" id="add" hidden><svg><use href="#i-plus"/></svg>添加应用</button>
-        <button id="reload" class="icon" aria-label="刷新运行状态" hidden><svg><use href="#i-refresh"/></svg></button>
-      </header>
-      <section id="stale" class="warning" hidden><span role="alert">暂时无法连接本机服务，当前显示上次的记录。</span><button class="secondary" id="reconnect">重试</button><p id="reopen" role="status" hidden>仍然无法连接。Longe 重新启动后，原页面不能继续使用，请从本机重新打开应用管理。<code>./lg login --open --write</code></p></section>
-      <div id="note" role="status" aria-live="polite" hidden></div>
-      <div class="warning" id="warning" role="alert" hidden></div>
-      <section id="pending" hidden><p id="unanswered" role="status"></p><button class="secondary" id="reconfirm" hidden>重新确认</button><button class="secondary" id="query">查询结果</button></section>
-      <section id="library">
-        <div id="empty" hidden>
-          <svg class="drawing" viewBox="0 0 172 134" aria-hidden="true">
-            <defs><linearGradient id="paper" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eeede8"/></linearGradient></defs>
-            <ellipse cx="87" cy="119" rx="54" ry="4" fill="#eeeDE9"/>
-            <g stroke="#b9b8b0" stroke-width="1.5" stroke-linejoin="round">
-              <path d="m37 55 46-19 51 19v42l-48 21-49-20z" fill="#e5e4df"/>
-              <path d="M37 55 25 40l44-19 14 15zm46-19 15-14 47 18-11 15" fill="#f6f5f1"/>
-              <g transform="rotate(-10 84 55)"><rect x="60" y="19" width="52" height="59" rx="9" fill="url(#paper)"/><path d="M70 30h13M70 36h20" stroke="#d6d3cb" stroke-linecap="round" stroke-width="2"/></g>
-              <g transform="rotate(9 95 52)"><rect x="74" y="28" width="45" height="47" rx="11" fill="#fff"/><g fill="#b0412f" stroke="none"><rect x="84" y="38" width="10" height="10" rx="3"/><rect x="98" y="38" width="10" height="10" rx="3"/><rect x="84" y="52" width="10" height="10" rx="3"/><rect x="98" y="52" width="10" height="10" rx="3"/></g></g>
-              <path d="m37 55 49 20v43L37 98z" fill="url(#paper)"/><path d="M86 75l48-20v42l-48 21z" fill="#e5e3dc"/>
-              <path d="M37 55 22 69l49 21 15-15zm49 20 16 14 47-20-15-14z" fill="#fafaf7"/>
-            </g>
-          </svg>
-          <h2>还没有安装应用</h2>
-          <p>选择本机的签名包，核对发布者和权限后安装。</p>
-          <button class="primary" id="first"><svg><use href="#i-plus"/></svg>添加应用</button>
+    <div id="navGrip" class="divider" role="separator" aria-controls="rail" aria-label="应用栏宽度" tabindex="0" hidden></div>
+    <main id="page">
+      <header id="workbar">
+        <button class="icon" id="toggleNav" hidden aria-label="展开应用栏" title="展开应用栏" aria-controls="rail" aria-expanded="true"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+        <button class="icon" id="back" aria-label="返回应用管理" title="返回应用管理" hidden><svg aria-hidden="true"><use href="#i-apps"/></svg></button>
+        <h1 id="title" tabindex="-1">应用管理</h1>
+        <div id="opened" role="group" aria-label="已打开的页面" hidden></div>
+        <button class="icon" id="showPages" title="已打开的页面" aria-label="已打开的页面" aria-haspopup="dialog" popovertarget="pagesMenu" hidden><svg aria-hidden="true"><use href="#i-alternate"/></svg></button>
+        <div class="utility">
+          <button class="icon" id="reload" aria-label="刷新运行状态" title="刷新运行状态" hidden>刷新</button>
+          <button class="icon" id="arrange" aria-label="布局" title="布局" popovertarget="settings" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-layout"/></svg></button>
         </div>
-        <div class="tools" id="filters" hidden><div id="tabs"></div><input id="search" type="search" aria-label="搜索应用" placeholder="搜索应用" hidden></div>
-        <div id="list"></div>
-        <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>
-      </section>
-      <section id="health" hidden></section>
-      <section id="surface" hidden></section>
+        <button class="icon" id="toggleSide" aria-label="展开辅助栏" title="展开辅助栏" aria-controls="sideHead sideChoices" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-pair"/></svg></button>
+      </header>
+      <div id="messages">
+        <section id="stale" class="warning" hidden><span role="alert">暂时无法连接本机服务，当前显示上次的记录。</span><button class="secondary" id="reconnect">重试</button><p id="reopen" role="status" hidden>仍然无法连接。Longe 重新启动后，原页面不能继续使用，请从本机重新打开应用管理。<code>./lg login --open --write</code></p></section>
+        <div id="note" role="status" aria-live="polite" hidden></div>
+        <div class="warning" id="warning" role="alert" hidden></div>
+        <section id="pending" hidden><p id="unanswered" role="status"></p><button class="secondary" id="reconfirm" hidden>重新确认</button><button class="secondary" id="query">查询结果</button></section>
+      </div>
+      <div id="desk">
+        <section id="library">
+          <div id="empty" hidden>
+            <svg class="drawing" viewBox="0 0 172 134" aria-hidden="true">
+              <defs><linearGradient id="paper" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eeede8"/></linearGradient></defs>
+              <ellipse cx="87" cy="119" rx="54" ry="4" fill="#eeeDE9"/>
+              <g stroke="#b9b8b0" stroke-width="1.5" stroke-linejoin="round">
+                <path d="m37 55 46-19 51 19v42l-48 21-49-20z" fill="#e5e4df"/>
+                <path d="M37 55 25 40l44-19 14 15zm46-19 15-14 47 18-11 15" fill="#f6f5f1"/>
+                <g transform="rotate(-10 84 55)"><rect x="60" y="19" width="52" height="59" rx="9" fill="url(#paper)"/><path d="M70 30h13M70 36h20" stroke="#d6d3cb" stroke-linecap="round" stroke-width="2"/></g>
+                <g transform="rotate(9 95 52)"><rect x="74" y="28" width="45" height="47" rx="11" fill="#fff"/><g fill="#b0412f" stroke="none"><rect x="84" y="38" width="10" height="10" rx="3"/><rect x="98" y="38" width="10" height="10" rx="3"/><rect x="84" y="52" width="10" height="10" rx="3"/><rect x="98" y="52" width="10" height="10" rx="3"/></g></g>
+                <path d="m37 55 49 20v43L37 98z" fill="url(#paper)"/><path d="M86 75l48-20v42l-48 21z" fill="#e5e3dc"/>
+                <path d="M37 55 22 69l49 21 15-15zm49 20 16 14 47-20-15-14z" fill="#fafaf7"/>
+              </g>
+            </svg>
+            <h2>还没有安装应用</h2>
+            <p>选择本机签名包，核对发布者和权限。</p>
+            <button class="primary" id="first"><svg><use href="#i-plus"/></svg>添加应用</button>
+          </div>
+          <div class="tools" id="tools">
+            <div id="filters" hidden>
+              <div id="tabs"></div>
+              <label id="find" hidden><svg aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" aria-label="搜索应用" placeholder="搜索应用"></label>
+            </div>
+            <button class="primary" id="add" hidden><svg aria-hidden="true"><use href="#i-plus"/></svg>添加应用</button>
+          </div>
+          <div id="list"></div>
+          <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>
+        </section>
+        <section id="health" hidden></section>
+      </div>
+      <section id="surface" aria-label="应用页面"></section>
     </main>
+    <div id="sideGrip" class="divider" role="separator" aria-controls="sideHead sideChoices" aria-label="辅助栏宽度" tabindex="0" hidden></div>
+    <header id="sideHead" hidden>
+      <h2 id="sideTitle" tabindex="-1">辅助栏</h2>
+      <button id="promote" hidden>移到主区</button>
+      <button class="icon" id="pickSide" aria-label="更换并排应用" title="更换并排应用" hidden><svg aria-hidden="true"><use href="#i-apps"/></svg></button>
+      <button class="icon" id="hideSide" aria-expanded="true" aria-label="收起辅助栏" title="收起辅助栏"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+    </header>
+    <section id="sideChoices" aria-label="选择并排应用" hidden></section>
+    <button id="leaveFocus" title="退出专注" hidden><svg aria-hidden="true"><use href="#i-layout"/></svg>退出专注</button>
+  </div>
+  <div id="pagesMenu" popover="auto" role="dialog" aria-labelledby="pagesHeading">
+    <h2 id="pagesHeading">已打开的页面</h2>
+    <div id="pageList"></div>
+  </div>
+  <div id="settings" popover="auto" role="dialog" aria-labelledby="settingsTitle">
+    <div class="settingsHeading"><h2 id="settingsTitle">布局</h2><button id="resetLayout">恢复默认</button></div>
+    <div id="placement">
+      <fieldset><legend>应用栏</legend>
+        <div class="segments" id="navPosition">
+          <button data-dock="left" aria-label="将应用栏放在左侧"><svg aria-hidden="true"><use href="#i-left"/></svg>左侧</button>
+          <button data-dock="right" aria-label="将应用栏放在右侧"><svg aria-hidden="true"><use href="#i-right"/></svg>右侧</button>
+        </div>
+        <div class="measure" id="navMeasure" hidden>
+          <input type="range" id="navRange" aria-label="应用栏尺寸">
+          <output for="navRange" id="navSize"></output>
+        </div>
+      </fieldset>
+      <fieldset id="sideOptions"><legend>辅助栏</legend>
+        <div class="segments" id="sidePosition">
+          <button data-dock="left" aria-label="将辅助栏放在左侧"><svg aria-hidden="true"><use href="#i-left"/></svg>左侧</button>
+          <button data-dock="right" aria-label="将辅助栏放在右侧"><svg aria-hidden="true"><use href="#i-right"/></svg>右侧</button>
+        </div>
+        <div class="measure" id="sideMeasure" hidden>
+          <input type="range" id="sideRange" aria-label="辅助栏尺寸">
+          <output for="sideRange" id="sideSize"></output>
+        </div>
+      </fieldset>
+    </div>
+    <p id="compactHint" hidden>窄屏时，辅助栏在主区下方。</p>
+    <button id="togglePages" class="setting" aria-pressed="true"><svg aria-hidden="true"><use href="#i-done"/></svg>显示页面标签</button>
+    <button id="focusMode" class="setting"><svg aria-hidden="true"><use href="#i-focus"/></svg>只看主区</button>
   </div>
   <input type="file" id="file" accept=".longe,.json" hidden>
   <dialog id="modal" aria-labelledby="heading">

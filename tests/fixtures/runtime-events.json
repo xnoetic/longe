@@ -1,0 +1,7 @@
+{
+  "handlers": ["A", "ok", "B"],
+  "failures": ["A", "B"],
+  "shortCircuit": [false, null, 0, 4],
+  "expectedCalls": 3,
+  "result": 0
+}

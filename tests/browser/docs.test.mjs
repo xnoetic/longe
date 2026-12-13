@@ -14,7 +14,7 @@ const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYW
   '/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/opt/google/chrome/google-chrome',
   '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
 
-test('Private handbook: follow the real links, load the five generated diagrams and glossary', async t => {
+test('Handbook: follow the real links, load the five generated diagrams and glossary', async t => {
   assert.ok(chrome,'System Chrome required')
   const site = await preview({ root:docs, configFile:false, logLevel:'error',
     preview:{host:'127.0.0.1',open:false,port:0} })

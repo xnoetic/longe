@@ -39,8 +39,7 @@ async function run() {
   const mutating = ['up','down','reset','data','pack','verify'].includes(cmd) || flags.has('--open')
   if (mutating && !write) return reply('PREVIEW', { action: cmd, changed: false })
   if (cmd === 'verify') {
-    // Submission and scheduling belong to ct. Only a worker executes this command.
-    if (!process.env.CALLTABLE_JOB_ID) throw new Failure('UNAVAILABLE', 3, { step: 'calltable' })
+    if (process.platform !== 'linux') throw new Failure('UNAVAILABLE', 3, { step: 'linux' })
     const run = spawnSync('bash',['build/verify.sh'],{ cwd: root, stdio: ['ignore', 2, 2] })
     if (run.status !== 0) throw new Failure('UNAVAILABLE', 1, { exit: run.status })
     return reply('OK', { gate: 'verified' })

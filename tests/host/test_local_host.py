@@ -497,3 +497,51 @@ class LocalHost(unittest.TestCase):
         (self.home/"unrelated").write_text("keep")
         self.assertEqual(self.command("./lg","reset","--write",expected=1)["code"],"READ_ONLY")
         self.assertEqual((self.home/"unrelated").read_text(),"keep")
+
+    def test_s1_s7_private_directories_and_recovery(self):
+        # A-1, A-35. The entire temporary tree remains within a private sandbox.
+        self.start()
+        a, b = self.samples()
+        ka, kb = self.install(a), self.install(b)
+        self.save(self.session(ka), "甲")
+        self.save(self.session(kb), "乙")
+        self.stop()
+        directory = self.directory / ka
+        for folder in (self.home, self.directory, directory, self.directory / kb):
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+        for file in (self.home / "owner.key", self.home / "local-author.pk8",
+                     directory / "registry.json", directory / "content.json"):
+            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+        content = directory / "content.json"
+        saved = content.read_bytes()
+        for path in (self.home, self.home / "owner.key"):
+            original = stat.S_IMODE(path.stat().st_mode)
+            try:
+                path.chmod(original | stat.S_IRGRP)
+                rejected = self.command("bash", "build/local.sh", "up", expected=1)
+                self.assertEqual(rejected["code"], "READ_ONLY")
+                self.assertFalse((self.home / "endpoint.json").exists())
+            finally:
+                path.chmod(original)
+        directory.chmod(0o710)
+        try:
+            view = self.start()
+            self.assertEqual((view["view"], view["diagnostic"]), ("management", "PARTIAL"))
+            self.assertEqual([x["key"] for x in view["applications"]], [kb])
+            self.assertEqual([x["key"] for x in view["runtime"]["applications"]], [kb])
+            self.assertEqual(self.read(self.session(kb))["text"], "乙")
+            self.stop()
+        finally:
+            directory.chmod(0o700)
+        self.directory.chmod(0o710)
+        try:
+            view = self.start()
+            self.assertEqual((view["view"], view["diagnostic"]), ("diagnostics", "READ_ONLY"))
+            self.assertEqual(view["runtime"]["applications"], [])
+            self.stop()
+        finally:
+            self.directory.chmod(0o700)
+        self.start()
+        self.assertEqual(self.read(self.session(ka))["text"], "甲")
+        self.assertEqual(self.read(self.session(kb))["text"], "乙")
+        self.assertEqual(content.read_bytes(), saved)

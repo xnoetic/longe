@@ -9,7 +9,7 @@ using Xunit;
 namespace Longe.Host.Tests;
 
 // Direct integration, no stubbed verifier, plugin implementation, or effect disposer.
-public sealed class CenterScenarios : IDisposable
+public sealed partial class CenterScenarios : IDisposable
 {
     private readonly string home = Path.Combine(Path.GetTempPath(), "longe-center-" + Guid.NewGuid().ToString("N"));
     private readonly ECDsa author = ECDsa.Create(ECCurve.NamedCurves.nistP256);

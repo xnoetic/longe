@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a GitHub-readable private view of XP's canonical board, with no network."""
+"""Render a GitHub-readable local view of XP's canonical board, with no network."""
 from pathlib import Path
 import argparse
 import json
@@ -41,7 +41,7 @@ def read_board():
 
 def render(data):
     lines = [
-        "# Longe · 私有进度看板", "",
+        "# Longe · 进度看板", "",
         "[全局规划](global-plan.md) · [GitHub 里程碑](https://github.com/xnoetic/longe/milestone/1) · "
         "[宿主验收](../semantics/host/06-acceptance.md) · [裁定记录](../semantics/decisions.md)", "",
         "[六步规划](build-order.md) · [运行开发版](m1-start.md) · [实测截图](m1-experience.md) · [验收证据和限制](m1-verification.md) · "

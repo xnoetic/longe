@@ -29,16 +29,16 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 | # | 必须有 | 在哪 | 怎么用 | 现状 |
 | --- | --- | --- | --- | --- |
 | ① | 语义文档 | `semantics/` | 先改词表、场景、规则与验收 | 已有 M1 初稿及裁定记录 |
-| ② | 私有文档 | `docs/`、`docs-site/` | [全局规划](docs/global-plan.md)、[本机预览](docs-site/README.md) | 流转、词表与模块，禁止公开部署 |
+| ② | 项目文档 | `docs/`、`docs-site/` | [全局规划](docs/global-plan.md)、[本机预览](docs-site/README.md) | 流转、词表与模块，禁止公开部署 |
 | ③ | 形式化验证 | `formal/` | 本机运行 `bash formal/gate/model-check.sh`（只核对模型）和 `bash formal/gate/formal-gate.sh`（门禁） | 宿主生命周期、向量回放及公理审计 |
 | ④ | 调试 CLI | [命令表](tools/lg/README.md) | `./lg doctor`、`./lg why upgrade` | 本机调试命令，写操作需显式确认 |
 | ⑤ | 本地运行 | [使用说明](docs/m1-start.md) | `bash build/local.sh up --open` | 回环调试版，独立启动器和管理页 |
-| ⑥ | 一条命令验证 | [证据范围](docs/m1-verification.md) | 本机逐项运行 [verify.py](build/verify.py) 各步里的命令 | 未达到一条命令：`bash build/verify.sh` 只接受 calltable 的 Linux 作业，在本机拒绝运行，尚未按 D-20 改 |
+| ⑥ | 一条命令验证 | [本机环境](docs/m1-start.md#本机验收) · [证据范围](docs/m1-verification.md) | 在会话本机的 Linux 环境运行 `bash build/verify.sh` | 读取 `artifacts/verification/result.json`，核对系统、架构、提交、工作区状态与未覆盖项 |
 | ⑦ | 本文件 | 仓库根 | 每项变更自查 | 已搭建 |
-| ⑧ | [私有看板](docs/board.md) | [使用说明](board/README.md)、[场景进度](semantics/host/progress.md) | `python3 board/board.py check`、`status`、`set`，随后 `python3 board/private.py` | 仓库内可读，vmap 仅本机渲染 |
+| ⑧ | [进度看板](docs/board.md) | [使用说明](board/README.md)、[场景进度](semantics/host/progress.md) | `python3 board/board.py check`、`status`、`set`，随后 `python3 board/private.py` | 仓库内可读，vmap 仅本机渲染 |
 | ⑨ | 发行 | `deploy/`、`delivery/` | 按 XP 发行、交付规范另行授权 | 暂缓，未发布、未演练 |
 
-按 D-7 调整 XP 立项顺序，先做私有文档、看板和 M1。公开 Pages、演示部署及回滚不在本轮授权内。其余项目按实际验证逐项更新。引入脚本前不声称这些命令已经可执行。
+按 D-7 和 D-21，源码、文档和进度随公开仓库维护。公开 Pages、演示部署、正式发行及回滚演练仍需单独授权。
 
 ## 5. 每次改动的完成标准
 
@@ -66,7 +66,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 
 全文见 xp 的 `method/development-discipline.md`，这里是要点：
 
-- **验证只在本机做，不投递 calltable。** 这是所有者的裁定 [D-20](semantics/decisions.md)，替代 D-6 里的验证位置。构建、单测、门禁和 Lean 都在本机运行。证据写「本机」、操作系统、架构和提交，不写作业号和主机组。`bash build/verify.sh` 和它调用的脚本目前只接受 calltable 的 Linux 作业，改好之前逐项运行 [verify.py](build/verify.py) 各步里的命令，并写明哪些没有跑。独立控制台的浏览器用例、`Cordis.BrowserFixture` 和 vmap 渲染限定 Linux，前两项目前还要求作业号。跑不了的写「本机未验证」，不算通过。地址、令牌、密钥路径不写进仓库。
+- **验证只在本机做，不投递 calltable。** 按 [D-20](semantics/decisions.md)，构建、单测、门禁和 Lean 都在当前会话本机运行。在仓库根运行 `bash build/verify.sh` 或 `./lg verify --write`。证据写本机、操作系统、架构、提交和工作区状态，不写作业号或主机组。完整检查要求 Linux，包含目录保护、独立控制台和 vmap 渲染。其他系统可分项运行，跑不了的写「本机未验证」。地址、令牌、密钥路径不写进仓库。
 - **不用 GitHub Actions。** 不建 `.github/workflows/`；确实绕不开时先问负责人。
 - **什么直接推，什么开 PR。** 文档改动和简单的代码改动，验证通过后直接推 `origin/main`；整块功能或一个里程碑的实现才开 PR。拿不准就开 PR。跟着功能走的语义包和流转页改动，和代码放在同一个 PR 里。
 - **worktree 用完就清。** 分支推到远端或合入后立刻删本地 worktree，不等 PR 合并；清之前确认没有未提交、未推送的东西。收尾时 `git worktree list` 自查。不是自己建的不动。
@@ -80,14 +80,14 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 - 本项目不签发许可：仓库里不放签发代码和签发用的密钥。许可由 xp 的交付中心签。
 - 会写数据的调试命令默认只演练，确认后才加写开关。
 - 只说证明了的话：形式化验证通过不等于「已验证安全」，未覆盖的路径要写明。
-- 开发机不安装或启动容器。禁止把原型演示当成产品验证。禁止将产品、看板、验证产物对外公开或部署演示实例。
+- 开发机不安装或启动容器。禁止把原型演示当成产品验证。只提交经过审查的合成样例，原始验证产物留在本机。禁止未经授权部署或发行。
 
 ## 8. 从 xp 复制了什么
 
 | 资源 | xp 提交 | 复制到 | 改了什么 |
 | --- | --- | --- | --- |
 | `foundation/agents-md` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `AGENTS.md` | 按 Longe 的项目范围和 D-7 调整 |
-| `foundation/board`、`method/semantic-package.md` 进度规范 | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `board/` | 新增 GitHub 可读的私有视图，固定上游规格并验证 vmap 实际输出 |
+| `foundation/board`、`method/semantic-package.md` 进度规范 | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `board/` | 新增 GitHub 可读的进度视图，固定上游规格并验证 vmap 实际输出 |
 | `foundation/docs-site` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `docs-site/` | 移除示例与公开发布入口，改由宿主词表及场景主线生成 |
 | `formal/lean-kit` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `formal/` | 保留向量加载器和门禁，移除示例，以 Host 的真实决策回放 |
 

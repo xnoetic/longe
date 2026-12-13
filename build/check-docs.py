@@ -1,4 +1,4 @@
-"""Check local private documentation links and the XP board's source. No network."""
+"""Check local documentation links and the XP board's source. No network."""
 import json
 import re
 from pathlib import Path
@@ -19,11 +19,11 @@ for file in files:
             continue
         target = (file.parent / unquote(href.split("#")[0])).resolve()
         if not target.is_relative_to(root) or not target.exists():
-            raise SystemExit(f"Missing private link: {file}: {href}")
+            raise SystemExit(f"Missing local link: {file}: {href}")
         links += 1
 for file in root.glob("semantics/**/*.json"):
     json.loads(file.read_bytes())
 decisions = (root / "semantics/decisions.md").read_text()
 if any(f"D-{i} " not in decisions for i in range(1, 12)):
     raise SystemExit("Missing XP decisions through D-11")
-print(f"Private docs: {len(files)} files, {links} local links")
+print(f"Project docs: {len(files)} files, {links} local links")

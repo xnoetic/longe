@@ -1,6 +1,6 @@
 """Run the whole upstream board contract, including the real pinned vmap renderer.
 
-Use the upstream release archives checked into this private worktree. No installation or network.
+Use the upstream release archives checked into this worktree. No installation or network.
 LONGE_VMAP_ARCHIVE can point at a previously downloaded, identical archive.
 """
 from hashlib import sha256
@@ -21,11 +21,11 @@ DIGEST = {
     "x86_64": "3629469fe4686e3381fbb39608ba196c2e95aba6fdda25506e168f9baa59d697",
     "arm64": "54781a1ce357c32558b9838391a97675963d0397b7a5794cdcfb80d7a8596846",
 }
-if sys.platform != "linux" or not os.environ.get("CALLTABLE_JOB_ID"):
-    raise SystemExit("Use ct run workspace or ct run verify on the Linux group.")
+if sys.platform != "linux":
+    raise SystemExit("The bundled vmap renderers require Linux.")
 arch = "arm64" if platform.machine() == "aarch64" else platform.machine()
 if arch not in DIGEST:
-    raise SystemExit("No verified Linux renderer for this worker architecture.")
+    raise SystemExit("No verified Linux renderer for this architecture.")
 name = "vmap-linux-" + arch
 archives = ROOT / "build/third-party/vmap" / VERSION
 for kind, digest in DIGEST.items():
