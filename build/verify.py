@@ -102,7 +102,7 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 339)
+    passed = check_trx("workbench.trx", 344)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
@@ -116,7 +116,20 @@ def workbench():
         counts[method] = sum(("." + method) in name for name in names)
         if counts[method] != expected:
             raise ValueError(f"Incomplete {method} coverage: {counts[method]} != {expected}")
-    return {"passed": passed, "skipped": 0, "coverage": counts}
+    rows = [line.partition("G2-METRICS ")[2]
+            for record in records for line in (record.findtext(".//{*}StdOut") or "").splitlines()
+            if line.startswith("G2-METRICS ")]
+    if len(rows) != 1:
+        raise ValueError("Missing or duplicate G2 wire measurements")
+    hops = json.loads(rows[0])
+    if len(hops) != 11 or any(x["request"] != i or x["reserve"] != (512 if i <= 2 else 1024) or
+                              not 0 < x["bytes"] < x["bound"] <= (2048 if i <= 2 else 4096) or
+                              not 0 < sum(x[k] for k in ("system", "schema", "material", "history", "summary")) <= x["bytes"]
+                              for i, x in enumerate(hops, 1)):
+        raise ValueError("Out of bounds or incomplete G2 wire measurements")
+    return {"passed": passed, "skipped": 0, "coverage": counts,
+            "loopback": {"liveRequests": 0, "exchanges": len(hops),
+                         "maxEstimatedInput": max(x["bound"] for x in hops)}}
 
 
 def formal():

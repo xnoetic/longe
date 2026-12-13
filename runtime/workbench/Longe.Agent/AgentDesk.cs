@@ -225,7 +225,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var editor=ReadEditor();
         if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
-        ValidateModel(model,grant,input.Write);
+        ValidateModel(model,grant,input.Write,s.Id);
         grant.Check();
         if (input.Write) grant.Target!.Check();
         var job=new Job(s,Wire.Id(),grant,model,input.Text,input.Write,editor.Revision);
@@ -240,13 +240,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return Lookup(new(s.Id,input.Request));
     }
 
-    private static void ValidateModel(IModel model,AccessGrant grant,bool write)
+    private static void ValidateModel(IModel model,AccessGrant grant,bool write,string session,string? task=null)
     {
         if (model.Profile.Capacity<=0 || model.Profile.Reserve<=0 || model.Profile.MaxInput<=0)
             throw new DeskError("CAPACITY");
         if (!model.Profile.SupportsTools && (write || grant.Materials.Length!=0)) throw new DeskError("UNSUPPORTED");
         if (model.Profile.External && !grant.External) throw new DeskError("NO_ROUTE");
-        model.Check();
+        model.Check(session,task);
     }
 
     private object Reconcile(SessionVersion request)

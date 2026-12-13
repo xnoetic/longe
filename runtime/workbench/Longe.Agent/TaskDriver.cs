@@ -223,7 +223,7 @@ public sealed partial class AgentDesk
                     lock (sync)
                     {
                         Check(job);
-                        ValidateModel(job.Model,job.Grant,job.Write);
+                        ValidateModel(job.Model,job.Grant,job.Write,job.Session.Id,job.Id);
                         job.Step=step;
                         job.Visible.Clear();
                         job.Frame=0;

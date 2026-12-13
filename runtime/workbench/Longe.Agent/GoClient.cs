@@ -277,12 +277,13 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         }
     }
 
-    internal void Require(string model)
+    internal void Require(string model,string session,string? job)
     {
         lock (gate)
         {
             ledger.RequireSettled();
-            if (closed || armed?.Price.Model!=model || clock.GetUtcNow()>=armed.Until)
+            if (closed || armed?.Price.Model!=model || armed.Session!=session || task!=null && job!=task ||
+                clock.GetUtcNow()>=armed.Until)
                 throw new DeskError("CHECK_ACCOUNT");
         }
     }
@@ -295,10 +296,9 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
     {
         lock (gate)
         {
-            Require(model);
+            Require(model,turn.Session,turn.Task);
             var permit=armed!;
-            if (permit.Session!=turn.Session || task!=null && task!=turn.Task || inFlight)
-                throw new DeskError("CHECK_ACCOUNT");
+            if (inFlight) throw new DeskError("CHECK_ACCOUNT");
             if (permit.Limit.Stage.StartsWith("smoke",StringComparison.Ordinal) &&
                 (turn.Sources.Length!=0 || turn.Tools.Length!=0 || turn.Stage!=Stage.Answer))
                 throw new DeskError("BUDGET");

@@ -4,7 +4,7 @@ using static Longe.Agent.Tests.LoopbackGo;
 
 namespace Longe.Agent.Tests;
 
-public sealed class GoContractTests
+public sealed partial class GoContractTests
 {
     private sealed class ByteStream(byte[] bytes) : MemoryStream(bytes)
     {
@@ -17,7 +17,7 @@ public sealed class GoContractTests
         return await GoStream.ReadAsync(body,GoClient.First,show ?? (_=>{}),default);
     }
     private static async Task<string> Configure(TestSession t,string model,string marker="local-only-test",
-        string stage="normal",bool save=true)
+        string stage="normal",bool save=true,long[]? handoff=null)
     {
         if (save) t.Call("credential",new {action="save",secret=marker},true);
         t.Call("credential",new {action="check",plan="go",balanceOff=true},true);
@@ -30,7 +30,7 @@ public sealed class GoContractTests
         } while (status.GetProperty("status").GetString()=="checking");
         if (status.TryGetProperty("issue",out var issue)) return issue.GetString()!;
         t.Call("credential",new {action="arm",model,session=t.Id,plan="go",stage,cap=1,confirmed=true,balanceOff=true},true);
-        t.Route(model,[],true);
+        t.Route(model,handoff ?? [],true);
         return "armed";
     }
 

@@ -5,7 +5,7 @@ namespace Longe.Agent;
 internal sealed class GoModel(GoClient client,string id) : IModel
 {
     public ModelProfile Profile=>client.Profile(id);
-    public void Check()=>client.Require(id);
+    public void Check(string session,string? task)=>client.Require(id,session,task);
     public bool AllowRetry=>client.Retry(id);
     public int Measure(Turn turn)=>UpperBound(Serialize(id,turn,Profile.Reserve),turn);
     public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>

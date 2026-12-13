@@ -58,7 +58,12 @@ public sealed partial class AgentDesk
     {
         if (settings==null) throw new DeskError("UNSUPPORTED");
         var action=input.Input<GoAction>().Action;
-        if (action is "arm" or "check") return settings.Update(input);
+        if (action is "arm" or "check")
+        {
+            // R-4. Do not replace another window's consent between requests or during approval.
+            if (active.Values.Any(job=>job.Model.Profile.External)) throw new DeskError("BUSY");
+            return settings.Update(input);
+        }
         foreach (var job in active.Values.Where(x=>x.Model.Profile.External)) Cancel(job,"CREDENTIAL_CHANGED");
         foreach (var view in access.Values.Where(x=>x.Grant.External))
         {
@@ -156,10 +161,10 @@ public sealed partial class AgentDesk
         var view=View(s);
         var model=Adapter(input.Model);
         if (model.Profile.External!=input.External) throw new DeskError("NO_ROUTE");
-        model.Check();
+        model.Check(s.Id,null);
         var grant=AccessGrant.Empty(s.Workspace,input.Model) with {External=input.External};
         var rows=ContextView.Select(s,input.References);
-        ValidateModel(model,grant,false);
+        ValidateModel(model,grant,false,s.Id);
         if (!model.Profile.SupportsTools) throw new DeskError("UNSUPPORTED");
         var trial=new Job(s,Wire.Id(),grant,model,s.Draft,false,"");
         SetHistory(trial,rows);

@@ -34,6 +34,8 @@ internal sealed class LoopbackGo : IAsyncDisposable
     internal string? Limited;
     internal int Rejections;
     internal bool Broken;
+    internal Func<JsonElement,string>? Reply;
+    internal int Probes;
     internal LoopbackGo()
     {
         using var port=new TcpListener(IPAddress.Loopback,0);
@@ -96,7 +98,7 @@ internal sealed class LoopbackGo : IAsyncDisposable
                 }
                 else if (!marked) reply.StatusCode=401;
                 else if (path=="/v1/models") output=Wire.Text(new{data=new[]{CatalogRow(GoClient.First),CatalogRow(GoClient.Second)}});
-                else if (path=="/v1/usage") output=Wire.Text(Windows());
+                else if (path=="/v1/usage") { Interlocked.Increment(ref Probes); output=Wire.Text(Windows()); }
                 else if (path=="/openai/v1/chat/completions" && request.HttpMethod=="POST")
                 {
                     using var body=await JsonDocument.ParseAsync(request.InputStream);
@@ -111,7 +113,8 @@ internal sealed class LoopbackGo : IAsyncDisposable
                     reply.StatusCode=InferenceStatus;
                     reply.ContentType="text/event-stream";
                     if (InferenceStatus==302) reply.RedirectLocation=Endpoint+"never";
-                    if (root.TryGetProperty("tools",out _) && !hasTool)
+                    if (Reply!=null) output=Reply(root);
+                    else if (root.TryGetProperty("tools",out _) && !hasTool)
                     {
                         var head=messages[0].GetProperty("content").GetString()!;
                         using var index=JsonDocument.Parse(head[head.IndexOf("[{",StringComparison.Ordinal)..]);
