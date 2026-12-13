@@ -1,0 +1,356 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Cordis;
+
+namespace Longe.Core;
+
+public sealed record AppLabel(string Identity, string Name);
+// T-14, T-15. Capabilities is the verified declaration (when a package is installed).
+// AvailableCapabilities is an observation for the owner, never a credential.
+public sealed record AppSummary(string Key, string Id, string Name, string[] Capabilities,
+    HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities);
+public sealed record CenterView(string View, AppSummary[] Applications, RuntimeView Runtime,
+    bool PreviousContent, string? Diagnostic);
+public sealed record Preview(string Key, ApplicationManifest Application, string Publisher, string Fingerprint,
+    string Action, string Digest, long Revision, long Generation, string? CurrentVersion, string Seal);
+public sealed record Decision(string Key, Command Change, SignedBundle? Package = null, string? Seal = null,
+    TrialResult? Trial = null);
+public sealed record TrialResult(string Stamp, bool Ready);
+public sealed record TrialPage(string Stamp, string Html, string[] Capabilities, string? Text, long Revision);
+public sealed record OpenedApplication(string Key, string Html, string Version, long Generation,
+    string Token, string[] Capabilities);
+public sealed record AppCall(string Key, long Generation, string Token, string Operation, DraftEdit? Edit = null);
+
+// S-1..S-9. One process lease, independent application journals. The directory is a projection,
+// not a second database. A slow trial or unreadable slot must not block any other identity.
+public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsyncDisposable
+{
+    private sealed class Slot(AppLabel label, HostService service)
+    {
+        internal AppLabel Label { get; } = label;
+        internal HostService Service { get; } = service;
+        internal SemaphoreSlim Gate { get; } = new(1,1);
+        internal PluginHandle? Handle;
+        internal string? Problem;
+    }
+
+    private readonly ConcurrentDictionary<string,Slot> slots = new(StringComparer.Ordinal);
+    private readonly Lock creation = new();
+    private readonly byte[] previewSecret = RandomNumberGenerator.GetBytes(32);
+    private readonly string directory = Path.Combine(home,"applications");
+    private bool legacy;
+    private bool unavailable;
+    private bool damaged;
+
+    private static string Key(string identity) => VerifiedPackage.Hash(Encoding.UTF8.GetBytes(identity));
+    private static bool IsKey(string? key) => key is { Length:64 } && key.All(char.IsAsciiHexDigitLower);
+    private static bool BadFile(Exception error) => error is IOException or JsonException or
+        UnauthorizedAccessException or InvalidDataException or ArgumentException or CryptographicException;
+    private static bool PrivateDirectory(string path)
+    {
+        if (OperatingSystem.IsWindows()) return false;
+        var info = new DirectoryInfo(path);
+        return info.Exists && info.LinkTarget == null &&
+            (info.UnixFileMode & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)) == 0;
+    }
+
+    private byte[] Trust()
+    {
+        try { return DevelopmentProfile.Read(home,VerifiedPackage.TrustFile,256); }
+        catch (Exception error) when (BadFile(error)) { throw new HostError("NO_PUBLISHER",400); }
+    }
+
+    private Slot Resolve(string key)
+    {
+        if (!IsKey(key) || !slots.TryGetValue(key,out var slot)) throw new HostError("NO_APP",404);
+        if (!PrivateDirectory(directory) || !PrivateDirectory(Path.Combine(directory,key)))
+            throw new HostError("READ_ONLY");
+        return slot;
+    }
+
+    private Slot Load(string key, AppLabel label)
+    {
+        var trust = Trust();
+        if (label.Identity is not { Length: > 65 and <= 193 } || label.Name is not { Length: > 0 and <= 48 } ||
+            key != Key(label.Identity) || !label.Identity.EndsWith("@" + VerifiedPackage.Hash(trust),StringComparison.Ordinal))
+            throw new HostError("READ_ONLY");
+        var source = VerifiedPackage.Local(label.Identity,trust);
+        var slot = new Slot(label,new HostService(Path.Combine(directory,key),source,runtime));
+        if (!slots.TryAdd(key,slot)) throw new HostError("CONFLICT");
+        return slot;
+    }
+
+    public async Task StartAsync()
+    {
+        // A pre-D-9 draft is never run or assigned to a new publisher. Offer its owner export
+        // independently; unreadable early state never means a fresh install.
+        var previous = Path.Combine(home,DevelopmentProfile.PreviousDraft);
+        var oldRegistry = Path.Combine(home,DevelopmentProfile.Registry);
+        if (File.Exists(previous) || File.Exists(oldRegistry))
+        {
+            try
+            {
+                var content = PreviousContent();
+                legacy = content.Revision != 0 || content.Text.Length > 0;
+                if (!DevelopmentProfile.Load<Registry>(home,DevelopmentProfile.Registry,16*1024*1024)
+                    .Valid(PreviousProfile.Identity)) unavailable = true;
+            }
+            catch (Exception error) when (BadFile(error) || error is HostError) { unavailable = true; }
+            if (!unavailable && !OperatingSystem.IsWindows() && !Directory.Exists(directory) &&
+                new DirectoryInfo(directory).LinkTarget is null)
+                Directory.CreateDirectory(directory,UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        if (!PrivateDirectory(directory)) { unavailable = true; return; }
+        string[] entries;
+        try { entries = Directory.GetDirectories(directory); }
+        catch (Exception error) when (BadFile(error)) { unavailable = true; return; }
+        foreach (var path in entries)
+        {
+            try
+            {
+                var key = Path.GetFileName(path);
+                if (!IsKey(key) || !PrivateDirectory(path)) { damaged = true; continue; }
+                var slot = Load(key,DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048));
+                if (!unavailable)
+                {
+                    await slot.Service.StartAsync();
+                    await SynchronizeAsync(key,slot);
+                }
+            }
+            catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException)
+            {
+                damaged = true;
+            }
+        }
+    }
+
+    public Draft PreviousContent()
+    {
+        var value = DevelopmentProfile.Load<Draft>(home,DevelopmentProfile.PreviousDraft,256*1024);
+        return value.ReadableBy(PreviousProfile.Identity) ? value : throw new HostError("READ_ONLY");
+    }
+
+    private async Task SynchronizeAsync(string key, Slot slot)
+    {
+        var current = slot.Service.State();
+        bool live = current.State == "active" && current.Pending == null;
+        if (live && slot.Handle is { IsActive:true } &&
+            runtime.Lookup(key)?.Info.Generation == current.Generation) return;
+        if (slot.Handle != null)
+        {
+            await slot.Handle.DisposeAsync();
+            slot.Handle = null;
+        }
+        slot.Problem = null;
+        if (!live) return;
+        try { slot.Handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active()); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Keep the confirmed journal; do not report a missing provider as a running application.
+            slot.Problem = "NOT_READY";
+        }
+    }
+
+    // S-3, R-7. The directory can still hold an earlier generation during a handoff.
+    // Report only the provider that can serve this exact installation.
+    private AppLease? CurrentLease(string key, Slot slot, HostState state)
+    {
+        if (unavailable || state is not { State:"active", Pending:null } ||
+            slot.Handle is not { IsActive:true }) return null;
+        var lease = runtime.Lookup(key);
+        return lease != null && lease.Info.Key == key && lease.Info.Generation == state.Generation ?
+            lease : null;
+    }
+
+    public CenterView State()
+    {
+        var summary = new List<AppSummary>();
+        var broken = damaged;
+        foreach (var pair in slots.OrderBy(p => p.Key,StringComparer.Ordinal))
+        {
+            try
+            {
+                var slot = Resolve(pair.Key);
+                var state = slot.Service.Describe(out var meta);
+                var lease = CurrentLease(pair.Key,slot,state);
+                summary.Add(new AppSummary(pair.Key,slot.Label.Identity.Split('@')[0],meta?.Name ?? slot.Label.Name,
+                    meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? []));
+            }
+            catch (Exception error) when (BadFile(error) || error is HostError) { broken = true; }
+        }
+        return new CenterView(unavailable ? "diagnostics" : "management",summary.ToArray(),runtime.View(),
+            legacy,unavailable ? "READ_ONLY" : broken ? "PARTIAL" : null);
+    }
+
+    private string Seal(string key, string action, string digest, long revision, long generation)
+    {
+        var canonical = JsonSerializer.SerializeToUtf8Bytes(new { key,action,digest,revision,generation });
+        return Convert.ToHexStringLower(HMACSHA256.HashData(previewSecret,canonical));
+    }
+
+    // A-37. No staging, no application code or instance creation while the user is reviewing.
+    public Preview Inspect(SignedBundle package)
+    {
+        if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
+        var candidate = VerifiedPackage.Inspect(package,Trust());
+        var key = Key(candidate.Owner);
+        var present = slots.ContainsKey(key);
+        if (!present && Directory.Exists(Path.Combine(directory,key))) throw new HostError("READ_ONLY");
+        var state = present ? Resolve(key).Service.State(candidate) : null;
+        var action = state?.State switch
+        {
+            null or "fresh" => "install", "active" => "upgrade", "removed" => "reinstall",
+            "repair" => "restore", "disabled" => throw new HostError("DISABLED"),
+            _ => throw new HostError("READ_ONLY")
+        };
+        var choice = state?.Actions.Single(option => option.Action == action);
+        if (choice is { Allowed:false }) throw new HostError(choice.Code);
+        var rev = state?.Revision ?? 0;
+        var generation = state?.Generation ?? 0;
+        return new Preview(key,candidate.Application!,VerifiedPackage.LocalPublisher,candidate.KeyFingerprint,
+            action,candidate.Digest,rev,generation,state?.Version,Seal(key,action,candidate.Digest,rev,generation));
+    }
+
+    private Slot GetOrCreate(Decision input, VerifiedPackage? selected)
+    {
+        lock (creation)
+        {
+            if (slots.ContainsKey(input.Key)) return Resolve(input.Key);
+            if (selected == null || input.Change is not { Action:"install",Revision:0,Generation:0 })
+                throw new HostError("NO_APP",404);
+            var label = new AppLabel(selected.Owner,selected.Application!.Name);
+            var path = Path.Combine(directory,input.Key);
+            if (Directory.Exists(path) || new DirectoryInfo(path).LinkTarget != null)
+                throw new HostError("READ_ONLY");
+            DevelopmentProfile.InitializeApp(path,label);
+            return Load(input.Key,label);
+        }
+    }
+
+    private VerifiedPackage? Validate(Decision input)
+    {
+        if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
+        var cmd = input.Change;
+        if (!IsKey(input.Key) || cmd == null || cmd.RequestId is not { Length:32 } ||
+            !cmd.RequestId.All(char.IsAsciiHexDigitLower)) throw new HostError("BAD_INPUT",400);
+        VerifiedPackage? selected = null;
+        if (input.Package != null)
+        {
+            selected = VerifiedPackage.Inspect(input.Package,Trust());
+            if (Key(selected.Owner) != input.Key || cmd.Digest != selected.Digest ||
+                input.Seal != Seal(input.Key,cmd.Action,selected.Digest,cmd.Revision,cmd.Generation))
+                throw new HostError("STALE");
+        }
+        else if (cmd.Action is "install" or "upgrade" or "reinstall") throw new HostError("BAD_PACKAGE");
+        return selected;
+    }
+
+    // A-12. An authenticated management client can run this copy only after confirmation.
+    // Bind it to this process, command (including digest and request id), identity and exact data.
+    // Never issue a live app lease or make any changes while preparing the copy.
+    private string TrialStamp(Decision input, Draft copy)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { input.Key,input.Change,copy });
+        return Convert.ToHexStringLower(HMACSHA256.HashData(previewSecret,bytes));
+    }
+
+    public TrialPage PrepareTrial(Decision input)
+    {
+        var selected = Validate(input);
+        if (input.Trial != null || input.Change.Digest == null) throw new HostError("BAD_INPUT",400);
+        VerifiedPackage candidate;
+        Draft copy;
+        if (slots.ContainsKey(input.Key))
+            (candidate,copy) = Resolve(input.Key).Service.TrialSource(input.Change,selected);
+        else
+        {
+            if (selected == null || input.Change is not { Action:"install",Revision:0,Generation:0 } ||
+                Directory.Exists(Path.Combine(directory,input.Key))) throw new HostError("STALE");
+            candidate = selected;
+            copy = Draft.Empty(candidate.Owner);
+        }
+        var capabilities = candidate.Application?.Capabilities ?? throw new HostError("BAD_PACKAGE");
+        return new TrialPage(TrialStamp(input,copy),candidate.Html,capabilities,
+            capabilities.Contains("data.read") ? copy.Text : null,copy.Revision);
+    }
+
+    public async Task<Receipt> ApplyAsync(Decision input)
+    {
+        var selected = Validate(input);
+        var cmd = input.Change;
+        var activation = cmd.Action is "install" or "upgrade" or "enable" or "restore" or "reinstall";
+        if (activation != (input.Trial != null)) throw new HostError("STALE");
+        bool VerifyTrial(Draft copy)
+        {
+            if (input.Trial is not { Stamp.Length:64 } trial || !trial.Stamp.All(char.IsAsciiHexDigitLower) ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(trial.Stamp),
+                    Encoding.ASCII.GetBytes(TrialStamp(input,copy)))) throw new HostError("STALE");
+            return trial.Ready;
+        }
+        if (selected != null && !slots.ContainsKey(input.Key))
+            _ = VerifyTrial(Draft.Empty(selected.Owner));
+        var slot = GetOrCreate(input,selected);
+        await slot.Gate.WaitAsync();
+        try
+        {
+            var result = await slot.Service.ApplyAsync(cmd,selected,activation ? VerifyTrial : null);
+            await SynchronizeAsync(input.Key,slot);
+            return result;
+        }
+        finally { slot.Gate.Release(); }
+    }
+
+    public Receipt Find(string key,string request) => Resolve(key).Service.Find(request);
+    public Draft Export(string key) => Resolve(key).Service.Export();
+
+    public async Task<OpenedApplication> OpenAsync(string key)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        var slot = Resolve(key);
+        await slot.Gate.WaitAsync();
+        try
+        {
+            var active = slot.Service.Active();
+            var lease = CurrentLease(key,slot,slot.Service.State()) ?? throw new HostError("NO_APP");
+            return new OpenedApplication(key,active.Html,active.Version,lease.Info.Generation,lease.Token,
+                lease.Capabilities.ToArray());
+        }
+        finally { slot.Gate.Release(); }
+    }
+
+    // R-7. Serialize authorization with deactivation and the final write. A frame receives no
+    // owner session, management endpoint or path. Its MessagePort exposes two operations only.
+    public async Task<Draft> CallAsync(AppCall input)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        var slot = Resolve(input.Key);
+        await slot.Gate.WaitAsync();
+        try
+        {
+            var state = slot.Service.State();
+            var lease = CurrentLease(input.Key,slot,state);
+            var authorized = Lifecycle.CanCall(lease != null && input.Token is { Length:64 } &&
+                    CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(lease.Token),Encoding.ASCII.GetBytes(input.Token)),
+                lease?.Info.Key == input.Key,lease?.Info.Generation == input.Generation && state.Generation == input.Generation,
+                state is { State:"active",Pending:null } && slot.Handle is { IsActive:true },
+                input.Operation is "data.read" or "data.write" && lease?.Capabilities.Contains(input.Operation) == true);
+            if (!authorized) throw new HostError("DENIED",403);
+            if (input.Operation == "data.read") return slot.Service.Export();
+            if (input.Edit == null || input.Edit.Generation != input.Generation) throw new HostError("STALE");
+            return slot.Service.Save(input.Edit);
+        }
+        finally { slot.Gate.Release(); }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var slot in slots.Values)
+        {
+            if (slot.Handle != null) await slot.Handle.DisposeAsync();
+            slot.Gate.Dispose();
+        }
+        CryptographicOperations.ZeroMemory(previewSecret);
+    }
+}

@@ -1,0 +1,81 @@
+model: Cordis/Loop.lean
+reviewedAt: 5f0763ba6bdec1a8190f0eaf6d31aba66d973809
+anchors:
+- symbol: Cordis.LoopOptionValidation.ValidateAndClamp
+  pathHint: src/Cordis/Loop.cs
+  role: guard
+  claims:
+  - delays_bounded
+  - nextDelay_monotone
+  assumptions:
+  - negative-options-rejected-max-delay-clamped-to-bcl-cap-initial-clamped-to-max-delay
+  normalizedSignatureHash: sha256:0d01a7c41adc4d80ff77d48b74a5c7d26316a7cf85aeee302111df5184e3e463
+  normalizedBodyHash: sha256:fe7e5f0879c202f52d562ee919af9ba0d4a2b6da0abdc0c1d80fe2935b64f0f3
+  referencedSymbolsHash: sha256:9593f2932dd536c49ddf09ff71cc0bf9715c1dcfacea3b3f8ba0bde453baffce
+  disposition: mapped
+- symbol: Cordis.ScopeLoop.RunAsync
+  pathHint: src/Cordis/Loop.cs
+  role: transition
+  claims:
+  - legacy_zero_backoff_never_returns
+  - forceYield_sync_prefix_le_one
+  - legacy_positive_delay_prefix_le_one
+  - nextDelay_zero_fixpoint
+  - nextDelay_le_maxDelay
+  - calls_le_maxRetries_succ
+  - no_restart_single_call
+  assumptions:
+  - synchronous-prefix-runs-on-loop-caller-thread-completed-awaits-continue-inline
+  - retry-delay-awaited-with-force-yielding-so-zero-backoff-still-yields
+  normalizedSignatureHash: sha256:395b51ee7e4eee1add9c29af31dd31ecf9ca9897f418621c58420ceee7713ab3
+  normalizedBodyHash: sha256:4c79d00443f51b07d8c12b748ceb90f04792e71717c55f259cd30a092367d0ef
+  referencedSymbolsHash: sha256:96655f73da9b0ad8c4877277215c5bff23c9a1cb4942eeab7f943ceba205645c
+  disposition: mapped
+- symbol: Cordis.ScopeLoop.Settle
+  pathHint: src/Cordis/Loop.cs
+  role: transition
+  claims:
+  - completions_le_one
+  assumptions:
+  - interlocked-exchange-first-entrant-releases-body-and-context-and-completes
+  normalizedSignatureHash: sha256:7e2192cb97ffa18ad23439321fac72e8c0ae4ea1e29fe311568b9706e4dbeef3
+  normalizedBodyHash: sha256:3997c07b6a0c3f52f2fec49590c9670295ff545549184acab1feeded6cef6ae1
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.ScopeLoop.StopAsync
+  pathHint: src/Cordis/Loop.cs
+  role: transition
+  claims:
+  - drains_le_one
+  - stop_outcome_sticky
+  assumptions:
+  - interlocked-exchange-first-entrant-starts-drain-all-callers-share-stopped-task
+  normalizedSignatureHash: sha256:baa13cf15f4808c2ddadc3224c6ed767da591f3e98ae4920fe0ae2981d0fd8b3
+  normalizedBodyHash: sha256:399810d6fad647333b5b40b1b365efc1b43554f4158afcc9b27222fb4fe4be4c
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.ScopeLoop.DrainAsync
+  pathHint: src/Cordis/Loop.cs
+  role: transition
+  claims:
+  - legacy_settled_stop_fault_unreported
+  - stop_fault_always_reported
+  - stop_outcome_sticky
+  assumptions:
+  - drain-awaits-completion-before-resolving-stopped
+  - diagnostic-emitted-through-root-shared-event-service-captured-at-construction
+  normalizedSignatureHash: sha256:f2cbc68da6b5111e5417c6cda3efe0b765e1cc2d04ae70ad6851275a8b5f5dbf
+  normalizedBodyHash: sha256:40d2316dbb15dbed3b56e7a66bdd85e167096b3f7378612e1cb1775e4dee1cdd
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.ScopeLoop.Start
+  pathHint: src/Cordis/Loop.cs
+  role: transition
+  claims: []
+  assumptions:
+  - effect-registered-before-run-async-starts-synchronous-prefix
+  - registration-failure-rollback-covered-by-context-loop-startup-cancellation-tests
+  normalizedSignatureHash: sha256:6c5596986bf35034b369596bb75a2303e772428b13a9a37e3640084959392700
+  normalizedBodyHash: sha256:f52a6b369024b3ccaed3debddd000794ed11b8a83e1a2ccce6c0e84522cd5a94
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption

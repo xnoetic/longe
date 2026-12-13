@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>待办</title>
+<style>
+body{max-width:680px;margin:5vh auto;padding:0 24px;color:#272922;font:16px/1.6 system-ui,sans-serif}
+h1{font-size:26px}input,textarea,button{font:inherit;border:1px solid #dedfd8;padding:10px;border-radius:9px}
+textarea{width:100%;box-sizing:border-box;display:block;margin-bottom:16px;resize:vertical}
+button{cursor:pointer;padding:10px 24px;background:#293028;color:white;border:0}p{color:#566157;font-size:14px}
+ul{padding:0;list-style:none}li{padding:12px 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}input[type=checkbox]{margin-right:12px}
+.entry{display:flex;gap:10px}.entry input{min-width:0;flex:1}
+</style></head><body><h1>待办</h1>
+<div class="entry"><input aria-label="新待办" placeholder="下一件事"><button type="button">添加</button></div>
+<ul></ul><p role="status"></p>
+<script>
+const list = document.querySelector('ul')
+const input = document.querySelector('input')
+const status = document.querySelector('[role=status]')
+let items = [], revision
+function draw() {
+  list.replaceChildren(...items.map((title,i) => {
+    const li = document.createElement('li'), box = document.createElement('input')
+    box.type = 'checkbox'
+    box.setAttribute('aria-label','完成 '+title)
+    box.onchange = () => update(items.filter((_,n) => n !== i))
+    li.append(box,document.createTextNode(title))
+    return li
+  }))
+}
+async function update(next) {
+  try {
+    const data = await window.Longe.save(JSON.stringify(next),revision)
+    revision = data.revision
+    items = next
+    status.textContent = '已保存'
+    draw()
+  } catch { status.textContent = '未保存，请重新打开。'; draw() }
+}
+window.Longe.read().then(data => {
+  revision = data.revision
+  items = data.text ? JSON.parse(data.text) : []
+  draw()
+  status.textContent = '已打开'
+  window.Longe.ready()
+})
+// The host deliberately refuses form submissions from applications.
+const add = document.querySelector('button')
+add.onclick = async () => {
+  const title = input.value.trim()
+  if (!title || add.disabled || revision == null) return
+  add.disabled = true
+  const before = revision
+  await update([...items, title])
+  if (before !== revision && input.value.trim() === title) input.value = ''
+  add.disabled = false
+}
+input.onkeydown = event => {
+  if (!event.isComposing && event.key === 'Enter') add.click()
+}
+</script>
+</body></html>

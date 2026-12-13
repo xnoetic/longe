@@ -1,0 +1,406 @@
+/* ── Cordis 控制台视觉系统：OPS REPORT（仪表打印稿）─────────────────────────
+   参考运行简报/交易台打印稿的仪表语言：纸面底色 + 点阵底纹、油墨发丝线、
+   等宽数字与大写微标、洋红单一强调色。全部填充为纯色——不使用渐变色；
+   状态语义（ok/warn/bad）保持平色。暗主题为同一基因的暗房稿。
+   动效仅限印刷感的闪烁（LIVE/失败点），并遵守 prefers-reduced-motion。*/
+
+.cordis-console {
+  /* 材质层：全部映射到公共主题令牌，明暗由令牌本身切换，不再手写暗色分支。 */
+  --cc-mono: var(--longe-font-family-code);
+  /* 纸与墨 */
+  --cc-bg: var(--longe-alias-bg-base);
+  --cc-paper: var(--longe-alias-bg-layer-1);
+  --cc-inset: var(--longe-alias-bg-layer-3);
+  --cc-ink: var(--longe-alias-label-primary);
+  --cc-dim: var(--longe-alias-label-secondary);
+  --cc-faint: var(--longe-alias-label-tertiary);
+  --cc-line: var(--longe-alias-border-l2);
+  --cc-line-strong: var(--longe-alias-border-l3);
+  /* 强调与状态（平色） */
+  --cc-accent: var(--longe-alias-brand-primary);
+  --cc-danger: var(--longe-alias-state-error-primary);
+  --cc-ok: var(--longe-alias-state-success-primary);
+  --cc-warn: var(--longe-alias-state-warn-primary);
+  --cc-dot: color-mix(in srgb, var(--longe-alias-label-primary) 8%, transparent);
+  --cc-shadow-card: none;
+  --cc-on-accent: var(--longe-alias-label-primary-foreground);
+
+  position: relative;
+  z-index: 0;
+  min-height: 100vh;
+  max-width: 1560px;
+  margin: 0 auto;
+  padding: 36px 44px 28px;
+  color: var(--cc-ink);
+  font: 14px/1.55 system-ui, -apple-system, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── 背景：纸面 + 点阵底纹（硬质圆点，不是渐变填充）────────────────────── */
+.cc-backdrop { position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--cc-bg); }
+.cc-backdrop > i { position: absolute; inset: 0; display: block; }
+.cc-grid {
+  background-image: radial-gradient(circle, var(--cc-dot) 1.1px, transparent 1.2px);
+  background-size: 24px 24px;
+}
+
+/* ── 头部：墨块品牌标 + 大标题 + 工具条 ────────────────────────────────── */
+.cordis-console .cc-hero {
+  position: relative;
+  display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap;
+  padding-bottom: 20px; margin-bottom: 22px;
+}
+/* 通栏发丝线 + 洋红校准段 */
+.cordis-console .cc-hero::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--cc-line); }
+.cordis-console .cc-hero::after { content: ""; position: absolute; left: 0; bottom: -0.5px; width: 180px; height: 2px; background: var(--cc-accent); }
+
+.cc-brand { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.cc-mark {
+  position: relative; flex: none;
+  width: 46px; height: 46px; border-radius: var(--longe-radius-md);
+  background: var(--cc-ink);
+  display: grid; place-items: center;
+}
+/* 白 C 字 + 洋红角标方块 */
+.cc-mark::after { content: "C"; color: var(--cc-on-accent); font: 700 22px/1 var(--cc-mono); }
+.cc-mark::before {
+  content: ""; position: absolute; top: -4px; right: -4px;
+  width: 10px; height: 10px; border-radius: 2.5px; background: var(--cc-accent);
+}
+
+.cordis-console .eyebrow {
+  display: flex; align-items: center; gap: 9px;
+  margin: 0 0 6px; font: 11px/1.6 var(--cc-mono); letter-spacing: 3px;
+  color: var(--cc-accent);
+}
+.cordis-console .eyebrow::before { content: ""; width: 8px; height: 8px; border-radius: 1.5px; background: var(--cc-accent); }
+.cordis-console h1 { margin: 0; font-size: 32px; font-weight: 750; letter-spacing: -0.5px; color: var(--cc-ink); }
+.cordis-console .cc-sub { margin: 4px 0 0; color: var(--cc-dim); font-size: 13px; }
+.cordis-console .cc-hero .toolbar { align-items: center; }
+
+/* ── 仪表条：大数字读数卡 ──────────────────────────────────────────────── */
+.cc-stats { display: flex; gap: 12px; flex-wrap: wrap; margin: 0 0 24px; }
+.cc-stat {
+  display: flex; flex-direction: column; gap: 3px;
+  min-width: 96px; padding: 10px 18px 9px;
+  background: var(--cc-paper); border: 1px solid var(--cc-line); border-radius: var(--longe-radius-md);
+  box-shadow: var(--cc-shadow-card);
+}
+.cc-stat-label { font: 10px/1.4 var(--cc-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--cc-dim); }
+.cc-stat b { font: 650 19px/1.25 var(--cc-mono); font-variant-numeric: tabular-nums; color: var(--cc-ink); }
+.cc-stat.bad { border-color: color-mix(in srgb, var(--cc-danger) 45%, transparent); }
+.cc-stat.bad b { color: var(--cc-danger); }
+.cc-stat.warn { border-color: color-mix(in srgb, var(--cc-warn) 40%, transparent); }
+.cc-stat.warn b { color: var(--cc-warn); }
+
+/* 状态点：平色圆点；failed 慢闪（印刷体的告警语义） */
+.cc-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; background: var(--cc-faint); }
+.cc-dot.ok { background: var(--cc-ok); }
+.cc-dot.warn { background: var(--cc-warn); }
+.cc-dot.bad { background: var(--cc-danger); animation: cc-blink 1.3s steps(2, start) infinite; }
+@keyframes cc-blink { 50% { opacity: 0.2; } }
+
+/* ── 导航：纸面分段控制器，激活段为墨块 ─────────────────────────────────── */
+.cordis-console nav {
+  display: flex; gap: 4px; flex-wrap: wrap;
+  width: max-content; max-width: 100%;
+  padding: 4px; margin-bottom: 26px;
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-md);
+  background: var(--cc-paper);
+  box-shadow: var(--cc-shadow-card);
+}
+.cordis-console nav button {
+  border: 1px solid transparent !important; border-radius: var(--longe-radius-sm) !important;
+  background: transparent !important; color: var(--cc-dim) !important;
+  font: 12px/1 var(--cc-mono) !important; letter-spacing: 0.06em;
+  padding: 9px 16px !important; height: auto !important;
+  transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+}
+.cordis-console nav button:hover { color: var(--cc-ink) !important; background: var(--cc-inset) !important; }
+.cordis-console nav button[aria-pressed="true"] {
+  color: var(--cc-on-accent) !important; font-weight: 650 !important;
+  background: var(--cc-ink) !important;
+}
+
+/* ── 面板（section / article）：纸卡 + 发丝线 ───────────────────────────── */
+.cordis-console .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.cordis-console section, .cordis-console article {
+  position: relative;
+  padding: 22px 24px;
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-lg);
+  background: var(--cc-paper);
+  box-shadow: var(--cc-shadow-card);
+  min-width: 0;
+}
+
+.cordis-console h2 {
+  display: flex; align-items: center; gap: 10px;
+  margin: 0 0 16px; font: 600 12px/1.4 var(--cc-mono);
+  text-transform: uppercase; letter-spacing: 0.16em; color: var(--cc-dim);
+}
+.cordis-console h2::before { content: ""; width: 7px; height: 7px; border-radius: 1.5px; flex: none; background: var(--cc-accent); }
+.cordis-console h3 { font-size: 14px; color: var(--cc-ink); }
+.cordis-console p { color: var(--cc-dim); }
+.cordis-console .path { overflow-wrap: anywhere; font: 11.5px/1.6 var(--cc-mono); color: var(--cc-faint); }
+
+/* ── 组合树行 / 服务行 / 包卡 ───────────────────────────────────────────── */
+.cordis-console .rows { list-style: none; padding: 0; margin: 0; }
+.cordis-console .rows > li, .cordis-console article.cc-pkg, .cordis-console section > details {
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-md);
+  padding: 11px 15px; margin-bottom: 9px;
+  background: var(--cc-paper);
+  transition: border-color 0.16s, background-color 0.16s;
+}
+.cordis-console .rows > li:hover, .cordis-console article.cc-pkg:hover, .cordis-console section > details:hover {
+  border-color: var(--cc-line-strong);
+  background: var(--cc-inset);
+}
+.cordis-console li details { border: 0; padding: 0; }
+.cordis-console article.cc-pkg > details { margin-top: 10px; }
+.cordis-console summary { cursor: pointer; overflow-wrap: anywhere; display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.cordis-console summary::marker { color: var(--cc-accent); }
+.cordis-console summary strong { font-family: var(--cc-mono); font-size: 12.5px; }
+.cordis-console summary span, .cordis-console small { color: var(--cc-dim); margin-left: 2px; font-family: var(--cc-mono); font-size: 11px; }
+.cordis-console details > pre { margin: 10px 0 2px; }
+
+.cordis-console pre {
+  font: 12px/1.65 var(--cc-mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--cc-ink);
+  background: var(--cc-inset); border: 1px solid var(--cc-line); border-radius: var(--longe-radius-md);
+  padding: 10px 13px;
+}
+.cordis-console details > p { font-family: var(--cc-mono); font-size: 11px; }
+.cordis-console article.cc-pkg h3 { margin: 0; font-family: var(--cc-mono); font-size: 13.5px; }
+.cc-pkg-head { display: flex; align-items: center; gap: 9px; }
+
+/* ── 控件：输入 / 选择 / 按钮 ───────────────────────────────────────────── */
+.cordis-console textarea, .cordis-console select {
+  color: var(--cc-ink); background: var(--cc-paper);
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-sm); padding: 10px 12px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+/* Input primitive 的边框/底色在 wrapper span 上（内层 input 无边框）：
+   覆盖 wrapper 才不会有双层描边；块级化让它独占一行而不是挤在 label 文字旁。 */
+.cordis-console label > span:has(> input) {
+  display: flex; margin-top: 6px; height: auto; padding: 8px 12px;
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-sm); background: var(--cc-paper);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.cordis-console label > span:has(> input):focus-within {
+  border-color: var(--cc-line-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc-ink) 8%, transparent);
+}
+.cordis-console textarea {
+  display: block; box-sizing: border-box; width: 100%;
+  font: 12.5px/1.65 var(--cc-mono); resize: vertical; margin: 8px 0 14px;
+  caret-color: var(--cc-accent);
+}
+.cordis-console textarea:focus, .cordis-console select:focus {
+  outline: none; border-color: var(--cc-line-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc-ink) 8%, transparent);
+}
+.cordis-console select {
+  appearance: none; -webkit-appearance: none; cursor: pointer;
+  padding: 7px 30px 7px 12px; font-size: 12px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--cc-dim) 50%),
+    linear-gradient(135deg, var(--cc-dim) 50%, transparent 50%);
+  background-repeat: no-repeat;
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+  background-size: 5px 5px, 5px 5px;
+}
+.cordis-console label { display: block; margin-bottom: 14px; color: var(--cc-dim); font: 11.5px/1.5 var(--cc-mono); letter-spacing: 0.05em; }
+
+/* 图案选择器：自绘触发钮 + 纸卡菜单；隐藏的原生 select 仍是值权威
+   （读屏与自动化契约经它进入），不可见不占位。 */
+.cordis-console .cc-select { position: relative; display: inline-flex; }
+.cordis-console .cc-select-trigger {
+  display: inline-flex; align-items: center; justify-content: space-between;
+  width: 48px; height: 34px; padding: 0 8px;
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-sm);
+  background: var(--cc-paper); color: var(--cc-dim); cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+}
+.cordis-console .cc-select-trigger:hover { border-color: var(--cc-line-strong); color: var(--cc-ink); }
+.cordis-console .cc-select-trigger:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: 2px; }
+.cordis-console .cc-select.open .cc-select-trigger { border-color: var(--cc-line-strong); color: var(--cc-ink); background: var(--cc-inset); }
+.cordis-console .cc-select-glyph { display: inline-flex; }
+.cordis-console .cc-select-caret { transition: transform 0.15s; }
+.cordis-console .cc-select.open .cc-select-caret { transform: rotate(180deg); }
+
+.cordis-console .cc-select-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
+  min-width: 152px; padding: 4px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: var(--cc-paper); border: 1px solid var(--cc-line); border-radius: var(--longe-radius-md);
+  box-shadow: var(--longe-elevation-panel);
+  animation: cc-menu-in 0.13s ease-out;
+}
+@keyframes cc-menu-in { from { opacity: 0; transform: translateY(-3px); } }
+
+.cordis-console .cc-select-option {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 10px; border: none; border-radius: var(--longe-radius-sm);
+  background: transparent; color: var(--cc-ink);
+  font: 12px/1.3 var(--cc-mono); text-align: left; cursor: pointer;
+  transition: background-color 0.12s;
+}
+.cordis-console .cc-select-option:hover { background: var(--cc-inset); }
+.cordis-console .cc-select-option:focus-visible { outline: none; background: var(--cc-inset); box-shadow: inset 0 0 0 1.5px var(--cc-line-strong); }
+.cordis-console .cc-select-option .cc-select-glyph { color: var(--cc-dim); }
+.cordis-console .cc-select-option.current .cc-select-glyph { color: var(--cc-accent); }
+.cordis-console .cc-select-text { flex: 1; }
+.cordis-console .cc-check { width: 8px; height: 8px; border-radius: 2px; background: var(--cc-accent); flex: none; }
+
+.cordis-console .cc-select-native {
+  position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;
+  border: none; padding: 0;
+}
+
+.cordis-console button.cc-icon-btn {
+  width: 42px; height: 34px; justify-content: center;
+  padding-left: 0 !important; padding-right: 0 !important;
+}
+
+.cordis-console .toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
+/* 只管工具条的直属动作钮；菜单里的 option 按钮由 .cc-select-option 全权负责，
+   不能被这条描边规则染指（菜单在 .toolbar 内部）。 */
+.cordis-console .toolbar > button {
+  border: 1px solid var(--cc-line-strong) !important; border-radius: var(--longe-radius-sm) !important;
+  background: var(--cc-paper) !important;
+  color: var(--cc-ink) !important;
+  font-size: 12.5px !important; padding: 7px 15px !important; height: auto !important;
+  transition: border-color 0.15s, background-color 0.15s, transform 0.12s;
+}
+.cordis-console .toolbar > button:hover:not(:disabled) {
+  border-color: var(--cc-ink) !important;
+  background: var(--cc-inset) !important;
+}
+.cordis-console button:active:not(:disabled) { transform: scale(0.97); }
+.cordis-console button:disabled { opacity: 0.42; }
+.cordis-console button.cc-btn-primary {
+  background: var(--cc-accent) !important;
+  border-color: var(--cc-accent) !important;
+  color: var(--cc-on-accent) !important; font-weight: 650 !important;
+}
+.cordis-console button.cc-btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+.cordis-console button:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: 2px; }
+
+/* ── 包实验台：CodeMirror 框 ─────────────────────────────────────────── */
+.cordis-console .cc-editor {
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-md); overflow: hidden;
+  margin-bottom: 14px; background: var(--cc-inset);
+}
+.cordis-console .cc-editor .cm-editor { max-height: 46vh; }
+.cordis-console .cc-editor .cm-scroller { overflow: auto; }
+.cordis-console .cc-editor .cm-lint-marker { width: 9px; height: 9px; }
+.cordis-console .cc-editor .cm-tooltip { font-family: var(--cc-mono); font-size: 11px; }
+
+/* ── Patch 预览 ─────────────────────────────────────────────────────────── */
+.cordis-console [data-testid="patch-preview"], .cordis-console .cc-patch-preview {
+  margin-top: 14px; padding: 14px 16px;
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-md); background: var(--cc-inset);
+}
+.cordis-console [data-testid="patch-preview"] h3, .cordis-console .cc-patch-preview h3 { margin: 0 0 10px; font: 600 11.5px/1.4 var(--cc-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--cc-accent); }
+.cordis-console [data-testid="patch-preview"] ul, .cordis-console .cc-patch-preview ul { list-style: none; margin: 0; padding: 0; }
+.cordis-console [data-testid="patch-preview"] li, .cordis-console .cc-patch-preview li {
+  padding: 5px 0; border-bottom: 1px dashed var(--cc-line);
+  font: 11.5px/1.5 var(--cc-mono); color: var(--cc-dim);
+}
+.cordis-console [data-testid="patch-preview"] li:last-child, .cordis-console .cc-patch-preview li:last-child { border-bottom: none; }
+
+/* ── 渲染 diff：行级 +/-（平色，无渐变） ────────────────────────────────── */
+.cordis-console .cc-diff-add { display: block; color: var(--cc-ok); }
+.cordis-console .cc-diff-del { display: block; color: var(--cc-danger); text-decoration: line-through; }
+.cordis-console .cc-diff-same { display: block; color: var(--cc-dim); }
+
+/* ── 反馈条：错误 / 收敛提示（平色淡底）─────────────────────────────────── */
+.cordis-console .error, .cordis-console p[role="alert"] {
+  border: 1px solid color-mix(in srgb, var(--cc-danger) 50%, transparent); background: color-mix(in srgb, var(--cc-danger) 6%, transparent);
+  border-radius: var(--longe-radius-md); padding: 10px 14px; color: var(--cc-danger);
+  font: 12px/1.6 var(--cc-mono); overflow-wrap: anywhere;
+}
+.cordis-console p[role="status"] {
+  border: 1px solid color-mix(in srgb, var(--cc-ok) 45%, transparent); background: color-mix(in srgb, var(--cc-ok) 7%, transparent);
+  border-radius: var(--longe-radius-md); padding: 8px 14px; color: var(--cc-ok);
+  font: 12px/1.6 var(--cc-mono);
+}
+
+/* ── 日志终端：打印稿舱 ────────────────────────────────────────────────── */
+.cc-terminal p { margin: 0 0 14px; }
+.cc-term-frame {
+  position: relative; overflow: hidden;
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-md);
+  background: var(--cc-inset);
+  box-shadow: var(--cc-shadow-card);
+}
+.cc-term-bar {
+  display: flex; align-items: center; gap: 7px;
+  padding: 9px 13px; border-bottom: 1px solid var(--cc-line);
+  background: var(--cc-paper);
+}
+.cc-term-bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--cc-faint); }
+.cc-term-bar i:nth-child(1) { background: var(--cc-danger); }
+.cc-term-bar i:nth-child(2) { background: var(--cc-warn); }
+.cc-term-bar i:nth-child(3) { background: var(--cc-ok); }
+.cc-term-live {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 7px;
+  font: 600 10px/1 var(--cc-mono); letter-spacing: 0.22em; color: var(--cc-accent);
+}
+.cc-term-live::before {
+  content: ""; width: 6px; height: 6px; border-radius: 1.5px; background: var(--cc-accent);
+  animation: cc-blink 1.4s steps(2, start) infinite;
+}
+.cordis-console pre.log {
+  margin: 0; border: none; border-radius: 0; background: transparent;
+  max-height: 48vh; overflow: auto; padding: 14px 16px 16px;
+  color: var(--cc-ink); font-size: 11.5px; line-height: 1.75;
+}
+
+/* ── 面板共享件：树形缩进、catalog chips、键值条、徽标 ────────────────── */
+.cordis-console .cc-children { margin: 6px 0 0 17px; padding-left: 13px; border-left: 1px dashed var(--cc-line); display: grid; gap: 8px; }
+.cordis-console .cc-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 8px 0; list-style: none; }
+.cordis-console .cc-chips code, .cordis-console .cc-chips li {
+  border: 1px solid var(--cc-line); border-radius: var(--longe-radius-sm); padding: 2px 8px;
+  background: var(--cc-inset); color: var(--cc-ink); font: 11px/1.6 var(--cc-mono);
+}
+.cordis-console .cc-kv { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0; font: 11.5px/1.6 var(--cc-mono); color: var(--cc-dim); }
+.cordis-console .cc-kv b { color: var(--cc-ink); font-weight: 600; }
+.cordis-console .cc-mini { list-style: none; margin: 6px 0 0; padding: 0; }
+.cordis-console .cc-mini li { padding: 4px 0; border-bottom: 1px dashed var(--cc-line); font: 11px/1.5 var(--cc-mono); color: var(--cc-dim); overflow-wrap: anywhere; }
+.cordis-console .cc-mini li:last-child { border-bottom: none; }
+.cordis-console .cc-badge {
+  display: inline-block; border: 1px solid var(--cc-line-strong); border-radius: var(--longe-radius-xs);
+  padding: 0 6px; font: 600 10px/1.7 var(--cc-mono); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--cc-dim);
+}
+.cordis-console .cc-badge.ok { color: var(--cc-ok); border-color: color-mix(in srgb, var(--cc-ok) 45%, transparent); }
+.cordis-console .cc-badge.warn { color: var(--cc-warn); border-color: color-mix(in srgb, var(--cc-warn) 40%, transparent); }
+.cordis-console .cc-badge.bad { color: var(--cc-danger); border-color: color-mix(in srgb, var(--cc-danger) 45%, transparent); }
+.cordis-console .cc-badge.info { color: var(--cc-dim); border-color: var(--cc-line-strong); }
+.cordis-console .cc-badge.muted { color: var(--cc-faint); border-style: dashed; }
+
+/* ── 页脚 ───────────────────────────────────────────────────────────────── */
+.cordis-console footer {
+  margin-top: 30px; padding-top: 16px;
+  border-top: 1px solid var(--cc-line);
+  color: var(--cc-faint); font: 11px/1.6 var(--cc-mono); letter-spacing: 0.04em;
+}
+
+/* ── 滚动条：细墨轨 ─────────────────────────────────────────────────────── */
+.cordis-console ::-webkit-scrollbar { width: 9px; height: 9px; }
+.cordis-console ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--cc-dim) 40%, transparent); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+.cordis-console ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--cc-dim) 70%, transparent); border: 2px solid transparent; background-clip: padding-box; }
+.cordis-console ::-webkit-scrollbar-track { background: transparent; }
+
+/* ── 响应式与动效收敛 ───────────────────────────────────────────────────── */
+@media (max-width: 1080px) {
+  .cordis-console { padding: 26px 20px 20px; }
+  .cordis-console .columns { grid-template-columns: minmax(0, 1fr); }
+  .cordis-console h1 { font-size: 26px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cordis-console, .cordis-console *, .cordis-console *::before, .cordis-console *::after {
+    animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important;
+  }
+}

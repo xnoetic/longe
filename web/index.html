@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>应用管理 · Longe Host</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/shell.css">
+  <script type="module" src="/shell.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-apps" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.4"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5M4 18v-5h5M20 11a8 8 0 0 0-14-4m-2 6a8 8 0 0 0 14 4"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+  </svg>
+  <main class="opening" id="gate">
+    <img alt="" src="/mark.svg" width="42" height="42">
+    <h1 id="opening">正在打开应用管理…</h1>
+    <p id="hint" role="status"></p>
+    <code id="command" hidden></code>
+    <noscript>请开启 JavaScript。</noscript>
+  </main>
+  <div id="layout" hidden>
+    <aside>
+      <div class="brand"><img alt="" src="/mark.svg" width="34" height="34">Longe Host</div>
+      <nav aria-label="宿主">
+        <button id="manage"><svg><use href="#i-apps"/></svg>应用管理</button>
+        <button id="runtime"><svg><use href="#i-pulse"/></svg>运行状态</button>
+      </nav>
+      <div id="shortcuts" hidden><h2>应用</h2><div id="pinned"></div></div>
+      <div id="machine"><svg><use href="#i-device"/></svg>本机<span id="ready" role="status"></span></div>
+    </aside>
+    <main class="page" id="page">
+      <header><button class="icon" id="back" aria-label="返回应用管理" hidden><svg><use href="#i-back"/></svg></button>
+        <h1 tabindex="-1" id="title">应用管理</h1>
+        <button class="primary" id="add" hidden><svg><use href="#i-plus"/></svg>添加应用</button>
+        <button id="reload" class="icon" aria-label="刷新运行状态" hidden><svg><use href="#i-refresh"/></svg></button>
+      </header>
+      <section id="stale" class="warning" hidden><span role="alert">暂时无法连接本机服务，当前显示上次的记录。</span><button class="secondary" id="reconnect">重试</button><p id="reopen" role="status" hidden>仍然无法连接。Longe 重新启动后，原页面不能继续使用，请从本机重新打开应用管理。<code>./lg login --open --write</code></p></section>
+      <div id="note" role="status" aria-live="polite" hidden></div>
+      <div class="warning" id="warning" role="alert" hidden></div>
+      <section id="pending" hidden><p id="unanswered" role="status"></p><button class="secondary" id="query">查询结果</button></section>
+      <section id="library">
+        <div id="empty" hidden>
+          <svg class="drawing" viewBox="0 0 172 134" aria-hidden="true">
+            <defs><linearGradient id="paper" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eeede8"/></linearGradient></defs>
+            <ellipse cx="87" cy="119" rx="54" ry="4" fill="#eeeDE9"/>
+            <g stroke="#b9b8b0" stroke-width="1.5" stroke-linejoin="round">
+              <path d="m37 55 46-19 51 19v42l-48 21-49-20z" fill="#e5e4df"/>
+              <path d="M37 55 25 40l44-19 14 15zm46-19 15-14 47 18-11 15" fill="#f6f5f1"/>
+              <g transform="rotate(-10 84 55)"><rect x="60" y="19" width="52" height="59" rx="9" fill="url(#paper)"/><path d="M70 30h13M70 36h20" stroke="#d6d3cb" stroke-linecap="round" stroke-width="2"/></g>
+              <g transform="rotate(9 95 52)"><rect x="74" y="28" width="45" height="47" rx="11" fill="#fff"/><g fill="#b0412f" stroke="none"><rect x="84" y="38" width="10" height="10" rx="3"/><rect x="98" y="38" width="10" height="10" rx="3"/><rect x="84" y="52" width="10" height="10" rx="3"/><rect x="98" y="52" width="10" height="10" rx="3"/></g></g>
+              <path d="m37 55 49 20v43L37 98z" fill="url(#paper)"/><path d="M86 75l48-20v42l-48 21z" fill="#e5e3dc"/>
+              <path d="M37 55 22 69l49 21 15-15zm49 20 16 14 47-20-15-14z" fill="#fafaf7"/>
+            </g>
+          </svg>
+          <h2>还没有安装应用</h2>
+          <p>选择本机的签名包，核对发布者和权限后安装。</p>
+          <button class="primary" id="first"><svg><use href="#i-plus"/></svg>添加应用</button>
+        </div>
+        <div class="tools" id="filters" hidden><div id="tabs"></div><input id="search" type="search" aria-label="搜索应用" placeholder="搜索应用" hidden></div>
+        <div id="list"></div>
+        <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>
+      </section>
+      <section id="health" hidden></section>
+      <section id="surface" hidden></section>
+    </main>
+  </div>
+  <input type="file" id="file" accept=".longe,.json" hidden>
+  <dialog id="modal" aria-labelledby="heading">
+    <div class="dialogTop"><h2 id="heading"></h2><button class="icon" id="dismiss" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div id="body"></div><div class="warning" id="dialogError" role="alert" hidden></div>
+    <footer id="actions"></footer>
+  </dialog>
+</body>
+</html>

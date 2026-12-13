@@ -1,0 +1,23 @@
+svg.dg{font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;text-rendering:geometricPrecision}
+svg.dg .dg-mono{font-family:"SF Mono","JetBrains Mono",Menlo,Consolas,"Liberation Mono",monospace}
+svg.dg .dg-in{animation:dg-in .56s cubic-bezier(.2,.7,.2,1) both;animation-delay:var(--dg-d,0ms);transform-box:fill-box;transform-origin:50% 50%}
+svg.dg .dg-draw{animation:dg-draw var(--dg-t,.48s) cubic-bezier(.4,0,.2,1) both;animation-delay:var(--dg-d,0ms)}
+@keyframes dg-in{from{opacity:0;transform:translateY(8px) scale(.975)}to{opacity:1;transform:none}}
+@keyframes dg-draw{from{stroke-dasharray:1 1;stroke-dashoffset:1}to{stroke-dasharray:1 1;stroke-dashoffset:0}}
+svg.dg .dg-node,svg.dg .dg-edge,svg.dg .dg-group{transition:opacity .22s ease}
+svg.dg.dg-focus .dg-node:not(.dg-hot),svg.dg.dg-focus .dg-edge:not(.dg-hot){opacity:.22}
+svg.dg .dg-node.dg-hot .dg-box{filter:drop-shadow(0 6px 14px rgba(15,23,42,.18))}
+svg.dg .dg-line{fill:none;stroke-linecap:round;stroke-linejoin:round}
+svg.dg .dg-draw--linear{animation-timing-function:linear}
+svg.dg .dg-grow{animation:dg-grow var(--dg-t,.6s) linear both;animation-delay:var(--dg-d,0ms);transform-box:fill-box;transform-origin:50% 0%}
+@keyframes dg-grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+svg.dg .dg-line--dashed{stroke-dasharray:6 5}
+svg.dg .dg-arrow{stroke:none}
+svg.dg .dg-elabel rect{shape-rendering:geometricPrecision}
+svg.dg .dg-bg{shape-rendering:geometricPrecision}
+svg.dg .dg-pulses{pointer-events:none}
+@media (prefers-reduced-motion:reduce){svg.dg .dg-in,svg.dg .dg-draw,svg.dg .dg-grow{animation:none!important}svg.dg .dg-pulses{display:none}}
+
+/* 深色（README §8）：投影改成纯黑，浅色底阴影在深底上会把卡片照亮 */
+html.dark svg.dg.dg-inline .dg-node.dg-hot .dg-box,html.dark svg.dg.dg-inline .dg-group.dg-hot .dg-box{filter:drop-shadow(0 6px 14px rgba(0,0,0,.55))}
+@media (prefers-color-scheme:dark){svg.dg:not(.dg-inline) .dg-node.dg-hot .dg-box,svg.dg:not(.dg-inline) .dg-group.dg-hot .dg-box{filter:drop-shadow(0 6px 14px rgba(0,0,0,.55))}}

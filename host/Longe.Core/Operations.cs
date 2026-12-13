@@ -1,0 +1,188 @@
+using System.Text.Json;
+
+namespace Longe.Core;
+
+public sealed partial class HostService
+{
+    private static string Hash<T>(T value) =>
+        VerifiedPackage.Hash(JsonSerializer.SerializeToUtf8Bytes(value,DevelopmentProfile.Json));
+
+    private static bool LowerHex(string? s, int length) =>
+        s != null && s.Length == length && s.All(char.IsAsciiHexDigitLower);
+
+    private void Publish(Registry r)
+    {
+        // Leave enough room for a final receipt and one retained app copy. Never produce
+        // a record larger than this reader will accept, even on a long-lived debug profile.
+        if (!r.Valid(source.Identity) || JsonSerializer.SerializeToUtf8Bytes(r,DevelopmentProfile.Json).Length >
+            RegistryLimit - (r.Pending == null ? 0 : 2 * 1024 * 1024))
+            throw new HostError("UNAVAILABLE",503);
+        DevelopmentProfile.Store(home,DevelopmentProfile.Registry,r);
+    }
+
+    // R-4. This lookup deliberately precedes validating the *current* activation and revision.
+    // A lost reply must be recoverable even after upgrades, uninstall, restart or a failed trial.
+    private static Receipt? Existing(Registry r, Command command, string fingerprint)
+    {
+        bool Matches(Receipt item) => item.Actor == "user" && item.RequestId == command.RequestId;
+        var found = r.Receipts.LastOrDefault(Matches);
+        var pending = r.Pending?.Operation;
+        var previous = found ?? (pending != null && Matches(pending) ? pending : null);
+        var seen = previous == null ? "newRequest" : previous.Fingerprint != fingerprint ?
+            "conflict" : found != null ? "sameReceipt" : "samePending";
+        return Lifecycle.RequestGate(seen,r.Pending != null,command.Revision == r.Revision,
+            command.Generation == r.Generation) switch
+        {
+            "execute" => null,
+            "replay" => previous,
+            "reconcile" => previous ?? throw new HostError("PENDING"),
+            "stale" => throw new HostError("STALE"),
+            _ => throw new HostError("CONFLICT")
+        };
+    }
+
+    private Intent Begin(Registry r, Draft draft, string actor, string action, string requestId,
+        string fingerprint, VerifiedPackage? package)
+    {
+        var phase = package != null ? "probing" : action is "disable" or "uninstall" ? "draining" : "checking";
+        var operation = new Receipt(actor,requestId,fingerprint,action,phase,"PENDING",
+            package?.Version,package?.Digest,r.Generation,r.Revision);
+        var intent = new Intent(operation,r.State,Registry.HashCopy(r.Active),Hash(draft));
+        Publish(r with { Pending=intent });
+        return intent;
+    }
+
+    // R-2..R-5. Every callback, including a *negative* ready response, goes through this check.
+    // Old browser windows keep an inert copy. All calls into the profile require the live generation.
+    private Receipt Finish(Intent intent, VerifiedPackage? candidate, bool ok, string reason)
+    {
+        var r = Required();
+        if (r.Pending != intent || !r.CanReconcile(intent) || Hash(ReadDraft()) != intent.DraftHash)
+            throw new HostError("STALE");
+        var operation = intent.Operation;
+        var target = Lifecycle.Transition(r.State,operation.Action,operation.Actor,ok)
+            ?? throw new HostError("INVALID_COMMAND");
+        if (ok && target == "active" && (candidate == null || operation.Digest != candidate.Digest ||
+            operation.TargetVersion != candidate.Version)) throw new HostError("BAD_PACKAGE");
+
+        var receipt = operation with
+        {
+            Phase=ok ? "applied" : "failed", Code=ok ? "OK" : reason,
+            Generation=Lifecycle.Advance(r.Generation,target,ok), Revision=checked(r.Revision + 1)
+        };
+        var copy = !ok ? r.Active : target switch
+        {
+            "active" => candidate!.Bundle,
+            "disabled" => r.Active,
+            _ => null
+        };
+        Publish(r with
+        {
+            State=target, Active=copy, Pending=null, Revision=receipt.Revision,
+            // R-2. Only keep a separately verified recovery copy. Uninstall forgets both payloads.
+            Recovery=target == "removed" ? null : ok && target == "active" ?
+                (operation.Action == "upgrade" ? r.Active : copy) : r.Recovery,
+            Generation=receipt.Generation, Receipts=[..r.Receipts,receipt]
+        });
+        return receipt;
+    }
+
+    private async Task<Receipt> TrialAsync(Intent intent, VerifiedPackage candidate, Draft draft)
+    {
+        // Process launch/IO errors of uncertain outcome leave the durable intent for reconciliation.
+        var ready = await probe.StartAsync(candidate,draft);
+        lock (gate) return Finish(intent,candidate,candidate.CanActivate(ready),"NOT_READY");
+    }
+
+    // A-12. Take data and the chosen payload from one view. No window can swap in a second
+    // payload or reuse an old successful trial after an intervening edit.
+    internal (VerifiedPackage Package,Draft Copy) TrialSource(Command input, VerifiedPackage? selected)
+    {
+        lock (gate)
+        {
+            var r = Required();
+            if (input.Revision != r.Revision || input.Generation != r.Generation) throw new HostError("STALE");
+            var plan = Prepare(r,input.Action,Installed(r),selected);
+            if (!plan.Offer.Allowed) throw new HostError(plan.Offer.Code);
+            if (plan.Candidate == null || input.Digest != plan.Offer.Digest) throw new HostError("STALE");
+            return (plan.Candidate,ReadDraft());
+        }
+    }
+
+    internal async Task<Receipt> ApplyAsync(Command input, VerifiedPackage? selected = null,
+        Func<Draft,bool>? verifyTrial = null)
+    {
+        Intent intent;
+        VerifiedPackage? candidate;
+        Draft draft;
+        lock (gate)
+        {
+            if (!LowerHex(input.RequestId,32) || input.Action is not { Length: > 0 and <= 32 } ||
+                (input.Digest != null && !LowerHex(input.Digest,64))) throw new HostError("BAD_INPUT",400);
+            var r = Required();
+            var fingerprint = Hash(input);
+            var replay = Existing(r,input,fingerprint);
+            if (replay != null)
+                return replay.Code == "PENDING" ? Outstanding(r,Content())! : replay;
+            draft = ReadDraft();
+            var installed = Installed(r);
+            if (r.State == "active" && installed == null) throw new HostError("READ_ONLY");
+            var plan = Prepare(r,input.Action,installed,selected);
+            if (!plan.Offer.Allowed) throw new HostError(plan.Offer.Code);
+            if (plan.Offer.Digest != input.Digest) throw new HostError("STALE");
+            candidate = plan.Candidate;
+            // The owner reports whether its page opened. This is never used as evidence of
+            // package identity, permission, or validity of the current installation.
+            var pageReady = candidate == null || verifyTrial == null || verifyTrial(draft);
+            intent = Begin(r,draft,"user",input.Action,input.RequestId,fingerprint,candidate);
+            // Draft operations are synchronous under this gate. No outstanding writer can
+            // outlive deactivation. The next write must see the new state and generation.
+            if (candidate == null) return Finish(intent,null,true,"OK");
+            if (!pageReady) return Finish(intent,candidate,false,"NOT_READY");
+        }
+        return await TrialAsync(intent,candidate,draft);
+    }
+
+    // S-1. Called only by process startup under an exclusive profile lease, before accepting
+    // any HTTP request. No constructor or GET handler attempts startup or reconciliation.
+    public async Task StartAsync()
+    {
+        Registry original;
+        Draft draft;
+        VerifiedPackage? package;
+        lock (gate)
+        {
+            var snapshot = Snapshot();
+            var content = Content();
+            if (snapshot == null || content == null) return;
+            draft = content;
+
+            if (snapshot.Pending is { } interrupted)
+            {
+                // The only durable app effects live in a single atomically replaced registry.
+                // A matching old snapshot plus the exclusive lease proves that no cutover was
+                // committed. If evidence differs we cannot infer a result, so keep it pending.
+                if (!snapshot.CanReconcile(interrupted) || Hash(draft) != interrupted.DraftHash) return;
+                Finish(interrupted,null,false,"NOT_READY");
+                snapshot = Required();
+            }
+            original = snapshot;
+            if (original.State != "active") return;
+            package = Installed(original);
+        }
+
+        if (package != null && package.CanActivate(await probe.StartAsync(package,draft))) return;
+        lock (gate)
+        {
+            if (Hash(Required()) != Hash(original) || ReadDraft() != draft) throw new HostError("STALE");
+            Finish(HostIntent(original,draft,"damage",null),null,true,"OK");
+        }
+    }
+
+    private Intent HostIntent(Registry r, Draft draft, string action, VerifiedPackage? candidate)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var key = Hash(new Command(id,action,r.Revision,r.Generation,candidate?.Digest));
+        return Begin(r,draft,"host",action,id,key,candidate);
+    }
+}

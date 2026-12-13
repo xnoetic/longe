@@ -1,0 +1,40 @@
+{
+  "name": "@longe/cordis-plugin-include",
+  "description": "Include files in cordis configurations",
+  "version": "1.0.10-alpha.1",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xnoetic/longe.git",
+    "directory": "web/vendor/include"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "src"
+  ],
+  "author": "Shigma <shigma10826@gmail.com>",
+  "license": "MIT",
+  "peerDependencies": {
+    "@longe/cordis-plugin-loader": "workspace:~",
+    "@longe/cordis": "workspace:~"
+  },
+  "dependencies": {
+    "@longe/cosmokit": "workspace:~",
+    "yaml": "^2.9.0"
+  }
+}

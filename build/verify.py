@@ -1,0 +1,201 @@
+"""One private XP gate. Keep independent evidence when a lane fails. No release or deployment."""
+from __future__ import annotations
+
+from hashlib import sha256
+import json
+import os
+import shutil
+from pathlib import Path
+import subprocess
+import sys
+import time
+from xml.etree import ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "artifacts/verification"
+if sys.platform != "linux" or not os.environ.get("CALLTABLE_JOB_ID"):
+    raise SystemExit("Use ct run verify on the Linux group.")
+os.chdir(ROOT)
+OUT.mkdir(parents=True, exist_ok=True)
+steps = {}
+started_ns = time.time_ns()
+
+
+def run(args, cwd=ROOT, env=None, timeout=900):
+    print("+", " ".join(map(str, args)), flush=True)
+    subprocess.run(args, cwd=cwd, env=env, timeout=timeout, check=True)
+
+
+def output(name):
+    path = OUT / name
+    if not path.is_file() or path.stat().st_mtime_ns < started_ns or path.stat().st_size == 0:
+        raise ValueError(f"Missing, empty or stale report: {name}")
+    return path
+
+
+def check_trx(name, minimum):
+    file = output(name)
+    nodes = ET.parse(file).getroot()
+    results = nodes.findall(".//{*}UnitTestResult")
+    counts = nodes.find(".//{*}Counters")
+    if (counts is None or len(results) < minimum or int(counts.attrib["passed"]) != len(results)
+            or int(counts.attrib["total"]) != len(results)
+            or any(r.attrib["outcome"] != "Passed" for r in results)):
+        raise ValueError(f"{name}: failed, skipped, empty or incomplete")
+    return len(results)
+
+
+def step(name, fn, *, requires=None):
+    print(f"\n== {name}", flush=True)
+    if requires and not steps[requires]["ok"]:
+        steps[name] = {"ok": False, "blockedBy": requires}
+        return
+    start = time.monotonic()
+    try:
+        evidence = fn()
+        steps[name] = {"ok": True, "evidence": evidence}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, ET.ParseError) as exc:
+        print(f"{name}: {exc}", flush=True)
+        steps[name] = {"ok": False, "error": type(exc).__name__}
+    steps[name]["seconds"] = round(time.monotonic() - start, 2)
+
+
+def build():
+    run(["dotnet","build","host/Longe.slnx","--nologo","-c","Debug","-m:2"])
+    dll = ROOT / "host/Longe.Host/bin/Debug/net10.0/Longe.Host.dll"
+    if not dll.is_file() or not (dll.parent / "Cordis.dll").is_file():
+        raise ValueError("Host or runtime missing")
+    if any((dll.parent / "packages").glob("*.json")):
+        raise ValueError("Unexpected package bundled in the Host output")
+    return {"hostSha256": sha256(dll.read_bytes()).hexdigest()}
+
+
+def unit():
+    node = shutil.which("node")
+    if not node:
+        raise ValueError("No Node.js for A-12")
+    run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
+         "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
+    passed = check_trx("host.trx", 59)
+    records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
+    binding = {row.attrib["testName"] for row in records
+               if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
+    if len(binding) < 5:
+        raise ValueError("Missing A-33 injected service identity cases")
+    return {"passed": passed, "injectionCases": len(binding)}
+
+
+def formal():
+    env = dict(os.environ, LONGE_FORMAL_REPORT=str(OUT / "model.trx"))
+    env.pop("FORMAL_VECTORS_DIR", None)
+    env.pop("FORMAL_GATE_REPLAY_TESTS", None)
+    run(["bash","formal/gate/formal-gate.sh"], env=env)
+    vectors = (ROOT / "formal/vectors/host-vectors.json").read_bytes()
+    count = len(json.loads(vectors)["vectors"])
+    if count != 373:
+        raise ValueError("Incomplete Longe vector coverage")
+    cases = ET.parse(output("model.trx")).findall(".//{*}UnitTestResult")
+    replayed = [r for r in cases if "HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(replayed) != count:
+        raise ValueError(f"Expected one real replay per vector, ran {len(replayed)}")
+    return {"passed":check_trx("model.trx", count), "hostVectors":count,
+            "sha256":sha256(vectors).hexdigest()}
+
+
+def python_suite(path, name):
+    run(["python3","-B","build/check-python.py",path,"test_*.py",str(OUT/name)])
+    run(["python3","-B","build/check-results.py",name])
+    return json.loads(output(name).read_bytes())
+
+
+def browser():
+    run(["npm","ci","--prefer-offline","--ignore-scripts","--no-audit","--no-fund"],
+        cwd=ROOT/"tests/browser")
+    try:
+        run(["node","--test","--test-reporter=junit",
+             "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs"])
+    except subprocess.CalledProcessError:
+        # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
+        import re
+        log = output("browser.xml").read_text()
+        print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
+        raise
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","browser.xml"])
+    for name in ("empty-1120","empty-390","management-1120","management-390","removed-1120",
+                 "disabled-1120","disabled-390","removed-390",
+                 "preview-1120","runtime-1120","application-390","recovery-1120","recovery-390","diagnostics-1120",
+                 "reconcile-1120","reconcile-390","connection-1120","connection-390"):
+        output(name + ".png")
+    evidence = json.loads(output("entry.json").read_bytes())
+    evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
+    require = {"applications": 2, "keyboardCancel": True, "upgradeCalls": 1,
+               "stateReadRecovery": True, "independentReconciliation": True, "restoredRequests": 2, "peerDisableCalls": 1,
+               "directOwnerExport": True, "declaredAndAvailable": True, "peerEnabledBeforeFirstReply": True,
+               "openDetailUpdated": True,
+               "externalRequests": 0, "managementAppLoads": 0, "observedGenerations": [8, 9, 10]}
+    rescue = {"scriptFailureBeforeReady": True, "preservedDraft": True, "allowExport": True,
+              "readOnly": True, "externalRequests": 0, "refused": "NOT_READY"}
+    if (any(evidence.get(k) != val for k,val in require.items())
+            or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 2):
+        raise ValueError("Incomplete user-entry evidence")
+    print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
+    return evidence
+
+
+def workspace():
+    run(["bash","build/check-workspace.sh"])
+    names = ["lg.xml","docs.json","docs-tests.xml","docs-browser.xml","board.json"]
+    for name in names:
+        output(name)
+    run(["python3","-B","build/check-results.py",*names])
+    return {name:sha256(output(name).read_bytes()).hexdigest() for name in names}
+
+
+def cordis():
+    run(["bash","build/verify-cordis.sh"], timeout=1800)
+    evidence = json.loads(output("cordis.json").read_bytes())
+    if (evidence["pass"] is not True or evidence["job"] != os.environ["CALLTABLE_JOB_ID"]
+            or evidence["revision"] != subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
+            or len(evidence["dotnet"]["projects"]) != 8 or evidence["dotnet"]["passed"] < 1205
+            or len(evidence["dotnet"]["windowsOnly"]) != 6 or evidence["dsh"] < 25
+            or len(evidence["vendorSpecs"]) != 14 or sum(evidence["vendorSpecs"].values()) < 93
+            or evidence["consoleBrowser"] < 1):
+        raise ValueError("Incomplete Cordis evidence")
+    return evidence
+
+
+def cordis_models():
+    run(["bash","build/cordis-model.sh"])
+    evidence = json.loads(output("cordis-lean.json").read_bytes())
+    if (evidence["job"] != os.environ["CALLTABLE_JOB_ID"] or evidence["compiled"] is not True
+            or evidence["modules"] != 17 or evidence["namedTheorems"] != 473
+            or evidence["standardAxiomsOnly"] is not True):
+        raise ValueError("Incomplete Cordis model audit")
+    return evidence
+
+
+step("host-build",build)
+step("host-tests",unit)
+step("formal-tools",lambda: python_suite("formal/tests","formal-tools.json"))
+step("lean-and-replay",formal)
+step("local-acceptance",lambda: python_suite("tests/host","acceptance.json"),requires="host-build")
+step("browser",browser,requires="host-build")
+step("private-workspace",workspace)
+step("cordis-runtime",cordis)
+step("cordis-lean",cordis_models)
+
+result = {
+    "pass": all(s["ok"] for s in steps.values()),
+    "jobId": os.environ["CALLTABLE_JOB_ID"],
+    "revision": subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
+    "scope": "private M1 development build",
+    "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
+                     "physical offline test", "Windows-specific behavior", "full DSH equivalence"],
+    "steps": steps,
+}
+(OUT/"result.json").write_text(json.dumps(result,indent=2,ensure_ascii=False)+"\n")
+for name, info in steps.items():
+    print(f"{name}: {'pass' if info['ok'] else 'FAIL'} {info.get('seconds',0)}s")
+print("Private M1 verification:", "PASS" if result["pass"] else "FAILED")
+sys.exit(0 if result["pass"] else 1)

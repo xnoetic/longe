@@ -1,0 +1,295 @@
+model: Cordis/HostShutdownSignals.lean
+reviewedAt: 9dcd288fdc2916707cd96e4166f97426ecf093c5
+anchors:
+- symbol: Cordis.Supervision.HostShutdownSignals
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims:
+  - inherited_ignored_sighup_is_swallowed
+  - reclaim_makes_sighup_installable
+  - default_mode_respects_inherited_ignore
+  assumptions:
+  - inherited-sig-ign-is-the-stable-1010-failure-mode-runtime-respects-ignored-signals
+  - constructor-failure-disposes-already-registered-sigint-sigterm
+  - reclaim-is-explicit-opt-in-default-respects-inherited-sig-ign-since-2026-10-24
+  - windows-console-handler-delegates-to-on-console-signal-and-in-flight-dispose-wait
+  normalizedSignatureHash: sha256:6bb437105a8e228d6ce3140a08f8019df426f23e113cc6e003668173118334bc
+  normalizedBodyHash: sha256:88fb27f66a781710c080312142d7e0befdda29cd58a426a0c504761b87dc8886
+  referencedSymbolsHash: sha256:0477dc1b1f7d17f6e6c3ab0f57acd3645cee39e32c382f551c2c8efee73782cf
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.Create
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims: []
+  assumptions:
+  - factory-only-construction-entrance
+  - reclaim-inherited-sighup-defaults-to-false-explicit-opt-in-posix-only-on-windows-no-op
+  normalizedSignatureHash: sha256:0a876882f2a43ab1ea8a0739e787ee681e438dcdae726bc55009d35cddf836da
+  normalizedBodyHash: sha256:9f2751577dc0891c2dd858117f88ff99a86cb8a2cc75253c0ae90f8b933d9e54
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Supervision.HostShutdownSignals.Register
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims:
+  - terminate_signal_lanes_unchanged
+  assumptions:
+  - sigint-sigterm-registered-through-posixsignalregistration-without-disposition-changes
+  normalizedSignatureHash: sha256:0d1ff8e81ded9a7b3bbc34452b54721a33de45720cadbc3a6e386fcb4e5a1911
+  normalizedBodyHash: sha256:5cb523f5fcfafb1c845e18bd7fbdc61ab11ae376b58276cc0d04699714841548
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.RegisterSighup
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims:
+  - inherited_ignored_sighup_is_swallowed
+  - reclaim_makes_sighup_installable
+  - reclaimed_sighup_cancels_on_healthy_pool
+  - subscribe_does_not_touch_default_or_foreign
+  - foreign_handler_is_installed_without_reclaim
+  - default_mode_respects_inherited_ignore
+  - default_mode_sighup_stays_ignored_even_on_healthy_pool
+  - legacy_default_reclaim_overwrote_inherited_ignore
+  - default_mode_does_not_occupy_the_runtime_registry_so_opt_in_installs
+  - legacy_dead_registration_blocks_later_opt_in
+  - opt_in_then_default_shares_the_window_and_last_release_restores
+  - reset_failure_preserves_existing_registry_occupation
+  - reset_failure_never_claims_runtime_refusal
+  - reset_failure_preserves_existing_state
+  - legacy_subscribe_conflates_reset_failure_with_occupied_registry
+  - reset_failure_keeps_inherited_ignore_honest
+  - reset_failed_sighup_stays_swallowed_even_on_healthy_pool
+  - runtime_not_installed_rolls_back_to_inherited_ignore
+  - legacy_subscribe_model_overclaims_installability
+  - reclaimed_sighup_still_delayed_by_starved_pool
+  - sighup_lane_keeps_pool_dependency
+  assumptions:
+  - default-mode-observing-sig-ign-writes-no-disposition-creates-no-registration-and-occupies-no-runtime-registry-entry
+  - explicit-opt-in-writes-sig-dfl-only-when-the-observed-disposition-is-sig-ign
+  - reset-failure-precedes-runtime-registry-checks-and-preserves-existing-occupation-trysetdefault-runs-first
+  - runtime-refusing-to-install-after-reclaim-rolls-back-to-inherited-ignore
+  - reset-and-install-are-fallible-premises-opt-in-query-failure-maps-to-reset-failed-default-mode-ignores-reset-ok
+  - post-install-verification-query-failure-keeps-the-registration-and-pending-retry-not-modeled-as-reset-failed
+  - reset-failed-abstraction-assumes-initial-sig-ign-runtime-not-installed-branch-assumes-successful-guarded-rollback-failures-are-modeled-by-rollbackReclaim
+  normalizedSignatureHash: sha256:dc3a7473727e6161215c7ccbaeda9491aa0e608ac6184f05d9ec7eb034f2b62e
+  normalizedBodyHash: sha256:66485d7c46ab1aa49343329eab7da4f9fb154bfae462d3ee4cc785b6921341a3
+  referencedSymbolsHash: sha256:18637b45fd2960d79ecdd1c7fe5c267ac2d1e4c9a67075e4d8d3faaaed45e423
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.ReleaseSighupReclaimIfHeld
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: guard
+  claims:
+  - release_restores_inherited_ignore_when_default
+  - release_without_takeover_keeps_foreign
+  - release_keeps_reclaim_while_holders_remain
+  - last_release_restores_ignore_after_multiple_instances
+  - release_takeover_between_query_and_write_can_clobber
+  - release_restore_failure_keeps_default_and_pending
+  - release_never_writes_without_confirmed_default
+  - release_query_failure_keeps_pending_and_diagnoses
+  - release_query_failure_is_retryable
+  - legacy_release_conflated_query_failure_with_takeover
+  - legacy_release_model_writes_after_foreign_query
+  assumptions:
+  - write-back-requires-the-guard-query-to-successfully-observe-sig-dfl-and-is-a-second-syscall
+  - failed-write-keeps-pending-and-emits-a-stable-diagnostic
+  - failed-guard-query-keeps-pending-and-diagnoses-without-claiming-a-takeover
+  normalizedSignatureHash: sha256:26cd80bf102f8c819a349b9bddcd8482066642bf655ecf1591180ad4c9d57419
+  normalizedBodyHash: sha256:063c538b86bdc4d04a90e947059e57830ba790a238d6171ec90245b2197061d9
+  referencedSymbolsHash: sha256:18637b45fd2960d79ecdd1c7fe5c267ac2d1e4c9a67075e4d8d3faaaed45e423
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.RollBackSighupReclaimLocked
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: guard
+  claims:
+  - rollback_restores_inherited_ignore
+  - rollback_keeps_foreign_untouched
+  - rollback_failure_keeps_default_and_pending
+  - rollback_never_writes_without_confirmed_default
+  - rollback_query_failure_keeps_pending_and_diagnoses
+  assumptions:
+  - rollback-writes-only-when-the-guard-query-successfully-observes-sig-dfl
+  - failed-rollback-keeps-pending-and-emits-a-stable-diagnostic
+  - failed-guard-query-keeps-pending-and-diagnoses-without-claiming-a-takeover
+  normalizedSignatureHash: sha256:fe45a1a02bbf3679818063843b62010df461259627f9cce06f1d699096b11370
+  normalizedBodyHash: sha256:185d2bc3d96a15f18a086b43e9da56eb7d99c1ff2602ad802f6bff33ca9d91c4
+  referencedSymbolsHash: sha256:b67b1caf3f5300bb6f1e67c117abce4a58d671abd0f25674e9af838df9d6222a
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.TryQueryHangupDisposition
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: guard
+  claims:
+  - release_query_failure_keeps_pending_and_diagnoses
+  - rollback_query_failure_keeps_pending_and_diagnoses
+  assumptions:
+  - hook-wrapped-query-preserves-the-distinct-failure-result-of-try-read-handler
+  normalizedSignatureHash: sha256:0cf31732acdc67402936626105d76756b484d524c1360f3378cb3aacf1bf13b8
+  normalizedBodyHash: sha256:b965ea368ec84646c6a4cc5c87cd8299a7b06a14533d21dd0e042e07eaf44787
+  referencedSymbolsHash: sha256:1ccdf96d83a4113c71126fb8fcc12cd969c716c131d6788c0195b80b579e5039
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.OnConsoleSignal
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims:
+  - legacy_console_dispose_dispatch_deadlock_trajectory
+  - legacy_console_dispose_dispatch_deadlock_reachable
+  - console_dispose_sync_blocked_state_unreachable
+  assumptions:
+  - e-cancel-true-precedes-the-disposed-check-legacy-behavior-preserved
+  - in-flight-dispatch-threads-registered-under-lifecycle-and-pulsed-on-exit
+  - posix-channel-does-not-enter-this-method
+  normalizedSignatureHash: sha256:bbf5e37217bac01bd29fce85d74b5f4216b489de3b381411cfbd8703f9c6ac09
+  normalizedBodyHash: sha256:29582c4340ca2a5b490c0a8b264a2e705ed48d56ccf3dfaeb07459f3ae0fe5b7
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.OnSignal
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims:
+  - first_signal_never_forces_exit
+  - first_signal_cancellation_waits_for_callbacks
+  - legacy_model_overclaims_cancellation_on_forced_exit
+  - blocked_first_callback_forces_exit_without_cancellation
+  - second_signal_forces_exit_130
+  - second_signal_without_force_exit_keeps_running
+  - disposed_instance_ignores_signal
+  - cancel_new_still_cancels_when_a_token_callback_throws
+  - cancel_old_propagates_when_a_token_callback_throws
+  assumptions:
+  - second-signal-with-exit-on-second-skips-host-callbacks-and-exits-130-without-cancel
+  - first-signal-cancel-only-after-host-callbacks-return
+  normalizedSignatureHash: sha256:4e9b630fd929a1fe08ffb917e2df02799a508f5f1e2c359d84aeefbaf74e2017
+  normalizedBodyHash: sha256:f8d3b17184b3c80f7c5fafe687c4ebd600beaedf052dde1c99ddc0a66f740566
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.InvokeCallbacks
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims:
+  - old_multicast_skips_callbacks_after_the_throwing_one
+  - new_multicast_runs_every_callback
+  assumptions:
+  - per-callback-try-catch-isolation-with-report-only
+  normalizedSignatureHash: sha256:ddbce72dcdb822fbba2d7b60d56a66df203d56eea67b107c273cdce888176abb
+  normalizedBodyHash: sha256:7897a8ac5e21788f5f0acfaa3084a9b34f2f7631b7b5a8a7bea56e8223e7329b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.Dispose
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: guard
+  claims:
+  - unarmed_sighup_default_terminates
+  - legacy_console_dispose_without_sync_need_completes
+  - console_dispose_waits_outside_console_lock_never_deadlocks
+  - console_dispose_waits_outside_console_lock_both_threads_complete
+  assumptions:
+  - last-unsubscribe-restores-the-pre-reclaim-disposition-through-the-runtime
+  - windows-dispose-waits-for-other-thread-in-flight-console-dispatches-under-lifecycle-before-unsubscribing-without-holding-console-sync
+  - the-wait-only-moves-the-original-remove-blocking-to-a-lock-free-position-and-exempts-the-current-dispatching-thread
+  normalizedSignatureHash: sha256:4a41ca7b131dfdd1657118b1f74de50033d5109f48140b4bf72ffe440f504fb2
+  normalizedBodyHash: sha256:e8bdc5c03936f7685266303f67e756c8e06a4fb40dcfff44624a311361cbad37
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Supervision.HostShutdownSignals.RegisterCallback
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims: []
+  assumptions:
+  - multicast-registration-bookkeeping-not-signal-semantics
+  normalizedSignatureHash: sha256:f52c6c0496fb44fbb69d1045edc7601ca8306b60f01ee9fc4f987dc6ee93f2d6
+  normalizedBodyHash: sha256:526b74b718e0db08cccc8d56a28c7396ce79e9d0b6b80b7628ee5f0f19070766
+  referencedSymbolsHash: sha256:c3e57e12e7f9468dc55eeaa959423089d7870051b04310058b6f047129a5edbb
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Supervision.HostShutdownSignals.RemoveCallback
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims: []
+  assumptions:
+  - multicast-removal-bookkeeping-not-signal-semantics
+  normalizedSignatureHash: sha256:64b4c7d998a9cb3a78cea912947354c5ed3cd531d98b84762fc90e50b40d5cf0
+  normalizedBodyHash: sha256:474fc37838f4b229475ef1715010df52ff5f024112be0c4513a16969f2c031d7
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Supervision.HostShutdownSignals.CallbackRegistration
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: guard
+  claims: []
+  assumptions:
+  - unsubscribe-handle-for-callback-multicast-not-signal-semantics
+  normalizedSignatureHash: sha256:60cd2fefc6c9daf20dad052b0970f39993bc27b05a8169b1c05629fa642d6bcc
+  normalizedBodyHash: sha256:6767edf770d73662f97a896b9a32cfd8b463671d9d705911fbadb751f99c82e1
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Supervision.HostShutdownSignalsTestHooks
+  pathHint: src/Cordis.Supervision/HostShutdownSignals.cs
+  role: transition
+  claims: []
+  assumptions:
+  - test-only-injection-seam-no-production-behavior-change-when-hooks-are-null
+  normalizedSignatureHash: sha256:32c0950c713926fb45edc90d326509c53b646300e90660cda3e3ff1a37683586
+  normalizedBodyHash: sha256:495781c81b3ada55311d8e76e2d3a79eaf5ed6d5a86df74d99f1b4c1139d6274
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Cordis.Supervision.PosixSignalDisposition
+  pathHint: src/Cordis.Supervision/PosixSignalDisposition.cs
+  role: transition
+  claims:
+  - release_restores_inherited_ignore_when_default
+  - release_without_takeover_keeps_foreign
+  assumptions:
+  - sigaction-query-and-write-are-the-only-disposition-access-primitives
+  - query-failure-is-a-distinct-result-not-folded-into-a-disposition-value
+  normalizedSignatureHash: sha256:1994e6c6797d5ed27c1e0263e5975df91091c421fd6829c54d959cdabcc8d8bf
+  normalizedBodyHash: sha256:62ffcc7b134bc21d35dad830905c7b562069a73e01d5cf50ebd6c230224a7f4b
+  referencedSymbolsHash: sha256:a8e84fc9dcfe8eeb83945d940435489d841f5871d9d2cb2f12caf70d8bdd6386
+  disposition: mapped
+- symbol: Cordis.Supervision.PosixSignalDisposition.TryReadHandler
+  pathHint: src/Cordis.Supervision/PosixSignalDisposition.cs
+  role: guard
+  claims:
+  - release_query_failure_keeps_pending_and_diagnoses
+  - rollback_query_failure_keeps_pending_and_diagnoses
+  - legacy_release_conflated_query_failure_with_takeover
+  assumptions:
+  - sa-handler-lives-at-offset-zero-of-struct-sigaction-on-linux-and-macos
+  - query-failure-returns-false-and-callers-must-not-conflate-it-with-a-disposition
+  normalizedSignatureHash: sha256:ee60118b0f5966617702c39789a861e3f212eedc5e726026075427ee8ad0e738
+  normalizedBodyHash: sha256:fee47c5cf258f6d8350ef12eac6f4a8f8d98c5a885bbcd93763eaa6f1d93fe45
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Supervision.PosixSignalDisposition.TrySetDefault
+  pathHint: src/Cordis.Supervision/PosixSignalDisposition.cs
+  role: transition
+  claims:
+  - reclaim_makes_sighup_installable
+  assumptions:
+  - zeroed-struct-sigaction-is-sig-dfl
+  normalizedSignatureHash: sha256:d79db105e6d0ae038f295c81987c296cf851abec5084712b03af3d178a927e05
+  normalizedBodyHash: sha256:eae606628cb243fe2ce62df5471f7e6b8007ff50d1173c7c1a7063ebd37eb42e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Supervision.PosixSignalDisposition.TrySetIgnored
+  pathHint: src/Cordis.Supervision/PosixSignalDisposition.cs
+  role: transition
+  claims:
+  - release_restores_inherited_ignore_when_default
+  assumptions:
+  - zeroed-struct-sigaction-with-handler-one-is-sig-ign
+  normalizedSignatureHash: sha256:826d36901059f7b7eb3d96c8eb14a52d517a86a0d3f7af4943a20d7b0270af8c
+  normalizedBodyHash: sha256:bbb11df27bc489188a230c37a2dab5d5ea3a1c465ff009670e5216f701f3f007
+  referencedSymbolsHash: sha256:5cb7359f721259d8b507482c203a62053d893483df8ddf920238ea3dd8cbc04e
+  disposition: mapped
+- symbol: Longe.Cli.Commands.WebHostRunner.RunAsync
+  pathHint: src/Longe.Cli.Commands/WebHostRunner.cs
+  role: transition
+  claims:
+  - reclaimed_sighup_cancels_on_healthy_pool
+  - reclaimed_sighup_still_delayed_by_starved_pool
+  assumptions:
+  - teardown-completion-after-cancellation-is-an-evidence-bounded-premise-not-modeled-liveness
+  - reclaim-sighup-flag-wires-create-reclaim-inherited-sighup-and-propagates-into-relaunch-arguments
+  normalizedSignatureHash: sha256:2423f34777e8aa7584043e363aa37dc0d388d5e4a13fa57403d8c4812c5d8a16
+  normalizedBodyHash: sha256:ef00c7fc5b9e4d79085d53bd2b17132723cc28bc52dfdd8ae7bb0c496b6ee816
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

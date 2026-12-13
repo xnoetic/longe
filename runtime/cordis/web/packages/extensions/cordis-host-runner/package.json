@@ -1,0 +1,73 @@
+{
+  "name": "@longe/cordis-host-runner",
+  "description": "Dynamic package definition registry, host-half sandbox lifecycle, and invoke handler table for model-mounted dual-half packages",
+  "version": "0.2.1-alpha.1",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xnoetic/longe.git",
+    "directory": "web/packages/extensions/cordis-host-runner"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@longe/util-values": "workspace:*",
+    "@longe/schemastery": "workspace:~",
+    "zod": "^4.4.3"
+  },
+  "peerDependencies": {
+    "@longe/cordis": "workspace:~",
+    "@longe/agent": "workspace:*",
+    "@longe/brand": "workspace:*",
+    "@longe/llm": "workspace:*",
+    "@longe/scope": "workspace:*",
+    "@longe/session": "workspace:*",
+    "@longe/tools": "workspace:*",
+    "@longe/typert-protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@longe/cordis": "workspace:~",
+    "@longe/cordis-plugin-timer": "workspace:~",
+    "@longe/agent": "workspace:*",
+    "@longe/api-gateway": "workspace:*",
+    "@longe/brand": "workspace:*",
+    "@longe/llm": "workspace:*",
+    "@longe/scope": "workspace:*",
+    "@longe/session": "workspace:*",
+    "@longe/tools": "workspace:*",
+    "@longe/typert-protocol": "workspace:*"
+  }
+}

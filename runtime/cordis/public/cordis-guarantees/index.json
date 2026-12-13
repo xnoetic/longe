@@ -1,0 +1,1228 @@
+{
+  "version": 1,
+  "baselineSha": "79539c898bc47ee892f3c839bed23262df40adc4",
+  "notes": "证据 SHA 一律指向源码证据盘点时存在的 pushed 基线提交（本单实施起点 work/rutis-1027 @ 79539c898），不指向包含本索引自身的提交以避免自指；同 SHA 运行回执由 R06 以独立 artifact 记录。covered 仅覆盖所列证据范围，不代表全平台生产认证。sourceAnchors/tests 的 # 后缀定位到实现成员或具体测试用例名。",
+  "guarantees": [
+    {
+      "id": "CG-CORE-001",
+      "layer": "core",
+      "status": "covered",
+      "title": "依赖启停驱动激活图收敛",
+      "statement": "Registry 维护 per-plugin 激活图：声明的 inject 服务全部发布时插件被 apply；任一依赖撤销时回收当前 activation 的 EffectScope 并回到 pending；依赖再次出现时重启。同一提供者以新实例更新服务（ServiceGeneration 递增）时依赖它的活跃插件重启并绑定新实例。",
+      "scope": "core / C# / Cordis 插件宿主（headless、CLI、WebHost、Desktop 的宿主侧）；浏览器 vendor cordis 的对应语义由 web/ 自带测试守护，不在本条证据范围。",
+      "preconditions": "插件经 Context.Plugin 挂载且 Inject 为稳定类型键；服务经 scope-bound Provide 注册。",
+      "failureState": "apply 失败进入 failed（FiberFailureSnapshot 记录异常类型与消息），该挂载的 scope 已回收；句柄存活可用 RestartAsync 复活。",
+      "recoveryResponsibility": "依赖重新出现时由 Registry 自动收敛重试；failed 代次需显式 RestartAsync 或新依赖事件触发收敛。",
+      "nonGuarantees": [
+        "不保证依赖恢复后到 apply 完成之间的延迟上限（无实时性承诺）",
+        "不保证 pending 期间的插件可接收调用——未激活即不可见",
+        "不同进程之间不共享激活图"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Cordis/Registry.cs#Registry",
+          "src/Cordis/PluginHandle.cs#PluginHandle.RestartAsync",
+          "src/Cordis/RegistrySnapshots.cs#FiberSnapshot"
+        ],
+        "tests": [
+          "tests/Cordis.Tests/PluginTests.cs#Plugin_waits_for_injected_services_then_applies",
+          "tests/Cordis.Tests/PluginTests.cs#Plugin_deactivates_when_a_dependency_disappears_and_reactivates_on_return",
+          "tests/Cordis.Tests/PluginTests.cs#Provider_unload_returns_dependent_plugins_to_pending",
+          "tests/Cordis.Tests/RegistrySnapshotTests.cs#Fiber_snapshot_tracks_pending_active_and_missing_dependencies"
+        ],
+        "formalModels": [
+          "formal/lean/LongeFormal/Cordis/Activation.lean",
+          "formal/lean/LongeFormal/Cordis/ServiceRegistry.lean"
+        ],
+        "faultCoverage": "依赖消失/重现、apply 失败、更新重启由单元测试与 Lean 激活模型覆盖；跨平台宿主故障矩阵由 R06 承接。",
+        "evidenceSha": "79539c898bc47ee892f3c839bed23262df40adc4"
+      }
+    },
+    {
+      "id": "CG-CORE-002",
+      "layer": "core",
+      "status": "covered",
+      "title": "注册即回收：scope 绑定资源的确定性清理与残留重试",
+      "statement": "经 ctx 注册的 disposer、事件订阅、子作用域与服务注册全部挂在当前 EffectScope 上；scope 回收时按 LIFO 逆序执行清理：标记 Unloading 拒绝新注册 → 取消 Cancellation → 逆序回收子 scope → 派发 dispose → 逆序运行 disposer → 聚合失败进 Disposed。未完成的清理不丢失：失败贡献保留为 cleanup residue（EffectScopeSnapshot.CleanupResidue / ChildCleanupResidue 可观测），DisposeAsync 完成后可用 RetryCleanupAsync 只重跑失败的精确贡献，成功贡献永不重放；PluginHandle.RetryCleanupAsync 在 handle 级做同样收尾。",
+      "scope": "core / C# / 全部宿主侧 Cordis 插件",
+      "preconditions": "资源经 ctx.Effect/OnDispose/Provide/On/Fork 等 scope 绑定 API 注册；绕过 ctx 的裸注册不受保护；RetryCleanupAsync 只能在 scope 到达 Disposed 后调用。",
+      "failureState": "多个 disposer 失败以 AggregateException 聚合上报；scope 最终仍进入 Disposed，失败贡献记入 _cleanupResidue/_childCleanupResidue 而非丢弃。",
+      "recoveryResponsibility": "调用方观察 DisposeAsync 的聚合异常，并在 Disposed 后经 RetryCleanupAsync 重试残留；泄漏的外部副作用（未注册资源）不在回收范围，属插件自身责任。永久残留使 fiber 停在 Retiring，成功重试后精确移除而不复活（Successful_terminal_cleanup_retry_removes_the_exact_retained_fiber_without_revival）。",
+      "nonGuarantees": [
+        "不撤销插件已产生的外部副作用（已发网络请求、已写远端状态）；框架回收的是 scope 注册贡献，任意保留的 CLR 对象引用不在撤销范围",
+        "不保证 disposer 执行时长有界——悬挂 disposer 会阻塞 DisposeAsync",
+        "对 unloading/disposed scope 的新注册立即抛 ObjectDisposedException，不排队",
+        "RetryCleanupAsync 只重跑失败贡献，不整体重放清理"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Cordis/EffectScope.cs#EffectScope.RetryCleanupAsync",
+          "src/Cordis/EffectScope.cs#EffectScope.DisposeAsync",
+          "src/Cordis/PluginHandle.cs#PluginHandle.RetryCleanupAsync",
+          "src/Cordis/ScopeDiagnostics.cs#EffectScopeSnapshot"
+        ],
+        "tests": [
+          "tests/Cordis.Tests/EffectScopeTests.cs#Dispose_runs_children_then_own_disposers_in_lifo_order",
+          "tests/Cordis.Tests/EffectScopeTests.cs#Disposer_failures_are_aggregated_and_do_not_block_others",
+          "tests/Cordis.Tests/EffectScopeTests.cs#Cleanup_retry_reruns_only_failed_exact_contributions",
+          "tests/Cordis.Tests/EffectScopeTests.cs#Failed_cleanup_retry_retains_the_exact_residue_for_another_attempt",
+          "tests/Cordis.Tests/PluginTests.cs#Plugin_handle_cleanup_retry_reruns_residue_without_reapplying",
+          "tests/Cordis.Tests/PluginTests.cs#Permanent_apply_cleanup_residue_remains_retiring_and_never_replays_successes",
+          "tests/Cordis.Tests/RegistrySnapshotTests.cs#Successful_terminal_cleanup_retry_removes_the_exact_retained_fiber_without_revival"
+        ],
+        "formalModels": [
+          "formal/lean/LongeFormal/Cordis/EffectScope.lean"
+        ],
+        "faultCoverage": "清理顺序、聚合失败、生命周期环（自 dispose/重启）、residue 精确重试由 EffectScopeTests/PluginTests 覆盖。",
+        "evidenceSha": "79539c898bc47ee892f3c839bed23262df40adc4"
+      }
+    },
+    {
+      "id": "CG-CORE-003",
+      "layer": "core",
+      "status": "covered",
+      "title": "激活代次围栏：旧代引用不能复活",
+      "statement": "每次 activation/restart 产生单调递增的 fiber generation（DesiredGeneration/CurrentGeneration）；旧代的 service 发布、scope 与句柄完成在换代后作废，同一句柄不会被旧代事件重新激活。AwaitSettledAsync 始终追踪最新请求代。",
+      "scope": "core / C# / 宿主侧 activation generation；MCP 连接层面的 connection epoch 是不同代次轴，见 CG-MCP-001。",
+      "preconditions": "句柄未 terminal dispose；并发服务变更经 Registry 单 mutation gate 串行化。",
+      "failureState": "旧代 apply 迟到的成功结果不会覆盖已换代的权威状态；旧代失败聚合进该代 Completion，不影响新代。",
+      "recoveryResponsibility": "调用方用 AwaitSettledAsync 而不是捕获单代 Completion 观察最终收敛。",
+      "nonGuarantees": [
+        "不保证任意两个代次之间无空窗——重启期间插件可能短暂不可见",
+        "generation 仅在当前进程内单调有效；跨进程重启不承诺唯一性，也不比较"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Cordis/Registry.cs#Registry.SnapshotRuntime",
+          "src/Cordis/PluginHandle.cs#PluginHandle.AwaitSettledAsync",
+          "src/Cordis/RegistrySnapshots.cs#FiberSnapshot.CurrentGeneration"
+        ],
+        "tests": [
+          "tests/Cordis.Tests/PluginTests.cs#Restart_reapplies_an_active_plugin",
+          "tests/Cordis.Tests/PluginTests.cs#Dispose_during_restart_does_not_reactivate_the_handle",
+          "tests/Cordis.Tests/PluginTests.cs#Active_owner_runtime_mounts_remain_pending_and_stale_forks_cannot_join_new_activation",
+          "tests/Cordis.Tests/RegistrySnapshotTests.cs#Generation_advances_only_for_authoritative_registry_mutations"
+        ],
+        "formalModels": [
+          "formal/lean/LongeFormal/Cordis/Activation.lean"
+        ],
+        "evidenceSha": "79539c898bc47ee892f3c839bed23262df40adc4"
+      }
+    },
+    {
+      "id": "CG-CORE-004",
+      "layer": "core",
+      "status": "covered",
+      "title": "运行时原子快照供诊断观察",
+      "statement": "Registry.SnapshotRuntime 在单一 mutation gate 内捕获全部 registry 可见 fiber（bucket/phase/代次/缺失依赖/失败摘要）与服务（key、owner 代次、ServiceGeneration、published）的不可变视图；同 generation 的两次快照之间无权威注册表变更。快照是诊断投影，不提供运行中服务的可调用引用。",
+      "scope": "core / C# / 宿主侧；Console 的边界状态呈现增强属 R04（CG-DIAGNOSTICS-001）。",
+      "preconditions": "无；快照对任意时刻的 registry 合法。",
+      "failureState": "fiber 级失败以 FiberFailureSnapshot 内嵌呈现；快照读取自身不作无失败承诺——并发 reader 观察的是调用时刻的权威视图。",
+      "recoveryResponsibility": "不适用——只读视图。",
+      "nonGuarantees": [
+        "快照不暴露 service 实例引用，不能用于调用",
+        "快照不覆盖 root 不可见的 detached preset 内部 fiber",
+        "快照之间的事件序列需自行 reconcile，不内建 diff"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Cordis/Registry.cs#Registry.SnapshotRuntime",
+          "src/Cordis/RegistrySnapshots.cs#RegistryRuntimeSnapshot",
+          "src/Cordis/EffectScope.cs#EffectScope.SnapshotDiagnostics",
+          "src/Cordis/ScopeDiagnostics.cs#EffectScopeSnapshot"
+        ],
+        "tests": [
+          "tests/Cordis.Tests/RegistrySnapshotTests.cs#Runtime_snapshot_is_detached_from_later_registry_changes",
+          "tests/Cordis.Tests/RegistrySnapshotTests.cs#Runtime_snapshot_never_mixes_a_published_service_with_non_active_owner_state",
+          "tests/Cordis.Tests/RegistrySnapshotTests.cs#Disposed_fibers_leave_the_snapshot",
+          "tests/Cordis.Tests/EffectScopeTests.cs#Snapshot_mirrors_tree_with_labels_in_real_dispose_order"
+        ],
+        "formalModels": [
+          "formal/lean/LongeFormal/Cordis/ServiceRegistry.lean"
+        ],
+        "evidenceSha": "79539c898bc47ee892f3c839bed23262df40adc4"
+      }
+    },
+    {
+      "id": "CG-LOADER-001",
+      "layer": "loader",
+      "status": "covered",
+      "title": "组合替换的事务提交与 loader 补偿回滚",
+      "statement": "MountedComposition.ReplaceAsync 以 expectedRevision 乐观并发提交候选挂载集：冲突返回 false；apply 中途失败时按 last-good 恢复（RestoreAsync 重建被移除行），恢复失败升级 CompositionUpdatePhase 与聚合异常；runtime generation 单调递增且 rollback 也推进代次——保证的是 last-good 恢复而非原子无缝切换。",
+      "scope": "loader / C# / YAML 组合宿主；core 更新（PluginHandle 代次）与本条的 loader 补偿是两层不同机制，不互相替代。",
+      "preconditions": "调用方持有当前 revision；候选经 PluginCatalog 校验。",
+      "failureState": "commit 失败 + 回滚失败 = 复合失败显式上抛（Rollback_failure_is_aggregated_and_only_disposal_remains_available）；调用方取消不中断已开始的 commit。",
+      "recoveryResponsibility": "失败事实经 CompositionUpdateEvents.Update 广播；last-good 不可恢复时剩余选项是 dispose，不会静默停留在半挂载状态。",
+      "nonGuarantees": [
+        "不承诺原子/无损切换——回滚窗口内被替换行的服务可能短暂缺席",
+        "不补偿插件已做的业务副作用（非 registered resource 不在补偿范围）",
+        "业务补偿回滚（saga 语义）不是 loader 职责"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Cordis.Loader/MountedComposition.cs#MountedComposition.ReplaceAsync",
+          "src/Cordis.Loader/CompositionUpdateFacts.cs#CompositionUpdatePhase",
+          "src/Cordis.Loader/CompositionRuntimeState.cs#MountedCompositionSnapshot"
+        ],
+        "tests": [
+          "tests/Cordis.Loader.Tests/CompositionTransactionTests.cs#Two_candidates_from_same_revision_allow_one_commit_and_one_conflict",
+          "tests/Cordis.Loader.Tests/CompositionTransactionTests.cs#Caller_cancellation_after_started_does_not_interrupt_commit",
+          "tests/Cordis.Loader.Tests/MountedCompositionTests.cs#Failed_candidate_cleans_effects_and_restores_last_good_service",
+          "tests/Cordis.Loader.Tests/MountedCompositionTests.cs#Rollback_failure_is_aggregated_and_only_disposal_remains_available",
+          "tests/Cordis.Loader.Tests/MountedCompositionTests.cs#Concurrent_replacements_are_serialized_in_call_order",
+          "tests/Longe.WebHost.Browser.Tests/fixtures/console-loader-probe.mjs#runLoaderProbeScenario"
+        ],
+        "formalModels": [
+          "formal/lean/LongeFormal/Presets/PipelineRebinding.lean"
+        ],
+        "faultCoverage": "同 revision 冲突、取消边界与补偿失败由定向测试及模型覆盖。真实 WebHost 经正式 Console patch API 注入候选 apply 失败，调用恢复后的 IWorkspaceRegistry.ListAsync 验证业务事实；恢复目标故障时核对原始与补偿两项错误、faulted/disposalRequired 和后续修改拒绝。Mac/Win 浏览器与 Linux HTTP 复用同一探针，平台实际结果按 R06 同 SHA 回执列明。",
+        "evidenceSha": "a1183070eec4a855eda4b1b5aba41cf32ed75f54"
+      }
+    },
+    {
+      "id": "CG-LOADER-002",
+      "layer": "loader",
+      "status": "covered",
+      "title": "入口授权边界：持久管理面是唯一插件生命周期权威",
+      "statement": "插件/bundle 的安装、启停、移除只经持久管理面（longe plugin CLI、插件市场、plugin_project/plugin_manager 工具）写入 profile 真相（bundles 有序栈 + cordis.patch.yml）；Web Cordis 控制台是人用观察/诊断面，不构成第三套生命周期权威；longe plugin 子命令集固定为 install|remove|list|update|create|pack|enable-bundle|disable-bundle——没有 validate 子命令，文档若声称存在即为错讹。",
+      "scope": "loader+entry-docs / C# CLI、Web 宿主与模型工具面；浏览器 tool-cordis 只提供 cordis_inspect_list/query 两个只读工具。",
+      "preconditions": "经 PluginCliRunner.RunAsync 分发；交互确认无 --yes 时从 TextReader 读，null 输入视为非交互拒绝。",
+      "failureState": "未知子命令退出码 2；确认被拒 3；PackageAdmissionException 4；其他异常 5。",
+      "recoveryResponsibility": "调用方按退出码处理；持久 profile 未变时可重试。",
+      "nonGuarantees": [
+        "不提供离线 manifest 静态校验子命令（无 validate）",
+        "不因 agent 能编写插件源码就授予安装/执行权限——授权策略变更需单独决策，不在本索引范围内",
+        "签名验证只证出版身份，不等于业务真实性"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Longe.PluginPackages/PluginCli.cs#PluginCliRunner.RunAsync"
+        ],
+        "tests": [
+          "tests/Longe.Presets.Tests/ShippedPresetToolsTests.cs#Shipped_class_seals_actual_tool_plugins_and_native_presentation"
+        ],
+        "faultCoverage": "子命令集与退出码由 PluginCliRunner.RunAsync 分发表固定；预设工具面（cordis preset 暴露 cordis_define/run/stop/undefine + inspect 三件套，其余预设零 cordis_ 工具）由 ShippedPresetToolsTests 钉住。",
+        "evidenceSha": "79539c898bc47ee892f3c839bed23262df40adc4"
+      }
+    },
+    {
+      "id": "CG-HMR-001",
+      "layer": "hmr",
+      "status": "covered",
+      "title": "热重载换班：编译先行、last-good 恢复、collectible ALC 请求卸载",
+      "statement": "HotReloadWatcher 先编译候选；编译失败旧 handle 从未卸载直接报错；编译成功后回收旧 handle 但暂留旧 assembly，apply 候选成功才提交并对旧 ALC 发 Unload 请求，apply 失败则清理候选并从暂留 assembly 重建 last-good——提供的是 last-good rollback 能力，不是原子换版。ALC Unload 只是卸载请求，真实回收取决于 GC 确认无活引用。",
+      "scope": "hmr / C# / Cordis.Scripting 动态插件 + 源码 watcher 路径；仅宿主侧。",
+      "preconditions": "脚本满足 Cordis.Scripting 契约（恰好一个公开非抽象无参可构造 IPlugin）；旧版被纪律第 1 条约束不残留活引用。",
+      "failureState": "候选 apply 失败→清理候选+重建 last-good；last-good 重建再失败→复合失败上报，不留半挂载。回滚失败显式报告 'failed to release every exact owner'。",
+      "recoveryResponsibility": "watcher 保 last-good 自动恢复；ALC 钉住（事件处理器/静态缓存/timer 残留）只能由插件修掉引用后等待 GC，框架无强制回收。",
+      "nonGuarantees": [
+        "不承诺切换无空窗：apply 失败期间旧服务短暂不可用",
+        "ALC 是生命周期边界不是安全沙箱——动态代码可调用宿主已暴露的 .NET API",
+        "不保证 ALC 卸载成功率；Unloaded 事件不保证在可预测时刻触发",
+        "collectible 之外的程序集（默认 ALC）永不卸载"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Cordis.Hmr/HotReloadWatcher.cs#HotReloadWatcher",
+          "src/Cordis.Hmr/HotReloadCoordinator.cs#HotReloadCoordinator",
+          "src/Cordis.Scripting/ScriptCompiler.cs#ScriptCompiler.Compile"
+        ],
+        "tests": [
+          "tests/Cordis.Hmr.Tests/HotReloadWatcherTests.cs#Reload_swaps_the_mounted_plugin",
+          "tests/Cordis.Hmr.Tests/HotReloadWatcherTests.cs#Broken_source_keeps_the_previous_version_and_reports",
+          "tests/Cordis.Hmr.Tests/HotReloadWatcherTests.cs#Failing_apply_keeps_the_previous_version_and_reports",
+          "tests/Cordis.Hmr.Tests/HotReloadReliabilityTests.cs#Repeated_replacements_retire_and_reclaim_alcs",
+          "tests/Cordis.Hmr.Tests/HotReloadReliabilityTests.cs#Retention_fence_prevents_inflight_candidate_or_restore_publication",
+          "tests/Cordis.Hmr.Tests/HmrWatcherFindingsTests.cs#Flapping_file_cannot_starve_other_dirty_files"
+        ],
+        "formalModels": [
+          "formal/lean/LongeFormal/Cordis/HmrWatcher.lean",
+          "formal/lean/LongeFormal/Cordis/HmrCoordinator.lean"
+        ],
+        "faultCoverage": "编译失败保旧、apply 失败重建 last-good、候选发布围栏由 HMR 测试与 Lean 模型覆盖；真实 FileSystemWatcher 高频变更防饥饿和 20 轮真实 ALC 替换/回收由 hmr-native 套件验证。平台实跑状态单独列入 R06 同 SHA 回执，不由此条状态代替。",
+        "evidenceSha": "a1183070eec4a855eda4b1b5aba41cf32ed75f54"
+      }
+    },
+    {
+      "id": "CG-MCP-001",
+      "layer": "mcp",
+      "status": "covered",
+      "title": "MCP 连接代次与串行化重同步",
+      "statement": "每个 McpServerConnection 以当前 IMcpTransportSession 引用作为连接代次权威。所有 sync 经 EnqueueSync 串行排队；SyncFence 在同一个连接锁内复核代次、提交工具批或撤销空目录并记账，迟到旧代 sync 不能发布或撤销当前批次。重连前旧 transport 必须在关闭预算内完成，否则停止重连以免进程重叠；投影的连接 token 与协商版本来自同一代。",
+      "scope": "mcp / C# / stdio 与 HTTP transport；stdio 另需世界声明 LivePipes（无声明 fail closed）。",
+      "preconditions": "McpServerConfig.Validate 通过；reconnect 策略经 ResolvedMcpReconnectPolicy.Resolve 冻结。",
+      "failureState": "重连预算耗尽→注销已发布工具并经 error 回调报告 'giving up after N consecutive failed reconnect attempts'；重连禁用→工具留在不可用态直到 reload；启动失败按 FailOnStartupError 使整个挂载回滚。",
+      "recoveryResponsibility": "预算内由连接自身重试；预算耗尽后需重新挂载（scope 级），不做无限静默重试。",
+      "nonGuarantees": [
+        "不承诺断链窗口中的调用结果——未建立或已断线时以结构化 Unavailable 拒绝而非排队",
+        "不承诺业务 exactly-once；远端可能已执行而缺可信终态的调用证据见 CG-INVOCATION-001",
+        "connection epoch 只针对单 server 会话，不代替插件 activation generation"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Longe.Mcp/McpServerConnection.cs#McpServerConnection.SyncIfCurrentAsync",
+          "src/Longe.Mcp/McpServerConnection.cs#McpServerConnection.GenerationDown",
+          "src/Longe.Mcp/McpServerConnection.cs#McpServerConnection.IsCurrent",
+          "src/Longe.Mcp/McpPlugins.cs#McpPlugin.ApplyAsync",
+          "src/Longe.Mcp/IMcpTransportSession.cs#IMcpTransportSession.Closed",
+          "src/Longe.Mcp/McpServerConnection.cs#McpServerConnection.SyncFence.Swap",
+          "src/Longe.Mcp/McpServerConnection.cs#McpServerConnection.SyncFence.RetireAll",
+          "src/Longe.Mcp/McpServerConnection.cs#McpServerConnection.BoundaryFacts"
+        ],
+        "tests": [
+          "tests/Longe.Mcp.Tests/McpServerConnectionTests.cs#Down_reconnects_a_new_generation_and_resyncs",
+          "tests/Longe.Mcp.Tests/McpServerConnectionTests.cs#Resync_conflict_keeps_the_previous_generation",
+          "tests/Longe.Mcp.Tests/McpServerConnectionTests.cs#Exhausted_reconnect_budget_unregisters_and_reports",
+          "tests/Longe.Mcp.Tests/McpServerConnectionTests.cs#Dispose_during_in_flight_tools_list_sync_does_not_leak_published_tools",
+          "tests/Longe.Mcp.Tests/McpServerConnectionTests.cs#Queued_stale_generation_sync_cannot_commit_after_replacement",
+          "tests/Longe.Mcp.Tests/McpServerConnectionTests.cs#Stale_empty_catalog_sync_keeps_the_previous_publication",
+          "tests/Longe.Mcp.Tests/McpServerConnectionTests.cs#BoundaryFacts_show_starting_until_the_exact_current_generation_completes"
+        ],
+        "formalModels": [
+          "formal/lean/LongeFormal/Protocols/McpConnection.lean"
+        ],
+        "faultCoverage": "断链换代、预算耗尽、scope 处置、非空和空目录的迟到旧代同步、重连期间版本失效均有定向测试；移除提交围栏或跨代版本清空会使回归测试失败。Lean 保留旧规则反例与修复后的代次围栏定理。三平台同 SHA 的运行结果由 R06 独立回执记录。",
+        "evidenceSha": "73457953adaa3528f8ef84b4ab894b405a7e0215"
+      }
+    },
+    {
+      "id": "CG-MCP-002",
+      "layer": "mcp",
+      "status": "covered",
+      "title": "MCP 工具命名空间预留与 scope 回收",
+      "statement": "mount 时在 connect 之前预留 mcp__<serverName>__ 命名空间（重复名使本插件失败而不是覆盖）；发现的工具以 mcp__<server>__<tool> 注册进 Apply 时捕获的 registration scope（preset generation 或全局层）；scope 回收时停 reconnect、drain 在途 attempt/sync、撤销当前代注册并释放命名空间。",
+      "scope": "mcp / C# / 全部 MCP 挂载路径。",
+      "preconditions": "serverName 在挂载命名空间内唯一。",
+      "failureState": "命名空间冲突或校验失败在 Apply 早期使整个插件失败，已预留条目随失败路径释放；MountAll 失败回滚已挂载 server。",
+      "recoveryResponsibility": "冲突由组合作者修正命名；scope 回收是自动的。",
+      "nonGuarantees": [
+        "不合并跨 server 的同名工具——命名空间隔离而非协商",
+        "不为工具调用结果提供持久化或重放"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Longe.Mcp/McpPlugins.cs#McpPlugin.ApplyAsync",
+          "src/Longe.Mcp/McpMounts.cs#McpMountService",
+          "src/Longe.Mcp/McpToolBridge.cs#McpToolBridge.SyncToolsAsync"
+        ],
+        "tests": [
+          "tests/Longe.Mcp.Tests/McpMountTests.cs#Same_name_in_one_scope_is_reserved_atomically",
+          "tests/Longe.Mcp.Tests/McpMountTests.cs#MountAll_rolls_back_already_mounted_servers_on_failure",
+          "tests/Longe.Mcp.Tests/McpMountTests.cs#Stdio_mount_end_to_end_registers_and_unregisters_tools",
+          "tests/Longe.Mcp.Tests/WorldGateTests.cs#Mcp_with_servers_refuses_a_world_without_live_pipes"
+        ],
+        "evidenceSha": "79539c898bc47ee892f3c839bed23262df40adc4"
+      }
+    },
+    {
+      "id": "CG-TYPERT-001",
+      "layer": "typert",
+      "status": "covered",
+      "title": "Typert face 契约与 stale 引用围栏",
+      "statement": "face 由 canonical owner + equal-schema owner 租约持有；stale face view 不能绑定同名 replacement（Stale_face_view_cannot_bind_a_same_name_replacement）；contribution 回收移除 face，handler 回收使 endpoint 不可用但 face 保留至最后 owner 退役；unknown endpoint / bad args / scope mismatch / service unload 全部为结构化 TypertException 失败。 诊断实例身份来自 exact FaceState；目录存在但任一 endpoint 缺 active handler 时为 Unavailable。调用执行证据复用 CG-INVOCATION-001。",
+      "scope": "typert / C# / 进程内 TypertRegistry 与 TypertGateway；remote face 跨进程语义另由 Remote 层守护。",
+      "preconditions": "调用经 prepared invocation 提交；scoped face 需 exact context 准入。",
+      "failureState": "UNKNOWN_ENDPOINT / SERVICE_UNAVAILABLE / scope 违例均为结构化错误码，不抛裸 InvalidOperation。",
+      "recoveryResponsibility": "face 重建由 contribution owner 重新注册；stale view 持有方须丢弃并重新查询。",
+      "nonGuarantees": [
+        "不保证 face schema 演进兼容——同 face 不同 default literal 即 schema mismatch",
+        "进程内 registry 跨进程无效；远端身份绑定由 wire 层 own key 消费"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Longe.Typert/TypertRegistry.cs#TypertRegistry.InvokeAsync",
+          "src/Longe.Typert/TypertGeneratedCatalog.cs#TypertGeneratedCatalog",
+          "src/Longe.Api/TypertGateway.cs#TypertGateway.InvokeAsync",
+          "src/Longe.Typert/TypertModel.cs#TypertErrorCodes",
+          "src/Longe.Typert/TypertRegistry.cs#TypertRegistry.BoundaryFacts"
+        ],
+        "tests": [
+          "tests/Longe.Typert.Tests/TypertRegistryTests.cs#Stale_face_view_cannot_bind_a_same_name_replacement",
+          "tests/Longe.Typert.Tests/TypertRegistryTests.cs#Contribution_reclaim_removes_the_face_and_invokes_fail_unknown",
+          "tests/Longe.Typert.Tests/TypertRegistryTests.cs#Handler_reclaim_makes_endpoint_unavailable_but_face_stays_registered",
+          "tests/Longe.Typert.Tests/TypertRegistryTests.cs#Unknown_endpoint_bad_args_and_missing_args_fail_structured",
+          "tests/Longe.Typert.Tests/TypertRegistryTests.cs#Retiring_canonical_owner_hands_face_descriptor_and_codec_to_oldest_equal_schema_owner",
+          "tests/Longe.Typert.Tests/TypertInvocationEvidenceTests.cs#BoundaryFacts_without_active_handlers_are_not_ready",
+          "tests/Longe.Typert.Tests/TypertInvocationEvidenceTests.cs#BoundaryFacts_diagnostic_id_is_stable_and_shared_with_evidence"
+        ],
+        "faultCoverage": "stale view 围栏、回收级联、schema 突变防护、重复 operation key 拒绝由 TypertRegistryTests 覆盖；load generation tombstone 忽略迟到注册。",
+        "evidenceSha": "a1183070eec4a855eda4b1b5aba41cf32ed75f54",
+        "formalModels": [
+          "formal/lean/LongeFormal/Invocation/TypertDispatchEvidence.lean"
+        ]
+      }
+    },
+    {
+      "id": "CG-WASM-001",
+      "layer": "wasm",
+      "status": "covered",
+      "title": "Wasm 包 ABI 契约与二进制预检",
+      "statement": "包 manifest 严格拒绝未知字段，工具 ABI 为 longe-tool-abi/core-wasm-v2；装载前检查段边界和内存上限。宿主 dispose 后关闭注册、探针和 loader 准入，排干已准入操作；订阅只撤销 exact PackageEntry。调用失败不自动重发：写出前可证明拒绝才是未派发，写出后缺可信终态为 OutcomeUnknown，合法业务终态保留 Completed。",
+      "scope": "wasm / C# 宿主侧 + wasmtime worker 进程；worker 以 dotnet <dll> 启动，环境需 PATH 有 dotnet。",
+      "preconditions": "manifest 声明 maxMemoryBytes/maxFuel/timeoutMs；包经 WasmPackageManifest 校验。",
+      "failureState": "预检失败拒绝装载；worker 死亡使当前调用失败并附实际写出阶段证据。受损会话在请求锁内毒化，等待者锁后复核；后续显式新调用可建立新 epoch，不复用死亡调用。",
+      "recoveryResponsibility": "调用者核对 Unknown 的业务结果；连接恢复与业务重试分开。没有业务幂等契约时不保证重试安全。",
+      "nonGuarantees": [
+        "worker 进程边界是资源/崩溃隔离，不是完整安全沙箱承诺",
+        "guest 内部状态崩溃后不恢复",
+        "不保证 guest 业务幂等性或任意业务 exactly-once"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Longe.Wasm/WasmContracts.cs#WasmPackageManifest",
+          "src/Longe.Wasm/WasmContracts.cs#WasmLimits",
+          "src/Longe.Wasm/WasmWorkerProtocol.cs#WasmWorkerRequest",
+          "src/Longe.Wasm.Runtime.Local/WasmtimeToolRuntime.cs#WasmtimeToolRuntime.InvokeToolAsync",
+          "src/Longe.Wasm.Runtime.Local/WasmtimeToolRuntime.cs#WasmtimeToolRuntime.RegisterPackage",
+          "src/Longe.Wasm.Runtime.Local/WasmtimeToolRuntime.cs#WasmtimeToolRuntime.Revoke",
+          "src/Longe.Wasm.Runtime.Local/WasmtimeToolRuntime.cs#WasmtimeToolRuntime.DisposeAsync",
+          "src/Longe.Wasm.Runtime.Local/WasmtimeToolRuntime.cs#WasmtimeToolRuntime.WaitForRevokedWorkerDrainsAsync",
+          "src/Longe.Wasm.Runtime.Local/WasmtimeToolRuntime.cs#WasmtimeToolRuntime.InvokeToolWithOutcomeAsync"
+        ],
+        "tests": [
+          "tests/Longe.Wasm.Tests/WasmBinaryPreflightTests.cs#Preflight_rejects_cross_section_overread_duplicate_memory_invalid_flags_inverted_limits_and_uleb_overflow",
+          "tests/Longe.Wasm.Tests/WasmBinaryPreflightTests.cs#Memory_over_or_without_max_is_rejected",
+          "tests/Longe.Wasm.Tests/WasmAbiV2Tests.cs#One_guest_dispatches_two_tools_by_their_name",
+          "tests/Longe.Wasm.Tests/WasmGoldenVectorTests.cs#Both_components_agree_byte_for_byte_across_the_vector_suite",
+          "tests/Longe.Wasm.Tests/WasmHostLifecycleTests.cs#Registration_after_dispose_fails_closed",
+          "tests/Longe.Wasm.Tests/WasmHostLifecycleTests.cs#Drain_observers_share_one_drain_and_do_not_steal_cleanup_ownership",
+          "tests/Longe.Wasm.Tests/WasmHostLifecycleTests.cs#Dispose_drains_an_admitted_engine_probe_and_publishes_nothing_late",
+          "tests/Longe.Wasm.Tests/WasmHostLifecycleTests.cs#Dispose_waits_for_an_admitted_loader_before_returning",
+          "tests/Longe.Wasm.Tests/WasmInvocationEvidenceTests.cs#Counter_worker_side_effect_happens_exactly_once_and_reconnect_uses_new_epoch",
+          "tests/Longe.Wasm.Tests/WasmInvocationEvidenceTests.cs#Full_frame_delivered_then_flush_throws_is_still_outcome_unknown",
+          "tests/Longe.Wasm.Tests/WasmInvocationEvidenceTests.cs#Waiting_call_cannot_consume_a_late_reply_after_inflight_failure",
+          "tests/Longe.Wasm.Tests/WasmEngineRecoveryProbeTests.cs#Warm_then_precise_kill_then_no_implicit_spawn_then_new_epoch_recovery"
+        ],
+        "formalModels": [
+          "formal/lean/LongeFormal/Wasm/Preflight.lean",
+          "formal/lean/LongeFormal/Wasm/HostRegistration.lean"
+        ],
+        "faultCoverage": "预检、终态准入、共享 drain 与毒化围栏由定向测试守护。Python counter 是真实 IPC 故障证据；另有真实 Wasmtime warm worker 精确终止、失败不隐式 spawn、显式新调用换 epoch 的独立证据。两种故障不互相冒充。",
+        "evidenceSha": "a1183070eec4a855eda4b1b5aba41cf32ed75f54"
+      }
+    },
+    {
+      "id": "CG-INVOCATION-001",
+      "layer": "foreign-runtime",
+      "status": "covered",
+      "title": "外部调用结果 Unknown 终态与安全重试边界",
+      "statement": "ToolInvocationEvidence 显式区分执行确定性、交付状态与业务终态；ToolFailureInfo.Invocation 是持久 tool/result 的唯一新增可选证据字段。MCP 用真实帧写出/匹配终态观察，Typert 用 handler 进入/返回事实，Wasm 用写出/完整响应/合法终态观察；无证据的已派发失败保守为 OutcomeUnknown。已知 Completed 不因输出整形、发布或清理失败降级。",
+      "scope": "foreign-runtime / MCP 工具、进程内 Typert prepared invocation、Wasm guest；纯库调用返回证据，工具管线把失败证据写入既有会话事件。",
+      "preconditions": "证据匹配 operation 与 attempt，已知 boundary 字段不得冲突；跨 ALC 载体须有本版本和严格枚举名。未提供的身份保持未知。",
+      "failureState": "DefinitelyNotDispatched / OutcomeUnknown / Completed 只描述执行轴；交付与业务成功/失败单独记录。普通 transport exception、取消或超时不能反推未执行。",
+      "recoveryResponsibility": "调用方按 retry disposition 核对业务结果；可信幂等/查询能力来自 provider 契约，不由模型声明或调用 ID 代替。",
+      "nonGuarantees": [
+        "不承诺网络调用或任意业务 exactly-once",
+        "不撤销已产生的外部副作用",
+        "不新增业务幂等账本、支付重试或未知结果自动重放"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Longe.Core.Contracts/ToolInvocationEvidence.cs#ToolInvocationEvidence",
+          "src/Longe.Core.Contracts/ToolInvocationEvidences.cs#ToolInvocationEvidences.TryGetEvidence",
+          "src/Longe.Core.Tools/ToolRegistry.cs#ToolRegistry.FinalizeAsync",
+          "src/Longe.Mcp/McpToolBridge.cs#McpAIFunction",
+          "src/Longe.Typert/TypertRegistry.cs#TypertInvocation",
+          "src/Longe.Wasm.Runtime.Local/WasmtimeToolRuntime.cs#WasmtimeToolRuntime.InvokeToolWithOutcomeAsync"
+        ],
+        "tests": [
+          "tests/Longe.Core.Tools.Tests/ToolInvocationEvidenceTests.cs#Post_block_preserves_adapter_unknown_evidence",
+          "tests/Longe.Core.Tools.Tests/ToolInvocationEvidenceTests.cs#Listener_failure_after_plain_local_body_return_keeps_completed",
+          "tests/Longe.Core.Tools.Tests/ToolInvocationEvidenceTests.cs#Execute_listener_side_effect_then_cancel_is_not_definitely_not_dispatched",
+          "tests/Longe.Mcp.Tests/McpInvocationEvidenceTests.cs#Side_effect_then_real_transport_cut_is_unknown_and_reconnect_does_not_replay",
+          "tests/Longe.Mcp.Tests/McpOAuthInvocationEvidenceTests.cs#Authorization_failure_before_any_write_is_local_guard_and_keeps_code_and_boundary",
+          "tests/Longe.Mcp.Tests/McpOAuthInvocationEvidenceTests.cs#Second_round_authorization_failure_after_401_is_unknown_without_extra_replay",
+          "tests/Longe.Mcp.Tests/McpOAuthInvocationEvidenceTests.cs#Body_read_then_connection_broken_is_unknown_and_no_oauth_replay",
+          "tests/Longe.Typert.Tests/TypertInvocationEvidenceTests.cs#Handler_return_with_unencodable_result_keeps_completed_delivery_failed",
+          "tests/Longe.Wasm.Tests/WasmInvocationEvidenceTests.cs#Counter_worker_side_effect_happens_exactly_once_and_reconnect_uses_new_epoch"
+        ],
+        "formalModels": [
+          "formal/lean/LongeFormal/Invocation/InvocationEvidence.lean",
+          "formal/lean/LongeFormal/Invocation/TypertDispatchEvidence.lean",
+          "formal/lean/LongeFormal/Protocols/McpFrameEvidence.lean",
+          "formal/lean/LongeFormal/Wasm/Preflight.lean"
+        ],
+        "faultCoverage": "本地拒绝、派发后死亡/取消、合法与畸形终态、业务完成后发布失败、旧 attempt/epoch 证据冲突均有点名回归。真实 MCP/Python counter 证明副作用一次且重连不重放；Wasm counter 与真实引擎验证分列。",
+        "evidenceSha": "a1183070eec4a855eda4b1b5aba41cf32ed75f54"
+      }
+    },
+    {
+      "id": "CG-DIAGNOSTICS-001",
+      "layer": "console",
+      "status": "covered",
+      "title": "Console/快照的边界状态投影",
+      "statement": "Cordis.Console 以版本化只读投影消费 IBoundaryStateRegistry 与可选调用证据来源。activation generation、connection epoch、执行确定性、交付状态、业务终态分别展示；来源缺席/读取失败/版本不支持显式不可观察。产品薄桥从当前宿主 live 会话的持久 tool/result 尾窗读证据，不建第二份账本。",
+      "scope": "console / C# Web Cordis 控制台 + core 快照 API。",
+      "preconditions": "控制台插件挂载，请求经 ConsoleRequestTrust；相应来源必须可用，未知版本不猜测字段。",
+      "failureState": "来源不可用不能当空集成功或历史未保留；Unknown 保持警告，已知业务完成的交付失败不反写未执行。边界关联不授予动作权限。",
+      "recoveryResponsibility": "用户按来源原因恢复观察；Unknown 的业务结果由调用者核对，控制台不提供自动重试。",
+      "nonGuarantees": [
+        "控制台不是插件生命周期权威，restart/patch-apply 仍受 CAS 与持久管理路径约束",
+        "边界快照目前只覆盖经 McpPlugin 组合行或动态插件挂载的 MCP 连接；经 McpMountService 程序化挂载的连接（ACP 与扩展连接器）尚未接入该状态投影，因此不承诺列出所有 MCP 连接，Console 不会将缺少对应边界状态的调用证据标为已核实关联",
+        "读取最多按注册序 16 个 live 会话、每会话尾部 128 个事件、展示最多 64 条证据；不表示完整历史或所有最近活跃会话",
+        "签名/快照内容不等于业务真实性认证"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Cordis.Console/ConsolePlugin.cs#ConsolePlugin",
+          "src/Cordis.Console/ConsoleApi.cs#ConsoleApi",
+          "src/Cordis.Console/ConsoleManagement.cs#ConsoleManagement",
+          "src/Cordis/RegistrySnapshots.cs#RegistryRuntimeSnapshot",
+          "src/Cordis.Console/ConsoleApi.cs#ConsoleApi.ProjectBoundary",
+          "src/Longe.Web.CordisConsole/ConsoleInvocationEvidenceBridge.cs#ConsoleInvocationEvidenceBridge.SnapshotAsync",
+          "web/packages/longe/client-cordis-health/src/client/boundary-view.ts#evidenceBoundaryStatus"
+        ],
+        "tests": [
+          "tests/Cordis.Console.Tests/ConsoleManagementTests.cs#State_reflects_rows_fibers_and_services",
+          "tests/Cordis.Console.Tests/ConsoleManagementTests.cs#Preview_reports_added_changed_removed_and_retained",
+          "tests/Cordis.Console.Tests/ConsoleManagementTests.cs#Invalid_patch_is_rejected_without_touching_runtime",
+          "tests/Cordis.Tests/RegistrySnapshotTests.cs#Runtime_snapshot_is_detached_from_later_registry_changes",
+          "tests/Cordis.Console.Tests/ConsoleBoundaryProjectionTests.cs#State_reports_absent_boundary_registry_as_unavailable_not_empty_success",
+          "tests/Cordis.Console.Tests/ConsoleBoundaryProjectionTests.cs#State_projects_unknown_invocation_evidence_without_success_or_auto_retry",
+          "tests/Longe.Web.Client.Tests/ConsoleInvocationEvidenceBridgeTests.cs#Recreated_bridge_recovers_persisted_evidence_from_the_same_authority",
+          "tests/Longe.Web.Client.Tests/ConsoleInvocationEvidenceBridgeTests.cs#Missing_required_enum_field_makes_source_unavailable_instead_of_defaulting_execution"
+        ],
+        "faultCoverage": "来源缺席、坏版本/枚举、旧 epoch、同 runtime 多包关联与持久尾窗由 C#/客户端回归覆盖；真实浏览器与 Linux 原生 HTTP 产品入口证据按 R06 同 SHA 回执另列，不由单测数量替代。",
+        "evidenceSha": "a1183070eec4a855eda4b1b5aba41cf32ed75f54",
+        "formalModels": [
+          "formal/lean/LongeFormal/Cordis/ConsoleBoundaryProjection.lean",
+          "formal/lean/LongeFormal/Cordis/BoundaryStateRegistry.lean"
+        ]
+      }
+    },
+    {
+      "id": "CG-ENTRY-001",
+      "layer": "entry-docs",
+      "status": "covered",
+      "title": "C#/TS 动态插件入口的文档-实现一致性",
+      "statement": "C# cordis preset 随附工具面为 cordis_define/cordis_run/cordis_stop/cordis_undefine + cordis_inspect_list/query/self（动态包 host half 编译进 collectible 程序集，session 归属 DynamicCordisRegistry）；TS 侧 tool-cordis 只提供 cordis_inspect_list/query 两个只读工具，define/run 等生命周期操作在 TS 入口不存在——两套入口语义分别记录，不把 TS 只读面写成全产品行为，也不把 C# mutation 面写成 TS 行为。",
+      "scope": "entry-docs / C# CordisExtensionsPlugin（cordis preset）+ TS @longe/tool-cordis；文档源 site/pages/scripting.md、cordis-api/fiber.md 与保证索引页。",
+      "preconditions": "工具可见性取决于 preset；非 cordis preset 不暴露任何 cordis_ 工具。",
+      "failureState": "不适用（文档一致性条目）。",
+      "recoveryResponsibility": "文档失配按本索引锚点修订，静态检查负责结构不缺失。",
+      "nonGuarantees": [
+        "动态插件的授权边界不随本索引改变——define/run 只在 cordis preset 暴露，策略收紧/放宽属单独决策",
+        "C# dynamic 面不承诺 TS 等价物存在"
+      ],
+      "evidence": {
+        "sourceAnchors": [
+          "src/Longe.Extensions/CordisExtensionsPlugin.cs#CordisExtensionsPlugin.Apply",
+          "src/Longe.Extensions/CordisExtensionsPlugin.cs#CordisExtensionsPlugin.DefineTool",
+          "src/Longe.Extensions/DynamicCordisRegistry.cs#DynamicCordisRegistry.OfSession",
+          "src/Longe.Extensions.Contracts/DynamicCordisTypes.cs#DynamicCordisCode",
+          "web/packages/extensions/tool-cordis/README.md#use-this-package",
+          "site/pages/scripting.md#模型面的动态插件入口（#279 登记）",
+          "site/pages/cordis-api/fiber.md#TS → C# 逐项对照"
+        ],
+        "tests": [
+          "tests/Longe.Presets.Tests/ShippedPresetToolsTests.cs#Shipped_class_seals_actual_tool_plugins_and_native_presentation",
+          "web/packages/extensions/tool-cordis/tests/cordis-lifecycle.spec.ts#rolls back collected cleanup and its owner-list entry when setup throws synchronously"
+        ],
+        "faultCoverage": "preset 工具面差异（cordis preset 有 define/run，其余零 cordis_）由 ShippedPresetToolsTests 钉住。",
+        "evidenceSha": "79539c898bc47ee892f3c839bed23262df40adc4"
+      }
+    }
+  ],
+  "acceptanceMatrix": {
+    "notes": "冻结的 adapter × 支持 OS 平台 × 关键能力验收矩阵（R01 冻结）。required = R06 必须给出该 OS 上真实宿主证据的格；blocked = required 但当前缺环境（必须附 blockedNote，不以 skip/N-A 冒充）；n/a = 协议上不存在的格（必须附理由，不得因缺环境把 required 改 n/a）；not-supported = 该平台/适配器无此协议的 first-party 实现（必须附理由）。每格回链 guaranteeIds；C#/TS 入口、host/browser 运行时差异记在对应保证的 scope，不占平台轴。",
+    "adapters": [
+      "csharp-plugin",
+      "mcp",
+      "typert",
+      "wasm",
+      "dynamic-csharp"
+    ],
+    "platforms": [
+      "osx-arm64",
+      "linux-x64",
+      "win-x64"
+    ],
+    "capabilities": "见 MATRIX_CAPABILITIES：apply-publish / lifecycle-cleanup / generation-fencing / disconnect-reconnect / rollback / unknown-invocation / diagnostics",
+    "cells": {
+      "csharp-plugin|linux-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001"
+        ]
+      },
+      "csharp-plugin|linux-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-004",
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "csharp-plugin|linux-x64|disconnect-reconnect": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-CORE-001"
+        ],
+        "reason": "进程内插件无远端连接面/无『已发送未回执』窗口"
+      },
+      "csharp-plugin|linux-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-003"
+        ]
+      },
+      "csharp-plugin|linux-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-002"
+        ]
+      },
+      "csharp-plugin|linux-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-LOADER-001"
+        ]
+      },
+      "csharp-plugin|linux-x64|unknown-invocation": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-CORE-001"
+        ],
+        "reason": "进程内插件无远端连接面/无『已发送未回执』窗口"
+      },
+      "csharp-plugin|osx-arm64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001"
+        ]
+      },
+      "csharp-plugin|osx-arm64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-004",
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "csharp-plugin|osx-arm64|disconnect-reconnect": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-CORE-001"
+        ],
+        "reason": "进程内插件无远端连接面/无『已发送未回执』窗口"
+      },
+      "csharp-plugin|osx-arm64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-003"
+        ]
+      },
+      "csharp-plugin|osx-arm64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-002"
+        ]
+      },
+      "csharp-plugin|osx-arm64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-LOADER-001"
+        ]
+      },
+      "csharp-plugin|osx-arm64|unknown-invocation": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-CORE-001"
+        ],
+        "reason": "进程内插件无远端连接面/无『已发送未回执』窗口"
+      },
+      "csharp-plugin|win-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001"
+        ]
+      },
+      "csharp-plugin|win-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-004",
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "csharp-plugin|win-x64|disconnect-reconnect": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-CORE-001"
+        ],
+        "reason": "进程内插件无远端连接面/无『已发送未回执』窗口"
+      },
+      "csharp-plugin|win-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-003"
+        ]
+      },
+      "csharp-plugin|win-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-002"
+        ]
+      },
+      "csharp-plugin|win-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-LOADER-001"
+        ]
+      },
+      "csharp-plugin|win-x64|unknown-invocation": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-CORE-001"
+        ],
+        "reason": "进程内插件无远端连接面/无『已发送未回执』窗口"
+      },
+      "dynamic-csharp|linux-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001",
+          "CG-CORE-002",
+          "CG-CORE-003"
+        ]
+      },
+      "dynamic-csharp|linux-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-004",
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "dynamic-csharp|linux-x64|disconnect-reconnect": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-HMR-001"
+        ],
+        "reason": "进程内动态插件无远端连接面；ALC 卸载/last-good 语义见 CG-HMR-001"
+      },
+      "dynamic-csharp|linux-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001",
+          "CG-CORE-002",
+          "CG-CORE-003"
+        ]
+      },
+      "dynamic-csharp|linux-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001",
+          "CG-CORE-002",
+          "CG-CORE-003"
+        ]
+      },
+      "dynamic-csharp|linux-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-HMR-001"
+        ]
+      },
+      "dynamic-csharp|linux-x64|unknown-invocation": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-HMR-001"
+        ],
+        "reason": "进程内动态插件无远端连接面；ALC 卸载/last-good 语义见 CG-HMR-001"
+      },
+      "dynamic-csharp|osx-arm64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001",
+          "CG-CORE-002",
+          "CG-CORE-003"
+        ]
+      },
+      "dynamic-csharp|osx-arm64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-004",
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "dynamic-csharp|osx-arm64|disconnect-reconnect": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-HMR-001"
+        ],
+        "reason": "进程内动态插件无远端连接面；ALC 卸载/last-good 语义见 CG-HMR-001"
+      },
+      "dynamic-csharp|osx-arm64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001",
+          "CG-CORE-002",
+          "CG-CORE-003"
+        ]
+      },
+      "dynamic-csharp|osx-arm64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001",
+          "CG-CORE-002",
+          "CG-CORE-003"
+        ]
+      },
+      "dynamic-csharp|osx-arm64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-HMR-001"
+        ]
+      },
+      "dynamic-csharp|osx-arm64|unknown-invocation": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-HMR-001"
+        ],
+        "reason": "进程内动态插件无远端连接面；ALC 卸载/last-good 语义见 CG-HMR-001"
+      },
+      "dynamic-csharp|win-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001",
+          "CG-CORE-002",
+          "CG-CORE-003"
+        ]
+      },
+      "dynamic-csharp|win-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-004",
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "dynamic-csharp|win-x64|disconnect-reconnect": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-HMR-001"
+        ],
+        "reason": "进程内动态插件无远端连接面；ALC 卸载/last-good 语义见 CG-HMR-001"
+      },
+      "dynamic-csharp|win-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001",
+          "CG-CORE-002",
+          "CG-CORE-003"
+        ]
+      },
+      "dynamic-csharp|win-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-CORE-001",
+          "CG-CORE-002",
+          "CG-CORE-003"
+        ]
+      },
+      "dynamic-csharp|win-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-HMR-001"
+        ]
+      },
+      "dynamic-csharp|win-x64|unknown-invocation": {
+        "status": "n/a",
+        "guaranteeIds": [
+          "CG-HMR-001"
+        ],
+        "reason": "进程内动态插件无远端连接面；ALC 卸载/last-good 语义见 CG-HMR-001"
+      },
+      "mcp|linux-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-002"
+        ]
+      },
+      "mcp|linux-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "mcp|linux-x64|disconnect-reconnect": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001"
+        ]
+      },
+      "mcp|linux-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001"
+        ]
+      },
+      "mcp|linux-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001",
+          "CG-MCP-002"
+        ]
+      },
+      "mcp|linux-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-002"
+        ]
+      },
+      "mcp|linux-x64|unknown-invocation": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001",
+          "CG-INVOCATION-001"
+        ]
+      },
+      "mcp|osx-arm64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-002"
+        ]
+      },
+      "mcp|osx-arm64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "mcp|osx-arm64|disconnect-reconnect": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001"
+        ]
+      },
+      "mcp|osx-arm64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001"
+        ]
+      },
+      "mcp|osx-arm64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001",
+          "CG-MCP-002"
+        ]
+      },
+      "mcp|osx-arm64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-002"
+        ]
+      },
+      "mcp|osx-arm64|unknown-invocation": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001",
+          "CG-INVOCATION-001"
+        ]
+      },
+      "mcp|win-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-002"
+        ]
+      },
+      "mcp|win-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "mcp|win-x64|disconnect-reconnect": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001"
+        ]
+      },
+      "mcp|win-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001"
+        ]
+      },
+      "mcp|win-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001",
+          "CG-MCP-002"
+        ]
+      },
+      "mcp|win-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-002"
+        ]
+      },
+      "mcp|win-x64|unknown-invocation": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-MCP-001",
+          "CG-INVOCATION-001"
+        ]
+      },
+      "typert|linux-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|linux-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001",
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "typert|linux-x64|disconnect-reconnect": {
+        "status": "not-supported",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ],
+        "reason": "TypertRegistry 为进程内 dispatch；ITypertInvoker 允许自定义跨进程 transport，但仓库无 first-party 跨进程 invoker，断链/重连无协议实现可验收"
+      },
+      "typert|linux-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|linux-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|linux-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|linux-x64|unknown-invocation": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001",
+          "CG-INVOCATION-001"
+        ]
+      },
+      "typert|osx-arm64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|osx-arm64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001",
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "typert|osx-arm64|disconnect-reconnect": {
+        "status": "not-supported",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ],
+        "reason": "TypertRegistry 为进程内 dispatch；ITypertInvoker 允许自定义跨进程 transport，但仓库无 first-party 跨进程 invoker，断链/重连无协议实现可验收"
+      },
+      "typert|osx-arm64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|osx-arm64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|osx-arm64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|osx-arm64|unknown-invocation": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001",
+          "CG-INVOCATION-001"
+        ]
+      },
+      "typert|win-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|win-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001",
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "typert|win-x64|disconnect-reconnect": {
+        "status": "not-supported",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ],
+        "reason": "TypertRegistry 为进程内 dispatch；ITypertInvoker 允许自定义跨进程 transport，但仓库无 first-party 跨进程 invoker，断链/重连无协议实现可验收"
+      },
+      "typert|win-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|win-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|win-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001"
+        ]
+      },
+      "typert|win-x64|unknown-invocation": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-TYPERT-001",
+          "CG-INVOCATION-001"
+        ]
+      },
+      "wasm|linux-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|linux-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "wasm|linux-x64|disconnect-reconnect": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|linux-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|linux-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|linux-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|linux-x64|unknown-invocation": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001",
+          "CG-INVOCATION-001"
+        ]
+      },
+      "wasm|osx-arm64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|osx-arm64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "wasm|osx-arm64|disconnect-reconnect": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|osx-arm64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|osx-arm64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|osx-arm64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|osx-arm64|unknown-invocation": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001",
+          "CG-INVOCATION-001"
+        ]
+      },
+      "wasm|win-x64|apply-publish": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|win-x64|diagnostics": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-DIAGNOSTICS-001"
+        ]
+      },
+      "wasm|win-x64|disconnect-reconnect": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|win-x64|generation-fencing": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|win-x64|lifecycle-cleanup": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|win-x64|rollback": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001"
+        ]
+      },
+      "wasm|win-x64|unknown-invocation": {
+        "status": "required",
+        "guaranteeIds": [
+          "CG-WASM-001",
+          "CG-INVOCATION-001"
+        ]
+      }
+    }
+  }
+}

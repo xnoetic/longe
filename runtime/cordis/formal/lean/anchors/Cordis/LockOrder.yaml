@@ -1,0 +1,116 @@
+model: Cordis/LockOrder.lean
+reviewedAt: 9af1af9a581b8f0c577a0f0295853a4b25da9240
+anchors:
+- symbol: Cordis.LockOrder.Enter
+  pathHint: src/Cordis/LockOrder.cs
+  role: guard
+  claims:
+  - fixed_table_disciplined
+  - no_wait_cycle
+  - fixed_never_misreports_the_snapshot_chain
+  - fixed_still_rejects_non_ancestor
+  assumptions:
+  - debug-thread-local-held-stack-rejects-non-increasing-rank-except-reentrancy-and-scope-chain
+  - scope-ancestor-check-reads-the-creation-time-lineage-not-the-nullable-runtime-parent
+  normalizedSignatureHash: sha256:43523ce5ec90b6107e868b4ab66eee90b68592687e4c619f6261a01e4302de20
+  normalizedBodyHash: sha256:930db7d9f9a90b9995365b0e89c6376704e21e11a7da91c380a2925546a45150
+  referencedSymbolsHash: sha256:e785e321239e7671d40a5214d7047928db8af3748d7220c88fa6fcbf0f1b9939
+  disposition: mapped
+- symbol: Cordis.EffectScope.State
+  pathHint: src/Cordis/EffectScope.cs
+  role: guard
+  claims:
+  - fixed_table_disciplined
+  - legacy_inversions_all_violate
+  assumptions:
+  - scope-state-is-a-lock-free-volatile-snapshot-written-only-under-the-scope-gate
+  normalizedSignatureHash: sha256:1b133b95e47340f42d267bae5566d70e598769653d27c3103bfdc54a55a8e7dc
+  normalizedBodyHash: sha256:f8abc9f8bd1ad443024c90ab7377684180bcec3f3e70b1d58b2f58bb5189137a
+  referencedSymbolsHash: sha256:261a4b232a1de8883abee153d1049288495ccfb6e6c17169f6fc38dccf734dad
+  disposition: mapped
+- symbol: Cordis.EffectScope.TryRunWhileHierarchyActive(IReadOnlyList<EffectScope>, int, Action)
+  pathHint: src/Cordis/EffectScope.cs
+  role: transition
+  claims:
+  - fixed_table_disciplined
+  - legacy_two_thread_deadlock
+  assumptions:
+  - scope-chain-locks-acquired-root-to-leaf
+  normalizedSignatureHash: sha256:55b85aab5bc630fdb46c54a13a11ec7dd77bb0de3f529ae838640f2acc90d53f
+  normalizedBodyHash: sha256:879d570447568dedae428a60e490b59cd75c4d4002196547284d6617562fccb4
+  referencedSymbolsHash: sha256:261a4b232a1de8883abee153d1049288495ccfb6e6c17169f6fc38dccf734dad
+  disposition: mapped
+- symbol: Cordis.Registry.SetOwnedAsync
+  pathHint: src/Cordis/Registry.cs
+  role: transition
+  claims:
+  - legacy_two_thread_deadlock
+  - fixed_table_no_wait_cycle
+  assumptions:
+  - registry-gate-reads-scope-state-without-taking-scope-locks
+  normalizedSignatureHash: sha256:c274dc1a089c5adc21082908364bad6ad4f13e8f7f231068acffff57050f06d6
+  normalizedBodyHash: sha256:f535724aa06365b2849374c59bc260a3d3c9f393525906111a48662c225fd80b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Registry.PreparePublicationBatchCommit
+  pathHint: src/Cordis/Registry.cs
+  role: transition
+  claims:
+  - legacy_two_thread_deadlock
+  - fixed_table_disciplined
+  assumptions:
+  - scope-chain-then-registry-is-the-only-cross-family-direction
+  normalizedSignatureHash: sha256:3d9010ce99d8ba5fcb6d2a6b488d49337d7896d2b9c501c01334509f317ba7af
+  normalizedBodyHash: sha256:61fd4e483adfc5c8478af68cc13290175e1e4536d3faf47c1322318fa26344be
+  referencedSymbolsHash: sha256:83563e20489e76a0c0f483dcc1b01023bb3edf515d520e2d97b5feaf7018ee20
+  disposition: mapped
+- symbol: Cordis.PluginHandle.Activate
+  pathHint: src/Cordis/PluginHandle.cs
+  role: guard
+  claims:
+  - legacy_inversions_all_violate
+  - fixed_table_disciplined
+  assumptions:
+  - state-gate-reads-parent-scope-state-without-taking-scope-locks
+  normalizedSignatureHash: sha256:ab8a883556a8607fb8165fd134559480b23ed586925e1adcc11810090fdb24ea
+  normalizedBodyHash: sha256:eb9d5b44ab63731da3916a27ac8c997e1d22139e9fb7e00d5c3996385314e87a
+  referencedSymbolsHash: sha256:73a496377694335a1992c308d48f2c0edfb8f7c643c6fbca0f4cdb92e4242a64
+  disposition: mapped
+- symbol: Cordis.EffectScope.IsLexicalSelfOrAncestorOf
+  pathHint: src/Cordis/EffectScope.cs
+  role: guard
+  claims:
+  - fixed_accepts_live_ancestor_after_disposal
+  - fixed_never_misreports_the_snapshot_chain
+  - fixed_still_rejects_non_ancestor
+  - legacy_matches_new_when_runtime_chain_intact
+  - legacy_misreport_witness
+  assumptions:
+  - lineage-is-fixed-at-creation-and-stores-scope-identity-only-never-scope-references
+  normalizedSignatureHash: sha256:f8366abd0be90966c30f71557799a53688c9cb3733be98be3386028c149497c6
+  normalizedBodyHash: sha256:6bc703b6b6ac6873ceb11e2da6b0f43c92bbd2a7023e2966c8c683a8e43fde00
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.EffectScope.DisposeCoreAsync
+  pathHint: src/Cordis/EffectScope.cs
+  role: transition
+  claims:
+  - legacy_rejects_live_ancestor_after_disposal
+  - legacy_misreport_witness
+  assumptions:
+  - the-finally-clears-only-this-scopes-runtime-parent-under-this-scopes-gate
+  normalizedSignatureHash: sha256:1ba7e44e4715f7de37605a2b3e19d339af38e7942c41213a678099f2090b096e
+  normalizedBodyHash: sha256:0add895bea56e9550c778041bd5bbbe231ee5f2bce13e50145a7127f691ec88d
+  referencedSymbolsHash: sha256:c69467b61452d7b3eda9a942f61669277ec7375d26959ed9b91c8bbc0e7df48f
+  disposition: mapped
+- symbol: Cordis.EffectScope.RuntimeParent
+  pathHint: src/Cordis/EffectScope.cs
+  role: guard
+  claims:
+  - legacy_misreport_witness
+  assumptions:
+  - pre-fix-is-scope-ancestor-reads-this-lock-free-property-which-dispose-core-async-can-null
+  normalizedSignatureHash: sha256:a0dd8eeb01bf02ccde35eb15340ce4411fe374ffceeaf3395c33a8c136096a94
+  normalizedBodyHash: sha256:7a99349d2839d99d0a3dd17a0071073df4f4e9b1b72c685287a234c5c9c8e2c5
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

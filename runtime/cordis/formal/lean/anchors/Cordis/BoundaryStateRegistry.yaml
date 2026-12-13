@@ -1,0 +1,52 @@
+model: Cordis/BoundaryStateRegistry.lean
+reviewedAt: 1358a6f8282f7a55aad10c019cccc7cf7e0d6ba9
+anchors:
+- symbol: Cordis.Supervision.BoundaryStateRegistry.Register
+  pathHint: src/Cordis.Supervision/BoundaryState.cs
+  role: transition
+  claims:
+  - lateDisposeKeepsSuccessor
+  - legacyRevokeByOwnerRemovesSuccessor_counterexample
+  assumptions:
+  - same-owner-reregister-replaces-the-previous-source
+  normalizedSignatureHash: sha256:5a1b1bd56dbbf5029413d8dcfca7d41ea4733863d1b13e75e885fea8ac2ddce2
+  normalizedBodyHash: sha256:98521e420942ca1dd99a2d6339a8dadede71f8b42941dd4fb4293dedee9c8728
+  referencedSymbolsHash: sha256:9c10450ca704819e9f596a57d3c444270e13c338729e0b67666fa23e690a6b82
+  disposition: mapped
+- symbol: Cordis.Supervision.BoundaryStateRegistry.Revoke
+  pathHint: src/Cordis.Supervision/BoundaryState.cs
+  role: guard
+  claims:
+  - lateDisposeKeepsSuccessor
+  - revokeExactIdempotent
+  - legacyRevokeByOwnerRemovesSuccessor_counterexample
+  assumptions:
+  - subscriptions-hold-the-exact-source-instance
+  normalizedSignatureHash: sha256:0a47372070e008896c0b6dec7ec480db5236045b3ef21da18e328c3046c0b3fc
+  normalizedBodyHash: sha256:950067fdd6033b8301ca2869e33c35a78994ca27bd8dc4f52bfcffef6232ce79
+  referencedSymbolsHash: sha256:4a264d3be0f0e83ab7c21403f5df3e93855c9a1849db626400527ef4e2e5392e
+  disposition: mapped
+- symbol: Cordis.Supervision.BoundaryStateRegistry.Snapshot
+  pathHint: src/Cordis.Supervision/BoundaryState.cs
+  role: guard
+  claims:
+  - failedSourceIsExplicitlyVisible
+  - healthySourceKeepsItsViews
+  assumptions:
+  - failing-sources-yield-explicit-unavailable-rows
+  normalizedSignatureHash: sha256:9b7b464defc13e2685ad107c964cce72cee7a81d93c48db8e7899d1aed67b9db
+  normalizedBodyHash: sha256:a4decfd0beb99e96183ae0df25e5404b221619cdd72e635aabfeb2d43818d124
+  referencedSymbolsHash: sha256:6eb6ad9fbca8a20dbe134b00437f9d28da36f3683d1c057f683abbc1f4bba8e9
+  disposition: mapped
+- symbol: Cordis.Context.ActivationGeneration
+  pathHint: src/Cordis/Context.cs
+  role: guard
+  claims:
+  - supersededContextKeepsItsGeneration
+  assumptions:
+  - generation-frozen-per-activation-from-desiredstate-shift-one
+  - fiber-id-stable-across-restart
+  normalizedSignatureHash: sha256:aced7cc19c18f5f4a89a41cbf7dfecf70be982d048b581029a222781ffb4b48a
+  normalizedBodyHash: sha256:079329b7e43a120550e21241a1306a9a8fec140e62dca2dbc5cbc0ca0d0bd1e8
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

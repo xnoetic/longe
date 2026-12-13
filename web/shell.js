@@ -1,0 +1,710 @@
+// S-1..S-9. The management shell never reads the contents of a user application on startup.
+const el = id => document.getElementById(id)
+const credential = 'longe:session'
+const pendingKey = 'longe:operation'
+const changes = new BroadcastChannel('longe:app-changes')
+const actionNames = { install:'安装', reinstall:'重新安装', upgrade:'升级', disable:'停用', enable:'启用',
+  uninstall:'卸载', restore:'恢复', damage:'损坏检查', bootstrap:'安装' }
+const labels = { active:'已启用', disabled:'已停用', removed:'已卸载', fresh:'待安装', repair:'需修复', diagnostics:'只读' }
+const scopes = { 'data.read':'读取自己的数据', 'data.write':'保存自己的数据' }
+const phases = { probing:'正在试启动', draining:'正在停止', checking:'正在检查', applied:'已生效', failed:'未生效', reconciling:'待核对' }
+const permissions = arr => arr.map(name => scopes[name] || name).join('、') || '无需数据权限'
+// T-14..T-16. A user's export is independent of the app's ability to read its data.
+const canExport = state => state.data.readable && state.data.saved
+const nextId = () => crypto.randomUUID().replaceAll('-','')
+let token, snapshot, busy = false, errors = {}, filter = 'installed', current = 'library', active
+// R-5, S-4/S-7. Reconcile lost replies by application. Persist identifiers only.
+const unanswered = new Map()
+const checking = new Map(), delayed = new Map()
+// A failed retry after the first lost read: the Host may have restarted on a new port and
+// revoked this session, so this page can no longer reach it.
+let sequence = 0, navigationId = 0, stateUnavailable = false, stateFailures = 0, detailView
+const message = code => errors[code] || '暂时无法确认结果，请检查本机服务。'
+const failure = code => Object.assign(new Error(message(code)),{ code })
+const offered = (app, action) => app.installation.actions.find(choice => choice.allowed && choice.action === action)
+
+async function api(path, body, raw = false) {
+  const headers = { 'X-Longe-Client':'ui' }
+  if (token) headers.Authorization = 'Bearer ' + token
+  const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
+    redirect:'error', headers, cache:'no-store', signal:AbortSignal.timeout(15000) }
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    opts.body = raw ? body : JSON.stringify(body)
+  }
+  let response, value
+  try {
+    response = await fetch('/api/' + path, opts)
+    value = await response.json()
+  } catch { throw failure('OFFLINE') }
+  if (!response.ok) throw Object.assign(failure(value.code || 'UNAVAILABLE'),{ confirmed: response.status < 500 })
+  return value
+}
+
+
+function node(tag, text, cls) {
+  const item = document.createElement(tag)
+  if (text != null) item.textContent = text
+  if (cls) item.className = cls
+  return item
+}
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns,'svg')
+  svg.setAttribute('aria-hidden','true')
+  const use = document.createElementNS(ns,'use')
+  use.setAttribute('href','#i-' + name)
+  svg.append(use)
+  return svg
+}
+function button(text, fn, cls = '') {
+  const b = node('button',text,cls)
+  b.type = 'button'
+  b.onclick = () => Promise.resolve().then(fn).catch(report)
+  return b
+}
+function rows(items) {
+  const box = node('dl')
+  for (const [key,value,mono,hint] of items) {
+    if (value == null) continue
+    const term = node('dt',key)
+    if (hint) term.title = hint
+    box.append(term,node('dd',value,mono ? 'mono' : ''))
+  }
+  return box
+}
+function more(label,items) {
+  const d = node('details')
+  d.append(node('summary',label),rows(items))
+  return d
+}
+function notice(text = '',bad = false) {
+  el('note').textContent = text
+  el('note').className = bad ? 'warning' : ''
+  el('note').hidden = !text
+}
+function report(error) {
+  if (error.code === 'UNAUTHORIZED') return stopped(error)
+  if (el('modal').open) {
+    el('dialogError').textContent = message(error.code)
+    el('dialogError').hidden = false
+  } else notice(message(error.code),true)
+}
+function stopped(error) {
+  // A late response from a different receipt must not reopen an expired session.
+  token = null
+  sequence++
+  disconnect()
+  el('modal').close()
+  el('layout').hidden = true
+  el('gate').hidden = false
+  const login = error.code === 'UNAUTHORIZED'
+  el('opening').textContent = login ? '请从本机重新打开应用管理' : '暂时无法连接 Longe Host'
+  el('hint').textContent = message(error.code)
+  el('command').textContent = login ? './lg login --open --write' : './lg doctor'
+  el('command').hidden = false
+}
+function modal(label,content,actions = []) {
+  detailView = null
+  el('heading').textContent = label
+  el('body').replaceChildren(...content)
+  el('dialogError').hidden = true
+  el('actions').hidden = !actions.length
+  el('actions').replaceChildren(...actions)
+  if (!el('modal').open) el('modal').showModal()
+  el('dismiss').focus()
+}
+function close() { if (!busy) el('modal').close() }
+function glyph(app) {
+  const item = node('span',Array.from(app.name)[0], 'glyph c' + (parseInt(app.key[0],16) % 4))
+  item.setAttribute('aria-hidden','true')
+  return item
+}
+function pageTitle(title) {
+  el('title').textContent = title
+  document.title = title + ' · Longe Host'
+}
+function mark(b,selected) {
+  if (selected) b.setAttribute('aria-current','page')
+  else b.removeAttribute('aria-current')
+}
+function waiting(entry) {
+  return unanswered.has(entry.key) || !!entry.installation.pending
+}
+function activeEntry(entry) {
+  return entry.running && entry.installation.state === 'active' && !waiting(entry)
+}
+function outstanding() {
+  // A renewed view can also see an unfinished operation started in another window.
+  const requests = new Map(unanswered)
+  for (const app of snapshot.applications) {
+    const request = app.installation.pending?.requestId
+    if (request && !requests.has(app.key)) requests.set(app.key,request)
+  }
+  return requests
+}
+function renderPending() {
+  const requests = outstanding()
+  el('pending').hidden = !requests.size
+  const allChecking = requests.size > 0 && [...requests].every(([key,id]) => checking.get(key) === id)
+  const retry = [...requests].some(([key,id]) => delayed.get(key) === id)
+  el('query').disabled = busy || allChecking
+  el('query').textContent = allChecking ? '核对中' : '查询结果'
+  const subject = snapshot.applications.find(a => requests.has(a.key))
+  const summary = requests.size > 1 ? requests.size+' 个应用的操作结果待核对。'
+    : subject ? '「'+subject.name+'」的操作结果待核对。' : '上次操作的结果待核对。'
+  el('unanswered').textContent = summary+(retry ? '暂未收到结果，请稍后再查。' : '无需重复操作。')
+}
+function checkButton(app,fromDetail = false) {
+  const inProgress = checking.has(app.key)
+  const b = button(inProgress ? '核对中' : fromDetail ? '查询结果' : '核对',() => {
+    if (fromDetail) close()
+    return query(app.key)
+  },'secondary')
+  b.disabled = inProgress
+  return b
+}
+// A-29. The latest state read measures connectivity. A lost write response is not a failed read.
+function renderConnection() {
+  const connected = !stateUnavailable && snapshot.runtime.ready
+  el('stale').hidden = !stateUnavailable
+  el('reopen').hidden = !stateUnavailable || stateFailures < 2
+  el('ready').classList.toggle('ok',connected)
+  el('ready').classList.toggle('lost',stateUnavailable)
+  el('ready').textContent = stateUnavailable ? '未连接' : connected ? '已连接' : '未就绪'
+}
+function draw() {
+  el('gate').hidden = true
+  el('layout').hidden = false
+  const apps = snapshot.applications
+  const isList = current === 'library', isHealth = current === 'health'
+  mark(el('manage'),isList)
+  mark(el('runtime'),isHealth)
+  el('page').classList.toggle('app',!!active)
+  for (const view of ['library','health','surface']) el(view).hidden = current !== view
+  renderConnection()
+  const sidebar = apps.filter(activeEntry).map(app => {
+    const b = button(null,() => openApp(app))
+    mark(b,active?.key === app.key)
+    b.append(glyph(app),node('span',app.name))
+    return b
+  })
+  el('pinned').replaceChildren(...sidebar)
+  el('shortcuts').hidden = sidebar.length === 0
+  el('warning').hidden = !snapshot.diagnostic
+  el('warning').textContent = snapshot.diagnostic ? message(snapshot.diagnostic) : ''
+  const empty = !apps.length && !snapshot.diagnostic && !snapshot.previousContent
+  el('add').hidden = !isList || empty || snapshot.view === 'diagnostics'
+  el('first').disabled = el('add').disabled = busy
+  el('empty').hidden = !empty
+  el('previous').hidden = !snapshot.previousContent
+  el('filters').hidden = !apps.length
+  el('back').hidden = !active
+  el('reload').hidden = !isHealth
+  renderPending()
+  pageTitle(isList ? '应用管理' : isHealth ? '运行状态' : active.name)
+  if (isList) renderList()
+  if (isHealth) renderRuntime()
+  if (detailView && el('modal').open) refreshDetail()
+}
+function renderList() {
+  const apps = snapshot.applications
+  const removed = apps.filter(app => app.installation.state === 'removed').length
+  if (!removed) filter = 'installed'
+  const tabs = [['installed','已安装',apps.length-removed],['removed','已卸载',removed]]
+  el('tabs').replaceChildren(...tabs.filter(t => t[0] === 'installed' || t[2]).map(([value,label,total]) => {
+    const b = button(label + '  ' + total,() => { filter = value; renderList() })
+    b.setAttribute('aria-pressed',String(value === filter))
+    return b
+  }))
+  el('search').hidden = apps.length < 5
+  const term = el('search').hidden ? '' : el('search').value.trim().toLowerCase()
+  const list = apps.filter(app => (app.installation.state === 'removed') === (filter === 'removed') &&
+    (app.id+' '+app.name).toLowerCase().includes(term))
+  el('list').replaceChildren(...list.map(app => {
+    const row = node('article',null,'row'), state = app.installation
+    const title = node('div',null,'meta')
+    const caption = state.state === 'removed' ?
+      (!state.data.readable ? '无法读取已保存的内容' : state.data.saved ? '已保存的内容仍在本机' : '尚无内容') :
+      [state.publisher,state.version].filter(Boolean).join(' · ')
+    title.append(node('h3',app.name),node('p',caption))
+    const status = waiting(app) ? '待核对' : stateUnavailable ? '待刷新' : app.problem ? '启动失败' :
+      activeEntry(app) ? '运行中' : labels[state.state]
+    row.append(glyph(app),title,node('span',status,'status ' + (stateUnavailable ? '' : activeEntry(app) ? 'running' :
+      state.diagnostic || app.problem ? 'bad' : '')))
+    let primary
+    if (waiting(app)) primary = checkButton(app)
+    else if (activeEntry(app)) primary = button('打开',() => openApp(app),'secondary')
+    else if (offered(app,'enable')) primary = button('启用',() => confirmAction(app,offered(app,'enable')),'secondary')
+    else if (state.state === 'removed') primary = button('重装',() => choose(app.key),'secondary')
+    else primary = button('查看',() => detail(app),'secondary')
+    const menu = button(null,() => detail(app),'icon')
+    menu.append(icon('more'))
+    menu.setAttribute('aria-label','管理' + app.name)
+    // S-3. Let the owner take a copy even if the publisher is no longer available.
+    if (state.state === 'removed' && canExport(state)) {
+      const actions = node('div',null,'retained')
+      actions.append(button('导出数据',() => exportData(app),'secondary'),primary)
+      row.append(actions,menu)
+    } else row.append(primary,menu)
+    return row
+  }))
+  if (!list.length && apps.length) el('list').append(node('p',term ? '没有匹配的应用' : '当前没有已安装的应用'))
+}
+function renderRuntime() {
+  const r = snapshot.runtime
+  const services = { DirectoryService:'应用运行记录', ILifecycleSupervisor:'生命周期监督', IBoundaryStateRegistry:'边界状态', RenderedComposition:'运行配置' }
+  function line(a,b,technical) {
+    const item = node('div',null,'service')
+    if (technical) item.title = technical
+    item.append(node('span',a),node('span',b))
+    return item
+  }
+  const out = [node('h2',stateUnavailable ? 'Longe Host · 上次记录' : 'Longe Host'),rows([['宿主',r.ready ? '运行中' : '未就绪'],
+    ['应用',r.applications.length+' 个运行中'],['插件实例',r.active+' 个活跃，'+r.pending+' 个等待，'+r.failed+' 个失败']]),
+    node('h2','运行中的应用')]
+  for (const entry of r.applications) {
+    const app = snapshot.applications.find(a => a.key === entry.key)
+    out.push(line(app?.name || '应用','第 '+entry.generation+' 代'))
+  }
+  if (!r.applications.length) out.push(node('p','没有正在运行的应用。'))
+  // The runtime's type names stay out of the Chinese UI; hover shows them for diagnostics.
+  out.push(node('h2','宿主服务'),...r.services.map(name => line(services[name] || '其他服务','已注册',name)))
+  el('health').replaceChildren(...out)
+}
+function navigate(view) {
+  navigationId++
+  if (active) disconnect()
+  notice()
+  current = view
+  draw()
+  el('title').focus()
+}
+function identity(id, fingerprint, digest) {
+  return more('签名与内容摘要',[['应用 ID',id,true],['公钥指纹',fingerprint,true],['内容摘要',digest,true,'SHA-256']])
+}
+async function exportData(app) {
+  const {text} = await api(app ? 'export/'+app.key : 'previous')
+  const url = URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}))
+  const a = node('a')
+  a.href = url
+  a.download = (app?.id || 'Longe-本地草稿') + '.txt'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url),2000)
+}
+// S-3, S-4. Only a read-only detail follows cross-window changes. A confirmation
+// keeps the revision the person actually reviewed and may be rejected as stale.
+function detailRevision(app) {
+  return JSON.stringify([app,stateUnavailable,unanswered.get(app.key),checking.get(app.key),snapshot.view])
+}
+function refreshDetail() {
+  const app = snapshot.applications.find(item => item.key === detailView.key)
+  if (!app) { close(); return }
+  if (detailView.revision === detailRevision(app)) return
+  const body = el('body')
+  const expanded = [...body.querySelectorAll('details[open] summary')].map(x => x.textContent)
+  const focused = body.contains(document.activeElement) ? document.activeElement.textContent : null
+  detail(app)
+  for (const title of body.querySelectorAll('summary')) {
+    if (expanded.includes(title.textContent)) title.parentNode.open = true
+  }
+  if (focused) [...body.querySelectorAll('button,summary')].find(x => x.textContent === focused)?.focus()
+}
+function detail(app) {
+  const s = app.installation
+  const unknown = stateUnavailable ? '待刷新' : waiting(app) ? '待核对' : null
+  const status = unknown ?? (app.problem ? '启动失败' : app.running ? '运行中' : labels[s.state])
+  const declared = s.digest != null ? permissions(app.capabilities) :
+    s.state === 'removed' ? '已移除安装包' : '无可核验的安装包'
+  // R-7. Never infer live access from a declaration or an old state response.
+  const available = unknown ?? (app.availableCapabilities.length ? permissions(app.availableCapabilities) : '无')
+  const facts = [rows([['状态',status],['当前版本',s.version],['发布者',s.publisher],
+    ['数据',s.data.readable ? (s.data.saved ? '已保存在本机' : '尚无内容') : '无法读取'],
+    ['声明能力',declared],['当前可用权限',available]])]
+  if (s.diagnostic || app.problem) facts.push(node('p', message(app.problem || s.diagnostic),'warning'))
+  const pendingId = unanswered.get(app.key)
+  const last = pendingId ? { phase:'reconciling',requestId:pendingId } : s.pending || s.latest
+  if (last) facts.push(more('最近操作',[['动作',actionNames[last.action]],['结果',phases[last.phase]],
+    ['目标版本',last.targetVersion],['安装代次',last.generation],['请求号',last.requestId,true]]))
+  facts.push(identity(app.id,s.fingerprint,s.digest))
+  const options = node('div',null,'split')
+  if (canExport(s)) options.append(button('导出数据',() => exportData(app),'secondary'))
+  if (waiting(app)) {
+    options.append(checkButton(app,true))
+  } else if (snapshot.view !== 'diagnostics') {
+    for (const action of ['disable','enable','restore']) {
+      const offer = offered(app,action)
+      if (!offer) continue
+      const title = action === 'restore' ? '恢复到 '+offer.targetVersion : actionNames[action]
+      options.append(button(title,() => confirmAction(app,offer),'secondary'))
+    }
+    if (['repair','removed','active','fresh'].includes(s.state))
+      options.append(button('选择安装包',() => { close(); choose(app.key) },'secondary'))
+    // Removal stays last and apart from the everyday actions.
+    const removal = offered(app,'uninstall')
+    if (removal) options.append(button(actionNames.uninstall,() => confirmAction(app,removal),'secondary remove'))
+  }
+  facts.push(options)
+  modal(app.name,facts)
+  detailView = { key:app.key,revision:detailRevision(app) }
+}
+function confirmAction(app,choice) {
+  if (!choice || waiting(app) || busy) return
+  const s = app.installation
+  const reasons = {
+    disable:'关闭应用入口并撤销当前调用权限。已保存的内容和安装包留在本机。',
+    uninstall:'移除安装包、运行入口和当前权限。已保存的内容保留在本机，可从「已卸载」直接导出。',
+    restore:'使用已核验的本机副本恢复到 '+choice.targetVersion+'。保留已保存的内容，旧权限继续失效。',
+    enable:'重新核验安装包并启用应用。之前窗口的调用凭据仍然失效。'
+  }
+  const action = choice.action
+  modal(actionNames[action]+'「'+app.name+'」？',[node('p',reasons[action])],
+    [button('取消',close,'secondary'),button('确认'+actionNames[action],() => commit({
+      key:app.key,change:{ action,digest:choice.digest,generation:s.generation,revision:s.revision,requestId:nextId() }
+    },app.name),action === 'uninstall' ? 'danger' : 'primary')])
+}
+let expectedKey
+function choose(key) {
+  if (busy || (key && outstanding().has(key))) return
+  expectedKey = key
+  el('file').value = ''
+  el('file').click()
+}
+async function preview(file) {
+  if (!file || busy) return
+  busy = true
+  notice()
+  try {
+    if (file.size > 1024*1024) throw failure('BAD_PACKAGE')
+    let bundle
+    const source = await file.text()
+    try { bundle = JSON.parse(source) } catch { throw failure('BAD_PACKAGE') }
+    if (!bundle || Array.isArray(bundle) || typeof bundle !== 'object') throw failure('BAD_PACKAGE')
+    // Forward the original bytes; duplicate JSON names must be rejected at the .NET boundary.
+    const review = await api('preview',source,true)
+    if (expectedKey && expectedKey !== review.key) throw failure('BAD_PACKAGE')
+    if (outstanding().has(review.key)) throw failure('PENDING')
+    const app = review.application, text = actionNames[review.action]
+    const facts = [node('p','签名验证通过。请核对这份本机安装包。'),
+      rows([['发布者',review.publisher],['版本',review.currentVersion ? review.currentVersion+' → '+app.version : app.version],
+        ['来源',file.name],['声明能力',permissions(app.capabilities)]]),
+      identity(app.packageId,review.fingerprint,review.digest)]
+    if (review.action !== 'install') facts.push(node('p','保留已有数据。当前窗口的凭据将在切换后失效。'))
+    const change = { action:review.action, digest:review.digest, generation:review.generation,
+      revision:review.revision, requestId:nextId() }
+    modal(text+'「'+app.name+'」',facts,[button('取消',close,'secondary'),
+      button('确认'+text,() => commit({ key:review.key, change, package:bundle, seal:review.seal },app.name),'primary')])
+  } catch (e) {
+    modal('无法添加应用',[node('p',message(e.code))],[button('取消',close,'secondary'),
+      button('重新选择',() => { close(); choose(expectedKey) },'primary')])
+  } finally {
+    busy = false
+    el('first').disabled = el('add').disabled = false
+    renderPending()
+  }
+}
+function remember(key,requestId) {
+  delayed.delete(key)
+  if (requestId) unanswered.set(key,requestId)
+  else unanswered.delete(key)
+  if (unanswered.size) {
+    const entries = Array.from(unanswered,([key,requestId]) => ({key,requestId}))
+    sessionStorage.setItem(pendingKey,JSON.stringify(entries))
+  } else sessionStorage.removeItem(pendingKey)
+  renderPending()
+}
+// The name is passed beside the request: a first installation is not in the snapshot yet.
+function completed(key,requestId,receipt,queried = false,name) {
+  if (receipt.requestId !== requestId || !['applied','failed'].includes(receipt.phase)) return
+  if (unanswered.get(key) === requestId) remember(key,null)
+  if (!queried && receipt.phase === 'applied') {
+    filter = receipt.action === 'uninstall' ? 'removed' : 'installed'
+    el('search').value = ''
+  }
+  // S-4. A background answer cannot navigate away from another app's confirmation.
+  if (!queried || (!busy && !el('modal').open && current === 'library')) {
+    const label = snapshot.applications.find(item => item.key === key)?.name ?? name
+    if (receipt.phase === 'applied') notice((label ? '「'+label+'」' : '')+'已'+actionNames[receipt.action]+'。')
+    else notice(message(receipt.code),true)
+  }
+  changes.postMessage('changed')
+}
+// R-2, A-12. This channel has no network adapter and no app token. It operates exclusively
+// on the ephemeral data copy bound to the selected package, request and original revision.
+function applicationDocument(html,nonce,checking) {
+  const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+    <script>(() => {
+      const pending = new Map()
+      let sequence = 0
+      const available = new Promise(resolve => {
+        function receive(event) {
+          if (event.source !== parent || event.data?.bind !== '${nonce}' || !event.ports[0]) return
+          removeEventListener('message',receive)
+          const port = event.ports[0]
+          port.onmessage = ({data}) => {
+            const item = pending.get(data.id)
+            if (!item) return
+            pending.delete(data.id)
+            if (data.error) item.reject(new Error(data.error))
+            else item.resolve(data.value)
+          }
+          resolve(port)
+        }
+        addEventListener('message',receive)
+        parent.postMessage({ hello:'${nonce}' },'*')
+      })
+      async function call(operation,text,revision) {
+        const port = await available
+        return new Promise((resolve,reject) => {
+          const id = ++sequence
+          pending.set(id,{resolve,reject})
+          port.postMessage({ id,operation,text,revision })
+        })
+      }
+      const checking = ${checking}
+      let announced = false
+      const announce = ready => {
+        if (!checking || announced) return
+        announced = true
+        available.then(port => port.postMessage({ ready }))
+      }
+      if (checking) {
+        const failure = e => { e.preventDefault(); announce(false) }
+        addEventListener('error',failure,true)
+        addEventListener('unhandledrejection',failure)
+        addEventListener('load',() => {
+          // The only script in a static document is the host bridge itself.
+          if (document.scripts.length === 1) announce(true)
+        },{ once:true })
+      }
+      Object.defineProperty(window,'Longe',{value:Object.freeze({
+        ready:()=>announce(true), read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
+      })})
+    })()</script>`
+  return '<!doctype html><meta charset="utf-8">' + bridge + html.replace(/<!doctype html>/i,'')
+}
+function runTrial(copy) {
+  if (!/<!doctype html>/i.test(copy.html)) return Promise.resolve(false)
+  return new Promise(resolve => {
+    const frame = node('iframe')
+    frame.hidden = true
+    frame.title = '试运行'
+    frame.referrerPolicy = 'no-referrer'
+    frame.setAttribute('sandbox','allow-scripts')
+    const nonce = nextId()
+    let revision = copy.revision, text = copy.text, port, done = false
+    const stop = ready => {
+      if (done) return
+      done = true
+      clearTimeout(deadline)
+      window.removeEventListener('message',connect)
+      port?.close()
+      frame.remove()
+      resolve(ready)
+    }
+    function connect(event) {
+      if (port || done || event.source !== frame.contentWindow || event.origin !== 'null' ||
+          event.data?.hello !== nonce) return
+      window.removeEventListener('message',connect)
+      const channel = new MessageChannel()
+      port = channel.port1
+      port.onmessage = ({data}) => {
+        if (done) return
+        if (typeof data?.ready === 'boolean') return stop(data.ready)
+        if (!Number.isSafeInteger(data?.id)) return
+        const reply = result => port.postMessage({ id:data.id,...result })
+        if (!copy.capabilities.includes(data.operation)) return reply({error:'DENIED'})
+        if (data.operation === 'data.write') {
+          if (data.revision !== revision) return reply({error:'DRAFT_CONFLICT'})
+          if (typeof data.text !== 'string' || data.text.length > 24000) return reply({error:'BAD_INPUT'})
+          text = data.text
+          revision++
+        } else if (data.operation !== 'data.read') return reply({error:'DENIED'})
+        reply({value:{ text,revision }})
+      }
+      frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
+    }
+    const deadline = setTimeout(()=>stop(false),8000)
+    window.addEventListener('message',connect)
+    frame.srcdoc = applicationDocument(copy.html,nonce,true)
+    document.body.append(frame)
+  })
+}
+async function commit(input,name) {
+  if (busy || outstanding().has(input.key)) return
+  busy = true
+  el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
+  try {
+    if (input.change.digest != null) {
+      const progress = node('p','正在用副本试运行…')
+      progress.setAttribute('role','status')
+      el('body').append(progress)
+      const copy = await api('trial',input)
+      input.trial = { stamp:copy.stamp, ready:await runTrial(copy) }
+    }
+    // Only this request can publish an installation. A missing response must be reconciled.
+    notice()
+    remember(input.key,input.change.requestId)
+    const receipt = await api('actions',input)
+    el('modal').close()
+    completed(input.key,input.change.requestId,receipt,false,name)
+  } catch (e) {
+    el('modal').close()
+    const sent = unanswered.get(input.key) === input.change.requestId
+    if (e.confirmed && sent) remember(input.key,null)
+    if (!sent || e.code !== 'OFFLINE') report(e)
+  } finally {
+    busy = false
+    el('dismiss').disabled = false
+    renderPending()
+    await refresh()
+  }
+}
+// A-29 / S-7. A read never takes the page's submission lock. Render each result as
+// it arrives, even when a different app's receipt is still waiting on the network.
+async function queryOne(key,id) {
+  try {
+    const receipt = await api('receipt/'+key+'/'+id)
+    if (outstanding().get(key) === id) completed(key,id,receipt,true)
+  } catch (error) {
+    if (error.code === 'UNAUTHORIZED') throw error
+    if (outstanding().get(key) === id) {
+      delayed.set(key,id)
+      if (error.code !== 'OFFLINE' && !busy && !el('modal').open) report(error)
+    }
+  } finally {
+    if (checking.get(key) === id) checking.delete(key)
+  }
+  await refresh()
+}
+async function query(onlyKey) {
+  if (busy) return
+  const entries = [...outstanding()].filter(([key]) => (!onlyKey || onlyKey === key) && !checking.has(key))
+  if (!entries.length) return
+  for (const [key,id] of entries) {
+    delayed.delete(key)
+    checking.set(key,id)
+  }
+  renderPending()
+  if (current === 'library') renderList()
+  await Promise.all(entries.map(([key,id]) => queryOne(key,id)))
+}
+function disconnect() {
+  if (!active) return
+  window.removeEventListener('message',active.bind)
+  active.port?.close()
+  el('surface').replaceChildren()
+  active = null
+}
+async function openApp(app) {
+  if (busy || waiting(app) || (active?.key === app.key && !active.expired)) return
+  const navigation = ++navigationId
+  const payload = await api('open/'+app.key)
+  if (navigation !== navigationId) return
+  if (app.installation.generation !== payload.generation) { await refresh(); throw failure('STALE') }
+  disconnect()
+  const frame = node('iframe')
+  frame.setAttribute('sandbox','allow-scripts')
+  frame.referrerPolicy = 'no-referrer'
+  frame.title = app.name
+  const nonce = nextId()
+  const target = { key:app.key, name:app.name, generation:payload.generation }
+  active = target
+  // R-7. The owner credential, the application token and the choice of target stay in Host.
+  // No message can substitute a URL, an identity, another generation or a management command.
+  target.bind = event => {
+    if (active !== target || target.expired || target.port || event.source !== frame.contentWindow ||
+        event.origin !== 'null' || event.data?.hello !== nonce) return
+    window.removeEventListener('message',target.bind)
+    const channel = new MessageChannel()
+    target.port = channel.port1
+    target.port.onmessage = async ({data}) => {
+      if (active !== target || !Number.isSafeInteger(data?.id)) return
+      const reply = result => { if (active === target) target.port.postMessage({ id:data.id,...result }) }
+      if (target.expired) return reply({ error:'DENIED' })
+      const operation = data.operation
+      if (!['data.read','data.write'].includes(operation)) return reply({ error:'DENIED' })
+      const edit = operation === 'data.write' ?
+        { text:data.text, revision:data.revision, generation:target.generation } : null
+      if (edit && (typeof edit.text !== 'string' || edit.text.length > 24000 || !Number.isSafeInteger(edit.revision)))
+        return reply({ error:'BAD_INPUT' })
+      try {
+        const value = await api('call',{ key:target.key,generation:target.generation,token:payload.token,operation,edit })
+        reply({ value })
+      } catch (error) { reply({ error:error.code || 'DENIED' }) }
+    }
+    frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
+  }
+  window.addEventListener('message',target.bind)
+  frame.srcdoc = applicationDocument(payload.html,nonce,false)
+  el('surface').replaceChildren(frame)
+  current = 'surface'
+  notice()
+  draw()
+}
+async function refresh() {
+  if (!token) return
+  const id = ++sequence
+  let data
+  try { data = await api('state') }
+  catch (error) {
+    if (id !== sequence) return
+    if (!snapshot || error.code !== 'OFFLINE') throw error
+    stateUnavailable = true
+    stateFailures++
+    draw()
+    return
+  }
+  if (id !== sequence) return
+  stateUnavailable = false
+  stateFailures = 0
+  snapshot = data
+  if (active && !data.applications.some(a => a.key === active.key && activeEntry(a) &&
+    a.installation.generation === active.generation)) {
+    // Preserve unsaved text for the owner to copy, but sever all authority to save it.
+    active.expired = true
+    notice('应用已停止或版本已改变。请复制未保存的内容，再重新打开。',true)
+  }
+  draw()
+}
+async function start() {
+  const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket')
+  if (ticket !== null) history.replaceState(null,'','/apps')
+  errors = await (await fetch('/errors.json',{cache:'no-store',credentials:'omit'})).json()
+  if (ticket) {
+    token = (await api('session',{ ticket })).session
+    sessionStorage.setItem(credential,token)
+  } else token = sessionStorage.getItem(credential)
+  if (!token) throw failure('UNAUTHORIZED')
+  const previous = sessionStorage.getItem(pendingKey)
+  if (previous) {
+    try {
+      const value = JSON.parse(previous)
+      // The earlier developer build persisted just one request.
+      for (const record of Array.isArray(value) ? value : [value]) {
+        if (typeof record?.key === 'string' && typeof record.requestId === 'string' &&
+            /^[a-f0-9]{64}$/.test(record.key) && /^[a-f0-9]{32}$/.test(record.requestId)) {
+          unanswered.set(record.key,record.requestId)
+        }
+      }
+    } catch { sessionStorage.removeItem(pendingKey) }
+  }
+  await refresh()
+  if (unanswered.size) query().catch(report)
+}
+el('manage').onclick = el('back').onclick = () => { navigate('library'); refresh().catch(report) }
+el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
+el('reconnect').onclick = el('reload').onclick = () => refresh().catch(report)
+el('first').onclick = el('add').onclick = () => choose()
+el('file').onchange = e => preview(e.target.files[0]).catch(report)
+el('search').oninput = renderList
+el('query').onclick = () => query().catch(report)
+el('exportOld').onclick = () => exportData(null).catch(report)
+el('dismiss').onclick = close
+el('modal').oncancel = e => { if (busy) e.preventDefault() }
+function autoRefresh() {
+  if (!busy && snapshot && (!el('modal').open || detailView)) refresh().catch(report)
+}
+window.addEventListener('focus',autoRefresh)
+changes.onmessage = autoRefresh
+start().catch(stopped)

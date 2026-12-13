@@ -1,0 +1,110 @@
+model: Cordis/StartupCoordinator.lean
+reviewedAt: 5f0763ba6bdec1a8190f0eaf6d31aba66d973809
+anchors:
+- symbol: Cordis.StartupCoordinator.StartAsync
+  pathHint: src/Cordis/ContextStartup.cs
+  role: transition
+  claims:
+  - startup_outcome_sticky
+  - ready_implies_success
+  assumptions:
+  - first-caller-created-to-starting-creates-single-startup-tcs-others-join
+  - disposing-or-disposed-rejects-start
+  normalizedSignatureHash: sha256:81981fc1fd20f2df56b071e7b19ca74c0eda73349703a7134b0531a8296d5131
+  normalizedBodyHash: sha256:c742ac31468f8e3d8e2cd8f594c5cb2e2d604d5f9b2d9ed2add2baf0002bab54
+  referencedSymbolsHash: sha256:b088ca9ec77231f61f2f8e8c8d2636714c1932795c1ba93f565eaddc1acd3bda
+  disposition: mapped
+- symbol: Cordis.StartupCoordinator.RunWhenReady(Context, Func<ValueTask>, LifecycleCorrelation?)
+  pathHint: src/Cordis/ContextStartup.cs
+  role: guard
+  claims:
+  - register_rejected_after_disposing
+  assumptions:
+  - created-starting-enqueue-ready-runs-now-failed-and-disposing-reject
+  normalizedSignatureHash: sha256:c026de78b85ce7aa3b90c2c40b42ebefe2d0184aeb1de0d67e711180abdf6f08
+  normalizedBodyHash: sha256:7aa5688b51c1fba296f7aa3d79ebeebcdd114008f3945467b4632b238f1244fc
+  referencedSymbolsHash: sha256:1e99eefce6cd0e56309584568b0bb818860601cb795b70e4b3abbd2d210e8dfa
+  disposition: mapped
+- symbol: Cordis.StartupCoordinator.MarkDisposing
+  pathHint: src/Cordis/ContextStartup.cs
+  role: transition
+  claims:
+  - disposing_absorbing
+  - success_after_disposing_impossible
+  - cancelled_never_ran
+  assumptions:
+  - startup-tcs-try-set-exception-and-unclaimed-registrations-cancelled-under-gate
+  normalizedSignatureHash: sha256:7852e2e81a1695d1b20aa6bb050825018e09b1dd6b84504c8c06b8782f0a600a
+  normalizedBodyHash: sha256:c7d8d2665de637e68919e5bfd4d047f74baf340cab91bfa49d16d73b8d37ad9a
+  referencedSymbolsHash: sha256:1e99eefce6cd0e56309584568b0bb818860601cb795b70e4b3abbd2d210e8dfa
+  disposition: mapped
+- symbol: Cordis.StartupCoordinator.MarkDisposed
+  pathHint: src/Cordis/ContextStartup.cs
+  role: transition
+  claims:
+  - disposing_absorbing
+  assumptions:
+  - mark-disposing-then-disposed-phase
+  normalizedSignatureHash: sha256:fd99438fa8bf4a9e3266dbdfee55f88851758c5bc0e1d4b8e5782e8021641503
+  normalizedBodyHash: sha256:cfc927fae09dec6479138dcc9a6b19b0a93d7486ed6593aea1d04fc3718c9b82
+  referencedSymbolsHash: sha256:b088ca9ec77231f61f2f8e8c8d2636714c1932795c1ba93f565eaddc1acd3bda
+  disposition: mapped
+- symbol: Cordis.StartupCoordinator.RunStartupAsync
+  pathHint: src/Cordis/ContextStartup.cs
+  role: transition
+  claims:
+  - ready_implies_success
+  - success_after_disposing_impossible
+  - startup_outcome_sticky
+  assumptions:
+  - ready-only-when-phase-starting-and-all-registrations-drained
+  - failure-moves-starting-to-failed-or-only-records-when-disposing
+  normalizedSignatureHash: sha256:8cea342c14efaac9a57c6035805ac7fbc10f9e7c7c73a5634aca86a1f43fbc3b
+  normalizedBodyHash: sha256:c0dcf30c24f6b242356099c31e26b64065b21c45f735c96dbec4a6348a50f838
+  referencedSymbolsHash: sha256:ec27bd278e01104749743ab745a311a34ec4c280a03fa50e7779869312750b5e
+  disposition: mapped
+- symbol: Cordis.StartupCoordinator.Registration.TryClaim
+  pathHint: src/Cordis/ContextStartup.cs
+  role: guard
+  claims:
+  - claim_cancel_exclusive
+  assumptions:
+  - pending-to-claimed-cas-under-owner-hierarchy-active-check
+  normalizedSignatureHash: sha256:358a56221ef005f044e563e55fea628ee4caaeb8ad1eeeb91f20041606b82c0e
+  normalizedBodyHash: sha256:1897b42f6ad6d4a554f5f1f07852b1168be71d18212fa7f3398a31f9efe6e02e
+  referencedSymbolsHash: sha256:12920c2919a3e4b6d2d3b2b09f80218677d78dd86a8777d068da04e4ba11a53e
+  disposition: mapped
+- symbol: Cordis.StartupCoordinator.Registration.Complete
+  pathHint: src/Cordis/ContextStartup.cs
+  role: transition
+  claims:
+  - completion_sticky
+  assumptions:
+  - completion-try-set-first-writer-wins
+  normalizedSignatureHash: sha256:79542338bd6ec26601602aa714339ff20ccced2b8ed0239f201474c555e03820
+  normalizedBodyHash: sha256:bc0ff34bce22f2e34bc3376db30e50ea0fa163dc2992c1279f3a87f40cd8854e
+  referencedSymbolsHash: sha256:0565c2cd57be82a0beeab9c1f8fc52f686895e788b16a126d6a6c84f89add28a
+  disposition: mapped
+- symbol: Cordis.StartupCoordinator.Registration.Fail
+  pathHint: src/Cordis/ContextStartup.cs
+  role: transition
+  claims:
+  - completion_sticky
+  assumptions:
+  - completion-try-set-first-writer-wins
+  normalizedSignatureHash: sha256:47708ca1fcab918bf0ff21cae6b794bd422b7599b6e974333bec20215cd6f7c5
+  normalizedBodyHash: sha256:081ca1f143c45a579bdb50c7f80274f910b047f18e1a56e00cce21095033823e
+  referencedSymbolsHash: sha256:0565c2cd57be82a0beeab9c1f8fc52f686895e788b16a126d6a6c84f89add28a
+  disposition: mapped
+- symbol: Cordis.StartupCoordinator.Registration.CancelPending
+  pathHint: src/Cordis/ContextStartup.cs
+  role: guard
+  claims:
+  - claim_cancel_exclusive
+  - cancelled_never_ran
+  assumptions:
+  - pending-to-cancelled-cas-shares-the-claim-cas
+  normalizedSignatureHash: sha256:199a43fbcd2b472ea6a5c463ff3dd8b5f8e7fcd4bc1ed7c31593f43879b67929
+  normalizedBodyHash: sha256:336113236733f8bd6a82b474433f84a25511f9624c56bb23fbab83b66194df9c
+  referencedSymbolsHash: sha256:091ebd2926c0742db81a93ac0f90ef402653804bed0109e1a47538f8ebc33103
+  disposition: mapped

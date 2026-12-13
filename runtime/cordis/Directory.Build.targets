@@ -1,0 +1,36 @@
+<Project>
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/TestEnvironmentIsolation.cs"
+             Link="TestSupport/TestEnvironmentIsolation.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/TestBuildConfiguration.cs"
+             Link="TestSupport/TestBuildConfiguration.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseOwnerOnlyTempDirectory)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/OwnerOnlyTempDirectory.cs"
+             Link="OwnerOnlyTempDirectory.cs" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src/Longe.LocalStorage/Longe.LocalStorage.csproj"
+                      Condition="'$(MSBuildProjectName)' != 'Longe.LocalStorage.Tests'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseEventually)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/Eventually.cs"
+             Link="TestSupport/Eventually.cs" />
+    <Using Include="Longe.TestSupport.Eventually" Static="true" />
+  </ItemGroup>
+  <!-- 把 SDK 已求值的发行包身份写入产物；Loader 不从 AssemblyVersion 推断。 -->
+  <Target Name="EmitCordisPackageIdentity" BeforeTargets="GetAssemblyAttributes"
+          Condition="'$(GenerateAssemblyInfo)' == 'true'">
+    <Error Condition="'$(PackageId)' == '' or '$(PackageVersion)' == ''"
+           Text="PackageId and PackageVersion are required for plugin provenance." />
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>Cordis.PackageId</_Parameter1>
+        <_Parameter2>$(PackageId)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>Cordis.PackageVersion</_Parameter1>
+        <_Parameter2>$(PackageVersion)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+
+</Project>

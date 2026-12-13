@@ -1,0 +1,646 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { chromium } from 'playwright-core'
+import { root } from '../../tools/lg/client.mjs'
+
+const report = join(root,'artifacts/verification')
+const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  '/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/opt/google/chrome/google-chrome',
+  '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
+
+function launcher(dir, repo = root) {
+  const ticketFile = join(dir,'launch-url')
+  const env = { ...process.env, LONGE_DEV_HOME: join(dir,'profile'), LONGE_DEV_PREBUILT:'1',
+    PATH:dir + ':' + process.env.PATH, LONGE_TEST_FILE: ticketFile }
+  const opener = join(dir,'xdg-open')
+  // This is the only test adapter. The host, login ticket, apps, frames and HTTP requests are real.
+  writeFileSync(opener,'#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n')
+  chmodSync(opener,0o700)
+  function run(...args) {
+    const proc = spawnSync(args[0],args.slice(1),{cwd:repo, env, encoding:'utf8', timeout:55000})
+    assert.equal(proc.status,0,'Local launcher failed: ' + proc.stdout.slice(0,450))
+    return JSON.parse(proc.stdout).result
+  }
+  function take() {
+    const target = readFileSync(ticketFile,'utf8')
+    unlinkSync(ticketFile)
+    const url = new URL(target)
+    assert.equal(url.hostname,'127.0.0.1')
+    assert.ok(/^#ticket=[a-f0-9]{64}$/.test(url.hash))
+    return target
+  }
+  return {run,take}
+}
+async function geometry(page, selector = 'body') {
+  const result = await page.locator(selector).evaluate(node => {
+    const view = node.ownerDocument.defaultView
+    const width = view.innerWidth
+    const visible = [...node.querySelectorAll('button,a,textarea,h1,dd,aside,form')]
+      .filter(x => x.getClientRects().length && getComputedStyle(x).visibility !== 'hidden')
+    return { width, scroll:node.ownerDocument.documentElement.scrollWidth,
+      clipped:visible.filter(x => x.getBoundingClientRect().right > width + 2 ||
+        x.getBoundingClientRect().left < -2).map(x => x.id || x.tagName) }
+  })
+  assert.ok(result.scroll <= result.width + 2, JSON.stringify(result))
+  assert.deepEqual(result.clipped,[])
+}
+async function pageWithTicket(context,ticket,expected) {
+  const page = await context.newPage()
+  try { await page.goto(ticket) } catch { throw Error('Could not open the local launcher target') }
+  await page.locator(expected).waitFor()
+  assert.equal(new URL(page.url()).hash,'')
+  return page
+}
+
+const text = (page,selector,expected) => page.waitForFunction(
+  ([sel,needle]) => document.querySelector(sel)?.textContent.includes(needle),[selector,expected],{timeout:12000})
+const row = (page,name) => page.locator('#list article').filter({has:page.getByRole('heading',{name,exact:true})})
+const frame = page => page.frameLocator('#surface iframe')
+const menu = (page,name) => row(page,name).getByRole('button',{name:'管理'+name}).click()
+const dialogAction = (page,name) => page.locator('#modal').getByRole('button',{name,exact:true}).click()
+const fact = (page,label) => page.locator('#body > dl').getByText(label,{exact:true})
+  .locator('xpath=following-sibling::dd[1]')
+const declared = '读取自己的数据、保存自己的数据'
+async function expectAccess(page,requested,available) {
+  await fact(page,'声明能力').waitFor()
+  assert.equal(await fact(page,'声明能力').textContent(),requested)
+  assert.equal(await fact(page,'当前可用权限').textContent(),available)
+}
+// UI spec item 5. Field groups in one dialog share the value edge; secondary actions look alike.
+async function uniformDialog(page,actions = false) {
+  const layout = await page.locator('#body').evaluate(body => {
+    const groups = [...body.querySelectorAll('details')]
+    groups.forEach(d => { d.open = true })
+    const lefts = [...body.querySelectorAll('dd')].map(dd => Math.round(dd.getBoundingClientRect().left))
+    const borders = [...body.querySelectorAll('.split button')].map(b => getComputedStyle(b).borderTopStyle)
+    groups.forEach(d => { d.open = false })
+    const removal = body.querySelector('.split .remove')
+    const removalLast = !removal || removal === removal.parentElement.lastElementChild
+    const latin = [...body.querySelectorAll('dt,summary,h2,p')].filter(n => /[A-Za-z]{3,}/.test(n.textContent)).map(n => n.textContent)
+    return { lefts:[...new Set(lefts)], borders:[...new Set(borders)], latin, removalLast }
+  })
+  assert.equal(layout.lefts.length,1,JSON.stringify(layout))
+  assert.ok(layout.borders.every(style => style === 'solid'),JSON.stringify(layout))
+  assert.deepEqual(layout.latin,[],JSON.stringify(layout))
+  if (actions) assert.ok(layout.borders.length && layout.removalLast,JSON.stringify(layout))
+}
+const stateFor = (run, id='dev.longe.notes') =>
+  run('./lg','api','state').applications.find(item => item.id === id).installation
+
+function revision(run,dir,version,entry) {
+  const src = join(dir,version)
+  cpSync(join(root,'tests/applications/notebook'),src,{recursive:true})
+  const meta = join(src,'longe-plugin.json')
+  writeFileSync(meta,JSON.stringify({ ...JSON.parse(readFileSync(meta)), version }))
+  if (entry) writeFileSync(join(src,'note.html'),entry)
+  return run('./lg','pack',src,join(dir,version+'.longe'),'--write').file
+}
+async function sizes(page, name, widths=[1120,390,320]) {
+  for (const width of widths) {
+    await page.setViewportSize({width,height:width>760 ? 700 : 844})
+    await geometry(page)
+    if (width === 1120 || width === 390)
+      await page.screenshot({path:join(report,name+'-'+width+'.png'),fullPage:true})
+  }
+  await page.setViewportSize({width:1120,height:700})
+}
+async function selectFile(page,path,heading,button) {
+  const pick = page.waitForEvent('filechooser')
+  await button.click()
+  await (await pick).setFiles(path)
+  await page.locator('#modal[open]').waitFor()
+  await text(page,'#heading',heading)
+}
+async function confirm(page,name) {
+  await dialogAction(page,'确认'+name)
+  await page.locator('#modal').waitFor({state:'hidden'})
+}
+async function approve(page,name) {
+  await confirm(page,name)
+  await text(page,'#note','已'+name)
+  await page.locator('#add:enabled').waitFor()
+}
+async function install(page,path,name,first=false) {
+  await selectFile(page,path,'安装「'+name+'」',page.locator(first?'#first':'#add'))
+  await approve(page,'安装')
+  // A first installation is not in the earlier list. The notice still names the application.
+  await text(page,'#note','「'+name+'」已安装')
+  await row(page,name).getByText('运行中').waitFor()
+}
+async function openNote(page) {
+  await row(page,'随记').getByRole('button',{name:'打开'}).click()
+  const app = frame(page)
+  await app.getByText('已打开',{exact:true}).waitFor()
+  return app.locator('textarea')
+}
+async function writeNote(page,body) {
+  const entry = await openNote(page)
+  await entry.fill(body)
+  await frame(page).locator('#save').click()
+  await frame(page).getByText('已保存',{exact:true}).waitFor()
+  await page.locator('#back').click()
+}
+
+test('S-1..S-9 / real browser and launcher, synthetic local data, no outside requests', {timeout:180000}, async t => {
+  assert.ok(chrome,'The Linux worker needs a system Chrome or Chromium binary')
+  mkdirSync(report,{recursive:true})
+  const dir = mkdtempSync(join(tmpdir(),'longe-browser-'))
+  const {run,take} = launcher(dir)
+  const browser = await chromium.launch({executablePath:chrome, headless:true, args:['--disable-background-networking']})
+  let running = false
+  t.after(async () => {
+    try { await browser.close() }
+    finally {
+      if (running) run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+
+  const started = run('./desktop/Longe.command')
+  running = true
+  const second = run('bash','build/local.sh','up')
+  assert.equal(started.reused,false)
+  assert.equal(second.reused,true)
+  assert.equal(started.instance,second.instance)
+  // The host forbids workers by CSP. Playwright's optional blocking shim itself tries to
+  // access navigator.serviceWorker in the opaque editor, which Chrome correctly rejects.
+  const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'})
+  context.setDefaultTimeout(12000)
+  const outside = [], errors = [], managementReads = []
+  let origin = started.origin
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url())
+    if (url.origin !== origin) {
+      outside.push(url.protocol)
+      return route.abort()
+    }
+    return route.continue()
+  })
+  context.on('page', page => {
+    page.on('pageerror', e => {
+      // The fixture is synthetic. Exclude one-time URLs or credentials from diagnostics.
+      const detail = [e.name,e.message,e.stack?.split('\n').slice(1,3).join(' ')].join(' ')
+        .replace(/https?:\/\/[^\s)]+/g,'[local]').replace(/[a-fA-F0-9]{32,}/g,'[redacted]')
+      if (!errors.includes(detail)) errors.push(detail)
+    })
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname
+      if (path === '/api/workbench' || path.startsWith('/api/open/')) managementReads.push('open')
+    })
+  })
+  const page = await pageWithTicket(context,take(),'#first')
+  let trialRequests = 0
+  page.on('request',request=>{
+    if (new URL(request.url()).pathname === '/api/trial') trialRequests++
+  })
+  assert.equal(new URL(page.url()).pathname,'/apps')
+  assert.equal(await page.title(),'应用管理 · Longe Host')
+  assert.equal(await page.locator('iframe').count(),0)
+  assert.equal(await page.getByText(/工作台|升级到|随记|待办/).count(),0)
+  const direct = await context.request.get(origin + '/')
+  assert.equal(new URL(direct.url()).pathname,'/apps')
+  const policy = direct.headers()['content-security-policy']
+  assert.match(policy,/form-action 'none'/)
+  assert.match(policy,/worker-src 'none'/)
+  assert.deepEqual(run('./lg','api','state').applications,[])
+  await sizes(page,'empty',[1440,1120,820,390,320])
+  const [notes,tasks] = run('./lg','data','seed','--write').files
+  const altered = join(dir,'altered.longe')
+  writeFileSync(altered,JSON.stringify({...JSON.parse(readFileSync(notes)),signature:JSON.parse(readFileSync(tasks)).signature}))
+  await selectFile(page,altered,'无法添加应用',page.locator('#first'))
+  await text(page,'#body','签名')
+  await dialogAction(page,'取消')
+  await selectFile(page,notes,'安装「随记」',page.locator('#first'))
+  for (const detail of ['本机开发者','1.0.0','读取自己的数据','保存自己的数据','notebook.longe'])
+    await text(page,'#body',detail)
+  await uniformDialog(page)
+  await sizes(page,'preview')
+  assert.equal(await page.locator('iframe').count(),0)
+  assert.equal(trialRequests,0)
+  assert.equal(await page.evaluate(() => document.activeElement.id),'dismiss')
+  await page.keyboard.press('Escape')
+  await page.locator('#modal').waitFor({state:'hidden'})
+  assert.equal(await page.evaluate(() => document.activeElement.id),'first')
+  assert.equal(trialRequests,0)
+  assert.deepEqual(run('./lg','api','state').applications,[])
+  await install(page,notes,'随记',true)
+  await install(page,tasks,'待办')
+  assert.equal(trialRequests,2)
+  assert.equal(await page.locator('iframe').count(),0)
+  await sizes(page,'management',[1440,1120,820,390,320])
+  await menu(page,'随记')
+  await expectAccess(page,declared,declared)
+  await uniformDialog(page,true)
+  await page.keyboard.press('Escape')
+  await page.locator('#runtime').click()
+  await text(page,'#health','2 个运行中')
+  await text(page,'#health','生命周期监督')
+  // UI spec. Services are listed in Chinese only; the runtime's type name is on hover.
+  assert.equal(await page.locator('#health').evaluate(n => /[A-Za-z]{3,}/.test(n.innerText.replaceAll('Longe Host',''))),false)
+  assert.equal(await page.locator('#health .service[title="ILifecycleSupervisor"]').count(),1)
+  await sizes(page,'runtime',[1120,320])
+  await page.locator('#manage').click()
+  assert.deepEqual(managementReads,[])
+  const initialLoads = managementReads.length
+  await writeNote(page,'第一章')
+  await row(page,'待办').getByRole('button',{name:'打开'}).click()
+  assert.equal(await page.locator('iframe').getAttribute('sandbox'),'allow-scripts')
+  await frame(page).getByText('已打开',{exact:true}).waitFor()
+  await frame(page).getByLabel('新待办').fill('一件独立的事')
+  await frame(page).getByRole('button',{name:'添加'}).click()
+  await frame(page).getByText('已保存',{exact:true}).waitFor()
+  await sizes(page,'application',[390,320])
+  await page.locator('#manage').click()
+  const beforeTasks = stateFor(run,'dev.longe.tasks')
+  // A-32 / S-3. A detail left open in another window must stop advertising old access.
+  assert.equal(run('./desktop/应用管理.command').reused,true)
+  const observer = await pageWithTicket(context,take(),'#library')
+  await menu(observer,'随记')
+  await expectAccess(observer,declared,declared)
+  for (let generation = 2; generation <= 8; generation++) {
+    await menu(page,'随记')
+    await dialogAction(page,'停用')
+    await approve(page,'停用')
+    await row(page,'随记').getByText('已停用',{exact:true}).waitFor()
+    if (generation === 2) {
+      await fact(observer,'当前可用权限').filter({hasText:/^无$/}).waitFor()
+      await expectAccess(observer,declared,'无')
+      await observer.locator('#body').getByRole('button',{name:'启用',exact:true}).waitFor()
+      await observer.close()
+      await menu(page,'随记')
+      await expectAccess(page,declared,'无')
+      await sizes(page,'disabled')
+      await page.keyboard.press('Escape')
+    }
+    await row(page,'随记').getByRole('button',{name:'启用'}).click()
+    await approve(page,'启用')
+    await row(page,'随记').getByText('运行中').waitFor()
+  }
+  const atEight = stateFor(run)
+  assert.equal(atEight.generation,8)
+  assert.equal(atEight.receiptCount,15)
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
+  assert.equal(run('./desktop/Longe.command').reused,true)
+  const editor = await pageWithTicket(context,take(),'#library')
+  const draft = await openNote(editor)
+  assert.equal(await draft.inputValue(),'第一章')
+  await draft.fill('尚未保存')
+  assert.equal(run('./desktop/应用管理.command').reused,true)
+  const b = await pageWithTicket(context,take(),'#library')
+  for (const view of [page,b]) {
+    await view.locator('#runtime').click()
+    await view.locator('#reload').click()
+    await text(view,'#health','第 8 代')
+    await view.locator('#manage').click()
+  }
+  // A-29. Failure to refresh state is distinct from a missing receipt. Preserve both rows on retry.
+  await page.route('**/api/state',route => route.abort('failed'))
+  await page.locator('#manage').click()
+  await text(page,'#stale','上次的记录')
+  await page.locator('#stale').waitFor()
+  assert.equal(await page.locator('#reopen').isVisible(),false)
+  assert.equal(await page.locator('#ready').textContent(),'未连接')
+  assert.equal(await page.locator('#ready.ok').count(),0)
+  await row(page,'随记').waitFor()
+  await row(page,'待办').waitFor()
+  assert.equal(await page.locator('#list .status.running').count(),0)
+  assert.equal(await page.locator('#list .status').filter({hasText:'待刷新'}).count(),2)
+  await sizes(page,'connection',[1120,390,320])
+  await menu(page,'随记')
+  await expectAccess(page,declared,'待刷新')
+  await page.keyboard.press('Escape')
+  // A restarted Host listens on a new port and revoked this session. A failed retry says how to reopen.
+  await page.locator('#reconnect').click()
+  await page.locator('#reopen').waitFor()
+  assert.match(await page.locator('#reopen').textContent(),/从本机重新打开应用管理/)
+  assert.equal(await page.locator('#reopen code').textContent(),'./lg login --open --write')
+  assert.equal(await page.locator('#list .status').filter({hasText:'待刷新'}).count(),2)
+  await sizes(page,'reopen',[1120,390,320])
+  await page.unroute('**/api/state')
+  await page.locator('#reconnect').click()
+  await page.locator('#stale').waitFor({state:'hidden'})
+  assert.equal(await page.locator('#reopen').isVisible(),false)
+  assert.equal(await page.locator('#ready').textContent(),'已连接')
+  assert.equal(await page.locator('#list .status.running').count(),2)
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
+  assert.deepEqual(stateFor(run),atEight)
+  await menu(b,'随记')
+  await dialogAction(b,'停用')
+  const update = revision(run,dir,'1.2.0')
+  await selectFile(page,update,'升级「随记」',page.locator('#add'))
+  await text(page,'#body','1.0.0 → 1.2.0')
+  let sends = 0, id, peerId, peerSends = 0
+  await page.route('**/api/actions',async route => {
+    const command = route.request().postDataJSON().change
+    if (command.action === 'upgrade') { sends++; id = command.requestId }
+    else { assert.equal(command.action,'disable'); peerSends++; peerId = command.requestId }
+    const reply = await route.fetch()
+    assert.equal(reply.status(),200)
+    assert.equal((await reply.json()).phase,'applied')
+    await route.abort('failed')
+  })
+  await confirm(page,'升级')
+  await text(page,'#unanswered','无需重复操作')
+  assert.equal(await page.locator('#note').isVisible(),false)
+  assert.equal(await page.locator('#stale').isVisible(),false)
+  assert.equal(await page.locator('#ready').textContent(),'已连接')
+  // A-29 / S-7. This unresolved acknowledgement cannot disable the second app's controls.
+  await row(page,'随记').getByRole('button',{name:'核对'}).waitFor()
+  await text(page,'#unanswered','随记')
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
+  assert.equal(await page.locator('#add').isEnabled(),true)
+  await menu(page,'随记')
+  await expectAccess(page,declared,'待核对')
+  assert.equal(await page.locator('#body').getByRole('button',{name:'停用'}).count(),0)
+  await page.keyboard.press('Escape')
+  await menu(page,'待办')
+  await dialogAction(page,'停用')
+  await confirm(page,'停用')
+  await row(page,'待办').getByRole('button',{name:'核对'}).waitFor()
+  await text(page,'#unanswered','2 个应用')
+  assert.equal(peerSends,1)
+  assert.notEqual(peerId,id)
+  const peerDisabled = stateFor(run,'dev.longe.tasks')
+  assert.equal(peerDisabled.latest.requestId,peerId)
+  assert.equal(peerDisabled.state,'disabled')
+  await sizes(page,'reconcile',[1120,390,320])
+
+  // A-29, S-7. Hold the first receipt open until the other app has been enabled.
+  // A page lock or waiting for the whole batch before updating either row would deadlock.
+  const queried = []
+  let releaseReceipt
+  const holdReceipt = new Promise(resolve => { releaseReceipt = resolve })
+  await page.route('**/api/receipt/**',async route => {
+    const receiptId = new URL(route.request().url()).pathname.split('/').at(-1)
+    queried.push(receiptId)
+    if (receiptId === id) {
+      await holdReceipt
+      return route.abort('failed')
+    }
+    return route.continue()
+  })
+  try {
+    await page.reload({waitUntil:'domcontentloaded'})
+    await row(page,'待办').getByRole('button',{name:'启用'}).waitFor()
+    const checking = row(page,'随记').getByRole('button',{name:'核对中'})
+    await checking.waitFor()
+    assert.equal(await checking.isDisabled(),true)
+    assert.equal(await page.locator('#query').isDisabled(),true)
+    assert.equal(await page.locator('#stale').isVisible(),false)
+    assert.deepEqual(queried.slice().sort(),[id,peerId].sort())
+    await page.unroute('**/api/actions')
+    await row(page,'待办').getByRole('button',{name:'启用'}).click()
+    await approve(page,'启用')
+    await row(page,'待办').getByText('运行中').waitFor()
+    assert.equal(await checking.isVisible(),true)
+    await text(page,'#unanswered','随记')
+    assert.deepEqual(queried.slice().sort(),[id,peerId].sort())
+    assert.equal(sends,1)
+    assert.equal(peerSends,1)
+  } finally {
+    releaseReceipt()
+  }
+  await row(page,'随记').getByRole('button',{name:'核对',exact:true}).waitFor()
+  await text(page,'#unanswered','稍后再查')
+  assert.equal((await page.locator('#note').textContent()).includes('不可达'),false)
+  await page.unroute('**/api/receipt/**')
+  const afterPeer = stateFor(run,'dev.longe.tasks')
+  assert.equal(afterPeer.generation,beforeTasks.generation+1)
+  assert.equal(afterPeer.receiptCount,beforeTasks.receiptCount+2)
+  assert.equal(afterPeer.state,'active')
+  await page.locator('#query').click()
+  await text(page,'#note','已升级')
+  assert.equal(sends,1)
+  assert.equal(stateFor(run).latest.requestId,id)
+  await confirm(b,'停用')
+  await text(b,'#note','重新核对')
+  await row(b,'随记').getByText(/1\.2\.0/).waitFor()
+  const atNine = stateFor(run)
+  assert.equal(atNine.generation,9)
+  assert.equal(atNine.receiptCount,atEight.receiptCount+1)
+  await page.locator('#pending').waitFor({state:'hidden'})
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),afterPeer)
+  await b.close()
+  await editor.bringToFront()
+  await text(editor,'#note','请复制')
+  assert.equal(await draft.inputValue(),'尚未保存')
+  await frame(editor).locator('#save').click()
+  await frame(editor).getByText(/保存失败/).waitFor()
+  await editor.close()
+  await page.bringToFront()
+  await menu(page,'随记')
+  await dialogAction(page,'卸载')
+  await text(page,'#body','内容保留')
+  await dialogAction(page,'取消')
+  assert.equal(stateFor(run).state,'active')
+  await menu(page,'随记')
+  await dialogAction(page,'卸载')
+  await approve(page,'卸载')
+  // S-3, A-32. Owner export is a direct read. No app load, trial or reinstallation.
+  await row(page,'随记').getByText('已保存的内容仍在本机').waitFor()
+  await sizes(page,'removed',[1120,820,390,320])
+  const removed = stateFor(run)
+  const beforeExport = {loads:managementReads.length,trials:trialRequests}
+  const directDownload = page.waitForEvent('download')
+  const exportButton = row(page,'随记').getByRole('button',{name:'导出数据',exact:true})
+  await exportButton.focus()
+  await page.keyboard.press('Enter')
+  const exported = await directDownload
+  assert.equal(exported.suggestedFilename(),'dev.longe.notes.txt')
+  assert.equal(readFileSync(await exported.path(),'utf8'),'第一章')
+  assert.equal(await page.locator('#modal').isVisible(),false)
+  await menu(page,'随记')
+  await expectAccess(page,'已移除安装包','无')
+  const download = page.waitForEvent('download')
+  await dialogAction(page,'导出数据')
+  assert.equal(readFileSync(await (await download).path(),'utf8'),'第一章')
+  assert.deepEqual({loads:managementReads.length,trials:trialRequests},beforeExport)
+  assert.deepEqual(stateFor(run),removed)
+  await page.close()
+  let last, again
+  for (let i = 0; i < 2; i++) {
+    run('bash','build/local.sh','down')
+    running = false
+    again = run('./desktop/Longe.command')
+    running = true
+    origin = again.origin
+    last = await pageWithTicket(context,take(),'#library')
+    assert.equal(new URL(last.url()).pathname,'/apps')
+    assert.equal(await last.locator('iframe').count(),0)
+    assert.equal(stateFor(run).state,'removed')
+    await row(last,'待办').getByRole('button',{name:'打开'}).click()
+    await frame(last).getByText('一件独立的事').waitFor()
+    await last.locator('#back').click()
+    if (i === 0) await last.close()
+  }
+  await last.locator('#tabs').getByText(/已卸载/).click()
+  await selectFile(last,notes,'重新安装「随记」',row(last,'随记').getByRole('button',{name:'重装'}))
+  await approve(last,'重新安装')
+  assert.equal(await (await openNote(last)).inputValue(),'第一章')
+  const result = stateFor(run)
+  assert.equal(result.generation,10)
+  assert.equal(result.receiptCount,18)
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),afterPeer)
+  assert.equal(context.serviceWorkers().length,0)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+  const evidence = { pass:true, tests:1, chrome:browser.version(), firstProfileMs:started.ms,
+    alreadyUpMs:second.ms,restartMs:again.ms,externalRequests:outside.length,
+    managementAppLoads:initialLoads,upgradeCalls:sends,applications:2,trialRequests,keyboardCancel:true,
+    stateReadRecovery:true,independentReconciliation:true,restoredRequests:queried.length,peerDisableCalls:peerSends,
+    directOwnerExport:true,declaredAndAvailable:true,peerEnabledBeforeFirstReply:true,openDetailUpdated:true,
+    observedGenerations:[atEight.generation,atNine.generation,result.generation],
+    finalGeneration:result.generation, receipts:result.receiptCount }
+  writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
+  console.log('entry evidence',JSON.stringify(evidence))
+})
+
+// S-2. Damage only an isolated copy. Exercise the same direct entry with an unready
+// candidate, an unusable installed package, no viable fallback, and unreadable metadata.
+test('S-2 / recover independently, keep the draft when both copies are unusable', {timeout:120000}, async t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-recovery-'))
+  const repo = join(dir,'repo')
+  const distro = 'host/Longe.Host/bin/Debug/net10.0'
+  const {run,take} = launcher(dir,repo)
+  const browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  const context = await browser.newContext({viewport:{width:1120,height:700},locale:'zh-CN'})
+  context.setDefaultTimeout(10000)
+  let origin, running = false
+  const outside = [], errors = []
+  context.on('page',page => page.on('pageerror',e => errors.push(e.name)))
+  await context.route('**/*',route => {
+    const url = new URL(route.request().url())
+    if (url.origin === origin) return route.continue()
+    outside.push(url.protocol)
+    return route.abort()
+  })
+  function stop() {
+    if (running) run('bash','build/local.sh','down')
+    running = false
+  }
+  t.after(async () => {
+    try { await browser.close() }
+    finally {
+      stop()
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  async function open() {
+    const info = run('./desktop/应用管理.command')
+    running = true
+    origin = info.origin
+    const page = await pageWithTicket(context,take(),'#library')
+    assert.equal(new URL(page.url()).pathname,'/apps')
+    assert.equal(await page.locator('iframe').count(),0)
+    return page
+  }
+  for (const path of ['build','tools/lg','contracts','tests/applications','desktop','lg',distro,'host/Longe.Migrate/bin/Debug/net10.0']) {
+    cpSync(join(root,path),join(repo,path),{recursive:true})
+  }
+  const start = await open()
+  const [notes,tasks] = run('./lg','data','seed','--write').files
+  await install(start,notes,'随记',true)
+  await install(start,tasks,'待办')
+  // S-3. Never offer an export for a record that has not been saved.
+  await menu(start,'待办')
+  await dialogAction(start,'卸载')
+  await approve(start,'卸载')
+  await row(start,'待办').getByText('尚无内容').waitFor()
+  assert.equal(await row(start,'待办').getByRole('button',{name:'导出数据'}).count(),0)
+  await menu(start,'待办')
+  assert.equal(await start.locator('#body').getByRole('button',{name:'导出数据'}).count(),0)
+  await start.keyboard.press('Escape')
+  await selectFile(start,tasks,'重新安装「待办」',row(start,'待办').getByRole('button',{name:'重装'}))
+  await approve(start,'重新安装')
+  await writeNote(start,'第一章')
+  const key = run('./lg','api','state').applications.find(a => a.id === 'dev.longe.notes').key
+  const dirA = join(dir,'profile/applications',key)
+  const registry = join(dirA,'registry.json'), draft = join(dirA,'content.json')
+  const originalDraft = readFileSync(draft)
+  const peer = stateFor(run,'dev.longe.tasks')
+  // A-12. This valid signed entry actually edits its trial copy and throws, before ready.
+  // If the wrong data arrived or the bridge rejected a permitted edit, the page would signal
+  // ready and the assertions below would fail. The current notebook must stay usable.
+  const crash = revision(run,dir,'1.0.1',`<!doctype html><html lang="zh-CN"><body>
+    <script>
+      window.Longe.read().then(async copy=>{
+        if (copy.text !== '第一章') return window.Longe.ready()
+        const changed = await window.Longe.save('只改副本',copy.revision).catch(()=>null)
+        if (changed?.text !== '只改副本') return window.Longe.ready()
+        throw new Error('before ready')
+      },()=>window.Longe.ready())
+    </script></body></html>`)
+  let crashResult
+  const onSend = request => {
+    if (new URL(request.url()).pathname === '/api/actions') crashResult = request.postDataJSON().trial?.ready
+  }
+  start.on('request',onSend)
+  await selectFile(start,crash,'升级「随记」',start.locator('#add'))
+  await confirm(start,'升级')
+  await text(start,'#note','未就绪')
+  start.off('request',onSend)
+  assert.equal(crashResult,false)
+  assert.equal(stateFor(run).latest.code,'NOT_READY')
+  assert.equal(stateFor(run).version,'1.0.0')
+  assert.equal(stateFor(run).generation,1)
+  assert.deepEqual(stateFor(run,'dev.longe.tasks'),peer)
+  assert.deepEqual(readFileSync(draft),originalDraft)
+  assert.equal(await (await openNote(start)).inputValue(),'第一章')
+  await start.locator('#back').click()
+  const broken = revision(run,dir,'1.1.0','<title>no application entry</title>')
+  await selectFile(start,broken,'升级「随记」',start.locator('#add'))
+  await confirm(start,'升级')
+  await text(start,'#note','未就绪')
+  const preserved = stateFor(run)
+  assert.equal(preserved.latest.code,'NOT_READY')
+  assert.equal(preserved.generation,1)
+  assert.deepEqual(readFileSync(draft),originalDraft)
+  await start.close()
+  stop()
+  const copy = JSON.parse(readFileSync(registry))
+  copy.active.signature = copy.recovery.signature = JSON.parse(readFileSync(tasks)).signature
+  writeFileSync(registry,JSON.stringify(copy))
+  const rescue = await open()
+  await row(rescue,'随记').getByText('需修复').waitFor()
+  await row(rescue,'待办').getByText('运行中').waitFor()
+  await menu(rescue,'随记')
+  await expectAccess(rescue,'无可核验的安装包','无')
+  assert.equal(await rescue.getByRole('button',{name:/恢复到/}).count(),0)
+  const download = rescue.waitForEvent('download')
+  await dialogAction(rescue,'导出数据')
+  assert.equal(readFileSync(await (await download).path(),'utf8'),'第一章')
+  const unchanged = readFileSync(registry)
+  await sizes(rescue,'recovery',[1120,390,320])
+  assert.deepEqual(readFileSync(registry),unchanged)
+  assert.deepEqual(readFileSync(draft),originalDraft)
+  await selectFile(rescue,notes,'恢复「随记」',rescue.getByRole('button',{name:'选择安装包'}))
+  await approve(rescue,'恢复')
+  assert.equal(await (await openNote(rescue)).inputValue(),'第一章')
+  const restored = stateFor(run)
+  assert.equal(restored.generation,2)
+  assert.equal(restored.latest.action,'restore')
+  assert.deepEqual(readFileSync(draft),originalDraft)
+  await rescue.close()
+  stop()
+  writeFileSync(registry,'{')
+  const diagnostics = await open()
+  await row(diagnostics,'随记').getByText('只读').waitFor()
+  await menu(diagnostics,'随记')
+  await text(diagnostics,'#body','无法读取安装记录')
+  await geometry(diagnostics)
+  await diagnostics.screenshot({path:join(report,'diagnostics-1120.png'),fullPage:true})
+  assert.deepEqual(await diagnostics.locator('#body button').allTextContents(),['导出数据'])
+  assert.equal(readFileSync(registry,'utf8'),'{')
+  assert.deepEqual(readFileSync(draft),originalDraft)
+  assert.deepEqual(outside,[])
+  assert.deepEqual(errors,[])
+  assert.equal(context.serviceWorkers().length,0)
+  const evidence = {pass:true,tests:1,refused:preserved.latest.code,generation:restored.generation,
+    preservedDraft:true,allowExport:true,readOnly:true,scriptFailureBeforeReady:crashResult === false,
+    externalRequests:outside.length}
+  writeFileSync(join(report,'recovery.json'),JSON.stringify(evidence,null,2)+'\n')
+})

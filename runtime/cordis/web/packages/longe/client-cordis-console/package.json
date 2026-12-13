@@ -1,0 +1,28 @@
+{
+  "name": "@longe/client-cordis-console",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "longe": {
+    "client": {
+      "inject": [],
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "devDependencies": {
+    "@longe/cordis": "workspace:^",
+    "@longe/client-ui-primitives": "workspace:^",
+    "@longe/client-ui-slots": "workspace:^",
+    "@types/react": "~18.3.1",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "dependencies": {
+    "@codemirror/language": "^6.12.4",
+    "@codemirror/legacy-modes": "^6.5.4",
+    "@codemirror/lint": "^6.9.7",
+    "codemirror": "^6.0.2"
+  }
+}

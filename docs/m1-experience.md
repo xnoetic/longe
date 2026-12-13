@@ -1,8 +1,8 @@
 # 打开 Longe，直接管理应用
 
-[本机操作](https://github.com/xnoetic/longe/blob/feat/m1-host-bootstrap/docs/m1-start.md) · [验收记录](https://github.com/xnoetic/longe/blob/feat/m1-host-bootstrap/docs/m1-verification.md) · [应用契约](https://github.com/xnoetic/longe/blob/feat/m1-host-bootstrap/docs/local-package.md) · [M1 规划](build-order.md)
+[本机操作](m1-start.md) · [验收记录](m1-verification.md) · [应用契约](local-package.md) · [M1 规划](build-order.md)
 
-以下为 Linux 调试版由真实启动器进入 Chrome 后的画面，取自私有任务 `job-20261213031432-c2b129`。使用独立档案和合成内容。只有测试人员明确生成、选择、确认两个本机签名包后，列表里才有随记和待办。M2 的 Agent 工作台将在通过相同的接入检查后作为独立应用出现。
+以下为调试版由真实启动器进入 Chrome 后的画面。安装预检、运行状态和停用详情来自合入前的本机 macOS 复验（[1ae359d](https://github.com/xnoetic/longe/commit/1ae359d)，Chrome 158）。卸载后的列表来自 Linux 私有作业 `job-20261213054426-1c66ad`，其余画面来自早期 Linux 作业 `job-20261213031432-c2b129`。使用独立档案和合成内容。只有测试人员明确生成、选择、确认两个本机签名包后，列表里才有随记和待办。M2 的 Agent 工作台将在通过相同的接入检查后作为独立应用出现。
 
 ## 初次启动
 
@@ -23,6 +23,19 @@
 ![安装两个不同身份的应用](assets/m1-management.png)
 
 [查看运行时及宿主服务](assets/m1-runtime.png) · [查看卸载后保留的内容](assets/m1-removed.png) · [查看只读诊断](assets/m1-diagnostics.png)
+
+## 取回内容与核对权限
+
+[D-12 开发版实测](m1-verification.md)使用相同的「随记」和「待办」档案。桌面与窄屏均由 Chrome 调整视口后截图。
+
+| 状态 | 桌面 1120 像素 | 窄屏 390 像素 |
+| --- | --- | --- |
+| 已停用 | [声明能力与当前可用权限](assets/m1-disabled.png) | [查看停用详情](assets/m1-disabled-mobile.png) |
+| 已卸载 | [导出数据或重装](assets/m1-removed.png) | [查看行内操作](assets/m1-removed-mobile.png) |
+
+1. 保存「第一章」后停用随记。在详情中检查「声明能力」仍有读取和保存，「当前可用权限」为无。
+2. 卸载随记。在「已卸载」直接点击「导出数据」，核实文件内容。重装与导出是两个独立动作。
+3. 随记的回执查询持续等待时，先处理待办，再核对随记。只读查询不得重发任何管理操作。
 
 ## 窄屏下的常用操作
 

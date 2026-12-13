@@ -1,0 +1,818 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 10% 3.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 3.9%;
+    /* 主题色：换成项目自己的颜色时，--primary、--ring 和下面 .dark 里的两处一起改 */
+    --primary: 162 30% 22%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 4.8% 95.9%;
+    --secondary-foreground: 240 5.9% 10%;
+    --muted: 240 4.8% 95.9%;
+    --muted-foreground: 240 3.8% 46.1%;
+    --accent: 240 4.8% 95.9%;
+    --accent-foreground: 240 5.9% 10%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 240 5.9% 90%;
+    --input: 240 5.9% 90%;
+    --ring: 162 30% 22%;
+    --radius: 0.625rem;
+  }
+
+  /*
+   * 深色：偏蓝的深灰底（不纯黑，正文与卡片不刺眼）。
+   * 抽样对比度（对 --background #11151d）：正文 #f3f5f7 16.7:1、
+   * 次要文字 #acb6c3 8.9:1、链接 #8db8f2 8.9:1、行内代码底 #272b35 12.9:1。
+   */
+  .dark {
+    --background: 222 26% 9%;
+    --foreground: 210 20% 96%;
+    --card: 222 24% 12%;
+    --card-foreground: 210 20% 96%;
+    --popover: 222 26% 10%;
+    --popover-foreground: 210 20% 96%;
+    --primary: 158 45% 75%;
+    --primary-foreground: 222 40% 12%;
+    --secondary: 220 16% 20%;
+    --secondary-foreground: 210 20% 96%;
+    --muted: 220 16% 18%;
+    --muted-foreground: 215 16% 72%;
+    --accent: 220 16% 20%;
+    --accent-foreground: 210 20% 96%;
+    --destructive: 0 62% 50%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 220 14% 24%;
+    --input: 220 14% 24%;
+    --ring: 158 45% 67%;
+  }
+}
+
+@layer base {
+  /* 根节点先铺底色：深色下刷新时连 canvas 都是深色，不会先闪一层白 */
+  html {
+    background-color: hsl(var(--background));
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  /*
+   * 切主题的那一瞬间关掉全站过渡：否则颜色会慢慢渐过去。
+   * 只掐 transition，不动 animation，避免图示入场动画被打断重放。
+   */
+  html.theme-switching *,
+  html.theme-switching *::before,
+  html.theme-switching *::after {
+    transition: none !important;
+  }
+}
+/* ==========================================================================
+   文档站动效层：全部只动 transform / opacity，且在 prefers-reduced-motion
+   下关闭或退回瞬时（见文件末尾的媒体查询）。
+   ========================================================================== */
+@layer components {
+  /* ---------- 阅读进度条（页头下沿） ---------- */
+  .dg-progress {
+    position: fixed;
+    top: 3.5rem;
+    left: 0;
+    right: 0;
+    height: 2px;
+    z-index: 30;
+    pointer-events: none;
+  }
+
+  .dg-progress-bar {
+    display: block;
+    height: 100%;
+    width: 100%;
+    transform: scaleX(0);
+    transform-origin: 0 50%;
+    background-image: linear-gradient(
+      90deg,
+      hsl(var(--primary)) 0%,
+      hsl(var(--primary) / 0.7) 55%,
+      hsl(var(--primary) / 0.35) 100%
+    );
+  }
+
+  /* ---------- 图示卡片 ---------- */
+  .dg-prose .dg-figure {
+    position: relative;
+    margin: 1.75rem 0;
+    padding: 0;
+    border: 1px solid hsl(var(--border));
+    border-radius: calc(var(--radius) + 4px);
+    background: hsl(var(--card));
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
+    transition: box-shadow 0.25s ease, border-color 0.25s ease;
+  }
+
+  .dg-prose .dg-figure:hover {
+    box-shadow: 0 12px 32px -16px rgb(15 23 42 / 0.28);
+    border-color: hsl(var(--border));
+  }
+
+  .dg-prose .dg-figure .dg-stage {
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0.85rem 1rem;
+    border-radius: inherit;
+  }
+
+  /* 图示与截图都按栏宽铺满：文档里的图片是宽幅图示，铺满可避免懒加载时的高度跳动 */
+  .dg-prose .dg-figure .dg-stage > img,
+  .dg-prose .dg-figure .dg-stage > svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin-inline: auto;
+  }
+
+  .dg-prose .dg-figure figcaption {
+    margin: 0;
+    padding: 0 1rem 0.9rem;
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    font-style: normal;
+    color: hsl(var(--muted-foreground));
+  }
+
+  /* 入场闸门：武装后未播放时停在起始帧；重置时不跑任何动画 */
+  .dg-figure.dg-armed:not(.is-playing) svg.dg :is(.dg-in, .dg-draw) {
+    animation-play-state: paused;
+  }
+
+  .dg-figure.is-resetting svg.dg * {
+    animation: none !important;
+  }
+
+  /* ---------- 图示右上角工具条 ---------- */
+  .dg-tools {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    z-index: 2;
+    display: flex;
+    gap: 0.125rem;
+    padding: 0.125rem;
+    border: 1px solid hsl(var(--border));
+    border-radius: calc(var(--radius) - 2px);
+    background: hsl(var(--background) / 0.88);
+    backdrop-filter: blur(6px);
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.06);
+    opacity: 0;
+    transform: translateY(-4px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+
+  .dg-figure:hover .dg-tools,
+  .dg-figure:focus-within .dg-tools {
+    opacity: 1;
+    transform: none;
+  }
+
+  .dg-tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border: 0;
+    border-radius: calc(var(--radius) - 4px);
+    background: transparent;
+    color: hsl(var(--muted-foreground));
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .dg-tool:hover {
+    background: hsl(var(--accent));
+    color: hsl(var(--accent-foreground));
+  }
+
+  .dg-tool:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 1px;
+  }
+
+  .dg-tool svg {
+    width: 0.95rem;
+    height: 0.95rem;
+  }
+
+  .dg-zoom-img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 78vh;
+    margin: 0 auto;
+    object-fit: contain;
+    border-radius: calc(var(--radius) - 2px);
+  }
+
+  /* ---------- 正文标题锚点 ---------- */
+  .dg-prose h2,
+  .dg-prose h3 {
+    position: relative;
+  }
+
+  .dg-anchor {
+    margin-left: 0.4rem;
+    font-weight: 400;
+    color: hsl(var(--primary));
+    text-decoration: none;
+    opacity: 0;
+    transition: opacity 0.18s ease;
+  }
+
+  .dg-prose h2:hover .dg-anchor,
+  .dg-prose h3:hover .dg-anchor,
+  .dg-anchor:focus-visible {
+    opacity: 1;
+  }
+
+  /* ---------- 代码块复制按钮 ---------- */
+  .dg-prose pre.hljs {
+    position: relative;
+  }
+
+  .dg-copy {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.65rem;
+    height: 1.65rem;
+    padding: 0;
+    border: 1px solid hsl(var(--border));
+    border-radius: calc(var(--radius) - 4px);
+    background: hsl(var(--background) / 0.92);
+    color: hsl(var(--muted-foreground));
+    cursor: pointer;
+    opacity: 0;
+    transform: translateY(-2px);
+    transition: opacity 0.18s ease, transform 0.18s ease, color 0.18s ease,
+      border-color 0.18s ease;
+  }
+
+  .dg-prose pre.hljs:hover .dg-copy,
+  .dg-copy:focus-visible,
+  .dg-copy.is-copied {
+    opacity: 1;
+    transform: none;
+  }
+
+  .dg-copy:hover {
+    color: hsl(var(--foreground));
+    background: hsl(var(--accent));
+  }
+
+  .dg-copy svg {
+    width: 0.8rem;
+    height: 0.8rem;
+  }
+
+  .dg-copy .dg-copy-check {
+    display: none;
+  }
+
+  .dg-copy.is-copied {
+    color: hsl(var(--primary));
+    border-color: hsl(var(--primary) / 0.5);
+  }
+
+  .dg-copy.is-copied .dg-copy-icon {
+    display: none;
+  }
+
+  .dg-copy.is-copied .dg-copy-check {
+    display: inline;
+  }
+
+  /* ---------- 本页目录指示条 ---------- */
+  .dg-toc-indicator {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 2px;
+    border-radius: 2px;
+    background: hsl(var(--primary));
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.24s cubic-bezier(0.2, 0.7, 0.2, 1),
+      height 0.24s cubic-bezier(0.2, 0.7, 0.2, 1), opacity 0.18s ease;
+  }
+
+  /* ---------- 页头导航胶囊 ---------- */
+  .dg-header {
+    transition: box-shadow 0.28s ease, background-color 0.28s ease,
+      border-color 0.28s ease;
+  }
+
+  .dg-nav-pill {
+    position: absolute;
+    top: 0.25rem;
+    bottom: 0.25rem;
+    left: 0;
+    width: 0;
+    border-radius: calc(var(--radius) - 2px);
+    background: hsl(var(--accent));
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1),
+      width 0.3s cubic-bezier(0.2, 0.7, 0.2, 1), opacity 0.2s ease;
+  }
+
+  /* ---------- 返回顶部 ---------- */
+  .dg-back-to-top {
+    position: fixed;
+    right: 1.25rem;
+    bottom: 1.5rem;
+    z-index: 40;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    border: 1px solid hsl(var(--border));
+    border-radius: 9999px;
+    background: hsl(var(--background) / 0.9);
+    backdrop-filter: blur(6px);
+    color: hsl(var(--muted-foreground));
+    box-shadow: 0 6px 18px -8px rgb(15 23 42 / 0.35);
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+    pointer-events: none;
+    transition: opacity 0.24s ease, transform 0.24s ease,
+      background-color 0.2s ease, color 0.2s ease;
+  }
+
+  .dg-back-to-top.is-visible {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+
+  .dg-back-to-top:hover {
+    color: hsl(var(--foreground));
+    background: hsl(var(--accent));
+  }
+
+  .dg-back-to-top:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
+  /* ---------- 首页 Hero 入场与背景光斑 ---------- */
+  .dg-hero-glow {
+    position: absolute;
+    inset: -20% -10%;
+    pointer-events: none;
+    background-image: radial-gradient(
+        38% 42% at 22% 30%,
+        hsl(var(--primary) / 0.1) 0%,
+        transparent 70%
+      ),
+      radial-gradient(34% 38% at 78% 26%, hsl(var(--primary) / 0.08) 0%, transparent 72%),
+      radial-gradient(46% 44% at 58% 88%, hsl(var(--primary) / 0.06) 0%, transparent 70%);
+    animation: dg-drift 26s ease-in-out infinite alternate;
+  }
+
+  @keyframes dg-drift {
+    from {
+      transform: translate3d(-2%, -1%, 0) scale(1);
+    }
+    to {
+      transform: translate3d(2%, 1.5%, 0) scale(1.06);
+    }
+  }
+
+  @keyframes dg-fade-up {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 14px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .dg-fade-up {
+    animation: dg-fade-up 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+    animation-delay: var(--dg-delay, 0ms);
+  }
+
+  @keyframes dg-item-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 4px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* 搜索结果的轻微 stagger */
+  .dg-stagger-item {
+    animation: dg-item-in 0.24s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+
+  /* ---------- 滚动渐显（武装后才隐藏初始态） ---------- */
+  .reveal-armed .js-reveal {
+    transition: opacity 0.5s cubic-bezier(0.2, 0.7, 0.2, 1),
+      transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .reveal-armed .js-reveal:not(.is-shown) {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+}
+
+/* 触屏没有悬停：工具条常显，避免点不到 */
+@media (hover: none) {
+  .dg-tools,
+  .dg-copy {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 打印：内容一律可见 */
+@media print {
+  .reveal-armed .js-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .dg-tools,
+  .dg-copy,
+  .dg-progress,
+  .dg-back-to-top,
+  .dg-nav-pill {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dg-fade-up,
+  .dg-stagger-item,
+  .dg-hero-glow,
+  .dg-tools,
+  .dg-copy,
+  .dg-back-to-top,
+  .dg-toc-indicator,
+  .dg-nav-pill,
+  .dg-header,
+  .reveal-armed .js-reveal {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .reveal-armed .js-reveal:not(.is-shown) {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* ==========================================================================
+   正文排版：行内代码胶囊、表格横向滚动容器
+   ========================================================================== */
+@layer components {
+  /* 长标识符 / 长链接在窄屏只在放不下时断行，避免整页横向溢出 */
+  .dg-prose {
+    overflow-wrap: break-word;
+  }
+
+  /* 行内代码：去掉 Typography 默认的反引号伪元素，改成浅底胶囊（pre 里的 code 也一并去掉） */
+  .dg-prose code::before,
+  .dg-prose code::after {
+    content: none;
+  }
+
+  .dg-prose code:not(pre code) {
+    padding: 0.125em 0.3em;
+    border-radius: 5px;
+    background: hsl(var(--muted));
+    font-size: 0.875em;
+    /* 只在真的放不下时断行，避免长标识符撑破窄屏 */
+    overflow-wrap: break-word;
+  }
+
+  /* 标记过的代码符号（由符号核对脚本核对过在代码里存在）：下方一道虚线，与普通行内代码区分 */
+  .dg-prose code.dg-symbol {
+    border-bottom: 1px dashed hsl(var(--primary) / 0.55);
+  }
+
+  /* 表格：自己滚自己的，页面整体不横向溢出 */
+  .dg-prose .dg-table {
+    margin: 1.75rem 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dg-prose .dg-table > table {
+    width: max-content;
+    min-width: 100%;
+    margin: 0;
+    border-collapse: collapse;
+    font-size: 0.875em;
+    table-layout: auto;
+  }
+
+  /* 清掉 Typography 的默认表格框线，换成浅底表头 + 行间细线 + 斑马行 */
+  .dg-prose .dg-table tr {
+    border: 0;
+  }
+
+  .dg-prose .dg-table :is(th, td) {
+    padding: 0.5em 0.75em;
+    border: 0;
+    vertical-align: top;
+    overflow-wrap: break-word;
+  }
+
+  .dg-prose .dg-table thead th {
+    background: hsl(var(--muted));
+    font-weight: 600;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .dg-prose .dg-table tbody tr + tr {
+    border-top: 1px solid hsl(var(--border));
+  }
+
+  .dg-prose .dg-table tbody tr:nth-child(even) {
+    background: hsl(var(--muted) / 0.45);
+  }
+}
+
+/* ==========================================================================
+   主题切换控件：三档（跟随系统 / 浅色 / 深色）
+   ========================================================================== */
+@layer components {
+  .dg-theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid hsl(var(--border));
+    border-radius: calc(var(--radius) - 2px);
+    background: hsl(var(--muted) / 0.7);
+  }
+
+  .dg-theme-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 0;
+    border-radius: calc(var(--radius) - 4px);
+    background: transparent;
+    color: hsl(var(--muted-foreground));
+    cursor: pointer;
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+
+  .dg-theme-btn > svg {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+
+  .dg-theme-btn:hover {
+    background: hsl(var(--accent));
+    color: hsl(var(--accent-foreground));
+  }
+
+  .dg-theme-btn.is-active {
+    background: hsl(var(--primary));
+    color: hsl(var(--primary-foreground));
+  }
+
+  .dg-theme-btn:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 1px;
+  }
+}
+
+/* ==========================================================================
+   深色：把写死的阴影色换成深色值（其余颜色都走 CSS 变量，自动跟随）
+   ========================================================================== */
+@layer components {
+  html.dark .dg-prose .dg-figure {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+  }
+
+  html.dark .dg-prose .dg-figure:hover {
+    box-shadow: 0 14px 36px -18px rgb(0 0 0 / 0.72);
+  }
+
+  html.dark .dg-tools {
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+  }
+
+  html.dark .dg-back-to-top {
+    box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.7);
+  }
+
+  /* 图示外框在深色下融进页面；图示本身（生成器那份）暂时仍是浅色 */
+  html.dark .dg-prose .dg-figure,
+  html.dark .dg-prose .dg-figure .dg-stage {
+    background: hsl(var(--card));
+  }
+
+  html.dark .dg-prose .dg-figure .dg-stage {
+    border-color: hsl(var(--border));
+  }
+}
+
+/* ==========================================================================
+   代码高亮：深色用 github-dark 调色板（浅色仍由 highlight.js/styles/github.css 提供）
+   ========================================================================== */
+@layer components {
+  html.dark .hljs {
+    color: #c9d1d9;
+  }
+
+  /* github.css 给 .hljs 白底，深色下探不过它（同权重在前）；这里改成与行内代码同一层的 muted 底 */
+  html.dark .dg-prose pre.hljs {
+    background: hsl(var(--muted));
+  }
+
+  html.dark .hljs-doctag,
+  html.dark .hljs-keyword,
+  html.dark .hljs-meta .hljs-keyword,
+  html.dark .hljs-template-tag,
+  html.dark .hljs-template-variable,
+  html.dark .hljs-type,
+  html.dark .hljs-variable.language_ {
+    color: #ff7b72;
+  }
+
+  html.dark .hljs-title,
+  html.dark .hljs-title.class_,
+  html.dark .hljs-title.class_.inherited__,
+  html.dark .hljs-title.function_ {
+    color: #d2a8ff;
+  }
+
+  html.dark .hljs-attr,
+  html.dark .hljs-attribute,
+  html.dark .hljs-literal,
+  html.dark .hljs-meta,
+  html.dark .hljs-number,
+  html.dark .hljs-operator,
+  html.dark .hljs-selector-attr,
+  html.dark .hljs-selector-class,
+  html.dark .hljs-selector-id,
+  html.dark .hljs-variable {
+    color: #79c0ff;
+  }
+
+  html.dark .hljs-meta .hljs-string,
+  html.dark .hljs-regexp,
+  html.dark .hljs-string {
+    color: #a5d6ff;
+  }
+
+  html.dark .hljs-built_in,
+  html.dark .hljs-symbol {
+    color: #ffa657;
+  }
+
+  /* 注释比 github-dark 的 #8b949e 提亮一点，深色底上仍有 4.5:1 */
+  html.dark .hljs-code,
+  html.dark .hljs-comment,
+  html.dark .hljs-formula {
+    color: #9aa4b0;
+  }
+
+  html.dark .hljs-name,
+  html.dark .hljs-quote,
+  html.dark .hljs-selector-pseudo,
+  html.dark .hljs-selector-tag {
+    color: #7ee787;
+  }
+
+  html.dark .hljs-subst {
+    color: #c9d1d9;
+  }
+
+  html.dark .hljs-section {
+    color: #58a6ff;
+    font-weight: 700;
+  }
+
+  html.dark .hljs-bullet {
+    color: #f2cc60;
+  }
+
+  html.dark .hljs-emphasis {
+    font-style: italic;
+  }
+
+  html.dark .hljs-strong {
+    font-weight: 700;
+  }
+
+  html.dark .hljs-addition {
+    color: #aff5b4;
+    background-color: #033a16;
+  }
+
+  html.dark .hljs-deletion {
+    color: #ffdcd7;
+    background-color: #67060c;
+  }
+}
+
+/* ==========================================================================
+   横向滚动容器：滚动条跟着主题走；可横向滚动的表格给出可见焦点
+   ========================================================================== */
+@layer components {
+  .dg-prose pre,
+  .dg-prose .dg-table,
+  .dg-zoom-stage {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+
+  .dg-prose pre::-webkit-scrollbar,
+  .dg-prose .dg-table::-webkit-scrollbar,
+  .dg-zoom-stage::-webkit-scrollbar {
+    height: 8px;
+    width: 8px;
+  }
+
+  .dg-prose pre::-webkit-scrollbar-track,
+  .dg-prose .dg-table::-webkit-scrollbar-track,
+  .dg-zoom-stage::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .dg-prose pre::-webkit-scrollbar-thumb,
+  .dg-prose .dg-table::-webkit-scrollbar-thumb,
+  .dg-zoom-stage::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: hsl(var(--border));
+  }
+
+  .dg-prose .dg-table:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+    border-radius: calc(var(--radius) - 2px);
+  }
+
+  /* 放大对话框里内联的图示副本 */
+  .dg-zoom-stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    max-height: 80vh;
+    overflow: auto;
+    border-radius: calc(var(--radius) - 2px);
+  }
+
+  .dg-zoom-stage > svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 76vh;
+    margin: 0 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 放大副本直接停在终态，不播入场与 SMIL */
+  .dg-zoom-stage svg.dg * {
+    animation-delay: 0s !important;
+    animation-duration: 1ms !important;
+  }
+}

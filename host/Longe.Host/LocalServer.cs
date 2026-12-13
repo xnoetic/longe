@@ -1,0 +1,174 @@
+using System.Net;
+using System.Text.Json;
+using Longe.Core;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+
+namespace Longe.Host;
+
+internal static class LocalServer
+{
+    internal sealed record Exchange(string? Ticket);
+
+    internal static IResult Error(string code, int status) =>
+        Results.Json(new { code }, statusCode: status);
+
+    internal static WebApplication Create(LocalAccess access)
+    {
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            Args = [], ContentRootPath = AppContext.BaseDirectory, EnvironmentName = "Local"
+        });
+        // This local process has exactly one endpoint. It must not obey inherited URL, proxy or
+        // Kestrel configuration from a parent project, nor log credentials or user content.
+        builder.Configuration.Sources.Clear();
+        builder.Logging.ClearProviders();
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            options.AddServerHeader = false;
+            options.Limits.MaxRequestBodySize = 1024 * 1024;
+            options.Listen(IPAddress.Loopback, 0);
+        });
+        builder.Services.ConfigureHttpJsonOptions(options =>
+        {
+            options.SerializerOptions.PropertyNameCaseInsensitive = false;
+            options.SerializerOptions.RespectRequiredConstructorParameters = true;
+            options.SerializerOptions.AllowDuplicateProperties = false;
+            options.SerializerOptions.NumberHandling = DevelopmentProfile.Json.NumberHandling;
+            options.SerializerOptions.UnmappedMemberHandling = DevelopmentProfile.Json.UnmappedMemberHandling;
+        });
+        var app = builder.Build();
+
+        app.Use(async (context, next) =>
+        {
+            var request = context.Request;
+            var response = context.Response;
+            response.Headers.CacheControl = "no-store";
+            response.Headers["Referrer-Policy"] = "no-referrer";
+            response.Headers["X-Content-Type-Options"] = "nosniff";
+            response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+            response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+            response.Headers["Content-Security-Policy"] =
+                "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; " +
+                "img-src 'self' data:; connect-src 'self'; frame-src 'self'; worker-src 'none'; " +
+                "frame-ancestors 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
+            var endpoint = "127.0.0.1:" + context.Connection.LocalPort;
+            var origin = request.Headers.Origin.ToString();
+            if (request.Host.Value != endpoint || context.Connection.RemoteIpAddress is not { } remote ||
+                !IPAddress.IsLoopback(remote) || (origin.Length > 0 && origin != "http://" + endpoint))
+            {
+                await Error("INVALID_TARGET", 403).ExecuteAsync(context);
+                return;
+            }
+            if (request.Path.StartsWithSegments("/api"))
+            {
+                var path = request.Path.Value!.TrimEnd('/').ToLowerInvariant();
+                var isUi = request.Headers["X-Longe-Client"] == "ui";
+                var isPost = HttpMethods.IsPost(request.Method);
+                var invalidOrigin = isPost && isUi && origin != "http://" + endpoint;
+                var invalidBody = isPost && !request.HasJsonContentType();
+                if (invalidOrigin || invalidBody || (path == "/api/session" ?
+                    !isUi || !isPost : !access.Authorize(request)))
+                {
+                    await Error("UNAUTHORIZED", 401).ExecuteAsync(context);
+                    return;
+                }
+            }
+            try
+            {
+                await next(context);
+            }
+            catch (HostError failure) when (!response.HasStarted)
+            {
+                await Error(failure.Code, failure.HttpStatus).ExecuteAsync(context);
+            }
+            catch (Exception ex) when (!response.HasStarted &&
+                ex is BadHttpRequestException or JsonException or IOException or InvalidOperationException or UnauthorizedAccessException)
+            {
+                var badInput = ex is BadHttpRequestException or JsonException;
+                await Error(badInput ? "BAD_INPUT" : "UNAVAILABLE", badInput ? 400 : 503).ExecuteAsync(context);
+            }
+        });
+
+        foreach (var phase in new[] { "live", "startup", "ready" })
+        {
+            app.MapGet("/health/" + phase, (HttpRequest request) => Results.Json(new
+            {
+                ok = true,
+                environment = "development",
+                instance = access.Instance,
+                version = typeof(LocalServer).Assembly.GetName().Version?.ToString(3),
+                revision = Environment.GetEnvironmentVariable("LONGE_REVISION") ?? "unversioned",
+                proof = phase == "live" ? access.Proof(request.Headers["X-Longe-Challenge"].ToString()) : null
+            }));
+        }
+        app.MapGet("/api/whoami", (HttpRequest request) => Results.Json(new
+        {
+            subject = "local-owner", environment = "development", instance = access.Instance,
+            client = access.Authorize(request, ownerOnly: true) ? "lg" : "ui"
+        }));
+        app.MapPost("/api/ticket", (HttpRequest request) =>
+        {
+            if (!access.Authorize(request, ownerOnly: true)) return Error("UNAUTHORIZED", 403);
+            var ticket = access.Issue();
+            return ticket == null ? Error("UNAVAILABLE", 429) : Results.Json(new { ticket });
+        });
+        app.MapPost("/api/session", (Exchange input) =>
+        {
+            var session = access.Exchange(input.Ticket);
+            return session == null ? Error("UNAUTHORIZED", 401) : Results.Json(new { session });
+        });
+        app.MapPost("/api/shutdown", (HttpContext context) =>
+        {
+            if (!access.Authorize(context.Request, ownerOnly: true)) return Error("UNAUTHORIZED", 403);
+            context.Response.OnCompleted(() =>
+            {
+                app.Lifetime.StopApplication();
+                return Task.CompletedTask;
+            });
+            return Results.Json(new { ok = true });
+        });
+
+        // Explicit allowlist. Never serve the profile, file paths, package directory or raw app scripts.
+        // The browser preserves the one-use fragment while following this same-origin redirect.
+        app.MapGet("/", () => Results.Redirect("/apps"));
+        var webRoot = Path.Combine(AppContext.BaseDirectory, "web");
+        foreach (var (route, file, mime) in new[]
+        {
+
+            ("/apps", "index.html", "text/html; charset=utf-8"),
+            ("/mark.svg", "mark.svg", "image/svg+xml"),
+            ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
+            ("/shell.css", "shell.css", "text/css; charset=utf-8"),
+            ("/errors.json", "errors.json", "application/json; charset=utf-8")
+        })
+        {
+            var path = Path.Combine(webRoot, file);
+            if (!File.Exists(path)) throw new IOException("Incomplete local host.");
+            app.MapGet(route, () => Results.File(path, mime));
+        }
+        return app;
+    }
+
+    internal static async Task RunAsync(WebApplication app, LocalAccess access, string home)
+    {
+        await app.StartAsync();
+        try
+        {
+            var bound = app.Services.GetRequiredService<IServer>().Features
+                .Get<IServerAddressesFeature>()!.Addresses.Single();
+            var uri = new Uri(bound);
+            if (uri.Scheme != "http" || uri.Host != "127.0.0.1" || uri.Port < 1024)
+                throw new InvalidOperationException("Unexpected listener.");
+            DevelopmentProfile.Store(home, DevelopmentProfile.Endpoint,
+                new { port = uri.Port, instance = access.Instance });
+            await app.WaitForShutdownAsync();
+        }
+        finally
+        {
+            File.Delete(Path.Combine(home, DevelopmentProfile.Endpoint));
+            await app.StopAsync();
+        }
+    }
+}

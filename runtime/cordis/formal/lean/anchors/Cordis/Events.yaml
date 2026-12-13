@@ -1,0 +1,97 @@
+model: Cordis/Events.lean
+reviewedAt: 4766dd0aa50bdc30ead0105bce7ecbc328d47d08
+anchors:
+- symbol: Cordis.EventService.Add
+  pathHint: src/Cordis/Events.cs
+  role: transition
+  claims:
+  - feedAll_append
+  - feedAll_done
+  assumptions:
+  - prepend-inserts-before-first-hook-of-same-event
+  normalizedSignatureHash: sha256:7a21c9c4df8aa06c0bc7a42860590d9dba5cfe6da029dabd13c328c3bbaec649
+  normalizedBodyHash: sha256:47fbbf4170826679a9042a9e9604df018f05866a7a799570d7381c4f77805d0c
+  referencedSymbolsHash: sha256:d09050bcef6154810373d06b5ba912fedf60ff24045a746ca963fcd4955d01d2
+  disposition: mapped
+- symbol: Cordis.EventService.Snapshot
+  pathHint: src/Cordis/Events.cs
+  role: guard
+  claims:
+  - feedAll_done
+  assumptions:
+  - visibility-filter-evaluated-once-before-dispatch
+  normalizedSignatureHash: sha256:179a773dbdcaaed8d8424e300d470fd4b0c995de72de8153edbbcd148f75e65b
+  normalizedBodyHash: sha256:381e87624cb143291bdcc2b95fa02d1c21c303217904aeb201f7abf31770ff22
+  referencedSymbolsHash: sha256:5def6aecb0c3d7b8b939fcbf3c8d01af28a17f2d89fc4b5c3a0a0752672d2066
+  disposition: mapped
+- symbol: Cordis.EventService.EmitCoreAsync
+  pathHint: src/Cordis/Events.cs
+  role: transition
+  claims:
+  - feedAll_append
+  assumptions:
+  - sequential-dispatch-propagates-first-listener-exception
+  normalizedSignatureHash: sha256:8056fab97670cc8bfdf082c68016b17c06947ae68102f9cea8a44cad43f0e3a1
+  normalizedBodyHash: sha256:d2403f550a8f074f205a3a4658bce50cde60808b5dababb0a270f4c627e06f93
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.EventService.Hook.TryClaimOnce
+  pathHint: src/Cordis/Events.cs
+  role: guard
+  claims:
+  - legacy_once_double_fire
+  assumptions:
+  - atomic-compare-exchange-prevents-concurrent-once-double-fire
+  normalizedSignatureHash: sha256:b65bdbc11437d41e75af9104bde4223fa57a52076116cf24ae7255cd70f96cb1
+  normalizedBodyHash: sha256:286ec025b4d2c7e5627eb27aadd7787ea087274c53b2fc38c73668c8be32d3a8
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.EventService.IsBailed
+  pathHint: src/Cordis/Events.cs
+  role: guard
+  claims:
+  - feedAll_done
+  assumptions:
+  - bail-hits-on-non-null-and-non-false
+  normalizedSignatureHash: sha256:3c5ca9775790fc988e4668be4a61bd53fb2bc5fcdeb24336935cb863114cf52c
+  normalizedBodyHash: sha256:8b86111121573e028899bde0360183a5ba0636bfc323b6ff7ad00f47b6e7c912
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.EventService.WaterfallAsync(Context?, string, Func<ValueTask<TResult>>, object?[])
+  pathHint: src/Cordis/Events.cs
+  role: guard
+  claims:
+  - wf_terminal_at_most_once
+  - wf_fixed_double_next_rejected
+  - wf_fixed_no_skip
+  - f003_terminal_reruns
+  assumptions:
+  - each-listener-invocation-receives-a-single-use-per-position-continuation-claimed-by-interlocked-exchange
+  normalizedSignatureHash: sha256:33cd062f495dc45314bca8b0c3d266a25ebbf85c9269fbaf98c293cd8b670689
+  normalizedBodyHash: sha256:6be27c1d997b01f5b8bc65f5103ea5db876fc36163b9783a978ed27f5926bef4
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.EventService.TryClaim
+  pathHint: src/Cordis/Events.cs
+  role: guard
+  claims:
+  - removal_prevents_claim
+  - removal_continues_dispatch
+  assumptions:
+  - delivery-claim-precedes-user-code
+  normalizedSignatureHash: sha256:f3fe3a8c398cecfe1d0dd510b0f5aff24b2ddce39a3ae0e415d072aefbf038f0
+  normalizedBodyHash: sha256:e29c02a2dddd3f4b8509eb9d511c78d16d992fff822e13489080066375abd9d9
+  referencedSymbolsHash: sha256:5def6aecb0c3d7b8b939fcbf3c8d01af28a17f2d89fc4b5c3a0a0752672d2066
+  disposition: mapped
+- symbol: Cordis.EventService.Remove
+  pathHint: src/Cordis/Events.cs
+  role: transition
+  claims:
+  - stale_callback_before_removal_fix
+  - removal_prevents_claim
+  assumptions:
+  - retirement-is-idempotent-on-the-exact-hook
+  normalizedSignatureHash: sha256:d5ec0c971d05af0a896d076019022e1ab19ca6ce8b3a3519645a1ad6dfa626da
+  normalizedBodyHash: sha256:d157d98dafbe33b0620b39ec279dd6c8540a3143c9fb58706e55a9b6c1369274
+  referencedSymbolsHash: sha256:5def6aecb0c3d7b8b939fcbf3c8d01af28a17f2d89fc4b5c3a0a0752672d2066
+  disposition: mapped

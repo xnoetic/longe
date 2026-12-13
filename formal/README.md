@@ -1,0 +1,79 @@
+# 形式化验证
+
+这个目录是一条能独立跑通的链路：Lean 4 模型 → 性质定理 → 生成向量文件 → 在真实实现上回放 → 公理审计 → 一条门禁命令。
+
+它检查的是「实现是否忠于已选定的意义」，不能替人判断概念对不对。能说的话只有三句：模型的性质成立；在这些向量上模型与实现一致；没覆盖的路径不保证。不能说「已验证安全」。
+
+## 命令
+
+本项目通过 calltable 运行。下面列出验证机在本目录下调用的组成命令。
+
+| 做什么 | 命令 |
+| --- | --- |
+| 门禁：跑完全部检查，结论只有通过或不通过 | `gate/formal-gate.sh` |
+| 只构建模型和证明 | `lake build` |
+| 重新生成向量（写到 `vectors/`） | `lake exe vectors` |
+| 只跑回放测试 | `dotnet test dotnet/Formal.Replay.Tests` |
+| 门禁脚本自己的测试 | `python3 tests/test_formal_gate.py`、`tests/gate-selftest.sh` |
+
+## 目录
+
+| 路径 | 内容 |
+| --- | --- |
+| `lakefile.lean`、`lean-toolchain`、`lake-manifest.json` | Lean 工程。工具链钉死，不依赖第三方包，构建不联网 |
+| `Formal.lean`、`Formal/` | 库入口和模型。`VectorKit.lean` 是向量框架，`ExhaustiveDomain.lean` 是有限域的穷尽证书，其余每个模型两个文件 |
+| `Vectors.lean` | 向量生成入口，`manifest` 里每个模型一行 |
+| `AxiomAudit.lean` | 公理审计，每条定理一行 |
+| `vectors/` | 生成出来并提交的向量文件，一个模型一个 |
+| `gate/` | 门禁脚本、检查用的 Python、`native_decide` 白名单 |
+| `dotnet/Formal.Vectors/` | 向量加载器，回放测试用它读向量 |
+| `dotnet/Formal.Replay.Tests/` | 回放测试和加载器的契约测试 |
+| `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9 的决策模型、十二条性质与向量生成器 |
+| `tests/` | 门禁脚本的单元测试和自测 |
+
+## 加一个模型
+
+以应用的启停和安装为例。下面用 `<模型>` 代表模型名，例如 `Host`。
+
+顺序是先模型、后实现：第 1 到 5 步在写实现之前做，映射表先只写对应的规则编号，等实现有了再补全；第 6 步的回放要等实现写好。门禁不接受没证完的定理，还没证完的性质先留在分支上。
+
+1. **模型**：`Formal/<模型>.lean`，命名空间 `Formal.<模型>`。
+   - 头注释两节。「实现到模型的映射表」：实现里的每个函数对应模型里的哪个定义。「方向前提」：模型成立要靠哪些前提，哪些输入或路径不在模型里。
+   - 至少一条独立的性质定理（当且仅当、子集、不交、单调之类）。把函数定义展开一遍不算。
+   - 修缺陷时，把旧算法也写成一个定义，加一条「旧算法失败、新算法通过」的证词。
+   - 不写 `private theorem`，审计文件引用不到它。
+2. **向量清单**：`Formal/<模型>Vectors.lean`。每条向量用 `vec` 构造，期望值由模型算出，不手写；文件末尾定义 `vectorFile`，文件名用 `<模型的短横线写法>-vectors.json`。输入域有限且小的操作，用 `exhaustiveVectors` 覆盖整个域，写法见 `Formal/ExhaustiveDomain.lean` 的头注释。
+3. **登记**：`Formal.lean` 加这两个文件的 `import`；`Vectors.lean` 加向量清单的 `import`，并在 `manifest` 里加一行。
+4. **审计**：`AxiomAudit.lean` 给每条定理加一行 `#print axioms <定理全名>`。
+5. **生成**：`lake exe vectors`，把 `vectors/` 下新出现的文件一起提交。
+6. **回放测试**：照 `HostFormalVectorTests` 写。用 `FormalVectors.Load(文件名, op)` 取向量，逐条在真实实现上跑，断言结果等于向量里的期望值；再断言文件里的每个 op 都被回放了。回放测试写在别的测试项目里时，那个项目要引用 `Formal.Vectors`，并把项目路径加进 `gate/formal-gate.sh` 的 `REPLAY_TESTS`。
+7. **跑门禁**：`gate/formal-gate.sh`，最后一行是 `formal gate: pass` 才算完成。
+
+`native_decide` 只用于具体反例（缺陷证词、见证），用了要把定理全名加进 `gate/axiom-whitelist.txt`。
+
+## 门禁查什么
+
+| 环节 | 拦住什么 |
+| --- | --- |
+| 构建 | 模型或证明编不过。`Formal/` 下还没被引用的文件也会编 |
+| 向量连续生成两次 | 两次的输出不是逐字节相同 |
+| 与 `vectors/` 比较 | 改了模型或向量清单却没有重新生成；`vectors/` 里多了或少了文件 |
+| 公理审计 | 定理依赖 Lean 三条标准公理（`propext`、`Quot.sound`、`Classical.choice`）以外的公理，包括 `sorry` 带来的 `sorryAx` |
+| 源码检查 | `sorry`、`admit`、`axiom`、`unsafe`、`opaque`、`extern`、`implemented_by` 等写法；白名单以外的 `native_decide`；没有审计条目的定理；`private theorem`；白名单里已经不存在的定理名；向量文件不是 `{"vectors":[{"op":…,"name":…,…}]}` 这一种形状，或者同一个文件里 `op` 加 `name` 重复 |
+| 回放测试 | 实现与向量不一致；一条测试都没跑；有测试被跳过。结论读测试结果文件，不只看退出码 |
+
+向量生成到临时目录再比较，门禁不改动工作区，也不依赖 git。
+
+门禁不查这几样，要靠写模型的人：概念本身对不对；定理是不是被悄悄改弱了；有没有该建模却没建模的逻辑。定理名是用正则从源码里认出来的，`theorem` 要写在行首（前面可以有属性和修饰符）。
+
+## 向量在哪里找
+
+加载器从测试的输出目录往上找，第一个含有标志文件的目录当作根，再接上向量目录的相对路径。默认的标志文件是 `lean-toolchain`，相对路径是 `vectors`，对应回放测试放在本目录里的情况。回放测试放在别处时，改 `dotnet/Formal.Vectors/Formal.Vectors.csproj` 里的 `FormalRootMarker` 和 `FormalVectorsPath`（例如仓库根的解决方案文件名和 `formal/vectors`），或者用环境变量 `FORMAL_VECTORS_DIR` 直接给出向量目录。
+
+## Longe Host 的覆盖范围
+
+从仓库根通过 `ct run verify` 在 Linux 组执行。仅核对模型时用 `ct run model`，调度与取证见 [AGENTS](../AGENTS.md)。模板的预订示例已移出项目。
+
+- [模型](Formal/Host.lean)针对 [R-1 至 R-5](../semantics/host/03-rules.md)。八条性质分别覆盖停用或移除后的任意次重启、Agent 无权变更安装、准入所需全部证据、失败升级保持原状态、新代次排除旧实例、执行要求和待核对时禁止再次执行。
+- [向量](vectors/host-vectors.json)覆盖 7 项启动判定、240 项状态与操作者组合、32 项准入证据组合和 32 项请求判定。回放直接调用 [Lifecycle](../host/Longe.Core/Lifecycle.cs) 的函数。独立验收数据另由 [SemanticExamples](../tests/Longe.Host.Tests/SemanticExamples.cs) 读取。
+- 证明的前提是 Host 正确提供了身份、签名、摘要、兼容性、就绪和记录事实。密码学实现、原子换文件、并发互斥和跨进程行为需要[集成证据](../docs/m1-verification.md)。R-6 的只读性质通过副作用计数验证。

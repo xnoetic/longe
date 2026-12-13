@@ -1,6 +1,6 @@
 # 项目词表
 
-跨模块共享的概念。具体状态、代次和回执见[宿主词表](https://github.com/xnoetic/longe/blob/feat/m1-host-bootstrap/semantics/host/01-glossary.md)。
+跨模块共享的概念。具体状态、代次和回执见[宿主词表](host/01-glossary.md)。
 
 | 编号 | 词 | 定义 | 区分与反例 |
 | --- | --- | --- | --- |

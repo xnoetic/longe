@@ -1,0 +1,57 @@
+/**
+ * Theme bootstrap row for the browser's pre-plugin interval. Each index
+ * render embeds the current durable built-in preference and content font size.
+ * Head CSS colors the document canvas before script execution; the body script
+ * installs the palette selector and font size that the client presenters adopt.
+ */
+
+import type { IndexInjection } from '@longe/host-webserver'
+import { DEFAULT_FONT_SIZE, DEFAULT_PREFERENCE, type ThemePreference } from './theme-settings.ts'
+
+// Wax is the shipped canvas authority. Keep the bootstrap row byte-for-byte
+// aligned with client-ui-themes/registry.json so the pre-plugin paint and the
+// resolved token palette never flash between two whites or two dark grays.
+export const WAX_CANVAS = Object.freeze({ light: '#FBF9F7', dark: '#171312' })
+const LIGHT_BACKGROUND = WAX_CANVAS.light
+const DARK_BACKGROUND = WAX_CANVAS.dark
+
+/** CSS that colors the document canvas before any script executes. */
+function bootThemeStyle(preference: ThemePreference): string {
+  const light = `:root{color-scheme:light}body{background-color:${LIGHT_BACKGROUND};--longe-boot-bg:${LIGHT_BACKGROUND}}`
+  const dark = `:root{color-scheme:dark}body{background-color:${DARK_BACKGROUND};--longe-boot-bg:${DARK_BACKGROUND}}`
+  if (preference === 'light') return light
+  if (preference === 'dark') return dark
+  return `${light}@media(prefers-color-scheme:dark){${dark}}`
+}
+
+/** Build the body script that installs the palette selector and content size. */
+function bootThemeBodyScript(preference: ThemePreference, fontSize: number): string {
+  return `(() => {
+  const preference = ${JSON.stringify(preference)}
+  const systemDark = preference === 'system'
+    && typeof matchMedia !== 'undefined'
+    && matchMedia('(prefers-color-scheme: dark)').matches
+  const dark = preference === 'dark' || systemDark
+  document.documentElement.dataset.longeThemeSource = preference
+  document.body.toggleAttribute('data-longe-dark-theme', dark)
+  document.body.style.setProperty('--longe-content-font-size', ${JSON.stringify(`${fontSize}px`)})
+})()`
+}
+
+/**
+ * Theme bootstrap rows: head CSS colors the document canvas before
+ * first paint, then the body script installs the palette selector and font
+ * size before the shell mount and module script.
+ * @param preference - Current Host-backed built-in preference.
+ * @param fontSize - Current Host-backed content font size in px.
+ * @returns head and body script rows in execution order.
+ */
+export function bootThemeInjections(
+  preference: ThemePreference = DEFAULT_PREFERENCE,
+  fontSize: number = DEFAULT_FONT_SIZE,
+): IndexInjection[] {
+  return [
+    { kind: 'style', text: bootThemeStyle(preference) },
+    { kind: 'script', placement: 'body', text: bootThemeBodyScript(preference, fontSize) },
+  ]
+}

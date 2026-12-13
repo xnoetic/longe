@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\Cordis.Hmr\Cordis.Hmr.csproj" />
+    <ProjectReference Include="..\Cordis.Loader\Cordis.Loader.csproj" />
+    <ProjectReference Include="..\Cordis.Scripting\Cordis.Scripting.csproj" />
+    <ProjectReference Include="..\Cordis.Supervision\Cordis.Supervision.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cordis.Console.Tests" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <ConsoleWebRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../web/'))</ConsoleWebRoot>
+  </PropertyGroup>
+  <Target Name="BuildConsoleClient" BeforeTargets="BeforeBuild">
+    <Exec Command="node scripts/build.mjs" WorkingDirectory="$(ConsoleWebRoot)"
+          EnvironmentVariables="LONGE_WEB_PREBUILT=$(LONGE_WEB_PREBUILT);LONGE_WEB_FORCE_BUILD=$(LONGE_WEB_FORCE_BUILD)" />
+    <!-- 精确清单指向不可变快照；后续并发 force 构建不能改动 Csc 正在读取的字节。 -->
+    <ReadLinesFromFile File="$(ConsoleWebRoot).longe-build/console-artifacts.txt">
+      <Output TaskParameter="Lines" ItemName="ConsoleArtifact" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <EmbeddedResource Include="@(ConsoleArtifact)">
+        <LogicalName>$([System.Text.RegularExpressions.Regex]::Replace($([System.String]::Copy('%(FullPath)').Replace('\', '/')), '^.*/artifacts/[0-9a-f]{64}/', ''))</LogicalName>
+      </EmbeddedResource>
+    </ItemGroup>
+  </Target>
+
+</Project>

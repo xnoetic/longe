@@ -2,7 +2,7 @@
 
 [产品首页](../README.md) · [构建顺序](build-order.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
 
-**M1 的第一屏是应用管理。** Longe Host 运行应用，并让用户从一个稳定的界面管理它们。M2 的 Agent 工作台承担会话和创作。两者具备独立入口。下文沿着完整产品的用户路径说明目标，当前进度见[看板](https://github.com/xnoetic/longe/blob/feat/m1-host-bootstrap/docs/board.md)。
+**M1 的第一屏是应用管理。** Longe Host 运行应用，并让用户从一个稳定的界面管理它们。M2 的 Agent 工作台承担会话和创作。两者具备独立入口。下文沿着完整产品的用户路径说明目标，当前进度见[看板](board.md)。
 
 ## 三个人如何用同一套产品
 
@@ -12,7 +12,7 @@
 | 作者 | 在工作台里做一次术语访谈，写反例和验收，构建带签名的应用包，把链接发给第一个用户。 | 可以换下载地址、独立发布版本。新增权限会明确显示，作者无法静默扩大权限。 |
 | 第三方商店经营者 | 用同样的包格式发布自己的商店，帮助用户比较和发现应用。 | 商店可被替换。用户卸载商店，已经安装的应用仍能独立使用。 |
 
-**工作台负责开始工作，开放分发决定如何添加能力，语义软件设计帮助人把想法做成应用。** 完整产品默认只随附 Agent 工作台。M1 没有随附应用。应用栏、角落面板与独立管理页的视觉依据见[交互原型](https://docs.xnoetic.com/longe-cordis-demo/)和[管理页设计](https://github.com/xnoetic/longe/blob/feat/m1-host-bootstrap/semantics/host/05-ui.md)。原型数据与授权均为演示。
+**工作台负责开始工作，开放分发决定如何添加能力，语义软件设计帮助人把想法做成应用。** 完整产品默认只随附 Agent 工作台。M1 没有随附应用。应用栏、角落面板与独立管理页的视觉依据见[交互原型](https://docs.xnoetic.com/longe-cordis-demo/)和[管理页设计](../semantics/host/05-ui.md)。原型数据与授权均为演示。
 
 ## 谁做决定，谁存数据
 
@@ -46,10 +46,10 @@ M4 后，M5 与首个写作应用可并行。成圣验证全屏和存档，Xenda
 
 | 任务 | 团队在哪里核对 |
 | --- | --- |
-| 先问清楚 | [项目词表](../semantics/glossary.md)、[宿主场景](../semantics/host/02-scenarios.md)和[待裁定问题](https://github.com/xnoetic/longe/blob/feat/m1-host-bootstrap/semantics/host/open-questions.md)。不通过猜测填补产品含义。 |
-| 再决定 | [规则](https://github.com/xnoetic/longe/blob/feat/m1-host-bootstrap/semantics/host/03-rules.md)、状态规格和独立验收样例。涉及状态、权限和拒绝分支先建 Lean 模型。 |
+| 先问清楚 | [项目词表](../semantics/glossary.md)、[宿主场景](../semantics/host/02-scenarios.md)和[待裁定问题](../semantics/host/open-questions.md)。不通过猜测填补产品含义。 |
+| 再决定 | [规则](../semantics/host/03-rules.md)、状态规格和独立验收样例。涉及状态、权限和拒绝分支先建 Lean 模型。 |
 | 动手和验证 | 每个改动关联合适的 Issue。通过 calltable 运行真实实现、模型向量回放和公理审计，按结果文件报告。 |
-| 交付证据 | [进度](https://github.com/xnoetic/longe/blob/feat/m1-host-bootstrap/semantics/host/progress.md)驱动看板，GitHub Issues 跟踪工作，PR 关联提交和验证。不能从 Issue 关闭或单元测试通过推断整个场景已验收。 |
+| 交付证据 | [进度](../semantics/host/progress.md)驱动看板，GitHub Issues 跟踪工作，PR 关联提交和验证。不能从 Issue 关闭或单元测试通过推断整个场景已验收。 |
 
 ## M1 的第一条可运行路径
 

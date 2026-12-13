@@ -1,0 +1,104 @@
+model: Cordis/Activation.lean
+reviewedAt: d07118d19a02d49d8c55bdcb9cb45104552be664
+anchors:
+- symbol: Cordis.Registry.Track
+  pathHint: src/Cordis/Registry.cs
+  role: transition
+  claims:
+  - remove_repends_running_dependent
+  assumptions:
+  - registry-gate-serializes-dependency-graph-mutations
+  normalizedSignatureHash: sha256:ad941776fb8670c30cf00b2a12878fd5634115c31fc9f9d308a6440c054831ae
+  normalizedBodyHash: sha256:d648721ebe53c7596a209863445a4aae27c8daaf953637a88ab04e70e2a8a7dc
+  referencedSymbolsHash: sha256:67898b74455baf3024e864a7c5f77b3aba0a4b30ba4e8675ab86003ff0b791a2
+  disposition: mapped
+- symbol: Cordis.Registry.PrepareSatisfiedPluginsLocked
+  pathHint: src/Cordis/Registry.cs
+  role: transition
+  claims:
+  - isPublished_filter_self
+  assumptions:
+  - plugin-activates-iff-all-required-services-published
+  - disposed-parent-scope-or-handle-skipped-before-activation
+  normalizedSignatureHash: sha256:6057a408edb4f2343d951ddb6c2a3be6ad3d8ffb61682764959b00ccd2d96361
+  normalizedBodyHash: sha256:b306517b389fffc9ccc1af2e89a49e23738f34dd85788e3f862085d9347f7b08
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Registry.RemoveRegistrationAsync
+  pathHint: src/Cordis/Registry.cs
+  role: transition
+  claims:
+  - removeRegistration_published
+  - remove_repends_running_dependent
+  assumptions:
+  - removing-service-deactivates-dependents-back-to-pending
+  normalizedSignatureHash: sha256:5c2c1dd848011837240fc766acf7e96949cbd03e99beaafdfb755f2aaf38ba39
+  normalizedBodyHash: sha256:fc2a1d5992da914e441b0f5607cc7402c65058112aef13c67c5ef18ffc79239f
+  referencedSymbolsHash: sha256:e99d34445f10b0df264d9fa63995dc11448b18ef33cda191e0265ae20403a815
+  disposition: mapped
+- symbol: Cordis.Registry.SetOwnedAsync
+  pathHint: src/Cordis/Registry.cs
+  role: transition
+  claims:
+  - remove_repends_running_dependent
+  - issue1002_counterexample_nested_inject_throws_disposed
+  - issue1002_fixed_converges_without_disposed
+  - setOwnedRestartTargetsFixed_excludes_descendants
+  assumptions:
+  - updating-published-service-restarts-active-dependents
+  - nested-descendant-handles-inside-restarting-ancestor-scopes-are-not-independently-restarted
+  normalizedSignatureHash: sha256:c274dc1a089c5adc21082908364bad6ad4f13e8f7f231068acffff57050f06d6
+  normalizedBodyHash: sha256:f535724aa06365b2849374c59bc260a3d3c9f393525906111a48662c225fd80b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Registry.SnapshotRuntimeLocked
+  pathHint: src/Cordis/Registry.cs
+  role: guard
+  claims:
+  - flatMap_snd_map
+  - mem_map_fst
+  assumptions:
+  - missing-services-projected-from-unsatisfied-inject-keys
+  normalizedSignatureHash: sha256:c2c12183597112f397d8b645f4b87199874a5b5b3554e9212289cfdeeda85941
+  normalizedBodyHash: sha256:106adbe840a72117fe794cc611e0cce890a7acba57470ad67f1ce6ad6e252912
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.PluginHandle.Activate
+  pathHint: src/Cordis/PluginHandle.cs
+  role: guard
+  claims:
+  - simulateScheduledRestart_guarded_never_throws_disposed
+  assumptions:
+  - entry-guard-skips-activation-if-parent-scope-is-disposed
+  - boolean-model-combines-skip-and-fork-failure-classification-not-a-proof-that-fork-never-throws
+  - assumes-cleanup-success-other-plugin-errors-and-liveness-are-out-of-scope
+  normalizedSignatureHash: sha256:ab8a883556a8607fb8165fd134559480b23ed586925e1adcc11810090fdb24ea
+  normalizedBodyHash: sha256:eb9d5b44ab63731da3916a27ac8c997e1d22139e9fb7e00d5c3996385314e87a
+  referencedSymbolsHash: sha256:73a496377694335a1992c308d48f2c0edfb8f7c643c6fbca0f4cdb92e4242a64
+  disposition: mapped
+- symbol: Cordis.PluginHandle.ReconcileAsync
+  pathHint: src/Cordis/PluginHandle.cs
+  role: guard
+  claims:
+  - simulateScheduledRestart_guarded_never_throws_disposed
+  assumptions:
+  - parent-disposal-rechecked-after-awaited-cleanup-before-activation
+  - boolean-model-combines-skip-and-fork-failure-classification-not-a-proof-that-fork-never-throws
+  - assumes-cleanup-success-other-plugin-errors-and-liveness-are-out-of-scope
+  normalizedSignatureHash: sha256:5d5ea28f06a0656587f05157c2413e90beb2f46fc840937c2900685c3349d544
+  normalizedBodyHash: sha256:38c378f7e1161a87e7d2320c5cd60e62b91277bb5edd292f83f21f85a1b016a0
+  referencedSymbolsHash: sha256:21b54c50cbc1647e5fb526112c7441f03c2874d1cd18b98e31ea06cf262d8687
+  disposition: mapped
+- symbol: Cordis.PluginHandle.ApplySafely
+  pathHint: src/Cordis/PluginHandle.cs
+  role: guard
+  claims:
+  - simulateScheduledRestart_guarded_never_throws_disposed
+  assumptions:
+  - only-fork-stage-exact-context-objectdisposed-with-handle-or-parent-retired-is-expected-cancellation
+  - boolean-model-combines-skip-and-fork-failure-classification-not-a-proof-that-fork-never-throws
+  - assumes-cleanup-success-other-plugin-errors-and-liveness-are-out-of-scope
+  normalizedSignatureHash: sha256:b17036041905641a7d4866de957767eefd6abb7013d8f64f057a66d135727f52
+  normalizedBodyHash: sha256:324af6950b1f1d1f0418164ff77651035ec3c1d47216a282df220fd77094a81a
+  referencedSymbolsHash: sha256:73a496377694335a1992c308d48f2c0edfb8f7c643c6fbca0f4cdb92e4242a64
+  disposition: mapped

@@ -1,0 +1,118 @@
+model: Cordis/ScopeLifecycleLocks.lean
+reviewedAt: 27277a8c140f95cda004b4a9817bd7fc90032ac8
+anchors:
+- symbol: Cordis.Context.Plugin(IPlugin, PluginMountPolicy, object?)
+  pathHint: src/Cordis/Context.cs
+  role: transition
+  claims:
+  - apply_outside_chain_never_conflicts
+  assumptions:
+  - reconcile-starts-after-register-effect-returns-so-plugin-code-runs-outside-the-scope-chain
+  normalizedSignatureHash: sha256:2e7611f1a555f750e3e0b7bdcd055b6c183928748bf72d83a47870da287009d3
+  normalizedBodyHash: sha256:4d0a1bb843dcca2362accac04f2bbd733674b00d818c17f86e25f1148517212b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.EffectScope.TryRunWhileHierarchyActive(Action)
+  pathHint: src/Cordis/EffectScope.cs
+  role: transition
+  claims:
+  - apply_inside_chain_always_conflicts
+  assumptions:
+  - apply-path-holds-the-root-to-owner-scope-chain-whose-root-is-shared-with-any-sibling-registration
+  normalizedSignatureHash: sha256:2a887d18bd2e1684a91caca83b053931b82a3a00d96214bf9d4c6b467251c3f2
+  normalizedBodyHash: sha256:1eacb170f9845cd16da895c3dddfc9c63fa636e88e8605ca5f523b55c3e8354a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.LockOrder.AssertPluginCodeAllowed
+  pathHint: src/Cordis/LockOrder.cs
+  role: guard
+  claims:
+  - plugin_code_rejected_while_holding_a_chain
+  - plugin_code_allowed_without_any_scope_lock
+  assumptions:
+  - thread-local-held-stack-mirrors-the-set-of-held-scope-gates
+  normalizedSignatureHash: sha256:a98d449992c5cd87b53ca74c3b867b75ccc81b3fe8279bbd4abcdd4f5a214259
+  normalizedBodyHash: sha256:257c1be96ae69f4b01c2c69bdb6d78605f59175819fb007d0bf245bf48444c4a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Registry.Track
+  pathHint: src/Cordis/Registry.cs
+  role: transition
+  claims:
+  - legacy_stale_pending_after_terminal_resurfaces
+  - new_track_delegate_drops_stale_pending
+  assumptions:
+  - the-start-delegate-may-run-after-an-unmount-finished-so-its-outside-gate-pending-precheck-is-stale
+  normalizedSignatureHash: sha256:ad941776fb8670c30cf00b2a12878fd5634115c31fc9f9d308a6440c054831ae
+  normalizedBodyHash: sha256:d648721ebe53c7596a209863445a4aae27c8daaf953637a88ab04e70e2a8a7dc
+  referencedSymbolsHash: sha256:67898b74455baf3024e864a7c5f77b3aba0a4b30ba4e8675ab86003ff0b791a2
+  disposition: mapped
+- symbol: Cordis.PluginHandle.EmitStatus
+  pathHint: src/Cordis/PluginHandle.cs
+  role: transition
+  claims:
+  - legacy_stale_pending_after_terminal_resurfaces
+  - new_stale_pending_after_terminal_is_dropped
+  - new_rejects_every_nonterminal_after_terminal
+  - new_trace_no_resurface
+  - new_trace_terminal_absorbs_phase
+  - new_lifecycle_trace_no_resurface
+  - new_lifecycle_trace_terminal
+  assumptions:
+  - decision-and-enqueue-happen-under-the-state-gate-and-delivery-happens-outside-every-cordis-family-lock
+  - abstracted-monitor-fairness-task-scheduling-and-status-listeners
+  normalizedSignatureHash: sha256:6f7a2ff909ab18c447fc41e31bc0dc70a8de13d69fe3348f15c876e87488d28f
+  normalizedBodyHash: sha256:2f409e927e842d6bf798d70fec29be47a7cd0142df50b3bc1f4b7ffbb4d3ad7d
+  referencedSymbolsHash: sha256:73a496377694335a1992c308d48f2c0edfb8f7c643c6fbca0f4cdb92e4242a64
+  disposition: mapped
+- symbol: Cordis.PluginHandle.EnqueueStatusLocked
+  pathHint: src/Cordis/PluginHandle.cs
+  role: transition
+  claims:
+  - new_rejects_pending_after_disposal_started
+  - emit_preserves_invariant
+  - trace_preserves
+  - delivery_reach_inv
+  assumptions:
+  - enqueue-and-phase-write-share-the-state-gate-so-enqueue-order-is-decision-order
+  normalizedSignatureHash: sha256:602e4f81b80dcab296003c5f298932ca706842d20d8a2e7fc7fd74eb8ac99301
+  normalizedBodyHash: sha256:5d6647815959750dafa4a3f3a4749d96215e4aa8bcfc8a0a0643592e14436dd8
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.PluginHandle.DrainStatusQueue
+  pathHint: src/Cordis/PluginHandle.cs
+  role: transition
+  claims:
+  - new_trace_preserves_invariant
+  - delivery_fixed_at_most_one_drainer
+  - delivery_fixed_order
+  - delivery_fixed_rejects_stale_reset
+  - delivery_legacy_two_drainers_reachable
+  - delivery_legacy_order_breaks
+  assumptions:
+  - single-drainer-fifo-delivery-emits-exactly-the-enqueued-facts-in-order
+  - the-drainer-flag-is-only-reset-under-the-queue-gate-or-on-the-exception-path
+  - enqueue-vs-become-drainer-and-take-vs-dispatch-are-modelled-as-separate-steps
+  normalizedSignatureHash: sha256:9d2e5c5a1abfb7e483dac5f7e1bfa8aa65b7a9cedcf9d578192ff2ec6a5dd601
+  normalizedBodyHash: sha256:9b05af886789e4abb3d1f5e86b95041c992b32f6f843b2e97cb328903df71332
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.Context.OwnEffect
+  pathHint: src/Cordis/Context.cs
+  role: transition
+  claims:
+  - legacy_publish_holds_the_caller_chain
+  - fixed_publish_holds_no_gate
+  - both_orders_register_cleanup_before_publish
+  - legacy_own_effect_publish_nests_a_sibling_chain
+  - fixed_own_effect_publish_takes_no_gate
+  - sibling_publish_witness
+  - fixed_publish_after_cleanup_started_leaks_nothing
+  - fixed_publish_before_cleanup_keeps_the_resource
+  assumptions:
+  - publish-actions-often-register-another-contexts-effects-so-the-cut-must-not-host-them
+  - the-post-publish-disposed-recheck-supplies-the-race-safety-that-the-cut-used-to-provide
+  normalizedSignatureHash: sha256:59a3b3712d328bbec5f100891c88c310aa60f4643ddeeaf4b4c30831b3eb6c83
+  normalizedBodyHash: sha256:6c711d1d3e89d8bf8f051c010d3dfd6cfd65d854f0552fb5b3fdd3d2978d0a9b
+  referencedSymbolsHash: sha256:f572700f7e712a282183e182d3c6a77b50d75c2161bd27089c81c6ac37ceda8e
+  disposition: mapped
