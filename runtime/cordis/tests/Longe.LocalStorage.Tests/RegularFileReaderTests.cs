@@ -16,7 +16,7 @@ public sealed class RegularFileReaderTests : IDisposable
             BoundedPathRead.ReadFileAsync(_root, link, 4).AsTask());
         Assert.Equal(LocalPathSecurityFailure.ReparsePointTarget, failure.Failure);
     }
-    private readonly string _root = OwnerOnlyTempDirectory.Create("longe-regular-read-");
+    private readonly string _root = OwnerOnlyTempDirectory.Create("rr-");
 
     [Fact]
     public async Task Reads_regular_file_without_tightening_permissions()
