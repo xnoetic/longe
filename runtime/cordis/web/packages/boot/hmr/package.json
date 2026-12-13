@@ -32,8 +32,7 @@
     "@longe/cordis": "workspace:~",
     "@longe/cordis-plugin-loader": "workspace:~",
     "@longe/cordis-plugin-include": "workspace:~",
-    "@longe/app-boot": "workspace:*",
-    "@longe/cmdline": "workspace:*"
+    "@longe/app-boot": "*"
   },
   "dependencies": {
     "@babel/code-frame": "^7.29.0",
@@ -49,9 +48,11 @@
     "@longe/cordis-plugin-timer": "workspace:~",
     "@longe/cordis": "workspace:~",
     "@longe/cordis-plugin-loader": "workspace:~",
-    "@longe/cordis-plugin-include": "workspace:~",
-    "@longe/app-boot": "workspace:*",
-    "@longe/cmdline": "workspace:*",
-    "@longe/atomic-write": "workspace:*"
+    "@longe/cordis-plugin-include": "workspace:~"
+  },
+  "peerDependenciesMeta": {
+    "@longe/app-boot": {
+      "optional": true
+    }
   }
 }

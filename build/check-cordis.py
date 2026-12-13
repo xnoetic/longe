@@ -30,8 +30,12 @@ REVIEWED = {
     "web/vendor/cordis/src/utils.ts":
         "302b2cc00df92cb3b91cd29fc1f8627730d65f4bd0f5614505f01c4ad16767af",
     # Translate nested entries, reload and isolation onto the new lifecycle. Preserve overlay and literal fixes.
+    "web/packages/boot/hmr/package.json":
+        "2ca9aa3a77d4ed63a8d1c27430282afa5a0172e32a0536846fd25bc57f67906a",
+    "web/packages/boot/hmr/tsconfig.json":
+        "eeea3137a668db3b7bb884e72117c9bb745ab747351ea1e6fe2268775c4c98d0",
     "web/packages/boot/hmr/src/index.ts":
-        "fa9c242373246857833b70ecd295db528b12c310b4747935b8643abb784f5eb1",
+        "606bf760bf1abf3ef6ce83a2606374bf06b27a79871a196917a09bdee851b120",
     "web/vendor/include/package.json":
         "657daa49cd62b733cae3bae2f1f48f161321e9ab657aad409c497ede84899981",
     "web/vendor/include/src/index.ts":

@@ -22,12 +22,6 @@
     },
     {
       "path": "../../../vendor/schemastery"
-    },
-    {
-      "path": "../app-boot"
-    },
-    {
-      "path": "../cmdline"
     }
   ]
 }
