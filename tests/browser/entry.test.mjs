@@ -60,7 +60,9 @@ async function pageWithTicket(context,ticket,expected) {
 const text = (page,selector,expected) => page.waitForFunction(
   ([sel,needle]) => document.querySelector(sel)?.textContent.includes(needle),[selector,expected],{timeout:12000})
 const row = (page,name) => page.locator('#list article').filter({has:page.getByRole('heading',{name,exact:true})})
-const frame = page => page.frameLocator('#surface iframe')
+// A-35. Parked and side documents stay mounted. Locate the visible main document explicitly.
+const frame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
+const beside = page => page.frameLocator('#surface .appPane[data-slot="side"]:not([hidden]) iframe')
 const menu = (page,name) => row(page,name).getByRole('button',{name:'管理'+name}).click()
 const dialogAction = (page,name) => page.locator('#modal').getByRole('button',{name,exact:true}).click()
 const fact = (page,label) => page.locator('#body > dl').getByText(label,{exact:true})
@@ -150,7 +152,7 @@ async function install(page,path,name,first=false) {
 async function openNote(page) {
   await row(page,'随记').getByRole('button',{name:'打开'}).click()
   const app = frame(page)
-  await app.getByText('已打开',{exact:true}).waitFor()
+  await app.locator('textarea:enabled').waitFor()
   return app.locator('textarea')
 }
 async function writeNote(page,body) {
@@ -264,7 +266,8 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   const initialLoads = managementReads.length
   await writeNote(page,'第一章')
   await row(page,'待办').getByRole('button',{name:'打开'}).click()
-  assert.equal(await page.locator('iframe').getAttribute('sandbox'),'allow-scripts')
+  assert.deepEqual(await page.locator('#surface iframe').evaluateAll(items=>items.map(f=>f.getAttribute('sandbox'))),
+    ['allow-scripts','allow-scripts'])
   await frame(page).getByText('已打开',{exact:true}).waitFor()
   await frame(page).getByLabel('新待办').fill('一件独立的事')
   await frame(page).getByRole('button',{name:'添加'}).click()
@@ -442,7 +445,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),afterPeer)
   await b.close()
   await editor.bringToFront()
-  await text(editor,'#note','请复制')
+  await text(editor,'#surface .appPane:not([hidden]) .pageWarning','请复制')
   assert.equal(await draft.inputValue(),'尚未保存')
   await draft.evaluate(async () => {
     const signal = window.Longe.signal
@@ -1089,4 +1092,219 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
     noProject:true,emptyAfterCancel:true,installReceipts:installed.receiptCount,externalRequests,
     preservedDisabled:true,restoredAfterEnable:true}
   writeFileSync(join(report,'prepared.json'),JSON.stringify(evidence,null,2)+'\n')
+})
+
+test('A-34..36 / multiple pages retain drafts, resize and stop independently', {timeout:120000}, async t => {
+  assert.ok(chrome)
+  mkdirSync(report,{recursive:true})
+  const dir = mkdtempSync(join(tmpdir(),'longe-workspace-'))
+  const {run,take} = launcher(dir)
+  const browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  let running = false
+  t.after(async () => {
+    try { await browser.close() }
+    finally {
+      if (running) run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  const {origin} = run('./desktop/Longe.command')
+  running = true
+  const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'})
+  context.setDefaultTimeout(10000)
+  let outside = 0, opens = 0, actions = 0
+  const errors = []
+  context.on('page',p=>p.on('pageerror',e=>errors.push(e.name)))
+  await context.route('**/*',route=>{
+    const url = new URL(route.request().url())
+    if (url.origin!==origin) { outside++;return route.abort() }
+    if (url.pathname.startsWith('/api/open/')) opens++
+    if (url.pathname==='/api/actions') actions++
+    return route.continue()
+  })
+  const page = await pageWithTicket(context,take(),'#first')
+  const at = selector => page.locator(selector)
+  const click = selector => at(selector).click()
+  const image = async name => {
+    await geometry(page)
+    await page.screenshot({path:join(report,'workspace-'+name+'.png'),animations:'disabled'})
+  }
+  const [notes,tasks] = run('./lg','data','seed','--write').files
+  await install(page,notes,'随记',true)
+  await install(page,tasks,'待办')
+  await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
+  await click('#runtime')
+  await click('#manage')
+  assert.equal(await at('#surface iframe').count(),0)
+  assert.equal(opens,0)
+  await image('management-1440')
+
+  const saved = '周五 · 第一次内测\n\n上午整理邀请名单，下午把试用包交给第一批朋友。'
+  const draft = saved+'\n\n重点观察\n他们在写东西时，能不能顺手记下待办？\n切回来的时候，刚才写的字还在吗？'
+  const next = '约好下次访谈时间'
+  await (await openNote(page)).fill(saved)
+  await frame(page).locator('#save').click()
+  await frame(page).getByText('已保存',{exact:true}).waitFor()
+  await frame(page).getByLabel('正文').fill(draft)
+  await click('#toggleSide')
+  await at('#sideChoices').getByRole('button',{name:'选择待办并排打开'}).click()
+  const todo = beside(page).getByLabel('新待办')
+  await beside(page).getByText('已打开',{exact:true}).waitFor()
+  for (const name of ['整理邀请名单','准备试用包','汇总访谈记录']) {
+    await todo.fill(name)
+    await todo.press('Enter')
+    await beside(page).getByRole('checkbox',{name:'完成 '+name}).waitFor()
+  }
+  await todo.fill(next)
+  await click('#sideTitle')
+  const main = '#surface .appPane[data-slot="main"]:not([hidden])'
+  const side = '#surface .appPane[data-slot="side"]:not([hidden])'
+  const pair = async () => {
+    assert.equal(await frame(page).getByLabel('正文').inputValue(),draft)
+    assert.equal(await todo.inputValue(),next)
+    assert.ok(await at(main).isVisible() && await at(side).isVisible())
+  }
+  await pair()
+  await image('pair-1440')
+  await click('#promote')
+  assert.equal(await frame(page).getByLabel('新待办').inputValue(),next)
+  assert.equal(await beside(page).getByLabel('正文').inputValue(),draft)
+  await click('#promote')
+  await click('#hideSide')
+  assert.equal(await at('#toggleSide').getAttribute('aria-expanded'),'false')
+  assert.equal(await at(side).count(),0)
+  await click('#toggleSide')
+  await click('#manage')
+  assert.ok(await at('#library').isVisible() && await at(side).isVisible())
+  await click('#runtime')
+  assert.ok(await at('#health').isVisible() && await at(side).isVisible())
+  await at('#pinned .appLink').getByText('随记',{exact:true}).click()
+  await pair()
+  assert.equal(opens,2)
+  await click('#pickSide')
+  await at('#sideChoices').getByRole('button',{name:'选择资料摘录并排打开'}).click()
+  await beside(page).getByLabel('正文').fill('另一份摘录')
+  await at('#pinned').getByRole('button',{name:'在辅助栏打开待办'}).click()
+  await pair()
+  assert.equal(await at('#surface iframe').count(),3)
+  await click('#toggleNav')
+  assert.equal(await at('#rail').isVisible(),false)
+  await click('#toggleNav')
+
+  const measure = async id => Number(await at('#'+id+'Grip').getAttribute('aria-valuenow'))
+  async function drag(id,dx,dy,growth) {
+    const before = await measure(id)
+    const {x,y,width,height} = await at('#'+id+'Grip').boundingBox()
+    await page.mouse.move(x+width/2,y+height/2)
+    await page.mouse.down()
+    await page.mouse.move(x+width/2+dx,y+height/2+dy,{steps:6})
+    await page.mouse.up()
+    assert.equal(await measure(id),before+growth)
+  }
+  await drag('nav',32,0,32)
+  await drag('side',-36,0,36)
+  await at('#navGrip').press('ArrowRight')
+  await at('#sideGrip').press('ArrowLeft')
+  assert.equal(await measure('nav'),268)
+  assert.equal(await measure('side'),408)
+  await click('#arrange')
+  await at('#settings').waitFor()
+  await image('layout-1440')
+  const left = async selector => (await at(selector).boundingBox()).x
+  await click('#navPosition [data-dock="right"]')
+  assert.ok(await left(main)<await left(side) && await left(side)<await left('#rail'))
+  await click('#sidePosition [data-dock="left"]')
+  assert.ok(await left(side)<await left(main) && await left(main)<await left('#rail'))
+  await click('#togglePages')
+  await page.keyboard.press('Escape')
+  assert.ok(!await at('#opened').isVisible() && await at('#showPages').isVisible())
+  await click('#showPages')
+  await at('#pageList').getByRole('button',{name:'关闭随记的页面'}).click()
+  await dialogAction(page,'取消')
+  await pair()
+  await click('#arrange')
+  await click('#focusMode')
+  assert.ok(!await at('#workbar').isVisible() && !await at('#rail').isVisible())
+  assert.ok(await at(main).isVisible() && !await at(side).isVisible())
+  await image('focus-1440')
+  await click('#leaveFocus')
+  await pair()
+  await image('reversed-1440')
+  await click('#arrange')
+  await click('#togglePages')
+  await page.keyboard.press('Escape')
+  await at('#opened').getByRole('button',{name:'关闭资料摘录的页面'}).click()
+  await dialogAction(page,'关闭页面')
+  assert.equal(await at('#surface iframe').count(),2)
+  assert.equal(opens,3)
+  const managementChanges = actions
+  await pair()
+
+  for (const width of [1120,940,939,760,759,390,320]) {
+    await page.setViewportSize({width,height:844})
+    await page.waitForFunction(width => document.querySelector('#layout').classList.contains('stack')===(width<760)
+      && document.querySelector('#rail').hidden===(width<940),width)
+    await pair()
+    await geometry(page)
+    const a = await at(main).boundingBox(), b = await at(side).boundingBox()
+    if (width<760) {
+      assert.ok(a.y+a.height<=b.y && a.width>=width-2 && b.width>=width-2)
+    } else assert.ok(a.width>=392 && b.width>=304 && b.x+b.width<=a.x)
+    if ([1120,390].includes(width)) await image('pair-'+width)
+    if (width===390) {
+      await drag('side',0,-30,30)
+      await at('#sideGrip').press('ArrowUp')
+      assert.equal(await measure('side'),372)
+      await click('#toggleNav')
+      await image('drawer-390')
+      await page.keyboard.press('Escape')
+      assert.equal(await at('#toggleNav').getAttribute('aria-expanded'),'false')
+      await click('#showPages')
+      await at('#pageList').getByRole('button',{name:'随记',exact:true}).click()
+    }
+  }
+  await page.setViewportSize({width:1440,height:900})
+  await at('#navGrip').waitFor()
+  await pair()
+  assert.equal(await measure('nav'),268)
+  assert.equal(await measure('side'),408)
+  assert.equal(actions,managementChanges)
+  assert.equal(opens,3)
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('longe:layout:1'))),{
+    nav:'right',side:'left',navWidth:268,sideWidth:408,sideHeight:372,rail:true,tabs:true})
+
+  // An app that has no visible pane still receives its stop. Other apps keep working.
+  await click('#manage')
+  await menu(page,'随记')
+  await dialogAction(page,'停用')
+  await approve(page,'停用')
+  await text(page,'#opened','已停止')
+  assert.equal(await page.frameLocator('iframe[title="随记"]').locator('textarea')
+    .evaluate(()=>window.Longe.signal.aborted),true)
+  await at('#opened .placeName').filter({hasText:'随记'}).click()
+  await pair()
+  await at(main+' .pageWarning').waitFor()
+  await todo.press('Enter')
+  await beside(page).getByRole('checkbox',{name:'完成 '+next}).waitFor()
+  await page.reload()
+  await row(page,'随记').waitFor()
+  assert.equal(await at('#surface iframe').count(),0)
+  assert.equal(await measure('nav'),268)
+  assert.equal(await at('#layout').getAttribute('data-side'),'left')
+  await click('#arrange')
+  await click('#resetLayout')
+  assert.equal(await measure('nav'),224)
+  assert.equal(await at('#layout').getAttribute('data-nav'),'left')
+  await page.evaluate(()=>localStorage.setItem('longe:layout:1','{'))
+  await page.reload()
+  await row(page,'随记').waitFor()
+  assert.equal(await measure('nav'),224)
+  assert.equal(opens,3)
+  assert.equal(outside,0)
+  assert.deepEqual(errors,[])
+  writeFileSync(join(report,'layout.json'),JSON.stringify({
+    pass:true,tests:1,failed:0,opens,externalRequests:outside,retainedDrafts:2,
+    independentStop:true,resizable:true,keyboard:true,sameEdge:true,stacked:true,
+    preferencesOnly:true,focusRestored:true,minimumWidth:320
+  },null,2))
 })

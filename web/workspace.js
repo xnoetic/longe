@@ -1,0 +1,234 @@
+// A-34/35. Layout owns geometry only. It never opens an app or reads an application frame.
+const byId = id => document.getElementById(id)
+const storageKey = 'longe:layout:1'
+const defaults = Object.freeze({nav:'left',side:'right',navWidth:224,sideWidth:360,
+  sideHeight:330,rail:true,tabs:true})
+const clamp = (n,min,max) => Math.max(min,Math.min(max,n))
+
+function preferences() {
+  const clean = {...defaults}
+  try {
+    const raw = JSON.parse(localStorage.getItem(storageKey))
+    for (const id of ['nav','side']) if (['left','right'].includes(raw?.[id])) clean[id] = raw[id]
+    for (const id of ['rail','tabs']) if (typeof raw?.[id] === 'boolean') clean[id] = raw[id]
+    for (const id of ['navWidth','sideWidth','sideHeight'])
+      if (Number.isInteger(raw?.[id]) && raw[id] >= 144 && raw[id] <= 1024) clean[id] = raw[id]
+  } catch { /* Storage may be unavailable. The window still works. */ }
+  return clean
+}
+
+function describe(button,label,icon) {
+  button.title = label
+  button.setAttribute('aria-label',label)
+  if (icon) button.querySelector('use').setAttribute('href','#i-'+icon)
+}
+
+export function createLayout(onSide,onPages) {
+  const root = byId('layout'), settings = byId('settings'), rail = byId('rail')
+  const navButton = byId('toggleNav'), sideButton = byId('toggleSide')
+  let pref = preferences(), side = false, focus = false, drawer = false, overlay = false
+  let drag, stack = false
+  const sizes = {}
+  function save() {
+    try { localStorage.setItem(storageKey,JSON.stringify(pref)) } catch { /* Memory only. */ }
+  }
+  function placeMenu() {
+    if (!settings.matches(':popover-open')) return
+    const rect = byId('arrange').getBoundingClientRect()
+    const x = clamp(rect.right-settings.offsetWidth,8,innerWidth-settings.offsetWidth-8)
+    settings.style.left = x+'px'
+    settings.style.top = Math.min(rect.bottom+6,innerHeight-settings.offsetHeight-8)+'px'
+  }
+  function measure(id,visible,size,min,max,dock,vertical = false) {
+    const grip = byId(id+'Grip'), range = byId(id+'Range')
+    const name = id === 'nav' ? '应用栏' : '辅助栏'
+    const field = id+(vertical ? 'Height':'Width')
+    sizes[id] = {field,min,max,size,vertical,sign:vertical || dock==='right' ? -1:1}
+    grip.hidden = !visible
+    grip.dataset.edge = vertical ? 'bottom':dock
+    const label = name+(vertical ? '高度':'宽度')
+    grip.setAttribute('aria-label',label)
+    grip.setAttribute('aria-orientation',vertical ? 'horizontal':'vertical')
+    grip.setAttribute('aria-valuemin',min)
+    grip.setAttribute('aria-valuemax',max)
+    grip.setAttribute('aria-valuenow',size)
+    grip.setAttribute('aria-valuetext',size+' 像素')
+    grip.title = '拖动调整'+label+'，双击恢复默认'
+    byId(id+'Measure').hidden = !visible
+    range.setAttribute('aria-label',label)
+    range.min = min
+    range.max = max
+    range.value = size
+    byId(id+'Size').value = size+' px'
+    const buttons = byId(id+'Position')
+    buttons.hidden = vertical || (id==='nav' && overlay)
+    buttons.closest('fieldset').hidden = buttons.hidden && !visible
+    for (const b of buttons.children) b.setAttribute('aria-pressed',String(b.dataset.dock===dock))
+  }
+  function arrange() {
+    const width = document.documentElement.clientWidth, height = window.innerHeight
+    stack = width < 760
+    const shown = side && !focus
+    // A narrow window borrows the navigation space without erasing the last desktop sizes.
+    overlay = stack || (shown && width < 940)
+    if (!overlay || focus) drawer = false
+    const nav = !focus && (overlay ? drawer : pref.rail)
+    const railShown = nav && !overlay, sideShown = shown && !stack
+    const minNav = 184, minSide = 304, minMain = 392
+    // Constrain both against the actual opposite pane, including after a viewport shrink.
+    const capNav = Math.min(376,width-minMain-(sideShown?minSide:0))
+    const nw = railShown ? clamp(pref.navWidth,minNav,capNav) : 0
+    const maxSide = Math.max(minSide,Math.min(760,width-minMain-nw))
+    const sw = sideShown ? clamp(pref.sideWidth,minSide,maxSide) : 0
+    const maxNav = Math.max(minNav,Math.min(376,width-minMain-sw))
+    const minHeight = Math.min(200,Math.floor(height*.4))
+    const maxHeight = Math.max(minHeight,Math.min(720,Math.floor(height*.64),height-224))
+    const sh = stack && shown ? clamp(pref.sideHeight,minHeight,maxHeight) : 0
+    const tracks = {nav:nw+'px',side:sw+'px',main:'minmax(0,1fr)'}
+    const order = pref.side==='left' ? ['side','main'] : ['main','side']
+    if (pref.nav==='left') order.unshift('nav')
+    else order.push('nav')
+    root.style.gridTemplateColumns = order.map((k,i) =>
+      '['+(i ? order[i-1]+'-end ' : '')+k+'-start] '+tracks[k]).join(' ')+' ['+order[2]+'-end]'
+    root.style.setProperty('--side-height',Math.max(0,sh-48)+'px')
+    root.style.setProperty('--side-head',sh?'48px':'0px')
+    root.dataset.nav = pref.nav
+    root.dataset.side = pref.side
+    root.classList.toggle('stack',stack)
+    root.classList.toggle('drawer',drawer)
+    root.classList.toggle('focus',focus)
+    root.classList.toggle('show-side',shown)
+    root.classList.toggle('tabs-hidden',!pref.tabs)
+    byId('compactHint').hidden = !stack
+    byId('workbar').hidden = focus
+    byId('leaveFocus').hidden = !focus
+    byId('togglePages').setAttribute('aria-pressed',String(pref.tabs))
+    rail.hidden = !nav
+    rail.setAttribute('role',drawer ? 'dialog':'complementary')
+    if (drawer) rail.setAttribute('aria-modal','true')
+    else rail.removeAttribute('aria-modal')
+    byId('hideRail').hidden = !drawer
+    byId('shade').hidden = !drawer
+    for (const id of ['page','sideHead','sideChoices','sideGrip']) byId(id).inert = drawer
+    describe(navButton,nav?'收起应用栏':'展开应用栏',pref.nav)
+    describe(byId('hideRail'),'收起应用栏',pref.nav)
+    navButton.setAttribute('aria-expanded',String(nav))
+    describe(sideButton,shown?'收起辅助栏':'展开辅助栏',stack?'below':pref.side)
+    describe(byId('hideSide'),'收起辅助栏',stack?'below':pref.side)
+    sideButton.setAttribute('aria-expanded',String(shown))
+    measure('nav',railShown,nw||minNav,minNav,maxNav,pref.nav)
+    if (stack) measure('side',shown,sh||minHeight,minHeight,maxHeight,pref.side,true)
+    else measure('side',shown,sw||minSide,minSide,maxSide,pref.side)
+    placeMenu()
+  }
+  function changeSize(id,next,persist=true) {
+    const {field,min,max} = sizes[id]
+    pref[field] = clamp(Math.round(next),min,max)
+    arrange()
+    if (persist) save()
+  }
+  function finish() {
+    if (!drag) return
+    const {grip,pointer} = drag
+    drag = null
+    if (grip.hasPointerCapture(pointer)) grip.releasePointerCapture(pointer)
+    root.classList.remove('resizing')
+    save()
+  }
+  for (const id of ['nav','side']) {
+    const grip = byId(id+'Grip')
+    byId(id+'Range').oninput = e => changeSize(id,Number(e.target.value))
+    for (const button of byId(id+'Position').children) button.onclick = () => {
+      pref[id] = button.dataset.dock
+      save()
+      arrange()
+    }
+    grip.onpointerdown = e => {
+      if (drag || !e.isPrimary || e.button!==0) return
+      const {vertical,sign,size} = sizes[id]
+      grip.setPointerCapture(e.pointerId)
+      drag = {grip,pointer:e.pointerId,coordinate:vertical?'clientY':'clientX',
+        start:vertical?e.clientY:e.clientX,sign,size}
+      root.classList.add('resizing')
+      grip.focus({preventScroll:true})
+      e.preventDefault()
+    }
+    grip.onpointermove = e => {
+      if (drag?.grip!==grip || drag.pointer!==e.pointerId) return
+      changeSize(id,drag.size+(e[drag.coordinate]-drag.start)*drag.sign,false)
+    }
+    grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = e => {
+      if (drag?.pointer===e.pointerId) finish()
+    }
+    grip.ondblclick = () => changeSize(id,defaults[sizes[id].field])
+    grip.onkeydown = e => {
+      const {vertical,sign,size,min,max} = sizes[id]
+      const step = (e.shiftKey?40:12)*sign
+      const keys = vertical ? {ArrowUp:-step,ArrowDown:step} : {ArrowLeft:-step,ArrowRight:step}
+      const delta = keys[e.key]
+      if (delta===undefined && e.key!=='Home' && e.key!=='End') return
+      e.preventDefault()
+      changeSize(id,e.key==='Home' ? min:e.key==='End' ? max:size+delta)
+    }
+  }
+  function hideDrawer(restore=true) {
+    if (!drawer) return
+    drawer=false
+    arrange()
+    if (restore) navButton.focus()
+  }
+  function setFocus(value) {
+    focus = value
+    settings.hidePopover()
+    arrange()
+    const target = focus ? byId('leaveFocus') : byId('arrange')
+    target.focus()
+  }
+  navButton.onclick = () => {
+    if (overlay) drawer = !drawer
+    else { pref.rail = !pref.rail;save() }
+    arrange()
+    if (drawer) byId('hideRail').focus()
+  }
+  byId('shade').onclick = byId('hideRail').onclick = () => hideDrawer()
+  sideButton.onclick = () => onSide(!side)
+  byId('hideSide').onclick = () => { onSide(false);sideButton.focus() }
+  byId('togglePages').onclick = () => {
+    pref.tabs = !pref.tabs
+    save()
+    arrange()
+    onPages()
+  }
+  byId('resetLayout').onclick = () => {
+    pref = {...defaults}
+    save()
+    onSide(false)
+    onPages()
+    arrange()
+    settings.hidePopover()
+    byId('arrange').focus()
+  }
+  byId('focusMode').onclick = () => setFocus(true)
+  byId('leaveFocus').onclick = () => setFocus(false)
+  settings.addEventListener('toggle',placeMenu)
+  document.addEventListener('keydown',e => {
+    if (drawer && e.key==='Tab') {
+      const items = [...rail.querySelectorAll('button:enabled')].filter(b=>b.getClientRects().length)
+      const first = items[0], last = items.at(-1)
+      if (e.shiftKey && document.activeElement===first) { e.preventDefault();last.focus() }
+      if (!e.shiftKey && document.activeElement===last) { e.preventDefault();first.focus() }
+    }
+    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || settings.matches(':popover-open')) return
+    if (drawer) hideDrawer()
+    else if (focus) setFocus(false)
+  })
+  window.addEventListener('resize',() => { finish();arrange() })
+  window.addEventListener('blur',finish)
+  arrange()
+  return {
+    get side() { return side },
+    get tabs() { return pref.tabs },
+    showSide(value) { side=value;hideDrawer(false);arrange() },
+    dismissDrawer() { hideDrawer(false) }
+  }
+}

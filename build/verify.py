@@ -127,8 +127,10 @@ def browser():
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
-    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","browser.xml"])
-    for name in ("empty-1120","empty-390","management-1120","management-390","removed-1120",
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml"])
+    for name in ("workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
+                 "workspace-reversed-1440","workspace-focus-1440","workspace-pair-1120",
+                 "workspace-pair-390","workspace-drawer-390","empty-1120","empty-390","management-1120","management-390","removed-1120",
                  "disabled-1120","disabled-390","removed-390",
                  "preview-1120","runtime-1120","application-390","recovery-1120","recovery-390","diagnostics-1120",
                  "reconcile-1120","reconcile-390","connection-1120","connection-390",
@@ -145,6 +147,13 @@ def browser():
                                         "oldInputPreserved":True,"oldPageAsksToCheck":True}}
     prepared = json.loads(output("prepared.json").read_bytes())
     evidence["prepared"] = prepared
+    layout = json.loads(output("layout.json").read_bytes())
+    evidence["layout"] = layout
+    workspace_checks = {"opens":3,"externalRequests":0,"retainedDrafts":2,"independentStop":True,
+                        "resizable":True,"keyboard":True,"sameEdge":True,"stacked":True,
+                        "preferencesOnly":True,"focusRestored":True,"minimumWidth":320}
+    if any(layout.get(k) != val for k,val in workspace_checks.items()):
+        raise ValueError("Incomplete workspace evidence")
     expected = {"hostSha256": steps["host-build"]["evidence"]["hostSha256"],
                 "platform":"linux","appVersion":"1.0.0","launchers":["Longe","应用管理"],
                 "noProject":True,"emptyAfterCancel":True,"installReceipts":1,"externalRequests":0,
@@ -164,7 +173,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 4):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 5):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence
