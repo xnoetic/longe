@@ -17,23 +17,30 @@
 
 ## 可追溯的修改
 
-[清单](upstream.json)固定 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4) 的 581 个文件。575 个保持原始字节。其余 6 个差异由[来源检查](../../build/check-cordis.py)逐个校验。新增集成代码另外维护，保留[许可证](LICENSE)与[第三方声明](THIRD_PARTY_NOTICES.md)。
+[清单](upstream.json)固定 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4) 的 581 个文件。555 个保持原始字节。其余 26 个差异由[来源检查](../../build/check-cordis.py)逐个核对摘要。新增文件另计，保留[许可证](LICENSE)与[第三方声明](THIRD_PARTY_NOTICES.md)。
 
-| 修改的旧文件 | 具体原因 |
-| --- | --- |
-| [Cordis.csproj](src/Cordis/Cordis.csproj) | 去掉运行时以外项目访问内部实现的授权。 |
-| [RegularFileReaderTests.cs](tests/Longe.LocalStorage.Tests/RegularFileReaderTests.cs) | Linux 工作目录很长。缩短测试套接字的目录前缀，保留完整随机后缀和拒绝特殊文件的断言。 |
-| [events.ts](web/vendor/cordis/src/events.ts) | 对照 DSH 的监听顺序、异常汇总、短路和环绕执行规则，保留 Longe 原有生命周期接口。 |
-| [timer](web/vendor/timer/src/index.ts) | 采用固定版本 DSH 的等待队列和回收逻辑，保留本地包名。解决同时等待会遗失第一次请求以及销毁后节流函数仍可调用的问题。 |
-| [loader](web/vendor/loader/src/config/utils.ts) | 只把字符串标记解释为表达式。其他数据保持原值。 |
-| [include](web/vendor/include/src/index.ts) | 抽出[实际补丁实现](web/vendor/include/src/overlay.ts)。复制输入和插入项，整组替换后重建索引，让热重载可以撤回之前的补丁。 |
+| 旧仓文件 | 修改数 | 具体原因 |
+| --- | ---: | --- |
+| [Cordis.csproj](src/Cordis/Cordis.csproj) 与[本地文件测试](tests/Longe.LocalStorage.Tests/RegularFileReaderTests.cs) | 2 | 收窄可访问内部实现的程序集。缩短长目录中的 Unix 套接字测试路径，保留完整随机后缀和特殊文件拒绝断言。 |
+| [.NET 核心](src/Cordis)的 Registry、PluginHandle、Context 和 EffectScope | 4 | 服务替换后，旧消费者在清理和重试期间仍只能读取它本次激活声明的实例。清理完成后旧上下文不得回落至同名新服务。未声明的服务观察保持原行为。 |
+| [TypeScript 核心](web/vendor/cordis/src) | 8 | 对照固定 DSH 的事件、服务定位、上下文、生命周期及配置规则。保留旧仓对激活失败与清理失败的可信来源识别。 |
+| [Timer](web/vendor/timer/src/index.ts) | 1 | 解决并行等待丢失、销毁后节流回调仍执行的问题。 |
+| [Loader](web/vendor/loader/src) | 6 | index、entry、group、tree、utils、isolate 共同处理候选配置、已生效配置、变更来源、隔离及条目生命周期。另引入[按项目解析](web/vendor/loader/src/resolve.ts)。 |
+| [Include](web/vendor/include) | 2 | 用 YAML 1.2 读取配置和定位错误。新增[变更记录](web/vendor/include/src/journal.ts)及[补丁归属](web/vendor/include/src/patch.ts)。旧工具通过[兼容入口](web/vendor/include/src/overlay.ts)读取脱离原数据的条目数组。 |
+| [Longe 热更新](web/packages/boot/hmr) | 3 | 保留旧仓监听器、模块更新和串行队列。像 Include 一样以 `static inject` 声明 `loader` 和 `timer`，调整根上下文与配置接口。独立使用时解除对旧产品命令行和启动工程的依赖，显式收到旧档案服务才加载其适配器。 |
 
-[DSH 清单](parity/dsh.json)记录 [bb6cdc3](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87) 的比较样本。[对照测试](web/scripts/behavior.test.mjs)核验 29 个 Git 对象，分别加载参照版本和迁入版本，检查双方结果和明确预期。内容相同的 cosmokit 基础函数共用同一份源码。25 组用例覆盖事件、服务、计时、配置及撤回补丁。计时器已沿用上游实现，仍需用预期值约束。不能据此推断不同平台和所有插件行为一致。
+## DSH 来源与可验证范围
+
+对照版本为 [deepseek-harness bb6cdc3](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87)。[行为对照表](../../docs/cordis-conformance.md)记录基线、失败实例及待查边界。
+
+- [移植来源](parity/port.json)列出 19 个 DSH 文件。17 个将包作用域改回 `@longe` 后可逐字节还原。另 2 个在 fiber 与 logger 保留旧仓的生命周期归因，实现与[旧仓测试](web/tests/cordis-lifecycle-origin.client.spec.ts)一起检查。迁入和改动清单有重合，不相加。
+- [独立比较样本](parity/dsh.json)固定 29 个 Git 对象。[25 组对照](web/scripts/behavior.test.mjs)分别装载参照实现与本仓实现，逐条检查明确的预期值。基础函数共用字节相同的 cosmokit。部分模块采用同版上游逻辑，因此另需产品与历史反例。
+- [13 份原始规格和 MIT 许可](web/tests/dsh/upstream.json)逐项核对 Git 对象。[运行配置](web/vitest.config.mjs)让原始规格直接执行本仓的 Cordis、Loader、Include、Timer、Schemastery 和 Longe 监听器。只有受信的热更新测试子进程可访问 Node 模块缓存。正式的应用管理入口不会开启开发者加载器。
 
 ## 怎样重跑
 
 在具备项目权限的调度机上运行，项目为 `longe`，专用主机组为 `linux`。
 
-- `ct run cordis` 检验来源、运行时工程、8 套 .NET 测试、DSH 对照及浏览器控制台。`cordis.json` 逐项目记数。只有固定的 6 个 Windows 用例允许在 Linux 跳过。
+- `ct run cordis` 检验来源、运行时工程、8 套 .NET 测试、DSH 对照及浏览器控制台。`cordis.json` 逐项目记数。`upstream-browser.xml` 单列原始规格和旧仓归因。只有固定的 6 个 Windows 用例允许在 Linux 跳过。
 - `ct run cordis-model` 在临时副本编译全部 17 个旧模型。优先使用旧仓的 Lean 4.34.1。只有已装 XP 的 4.24.0 时才启用[兼容转换](../../build/cordis-model.py)，涉及旧库中的字符串、条件定理名称和一处多余的证明步骤。仅在副本中让 5 个私有定理的名字可见。`cordis-lean.json` 记录实际编译器、改动文件和 473 条具名定理的公理检查。旧仓实现锚点留作复核，未重新证明每个锚点与 C# 实现等价。
 - `ct run verify` 汇总两组检查和应用管理、签名包、双窗、用户数据、模型回放、CLI、文档及看板。每次都核对新生成的报告。单独运行任何一项均不能作为 M1 的放行结论。

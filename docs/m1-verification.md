@@ -10,10 +10,14 @@
 
 | 范围 | 提交和作业号 | 结果 |
 | --- | --- | --- |
-| Host、窗口、XP 资料 | [31466e9](https://github.com/xnoetic/longe/commit/31466e9c6b2f70ff6ca880a6575208b0ac78c637) · `job-20261213032835-49fff0` | 53 项 Host 测试，16 项验证工具测试，385 项模型相关测试，11 项本机服务验收，2 条真实浏览器路径，均通过。CLI 6 项、文档 100 项和 1 个浏览器检查、看板 332 项通过。 |
+| 服务交接与管理入口 | [0adfcc5](https://github.com/xnoetic/longe/commit/0adfcc52e4e73e27e6692efa1a22b5205898bb3e) · `job-20261213044635-358f2b` | Host 共 58 项，含 5 项服务身份检查。浏览器分别核实两份回执丢失、读取状态中断及重试。热更新脚本的语法转换失败，另做复测。 |
+| 运行时复测 | [d22af15](https://github.com/xnoetic/longe/commit/d22af15e4b3ff9eae52f6b54e15b69bae3161855) · `job-20261213045501-031f9d` | 13 份原始规格与旧仓归因共 93 项，另有 25 组对照、1,205 项 .NET 旧回归及浏览器控制台通过。 |
+| 早期 Host、窗口、XP 资料 | [31466e9](https://github.com/xnoetic/longe/commit/31466e9c6b2f70ff6ca880a6575208b0ac78c637) · `job-20261213032835-49fff0` | 53 项 Host 测试，16 项验证工具测试，385 项模型相关测试，11 项本机服务验收，2 条真实浏览器路径，均通过。CLI 6 项、文档 100 项和 1 个浏览器检查、看板 332 项通过。 |
 | 新版模型 | 上列作业及 `job-20261213021038-c46e4c` | 385 项中有 373 项逐条回放模型向量。重复生成的 SHA-256 同为 `80b35cbca267a39f3b67c5106e6c314ef3db842de96d73b5a236e36d47058635`。覆盖所列状态判定，签名、文件系统和界面另外检验。 |
 | 旧仓运行时 | [9e03695](https://github.com/xnoetic/longe/commit/9e036957decacb69ddf946483ece6477c976e6d1) · `job-20261213034722-4d928b` | 八套 .NET 回归通过 1,205 项。5 项 Windows 控制台信号、1 项 Windows 文件共享跳过。25 组 DSH 对照通过。独立控制台 10 个页签、真实状态流和刷新后重连通过。 |
 | 旧仓形式化资产 | [3ba660b](https://github.com/xnoetic/longe/commit/3ba660b24f00d0e3d3c8de7633b7c4a74f554410) · `job-20261213034928-806f61` | 17 个模型在 XP 预装 Lean 4.24.0 的[兼容副本](../build/cordis-model.py)中编译，473 条具名定理通过标准公理核查。原始文件保留。未用旧仓指定的 4.34.1 复测。 |
+
+[运行时逐项对照](cordis-conformance.md)记录原始脚本、失败基线与复测。早期统一作业 `job-20261213040732-39722f` 在看板下载处超时。现已将[两份核验过的 vmap 官方压缩包](../build/third-party/vmap/v0.7.2/README.md)保留为测试依赖。`job-20261213043245-346244` 的 332 项看板测试和用户入口检查通过，热更新旧工程引用失败，不能当作整体验收。
 
 ## 哪些用户行为得到了证明
 
@@ -22,17 +26,37 @@
 | S-1、S-6 添加与首页 | 两个启动器和根地址都进入 `/apps`。Chrome 151 中，用户选包和确认前不取候选入口。按 Esc 取消后焦点返回，安装仍为空。管理页主动加载应用正文 0 次。两条浏览器路径记录的外部请求都为 0。 | 验证机通过系统打开命令取得一次性地址，用真正的 Chrome 浏览器完成操作。没有在物理断网设备或原生 macOS 窗口测试。S-1 保留进行中。 |
 | S-2 候选失败和恢复 | 候选先改副本再抛出错误。旧版本仍是第 1 代，原稿逐字节未变，B 仍可用。另测副本过期、两版损坏、只读导出、兼容版本恢复和注册表不可读。 | 开发版由可信管理页报告准备结果，Host 绑定请求、摘要和原稿。未证明第三方代码可信、就绪后长期稳定或操作系统级隔离。 |
 | S-3 停用、卸载、重装 | 停用与卸载都经过重启。旧入口消失，数据仍可导出。重装同一身份后读到「第一章」，旧调用不能恢复，不同签名者不能接管。 | 验证的是本机包与应用调用。Agent 单本笔记授权是后续单独验收。 |
-| S-4 双窗口 | 真实浏览器从第 8 代开始，升级请求只发一次，丢失响应后用同一请求查询第 9 代。旧窗口不能覆盖新版。重装后进入第 10 代。另测未决请求、回执冲突、迟到成功和失败。 | 设备断电、文件系统故障和远端事务未作认证。 |
-| S-5 运行时 | Host 启动真实 Cordis。单独回收 A 后检查服务与监听，B 的实例不变。开发者控制台独立启动。 | [运行时清单](../runtime/cordis/README.md)和[差异表](cordis-review.md)分列证据。[#13](https://github.com/xnoetic/longe/issues/13) 继续核对依赖切换、配置写回和热替换等行为。 |
+| S-4 双窗口 | 真实浏览器从第 8 代开始，升级请求只发一次，丢失响应后用同一请求查询第 9 代。旧窗口不能覆盖新版。重装后进入第 10 代。两应用同时丢失响应，按原请求分别查询。一边先恢复，另一边继续等待。确认停用也只提交一次。读状态失败另有提示和重试，保留上次列表。 | 设备断电、文件系统故障和远端事务未作认证。 |
+| S-5 运行时 | Host 启动真实 Cordis。单独回收 A 后检查服务与监听，B 的实例不变。开发者控制台独立启动。 | [运行时清单](../runtime/cordis/README.md)和[差异表](cordis-review.md)分列证据。[#13](https://github.com/xnoetic/longe/issues/13) 继续核对跨端事件、嵌套作用域与受信扩展热替换。 |
 | S-7 至 S-9 接入与隔离 | 两份独立签名包有不同身份和入口，共用同一个 Host。分别保存后重启。拒绝同代跨应用、缺少能力、旧凭据、包被替换和不兼容输入。 | 目前只承诺已描述的本地契约和受控数据调用。接入不同格式和复杂应用时须逐项验证。 |
+
+## 连接中断与结果待核对
+
+运行时仍能响应时，缺失的操作结果按应用核对。服务状态也读不到时显示上次记录，恢复连接只读取状态。以下是同一测试从实际启动器进入应用管理后截取的两种情况。手机尺寸来自 Chrome 视口。
+
+| 两个操作需要核对 | 服务连接中断 |
+| --- | --- |
+| ![分别核对两次操作](assets/receipts-390.png) | ![保留上次列表，允许重试](assets/disconnected-390.png) |
+
+[桌面核对操作](assets/receipts-1120.png) · [桌面重试连接](assets/disconnected-1120.png)
+
+## 接下来怎样判断 M1 可以交接
+
+| 顺序 | 实际操作及取证 | 哪种结果会阻止交接 |
+| --- | --- | --- |
+| 1 · [S-5 运行时](https://github.com/xnoetic/longe/issues/13) | 按[待查行为](cordis-conformance.md)逐个接上受信开发扩展。记录同一服务的创建、使用、回收顺序，以及两个应用切换时管理页和运行时各自看到的代次。 | 清理读到新服务、重复事件、热更新失败后旧服务不可用，或者普通包能调用管理接口。 |
+| 2 · [S-1 离线入口](https://github.com/xnoetic/longe/issues/14) | 在专用设备上先准备好开发构建和依赖。记录设备、系统、提交及构建条件。断开外网并保留本机回环，使用全新开发档案分别检查两个启动器。按[第一次使用](m1-start.md)在同一档案内生成测试包，取消一次、确认安装、保存和重启。 | 需要在线登录、升级或下载才能打开管理页，取消改变安装，重启后丢失内容，或把已有档案误判为空。浏览器拦截请求只能作为分项证据。 |
+| 3 · [M2 接入前](https://github.com/xnoetic/longe/issues/14) | 复用同一应用契约，用第二个消费者取得服务、订阅事件、发起可取消的任务。停用后记录任务、引用与监听是否全部回收，原调用必须失效。 | 需要在 Host 写死 Agent、让管理页依赖工作台、给调用方另一套权限，或由两个模块分别维护安装决定。 |
+
+以上为验证安排。仅保存合成数据、版本、行为及结果，排除个人档案、密钥和一次性地址。先补齐证据并更新场景，再评审合并和下一里程碑。
 
 ## 复核
 
 从调度机运行 `ct run verify`。在 `artifacts/verification/result.json` 中核对实际作业号、提交、分项结果和未覆盖项。排查使用以下对应材料。
 
 - [本机启动与 HTTP](../tests/host/test_local_host.py)、[真实浏览器](../tests/browser/entry.test.mjs)对应 `acceptance.json`、`entry.json`、`recovery.json`、`browser.xml` 和截图。
-- [应用与隔离](../tests/Longe.Host.Tests/CenterScenarios.cs)、[时序与失败恢复](../tests/Longe.Host.Tests/OperationScenarios.cs)对应 `host.trx`。`model.trx` 另查向量回放数量。
-- [旧运行时](../build/verify-cordis.py)对应 `cordis.json`、各工程 TRX、`cordis-parity.xml`、`cordis-console.xml` 和 `cordis-console.png`。`cordis-lean.json` 另查编译器与公理检查。
+- [应用与隔离](../tests/Longe.Host.Tests/CenterScenarios.cs)、[服务交接](../tests/Longe.Host.Tests/InjectedServiceTests.cs)、[时序与失败恢复](../tests/Longe.Host.Tests/OperationScenarios.cs)对应 `host.trx`。`model.trx` 另查向量回放数量。
+- [旧运行时](../build/verify-cordis.py)对应 `cordis.json`、各工程 TRX、`cordis-parity.xml`、`upstream-browser.xml`、`cordis-console.xml` 和 `cordis-console.png`。`cordis-lean.json` 另查编译器与公理检查。
 
 [原单应用报告](https://github.com/xnoetic/longe/blob/4d59b84ee14f9e7d0a593089b114dc038a3a8637/docs/m1-verification.md)只说明早期开发过程。原型、样例包、静态设计稿和早期通过数均不计入本轮放行。
 
