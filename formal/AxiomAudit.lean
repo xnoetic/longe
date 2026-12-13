@@ -19,3 +19,7 @@ import Formal
 #print axioms Formal.Host.activation_excludes_every_old_generation
 #print axioms Formal.Host.execution_requires_fresh_request
 #print axioms Formal.Host.pending_blocks_execution
+#print axioms Formal.Host.invocation_needs_scope
+#print axioms Formal.Host.different_application_denied
+#print axioms Formal.Host.fresh_survives_boots
+#print axioms Formal.Host.home_is_management

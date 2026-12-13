@@ -19,7 +19,7 @@ from pathlib import Path
 from hashlib import sha256
 import base64, gzip, json, sys
 raw = Path(sys.argv[1]).read_bytes()
-assert len(raw) < 128000 and len(json.loads(raw)["vectors"]) == 311
+assert len(raw) < 128000 and len(json.loads(raw)["vectors"]) == 373
 print("model-sha256", sha256(raw).hexdigest())
 print("host-vectors-gzip", base64.b64encode(gzip.compress(raw, mtime=0)).decode())
 PY

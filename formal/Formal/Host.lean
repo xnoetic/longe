@@ -13,7 +13,7 @@ inductive Slot where
   deriving DecidableEq
 
 inductive Action where
-  | bootstrap | upgrade | disable | uninstall | damage | enable | reinstall | restore
+  | bootstrap | install | upgrade | disable | uninstall | damage | enable | reinstall | restore
 
 inductive Actor where
   | host | user | agent
@@ -25,8 +25,6 @@ inductive Verdict where
   | execute | replay | reconcile | reject | stale
 
 def startup : Option Slot → String
-  | some .fresh => "firstInstall"
-  | some .active => "workbench"
   | some _ => "management"
   | none => "diagnostics"
 
@@ -35,7 +33,7 @@ def eligible (identity signature digest compatible ready : Bool) : Bool :=
 
 def change (s : Slot) (a : Action) (w : Actor) (ok : Bool) : Option Slot :=
   match s, a, w with
-  | .fresh, .bootstrap, .host => some (if ok then .active else .repair)
+  | .fresh, .install, .user => some (if ok then .active else .repair)
   | .active, .upgrade, .user => some .active
   | .active, .disable, .user => some (if ok then .disabled else .active)
   | .active, .uninstall, .user
@@ -109,5 +107,27 @@ theorem execution_requires_fresh_request (seen : Seen) (busy rev gen : Bool)
 theorem pending_blocks_execution (seen : Seen) (rev gen : Bool) :
     gate seen true rev gen ≠ .execute := by
   cases seen <;> simp [gate]
+
+-- R-7. The credential itself and the evidence supplied to this predicate are checked at the IO boundary.
+def canCall (issued identity generation live allowed : Bool) : Bool :=
+  issued && identity && generation && live && allowed
+
+theorem invocation_needs_scope (i a g l p : Bool) :
+    canCall i a g l p = true ↔ i = true ∧ a = true ∧ g = true ∧ l = true ∧ p = true := by
+  simp [canCall, Bool.and_eq_true, and_assoc]
+
+theorem different_application_denied (i g l p : Bool) :
+    canCall i false g l p = false := by
+  simp [canCall]
+
+-- R-1/R-9. Even an empty machine stays empty through an arbitrary number of restarts.
+theorem fresh_survives_boots (attempts : List Bool) :
+    boots .fresh attempts = .fresh := by
+  induction attempts with
+  | nil => rfl
+  | cons _ _ ih => exact ih
+
+theorem home_is_management (s : Slot) : startup (some s) = "management" := by
+  rfl
 
 end Formal.Host

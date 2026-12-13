@@ -8,7 +8,7 @@ def slots : List (String × Slot) :=
    ("removed", .removed), ("repair", .repair)]
 
 def actions : List (String × Action) :=
-  [("bootstrap", .bootstrap), ("upgrade", .upgrade), ("disable", .disable),
+  [("bootstrap", .bootstrap), ("install", .install), ("upgrade", .upgrade), ("disable", .disable),
    ("uninstall", .uninstall), ("damage", .damage), ("enable", .enable),
    ("reinstall", .reinstall), ("restore", .restore)]
 
@@ -74,8 +74,19 @@ def requestVectors : List String :=
             ("revision", boolJson rev), ("generation", boolJson gen)]
             (strJson (verdictName (gate seen busy rev gen)))
 
+def callVectors : List String :=
+  bits.flatMap fun i =>
+    bits.flatMap fun a =>
+      bits.flatMap fun g =>
+        bits.flatMap fun l =>
+          bits.map fun p =>
+            let name := String.intercalate "-" ([i,a,g,l,p].map boolJson)
+            vec "call" name [("issued", boolJson i), ("identity", boolJson a),
+              ("generation", boolJson g), ("live", boolJson l), ("allowed", boolJson p)]
+              (boolJson (canCall i a g l p))
+
 def vectorFile : VectorFile :=
   { fileName := "host-vectors.json"
-    vectors := startupVectors ++ lifecycleVectors ++ eligibilityVectors ++ requestVectors }
+    vectors := startupVectors ++ lifecycleVectors ++ eligibilityVectors ++ requestVectors ++ callVectors }
 
 end Formal.Host

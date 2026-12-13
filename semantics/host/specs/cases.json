@@ -1,9 +1,9 @@
 {
   "status": "examples, not execution results",
   "startup": [
-    { "id": "A-1",  "record": "fresh",      "view": "firstInstall", "automaticInstalls": 1 },
+    { "id": "A-1",  "record": "fresh",      "view": "management", "automaticInstalls": 0 },
     { "id": "A-2",  "record": "unreadable", "view": "diagnostics",  "automaticInstalls": 0 },
-    { "id": "A-3",  "record": "active",     "view": "workbench",    "automaticInstalls": 0 },
+    { "id": "A-3",  "record": "active",     "view": "management",    "automaticInstalls": 0 },
     { "id": "A-4",  "record": "repair",     "view": "management",   "automaticInstalls": 0 },
     { "id": "A-5",  "record": "disabled",   "view": "management",   "automaticInstalls": 0 },
     { "id": "A-6",  "record": "removed",    "view": "management",   "automaticInstalls": 0 },
@@ -11,8 +11,8 @@
   ],
   "transitionColumns": ["id", "from", "action", "actor", "evidence", "expected", "newGenerationCount"],
   "transitions": [
-    ["A-8",  "fresh",    "bootstrap", "host", "pass", "active",   1],
-    ["A-9",  "fresh",    "bootstrap", "host", "fail", "repair",   0],
+    ["A-8",  "fresh",    "install",   "user", "pass", "active",   1],
+    ["A-9",  "fresh",    "install",   "user", "fail", "repair",   0],
     ["A-10", "fresh",    "upgrade",   "user", "pass", "reject",   0],
     ["A-11", "active",   "upgrade",   "user", "pass", "active",   1],
     ["A-12", "active",   "upgrade",   "user", "fail", "active",   0],
