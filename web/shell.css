@@ -87,7 +87,7 @@ header h1 { min-width:0;overflow-wrap:anywhere;margin-right:auto }
 #note,.warning { padding:13px 16px;border-radius:10px;font-size:.9rem;margin-top:15px;background:#eff6f0;overflow-wrap:anywhere }
 #note.warning,.warning { background:#fff2eb;color:#8b3622 }
 /* R-10. Above the current version after a void: same tone as the pending banner. */
-#body .note { padding:13px 16px;border-radius:10px;font-size:.9rem;margin:0 0 15px;background:#faf4e8;color:#6c4d23;overflow-wrap:anywhere }
+#body .note { padding:13px 16px;border-radius:10px;font-size:.9rem;margin:0 0 15px;background:#faf4e8;color:#6c4d23;overflow-wrap:anywhere;word-break:keep-all }
 #pending,#stale { display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between }
 #pending { margin-top:18px;padding:12px 16px;border-radius:10px;background:#faf4e8;color:#6c4d23 }
 #pending p { color:inherit }
@@ -95,7 +95,8 @@ header h1 { min-width:0;overflow-wrap:anywhere;margin-right:auto }
 #reopen { flex-basis:100%;color:inherit;overflow-wrap:anywhere }
 #reopen code { display:block;width:fit-content;max-width:100%;margin-top:8px;background:#fffaf6 }
 #ready.lost { color:var(--red) }
-#unanswered { flex:1;min-width:9em;overflow-wrap:anywhere }
+/* Break Chinese sentences at punctuation; overflow-wrap still splits an overlong name. */
+#unanswered { flex:1;min-width:9em;overflow-wrap:anywhere;word-break:keep-all }
 #health { max-width:800px;padding-top:35px }
 #health h2 { font-size:1.06rem;margin:26px 0 8px }
 #health h2:first-child { margin-top:0 }
