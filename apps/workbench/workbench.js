@@ -197,6 +197,11 @@ function sync(initial){
     while(true){
       data=data||await call('snapshot',{session:selected,after:through})
       if(session!==selected||aborted)return
+      // S-20, R-14. Ordinary chat needs no catalogue, even when replaying a long conversation.
+      if(!catalog&&data.history.some(entry=>entry.item.skill)){
+        await loadSkills().catch(()=>{})
+        if(session!==selected||aborted)return
+      }
       state=data
       if(data.toolSchemas)schemas=data.toolSchemas
       for(const entry of data.history){events.push(entry);renderEvent(entry)}
@@ -512,7 +517,6 @@ async function boot(){
   actions()
   let recent
   try{
-    await loadSkills().catch(()=>{})
     recent=(await list()).find(s=>!s.broken&&!s.tutorial&&!s.archived)
   }finally{opening=false;actions()}
   if(queuedOpen){

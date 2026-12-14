@@ -37,7 +37,8 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
   await page.locator('a[href="#/flows"]').filter({visible:true}).first().click()
   await heading('应用管理的五条路径')
   for (const [path,title] of [['startup','添加应用与故障恢复'],['retention','主动移除与再次添加'],['receipts','两个窗口同时管理'],
-    ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['workbench','审阅并提交一份文档']]) {
+    ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['workbench','审阅并提交一份文档'],
+    ['skills','为一条消息选择技能']]) {
     await page.locator('a[data-internal]').filter({hasText:title}).first().click()
     await heading(title)
     assert.equal(new URL(page.url()).hash,'#/flows/'+path)
@@ -47,8 +48,8 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
       const stage = document.querySelector('figure[data-dg-diagram] .dg-stage')
       return Boolean(stage && (stage.querySelector('svg') || stage.querySelector('img')?.naturalWidth))
     })
-    if (path === 'startup' || path === 'workbench') {
-      const prefix = path === 'startup' ? 'handbook' : 'handbook-workbench'
+    if (['startup','workbench','skills'].includes(path)) {
+      const prefix = path === 'startup' ? 'handbook' : 'handbook-'+path
       await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}))
       assert.ok((await page.getByRole('heading',{level:1}).boundingBox()).y >= 56)
       await page.screenshot({path:join(root,`artifacts/verification/${prefix}.png`)})

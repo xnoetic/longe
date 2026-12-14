@@ -10,9 +10,10 @@ async function loadSkills(){
 // R-14. The stamp in the history is the original basis. A digest that the current catalogue no
 // longer lists stays readable and is never redone with a newer version.
 function skillNote(stamp){
-  const missing=catalog&&!catalog.skills.some(x=>x.digest===stamp.digest)
-  return node('small','语义设计 · '+stamp.label+' '+stamp.version+' · 摘要 '+stamp.digest.slice(0,8)+' · 未使用教程'+
-    (missing?' · 当前目录没有这个版本，历史仍可读，不会用新版重做':''),'skillNote')
+  const gap=!catalog?' · 目录暂不可用，仍可查看原记录':
+    catalog.skills.some(x=>x.digest===stamp.digest)?'':' · 当前目录没有这个版本，历史仍可读，不会用新版重做'
+  return node('small','语义设计 · '+stamp.label+' '+stamp.version+' · 摘要 '+stamp.digest.slice(0,8)+
+    ' · 未使用教程'+gap,'skillNote')
 }
 function skillMode(s){
   if(!s.model)return '未选择模型，可先手工起草，发送前请选择模型'

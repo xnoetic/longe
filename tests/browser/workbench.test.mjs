@@ -162,6 +162,7 @@ test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
   const design=button(desk,'语义设计'),choices=desk.locator('#skills button')
   const input=desk.locator('#input'),info=desk.locator('#skillInfo')
   await design.click()
+  await choices.first().waitFor()
   assert.equal(await choices.count(),4)
   await choices.first().press('Tab')
   assert.match(await desk.locator('#skills button:focus').innerText(),/厘清术语/)

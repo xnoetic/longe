@@ -184,7 +184,9 @@ class LocalHost(unittest.TestCase):
     def test_s1_unbuilt_source_checkout_and_launcher_with_spaces(self):
         self.root = self.home.parent / "首次构建 Longe"
         self.root.mkdir()
-        for item in ("build", "tools/lg", "contracts", "host", "web", "runtime/cordis", "runtime/workbench", "apps", "tests/applications"):
+        # R-13. The three reviewed SKILL.md files are build inputs embedded in Longe.Agent.
+        for item in ("build", "tools/lg", "contracts", "host", "web", "runtime/cordis", "runtime/workbench",
+                     ".agents/skills", "apps", "tests/applications"):
             shutil.copytree(ROOT / item, self.root / item,
                             ignore=shutil.ignore_patterns("bin", "obj", "node_modules", "__pycache__", ".lake"))
         shutil.copy2(ROOT / "lg", self.root / "lg")
