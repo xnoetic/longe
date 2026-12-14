@@ -67,7 +67,17 @@ async function checkGeometry(page,width,height,owner=false){
   }
   assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height])
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
-  const values=await (owner?dialog(page):app(page).locator('body')).evaluate(root=>{
+  const values=await (owner?dialog(page):app(page).locator('body')).evaluate(async root=>{
+    // D-28. Restoring the project rail resizes the app after the Host's frames.
+    // Measure after the timeline's own ResizeObserver, without filtering out bars.
+    const track=root.querySelector('#timelineScroll')
+    if(track?.clientWidth)await new Promise(done=>{
+      const observer=new ResizeObserver(()=>{
+        observer.disconnect()
+        requestAnimationFrame(done)
+      })
+      observer.observe(track)
+    })
     const box=root.getBoundingClientRect()
     const overflow=[...root.querySelectorAll('button,input,textarea,select,h1,pre')]
       .filter(el=>el.getClientRects().length&&el.getBoundingClientRect().right>box.right+2)
