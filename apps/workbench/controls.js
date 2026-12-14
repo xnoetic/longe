@@ -35,7 +35,7 @@ function renderPanel(){
     group.append(node('h3',title),...lines.filter(Boolean))
     fragment.append(group)
   }
-  const {turns,requests,tools,totals,latest}=traceModel
+  const {turns,requests,tools,totals,latest,stats}=traceModel
   if(sideView==='info'){
     section('配置',pair('Agent','Longe Agent'),pair('项目',projectTitle(s)),
       s.origin&&pair('分支来源',s.origin.parent.slice(0,8)+' · #'+s.origin.through),
@@ -49,8 +49,14 @@ function renderPanel(){
     const available=node('p',s.available.length?'当前模型可用的历史　'+s.available.map(n=>'#'+n).join('、'):'尚未交接历史','secondary')
     available.id='available'
     section('运行情况',pair('任务',s.orphan?'上次执行已中断':phases[s.phase]||'尚无任务'),
-      pair('本会话统计',turns.length+' 轮 · '+requests.length+' 步 · '+tools.length+' 次工具调用'),
-      pair('用量',usageLabel(totals)),totals.cached?pair('缓存读取',totals.cached+' tok'):null,
+      pair('本会话统计',turns.length+' 轮 · '+stats.steps+' 步 · '+tools.length+' 次工具调用'),
+      pair('模型请求',requests.length),pair('审批请求',stats.approvals),
+      pair('上下文压缩',stats.summaries),pair('有文件改动的轮次',stats.changedTurns),
+      pair('用量',usageLabel(totals)),
+      totals.provider&&pair('已报告的输入',totals.input.toLocaleString()+' tok'),
+      totals.provider&&pair('已报告的输出',totals.output.toLocaleString()+' tok'),
+      totals.input&&pair('缓存命中率',Math.round(totals.cached/totals.input*100)+'%'),
+      totals.cached&&pair('缓存读取',totals.cached.toLocaleString()+' tok'),
       latest&&pair('最近请求',elapsed(latest.ms)),latest&&pair('首段文本延迟',elapsed(latest.timing?.firstTextMs)),
       latest?.options&&pair('上次输入上界',latest.options.estimatedInput+(latest.local?' 字节':' token')),
       available,s.hasTurns&&button('查看轨迹',()=>{closePanel();showView('trace')},'textlink'))
@@ -170,7 +176,7 @@ function commands(){
     ['model','选择模型和交接内容',()=>present('model')],
     ['permission','访问模式和审批',permissions],
     ['plan','检查起草文档所需权限',permissions],
-    ['files','查看已选材料',()=>openPanel('files')],
+    ['file','查看已选材料',()=>openPanel('files')],
     ['compact','整理上下文，保留原始记录',compact],
     ['trace','查看轨迹',()=>state.hasTurns?showView('trace'):toast('尚无执行记录')],
     ['export','下载本次会话的记录',()=>present('export')],
@@ -205,7 +211,8 @@ function suggestions(){
       .map(r=>[r.title,'对话摘录',()=>chooseExcerpt(r)]),
     ['选择材料…','文件',()=>present('materials')]
   ]
-  const match=list.filter(([a,b])=>(a+' '+b).toLocaleLowerCase().includes(term)).slice(0,30)
+  const query=trigger[1]==='/'&&term==='files'?'file':term
+  const match=list.filter(([a,b])=>(a+' '+b).toLocaleLowerCase().includes(query)).slice(0,30)
   if(!match.length)return
   const revision=input.value
   choices=match.map(([title,subtitle,action],i)=>{

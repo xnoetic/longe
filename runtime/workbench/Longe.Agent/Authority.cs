@@ -122,13 +122,13 @@ public sealed partial class AgentDesk
         var grant=selected.Accept(input,s.Model,Now);
         if (input.External && !Adapter(s.Model).Profile.External) throw new DeskError("DENIED");
         log.Append(s,new Note("grant","已选择材料",Workspace:grant.Workspace,Model:s.Model,
-            Project:Path.GetFileName(selected.Root),
+            Project:Path.GetFileName(selected.Root),Links:s.Tutorial ? null : ProjectLinks(selected),
             Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision));
         view.From=s.Seq;
         if (view.Grant.Materials.Length>0) view.Handoff=[];
         view.Grant=grant;
         view.Selection=null;
-        projectRoots[s.Workspace]=selected.Root;
+        projectRoots[s.Workspace]=(selected.Root,s.Tutorial);
         return new {s.Seq,grant.Revision};
     }
 

@@ -88,11 +88,12 @@ internal sealed record RequestInfo(Stage Stage, string Label, string Destination
     int EstimatedInput, int MessageCount, string? TargetId=null);
 internal sealed record RequestTime(long ElapsedMs, long? FirstTextMs=null);
 internal sealed record Branch(string Parent,long Through,long RedactedThrough,string Title);
+internal sealed record ProjectRelation(string Parent,string Child,int Distance);
 internal sealed record Note(string Kind, string Text="", string? Task=null, JobState? Phase=null,
     string? Request=null, string? Fingerprint=null, string? Model=null, string? Workspace=null,
     string? Code=null, DocumentFact? Document=null, string? Step=null, Usage? Usage=null,
     SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null,
-    RequestInfo? Options=null, RequestTime? Timing=null, Branch? Origin=null);
+    RequestInfo? Options=null, RequestTime? Timing=null, Branch? Origin=null, ProjectRelation[]? Links=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.

@@ -32,7 +32,8 @@ function stepKey(e){return e.task+'|'+e.step}
 function buildTrace(events,s){
   const rows=[],turns=[],requests=[],tools=[],bySeq=new Map(),ratings=new Map()
   const turnOf=new Map(),byStep=new Map(),toolsByStep=new Map(),byOperation=new Map()
-  const totals=emptyTotals()
+  const totals=emptyTotals(),steps=new Set(),published=new Set()
+  let approvals=0,summaries=0
   let instruction,previous,latest
   function add(entry,kind,text,turn,extra={}){
     const row={key:kind+'-'+entry.seq,seq:entry.seq,kind,text,turn,start:entry.time,events:[entry],...extra}
@@ -46,6 +47,9 @@ function buildTrace(events,s){
   }
   for(const entry of events){
     const e=entry.item,k=e.kind,doc=e.document
+    if(k==='review'||k==='plan')approvals++
+    if(k==='summary')summaries++
+    if(k==='receipt'&&e.task&&doc?.state==='published')published.add(e.task)
     if(k==='rating'){ratings.set(e.references[0],e.text);continue}
     if(k==='accepted'){
       const turn={id:e.task,number:turns.length+1,seq:entry.seq,start:entry.time,requests:[],tools:[],totals:emptyTotals()}
@@ -65,6 +69,7 @@ function buildTrace(events,s){
       }
       const index=requests.length+1
       const [step,attempt]=e.step.split('/')
+      steps.add(e.task+'|'+step)
       const r=add(entry,'assistant','准备请求',turn,{step,attempt,model:e.model,options:e.options,index,
         tools:[],phase:'准备请求',source:e.step,local:e.options?.external===false})
       requests.push(r);turn?.requests.push(r);byStep.set(stepKey(e),r)
@@ -162,7 +167,8 @@ function buildTrace(events,s){
     row.title=kindNames[row.kind]+' · '+row.preview.slice(0,190)
     if(row.turn!==previous){row.head=true;previous=row.turn}
   }
-  return {rows,turns,requests,tools,bySeq,ratings,totals,latest}
+  return {rows,turns,requests,tools,bySeq,ratings,totals,latest,
+    stats:{steps:steps.size,approvals,summaries,changedTurns:published.size}}
 }
 function searchable(row){
   // No wire payload or private model thoughts are in the snapshot.

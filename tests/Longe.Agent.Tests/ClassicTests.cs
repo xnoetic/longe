@@ -61,6 +61,41 @@ public sealed class ClassicTests
     }
 
     [Fact]
+    public async Task D28_ProjectTreeRemembersRegisteredAncestorsWithoutGrantingFolders()
+    {
+        await using var t=new TestSession();
+        string Register(string name)
+        {
+            var root=Directory.CreateDirectory(Path.Combine(t.Root,name)).FullName;
+            var session=t.Id=Wire.Id();
+            t.Call("create",new {session});
+            t.Call("project",new {session,root,expected=t.Seq},true);
+            Assert.Empty(t.Snapshot().GetProperty("sources").EnumerateArray());
+            return t.Snapshot().GetProperty("workspace").GetString()!;
+        }
+        var leaf=Register("出版/未注册/复核/草稿");
+        var sibling=Register("出版社");
+        var ancestor=Register("出版");
+        var parent=Register("出版/未注册/复核");
+        void Check()
+        {
+            var list=t.Call("list",new {});
+            Assert.DoesNotContain(t.Root,list.GetRawText());
+            Assert.DoesNotContain("未注册",list.GetRawText());
+            var edges=list.GetProperty("projectTree").EnumerateArray().ToArray();
+            Assert.Equal(3,edges.Length);
+            Assert.DoesNotContain(edges,e=>e.GetRawText().Contains(sibling));
+            Assert.Equal(new[]{parent,ancestor},edges.Where(e=>e.GetProperty("child").GetString()==leaf)
+                .Select(e=>e.GetProperty("parent").GetString()).ToArray());
+        }
+        Check();
+        await t.Restart();
+        Check();
+        Assert.False(t.Call("folder",new {session=t.Id},true).TryGetProperty("root",out _));
+        Assert.Empty(t.Snapshot().GetProperty("sources").EnumerateArray());
+    }
+
+    [Fact]
     public async Task D28_TraceRecordsPublicRequestAndRechecksSelectedMaterial()
     {
         await using var t=new TestSession();

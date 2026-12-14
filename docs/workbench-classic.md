@@ -15,17 +15,17 @@
 
 以 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4) 的「经典」模式为准。在 macOS 上构建 `apps/Longe.WebHost`，给它单独的临时档案、`bundles/web.yaml`、动态端口和 `--replies` 合成回复。用 Chrome 打开它实际提供的应用。第一轮执行 `read` 读取合成的 `release.md`，再问最晚几点校对。核对空会话、两轮消息、左右栏、轨迹、用量下钻、项目和会话菜单、深色及窄窗。回复只用来驱动操作，不据此评价在线模型。
 
-旧仓交互代码在 `web/packages/client/` 的 `ui-session`、`ui-chat`、`ui-conversation` 和 `ui-trajectory/src/client/`。标识与挂件沿用 [Longe 品牌源码](../web/brand/README.md)。新版由宿主管理导航、设置与受信确认，签名应用展示会话，运行时维护记录、请求和授权。
+旧仓交互代码在 `web/packages/client/` 的 `ui-workspace`、`ui-session`、`ui-chat`、`ui-conversation` 和 `ui-trajectory/src/client/`。标识与挂件沿用 [Longe 品牌源码](../web/brand/README.md)。新版由宿主管理导航、设置与受信确认，签名应用展示会话，运行时维护记录、请求和授权。
 
 | 从旧版核对的动作 | M2 的对应行为 | 核对位置 |
 | --- | --- | --- |
-| 新会话、选择工作区、搜索和多选 | 按项目或单列表显示。可改分组名称、手动排序、筛选和批量整理。项目只存身份和名称，重启不恢复目录访问权。 | `web/projects.js`、`SessionCatalog.cs` |
+| 新会话、选择工作区、搜索和多选 | 按项目、项目树或单列表显示。可改分组名称、手动排序、筛选和批量整理。在同一次打开工作台期间确认两个嵌套项目，树中只出现已添加的项目。重启保留项目关系，不恢复目录访问权。 | `web/projects.js`、`SessionCatalog.cs` |
 | 对话、复制、评价、跳轮、分支 | 保留表格和代码。反馈仅存本机。只从已结束的轮次分支。运行中或待批准不能直接归档。 | `apps/workbench/conversation.js`、`Journal.cs` |
 | 轨迹、请求详情和用量 | 同一记录投影到对话与轨迹。按调用标识配对结果。展示公开的指令、工具定义、输入估计、首段文本延迟和提供方返回的计量。练习按本机字节标记。 | `projection.js`、`trajectory.js`、`TaskDriver.cs` |
-| 文件、会话详情与命令 | 查看已选段落、任务状态、上下文及文档回执。`/files` 打开已选材料，`/plan` 检查起草权限，`/compact` 整理上下文，`/export` 导出该会话的 JSON。 | `controls.js`、`web/authority.js` |
+| 文件、会话详情与命令 | 查看已选段落、任务状态、审批次数、压缩次数和有回执的轮次。`/file` 打开已选材料，`/plan` 检查起草权限，`/compact` 整理上下文，`/export` 导出该会话的 JSON。 | `controls.js`、`web/authority.js` |
 | 模型、访问模式、工具结果 | 沿用已确认的目的地和逐次文档批准。选目录不等于授权文件。轨迹不记录凭据或未选文件，不把读出的原始材料另存为工具日志。 | `Authority.cs`、`DocumentService.cs` |
 
-旧版完整产品另有自动化、持续目标、工作区树、项目看板采集配方、插件调试、账号服务、远征模式等。此处没有接入这些系统，也没有开放整目录访问、任意命令、永久删除或整包 ZIP 导出。旧开发签名的历史可从应用管理单独导出，不能跨发布者自动合入新会话。范围见 [D-27 和 D-28](../semantics/decisions.md) 与[运行时对照](workbench-reference.md)。
+旧版完整产品另有自动化、持续目标、项目看板采集配方、插件调试、账号服务、远征模式等。此处没有接入这些系统，也没有开放整目录访问、任意命令、永久删除或整包 ZIP 导出。旧开发签名的历史可从应用管理单独导出，不能跨发布者自动合入新会话。范围见 [D-27 和 D-28](../semantics/decisions.md) 与[运行时对照](workbench-reference.md)。
 
 ## 复核方式
 

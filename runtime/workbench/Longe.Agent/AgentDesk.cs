@@ -149,6 +149,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private object ListSessions()
     {
         var rows=new List<(DateTimeOffset Updated,object Row)>();
+        var links=new HashSet<ProjectRelation>();
         foreach (var id in log.List())
         {
             try
@@ -156,6 +157,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 var s=log.Read(id);
                 // Opening an unread session must not move it to the top.
                 var stamp=s.Events.Last(e=>e.Item.Kind is not ("read" or "unread")).Time;
+                if (!s.Tutorial)
+                    foreach (var entry in s.OwnEvents)
+                        if (entry.Item.Links is { } edges) links.UnionWith(edges);
                 var naming=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="projectName");
                 var grouping=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "ungroup" or "group");
                 rows.Add((stamp,new {session=id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=stamp,created=s.Events[0].Time,
@@ -168,7 +172,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
             { rows.Add((DateTimeOffset.MinValue,new {session=id,title="会话记录损坏",readOnly=true,broken=true})); }
         }
-        return new {sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row)};
+        return new {sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
+            projectTree=links.OrderBy(t=>t.Distance).Select(t=>new {t.Parent,t.Child})};
     }
 
     private object Snapshot(PageInput input)

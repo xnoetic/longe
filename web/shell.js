@@ -628,6 +628,7 @@ async function scoped(target,payload,data) {
     if (live() && target===homePage()) {
       if (op==='list') {
         target.sessions=result.sessions
+        target.projectTree=result.projectTree
         renderNavigation()
       } else if (op==='search' && result.tag===target.searchTag) {
         target.matches=result.matches

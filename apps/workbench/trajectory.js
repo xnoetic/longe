@@ -220,6 +220,51 @@ function renderTrace(){
   $('inspect').hidden=!selected
   if(selected)inspectRow(selected)
 }
+// D-28. Only present the serialized public object. Omitted optional fields
+// must appear in neither view. Bound the DOM even if an old log contains long arrays.
+function inspectValue(value,label){
+  const raw=pretty(value),box=codeBlock(raw,label)
+  if(!value||typeof value!=='object'||raw.length>48000)return box
+  const bar=box.firstChild,wrap=bar.children[1],pre=box.lastChild
+  const fields=node('div',null,'jsonFields')
+  fields.setAttribute('role','group')
+  fields.setAttribute('aria-label',label+' 字段')
+  let budget=400
+  function fill(container,object,level){
+    if(level>12)return false
+    for(const [key,entry] of Object.entries(object)){
+      if(--budget<0)return false
+      const name=node('span',Array.isArray(object)?'['+key+']':key,'fieldName')
+      if(entry!==null&&typeof entry==='object'){
+        const group=node('details'),header=node('summary')
+        header.append(name,node('small',Object.keys(entry).length+' 项'))
+        group.open=level<2
+        group.append(header)
+        if(!fill(group,entry,level+1))return false
+        container.append(group)
+      }else{
+        const line=node('div',null,'fieldPair')
+        line.append(name,node('span',JSON.stringify(entry),'fieldValue'))
+        container.append(line)
+      }
+    }
+    return true
+  }
+  if(!fill(fields,JSON.parse(raw),0)||!fields.childElementCount)return box
+  const source=button('原文',()=>{
+    const useRaw=fields.isConnected
+    source.setAttribute('aria-pressed',String(useRaw))
+    wrap.hidden=!useRaw
+    if(useRaw)fields.replaceWith(pre)
+    else pre.replaceWith(fields)
+  },'fieldSwitch')
+  source.title='切换 JSON 原文'
+  source.setAttribute('aria-pressed','false')
+  bar.insertBefore(source,wrap)
+  wrap.hidden=true
+  pre.replaceWith(fields)
+  return box
+}
 function inspectRow(row){
   const parent=row.parent||row,options=parent.options
   const at=row.turn?'第 '+row.turn.number+' 轮':'会话'
@@ -230,7 +275,7 @@ function inspectRow(row){
   const sections=new Map()
   const summary=[]
   sections.set('概述',()=>summary)
-  const display=(key,value,label=key)=>sections.set(key,()=>[codeBlock(pretty(value),label)])
+  const display=(key,value,label=key)=>sections.set(key,()=>[inspectValue(value,label)])
   if(row.phase)summary.push(pair('状态',row.phase))
   if(row.parent)summary.push(button('查看请求 #'+parent.index,()=>locateTrace(parent),'textlink'))
   if(row.kind==='tool'){

@@ -193,12 +193,12 @@ function updatePosition(){
   current.setAttribute('aria-current','step')
 }
 function stats(){
-  const {turns,requests,totals,latest}=traceModel
+  const {turns,totals,latest}=traceModel
   const has=!!turns.length
   const a=$('roundStats'),b=$('usageStats'),c=$('contextStats')
   a.hidden=!has;b.hidden=!totals.requests
   $('compact').hidden=!has
-  a.textContent=turns.length+' 轮 '+requests.length+' 步'
+  a.textContent=turns.length+' 轮 '+traceModel.stats.steps+' 步'
   const last=latest
   if(last&&!last.local&&last.usage.output&&last.timing?.firstTextMs!=null&&last.ms>last.timing.firstTextMs)
     a.textContent+=' · '+Math.round(last.usage.output*1000/(last.ms-last.timing.firstTextMs))+' tok/s'

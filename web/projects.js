@@ -9,7 +9,7 @@ export function sessionNavigation({button,node,icon,mark,select}) {
   let owner,previous,previousRows,current,rows=[],tag=0,query='',multi=false,order=[],waiting
   const key='longe:session-view'
   const choices={
-    grouping:['分组方式',['project','按项目'],['single','单列表']],
+    grouping:['分组方式',['project','按项目'],['tree','按项目树'],['single','单列表']],
     sorting:['排序方式',['manual','手动排序（此窗口）'],['updated','最近更新'],['created','最近创建']],
     archive:['筛选会话',['hide','隐藏已归档'],['all','全部对话（显示已归档）'],['only','仅显示已归档']]
   }
@@ -172,11 +172,22 @@ export function sessionNavigation({button,node,icon,mark,select}) {
     if(verb==='restore')resetFilter()
     select({action:'manage',session:row.session,verb})
   }
+  function reveal(workspace){
+    const ancestors=new Set(),pending=[workspace||'']
+    while(pending.length){
+      const id=pending.pop()
+      if(ancestors.has(id))continue
+      ancestors.add(id)
+      collapsed.delete(id)
+      if(view.grouping==='tree')
+        for(const edge of owner.projectTree||[])if(edge.child===id)pending.push(edge.parent)
+    }
+  }
   function entry(row,group,at,removed) {
     const box=node('div',null,'sessionRow')
     const b=button(null,()=>{
       if(!multi){
-        if(query)toggleSearch(false)
+        if(query){reveal(row.workspace);toggleSearch(false)}
         return select({action:'open',session:row.session,at,unread:row.unread&&!row.archived})
       }
       if(chosen.has(row.session))chosen.delete(row.session)
@@ -297,19 +308,47 @@ export function sessionNavigation({button,node,icon,mark,select}) {
       groups.get(id).push(row)
     }
     const names=[...meta.values()].filter(p=>!p.removed).map(p=>p.name)
-    for(const [id,group] of groups){
-      const name=meta.get(id)?.name||'对话'
+    const parents=new Map(),children=new Map(),placed=new Set()
+    // Edges are ordered by distance, nearest registered ancestor first. Filtering
+    // or removing a group must never hide its remaining descendants.
+    if(view.grouping==='tree')for(const {parent,child} of owner.projectTree||[]){
+      if(groups.has(parent)&&groups.has(child)&&parent!==child&&!parents.has(child))parents.set(child,parent)
+    }
+    for(const id of groups.keys()){
+      const parent=parents.get(id)
+      if(!children.has(parent))children.set(parent,[])
+      children.get(parent).push(id)
+    }
+    function place(id,container,level){
+      if(placed.has(id))return
+      placed.add(id)
+      const group=groups.get(id),name=meta.get(id)?.name||'对话'
       const {heading,entries}=groupHeading(id,group,name,!!id&&names.filter(n=>n===name).length>1)
-      if(view.grouping!=='single')content.append(heading)
-      else entries.hidden=false
+      const indent=Math.min(level,5)*13+'px'
+      if(view.grouping!=='single'){
+        heading.dataset.level=level
+        heading.style.paddingInlineStart=indent
+        entries.setAttribute('role','group')
+        entries.setAttribute('aria-label',name)
+        container.append(heading)
+      }else entries.hidden=false
       if(virtual&&!id){
         const row=button('新会话',()=>select({action:'compose'}),'blankSession')
         mark(row,true)
         entries.append(row)
       }
-      for(const row of group)entries.append(entry(row,group,matches.get(row.session),meta.get(row.workspace)?.removed))
-      content.append(entries)
+      for(const child of children.get(id)||[])place(child,entries,level+1)
+      for(const row of group){
+        const box=entry(row,group,matches.get(row.session),meta.get(row.workspace)?.removed)
+        box.style.paddingInlineStart=indent
+        entries.append(box)
+      }
+      if(entries.querySelector('[aria-current=page]'))heading.classList.add('currentProject')
+      container.append(entries)
     }
+    for(const id of children.get(undefined)||[])place(id,content,0)
+    // Damaged or inconsistent edges still leave the affected conversations reachable.
+    for(const id of groups.keys())if(!placed.has(id))place(id,content,0)
     items.classList.toggle('single',view.grouping==='single')
     items.replaceChildren(content)
     if(restoreMenu){
@@ -327,7 +366,7 @@ export function sessionNavigation({button,node,icon,mark,select}) {
   return (page,available,selected)=>{
     const next=page?.sessions?.filter(row=>!row.tutorial)||[]
     current=selected?page?.selected:null
-    const signature=JSON.stringify([available,!!page?.sessions,current,next,page?.searchTag,page?.matches])
+    const signature=JSON.stringify([available,!!page?.sessions,current,next,page?.searchTag,page?.matches,page?.projectTree])
     if(owner===page&&previous===signature)return
     if(owner!==page){
       collapsed.clear();chosen.clear();order=[];multi=false
@@ -354,7 +393,7 @@ export function sessionNavigation({button,node,icon,mark,select}) {
     rows=next
     if(changed){
       const target=rows.find(r=>r.session===current)
-      if(target)collapsed.delete(target.workspace||'')
+      if(target)reveal(target.workspace)
       owner.railSession=current
     }
     const ids=new Set(rows.map(r=>r.session))

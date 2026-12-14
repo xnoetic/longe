@@ -91,19 +91,41 @@ public sealed partial class AgentDesk
         if (s.Tutorial || s.Workspace.Length!=0) throw new DeskError("WORKSPACE");
         var root=ProjectSelection.Prepare(new(s.Id,input.Root,[]),s.Model,"",Now);
         var view=View(s);
-        log.Append(s,new Note("project",Workspace:root.Workspace,Project:Path.GetFileName(root.Root)));
+        log.Append(s,new Note("project",Workspace:root.Workspace,Project:Path.GetFileName(root.Root),
+            Links:ProjectLinks(root)));
         view.Grant=view.Grant with {Workspace=s.Workspace,Revision=Wire.Id()};
         view.Selection=null;
-        projectRoots[s.Workspace]=root.Root;
+        projectRoots[s.Workspace]=(root.Root,false);
         return new {s.Seq};
     }
 
     // Only the trusted chooser can recover a just-picked directory. It is never persisted.
-    private readonly Dictionary<string,string> projectRoots=[];
+    private readonly Dictionary<string,(string Root,bool Tutorial)> projectRoots=[];
+
+    // Compare only explicit selections in this owner scope. No discovery, path lookup or
+    // file access. Only relationships between project identities enter the journal.
+    private ProjectRelation[]? ProjectLinks(ProjectSelection selected)
+    {
+        var id=selected.Workspace;
+        var path=selected.Root;
+        var slash=Path.DirectorySeparatorChar;
+        List<ProjectRelation> links=[];
+        foreach (var (other,known) in projectRoots)
+        {
+            if (known.Tutorial || other==id) continue;
+            var parent=path.StartsWith(known.Root+slash,StringComparison.Ordinal);
+            if (!parent && !known.Root.StartsWith(path+slash,StringComparison.Ordinal)) continue;
+            int distance=Math.Abs(path.Count(c=>c==slash)-known.Root.Count(c=>c==slash));
+            links.Add(parent ? new(other,id,distance) : new(id,other,distance));
+        }
+        return links.Count==0 ? null : links.ToArray();
+    }
+
     private object CurrentFolder(SessionInput input)
     {
         var s=log.Read(input.Session);
-        if (!projectRoots.TryGetValue(s.Workspace,out var root)) return new {};
+        if (!projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial!=s.Tutorial) return new {};
+        var root=known.Root;
         try
         {
             ProjectSelection.Prepare(new(s.Id,root,[]),s.Model,s.Workspace,Now);
