@@ -143,6 +143,10 @@ async function sizes(page, name, widths=[1120,390,320]) {
       await page.screenshot({path:join(report,name+'-'+width+'.png'),fullPage:true})
   }
   await page.setViewportSize({width:1120,height:700})
+  // A macOS headless window can still be narrow after the viewport expands.
+  // Real pointer events outside that window never reach the application iframe.
+  await fitWindow(page)
+  await settled(page)
 }
 async function selectFile(page,path,heading,button) {
   const pick = page.waitForEvent('filechooser')
@@ -181,7 +185,20 @@ async function library(page) {
 async function writeNote(page,body) {
   const entry = await openNote(page)
   await entry.fill(body)
-  await frame(page).locator('#save').click()
+  await frame(page).getByText('有修改未保存',{exact:true}).waitFor()
+  // A newly attached cross-origin frame can accept keyboard input before
+  // Chrome routes its first pointer event into the document. Verify the actual
+  // target before issuing a single click, never retry a potentially committed save.
+  const save=frame(page).locator('#save')
+  await entry.hover()
+  await save.hover()
+  await frame(page).locator('#save:hover').waitFor()
+  const [saved]=await Promise.all([
+    page.waitForResponse(response=>new URL(response.url()).pathname==='/api/call' &&
+      response.request().postDataJSON()?.operation==='data.write'),
+    save.click()
+  ])
+  assert.equal(saved.status(),200)
   await frame(page).getByText('已保存',{exact:true}).waitFor()
   await library(page)
 }
