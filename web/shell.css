@@ -48,7 +48,8 @@ svg:not(.drawing) {
 code,.mono { font:.83rem/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere }
 code { padding:8px 12px;border-radius:6px;background:var(--soft) }
 .opening,#empty { display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px }
-.opening { min-height:95dvh;padding:24px }
+.opening { height:100dvh;overflow:auto;justify-content:safe center;padding:24px }
+.opening p { max-width:28em }
 .opening h1 { font-size:1.15rem }
 
 /* Only track order changes. A document never moves in the DOM, even across the mobile breakpoint. */
@@ -304,9 +305,11 @@ body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--so
 #pending,#stale { display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between }
 #pending { background:var(--caution);color:var(--amber) }
 #pending p { color:inherit }
-#stale span { flex:1;min-width:10em }
-#reopen { flex-basis:100%;color:inherit;overflow-wrap:anywhere }
-#reopen code { display:block;width:fit-content;max-width:100%;margin-top:8px;background:var(--paper) }
+.app #messages:has(#stale:not([hidden])) { background:var(--paper);padding-bottom:8px }
+#stale { padding:8px 12px;gap:8px;border-radius:var(--r);background:var(--caution);color:var(--amber) }
+#stale p { flex:1;min-width:9em;color:inherit;overflow-wrap:anywhere }
+#reconnect { min-width:6em;padding:0 12px;border-color:currentColor }
+#reconnect[aria-disabled="true"] { cursor:wait }
 #unanswered { flex:1;min-width:9em;overflow-wrap:anywhere;word-break:keep-all }
 #health { max-width:880px }
 #health h2 { font-size:1rem;margin:32px 0 8px }

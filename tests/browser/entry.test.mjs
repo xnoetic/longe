@@ -368,7 +368,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await library(page)
   await text(page,'#stale','上次的记录')
   await page.locator('#stale').waitFor()
-  assert.equal(await page.locator('#reopen').isVisible(),false)
+  assert.doesNotMatch(await page.locator('#stale').innerText(),/lg |重启|重新启动|原页面/)
   assert.equal(await page.locator('#ready').textContent(),'未连接')
   assert.equal(await page.locator('#ready.ok').count(),0)
   await row(page,'随记').waitFor()
@@ -379,17 +379,15 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await menu(page,'随记')
   await expectAccess(page,declared,'待刷新')
   await page.keyboard.press('Escape')
-  // A restarted Host listens on a new port and revoked this session. A failed retry says how to reopen.
+  // A-29. Repeated failures alone cannot establish that the process restarted.
   await page.locator('#reconnect').click()
-  await page.locator('#reopen').waitFor()
-  assert.match(await page.locator('#reopen').textContent(),/从本机重新打开应用管理/)
-  assert.equal(await page.locator('#reopen code').textContent(),'./lg login --apps --open --write')
+  await text(page,'#connectionMessage','从桌面打开「应用管理」')
+  assert.doesNotMatch(await page.locator('#stale').innerText(),/lg |重启|重新启动|原页面/)
   assert.equal(await page.locator('#list .status').filter({hasText:'待刷新'}).count(),2)
   await sizes(page,'reopen',[1120,390,320])
   await page.unroute('**/api/state')
   await page.locator('#reconnect').click()
   await page.locator('#stale').waitFor({state:'hidden'})
-  assert.equal(await page.locator('#reopen').isVisible(),false)
   assert.equal(await page.locator('#ready').textContent(),'已连接')
   assert.equal(await page.locator('#list .status.running').count(),2)
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
@@ -682,6 +680,175 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     finalGeneration:result.generation, receipts:result.receiptCount }
   writeFileSync(join(report,'entry.json'),JSON.stringify(evidence,null,2)+'\n')
   console.log('entry evidence',JSON.stringify(evidence))
+})
+
+// A-29 / S-4, S-7. Only the OS opener and the named faults are simulated.
+// Keep the original tabs across a real shutdown and a new desktop launch.
+test('A-29 / reconnect from both desktop entries without replaying writes or losing input',
+  {timeout:90000},async t=>{
+  mkdirSync(report,{recursive:true})
+  const dir=mkdtempSync(join(tmpdir(),'longe-reconnect-'))
+  const {run,take}=launcher(dir)
+  const browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  let live=false
+  t.after(async()=>{
+    try {await browser.close()}
+    finally {
+      if(live)run('bash','build/local.sh','down')
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  const origins=new Set(), outside=[], errors=[]
+  const launch=entry=>{
+    const result=run('./desktop/'+entry+'.command')
+    live=true
+    origins.add(result.origin)
+    return take()
+  }
+  const context=await browser.newContext({viewport:{width:1120,height:700},locale:'zh-CN'})
+  context.setDefaultTimeout(12000)
+  await context.route('**/*',route=>{
+    const url=new URL(route.request().url())
+    if(origins.has(url.origin))return route.continue()
+    outside.push(url.protocol)
+    return route.abort()
+  })
+  context.on('page',page=>page.on('pageerror',error=>errors.push(error.name)))
+  const noCommand=async page=>{
+    assert.doesNotMatch(await page.locator('body').innerText(),/\.\/lg\b|\blg (login|doctor)|--write|原页面不能继续使用/)
+  }
+
+  const manager=await context.newPage()
+  const posts=[]
+  manager.on('request',request=>{
+    if(request.method()==='POST')posts.push(new URL(request.url()).pathname)
+  })
+  await manager.route('**/api/state',route=>route.abort('failed'),{times:1})
+  try { await manager.goto(launch('应用管理')) } catch { throw Error('Could not open management') }
+  await manager.locator('#retryOpen').waitFor()
+  await noCommand(manager)
+  assert.match(await manager.locator('#hint').innerText(),/应用管理/)
+  await sizes(manager,'retry-start',[1120,390,320])
+  await manager.locator('#retryOpen').press('Enter')
+  await manager.locator('#first').waitFor()
+  assert.deepEqual(posts,['/api/session'])
+
+  // A brief outage clears itself without a reload or another ticket.
+  let reads=0
+  await manager.route('**/api/state',route=>++reads===1?route.abort('failed'):route.continue())
+  await manager.locator('#runtime').click()
+  await manager.locator('#stale').waitFor()
+  await manager.locator('#stale').waitFor({state:'hidden'})
+  assert.equal(reads,2)
+  assert.equal(await manager.locator('#ready').innerText(),'已连接')
+  await manager.unroute('**/api/state')
+  const held=Promise.withResolvers()
+  let probes=0
+  await manager.route('**/api/state',async route=>{
+    if(++probes===1)return route.abort('failed')
+    await held.promise
+    return route.continue()
+  })
+  await manager.locator('#reload').click()
+  const retry=manager.locator('#reconnect')
+  await retry.focus()
+  await retry.press('Enter')
+  await manager.locator('#reconnect[aria-disabled=true]').waitFor()
+  await retry.press('Enter')
+  await manager.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  held.resolve()
+  await manager.locator('#stale').waitFor({state:'hidden'})
+  assert.equal(probes,2)
+  assert.equal(await manager.evaluate(()=>document.activeElement.id),'title')
+  assert.deepEqual(posts,['/api/session'])
+  await manager.unroute('**/api/state')
+
+  // A tab opened without the trusted desktop launcher has no retryable session.
+  const direct=await context.newPage()
+  await direct.goto(new URL(manager.url()).origin+'/apps?home')
+  await text(direct,'#hint','「Longe」')
+  await noCommand(direct)
+  assert.equal(await direct.locator('#retryOpen').isVisible(),false)
+  await sizes(direct,'desktop-entry',[1120,390,320])
+  await direct.close()
+
+  const expired=await context.newPage()
+  const catalogue=Promise.withResolvers(), preparing=Promise.withResolvers()
+  let exchanges=0, installs=0
+  expired.on('request',request=>{
+    const path=new URL(request.url()).pathname
+    if(path==='/api/session')exchanges++
+    if(path==='/api/actions')installs++
+  })
+  await expired.route('**/api/state',route=>route.abort('failed'),{times:1})
+  await expired.route('**/api/catalogue',async route=>{
+    preparing.resolve()
+    await catalogue.promise
+    return route.continue()
+  },{times:1})
+  try {await expired.goto(launch('Longe'))} catch {throw Error('Could not open Longe')}
+  await expired.locator('#retryOpen').waitFor()
+  assert.match(await expired.locator('#hint').innerText(),/「Longe」/)
+  await expired.locator('#retryOpen').press('Enter')
+  try {
+    await preparing.promise
+    assert.equal(await expired.locator('#retryOpen').isVisible(),false)
+    assert.match(await expired.locator('#opening').innerText(),/正在打开/)
+  } finally {catalogue.resolve()}
+  await expired.locator('#surface iframe').waitFor()
+  assert.deepEqual([exchanges,installs],[1,1])
+  const draft=frame(expired).locator('#input')
+  await draft.waitFor()
+  const unsent='只在这个窗口里，保留给我复制。'
+  // Keep the editor in composition so no autosave should be sent.
+  await draft.dispatchEvent('compositionstart')
+  await draft.fill(unsent)
+  let refusals=0
+  await expired.route('**/api/state',route=>{
+    refusals++
+    return route.fulfill({status:401,json:{code:'UNAUTHORIZED'}})
+  })
+  await expired.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await text(expired,'#connectionMessage','连接已结束')
+  await frame(expired).locator('#input[readonly]').waitFor()
+  assert.equal(await draft.inputValue(),unsent)
+  assert.equal(await expired.locator('#reconnect').isVisible(),false)
+  assert.equal(await expired.locator('#openApps').isVisible(),false)
+  assert.match(await expired.locator('#connectionMessage').innerText(),/复制.*「Longe」/)
+  await noCommand(expired)
+  await sizes(expired,'expired',[1120,390,320])
+  await expired.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  assert.equal(refusals,1)
+
+  const old=await pageWithTicket(context,launch('Longe'),'#surface iframe')
+  const input=frame(old).locator('#input')
+  await input.waitFor()
+  await input.dispatchEvent('compositionstart')
+  await input.fill(unsent)
+  await old.locator('#theme').click()
+  await old.locator('#layout.dark').waitFor()
+  const statusBefore=stateFor(run,'ai.longe.workbench')
+  run('bash','build/local.sh','down')
+  live=false
+  await old.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  await text(old,'#connectionMessage','从桌面打开「Longe」')
+  await noCommand(old)
+  assert.equal(await input.inputValue(),unsent)
+  assert.ok(await old.evaluate(()=>getComputedStyle(document.querySelector('#messages')).backgroundColor===
+    getComputedStyle(document.querySelector('#workbar')).backgroundColor))
+  await sizes(old,'workbench-disconnected',[1120,390,320])
+  const fresh=await pageWithTicket(context,launch('Longe'),'#surface iframe')
+  await frame(fresh).locator('#input').waitFor()
+  assert.equal(await fresh.locator('#ready').textContent(),'已连接')
+  assert.equal(await fresh.locator('#stale').isVisible(),false)
+  assert.equal(await input.inputValue(),unsent)
+  assert.equal(await old.locator('#ready.ok').count(),0)
+  assert.equal(await draft.inputValue(),unsent)
+  assert.equal(refusals,1)
+  assert.deepEqual(stateFor(run,'ai.longe.workbench'),statusBefore)
+  assert.deepEqual(posts,['/api/session'])
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
 })
 
 // S-2. Damage only an isolated copy. Exercise the same direct entry with an unready
@@ -1703,6 +1870,8 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   assert.equal(await help.locator('#helpOutline [aria-current=location]').innerText(),'查询结果')
   await button('连接中断').click()
   assert.equal(await page.evaluate(() => document.activeElement.textContent),'连接中断')
+  assert.match(await help.locator('#guidePending').innerText(),/自动重连.*不会重做/)
+  assert.doesNotMatch(await help.locator('#guidePending').innerText(),/\.\/lg|原页面不能继续使用/)
   await input.fill('<img src=x>🔍'.repeat(6))
   await text(page,'#helpCount','没有找到')
   assert.equal(await help.locator('#helpMatches img').count(),0)

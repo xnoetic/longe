@@ -195,7 +195,7 @@ def browser():
     try:
         run(["node","--test","--test-reporter=junit",
              "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs",
-             "tests/browser/workbench.test.mjs"])
+             "tests/browser/connection.test.mjs","tests/browser/workbench.test.mjs"])
     except subprocess.CalledProcessError:
         # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
         import re
@@ -226,7 +226,8 @@ def browser():
                  "workspace-pair-390","workspace-drawer-390","empty-1120","empty-390","management-1120","management-390","removed-1120",
                  "disabled-1120","disabled-390","removed-390",
                  "preview-1120","runtime-1120","application-390","recovery-1120","recovery-390","diagnostics-1120",
-                 "reconcile-1120","reconcile-390","connection-1120","connection-390",
+                 "reconcile-1120","reconcile-390","connection-1120","connection-390","reopen-390",
+                 "retry-start-390","desktop-entry-390","expired-390","workbench-disconnected-1120",
                  "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390",
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390"):
         output(name + ".png")
@@ -274,7 +275,7 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",17)):
+    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",17), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
     for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("S-20 S-21 /", 1), ("S-21 /", 1)):
@@ -334,7 +335,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 21):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 27):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence
