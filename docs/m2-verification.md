@@ -16,7 +16,7 @@
 
 使用与待核对提交对应的干净工作树。运行环境与依赖见[本机验收](m1-start.md#本机验收)。先用 `./lg doctor` 核对环境。受支持的本机执行 `./lg verify --write`，需要上游源码对照时先[准备固定快照](workbench-reference.md#在-mac-上重跑固定版本)，再执行 `LONGE_VERIFY_DSH_SOURCES=1 ./lg verify --write`。完整入口在 Linux（x86_64、arm64）和 macOS（arm64）上都能直接运行。
 
-分项复验示例如下。所有浏览器使用独立临时档案，替换的是系统开窗命令。这里同时单独列入帮助维护者交接的两条详情检查，它们不在统一入口的浏览器列表中。
+分项复验示例如下。所有浏览器使用独立临时档案，替换的是系统开窗命令。其中包含帮助的两条详情检查。统一入口在浏览器分项里单独运行它们，报告写入 `help-detail.xml`。
 
 ```sh
 export CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -35,7 +35,7 @@ python3 -B build/check-results.py desktop-paths.xml entry.json layout.json workb
 python3 -B build/workbench_evidence.py
 ```
 
-本机结果只留在 `artifacts/verification/`。每次复测按候选分别归档，保留首次失败、环境、命令、退出码、耗时、通过与跳过的范围。统一结果见 `result.json`。核对 `revision`、`dirty`、系统及架构，再查 `host-build` 的 `candidate` 和 `m2-evidence`。后者记录 18 组离线场景对应的具名测试、报告摘要、工具版本及未做的真实任务。分项输出 `desktop-paths.xml` 含 20 条，统一入口分列 15 条入口检查和 3 条回环检查。两者有重叠，不相加。
+本机结果只留在 `artifacts/verification/`。每次复测按候选分别归档，保留首次失败、环境、命令、退出码、耗时、通过与跳过的范围。统一结果见 `result.json`。核对 `revision`、`dirty`、系统及架构，再查 `host-build` 的 `candidate` 和 `m2-evidence`。后者记录 18 组离线场景对应的具名测试、报告摘要、工具版本及未做的真实任务。分项输出 `desktop-paths.xml` 含 21 条。统一入口把同一批检查分别写入 `browser.xml`（16 条，其中入口 6 条、工作台 10 条）、`help-detail.xml`（2 条）和 `loopback.xml`（3 条）。两处是同一批检查，不相加。
 
 | 主线 | 本地检查 | 独立复核 |
 | --- | --- | --- |

@@ -197,6 +197,15 @@ def browser():
     run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml",
          "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json",
          "workbench-competition.json","workbench-revocation.json"])
+    # S-6 / A-32, A-34. The help detail checks start their own Host. Run them alone, after the
+    # larger suites, on the Host built above. Without the flag their launcher would rebuild it.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "help-detail.xml"),"tests/browser/help-detail.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","help-detail.xml"])
+    help_detail = len(list(ET.parse(output("help-detail.xml")).iter("testcase")))
+    if help_detail < 2:
+        raise ValueError("Missing help detail checks")
     for name in ("agent-start-1024","agent-review-702","agent-declined-702","agent-mobile-390",
                  "agent-published-1024","agent-reading-702","workspace-library-1440","workspace-pages-820",
                  "workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
@@ -209,6 +218,7 @@ def browser():
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390"):
         output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
+    evidence["helpDetail"] = help_detail
     evidence["workbench"] = json.loads(output("workbench.json").read_bytes())
     cycles = json.loads(output("workbench-cycles.json").read_bytes())
     stream = json.loads(output("workbench-stream.json").read_bytes())

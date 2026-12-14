@@ -183,7 +183,7 @@ M1 的 9 个场景中 **8 个已通过**。S-5 按[运行时边界](cordis-confo
 
 按[本机验收](m1-start.md#本机验收)运行 `bash build/verify.sh`。核对 `artifacts/verification/result.json` 的 `execution`、`os`、`architecture`、`revision`、`dirty`、各分项和未覆盖项。对外引用提交时使用干净检出，在本机保留明细。
 
-- [本机启动与 HTTP](../tests/host/test_local_host.py)、[真实浏览器](../tests/browser/entry.test.mjs)对应 `acceptance.json`、`entry.json`、`recovery.json`、`consumer.json`、`prepared.json`、`layout.json`、`loopback.xml`、`browser.xml` 和截图。
+- [本机启动与 HTTP](../tests/host/test_local_host.py)、[真实浏览器](../tests/browser/entry.test.mjs)、[帮助详情](../tests/browser/help-detail.test.mjs)对应 `acceptance.json`、`entry.json`、`recovery.json`、`consumer.json`、`prepared.json`、`layout.json`、`loopback.xml`、`browser.xml`、`help-detail.xml` 和截图。
 - [应用与隔离](../tests/Longe.Host.Tests/CenterScenarios.cs)、[服务交接](../tests/Longe.Host.Tests/InjectedServiceTests.cs)、[时序与失败恢复](../tests/Longe.Host.Tests/OperationScenarios.cs)对应 `host.trx`。`model.trx` 另查向量回放数量。
 - [旧运行时](../build/verify-cordis.py)对应 `cordis.json`、各工程 TRX、`cordis-parity.xml`、`upstream-browser.xml`、`cordis-console.xml`、`console-recovery.json`、`cordis-console.png` 和 `cordis-restored.png`。`cordis-lean.json` 另查编译器与公理检查。
 - `cordis.json` 的 `dotnet.passed` 是测试框架的通过计数。固定的 6 项 Windows 跳过记录在 `windowsOnly`。另查 `directorySkips`，macOS 跳过 Linux 的 procfs 与受限目录符号链接两项，Linux 跳过 macOS 的受信 `/tmp` 链接一项。这些名称必须与本机系统匹配，且不能重复或缺失。`result.json` 的 `outsideScope` 列出本机未覆盖的行为。通过数不能证明跨平台行为。
