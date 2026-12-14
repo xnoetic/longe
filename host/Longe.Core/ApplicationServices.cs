@@ -11,11 +11,15 @@ public sealed record ServiceRequest(string Key, long Generation, string Token, s
 public sealed record AppOwner(string Key, string Identity, string Store);
 public sealed record ServiceBinding(AppOwner Owner, long Generation, string Digest, string[] Services,
     Func<Action,CancellationToken,Task> AtBoundary);
-public sealed record BundledPackage(byte[] PublicKey, string Publisher, SignedBundle Bundle);
+public sealed record BundledPackage(byte[] PublicKey, string Publisher, SignedBundle Bundle, bool Home=false);
+public sealed record LaunchPlan(string? Key, string Action);
+public sealed record RetainedHistory(string Key, string Name);
 
 public interface IApplicationServices
 {
     IReadOnlyList<BundledPackage> Included { get; }
+    // Retired development publishers can only be read for an owner export. Never grant trust.
+    bool Retired(string identity) => false;
     IScopedServices Bind(ServiceBinding binding);
     string? Export(AppOwner owner);
 }
@@ -39,6 +43,10 @@ internal static class ServiceProtocol
         new Dictionary<(bool, string), string>
         {
             [(false, "list")] = "sessions@1",
+            [(false, "search")] = "sessions@1",
+            [(false, "reference")] = "sessions@1",
+            [(false, "organize")] = "sessions@1",
+            [(false, "fork")] = "sessions@1",
             [(false, "create")] = "sessions@1",
             [(false, "snapshot")] = "sessions@1",
             [(false, "draft")] = "sessions@1",
@@ -50,6 +58,9 @@ internal static class ServiceProtocol
             [(false, "reconcile")] = "agent@1",
             [(true, "review")] = "agent@1",
             [(true, "decide")] = "agent@1",
+            [(true, "project")] = "materials@1",
+            [(true, "folder")] = "materials@1",
+            [(true, "material")] = "materials@1",
             [(true, "select")] = "materials@1",
             [(true, "grant")] = "materials@1",
             [(true, "revoke")] = "materials@1",
@@ -85,11 +96,47 @@ public sealed partial class ApplicationCenter
             package.KeyFingerprint, p.Publisher, p.Bundle };
     }).ToArray() ?? [];
 
+    // D-27. Never infer a fresh installation from an absent lease, an unreadable slot or a
+    // retired publisher's explicit stop. Only the Host composition root can designate Home.
+    private LaunchPlan Plan(List<AppSummary> apps, bool diagnostic)
+    {
+        var item=extensions?.Included.SingleOrDefault(p=>p.Home);
+        if (item==null) return new(null,"management");
+        var key=Key(VerifiedPackage.Inspect(item.Bundle,item.PublicKey).Owner);
+        var current=apps.SingleOrDefault(a=>a.Key==key);
+        var state=current?.Installation.State;
+        if (current==null && !diagnostic && !slots.ContainsKey(key) &&
+            !Directory.Exists(Path.Combine(directory,key)) && retired.Values.All(x=>x.State=="active"))
+            state="fresh";
+        else if (state=="fresh") state=null; // Pre-existing record, possibly awaiting reconciliation.
+        return new(key,Lifecycle.Home(state,!unavailable,current?.Running==true));
+    }
+
+    private readonly Dictionary<string,(AppLabel Label,string State)> retired=new();
+
+    private bool Retain(string key, AppLabel label)
+    {
+        if (label.Identity==null || extensions?.Retired(label.Identity)!=true) return false;
+        var registry=DevelopmentProfile.Load<Registry>(Path.Combine(directory,key),DevelopmentProfile.Registry,16*1024*1024);
+        if (key!=Key(label.Identity) || !registry.Valid(label.Identity) || registry.Pending!=null ||
+            label.Name is not {Length:>0 and <=48}) throw new HostError("READ_ONLY");
+        retired.Add(key,(label,registry.State));
+        return true;
+    }
+
     private AppOwner Owner(string key, Slot slot) =>
         new(key,slot.Label.Identity,Path.Combine(directory,key,"sessions-v1"));
 
     public async Task<string?> ExportSessionsAsync(string key)
     {
+        if (retired.TryGetValue(key,out var archive))
+        {
+            var path=Path.Combine(directory,key);
+            if (unavailable || !PrivateDirectory(directory) || !PrivateDirectory(path) ||
+                DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048)!=archive.Label)
+                throw new HostError("READ_ONLY");
+            return extensions?.Export(new(key,archive.Label.Identity,Path.Combine(path,"sessions-v1")));
+        }
         var slot = Resolve(key);
         await slot.Gate.WaitAsync();
         try

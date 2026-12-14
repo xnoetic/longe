@@ -16,7 +16,7 @@ internal sealed class GoModel(GoClient client,string id) : IModel
     // One UTF-8 byte per token plus explicit framing headroom is deliberately conservative.
     internal static int UpperBound(byte[] payload,Turn turn)=>checked(payload.Length+128+turn.Messages.Length*24+turn.Tools.Length*32);
 
-    private static object Tool(string name)
+    internal static object Tool(string name)
     {
         var fields=new Dictionary<string,object>();
         if (name==Contracts.Read) fields.Add("materialId",new {type="string"});

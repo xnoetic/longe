@@ -1,0 +1,511 @@
+const $=id=>document.getElementById(id)
+const input=$('input'),reading=$('reading')
+const prompt='找出会议室规则里一处含糊的地方。按生效决议起草说明，注明决议编号。上一场 10:00 结束，时长固定且没有其他冲突。说明 09:59、10:00、10:09、10:10 各自能否开始下一场。'
+const phases={accepted:'已受理',running:'运行中',waiting:'等待你的决定',completed:'已完成',failed:'执行中断',
+  stopped:'已终止',stopping:'正在停止',interrupted:'上次执行已中断',declined:'未采纳'}
+const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'项目与当前会话不一致，请在对应项目下新建会话。',BAD_INPUT:'请核对输入。',DRAFT_CHANGED:'另一个窗口已修改草稿，已保留当前输入。',BUSY:'会话正在执行任务。',
+  CHANGED:'材料或目标文件已变化。请重新选择并核对版本。',CAPACITY:'可用容量不足。请缩小材料范围或选择可用的模型。',
+  LIMIT:'内容超出可用范围。',NO_EDITOR:'请先启用文档编辑并选择目标。',DENIED:'授权已失效，请重新打开应用。',
+  OFFLINE:'连接已中断。请从应用管理检查本机服务。',NO_ROUTE:'请在「材料」或「模型」中确认发送范围。',
+  NO_SAVING:'目前没有可进一步压缩的内容。原记录已保留。',TOOL_OPEN:'还有工具结果待核对。',
+  NO_PROPOSAL:'模型没有提交可供审阅的文档，未写入文件。请核对要求后重试。',
+  NO_EVIDENCE:'模型没有读取所需材料，已停止起草。',NO_CREDENTIAL:'请先到「模型」设置连接。',
+  UNSETTLED:'还有用量待核对，在线请求已暂停。',UNKNOWN_USAGE:'未收到最终用量，已暂停在线请求并保留额度预留。',
+  SERVER:'模型服务暂不可用。未确认用量前不会再次调用。',AUTH:'请在模型连接中核对凭据。',
+  BAD_STREAM:'收到不完整或乱序的数据，未继续执行。',TRUNCATED:'回复不完整，已停止。请先核对用量。',
+  REFUSAL:'模型未接受这项任务。',EMPTY_RESPONSE:'模型未返回可用内容。',BILLING:'计量与已确认的套餐不符，已暂停。',
+  BUDGET:'已达到本次限额。',RATE_LIMIT:'服务限制了本次调用。',USAGE_LIMIT:'套餐可用额度不足。',
+  CHECK_ACCOUNT:'请先在「模型」中检查连接并批准这项任务。',NO_SESSION:'会话不存在。',READ_ONLY:'历史只读，无法保存新内容。',
+  RESULT_UNKNOWN:'写入结果待核对。请按原操作号查看，切勿重新写入。',EXPIRED:'本次决定已过期，文件未写入。',
+  STORAGE:'无法确认本机保存结果，已保留输入。',STALE:'会话或授权已更新，请核对后再试。',CONFLICT:'请求号与原内容不一致。',
+  DECISION_FAILED:'本次决定未能完成，请核对原操作。'}
+const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
+  review:'文档提案',approvedPlan:'已接受计划',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
+  interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执'}
+const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',declined:'未采纳',published:'已发布',
+  route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
+  tool:'工具请求',toolStarted:'开始读取',modelInterrupted:'请求已中断',review:'文档提案',confirmed:'已记录文档决定',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
+  issuing:'提交文档',receipt:'发布回执',unknown:'结果待核对',expired:'授权到期',notExecuted:'未执行',grant:'授权范围'}
+const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
+const msg=e=>causes[e?.message||e]||'无法确认结果。请保留当前输入，在应用管理中核对。'
+function node(name,text,cls){
+  const n=document.createElement(name)
+  if(text!=null)n.textContent=text
+  if(cls)n.className=cls
+  return n
+}
+const call=(operation,value)=>Longe.service(operation,value)
+let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
+let pending,presenting,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
+let showTutorial=Longe.showTutorial,creating,listed
+function guard(action){return async(...args)=>{try{await action(...args)}catch(e){if(!aborted)alertBox(msg(e))}}}
+function click(name,action){$(name).onclick=guard(action)}
+function alertBox(text,label,action){
+  $('message').textContent=text
+  $('banner').hidden=false
+  $('resolve').hidden=!label
+  $('resolve').textContent=label||''
+  $('resolve').onclick=action?guard(action):null
+  $('hideError').hidden=!!pending||conflict
+}
+function hide(){if(!pending&&!conflict)$('banner').hidden=true}
+function resize(){
+  input.style.height='auto'
+  input.style.height=Math.max(48,input.scrollHeight)+'px'
+}
+function latest(){
+  if(view!=='chat'){pinned=true;return}
+  reading.scrollTop=reading.scrollHeight
+  pinned=true
+  $('latest').hidden=true
+}
+reading.addEventListener('scroll',()=>{
+  if(view!=='chat')return
+  requestAnimationFrame(updatePosition)
+  pinned=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
+  $('latest').hidden=pinned
+},{passive:true})
+function actions(){
+  const locked=aborted||opening||sending||!!presenting
+  $('sample').disabled=$('practiceBlank').disabled=$('editor').disabled=locked||!!pending
+  $('tutorial').disabled=$('backToWork').disabled=locked
+  $('tutorial').hidden=!showTutorial
+  document.body.classList.toggle('privateExercise',!!state?.tutorial&&!showTutorial)
+  $('backToWork').hidden=!state?.tutorial
+  if(!state)return
+  input.readOnly=aborted||opening||state.readOnly
+  $('send').hidden=!!state.busy
+  $('stop').hidden=!state.busy
+  $('stop').disabled=state.phase==='stopping'||aborted||opening
+  $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly
+  $('model').disabled=locked||state.readOnly||state.busy||!!pending
+  $('materials').disabled=locked||state.readOnly||!!pending
+  $('compact').disabled=locked||state.readOnly||state.busy||!!pending
+  $('confirm').disabled=locked||!!pending
+  $('permissions').disabled=$('add').disabled=$('chooseProject').disabled=locked||state.readOnly||!!pending
+  $('writeLabel').hidden=!state.canWrite||presenting==='materials'
+  if(!state.canWrite)$('write').checked=false
+  $('write').disabled=locked||state.readOnly||state.busy||!!pending
+  $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value?'草稿已保存':''
+}
+function render(){
+  const s=state
+  const has=!!s.hasTurns
+  const first=!has
+  $('title').textContent=s.title
+  $('title').title=s.title
+  $('project').textContent=s.archived?'已归档':s.bound?projectTitle(s):'Longe Agent'
+  $('projectLabel').textContent=projectTitle(s)
+  $('entry').hidden=false
+  $('phase').textContent=s.orphan?'上次执行已中断':phases[s.phase]||(s.tutorial?'离线练习':'')
+  $('label').textContent=s.label
+  const stamp=JSON.stringify([s.sources,s.target,s.canWrite])
+  if(stamp!==render.stamp){
+    const tags=s.sources.map(m=>{
+      const tag=button(m.name,()=>present('material',m.id),'chip')
+      tag.title='查看材料 · '+m.name
+      tag.prepend(symbol('file'))
+      return tag
+    })
+    if(s.target&&s.canWrite)tags.push(button('可提议修改 '+s.target,()=>present('materials'),'chip target'))
+    $('sourceInfo').replaceChildren(...tags)
+    $('sourceInfo').hidden=!tags.length
+    render.stamp=stamp
+  }
+  $('intro').hidden=$('scope').hidden=has
+  $('tabs').hidden=$('thread').hidden=first
+  document.body.classList.toggle('newSession',first)
+  input.placeholder=first?'描述你想要完成的任务，/ 调用指令，@ 文件或对话':'发消息，/ 调用指令，@ 文件或对话'
+  $('explanation').hidden=!s.tutorial
+  $('explanation').textContent=s.tutorial?'练习核对会议室决议，批准前不会修改文档。':''
+  $('hint').hidden=!s.tutorial||!!s.external
+  $('hint').textContent=s.tutorial&&!s.external?'本机脚本练习，不调用在线模型。':''
+  if(updateTrace()){
+    renderTurns()
+    stats()
+  }
+  renderPanel()
+  $('live').hidden=!s.busy||!s.stream
+  $('stream').textContent=s.stream
+  let label,reason,taskAction
+  if(s.orphan||!s.busy&&s.unresolved.length){
+    reason=s.orphan?'上次任务已中断，核对不会继续执行。':'原操作的结果待核对，不会重写。'
+    label='核对原操作'
+    taskAction=async()=>{
+      await call('reconcile',{session,expected:state.seq});await fresh()
+      if(state.unresolved.length)alertBox('仍缺少发布凭证，保留待核对。操作号 '+state.unresolved[0].id)
+    }
+  } else if(s.pending){
+    reason=s.pending==='plan'?'先确认计划，尚未修改文件。':'请核对文档全文，决定是否写入。'
+    label=s.pending==='plan'?'查看计划':'审阅文档'
+    taskAction=()=>present('review')
+  }
+  for(const button of document.querySelectorAll('.openResult')){
+    button.hidden=s.document?.state!=='published'||s.document.id!==button.dataset.record||s.target!==s.document.target
+  }
+  $('wait').hidden=!label
+  $('reason').textContent=reason||''
+  $('confirm').textContent=label||''
+  $('confirm').onclick=taskAction?guard(taskAction):null
+  actions()
+  const mode=s.canWrite&&$('write').checked?'逐次批准':'仅可查看'
+  if($('mode').textContent!==mode)writeMode()
+  if(pinned&&view==='chat')latest()
+}
+// D-27. The initial composer is local. Viewing Longe alone creates no journal.
+function blank() {
+  state={title:'新会话',model:'',label:'选择模型',sources:[],unresolved:[],available:[]}
+  session=null
+  Longe.clear?.()
+  render()
+  resize()
+}
+async function list() {
+  const {sessions}=await call('list',{})
+  directory=sessions
+  if(state?.bound){
+    $('projectLabel').textContent=projectTitle(state)
+    if(!state.archived)$('project').textContent=projectTitle(state)
+  }
+  return sessions
+}
+async function ensureSession() {
+  if(session)return
+  if(!creating)creating=(async()=>{
+    const target=id()
+    await call('create',{session:target})
+    session=target
+    await fresh()
+  })().finally(()=>{creating=null})
+  await creating
+}
+function schedule(){
+  clearTimeout(timer)
+  if(!session||aborted)return
+  timer=setTimeout(guard(sync),state?.busy?280:2300)
+}
+function sync(initial){
+  if(!session||aborted)return
+  if(refreshing)return refreshing
+  const selected=session
+  const readVersion=version
+  refreshing=(async()=>{
+    let data=initial
+    while(true){
+      data=data||await call('snapshot',{session:selected,after:through})
+      if(session!==selected||aborted)return
+      state=data
+      if(data.toolSchemas)schemas=data.toolSchemas
+      for(const entry of data.history){events.push(entry);renderEvent(entry)}
+      through=data.through
+      if(through>=data.seq)break
+      data=null
+    }
+    if(!dirty&&!sending&&!conflict&&!saving&&readVersion===version){
+      if(input.value!==state.draft){ input.value=state.draft;resize() }
+      version=state.draftVersion
+    }
+    render()
+    const change=[session,state.title,state.busy,state.draftVersion,state.project,state.readOnly,state.archived,state.pinned].join('/')
+    if(listed!==change){
+      await list()
+      listed=change
+    }
+  })().finally(()=>{refreshing=null;schedule()})
+  return refreshing
+}
+async function fresh(initial){await refreshing;await sync(initial)}
+async function flush(){
+  clearTimeout(saveTimer)
+  if(saving)await saving
+  if(!dirty||conflict||pending||aborted)return
+  await ensureSession()
+  if(saving)return saving
+  const before=edits,copy=input.value
+  saving=call('draft',{session,version,text:copy}).then(data=>{
+    version=data.draftVersion
+    if(edits===before)dirty=false
+    actions()
+    guard(list)()
+  }).catch(e=>{
+    if(e.message!=='DRAFT_CHANGED')throw e
+    conflict=true
+    alertBox(msg(e),'用当前输入更新草稿',async()=>{
+      await fresh();version=state.draftVersion;conflict=false;await flush();hide()
+      await leaveHiddenTutorial()
+    })
+    actions()
+  }).finally(()=>{saving=null})
+  await saving
+}
+function queueSave(){
+  dirty=true
+  edits++
+  resize();actions()
+  clearTimeout(saveTimer)
+  if(!sending&&!pending&&!composing)saveTimer=setTimeout(guard(flush),280)
+}
+input.addEventListener('input',queueSave)
+input.addEventListener('compositionstart',()=>{composing=true})
+input.addEventListener('compositionend',()=>{composing=false;queueSave()})
+input.addEventListener('keydown',event=>{
+  if(suggestionKeys(event))return
+  if(event.key!=='Enter'||event.isComposing||composing||event.keyCode===229||event.shiftKey||event.repeat)return
+  event.preventDefault()
+  if(!$('send').disabled&&!state.busy)guard(send)()
+})
+function unsure(){
+  alertBox('发送结果待核对。请先查询原请求。','核对原请求',lookup)
+  actions()
+}
+async function lookup(){
+  if(!pending)return
+  const response=await call('lookup',{session,request:pending.request})
+  if(response.state==='missing'){
+    alertBox('原请求尚未受理。作废此编号后才可重新发送。','作废原请求',async()=>{
+      if(!pending)return
+      await fresh()
+      await call('void',{...pending,text:pending.text??state.draft})
+      await lookup()
+    })
+    return
+  }
+  await settled(response)
+}
+async function settled(result){
+  if(!pending||pending.request!==result.request)return
+  const matched=pending
+  pending=null
+  hide()
+  await fresh()
+  if(result.state==='accepted' && !dirty && input.value===matched.text){
+    input.value=state.draft
+    resize()
+  }
+  version=state.draftVersion
+  if(dirty)await flush()
+  actions()
+  await leaveHiddenTutorial()
+}
+async function send(){
+  if(sending||presenting||pending||conflict||!state||state.busy||!input.value.trim()||aborted||composing)return
+  if(!state.model){
+    await present('model')
+    return
+  }
+  sending=true
+  hide();actions()
+  try{
+    await flush()
+    await fresh()
+    if(dirty||conflict||state.busy||version!==state.draftVersion||input.value!==state.draft){
+      if(!conflict)alertBox('草稿已变化，请核对后再发。')
+      return
+    }
+    pinned=true
+    pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
+      model:state.model,text:input.value,write:$('write').checked}
+    const response=await call('submit',pending)
+    await settled(response)
+  } catch(e){
+    if(pending){
+      try{ if(!await call('pending',{session}))pending=null }catch{}
+    }
+    if(pending)unsure()
+    else alertBox(msg(e))
+  } finally{
+    sending=false
+    actions()
+    if(dirty&&!pending&&!conflict)await flush()
+    await leaveHiddenTutorial()
+    if(!aborted)input.focus({preventScroll:true})
+  }
+}
+async function present(view,material){
+  if(sending||aborted||presenting)return
+  presenting=view
+  actions()
+  try{
+    await flush()
+    if(conflict||pending||aborted)return
+    await ensureSession()
+    const revision=state?.revision,selected=session
+    const answer=await Longe.present(view,selected,state?.task,material)
+    if(!session||session!==selected||aborted)return
+    await fresh()
+    if(session!==selected||aborted)return
+    // Finish applying the exact authority result before exposing the access toggle.
+    if(view==='materials'&&answer&&state.canWrite&&state.revision!==revision){$('write').checked=true;writeMode()}
+    if(view==='review'&&answer)pinned=true
+  }finally{presenting=null;actions()}
+}
+async function choose(next,{tutorial=false,exercise=false,projectSession,empty=false}={}){
+  if(sending||opening||aborted||composing)return
+  opening=true
+  actions()
+  try{
+    await flush()
+    if(dirty||conflict||pending){
+      if(pending)unsure()
+      return
+    }
+    await creating
+    await refreshing
+    if(tutorial&&!showTutorial)return
+    const target=next||id()
+    let preview
+    if(!next&&!empty)await call('create',{session:target,tutorial,projectSession})
+    if(next&&!empty){
+      preview=await call('snapshot',{session:target,after:0})
+      if(preview.tutorial&&!showTutorial)return
+    }
+    clearTimeout(timer)
+    session=empty?null:target
+    through=version=0
+    listed=null
+    input.value=''
+    closeSuggestions()
+    if($('organizer').open)$('organizer').close()
+    if(!$('sidebar').hidden)closePanel()
+    $('record').replaceChildren()
+    $('jump').replaceChildren()
+    clearTrace()
+    $('write').checked=false
+    $('switcher').close()
+    hide()
+    pinned=true
+    if(empty)blank()
+    else {
+      await fresh(preview)
+      pending=await call('pending',{session})
+      if(pending)unsure()
+      else if(exercise&&showTutorial)await fill()
+    }
+    input.focus({preventScroll:true})
+  } finally {
+    opening=false
+    actions()
+    if(!showTutorial&&state?.tutorial&&!pending&&!conflict&&!dirty&&!aborted){
+      queuedOpen=null
+      await resumeWork()
+    }else if(queuedOpen&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+      const replay=queuedOpen
+      queuedOpen=null
+      await workspaceAction(replay)
+    }
+  }
+}
+async function leaveHiddenTutorial(){
+  if(!showTutorial&&state?.tutorial&&!sending&&!opening&&!pending&&!conflict&&!dirty&&!aborted)
+    await resumeWork()
+}
+async function resumeWork() {
+  const sessions=await list()
+  const recent=sessions.find(s=>!s.broken&&!s.tutorial&&!s.archived)
+  await choose(recent?.session,{empty:!recent})
+}
+async function fill(){
+  if(input.value.trim()&&input.value!==prompt){
+    alertBox('请先保留这份草稿。可以在新会话中开始练习。')
+    return
+  }
+  input.value=prompt
+  queueSave()
+  await flush()
+  await fresh()
+  if(state.editor!=='enabled'){
+    await present('editor')
+    if(state.editor!=='enabled')return
+  }
+  if(showTutorial&&state.tutorial&&!state.bound&&!aborted)await present('materials')
+}
+async function tutorial(){
+  if(!showTutorial)return
+  if(pending)return unsure()
+  await flush()
+  if(conflict)return
+  const sessions=(await list()).filter(item=>item.tutorial)
+  if(!showTutorial||aborted)return
+  const rows=$('sessions')
+  rows.replaceChildren()
+  if(sessions.length)rows.append(node('h3','继续练习'))
+  for(const item of sessions){
+    const b=node('button',item.title)
+    const tags=[item.busy?'执行中':'',item.hasDraft?'有草稿':'',item.readOnly?'只读':'',
+      item.updated?new Date(item.updated).toLocaleString('zh-CN'):'']
+    b.append(node('small',tags.filter(Boolean).join(' · ')))
+    b.disabled=!!item.broken
+    b.setAttribute('aria-current',String(item.session===session))
+    b.onclick=guard(()=>choose(item.session,{tutorial:true}))
+    rows.append(b)
+  }
+  $('tutorial').setAttribute('aria-expanded','true')
+  $('switcher').showModal()
+}
+$('switcher').onclose=()=>$('tutorial').setAttribute('aria-expanded','false')
+click('tutorial',tutorial)
+click('close',()=>$('switcher').close())
+click('sample',()=>choose(null,{tutorial:true,exercise:true}))
+click('practiceBlank',()=>choose(null,{tutorial:true}))
+click('backToWork',resumeWork)
+click('editor',()=>present('editor'))
+// Only the host's bound port delivers navigation. It never authorizes a model, a file or a write.
+window.addEventListener('longe:workspace',({detail:{selection,preferences}})=>guard(async()=>{
+  if(aborted)return
+  if(preferences){
+    if(preferences.theme)document.documentElement.dataset.theme=preferences.theme
+    if(preferences.chrome!=null)document.documentElement.style.setProperty('--host-space',preferences.chrome+'px')
+    if(preferences.showTutorial==null)return
+    showTutorial=!!preferences.showTutorial
+    actions()
+    if(!showTutorial){
+      $('switcher').close()
+      $('sessions').replaceChildren()
+      if(state?.tutorial&&!opening&&!sending&&!pending&&!conflict)await resumeWork()
+    }
+    return
+  }
+  await workspaceAction(selection)
+})())
+click('model',()=>present('model'))
+click('materials',()=>present('materials'))
+click('latest',latest)
+click('hideError',hide)
+click('send',send)
+click('stop',async()=>{await call('stop',{session,task:state.task});await fresh()})
+click('compact',compact)
+async function compact(){
+  if(!session||!state.hasTurns)throw Error('NO_SAVING')
+  if(!await currentVersion())return
+  const answer=await call('compress',{session,expected:state.seq})
+  await fresh()
+  alertBox('本机整理完成，较早的上下文由 '+answer.before+' 字节缩至 '+answer.after+' 字节。原记录已保留。')
+}
+Longe.signal.addEventListener('abort',()=>{
+  aborted=true
+  queuedOpen=null
+  clearTimeout(timer)
+  clearTimeout(saveTimer)
+  if($('switcher').open)$('switcher').close()
+  input.readOnly=true
+  for(const b of document.querySelectorAll('button'))b.disabled=true
+  if(state)$('phase').textContent='已停止 · 未保存的内容可以复制'
+},{once:true})
+async function boot(){
+  opening=true
+  actions()
+  let recent
+  try{
+    recent=(await list()).find(s=>!s.broken&&!s.tutorial&&!s.archived)
+  }finally{opening=false;actions()}
+  if(queuedOpen){
+    const replay=queuedOpen
+    queuedOpen=null
+    await workspaceAction(replay)
+  }else if(Longe.startNew)await choose()
+  else if(recent)await choose(recent.session)
+  else {blank();input.focus({preventScroll:true})}
+}
+initControls()
+Longe.ready()
+if(!Longe.checking)guard(boot)()

@@ -63,14 +63,14 @@ def labels(host, agent, browser):
     required = set(range(1, 20)) - {18}
     if set().union(*groups.values()) != required:
         raise ValueError("Incomplete T01–T19 offline evidence or physical claim in automated runs")
-    if not {1, 2, 3, 4, 5, 6, 9, 11, 12, 13, 14, 16, 17, 19} <= set(groups["browser"]):
+    if not {1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 16, 17, 19} <= set(groups["browser"]):
         raise ValueError("Missing mandatory workbench entry scenario")
     return {f"T{i:02d}": {key: tally[i] for key, tally in groups.items()} for i in sorted(required)}
 
 
 def reports(output, include_upstream):
     files = ["host.trx", "workbench.trx", "model.trx", "workbench-sources.json", "entry.json", "browser.xml",
-             "loopback.xml", "workbench.json", "workbench-stream.json", "workbench-void.json",
+             "loopback.xml", "help-detail.xml", "workbench-classic.json", "workbench.json", "workbench-stream.json", "workbench-void.json",
              "workbench-competition.json", "workbench-revocation.json", "workbench-cycles.json",
              "dsh-harness.xml", "cordis.json", "cordis-lean.json"]
     if include_upstream:

@@ -23,6 +23,8 @@ import Formal
 #print axioms Formal.Host.different_application_denied
 #print axioms Formal.Host.fresh_survives_boots
 #print axioms Formal.Host.home_is_management
+#print axioms Formal.Host.preparation_requires_fresh
+#print axioms Formal.Host.home_preserves_owner_choice
 #print axioms Formal.Host.void_requires_unaccepted_idle_current
 #print axioms Formal.Host.void_exactly_when_executable
 #print axioms Formal.Host.pending_blocks_void

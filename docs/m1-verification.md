@@ -2,6 +2,8 @@
 
 [六步实施顺序](build-order.md) · [验收样例](../semantics/host/06-acceptance.md) · [进度看板](board.md) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
 
+本文保留 M1 时期的双入口和空态证据。M2 按 [D-27](../semantics/decisions.md) 改为普通启动进入预装工作台，独立管理入口仍然只读。参见[新版入口验收](m2-verification.md)。
+
 **M1 仍在进行。** 从启动器进入的管理页、旧仓运行时、与 DSH 的逐项对照，分别保留证据。测试使用合成内容和独立档案。查看[入口截图](m1-experience.md)和[复现步骤](m1-start.md)。
 
 ## 在同一窗口里使用多个应用

@@ -1,5 +1,6 @@
 // S-1..S-9. The management shell never reads the contents of a user application on startup.
 import { createLayout } from './workspace.js'
+import { sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
@@ -204,7 +205,117 @@ function renderConnection() {
   el('ready').classList.toggle('lost',stateUnavailable)
   el('ready').textContent = stateUnavailable ? '未连接' : connected ? '已连接' : '未就绪'
 }
+// D-27. Keep page selection and the user's preference on the authenticated
+// MessageChannel. Never put titles, folder names or model settings into browser storage.
+let launching=false,preferences={revision:-1,showTutorial:false}
+const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
+const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
+const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
+  const page=homePage(),app=homeApp()
+  if (!app || stateUnavailable) return
+  if (!page) {
+    if (selection.action==='new') openApp(app,false,true).catch(report)
+    return
+  }
+  if (!page.sessions || page.expired || !page.port) return
+  if (selection.action==='search') {
+    page.searchTag=selection.tag
+    page.matches=undefined
+  } else if (active!==page || current!=='surface') {
+    activate(page)
+  } else if (['open','new','compose','addProject'].includes(selection.action)) {
+    workspace.dismissDrawer()
+  }
+  page.port.postMessage({selection})
+}})
+function renderNavigation() {
+  const page=homePage()
+  projectRail(page,!!homeApp() && !stateUnavailable,!!page && active===page)
+}
+
+// D-28. The Host keeps its own controls. Reserve their exact width in a solo,
+// signed home page without moving a frame, covering a button or proxying an action.
+const root=el('layout'),bar=el('workbar'),utility=bar.querySelector('.utility')
+const theme=el('theme'),arrange=el('arrange'),railFooter=el('rail').querySelector('.railBottom')
+let dark=false
+try { dark=localStorage.getItem('longe:dark')==='true' } catch { /* Window only. */ }
+function syncChrome(){
+  const page=homePage(),home=!!page && active===page
+  workspace.setHome(home)
+  theme.hidden=!home
+  root.classList.toggle('dark',home && dark)
+  const label=dark?'切换浅色模式':'切换深色模式'
+  theme.title=label
+  theme.setAttribute('aria-label',label)
+  theme.querySelector('use').setAttribute('href',dark?'#i-sun':'#i-moon')
+  const solo=home && pages.size===1 && !workspace.side && el('toggleNav').hidden &&
+    el('toggleSide').hidden && !bar.hidden && bar.clientWidth>=640 && !el('messages').offsetHeight
+  root.classList.toggle('classic',solo)
+  if (solo && arrange.parentNode!==railFooter) railFooter.prepend(arrange)
+  if (!solo && arrange.parentNode!==utility) utility.append(arrange)
+  if (!page?.port) return
+  const first=el('opened').offsetWidth ? el('opened') : el('showPages')
+  const chrome=solo ? Math.max(0,Math.ceil(bar.getBoundingClientRect().right-first.getBoundingClientRect().left)) : 0
+  const mode=dark?'dark':'light'
+  if (page.chrome===chrome && page.theme===mode) return
+  page.chrome=chrome
+  page.theme=mode
+  page.port.postMessage({preferences:{chrome,theme:mode}})
+}
+const chromeSize=new ResizeObserver(syncChrome)
+for (const element of [bar,utility,el('messages')]) chromeSize.observe(element)
+new MutationObserver(syncChrome).observe(el('toggleNav'),{attributes:true,attributeFilter:['hidden']})
+theme.onclick=()=>{
+  dark=!dark
+  try { localStorage.setItem('longe:dark',String(dark)) } catch { /* Window only. */ }
+  syncChrome()
+}
+
+const toggleTutorial=el('showTutorial')
+function preferenceMessage(text='') {
+  el('preferenceStatus').textContent=text
+  el('preferenceStatus').hidden=!text
+}
+function applyPreferences(value) {
+  if (value.revision<preferences.revision) return
+  preferences=value
+  toggleTutorial.checked=value.showTutorial
+  toggleTutorial.disabled=false
+  document.documentElement.dataset.tutorial=String(value.showTutorial)
+  window.dispatchEvent(new CustomEvent('longe:preferences',{detail:value}))
+  const page=homePage()
+  if (!page) return
+  if (!value.showTutorial && page.tutorial) dismissAuthority(page)
+  page.port?.postMessage({preferences:value})
+}
+async function readPreferences() {
+  try {
+    applyPreferences(await api('preferences'))
+    preferenceMessage()
+  } catch {
+    preferenceMessage('无法读取设置。请重新打开设置后再试。')
+  }
+}
+toggleTutorial.onchange=async()=>{
+  toggleTutorial.disabled=true
+  try {
+    const next=await api('preferences',{revision:preferences.revision,showTutorial:toggleTutorial.checked})
+    applyPreferences(next)
+    preferenceMessage(next.showTutorial?'已显示教程入口。':'已隐藏教程，重启后仍然生效。')
+    changes.postMessage('preferences')
+  } catch {
+    toggleTutorial.checked=preferences.showTutorial
+    await readPreferences()
+    preferenceMessage('设置可能已变化，请核对后重试。')
+  } finally { toggleTutorial.disabled=preferences.revision<0 }
+}
+el('settings').addEventListener('toggle',event=>{
+  if (event.newState==='open' && preferences.revision<0) readPreferences()
+  if (event.newState==='closed' && preferences.revision>=0) preferenceMessage()
+})
+
 function draw() {
+  if (launching) return
   el('gate').hidden = true
   el('layout').hidden = false
   const apps = snapshot.applications
@@ -223,11 +334,22 @@ function draw() {
   el('add').hidden = !isList || empty || snapshot.view === 'diagnostics'
   el('addActions').hidden = el('add').hidden
   el('firstBundled').disabled = el('bundled').disabled = busy
+  const prepared=snapshot.home?.action==='prepare'
+  const installed=apps.find(a=>a.key===snapshot.home?.key)?.installation.state
+  for(const control of [el('firstBundled'),el('bundled')]){
+    control.hidden=!!installed&&installed!=='removed'
+    control.textContent=prepared?'打开工作台':'随附应用'
+  }
+  el('empty').querySelector('h2').textContent=prepared?'Agent 工作台随 Longe 提供':'还没有安装应用'
+  el('empty').querySelector('p').textContent=prepared?'可以直接打开工作台，也可以添加本机签名包。':'选择本机签名包，核对发布者和权限。'
   el('first').disabled = el('add').disabled = busy
   el('empty').hidden = !empty
   el('previous').hidden = !snapshot.previousContent
   el('filters').hidden = !apps.length
-  el('back').hidden = isList
+  const archives=snapshot.histories || []
+  el('retained').hidden=!archives.length
+  if (archives.length) el('retained').replaceChildren(...archives.map(a=>
+    button('导出旧版'+a.name+'会话 · '+a.key.slice(0,6),()=>exportData({...a,id:'Longe'},true),'secondary')))
   el('tools').hidden = el('filters').hidden && el('add').hidden
   el('reload').hidden = !isHealth
   renderPending()
@@ -484,15 +606,17 @@ async function scoped(target,payload,data) {
   const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
   if (data.operation==='authority') {
     if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['materials','model','editor','review','publication'].includes(op)) throw failure('DENIED')
-    return present({view:op,session,task:input.task,owner:target,pageName:target.name,
-      snapshot:()=>request('service','snapshot',{session}),
+        !['materials','model','editor','review','publication','project','material','export'].includes(op)) throw failure('DENIED')
+    const result=await present({view:op,session,task:input.task,material:input.material,owner:target,pageName:target.name,
+      snapshot:(after=0)=>request('service','snapshot',{session,after}),
       call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args)})
+    if (live() && !['export','material'].includes(op)) changes.postMessage('sessions')
+    return result
   }
-  if (data.operation!=='service' || (!valid && op!=='list')) throw failure('DENIED')
+  if (data.operation!=='service' || (!valid && op!=='list' && op!=='search')) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','create','snapshot','draft','lookup','submit','void','stop','compress','reconcile'].includes(op))
+  if (!['list','search','organize','fork','reference','create','snapshot','draft','lookup','submit','void','stop','compress','reconcile'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
@@ -505,6 +629,24 @@ async function scoped(target,payload,data) {
   }
   try {
     const result=await request('service',op,input)
+    if (live() && target===homePage()) {
+      if (op==='list') {
+        target.sessions=result.sessions
+        target.projectTree=result.projectTree
+        renderNavigation()
+      } else if (op==='search' && result.tag===target.searchTag) {
+        target.matches=result.matches
+        renderNavigation()
+      } else if (['create','draft','submit','fork','organize'].includes(op)) {
+        changes.postMessage('sessions')
+      } else if (op==='snapshot' && (!result.tutorial || preferences.showTutorial || target.selected===session)) {
+        target.tutorial=!!result.tutorial
+        if (target.selected!==session) {
+          target.selected=session
+          renderNavigation()
+        }
+      }
+    }
     if (['submit','void','lookup'].includes(op) && ['accepted','voided'].includes(result.state)) clear()
     return result
   } catch (e) {
@@ -513,7 +655,7 @@ async function scoped(target,payload,data) {
   }
 }
 
-function applicationDocument(html,nonce,checking) {
+function applicationDocument(html,nonce,checking,startNew=false) {
   const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
     <script>(() => {
       const pending = new Map()
@@ -528,7 +670,13 @@ function applicationDocument(html,nonce,checking) {
         pending.clear()
       }
       addEventListener('pagehide',stop,{once:true})
-      let sequence = 0
+      let sequence = 0, readyToReceive = false
+      const queued = []
+      function deliver(data) {
+        if (lifetime.signal.aborted) return
+        if (!readyToReceive) { queued.push(data); return }
+        window.dispatchEvent(new CustomEvent('longe:workspace',{detail:data}))
+      }
       const available = new Promise(resolve => {
         function receive(event) {
           if (event.source !== parent || event.data?.bind !== '${nonce}' || !event.ports[0]) return
@@ -536,6 +684,7 @@ function applicationDocument(html,nonce,checking) {
           const port = event.ports[0]
           port.onmessage = ({data}) => {
             if (data.stopped === true) return stop()
+            if (data.selection || data.preferences) return deliver(data)
             const item = pending.get(data.id)
             if (!item) return
             pending.delete(data.id)
@@ -573,10 +722,19 @@ function applicationDocument(html,nonce,checking) {
         },{ once:true })
       }
       Object.defineProperty(window,'Longe',{value:Object.freeze({
-        signal:lifetime.signal, checking,
+        signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         service:(operation,input={})=>call('service',operation,input),
-        present:(view,session,task)=>call('authority',view,{session,task}),
-        ready:()=>announce(true), read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
+        present:(view,session,task,material)=>call('authority',view,{session,task,material}),
+        clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
+        ready:()=>{
+          announce(true)
+          if (!readyToReceive) {
+            readyToReceive = true
+            while (queued.length && !lifetime.signal.aborted)
+              window.dispatchEvent(new CustomEvent('longe:workspace',{detail:queued.shift()}))
+          }
+        },
+        read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
       })})
     })()</script>`
   return '<!doctype html><meta charset="utf-8">' + bridge + html.replace(/<!doctype html>/i,'')
@@ -821,7 +979,10 @@ function tabFor(page) {
   return tab
 }
 function railButton(app,side=false) {
-  const b = button(null,() => openApp(app,side),'appLink')
+  const b = button(null,() => {
+    el('appsMenu').hidePopover()
+    return openApp(app,side)
+  },'appLink')
   b.title = app.name
   b.append(glyph(app),node('span',app.name,'truncate'))
   if (side) b.setAttribute('aria-label','选择'+app.name+'并排打开')
@@ -831,6 +992,7 @@ function railButton(app,side=false) {
 let pageSignature, documentNumber = 0
 function renderPages() {
   if (!snapshot) return
+  renderNavigation()
   const usable = snapshot.applications.filter(activeEntry)
   const side = workspace.side && !choosing ? companion : null
   const displays = (page,app) => page?.key===app.key && !page.expired
@@ -862,6 +1024,7 @@ function renderPages() {
   const signature = JSON.stringify([current,workspace.side,choosing,workspace.tabs,
     usable.map(a=>[a.key,a.name,a.installation.generation]),
     [...pages].map(p=>[p.key,p.generation,p.expired,p===active,p===side])])
+  syncChrome()
   if (pageSignature===signature) return
   pageSignature=signature
   el('pinned').replaceChildren(...usable.map(app => {
@@ -873,12 +1036,16 @@ function renderPages() {
       main.setAttribute('aria-label',main.title)
       main.append(icon('beside'))
     } else if (!displays(active,app))
-      line.append(namedIcon('pair','在辅助栏打开'+app.name,() => openApp(app,true)))
+      line.append(namedIcon('pair','在辅助栏打开'+app.name,() => {
+        el('appsMenu').hidePopover()
+        return openApp(app,true)
+      }))
     return line
   }))
   opened.replaceChildren(...[...pages].map(tabFor))
   el('pageList').replaceChildren(...[...pages].map(tabFor))
   workspace.pagesChanged()
+  syncChrome()
   for (const id of ['toggleSide','sideGrip','hideSide'])
     el(id).setAttribute('aria-controls','sideHead '+(side?.pane.id || 'sideChoices'))
   const title = el('sideTitle')
@@ -927,7 +1094,7 @@ function activate(page,side=false) {
   if (side) el('sideTitle').focus({preventScroll:true})
   else el('title').focus({preventScroll:true})
 }
-async function openApp(app,side=false) {
+async function openApp(app,side=false,startNew=false) {
   if (busy || waiting(app)) return
   const seq = side ? ++sideRequest : ++navigationId
   const outdated = () => seq!==(side ? sideRequest:navigationId)
@@ -970,7 +1137,17 @@ async function openApp(app,side=false) {
     const channel = new MessageChannel()
     target.port = channel.port1
     target.port.onmessage = async ({data}) => {
-      if (!pages.has(target) || !Number.isSafeInteger(data?.id)) return
+      if (!pages.has(target)) return
+      if (data?.blank === true && target === homePage() && !target.expired) {
+        if (target.tutorial) dismissAuthority(target)
+        target.tutorial = false
+        if (target.selected != null) {
+          target.selected = null
+          renderNavigation()
+        }
+        return
+      }
+      if (!Number.isSafeInteger(data?.id)) return
       const reply = result => { if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result }) }
       if (target.expired) return
       const operation = data.operation
@@ -992,9 +1169,13 @@ async function openApp(app,side=false) {
     frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
     // Deactivation can win the race with the frame's first binding message.
     if (target.expired) target.port.postMessage({stopped:true})
+    else {
+      syncChrome()
+      if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences})
+    }
   }
   window.addEventListener('message',target.bind)
-  frame.srcdoc = applicationDocument(payload.html,nonce,false)
+  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew)
   pane.append(banner,frame)
   el('surface').append(pane)
   activate(target,side)
@@ -1030,9 +1211,35 @@ async function refresh() {
   expirePages()
   draw()
 }
+// D-27. A read-only management visit never asks for installation. Longe prepares
+// only the designated signed package, through the normal preview, trial and receipt.
+async function launchHome() {
+  async function prepare() {
+    await refresh()
+    const home=snapshot.home
+    if (home?.action!=='prepare' || outstanding().has(home.key) || stateUnavailable) return
+    const item=(await api('catalogue')).find(row=>row.key===home.key)
+    if (!item) throw failure('UNAVAILABLE')
+    const review=await api('preview',item.bundle)
+    if (review.key!==home.key || review.action!=='install' || review.revision!==0 || review.generation!==0) {
+      await refresh()
+      return
+    }
+    const change={action:'install',digest:review.digest,revision:0,generation:0,requestId:nextId()}
+    await commit({key:review.key,change,package:item.bundle,seal:review.seal},item.name)
+  }
+  if (snapshot.home?.action==='prepare') {
+    // The Host still validates the sealed revision and generation if two browsers race.
+    if (navigator.locks) await navigator.locks.request('longe:prepare-home',prepare)
+    else await prepare()
+  }
+  const app=homeApp()
+  if (snapshot.home?.action==='open' && app && !stateUnavailable) await openApp(app)
+}
 async function start() {
   const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket')
-  if (ticket !== null) history.replaceState(null,'','/apps')
+  const home=new URLSearchParams(location.search).has('home')
+  if (ticket !== null) history.replaceState(null,'',home?'/apps?home':'/apps')
   errors = await (await fetch('/errors.json',{cache:'no-store',credentials:'omit'})).json()
   if (ticket) {
     token = (await api('session',{ ticket })).session
@@ -1058,16 +1265,35 @@ async function start() {
       }
     } catch { sessionStorage.removeItem(pendingKey) }
   }
-  await refresh()
+  launching=home
+  await Promise.all([refresh(),readPreferences()])
+  if (launching) {
+    try {
+      if (!unanswered.size) await launchHome()
+    } catch (error) {
+      if (error.code==='UNAUTHORIZED') throw error
+      await refresh()
+      report(error)
+    } finally {
+      launching=false
+      if (token && snapshot) draw()
+    }
+  }
   if (unanswered.size) query().catch(report)
 }
-el('manage').onclick = el('back').onclick = () => { navigate('library'); refresh().catch(report) }
+el('manage').onclick = () => {
+  el('appsMenu').hidePopover()
+  history.replaceState(null,'','/apps')
+  navigate('library')
+  refresh().catch(report)
+}
 el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
 el('reconnect').onclick = el('reload').onclick = () => refresh().catch(report)
 el('first').onclick = el('add').onclick = () => choose()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (busy) return
   try {
+    if(snapshot?.home?.action==='prepare'){await launchHome();return}
     const available=await api('catalogue')
     if (!available.length) throw failure('UNAVAILABLE')
     expectedKey=null
@@ -1086,5 +1312,9 @@ function autoRefresh() {
   if (!busy && snapshot && (!el('modal').open || detailView)) refresh().catch(report)
 }
 window.addEventListener('focus',autoRefresh)
-changes.onmessage = autoRefresh
+changes.onmessage = event => {
+  if (event.data==='preferences') { readPreferences();return }
+  if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
+  autoRefresh()
+}
 start().catch(stopped)

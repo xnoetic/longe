@@ -1,12 +1,12 @@
 # Longe
 
-**M1 交付 Longe Host 和应用管理中心。** 打开 Longe 先看本机的应用、添加应用或处理故障。管理页由宿主直接提供。M2 的「Agent 工作台」是用来对话、运行任务和审阅改动的独立应用。
+**打开 Longe，直接进入预装的 Agent 工作台。** 从项目栏继续一段会话，或输入新任务。用「对话」看结果，在「轨迹」里核对每次请求、工具调用与回执。应用从顶栏的「应用」打开，独立的「应用管理」入口始终可用。
 
 [构建顺序与验收](docs/build-order.md) · [全局规划](docs/global-plan.md) · [进度看板](docs/board.md) · [M1 任务](https://github.com/xnoetic/longe/milestone/1) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
 
-**在一个窗口里使用多个应用。** 打开随记，展开辅助栏选择待办。切换、并排和收起时，输入仍留在原页面。调整分隔线，或者用「布局」只看主区。刷新或关闭前请先在应用内保存。
+**在一个窗口里使用多个应用。** 打开随记，展开辅助栏选择待办。切换、并排和收起时，输入仍留在原页面。调整分隔线，或者用「设置」只看主区。刷新或关闭前请先在应用内保存。
 
-[![主区写随记，辅助栏记待办，应用栏保留其他入口](docs/assets/workspace-pair.png)](docs/m1-experience.md)
+[查看 M1 的随记与待办并排实测图](docs/assets/workspace-pair.png)。M2 将左栏留给项目和会话。
 
 [桌面、窄屏与布局实测](docs/m1-experience.md) · [本机添加应用](docs/m1-start.md) · [逐应用迁移依赖](docs/legacy-apps.md)
 
@@ -14,7 +14,7 @@
 
 **在本机验收**　在 Linux（x86_64、arm64）或 macOS（arm64） 上准备好[本机环境](docs/m1-start.md#本机验收)，从仓库根目录运行 `bash build/verify.sh`。代码、文档和进度随公开仓库维护。验证报告留在本机，发布和部署另行授权。见[项目裁定 D-20、D-21](semantics/decisions.md)。
 
-**试用 M2 工作台**　在应用管理中选择「随附应用」，确认安装「Agent 工作台」。打开后点「试做会议室任务」，核对材料、拒绝一次，再审批一份文档并查回执。练习为离线脚本，真实模型和专用设备另行验收。
+**试用 M2 工作台**　打开 [Longe.command](desktop/Longe.command) 即可留草稿、选项目或连接模型。想离线练习时才点「教程」，可以在「设置」里关闭「显示教程」，重启后仍生效。[经典工作台](docs/workbench-classic.md)记录交互、权限范围和与旧版的区别。
 
 [从工作台开始](docs/agent.md) · [验收与限制](docs/m2-verification.md) · [源码对照](docs/workbench-reference.md) · [M2 任务](https://github.com/xnoetic/longe/milestone/2)
 

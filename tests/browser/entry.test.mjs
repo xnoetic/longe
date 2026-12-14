@@ -143,6 +143,10 @@ async function sizes(page, name, widths=[1120,390,320]) {
       await page.screenshot({path:join(report,name+'-'+width+'.png'),fullPage:true})
   }
   await page.setViewportSize({width:1120,height:700})
+  // A macOS headless window can still be narrow after the viewport expands.
+  // Real pointer events outside that window never reach the application iframe.
+  await fitWindow(page)
+  await settled(page)
 }
 async function selectFile(page,path,heading,button) {
   const pick = page.waitForEvent('filechooser')
@@ -174,17 +178,27 @@ async function openNote(page) {
   return app.locator('textarea')
 }
 async function library(page) {
-  const rail = page.locator('#manage')
-  if (await rail.isVisible()) return rail.click()
-  const direct = page.locator('#back')
-  if (await direct.isVisible()) return direct.click()
-  await page.locator('#toggleNav').click()
-  await rail.click()
+  if (await page.locator('#rail[aria-modal=true]').isVisible()) await page.keyboard.press('Escape')
+  await page.locator('#openApps').click()
+  await page.locator('#manage').click()
 }
 async function writeNote(page,body) {
   const entry = await openNote(page)
   await entry.fill(body)
-  await frame(page).locator('#save').click()
+  await frame(page).getByText('有修改未保存',{exact:true}).waitFor()
+  // A newly attached cross-origin frame can accept keyboard input before
+  // Chrome routes its first pointer event into the document. Verify the actual
+  // target before issuing a single click, never retry a potentially committed save.
+  const save=frame(page).locator('#save')
+  await entry.hover()
+  await save.hover()
+  await frame(page).locator('#save:hover').waitFor()
+  const [saved]=await Promise.all([
+    page.waitForResponse(response=>new URL(response.url()).pathname==='/api/call' &&
+      response.request().postDataJSON()?.operation==='data.write'),
+    save.click()
+  ])
+  assert.equal(saved.status(),200)
   await frame(page).getByText('已保存',{exact:true}).waitFor()
   await library(page)
 }
@@ -204,7 +218,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     }
   })
 
-  const started = run('./desktop/Longe.command')
+  const started = run('./desktop/应用管理.command')
   running = true
   const second = run('bash','build/local.sh','up')
   assert.equal(started.reused,false)
@@ -246,8 +260,10 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.equal(await page.locator('iframe').count(),0)
   // Offline help ships with examples. It must be closed and none may leak into the live workspace.
   assert.equal(await page.locator('#helpReader').isVisible(),false)
-  assert.equal(await page.locator('#layout').getByText(/工作台|升级到|随记|待办/).count(),0)
-  assert.equal(await page.getByText(/工作台|升级到|随记|待办/).filter({visible:true}).count(),0)
+  assert.equal(await page.locator('#layout').getByText(/升级到|随记|待办/).count(),0)
+  assert.equal(await page.getByText(/升级到|随记|待办/).filter({visible:true}).count(),0)
+  assert.equal(await page.locator('#firstBundled').innerText(),'打开工作台')
+  assert.equal(await page.locator('#rail .appLink,#rail #manage').count(),0)
   const direct = await context.request.get(origin + '/')
   assert.equal(new URL(direct.url()).pathname,'/apps')
   const policy = direct.headers()['content-security-policy']
@@ -290,7 +306,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.equal(await page.locator('#health').evaluate(n => /[A-Za-z]{3,}/.test(n.innerText.replaceAll('Longe Host',''))),false)
   assert.equal(await page.locator('#health .service[title="ILifecycleSupervisor"]').count(),1)
   await sizes(page,'runtime',[1120,320])
-  await page.locator('#manage').click()
+  await library(page)
   assert.deepEqual(managementReads,[])
   const initialLoads = managementReads.length
   await writeNote(page,'第一章')
@@ -304,7 +320,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await frame(page).getByRole('button',{name:'添加'}).click()
   await frame(page).getByText('已保存',{exact:true}).waitFor()
   await sizes(page,'application',[390,320])
-  await page.locator('#manage').click()
+  await library(page)
   const beforeTasks = stateFor(run,'dev.longe.tasks')
   // A-32 / S-3. A detail left open in another window must stop advertising old access.
   assert.equal(run('./desktop/应用管理.command').reused,true)
@@ -334,7 +350,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.equal(atEight.generation,8)
   assert.equal(atEight.receiptCount,15)
   assert.deepEqual(stateFor(run,'dev.longe.tasks'),beforeTasks)
-  assert.equal(run('./desktop/Longe.command').reused,true)
+  assert.equal(run('./desktop/应用管理.command').reused,true)
   const editor = await pageWithTicket(context,take(),'#library')
   const draft = await openNote(editor)
   assert.equal(await draft.inputValue(),'第一章')
@@ -345,11 +361,11 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     await view.locator('#runtime').click()
     await view.locator('#reload').click()
     await text(view,'#health','第 8 代')
-    await view.locator('#manage').click()
+    await library(view)
   }
   // A-29. Failure to refresh state is distinct from a missing receipt. Preserve both rows on retry.
   await page.route('**/api/state',route => route.abort('failed'))
-  await page.locator('#manage').click()
+  await library(page)
   await text(page,'#stale','上次的记录')
   await page.locator('#stale').waitFor()
   assert.equal(await page.locator('#reopen').isVisible(),false)
@@ -367,7 +383,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await page.locator('#reconnect').click()
   await page.locator('#reopen').waitFor()
   assert.match(await page.locator('#reopen').textContent(),/从本机重新打开应用管理/)
-  assert.equal(await page.locator('#reopen code').textContent(),'./lg login --open --write')
+  assert.equal(await page.locator('#reopen code').textContent(),'./lg login --apps --open --write')
   assert.equal(await page.locator('#list .status').filter({hasText:'待刷新'}).count(),2)
   await sizes(page,'reopen',[1120,390,320])
   await page.unroute('**/api/state')
@@ -543,7 +559,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   for (let i = 0; i < 2; i++) {
     run('bash','build/local.sh','down')
     running = false
-    again = run('./desktop/Longe.command')
+    again = run('./desktop/应用管理.command')
     running = true
     origin = again.origin
     last = await pageWithTicket(context,take(),'#library')
@@ -921,7 +937,7 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
       rmSync(dir,{recursive:true,force:true})
     }
   })
-  const {origin} = run('./desktop/Longe.command')
+  const {origin} = run('./desktop/应用管理.command')
   running = true
   const outside = [], errors = []
   context.on('page',p => p.on('pageerror',e => errors.push(e.name)))
@@ -1093,7 +1109,7 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
     assert.equal(new URL(page.url()).pathname,'/apps')
     return {context,page,start}
   }
-  const first = await boot('Longe','#first')
+  const first = await boot('应用管理','#first')
   assert.deepEqual(run('./lg','api','state').applications,[])
   stages.push(await sampleNetwork('empty', isolated))
   const pack = run('./lg','pack',join(root,'tests/applications/notebook'),join(dir,'notebook.longe'),'--write').file
@@ -1115,15 +1131,18 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
   assert.equal(run('bash','build/local.sh','down').stopped,true)
   running = false
   stages.push(await sampleNetwork('between', isolated))
-  const second = await boot('应用管理','#library')
+  const second = await boot('Longe','#surface iframe[title="Agent 工作台"]')
+  await library(second.page)
   assert.notEqual(first.start.instance,second.start.instance)
   await row(second.page,'随记').getByText('已停用',{exact:true}).waitFor()
   assert.deepEqual(stateFor(run),disabled)
-  assert.deepEqual(run('./lg','api','state').runtime.applications,[])
+  const live=run('./lg','api','state')
+  assert.deepEqual(live.runtime.applications.map(app=>app.key),[live.home.key])
+  assert.equal(live.applications.find(app=>app.key===live.home.key).installation.receiptCount,1)
   await row(second.page,'随记').getByRole('button',{name:'启用'}).click()
   await approve(second.page,'启用')
   assert.equal(await (await openNote(second.page)).inputValue(),'断网验收用稿')
-  assert.ok(!await second.page.locator('#toggleSide').isVisible())
+  assert.ok(await second.page.locator('#toggleSide').isVisible())
   const restored = stateFor(run)
   assert.deepEqual([restored.state,restored.generation,restored.receiptCount],['active',2,3])
   await second.context.close()
@@ -1133,7 +1152,7 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
   assert.deepEqual(errors,[])
   assert.equal(externalRequests,0)
   const evidence = {pass:true,tests:1,platform:platform(),kernel:osRelease(),arch:arch(),chrome:browser.version(),
-    hostSha256,appVersion:installed.version,launchers:['Longe','应用管理'],stages,
+    hostSha256,appVersion:installed.version,launchers:['应用管理','Longe'],preinstalled:true,stages,
     loopbackOnlyRequired:isolated,physicalCheck:false,nativeOpener:false,
     noProject:true,emptyAfterCancel:true,installReceipts:installed.receiptCount,externalRequests,
     preservedDisabled:true,restoredAfterEnable:true}
@@ -1154,7 +1173,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
       rmSync(dir,{recursive:true,force:true})
     }
   })
-  const {origin} = run('./desktop/Longe.command')
+  const {origin} = run('./desktop/应用管理.command')
   running = true
   const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'})
   context.setDefaultTimeout(10000)
@@ -1195,7 +1214,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await install(page,notes,'随记',true)
   await install(page,tasks,'待办')
   await click('#runtime')
-  await click('#manage')
+  await library(page)
   assert.equal(await at('#surface iframe').count(),0)
   assert.equal(opens,0)
   await image('management-1440')
@@ -1253,22 +1272,26 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleSide')
   assert.equal(await at(side).count(),0)
   await click('#toggleSide')
-  await click('#manage')
+  await library(page)
   assert.ok(await at('#library').isVisible() && await at(side).isVisible())
   await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
   assert.ok(await at('#pickSide').isVisible())
   assert.equal((await at('#pickSide').innerText()).trim(),'更换')
-  // The management icon leads to management, and to nothing else.
+  // D-27. The apps icon only marks the apps menu and its management entry, never a rail shortcut.
   assert.deepEqual(await page.evaluate(() =>
-    [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['manage','back'])
+    [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['openApps','manage'])
+  assert.equal(await at('#manage use[href="#i-adjust"]').count(),0)
+  assert.equal(await at('#rail .appLink,#rail #manage').count(),0)
   await click('#runtime')
   assert.ok(await at('#health').isVisible() && await at(side).isVisible())
+  await click('#openApps')
   await at('#pinned .appLink').getByText('随记',{exact:true}).click()
   await pair()
   assert.equal(opens,2)
   await click('#pickSide')
   await at('#sideChoices').getByRole('button',{name:'选择资料摘录并排打开'}).click()
   await beside(page).getByLabel('正文').fill('另一份摘录')
+  await click('#openApps')
   await at('#pinned').getByRole('button',{name:'在辅助栏打开待办'}).click()
   await pair()
   assert.equal(await at('#surface iframe').count(),3)
@@ -1398,7 +1421,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
       await page.keyboard.press('Escape')
       assert.equal(await at('#toggleNav').getAttribute('aria-expanded'),'false')
       assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
-      await click('#toggleNav')
+      await click('#openApps')
       await at('#pinned .appLink').getByText('随记',{exact:true}).click()
       assert.ok(!await at('#rail').isVisible())
       await click('#showPages')
@@ -1416,7 +1439,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     nav:'right',side:'left',navWidth:268,sideWidth:408,sideHeight:372,rail:true,tabs:true})
 
   // An app that has no visible pane still receives its stop. Other apps keep working.
-  await click('#manage')
+  await library(page)
   await menu(page,'随记')
   await dialogAction(page,'停用')
   await approve(page,'停用')
@@ -1453,10 +1476,11 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.equal(await at('#pinned .appLink').count(),5)
   await at('#search').clear()
   await click('#runtime')
-  await click('#manage')
+  await library(page)
   await image('library-1440')
   await page.setViewportSize({width:820,height:800})
   for (const name of ['待办','资料摘录','访谈纪要','项目周报','选题草稿']) {
+    await click('#openApps')
     await at('#pinned .appLink').getByText(name,{exact:true}).click()
     await at(main+' iframe[title="'+name+'"]').waitFor()
     await frame(page).getByText('已打开',{exact:true}).waitFor()
@@ -1475,6 +1499,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await image('pages-820')
   await at('#pageList .placeName').filter({hasText:'待办'}).click()
   await frame(page).getByRole('checkbox',{name:'完成 '+next}).waitFor()
+  await click('#openApps')
   await at('#pinned .appLink').getByText('选题草稿',{exact:true}).click()
   assert.equal(await frame(page).getByLabel('正文').inputValue(),'只在当前窗口保留的输入')
   await click('#showPages')
@@ -1506,7 +1531,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
       rmSync(dir,{recursive:true,force:true})
     }
   })
-  started = run('./desktop/Longe.command')
+  started = run('./desktop/应用管理.command')
   const context = await browser.newContext({viewport:{width:1120,height:760},locale:'zh-CN',reducedMotion:'reduce'})
   context.setDefaultTimeout(6000)
   const outside = [], errors = [], requests = []
@@ -1585,7 +1610,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   await page.setViewportSize({width:1120,height:760})
   await button('核对依据').press('Enter')
   await help.locator('#coverEvidence').waitFor()
-  await text(page,'#coverEvidence','两场会议之间最少留空 10 分钟')
+  await text(page,'#coverEvidence','审核通过后至少等待 10 分钟')
   await capture('cover-evidence')
   await button('查看详细帮助').press('Enter')
   await help.locator('#guideAgent h1').waitFor()
@@ -1594,7 +1619,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   assert.equal(await active(),'coverTitle')
   await button('收起依据').click()
   await button('语义设计').press('Space')
-  await text(page,'#coverResult','10:09 可以预订')
+  await text(page,'#coverResult','10:09 可以发布')
   await button('留出 10 分钟').press('Enter')
   await text(page,'#coverResult','还差 1 分钟')
   assert.equal(await animations(),0)
@@ -1745,7 +1770,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   assert.equal(await status.getAttribute('aria-current'),'page')
   assert.equal(await page.locator('#health').isVisible(),true)
   assert.equal(await page.locator('#rail').isVisible(),true)
-  await page.locator('#manage').click()
+  await library(page)
   await page.locator('#first').waitFor()
   await page.setViewportSize({width:1120,height:760})
 

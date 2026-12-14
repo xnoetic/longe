@@ -217,6 +217,9 @@ public sealed partial class AgentDesk
             Turn? turn=null;
             Completion? reply=null;
             var observing=true;
+            long? started=null,firstText=null;
+            long Elapsed()=>Math.Max(0,(long)time.GetElapsedTime(started!.Value).TotalMilliseconds);
+            RequestTime? Measured()=>started==null ? null : new RequestTime(Elapsed(),firstText);
             void OnText(string text)
             {
                 lock (sync)
@@ -224,6 +227,7 @@ public sealed partial class AgentDesk
                     if (!observing || job.Step!=step || token.IsCancellationRequested || closed ||
                         job.Session.Phase!=JobState.Running) return;
                     if (job.Visible.Length+text.Length>128*1024) throw new ModelError("LIMIT");
+                    if (text.Length>0) firstText??=Elapsed();
                     job.Visible.Append(text);
                     job.Frame++;
                 }
@@ -242,10 +246,16 @@ public sealed partial class AgentDesk
                         turn=job.NextTurn();
                         if (!Fits(job,turn)) throw new DeskError("CAPACITY");
                         job.Model.Preflight(turn);
+                        // D-28. Capture the actual step, including the tools of this phase only.
+                        var p=job.Model.Profile;
+                        var options=new RequestInfo(turn.Stage,p.Label,p.Destination,p.External,
+                            turn.Messages[0].Content,turn.Tools,p.Capacity,p.Reserve,p.MaxInput,
+                            job.Model.Measure(turn),turn.Messages.Length,turn.Target);
                         log.Append(job.Session,new Note("modelIntent",Task:job.Id,Step:step,
-                            Model:job.Model.Profile.Id,Fingerprint:Wire.Digest(turn)));
+                            Model:p.Id,Fingerprint:Wire.Digest(turn),Options:options));
                         Check(job);
                         log.Append(job.Session,new Note("dispatch",Task:job.Id,Step:step));
+                        started=time.GetTimestamp();
                         pending=job.Model.BeginAsync(turn,OnText,token);
                     }
                 },token).ConfigureAwait(false);
@@ -256,7 +266,8 @@ public sealed partial class AgentDesk
                     Check(job);
                     Contracts.Verify(reply,turn!);
                     log.Append(job.Session,new Note("settled",Task:job.Id,Step:step,
-                        Usage:reply.Usage,Code:job.Model.Profile.External ? "PROVIDER" : "LOCAL_BYTES"));
+                        Usage:reply.Usage,Code:job.Model.Profile.External ? "PROVIDER" : "LOCAL_BYTES",
+                        Timing:Measured()));
                     job.Visible.Clear();
                     return (turn!,reply);
                 }
@@ -270,7 +281,7 @@ public sealed partial class AgentDesk
                     Check(job,false);
                     var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
-                        Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage));
+                        Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured()));
                     job.Visible.Clear();
                     if (delay==null) throw;
                     log.Append(job.Session,new Note("retry",$"等待 {delay.Value.TotalSeconds:0.##} 秒后再试。",job.Id,
