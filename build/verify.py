@@ -281,6 +281,8 @@ def browser():
         if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
                for case in cases) < count:
             raise ValueError("Missing workbench entry evidence for " + prefix)
+    _, evidence["m3BrowserScenarios"] = workbench_evidence.browser_scopes(
+        case.attrib["name"] for case in cases if case.get("file", "").endswith("workbench.test.mjs"))
     evidence["workbench"]["cycles"] = cycles["opens"]
     evidence["workbench"]["afterClose"] = {k: cycles[k] for k in ("documents", "listeners", "nodes", "heap")}
     timings = sorted(cycles["openMs"])

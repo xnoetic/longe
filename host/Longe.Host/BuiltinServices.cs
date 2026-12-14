@@ -11,7 +11,16 @@ namespace Longe.Host;
 // installed Host. A file chosen in the browser can never add another trusted key or assembly.
 internal sealed class BuiltinServices : IApplicationServices
 {
-    private sealed record Distribution(byte[] PublicKey,SignedBundle Bundle,string Editor,byte[] EditorSignature,byte[]? SkillsSignature);
+    // R-13. Decode this optional signature separately. Missing or malformed catalogue data
+    // must disable the skills without discarding an independently verified workbench.
+    internal sealed record Distribution(byte[] PublicKey,SignedBundle Bundle,string Editor,byte[] EditorSignature,
+        JsonElement SkillsSignature=default)
+    {
+        internal bool VerifySkills(VerifiedPackage package,ECDsa key)=>
+            SkillsSignature.ValueKind==JsonValueKind.String && SkillsSignature.TryGetBytesFromBase64(out var bytes) &&
+            key.VerifyData(AgentDesk.BundledSkillDescriptor(package.Digest),bytes,
+                HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+    }
     private readonly VerifiedPackage? skillPackage;
     private readonly string effects;
     private readonly string editor="";
@@ -38,7 +47,7 @@ internal sealed class BuiltinServices : IApplicationServices
                 key.VerifyData(Encoding.UTF8.GetBytes("documents@1/"+current),signed.EditorSignature,
                 HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
                 editor="1.0.0+"+current.ToLowerInvariant();
-            if (package.Application?.PackageId=="ai.longe.workbench" && VerifySkills(package,key,signed.SkillsSignature))
+            if (package.Application?.PackageId=="ai.longe.workbench" && signed.VerifySkills(package,key))
                 skillPackage=package;
         }
         catch (Exception error) when (error is HostError or JsonException or CryptographicException or
@@ -47,11 +56,6 @@ internal sealed class BuiltinServices : IApplicationServices
             // A damaged optional catalogue must not make management, recovery or other apps unavailable.
         }
     }
-
-    // R-13. A missing or stale signature leaves plain conversation available.
-    internal static bool VerifySkills(VerifiedPackage package,ECDsa key,byte[]? signature)=>
-        signature!=null && key.VerifyData(AgentDesk.BundledSkillDescriptor(package.Digest),signature,
-            HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
 
     // D-27. Known public development fixture fingerprints through 285ce78. Export only.
     // No application code, editor capability or grants are carried to the new identity.

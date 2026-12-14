@@ -75,11 +75,21 @@ public sealed partial class CenterScenarios
         var second=VerifiedPackage.Inspect(Make("second"),key);
         var signed=author.SignData(AgentDesk.BundledSkillDescriptor(first.Digest),HashAlgorithmName.SHA256,
             DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        Assert.True(BuiltinServices.VerifySkills(first,author,signed));
-        Assert.False(BuiltinServices.VerifySkills(second,author,signed));
-        Assert.False(BuiltinServices.VerifySkills(first,author,null));
+        // Use the same strict JSON settings as the Host, including a profile without this field.
+        var profile=JsonSerializer.SerializeToNode(new {publicKey=key,bundle=first.Bundle,editor="",
+            editorSignature=Array.Empty<byte>()},DevelopmentProfile.Json)!.AsObject();
+        BuiltinServices.Distribution Read()=>profile.Deserialize<BuiltinServices.Distribution>(DevelopmentProfile.Json)!;
+        Assert.False(Read().VerifySkills(first,author));
+        profile["skillsSignature"]=null;
+        Assert.False(Read().VerifySkills(first,author));
+        profile["skillsSignature"]="not-base64";
+        Assert.False(Read().VerifySkills(first,author));
+        profile["skillsSignature"]=Convert.ToBase64String(signed);
+        Assert.True(Read().VerifySkills(first,author));
+        Assert.False(Read().VerifySkills(second,author));
         signed[0]^=1;
-        Assert.False(BuiltinServices.VerifySkills(first,author,signed));
+        profile["skillsSignature"]=Convert.ToBase64String(signed);
+        Assert.False(Read().VerifySkills(first,author));
     }
 
     // R-13. An unrelated signed application with agent@1 can chat but has no workbench catalogue.

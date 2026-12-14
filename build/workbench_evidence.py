@@ -49,6 +49,24 @@ def tools():
             **{tool: version(tool) for tool in ("node", "npm", "dotnet")}}
 
 
+# Only the workbench browser suite shares scenario names across milestones.
+# Keep W15's exact offline set, including the prohibition on claiming physical T18.
+def browser_scopes(names):
+    m2, m3 = [], Counter()
+    entry = {"S-20", "S-21"}
+    for name in names:
+        scenarios = set(re.findall(r'(?<!\w)S-\d+', name))
+        if not scenarios & entry:
+            m2.append(name)
+        elif scenarios <= entry:
+            m3.update(scenarios)
+        else:
+            raise ValueError("Mixed or unknown semantic design scenarios: " + name)
+    if set(m3) != entry:
+        raise ValueError("Missing S-20 or S-21 browser evidence")
+    return m2, dict(sorted(m3.items()))
+
+
 def labels(host, agent, browser):
     # Count a named test once per label. One test may exercise several scenarios.
     def count(names, pattern):
@@ -81,7 +99,8 @@ def reports(output, include_upstream):
 
     browser = [x.attrib["name"] for x in ET.parse(output("browser.xml")).iter("testcase")
                if x.get("file", "").endswith("workbench.test.mjs")]
-    return {"testsByScenario": labels(names("host.trx"), names("workbench.trx"), browser),
+    m2, _ = browser_scopes(browser)
+    return {"testsByScenario": labels(names("host.trx"), names("workbench.trx"), m2),
             "reportSha256": {name: digest(output(name)) for name in files}}
 
 

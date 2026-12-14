@@ -99,6 +99,8 @@ public sealed class SkillTests
         var accepted=t.Notes("accepted").ToArray();
         Assert.Equal(2,accepted.Length);
         Assert.All(accepted,a=>Assert.False(a.TryGetProperty("skill",out _)));
+        Assert.Empty(t.Notes("issuing"));
+        Assert.False(File.Exists(t.FilePath));
         Assert.All(model.Turns,turn=>
         {
             Assert.Null(turn.Skill);
@@ -151,7 +153,9 @@ public sealed class SkillTests
         var answer=Assert.Single(t.Notes("answer")).GetProperty("text").GetString()!;
         Assert.Contains(TestSession.Rules.Split('/')[1],answer);
         Assert.Contains("03-rules.md",answer);
+        Assert.Empty(t.Notes("plan"));
         Assert.Empty(t.Notes("review"));
+        Assert.Empty(t.Notes("issuing"));
         Assert.False(File.Exists(t.FilePath));
     }
 
