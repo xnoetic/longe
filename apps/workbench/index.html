@@ -28,15 +28,26 @@ button svg,.tool svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke
 ::selection{background:#f4d6ca}
 .row{display:flex;align-items:center;gap:8px}
 .between{justify-content:space-between}
-header{padding:9px var(--gutter);border-bottom:1px solid var(--line);flex:none}
+header{padding:9px var(--gutter);flex:none}
 header .row{gap:2px}
 header h1{min-width:0;flex:1;text-align:center;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-header h1{display:flex;justify-content:center;align-items:baseline}
+header h1{display:flex;justify-content:flex-start;align-items:baseline}
 header h1 b,header h1 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 header h1 b{font-weight:620}
 header h1 span{flex:none;max-width:36%;font-weight:450;color:var(--muted);font-size:.85rem;margin-left:8px}
 header button{color:#4a4c44}
-#new{width:38px;padding:0}
+header button{min-height:44px;font-size:.86rem;color:var(--muted)}
+#tutorial[aria-expanded=true]{color:var(--ink);background:var(--soft)}
+body:has(#thread[hidden]) main{display:flex;flex-direction:column;justify-content:safe flex-end}
+body:has(#thread[hidden]) #dock{margin:0 auto clamp(12px,18vh,220px)}
+body:has(#thread[hidden]) #intro{flex:none;min-height:0;margin:0 auto;padding:24px var(--gutter) 14px}
+body:has(#thread[hidden]) #intro p{margin-bottom:8px}
+body:has(#thread[hidden]) #compact{display:none}
+@media(max-height:620px){body:has(#thread[hidden]) #dock{margin-bottom:0}}
+@media(max-height:440px){body:has(#thread[hidden]) #intro{padding-block:6px}#intro .logo,#intro #explanation{display:none}}
+#switcher .lesson p{color:var(--muted);font-size:.92rem;margin:8px 0 16px}
+.lessonActions{display:flex;flex-wrap:wrap;gap:8px}
+#sessions:empty{display:none}
 main{overflow:auto;flex:1;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable both-edges}
 .wrap{width:min(760px,100%);margin:auto;padding-inline:var(--gutter)}
 #intro{min-height:100%;padding-block:42px 54px;display:flex;align-items:center;justify-content:center}
@@ -44,8 +55,6 @@ main{overflow:auto;flex:1;min-height:0;overscroll-behavior:contain;scrollbar-gut
 .logo{display:block;width:54px;height:54px;margin:0 auto 16px;filter:drop-shadow(0 3px 3px #4d241820)}
 #intro h2{font-size:clamp(1.6rem,3.2vw,2rem);letter-spacing:-.035em}
 #intro p{max-width:28em;text-wrap:balance;font-size:.98rem;color:var(--muted);margin:12px auto 22px}
-#intro .row{flex-wrap:wrap;justify-content:center}
-#intro button{min-height:43px}
 #intro .hint{font-size:.84rem;margin:14px auto 0;color:var(--green)}
 #record{padding-top:24px;padding-bottom:16px}
 #record:empty{display:none}
@@ -114,7 +123,7 @@ dialog .row{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--
 #sessions small{display:block;font-weight:420;color:var(--muted);margin-top:4px}
 @media(max-width:600px) {
   main{scrollbar-gutter:auto} header{padding-block:5px}
-  header .optional,#shortcut,#project{display:none}
+  header .optional,#shortcut,#project{display:none} header button{padding-inline:6px}
   #intro{padding-block:20px}
   .logo{height:40px;width:40px;margin-bottom:12px}
   #buttons button{padding-inline:7px;font-size:.86rem}
@@ -137,11 +146,11 @@ dialog .row{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--
 </head>
 <body>
 <header class="row between">
-  <div class="row">
-    <button id="history" aria-label="会话列表" title="会话列表"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h12M4 19h8"/></svg><span class="optional">会话</span></button>
-    <button id="new" aria-label="新建会话" title="新建会话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></button>
-  </div>
-  <h1><b id="title">Longe Agent</b><span id="project"></span></h1>
+  <h1><b id="title">新会话</b><span id="project"></span></h1>
+  <button id="backToWork" hidden>返回工作</button>
+  <button id="tutorial" aria-haspopup="dialog" aria-controls="switcher" aria-expanded="false" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14"/></svg>教程
+  </button>
   <button id="editor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M17 3l4 4-10 10-5 1 1-5z"/></svg>编辑能力</button>
 </header>
 <main id="reading" aria-label="会话内容" tabindex="0">
@@ -155,13 +164,9 @@ dialog .row{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--
  <path d="M10.5 19C19 15 18 6 14 7.5c-4.5 1.3-1.5 11-3.9 16.5C9 27 6 25 9 23c3-2 15 6.8 18 .5 1.9-4.3-2.8-5-6.7-1.3l-2.2 2" stroke="#fff4dd" stroke-width="2.8"/>
  <path d="M11 15l2 .6m-2 3.8 1.7.4m.8 4.7 1-1.8m3 3.2 1.4-2.2" stroke="#c73d27" stroke-width=".9"/>
  </g></svg>
-      <h2 id="greeting">把一件事交给 Longe Agent</h2>
-      <p id="explanation">选好材料，看清依据。需要修改文档时，先看计划，再决定要不要写入。</p>
-      <div class="row">
-        <button class="primary" id="start">开始会话</button>
-        <button class="outline" id="sample">试做会议室任务</button>
-      </div>
-      <p class="hint" id="hint">可以离线练习，暂时不用配置模型。</p>
+      <h2 id="greeting">想完成什么任务？</h2>
+      <p id="explanation">写下目标，按需添加材料。</p>
+      <p class="hint" id="hint" hidden></p>
     </div>
   </section>
   <section class="wrap" id="thread" hidden>
@@ -190,7 +195,15 @@ dialog .row{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--
   </div>
 </section>
 <dialog id="switcher" aria-labelledby="sessionsTitle">
-  <div class="row between"><h2 id="sessionsTitle">会话</h2><button id="close">关闭</button></div>
+  <div class="row between"><h2 id="sessionsTitle">工作台教程</h2><button id="close">关闭</button></div>
+  <div class="lesson">
+    <h3>根据一条决议改写会议室规则</h3>
+    <p>在独立会话里练习选择材料、核对计划和批准写入。本机脚本只处理练习，不调用在线模型。</p>
+    <div class="lessonActions">
+      <button class="primary" id="sample">开始练习</button>
+      <button class="outline" id="practiceBlank">自选练习材料</button>
+    </div>
+  </div>
   <div id="sessions"></div>
 </dialog>
 <script>
@@ -233,7 +246,8 @@ function node(name,text,cls){
 }
 const call=(operation,value)=>Longe.service(operation,value)
 let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
-let pending,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true,sample=false
+let pending,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
+let showTutorial=Longe.showTutorial,creating,listed
 function guard(action){return async()=>{try{await action()}catch(e){if(!aborted)alertBox(msg(e))}}}
 function click(name,action){$(name).onclick=guard(action)}
 function alertBox(text,label,action){
@@ -260,11 +274,13 @@ reading.addEventListener('scroll',()=>{
 },{passive:true})
 function actions(){
   const locked=aborted||opening||sending
-  $('start').disabled=$('sample').disabled=$('editor').disabled=locked||!!pending
-  $('new').disabled=$('history').disabled=locked
+  $('sample').disabled=$('practiceBlank').disabled=$('editor').disabled=locked||!!pending
+  $('tutorial').disabled=$('backToWork').disabled=locked
+  $('tutorial').hidden=!showTutorial
+  $('backToWork').hidden=!state?.tutorial
   if(!state)return
   input.readOnly=aborted||opening||state.readOnly
-  $('send').hidden=state.busy
+  $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
   $('stop').disabled=state.phase==='stopping'||aborted||opening
   $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly
@@ -347,7 +363,7 @@ function render(){
   $('title').title=s.title
   $('project').textContent=s.project||(s.bound?'已关联项目':'')
   $('entry').hidden=false
-  $('phase').textContent=s.orphan?'上次执行已中断':phases[s.phase]||(s.external?'在线模型':'离线练习')
+  $('phase').textContent=s.orphan?'上次执行已中断':phases[s.phase]||(s.external?'在线模型':s.tutorial?'离线练习':'')
   $('label').textContent=s.label
   const available=s.available.length?'当前模型可用的历史　'+s.available.map(n=>'#'+n).join('、'):'尚未交接历史'
   if($('available').textContent!==available)$('available').textContent=available
@@ -361,13 +377,11 @@ function render(){
   $('intro').hidden=!!s.task
   $('thread').hidden=!s.task
   if(!s.task){
-    $('greeting').textContent=s.sources.length?'已选择 '+s.sources.length+' 份材料':'想完成什么任务？'
-    $('explanation').textContent=s.sources.length?(s.canWrite?'在下方写下要求。需要文档时，勾选「起草文档」。':'在下方写下要求，Agent 会根据选中的材料回答。'):
-      s.external?'请先选好要处理的材料和发送范围。':'可以选择自己的材料，也可以先用两份会议室材料练习。'
-    $('start').textContent=s.sources.length?'更改材料':'选择材料'
-    $('sample').hidden=s.external||s.sources.length>0||sample
-    $('hint').textContent=sample&&!s.canWrite?'想练习写入，请先启用「编辑能力」，再选择材料。':
-      s.external?'仅在发送后使用已确认的在线模型。':'本机脚本仅用于会议室练习，不会请求在线推理。'
+    $('greeting').textContent=s.sources.length?'已选择 '+s.sources.length+' 份材料':s.tutorial?'试做会议室任务':'想完成什么任务？'
+    $('explanation').textContent=s.sources.length?(s.canWrite?'需要文档时，勾选「起草文档」。':'写下要求，Agent 会根据选中的材料回答。'):
+      s.tutorial?'选择练习材料，核对计划后再决定是否写入。':'写下目标，按需添加材料。'
+    $('hint').hidden=!s.tutorial || s.external
+    $('hint').textContent=s.tutorial && !s.external ? (s.canWrite?'本机脚本练习，不调用在线模型。':'练习写入时，请先启用编辑能力，再选择材料。'):''
   }
   $('live').hidden=!s.busy||!s.stream
   $('stream').textContent=s.stream
@@ -394,6 +408,27 @@ function render(){
   actions()
   if(pinned)latest()
 }
+// D-27. The initial composer is local. Viewing Longe alone creates no journal.
+function blank() {
+  state={title:'新会话',model:'',label:'选择模型',sources:[],unresolved:[],available:[]}
+  session=null
+  render()
+  resize()
+}
+async function list() {
+  const {sessions}=await call('list',{})
+  return sessions
+}
+async function ensureSession() {
+  if(session)return
+  if(!creating)creating=(async()=>{
+    const target=id()
+    await call('create',{session:target})
+    session=target
+    await fresh()
+  })().finally(()=>{creating=null})
+  await creating
+}
 function schedule(){
   clearTimeout(timer)
   if(!session||aborted)return
@@ -418,6 +453,11 @@ function sync(){
       version=state.draftVersion
     }
     render()
+    const change=[session,state.title,state.busy,state.draftVersion,state.project,state.readOnly].join('/')
+    if(listed!==change){
+      await list()
+      listed=change
+    }
   })().finally(()=>{refreshing=null;schedule()})
   return refreshing
 }
@@ -425,12 +465,15 @@ async function fresh(){await refreshing;await sync()}
 async function flush(){
   clearTimeout(saveTimer)
   if(saving)await saving
-  if(!dirty||conflict||pending||aborted||!session)return
+  if(!dirty||conflict||pending||aborted)return
+  await ensureSession()
+  if(saving)return saving
   const before=edits,copy=input.value
   saving=call('draft',{session,version,text:copy}).then(data=>{
     version=data.draftVersion
     if(edits===before)dirty=false
     actions()
+    guard(list)()
   }).catch(e=>{
     if(e.message!=='DRAFT_CHANGED')throw e
     conflict=true
@@ -490,6 +533,10 @@ async function settled(result){
 }
 async function send(){
   if(sending||pending||conflict||!state||state.busy||!input.value.trim()||aborted||composing)return
+  if(!state.model){
+    await present('model')
+    return
+  }
   sending=true
   hide();actions()
   try{
@@ -519,8 +566,9 @@ async function send(){
 }
 async function present(view){
   if(sending||aborted)return
-  if(session)await flush()
+  await flush()
   if(conflict||pending)return
+  await ensureSession()
   const revision=state?.revision
   const answer=await Longe.present(view,session,state?.task)
   if(session){
@@ -529,8 +577,8 @@ async function present(view){
     if(view==='review'&&answer)pinned=true
   }
 }
-async function choose(next,exercise=false){
-  if(sending||opening||aborted)return
+async function choose(next,{tutorial=false,exercise=false,projectSession,empty=false}={}){
+  if(sending||opening||aborted||composing)return
   opening=true
   actions()
   try{
@@ -539,13 +587,15 @@ async function choose(next,exercise=false){
       if(pending)unsure()
       return
     }
+    await creating
     await refreshing
+    if(tutorial&&!showTutorial)return
     const target=next||id()
-    if(!next)await call('create',{session:target})
+    if(!next&&!empty)await call('create',{session:target,tutorial,projectSession})
     clearTimeout(timer)
-    session=target
+    session=empty?null:target
     through=version=0
-    sample=exercise
+    listed=null
     input.value=''
     $('record').replaceChildren()
     $('evidence').replaceChildren()
@@ -555,19 +605,31 @@ async function choose(next,exercise=false){
     $('switcher').close()
     hide()
     pinned=true
-    await fresh()
-    pending=await call('pending',{session})
-    if(pending)unsure()
-    else if(exercise)await fill()
+    if(empty)blank()
+    else {
+      await fresh()
+      pending=await call('pending',{session})
+      if(pending)unsure()
+      else if(exercise&&showTutorial)await fill()
+    }
     input.focus({preventScroll:true})
-  } finally {opening=false;actions()}
+  } finally {
+    opening=false
+    actions()
+    if(!showTutorial&&state?.tutorial&&!pending&&!conflict&&!dirty&&!aborted)
+      await resumeWork()
+  }
+}
+async function resumeWork() {
+  const sessions=await list()
+  const recent=sessions.find(s=>!s.broken&&!s.tutorial)
+  await choose(recent?.session,{empty:!recent})
 }
 async function fill(){
   if(input.value.trim()&&input.value!==prompt){
     alertBox('请先保留这份草稿。可以在新会话中开始练习。')
     return
   }
-  sample=true
   input.value=prompt
   queueSave()
   await flush()
@@ -576,16 +638,18 @@ async function fill(){
     await present('editor')
     if(state.editor!=='enabled')return
   }
-  if(!state.bound&&!aborted)await present('materials')
+  if(showTutorial&&state.tutorial&&!state.bound&&!aborted)await present('materials')
 }
-async function switcher(){
+async function tutorial(){
+  if(!showTutorial)return
   if(pending)return unsure()
   await flush()
   if(conflict)return
-  const {sessions}=await call('list',{})
+  const sessions=(await list()).filter(item=>item.tutorial)
+  if(!showTutorial||aborted)return
   const rows=$('sessions')
   rows.replaceChildren()
-  if(!sessions.length)rows.append(node('p','还没有会话。'))
+  if(sessions.length)rows.append(node('h3','继续练习'))
   for(const item of sessions){
     const b=node('button',item.title)
     const tags=[item.busy?'执行中':'',item.hasDraft?'有草稿':'',item.readOnly?'只读':'',
@@ -593,20 +657,35 @@ async function switcher(){
     b.append(node('small',tags.filter(Boolean).join(' · ')))
     b.disabled=!!item.broken
     b.setAttribute('aria-current',String(item.session===session))
-    b.onclick=guard(()=>choose(item.session))
+    b.onclick=guard(()=>choose(item.session,{tutorial:true}))
     rows.append(b)
   }
+  $('tutorial').setAttribute('aria-expanded','true')
   $('switcher').showModal()
 }
-click('history',switcher)
+$('switcher').onclose=()=>$('tutorial').setAttribute('aria-expanded','false')
+click('tutorial',tutorial)
 click('close',()=>$('switcher').close())
-click('new',()=>choose())
-click('start',()=>session?present('materials'):choose())
-click('sample',()=>session?fill():choose(null,true))
-click('editor',async()=>{
-  if(!session)await choose()
-  if(session)await present('editor')
-})
+click('sample',()=>choose(null,{tutorial:true,exercise:true}))
+click('practiceBlank',()=>choose(null,{tutorial:true}))
+click('backToWork',resumeWork)
+click('editor',()=>present('editor'))
+// Only the host's bound port delivers navigation. It never authorizes a model, a file or a write.
+window.addEventListener('longe:workspace',({detail:{selection,preferences}})=>guard(async()=>{
+  if(aborted)return
+  if(preferences){
+    showTutorial=!!preferences.showTutorial
+    actions()
+    if(!showTutorial){
+      $('switcher').close()
+      $('sessions').replaceChildren()
+      if(state?.tutorial&&!opening)await resumeWork()
+    }
+    return
+  }
+  if(selection?.action==='open')await choose(selection.session)
+  if(selection?.action==='new')await choose(null,{projectSession:selection.projectSession})
+})())
 click('model',()=>present('model'))
 click('materials',()=>present('materials'))
 click('latest',latest)
@@ -633,10 +712,11 @@ async function boot(){
   actions()
   let recent
   try{
-    const {sessions}=await call('list',{})
-    recent=sessions.find(s=>!s.broken)
+    recent=(await list()).find(s=>!s.broken&&!s.tutorial)
   }finally{opening=false;actions()}
-  if(recent)await choose(recent.session)
+  if(Longe.startNew)await choose()
+  else if(recent)await choose(recent.session)
+  else blank()
 }
 Longe.ready()
 if(!Longe.checking)guard(boot)()

@@ -1,5 +1,5 @@
 // S-1..S-9. The management shell never reads the contents of a user application on startup.
-import { createLayout } from './workspace.js'
+import { createLayout, sessionNavigation } from './workspace.js'
 import { present, dismissAuthority } from './authority.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
@@ -204,7 +204,72 @@ function renderConnection() {
   el('ready').classList.toggle('lost',stateUnavailable)
   el('ready').textContent = stateUnavailable ? '未连接' : connected ? '已连接' : '未就绪'
 }
+// D-27. Keep page selection and the user's preference on the authenticated
+// MessageChannel. Never put titles, folder names or model settings into browser storage.
+let launching=false,preferences={revision:-1,showTutorial:false}
+const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
+const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
+const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
+  const page=homePage(),app=homeApp()
+  if (!app || stateUnavailable) return
+  if (!page) {
+    if (selection.action==='new') openApp(app,false,true).catch(report)
+    return
+  }
+  if (!page.sessions || page.expired || !page.port) return
+  activate(page)
+  page.port.postMessage({selection})
+}})
+function renderNavigation() {
+  const page=homePage()
+  projectRail(page,!!homeApp() && !stateUnavailable,!!page && active===page)
+}
+
+const toggleTutorial=el('showTutorial')
+function preferenceMessage(text='') {
+  el('preferenceStatus').textContent=text
+  el('preferenceStatus').hidden=!text
+}
+function applyPreferences(value) {
+  if (value.revision<preferences.revision) return
+  preferences=value
+  toggleTutorial.checked=value.showTutorial
+  toggleTutorial.disabled=false
+  document.documentElement.dataset.tutorial=String(value.showTutorial)
+  window.dispatchEvent(new CustomEvent('longe:preferences',{detail:value}))
+  const page=homePage()
+  if (!page) return
+  if (!value.showTutorial && page.tutorial) dismissAuthority(page)
+  page.port?.postMessage({preferences:value})
+}
+async function readPreferences() {
+  try {
+    applyPreferences(await api('preferences'))
+    preferenceMessage()
+  } catch {
+    preferenceMessage('无法读取设置。请重新打开设置后再试。')
+  }
+}
+toggleTutorial.onchange=async()=>{
+  toggleTutorial.disabled=true
+  try {
+    const next=await api('preferences',{revision:preferences.revision,showTutorial:toggleTutorial.checked})
+    applyPreferences(next)
+    preferenceMessage(next.showTutorial?'已显示教程入口。':'已隐藏教程，重启后仍然生效。')
+    changes.postMessage('preferences')
+  } catch {
+    toggleTutorial.checked=preferences.showTutorial
+    await readPreferences()
+    preferenceMessage('设置可能已变化，请核对后重试。')
+  } finally { toggleTutorial.disabled=preferences.revision<0 }
+}
+el('settings').addEventListener('toggle',event=>{
+  if (event.newState==='open' && preferences.revision<0) readPreferences()
+  if (event.newState==='closed' && preferences.revision>=0) preferenceMessage()
+})
+
 function draw() {
+  if (launching) return
   el('gate').hidden = true
   el('layout').hidden = false
   const apps = snapshot.applications
@@ -227,7 +292,10 @@ function draw() {
   el('empty').hidden = !empty
   el('previous').hidden = !snapshot.previousContent
   el('filters').hidden = !apps.length
-  el('back').hidden = isList
+  const archives=snapshot.histories || []
+  el('retained').hidden=!archives.length
+  if (archives.length) el('retained').replaceChildren(...archives.map(a=>
+    button('导出旧版'+a.name+'会话 · '+a.key.slice(0,6),()=>exportData({...a,id:'Longe'},true),'secondary')))
   el('tools').hidden = el('filters').hidden && el('add').hidden
   el('reload').hidden = !isHealth
   renderPending()
@@ -505,6 +573,18 @@ async function scoped(target,payload,data) {
   }
   try {
     const result=await request('service',op,input)
+    if (live() && target===homePage()) {
+      if (op==='list') {
+        target.sessions=result.sessions
+        renderNavigation()
+      } else if (op==='snapshot') {
+        target.tutorial=!!result.tutorial
+        if (target.selected!==session) {
+          target.selected=session
+          renderNavigation()
+        }
+      }
+    }
     if (['submit','void','lookup'].includes(op) && ['accepted','voided'].includes(result.state)) clear()
     return result
   } catch (e) {
@@ -513,7 +593,7 @@ async function scoped(target,payload,data) {
   }
 }
 
-function applicationDocument(html,nonce,checking) {
+function applicationDocument(html,nonce,checking,startNew=false) {
   const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
     <script>(() => {
       const pending = new Map()
@@ -536,6 +616,11 @@ function applicationDocument(html,nonce,checking) {
           const port = event.ports[0]
           port.onmessage = ({data}) => {
             if (data.stopped === true) return stop()
+            if (data.selection || data.preferences) {
+              if (!lifetime.signal.aborted)
+                window.dispatchEvent(new CustomEvent('longe:workspace',{detail:data}))
+              return
+            }
             const item = pending.get(data.id)
             if (!item) return
             pending.delete(data.id)
@@ -573,7 +658,7 @@ function applicationDocument(html,nonce,checking) {
         },{ once:true })
       }
       Object.defineProperty(window,'Longe',{value:Object.freeze({
-        signal:lifetime.signal, checking,
+        signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         service:(operation,input={})=>call('service',operation,input),
         present:(view,session,task)=>call('authority',view,{session,task}),
         ready:()=>announce(true), read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
@@ -821,7 +906,10 @@ function tabFor(page) {
   return tab
 }
 function railButton(app,side=false) {
-  const b = button(null,() => openApp(app,side),'appLink')
+  const b = button(null,() => {
+    el('appsMenu').hidePopover()
+    return openApp(app,side)
+  },'appLink')
   b.title = app.name
   b.append(glyph(app),node('span',app.name,'truncate'))
   if (side) b.setAttribute('aria-label','选择'+app.name+'并排打开')
@@ -831,6 +919,7 @@ function railButton(app,side=false) {
 let pageSignature, documentNumber = 0
 function renderPages() {
   if (!snapshot) return
+  renderNavigation()
   const usable = snapshot.applications.filter(activeEntry)
   const side = workspace.side && !choosing ? companion : null
   const displays = (page,app) => page?.key===app.key && !page.expired
@@ -873,7 +962,10 @@ function renderPages() {
       main.setAttribute('aria-label',main.title)
       main.append(icon('beside'))
     } else if (!displays(active,app))
-      line.append(namedIcon('pair','在辅助栏打开'+app.name,() => openApp(app,true)))
+      line.append(namedIcon('pair','在辅助栏打开'+app.name,() => {
+        el('appsMenu').hidePopover()
+        return openApp(app,true)
+      }))
     return line
   }))
   opened.replaceChildren(...[...pages].map(tabFor))
@@ -927,7 +1019,7 @@ function activate(page,side=false) {
   if (side) el('sideTitle').focus({preventScroll:true})
   else el('title').focus({preventScroll:true})
 }
-async function openApp(app,side=false) {
+async function openApp(app,side=false,startNew=false) {
   if (busy || waiting(app)) return
   const seq = side ? ++sideRequest : ++navigationId
   const outdated = () => seq!==(side ? sideRequest:navigationId)
@@ -994,7 +1086,7 @@ async function openApp(app,side=false) {
     if (target.expired) target.port.postMessage({stopped:true})
   }
   window.addEventListener('message',target.bind)
-  frame.srcdoc = applicationDocument(payload.html,nonce,false)
+  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew)
   pane.append(banner,frame)
   el('surface').append(pane)
   activate(target,side)
@@ -1030,9 +1122,35 @@ async function refresh() {
   expirePages()
   draw()
 }
+// D-27. A read-only management visit never asks for installation. Longe prepares
+// only the designated signed package, through the normal preview, trial and receipt.
+async function launchHome() {
+  async function prepare() {
+    await refresh()
+    const home=snapshot.home
+    if (home?.action!=='prepare' || outstanding().has(home.key) || stateUnavailable) return
+    const item=(await api('catalogue')).find(row=>row.key===home.key)
+    if (!item) throw failure('UNAVAILABLE')
+    const review=await api('preview',item.bundle)
+    if (review.key!==home.key || review.action!=='install' || review.revision!==0 || review.generation!==0) {
+      await refresh()
+      return
+    }
+    const change={action:'install',digest:review.digest,revision:0,generation:0,requestId:nextId()}
+    await commit({key:review.key,change,package:item.bundle,seal:review.seal},item.name)
+  }
+  if (snapshot.home?.action==='prepare') {
+    // The Host still validates the sealed revision and generation if two browsers race.
+    if (navigator.locks) await navigator.locks.request('longe:prepare-home',prepare)
+    else await prepare()
+  }
+  const app=homeApp()
+  if (snapshot.home?.action==='open' && app && !stateUnavailable) await openApp(app)
+}
 async function start() {
   const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket')
-  if (ticket !== null) history.replaceState(null,'','/apps')
+  const home=new URLSearchParams(location.search).has('home')
+  if (ticket !== null) history.replaceState(null,'',home?'/apps?home':'/apps')
   errors = await (await fetch('/errors.json',{cache:'no-store',credentials:'omit'})).json()
   if (ticket) {
     token = (await api('session',{ ticket })).session
@@ -1058,10 +1176,28 @@ async function start() {
       }
     } catch { sessionStorage.removeItem(pendingKey) }
   }
-  await refresh()
+  launching=home
+  await Promise.all([refresh(),readPreferences()])
+  if (launching) {
+    try {
+      if (!unanswered.size) await launchHome()
+    } catch (error) {
+      if (error.code==='UNAUTHORIZED') throw error
+      await refresh()
+      report(error)
+    } finally {
+      launching=false
+      if (token && snapshot) draw()
+    }
+  }
   if (unanswered.size) query().catch(report)
 }
-el('manage').onclick = el('back').onclick = () => { navigate('library'); refresh().catch(report) }
+el('manage').onclick = () => {
+  el('appsMenu').hidePopover()
+  history.replaceState(null,'','/apps')
+  navigate('library')
+  refresh().catch(report)
+}
 el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
 el('reconnect').onclick = el('reload').onclick = () => refresh().catch(report)
 el('first').onclick = el('add').onclick = () => choose()
@@ -1086,5 +1222,8 @@ function autoRefresh() {
   if (!busy && snapshot && (!el('modal').open || detailView)) refresh().catch(report)
 }
 window.addEventListener('focus',autoRefresh)
-changes.onmessage = autoRefresh
+changes.onmessage = event => {
+  if (event.data==='preferences') { readPreferences();return }
+  autoRefresh()
+}
 start().catch(stopped)

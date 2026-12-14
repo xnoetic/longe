@@ -111,13 +111,21 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
         return result;
     }
 
-    internal Conversation Create(string id)
+    internal Conversation Create(string id,bool tutorial=false,Conversation? project=null)
     {
         Own();
-        if (LocalPathProbe.InspectKind(FileAt(id))!=null) return Read(id);
+        if (LocalPathProbe.InspectKind(FileAt(id))!=null)
+        {
+            var existing=Read(id);
+            if (existing.Tutorial!=tutorial || existing.Events[0].Item.Workspace!=project?.Workspace)
+                throw new DeskError("CONFLICT");
+            return existing;
+        }
         if (LocalPathProbe.InspectKind(HeadAt(id))!=null) throw Broken();
         var session=new Conversation(id);
-        Append(session,new Note("created"));
+        // A project shortcut copies its opaque scope and label only. No material, model or grant.
+        Append(session,new Note("created",Model:tutorial ? "practice" : "",
+            Workspace:project?.Workspace,Project:project?.Project));
         return session;
     }
 

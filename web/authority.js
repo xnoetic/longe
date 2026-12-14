@@ -230,7 +230,7 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
     })
     page('选择材料',[
       state.sources.length>0 && details('当前已选 '+state.sources.length+' 份材料',...facts(state.sources)),
-      !state.bound && !state.external && group(practice,node('p','在本机新建两份会议室材料。')),
+      state.tutorial && !state.bound && !state.external && group(practice,node('p','在本机新建两份会议室材料。')),
       root.box,selectFolder,files.box,enabled ? target.box : node('p','如需起草并写入文档，请先在「编辑能力」中安装和启用文档编辑。'),
       node('p','填写相对于项目的 .md 或 .txt 路径。目标必须在已有目录内。'),
       details('附加项目或用户说明',automatic.box,current.box,personal.box)
@@ -270,7 +270,11 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
   async function model(){
     const data=await call('handoff',{session})
     const selector=menu('下一次任务使用的模型',data.models.map(m=>[m.id,m.label+' · '+m.destination]))
-    selector.item.value=data.model
+    if(!data.models.length) {
+      page('模型与交接',[node('p','暂时没有可用模型，可以继续留稿。'),button('管理模型连接',connection)],[back()])
+      return
+    }
+    if(data.models.some(m=>m.id===data.model))selector.item.value=data.model
     const choices=data.history.map(item=>({seq:item.seq, ...toggle('#'+item.seq+'　'+item.text)}))
     const dest=node('p')
     const send=toggle('允许把勾选的历史和接下来的任务发给所选服务。已发送的内容无法收回。')
@@ -303,7 +307,7 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
     if(closed)return
     const backToModel=button('返回模型选择',model)
     if(!config.available){
-      page('模型连接',[node('p','此设备当前没有可用的系统安全存储。可以继续离线练习。')],[backToModel])
+      page('模型连接',[node('p','此设备当前没有可用的系统安全存储。可以继续留稿或查看已有会话。')],[backToModel])
       return
     }
     const labels={unconfigured:'未配置',unverified:'已保存在设备上，尚未核对',checking:'正在检查目录和额度…',

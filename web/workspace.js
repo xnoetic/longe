@@ -28,7 +28,7 @@ export function createLayout(onSide,onPages) {
   const navButton = byId('toggleNav'), sideButton = byId('toggleSide')
   const hideRail = byId('hideRail'), hideSide = byId('hideSide')
   const brand = hideRail.parentElement, sideHead = byId('sideHead')
-  const utility = byId('arrange').parentElement, back = byId('back')
+  const utility = byId('arrange').parentElement, title = byId('title')
   let pref = preferences(), side = false, focus = false, drawer = false, overlay = false
   let drag, stack = false
   const sizes = {}
@@ -36,10 +36,10 @@ export function createLayout(onSide,onPages) {
     try { localStorage.setItem(storageKey,JSON.stringify(pref)) } catch { /* Memory only. */ }
   }
   const opened = byId('opened'), bar = byId('workbar'), pagesMenu = byId('pagesMenu')
+  const popovers = [[settings,byId('arrange')],[pagesMenu,byId('showPages')],[byId('appsMenu'),byId('openApps')]]
   function placeMenu() {
-    const menu = settings.matches(':popover-open') ? settings : pagesMenu
-    if (!menu.matches(':popover-open')) return
-    const button = byId(menu===settings ? 'arrange':'showPages')
+    const [menu,button] = popovers.find(([menu])=>menu.matches(':popover-open')) || []
+    if (!menu) return
     if (!button.getClientRects().length) { menu.hidePopover();return }
     const rect = button.getBoundingClientRect()
     menu.style.left = clamp(rect.right-menu.offsetWidth,8,innerWidth-menu.offsetWidth-8)+'px'
@@ -79,7 +79,7 @@ export function createLayout(onSide,onPages) {
   new ResizeObserver(() => requestAnimationFrame(measureTabs)).observe(opened)
   function measure(id,visible,size,min,max,dock,vertical = false) {
     const grip = byId(id+'Grip'), range = byId(id+'Range')
-    const name = id === 'nav' ? '应用栏' : '辅助栏'
+    const name = id === 'nav' ? '项目与会话' : '辅助栏'
     const field = id+(vertical ? 'Height':'Width')
     sizes[id] = {field,min,max,size,vertical,sign:vertical || dock==='right' ? -1:1}
     grip.hidden = !visible
@@ -143,7 +143,7 @@ export function createLayout(onSide,onPages) {
     atEdge(sideHead,hideSide,!stack && pref.side==='right')
     atEdge(bar,navButton,pref.nav==='left')
     if (!stack && pref.side==='left') {
-      if (back.previousElementSibling!==sideButton) back.before(sideButton)
+      if (title.previousElementSibling!==sideButton) title.before(sideButton)
     } else if (utility.nextElementSibling!==sideButton) utility.after(sideButton)
     root.dataset.nav = pref.nav
     root.dataset.side = pref.side
@@ -162,8 +162,8 @@ export function createLayout(onSide,onPages) {
     navButton.hidden = nav && !drawer
     byId('shade').hidden = !drawer
     for (const id of ['page','sideHead','sideChoices','sideGrip']) byId(id).inert = drawer
-    describe(navButton,'展开应用栏',pref.nav)
-    describe(hideRail,'收起应用栏',pref.nav)
+    describe(navButton,'展开项目与会话',pref.nav)
+    describe(hideRail,'收起项目与会话',pref.nav)
     navButton.setAttribute('aria-expanded',String(nav))
     describe(sideButton,'展开辅助栏',stack?'below':'pair')
     describe(hideSide,'收起辅助栏',stack?'below':pref.side)
@@ -269,7 +269,7 @@ export function createLayout(onSide,onPages) {
   }
   byId('focusMode').onclick = () => setFocus(true)
   byId('leaveFocus').onclick = () => setFocus(false)
-  for (const [menu,button] of [[settings,byId('arrange')],[pagesMenu,byId('showPages')]]) {
+  for (const [menu,button] of popovers) {
     // Popover toggle fires asynchronously. Set the starting point before the first paint.
     menu.addEventListener('beforetoggle',e => {
       if (e.newState!=='open') return
@@ -306,5 +306,91 @@ export function createLayout(onSide,onPages) {
     },
     showSide(value) { side=value;hideDrawer(false);arrange() },
     dismissDrawer() { hideDrawer(false) }
+  }
+}
+
+// D-27. Group by opaque workspace identity. A project name is display text only.
+export function sessionNavigation({button,node,icon,mark,select}) {
+  const projects=byId('projects'), start=byId('newSession')
+  const collapsed=new Set()
+  let previous,owner
+  start.onclick=()=>select({action:'new'})
+  function entry(row,current) {
+    const b=button(null,()=>select({action:'open',session:row.session}),'session')
+    b.dataset.ref=b.dataset.session=row.session
+    b.title=row.title || '新会话'
+    b.append(node('span',b.title,'truncate'))
+    const state=row.broken?'损坏':row.readOnly?'只读':row.busy?'执行中':row.hasDraft?'草稿':''
+    if (state) b.append(node('small',state))
+    b.disabled=!!row.broken
+    mark(b,row.session===current)
+    return b
+  }
+  return (page,available,selected)=>{
+    const items=page?.sessions?.filter(row=>!row.tutorial) || []
+    const current=selected ? page?.selected : null
+    const signature=JSON.stringify([available,!!page?.sessions,current,items.map(row=>[row.session,row.workspace,row.project,
+      row.title,row.readOnly,row.busy,row.hasDraft,row.broken])])
+    if (owner===page && previous===signature) return
+    if (owner!==page) collapsed.clear()
+    previous=signature
+    owner=page
+    start.hidden=!available
+    start.disabled=!!page && !page.sessions
+    const focused=projects.contains(document.activeElement) ? document.activeElement.dataset.ref : null
+    const groups=new Map(),free=[]
+    for (const row of items) {
+      if (!row.workspace) { free.push(row);continue }
+      if (!groups.has(row.workspace)) groups.set(row.workspace,[])
+      groups.get(row.workspace).push(row)
+    }
+    const content=document.createDocumentFragment()
+    content.append(node('h2','项目'))
+    if (!groups.size) content.append(node('p',page && !page.sessions?'正在读取…':'暂无项目','emptyNav'))
+    const names=[...groups.values()].map(group=>group[0].project)
+    for (const [id,rows] of groups) {
+      const heading=node('div',null,'projectHead'), entries=node('div',null,'nested')
+      const folder=rows[0].project
+      const distinguish=!folder || names.filter(n=>n===folder).length>1
+      const name=(folder || '项目')+(distinguish?' · '+id.slice(0,6):'')
+      const open=button(null,()=>{
+        entries.hidden=!entries.hidden
+        if (entries.hidden) collapsed.add(id)
+        else collapsed.delete(id)
+        open.setAttribute('aria-expanded',String(!entries.hidden))
+      },'projectName')
+      open.append(icon('folder'),node('span',folder || '项目','truncate'))
+      if (distinguish) open.append(node('small',id.slice(0,6)))
+      open.title=name
+      open.dataset.ref='folder-'+id
+      entries.id='group-'+id
+      entries.hidden=collapsed.has(id)
+      open.setAttribute('aria-controls',entries.id)
+      open.setAttribute('aria-expanded',String(!entries.hidden))
+      heading.append(open)
+      const source=rows.find(s=>!s.broken && !s.readOnly)
+      if (source) {
+        const add=button(null,()=>{
+          collapsed.delete(id)
+          select({action:'new',projectSession:source.session})
+        },'icon')
+        add.append(icon('plus'))
+        add.title='在「'+name+'」新建会话'
+        add.dataset.ref='add-'+id
+        add.setAttribute('aria-label',add.title)
+        heading.append(add)
+      }
+      entries.append(...rows.map(row=>entry(row,current)))
+      content.append(heading,entries)
+    }
+    if (free.length || !groups.size) content.append(node('h2',groups.size?'未关联项目':'会话'))
+    if (!free.length && !groups.size) content.append(node('p',available && !page?'打开工作台后查看会话':'暂无会话','emptyNav'))
+    for (const row of free) {
+      const b=entry(row,current)
+      b.prepend(icon('chat'))
+      content.append(b)
+    }
+    projects.replaceChildren(content)
+    if (focused) [...projects.querySelectorAll('button')].find(b=>b.dataset.ref===focused)?.focus({preventScroll:true})
   }
 }

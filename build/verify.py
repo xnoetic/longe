@@ -153,7 +153,7 @@ def formal():
     run(["bash","formal/gate/formal-gate.sh"], env=env)
     vectors = (ROOT / "formal/vectors/host-vectors.json").read_bytes()
     count = len(json.loads(vectors)["vectors"])
-    if count != 405:
+    if count != 429:
         raise ValueError("Incomplete Longe vector coverage")
     cases = ET.parse(output("model.trx")).findall(".//{*}UnitTestResult")
     replayed = [r for r in cases if "HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
@@ -254,7 +254,7 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",10)):
+    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",11)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
     evidence["workbench"]["cycles"] = cycles["opens"]
@@ -280,7 +280,7 @@ def browser():
     if any(layout.get(k) != val for k,val in workspace_checks.items()):
         raise ValueError("Incomplete workspace evidence")
     expected = {"hostSha256": steps["host-build"]["evidence"]["hostSha256"],
-                "platform":sys.platform,"appVersion":"1.0.0","launchers":["Longe","应用管理"],
+                "platform":sys.platform,"appVersion":"1.0.0","launchers":["应用管理","Longe"],"preinstalled":True,
                 "noProject":True,"emptyAfterCancel":True,"installReceipts":1,"externalRequests":0,
                 "preservedDisabled":True,"restoredAfterEnable":True,"physicalCheck":False,"nativeOpener":False}
     if (any(prepared.get(key) != val for key,val in expected.items())

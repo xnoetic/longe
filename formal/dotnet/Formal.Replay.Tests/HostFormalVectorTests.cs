@@ -24,6 +24,9 @@ public sealed class HostFormalVectorTests
             case "startup":
                 Assert.Equal(S("expected"), Lifecycle.Startup(S("state")));
                 break;
+            case "home":
+                Assert.Equal(S("expected"), Lifecycle.Home(S("state"), B("trusted"), B("running")));
+                break;
             case "transition":
                 var target = Lifecycle.Transition(S("from"), S("action"), S("actor"), B("ok"));
                 var generation = Lifecycle.Advance(8, target, B("ok"));
@@ -51,11 +54,12 @@ public sealed class HostFormalVectorTests
     }
 
     [Fact]
-    public void AllSixDomainsHaveTheirFullExpectedSize()
+    public void AllSevenDomainsHaveTheirFullExpectedSize()
     {
         var counts = FormalVectors.All(FileName).GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
-        Assert.Equal(new[] { "startup", "transition", "admit", "gate", "void", "call" }, counts.Keys);
+        Assert.Equal(new[] { "startup", "home", "transition", "admit", "gate", "void", "call" }, counts.Keys);
         Assert.Equal(7, counts["startup"]);
+        Assert.Equal(6 * 2 * 2, counts["home"]);
         Assert.Equal(5 * 9 * 3 * 2, counts["transition"]);
         Assert.Equal(1 << 5, counts["admit"]);
         Assert.Equal(1 << 5, counts["call"]);

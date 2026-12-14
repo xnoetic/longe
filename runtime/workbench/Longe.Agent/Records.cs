@@ -84,7 +84,7 @@ internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Al
 internal sealed record Note(string Kind, string Text="", string? Task=null, JobState? Phase=null,
     string? Request=null, string? Fingerprint=null, string? Model=null, string? Workspace=null,
     string? Code=null, DocumentFact? Document=null, string? Step=null, Usage? Usage=null,
-    SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null);
+    SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -96,7 +96,11 @@ internal sealed class Conversation(string id)
     internal long Seq => Events.Count;
     internal string Title { get; private set; } = "新会话";
     internal string Workspace { get; private set; } = "";
-    internal string Model { get; private set; } = "practice";
+    internal string Model { get; private set; } = "";
+    internal string? Project { get; private set; }
+    internal bool Tutorial { get; private set; }
+    internal string ListTitle => Title=="新会话" && !string.IsNullOrWhiteSpace(Draft)
+        ? string.Concat(Draft.Trim().Split('\n')[0].EnumerateRunes().Take(34)) : Title;
     internal string Draft { get; private set; } = "";
     internal long DraftVersion { get; private set; }
     internal string? Task { get; private set; }
@@ -113,10 +117,17 @@ internal sealed class Conversation(string id)
         var note=frame.Item;
         if (note == null || frame.Seq!=Seq+1 || string.IsNullOrWhiteSpace(note.Kind) ||
             (frame.Seq==1)!=(note.Kind=="created")) throw new DeskError("HISTORY_BROKEN");
+        // D-27. Older records used the local script implicitly. No new conversation does.
+        if (note.Kind=="created")
+        {
+            Model=note.Model ?? "practice";
+            Tutorial=Model=="practice";
+        }
         if (note.Workspace != null)
         {
             if (Workspace.Length!=0 && Workspace!=note.Workspace) throw new DeskError("WORKSPACE");
             Workspace=note.Workspace;
+            Project=note.Project ?? Project;
         }
         if (note.Kind=="route") Model=note.Model ?? throw new DeskError("HISTORY_BROKEN");
         if (note.Kind=="draft" || note.Kind=="accepted" && note.DraftVersion==DraftVersion && Draft==note.Text)

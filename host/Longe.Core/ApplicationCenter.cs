@@ -12,7 +12,7 @@ public sealed record AppLabel(string Identity, string Name);
 public sealed record AppSummary(string Key, string Id, string Name, string[] Capabilities,
     HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities, bool HasSessions=false);
 public sealed record CenterView(string View, AppSummary[] Applications, RuntimeView Runtime,
-    bool PreviousContent, string? Diagnostic);
+    bool PreviousContent, string? Diagnostic, LaunchPlan Home, RetainedHistory[] Histories);
 public sealed record Preview(string Key, ApplicationManifest Application, string Publisher, string Fingerprint,
     string Action, string Digest, long Revision, long Generation, string? CurrentVersion, string Seal);
 public sealed record Decision(string Key, Command Change, SignedBundle? Package = null, string? Seal = null,
@@ -120,7 +120,9 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             {
                 var key = Path.GetFileName(path);
                 if (!IsKey(key) || !PrivateDirectory(path)) { damaged = true; continue; }
-                var slot = Load(key,DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048));
+                var label=DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048);
+                if (Retain(key,label)) continue;
+                var slot=Load(key,label);
                 if (!unavailable)
                 {
                     await slot.Service.StartAsync();
@@ -192,7 +194,9 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             catch (Exception error) when (BadFile(error) || error is HostError) { broken = true; }
         }
         return new CenterView(unavailable ? "diagnostics" : "management",summary.ToArray(),runtime.View(),
-            legacy,unavailable ? "READ_ONLY" : broken ? "PARTIAL" : null);
+            legacy,unavailable ? "READ_ONLY" : broken ? "PARTIAL" : null,Plan(summary,broken || unavailable),
+            retired.Where(x=>Directory.Exists(Path.Combine(directory,x.Key,"sessions-v1")))
+                .Select(x=>new RetainedHistory(x.Key,x.Value.Label.Name)).ToArray());
     }
 
     private string Seal(string key, string action, string digest, long revision, long generation)

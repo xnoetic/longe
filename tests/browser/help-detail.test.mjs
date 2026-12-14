@@ -42,7 +42,7 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   })
   writeFileSync(join(dir,process.platform === 'darwin' ? 'open' : 'xdg-open'),
     '#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n',{mode:0o700})
-  host = run('./desktop/Longe.command')
+  host = run('./desktop/应用管理.command')
   const url = new URL(readFileSync(env.LONGE_TEST_FILE,'utf8'))
   assert.equal(url.origin,host.origin)
   browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})

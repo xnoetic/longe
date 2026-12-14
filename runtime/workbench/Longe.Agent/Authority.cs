@@ -86,7 +86,7 @@ public sealed partial class AgentDesk
     {
         var s=log.Read(input.Session);
         Idle(s);
-        if (s.Workspace.Length!=0 || Adapter(s.Model).Profile.External) throw new DeskError("WORKSPACE");
+        if (!s.Tutorial || s.Workspace.Length!=0 || Adapter(s.Model).Profile.External) throw new DeskError("WORKSPACE");
         log.Own();
         var root=Path.Combine(log.DirectoryPath,"practice",s.Id);
         if (LocalPathProbe.InspectKind(root)==null)
@@ -122,11 +122,11 @@ public sealed partial class AgentDesk
         var grant=selected.Accept(input,s.Model,Now);
         if (input.External && !Adapter(s.Model).Profile.External) throw new DeskError("DENIED");
         log.Append(s,new Note("grant","已选择材料",Workspace:grant.Workspace,Model:s.Model,
+            Project:Path.GetFileName(selected.Root),
             Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision));
         view.From=s.Seq;
         if (view.Grant.Materials.Length>0) view.Handoff=[];
         view.Grant=grant;
-        view.RootLabel=Path.GetFileName(selected.Root);
         view.Selection=null;
         return new {s.Seq,grant.Revision};
     }
@@ -149,7 +149,8 @@ public sealed partial class AgentDesk
     {
         var s=log.Read(input.Session);
         Idle(s);
-        return new {s.Seq,s.Model,models=adapters.Values.Select(m=>m.Profile),history=ContextView.Candidates(s),
+        return new {s.Seq,s.Model,models=adapters.Values.Where(m=>s.Tutorial || m is not PracticeModel)
+            .Select(m=>m.Profile),history=ContextView.Candidates(s),
             sources=View(s).Grant.Materials.Select(m=>m.Source)};
     }
 
@@ -160,6 +161,7 @@ public sealed partial class AgentDesk
         Idle(s);
         var view=View(s);
         var model=Adapter(input.Model);
+        if (!s.Tutorial && model is PracticeModel) throw new DeskError("NO_ROUTE");
         if (model.Profile.External!=input.External) throw new DeskError("NO_ROUTE");
         model.Check(s.Id,null);
         var grant=AccessGrant.Empty(s.Workspace,input.Model) with {External=input.External};

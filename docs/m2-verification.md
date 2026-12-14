@@ -43,7 +43,7 @@ python3 -B build/workbench_evidence.py
 | F-2 持续工作 | [任务驱动](../runtime/workbench/Longe.Agent/TaskDriver.cs)、[换模与长会话](../tests/Longe.Agent.Tests/ContextTests.cs) | 三条百轮对话，每 20 轮重连。真实模型另验 |
 | F-3 边界 | [材料](../runtime/workbench/Longe.Agent/ProjectFiles.cs)、[文档](../tests/Longe.Agent.Tests/DocumentTests.cs) | 对比文件字节、旧代次、审批顺序、撤权与受限信息。外部进程、文件系统持久性仍受平台能力限制 |
 | F-4 可恢复 | [240 组次序](../tests/Longe.Agent.Tests/OrderingTests.cs)、[11 处进程中断](../tests/Longe.Agent.Tests/CrashTests.cs) | 两次冷恢复不得重复发布。未知结果只按原号查，不凭内容相同断言成功 |
-| F-5 可复核 | [模型与回放](../formal/README.md)、[来源与 A01–A14](workbench-reference.md)、[证据校验](../build/workbench_evidence.py) | 636 条工作台向量与 405 条 Host 向量分列。模型仅覆盖声明的性质，不证明操作系统原语 |
+| F-5 可复核 | [模型与回放](../formal/README.md)、[来源与 A01–A14](workbench-reference.md)、[证据校验](../build/workbench_evidence.py) | 636 条工作台向量与 429 条 Host 向量（含 D-27 的 24 个启动组合）分列。模型仅覆盖声明的性质，不证明操作系统原语 |
 
 ## 联网模型另行验收
 

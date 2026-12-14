@@ -68,7 +68,7 @@ public sealed class PairedTests
                 t.Route(Value("next"),[]);
                 var first=t.Snapshot().GetProperty("model").GetString();
                 t.Id=Wire.Id();
-                t.Call("create",new SessionInput(t.Id));
+                t.Call("create",new CreateInput(t.Id,Tutorial:true));
                 return new {first,second=t.Snapshot().GetProperty("model").GetString()};
             }
             case "A02":

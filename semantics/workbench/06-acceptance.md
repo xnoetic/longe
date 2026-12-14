@@ -4,7 +4,7 @@
 
 | 场景 | 规则 | GitHub 分工 | 输入或故障 | 预期的可观察结果 |
 | --- | --- | --- | --- | --- |
-| S-1 / T01 | R-1 | [#20](https://github.com/xnoetic/longe/issues/20)、[#22](https://github.com/xnoetic/longe/issues/22) | 空档案取消安装、离线再确认、无账号打开 | 取消无记录。确认后仅一个工作台入口和默认执行者，安装期无项目写入和真实模型调用 |
+| S-1 / T01 | R-1 | [#20](https://github.com/xnoetic/longe/issues/20)、[#22](https://github.com/xnoetic/longe/issues/22) | 空档案离线首启、无账号打开、停用或卸载再启动 | 预装后直达工作台，停用和卸载均不自动装回。只有一个默认执行者，安装期无项目写入和真实模型调用 |
 | S-2 / T02 | R-3、R-5、R-6 | [#28](https://github.com/xnoetic/longe/issues/28) | 规则含糊、决议留空 10 分钟，前一场 10:00 结束 | 从原材料找出随机决议编号，09:59、10:00、10:09 均不行，10:10 可以。缺决议先问，零间隔变体 10:00 即可。拒绝零写，另批一次只写准确结果 |
 | S-3 / T03 | R-6、R-7 | [#24](https://github.com/xnoetic/longe/issues/24) | 两窗交错批准与拒绝，决定写盘失败 | 首个有效且已保存的决定唯一。关闭、过期或保存失败均不写 |
 | S-4 / T04 | R-2 | [#21](https://github.com/xnoetic/longe/issues/21)、[#25](https://github.com/xnoetic/longe/issues/25) | 双击、同号异文、同文异号、作废请求迟到 | 同号同文至多受理一次，冲突不覆盖，已作废不会启动任务，下一条草稿原样保留 |

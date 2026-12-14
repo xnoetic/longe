@@ -94,17 +94,43 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #layout[data-nav=right] .brand { padding:0 8px 0 0 }
 #layout[data-nav=right] #hideRail { margin:0 auto 0 0 }
 .drawer #toggleNav { visibility:hidden }
-#rail nav { margin-top:12px }
+/* D-27. Project titles, session labels and the one active glyph share the same gutter. */
+#navigator { margin-top:12px;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1 }
+#navigator #newSession { font-weight:var(--strong);background:var(--paper);box-shadow:inset 0 0 0 1px var(--line) }
+#navigator #newSession:hover { background:var(--hover) }
+#projects { padding:6px 0 }
+#projects h2 { padding:16px 12px 6px;color:var(--muted);font-size:var(--small);font-weight:510 }
+#projects .projectHead { display:flex;align-items:center;gap:0 }
+#projects .projectName { min-width:0;gap:8px;padding-right:4px;font-weight:var(--strong) }
+#projects .projectHead .icon { color:var(--muted) }
+#projects .projectName small { flex:none;white-space:nowrap;color:var(--muted);font-size:.78rem;font-weight:450;font-variant-numeric:tabular-nums }
+#projects .session { min-width:0;gap:6px;padding:0 10px 0 12px;font-size:.88rem }
+#projects .session .truncate { flex:1 }
+#projects .session small { color:var(--muted);white-space:nowrap;font-size:var(--small) }
+#projects .session svg { width:16px;height:16px;color:var(--muted) }
+#projects .nested { padding-left:14px;border-left:1px solid var(--line);margin-left:20px }
+#projects .nested .session { padding-left:8px }
+#projects .emptyNav { font-size:var(--small);color:var(--muted);padding:8px 12px }
+#projects button:focus-visible,#newSession:focus-visible { outline-offset:-2px }
+#openApps { color:var(--muted);gap:7px;min-width:44px;padding:0 10px;font-size:var(--label) }
+#manage { width:100%;padding:0 12px;gap:10px;justify-content:flex-start;font-size:var(--label) }
+#manage[aria-current=page],body:has(#appsMenu:popover-open) #openApps { background:var(--soft);color:var(--ink) }
+#retained { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px }
+#retained button { padding:0 12px }
+.preference { display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer;
+  padding:0 8px 8px;border-bottom:1px solid var(--line);margin-bottom:12px }
+.preference input { width:18px;height:18px;accent-color:var(--ink);cursor:pointer }
+#preferenceStatus { font-size:var(--small);margin-bottom:12px;color:var(--muted) }
 #rail button:not(.icon),.appLink { width:100%;justify-content:flex-start;text-align:left;padding:0 12px;font-size:var(--label) }
 #rail button:not(.icon) { gap:12px }
 #rail button:not(:disabled):hover,.railItem:hover { background:var(--active) }
 #rail button[aria-current=page],.railItem:has([aria-current]) { background:#e5e4dd;font-weight:var(--strong);color:var(--ink) }
 #rail button[aria-current=page] svg { stroke-width:2 }
-#shortcuts { margin-top:24px;min-height:112px;overflow:auto;padding-bottom:8px;flex:1 1 auto }
+#shortcuts { padding:6px 0 8px;border-bottom:1px solid var(--line);margin-bottom:6px }
 #shortcuts h2 { padding:0 12px 8px;color:var(--muted);font-size:var(--small);font-weight:510 }
 #pinned { display:grid;gap:4px;grid-template-columns:minmax(0,1fr) }
 .railItem { gap:0;min-width:0;border-radius:var(--r) }
-#rail .railItem .appLink { flex:1;padding:0 8px 0 10px;gap:10px }
+#appsMenu .railItem .appLink { flex:1;padding:0 8px 0 10px;gap:10px }
 .railItem .appLink:focus-visible,#opened button:focus-visible { outline-offset:-2px }
 .railItem .icon svg,.railItem .appLink svg { width:16px;height:16px }
 .railItem .appLink svg { margin-left:auto;margin-right:6px;color:var(--muted) }
@@ -149,7 +175,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #promote,#pickSide { color:var(--muted);font-size:var(--small);min-width:44px;padding:0 8px;flex:none }
 .utility { margin-left:auto;gap:0;flex:none }
 /* Only collapsed panels need an opening control in the main toolbar. */
-#workbar:has(#toggleNav[aria-expanded=true]) #back,#toggleSide[aria-expanded=true] { display:none }
+#toggleSide[aria-expanded=true] { display:none }
 body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--soft) }
 #opened,.place,.placeName { display:flex;align-items:center;gap:4px;min-width:0 }
 #opened { overflow:hidden;flex:1 }
@@ -175,7 +201,7 @@ body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--so
   #workbar h1 { flex:1;margin:0 2px;font-size:1rem }
 }
 @container toolbar (max-width:355px) {
-  #workbar #back { display:none }
+  #workbar #openApps span { display:none }
   #workbar h1 { font-size:.94rem }
 }
 #sideChoices { padding:20px 16px;overflow:auto }
@@ -306,7 +332,7 @@ footer { margin-top:24px;justify-content:flex-end;gap:8px;flex-wrap:wrap }
 .split { gap:8px;flex-wrap:wrap;margin-top:16px }
 .split .remove { margin-left:auto }
 [popover] { position:fixed;inset:auto;margin:0;top:56px;right:12px;width:min(304px,calc(100% - 16px));max-height:calc(100dvh - 72px);padding:12px }
-#settings,#pagesMenu { right:auto }
+#settings,#pagesMenu,#appsMenu { right:auto }
 #settings { padding:16px }
 [popover] h2 { font-size:.98rem }
 .settingsHeading { justify-content:space-between;margin:-8px -8px 8px 0 }

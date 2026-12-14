@@ -5,6 +5,7 @@ using Longe.LocalStorage;
 namespace Longe.Agent;
 
 internal sealed record SessionInput(string Session);
+internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null);
 internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
 internal sealed record DraftInput(string Session,long Version,string Text);
@@ -26,7 +27,6 @@ internal sealed class Access(string workspace,string model,long from)
     internal AccessGrant Grant=AccessGrant.Empty(workspace,model);
     internal long From=from;
     internal long[] Handoff=[];
-    internal string? RootLabel;
     internal ProjectSelection? Selection;
 }
 
@@ -77,7 +77,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 object result=(trusted,operation) switch
                 {
                     (false,"list")=>ListSessions(),
-                    (false,"create")=>Create(input.Input<SessionInput>()),
+                    (false,"create")=>Create(input.Input<CreateInput>()),
                     (false,"snapshot")=>Snapshot(input.Input<PageInput>()),
                     (false,"draft")=>Save(input.Input<DraftInput>()),
                     (false,"lookup")=>Lookup(input.Input<RequestRef>()),
@@ -130,9 +130,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (s.ReadOnly) throw new DeskError("READ_ONLY");
     }
 
-    private object Create(SessionInput request)
+    private object Create(CreateInput request)
     {
-        var s=log.Create(Wire.RequireId(request.Session));
+        var source=request.ProjectSession==null ? null : log.Read(Wire.RequireId(request.ProjectSession));
+        if (source!=null && (source.ReadOnly || source.Tutorial || source.Workspace.Length==0 || request.Tutorial))
+            throw new DeskError("WORKSPACE");
+        var s=log.Create(Wire.RequireId(request.Session),request.Tutorial,source);
         return new { session=s.Id,s.Seq };
     }
 
@@ -145,7 +148,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             {
                 var s=log.Read(id);
                 var stamp=s.Events[^1].Time;
-                rows.Add((stamp,new {session=id,s.Title,s.Seq,s.ReadOnly,updated=stamp,
+                rows.Add((stamp,new {session=id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=stamp,
+                    s.Workspace,s.Project,s.Tutorial,
                     busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0}));
             }
             catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
@@ -169,12 +173,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var model=adapters.GetValueOrDefault(s.Model)?.Profile;
         return new
         {
-            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.Model,label=model?.Label ?? "模型不可用",
+            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.Model,s.Tutorial,
+            label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
             destination=model?.Destination, external=model?.External,authorized=grant.External,
             s.ReadOnly,s.Torn,s.Task,phase=orphan ? JobState.Interrupted : s.Phase,orphan,
             document=orphan ? s.RecoveredDocument() : s.Document,unresolved,
             busy=job!=null,pending=job?.Pending?.Kind,stream=job?.Visible.ToString() ?? "",attempt=job?.Step,
-            project=view.RootLabel,bound=s.Workspace.Length>0,grant.Revision,
+            s.Project,bound=s.Workspace.Length>0,grant.Revision,
             sources=grant.Materials.Select(m=>m.Source),target=grant.Target?.Name,
             editor=editor.State,canWrite=editor.State=="enabled" && grant.TargetId!=null,
             history=history.Where(e=>e.Item.Kind!="draft"),through=history.LastOrDefault()?.Seq ?? input.After,

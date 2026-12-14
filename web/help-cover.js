@@ -22,10 +22,10 @@ export function mountHelpCover(reader, detail, search) {
     get('coverChart').classList.toggle('noGap',!gap)
     get('coverTime').textContent = time + ' 开始'
     get('coverResult').textContent = rules ?
-      '10:09 ' + (gap ? '不能预订，还差 1 分钟。' : '可以预订。') :
-      '下一场最早 ' + time + ' 开始。'
+      '10:09 ' + (gap ? '不能发布，还差 1 分钟。' : '可以发布。') :
+      '文稿最早可在 ' + time + ' 发布。'
     get('coverNote').textContent = rules ?
-      '上一场 10:00 结束，最早 ' + time + ' 可订。' :
+      '10:00 审核通过，最早 ' + time + ' 可发布。' :
       'Longe Agent 的草稿，尚未写入文件。'
     get('coverNote').hidden = !rules && evidence
     get('coverEvidence').hidden = rules || !evidence
@@ -41,9 +41,9 @@ export function mountHelpCover(reader, detail, search) {
     title.firstElementChild.textContent = rules ? '把模糊的要求' : '让 Agent 写初稿，'
     title.lastElementChild.textContent = rules ? '变成可验收的规则。' : '你来核对结果。'
     get('coverSummary').textContent = rules ?
-      '「会议之间留点时间」是多久？调一下间隔，看看同一笔预订能否通过。' :
+      '审核后「稍等片刻」是多久？调一下间隔，看看同一篇文稿能否发布。' :
       '在工作台选好材料，Longe Agent 会标出出处。你可以对照原文，确认后再保存。'
-    get('coverQuestion').textContent = rules ? '下一场能在 10:09 开始吗？' : '请按最新决议，整理预订规则。'
+    get('coverQuestion').textContent = rules ? '文稿能在 10:09 发布吗？' : '请按最新规范整理发布流程。'
     source.hidden = rules
     intervals.hidden = !rules
     showResult()

@@ -42,6 +42,15 @@ def startupVectors : List String :=
   let normal := List.map (fun (x : String × Slot) => startupCase x.1 (some x.2)) slots
   normal ++ [startupCase "unknown" none, startupCase "unreadable" none]
 
+def homeVectors : List String :=
+  let states := slots.map (fun x => (x.1, some x.2)) ++ [("unreadable", none)]
+  states.flatMap fun (name, s) =>
+    bits.flatMap fun trusted =>
+      bits.map fun running =>
+        let id := name ++ "-" ++ boolJson trusted ++ "-" ++ boolJson running
+        vec "home" id [("state", strJson name), ("trusted", boolJson trusted),
+          ("running", boolJson running)] (strJson (home s trusted running))
+
 def lifecycleVectors : List String :=
   slots.flatMap fun (s, slot) =>
     actions.flatMap fun (a, action) =>
@@ -104,7 +113,7 @@ def callVectors : List String :=
 
 def vectorFile : VectorFile :=
   { fileName := "host-vectors.json"
-    vectors := startupVectors ++ lifecycleVectors ++ eligibilityVectors ++ requestVectors ++ voidVectors ++
+    vectors := startupVectors ++ homeVectors ++ lifecycleVectors ++ eligibilityVectors ++ requestVectors ++ voidVectors ++
       callVectors }
 
 end Formal.Host
