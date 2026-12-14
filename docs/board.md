@@ -77,7 +77,7 @@
 
 ### workbench/F-1　管理工作台和用户内容
 
-**语义定稿**　候选已从应用管理验证安装、撤权、重装和历史导出。专用设备双入口待验。
+**已实现**　候选已从应用管理验证安装、撤权、重装和历史导出。专用设备双入口待验。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 
@@ -88,7 +88,7 @@
 
 ### workbench/F-2　在同一会话继续工作
 
-**语义定稿**　候选已回放任务、压缩和换模接续。真实提供方闭环待验。
+**已实现**　候选已回放任务、压缩和换模接续。真实提供方闭环待验。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 
@@ -102,7 +102,7 @@
 
 ### workbench/F-3　控制读取、外发与写入
 
-**语义定稿**　单项授权和逐份审阅已回放。主线阶段待代码与测试合入。
+**已实现**　单项授权和逐份审阅已回放。Linux 的目录保护待实机验证。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 
@@ -116,7 +116,7 @@
 
 ### workbench/F-4　判断中断后的真实结果
 
-**语义定稿**　候选已回放丢回复、作废、撤权、取消与崩溃恢复。
+**已实现**　候选已回放丢回复、作废、撤权、取消与崩溃恢复。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 
@@ -130,7 +130,7 @@
 
 ### workbench/F-5　核实模型与设备行为
 
-**语义定稿**　对照、回放与设备和模型实测分别记账。#14、#30、#31 齐备后再核对 #32。
+**语义定稿**　对照、回放与设备和模型实测分别记账。代码与测试已合入，待裁定项第 4 条未定，阶段暂不前移。#14、#30、#31 齐备后再核对 #32。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 

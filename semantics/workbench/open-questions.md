@@ -5,7 +5,7 @@
 以下需要工程证据。缺少证据时保留阻断，不放宽对应规则。
 
 1. 各目标系统能否在外部编辑与目录替换的竞争中保护原件。不能证明时拒绝原地更新，单独报告该项未通过。
-2. 主干的服务撤销、回收与隔离是否满足 [W03](https://github.com/xnoetic/longe/issues/20)。M1 草稿分支和代码评审不能替代真实调用。
+2. 主干的服务撤销、回收与隔离是否满足 [W03](https://github.com/xnoetic/longe/issues/20)。M1 草稿分支和代码评审不能替代真实调用。2026-12-13 已在主干取得 macOS arm64 上的真实调用证据。[服务通道测试](../../tests/Longe.Host.Tests/ServiceChannelTests.cs)核对代次、声明的服务版本和试装副本拿不到服务实例。[入口用例](../../tests/browser/entry.test.mjs)核对旧代次的写入被拒绝，另一应用照常保存。[工作台用例](../../tests/browser/workbench.test.mjs)核对停用再启用后，迟到的批准不能发布。Linux 和 Windows 没有实跑，这两个系统上的结论留给 [W14](https://github.com/xnoetic/longe/issues/31)。
 3. [W13](https://github.com/xnoetic/longe/issues/30) 实测前核实当时支持的模型、用量口径、三层额度和余额开关。常规验证不读取用户模型密钥。
 
 以下需要所有者裁定。裁定前保持现有上限，不在代码里自行放宽。
