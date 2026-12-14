@@ -11,7 +11,8 @@ namespace Longe.Host;
 // installed Host. A file chosen in the browser can never add another trusted key or assembly.
 internal sealed class BuiltinServices : IApplicationServices
 {
-    private sealed record Distribution(byte[] PublicKey,SignedBundle Bundle,string Editor,byte[] EditorSignature);
+    private sealed record Distribution(byte[] PublicKey,SignedBundle Bundle,string Editor,byte[] EditorSignature,byte[]? SkillsSignature);
+    private readonly VerifiedPackage? skillPackage;
     private readonly string effects;
     private readonly string editor="";
     public IReadOnlyList<BundledPackage> Included { get; }=[];
@@ -31,23 +32,31 @@ internal sealed class BuiltinServices : IApplicationServices
                 Home:package.Application?.PackageId=="ai.longe.workbench")];
             var current=assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .SingleOrDefault(m=>m.Key=="Longe.Editor")?.Value;
-            if (current!=signed.Editor || signed.EditorSignature==null) return;
             using var key=ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(signed.PublicKey,out _);
-            if (key.VerifyData(Encoding.UTF8.GetBytes("documents@1/"+current),signed.EditorSignature,
+            if (current!=null && current==signed.Editor && signed.EditorSignature!=null &&
+                key.VerifyData(Encoding.UTF8.GetBytes("documents@1/"+current),signed.EditorSignature,
                 HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
-                editor="1.0.0+"+current!.ToLowerInvariant();
+                editor="1.0.0+"+current.ToLowerInvariant();
+            if (package.Application?.PackageId=="ai.longe.workbench" && VerifySkills(package,key,signed.SkillsSignature))
+                skillPackage=package;
         }
         catch (Exception error) when (error is HostError or JsonException or CryptographicException or
-            IOException or ArgumentException or InvalidOperationException)
+            InvalidDataException or IOException or ArgumentException or InvalidOperationException)
         {
             // A damaged optional catalogue must not make management, recovery or other apps unavailable.
         }
     }
 
-    // D-27. Known public development fixture fingerprints through 4aa34ae. Export only.
+    // R-13. A missing or stale signature leaves plain conversation available.
+    internal static bool VerifySkills(VerifiedPackage package,ECDsa key,byte[]? signature)=>
+        signature!=null && key.VerifyData(AgentDesk.BundledSkillDescriptor(package.Digest),signature,
+            HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+
+    // D-27. Known public development fixture fingerprints through 285ce78. Export only.
     // No application code, editor capability or grants are carried to the new identity.
     public bool Retired(string identity)=>identity is
+        "ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102" or
         "ai.longe.workbench@f2c5610604217b425212ada6e5a321798410df467fb8c3fa99719ee73dc36bca" or
         "ai.longe.workbench@6b7dab0a0abc150c6ed1a51228a4ccbf20136d306ffb9cf86a59436cf1185447" or
         "ai.longe.workbench@739b347a1538a718b006580f24fed3a2579af84ea080b367fe50bef055f8f808" or
@@ -56,7 +65,8 @@ internal sealed class BuiltinServices : IApplicationServices
 
     public string? Export(AppOwner owner)=>AgentDesk.Export(owner.Store,owner.Identity);
     public IScopedServices Bind(ServiceBinding binding)=>new Scope(new AgentDesk(new DeskBinding(binding.Owner.Identity,
-        binding.Owner.Store,binding.Generation,binding.Digest,binding.Services,editor,binding.AtBoundary,effects)));
+        binding.Owner.Store,binding.Generation,binding.Digest,binding.Services,editor,binding.AtBoundary,effects),
+        useBundledSkills:skillPackage?.Owner==binding.Owner.Identity && skillPackage.Digest==binding.Digest));
 
     private sealed class Scope(AgentDesk desk) : IScopedServices
     {

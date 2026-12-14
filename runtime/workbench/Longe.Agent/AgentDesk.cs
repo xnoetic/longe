@@ -48,9 +48,18 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private bool closed;
     private DateTimeOffset Now=>time.GetUtcNow();
 
-    public AgentDesk(DeskBinding app) : this(app,app.Services.Contains("models@1") ? new GoClient(app) : null) { }
-    private AgentDesk(DeskBinding app,GoClient? client)
-        : this(app,[new PracticeModel(),new PracticeModel(true),..client?.Models() ?? []],connections:client) { }
+    // R-13. The descriptor pins the exact workbench package and the reviewed embedded bytes.
+    // Only the Host checks the developer signature. An app cannot opt itself in.
+    public static byte[] BundledSkillDescriptor(string packageHash)=>Wire.Utf8.GetBytes("agent@1/skills/"+Wire.Digest(new
+    {
+        packageHash,skills=SkillCatalog.Bundled.Select(s=>new {s.Id,s.Version,s.Digest,s.Outputs})
+    }));
+
+    public AgentDesk(DeskBinding app,bool useBundledSkills=false)
+        : this(app,app.Services.Contains("models@1") ? new GoClient(app) : null,useBundledSkills) { }
+    private AgentDesk(DeskBinding app,GoClient? client,bool useBundledSkills)
+        : this(app,[new PracticeModel(),new PracticeModel(true),..client?.Models() ?? []],connections:client,
+            catalog:useBundledSkills ? SkillCatalog.Bundled : []) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
         IEnumerable<SkillProfile>? catalog=null)

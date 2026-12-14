@@ -55,7 +55,8 @@ internal sealed class SkillCatalog
         var assembly=typeof(SkillCatalog).Assembly;
         var names=assembly.GetManifestResourceNames().Where(n=>n.StartsWith("skills/",StringComparison.Ordinal))
             .Order(StringComparer.Ordinal).ToArray();
-        if (names.Length==0) throw new InvalidDataException("No bundled skills.");
+        if (!names.SequenceEqual(Targets.Keys.Order(StringComparer.Ordinal).Select(id=>"skills/"+id+"/SKILL.md")))
+            throw new InvalidDataException("Incomplete or unexpected bundled skills.");
         return names.Select(name=>
         {
             using var stream=assembly.GetManifestResourceStream(name) ?? throw new InvalidDataException(name);
@@ -78,8 +79,12 @@ internal sealed class SkillCatalog
         foreach (var line in text[4..end].Split('\n'))
         {
             if (line.StartsWith("  version: ",StringComparison.Ordinal) && inMetadata && version==null)
-                version=line["  version: ".Length..].Trim().Trim('"');
+            {
+                version=line["  version: ".Length..].Trim();
+                if (version.Length>=2 && version[0]=='"' && version[^1]=='"') version=version[1..^1];
+            }
             else if (line=="metadata:" && !inMetadata) inMetadata=true;
+            else if (inMetadata && version==null) throw new InvalidDataException("Missing metadata.version.");
             else if (line.StartsWith("name: ",StringComparison.Ordinal) && name==null) name=line[6..].Trim();
             else if (line.StartsWith("description: ",StringComparison.Ordinal) && description==null)
                 description=line[13..].Trim();
@@ -87,7 +92,7 @@ internal sealed class SkillCatalog
         }
         if (name!=folder || !ValidId(name) || !Targets.TryGetValue(name,out var outputs) ||
             string.IsNullOrWhiteSpace(description) || version is not {Length:>0 and <=32} ||
-            !version.All(c=>char.IsAsciiDigit(c) || c=='.'))
+            version.Split('.').Any(part=>part.Length==0 || !part.All(char.IsAsciiDigit)))
             throw new InvalidDataException("Invalid skill "+folder);
         var body=text[(end+5)..].Trim('\n');
         var lines=body.Split('\n');

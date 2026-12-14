@@ -8,7 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- R-13. The reviewed drafts are the single source; they are embedded, never read from disk. -->
-    <EmbeddedResource Include="../../../.agents/skills/**/SKILL.md" LogicalName="skills/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../.agents/skills/longe-clarify-terms/SKILL.md" LogicalName="skills/longe-clarify-terms/SKILL.md" />
+    <EmbeddedResource Include="../../../.agents/skills/longe-find-counterexamples/SKILL.md" LogicalName="skills/longe-find-counterexamples/SKILL.md" />
+    <EmbeddedResource Include="../../../.agents/skills/longe-generate-acceptance/SKILL.md" LogicalName="skills/longe-generate-acceptance/SKILL.md" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../cordis/src/Longe.LocalStorage/Longe.LocalStorage.csproj" />

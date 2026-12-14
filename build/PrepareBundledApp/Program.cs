@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Longe.Agent;
 using Longe.Core;
 using Longe.LocalStorage;
 using Longe.PluginArtifacts;
@@ -41,8 +42,9 @@ if (args is ["--write"] || args is ["--write","--rotate-development-fixture"])
     byte[] Sign(byte[] value)=>signer.SignData(value,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
     var bytes=PluginArtifactArchive.Encode(snapshot);
     var bundle=new SignedBundle(manifest,Convert.ToBase64String(Sign(bytes)),Archive:Convert.ToBase64String(bytes));
-    var built=new Distribution(signer.ExportSubjectPublicKeyInfo(),bundle,editor,Sign(descriptor));
-    _=VerifiedPackage.Inspect(bundle,built.PublicKey);
+    var publicKey=signer.ExportSubjectPublicKeyInfo();
+    var package=VerifiedPackage.Inspect(bundle,publicKey);
+    var built=new Distribution(publicKey,bundle,editor,Sign(descriptor),Sign(AgentDesk.BundledSkillDescriptor(package.Digest)));
     File.WriteAllText(file,JsonSerializer.Serialize(built,DevelopmentProfile.Json)+"\n");
 }
 else if (args.Length!=0) throw new ArgumentException("Expected a verification or an explicit development fixture update.");
@@ -53,5 +55,8 @@ verifier.ImportSubjectPublicKeyInfo(expected.PublicKey,out _);
 if (expected.Bundle.Manifest!=manifest || actual.Html!=snapshot.ReadText(actual.Application!.Entry) ||
     expected.Editor!=editor || !verifier.VerifyData(descriptor,expected.EditorSignature,HashAlgorithmName.SHA256,
     DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) throw new InvalidDataException("Stale bundled application or editor.");
-Console.WriteLine("Verified bundled application and document service");
-internal sealed record Distribution(byte[] PublicKey,SignedBundle Bundle,string Editor,byte[] EditorSignature);
+if (expected.SkillsSignature==null || !verifier.VerifyData(AgentDesk.BundledSkillDescriptor(actual.Digest),
+    expected.SkillsSignature,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+    throw new InvalidDataException("Stale bundled skills.");
+Console.WriteLine("Verified bundled application, skills and document service");
+internal sealed record Distribution(byte[] PublicKey,SignedBundle Bundle,string Editor,byte[] EditorSignature,byte[] SkillsSignature);

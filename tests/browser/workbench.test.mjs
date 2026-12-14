@@ -154,6 +154,90 @@ async function entry(t){
 }
 
 
+// M3 S-20/S-21. A recovered acceptance consumes the one-shot choice just like a direct reply.
+test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
+  {timeout:90000},async t=>{
+  const {launch,down,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const design=button(desk,'语义设计'),choices=desk.locator('#skills button')
+  const input=desk.locator('#input'),info=desk.locator('#skillInfo')
+  await design.click()
+  assert.equal(await choices.count(),4)
+  await choices.first().press('Tab')
+  assert.match(await desk.locator('#skills button:focus').innerText(),/厘清术语/)
+  await page.keyboard.press('Enter')
+  await info.waitFor()
+  assert.match(await info.innerText(),/未选择模型/)
+  assert.doesNotMatch(await info.innerText(),/离线练习/)
+  assert.equal(await page.locator('#projects .session').count(),0)
+  await shot(page,'skill-blank')
+  await practice(desk)
+  await info.waitFor({state:'hidden'})
+  await checkGeometry(page,390,760)
+  const draft='上一场十点结束，按最小间隔生成验收。'
+  await input.fill(draft)
+  await design.click()
+  await choices.filter({hasText:'寻找反例'}).click()
+  await button(desk,'改回普通对话').click()
+  assert.equal(await input.inputValue(),draft)
+  await design.click()
+  await choices.filter({hasText:'生成验收'}).click()
+  await info.filter({hasText:'离线练习'}).waitFor()
+  await checkGeometry(page,390,760)
+  await shot(page,'skill-narrow')
+  const submissions=[]
+  await page.route('**/api/service',async route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='submit'){
+      submissions.push(input.skill?.id??null)
+      if(submissions.length===1){
+        const response=await route.fetch()
+        assert.equal(response.status(),200)
+        return route.abort('failed')
+      }
+    }
+    await route.fallback()
+  })
+  await desk.locator('#send').click()
+  await button(desk,'核对原请求').click()
+  await desk.locator('#record .skillNote').filter({hasText:'生成验收 0.1.0'}).waitFor()
+  await desk.locator('[data-kind=answer]').filter({hasText:'没有调用模型'}).waitFor()
+  assert.match(await desk.locator('#record .skillNote').innerText(),/未使用教程/)
+  await shot(page,'skill-recovered')
+  const pressed=await design.getAttribute('aria-pressed'),showing=await info.isVisible()
+  await input.fill('只排两版会议卡，看看哪版更容易读。')
+  await input.press('Enter')
+  await desk.locator('[data-kind=accepted]').nth(1).waitFor()
+  assert.deepEqual(submissions,['longe-generate-acceptance',null])
+  assert.equal(pressed,'false')
+  assert.equal(showing,false)
+  assert.equal(await desk.locator('#record .skillNote').count(),1)
+  await desk.locator('[data-kind=answer]').nth(1).waitFor()
+  await input.fill('为什么关窗后还在跑？')
+  await input.press('Enter')
+  await desk.locator('[data-kind=answer]').nth(2).waitFor()
+  assert.equal(await desk.locator('#record .skillNote').count(),1)
+  await design.click()
+  await choices.filter({hasText:'寻找反例'}).click()
+  await input.fill('请找出反例。')
+  await input.press('Enter')
+  await desk.locator('[data-kind=accepted]').nth(3).waitFor()
+  assert.equal(await design.getAttribute('aria-pressed'),'false')
+  assert.deepEqual(submissions,['longe-generate-acceptance',null,null,'longe-find-counterexamples'])
+  await desk.locator('[data-kind=answer]').nth(3).waitFor()
+  const notes=await desk.locator('#record .skillNote').allTextContents()
+  assert.equal(notes.length,2)
+  await page.close()
+  down()
+  const reopened=await openApp(await launch())
+  await practice(reopened,true)
+  await reopened.locator('[data-kind=answer]').nth(3).waitFor()
+  assert.deepEqual(await reopened.locator('#record .skillNote').allTextContents(),notes)
+  assert.equal(await reopened.locator('[data-kind=accepted]').count(),4)
+  assert.equal(await button(reopened,'语义设计').getAttribute('aria-pressed'),'false')
+  assert.deepEqual([...errors,...outside],[])
+})
+
 // D-27. Launch from the actual Longe command, type without a model, and check that
 // the same UI never makes a hidden practice selection for an ordinary job.
 test('D-27 / preinstalled home, projects, drafts and opt-in training survive a port change',

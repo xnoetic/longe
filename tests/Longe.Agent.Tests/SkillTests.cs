@@ -67,6 +67,18 @@ public sealed class SkillTests
         Assert.Throws<InvalidDataException>(()=>SkillCatalog.Parse("longe-clarify-terms",Encoding.UTF8.GetBytes(text)));
     }
 
+    [Theory]
+    [InlineData(".")]
+    [InlineData("0..1")]
+    [InlineData("\"0.1.0")]
+    [InlineData("0.1.0\"")]
+    [InlineData("\"\"0.1.0\"\"")]
+    public void S21_RejectsMalformedVersions(string version)
+    {
+        var text="---\nname: longe-clarify-terms\ndescription: d\nmetadata:\n  version: "+version+"\n---\n# 厘清术语\n";
+        Assert.Throws<InvalidDataException>(()=>SkillCatalog.Parse("longe-clarify-terms",Encoding.UTF8.GetBytes(text)));
+    }
+
     [Fact]
     public void ParserRejectsUnsafeIds()
     {

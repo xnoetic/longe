@@ -129,6 +129,7 @@ function permissions(){
 function writeMode(){
   $('mode').textContent=state?.canWrite&&$('write').checked?'逐次批准':'仅可查看'
   $('permissions').setAttribute('aria-label','访问模式，当前'+$('mode').textContent)
+  renderSkill()
   sideVersion=''
   renderPanel()
 }

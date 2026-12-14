@@ -80,7 +80,7 @@ function actions(){
   $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
   $('materials').disabled=locked||state.readOnly||!!pending
-  $('design').disabled=locked||state.readOnly||state.busy||!!pending
+  $('clearSkill').disabled=$('design').disabled=locked||state.readOnly||state.busy||!!pending
   $('compact').disabled=locked||state.readOnly||state.busy||!!pending
   $('confirm').disabled=locked||!!pending
   $('permissions').disabled=$('add').disabled=$('chooseProject').disabled=locked||state.readOnly||!!pending
@@ -279,6 +279,8 @@ async function settled(result){
   if(!pending||pending.request!==result.request)return
   const matched=pending
   pending=null
+  // R-13. A direct receipt and a lookup of this exact request consume the same choice.
+  if(result.state==='accepted'&&matched.skill)pick(null)
   hide()
   await fresh()
   if(result.state==='accepted' && !dirty && input.value===matched.text){
@@ -309,9 +311,7 @@ async function send(){
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
       model:state.model,text:input.value,write:$('write').checked,
       skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null}
-    const response=await call('submit',pending)
-    if(response.state==='accepted'&&pending?.skill)pick(null)
-    await settled(response)
+    await settled(await call('submit',pending))
   } catch(e){
     if(pending){
       try{ if(!await call('pending',{session}))pending=null }catch{}
@@ -501,7 +501,8 @@ Longe.signal.addEventListener('abort',()=>{
   clearTimeout(saveTimer)
   if($('switcher').open)$('switcher').close()
   if($('designer').open)$('designer').close()
-  skill=null
+  catalog=skill=null
+  renderSkill()
   input.readOnly=true
   for(const b of document.querySelectorAll('button'))b.disabled=true
   if(state)$('phase').textContent='已停止 · 未保存的内容可以复制'
