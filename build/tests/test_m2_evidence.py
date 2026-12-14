@@ -22,8 +22,8 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(scope["T01"]["host"], 1)
 
     def test_m3_entry_keeps_the_frozen_m2_counts(self):
-        m2, m3 = browser_scopes(self.entry + ["S-20 S-21 / lookup"])
-        self.assertEqual(m3, {"S-20": 1, "S-21": 1})
+        m2, m3 = browser_scopes(self.entry + ["S-20 S-21 / lookup", "S-21 / read only"])
+        self.assertEqual(m3, {"S-20": 1, "S-21": 2})
         self.assertEqual(labels(self.host, self.agent, m2), labels(self.host, self.agent, self.entry))
         with self.assertRaises(ValueError):
             browser_scopes(self.entry + ["S-20 / missing S21"])

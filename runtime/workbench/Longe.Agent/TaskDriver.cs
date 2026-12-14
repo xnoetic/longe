@@ -20,7 +20,9 @@ public sealed partial class AgentDesk
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
-        internal Stage Stage=write ? Stage.Plan : Stage.Answer;
+        // R-13. Offline skills only explain the manual steps, even with a preselected target.
+        // Keep the original write flag for permission and revocation checks.
+        internal Stage Stage=write && (skill==null || model.Profile.External) ? Stage.Plan : Stage.Answer;
         internal readonly List<Line> Messages=[];
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;

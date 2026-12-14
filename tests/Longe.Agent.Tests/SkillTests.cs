@@ -153,6 +153,14 @@ public sealed class SkillTests
         var answer=Assert.Single(t.Notes("answer")).GetProperty("text").GetString()!;
         Assert.Contains(TestSession.Rules.Split('/')[1],answer);
         Assert.Contains("03-rules.md",answer);
+        // R-13. A previously selected write target cannot turn a manual exercise into a plan.
+        var requests=t.Notes("modelIntent").Select(note=>note.GetProperty("options")).ToArray();
+        Assert.NotEmpty(requests);
+        Assert.All(requests,options=>
+        {
+            Assert.Equal("answer",options.GetProperty("stage").GetString());
+            Assert.Equal(Contracts.Read,Assert.Single(options.GetProperty("tools").EnumerateArray()).GetString());
+        });
         Assert.Empty(t.Notes("plan"));
         Assert.Empty(t.Notes("review"));
         Assert.Empty(t.Notes("issuing"));

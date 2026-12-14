@@ -239,6 +239,43 @@ test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
   assert.deepEqual([...errors,...outside],[])
 })
 
+// R-13. Selecting a skill inside an offline exercise cannot start a plan.
+test('S-21 / an offline skill stays read-only even with an authorized document target',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const seed=meetingSeed(0),sample=seed.scenarios[0]
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const target=join(sample.project,sample.target)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  await practice(desk)
+  await desk.locator('#editor').click()
+  await button(owner,'安装文档编辑').click()
+  await button(owner,'启用文档编辑').click()
+  await owner.waitFor({state:'hidden'})
+  await select(page,sample,true)
+  await button(desk,'语义设计').click()
+  await desk.locator('#skills button').filter({hasText:'寻找反例'}).click()
+  assert.match(await desk.locator('#skillInfo').innerText(),/只读，不写文件/)
+  await desk.locator('#input').fill('请找出最短间隔的反例。')
+  await desk.locator('#send').click()
+  await desk.locator('#record [data-kind=answer]').waitFor()
+  assert.equal(existsSync(target),false)
+  await desk.locator('.usageLink').first().click()
+  const requests=desk.locator('#organizer .usageDetail')
+  await requests.first().waitFor()
+  const stages=await requests.allInnerTexts()
+  await shot(page,'skill-readonly')
+  assert.equal(stages.length,2)
+  for(const stage of stages)assert.match(stage,/只读回答/)
+  await page.keyboard.press('Escape')
+  assert.equal(await desk.locator('#write').isChecked(),true)
+  await desk.locator('#input').fill(seed.question)
+  await desk.locator('#send').click()
+  await button(desk,'查看计划').waitFor()
+  assert.equal(existsSync(target),false)
+  assert.deepEqual([...errors,...outside],[])
+})
+
 // D-27. Launch from the actual Longe command, type without a model, and check that
 // the same UI never makes a hidden practice selection for an ordinary job.
 test('D-27 / preinstalled home, projects, drafts and opt-in training survive a port change',
