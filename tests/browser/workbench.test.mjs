@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import { meetingSeed } from '../../tools/lg/meeting.mjs'
+import { solarTerm } from '../../web/season.js'
 
 const output=join(root,'artifacts/verification')
 const appName='Agent 工作台'
@@ -99,7 +100,15 @@ async function select(page,task,write){
   await button(owner,'确认授权').click()
   await owner.waitFor({state:'hidden'})
   await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
-  if(write)await desk.locator('#write').check()
+  if(write){
+    // The approved materials can appear before the signed page finishes
+    // applying its access mode. A click queued while disabled can undo it.
+    const draft=desk.locator('#write:enabled')
+    await draft.waitFor({state:'visible'})
+    await draft.check()
+    assert.equal(await draft.isChecked(),true)
+    assert.equal(await desk.locator('#mode').innerText(),'逐次批准')
+  }
 }
 async function propose(page,question,replace=false){
   const desk=app(page), owner=dialog(page)
@@ -348,11 +357,23 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await page.locator('#projects .session').filter({hasText:first}).click()
   await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
   assert.equal(await input.inputValue(),first)
+  // D-27. The old row can still be current while the signed editor receives
+  // the new-session request. Verify the switch before editing either draft.
+  const current=page.locator('#projects .session[aria-current]')
+  const firstId=await current.filter({hasText:first}).getAttribute('data-session')
+  assert.ok(firstId)
   await page.locator('#newSession').click()
-  await page.locator('#projects .session[aria-current]').waitFor()
+  await current.filter({hasText:'新会话'}).waitFor()
+  const secondId=await current.getAttribute('data-session')
+  assert.ok(secondId && secondId!==firstId)
+  assert.equal(await input.inputValue(),'')
+  assert.equal(await desk.locator('#sourceInfo').isVisible(),false)
   await input.fill('另一份独立清单')
   await bind('B')
   await page.waitForFunction(()=>document.querySelectorAll('#projects .projectHead').length===2)
+  assert.equal(await current.getAttribute('data-session'),secondId)
+  assert.equal(await input.inputValue(),'另一份独立清单')
+  assert.equal(await page.locator('#projects .session').filter({hasText:first}).getAttribute('data-session'),firstId)
   const names=await page.locator('#projects .projectName').allInnerTexts()
   assert.notEqual(names[0],names[1])
   assert.equal((await page.locator('#rail').innerText()).includes(temp),false)
@@ -1196,6 +1217,193 @@ test('D-27 / simultaneous first launch, deliberate disable and removal never rev
   assert.deepEqual(outside,[])
 })
 
+// D-29 / S-1. The calendar uses local dates. No network or system clock edits.
+// The reference days are from https://www.hko.gov.hk/en/gts/time/calendar/text/files/T2026e.txt
+test('D-29 / local term boundaries, including spring rain and the previous winter solstice',()=>{
+  const starts=[5,20,4,18,5,20,5,20,5,21,5,21,7,23,7,23,7,23,8,23,7,22,7,22]
+  for (const [index,day] of starts.entries()) {
+    const month=index>>1
+    assert.equal(solarTerm(new Date(2026,month,day-1,23,59)).index,(index+23)%24)
+    assert.equal(solarTerm(new Date(2026,month,day)).index,index)
+  }
+  assert.equal(solarTerm(new Date(2027,0,1)).dates,'2026.12.22 – 2027.01.04')
+  assert.equal(solarTerm(new Date(2026,1,18)).name,'雨水')
+  assert.equal(solarTerm(new Date(2024,1,29)).name,'雨水')
+})
+
+test('D-29 / the seasons yield to work and navigation keeps the same signed document',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const input=desk.locator('#input'),trigger=page.locator('#almanac')
+  const book=page.locator('#seasonBook'),rail=page.locator('#rail')
+  await checkGeometry(page,1536,960)
+  await trigger.waitFor()
+  assert.equal(await desk.locator('style[data-longe-home]').count(),1)
+  const date=async (year,month,day)=>{
+    await page.clock.setFixedTime(new Date(year,month-1,day,12))
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+    return page.locator('#termName').textContent()
+  }
+  const paper=()=>desk.locator('body').evaluate(async body=>{
+    // Wait for this short transition alone. Other animations can be endless.
+    const fades=body.getAnimations({subtree:true}).filter(a=>a.effect.target===body &&
+      a.effect.pseudoElement==='::before' && a.transitionProperty==='opacity')
+    await Promise.allSettled(fades.map(a=>a.finished))
+    return getComputedStyle(body,'::before').opacity
+  })
+  assert.equal(await date(2026,12,21),'大雪')
+  assert.equal(await paper(),'0')
+  await shot(page,'season-day')
+  // A filter on an opaque plate is visually indistinguishable from paint.
+  // Check the continuous scene, the real backing, and its translucent tint.
+  const optics=()=>page.evaluate(()=>{
+    const byId=id=>document.getElementById(id)
+    const panes=[['workbar'],['rail','::before'],['horizon']].map(([id,pseudo])=>{
+      const style=getComputedStyle(byId(id),pseudo)
+      return [style.backdropFilter,style.backgroundColor,style.boxShadow]
+    })
+    return {panes,ground:byId('terrain').getClientRects().length>0}
+  })
+  const glass=await optics()
+  assert.ok(glass.ground)
+  for (const [filter,tint,shadow] of glass.panes) {
+    assert.match(filter,/blur\(/)
+    assert.ok(tint.includes(' / ') || tint.startsWith('rgba('),tint)
+    assert.match(shadow,/inset/)
+  }
+  await page.emulateMedia({forcedColors:'active'})
+  const solid=await optics()
+  assert.ok(!solid.ground && solid.panes.every(([filter])=>filter==='none'))
+  await page.emulateMedia({forcedColors:'none'})
+  assert.equal((await optics()).ground,true)
+  assert.equal(await date(2026,12,22),'冬至')
+  assert.equal(await date(2027,1,1),'冬至')
+  assert.equal(await date(2026,2,18),'雨水')
+  const picture=locator=>locator.evaluate(canvas=>{
+    const copy=document.createElement('canvas')
+    copy.width=120;copy.height=40
+    copy.getContext('2d').drawImage(canvas,0,0,120,40)
+    return copy.toDataURL()
+  })
+  const horizon=page.locator('#horizon canvas')
+  // Preserve the sky, ridgelines and round sun on short, wide displays.
+  for (const [width,height] of [[2160,760],[1536,960]]) {
+    await checkGeometry(page,width,height)
+    const {width:w,height:h}=await horizon.boundingBox()
+    assert.ok(h>0 && h<height*.29 && Math.abs(w/h-5)<.02)
+  }
+  const original=await picture(horizon)
+  await trigger.click()
+  await book.getByRole('radio',{checked:true,name:'雨水'}).waitFor()
+  assert.equal(await page.locator('.valleyMist').isVisible(),false)
+  const terms=book.getByRole('radio')
+  assert.equal(await terms.count(),24)
+  const images=new Set()
+  for(const choice of await terms.all()) {
+    await choice.click()
+    assert.equal(await choice.textContent(),await book.locator('#studyName').textContent())
+    images.add(await picture(book.locator('canvas')))
+  }
+  assert.equal(images.size,24)
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await book.locator(':focus').textContent(),'立夏')
+  await page.keyboard.press('Escape')
+  await book.waitFor({state:'hidden'})
+  assert.equal(await trigger.evaluate(el=>el===document.activeElement),true)
+  assert.equal(await picture(horizon),original)
+  await page.locator('#theme').click()
+  await desk.locator('html[data-theme=dark]').waitFor()
+  assert.notEqual(await picture(horizon),original)
+  assert.equal(await page.locator('#termName').textContent(),'雨水')
+  await trigger.click()
+  await book.getByRole('radio',{name:'秋分'}).click()
+  await shot(page,'season-preview')
+  await page.keyboard.press('Escape')
+  await book.waitFor({state:'hidden'})
+  await page.locator('#theme').click()
+  await desk.locator('html[data-theme=light]').waitFor()
+  await input.fill('返回时保留这一行草稿。')
+  assert.equal(await paper(),'1')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  await button(desk,'语义设计').click()
+  await desk.locator('#skills button').filter({hasText:'厘清术语'}).click()
+  await desk.locator('#skillInfo').waitFor()
+  const frame=await page.locator('#surface iframe').elementHandle()
+  const geometry=()=>page.evaluate(()=>['rail','workbar','barBrand','arrange','theme','opened'].map(id=>{
+    const rect=document.getElementById(id).getBoundingClientRect()
+    return [rect.x,rect.y,rect.width,rect.height]
+  }))
+  const before=await geometry()
+  await page.locator('#barBrand').click()
+  await page.locator('#library').waitFor()
+  assert.deepEqual(await geometry(),before)
+  assert.equal(await frame.isVisible(),false)
+  assert.equal(await rail.evaluate(r=>r.offsetWidth),280)
+  // With the two panes on the same side the separator belongs in the
+  // gap. On opposite sides, the outer edges line up with the toolbar.
+  await page.locator('#toggleSide').click()
+  const sideEdges=()=>page.evaluate(()=>{
+    const rect=id=>document.getElementById(id).getBoundingClientRect()
+    const bar=rect('workbar'),head=rect('sideHead'),choices=rect('sideChoices')
+    const rail=rect('rail'),grip=rect('navGrip')
+    return {aligned:head.left===choices.left && head.width===choices.width,
+      right:bar.right-head.right,gap:head.left-rail.right,grip:grip.x+grip.width/2-rail.right}
+  })
+  const moveSide=async dock=>{
+    await page.locator('#arrange').click()
+    await page.locator('#sidePosition [data-dock='+dock+']').click()
+    await page.keyboard.press('Escape')
+  }
+  const right=await sideEdges()
+  assert.ok(right.aligned && right.right===0)
+  await moveSide('left')
+  const left=await sideEdges()
+  assert.ok(left.aligned && left.gap>0 && left.grip===left.gap/2)
+  await moveSide('right')
+  await page.locator('#hideSide').click()
+  assert.deepEqual(await geometry(),before)
+  // Reversals are synchronous. An old transition must neither receive input
+  // nor hide the final page. Re-selecting the same page should do nothing.
+  const reverse=()=>page.evaluate(async()=>{
+    const host=document.querySelector('#barBrand')
+    const tab=()=>document.querySelector('#opened .placeName').click()
+    tab();await Promise.resolve()
+    host.click()
+    tab();await Promise.resolve()
+    const pane=document.querySelector('.appPane:not([hidden])')
+    const [animation]=pane.getAnimations()
+    tab();await Promise.resolve()
+    return {
+      retained:animation && pane.getAnimations()[0]===animation,
+      visible:document.querySelectorAll('.appPane:not([hidden])').length,
+      moves:animation?.effect.getKeyframes().some(f=>f.transform && f.transform!=='none'),
+      old:document.getElementById('library').getAnimations().length
+    }
+  })
+  assert.deepEqual(await reverse(),{retained:true,visible:1,moves:true,old:0})
+  await page.emulateMedia({reducedMotion:'reduce'})
+  assert.deepEqual(await reverse(),{retained:true,visible:1,moves:false,old:0})
+  assert.ok(await frame.isVisible())
+  assert.equal(await input.inputValue(),'返回时保留这一行草稿。')
+  assert.ok(await desk.locator('#skillInfo').isVisible())
+  assert.equal(await page.locator('#workbar>.locationLine').count(),0)
+  await page.setViewportSize({width:980,height:340})
+  await trigger.waitFor({state:'hidden'})
+  assert.ok(await page.locator('#navigator').evaluate(n=>n.scrollHeight<=n.clientHeight+1))
+  await page.setViewportSize({width:390,height:844})
+  await page.locator('#toggleNav').click()
+  await trigger.click()
+  await book.waitFor()
+  await page.keyboard.press('Escape')
+  await book.waitFor({state:'hidden'})
+  await rail.waitFor()
+  await page.keyboard.press('Escape')
+  await rail.waitFor({state:'hidden'})
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 test('D-28 / real classic rail, project controls, search, bulk organization and a restored draft',
   {timeout:115000},async t=>{
   const {launch,down,errors,outside,temp}=await entry(t)
@@ -1220,11 +1428,12 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
     await desk.locator('#organizer').waitFor({state:'hidden'})
   }
   await page.locator('#layout.classic').waitFor()
-  const [topBar,frame]=await Promise.all([page.locator('#workbar').boundingBox(),desk.locator('#header').boundingBox()])
-  assert.equal(topBar.y,frame.y)
-  assert.equal((await page.locator('#rail').boundingBox()).width,280)
-  const more=await desk.locator('#more').boundingBox()
-  assert.ok(more.x+more.width<=(await page.locator('#opened').boundingBox()).x)
+  const [topBar,frame,railBox]=await Promise.all([page.locator('#workbar').boundingBox(),desk.locator('#header').boundingBox(),
+    page.locator('#rail').boundingBox()])
+  assert.ok(topBar.y+topBar.height<=frame.y && topBar.y+topBar.height<=railBox.y)
+  assert.ok(topBar.x<=railBox.x+12 && topBar.width>=railBox.width+frame.width)
+  assert.equal(railBox.width,280)
+  await page.locator('#opened .placeName').filter({hasText:'Agent 工作台'}).waitFor()
   await shot(page,'classic-blank')
   const folder=join(temp,'样例仓库')
   mkdirSync(folder)
