@@ -1,6 +1,8 @@
 // S-1..S-9. The management shell never reads the contents of a user application on startup.
 import { createLayout } from './workspace.js'
 import { observeConnection } from './connection.js'
+import { createSeason } from './season.js'
+import { createTransitions } from './navigation.js'
 import { sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
 const el = id => document.getElementById(id)
@@ -145,6 +147,8 @@ function showGate(title,hint,retry=false) {
 function stopped(error) {
   if (connection.ended) return
   connection.end()
+  transitions.clear()
+  season.update(false,dark)
   token = null
   navigationId++
   sideRequest++
@@ -289,40 +293,31 @@ function renderNavigation() {
   projectRail(page,!!homeApp() && !connection.unavailable,!!page && active===page)
 }
 
-// D-28. The Host keeps its own controls. Reserve their exact width in a solo,
-// signed home page without moving a frame, covering a button or proxying an action.
-const root=el('layout'),bar=el('workbar'),utility=bar.querySelector('.utility')
-const theme=el('theme'),arrange=el('arrange'),railFooter=el('rail').querySelector('.railBottom')
+// D-29. The Host owns a single, stable toolbar. The signed page never needs
+// to guess how much of its own header is covered by the Host.
+const root=el('layout'),theme=el('theme')
+const season=createSeason(root), transitions=createTransitions(root)
 let dark=false
 try { dark=localStorage.getItem('longe:dark')==='true' } catch { /* Window only. */ }
 function syncChrome(){
   const page=homePage(),home=!!page && active===page
   // A stopped editor keeps its last theme even after it releases the channel.
   const copying = connection.ended && !!active && active.key===snapshot.home?.key
-  workspace.setHome(home || copying)
-  theme.hidden=!home
-  root.classList.toggle('dark',(home || copying) && dark)
+  workspace.setWorkbench(home || copying,!!page || copying)
+  theme.hidden=!page
+  root.classList.toggle('dark',(!!page || copying) && dark)
+  root.classList.toggle('classic',home && pages.size===1 && !workspace.side)
+  season.update(!!page,dark)
   const label=dark?'切换浅色模式':'切换深色模式'
   theme.title=label
   theme.setAttribute('aria-label',label)
   theme.querySelector('use').setAttribute('href',dark?'#i-sun':'#i-moon')
-  const solo=home && pages.size===1 && !workspace.side && el('toggleNav').hidden &&
-    el('toggleSide').hidden && !bar.hidden && bar.clientWidth>=640 && !el('messages').offsetHeight
-  root.classList.toggle('classic',solo)
-  if (solo && arrange.parentNode!==railFooter) railFooter.prepend(arrange)
-  if (!solo && arrange.parentNode!==utility) utility.append(arrange)
   if (!page?.port) return
-  const first=el('opened').offsetWidth ? el('opened') : el('showPages')
-  const chrome=solo ? Math.max(0,Math.ceil(bar.getBoundingClientRect().right-first.getBoundingClientRect().left)) : 0
   const mode=dark?'dark':'light'
-  if (page.chrome===chrome && page.theme===mode) return
-  page.chrome=chrome
+  if (page.theme===mode) return
   page.theme=mode
-  page.port.postMessage({preferences:{chrome,theme:mode}})
+  page.port.postMessage({preferences:{chrome:0,theme:mode}})
 }
-const chromeSize=new ResizeObserver(syncChrome)
-for (const element of [bar,utility,el('messages')]) chromeSize.observe(element)
-new MutationObserver(syncChrome).observe(el('toggleNav'),{attributes:true,attributeFilter:['hidden']})
 theme.onclick=()=>{
   dark=!dark
   try { localStorage.setItem('longe:dark',String(dark)) } catch { /* Window only. */ }
@@ -372,22 +367,31 @@ el('settings').addEventListener('toggle',event=>{
   if (event.newState==='closed' && preferences.revision>=0) preferenceMessage()
 })
 
+// Keep each Host view's reading position in this window. App documents own
+// their own scroll/selection and never need to expose it to the Host.
+const scrollPositions=new Map()
+let deskView
 function draw() {
   if (connection.ended) {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
-    for (const id of ['desk','reload','openApps','runtime','arrange','note','pending','warning']) el(id).hidden = true
+    for (const id of ['desk','reload','openApps','barBrand','runtime','arrange','note','pending','warning']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderPages()
     return
   }
   if (launching) return
+  const desk=el('desk')
+  const changed=deskView!==current
+  if (changed && deskView && deskView!=='surface') scrollPositions.set(deskView,desk.scrollTop)
+  deskView=current
   el('gate').hidden = true
   el('layout').hidden = false
   const apps = snapshot.applications
   const isList = current === 'library', isHealth = current === 'health'
   mark(el('manage'),isList)
+  mark(el('barBrand'),isList)
   mark(el('runtime'),isHealth)
   el('page').classList.toggle('app',!!active)
   // The companion may stay open alongside management or health.
@@ -423,6 +427,7 @@ function draw() {
   pageTitle(isList ? '应用管理' : isHealth ? '运行状态' : active.name)
   if (isList) renderList()
   if (isHealth) renderRuntime()
+  if (changed && !active) desk.scrollTop=scrollPositions.get(current) || 0
   if (detailView && el('modal').open) refreshDetail()
 }
 function renderList() {
@@ -731,7 +736,7 @@ async function scoped(target,payload,data) {
   }
 }
 
-function applicationDocument(html,nonce,checking,startNew=false) {
+function applicationDocument(html,nonce,checking,startNew=false,workbench=false) {
   const bridge = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
     <script>(() => {
       const pending = new Map()
@@ -813,7 +818,10 @@ function applicationDocument(html,nonce,checking,startNew=false) {
         read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
       })})
     })()</script>`
-  return '<!doctype html><meta charset="utf-8">' + bridge + html.replace(/<!doctype html>/i,'')
+  // As with the bridge, only Host-owned static markup is added. The signed
+  // archive stays unchanged. Neither trial pages nor other apps get this theme.
+  const appearance=workbench && !checking ? el('workbenchAppearance').innerHTML : ''
+  return '<!doctype html><meta charset="utf-8">' + bridge + appearance + html.replace(/<!doctype html>/i,'')
 }
 function runTrial(copy) {
   if (!/<!doctype html>/i.test(copy.html)) return Promise.resolve(false)
@@ -1113,10 +1121,12 @@ function renderPages() {
       }))
     return line
   }))
+  const previous=transitions.anchor()
   opened.replaceChildren(...[...pages].map(tabFor))
   el('pageList').replaceChildren(...[...pages].map(tabFor))
   workspace.pagesChanged()
   syncChrome()
+  transitions.show(active?.pane || el(current),side?.pane,previous)
   for (const id of ['toggleSide','sideGrip','hideSide'])
     el(id).setAttribute('aria-controls','sideHead '+(side?.pane.id || 'sideChoices'))
   const title = el('sideTitle')
@@ -1223,6 +1233,9 @@ async function openApp(app,side=false,startNew=false) {
       if (target.expired) return
       const operation = data.operation
       if (operation==='service' || operation==='authority') {
+        // Input events do not cross a frame boundary. Settle the rail when
+        // the workbench starts work; initial reads and polling are not edits.
+        if (target===homePage() && !['list','snapshot','pending'].includes(data.text)) season.settle()
         try { reply({value:await scoped(target,payload,data)}) }
         catch(e) { reply({error:e.code || 'DENIED'}) }
         return
@@ -1246,7 +1259,7 @@ async function openApp(app,side=false,startNew=false) {
     }
   }
   window.addEventListener('message',target.bind)
-  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew)
+  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key)
   pane.append(banner,frame)
   el('surface').append(pane)
   activate(target,side)
@@ -1369,7 +1382,7 @@ async function openWindow(home) {
   }
   if (unanswered.size) query().catch(report)
 }
-el('manage').onclick = () => {
+el('barBrand').onclick = el('manage').onclick = () => {
   el('appsMenu').hidePopover()
   history.replaceState(null,'','/apps')
   navigate('library')

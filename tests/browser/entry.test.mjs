@@ -814,6 +814,7 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   assert.equal(await draft.inputValue(),unsent)
   assert.equal(await expired.locator('#reconnect').isVisible(),false)
   assert.equal(await expired.locator('#openApps').isVisible(),false)
+  assert.equal(await expired.locator('#barBrand').isVisible(),false)
   assert.match(await expired.locator('#connectionMessage').innerText(),/复制.*「Longe」/)
   await noCommand(expired)
   await sizes(expired,'expired',[1120,390,320])
@@ -1409,6 +1410,8 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   const draft = saved+'\n\n重点观察\n他们在写东西时，能不能顺手记下待办？\n切回来的时候，刚才写的字还在吗？'
   const next = '约好下次访谈时间'
   await (await openNote(page)).fill(saved)
+  // D-29. A normal signed app must not inherit the workbench's appearance.
+  assert.equal(await frame(page).locator('style[data-longe-home]').count(),0)
   await frame(page).locator('#save').click()
   await frame(page).getByText('已保存',{exact:true}).waitFor()
   await frame(page).getByLabel('正文').fill(draft)
