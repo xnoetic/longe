@@ -172,10 +172,17 @@ def formal():
     runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(inputs) != 636 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
         raise ValueError("Incomplete or duplicate workbench replay")
-    return {"passed":check_trx("model.trx", count + len(inputs)), "hostVectors":count,
+    harness = (ROOT / "formal/vectors/harness-vectors.json").read_bytes()
+    driver = json.loads(harness)["vectors"]
+    replays = [r.attrib["testName"] for r in cases if "HarnessFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(driver) != 288 or len(replays) != len(driver) or len(set(replays)) != len(driver):
+        raise ValueError("Incomplete or duplicate harness replay")
+    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver)), "hostVectors":count,
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
-            "workbenchDenials":sum(v["expected"] == "denied" for v in inputs)}
+            "workbenchDenials":sum(v["expected"] == "denied" for v in inputs),
+            "harnessVectors":len(driver), "harnessSha256":sha256(harness).hexdigest(),
+            "harnessDenials":sum(v["expected"] == "denied" for v in driver)}
 
 
 def python_suite(path, name):

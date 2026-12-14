@@ -1,6 +1,6 @@
 namespace Longe.Agent;
 
-// R-2, R-3, R-6, R-7. These are internal decisions, never values accepted from a client.
+// R-2, R-3, R-6, R-7, R-12. These are internal decisions, never values accepted from a client.
 // Identity, binding and authenticated receipts must already be checked by the writer.
 internal enum RequestState { Missing, Accepted, Voided }
 internal enum Admission { Accept, Seal, Replay, Retired, Conflict, Stale, Busy }
@@ -8,6 +8,13 @@ internal enum JobState { Accepted, Running, Waiting, Stopping, Completed, Declin
 internal enum JobSignal { Start, Prompt, Resume, Finish, Decline, Fail, Stop, Halted, Interrupt }
 internal enum OperationState { Review, Approved, Prepared, Issuing, Rejected, Expired, Unknown, Published, NotExecuted }
 internal enum OperationCommand { Approve, Reject, Prepare, Dispatch, Revoke, Recover, Lost, ProvePublished, ProveAbsent }
+// R-3, R-12. How one model attempt ended, as the trajectory shows it. Formal.Harness.Close.
+internal enum AttemptClose { Settled, Failed, Stopped, NotStarted, Unknown }
+internal enum AttemptRecordKind { Intent, Close, Phase }
+// One journal record of a task, reduced to attempts and phases. Formal.Harness.Rec.
+internal readonly record struct AttemptRecord(AttemptRecordKind Kind, AttemptClose Close=default, JobState Phase=default);
+// What a reader knows after a journal prefix. Formal.Harness.Track.
+internal readonly record struct AttemptTrack(bool Live, JobState Phase);
 
 internal static class Decisions
 {
@@ -58,4 +65,39 @@ internal static class Decisions
                 when valid => OperationState.NotExecuted,
             _ => null,
         };
+
+    // R-3, R-12. The end of an attempt that did not settle normally. Formal.Harness.abandon.
+    // sent: the adapter accepted the request, so it may have left the process.
+    // definite: a complete reply or a model error arrived. cancelled: the task is being stopped.
+    public static AttemptClose Abandon(bool sent, bool definite, bool cancelled) =>
+        !sent ? AttemptClose.NotStarted :
+        cancelled ? AttemptClose.Stopped :
+        definite ? AttemptClose.Failed : AttemptClose.Unknown;
+
+    // R-5, S-6. A revoked grant or a disabled application keeps no partial reply.
+    public static bool KeepsText(AttemptClose close, bool guarded) =>
+        !guarded && close is AttemptClose.Failed or AttemptClose.Stopped or AttemptClose.Unknown;
+
+    private static bool Legal(JobState from, JobState to) =>
+        Enum.GetValues<JobSignal>().Any(signal => Advance(from, signal) == to);
+
+    private static bool ClosesIn(JobState phase, AttemptClose close) => (phase, close) switch
+    {
+        (JobState.Running, AttemptClose.Stopped) => false,
+        (JobState.Running, _) => true,
+        (JobState.Stopping, AttemptClose.Stopped or AttemptClose.NotStarted or AttemptClose.Unknown) => true,
+        _ => false,
+    };
+
+    // R-3, R-12. Journal check for one task, shared by the replay and the integration tests.
+    // Attempts alternate with their end records, start only while running, and only a stop
+    // request may arrive while one is open. Formal.Harness.follow.
+    public static AttemptTrack? Follow(AttemptTrack track, AttemptRecord record) => record.Kind switch
+    {
+        AttemptRecordKind.Intent => !track.Live && track.Phase == JobState.Running ? track with { Live = true } : null,
+        AttemptRecordKind.Close => track.Live && ClosesIn(track.Phase, record.Close) ? track with { Live = false } : null,
+        AttemptRecordKind.Phase => Legal(track.Phase, record.Phase) && (!track.Live || record.Phase == JobState.Stopping)
+            ? track with { Phase = record.Phase } : null,
+        _ => throw new InvalidDataException("Unknown attempt record."),
+    };
 }
