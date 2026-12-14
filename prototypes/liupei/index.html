@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>六辔 · 交互原型</title>
+  <meta name="claude:search" content="六辔是一个会用术数与诸子方法决定下一步的智能体的交互原型。选一道示例任务，看它用白话说明每一步，在页边标出起作用的章法，并可对照普通做法、展开辔记。界面沿用节气山水与毛玻璃，术语谱里每个词都有自己的细微动效。">
+
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="liupei.css">
+  <link rel="stylesheet" href="fx.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-left" viewBox="0 0 24 24"><rect x="2.75" y="4" width="18.5" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><rect x="2.75" y="4" width="18.5" height="16" rx="3"/><path d="M15 4v16"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.6 14.7A9 9 0 1 1 9.4 3.4a8.8 8.8 0 0 0 11.2 11.3z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19m-14 0 1.4-1.4M17.6 6.4 19 5"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="m4 20 1.3-4A9 9 0 1 1 8 19.8zM12 8v8M8 12h8"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-task" viewBox="0 0 24 24"><path d="M5 7h14M5 12h10M5 17h7"/></symbol>
+    <symbol id="i-done" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/></symbol>
+    <symbol id="i-ledger" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><path d="M12 3v18M5 8h4M5 12h4M15 8h4M15 12h4M15 16h4"/></symbol>
+  </svg>
+
+  <div id="layout" class="home">
+    <canvas id="terrain" width="2400" height="1440" aria-hidden="true"></canvas>
+
+    <aside id="rail" aria-label="任务">
+      <div class="brand">
+        <span class="brandName">
+          <svg class="reinsMark" viewBox="0 0 28 28" aria-hidden="true">
+            <rect x="1" y="1" width="26" height="26" rx="7" class="plate"/>
+            <g class="lines"><path d="M5 7.5C11 7.5 15 12 21.5 14"/><path d="M5 10.5C11 10.5 15 13 21.5 14"/><path d="M5 13.5C11 13.5 15 14 21.5 14"/><path d="M5 16.5C11 16.5 15 15 21.5 14"/><path d="M5 19.5C11 19.5 15 16 21.5 14"/><path d="M5 22.5C11 22.5 15 18 21.5 14"/></g>
+            <circle cx="21.5" cy="14" r="2.1" class="ring"/>
+          </svg>
+          六辔
+        </span>
+        <button class="icon" id="hideRail" aria-label="收起任务栏" title="收起任务栏"><svg><use href="#i-left"/></svg></button>
+      </div>
+      <button id="newTask" class="railItem"><svg><use href="#i-new"/></svg>新任务</button>
+      <button id="openLexicon" class="railItem"><svg><use href="#i-book"/></svg>术语谱</button>
+      <h2 class="railHeading">试一道题</h2>
+      <nav id="tasks" aria-label="示例任务"></nav>
+      <div id="season">
+        <canvas id="railPainting" width="800" height="400" aria-hidden="true"></canvas>
+        <button type="button" class="almanac" id="almanac" title="换一个节气，预览术语的季色"><svg viewBox="0 0 36 36" id="termDial" aria-hidden="true"></svg><span id="termName"></span><span id="termDates"></span></button>
+      </div>
+    </aside>
+
+    <header id="workbar">
+      <button class="icon" id="showRail" aria-label="展开任务栏" title="展开任务栏" hidden><svg><use href="#i-left"/></svg></button>
+      <h1 id="title" tabindex="-1">新任务</h1>
+      <div class="utility">
+        <div class="seg" role="group" aria-label="显示">
+          <button id="toggleMethod" aria-pressed="true" title="页边显示每一步依据的章法">章法</button>
+          <button id="toggleEntrance" aria-pressed="true" title="术语出现时先绚烂一瞬，再落定成稳健的样子">绚烂</button>
+          <button id="toggleCompare" aria-pressed="false" title="同时显示普通做法，以及六辔为什么不这样做"><svg><use href="#i-compare"/></svg>对照</button>
+        </div>
+        <button id="toggleLedger" aria-pressed="false" aria-controls="ledger" title="辔记：每一步的事实、规则、建议与实得"><svg><use href="#i-ledger"/></svg><span>辔记</span></button>
+        <button class="icon" id="theme" aria-label="切换深色" title="切换深色"><svg><use href="#i-moon"/></svg></button>
+      </div>
+    </header>
+
+    <main id="stage">
+      <section id="home" aria-labelledby="homeTitle">
+        <div id="horizon" aria-hidden="true"><canvas width="1200" height="400"></canvas></div>
+        <div class="intro">
+          <p class="eyebrow"><span id="introTerm"></span></p>
+          <h2 id="homeTitle">今天想交给六辔什么？</h2>
+          <p class="lede">六辔先找出这件事缺哪种证据，再按事先定好的章法决定先查什么、试哪一类改法、什么时候收手。跟你说话只用白话。</p>
+        </div>
+        <div id="chips" class="chips"></div>
+      </section>
+
+      <section id="thread" aria-live="polite" hidden></section>
+
+      <section id="lexicon" aria-labelledby="lexTitle" hidden>
+        <header class="lexHead">
+          <h2 id="lexTitle">术语谱</h2>
+          <p>六辔用到的术数与诸子方法。每个词都有自己的动静——指着它，或用 Tab 走到它。动静只标出“哪条章法此刻改变了下一步”，不证明任何因果。</p>
+        </header>
+        <div id="lexGroups"></div>
+      </section>
+
+      <form id="dock" autocomplete="off">
+        <div id="composer">
+          <textarea id="input" rows="2" placeholder="说一件要做的事，例如：窄屏上标题压住了按钮"></textarea>
+          <div class="buttons">
+            <span class="note" id="note">纸面推演原型 · 不连接真实系统</span>
+            <button type="submit" class="primary" id="send" aria-label="交给六辔" title="交给六辔"><svg><use href="#i-send"/></svg></button>
+          </div>
+        </div>
+      </form>
+    </main>
+
+    <aside id="ledger" aria-label="辔记" hidden>
+      <header>
+        <h2>辔记</h2>
+        <button class="icon" id="closeLedger" aria-label="关闭辔记" title="关闭辔记"><svg><use href="#i-close"/></svg></button>
+      </header>
+      <p class="ledgerMeta" id="ledgerMeta">还没有任务。</p>
+      <div id="columns"></div>
+    </aside>
+  </div>
+
+  <div id="card" popover="auto" role="dialog" aria-labelledby="cardTerm">
+    <div class="cardHead"><span id="cardTerm"></span><span id="cardSchool"></span></div>
+    <p id="cardPlain"></p>
+    <dl>
+      <dt>怎样转译</dt><dd id="cardNote"></dd>
+      <dt>出处</dt><dd id="cardSrc"></dd>
+    </dl>
+  </div>
+</body>
+</html>
