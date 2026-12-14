@@ -85,6 +85,19 @@ article summary,details summary{cursor:pointer;font-size:.9rem;color:var(--muted
 #sourceInfo{display:flex;gap:3px 14px;flex-wrap:wrap;color:var(--muted);font-size:.83rem;padding:1px 5px 7px;overflow-wrap:anywhere;max-height:66px;overflow:auto}
 #sourceInfo span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #sourceInfo .target{color:var(--green)}
+#skillInfo{display:flex;align-items:flex-start;gap:6px;padding:0 0 8px 5px;font-size:.83rem;color:var(--muted)}
+#skillInfo div{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:1px 12px;overflow-wrap:anywhere}
+#skillInfo b{color:var(--green);font-weight:580;width:100%}
+#skillInfo span{max-width:100%}
+#skillInfo button{min-height:28px;width:28px;padding:0;flex:none;color:var(--muted)}
+#design{padding:0 9px;color:#4e5148}
+#design[aria-pressed=true]{color:var(--green);background:var(--sage)}
+article .skill{display:block;margin-top:6px;font-size:.8rem;color:var(--muted)}
+#skills{display:flex;flex-direction:column;gap:5px;padding:12px}
+#skills button{display:block;white-space:normal;overflow-wrap:anywhere;text-align:left;padding:9px 11px;min-height:0}
+#skills button[aria-checked=true]{background:var(--sage)}
+#skills small{display:block;font-weight:420;color:var(--muted);margin-top:3px;line-height:1.45}
+dialog>p{padding:12px 17px 0;font-size:.85rem;color:var(--muted)}
 #input{border:0;outline:0;resize:none;width:100%;padding:3px 5px;display:block;min-height:58px;max-height:clamp(66px,22dvh,205px);
   line-height:1.55;background:transparent}
 #input::placeholder{color:#84867d}
@@ -118,7 +131,7 @@ dialog .row{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--
   #intro{padding-block:20px}
   .logo{height:40px;width:40px;margin-bottom:12px}
   #buttons button{padding-inline:7px;font-size:.86rem}
-  #model{max-width:40%}
+  #model{max-width:34%}
   #buttons button svg{display:none}
   #dock{padding-bottom:9px}
   #editor{padding-inline:7px}
@@ -126,7 +139,7 @@ dialog .row{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--
 @media(max-width:440px){
   #model{max-width:calc(100% - 120px)}
   #send,#stop{padding:0 10px;min-width:56px}
-  #materials,#model{padding:0 6px!important}
+  #materials,#model,#design{padding:0 6px!important}
   #writeLabel:not([hidden]){order:2;width:100%;padding:3px 7px}
   #send,#stop{order:1}
   #foot{font-size:.78rem}
@@ -177,10 +190,12 @@ dialog .row{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--
   <div id="entry" hidden>
     <div id="composer">
       <div id="sourceInfo" hidden></div>
+      <div id="skillInfo" hidden><div id="skillLines"></div><button id="clearSkill" aria-label="改回普通对话" title="改回普通对话">×</button></div>
       <textarea id="input" spellcheck="false" rows="2" maxlength="32000" aria-label="任务内容" placeholder="告诉 Longe Agent，你想完成什么？"></textarea>
       <div class="row" id="buttons">
         <button id="materials"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 12-8 8a6 6 0 0 1-8-8L14 2a4 4 0 0 1 6 6L10 18a2 2 0 0 1-3-3l9-9"/></svg>材料</button>
         <button id="model" aria-label="选择模型" title="选择模型和交接内容"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg><span id="label"></span></button>
+        <button id="design" aria-haspopup="dialog" aria-pressed="false" title="选择语义设计动作"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h7M4 18h10M17 9l3 3-3 3"/></svg>语义设计</button>
         <label id="writeLabel" class="row" hidden><input type="checkbox" id="write">起草文档</label>
         <button class="primary" id="send" disabled>发送 ↑</button>
         <button id="stop" hidden>停止</button>
@@ -189,6 +204,11 @@ dialog .row{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--
     <div class="row between" id="foot"><span id="phase" role="status"></span><span id="draft"></span><span id="shortcut">Enter 发送 · Shift + Enter 换行</span><button id="compact">整理上下文</button></div>
   </div>
 </section>
+<dialog id="designer" aria-labelledby="designTitle">
+  <div class="row between"><h2 id="designTitle">语义设计</h2><button id="closeDesign">关闭</button></div>
+  <p>只在这次发送时使用。方法不授予读写权限，未经批准不会写入文件。</p>
+  <div id="skills" role="radiogroup" aria-labelledby="designTitle"></div>
+</dialog>
 <dialog id="switcher" aria-labelledby="sessionsTitle">
   <div class="row between"><h2 id="sessionsTitle">会话</h2><button id="close">关闭</button></div>
   <div id="sessions"></div>
@@ -234,6 +254,8 @@ function node(name,text,cls){
 const call=(operation,value)=>Longe.service(operation,value)
 let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
 let pending,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true,sample=false
+// R-12. The chosen skill applies to the next send only and is dropped on session switch or stop.
+let catalog=null,skill=null
 function guard(action){return async()=>{try{await action()}catch(e){if(!aborted)alertBox(msg(e))}}}
 function click(name,action){$(name).onclick=guard(action)}
 function alertBox(text,label,action){
@@ -271,6 +293,7 @@ function actions(){
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
   $('materials').disabled=locked||state.readOnly||!!pending
   $('compact').disabled=locked||state.readOnly||state.busy||!!pending
+  $('design').disabled=locked||state.readOnly||state.busy||!!pending||!catalog?.skills.length
   $('confirm').disabled=locked||!!pending
   $('writeLabel').hidden=!state.canWrite
   if(!state.canWrite)$('write').checked=false
@@ -285,6 +308,7 @@ function renderEvent(entry){
     if(e.kind==='toolInterrupted')pieces.push(e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知')
     if(e.step)pieces.push('步骤 '+e.step.split('/').slice(0,2).join(' / '))
     if(e.sources)for(const source of e.sources)pieces.push(source.name+' · '+source.digest)
+    if(e.skill)pieces.push('技能 '+e.skill.id+' '+e.skill.version+' · '+e.skill.digest)
     if(e.usage)pieces.push('输入 '+e.usage.input+' · 输出 '+e.usage.output+(e.code==='LOCAL_BYTES'?' 字节（本机）':' token'))
     if(doc)pieces.push(doc.target+' · '+doc.id+' · '+doc.after)
     $('evidence').append(document.createTextNode(pieces.join('　')+'\n'))
@@ -339,7 +363,52 @@ function renderEvent(entry){
   else if(e.kind==='attemptFailed')block.append(node('pre',e.text||msg(e.code)))
   else if(e.text)block.append(node('pre',e.text))
   else return
+  if(e.kind==='accepted'&&e.skill)block.append(skillNote(e.skill))
   $('record').append(block)
+}
+// R-13. The stamp in the history is the original basis. A digest that the current catalogue no
+// longer lists stays readable and is never redone with a newer version.
+function skillNote(stamp){
+  const known=catalog?.skills.some(x=>x.digest===stamp.digest)
+  return node('small','语义设计 · '+stamp.label+' '+stamp.version+' · 摘要 '+stamp.digest.slice(0,8)+
+    (known?'':' · 当前目录没有这个版本，历史仍可读，不会用新版重做'),'skill')
+}
+function renderSkill(){
+  $('design').setAttribute('aria-pressed',String(!!skill))
+  $('skillInfo').hidden=!skill
+  if(!skill||!state)return
+  const s=state
+  const abilities=[s.sources.length?'读取所选材料':'',s.canWrite&&s.target?'可提议修改 '+s.target:''].filter(Boolean)
+  $('skillLines').replaceChildren(
+    node('b','语义设计 · '+skill.label+' '+skill.version+' · 摘要 '+skill.digest.slice(0,8)),
+    node('span','依据　'+(s.sources.length?s.sources.map(m=>m.name).join('、'):'只用输入的内容')),
+    node('span','候选产物　'+skill.outputs.join('、')),
+    node('span','能力　'+(abilities.join('、')||'只读，不写文件')),
+    node('span','模式　'+(s.external?'在线模型 '+s.label:'离线练习，不调用模型')))
+}
+function pick(next){
+  skill=next
+  renderSkill()
+  actions()
+}
+async function loadSkills(target){
+  catalog=await call('skills',{session:target})
+  if(skill&&!catalog.skills.some(x=>x.digest===skill.digest))pick(null)
+}
+function designer(){
+  const rows=$('skills')
+  const options=[{label:'普通对话',description:'不使用技能，按原要求直接回答。'},...catalog.skills]
+  rows.replaceChildren(...options.map(item=>{
+    const b=node('button',item.label+(item.version?' '+item.version:''))
+    b.setAttribute('role','radio')
+    b.setAttribute('aria-checked',String(item.id?skill?.digest===item.digest:!skill))
+    b.append(node('small',item.description.split('。')[0]+'。'))
+    if(item.outputs)b.append(node('small','候选产物　'+item.outputs.join('、')))
+    b.onclick=()=>{pick(item.id?item:null);$('designer').close();input.focus({preventScroll:true})}
+    return b
+  }))
+  $('designer').showModal()
+  rows.querySelector('[aria-checked=true]')?.focus()
 }
 function render(){
   const s=state
@@ -387,6 +456,7 @@ function render(){
   for(const button of document.querySelectorAll('.openResult')){
     button.hidden=s.document?.state!=='published'||s.document.id!==button.dataset.record||s.target!==s.document.target
   }
+  renderSkill()
   $('wait').hidden=!label
   $('reason').textContent=reason||''
   $('confirm').textContent=label||''
@@ -501,14 +571,20 @@ async function send(){
     }
     pinned=true
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
-      model:state.model,text:input.value,write:$('write').checked}
+      model:state.model,text:input.value,write:$('write').checked,
+      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null}
     const response=await call('submit',pending)
+    if(response.state==='accepted'&&pending?.skill)pick(null)
     await settled(response)
   } catch(e){
     if(pending){
       try{ if(!await call('pending',{session}))pending=null }catch{}
     }
     if(pending)unsure()
+    else if(e?.message==='STALE'&&skill){
+      await loadSkills(session)
+      alertBox(skill?msg(e):'技能目录已更新，请重新选择语义设计。草稿已保留。')
+    }
     else alertBox(msg(e))
   } finally{
     sending=false
@@ -546,6 +622,9 @@ async function choose(next,exercise=false){
     session=target
     through=version=0
     sample=exercise
+    skill=null
+    catalog=null
+    await loadSkills(target)
     input.value=''
     $('record').replaceChildren()
     $('evidence').replaceChildren()
@@ -608,6 +687,9 @@ click('editor',async()=>{
   if(session)await present('editor')
 })
 click('model',()=>present('model'))
+click('design',designer)
+click('closeDesign',()=>$('designer').close())
+click('clearSkill',()=>{pick(null);input.focus({preventScroll:true})})
 click('materials',()=>present('materials'))
 click('latest',latest)
 click('hideError',hide)
@@ -624,6 +706,8 @@ Longe.signal.addEventListener('abort',()=>{
   clearTimeout(timer)
   clearTimeout(saveTimer)
   if($('switcher').open)$('switcher').close()
+  if($('designer').open)$('designer').close()
+  skill=null
   input.readOnly=true
   for(const b of document.querySelectorAll('button'))b.disabled=true
   if(state)$('phase').textContent='已停止 · 未保存的内容可以复制'

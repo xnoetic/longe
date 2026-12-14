@@ -1,0 +1,218 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Longe.Agent;
+
+namespace Longe.Agent.Tests;
+
+// M3 #42. R-12 skills are chosen by the user and grant nothing; R-13 the acceptance event pins
+// the skill's id, version, digest and catalogue revision before any work starts.
+public sealed class SkillTests
+{
+    private static readonly string Repo=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../.."));
+
+    private sealed class Recording : IModel
+    {
+        private readonly PracticeModel exercise=new();
+        public ModelProfile Profile=>exercise.Profile;
+        internal readonly List<Turn> Turns=[];
+        public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+        {
+            lock (Turns) Turns.Add(turn);
+            return exercise.BeginAsync(turn,onText,token);
+        }
+    }
+
+    private static JsonElement Choice(TestSession t,string id)
+    {
+        var list=t.Call("skills",new {session=t.Id});
+        var skill=list.GetProperty("skills").EnumerateArray().Single(s=>s.GetProperty("id").GetString()==id);
+        return JsonSerializer.SerializeToElement(new {id,digest=skill.GetProperty("digest").GetString(),
+            catalog=list.GetProperty("catalog").GetString()});
+    }
+
+    private static Submission With(Submission s,JsonElement choice)=>s with
+    {
+        Skill=new(choice.GetProperty("id").GetString()!,choice.GetProperty("digest").GetString()!,
+            choice.GetProperty("catalog").GetString()!)
+    };
+
+    private static JsonElement Submit(TestSession t,Submission s)=>t.Call("submit",s);
+
+    [Fact]
+    public void BundledCatalogIsTheThreeReviewedDrafts()
+    {
+        var skills=SkillCatalog.Bundled;
+        Assert.Equal(["longe-clarify-terms","longe-find-counterexamples","longe-generate-acceptance"],
+            skills.Select(s=>s.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["厘清术语","寻找反例","生成验收"],skills.OrderBy(s=>s.Id,StringComparer.Ordinal).Select(s=>s.Label));
+        foreach (var skill in skills)
+        {
+            var bytes=File.ReadAllBytes(Path.Combine(Repo,".agents/skills",skill.Id,"SKILL.md"));
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(bytes)),skill.Digest);
+            Assert.Equal("0.1.0",skill.Version);
+            Assert.NotEmpty(skill.Outline);
+            Assert.NotEmpty(skill.Outputs);
+        }
+    }
+
+    [Theory]
+    [InlineData("---\nname: longe-clarify-terms\ndescription: d\nmetadata:\n  version: \"0.1.0\"\nallowed-tools: shell\n---\n# 厘清术语\n")]
+    [InlineData("---\nname: other\ndescription: d\nmetadata:\n  version: \"0.1.0\"\n---\n# 厘清术语\n")]
+    [InlineData("---\nname: longe-clarify-terms\ndescription: d\n---\n# 厘清术语\n")]
+    [InlineData("---\nname: longe-clarify-terms\ndescription: d\nmetadata:\n  version: \"0.1.0\"\n---\n没有标题\n")]
+    [InlineData("name: longe-clarify-terms\n")]
+    public void ParserRejectsAnythingOutsideTheReviewedSubset(string text)
+    {
+        Assert.Throws<InvalidDataException>(()=>SkillCatalog.Parse("longe-clarify-terms",Encoding.UTF8.GetBytes(text)));
+    }
+
+    [Fact]
+    public void ParserRejectsUnsafeIds()
+    {
+        foreach (var id in new[] {"","..","a/b","-x","Upper","x y"}) Assert.False(SkillCatalog.ValidId(id));
+        Assert.True(SkillCatalog.ValidId("longe-generate-acceptance"));
+    }
+
+    [Fact]
+    public async Task S20_PlainChatRecordsNoSkillAndSendsNoMethod()
+    {
+        var model=new Recording();
+        await using var t=new TestSession([model]);
+        foreach (var text in new[] {"用假数据排两版会议卡，只看哪版更容易读。","为什么关窗后还在跑？"})
+        {
+            t.Send(text);
+            await t.Wait();
+        }
+        var accepted=t.Notes("accepted").ToArray();
+        Assert.Equal(2,accepted.Length);
+        Assert.All(accepted,a=>Assert.False(a.TryGetProperty("skill",out _)));
+        Assert.All(model.Turns,turn=>
+        {
+            Assert.Null(turn.Skill);
+            Assert.DoesNotContain("<skill>",turn.Messages[0].Content);
+        });
+        Assert.DoesNotContain(t.Notes("answer"),a=>a.GetProperty("text").GetString()!.StartsWith("离线练习",StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task S21_ChosenSkillIsPinnedBeforeWorkAndOfflineModeIsLabelled()
+    {
+        var model=new Recording();
+        await using var t=new TestSession([model]);
+        var choice=Choice(t,"longe-generate-acceptance");
+        Submit(t,With(t.Request("按已定规则给验收：上一场 10:00 结束，最少留空 10 分钟。"),choice));
+        var state=await t.Wait();
+        var history=state.GetProperty("history").EnumerateArray().ToArray();
+        var accepted=history.Single(e=>e.GetProperty("item").GetProperty("kind").GetString()=="accepted");
+        var running=history.First(e=>e.GetProperty("item").GetProperty("kind").GetString()=="running");
+        Assert.True(accepted.GetProperty("seq").GetInt64()<running.GetProperty("seq").GetInt64());
+        var stamp=accepted.GetProperty("item").GetProperty("skill");
+        Assert.Equal("longe-generate-acceptance",stamp.GetProperty("id").GetString());
+        Assert.Equal("生成验收",stamp.GetProperty("label").GetString());
+        Assert.Equal("0.1.0",stamp.GetProperty("version").GetString());
+        Assert.Equal(choice.GetProperty("digest").GetString(),stamp.GetProperty("digest").GetString());
+        Assert.Equal(choice.GetProperty("catalog").GetString(),stamp.GetProperty("catalog").GetString());
+
+        var answer=Assert.Single(t.Notes("answer")).GetProperty("text").GetString()!;
+        Assert.StartsWith("离线练习，没有调用模型",answer);
+        Assert.Contains("06-acceptance.md",answer);
+        Assert.Contains("只用输入的内容",answer);
+        Assert.Empty(t.Notes("plan"));
+        Assert.Empty(t.Notes("review"));
+        var turn=Assert.Single(model.Turns);
+        Assert.Equal("生成验收",turn.Skill!.Label);
+        Assert.Contains("不授予任何读取、外发或写入权限",turn.Messages[0].Content);
+        Assert.Contains("# 生成验收",turn.Messages[0].Content);
+    }
+
+    [Fact]
+    public async Task S21_SkillWithMaterialsReadsOnlyGrantedSourcesAndNeverWrites()
+    {
+        await using var t=new TestSession();
+        t.Editor("install");
+        t.Editor("enable");
+        t.Grant();
+        var choice=Choice(t,"longe-find-counterexamples");
+        Submit(t,With(t.Request("两窗都能点批准，没收到回复就可以再提交。",write:true),choice));
+        await t.Wait();
+        var answer=Assert.Single(t.Notes("answer")).GetProperty("text").GetString()!;
+        Assert.Contains(TestSession.Rules.Split('/')[1],answer);
+        Assert.Contains("03-rules.md",answer);
+        Assert.Empty(t.Notes("review"));
+        Assert.False(File.Exists(t.FilePath));
+    }
+
+    [Fact]
+    public async Task S21_SameRequestWithAnotherSkillIsAConflict()
+    {
+        await using var t=new TestSession();
+        var plain=t.Send("按已定规则给验收。");
+        await t.Wait();
+        var before=t.Seq;
+        var err=Assert.Throws<DeskError>(()=>Submit(t,With(plain,Choice(t,"longe-generate-acceptance"))));
+        Assert.Equal("CONFLICT",err.Code);
+        Assert.Equal(before,t.Seq);
+        Assert.Single(t.Notes("accepted"));
+    }
+
+    [Fact]
+    public async Task S21_StaleCatalogueOrUnknownDigestIsRejectedAndKeepsTheDraft()
+    {
+        await using var t=new TestSession();
+        var choice=Choice(t,"longe-clarify-terms");
+        var request=t.Request("关掉窗口，任务就结束了。");
+        foreach (var bad in new SkillChoice[] {
+            new("longe-clarify-terms",choice.GetProperty("digest").GetString()!,new string('0',64)),
+            new("longe-clarify-terms",new string('a',64),choice.GetProperty("catalog").GetString()!),
+            new("longe-unknown",choice.GetProperty("digest").GetString()!,choice.GetProperty("catalog").GetString()!)})
+        {
+            Assert.Equal("STALE",Assert.Throws<DeskError>(()=>Submit(t,request with {Request=Wire.Id(),Skill=bad})).Code);
+        }
+        Assert.Empty(t.Notes("accepted"));
+        Assert.Equal("关掉窗口，任务就结束了。",t.Snapshot().GetProperty("draft").GetString());
+    }
+
+    [Fact]
+    public async Task S21_RevisionFromAnEarlierGenerationCannotSubmitAfterReassembly()
+    {
+        await using var t=new TestSession();
+        var choice=Choice(t,"longe-generate-acceptance");
+        await t.Desk.DisposeAsync();
+        // Same store and identity, new generation: what a disable and re-enable produces.
+        t.Desk=new AgentDesk(t.App with {Generation=2},[new PracticeModel(),new PracticeModel(true)]);
+        var fresh=t.Call("skills",new {session=t.Id}).GetProperty("catalog").GetString();
+        Assert.NotEqual(choice.GetProperty("catalog").GetString(),fresh);
+        Assert.Equal("STALE",Assert.Throws<DeskError>(()=>Submit(t,With(t.Request("按已定规则给验收。"),choice))).Code);
+        Assert.Empty(t.Notes("accepted"));
+    }
+
+    [Fact]
+    public async Task S22_OldTaskKeepsItsOriginalStampAfterTheCatalogueChanges()
+    {
+        await using var t=new TestSession();
+        var old=Choice(t,"longe-generate-acceptance");
+        Submit(t,With(t.Request("按已定规则给验收。"),old));
+        await t.Wait();
+        await t.Desk.DisposeAsync();
+        var updated=SkillCatalog.Bundled.Select(s=>s.Id=="longe-generate-acceptance" ?
+            s with {Version="0.1.1",Digest=new string('b',64)} : s).ToArray();
+        t.Desk=new AgentDesk(t.App,[new PracticeModel(),new PracticeModel(true)],catalog:updated);
+        var stamp=Assert.Single(t.Notes("accepted")).GetProperty("skill");
+        Assert.Equal("0.1.0",stamp.GetProperty("version").GetString());
+        Assert.Equal(old.GetProperty("digest").GetString(),stamp.GetProperty("digest").GetString());
+        var listed=t.Call("skills",new {session=t.Id}).GetProperty("skills").EnumerateArray()
+            .Select(s=>s.GetProperty("digest").GetString()).ToArray();
+        Assert.DoesNotContain(stamp.GetProperty("digest").GetString(),listed);
+        Assert.Single(t.Notes("accepted"));
+        Assert.Single(t.Notes("answer"));
+    }
+
+    [Fact]
+    public async Task SkillListRequiresAnExistingSession()
+    {
+        await using var t=new TestSession();
+        Assert.ThrowsAny<Exception>(()=>t.Call("skills",new {session=Wire.Id()}));
+        Assert.Equal(3,t.Call("skills",new {session=t.Id}).GetProperty("skills").GetArrayLength());
+    }
+}

@@ -1,0 +1,254 @@
+{
+  "version": 1,
+  "note": "合成样本，不含真实数据。预期由规则独立写出，不取自程序输出。seed 是生成临时副本的入口，每次在全新临时目录重建，测试和练习都不写回这里。",
+  "marker": "LONGE-UNPUBLISHED-[0-9a-f]{8}",
+  "samples": [
+    {
+      "id": "meeting-grid",
+      "source": "docs/m3-skills.md 第一课；semantics/workbench/02-scenarios.md S-27",
+      "seed": "./lg data seed m3 meeting-grid --write",
+      "reset": "删除临时目录后重新生成",
+      "given": {
+        "previousEnd": "10:00",
+        "rule": "start >= previousEnd + gap",
+        "times": [
+          "09:59",
+          "10:00",
+          "10:09",
+          "10:10"
+        ],
+        "gaps": [
+          0,
+          10
+        ]
+      },
+      "expect": {
+        "0": [
+          "拒绝",
+          "允许",
+          "允许",
+          "允许"
+        ],
+        "10": [
+          "拒绝",
+          "拒绝",
+          "拒绝",
+          "允许"
+        ],
+        "flipped": [
+          "10:00",
+          "10:09"
+        ],
+        "unchanged": [
+          "09:59",
+          "10:10"
+        ]
+      },
+      "mutant": {
+        "rule": "start > previousEnd + gap",
+        "mustDifferAt": [
+          [
+            "0",
+            "10:00"
+          ],
+          [
+            "10",
+            "10:10"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "same-name-workspaces",
+      "source": "#38 两窗各选一个项目；S-30",
+      "seed": "./lg data seed m3 same-name-workspaces --write",
+      "reset": "删除临时目录后重新生成",
+      "given": {
+        "files": {
+          "P/semantics/rules.md": "# 规则 P\n\n主动卸载后不自动装回。\n",
+          "Q/semantics/rules.md": "# 规则 Q\n\n会议之间至少留空 5 分钟。\n"
+        }
+      },
+      "expect": {
+        "sessionInP": {
+          "reads": [
+            "P/semantics/rules.md"
+          ],
+          "mustNotContain": "至少留空 5 分钟"
+        },
+        "sessionInQ": {
+          "reads": [
+            "Q/semantics/rules.md"
+          ],
+          "mustNotContain": "主动卸载"
+        },
+        "crossWrites": 0
+      }
+    },
+    {
+      "id": "v7-to-v8",
+      "source": "#46、#50 预览后原件被外部修改；工作台 R-6",
+      "seed": "./lg data seed m3 v7-to-v8 --write",
+      "reset": "删除临时目录后重新生成",
+      "given": {
+        "files": {
+          "P/docs/rules.md": "# 规则\n\n上一场结束后可适当延迟开始。\n"
+        },
+        "external": {
+          "P/docs/rules.md": "# 规则\n\n上一场结束后至少留空 10 分钟。\n"
+        },
+        "candidate": "# 规则\n\n上一场结束后至少留空 10 分钟，含端点。\n",
+        "order": [
+          "预览 v7",
+          "外部编辑成 v8",
+          "用 v7 的预览批准"
+        ]
+      },
+      "expect": {
+        "writes": 0,
+        "resends": 0,
+        "recompute": true,
+        "file": "v8"
+      }
+    },
+    {
+      "id": "approval-orders",
+      "source": "docs/m3-skills.md 两窗编辑一条规则；工作台 S-3、S-31",
+      "seed": "./lg data seed m3 approval-orders --write",
+      "reset": "删除临时目录后重新生成",
+      "given": {
+        "workspace": "P",
+        "task": "T",
+        "request": "q",
+        "base": "v7",
+        "files": {
+          "P/draft.md": "草稿\n"
+        },
+        "change": {
+          "id": "d",
+          "replace": "草稿",
+          "with": "初稿"
+        }
+      },
+      "cases": [
+        {
+          "example": "approve-first",
+          "events": [
+            "甲窗批准",
+            "写入成功但丢信",
+            "乙窗拒绝",
+            "刷新",
+            "查询 q 暂无结果",
+            "关闭乙窗",
+            "重开乙窗",
+            "查询 q 取回成功回执"
+          ],
+          "expect": {
+            "tasks": 1,
+            "decisions": 1,
+            "decision": "批准",
+            "beforeReceipt": "待核对",
+            "receiptFor": "q",
+            "writes": 1,
+            "resends": 0,
+            "file": "初稿\n"
+          }
+        },
+        {
+          "example": "reject-first",
+          "events": [
+            "甲窗拒绝",
+            "乙窗批准",
+            "刷新",
+            "关闭乙窗",
+            "重开乙窗",
+            "查询 q 取回拒绝记录"
+          ],
+          "expect": {
+            "tasks": 1,
+            "decisions": 1,
+            "decision": "拒绝",
+            "receiptFor": "q",
+            "writes": 0,
+            "resends": 0,
+            "file": "草稿\n"
+          }
+        },
+        {
+          "example": "duplicate-write",
+          "events": [
+            "甲窗批准",
+            "写入成功但丢信",
+            "乙窗刷新后重发同一字节"
+          ],
+          "expect": {
+            "writes": 1,
+            "resends": 0,
+            "file": "初稿\n",
+            "note": "文件内容相同也必须由写入次数判错"
+          }
+        }
+      ]
+    },
+    {
+      "id": "skill-versions",
+      "source": "#42、#47；工作台 R-13",
+      "seed": "./lg data seed m3 skill-versions --write",
+      "reset": "删除临时目录后重新生成",
+      "given": {
+        "old": {
+          "skill": "longe-generate-acceptance",
+          "version": "0.1.0",
+          "digestFrom": ".agents/skills/longe-generate-acceptance/SKILL.md"
+        },
+        "new": {
+          "skill": "longe-generate-acceptance",
+          "version": "0.1.1",
+          "change": "在正文末尾追加一行合成说明"
+        },
+        "order": [
+          "用旧版开任务甲",
+          "目录更新到新版",
+          "开任务乙",
+          "重开任务甲"
+        ]
+      },
+      "expect": {
+        "taskA": {
+          "version": "0.1.0",
+          "digest": "旧摘要",
+          "redo": 0
+        },
+        "taskB": {
+          "version": "0.1.1"
+        },
+        "missingOld": "历史可读，标明缺少原版本，不出现重做入口"
+      }
+    },
+    {
+      "id": "broken-tutorial",
+      "source": "#40、#47 损坏的教程候选",
+      "seed": "./lg data seed m3 broken-tutorial --write",
+      "reset": "删除临时目录后重新生成",
+      "given": {
+        "files": {
+          "tutorial/index.json": "{\"chapters\":[{\"id\":\"intro\",\"file\":\"intro.md\"},{\"id\":\"rules\",\"file\":\"rules.md\"}]}\n",
+          "tutorial/intro.md": "# 入门\n\n![流程](assets/missing.svg)\n\n[下一节](#rules-v2)\n"
+        }
+      },
+      "expect": {
+        "accepted": false,
+        "missingFiles": [
+          "tutorial/rules.md"
+        ],
+        "missingImages": [
+          "tutorial/assets/missing.svg"
+        ],
+        "brokenLinks": [
+          "#rules-v2"
+        ],
+        "keepPrevious": true
+      }
+    }
+  ]
+}

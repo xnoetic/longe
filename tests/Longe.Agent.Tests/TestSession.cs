@@ -16,7 +16,8 @@ internal sealed class TestSession : IAsyncDisposable
     internal readonly DeskBinding App;
     internal AgentDesk Desk;
     internal TestSession(IModel[]? adapters=null,Func<Action,CancellationToken,Task>? boundary=null,
-        TimeProvider? time=null,Action<string>? logFault=null,Action<string>? docFault=null)
+        TimeProvider? time=null,Action<string>? logFault=null,Action<string>? docFault=null,
+        IEnumerable<SkillProfile>? catalog=null)
     {
         Directory.CreateDirectory(Path.Combine(Root,"selected"));
         Directory.CreateDirectory(Path.Combine(Root,"docs"));
@@ -28,7 +29,7 @@ internal sealed class TestSession : IAsyncDisposable
         var clock=time ?? TimeProvider.System;
         Desk=new(App,adapters ?? [new PracticeModel(),new PracticeModel(true)],clock,
             journal:new Journal(Store,App.Identity,clock){Fault=logFault},
-            effects:new DocumentService(Path.Combine(Store,"effects"),App.Identity,clock){Fault=docFault});
+            effects:new DocumentService(Path.Combine(Store,"effects"),App.Identity,clock){Fault=docFault},catalog:catalog);
         Call("create",new {session=Id});
     }
     internal JsonElement Call(string operation,object value,bool owner=false)=>

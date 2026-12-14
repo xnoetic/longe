@@ -84,7 +84,7 @@ internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Al
 internal sealed record Note(string Kind, string Text="", string? Task=null, JobState? Phase=null,
     string? Request=null, string? Fingerprint=null, string? Model=null, string? Workspace=null,
     string? Code=null, DocumentFact? Document=null, string? Step=null, Usage? Usage=null,
-    SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null);
+    SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, SkillStamp? Skill=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.

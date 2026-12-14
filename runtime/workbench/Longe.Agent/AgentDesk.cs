@@ -9,7 +9,7 @@ internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
 internal sealed record DraftInput(string Session,long Version,string Text);
 internal sealed record Submission(string Session,string Request,long Expected,long DraftVersion,string Revision,
-    string Model,string Text,bool Write=false);
+    string Model,string Text,bool Write=false,SkillChoice? Skill=null);
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve);
 internal sealed record EditorInput(string Action,string? Revision=null);
@@ -40,6 +40,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly DocumentService documents;
     private readonly Dictionary<string,IModel> adapters;
     private readonly IConnectionSettings? settings;
+    private readonly SkillCatalog skills;
     private readonly Dictionary<string,Access> access=[];
     private readonly Dictionary<string,Job> active=[];
     private readonly HashSet<Task> workers=[];
@@ -51,12 +52,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private AgentDesk(DeskBinding app,GoClient? client)
         : this(app,[new PracticeModel(),new PracticeModel(true),..client?.Models() ?? []],connections:client) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
-        IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null)
+        IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
+        IEnumerable<SkillProfile>? catalog=null)
     {
         binding=app;
         time=clock ?? TimeProvider.System;
         adapters=models.ToDictionary(m=>m.Profile.Id,StringComparer.Ordinal);
         settings=connections;
+        skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
         log=journal ?? new Journal(app.Store,app.Identity,time);
         documents=effects ?? new DocumentService(app.EffectStore ?? Path.Combine(app.Store,"effects"),app.Identity,time);
     }
@@ -79,6 +82,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"list")=>ListSessions(),
                     (false,"create")=>Create(input.Input<SessionInput>()),
                     (false,"snapshot")=>Snapshot(input.Input<PageInput>()),
+                    (false,"skills")=>Skills(input.Input<SessionInput>()),
                     (false,"draft")=>Save(input.Input<DraftInput>()),
                     (false,"lookup")=>Lookup(input.Input<RequestRef>()),
                     (false,"submit" or "void")=>Submit(input.Input<Submission>(),operation=="void"),
@@ -182,6 +186,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
         };
     }
 
+    // R-12, R-13. Read only. Whether an old task's digest is still present is decided by the page
+    // from this list; the original stamp in the history is never rewritten.
+    private object Skills(SessionInput input)
+    {
+        log.Read(input.Session);
+        return skills.Describe();
+    }
+
     private object Save(DraftInput input)
     {
         var s=log.Read(input.Session);
@@ -209,8 +221,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var prior=s.Requests.GetValueOrDefault(input.Request);
         var state=prior==null ? RequestState.Missing :
             prior.Kind=="accepted" ? RequestState.Accepted : RequestState.Voided;
+        // R-12. A stale catalogue revision or an unknown digest is an invalid request, not a new skill.
+        var skill=skills.Resolve(input.Skill);
         var valid=!s.ReadOnly && input.Revision==grant.Revision && s.Model==input.Model &&
-            input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text;
+            input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text &&
+            (input.Skill==null)==(skill==null);
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
         switch (result)
         {
@@ -229,11 +244,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         ValidateModel(model,grant,input.Write,s.Id);
         grant.Check();
         if (input.Write) grant.Target!.Check();
-        var job=new Job(s,Wire.Id(),grant,model,input.Text,input.Write,editor.Revision);
+        var job=new Job(s,Wire.Id(),grant,model,input.Text,input.Write,editor.Revision,skill);
         Prepare(job,view);
         model.Preflight(job.NextTurn());
         log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
-            Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion));
+            Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
+            Skill:skill==null ? null : skills.Stamp(skill)));
         active.Add(s.Id,job);
         var worker=Task.Run(()=>DriveAsync(job));
         workers.Add(worker);

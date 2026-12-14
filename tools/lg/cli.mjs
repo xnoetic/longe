@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { meetingSeed } from './meeting.mjs'
+import { m3Ids, m3Seed } from './m3.mjs'
 import { connect, errors, Failure, root, status } from './client.mjs'
 import { checkHome, openApp, pack, reset, revision, seed, start, stop } from './local.mjs'
 
@@ -29,11 +30,13 @@ async function run() {
   const meeting = cmd === 'data' && values[0] === 'seed' && values[1] === 'meeting'
   if (meeting && (values.length !== 3 || !/^(0|[1-9][0-9]{0,9})$/.test(values[2]) ||
       Number(values[2]) > 0xffffffff)) usage()
+  const m3 = cmd === 'data' && values[0] === 'seed' && values[1] === 'm3'
+  if (m3 && (values.length !== 3 || !m3Ids().includes(values[2]))) usage()
   const needsArg = ['api','code','why','data'].includes(cmd)
-  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting ? 3 : Number(needsArg))) usage()
+  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting || m3 ? 3 : Number(needsArg))) usage()
   const [arg] = values
   if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','code NAME','why ACTION','login'],
-    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','pack DIRECTORY FILE','verify'], flag: '--write' })
+    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','pack DIRECTORY FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()
     return reply('OK', { code: arg, description: errors[arg] })
@@ -43,6 +46,7 @@ async function run() {
   const mutating = ['up','down','reset','data','pack','verify'].includes(cmd) || flags.has('--open')
   if (mutating && !write) return reply('PREVIEW', { action: cmd, changed: false })
   if (meeting) return reply('OK',meetingSeed(Number(values[2])))
+  if (m3) return reply('OK',m3Seed(values[2]))
   if (cmd === 'verify') {
     if (!['linux','darwin'].includes(process.platform)) throw new Failure('UNAVAILABLE', 3, { step: 'platform' })
     const run = spawnSync('bash',['build/verify.sh'],{ cwd: root, stdio: ['ignore', 2, 2] })

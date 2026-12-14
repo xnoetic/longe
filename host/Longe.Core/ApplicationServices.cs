@@ -48,6 +48,7 @@ internal static class ServiceProtocol
             [(false, "stop")] = "agent@1",
             [(false, "compress")] = "agent@1",
             [(false, "reconcile")] = "agent@1",
+            [(false, "skills")] = "agent@1",
             [(true, "review")] = "agent@1",
             [(true, "decide")] = "agent@1",
             [(true, "select")] = "materials@1",

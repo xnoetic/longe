@@ -36,6 +36,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
         if (t.Sources.Length>0 && outputs.Length==0)
             return new("",t.Sources.Select((s,n)=>new ToolCall("read-"+n,Contracts.Read,
                 Wire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),new(0,0));
+        if (t.Skill is { } skill) return Manual(skill,outputs);
         if (outputs.Length==0)
         {
             var past=t.Messages.Where(l=>l.Role=="assistant").Select(l=>Prior.Match(l.Content))
@@ -71,6 +72,21 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             return Say(content+(t.Stage==Stage.Plan ? "\n\n拟写入一份说明，列出决议、计算规则和各时点的判断。" : ""));
         return new("",[new("candidate",Contracts.Propose,
             Wire.Text(new Contracts.ProposalArgs(t.Target!,"# 会议室间隔说明\n\n"+content+"\n")))],new(0,0));
+    }
+
+    // R-12. Offline mode never imitates reasoning: it states the mode, lists the method's own
+    // section headings and the candidate files, and stops before any plan or proposal.
+    private static Completion Manual(SkillUse skill,string[] outputs)
+    {
+        var read=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize<ReadResult>(body,Wire.Json)!)
+            .Where(d=>!d.Source.Instruction).Select(d=>d.Source.Name).ToArray();
+        var steps=string.Join('\n',skill.Outline.Select((h,n)=>$"{n+1}. {h}"));
+        var text="离线练习，没有调用模型，以下不是推理结果。\n\n你选择了「"+skill.Label+"」"+skill.Version+
+            "（摘要 "+skill.Digest[..8]+"）。请按方法手工起草：\n\n"+steps+
+            "\n\n候选产物　"+string.Join("、",skill.Outputs)+
+            "\n依据　"+(read.Length==0 ? "只用输入的内容" : string.Join("、",read))+
+            "\n\n未经你批准不会写入任何文件。配置在线模型后，可以用同一技能重新发送。";
+        return new(text,[],new(0,0),true);
     }
 }
 internal sealed record ReadResult(SourceStamp Source,string Text);

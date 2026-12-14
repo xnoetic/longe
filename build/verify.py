@@ -383,6 +383,7 @@ def frozen_evidence():
 
 
 step("workbench-sources",lambda: python_suite("build/tests","workbench-sources.json"))
+step("m3-sources",lambda: python_suite("tests/m3","m3-sources.json"))
 step("host-build",build)
 step("host-tests",unit)
 step("workbench-tests",workbench)
@@ -402,7 +403,7 @@ if not unchanged:
 result = {
     "pass": unchanged and all(s["ok"] for s in steps.values()),
     **CONTEXT,
-    "scope": "M1 Host and M2 Workbench offline development checks",
+    "scope": "M1 Host, M2 Workbench and M3 semantic design entry offline development checks",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence"],
     "steps": steps,
