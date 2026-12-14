@@ -90,6 +90,11 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 }
 .brand { font-size:1.16rem;font-weight:650;line-height:1;letter-spacing:-.04em;min-height:var(--bar);padding:0 0 0 8px;gap:8px }
 .brand img { flex:none }
+.brandName { display:flex;align-items:center;gap:8px;white-space:nowrap }
+/* D-29: on wide layouts the mark lives at the left end of the app bar; the rail head keeps only its collapse button. */
+#barBrand { display:none;flex:none;align-self:center;height:34px;font-size:15px;font-weight:600;letter-spacing:-.02em;padding:0 12px 0 4px;margin-right:6px;
+  border-right:1px solid var(--line) }
+#workbar #barBrand svg.brandMark { width:24px;height:24px;stroke:none;fill:initial }
 .brand #hideRail { margin-left:auto }
 #layout[data-nav=right] .brand { padding:0 8px 0 0 }
 #layout[data-nav=right] #hideRail { margin:0 auto 0 0 }
@@ -486,8 +491,8 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   #layout:not(.stack):not(.focus) #workbar { grid-column:1/-1;grid-row:1 }
   #layout:not(.stack):not(.focus) :is(#rail,#navGrip,#sideGrip) { grid-row:2/-1 }
   /* The side head keeps the rail head's height, so both collapse buttons stay on one line. */
-  #layout:not(.stack):not(.focus) #sideHead { grid-row:2/4;align-self:start;height:var(--bar) }
-  #layout:not(.stack):not(.focus) :is(#sideChoices,.appPane[data-slot=side]) { grid-row:2/4;margin-top:var(--bar) }
+  #layout:not(.stack):not(.focus) #sideHead { grid-row:2/4;align-self:start;height:var(--head) }
+  #layout:not(.stack):not(.focus) :is(#sideChoices,.appPane[data-slot=side]) { grid-row:2/4;margin-top:var(--head) }
   .classic:not(.stack):not(.focus) .appPane[data-slot=main] { grid-row:2/4 }
   .classic:not(.stack):not(.focus) #workbar { position:static;align-self:stretch;height:auto;padding-top:0;pointer-events:auto;
     justify-content:flex-start;background:var(--paper);border-bottom:1px solid var(--line) }
@@ -502,10 +507,24 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   #layout.homeSurface:not(.stack):not(.focus) { --bar:62px }
   #layout.homeSurface:not(.stack):not(.focus) #rail::after,#layout.homeSurface:not(.stack):not(.focus) #rail::before { top:10px }
   .homeSurface:not(.stack):not(.focus) #workbar #opened { flex:0 1 auto;justify-content:flex-start;gap:4px }
+  #layout:not(.stack):not(.focus) #workbar #opened { align-self:stretch;display:flex;align-items:center }
+  #layout:not(.stack):not(.focus) #workbar #opened .place { position:relative;height:34px }
+  #layout:not(.stack):not(.focus) #workbar #opened .placeName { font-size:14px }
   .homeSurface:not(.stack):not(.focus) #workbar #opened .place.selected { background:rgb(255 255 255 / 55%);
-    box-shadow:inset 0 0 0 1px var(--glassRim),inset 0 -2px 0 var(--red);color:var(--ink) }
+    box-shadow:inset 0 0 0 1px var(--glassRim);color:var(--ink) }
+  /* The red mark sits on the bar's lower edge, so the tab box stays centred on the logo. */
+  .homeSurface:not(.stack):not(.focus) #workbar #opened .place.selected::after { content:"";position:absolute;left:12px;right:12px;
+    bottom:-9px;height:2px;border-radius:2px;background:var(--red) }
   .homeSurface.dark:not(.stack):not(.focus) #workbar #opened .place.selected { background:rgb(255 255 255 / 7%) }
   #layout:not(.stack):not(.focus) #workbar .utility { margin-left:auto }
+  /* Expand buttons stay on the bar's edge (A-35); the mark follows them. */
+  #layout:not(.stack):not(.focus) #barBrand { display:flex;order:-1 }
+  #layout[data-nav=left]:not(.stack):not(.focus) #toggleNav { order:-3 }
+  #layout[data-side=left]:not(.stack):not(.focus) #toggleSide { order:-2 }
+  #layout:not(.stack):not(.focus):not(.drawer) .brand .brandName { display:none }
+  /* With the mark in the bar, the rail head and the side head are one short row of panel controls. */
+  #layout:not(.stack):not(.focus) { --head:48px }
+  #layout:not(.stack):not(.focus):not(.drawer) .brand { min-height:var(--head);padding-top:0 }
   .homeSurface:not(.stack):not(.focus) #workbar #openApps { font-weight:600 }
 }
 .homeSurface #workbar button,.homeSurface .brand button,.homeSurface .railBottom button { min-height:34px }

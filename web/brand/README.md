@@ -22,3 +22,5 @@
 ## 节气背景（D-29）
 
 `terms/` 下的 72 个文件由 `tools/brand/shanshui.py` 生成，不手改：每个节气一张日景（`<节气>-day.svg`）、一张夜景（`-night.svg`）和一张项目栏竖图（`-rail.svg`）。山形各节气共用，季节靠色调和物候区分：雪、雨、柳、桃梨、荷、麦稻、桂、菊、枫、冰。Host 在 `web/shell.js` 的 `solarTerm` 里按本机日期选节气，顺序与脚本的 `TERMS` 一致。改了脚本后重跑 `python3 tools/brand/shanshui.py`，`build/verify.py` 用 `--check` 核对文件没有过期。
+
+工作台吊坠的蜡封中间原本压印的是另一套像素 L，D-29 起换成与横栏左端相同的 Longe 标记（`web/index.html` 的 `i-longe`），压印处用蜡封红色填平。
