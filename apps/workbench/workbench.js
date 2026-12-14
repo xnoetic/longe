@@ -156,6 +156,7 @@ function render(){
 function blank() {
   state={title:'新会话',model:'',label:'选择模型',sources:[],unresolved:[],available:[]}
   session=null
+  Longe.clear?.()
   render()
   resize()
 }
@@ -183,20 +184,22 @@ function schedule(){
   if(!session||aborted)return
   timer=setTimeout(guard(sync),state?.busy?280:2300)
 }
-function sync(){
+function sync(initial){
   if(!session||aborted)return
   if(refreshing)return refreshing
   const selected=session
   const readVersion=version
   refreshing=(async()=>{
+    let data=initial
     while(true){
-      const data=await call('snapshot',{session:selected,after:through})
+      data=data||await call('snapshot',{session:selected,after:through})
       if(session!==selected||aborted)return
       state=data
       if(data.toolSchemas)schemas=data.toolSchemas
       for(const entry of data.history){events.push(entry);renderEvent(entry)}
       through=data.through
       if(through>=data.seq)break
+      data=null
     }
     if(!dirty&&!sending&&!conflict&&!saving&&readVersion===version){
       if(input.value!==state.draft){ input.value=state.draft;resize() }
@@ -211,7 +214,7 @@ function sync(){
   })().finally(()=>{refreshing=null;schedule()})
   return refreshing
 }
-async function fresh(){await refreshing;await sync()}
+async function fresh(initial){await refreshing;await sync(initial)}
 async function flush(){
   clearTimeout(saveTimer)
   if(saving)await saving
@@ -229,6 +232,7 @@ async function flush(){
     conflict=true
     alertBox(msg(e),'用当前输入更新草稿',async()=>{
       await fresh();version=state.draftVersion;conflict=false;await flush();hide()
+      await leaveHiddenTutorial()
     })
     actions()
   }).finally(()=>{saving=null})
@@ -281,6 +285,7 @@ async function settled(result){
   version=state.draftVersion
   if(dirty)await flush()
   actions()
+  await leaveHiddenTutorial()
 }
 async function send(){
   if(sending||presenting||pending||conflict||!state||state.busy||!input.value.trim()||aborted||composing)return
@@ -312,6 +317,7 @@ async function send(){
     sending=false
     actions()
     if(dirty&&!pending&&!conflict)await flush()
+    await leaveHiddenTutorial()
     if(!aborted)input.focus({preventScroll:true})
   }
 }
@@ -347,9 +353,10 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     await refreshing
     if(tutorial&&!showTutorial)return
     const target=next||id()
+    let preview
     if(!next&&!empty)await call('create',{session:target,tutorial,projectSession})
     if(next&&!empty){
-      const preview=await call('snapshot',{session:target,after:0})
+      preview=await call('snapshot',{session:target,after:0})
       if(preview.tutorial&&!showTutorial)return
     }
     clearTimeout(timer)
@@ -369,7 +376,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     pinned=true
     if(empty)blank()
     else {
-      await fresh()
+      await fresh(preview)
       pending=await call('pending',{session})
       if(pending)unsure()
       else if(exercise&&showTutorial)await fill()
@@ -378,9 +385,19 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
   } finally {
     opening=false
     actions()
-    if(!showTutorial&&state?.tutorial&&tutorial&&!pending&&!conflict&&!dirty&&!aborted)
+    if(!showTutorial&&state?.tutorial&&!pending&&!conflict&&!dirty&&!aborted){
+      queuedOpen=null
       await resumeWork()
+    }else if(queuedOpen&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+      const replay=queuedOpen
+      queuedOpen=null
+      await workspaceAction(replay)
+    }
   }
+}
+async function leaveHiddenTutorial(){
+  if(!showTutorial&&state?.tutorial&&!sending&&!opening&&!pending&&!conflict&&!dirty&&!aborted)
+    await resumeWork()
 }
 async function resumeWork() {
   const sessions=await list()
@@ -444,7 +461,7 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences}})=>gu
     if(!showTutorial){
       $('switcher').close()
       $('sessions').replaceChildren()
-      if(state?.tutorial&&!opening)await resumeWork()
+      if(state?.tutorial&&!opening&&!sending&&!pending&&!conflict)await resumeWork()
     }
     return
   }
@@ -466,6 +483,7 @@ async function compact(){
 }
 Longe.signal.addEventListener('abort',()=>{
   aborted=true
+  queuedOpen=null
   clearTimeout(timer)
   clearTimeout(saveTimer)
   if($('switcher').open)$('switcher').close()
@@ -480,7 +498,11 @@ async function boot(){
   try{
     recent=(await list()).find(s=>!s.broken&&!s.tutorial&&!s.archived)
   }finally{opening=false;actions()}
-  if(Longe.startNew)await choose()
+  if(queuedOpen){
+    const replay=queuedOpen
+    queuedOpen=null
+    await workspaceAction(replay)
+  }else if(Longe.startNew)await choose()
   else if(recent)await choose(recent.session)
   else {blank();input.focus({preventScroll:true})}
 }

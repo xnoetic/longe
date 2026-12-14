@@ -16,7 +16,7 @@
 .symbols { position:absolute;width:0;height:0;overflow:hidden;pointer-events:none }
 body,h1,h2,h3,p,dl,dd,button,fieldset { margin:0 }
 body { min-width:280px;overflow:hidden }
-::selection { color:var(--ink);background:#f4d6ca }
+::selection { color:var(--ink);background:var(--selection,#f4d6ca) }
 h1,h2,h3 { font-weight:var(--strong);line-height:1.35;text-wrap:balance;letter-spacing:-.018em }
 h1,h2 { font-size:var(--title) }
 h3 { font-size:1rem;overflow-wrap:anywhere }
@@ -168,7 +168,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #rail button:not(.icon),.appLink { width:100%;justify-content:flex-start;text-align:left;padding:0 12px;font-size:var(--label) }
 #rail button:not(.icon) { gap:12px }
 #rail button:not(:disabled):hover,.railItem:hover { background:var(--active) }
-#rail button[aria-current=page],.railItem:has([aria-current]) { background:#e5e4dd;font-weight:var(--strong);color:var(--ink) }
+#rail button[aria-current=page],.railItem:has([aria-current]) { background:var(--active);font-weight:var(--strong);color:var(--ink) }
 #rail button[aria-current=page] svg { stroke-width:2 }
 #shortcuts { padding:6px 0 8px;border-bottom:1px solid var(--line);margin-bottom:6px }
 #shortcuts h2 { padding:0 12px 8px;color:var(--muted);font-size:var(--small);font-weight:510 }
@@ -298,7 +298,7 @@ body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--so
 #messages>div,#messages>section { margin:12px 24px 0 }
 #messages { scrollbar-width:thin }
 #note { color:var(--green);background:var(--sage) }
-#note.warning,.warning,.pageWarning { background:var(--rose);color:#863623 }
+#note.warning,.warning,.pageWarning { background:var(--rose);color:var(--red) }
 .pageWarning { margin:12px 16px 0;flex:none;max-height:30%;overflow:auto }
 #body .note { padding:12px 16px;border-radius:var(--r);font-size:var(--label);margin:0 0 16px;background:var(--caution);color:var(--amber);overflow-wrap:anywhere;word-break:keep-all }
 #pending,#stale { display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between }
@@ -436,7 +436,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   color-scheme:dark;--ink:#f5eeeb;--muted:#bfb0a9;--line:#4a403c;--control:#5c504b;--soft:#302926;
   --hover:#413733;--active:#453a35;--rail:#201b19;--paper:#191514;--card:#251f1d;--red:#f57462;
   --focus:#f57462;--green:#91cea4;--amber:#efbb7b;--caution:#39291f;--rose:#482720;--sage:#282f29;
-  color:var(--ink);scrollbar-color:var(--line) transparent
+  --selection:var(--rose);color:var(--ink);scrollbar-color:var(--line) transparent
 }
 .homeSurface #workbar button,.homeSurface .brand button,.homeSurface .railBottom button { min-height:34px }
 /* A theme swap must preserve text contrast on its first frame. */

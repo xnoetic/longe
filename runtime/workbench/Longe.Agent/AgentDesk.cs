@@ -161,12 +161,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     foreach (var entry in s.OwnEvents)
                         if (entry.Item.Links is { } edges) links.UnionWith(edges);
                 var naming=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="projectName");
-                var grouping=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "ungroup" or "group");
+                var grouping=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "ungroup" or "group" or "project");
                 rows.Add((stamp,new {session=id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=stamp,created=s.Events[0].Time,
                     s.Workspace,s.Project,s.Tutorial,s.Pinned,s.Unread,s.Archived,
                     task=s.Task,orphan=s.Busy && !active.ContainsKey(id),
                     boundary=s.Events.LastOrDefault(Conversation.Ended)?.Seq,
-                    alias=naming?.Item.Text,aliasTime=naming?.Time,grouped=grouping?.Item.Kind,groupTime=grouping?.Time,
+                    alias=naming?.Item.Text,aliasTime=naming?.Time,
+                    grouped=grouping==null ? null : grouping.Item.Kind=="ungroup" ? "ungroup" : "group",
+                    groupTime=grouping?.Time,
                     busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0}));
             }
             catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
@@ -189,11 +191,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var unresolved=s.OwnEvents.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
             .Select(g=>g.Last().Item.Document!).Where(d=>d.State is OperationState.Unknown or OperationState.Issuing).ToArray();
         var model=adapters.GetValueOrDefault(s.Model)?.Profile;
+        var live=!s.Archived;
         return new
         {
             session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.Model,s.Tutorial,
             label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
-            destination=model?.Destination, external=model?.External,authorized=grant.External,
+            destination=model?.Destination, external=model?.External,authorized=live && grant.External,
             readOnly=s.ReadOnly || s.Archived,s.Archived,s.Pinned,s.Origin,s.HasTurns,
             capacity=model?.Capacity,reserve=model?.Reserve,
             s.Torn,s.Task,phase=orphan ? JobState.Interrupted : s.Phase,orphan,
@@ -202,8 +205,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
             // S-17. Same schema as the actual wire serializer. No raw messages or tool arguments.
             toolSchemas=input.After==0 ? new[]{GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Propose)} : null,
-            sources=grant.Materials.Select(m=>m.Source),target=grant.Target?.Name,
-            editor=editor.State,canWrite=editor.State=="enabled" && grant.TargetId!=null,
+            sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
+            editor=editor.State,canWrite=live && editor.State=="enabled" && grant.TargetId!=null,
             history=history.Where(e=>e.Item.Kind is not ("draft" or "omitted")),through=history.LastOrDefault()?.Seq ?? input.After,
             available=ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq)
         };

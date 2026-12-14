@@ -1277,9 +1277,10 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
   assert.ok(await at('#pickSide').isVisible())
   assert.equal((await at('#pickSide').innerText()).trim(),'更换')
-  // D-27. The apps menu is in the toolbar and is never a rail shortcut.
+  // D-27. The apps icon only marks the apps menu and its management entry, never a rail shortcut.
   assert.deepEqual(await page.evaluate(() =>
-    [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['openApps'])
+    [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['openApps','manage'])
+  assert.equal(await at('#manage use[href="#i-adjust"]').count(),0)
   assert.equal(await at('#rail .appLink,#rail #manage').count(),0)
   await click('#runtime')
   assert.ok(await at('#health').isVisible() && await at(side).isVisible())

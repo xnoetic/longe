@@ -132,11 +132,14 @@ function writeMode(){
   sideVersion=''
   renderPanel()
 }
+function commandMenu(){
+  pop($('add'),commands().map(([name,subtitle,action])=>['/'+name+' · '+subtitle,action]))
+}
 function addOptions(){
   pop($('add'),[
     ['选择材料…',()=>present('materials')],
     ['引用文件或对话',()=>beginTrigger('@')],
-    ['指令',()=>beginTrigger('/')],
+    ['指令',commandMenu],
     ['会话详情',()=>openPanel()],
     ['查看文件',()=>openPanel('files')],
     ['查看交付物',()=>openPanel('results')]

@@ -1,6 +1,6 @@
 // D-27 / D-28. The host owns the rail. The app flushes its own draft and
 // validates the version before changing selection or session metadata.
-let directory=[]
+let directory=[],forking=false,queuedOpen=null
 function modal(title,content,label,action){
   const dialog=$('organizer')
   $('organizerTitle').textContent=title
@@ -62,16 +62,19 @@ async function editSession(action,fields={}){
 }
 async function forkSession(parent,through){
   const active=parent===session
-  if(sending||pending||opening||aborted)return
-  await flush()
-  if(conflict||dirty)return
-  const source=(await list()).find(r=>r.session===parent)
-  if(!source||!source.boundary)throw Error('NO_TURN')
-  if(active&&parent!==session)return
-  const child=id()
-  await call('fork',{session:parent,expected:source.seq,child,through:through||source.boundary})
-  await choose(child,{tutorial:source.tutorial})
-  toast('已分支 · 按需重新选择交接内容')
+  if(forking||sending||pending||opening||aborted)return
+  forking=true
+  try{
+    await flush()
+    if(conflict||dirty)return
+    const source=(await list()).find(r=>r.session===parent)
+    if(!source||!source.boundary)throw Error('NO_TURN')
+    if(active&&parent!==session)return
+    const child=id()
+    await call('fork',{session:parent,expected:source.seq,child,through:through||source.boundary})
+    await choose(child,{tutorial:source.tutorial})
+    toast('已分支 · 按需重新选择交接内容')
+  }finally{forking=false}
 }
 async function changeSession(selection){
   if(sending||pending||opening||aborted||composing)return
@@ -185,6 +188,7 @@ async function workspaceAction(selection){
   if(selection.action==='manage')return changeSession(selection)
   if(selection.action==='addProject')return addProject(true)
   if(selection.action==='open'){
+    if(opening){ queuedOpen=selection; return }
     if(selection.session!==session)await choose(selection.session)
     if(session===selection.session&&selection.at)goMessage(selection.at)
     if(selection.unread&&session===selection.session&&directory.some(r=>r.session===session&&r.unread))

@@ -221,7 +221,11 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
   if (selection.action==='search') {
     page.searchTag=selection.tag
     page.matches=undefined
-  } else activate(page)
+  } else if (active!==page || current!=='surface') {
+    activate(page)
+  } else if (['open','new','compose','addProject'].includes(selection.action)) {
+    workspace.dismissDrawer()
+  }
   page.port.postMessage({selection})
 }})
 function renderNavigation() {
@@ -635,7 +639,7 @@ async function scoped(target,payload,data) {
         renderNavigation()
       } else if (['create','draft','submit','fork','organize'].includes(op)) {
         changes.postMessage('sessions')
-      } else if (op==='snapshot') {
+      } else if (op==='snapshot' && (!result.tutorial || preferences.showTutorial || target.selected===session)) {
         target.tutorial=!!result.tutorial
         if (target.selected!==session) {
           target.selected=session
@@ -666,7 +670,13 @@ function applicationDocument(html,nonce,checking,startNew=false) {
         pending.clear()
       }
       addEventListener('pagehide',stop,{once:true})
-      let sequence = 0
+      let sequence = 0, readyToReceive = false
+      const queued = []
+      function deliver(data) {
+        if (lifetime.signal.aborted) return
+        if (!readyToReceive) { queued.push(data); return }
+        window.dispatchEvent(new CustomEvent('longe:workspace',{detail:data}))
+      }
       const available = new Promise(resolve => {
         function receive(event) {
           if (event.source !== parent || event.data?.bind !== '${nonce}' || !event.ports[0]) return
@@ -674,11 +684,7 @@ function applicationDocument(html,nonce,checking,startNew=false) {
           const port = event.ports[0]
           port.onmessage = ({data}) => {
             if (data.stopped === true) return stop()
-            if (data.selection || data.preferences) {
-              if (!lifetime.signal.aborted)
-                window.dispatchEvent(new CustomEvent('longe:workspace',{detail:data}))
-              return
-            }
+            if (data.selection || data.preferences) return deliver(data)
             const item = pending.get(data.id)
             if (!item) return
             pending.delete(data.id)
@@ -719,7 +725,16 @@ function applicationDocument(html,nonce,checking,startNew=false) {
         signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         service:(operation,input={})=>call('service',operation,input),
         present:(view,session,task,material)=>call('authority',view,{session,task,material}),
-        ready:()=>announce(true), read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
+        clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
+        ready:()=>{
+          announce(true)
+          if (!readyToReceive) {
+            readyToReceive = true
+            while (queued.length && !lifetime.signal.aborted)
+              window.dispatchEvent(new CustomEvent('longe:workspace',{detail:queued.shift()}))
+          }
+        },
+        read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
       })})
     })()</script>`
   return '<!doctype html><meta charset="utf-8">' + bridge + html.replace(/<!doctype html>/i,'')
@@ -1122,7 +1137,17 @@ async function openApp(app,side=false,startNew=false) {
     const channel = new MessageChannel()
     target.port = channel.port1
     target.port.onmessage = async ({data}) => {
-      if (!pages.has(target) || !Number.isSafeInteger(data?.id)) return
+      if (!pages.has(target)) return
+      if (data?.blank === true && target === homePage() && !target.expired) {
+        if (target.tutorial) dismissAuthority(target)
+        target.tutorial = false
+        if (target.selected != null) {
+          target.selected = null
+          renderNavigation()
+        }
+        return
+      }
+      if (!Number.isSafeInteger(data?.id)) return
       const reply = result => { if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result }) }
       if (target.expired) return
       const operation = data.operation
@@ -1144,7 +1169,10 @@ async function openApp(app,side=false,startNew=false) {
     frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
     // Deactivation can win the race with the frame's first binding message.
     if (target.expired) target.port.postMessage({stopped:true})
-    else syncChrome()
+    else {
+      syncChrome()
+      if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences})
+    }
   }
   window.addEventListener('message',target.bind)
   frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew)

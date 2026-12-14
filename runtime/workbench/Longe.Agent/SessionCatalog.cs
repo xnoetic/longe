@@ -34,6 +34,7 @@ public sealed partial class AgentDesk
             _=>throw new DeskError("BAD_INPUT")
         };
         log.Append(s,change);
+        if (input.Action=="archive") access.Remove(s.Id);
         return new {s.Seq};
     }
 

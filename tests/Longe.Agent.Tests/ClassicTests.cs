@@ -227,4 +227,126 @@ public sealed class ClassicTests
             new {session=other,source=session})).Code);
         Assert.Empty(t.Call("search",new {query="独立内容"}).GetProperty("matches").EnumerateArray());
     }
+
+    private sealed class FailOnceWithoutUsage : IModel
+    {
+        private int calls;
+        public ModelProfile Profile=>new("practice","fixture","local",false,262144,16384,true,200000);
+        public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+        {
+            if (++calls==1) throw new ModelError("EMPTY_RESPONSE");
+            onText("重试后的答复");
+            return Task.FromResult(new Completion("重试后的答复",[],new(12,18)));
+        }
+    }
+
+    [Fact]
+    public async Task D28_ArchivedSessionClearsLiveAuthorityAndRegroupsOnProjectRebind()
+    {
+        await using var t=new TestSession();
+        t.Editor("install");
+        t.Editor("enable");
+        var first=t.Id;
+        t.Grant();
+        var live=t.Snapshot();
+        var materialId=live.GetProperty("sources")[0].GetProperty("id").GetString()!;
+        var revision=live.GetProperty("revision").GetString()!;
+        Assert.True(live.GetProperty("canWrite").GetBoolean());
+        Assert.NotEmpty(live.GetProperty("sources").EnumerateArray());
+
+        // Archiving clears live authority immediately before any restart, matching ViewMaterial/Submit guards.
+        t.Call("organize",new {session=first,expected=t.Seq,action="archive"});
+        var archived=t.Snapshot();
+        Assert.Empty(archived.GetProperty("sources").EnumerateArray());
+        Assert.False(archived.GetProperty("canWrite").GetBoolean());
+        Assert.False(archived.GetProperty("authorized").GetBoolean());
+        Assert.False(archived.TryGetProperty("target",out var target) && target.ValueKind!=JsonValueKind.Null);
+        Assert.Equal("STALE",Assert.Throws<DeskError>(()=>t.Call("material",
+            new {session=first,revision,id=materialId},true)).Code);
+
+        // Project ungroup followed by explicit LinkProject on a new session restores project grouping.
+        var projectDir=Directory.CreateDirectory(Path.Combine(t.Root,"proj-regroup")).FullName;
+        var s1=Wire.Id();
+        var s2=Wire.Id();
+        t.Call("create",new {session=s1});
+        t.Call("project",new {session=s1,root=projectDir,expected=t.Call("snapshot",new {session=s1}).GetProperty("seq").GetInt64()},true);
+        t.Call("organize",new {session=s1,expected=t.Call("snapshot",new {session=s1}).GetProperty("seq").GetInt64(),action="ungroup"});
+        await Task.Delay(15);
+        t.Call("create",new {session=s2});
+        t.Call("project",new {session=s2,root=projectDir,expected=t.Call("snapshot",new {session=s2}).GetProperty("seq").GetInt64()},true);
+        var sessions=t.Call("list",new {}).GetProperty("sessions").EnumerateArray().ToArray();
+        var row1=Assert.Single(sessions,r=>r.GetProperty("session").GetString()==s1);
+        var row2=Assert.Single(sessions,r=>r.GetProperty("session").GetString()==s2);
+        Assert.Equal("ungroup",row1.GetProperty("grouped").GetString());
+        Assert.Equal("group",row2.GetProperty("grouped").GetString());
+        Assert.True(row2.GetProperty("groupTime").GetDateTimeOffset()>row1.GetProperty("groupTime").GetDateTimeOffset());
+
+        // Marking unread/read does not promote an older session above a newer session.
+        var orderedBefore=sessions.Where(r=>r.GetProperty("session").GetString() is var id && (id==s1 || id==s2))
+            .Select(r=>r.GetProperty("session").GetString()).ToArray();
+        Assert.Equal(new[]{s2,s1},orderedBefore);
+        t.Call("organize",new {session=s1,expected=t.Call("snapshot",new {session=s1}).GetProperty("seq").GetInt64(),action="unread"});
+        t.Call("organize",new {session=s1,expected=t.Call("snapshot",new {session=s1}).GetProperty("seq").GetInt64(),action="read"});
+        var orderedAfter=t.Call("list",new {}).GetProperty("sessions").EnumerateArray()
+            .Where(r=>r.GetProperty("session").GetString() is var id && (id==s1 || id==s2))
+            .Select(r=>r.GetProperty("session").GetString()).ToArray();
+        Assert.Equal(new[]{s2,s1},orderedAfter);
+
+        // Rating accepts answer/plan entries and rejects non-answer or out-of-range targets.
+        t.Call("organize",new {session=first,expected=t.Seq,action="restore"});
+        t.Send("独立问题");
+        await t.Wait();
+        var answerSeq=t.History().EnumerateArray().Last(e=>e.GetProperty("item").GetProperty("kind").GetString()=="answer")
+            .GetProperty("seq").GetInt64();
+        t.Call("organize",new {session=first,expected=t.Seq,action="rating",text="up",at=answerSeq});
+        Assert.Equal("BAD_INPUT",Assert.Throws<DeskError>(()=>t.Call("organize",
+            new {session=first,expected=t.Seq,action="rating",text="up",at=1L})).Code);
+        Assert.Equal("BAD_INPUT",Assert.Throws<DeskError>(()=>t.Call("organize",
+            new {session=first,expected=t.Seq,action="rating",text="up",at=t.Seq+5})).Code);
+    }
+
+    [Fact]
+    public async Task D28_MultiTurnForkMaterialRecheckAndUnreportedAttemptFailure()
+    {
+        await using var t=new TestSession([new FailOnceWithoutUsage()]);
+        var multiPath=Path.Combine(t.Root,"selected","multi.md");
+        File.WriteAllText(multiPath,"第一段被选中。\n\n第二段未被选中。\n");
+        var sel=t.Call("select",new {session=t.Id,root=t.Root,files=new[]{"selected/multi.md"}},true);
+        var src=sel.GetProperty("sources")[0];
+        var matId=src.GetProperty("source").GetProperty("id").GetString()!;
+        t.Call("grant",new {session=t.Id,selection=sel.GetProperty("selection").GetString(),
+            materials=new[]{new {id=matId,parts=new[]{0}}},write=false,external=false},true);
+        var snap=t.Snapshot();
+        var rev=snap.GetProperty("revision").GetString()!;
+        var view=t.Call("material",new {session=t.Id,revision=rev,id=matId},true).GetProperty("text").GetString()!;
+        Assert.Contains("第一段被选中",view);
+        Assert.DoesNotContain("第二段未被选中",view);
+
+        // Mutating the underlying file invalidates ViewMaterial with CHANGED.
+        File.WriteAllText(multiPath,"第一段已修改。\n\n第二段未被选中。\n");
+        Assert.Equal("CHANGED",Assert.Throws<DeskError>(()=>t.Call("material",
+            new {session=t.Id,revision=rev,id=matId},true)).Code);
+
+        // Turn 1 fails first attempt without usage (must not collapse to 0) then succeeds on retry.
+        t.Call("revoke",new {session=t.Id},true);
+        t.Send("第一轮问题");
+        await t.Wait();
+        var failedAttempt=Assert.Single(t.Notes("attemptFailed"));
+        Assert.Equal("EMPTY_RESPONSE",failedAttempt.GetProperty("code").GetString());
+        Assert.True(failedAttempt.GetProperty("timing").GetProperty("elapsedMs").GetInt64()>=0);
+        Assert.False(failedAttempt.TryGetProperty("usage",out var missingUsage) && missingUsage.ValueKind!=JsonValueKind.Null);
+        var turn1End=t.Seq;
+
+        // Turn 2 runs on the same session; forking at Turn 1 keeps Turn 1 only and leaves Turn 2 on parent.
+        t.Send("第二轮问题");
+        await t.Wait();
+        t.Save("留在原会话的草稿");
+        var child=Wire.Id();
+        t.Call("fork",new {session=t.Id,expected=t.Seq,child,through=turn1End});
+        var childHistory=t.Call("snapshot",new {session=child}).GetProperty("history").EnumerateArray().ToArray();
+        Assert.Single(childHistory,e=>e.GetProperty("item").GetProperty("kind").GetString()=="accepted");
+        Assert.DoesNotContain("第二轮问题",JsonSerializer.Serialize(childHistory));
+        Assert.Equal(2,t.Notes("accepted").Count());
+        Assert.Equal("留在原会话的草稿",t.Snapshot().GetProperty("draft").GetString());
+    }
 }

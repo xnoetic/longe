@@ -117,7 +117,7 @@ export function sessionNavigation({button,node,icon,mark,select}) {
   search.onkeydown=e=>{
     if(e.isComposing)return
     if(e.key==='Escape'){e.preventDefault();toggleSearch(false)}
-    if(e.key==='Enter')items.querySelector('.session:enabled')?.click()
+    if(e.key==='Enter'){e.preventDefault();items.querySelector('.session:enabled')?.click()}
   }
   function toggleSelect(on){
     multi=on
@@ -283,12 +283,19 @@ export function sessionNavigation({button,node,icon,mark,select}) {
     const restoreMenu=menu.matches(':popover-open')&&items.contains(anchor)
     const content=document.createDocumentFragment()
     const matches=new Map((owner.searchTag===tag ? owner.matches : [])?.map(m=>[m.session,m.at]))
+    const stamp=t=>{
+      if(!t)return null
+      const ms=Date.parse(t),frac=(t.match(/\.(\d+)/)?.[1]||'').padEnd(7,'0').slice(0,7)
+      return Number.isFinite(ms)?[ms,frac]:null
+    }
+    const newer=(a,b)=>!!a&&(!b||(a[0]!==b[0]?a[0]>b[0]:a[1]>b[1]))
     const meta=new Map()
     for(const row of rows){
       if(!row.workspace)continue
       const p=meta.get(row.workspace)||{name:row.project||'项目'}
-      if(row.aliasTime&&(!p.aliasTime||row.aliasTime>p.aliasTime)){p.aliasTime=row.aliasTime;p.name=row.alias}
-      if(row.groupTime&&(!p.groupTime||row.groupTime>p.groupTime)){p.groupTime=row.groupTime;p.removed=row.grouped==='ungroup'}
+      const at=stamp(row.aliasTime),gt=stamp(row.groupTime)
+      if(newer(at,p.aliasStamp)){p.aliasStamp=at;p.name=row.alias}
+      if(newer(gt,p.groupStamp)){p.groupStamp=gt;p.removed=row.grouped==='ungroup'}
       meta.set(row.workspace,p)
     }
     const filtered=rows.filter(row=>{
