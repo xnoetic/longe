@@ -93,10 +93,10 @@ public sealed partial class GoContractTests(ITestOutputHelper output)
             {
                 var plan=await t.Wait("plan");
                 Assert.Contains(decision,plan.GetProperty("text").GetString());
-                foreach (var action in new[]{"check","arm"})
+                foreach (var action in new[]{"check","arm","settle"})
                     Assert.Equal("BUSY",Assert.Throws<DeskError>(()=>t.Call("credential",
                         new {action,session=t.Id,plan="go",model=GoClient.Second,stage="normal",cap=1,
-                            balanceOff=true,confirmed=true},true)).Code);
+                            balanceOff=true,confirmed=true,number=1},true)).Code);
                 t.Decide(plan,true);
                 var candidate=await t.Wait("document");
                 Assert.False(File.Exists(t.FilePath));

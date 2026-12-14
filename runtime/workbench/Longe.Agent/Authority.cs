@@ -58,7 +58,7 @@ public sealed partial class AgentDesk
     {
         if (settings==null) throw new DeskError("UNSUPPORTED");
         var action=input.Input<GoAction>().Action;
-        if (action is "arm" or "check")
+        if (action is "arm" or "check" or "settle")
         {
             // R-4. Do not replace another window's consent between requests or during approval.
             if (active.Values.Any(job=>job.Model.Profile.External)) throw new DeskError("BUSY");

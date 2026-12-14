@@ -111,6 +111,45 @@ public sealed partial class GoContractTests
         Assert.Equal(hold.ReservedPoints,summary.GetProperty("points").GetDecimal());
     }
 
+    // R-9, D-26. Closing at the reserved amount keeps every total and never passes a stage.
+    [Fact]
+    public async Task T14_ClosingAtTheReservedAmountKeepsTotalsAndStageOrder()
+    {
+        await using var t=new TestSession();
+        GoLedger Open()=>new(Path.Combine(t.Root,"closing"),t.App.Identity,TimeProvider.System);
+        var session=Wire.Id();
+        var conversation=Wire.Digest(new {session});
+        var first=Permit("smokeA",GoClient.First,session);
+        var hold=Open().Reserve(first,conversation,2048);
+        foreach (var number in new[]{0,2,-1})
+            Assert.Equal("STALE",Assert.Throws<DeskError>(()=>Open().CloseAtReserve(number)).Code);
+        Assert.Throws<DeskError>(()=>Open().RequireSettled());
+        Open().CloseAtReserve(1);
+        Open().RequireSettled();
+        Assert.Equal("STALE",Assert.Throws<DeskError>(()=>Open().CloseAtReserve(1)).Code);
+        // A late answer cannot replace the owner's decision.
+        Assert.Equal("UNSETTLED",Assert.Throws<DeskError>(()=>Open().Settle(first,hold,Full(hold),"settled")).Code);
+        var totals=JsonSerializer.SerializeToElement(Open().Summary(),Wire.Json);
+        Assert.False(totals.GetProperty("blocked").GetBoolean());
+        Assert.Equal(2048,totals.GetProperty("input").GetInt32());
+        Assert.Equal(512,totals.GetProperty("output").GetInt32());
+        Assert.Equal(hold.ReservedPoints,totals.GetProperty("points").GetDecimal());
+        var row=totals.GetProperty("attempts")[0];
+        Assert.Equal("assumed",row.GetProperty("state").GetString());
+        Assert.True(row.GetProperty("missing").GetBoolean());
+        Assert.False(row.TryGetProperty("actual",out _));
+        Assert.Equal("BUDGET",Assert.Throws<DeskError>(()=>
+            Open().Arm(Permit("smokeA",GoClient.First,session),conversation,false)).Code);
+        Assert.Equal("STAGE",Assert.Throws<DeskError>(()=>
+            Open().Arm(Permit("smokeB",GoClient.Second,session),conversation,false)).Code);
+        var normal=Open().Arm(Permit("normal",GoClient.First,session),conversation,false);
+        var next=Open().Reserve(normal,conversation,1);
+        Open().Settle(normal,next,Full(next),"settled");
+        Assert.Equal("STALE",Assert.Throws<DeskError>(()=>Open().CloseAtReserve(2)).Code);
+        Assert.Equal("assumed",JsonSerializer.SerializeToElement(Open().Summary(),Wire.Json)
+            .GetProperty("attempts")[0].GetProperty("state").GetString());
+    }
+
     [Fact]
     public async Task T14_OnlySmokeQuestionWithoutToolsOrHandoffIsAdmitted()
     {

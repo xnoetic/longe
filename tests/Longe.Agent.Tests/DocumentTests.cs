@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using Longe.Agent;
 
 namespace Longe.Agent.Tests;
@@ -154,6 +155,84 @@ public sealed class DocumentTests : IDisposable
         }
     }
 
+    // R-7, D-25. Only the claiming operation's own valid receipt lets the same target go on.
+    [Theory]
+    [InlineData("valid",true)]
+    [InlineData("missing",false)]
+    [InlineData("tampered",false)]
+    [InlineData("foreign",false)]
+    [InlineData("otherTarget",false)]
+    [InlineData("malformed",false)]
+    public void T07_LeftoverClaimIsReleasedOnlyByItsOwnReceipt(string receipt,bool released)
+    {
+        var service=Service(k=>{ if (k=="receipt") throw new IOException(); });
+        DocumentFact first;
+        using (var log=Log())
+        {
+            var (s,g,p)=Start(log);
+            Assert.Equal("RESULT_UNKNOWN",Assert.Throws<DeskError>(()=>service.Commit(App,log,s,g,p)).Code);
+            first=s.Document!;
+        }
+        var claim=Path.Combine(Effects,first.TargetKey+".pending");
+        var proof=Path.Combine(Effects,first.Id+".proof");
+        Assert.True(File.Exists(claim) && File.Exists(proof));
+        var next=first with {Id=Wire.Id(),Binding=Wire.Id(),Before=first.After};
+        switch (receipt)
+        {
+            case "missing": File.Delete(proof); break;
+            case "tampered": File.WriteAllText(proof,File.ReadAllText(proof).Replace(first.After,first.Before)); break;
+            case "foreign": File.WriteAllText(claim,File.ReadAllText(claim).Replace(App.Identity,"another")); break;
+            case "otherTarget": File.Move(claim,Path.Combine(Effects,(next=next with {TargetKey=Wire.Digest(new {next.Id})}).TargetKey+".pending")); break;
+            case "malformed": File.WriteAllText(claim,"{"); break;
+        }
+        if (released)
+        {
+            Service().Available(next);
+            Assert.False(File.Exists(claim));
+            Assert.True(File.Exists(proof));
+            Service().Available(next);
+        }
+        else
+        {
+            Assert.Equal("RESULT_UNKNOWN",Assert.Throws<DeskError>(()=>Service().Available(next)).Code);
+            Assert.True(File.Exists(Path.Combine(Effects,next.TargetKey+".pending")));
+        }
+        // The first session still learns its own result from the receipt, whoever released the claim.
+        using var again=Log();
+        var reopened=again.Read(id);
+        again.Recover(reopened);
+        if (receipt is "valid" or "foreign" or "otherTarget")
+        {
+            Service().Reconcile(again,reopened);
+            Assert.Equal(OperationState.Published,reopened.Document!.State);
+        }
+    }
+
+    // R-6. An operation withdrawn after its intent was recorded is not executed, and says so.
+    [Theory]
+    [InlineData("reserved")]
+    [InlineData("issuing")]
+    public void T05_WithdrawnAfterIntentIsLabelledNotExecuted(string fail)
+    {
+        using var log=Log();
+        var (s,g,p)=Start(log);
+        var service=Service(k=>{ if (k==fail) File.WriteAllText(Target,"外部版本"); });
+        Assert.Throws<DeskError>(()=>service.Commit(App,log,s,g,p));
+        Assert.Equal(OperationState.NotExecuted,s.Document!.State);
+        Assert.Equal("notExecuted",s.Events[^1].Item.Kind);
+        Assert.DoesNotContain(s.Events,e=>e.Item.Kind=="expired");
+    }
+
+    [Fact]
+    public void T06_StaleBeforeIntentIsLabelledExpired()
+    {
+        using var log=Log();
+        var (s,g,p)=Start(log);
+        Assert.Throws<DeskError>(()=>Service().Commit(App with {Generation=8},log,s,g,p));
+        Assert.Equal(OperationState.Expired,s.Document!.State);
+        Assert.Equal("expired",s.Events[^1].Item.Kind);
+    }
+
     [DllImport("libc",EntryPoint="link")]
     private static extern int Link(string a,string b);
 
@@ -199,6 +278,33 @@ public sealed class DocumentTests : IDisposable
         Directory.CreateDirectory(Path.Combine(root,"docs/.git"));
         var inner=ProjectSelection.Prepare(new(id,root,[],Current:"docs",Discover:true),"practice","",now);
         Assert.Equal("内层",inner.Materials.Single().Text);
+    }
+
+    // R-5, D-24. A linked instruction file is named in the preview and never read.
+    [Fact]
+    public void T13_LinkedInstructionsAreNamedAndNeverRead()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var outside=Path.Combine(Path.GetTempPath(),"longe-outside-"+Wire.Id()+".md");
+        try
+        {
+            File.WriteAllText(outside,"SENTINEL");
+            File.WriteAllText(Path.Combine(root,"AGENTS.md"),"根说明");
+            File.CreateSymbolicLink(Path.Combine(root,"CLAUDE.md"),outside);
+            File.WriteAllText(Path.Combine(root,"twin.md"),"SENTINEL 同卷");
+            Assert.Equal(0,Link(Path.Combine(root,"twin.md"),Path.Combine(root,"docs/AGENTS.md")));
+            var sel=ProjectSelection.Prepare(new(id,root,["rule.md"],Current:"docs",Discover:true),"practice","",now);
+            Assert.Equal(["项目 / AGENTS.md","rule.md"],sel.Materials.Select(m=>m.Source.Name));
+            Assert.Equal(["项目 / CLAUDE.md","项目 / docs/AGENTS.md"],sel.Skipped);
+            Assert.DoesNotContain(sel.Materials,m=>m.Text.Contains("SENTINEL"));
+            var preview=JsonSerializer.SerializeToElement(sel.Review(),Wire.Json);
+            Assert.Equal(sel.Skipped,preview.GetProperty("skipped").EnumerateArray().Select(n=>n.GetString()!));
+            Assert.Empty(Review().Skipped);
+            // A file the user names is still refused when it is a link.
+            Assert.ThrowsAny<Exception>(()=>ProjectSelection.Prepare(new(id,root,["CLAUDE.md"]),"practice","",now));
+            Assert.Throws<DeskError>(()=>ProjectSelection.Prepare(new(id,root,["docs/AGENTS.md"]),"practice","",now));
+        }
+        finally { File.Delete(outside); }
     }
 
     public void Dispose()=>Directory.Delete(root,true);

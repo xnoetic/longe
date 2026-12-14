@@ -61,18 +61,19 @@ internal static class GoStream
                         var index=call.GetProperty("index").GetInt32();
                         if (index is <0 or >=32) throw new ModelError("BAD_STREAM");
                         if (!calls.TryGetValue(index,out var part)) calls[index]=part=new Part();
-                        if (call.TryGetProperty("type",out var kind) && kind.GetString()!="function")
-                            throw new ModelError("BAD_STREAM");
-                        if (call.TryGetProperty("id",out var identifier))
+                        // Later fragments may repeat or blank the header. Only a different value is a second call.
+                        if (call.TryGetProperty("type",out var kind) && kind.GetString() is {Length:>0} declared &&
+                            declared!="function") throw new ModelError("BAD_STREAM");
+                        if (call.TryGetProperty("id",out var identifier) && identifier.GetString() is {Length:>0} callId)
                         {
-                            if (part.Id!=null) throw new ModelError("DUPLICATE_CALL");
-                            part.Id=identifier.GetString();
+                            if (part.Id!=null && part.Id!=callId) throw new ModelError("DUPLICATE_CALL");
+                            part.Id=callId;
                         }
                         var function=call.GetProperty("function");
-                        if (function.TryGetProperty("name",out var name) && !string.IsNullOrEmpty(name.GetString()))
+                        if (function.TryGetProperty("name",out var name) && name.GetString() is {Length:>0} tool)
                         {
-                            if (part.Name!=null) throw new ModelError("DUPLICATE_CALL");
-                            part.Name=name.GetString();
+                            if (part.Name!=null && part.Name!=tool) throw new ModelError("DUPLICATE_CALL");
+                            part.Name=tool;
                         }
                         if (function.TryGetProperty("arguments",out var args)) part.Arguments.Append(args.GetString());
                         if (part.Arguments.Length>256*1024) throw new ModelError("LIMIT");

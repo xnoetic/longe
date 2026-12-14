@@ -16,7 +16,7 @@ internal sealed class LinuxSecretService : IDeviceSecret
     private const int Limit=4096;
     private readonly string partition;
     private readonly string runtime;
-    private readonly Func<ProcessStartInfo,byte[],Task<(int Code,byte[] Bytes)>> execute;
+    private readonly Func<ProcessStartInfo,byte[],Task<(int Code,byte[] Bytes,bool Silent)>> execute;
     public bool Available { get; }
 
     [DllImport("libc")]
@@ -27,7 +27,7 @@ internal sealed class LinuxSecretService : IDeviceSecret
 
     // The test double only receives a fixed command descriptor and synthetic bytes.
     internal LinuxSecretService(string partition,string? directory,
-        Func<ProcessStartInfo,byte[],Task<(int Code,byte[] Bytes)>> execute)
+        Func<ProcessStartInfo,byte[],Task<(int Code,byte[] Bytes,bool Silent)>> execute)
     {
         if (partition.Length!=64 || !partition.All(char.IsAsciiHexDigitLower))
             throw new DeskError("KEYCHAIN");
@@ -88,7 +88,16 @@ internal sealed class LinuxSecretService : IDeviceSecret
         finally { CryptographicOperations.ZeroMemory(buffer); }
     }
 
-    private static async Task<(int Code,byte[] Bytes)> RunAsync(ProcessStartInfo command,byte[] input)
+    // Count the diagnostic bytes and drop them. Their text is never kept or shown.
+    private static async Task<bool> SilentAsync(Stream errors,CancellationToken token)
+    {
+        var scratch=new byte[256];
+        var silent=true;
+        while (await errors.ReadAsync(scratch,token).ConfigureAwait(false)>0) silent=false;
+        return silent;
+    }
+
+    private static async Task<(int Code,byte[] Bytes,bool Silent)> RunAsync(ProcessStartInfo command,byte[] input)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token=deadline.Token;
@@ -96,13 +105,13 @@ internal sealed class LinuxSecretService : IDeviceSecret
         byte[]? output=null;
         try
         {
-            var drain=child.StandardError.BaseStream.CopyToAsync(Stream.Null,token);
+            var drain=SilentAsync(child.StandardError.BaseStream,token);
             if (input.Length!=0) await child.StandardInput.BaseStream.WriteAsync(input,token).ConfigureAwait(false);
             child.StandardInput.Close();
             output=await ReceiveAsync(child.StandardOutput.BaseStream,token).ConfigureAwait(false);
             await child.WaitForExitAsync(token).ConfigureAwait(false);
-            await drain.ConfigureAwait(false);
-            var result=(child.ExitCode,output);
+            var silent=await drain.ConfigureAwait(false);
+            var result=(child.ExitCode,output,silent);
             output=null;
             return result;
         }
@@ -122,6 +131,9 @@ internal sealed class LinuxSecretService : IDeviceSecret
             if (value!=null) DeviceKeychain.Check(value);
             var result=execute(Command(operation),value ?? []).GetAwaiter().GetResult();
             output=result.Bytes;
+            // secret-tool lookup exits 1 for a missing item and for a failure. Only a failure writes a diagnostic.
+            if (operation=="lookup" && result.Code==1 && result.Silent && output.Length==0)
+                throw new DeskError("NO_CREDENTIAL");
             if (result.Code!=0) throw new DeskError("KEYCHAIN");
             if (operation!="lookup")
             {

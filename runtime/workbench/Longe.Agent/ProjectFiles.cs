@@ -48,7 +48,8 @@ internal sealed record ProjectFile(string Root,string Name,string Path,string Pa
     private static extern int Mac64Stat(int fd,[Out] byte[] result);
     [DllImport("libc",EntryPoint="statx")]
     private static extern int LinuxStat(int fd,string name,int flags,uint mask,[Out] byte[] result);
-    internal static void RequireSingle(FileStream stream)
+    // The number of names of the open file, or -1 when the system cannot say.
+    private static long Names(FileStream stream)
     {
         var fd=stream.SafeFileHandle.DangerousGetHandle().ToInt32();
         var buf=new byte[512];
@@ -56,16 +57,31 @@ internal sealed record ProjectFile(string Root,string Name,string Path,string Pa
         {
             var result=RuntimeInformation.ProcessArchitecture==Architecture.Arm64 ?
                 MacStat(fd,buf) : Mac64Stat(fd,buf);
-            if (result==0 && BitConverter.ToUInt16(buf,6)==1) return;
+            if (result==0) return BitConverter.ToUInt16(buf,6);
         }
         else if (OperatingSystem.IsLinux())
         {
             const int atEmptyPath=0x1000;
             const uint statxNlink=4;
-            if (LinuxStat(fd,"",atEmptyPath,statxNlink,buf)==0 && (BitConverter.ToUInt32(buf)&statxNlink)!=0 &&
-                BitConverter.ToUInt32(buf,16)==1) return;
+            if (LinuxStat(fd,"",atEmptyPath,statxNlink,buf)==0 && (BitConverter.ToUInt32(buf)&statxNlink)!=0)
+                return BitConverter.ToUInt32(buf,16);
         }
-        throw new DeskError("BAD_PATH");
+        return -1;
+    }
+
+    internal static void RequireSingle(FileStream stream)
+    {
+        if (Names(stream)!=1) throw new DeskError("BAD_PATH");
+    }
+
+    // D-24. Tell a link apart before discovery reads it. Anything else still goes through Read.
+    internal static bool Linked(string path)
+    {
+        var kind=LocalPathProbe.InspectKind(path);
+        if (kind==LocalPathEntryKind.SymbolicLink) return true;
+        if (kind!=LocalPathEntryKind.RegularFile) return false;
+        using var handle=RegularFileReader.OpenRead(path);
+        return Names(handle)>1;
     }
 
     internal static ProjectFile Read(string root,string relative,bool missing=false)
@@ -131,6 +147,7 @@ internal sealed class ProjectSelection
     internal required string Model { get; init; }
     internal required string Root { get; init; }
     internal required Material[] Materials { get; init; }
+    internal required string[] Skipped { get; init; }
     internal required ProjectFile? Target { get; init; }
     internal required DateTimeOffset Until { get; init; }
     private static readonly string[] Instructions=["AGENTS.md","CLAUDE.md","AGENTS.local.md","CLAUDE.local.md"];
@@ -138,7 +155,7 @@ internal sealed class ProjectSelection
     internal object Review()=>new
     {
         Selection=Id,Root,Model,Until,Target=Target?.Name,Exists=Target?.Exists,
-        Sources=Materials.Select(m=>new {m.Source,m.Parts})
+        Sources=Materials.Select(m=>new {m.Source,m.Parts}),Skipped
     };
 
     private static string Decode(byte[] bytes)
@@ -174,7 +191,7 @@ internal sealed class ProjectSelection
         return new(file,new(Wire.Id(),name,file.Digest,instruction,clipped),lines);
     }
 
-    private static void Discover(List<Material> collected,string root,string? current,string label)
+    private static void Discover(List<Material> collected,List<string> skipped,string root,string? current,string label)
     {
         var chain=new List<string>{""};
         if (!string.IsNullOrEmpty(current))
@@ -195,7 +212,14 @@ internal sealed class ProjectSelection
             foreach (var file in Instructions)
             {
                 var relative=Path.Combine(folder,file);
-                if (LocalPathProbe.InspectKind(Path.Combine(root,relative))==null) continue;
+                var path=Path.Combine(root,relative);
+                if (LocalPathProbe.InspectKind(path)==null) continue;
+                // D-24. Never follow or read a linked instruction file. Name it in the preview instead.
+                if (ProjectFile.Linked(path))
+                {
+                    skipped.Add(label+relative);
+                    continue;
+                }
                 var candidate=ProjectFile.Read(root,relative);
                 if (!seen.Add(candidate.Digest)) continue;
                 if (left==0) throw new DeskError("INSTRUCTIONS_LIMIT");
@@ -212,9 +236,10 @@ internal sealed class ProjectSelection
         if (workspace.Length>0 && workspace!=scope) throw new DeskError("WORKSPACE");
         if (input.Files==null || input.Files.Length>16) throw new DeskError("LIMIT");
         List<Material> items=[];
+        List<string> skipped=[];
         if (!string.IsNullOrEmpty(input.UserInstructions))
-            Discover(items,ProjectFile.RootPath(input.UserInstructions),null,"用户 / ");
-        if (input.Discover) Discover(items,root,input.Current,"项目 / ");
+            Discover(items,skipped,ProjectFile.RootPath(input.UserInstructions),null,"用户 / ");
+        if (input.Discover) Discover(items,skipped,root,input.Current,"项目 / ");
         int allowance=128*1024;
         foreach (var name in input.Files)
         {
@@ -227,7 +252,7 @@ internal sealed class ProjectSelection
             throw new DeskError("BAD_PATH");
         if (target!=null && target.Exists) _=Decode(target.Bytes);
         return new() { Root=root,Workspace=scope,Session=Wire.RequireId(input.Session),Model=model,
-            Materials=items.ToArray(),Target=target,Until=now.AddMinutes(10) };
+            Materials=items.ToArray(),Skipped=skipped.ToArray(),Target=target,Until=now.AddMinutes(10) };
     }
 
     internal AccessGrant Accept(GrantInput input,string current,DateTimeOffset now)

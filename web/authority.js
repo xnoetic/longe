@@ -200,6 +200,7 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
       if(closed)return
       const rows=[info('项目',value.root),info('使用范围',state.destination+' · '+state.label),
         node('p','只交付勾选的段落。未选文件和取消勾选的内容不交付给模型。项目说明不能替你授权。')]
+      for(const name of value.skipped||[])rows.push(info('未读取',name+'（是链接）'))
       const chosen=value.sources.map(({source,parts})=>{
         const all=toggle(source.name+(source.truncated?'（已截断）':''),true)
         const items=parts.map((line,i)=>toggle((i+1)+'　'+(line||'空行'),true))
@@ -349,11 +350,26 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
         exportUsage,...meter.attempts.slice().reverse().map(item=>{
           const actual=item.actual
           const reading=actual?'输入 '+actual.input+'（缓存 '+actual.cacheRead+'） · 输出 '+actual.output+
-            '（含推理 '+actual.reasoning+'） · 套餐占用 '+actual.allowance+' 美元':'用量待核对 · 已预留 '+item.reservedPoints.toFixed(5)+' 个百分点'
+            '（含推理 '+actual.reasoning+'） · 套餐占用 '+actual.allowance+' 美元':
+            (item.state==='assumed'?'按预留额计入 · ':'用量待核对 · 已预留 ')+item.reservedPoints.toFixed(5)+' 个百分点'
           return info('#'+item.number+' · '+item.model,reading)
         })))
     }
-    if(config.meter?.blocked)rows.push(node('p',errors.UNSETTLED,'ownerProblem'))
+    if(config.meter?.blocked){
+      rows.push(node('p',errors.UNSETTLED,'ownerProblem'))
+      if(!config.inFlight){
+        rows.push(node('p','没有收到最终用量的请求可以逐条按预留额计入。请先在 OpenCode 控制台核对。实际没有扣费的请求也会占用这部分额度，计入后无法改回，并需要重新检查模型和额度。'))
+        for(const item of config.meter.attempts.filter(item=>item.state==='pending')){
+          const sure=toggle('我已核对 #'+item.number+' · '+item.model+'，同意按预留的 '+item.reservedPoints.toFixed(5)+' 个百分点计入。')
+          const section=node('section')
+          section.append(sure.box,button('按预留额计入',()=>{
+            if(!sure.item.checked)throw {code:'BAD_INPUT'}
+            return update({action:'settle',number:item.number,confirmed:true})
+          },'secondary',true))
+          rows.push(section)
+        }
+      }
+    }
     else if(config.status==='verified' && config.windows){
       const w=config.windows
       const chosen=menu('允许使用的模型',config.models.map(id=>[id,id]))
