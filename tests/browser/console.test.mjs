@@ -14,7 +14,7 @@ const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYW
   '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
 
 test('S-5 / real developer console, ten panels, live status and reconnect', { timeout:90000 }, async t => {
-  assert.ok(chrome && process.platform === 'linux')
+  assert.ok(chrome && ['linux','darwin'].includes(process.platform))
   const dll = join(root,'tests/Cordis.BrowserFixture/bin/Debug/net10.0/Cordis.BrowserFixture.dll')
   assert.ok(existsSync(dll))
   // Keep the local .NET globalization runtime, not the whole caller environment.

@@ -11,6 +11,7 @@ import sys
 import time
 from xml.etree import ElementTree as ET
 
+from cordis_storage import directory_exclusions
 from local_run import check_context, local_context
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -163,7 +164,7 @@ def browser():
     if any(layout.get(k) != val for k,val in workspace_checks.items()):
         raise ValueError("Incomplete workspace evidence")
     expected = {"hostSha256": steps["host-build"]["evidence"]["hostSha256"],
-                "platform":"linux","appVersion":"1.0.0","launchers":["Longe","应用管理"],
+                "platform":sys.platform,"appVersion":"1.0.0","launchers":["Longe","应用管理"],
                 "noProject":True,"emptyAfterCancel":True,"installReceipts":1,"externalRequests":0,
                 "preservedDisabled":True,"restoredAfterEnable":True,"physicalCheck":False,"nativeOpener":False}
     if (any(prepared.get(key) != val for key,val in expected.items())
@@ -210,9 +211,12 @@ def cordis():
     run(["bash","build/verify-cordis.sh"], timeout=1800)
     evidence = json.loads(output("cordis.json").read_bytes())
     check_context(evidence, CONTEXT)
+    dotnet = evidence["dotnet"]
+    excluded = directory_exclusions()
     if (evidence["pass"] is not True
-            or len(evidence["dotnet"]["projects"]) != 8 or evidence["dotnet"]["passed"] < 1205
-            or len(evidence["dotnet"]["windowsOnly"]) != 6 or evidence["dsh"] < 26
+            or len(dotnet["projects"]) != 8 or dotnet["passed"] != sum(dotnet["projects"].values())
+            or dotnet["directorySkips"] != sorted(excluded) or dotnet["passed"] + len(excluded) < 1205
+            or len(dotnet["windowsOnly"]) != 6 or evidence["dsh"] < 26
             or len(evidence["vendorSpecs"]) != 14 or sum(evidence["vendorSpecs"].values()) < 93
             or evidence["consoleBrowser"] < 1 or evidence["consoleRecovery"]["dependencyRestored"] is not True):
         raise ValueError("Incomplete Cordis evidence")
@@ -251,6 +255,7 @@ result = {
                      "physical offline test", "Windows-specific behavior", "full DSH equivalence"],
     "steps": steps,
 }
+result["outsideScope"].extend(directory_exclusions().values())
 if steps["cordis-runtime"]["ok"]:
     storage = steps["cordis-runtime"]["evidence"]["dotnet"]["storage"]
     if storage["procfd"] == "unmapped-proc-refused":

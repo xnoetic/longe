@@ -1,8 +1,21 @@
-# Local Linux prerequisites shared by the full gate and focused checks.
-if [[ "$(uname -s)" != Linux ]]; then
-  echo "Full verification requires Linux (host permissions, console and vmap)." >&2
-  exit 2
-fi
+# Local prerequisites shared by the full gate and focused checks. Linux or macOS.
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin)
+    # The browser checks use an installed browser. macOS keeps it inside an application bundle.
+    if [[ -z "${CHROME_BIN:-}" && ! -x "${CHROME_PATH:-}" && ! -x "${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" ]]; then
+      for candidate in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+                       "/Applications/Chromium.app/Contents/MacOS/Chromium"; do
+        if [[ -x "$candidate" ]]; then
+          export CHROME_BIN="$candidate"
+          break
+        fi
+      done
+    fi ;;
+  *)
+    echo "Full verification requires Linux or macOS." >&2
+    exit 2 ;;
+esac
 export PATH="$HOME/.elan/bin:$PATH"
 if ! command -v dotnet >/dev/null && [[ -x "$HOME/.dotnet/dotnet" ]]; then
   export PATH="$HOME/.dotnet:$PATH"

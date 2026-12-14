@@ -39,7 +39,7 @@ async function run() {
   const mutating = ['up','down','reset','data','pack','verify'].includes(cmd) || flags.has('--open')
   if (mutating && !write) return reply('PREVIEW', { action: cmd, changed: false })
   if (cmd === 'verify') {
-    if (process.platform !== 'linux') throw new Failure('UNAVAILABLE', 3, { step: 'linux' })
+    if (!['linux','darwin'].includes(process.platform)) throw new Failure('UNAVAILABLE', 3, { step: 'platform' })
     const run = spawnSync('bash',['build/verify.sh'],{ cwd: root, stdio: ['ignore', 2, 2] })
     if (run.status !== 0) throw new Failure('UNAVAILABLE', 1, { exit: run.status })
     return reply('OK', { gate: 'verified' })

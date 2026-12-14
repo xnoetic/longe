@@ -146,7 +146,7 @@ M1 的 9 个场景中 **8 个已通过**。S-5 按[运行时边界](cordis-confo
 | 旧仓运行时 | [9e03695](https://github.com/xnoetic/longe/commit/9e036957decacb69ddf946483ece6477c976e6d1) | 八套 .NET 回归通过 1,205 项。5 项 Windows 控制台信号、1 项 Windows 文件共享跳过。25 组 DSH 对照通过。独立控制台 10 个页签、真实状态流和刷新后重连通过。 |
 | 旧仓形式化资产 | [3ba660b](https://github.com/xnoetic/longe/commit/3ba660b24f00d0e3d3c8de7633b7c4a74f554410) | 17 个模型在 XP 预装 Lean 4.24.0 的[兼容副本](../build/cordis-model.py)中编译，473 条具名定理通过标准公理核查。原始文件保留。未用旧仓指定的 4.34.1 复测。 |
 
-[运行时逐项对照](cordis-conformance.md)记录原始脚本、失败基线与复测。早期验收在下载看板工具时超时。现在使用[两个经校验的 vmap 官方归档](../build/third-party/vmap/v0.7.2/README.md)。曾有一轮看板和用户入口通过，旧工程的热更新依赖失败，因此整轮验收仍然失败。
+[运行时逐项对照](cordis-conformance.md)记录原始脚本、失败基线与复测。早期验收在下载看板工具时超时。现在使用[三个经校验的 vmap 官方归档](../build/third-party/vmap/v0.7.2/README.md)。曾有一轮看板和用户入口通过，旧工程的热更新依赖失败，因此整轮验收仍然失败。
 
 ## 哪些用户行为得到了证明
 
@@ -186,7 +186,8 @@ M1 的 9 个场景中 **8 个已通过**。S-5 按[运行时边界](cordis-confo
 - [本机启动与 HTTP](../tests/host/test_local_host.py)、[真实浏览器](../tests/browser/entry.test.mjs)对应 `acceptance.json`、`entry.json`、`recovery.json`、`consumer.json`、`prepared.json`、`layout.json`、`loopback.xml`、`browser.xml` 和截图。
 - [应用与隔离](../tests/Longe.Host.Tests/CenterScenarios.cs)、[服务交接](../tests/Longe.Host.Tests/InjectedServiceTests.cs)、[时序与失败恢复](../tests/Longe.Host.Tests/OperationScenarios.cs)对应 `host.trx`。`model.trx` 另查向量回放数量。
 - [旧运行时](../build/verify-cordis.py)对应 `cordis.json`、各工程 TRX、`cordis-parity.xml`、`upstream-browser.xml`、`cordis-console.xml`、`console-recovery.json`、`cordis-console.png` 和 `cordis-restored.png`。`cordis-lean.json` 另查编译器与公理检查。
-- 本机文件边界见 `cordis.json` 的 `dotnet.storage`。当系统禁止创建 Unix 通信端点时，测试用真实的套接字文件验证拒读。若 Linux 将 `/proc` 和 `/proc/self` 的所有者都显示为未映射的 UID 65534，还要验证原生路径设置私有权限成功、强制兼容路径被拒且目标保持原状。此时未验证受信 procfs 上的兼容路径成功，也未绑定通信端点。
+- `cordis.json` 的 `dotnet.passed` 是测试框架的通过计数。固定的 6 项 Windows 跳过记录在 `windowsOnly`。另查 `directorySkips`，macOS 跳过 Linux 的 procfs 与受限目录符号链接两项，Linux 跳过 macOS 的受信 `/tmp` 链接一项。这些名称必须与本机系统匹配，且不能重复或缺失。`result.json` 的 `outsideScope` 列出本机未覆盖的行为。通过数不能证明跨平台行为。
+- 本机文件边界见 `cordis.json` 的 `dotnet.storage`。当系统禁止创建 Unix 通信端点时，测试用真实的套接字文件验证拒读。若 Linux 将 `/proc` 和 `/proc/self` 的所有者都显示为未映射的 UID 65534，还要验证原生路径设置私有权限成功、强制兼容路径被拒且目标保持原状。此时未验证受信 procfs 上的兼容路径成功，也未绑定通信端点。macOS 没有这条兼容路径，`procfd` 记为 `linux-only`，这次运行不说明该路径是否正确。
 
 [原单应用报告](https://github.com/xnoetic/longe/blob/4d59b84ee14f9e7d0a593089b114dc038a3a8637/docs/m1-verification.md)只说明早期开发过程。原型、样例包、静态设计稿和早期通过数均不计入本轮放行。
 

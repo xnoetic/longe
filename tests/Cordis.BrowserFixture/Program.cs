@@ -3,9 +3,10 @@ using Cordis.Console;
 using Cordis.Loader;
 using Cordis.Supervision;
 
-// S-5. Exercise the actual console in a dedicated process on this Linux machine.
+// S-5. Exercise the actual console in a dedicated process on this Linux or macOS machine.
 // There is no production reference to this fixture, no profile access or fixed service port.
-if (!OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("LONGE_CONSOLE_FIXTURE") != "1" ||
+if (!(OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) ||
+    Environment.GetEnvironmentVariable("LONGE_CONSOLE_FIXTURE") != "1" ||
     !Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
 var catalog = new PluginCatalog();
 catalog.Register("lifecycle-supervisor", () => new LifecycleSupervisorPlugin());

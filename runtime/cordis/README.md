@@ -17,12 +17,13 @@
 
 ## 可追溯的修改
 
-[清单](upstream.json)固定 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4) 的 581 个文件。554 个保持原始字节。其余 27 个差异由[来源检查](../../build/check-cordis.py)逐个核对摘要。新增文件另计，保留[许可证](LICENSE)与[第三方声明](THIRD_PARTY_NOTICES.md)。
+[清单](upstream.json)固定 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4) 的 581 个文件。553 个保持原始字节。其余 28 个差异由[来源检查](../../build/check-cordis.py)逐个核对摘要。新增文件另计，保留[许可证](LICENSE)与[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 | 旧仓文件 | 修改数 | 具体原因 |
 | --- | ---: | --- |
 | [Cordis.csproj](src/Cordis/Cordis.csproj) 与[文件类型测试](tests/Longe.LocalStorage.Tests/RegularFileReaderTests.cs) | 2 | 收窄可访问内部实现的程序集。缩短 Unix 套接字测试路径。Linux 若禁止创建通信端点，创建真正的套接字文件，仍要求读取被拒。 |
-| [目录权限测试](tests/Longe.LocalStorage.Tests/OwnerOnlyPathTests.cs) | 1 | 核对原生路径只修改同一目录。受信 procfs 要求兼容路径也成功。若系统把根所有者映射成 UID 65534，要求非受信链接被拒，目录权限维持原状。 |
+| [目录权限测试](tests/Longe.LocalStorage.Tests/OwnerOnlyPathTests.cs) | 1 | 核对原生路径只修改同一目录。受信 procfs 要求兼容路径也成功。若系统把根所有者映射成 UID 65534，要求非受信链接被拒，目录权限维持原状。Linux 和 macOS 专项在另一系统上明示跳过。 |
+| [动态包测试](tests/Cordis.Scripting.Tests/DynamicPackageRegistryTests.cs) | 1 | 状态快照可先于客户端收到通知。触发前订阅，核对本次发布或撤回的包、版本、运行标识和内容。 |
 | [.NET 核心](src/Cordis)的 Registry、PluginHandle、Context 和 EffectScope | 4 | 服务替换后，旧消费者在清理和重试期间仍只能读取它本次激活声明的实例。清理完成后旧上下文不得回落至同名新服务。未声明的服务观察保持原行为。 |
 | [TypeScript 核心](web/vendor/cordis/src) | 8 | 对照固定 DSH 的事件、服务定位、上下文、生命周期及配置规则。保留旧仓对激活失败与清理失败的可信来源识别。 |
 | [Timer](web/vendor/timer/src/index.ts) | 1 | 解决并行等待丢失、销毁后节流回调仍执行的问题。 |
@@ -40,8 +41,8 @@
 
 ## 怎样重跑
 
-按[本机环境说明](../../docs/m1-start.md#本机验收)从仓库根在 Linux 本机运行。不同文件系统的实际覆盖见 `cordis.json` 中的 `dotnet.storage`。
+按[本机环境说明](../../docs/m1-start.md#本机验收)从仓库根在 Linux 或 macOS 本机运行。不同文件系统的实际覆盖见 `cordis.json` 中的 `dotnet.storage`。
 
-- `bash build/verify-cordis.sh` 检验来源、运行时工程、8 套 .NET 测试、DSH 对照及浏览器控制台。`cordis.json` 逐项目记数。`upstream-browser.xml` 单列原始规格和旧仓归因。只有固定的 6 个 Windows 用例允许在 Linux 跳过。
+- `bash build/verify-cordis.sh` 检验来源、运行时工程、8 套 .NET 测试、DSH 对照及浏览器控制台。`cordis.json` 逐项目记数。`upstream-browser.xml` 单列原始规格和旧仓归因。除固定的 6 个 Windows 用例外，macOS 上另有 2 个 Linux 目录用例，Linux 上另有 1 个 macOS 目录用例无法执行。检查逐项核对跳过名单，分别写入 `dotnet.windowsOnly` 和 `dotnet.directorySkips`。
 - `bash build/cordis-model.sh` 在临时副本编译全部 17 个旧模型。优先使用旧仓的 Lean 4.34.1。只有已装 XP 的 4.24.0 时才启用[兼容转换](../../build/cordis-model.py)，涉及旧库中的字符串、条件定理名称和一处多余的证明步骤。仅在副本中让 5 个私有定理的名字可见。`cordis-lean.json` 记录实际编译器、改动文件和 473 条具名定理的公理检查。旧仓实现锚点留作复核，未重新证明每个锚点与 C# 实现等价。
 - `bash build/verify.sh` 汇总两组检查和应用管理、签名包、双窗、用户数据、模型回放、CLI、文档及看板。每次都核对新生成的报告。单独运行任何一项均不能作为 M1 的放行结论。

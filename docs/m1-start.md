@@ -69,7 +69,7 @@ export LONGE_DEV_PREBUILT=1
 
 ## 本机验收
 
-在当前会话的 Linux 本机准备 Git、.NET 10 SDK、Node.js 24+ 和 npm、Python 3.11+、Lean 4.24.0 与 Lake、Chrome 或 Chromium。浏览器不在常用位置时，用 `CHROME_BIN` 指向可执行文件。首次运行要能恢复 NuGet 和 npm 锁定依赖。若机器限制并行构建，可设置 `DOTNET_PROCESSOR_COUNT=1`。
+在当前会话的 Linux（x86_64、arm64）或 macOS（arm64） 本机准备 Git、.NET 10 SDK、Node.js 24+ 和 npm、Python 3.11+、Lean 4.24.0 与 Lake、Chrome 或 Chromium。浏览器不在常用位置时，用 `CHROME_BIN` 指向可执行文件。macOS 上优先使用已指定的浏览器，默认查找「应用程序」里的 Chrome 或 Chromium。首次运行要能恢复 NuGet 和 npm 锁定依赖。若机器限制并行构建，可设置 `DOTNET_PROCESSOR_COUNT=1`。
 
 从干净检出的仓库根目录运行以下命令。只使用隔离的测试档案和合成数据。
 
@@ -77,6 +77,8 @@ export LONGE_DEV_PREBUILT=1
 bash build/verify.sh
 ```
 
-也可运行 `./lg verify --write`。未加 `--write` 时仅预览。完整检查包含 Linux 专用的文件权限、控制台和看板渲染用例。其他平台可以按[仓库约定](../AGENTS.md)单独检查可运行的部分。
+也可运行 `./lg verify --write`。未加 `--write` 时仅预览。完整检查在构建前核对[本机看板渲染器](../build/third-party/vmap/v0.7.2/README.md)。其他架构（含 Intel Mac）可以按[仓库约定](../AGENTS.md)分项检查。
+
+两个系统都检查文件权限、独立控制台和看板渲染。macOS 不覆盖 Linux 的 procfs 兼容路径及受限目录的符号链接保护。Linux 不覆盖 macOS 受信的 `/tmp` 符号链接。具体项目见[证据范围](m1-verification.md#复核)。
 
 读取 `artifacts/verification/result.json`，确认 `pass` 为真、`execution` 为 `local`，核对 `os`、`architecture` 和 `revision`。若 `dirty` 为真，结果还包含未提交的内容。各组证据和未覆盖项分别见 `steps` 和 `outsideScope`。原始报告留在本机。

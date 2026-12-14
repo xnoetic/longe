@@ -11,4 +11,4 @@
 
 这里采用 XP 的看板脚本与测试。[上游进度规范](tests/xp-progress.md)与版本一起固定，避免项目检出时漏测。渲染不连接 GitHub，不需要用户令牌。HTML 与 vmap 状态文件不进入版本库，不公开发布。
 
-Linux 验证任务用 [check-board.py](../build/check-board.py) 读取仓库内[固定的 vmap v0.7.2 归档](../build/third-party/vmap/v0.7.2/README.md)，核对两份 SHA-256 后在临时目录运行对应架构的程序，验证时无需下载看板工具，也可通过 `LONGE_VMAP_ARCHIVE` 复用相同的归档。脚本跑真实渲染器的集成测试，并检查生成页包含本项目语义包中的全部主线，目前为五条。渲染所用数据只在本机处理，不上传给工具发布者。
+本机验证用 [check-board.py](../build/check-board.py) 读取仓库内[固定的 vmap v0.7.2 归档](../build/third-party/vmap/v0.7.2/README.md)，核对三份 SHA-256 后在临时目录运行与本机系统和架构对应的程序，验证时无需下载看板工具，也可通过 `LONGE_VMAP_ARCHIVE` 复用相同的归档。脚本跑真实渲染器的集成测试，并检查生成页包含本项目语义包中的全部主线，目前为五条。渲染所用数据只在本机处理，不上传给工具发布者。
