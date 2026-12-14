@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Text.Json;
+using Longe.Agent;
 using Longe.Core;
 using Xunit;
 
@@ -53,6 +55,59 @@ public sealed partial class CenterScenarios
         public bool Retired(string identity)=>identity==oldPublisher;
         public IScopedServices Bind(ServiceBinding binding)=>current.Bind(binding);
         public string? Export(AppOwner owner)=>current.Export(owner);
+    }
+
+    // D-27. Rotation for S-21 must preserve export and explicit stops from #56.
+    [Fact]
+    public void D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive()
+    {
+        var services=new BuiltinServices(home);
+        Assert.True(services.Retired("ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102"));
+        var current=Assert.Single(services.Included);
+        Assert.False(services.Retired(VerifiedPackage.Inspect(current.Bundle,current.PublicKey).Owner));
+    }
+
+    [Fact]
+    public void S21_CatalogueSignatureBindsTheExactPackage()
+    {
+        var key=author.ExportSubjectPublicKeyInfo();
+        var first=VerifiedPackage.Inspect(Make("first"),key);
+        var second=VerifiedPackage.Inspect(Make("second"),key);
+        var signed=author.SignData(AgentDesk.BundledSkillDescriptor(first.Digest),HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        // Use the same strict JSON settings as the Host, including a profile without this field.
+        var profile=JsonSerializer.SerializeToNode(new {publicKey=key,bundle=first.Bundle,editor="",
+            editorSignature=Array.Empty<byte>()},DevelopmentProfile.Json)!.AsObject();
+        BuiltinServices.Distribution Read()=>profile.Deserialize<BuiltinServices.Distribution>(DevelopmentProfile.Json)!;
+        Assert.False(Read().VerifySkills(first,author));
+        profile["skillsSignature"]=null;
+        Assert.False(Read().VerifySkills(first,author));
+        profile["skillsSignature"]="not-base64";
+        Assert.False(Read().VerifySkills(first,author));
+        profile["skillsSignature"]=Convert.ToBase64String(signed);
+        Assert.True(Read().VerifySkills(first,author));
+        Assert.False(Read().VerifySkills(second,author));
+        signed[0]^=1;
+        profile["skillsSignature"]=Convert.ToBase64String(signed);
+        Assert.False(Read().VerifySkills(first,author));
+    }
+
+    // R-13. An unrelated signed application with agent@1 can chat but has no workbench catalogue.
+    [Fact]
+    public async Task S21_OtherApplicationDoesNotInheritTheWorkbenchSkills()
+    {
+        var services=new BuiltinServices(home);
+        await using var runtime=new HostRuntime();
+        await runtime.StartAsync();
+        await using var center=new ApplicationCenter(home,runtime,services);
+        await center.StartAsync();
+        var selected=Choose(center,Make("other",scopes:["sessions@1","agent@1"],api:2,data:2));
+        await center.ApplyAsync(selected);
+        var page=await center.OpenAsync(selected.Key);
+        var list=(JsonElement)await center.InvokeAsync(Message(page,"skills"));
+        Assert.Empty(list.GetProperty("skills").EnumerateArray());
+        var sessions=(JsonElement)await center.InvokeAsync(Message(page));
+        Assert.Empty(sessions.GetProperty("sessions").EnumerateArray());
     }
 
     // A retired development signer can leave an archive but never a runnable page.

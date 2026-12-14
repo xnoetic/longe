@@ -135,6 +135,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 #sourceInfo{display:flex;gap:6px;padding:9px 11px 0;flex-wrap:wrap;max-height:85px;overflow:auto}
 .chip{max-width:100%;font-size:12px;min-height:28px;overflow:hidden;border:1px solid var(--hair);white-space:normal;text-align:left;overflow-wrap:anywhere}
 .chip.target{color:var(--positive)}
+#skillInfo{display:flex;align-items:flex-start;gap:6px;padding:9px 6px 0 13px;font-size:12px;color:var(--muted)}
+#skillInfo>div{flex:1;display:flex;flex-wrap:wrap;gap:1px 12px;overflow-wrap:anywhere;max-height:85px;overflow:auto}
+#skillInfo b{color:var(--positive);font-weight:580;width:100%}
+#skillInfo span{max-width:100%}
+#skillInfo button{min-height:26px;width:26px;padding:0;flex:none;color:var(--muted)}
+#buttons #design{flex:none;gap:4px;padding-inline:8px}
+#buttons #design[aria-pressed=true]{color:var(--positive);border-color:currentColor}
+.skillNote{display:block;margin-top:6px;font-size:12px;color:var(--muted)}
+#skills{display:flex;flex-direction:column;gap:2px;margin-top:10px}
+#skills button{width:100%;height:auto;min-height:45px;display:block;text-align:left;padding:9px 10px;white-space:normal;overflow-wrap:anywhere;border-top:1px solid var(--hair);border-radius:6px}
+#skills button[aria-pressed=true]{background:var(--soft)}
+#skills small{display:block;color:var(--muted);font-weight:400;margin-top:2px;line-height:1.45}
 #input{display:block;width:100%;min-height:61px;max-height:min(175px,26dvh);padding:16px 18px 8px;line-height:1.6;
   border:0;resize:none;outline:none;box-shadow:none;overflow:auto;background:none}
 .newSession #input{min-height:82px}
@@ -223,6 +235,8 @@ dialog textarea{min-height:130px}
   #buttons{gap:4px;padding:7px}
   #buttons #permissions{padding:0 6px}
   #buttons #model{max-width:33%;padding-inline:6px}
+  #buttons #design span{display:none}
+  #buttons #design{width:32px;padding:0}
   #buttons:has(#write:checked) #permissions span,#buttons:has(#writeLabel:not([hidden])) #permissions span{display:none}
   #foot{gap:4px}
   #input{padding:13px 12px 5px}
@@ -258,7 +272,7 @@ dialog textarea{min-height:130px}
   #foot{min-height:22px;padding:0}
   #header{height:36px}
   #buttons{padding:4px}
-  #sourceInfo{max-height:38px}
+  #sourceInfo,#skillInfo>div{max-height:38px}
   #dock{padding-top:0}
 }
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}

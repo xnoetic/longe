@@ -91,7 +91,10 @@ def unit():
         raise ValueError("Missing D-27 archive or preinstall choices")
     if len(binding) < 5:
         raise ValueError("Missing A-33 injected service identity cases")
-    required = {"T16_UpgradeAndReinstallKeepWorkButNeverCarryAuthorityAcrossLeases",
+    required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
+                "S21_CatalogueSignatureBindsTheExactPackage",
+                "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
+                "T16_UpgradeAndReinstallKeepWorkButNeverCarryAuthorityAcrossLeases",
                 "T16_SameNameWithDifferentPublisherCannotOpenOrExportAnOldSession",
                 "T19_OnlyDeclaredChannelsCanReachTheExactOperationSet",
                 "T01_T06_T19_ServicesRequireTheirLiveChannelAndDeclaredVersion",
@@ -118,7 +121,7 @@ def workbench():
         raise ValueError("Missing D-28 session or trajectory cases")
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
-                  "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests", "NavigationTests"):
+                  "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests", "NavigationTests", "SkillTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -211,7 +214,8 @@ def browser():
     help_detail = len(list(ET.parse(output("help-detail.xml")).iter("testcase")))
     if help_detail < 2:
         raise ValueError("Missing help detail checks")
-    for name in ("agent-classic-blank","agent-classic-projects","agent-classic-tree","agent-classic-dark",
+    for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
+                 "agent-classic-blank","agent-classic-projects","agent-classic-tree","agent-classic-dark",
                  "agent-classic-two-turns","agent-classic-tool","agent-classic-trajectory","agent-classic-request",
                  "agent-classic-search","agent-classic-inspect-390","agent-classic-details","agent-classic-replay-chat",
                  "agent-classic-replay-call","agent-home-1440","agent-apps-menu","agent-projects-1024","agent-preferences",
@@ -270,13 +274,15 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",15)):
+    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",17)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
-    for prefix, count in (("D-27 /", 2), ("D-28 /", 2)):
+    for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("S-20 S-21 /", 1), ("S-21 /", 1)):
         if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
                for case in cases) < count:
             raise ValueError("Missing workbench entry evidence for " + prefix)
+    _, evidence["m3BrowserScenarios"] = workbench_evidence.browser_scopes(
+        case.attrib["name"] for case in cases if case.get("file", "").endswith("workbench.test.mjs"))
     evidence["workbench"]["cycles"] = cycles["opens"]
     evidence["workbench"]["afterClose"] = {k: cycles[k] for k in ("documents", "listeners", "nodes", "heap")}
     timings = sorted(cycles["openMs"])
@@ -403,6 +409,7 @@ def frozen_evidence():
 
 
 step("workbench-sources",lambda: python_suite("build/tests","workbench-sources.json"))
+step("m3-sources",lambda: python_suite("tests/m3","m3-sources.json"))
 step("host-build",build)
 step("host-tests",unit)
 step("workbench-tests",workbench)
@@ -422,7 +429,7 @@ if not unchanged:
 result = {
     "pass": unchanged and all(s["ok"] for s in steps.values()),
     **CONTEXT,
-    "scope": "M1 Host and M2 Workbench offline development checks",
+    "scope": "M1 Host, M2 Workbench and M3 semantic design entry offline development checks",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence"],
     "steps": steps,

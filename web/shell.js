@@ -613,16 +613,16 @@ async function scoped(target,payload,data) {
     if (live() && !['export','material'].includes(op)) changes.postMessage('sessions')
     return result
   }
-  if (data.operation!=='service' || (!valid && op!=='list' && op!=='search')) throw failure('DENIED')
+  if (data.operation!=='service' || (!valid && !['list','search','skills'].includes(op))) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','search','organize','fork','reference','create','snapshot','draft','lookup','submit','void','stop','compress','reconcile'].includes(op))
+  if (!['list','search','organize','fork','reference','create','snapshot','draft','lookup','submit','void','stop','compress','reconcile','skills'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
     if (pending && pending.request!==input.request) throw failure('PENDING')
-    const {request,expected,draftVersion,revision,model,write}=input
-    sessionStorage.setItem(key,JSON.stringify({session,request,expected,draftVersion,revision,model,write}))
+    const {request,expected,draftVersion,revision,model,write,skill}=input
+    sessionStorage.setItem(key,JSON.stringify({session,request,expected,draftVersion,revision,model,write,skill}))
   }
   const clear=()=> {
     if (JSON.parse(sessionStorage.getItem(key)||'null')?.request===input.request) sessionStorage.removeItem(key)

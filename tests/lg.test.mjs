@@ -148,3 +148,49 @@ test('meeting seed is deterministic and independent of an installed profile', t 
   }
   assert.deepEqual(readdirSync(dir),[])
 })
+
+// M3 #39. Each reviewed sample is rebuilt in a new folder; unknown names and previews write nothing.
+test('m3 seed rebuilds a reviewed sample in a fresh folder', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-m3-test-'))
+  t.after(() => rmSync(dir, {recursive:true,force:true}))
+  assert.equal(cli(dir,['data','seed','m3','same-name-workspaces'],0).status,'preview')
+  for (const bad of ['unknown','../samples','meeting'])
+    assert.equal(cli(dir,['data','seed','m3',bad,'--write'],2).code,'USAGE')
+  assert.deepEqual(readdirSync(dir),[])
+  const make = () => {
+    const { result } = cli(dir,['data','seed','m3','same-name-workspaces','--write'],0)
+    t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+    return result
+  }
+  const first = make(), again = make()
+  assert.notEqual(first.folder,again.folder)
+  assert.equal(dirname(first.folder),resolve(tmpdir()))
+  assert.deepEqual(first.files,['P/semantics/rules.md','Q/semantics/rules.md'])
+  assert.equal(first.installed,0)
+  assert.equal(first.expect.crossWrites,0)
+  const p = readFileSync(join(first.folder,'P/semantics/rules.md'),'utf8')
+  const q = readFileSync(join(first.folder,'Q/semantics/rules.md'),'utf8')
+  assert.notEqual(p,q)
+  const orders = cli(dir,['data','seed','m3','approval-orders','--write'],0).result
+  t.after(() => rmSync(orders.folder,{recursive:true,force:true}))
+  assert.deepEqual(orders.cases.map(c => c.expect.writes),[1,0,1])
+})
+
+// M3 #39. Even a sample with no project files must keep its inputs, event order and mutation.
+test('m3 seed reproduces all six complete scenarios through lg', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-m3-test-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  const { samples } = JSON.parse(readFileSync(join(root,'tests/m3/samples.json'),'utf8'))
+  assert.equal(samples.length,6)
+  for (const sample of samples) {
+    const { result } = cli(dir,['data','seed','m3',sample.id,'--write'],0)
+    assert.equal(dirname(result.folder),resolve(tmpdir()))
+    t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+    assert.equal(result.manifest,'sample.json',sample.id)
+    assert.deepEqual(JSON.parse(readFileSync(join(result.folder,result.manifest),'utf8')),sample)
+    assert.deepEqual(result.files,Object.keys(sample.given.files || {}))
+    for (const name of result.files)
+      assert.equal(readFileSync(join(result.folder,name),'utf8'),sample.given.files[name])
+  }
+  assert.deepEqual(readdirSync(dir),[])
+})

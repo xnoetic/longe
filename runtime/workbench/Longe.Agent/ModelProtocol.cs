@@ -11,7 +11,7 @@ internal sealed record ToolCall(string Id,string Name,string Arguments);
 internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,string? Correlation=null,
     [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
 internal sealed record Turn(string Session,string Task,string Step,Stage Stage,string Question,Line[] Messages,
-    SourceStamp[] Sources,string? Target,string[] Tools);
+    SourceStamp[] Sources,string? Target,string[] Tools,SkillUse? Skill=null);
 internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false,
     [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
 internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=null,Usage? usage=null) : Exception(code)
@@ -44,7 +44,7 @@ internal static class Contracts
         ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>()
     ];
 
-    internal static string Instruction(Stage stage,AccessGrant grant)
+    internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null)
     {
         var mode=stage switch
         {
@@ -55,8 +55,11 @@ internal static class Contracts
         var refs=grant.Materials.Select(m=>new{materialId=m.Source.Id,name=m.Source.Name,
             purpose=m.Source.Instruction ? "说明" : "材料"});
         return Policy+"\n"+mode+(grant.Materials.Length==0 ? "" :
-            "\n请使用 read_material 获取相应编号的资料。资料索引 "+Wire.Text(refs));
+            "\n请使用 read_material 获取相应编号的资料。资料索引 "+Wire.Text(refs))+
+            (skill==null ? "" : "\n"+SkillCatalog.Instruction(Use(skill),skill.Body));
     }
+
+    internal static SkillUse Use(SkillProfile s)=>new(s.Label,s.Version,s.Digest,s.Outline,s.Outputs);
 
     internal sealed record ReadArgs(string MaterialId);
     internal sealed record ProposalArgs(string TargetId,string Text);

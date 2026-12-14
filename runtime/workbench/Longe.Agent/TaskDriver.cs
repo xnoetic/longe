@@ -9,7 +9,8 @@ public sealed partial class AgentDesk
         internal TaskCompletionSource<bool> Answer { get; }=new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,string question,bool write,string editor)
+    private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,string question,bool write,string editor,
+        SkillProfile? skill=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -18,7 +19,10 @@ public sealed partial class AgentDesk
         internal readonly string Question=question;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
-        internal Stage Stage=write ? Stage.Plan : Stage.Answer;
+        internal readonly SkillProfile? Skill=skill;
+        // R-13. Offline skills only explain the manual steps, even with a preselected target.
+        // Keep the original write flag for permission and revocation checks.
+        internal Stage Stage=write && (skill==null || model.Profile.External) ? Stage.Plan : Stage.Answer;
         internal readonly List<Line> Messages=[];
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;
@@ -29,9 +33,9 @@ public sealed partial class AgentDesk
         internal bool ReceivedEvidence;
         internal readonly HashSet<string> PendingTools=new(StringComparer.Ordinal);
         internal Turn NextTurn()=>new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant)),..Messages],
+            [new("system",Contracts.Instruction(Stage,Grant,Skill)),..Messages],
             Grant.Materials.Select(m=>m.Source).ToArray(),Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant));
+            Contracts.Tools(Stage,Grant),Skill==null ? null : Contracts.Use(Skill));
     }
 
     private static void SetHistory(Job job,HistoryItem[] rows)

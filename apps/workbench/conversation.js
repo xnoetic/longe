@@ -61,6 +61,7 @@ function renderEvent(entry){
   else if(type==='answer'||type==='plan')block.append(markdown(e.text))
   else if(e.text)block.append(node('pre',e.text))
   else return
+  if(e.kind==='accepted'&&e.skill)block.append(skillNote(e.skill))
   const host=$('record')
   host.append(block)
   if(type==='user'){

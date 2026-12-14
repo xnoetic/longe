@@ -98,11 +98,13 @@ SOFTWARE.
         </div>
         <div id="composer">
           <div id="sourceInfo" hidden></div>
+          <div id="skillInfo" hidden><div id="skillLines"></div><button id="clearSkill" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
           <textarea id="input" spellcheck="false" rows="2" maxlength="32000" aria-label="任务内容" placeholder="描述你想要完成的任务，/ 调用指令，@ 文件或对话"></textarea>
           <div id="suggestions" role="listbox" aria-label="可用操作" hidden></div>
           <div class="row" id="buttons">
             <button id="add" aria-haspopup="menu" aria-label="添加文件或调用指令" title="添加文件或调用指令"><i data-icon="plus"></i></button>
             <button id="materials" title="选择材料" aria-label="选择材料"><i data-icon="paperclip"></i></button>
+            <button id="design" aria-haspopup="dialog" aria-pressed="false" aria-label="语义设计" title="选择语义设计动作"><i data-icon="design"></i><span>语义设计</span></button>
             <button id="permissions" aria-label="访问模式" aria-haspopup="menu"><i data-icon="shield"></i><span id="mode">仅可查看</span><i data-icon="down"></i></button>
             <label id="writeLabel" class="row" hidden><input type="checkbox" id="write">起草文档</label>
             <button id="model" aria-label="选择模型" title="选择模型和交接内容"><span id="label"></span><i data-icon="down"></i></button>
@@ -137,6 +139,11 @@ SOFTWARE.
 <div id="menu" popover role="menu" aria-label="操作"></div>
 <dialog id="organizer" aria-labelledby="organizerTitle"><h2 id="organizerTitle"></h2><div id="organizerContent"></div><div id="organizerActions" class="row"></div></dialog>
 <div id="toast" hidden role="status"></div>
+<dialog id="designer" aria-labelledby="designTitle">
+  <div class="row between"><h2 id="designTitle">语义设计</h2><button id="closeDesign">关闭</button></div>
+  <p>只在这次发送时使用。方法不授予读写权限，未经批准不会写入文件。</p>
+  <div id="skills" role="group" aria-labelledby="designTitle"></div>
+</dialog>
 <dialog id="switcher" aria-labelledby="sessionsTitle">
   <div class="row between"><h2 id="sessionsTitle">工作台教程</h2><button id="close">关闭</button></div>
   <div class="lesson">
@@ -157,6 +164,7 @@ SOFTWARE.
 /* @conversation.js */
 /* @navigation.js */
 /* @controls.js */
+/* @skills.js */
 /* @workbench.js */
 </script>
 </body>

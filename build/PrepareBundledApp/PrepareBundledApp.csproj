@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../host/Longe.Core/Longe.Core.csproj" />
+    <ProjectReference Include="../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
   </ItemGroup>
 </Project>

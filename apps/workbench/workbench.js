@@ -80,6 +80,7 @@ function actions(){
   $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
   $('materials').disabled=locked||state.readOnly||!!pending
+  $('clearSkill').disabled=$('design').disabled=locked||state.readOnly||state.busy||!!pending
   $('compact').disabled=locked||state.readOnly||state.busy||!!pending
   $('confirm').disabled=locked||!!pending
   $('permissions').disabled=$('add').disabled=$('chooseProject').disabled=locked||state.readOnly||!!pending
@@ -112,6 +113,7 @@ function render(){
     $('sourceInfo').hidden=!tags.length
     render.stamp=stamp
   }
+  renderSkill()
   $('intro').hidden=$('scope').hidden=has
   $('tabs').hidden=$('thread').hidden=first
   document.body.classList.toggle('newSession',first)
@@ -156,6 +158,7 @@ function render(){
 function blank() {
   state={title:'新会话',model:'',label:'选择模型',sources:[],unresolved:[],available:[]}
   session=null
+  skill=null
   Longe.clear?.()
   render()
   resize()
@@ -194,6 +197,11 @@ function sync(initial){
     while(true){
       data=data||await call('snapshot',{session:selected,after:through})
       if(session!==selected||aborted)return
+      // S-20, R-14. Ordinary chat needs no catalogue, even when replaying a long conversation.
+      if(!catalog&&data.history.some(entry=>entry.item.skill)){
+        await loadSkills().catch(()=>{})
+        if(session!==selected||aborted)return
+      }
       state=data
       if(data.toolSchemas)schemas=data.toolSchemas
       for(const entry of data.history){events.push(entry);renderEvent(entry)}
@@ -276,6 +284,8 @@ async function settled(result){
   if(!pending||pending.request!==result.request)return
   const matched=pending
   pending=null
+  // R-13. A direct receipt and a lookup of this exact request consume the same choice.
+  if(result.state==='accepted'&&matched.skill)pick(null)
   hide()
   await fresh()
   if(result.state==='accepted' && !dirty && input.value===matched.text){
@@ -304,14 +314,18 @@ async function send(){
     }
     pinned=true
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
-      model:state.model,text:input.value,write:$('write').checked}
-    const response=await call('submit',pending)
-    await settled(response)
+      model:state.model,text:input.value,write:$('write').checked,
+      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null}
+    await settled(await call('submit',pending))
   } catch(e){
     if(pending){
       try{ if(!await call('pending',{session}))pending=null }catch{}
     }
     if(pending)unsure()
+    else if(e?.message==='STALE'&&skill){
+      await loadSkills()
+      alertBox(skill?msg(e):'技能目录已更新，请重新选择语义设计。草稿已保留。')
+    }
     else alertBox(msg(e))
   } finally{
     sending=false
@@ -364,6 +378,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     through=version=0
     listed=null
     input.value=''
+    skill=null
     closeSuggestions()
     if($('organizer').open)$('organizer').close()
     if(!$('sidebar').hidden)closePanel()
@@ -469,6 +484,9 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences}})=>gu
 })())
 click('model',()=>present('model'))
 click('materials',()=>present('materials'))
+click('design',designer)
+click('closeDesign',()=>$('designer').close())
+click('clearSkill',()=>{pick(null);input.focus({preventScroll:true})})
 click('latest',latest)
 click('hideError',hide)
 click('send',send)
@@ -487,6 +505,9 @@ Longe.signal.addEventListener('abort',()=>{
   clearTimeout(timer)
   clearTimeout(saveTimer)
   if($('switcher').open)$('switcher').close()
+  if($('designer').open)$('designer').close()
+  catalog=skill=null
+  renderSkill()
   input.readOnly=true
   for(const b of document.querySelectorAll('button'))b.disabled=true
   if(state)$('phase').textContent='已停止 · 未保存的内容可以复制'
