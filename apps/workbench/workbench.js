@@ -6,7 +6,7 @@ const phases={accepted:'已受理',running:'运行中',waiting:'等待你的决�
 const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'项目与当前会话不一致，请在对应项目下新建会话。',BAD_INPUT:'请核对输入。',DRAFT_CHANGED:'另一个窗口已修改草稿，已保留当前输入。',BUSY:'会话正在执行任务。',
   CHANGED:'材料或目标文件已变化。请重新选择并核对版本。',CAPACITY:'可用容量不足。请缩小材料范围或选择可用的模型。',
   LIMIT:'内容超出可用范围。',NO_EDITOR:'请先启用文档编辑并选择目标。',DENIED:'授权已失效，请重新打开应用。',
-  OFFLINE:'连接已中断。请从应用管理检查本机服务。',NO_ROUTE:'请在「材料」或「模型」中确认发送范围。',
+  OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在「材料」或「模型」中确认发送范围。',
   NO_SAVING:'目前没有可进一步压缩的内容。原记录已保留。',TOOL_OPEN:'还有工具结果待核对。',
   NO_PROPOSAL:'模型没有提交可供审阅的文档，未写入文件。请核对要求后重试。',
   NO_EVIDENCE:'模型没有读取所需材料，已停止起草。',NO_CREDENTIAL:'请先到「模型」设置连接。',
