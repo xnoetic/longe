@@ -1,0 +1,149 @@
+namespace Longe.Agent;
+
+// R-4, R-12. These edits share the journal's optimistic version, never its authority.
+// In particular this channel cannot grant files, issue a request or change a destination.
+internal sealed record OrganizeInput(string Session,long Expected,string Action,string? Text=null,long? At=null);
+internal sealed record ForkInput(string Session,long Expected,string Child,long? Through=null);
+internal sealed record SearchInput(string Query,int Tag=0);
+internal sealed record ReferenceInput(string Session,string Source);
+internal sealed record ProjectLink(string Session,string Root,long Expected);
+internal sealed record MaterialRef(string Session,string Revision,string Id);
+
+public sealed partial class AgentDesk
+{
+    private object Organize(OrganizeInput input)
+    {
+        var s=log.Read(input.Session);
+        Fresh(s,input.Expected);
+        if (s.Archived && input.Action!="restore") throw new DeskError("READ_ONLY");
+        var text=input.Text==null ? "" : Wire.Plain(input.Text,input.Action=="feedback"?2000:128).Trim();
+        if (text.Any(c=>char.IsControl(c) && !(input.Action=="feedback" && c is '\n' or '\r' or '\t'))) throw new DeskError("BAD_INPUT");
+        Note change=input.Action switch
+        {
+            "feedback" when text.Length>0=>new("feedback",text),
+            "rename" when text.Length>0=>new("rename",text),
+            "pin" or "unpin" or "read" or "unread"=>new(input.Action),
+            "archive" when !s.Archived && (s.Busy || active.ContainsKey(s.Id))=>throw new DeskError("BUSY"),
+            "archive" when !s.Archived=>new("archive"),
+            "restore" when s.Archived=>new("restore"),
+            "projectName" when s.Workspace!="" && text.Length>0=>new("projectName",text),
+            "ungroup" or "group" when s.Workspace!=""=>new(input.Action),
+            "rating" when (text is "up" or "down" or "clear") && input.At is long index &&
+                index>=1 && index<=s.Seq && s.Events[(int)index-1].Item.Kind is "answer" or "plan"
+                =>new("rating",text,References:[index]),
+            _=>throw new DeskError("BAD_INPUT")
+        };
+        log.Append(s,change);
+        if (input.Action=="archive") access.Remove(s.Id);
+        return new {s.Seq};
+    }
+
+    private object Fork(ForkInput input)
+    {
+        var source=log.Read(input.Session);
+        Fresh(source,input.Expected);
+        if (source.Archived) throw new DeskError("READ_ONLY");
+        long boundary=input.Through ?? source.Events.LastOrDefault(Conversation.Ended)?.Seq ??
+            throw new DeskError("NO_TURN");
+        var child=log.Fork(source,input.Child,boundary);
+        return new {session=child.Id,child.Seq};
+    }
+
+    // Search visible local history only. A previous unsent edit must not return as a result.
+    private object Search(SearchInput input)
+    {
+        var term=Wire.Plain(input.Query,160).Trim();
+        var matches=new List<object>();
+        bool Match(string? text)=>text?.Contains(term,StringComparison.OrdinalIgnoreCase)==true;
+        foreach (var id in log.List())
+        {
+            Conversation s;
+            try { s=log.Read(id); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError or
+                System.Text.Json.JsonException) { continue; }
+            if (s.Tutorial) continue;
+            var hit=s.Events.LastOrDefault(e=>(e.Item.Kind is "accepted" or "answer" or "plan" or
+                "summary" or "receipt" or "published") && Match(e.Item.Text));
+            if (hit==null && !Match(s.ListTitle) && !Match(s.Draft) && !Match(s.Project)) continue;
+            matches.Add(new {session=id,at=hit?.Seq});
+        }
+        return new {matches,input.Tag};
+    }
+
+    // S-12. Only the user's deliberate, local insertion into a draft can cross
+    // conversations. The app chooses the exact excerpt; no live grant follows it.
+    private object Reference(ReferenceInput input)
+    {
+        var source=log.Read(input.Source);
+        var current=log.Read(input.Session);
+        if (source.Tutorial!=current.Tutorial || source.Workspace!=current.Workspace ||
+            source.Archived || source.ReadOnly || current.Archived || current.ReadOnly)
+            throw new DeskError("DENIED");
+        return new {source.Title,items=ContextView.Candidates(source)
+            .Where(r=>r.Kind is "answer" or "accepted" or "plan").TakeLast(24)};
+    }
+
+    // S-1. The owner can bind a folder without previewing or sending any contents.
+    private object LinkProject(ProjectLink input)
+    {
+        var s=log.Read(input.Session);
+        Fresh(s,input.Expected);
+        Idle(s);
+        if (s.Tutorial || s.Workspace.Length!=0) throw new DeskError("WORKSPACE");
+        var root=ProjectSelection.Prepare(new(s.Id,input.Root,[]),s.Model,"",Now);
+        var view=View(s);
+        log.Append(s,new Note("project",Workspace:root.Workspace,Project:Path.GetFileName(root.Root),
+            Links:ProjectLinks(root)));
+        view.Grant=view.Grant with {Workspace=s.Workspace,Revision=Wire.Id()};
+        view.Selection=null;
+        projectRoots[s.Workspace]=(root.Root,false);
+        return new {s.Seq};
+    }
+
+    // Only the trusted chooser can recover a just-picked directory. It is never persisted.
+    private readonly Dictionary<string,(string Root,bool Tutorial)> projectRoots=[];
+
+    // Compare only explicit selections in this owner scope. No discovery, path lookup or
+    // file access. Only relationships between project identities enter the journal.
+    private ProjectRelation[]? ProjectLinks(ProjectSelection selected)
+    {
+        var id=selected.Workspace;
+        var path=selected.Root;
+        var slash=Path.DirectorySeparatorChar;
+        List<ProjectRelation> links=[];
+        foreach (var (other,known) in projectRoots)
+        {
+            if (known.Tutorial || other==id) continue;
+            var parent=path.StartsWith(known.Root+slash,StringComparison.Ordinal);
+            if (!parent && !known.Root.StartsWith(path+slash,StringComparison.Ordinal)) continue;
+            int distance=Math.Abs(path.Count(c=>c==slash)-known.Root.Count(c=>c==slash));
+            links.Add(parent ? new(other,id,distance) : new(id,other,distance));
+        }
+        return links.Count==0 ? null : links.ToArray();
+    }
+
+    private object CurrentFolder(SessionInput input)
+    {
+        var s=log.Read(input.Session);
+        if (!projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial!=s.Tutorial) return new {};
+        var root=known.Root;
+        try
+        {
+            ProjectSelection.Prepare(new(s.Id,root,[]),s.Model,s.Workspace,Now);
+            return new {root};
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError)
+        { projectRoots.Remove(s.Workspace);return new {}; }
+    }
+
+    // R-5. Reading from a preview is not a grant. Only return the explicitly selected
+    // paragraphs, and recheck the version of the original before delivery.
+    private object ViewMaterial(MaterialRef input)
+    {
+        var s=log.Read(input.Session);
+        var grant=View(s).Grant;
+        if (grant.Revision!=input.Revision || s.Archived) throw new DeskError("STALE");
+        var material=grant.Read(Wire.RequireId(input.Id));
+        return new {material.Source,material.Text};
+    }
+}

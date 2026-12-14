@@ -6,7 +6,7 @@
 
 ## 1. 这个项目是什么
 
-Longe 是从统一签名包分发应用的桌面产品。M1 默认打开应用管理。M2 才提供 Agent 工作台。参阅[全局规划](docs/global-plan.md)和[项目裁定](semantics/decisions.md)。
+Longe 是从统一签名包分发应用的桌面产品。M1 提供独立的应用管理。M2 默认打开预装的 Agent 工作台，停用、卸载或故障时回到应用管理。参阅[全局规划](docs/global-plan.md)和[项目裁定](semantics/decisions.md)。
 
 本项目基于 xp（XNoetic Platform，`xnoetic/xnoetic-platform`）开发，立项时对应 xp 提交 `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04`。XP 提供源代码和方法，复制进来的资源由本仓库独立维护。
 

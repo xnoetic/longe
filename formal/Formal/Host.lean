@@ -28,6 +28,26 @@ def startup : Option Slot → String
   | some _ => "management"
   | none => "diagnostics"
 
+-- R-1/R-9, D-27. The Longe launcher is distinct from Host startup and the
+-- read-only management entry. "prepare" authorizes only the normal trial flow.
+def home (s : Option Slot) (trusted running : Bool) : String :=
+  match s, trusted, running with
+  | some .fresh, true, false => "prepare"
+  | some .active, true, true => "open"
+  | _, _, _ => "management"
+
+theorem preparation_requires_fresh (s : Option Slot) (trusted running : Bool)
+    (h : home s trusted running = "prepare") :
+    s = some .fresh ∧ trusted = true ∧ running = false := by
+  cases s with
+  | none => simp [home] at h
+  | some x => cases x <;> cases trusted <;> cases running <;> simp_all [home]
+
+theorem home_preserves_owner_choice (trusted running : Bool) :
+    home (some .disabled) trusted running = "management" ∧
+    home (some .removed) trusted running = "management" := by
+  exact ⟨rfl, rfl⟩
+
 def eligible (identity signature digest compatible ready : Bool) : Bool :=
   identity && signature && digest && compatible && ready
 

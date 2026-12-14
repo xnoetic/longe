@@ -155,7 +155,7 @@ internal sealed class DocumentService(string store,string identity,TimeProvider 
     // Called only on an explicit recovery action, never from a history query.
     internal void Reconcile(Journal log,Conversation session)
     {
-        foreach (var record in session.Events.Where(e=>e.Item.Document!=null)
+        foreach (var record in session.OwnEvents.Where(e=>e.Item.Document!=null)
             .GroupBy(e=>e.Item.Document!.Id).Select(g=>g.Last().Item).ToArray())
         {
             var fact=record.Document!;

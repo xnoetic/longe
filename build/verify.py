@@ -80,12 +80,15 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 89)
+    passed = check_trx("host.trx", 96)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
     if sum(row.attrib["testName"].startswith("Longe.Host.Tests.ProjectPickerTests.") for row in records) < 12:
         raise ValueError("Missing desktop chooser contract cases")
     binding = {row.attrib["testName"] for row in records
                if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
+    if sum(".D27_RetiredIdentityCanOnlyExportItsOwnHistory" in row.attrib["testName"]
+           for row in records) != 3:
+        raise ValueError("Missing D-27 archive or preinstall choices")
     if len(binding) < 5:
         raise ValueError("Missing A-33 injected service identity cases")
     required = {"T16_UpgradeAndReinstallKeepWorkButNeverCarryAuthorityAcrossLeases",
@@ -108,12 +111,14 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 395)
+    passed = check_trx("workbench.trx", 405)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
+    if sum(".ClassicTests.D28_" in name for name in names) < 8:
+        raise ValueError("Missing D-28 session or trajectory cases")
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
-                  "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests"):
+                  "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests", "NavigationTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -153,7 +158,7 @@ def formal():
     run(["bash","formal/gate/formal-gate.sh"], env=env)
     vectors = (ROOT / "formal/vectors/host-vectors.json").read_bytes()
     count = len(json.loads(vectors)["vectors"])
-    if count != 405:
+    if count != 429:
         raise ValueError("Incomplete Longe vector coverage")
     cases = ET.parse(output("model.trx")).findall(".//{*}UnitTestResult")
     replayed = [r for r in cases if "HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
@@ -196,7 +201,7 @@ def browser():
         raise
     run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml",
          "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json",
-         "workbench-competition.json","workbench-revocation.json"])
+         "workbench-competition.json","workbench-revocation.json","workbench-classic.json"])
     # S-6 / A-32, A-34. The help detail checks start their own Host. Run them alone, after the
     # larger suites, on the Host built above. Without the flag their launcher would rebuild it.
     run(["node","--test","--test-reporter=junit",
@@ -206,7 +211,11 @@ def browser():
     help_detail = len(list(ET.parse(output("help-detail.xml")).iter("testcase")))
     if help_detail < 2:
         raise ValueError("Missing help detail checks")
-    for name in ("agent-start-1024","agent-review-702","agent-declined-702","agent-mobile-390",
+    for name in ("agent-classic-blank","agent-classic-projects","agent-classic-tree","agent-classic-dark",
+                 "agent-classic-two-turns","agent-classic-tool","agent-classic-trajectory","agent-classic-request",
+                 "agent-classic-search","agent-classic-inspect-390","agent-classic-details","agent-classic-replay-chat",
+                 "agent-classic-replay-call","agent-home-1440","agent-apps-menu","agent-projects-1024","agent-preferences",
+                 "agent-home-390","agent-projects-390","agent-start-1024","agent-review-702","agent-declined-702","agent-mobile-390",
                  "agent-published-1024","agent-reading-702","workspace-library-1440","workspace-pages-820",
                  "workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
                  "workspace-reversed-1440","workspace-focus-1440","workspace-pair-1120",
@@ -220,6 +229,13 @@ def browser():
     evidence = json.loads(output("entry.json").read_bytes())
     evidence["helpDetail"] = help_detail
     evidence["workbench"] = json.loads(output("workbench.json").read_bytes())
+    classic = json.loads(output("workbench-classic.json").read_bytes())
+    if (type(classic.get("requests")) is not int or classic["requests"] < 2 or
+            any(classic.get(key) != value for key, value in
+                {"turns":2,"receipts":1,"externalRequests":0,"observedAfterRestart":True,
+                 "inheritedTurns":1,"inheritedGrants":0}.items())):
+        raise ValueError("Missing classic trajectory, receipt or fork evidence")
+    evidence["workbench"]["classic"] = classic
     cycles = json.loads(output("workbench-cycles.json").read_bytes())
     stream = json.loads(output("workbench-stream.json").read_bytes())
     void = json.loads(output("workbench-void.json").read_bytes())
@@ -254,9 +270,13 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",10)):
+    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",15)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
+    for prefix, count in (("D-27 /", 2), ("D-28 /", 2)):
+        if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
+               for case in cases) < count:
+            raise ValueError("Missing workbench entry evidence for " + prefix)
     evidence["workbench"]["cycles"] = cycles["opens"]
     evidence["workbench"]["afterClose"] = {k: cycles[k] for k in ("documents", "listeners", "nodes", "heap")}
     timings = sorted(cycles["openMs"])
@@ -280,7 +300,7 @@ def browser():
     if any(layout.get(k) != val for k,val in workspace_checks.items()):
         raise ValueError("Incomplete workspace evidence")
     expected = {"hostSha256": steps["host-build"]["evidence"]["hostSha256"],
-                "platform":sys.platform,"appVersion":"1.0.0","launchers":["Longe","应用管理"],
+                "platform":sys.platform,"appVersion":"1.0.0","launchers":["应用管理","Longe"],"preinstalled":True,
                 "noProject":True,"emptyAfterCancel":True,"installReceipts":1,"externalRequests":0,
                 "preservedDisabled":True,"restoredAfterEnable":True,"physicalCheck":False,"nativeOpener":False}
     if (any(prepared.get(key) != val for key,val in expected.items())
@@ -308,7 +328,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 15):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 21):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence

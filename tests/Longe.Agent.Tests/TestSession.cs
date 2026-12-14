@@ -30,7 +30,7 @@ internal sealed class TestSession : IAsyncDisposable
         Desk=new(App,adapters ?? [new PracticeModel(),new PracticeModel(true)],clock,
             journal:new Journal(Store,App.Identity,clock){Fault=logFault},
             effects:new DocumentService(Path.Combine(Store,"effects"),App.Identity,clock){Fault=docFault},catalog:catalog);
-        Call("create",new {session=Id});
+        Call("create",new {session=Id,tutorial=true});
     }
     internal JsonElement Call(string operation,object value,bool owner=false)=>
         (JsonElement)Desk.Invoke(operation,JsonSerializer.SerializeToElement(value,Wire.Json),owner);

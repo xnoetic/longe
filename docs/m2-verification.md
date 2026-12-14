@@ -2,7 +2,7 @@
 
 [从桌面开始](agent.md) · [场景进度](../semantics/workbench/progress.md) · [19 组判据](../semantics/workbench/06-acceptance.md) · [对照与差异](workbench-reference.md) · [交付检查 #32](https://github.com/xnoetic/longe/issues/32)
 
-先从「应用管理 → 随附应用」安装 Agent 工作台。首次操作可用「试做会议室任务」，不需要模型账号。用实际文件、来源、回执、授权边界和重启后的记录判断结果。合成练习、真实推理、设备现场分别验收。
+从「Longe」直接打开预装工作台。新档案不需手动安装，也不能自动开通材料、编辑或模型权限。先按[经典模式清单](workbench-classic.md)核对普通工作流。离线练习只从「教程 → 开始练习」进入。合成练习、真实推理、设备现场分别验收。
 
 ## 看一项工作能否完成
 
@@ -10,7 +10,8 @@
 2. 先查看生效决议和来源。缺决议时应追问。要求留空时 10:09 仍不能预约，10:10 可以。留空为零时 10:00 即可。核对本次实际决议编号。
 3. 启用文档编辑后确认计划，再审阅原件、目标、换行和拟写的全文。先拒绝，核对文件未变。重提并批准一次，从回执打开文档，与获批字节逐一比较。用另一窗口停用，旧窗口的批准应失效。
 4. 重启、重新启用，在原会话选「交接复核」，只交接该计划。复查决议编号和起始时间。未选的材料和授权不能交给下一模型。该练习使用两个本机脚本。用户主动卸载后，仍可从应用管理导出历史，重启不自动装回。
-5. 在「帮助」首屏切换「Agent 工作台」和「语义设计」，分别进入「查看详细帮助」。核对工作台说明和术语练习，按 Escape 返回后草稿仍在。示意动效不替代实际任务。
+5. 开启「显示教程」后，在「帮助」首屏切换「Agent 工作台」和「语义设计」，分别进入「查看详细帮助」。核对工作台说明和术语练习，按 Escape 返回后草稿仍在。示意动效不替代实际任务。
+6. 关闭「设置 → 显示教程」，换窗口、重启并再开帮助，不应有会议室内容。关闭练习不会删除记录。重新打开设置，确认用户可以主动找回练习。
 
 ## 本机复验
 
@@ -31,11 +32,11 @@ LONGE_FORMAL_REPORT="$PWD/artifacts/verification/model.trx" bash formal/gate/for
 python3 -B build/check-python.py build/tests 'test_*.py' artifacts/verification/workbench-sources.json
 npm ci --prefix tests/browser --prefer-offline --ignore-scripts --no-audit --no-fund
 node --test --test-concurrency=1 --test-reporter=junit --test-reporter-destination=artifacts/verification/desktop-paths.xml tests/browser/entry.test.mjs tests/browser/help-detail.test.mjs tests/browser/workbench.test.mjs tests/browser/loopback.test.mjs
-python3 -B build/check-results.py desktop-paths.xml entry.json layout.json workbench.json workbench-stream.json workbench-void.json workbench-competition.json workbench-revocation.json workbench-cycles.json
+python3 -B build/check-results.py desktop-paths.xml entry.json layout.json workbench.json workbench-stream.json workbench-void.json workbench-competition.json workbench-revocation.json workbench-cycles.json workbench-classic.json
 python3 -B build/workbench_evidence.py
 ```
 
-本机结果只留在 `artifacts/verification/`。每次复测按候选分别归档，保留首次失败、环境、命令、退出码、耗时、通过与跳过的范围。统一结果见 `result.json`。核对 `revision`、`dirty`、系统及架构，再查 `host-build` 的 `candidate` 和 `m2-evidence`。后者记录 18 组离线场景对应的具名测试、报告摘要、工具版本及未做的真实任务。分项输出 `desktop-paths.xml` 含 21 条。统一入口把同一批检查分别写入 `browser.xml`（16 条，其中入口 6 条、工作台 10 条）、`help-detail.xml`（2 条）和 `loopback.xml`（3 条）。两处是同一批检查，不相加。
+本机结果只留在 `artifacts/verification/`。每次复测按候选分别归档，保留首次失败、环境、命令、退出码、耗时、通过与跳过的范围。统一结果见 `result.json`。核对 `revision`、`dirty`、系统及架构，再查 `host-build` 的 `candidate` 和 `m2-evidence`。后者记录 18 组离线场景对应的具名测试、报告摘要、工具版本及未做的真实任务。分项输出 `desktop-paths.xml` 含 26 条。统一入口把同一批检查分别写入 `browser.xml`（21 条，其中入口 6 条、工作台 15 条）、`help-detail.xml`（2 条）和 `loopback.xml`（3 条）。两处是同一批检查，不相加。
 
 | 主线 | 本地检查 | 独立复核 |
 | --- | --- | --- |
@@ -43,7 +44,7 @@ python3 -B build/workbench_evidence.py
 | F-2 持续工作 | [任务驱动](../runtime/workbench/Longe.Agent/TaskDriver.cs)、[换模与长会话](../tests/Longe.Agent.Tests/ContextTests.cs) | 三条百轮对话，每 20 轮重连。真实模型另验 |
 | F-3 边界 | [材料](../runtime/workbench/Longe.Agent/ProjectFiles.cs)、[文档](../tests/Longe.Agent.Tests/DocumentTests.cs) | 对比文件字节、旧代次、审批顺序、撤权与受限信息。外部进程、文件系统持久性仍受平台能力限制 |
 | F-4 可恢复 | [240 组次序](../tests/Longe.Agent.Tests/OrderingTests.cs)、[11 处进程中断](../tests/Longe.Agent.Tests/CrashTests.cs) | 两次冷恢复不得重复发布。未知结果只按原号查，不凭内容相同断言成功 |
-| F-5 可复核 | [模型与回放](../formal/README.md)、[来源与 A01–A14](workbench-reference.md)、[证据校验](../build/workbench_evidence.py) | 636 条工作台向量与 405 条 Host 向量分列。模型仅覆盖声明的性质，不证明操作系统原语 |
+| F-5 可复核 | [模型与回放](../formal/README.md)、[来源与 A01–A14](workbench-reference.md)、[证据校验](../build/workbench_evidence.py) | 636 条工作台向量与 429 条 Host 向量（含 D-27 的 24 个启动组合）分列。模型仅覆盖声明的性质，不证明操作系统原语 |
 
 ## 联网模型另行验收
 

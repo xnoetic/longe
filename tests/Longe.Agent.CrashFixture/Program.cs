@@ -39,7 +39,7 @@ public static class Probe
         JsonElement Call(string op,object value,bool trusted=false)=>
             (JsonElement)desk.Invoke(op,JsonSerializer.SerializeToElement(value,Wire.Json),trusted);
         File.WriteAllText(Path.Combine(root,"rule.md"),"合成材料");
-        Call("create",new SessionInput(sid));
+        Call("create",new CreateInput(sid,Tutorial:true));
         var e=Call("editor",new EditorInput("install",""),true);
         Call("editor",new EditorInput("enable",e.GetProperty("revision").GetString()),true);
         var select=Call("select",new ProjectInput(sid,root,["rule.md"],"result.md"),true);

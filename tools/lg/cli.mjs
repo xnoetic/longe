@@ -74,14 +74,15 @@ async function run() {
   if (cmd === 'data') return reply('OK',seed())
   if (cmd === 'down') return reply('OK', await stop())
   if (cmd === 'reset') return reply('OK', await reset())
+  const entry = flags.has('--apps') ? '/apps' : '/apps?home'
   if (cmd === 'up') {
     const result = await start()
-    if (flags.has('--open')) await openApp('/apps', await connect())
+    if (flags.has('--open')) await openApp(entry, await connect())
     return reply('OK', result, 0, './lg login --open --write')
   }
   const session = await connect()
   if (cmd === 'login' && flags.has('--open'))
-    return reply('OK', await openApp('/apps', session))
+    return reply('OK', await openApp(entry, session))
   if (cmd === 'why') {
     const state = await session.api('/api/state')
     if (!['install','upgrade','disable','enable','restore','reinstall','uninstall'].includes(arg))

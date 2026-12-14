@@ -11,7 +11,7 @@ python3 -B build/review-m3.py --legacy ../longe-legacy --xp ../xnoetic-platform
 
 ## 旧仓 Longe.Skill 的去留
 
-旧仓以 MIT 发布。`Longe.Skill` 引用 Cordis、AgentLoop、Core.Tools、Session.Projection 和 YamlDotNet，面向「模型按需调用技能」和「从项目、用户目录发现技能」。M3 的 R-12 规定技能只由用户选择，只取随工作台签名交付的目录，所以多数部件不迁入，只沿用其中的判定和反例。
+旧仓以 MIT 发布。`Longe.Skill` 引用 Cordis、AgentLoop、Core.Tools、Session.Projection 和 YamlDotNet，面向「模型按需调用技能」和「从项目、用户目录发现技能」。M3 的 R-13 规定技能只由用户选择，只取随工作台签名交付的目录，所以多数部件不迁入，只沿用其中的判定和反例。
 
 | 旧文件 | 做什么 | 去留 | 理由 |
 | --- | --- | --- | --- |
@@ -19,8 +19,8 @@ python3 -B build/review-m3.py --legacy ../longe-legacy --xp ../xnoetic-platform
 | `ScopedSkillRuntimeCatalogTests.cs` | 撤销与在途刷新竞争、可见性失败不泄露上一主体 | 沿用反例 | 改写成[技能目录测试](../tests/Longe.Agent.Tests/SkillTests.cs)里「旧目录修订提交被拒」「重新装配后旧修订失效」两例。 |
 | `SkillDocument.cs` | 用 YamlDotNet 解析 frontmatter | 替换 | 随附技能由本仓审查，只需 `name`、`description`、`metadata.version` 三项。新解析器遇到其他结构就拒绝，不引入 YAML 依赖，也不执行模板或脚本。 |
 | `SkillModel.cs` | 错误码、调用策略（模型、用户、两者） | 沿用概念 | 只保留「仅用户调用」。错误统一走工作台已有的 `STALE`、`BAD_INPUT`。 |
-| `SkillHistory.cs` | 从会话日志读出成功加载的技能、修订和字节数 | 沿用思路 | R-13 把技能标识、版本、摘要和目录修订写进受理事件，不另存正文。重开只读这份记录。 |
-| `SkillPlugin.cs` | Cordis 插件，注册 `skill_get` 模型工具和目录事件 | 放弃 | 模型可见的技能工具会让模型自行触发技能，违反 R-12 的「普通对话不触发」。 |
+| `SkillHistory.cs` | 从会话日志读出成功加载的技能、修订和字节数 | 沿用思路 | R-14 把技能标识、版本、摘要和目录修订写进受理事件，不另存正文。重开只读这份记录。 |
+| `SkillPlugin.cs` | Cordis 插件，注册 `skill_get` 模型工具和目录事件 | 放弃 | 模型可见的技能工具会让模型自行触发技能，违反 R-13 的「普通对话不触发」。 |
 | `SkillRegistry.cs`、`SkillCatalogView.cs`、`SkillProjections.cs` | 按工作目录合并多层技能，保留 last-good | 放弃 | 只有一份签名目录，不需要层合并。last-good 会让失效目录继续展示。 |
 | `LocalSkillProvider.cs`、`LocalSkillConfig.cs` | 从项目、用户目录发现技能，用户根跟随符号链接 | 放弃 | 项目里的技能是不可信内容，跟随链接也违反工作台 R-5。#47 若开放用户自定义技能，另行审查。 |
 | `SkillTurnResources.cs`、`SkillContent.cs` | 每轮的支持资源令牌与正文快照 | 放弃 | 三项技能没有支持资源。正文作为系统说明的一部分随任务冻结。 |

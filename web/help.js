@@ -7,7 +7,8 @@ const reader = byId('helpReader'), reading = byId('helpReading'), chapters = byI
 const search = byId('helpSearch'), menu = byId('helpMenu'), outline = byId('helpOutline')
 const results = byId('helpResults'), matches = byId('helpMatches')
 const narrow = matchMedia('(max-width: 760px)')
-const topics = [...reading.querySelectorAll('article')]
+const allTopics = [...reading.querySelectorAll('article')]
+let topics = []
 const title = topic => topic.querySelector('h1')
 let current, headings, selectedTop
 
@@ -51,7 +52,7 @@ function goTo(heading) {
   mark(outline,Math.max(0,index),'location')
 }
 reading.addEventListener('scroll',() => {
-  if (reading.scrollTop === selectedTop) return
+  if (!headings || reading.scrollTop === selectedTop) return
   selectedTop = undefined
   const top = reading.getBoundingClientRect().top + 40
   const end = reading.scrollTop + reading.clientHeight >= reading.scrollHeight - 1
@@ -59,6 +60,7 @@ reading.addEventListener('scroll',() => {
   mark(outline,Math.max(0,index),'location')
 })
 function showTopic(topic, heading = title(topic)) {
+  if (!topics.includes(topic)) return
   reader.dataset.view = 'manual'
   toggleMenu(false)
   clearSearch()
@@ -88,12 +90,36 @@ function showTopic(topic, heading = title(topic)) {
   }
   goTo(heading)
 }
-for (const [i,topic] of topics.entries()) {
-  if (topic.dataset.group !== topics[i-1]?.dataset.group)
-    chapters.append(element('div',topic.dataset.group,'helpLabel'))
-  chapters.append(button(title(topic).textContent,() => showTopic(topic)))
+// D-27. Remove the opt-in lesson from the index, pager and search source together.
+const lesson=byId('guideLesson'), link=byId('lessonLink'), paragraph=link.parentElement
+function tutorialVisibility(show) {
+  if (topics.length && topics.includes(lesson)===show) return
+  const visible=reader.open && reader.dataset.view==='manual'
+  const selected=current
+  const query=search.value
+  topics=allTopics.filter(topic=>show || topic!==lesson)
+  if (show) paragraph.append(link)
+  else { link.remove();lesson.hidden=true }
+  current=null
+  chapters.replaceChildren()
+  for (const [i,topic] of topics.entries()) {
+    if (topic.dataset.group !== topics[i-1]?.dataset.group)
+      chapters.append(element('div',topic.dataset.group,'helpLabel'))
+    chapters.append(button(title(topic).textContent,() => showTopic(topic)))
+  }
+  byId('helpPager').replaceChildren()
+  matches.replaceChildren()
+  if (visible) {
+    showTopic(topics.includes(selected)?selected:byId('guideStart'))
+    if (query) { search.value=query;find();search.focus() }
+  }
 }
-for (const link of reading.querySelectorAll('[data-topic]')) link.onclick = () => showTopic(byId(link.dataset.topic))
+window.addEventListener('longe:preferences',event=>tutorialVisibility(event.detail.showTutorial))
+tutorialVisibility(document.documentElement.dataset.tutorial==='true')
+reading.addEventListener('click',event=>{
+  const target=event.target.closest('[data-topic]')
+  if (target) showTopic(byId(target.dataset.topic))
+})
 
 // Search the actual articles a section at a time, including the lead, with no second copy of the text.
 function addMatch(topic, heading, content, term) {
@@ -141,7 +167,7 @@ function find() {
   const count = matches.childElementCount
   byId('helpCount').textContent = count ? '找到 ' + count + ' 条结果' : '没有找到匹配的内容'
   if (!count) {
-    matches.append(element('p','试试更短的词，例如「安装」「导出」或「会议室」。'),
+    matches.append(element('p','试试更短的词，例如「安装」「导出」或「会话」。'),
       button('返回正文',() => showTopic(current)))
   }
   results.scrollTop = 0

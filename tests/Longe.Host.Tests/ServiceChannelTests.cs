@@ -118,10 +118,10 @@ public sealed partial class CenterScenarios
     {
         var expected = new (bool Owner, string Service, string Methods)[]
         {
-            (false, "sessions@1", "list create snapshot draft lookup"),
+            (false, "sessions@1", "list create snapshot draft lookup search organize fork reference"),
             (false, "agent@1", "submit void stop compress reconcile skills"),
             (true, "agent@1", "review decide"),
-            (true, "materials@1", "select grant revoke picker practice"),
+            (true, "materials@1", "select grant revoke picker practice project folder material"),
             (true, "documents@1", "editor publication"),
             (true, "models@1", "connection credential handoff route"),
         };

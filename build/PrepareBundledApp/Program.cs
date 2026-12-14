@@ -2,13 +2,35 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Longe.Core;
+using Longe.LocalStorage;
 using Longe.PluginArtifacts;
 
 // Development fixture only. The private part exists only in this process. Recreating a
 // fixture changes its publisher, so ordinary builds verify the existing archive instead.
 const string file="apps/development-catalog.json";
 const string folder="apps/workbench";
-var snapshot=await PluginArtifactArchive.ReadDirectoryAsync(folder);
+// D-28. Keep sources reviewable and deliver exactly the same two signed files.
+// Only named local modules are allowed. No runtime loader or extra sandbox origin.
+var source=await PluginArtifactArchive.ReadDirectoryAsync(folder);
+string[] modules=["workbench.css","trajectory.css","render.js","projection.js","trajectory.js",
+    "conversation.js","navigation.js","controls.js","skills.js","workbench.js"];
+var html=source.ReadText("index.html");
+if (source.Paths.Count!=modules.Length+2) throw new InvalidDataException("Unexpected workbench source.");
+foreach (var name in modules)
+{
+    var marker="/* @"+name+" */";
+    var module=source.ReadText(name);
+    if (html.Split(marker,StringSplitOptions.None).Length!=2 ||
+        module.Contains("</script",StringComparison.OrdinalIgnoreCase) ||
+        module.Contains("</style",StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Invalid inline module: "+name);
+    html=html.Replace(marker,module,StringComparison.Ordinal);
+}
+var snapshot=LocalContentSnapshot.FromFiles(new Dictionary<string,byte[]>
+{
+    [PluginArtifactArchive.ManifestPath]=source.ReadBytes(PluginArtifactArchive.ManifestPath),
+    ["index.html"]=Encoding.UTF8.GetBytes(html)
+});
 var manifest=snapshot.ReadText(PluginArtifactArchive.ManifestPath);
 var editor=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes("runtime/workbench/Longe.Agent/DocumentService.cs")));
 var descriptor=Encoding.UTF8.GetBytes("documents@1/"+editor);

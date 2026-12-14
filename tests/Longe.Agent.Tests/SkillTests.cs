@@ -5,7 +5,7 @@ using Longe.Agent;
 
 namespace Longe.Agent.Tests;
 
-// M3 #42. R-12 skills are chosen by the user and grant nothing; R-13 the acceptance event pins
+// M3 #42. R-13 skills are chosen by the user and grant nothing; R-14 the acceptance event pins
 // the skill's id, version, digest and catalogue revision before any work starts.
 public sealed class SkillTests
 {
@@ -209,10 +209,12 @@ public sealed class SkillTests
     }
 
     [Fact]
-    public async Task SkillListRequiresAnExistingSession()
+    public async Task SkillListCreatesNoSession()
     {
+        // D-27. Listing the catalogue from a blank composer writes nothing.
         await using var t=new TestSession();
-        Assert.ThrowsAny<Exception>(()=>t.Call("skills",new {session=Wire.Id()}));
-        Assert.Equal(3,t.Call("skills",new {session=t.Id}).GetProperty("skills").GetArrayLength());
+        var before=Directory.GetFiles(t.Store,"*",SearchOption.AllDirectories).Length;
+        Assert.Equal(3,t.Call("skills",new {}).GetProperty("skills").GetArrayLength());
+        Assert.Equal(before,Directory.GetFiles(t.Store,"*",SearchOption.AllDirectories).Length);
     }
 }

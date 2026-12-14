@@ -74,7 +74,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             Wire.Text(new Contracts.ProposalArgs(t.Target!,"# 会议室间隔说明\n\n"+content+"\n")))],new(0,0));
     }
 
-    // R-12. Offline mode never imitates reasoning: it states the mode, lists the method's own
+    // R-13. Offline mode never imitates reasoning: it states the mode, lists the method's own
     // section headings and the candidate files, and stops before any plan or proposal.
     private static Completion Manual(SkillUse skill,string[] outputs)
     {

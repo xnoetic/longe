@@ -7,7 +7,7 @@
     <Deterministic>true</Deterministic>
   </PropertyGroup>
   <ItemGroup>
-    <!-- R-12. The reviewed drafts are the single source; they are embedded, never read from disk. -->
+    <!-- R-13. The reviewed drafts are the single source; they are embedded, never read from disk. -->
     <EmbeddedResource Include="../../../.agents/skills/**/SKILL.md" LogicalName="skills/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>

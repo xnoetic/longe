@@ -192,7 +192,7 @@
     },
     {
       "id": "skill-versions",
-      "source": "#42、#47；工作台 R-13",
+      "source": "#42、#47；工作台 R-14",
       "seed": "./lg data seed m3 skill-versions --write",
       "reset": "删除临时目录后重新生成",
       "given": {

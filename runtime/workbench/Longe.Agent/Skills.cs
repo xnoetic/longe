@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Longe.Agent;
 
-// R-12, R-13. The bundled catalogue is the only source of semantic skills. A skill describes a
+// R-13, R-14. The bundled catalogue is the only source of semantic skills. A skill describes a
 // way of working; it never grants a read, an external send or a write. Names, metadata and
 // project instructions cannot widen authority.
 internal sealed record SkillProfile(string Id,string Label,string Version,string Digest,string Description,

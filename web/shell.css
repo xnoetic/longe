@@ -16,7 +16,7 @@
 .symbols { position:absolute;width:0;height:0;overflow:hidden;pointer-events:none }
 body,h1,h2,h3,p,dl,dd,button,fieldset { margin:0 }
 body { min-width:280px;overflow:hidden }
-::selection { color:var(--ink);background:#f4d6ca }
+::selection { color:var(--ink);background:var(--selection,#f4d6ca) }
 h1,h2,h3 { font-weight:var(--strong);line-height:1.35;text-wrap:balance;letter-spacing:-.018em }
 h1,h2 { font-size:var(--title) }
 h3 { font-size:1rem;overflow-wrap:anywhere }
@@ -94,17 +94,87 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #layout[data-nav=right] .brand { padding:0 8px 0 0 }
 #layout[data-nav=right] #hideRail { margin:0 auto 0 0 }
 .drawer #toggleNav { visibility:hidden }
-#rail nav { margin-top:12px }
+/* D-27. Project titles, session labels and the one active glyph share the same gutter. */
+#navigator { margin-top:12px;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1 }
+#navigator #newSession { font-weight:var(--strong);background:var(--paper);box-shadow:inset 0 0 0 1px var(--line) }
+#navigator #newSession:hover { background:var(--hover) }
+/* D-27 / D-28. Project controls stay next to the set they change. */
+#projects { padding:20px 0 6px;container:nav / inline-size }
+#projects :is(.navHeading,.navSearch,.navBatch,.projectHead,.chatHead,.sessionRow) {
+  display:flex;align-items:center;gap:0;min-width:0
+}
+#projects .navHeading { margin-bottom:6px }
+#projects .navHeading h2 { font-size:14px;color:var(--muted);font-weight:400;padding:0 0 0 4px;flex:1 }
+#rail #projects button { min-height:32px;gap:7px;color:var(--ink);font-weight:400;font-size:14px;min-width:0 }
+#rail #projects button.icon { color:var(--muted);padding:0;width:32px;flex:none }
+#projects svg { width:16px;height:16px;flex:none }
+#projects .navSearch { margin:5px 2px 10px;gap:6px;padding-left:8px;
+  background:var(--card,var(--paper));border-radius:7px;box-shadow:inset 0 0 0 1px var(--line) }
+#projects .navSearch:focus-within { box-shadow:inset 0 0 0 1px var(--red) }
+#projects .navSearch input { width:100%;outline:none;font-size:13px }
+#projects .navBatch { font-size:12px;padding-left:6px;gap:3px;white-space:nowrap }
+#rail #projects .navBatch button { width:auto;padding-inline:7px;color:var(--red);font-size:13px }
+#rail #projects .navBatch :first-child { margin-right:auto }
+#rail #projects .projectName,#rail #projects .chatName { padding-inline:8px;flex:1 }
+#projects .projectName small { color:var(--muted);white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums }
+#projects .chatHead svg,#projects button[aria-pressed=true] svg,
+#projects .currentProject .projectName[aria-expanded=false] svg { color:var(--red) }
+#projects :is(.sessionRow,.projectHead,.chatHead){ border-radius:9px;margin-bottom:3px }
+#rail #projects :is(.sessionRow,.projectHead,.chatHead):hover { background:var(--hover) }
+#rail #projects .nested { margin-bottom:6px }
+#rail #projects .sessionRow { position:relative }
+#rail #projects .sessionRow:has([aria-current=page]),#rail #projects button[aria-pressed=true],
+#rail #projects button.blankSession { background:var(--active) }
+#rail #projects :is(.session,.blankSession) { padding:0 8px 0 28px;gap:6px;font-weight:400 }
+#rail #projects .single .session { padding-left:8px }
+#rail #projects .session:is(:hover,[aria-current]) { background:transparent }
+#rail #projects .session .truncate { flex:1 }
+#rail #projects .unread { flex:none;font-size:0;width:7px;height:7px;border-radius:50%;background:var(--red) }
+#rail #projects .unread ~ .truncate { font-weight:600 }
+#rail #projects .session svg { color:var(--muted);width:13px;height:13px }
+#rail #projects .session small { color:var(--muted);font-size:11px;white-space:nowrap }
+#rail #projects .emptyNav { font-size:13px;color:var(--muted);padding:8px 6px }
+#projects button:focus-visible,#newSession:focus-visible { outline-offset:-2px }
+#rail #projects #projectMenu { right:auto;width:min(215px,calc(100vw - 16px));max-height:calc(100dvh - 16px);
+  border-radius:12px;padding:6px;background:var(--card,var(--paper)) }
+#rail #projects #projectMenu h3 { font-weight:400;color:var(--muted);font-size:12px;padding:4px 8px }
+#rail #projects #projectMenu h3:not(:first-child) { border-top:1px solid var(--line);margin-top:4px;padding-top:7px }
+#rail #projects #projectMenu button { justify-content:space-between;font-size:13px;padding-inline:8px;gap:3px }
+@media(hover:hover) and (pointer:fine) {
+  #rail #projects .rowMenu { position:absolute;right:0 }
+  #rail #projects .sessionRow:has(.rowMenu):is(:hover,:focus-within) small { visibility:hidden }
+  #rail #projects .sessionRow:has(.rowMenu):is(:hover,:focus-within) .session { padding-right:32px }
+  #rail #projects :is(.sessionRow,.projectHead):not(:hover):not(:focus-within) .icon { opacity:0 }
+}
+@media(pointer:coarse){
+  #rail #projects button { min-height:42px }
+  #rail #projects button.icon { width:42px }
+  #rail #projects .session { padding-left:16px }
+}
+@container nav (max-width:214px){
+  #rail #projects button.icon { width:30px }
+  #rail #projects .projectName,#rail #projects .session { padding-left:4px;gap:3px }
+  #rail #projects .navBatch button { padding-inline:3px }
+}
+#openApps { color:var(--muted);gap:7px;min-width:44px;padding:0 10px;font-size:var(--label) }
+#manage { width:100%;padding:0 12px;gap:10px;justify-content:flex-start;font-size:var(--label) }
+#manage[aria-current=page],body:has(#appsMenu:popover-open) #openApps { background:var(--soft);color:var(--ink) }
+#retained { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px }
+#retained button { padding:0 12px }
+.preference { display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer;
+  padding:0 8px 8px;border-bottom:1px solid var(--line);margin-bottom:12px }
+.preference input { width:18px;height:18px;accent-color:var(--ink);cursor:pointer }
+#preferenceStatus { font-size:var(--small);margin-bottom:12px;color:var(--muted) }
 #rail button:not(.icon),.appLink { width:100%;justify-content:flex-start;text-align:left;padding:0 12px;font-size:var(--label) }
 #rail button:not(.icon) { gap:12px }
 #rail button:not(:disabled):hover,.railItem:hover { background:var(--active) }
-#rail button[aria-current=page],.railItem:has([aria-current]) { background:#e5e4dd;font-weight:var(--strong);color:var(--ink) }
+#rail button[aria-current=page],.railItem:has([aria-current]) { background:var(--active);font-weight:var(--strong);color:var(--ink) }
 #rail button[aria-current=page] svg { stroke-width:2 }
-#shortcuts { margin-top:24px;min-height:112px;overflow:auto;padding-bottom:8px;flex:1 1 auto }
+#shortcuts { padding:6px 0 8px;border-bottom:1px solid var(--line);margin-bottom:6px }
 #shortcuts h2 { padding:0 12px 8px;color:var(--muted);font-size:var(--small);font-weight:510 }
 #pinned { display:grid;gap:4px;grid-template-columns:minmax(0,1fr) }
 .railItem { gap:0;min-width:0;border-radius:var(--r) }
-#rail .railItem .appLink { flex:1;padding:0 8px 0 10px;gap:10px }
+#appsMenu .railItem .appLink { flex:1;padding:0 8px 0 10px;gap:10px }
 .railItem .appLink:focus-visible,#opened button:focus-visible { outline-offset:-2px }
 .railItem .icon svg,.railItem .appLink svg { width:16px;height:16px }
 .railItem .appLink svg { margin-left:auto;margin-right:6px;color:var(--muted) }
@@ -149,7 +219,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #promote,#pickSide { color:var(--muted);font-size:var(--small);min-width:44px;padding:0 8px;flex:none }
 .utility { margin-left:auto;gap:0;flex:none }
 /* Only collapsed panels need an opening control in the main toolbar. */
-#workbar:has(#toggleNav[aria-expanded=true]) #back,#toggleSide[aria-expanded=true] { display:none }
+#toggleSide[aria-expanded=true] { display:none }
 body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--soft) }
 #opened,.place,.placeName { display:flex;align-items:center;gap:4px;min-width:0 }
 #opened { overflow:hidden;flex:1 }
@@ -175,7 +245,7 @@ body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--so
   #workbar h1 { flex:1;margin:0 2px;font-size:1rem }
 }
 @container toolbar (max-width:355px) {
-  #workbar #back { display:none }
+  #workbar #openApps span { display:none }
   #workbar h1 { font-size:.94rem }
 }
 #sideChoices { padding:20px 16px;overflow:auto }
@@ -228,7 +298,7 @@ body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--so
 #messages>div,#messages>section { margin:12px 24px 0 }
 #messages { scrollbar-width:thin }
 #note { color:var(--green);background:var(--sage) }
-#note.warning,.warning,.pageWarning { background:var(--rose);color:#863623 }
+#note.warning,.warning,.pageWarning { background:var(--rose);color:var(--red) }
 .pageWarning { margin:12px 16px 0;flex:none;max-height:30%;overflow:auto }
 #body .note { padding:12px 16px;border-radius:var(--r);font-size:var(--label);margin:0 0 16px;background:var(--caution);color:var(--amber);overflow-wrap:anywhere;word-break:keep-all }
 #pending,#stale { display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between }
@@ -306,7 +376,7 @@ footer { margin-top:24px;justify-content:flex-end;gap:8px;flex-wrap:wrap }
 .split { gap:8px;flex-wrap:wrap;margin-top:16px }
 .split .remove { margin-left:auto }
 [popover] { position:fixed;inset:auto;margin:0;top:56px;right:12px;width:min(304px,calc(100% - 16px));max-height:calc(100dvh - 72px);padding:12px }
-#settings,#pagesMenu { right:auto }
+#settings,#pagesMenu,#appsMenu { right:auto }
 #settings { padding:16px }
 [popover] h2 { font-size:.98rem }
 .settingsHeading { justify-content:space-between;margin:-8px -8px 8px 0 }
@@ -352,4 +422,49 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 }
 @media(prefers-reduced-motion:no-preference) {
   button { transition:background-color .12s ease-out,color .12s ease-out }
+}
+
+/* D-28. The narrow and multi-page layouts keep the full Host toolbar. */
+.brand svg.brandMark { width:24px;height:24px;flex:none;stroke:none;image-rendering:pixelated }
+.utility #arrange span { display:none }
+#layout.homeSurface {
+  --bar:46px;--ink:#231f1c;--line:#dbd2cc;--control:#cfc3bd;--soft:#f1ece9;--rail:#f4f1ee;
+  --active:#e9e5e2;--hover:#ece6e2;--muted:#726862;--red:#b5281c;--paper:#fbf9f8;--focus:#cf4436;
+  --card:#fff;--normal:400;--strong:550;color:var(--ink)
+}
+#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu) {
+  color-scheme:dark;--ink:#f5eeeb;--muted:#bfb0a9;--line:#4a403c;--control:#5c504b;--soft:#302926;
+  --hover:#413733;--active:#453a35;--rail:#201b19;--paper:#191514;--card:#251f1d;--red:#f57462;
+  --focus:#f57462;--green:#91cea4;--amber:#efbb7b;--caution:#39291f;--rose:#482720;--sage:#282f29;
+  --selection:var(--rose);color:var(--ink);scrollbar-color:var(--line) transparent
+}
+.homeSurface #workbar button,.homeSurface .brand button,.homeSurface .railBottom button { min-height:34px }
+/* A theme swap must preserve text contrast on its first frame. */
+.homeSurface :is(#workbar,#rail) button { transition:none }
+.homeSurface #workbar .icon,.homeSurface #rail button.icon { width:34px }
+.homeSurface #workbar svg,.homeSurface #rail button svg { width:16px;height:16px }
+.classic #workbar { position:relative;align-self:start;justify-content:flex-end;z-index:1;height:44px;
+  background:none;border:0;pointer-events:none;gap:2px;padding-top:5px }
+.classic #workbar button { pointer-events:auto }
+.classic #workbar .utility { margin:0 }
+.classic #workbar #opened { flex:none;justify-content:flex-end }
+.classic #workbar #opened .place { background:transparent }
+.classic #workbar #opened .placeName { display:none }
+.classic #workbar #title { position:absolute;overflow:hidden;clip-path:inset(50%);width:1px;height:1px }
+.classic .appPane[data-slot=main] { grid-row:1/4 }
+.classic #openApps { padding:0 9px;gap:6px;font-size:13px;color:var(--ink);margin:0 4px;
+  box-shadow:inset 0 0 0 1px var(--line);background:var(--soft);border-radius:7px }
+.homeSurface .brand { min-height:64px;padding:8px 0 0 4px;font-size:16px;letter-spacing:-.015em;gap:8px;font-weight:550 }
+.homeSurface #navigator { margin-top:6px }
+.homeSurface #rail #newSession { width:calc(100% - 4px);margin-inline:2px;justify-content:center;
+  border-radius:10px;gap:6px;min-height:38px;background:var(--card);font-size:14px }
+.homeSurface #rail #newSession:hover { background:var(--active) }
+.classic .railBottom { display:flex;align-items:center;gap:2px;padding:8px 0 14px }
+.classic #rail #arrange { width:auto;gap:7px;padding:0 7px;flex:none;color:var(--ink) }
+.classic #rail :is(#openHelp,#runtime) { flex:none;width:34px;justify-content:center;font-size:0;gap:0;padding:0 }
+.classic #runtime { margin-left:auto }
+.classic #machine { position:absolute;clip-path:inset(50%);width:1px;height:1px;padding:0;margin:0;overflow:hidden }
+@media(pointer:coarse){
+  .homeSurface #workbar button,.homeSurface .brand button,.homeSurface .railBottom button { min-height:42px }
+  .homeSurface #workbar .icon,.homeSurface #rail button.icon,.classic #rail :is(#openHelp,#runtime) { width:42px }
 }

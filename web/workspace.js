@@ -1,7 +1,7 @@
 // A-34/35. Layout owns geometry only. It never opens an app or reads an application frame.
 const byId = id => document.getElementById(id)
 const storageKey = 'longe:layout:1'
-const defaults = Object.freeze({nav:'left',side:'right',navWidth:224,sideWidth:360,
+const defaults = Object.freeze({nav:'left',side:'right',navWidth:null,sideWidth:360,
   sideHeight:330,rail:true,tabs:true})
 const clamp = (n,min,max) => Math.max(min,Math.min(max,n))
 
@@ -28,22 +28,22 @@ export function createLayout(onSide,onPages) {
   const navButton = byId('toggleNav'), sideButton = byId('toggleSide')
   const hideRail = byId('hideRail'), hideSide = byId('hideSide')
   const brand = hideRail.parentElement, sideHead = byId('sideHead')
-  const utility = byId('arrange').parentElement, back = byId('back')
+  const utility = byId('arrange').parentElement, title = byId('title')
   let pref = preferences(), side = false, focus = false, drawer = false, overlay = false
-  let drag, stack = false
+  let drag, stack = false, home = false
   const sizes = {}
   function save() {
     try { localStorage.setItem(storageKey,JSON.stringify(pref)) } catch { /* Memory only. */ }
   }
   const opened = byId('opened'), bar = byId('workbar'), pagesMenu = byId('pagesMenu')
+  const popovers = [[settings,byId('arrange')],[pagesMenu,byId('showPages')],[byId('appsMenu'),byId('openApps')]]
   function placeMenu() {
-    const menu = settings.matches(':popover-open') ? settings : pagesMenu
-    if (!menu.matches(':popover-open')) return
-    const button = byId(menu===settings ? 'arrange':'showPages')
+    const [menu,button] = popovers.find(([menu])=>menu.matches(':popover-open')) || []
+    if (!menu) return
     if (!button.getClientRects().length) { menu.hidePopover();return }
     const rect = button.getBoundingClientRect()
     menu.style.left = clamp(rect.right-menu.offsetWidth,8,innerWidth-menu.offsetWidth-8)+'px'
-    menu.style.top = clamp(rect.bottom+6,8,innerHeight-menu.offsetHeight-8)+'px'
+    menu.style.top = clamp(rect.bottom+6+menu.offsetHeight>innerHeight?rect.top-menu.offsetHeight-6:rect.bottom+6,8,innerHeight-menu.offsetHeight-8)+'px'
   }
   // S-7. Never leave part of a tab (or its close button) outside the strip.
   // The separate page list always contains every document, in opening order.
@@ -79,7 +79,7 @@ export function createLayout(onSide,onPages) {
   new ResizeObserver(() => requestAnimationFrame(measureTabs)).observe(opened)
   function measure(id,visible,size,min,max,dock,vertical = false) {
     const grip = byId(id+'Grip'), range = byId(id+'Range')
-    const name = id === 'nav' ? '应用栏' : '辅助栏'
+    const name = id === 'nav' ? '项目与会话' : '辅助栏'
     const field = id+(vertical ? 'Height':'Width')
     sizes[id] = {field,min,max,size,vertical,sign:vertical || dock==='right' ? -1:1}
     grip.hidden = !visible
@@ -122,7 +122,7 @@ export function createLayout(onSide,onPages) {
     const minNav = 184, minSide = 304, minMain = 392
     // Constrain both against the actual opposite pane, including after a viewport shrink.
     const capNav = Math.min(376,width-minMain-(sideShown?minSide:0))
-    const nw = railShown ? clamp(pref.navWidth,minNav,capNav) : 0
+    const nw = railShown ? clamp(pref.navWidth ?? (home ? 280:224),minNav,capNav) : 0
     const maxSide = Math.max(minSide,Math.min(760,width-minMain-nw))
     const sw = sideShown ? clamp(pref.sideWidth,minSide,maxSide) : 0
     const maxNav = Math.max(minNav,Math.min(376,width-minMain-sw))
@@ -143,7 +143,7 @@ export function createLayout(onSide,onPages) {
     atEdge(sideHead,hideSide,!stack && pref.side==='right')
     atEdge(bar,navButton,pref.nav==='left')
     if (!stack && pref.side==='left') {
-      if (back.previousElementSibling!==sideButton) back.before(sideButton)
+      if (title.previousElementSibling!==sideButton) title.before(sideButton)
     } else if (utility.nextElementSibling!==sideButton) utility.after(sideButton)
     root.dataset.nav = pref.nav
     root.dataset.side = pref.side
@@ -162,8 +162,8 @@ export function createLayout(onSide,onPages) {
     navButton.hidden = nav && !drawer
     byId('shade').hidden = !drawer
     for (const id of ['page','sideHead','sideChoices','sideGrip']) byId(id).inert = drawer
-    describe(navButton,'展开应用栏',pref.nav)
-    describe(hideRail,'收起应用栏',pref.nav)
+    describe(navButton,'展开项目与会话',pref.nav)
+    describe(hideRail,'收起项目与会话',pref.nav)
     navButton.setAttribute('aria-expanded',String(nav))
     describe(sideButton,'展开辅助栏',stack?'below':'pair')
     describe(hideSide,'收起辅助栏',stack?'below':pref.side)
@@ -175,7 +175,7 @@ export function createLayout(onSide,onPages) {
   }
   function changeSize(id,next,persist=true) {
     const {field,min,max} = sizes[id]
-    pref[field] = clamp(Math.round(next),min,max)
+    pref[field] = next==null ? null : clamp(Math.round(next),min,max)
     arrange()
     if (persist) save()
   }
@@ -269,26 +269,26 @@ export function createLayout(onSide,onPages) {
   }
   byId('focusMode').onclick = () => setFocus(true)
   byId('leaveFocus').onclick = () => setFocus(false)
-  for (const [menu,button] of [[settings,byId('arrange')],[pagesMenu,byId('showPages')]]) {
+  for (const [menu,button] of popovers) {
     // Popover toggle fires asynchronously. Set the starting point before the first paint.
     menu.addEventListener('beforetoggle',e => {
       if (e.newState!=='open') return
       const rect = button.getBoundingClientRect()
       const width = Math.min(304,innerWidth-16)
       menu.style.left = clamp(rect.right-width,8,innerWidth-width-8)+'px'
-      menu.style.top = rect.bottom+6+'px'
+      menu.style.top = (rect.bottom>innerHeight/2?8:rect.bottom+6)+'px'
     })
     menu.addEventListener('toggle',placeMenu)
   }
   document.addEventListener('keydown',e => {
     if (byId('helpReader').open) return
     if (drawer && e.key==='Tab') {
-      const items = [...rail.querySelectorAll('button:enabled')].filter(b=>b.getClientRects().length)
+      const items = [...rail.querySelectorAll('button:enabled,input:enabled')].filter(b=>b.getClientRects().length)
       const first = items[0], last = items.at(-1)
       if (e.shiftKey && document.activeElement===first) { e.preventDefault();last.focus() }
       if (!e.shiftKey && document.activeElement===last) { e.preventDefault();first.focus() }
     }
-    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || settings.matches(':popover-open')) return
+    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || settings.matches(':popover-open') || rail.querySelector(':popover-open')) return
     if (drawer) hideDrawer()
     else if (focus) setFocus(false)
   })
@@ -296,6 +296,12 @@ export function createLayout(onSide,onPages) {
   window.addEventListener('blur',finish)
   arrange()
   return {
+    setHome(value) {
+      if (home===value) return
+      home=value
+      root.classList.toggle('homeSurface',home)
+      arrange()
+    },
     get side() { return side },
     get tabs() { return pref.tabs },
     pagesChanged() {
