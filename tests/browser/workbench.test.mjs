@@ -1088,11 +1088,13 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
     await desk.locator('#organizer').waitFor({state:'hidden'})
   }
   await page.locator('#layout.classic').waitFor()
-  const [topBar,frame]=await Promise.all([page.locator('#workbar').boundingBox(),desk.locator('#header').boundingBox()])
-  assert.equal(topBar.y,frame.y)
-  assert.equal((await page.locator('#rail').boundingBox()).width,280)
-  const more=await desk.locator('#more').boundingBox()
-  assert.ok(more.x+more.width<=(await page.locator('#opened').boundingBox()).x)
+  // D-29: the app bar runs across the window above the rail and the workbench, with the open page as a named tab.
+  const [topBar,frame,railBox]=await Promise.all([page.locator('#workbar').boundingBox(),desk.locator('#header').boundingBox(),
+    page.locator('#rail').boundingBox()])
+  assert.ok(topBar.y+topBar.height<=frame.y && topBar.y+topBar.height<=railBox.y)
+  assert.ok(topBar.x<=railBox.x+12 && topBar.width>=railBox.width+frame.width)
+  assert.equal(railBox.width,280)
+  await page.locator('#opened .placeName').filter({hasText:'Agent 工作台'}).waitFor()
   await shot(page,'classic-blank')
   const folder=join(temp,'样例仓库')
   mkdirSync(folder)

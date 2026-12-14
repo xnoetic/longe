@@ -478,6 +478,36 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 .homeSurface.dark #rail::after,.homeSurface.dark .appPane[data-slot=main] { box-shadow:inset 0 0 0 1px var(--glassRim),0 14px 44px rgb(0 0 0 / 45%) }
 .homeSurface iframe { background:transparent }
 .homeSurface.classic #workbar { margin:10px 10px 0 0 }
+/* D-29 app bar. On a wide home surface the workbar becomes one frosted strip across the window:
+   opened pages are named tabs, then 应用, so switching apps happens in the bar. The rail and both
+   panes sit below it; classic mode no longer overlays the workbench header. The structure holds on
+   every page so switching to 应用管理 does not move the bar; only the home surface is frosted. */
+@media (min-width:760px) {
+  #layout:not(.stack):not(.focus) #workbar { grid-column:1/-1;grid-row:1 }
+  #layout:not(.stack):not(.focus) :is(#rail,#navGrip,#sideGrip) { grid-row:2/-1 }
+  /* The side head keeps the rail head's height, so both collapse buttons stay on one line. */
+  #layout:not(.stack):not(.focus) #sideHead { grid-row:2/4;align-self:start;height:var(--bar) }
+  #layout:not(.stack):not(.focus) :is(#sideChoices,.appPane[data-slot=side]) { grid-row:2/4;margin-top:var(--bar) }
+  .classic:not(.stack):not(.focus) .appPane[data-slot=main] { grid-row:2/4 }
+  .classic:not(.stack):not(.focus) #workbar { position:static;align-self:stretch;height:auto;padding-top:0;pointer-events:auto;
+    justify-content:flex-start;background:var(--paper);border-bottom:1px solid var(--line) }
+  .classic:not(.stack):not(.focus) #workbar #opened .placeName { display:inline-flex }
+  #layout.homeSurface:not(.stack):not(.focus) #workbar {
+    position:relative;z-index:2;
+    margin:10px 10px 0;padding:0 8px 0 10px;gap:4px;justify-content:flex-start;pointer-events:auto;
+    border:0;border-radius:14px;background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
+    box-shadow:inset 0 0 0 1px var(--glassRim),0 10px 32px rgb(68 37 21 / 10%)
+  }
+  .homeSurface.dark:not(.stack):not(.focus) #workbar { box-shadow:inset 0 0 0 1px var(--glassRim),0 12px 36px rgb(0 0 0 / 40%) }
+  #layout.homeSurface:not(.stack):not(.focus) { --bar:62px }
+  #layout.homeSurface:not(.stack):not(.focus) #rail::after,#layout.homeSurface:not(.stack):not(.focus) #rail::before { top:10px }
+  .homeSurface:not(.stack):not(.focus) #workbar #opened { flex:0 1 auto;justify-content:flex-start;gap:4px }
+  .homeSurface:not(.stack):not(.focus) #workbar #opened .place.selected { background:rgb(255 255 255 / 55%);
+    box-shadow:inset 0 0 0 1px var(--glassRim),inset 0 -2px 0 var(--red);color:var(--ink) }
+  .homeSurface.dark:not(.stack):not(.focus) #workbar #opened .place.selected { background:rgb(255 255 255 / 7%) }
+  #layout:not(.stack):not(.focus) #workbar .utility { margin-left:auto }
+  .homeSurface:not(.stack):not(.focus) #workbar #openApps { font-weight:600 }
+}
 .homeSurface #workbar button,.homeSurface .brand button,.homeSurface .railBottom button { min-height:34px }
 /* A theme swap must preserve text contrast on its first frame. */
 .homeSurface :is(#workbar,#rail) button { transition:none }

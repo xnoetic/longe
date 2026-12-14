@@ -281,7 +281,9 @@ function syncChrome(){
   if (!solo && arrange.parentNode!==utility) utility.append(arrange)
   if (!page?.port) return
   const first=el('opened').offsetWidth ? el('opened') : el('showPages')
-  const chrome=solo ? Math.max(0,Math.ceil(bar.getBoundingClientRect().right-first.getBoundingClientRect().left)) : 0
+  // D-29: on a wide home surface the bar sits above the app, so the app reserves no header space.
+  const overlay=solo && !matchMedia('(min-width:760px)').matches
+  const chrome=overlay ? Math.max(0,Math.ceil(bar.getBoundingClientRect().right-first.getBoundingClientRect().left)) : 0
   const mode=dark?'dark':'light'
   if (page.chrome===chrome && page.theme===mode) return
   page.chrome=chrome
