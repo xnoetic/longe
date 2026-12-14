@@ -74,6 +74,7 @@
 
 从仓库根在 Linux（x86_64、arm64）或 macOS（arm64） 本机运行 `bash build/verify.sh`。仅核对模型时用 `bash formal/gate/model-check.sh`，取证见 [AGENTS](../AGENTS.md)。模板的预订示例已移出项目。
 
+- [工作台模型](Formal/Workbench.lean)针对[请求、任务、操作与撤权](../semantics/workbench/03-rules.md)。21 条性质覆盖去重、互斥、停止、冷恢复边界、压缩配对和结果未知时不得重新发出。[回放](dotnet/Formal.Replay.Tests/WorkbenchFormalVectorTests.cs)逐条调用 [C# 决策](../runtime/workbench/Longe.Agent/Decisions.cs)，检查 48 个受理、81 个任务和 162 个操作输入。另在[上下文视图](../runtime/workbench/Longe.Agent/ContextView.cs)复验 341 个工具配对顺序和 4 个恢复边界。工具顺序穷举两个标识、零至四条事件，配对定理适用于任意长度的事件列表。身份、文件版本、发出前持久化和权威回执属于独立集成验证。
 - [模型](Formal/Host.lean)针对 [R-1 至 R-5](../semantics/host/03-rules.md)。八条性质分别覆盖停用或移除后的任意次重启、Agent 无权变更安装、准入所需全部证据、失败升级保持原状态、新代次排除旧实例、执行要求和待核对时禁止再次执行。
 - [向量](vectors/host-vectors.json)覆盖 7 项启动判定、240 项状态与操作者组合、32 项准入证据组合和 32 项请求判定。回放直接调用 [Lifecycle](../host/Longe.Core/Lifecycle.cs) 的函数。独立验收数据另由 [SemanticExamples](../tests/Longe.Host.Tests/SemanticExamples.cs) 读取。
 - 证明的前提是 Host 正确提供了身份、签名、摘要、兼容性、就绪和记录事实。密码学实现、原子换文件、并发互斥和跨进程行为需要[集成证据](../docs/m1-verification.md)。R-6 的只读性质通过副作用计数验证。

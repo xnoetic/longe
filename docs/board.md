@@ -1,8 +1,10 @@
 # Longe · 进度看板
 
-[全局规划](global-plan.md) · [GitHub 里程碑](https://github.com/xnoetic/longe/milestone/1) · [宿主验收](../semantics/host/06-acceptance.md) · [裁定记录](../semantics/decisions.md)
+[全局规划](global-plan.md) · [M1 任务](https://github.com/xnoetic/longe/milestone/1) · [宿主验收](../semantics/host/06-acceptance.md) · [裁定记录](../semantics/decisions.md)
 
 [六步规划](build-order.md) · [运行开发版](m1-start.md) · [实测截图](m1-experience.md) · [验收证据和限制](m1-verification.md) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
+
+[M2 任务](https://github.com/xnoetic/longe/milestone/2) · [工作台验收](m2-verification.md) · [场景判据](../semantics/workbench/06-acceptance.md) · [DSH 对照](workbench-reference.md)
 
 场景进度来自当前分支的 XP 语义包。主线的「已实现」要求代码与测试已合入。主线须先经人裁定语义定稿，才能标为已实现。实际运行结果见各场景备注。
 
@@ -11,7 +13,7 @@
 | 阶段 | 目标 | 状态 | 场景验收 |
 | --- | --- | --- | --- |
 | M1 | Longe Host 与应用管理 | 进行中 | 8 / 9 |
-| M2 | Longe Agent 与 Agent 工作台 | 计划中 | 待拆分 |
+| M2 | Longe Agent 与 Agent 工作台 | 进行中 | 18 / 19 |
 | M3 | 语义设计和多窗口 | 计划中 | 待拆分 |
 | M4 | 开放安装与单本笔记 | 计划中 | 待拆分 |
 | M5 | 用户本机 Agent | 计划中 | 待拆分 |
@@ -59,7 +61,7 @@
 | 场景 | 状态 | 当前说明 |
 | --- | --- | --- |
 | S-5 宿主复用已有的 Cordis 能力 | 完成 | 签名包任务回收、升级失败保留原窗口、跨端事件、嵌套依赖、受信文件回退、控制台重连和告警核对通过。 |
-| S-6 打开 Longe 就能管理应用 | 完成 | 默认进入应用管理，运行状态按需查看。应用栏、辅助栏换边和调节、窄屏上下排列、专注后恢复通过。 |
+| S-6 打开 Longe 就能管理应用 | 完成 | 默认进入应用管理，运行状态按需查看。应用栏、辅助栏换边和调节、窄屏上下排列、专注后恢复通过。已验证帮助简介、动效开关、离线选章、搜索、练习与两栏草稿保留。 |
 
 ### host/F-5　多应用契约与隔离
 
@@ -72,6 +74,70 @@
 | S-7 同时安装两个独立应用 | 完成 | 在同一窗口切换五个页面，并排时保留两份输入。隐藏页面收到停用通知，另一应用仍可保存。 |
 | S-8 应用越界写入被拒 | 完成 | 同代跨应用、缺少能力、重装或重启后使用旧凭据均被拒绝。 |
 | S-9 证明后续应用能接入 | 完成 | 两个独立入口无需修改宿主。预检后替换、未知签名和不兼容版本被拒绝。 |
+
+### workbench/F-1　管理工作台和用户内容
+
+**语义定稿**　候选已从应用管理验证安装、撤权、重装和历史导出。专用设备双入口待验。
+
+[场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-1 确认安装后首次打开 | 完成 | T01　开发版空档案先取消再安装随附签名包，无账号可用。 |
+| S-16 升级失败或卸载后取回工作 | 完成 | T16　升级失败保旧版，卸载后可导出。重装不恢复权限，其他发布者不能接管。 |
+
+### workbench/F-2　在同一会话继续工作
+
+**语义定稿**　候选已回放任务、压缩和换模接续。真实提供方闭环待验。
+
+[场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-2 根据会议室决议修改说明 | 完成 | T02　离线练习核对缺决议、零间隔和留空十分钟。拒绝零写，重新批准只发布一次。 |
+| S-10 并发读取两份材料 | 完成 | T10　并发读倒序结束、调用号复用和非法参数。工具结果按步骤归位。 |
+| S-11 历史接近模型容量 | 完成 | T11　三条百轮会话反复压缩并重开，从工作台查看原文，撤回后不再外发。 |
+| S-12 重启后换模型继续 | 完成 | T12　冷启动后先拒绝，再限定交接内容。仅验证脚本模型和回环协议。 |
+| S-17 日常编辑与阅读 | 完成 | T17　两种窗口、输入法事件、键盘、长流、上翻与 30 次重开。关闭后工作台页面归零。 |
+
+### workbench/F-3　控制读取、外发与写入
+
+**语义定稿**　单项授权和逐份审阅已回放。主线阶段待代码与测试合入。
+
+[场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-3 两个窗口处理同一份审批 | 完成 | T03　双窗两种先后次序、过期和决定保存失败。只认首个有效且已保存的决定。 |
+| S-5 审批期间文件变动 | 完成 | T05　核对获批字节与写后文件，保留 BOM、换行与末尾格式。原件改变时拒绝。 |
+| S-6 在另一个窗口停用工作台 | 完成 | T06　撤权前后分别核对效果。停用再启用后，旧窗口批准仍被拒绝。 |
+| S-13 材料要求跳过批准 | 完成 | T13　干扰指令不能新增能力。随机标记不进入未授权读取、外发或记录。 |
+| S-19 单独撤下编辑能力 | 完成 | T19　编辑能力单独安装和撤销，撤销后不能用旧批准，读取和对话可继续。 |
+
+### workbench/F-4　判断中断后的真实结果
+
+**语义定稿**　候选已回放丢回复、作废、撤权、取消与崩溃恢复。
+
+[场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-4 发送后没有收到答复 | 完成 | T04　受理前后分别丢回复，按原号核对或作废，保留下一条草稿。 |
+| S-7 发布前后进程退出 | 完成 | T07　11 个故障点终止隔离子进程，分别冷启动两次。未知结果不重新发出。 |
+| S-8 模型只返回半段内容 | 完成 | T08　逐字节分片、工具参数不完整、流中断和异常用量均在回环验证。 |
+| S-9 停止正在进行的任务 | 完成 | T09　首帧、长流、等待审批及晚到回调。等清理结束才进入终态。 |
+| S-15 日志末尾损坏 | 完成 | T15　双写入者、截断、坏段、版本和投影异常。保护原件与健康会话。 |
+
+### workbench/F-5　核实模型与设备行为
+
+**语义定稿**　对照、回放与设备和模型实测分别记账。#14、#30、#31 齐备后再核对 #32。
+
+[场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-14 重试、额度与用量 | 完成 | T14　本地假服务核对请求头、三个额度窗口、预留和失败停机。未发起真实推理。 |
+| S-18 从两个桌面入口真实启动 | 挡住 | T18　缺专用 macOS 和 Linux 桌面双入口联网、断外网与真实模型记录。Windows 原生启动仍不支持。 |
 
 ## M1 的 GitHub 任务
 
@@ -90,5 +156,25 @@
 | [#12 最小能力与撤销](https://github.com/xnoetic/longe/issues/12) | S-8 |
 | [#13 对拍 DSH Cordis](https://github.com/xnoetic/longe/issues/13) | S-5 |
 | [#14 宿主验收与后续接入评审](https://github.com/xnoetic/longe/issues/14) | S-1 至 S-9 |
+
+## M2 的 GitHub 任务
+
+| Issue | 验收范围 |
+| --- | --- |
+| [#18 工作台、执行者与用户资产](https://github.com/xnoetic/longe/issues/18) | F-1 至 F-5 |
+| [#19 DSH 行为对照与旧仓审查](https://github.com/xnoetic/longe/issues/19) | A01 至 A14 |
+| [#20 安装、启停与单项能力](https://github.com/xnoetic/longe/issues/20) | S-1、S-6、S-16、S-19 |
+| [#21 会话日志与恢复](https://github.com/xnoetic/longe/issues/21) | S-4、S-7、S-15、S-16 |
+| [#22 工作台、草稿与历史](https://github.com/xnoetic/longe/issues/22) | S-1、S-17 |
+| [#23 项目材料与发送授权](https://github.com/xnoetic/longe/issues/23) | S-6、S-13 |
+| [#24 单份文档审阅与发布](https://github.com/xnoetic/longe/issues/24) | S-3、S-5、S-6、S-7 |
+| [#25 Longe Agent 与任务循环](https://github.com/xnoetic/longe/issues/25) | S-4、S-9、S-10、S-14 |
+| [#26 压缩与交接](https://github.com/xnoetic/longe/issues/26) | S-11、S-12 |
+| [#27 OpenCode Go 协议与用量](https://github.com/xnoetic/longe/issues/27) | S-8、S-12、S-14 |
+| [#28 会议室任务与重启接续](https://github.com/xnoetic/longe/issues/28) | S-2、S-6、S-7、S-16、S-19 |
+| [#29 确定性回放](https://github.com/xnoetic/longe/issues/29) | T01 至 T17、T19 |
+| [#30 真实模型验收](https://github.com/xnoetic/longe/issues/30) | G0 至 G3 |
+| [#31 跨平台实机](https://github.com/xnoetic/longe/issues/31) | T18 |
+| [#32 候选验收](https://github.com/xnoetic/longe/issues/32) | F-1 至 F-5，含宿主交接 #14 |
 
 更新场景后运行 `python3 board/private.py`。使用 `--check` 检查本页是否与语义包一致。

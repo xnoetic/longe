@@ -14,7 +14,7 @@ const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYW
   '/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/opt/google/chrome/google-chrome',
   '/usr/bin/chromium','/usr/bin/chromium-browser'].find(path => path && existsSync(path))
 
-test('Handbook: follow the real links, load the five generated diagrams and glossary', async t => {
+test('Handbook: follow the real links, load Host and workbench diagrams and glossary', async t => {
   assert.ok(chrome,'System Chrome required')
   const site = await preview({ root:docs, configFile:false, logLevel:'error',
     preview:{host:'127.0.0.1',open:false,port:0} })
@@ -37,7 +37,7 @@ test('Handbook: follow the real links, load the five generated diagrams and glos
   await page.locator('a[href="#/flows"]').filter({visible:true}).first().click()
   await heading('应用管理的五条路径')
   for (const [path,title] of [['startup','添加应用与故障恢复'],['retention','主动移除与再次添加'],['receipts','两个窗口同时管理'],
-    ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离']]) {
+    ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['workbench','审阅并提交一份文档']]) {
     await page.locator('a[data-internal]').filter({hasText:title}).first().click()
     await heading(title)
     assert.equal(new URL(page.url()).hash,'#/flows/'+path)
@@ -47,11 +47,17 @@ test('Handbook: follow the real links, load the five generated diagrams and glos
       const stage = document.querySelector('figure[data-dg-diagram] .dg-stage')
       return Boolean(stage && (stage.querySelector('svg') || stage.querySelector('img')?.naturalWidth))
     })
-    if (path === 'startup') {
-      await page.screenshot({path:join(root,'artifacts/verification/handbook.png')})
+    if (path === 'startup' || path === 'workbench') {
+      const prefix = path === 'startup' ? 'handbook' : 'handbook-workbench'
+      await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}))
+      assert.ok((await page.getByRole('heading',{level:1}).boundingBox()).y >= 56)
+      await page.screenshot({path:join(root,`artifacts/verification/${prefix}.png`)})
       await page.setViewportSize({width:390,height:844})
+      await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}))
+      assert.ok((await page.getByRole('heading',{level:1}).boundingBox()).y >= 56)
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
-      await page.screenshot({path:join(root,'artifacts/verification/handbook-mobile.png')})
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      await page.screenshot({path:join(root,`artifacts/verification/${prefix}-mobile.png`),animations:'disabled'})
       await page.setViewportSize({width:1280,height:900})
     }
     await page.goBack()
@@ -60,5 +66,6 @@ test('Handbook: follow the real links, load the five generated diagrams and glos
   await page.locator('a[data-internal]').filter({hasText:'术语'}).first().click()
   await heading('术语')
   await page.getByText('安装代次',{exact:true}).first().waitFor()
+  await page.getByText('结果未知',{exact:true}).first().waitFor()
   assert.deepEqual(errors,[])
 })

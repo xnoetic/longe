@@ -12,7 +12,8 @@
   accent-color:var(--ink);caret-color:var(--focus);scrollbar-color:#c5c5bd transparent;
 }
 * { box-sizing:border-box }
-[hidden],.symbols { display:none !important }
+[hidden] { display:none !important }
+.symbols { position:absolute;width:0;height:0;overflow:hidden;pointer-events:none }
 body,h1,h2,h3,p,dl,dd,button,fieldset { margin:0 }
 body { min-width:280px;overflow:hidden }
 ::selection { color:var(--ink);background:#f4d6ca }
@@ -111,7 +112,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
   .railItem:not(:hover):not(:focus-within) .icon { opacity:0 }
 }
 .railBottom { margin-top:auto;padding:16px 0 8px }
-.railBottom #runtime { color:var(--muted) }
+.railBottom :is(#runtime,#openHelp) { color:var(--muted) }
 #machine { margin:8px 0 0;border-top:1px solid var(--line);padding:16px 12px 8px;color:var(--muted);font-size:var(--small);gap:8px }
 #machine svg { width:16px;height:16px }
 #ready { margin-left:auto;display:inline-flex;align-items:center;gap:8px }

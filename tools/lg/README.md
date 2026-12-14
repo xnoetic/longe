@@ -13,6 +13,7 @@
 | 当前为什么不允许升级 | `./lg why upgrade` 或 `./lg why upgrade dev.longe.notes` |
 | 解释包错误 | `./lg code BAD_PACKAGE` |
 | 预览或制作两个测试包，不安装 | `./lg data seed` 或 `./lg data seed --write` |
+| 创建会议室合成项目 | 先预览 `./lg data seed meeting 0`，确认后加 `--write`。可用 0 至 4294967295 作为种子，0 对应 10:00。每次只在全新临时目录生成正常、零间隔、缺决议和材料干扰四种情形。返回待选材料及目标，不安装、不启动、不发模型请求。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write` |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |

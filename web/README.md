@@ -7,3 +7,9 @@
 - `shell.js` 通过[本机契约](../docs/local-package.md)连接 Host，按身份和代次管理已打开的页面。每个页面拥有独立的沙箱和消息通道。切换标签不触发新安装或重新读取应用入口。
 
 从[开发启动器](../docs/m1-start.md)进入。静态文件不能独立操作宿主。浏览器验收覆盖两个本机入口、独立进程、合成应用、多应用并排和多窗口冲突。结果见[验证记录](../docs/m1-verification.md)。
+
+## [内置帮助](../docs/m1-start.md#查阅帮助)
+
+「帮助」先在 `#helpReader` 内展示简介。导航、场景和动效由 `help-cover.js` 和 `help-cover.css` 维护，读取[随包品牌素材](brand/README.md)。入口通过 [mountHelpDetail](help-detail/README.md) 打开 `agent`（工作台）、`terms`（语义设计）或 `start`（使用入门）。示例与页面在进入宿主时一并加载，断网后仍能阅读。关闭帮助或返回简介无需打开新窗口，也不改变地址。
+
+帮助正文写在 `index.html` 的 `#helpReading` 中。每篇用 `article`、`data-group` 和一级标题标明章节，小节使用 `section` 和二级标题。`help.js` 从这些内容生成目录和本地搜索结果。全屏对话框保留原应用，读者关闭后可继续编辑。新增章节时同步检查 S-6 的离线搜索、章节跳转和返回用例。

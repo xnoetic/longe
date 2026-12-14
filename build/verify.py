@@ -13,6 +13,7 @@ from xml.etree import ElementTree as ET
 
 from cordis_storage import directory_exclusions
 from local_run import check_context, local_context
+import workbench_evidence
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "artifacts/verification"
@@ -70,7 +71,7 @@ def build():
         raise ValueError("Host or runtime missing")
     if any((dll.parent / "packages").glob("*.json")):
         raise ValueError("Unexpected package bundled in the Host output")
-    return {"hostSha256": sha256(dll.read_bytes()).hexdigest()}
+    return {"hostSha256": sha256(dll.read_bytes()).hexdigest(), "candidate": workbench_evidence.candidate()}
 
 
 def unit():
@@ -79,13 +80,21 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 71)
+    passed = check_trx("host.trx", 89)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
+    if sum(row.attrib["testName"].startswith("Longe.Host.Tests.ProjectPickerTests.") for row in records) < 12:
+        raise ValueError("Missing desktop chooser contract cases")
     binding = {row.attrib["testName"] for row in records
                if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
     if len(binding) < 5:
         raise ValueError("Missing A-33 injected service identity cases")
-    required = {"A33_HandoffCancelsTheOldConsumerOnly",
+    required = {"T16_UpgradeAndReinstallKeepWorkButNeverCarryAuthorityAcrossLeases",
+                "T16_SameNameWithDifferentPublisherCannotOpenOrExportAnOldSession",
+                "T19_OnlyDeclaredChannelsCanReachTheExactOperationSet",
+                "T01_T06_T19_ServicesRequireTheirLiveChannelAndDeclaredVersion",
+                "T01_IncludedAuthorityDoesNotChangeProfileTrustOrStartAnApp",
+                "T19_EnvelopeDoesNotWidenV1OrAcceptUnknownOrDuplicateServices",
+                "A33_HandoffCancelsTheOldConsumerOnly",
                 "A33_HandoffSharesEventInputsWithDsh",
                 "A33_HandoffReloadsTheTrustedFileAndRestoresAfterFailure"}
     actual = {row.attrib["testName"].split(".")[-1] for row in records
@@ -93,6 +102,48 @@ def unit():
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
     return {"passed": passed, "injectionCases": len(binding), "handoff": sorted(required)}
+
+
+def workbench():
+    run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
+    run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
+         "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
+    passed = check_trx("workbench.trx", 381)
+    records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
+    names = {r.attrib["testName"] for r in records}
+    for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
+                  "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
+                  "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests"):
+        if not any(("." + suite + ".") in name for name in names):
+            raise ValueError(f"Missing workbench suite: {suite}")
+    counts = {}
+    for method, expected in (("OrderingTests.RegressionOrder", 240), ("CrashTests.T07_", 11),
+                             ("ContextTests.T11_OneHundredTurns", 3), ("ContextTests.T11_Repeated", 1),
+                             ("AgentDeskTests.T02_T13_AnUnverifiedClaim", 2),
+                             ("GoContractTests.T14_G3_AllEighteenJobs", 1)):
+        counts[method] = sum(("." + method) in name for name in names)
+        if counts[method] != expected:
+            raise ValueError(f"Incomplete {method} coverage: {counts[method]} != {expected}")
+    paired = {f'Longe.Agent.Tests.PairedTests.SharedScenario(key: "A{i:02d}")' for i in range(1, 15)}
+    order = {f'Longe.Agent.Tests.OrderingTests.RegressionOrder(scenario: "T{scenario:02d}", seed: {seed}, first: {first})'
+             for scenario in (3, 4, 6, 7, 9, 10) for seed in range(1, 21) for first in (True, False)}
+    if not (paired | order) <= names:
+        raise ValueError("Missing shared inputs or ordering seeds")
+    counts["shared"] = len(paired)
+    rows = [line.partition("G2-METRICS ")[2]
+            for record in records for line in (record.findtext(".//{*}StdOut") or "").splitlines()
+            if line.startswith("G2-METRICS ")]
+    if len(rows) != 1:
+        raise ValueError("Missing or duplicate G2 wire measurements")
+    hops = json.loads(rows[0])
+    if len(hops) != 11 or any(x["request"] != i or x["reserve"] != (512 if i <= 2 else 1024) or
+                              not 0 < x["bytes"] < x["bound"] <= (2048 if i <= 2 else 4096) or
+                              not 0 < sum(x[k] for k in ("system", "schema", "material", "history", "summary")) <= x["bytes"]
+                              for i, x in enumerate(hops, 1)):
+        raise ValueError("Out of bounds or incomplete G2 wire measurements")
+    return {"passed": passed, "skipped": 0, "coverage": counts,
+            "loopback": {"liveRequests": 0, "exchanges": len(hops),
+                         "maxEstimatedInput": max(x["bound"] for x in hops)}}
 
 
 def formal():
@@ -108,8 +159,15 @@ def formal():
     replayed = [r for r in cases if "HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(replayed) != count:
         raise ValueError(f"Expected one real replay per vector, ran {len(replayed)}")
-    return {"passed":check_trx("model.trx", count), "hostVectors":count,
-            "sha256":sha256(vectors).hexdigest()}
+    workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
+    inputs = json.loads(workbench)["vectors"]
+    runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(inputs) != 636 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
+        raise ValueError("Incomplete or duplicate workbench replay")
+    return {"passed":check_trx("model.trx", count + len(inputs)), "hostVectors":count,
+            "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
+            "workbenchSha256":sha256(workbench).hexdigest(),
+            "workbenchDenials":sum(v["expected"] == "denied" for v in inputs)}
 
 
 def python_suite(path, name):
@@ -128,15 +186,19 @@ def browser():
         cwd=ROOT/"tests/browser")
     try:
         run(["node","--test","--test-reporter=junit",
-             "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs"])
+             "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs",
+             "tests/browser/workbench.test.mjs"])
     except subprocess.CalledProcessError:
         # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
         import re
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
-    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml"])
-    for name in ("workspace-library-1440","workspace-pages-820",
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml",
+         "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json",
+         "workbench-competition.json","workbench-revocation.json"])
+    for name in ("agent-start-1024","agent-review-702","agent-declined-702","agent-mobile-390",
+                 "agent-published-1024","agent-reading-702","workspace-library-1440","workspace-pages-820",
                  "workspace-management-1440","workspace-pair-1440","workspace-layout-1440",
                  "workspace-reversed-1440","workspace-focus-1440","workspace-pair-1120",
                  "workspace-pair-390","workspace-drawer-390","empty-1120","empty-390","management-1120","management-390","removed-1120",
@@ -147,6 +209,50 @@ def browser():
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390"):
         output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
+    evidence["workbench"] = json.loads(output("workbench.json").read_bytes())
+    cycles = json.loads(output("workbench-cycles.json").read_bytes())
+    stream = json.loads(output("workbench-stream.json").read_bytes())
+    void = json.loads(output("workbench-void.json").read_bytes())
+    competition = json.loads(output("workbench-competition.json").read_bytes())
+    revocation = json.loads(output("workbench-revocation.json").read_bytes())
+    if (any(competition.get(k) != v for k,v in
+            {"windows":2, "lateRejected":2, "conflicts":1, "published":1, "receipts":1,
+             "preservedFormat":True, "unrelatedChanges":0, "externalRequests":0}.items()) or
+            any(revocation.get(k) != v for k,v in
+                {"decisions":1, "code":"DENIED", "writes":0, "receipts":0, "externalRequests":0,
+                 "authorityRestored":False}.items())):
+        raise ValueError("Incomplete competing decisions or revocation evidence")
+    evidence["workbench"]["competition"] = competition
+    evidence["workbench"]["revocation"] = revocation
+    growth = stream.get("logBytes", [])
+    if (len(growth) != 3 or not all(type(n) is int for n in growth) or
+            not 0 < growth[0] < growth[1] < growth[2] or
+            not all(type(stream.get(k)) is int and stream[k] > 0 for k in ("stopMs", "firstFrameMs")) or
+            any(stream.get(key) != value for key, value in
+                {"stops":1, "answers":1, "receipts":0, "externalRequests":0,
+                 "retainedDraft":True, "retainedScroll":True}.items()) or
+            any(void.get(key) != value for key, value in
+                {"submits":2, "lookups":2, "voids":1, "accepted":1,
+                 "externalRequests":0, "retainedDraft":True}.items())):
+        raise ValueError("Incomplete long-stream or admission evidence")
+    evidence["workbench"]["stream"] = stream
+    evidence["workbench"]["void"] = void
+    if (cycles.get("opens") != 30 or len(cycles.get("samples", [])) != 30 or
+            cycles.get("externalRequests") != 0 or cycles.get("activeFramesAfterClose") != 0 or
+            any(evidence["workbench"].get(key) != value for key, value in
+                {"published":1, "declined":1, "handoff":True, "exported":True,
+                 "restarted":True, "externalRequests":0}.items())):
+        raise ValueError("Incomplete workbench and lifecycle evidence")
+    cases = list(ET.parse(output("browser.xml")).iter("testcase"))
+    for name, expected_count in (("entry.test.mjs",6), ("workbench.test.mjs",9)):
+        if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
+            raise ValueError("Missing browser suite: " + name)
+    evidence["workbench"]["cycles"] = cycles["opens"]
+    evidence["workbench"]["afterClose"] = {k: cycles[k] for k in ("documents", "listeners", "nodes", "heap")}
+    timings = sorted(cycles["openMs"])
+    if len(timings) != 29 or any(type(n) is not int or n < 0 for n in timings):
+        raise ValueError("Incomplete reopen timings")
+    evidence["workbench"]["reopenMs"] = {"median": timings[14], "p95": timings[27]}
     evidence["recovery"] = json.loads(output("recovery.json").read_bytes())
     evidence["consumer"] = json.loads(output("consumer.json").read_bytes())
     consumer = {"generations":[1,2],"stops":1,"staleWrite":"DENIED","peerSaved":True,
@@ -192,7 +298,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 5):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 15):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence
@@ -223,6 +329,29 @@ def cordis():
     return evidence
 
 
+def dsh_harness():
+    # The preceding Cordis lane installed the pinned Vitest runner. Do not use npx or a global tool.
+    report = "dsh-harness.xml"
+    run(["node", "runtime/cordis/web/node_modules/vitest/vitest.mjs", "run",
+         "--config", "tests/workbench/dsh/vitest.config.mjs", "--reporter=default", "--reporter=junit",
+         "--outputFile.junit=" + str(OUT / report)])
+    run(["python3", "-B", "build/check-results.py", report])
+    suites = ET.parse(output(report)).findall("testsuite")
+    counts = {s.attrib["name"]: len(s.findall("testcase")) for s in suites}
+    if len(suites) != 2 or counts != {"comparison.spec.ts": 9,
+                                     "packages/util/output-retention/tests/output-retention.spec.ts": 40}:
+        raise ValueError("Missing or unexpected DSH reference cases")
+    result = {"reference": 40, "shared": 9, "scope": "output retention only",
+              "fullSourceComparison": "not requested"}
+    if os.environ.get("LONGE_VERIFY_DSH_SOURCES") == "1":
+        run(["python3", "-B", "tests/workbench/reference/run.py"])
+        source = output("dsh-source.xml")
+        run(["python3", "-B", "build/check-results.py", source.name])
+        result["fullSourceComparison"] = {"original": 644, "shared": 14, "skipped": 0,
+                                          "sha256": sha256(source.read_bytes()).hexdigest()}
+    return result
+
+
 def cordis_models():
     run(["bash","build/cordis-model.sh"])
     evidence = json.loads(output("cordis-lean.json").read_bytes())
@@ -234,15 +363,28 @@ def cordis_models():
     return evidence
 
 
+def frozen_evidence():
+    built = steps["host-build"].get("evidence", {}).get("candidate")
+    if built != workbench_evidence.candidate():
+        raise ValueError("Changed binaries or catalogue after Host build")
+    report = workbench_evidence.reports(output, os.environ.get("LONGE_VERIFY_DSH_SOURCES") == "1")
+    return {**report, "tools": workbench_evidence.tools(),
+            "provider": "loopback only", "realProviderRequests": 0, "physicalAcceptance": "not run"}
+
+
+step("workbench-sources",lambda: python_suite("build/tests","workbench-sources.json"))
 step("host-build",build)
 step("host-tests",unit)
+step("workbench-tests",workbench)
 step("formal-tools",lambda: python_suite("formal/tests","formal-tools.json"))
 step("lean-and-replay",formal)
 step("local-acceptance",lambda: python_suite("tests/host","acceptance.json"),requires="host-build")
 step("browser",browser,requires="host-build")
 step("workspace",workspace)
 step("cordis-runtime",cordis)
+step("dsh-output-retention",dsh_harness)
 step("cordis-lean",cordis_models)
+step("m2-evidence", frozen_evidence, requires="browser")
 
 unchanged = local_context() == CONTEXT
 if not unchanged:
@@ -250,9 +392,9 @@ if not unchanged:
 result = {
     "pass": unchanged and all(s["ok"] for s in steps.values()),
     **CONTEXT,
-    "scope": "M1 development build",
+    "scope": "M1 Host and M2 Workbench offline development checks",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
-                     "physical offline test", "Windows-specific behavior", "full DSH equivalence"],
+                     "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence"],
     "steps": steps,
 }
 result["outsideScope"].extend(directory_exclusions().values())
@@ -269,5 +411,5 @@ if steps["browser"]["ok"]:
 (OUT/"result.json").write_text(json.dumps(result,indent=2,ensure_ascii=False)+"\n")
 for name, info in steps.items():
     print(f"{name}: {'pass' if info['ok'] else 'FAIL'} {info.get('seconds',0)}s")
-print("Local M1 verification:", "PASS" if result["pass"] else "FAILED")
+print("Local Host and Workbench verification:", "PASS" if result["pass"] else "FAILED")
 sys.exit(0 if result["pass"] else 1)

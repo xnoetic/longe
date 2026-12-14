@@ -10,9 +10,13 @@
 
 [桌面、窄屏与布局实测](docs/m1-experience.md) · [本机添加应用](docs/m1-start.md) · [逐应用迁移依赖](docs/legacy-apps.md)
 
-**当前进度**　[9 个验收场景](docs/board.md)已有 8 个在开发版通过。[运行时验收](docs/cordis-conformance.md)包含任务回收、升级失败保护与控制台回退。S-1 仍需在[专用设备断网时](docs/m1-start.md#断网验收)走完两个入口。测试记录和平台范围见[验证报告](docs/m1-verification.md)。
+**M1 进度**　[9 个验收场景](docs/board.md)已有 8 个在开发版通过。[运行时验收](docs/cordis-conformance.md)包含任务回收、升级失败保护与控制台回退。S-1 仍需在[专用设备断网时](docs/m1-start.md#断网验收)走完两个入口。测试记录和平台范围见[验证报告](docs/m1-verification.md)。
 
 **在本机验收**　在 Linux（x86_64、arm64）或 macOS（arm64） 上准备好[本机环境](docs/m1-start.md#本机验收)，从仓库根目录运行 `bash build/verify.sh`。代码、文档和进度随公开仓库维护。验证报告留在本机，发布和部署另行授权。见[项目裁定 D-20、D-21](semantics/decisions.md)。
+
+**试用 M2 工作台**　在应用管理中选择「随附应用」，确认安装「Agent 工作台」。打开后点「试做会议室任务」，核对材料、拒绝一次，再审批一份文档并查回执。练习为离线脚本，真实模型和专用设备另行验收。
+
+[从工作台开始](docs/agent.md) · [验收与限制](docs/m2-verification.md) · [源码对照](docs/workbench-reference.md) · [M2 任务](https://github.com/xnoetic/longe/milestone/2)
 
 ## 先验证底座
 

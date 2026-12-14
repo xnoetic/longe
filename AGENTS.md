@@ -28,9 +28,9 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 
 | # | 必须有 | 在哪 | 怎么用 | 现状 |
 | --- | --- | --- | --- | --- |
-| ① | 语义文档 | `semantics/` | 先改词表、场景、规则与验收 | 已有 M1 初稿及裁定记录 |
+| ① | 语义文档 | `semantics/` | 先改词表、场景、规则与验收 | 已有宿主和工作台场景及裁定记录 |
 | ② | 项目文档 | `docs/`、`docs-site/` | [全局规划](docs/global-plan.md)、[本机预览](docs-site/README.md) | 流转、词表与模块，禁止公开部署 |
-| ③ | 形式化验证 | `formal/` | 本机运行 `bash formal/gate/model-check.sh`（只核对模型）和 `bash formal/gate/formal-gate.sh`（门禁） | 宿主生命周期、向量回放及公理审计 |
+| ③ | 形式化验证 | `formal/` | 本机运行 `bash formal/gate/model-check.sh`（只核对模型）和 `bash formal/gate/formal-gate.sh`（门禁） | 宿主生命周期、工作台决策与上下文、向量回放及公理审计 |
 | ④ | 调试 CLI | [命令表](tools/lg/README.md) | `./lg doctor`、`./lg why upgrade` | 本机调试命令，写操作需显式确认 |
 | ⑤ | 本地运行 | [使用说明](docs/m1-start.md) | `bash build/local.sh up --open` | 回环调试版，独立启动器和管理页 |
 | ⑥ | 一条命令验证 | [本机环境](docs/m1-start.md#本机验收) · [证据范围](docs/m1-verification.md) | 在会话本机的 Linux（x86_64、arm64）或 macOS（arm64） 环境运行 `bash build/verify.sh` | 读取 `artifacts/verification/result.json`，核对系统、架构、提交、工作区状态与未覆盖项 |
