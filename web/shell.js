@@ -696,6 +696,7 @@ async function scoped(target,payload,data) {
   }
   try {
     const result=await request('service',op,input)
+    if (target.pendingDraft===session && op==='draft') delete target.pendingDraft
     if (live() && target===homePage()) {
       if (op==='list') {
         target.sessions=result.sessions
@@ -717,6 +718,14 @@ async function scoped(target,payload,data) {
     if (['submit','void','lookup'].includes(op) && ['accepted','voided'].includes(result.state)) clear()
     return result
   } catch (e) {
+    // S-4 / A-29. Losing an autosave reply leaves its outcome unknown.
+    // Keep that warning across failed background reads of this same session.
+    // A state refresh cannot acknowledge a draft. Never retry the write.
+    if (live() && target.key===snapshot.home?.key && e.code==='OFFLINE' && e.status==null) {
+      if (op==='draft') target.pendingDraft=session
+      if (op==='draft' || op==='create' || (op==='snapshot' && target.pendingDraft===session))
+        throw failure('STORAGE')
+    }
     if (op==='submit' && e.confirmed && !['STORAGE','UNAVAILABLE'].includes(e.code)) clear()
     throw e
   }

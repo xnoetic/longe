@@ -822,18 +822,26 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
 
   const old=await pageWithTicket(context,launch('Longe'),'#surface iframe')
   const input=frame(old).locator('#input')
-  await input.waitFor()
-  await input.dispatchEvent('compositionstart')
-  await input.fill(unsent)
+  const confirmed='已收到保存回执的草稿。'
+  await input.fill(confirmed)
+  await frame(old).locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   await old.locator('#theme').click()
   await old.locator('#layout.dark').waitFor()
   const statusBefore=stateFor(run,'ai.longe.workbench')
   run('bash','build/local.sh','down')
   live=false
-  await old.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  // No synthetic focus or IME event here. An ordinary edit after shutdown
+  // must surface the lost autosave and keep that warning across background reads.
+  await input.fill(unsent)
+  const problem=frame(old).locator('#message')
+  await problem.filter({hasText:/无法确认.*保存结果.*保留输入/}).waitFor()
   await text(old,'#connectionMessage','从桌面打开「Longe」')
   await noCommand(old)
+  assert.doesNotMatch(await frame(old).locator('body').innerText(),/应用管理|本机服务|\.\/lg\b|--write/)
+  assert.match(await problem.innerText(),/无法确认.*保存结果.*保留输入/)
   assert.equal(await input.inputValue(),unsent)
+  await input.selectText()
+  assert.equal(await input.evaluate(n=>n.selectionEnd-n.selectionStart),unsent.length)
   // Check the actual banner instead of assuming the toolbar has the same surface.
   const contrast=await old.locator('#connectionMessage').evaluate(message=>{
     const light=rgb=>rgb.match(/[\d.]+/g).slice(0,3).map(Number).reduce((total,c,i)=>{
@@ -848,7 +856,8 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   assert.ok(contrast.ratio>=4.5 && contrast.dark,JSON.stringify(contrast))
   await sizes(old,'workbench-disconnected',[1120,390,320])
   const fresh=await pageWithTicket(context,launch('Longe'),'#surface iframe')
-  await frame(fresh).locator('#input').waitFor()
+  await frame(fresh).locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  assert.equal(await frame(fresh).locator('#input').inputValue(),confirmed)
   assert.equal(await fresh.locator('#ready').textContent(),'已连接')
   assert.equal(await fresh.locator('#stale').isVisible(),false)
   assert.equal(await input.inputValue(),unsent)
