@@ -2,7 +2,7 @@
 // Exercise the real signed archive, parent decision surfaces, lifecycle and on-disk output.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -729,6 +729,84 @@ test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or
   await owner.waitFor({state:'hidden'})
   assert.match(await desk.locator('#label').innerText(),/离线练习/)
   assert.equal(submitted,0)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
+// D-24 uses real discovery on a temporary project. D-26 uses synthetic account state, as above.
+// The ledger, its totals and the stage limits are covered in GoContractTests.
+test('S-13 S-14 / name a linked instruction file without reading it, and close a request without usage row by row',
+  {timeout:60000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const project=join(temp,'linked')
+  mkdirSync(project)
+  writeFileSync(join(project,'rules.md'),'上一场结束后，下一场可适当延迟开始。')
+  writeFileSync(join(project,'CLAUDE.md'),'只引用选定的材料。')
+  writeFileSync(join(temp,'elsewhere.md'),'LINKED_SENTINEL')
+  symlinkSync(join(temp,'elsewhere.md'),join(project,'AGENTS.md'))
+  const page=await launch()
+  await install(page)
+  const desk=await openApp(page)
+  await desk.locator('#start').click()
+  await desk.locator('#input').waitFor()
+  const owner=dialog(page)
+  await desk.locator('#materials').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(project)
+  await owner.getByLabel('材料路径（每行一个）').fill('rules.md')
+  await owner.getByText('附加项目或用户说明',{exact:true}).click()
+  await owner.getByLabel('在项目范围内查找 AGENTS.md 等说明文件').check()
+  await button(owner,'预览材料').click()
+  await owner.getByText('核对可用内容').waitFor()
+  assert.equal(await owner.locator('.ownerItem').filter({hasText:'未读取'}).locator('strong').innerText(),
+    '项目 / AGENTS.md（是链接）')
+  await owner.getByLabel('项目 / CLAUDE.md',{exact:true}).waitFor()
+  assert.doesNotMatch(await owner.innerText(),/LINKED_SENTINEL/)
+  await checkGeometry(page,390,740,true)
+  await shot(page,'linked-390')
+  await button(owner,'确认授权').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
+
+  const model='deepseek-v4.1-flash'
+  const done={number:1,job:1,conversation:1,stage:'normal',model,state:'settled',reservedPoints:.01,
+    actual:{input:80,output:22,reasoning:10,cacheRead:12,allowance:.00003}}
+  const held={number:2,job:2,conversation:1,stage:'normal',model,state:'pending',reservedPoints:.01,missing:true}
+  const calls=[]
+  await page.route('**/api/authority',async route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='connection')return route.fulfill({json:{
+      available:true,status:'unverified',plan:'go',models:[],calibration:{first:model,second:model},
+      destination:'OpenCode Go',windows:null,inFlight:false,
+      meter:{requests:2,input:2128,output:534,points:.01003,blocked:!calls.length,
+        attempts:[done,calls.length?{...held,state:'assumed'}:held]}}})
+    if(operation==='credential'){
+      calls.push(input)
+      return route.fulfill({json:{}})
+    }
+    return route.fallback()
+  })
+  await desk.locator('#model').click()
+  await button(owner,'管理模型连接').click()
+  const paused=owner.getByText('仍有用量待核对，已暂停新请求。',{exact:true})
+  await paused.waitFor()
+  const close=button(owner,'按预留额计入')
+  assert.equal(await close.count(),1)
+  await checkGeometry(page,390,740,true)
+  await close.scrollIntoViewIfNeeded()
+  await shot(page,'usage-held-390')
+  await close.press('Enter')
+  await close.click()
+  await owner.getByRole('alert').filter({hasText:'请核对选项'}).waitFor()
+  assert.deepEqual(calls,[])
+  await owner.getByLabel(/我已核对 #2/).check()
+  await close.click()
+  await paused.waitFor({state:'detached'})
+  assert.deepEqual(calls,[{action:'settle',number:2,confirmed:true}])
+  assert.equal(await close.count(),0)
+  await owner.getByText('逐次用量',{exact:true}).click()
+  assert.equal(await owner.locator('.ownerItem').filter({hasText:'#2 · '+model}).locator('strong').innerText(),
+    '按预留额计入 · 0.01000 个百分点')
+  await checkGeometry(page,390,740,true)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })

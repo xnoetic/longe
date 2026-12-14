@@ -38,7 +38,7 @@ public sealed class LinuxSecretServiceTests
                 Assert.Equal(attr,start.ArgumentList.Skip(1));
                 Assert.Empty(input);
             }
-            return Task.FromResult((0,verb=="lookup"?Sample.ToArray():Array.Empty<byte>()));
+            return Task.FromResult((0,verb=="lookup"?Sample.ToArray():Array.Empty<byte>(),true));
         });
         Assert.True(service.Available);
         Assert.Empty(operations);
@@ -66,13 +66,17 @@ public sealed class LinuxSecretServiceTests
     }
 
     [Theory]
-    [InlineData(1,"sample","KEYCHAIN")]
-    [InlineData(0,"","NO_CREDENTIAL")]
-    [InlineData(0,"bad\n","BAD_CREDENTIAL")]
-    public void T14_FaultsNeverForwardPartialOrIllFormedReplies(int exit,string reply,string error)
+    [InlineData(1,"sample",true,"KEYCHAIN")]
+    [InlineData(1,"",false,"KEYCHAIN")]
+    [InlineData(2,"",true,"KEYCHAIN")]
+    [InlineData(1,"",true,"NO_CREDENTIAL")]
+    [InlineData(0,"",true,"NO_CREDENTIAL")]
+    [InlineData(0,"bad\n",true,"BAD_CREDENTIAL")]
+    public void T14_FaultsNeverForwardPartialOrIllFormedReplies(int exit,string reply,bool silent,string error)
     {
+        // secret-tool lookup exits 1 without a diagnostic when the item is missing.
         var data=Wire.Utf8.GetBytes(reply);
-        var service=new LinuxSecretService(Partition,Runtime,(_,_)=>Task.FromResult((exit,data)));
+        var service=new LinuxSecretService(Partition,Runtime,(_,_)=>Task.FromResult((exit,data,silent)));
         Assert.Equal(error,Assert.Throws<DeskError>(()=>service.Resolve()).Code);
         Assert.All(data,n=>Assert.Equal(0,n));
     }

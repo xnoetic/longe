@@ -61,6 +61,18 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
         return OwnerOnlyPath.OpenExclusiveLease(Path.Combine(directory,"meter.lock"));
     }
 
+    // R-9, D-26. The owner closes one request that never reported its usage at the amount reserved
+    // for it. Unknown usage is not counted as zero, and the row never counts as a settled stage result.
+    internal void CloseAtReserve(int number)
+    {
+        using var lease=Own();
+        var book=Read();
+        if (number<1 || number>book.Rows.Length || book.Rows[number-1] is not {State:"pending"} row)
+            throw new DeskError("STALE");
+        book.Rows[number-1]=row with {Points=row.ReservedPoints,State="assumed"};
+        Save(book);
+    }
+
     internal void RequireSettled()
     {
         if (Read().Rows.Any(x=>x.State is "pending" or "blocked")) throw new DeskError("UNSETTLED");

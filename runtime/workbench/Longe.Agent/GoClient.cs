@@ -8,7 +8,7 @@ namespace Longe.Agent;
 
 internal sealed record GoAction(string Action,string? Secret=null,string? Plan=null,bool BalanceOff=false,
     string? Model=null,string? Session=null,string? Stage=null,decimal Cap=0,bool Confirmed=false,bool Rechecked=false,
-    bool Resume=false);
+    bool Resume=false,int Number=0);
 
 // Only the owner surface can arm a bounded job. Checking the account is a separate action,
 // makes no inference and sends no conversation. No credential is resolved on startup.
@@ -143,6 +143,14 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
                 plan=request.Plan;
                 var token=stop.Token;
                 probe=Task.Run(()=>ProbeAsync(request.Plan,selectedSession,token));
+            }
+            else if (request.Action=="settle")
+            {
+                // R-9, D-26. One row for each explicit confirmation. The account check above is already
+                // discarded, so the next task needs a fresh check and a fresh approval.
+                if (!request.Confirmed) throw new DeskError("BAD_INPUT");
+                ledger.CloseAtReserve(request.Number);
+                status=LocalPathProbe.InspectKind(Marker)!=null ? "unverified" : "unconfigured";
             }
             else throw new DeskError("BAD_INPUT");
             return Describe();

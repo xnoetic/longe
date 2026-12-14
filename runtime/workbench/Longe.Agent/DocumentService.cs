@@ -99,7 +99,31 @@ internal sealed class DocumentService(string store,string identity,TimeProvider 
         if (!Valid(fact)) throw new DeskError("BAD_INPUT");
         if (LocalPathProbe.InspectKind(root)==null) return;
         OwnerOnlyPath.ValidateDirectory(root,false);
-        if (LocalPathProbe.InspectKind(Pending(fact))!=null) throw new DeskError("RESULT_UNKNOWN");
+        var path=Pending(fact);
+        var kind=LocalPathProbe.InspectKind(path);
+        if (kind==null) return;
+        if (kind!=LocalPathEntryKind.RegularFile) throw new DeskError("RESULT_UNKNOWN");
+        var held=OwnerOnlyPath.CaptureFile(path,false);
+        if (!Finished(path,fact.TargetKey)) throw new DeskError("RESULT_UNKNOWN");
+        OwnerOnlyPath.DeleteFileStrict(path,held);
+    }
+
+    // R-7, D-25. A claim stops freezing its target only when its own operation left a valid
+    // publish receipt. Matching contents, elapsed time, a restart or a new id never release it.
+    private bool Finished(string path,string target)
+    {
+        try
+        {
+            var claim=JsonSerializer.Deserialize<Reservation>(Wire.Read(path,4096),Wire.Json);
+            if (claim is not {Format:1} || claim.Owner!=identity || claim.Target!=target ||
+                !Wire.ValidId(claim.Operation)) return false;
+            var receipt=Path.Combine(root,claim.Operation+".proof");
+            if (LocalPathProbe.InspectKind(receipt)!=LocalPathEntryKind.RegularFile) return false;
+            var data=JsonSerializer.Deserialize<SealedProof>(Wire.Read(receipt,8192),Wire.Json);
+            return data?.Proof?.Claim==claim && data.Proof.PublishedIdentity is {Length:64} &&
+                Wire.Digest(data.Proof)==data.Digest;
+        }
+        catch (Exception e) when (e is JsonException or DeskError) { return false; }
     }
 
     private void ClaimOnce(DocumentFact fact)
@@ -210,7 +234,8 @@ internal sealed class DocumentService(string store,string identity,TimeProvider 
                 }
                 Move(OperationCommand.ProveAbsent,"notExecuted");
             }
-            else Move(OperationCommand.Revoke,"expired");
+            // A prepared operation that is withdrawn ends as not executed. Label it as such.
+            else Move(OperationCommand.Revoke,fact.State==OperationState.Prepared ? "notExecuted" : "expired");
             if (reserved) Release(fact);
             if (ex is DeskError) throw;
             throw new DeskError("CHANGED");

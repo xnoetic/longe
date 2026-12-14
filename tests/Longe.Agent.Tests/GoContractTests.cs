@@ -164,6 +164,31 @@ public sealed partial class GoContractTests
         var rejected=await Assert.ThrowsAsync<DeskError>(()=>Configure(t,GoClient.First,stage:"smokeA",save:false));
         Assert.Equal("UNSETTLED",rejected.Code);
         Assert.Single(server.Received);
+        // R-9, D-26. Only the owner's explicit confirmation closes the row, at the reserved amount.
+        Assert.Throws<DeskError>(()=>t.Call("credential",new {action="settle",number=1,confirmed=true}));
+        Assert.Equal("BAD_INPUT",Assert.Throws<DeskError>(()=>t.Call("credential",new {action="settle",number=1},true)).Code);
+        Assert.Equal("STALE",Assert.Throws<DeskError>(()=>t.Call("credential",
+            new {action="settle",number=2,confirmed=true},true)).Code);
+        Assert.True(t.Call("connection",new {},true).GetProperty("meter").GetProperty("blocked").GetBoolean());
+        var closed=t.Call("credential",new {action="settle",number=1,confirmed=true},true);
+        Assert.Equal("unverified",closed.GetProperty("status").GetString());
+        var meter=closed.GetProperty("meter");
+        Assert.False(meter.GetProperty("blocked").GetBoolean());
+        var attempt=Assert.Single(meter.GetProperty("attempts").EnumerateArray());
+        Assert.Equal("assumed",attempt.GetProperty("state").GetString());
+        Assert.True(attempt.GetProperty("missing").GetBoolean());
+        Assert.Equal(attempt.GetProperty("reservedPoints").GetDecimal(),meter.GetProperty("points").GetDecimal());
+        Assert.Equal("STALE",Assert.Throws<DeskError>(()=>t.Call("credential",
+            new {action="settle",number=1,confirmed=true},true)).Code);
+        // The pause is lifted after a fresh account check. The calibration slot stays used and is not a pass.
+        Assert.Equal("CHECK_ACCOUNT",Assert.Throws<DeskError>(()=>t.Call("credential",new {action="arm",model=GoClient.First,
+            session=t.Id,plan="go",stage="normal",cap=1,confirmed=true,balanceOff=true},true)).Code);
+        Assert.Equal("BUDGET",(await Assert.ThrowsAsync<DeskError>(()=>
+            Configure(t,GoClient.First,stage:"smokeA",save:false))).Code);
+        Assert.Equal("STAGE",(await Assert.ThrowsAsync<DeskError>(()=>
+            Configure(t,GoClient.Second,stage:"smokeB",save:false))).Code);
+        Assert.Equal("armed",await Configure(t,GoClient.First,save:false));
+        Assert.Single(server.Received);
     }
 
     [Fact]
@@ -189,6 +214,26 @@ public sealed partial class GoContractTests
         Assert.Equal(b,Contracts.Parse<Contracts.ReadArgs>(pair.Calls[1]).MaterialId);
         var invalid=await Stream(Event(model,new {tool_calls=new[]{Start(0)}},"tool_calls")+Final(model));
         Assert.Throws<ModelError>(()=>Contracts.Parse<Contracts.ReadArgs>(invalid.Calls[0]));
+        // Later fragments may repeat the header or send it blank. A different header is a second call.
+        object Again(int index,string? callId,string? type,string? name,string value)=>new {index,id=callId,type,
+            function=new {name,arguments=value+"\"}"}};
+        foreach (var (callId,type,name) in new (string?,string?,string?)[]
+                 {("c0","function",Contracts.Read),("",null,""),(null,"",null),("c0",null,null)})
+        {
+            var repeated=await Stream(Event(model,new {tool_calls=new[]{Start(0)}})+
+                Event(model,new {tool_calls=new[]{Again(0,callId,type,name,a)}},"tool_calls")+Final(model));
+            Assert.Equal("c0",Assert.Single(repeated.Calls).Id);
+            Assert.Equal(a,Contracts.Parse<Contracts.ReadArgs>(repeated.Calls[0]).MaterialId);
+        }
+        foreach (var (callId,type,name,code) in new (string?,string?,string?,string)[]
+                 {("c9",null,null,"DUPLICATE_CALL"),(null,null,Contracts.Propose,"DUPLICATE_CALL"),(null,"custom",null,"BAD_STREAM")})
+        {
+            var changed=Event(model,new {tool_calls=new[]{Start(0)}})+
+                Event(model,new {tool_calls=new[]{Again(0,callId,type,name,a)}},"tool_calls")+Final(model);
+            Assert.Equal(code,(await Assert.ThrowsAsync<ModelError>(()=>Stream(changed))).Code);
+        }
+        var nameless=Event(model,new {tool_calls=new[]{Again(0,"",null,"",a)}},"tool_calls")+Final(model);
+        await Assert.ThrowsAsync<ModelError>(()=>Stream(nameless));
     }
 
     [Theory]
