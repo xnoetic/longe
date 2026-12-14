@@ -305,7 +305,7 @@ body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--so
 #pending,#stale { display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between }
 #pending { background:var(--caution);color:var(--amber) }
 #pending p { color:inherit }
-.app #messages:has(#stale:not([hidden])) { background:var(--paper);padding-bottom:8px }
+.app #messages:has(#stale:not([hidden])) { padding-bottom:8px }
 #stale { padding:8px 12px;gap:8px;border-radius:var(--r);background:var(--caution);color:var(--amber) }
 #stale p { flex:1;min-width:9em;color:inherit;overflow-wrap:anywhere }
 #reconnect { min-width:6em;padding:0 12px;border-color:currentColor }
@@ -433,7 +433,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 #layout.homeSurface {
   --bar:46px;--ink:#231f1c;--line:#dbd2cc;--control:#cfc3bd;--soft:#f1ece9;--rail:#f4f1ee;
   --active:#e9e5e2;--hover:#ece6e2;--muted:#726862;--red:#b5281c;--paper:#fbf9f8;--focus:#cf4436;
-  --card:#fff;--normal:400;--strong:550;color:var(--ink)
+  --card:#fff;--normal:400;--strong:550;color:var(--ink);background-color:var(--paper)
 }
 #layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu) {
   color-scheme:dark;--ink:#f5eeeb;--muted:#bfb0a9;--line:#4a403c;--control:#5c504b;--soft:#302926;

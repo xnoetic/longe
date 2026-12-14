@@ -834,8 +834,18 @@ test('A-29 / reconnect from both desktop entries without replaying writes or los
   await text(old,'#connectionMessage','从桌面打开「Longe」')
   await noCommand(old)
   assert.equal(await input.inputValue(),unsent)
-  assert.ok(await old.evaluate(()=>getComputedStyle(document.querySelector('#messages')).backgroundColor===
-    getComputedStyle(document.querySelector('#workbar')).backgroundColor))
+  // Check the actual banner instead of assuming the toolbar has the same surface.
+  const contrast=await old.locator('#connectionMessage').evaluate(message=>{
+    const light=rgb=>rgb.match(/[\d.]+/g).slice(0,3).map(Number).reduce((total,c,i)=>{
+      const s=c/255
+      return total+[.2126,.7152,.0722][i]*(s<=.04045?s/12.92:((s+.055)/1.055)**2.4)
+    },0)
+    const ink=light(getComputedStyle(message).color)
+    const banner=light(getComputedStyle(message.parentElement).backgroundColor)
+    const surface=getComputedStyle(document.querySelector('#layout')).backgroundColor
+    return {ratio:(ink+.05)/(banner+.05),dark:surface.startsWith('rgb(')&&light(surface)<.1}
+  })
+  assert.ok(contrast.ratio>=4.5 && contrast.dark,JSON.stringify(contrast))
   await sizes(old,'workbench-disconnected',[1120,390,320])
   const fresh=await pageWithTicket(context,launch('Longe'),'#surface iframe')
   await frame(fresh).locator('#input').waitFor()
