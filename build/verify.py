@@ -108,6 +108,7 @@ def unit():
 
 
 def workbench():
+    run(["python3", "tools/brand/shanshui.py", "--check"])  # D-29 backdrops match their generator
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])

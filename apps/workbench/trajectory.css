@@ -47,7 +47,7 @@
 .tag.assistant{color:#992038;background:#f9e4e9}
 .tag.tool{color:#875107;background:#fff0d9}
 .tag:is(.context,.summary,.decision){color:#286143;background:#e2f4e6}
-.tag.error{color:var(--sheet);background:var(--accent)}
+.tag.error{color:var(--onAccent);background:var(--accent)}
 [data-theme=dark] .tag.assistant{color:#ffacbd;background:#512d35}
 [data-theme=dark] .tag.tool{color:#efbd75;background:#4e3b25}
 [data-theme=dark] .tag:is(.context,.summary,.decision){color:#aadcb7;background:#274334}

@@ -1,14 +1,19 @@
-/* D-28. Classic profile · bounded conversation, full-width ledger. */
+/* D-28. Classic profile · bounded conversation, full-width ledger.
+   D-29. Cinnabar glass: the Host paints the landscape and frosts this frame, so surfaces here are
+   translucent tints over it. Solid colours stay only where they carry text (--solid, --onAccent). */
 :root{
   font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-  --ink:#231f1c;--muted:#726862;--line:#dbd2cc;--hair:#eae3df;--soft:#f1ece9;--hover:#ece6e2;
-  --accent:#b5281c;--tint:#fbe8e4;--focus:#cf4436;--paper:#fbf9f8;--sheet:#fff;--code:#ede8e5;
-  --positive:#286247;--warning:#85460d;--shadow:0 4px 22px #44251515,0 1px 5px #4425150c;
-  --gutter:clamp(15px,2.5vw,28px);color:var(--ink);background:var(--paper);
+  --serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC","SimSun",serif;
+  --ink:#231f1c;--muted:#5c534d;--line:rgb(96 62 46 / 20%);--hair:rgb(96 62 46 / 12%);--soft:rgb(96 62 46 / 7%);--hover:rgb(96 62 46 / 11%);
+  --accent:#b5281c;--tint:rgb(232 120 100 / 18%);--focus:#cf4436;--paper:rgb(255 253 251 / 45%);--sheet:rgb(255 253 251 / 62%);--code:rgb(96 62 46 / 8%);
+  --float:rgb(253 250 248 / 90%);--solid:#fbf9f8;--onAccent:#fff;--blur:blur(18px) saturate(1.4);
+  --positive:#286247;--warning:#85460d;--shadow:0 10px 32px #4425151c,0 1px 5px #4425150c;
+  --gutter:clamp(15px,2.5vw,28px);color:var(--ink);background:transparent;
   scrollbar-color:var(--line) transparent;accent-color:var(--accent);caret-color:var(--accent);-webkit-font-smoothing:antialiased
 }
-:root[data-theme=dark]{color-scheme:dark;--ink:#f5eeeb;--muted:#bfb0a9;--line:#4a403c;--hair:#382f2c;--soft:#302926;--hover:#413733;
-  --accent:#f57462;--tint:#482720;--focus:#f57462;--paper:#191514;--sheet:#251f1d;--code:#352d2a;--positive:#91cea4;--warning:#efbb7b;--shadow:0 6px 24px #0004}
+:root[data-theme=dark]{color-scheme:dark;--ink:#f5eeeb;--muted:#c4b6af;--line:rgb(245 210 195 / 17%);--hair:rgb(245 210 195 / 10%);--soft:rgb(255 230 220 / 6%);--hover:rgb(255 230 220 / 10%);
+  --accent:#f57462;--tint:rgb(245 116 98 / 18%);--focus:#f57462;--paper:rgb(25 21 20 / 40%);--sheet:rgb(37 31 29 / 58%);--code:rgb(255 230 220 / 8%);
+  --float:rgb(37 31 29 / 92%);--solid:#191514;--onAccent:#251f1d;--positive:#91cea4;--warning:#efbb7b;--shadow:0 10px 32px #0006}
 *{box-sizing:border-box;min-width:0}
 [hidden],.privateExercise :is(#header,#tabs,#reading,#jump,#trace,#intro,#wait,#entry,#sidebar){display:none!important}
 body,h1,h2,h3,h4,p,pre,button{margin:0}
@@ -19,7 +24,7 @@ button{display:inline-flex;align-items:center;justify-content:center;gap:6px;
   cursor:pointer;font-size:13px;min-height:32px;padding:0 9px;border-radius:7px;background:none;border:1px solid transparent;white-space:nowrap}
 button:hover:not(:disabled),button[aria-pressed=true],button[aria-expanded=true]{background:var(--soft)}
 button:disabled{cursor:default;opacity:.48}
-button.primary{background:var(--accent);color:var(--sheet);font-weight:560;padding-inline:15px}
+button.primary{background:var(--accent);color:var(--onAccent);font-weight:560;padding-inline:15px}
 button.primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.1)}
 button.outline{border-color:var(--line);background:var(--sheet)}
 button.textlink{text-align:left;justify-content:flex-start;color:var(--accent);padding-inline:0;white-space:normal;overflow-wrap:anywhere}
@@ -210,7 +215,21 @@ dialog textarea{min-height:130px}
 .excerpt{border-top:1px solid var(--line);padding-block:10px}
 .excerpt pre{max-height:230px;overflow:auto;margin:8px 0}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:26px;border-radius:8px;padding:7px 14px;font-size:13px;
-  background:var(--ink);color:var(--paper);pointer-events:none;z-index:10}
+  background:var(--ink);color:var(--solid);pointer-events:none;z-index:10}
+/* D-29. Cinnabar glass. Floating layers frost what is under them; headings use a Song face;
+   a fret band marks the composer. Layout and behaviour are unchanged. */
+#suggestions,#menu,#latest,dialog{background:var(--float);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+#sidebar{-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+#composer{border-color:rgb(255 255 255 / 60%);border-radius:14px;-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
+  box-shadow:inset 0 1px 0 rgb(255 255 255 / 75%),0 8px 26px #44251512}
+:root[data-theme=dark] #composer{border-color:var(--line);box-shadow:inset 0 1px 0 rgb(255 220 200 / 7%),0 8px 26px #0005}
+#composer::before{content:"";position:absolute;inset:-1px 22px auto;height:6px;background:var(--accent);opacity:.16;pointer-events:none;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='6'%3E%3Cpath d='M.5 6V.5H12.5V4.5H4.5V2.5H8.5' fill='none' stroke='%23000'/%3E%3C/svg%3E") 0 0/16px 6px repeat-x;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='6'%3E%3Cpath d='M.5 6V.5H12.5V4.5H4.5V2.5H8.5' fill='none' stroke='%23000'/%3E%3C/svg%3E") 0 0/16px 6px repeat-x}
+#record .user{border:1px solid var(--hair)}
+#header h1 b,[role=tablist] button,#panelTabs button,#record h3,#live h3,.panelSection h3,dialog h2,.identity h2{font-family:var(--serif)}
+#header h1 b,.identity h2{font-weight:700}
+#tabs button{letter-spacing:.14em;font-size:14px}
 @media (max-width:755px){
   #sidebar{position:absolute;inset:0 0 0 auto;width:min(390px,100%);z-index:5;box-shadow:var(--shadow)}
   #sideResize{display:none}

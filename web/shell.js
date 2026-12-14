@@ -238,6 +238,32 @@ function renderNavigation() {
 const root=el('layout'),bar=el('workbar'),utility=bar.querySelector('.utility')
 const theme=el('theme'),arrange=el('arrange'),railFooter=el('rail').querySelector('.railBottom')
 let dark=false
+// D-29. The home backdrop follows the solar term of the local date. Keys and order match
+// TERMS in tools/brand/shanshui.py. Start days use the 21st-century coefficients
+// (floor(Y*0.2422+C)-floor(L/4)); they may differ from the almanac by a day in rare years.
+const solarTerms=['xiaohan','dahan','lichun','yushui','jingzhe','chunfen','qingming','guyu','lixia','xiaoman',
+  'mangzhong','xiazhi','xiaoshu','dashu','liqiu','chushu','bailu','qiufen','hanlu','shuangjiang','lidong',
+  'xiaoxue','daxue','dongzhi']
+const termCoefficients=[5.4055,20.12,3.87,18.73,5.63,20.646,4.81,20.1,5.52,21.04,5.678,21.37,7.108,22.83,7.5,
+  23.13,7.646,23.042,8.318,23.438,7.438,22.36,7.18,21.94]
+function solarTerm(date=new Date()) {
+  const year=date.getFullYear(),y=year%100
+  for (let i=23;i>=0;i--) {
+    const leap=Math.floor((i<4 ? y-1 : y)/4)
+    if (date>=new Date(year,i>>1,Math.floor(y*0.2422+termCoefficients[i])-leap)) return solarTerms[i]
+  }
+  return 'dongzhi'
+}
+function syncTerm() {
+  const term=solarTerm()
+  if (root.dataset.term===term) return
+  root.dataset.term=term
+  root.style.setProperty('--sceneDay',`url(/brand/terms/${term}-day.svg)`)
+  root.style.setProperty('--sceneNight',`url(/brand/terms/${term}-night.svg)`)
+  root.style.setProperty('--railArt',`url(/brand/terms/${term}-rail.svg)`)
+}
+syncTerm()
+addEventListener('focus',syncTerm)
 try { dark=localStorage.getItem('longe:dark')==='true' } catch { /* Window only. */ }
 function syncChrome(){
   const page=homePage(),home=!!page && active===page

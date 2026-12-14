@@ -438,6 +438,46 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   --focus:#f57462;--green:#91cea4;--amber:#efbb7b;--caution:#39291f;--rose:#482720;--sage:#282f29;
   --selection:var(--rose);color:var(--ink);scrollbar-color:var(--line) transparent
 }
+/* D-29. Cinnabar glass. The workbench home sits on a painted landscape; the rail and the app frame
+   are frosted panels over it. The frame does the blur, so the signed page only tints. */
+#layout.homeSurface {
+  --glass:rgb(251 249 248 / 62%);--glassRim:rgb(255 255 255 / 62%);--blur:blur(16px) saturate(1.5);
+  --muted:#5c534d;--wash:rgb(246 241 236 / 46%);
+  background:linear-gradient(var(--wash),var(--wash)),#efe4dc var(--sceneDay) center bottom/cover no-repeat
+}
+#layout.homeSurface.dark {
+  --glass:rgb(25 21 20 / 58%);--glassRim:rgb(245 190 170 / 13%);--muted:#c4b6af;
+  --wash:rgb(16 13 13 / 42%);
+  background:linear-gradient(var(--wash),var(--wash)),#0d0b0e var(--sceneNight) center bottom/cover no-repeat
+}
+/* The rail keeps its D-28 width; the frosted panel is an inset layer inside it. */
+#layout.homeSurface[data-nav] #rail { border:0;background:transparent;padding-block:10px;--inset:10px 0 10px 10px }
+#layout.homeSurface[data-nav=left] #rail { padding-left:22px }
+#layout.homeSurface[data-nav=right] #rail { padding-right:22px;--inset:10px 10px 10px 0 }
+.homeSurface #rail::after {
+  content:"";position:absolute;inset:var(--inset);z-index:-2;border-radius:16px;pointer-events:none;
+  background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
+  box-shadow:inset 0 0 0 1px var(--glassRim),0 12px 40px rgb(68 37 21 / 12%)
+}
+.homeSurface #rail { isolation:isolate }
+.homeSurface:not(.drawer) #rail { position:relative }
+/* The term's own painting fills the lower rail and fades out behind the project list. */
+.homeSurface #rail::before {
+  content:"";position:absolute;inset:var(--inset);z-index:-1;border-radius:16px;pointer-events:none;
+  background:var(--railArt) center bottom/cover no-repeat;opacity:.5;filter:saturate(.75);
+  -webkit-mask:linear-gradient(transparent 28%,#000 72%);mask:linear-gradient(transparent 28%,#000 72%)
+}
+.homeSurface.dark #rail::before { filter:brightness(.42) saturate(.6);opacity:.5 }
+.homeSurface .railBottom { margin:0 -6px 6px;padding-inline:6px;border-radius:12px;background:var(--glass);
+  -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur) }
+.homeSurface .appPane { background:transparent }
+.homeSurface .appPane[data-slot=main] {
+  margin:10px;border-radius:16px;background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
+  box-shadow:inset 0 0 0 1px var(--glassRim),0 12px 40px rgb(68 37 21 / 12%)
+}
+.homeSurface.dark #rail::after,.homeSurface.dark .appPane[data-slot=main] { box-shadow:inset 0 0 0 1px var(--glassRim),0 14px 44px rgb(0 0 0 / 45%) }
+.homeSurface iframe { background:transparent }
+.homeSurface.classic #workbar { margin:10px 10px 0 0 }
 .homeSurface #workbar button,.homeSurface .brand button,.homeSurface .railBottom button { min-height:34px }
 /* A theme swap must preserve text contrast on its first frame. */
 .homeSurface :is(#workbar,#rail) button { transition:none }

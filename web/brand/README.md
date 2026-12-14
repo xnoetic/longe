@@ -18,3 +18,7 @@
 | `day-orb.svg` | `web/packages/longe/client-ui-brand/assets/themes/xiliu/scenes/day-orb.svg` |
 
 `help-cover.css` 的色值取自同版本 `web/packages/longe/client-ui-brand/assets/themes/xiliu/tokens.css` 的日间主题。吊坠摆幅取自 `web/packages/longe/client-ui-brand/src/client/brand.css.ts`。所有动效只短暂播放，正文沿用宿主字体。
+
+## 节气背景（D-29）
+
+`terms/` 下的 72 个文件由 `tools/brand/shanshui.py` 生成，不手改：每个节气一张日景（`<节气>-day.svg`）、一张夜景（`-night.svg`）和一张项目栏竖图（`-rail.svg`）。山形各节气共用，季节靠色调和物候区分：雪、雨、柳、桃梨、荷、麦稻、桂、菊、枫、冰。Host 在 `web/shell.js` 的 `solarTerm` 里按本机日期选节气，顺序与脚本的 `TERMS` 一致。改了脚本后重跑 `python3 tools/brand/shanshui.py`，`build/verify.py` 用 `--check` 核对文件没有过期。
