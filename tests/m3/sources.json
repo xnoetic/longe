@@ -88,6 +88,46 @@
       {
         "path": "tests/Longe.Skill.Tests/LocalSkillBoundaryTests.cs",
         "blob": "ce52e27e1ffac59c7d4718e88897eebfa8963e83"
+      },
+      {
+        "path": "web/packages/client/ui-layout/package.json",
+        "blob": "04aaa7b9dfa20de263f777fc74345b3b3f1ce480"
+      },
+      {
+        "path": "web/packages/client/ui-layout/src/client/index.ts",
+        "blob": "2c80a86e535581ee274137f7b56f582f99a46864"
+      },
+      {
+        "path": "web/packages/client/ui-layout/src/client/window-views.ts",
+        "blob": "9b8a68f4fcd2fde340068be170fccefa69e177b1"
+      },
+      {
+        "path": "web/packages/client/ui-layout/tests/window-hosting.client.spec.ts",
+        "blob": "01d45c82aa6d1872a2dd971cc83e805619da47fe"
+      },
+      {
+        "path": "web/packages/client/ui-dockkit/package.json",
+        "blob": "7eae156d992e357ef8095b9b8ebe402921e6da23"
+      },
+      {
+        "path": "web/packages/client/ui-dockkit/src/engine/controller.ts",
+        "blob": "9c599f71be59a73a7d00d3e7fe6f5834c270cf74"
+      },
+      {
+        "path": "web/packages/client/ui-dockkit/tests/controller.client.spec.ts",
+        "blob": "ad24e50f05d63d25b2a944b423789ad5bac612a5"
+      },
+      {
+        "path": "src/Longe.Session.Projection.Runtime/SessionProjectionCachePlugin.cs",
+        "blob": "9b1bba431080db0d734355fb81326f2076cf57bb"
+      },
+      {
+        "path": "src/Longe.Session.Projection.Runtime/SessionProjectionCache.cs",
+        "blob": "5e8776dedbb9d883a86594a54a510734fd8def2c"
+      },
+      {
+        "path": "tests/Longe.Session.Projection.Tests/Issue128CacheDisposalTests.cs",
+        "blob": "d00ebf618ca442566cbc4fe6f34aa8213b203dfd"
       }
     ]
   },

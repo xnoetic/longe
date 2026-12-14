@@ -33,6 +33,16 @@ LEGACY_FILES = [
     *(f"tests/Longe.Skill.Tests/{name}.cs" for name in (
         "ScopedSkillRuntimeCatalogTests", "SkillAuthorityTests", "SkillContentTests",
         "SkillResumeRecoveryTests", "SkillSourceRevisionTests", "LocalSkillBoundaryTests")),
+    "web/packages/client/ui-layout/package.json",
+    "web/packages/client/ui-layout/src/client/index.ts",
+    "web/packages/client/ui-layout/src/client/window-views.ts",
+    "web/packages/client/ui-layout/tests/window-hosting.client.spec.ts",
+    "web/packages/client/ui-dockkit/package.json",
+    "web/packages/client/ui-dockkit/src/engine/controller.ts",
+    "web/packages/client/ui-dockkit/tests/controller.client.spec.ts",
+    "src/Longe.Session.Projection.Runtime/SessionProjectionCachePlugin.cs",
+    "src/Longe.Session.Projection.Runtime/SessionProjectionCache.cs",
+    "tests/Longe.Session.Projection.Tests/Issue128CacheDisposalTests.cs",
 ]
 
 # What the published XP site is built from at the pinned commit (site.config.json collections,

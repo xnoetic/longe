@@ -26,7 +26,15 @@ python3 -B build/review-m3.py --legacy ../longe-legacy --xp ../xnoetic-platform
 | `SkillTurnResources.cs`、`SkillContent.cs` | 每轮的支持资源令牌与正文快照 | 放弃 | 三项技能没有支持资源。正文作为系统说明的一部分随任务冻结。 |
 | `SkillDiscoveryDiagnostic.cs` | 发现失败的诊断 | 放弃 | 随附目录在构建时校验，运行时解析失败按应用损坏处理。 |
 
-客户端布局与停靠（DSH `ui-layout`、`ui-dockkit`）和旧仓的会话投影只作 #48、#49 的参考行为，本轮没有迁入代码。迁入时按[工作台对照](workbench-reference.md)分开记录参考行为和实际代码。
+### 窗口与会话的复用边界
+
+下表核对的是旧仓同一提交中的 MIT 源码和测试，路径、版本和文件摘要在[清单](../tests/m3/sources.json)中。#48、#49 只参考可观察行为，本轮没有迁入这些代码，也没运行上游测试。DSH 的对照范围另见[工作台对照](workbench-reference.md)。
+
+| 旧仓路径 | 调用与清理 | M3 取舍及反例 |
+| --- | --- | --- |
+| `web/packages/client/ui-layout` | `src/client/index.ts` 注册 `WindowViews`。Cordis 按调用方释放视图入口和元数据，宿主保留通道。 | 沿用 `window-hosting.client.spec.ts` 的反例。仅登记元数据不能算已显示。注销后迟到的声明不能复活旧视图。真实系统窗口由 Host 另验。 |
+| `web/packages/client/ui-dockkit` | `DockController` 管停靠树，视图订阅快照，取消订阅只移除自己的监听器。 | 借鉴 `controller.client.spec.ts` 中再次打开已有标签与显式创建副本的区别。关闭标签只改变布局，不用它判断任务是否终止。 |
+| `src/Longe.Session.Projection.Runtime` | `SessionProjectionCachePlugin` 依赖投影注册表和会话持久化，释放缓存时停计时器、等在途写入结束。 | 保留现有会话日志，借鉴 `Issue128CacheDisposalTests.cs`。旧缓存退出后再写会覆盖新记录，重复释放也不能再次写入。 |
 
 ## M1、M2 已有的可复用部分
 
@@ -55,7 +63,7 @@ XP 站点 `docs.xnoetic.com/xnoetic-platform/` 可以公开阅读。仓库是私
 
 ## 合成样本
 
-[样本](../tests/m3/samples.json)不含真实数据。每例写明来源、独立预期、种子入口和重置方式。预期从规则直接写出，不取自程序输出。`./lg data seed m3 <样本>` 先预览，加 `--write` 后在全新临时目录写出样本文件并返回预期，不安装、不启动、不发模型请求。
+[样本](../tests/m3/samples.json)不含真实数据。每例写明来源、独立预期、种子入口和重置方式。预期从规则直接写出，不取自程序输出。`./lg data seed m3 <样本>` 先预览，加 `--write` 后在全新临时目录写出 `sample.json` 和样本初始文件，返回目录、清单名与预期。清单保留输入、事件顺序、已有的变异和独立预期，方便重放没有初始文件的样本。此命令不安装、不启动、不发模型请求。
 
 | 样本 | 用途 | 独立预期 |
 | --- | --- | --- |

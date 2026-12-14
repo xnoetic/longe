@@ -175,3 +175,22 @@ test('m3 seed rebuilds a reviewed sample in a fresh folder', t => {
   t.after(() => rmSync(orders.folder,{recursive:true,force:true}))
   assert.deepEqual(orders.cases.map(c => c.expect.writes),[1,0,1])
 })
+
+// M3 #39. Even a sample with no project files must keep its inputs, event order and mutation.
+test('m3 seed reproduces all six complete scenarios through lg', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-m3-test-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  const { samples } = JSON.parse(readFileSync(join(root,'tests/m3/samples.json'),'utf8'))
+  assert.equal(samples.length,6)
+  for (const sample of samples) {
+    const { result } = cli(dir,['data','seed','m3',sample.id,'--write'],0)
+    assert.equal(dirname(result.folder),resolve(tmpdir()))
+    t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+    assert.equal(result.manifest,'sample.json',sample.id)
+    assert.deepEqual(JSON.parse(readFileSync(join(result.folder,result.manifest),'utf8')),sample)
+    assert.deepEqual(result.files,Object.keys(sample.given.files || {}))
+    for (const name of result.files)
+      assert.equal(readFileSync(join(result.folder,name),'utf8'),sample.given.files[name])
+  }
+  assert.deepEqual(readdirSync(dir),[])
+})

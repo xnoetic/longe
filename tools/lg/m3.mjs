@@ -24,6 +24,10 @@ export function m3Seed(id) {
     writeFileSync(target, text, { flag: 'wx', mode: 0o600 })
     written.push(name)
   }
-  return { sample: id, folder, files: written, source: item.source, expect: item.expect ?? null,
+  // Keep replay inputs and independent expectations together, outside the sample project trees.
+  // Some scenarios have only an event sequence or time grid, with no initial project files.
+  const manifest = 'sample.json'
+  writeFileSync(join(folder, manifest), JSON.stringify(item, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
+  return { sample: id, folder, manifest, files: written, source: item.source, expect: item.expect ?? null,
     cases: item.cases?.map(c => ({ example: c.example, expect: c.expect })) ?? null, installed: 0 }
 }

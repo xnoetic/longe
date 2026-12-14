@@ -85,7 +85,8 @@ class Samples(unittest.TestCase):
         for item in SAMPLES["samples"]:
             self.assertTrue(item["source"] and item["reset"])
             self.assertEqual(item["seed"], f"./lg data seed m3 {item['id']} --write")
-            self.assertTrue("expect" in item or all("expect" in c for c in item.get("cases", [])))
+            cases = item.get("cases", [])
+            self.assertTrue("expect" in item or (cases and all("expect" in c and c["events"] for c in cases)))
 
     def test_meeting_grid_follows_the_rule_and_only_two_cells_flip(self):
         item = sample("meeting-grid")
