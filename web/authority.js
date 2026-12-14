@@ -73,7 +73,7 @@ function facts(sources) {
 
 export function dismissAuthority(owner){ sessions.get(owner)?.() }
 
-export async function present({owner,view,session,task,call,snapshot,pageName}) {
+export async function present({owner,view,session,task,material,call,snapshot,pageName}) {
   if(sessions.has(owner))return false
   const dialog=node('dialog',null,'ownerSheet')
   dialog.setAttribute('aria-labelledby','authorityHeading')
@@ -164,6 +164,47 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
       state==='enabled' && change('停用文档编辑','disable','secondary')
     ])
   }
+  // D-28. Paths and raw excerpts stay in this owner-controlled document.
+  async function project(){
+    const state=await snapshot()
+    if(state.bound||state.tutorial)throw {code:'WORKSPACE'}
+    const root=field('项目文件夹','填写完整路径')
+    const choose=button('选择文件夹',async()=>{
+      const {root:path}=await call('picker',{session})
+      if(path)root.item.value=path
+    })
+    page('添加项目',[root.box,choose,node('p','只关联目录，不读取文件、不授予写入或发送权限。')],
+      [back(),commit('添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
+  }
+  async function showMaterial(){
+    const state=await snapshot()
+    if(!state.sources.some(source=>source.id===material))throw {code:'STALE'}
+    const value=await call('material',{session,id:material,revision:state.revision})
+    page('已选材料',[info('文件',value.source.name),node('pre',value.text),info('原文件摘要',value.source.digest)],
+      [back(),button('管理材料',materials)])
+  }
+  async function exportSession(){
+    const first=await snapshot()
+    page('下载会话日志',[info('会话',first.title),node('p','仅导出这个会话已保存的消息、过程、用量与回执。可能含私人内容，请妥善保存。')],
+      [back(),button('下载 JSON',async()=>{
+        let data=first
+        const events=[]
+        for(;;){
+          if(data.seq!==first.seq||data.session!==session)throw {code:'STALE'}
+          events.push(...data.history)
+          if(data.through>=first.seq)break
+          data=await snapshot(data.through)
+        }
+        if(closed)return
+        const content=JSON.stringify({format:1,session,title:first.title,seq:first.seq,events},null,2)
+        const a=node('a')
+        a.href=URL.createObjectURL(new Blob([content],{type:'application/json;charset=utf-8'}))
+        a.download='Longe-'+session.slice(0,8)+'.json'
+        a.click()
+        setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+        finish(true)
+      },'primary',true)])
+  }
   async function materials(){
     const state=await snapshot()
     const revoke=commit('撤回授权','revoke',{session},'remove')
@@ -172,6 +213,7 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
       return
     }
     const root=field('项目文件夹','请填写完整路径')
+    if(state.bound)root.item.value=(await call('folder',{session})).root||''
     const files=field('材料路径（每行一个）','例如 selected/rules.md','textarea')
     const target=field('允许提议修改的文档','例如 docs/turnaround.md')
     const automatic=toggle('在项目范围内查找 AGENTS.md 等说明文件')
@@ -198,7 +240,7 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
         target:reference||null,current:current.item.value.trim()||null,
         userInstructions:personal.item.value.trim()||null,discover:automatic.item.checked})
       if(closed)return
-      const rows=[info('项目',value.root),info('使用范围',state.destination+' · '+state.label),
+      const rows=[info('项目',value.root),info('使用范围',state.destination?state.destination+' · '+state.label:'仅本机，尚未选择模型'),
         node('p','只交付勾选的段落。未选文件和取消勾选的内容不交付给模型。项目说明不能替你授权。')]
       for(const name of value.skipped||[])rows.push(info('未读取',name+'（是链接）'))
       const chosen=value.sources.map(({source,parts})=>{
@@ -406,6 +448,6 @@ export async function present({owner,view,session,task,call,snapshot,pageName}) 
     }
     page('管理模型连接',rows,actions)
   }
-  await run(({materials,editor,model,review,publication})[view])
+  await run(({materials,editor,model,review,publication,project,material:showMaterial,export:exportSession})[view])
   return result
 }

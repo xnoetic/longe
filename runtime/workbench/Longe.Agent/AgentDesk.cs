@@ -77,6 +77,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 object result=(trusted,operation) switch
                 {
                     (false,"list")=>ListSessions(),
+                    (false,"reference")=>Reference(input.Input<ReferenceInput>()),
+                    (false,"search")=>Search(input.Input<SearchInput>()),
+                    (false,"organize")=>Organize(input.Input<OrganizeInput>()),
+                    (false,"fork")=>Fork(input.Input<ForkInput>()),
                     (false,"create")=>Create(input.Input<CreateInput>()),
                     (false,"snapshot")=>Snapshot(input.Input<PageInput>()),
                     (false,"draft")=>Save(input.Input<DraftInput>()),
@@ -90,6 +94,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"practice")=>Practice(input.Input<SessionInput>()),
                     (true,"picker")=>new {available=OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()},
                     (true,"publication")=>Publication(input.Input<SessionInput>()),
+                    (true,"project")=>LinkProject(input.Input<ProjectLink>()),
+                    (true,"folder")=>CurrentFolder(input.Input<SessionInput>()),
+                    (true,"material")=>ViewMaterial(input.Input<MaterialRef>()),
                     (true,"select")=>Select(input.Input<ProjectInput>()),
                     (true,"grant")=>Grant(input.Input<GrantInput>()),
                     (true,"revoke")=>Revoke(input.Input<SessionInput>()),
@@ -114,11 +121,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         {
             // A purely local conversation can reconstruct its derived context. A file-backed
             // or external session needs a fresh selection before any old text is transferred.
-            var boundary=s.Events.LastOrDefault(e=>e.Item.Kind is "grant" or "revoke" or "route");
+            var boundary=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "grant" or "revoke" or "route");
             var external=!adapters.TryGetValue(s.Model,out var m) || m.Profile.External;
             var start=ContextView.RecoverFrom(s.Seq,boundary?.Seq ?? 0,external,
                 boundary?.Item.Kind is "grant" or "route");
-            access[s.Id]=view=new Access(s.Workspace,s.Model,start);
+            access[s.Id]=view=new Access(s.Workspace,s.Model,Math.Max(start,s.Origin?.Through ?? 0));
         }
         return view;
     }
@@ -133,7 +140,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private object Create(CreateInput request)
     {
         var source=request.ProjectSession==null ? null : log.Read(Wire.RequireId(request.ProjectSession));
-        if (source!=null && (source.ReadOnly || source.Tutorial || source.Workspace.Length==0 || request.Tutorial))
+        if (source!=null && (source.ReadOnly || source.Archived || source.Tutorial || source.Workspace.Length==0 || request.Tutorial))
             throw new DeskError("WORKSPACE");
         var s=log.Create(Wire.RequireId(request.Session),request.Tutorial,source);
         return new { session=s.Id,s.Seq };
@@ -147,9 +154,15 @@ public sealed partial class AgentDesk : IAsyncDisposable
             try
             {
                 var s=log.Read(id);
-                var stamp=s.Events[^1].Time;
-                rows.Add((stamp,new {session=id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=stamp,
-                    s.Workspace,s.Project,s.Tutorial,
+                // Opening an unread session must not move it to the top.
+                var stamp=s.Events.Last(e=>e.Item.Kind is not ("read" or "unread")).Time;
+                var naming=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="projectName");
+                var grouping=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "ungroup" or "group");
+                rows.Add((stamp,new {session=id,title=s.ListTitle,s.Seq,s.ReadOnly,updated=stamp,created=s.Events[0].Time,
+                    s.Workspace,s.Project,s.Tutorial,s.Pinned,s.Unread,s.Archived,
+                    task=s.Task,orphan=s.Busy && !active.ContainsKey(id),
+                    boundary=s.Events.LastOrDefault(Conversation.Ended)?.Seq,
+                    alias=naming?.Item.Text,aliasTime=naming?.Time,grouped=grouping?.Item.Kind,groupTime=grouping?.Time,
                     busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0}));
             }
             catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
@@ -168,7 +181,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var history=s.Events.Skip((int)input.After).Take(240).ToArray();
         var grant=view.Grant;
         var editor=ReadEditor();
-        var unresolved=s.Events.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
+        var unresolved=s.OwnEvents.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
             .Select(g=>g.Last().Item.Document!).Where(d=>d.State is OperationState.Unknown or OperationState.Issuing).ToArray();
         var model=adapters.GetValueOrDefault(s.Model)?.Profile;
         return new
@@ -176,13 +189,17 @@ public sealed partial class AgentDesk : IAsyncDisposable
             session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.Model,s.Tutorial,
             label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
             destination=model?.Destination, external=model?.External,authorized=grant.External,
-            s.ReadOnly,s.Torn,s.Task,phase=orphan ? JobState.Interrupted : s.Phase,orphan,
+            readOnly=s.ReadOnly || s.Archived,s.Archived,s.Pinned,s.Origin,s.HasTurns,
+            capacity=model?.Capacity,reserve=model?.Reserve,
+            s.Torn,s.Task,phase=orphan ? JobState.Interrupted : s.Phase,orphan,
             document=orphan ? s.RecoveredDocument() : s.Document,unresolved,
             busy=job!=null,pending=job?.Pending?.Kind,stream=job?.Visible.ToString() ?? "",attempt=job?.Step,
-            s.Project,bound=s.Workspace.Length>0,grant.Revision,
+            s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
+            // S-17. Same schema as the actual wire serializer. No raw messages or tool arguments.
+            toolSchemas=input.After==0 ? new[]{GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Propose)} : null,
             sources=grant.Materials.Select(m=>m.Source),target=grant.Target?.Name,
             editor=editor.State,canWrite=editor.State=="enabled" && grant.TargetId!=null,
-            history=history.Where(e=>e.Item.Kind!="draft"),through=history.LastOrDefault()?.Seq ?? input.After,
+            history=history.Where(e=>e.Item.Kind is not ("draft" or "omitted")),through=history.LastOrDefault()?.Seq ?? input.After,
             available=ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq)
         };
     }
@@ -190,6 +207,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private object Save(DraftInput input)
     {
         var s=log.Read(input.Session);
+        if (s.Archived) throw new DeskError("READ_ONLY");
         if (input.Version!=s.DraftVersion) throw new DeskError("DRAFT_CHANGED");
         if (input.Text!=s.Draft) log.Append(s,new Note("draft",Wire.Plain(input.Text,32000,true)));
         return new {s.DraftVersion,s.Seq};
@@ -214,7 +232,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var prior=s.Requests.GetValueOrDefault(input.Request);
         var state=prior==null ? RequestState.Missing :
             prior.Kind=="accepted" ? RequestState.Accepted : RequestState.Voided;
-        var valid=!s.ReadOnly && input.Revision==grant.Revision && s.Model==input.Model &&
+        var valid=!s.ReadOnly && !s.Archived && input.Revision==grant.Revision && s.Model==input.Model &&
             input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text;
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
         switch (result)

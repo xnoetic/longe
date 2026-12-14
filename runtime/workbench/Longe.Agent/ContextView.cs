@@ -41,7 +41,8 @@ internal static class ContextView
         "approvedPlan" or "declined" or "published" or "summary";
     internal static HistoryItem[] Candidates(Conversation s)
     {
-        var start=s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0;
+        var start=Math.Max(s.Origin?.RedactedThrough ?? 0,
+            s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
         return s.Events.Where(e=>e.Seq>start && CanShare(e) && !string.IsNullOrWhiteSpace(e.Item.Text))
             .Select(e=>new HistoryItem(e.Seq,e.Item.Kind,e.Item.Text)
             {

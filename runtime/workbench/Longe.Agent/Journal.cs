@@ -106,7 +106,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
             if (sync?.Seq==result.Seq && sync.Hash!=f.Hash) throw Broken();
             start=end+1;
         }
-        if (result.Seq==0 || sync?.Seq>result.Seq) throw Broken();
+        if (result.Seq==0 || sync?.Seq>result.Seq || result.Origin?.Through>result.Seq) throw Broken();
         cache[id]=(result,handle.Length,file,version);
         return result;
     }
@@ -117,7 +117,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
         if (LocalPathProbe.InspectKind(FileAt(id))!=null)
         {
             var existing=Read(id);
-            if (existing.Tutorial!=tutorial || existing.Events[0].Item.Workspace!=project?.Workspace)
+            if (existing.Origin!=null || existing.Tutorial!=tutorial || existing.Events[0].Item.Workspace!=project?.Workspace)
                 throw new DeskError("CONFLICT");
             return existing;
         }
@@ -127,6 +127,50 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
         Append(session,new Note("created",Model:tutorial ? "practice" : "",
             Workspace:project?.Workspace,Project:project?.Project));
         return session;
+    }
+
+    // D-28. Seal one verified, inclusive turn boundary. Publish once, so no partial
+    // prefix can become a sendable conversation, even if the projection write is lost.
+    internal Conversation Fork(Conversation source,string id,long through)
+    {
+        Own();
+        Wire.RequireId(id);
+        if (id==source.Id || source.ReadOnly || source.Archived || source.Seq!=Read(source.Id).Seq ||
+            through<2 || through>source.Seq || !Conversation.Ended(source.Events[(int)through-1]))
+            throw new DeskError("STALE");
+        if (LocalPathProbe.InspectKind(FileAt(id))!=null || LocalPathProbe.InspectKind(HeadAt(id))!=null)
+            throw new DeskError("CONFLICT");
+        var revoked=Math.Max(source.Origin?.RedactedThrough ?? 0,
+            source.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
+        var title=string.Concat(source.Title.EnumerateRunes().Take(72))+" · 分支";
+        var origin=new Branch(source.Id,through,Math.Min(through,revoked),title);
+        var created=new Note("created",Model:source.Tutorial ? "practice" : "",
+            Workspace:source.Workspace.Length==0 ? null : source.Workspace,Project:source.Project,Origin:origin);
+        using var output=new MemoryStream();
+        var child=new Conversation(id);
+        foreach (var e in source.Events.Take((int)through))
+        {
+            var note=e.Item.Kind switch
+            {
+                "created"=>created,
+                // Preserve the sequence numbers of summaries, without copying private edits.
+                "draft" or "voided" or "pin" or "unpin" or "rename" or "archive" or "restore"
+                    or "feedback" or "rating" or "projectName" or "group" or "ungroup"
+                    or "read" or "unread"=>new Note("omitted"),
+                _=>e.Item with {Request=null,Fingerprint=null,DraftVersion=null}
+            };
+            var entry=e with {Item=note};
+            var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,id,child.Head,entry),Wire.Json);
+            var hash=Wire.Hash(payload);
+            var frame=Wire.Utf8.GetBytes(Wire.Text(new Frame(hash,payload))+"\n");
+            if (frame.Length>MaxEntry || output.Length+frame.Length>MaxBytes) throw new DeskError("LIMIT");
+            output.Write(frame);
+            child.Apply(entry,hash);
+        }
+        if (Read(source.Id).Head!=source.Head) throw new DeskError("STALE");
+        Wire.Write(FileAt(id),output.ToArray(),true);
+        Wire.Write(HeadAt(id),JsonSerializer.SerializeToUtf8Bytes(new Cursor(1,identity,id,child.Seq,child.Head),Wire.Json),true);
+        return Read(id);
     }
 
     // Every dispatch, decision and receipt is durable BEFORE its effect is allowed to proceed.
@@ -212,11 +256,13 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
                 {
                     version=1, owner=identity, session=id, sequence=session.Seq, digest=session.Head,
                     status=session.Torn ? "incomplete-tail" : "verified",
-                    session.Title, session.Draft, session.Model, session.Workspace,
-                    events=session.Events.Where(e=>e.Item.Kind!="draft").Select(e=>new
+                    session.Title, session.Draft, session.Model, session.Workspace, session.Project,
+                    session.Origin, session.Pinned, session.Archived,
+                    events=session.Events.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(e=>new
                     {
                         e.Seq,e.Time,e.Item.Kind,e.Item.Task,e.Item.Request,e.Item.Phase,e.Item.Model,
-                        e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document,e.Item.References,e.Item.Step
+                        e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document,e.Item.References,e.Item.Step,
+                        e.Item.Options,e.Item.Timing
                     })
                 };
                 var data=Wire.Text(projection);

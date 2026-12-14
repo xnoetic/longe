@@ -1,0 +1,214 @@
+// S-2, S-9, S-11, S-17. Append messages once. Polls and streaming do not
+// replace the transcript, steal a text selection, or reset expanded evidence.
+function goMessage(seq){
+  const target=$('event-'+seq)
+  if(!target)return
+  if(view!=='chat')showView('chat',false)
+  pinned=false
+  target.focus({preventScroll:true})
+  target.scrollIntoView({block:'start'})
+  $('latest').hidden=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
+}
+function renderEvent(entry){
+  const e=entry.item,doc=e.document
+  if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
+  const type=e.kind==='accepted'?'user':e.kind==='plan'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
+    e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
+  const block=node('article',null,type)
+  block.dataset.kind=e.kind
+  block.id='event-'+entry.seq
+  block.tabIndex=-1
+  if(['plan','issue','done'].includes(type))block.append(node('h3',noteLabels[e.kind]))
+  if(e.kind==='summary'){
+    const details=node('details')
+    details.append(node('summary','已整理上下文 · 原记录仍可查阅'),node('pre',e.text))
+    if(e.references?.length){
+      const row=node('div',null,'row original'), select=node('select')
+      select.setAttribute('aria-label','整理前的记录')
+      for(const seq of e.references){
+        const target=$('event-'+seq)
+        if(!target)continue
+        const option=node('option','#'+seq+' · '+(noteLabels[target.dataset.kind]||'原文'))
+        option.value=target.id
+        select.append(option)
+      }
+      if(select.length){
+        const open=node('button','查看原文','outline')
+        open.onclick=()=>{
+          const target=$(select.value)
+          if(!target)return
+          pinned=false
+          target.focus({preventScroll:true})
+          target.scrollIntoView({block:'start'})
+        }
+        row.append(select,open)
+        details.append(row)
+      }
+    }
+    block.append(details)
+  } else if(e.kind==='receipt'&&doc){
+    block.append(node('pre',doc.target+'　·　'+doc.format))
+    const more=node('details')
+    more.append(node('summary','查看回执'),node('pre','操作号 '+doc.id+'\n原版本 '+doc.before+'\n写入后 '+doc.after+
+      '\n记录时间 '+new Date(entry.time).toLocaleString('zh-CN')))
+    const open=node('button','打开文档','openResult')
+    open.hidden=true
+    open.dataset.record=doc.id
+    open.onclick=guard(()=>present('publication'))
+    block.append(more,open)
+  } else if(e.kind==='failed')block.append(node('pre',msg(e.code)))
+  else if(e.kind==='attemptFailed')block.append(node('pre',e.text||msg(e.code)))
+  else if(type==='answer'||type==='plan')block.append(markdown(e.text))
+  else if(e.text)block.append(node('pre',e.text))
+  else return
+  const host=$('record')
+  host.append(block)
+  if(type==='user'){
+    const actions=node('div',null,'row messageButtons userMeta')
+    actions.append(node('time',localTime(entry.time)),button('复制',()=>copyValue(e.text),null,'copy'))
+    const group=node('details',null,'turnActions')
+    group.id='tools-'+entry.seq
+    group.hidden=true
+    host.append(actions,group)
+  }
+  if(['plan','answer','done'].includes(type)){
+    const actions=node('div',null,'row messageButtons')
+    actions.dataset.seq=entry.seq
+    actions.dataset.task=e.task
+    if(type!=='done'){
+      actions.append(button('复制',()=>copyValue(e.text),null,'copy'))
+      for(const [value,label] of [['up','好的回答'],['down','有问题的回答']]){
+        const rate=button(label,()=>editSession('rating',{at:entry.seq,text:traceModel.ratings.get(entry.seq)===value?'clear':value}),null,'like')
+        rate.dataset.rating=value
+        rate.setAttribute('aria-pressed','false')
+        actions.append(rate)
+      }
+    }
+    const fork=button('在新对话中分支',()=>{
+      const turn=traceModel.turns.find(t=>t.id===e.task)
+      if(turn?.boundary)return forkSession(session,turn.boundary)
+    },'branch','fork')
+    const usage=button('查看本轮用量',()=>turnUsage(e.task),'usageLink','usage')
+    usage.append(node('span'))
+    actions.append(fork,usage,node('time',localTime(entry.time)))
+    host.append(actions)
+  }
+}
+function turnUsage(task){
+  const turn=traceModel.turns.find(t=>t.id===task)
+  if(!turn)return
+  const t=turn.totals,requests=turn.requests.filter(r=>r.end||!state.busy)
+  const rows=[pair('第 '+turn.number+' 轮',usageLabel(t))]
+  const providers=new Set(requests.map(r=>[r.options?.destination,r.options?.label||r.model].filter(Boolean).join(' / ')))
+  if(providers.size)rows.push(pair('提供方 / 模型',[...providers].join('、')))
+  if(t.provider){
+    rows.push(pair('未缓存输入',Math.max(0,t.input-t.cached)+' tok'),
+      pair('缓存读取',t.cached+' tok'),pair('输出',t.output+' tok'))
+    const reasoning=requests.reduce((n,r)=>n+(r.usage?.reasoning||0),0)
+    if(reasoning)rows.push(pair('其中推理',reasoning+' tok'))
+  }
+  if(t.local){
+    for(const [name,field] of [['本机输入','input'],['本机输出','output']]){
+      const n=requests.reduce((total,r)=>total+(r.local?r.usage?.[field]||0:0),0)
+      rows.push(pair(name,n.toLocaleString()+' 字节'))
+    }
+  }
+  rows.push(node('h3','请求明细'))
+  for(const r of requests){
+    const label='请求 #'+r.index+' · '+(stageNames[r.options?.stage]||r.phase)
+    const b=button(label,()=>{
+      $('organizer').close()
+      locateTrace(r,'用量')
+    },'usageDetail')
+    b.append(node('span',r.usage?(r.usage.input+r.usage.output).toLocaleString()+(r.local?' 字节':' tok'):'未报告用量'))
+    rows.push(b)
+  }
+  modal('本轮用量',rows,null)
+}
+function renderTurns(){
+  const {turns,ratings}=traceModel
+  const byId=new Map()
+  for(const turn of turns){
+    byId.set(turn.id,turn)
+    const group=$('tools-'+turn.seq)
+    if(!group)continue
+    const total=turn.tools.length
+    const status=turn.phase?phases[turn.phase]:state.orphan?'已中断':phases[state.phase]||'运行中'
+    const duration=interval(turn.start,turn.end)
+    const labels=[duration!=null?'用时 '+elapsed(duration):status]
+    if(total)labels.push(total+' 次工具调用')
+    const fingerprint=labels.join(' · ')+turn.tools.map(t=>t.phase).join()
+    if(group.dataset.version===fingerprint)continue
+    group.hidden=false
+    group.dataset.version=fingerprint
+    const summary=node('summary',labels.join(' · '))
+    group.replaceChildren(summary)
+    for(const row of turn.tools){
+      const b=button(row.text+' · '+row.phase,()=>locateTrace(row),'toolLink')
+      b.replaceChildren(symbol('file'),node('span',row.text),node('small',row.phase),symbol('right'))
+      group.append(b)
+    }
+    if(turn.requests.length)group.append(button('在轨迹中查看',()=>locateTrace(turn.requests[0]),'textlink'))
+  }
+  for(const row of document.querySelectorAll('.messageButtons[data-task]')){
+    const turn=byId.get(row.dataset.task)
+    if(!turn)continue
+    const branch=row.querySelector('.branch')
+    branch.hidden=!turn.boundary||state.readOnly
+    const usage=row.querySelector('.usageLink')
+    usage.hidden=!turn.totals.requests
+    usage.querySelector('span').textContent=usageLabel(turn.totals)
+    usage.setAttribute('aria-label','本轮用量 '+usageLabel(turn.totals))
+    for(const b of row.querySelectorAll('[data-rating]')){
+      b.setAttribute('aria-pressed',String(ratings.get(Number(row.dataset.seq))===b.dataset.rating))
+      b.disabled=state.readOnly
+    }
+  }
+  const jump=$('jump')
+  jump.hidden=view!=='chat'||turns.length<2
+  if(jump.childElementCount!==turns.length){
+    jump.replaceChildren(...turns.map(t=>{
+      const b=button('跳转到第 '+t.number+' 轮',()=>goMessage(t.seq))
+      b.title=b.textContent+' · '+t.user.text.slice(0,60)
+      b.setAttribute('aria-label',b.textContent)
+      b.textContent=''
+      b.dataset.seq=t.seq
+      return b
+    }))
+  }
+  updatePosition()
+}
+function updatePosition(){
+  const jump=$('jump')
+  if(jump.hidden)return
+  const threshold=reading.getBoundingClientRect().top+reading.clientHeight*.3
+  let current=jump.firstChild
+  for(const b of jump.children){
+    if($('event-'+b.dataset.seq)?.getBoundingClientRect().top>threshold)break
+    current=b
+  }
+  if(pinned)current=jump.lastChild
+  if(!current||current.hasAttribute('aria-current'))return
+  jump.querySelector('[aria-current]')?.removeAttribute('aria-current')
+  current.setAttribute('aria-current','step')
+}
+function stats(){
+  const {turns,requests,totals,latest}=traceModel
+  const has=!!turns.length
+  const a=$('roundStats'),b=$('usageStats'),c=$('contextStats')
+  a.hidden=!has;b.hidden=!totals.requests
+  $('compact').hidden=!has
+  a.textContent=turns.length+' 轮 '+requests.length+' 步'
+  const last=latest
+  if(last&&!last.local&&last.usage.output&&last.timing?.firstTextMs!=null&&last.ms>last.timing.firstTextMs)
+    a.textContent+=' · '+Math.round(last.usage.output*1000/(last.ms-last.timing.firstTextMs))+' tok/s'
+  b.textContent=usageLabel(totals)+(totals.cached&&totals.input?' · 缓存命中 '+Math.round(totals.cached/totals.input*100)+'%':'')
+  const option=last?.options
+  const used=last?.local?option?.estimatedInput:last?.usage?.input
+  c.hidden=!option?.capacity||used==null
+  if(!c.hidden){
+    const pc=Math.min(100,Math.round(100*used/option.capacity))
+    c.textContent='上下文 '+pc+'%'
+    c.title='上次请求 · '+used+' / '+option.capacity+(last.local?' 字节':' token')
+  }
+}

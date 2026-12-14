@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Longe.Core;
 using Xunit;
 
@@ -44,6 +45,63 @@ public sealed partial class CenterScenarios
         await center.StartAsync();
         Assert.Equal("PARTIAL",center.State().Diagnostic);
         Assert.Equal("management",center.State().Home.Action);
+    }
+
+    private sealed class NextEdition(BuiltinServices current,string oldPublisher) : IApplicationServices
+    {
+        public IReadOnlyList<BundledPackage> Included=>current.Included;
+        public bool Retired(string identity)=>identity==oldPublisher;
+        public IScopedServices Bind(ServiceBinding binding)=>current.Bind(binding);
+        public string? Export(AppOwner owner)=>current.Export(owner);
+    }
+
+    // A retired development signer can leave an archive but never a runnable page.
+    // First launch in the new edition must also respect an earlier deliberate stop.
+    [Theory]
+    [InlineData(null,"prepare")]
+    [InlineData("disable","management")]
+    [InlineData("uninstall","management")]
+    public async Task D27_RetiredIdentityCanOnlyExportItsOwnHistory(string? action,string expected)
+    {
+        var services=new BuiltinServices(home);
+        var package=Make("previous",scopes:["sessions@1"],api:2,data:2);
+        var identity=VerifiedPackage.Inspect(package,author.ExportSubjectPublicKeyInfo()).Owner;
+        var session=Guid.NewGuid().ToString("N");
+        const string text="prior-edition-draft";
+        string? archive;
+        OpenedApplication prior;
+        await using (var runtime=new HostRuntime())
+        {
+            await runtime.StartAsync();
+            await using var center=new ApplicationCenter(home,runtime,services);
+            await center.StartAsync();
+            var selected=Choose(center,package);
+            await center.ApplyAsync(selected);
+            prior=await center.OpenAsync(selected.Key);
+            await center.InvokeAsync(Message(prior,"create") with {Input=JsonSerializer.SerializeToElement(new {session})});
+            await center.InvokeAsync(Message(prior,"draft") with {Input=JsonSerializer.SerializeToElement(new {session,text,version=0})});
+            archive=await center.ExportSessionsAsync(prior.Key);
+            Assert.Contains(text,archive);
+            if (action!=null) await center.ApplyAsync(Request(center,selected.Key,action));
+        }
+        await using var engine=new HostRuntime();
+        await engine.StartAsync();
+        await using var next=new ApplicationCenter(home,engine,new NextEdition(services,identity));
+        await next.StartAsync();
+        var state=next.State();
+        Assert.Equal(expected,state.Home.Action);
+        Assert.Empty(state.Applications);
+        Assert.Equal(prior.Key,Assert.Single(state.Histories).Key);
+        Assert.Equal(archive,await next.ExportSessionsAsync(prior.Key));
+        await Assert.ThrowsAsync<HostError>(()=>next.OpenAsync(prior.Key));
+        await Assert.ThrowsAsync<HostError>(()=>next.InvokeAsync(Message(prior)));
+        var fresh=Choose(next,Assert.Single(services.Included).Bundle);
+        Assert.NotEqual(prior.Key,fresh.Key);
+        await next.ApplyAsync(fresh);
+        var page=await next.OpenAsync(fresh.Key);
+        var list=(JsonElement)await next.InvokeAsync(Message(page));
+        Assert.Empty(list.GetProperty("sessions").EnumerateArray());
+        Assert.Equal(archive,await next.ExportSessionsAsync(prior.Key));
     }
 
     [Fact]

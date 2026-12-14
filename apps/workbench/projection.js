@@ -1,0 +1,174 @@
+// S-3, S-9, S-10, S-17. Conversation and trajectory are two projections of
+// the same ordered journal. Never match an asynchronous result by display name.
+const endedPhases=new Set(['completed','declined','failed','interrupted','stopped'])
+const kindNames={system:'系统',user:'用户',context:'上下文',assistant:'助手',tool:'工具',decision:'决定',summary:'已压缩',error:'中断'}
+const stageNames={answer:'只读回答',plan:'拟定计划',propose:'文档提案'}
+const effectStates={review:'等待审批',approved:'已批准',prepared:'准备写入',issuing:'提交中',published:'已发布',
+  rejected:'已拒绝',expired:'已过期',notExecuted:'未执行',unknown:'结果未知'}
+function interval(a,b){
+  const ms=new Date(b)-new Date(a)
+  return Number.isFinite(ms)&&ms>=0?ms:null
+}
+function emptyTotals(){return {requests:0,tokens:0,bytes:0,cached:0,input:0,output:0,unknown:0,local:0,provider:0}}
+function account(totals,row){
+  totals.requests++
+  const u=row.usage
+  if(!u){totals.unknown++;return}
+  if(row.local){
+    totals.local++;totals.bytes+=u.input+u.output
+  }else{
+    totals.provider++;totals.tokens+=u.input+u.output
+    totals.input+=u.input;totals.output+=u.output;totals.cached+=u.cacheRead||0
+  }
+}
+function usageLabel(totals){
+  const parts=[]
+  if(totals.provider)parts.push(totals.tokens.toLocaleString()+' tok')
+  if(totals.local)parts.push(totals.bytes.toLocaleString()+' 字节（本机）')
+  if(totals.unknown)parts.push(totals.unknown+' 次用量未报告')
+  return parts.join(' · ')||'未报告用量'
+}
+function stepKey(e){return e.task+'|'+e.step}
+function buildTrace(events,s){
+  const rows=[],turns=[],requests=[],tools=[],bySeq=new Map(),ratings=new Map()
+  const turnOf=new Map(),byStep=new Map(),toolsByStep=new Map(),byOperation=new Map()
+  const totals=emptyTotals()
+  let instruction,previous,latest
+  function add(entry,kind,text,turn,extra={}){
+    const row={key:kind+'-'+entry.seq,seq:entry.seq,kind,text,turn,start:entry.time,events:[entry],...extra}
+    rows.push(row)
+    bySeq.set(entry.seq,row)
+    return row
+  }
+  function attach(row,entry){
+    row.events.push(entry)
+    bySeq.set(entry.seq,row)
+  }
+  for(const entry of events){
+    const e=entry.item,k=e.kind,doc=e.document
+    if(k==='rating'){ratings.set(e.references[0],e.text);continue}
+    if(k==='accepted'){
+      const turn={id:e.task,number:turns.length+1,seq:entry.seq,start:entry.time,requests:[],tools:[],totals:emptyTotals()}
+      turns.push(turn);turnOf.set(e.task,turn)
+      turn.user=add(entry,'user',e.text,turn)
+      if(e.sources?.length)turn.materials=add(entry,'context',e.sources.map(m=>m.name).join('、'),turn,{sources:e.sources})
+      continue
+    }
+    const turn=turnOf.get(e.task)
+    if(k==='modelIntent'){
+      if(e.options?.instruction && e.options.instruction!==instruction){
+        const first=!instruction
+        instruction=e.options.instruction
+        const row=add(entry,'system',first?'初始系统提示词':'系统提示词已更新',first?null:turn,
+          {instruction,options:e.options,key:'system-'+entry.seq})
+        if(first){rows.pop();rows.unshift(row)}
+      }
+      const index=requests.length+1
+      const [step,attempt]=e.step.split('/')
+      const r=add(entry,'assistant','准备请求',turn,{step,attempt,model:e.model,options:e.options,index,
+        tools:[],phase:'准备请求',source:e.step,local:e.options?.external===false})
+      requests.push(r);turn?.requests.push(r);byStep.set(stepKey(e),r)
+      continue
+    }
+    const request=byStep.get(stepKey(e))
+    if(request && ['dispatch','settled','attemptFailed','modelInterrupted','retry'].includes(k)){
+      attach(request,entry)
+      if(k==='dispatch'){
+        request.start=entry.time;request.phase='请求中';request.text='请求中…'
+      }else if(k==='retry'){
+        request.retry=e.text
+      }else{
+        request.end=entry.time;request.usage=e.usage;request.timing=e.timing
+        request.phase=k==='settled'?'收到回复':e.code==='MODEL_NOT_STARTED'?'尚未发送':
+          e.code==='MODEL_OUTCOME_UNKNOWN'?'结果未知':e.code==='CANCELLED'?'已停止':'中断'
+        request.code=e.code
+        request.local=e.code==='LOCAL_BYTES'||request.local
+        request.text=e.text||request.phase
+        if(request.usage)latest=request
+      }
+      continue
+    }
+    if(k==='tool'){
+      // The request identity precedes the call index and id. A nested or similar
+      // call name does not grant it membership in an unrelated turn.
+      const owner=byStep.get(e.task+'|'+e.step.split('/').slice(0,3).join('/'))
+      const source=e.sources?.[0]
+      const row=add(entry,'tool',e.text,turn,{name:'read_material',parent:owner,phase:'已登记',
+        sources:e.sources,params:{materialId:source?.id},call:e.step})
+      toolsByStep.set(stepKey(e),row)
+      tools.push(row);turn?.tools.push(row)
+      if(owner){owner.tools.push(row);owner.text='（仅工具调用）'}
+      continue
+    }
+    if(['toolStarted','toolResult','toolInterrupted'].includes(k)){
+      const row=toolsByStep.get(stepKey(e))
+      if(!row){add(entry,'error','调用归属待核对',turn);continue}
+      attach(row,entry)
+      if(k==='toolStarted'){row.start=entry.time;row.phase='正在读取'}
+      else{
+        row.phase=k==='toolResult'?'已完成':e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知'
+        row.end=entry.time
+        row.result={status:row.phase,message:e.text||e.code,source:e.sources?.[0]}
+      }
+      continue
+    }
+    if(doc){
+      const id=e.task+'|'+doc.id
+      let row=byOperation.get(id)
+      if(!row){
+        row=add(entry,'tool','提议修改 '+doc.target,turn,{name:'propose_document',parent:request,
+          params:{targetId:request?.options?.targetId,target:doc.target,proposedDigest:doc.after}})
+        byOperation.set(id,row);tools.push(row);turn?.tools.push(row)
+        if(request){request.tools.push(row);request.text='（仅工具调用）'}
+      }else attach(row,entry)
+      row.document=doc
+      row.phase=effectStates[doc.state]||doc.state
+      if(['unknown','published','expired','notExecuted','rejected'].includes(doc.state)){
+        row.result={status:row.phase,operation:doc.id,target:doc.target,before:doc.before,after:doc.after,format:doc.format}
+        row.end=entry.time
+      }
+      if(!endedPhases.has(e.phase))continue
+    }
+    if(['answer','plan'].includes(k)&&request){
+      request.text=e.text;request.response=entry;request.phase=k==='plan'?'计划':'已完成'
+      attach(request,entry)
+    }else if(k==='summary'){
+      add(entry,'summary','整理了 '+(e.references?.length||0)+' 条记录 · '+e.usage.input+' → '+e.usage.output+' 字节（本机）',null,{body:e.text})
+    }else if(['grant','revoke','route','project'].includes(k)){
+      add(entry,'context',e.text||e.project||'项目',null,{sources:e.sources})
+    }else if(['approvedPlan','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
+      const issue=['failed','interrupt','attemptFailed'].includes(k)
+      add(entry,issue?'error':k==='answer'||k==='plan'?'assistant':'decision',
+        e.text||noteLabels[k]||stepLabels[k]||e.code,turn,{code:e.code})
+    }
+    if(turn && endedPhases.has(e.phase)){
+      turn.end=entry.time;turn.boundary=entry.seq;turn.phase=e.phase
+    }
+  }
+  for(const request of requests){
+    if(!request.end){
+      if(s.orphan||request.turn?.end){request.phase='结果待核对';request.text=request.phase}
+      else if(s.attempt===request.source&&s.stream)request.text=s.stream
+    }
+    if(!request.end&&!request.turn?.end&&s.busy)continue
+    account(totals,request)
+    if(request.turn)account(request.turn.totals,request)
+  }
+  for(const row of tools)if(!row.end&&(s.orphan||row.turn?.end))row.phase='结果待核对'
+  for(const row of rows){
+    row.ms=row.timing?.elapsedMs??interval(row.start,row.end)
+    row.lane=row.kind==='assistant'?1:row.kind==='tool'?2:0
+    row.preview=row.kind==='tool'?[row.name,row.text,'→',row.phase].join(' '):row.text
+    row.title=kindNames[row.kind]+' · '+row.preview.slice(0,190)
+    if(row.turn!==previous){row.head=true;previous=row.turn}
+  }
+  return {rows,turns,requests,tools,bySeq,ratings,totals,latest}
+}
+function searchable(row){
+  // No wire payload or private model thoughts are in the snapshot.
+  return [row.text,row.preview,row.phase,row.code,row.instruction,row.body,
+    row.index&&'请求 #'+row.index,row.turn&&'第 '+row.turn.number+' 轮',
+    ...row.events.map(e=>[e.item.text,e.item.kind,stepLabels[e.item.kind],noteLabels[e.item.kind],e.item.model,
+      e.item.code,JSON.stringify(e.item.sources),JSON.stringify(e.item.document),JSON.stringify(e.item.usage)].join(' ')),
+    JSON.stringify(row.options),JSON.stringify(row.params),JSON.stringify(row.result)].join('\n').toLocaleLowerCase()
+}

@@ -78,7 +78,7 @@ public sealed partial class AgentDesk
     private static void Idle(Conversation s)
     {
         if (s.Busy) throw new DeskError("BUSY");
-        if (s.ReadOnly) throw new DeskError("READ_ONLY");
+        if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
     }
 
     // S-2. Explicit development exercise, maintained as user files outside the signed bundle.
@@ -128,6 +128,7 @@ public sealed partial class AgentDesk
         if (view.Grant.Materials.Length>0) view.Handoff=[];
         view.Grant=grant;
         view.Selection=null;
+        projectRoots[s.Workspace]=selected.Root;
         return new {s.Seq,grant.Revision};
     }
 
@@ -135,6 +136,7 @@ public sealed partial class AgentDesk
     {
         var s=log.Read(input.Session);
         var view=View(s);
+        projectRoots.Remove(s.Workspace);
         view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
         view.From=long.MaxValue;
         view.Selection=null;

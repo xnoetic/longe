@@ -43,6 +43,10 @@ internal static class ServiceProtocol
         new Dictionary<(bool, string), string>
         {
             [(false, "list")] = "sessions@1",
+            [(false, "search")] = "sessions@1",
+            [(false, "reference")] = "sessions@1",
+            [(false, "organize")] = "sessions@1",
+            [(false, "fork")] = "sessions@1",
             [(false, "create")] = "sessions@1",
             [(false, "snapshot")] = "sessions@1",
             [(false, "draft")] = "sessions@1",
@@ -54,6 +58,9 @@ internal static class ServiceProtocol
             [(false, "reconcile")] = "agent@1",
             [(true, "review")] = "agent@1",
             [(true, "decide")] = "agent@1",
+            [(true, "project")] = "materials@1",
+            [(true, "folder")] = "materials@1",
+            [(true, "material")] = "materials@1",
             [(true, "select")] = "materials@1",
             [(true, "grant")] = "materials@1",
             [(true, "revoke")] = "materials@1",

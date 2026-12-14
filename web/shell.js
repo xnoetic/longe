@@ -1,5 +1,6 @@
 // S-1..S-9. The management shell never reads the contents of a user application on startup.
-import { createLayout, sessionNavigation } from './workspace.js'
+import { createLayout } from './workspace.js'
+import { sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
@@ -217,12 +218,53 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
     return
   }
   if (!page.sessions || page.expired || !page.port) return
-  activate(page)
+  if (selection.action==='search') {
+    page.searchTag=selection.tag
+    page.matches=undefined
+  } else activate(page)
   page.port.postMessage({selection})
 }})
 function renderNavigation() {
   const page=homePage()
   projectRail(page,!!homeApp() && !stateUnavailable,!!page && active===page)
+}
+
+// D-28. The Host keeps its own controls. Reserve their exact width in a solo,
+// signed home page without moving a frame, covering a button or proxying an action.
+const root=el('layout'),bar=el('workbar'),utility=bar.querySelector('.utility')
+const theme=el('theme'),arrange=el('arrange'),railFooter=el('rail').querySelector('.railBottom')
+let dark=false
+try { dark=localStorage.getItem('longe:dark')==='true' } catch { /* Window only. */ }
+function syncChrome(){
+  const page=homePage(),home=!!page && active===page
+  workspace.setHome(home)
+  theme.hidden=!home
+  root.classList.toggle('dark',home && dark)
+  const label=dark?'切换浅色模式':'切换深色模式'
+  theme.title=label
+  theme.setAttribute('aria-label',label)
+  theme.querySelector('use').setAttribute('href',dark?'#i-sun':'#i-moon')
+  const solo=home && pages.size===1 && !workspace.side && el('toggleNav').hidden &&
+    el('toggleSide').hidden && !bar.hidden && bar.clientWidth>=640 && !el('messages').offsetHeight
+  root.classList.toggle('classic',solo)
+  if (solo && arrange.parentNode!==railFooter) railFooter.prepend(arrange)
+  if (!solo && arrange.parentNode!==utility) utility.append(arrange)
+  if (!page?.port) return
+  const first=el('opened').offsetWidth ? el('opened') : el('showPages')
+  const chrome=solo ? Math.max(0,Math.ceil(bar.getBoundingClientRect().right-first.getBoundingClientRect().left)) : 0
+  const mode=dark?'dark':'light'
+  if (page.chrome===chrome && page.theme===mode) return
+  page.chrome=chrome
+  page.theme=mode
+  page.port.postMessage({preferences:{chrome,theme:mode}})
+}
+const chromeSize=new ResizeObserver(syncChrome)
+for (const element of [bar,utility,el('messages')]) chromeSize.observe(element)
+new MutationObserver(syncChrome).observe(el('toggleNav'),{attributes:true,attributeFilter:['hidden']})
+theme.onclick=()=>{
+  dark=!dark
+  try { localStorage.setItem('longe:dark',String(dark)) } catch { /* Window only. */ }
+  syncChrome()
 }
 
 const toggleTutorial=el('showTutorial')
@@ -288,6 +330,14 @@ function draw() {
   el('add').hidden = !isList || empty || snapshot.view === 'diagnostics'
   el('addActions').hidden = el('add').hidden
   el('firstBundled').disabled = el('bundled').disabled = busy
+  const prepared=snapshot.home?.action==='prepare'
+  const installed=apps.find(a=>a.key===snapshot.home?.key)?.installation.state
+  for(const control of [el('firstBundled'),el('bundled')]){
+    control.hidden=!!installed&&installed!=='removed'
+    control.textContent=prepared?'打开工作台':'随附应用'
+  }
+  el('empty').querySelector('h2').textContent=prepared?'Agent 工作台随 Longe 提供':'还没有安装应用'
+  el('empty').querySelector('p').textContent=prepared?'可以直接打开工作台，也可以添加本机签名包。':'选择本机签名包，核对发布者和权限。'
   el('first').disabled = el('add').disabled = busy
   el('empty').hidden = !empty
   el('previous').hidden = !snapshot.previousContent
@@ -552,15 +602,17 @@ async function scoped(target,payload,data) {
   const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
   if (data.operation==='authority') {
     if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['materials','model','editor','review','publication'].includes(op)) throw failure('DENIED')
-    return present({view:op,session,task:input.task,owner:target,pageName:target.name,
-      snapshot:()=>request('service','snapshot',{session}),
+        !['materials','model','editor','review','publication','project','material','export'].includes(op)) throw failure('DENIED')
+    const result=await present({view:op,session,task:input.task,material:input.material,owner:target,pageName:target.name,
+      snapshot:(after=0)=>request('service','snapshot',{session,after}),
       call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args)})
+    if (live() && !['export','material'].includes(op)) changes.postMessage('sessions')
+    return result
   }
-  if (data.operation!=='service' || (!valid && op!=='list')) throw failure('DENIED')
+  if (data.operation!=='service' || (!valid && op!=='list' && op!=='search')) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','create','snapshot','draft','lookup','submit','void','stop','compress','reconcile'].includes(op))
+  if (!['list','search','organize','fork','reference','create','snapshot','draft','lookup','submit','void','stop','compress','reconcile'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
@@ -577,6 +629,11 @@ async function scoped(target,payload,data) {
       if (op==='list') {
         target.sessions=result.sessions
         renderNavigation()
+      } else if (op==='search' && result.tag===target.searchTag) {
+        target.matches=result.matches
+        renderNavigation()
+      } else if (['create','draft','submit','fork','organize'].includes(op)) {
+        changes.postMessage('sessions')
       } else if (op==='snapshot') {
         target.tutorial=!!result.tutorial
         if (target.selected!==session) {
@@ -660,7 +717,7 @@ function applicationDocument(html,nonce,checking,startNew=false) {
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         service:(operation,input={})=>call('service',operation,input),
-        present:(view,session,task)=>call('authority',view,{session,task}),
+        present:(view,session,task,material)=>call('authority',view,{session,task,material}),
         ready:()=>announce(true), read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision)
       })})
     })()</script>`
@@ -951,6 +1008,7 @@ function renderPages() {
   const signature = JSON.stringify([current,workspace.side,choosing,workspace.tabs,
     usable.map(a=>[a.key,a.name,a.installation.generation]),
     [...pages].map(p=>[p.key,p.generation,p.expired,p===active,p===side])])
+  syncChrome()
   if (pageSignature===signature) return
   pageSignature=signature
   el('pinned').replaceChildren(...usable.map(app => {
@@ -971,6 +1029,7 @@ function renderPages() {
   opened.replaceChildren(...[...pages].map(tabFor))
   el('pageList').replaceChildren(...[...pages].map(tabFor))
   workspace.pagesChanged()
+  syncChrome()
   for (const id of ['toggleSide','sideGrip','hideSide'])
     el(id).setAttribute('aria-controls','sideHead '+(side?.pane.id || 'sideChoices'))
   const title = el('sideTitle')
@@ -1084,6 +1143,7 @@ async function openApp(app,side=false,startNew=false) {
     frame.contentWindow.postMessage({ bind:nonce },'*',[channel.port2])
     // Deactivation can win the race with the frame's first binding message.
     if (target.expired) target.port.postMessage({stopped:true})
+    else syncChrome()
   }
   window.addEventListener('message',target.bind)
   frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew)
@@ -1204,6 +1264,7 @@ el('first').onclick = el('add').onclick = () => choose()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (busy) return
   try {
+    if(snapshot?.home?.action==='prepare'){await launchHome();return}
     const available=await api('catalogue')
     if (!available.length) throw failure('UNAVAILABLE')
     expectedKey=null
@@ -1224,6 +1285,7 @@ function autoRefresh() {
 window.addEventListener('focus',autoRefresh)
 changes.onmessage = event => {
   if (event.data==='preferences') { readPreferences();return }
+  if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
   autoRefresh()
 }
 start().catch(stopped)

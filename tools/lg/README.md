@@ -8,7 +8,8 @@
 | 只读检查运行条件 | `./lg doctor` |
 | 查看服务存活、启动、就绪及版本、提交 | `./lg status` |
 | 核对本机身份 | `./lg login` 或 `./lg whoami` |
-| 单次打开应用管理 | `./lg login --open --write` 或 `./lg login --apps --open --write` |
+| 单次打开 Longe | `./lg login --open --write`，默认进入预装工作台，停用或卸载后转管理页 |
+| 直接打开应用管理 | `./lg login --apps --open --write`，不触发预装 |
 | 实际的安装状态与最近回执 | `./lg api state` |
 | 当前为什么不允许升级 | `./lg why upgrade` 或 `./lg why upgrade dev.longe.notes` |
 | 解释包错误 | `./lg code BAD_PACKAGE` |

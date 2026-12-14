@@ -81,10 +81,18 @@ internal sealed record DocumentFact(string Id, string Target, string TargetKey, 
     string After, string Binding, string Format, OperationState State);
 internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Allowance=null,
     int CacheRead=0,int Write5m=0,int Write1h=0,decimal? ListCost=null,string? BillingSource=null);
+// S-10, S-17. Only the public, locally constructed part of a request is retained.
+// In particular no tool payload, document body, credential or model-private field.
+internal sealed record RequestInfo(Stage Stage, string Label, string Destination, bool External,
+    string Instruction, string[] Tools, int Capacity, int Reserve, int MaxInput,
+    int EstimatedInput, int MessageCount, string? TargetId=null);
+internal sealed record RequestTime(long ElapsedMs, long? FirstTextMs=null);
+internal sealed record Branch(string Parent,long Through,long RedactedThrough,string Title);
 internal sealed record Note(string Kind, string Text="", string? Task=null, JobState? Phase=null,
     string? Request=null, string? Fingerprint=null, string? Model=null, string? Workspace=null,
     string? Code=null, DocumentFact? Document=null, string? Step=null, Usage? Usage=null,
-    SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null);
+    SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null,
+    RequestInfo? Options=null, RequestTime? Timing=null, Branch? Origin=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -99,7 +107,16 @@ internal sealed class Conversation(string id)
     internal string Model { get; private set; } = "";
     internal string? Project { get; private set; }
     internal bool Tutorial { get; private set; }
-    internal string ListTitle => Title=="新会话" && !string.IsNullOrWhiteSpace(Draft)
+    internal Branch? Origin { get; private set; }
+    internal bool Pinned { get; private set; }
+    internal bool Unread { get; private set; }
+    internal bool Archived { get; private set; }
+    internal bool Named { get; private set; }
+    internal bool HasTurns=>Task!=null || Origin!=null;
+    internal IEnumerable<Entry> OwnEvents=>Events.Skip((int)(Origin?.Through ?? 0));
+    internal static bool Ended(Entry e)=>e.Item.Phase is JobState.Completed or JobState.Declined
+        or JobState.Stopped or JobState.Interrupted or JobState.Failed;
+    internal string ListTitle => !Named && Title=="新会话" && !string.IsNullOrWhiteSpace(Draft)
         ? string.Concat(Draft.Trim().Split('\n')[0].EnumerateRunes().Take(34)) : Title;
     internal string Draft { get; private set; } = "";
     internal long DraftVersion { get; private set; }
@@ -122,6 +139,32 @@ internal sealed class Conversation(string id)
         {
             Model=note.Model ?? "practice";
             Tutorial=Model=="practice";
+            Origin=note.Origin;
+            if (Origin!=null)
+            {
+                if (Origin.Through is <2 or >int.MaxValue || !Wire.ValidId(Origin.Parent) || Origin.Parent==Id ||
+                    Origin.RedactedThrough<0 || Origin.RedactedThrough>Origin.Through) throw new DeskError("HISTORY_BROKEN");
+                Title=Origin.Title;
+                Named=true;
+            }
+        }
+        else if (frame.Seq<=Origin?.Through)
+        {
+            // S-1, S-17. An inherited prefix is evidence, never a request, grant, effect or live draft.
+            if (frame.Seq==Origin.Through && !Ended(frame)) throw new DeskError("HISTORY_BROKEN");
+            Events.Add(frame);
+            Head=hash;
+            return;
+        }
+        switch (note.Kind)
+        {
+            case "rename": Title=note.Text; Named=true; break;
+            case "pin": Pinned=true; break;
+            case "unpin": Pinned=false; break;
+            case "unread": Unread=true; break;
+            case "read": Unread=false; break;
+            case "archive": Archived=true; break;
+            case "restore": Archived=false; break;
         }
         if (note.Workspace != null)
         {
@@ -141,7 +184,7 @@ internal sealed class Conversation(string id)
                 throw new DeskError("HISTORY_BROKEN");
             if (note.Kind=="accepted")
             {
-                if (Title=="新会话")
+                if (!Named && Title=="新会话")
                     Title=string.Concat(note.Text.Trim().Split('\n')[0].EnumerateRunes().Take(34));
                 Task=note.Task;
                 Document=null;

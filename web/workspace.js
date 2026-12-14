@@ -1,7 +1,7 @@
 // A-34/35. Layout owns geometry only. It never opens an app or reads an application frame.
 const byId = id => document.getElementById(id)
 const storageKey = 'longe:layout:1'
-const defaults = Object.freeze({nav:'left',side:'right',navWidth:224,sideWidth:360,
+const defaults = Object.freeze({nav:'left',side:'right',navWidth:null,sideWidth:360,
   sideHeight:330,rail:true,tabs:true})
 const clamp = (n,min,max) => Math.max(min,Math.min(max,n))
 
@@ -30,7 +30,7 @@ export function createLayout(onSide,onPages) {
   const brand = hideRail.parentElement, sideHead = byId('sideHead')
   const utility = byId('arrange').parentElement, title = byId('title')
   let pref = preferences(), side = false, focus = false, drawer = false, overlay = false
-  let drag, stack = false
+  let drag, stack = false, home = false
   const sizes = {}
   function save() {
     try { localStorage.setItem(storageKey,JSON.stringify(pref)) } catch { /* Memory only. */ }
@@ -43,7 +43,7 @@ export function createLayout(onSide,onPages) {
     if (!button.getClientRects().length) { menu.hidePopover();return }
     const rect = button.getBoundingClientRect()
     menu.style.left = clamp(rect.right-menu.offsetWidth,8,innerWidth-menu.offsetWidth-8)+'px'
-    menu.style.top = clamp(rect.bottom+6,8,innerHeight-menu.offsetHeight-8)+'px'
+    menu.style.top = clamp(rect.bottom+6+menu.offsetHeight>innerHeight?rect.top-menu.offsetHeight-6:rect.bottom+6,8,innerHeight-menu.offsetHeight-8)+'px'
   }
   // S-7. Never leave part of a tab (or its close button) outside the strip.
   // The separate page list always contains every document, in opening order.
@@ -122,7 +122,7 @@ export function createLayout(onSide,onPages) {
     const minNav = 184, minSide = 304, minMain = 392
     // Constrain both against the actual opposite pane, including after a viewport shrink.
     const capNav = Math.min(376,width-minMain-(sideShown?minSide:0))
-    const nw = railShown ? clamp(pref.navWidth,minNav,capNav) : 0
+    const nw = railShown ? clamp(pref.navWidth ?? (home ? 280:224),minNav,capNav) : 0
     const maxSide = Math.max(minSide,Math.min(760,width-minMain-nw))
     const sw = sideShown ? clamp(pref.sideWidth,minSide,maxSide) : 0
     const maxNav = Math.max(minNav,Math.min(376,width-minMain-sw))
@@ -175,7 +175,7 @@ export function createLayout(onSide,onPages) {
   }
   function changeSize(id,next,persist=true) {
     const {field,min,max} = sizes[id]
-    pref[field] = clamp(Math.round(next),min,max)
+    pref[field] = next==null ? null : clamp(Math.round(next),min,max)
     arrange()
     if (persist) save()
   }
@@ -276,19 +276,19 @@ export function createLayout(onSide,onPages) {
       const rect = button.getBoundingClientRect()
       const width = Math.min(304,innerWidth-16)
       menu.style.left = clamp(rect.right-width,8,innerWidth-width-8)+'px'
-      menu.style.top = rect.bottom+6+'px'
+      menu.style.top = (rect.bottom>innerHeight/2?8:rect.bottom+6)+'px'
     })
     menu.addEventListener('toggle',placeMenu)
   }
   document.addEventListener('keydown',e => {
     if (byId('helpReader').open) return
     if (drawer && e.key==='Tab') {
-      const items = [...rail.querySelectorAll('button:enabled')].filter(b=>b.getClientRects().length)
+      const items = [...rail.querySelectorAll('button:enabled,input:enabled')].filter(b=>b.getClientRects().length)
       const first = items[0], last = items.at(-1)
       if (e.shiftKey && document.activeElement===first) { e.preventDefault();last.focus() }
       if (!e.shiftKey && document.activeElement===last) { e.preventDefault();first.focus() }
     }
-    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || settings.matches(':popover-open')) return
+    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || settings.matches(':popover-open') || rail.querySelector(':popover-open')) return
     if (drawer) hideDrawer()
     else if (focus) setFocus(false)
   })
@@ -296,6 +296,12 @@ export function createLayout(onSide,onPages) {
   window.addEventListener('blur',finish)
   arrange()
   return {
+    setHome(value) {
+      if (home===value) return
+      home=value
+      root.classList.toggle('homeSurface',home)
+      arrange()
+    },
     get side() { return side },
     get tabs() { return pref.tabs },
     pagesChanged() {
@@ -306,91 +312,5 @@ export function createLayout(onSide,onPages) {
     },
     showSide(value) { side=value;hideDrawer(false);arrange() },
     dismissDrawer() { hideDrawer(false) }
-  }
-}
-
-// D-27. Group by opaque workspace identity. A project name is display text only.
-export function sessionNavigation({button,node,icon,mark,select}) {
-  const projects=byId('projects'), start=byId('newSession')
-  const collapsed=new Set()
-  let previous,owner
-  start.onclick=()=>select({action:'new'})
-  function entry(row,current) {
-    const b=button(null,()=>select({action:'open',session:row.session}),'session')
-    b.dataset.ref=b.dataset.session=row.session
-    b.title=row.title || '新会话'
-    b.append(node('span',b.title,'truncate'))
-    const state=row.broken?'损坏':row.readOnly?'只读':row.busy?'执行中':row.hasDraft?'草稿':''
-    if (state) b.append(node('small',state))
-    b.disabled=!!row.broken
-    mark(b,row.session===current)
-    return b
-  }
-  return (page,available,selected)=>{
-    const items=page?.sessions?.filter(row=>!row.tutorial) || []
-    const current=selected ? page?.selected : null
-    const signature=JSON.stringify([available,!!page?.sessions,current,items.map(row=>[row.session,row.workspace,row.project,
-      row.title,row.readOnly,row.busy,row.hasDraft,row.broken])])
-    if (owner===page && previous===signature) return
-    if (owner!==page) collapsed.clear()
-    previous=signature
-    owner=page
-    start.hidden=!available
-    start.disabled=!!page && !page.sessions
-    const focused=projects.contains(document.activeElement) ? document.activeElement.dataset.ref : null
-    const groups=new Map(),free=[]
-    for (const row of items) {
-      if (!row.workspace) { free.push(row);continue }
-      if (!groups.has(row.workspace)) groups.set(row.workspace,[])
-      groups.get(row.workspace).push(row)
-    }
-    const content=document.createDocumentFragment()
-    content.append(node('h2','项目'))
-    if (!groups.size) content.append(node('p',page && !page.sessions?'正在读取…':'暂无项目','emptyNav'))
-    const names=[...groups.values()].map(group=>group[0].project)
-    for (const [id,rows] of groups) {
-      const heading=node('div',null,'projectHead'), entries=node('div',null,'nested')
-      const folder=rows[0].project
-      const distinguish=!folder || names.filter(n=>n===folder).length>1
-      const name=(folder || '项目')+(distinguish?' · '+id.slice(0,6):'')
-      const open=button(null,()=>{
-        entries.hidden=!entries.hidden
-        if (entries.hidden) collapsed.add(id)
-        else collapsed.delete(id)
-        open.setAttribute('aria-expanded',String(!entries.hidden))
-      },'projectName')
-      open.append(icon('folder'),node('span',folder || '项目','truncate'))
-      if (distinguish) open.append(node('small',id.slice(0,6)))
-      open.title=name
-      open.dataset.ref='folder-'+id
-      entries.id='group-'+id
-      entries.hidden=collapsed.has(id)
-      open.setAttribute('aria-controls',entries.id)
-      open.setAttribute('aria-expanded',String(!entries.hidden))
-      heading.append(open)
-      const source=rows.find(s=>!s.broken && !s.readOnly)
-      if (source) {
-        const add=button(null,()=>{
-          collapsed.delete(id)
-          select({action:'new',projectSession:source.session})
-        },'icon')
-        add.append(icon('plus'))
-        add.title='在「'+name+'」新建会话'
-        add.dataset.ref='add-'+id
-        add.setAttribute('aria-label',add.title)
-        heading.append(add)
-      }
-      entries.append(...rows.map(row=>entry(row,current)))
-      content.append(heading,entries)
-    }
-    if (free.length || !groups.size) content.append(node('h2',groups.size?'未关联项目':'会话'))
-    if (!free.length && !groups.size) content.append(node('p',available && !page?'打开工作台后查看会话':'暂无会话','emptyNav'))
-    for (const row of free) {
-      const b=entry(row,current)
-      b.prepend(icon('chat'))
-      content.append(b)
-    }
-    projects.replaceChildren(content)
-    if (focused) [...projects.querySelectorAll('button')].find(b=>b.dataset.ref===focused)?.focus({preventScroll:true})
   }
 }

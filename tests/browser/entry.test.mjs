@@ -243,8 +243,10 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.equal(await page.locator('iframe').count(),0)
   // Offline help ships with examples. It must be closed and none may leak into the live workspace.
   assert.equal(await page.locator('#helpReader').isVisible(),false)
-  assert.equal(await page.locator('#layout').getByText(/工作台|升级到|随记|待办/).count(),0)
-  assert.equal(await page.getByText(/工作台|升级到|随记|待办/).filter({visible:true}).count(),0)
+  assert.equal(await page.locator('#layout').getByText(/升级到|随记|待办/).count(),0)
+  assert.equal(await page.getByText(/升级到|随记|待办/).filter({visible:true}).count(),0)
+  assert.equal(await page.locator('#firstBundled').innerText(),'打开工作台')
+  assert.equal(await page.locator('#rail .appLink,#rail #manage').count(),0)
   const direct = await context.request.get(origin + '/')
   assert.equal(new URL(direct.url()).pathname,'/apps')
   const policy = direct.headers()['content-security-policy']
@@ -364,7 +366,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await page.locator('#reconnect').click()
   await page.locator('#reopen').waitFor()
   assert.match(await page.locator('#reopen').textContent(),/从本机重新打开应用管理/)
-  assert.equal(await page.locator('#reopen code').textContent(),'./lg login --open --write')
+  assert.equal(await page.locator('#reopen code').textContent(),'./lg login --apps --open --write')
   assert.equal(await page.locator('#list .status').filter({hasText:'待刷新'}).count(),2)
   await sizes(page,'reopen',[1120,390,320])
   await page.unroute('**/api/state')
