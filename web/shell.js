@@ -1,5 +1,6 @@
 // S-1..S-9. The management shell never reads the contents of a user application on startup.
 import { createLayout } from './workspace.js'
+import { observeConnection } from './connection.js'
 import { sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
 const el = id => document.getElementById(id)
@@ -28,14 +29,25 @@ let companion, choosing = false, sideRequest = 0
 const workspace = createLayout(toggleSide,renderPages)
 // R-10. The Host answered "not found" for this request. Only then is re-confirmation offered.
 const checking = new Map(), delayed = new Map(), missing = new Map()
-// A failed retry after the first lost read: the Host may have restarted on a new port and
-// revoked this session, so this page can no longer reach it.
-let sequence = 0, navigationId = 0, stateUnavailable = false, stateFailures = 0, detailView
-const message = code => errors[code] || '暂时无法确认结果，请检查本机服务。'
+let navigationId = 0, detailView
+const connection = observeConnection({
+  read: () => api('state'), accept: acceptState, report,
+  change(phase,previous) {
+    if (!snapshot || phase === 'ended') return
+    // Redraw stale rows only once. A timer must not destroy focus on a list action.
+    if (previous === 'connected') draw()
+    else renderConnection()
+  }
+})
+// OFFLINE in the CLI catalogue includes a developer command. Keep the desktop
+// recovery action in this window, including errors raised from a modal.
+const message = code => code === 'OFFLINE' ? '暂时连不上 Longe，请稍后重试。' :
+  errors[code] || '暂时无法确认结果，请检查本机服务。'
 const failure = code => Object.assign(new Error(message(code)),{ code })
 const offered = (app, action) => app.installation.actions.find(choice => choice.allowed && choice.action === action)
 
 async function api(path, body, raw = false) {
+  if (connection.ended) throw failure('UNAUTHORIZED')
   const headers = { 'X-Longe-Client':'ui' }
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
@@ -48,9 +60,21 @@ async function api(path, body, raw = false) {
   try {
     response = await fetch('/api/' + path, opts)
     value = await response.json()
-  } catch { throw failure('OFFLINE') }
-  if (!response.ok) throw Object.assign(failure(value.code || 'UNAVAILABLE'),
-    { confirmed: response.status < 500, status: response.status })
+  } catch {
+    // A missing write reply says nothing about whether the write happened.
+    // Probe the state separately, never repeat the application's call.
+    if (snapshot && !connection.unavailable && ['call','service','authority'].includes(path))
+      connection.refresh().catch(report)
+    throw failure('OFFLINE')
+  }
+  if (connection.ended) throw failure('UNAUTHORIZED')
+  if (!response.ok) {
+    const error = Object.assign(failure(value.code || 'UNAVAILABLE'),
+      { confirmed: response.status < 500, status: response.status })
+    // App calls, preference reads and receipts do not all pass through report().
+    if (error.code === 'UNAUTHORIZED') stopped(error)
+    throw error
+  }
   return value
 }
 
@@ -97,26 +121,44 @@ function notice(text = '',bad = false) {
   el('note').hidden = !text
 }
 function report(error) {
+  if (connection.ended) return
   if (error.code === 'UNAUTHORIZED') return stopped(error)
   if (el('modal').open) {
     el('dialogError').textContent = message(error.code)
     el('dialogError').hidden = false
   } else notice(message(error.code),true)
 }
-function stopped(error) {
-  // A late response from a different receipt must not reopen an expired session.
-  token = null
-  sequence++
-  disconnect()
-  el('modal').close()
-  for (const menu of document.querySelectorAll(':popover-open')) menu.hidePopover()
+// S-1 / S-4. Match the two actual launchers. A new process needs a new
+// desktop launch. An unreachable address alone is not evidence of a restart.
+function desktopHint(copy=false) {
+  const home = (active && active.key === snapshot.home?.key) || new URLSearchParams(location.search).has('home')
+  const entry = home ? 'Longe' : '应用管理'
+  return copy ? '请先复制未保存的内容，再从桌面打开「'+entry+'」。' : '请从桌面打开「'+entry+'」。'
+}
+function showGate(title,hint,retry=false) {
   el('layout').hidden = true
   el('gate').hidden = false
-  const login = error.code === 'UNAUTHORIZED'
-  el('opening').textContent = login ? '请从本机重新打开应用管理' : '暂时无法连接 Longe Host'
-  el('hint').textContent = message(error.code)
-  el('command').textContent = login ? './lg login --open --write' : './lg doctor'
-  el('command').hidden = false
+  el('opening').textContent = title
+  el('hint').textContent = hint
+  el('retryOpen').hidden = !retry
+}
+function stopped(error) {
+  if (connection.ended) return
+  connection.end()
+  token = null
+  navigationId++
+  sideRequest++
+  el('modal').close()
+  workspace.dismissDrawer()
+  for (const menu of document.querySelectorAll(':popover-open')) menu.hidePopover()
+  if (pages.size) {
+    // S-7. Revoke every frame, including parked tabs, but leave the user's
+    // input in the original document. The Host never needs to read it.
+    expirePages()
+    return draw()
+  }
+  const title = error.code === 'UNAUTHORIZED' ? (snapshot ? '连接已结束' : '此窗口未连接') : '暂时连不上 Longe'
+  showGate(title,desktopHint())
 }
 function modal(label,content,actions = []) {
   detailView = null
@@ -158,6 +200,7 @@ function outstanding() {
   return requests
 }
 function renderPending() {
+  if (connection.ended) return
   const requests = outstanding()
   el('pending').hidden = !requests.size
   const allChecking = requests.size > 0 && [...requests].every(([key,id]) => checking.get(key) === id)
@@ -198,12 +241,25 @@ function checkButton(app,fromDetail = false) {
 }
 // A-29. The latest state read measures connectivity. A lost write response is not a failed read.
 function renderConnection() {
-  const connected = !stateUnavailable && snapshot.runtime.ready
-  el('stale').hidden = !stateUnavailable
-  el('reopen').hidden = !stateUnavailable || stateFailures < 2
+  const connected = !connection.unavailable && snapshot.runtime.ready
+  const retry = el('reconnect')
+  const message = el('connectionMessage')
+  const wasFocused = document.activeElement === retry
+  el('stale').hidden = !connection.unavailable
+  if (connection.unavailable) {
+    const phase = connection.phase
+    const text = phase === 'ended' ? '连接已结束。'+desktopHint(true) :
+      phase === 'paused' ? '仍未连接。'+desktopHint(pages.size > 0) :
+      '正在重连，暂时显示上次的记录。'
+    if (message.textContent !== text) message.textContent = text
+    retry.hidden = connection.ended
+    retry.setAttribute('aria-disabled',String(phase === 'retrying'))
+    retry.textContent = phase === 'retrying' ? '连接中…' : phase === 'paused' ? '重新连接' : '立即重试'
+  }
   el('ready').classList.toggle('ok',connected)
-  el('ready').classList.toggle('lost',stateUnavailable)
-  el('ready').textContent = stateUnavailable ? '未连接' : connected ? '已连接' : '未就绪'
+  el('ready').classList.toggle('lost',connection.unavailable)
+  el('ready').textContent = connection.unavailable ? '未连接' : connected ? '已连接' : '未就绪'
+  if (wasFocused && (retry.hidden || !connection.unavailable)) el('title').focus({preventScroll:true})
 }
 // D-27. Keep page selection and the user's preference on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
@@ -212,7 +268,7 @@ const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
 const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
   const page=homePage(),app=homeApp()
-  if (!app || stateUnavailable) return
+  if (!app || connection.unavailable) return
   if (!page) {
     if (selection.action==='new') openApp(app,false,true).catch(report)
     return
@@ -230,7 +286,7 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
 }})
 function renderNavigation() {
   const page=homePage()
-  projectRail(page,!!homeApp() && !stateUnavailable,!!page && active===page)
+  projectRail(page,!!homeApp() && !connection.unavailable,!!page && active===page)
 }
 
 // D-28. The Host keeps its own controls. Reserve their exact width in a solo,
@@ -241,9 +297,11 @@ let dark=false
 try { dark=localStorage.getItem('longe:dark')==='true' } catch { /* Window only. */ }
 function syncChrome(){
   const page=homePage(),home=!!page && active===page
-  workspace.setHome(home)
+  // A stopped editor keeps its last theme even after it releases the channel.
+  const copying = connection.ended && !!active && active.key===snapshot.home?.key
+  workspace.setHome(home || copying)
   theme.hidden=!home
-  root.classList.toggle('dark',home && dark)
+  root.classList.toggle('dark',(home || copying) && dark)
   const label=dark?'切换浅色模式':'切换深色模式'
   theme.title=label
   theme.setAttribute('aria-label',label)
@@ -315,6 +373,15 @@ el('settings').addEventListener('toggle',event=>{
 })
 
 function draw() {
+  if (connection.ended) {
+    if (!pages.size) return showGate('连接已结束',desktopHint())
+    // Only already open documents remain available for copying.
+    for (const id of ['desk','reload','openApps','runtime','arrange','note','pending','warning']) el(id).hidden = true
+    pageTitle(active ? pageName(active) : '已打开的页面')
+    renderConnection()
+    renderPages()
+    return
+  }
   if (launching) return
   el('gate').hidden = true
   el('layout').hidden = false
@@ -379,9 +446,9 @@ function renderList() {
       (!state.data.readable ? '无法读取已保存的内容' : state.data.saved ? '已保存的内容仍在本机' : '尚无内容') :
       [state.publisher,state.version].filter(Boolean).join(' · ')
     title.append(node('h3',app.name),node('p',caption))
-    const status = waiting(app) ? '待核对' : stateUnavailable ? '待刷新' : app.problem ? '启动失败' :
+    const status = waiting(app) ? '待核对' : connection.unavailable ? '待刷新' : app.problem ? '启动失败' :
       activeEntry(app) ? '运行中' : labels[state.state]
-    row.append(glyph(app),title,node('span',status,'status ' + (stateUnavailable ? '' : activeEntry(app) ? 'running' :
+    row.append(glyph(app),title,node('span',status,'status ' + (connection.unavailable ? '' : activeEntry(app) ? 'running' :
       state.diagnostic || app.problem ? 'bad' : '')))
     let primary
     if (waiting(app)) primary = canReconfirm(app.key) ? reconfirmButton(app) : checkButton(app)
@@ -411,7 +478,7 @@ function renderRuntime() {
     item.append(node('span',a),node('span',b))
     return item
   }
-  const out = [node('h2',stateUnavailable ? 'Longe Host · 上次记录' : 'Longe Host'),rows([['宿主',r.ready ? '运行中' : '未就绪'],
+  const out = [node('h2',connection.unavailable ? 'Longe Host · 上次记录' : 'Longe Host'),rows([['宿主',r.ready ? '运行中' : '未就绪'],
     ['应用',r.applications.length+' 个运行中'],['插件实例',r.active+' 个活跃，'+r.pending+' 个等待，'+r.failed+' 个失败']]),
     node('h2','运行中的应用')]
   for (const entry of r.applications) {
@@ -447,7 +514,7 @@ async function exportData(app,history=false) {
 // S-3, S-4. Only a read-only detail follows cross-window changes. A confirmation
 // keeps the revision the person actually reviewed and may be rejected as stale.
 function detailRevision(app) {
-  return JSON.stringify([app,stateUnavailable,unanswered.get(app.key),checking.get(app.key),missing.get(app.key),
+  return JSON.stringify([app,connection.unavailable,unanswered.get(app.key),checking.get(app.key),missing.get(app.key),
     snapshot.view])
 }
 function refreshDetail() {
@@ -467,7 +534,7 @@ function refreshDetail() {
 // confirms again from the same actions as always. Nothing is resent automatically.
 function detail(app,note) {
   const s = app.installation
-  const unknown = stateUnavailable ? '待刷新' : waiting(app) ? '待核对' : null
+  const unknown = connection.unavailable ? '待刷新' : waiting(app) ? '待核对' : null
   const status = unknown ?? (app.problem ? '启动失败' : app.running ? '运行中' : labels[s.state])
   const declared = s.digest != null ? permissions(app.capabilities) :
     s.state === 'removed' ? '已移除安装包' : '无可核验的安装包'
@@ -629,6 +696,7 @@ async function scoped(target,payload,data) {
   }
   try {
     const result=await request('service',op,input)
+    if (target.pendingDraft===session && op==='draft') delete target.pendingDraft
     if (live() && target===homePage()) {
       if (op==='list') {
         target.sessions=result.sessions
@@ -650,6 +718,14 @@ async function scoped(target,payload,data) {
     if (['submit','void','lookup'].includes(op) && ['accepted','voided'].includes(result.state)) clear()
     return result
   } catch (e) {
+    // S-4 / A-29. Losing an autosave reply leaves its outcome unknown.
+    // Keep that warning across failed background reads of this same session.
+    // A state refresh cannot acknowledge a draft. Never retry the write.
+    if (live() && target.key===snapshot.home?.key && e.code==='OFFLINE' && e.status==null) {
+      if (op==='draft') target.pendingDraft=session
+      if (op==='draft' || op==='create' || (op==='snapshot' && target.pendingDraft===session))
+        throw failure('STORAGE')
+    }
     if (op==='submit' && e.confirmed && !['STORAGE','UNAVAILABLE'].includes(e.code)) clear()
     throw e
   }
@@ -905,23 +981,18 @@ function releasePage(page) {
   page.port?.close()
   page.pane.remove()
 }
-function disconnect() {
-  navigationId++
-  sideRequest++
-  for (const page of pages) releasePage(page)
-  active = companion = null
-}
 function runningVersion(page) {
   return snapshot.applications.find(a => a.key===page.key && a.running &&
     a.installation.state==='active' && a.installation.generation===page.generation)
 }
 function expirePages() {
   for (const page of pages) {
-    if (page.expired || runningVersion(page)) continue
+    if (connection.ended) page.banner.hidden = true
+    if (page.expired || (!connection.ended && runningVersion(page))) continue
     page.expired = true
     dismissAuthority(page)
     page.port?.postMessage({stopped:true})
-    page.banner.hidden = false
+    page.banner.hidden = connection.ended
     if (page===active) notice()
   }
 }
@@ -993,7 +1064,7 @@ let pageSignature, documentNumber = 0
 function renderPages() {
   if (!snapshot) return
   renderNavigation()
-  const usable = snapshot.applications.filter(activeEntry)
+  const usable = connection.ended ? [] : snapshot.applications.filter(activeEntry)
   const side = workspace.side && !choosing ? companion : null
   const displays = (page,app) => page?.key===app.key && !page.expired
   const choices = usable.filter(app=>!displays(active,app) && !displays(companion,app))
@@ -1191,22 +1262,9 @@ el('pagesMenu').addEventListener('toggle',() => {
   if (el('pagesMenu').matches(':popover-open'))
     el('pageList').querySelector('.placeName')?.focus()
 })
-async function refresh() {
-  if (!token) return
-  const id = ++sequence
-  let data
-  try { data = await api('state') }
-  catch (error) {
-    if (id !== sequence) return
-    if (!snapshot || error.code !== 'OFFLINE') throw error
-    stateUnavailable = true
-    stateFailures++
-    draw()
-    return
-  }
-  if (id !== sequence) return
-  stateUnavailable = false
-  stateFailures = 0
+// State changes require a fresh read, even if an earlier probe is in flight.
+function refresh() { return connection.refresh(true) }
+function acceptState(data) {
   snapshot = data
   expirePages()
   draw()
@@ -1217,7 +1275,7 @@ async function launchHome() {
   async function prepare() {
     await refresh()
     const home=snapshot.home
-    if (home?.action!=='prepare' || outstanding().has(home.key) || stateUnavailable) return
+    if (home?.action!=='prepare' || outstanding().has(home.key) || connection.unavailable) return
     const item=(await api('catalogue')).find(row=>row.key===home.key)
     if (!item) throw failure('UNAVAILABLE')
     const review=await api('preview',item.bundle)
@@ -1234,13 +1292,15 @@ async function launchHome() {
     else await prepare()
   }
   const app=homeApp()
-  if (snapshot.home?.action==='open' && app && !stateUnavailable) await openApp(app)
+  if (snapshot.home?.action==='open' && app && !connection.unavailable) await openApp(app)
 }
 async function start() {
   const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket')
   const home=new URLSearchParams(location.search).has('home')
   if (ticket !== null) history.replaceState(null,'',home?'/apps?home':'/apps')
-  errors = await (await fetch('/errors.json',{cache:'no-store',credentials:'omit'})).json()
+  // An unavailable error catalogue must not prevent the launcher opening its page.
+  try { errors = await (await fetch('/errors.json',{cache:'no-store',credentials:'omit'})).json() }
+  catch { errors = {} }
   if (ticket) {
     token = (await api('session',{ ticket })).session
     sessionStorage.setItem(credential,token)
@@ -1265,8 +1325,36 @@ async function start() {
       }
     } catch { sessionStorage.removeItem(pendingKey) }
   }
+  // A first failed state read has no list to preserve. Retry that read from
+  // the gate without redeeming the one-time launcher ticket a second time.
+  el('retryOpen').onclick = () => openWindow(home).catch(stopped)
+  await openWindow(home)
+}
+async function openWindow(home) {
+  const retry = el('retryOpen')
+  if (retry.disabled || connection.ended || snapshot) return
+  retry.disabled = true
+  retry.textContent = '连接中…'
+  if (!retry.hidden) el('hint').textContent = '正在连接…'
   launching=home
-  await Promise.all([refresh(),readPreferences()])
+  try {
+    const [state] = await Promise.all([api('state'),readPreferences()])
+    if (connection.ended) return
+    // Preparing the home app can take longer than the read. Retire the
+    // recovery action before the first launch or it could start a second one.
+    if (!retry.hidden) showGate('正在打开 Longe…','')
+    acceptState(state)
+  } catch (error) {
+    if (!connection.ended && error.code === 'OFFLINE') {
+      showGate('暂时连不上 Longe','如果重试后仍未连接，'+desktopHint(),true)
+      return
+    }
+    throw error
+  } finally {
+    retry.disabled = false
+    retry.textContent = '重新连接'
+    if (!retry.hidden) retry.focus()
+  }
   if (launching) {
     try {
       if (!unanswered.size) await launchHome()
@@ -1288,7 +1376,7 @@ el('manage').onclick = () => {
   refresh().catch(report)
 }
 el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
-el('reconnect').onclick = el('reload').onclick = () => refresh().catch(report)
+el('reconnect').onclick = el('reload').onclick = () => connection.refresh().catch(report)
 el('first').onclick = el('add').onclick = () => choose()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (busy) return
@@ -1308,13 +1396,15 @@ el('query').onclick = () => query().catch(report)
 el('exportOld').onclick = () => exportData(null).catch(report)
 el('dismiss').onclick = close
 el('modal').oncancel = e => { if (busy) e.preventDefault() }
-function autoRefresh() {
-  if (!busy && snapshot && (!el('modal').open || detailView)) refresh().catch(report)
+function autoRefresh(changed=false) {
+  if (!busy && snapshot && (!el('modal').open || detailView)) connection.refresh(changed).catch(report)
 }
-window.addEventListener('focus',autoRefresh)
+window.addEventListener('focus',() => autoRefresh())
+window.addEventListener('online',() => { if (connection.unavailable) autoRefresh() })
 changes.onmessage = event => {
+  if (connection.ended) return
   if (event.data==='preferences') { readPreferences();return }
   if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
-  autoRefresh()
+  autoRefresh(true)
 }
 start().catch(stopped)

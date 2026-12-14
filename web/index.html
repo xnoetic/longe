@@ -67,7 +67,7 @@
     <img alt="" src="/mark.svg" width="42" height="42">
     <h1 id="opening">正在打开 Longe…</h1>
     <p id="hint" role="status"></p>
-    <code id="command" hidden></code>
+    <button type="button" id="retryOpen" class="primary" hidden>重新连接</button>
     <noscript>请开启 JavaScript。</noscript>
   </main>
   <div id="layout" hidden>
@@ -103,7 +103,10 @@
         <button class="icon" id="toggleSide" aria-label="展开辅助栏" title="展开辅助栏" aria-controls="sideHead sideChoices" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-pair"/></svg></button>
       </header>
       <div id="messages">
-        <section id="stale" class="warning" hidden><span role="alert">暂时无法连接本机服务，当前显示上次的记录。</span><button class="secondary" id="reconnect">重试</button><p id="reopen" role="status" hidden>仍然无法连接。Longe 重新启动后，原页面不能继续使用，请从本机重新打开应用管理。<code>./lg login --apps --open --write</code></p></section>
+        <section id="stale" hidden>
+          <p id="connectionMessage" role="status" aria-atomic="true"></p>
+          <button type="button" class="secondary" id="reconnect">立即重试</button>
+        </section>
         <div id="note" role="status" aria-live="polite" hidden></div>
         <div class="warning" id="warning" role="alert" hidden></div>
         <section id="pending" hidden><p id="unanswered" role="status"></p><button class="secondary" id="reconfirm" hidden>重新确认</button><button class="secondary" id="query">查询结果</button></section>
@@ -366,7 +369,8 @@
           </section>
           <section>
             <h2>连接中断</h2>
-            <p>「待刷新」表示看到的是上次记录。点<strong>重试</strong>获取当前状态。如果 Longe 已经重启，请先复制尚未保存的输入，再从本机重新打开应用管理。</p>
+            <p>「待刷新」表示看到的是上次记录。Longe 会自动重连，也可以点<strong>立即重试</strong>。重连只刷新状态，不会重做刚才的操作。</p>
+            <p>如果连接一直没有恢复，先复制未保存的内容。要回到工作台，像平时一样打开<strong>Longe</strong>。要核对安装或更新，打开<strong>应用管理</strong>，在应用详情里查看「最近操作」。</p>
           </section>
           <section>
             <h2>另一扇窗口已保存</h2>
