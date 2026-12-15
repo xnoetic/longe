@@ -62,3 +62,12 @@
   #workbar #openTerminal span,#workbar:has(#openTerminal:not([hidden])) #openApps span { display:none }
   #workbar:has(#openTerminal:not([hidden])) #openApps { width:44px;padding:0 }
 }
+@container toolbar (max-width:399.99px) {
+  #workbar:has(#openTerminal:not([hidden])) #detachWindow { display:none }
+}
+@container toolbar (max-width:359.99px) {
+  #workbar:has(#openTerminal:not([hidden])) #showPages { min-width:36px;padding-inline:6px;gap:4px }
+}
+@media(max-width:399.99px) {
+  #workbar:has(#openTerminal:not([hidden])) { padding-inline:4px }
+}
