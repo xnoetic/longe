@@ -11,6 +11,7 @@ function goMessage(seq){
 }
 function renderEvent(entry){
   const e=entry.item,doc=e.document
+  if(e.kind==='toolResult'&&e.finding)return renderFinding(entry)
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
   const type=e.kind==='accepted'?'user':e.kind==='plan'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
@@ -62,6 +63,7 @@ function renderEvent(entry){
   else if(e.text)block.append(node('pre',e.text))
   else return
   if(e.kind==='accepted'&&e.skill)block.append(skillNote(e.skill))
+  if(e.kind==='accepted'&&e.method)block.append(methodNote(e.method))
   const host=$('record')
   host.append(block)
   if(type==='user'){

@@ -33,6 +33,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
     {
         static Completion Say(string text,bool needsInput=false)=>new(text,[],new(0,0),needsInput);
         var outputs=t.Messages.Where(l=>l.Role=="tool").Select(l=>l.Content).ToArray();
+        if (t.Method!=null) return Kernel(t,outputs);
         if (t.Sources.Length>0 && outputs.Length==0)
             return new("",t.Sources.Select((s,n)=>new ToolCall("read-"+n,Contracts.Read,
                 Wire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),new(0,0));
@@ -72,6 +73,33 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             return Say(content+(t.Stage==Stage.Plan ? "\n\n拟写入一份说明，列出决议、计算规则和各时点的判断。" : ""));
         return new("",[new("candidate",Contracts.Propose,
             Wire.Text(new Contracts.ProposalArgs(t.Target!,"# 会议室间隔说明\n\n"+content+"\n")))],new(0,0));
+    }
+
+    // R-18, R-19. Offline 六辔 runs the kernel on every selected material and restates its result
+    // word for word. Nothing here reasons: an abstention stays an abstention.
+    private static Completion Kernel(Turn t,string[] outputs)
+    {
+        var tables=t.Sources.Where(s=>!s.Instruction).ToArray();
+        if (outputs.Length==0)
+            return tables.Length==0 ? new("需要确认。请在「材料」里选一份依赖表。",[],new(0,0),true) :
+                new("",tables.Select((s,n)=>new ToolCall("graph-"+n,Contracts.Graph,
+                    Wire.Text(new Contracts.ReadArgs(s.Id)))).ToArray(),new(0,0));
+        var facts=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize<MethodFact>(body,Wire.Json)!).ToArray();
+        var text=new System.Text.StringBuilder("离线练习，结果由本机规则内核给出，没有调用模型。\n");
+        foreach (var f in facts)
+        {
+            var name=t.Sources.FirstOrDefault(s=>s.Id==f.Material)?.Name ?? "所选材料";
+            text.Append("\n**").Append(name).Append("**　").Append(Contracts.Route(f)).Append('\n');
+            foreach (var step in f.Steps) text.Append("- ").Append(step.Text).Append('\n');
+            foreach (var c in f.Candidates)
+                text.Append("\n撤回条件\n").AppendJoin("",c.Withdraw.Select(w=>"- "+w+"\n"));
+            if (f.Checks.Length>0)
+                text.Append("\n改后回查\n").AppendJoin("",f.Checks.Select((c,n)=>(n+1)+". "+c+"\n"));
+            if (f.Handed.Length>0)
+                text.Append("\n交给你核对\n").AppendJoin("",f.Handed.Select(c=>"- "+c+"\n"));
+        }
+        text.Append("\n").Append(DependencyKernel.Translation).Append("没有写入任何文件。");
+        return new(text.ToString(),[],new(0,0),facts.All(f=>f.Route=="abstained"));
     }
 
     // R-13. Offline mode never imitates reasoning: it states the mode, lists the method's own
