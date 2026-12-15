@@ -430,7 +430,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     if(!showTutorial&&state?.tutorial&&!pending&&!conflict&&!dirty&&!aborted){
       queuedOpen=null
       await resumeWork()
-    }else if(queuedOpen&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+    }else if(queuedOpen&&!starting&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
       const replay=queuedOpen
       queuedOpen=null
       await workspaceAction(replay)
@@ -521,7 +521,7 @@ click('clearMethod',()=>{pickMethod(null);input.focus({preventScroll:true})})
 click('latest',latest)
 click('hideError',hide)
 click('send',send)
-async function stopTask(){await call('stop',{session,task:state.task});await fresh()}
+async function stopTask(){hideToast();await call('stop',{session,task:state.task});await fresh()}
 click('stop',stopTask)
 click('compact',compact)
 async function compact(){
