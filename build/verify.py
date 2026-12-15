@@ -114,7 +114,7 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 405)
+    passed = check_trx("workbench.trx", 415)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
     if sum(".ClassicTests.D28_" in name for name in names) < 8:
@@ -284,10 +284,10 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",21), ("connection.test.mjs",3)):
+    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",23), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
-    for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-37 S-38 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
+    for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-37 S-38 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
         if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
                for case in cases) < count:
             raise ValueError("Missing workbench entry evidence for " + prefix)

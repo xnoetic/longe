@@ -10,6 +10,7 @@ function openPanel(which='info'){
   $('sideContent').setAttribute('aria-labelledby',which+'Tab')
   $('sideContent').scrollTop=0
   sideVersion=''
+  if(which==='files')staleFiles()
   renderPanel()
   $(which+'Tab').focus({preventScroll:true})
 }
@@ -25,7 +26,9 @@ function closePanel(){
 function renderPanel(){
   if($('sidebar').hidden||!state)return
   const s=state
-  const version=[sideView,session,through,s.phase,s.revision,s.canWrite,s.authorized,s.editor].join('|')
+  // S-50. A running task must not redraw the file list under the owner's hands.
+  const version=(sideView==='files'?[sideView,session,s.workspace,s.revision,s.canWrite,s.target,s.readOnly,projectTitle(s)]:
+    [sideView,session,through,s.phase,s.revision,s.canWrite,s.authorized,s.editor]).join('|')
   if(version===sideVersion)return
   sideVersion=version
   const panel=$('sideContent'),top=panel.scrollTop
@@ -65,7 +68,7 @@ function renderPanel(){
     const feedback=events.filter(e=>e.item.kind==='feedback')
     if(feedback.length)section('本机反馈',...feedback.map(e=>node('pre',e.item.text)))
   }else if(sideView==='files'){
-    section(s.project||'工作区文件',node('p',s.sources.length?'仅显示这个会话已获授权的材料。':'还没有选择材料。','secondary'),
+    section('已授权的材料',node('p',s.sources.length?'执行者可以读取这些材料。':'还没有选择材料。下方的项目文件供你查看和引用。','secondary'),
       ...s.sources.map(m=>{
         const row=button(m.name,()=>present('material',m.id),'fileLink')
         row.replaceChildren(symbol('file'),node('span',m.name),symbol('right'))
@@ -73,6 +76,7 @@ function renderPanel(){
         return row
       }),button('选择材料',()=>present('materials'),'outline'))
     if(s.target)section('目标文档',pair('文件',s.target),pair('审批',s.canWrite?'每次须批准':'不可写入'))
+    fragment.append(projectFiles())
   }else{
     const plans=events.filter(e=>e.item.kind==='plan'),receipts=events.filter(e=>e.item.kind==='receipt')
     if(plans.length)section('计划',...plans.map(e=>button('#'+e.seq+'　'+e.item.text.slice(0,70),()=>{
@@ -180,7 +184,7 @@ function commands(){
     ['model','选择模型和交接内容',()=>present('model')],
     ['permission','访问模式和审批',permissions],
     ['plan','检查起草文档所需权限',permissions],
-    ['file','查看已选材料',()=>openPanel('files')],
+    ['file','查看项目文件和已选材料',()=>openPanel('files')],
     ['compact','整理上下文，保留原始记录',compact],
     ['trace','查看轨迹',()=>state.hasTurns?showView('trace'):toast('尚无执行记录')],
     ['export','下载本次会话的记录',()=>present('export')],
@@ -200,40 +204,44 @@ function highlightChoice(){
   input.setAttribute('aria-activedescendant','choice-'+pickIndex)
   menu.children[pickIndex]?.scrollIntoView({block:'nearest'})
 }
-function suggestions(){
-  const menu=$('suggestions')
+function suggestions(update){
+  const menu=$('suggestions'),held=update===true&&pickIndex?menu.children[pickIndex]?.textContent:null
   closeSuggestions()
   if(composing||aborted||input.readOnly||pending||input.selectionStart!==input.selectionEnd)return
   const end=input.selectionStart,prior=input.value.slice(0,end)
-  const trigger=prior.match(/(?:^|\s)([@/])([^\s@]{0,120})$/u)
-  if(!trigger||trigger[1]==='/'&&(!prior.trimStart().startsWith('/')||prior.trimStart().includes(' ')))return
-  const term=trigger[2].toLocaleLowerCase(),start=end-term.length-1
-  const list=trigger[1]==='/'?commands():[
+  const command=prior.match(/^\s*\/([^\s@]{0,120})$/u)
+  const trigger=command?{sign:'/',term:command[1],lead:1}:atTrigger(prior)
+  if(!trigger)return
+  const term=trigger.term.toLocaleLowerCase(),start=end-trigger.term.length-trigger.lead
+  const list=trigger.sign==='/'?commands():[
     ...state.sources.map(m=>[m.name,'已授权的文件',()=>insertText('@'+m.name+' ')]),
     ...directory.filter(r=>!r.broken&&!r.archived&&!r.readOnly&&r.session!==session&&
       r.workspace===(state.workspace||'')&&r.tutorial===!!state.tutorial&&r.boundary)
       .map(r=>[r.title,'对话摘录',()=>chooseExcerpt(r)]),
     ['选择材料…','文件',()=>present('materials')]
   ]
-  const query=trigger[1]==='/'&&term==='files'?'file':term
+  const query=trigger.sign==='/'&&term==='files'?'file':term
   const match=list.filter(([a,b])=>(a+' '+b).toLocaleLowerCase().includes(query)).slice(0,30)
+  // Authorized materials first, then project files, then conversations.
+  if(trigger.sign==='@')match.splice(match.findLastIndex(r=>r[1]==='已授权的文件')+1,0,...fileChoices(trigger.term))
   if(!match.length)return
   const revision=input.value
   choices=match.map(([title,subtitle,action],i)=>{
-    const run=guard(async()=>{
+    const run=guard(async drill=>{
       closeSuggestions()
       if(input.value!==revision||composing||input.readOnly)return
       insertText('',start,end)
-      await action()
+      await action(drill)
     })
     const choice=button(title,run)
     choice.id='choice-'+i;choice.setAttribute('role','option');choice.tabIndex=-1
-    choice.replaceChildren(node('span',(trigger[1]==='/'?'/':'')+title),node('small',subtitle))
+    choice.replaceChildren(node('span',(trigger.sign==='/'?'/':'')+title),node('small',subtitle))
     choice.onpointerdown=e=>e.preventDefault()
     menu.append(choice)
     return run
   })
-  pickIndex=0;menu.hidden=false;highlightChoice()
+  pickIndex=Math.max(0,held?[...menu.children].findIndex(c=>c.textContent===held):0)
+  menu.hidden=false;highlightChoice()
 }
 function suggestionKeys(e){
   if(!choices.length||e.isComposing||composing||e.keyCode===229)return false
@@ -244,7 +252,7 @@ function suggestionKeys(e){
   else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
     pickIndex=(pickIndex+(e.key==='ArrowDown'?1:-1)+choices.length)%choices.length
     highlightChoice()
-  }else if(!e.repeat)choices[pickIndex]()
+  }else if(!e.repeat)choices[pickIndex](e.key==='Tab')
   return true
 }
 function initControls(){
@@ -255,8 +263,8 @@ function initControls(){
   click('roundStats',()=>showView('trace'))
   click('usageStats',()=>openPanel());click('contextStats',()=>openPanel())
   $('write').onchange=writeMode
-  input.addEventListener('input',suggestions)
-  input.addEventListener('compositionend',suggestions)
+  input.addEventListener('input',()=>suggestions())
+  input.addEventListener('compositionend',()=>suggestions())
   input.addEventListener('blur',closeSuggestions)
   input.addEventListener('click',closeSuggestions)
   document.addEventListener('keydown',e=>{

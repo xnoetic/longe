@@ -120,8 +120,9 @@ public sealed partial class CenterScenarios
         {
             (false, "sessions@1", "list create snapshot draft lookup search organize fork reference"),
             (false, "agent@1", "submit void stop answer compress reconcile skills"),
+            (false, "materials@1", "files find"),
             (true, "agent@1", "review decide"),
-            (true, "materials@1", "select grant revoke picker practice project folder material"),
+            (true, "materials@1", "select grant revoke picker practice project folder material preview"),
             (true, "documents@1", "editor publication"),
             (true, "models@1", "providers provider connection credential handoff route"),
         };

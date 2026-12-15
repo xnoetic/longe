@@ -1,3 +1,5 @@
+import { showFile } from './files.js'
+
 // W03, W06, W07, W09. Trusted controls live in the Host document. The sandbox can
 // request a view by name, never supply its wording, checkboxes, credential or decision.
 const sessions=new WeakMap()
@@ -173,12 +175,16 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
   // D-28. Paths and raw excerpts stay in this owner-controlled document.
   async function project(){
     const state=await snapshot()
-    if(state.bound||state.tutorial)throw {code:'WORKSPACE'}
+    if(state.tutorial)throw {code:'WORKSPACE'}
     const root=field('项目文件夹','填写完整路径')
     const choose=button('选择文件夹',async()=>{
       const {root:path}=await call('picker',{session})
       if(path)root.item.value=path
     })
+    // S-53, R-12. The same folder again, after a restart or a withdrawal. The executor refuses any other.
+    if(state.bound)return page('选择项目目录',[info('项目',state.project),root.box,choose,
+      node('p','请选回这个会话原来关联的目录。选定后可以查看文件，材料和发送范围仍要另行授权。目录已搬到别处时，请放回原处，或把它添加为新项目。')],
+      [back(),commit('使用这个目录','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
     page('添加项目',[root.box,choose,node('p','只关联目录，不读取文件、不授予写入或发送权限。')],
       [back(),commit('添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
   }
@@ -188,6 +194,10 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
     const value=await call('material',{session,id:material,revision:state.revision})
     page('已选材料',[info('文件',value.source.name),node('pre',value.text),info('原文件摘要',value.source.digest)],
       [back(),button('管理材料',materials)])
+  }
+  async function projectFile(){
+    dialog.classList.add('ownerFile')
+    showFile(await call('preview',{session,node:material}),{page,button})
   }
   async function exportSession(){
     const first=await snapshot()
@@ -955,6 +965,6 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
     }
     page('OpenCode Go 计量验收',rows,actions)
   }
-  await run(({materials,editor,model,review,publication,project,material:showMaterial,export:exportSession})[view])
+  await run(({materials,editor,model,review,publication,project,material:showMaterial,file:projectFile,export:exportSession})[view])
   return result
 }

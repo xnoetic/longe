@@ -85,6 +85,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     public object Invoke(string operation,JsonElement input,bool trusted)
     {
+        if (Browses(operation,trusted)) return Browse(operation,input);
         lock (sync)
         {
             if (closed) throw new DeskError("DENIED");
