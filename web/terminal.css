@@ -53,13 +53,10 @@
 #terminalAssist .assistIssue { color:var(--red) }
 @media(max-width:759.98px) { .terminalHead { padding-left:8px } .terminalScreens { margin-left:10px } }
 @media(pointer:coarse) { .terminalHead button,.terminalTab .icon { min-height:44px;min-width:40px } .terminalGrip { height:14px } }
-@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
-  @media (forced-colors:none) and (min-width:760px) {
-    .withWorkbench:not(.focus) #terminalDock { border:0;border-radius:var(--curve);box-shadow:var(--rim) }
-  }
-}
 /* The toolbar keeps every control inside a phone's width. The icon and its name stay for assistive tools. */
-#openTerminal { gap:8px }
+#workbar #openTerminal { min-width:44px;min-height:44px;height:44px;padding:0 10px;gap:6px;font-size:var(--ui);font-weight:var(--medium);color:var(--muted) }
+#workbar #openTerminal[aria-expanded=true] { background:var(--soft);color:var(--ink) }
+#openTerminal svg { width:16px;height:16px }
 @container toolbar (max-width:549.99px) {
   #workbar #openTerminal { width:44px;padding:0;flex:none }
   #workbar #openTerminal span,#workbar:has(#openTerminal:not([hidden])) #openApps span { display:none }
