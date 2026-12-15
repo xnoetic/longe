@@ -1640,12 +1640,14 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await dial.waitFor({state:'hidden'})
   await page.locator('#theme').click()
   await desk.locator('html[data-theme=light]').waitFor()
+  // D-37. Typing in a new session keeps the landscape behind the frosted composer.
   await input.fill('返回时保留这一行草稿。')
-  assert.equal(await paper(),'1')
+  assert.equal(await paper(),'0')
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   await button(desk,'语义设计').click()
   await desk.locator('#skills button').filter({hasText:'厘清术语'}).click()
   await desk.locator('#skillInfo').waitFor()
+  assert.equal(await paper(),'1')
   const frame=await page.locator('#surface iframe').elementHandle()
   const geometry=()=>page.evaluate(()=>['rail','workbar','barBrand','arrange','theme','opened'].map(id=>{
     const rect=document.getElementById(id).getBoundingClientRect()
