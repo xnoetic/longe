@@ -57,7 +57,7 @@ internal sealed class BuiltinServices : IApplicationServices
         }
     }
 
-    // D-27. Known public development fixture fingerprints through c478020. Export only.
+    // D-27. Known public development fixture fingerprints published on main. Export only.
     // No application code, editor capability or grants are carried to the new identity.
     public bool Retired(string identity)=>identity is
         "ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd" or
@@ -68,7 +68,9 @@ internal sealed class BuiltinServices : IApplicationServices
         "ai.longe.workbench@739b347a1538a718b006580f24fed3a2579af84ea080b367fe50bef055f8f808" or
         "ai.longe.workbench@06f274a135baa1ddbb07d3e7739b7eb47a04809965b51e81dd236645a8c2f7a6" or
         "ai.longe.workbench@f23900c4c9aa1fe328c9a29c2f2a612592ff788cb059893b2aa0d1157e939277" or
-        "ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943";
+        "ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943" or
+        "ai.longe.workbench@5abaa60304f77f7fec6619ec89b0fe7969c11f44158ccb8b63dddd15c1c2da57" or
+        "ai.longe.workbench@38a3b94713df6714d686e580c5510d60d8d9d4dc3239fb5ebefc851a1a078926";
 
     public string? Export(AppOwner owner)=>AgentDesk.Export(owner.Store,owner.Identity);
     public IScopedServices Bind(ServiceBinding binding)=>new Scope(new AgentDesk(new DeskBinding(binding.Owner.Identity,
