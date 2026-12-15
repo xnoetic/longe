@@ -17,7 +17,12 @@ html:has(#helpReader[open]) { overflow:hidden }
 }
 .helpBar { align-items:center;padding-block:12px;border-bottom:1px solid var(--line) }
 .helpBrand { display:flex;gap:10px;align-items:center;padding-left:8px;font-weight:620;font-size:1.12rem }
-#helpClose { color:var(--muted);justify-self:end }
+.helpEnd { display:flex;align-items:center;gap:4px;justify-self:end }
+#helpClose,#helpDetach { color:var(--muted) }
+#helpDetach { padding-inline:10px }
+#helpNotice { margin:0;padding:10px 24px;font-size:.88rem;color:var(--amber,#8a5100);background:var(--caution,#fdf0d5);border-bottom:1px solid var(--line) }
+#helpReader.detachedHelp { top:var(--bar,48px);height:calc(100dvh - var(--bar,48px)) }
+#helpReader.detachedHelp .helpEnd { display:none }
 #helpMenu { display:none }
 .helpFind {
   display:flex;align-items:center;gap:9px;min-width:0;min-height:46px;padding:0 0 0 12px;
@@ -94,6 +99,8 @@ html:has(#helpReader[open]) { overflow:hidden }
   #helpReader { --columns:198px minmax(0,1fr);--space:26px }
   #helpReader #helpOutline { display:none }
   .helpBar { grid-template-columns:198px minmax(0,1fr) auto }
+  #helpDetach { width:44px;padding:0 }
+  #helpDetach span { display:none }
   #helpResults,#helpReading { padding-right:5px }
 }
 @media (max-width:760px) {
@@ -101,8 +108,8 @@ html:has(#helpReader[open]) { overflow:hidden }
   .helpBar { grid-template-columns:1fr auto auto;padding:8px 14px 12px;gap:8px 4px }
   .helpBrand { padding-left:3px;font-size:1.03rem;gap:8px }
   #helpMenu { display:flex;padding-inline:8px;gap:6px }
-  #helpClose { width:44px;padding:0 }
-  #helpClose span,#helpShortcut { display:none }
+  #helpClose,#helpDetach { width:44px;padding:0 }
+  #helpClose span,#helpDetach span,#helpShortcut { display:none }
   .helpFind { grid-column:1/-1;grid-row:2;max-width:none;margin:0 }
   .helpBody { padding:0 }
   #helpReader:not(.showChapters) #helpChapters,#helpReader.showChapters #helpReading { display:none }

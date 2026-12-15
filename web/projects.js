@@ -213,6 +213,8 @@ export function sessionNavigation({button,node,icon,mark,select}) {
       const peers=group.filter(x=>x.pinned===row.pinned)
       const i=peers.indexOf(row),manual=view.sorting==='manual' && !query
       const more=action('管理会话「'+b.title+'」','more',()=>showMenu(more,[
+        !row.archived && ['在新窗口打开会话',()=>select({action:'detach',kind:'session',session:row.session,workspace:row.workspace||''})],
+        !row.archived && ['在新窗口查看工具与轨迹',()=>select({action:'detach',kind:'tools',session:row.session,workspace:row.workspace||''})],
         !row.archived && [row.pinned?'取消置顶':'置顶',()=>manage(row,row.pinned?'unpin':'pin')],
         !row.archived&&[row.unread?'标记为已读':'标记为未读',()=>manage(row,row.unread?'read':'unread')],
         !row.archived&&['重命名',()=>manage(row,'rename')],

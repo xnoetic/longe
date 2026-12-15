@@ -51,6 +51,34 @@ try
     app.MapGet("/api/export/{key}", (string key) => Results.Json(new { center.Export(key).Text }));
     app.MapGet("/api/previous", () => Results.Json(new { center.PreviousContent().Text }));
 
+    // S-10 / R-15. Host-tracked system views. Registering metadata leaves the view pending until
+    // the detached window redeems its one-time ticket and attaches; closing revokes unused tickets.
+    app.MapGet("/api/views", () => Results.Json(center.Views()));
+    app.MapGet("/api/views/{viewId}", (string viewId) => Results.Json(center.GetView(viewId)));
+    app.MapPost("/api/views", (ViewOpenRequest input, HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+        var view = center.RegisterView(input);
+        var ticket = access.IssueForView(view.ViewId);
+        if (ticket == null)
+        {
+            center.CloseView(view.ViewId, "ticket_limit");
+            throw new HostError("UNAVAILABLE", 429);
+        }
+        return Results.Json(new { view, ticket });
+    });
+    app.MapPost("/api/views/{viewId}/attach", (string viewId, HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+        return Results.Json(center.AttachView(viewId));
+    });
+    app.MapPost("/api/views/{viewId}/close", (string viewId, ViewCloseRequest? input, HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+        access.RevokeViewTickets(viewId);
+        return Results.Json(center.CloseView(viewId, input?.Reason));
+    });
+
     await LocalServer.RunAsync(app,access,home);
     return 0;
 }

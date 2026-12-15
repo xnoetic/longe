@@ -17,8 +17,8 @@
 .helpBrand img,.coverSeal img { image-rendering:pixelated }
 .coverTools { display:flex;align-items:center;gap:4px;color:var(--muted) }
 #coverMotion[aria-pressed=true] svg+svg,#coverMotion[aria-pressed=false] svg:first-child { display:none }
-#helpReader[data-view="intro"] #helpClose { padding:0;width:44px }
-#helpReader[data-view="intro"] #helpClose span { display:none }
+#helpReader[data-view="intro"] #helpClose,#helpReader[data-view="intro"] #helpDetach { padding:0;width:44px }
+#helpReader[data-view="intro"] #helpClose span,#helpReader[data-view="intro"] #helpDetach span { display:none }
 
 /* A single spread above the original skyline. Narrow and zoomed views scroll in the same container. */
 #helpCover {
@@ -195,6 +195,9 @@
   #coverChart { margin:19px 0 17px }
   .coverLandscape .coverSun { left:23% }
   #coverMotion,#helpReader[data-view="intro"] #helpClose,#coverSearch { flex:none }
+}
+@media (max-width:480px) {
+  #helpReader[data-view="intro"] #helpDetach { display:none }
 }
 @media (max-width:380px) {
   #helpReader[data-view="intro"] .helpBar { padding-inline:6px }

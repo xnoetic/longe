@@ -37,8 +37,8 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
   await page.locator('a[href="#/flows"]').filter({visible:true}).first().click()
   await heading('应用管理的五条路径')
   for (const [path,title] of [['startup','添加应用与故障恢复'],['retention','主动移除与再次添加'],['receipts','两个窗口同时管理'],
-    ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['workbench','审阅并提交一份文档'],
-    ['skills','为一条消息选择技能'],['liupei','用六辔查一件事的两面']]) {
+    ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['windows','把视图拆到独立系统窗口'],
+    ['workbench','审阅并提交一份文档'],['skills','为一条消息选择技能'],['liupei','用六辔查一件事的两面']]) {
     await page.locator('a[data-internal]').filter({hasText:title}).first().click()
     await heading(title)
     assert.equal(new URL(page.url()).hash,'#/flows/'+path)

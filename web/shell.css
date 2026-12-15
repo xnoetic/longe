@@ -555,7 +555,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
 }
-#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet) {
+#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet,#helpReader.detachedHelp) {
   /* Exact sRGB equivalents of DESIGN.md Dark (月夜青墨, OKLCH H=240 / accent H=26). */
   color-scheme:dark;
   --ink:#e5eaee;--ink-hover:#cfd6dc;--muted:#aeb5bb;--line:#282f34;
@@ -759,4 +759,68 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   dialog::backdrop { -webkit-backdrop-filter:none;backdrop-filter:none }
   #seasonBook { -webkit-backdrop-filter:none;backdrop-filter:none;background:var(--paper) }
   #seasonBook .panorama { background:var(--paper) }
+}
+
+/* M3 #48, Host S-10. Standalone detached system window chrome and tools/review inspector.
+   Uses DESIGN.md tokens for both Light (宣纸清琉) and Dark (月夜青墨) themes. */
+#layout.detachedWindow {
+  display:flex;flex-direction:column;width:100%;height:100dvh;overflow:hidden;
+  background:var(--paper);color:var(--ink);--bar:48px;
+}
+#layout.detachedWindow > :not(#page) { display:none !important }
+#layout.detachedWindow #page { display:flex;flex-direction:column;flex:1;min-height:0;width:100% }
+#layout.detachedWindow #page > :not(#detachedBar):not(#detachedBanner):not(#detachedInspector):not(#surface) { display:none !important }
+#layout.detachedWindow #surface { display:flex;flex:1;min-height:0 }
+#layout.detachedWindow .appPane { flex:1;min-height:0;width:100% }
+#detachedBar {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  min-height:var(--bar);padding:0 12px 0 16px;flex:none;
+  background:var(--rail);border-bottom:1px solid var(--line);
+}
+.detachedIdentity,.detachedActions { display:flex;align-items:center;gap:8px;min-width:0 }
+.detachedIdentity { flex:1;overflow:hidden }
+#detachedTitle { font-size:.9375rem;font-weight:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
+.viewChip {
+  display:inline-flex;align-items:center;flex:none;padding:2px 8px;border-radius:999px;
+  font-size:var(--small);font-weight:var(--medium);line-height:1.4;
+  background:var(--soft);color:var(--muted);border:1px solid var(--line);
+  font-variant-numeric:tabular-nums;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#reattachView { min-height:40px;padding:0 12px;font-size:var(--ui) }
+#detachWindow.slotReserved { visibility:hidden;pointer-events:none }
+#detachedBar .icon { width:44px;min-height:44px }
+#detachedBanner { margin:12px 16px 0;flex:none }
+#detachedInspector {
+  flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
+  padding:20px var(--pad) 36px;max-width:960px;width:100%;margin:0 auto;
+  display:flex;flex-direction:column;gap:20px;
+}
+.inspectorSummary {
+  display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  background:var(--card,var(--paper));border:1px solid var(--line);border-radius:var(--radius);
+  padding:16px 20px;box-shadow:var(--shadow-lift);
+}
+#layout.dark ~ #helpReader.detachedHelp { --paper:#0a0f13;--link:#f38d84;--focus:#f38d84 }
+.inspectorMeta { display:flex;flex-direction:column;gap:6px;min-width:0;flex:1 }
+.inspectorMeta h2 { font-size:1.0625rem }
+.inspectorFacts { display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;color:var(--muted);font-size:var(--label) }
+.inspectorFact { white-space:nowrap;font-variant-numeric:tabular-nums }
+.inspectorHint { font-size:var(--small);color:var(--muted) }
+.inspectorControls { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
+.inspectorLedger { display:flex;flex-direction:column;gap:12px }
+.inspectorLedger h3 { font-size:.9375rem;color:var(--ink) }
+.inspectorList { list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px }
+.inspectorRow {
+  background:var(--card,var(--paper));border:1px solid var(--line);border-radius:var(--r);
+  padding:12px 16px;display:flex;flex-direction:column;gap:6px;
+}
+.inspectorRowHead { display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--label) }
+.inspectorRowHead .muted { color:var(--muted);font-size:var(--small) }
+.inspectorRow p { color:var(--ink);font-size:var(--label);margin:0;white-space:pre-wrap;overflow-wrap:anywhere }
+.inspectorEmpty { padding:20px;text-align:center;border:1px dashed var(--line);border-radius:var(--r) }
+@media(max-width:600px) {
+  #detachedBar { padding:0 6px 0 12px;gap:6px }
+  #reattachView span,#detachedGen { display:none }
+  #reattachView { width:44px;min-height:44px;padding:0 }
+  #detachedInspector { padding:16px 12px 28px }
 }

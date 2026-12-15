@@ -75,3 +75,14 @@ import Formal
 #print axioms Formal.Harness.legacy_stop_leaves_attempt_open
 #print axioms Formal.Harness.legacy_refusal_leaves_attempt_open
 #print axioms Formal.Harness.legacy_revoke_leaves_attempt_open
+#print axioms Formal.Views.pending_not_displayed
+#print axioms Formal.Views.deliver_requires_active_and_current
+#print axioms Formal.Views.terminal_view_stable
+#print axioms Formal.Views.terminal_view_never_resurrects
+#print axioms Formal.Views.close_only_affects_target
+#print axioms Formal.Views.revoke_hits_every_stale_view
+#print axioms Formal.Views.revoke_preserves_other_apps
+#print axioms Formal.Views.view_events_preserve_counts
+#print axioms Formal.Views.view_events_preserve_job
+#print axioms Formal.Views.job_driven_by_executor_only
+#print axioms Formal.Views.legacy_close_stops_job_violates_r15

@@ -63,6 +63,8 @@
     <symbol id="i-alternate" viewBox="0 0 24 24"><rect x="3" y="4" width="12" height="12" rx="2"/><path d="M9 20h10a2 2 0 0 0 2-2V9"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.2"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-detach" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></symbol>
+    <symbol id="i-reattach" viewBox="0 0 24 24"><path d="M10 14H4v-6M4 14l9-9"/><path d="M19 10v8a2 2 0 0 1-2 2H9"/></symbol>
   </svg>
   <!-- D-29. Static presentation for the bundled home only. It lives in the
        same restricted document as the Host bridge, outside approval dialogs. -->
@@ -275,6 +277,22 @@
     </aside>
     <div id="navGrip" class="divider" role="separator" aria-controls="rail" aria-label="项目与会话宽度" tabindex="0" hidden></div>
     <main id="page">
+      <header id="detachedBar" hidden>
+        <div class="detachedIdentity">
+          <svg aria-hidden="true" class="brandMark" viewBox="0 0 24 24" shape-rendering="crispEdges"><use href="#i-longe"/></svg>
+          <h1 id="detachedTitle" tabindex="-1">独立窗口</h1>
+          <span id="detachedKind" class="viewChip"></span>
+          <span id="detachedScope" class="viewChip" hidden></span>
+          <span id="detachedGen" class="viewChip mono" hidden></span>
+        </div>
+        <div class="detachedActions">
+          <button class="icon" id="detachedTheme" aria-label="切换深色模式" title="切换深色模式"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
+          <button class="secondary" id="reattachView"><svg aria-hidden="true"><use href="#i-reattach"/></svg><span>收回到主窗口</span></button>
+          <button class="icon" id="closeView" aria-label="关闭视图" title="关闭视图（不停止任务或停用应用）"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+      </header>
+      <div id="detachedBanner" class="pageWarning" role="status" hidden></div>
+      <section id="detachedInspector" aria-label="工具与审批订阅" hidden></section>
       <header id="workbar">
         <button class="brandName" id="barBrand" title="应用管理" aria-label="Longe · 应用管理">
           <svg aria-hidden="true" class="brandMark" viewBox="0 0 24 24" shape-rendering="crispEdges"><use href="#i-longe"/></svg>
@@ -287,6 +305,7 @@
         <button class="icon" id="showPages" title="已打开的页面" aria-label="已打开的页面" aria-haspopup="dialog" popovertarget="pagesMenu" hidden><svg aria-hidden="true"><use href="#i-alternate"/></svg><span id="pageCount" aria-hidden="true"></span></button>
         <div class="utility">
           <button class="icon" id="reload" aria-label="刷新运行状态" title="刷新运行状态" hidden>刷新</button>
+          <button class="icon" id="detachWindow" aria-label="在新窗口打开" title="在新窗口打开" hidden><svg aria-hidden="true"><use href="#i-detach"/></svg></button>
           <button id="openApps" aria-label="应用" title="应用" popovertarget="appsMenu" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-apps"/></svg><span>应用</span></button>
           <button class="icon" id="theme" hidden aria-label="切换深色模式" title="切换深色模式"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
           <button class="icon" id="arrange" aria-label="设置" title="设置" popovertarget="settings" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-adjust"/></svg><span>设置</span></button>
@@ -335,6 +354,7 @@
     <div id="sideGrip" class="divider" role="separator" aria-controls="sideHead sideChoices" aria-label="辅助栏宽度" tabindex="0" hidden></div>
     <header id="sideHead" hidden>
       <h2 id="sideTitle" tabindex="-1">辅助栏</h2>
+      <button id="detachSide" class="icon" aria-label="在新窗口打开辅助栏应用" title="在新窗口打开" hidden><svg aria-hidden="true"><use href="#i-detach"/></svg></button>
       <button id="promote" hidden>移到主区</button>
       <button id="pickSide" aria-label="更换并排应用" title="更换并排应用" hidden>更换</button>
       <button class="icon" id="hideSide" aria-expanded="true" aria-label="收起辅助栏" title="收起辅助栏"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
@@ -411,10 +431,16 @@
         <kbd id="helpShortcut" aria-hidden="true"></kbd>
         <button id="helpClear" class="icon" aria-label="清除搜索" hidden><svg aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
-      <button id="helpClose" aria-label="关闭帮助" title="关闭帮助 (Esc)">
-        <svg aria-hidden="true"><use href="#i-close"/></svg><span>关闭帮助</span>
-      </button>
+      <div class="helpEnd">
+        <button id="helpDetach" aria-label="拆出帮助窗口" title="在独立窗口打开帮助">
+          <svg aria-hidden="true"><use href="#i-detach"/></svg><span>拆出窗口</span>
+        </button>
+        <button id="helpClose" aria-label="关闭帮助" title="关闭帮助 (Esc)">
+          <svg aria-hidden="true"><use href="#i-close"/></svg><span>关闭帮助</span>
+        </button>
+      </div>
     </div>
+    <p id="helpNotice" role="status" hidden></p>
     <div id="helpCover">
       <div class="coverSpread">
         <div class="coverCopy">

@@ -20,7 +20,8 @@ const errors={
   STAGE:'请核对阶段、模型和会话，并明确复核上一阶段结果。', INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。',
   SETTINGS:'设置未保存，请按提示修改。', RATE_LIMIT:'服务限流，请稍后再试。', SERVER:'模型服务暂不可用。',
   TIMEOUT:'连接超时。', TRANSPORT:'无法连接到服务。', REDIRECT:'服务要求跳转到其他地址，已拒绝。', MODEL_ERROR:'服务拒绝了这次请求。',
-  REVOKED:'提供方或凭据已变更，原有授权已撤回。请重新核对。', CREDENTIAL_CHANGED:'凭据已变更，请重新核对模型与外发范围。'
+  REVOKED:'提供方或凭据已变更，原有授权已撤回。请重新核对。', CREDENTIAL_CHANGED:'凭据已变更，请重新核对模型与外发范围。',
+  POPUP_BLOCKED:'系统阻止了打开新窗口。你可以继续在当前窗口审阅。'
 }
 const explain=e=>errors[e.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
 function node(tag,text,cls){
@@ -76,7 +77,7 @@ function facts(sources) {
 
 export function dismissAuthority(owner){ sessions.get(owner)?.() }
 
-export async function present({owner,view,session,task,material,call,snapshot,pageName}) {
+export async function present({owner,view,session,task,material,call,snapshot,pageName,onDetach}) {
   if(sessions.has(owner))return false
   const dialog=node('dialog',null,'ownerSheet')
   dialog.setAttribute('aria-labelledby','authorityHeading')
@@ -86,7 +87,22 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
   const title=node('div')
   title.append(context,heading)
   const exit=node('button','关闭','secondary')
-  const bar=group(title,exit)
+  const barActions=node('div',null,'ownerBarActions')
+  if(view==='review'&&typeof onDetach==='function'){
+    const detachBtn=node('button','独立窗口审阅','secondary')
+    detachBtn.type='button'
+    detachBtn.onclick=e=>{
+      if(!e.isTrusted)return
+      run(async()=>{
+        const ok=await onDetach()
+        if(ok)finish(false)
+        else throw {code:'POPUP_BLOCKED'}
+      })
+    }
+    barActions.append(detachBtn)
+  }
+  barActions.append(exit)
+  const bar=group(title,barActions)
   bar.classList.add('ownerBar')
   const body=node('div',null,'ownerBody')
   const footer=node('div',null,'ownerActions')

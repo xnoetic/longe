@@ -5,6 +5,7 @@ import { createSeason } from './season.js'
 import { createTransitions } from './navigation.js'
 import { sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
+import { startDetachedWindow } from './detached.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -28,6 +29,7 @@ const unanswered = new Map(), sentCommands = new Map()
 // S-6/7. Hold each document in its original iframe. Reparenting it would reload unsaved work.
 const pages = new Set()
 let companion, choosing = false, sideRequest = 0
+if (new URLSearchParams(location.search).has('view')) el('layout').classList.add('detachedWindow')
 const workspace = createLayout(toggleSide,renderPages)
 // R-10. The Host answered "not found" for this request. Only then is re-confirmation offered.
 const checking = new Map(), delayed = new Map(), missing = new Map()
@@ -273,6 +275,10 @@ const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && a
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
   const page=homePage(),app=homeApp()
   if (!app || connection.unavailable) return
+  if (selection.action==='detach') {
+    detachView({ appKey:app.key, objectKind:selection.kind, objectId:selection.session, workspace:selection.workspace || '' }).catch(report)
+    return
+  }
   if (!page) {
     if (selection.action==='new') openApp(app,false,true).catch(report)
     return
@@ -375,7 +381,7 @@ function draw() {
   if (connection.ended) {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
-    for (const id of ['desk','reload','openApps','barBrand','runtime','arrange','note','pending','warning']) el(id).hidden = true
+    for (const id of ['desk','reload','detachWindow','openApps','barBrand','runtime','arrange','note','pending','warning']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderPages()
@@ -679,9 +685,11 @@ async function scoped(target,payload,data) {
   if (data.operation==='authority') {
     if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
         !['materials','model','editor','review','publication','project','material','export'].includes(op)) throw failure('DENIED')
+    const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''
     const result=await present({view:op,session,task:input.task,material:input.material,owner:target,pageName:target.name,
       snapshot:(after=0)=>request('service','snapshot',{session,after}),
-      call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args)})
+      call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args),
+      onDetach:op==='review' ? () => detachView({ appKey:target.key, objectKind:'review', objectId:session, workspace:workspaceId, silent:true }) : undefined})
     if (live() && !['export','material'].includes(op)) changes.postMessage('sessions')
     return result
   }
@@ -1041,7 +1049,42 @@ function namedIcon(id,label,fn) {
 function pageName(page) {
   return page.name+(page.expired ? ' · 已停止' : '')
 }
-function tabFor(page) {
+// S-10 / R-15. Open a real standalone OS browser window backed by a Host-registered view.
+// If the browser or OS blocks the popup, immediately cancel the pending view and keep the original page intact.
+async function detachView({ appKey, objectKind, objectId, workspace = '', gap = null, silent = false }) {
+  if (connection.ended || connection.unavailable) {
+    if (!silent) notice('当前未连接到 Longe Host，无法拆出独立窗口。', true)
+    return false
+  }
+  const { view, ticket } = await api('views', {
+    appKey, objectKind, objectId, workspace: workspace || null, gap
+  })
+  const width = Math.min(980, Math.max(680, Math.round((window.outerWidth || 1120) * 0.78)))
+  const height = Math.min(760, Math.max(560, Math.round((window.outerHeight || 760) * 0.85)))
+  const left = Math.max(0, (window.screenX || 0) + 48)
+  const top = Math.max(0, (window.screenY || 0) + 40)
+  const features = `popup=yes,resizable=yes,scrollbars=yes,width=${width},height=${height},left=${left},top=${top}`
+  const url = '/apps?view=' + encodeURIComponent(view.viewId) + '#ticket=' + ticket
+  let popup = null
+  try { popup = window.open(url, 'longe-view-' + view.viewId, features) } catch { popup = null }
+  if (!popup) {
+    await api('views/' + encodeURIComponent(view.viewId) + '/close', { reason: 'popup_blocked' }).catch(() => {})
+    if (!silent) notice('系统阻止了打开新窗口。原视图和未保存的内容已保留。', true)
+    return false
+  }
+  try { popup.focus() } catch { /* ignore */ }
+  return true
+}
+function detachPage(page) {
+  if (!page || page.expired) return
+  el('pagesMenu').hidePopover()
+  if (page === homePage() && page.selected) {
+    const ws = page.sessions?.find(r => r.session === page.selected)?.workspace || ''
+    return detachView({ appKey: page.key, objectKind: 'session', objectId: page.selected, workspace: ws })
+  }
+  return detachView({ appKey: page.key, objectKind: 'application', objectId: page.key })
+}
+function tabFor(page, showDetach = false) {
   const tab = node('div',null,'place')
   const name = pageName(page)
   tab.classList.toggle('selected',active===page)
@@ -1054,7 +1097,10 @@ function tabFor(page) {
     select.append(icon('beside'))
     select.setAttribute('aria-label',name+'，在辅助栏')
   }
-  tab.append(select,namedIcon('close','关闭'+name+'的页面',() => requestClose(page)))
+  tab.append(select)
+  if (showDetach && !page.expired && !connection.ended)
+    tab.append(namedIcon('detach','在新窗口打开'+page.name,() => detachPage(page)))
+  tab.append(namedIcon('close','关闭'+name+'的页面',() => requestClose(page)))
   return tab
 }
 function railButton(app,side=false) {
@@ -1088,6 +1134,13 @@ function renderPages() {
   el('sideHead').hidden = !workspace.side
   el('sideChoices').hidden = !workspace.side || !!side
   el('pickSide').hidden = !side || !choices.length
+  el('detachSide').hidden = !side || side.expired || connection.ended
+  const canDetach = !!active && !active.expired && !connection.ended
+  const detachBtn = el('detachWindow')
+  detachBtn.hidden = !hasPages || connection.ended
+  detachBtn.disabled = !canDetach
+  detachBtn.classList.toggle('slotReserved', hasPages && !connection.ended && !canDetach)
+  detachBtn.setAttribute('aria-hidden', String(!canDetach))
   el('promote').hidden = !side
   const promotion = active?'交换位置':'移到主区'
   el('promote').textContent = promotion
@@ -1122,8 +1175,8 @@ function renderPages() {
     return line
   }))
   const previous=transitions.anchor()
-  opened.replaceChildren(...[...pages].map(tabFor))
-  el('pageList').replaceChildren(...[...pages].map(tabFor))
+  opened.replaceChildren(...[...pages].map(p => tabFor(p,false)))
+  el('pageList').replaceChildren(...[...pages].map(p => tabFor(p,true)))
   workspace.pagesChanged()
   syncChrome()
   transitions.show(active?.pane || el(current),side?.pane,previous)
@@ -1256,6 +1309,11 @@ async function openApp(app,side=false,startNew=false) {
     else {
       syncChrome()
       if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences})
+      if (target.pendingSelection) {
+        const pendingSelection = target.pendingSelection
+        delete target.pendingSelection
+        target.port.postMessage({ selection: pendingSelection })
+      }
     }
   }
   window.addEventListener('message',target.bind)
@@ -1271,6 +1329,14 @@ el('pickSide').onclick = () => {
   el('sideChoices').querySelector('button')?.focus()
 }
 el('promote').onclick = () => { if (companion) activate(companion) }
+el('detachWindow').onclick = () => { if (active && !active.expired) detachPage(active).catch(report) }
+el('detachSide').onclick = () => { if (companion && !companion.expired) detachPage(companion).catch(report) }
+window.addEventListener('longe:detach-help', event => {
+  const { topic = 'cover', gap = null, done } = event.detail || {}
+  detachView({ appKey: 'host:tutorial', objectKind: 'tutorial', objectId: topic, gap, silent: true })
+    .then(ok => done?.(ok))
+    .catch(err => done?.(false, message(err.code)))
+})
 el('pagesMenu').addEventListener('toggle',() => {
   if (el('pagesMenu').matches(':popover-open'))
     el('pageList').querySelector('.placeName')?.focus()
@@ -1308,9 +1374,11 @@ async function launchHome() {
   if (snapshot.home?.action==='open' && app && !connection.unavailable) await openApp(app)
 }
 async function start() {
+  const params = new URLSearchParams(location.search)
   const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket')
-  const home=new URLSearchParams(location.search).has('home')
-  if (ticket !== null) history.replaceState(null,'',home?'/apps?home':'/apps')
+  const viewId = params.get('view')
+  const home = params.has('home')
+  if (ticket !== null) history.replaceState(null,'',viewId ? '/apps?view=' + encodeURIComponent(viewId) : home ? '/apps?home' : '/apps')
   // An unavailable error catalogue must not prevent the launcher opening its page.
   try { errors = await (await fetch('/errors.json',{cache:'no-store',credentials:'omit'})).json() }
   catch { errors = {} }
@@ -1319,6 +1387,18 @@ async function start() {
     sessionStorage.setItem(credential,token)
   } else token = sessionStorage.getItem(credential)
   if (!token) throw failure('UNAUTHORIZED')
+  if (viewId) {
+    await startDetachedWindow({
+      viewId, api, getToken: () => token, message, failure, applicationDocument,
+      present, dismissAuthority, changes,
+      getDark: () => dark,
+      setDark(next) {
+        dark = !!next
+        try { localStorage.setItem('longe:dark', String(dark)) } catch { /* Window only. */ }
+      }
+    })
+    return
+  }
   const previous = sessionStorage.getItem(pendingKey)
   if (previous) {
     try {
@@ -1414,8 +1494,28 @@ function autoRefresh(changed=false) {
 }
 window.addEventListener('focus',() => autoRefresh())
 window.addEventListener('online',() => { if (connection.unavailable) autoRefresh() })
+async function reattachView(view) {
+  if (!view || connection.ended) return
+  try { window.focus() } catch { /* ignore */ }
+  if (view.objectKind === 'tutorial') {
+    window.dispatchEvent(new CustomEvent('longe:open-help', {
+      detail: { topic: view.objectId || 'cover', gap: view.gap ?? null, standalone: false }
+    }))
+    return
+  }
+  await refresh()
+  const app = snapshot?.applications.find(a => a.key === view.appKey && activeEntry(a))
+  if (!app) return
+  await openApp(app)
+  if (['session', 'tools', 'review'].includes(view.objectKind)) {
+    const page = homePage()
+    if (page?.port) page.port.postMessage({ selection: { action: 'open', session: view.objectId } })
+    else if (page) page.pendingSelection = { action: 'open', session: view.objectId }
+  }
+}
 changes.onmessage = event => {
   if (connection.ended) return
+  if (event.data?.type === 'reattach') { reattachView(event.data.view).catch(report); return }
   if (event.data==='preferences') { readPreferences();return }
   if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
   autoRefresh(true)
