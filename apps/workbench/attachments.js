@@ -1,0 +1,351 @@
+// S-54 to S-57, R-25. Pictures and text files that travel with one message, ported from
+// longe-legacy 7d9f6a6 (ui-attachment, Longe.Attachment). The page decodes and shrinks a picture,
+// the executor checks the bytes again. Only data: addresses are used, so nothing leaves the frame.
+const fileLimits={count:10,total:16*1024*1024,picked:20*1024*1024,image:3584*1024,text:256*1024,
+  side:8192,source:64e6,pixels:2048*2048,piece:513*1024}
+const fileNotes=new Map(),fileThumbs=new Map()
+let adding=[],fileTurn=0,dragDepth=0
+const draftFiles=()=>state?.attachments||[]
+const isImage=f=>f.type!=='text/plain'
+const byteLabel=n=>n<1024?n+' B':n<1024*1024?Math.round(n/1024)+' KB':(n/1024/1024).toFixed(1)+' MB'
+const canAttach=()=>!!state&&!aborted&&!opening&&!starting&&!sending&&!presenting&&!pending&&!conflict&&!state.readOnly
+// A model that has not been chosen yet cannot refuse anything.
+const imageRefused=()=>!!state?.model&&!state.images&&draftFiles().some(isImage)
+
+// ---- Reading what the user handed over
+function u32(d,i,little){return new DataView(d.buffer,d.byteOffset).getUint32(i,little)}
+function imageType(d){
+  const text=(from,to)=>String.fromCharCode(...d.subarray(from,to))
+  if(text(0,8)==='\x89PNG\r\n\x1a\n')return 'image/png'
+  if(d[0]===255&&d[1]===216&&d[2]===255)return 'image/jpeg'
+  if(text(0,4)==='RIFF'&&text(8,12)==='WEBP')return 'image/webp'
+  return /^GIF8[79]a$/.test(text(0,6))?'image/gif':null
+}
+// Pixel size, and whether the container holds the picture and nothing about where it came from.
+function imageFacts(d,type){
+  let width=0,height=0,clean=true
+  if(type==='image/gif')return {width:d[6]|d[7]<<8,height:d[8]|d[9]<<8,clean:false}
+  if(type==='image/png'){
+    const plain=['IHDR','PLTE','IDAT','IEND','tRNS','gAMA','cHRM','sRGB','sBIT','pHYs','bKGD']
+    width=u32(d,16);height=u32(d,20)
+    let at=8,name=''
+    while(name!=='IEND'&&at+8<=d.length){
+      name=String.fromCharCode(...d.subarray(at+4,at+8))
+      clean&&=plain.includes(name)
+      at+=12+u32(d,at)
+    }
+    return {width,height,clean:clean&&name==='IEND'&&at===d.length}
+  }
+  if(type==='image/jpeg'){
+    let at=2
+    while(at+9<d.length&&d[at]===255&&d[at+1]!==0xda){
+      const kind=d[at+1]
+      if(kind===255){at++;continue}
+      if(kind>=0xc0&&kind<=0xcf&&![0xc4,0xc8,0xcc].includes(kind)){height=d[at+5]<<8|d[at+6];width=d[at+7]<<8|d[at+8]}
+      if(kind>=0xe1&&kind<=0xed||kind===0xef||kind===0xfe)clean=false
+      at+=2+(d[at+2]<<8|d[at+3])
+    }
+    return {width,height,clean:clean&&d.at(-2)===255&&d.at(-1)===0xd9}
+  }
+  const first=String.fromCharCode(...d.subarray(12,16)),b=d.subarray(20)
+  if(first==='VP8X'){width=1+(b[4]|b[5]<<8|b[6]<<16);height=1+(b[7]|b[8]<<8|b[9]<<16);clean=!(b[0]&0x2e)}
+  else if(first==='VP8L'){const n=u32(b,1,true);width=(n&0x3fff)+1;height=(n>>>14&0x3fff)+1}
+  else{width=(b[6]|b[7]<<8)&0x3fff;height=(b[8]|b[9]<<8)&0x3fff}
+  return {width,height,clean:clean&&u32(d,4,true)+8===d.length}
+}
+function encode(canvas,type,quality){
+  return new Promise((done,fail)=>canvas.toBlob(b=>b?done(b):fail(Error('ATTACHMENT_BROKEN')),type,quality))
+}
+async function preparePicture(data,type){
+  let facts
+  try{facts=imageFacts(data,type)}catch{throw Error('ATTACHMENT_BROKEN')}
+  if(!facts.width||!facts.height)throw Error('ATTACHMENT_BROKEN')
+  if(Math.max(facts.width,facts.height)>fileLimits.side||facts.width*facts.height>fileLimits.source)throw Error('ATTACHMENT_LIMIT')
+  let bitmap
+  // Turns the picture upright. A broken file fails here, before anything is stored.
+  try{bitmap=await createImageBitmap(new Blob([data],{type}))}catch{throw Error('ATTACHMENT_BROKEN')}
+  try{
+    const {width,height}=bitmap,small=width*height<=fileLimits.pixels
+    if(facts.clean&&small&&data.length<=fileLimits.image)return {type,data,thumb:thumbOf(bitmap)}
+    let scale=Math.min(1,Math.sqrt(fileLimits.pixels/(width*height))),result
+    const canvas=document.createElement('canvas')
+    for(let round=0;round<6&&!result;round++,scale*=.75){
+      canvas.width=Math.max(1,Math.floor(width*scale));canvas.height=Math.max(1,Math.floor(height*scale))
+      const draw=canvas.getContext('2d',{willReadFrequently:true})
+      draw.imageSmoothingQuality='high'
+      draw.drawImage(bitmap,0,0,canvas.width,canvas.height)
+      // Screenshots stay sharp when they fit. Otherwise the ladder of longe-legacy applies.
+      const tries=type==='image/jpeg'?[]:[['image/png']]
+      let clear=false
+      if(type!=='image/jpeg'){
+        const pixels=draw.getImageData(0,0,canvas.width,canvas.height).data
+        for(let i=3;i<pixels.length&&!clear;i+=4)clear=pixels[i]<255
+      }
+      tries.push(...[.92,.85,.75,.6].map(q=>[clear?'image/webp':'image/jpeg',q]))
+      for(const [format,quality] of tries){
+        const blob=await encode(canvas,format,quality)
+        if(blob.size<=fileLimits.image){result={type:blob.type,data:new Uint8Array(await blob.arrayBuffer()),shrunk:canvas.width<width};break}
+      }
+    }
+    if(!result)throw Error('ATTACHMENT_LIMIT')
+    return {...result,thumb:thumbOf(bitmap),note:type==='image/gif'?'动图只取第一帧':
+      result.shrunk||data.length>fileLimits.image?'已缩小，并去除附加信息':'已去除附加信息'}
+  }finally{bitmap.close()}
+}
+async function prepareFile(file){
+  if(!file.size)throw Error('ATTACHMENT_BROKEN')
+  if(file.size>fileLimits.picked)throw Error('ATTACHMENT_LIMIT')
+  let data
+  // A folder that looks like a file, or a file removed in the meantime.
+  try{data=new Uint8Array(await file.arrayBuffer())}catch{throw Error('ATTACHMENT_BROKEN')}
+  const type=imageType(data)
+  if(type)return preparePicture(data,type)
+  try{new TextDecoder('utf-8',{fatal:true}).decode(data)}catch{throw Error('ATTACHMENT_TYPE')}
+  if(data.includes(0))throw Error('ATTACHMENT_TYPE')
+  if(data.length>fileLimits.text)throw Error('ATTACHMENT_LIMIT')
+  return {type:'text/plain',data}
+}
+function thumbOf(source){
+  const w=source.width||source.naturalWidth,h=source.height||source.naturalHeight,canvas=document.createElement('canvas')
+  const scale=Math.min(1,440/Math.max(w,h))
+  canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale))
+  canvas.getContext('2d').drawImage(source,0,0,canvas.width,canvas.height)
+  return canvas.toDataURL('image/webp',.8)
+}
+function base64(data){
+  let text=''
+  for(let i=0;i<data.length;i+=0x8000)text+=String.fromCharCode(...data.subarray(i,i+0x8000))
+  return btoa(text)
+}
+
+// ---- Keeping it with the draft
+async function attachFiles(files,folders=new Set()){
+  if(!files.length)return
+  if(!canAttach())return toast('现在不能添加附件')
+  const turn=fileTurn,failed=[],fail=(name,e)=>failed.push('「'+name+'」'+msg(e))
+  const room=fileLimits.count-draftFiles().length-adding.length
+  const accepted=[]
+  for(const file of files){
+    const name=file.name||'附件'
+    if(folders.has(file))failed.push('「'+name+'」是文件夹，请选择其中的文件。')
+    else if(accepted.length>=room)fail(name,Error('ATTACHMENT_LIMIT'))
+    else accepted.push({id:id(),name,size:file.size,file})
+  }
+  adding.push(...accepted)
+  hide();actions()
+  for(const row of accepted){
+    try{
+      const ready=await prepareFile(row.file)
+      if(turn!==fileTurn||aborted)return
+      await storeFile({...row,...ready})
+    }catch(e){
+      if(turn!==fileTurn||aborted)return
+      if(conflict)break
+      fail(row.name,e)
+    }finally{
+      adding=adding.filter(a=>a!==row)
+      if(turn===fileTurn){actions()}
+    }
+  }
+  if(conflict){adding=adding.filter(a=>!accepted.includes(a));actions();return}
+  if(failed.length)alertBox(failed.join('\n'))
+  input.focus({preventScroll:true})
+}
+// Runs in the same slot as autosave: leaving, sending and switching already wait for that slot.
+async function storeFile(row){
+  do await flush();while(saving)
+  if(conflict||pending||aborted)throw Error('STALE')
+  await ensureSession()
+  const turn=fileTurn,target=session
+  while(saving)await saving
+  let error
+  saving=(async()=>{
+    for(let at=0;at<row.data.length;at+=fileLimits.piece)
+      apply(await call('attach',{session:target,id:row.id,version,name:row.name,type:row.type,size:row.data.length,
+        offset:at,data:base64(row.data.subarray(at,at+fileLimits.piece))}),turn)
+    if(row.thumb)fileThumbs.set(row.id,Promise.resolve(row.thumb))
+    if(row.note)fileNotes.set(row.id,row.note)
+  })().catch(e=>{if(!draftConflict(e))error=e}).finally(()=>{saving=null})
+  await saving
+  if(dirty&&!conflict)queueSave()
+  if(error)throw error
+  if(conflict)throw Error('DRAFT_CHANGED')
+}
+function apply(data,turn){
+  if(turn!==fileTurn||!data.attachments)return
+  version=state.draftVersion=data.draftVersion
+  state.attachments=data.attachments
+}
+async function removeFile(file){
+  if(!canAttach())return
+  do await flush();while(saving)
+  if(conflict||pending||aborted)return
+  const turn=fileTurn
+  let error
+  saving=call('detach',{session,version,id:file.id}).then(data=>apply(data,turn))
+    .catch(e=>{if(!draftConflict(e))error=e}).finally(()=>{saving=null})
+  await saving
+  actions()
+  input.focus({preventScroll:true})
+  if(error)throw error
+}
+// The draft moves to another project. The content is stored there before it is removed here.
+async function moveFiles(from){
+  for(const file of from.files){
+    const whole=await readFile(file,from.session),data=Uint8Array.from(atob(whole),c=>c.charCodeAt(0))
+    await storeFile({...file,id:id(),data,thumb:await fileThumbs.get(file.id)?.catch(()=>null),note:fileNotes.get(file.id)})
+  }
+  let at=from.version
+  for(const file of from.files)at=(await call('detach',{session:from.session,version:at,id:file.id})).draftVersion
+  renderAttachments()
+  return at
+}
+function resetFiles(){if(adding.length)toast('未添加完的附件没有保留');fileTurn++;adding=[];renderAttachments.stamp=null}
+// A snapshot requested before the last change must not bring an older list back.
+function keepFiles(next,prior){
+  if(next.session===prior?.session&&next.draftVersion<prior.draftVersion){
+    next.attachments=prior.attachments;next.draftVersion=prior.draftVersion
+  }
+  return next
+}
+
+// ---- Showing it
+async function readFile(file,from=session){
+  let text=''
+  for(let offset=0;offset!=null;){
+    const part=await call('attachment',{session:from,id:file.id,offset})
+    text+=part.data
+    offset=part.next
+  }
+  return text
+}
+function thumbnail(file,from=session){
+  if(!fileThumbs.has(file.id)){
+    const load=(async()=>{
+      const picture=new Image()
+      picture.src='data:'+file.type+';base64,'+await readFile(file,from)
+      await picture.decode()
+      return thumbOf(picture)
+    })()
+    load.catch(()=>fileThumbs.delete(file.id))
+    fileThumbs.set(file.id,load)
+  }
+  return fileThumbs.get(file.id)
+}
+// Long conversations load a picture only when it comes near the window.
+const nearby=new IntersectionObserver(rows=>{
+  for(const row of rows)if(row.isIntersecting){nearby.unobserve(row.target);row.target.load()}
+},{rootMargin:'300px'})
+function fileCard(file,{large=false,remove=false}={}){
+  const from=session,note=fileNotes.get(file.id)
+  const card=node('div',null,'file'+(large&&isImage(file)?' large':''))
+  card.dataset.file=file.id
+  const open=button('',()=>openAttachment(file,from),'fileOpen')
+  const face=node('span',null,'fileFace')
+  open.title=(isImage(file)?'查看原图 · ':'查看内容 · ')+file.name+(note?' · '+note:'')
+  open.setAttribute('aria-label',(isImage(file)?'查看原图 ':'查看内容 ')+file.name+'，'+byteLabel(file.size))
+  const facts=node('span',null,'fileFacts')
+  facts.append(node('b',file.name),node('small',byteLabel(file.size)+(remove&&note?' · 已处理':'')))
+  open.append(face,facts)
+  open.onclick=e=>{e.stopPropagation();guard(()=>openAttachment(file,from))()}
+  card.append(open)
+  if(isImage(file)){
+    face.append(symbol('image'))
+    card.load=()=>thumbnail(file,from).then(address=>{
+      const picture=node('img')
+      picture.alt='';picture.src=address;picture.draggable=false
+      face.replaceChildren(picture)
+    }).catch(()=>{if(!aborted){card.classList.add('lost');facts.lastChild.textContent='附件无法读取 · '+byteLabel(file.size)}})
+    nearby.observe(card)
+  }else face.append(symbol('file'))
+  if(remove)card.append(button('移除 '+file.name,()=>removeFile(file),'fileRemove','close'))
+  return card
+}
+function fileList(files,large){
+  const list=node('div',null,'files')
+  list.setAttribute('role','group');list.setAttribute('aria-label','附件')
+  list.append(...files.map(f=>fileCard(f,{large})))
+  return list
+}
+function renderAttachments(){
+  const rail=$('fileRail'),files=draftFiles(),warn=$('fileNote')
+  const stamp=[session,canAttach(),...files.map(f=>f.id+fileNotes.has(f.id)),'+',...adding.map(a=>a.id)].join()
+  warn.hidden=!imageRefused()
+  if(stamp===renderAttachments.stamp)return
+  renderAttachments.stamp=stamp
+  const grew=files.length+adding.length>rail.childElementCount,left=rail.scrollLeft
+  rail.hidden=!files.length&&!adding.length
+  rail.replaceChildren(...files.map(f=>fileCard(f,{remove:canAttach()})),...adding.filter(a=>!files.some(f=>f.id===a.id)).map(a=>{
+    const card=node('div',null,'file adding'),facts=node('span',null,'fileFacts'),face=node('span',null,'fileFace')
+    face.append(symbol('clock'));facts.append(node('b',a.name),node('small','正在添加'))
+    card.append(face,facts)
+    return card
+  }))
+  rail.scrollLeft=grew?rail.scrollWidth:left
+}
+async function openAttachment(file,from=session){
+  const body=$('viewerBody'),box=$('viewer')
+  $('viewerName').textContent=file.name
+  $('viewerSize').textContent=byteLabel(file.size)
+  body.replaceChildren(node('p','正在读取…'))
+  body.classList.remove('actual')
+  $('viewerScale').hidden=true
+  box.dataset.file=file.id
+  if(!box.open)box.showModal()
+  let shown
+  try{
+    const text=await readFile(file,from)
+    if(isImage(file)){
+      shown=node('img')
+      shown.alt=file.name
+      shown.src='data:'+file.type+';base64,'+text
+      await shown.decode()
+    }else shown=node('pre',new TextDecoder().decode(Uint8Array.from(atob(text),c=>c.charCodeAt(0))))
+  }catch{shown=node('p','附件无法读取。名称和大小仍在记录里。')}
+  if(!box.open||box.dataset.file!==file.id)return
+  body.replaceChildren(shown)
+  // Offer the real size only when the window has shrunk the picture.
+  $('viewerScale').hidden=shown.tagName!=='IMG'||shown.naturalWidth<=shown.clientWidth&&shown.naturalHeight<=shown.clientHeight
+  $('viewerScale').textContent='实际大小'
+}
+
+// ---- Three ways in
+function dropped(event){return event.dataTransfer?.types.includes('Files')}
+function showDrop(on){
+  const hint=$('dropHint'),can=canAttach()
+  hint.hidden=!on
+  hint.classList.toggle('refused',!can)
+  hint.firstElementChild.textContent=can?'松开即可添加':'现在不能添加附件'
+  hint.lastElementChild.hidden=!can
+}
+function initFiles(){
+  click('closeViewer',()=>$('viewer').close())
+  $('viewer').onclose=()=>$('viewerBody').replaceChildren()
+  $('viewer').onclick=e=>{if(e.target===$('viewer'))$('viewer').close()}
+  click('viewerScale',()=>{$('viewerScale').textContent=$('viewerBody').classList.toggle('actual')?'适合窗口':'实际大小'})
+  $('pickFiles').onchange=e=>{
+    const files=[...e.target.files]
+    e.target.value=''
+    guard(attachFiles)(files)
+  }
+  document.addEventListener('paste',e=>{
+    const files=[...e.clipboardData?.files||[]]
+    if(!files.length||document.querySelector('dialog[open]')||e.target!==input&&e.target.closest?.('input,textarea'))return
+    // A document program offers a picture beside the words. The words win, unless they only name the file.
+    const text=e.clipboardData.getData('text/plain').trim()
+    if(text&&!files.some(f=>text.split(/[\r\n]+/).some(line=>line.endsWith(f.name))))return
+    e.preventDefault()
+    guard(attachFiles)(files)
+  })
+  document.addEventListener('dragenter',e=>{if(dropped(e)){e.preventDefault();dragDepth++;showDrop(true)}})
+  document.addEventListener('dragover',e=>{if(dropped(e)){e.preventDefault();e.dataTransfer.dropEffect=canAttach()?'copy':'none'}})
+  document.addEventListener('dragleave',e=>{if(dropped(e)&&--dragDepth<=0){dragDepth=0;showDrop(false)}})
+  document.addEventListener('drop',e=>{
+    if(!dropped(e))return
+    e.preventDefault();dragDepth=0;showDrop(false)
+    if(document.querySelector('dialog[open]'))return
+    const files=[...e.dataTransfer.files],folders=new Set(),items=[...e.dataTransfer.items].filter(i=>i.kind==='file')
+    items.forEach((item,i)=>{if(item.webkitGetAsEntry?.()?.isDirectory&&files[i])folders.add(files[i])})
+    guard(attachFiles)(files,folders)
+  })
+}

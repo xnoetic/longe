@@ -130,7 +130,7 @@ def workbench():
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
                   "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests",
-                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "HarnessProtocolTests", "DialogueTests", "ProjectToolsTests", "ProjectBrowserTests"):
+                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "HarnessProtocolTests", "DialogueTests", "ProjectToolsTests", "ProjectBrowserTests", "AttachmentTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -326,10 +326,10 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",24), ("connection.test.mjs",3)):
+    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",25), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
-    for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
+    for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
         if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
                for case in cases) < count:
             raise ValueError("Missing workbench entry evidence for " + prefix)
@@ -386,7 +386,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 27):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 28):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence

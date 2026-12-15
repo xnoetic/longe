@@ -161,6 +161,7 @@ function traceLine(row,term){
   }else{
     const span=node('span')
     markMatch(span,row.preview,term);content.append(span)
+    if(row.files)content.append(fileList(row.files))
     if(!term&&row.tools?.length&&traceUI.foldedCalls.has(row.key))
       content.append(node('small',' · '+row.tools.length+' 次工具调用'))
   }
@@ -304,6 +305,7 @@ function inspectRow(row){
     if(row.code&&!['LOCAL_BYTES','PROVIDER'].includes(row.code))summary.push(pair('原因',causes[row.code]||row.code))
     if(row.retry)summary.push(pair('重试',row.retry))
     summary.push(markdown(row.body||row.text||'无内容'))
+    if(row.files)summary.push(fileList(row.files,true),...row.files.map(f=>pair(f.name,f.type+' · '+f.size.toLocaleString()+' 字节 · '+f.digest)))
     if(row.sources)for(const source of row.sources)summary.push(pair(source.name,source.digest))
     display('原始内容',row.body||row.text)
   }

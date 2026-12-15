@@ -10,7 +10,7 @@ internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
 internal sealed record DraftInput(string Session,long Version,string Text);
 internal sealed record Submission(string Session,string Request,long Expected,long DraftVersion,string Revision,
-    string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null);
+    string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,string[]? Attachments=null);
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null);
 internal sealed record EditorInput(string Action,string? Revision=null);
@@ -115,6 +115,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"snapshot")=>Snapshot(input.Input<PageInput>()),
                     (false,"skills")=>Skills(),
                     (false,"draft")=>Save(input.Input<DraftInput>()),
+                    (false,"attach")=>Attach(input.Input<AttachInput>()),
+                    (false,"detach")=>Detach(input.Input<DetachInput>()),
+                    (false,"attachment")=>ReadAttachment(input.Input<AttachmentRef>()),
                     (false,"lookup")=>Lookup(input.Input<RequestRef>()),
                     (false,"submit" or "void")=>Submit(input.Input<Submission>(),operation=="void"),
                     (false,"stop")=>Stop(input.Input<StopInput>()),
@@ -238,7 +241,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     alias=naming?.Item.Text,aliasTime=naming?.Time,
                     grouped=grouping==null ? null : grouping.Item.Kind=="ungroup" ? "ungroup" : "group",
                     groupTime=grouping?.Time,
-                    busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0,blank=s.Blank,
+                    busy=active.ContainsKey(id),hasDraft=s.Draft.Length+s.DraftFiles.Length!=0,blank=s.Blank,
                     pending=active.GetValueOrDefault(id)?.Pending?.Kind}));
             }
             catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
@@ -279,7 +282,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         } : null;
         return new
         {
-            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.Model,s.Tutorial,
+            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,images=model?.Images,s.Model,s.Tutorial,
             naming=Naming(chosen,s.Model,s.Effort),
             label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
             destination=model?.Destination, external=model?.External,authorized=live && grant.External,
@@ -392,7 +395,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var s=log.Read(input.Session);
         if (s.Archived) throw new DeskError("READ_ONLY");
         if (input.Version!=s.DraftVersion) throw new DeskError("DRAFT_CHANGED");
-        if (input.Text!=s.Draft) log.Append(s,new Note("draft",Wire.Plain(input.Text,32000,true)));
+        if (input.Text!=s.Draft) log.Append(s,new Note("draft",Wire.Plain(input.Text,32000,true),
+            Attachments:s.DraftFiles.Length==0 ? null : s.DraftFiles));
         return new {s.DraftVersion,s.Seq};
     }
 
@@ -416,7 +420,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     {
         var s=log.Read(input.Session);
         Wire.RequireId(input.Request);
-        Wire.Plain(input.Text,32000);
+        Wire.Plain(input.Text,32000,input.Attachments is {Length:>0});
         var view=View(s);
         var grant=view.Grant;
         var fingerprint=Wire.Digest(new {binding.Identity,input});
@@ -429,6 +433,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var method=input.Method==null ? null : input.Method==DependencyKernel.Id ? DependencyKernel.Stamp : null;
         var valid=!s.ReadOnly && !s.Archived && input.Revision==grant.Revision && s.Model==input.Model &&
             input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text &&
+            s.DraftFiles.Select(f=>f.Id).SequenceEqual(input.Attachments ?? []) &&
             (input.Skill==null)==(skill==null) && (input.Method==null)==(method==null) &&
             (method==null || skill==null);
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
@@ -447,8 +452,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var editor=ReadEditor();
         if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
+        var files=s.DraftFiles;
         var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
+        if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
         var project=ProjectFor(s,model,grant,input.Write || method!=null,skill!=null);
@@ -466,8 +473,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
             snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
+            if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files);
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);
@@ -476,7 +484,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (summary!=null) Summarize(s,summary);
         log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
-            Skill:skill==null ? null : skills.Stamp(skill),Method:method,Generation:binding.Generation,
+            Skill:skill==null ? null : skills.Stamp(skill),Method:method,
+            Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
             Capability:snapshot.ToStamp()));
         active.Add(s.Id,job);
         var worker=Task.Run(()=>DriveAsync(job));

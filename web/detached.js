@@ -494,14 +494,14 @@ export async function startDetachedWindow({
         }
         if (!valid && !['list', 'search', 'skills'].includes(op)) return reply({ error: 'DENIED' })
         if (op === 'pending') return reply({ value: null })
-        if (!['list', 'search', 'organize', 'fork', 'reference', 'create', 'snapshot', 'draft', 'lookup',
+        if (!['list', 'search', 'organize', 'fork', 'reference', 'create', 'snapshot', 'draft', 'attach', 'detach', 'attachment', 'lookup',
           'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'skills', 'files', 'find'].includes(op)) return reply({ error: 'DENIED' })
         try {
           const value = await serviceCall('service', op, input)
           if (phase === 'active' && op === 'snapshot' && sessionId === view.objectId) {
             updateIdentity(view, value.tutorial ? '练习项目' : (value.project || null), value.title || '会话')
           }
-          if (phase === 'active' && ['create', 'draft', 'submit', 'fork', 'organize', 'stop', 'answer'].includes(op))
+          if (phase === 'active' && ['create', 'draft', 'attach', 'detach', 'submit', 'fork', 'organize', 'stop', 'answer'].includes(op))
             changes.postMessage('sessions')
           reply({ value })
         } catch (error) {

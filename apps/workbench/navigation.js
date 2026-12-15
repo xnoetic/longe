@@ -77,13 +77,14 @@ async function startSession(request={}){
     const workspace=projectSession?rows.find(r=>r.session===projectSession)?.workspace:''
     if(projectSession&&!workspace)throw Error('STALE')
     const unsent=!!state&&!state.tutorial&&!state.hasTurns&&!state.readOnly
+    const filled=!!input.value||!!draftFiles().length
     const blanks=rows.filter(r=>r.blank&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
-    if(unsent&&(state.workspace||'')===workspace&&!(clean&&input.value)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))){
+    if(unsent&&(state.workspace||'')===workspace&&!(clean&&filled)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))){
       input.focus({preventScroll:true})
       return
     }
     const spare=(!clean&&!carry&&blanks.find(r=>r.hasDraft))||blanks[0]
-    const from=carry&&unsent&&session&&input.value&&!spare?.hasDraft?{session,version,text:input.value}:null
+    const from=carry&&unsent&&session&&filled&&!spare?.hasDraft?{session,version,text:input.value,files:draftFiles()}:null
     if(spare)await choose(spare.session)
     else await choose(null,projectSession?{projectSession}:{empty:true})
     if(from&&session!==from.session&&!input.value){
@@ -92,7 +93,7 @@ async function startSession(request={}){
       queueSave()
       await flush()
       if(!dirty&&!conflict){
-        await call('draft',{session:from.session,version:from.version,text:''})
+        await call('draft',{session:from.session,version:await moveFiles(from),text:''})
         await list()
       }
     }else if(spare?.hasDraft&&session===spare.session)toast('已找回这里未发送的草稿')
@@ -183,7 +184,7 @@ async function undoArchive(target,reopen){
   toast('已恢复会话')
 }
 async function addProject(forceNew=false){
-  if(forceNew&&(state?.bound||state?.hasTurns||input.value||state?.tutorial))await startSession({clean:true})
+  if(forceNew&&(state?.bound||state?.hasTurns||input.value||draftFiles().length||state?.tutorial))await startSession({clean:true})
   if(state?.bound||state?.tutorial||pending||conflict||opening)return
   return present('project')
 }

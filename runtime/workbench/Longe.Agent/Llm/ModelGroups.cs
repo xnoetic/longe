@@ -227,8 +227,9 @@ internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<
         sources.Count==0 ? 0 : sources.Max(s=>s.Profile.Capacity),
         sources.Count==0 ? 0 : sources.Max(s=>s.Profile.Reserve),true,
         sources.Count==0 ? 0 : sources.Max(s=>s.Profile.MaxInput),
-        // A route offers the two dialogue tools exactly when every source it can reach does.
-        sources.Count>0 && sources.All(s=>s.Profile.Dialogue));
+        // A route offers the two dialogue tools and images when every source it can reach does.
+        sources.Count>0 && sources.All(s=>s.Profile.Dialogue),
+        sources.Count>0 && sources.All(s=>s.Profile.Images));
     public void Check(string session,string? task)
     {
         if (!Active.Any(s=>hub.BlockOf(s)==null)) throw new DeskError("NO_SOURCE");
@@ -303,6 +304,7 @@ internal sealed class GroupTask : IModel
 
     private static bool Fits(RouteModel model,Turn turn)
     {
+        if (!model.Profile.Images && turn.Messages.Any(m=>m.Files is {Length:>0})) return false;
         // R-10. Measure against scrubbed history so another provider's private reasoning format never leaks across protocols.
         var clean=turn.Messages.Any(m=>m.PrivateReasoning!=null) ?
             turn with {Messages=turn.Messages.Select(m=>m with {PrivateReasoning=null}).ToArray()} : turn;

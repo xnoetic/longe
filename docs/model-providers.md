@@ -77,7 +77,7 @@
 | `groups` | 智能路由。`strategy` 为 `auto`、`order`、`rotate`、`drain`、`weighted`。来源可带 `off`、`weight`（1 至 1000）、`tier`（`primary`、`secondary`、`fallback`）和 `effort`。`hours` 的 `from`、`to` 是当天的分钟数，`days` 为 0（周日）至 6，`group` 是改走的路由。 |
 | `default` | 新会话的默认选择，写 `provider` 加 `model`，或写 `group`。可带 `reasoningEffort`。 |
 
-与旧仓和 DSH 的差别：`apiKeyEnv`、`credentialId`、`credentialRecordKey` 一律拒绝，密钥只在设备安全存储里（R-8）。没有图片和 Files API。故障转移由智能路由承担。Gemini 和 OpenAI Responses 协议未迁入。
+与旧仓和 DSH 的差别：`apiKeyEnv`、`credentialId`、`credentialRecordKey` 一律拒绝，密钥只在设备安全存储里（R-8）。图片随消息以 base64 内联发送，只发给声明支持图片的模型。自定义模型在目录里写 `"input": ["text", "image"]` 或 `"inputModalities": ["text", "image"]` 声明，没写就按不支持处理。没有 Files API。故障转移由智能路由承担。Gemini 和 OpenAI Responses 协议未迁入。
 
 ## 请求怎样发出
 

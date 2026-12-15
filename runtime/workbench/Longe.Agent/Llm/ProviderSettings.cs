@@ -15,8 +15,8 @@ internal sealed record ModelSelection(string Provider,string Model,string? Reaso
 /// <summary>
 /// D-30. The <c>providers</c> table of longe-legacy's llm-multi row and DSH's llm-pi-ai row, plus
 /// the agent-default-model selection, kept in one owner-only file. Profile keys follow legacy
-/// <c>MultiProviderPlugin.ProfileKeys</c> minus every credential and image field: keys live only in
-/// the device secret store (R-8), and this workbench sends no images.
+/// <c>MultiProviderPlugin.ProfileKeys</c> minus every credential field: keys live only in
+/// the device secret store (R-8).
 /// </summary>
 internal sealed class ProviderSettings
 {

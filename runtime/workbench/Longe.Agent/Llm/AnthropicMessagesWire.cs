@@ -45,7 +45,9 @@ internal static class AnthropicMessagesWire
             switch (line.Role)
             {
                 case "system": break;
-                case "user": Add("user",new JsonObject {["type"]="text",["text"]=line.Content}); break;
+                case "user":
+                    foreach (var block in Attachments.MessageBlocks(line)) Add("user",block);
+                    break;
                 case "tool":
                     Add("user",new JsonObject {["type"]="tool_result",["tool_use_id"]=line.Correlation,["content"]=line.Content});
                     break;

@@ -25,7 +25,7 @@ public sealed partial class AgentDesk
 
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
-        SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null)
+        SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null,AttachmentStamp[]? files=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -36,6 +36,7 @@ public sealed partial class AgentDesk
         internal readonly string Selection=model.Selection;
         internal RuntimeCapabilitySnapshot Snapshot=snapshot;
         internal readonly string Question=question;
+        internal readonly LineFile[]? Files=files is {Length:>0} ? files.Select(f=>new LineFile(f)).ToArray() : null;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
@@ -69,11 +70,12 @@ public sealed partial class AgentDesk
     // R-22. Work in a project takes many small steps.
     private const int ProjectSteps=100,ProjectRounds=200;
 
-    private static void SetHistory(Job job,HistoryItem[] rows)
+    private void SetHistory(Job job,HistoryItem[] rows)
     {
         job.Messages.Clear();
         job.Messages.AddRange(ContextView.Lines(rows));
-        job.Messages.Add(new("user",job.Question));
+        job.Messages.Add(new("user",job.Question,Files:job.Files));
+        Materialize(job);
         job.HistoryPrefixCount=job.Messages.Count;
     }
 
