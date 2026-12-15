@@ -146,6 +146,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"credential")=>ConfigureConnection(input),
                     (true,"handoff")=>PreviewRoute(input.Input<SessionInput>()),
                     (true,"route")=>Route(input.Input<RouteInput>()),
+                    (true,"suggest")=>Suggestion(input.Input<SuggestionInput>()),
                     _=>throw new DeskError("DENIED")
                 };
                 return JsonSerializer.SerializeToElement(result,Wire.Json);

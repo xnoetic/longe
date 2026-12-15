@@ -37,7 +37,7 @@ def candidate():
         "publisherKeySha256": sha256(b64decode(descriptor["publicKey"], validate=True)).hexdigest(),
         "sources": {key: lock[key] for key in ("legacy", "dsh")},
         "components": {dll: digest(folder / dll) for dll in
-                       ("Longe.Host.dll", "Longe.Core.dll", "Longe.Agent.dll", "Cordis.dll", "Longe.LocalStorage.dll")},
+                       ("Longe.Host.dll", "Longe.Core.dll", "Longe.Agent.dll", "Longe.Terminal.dll", "Cordis.dll", "Longe.LocalStorage.dll")},
     }
 
 
@@ -53,7 +53,7 @@ def tools():
 # Keep W15's exact offline set, including the prohibition on claiming physical T18.
 def browser_scopes(names):
     # M2 scenarios are S-1 to S-19. M3 starts at S-20 (semantic design S-20, S-21; 六辔 S-33 to S-35).
-    # S-36 to S-44 (未发送会话, 智能路由, D-33 tools, project tools) and S-50 to S-57 (project files, attachments) joined after M2 closed.
+    # S-36 to S-57 (未发送会话, 智能路由, D-33 tools, project tools, terminal, project files, attachments) joined after M2 closed.
     m2, m3 = [], Counter()
     entry = {"S-20", "S-21"}
     for name in names:

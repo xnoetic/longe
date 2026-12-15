@@ -1,0 +1,140 @@
+using System.Net.Sockets;
+using System.Text;
+
+namespace Longe.Terminal;
+
+/// <summary>
+/// S-48. How one shell asks for a model suggestion. A Unix socket inside that terminal's owner-only
+/// directory: no port, and no access for another account. It takes one command line and returns one
+/// continuation. It cannot read the screen, type, open a terminal or change a setting.
+/// </summary>
+internal sealed class SuggestionSocket : IAsyncDisposable
+{
+    internal const string Name="s";
+    private const int MaxLine=16*1024;
+    private static readonly UTF8Encoding Utf8=new(false,true);
+    private readonly Func<string,CancellationToken,Task<string?>> answer;
+    private readonly Socket listener;
+    private readonly CancellationTokenSource stop=new();
+    private readonly Task loop;
+    private CancellationTokenSource? latest;
+
+    private SuggestionSocket(Socket bound,Func<string,CancellationToken,Task<string?>> reply)
+    {
+        listener=bound;
+        answer=reply;
+        loop=Task.Run(AcceptAsync);
+    }
+
+    /// <summary>Null when the path is too long for a socket. The shell then has local suggestions only.</summary>
+    internal static SuggestionSocket? Open(string directory,Func<string,CancellationToken,Task<string?>> reply)
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        var path=Path.Combine(directory,Name);
+        if (Encoding.UTF8.GetByteCount(path)>100) return null;
+        var socket=new Socket(AddressFamily.Unix,SocketType.Stream,ProtocolType.Unspecified);
+        try
+        {
+            socket.Bind(new UnixDomainSocketEndPoint(path));
+            File.SetUnixFileMode(path,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            socket.Listen(8);
+            return new(socket,reply);
+        }
+        catch { socket.Dispose(); throw; }
+    }
+
+    private async Task AcceptAsync()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            Socket client;
+            try { client=await listener.AcceptAsync(stop.Token).ConfigureAwait(false); }
+            catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException) { return; }
+            // Only the newest line matters. An older request has already lost its place on screen.
+            var mine=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            var previous=Interlocked.Exchange(ref latest,mine);
+            if (previous!=null) await previous.CancelAsync().ConfigureAwait(false);
+            _=ServeAsync(client,mine);
+        }
+    }
+
+    private async Task ServeAsync(Socket client,CancellationTokenSource mine)
+    {
+        using (client)
+        {
+            try
+            {
+                using var arrival=CancellationTokenSource.CreateLinkedTokenSource(mine.Token);
+                arrival.CancelAfter(TimeSpan.FromSeconds(2));
+                var buffer=new byte[MaxLine];
+                var size=0;
+                while (Array.IndexOf(buffer,(byte)0,0,size)<0)
+                {
+                    if (size==buffer.Length) return;
+                    var n=await client.ReceiveAsync(buffer.AsMemory(size),arrival.Token).ConfigureAwait(false);
+                    if (n==0) return;
+                    size+=n;
+                }
+                var line=Utf8.GetString(buffer,0,Array.IndexOf(buffer,(byte)0));
+                // The shell drops the connection as soon as the next key arrives.
+                var left=WatchAsync(client,mine);
+                var text=await answer(line,mine.Token).ConfigureAwait(false);
+                if (!mine.IsCancellationRequested)
+                    await client.SendAsync(Utf8.GetBytes((text ?? "")+"\0"),mine.Token).ConfigureAwait(false);
+                client.Shutdown(SocketShutdown.Send);
+                await left.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException or
+                DecoderFallbackException or TimeoutException) { }
+            finally { Interlocked.CompareExchange(ref latest,null,mine); }
+        }
+    }
+
+    private static async Task WatchAsync(Socket client,CancellationTokenSource mine)
+    {
+        try
+        {
+            var rest=new byte[64];
+            while (await client.ReceiveAsync(rest,mine.Token).ConfigureAwait(false)>0) { }
+        }
+        catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException) { }
+        await mine.CancelAsync().ConfigureAwait(false);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await stop.CancelAsync().ConfigureAwait(false);
+        listener.Dispose();
+        await loop.ConfigureAwait(false);
+    }
+}
+
+/// <summary>bash and fish have no socket of their own, so they start this briefly on Ctrl+G.</summary>
+public static class SuggestionClient
+{
+    public static async Task<int> RunAsync(string directory,Stream input,Stream output)
+    {
+        try
+        {
+            using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var line=new MemoryStream();
+            await input.CopyToAsync(line,limit.Token);
+            if (line.Length is 0 or >8192) return 0;
+            using var socket=new Socket(AddressFamily.Unix,SocketType.Stream,ProtocolType.Unspecified);
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(Path.Combine(directory,SuggestionSocket.Name)),limit.Token);
+            line.WriteByte(0);
+            await socket.SendAsync(line.ToArray(),limit.Token);
+            var buffer=new byte[4096];
+            int n;
+            while ((n=await socket.ReceiveAsync(buffer,limit.Token))>0)
+            {
+                var end=Array.IndexOf(buffer,(byte)0,0,n);
+                await output.WriteAsync(buffer.AsMemory(0,end<0 ? n : end),limit.Token);
+                if (end>=0) break;
+            }
+        }
+        // The shell shows whatever this prints. A failure is simply no suggestion.
+        catch (Exception e) when (e is OperationCanceledException or SocketException or IOException or ArgumentException) { }
+        return 0;
+    }
+}
