@@ -1,25 +1,27 @@
 const $=id=>document.getElementById(id)
 const input=$('input'),reading=$('reading')
 const prompt='找出会议室规则里一处含糊的地方。按生效决议起草说明，注明决议编号。上一场 10:00 结束，时长固定且没有其他冲突。说明 09:59、10:00、10:09、10:10 各自能否开始下一场。'
+const effortNames={off:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高'}
+let preferredModel=null
 const phases={accepted:'已受理',running:'运行中',waiting:'等待你的决定',completed:'已完成',failed:'执行中断',
   stopped:'已终止',stopping:'正在停止',interrupted:'上次执行已中断',declined:'未采纳'}
 const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'项目与当前会话不一致，请在对应项目下新建会话。',BAD_INPUT:'请核对输入。',DRAFT_CHANGED:'另一个窗口已修改草稿，已保留当前输入。',BUSY:'会话正在执行任务。',
   CHANGED:'材料或目标文件已变化。请重新选择并核对版本。',CAPACITY:'可用容量不足。请缩小材料范围或选择可用的模型。',
   LIMIT:'内容超出可用范围。',NO_EDITOR:'请先启用文档编辑并选择目标。',DENIED:'授权已失效，请重新打开应用。',
-  OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在「材料」或「模型」中确认发送范围。',
+  OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在输入框旁重新选择模型，确认发送范围。',NO_SOURCE:'这条智能路由现在没有可用的来源。请核对来源或另选模型。',SUSPENDED:'这个模型提供方已停用。请另选模型，或在模型提供方里启用。',
   NO_SAVING:'目前没有可进一步压缩的内容。原记录已保留。',TOOL_OPEN:'还有工具结果待核对。',
   NO_PROPOSAL:'模型没有提交可供审阅的文档，未写入文件。请核对要求后重试。',
-  NO_EVIDENCE:'模型没有读取所需材料，已停止起草。',NO_TABLE:'六辔需要依赖表，请先在「材料」里选一份。',NO_CREDENTIAL:'请先到「模型」设置连接。',
+  NO_EVIDENCE:'模型没有读取所需材料，已停止起草。',NO_TABLE:'六辔需要依赖表，请先在「材料」里选一份。',NO_CREDENTIAL:'请先在模型提供方里保存密钥。',
   UNSETTLED:'还有用量待核对，在线请求已暂停。',UNKNOWN_USAGE:'未收到最终用量，已暂停在线请求并保留额度预留。',
   SERVER:'模型服务暂不可用。未确认用量前不会再次调用。',AUTH:'请在模型连接中核对凭据。',
   BAD_STREAM:'收到不完整或乱序的数据，未继续执行。',TRUNCATED:'回复不完整，已停止。请先核对用量。',
   REFUSAL:'模型未接受这项任务。',EMPTY_RESPONSE:'模型未返回可用内容。',BILLING:'计量与已确认的套餐不符，已暂停。',
   BUDGET:'已达到本次限额。',RATE_LIMIT:'服务限制了本次调用。',USAGE_LIMIT:'套餐可用额度不足。',
-  CHECK_ACCOUNT:'请先在「模型」中检查连接并批准这项任务。',NO_SESSION:'会话不存在。',READ_ONLY:'历史只读，无法保存新内容。',
+  CHECK_ACCOUNT:'请先在「模型提供方 → OpenCode Go 计量验收」里检查并批准这项任务。',NO_SESSION:'会话不存在。',READ_ONLY:'历史只读，无法保存新内容。',
   RESULT_UNKNOWN:'写入结果待核对。请按原操作号查看，切勿重新写入。',EXPIRED:'本次决定已过期，文件未写入。',
   STORAGE:'无法确认本机保存结果，已保留输入。',STALE:'会话或授权已更新，请核对后再试。',CONFLICT:'请求号与原内容不一致。',
   DECISION_FAILED:'本次决定未能完成，请核对原操作。',CANCELLED:'已停止本次请求。',
-  MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。'}
+  MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。',SOURCE_SWITCH:'自动换来源'}
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
   review:'文档提案',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'你的回答',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执'}
@@ -102,7 +104,7 @@ function render(){
   $('projectLabel').textContent=projectTitle(s)
   $('entry').hidden=false
   $('phase').textContent=s.orphan?'上次执行已中断':phases[s.phase]||(s.tutorial?'离线练习':'')
-  $('label').textContent=s.label
+  nameModel(s)
   const stamp=JSON.stringify([s.sources,s.target,s.canWrite])
   if(stamp!==render.stamp){
     const tags=s.sources.map(m=>{
@@ -160,9 +162,20 @@ function render(){
   if($('mode').textContent!==mode)writeMode()
   if(pinned&&view==='chat')latest()
 }
+// The choice belongs to this conversation. After a restart or a changed provider it must be confirmed again.
+function nameModel(s){
+  const n=s.naming,again=!!s.external&&!s.authorized&&!s.readOnly
+  $('label').textContent=n?.name||s.label
+  $('effort').textContent=again?'待确认':n?.effort?effortNames[n.effort]||n.effort:''
+  $('effort').hidden=!$('effort').textContent
+  $('model').classList.toggle('again',again)
+  const full=n?.id?[n.name,n.provider,again?'需重新选择后才能发送':n.effort&&'推理强度 '+$('effort').textContent].filter(Boolean).join(' · '):'选择这段会话使用的模型'
+  $('model').title=full
+  $('model').setAttribute('aria-label','选择模型'+(n?.id?'，当前 '+full:''))
+}
 // D-27. The initial composer is local. Viewing Longe alone creates no journal.
 function blank() {
-  state={title:'新会话',model:'',label:'选择模型',sources:[],unresolved:[],available:[]}
+  state={title:'新会话',model:'',label:'选择模型',naming:preferredModel,sources:[],unresolved:[],available:[]}
   session=null
   skill=method=null
   renderMethod()
@@ -171,8 +184,10 @@ function blank() {
   resize()
 }
 async function list() {
-  const {sessions}=await call('list',{})
+  const {sessions,model}=await call('list',{})
   directory=sessions
+  preferredModel=model||null
+  if(!session&&state){state.naming=preferredModel;nameModel(state)}
   if(state?.bound){
     $('projectLabel').textContent=projectTitle(state)
     if(!state.archived)$('project').textContent=projectTitle(state)
@@ -311,7 +326,9 @@ async function settled(result){
 }
 async function send(){
   if(sending||presenting||pending||conflict||!state||state.busy||!input.value.trim()||aborted||composing)return
-  if(!state.model){
+  // A new conversation starts on the saved default, so it has to exist before asking for a model.
+  if(!session)await ensureSession()
+  if(!state.model||state.external&&!state.authorized){
     await present('model')
     return
   }
@@ -356,7 +373,8 @@ async function present(view,material){
     if(conflict||pending||aborted)return
     await ensureSession()
     const revision=state?.revision,selected=session
-    const answer=await Longe.present(view,selected,state?.task,material)
+    const answer=await Longe.present(view,selected,state?.task,material,
+      view==='model'?$('model').getBoundingClientRect().toJSON():undefined)
     if(!session||session!==selected||aborted)return
     await fresh()
     if(session!==selected||aborted)return

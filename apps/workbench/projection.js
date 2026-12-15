@@ -139,8 +139,8 @@ function buildTrace(events,s){
       attach(request,entry)
     }else if(k==='summary'){
       add(entry,'summary','整理了 '+(e.references?.length||0)+' 条记录 · '+e.usage.input+' → '+e.usage.output+' 字节（本机）',null,{body:e.text})
-    }else if(['grant','revoke','route','project'].includes(k)){
-      add(entry,'context',e.text||e.project||'项目',null,{sources:e.sources})
+    }else if(['grant','revoke','route','project'].includes(k) || k==='retry' && e.code==='SOURCE_SWITCH'){
+      add(entry,'context',e.text||e.project||'项目',k==='retry'?turn:null,{sources:e.sources,code:e.code})
     }else if(['approvedPlan','revisePlan','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
       const issue=['failed','interrupt','attemptFailed'].includes(k)
       add(entry,issue?'error':k==='answer'||k==='plan'?'assistant':'decision',

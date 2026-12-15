@@ -281,6 +281,12 @@ public sealed partial class AgentDesk
                     {
                         Check(job);
                         ValidateModel(job.Model,job.Grant,job.Write,job.Session.Id,job.Id);
+                        if ((job.Model as GroupTask)?.TakeNotice() is { } handover)
+                        {
+                            // R-10. Another model takes over: none of the former one's private state goes along.
+                            for (var i=0;i<job.Messages.Count;i++) job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
+                            log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH"));
+                        }
                         job.Step=step;
                         job.Visible.Clear();
                         job.Frame=0;
@@ -318,19 +324,22 @@ public sealed partial class AgentDesk
             catch (ModelError err)
             {
                 failure=err;
-                delay=Contracts.Backoff(err,attempt,
-                    job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                 lock (sync)
                 {
                     observing=false;
                     Check(job,false);
                     var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
+                    // D-35. A group moves to its next source at once, only before any output is emitted, within the same attempt budget.
+                    var moved=attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
+                        job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
+                    delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
+                        job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured()));
                     ended=true;
                     job.Visible.Clear();
                     if (delay==null) throw;
-                    log.Append(job.Session,new Note("retry",$"等待 {delay.Value.TotalSeconds:0.##} 秒后再试。",job.Id,
+                    if (!moved) log.Append(job.Session,new Note("retry",$"等待 {delay.Value.TotalSeconds:0.##} 秒后再试。",job.Id,
                         Code:err.Code,Step:step));
                 }
             }
