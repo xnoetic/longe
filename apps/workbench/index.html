@@ -61,7 +61,7 @@ SOFTWARE.
         <button id="duration" aria-pressed="false" aria-label="使用实际时长"><i data-icon="clock"></i>时长</button>
         <button id="turns" aria-pressed="false" aria-label="收起所有轮次"><i data-icon="collapse"></i>轮次</button>
         <button id="calls" aria-pressed="false" aria-label="收起所有调用"><i data-icon="collapse"></i>调用</button>
-        <label id="find" class="row"><i data-icon="search"></i><input type="search" aria-label="搜索轨迹" id="searchTrace" placeholder="搜索" maxlength="180" autocomplete="off"></label>
+        <label id="find" class="row"><i data-icon="search"></i><input type="text" role="searchbox" aria-label="搜索轨迹" id="searchTrace" spellcheck="false" placeholder="搜索" maxlength="180" autocomplete="off"></label>
         <output id="found" hidden></output>
         <button id="prevHit" title="上一个匹配项" aria-label="上一个匹配项" hidden><i data-icon="up"></i></button>
         <button id="nextHit" title="下一个匹配项" aria-label="下一个匹配项" hidden><i data-icon="down"></i></button>
@@ -112,10 +112,10 @@ SOFTWARE.
             <button id="design" aria-haspopup="dialog" aria-pressed="false" aria-label="语义设计" title="选择语义设计动作"><i data-icon="design"></i><span>语义设计</span></button>
             <button id="liupei" aria-haspopup="dialog" aria-pressed="false" aria-label="六辔" title="选择六辔规则内核"><i data-icon="reins"></i><span>六辔</span></button>
             <button id="permissions" aria-label="访问模式" aria-haspopup="menu"><i data-icon="shield"></i><span id="mode">仅可查看</span><i data-icon="down"></i></button>
-            <label id="writeLabel" class="row" hidden><input type="checkbox" id="write">起草文档</label>
-            <button id="model" aria-label="选择模型" title="选择模型和交接内容"><span id="label"></span><i data-icon="down"></i></button>
+            <span id="writeLabel" class="row" hidden><button id="write" role="checkbox" aria-checked="false"><span class="box"><i data-icon="check"></i></span>起草文档</button></span>
+            <button id="model" aria-haspopup="dialog" aria-label="选择模型" title="选择这段会话使用的模型"><span id="label"></span><small id="effort" hidden></small><i data-icon="down"></i></button>
             <button class="primary" id="send" aria-label="发送消息" title="发送消息 (Enter)" disabled><i data-icon="send"></i></button>
-            <button id="stop" title="停止生成" aria-label="停止生成"><i data-icon="stop"></i></button>
+            <button id="stop" title="停止生成 (Esc Esc)" aria-label="停止生成"><i data-icon="stop"></i></button>
           </div>
         </div>
         <div class="row" id="foot">
@@ -180,6 +180,7 @@ SOFTWARE.
 /* @trajectory.js */
 /* @conversation.js */
 /* @dialogue.js */
+/* @project.js */
 /* @navigation.js */
 /* @controls.js */
 /* @files.js */

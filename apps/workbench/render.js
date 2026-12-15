@@ -6,6 +6,7 @@ const glyphs={
   more:'M5 12h.1M12 12h.1M19 12h.1',
   clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
   collapse:'M5 5h14v14H5zM8 12h8',
+  terminal:'M4 5h16v14H4zM7 9l3 3-3 3M12 15h5',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
   down:'m6 9 6 6 6-6',up:'m6 15 6-6 6 6',right:'m9 6 6 6-6 6',close:'m6 6 12 12M6 18 18 6',
   plus:'M5 12h14m-7-7v14',send:'M12 20V4m-7 7 7-7 7 7',stop:'M6 6h12v12H6z',
@@ -34,6 +35,12 @@ function symbol(name){
   svg.append(path)
   return svg
 }
+// D-33. No native check box: the button carries the role, and reads and writes like the input did.
+function checkbox(item){
+  const set=v=>item.setAttribute('aria-checked',String(!!v))
+  Object.defineProperty(item,'checked',{get:()=>item.getAttribute('aria-checked')==='true',set})
+  item.addEventListener('click',()=>{set(!item.checked);item.dispatchEvent(new Event('change'))})
+}
 function button(label,action,cls,icon){
   const b=node('button',null,cls)
   b.type='button'
@@ -46,13 +53,30 @@ function button(label,action,cls,icon){
   return b
 }
 let toastTimer
-function toast(text,label,action){
+function hideToast(){
+  clearTimeout(toastTimer)
+  const box=$('toast')
+  box.hidden=true
+  box.onpointerenter=box.onpointerleave=box.onfocusin=box.onfocusout=null
+}
+function toast(text,label,action,duration=label?6000:2400){
   clearTimeout(toastTimer)
   const box=$('toast')
   box.textContent=text
-  if(label)box.append(button(label,()=>{box.hidden=true;return action()}))
+  let end=performance.now()+duration
+  const arm=ms=>{
+    clearTimeout(toastTimer)
+    end=performance.now()+ms
+    toastTimer=setTimeout(()=>{hideToast()},ms)
+  }
+  if(label){
+    box.append(button(label,()=>{hideToast();return action()}))
+    box.onpointerenter=box.onfocusin=()=>clearTimeout(toastTimer)
+    box.onpointerleave=()=>{if(!box.hidden&&!box.contains(document.activeElement))arm(Math.max(1800,end-performance.now()))}
+    box.onfocusout=e=>{if(!box.hidden&&!box.contains(e.relatedTarget)&&!box.matches(':hover'))arm(Math.max(1800,end-performance.now()))}
+  }else box.onpointerenter=box.onpointerleave=box.onfocusin=box.onfocusout=null
   box.hidden=false
-  toastTimer=setTimeout(()=>{box.hidden=true},label?6000:2400)
+  arm(duration)
 }
 function copyValue(value){
   const text=node('textarea'),active=document.activeElement

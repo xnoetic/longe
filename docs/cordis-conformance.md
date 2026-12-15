@@ -53,7 +53,7 @@ dotnet test tests/Longe.Host.Tests --nologo --filter FullyQualifiedName~Injected
 | [loader-resolve](../runtime/cordis/web/tests/dsh/cordis-loader-resolve.spec.ts) | 5 | 按配置所在项目解析依赖，区分子路径、同名包和辅助文件不可写。 |
 | [vendor-hmr-include](../runtime/cordis/web/tests/dsh/cordis-vendor-hmr-include.spec.ts) | 1 | 旧仓真实监听器遇到 Include 刷新被拒，报告错误且不遗留未处理的 Promise。 |
 
-上表合计 86 项。另有[旧仓的 7 项生命周期错误归因](../runtime/cordis/web/tests/cordis-lifecycle-origin.client.spec.ts)。即使同一错误被激活和清理各抛一次，仍能区分原始来源。复制或篡改错误元信息不能伪造来源。[另外的 26 组对照](../runtime/cordis/web/scripts/behavior.test.mjs)比较两个独立加载的实现，覆盖范围有重合，不能相加当成功能总数。
+上表合计 86 项。另有[旧仓的 7 项生命周期错误归因](../runtime/cordis/web/tests/cordis-lifecycle-origin.client.spec.ts)。即使同一错误被激活和清理各抛一次，仍能区分原始来源。复制或篡改错误元信息不能伪造来源。[另外的 27 组对照](../runtime/cordis/web/scripts/behavior.test.mjs)比较两个独立加载的实现，覆盖范围有重合，不能相加当成功能总数。
 
 ## S-5 验收边界
 
@@ -61,14 +61,40 @@ dotnet test tests/Longe.Host.Tests --nologo --filter FullyQualifiedName~Injected
 
 | 入口 | 检查结果 | 证据 |
 | --- | --- | --- |
-| 事件分发 | 让三个监听依次抛出 A、正常返回、抛出 B。DSH 与本仓浏览器端的同步通知执行全部监听，最后交还 A、B。.NET 的等待调用在 A 处停止，取消第一个异步监听时不调用下一个。通知入口继续投递并记录错误。两端并行调用都汇总 A、B，短路时跳过 false 和 null，0 是有效结果。 | [共用输入](../tests/fixtures/runtime-events.json) · [DSH 与浏览器对照](../runtime/cordis/web/scripts/behavior.test.mjs) · [.NET Host](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) |
-| 嵌套依赖 | 同一宿主中挂载两个应用，受信消费者在两层子作用域内取得服务和监听。停用第一个应用，等待任务接到取消并释放。清理仍看到原实例，之后旧上下文取不到服务，原监听不再触发。另一实例未重建。 | [宿主交接](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) · [异步清理与失败重试](../tests/Longe.Host.Tests/InjectedServiceTests.cs) |
-| 可信配置 | 宿主只挂载一份组合。实际替换临时 YAML 文件，文件监听触发刷新。重复输入保留同一服务。语法错误和未知插件在加载前被拒绝。已通过解析但启动失败的候选触发回滚，监督记录关联同一更新。停用再启用只保留一个有效订阅。 | [宿主中的真实文件监听](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) |
-| 独立开发控制台 | 从界面预览并确认添加提供者及依赖方。重复注册同一服务导致回退。回执、实时事实和重新连接后的监督记录具有相同更新编号。再停用、启用提供者，核对两个服务一起消失再各恢复一个。普通管理页不会加载该控制台。 | [独立进程](../tests/Cordis.BrowserFixture/Program.cs) · [浏览器](../tests/browser/console.test.mjs) · `console-recovery.json` |
+| 事件分发 | 让三个监听依次抛出 A、正常返回、抛出 B。DSH 与本仓浏览器端的同步通知执行全部监听，最后交还 A、B。.NET 的等待调用在 A 处停止，取消第一个异步监听时不调用下一个。通知入口继续投递并记录错误。两端并行调用都汇总 A、B，短路时跳过 false 和 null，0 是有效结果。开发者控制台选「emit」时沿用 .NET 契约，不执行后续监听。 | [共用输入](../tests/fixtures/runtime-events.json) · [DSH 与浏览器对照](../runtime/cordis/web/scripts/behavior.test.mjs) · [.NET Host](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) · [五种派发对照](../tests/Longe.Host.Tests/CrossEndEventTests.cs) · [控制台派发](../runtime/cordis/tests/Cordis.Console.Tests/ConsoleCrossEndDispatchTests.cs) |
+| 嵌套依赖 | 同一宿主中挂载两个应用，受信消费者在两层子作用域内取得服务和监听。停用第一个应用，等待任务接到取消并释放。清理仍看到原实例，之后旧上下文取不到服务，原监听不再触发。另一实例未重建。三层依赖下各清理仅见自己激活时的实例；提供者与依赖者的清理顺序在两端相反，记为差异待裁定。 | [宿主交接](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) · [异步清理与失败重试](../tests/Longe.Host.Tests/InjectedServiceTests.cs) · [三层依赖](../tests/Longe.Host.Tests/NestedDependencyTests.cs) · [正式入口作用域](../tests/host/test_local_host.py) |
+| 可信配置 | 宿主只挂载一份组合。实际替换临时 YAML 文件，文件监听触发刷新。重复输入保留同一服务。语法错误和未知插件在加载前被拒绝。已通过解析但启动失败的候选触发回滚，监督记录关联同一更新。停用再启用只保留一个有效订阅。 | [宿主中的真实文件监听](../tests/Longe.Host.Tests/RuntimeAcceptance.cs) · [停用后再启用重算](../runtime/cordis/tests/Cordis.Console.Tests/ConsoleDisabledRecomputeTests.cs) |
+| 独立开发控制台 | 从界面预览并确认添加提供者及依赖方。重复注册同一服务导致回退。回执、实时事实和重新连接后的监督记录具有相同更新编号。再停用、启用提供者，核对两个服务一起消失再各恢复一个。普通管理页不会加载该控制台，正式入口构建产物不含热更新、脚本、装载、控制台和 Roslyn 程序集，也没有 `/api/cordis/*` 接口。 | [独立进程](../tests/Cordis.BrowserFixture/Program.cs) · [浏览器](../tests/browser/console.test.mjs) · [普通包拒绝](../tests/host/test_local_host.py) · `console-recovery.json` |
 | 签名应用 | 一次终止通知释放输入监听，旧窗口仍可复制，迟到写入被 Host 拒绝。新代次可读写，另一应用可以继续保存。若停用前已经写入，旧页保留输入、提示核对，不补发。新窗口核实修订号只增加一次。 | [双窗实测与截图](m1-experience.md) · `consumer.json` |
+
+### 跨端事件：同一输入与调用者核对
+
+旧 .NET 契约保持不变：`EmitAsync` 依次等待，遇错即停。下表输入相同：三个监听器按注册顺序，第一个抛出 A，第二个只做记录，第三个抛出 B。DSH 一列由固定版本参照实现和本仓 TypeScript 移植各跑一遍，两者一致，见[对照](../runtime/cordis/web/scripts/behavior.test.mjs)的 `cross-end input per dispatch mode`。.NET 一列见[两端事件用例](../tests/Longe.Host.Tests/CrossEndEventTests.cs)。
+
+| 派发方式 | DSH 与 TypeScript 移植 | 旧 .NET | 结论 |
+| --- | --- | --- | --- |
+| `emit` 与 `EmitAsync` | 三个都执行，最后抛出汇总错误，含 A、B | 只执行第一个，原样抛出 A | 不同。`EmitAsync` 对应 DSH 的 `serial`，不对应 `emit` |
+| `serial` 与 `SerialAsync` | 在 A 处停止，抛出 A | 相同 | 一致 |
+| `bail` 与 `BailAsync` | 在 A 处停止，抛出 A | 相同 | 一致 |
+| `parallel` 与 `ParallelAsync` | 三个都执行，汇总 A、B | 相同。消息前缀相同，.NET 另在末尾附上各项原文 | 一致 |
+| 通知式 `EmitContained` | 没有对应 | 三个都执行，不向调用方抛错，A、B 分别交给错误事件 | 只有 .NET 有 |
+| 第一个监听器异步失败 | `emit` 不等待，失败写入该监听器的日志，后面照常执行，见[原始规格](../runtime/cordis/web/tests/dsh/cordis-core-emit.spec.ts) | `EmitAsync` 等待后停止并抛出原异常。通知式在它结束后才交给错误事件 | 不同 |
+
+DSH `emit` 像通知式那样全部执行，又像并行那样把汇总错误抛给调用方，.NET 没有完全相同的派发。把 DSH 调用改写到 .NET 时，依赖「全部执行」的调用者选通知式或并行；把 .NET 调用改写到 DSH 时，依赖「遇错即停」的调用者选 `serial`。
+
+| 调用者 | 所在端与派发 | 依赖的语义 | 跨端差异 |
+| --- | --- | --- | --- |
+| 开发者控制台的手动派发，[ConsoleApi](../runtime/cordis/src/Cordis.Console/ConsoleApi.cs) | 浏览器选择方式，.NET 执行。「emit」即 `EmitAsync` | 演示每种方式的原语义 | 唯一由浏览器选择 .NET 派发的地方。选「emit」时返回第一个异常的原文和类型，不是汇总错误，后面的监听器不执行，见[控制台用例](../runtime/cordis/tests/Cordis.Console.Tests/ConsoleCrossEndDispatchTests.cs)。只在独立开发者控制台进程中出现，正式入口没有。 |
+| 控制台的嵌套挂载场景，[ScenarioRunner](../runtime/cordis/src/Cordis.Console/ScenarioRunner.cs) | .NET，`EmitAsync` 与通知式对比 | 场景说明写明前者抛回、后者交给错误事件 | 与 .NET 契约一致 |
+| Host 的监听计数，[HostRuntime](../host/Longe.Core/HostRuntime.cs) | .NET，`EmitAsync`，只有测试调用 | 每个应用一个监听器，只比较键并计数，从不抛错 | 两种语义结果相同 |
+| 就绪事件，`ContextStartup` | .NET，`EmitAsync` | 任一就绪监听器失败即停止，启动失败 | DSH 核心没有同名派发 |
+| 服务变更事件，`Registry` | .NET，每个服务键一次 `EmitAsync`，失败收集后汇总 | 同一键上前一个监听器失败，后面的不再执行，其他键照常 | DSH 用 `emit` 派发 `internal/service`，同一服务的监听器全部执行。Host 中唯一的订阅者是监督插件的恢复记录，不会抛错 |
+| 错误事件的转发，`EventService` | .NET，`EmitAsync` 派发错误事件 | 错误监听器失败时改写标准错误输出 | DSH 写入监听器的日志 |
+| 旧扩展的接口目录 `tool-cordis` | TypeScript，旧产品存档 | 描述旧产品的事件 | M1 不构建也不运行，未核对 |
 
 ### 不作推论
 
-- 文件重载与开发控制台分别在可信测试环境启动。普通包无权自行挂载服务、执行宿主脚本或读写配置文件。此轮不证明 DSH 全部开发工具或旧产品服务已接入。
+- 文件重载与开发控制台分别在可信测试环境启动。普通包无权自行挂载服务、执行宿主脚本或读写配置文件；正式入口通过 `test_s5_ordinary_packages_get_no_script_loader_or_management_entry` 核对构建产物、路由 404、应用凭据 401/403 及签名前拒绝声明 `host.script`、`loader.manage`、`console.admin`。此轮不证明 DSH 全部开发工具或旧产品服务已接入。
+- **行为差异（待裁定）：** 三层依赖下，.NET 先执行提供者后登记的清理，再执行依赖者的清理；固定版本 DSH 与本仓 TypeScript 移植相反，依赖者清理时提供者仍可用。按 .NET 现状固定在[三层依赖用例](../tests/Longe.Host.Tests/NestedDependencyTests.cs)，已写入[待裁定问题](../semantics/host/open-questions.md)。隔离列表变化后的重绑定两端都没有用例，**未验证**。
 - 进程内的任务依赖运行作用域的取消信号。页面的 `AbortSignal` 用于协作式回收。拒绝过期调用始终由 Host 决定。未验证不合作的第三方脚本停止执行，也未接入真实 Agent。
 - [Windows 6 项旧库测试](m1-verification.md#d-19-语义定稿与平台复验)在原生系统上单列。旧版 Lean 4.34.1 已在 [macOS 复验](m1-verification.md#合入前的界面复核)，Linux 兼容构建另计。实体设备断网见 [#14](https://github.com/xnoetic/longe/issues/14)。

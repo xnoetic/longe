@@ -13,7 +13,7 @@ const natural=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'})
 const FIRST_ROWS=300
 let tree=null,treeView=null,filesStale=true,fileTimer,fileTag=0
 const parentOf=path=>path.slice(0,Math.max(0,path.lastIndexOf('/')))
-function staleFiles(){filesStale=true}
+function staleFiles(){filesStale=true;fileHits={key:'',rows:[]}}
 function newTree(){
   return {session,workspace:state.workspace||'',ignored:false,levels:new Map(),open:new Map(),current:'',
     reason:null,loading:false,query:'',matches:null,partial:false}
@@ -247,10 +247,7 @@ function renderFiles(){
   if(tree.reason){
     const [text,label]=noFolder[tree.reason]||noFolder.closed,tutorial=!!state.tutorial
     body.replaceChildren(node('p',text,'secondary'))
-    if(label)body.append(button(tutorial?'选择材料':label,async()=>{
-      await present(tutorial?'materials':'project')
-      staleFiles();sideVersion='';renderPanel()
-    },'outline'))
+    if(label)body.append(button(tutorial?'选择材料':label,()=>present(tutorial?'materials':'project'),'outline'))
     return
   }
   if(tree.matches){body.replaceChildren(...foundRows());return}

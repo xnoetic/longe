@@ -8,7 +8,8 @@ using Longe.LocalStorage;
 namespace Longe.Agent;
 
 internal sealed record ProviderAction(string Action,string? Route=null,JsonElement? Profile=null,string? Secret=null,
-    string? Provider=null,string? Model=null,string? ReasoningEffort=null,string[]? Models=null);
+    string? Provider=null,string? Model=null,string? ReasoningEffort=null,string[]? Models=null,
+    JsonElement? Group=null,string? Id=null,string[]? Order=null,bool? Enabled=null);
 
 /// <summary>
 /// D-30. The multi-provider directory: longe-legacy's llm-multi row (route table, templates,
@@ -28,6 +29,9 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly Dictionary<string,(string State,string[] Models,string? Issue)> discovered=new(StringComparer.Ordinal);
     private readonly Dictionary<string,long> keyRevisions=new(StringComparer.Ordinal);
     private readonly HashSet<Task> probes=[];
+    private readonly Dictionary<string,Health> health=new(StringComparer.Ordinal);
+    private readonly Dictionary<string,GroupMemory> memories=new(StringComparer.Ordinal);
+    private readonly TimeProvider clock;
     private ProviderSettings settings=ProviderSettings.Empty;
     private HashSet<string> keys=new(StringComparer.Ordinal);
     private string? issue,rejected;
@@ -36,8 +40,9 @@ internal sealed class ProviderHub : IAsyncDisposable
     private string SettingsFile=>Path.Combine(folder,"providers.json");
     private string KeysFile=>Path.Combine(folder,"provider-keys.json");
 
-    internal ProviderHub(DeskBinding binding,Func<string,IDeviceSecret>? secrets=null)
+    internal ProviderHub(DeskBinding binding,Func<string,IDeviceSecret>? secrets=null,TimeProvider? time=null)
     {
+        clock=time ?? TimeProvider.System;
         app=binding;
         folder=Path.Combine(Wire.Absolute(app.Store),"connection");
         IDeviceSecret Make(string route)
@@ -100,20 +105,226 @@ internal sealed class ProviderHub : IAsyncDisposable
     internal IEnumerable<IModel> Models()
     {
         lock (gate)
-            return settings.Profiles.Values.SelectMany(p=>ModelCatalog.CatalogFor(p)
-                .Select(m=>(IModel)new RouteModel(this,p,m,KeyRevisionOf(p.Route)))).ToArray();
+            return settings.Groups.Select(g=>(IModel)Bundle(g)).Concat(
+                settings.Profiles.Values.Where(p=>!p.Suspended).SelectMany(p=>ModelCatalog.CatalogFor(p)
+                    .Where(m=>!p.DisabledModels.Contains(m.Id))
+                    .Select(m=>(IModel)new RouteModel(this,p,m,KeyRevisionOf(p.Route))))).ToArray();
     }
 
-    internal IModel? Find(string id)
+    /// <param name="effort">The conversation's own level; empty follows the model, null is not chosen.</param>
+    internal IModel? Find(string id,string? effort=null)
     {
-        var slash=id.IndexOf('/');
-        if (slash<=0) return null;
         lock (gate)
         {
-            if (!settings.Profiles.TryGetValue(id[..slash],out var profile)) return null;
-            var model=ModelCatalog.Resolve(profile,id[(slash+1)..]);
-            return model==null ? null : new RouteModel(this,profile,model,KeyRevisionOf(profile.Route));
+            if (id.StartsWith(ModelGroup.Prefix,StringComparison.Ordinal))
+                return settings.Group(id[ModelGroup.Prefix.Length..]) is { } group ? Bundle(group,effort) : null;
+            return Source(id,effort);
         }
+    }
+
+    private RouteModel? Source(string id,string? effort=null)
+    {
+        var slash=id.IndexOf('/');
+        if (slash<=0 || !settings.Profiles.TryGetValue(id[..slash],out var profile)) return null;
+        var model=ModelCatalog.Resolve(profile,id[(slash+1)..]);
+        return model==null ? null : new RouteModel(this,profile,model,KeyRevisionOf(profile.Route),effort);
+    }
+
+    // D-35. Every destination the group can reach, including those behind an hour exception, so that
+    // choosing the group confirms all of them at once. Active holds the currently in-force sources.
+    private GroupModel Bundle(ModelGroup group,string? effort=null)
+    {
+        var activeGroup=InForce(group);
+        var all=new[]{group}.Concat(group.Hours.Select(h=>settings.Group(h.Group)).OfType<ModelGroup>())
+            .SelectMany(g=>g.Sources.Where(s=>!s.Off).Select(s=>(s.Id,
+                Effort:string.IsNullOrEmpty(effort) ? s.Effort ?? g.Effort ?? "" : effort)))
+            .DistinctBy(s=>s.Id).Select(s=>Source(s.Id,s.Effort)).OfType<RouteModel>().ToArray();
+        var active=activeGroup.Sources.Where(s=>!s.Off)
+            .Select(s=>Source(s.Id,string.IsNullOrEmpty(effort) ? s.Effort ?? activeGroup.Effort ?? "" : effort))
+            .OfType<RouteModel>().ToArray();
+        return new(this,group,all,active);
+    }
+
+    /// <summary>Binds one source for a new task. The destination set is fixed from here on.</summary>
+    internal GroupTask Start(GroupModel chosen,string? last,int bytes,string? effort=null)
+    {
+        lock (gate)
+        {
+            var group=InForce(settings.Group(chosen.Group.Id) ?? throw new DeskError("MODEL"));
+            var sources=group.Sources.Where(s=>!s.Off)
+                .Select(s=>Source(s.Id,string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort ?? "" : effort))
+                .OfType<RouteModel>().ToArray();
+            var first=PickSource(group,sources,last,bytes,effort,out var commit) ?? throw new DeskError("NO_SOURCE");
+            return new GroupTask(this,chosen.Group.ModelId,group,sources,first,effort,commit);
+        }
+    }
+
+    // One step only: an exception of the group that takes over is not followed again.
+    private ModelGroup InForce(ModelGroup group)
+    {
+        var local=clock.GetLocalNow().DateTime;
+        return group.Hours.FirstOrDefault(h=>h.Covers(local)) is { } rule && settings.Group(rule.Group) is { } other ? other : group;
+    }
+
+    internal RouteModel? Choose(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,string? effort=null)
+    {
+        lock (gate)
+        {
+            var picked=PickSource(group,sources,last,bytes,effort,out var commit);
+            commit?.Invoke();
+            return picked;
+        }
+    }
+
+    private RouteModel? PickSource(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,
+        string? effort,out Action? commit)
+    {
+        commit=null;
+        var memory=memories.TryGetValue(group.Id,out var m) ? m : memories[group.Id]=new();
+        var pick=GroupPicker.Pick(group,Facts(group,sources,bytes,effort),memory,last);
+        if (pick.Index is not { } index) return null;
+        var id=group.Sources[index].Id;
+        commit=()=>
+        {
+            lock (gate)
+            {
+                var live=memories.TryGetValue(group.Id,out var cur) ? cur : memories[group.Id]=new();
+                live.Last=id;
+                live.Counts[id]=live.Counts.GetValueOrDefault(id)+1;
+            }
+        };
+        return sources.First(s=>s.Id==id);
+    }
+
+    private SourceFacts[] Facts(ModelGroup group,IReadOnlyList<RouteModel> sources,int bytes,string? effort=null)=>group.Sources.Select(s=>
+    {
+        if (sources.FirstOrDefault(x=>x.Id==s.Id) is not { } live) return new SourceFacts("unavailable");
+        var known=health.GetValueOrDefault(s.Id);
+        var wanted=string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort : effort;
+        return new SourceFacts(BlockOf(live),known?.Until,known?.Running ?? 0,known?.Failures ?? 0,
+            (long)bytes+live.Profile.Reserve<=live.Profile.Capacity && bytes<=live.Profile.MaxInput,
+            wanted==null || live.SupportsEffort(wanted));
+    }).ToArray();
+
+    private sealed class Health
+    {
+        internal int Running,Failures;
+        internal string? Code;
+        internal DateTimeOffset? Until;
+    }
+
+    /// <summary>Why a source cannot take a request now; null when it can.</summary>
+    internal string? BlockOf(RouteModel source)
+    {
+        lock (gate)
+        {
+            if (!settings.Profiles.TryGetValue(source.Route,out var live) ||
+                live.Fingerprint!=source.RouteFingerprint || KeyRevisionOf(source.Route)!=source.KeyRevision ||
+                ModelCatalog.Resolve(live,source.ModelId)==null) return "unavailable";
+            if (live.Suspended) return "suspended";
+            if (!keys.Contains(source.Route) && !Keyless(live)) return "noKey";
+            return health.TryGetValue(source.Id,out var h) && h.Until>clock.GetUtcNow() ? h.Code switch
+            {
+                "RATE_LIMIT"=>"limited","AUTH" or "FORBIDDEN"=>"refused","MODEL"=>"notFound",_=>"unstable"
+            } : null;
+        }
+    }
+
+    /// <summary>Whether a provider model is currently offered to new conversations (not disabled or suspended).</summary>
+    internal bool IsOffered(IModel model)
+    {
+        lock (gate)
+            return model is not RouteModel r ||
+                settings.Profiles.TryGetValue(r.Route,out var live) && !live.Suspended && !live.DisabledModels.Contains(r.ModelId);
+    }
+
+    /// <summary>The groups, by model id, that can reach this provider.</summary>
+    internal string[] GroupsUsing(string route)
+    {
+        lock (gate)
+            return settings.Groups.Where(g=>new[]{g}.Concat(g.Hours.Select(h=>settings.Group(h.Group)).OfType<ModelGroup>())
+                .Any(x=>x.Sources.Any(s=>s.Provider==route))).Select(g=>g.ModelId).ToArray();
+    }
+
+    /// <summary>Every destination each group can reach now.</summary>
+    internal Dictionary<string,HashSet<string>> Reach()
+    {
+        lock (gate)
+            return settings.Groups.ToDictionary(g=>g.ModelId,
+                g=>Bundle(g).Sources.Select(s=>s.Profile.Destination).ToHashSet(),StringComparer.Ordinal);
+    }
+
+    internal string[] Widened(Dictionary<string,HashSet<string>> before)=>Reach()
+        .Where(now=>!before.TryGetValue(now.Key,out var old) || !now.Value.IsSubsetOf(old)).Select(x=>x.Key).ToArray();
+
+    private Health HealthOf(string id)=>health.TryGetValue(id,out var h) ? h : health[id]=new();
+
+    private void Settle(string id,ModelError? error)
+    {
+        lock (gate)
+        {
+            var h=HealthOf(id);
+            h.Running=Math.Max(0,h.Running-1);
+            if (error==null) { h.Failures=0; h.Code=null; h.Until=null; return; }
+            TimeSpan? rest=error.Code switch
+            {
+                "RATE_LIMIT"=>error.RetryAfter is { } wait && wait>TimeSpan.Zero && wait<TimeSpan.FromDays(1) ? wait : TimeSpan.FromMinutes(1),
+                "SERVER" or "TIMEOUT" or "TRANSPORT"=>TimeSpan.FromSeconds(30),
+                "AUTH" or "FORBIDDEN" or "MODEL"=>TimeSpan.FromMinutes(10),
+                _=>null
+            };
+            if (rest==null) return;
+            h.Failures++;
+            h.Code=error.Code;
+            h.Until=clock.GetUtcNow()+rest;
+        }
+    }
+
+    private void Forget(string route,bool remove=false)
+    {
+        if (remove)
+        {
+            foreach (var id in health.Keys.Where(k=>k.StartsWith(route+"/",StringComparison.Ordinal)).ToArray())
+                health.Remove(id);
+            return;
+        }
+        foreach (var (id,h) in health)
+            if (id.StartsWith(route+"/",StringComparison.Ordinal)) { h.Failures=0; h.Code=null; h.Until=null; }
+    }
+
+    private object DescribeGroup(ModelGroup group)
+    {
+        var bundle=Bundle(group);
+        var active=InForce(group);
+        var pick=GroupPicker.Pick(active,Facts(active,bundle.Sources,0),
+            memories.GetValueOrDefault(active.Id) ?? new GroupMemory(),null);
+        return new
+        {
+            group.Id,modelId=group.ModelId,group.Name,group.Note,group.Strategy,group.Effort,group.AutoSwitch,
+            efforts=bundle.Efforts,ready=pick.Index!=null,
+            sources=group.Sources.Select(s=>
+            {
+                var live=Source(s.Id);
+                return new
+                {
+                    id=s.Id,s.Provider,s.Model,s.Off,s.Weight,s.Tier,s.Effort,
+                    name=live?.Descriptor.Name ?? s.Model,providerLabel=live?.ProviderLabel ?? s.Provider,
+                    efforts=live?.Descriptor.ReasoningEfforts ?? [],block=live==null ? "unavailable" : BlockOf(live)
+                };
+            }),
+            hours=group.Hours.Select(h=>new {h.From,h.To,h.Days,h.Group,name=settings.Group(h.Group)?.Name}),
+            preview=new
+            {
+                via=active.Id==group.Id ? null : active.Name,
+                trace=pick.Trace.Select(t=>
+                {
+                    var s=active.Sources[t.Index];
+                    var live=Source(s.Id);
+                    return new {id=s.Id,name=live?.Descriptor.Name ?? s.Model,providerLabel=live?.ProviderLabel ?? s.Provider,
+                        t.State,t.Why,t.Until};
+                })
+            }
+        };
     }
 
     private static bool Keyless(ProviderProfile p)=>p.EffectiveBaseUrl().IsLoopback ||
@@ -125,10 +336,11 @@ internal sealed class ProviderHub : IAsyncDisposable
         lock (gate)
         {
             if (closed) throw new DeskError("DENIED");
-            // Editing this route (address, protocol, models) or changing its key revokes tasks bound to the old one.
+            // Editing this route (address, protocol, headers) or changing its key revokes tasks bound to the old one.
             if (!settings.Profiles.TryGetValue(profile.Route,out var live) || live.Fingerprint!=profile.Fingerprint ||
                 KeyRevisionOf(profile.Route)!=keyRevision)
                 throw new DeskError("REVOKED");
+            if (live.Suspended) throw new DeskError("SUSPENDED");
             if (!keys.Contains(profile.Route) && !Keyless(profile)) throw new DeskError("NO_CREDENTIAL");
         }
     }
@@ -149,6 +361,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                 available=vaultAvailable,issue,rejected,
                 @default=settings.Default==null ? null : new {settings.Default.Provider,settings.Default.Model,
                     settings.Default.ReasoningEffort,id=settings.Default.Id},
+                groups=settings.Groups.Select(DescribeGroup),
                 providers=settings.Profiles.Values.Select(p=>
                 {
                     var tmpl=p.Template==null ? null : ProviderTemplates.Find(p.Template);
@@ -157,7 +370,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         route=p.Route,label=p.Label,displayName=p.DisplayName,kind=ProviderDefaults.NameOf(p.Kind),api=p.Api,
                         baseUrl=p.EffectiveBaseUrl().AbsoluteUri,defaultBaseUrl=tmpl?.BaseUrl ?? ProviderDefaults.BaseUrlFor(p.Kind),
                         baseUrlEditable=p.Template==null || tmpl is {BaseUrlEditable:true} or {NeedsBaseUrl:true},
-                        maxRetries=p.MaxRetries,template=p.Template,
+                        maxRetries=p.MaxRetries,template=p.Template,suspended=p.Suspended,
                         hasCustomModels=p.Models!=null,
                         hasCatalogDefault=tmpl is {Models.Count:>0} || ModelCatalog.CatalogFor(p.Kind) is {Count:>0},
                         key=keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
@@ -167,7 +380,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                         {
                             id=p.Route+"/"+m.Id,model=m.Id,m.Name,m.Description,contextWindow=m.ContextTokens,
                             maxTokens=m.MaxOutputTokens,input=m.InputModalities,reasoningEfforts=m.ReasoningEfforts,
-                            defaultReasoningEffort=m.DefaultReasoningEffort,m.Recommended
+                            defaultReasoningEffort=m.DefaultReasoningEffort,m.Recommended,
+                            enabled=!p.DisabledModels.Contains(m.Id)
                         })
                     };
                 }),
@@ -233,7 +447,41 @@ internal sealed class ProviderHub : IAsyncDisposable
                         PersistKeys();
                         break;
                     case "default":
-                        Remember(request.Provider,request.Model,request.ReasoningEffort);
+                        if (request.Id!=null) Remember(request.Id,request.ReasoningEffort);
+                        else Remember(request.Provider,request.Model,request.ReasoningEffort);
+                        break;
+                    case "order":
+                        Persist(settings.WithOrder(request.Order ?? throw new DeskError("BAD_INPUT")));
+                        break;
+                    case "suspend":
+                    {
+                        Known(route);
+                        var node=(JsonObject)settings.Providers[route!]!.DeepClone();
+                        if (request.Enabled==true) node.Remove("suspended"); else node["suspended"]=true;
+                        Persist(settings.With(route!,node));
+                        break;
+                    }
+                    case "visibility":
+                    {
+                        // Models is the complete list of models that stay on offer.
+                        var all=ModelCatalog.CatalogFor(Known(route)).Select(m=>m.Id).ToArray();
+                        var wanted=request.Models ?? throw new DeskError("BAD_INPUT");
+                        if (wanted.Except(all).Any()) throw new DeskError("BAD_INPUT");
+                        var node=(JsonObject)settings.Providers[route!]!.DeepClone();
+                        var off=all.Except(wanted).ToArray();
+                        if (off.Length==0) node.Remove("disabledModels");
+                        else node["disabledModels"]=new JsonArray(off.Select(x=>(JsonNode)x).ToArray());
+                        Persist(settings.With(route!,node));
+                        break;
+                    }
+                    case "group":
+                        if (request.Group is not {ValueKind:JsonValueKind.Object} definition) throw new DeskError("BAD_INPUT");
+                        Persist(settings.WithGroup(ModelGroup.Parse(JsonNode.Parse(definition.GetRawText()))));
+                        break;
+                    case "removeGroup":
+                        if (settings.Group(request.Id)==null) throw new DeskError("BAD_INPUT");
+                        memories.Remove(request.Id!);
+                        Persist(settings.WithoutGroup(request.Id!));
                         break;
                     case "models":
                     {
@@ -246,8 +494,12 @@ internal sealed class ProviderHub : IAsyncDisposable
                             throw new DeskError("BAD_INPUT");
                         var node=(JsonObject)settings.Providers[route!]!.DeepClone();
                         node["models"]=new JsonArray(wanted.Select(id=>(JsonNode)Entry(known.GetValueOrDefault(id),id)).ToArray());
+                        var existingIds=current.Select(m=>m.Id).ToHashSet(StringComparer.Ordinal);
+                        var wantedSet=wanted.ToHashSet(StringComparer.Ordinal);
+                        var keptOff=profile.DisabledModels.Where(id=>existingIds.Contains(id) && wantedSet.Contains(id)).ToArray();
+                        if (keptOff.Length==0) node.Remove("disabledModels");
+                        else node["disabledModels"]=new JsonArray(keptOff.Select(x=>(JsonNode)x).ToArray());
                         Persist(settings.With(route!,node));
-                        discovered.Remove(route!);
                         break;
                     }
                     case "resetModels":
@@ -283,6 +535,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                 throw new DeskError("SETTINGS");
             }
             rejected=null;
+            if (request.Route!=null && request.Action is not ("visibility" or "discover" or "dismissDiscovery"))
+                Forget(request.Route,request.Action=="remove");
             return Describe();
         }
     }
@@ -320,10 +574,24 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     internal void Remember(string id)
     {
+        if (id.IndexOf('/')<=0 && !id.StartsWith(ModelGroup.Prefix,StringComparison.Ordinal)) return;
+        Remember(id,Default is { } d && d.Id==id ? d.ReasoningEffort : null);
+    }
+
+    internal void Remember(string id,string? effort)
+    {
+        if (id.StartsWith(ModelGroup.Prefix,StringComparison.Ordinal))
+            lock (gate)
+            {
+                var group=settings.Group(id[ModelGroup.Prefix.Length..]) ?? throw new DeskError("MODEL");
+                if (effort!=null && !ModelGroup.Efforts.Contains(effort)) throw new DeskError("UNSUPPORTED");
+                var next=new ModelSelection("",group.Id,effort);
+                if (next!=settings.Default) Persist(settings.WithDefault(next));
+                return;
+            }
         var slash=id.IndexOf('/');
-        if (slash<=0) return;
-        var keep=Default is { } d && d.Id==id ? d.ReasoningEffort : null;
-        Remember(id[..slash],id[(slash+1)..],keep);
+        if (slash<=0) throw new DeskError("MODEL");
+        Remember(id[..slash],id[(slash+1)..],effort);
     }
 
     private HttpRequestMessage Request(HttpMethod method,ProviderProfile profile,string url)
@@ -354,7 +622,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         return message;
     }
 
-    private static void CheckResponse(HttpResponseMessage response)
+    private void CheckResponse(HttpResponseMessage response)
     {
         if (response.StatusCode==HttpStatusCode.OK) return;
         var status=(int)response.StatusCode;
@@ -364,7 +632,7 @@ internal sealed class ProviderHub : IAsyncDisposable
             >=500=>"SERVER",_=>"MODEL_ERROR"
         };
         var delay=response.Headers.RetryAfter;
-        var after=delay?.Delta ?? delay?.Date-DateTimeOffset.UtcNow;
+        var after=delay?.Delta ?? delay?.Date-clock.GetUtcNow();
         // The provider rejected the request before generating anything (DSH normal retry classes).
         throw new ModelError(code,code is "RATE_LIMIT" or "SERVER" or "TIMEOUT",after);
     }
@@ -428,6 +696,21 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     internal async Task<Completion> SendAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
+        var id=call.Route.Route+"/"+call.Model.Id;
+        lock (gate) HealthOf(id).Running++;
+        ModelError? failure=new("INTERRUPTED");
+        try
+        {
+            var reply=await DeliverAsync(call,keyRevision,turn,display,token).ConfigureAwait(false);
+            failure=null;
+            return reply;
+        }
+        catch (ModelError e) { failure=e; throw; }
+        finally { Settle(id,failure); }
+    }
+
+    private async Task<Completion> DeliverAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
+    {
         Require(call.Route,keyRevision);
         var baseUrl=call.Route.EffectiveBaseUrl();
         var messages=call.Route.Api==Protocols.Messages;
@@ -471,18 +754,28 @@ internal sealed class ProviderHub : IAsyncDisposable
 }
 
 /// <summary>One catalogue model on one route, as the task driver sees it.</summary>
-internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDescriptor model,long keyRevision) : IModel
+internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDescriptor model,long keyRevision,
+    string? effort=null) : IModel
 {
     // Reserve the model's declared output, capped so a mis-declared catalogue cannot demand more than
     // the provider accepts; the task driver also needs this to fit beside the input (Fits).
     private int Reserve=>Math.Max(1,Math.Min(model.MaxOutputTokens,Math.Min(65_536,model.ContextTokens/2)));
     internal string Id=>route.Route+"/"+model.Id;
     internal string Route=>route.Route;
+    internal string RouteFingerprint=>route.Fingerprint;
+    internal long KeyRevision=>keyRevision;
     internal string ModelId=>model.Id;
     internal string ProviderLabel=>route.Label;
     internal ModelDescriptor Descriptor=>model;
     internal string KeyState=>hub.KeyState(route);
-    internal bool SupportsEffort(string effort)=>model.ReasoningEfforts.Contains(effort);
+    internal bool SupportsEffort(string level)=>model.ReasoningEfforts.Contains(level);
+    /// <summary>The conversation's level, then the saved default for this model, then the model's own.</summary>
+    internal string? Effort=>effort switch
+    {
+        null=>hub.EffortFor(Id,model),
+        ""=>model.DefaultReasoningEffort,
+        _=>ModelGroup.Nearest(effort,model.ReasoningEfforts) ?? model.DefaultReasoningEffort
+    };
 
     public ModelProfile Profile=>new(Id,model.Name+" · "+route.Label,route.Label+" · "+route.EffectiveBaseUrl().AbsoluteUri,
         true,model.ContextTokens,Reserve,true,Math.Max(0,model.ContextTokens-Reserve),true);
@@ -491,7 +784,7 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     public void Check(string session,string? task)=>hub.Require(route,keyRevision);
 
     internal WireCall Call()=>new(route,model,ModelCatalog.WireId(route,model.Id),route.ResolveCompat(model.Id),
-        hub.EffortFor(Id,model),Reserve);
+        Effort,Reserve);
 
     public int Measure(Turn turn)
     {

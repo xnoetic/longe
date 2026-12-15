@@ -43,8 +43,8 @@ python3 -B build/workbench_evidence.py
 | F-1 管理 | [安装和重装](../tests/Longe.Host.Tests/WorkbenchUpgradeTests.cs)，[双入口与撤权](../tests/browser/workbench.test.mjs) | 实机未验证，见下方 T18 |
 | F-2 持续工作 | [任务驱动](../runtime/workbench/Longe.Agent/TaskDriver.cs)、[换模与长会话](../tests/Longe.Agent.Tests/ContextTests.cs) | 三条百轮对话，每 20 轮重连。真实模型另验 |
 | F-3 边界 | [材料](../runtime/workbench/Longe.Agent/ProjectFiles.cs)、[文档](../tests/Longe.Agent.Tests/DocumentTests.cs) | 对比文件字节、旧代次、审批顺序、撤权与受限信息。外部进程、文件系统持久性仍受平台能力限制 |
-| F-4 可恢复 | [240 组次序](../tests/Longe.Agent.Tests/OrderingTests.cs)、[11 处进程中断](../tests/Longe.Agent.Tests/CrashTests.cs)、[请求收尾](../tests/Longe.Agent.Tests/AttemptTests.cs) | 两次冷恢复不得重复发布。未知结果只按原号查，不凭内容相同断言成功 |
-| F-5 可复核 | [模型与回放](../formal/README.md)、[来源与 A01–A14](workbench-reference.md)、[证据校验](../build/workbench_evidence.py) | 636 条工作台向量、288 条驱动向量与 429 条 Host 向量（含 D-27 的 24 个启动组合）分列。模型仅覆盖声明的性质，不证明操作系统原语 |
+| F-4 可恢复 | [240 组次序](../tests/Longe.Agent.Tests/OrderingTests.cs)、[11 处进程中断](../tests/Longe.Agent.Tests/CrashTests.cs)、[请求收尾](../tests/Longe.Agent.Tests/AttemptTests.cs)、[Harness 协议回归](../tests/Longe.Agent.Tests/HarnessProtocolTests.cs) | 两次冷恢复不得重复发布。未知结果只按原号查，不凭内容相同断言成功；回合账本、执行资源游标、授权来源、能力快照与单回合检查点覆盖 C/R/A/D/K 竞态向量 |
+| F-5 可复核 | [模型与回放](../formal/README.md)、[来源与 A01–A14](workbench-reference.md)、[证据校验](../build/workbench_evidence.py) | 636 条工作台向量、288 条驱动向量、604 条 Harness 协议向量与 429 条 Host 向量（含 D-27 的 24 个启动组合）分列。模型仅覆盖声明的性质，不证明操作系统原语 |
 
 ## 联网模型另行验收
 
@@ -60,7 +60,7 @@ python3 -B build/workbench_evidence.py
 - G0 回环校验覆盖目录、用量及推理的 User-Agent 和 x-opencode-session。每个出口另有缺头反例。会话重开同号，新会话换号。用户还须核实实际目录、计量与额度。候选 A 为 `deepseek-v4.1-flash`，B 为 `glm-5.3-flash`。公共目录无法证明账户可用。
 - 先确认 [Use balance](https://opencode.ai/docs/console/go/#usage-beyond-limits) 已关闭，再核对 5 小时、周、月三个窗口。额外余额支付上限为零。当前开发版要求每项任务单独确认。累计套餐上限最多 1 个百分点，可再降低。首笔至多 2,560 token。确认输出包含推理、缓存与计量口径后才能继续。
 - 全批最多 18 个作业，90 次推理，输入 659,456 和输出 164,864 合计 824,320 token。并发 1，验收禁用自动重试。G3 的 A 转 B 使用同一作业的 6 次总限额。达到任一核准上限的 80% 时暂停复核。未知计量保留预留，截断不自动扩额，限额、权限或路由异常立即停止。日常模式另行计数，最多 12 项，每项含重试最多 6 次，共用本机套餐上限。
-- 每笔核对「导出用量记录」与服务端用量。另在本机记录候选摘要、场景、种子、批准与文件摘要、工具次数、故障类型、费用前后差异。记录通过数与计划总数，不删除失败。缺原始计量、无法合并跨设备账本或无法确认余额设置时不进入下一批。没有最终用量的请求可在「模型 → 管理模型提供方 → OpenCode Go 计量验收」里逐条按预留额计入。这只解除暂停，不算该阶段通过，所占的作业名额也不退回。
+- 每笔核对「导出用量记录」与服务端用量。另在本机记录候选摘要、场景、种子、批准与文件摘要、工具次数、故障类型、费用前后差异。记录通过数与计划总数，不删除失败。缺原始计量、无法合并跨设备账本或无法确认余额设置时不进入下一批。没有最终用量的请求可在「模型提供方 → OpenCode Go 计量验收」里逐条按预留额计入。这只解除暂停，不算该阶段通过，所占的作业名额也不退回。
 
 ## T18 与放行边界
 

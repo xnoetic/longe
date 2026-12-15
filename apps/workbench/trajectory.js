@@ -286,6 +286,10 @@ function inspectRow(row){
       display(title,item,title+' JSON')
     }
     display('Schema',schema||'未记录工具定义','Schema')
+    if(isProjectTool(row.name)){
+      const box=node('div',null,'callOutput')
+      summary.push(row.result?button('查看内容',()=>loadOutput(row,box),'outline'):node('p','尚无结果','secondary'),box)
+    }
     if(row.name==='read_material'){
       const id=row.sources?.[0]?.id
       if(state.sources.some(m=>m.id===id))summary.push(button('查看已授权的原文',()=>present('material',id),'outline'))

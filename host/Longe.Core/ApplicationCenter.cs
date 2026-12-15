@@ -45,6 +45,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     // R-10. Voided first installs, which have no journal yet. Guarded by `creation`. The seal and
     // trial stamp an install needs are bound to `previewSecret`, so this process is their lifetime.
     private readonly Dictionary<(string Key,string RequestId),Receipt> voidedInstalls = new();
+    private readonly ViewRegistry views = new();
     private readonly string directory = Path.Combine(home,"applications");
     private bool legacy;
     private bool unavailable;
@@ -155,12 +156,28 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             slot.Handle = null;
         }
         slot.Problem = null;
-        if (!live) return;
-        try { slot.Handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active()); }
+        if (!live)
+        {
+            var reason = current.State switch
+            {
+                "disabled" => "disabled",
+                "removed" => "uninstalled",
+                "repair" => "damaged",
+                _ => "generation_changed"
+            };
+            views.RevokeApp(key, null, reason);
+            return;
+        }
+        try
+        {
+            slot.Handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active());
+            views.RevokeApp(key, current.Generation!.Value, "generation_changed");
+        }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             // Keep the confirmed journal; do not report a missing provider as a running application.
             slot.Problem = "NOT_READY";
+            views.RevokeApp(key, null, "not_ready");
         }
     }
 
@@ -403,8 +420,94 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         finally { slot.Gate.Release(); }
     }
 
+    // S-10 / R-15. Host-issued view identity bound to (app, workspace, object, generation).
+    // Never stores user drafts, message text, file paths or credentials.
+    private long? LiveGeneration(string key)
+    {
+        if (unavailable || !IsKey(key) || !slots.TryGetValue(key, out var slot)) return null;
+        try
+        {
+            var state = slot.Service.State();
+            return CurrentLease(key, slot, state)?.Info.Generation;
+        }
+        catch (Exception error) when (BadFile(error) || error is HostError) { return null; }
+    }
+
+    public ViewSummary RegisterView(ViewOpenRequest request)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        if (request == null || string.IsNullOrWhiteSpace(request.AppKey) ||
+            string.IsNullOrWhiteSpace(request.ObjectKind) || string.IsNullOrWhiteSpace(request.ObjectId))
+            throw new HostError("BAD_INPUT", 400);
+        if (request.ObjectKind == "tutorial")
+        {
+            if (request.AppKey != ViewRegistry.TutorialAppKey || !string.IsNullOrEmpty(request.Workspace))
+                throw new HostError("BAD_INPUT", 400);
+            return views.Register(ViewRegistry.TutorialAppKey, "Longe 帮助与教程", "tutorial",
+                request.ObjectId, "", 0, request.Gap);
+        }
+        if (!IsKey(request.AppKey)) throw new HostError("BAD_INPUT", 400);
+        var slot = Resolve(request.AppKey);
+        var state = slot.Service.Describe(out var meta);
+        var lease = CurrentLease(request.AppKey, slot, state) ?? throw new HostError("NO_APP");
+        if (request.ObjectKind == "application")
+        {
+            if (request.ObjectId != request.AppKey || !string.IsNullOrEmpty(request.Workspace))
+                throw new HostError("BAD_INPUT", 400);
+        }
+        else if (request.ObjectKind is "session" or "tools" or "review")
+        {
+            if (!lease.Capabilities.Contains("sessions@1")) throw new HostError("DENIED", 403);
+        }
+        else throw new HostError("BAD_INPUT", 400);
+        var name = meta?.Name ?? slot.Label.Name;
+        return views.Register(request.AppKey, name, request.ObjectKind, request.ObjectId,
+            request.Workspace ?? "", lease.Info.Generation);
+    }
+
+    public ViewSummary AttachView(string viewId)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        var (view, outcome) = views.Attach(viewId, LiveGeneration);
+        return outcome switch
+        {
+            ViewOutcome.Accepted or ViewOutcome.AlreadyActive => view,
+            ViewOutcome.StaleRevoked => throw new HostError("STALE"),
+            ViewOutcome.DeniedClosed => throw new HostError("NO_VIEW", 410),
+            ViewOutcome.DeniedRevoked => throw new HostError("DENIED", 403),
+            _ => throw new HostError("DENIED", 403)
+        };
+    }
+
+    public ViewSummary VerifyView(string viewId)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        var (view, outcome) = views.Check(viewId, LiveGeneration);
+        return outcome switch
+        {
+            ViewOutcome.Accepted => view,
+            ViewOutcome.DeniedNotAttached => throw new HostError("DENIED", 403),
+            ViewOutcome.StaleRevoked => throw new HostError("STALE"),
+            ViewOutcome.DeniedClosed => throw new HostError("NO_VIEW", 410),
+            ViewOutcome.DeniedRevoked => throw new HostError("DENIED", 403),
+            _ => throw new HostError("DENIED", 403)
+        };
+    }
+
+    public ViewSummary CloseView(string viewId, string? reason = null)
+    {
+        var (view, _) = views.Close(viewId, reason ?? "window_closed");
+        return view;
+    }
+
+    public ViewSummary GetView(string viewId) =>
+        views.Get(viewId) ?? throw new HostError("NO_VIEW", 404);
+
+    public ViewsSnapshot Views() => views.Snapshot();
+
     public async ValueTask DisposeAsync()
     {
+        views.RevokeAll("shutdown");
         foreach (var slot in slots.Values)
         {
             await CloseServices(slot);
