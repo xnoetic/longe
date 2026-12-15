@@ -11,7 +11,7 @@ internal sealed class LocalAccess
     private readonly byte[] owner;
     private readonly TimeProvider clock;
     private readonly Lock sync = new();
-    private readonly Dictionary<string, DateTimeOffset> tickets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (DateTimeOffset Expires, string? ViewId)> tickets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> sessions = new(StringComparer.Ordinal);
 
     public string Instance { get; } = Guid.NewGuid().ToString("N");
@@ -46,7 +46,22 @@ internal sealed class LocalAccess
 
     public string? Issue()
     {
-        lock (sync) return Add(tickets, TimeSpan.FromMinutes(1));
+        lock (sync) return AddTicket(TimeSpan.FromMinutes(1), null);
+    }
+
+    public string? IssueForView(string viewId)
+    {
+        lock (sync) return AddTicket(TimeSpan.FromMinutes(1), viewId);
+    }
+
+    public void RevokeViewTickets(string viewId)
+    {
+        lock (sync)
+        {
+            foreach (var key in tickets.Where(p => string.Equals(p.Value.ViewId, viewId, StringComparison.Ordinal))
+                         .Select(p => p.Key).ToArray())
+                tickets.Remove(key);
+        }
     }
 
     public string? Exchange(string? ticket)
@@ -54,9 +69,20 @@ internal sealed class LocalAccess
         if (!IsSecret(ticket)) return null;
         lock (sync)
         {
-            if (!tickets.Remove(ticket!, out var expires) || clock.GetUtcNow() >= expires) return null;
+            if (!tickets.Remove(ticket!, out var entry) || clock.GetUtcNow() >= entry.Expires) return null;
             return Add(sessions, TimeSpan.FromHours(8));
         }
+    }
+
+    private string? AddTicket(TimeSpan ttl, string? viewId)
+    {
+        var now = clock.GetUtcNow();
+        foreach (var key in tickets.Where(p => p.Value.Expires <= now).Select(p => p.Key).ToArray())
+            tickets.Remove(key);
+        if (tickets.Count >= 256) return null;
+        var token = DevelopmentProfile.Secret();
+        tickets.Add(token, (now + ttl, viewId));
+        return token;
     }
 
     private string? Add(Dictionary<string, DateTimeOffset> map, TimeSpan ttl)

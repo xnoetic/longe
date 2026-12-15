@@ -163,6 +163,7 @@ internal static class LocalServer
             ("/brand/day-orb.svg", "brand/day-orb.svg", "image/svg+xml"),
             ("/mark.svg", "mark.svg", "image/svg+xml"),
             ("/connection.js", "connection.js", "text/javascript; charset=utf-8"),
+            ("/detached.js", "detached.js", "text/javascript; charset=utf-8"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
             ("/workspace.js", "workspace.js", "text/javascript; charset=utf-8"),
             ("/season.js", "season.js", "text/javascript; charset=utf-8"),
