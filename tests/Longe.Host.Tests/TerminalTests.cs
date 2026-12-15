@@ -137,6 +137,23 @@ public sealed class TerminalTests : IAsyncLifetime
         finally { bystander.Kill(); }
     }
 
+    // The owner decided on 2026-12-15: nothing outlives its shell, also with nohup.
+    [Fact]
+    public async Task S45_LeavingTheShellEndsWhatNohupKept()
+    {
+        await using var window=new TerminalWindow(hub);
+        var view=hub.Open(window.Client,Shell("bash").Path,folder,80,24);
+        window.Type(view.Id,"nohup sleep 304 >/dev/null 2>&1 & echo kept:$!\r");
+        await window.Sees(view.Id,"kept:\\d+");
+        var pid=int.Parse(Regex.Match(window.Text(view.Id),"kept:(\\d+)").Groups[1].Value);
+        Assert.True(Alive(pid));
+        // Some shells first warn about running jobs. A second exit then leaves.
+        window.Type(view.Id,"exit 0\rexit 0\r");
+        await TerminalWindow.Until(()=>window.Terminals.Single().State=="exited","exit");
+        await TerminalWindow.Until(()=>!Alive(pid),"the nohup command to end");
+        Assert.Equal(view.Id,window.Terminals.Single().Id);
+    }
+
     [Fact]
     public async Task S45_StoppingTheHostEndsEveryTerminalAndItsPrivateFiles()
     {
