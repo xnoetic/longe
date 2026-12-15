@@ -38,7 +38,7 @@ function node(name,text,cls){
 const call=(operation,value)=>Longe.service(operation,value)
 let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
 let pending,presenting,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
-let showTutorial=Longe.showTutorial,creating,listed
+let showTutorial=Longe.showTutorial,creating,listed,watching
 function guard(action){return async(...args)=>{try{await action(...args)}catch(e){if(!aborted)alertBox(msg(e))}}}
 function click(name,action){$(name).onclick=guard(action)}
 function alertBox(text,label,action){
@@ -175,6 +175,9 @@ async function list() {
     $('projectLabel').textContent=projectTitle(state)
     if(!state.archived)$('project').textContent=projectTitle(state)
   }
+  // A task left running in another conversation still reports its progress to the rail.
+  clearTimeout(watching)
+  if(!aborted&&sessions.some(r=>r.busy&&r.session!==session))watching=setTimeout(()=>list().catch(()=>{}),2000)
   return sessions
 }
 async function ensureSession() {
@@ -220,7 +223,7 @@ function sync(initial){
       version=state.draftVersion
     }
     render()
-    const change=[session,state.title,state.busy,state.draftVersion,state.project,state.readOnly,state.archived,state.pinned].join('/')
+    const change=[session,state.title,state.busy,state.pending,state.draftVersion,state.project,state.readOnly,state.archived,state.pinned].join('/')
     if(listed!==change){
       await list()
       listed=change
@@ -400,8 +403,11 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     $('switcher').close()
     hide()
     pinned=true
-    if(empty)blank()
-    else {
+    if(empty){
+      blank()
+      // Nothing polls an unsent page. Keep watching what still runs elsewhere.
+      guard(list)()
+    }else{
       await fresh(preview)
       pending=await call('pending',{session})
       if(pending)unsure()
@@ -414,7 +420,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     if(!showTutorial&&state?.tutorial&&!pending&&!conflict&&!dirty&&!aborted){
       queuedOpen=null
       await resumeWork()
-    }else if(queuedOpen&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+    }else if(queuedOpen&&!starting&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
       const replay=queuedOpen
       queuedOpen=null
       await workspaceAction(replay)
@@ -505,7 +511,8 @@ click('clearMethod',()=>{pickMethod(null);input.focus({preventScroll:true})})
 click('latest',latest)
 click('hideError',hide)
 click('send',send)
-click('stop',async()=>{await call('stop',{session,task:state.task});await fresh()})
+async function stopTask(){hideToast();await call('stop',{session,task:state.task});await fresh()}
+click('stop',stopTask)
 click('compact',compact)
 async function compact(){
   if(!session||!state.hasTurns)throw Error('NO_SAVING')
@@ -518,6 +525,7 @@ Longe.signal.addEventListener('abort',()=>{
   aborted=true
   queuedOpen=null
   clearTimeout(timer)
+  clearTimeout(watching)
   clearTimeout(saveTimer)
   if($('switcher').open)$('switcher').close()
   if($('designer').open)$('designer').close()
@@ -541,7 +549,7 @@ async function boot(){
     const replay=queuedOpen
     queuedOpen=null
     await workspaceAction(replay)
-  }else if(Longe.startNew)await choose()
+  }else if(Longe.startNew)await startSession()
   else if(recent)await choose(recent.session)
   else {blank();input.focus({preventScroll:true})}
 }

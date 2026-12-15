@@ -131,8 +131,11 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #rail #projects .nested { margin-bottom:8px }
 #rail #projects .sessionRow { position:relative }
 #rail #projects .sessionRow:has([aria-current=page]),#rail #projects button[aria-pressed=true],
-#rail #projects button.blankSession { background:var(--active);font-weight:var(--medium) }
-#rail #projects :is(.session,.blankSession) { padding:0 10px 0 28px;gap:8px;font-weight:inherit }
+#rail #projects button.blankSession[aria-current=page] { background:var(--active);font-weight:var(--medium) }
+#rail #projects .session { padding:0 10px 0 28px;gap:8px;font-weight:inherit }
+#rail #projects .blankSession { padding:0 10px 0 calc(var(--row-pad,28px) + var(--indent,0px));gap:8px;font-weight:inherit;border-radius:var(--r);margin-bottom:2px }
+#rail #projects .blankSession:not([aria-current=page]):hover { background:var(--hover) }
+#rail #projects .single { --row-pad:10px }
 #rail #projects .single .session { padding-left:10px }
 #rail #projects .session:is(:hover,[aria-current]) { background:transparent }
 #rail #projects .session .truncate { flex:1 }
@@ -140,6 +143,16 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #rail #projects .unread ~ .truncate { font-weight:var(--strong) }
 #rail #projects .session svg { color:var(--muted);width:13px;height:13px }
 #rail #projects .session small { color:var(--muted);font-size:var(--small);font-variant-numeric:tabular-nums;white-space:nowrap }
+#rail #projects .session small.waiting { color:var(--red);font-weight:var(--strong) }
+#rail #projects .session small.active { color:var(--ink);font-weight:var(--medium) }
+#rail #projects .blankSession { width:100%;justify-content:flex-start }
+#rail #projects .blankSession small { margin-left:auto;color:var(--muted);font-size:var(--small) }
+#rail #projects .moreSessions { width:100%;justify-content:flex-start;color:var(--muted);font-size:var(--small);min-height:28px;
+  padding-inline:calc(var(--row-pad,28px) + var(--indent,0px)) 10px }
+#rail #projects .dragging { opacity:.45 }
+#rail #projects [data-drop=before] { box-shadow:inset 0 2px var(--red) }
+#rail #projects [data-drop=after] { box-shadow:inset 0 -2px var(--red) }
+#rail #projects .emptyNav button { color:var(--red);font-size:var(--ui);min-height:28px;padding:0 6px }
 #rail #projects .emptyNav { font-size:var(--ui);color:var(--muted);padding:8px 8px }
 #projects button:focus-visible,#newSession:focus-visible { outline-offset:-2px }
 #rail #projects #projectMenu { right:auto;width:min(215px,calc(100vw - 16px));max-height:calc(100dvh - 16px);
@@ -154,13 +167,16 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
   #rail #projects :is(.sessionRow,.projectHead):not(:hover):not(:focus-within) .icon { opacity:0 }
 }
 @media(pointer:coarse){
+  #rail #projects { --row-pad:16px }
   #rail #projects button { min-height:42px }
   #rail #projects button.icon { width:42px }
   #rail #projects .session { padding-left:16px }
 }
 @container nav (max-width:214px){
+  #rail #projects .navItems { --row-pad:4px }
   #rail #projects button.icon { width:30px }
   #rail #projects .projectName,#rail #projects .session { padding-left:4px;gap:3px }
+  #rail #projects .blankSession { gap:3px }
   #rail #projects .navBatch button { padding-inline:3px }
 }
 #openApps { color:var(--muted);gap:7px;min-width:44px;padding:0 10px;font-size:var(--label) }
@@ -617,7 +633,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
       background-color:color-mix(in srgb,var(--paper) 84%,transparent);
       box-shadow:inset -1px 0 0 var(--line),var(--pop)
     }
-    .withWorkbench #rail #projects :is(.sessionRow:has([aria-current=page]),button.blankSession) {
+    .withWorkbench #rail #projects :is(.sessionRow:has([aria-current=page]),button.blankSession[aria-current=page]) {
       background:var(--card);box-shadow:var(--shadow-chip)
     }
     .withWorkbench #rail #projects .sessionRow:has([aria-current=page]) .session { background:transparent }
