@@ -1,4 +1,4 @@
-/* W05/W06/W07 + D-30. Confirmation is visually and structurally outside the app iframe. */
+/* W05/W06/W07 + D-31. Confirmation is visually and structurally outside the app iframe. */
 .bundleActions,.ownerRow,.ownerActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bundleActions {justify-content:center}
 .ownerSheet {
@@ -28,8 +28,38 @@
 .ownerCheck {display:flex;align-items:flex-start;gap:12px;padding:8px 0;font-size:var(--label);cursor:pointer;overflow-wrap:anywhere}
 .ownerCheck input {width:16px;height:16px;margin:4px 0 0;accent-color:var(--green);flex:none}
 .ownerCheck span {white-space:pre-wrap;word-break:break-word;min-width:0;overflow-wrap:anywhere}
-.ownerBody section {border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px 16px;background:var(--paper)}
-.ownerLines {max-height:240px;overflow:auto;margin-top:8px}
+.ownerBody section {border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px 16px;background:var(--paper);display:flex;flex-direction:column;gap:8px}
+/* D-30. Model providers sit in the same paper panels as the other owner decisions. */
+.ownerBody details.ownerProvider {border:1px solid var(--line);border-radius:var(--radius);padding:0 16px;background:var(--paper)}
+.ownerBody details.ownerProvider[open] {padding-bottom:16px}
+.ownerBody details.ownerProvider>summary {gap:8px;padding:4px 0}
+.ownerProviderBody {display:flex;flex-direction:column;gap:12px;padding-top:12px;border-top:1px solid var(--line)}
+.ownerProviderTitle {display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;flex:1}
+.ownerProviderTitle strong {font-weight:var(--strong);overflow-wrap:anywhere}
+.ownerProviderMeta {font-size:var(--small);font-weight:var(--normal);color:var(--muted);font-variant-numeric:tabular-nums}
+.ownerBadge {display:inline-flex;align-items:center;font-size:var(--small);font-weight:var(--medium);padding:2px 8px;border-radius:999px;line-height:1.35;white-space:nowrap}
+.ownerBadge.ok {background:var(--sage);color:var(--green)}
+.ownerBadge.warn {background:var(--caution);color:var(--amber)}
+.ownerBadge.rec {background:var(--soft);color:var(--ink)}
+.ownerNotice {padding:12px 16px;border:1px solid transparent;border-radius:10px;font-size:var(--label);display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere}
+.ownerNotice p {color:inherit;margin:0}
+.ownerNotice.ok {background:var(--sage);color:var(--green);border-color:color-mix(in srgb,var(--green) 18%,transparent)}
+.ownerNotice.warn {background:var(--caution);color:var(--amber);border-color:color-mix(in srgb,var(--amber) 18%,transparent)}
+.ownerMetaCard {background:var(--soft);border-radius:var(--radius);padding:12px 16px;display:flex;flex-direction:column;gap:4px;font-variant-numeric:tabular-nums}
+.ownerMetaCard p {margin:0;color:var(--ink)}
+.ownerBody :is(.ownerSub,.ownerMetaCard .ownerSub) {color:var(--muted);font-size:var(--ui)}
+.ownerModelList {list-style:none;margin:0;padding:0;max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--card,var(--paper))}
+.ownerModelRow {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.ownerModelRow:last-child {border-bottom:0}
+.ownerModelMain {display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.ownerModelName {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--label);font-weight:var(--medium);overflow-wrap:anywhere}
+.ownerModelSpec {font-size:var(--small);color:var(--muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ownerModelRow button.mini {min-height:44px;padding:0 12px;font-size:var(--ui);color:var(--muted);flex:none}
+.ownerModelRow button.mini:not(:disabled):hover {color:var(--red);background:var(--rose)}
+.ownerSubDetails {border-top:1px solid var(--line);padding-top:4px}
+.ownerSubDetails>summary {font-size:var(--label);color:var(--muted)}
+.ownerSubStack {display:flex;flex-direction:column;gap:12px;padding-top:8px}
+.ownerLines {max-height:240px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:var(--r);padding:4px 12px;background:var(--card,var(--paper))}
 .ownerLines label:hover {background:var(--soft);border-radius:6px}
 .ownerSheet pre {font-family:inherit;font-size:.9375rem;line-height:1.75;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;margin:0}
 .ownerSheet .before {background:var(--diff-before,#fbf1ef);border-color:color-mix(in srgb,var(--red) 22%,var(--line))}

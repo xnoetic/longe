@@ -26,6 +26,8 @@ internal interface IModel
 {
     ModelProfile Profile { get; }
     bool AllowRetry => true;
+    /// <summary>R-9. Normal mode only: at most five automatic retries.</summary>
+    int MaxRetries => 5;
     void Check(string session,string? task) { }
     void Preflight(Turn turn) { }
     int Measure(Turn turn) => Wire.Utf8.GetByteCount(Wire.Text(turn));
