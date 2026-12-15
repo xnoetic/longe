@@ -1,6 +1,6 @@
 // D-27 / D-28. The host owns the rail. The app flushes its own draft and
 // validates the version before changing selection or session metadata.
-let directory=[],forking=false,queuedOpen=null
+let directory=[],forking=false,queuedOpen=null,starting=false
 function modal(title,content,label,action){
   const dialog=$('organizer')
   $('organizerTitle').textContent=title
@@ -60,6 +60,35 @@ async function editSession(action,fields={}){
   await call('organize',{session,expected,action,...fields})
   await fresh();await list()
 }
+// R-12, D-33. One unsent conversation per project is enough. Starting again returns to
+// it, with its draft, instead of leaving another empty row behind.
+async function startSession({projectSession,clean=false,carry=false}={}){
+  if(starting||sending||opening||aborted||composing)return
+  starting=true
+  try{
+    await flush()
+    if(dirty||conflict||pending){if(pending)unsure();return}
+    const rows=await list()
+    const workspace=projectSession?rows.find(r=>r.session===projectSession)?.workspace:''
+    if(projectSession&&!workspace)throw Error('STALE')
+    const unsent=!!state&&!state.tutorial&&!state.hasTurns&&!state.readOnly
+    if(unsent&&(state.workspace||'')===workspace&&!(clean&&input.value)){
+      input.focus({preventScroll:true})
+      return
+    }
+    const spare=rows.find(r=>r.blank&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
+    const from=carry&&unsent&&session&&input.value&&!spare?.hasDraft?{session,version,text:input.value}:null
+    if(spare)await choose(spare.session)
+    else await choose(null,projectSession?{projectSession}:{empty:true})
+    if(from&&session!==from.session&&!input.value){
+      // Keep the original until the new place has saved the same text.
+      input.value=from.text
+      queueSave()
+      await flush()
+      if(!dirty&&!conflict)await call('draft',{session:from.session,version:from.version,text:''})
+    }else if(spare?.hasDraft&&session===spare.session)toast('已找回这里未发送的草稿')
+  }finally{starting=false}
+}
 async function forkSession(parent,through){
   const active=parent===session
   if(forking||sending||pending||opening||aborted)return
@@ -88,7 +117,11 @@ async function changeSession(selection){
   const commit=async(text,expected=row.seq)=>{
     await call('organize',{session:row.session,expected,action:verb,text})
     await list()
-    if(verb==='archive'&&row.session===session)await resumeWork()
+    if(verb==='archive'){
+      const active=row.session===session
+      if(active)await resumeWork()
+      toast(row.busy?'已停止并归档':'会话已归档','撤销',()=>undoArchive(row.session,active))
+    }
     else if(verb==='restore')await choose(row.session)
     else if(row.session===session||verb==='projectName')await fresh()
   }
@@ -118,8 +151,15 @@ async function changeSession(selection){
     })
   }else await commit()
 }
+async function undoArchive(target,reopen){
+  const row=(await list()).find(r=>r.session===target)
+  if(!row?.archived)return
+  await call('organize',{session:target,expected:row.seq,action:'restore'})
+  await list()
+  if(reopen)await choose(target)
+}
 async function addProject(forceNew=false){
-  if(forceNew&&(state?.bound||state?.hasTurns||input.value||state?.tutorial))await choose()
+  if(forceNew&&(state?.bound||state?.hasTurns||input.value||state?.tutorial))await startSession({clean:true})
   if(state?.bound||state?.tutorial||pending||conflict||opening)return
   return present('project')
 }
@@ -136,7 +176,7 @@ async function batchChange({verb,sessions}) {
   await flush()
   if(dirty||conflict)return
   const targets=(await list()).filter(row=>sessions.includes(row.session))
-  if(targets.length!==sessions.length||targets.some(s=>s.busy||s.orphan||s.readOnly||s.tutorial||
+  if(targets.length!==sessions.length||targets.some(s=>s.busy||s.blank||s.orphan||s.readOnly||s.tutorial||
     !!s.archived!==(verb==='restore')))throw Error('STALE')
   const names=node('ul')
   for(const row of targets)names.append(node('li',row.title||'新会话'))
@@ -166,10 +206,10 @@ async function projectMenu(){
     const name=projectTitle(row)
     const clash=unique.filter(t=>projectTitle(t)===name).length>1
     return [name+(clash?' · '+row.workspace.slice(0,6):''),
-      ()=>row.workspace===state.workspace?openPanel('files'):choose(null,{projectSession:row.session}),row.workspace===state.workspace]
+      ()=>row.workspace===state.workspace?openPanel('files'):startSession({projectSession:row.session,carry:true}),row.workspace===state.workspace]
   })
   pop($('chooseProject'),[
-    ['对话',()=>state.bound?choose():input.focus(),!state.bound],...options,
+    ['对话',()=>state.bound?startSession({carry:true}):input.focus(),!state.bound],...options,
     ['添加项目…',()=>addProject(true)],['选择材料…',()=>present('materials')]
   ])
 }
@@ -185,7 +225,12 @@ async function workspaceAction(selection){
   }
   if(selection.action==='compose')return state?.tutorial?resumeWork():input.focus()
   if(selection.action==='batch')return batchChange(selection)
-  if(selection.action==='manage')return changeSession(selection)
+  if(selection.action==='command')return runCommand(selection.name)
+  if(selection.action==='manage'){
+    // A double click opens the row first. Rename it once that switch has finished.
+    if(opening){queuedOpen=selection;return}
+    return changeSession(selection)
+  }
   if(selection.action==='addProject')return addProject(true)
   if(selection.action==='open'){
     if(opening){ queuedOpen=selection; return }
@@ -195,21 +240,22 @@ async function workspaceAction(selection){
       await changeSession({...selection,verb:'read'})
     return
   }
-  if(selection.action==='new')await choose(null,{projectSession:selection.projectSession})
+  if(selection.action==='new')await startSession({projectSession:selection.projectSession})
 }
 function sessionOptions(){
-  const can=session&&!state.readOnly
+  const can=session&&!state.readOnly,sent=can&&(state.hasTurns||state.tutorial)
   const change=verb=>changeSession({session,verb})
   pop($('more'),[
     state.archived&&['恢复会话',()=>change('restore')],
-    can&&['重命名会话',()=>change('rename')],
-    can&&[state.pinned?'取消置顶':'置顶会话',()=>change(state.pinned?'unpin':'pin')],
+    sent&&['重命名会话',()=>change('rename')],
+    sent&&[state.pinned?'取消置顶':'置顶会话',()=>change(state.pinned?'unpin':'pin')],
     can&&state.hasTurns&&['分叉会话',()=>forkSession(session)],
     session&&['下载会话日志',()=>present('export')],
     can&&['反馈',feedback],
-    can&&!state.tutorial&&['归档会话',()=>change('archive')],
+    sent&&!state.tutorial&&['归档会话',()=>change('archive')],
     ['会话详情',()=>openPanel('info')],['文件',()=>openPanel('files')],['交付物',()=>openPanel('results')],
-    ['编辑能力',()=>present('editor')]
+    ['编辑能力',()=>present('editor')],
+    ['快捷键',()=>runCommand('help')]
   ])
 }
 function feedback(){
@@ -221,4 +267,39 @@ function feedback(){
     toast('已保存到本机会话')
   })
   area.focus()
+}
+// D-33. The same session commands and web key positions as the classic workbench.
+// The host sends a name when the rail has the focus. Keys are matched by position,
+// because Option changes the typed character on macOS.
+const shortcuts=[
+  ['new','KeyN','alt','新建会话'],['search','KeyK','alt','搜索会话'],['add','KeyO','alt','添加项目'],
+  ['rename','KeyG','alt','重命名会话'],['fork','KeyF','shift','分叉会话'],['archive','KeyA','alt','归档会话'],
+  ['help','Slash','','查看快捷键']
+]
+const apple=/Mac|iPhone|iPad/.test(navigator.platform)
+function commandFor(e){
+  if(!(apple?e.metaKey&&!e.ctrlKey:e.ctrlKey&&!e.metaKey)||e.repeat||e.isComposing)return
+  const extra=e.altKey&&e.shiftKey?'both':e.altKey?'alt':e.shiftKey?'shift':''
+  return shortcuts.find(([,code,with_])=>code===e.code&&with_===extra)?.[0]
+}
+async function runCommand(name){
+  if(aborted||!state)return
+  if(name==='new')return startSession()
+  if(name==='add')return addProject(true)
+  if(name==='search')return Longe.rail?.('search')
+  if(name==='help'){
+    const key=(code,extra)=>(apple?'⌘ ':'Ctrl ')+({alt:apple?'⌥ ':'Alt ',shift:apple?'⇧ ':'Shift '}[extra]||'')+
+      (code==='Slash'?'/':code.slice(3))
+    const rows=[...shortcuts.map(([,code,extra,label])=>[label,key(code,extra)]),
+      ['发送消息','Enter'],['换行',(apple?'⇧ ':'Shift ')+'Enter'],['停止当前任务','Esc Esc']]
+    return modal('快捷键',rows.map(([label,keys])=>{
+      const line=node('div',null,'keyRow')
+      line.append(node('span',label),node('kbd',keys))
+      return line
+    }),null)
+  }
+  if(!session||state.readOnly||!state.hasTurns)return toast('当前会话还没有发送过消息')
+  if(name==='fork')return forkSession(session)
+  if(state.tutorial&&name==='archive')return
+  return changeSession({session,verb:name})
 }

@@ -46,11 +46,13 @@ function button(label,action,cls,icon){
   return b
 }
 let toastTimer
-function toast(text){
+function toast(text,label,action){
   clearTimeout(toastTimer)
-  $('toast').textContent=text
-  $('toast').hidden=false
-  toastTimer=setTimeout(()=>{$('toast').hidden=true},2400)
+  const box=$('toast')
+  box.textContent=text
+  if(label)box.append(button(label,()=>{box.hidden=true;return action()}))
+  box.hidden=false
+  toastTimer=setTimeout(()=>{box.hidden=true},label?6000:2400)
 }
 function copyValue(value){
   const text=node('textarea'),active=document.activeElement

@@ -1,6 +1,6 @@
 // S-1, S-2, S-11, S-12. Secondary inspector and composer commands share
 // the same trusted operations as the corresponding visible buttons.
-let sideView='info',sideVersion='',sideReturn
+let sideView='info',sideVersion='',sideReturn,stopPress
 function openPanel(which='info'){
   if($('sidebar').hidden)sideReturn=document.activeElement
   sideView=which
@@ -266,8 +266,14 @@ function initControls(){
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'&&view==='trace'&&e.target!==input){
       e.preventDefault();$('searchTrace').focus();$('searchTrace').select()
     }
-    if((e.ctrlKey||e.metaKey)&&e.altKey&&e.key.toLowerCase()==='f'&&state?.hasTurns&&!state.readOnly){
-      e.preventDefault();guard(()=>forkSession(session))()
-    }
+    const command=commandFor(e)
+    if(command){e.preventDefault();guard(runCommand)(command);return}
+    // S-9. Two separate presses of Escape, for the same task, ask it to stop.
+    const now=performance.now()
+    if(e.key!=='Escape'||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||
+      !state?.busy||state.pending||state.phase==='stopping'||opening){stopPress=null;return}
+    e.preventDefault()
+    if(stopPress?.task===state.task&&now-stopPress.at<900){stopPress=null;guard(stopTask)()}
+    else{stopPress={task:state.task,at:now};toast('再按一次 Esc 停止当前任务')}
   })
 }

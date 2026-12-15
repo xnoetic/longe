@@ -3,7 +3,7 @@ import { createLayout } from './workspace.js'
 import { observeConnection } from './connection.js'
 import { createSeason } from './season.js'
 import { createTransitions } from './navigation.js'
-import { sessionNavigation } from './projects.js'
+import { sessionCommand, sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
@@ -287,7 +287,46 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
     workspace.dismissDrawer()
   }
   page.port.postMessage({selection})
+},keep:value=>{
+  nextRail=value
+  savingRail||=saveRail().finally(()=>{savingRail=null})
 }})
+// D-33. Writes go one at a time. When another window saved first, its view wins here too.
+let railRevision=-1,nextRail=null,savingRail=null
+async function saveRail() {
+  while (nextRail && railRevision>=0) {
+    const value=nextRail
+    nextRail=null
+    try {
+      railRevision=(await api('rail',{...value,revision:railRevision})).revision
+      changes.postMessage('rail')
+    } catch { await readRail() }
+  }
+}
+async function readRail() {
+  try {
+    const value=await api('rail')
+    if (nextRail || value.revision<=railRevision) return
+    railRevision=value.revision
+    projectRail.view(value)
+  } catch { /* The view stays in this window. Conversations remain reachable. */ }
+}
+// D-33. The same commands work from the rail and from the signed page. They only
+// navigate: the page still checks its own draft, version and state before acting.
+function findSessions() {
+  if (!homePage()?.sessions || connection.unavailable) return
+  if (!el('rail').getClientRects().length) el('toggleNav').click()
+  projectRail.find()
+}
+document.addEventListener('keydown',e=>{
+  const name=sessionCommand(e),page=homePage()
+  if (!name || e.defaultPrevented || active!==page || !page?.port || current!=='surface' || connection.unavailable ||
+      document.querySelector('dialog[open]')) return
+  e.preventDefault()
+  if (name==='search') return findSessions()
+  workspace.dismissDrawer()
+  page.port.postMessage({selection:{action:'command',name}})
+})
 function renderNavigation() {
   const page=homePage()
   projectRail(page,!!homeApp() && !connection.unavailable,!!page && active===page)
@@ -807,6 +846,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
         service:(operation,input={})=>call('service',operation,input),
         present:(view,session,task,material)=>call('authority',view,{session,task,material}),
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
+        rail:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ rail:name }) }) },
         ready:()=>{
           announce(true)
           if (!readyToReceive) {
@@ -1222,12 +1262,13 @@ async function openApp(app,side=false,startNew=false) {
       if (data?.blank === true && target === homePage() && !target.expired) {
         if (target.tutorial) dismissAuthority(target)
         target.tutorial = false
-        if (target.selected != null) {
+        if (target.selected !== null) {
           target.selected = null
           renderNavigation()
         }
         return
       }
+      if (data?.rail === 'search' && target === homePage() && target === active && !target.expired) return findSessions()
       if (!Number.isSafeInteger(data?.id)) return
       const reply = result => { if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result }) }
       if (target.expired) return
@@ -1351,7 +1392,7 @@ async function openWindow(home) {
   if (!retry.hidden) el('hint').textContent = '正在连接…'
   launching=home
   try {
-    const [state] = await Promise.all([api('state'),readPreferences()])
+    const [state] = await Promise.all([api('state'),readPreferences(),readRail()])
     if (connection.ended) return
     // Preparing the home app can take longer than the read. Retire the
     // recovery action before the first launch or it could start a second one.
@@ -1417,6 +1458,7 @@ window.addEventListener('online',() => { if (connection.unavailable) autoRefresh
 changes.onmessage = event => {
   if (connection.ended) return
   if (event.data==='preferences') { readPreferences();return }
+  if (event.data==='rail') { readRail();return }
   if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
   autoRefresh(true)
 }

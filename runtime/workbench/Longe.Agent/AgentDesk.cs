@@ -193,7 +193,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     alias=naming?.Item.Text,aliasTime=naming?.Time,
                     grouped=grouping==null ? null : grouping.Item.Kind=="ungroup" ? "ungroup" : "group",
                     groupTime=grouping?.Time,
-                    busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0}));
+                    busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0,blank=s.Blank,
+                    pending=active.GetValueOrDefault(id)?.Pending?.Kind}));
             }
             catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
             { rows.Add((DateTimeOffset.MinValue,new {session=id,title="会话记录损坏",readOnly=true,broken=true})); }

@@ -131,6 +131,13 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #rail #projects .unread ~ .truncate { font-weight:600 }
 #rail #projects .session svg { color:var(--muted);width:13px;height:13px }
 #rail #projects .session small { color:var(--muted);font-size:11px;white-space:nowrap }
+#rail #projects .session small.waiting { color:var(--red) }
+#rail #projects .blankSession { width:100%;justify-content:flex-start }
+#rail #projects .blankSession small { margin-left:auto;color:var(--muted);font-size:11px }
+#rail #projects .moreSessions { width:100%;justify-content:flex-start;color:var(--muted);font-size:12px;min-height:28px }
+#rail #projects [data-drop=before] { box-shadow:inset 0 2px var(--red) }
+#rail #projects [data-drop=after] { box-shadow:inset 0 -2px var(--red) }
+#rail #projects .emptyNav button { color:var(--red);font-size:13px;min-height:28px;padding:0 6px }
 #rail #projects .emptyNav { font-size:13px;color:var(--muted);padding:8px 6px }
 #projects button:focus-visible,#newSession:focus-visible { outline-offset:-2px }
 #rail #projects #projectMenu { right:auto;width:min(215px,calc(100vw - 16px));max-height:calc(100dvh - 16px);
