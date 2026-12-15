@@ -69,6 +69,8 @@ internal static class ServiceProtocol
             [(true, "practice")] = "materials@1",
             [(true, "editor")] = "documents@1",
             [(true, "publication")] = "documents@1",
+            [(true, "providers")] = "models@1",
+            [(true, "provider")] = "models@1",
             [(true, "connection")] = "models@1",
             [(true, "credential")] = "models@1",
             [(true, "handoff")] = "models@1",

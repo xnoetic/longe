@@ -151,7 +151,8 @@ public sealed partial class AgentDesk
     {
         var s=log.Read(input.Session);
         Idle(s);
-        return new {s.Seq,s.Model,models=adapters.Values.Where(m=>s.Tutorial || m is not PracticeModel)
+        var preferred=providers?.Default?.Id;
+        return new {s.Seq,s.Model,@default=preferred,models=AllModels().Where(m=>s.Tutorial || m is not PracticeModel)
             .Select(m=>m.Profile),history=ContextView.Candidates(s),
             sources=View(s).Grant.Materials.Select(m=>m.Source)};
     }
@@ -174,6 +175,8 @@ public sealed partial class AgentDesk
         SetHistory(trial,rows);
         if (!Fits(trial,trial.NextTurn())) throw new DeskError("CAPACITY");
         log.Append(s,new Note("route","已切换至"+model.Profile.Label,Model:input.Model,References:input.References));
+        // DSH selectModel: a confirmed provider model becomes the default offered to the next session.
+        if (model is RouteModel) providers?.Remember(input.Model);
         view.From=s.Seq;
         view.Handoff=input.References;
         view.Grant=grant;

@@ -17,7 +17,9 @@ const errors={
   EXPIRED:'本次预览已过期。请重新提议。', OFFLINE:'与宿主失去连接。请先核对已保存的结果。',
   UNSUPPORTED:'当前服务暂不支持所选模型或操作。', UNAVAILABLE:'此设备暂不支持系统选择器。可以手动填写路径。',
   AUTH:'凭据验证失败。', FORBIDDEN:'账户无权使用此服务或模型。', BUDGET:'请求超出已确认的额度。',
-  STAGE:'请核对阶段、模型和会话，并明确复核上一阶段结果。', INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。'
+  STAGE:'请核对阶段、模型和会话，并明确复核上一阶段结果。', INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。',
+  SETTINGS:'设置未保存，请按提示修改。', RATE_LIMIT:'服务限流，请稍后再试。', SERVER:'模型服务暂不可用。',
+  TIMEOUT:'连接超时。', TRANSPORT:'无法连接到服务。', REDIRECT:'服务要求跳转到其他地址，已拒绝。', MODEL_ERROR:'服务拒绝了这次请求。'
 }
 const explain=e=>errors[e.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
 function node(tag,text,cls){
@@ -309,20 +311,30 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
     page('已写入的文档',[info('文件',fact.target),node('pre',text),info('格式',fact.format),
       info('核对后的 SHA-256',fact.after),info('操作号',fact.id)])
   }
+  const size=n=>n>=1000000?(Math.round(n/100000)/10)+'M':Math.round(n/1000)+'K'
   async function model(){
     const data=await call('handoff',{session})
-    const selector=menu('下一次任务使用的模型',data.models.map(m=>[m.id,m.label+' · '+m.destination]))
     if(!data.models.length) {
-      page('模型与交接',[node('p','暂时没有可用模型，可以继续留稿。'),button('管理模型连接',connection)],[back()])
+      page('模型与交接',[node('p','暂时没有可用模型，可以继续留稿。添加模型提供方并保存密钥后即可选择。'),
+        button('管理模型提供方',providers)],[back()])
       return
     }
-    if(data.models.some(m=>m.id===data.model))selector.item.value=data.model
+    // D-30. Grouped by provider, as in the legacy and DSH pickers. The default is only preselected.
+    const selector=menu('下一次任务使用的模型',[])
+    const groups=new Map()
+    for(const m of data.models){
+      const name=m.external?m.destination.split(' · ')[0]:'本机练习'
+      if(!groups.has(name)){const g=node('optgroup');g.label=name;groups.set(name,g);selector.item.append(g)}
+      groups.get(name).append(new Option(m.label+(m.external?'　'+size(m.capacity)+' 上下文':''),m.id))
+    }
+    const preferred=[data.model,data.default].find(id=>data.models.some(m=>m.id===id))
+    if(preferred)selector.item.value=preferred
     const choices=data.history.map(item=>({seq:item.seq, ...toggle('#'+item.seq+'　'+item.text)}))
     const dest=node('p')
     const send=toggle('允许把勾选的历史和接下来的任务发给所选服务。已发送的内容无法收回。')
     function describe(){
       const next=data.models.find(m=>m.id===selector.item.value)
-      dest.textContent=next.external?'目的地　https://opencode.ai/inference/go/ · '+next.id:
+      dest.textContent=next.external?'目的地　'+next.destination+'　·　上下文 '+size(next.capacity)+'，单次输出最多 '+size(next.reserve):
         '仅在本机按会议室材料练习，不连接在线模型。'
       send.box.hidden=!next.external
       send.item.checked=false
@@ -332,9 +344,9 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
     const history=node('section',null,'ownerHandoff')
     history.append(node('h3','选择要交接的内容'),...choices.map(c=>c.box))
     page('模型与交接',[
-      selector.box,dest,button('管理模型连接',connection),
+      selector.box,dest,button('管理模型提供方',providers),
       choices.length?history:node('p','当前没有可交接的历史。'),
-      node('p','只带走你选中的原文。模型的内部状态、凭据和文件授权不会交接。切换后请重新选择材料。'),
+      node('p','只带走你选中的原文。模型的内部状态、凭据和文件授权不会交接。切换后请重新选择材料。确认后，此模型也会成为新会话的默认选择。'),
       send.box
     ],[back(),commit('确认使用','route',()=>{
       const model=selector.item.value
@@ -344,12 +356,135 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
     })])
   }
 
+  // D-30. Providers follow the longe-legacy settings page and DSH Settings → Models: built-in
+  // kinds, shipped templates or a custom endpoint; one device-stored key per provider; models from
+  // the catalogue, the endpoint's own list, or typed in; and the default for new sessions.
+  async function providers(){
+    const data=await call('providers')
+    if(closed)return
+    const update=async args=>{try{await call('provider',args)}finally{if(!closed)await providers()}}
+    const rows=[]
+    if(data.issue)rows.push(node('p','设置文件有误，已停用全部提供方：'+data.issue,'ownerProblem'))
+    if(data.rejected)rows.push(node('p','未保存：'+data.rejected,'ownerProblem'))
+    if(!data.available)rows.push(node('p','此设备当前没有可用的系统安全存储，只能使用本机无需密钥的服务。'))
+    const all=(data.providers||[]).flatMap(p=>p.models.map(m=>({...m,provider:p.route,label:p.label})))
+    if(all.length){
+      const pick=menu('新会话默认模型',all.map(m=>[m.id,m.name+' · '+m.label]))
+      const effort=menu('推理强度',[])
+      if(data.default && all.some(m=>m.id===data.default.id))pick.item.value=data.default.id
+      const efforts=()=>{
+        const m=all.find(x=>x.id===pick.item.value)
+        effort.item.replaceChildren(new Option('模型默认'+(m.defaultReasoningEffort?'（'+m.defaultReasoningEffort+'）':''),''),
+          ...m.reasoningEfforts.map(e=>new Option(e,e)))
+        if(data.default?.id===m.id && data.default.reasoningEffort)effort.item.value=data.default.reasoningEffort
+        effort.box.hidden=!m.reasoningEfforts.length
+      }
+      pick.item.onchange=efforts
+      efforts()
+      const section=node('section',null,'ownerHandoff')
+      section.append(node('h3','默认模型'),pick.box,effort.box,group(button('设为默认',()=>{
+        const m=all.find(x=>x.id===pick.item.value)
+        return update({action:'default',provider:m.provider,model:m.model,reasoningEffort:effort.item.value||null})
+      },'secondary',true)),node('p','新会话打开「模型与交接」时预选这个模型。外发前仍需你确认目的地和交接内容。'))
+      rows.push(section)
+    }
+    let polling=false
+    for(const p of data.providers||[]){
+      const keyText={saved:'已保存在设备上',missing:'尚未保存',none:'不需要'}[p.key]
+      const box=details(p.label+'　·　'+p.models.length+' 个模型　·　密钥'+keyText)
+      box.open=p.key==='missing'||!p.models.length||p.discovery?.state==='done'
+      box.append(info('标识',p.route),info('地址',p.baseUrl),info('协议',p.api))
+      if(p.key!=='none'||data.available){
+        const secret=field(p.label+' 密钥','只存入本机系统的安全存储','password')
+        secret.item.setAttribute('autocapitalize','none')
+        const keys=group(button(p.key==='saved'?'更换密钥':'保存到设备',async()=>{
+          const value=secret.item.value
+          secret.item.value=''
+          await update({action:'key',route:p.route,secret:value})
+        },'secondary',true))
+        if(p.key==='saved')keys.append(button('清除密钥',()=>update({action:'clearKey',route:p.route}),'remove',true))
+        box.append(secret.box,keys)
+      }
+      const list=node('ul')
+      for(const m of p.models)list.append(node('li',m.name+(m.name!==m.model?'（'+m.model+'）':'')+'　'+size(m.contextWindow)+
+        ' 上下文 · 输出 '+size(m.maxTokens)+(m.reasoningEfforts.length?' · 推理 '+m.reasoningEfforts.join('/'):'')))
+      box.append(p.models.length?list:node('p','还没有可选模型。获取可用模型或手动添加。'))
+      const current=p.models.map(m=>m.model)
+      const discovery=p.discovery
+      if(discovery?.state==='running'){polling=true;box.append(node('p','正在获取可用模型…'))}
+      else if(discovery?.state==='failed')box.append(node('p','获取失败：'+explain(discovery.issue),'ownerProblem'))
+      else if(discovery?.state==='done'){
+        const picks=discovery.models.map(id=>({id,...toggle(id,current.includes(id))}))
+        const found=node('section',null,'ownerHandoff')
+        found.append(node('h3','服务返回 '+picks.length+' 个模型'),...picks.map(x=>x.box),
+          group(button('使用勾选的模型',()=>update({action:'models',route:p.route,
+            models:[...current.filter(id=>!discovery.models.includes(id)),...picks.filter(x=>x.item.checked).map(x=>x.id)]}),'secondary',true)))
+        box.append(found)
+      }
+      const typed=field('添加模型 ID','例如 deepseek-v4-pro')
+      box.append(typed.box,group(
+        button('添加',()=>{
+          const id=typed.item.value.trim()
+          if(!id)throw {code:'BAD_INPUT'}
+          return update({action:'models',route:p.route,models:[...current,id]})
+        },'secondary',true),
+        button('获取可用模型',()=>update({action:'discover',route:p.route})),
+        button('移除提供方',()=>update({action:'remove',route:p.route}),'remove',true)))
+      const raw=field('高级设置（JSON）','','textarea')
+      raw.item.value=JSON.stringify(p.profile,null,2)
+      raw.item.rows=8
+      box.append(details('高级设置',node('p','格式同 longe-legacy 的 providers 与 DSH 的 llm-pi-ai 配置：kind、api、baseURL、headers、models、modelMap、compat、modelCompat、defaultContextWindow、defaultMaxOutputTokens、retryPolicy。密钥不能写在这里。'),
+        raw.box,group(button('保存设置',()=>{
+          let profile
+          try{profile=JSON.parse(raw.item.value)}catch{throw {code:'BAD_INPUT'}}
+          return update({action:'save',route:p.route,profile})
+        },'secondary',true))))
+      rows.push(box)
+    }
+    // Add a provider: a built-in kind, a shipped template, or a custom endpoint.
+    const kinds=data.kinds.filter(k=>!k.added&&k.id!=='openai-compatible')
+    const templates=data.templates.filter(t=>!t.added)
+    const choice=menu('添加模型提供方',[
+      ...kinds.map(k=>['kind:'+k.id,k.name]),
+      ...templates.map(t=>['template:'+t.id,t.name+(t.regionHint?'（'+t.regionHint+'）':'')]),
+      ['custom','自定义 OpenAI 兼容或 Anthropic 兼容服务']])
+    const route=field('标识','小写字母、数字和短横线，例如 acme')
+    const url=field('服务地址','https://…/v1')
+    const protocol=menu('协议',[['openai-completions','OpenAI Chat Completions'],['anthropic-messages','Anthropic Messages']])
+    const hint=node('p')
+    function shape(){
+      const [type,id]=choice.item.value.split(':')
+      const template=data.templates.find(t=>t.id===id)
+      route.box.hidden=protocol.box.hidden=type!=='custom'
+      url.box.hidden=!(type==='custom'||template?.needsBaseUrl)
+      url.item.placeholder=template?.baseUrl||'https://…/v1'
+      hint.textContent=type==='template'?template.baseUrl+' · '+template.models+' 个预置模型'+(template.docsUrl?' · '+template.docsUrl:''):
+        type==='kind'?(data.kinds.find(k=>k.id===id).baseUrl||''):'只允许 HTTPS，本机服务可以用 HTTP。'
+    }
+    choice.item.onchange=shape
+    shape()
+    const add=node('section',null,'ownerHandoff')
+    add.append(node('h3','添加'),choice.box,hint,route.box,url.box,protocol.box,group(button('添加',()=>{
+      const [type,id]=choice.item.value.split(':')
+      const profile={}
+      if(url.item.value.trim())profile.baseURL=url.item.value.trim()
+      if(type==='custom'){
+        Object.assign(profile,{kind:'openai-compatible',api:protocol.item.value})
+        return update({action:'save',route:route.item.value.trim(),profile})
+      }
+      return update({action:'save',route:id,profile})
+    },'primary',true)))
+    rows.push(add,node('p','请在本机输入密钥，勿粘贴到聊天。更换、清除密钥或修改提供方会撤回正在使用它的任务。'))
+    if(polling)timer=setTimeout(()=>{if(!closed)run(providers)},700)
+    page('模型提供方',rows,[button('返回模型选择',model),button('OpenCode Go 计量验收',connection)])
+  }
+
   async function connection(){
     const config=await call('connection')
     if(closed)return
-    const backToModel=button('返回模型选择',model)
+    const backToModel=button('返回模型提供方',providers)
     if(!config.available){
-      page('模型连接',[node('p','此设备当前没有可用的系统安全存储。可以继续留稿或查看已有会话。')],[backToModel])
+      page('OpenCode Go 计量验收',[node('p','此设备当前没有可用的系统安全存储。可以继续留稿或查看已有会话。')],[backToModel])
       return
     }
     const labels={unconfigured:'未配置',unverified:'已保存在设备上，尚未核对',checking:'正在检查目录和额度…',
@@ -446,7 +581,7 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
         dropdown.dispatchEvent(new Event('change'))
       },'primary',true))
     }
-    page('管理模型连接',rows,actions)
+    page('OpenCode Go 计量验收',rows,actions)
   }
   await run(({materials,editor,model,review,publication,project,material:showMaterial,export:exportSession})[view])
   return result

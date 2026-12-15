@@ -40,6 +40,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly DocumentService documents;
     private readonly Dictionary<string,IModel> adapters;
     private readonly IConnectionSettings? settings;
+    private readonly ProviderHub? providers;
     private readonly SkillCatalog skills;
     private readonly Dictionary<string,Access> access=[];
     private readonly Dictionary<string,Job> active=[];
@@ -56,18 +57,20 @@ public sealed partial class AgentDesk : IAsyncDisposable
     }));
 
     public AgentDesk(DeskBinding app,bool useBundledSkills=false)
-        : this(app,app.Services.Contains("models@1") ? new GoClient(app) : null,useBundledSkills) { }
-    private AgentDesk(DeskBinding app,GoClient? client,bool useBundledSkills)
+        : this(app,app.Services.Contains("models@1") ? new GoClient(app) : null,
+            app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills) { }
+    private AgentDesk(DeskBinding app,GoClient? client,ProviderHub? hub,bool useBundledSkills)
         : this(app,[new PracticeModel(),new PracticeModel(true),..client?.Models() ?? []],connections:client,
-            catalog:useBundledSkills ? SkillCatalog.Bundled : []) { }
+            catalog:useBundledSkills ? SkillCatalog.Bundled : [],directory:hub) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
-        IEnumerable<SkillProfile>? catalog=null)
+        IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null)
     {
         binding=app;
         time=clock ?? TimeProvider.System;
         adapters=models.ToDictionary(m=>m.Profile.Id,StringComparer.Ordinal);
         settings=connections;
+        providers=directory;
         skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
         log=journal ?? new Journal(app.Store,app.Identity,time);
         documents=effects ?? new DocumentService(app.EffectStore ?? Path.Combine(app.Store,"effects"),app.Identity,time);
@@ -114,6 +117,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"grant")=>Grant(input.Input<GrantInput>()),
                     (true,"revoke")=>Revoke(input.Input<SessionInput>()),
                     (true,"editor")=>ConfigureEditor(input.Input<EditorInput>()),
+                    (true,"providers")=>providers?.Describe() ?? new {available=false},
+                    (true,"provider")=>providers?.Update(input) ?? throw new DeskError("DENIED"),
                     (true,"connection")=>settings?.Describe() ?? new {available=false},
                     (true,"credential")=>ConfigureConnection(input),
                     (true,"handoff")=>PreviewRoute(input.Input<SessionInput>()),
@@ -135,15 +140,19 @@ public sealed partial class AgentDesk : IAsyncDisposable
             // A purely local conversation can reconstruct its derived context. A file-backed
             // or external session needs a fresh selection before any old text is transferred.
             var boundary=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "grant" or "revoke" or "route");
-            var external=!adapters.TryGetValue(s.Model,out var m) || m.Profile.External;
+            var external=Resolve(s.Model) is not { } m || m.Profile.External;
             var start=ContextView.RecoverFrom(s.Seq,boundary?.Seq ?? 0,external,
                 boundary?.Item.Kind is "grant" or "route");
             access[s.Id]=view=new Access(s.Workspace,s.Model,Math.Max(start,s.Origin?.Through ?? 0));
         }
         return view;
     }
-    private IModel Adapter(string? model)=>model!=null && adapters.TryGetValue(model,out var m) ?
-        m : throw new DeskError("MODEL");
+    // D-30. Fixed adapters (offline practice, the metered OpenCode Go acceptance route) plus
+    // every model of every configured provider, resolved from the live settings on each use.
+    private IModel? Resolve(string? model)=>model==null ? null : adapters.TryGetValue(model,out var m) ? m :
+        providers?.Find(model);
+    private IEnumerable<IModel> AllModels()=>[..adapters.Values,..providers?.Models() ?? []];
+    private IModel Adapter(string? model)=>Resolve(model) ?? throw new DeskError("MODEL");
     private static void Fresh(Conversation s,long expected)
     {
         if (s.Seq!=expected) throw new DeskError("STALE");
@@ -203,7 +212,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var editor=ReadEditor();
         var unresolved=s.OwnEvents.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
             .Select(g=>g.Last().Item.Document!).Where(d=>d.State is OperationState.Unknown or OperationState.Issuing).ToArray();
-        var model=adapters.GetValueOrDefault(s.Model)?.Profile;
+        var model=Resolve(s.Model)?.Profile;
         var live=!s.Archived;
         return new
         {
@@ -328,6 +337,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         finally
         {
             if (settings is IAsyncDisposable lifetime) await lifetime.DisposeAsync().ConfigureAwait(false);
+            if (providers!=null) await providers.DisposeAsync().ConfigureAwait(false);
             lock (sync)
             {
                 access.Clear();

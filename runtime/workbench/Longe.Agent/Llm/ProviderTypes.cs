@@ -1,0 +1,241 @@
+using System.Text.Json;
+
+namespace Longe.Agent;
+
+// D-30. Ported from longe-legacy 7d9f6a6 src/Longe.Llm/ModelDescriptor.cs and
+// src/Longe.Llm.Providers/ProviderTypes.cs (MIT, see Legacy/LICENSE), trimmed to the fields
+// this workbench sends. The built-in catalogue follows DSH bb6cdc3 packages/llm/llm-deepseek/src/models.ts.
+
+/// <summary>One model's resolved descriptor.</summary>
+internal sealed record ModelDescriptor(string Id,int ContextTokens,int MaxOutputTokens,
+    IReadOnlyList<string> InputModalities,IReadOnlyList<string> ReasoningEfforts)
+{
+    public string Name { get; init; }=Id;
+    public string? Description { get; init; }
+    public string? DefaultReasoningEffort { get; init; }
+    public bool Recommended { get; init; }
+}
+
+/// <summary>Wire families the multi-provider adapter speaks.</summary>
+internal enum ProviderKind { DeepSeek, OpenAi, Anthropic, OpenAiCompatible }
+
+internal static class Protocols
+{
+    internal const string Chat="openai-completions", Messages="anthropic-messages";
+    internal static bool Known(string api)=>api is Chat or Messages;
+}
+
+/// <summary>
+/// Per-route and per-model wire switches (legacy LlmCompat, pi-ai compat). Unknown keys from the
+/// shipped templates are accepted and ignored; only the listed ones change the request.
+/// </summary>
+internal sealed record LlmCompat
+{
+    public bool? SupportsDeveloperRole { get; init; }
+    public bool? SupportsReasoningEffort { get; init; }
+    public bool? SupportsUsageInStreaming { get; init; }
+    public bool? RequiresReasoningContentOnAssistantMessages { get; init; }
+    public string? MaxTokensField { get; init; }
+    public string? ThinkingFormat { get; init; }
+
+    internal static readonly string[] Ignored=["supportsStore","supportsLongCacheRetention","supportsStrictMode",
+        "forceAdaptiveThinking","cacheControlFormat","supportsEagerToolInputStreaming","supportsCacheControlOnTools",
+        "supportsTemperature","allowEmptySignature","supportsMaxEffort","supportsStrictTools"];
+
+    internal LlmCompat Overlay(LlmCompat? top)=>top==null ? this : new()
+    {
+        SupportsDeveloperRole=top.SupportsDeveloperRole ?? SupportsDeveloperRole,
+        SupportsReasoningEffort=top.SupportsReasoningEffort ?? SupportsReasoningEffort,
+        SupportsUsageInStreaming=top.SupportsUsageInStreaming ?? SupportsUsageInStreaming,
+        RequiresReasoningContentOnAssistantMessages=top.RequiresReasoningContentOnAssistantMessages ??
+            RequiresReasoningContentOnAssistantMessages,
+        MaxTokensField=top.MaxTokensField ?? MaxTokensField,
+        ThinkingFormat=top.ThinkingFormat ?? ThinkingFormat
+    };
+
+    internal static LlmCompat Parse(JsonElement node,string where)
+    {
+        if (node.ValueKind!=JsonValueKind.Object) throw ProviderSettings.Invalid(where+" compat must be an object");
+        bool? Flag(string name)=>node.TryGetProperty(name,out var v) ? v.ValueKind switch
+        {
+            JsonValueKind.True=>true, JsonValueKind.False=>false,
+            _=>throw ProviderSettings.Invalid(where+" compat."+name+" must be a boolean")
+        } : null;
+        string? Text(string name)=>node.TryGetProperty(name,out var v) ? v.ValueKind==JsonValueKind.String ? v.GetString() :
+            throw ProviderSettings.Invalid(where+" compat."+name+" must be a string") : null;
+        foreach (var p in node.EnumerateObject())
+            if (p.Name is not ("supportsDeveloperRole" or "supportsReasoningEffort" or "supportsUsageInStreaming" or
+                "requiresReasoningContentOnAssistantMessages" or "maxTokensField" or "thinkingFormat") &&
+                !Ignored.Contains(p.Name))
+                throw ProviderSettings.Invalid(where+" compat has unknown key "+p.Name);
+        var field=Text("maxTokensField");
+        if (field is not (null or "max_tokens" or "max_completion_tokens"))
+            throw ProviderSettings.Invalid(where+" compat.maxTokensField is not supported");
+        return new()
+        {
+            SupportsDeveloperRole=Flag("supportsDeveloperRole"),SupportsReasoningEffort=Flag("supportsReasoningEffort"),
+            SupportsUsageInStreaming=Flag("supportsUsageInStreaming"),
+            RequiresReasoningContentOnAssistantMessages=Flag("requiresReasoningContentOnAssistantMessages"),
+            MaxTokensField=field,ThinkingFormat=Text("thinkingFormat")
+        };
+    }
+
+    internal object? Describe()=>this==new LlmCompat() ? null : new
+    {
+        supportsDeveloperRole=SupportsDeveloperRole,supportsReasoningEffort=SupportsReasoningEffort,
+        supportsUsageInStreaming=SupportsUsageInStreaming,
+        requiresReasoningContentOnAssistantMessages=RequiresReasoningContentOnAssistantMessages,
+        maxTokensField=MaxTokensField,thinkingFormat=ThinkingFormat
+    };
+}
+
+/// <summary>One route's provider settings. Credentials are never part of a profile (R-8).</summary>
+internal sealed record ProviderProfile
+{
+    // Upstream pi-ai DEFAULT_CONTEXT_WINDOW / DEFAULT_MAX_TOKENS, as in longe-legacy and DSH.
+    internal const int FallbackContextWindow=1_000_000;
+    internal const int FallbackMaxOutputTokens=128_000;
+
+    public required string Route { get; init; }
+    public string? DisplayName { get; init; }
+    public ProviderKind Kind { get; init; }
+    public required string Api { get; init; }
+    public string? BaseUrl { get; init; }
+    public IReadOnlyDictionary<string,string> Headers { get; init; }=new Dictionary<string,string>(StringComparer.Ordinal);
+    /// <summary>Models listed by this route's settings; null falls back to the template, then the kind.</summary>
+    public IReadOnlyList<ModelDescriptor>? Models { get; init; }
+    public IReadOnlyDictionary<string,string> ModelMap { get; init; }=new Dictionary<string,string>(StringComparer.Ordinal);
+    public int? DefaultMaxOutputTokens { get; init; }
+    public int? DefaultContextWindow { get; init; }
+    public LlmCompat? Compat { get; init; }
+    public IReadOnlyDictionary<string,LlmCompat> ModelCompat { get; init; }=new Dictionary<string,LlmCompat>(StringComparer.Ordinal);
+    /// <summary>R-9: normal mode only; zero disables automatic retries for this route.</summary>
+    public int MaxRetries { get; init; }=5;
+    public string? Template { get; init; }
+    /// <summary>Digest of the route's own settings entry; a change revokes tasks bound to it.</summary>
+    public string Fingerprint { get; init; }="";
+
+    public string Label=>DisplayName ?? ProviderTemplates.Find(Route)?.Name ?? ProviderDefaults.DisplayNameOf(Kind,Route);
+
+    public LlmCompat ResolveCompat(string model)
+    {
+        var resolved=KindDefaults().Overlay(Compat);
+        return ModelCompat.TryGetValue(model,out var modelCompat) ? resolved.Overlay(modelCompat) : resolved;
+    }
+
+    private LlmCompat KindDefaults()=>Kind switch
+    {
+        ProviderKind.OpenAi=>new() { ThinkingFormat="openai",MaxTokensField="max_completion_tokens" },
+        _=>new()
+    };
+
+    /// <summary>
+    /// An absolute HTTPS URL, or plain HTTP only to this machine (local inference). No userinfo,
+    /// query or fragment, so credentials can never be encoded into the address (R-8).
+    /// </summary>
+    public Uri EffectiveBaseUrl()
+    {
+        var value=BaseUrl ?? ProviderDefaults.BaseUrlFor(Kind) ??
+            throw ProviderSettings.Invalid("route "+Route+" requires baseURL");
+        return CheckUrl(value,Route);
+    }
+
+    internal static Uri CheckUrl(string value,string route)
+    {
+        if (!Uri.TryCreate(value,UriKind.Absolute,out var uri) || uri.UserInfo.Length!=0 || uri.Query.Length!=0 ||
+            uri.Fragment.Length!=0 || value.Contains('{'))
+            throw ProviderSettings.Invalid("route "+route+" has an invalid baseURL");
+        if (uri.Scheme==Uri.UriSchemeHttps || uri.Scheme==Uri.UriSchemeHttp && uri.IsLoopback) return uri;
+        throw ProviderSettings.Invalid("route "+route+" must use HTTPS unless it is on this machine");
+    }
+}
+
+internal static class ProviderDefaults
+{
+    public static string? BaseUrlFor(ProviderKind kind)=>kind switch
+    {
+        ProviderKind.DeepSeek=>"https://api.deepseek.com/anthropic",
+        ProviderKind.OpenAi=>"https://api.openai.com/v1",
+        ProviderKind.Anthropic=>"https://api.anthropic.com",
+        _=>null
+    };
+
+    public static string NameOf(ProviderKind kind)=>kind switch
+    {
+        ProviderKind.DeepSeek=>"deepseek", ProviderKind.OpenAi=>"openai", ProviderKind.Anthropic=>"anthropic",
+        _=>"openai-compatible"
+    };
+
+    public static string DisplayNameOf(ProviderKind kind,string route)=>kind switch
+    {
+        ProviderKind.DeepSeek=>"DeepSeek", ProviderKind.OpenAi=>"OpenAI", ProviderKind.Anthropic=>"Anthropic",
+        _=>route
+    };
+
+    public static string ApiOf(ProviderKind kind)=>kind is ProviderKind.DeepSeek or ProviderKind.Anthropic ?
+        Protocols.Messages : Protocols.Chat;
+
+    public static ProviderKind? Parse(string? text)=>text?.ToLowerInvariant() switch
+    {
+        "deepseek"=>ProviderKind.DeepSeek, "openai"=>ProviderKind.OpenAi, "anthropic"=>ProviderKind.Anthropic,
+        "openai-compatible" or "custom"=>ProviderKind.OpenAiCompatible,
+        null=>null,
+        _=>throw ProviderSettings.Invalid("unknown kind "+text)
+    };
+
+    public static IReadOnlyList<ProviderKind> All { get; }=
+        [ProviderKind.DeepSeek,ProviderKind.OpenAi,ProviderKind.Anthropic,ProviderKind.OpenAiCompatible];
+}
+
+/// <summary>Built-in catalogues. OpenAI-compatible routes list only the models they declare.</summary>
+internal static class ModelCatalog
+{
+    private static readonly ModelDescriptor[] DeepSeekModels=
+    [
+        new("deepseek-flash",1_048_576,256_000,["text","image"],["off","low","high","max"])
+            { Name="DeepSeek-V4.1-Flash",DefaultReasoningEffort="high",Recommended=true },
+        new("deepseek-v4-pro",1_048_576,256_000,["text"],["off","low","high","max"])
+        {
+            Name="DeepSeek-V4-Pro",DefaultReasoningEffort="high",
+            Description="Stronger agentic coding, knowledge, and difficult reasoning; suited to complex or quality-critical tasks at higher cost."
+        }
+    ];
+
+    private static readonly ModelDescriptor[] OpenAiModels=
+    [
+        new("gpt-4o",128_000,16_384,["text","image"],[]),
+        new("gpt-4o-mini",128_000,16_384,["text","image"],[]),
+        new("o3",200_000,100_000,["text","image"],["low","medium","high"]) { DefaultReasoningEffort="medium" }
+    ];
+
+    private static readonly ModelDescriptor[] AnthropicModels=
+    [
+        new("claude-sonnet-4-5",200_000,64_000,["text","image"],["low","medium","high"]),
+        new("claude-opus-5",200_000,64_000,["text","image"],["low","medium","high"]),
+        new("claude-haiku-4-5",200_000,16_000,["text","image"],[])
+    ];
+
+    public static IReadOnlyList<ModelDescriptor>? CatalogFor(ProviderKind kind)=>kind switch
+    {
+        ProviderKind.DeepSeek=>DeepSeekModels, ProviderKind.OpenAi=>OpenAiModels,
+        ProviderKind.Anthropic=>AnthropicModels, _=>null
+    };
+
+    /// <summary>The route's own list, else its template's, else its kind's built-in list.</summary>
+    public static IReadOnlyList<ModelDescriptor> CatalogFor(ProviderProfile profile)
+    {
+        var template=profile.Template==null ? null : ProviderTemplates.Find(profile.Template);
+        var catalog=profile.Models ?? (template is {Models.Count:>0} ? template.Models : null) ??
+            CatalogFor(profile.Kind) ?? [];
+        return catalog.Select(model=>profile.ResolveCompat(model.Id).SupportsReasoningEffort==false
+            ? model with { ReasoningEfforts=[],DefaultReasoningEffort=null } : model).ToArray();
+    }
+
+    /// <summary>Resolves a listed model. An unlisted model is not routable.</summary>
+    public static ModelDescriptor? Resolve(ProviderProfile profile,string model)=>
+        CatalogFor(profile).FirstOrDefault(m=>m.Id==model);
+
+    /// <summary>The provider's own id after the route's logical replacement.</summary>
+    public static string WireId(ProviderProfile profile,string model)=>
+        profile.ModelMap.TryGetValue(model,out var replacement) ? replacement : model;
+}

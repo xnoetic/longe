@@ -1,0 +1,201 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Longe.Agent;
+
+/// <summary>
+/// D-30. Anthropic Messages, ported from longe-legacy 7d9f6a6 AnthropicMessagesWire.cs,
+/// AnthropicThinkingTiers.cs and the DeepSeek Messages wire (DSH bb6cdc3
+/// packages/llm/llm-deepseek/src/serialize.ts, translate.ts). Thinking blocks are replayed with
+/// their signatures inside one task only; they are never written to the journal.
+/// </summary>
+internal static class AnthropicMessagesWire
+{
+    internal static string Path(Uri baseUrl)=>baseUrl.AbsoluteUri.TrimEnd('/')+"/v1/messages";
+
+    private sealed record Thought(string Type,string? Thinking=null,string? Signature=null,string? Data=null);
+
+    // pi-ai DEFAULT_THINKING_BUDGETS, as in legacy AnthropicThinkingTiers.
+    internal static int Budget(string effort)=>effort switch { "minimal"=>1024, "low"=>2048, "medium"=>8192, _=>16384 };
+
+    internal static bool DeepSeekThinking(WireCall call)=>call.Route.Kind==ProviderKind.DeepSeek ||
+        call.Compat.ThinkingFormat=="deepseek";
+
+    internal static byte[] Serialize(WireCall call,Turn turn)
+    {
+        var system=string.Join("\n\n",turn.Messages.Where(l=>l.Role=="system").Select(l=>l.Content));
+        var messages=new JsonArray();
+        void Add(string role,JsonNode block)
+        {
+            if (messages.Count>0 && messages[^1]!["role"]!.GetValue<string>()==role)
+                ((JsonArray)messages[^1]!["content"]!).Add(block);
+            else messages.Add(new JsonObject {["role"]=role,["content"]=new JsonArray(block)});
+        }
+        foreach (var line in turn.Messages)
+        {
+            switch (line.Role)
+            {
+                case "system": break;
+                case "user": Add("user",new JsonObject {["type"]="text",["text"]=line.Content}); break;
+                case "tool":
+                    Add("user",new JsonObject {["type"]="tool_result",["tool_use_id"]=line.Correlation,["content"]=line.Content});
+                    break;
+                case "assistant":
+                    if (line.Calls is {Length:>0} && line.PrivateReasoning!=null)
+                        foreach (var t in JsonSerializer.Deserialize<Thought[]>(line.PrivateReasoning,Wire.Json) ?? [])
+                            Add("assistant",t.Type=="redacted_thinking" ?
+                                new JsonObject {["type"]="redacted_thinking",["data"]=t.Data} :
+                                new JsonObject {["type"]="thinking",["thinking"]=t.Thinking,["signature"]=t.Signature});
+                    if (line.Content.Length>0) Add("assistant",new JsonObject {["type"]="text",["text"]=line.Content});
+                    foreach (var c in line.Calls ?? [])
+                        Add("assistant",new JsonObject
+                        {
+                            ["type"]="tool_use",["id"]=c.Id,["name"]=c.Name,
+                            ["input"]=JsonNode.Parse(c.Arguments.Length==0 ? "{}" : c.Arguments)
+                        });
+                    break;
+                default: throw new ModelError("BAD_INPUT");
+            }
+        }
+        var body=new JsonObject {["model"]=call.WireModel,["stream"]=true,["max_tokens"]=call.MaxTokens,["messages"]=messages};
+        if (system.Length>0) body["system"]=system;
+        if (turn.Tools.Length>0)
+        {
+            body["tools"]=new JsonArray(turn.Tools.Select(name=>
+            {
+                var fn=JsonSerializer.SerializeToNode(GoModel.Tool(name),Wire.Json)!["function"]!;
+                return (JsonNode)new JsonObject
+                {
+                    ["name"]=name,["description"]=fn["description"]!.GetValue<string>(),["input_schema"]=fn["parameters"]!.DeepClone()
+                };
+            }).ToArray());
+        }
+        if (DeepSeekThinking(call))
+        {
+            var effort=call.Effort ?? "high";
+            body["thinking"]=new JsonObject {["type"]=effort=="off" ? "disabled" : "enabled"};
+            if (effort!="off") body["output_config"]=new JsonObject {["effort"]=effort};
+        }
+        else if (call.Model.ReasoningEfforts.Count>0 && ChatCompletionsWire.EffortName(call.Effort) is { } level)
+        {
+            var budget=Math.Min(Budget(level),call.MaxTokens-1024);
+            if (budget>=1024) body["thinking"]=new JsonObject {["type"]="enabled",["budget_tokens"]=budget};
+        }
+        return Wire.Utf8.GetBytes(body.ToJsonString());
+    }
+
+    private sealed class Block
+    {
+        internal required string Type;
+        internal string? Id,Name,Data;
+        internal readonly StringBuilder Text=new(),Signature=new();
+    }
+
+    internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token)
+    {
+        var blocks=new SortedDictionary<int,Block>();
+        int input=0,cacheRead=0,cacheWrite=0,output=0;
+        bool started=false,stopped=false,metered=false;
+        string? stop=null;
+        int frames=0,visible=0;
+        try
+        {
+            await foreach (var (kind,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
+            {
+                if (++frames>32768) throw new ModelError("BAD_STREAM");
+                var root=Sse.Parse(data);
+                var type=root.GetProperty("type").GetString();
+                if (kind!=null && kind!=type) throw new ModelError("BAD_STREAM");
+                switch (type)
+                {
+                    case "ping": break;
+                    case "error":
+                        var code=root.GetProperty("error").GetProperty("type").GetString();
+                        throw new ModelError(code switch
+                        {
+                            "overloaded_error" or "api_error"=>"SERVER", "rate_limit_error"=>"RATE_LIMIT",
+                            "authentication_error"=>"AUTH", "permission_error"=>"FORBIDDEN", _=>"MODEL_ERROR"
+                        },true);
+                    case "message_start":
+                        started=true;
+                        if (root.GetProperty("message").TryGetProperty("usage",out var u)) Meter(u);
+                        break;
+                    case "content_block_start":
+                    {
+                        var index=root.GetProperty("index").GetInt32();
+                        var cb=root.GetProperty("content_block");
+                        if (index is <0 or >=64 || blocks.ContainsKey(index)) throw new ModelError("BAD_STREAM");
+                        var b=new Block {Type=cb.GetProperty("type").GetString()!};
+                        if (b.Type=="tool_use")
+                        {
+                            b.Id=cb.GetProperty("id").GetString();
+                            b.Name=cb.GetProperty("name").GetString();
+                        }
+                        else if (b.Type=="redacted_thinking") b.Data=cb.GetProperty("data").GetString();
+                        else if (b.Type=="text" && cb.TryGetProperty("text",out var t0)) Show(b,t0.GetString()!);
+                        else if (b.Type=="thinking" && cb.TryGetProperty("thinking",out var th0)) b.Text.Append(th0.GetString());
+                        blocks[index]=b;
+                        break;
+                    }
+                    case "content_block_delta":
+                    {
+                        var b=blocks[root.GetProperty("index").GetInt32()];
+                        var delta=root.GetProperty("delta");
+                        switch (delta.GetProperty("type").GetString())
+                        {
+                            case "text_delta": Show(b,delta.GetProperty("text").GetString()!); break;
+                            case "thinking_delta": b.Text.Append(delta.GetProperty("thinking").GetString()); break;
+                            case "signature_delta": b.Signature.Append(delta.GetProperty("signature").GetString()); break;
+                            case "input_json_delta": b.Text.Append(delta.GetProperty("partial_json").GetString()); break;
+                        }
+                        if (b.Text.Length>256*1024) throw new ModelError("LIMIT");
+                        break;
+                    }
+                    case "content_block_stop": break;
+                    case "message_delta":
+                        if (root.GetProperty("delta").TryGetProperty("stop_reason",out var sr) && sr.ValueKind==JsonValueKind.String)
+                            stop=sr.GetString();
+                        if (root.TryGetProperty("usage",out var mu)) Meter(mu);
+                        break;
+                    case "message_stop": stopped=true; break;
+                }
+                if (stopped) break;
+            }
+        }
+        catch (ModelError) { throw; }
+        catch (Exception ex) when (Sse.BadPayload(ex)) { throw new ModelError("BAD_STREAM"); }
+
+        void Show(Block b,string chunk)
+        {
+            if ((visible+=chunk.Length)>128*1024) throw new ModelError("LIMIT");
+            b.Text.Append(chunk);
+            if (chunk.Length>0) display(chunk);
+        }
+        void Meter(JsonElement u)
+        {
+            int Read(string name,int old)=>u.TryGetProperty(name,out var v) && v.ValueKind==JsonValueKind.Number ?
+                Math.Max(0,v.GetInt32()) : old;
+            input=Read("input_tokens",input);
+            cacheRead=Read("cache_read_input_tokens",cacheRead);
+            cacheWrite=Read("cache_creation_input_tokens",cacheWrite);
+            output=Read("output_tokens",output);
+            metered=true;
+        }
+
+        if (!started || !stopped || stop==null) throw new ModelError("TRUNCATED");
+        var usage=metered ? new Usage(checked(input+cacheRead+cacheWrite),output,CacheRead:cacheRead,Write5m:cacheWrite) :
+            new Usage(0,0,BillingSource:"unreported");
+        if (stop=="refusal") throw new ModelError("REFUSAL",true,usage:usage);
+        if (stop=="max_tokens") throw new ModelError("TRUNCATED",true,usage:usage);
+        var text=string.Concat(blocks.Values.Where(b=>b.Type=="text").Select(b=>b.Text.ToString()));
+        var calls=blocks.Values.Where(b=>b.Type=="tool_use").Select(b=>new ToolCall(b.Id ?? "",b.Name ?? "",
+            b.Text.Length==0 ? "{}" : b.Text.ToString())).ToArray();
+        if (calls.Any(c=>c.Id.Length==0 || c.Name.Length==0)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true,usage:usage);
+        if ((stop=="tool_use")!=(calls.Length>0)) throw new ModelError("TRUNCATED",true,usage:usage);
+        if (calls.Length==0 && string.IsNullOrWhiteSpace(text)) throw new ModelError("EMPTY_RESPONSE",true,usage:usage);
+        var thoughts=blocks.Values.Where(b=>b.Type is "thinking" or "redacted_thinking").Select(b=>new Thought(b.Type,
+            b.Type=="thinking" ? b.Text.ToString() : null,b.Signature.Length==0 ? null : b.Signature.ToString(),b.Data)).ToArray();
+        return new(text,calls,usage,PrivateReasoning:calls.Length==0 || thoughts.Length==0 ? null : Wire.Text(thoughts));
+    }
+}

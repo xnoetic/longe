@@ -278,7 +278,8 @@ public sealed partial class AgentDesk
             }
             catch (ModelError err)
             {
-                var delay=Contracts.Backoff(err,attempt,job.Model.AllowRetry,Random.Shared.NextDouble());
+                var delay=Contracts.Backoff(err,attempt,
+                    job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                 lock (sync)
                 {
                     observing=false;
