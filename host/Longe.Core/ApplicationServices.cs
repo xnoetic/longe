@@ -53,6 +53,7 @@ internal static class ServiceProtocol
             [(false, "attach")] = "sessions@1",
             [(false, "detach")] = "sessions@1",
             [(false, "attachment")] = "sessions@1",
+            [(false, "erase")] = "sessions@1",
             [(false, "lookup")] = "sessions@1",
             [(false, "submit")] = "agent@1",
             [(false, "void")] = "agent@1",

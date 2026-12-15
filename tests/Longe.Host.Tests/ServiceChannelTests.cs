@@ -118,7 +118,7 @@ public sealed partial class CenterScenarios
     {
         var expected = new (bool Owner, string Service, string Methods)[]
         {
-            (false, "sessions@1", "list create snapshot draft attach detach attachment lookup search organize fork reference"),
+            (false, "sessions@1", "list create snapshot draft attach detach attachment erase lookup search organize fork reference"),
             (false, "agent@1", "submit void stop answer output compress reconcile skills reattach"),
             (false, "materials@1", "files find"),
             (true, "agent@1", "review decide access"),

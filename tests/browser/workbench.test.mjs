@@ -2107,7 +2107,7 @@ async function fitWindow(page){
 }
 // S-54 to S-57, R-25. Real pictures through paste, drop and the file chooser, in the sandboxed page.
 test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a model that can see, and stay readable',
-  {timeout:180000},async t=>{
+  {timeout:240000},async t=>{
   const app1=(jpeg,text)=>Buffer.concat([jpeg.subarray(0,2),Buffer.from([0xff,0xe1,0,text.length+2]),Buffer.from(text),jpeg.subarray(2)])
   const {launch,down,errors,outside,temp}=await entry(t)
   const page=await launch(),model=await loopbackModel(t)
@@ -2277,10 +2277,57 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
   const last=JSON.stringify(model.bodies[2].messages)
   assert.equal(last.includes('base64'),false)
   assert.match(last,/附件未转交：截图\.png、run\.log、照片\.jpg/)
+  // S-56, D-37. Delete one sent picture from a branch. The original conversation shows it too.
+  const sentCard=name=>desk.locator('#record [data-kind=accepted] .file').filter({hasText:name})
+  await sentCard('截图.png').locator('.fileOpen').click()
+  await viewer.locator('img').waitFor()
+  await button(viewer,'删除内容').click()
+  assert.equal(await button(viewer,'取消').evaluate(b=>b===document.activeElement),true)
+  for(const [width,height] of [[1440,900],[702,587],[390,844]]){
+    await checkGeometry(page,width,height)
+    assert.equal(await viewer.evaluate(v=>{
+      const box=v.getBoundingClientRect(),rows=['.row','#eraseAsk','#viewerBody'].map(q=>v.querySelector(q).getBoundingClientRect())
+      return rows.every((r,i)=>r.height>0&&r.left>=box.left&&r.right<=box.right+1&&(!i||r.top>=rows[i-1].bottom-1))&&
+        box.top>=0&&box.bottom<=innerHeight&&v.querySelector('#eraseYes').getBoundingClientRect().right<=box.right
+    }),true)
+    await shot(page,'attachments-erase-'+width)
+  }
+  await page.setViewportSize({width:1024,height:768})
+  await button(viewer,'取消').click()
+  assert.equal(await desk.locator('#eraseAsk').isVisible(),false)
+  await page.keyboard.press('Escape')
+  await viewer.waitFor({state:'hidden'})
+  await sentCard('截图.png').locator('.fileOpen').waitFor()
+  const origin=await desk.locator('#title').innerText()
+  await button(desk.locator('#record'),'在新对话中分支').last().click()
+  await desk.locator('#title').filter({hasText:'分支'}).waitFor()
+  await sentCard('截图.png').locator('.fileOpen').click()
+  await button(viewer,'删除内容').click()
+  await button(viewer,'删除').click()
+  await viewer.waitFor({state:'hidden'})
+  await sentCard('截图.png').getByText('内容已删除').waitFor()
+  assert.equal(await sentCard('截图.png').locator('button').count(),0)
+  assert.equal(await sentCard('run.log').locator('.fileOpen').count(),1)
+  await page.locator('#projects').getByText(origin,{exact:true}).first().click()
+  await desk.locator('#title').filter({hasText:/^(?!.*分支)/}).waitFor()
+  await sentCard('截图.png').getByText('内容已删除').waitFor()
+  await sentCard('照片.jpg').scrollIntoViewIfNeeded()
+  await sentCard('照片.jpg').locator('img').waitFor()
+  for(const [width,height] of [[1440,900],[702,587]]){
+    await checkGeometry(page,width,height)
+    await desk.locator('#record [data-kind=accepted]').first().evaluate(e=>e.scrollIntoView({block:'start'}))
+    await shot(page,'attachments-erased-'+width)
+  }
+  await desk.locator('#traceTab').click()
+  await desk.locator('#evidence tr').filter({hasText:'哪里不一致'}).first().getByText('内容已删除').waitFor()
+  await shot(page,'attachments-erased-trace-702')
+  await desk.locator('#chatTab').click()
+  await page.setViewportSize({width:1024,height:768})
   // The journal on disk holds references only, and the content is private to the owner.
   const files=readdirSync(join(temp,'home'),{recursive:true}).map(f=>join(temp,'home',f)).filter(f=>statSync(f).isFile())
   const stored=files.filter(f=>f.includes('/attachments/')),journals=files.filter(f=>f.endsWith('.events'))
   assert.equal(stored.length,4)
+  assert.equal(stored.filter(f=>statSync(f).size===0).length,1)
   for(const f of stored)assert.equal(statSync(f).mode&0o777,0o600)
   for(const f of journals)assert.ok(statSync(f).size<96*1024)
   assert.deepEqual(outside,[])

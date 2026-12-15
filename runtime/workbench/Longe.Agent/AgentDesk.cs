@@ -118,6 +118,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"attach")=>Attach(input.Input<AttachInput>()),
                     (false,"detach")=>Detach(input.Input<DetachInput>()),
                     (false,"attachment")=>ReadAttachment(input.Input<AttachmentRef>()),
+                    (false,"erase")=>Erase(input.Input<EraseInput>()),
                     (false,"lookup")=>Lookup(input.Input<RequestRef>()),
                     (false,"submit" or "void")=>Submit(input.Input<Submission>(),operation=="void"),
                     (false,"stop")=>Stop(input.Input<StopInput>()),
@@ -282,7 +283,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         } : null;
         return new
         {
-            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,images=model?.Images,s.Model,s.Tutorial,
+            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,erased=ErasedIn(s),images=model?.Images,s.Model,s.Tutorial,
             naming=Naming(chosen,s.Model,s.Effort),
             label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
             destination=model?.Destination, external=model?.External,authorized=live && grant.External,

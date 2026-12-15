@@ -167,7 +167,8 @@ SOFTWARE.
   <cite id="termSource"></cite>
 </dialog>
 <dialog id="viewer" aria-labelledby="viewerName">
-  <div class="row"><h2 id="viewerName"></h2><small id="viewerSize"></small><button id="viewerScale" hidden>实际大小</button><button id="closeViewer" aria-label="关闭预览" title="关闭"><i data-icon="close"></i></button></div>
+  <div class="row"><h2 id="viewerName"></h2><small id="viewerSize"></small><button id="viewerScale" hidden>实际大小</button><button id="viewerErase" hidden>删除内容</button><button id="closeViewer" aria-label="关闭预览" title="关闭"><i data-icon="close"></i></button></div>
+  <div id="eraseAsk" role="group" aria-label="删除附件内容" hidden><p id="eraseText"></p><div class="row"><button id="eraseNo">取消</button><button id="eraseYes">删除</button></div></div>
   <div id="viewerBody" tabindex="0"></div>
 </dialog>
 <dialog id="switcher" aria-labelledby="sessionsTitle">

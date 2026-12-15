@@ -8,7 +8,8 @@ namespace Longe.Agent;
 
 // S-54 to S-57, R-25, T-54 to T-56. Images and text files handed over with one message, ported
 // from longe-legacy 7d9f6a6 (Longe.Attachment, RequestAttachmentMaterializer). The journal keeps a
-// reference only. The bytes live beside it, one owner-only file per attachment, never rewritten.
+// reference only. The bytes live beside it, one owner-only file per attachment, never rewritten
+// except to empty it when the user deletes the content (D-37).
 internal sealed record AttachmentStamp(string Id,string Name,string Type,long Size,string Digest)
 {
     [JsonIgnore] internal bool Image=>Type!=Attachments.Text;
@@ -18,6 +19,7 @@ internal sealed record LineFile(AttachmentStamp Stamp,[property:JsonIgnore] byte
 internal sealed record AttachInput(string Session,string Id,long Version,string Name,string Type,long Size,long Offset,string Data);
 internal sealed record DetachInput(string Session,long Version,string Id);
 internal sealed record AttachmentRef(string Session,string Id,long Offset=0);
+internal sealed record EraseInput(string Session,string Id);
 
 internal static class Attachments
 {
@@ -299,6 +301,40 @@ public sealed partial class AgentDesk
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* unreferenced, unreadable from any session */ }
     }
 
+    // An attachment is never empty, so an empty file says that the user deleted the content. Forks
+    // share the file, so one atomic replacement settles it for every conversation that refers to it.
+    private readonly Dictionary<string,bool> erased=new(StringComparer.Ordinal);
+    private bool IsErased(string id)
+    {
+        if (!erased.TryGetValue(id,out var gone))
+            erased[id]=gone=new FileInfo(AttachmentFile(id)) is {Exists:true,Length:0};
+        return gone;
+    }
+    private static IEnumerable<AttachmentStamp> Sent(Conversation s)=>
+        s.Events.Where(e=>e.Item.Kind=="accepted").SelectMany(e=>e.Item.Attachments ?? []);
+    private string[] ErasedIn(Conversation s)=>Sent(s).Select(f=>f.Id).Where(IsErased).Distinct().ToArray();
+
+    // S-56, D-37. The message and its reference stay. A running task may still hold the bytes, so
+    // nothing is deleted until every conversation that refers to them is idle.
+    private object Erase(EraseInput input)
+    {
+        var s=log.Read(input.Session);
+        if (s.Archived || s.ReadOnly) throw new DeskError("READ_ONLY");
+        var stamp=Sent(s).FirstOrDefault(f=>f.Id==input.Id) ?? throw new DeskError("DENIED");
+        if (!IsErased(stamp.Id))
+        {
+            if (active.Values.Any(job=>Sent(job.Session).Any(f=>f.Id==stamp.Id))) throw new DeskError("BUSY");
+            log.Own();
+            var path=AttachmentFile(stamp.Id);
+            OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(path)!);
+            // Content first. A record that claims a deletion must never outrun it.
+            Wire.Write(path,[]);
+            erased[stamp.Id]=true;
+            log.Append(s,new Note("erased","已删除附件「"+stamp.Name+"」的内容",Attachments:[stamp]));
+        }
+        return new {s.Seq,erased=ErasedIn(s)};
+    }
+
     // S-56. Only a conversation that refers to the attachment can show it, forks included.
     private object ReadAttachment(AttachmentRef input)
     {
@@ -315,6 +351,7 @@ public sealed partial class AgentDesk
 
     private byte[] Load(AttachmentStamp stamp)
     {
+        if (IsErased(stamp.Id)) throw new DeskError("ERASED");
         try
         {
             var data=Wire.Read(AttachmentFile(stamp.Id),Attachments.MaxImage);
@@ -345,7 +382,11 @@ public sealed partial class AgentDesk
             {
                 byte[] data;
                 try { data=Load(stamp); }
-                catch (DeskError) when (!current) { Say("（附件「"+stamp.Name+"」已无法读取）"); continue; }
+                catch (DeskError e) when (!current)
+                {
+                    Say("（附件「"+stamp.Name+(e.Code=="ERASED" ? "」的内容已由用户删除）" : "」已无法读取）"));
+                    continue;
+                }
                 if (!stamp.Image) { Say(Attachments.Quote(stamp,data)); continue; }
                 if (!profile.Images && current) throw new DeskError("NO_IMAGES");
                 var cost=Attachments.Tokens(data);

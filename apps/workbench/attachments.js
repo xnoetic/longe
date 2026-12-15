@@ -6,6 +6,7 @@ const fileLimits={count:10,total:16*1024*1024,picked:20*1024*1024,image:3584*102
 const fileNotes=new Map(),fileThumbs=new Map()
 let adding=[],fileTurn=0,dragDepth=0
 const draftFiles=()=>state?.attachments||[]
+const isErased=f=>!!state?.erased?.includes(f.id)
 const isImage=f=>f.type!=='text/plain'
 const byteLabel=n=>n<1024?n+' B':n<1024*1024?Math.round(n/1024)+' KB':(n/1024/1024).toFixed(1)+' MB'
 const canAttach=()=>!!state&&!aborted&&!opening&&!starting&&!sending&&!presenting&&!pending&&!conflict&&!state.readOnly
@@ -236,10 +237,30 @@ function thumbnail(file,from=session){
 const nearby=new IntersectionObserver(rows=>{
   for(const row of rows)if(row.isIntersecting){nearby.unobserve(row.target);row.target.load()}
 },{rootMargin:'300px'})
+// D-37. What is left of an attachment after its content was deleted. Nothing to open.
+function erasedCard(file){
+  const card=node('div',null,'file erased'),face=node('span',null,'fileFace'),facts=node('span',null,'fileFacts')
+  face.append(symbol(isImage(file)?'image':'file'))
+  facts.append(node('b',file.name),node('small','内容已删除 · '+byteLabel(file.size)))
+  facts.firstChild.title=file.name
+  card.append(face,facts)
+  return card
+}
+// The conversation is appended once, so cards already on the page are exchanged in place. The
+// deletion may have happened in another window or in a branch that shares the content.
+function renderErased(){
+  for(const id of state?.erased||[]){
+    fileThumbs.delete(id)
+    for(const card of document.querySelectorAll('.file[data-file="'+id+'"]'))card.replaceWith(erasedCard(card.file))
+  }
+  const box=$('viewer')
+  if(box.open)viewerActions()
+}
 function fileCard(file,{large=false,remove=false}={}){
+  if(isErased(file))return erasedCard(file)
   const from=session,note=fileNotes.get(file.id)
   const card=node('div',null,'file'+(large&&isImage(file)?' large':''))
-  card.dataset.file=file.id
+  card.dataset.file=file.id;card.file=file
   const open=button('',()=>openAttachment(file,from),'fileOpen')
   const face=node('span',null,'fileFace')
   open.title=(isImage(file)?'查看原图 · ':'查看内容 · ')+file.name+(note?' · '+note:'')
@@ -290,6 +311,8 @@ async function openAttachment(file,from=session){
   body.replaceChildren(node('p','正在读取…'))
   body.classList.remove('actual')
   $('viewerScale').hidden=true
+  viewed={file,from}
+  askErase(false);viewerActions()
   box.dataset.file=file.id
   if(!box.open)box.showModal()
   let shown
@@ -301,12 +324,47 @@ async function openAttachment(file,from=session){
       shown.src='data:'+file.type+';base64,'+text
       await shown.decode()
     }else shown=node('pre',new TextDecoder().decode(Uint8Array.from(atob(text),c=>c.charCodeAt(0))))
-  }catch{shown=node('p','附件无法读取。名称和大小仍在记录里。')}
+  }catch(e){shown=node('p',e.message==='ERASED'?msg(e):'附件无法读取。名称和大小仍在记录里。')}
   if(!box.open||box.dataset.file!==file.id)return
   body.replaceChildren(shown)
   // Offer the real size only when the window has shrunk the picture.
   $('viewerScale').hidden=shown.tagName!=='IMG'||shown.naturalWidth<=shown.clientWidth&&shown.naturalHeight<=shown.clientHeight
   $('viewerScale').textContent='实际大小'
+}
+
+// ---- Deleting what was sent (D-37). The draft has its own remove button.
+let viewed=null
+function viewerActions(){
+  const {file,from}=viewed||{},button=$('viewerErase')
+  button.hidden=!file||from!==session||state.readOnly||isErased(file)||draftFiles().some(f=>f.id===file.id)
+  button.disabled=$('eraseYes').disabled=!!state?.busy
+  button.title=state?.busy?'任务结束后才能删除':''
+  if(button.hidden)askErase(false)
+}
+function askErase(on){
+  $('eraseAsk').hidden=!on
+  $('viewerErase').setAttribute('aria-expanded',on)
+  if(!on)return
+  $('eraseText').textContent='从本机删除这个附件的内容，分支会话里的也会一并删除。删除后不能恢复，已发给模型的内容收不回。'
+  $('eraseNo').focus()
+}
+async function eraseFile(){
+  const {file,from}=viewed,yes=$('eraseYes')
+  yes.disabled=true
+  try{
+    const data=await call('erase',{session:from,id:file.id})
+    if(session===from)state.erased=data.erased
+  }catch(e){
+    // The page behind the dialog is covered, so the reason belongs here.
+    if(!aborted)$('eraseText').textContent=e.message==='BUSY'?'有任务正在使用这个附件，结束后再删除。':msg(e)
+    yes.disabled=false
+    return
+  }
+  $('viewer').close()
+  renderErased()
+  reading.focus({preventScroll:true})
+  toast('已删除「'+file.name+'」的内容')
+  await fresh()
 }
 
 // ---- Three ways in
@@ -320,7 +378,10 @@ function showDrop(on){
 }
 function initFiles(){
   click('closeViewer',()=>$('viewer').close())
-  $('viewer').onclose=()=>$('viewerBody').replaceChildren()
+  $('viewer').onclose=()=>{$('viewerBody').replaceChildren();viewed=null}
+  click('viewerErase',()=>askErase($('eraseAsk').hidden))
+  click('eraseNo',()=>{askErase(false);$('viewerErase').focus()})
+  click('eraseYes',eraseFile)
   $('viewer').onclick=e=>{if(e.target===$('viewer'))$('viewer').close()}
   click('viewerScale',()=>{$('viewerScale').textContent=$('viewerBody').classList.toggle('actual')?'适合窗口':'实际大小'})
   $('pickFiles').onchange=e=>{

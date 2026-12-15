@@ -12,6 +12,7 @@
 .fileFacts b{font-weight:var(--weight-medium)}
 .fileFacts small{color:var(--muted)}
 .file.lost .fileFacts small{color:var(--warning)}
+.file.erased{align-items:center;gap:9px;padding:5px;border-style:dashed;background:none;color:var(--muted)}
 .fileRemove{flex:none;align-self:center;width:26px;min-height:26px;padding:0;margin-right:5px;color:var(--muted)}
 .fileRemove svg{width:13px;height:13px}
 .file.large{width:min(200px,100%)}
@@ -32,6 +33,11 @@
 #viewer[open]{display:flex;flex-direction:column;gap:10px}
 #viewer h2{flex:1;font-size:var(--text-md);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #viewer .row small{color:var(--muted);flex:none}
+#eraseAsk{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:9px 12px;border-radius:8px;background:var(--code);font-size:var(--text-sm)}
+#eraseAsk[hidden]{display:none}
+#eraseAsk p{flex:1 1 260px;margin:0}
+#eraseAsk .row{margin-left:auto}
+#eraseYes{color:var(--warning)}
 #viewerBody{min-height:60px;overflow:auto;display:grid;place-items:center}
 #viewerBody img{display:block;max-width:100%;max-height:calc(100dvh - 96px);background:var(--code)}
 #viewerBody.actual{place-items:start}
