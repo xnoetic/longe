@@ -5,17 +5,17 @@ namespace Longe.Agent;
 public sealed partial class AgentDesk
 {
     private sealed record Decision(string Id,string Kind,string Text,Proposal? Proposal,DateTimeOffset Until,
-        AskItem[]? Questions=null)
+        AskItem[]? Questions=null,ProjectAction? Action=null)
     {
         internal TaskCompletionSource<Outcome> Answer { get; }=new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     // How a decision continues the task. A document decision or a refusal ends it.
-    private enum Course { End, Draft, Revise, Answered }
+    private enum Course { End, Draft, Revise, Answered, Approved, Denied }
     private sealed record Outcome(Course Course,string Text="");
 
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,string question,bool write,string editor,
-        SkillProfile? skill=null,MethodStamp? method=null)
+        SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -26,6 +26,7 @@ public sealed partial class AgentDesk
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
         internal readonly MethodStamp? Method=method;
+        internal readonly ProjectTools? Project=project;
         // R-13. Offline skills only explain the manual steps, even with a preselected target.
         // R-18. 六辔 only answers read-only. Keep the original write flag for permission checks.
         internal Stage Stage=write && method==null && (skill==null || model.Profile.External) ? Stage.Plan : Stage.Answer;
@@ -39,12 +40,14 @@ public sealed partial class AgentDesk
         internal bool ReceivedEvidence;
         internal readonly HashSet<string> PendingTools=new(StringComparer.Ordinal);
         internal Turn NextTurn()=>new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,Model.Profile.Dialogue)),..Messages],
+            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,Model.Profile.Dialogue,Project)),..Messages],
             Grant.Materials.Select(m=>m.Source).ToArray(),Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,Model.Profile.Dialogue),Skill==null ? null : Contracts.Use(Skill),Method);
+            Contracts.Tools(Stage,Grant,Method,Model.Profile.Dialogue,Project),Skill==null ? null : Contracts.Use(Skill),Method);
     }
 
     private const int MaxSteps=8,MaxRounds=40;
+    // R-22. Work in a project takes many small steps.
+    private const int ProjectSteps=100,ProjectRounds=200;
 
     private static void SetHistory(Job job,HistoryItem[] rows)
     {
@@ -116,10 +119,17 @@ public sealed partial class AgentDesk
                 Move(job,JobSignal.Start,"running");
             }
             // R-9. Eight steps without the user, and a hard limit however often they answer.
-            int left=MaxSteps;
-            for (var round=1;round<=MaxRounds && left-->0;round++)
+            var (steps,rounds)=job.Project==null ? (MaxSteps,MaxRounds) : (ProjectSteps,ProjectRounds);
+            int left=steps;
+            for (var round=1;round<=rounds && left-->0;round++)
             {
                 var (turn,reply)=await GenerateAsync(job,round).ConfigureAwait(false);
+                if (reply.Calls.Any(c=>ProjectTools.Known(c.Name)))
+                {
+                    // Verify admitted only tools of this turn. A question or a proposal never has company.
+                    if (await WorkAsync(job,turn,reply).ConfigureAwait(false)) left=steps;
+                    continue;
+                }
                 if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Dialogue.Todo))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
@@ -167,7 +177,7 @@ public sealed partial class AgentDesk
                 if (remaining<=TimeSpan.Zero) throw new DeskError("EXPIRED");
                 var outcome=await decision.Answer.Task.WaitAsync(remaining,time,job.Cancel.Token).ConfigureAwait(false);
                 if (outcome.Course==Course.End) return;
-                left=MaxSteps;
+                left=steps;
                 lock (sync)
                 {
                     Check(job);
@@ -285,6 +295,7 @@ public sealed partial class AgentDesk
                         job.Visible.Clear();
                         job.Frame=0;
                         turn=job.NextTurn();
+                        if (!Fits(job,turn) && job.Project!=null) turn=Shorten(job,turn);
                         if (!Fits(job,turn)) throw new DeskError("CAPACITY");
                         job.Model.Preflight(turn);
                         // D-28. Capture the actual step, including the tools of this phase only.
@@ -385,7 +396,8 @@ public sealed partial class AgentDesk
     {
         var all=reply.Calls.Select((c,i)=>(Call:c,Key:turn.Step+"/"+i+"/"+c.Id)).ToArray();
         var notes=all.Where(c=>c.Call.Name==Dialogue.Todo).Select(c=>(c.Call,c.Key,Items:Dialogue.Todos(c.Call))).ToArray();
-        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
+        // Project tools of the same step follow in WorkAsync, under the same assistant message.
+        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ProjectTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph)).ToArray();
         lock (sync)
         {

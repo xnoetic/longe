@@ -717,7 +717,7 @@ async function scoped(target,payload,data) {
   const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
   if (data.operation==='authority') {
     if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['materials','model','editor','review','publication','project','material','export'].includes(op)) throw failure('DENIED')
+        !['materials','model','editor','review','publication','project','access','material','export'].includes(op)) throw failure('DENIED')
     const result=await present({view:op,session,task:input.task,material:input.material,owner:target,pageName:target.name,
       snapshot:(after=0)=>request('service','snapshot',{session,after}),
       call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args)})
@@ -727,7 +727,7 @@ async function scoped(target,payload,data) {
   if (data.operation!=='service' || (!valid && !['list','search','skills'].includes(op))) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','search','organize','fork','reference','create','snapshot','draft','lookup','submit','void','stop','answer','compress','reconcile','skills'].includes(op))
+  if (!['list','search','organize','fork','reference','create','snapshot','draft','lookup','submit','void','stop','answer','output','compress','reconcile','skills'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')

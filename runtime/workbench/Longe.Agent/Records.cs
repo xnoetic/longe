@@ -114,6 +114,8 @@ internal sealed class Conversation(string id)
     internal bool Pinned { get; private set; }
     internal bool Unread { get; private set; }
     internal bool Archived { get; private set; }
+    // R-22, D-35. The owner's choice for this conversation. A branch keeps it.
+    internal AccessMode Mode { get; private set; }=AccessMode.Full;
     internal bool Named { get; private set; }
     internal bool HasTurns=>Task!=null || Origin!=null;
     internal IEnumerable<Entry> OwnEvents=>Events.Skip((int)(Origin?.Through ?? 0));
@@ -140,6 +142,11 @@ internal sealed class Conversation(string id)
         var note=frame.Item;
         if (note == null || frame.Seq!=Seq+1 || string.IsNullOrWhiteSpace(note.Kind) ||
             (frame.Seq==1)!=(note.Kind=="created")) throw new DeskError("HISTORY_BROKEN");
+        if (note.Kind=="access") Mode=note.Code switch
+        {
+            "read"=>AccessMode.Read, "ask"=>AccessMode.Ask, "full"=>AccessMode.Full,
+            _=>throw new DeskError("HISTORY_BROKEN")
+        };
         // D-27. Older records used the local script implicitly. No new conversation does.
         if (note.Kind=="created")
         {

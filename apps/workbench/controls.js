@@ -43,7 +43,7 @@ function renderPanel(){
       s.destination&&pair('提供方',s.destination),
       s.capacity&&pair('上下文窗口',s.capacity.toLocaleString()+(s.external?' token':' 字节')),
       s.reserve&&pair('输出预留',s.reserve.toLocaleString()),
-      pair('权限模式',s.canWrite&&$('write').checked?'逐次批准一份文档':'仅可查看'),
+      pair('权限模式',s.canWrite&&$('write').checked?'逐次批准一份文档':modeText()),
       pair('在线发送',s.external&&s.authorized?'已确认目的地':'未授权'),
       button('编辑能力',()=>present('editor'),'textlink'))
     const available=node('p',s.available.length?'当前模型可用的历史　'+s.available.map(n=>'#'+n).join('、'):'尚未交接历史','secondary')
@@ -113,8 +113,12 @@ function initPanel(){
 }
 function permissions(){
   const readOnly=()=>{$('write').checked=false;writeMode()}
+  // R-22. A bound project has its own three modes. Documents stay a separate path.
+  const bound=state?.access?[state.folder?['访问模式：'+modeNames[state.access]+'…',()=>present('access'),!$('write').checked,state.busy]:
+    ['重新选择项目文件夹…',()=>present('project'),false,state.busy]]:[]
   pop($('permissions'),[
-    ['仅可查看',readOnly,!$('write').checked],
+    ...bound,
+    ...(state?.access?($('write').checked?[['不起草文档',readOnly]]:[]):[['仅可查看',readOnly,!$('write').checked]]),
     ['逐次批准文档',async()=>{
       if(!state.canWrite){
         if(state.editor!=='enabled')await present('editor')
@@ -127,8 +131,7 @@ function permissions(){
   ])
 }
 function writeMode(){
-  $('mode').textContent=state?.canWrite&&$('write').checked?'逐次批准':'仅可查看'
-  $('permissions').setAttribute('aria-label','访问模式，当前'+$('mode').textContent)
+  renderMode()
   renderSkill()
   sideVersion=''
   renderPanel()

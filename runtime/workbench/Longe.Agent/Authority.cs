@@ -164,6 +164,7 @@ public sealed partial class AgentDesk
         var s=log.Read(input.Session);
         var view=View(s);
         projectRoots.Remove(s.Workspace);
+        Forget(s.Id);
         view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
         view.From=long.MaxValue;
         view.Selection=null;
@@ -274,6 +275,10 @@ public sealed partial class AgentDesk
         var job=Waiting(input.Session,input.Task);
         var wait=job.Pending!;
         if (wait.Questions!=null) throw new DeskError("STALE");
+        if (wait.Action is { } act)
+            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Model.Profile.Label,
+                sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
+                folder=job.Project!.Root};
         var p=wait.Proposal;
         return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
             model=job.Model.Profile.Label, sources=job.Grant.Materials.Select(m=>m.Source),
@@ -320,7 +325,7 @@ public sealed partial class AgentDesk
         var s=job.Session;
         if (input.Decision!=wait.Id || wait.Questions!=null) throw new DeskError("STALE");
         // Only a plan can be revised, and a revision is not an acceptance.
-        if (input.Revise!=null && (wait.Proposal!=null || input.Approve)) throw new DeskError("BAD_INPUT");
+        if (input.Revise!=null && (wait.Proposal!=null || wait.Action!=null || input.Approve)) throw new DeskError("BAD_INPUT");
         var advice=input.Revise==null ? null : Wire.Plain(input.Revise,4000).Trim();
         try
         {
@@ -331,6 +336,14 @@ public sealed partial class AgentDesk
                 Check(job);
                 Move(job,JobSignal.Resume,"revisePlan",advice);
                 wait.Answer.TrySetResult(new(Course.Revise,advice));
+            }
+            else if (wait.Action!=null)
+            {
+                // R-22. A refusal is an answer to the agent, so the task goes on either way.
+                if (input.Approve) Check(job);
+                Move(job,JobSignal.Resume,input.Approve ? "actionApproved" : "actionDenied",
+                    (input.Approve ? "已批准：" : "已拒绝：")+wait.Text);
+                wait.Answer.TrySetResult(new(input.Approve ? Course.Approved : Course.Denied));
             }
             else if (!input.Approve)
             {

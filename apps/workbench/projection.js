@@ -47,7 +47,7 @@ function buildTrace(events,s){
   }
   for(const entry of events){
     const e=entry.item,k=e.kind,doc=e.document
-    if(k==='review'||k==='plan')approvals++
+    if(k==='review'||k==='plan'||k==='actionReview')approvals++
     if(k==='summary')summaries++
     if(k==='receipt'&&e.task&&doc?.state==='published')published.add(e.task)
     if(k==='rating'){ratings.set(e.references[0],e.text);continue}
@@ -98,8 +98,8 @@ function buildTrace(events,s){
       // call name does not grant it membership in an unrelated turn.
       const owner=byStep.get(e.task+'|'+e.step.split('/').slice(0,3).join('/'))
       const source=e.sources?.[0]
-      const row=add(entry,'tool',e.text,turn,{name:e.todos?'update_todos':e.method?'analyze_dependencies':'read_material',parent:owner,phase:'已登记',
-        sources:e.sources,params:e.todos?{items:e.todos}:{materialId:source?.id},call:e.step})
+      const row=add(entry,'tool',e.text,turn,{name:e.code||(e.todos?'update_todos':e.method?'analyze_dependencies':'read_material'),parent:owner,phase:'已登记',
+        sources:e.sources,params:e.code?{call:e.text}:e.todos?{items:e.todos}:{materialId:source?.id},call:e.step})
       toolsByStep.set(stepKey(e),row)
       tools.push(row);turn?.tools.push(row)
       if(owner){owner.tools.push(row);owner.text='（仅工具调用）'}
@@ -109,9 +109,10 @@ function buildTrace(events,s){
       const row=toolsByStep.get(stepKey(e))
       if(!row){add(entry,'error','调用归属待核对',turn);continue}
       attach(row,entry)
-      if(k==='toolStarted'){row.start=entry.time;row.phase=row.name==='analyze_dependencies'?'运行内核':'正在读取'}
+      if(k==='toolStarted'){row.start=entry.time;row.phase=row.name==='analyze_dependencies'?'运行内核':isProjectTool(row.name)?'进行中':'正在读取'}
       else{
-        row.phase=k==='toolResult'?'已完成':e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知'
+        row.failed=e.code==='TOOL_FAILED'
+        row.phase=k==='toolResult'?(isProjectTool(row.name)?e.text:'已完成'):e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知'
         row.end=entry.time
         row.result={status:row.phase,message:e.text||e.code,source:e.sources?.[0],...(e.finding?{finding:e.finding}:{})}
       }
@@ -139,9 +140,9 @@ function buildTrace(events,s){
       attach(request,entry)
     }else if(k==='summary'){
       add(entry,'summary','整理了 '+(e.references?.length||0)+' 条记录 · '+e.usage.input+' → '+e.usage.output+' 字节（本机）',null,{body:e.text})
-    }else if(['grant','revoke','route','project'].includes(k)){
+    }else if(['grant','revoke','route','project','access'].includes(k)){
       add(entry,'context',e.text||e.project||'项目',null,{sources:e.sources})
-    }else if(['approvedPlan','revisePlan','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
+    }else if(['approvedPlan','revisePlan','actionReview','actionApproved','actionDenied','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
       const issue=['failed','interrupt','attemptFailed'].includes(k)
       add(entry,issue?'error':k==='answer'||k==='plan'?'assistant':'decision',
         e.text||noteLabels[k]||stepLabels[k]||e.code,turn,{code:e.code})

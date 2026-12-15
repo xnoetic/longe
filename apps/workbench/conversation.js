@@ -140,6 +140,8 @@ function renderTurns(){
     const duration=interval(turn.start,turn.end)
     const labels=[duration!=null?'用时 '+elapsed(duration):status]
     if(total)labels.push(total+' 次工具调用')
+    const current=turn.tools.at(-1)
+    if(!turn.phase&&!state.orphan&&current&&isProjectTool(current.name))labels.push(current.text.split('\n')[0].slice(0,80))
     const fingerprint=labels.join(' · ')+turn.tools.map(t=>t.phase).join()
     if(group.dataset.version===fingerprint)continue
     group.hidden=false
@@ -147,6 +149,7 @@ function renderTurns(){
     const summary=node('summary',labels.join(' · '))
     group.replaceChildren(summary)
     for(const row of turn.tools){
+      if(isProjectTool(row.name)){group.append(projectCall(row));continue}
       const b=button(row.text+' · '+row.phase,()=>locateTrace(row),'toolLink')
       b.replaceChildren(symbol('file'),node('span',row.text),node('small',row.phase),symbol('right'))
       group.append(b)

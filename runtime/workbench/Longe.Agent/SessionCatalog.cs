@@ -89,9 +89,15 @@ public sealed partial class AgentDesk
         var s=log.Read(input.Session);
         Fresh(s,input.Expected);
         Idle(s);
-        if (s.Tutorial || s.Workspace.Length!=0) throw new DeskError("WORKSPACE");
-        var root=ProjectSelection.Prepare(new(s.Id,input.Root,[]),s.Model,"",Now);
+        if (s.Tutorial) throw new DeskError("WORKSPACE");
+        // S-43. Prepare refuses any other folder for a conversation that already has a project.
+        var root=ProjectSelection.Prepare(new(s.Id,input.Root,[]),s.Model,s.Workspace,Now);
         var view=View(s);
+        if (s.Workspace.Length!=0)
+        {
+            projectRoots[s.Workspace]=(root.Root,false);
+            return new {s.Seq};
+        }
         log.Append(s,new Note("project",Workspace:root.Workspace,Project:Path.GetFileName(root.Root),
             Links:ProjectLinks(root)));
         view.Grant=view.Grant with {Workspace=s.Workspace,Revision=Wire.Id()};
