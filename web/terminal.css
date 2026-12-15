@@ -58,3 +58,10 @@
     .withWorkbench:not(.focus) #terminalDock { border:0;border-radius:var(--curve);box-shadow:var(--rim) }
   }
 }
+/* The toolbar keeps every control inside a phone's width. The icon and its name stay for assistive tools. */
+#openTerminal { gap:8px }
+@container toolbar (max-width:549.99px) {
+  #workbar #openTerminal { width:44px;padding:0;flex:none }
+  #workbar #openTerminal span,#workbar:has(#openTerminal:not([hidden])) #openApps span { display:none }
+  #workbar:has(#openTerminal:not([hidden])) #openApps { width:44px;padding:0 }
+}
