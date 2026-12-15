@@ -26,7 +26,9 @@ public sealed partial class AgentDesk
         internal readonly AccessGrant Grant=grant;
         internal readonly IModel Model=model;
         // #63. Immutable capability snapshot frozen at Turn admission; adapter refreshes never mutate this Turn.
-        internal readonly RuntimeCapabilitySnapshot Snapshot=snapshot;
+        // Only refreshed within the same authorized GroupModel when smart routing switches sources (D-35).
+        internal readonly string Selection=model.Selection;
+        internal RuntimeCapabilitySnapshot Snapshot=snapshot;
         internal readonly string Question=question;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
@@ -394,6 +396,13 @@ public sealed partial class AgentDesk
                     lock (sync)
                     {
                         Check(job);
+                        if ((job.Model as GroupTask)?.TakeNotice() is { } handover)
+                        {
+                            // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
+                            for (var i=0;i<job.Messages.Count;i++) job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
+                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method);
+                            log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
+                        }
                         ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id);
                         job.Step=step;
                         job.Visible.Clear();
@@ -434,20 +443,23 @@ public sealed partial class AgentDesk
             catch (ModelError err)
             {
                 failure=err;
-                delay=Contracts.Backoff(err,attempt,
-                    job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                 lock (sync)
                 {
                     observing=false;
                     Check(job,false);
                     var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
+                    // D-35. A group moves to its next source at once, only before any output is emitted, within the same attempt budget.
+                    var moved=attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
+                        job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
+                    delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
+                        job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured(),
                         Generation:binding.Generation));
                     ended=true;
                     job.Visible.Clear();
                     if (delay==null) throw;
-                    log.Append(job.Session,new Note("retry",$"等待 {delay.Value.TotalSeconds:0.##} 秒后再试。",job.Id,
+                    if (!moved) log.Append(job.Session,new Note("retry",$"等待 {delay.Value.TotalSeconds:0.##} 秒后再试。",job.Id,
                         Code:err.Code,Step:step,Generation:binding.Generation));
                 }
             }
@@ -542,7 +554,7 @@ public sealed partial class AgentDesk
                 var stoppingOnly=!closed && job.Session.Task==job.Id && !job.Session.ReadOnly &&
                     active.TryGetValue(job.Session.Id,out var current) && ReferenceEquals(current,job) &&
                     job.Session.Phase==JobState.Stopping &&
-                    job.Session.Model==job.Snapshot.ModelId &&
+                    job.Session.Model==job.Selection &&
                     View(job.Session).Grant.Revision==job.Grant.Revision;
                 if (stoppingOnly)
                 {

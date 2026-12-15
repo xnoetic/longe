@@ -22,6 +22,20 @@ const chrome=[process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYWRI
 const app=page=>page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 const row=(page,name=appName)=>page.locator('#list article').filter({has:page.getByRole('heading',{name,exact:true})})
 const dialog=page=>page.locator('dialog.ownerSheet[open]')
+// D-35. The picker beside the composer, the configuration centre, and the Host's own drop-down.
+const models=page=>page.locator('dialog.modelPicker[open]')
+const centre=page=>page.locator('dialog.modelCentre[open]')
+const sheet=page=>page.locator('dialog.uiDialog[open]').last()
+async function pick(page,scope,label,text){
+  await scope.getByRole('combobox',{name:new RegExp('^'+label+'：')}).click()
+  await page.locator('.uiPopup:popover-open .uiOption').filter({hasText:text}).click()
+}
+/** A choice is ignored for a moment after the picker opens, so a double click cannot land on it. */
+async function choose(page,text){
+  await models(page).locator('.mpRow').filter({hasText:text}).waitFor()
+  await page.waitForTimeout(300)
+  await models(page).locator('.mpRow').filter({hasText:text}).click()
+}
 const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const shot=(page,name)=>page.screenshot({path:join(output,'agent-'+name+'.png')})
 const hash=b=>createHash('sha256').update(b).digest('hex')
@@ -65,6 +79,70 @@ async function practice(desk,continueLast=false){
   await desk.locator(continueLast?'#sessions button':'#practiceBlank').first().click()
   await desk.locator('#switcher').waitFor({state:'hidden'})
   await desk.locator('#backToWork').waitFor()
+  await desk.locator('#model:enabled').waitFor()
+}
+// D-33. A loopback model, so an ordinary conversation can really send and finish.
+// A message with 「慢」 keeps the reply open until release().
+async function loopbackModel(t){
+  const held=new Set()
+  const server=createServer((req,res)=>{
+    if(req.url==='/v1/models'){
+      res.writeHead(200,{'content-type':'application/json'})
+      res.end('{"data":[]}')
+      return
+    }
+    let body=''
+    req.on('data',d=>{body+=d})
+    req.on('end',()=>{
+      const part=value=>res.write('data: '+JSON.stringify(value)+'\n\n')
+      const last=JSON.parse(body||'{}').messages?.at(-1)?.content||''
+      res.writeHead(200,{'content-type':'text/event-stream'})
+      part({choices:[{index:0,delta:{content:'已记下。'}}]})
+      const finish=()=>{
+        held.delete(finish)
+        part({choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:4}})
+        res.end('data: [DONE]\n\n')
+      }
+      if(String(last).includes('慢'))held.add(finish)
+      else finish()
+    })
+  })
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve)}))
+  const baseURL=`http://127.0.0.1:${server.address().port}/v1`
+  return {release:()=>{for(const finish of [...held])finish()},waiting:()=>held.size,async connect(page){
+    const desk=app(page),view=centre(page)
+    await desk.locator('#model').click()
+    await button(models(page),'添加模型提供方').or(button(models(page),'管理模型提供方')).click()
+    await button(view,'添加提供方').first().click()
+    await button(sheet(page),'没找到？添加自定义').click()
+    await sheet(page).getByLabel('显示名称').fill('回环')
+    await sheet(page).getByLabel('服务地址').fill(baseURL)
+    await button(sheet(page),'添加').click()
+    await view.getByRole('heading',{name:'回环'}).waitFor()
+    await button(view,'编辑连接').click()
+    await button(sheet(page),'高级设置（JSON）').click()
+    await sheet(page).getByLabel('高级设置').fill(JSON.stringify({kind:'openai-compatible',api:'openai-completions',
+      baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',recommended:true,contextWindow:131072,maxTokens:8192}]}))
+    await button(sheet(page),'保存').click()
+    await view.getByRole('switch',{name:'在选择器里显示 回环模型'}).waitFor()
+    await button(view,'关闭模型提供方').click()
+    await view.waitFor({state:'hidden'})
+  }}
+}
+async function say(page,text,wait=true){
+  const desk=app(page)
+  await desk.locator('#input').fill(text)
+  if((await desk.locator('#label').innerText()).trim()!=='回环模型'||
+    (await desk.locator('#effort').innerText()).includes('待确认')){
+    await desk.locator('#model').click()
+    await choose(page,'回环模型')
+    await models(page).waitFor({state:'hidden'})
+    await desk.locator('#label').filter({hasText:'回环模型'}).waitFor()
+  }
+  await desk.locator('#send:enabled').click()
+  await desk.locator('#record [data-kind=accepted]').filter({hasText:text}).waitFor()
+  if(wait)await desk.locator('#record [data-kind=answer]').last().waitFor()
 }
 async function management(page){
   await page.locator('#openApps').click()
@@ -84,7 +162,7 @@ async function checkGeometry(page,width,height,owner=false){
   }
   assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height])
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
-  const values=await (owner?dialog(page):app(page).locator('body')).evaluate(async root=>{
+  const values=await (owner===true?dialog(page):owner||app(page).locator('body')).evaluate(async root=>{
     // D-28. Restoring the project rail resizes the app after the Host's frames.
     // Measure after the timeline's own ResizeObserver, without filtering out bars.
     const track=root.querySelector('#timelineScroll')
@@ -169,6 +247,13 @@ async function entry(t){
     const url=readFileSync(ticket,'utf8')
     unlinkSync(ticket)
     const page=await context.newPage()
+    if(process.platform==='darwin'){
+      const session=await page.context().newCDPSession(page)
+      try{
+        const {windowId}=await session.send('Browser.getWindowForTarget')
+        await session.send('Browser.setWindowBounds',{windowId,bounds:{width:1024,height:768+140}})
+      }finally{await session.detach()}
+    }
     assert.equal(new URL(url).origin,origin)
     try{await page.goto(url)}catch{throw Error('Could not open the local launcher target')}
     await page.locator(name==='Longe'?'#layout':'#library').waitFor()
@@ -429,10 +514,10 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   const first='整理发布清单，先核对变更范围'
   await input.fill(first)
   await input.press('Enter')
-  await owner.getByText('模型与交接',{exact:true}).waitFor()
-  assert.doesNotMatch(await owner.locator('select').innerText(),/会议室|练习/)
+  await models(page).getByText('还没有可用模型',{exact:true}).waitFor()
+  assert.doesNotMatch(await models(page).innerText(),/会议室|练习/)
   await page.keyboard.press('Escape')
-  await owner.waitFor({state:'hidden'})
+  await models(page).waitFor({state:'hidden'})
   assert.equal(await input.inputValue(),first)
   assert.deepEqual(submits,[])
   async function bind(name){
@@ -451,31 +536,37 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   }
   await bind('A')
   await page.locator('#projects .projectName').getByText('相同目录').waitFor()
-  await page.locator('#projects .projectHead .projectAdd').press('Enter')
-  await page.waitForFunction(()=>document.querySelectorAll('#projects .nested .session').length===2)
-  assert.equal(await input.inputValue(),'')
-  assert.equal(await desk.locator('#sourceInfo').isVisible(),false)
-  await input.fill('核对发布日程')
-  await page.locator('#projects .session').filter({hasText:first}).click()
-  await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
+  // D-33. Nothing was sent, so there is no history row. The one open now is a placeholder,
+  // and starting again in the same project returns to it with its draft.
+  const rows=page.locator('#projects .session'),blank=page.locator('#projects .blankSession')
+  const addHere=page.locator('#projects .projectHead.currentProject .projectAdd')
+  await addHere.waitFor({state:'attached'})
+  const addA=await addHere.getAttribute('data-ref')
+  await blank.filter({hasText:'草稿'}).waitFor()
+  await addHere.press('Enter')
   assert.equal(await input.inputValue(),first)
-  // D-27. The old row can still be current while the signed editor receives
-  // the new-session request. Verify the switch before editing either draft.
-  const current=page.locator('#projects .session[aria-current]')
-  const firstId=await current.filter({hasText:first}).getAttribute('data-session')
-  assert.ok(firstId)
+  assert.deepEqual([await rows.count(),await blank.count()],[0,1])
   await page.locator('#newSession').click()
-  await current.filter({hasText:'新会话'}).waitFor()
-  const secondId=await current.getAttribute('data-session')
-  assert.ok(secondId && secondId!==firstId)
+  await page.locator('#projects .chatHead.currentProject').waitFor()
   assert.equal(await input.inputValue(),'')
   assert.equal(await desk.locator('#sourceInfo').isVisible(),false)
+  assert.deepEqual([await rows.count(),await blank.count()],[0,1])
+  assert.equal(await page.locator('#projects .projectHead').count(),1)
   await input.fill('另一份独立清单')
   await bind('B')
   await page.waitForFunction(()=>document.querySelectorAll('#projects .projectHead').length===2)
-  assert.equal(await current.getAttribute('data-session'),secondId)
+  const addB=await addHere.getAttribute('data-ref')
+  assert.notEqual(addA,addB)
   assert.equal(await input.inputValue(),'另一份独立清单')
-  assert.equal(await page.locator('#projects .session').filter({hasText:first}).getAttribute('data-session'),firstId)
+  const startIn=ref=>page.locator(`#projects [data-ref="${ref}"]`).press('Enter')
+  await startIn(addA)
+  await desk.locator('#toast').filter({hasText:'已找回'}).waitFor()
+  await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
+  assert.equal(await input.inputValue(),first)
+  await startIn(addB)
+  await page.locator(`#projects .projectHead.currentProject [data-ref="${addB}"]`).waitFor({state:'attached'})
+  assert.equal(await input.inputValue(),'另一份独立清单')
+  assert.deepEqual([await rows.count(),await blank.count()],[0,1])
   const names=await page.locator('#projects .projectName').allInnerTexts()
   assert.notEqual(names[0],names[1])
   assert.equal((await page.locator('#rail').innerText()).includes(temp),false)
@@ -533,7 +624,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await shot(fresh,'home-390')
   await fresh.locator('#toggleNav').press('Enter')
   await shot(fresh,'projects-390')
-  await fresh.locator('#projects .session').filter({hasText:first}).press('Enter')
+  await fresh.locator(`#projects [data-ref="${addA}"]`).press('Enter')
   await fresh.locator('#rail').waitFor({state:'hidden'})
   await next.locator('#project').filter({hasText:'相同目录'}).waitFor({state:'attached'})
   await next.locator('#input').evaluate(el=>new Promise((resolve,reject)=>{
@@ -626,10 +717,8 @@ test('S-1, S-2, S-3, S-6, S-12, S-16, S-17, S-19 / installed app to verified doc
   await practice(next,true)
   assert.equal(await next.locator('#input').inputValue(),'重启后还在的草稿')
   await next.locator('#model').click()
-  const route=dialog(reopened)
-  await route.getByLabel('下一次任务使用的模型').selectOption('practice-alt')
-  await route.locator('.ownerHandoff label').filter({hasText:decision}).last().click()
-  await button(route,'确认使用').click()
+  assert.equal(await models(reopened).getByRole('checkbox',{name:'带上这段会话的历史'}).isChecked(),true)
+  await choose(reopened,'交接复核')
   await next.locator('#label').filter({hasText:'交接复核'}).waitFor()
   await next.locator('#input').fill('昨天采用的决议编号是什么？最早几点，提前一分钟呢？')
   await next.locator('#send').click()
@@ -1052,7 +1141,6 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
   const visible=await desk.locator('#available').textContent()
   const excerpt=await result.locator('pre').textContent()
   assert.equal((visible.match(/#\d+/g)||[]).length,3)
-  assert.equal(await result.locator('option').count(),6)
   assert.match(excerpt,/第 1 项/)
   assert.doesNotMatch(excerpt,/专属尾标/)
   await desk.locator('#closeSide').click()
@@ -1060,7 +1148,9 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
   assert.match(await desk.locator('#evidence').textContent(),/整理了 6 条记录.*字节（本机）/)
   await desk.locator('#chatTab').click()
   await checkGeometry(page,390,740)
-  await button(result,'查看原文').press('Enter')
+  await button(result,'查看整理前的 6 条记录').press('Enter')
+  assert.equal(await desk.locator('#menu [role=menuitem]').count(),6)
+  await desk.locator('#menu [role=menuitem]').first().press('Enter')
   const first=desk.locator('[data-kind=accepted]').first()
   assert.equal(await first.evaluate(el=>document.activeElement===el),true)
   assert.equal(await first.textContent(),messages[0])
@@ -1089,7 +1179,14 @@ test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or
   })
   await page.route('**/api/authority',async route=>{
     const {operation,input}=route.request().postDataJSON()
-    if(operation==='handoff'){session=input.session;return route.fallback()}
+    if(operation==='handoff'){
+      session=input.session
+      if(!actions.includes('arm'))return route.fallback()
+      const response=await route.fetch(), value=await response.json()
+      for(const m of value.models)if(m.id===second)m.capacity=8192
+      return route.fulfill({response,json:value})
+    }
+    if(operation==='route')return route.fallback()
     if(operation==='providers')return route.fallback()
     if(operation==='connection')return route.fulfill({json:{
       available:true,status:checked?'verified':'unverified',plan:'go',
@@ -1108,8 +1205,8 @@ test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or
   })
   await desk.locator('#model').click()
   // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
-  await button(owner,'管理模型提供方').click()
-  await button(owner,'OpenCode Go 计量验收').click()
+  await button(models(page),'管理模型提供方').or(button(models(page),'添加模型提供方')).click()
+  await button(centre(page),'OpenCode Go 计量验收').click()
   await owner.getByText('逐次用量',{exact:true}).click()
   await checkGeometry(page,390,740,true)
   const waiting=page.waitForEvent('download')
@@ -1121,8 +1218,8 @@ test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or
   assert.deepEqual(actions,[])
   await owner.getByLabel(/Use balance/).check()
   await button(owner,'检查模型和额度').click()
-  await owner.getByLabel('本次限额',{exact:true}).selectOption('resume')
-  await owner.getByLabel('允许使用的模型').selectOption(second)
+  await pick(page,owner,'本次限额','回归换模')
+  await pick(page,owner,'允许使用的模型',second)
   await owner.getByLabel(/本机累计套餐上限/).fill('0.75')
   await owner.getByLabel(/Use balance/).check()
   await owner.getByLabel(/已复核剩余用量/).check()
@@ -1130,14 +1227,12 @@ test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or
   await button(owner,'批准一次任务').press('Enter')
   assert.deepEqual(actions,['check'])
   await button(owner,'批准一次任务').click()
-  const model=owner.getByLabel('下一次任务使用的模型')
-  await model.waitFor()
-  assert.equal(await model.inputValue(),second)
+  await models(page).locator('.mpRow.active').filter({hasText:second}).waitFor()
   assert.deepEqual(actions,['check','arm'])
-  await button(owner,'确认使用').click()
-  await owner.getByRole('alert').filter({hasText:'外发范围'}).waitFor()
+  await choose(page,second)
+  await models(page).getByRole('alert').waitFor()
   await page.keyboard.press('Escape')
-  await owner.waitFor({state:'hidden'})
+  await models(page).waitFor({state:'hidden'})
   assert.equal(await desk.locator('#label').innerText(),'选择模型')
   assert.equal(submitted,0)
   assert.deepEqual(errors,[])
@@ -1196,8 +1291,9 @@ test('S-13 S-14 / name a linked instruction file without reading it, and close a
   })
   await desk.locator('#model').click()
   // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
-  await button(owner,'管理模型提供方').click()
-  await button(owner,'OpenCode Go 计量验收').click()
+  await button(models(page),'管理模型提供方').or(button(models(page),'添加模型提供方')).click()
+  await centre(page).locator('.mcCompact').click()
+  await button(centre(page),'OpenCode Go 计量验收').click()
   const paused=owner.getByText('仍有用量待核对，已暂停新请求。',{exact:true})
   await paused.waitFor()
   const close=button(owner,'按预留额计入')
@@ -1343,7 +1439,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   const {launch,errors,outside}=await entry(t)
   const page=await launch(),desk=await openApp(page)
   const input=desk.locator('#input'),trigger=page.locator('#almanac')
-  const book=page.locator('#seasonBook'),rail=page.locator('#rail')
+  const dial=page.locator('#seasonDial'),wheel=page.locator('#termWheel'),rail=page.locator('#rail')
   await checkGeometry(page,1536,960)
   await trigger.waitFor()
   assert.equal(await desk.locator('style[data-longe-home]').count(),1)
@@ -1357,7 +1453,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   const date=async (year,month,day)=>{
     await page.clock.setFixedTime(new Date(year,month-1,day,12))
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
-    return page.locator('#termName').textContent()
+    return trigger.textContent()
   }
   const paper=()=>desk.locator('body').evaluate(async body=>{
     // Wait for this short transition alone. Other animations can be endless.
@@ -1400,7 +1496,8 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
     copy.getContext('2d').drawImage(canvas,0,0,120,40)
     return copy.toDataURL()
   })
-  const horizon=page.locator('#horizon canvas')
+  // While a print dissolves, its fading copy follows the live canvas.
+  const horizon=page.locator('#horizon canvas').first()
   // Preserve the sky, ridgelines and round sun on short, wide displays.
   for (const [width,height] of [[2160,760],[1536,960]]) {
     await checkGeometry(page,width,height)
@@ -1408,34 +1505,107 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
     assert.ok(h>0 && h<height*.29 && Math.abs(w/h-5)<.02)
   }
   const original=await picture(horizon)
-  await trigger.click()
-  await book.getByRole('radio',{checked:true,name:'雨水'}).waitFor()
-  assert.equal(await page.locator('.valleyMist').isVisible(),false)
-  const terms=book.getByRole('radio')
-  assert.equal(await terms.count(),24)
-  const images=new Set()
-  for(const choice of await terms.all()) {
-    await choice.click()
-    assert.equal(await choice.textContent(),await book.locator('#studyName').textContent())
-    images.add(await picture(book.locator('canvas')))
+  // D-34. The entry is bare vertical lettering, with no icon, date or plate.
+  const railPrint=page.locator('#railPainting'),railOriginal=await picture(railPrint)
+  await trigger.hover()
+  assert.deepEqual(await trigger.evaluate(el=>{
+    const {writingMode,backgroundColor,backgroundImage,boxShadow,borderStyle}=getComputedStyle(el)
+    return [el.children.length,writingMode,backgroundColor,backgroundImage,boxShadow,borderStyle]
+  }),[0,'vertical-rl','rgba(0, 0, 0, 0)','none','none','none'])
+  // The whole window follows the dial: rail lettering, rail print and horizon.
+  const tone=()=>page.locator('#layout').evaluate(el=>el.style.getPropertyValue('--tone'))
+  const springTone=await tone()
+  const borrowed=async name=>{
+    await page.locator('#layout[data-term="'+name+'"]').waitFor()
+    assert.equal(await page.locator('#dialName').textContent(),name)
+    assert.equal(await trigger.textContent(),name)
+    assert.match(await wheel.getAttribute('aria-valuetext'),new RegExp('^'+name+' \\d{4}\\.'))
   }
-  assert.equal(images.size,24)
-  await page.keyboard.press('Home')
-  await page.keyboard.press('ArrowDown')
-  assert.equal(await book.locator(':focus').textContent(),'立夏')
+  const restored=async()=>{
+    await dial.waitFor({state:'hidden'})
+    await page.locator('#layout[data-term="雨水"]').waitFor()
+    assert.equal(await trigger.textContent(),'雨水')
+    assert.equal(await picture(horizon),original)
+    assert.equal(await picture(railPrint),railOriginal)
+    assert.equal(await tone(),springTone)
+    assert.equal(await trigger.evaluate(el=>el===document.activeElement),true)
+  }
+  await trigger.click()
+  await borrowed('雨水')
+  assert.equal(await page.locator('.valleyMist').isVisible(),false)
+  assert.equal(await page.locator('#termRing g').count(),24)
+  const disc=await wheel.evaluate(async el=>{
+    await Promise.allSettled(el.getAnimations().map(a=>a.finished))
+    const {x,y,width,height}=el.getBoundingClientRect()
+    return {x:x+width/2,y:y+height/2,width,height}
+  })
+  assert.ok(Math.abs(disc.x-768)<1 && Math.abs(disc.y-480)<1 && Math.abs(disc.width-disc.height)<1)
+  // A full turn with D visits every term once and reaches next year's 雨水.
+  const year='惊蛰 春分 清明 谷雨 立夏 小满 芒种 夏至 小暑 大暑 立秋 处暑 白露 秋分 寒露 霜降 立冬 小雪 大雪 冬至 小寒 大寒 立春 雨水'.split(' ')
+  const horizons=new Set(),rails=new Set()
+  for(const name of year) {
+    await page.keyboard.press('d')
+    await borrowed(name)
+    horizons.add(await picture(horizon))
+    rails.add(await picture(railPrint))
+  }
+  assert.deepEqual(await page.evaluate(()=>[document.querySelectorAll('#terrain').length,
+    document.querySelectorAll('#railPainting').length]),[1,1])
+  assert.equal(horizons.size,24)
+  assert.equal(rails.size,24)
+  assert.match(await page.locator('#dialDates').textContent(),/^2027\./)
+  for(const [key,name] of [['ArrowRight','惊蛰'],['ArrowLeft','雨水'],['a','立春'],['A','大寒']]) {
+    await page.keyboard.press(key)
+    await borrowed(name)
+  }
+  assert.notEqual(await tone(),springTone)
+  // Reopening right after closing snaps directly to today without unwinding prior turns.
   await page.keyboard.press('Escape')
-  await book.waitFor({state:'hidden'})
-  assert.equal(await trigger.evaluate(el=>el===document.activeElement),true)
+  await trigger.click()
+  assert.equal(await page.locator('#termRing').evaluate(el=>el.getAnimations().length),0)
+  await borrowed('雨水')
+  await page.keyboard.press('Escape')
+  await restored()
+  // Dragging the ring anticlockwise brings later terms up. Letting go outside
+  // the disc ends the drag and does not count as a click on the page.
+  const spot=(degrees,reach=.42)=>[disc.x+disc.width*reach*Math.sin(degrees*Math.PI/180),
+    disc.y-disc.width*reach*Math.cos(degrees*Math.PI/180)]
+  await trigger.click()
+  await page.mouse.move(...spot(60))
+  await page.mouse.down()
+  for(let at=55;at>=-30;at-=5) await page.mouse.move(...spot(at))
+  await borrowed(year[5])
+  await page.mouse.move(...spot(-30,.62))
+  await page.mouse.up()
+  await borrowed(year[5])
+  // A plain click brings the clicked name up, three places on.
+  await page.mouse.click(...spot(45))
+  await borrowed(year[8])
+  // Anywhere off the disc closes it, without pressing what lies beneath.
+  const manage=await page.locator('#barBrand').boundingBox()
+  await page.mouse.click(manage.x+manage.width/2,manage.y+manage.height/2)
+  await restored()
+  assert.equal(await page.locator('#library').isVisible(),false)
+  // The day can turn while the dial is open. The new day's term wins.
+  await trigger.click()
+  await page.keyboard.press('d')
+  await borrowed('惊蛰')
+  assert.equal(await date(2026,4,5),'清明')
+  await dial.waitFor({state:'hidden'})
+  assert.equal(await trigger.textContent(),'清明')
+  assert.equal(await date(2026,2,18),'雨水')
   assert.equal(await picture(horizon),original)
   await page.locator('#theme').click()
   await desk.locator('html[data-theme=dark]').waitFor()
   assert.notEqual(await picture(horizon),original)
-  assert.equal(await page.locator('#termName').textContent(),'雨水')
+  assert.equal(await trigger.textContent(),'雨水')
   await trigger.click()
-  await book.getByRole('radio',{name:'秋分'}).click()
+  for(let i=0;i<14;i++) await page.keyboard.press('ArrowRight')
+  await borrowed('秋分')
+  await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished)))
   await shot(page,'season-preview')
   await page.keyboard.press('Escape')
-  await book.waitFor({state:'hidden'})
+  await dial.waitFor({state:'hidden'})
   await page.locator('#theme').click()
   await desk.locator('html[data-theme=light]').waitFor()
   await input.fill('返回时保留这一行草稿。')
@@ -1503,15 +1673,40 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.equal(await input.inputValue(),'返回时保留这一行草稿。')
   assert.ok(await desk.locator('#skillInfo').isVisible())
   assert.equal(await page.locator('#workbar>.locationLine').count(),0)
+  const checkFanFit=()=>page.evaluate(()=>{
+    const fan=document.getElementById('termFan').getBoundingClientRect()
+    const name=document.getElementById('dialName').getBoundingClientRect()
+    const range=document.createRange()
+    range.selectNodeContents(document.getElementById('dialDates'))
+    const dates=range.getBoundingClientRect()
+    const cx=fan.left+fan.width/2,cy=fan.top+fan.height/2,r=fan.width/2
+    const inside=[[dates.left,dates.top],[dates.right,dates.top],[dates.left,dates.bottom],[dates.right,dates.bottom]]
+      .every(([x,y])=>Math.hypot(x-cx,y-cy)<=r+0.5)
+    return {vertical:name.height>name.width*1.4,inside,separated:dates.top>name.bottom}
+  })
+  // Compact landscape keeps vertical lettering and fits the widest cross-year date (冬至).
+  await page.setViewportSize({width:900,height:520})
+  await trigger.click()
+  await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a')
+  await borrowed('冬至')
+  assert.deepEqual(await checkFanFit(),{vertical:true,inside:true,separated:true})
+  await page.keyboard.press('Escape')
+  await dial.waitFor({state:'hidden'})
   await page.setViewportSize({width:980,height:340})
   await trigger.waitFor({state:'hidden'})
   assert.ok(await page.locator('#navigator').evaluate(n=>n.scrollHeight<=n.clientHeight+1))
   await page.setViewportSize({width:390,height:844})
   await page.locator('#toggleNav').click()
+  // Escape folds one thing at a time: the dial first, then the drawer.
   await trigger.click()
-  await book.waitFor()
+  await dial.waitFor()
+  const small=await wheel.boundingBox()
+  assert.ok(small.x>0 && small.x+small.width<390 && Math.abs(small.y+small.height/2-422)<1)
+  await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a')
+  await borrowed('冬至')
+  assert.deepEqual(await checkFanFit(),{vertical:true,inside:true,separated:true})
   await page.keyboard.press('Escape')
-  await book.waitFor({state:'hidden'})
+  await dial.waitFor({state:'hidden'})
   await rail.waitFor()
   await page.keyboard.press('Escape')
   await rail.waitFor({state:'hidden'})
@@ -1522,6 +1717,7 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   {timeout:115000},async t=>{
   const {launch,down,errors,outside,temp}=await entry(t)
   const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
   await checkGeometry(page,1360,820)
   const rail=page.locator('#projects'),list=rail.locator('.sessionRow')
   const input=desk.locator('#input')
@@ -1558,13 +1754,15 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   await owner.waitFor({state:'hidden'})
   await rail.locator('.projectName').filter({hasText:'样例仓库'}).waitFor()
   assert.equal(await desk.locator('#sourceInfo').isVisible(),false)
-  await input.fill('明天的交接安排')
+  await model.connect(page)
+  await say(page,'明天的交接安排')
+  await input.fill('下一条草稿')
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   await rail.locator('.projectMore').click()
   await item(menu,'重命名项目').click()
   await rename('交付组')
   await rail.locator('.projectName').filter({hasText:'交付组'}).waitFor()
-  await desk.locator('#projectLabel').filter({hasText:'交付组'}).waitFor()
+  await desk.locator('#project').filter({hasText:'交付组'}).waitFor()
   await manage('明天的交接安排','重命名')
   await rename('核对清单')
   await manage('核对清单','标记为未读')
@@ -1572,10 +1770,11 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   await manage('核对清单','置顶')
   await target('核对清单').locator('.session svg').first().waitFor()
   await rail.locator('.projectAdd').click()
-  await list.nth(1).waitFor()
-  await input.fill('第二个会话的草稿')
+  await rail.locator('.blankSession').waitFor()
+  assert.equal(await list.count(),1)
+  await say(page,'第二个会话的问题')
   await target('第二个会话').waitFor()
-  assert.equal(await input.inputValue(),'第二个会话的草稿')
+  assert.equal(await rail.locator('.blankSession').count(),0)
   await shot(page,'classic-projects')
   await button(rail,'搜索会话').click()
   const find=rail.locator('#findSessions')
@@ -1587,7 +1786,7 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   assert.equal(await list.count(),1)
   await find.press('Enter')
   await desk.locator('#title').filter({hasText:'核对清单'}).waitFor({state:'attached'})
-  assert.equal(await input.inputValue(),'明天的交接安排')
+  assert.equal(await input.inputValue(),'下一条草稿')
   await target('核对清单').locator('.unread').waitFor({state:'hidden'})
   await manage('核对清单','归档')
   await target('核对清单').waitFor({state:'hidden'})
@@ -1632,7 +1831,7 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   await button(owner,'添加项目').click()
   await owner.waitFor({state:'hidden'})
   await rail.locator('.projectName').filter({hasText:'审校组'}).waitFor()
-  await input.fill('确认最后审校人')
+  await say(page,'确认最后审校人')
   await target('确认最后审校人').waitFor()
   await setting('按项目树')
   const outer=rail.locator('.projectName').filter({hasText:'交付组'})
@@ -1666,12 +1865,150 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   await fresh.getByRole('menuitemradio',{name:'按项目树',exact:true}).click()
   await fresh.locator('.nested .projectHead').filter({hasText:'审校组'}).waitFor()
   await fresh.locator('.session').filter({hasText:'核对清单'}).click()
-  await next.locator('#projectLabel').filter({hasText:'交付组'}).waitFor()
-  assert.equal(await next.locator('#input').inputValue(),'明天的交接安排')
+  await next.locator('#project').filter({hasText:'交付组'}).waitFor()
+  assert.equal(await next.locator('#input').inputValue(),'下一条草稿')
   assert.equal(await next.locator('#sourceInfo').isVisible(),false)
   assert.equal(readFileSync(join(folder,'README.md'),'utf8'),'NOT_SELECTED_FILE')
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
+})
+
+test('D-33 / only sent conversations are listed, with the classic quota, order, marks, undo and keys',
+  {timeout:150000},async t=>{
+  const {launch,down,errors,outside,temp}=await entry(t)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  const rail=page.locator('#projects'),list=rail.locator('.sessionRow'),blank=rail.locator('.blankSession')
+  const input=desk.locator('#input'),target=name=>list.filter({hasText:name})
+  const titles=()=>list.locator('.truncate').allInnerTexts()
+  const mod=process.platform==='darwin'?'Meta':'Control'
+  const start=page.locator('#newSession')
+  await blank.waitFor()
+  assert.equal(await list.count(),0)
+  await model.connect(page)
+  // Pressing it again and again leaves nothing behind.
+  for(let i=0;i<4;i++)await start.click()
+  await input.fill('先放在这里的草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  for(let i=0;i<3;i++)await start.click()
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  assert.deepEqual([await list.count(),await blank.count()],[0,1])
+  // Choosing a project carries the text there instead of hiding it.
+  const folder=join(temp,'周报')
+  mkdirSync(folder)
+  await button(rail,'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await rail.locator('.projectHead.currentProject').waitFor()
+  assert.equal(await input.inputValue(),'')
+  await start.click()
+  await rail.locator('.chatHead.currentProject').waitFor()
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  await desk.locator('#chooseProject').click()
+  await desk.locator('#menu').getByRole('menuitem',{name:'周报'}).click()
+  await rail.locator('.projectHead.currentProject').waitFor()
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  await start.click()
+  await rail.locator('.chatHead.currentProject').waitFor()
+  assert.equal(await input.inputValue(),'')
+  assert.equal(await list.count(),0)
+  // An unsent draft is not a search result.
+  await button(rail,'搜索会话').click()
+  await rail.locator('#findSessions').fill('先放在')
+  await rail.getByText('未找到会话',{exact:true}).waitFor()
+  await page.keyboard.press('Escape')
+  for(let i=1;i<=7;i++){
+    await say(page,'第 '+i+' 件事')
+    await target('第 '+i+' 件事').waitFor()
+    await start.click()
+    await blank.waitFor()
+  }
+  assert.deepEqual(await titles(),[7,6,5,4,3].map(i=>'第 '+i+' 件事'))
+  await shot(page,'sessions-quota')
+  assert.equal(await rail.locator('.chatHead').evaluate(chat=>!!(chat.compareDocumentPosition(
+    document.querySelector('#projects .projectHead'))&Node.DOCUMENT_POSITION_PRECEDING)),true)
+  await button(rail,'展开其余 2 个会话').click()
+  assert.equal(await list.count(),7)
+  await button(rail,'收起').click()
+  assert.equal(await list.count(),5)
+  // A task finishing out of sight leaves a mark until its conversation is opened.
+  await say(page,'慢慢整理',false)
+  await target('慢慢整理').getByText('执行中').waitFor()
+  await start.click()
+  await blank.waitFor()
+  while(!model.waiting())await new Promise(resolve=>setTimeout(resolve,50))
+  model.release()
+  await target('慢慢整理').locator('.unread').waitFor({timeout:9000})
+  await target('慢慢整理').locator('.session').click()
+  await target('慢慢整理').locator('.unread').waitFor({state:'hidden'})
+  // Two presses of Escape stop the task. One does not.
+  await say(page,'再慢一点',false)
+  await desk.locator('#stop').waitFor()
+  await input.press('Escape')
+  await desk.locator('#toast').filter({hasText:'再按一次 Esc'}).waitFor()
+  assert.ok(await desk.locator('#stop').isVisible())
+  await input.press('Escape')
+  await desk.locator('#phase').filter({hasText:'已终止'}).waitFor()
+  // Archive needs no dialog and can be undone.
+  await target('第 7 件事').locator('.rowMenu').press('Enter')
+  await page.locator('#projectMenu').getByRole('menuitem',{name:'归档',exact:true}).click()
+  await target('第 7 件事').waitFor({state:'hidden'})
+  const overlap=await desk.locator('#toast').evaluate(toast=>{
+    const a=toast.getBoundingClientRect(),b=document.getElementById('composer').getBoundingClientRect()
+    return a.bottom>b.top&&a.top<b.bottom
+  })
+  assert.equal(overlap,false)
+  await shot(page,'sessions-undo')
+  await button(desk.locator('#toast'),'撤销').click()
+  await desk.locator('#toast').filter({hasText:'已恢复会话'}).waitFor()
+  await target('第 7 件事').waitFor()
+  // A double click renames, also when the first click switches conversation.
+  await target('第 6 件事').locator('.session').dblclick()
+  await desk.locator('#organizer input').fill('   ')
+  assert.equal(await button(desk.locator('#organizer'),'保存').isDisabled(),true)
+  await desk.locator('#organizer input').fill('改过的名字')
+  assert.equal(await button(desk.locator('#organizer'),'保存').isDisabled(),false)
+  await desk.locator('#organizer input').press('Enter')
+  await target('改过的名字').waitFor()
+  // Dragging freezes the order on screen, then keeps it across a restart.
+  const before=await titles()
+  await target(before[2]).locator('.session').dragTo(target(before[0]).locator('.session'),{targetPosition:{x:60,y:3}})
+  const moved=[before[2],before[0],before[1],...before.slice(3)]
+  await page.waitForFunction(first=>document.querySelector('#projects .sessionRow .truncate').textContent===first,moved[0])
+  assert.deepEqual(await titles(),moved)
+  // The same keys work from the page and from the rail.
+  await input.focus()
+  await page.keyboard.press(mod+'+Alt+KeyK')
+  await rail.locator('#findSessions:focus').waitFor()
+  await page.keyboard.press('Escape')
+  await button(rail,'视图选项').click()
+  await page.locator('#projectMenu').getByRole('menuitemradio',{name:'仅显示已归档',exact:true}).click()
+  await rail.locator('.emptyNav').filter({hasText:'暂无归档会话'}).waitFor()
+  await start.click()
+  await blank.waitFor()
+  await target(moved[0]).locator('.session').click()
+  await blank.waitFor({state:'hidden'})
+  await page.keyboard.press(mod+'+Alt+KeyN')
+  await blank.waitFor()
+  await input.focus()
+  await page.keyboard.press(mod+'+Slash')
+  await desk.locator('#organizer').getByText('分叉会话').waitFor()
+  await shot(page,'sessions-keys')
+  await page.keyboard.press(mod+'+Slash')
+  await desk.locator('#organizer').waitFor({state:'hidden'})
+  await page.close()
+  down()
+  const fresh=await launch(),next=await openApp(fresh)
+  await fresh.locator('#projects .sessionRow').nth(4).waitFor()
+  // The open row is listed beside the quota of five.
+  assert.deepEqual((await fresh.locator('#projects .sessionRow .truncate').allInnerTexts()).slice(0,5),moved.slice(0,5))
+  await fresh.locator('#projects .projectAdd').press('Enter')
+  await next.locator('#toast').filter({hasText:'已找回'}).waitFor()
+  assert.equal(await next.locator('#input').inputValue(),'先放在这里的草稿')
+  assert.deepEqual([errors,outside],[[],[]])
 })
 
 test('D-28 / two real local turns, calls, inspection, receipts and a bounded fork survive restart',
@@ -2032,16 +2369,27 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   assert.deepEqual(outside,[])
 })
 
-test('D-30 / configure local provider, discover and filter models, pick reasoning effort and check narrow geometry',
-  {timeout:60000},async t=>{
+test('D-35 S-37 / configure providers, build a route, choose beside the composer and switch on failure',
+  {timeout:90000},async t=>{
+  const asked=[]
   const fake=createServer((req,res)=>{
     if(req.url==='/v1/models'){
       res.writeHead(200,{'content-type':'application/json'})
       res.end(JSON.stringify({data:Array.from({length:10},(_,i)=>({id:`local-model-${String(i+1).padStart(2,'0')}`}))}))
       return
     }
-    res.writeHead(404)
-    res.end()
+    let text=''
+    req.on('data',d=>{text+=d}).on('end',()=>{
+      const {model}=JSON.parse(text)
+      asked.push(model)
+      if(model==='local-model-01'){res.writeHead(429,{'content-type':'application/json'});res.end('{}');return}
+      res.writeHead(200,{'content-type':'text/event-stream'})
+      const send=o=>res.write('data: '+JSON.stringify({id:'x',model,...o})+'\n\n')
+      send({choices:[{index:0,delta:{role:'assistant',content:'回复来自 '+model}}]})
+      send({choices:[{index:0,delta:{},finish_reason:'stop'}]})
+      send({choices:[],usage:{prompt_tokens:40,completion_tokens:6,total_tokens:46}})
+      res.end('data: [DONE]\n\n')
+    })
   })
   await new Promise(resolve=>fake.listen(0,'127.0.0.1',resolve))
   t.after(()=>new Promise(resolve=>fake.close(resolve)))
@@ -2049,89 +2397,112 @@ test('D-30 / configure local provider, discover and filter models, pick reasonin
 
   const {launch,errors,outside}=await entry(t)
   const page=await launch()
-  const desk=await openApp(page)
-  const owner=dialog(page)
+  const desk=await openApp(page), view=centre(page)
+  const natives=()=>page.evaluate(()=>[...document.querySelectorAll('select,input')]
+    .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length)
+  const settled=()=>page.locator('dialog.modelCentre[open]:not([aria-busy])').waitFor()
 
   await checkGeometry(page,1024,768)
-  // First-run model picker prompts to add a provider while keeping W13 acceptance available.
+  // The centre opens from the empty picker. A local service needs no key, and its list is read at once.
   await desk.locator('#model').click()
-  await owner.getByText(/尚未添加模型提供方/).waitFor()
-  await button(owner,'管理模型提供方').click()
+  await button(models(page),'添加模型提供方').click()
+  await button(view,'添加提供方').first().click()
+  await sheet(page).getByLabel('搜索提供方').fill('LM Studio')
+  await sheet(page).locator('.mcChoice').click()
+  await sheet(page).getByLabel('服务地址').fill(baseUrl)
+  await button(sheet(page),'添加').click()
+  await view.getByText('服务还提供 10 个').waitFor()
+  await view.getByLabel('搜索模型').fill('local-model-0')
+  for(const n of ['01','02']){
+    await view.getByRole('switch',{name:'使用 local-model-'+n}).click()
+    await view.getByRole('switch',{name:'在选择器里显示 local-model-'+n}).waitFor()
+  }
+  assert.match(await view.innerText(),/已选 2 \/ 2/)
 
-  const addSection=owner.locator('section').filter({has:page.getByRole('heading',{name:'添加模型提供方'})})
-  // LM Studio template exposes editable baseURL right in the add flow (baseUrlEditable).
-  await addSection.getByLabel('提供方或预置模板').selectOption('template:lmstudio')
-  await addSection.getByLabel('服务地址',{exact:true}).fill(baseUrl)
-  await button(addSection,'添加').click()
-  await owner.getByText('已添加提供方。').waitFor()
-
-  // Discover 10 models from the loopback server, filter, pick all, apply.
-  const lmCard=owner.locator('details.ownerProvider').filter({hasText:'LM Studio'})
-  await button(lmCard,'获取可用模型').click()
-  await lmCard.getByText('服务返回 10 个模型').waitFor()
-  await lmCard.getByLabel('筛选返回的模型').fill('05')
-  await button(lmCard,'全选当前').click()
-  await lmCard.getByLabel('筛选返回的模型').fill('')
-  await lmCard.getByText('已勾选 1 / 10 个模型').waitFor()
-  await button(lmCard,'全选当前').click()
-  await button(lmCard,'使用勾选的模型').click()
-  await owner.getByText('已更新 LM Studio 模型列表。').waitFor()
-
-  // Add a custom provider with reasoning efforts via advanced JSON, then check structured retry editing & geometry.
-  await addSection.getByLabel('提供方或预置模板').selectOption('custom')
-  await addSection.getByLabel('标识',{exact:true}).fill('local-think')
-  await addSection.getByLabel('显示名称（可选）',{exact:true}).fill('本地思考')
-  await addSection.getByLabel('服务地址',{exact:true}).fill(baseUrl)
-  await button(addSection,'添加').click()
-  await owner.getByText('已添加提供方。').waitFor()
-  const thinkCard=owner.locator('details.ownerProvider').filter({hasText:'本地思考'})
-  await thinkCard.getByText('高级设置',{exact:true}).click()
-  await thinkCard.getByLabel('高级设置（JSON）').fill(JSON.stringify({
+  // A custom provider, its advanced settings and its retry budget (R-9).
+  await button(view,'添加提供方').click()
+  await button(sheet(page),'没找到？添加自定义').click()
+  await sheet(page).getByLabel('显示名称').fill('本地思考')
+  await sheet(page).getByLabel('服务地址').fill(baseUrl)
+  await button(sheet(page),'添加').click()
+  await view.getByRole('heading',{name:'本地思考'}).waitFor()
+  await button(view,'编辑连接').click()
+  await button(sheet(page),'高级设置（JSON）').click()
+  await sheet(page).getByLabel('高级设置').fill(JSON.stringify({
     kind:'openai-compatible',api:'openai-completions',baseURL:baseUrl,displayName:'本地思考',
     models:[{id:'think-1',name:'Think One',recommended:true,contextWindow:131072,maxTokens:16384,
       reasoningEfforts:['off','low','high'],defaultReasoningEffort:'high'}]
-  },null,2))
-  await button(thinkCard,'保存设置').click()
-  await owner.getByText('已保存 本地思考 高级设置。').waitFor()
-
-  // Edit retry policy via structured connection settings (R-9: 0..5).
-  const editedCard=owner.locator('details.ownerProvider').filter({hasText:'本地思考'})
-  await editedCard.getByText('连接与重试设置',{exact:true}).click()
-  await editedCard.getByLabel('最大自动重试（R-9）').selectOption('2')
-  await button(editedCard,'保存连接设置').click()
-  await owner.getByText('已保存 本地思考 连接设置。').waitFor()
-  assert.match(await owner.locator('details.ownerProvider').filter({hasText:'本地思考'}).innerText(),/最多 2 次/)
-
-  // Verify providers page geometry at desktop & narrow mobile viewports.
-  await checkGeometry(page,1120,760,true)
-  await shot(page,'providers-1120')
-  await checkGeometry(page,390,740,true)
-  await shot(page,'providers-390')
-
-  // Return to model selection: verify search filter (>8 models), reasoning effort picker, and narrow geometry.
-  await button(owner,'返回模型选择').click()
-  const picker=owner.getByLabel('下一次任务使用的模型')
-  await picker.waitFor()
-  await owner.getByLabel('筛选模型').fill('Think')
-  await owner.getByText(/匹配 1 \//).waitFor()
-  assert.equal(await picker.inputValue(),'local-think/think-1')
-  await owner.getByLabel('推理强度').selectOption('low')
-  await checkGeometry(page,390,740,true)
-  await checkGeometry(page,1120,760,true)
-  await shot(page,'model-select-1120')
-  await owner.getByLabel(/允许把勾选的历史/).check()
-  await button(owner,'确认使用').click()
-  await owner.waitFor({state:'hidden'})
-  // The sheet closes before the page reads the new route.
-  await desk.locator('#label').getByText('Think One · 本地思考',{exact:true}).waitFor()
-
-  // Reopen model selection and confirm the selected model + effort persisted as default.
-  await desk.locator('#model').click()
-  await owner.getByLabel('下一次任务使用的模型').waitFor()
-  assert.equal(await owner.getByLabel('下一次任务使用的模型').inputValue(),'local-think/think-1')
-  assert.equal(await owner.getByLabel('推理强度').inputValue(),'low')
+  }))
+  await button(sheet(page),'保存').click()
+  await view.getByRole('switch',{name:'在选择器里显示 Think One'}).waitFor()
+  await button(view,'编辑连接').click()
+  await pick(page,sheet(page),'自动重试','最多 2 次')
+  await button(sheet(page),'保存').click()
+  await sheet(page).waitFor({state:'hidden'})
+  await button(view,'编辑连接').click()
+  assert.equal(await sheet(page).getByRole('combobox',{name:/^自动重试：/}).innerText(),'最多 2 次')
+  assert.equal(await natives(),0)
   await page.keyboard.press('Escape')
-  await owner.waitFor({state:'hidden'})
+  await checkGeometry(page,1120,760,view)
+  await shot(page,'providers-1120')
+  await checkGeometry(page,390,740,view)
+  await shot(page,'providers-390')
+  await checkGeometry(page,1120,760,view)
+
+  // R-21. A route in strict order: the preview names the first source without sending anything.
+  await view.locator('.mcRailTop button').click()
+  await button(view,'新建路由').click()
+  await view.getByLabel('路由名称').fill('日常任务')
+  await view.getByLabel('路由名称').press('Enter')
+  for(const n of ['01','02']){
+    await settled()
+    await pick(page,view,'添加模型','local-model-'+n)
+    await view.locator('.mcCandidate').filter({hasText:'local-model-'+n}).waitFor()
+  }
+  await pick(page,view,'选法','按顺序用')
+  await settled()
+  await button(view,'看看会选谁').click()
+  await view.locator('.mcRow.picked').filter({hasText:'local-model-01'}).waitFor()
+  assert.deepEqual(asked,[])
+  await view.locator('.mcPane').evaluate(e=>{e.scrollTop=0})
+  await checkGeometry(page,390,740,view)
+  await shot(page,'route-390')
+  await checkGeometry(page,1120,760,view)
+  await shot(page,'route-1120')
+  await button(view,'关闭模型提供方').click()
+  await view.waitFor({state:'hidden'})
+
+  // S-37. Choosing is one click. The refused source is replaced, and the conversation says so.
+  await desk.locator('#model').click()
+  await models(page).locator('.mpRow').first().waitFor()
+  await shot(page,'model-select-1120')
+  await choose(page,'日常任务')
+  await models(page).waitFor({state:'hidden'})
+  await desk.locator('#label').filter({hasText:'日常任务'}).waitFor()
+  await desk.locator('#input').fill('说一句话')
+  await desk.locator('#send').click()
+  await desk.locator('[data-kind=answer]').filter({hasText:'回复来自 local-model-02'}).waitFor()
+  assert.deepEqual(asked,['local-model-01','local-model-02'])
+  await desk.getByText(/local-model-01.*改用 local-model-02/).waitFor()
+  // S-37 / R-21: The trajectory tab also records the automatic source switch.
+  await desk.locator('#traceTab').click()
+  await desk.locator('#trace').getByText(/local-model-01.*改用 local-model-02/).waitFor()
+  await desk.locator('#chatTab').click()
+
+  // Each conversation keeps its own model. The last choice and its effort start the next one.
+  await desk.locator('#model').click()
+  await models(page).getByLabel('搜索模型').fill('think')
+  await choose(page,'Think One')
+  await models(page).waitFor({state:'hidden'})
+  await desk.locator('#model').click()
+  await pick(page,models(page),'推理强度','低')
+  await page.locator('dialog.modelPicker[open]:not([aria-busy])').waitFor()
+  await page.keyboard.press('Escape')
+  await desk.locator('#effort').filter({hasText:'低'}).waitFor()
+  await page.locator('#newSession').click()
+  await desk.locator('#effort').filter({hasText:'低'}).waitFor()
+  assert.equal(await desk.locator('#label').innerText(),'Think One')
+  assert.deepEqual(asked.length,2)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })

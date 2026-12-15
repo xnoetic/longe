@@ -4,14 +4,14 @@
     <ProjectReference Include="../Longe.Core/Longe.Core.csproj" />
     <ProjectReference Include="../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
     <EmbeddedResource Include="../../apps/development-catalog.json" LogicalName="Longe.BundledCatalog" />
-    <Content Include="../../web/authority.css;../../web/authority.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/authority.css;../../web/authority.js;../../web/controls.css;../../web/controls.js;../../web/models.css;../../web/models.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help.js;../../web/help.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help-cover.js;../../web/help-cover.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help-detail/index.js" Link="web/help-detail/index.js" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/brand/*.svg;../../web/brand/LICENSE*" Link="web/brand/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/mark.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../web/index.html;../../web/connection.js;../../web/shell.js;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/index.html;../../web/connection.js;../../web/detached.js;../../web/shell.js;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="DescribeEditor" BeforeTargets="GetAssemblyAttributes">
     <GetFileHash Files="../../runtime/workbench/Longe.Agent/DocumentService.cs" Algorithm="SHA256">

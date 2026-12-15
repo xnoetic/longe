@@ -7,66 +7,23 @@
 }
 .ownerSheet[open] {display:flex;flex-direction:column}
 .ownerSheet .ownerBar {justify-content:space-between;flex:none;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--card,var(--paper))}
-.ownerSheet .ownerBar small {display:block;font-size:var(--small);color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:2px}
-.ownerSheet h2 {font-size:1.125rem;font-weight:var(--strong);letter-spacing:-.015em}
-.ownerSheet h3 {font-size:.9375rem;font-weight:var(--strong);line-height:1.5}
+.ownerBarActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ownerSheet .ownerBar small {display:block;font-size:var(--text-xs);color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:2px}
+.ownerSheet h2 {font-size:var(--text-lg);font-weight:var(--weight-semibold);letter-spacing:0}
+.ownerSheet h3 {font-size:var(--text-md);font-weight:var(--weight-semibold);line-height:var(--leading-tight)}
 .ownerBody {min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px;padding:20px 24px 24px}
 .ownerBody>* {flex:none;min-width:0}
-.ownerBody p,.ownerItem {font-size:var(--label);overflow-wrap:anywhere}
+.ownerBody p,.ownerItem {font-size:var(--text-base);overflow-wrap:anywhere}
 .ownerItem {display:grid;grid-template-columns:minmax(76px,24%) 1fr;gap:8px;padding:4px 0;font-variant-numeric:tabular-nums}
 .ownerItem span {color:var(--muted)}
-.ownerItem strong {font-weight:var(--medium);min-width:0;overflow-wrap:anywhere;color:var(--ink)}
-.ownerBody code {display:block;font-size:.75rem;white-space:normal;word-break:break-all}
+.ownerItem strong {font-weight:var(--weight-medium);min-width:0;overflow-wrap:anywhere;color:var(--ink)}
+.ownerBody code {display:block;font-size:var(--text-xs);white-space:normal;word-break:break-all}
 .ownerBody details {margin:0}
-.ownerField {display:flex;flex-direction:column;gap:8px;font-size:var(--label);font-weight:var(--medium)}
-.ownerField input,.ownerField textarea,.ownerField select {
-  background:var(--paper);color:var(--ink);font:inherit;font-weight:var(--normal);
-  border:1px solid var(--control);padding:8px 12px;border-radius:var(--r);
-  min-height:44px;width:100%;max-width:100%;margin:0
-}
-.ownerField select {
-  appearance:none;padding-right:36px;text-overflow:ellipsis;background-repeat:no-repeat;
-  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(-45deg,transparent 50%,var(--muted) 50%);
-  background-size:5px 5px;background-position:right 17px center,right 12px center
-}
-.ownerField textarea {resize:vertical;min-height:88px}
-.ownerCheck {display:flex;align-items:flex-start;gap:12px;padding:8px 0;font-size:var(--label);cursor:pointer;overflow-wrap:anywhere}
-.ownerCheck input {width:16px;height:16px;margin:4px 0 0;accent-color:var(--green);flex:none}
-.ownerCheck span {white-space:pre-wrap;word-break:break-word;min-width:0;overflow-wrap:anywhere}
+.ownerField {display:flex;flex-direction:column;gap:8px;font-size:var(--text-base);font-weight:var(--weight-medium)}
 .ownerBody section {border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px 16px;background:var(--paper);display:flex;flex-direction:column;gap:8px}
-/* D-30. Model providers sit in the same paper panels as the other owner decisions. */
-.ownerBody details.ownerProvider {border:1px solid var(--line);border-radius:var(--radius);padding:0 16px;background:var(--paper)}
-.ownerBody details.ownerProvider[open] {padding-bottom:16px}
-.ownerBody details.ownerProvider>summary {gap:8px;padding:4px 0}
-.ownerProviderBody {display:flex;flex-direction:column;gap:12px;padding-top:12px;border-top:1px solid var(--line)}
-.ownerProviderTitle {display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;flex:1}
-.ownerProviderTitle strong {font-weight:var(--strong);overflow-wrap:anywhere}
-.ownerProviderMeta {font-size:var(--small);font-weight:var(--normal);color:var(--muted);font-variant-numeric:tabular-nums}
-.ownerBadge {display:inline-flex;align-items:center;font-size:var(--small);font-weight:var(--medium);padding:2px 8px;border-radius:999px;line-height:1.35;white-space:nowrap}
-.ownerBadge.ok {background:var(--sage);color:var(--green)}
-.ownerBadge.warn {background:var(--caution);color:var(--amber)}
-.ownerBadge.rec {background:var(--soft);color:var(--ink)}
-.ownerNotice {padding:12px 16px;border:1px solid transparent;border-radius:10px;font-size:var(--label);display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere}
-.ownerNotice p {color:inherit;margin:0}
-.ownerNotice.ok {background:var(--sage);color:var(--green);border-color:color-mix(in srgb,var(--green) 18%,transparent)}
-.ownerNotice.warn {background:var(--caution);color:var(--amber);border-color:color-mix(in srgb,var(--amber) 18%,transparent)}
-.ownerMetaCard {background:var(--soft);border-radius:var(--radius);padding:12px 16px;display:flex;flex-direction:column;gap:8px;font-variant-numeric:tabular-nums}
-.ownerMetaCard>p {margin:0;color:var(--ink)}
-.ownerBody :is(.ownerSub,.ownerMetaCard>.ownerSub) {color:var(--muted);font-size:var(--ui)}
-.ownerModelList {list-style:none;margin:0;padding:0;max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--card,var(--paper))}
-.ownerModelRow {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
-.ownerModelRow:last-child {border-bottom:0}
-.ownerModelMain {display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
-.ownerModelName {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--label);font-weight:var(--medium);overflow-wrap:anywhere}
-.ownerModelSpec {font-size:var(--small);color:var(--muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.ownerModelRow button.mini {min-height:44px;padding:0 12px;font-size:var(--ui);color:var(--muted);flex:none}
-.ownerModelRow button.mini:not(:disabled):hover {color:var(--red);background:var(--rose)}
-.ownerSubDetails {border-top:1px solid var(--line);padding-top:4px}
-.ownerSubDetails>summary {font-size:var(--label);color:var(--muted)}
-.ownerSubStack {display:flex;flex-direction:column;gap:12px;padding-top:8px}
 .ownerLines {max-height:240px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:var(--r);padding:4px 12px;background:var(--card,var(--paper))}
-.ownerLines label:hover {background:var(--soft);border-radius:6px}
-.ownerSheet pre {font-family:inherit;font-size:.9375rem;line-height:1.75;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;margin:0}
+.ownerLines .uiCheck:hover {background:var(--soft);border-radius:6px}
+.ownerSheet pre {font-family:inherit;font-size:var(--text-base);line-height:var(--leading-reading);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;margin:0}
 .ownerSheet .before {background:var(--diff-before,#fbf1ef);border-color:color-mix(in srgb,var(--red) 22%,var(--line))}
 .ownerSheet .after {background:var(--diff-after,#edf7f0);border-color:color-mix(in srgb,var(--green) 24%,var(--line))}
 .ownerDiff {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(248px,100%),1fr));gap:12px}
@@ -76,9 +33,8 @@
 .ownerSheet .ownerActions .remove {margin-right:auto}
 .ownerSheet .primary {background:var(--green);color:var(--paper);box-shadow:inset 0 1px 0 rgb(255 255 255 / 14%),0 1px 2px rgb(24 22 18 / 10%)}
 .ownerSheet .primary:not(:disabled):hover {background:var(--green-hover,#0f5430);color:var(--paper)}
-.ownerSheet .ownerProblem {color:var(--red);padding:12px 24px;background:var(--rose);border-bottom:1px solid color-mix(in srgb,var(--red) 18%,transparent);font-size:var(--label);overflow-wrap:anywhere}
+.ownerSheet .ownerProblem {color:var(--red);padding:12px 24px;background:var(--rose);border-bottom:1px solid color-mix(in srgb,var(--red) 18%,transparent);font-size:var(--text-base);overflow-wrap:anywhere}
 .ownerSheet[aria-busy=true] :is(.ownerBody,.ownerActions) {opacity:.75;pointer-events:none}
-.ownerSheet :is(textarea,select):focus-visible {outline:2px solid var(--focus);outline-offset:2px}
 @container (max-width:545px) {
   #addActions:has(#bundled:not([hidden])) {grid-column:1/-1;justify-content:flex-end}
 }
@@ -86,5 +42,5 @@
   .ownerSheet .ownerBar,.ownerSheet .ownerActions {padding:12px 16px}
   .ownerBody {padding:16px}
   .ownerSheet .ownerActions button {padding-inline:12px}
-  .ownerSheet .ownerBar small {font-size:var(--small)}
+  .ownerSheet .ownerBar small {font-size:var(--text-xs)}
 }

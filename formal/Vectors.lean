@@ -1,6 +1,7 @@
 import Formal.HostVectors
 import Formal.WorkbenchVectors
 import Formal.HarnessVectors
+import Formal.ViewsVectors
 import Formal.HarnessProtocolVectors
 
 /-!
@@ -9,7 +10,7 @@ import Formal.HarnessProtocolVectors
 -/
 
 def manifest : List Formal.VectorFile :=
-  [ Formal.Host.vectorFile, Formal.Workbench.vectorFile, Formal.Harness.vectorFile, Formal.HarnessProtocol.vectorFile ]
+  [ Formal.Host.vectorFile, Formal.Workbench.vectorFile, Formal.Harness.vectorFile, Formal.Views.vectorFile, Formal.HarnessProtocol.vectorFile ]
 
 def main (args : List String) : IO Unit :=
   Formal.writeVectorFiles (System.FilePath.mk (args.head?.getD "vectors")) manifest

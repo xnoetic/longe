@@ -38,13 +38,13 @@ async function run() {
   const needsArg = ['api','code','why','data'].includes(cmd)
   if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting || m3 ? 3 : liupei ? 2 : Number(needsArg))) usage()
   const [arg] = values
-  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','code NAME','why ACTION','login'],
+  if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','code NAME','why ACTION','login'],
     change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','pack DIRECTORY FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()
     return reply('OK', { code: arg, description: errors[arg] })
   }
-  if (cmd === 'api' && !['state','whoami'].includes(arg)) usage()
+  if (cmd === 'api' && !['state','views','whoami'].includes(arg)) usage()
   if (cmd === 'data' && arg !== 'seed') usage()
   const mutating = ['up','down','reset','data','pack','verify'].includes(cmd) || flags.has('--open')
   if (mutating && !write) return reply('PREVIEW', { action: cmd, changed: false })
@@ -105,7 +105,10 @@ async function run() {
     })
     return reply('OK',choices.length === 1 ? choices[0] : { applications:choices })
   }
-  return reply('OK', await session.api(cmd === 'api' && arg === 'state' ? '/api/state' : '/api/whoami'))
+  const endpoint = cmd === 'api'
+    ? (arg === 'state' ? '/api/state' : arg === 'views' ? '/api/views' : '/api/whoami')
+    : '/api/whoami'
+  return reply('OK', await session.api(endpoint))
 }
 
 try { await run() } catch (e) {
