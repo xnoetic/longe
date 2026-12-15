@@ -74,18 +74,20 @@ public sealed partial class AgentDesk
             Usage:new Usage(result.Before,result.After)));
     }
 
-    private void Prepare(Job job,Access view)
+    // R-2, R-10. Only builds the context. The caller persists the summary after every
+    // admission check has passed, so a refused submission leaves the journal unchanged.
+    private Condensed? Prepare(Job job,Access view)
     {
         var s=job.Session;
         var rows=History(s,view);
         SetHistory(job,rows);
-        if (Fits(job,job.NextTurn())) return;
+        if (Fits(job,job.NextTurn())) return null;
         Condensed result;
         try { result=ContextView.Compact(s,rows); }
         catch (DeskError) { throw new DeskError("CAPACITY"); }
         SetHistory(job,[new(s.Seq+1,"summary",result.Text),..rows[^2..]]);
         if (!Fits(job,job.NextTurn())) throw new DeskError("CAPACITY");
-        Summarize(s,result);
+        return result;
     }
 
     private void Move(Job job,JobSignal signal,string kind,string text="",string? code=null,DocumentFact? document=null)
@@ -168,9 +170,7 @@ public sealed partial class AgentDesk
                         log.Append(s,new Note("toolInterrupted",Task:job.Id,Step:step,
                             Code:started ? "TOOL_OUTCOME_UNKNOWN" : "TOOL_NOT_STARTED"));
                     }
-                    if (job.Visible.Length>0 && job.Cancel.IsCancellationRequested && !closed &&
-                        View(s).Grant.Revision==job.Grant.Revision)
-                        log.Append(s,new Note("attemptFailed",job.Visible.ToString(),job.Id,Code:"CANCELLED",Step:job.Step));
+                    // GenerateAsync has already written the end record of the last attempt.
                     if (s.Phase==JobState.Stopping) return; // The last callback still owns the turn.
                     var code=err switch
                     {
@@ -220,7 +220,11 @@ public sealed partial class AgentDesk
             Task<Completion>? pending=null;
             Turn? turn=null;
             Completion? reply=null;
+            Exception? failure=null;
+            TimeSpan? delay=null;
             var observing=true;
+            // R-3, R-12. An attempt is open from its durable intent until exactly one end record.
+            bool opened=false,ended=false;
             long? started=null,firstText=null;
             long Elapsed()=>Math.Max(0,(long)time.GetElapsedTime(started!.Value).TotalMilliseconds);
             RequestTime? Measured()=>started==null ? null : new RequestTime(Elapsed(),firstText);
@@ -257,6 +261,7 @@ public sealed partial class AgentDesk
                             job.Model.Measure(turn),turn.Messages.Length,turn.Target);
                         log.Append(job.Session,new Note("modelIntent",Task:job.Id,Step:step,
                             Model:p.Id,Fingerprint:Wire.Digest(turn),Options:options));
+                        opened=true;
                         Check(job);
                         log.Append(job.Session,new Note("dispatch",Task:job.Id,Step:step));
                         started=time.GetTimestamp();
@@ -272,13 +277,15 @@ public sealed partial class AgentDesk
                     log.Append(job.Session,new Note("settled",Task:job.Id,Step:step,
                         Usage:reply.Usage,Code:job.Model.Profile.External ? "PROVIDER" : "LOCAL_BYTES",
                         Timing:Measured()));
+                    ended=true;
                     job.Visible.Clear();
                     return (turn!,reply);
                 }
             }
             catch (ModelError err)
             {
-                var delay=Contracts.Backoff(err,attempt,
+                failure=err;
+                delay=Contracts.Backoff(err,attempt,
                     job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                 lock (sync)
                 {
@@ -287,15 +294,58 @@ public sealed partial class AgentDesk
                     var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured()));
+                    ended=true;
                     job.Visible.Clear();
                     if (delay==null) throw;
                     log.Append(job.Session,new Note("retry",$"等待 {delay.Value.TotalSeconds:0.##} 秒后再试。",job.Id,
                         Code:err.Code,Step:step));
                 }
-                await Task.Delay(delay.Value,time,token).ConfigureAwait(false);
             }
-            finally { lock (sync) observing=false; }
+            catch (Exception err) when (err is not OutOfMemoryException)
+            {
+                failure=err;
+                throw;
+            }
+            finally
+            {
+                lock (sync)
+                {
+                    observing=false;
+                    // Stop, revocation, a refusal before sending or a fault: still exactly one end
+                    // record, and before the task's terminal record. Formal.Harness.react fixed.
+                    if (opened && !ended) Abandon(job,step,pending!=null,reply,failure,Measured());
+                }
+            }
+            await Task.Delay(delay!.Value,time,token).ConfigureAwait(false);
         }
+    }
+
+    // R-3, R-12. The single end record of an attempt that did not settle normally. A
+    // refusal before sending is "not started"; a stop or revocation is "stopped"; a
+    // definite failure keeps its code; a lost reply after sending stays "unknown".
+    private void Abandon(Job job,string step,bool sent,Completion? reply,Exception? failure,RequestTime? timing)
+    {
+        var s=job.Session;
+        try
+        {
+            if (s.Task!=job.Id || s.ReadOnly || !s.Busy) return;
+            var close=Decisions.Abandon(sent,reply!=null || failure is ModelError,job.Cancel.IsCancellationRequested);
+            var guarded=closed || View(s).Grant.Revision!=job.Grant.Revision;
+            var text=Decisions.KeepsText(close,guarded) ? job.Visible.ToString() : "";
+            var usage=reply?.Usage ?? (failure as ModelError)?.Usage;
+            log.Append(s,close switch
+            {
+                AttemptClose.NotStarted=>new Note("modelInterrupted",Task:job.Id,Step:step,Code:"MODEL_NOT_STARTED"),
+                AttemptClose.Unknown=>new Note("modelInterrupted",text,job.Id,Step:step,
+                    Code:"MODEL_OUTCOME_UNKNOWN",Timing:timing),
+                AttemptClose.Stopped=>new Note("attemptFailed",text,job.Id,Step:step,Code:"CANCELLED",
+                    Usage:usage,Timing:timing),
+                _=>new Note("attemptFailed",text,job.Id,Step:step,Usage:usage,Timing:timing,
+                    Code:failure switch { DeskError e=>e.Code, ModelError e=>e.Code, _=>"INTERRUPTED" }),
+            });
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { s.Broken=true; }
+        finally { job.Visible.Clear(); }
     }
 
     private async Task ReadAsync(Job job,Turn turn,Completion reply)

@@ -291,8 +291,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         grant.Check();
         if (input.Write) grant.Target!.Check();
         var job=new Job(s,Wire.Id(),grant,model,input.Text,input.Write,editor.Revision,skill);
-        Prepare(job,view);
+        // R-2. A refused admission leaves no durable trace: the summary is written only
+        // after the adapter's preflight, immediately before the acceptance itself.
+        var summary=Prepare(job,view);
         model.Preflight(job.NextTurn());
+        if (summary!=null) Summarize(s,summary);
         log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
             Skill:skill==null ? null : skills.Stamp(skill)));

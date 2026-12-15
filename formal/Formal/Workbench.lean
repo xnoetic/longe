@@ -39,6 +39,66 @@ theorem void_and_submit_compete (same valid busy : Bool) :
     request .missing same valid busy false = .accept := by
   cases valid <;> cases busy <;> simp [request]
 
+/-- R-2 over a whole history of one request number. The writer records the fingerprint of
+the first accepted or sealed payload and compares every later payload with it. -/
+structure Ask where
+  fingerprint : Nat
+  valid : Bool
+  busy : Bool
+  retire : Bool
+
+def answerOf (seen : Seen) (kept : Option Nat) (a : Ask) : Answer :=
+  request seen (kept == some a.fingerprint) a.valid a.busy a.retire
+
+def recordAsk : Seen × Option Nat → Ask → Seen × Option Nat
+  | (seen, kept), a =>
+    match answerOf seen kept a with
+    | .accept => (.accepted, some a.fingerprint)
+    | .seal => (.voided, some a.fingerprint)
+    | _ => (seen, kept)
+
+def answers : Seen × Option Nat → List Ask → List Answer
+  | _, [] => []
+  | s, a :: rest => answerOf s.1 s.2 a :: answers (recordAsk s a) rest
+
+/-- The answers that change the journal: a task is accepted or the number is sealed. -/
+def mints : Answer → Bool
+  | .accept | .seal => true
+  | _ => false
+
+/-- Once a number is accepted or sealed, no later delivery, retry or void changes it. -/
+theorem recorded_never_mints (seen : Seen) (kept : Option Nat) (h : seen ≠ .missing) (asks : List Ask) :
+    (answers (seen, kept) asks).filter mints = [] := by
+  induction asks with
+  | nil => rfl
+  | cons a rest ih =>
+    have stays : recordAsk (seen, kept) a = (seen, kept) ∧ mints (answerOf seen kept a) = false := by
+      cases seen <;> simp at h <;> cases hk : (kept == some a.fingerprint) <;>
+        simp [recordAsk, answerOf, request, hk, mints]
+    simp only [answers, List.filter_cons, stays.2, Bool.false_eq_true, if_false, stays.1]
+    exact ih
+
+/-- R-2, S-4. Whatever arrives under one request number, in any order and any number of times,
+at most one delivery accepts a task or seals the number. -/
+theorem request_settles_once (kept : Option Nat) (asks : List Ask) :
+    ((answers (.missing, kept) asks).filter mints).length ≤ 1 := by
+  induction asks generalizing kept with
+  | nil => simp [answers]
+  | cons a rest ih =>
+    simp only [answers]
+    cases hx : answerOf .missing kept a with
+    | accept =>
+      have next : recordAsk (.missing, kept) a = (.accepted, some a.fingerprint) := by
+        simp [recordAsk, hx]
+      simp [mints, next, recorded_never_mints .accepted _ (by decide) rest]
+    | «seal» =>
+      have next : recordAsk (.missing, kept) a = (.voided, some a.fingerprint) := by
+        simp [recordAsk, hx]
+      simp [mints, next, recorded_never_mints .voided _ (by decide) rest]
+    | _ =>
+      have next : recordAsk (.missing, kept) a = (.missing, kept) := by simp [recordAsk, hx]
+      simpa [List.filter_cons, mints, next] using ih kept
+
 inductive Job where
   | accepted | running | waiting | stopping | completed | declined | failed | stopped | interrupted
   deriving DecidableEq
@@ -70,6 +130,32 @@ theorem final_job_is_stable (j : Job) (e : Signal) (h : finished j = true) :
   cases j <;> cases e <;> simp_all [finished, advance]
 
 theorem stopping_cannot_complete : advance .stopping .finish = none := by rfl
+
+/-- A rejected signal leaves the task where it was. -/
+def runJob (j : Job) (es : List Signal) : Job := es.foldl (fun j e => (advance j e).getD j) j
+
+/-- R-3. No sequence of late callbacks, retries or recoveries changes a final result. -/
+theorem finished_trace_stable (es : List Signal) (j : Job) (h : finished j = true) :
+    runJob j es = j := by
+  induction es with
+  | nil => rfl
+  | cons e rest ih =>
+    simp only [runJob, List.foldl_cons, final_job_is_stable j e h, Option.getD_none]
+    exact ih
+
+def afterStop : Job → Bool
+  | .stopping | .stopped | .interrupted => true
+  | _ => false
+
+/-- S-9. After a stop request, every sequence of signals ends stopping, stopped or interrupted.
+In particular a late completion, decision or failure never overtakes the stop. -/
+theorem stop_trace_stays_stopped (es : List Signal) (j : Job) (h : afterStop j = true) :
+    afterStop (runJob j es) = true := by
+  induction es generalizing j with
+  | nil => exact h
+  | cons e rest ih =>
+    apply ih
+    cases j <;> simp [afterStop] at h <;> cases e <;> simp [advance, afterStop]
 
 inductive Phase where
   | review | approved | prepared | issuing | rejected | expired | unknown | published | notExecuted
