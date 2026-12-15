@@ -155,6 +155,7 @@ async function loopbackModel(t){
     await view.getByRole('switch',{name:'在选择器里显示 回环模型'}).waitFor()
     await button(view,'关闭模型提供方').click()
     await view.waitFor({state:'hidden'})
+    await desk.locator('#model:enabled').waitFor()
   }}
 }
 async function say(page,text,wait=true){
