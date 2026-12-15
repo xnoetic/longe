@@ -25,6 +25,8 @@ internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=
 internal interface IModel
 {
     ModelProfile Profile { get; }
+    /// <summary>What the conversation chose. Differs from the profile only while a group is bound to a source.</summary>
+    string Selection => Profile.Id;
     bool AllowRetry => true;
     /// <summary>R-9. Normal mode only: at most five automatic retries.</summary>
     int MaxRetries => 5;

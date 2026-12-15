@@ -184,9 +184,8 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #manage[aria-current=page],body:has(#appsMenu:popover-open) #openApps { background:var(--soft);color:var(--ink) }
 #retained { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px }
 #retained button { padding:0 12px }
-.preference { display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer;
-  padding:0 8px 8px;border-bottom:1px solid var(--line);margin-bottom:12px }
-.preference input { width:18px;height:18px;accent-color:var(--ink);cursor:pointer }
+.preference { display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;
+  padding:0 8px 8px;border-bottom:1px solid var(--line);margin-bottom:12px;font-size:var(--label);font-weight:530 }
 #preferenceStatus { font-size:var(--small);margin-bottom:12px;color:var(--muted) }
 #rail button:not(.icon),.appLink { width:100%;justify-content:flex-start;text-align:left;padding:0 12px;font-size:var(--label) }
 #rail button:not(.icon) { gap:12px }
@@ -420,7 +419,6 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 .segments svg { width:17px;height:17px }
 .segments button[aria-pressed=true] { background:var(--paper);box-shadow:0 0 0 1px var(--control);color:var(--ink) }
 .measure { gap:16px }
-.measure input { flex:1;min-height:44px;cursor:ew-resize }
 .measure output { font-variant-numeric:tabular-nums;font-size:var(--small);color:var(--muted);min-width:52px;text-align:right }
 .setting { width:100%;justify-content:start;padding:0 8px;gap:12px }
 .setting svg { width:18px;height:18px }
@@ -571,7 +569,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
 }
-#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet) {
+#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet,.modelPicker,.modelCentre,.uiDialog,.uiPopup) {
   /* Exact sRGB equivalents of DESIGN.md Dark (月夜青墨, OKLCH H=240 / accent H=26). */
   color-scheme:dark;
   --ink:#e5eaee;--ink-hover:#cfd6dc;--muted:#aeb5bb;--line:#282f34;
