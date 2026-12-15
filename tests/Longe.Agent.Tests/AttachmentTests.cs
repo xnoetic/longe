@@ -269,7 +269,7 @@ public sealed class AttachmentTests
         .GetProperty("erased").EnumerateArray().Select(x=>x.GetString()!).ToArray();
 
     [Fact]
-    public async Task S56_D37_DeletingOneSentAttachmentClearsItForEveryBranchAndKeepsTheRecord()
+    public async Task S56_D38_DeletingOneSentAttachmentClearsItForEveryBranchAndKeepsTheRecord()
     {
         var model=new Camera();
         await using var t=new TestSession([model]);
@@ -315,7 +315,7 @@ public sealed class AttachmentTests
     }
 
     [Fact]
-    public async Task S56_D37_DeletionIsRefusedForDraftsStrangersArchivesAndRunningTasks()
+    public async Task S56_D38_DeletionIsRefusedForDraftsStrangersArchivesAndRunningTasks()
     {
         var model=new Held();
         await using var t=new TestSession([model]);

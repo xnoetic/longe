@@ -237,7 +237,7 @@ function thumbnail(file,from=session){
 const nearby=new IntersectionObserver(rows=>{
   for(const row of rows)if(row.isIntersecting){nearby.unobserve(row.target);row.target.load()}
 },{rootMargin:'300px'})
-// D-37. What is left of an attachment after its content was deleted. Nothing to open.
+// D-38. What is left of an attachment after its content was deleted. Nothing to open.
 function erasedCard(file){
   const card=node('div',null,'file erased'),face=node('span',null,'fileFace'),facts=node('span',null,'fileFacts')
   face.append(symbol(isImage(file)?'image':'file'))
@@ -332,7 +332,7 @@ async function openAttachment(file,from=session){
   $('viewerScale').textContent='实际大小'
 }
 
-// ---- Deleting what was sent (D-37). The draft has its own remove button.
+// ---- Deleting what was sent (D-38). The draft has its own remove button.
 let viewed=null
 function viewerActions(){
   const {file,from}=viewed||{},button=$('viewerErase')

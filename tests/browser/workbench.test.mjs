@@ -1640,12 +1640,14 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await dial.waitFor({state:'hidden'})
   await page.locator('#theme').click()
   await desk.locator('html[data-theme=light]').waitFor()
+  // D-37. Typing in a new session keeps the landscape behind the frosted composer.
   await input.fill('返回时保留这一行草稿。')
-  assert.equal(await paper(),'1')
+  assert.equal(await paper(),'0')
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   await button(desk,'语义设计').click()
   await desk.locator('#skills button').filter({hasText:'厘清术语'}).click()
   await desk.locator('#skillInfo').waitFor()
+  assert.equal(await paper(),'1')
   const frame=await page.locator('#surface iframe').elementHandle()
   const geometry=()=>page.evaluate(()=>['rail','workbar','barBrand','arrange','theme','opened'].map(id=>{
     const rect=document.getElementById(id).getBoundingClientRect()
@@ -2277,7 +2279,7 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
   const last=JSON.stringify(model.bodies[2].messages)
   assert.equal(last.includes('base64'),false)
   assert.match(last,/附件未转交：截图\.png、run\.log、照片\.jpg/)
-  // S-56, D-37. Delete one sent picture from a branch. The original conversation shows it too.
+  // S-56, D-38. Delete one sent picture from a branch. The original conversation shows it too.
   const sentCard=name=>desk.locator('#record [data-kind=accepted] .file').filter({hasText:name})
   await sentCard('截图.png').locator('.fileOpen').click()
   await viewer.locator('img').waitFor()

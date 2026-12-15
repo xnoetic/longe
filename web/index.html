@@ -201,8 +201,8 @@
         html:root #buttons { padding:4px 8px }
         html:root #input { padding-inline:16px }
       }
-      /* Only a genuinely empty draft lets the lower landscape show through.
-         Conversations, trajectory, sheets and composing keep opaque paper. */
+      /* D-37. A new session keeps the lower landscape behind the frosted composer while typing.
+         Conversations, trajectory and sheets keep opaque paper. */
       @media(min-width:600px) and (min-height:560px) and (forced-colors:none) {
         html:root:has(body.newSession) { background:transparent }
         html:root .newSession #scope {
@@ -215,14 +215,12 @@
           -webkit-backdrop-filter:blur(18px) saturate(1.14);
           backdrop-filter:blur(18px) saturate(1.14);
         }
-        html:root .newSession #entry:has(#input:not(:placeholder-shown)) #scope { background:var(--sunken) }
-        html:root .newSession #composer:has(#input:not(:placeholder-shown)) { background:var(--sheet) }
         html:root body.newSession::before {
           content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:1;
           background:linear-gradient(color-mix(in srgb,var(--paper) 84%,transparent),
             color-mix(in srgb,var(--paper) 92%,transparent) 52%,var(--paper) 74%);
         }
-        html:root body.newSession:has(#input:placeholder-shown):not(:has(
+        html:root body.newSession:not(:has(
           dialog[open],#sidebar:not([hidden]),#sourceInfo:not([hidden]),#skillInfo:not([hidden]),#suggestions:not([hidden])
         ))::before { opacity:0 }
       }
