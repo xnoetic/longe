@@ -78,6 +78,7 @@ internal sealed class BuiltinServices : IApplicationServices
     private sealed class Scope(AgentDesk desk) : IScopedServices
     {
         public object Invoke(string operation,JsonElement input,bool trusted)=>desk.Invoke(operation,input,trusted);
+        public Task<string?> SuggestAsync(string grant,string line,CancellationToken token)=>desk.SuggestAsync(grant,line,token);
         public ValueTask DisposeAsync()=>desk.DisposeAsync();
     }
 }

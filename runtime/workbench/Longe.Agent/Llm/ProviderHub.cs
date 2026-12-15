@@ -500,6 +500,11 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
         return GoModel.UpperBound(payload,turn);
     }
 
+    // R-23. One shell line, no tools, no conversation, no reasoning and no retry.
+    internal Task<Completion> SuggestAsync(string line,int tokens,CancellationToken token)=>
+        hub.SendAsync(Call() with {Effort="off",MaxTokens=Math.Min(tokens,Reserve)},keyRevision,
+            new("","","",Stage.Answer,line,[new("user",ShellContinuation.Prompt(line))],[],null,[]),_=>{},token);
+
     public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>
         hub.SendAsync(Call(),keyRevision,turn,onText,token);
 }

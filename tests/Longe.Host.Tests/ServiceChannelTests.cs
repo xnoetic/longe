@@ -123,7 +123,7 @@ public sealed partial class CenterScenarios
             (true, "agent@1", "review decide"),
             (true, "materials@1", "select grant revoke picker practice project folder material"),
             (true, "documents@1", "editor publication"),
-            (true, "models@1", "providers provider connection credential handoff route"),
+            (true, "models@1", "providers provider connection credential handoff route suggest"),
         };
         var count = 0;
         foreach (var (owner, service, methods) in expected)
