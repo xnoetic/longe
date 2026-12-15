@@ -50,7 +50,7 @@
 | `compat`、`modelCompat` | 线协议差异：`thinkingFormat`（openai、deepseek、zai、qwen、qwen-chat-template、openrouter、together、string-thinking、ant-ling）、`maxTokensField`、`supportsReasoningEffort`、`supportsUsageInStreaming`、`requiresReasoningContentOnAssistantMessages`。模板里的其他开关接受但不生效。 |
 | `retryPolicy` | 只有 `normal`，`maxRetries` 为 0 至 5。DSH 的 `always` 被 R-9 禁止。 |
 
-与旧仓和 DSH 的差别：`apiKeyEnv`、`credentialId`、`credentialRecordKey` 一律拒绝，密钥只在设备安全存储里（R-8）。没有图片、Files API、虚拟路由和故障转移。Gemini 和 OpenAI Responses 协议未迁入。
+与旧仓和 DSH 的差别：`apiKeyEnv`、`credentialId`、`credentialRecordKey` 一律拒绝，密钥只在设备安全存储里（R-8）。图片随消息以 base64 内联发送，只发给声明支持图片的模型。自定义模型在目录里写 `"input": ["text", "image"]` 声明，没写就按不支持处理。没有 Files API、虚拟路由和故障转移。Gemini 和 OpenAI Responses 协议未迁入。
 
 ## 请求怎样发出
 

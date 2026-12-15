@@ -95,7 +95,7 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null,
     RequestInfo? Options=null, RequestTime? Timing=null, Branch? Origin=null, ProjectRelation[]? Links=null,
     SkillStamp? Skill=null, MethodStamp? Method=null, MethodFact? Finding=null,
-    TodoItem[]? Todos=null, AskItem[]? Questions=null);
+    TodoItem[]? Todos=null, AskItem[]? Questions=null, AttachmentStamp[]? Attachments=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -126,6 +126,7 @@ internal sealed class Conversation(string id)
         ? string.Concat(Draft.Trim().Split('\n')[0].EnumerateRunes().Take(34)) : Title;
     internal string Draft { get; private set; } = "";
     internal long DraftVersion { get; private set; }
+    internal AttachmentStamp[] DraftFiles { get; private set; } = [];
     internal string? Task { get; private set; }
     internal JobState? Phase { get; private set; }
     internal DocumentFact? Document { get; private set; }
@@ -182,6 +183,7 @@ internal sealed class Conversation(string id)
         if (note.Kind=="draft" || note.Kind=="accepted" && note.DraftVersion==DraftVersion && Draft==note.Text)
         {
             Draft=note.Kind=="draft" ? note.Text : "";
+            DraftFiles=note.Kind=="draft" ? note.Attachments ?? [] : [];
             DraftVersion=frame.Seq;
         }
         if (note.Kind is "accepted" or "voided")
@@ -191,7 +193,8 @@ internal sealed class Conversation(string id)
             if (note.Kind=="accepted")
             {
                 if (!Named && Title=="新会话")
-                    Title=string.Concat(note.Text.Trim().Split('\n')[0].EnumerateRunes().Take(34));
+                    Title=string.Concat((note.Text.Trim() is {Length:>0} said ? said : note.Attachments?[0].Name ?? Title)
+                        .Split('\n')[0].EnumerateRunes().Take(34));
                 Task=note.Task;
                 Document=null;
             }

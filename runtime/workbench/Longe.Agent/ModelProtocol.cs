@@ -6,10 +6,10 @@ namespace Longe.Agent;
 // handles, mutable routes, credentials, or callbacks to the host cross this interface.
 internal enum Stage { Answer, Plan, Propose }
 internal sealed record ModelProfile(string Id,string Label,string Destination,bool External,int Capacity,
-    int Reserve,bool SupportsTools=true,int MaxInput=96*1024,bool Dialogue=false);
+    int Reserve,bool SupportsTools=true,int MaxInput=96*1024,bool Dialogue=false,bool Images=false);
 internal sealed record ToolCall(string Id,string Name,string Arguments);
 internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,string? Correlation=null,
-    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
+    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null,LineFile[]? Files=null);
 internal sealed record Turn(string Session,string Task,string Step,Stage Stage,string Question,Line[] Messages,
     SourceStamp[] Sources,string? Target,string[] Tools,SkillUse? Skill=null,MethodStamp? Method=null);
 internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false,

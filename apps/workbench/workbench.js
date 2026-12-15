@@ -18,6 +18,9 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   CHECK_ACCOUNT:'请先在「模型」中检查连接并批准这项任务。',NO_SESSION:'会话不存在。',READ_ONLY:'历史只读，无法保存新内容。',
   RESULT_UNKNOWN:'写入结果待核对。请按原操作号查看，切勿重新写入。',EXPIRED:'本次决定已过期，文件未写入。',
   STORAGE:'无法确认本机保存结果，已保留输入。',STALE:'会话或授权已更新，请核对后再试。',CONFLICT:'请求号与原内容不一致。',
+  ATTACHMENT:'附件内容已损坏或丢失，请移除后重新添加。',ATTACHMENT_TYPE:'只支持 PNG、JPEG、WebP、GIF 图片和 UTF-8 文本文件。',
+  ATTACHMENT_BROKEN:'内容为空或不完整，无法读取。',NO_IMAGES:'当前模型不支持图片，请换用支持图片的模型或移除图片。',
+  ATTACHMENT_LIMIT:'超出上限。图片 20 MB，文本 256 KB，每条消息最多 10 个附件，合计 16 MB。',
   DECISION_FAILED:'本次决定未能完成，请核对原操作。',CANCELLED:'已停止本次请求。',
   MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。'}
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
@@ -67,6 +70,7 @@ reading.addEventListener('scroll',()=>{
   $('latest').hidden=pinned
 },{passive:true})
 function actions(){
+  renderFiles()
   const locked=aborted||opening||sending||!!presenting
   $('sample').disabled=$('practiceBlank').disabled=$('editor').disabled=locked||!!pending
   $('tutorial').disabled=$('backToWork').disabled=locked
@@ -78,7 +82,7 @@ function actions(){
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
   $('stop').disabled=state.phase==='stopping'||aborted||opening
-  $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly||
+  $('send').disabled=locked||!!pending||conflict||!input.value.trim()&&!draftFiles().length||!!adding.length||imageRefused()||state.orphan||state.readOnly||
     (!!method&&!state.sources?.some(m=>!m.instruction))
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
   $('materials').disabled=locked||state.readOnly||!!pending
@@ -90,7 +94,7 @@ function actions(){
   $('writeLabel').hidden=!state.canWrite||presenting==='materials'
   if(!state.canWrite)$('write').checked=false
   $('write').disabled=locked||state.readOnly||state.busy||!!pending
-  $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value?'草稿已保存':''
+  $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value||draftFiles().length?'草稿已保存':''
 }
 function render(){
   const s=state
@@ -213,7 +217,7 @@ function sync(initial){
         await loadSkills().catch(()=>{})
         if(session!==selected||aborted)return
       }
-      state=data
+      state=keepFiles(data,state)
       if(data.toolSchemas)schemas=data.toolSchemas
       for(const entry of data.history){events.push(entry);renderEvent(entry,replay)}
       through=data.through
@@ -246,16 +250,18 @@ async function flush(){
     if(edits===before)dirty=false
     actions()
     guard(list)()
-  }).catch(e=>{
-    if(e.message!=='DRAFT_CHANGED')throw e
-    conflict=true
-    alertBox(msg(e),'用当前输入更新草稿',async()=>{
-      await fresh();version=state.draftVersion;conflict=false;await flush();hide()
-      await leaveHiddenTutorial()
-    })
-    actions()
-  }).finally(()=>{saving=null})
+  }).catch(e=>{if(!draftConflict(e))throw e}).finally(()=>{saving=null})
   await saving
+}
+function draftConflict(e){
+  if(e.message!=='DRAFT_CHANGED')return false
+  conflict=true
+  alertBox(msg(e),'用当前输入更新草稿',async()=>{
+    await fresh();version=state.draftVersion;conflict=false;await flush();hide()
+    await leaveHiddenTutorial()
+  })
+  actions()
+  return true
 }
 function queueSave(){
   dirty=true
@@ -310,7 +316,7 @@ async function settled(result){
   await leaveHiddenTutorial()
 }
 async function send(){
-  if(sending||presenting||pending||conflict||!state||state.busy||!input.value.trim()||aborted||composing)return
+  if(sending||presenting||pending||conflict||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||aborted||composing)return
   if(!state.model){
     await present('model')
     return
@@ -327,7 +333,8 @@ async function send(){
     pinned=true
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
       model:state.model,text:input.value,write:$('write').checked,
-      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,method:method?.id||null}
+      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,method:method?.id||null,
+      attachments:draftFiles().length?draftFiles().map(f=>f.id):null}
     await settled(await call('submit',pending))
   } catch(e){
     if(pending){
@@ -390,6 +397,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     through=version=0
     listed=null
     input.value=''
+    resetFiles()
     skill=method=null
     renderMethod()
     closeSuggestions()
@@ -533,6 +541,7 @@ Longe.signal.addEventListener('abort',()=>{
   if($('designer').open)$('designer').close()
   if($('methodPicker').open)$('methodPicker').close()
   if($('termCard').open)$('termCard').close()
+  if($('viewer').open)$('viewer').close()
   catalog=skill=method=null
   renderSkill()
   renderMethod()

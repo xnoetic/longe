@@ -138,6 +138,7 @@ function commandMenu(){
 }
 function addOptions(){
   pop($('add'),[
+    ['添加图片或文件…',()=>$('pickFiles').click()],
     ['选择材料…',()=>present('materials')],
     ['引用文件或对话',()=>beginTrigger('@')],
     ['指令',commandMenu],
@@ -249,7 +250,7 @@ function suggestionKeys(e){
 }
 function initControls(){
   document.querySelectorAll('i[data-icon]').forEach(i=>i.replaceWith(symbol(i.dataset.icon)))
-  initTrace();initPanel()
+  initTrace();initPanel();initFiles()
   click('chooseProject',projectMenu);click('agent',()=>openPanel())
   click('permissions',permissions);click('more',sessionOptions);click('add',addOptions)
   click('roundStats',()=>showView('trace'))

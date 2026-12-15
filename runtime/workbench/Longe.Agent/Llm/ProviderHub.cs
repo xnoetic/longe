@@ -485,7 +485,8 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     internal bool SupportsEffort(string effort)=>model.ReasoningEfforts.Contains(effort);
 
     public ModelProfile Profile=>new(Id,model.Name+" · "+route.Label,route.Label+" · "+route.EffectiveBaseUrl().AbsoluteUri,
-        true,model.ContextTokens,Reserve,true,Math.Max(0,model.ContextTokens-Reserve),true);
+        true,model.ContextTokens,Reserve,true,Math.Max(0,model.ContextTokens-Reserve),true,
+        model.InputModalities.Contains("image"));
     public bool AllowRetry=>route.MaxRetries>0;
     public int MaxRetries=>route.MaxRetries;
     public void Check(string session,string? task)=>hub.Require(route,keyRevision);
@@ -495,9 +496,10 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
 
     public int Measure(Turn turn)
     {
+        (turn,var images)=Attachments.Outline(turn);
         var payload=route.Api==Protocols.Messages ? AnthropicMessagesWire.Serialize(Call(),turn) :
             ChatCompletionsWire.Serialize(Call(),turn);
-        return GoModel.UpperBound(payload,turn);
+        return checked(GoModel.UpperBound(payload,turn)+images);
     }
 
     public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>

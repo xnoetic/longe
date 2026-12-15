@@ -167,7 +167,7 @@ public sealed class ProviderTests
         Assert.Equal("tool_result",root.GetProperty("messages")[2].GetProperty("content")[0].GetProperty("type").GetString());
     }
 
-    private sealed class Endpoint : IAsyncDisposable
+    internal sealed class Endpoint : IAsyncDisposable
     {
         private readonly HttpListener server=new();
         private readonly Task loop;

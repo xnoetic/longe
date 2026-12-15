@@ -82,7 +82,7 @@ internal static class ChatCompletionsWire
         foreach (var line in turn.Messages)
         {
             var role=line.Role=="system" && call.Compat.SupportsDeveloperRole==true ? "developer" : line.Role;
-            var message=new JsonObject {["role"]=role,["content"]=line.Content};
+            var message=new JsonObject {["role"]=role,["content"]=Attachments.ChatContent(line)};
             if (line.Calls is { Length:>0 } calls)
             {
                 message["tool_calls"]=new JsonArray(calls.Select(c=>(JsonNode)new JsonObject

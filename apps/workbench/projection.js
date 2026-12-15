@@ -54,7 +54,7 @@ function buildTrace(events,s){
     if(k==='accepted'){
       const turn={id:e.task,number:turns.length+1,seq:entry.seq,start:entry.time,requests:[],tools:[],totals:emptyTotals()}
       turns.push(turn);turnOf.set(e.task,turn)
-      turn.user=add(entry,'user',e.text,turn)
+      turn.user=add(entry,'user',e.text||'（仅附件）',turn,{files:e.attachments})
       if(e.sources?.length)turn.materials=add(entry,'context',e.sources.map(m=>m.name).join('、'),turn,{sources:e.sources})
       continue
     }
@@ -175,6 +175,6 @@ function searchable(row){
   return [row.text,row.preview,row.phase,row.code,row.instruction,row.body,
     row.index&&'请求 #'+row.index,row.turn&&'第 '+row.turn.number+' 轮',
     ...row.events.map(e=>[e.item.text,e.item.kind,stepLabels[e.item.kind],noteLabels[e.item.kind],e.item.model,
-      e.item.code,JSON.stringify(e.item.sources),JSON.stringify(e.item.document),JSON.stringify(e.item.usage)].join(' ')),
+      e.item.code,JSON.stringify(e.item.sources),...(e.item.attachments||[]).map(f=>f.name),JSON.stringify(e.item.document),JSON.stringify(e.item.usage)].join(' ')),
     JSON.stringify(row.options),JSON.stringify(row.params),JSON.stringify(row.result)].join('\n').toLocaleLowerCase()
 }

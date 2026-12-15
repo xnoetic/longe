@@ -15,13 +15,14 @@ public sealed partial class AgentDesk
     private sealed record Outcome(Course Course,string Text="");
 
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,string question,bool write,string editor,
-        SkillProfile? skill=null,MethodStamp? method=null)
+        SkillProfile? skill=null,MethodStamp? method=null,AttachmentStamp[]? files=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
         internal readonly AccessGrant Grant=grant;
         internal readonly IModel Model=model;
         internal readonly string Question=question;
+        internal readonly LineFile[]? Files=files is {Length:>0} ? files.Select(f=>new LineFile(f)).ToArray() : null;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
@@ -46,11 +47,12 @@ public sealed partial class AgentDesk
 
     private const int MaxSteps=8,MaxRounds=40;
 
-    private static void SetHistory(Job job,HistoryItem[] rows)
+    private void SetHistory(Job job,HistoryItem[] rows)
     {
         job.Messages.Clear();
         job.Messages.AddRange(ContextView.Lines(rows));
-        job.Messages.Add(new("user",job.Question));
+        job.Messages.Add(new("user",job.Question,Files:job.Files));
+        Materialize(job);
     }
 
     private static bool Fits(Job job,Turn turn)

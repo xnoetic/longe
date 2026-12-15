@@ -31,6 +31,7 @@ SOFTWARE.
 /* @workbench.css */
 /* @trajectory.css */
 /* @liupei.css */
+/* @attachments.css */
 </style>
 </head>
 <body>
@@ -103,8 +104,12 @@ SOFTWARE.
           <div id="sourceInfo" hidden></div>
           <div id="skillInfo" hidden><div id="skillLines"></div><button id="clearSkill" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
           <div id="methodInfo" hidden><div id="methodLines"></div><button id="clearMethod" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
+          <div id="fileRail" role="group" aria-label="待发送附件" hidden></div>
+          <p id="fileNote" role="status" hidden>当前模型不支持图片，请换用支持图片的模型或移除图片。</p>
           <textarea id="input" spellcheck="false" rows="2" maxlength="32000" aria-label="任务内容" placeholder="描述你想要完成的任务，/ 调用指令，@ 文件或对话"></textarea>
           <div id="suggestions" role="listbox" aria-label="可用操作" hidden></div>
+          <div id="dropHint" hidden><b></b><small>最多 10 个，图片 20 MB 以内，文本 256 KB 以内</small></div>
+          <input type="file" id="pickFiles" aria-label="选择图片或文件" multiple hidden>
           <div class="row" id="buttons">
             <button id="add" aria-haspopup="menu" aria-label="添加文件或调用指令" title="添加文件或调用指令"><i data-icon="plus"></i></button>
             <button id="materials" title="选择材料" aria-label="选择材料"><i data-icon="paperclip"></i></button>
@@ -160,6 +165,10 @@ SOFTWARE.
   <p id="termEdge" class="edge"></p>
   <cite id="termSource"></cite>
 </dialog>
+<dialog id="viewer" aria-labelledby="viewerName">
+  <div class="row"><h2 id="viewerName"></h2><small id="viewerSize"></small><button id="viewerScale" hidden>实际大小</button><button id="closeViewer" aria-label="关闭预览" title="关闭"><i data-icon="close"></i></button></div>
+  <div id="viewerBody" tabindex="0"></div>
+</dialog>
 <dialog id="switcher" aria-labelledby="sessionsTitle">
   <div class="row between"><h2 id="sessionsTitle">工作台教程</h2><button id="close">关闭</button></div>
   <div class="lesson">
@@ -179,6 +188,7 @@ SOFTWARE.
 /* @trajectory.js */
 /* @conversation.js */
 /* @dialogue.js */
+/* @attachments.js */
 /* @navigation.js */
 /* @controls.js */
 /* @skills.js */

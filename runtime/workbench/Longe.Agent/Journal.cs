@@ -256,13 +256,13 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
                 {
                     version=1, owner=identity, session=id, sequence=session.Seq, digest=session.Head,
                     status=session.Torn ? "incomplete-tail" : "verified",
-                    session.Title, session.Draft, session.Model, session.Workspace, session.Project,
+                    session.Title, session.Draft, draftAttachments=session.DraftFiles.Length==0 ? null : session.DraftFiles, session.Model, session.Workspace, session.Project,
                     session.Origin, session.Pinned, session.Archived,
                     events=session.Events.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(e=>new
                     {
                         e.Seq,e.Time,e.Item.Kind,e.Item.Task,e.Item.Request,e.Item.Phase,e.Item.Model,
                         e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document,e.Item.References,e.Item.Step,
-                        e.Item.Options,e.Item.Timing,e.Item.Skill,e.Item.Method,e.Item.Finding
+                        e.Item.Options,e.Item.Timing,e.Item.Skill,e.Item.Method,e.Item.Finding,e.Item.Attachments
                     })
                 };
                 var data=Wire.Text(projection);

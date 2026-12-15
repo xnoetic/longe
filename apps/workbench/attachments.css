@@ -1,0 +1,49 @@
+/* S-54, S-56, R-25. One card for the composer, the conversation and the ledger. */
+#fileRail{display:flex;gap:8px;padding:10px 12px 0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+.files{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px}
+#record .user .files:not(:first-child){margin-top:8px}
+.file{position:relative;flex:none;display:flex;width:198px;max-width:100%;min-height:50px;border:1px solid var(--hair);border-radius:9px;background:var(--paper)}
+.file.adding{align-items:center;gap:9px;padding:5px;color:var(--muted)}
+.fileOpen{flex:1;justify-content:flex-start;gap:9px;height:auto;padding:5px;text-align:left;font-size:12.5px;border-radius:8px}
+.fileFace{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:6px;background:var(--code);color:var(--muted);overflow:hidden}
+.fileFace img{width:100%;height:100%;object-fit:cover;display:block}
+.fileFacts{flex:1;display:grid;min-width:0;line-height:1.45;font-size:12.5px}
+.fileFacts :is(b,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fileFacts b{font-weight:520}
+.fileFacts small{color:var(--muted)}
+.file.lost .fileFacts small{color:var(--warning)}
+.fileRemove{flex:none;align-self:center;width:26px;min-height:26px;padding:0;margin-right:5px;color:var(--muted)}
+.fileRemove svg{width:13px;height:13px}
+.file.large{width:min(200px,100%)}
+.file.large .fileOpen{flex-direction:column;align-items:stretch;gap:5px}
+.file.large .fileFace{width:100%;height:132px;grid-template:100%/100%}
+.file.large .fileFace img{object-fit:contain}
+.file.large .fileFacts{flex:none;padding-inline:3px}
+#fileNote{margin:9px 12px 0;font-size:12.5px;color:var(--warning)}
+#evidence .files{margin-block:5px}
+#dropHint{position:absolute;inset:0;z-index:3;display:grid;place-content:center;gap:2px;text-align:center;border-radius:9px;
+  border:1.5px dashed var(--accent);background:color-mix(in srgb,var(--sheet) 94%,var(--accent));pointer-events:none;font-size:13px;padding:4px 12px}
+#dropHint b{font-weight:560;color:var(--accent)}
+#dropHint small{color:var(--muted)}
+#dropHint.refused{border-color:var(--muted)}
+#dropHint.refused b{color:var(--muted)}
+#message{white-space:pre-line}
+#viewer{width:fit-content;min-width:min(340px,calc(100% - 32px));max-width:calc(100% - 32px);max-height:calc(100dvh - 24px);padding:12px 14px;overflow:hidden}
+#viewer[open]{display:flex;flex-direction:column;gap:10px}
+#viewer h2{flex:1;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#viewer .row small{color:var(--muted);flex:none}
+#viewerBody{min-height:60px;overflow:auto;display:grid;place-items:center}
+#viewerBody img{display:block;max-width:100%;max-height:calc(100dvh - 96px);background:var(--code)}
+#viewerBody.actual{place-items:start}
+#viewerBody.actual img{max-width:none;max-height:none}
+#viewerBody pre{justify-self:stretch;width:min(760px,calc(100vw - 64px));font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@container desk (max-width:645px){
+  #fileRail{padding:8px 8px 0;gap:6px}
+  #fileRail .file{width:172px}
+}
+@media(max-height:660px){.file.large .fileFace{height:104px}}
+@media(max-height:540px){
+  #fileRail{padding:4px 6px 0}
+  #fileRail .file{min-height:38px}
+  #fileRail .fileFace{width:28px;height:28px}
+}

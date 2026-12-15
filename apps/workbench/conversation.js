@@ -61,7 +61,8 @@ function renderEvent(entry,replay=false){
   else if(e.kind==='attemptFailed'){if(!e.text&&e.code==='CANCELLED')return;block.append(node('pre',e.text||msg(e.code)))}
   else if(type==='answer'||type==='plan')block.append(markdown(e.text))
   else if(e.text)block.append(node('pre',e.text))
-  else return
+  else if(!e.attachments)return
+  if(e.attachments)block.append(fileList(e.attachments,true))
   if(e.kind==='accepted'&&e.skill)block.append(skillNote(e.skill))
   if(e.kind==='accepted'&&e.method)block.append(methodNote(e.method))
   const host=$('record')

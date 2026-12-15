@@ -19,6 +19,7 @@ const glyphs={
   usage:'M19 6a7 3 0 1 1-14 0 7 3 0 1 1 14 0v12a7 3 0 0 1-14 0V6m0 6a7 3 0 0 0 14 0',
   like:'M3 10h4v10H3zm4 0q5-5 5-8 4 0 2 7h5q2 0 1 4l-2 6q0 1-2 1H7',
   file:'M6 3h8l5 5v13H5V3zM14 3v6h5M8 13h7m-7 4h6',
+  image:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2m-2 13 6-6 5 5 3-3 4 4M15 9h.1',
   trace:'M4 6h7m3 0h5M7 12h10m-5 6h8M3 18h4',
   design:'M4 6h10M4 12h7M4 18h10M17 9l3 3-3 3',
   reins:'M4 6h6m4 0h6M4 12h16M4 18h6m4 0h6',

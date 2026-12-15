@@ -55,11 +55,12 @@ async function practice(desk,continueLast=false){
 // D-33. A loopback model, so an ordinary conversation can really send and finish.
 // A message with 「慢」 keeps the reply open until release().
 async function loopbackModel(t){
-  const held=new Set()
+  const held=new Set(),bodies=[]
   const server=createServer((req,res)=>{
     let body=''
     req.on('data',d=>{body+=d})
     req.on('end',()=>{
+      bodies.push(JSON.parse(body||'{}'))
       const part=value=>res.write('data: '+JSON.stringify(value)+'\n\n')
       const last=JSON.parse(body||'{}').messages?.at(-1)?.content||''
       res.writeHead(200,{'content-type':'text/event-stream'})
@@ -87,7 +88,7 @@ async function loopbackModel(t){
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve)}))
   const baseURL=`http://127.0.0.1:${server.address().port}/v1`
-  return {release:()=>{for(const finish of [...held])finish()},waiting:()=>held.size,async connect(page){
+  return {release:()=>{for(const finish of [...held])finish()},waiting:()=>held.size,bodies,async connect(page,more=[]){
     const desk=app(page),owner=dialog(page)
     await desk.locator('#model').click()
     await button(owner,'管理模型提供方').click()
@@ -101,7 +102,7 @@ async function loopbackModel(t){
     const card=owner.locator('details.ownerProvider').filter({hasText:'回环'})
     await card.getByText('高级设置',{exact:true}).click()
     await card.getByLabel('高级设置（JSON）').fill(JSON.stringify({kind:'openai-compatible',api:'openai-completions',
-      baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',recommended:true,contextWindow:131072,maxTokens:8192}]}))
+      baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',recommended:true,contextWindow:131072,maxTokens:8192},...more]}))
     await button(card,'保存设置').click()
     await owner.getByText('已保存 回环 高级设置。').waitFor()
     await page.keyboard.press('Escape')
@@ -154,7 +155,8 @@ async function checkGeometry(page,width,height,owner=false){
     })
     const box=root.getBoundingClientRect()
     const overflow=[...root.querySelectorAll('button,input,textarea,select,h1,pre')]
-      .filter(el=>el.getClientRects().length&&el.getBoundingClientRect().right>box.right+2)
+      // S-54. Draft attachments scroll sideways in their own strip, which is measured by its test.
+      .filter(el=>!el.closest('#fileRail')&&el.getClientRects().length&&el.getBoundingClientRect().right>box.right+2)
       .map(el=>el.id||el.getAttribute('aria-label')?.slice(0,30)||el.className||el.tagName)
     return {tooWide:root.scrollWidth>box.width+2,overflow}
   })
@@ -1777,14 +1779,26 @@ test('D-33 / only sent conversations are listed, with the classic quota, order, 
   await start.click()
   await rail.locator('.chatHead.currentProject').waitFor()
   assert.equal(await input.inputValue(),'先放在这里的草稿')
+  // S-54. An attachment moves with the text, content included.
+  const note=desk.locator('#fileRail .file:not(.adding)')
+  await input.evaluate(el=>{
+    const data=new DataTransfer()
+    data.items.add(new File(['周五前交齐'],'提醒.txt',{type:'text/plain'}))
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+  })
+  await note.waitFor()
   await desk.locator('#chooseProject').click()
   await desk.locator('#menu').getByRole('menuitem',{name:'周报'}).click()
   await rail.locator('.projectHead.currentProject').waitFor()
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   assert.equal(await input.inputValue(),'先放在这里的草稿')
+  await note.locator('.fileOpen').click()
+  await desk.locator('#viewer').getByText('周五前交齐').waitFor()
+  await page.keyboard.press('Escape')
   await start.click()
   await rail.locator('.chatHead.currentProject').waitFor()
   assert.equal(await input.inputValue(),'')
+  assert.equal(await note.count(),0)
   assert.equal(await list.count(),0)
   // An unsent draft is not a search result.
   await button(rail,'搜索会话').click()
@@ -1909,6 +1923,202 @@ test('S-37 S-38 / a running task shows its to-do list, asks and continues with t
   await desk.locator('#todoNow').filter({hasText:'仍有未完成的项'}).waitFor()
   await shot(page,'question-answered')
   assert.deepEqual([errors,outside],[[],[]])
+})
+
+// After a resize, headless Chrome on macOS keeps a window lower than the page. Clicks below it miss the frame.
+async function fitWindow(page){
+  if(process.platform!=='darwin')return
+  const session=await page.context().newCDPSession(page)
+  const {windowId}=await session.send('Browser.getWindowForTarget'),{width,height}=page.viewportSize()
+  // The outer height includes about 88 pixels that the page does not get.
+  await session.send('Browser.setWindowBounds',{windowId,bounds:{width,height:height+120}})
+  await session.detach()
+}
+// S-54 to S-57, R-25. Real pictures through paste, drop and the file chooser, in the sandboxed page.
+test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a model that can see, and stay readable',
+  {timeout:180000},async t=>{
+  const app1=(jpeg,text)=>Buffer.concat([jpeg.subarray(0,2),Buffer.from([0xff,0xe1,0,text.length+2]),Buffer.from(text),jpeg.subarray(2)])
+  const {launch,down,errors,outside,temp}=await entry(t)
+  const page=await launch(),model=await loopbackModel(t)
+  await openApp(page)
+  await model.connect(page,[{id:'eyes',name:'看图模型',recommended:true,contextWindow:131072,maxTokens:8192,input:['text','image']}])
+  const desk=app(page),owner=dialog(page)
+  const rail=desk.locator('#fileRail'),cards=rail.locator('.file:not(.adding)'),notice=desk.locator('#message')
+  const draw=(width,height,type)=>page.evaluate(([width,height,type])=>{
+    const canvas=document.createElement('canvas'),c=canvas.getContext('2d')
+    canvas.width=width;canvas.height=height
+    c.fillStyle='#f4efe6';c.fillRect(0,0,width,height)
+    c.fillStyle='#b5281c';c.fillRect(width*.1,height*.15,width*.35,height*.3)
+    c.fillStyle='#286247';c.fillRect(width*.5,height*.55,width*.4,height*.25)
+    return canvas.toDataURL(type).split(',')[1]
+  },[width,height,type]).then(text=>Buffer.from(text,'base64'))
+  const hand=(kind,files,text)=>desk.locator('#input').evaluate((input,[kind,files,text])=>{
+    const data=new DataTransfer()
+    for(const [name,type,body] of files)data.items.add(new File([Uint8Array.from(atob(body),c=>c.charCodeAt(0))],name,{type}))
+    if(text)data.setData('text/plain',text)
+    if(kind==='paste')input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+    else for(const name of kind)input.dispatchEvent(new DragEvent(name,{dataTransfer:data,bubbles:true,cancelable:true}))
+  },[kind,files.map(([name,type,body])=>[name,type,Buffer.from(body).toString('base64')]),text])
+  const route=async(name,history=false)=>{
+    await desk.locator('#model').click()
+    const picker=owner.getByLabel('下一次任务使用的模型')
+    await picker.waitFor()
+    await picker.selectOption(name)
+    if(history)for(const row of await owner.getByLabel(/^#\d+/).all())await row.check()
+    await owner.getByLabel(/允许把勾选的历史/).check()
+    await button(owner,'确认使用').click()
+    await owner.waitFor({state:'hidden'})
+  }
+  const settled=async count=>{
+    await cards.nth(count-1).waitFor()
+    await cards.nth(count).waitFor({state:'detached'})
+    await desk.locator('#fileRail:not(:has(.adding))').waitFor()
+    assert.equal(await cards.count(),count)
+  }
+  // S-54. Paste a screenshot, choose a log, then drop a photo that still carries its origin.
+  const shotFile=await draw(900,600,'image/png')
+  await desk.locator('#input').fill('对照截图和日志，哪里不一致？')
+  await hand('paste',[['截图.png','image/png',shotFile]])
+  await settled(1)
+  await rail.locator('img').waitFor()
+  const chooser=page.waitForEvent('filechooser')
+  await desk.locator('#add').click()
+  await desk.getByRole('menuitem',{name:'添加图片或文件…'}).click()
+  writeFileSync(join(temp,'run.log'),'09:59 等待\n10:10 开始\n')
+  await (await chooser).setFiles(join(temp,'run.log'))
+  await settled(2)
+  await hand(['dragenter'],[['x.png','image/png',shotFile]])
+  await desk.getByText('松开即可添加').waitFor()
+  await shot(page,'attachments-drop')
+  const photo=app1(await draw(2600,1900,'image/jpeg'),'Exif\0\0SECRET_PLACE')
+  await hand(['drop'],[['照片.jpg','image/jpeg',photo]])
+  await settled(3)
+  assert.equal(await desk.locator('#dropHint').isVisible(),false)
+  assert.match(await cards.nth(2).innerText(),/照片\.jpg[\s\S]*已处理/)
+  assert.match(await cards.nth(2).locator('.fileOpen').getAttribute('title'),/已缩小，并去除附加信息/)
+  assert.equal(await desk.locator('#input').inputValue(),'对照截图和日志，哪里不一致？')
+
+  // S-57. Each refusal names its reason. Words and earlier attachments stay.
+  await hand(['drop'],[['压缩包.png','image/png','PK\u0003\u0004\u0000zip'],['坏图.png','image/png',shotFile.subarray(0,400)],
+    ['空.txt','text/plain',''],['长.log','text/plain','x'.repeat(300*1024)]])
+  await notice.filter({hasText:'长.log'}).waitFor()
+  const reasons=await notice.innerText()
+  assert.match(reasons,/「压缩包\.png」只支持/)
+  assert.match(reasons,/「坏图\.png」内容为空或不完整/)
+  assert.match(reasons,/「空\.txt」内容为空/)
+  assert.match(reasons,/「长\.log」超出上限/)
+  await settled(3)
+  await button(desk,'关闭').first().click()
+  // A document program offers words and a picture. The words are what was copied.
+  await hand('paste',[['image.png','image/png',shotFile]],'表格里的文字')
+  await settled(3)
+
+  // The original opens from the keyboard and Escape returns to it.
+  const viewer=desk.locator('#viewer')
+  await cards.first().locator('.fileOpen').press('Enter')
+  await viewer.locator('img').waitFor()
+  assert.deepEqual(await viewer.locator('img').evaluate(i=>[i.naturalWidth,i.naturalHeight]),[900,600])
+  await shot(page,'attachments-viewer')
+  await page.keyboard.press('Escape')
+  await viewer.waitFor({state:'hidden'})
+  assert.equal(await cards.first().locator('.fileOpen').evaluate(b=>b===document.activeElement),true)
+  await cards.nth(1).locator('.fileOpen').click()
+  await viewer.getByText('10:10 开始').waitFor()
+  await button(viewer,'关闭预览').click()
+
+  // S-55. A model that cannot see is explained before sending. Nothing is dropped silently.
+  await route('loop/echo')
+  await desk.getByText('当前模型不支持图片，请换用支持图片的模型或移除图片。').waitFor()
+  assert.equal(await desk.locator('#send').isDisabled(),true)
+  for(const [width,height] of [[1440,900],[702,587],[390,844]]){
+    await checkGeometry(page,width,height)
+    const box=await desk.locator('#composer').evaluate(c=>{
+      const all=['#fileRail','#fileNote','#input','#buttons'].map(q=>c.querySelector(q).getBoundingClientRect())
+      return {order:all.every((b,i)=>!i||b.top>=all[i-1].bottom-1),inside:all.every(b=>b.left>=c.getBoundingClientRect().left-1&&b.right<=c.getBoundingClientRect().right+1),
+        visible:c.getBoundingClientRect().bottom<=innerHeight+1}
+    })
+    assert.deepEqual(box,{order:true,inside:true,visible:true})
+    assert.equal(await rail.getByRole('button',{name:/^移除 /}).count(),3)
+    await shot(page,'attachments-draft-'+width)
+  }
+  await page.setViewportSize({width:1024,height:768})
+  // S-54. A restart keeps the draft and its attachments, not only the words.
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  await page.reload()
+  await page.locator('#layout').waitFor()
+  await openApp(page)
+  await settled(3)
+  assert.equal(await desk.locator('#input').inputValue(),'对照截图和日志，哪里不一致？')
+  await cards.nth(2).locator('img').waitFor()
+  await route('loop/eyes')
+  await desk.locator('#fileNote').waitFor({state:'hidden'})
+  assert.equal(model.bodies.length,0)
+  await desk.locator('#send:enabled').click()
+  await desk.locator('#record [data-kind=answer]').waitFor()
+  assert.equal(await rail.isVisible(),false)
+  const content=model.bodies[0].messages.findLast(m=>m.role==='user').content
+  assert.match(content[0].text,/哪里不一致？\n\n附件「run\.log」\n```\n09:59 等待\n10:10 开始\n```$/)
+  const pictures=content.filter(p=>p.type==='image_url').map(p=>p.image_url.url.split(',').map((x,i)=>i?Buffer.from(x,'base64'):x))
+  assert.deepEqual(pictures.map(p=>p[0]),['data:image/png;base64','data:image/jpeg;base64'])
+  assert.deepEqual(pictures[0][1],shotFile)
+  assert.equal(pictures[1][1].includes('SECRET_PLACE'),false)
+  assert.ok(pictures[1][1].length<3584*1024)
+
+  // S-56. The conversation and the trajectory show the same three attachments.
+  const mine=desk.locator('#record [data-kind=accepted] .file')
+  assert.equal(await mine.count(),3)
+  assert.match(await mine.first().innerText(),/截图\.png\s+\d+ (B|KB)/)
+  await mine.first().locator('img').waitFor()
+  for(const [width,height] of [[1440,900],[702,587]]){
+    await checkGeometry(page,width,height)
+    await desk.locator('#record [data-kind=accepted]').evaluate(e=>e.scrollIntoView({block:'start'}))
+    await mine.nth(2).locator('img').waitFor()
+    assert.equal(await mine.first().locator('.fileFace').evaluate(f=>f.firstElementChild.clientHeight<=f.clientHeight),true)
+    await shot(page,'attachments-chat-'+width)
+  }
+  await desk.locator('#traceTab').click()
+  const line=desk.locator('#evidence tr').filter({hasText:'哪里不一致'}).first()
+  assert.equal(await line.locator('.file').count(),3)
+  await line.locator('img').first().waitFor()
+  await shot(page,'attachments-trace-702')
+  await line.locator('.fileOpen').first().click()
+  await viewer.locator('img').waitFor()
+  await button(viewer,'关闭预览').click()
+  await page.setViewportSize({width:1440,height:900})
+  await line.locator('.tag').click()
+  await desk.locator('#detailBody').getByText(/image\/png · /).waitFor()
+  await shot(page,'attachments-trace-1440')
+  await desk.locator('#chatTab').click()
+  await page.setViewportSize({width:1024,height:768})
+  await fitWindow(page)
+
+  // A picture alone is a message too. Removing one deletes only that one.
+  await hand('paste',[['一.png','image/png',shotFile],['二.gif','image/gif',Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')]])
+  await settled(2)
+  assert.match(await cards.nth(1).locator('.fileOpen').getAttribute('title'),/动图只取第一帧/)
+  await button(cards.first(),'移除 一.png').click()
+  await settled(1)
+  await desk.locator('#send:enabled').click()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+  assert.equal(JSON.stringify(model.bodies[1].messages).split('"image_url":{').length-1,3)
+
+  // R-10, R-25. Another model gets the words and the names, never the pictures.
+  await route('loop/echo',true)
+  await desk.locator('#input').fill('换个模型总结')
+  await desk.locator('#send:enabled').click()
+  await desk.locator('#record [data-kind=answer]').nth(2).waitFor()
+  const last=JSON.stringify(model.bodies[2].messages)
+  assert.equal(last.includes('base64'),false)
+  assert.match(last,/附件未转交：截图\.png、run\.log、照片\.jpg/)
+  // The journal on disk holds references only, and the content is private to the owner.
+  const files=readdirSync(join(temp,'home'),{recursive:true}).map(f=>join(temp,'home',f)).filter(f=>statSync(f).isFile())
+  const stored=files.filter(f=>f.includes('/attachments/')),journals=files.filter(f=>f.endsWith('.events'))
+  assert.equal(stored.length,4)
+  for(const f of stored)assert.equal(statSync(f).mode&0o777,0o600)
+  for(const f of journals)assert.ok(statSync(f).size<96*1024)
+  assert.deepEqual(outside,[])
+  assert.deepEqual(errors,[])
+  down()
 })
 
 test('D-28 / two real local turns, calls, inspection, receipts and a bounded fork survive restart',

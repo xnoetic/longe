@@ -72,12 +72,13 @@ async function startSession({projectSession,clean=false,carry=false}={}){
     const workspace=projectSession?rows.find(r=>r.session===projectSession)?.workspace:''
     if(projectSession&&!workspace)throw Error('STALE')
     const unsent=!!state&&!state.tutorial&&!state.hasTurns&&!state.readOnly
-    if(unsent&&(state.workspace||'')===workspace&&!(clean&&input.value)){
+    if(unsent&&(state.workspace||'')===workspace&&!(clean&&(input.value||draftFiles().length))){
       input.focus({preventScroll:true})
       return
     }
     const spare=rows.find(r=>r.blank&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
-    const from=carry&&unsent&&session&&input.value&&!spare?.hasDraft?{session,version,text:input.value}:null
+    const from=carry&&unsent&&session&&(input.value||draftFiles().length)&&!spare?.hasDraft?
+      {session,version,text:input.value,files:draftFiles()}:null
     if(spare)await choose(spare.session)
     else await choose(null,projectSession?{projectSession}:{empty:true})
     if(from&&session!==from.session&&!input.value){
@@ -85,7 +86,7 @@ async function startSession({projectSession,clean=false,carry=false}={}){
       input.value=from.text
       queueSave()
       await flush()
-      if(!dirty&&!conflict)await call('draft',{session:from.session,version:from.version,text:''})
+      if(!dirty&&!conflict)await call('draft',{session:from.session,version:await moveFiles(from),text:''})
     }else if(spare?.hasDraft&&session===spare.session)toast('已找回这里未发送的草稿')
   }finally{starting=false}
 }
@@ -159,7 +160,7 @@ async function undoArchive(target,reopen){
   if(reopen)await choose(target)
 }
 async function addProject(forceNew=false){
-  if(forceNew&&(state?.bound||state?.hasTurns||input.value||state?.tutorial))await startSession({clean:true})
+  if(forceNew&&(state?.bound||state?.hasTurns||input.value||draftFiles().length||state?.tutorial))await startSession({clean:true})
   if(state?.bound||state?.tutorial||pending||conflict||opening)return
   return present('project')
 }
