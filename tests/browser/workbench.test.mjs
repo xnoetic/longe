@@ -1410,7 +1410,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   }
   const original=await picture(horizon)
   // D-34. The entry is bare vertical lettering, with no icon, date or plate.
-  const railPrint=page.locator('#railPainting').first(),railOriginal=await picture(railPrint)
+  const railPrint=page.locator('#railPainting'),railOriginal=await picture(railPrint)
   await trigger.hover()
   assert.deepEqual(await trigger.evaluate(el=>{
     const {writingMode,backgroundColor,backgroundImage,boxShadow,borderStyle}=getComputedStyle(el)
@@ -1453,6 +1453,8 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
     horizons.add(await picture(horizon))
     rails.add(await picture(railPrint))
   }
+  assert.deepEqual(await page.evaluate(()=>[document.querySelectorAll('#terrain').length,
+    document.querySelectorAll('#railPainting').length]),[1,1])
   assert.equal(horizons.size,24)
   assert.equal(rails.size,24)
   assert.match(await page.locator('#dialDates').textContent(),/^2027\./)
@@ -1461,6 +1463,11 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
     await borrowed(name)
   }
   assert.notEqual(await tone(),springTone)
+  // Reopening right after closing snaps directly to today without unwinding prior turns.
+  await page.keyboard.press('Escape')
+  await trigger.click()
+  assert.equal(await page.locator('#termRing').evaluate(el=>el.getAnimations().length),0)
+  await borrowed('雨水')
   await page.keyboard.press('Escape')
   await restored()
   // Dragging the ring anticlockwise brings later terms up. Letting go outside
@@ -1570,6 +1577,25 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.equal(await input.inputValue(),'返回时保留这一行草稿。')
   assert.ok(await desk.locator('#skillInfo').isVisible())
   assert.equal(await page.locator('#workbar>.locationLine').count(),0)
+  const checkFanFit=()=>page.evaluate(()=>{
+    const fan=document.getElementById('termFan').getBoundingClientRect()
+    const name=document.getElementById('dialName').getBoundingClientRect()
+    const range=document.createRange()
+    range.selectNodeContents(document.getElementById('dialDates'))
+    const dates=range.getBoundingClientRect()
+    const cx=fan.left+fan.width/2,cy=fan.top+fan.height/2,r=fan.width/2
+    const inside=[[dates.left,dates.top],[dates.right,dates.top],[dates.left,dates.bottom],[dates.right,dates.bottom]]
+      .every(([x,y])=>Math.hypot(x-cx,y-cy)<=r+0.5)
+    return {vertical:name.height>name.width*1.4,inside,separated:dates.top>name.bottom}
+  })
+  // Compact landscape keeps vertical lettering and fits the widest cross-year date (冬至).
+  await page.setViewportSize({width:900,height:520})
+  await trigger.click()
+  await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a')
+  await borrowed('冬至')
+  assert.deepEqual(await checkFanFit(),{vertical:true,inside:true,separated:true})
+  await page.keyboard.press('Escape')
+  await dial.waitFor({state:'hidden'})
   await page.setViewportSize({width:980,height:340})
   await trigger.waitFor({state:'hidden'})
   assert.ok(await page.locator('#navigator').evaluate(n=>n.scrollHeight<=n.clientHeight+1))
@@ -1580,6 +1606,9 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await dial.waitFor()
   const small=await wheel.boundingBox()
   assert.ok(small.x>0 && small.x+small.width<390 && Math.abs(small.y+small.height/2-422)<1)
+  await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a')
+  await borrowed('冬至')
+  assert.deepEqual(await checkFanFit(),{vertical:true,inside:true,separated:true})
   await page.keyboard.press('Escape')
   await dial.waitFor({state:'hidden'})
   await rail.waitFor()

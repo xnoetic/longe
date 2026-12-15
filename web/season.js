@@ -42,9 +42,9 @@ function drawRing(ring) {
     const term=draw(ring,'g',{transform:'rotate('+i*15+')'})
     draw(term,'path',{d:'M0-292v17'})
     for (const at of [-5,5]) draw(term,'path',{d:'M0-292v8',transform:'rotate('+at+')',class:'pentad'})
-    draw(term,'circle',{cy:-190,r:3})
+    draw(term,'circle',{cy:-186,r:3.2})
     for (const [line,letter] of Array.from(name).entries())
-      draw(term,'text',{y:line*30-239}).textContent=letter
+      draw(term,'text',{y:line*29-233}).textContent=letter
     return term
   })
 }
@@ -94,15 +94,19 @@ export function createSeason(root) {
   function fade(canvas) {
     if (fading.has(canvas) || !canvas.getClientRects().length) return
     const old=canvas.cloneNode(),opacity=getComputedStyle(canvas).opacity
+    old.removeAttribute('id')
     old.getContext('2d').drawImage(canvas,0,0)
     canvas.after(old)
     fading.add(canvas)
-    const timing={duration:260,easing:'ease-out'}
+    const timing={duration:240,easing:'cubic-bezier(0.2, 0, 0, 1)'}
     canvas.animate({opacity:[0,opacity]},timing)
-    old.animate({opacity:[opacity,0]},{...timing,fill:'forwards'}).onfinish=()=>{
+    const clear=()=>{
       old.remove()
       fading.delete(canvas)
     }
+    const exit=old.animate({opacity:[opacity,0]},{...timing,fill:'forwards'})
+    exit.onfinish=clear
+    exit.oncancel=clear
   }
   // The position counts terms from January of the current year and never wraps,
   // so the ring keeps its direction when the year turns.
@@ -121,14 +125,19 @@ export function createSeason(root) {
     for (const [i,mark] of marks.entries()) mark.classList.toggle('chosen',i===index)
     // Held keys and fast drags cross several terms per frame. Paint the last.
     cancelAnimationFrame(frame)
-    if (dial.open) frame=requestAnimationFrame(()=>show(term,true))
+    if (dial.open) frame=requestAnimationFrame(()=>{ if (dial.open) show(term,true) })
   }
   almanac.onclick=()=>{
+    if (!today) return
     for (const [i,mark] of marks.entries()) mark.classList.toggle('today',i===today.index)
     chosen=undefined
+    // Snap directly to today without unwinding prior revolutions on a quick reopen.
+    ring.style.transition='none'
     turn(today.index)
+    ring.getBoundingClientRect()
+    ring.style.transition=''
     dial.showModal()
-    show(today)
+    if (shown!==today) show(today)
   }
   dial.addEventListener('close',()=>{
     grip=undefined
@@ -139,7 +148,9 @@ export function createSeason(root) {
   // The dialog fills the window, so the page around the disc is the dialog
   // itself. A drag that ends out there is still a drag.
   let outside=false
-  dial.addEventListener('pointerdown',event=>{ outside=event.target===dial })
+  dial.addEventListener('pointerdown',event=>{
+    outside=event.isPrimary && event.button===0 && event.target===dial
+  })
   dial.addEventListener('click',event=>{ if (outside && event.target===dial) dial.close() })
   dial.addEventListener('keydown',event=>{
     if (event.ctrlKey || event.metaKey || event.altKey) return
@@ -148,8 +159,8 @@ export function createSeason(root) {
       event.preventDefault()
       return dial.close()
     }
-    const step={KeyA:-1,KeyD:1}[event.code] ??
-      {ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1}[event.key]
+    const step={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,a:-1,A:-1,d:1,D:1}[event.key] ??
+      (/^[a-z]$/i.test(event.key) ? undefined : {KeyA:-1,KeyD:1}[event.code])
     if (!step) return
     event.preventDefault()
     if (!grip) turn(Math.round(position)+step)
@@ -161,7 +172,7 @@ export function createSeason(root) {
     return {angle:Math.atan2(x,-y)*180/Math.PI,reach:Math.hypot(x,y)/box.width}
   }
   wheel.onpointerdown=event=>{
-    if (event.button || grip) return
+    if (!event.isPrimary || event.button || grip) return
     wheel.setPointerCapture(event.pointerId)
     grip={...locate(event),id:event.pointerId,x:event.clientX,y:event.clientY,moved:false}
   }
