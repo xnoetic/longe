@@ -95,7 +95,7 @@ export function term(key, opts = {}) {
   el.dataset.fx = t ? t.fx : 'plain'
   el.dataset.term = key
   if (t) el.dataset.school = t.school
-  const chars = [...key].map((c, i) => `<i style="--i:${i}">${c}</i>`).join('')
+  const chars = [...key].map((c, i) => `<i style="--i:${i}" data-c="${c}">${c}</i>`).join('')
   const step = t && t.fx.startsWith('step-') ? `<b class="fx num">${t.fx.slice(5)}</b>` : ''
   const extra = t && deco[t.fx] ? deco[t.fx]() : ''
   el.style.setProperty('--n', [...key].length)
@@ -152,33 +152,64 @@ function seasonColors() {
     `color-mix(in oklch,${ochre} 55%,#ffc21a)`, `color-mix(in oklch,${tone} 50%,#1ec8e0)`,
     `color-mix(in oklch,${tone} 45%,#c04ee8)`, `color-mix(in oklch,${ochre} 50%,#ff4f6a)`]
 }
+const burstState = new WeakMap()
+function cancelBurst(el) {
+  const prev = burstState.get(el)
+  if (!prev) return
+  for (const id of prev.timeouts) clearTimeout(id)
+  for (const id of prev.intervals) clearInterval(id)
+  for (const c of el.querySelectorAll('.w i')) {
+    if (c.dataset.c) c.textContent = c.dataset.c
+    c.classList.remove('scramble')
+    c.style.color = c.style.width = c.style.textAlign = ''
+  }
+  burstState.delete(el)
+}
 export function burst(el, delay = 0) {
+  cancelBurst(el)
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
   if (reduce || document.documentElement.dataset.entrance === 'calm' || !el.isConnected) {
-    setTimeout(() => play(el), delay)
+    const id = setTimeout(() => { if (el.isConnected) play(el) }, delay)
+    burstState.set(el, { timeouts: [id], intervals: [] })
     return
   }
-  setTimeout(() => {
-    if (!el.isConnected) return
+  const state = { timeouts: [], intervals: [] }
+  burstState.set(el, state)
+  const startId = setTimeout(() => {
+    if (!el.isConnected || burstState.get(el) !== state) return
     const r = el.getBoundingClientRect()
     if (!r.width || r.bottom < 0 || r.top > innerHeight) { play(el); return }
     const colors = seasonColors()
-    // 1. 字：乱跳后逐个落定。
+    // 1. 字：乱跳后逐个落定。原字取自 data-c，连续触发不会把乱跳卦符锁成正文。
     const chars = [...el.querySelectorAll('.w i')]
     chars.forEach((c, i) => {
-      const real = c.textContent
+      const real = c.dataset.c || c.textContent
+      c.dataset.c = real
+      c.textContent = real
       // 乱跳时锁住字宽，免得整行跟着抖。
       c.style.width = c.getBoundingClientRect().width + 'px'
       c.style.textAlign = 'center'
       let n = 0
       const stop = 5 + i * 2
       const tick = setInterval(() => {
-        if (++n >= stop) { clearInterval(tick); c.textContent = real; c.classList.remove('scramble'); return }
+        if (!el.isConnected || burstState.get(el) !== state || ++n >= stop) {
+          clearInterval(tick)
+          c.textContent = real
+          c.classList.remove('scramble')
+          return
+        }
         c.textContent = pick(pool)
         c.classList.add('scramble')
         c.style.color = pick(colors)
       }, 42)
-      setTimeout(() => { clearInterval(tick); c.textContent = real; c.classList.remove('scramble'); c.style.color = c.style.width = c.style.textAlign = '' }, 42 * stop + 30)
+      state.intervals.push(tick)
+      const endChar = setTimeout(() => {
+        clearInterval(tick)
+        c.textContent = real
+        c.classList.remove('scramble')
+        c.style.color = c.style.width = c.style.textAlign = ''
+      }, 42 * stop + 30)
+      state.timeouts.push(endChar)
     })
     // 2. 整词：放大、旋、色相流转，回弹落定。
     el.animate([
@@ -226,6 +257,8 @@ export function burst(el, delay = 0) {
       ], { duration: 520 + Math.random() * 260, easing: 'cubic-bezier(.15,.8,.3,1)', delay: Math.random() * 60 }).onfinish = () => p.remove()
     }
     // 4. 落定后，播这个词自己的章法动效。
-    setTimeout(() => play(el), 560)
+    const playId = setTimeout(() => { if (el.isConnected && burstState.get(el) === state) play(el) }, 560)
+    state.timeouts.push(playId)
   }, delay)
+  state.timeouts.push(startId)
 }

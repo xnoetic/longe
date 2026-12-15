@@ -28,8 +28,8 @@
     linear-gradient(var(--c),var(--c)) bottom left/var(--a) var(--b),linear-gradient(var(--c),var(--c)) bottom left/var(--b) var(--a),
     linear-gradient(var(--c),var(--c)) bottom right/var(--a) var(--b),linear-gradient(var(--c),var(--c)) bottom right/var(--b) var(--a);
   background-repeat:no-repeat }
-.play .corners { animation:lock 1.5s cubic-bezier(.2,.8,.2,1) both }
-@keyframes lock { 0% { inset:-10px -12px;opacity:0 } 45% { inset:-2px -3px;opacity:1 } 80% { opacity:1 } 100% { inset:-2px -3px;opacity:0 } }
+.play .corners { animation:lock 1.5s cubic-bezier(.2,.8,.2,1) both;transform-origin:center }
+@keyframes lock { 0% { transform:scale(1.24,1.45);opacity:0 } 45% { transform:scale(1);opacity:1 } 80% { opacity:1 } 100% { transform:scale(1);opacity:0 } }
 
 /* 元神：一点青墨自下而上，注入其中。 */
 .term .seed { width:4px;height:4px;border-radius:50%;background:var(--jade);left:-2px;bottom:-4px;opacity:0 }
@@ -99,8 +99,8 @@
 @keyframes answer { 30% { transform:scale(1.8);background:color-mix(in srgb,var(--red) 30%,transparent) } }
 .play[data-fx=swap] .dots s:first-child { animation:goR 1s .3s cubic-bezier(.6,0,.3,1) both }
 .play[data-fx=swap] .dots s:last-child { animation:goL 1s .3s cubic-bezier(.6,0,.3,1) both }
-@keyframes goR { 50% { transform:translate(calc(var(--n)*6px),-3px) } to { left:calc(100% - 4px) } }
-@keyframes goL { 50% { transform:translate(calc(var(--n)*-6px),3px) } to { right:calc(100% - 4px) } }
+@keyframes goR { 50% { transform:translate(calc(var(--n)*6px),-3px) } to { transform:translate(calc(var(--n)*1em - 4px),0) } }
+@keyframes goL { 50% { transform:translate(calc(var(--n)*-6px),3px) } to { transform:translate(calc(4px - var(--n)*1em),0) } }
 
 /* —— 梅花 —— */
 /* 体用：体字下一锚线不动，用字摇动。 */
@@ -354,21 +354,21 @@
 @keyframes halfB { 0% { opacity:1;transform:translateX(7px) } 55% { opacity:1;transform:none } 70% { opacity:1 } 100% { opacity:0 } }
 /* 二柄：两端各执一柄。 */
 .term .handles { inset:0 }
-.term .handles s { position:absolute;bottom:-4px;width:1.5px;height:0;background:var(--red) }
+.term .handles s { position:absolute;bottom:-4px;width:1.5px;height:calc(100% + 6px);background:var(--red);transform:scaleY(0);transform-origin:bottom }
 .term .handles s:first-child { left:-1px } .term .handles s:last-child { right:-1px }
 .play .handles s { animation:handle 1.4s ease both }
-@keyframes handle { 40%,75% { height:calc(100% + 6px) } 100% { opacity:0;height:calc(100% + 6px) } }
+@keyframes handle { 40%,75% { transform:scaleY(1);opacity:1 } 100% { opacity:0;transform:scaleY(1) } }
 
 /* —— 吕览 —— */
 /* 察传：几份转述收回到原话。 */
 .play[data-fx=trace] i { animation:trace 1.5s ease both }
 @keyframes trace { 0% { text-shadow:14px 0 color-mix(in srgb,var(--red) 22%,transparent),28px 0 color-mix(in srgb,var(--red) 12%,transparent) } 70%,100% { text-shadow:0 0 transparent,0 0 transparent } }
 /* 察今：水位越过旧标记。 */
-.term .water { left:0;right:0;bottom:0;height:0;background:color-mix(in srgb,var(--tone) 30%,transparent);z-index:-1;border-top:1px solid color-mix(in srgb,var(--tone) 70%,transparent) }
+.term .water { left:0;right:0;bottom:0;height:85%;background:color-mix(in srgb,var(--tone) 30%,transparent);z-index:-1;border-top:1px solid color-mix(in srgb,var(--tone) 70%,transparent);transform:scaleY(0);transform-origin:bottom }
 .term .water s { position:absolute;right:-3px;bottom:5px;width:5px;height:1.5px;background:var(--red);opacity:0 }
 .play .water { animation:tide 1.7s ease both }
 .play .water s { animation:show 1.7s ease both }
-@keyframes tide { 15% { height:0 } 65%,85% { height:85% } 100% { height:85%;opacity:0 } }
+@keyframes tide { 15% { transform:scaleY(0);opacity:1 } 65%,85% { transform:scaleY(1);opacity:1 } 100% { transform:scaleY(1);opacity:0 } }
 
 /* —— 医家 —— */
 .term .quad { inset:-3px -2px }
@@ -412,9 +412,9 @@
 
 /* —— 杂家 —— */
 /* 庖丁：一道光顺着字缝滑过。 */
-.term .edge { top:-1px;bottom:-1px;width:1px;left:0;background:linear-gradient(transparent,var(--red),transparent);opacity:0 }
+.term .edge { top:-1px;bottom:-1px;width:1.5px;left:0;background:linear-gradient(transparent,var(--red),transparent);opacity:0 }
 .play .edge { animation:edge 1.2s cubic-bezier(.4,0,.2,1) both }
-@keyframes edge { 0% { opacity:0;left:0 } 15% { opacity:1 } 85% { opacity:1 } 100% { opacity:0;left:100% } }
+@keyframes edge { 0% { opacity:0;transform:translateX(0) } 15% { opacity:1 } 85% { opacity:1 } 100% { opacity:0;transform:translateX(calc(var(--n)*1em + 4px)) } }
 .play[data-fx=blade] i { animation:part 1.2s ease both;animation-delay:calc(var(--i)*.25s) }
 @keyframes part { 30% { transform:translateX(calc((var(--i) - .5)*2px)) } }
 /* 学记：三级台阶，依次而上。 */
