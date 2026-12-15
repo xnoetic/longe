@@ -62,6 +62,7 @@ public sealed partial class CenterScenarios
     public void D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive()
     {
         var services=new BuiltinServices(home);
+        Assert.True(services.Retired("ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd"));
         Assert.True(services.Retired("ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5"));
         Assert.True(services.Retired("ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102"));
         var current=Assert.Single(services.Included);

@@ -21,6 +21,7 @@ const glyphs={
   file:'M6 3h8l5 5v13H5V3zM14 3v6h5M8 13h7m-7 4h6',
   trace:'M4 6h7m3 0h5M7 12h10m-5 6h8M3 18h4',
   design:'M4 6h10M4 12h7M4 18h10M17 9l3 3-3 3',
+  reins:'M4 6h6m4 0h6M4 12h16M4 18h6m4 0h6',
   check:'m4 12 5 5L20 6',wrap:'M3 6h18M3 12h14a3 3 0 0 1 0 6h-6m2-3-3 3 3 3M3 18h3'
 }
 function symbol(name){

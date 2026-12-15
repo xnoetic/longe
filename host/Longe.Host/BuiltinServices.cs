@@ -57,9 +57,10 @@ internal sealed class BuiltinServices : IApplicationServices
         }
     }
 
-    // D-27. Known public development fixture fingerprints through 76ce398. Export only.
+    // D-27. Known public development fixture fingerprints through c478020. Export only.
     // No application code, editor capability or grants are carried to the new identity.
     public bool Retired(string identity)=>identity is
+        "ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd" or
         "ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5" or
         "ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102" or
         "ai.longe.workbench@f2c5610604217b425212ada6e5a321798410df467fb8c3fa99719ee73dc36bca" or

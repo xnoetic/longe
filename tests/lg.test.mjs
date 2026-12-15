@@ -194,3 +194,24 @@ test('m3 seed reproduces all six complete scenarios through lg', t => {
   }
   assert.deepEqual(readdirSync(dir),[])
 })
+
+// F-9 / S-33 to S-35. Synthetic dependency tables live in a fresh temp folder, never a profile.
+test('liupei seed previews by default and writes all six synthetic tables', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-liupei-test-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  assert.equal(cli(dir,['data','seed','liupei'],0).status,'preview')
+  assert.equal(cli(dir,['data','seed','liupei','extra','--write'],2).code,'USAGE')
+  assert.deepEqual(readdirSync(dir),[])
+  const { result } = cli(dir,['data','seed','liupei','--write'],0)
+  t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+  assert.equal(dirname(result.folder),resolve(tmpdir()))
+  assert.ok(basename(result.folder).startsWith('longe-liupei-'))
+  assert.equal(result.installed,0)
+  assert.equal(result.method,'liuyao_graph')
+  assert.deepEqual(result.tables.map(x => x.variant),
+    ['keep-path','ordinary','unknown','no-remedy','budget-zero','no-table'])
+  assert.deepEqual(readdirSync(join(result.folder,'docs')),[])
+  assert.match(readFileSync(join(result.folder,'keep-path.md'),'utf8'),/```liupei-graph/)
+  assert.doesNotMatch(readFileSync(join(result.folder,'no-table.md'),'utf8'),/```liupei-graph/)
+  assert.deepEqual(readdirSync(dir),[])
+})

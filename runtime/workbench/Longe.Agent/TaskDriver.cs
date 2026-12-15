@@ -10,7 +10,7 @@ public sealed partial class AgentDesk
     }
 
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,string question,bool write,string editor,
-        SkillProfile? skill=null)
+        SkillProfile? skill=null,MethodStamp? method=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -20,9 +20,10 @@ public sealed partial class AgentDesk
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
+        internal readonly MethodStamp? Method=method;
         // R-13. Offline skills only explain the manual steps, even with a preselected target.
-        // Keep the original write flag for permission and revocation checks.
-        internal Stage Stage=write && (skill==null || model.Profile.External) ? Stage.Plan : Stage.Answer;
+        // R-18. 六辔 only answers read-only. Keep the original write flag for permission checks.
+        internal Stage Stage=write && method==null && (skill==null || model.Profile.External) ? Stage.Plan : Stage.Answer;
         internal readonly List<Line> Messages=[];
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;
@@ -33,9 +34,9 @@ public sealed partial class AgentDesk
         internal bool ReceivedEvidence;
         internal readonly HashSet<string> PendingTools=new(StringComparer.Ordinal);
         internal Turn NextTurn()=>new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant,Skill)),..Messages],
+            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method)),..Messages],
             Grant.Materials.Select(m=>m.Source).ToArray(),Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant),Skill==null ? null : Contracts.Use(Skill));
+            Contracts.Tools(Stage,Grant,Method),Skill==null ? null : Contracts.Use(Skill),Method);
     }
 
     private static void SetHistory(Job job,HistoryItem[] rows)
@@ -110,7 +111,7 @@ public sealed partial class AgentDesk
             for (var round=1;round<=8;round++)
             {
                 var (turn,reply)=await GenerateAsync(job,round).ConfigureAwait(false);
-                if (reply.Calls.Length>0 && reply.Calls[0].Name==Contracts.Read)
+                if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
                     continue;
@@ -351,14 +352,15 @@ public sealed partial class AgentDesk
     private async Task ReadAsync(Job job,Turn turn,Completion reply)
     {
         var calls=reply.Calls.Select((c,i)=>(Call:c,Id:Contracts.Parse<Contracts.ReadArgs>(c).MaterialId,
-            Key:turn.Step+"/"+i+"/"+c.Id)).ToArray();
+            Key:turn.Step+"/"+i+"/"+c.Id,Graph:c.Name==Contracts.Graph)).ToArray();
         lock (sync)
         {
             Check(job);
             foreach (var call in calls)
             {
                 var source=turn.Sources.Single(m=>m.Id==call.Id);
-                log.Append(job.Session,new Note("tool","读取 "+source.Name,job.Id,Step:call.Key,Sources:[source]));
+                log.Append(job.Session,new Note("tool",(call.Graph ? "依赖两面 " : "读取 ")+source.Name,job.Id,
+                    Step:call.Key,Sources:[source],Method:call.Graph ? job.Method : null));
                 job.PendingTools.Add(call.Key);
             }
             foreach (var call in calls) log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:call.Key));
@@ -370,7 +372,9 @@ public sealed partial class AgentDesk
         {
             token.ThrowIfCancellationRequested();
             var item=job.Grant.Read(call.Id);
-            return new ReadResult(item.Source,item.Text);
+            // R-19. The kernel runs on the authorized text only after the same read check.
+            return (Read:new ReadResult(item.Source,item.Text),
+                Fact:call.Graph ? DependencyKernel.Run(item.Source.Id,item.Text) : null);
         },token)).ToArray();
         try { await Task.WhenAll(tasks).ConfigureAwait(false); }
         finally
@@ -381,14 +385,22 @@ public sealed partial class AgentDesk
                 for (int i=0;i<calls.Length;i++)
                 {
                     if (!tasks[i].IsCompletedSuccessfully) continue;
-                    var data=tasks[i].Result;
+                    var (data,fact)=tasks[i].Result;
                     var call=calls[i];
                     if (data.Source.Id!=call.Id || !job.PendingTools.Remove(call.Key))
                         throw new DeskError("CALL_MISMATCH");
-                    log.Append(job.Session,new Note("toolResult","已读取 "+data.Source.Name,job.Id,
-                        Sources:[data.Source],Step:call.Key));
-                    job.Messages.Add(new("tool",Wire.Text(data),Correlation:call.Call.Id));
-                    job.ReceivedEvidence=true;
+                    if (fact==null)
+                    {
+                        log.Append(job.Session,new Note("toolResult","已读取 "+data.Source.Name,job.Id,
+                            Sources:[data.Source],Step:call.Key));
+                        job.Messages.Add(new("tool",Wire.Text(data),Correlation:call.Call.Id));
+                        job.ReceivedEvidence=true;
+                        continue;
+                    }
+                    // R-20. The journal keeps the kernel's conclusion, never the table's evidence text.
+                    log.Append(job.Session,new Note("toolResult","依赖两面 "+data.Source.Name+" · "+Contracts.Route(fact),
+                        job.Id,Sources:[data.Source],Step:call.Key,Finding:fact));
+                    job.Messages.Add(new("tool",Wire.Text(fact),Correlation:call.Call.Id));
                 }
             }
         }

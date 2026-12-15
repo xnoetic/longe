@@ -19,16 +19,22 @@ internal sealed class GoModel(GoClient client,string id) : IModel
     internal static object Tool(string name)
     {
         var fields=new Dictionary<string,object>();
-        if (name==Contracts.Read) fields.Add("materialId",new {type="string"});
+        if (name is Contracts.Read or Contracts.Graph) fields.Add("materialId",new {type="string"});
         else if (name==Contracts.Propose)
         {
             fields.Add("targetId",new {type="string"});
             fields.Add("text",new {type="string"});
         }
         else throw new DeskError("DENIED");
+        var description=name switch
+        {
+            Contracts.Read=>"读取已选材料",
+            Contracts.Graph=>"在已选材料上运行本机六辔依赖两面内核，只读返回结构化结论",
+            _=>"提交一份完整文档供用户审阅"
+        };
         return new {type="function",function=new
         {
-            name,description=name==Contracts.Read ? "读取已选材料" : "提交一份完整文档供用户审阅",
+            name,description,
             parameters=new {type="object",properties=fields,required=fields.Keys.ToArray(),additionalProperties=false}
         }};
     }

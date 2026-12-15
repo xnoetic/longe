@@ -1,0 +1,130 @@
+/* F-9, R-20. 六辔 in the workbench, after prototypes/liupei. Terms take the colour of the current
+   solar term (--tone, set by liupei.js), never the accent red. Only transform, opacity, colour and
+   strokes move. Reduced motion keeps one static mark per term. */
+:root{--tone:#7b919b;--ochre:#af744d;--mist:#96abba;--jade:#3c6e5c;
+  --term:color-mix(in srgb,var(--tone) 84%,#10151a)}
+:root[data-theme=dark]{--jade:#9adcb5;--term:color-mix(in srgb,var(--tone) 78%,#fff)}
+
+#methodInfo{display:flex;align-items:flex-start;gap:6px;padding:9px 6px 0 13px;font-size:12px;color:var(--muted)}
+#methodInfo>div{flex:1;display:flex;flex-wrap:wrap;gap:1px 12px;overflow-wrap:anywhere;max-height:85px;overflow:auto}
+#methodInfo b{color:var(--term);font-weight:580;width:100%;font-family:"Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:.04em}
+#methodInfo span{max-width:100%}
+#methodInfo .need{color:var(--warning)}
+#methodInfo button{min-height:26px;width:26px;padding:0;flex:none;color:var(--muted)}
+#liupei[aria-pressed=true]{color:var(--term) !important}
+#methods{display:flex;flex-direction:column;gap:2px;margin-top:10px}
+#methods button{width:100%;height:auto;min-height:45px;display:block;text-align:left;padding:9px 10px;white-space:normal;overflow-wrap:anywhere;border-top:1px solid var(--hair);border-radius:6px}
+#methods button[aria-pressed=true]{background:var(--soft)}
+#methods small{display:block;color:var(--muted);font-weight:400;margin-top:2px;line-height:1.45}
+.methodNote{display:block;margin-top:6px;font-size:12px;color:var(--muted)}
+
+/* The kernel's own block in the record: steps with their marks, then the candidate. */
+#record .method{margin:14px 0 2px;padding:12px 14px 12px;border:1px solid var(--hair);border-left:2px solid var(--term);
+  border-radius:4px 10px 10px 4px;background:color-mix(in srgb,var(--sheet) 70%,var(--paper));font-size:13px;line-height:1.7}
+#record .method h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0 0 8px;
+  font:600 14px/1.5 "Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:.04em;color:var(--term)}
+#record .method h3 small{font-weight:400;font-size:12px;line-height:1.5;font-family:inherit;color:var(--muted);letter-spacing:0}
+#record .method[data-route=abstained] h3,#record .method[data-route=ordinary] h3{color:var(--ink)}
+/* One shared column for the marks, so every step's text starts on the same line. */
+.method ol.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;align-items:baseline}
+.method ol.steps li{display:contents}
+.method .marks{display:flex;flex-wrap:wrap;gap:2px 4px;min-width:0}
+.method .steps p{margin:0;min-width:0;overflow-wrap:anywhere}
+.method section{margin-top:10px;padding-top:8px;border-top:1px dashed var(--hair)}
+.method section b{display:block;font-weight:580;margin-bottom:2px}
+.method section ul,.method section ol{margin:0;padding-left:1.3em}
+.method .nameReal{margin:10px 0 0;color:var(--muted);font-size:12px}
+@container record (max-width:520px){
+  .method ol.steps{grid-template-columns:minmax(0,1fr);gap:0}
+  .method .marks:empty{display:none}
+  .method .steps p{margin-bottom:6px}
+}
+#record{container:record/inline-size}
+
+/* The term card. Plain words first, then the borrowed boundary and the source. */
+#termCard{max-width:min(92vw,340px);padding:14px 16px}
+#termCard h2{font:600 17px/1.4 "Songti SC","STSong","Noto Serif CJK SC",serif;color:var(--term);letter-spacing:.06em}
+#termCard p{margin:6px 0 0;font-size:13px;line-height:1.65}
+#termCard .edge{color:var(--muted)}
+#termCard cite{display:block;margin-top:8px;font-size:12px;font-style:normal;color:var(--muted)}
+
+.term{--red:var(--term);position:relative;display:inline-flex;align-items:center;gap:3px;vertical-align:baseline;
+  font:560 13px/1.35 "Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:.08em;
+  color:var(--red);padding:1px 3px;margin:0;border:0;border-radius:4px;background:none;
+  cursor:help;white-space:nowrap;min-height:0;isolation:isolate}
+.term:hover:not(:disabled){background:color-mix(in srgb,var(--red) 7%,transparent)}
+.term:focus-visible{outline:1.5px solid var(--focus);outline-offset:1px}
+.term .w{position:relative;display:inline-flex}
+.term i{font-style:normal;display:inline-block;transform-origin:50% 70%}
+.term .fx{position:absolute;pointer-events:none;display:block;font-style:normal}
+.term svg.fx{fill:none;stroke:var(--red);stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes gone{to{opacity:0}}
+
+/* 用神：四角收拢，锁定所求。 */
+.term .corners{inset:-2px -3px;opacity:0;--c:var(--red);--a:6px;--b:1.5px;
+  background:linear-gradient(var(--c),var(--c)) top left/var(--a) var(--b),linear-gradient(var(--c),var(--c)) top left/var(--b) var(--a),
+    linear-gradient(var(--c),var(--c)) top right/var(--a) var(--b),linear-gradient(var(--c),var(--c)) top right/var(--b) var(--a),
+    linear-gradient(var(--c),var(--c)) bottom left/var(--a) var(--b),linear-gradient(var(--c),var(--c)) bottom left/var(--b) var(--a),
+    linear-gradient(var(--c),var(--c)) bottom right/var(--a) var(--b),linear-gradient(var(--c),var(--c)) bottom right/var(--b) var(--a);
+  background-repeat:no-repeat}
+.play .corners{animation:lock 1.5s cubic-bezier(.2,.8,.2,1) both;transform-origin:center}
+@keyframes lock{0%{transform:scale(1.24,1.45);opacity:0}45%{transform:scale(1);opacity:1}80%{opacity:1}100%{transform:scale(1);opacity:0}}
+/* 元神：一点青墨自下而上，注入其中。 */
+.term .seed{width:4px;height:4px;border-radius:50%;background:var(--jade);left:-2px;bottom:-4px;opacity:0}
+.play .seed{animation:seed 1.2s ease-out both}
+@keyframes seed{0%{opacity:0;transform:translate(-4px,6px)}30%{opacity:1}100%{opacity:0;transform:translate(calc(var(--n)*7px),-9px)}}
+.play[data-fx=feed] i{animation:tojade 1.4s ease both;animation-delay:calc(.35s + var(--i)*.1s)}
+@keyframes tojade{40%{color:var(--jade)}}
+/* 忌神：一道线横压，再退去。 */
+.term .strike{left:2px;right:2px;top:52%;height:1.5px;background:var(--red);transform:scaleX(0);transform-origin:left}
+.play[data-fx=check] .strike{animation:strike 1.3s cubic-bezier(.5,0,.2,1) both}
+@keyframes strike{40%{transform:scaleX(1);transform-origin:left}41%{transform-origin:right}100%{transform:scaleX(0);transform-origin:right}}
+.play[data-fx=check] i{animation:pressed 1.3s ease both}
+@keyframes pressed{40%,60%{transform:translateY(1px);opacity:.75}}
+/* 仇神：两条路径，一条变淡（削弱帮手），一条变粗（加强阻力）。 */
+.term svg.under{left:0;right:0;bottom:-7px;width:100%;height:8px}
+.term[data-fx=twin] path{stroke-dasharray:80;stroke-dashoffset:80}
+.play[data-fx=twin] .p1{animation:draw .6s ease forwards,thin 1.4s .6s ease forwards}
+.play[data-fx=twin] .p2{animation:draw .6s .15s ease forwards,thick 1.4s .6s ease forwards}
+@keyframes thin{to{opacity:.15}}
+@keyframes thick{50%{stroke-width:2.6}to{stroke-width:2.2;opacity:0}}
+/* 回头克：一道弧从尾折回，点中第一个字。 */
+.term svg.over{left:0;right:0;top:-9px;width:100%;height:10px}
+.term[data-fx=recoil] path{stroke-dasharray:70;stroke-dashoffset:70}
+.term[data-fx=recoil] .tip{stroke-dasharray:14;stroke-dashoffset:14}
+.play[data-fx=recoil] path{animation:draw .7s ease forwards,gone .5s 1.2s ease forwards}
+.play[data-fx=recoil] .tip{animation:draw .2s .65s ease forwards,gone .5s 1.2s ease forwards}
+.play[data-fx=recoil] i:first-child{animation:hit .5s .7s ease both}
+@keyframes hit{40%{transform:translateX(-2.5px) rotate(-6deg)}}
+/* 八步：序号先跳一下，再各有一个小动作。 */
+.term .num{position:relative;display:inline-grid;place-items:center;width:13px;height:13px;border-radius:50%;
+  border:1px solid currentColor;font:600 8.5px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:0}
+.play .num{animation:num 1s cubic-bezier(.2,.9,.3,1.4) both}
+@keyframes num{30%{transform:scale(1.35);background:var(--red);color:var(--paper);border-color:var(--red)}}
+.term[data-fx^=step-]::after{content:"";position:absolute;pointer-events:none;opacity:0}
+/* 4 取用：一钩从右下勾回。 */
+.term[data-fx=step-4]::after{left:19px;right:0;bottom:-3px;height:4px;border:1.5px solid var(--red);border-top:0;border-left:0;border-radius:0 0 3px 0;transform:scaleX(0);transform-origin:right}
+.play[data-fx=step-4]::after{animation:hook 1.4s .2s ease both}
+@keyframes hook{10%{opacity:1}50%,85%{opacity:1;transform:scaleX(1)}100%{opacity:0;transform:scaleX(1)}}
+/* 5 论势：字如阶，逐级抬高。 */
+.play[data-fx=step-5] i{animation:grade 1.4s .2s ease both}
+@keyframes grade{40%,70%{transform:translateY(calc(var(--i)*-2px))}}
+/* 6 成破救：中字裂开，再补好。 */
+.play[data-fx=step-6] i:nth-of-type(2){animation:crack 1.4s .2s ease both}
+@keyframes crack{25%{transform:skewX(-14deg);color:var(--muted)}45%{transform:skewX(10deg) translateY(1px)}75%{transform:none;color:var(--jade)}}
+
+/* The dazzling entrance: a fixed spark layer above everything, never in the way of a click. */
+.sparkLayer{position:fixed;inset:0;z-index:20;pointer-events:none;overflow:hidden}
+.spark{position:absolute;display:block;pointer-events:none;font-style:normal;will-change:transform,opacity}
+.spark.dot{width:5px;height:5px;border-radius:50%;box-shadow:0 0 6px currentColor}
+.spark.line{width:12px;height:2px;border-radius:1px}
+.spark.glyph{font:600 14px/1 "Songti SC","Apple Symbols","Noto Sans Symbols 2",serif;text-shadow:0 0 6px #fff8}
+.spark.ring{width:26px;height:26px;border-radius:50%;border:2px solid;background:none}
+.spark.ring.dashed{border-style:dashed;border-width:1.5px}
+.term i.scramble{filter:saturate(1.6)}
+
+@media (prefers-reduced-motion:reduce){
+  .term .fx,.term::after,.term i,.term .num{animation:none !important}
+  .term .w{text-decoration:underline dotted color-mix(in srgb,var(--red) 50%,transparent);text-underline-offset:3px}
+}

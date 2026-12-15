@@ -262,7 +262,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
                     {
                         e.Seq,e.Time,e.Item.Kind,e.Item.Task,e.Item.Request,e.Item.Phase,e.Item.Model,
                         e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document,e.Item.References,e.Item.Step,
-                        e.Item.Options,e.Item.Timing
+                        e.Item.Options,e.Item.Timing,e.Item.Skill,e.Item.Method,e.Item.Finding
                     })
                 };
                 var data=Wire.Text(projection);
