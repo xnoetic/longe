@@ -3,6 +3,7 @@
 import { closePopup, entry, node, picker, toggle } from './controls.js'
 import { centre, choose } from './models.js'
 const sessions=new WeakMap()
+const accessNames={read:'只读',ask:'逐次批准',full:'完全访问'}
 const errors={
   STALE:'内容或权限已变化。请关闭后重新核对。', BUSY:'当前任务尚未结束。请先停止任务。',
   NO_ROUTE:'请核对目的地并明确确认外发范围。',
@@ -17,6 +18,7 @@ const errors={
   CHECK_ACCOUNT:'请先检查账户并确认本次任务限额。', BAD_CREDENTIAL:'请核对输入，不能含空格或换行。',
   USAGE_LIMIT:'套餐窗口的可用额度不足。请稍后再检查。', UNSETTLED:'仍有用量待核对，已暂停新请求。',
   EXPIRED:'本次预览已过期。请重新提议。', OFFLINE:'与宿主失去连接。请先核对已保存的结果。',
+  FOLDER:'项目文件夹已移动或改变，请重新选择。',
   UNSUPPORTED:'当前服务暂不支持所选模型或操作。', UNAVAILABLE:'此设备暂不支持系统选择器。可以手动填写路径。',
   AUTH:'凭据验证失败。', FORBIDDEN:'账户无权使用此服务或模型。', BUDGET:'请求超出已确认的额度。',
   STAGE:'请核对阶段、模型和会话，并明确复核上一阶段结果。', INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。',
@@ -188,14 +190,38 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   // D-28. Paths and raw excerpts stay in this owner-controlled document.
   async function project(){
     const state=await snapshot()
-    if(state.bound||state.tutorial)throw {code:'WORKSPACE'}
+    const again=state.bound&&!state.folder
+    if(state.bound&&!again||state.tutorial)throw {code:'WORKSPACE'}
     const root=field('项目文件夹','填写完整路径')
     const choose=button('选择文件夹',async()=>{
       const {root:path}=await call('picker',{session})
       if(path)root.item.value=path
     })
-    page('添加项目',[root.box,choose,node('p','只关联目录，不读取文件、不授予写入或发送权限。')],
-      [back(),commit('添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
+    // D-36. Choosing the folder is what opens it, so the default is stated here, before the choice.
+    page(again?'重新选择项目文件夹':'添加项目',[root.box,choose,again?
+      node('p','请选择这个会话原来的文件夹。访问模式沿用'+accessNames[state.access||'full']+'。'):
+      node('p','默认完全访问：你发送任务后，执行者可以直接修改文件、运行命令，不逐次询问，读到的内容会发给你选用的模型。需要时在输入框下方改为逐次批准或只读。')],
+      [back(),commit(again?'使用这个文件夹':'添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
+  }
+  // R-22. The only place that changes the mode. The signed page can just ask to open it.
+  async function access(){
+    const state=await snapshot()
+    if(!state.access||state.busy)throw {code:state.busy?'BUSY':'DENIED'}
+    const about={read:'只能在项目里查找和读取，不能修改文件或运行命令。',
+      ask:'在项目里查找和读取不询问。每次写文件或运行命令都由你核对。',
+      full:'直接修改文件、运行命令，不询问，也不限于项目目录。命令以你的身份运行，没有沙箱，Longe 不能撤回已经生效的操作。'}
+    const choices=node('div',null,'ownerChoices')
+    choices.setAttribute('role','radiogroup')
+    choices.setAttribute('aria-label','访问模式')
+    for(const mode of ['read','ask','full']){
+      const box=node('label'),item=node('input'),text=node('span')
+      item.type='radio';item.name='access';item.value=mode;item.checked=mode===state.access
+      text.append(node('strong',accessNames[mode]),node('small',about[mode]))
+      box.append(item,text)
+      choices.append(box)
+    }
+    page('访问模式',[choices,node('p','只影响这个会话，从下一次发送起生效。读到的内容会发给这个会话选用的模型。')],
+      [back(),commit('使用这个模式','access',()=>({session,expected:state.seq,mode:choices.querySelector(':checked').value}))])
   }
   async function showMaterial(){
     const state=await snapshot()
@@ -300,9 +326,31 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     ],[state.bound && revoke,back(),inspect])
   }
 
+  // S-41. One change, shown as it will be applied. Refusing it lets the task go on.
+  function action(data,decide){
+    const rows=[info('项目',data.folder)]
+    if(data.command)rows.push(info('限时',data.seconds+' 秒'),node('pre',data.command),
+      node('p','命令以你的身份运行，没有沙箱，可能影响项目以外的内容。'))
+    else{
+      const panes=node('div',null,'ownerDiff')
+      for(const [title,text,cls] of [!data.create&&['原文',data.before,'before'],
+        [data.create?'拟新建的全文':'修改后的全文',data.after,'after']].filter(Boolean)){
+        const box=node('section',null,cls)
+        box.append(node('h3',title),node('pre',text))
+        panes.append(box)
+      }
+      rows.push(info('文件',data.target),panes)
+    }
+    rows.push(node('p','仅限这一次。拒绝后任务继续，执行者会得知结果。关闭窗口保留待决定状态。'))
+    page(data.command?'核对命令':data.create?'核对新文件':'核对文件修改',rows,[
+      commit('拒绝','decide',decide(false),'secondary'),
+      commit(data.command?'批准运行':'批准写入','decide',decide(true))
+    ])
+  }
   async function review(){
     const data=await call('review',{session,task})
     const decide=approve=>({session,task,decision:data.decision,approve})
+    if(data.kind==='action')return action(data,decide)
     const plan=data.kind==='plan'
     const rows=[info('目标',data.target),info('模型',data.model)]
     if(plan)rows.push(node('pre',data.text),node('p','接受后继续起草，写入前还会请你核对完整内容。'))
@@ -442,6 +490,6 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     }
     page('OpenCode Go 计量验收',rows,actions)
   }
-  await run(({materials,editor,connection,review,publication,project,material:showMaterial,export:exportSession})[view])
+  await run(({materials,editor,connection,review,publication,project,access,material:showMaterial,export:exportSession})[view])
   return result
 }

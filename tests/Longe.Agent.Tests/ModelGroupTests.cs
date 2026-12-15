@@ -222,6 +222,28 @@ public sealed class ModelGroupTests
         Assert.Equal("limited",trace[0].GetProperty("why").GetString());
     }
 
+    // D-35, D-36. Choosing a route must not silently take the project tools or the access mode away.
+    [Fact]
+    public async Task AGroupKeepsTheAccessModeAndProjectToolsOfABoundConversation()
+    {
+        await using var one=new Endpoint("来自甲") {Status=429};
+        await using var two=new Endpoint("来自乙");
+        await using var t=await Desk(one,two);
+        var folder=Directory.CreateDirectory(Path.Combine(t.Root,"work")).FullName;
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        t.Call("project",new {session=t.Id,expected=t.Seq,root=folder},true);
+        t.Route("group:g1",[],true);
+        Assert.Equal("full",t.Snapshot().GetProperty("access").GetString());
+        t.Send("看看项目");
+        await t.Wait();
+        foreach (var name in new[]{"run_command","write_file","update_todos"})
+        {
+            Assert.Contains(name,Assert.Single(one.Seen));
+            Assert.Contains(name,Assert.Single(two.Seen));
+        }
+    }
+
     [Fact]
     public async Task WithoutAutomaticSwitchingAGroupStaysAndOneWithNoSourceIsRefused()
     {

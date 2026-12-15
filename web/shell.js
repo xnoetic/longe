@@ -741,7 +741,7 @@ async function scoped(target,payload,data) {
   const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
   if (data.operation==='authority') {
     if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['materials','model','models','editor','review','publication','project','material','export'].includes(op)) throw failure('DENIED')
+        !['materials','model','models','editor','review','publication','project','access','material','export'].includes(op)) throw failure('DENIED')
     const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''
     const result=await present({view:op,session,task:input.task,material:input.material,anchor:placed(target,input.anchor),owner:target,pageName:target.name,
       snapshot:(after=0)=>request('service','snapshot',{session,after}),
@@ -753,7 +753,7 @@ async function scoped(target,payload,data) {
   if (data.operation!=='service' || (!valid && !['list','search','skills'].includes(op))) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','search','organize','fork','reference','create','snapshot','draft','lookup','submit','void','stop','answer','compress','reconcile','reattach','skills'].includes(op))
+  if (!['list','search','organize','fork','reference','create','snapshot','draft','lookup','submit','void','stop','answer','output','compress','reconcile','reattach','skills'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')

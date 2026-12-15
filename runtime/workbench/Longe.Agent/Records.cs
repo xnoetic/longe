@@ -119,6 +119,8 @@ internal sealed class Conversation(string id)
     internal bool Pinned { get; private set; }
     internal bool Unread { get; private set; }
     internal bool Archived { get; private set; }
+    // R-22, D-36. The owner's choice for this conversation. A branch keeps it.
+    internal AccessMode Mode { get; private set; }=AccessMode.Full;
     internal bool Named { get; private set; }
     internal bool HasTurns=>Task!=null || Origin!=null;
     internal IEnumerable<Entry> OwnEvents=>Events.Skip((int)(Origin?.Through ?? 0));
@@ -153,6 +155,8 @@ internal sealed class Conversation(string id)
         var note=frame.Item;
         if (note == null || frame.Seq!=Seq+1 || string.IsNullOrWhiteSpace(note.Kind) ||
             (frame.Seq==1)!=(note.Kind=="created")) throw new DeskError("HISTORY_BROKEN");
+        if (note.Kind=="access" && note.Code is not ("read" or "ask" or "full"))
+            throw new DeskError("HISTORY_BROKEN");
         if (note.Kind=="created")
         {
             if (note.Origin is { } origin &&
@@ -217,6 +221,10 @@ internal sealed class Conversation(string id)
     {
         Validate(frame);
         var note=frame.Item;
+        if (note.Kind=="access") Mode=note.Code switch
+        {
+            "read"=>AccessMode.Read, "ask"=>AccessMode.Ask, _=>AccessMode.Full
+        };
         // D-27. Older records used the local script implicitly. No new conversation does.
         if (note.Kind=="created")
         {
@@ -374,6 +382,9 @@ internal sealed class Conversation(string id)
                     var (act, ev, evidence)=note.Kind switch
                     {
                         "toolStarted"=>(ResourceAction.Start,true,(string?)null),
+                        "toolResult" when existing.State==ResourceState.Registered && note.Code=="TOOL_FAILED"=>
+                            (ResourceAction.CancelBeforeStart,true,"refused"),
+                        "toolResult" when note.Code=="TOOL_FAILED"=>(ResourceAction.Fail,true,"toolFailed"),
                         "toolResult"=>(ResourceAction.Complete,true,"toolResult"),
                         "toolInterrupted" when note.Code=="TOOL_NOT_STARTED"=>(ResourceAction.CancelBeforeStart,true,"notStarted"),
                         _ => (ResourceAction.LoseReceipt,false,note.Code ?? "unknown")

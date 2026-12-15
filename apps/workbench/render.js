@@ -6,6 +6,7 @@ const glyphs={
   more:'M5 12h.1M12 12h.1M19 12h.1',
   clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
   collapse:'M5 5h14v14H5zM8 12h8',
+  terminal:'M4 5h16v14H4zM7 9l3 3-3 3M12 15h5',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
   down:'m6 9 6 6 6-6',up:'m6 15 6-6 6 6',right:'m9 6 6 6-6 6',close:'m6 6 12 12M6 18 18 6',
   plus:'M5 12h14m-7-7v14',send:'M12 20V4m-7 7 7-7 7 7',stop:'M6 6h12v12H6z',

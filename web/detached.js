@@ -25,6 +25,10 @@ const eventLabels = {
   running: '开始执行',
   grant: '授权范围',
   revoke: '已撤回授权',
+  access: '访问模式',
+  actionReview: '待批准操作',
+  actionApproved: '已批准操作',
+  actionDenied: '已拒绝操作',
   modelIntent: '准备模型请求',
   dispatch: '发出请求',
   settled: '用量',
@@ -276,8 +280,8 @@ export async function startDetachedWindow({
     refreshBtn.onclick = () => renderInspector()
     controls.append(refreshBtn)
 
-    if ((s.pending === 'plan' || s.pending === 'document') && s.task) {
-      const reviewBtn = node('button', s.pending === 'plan' ? '审阅计划' : '审阅文档修改', 'primary')
+    if ((s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
+      const reviewBtn = node('button', s.pending === 'plan' ? '审阅计划' : s.pending === 'action' ? '审阅操作' : '审阅文档修改', 'primary')
       reviewBtn.type = 'button'
       reviewBtn.onclick = () => openTrustedReview(s)
       controls.append(reviewBtn)
@@ -335,7 +339,7 @@ export async function startDetachedWindow({
     if (s.busy && !pollTimer) pollTimer = setInterval(() => { renderInspector() }, 450)
     else if (!s.busy && pollTimer) { clearInterval(pollTimer); pollTimer = null }
 
-    if (view.objectKind === 'review' && !autoReviewOpened && (s.pending === 'plan' || s.pending === 'document') && s.task) {
+    if (view.objectKind === 'review' && !autoReviewOpened && (s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
       autoReviewOpened = true
       openTrustedReview(s)
     }
@@ -459,7 +463,7 @@ export async function startDetachedWindow({
         const valid = typeof sessionId === 'string' && /^[a-f0-9]{32}$/.test(sessionId)
         if (operation === 'authority') {
           if (!valid || document.querySelector('dialog[open]') ||
-              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'material', 'export'].includes(op))
+              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'export'].includes(op))
             return reply({ error: 'DENIED' })
           const r = frame.getBoundingClientRect()
           const at = input.anchor
@@ -491,7 +495,7 @@ export async function startDetachedWindow({
         if (!valid && !['list', 'search', 'skills'].includes(op)) return reply({ error: 'DENIED' })
         if (op === 'pending') return reply({ value: null })
         if (!['list', 'search', 'organize', 'fork', 'reference', 'create', 'snapshot', 'draft', 'lookup',
-          'submit', 'void', 'stop', 'answer', 'compress', 'reconcile', 'reattach', 'skills'].includes(op)) return reply({ error: 'DENIED' })
+          'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'skills'].includes(op)) return reply({ error: 'DENIED' })
         try {
           const value = await serviceCall('service', op, input)
           if (phase === 'active' && op === 'snapshot' && sessionId === view.objectId) {

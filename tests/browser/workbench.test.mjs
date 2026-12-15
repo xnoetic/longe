@@ -98,6 +98,15 @@ async function loopbackModel(t){
       const last=JSON.parse(body||'{}').messages?.at(-1)?.content||''
       res.writeHead(200,{'content-type':'text/event-stream'})
       const messages=JSON.parse(body||'{}').messages||[],asked=messages.findLastIndex(m=>m.role==='user')
+      // S-40, S-41. One read, one change and one command, each in its own step.
+      const work=[['read_file',{path:'notice.md'}],['edit_file',{path:'notice.md',old:'九点',new:'十点'}],
+        ['run_command',{command:'grep -c 十点 notice.md'}]][(messages.length-asked-1)/2]
+      if(String(messages[asked]?.content).includes('动手')&&work){
+        part({choices:[{index:0,delta:{tool_calls:[{index:0,id:'call_'+messages.length,type:'function',
+          function:{name:work[0],arguments:JSON.stringify(work[1])}}]}}]})
+        part({choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:20,completion_tokens:4}})
+        return res.end('data: [DONE]\n\n')
+      }
       if(String(messages[asked]?.content).includes('分步')&&messages.length-asked<5){
         // Two steps with tools: a to-do list, then a question. The answer ends the task.
         const [name,args]=messages.length-asked===1?['update_todos',{items:[{text:'核对收件人',status:'in_progress'},
@@ -2070,6 +2079,81 @@ test('S-44 S-38 / a running task shows its to-do list, asks and continues with t
   // The unfinished list says so instead of pretending the work is complete.
   await desk.locator('#todoNow').filter({hasText:'仍有未完成的项'}).waitFor()
   await shot(page,'question-answered')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+test('S-40 S-41 S-43 / project tools act at once by default, ask when told to, and need the folder again after a restart',
+  {timeout:140000},async t=>{
+  const {launch,down,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'通知项目')
+  mkdirSync(folder)
+  const file=join(folder,'notice.md')
+  writeFileSync(file,'# 通知\n\n上午九点集合。\n')
+  let page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  let owner=dialog(page)
+  const choose=async name=>{
+    await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+    await button(owner,name).click()
+    await owner.waitFor({state:'hidden'})
+  }
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByText('默认完全访问').waitFor()
+  await shot(page,'project-default')
+  await choose('添加项目')
+  const mode=desk.locator('#mode')
+  await mode.filter({hasText:'完全访问'}).waitFor()
+  await say(page,'动手改通知')
+  assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午十点集合。\n')
+  // Every call is listed. Opening one shows the change or the output.
+  await desk.locator('#record details').filter({hasText:'3 次工具调用'}).locator('summary').first().click()
+  const calls=desk.locator('.callItem')
+  assert.equal(await calls.count(),3)
+  await calls.nth(1).locator('summary').click()
+  await calls.nth(1).locator('.added').filter({hasText:'上午十点集合。'}).waitFor()
+  await calls.nth(2).locator('summary').click()
+  await calls.nth(2).locator('pre').filter({hasText:/^1$/}).waitFor()
+  await calls.nth(2).getByText('退出码 0').waitFor()
+  await shot(page,'project-full')
+  await checkGeometry(page,702,587)
+  await shot(page,'project-full-702')
+  await checkGeometry(page,1360,820)
+  // Only the Host's page changes the mode.
+  await desk.locator('#permissions').click()
+  await desk.getByRole('menuitem',{name:'访问模式：完全访问…'}).click()
+  await owner.getByRole('radio',{name:/逐次批准/}).check()
+  await shot(page,'project-modes')
+  await button(owner,'使用这个模式').click()
+  await mode.filter({hasText:'逐次批准'}).waitFor()
+  writeFileSync(file,'# 通知\n\n上午九点集合。\n')
+  await say(page,'再动手一次',false)
+  await desk.locator('#confirm').filter({hasText:'核对操作'}).waitFor()
+  await page.locator('#projects .sessionRow').getByText('等你批准').waitFor()
+  assert.match(readFileSync(file,'utf8'),/九点/)
+  await desk.locator('#confirm').click()
+  await owner.locator('.after pre').filter({hasText:'上午十点集合。'}).waitFor()
+  await shot(page,'project-approve')
+  await button(owner,'批准写入').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#reason').filter({hasText:'grep'}).waitFor()
+  assert.match(readFileSync(file,'utf8'),/十点/)
+  await desk.locator('#confirm').click()
+  await owner.getByText('没有沙箱').waitFor()
+  await button(owner,'拒绝').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+  // The mode survives a restart. The folder does not, until the same one is chosen again.
+  await page.close()
+  down()
+  page=await launch();desk=await openApp(page);owner=dialog(page)
+  await page.locator('#projects .sessionRow').filter({hasText:'动手改通知'}).locator('button').first().click()
+  await desk.locator('#mode').filter({hasText:'重选文件夹'}).waitFor()
+  await desk.locator('#permissions').click()
+  await desk.getByRole('menuitem',{name:'重新选择项目文件夹…'}).click()
+  await choose('使用这个文件夹')
+  await desk.locator('#mode').filter({hasText:'逐次批准'}).waitFor()
   assert.deepEqual([errors,outside],[[],[]])
 })
 

@@ -179,6 +179,7 @@ public sealed partial class AgentDesk
         var s=log.Read(input.Session);
         var view=View(s);
         projectRoots.Remove(s.Workspace);
+        Forget(s.Id);
         view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
         view.From=long.MaxValue;
         view.Selection=null;
@@ -332,6 +333,10 @@ public sealed partial class AgentDesk
         var job=Waiting(input.Session,input.Task);
         var wait=job.Pending!;
         if (wait.Questions!=null) throw new DeskError("STALE");
+        if (wait.Action is { } act)
+            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
+                sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
+                folder=job.Project!.Root,provenance=wait.Provenance};
         var p=wait.Proposal;
         return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
             model=job.Snapshot.Label, sources=job.Grant.Materials.Select(m=>m.Source),
@@ -395,15 +400,15 @@ public sealed partial class AgentDesk
         var s=job.Session;
         if (input.Decision!=wait.Id || wait.Questions!=null) throw new DeskError("STALE");
         // Only a plan can be revised, and a revision is not an acceptance.
-        if (input.Revise!=null && (wait.Proposal!=null || input.Approve)) throw new DeskError("BAD_INPUT");
+        if (input.Revise!=null && (wait.Proposal!=null || wait.Action!=null || input.Approve)) throw new DeskError("BAD_INPUT");
         var advice=input.Revise==null ? null : Wire.Plain(input.Revise,4000).Trim();
         try
         {
             Check(job,false);
-            var expectedToolId=wait.Proposal!=null ? Contracts.Propose : "plan_approval";
+            var expectedToolId=wait.Proposal!=null ? Contracts.Propose : wait.Action?.Tool ?? "plan_approval";
             var expectedToolVersion=wait.Proposal!=null ? binding.EditorVersion : job.Snapshot.RuntimeVersion;
             var expectedSchemaDigest=wait.Proposal!=null ? Contracts.ToolSchemaDigest(Contracts.Propose) :
-                job.Snapshot.ToolCatalogDigest;
+                wait.Action!=null ? Contracts.ToolSchemaDigest(wait.Action.Tool) : job.Snapshot.ToolCatalogDigest;
             var provenance=wait.Provenance ?? throw new DeskError("STALE");
             ApprovalVerifier.VerifyForExecution(binding,s,job.Grant,job.Snapshot,provenance,
                 expectedToolId,expectedToolVersion,expectedSchemaDigest,wait.Proposal,wait.Until,
@@ -414,6 +419,30 @@ public sealed partial class AgentDesk
                 wait.State=GrantState.Revoked;
                 Move(job,JobSignal.Resume,"revisePlan",advice);
                 wait.Answer.TrySetResult(new(Course.Revise,advice));
+            }
+            else if (wait.Action!=null)
+            {
+                // R-22. A refusal is an answer to the agent, so the task goes on either way.
+                if (input.Approve)
+                {
+                    Check(job);
+                    var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
+                    if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
+                    if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    wait.State=consumed.State!.Value;
+                    Move(job,JobSignal.Resume,"actionApproved","已批准："+wait.Text,
+                        provenance:provenance with { Consumed=true });
+                    wait.Answer.TrySetResult(new(Course.Approved));
+                }
+                else
+                {
+                    var rejected=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
+                    if (rejected.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    wait.State=rejected.State!.Value;
+                    Move(job,JobSignal.Resume,"actionDenied","已拒绝："+wait.Text,provenance:provenance);
+                    wait.Answer.TrySetResult(new(Course.Denied));
+                }
             }
             else if (!input.Approve)
             {

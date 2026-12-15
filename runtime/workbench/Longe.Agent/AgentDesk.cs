@@ -44,6 +44,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly IConnectionSettings? settings;
     private readonly ProviderHub? providers;
     private readonly SkillCatalog skills;
+    // R-22. Only the bundled workbench gets project tools. The Host decides which app that is.
+    private readonly bool projectTools;
     private readonly int? inlineToolOutputBytes;
     private readonly int? inlineToolOutputLines;
     private readonly Func<Conversation,string,string,CancellationToken,Task<string>>? checkpointSummarizer;
@@ -66,10 +68,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
             app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills) { }
     private AgentDesk(DeskBinding app,GoClient? client,ProviderHub? hub,bool useBundledSkills)
         : this(app,[new PracticeModel(),new PracticeModel(true),..client?.Models() ?? []],connections:client,
-            catalog:useBundledSkills ? SkillCatalog.Bundled : [],directory:hub) { }
+            catalog:useBundledSkills ? SkillCatalog.Bundled : [],directory:hub,workspaceTools:useBundledSkills) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
-        IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,
+        IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,
         int? inlineToolBytes=null,int? inlineToolLines=null,
         Func<Conversation,string,string,CancellationToken,Task<string>>? summarizer=null)
     {
@@ -78,6 +80,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         adapters=models.ToDictionary(m=>m.Profile.Id,StringComparer.Ordinal);
         settings=connections;
         providers=directory;
+        projectTools=workspaceTools;
         skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
         log=journal ?? new Journal(app.Store,app.Identity,time);
         documents=effects ?? new DocumentService(app.EffectStore ?? Path.Combine(app.Store,"effects"),app.Identity,time);
@@ -115,11 +118,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"submit" or "void")=>Submit(input.Input<Submission>(),operation=="void"),
                     (false,"stop")=>Stop(input.Input<StopInput>()),
                     (false,"answer")=>Answer(input.Input<AnswerInput>()),
+                    (false,"output")=>Output(input.Input<OutputInput>()),
                     (false,"compress")=>Compress(input.Input<SessionVersion>()),
                     (false,"reconcile")=>Reconcile(input.Input<SessionVersion>()),
                     (false,"reattach")=>Reattach(input.Input<ReattachInput>()),
                     (true,"review")=>Review(input.Input<StopInput>()),
                     (true,"decide")=>Decide(input.Input<ReviewInput>()),
+                    (true,"access")=>ChangeAccess(input.Input<AccessInput>()),
                     (true,"practice")=>Practice(input.Input<SessionInput>()),
                     (true,"picker")=>new {available=OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()},
                     (true,"publication")=>Publication(input.Input<SessionInput>()),
@@ -283,6 +288,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
             document=orphan ? s.RecoveredDocument() : s.Document,unresolved,
             busy=job!=null,pending=job?.Pending?.Kind,
             ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,questions} : null,
+            action=job?.Pending?.Action?.Subject,
+            access=projectTools && s.Workspace.Length>0 && !s.Tutorial && model?.Dialogue!=false ? s.Mode : (AccessMode?)null,
+            folder=projectRoots.TryGetValue(s.Workspace,out var known) && known.Tutorial==s.Tutorial,
             stream=job?.Visible.ToString() ?? "",
             streamCursor=job?.Visible.Length ?? 0,frame=job?.Frame ?? 0,
             attempt=job?.Step,generation=binding.Generation,
@@ -292,8 +300,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
             checkpoints=s.Checkpoints.ToArray(),
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
             // S-17. Same schema as the actual wire serializer. No raw messages or tool arguments.
-            toolSchemas=input.After==0 ? new[]{GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),GoModel.Tool(Contracts.Propose),
-                GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask)} : null,
+            toolSchemas=input.After==0 ? (object[])[GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),GoModel.Tool(Contracts.Propose),
+                GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask),
+                ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
             sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
             editor=editor.State,canWrite=live && editor.State=="enabled" && grant.TargetId!=null,
             history=history.Where(e=>e.Item.Kind is not ("draft" or "omitted")),through=history.LastOrDefault()?.Seq ?? input.After,
@@ -303,11 +312,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
-        MethodStamp? method=null)
+        MethodStamp? method=null,ProjectTools? project=null)
     {
         var dialogue=model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
-        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue);
+        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State=="enabled";
         return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -441,19 +450,23 @@ public sealed partial class AgentDesk : IAsyncDisposable
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
         grant.Check();
         if (input.Write) grant.Target!.Check();
+        var project=ProjectFor(s,model,grant,input.Write || method!=null,skill!=null);
+        if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project);
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
             var dialogue=group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
-            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue));
-            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue).Length>0 ? 1500 : 0;
+            var activeProject=dialogue ? project : null;
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject));
+            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject)
+                .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
         }
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project);
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);

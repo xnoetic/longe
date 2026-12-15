@@ -5,7 +5,7 @@ namespace Longe.Agent;
 public sealed partial class AgentDesk
 {
     private sealed class Decision(string id,string kind,string text,Proposal? proposal,DateTimeOffset until,
-        AuthorizationProvenance? provenance=null,AskItem[]? questions=null)
+        AuthorizationProvenance? provenance=null,AskItem[]? questions=null,ProjectAction? action=null)
     {
         internal string Id { get; }=id;
         internal string Kind { get; }=kind;
@@ -14,17 +14,18 @@ public sealed partial class AgentDesk
         internal DateTimeOffset Until { get; }=until;
         internal AuthorizationProvenance? Provenance { get; }=provenance;
         internal AskItem[]? Questions { get; }=questions;
+        internal ProjectAction? Action { get; }=action;
         internal GrantState State=GrantState.Pending;
         internal TaskCompletionSource<Outcome> Answer { get; }=new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     // How a decision continues the task. A document decision or a refusal ends it.
-    private enum Course { End, Draft, Revise, Answered }
+    private enum Course { End, Draft, Revise, Answered, Approved, Denied }
     private sealed record Outcome(Course Course,string Text="");
 
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
-        SkillProfile? skill=null,MethodStamp? method=null)
+        SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -39,6 +40,7 @@ public sealed partial class AgentDesk
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
         internal readonly MethodStamp? Method=method;
+        internal readonly ProjectTools? Project=project;
         // R-13. Offline skills only explain the manual steps, even with a preselected target.
         // R-18. 六辔 only answers read-only. Keep the original write flag for permission and revocation checks.
         internal Stage Stage=write && method==null && (skill==null || snapshot.External) ? Stage.Plan : Stage.Answer;
@@ -56,13 +58,16 @@ public sealed partial class AgentDesk
         internal readonly HashSet<string> PendingTools=new(StringComparer.Ordinal);
         private bool UsesDialogue=>Model.Profile.Dialogue &&
             Snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
+        private ProjectTools? ActiveProject=>UsesDialogue ? Project : null;
         internal Turn NextTurn(Line[]? overrideMessages=null)=>new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue)),..(overrideMessages ?? Messages.ToArray())],
+            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject)),..(overrideMessages ?? Messages.ToArray())],
             Grant.Materials.Select(m=>m.Source).ToArray(),Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue),Skill==null ? null : Contracts.Use(Skill),Method);
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject),Skill==null ? null : Contracts.Use(Skill),Method);
     }
 
     private const int MaxSteps=8,MaxRounds=40;
+    // R-22. Work in a project takes many small steps.
+    private const int ProjectSteps=100,ProjectRounds=200;
 
     private static void SetHistory(Job job,HistoryItem[] rows)
     {
@@ -141,10 +146,17 @@ public sealed partial class AgentDesk
                 Move(job,JobSignal.Start,"running");
             }
             // R-9. Eight steps without the user, and a hard limit however often they answer.
-            int left=MaxSteps;
-            for (var round=1;round<=MaxRounds && left-->0;round++)
+            var (steps,rounds)=job.Project==null ? (MaxSteps,MaxRounds) : (ProjectSteps,ProjectRounds);
+            int left=steps;
+            for (var round=1;round<=rounds && left-->0;round++)
             {
                 var (turn,reply)=await GenerateAsync(job,round).ConfigureAwait(false);
+                if (reply.Calls.Any(c=>ProjectTools.Known(c.Name)))
+                {
+                    // Verify admitted only tools of this turn. A question or a proposal never has company.
+                    if (await WorkAsync(job,turn,reply).ConfigureAwait(false)) left=steps;
+                    continue;
+                }
                 if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Dialogue.Todo))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
@@ -202,7 +214,7 @@ public sealed partial class AgentDesk
                 if (remaining<=TimeSpan.Zero) throw new DeskError("EXPIRED");
                 var outcome=await decision.Answer.Task.WaitAsync(remaining,time,job.Cancel.Token).ConfigureAwait(false);
                 if (outcome.Course==Course.End) return;
-                left=MaxSteps;
+                left=steps;
                 lock (sync)
                 {
                     Check(job);
@@ -389,13 +401,15 @@ public sealed partial class AgentDesk
         {
             token.ThrowIfCancellationRequested();
             var step=$"{round}/{attempt}/{Wire.Id()}";
-            // #64. If accumulated intra-turn tool steps exceed the frozen model window, try committing
-            // a safe-boundary TurnCheckpoint BEFORE entering AtBoundary.
+            // #64 / R-22. For project tasks, omit older bulky tool outputs first (keeping every tool pair
+            // intact); fall back to a safe-boundary TurnCheckpoint only if the turn still exceeds the window.
             bool needsCheckpoint;
             lock (sync)
             {
                 Check(job);
-                needsCheckpoint=!Fits(job,job.NextTurn());
+                var probe=job.NextTurn();
+                if (!Fits(job,probe) && job.Project!=null) probe=Shorten(job,probe);
+                needsCheckpoint=!Fits(job,probe);
             }
             if (needsCheckpoint)
                 await TryCheckpointTurnAsync(job,step,token).ConfigureAwait(false);
@@ -434,7 +448,7 @@ public sealed partial class AgentDesk
                         {
                             // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
                             for (var i=0;i<job.Messages.Count;i++) job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
-                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method);
+                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project);
                             log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
                         }
                         ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id);
@@ -442,6 +456,7 @@ public sealed partial class AgentDesk
                         job.Visible.Clear();
                         job.Frame=0;
                         turn=job.NextTurn();
+                        if (!Fits(job,turn) && job.Project!=null) turn=Shorten(job,turn);
                         if (!Fits(job,turn)) throw new DeskError("CAPACITY");
                         job.Model.Preflight(turn);
                         // D-28 / #63. Capture the actual step from the frozen capability snapshot.
@@ -553,7 +568,8 @@ public sealed partial class AgentDesk
     {
         var all=reply.Calls.Select((c,i)=>(Call:c,Key:turn.Step+"/"+i+"/"+c.Id)).ToArray();
         var notes=all.Where(c=>c.Call.Name==Dialogue.Todo).Select(c=>(c.Call,c.Key,Items:Dialogue.Todos(c.Call))).ToArray();
-        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
+        // Project tools of the same step follow in WorkAsync, under the same assistant message.
+        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ProjectTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph)).ToArray();
         lock (sync)
         {

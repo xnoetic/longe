@@ -53,7 +53,7 @@ def tools():
 # Keep W15's exact offline set, including the prohibition on claiming physical T18.
 def browser_scopes(names):
     # M2 scenarios are S-1 to S-19. M3 starts at S-20 (semantic design S-20, S-21; 六辔 S-33 to S-35).
-    # S-36 to S-39 and S-44 (未发送会话, 智能路由, D-33 tools) joined after the M2 set was closed.
+    # S-36 to S-44 (未发送会话, 智能路由, D-33 tools, project tools) joined after the M2 set was closed.
     m2, m3 = [], Counter()
     entry = {"S-20", "S-21"}
     for name in names:

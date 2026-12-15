@@ -44,3 +44,10 @@
   .ownerSheet .ownerActions button {padding-inline:12px}
   .ownerSheet .ownerBar small {font-size:var(--text-xs)}
 }
+.ownerChoices {display:grid;gap:8px;margin:4px 0 12px}
+.ownerChoices label {display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:9px;cursor:pointer}
+.ownerChoices label:has(:checked) {border-color:var(--red)}
+.ownerChoices input {margin:4px 0 0;flex:none;width:auto;min-height:0}
+.ownerChoices small {display:block;color:var(--muted);line-height:var(--leading-ui);margin-top:2px}
+.ownerChoices input {appearance:none;width:16px;height:16px;border:1.5px solid var(--muted);border-radius:50%}
+.ownerChoices input:checked {border:5px solid var(--red)}

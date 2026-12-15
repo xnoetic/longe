@@ -20,14 +20,15 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   CHECK_ACCOUNT:'请先在「模型提供方 → OpenCode Go 计量验收」里检查并批准这项任务。',NO_SESSION:'会话不存在。',READ_ONLY:'历史只读，无法保存新内容。',
   RESULT_UNKNOWN:'写入结果待核对。请按原操作号查看，切勿重新写入。',EXPIRED:'本次决定已过期，文件未写入。',
   STORAGE:'无法确认本机保存结果，已保留输入。',STALE:'会话或授权已更新，请核对后再试。',CONFLICT:'请求号与原内容不一致。',
+  FOLDER:'项目文件夹已移动或改变。请重新选择文件夹后再发送。',TOOL_FAILED:'工具没有完成这次操作。',
   DECISION_FAILED:'本次决定未能完成，请核对原操作。',CANCELLED:'已停止本次请求。',
   MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。',SOURCE_SWITCH:'自动换来源',
   STEP_LIMIT:'连续执行已达步数上限，请核对进展后再发新请求。',CANCELLATION_UNPROVEN:'停止请求已发出，缺少终止证据，状态待核对。',
   UNSUPPORTED:'当前模型暂不支持这项操作。'}
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
-  review:'文档提案',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'你的回答',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
+  review:'文档提案',access:'访问模式',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'你的回答',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执'}
-const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',declined:'未采纳',published:'已发布',
+const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
   route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
   tool:'工具请求',toolStarted:'开始读取',modelInterrupted:'请求已中断',review:'文档提案',confirmed:'已记录文档决定',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
   issuing:'提交文档',receipt:'发布回执',unknown:'结果待核对',expired:'授权到期',notExecuted:'未执行',grant:'授权范围'}
@@ -71,7 +72,8 @@ reading.addEventListener('scroll',()=>{
   $('latest').hidden=pinned
 },{passive:true})
 function actions(){
-  const locked=aborted||opening||sending||!!presenting
+  // Starting a conversation ends by closing what was opened meanwhile, so nothing may open.
+  const locked=aborted||opening||starting||sending||!!presenting
   $('sample').disabled=$('practiceBlank').disabled=$('editor').disabled=locked||!!pending
   $('tutorial').disabled=$('backToWork').disabled=locked
   $('tutorial').hidden=!showTutorial
@@ -145,8 +147,8 @@ function render(){
       if(state.unresolved.length)alertBox('仍缺少发布凭证，保留待核对。操作号 '+state.unresolved[0].id)
     }
   } else if(s.pending&&s.pending!=='question'){
-    reason=s.pending==='plan'?'先确认计划，尚未修改文件。':'请核对文档全文，决定是否写入。'
-    label=s.pending==='plan'?'查看计划':'审阅文档'
+    reason=s.pending==='plan'?'先确认计划，尚未修改文件。':s.pending==='action'?'等你批准：'+s.action:'请核对文档全文，决定是否写入。'
+    label=s.pending==='plan'?'查看计划':s.pending==='action'?'核对操作':'审阅文档'
     taskAction=()=>present('review')
   }
   for(const button of document.querySelectorAll('.openResult')){
@@ -160,8 +162,8 @@ function render(){
   $('confirm').onclick=taskAction?guard(taskAction):null
   actions()
   renderMethod()
-  const mode=s.canWrite&&$('write').checked?'逐次批准':'仅可查看'
-  if($('mode').textContent!==mode)writeMode()
+  if($('mode').textContent!==modeText())writeMode()
+  else renderMode()
   if(pinned&&view==='chat')latest()
 }
 // The choice belongs to this conversation. After a restart or a changed provider it must be confirmed again.
