@@ -313,6 +313,114 @@ class LocalHost(unittest.TestCase):
         self.assertEqual(self.read(self.session(kb))["text"],"事项")
         self.assertEqual(registry.read_text(),"{")
 
+    def runtime(self):
+        return self.state()["runtime"]
+
+    def test_s5_nested_scopes_rebinding_and_recompute_on_the_real_entry(self):
+        # S-5, A-33, R-8. The real launcher, HTTP and journal. The Host's own nesting is
+        # supervisor -> application directory -> one fiber per running application. Only the
+        # application level may change on a switch; the providers it depends on stay in place.
+        empty = self.start()["runtime"]
+        self.assertEqual((empty["pending"], empty["failed"], empty["applications"]), (0, 0, []))
+        providers = set(empty["services"])
+        self.assertTrue({"ILifecycleSupervisor", "DirectoryService"} <= providers)
+        a, b = self.samples()
+        ka, kb = self.install(a), self.install(b)
+        two = self.runtime()
+        fiber = {i["key"]: i["fiber"] for i in two["applications"]}
+        self.assertEqual(set(fiber), {ka, kb})
+        self.assertEqual((two["active"], two["pending"], two["failed"]), (empty["active"] + 2, 0, 0))
+        self.assertEqual(set(two["services"]), providers)
+        for _ in range(3):
+            self.assertEqual(self.runtime(), two)
+        old = self.session(ka)
+
+        # Recompute after disabling: A's fiber leaves, B keeps its own, the providers stay.
+        disable = self.action(ka, "disable")
+        receipt = self.request("/api/actions", disable)
+        one = self.runtime()
+        self.assertEqual(one["applications"], [i for i in two["applications"] if i["key"] == kb])
+        self.assertEqual((one["active"], one["pending"], one["failed"]), (empty["active"] + 1, 0, 0))
+        self.assertEqual(set(one["services"]), providers)
+        self.assertEqual(self.read(old, 403)["code"], "DENIED")
+        # A repeated notification of the same request is a replay, not a second switch.
+        self.assertEqual(self.request("/api/actions", disable), receipt)
+        self.assertEqual(self.runtime(), one)
+
+        # Rebinding: a new fiber and generation for A under the same providers. B is untouched.
+        self.apply(ka, "enable")
+        again = {i["key"]: i for i in self.runtime()["applications"]}
+        self.assertNotEqual(again[ka]["fiber"], fiber[ka])
+        self.assertEqual(again[ka]["generation"], self.status(ka)["generation"])
+        self.assertEqual(again[kb]["fiber"], fiber[kb])
+        self.assertEqual(self.read(old, 403)["code"], "DENIED")
+
+        # A candidate that fails its trial leaves no fiber behind; A keeps its current scope.
+        before = self.runtime()
+        bad = self.next_package("1.1.0", entry="<title>not ready</title>")
+        failure = self.request("/api/actions", self.choose(bad))
+        self.assertEqual((failure["phase"], failure["code"]), ("failed", "NOT_READY"))
+        after = self.runtime()
+        self.assertEqual((after["applications"], after["active"], after["pending"], after["failed"]),
+                         (before["applications"], before["active"], 0, 0))
+        self.assertEqual(set(after["services"]), providers)
+
+        # A successful switch rebinds A once more; the previous lease is no longer served.
+        current = self.session(ka)
+        self.assertEqual(self.request("/api/actions", self.choose(self.next_package("1.2.0")))["phase"], "applied")
+        switched = {i["key"]: i for i in self.runtime()["applications"]}
+        self.assertNotIn(switched[ka]["fiber"], (fiber[ka], again[ka]["fiber"]))
+        self.assertEqual(switched[ka]["generation"], again[ka]["generation"] + 1)
+        self.assertEqual(switched[kb], again[kb])
+        self.assertEqual(self.read(current, 403)["code"], "DENIED")
+
+        # Restart: scopes come back only from the journal, under the same providers.
+        restarted = self.restart()["runtime"]
+        rebuilt = {i["key"]: i for i in restarted["applications"]}
+        self.assertEqual({k: i["generation"] for k, i in rebuilt.items()},
+                         {k: i["generation"] for k, i in switched.items()})
+        self.assertEqual(set(restarted["services"]), providers)
+        self.assertEqual((restarted["pending"], restarted["failed"]), (0, 0))
+
+    def test_s5_ordinary_packages_get_no_script_loader_or_management_entry(self):
+        # S-5, A-33 configuration item 5, S-8. The trusted developer runtime is not part of the
+        # real entry: no hot reload, scripting, plugin loading or developer console in the build.
+        output = self.root / "host/Longe.Host/bin/Debug/net10.0"
+        shipped = {p.name for p in output.glob("*.dll")}
+        for absent in ("Cordis.Hmr.dll", "Cordis.Scripting.dll", "Cordis.PluginLoading.dll", "Cordis.Console.dll",
+                       "Microsoft.CodeAnalysis.dll", "Microsoft.CodeAnalysis.CSharp.dll"):
+            self.assertNotIn(absent, shipped)
+        self.assertTrue({"Cordis.dll", "Cordis.Loader.dll", "Cordis.Supervision.dll"} <= shipped)
+        self.start()
+        for path in ("/api/cordis/events/dispatch", "/api/cordis/scenarios/run", "/api/cordis/scopes",
+                     "/api/cordis/plugins/reload"):
+            self.request(path, {}, 404, text=True)
+        a = self.samples()[0]
+        key = self.install(a)
+        lease = self.session(key)
+        for op in ("script.run", "loader.reload", "console.dispatch", "control.disable"):
+            self.assertEqual(self.request("/api/call", dict(lease, operation=op), 403)["code"], "DENIED")
+        for path, data in (("/api/state", None), ("/api/actions", self.action(key, "disable"))):
+            self.request(path, data, 401, auth=False,
+                         headers={"Authorization": "Bearer " + lease["token"]})
+        self.assertEqual(self.status(key)["state"], "active")
+        # The authoring tool runs the Host's own check: undeclared rights cannot even be signed.
+        # Control: the same copy with a supported declaration signs normally.
+        control = self.request("/api/preview", self.next_package("1.3.0", scopes=["data.read"]))
+        self.assertEqual(control["application"]["capabilities"], ["data.read"])
+        for scopes in (["data.read", "host.script"], ["loader.manage"], ["console.admin"]):
+            src = self.home.parent / ("rights-" + scopes[-1])
+            out = self.home.parent / (scopes[-1] + ".longe")
+            shutil.copytree(self.root / "tests/applications/notebook", src)
+            meta = src / "longe-plugin.json"
+            meta.write_text(json.dumps(dict(read_json(meta), capabilities=scopes), ensure_ascii=False))
+            p = subprocess.run(["./lg", "pack", str(src), str(out), "--write"], cwd=self.root, env=self.env,
+                               text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=55)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("HostError", p.stderr)
+            self.assertFalse(out.exists())
+        self.assertEqual([i["key"] for i in self.state()["applications"]], [key])
+
     def test_s1_unreadable_registry_never_reinitialized(self):
         self.start()
         ka = self.install(self.samples()[0])

@@ -100,7 +100,7 @@ function icon(name) {
 function button(text, fn, cls = '') {
   const b = node('button',text,cls)
   b.type = 'button'
-  b.onclick = () => Promise.resolve().then(fn).catch(report)
+  b.onclick = e => Promise.resolve(e).then(fn).catch(report)
   return b
 }
 function rows(items) {
@@ -284,7 +284,8 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
     page.matches=undefined
   } else if (active!==page || current!=='surface') {
     activate(page)
-  } else if (['open','new','compose','addProject'].includes(selection.action)) {
+  } else if (['open','new','compose','addProject','batch'].includes(selection.action) ||
+      selection.action==='manage' && ['rename','projectName','ungroup','fork','restore'].includes(selection.verb)) {
     workspace.dismissDrawer()
   }
   page.port.postMessage({selection})
@@ -295,13 +296,17 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
 // D-33. Writes go one at a time. When another window saved first, its view wins here too.
 let railRevision=-1,nextRail=null,savingRail=null
 async function saveRail() {
-  while (nextRail && railRevision>=0) {
+  while (nextRail) {
     const value=nextRail
     nextRail=null
     try {
+      if (railRevision<0) railRevision=(await api('rail')).revision
       railRevision=(await api('rail',{...value,revision:railRevision})).revision
       changes.postMessage('rail')
-    } catch { await readRail() }
+    } catch {
+      nextRail=null
+      await readRail()
+    }
   }
 }
 async function readRail() {
@@ -322,7 +327,7 @@ function findSessions() {
 document.addEventListener('keydown',e=>{
   const name=sessionCommand(e),page=homePage()
   if (!name || e.defaultPrevented || active!==page || !page?.port || current!=='surface' || connection.unavailable ||
-      document.querySelector('dialog[open]')) return
+      document.querySelector('dialog[open],:popover-open')) return
   e.preventDefault()
   if (name==='search') return findSessions()
   workspace.dismissDrawer()

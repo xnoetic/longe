@@ -80,21 +80,25 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 110)
+    passed = check_trx("host.trx", 122)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
-    if sum(row.attrib["testName"].startswith("Longe.Host.Tests.ProjectPickerTests.") for row in records) < 12:
+    names = [row.attrib["testName"] for row in records]
+    if sum(name.startswith("Longe.Host.Tests.ProjectPickerTests.") for name in names) < 12:
         raise ValueError("Missing desktop chooser contract cases")
-    binding = {row.attrib["testName"] for row in records
-               if row.attrib["testName"].startswith("Longe.Host.Tests.InjectedServiceTests.")}
-    if sum(".D27_RetiredIdentityCanOnlyExportItsOwnHistory" in row.attrib["testName"]
-           for row in records) != 3:
+    binding = {name for name in names if name.startswith("Longe.Host.Tests.InjectedServiceTests.")}
+    if sum(".D27_RetiredIdentityCanOnlyExportItsOwnHistory" in name for name in names) != 3:
         raise ValueError("Missing D-27 archive or preinstall choices")
     if len(binding) < 5:
         raise ValueError("Missing A-33 injected service identity cases")
     # D-33 / S-45 to S-49. Real pseudo-terminals and a real zsh, so a missing shell cannot pass quietly.
     for suite, least in (("TerminalTests", 8), ("SuggestionTests", 6)):
-        if sum(row.attrib["testName"].startswith("Longe.Host.Tests." + suite + ".") for row in records) < least:
+        if sum(name.startswith("Longe.Host.Tests." + suite + ".") for name in names) < least:
             raise ValueError("Missing terminal cases: " + suite)
+    # A-33. Same-input event modes and the three-level dependency chain, pinned case by case.
+    cross_end = {name for name in names if name.startswith("Longe.Host.Tests.CrossEndEventTests.")}
+    nested = {name for name in names if name.startswith("Longe.Host.Tests.NestedDependencyTests.")}
+    if len(cross_end) < 5 or len(nested) < 7:
+        raise ValueError("Missing A-33 cross-end event or nested dependency cases")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
                 "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
@@ -111,7 +115,8 @@ def unit():
               if row.attrib["testName"].startswith("Longe.Host.Tests.CenterScenarios.")}
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
-    return {"passed": passed, "injectionCases": len(binding), "handoff": sorted(required)}
+    return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
+            "nestedCases": len(nested), "handoff": sorted(required)}
 
 
 def workbench():
@@ -373,8 +378,8 @@ def cordis():
     excluded = directory_exclusions()
     if (evidence["pass"] is not True
             or len(dotnet["projects"]) != 8 or dotnet["passed"] != sum(dotnet["projects"].values())
-            or dotnet["directorySkips"] != sorted(excluded) or dotnet["passed"] + len(excluded) < 1205
-            or len(dotnet["windowsOnly"]) != 6 or evidence["dsh"] < 26
+            or dotnet["directorySkips"] != sorted(excluded) or dotnet["passed"] + len(excluded) < 1207
+            or len(dotnet["windowsOnly"]) != 6 or evidence["dsh"] < 27
             or len(evidence["vendorSpecs"]) != 14 or sum(evidence["vendorSpecs"].values()) < 93
             or evidence["consoleBrowser"] < 1 or evidence["consoleRecovery"]["dependencyRestored"] is not True):
         raise ValueError("Incomplete Cordis evidence")

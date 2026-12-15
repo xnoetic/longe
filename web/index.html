@@ -70,60 +70,160 @@
        same restricted document as the Host bridge, outside approval dialogs. -->
   <template id="workbenchAppearance">
     <style data-longe-home>
-      html:root { --paper:#fbfaf8;--muted:#56534e;--line:#d8d5cf;--hair:#e5e2dc;--soft:#f0efeb;--accent:#a43428 }
-      html:root[data-theme=dark] { --paper:#191716;--sheet:#262321;--muted:#c2bbb4;--line:#474440;--hair:#393633;--soft:#302c29;--accent:#f78e7c }
-      html:root #header { padding-top:0 }
-      html:root #header button { color:var(--muted) }
-      html:root #scope #agent { color:var(--muted) }
-      html:root .identity { gap:8px }
-      html:root .identity h2 { font:600 24px/1.4 Georgia,"Songti SC","Noto Serif CJK SC",serif;letter-spacing:-.025em }
-      html:root .preview { background:none;color:var(--muted);font-size:11px;letter-spacing:.075em;padding:0 2px }
-      html:root .pendant { animation:none;width:25px;height:25px;place-items:center }
-      html:root .pendant::before { content:none }
+      html:root {
+        --paper:oklch(0.980 0.004 85);--sheet:oklch(1 0 0);--sunken:oklch(0.972 0.005 85);
+        --ink:oklch(0.21 0.010 85);--muted:oklch(0.46 0.010 85);
+        --line:oklch(0.896 0.008 85);--hair:oklch(0.922 0.006 85);
+        --soft:oklch(0.942 0.007 85);--hover:oklch(0.916 0.009 85);--code:oklch(0.952 0.006 85);
+        --accent:oklch(0.47 0.16 26);--accent-hover:oklch(0.40 0.155 26);--on-accent:oklch(1 0 0);
+        --tint:oklch(0.955 0.02 26);--focus:oklch(0.47 0.16 26);
+        --positive:oklch(0.46 0.105 155);--warning:oklch(0.49 0.11 65);
+        --shadow:0 8px 28px -6px rgb(24 22 18 / 0.10),0 2px 6px -1px rgb(24 22 18 / 0.06);
+        --composer-border:oklch(0.872 0.009 85);
+        --composer-focus:oklch(0.68 0.010 85);
+        --composer-highlight:rgb(255 255 255 / 0.90);
+        --composer-shadow:0 1px 2px rgb(28 24 18 / 0.04),0 14px 32px -12px rgb(28 24 18 / 0.12);
+        --composer-focus-shadow:0 2px 6px -1px rgb(28 24 18 / 0.06),0 18px 40px -14px rgb(28 24 18 / 0.16);
+        --composer-glass:rgb(255 255 255 / 0.90);
+        --scope-glass:rgb(248 247 244 / 0.88);
+      }
+      html:root[data-theme=dark] {
+        --paper:oklch(0.165 0.011 240);--sheet:oklch(0.215 0.013 240);--sunken:oklch(0.245 0.014 240);
+        --ink:oklch(0.935 0.007 240);--muted:oklch(0.77 0.012 240);
+        --line:oklch(0.30 0.014 240);--hair:oklch(0.27 0.013 240);
+        --soft:oklch(0.265 0.014 240);--hover:oklch(0.31 0.015 240);--code:oklch(0.25 0.014 240);
+        --accent:oklch(0.75 0.125 26);--accent-hover:oklch(0.80 0.12 26);--on-accent:oklch(0.17 0.025 26);
+        --tint:oklch(0.27 0.055 26);--focus:oklch(0.75 0.125 26);
+        --positive:oklch(0.78 0.115 155);--warning:oklch(0.81 0.115 80);
+        --shadow:0 10px 32px -6px rgb(0 0 0 / 0.48),0 2px 8px rgb(0 0 0 / 0.28);
+        --composer-border:oklch(0.34 0.015 240);
+        --composer-focus:oklch(0.48 0.015 240);
+        --composer-highlight:rgb(255 255 255 / 0.07);
+        --composer-shadow:0 2px 6px rgb(0 0 0 / 0.24),0 18px 40px -14px rgb(0 0 0 / 0.56);
+        --composer-focus-shadow:0 2px 8px rgb(0 0 0 / 0.30),0 20px 44px -14px rgb(0 0 0 / 0.64);
+        --composer-glass:rgb(26 31 40 / 0.86);
+        --scope-glass:rgb(33 39 50 / 0.88);
+      }
+      html:root svg { stroke-width:1.5 }
+      html:root svg[data-glyph=more] { stroke-width:2.8 }
+      html:root button.primary { color:var(--on-accent);font-weight:500;border-radius:8px }
+      html:root button.primary:hover:not(:disabled) { background:var(--accent-hover);filter:none }
+      html:root [role=tablist] button[aria-selected=true] { font-weight:600 }
+      html:root [role=tablist] button[aria-selected=true]::after { border-radius:1px }
+      html:root #skillInfo b { font-weight:600 }
+      html:root #foot,html:root time,html:root .usageDetail { font-variant-numeric:tabular-nums }
+      html:root #header { height:44px;padding-top:0;gap:4px }
+      html:root #header button { color:var(--muted);border-radius:8px;transition:background-color .14s cubic-bezier(.2,0,0,1),color .14s cubic-bezier(.2,0,0,1) }
+      html:root #header button:hover:not(:disabled) { color:var(--ink) }
+      html:root #tabs { border-bottom-color:var(--hair);gap:28px }
+      html:root #record .user { background:var(--soft);border:1px solid var(--hair);border-radius:14px;padding:12px 16px }
+      html:root .codebox { border-color:var(--hair);border-radius:10px }
+      html:root #sidebar { border-left-color:var(--hair) }
+      html:root #menu,html:root #suggestions,html:root dialog { border-color:var(--composer-border);border-radius:12px }
+      html:root .identity { gap:10px }
+      html:root .identity h2 { font:600 26px/1.3 "Songti SC","STSong","Noto Serif CJK SC",Georgia,serif;letter-spacing:-.01em;color:var(--ink) }
+      html:root .preview { background:var(--soft);border:1px solid var(--hair);color:var(--muted);font-size:11px;font-weight:500;letter-spacing:.06em;padding:2px 8px;border-radius:999px;line-height:1.4 }
+      html:root .pendant { animation:none;width:26px;height:26px;place-items:center }
+      /* D-29 (#58). The wax seal carries the app bar's mark, i-longe. The signed page stays as it is. */
+      html:root .pendant .logo :is([fill*="seal-e1"],[fill*="seal-e2"]) { fill:var(--longe-seal-w3,#B42318) }
+      html:root .pendant::before { content:"";position:absolute;inset:0;width:26px;height:26px;translate:none;z-index:1;
+        background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' shape-rendering='crispEdges'%3E%3Cg transform='translate(11 17)'%3E%3Cpath fill='%23FFFCF6' d='M8 3H12V4H8ZM8 4V7H7V4ZM12 4H13V5H12ZM12 5V7H11V5ZM11 7V8H9V7ZM9 8V9H8V8ZM9 9H10V10H9ZM8 9V10H7V9ZM11 9H12V10H11ZM9 11H10V12H9ZM10 12H11V13H10ZM8 13H9V14H8ZM15 13H18V14H15ZM15 14V15H14V14ZM18 14H19V15H18ZM18 15V17H17V15ZM9 15H10V16H9ZM10 16H11V17H10ZM11 17H17V18H11ZM10 17V18H9V17Z'/%3E%3Cpath fill='%23F7F1E7' d='M8 4H9V5H8ZM11 4H12V5H11ZM8 7H9V8H8ZM9 8H11V7H12V8H11V10H10V9H9ZM9 9V10H8V9ZM9 10H10V11H9ZM8 10V11H7V10ZM8 11H9V13H8ZM10 11H11V12H10ZM9 13H11V14H10V15H9V17H8V14H9ZM10 15H11V16H10ZM15 14H16V15H15ZM17 14H18V15H17ZM10 17H11V18H17V17H18V19H10Z'/%3E%3Cpath fill='%23DFD2C0' d='M9 4H11V5H9ZM9 5V7H8V5ZM12 5H13V8H12ZM8 7V8H7V7ZM12 8V9H11V8ZM8 10H9V11H8ZM10 10H12V11H10ZM9 12H10V13H9ZM10 14H11V15H10ZM16 14H17V15H16ZM16 15V16H14V15ZM18 15H19V19H18ZM9 16H10V17H9ZM9 18H10V19H9ZM10 19H18V20H10Z'/%3E%3Cpath fill='%236A000F' d='M9 5H11V6H10V7H9ZM13 5H14V9H13V12H12V17H11V11H12V8H13ZM16 15H17V17H14V16H16ZM19 15H20V20H19V21H11V20H18V19H19Z'/%3E%3C/g%3E%3C/svg%3E") 0 0/100% 100% no-repeat }
       html:root .pendant .logo { width:26px;height:26px;translate:none }
-      html:root #intro { margin-bottom:25px }
-      html:root #scope { margin-bottom:9px;gap:6px }
-      html:root #chooseProject { background:transparent;border-color:transparent }
-      html:root #chooseProject:hover { background:var(--soft) }
-      html:root #composer { border-radius:13px;background:linear-gradient(154deg,var(--sheet),color-mix(in srgb,var(--sheet) 74%,var(--paper)));border-color:var(--line);
-        box-shadow:inset 0 1px 0 #fff4,0 1px 2px #27231e08,0 8px 28px -10px #39322a1c }
-      html:root #composer:focus-within { border-color:color-mix(in srgb,var(--line),var(--accent) 29%);
-        box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 5%,transparent),0 9px 27px -11px #39322a18 }
-      html:root #buttons button:not(.primary):not(#stop):not([aria-pressed=true]) { background:none;border-color:transparent;color:var(--muted) }
-      html:root #buttons button:not(.primary):not(#stop):hover { color:var(--ink);background:var(--soft) }
+      html:root #intro { margin:0 auto 24px }
+      /* Direction A integrated context strip fused cleanly onto the composer card. */
+      html:root #scope {
+        margin:0;padding:6px 12px;min-height:40px;gap:8px;
+        background:var(--sunken);border:1px solid var(--composer-border);border-bottom:0;
+        border-radius:14px 14px 0 0;box-shadow:inset 0 1px 0 var(--composer-highlight);
+        transition:border-color .15s cubic-bezier(.2,0,0,1),background-color .16s cubic-bezier(.2,0,0,1);
+      }
+      html:root #scope button { min-height:28px;padding:0 8px;border-radius:7px;font-size:13px;border-color:transparent;background:transparent }
+      html:root #chooseProject { color:var(--ink);font-weight:500 }
+      html:root #chooseProject:hover:not(:disabled) { background:var(--soft) }
+      html:root #scope #agent { color:var(--muted);font-weight:400;margin-left:auto }
+      html:root #scope #agent:hover:not(:disabled) { color:var(--ink);background:var(--soft) }
+      /* Text, the project label and the first tool share one left edge at every width. */
+      html:root #input { padding-inline:20px }
+      html:root #composer {
+        border-radius:14px;background:var(--sheet);border:1px solid var(--composer-border);
+        box-shadow:inset 0 1px 0 var(--composer-highlight),var(--composer-shadow);
+        transition:border-color .15s cubic-bezier(.2,0,0,1),box-shadow .18s cubic-bezier(.2,0,0,1),background-color .16s cubic-bezier(.2,0,0,1);
+      }
+      html:root #scope:not([hidden])+#composer {
+        /* Two glass layers: overlap by a pixel so their side borders join. The dock offset is rounded for the same reason. */
+        border-top:0;margin-top:-1px;border-radius:0 0 14px 14px;box-shadow:inset 0 1px 0 var(--hair),var(--composer-shadow);
+      }
+      html:root #composer:focus-within {
+        border-color:var(--composer-focus);
+        box-shadow:inset 0 1px 0 var(--composer-highlight),var(--composer-focus-shadow);
+      }
+      html:root #entry:has(#composer:focus-within) #scope:not([hidden]) {
+        border-color:var(--composer-focus);
+      }
+      html:root #entry:has(#composer:focus-within) #scope:not([hidden])+#composer {
+        border-color:var(--composer-focus);box-shadow:inset 0 1px 0 var(--hair),var(--composer-focus-shadow);
+      }
+      html:root #buttons { border-top-color:var(--hair);padding:8px 12px 10px;gap:6px }
+      html:root #buttons button:not(.primary):not(#stop):not([aria-pressed=true]) { background:transparent;border-color:transparent;color:var(--muted);border-radius:8px }
+      html:root #buttons button:not(.primary):not(#stop):hover:not(:disabled) { color:var(--ink);background:var(--soft) }
+      html:root #buttons #model { color:var(--ink);font-weight:500;padding-inline:10px }
+      html:root #buttons #send {
+        width:32px;min-height:32px;border-radius:8px;padding:0;
+        background:var(--accent);color:var(--on-accent);border-color:transparent;
+        transition:background-color .14s cubic-bezier(.2,0,0,1),color .14s cubic-bezier(.2,0,0,1),transform .12s cubic-bezier(.2,0,0,1);
+      }
+      html:root #buttons #send svg { width:16px;height:16px;stroke-width:2 }
+      html:root #buttons #send:hover:not(:disabled) { background:var(--accent-hover);filter:none }
+      html:root #buttons #send:disabled { background:var(--soft);color:var(--muted);border-color:transparent;opacity:1 }
+      html:root #buttons #stop { width:32px;min-height:32px;border-radius:8px;border-color:var(--line);background:var(--sheet);color:var(--accent) }
       @media(min-width:720px) and (min-height:620px) {
-        html:root .newSession #dock { width:min(78%,860px);transform:translateY(-3.5vh) }
-        html:root .newSession #input { min-height:93px;padding:18px 20px 10px }
-        html:root #buttons { padding:8px 10px 10px;gap:6px }
+        html:root .newSession #dock { width:min(76%,760px);transform:translateY(-4vh);transform:translateY(round(-4vh,1px)) }
+        html:root .newSession #input { min-height:92px;padding:16px 20px 10px }
+        html:root #buttons { padding:8px 12px 10px;gap:6px }
+      }
+      @container desk (max-width:645px) {
+        html:root #scope { padding:6px 8px }
+        html:root #buttons { gap:4px;padding:8px }
+        html:root #input { padding-inline:16px }
+      }
+      @media(max-height:540px) {
+        html:root #scope { padding:4px 8px;min-height:32px }
+        html:root #buttons { padding:4px 8px }
+        html:root #input { padding-inline:16px }
       }
       /* Only a genuinely empty draft lets the lower landscape show through.
          Conversations, trajectory, sheets and composing keep opaque paper. */
       @media(min-width:600px) and (min-height:560px) and (forced-colors:none) {
         html:root:has(body.newSession) { background:transparent }
+        html:root .newSession #scope {
+          background:var(--scope-glass);
+          -webkit-backdrop-filter:blur(18px) saturate(1.14);
+          backdrop-filter:blur(18px) saturate(1.14);
+        }
         html:root .newSession #composer {
-          background:linear-gradient(145deg,color-mix(in srgb,var(--sheet) 88%,transparent),
-            color-mix(in srgb,var(--sheet) 61%,transparent));
-          border:1px solid color-mix(in srgb,var(--sheet) 75%,var(--line));
-          box-shadow:inset 0 1px color-mix(in srgb,var(--sheet) 88%,#fff),0 0 0 1px #30394517,
-            0 2px 5px -2px #14233118,0 15px 35px -15px #15273638
+          background:var(--composer-glass);
+          -webkit-backdrop-filter:blur(18px) saturate(1.14);
+          backdrop-filter:blur(18px) saturate(1.14);
         }
-        html:root .newSession #composer:focus-within {
-          border-color:color-mix(in srgb,var(--sheet) 73%,var(--accent));
-        }
-        html:root body.newSession::before { content:"";position:fixed;inset:0;z-index:-1;
-          pointer-events:none;opacity:1;background:linear-gradient(color-mix(in srgb,var(--paper) 16%,transparent),
-            color-mix(in srgb,var(--paper) 30%,transparent) 54%,var(--paper) 72%) }
+        html:root .newSession #entry:has(#input:not(:placeholder-shown)) #scope { background:var(--sunken) }
         html:root .newSession #composer:has(#input:not(:placeholder-shown)) { background:var(--sheet) }
+        html:root body.newSession::before {
+          content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:1;
+          background:linear-gradient(color-mix(in srgb,var(--paper) 84%,transparent),
+            color-mix(in srgb,var(--paper) 92%,transparent) 52%,var(--paper) 74%);
+        }
         html:root body.newSession:has(#input:placeholder-shown):not(:has(
           dialog[open],#sidebar:not([hidden]),#sourceInfo:not([hidden]),#skillInfo:not([hidden]),#suggestions:not([hidden])
         ))::before { opacity:0 }
       }
       @media(prefers-reduced-transparency:reduce) {
         html:root:has(body.newSession) { background:var(--paper) }
-        html:root .newSession #composer { background:var(--sheet) }
+        html:root .newSession #scope { background:var(--sunken);-webkit-backdrop-filter:none;backdrop-filter:none }
+        html:root .newSession #composer { background:var(--sheet);-webkit-backdrop-filter:none;backdrop-filter:none }
       }
       @media(prefers-reduced-motion:no-preference) {
-        html:root body.newSession::before { transition:opacity .16s cubic-bezier(.2,.75,.25,1) }
+        html:root body.newSession::before { transition:opacity .16s cubic-bezier(.2,0,0,1) }
+        html:root #buttons #send:active:not(:disabled) { transform:scale(.95) }
       }
     </style>
   </template>
