@@ -6,3 +6,5 @@ import Formal.Workbench
 import Formal.WorkbenchVectors
 import Formal.Harness
 import Formal.HarnessVectors
+import Formal.HarnessProtocol
+import Formal.HarnessProtocolVectors

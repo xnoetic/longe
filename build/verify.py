@@ -183,12 +183,20 @@ def formal():
     replays = [r.attrib["testName"] for r in cases if "HarnessFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(driver) != 288 or len(replays) != len(driver) or len(set(replays)) != len(driver):
         raise ValueError("Incomplete or duplicate harness replay")
-    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver)), "hostVectors":count,
+    protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
+    protocol_inputs = json.loads(protocol)["vectors"]
+    protocol_runs = [r.attrib["testName"] for r in cases if "HarnessProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(protocol_inputs) != 604 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
+        raise ValueError("Incomplete or duplicate harness protocol replay")
+    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(protocol_inputs)), "hostVectors":count,
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
             "workbenchDenials":sum(v["expected"] == "denied" for v in inputs),
             "harnessVectors":len(driver), "harnessSha256":sha256(harness).hexdigest(),
-            "harnessDenials":sum(v["expected"] == "denied" for v in driver)}
+            "harnessDenials":sum(v["expected"] == "denied" for v in driver),
+            "harnessProtocolVectors":len(protocol_inputs),
+            "harnessProtocolSha256":sha256(protocol).hexdigest(),
+            "harnessProtocolDenials":sum(v["expected"] in ("deny", "denied") for v in protocol_inputs)}
 
 
 def python_suite(path, name):
