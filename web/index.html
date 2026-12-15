@@ -72,6 +72,12 @@
   <template id="workbenchAppearance">
     <style data-longe-home>
       html:root {
+        --font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",system-ui,sans-serif;
+        --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",monospace;
+        --font-serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",Georgia,serif;
+        --text-xs:0.75rem;--text-sm:0.8125rem;--text-base:0.875rem;--text-md:1rem;--text-lg:1.125rem;--text-xl:1.5rem;
+        --weight-regular:400;--weight-medium:500;--weight-semibold:600;
+        --leading-tight:1.35;--leading-ui:1.55;--leading-reading:1.7;
         --paper:oklch(0.980 0.004 85);--sheet:oklch(1 0 0);--sunken:oklch(0.972 0.005 85);
         --ink:oklch(0.21 0.010 85);--muted:oklch(0.46 0.010 85);
         --line:oklch(0.896 0.008 85);--hair:oklch(0.922 0.006 85);
@@ -107,11 +113,11 @@
       }
       html:root svg { stroke-width:1.5 }
       html:root svg[data-glyph=more] { stroke-width:2.8 }
-      html:root button.primary { color:var(--on-accent);font-weight:500;border-radius:8px }
+      html:root button.primary { color:var(--on-accent);font-weight:var(--weight-medium);border-radius:8px }
       html:root button.primary:hover:not(:disabled) { background:var(--accent-hover);filter:none }
-      html:root [role=tablist] button[aria-selected=true] { font-weight:600 }
+      html:root [role=tablist] button[aria-selected=true] { font-weight:var(--weight-semibold) }
       html:root [role=tablist] button[aria-selected=true]::after { border-radius:1px }
-      html:root #skillInfo b { font-weight:600 }
+      html:root #skillInfo b { font-weight:var(--weight-semibold) }
       html:root #foot,html:root time,html:root .usageDetail { font-variant-numeric:tabular-nums }
       html:root #header { height:44px;padding-top:0;gap:4px }
       html:root #header button { color:var(--muted);border-radius:8px;transition:background-color .14s cubic-bezier(.2,0,0,1),color .14s cubic-bezier(.2,0,0,1) }
@@ -122,8 +128,8 @@
       html:root #sidebar { border-left-color:var(--hair) }
       html:root #menu,html:root #suggestions,html:root dialog { border-color:var(--composer-border);border-radius:12px }
       html:root .identity { gap:10px }
-      html:root .identity h2 { font:600 26px/1.3 "Songti SC","STSong","Noto Serif CJK SC",Georgia,serif;letter-spacing:-.01em;color:var(--ink) }
-      html:root .preview { background:var(--soft);border:1px solid var(--hair);color:var(--muted);font-size:11px;font-weight:500;letter-spacing:.06em;padding:2px 8px;border-radius:999px;line-height:1.4 }
+      html:root .identity h2 { font-family:var(--font-sans);font-size:var(--text-xl);font-weight:var(--weight-semibold);line-height:var(--leading-tight);letter-spacing:0;color:var(--ink) }
+      html:root .preview { background:var(--soft);border:1px solid var(--hair);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-medium);letter-spacing:0.04em;padding:2px 8px;border-radius:999px;line-height:var(--leading-tight) }
       html:root .pendant { animation:none;width:26px;height:26px;place-items:center }
       /* D-29 (#58). The wax seal carries the app bar's mark, i-longe. The signed page stays as it is. */
       html:root .pendant .logo :is([fill*="seal-e1"],[fill*="seal-e2"]) { fill:var(--longe-seal-w3,#B42318) }
@@ -138,10 +144,10 @@
         border-radius:14px 14px 0 0;box-shadow:inset 0 1px 0 var(--composer-highlight);
         transition:border-color .15s cubic-bezier(.2,0,0,1),background-color .16s cubic-bezier(.2,0,0,1);
       }
-      html:root #scope button { min-height:28px;padding:0 8px;border-radius:7px;font-size:13px;border-color:transparent;background:transparent }
-      html:root #chooseProject { color:var(--ink);font-weight:500 }
+      html:root #scope button { min-height:28px;padding:0 8px;border-radius:7px;font-size:var(--text-sm);border-color:transparent;background:transparent }
+      html:root #chooseProject { color:var(--ink);font-weight:var(--weight-medium) }
       html:root #chooseProject:hover:not(:disabled) { background:var(--soft) }
-      html:root #scope #agent { color:var(--muted);font-weight:400;margin-left:auto }
+      html:root #scope #agent { color:var(--muted);font-weight:var(--weight-regular);margin-left:auto }
       html:root #scope #agent:hover:not(:disabled) { color:var(--ink);background:var(--soft) }
       /* Text, the project label and the first tool share one left edge at every width. */
       html:root #input { padding-inline:20px }
@@ -167,7 +173,7 @@
       html:root #buttons { border-top-color:var(--hair);padding:8px 12px 10px;gap:6px }
       html:root #buttons button:not(.primary):not(#stop):not([aria-pressed=true]) { background:transparent;border-color:transparent;color:var(--muted);border-radius:8px }
       html:root #buttons button:not(.primary):not(#stop):hover:not(:disabled) { color:var(--ink);background:var(--soft) }
-      html:root #buttons #model { color:var(--ink);font-weight:500;padding-inline:10px }
+      html:root #buttons #model { color:var(--ink);font-weight:var(--weight-medium);padding-inline:10px }
       html:root #buttons #send {
         width:32px;min-height:32px;border-radius:8px;padding:0;
         background:var(--accent);color:var(--on-accent);border-color:transparent;

@@ -355,6 +355,12 @@ def browser():
     return evidence
 
 
+def typography():
+    run(["python3", "-B", "build/check-typography.py", "--report", str(OUT / "typography.json")])
+    run(["python3", "-B", "build/check-results.py", "typography.json"])
+    return json.loads(output("typography.json").read_bytes())
+
+
 def workspace():
     run(["bash","build/check-workspace.sh"])
     names = ["lg.xml","docs.json","docs-tests.xml","docs-browser.xml","board.json"]
@@ -423,6 +429,7 @@ def frozen_evidence():
             "provider": "loopback only", "realProviderRequests": 0, "physicalAcceptance": "not run"}
 
 
+step("typography", typography)
 step("workbench-sources",lambda: python_suite("build/tests","workbench-sources.json"))
 step("m3-sources",lambda: python_suite("tests/m3","m3-sources.json"))
 step("host-build",build)
