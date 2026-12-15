@@ -31,7 +31,10 @@ export function sessionNavigation({button,node,icon,mark,select}) {
   const searchBox=node('div',null,'navSearch')
   const search=node('input')
   search.id='findSessions'
-  search.type='search'
+  search.type='text'
+  search.autocomplete='off'
+  search.spellcheck=false
+  search.setAttribute('role','searchbox')
   search.placeholder='搜索会话内容'
   search.maxLength=160
   search.setAttribute('aria-label',search.placeholder)

@@ -54,31 +54,39 @@ public sealed partial class AgentDesk
         return next;
     }
 
-    // R-8, T-32. Editing/removing a provider or changing its credential immediately revokes active
+    // R-8, T-32. Changing a provider's connection, removing it or changing its credential immediately revokes active
     // tasks and cached external grants for that route so future sends must reconfirm the destination.
     private object ConfigureProvider(JsonElement input)
     {
         if (providers==null) throw new DeskError("DENIED");
         var request=input.Input<ProviderAction>();
+        var before=providers.Reach();
         var result=providers.Update(input);
         if (request.Route is {Length:>0} route &&
-            request.Action is "save" or "remove" or "key" or "clearKey" or "models" or "resetModels")
+            (request.Action is "save" or "remove" or "key" or "clearKey" ||
+                request.Action=="suspend" && request.Enabled!=true))
         {
             var reason=request.Action is "key" or "clearKey" ? "CREDENTIAL_CHANGED" : "REVOKED";
             var prefix=route+"/";
-            foreach (var job in active.Values.Where(x=>x.Model is RouteModel rm && rm.Route==route)) Cancel(job,reason);
-            foreach (var view in access.Values.Where(x=>x.Grant.Model.StartsWith(prefix,StringComparison.Ordinal)))
-            {
-                view.Selection=null;
-                if (view.Grant.External)
-                {
-                    view.Grant=AccessGrant.Empty(view.Grant.Workspace,view.Grant.Model);
-                    view.Handoff=[];
-                    view.From=long.MaxValue;
-                }
-            }
+            foreach (var job in active.Values.Where(x=>(x.Model as RouteModel ?? (x.Model as GroupTask)?.Current)?.Route==route))
+                Cancel(job,reason);
+            var groups=providers.GroupsUsing(route).ToHashSet();
+            foreach (var view in access.Values.Where(x=>x.Grant.Model.StartsWith(prefix,StringComparison.Ordinal) ||
+                groups.Contains(x.Grant.Model))) Withdraw(view);
         }
+        // D-32. Choosing a group confirmed the addresses it could reach then. A new one needs a new choice.
+        foreach (var group in providers.Widened(before))
+            foreach (var view in access.Values.Where(x=>x.Grant.Model==group)) Withdraw(view);
         return result;
+
+        static void Withdraw(Access view)
+        {
+            view.Selection=null;
+            if (!view.Grant.External) return;
+            view.Grant=AccessGrant.Empty(view.Grant.Workspace,view.Grant.Model);
+            view.Handoff=[];
+            view.From=long.MaxValue;
+        }
     }
 
     private object ConfigureConnection(JsonElement input)
@@ -181,10 +189,11 @@ public sealed partial class AgentDesk
         var preferred=providers?.Default;
         return new
         {
-            s.Seq,s.Model,@default=preferred?.Id,defaultEffort=preferred?.ReasoningEffort,
+            s.Seq,s.Model,s.Effort,authorized=View(s).Grant.External,@default=preferred?.Id,defaultEffort=preferred?.ReasoningEffort,
             hasProviders=providers?.HasProviders ?? false,
             models=AllModels().Where(m=>s.Tutorial || m is not PracticeModel).Select(DescribeRouteModel),
             history=ContextView.Candidates(s),
+            kept=View(s).Grant.External ? History(s,View(s)).Select(h=>h.Seq) : null,
             sources=View(s).Grant.Materials.Select(m=>m.Source)
         };
     }
@@ -192,6 +201,16 @@ public sealed partial class AgentDesk
     private static object DescribeRouteModel(IModel model)
     {
         var p=model.Profile;
+        if (model is GroupModel bundle)
+            return new
+            {
+                p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
+                source="group",provider="group",providerLabel="智能路由",modelName=bundle.Group.Name,modelId=bundle.Group.Id,
+                description=bundle.Group.Note,recommended=false,reasoningEfforts=bundle.Efforts,
+                defaultReasoningEffort=bundle.Group.Effort,
+                key=bundle.Sources.Any(s=>s.KeyState!="missing") ? "saved" : "missing",
+                sources=bundle.Sources.Select(s=>new {name=s.Descriptor.Name,s.ProviderLabel,s.Profile.Destination})
+            };
         if (model is RouteModel rm)
             return new
             {
@@ -218,28 +237,49 @@ public sealed partial class AgentDesk
         Fresh(s,input.Expected);
         Idle(s);
         var view=View(s);
-        var model=Adapter(input.Model);
+        // Null keeps the older meaning: whatever is saved as the default for this model.
+        var effort=input.SetReasoningEffort ? input.ReasoningEffort ?? "" : null;
+        var model=adapters.GetValueOrDefault(input.Model) ?? providers?.Find(input.Model,effort) ?? throw new DeskError("MODEL");
         if (!s.Tutorial && model is PracticeModel) throw new DeskError("NO_ROUTE");
         if (model.Profile.External!=input.External) throw new DeskError("NO_ROUTE");
         if (model is RouteModel checkedRoute && input.SetReasoningEffort && input.ReasoningEffort!=null &&
             !checkedRoute.SupportsEffort(input.ReasoningEffort)) throw new DeskError("UNSUPPORTED");
+        if (model is GroupModel && input.ReasoningEffort!=null && !ModelGroup.Efforts.Contains(input.ReasoningEffort))
+            throw new DeskError("UNSUPPORTED");
         model.Check(s.Id,null);
+        if (input.SetReasoningEffort && input.Model==s.Model && view.Grant.External && model.Profile.External)
+        {
+            // Only the level changes: same destination, so the files and history already confirmed stay.
+            log.Append(s,new Note("route","已调整推理强度",Model:input.Model,References:view.Handoff,Effort:effort));
+            providers?.Remember(input.Model,input.ReasoningEffort);
+            return new {s.Seq,view.Grant.Revision};
+        }
         var grant=AccessGrant.Empty(s.Workspace,input.Model) with {External=input.External};
-        var rows=ContextView.Select(s,input.References);
+        var references=input.All ? ContextView.Candidates(s).Select(x=>x.Seq).ToArray() : input.References;
+        var rows=input.All ? ContextView.Authorized(s,s.Seq,references) : ContextView.Select(s,input.References);
         ValidateModel(model,grant,false,s.Id);
         if (!model.Profile.SupportsTools) throw new DeskError("UNSUPPORTED");
-        var trial=new Job(s,Wire.Id(),grant,model,s.Draft,false,"");
+        // A group is measured on its roomiest source; the one a task starts on is checked again then.
+        var trial=new Job(s,Wire.Id(),grant,model is GroupModel {Sources.Count:>0} bundle ?
+            bundle.Sources.MaxBy(x=>x.Profile.Capacity)! : model,s.Draft,false,"");
         SetHistory(trial,rows);
-        if (!Fits(trial,trial.NextTurn())) throw new DeskError("CAPACITY");
-        log.Append(s,new Note("route","已切换至"+model.Profile.Label,Model:input.Model,References:input.References));
-        // DSH selectModel: a confirmed provider model becomes the default offered to the next session.
-        if (model is RouteModel routeModel)
+        if (!Fits(trial,trial.NextTurn()))
         {
-            if (input.SetReasoningEffort) providers?.Remember(routeModel.Route,routeModel.ModelId,input.ReasoningEffort);
+            // Carrying everything may need the same local summary that sending would make (S-11).
+            if (!input.All) throw new DeskError("CAPACITY");
+            try { SetHistory(trial,[new(s.Seq+1,"summary",ContextView.Compact(s,rows).Text),..rows[^2..]]); }
+            catch (DeskError) { throw new DeskError("CAPACITY"); }
+            if (!Fits(trial,trial.NextTurn())) throw new DeskError("CAPACITY");
+        }
+        log.Append(s,new Note("route","已选用「"+model.Profile.Label+"」",Model:input.Model,References:references,Effort:effort));
+        // DSH selectModel: a confirmed provider model becomes the default offered to the next session.
+        if (model is RouteModel or GroupModel)
+        {
+            if (input.SetReasoningEffort) providers?.Remember(input.Model,input.ReasoningEffort);
             else providers?.Remember(input.Model);
         }
         view.From=s.Seq;
-        view.Handoff=input.References;
+        view.Handoff=references;
         view.Grant=grant;
         view.Selection=null;
         return new {s.Seq,grant.Revision};
@@ -251,7 +291,7 @@ public sealed partial class AgentDesk
         if (closed || job.Cancel.IsCancellationRequested || s.Task!=job.Id || !s.Busy || s.ReadOnly ||
             !active.TryGetValue(s.Id,out var current) || !ReferenceEquals(current,job))
             throw new OperationCanceledException();
-        if (s.Model!=job.Model.Profile.Id || View(s).Grant.Revision!=job.Grant.Revision)
+        if (s.Model!=job.Model.Selection || View(s).Grant.Revision!=job.Grant.Revision)
             throw new DeskError("REVOKED");
         if (job.Write && (ReadEditor() is not {State:"enabled"} editor || editor.Revision!=job.Editor))
             throw new DeskError("NO_EDITOR");

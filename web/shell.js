@@ -5,6 +5,7 @@ import { createSeason } from './season.js'
 import { createTransitions } from './navigation.js'
 import { sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
+import { binary } from './controls.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -324,7 +325,7 @@ theme.onclick=()=>{
   syncChrome()
 }
 
-const toggleTutorial=el('showTutorial')
+const toggleTutorial=binary('switch','',false,'',el('showTutorial'))
 function preferenceMessage(text='') {
   el('preferenceStatus').textContent=text
   el('preferenceStatus').hidden=!text
@@ -362,7 +363,12 @@ toggleTutorial.onchange=async()=>{
     preferenceMessage('设置可能已变化，请核对后重试。')
   } finally { toggleTutorial.disabled=preferences.revision<0 }
 }
+el('modelSettings').onclick=()=>{
+  el('settings').hidePopover()
+  homePage()?.configure?.()
+}
 el('settings').addEventListener('toggle',event=>{
+  if (event.newState==='open') el('modelSettings').hidden=!homePage()?.configure || !!homePage().expired
   if (event.newState==='open' && preferences.revision<0) readPreferences()
   if (event.newState==='closed' && preferences.revision>=0) preferenceMessage()
 })
@@ -666,6 +672,13 @@ function completed(key,requestId,receipt,queried = false,name) {
 // on the ephemeral data copy bound to the selected package, request and original revision.
 // W03/W05. Only the parent knows the generation token. Retain the unanswered envelope
 // for this page without storing the user's text or any credential in browser storage.
+// The page only says where its button is. The Host keeps that point inside the page's own area.
+function placed(target,at) {
+  const r=target.pane.querySelector('iframe')?.getBoundingClientRect()
+  if (!r || !at || !['left','top','right','bottom'].every(k=>Number.isFinite(at[k]))) return null
+  const x=v=>Math.max(r.left,Math.min(r.right,r.left+v)), y=v=>Math.max(r.top,Math.min(r.bottom,r.top+v))
+  return {left:x(at.left),right:x(at.right),top:y(at.top),bottom:y(at.bottom)}
+}
 async function scoped(target,payload,data) {
   const live=()=>pages.has(target) && !target.expired
   if (!live() || !payload.capabilities.includes('sessions@1')) throw failure('DENIED')
@@ -678,8 +691,8 @@ async function scoped(target,payload,data) {
   const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
   if (data.operation==='authority') {
     if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['materials','model','editor','review','publication','project','material','export'].includes(op)) throw failure('DENIED')
-    const result=await present({view:op,session,task:input.task,material:input.material,owner:target,pageName:target.name,
+        !['materials','model','models','editor','review','publication','project','material','export'].includes(op)) throw failure('DENIED')
+    const result=await present({view:op,session,task:input.task,material:input.material,anchor:placed(target,input.anchor),owner:target,pageName:target.name,
       snapshot:(after=0)=>request('service','snapshot',{session,after}),
       call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args)})
     if (live() && !['export','material'].includes(op)) changes.postMessage('sessions')
@@ -805,7 +818,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         service:(operation,input={})=>call('service',operation,input),
-        present:(view,session,task,material)=>call('authority',view,{session,task,material}),
+        present:(view,session,task,material,anchor)=>call('authority',view,{session,task,material,anchor}),
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
         ready:()=>{
           announce(true)
@@ -1181,8 +1194,8 @@ async function openApp(app,side=false,startNew=false) {
   const outdated = () => seq!==(side ? sideRequest:navigationId)
   const existing = () => [...pages].find(p=>!p.expired && p.key===app.key &&
     p.generation===app.installation.generation)
-  const present = existing()
-  if (present) return activate(present,side)
+  const shown = existing()
+  if (shown) return activate(shown,side)
   let payload
   try { payload = await api('open/'+app.key) }
   catch (error) { if (!outdated()) throw error;return }
@@ -1209,6 +1222,16 @@ async function openApp(app,side=false,startNew=false) {
   const nonce = nextId()
   const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner }
   pages.add(target)
+  // T-32. The same centre as the composer's picker opens, without any conversation.
+  target.configure = payload.capabilities.includes('models@1') ? () => {
+    if (target.expired || document.querySelector('dialog[open]')) return
+    return present({view:'models',owner:target,pageName:target.name,
+      call:(method,args={})=>api('authority',{key:target.key,generation:target.generation,token:payload.token,operation:method,input:args})})
+      .finally(() => {
+        target.port?.postMessage({selection:{action:'refresh'}})
+        changes.postMessage('sessions')
+      })
+  } : null
   // R-7. The owner credential, the application token and the choice of target stay in Host.
   // No message can substitute a URL, an identity, another generation or a management command.
   target.bind = event => {

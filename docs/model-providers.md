@@ -1,17 +1,34 @@
 # 模型提供方
 
-[默认 Agent](agent.md) · [工作台规则 R-8 至 R-10](../semantics/workbench/03-rules.md) · [裁定 D-30](../semantics/decisions.md)
+[默认 Agent](agent.md) · [工作台规则 R-8 至 R-10](../semantics/workbench/03-rules.md) · [裁定 D-30、D-32](../semantics/decisions.md)
 
 工作台的模型配置、选择和使用按 D-30 复用 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4) 的多提供方设计，并对照 [DSH bb6cdc3](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87)。
 
+配置中心、输入框旁的选择器和智能路由按 D-32 参照 [Cindy](https://github.com/makecindy/cindy/tree/8dee20a984978da18338debef211ad5899fc14e3) 重做。
+
 ## 怎么用
 
-1. 「模型 → 管理模型提供方」，在「添加模型提供方」里选 DeepSeek、OpenAI、Anthropic，选本机或预置模板，或选自定义服务并填写标识、地址和协议。添加时可直接一并保存密钥，或添加后在提供方卡片下保存。
-2. 密钥只进系统安全存储，每家一份。本机地址和不需要密钥的模板可以不填。本机或可改地址的模板（如 LM Studio、vLLM、llama.cpp、LiteLLM）添加时即可自定义地址，添加后也可在「连接与重试设置」里调整显示名称、地址、协议与最大自动重试次数（0 至 5 次）。
-3. 模型来自内置目录或模板。也可以点「获取可用模型」筛选并勾选服务返回的编号，手动添加或逐条移除模型；修改过目录的内置/模板提供方可以「恢复预置目录」。
-4. 在「默认模型」里选新会话预选的模型和推理强度。回到「模型与交接」可搜索模型、调整当前推理强度，确认外发后即可发送。确认使用的模型和推理强度也会成为下一个会话的默认选择。
+**配置**　打开「设置 → 模型提供方」，或输入框旁模型名里的「管理模型提供方」。
 
-修改、移除提供方或更换、清除密钥会立即撤回正在使用它的任务，并使绑定该提供方的外发授权失效，后续发送须重新确认目的地。移除提供方时一并清除密钥和以它为准的默认选择；移除默认模型时同样清除失效的默认选择。
+1. 点「添加提供方」，选内置、本机或预置的服务，找不到就添加自定义服务。填写密钥，需要时改地址。密钥只进系统安全存储，每家一份。
+2. 右侧列出模型，打开的会出现在选择器里。刷新按钮读取服务返回的模型列表，「管理」里可以全部打开、全部关闭、只留推荐的或手动添加。
+3. 「编辑连接」改名称、地址、协议、密钥和自动重试次数。更多操作里可以停用、恢复预置目录或移除。拖动左侧的提供方调整先后。
+
+**选用**　点输入框旁的模型名，选一个模型或一条智能路由，立即生效。每段会话记住自己的模型和推理强度，最近一次选择成为新会话的默认。有历史时默认一并带上，可以不带或逐条挑选。重启后，旧会话显示「待确认」，点一下原来的模型就能继续。
+
+**智能路由**　在配置中心左上角新建，放进几个已经打开的模型，选一种选法。每个任务开始时挑一个来源，出错时自动换下一个并记在轨迹里。「试一下」只显示现在会选谁和理由，不发消息。
+
+| 选法 | 怎么挑 |
+| --- | --- |
+| 自动 | 主力、备用、兜底依次来；同级里看负载和近期出错，条件相近时沿用上次的来源。 |
+| 按顺序用 | 总用排在最前面的，恢复后换回来。 |
+| 轮流 | 每段新会话换下一个。 |
+| 用不了再换 | 一直用上一次的来源，恢复后也不换回去。 |
+| 按比例分配 | 新会话按权重分配。 |
+
+「例外」按时段和星期改走另一条路由。套餐余量、价格、多账号和共享设备，Longe 没有这些数据，没有搬过来。
+
+改连接、更换或清除密钥、停用或移除提供方会立即停止正在使用它的任务，外发授权随之失效，再发送前要重新选择。移除提供方时一并清除密钥、以它为准的默认选择和各条路由里的来源。改显示哪些模型不影响正在运行的任务。
 
 ## 设置格式
 
@@ -20,10 +37,10 @@
 ```json
 {
   "version": 1,
-  "default": { "provider": "deepseek", "model": "deepseek-flash", "reasoningEffort": "high" },
+  "default": { "group": "daily" },
   "providers": {
-    "deepseek": {},
-    "openrouter": {},
+    "deepseek": { "disabledModels": ["deepseek-flash"] },
+    "openrouter": { "suspended": true },
     "gateway": {
       "kind": "openai-compatible",
       "api": "openai-completions",
@@ -33,7 +50,14 @@
       "models": [ { "id": "acme-think", "contextWindow": 262144, "maxTokens": 32768, "reasoningEfforts": ["off", "high"] } ],
       "retryPolicy": { "mode": "normal", "maxRetries": 2 }
     }
-  }
+  },
+  "groups": [
+    {
+      "id": "daily", "name": "日常任务", "strategy": "order", "autoSwitch": true,
+      "sources": [ { "provider": "gateway", "model": "acme-think" }, { "provider": "deepseek", "model": "deepseek-v4-pro", "effort": "high" } ],
+      "hours": []
+    }
+  ]
 }
 ```
 
@@ -48,9 +72,12 @@
 | `modelMap` | 逻辑编号到服务实际编号的替换。 |
 | `defaultContextWindow`、`defaultMaxOutputTokens` | 目录没写容量时的取值。都没有时按旧仓和 DSH 取 1,000,000 和 128,000。 |
 | `compat`、`modelCompat` | 线协议差异：`thinkingFormat`（openai、deepseek、zai、qwen、qwen-chat-template、openrouter、together、string-thinking、ant-ling）、`maxTokensField`、`supportsReasoningEffort`、`supportsUsageInStreaming`、`requiresReasoningContentOnAssistantMessages`。模板里的其他开关接受但不生效。 |
+| `suspended`、`disabledModels` | 停用这家提供方；不在选择器里显示的模型编号。 |
 | `retryPolicy` | 只有 `normal`，`maxRetries` 为 0 至 5。DSH 的 `always` 被 R-9 禁止。 |
+| `groups` | 智能路由。`strategy` 为 `auto`、`order`、`rotate`、`drain`、`weighted`。来源可带 `off`、`weight`（1 至 1000）、`tier`（`primary`、`secondary`、`fallback`）和 `effort`。`hours` 的 `from`、`to` 是当天的分钟数，`days` 为 0（周日）至 6，`group` 是改走的路由。 |
+| `default` | 新会话的默认选择，写 `provider` 加 `model`，或写 `group`。可带 `reasoningEffort`。 |
 
-与旧仓和 DSH 的差别：`apiKeyEnv`、`credentialId`、`credentialRecordKey` 一律拒绝，密钥只在设备安全存储里（R-8）。没有图片、Files API、虚拟路由和故障转移。Gemini 和 OpenAI Responses 协议未迁入。
+与旧仓和 DSH 的差别：`apiKeyEnv`、`credentialId`、`credentialRecordKey` 一律拒绝，密钥只在设备安全存储里（R-8）。没有图片和 Files API。故障转移由智能路由承担。Gemini 和 OpenAI Responses 协议未迁入。
 
 ## 请求怎样发出
 
@@ -71,5 +98,7 @@
 | `.../Llm/ChatCompletionsWire.cs` | 旧仓 `ChatCompletionsWire.cs`、`ThinkingFormatDispatch.cs`。 |
 | `.../Llm/AnthropicMessagesWire.cs` | 旧仓 `AnthropicMessagesWire.cs`、`AnthropicThinkingTiers.cs`，DSH `llm-deepseek/src/serialize.ts`、`translate.ts`。 |
 | `.../Llm/ProviderHub.cs` | 旧仓 `MultiProviderClient`、`ProviderModelDiscovery`，DSH `session-controller` 的 `selectModel`。 |
+| `.../Llm/ModelGroups.cs` | Cindy `apps/desktop/src/main/model-groups`。 |
+| `web/models.js`、`web/models.css` | Cindy 的设置页、添加向导和模型选择器布局。 |
 
-旧仓与 DSH 均为 MIT 许可，旧仓许可见 `runtime/workbench/Longe.Agent/Legacy/LICENSE`。
+旧仓与 DSH 均为 MIT 许可，旧仓许可见 `runtime/workbench/Longe.Agent/Legacy/LICENSE`。Cindy 为 Apache-2.0，见同目录 `LICENSE-cindy`。

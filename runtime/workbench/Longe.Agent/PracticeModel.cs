@@ -45,7 +45,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             if (past!=null && t.Stage==Stage.Answer)
                 return Say("按交接的计划，"+past.Value+"提前一分钟会"+
                     (past.Groups[2].Value=="0" ? "与上一场重叠。" : "少留一分钟，未满足最短间隔。"));
-            return Say("这是本机会议室练习。请先选择规则和生效决议，或在「模型」中选择要交接的计划。",true);
+            return Say("这是本机会议室练习。请先选择规则和生效决议，或从输入框旁换到「交接复核」，带上要交接的计划。",true);
         }
 
         var docs=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize<ReadResult>(body,Wire.Json)!)

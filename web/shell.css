@@ -33,7 +33,7 @@ button:not(:disabled):active { background:var(--active) }
 :where(button,input,summary,[tabindex="0"]):focus-visible { outline:2px solid var(--focus);outline-offset:1px }
 :where(h1,h2):focus { outline:none }
 button.primary { color:var(--paper);background:var(--ink) }
-button.primary:not(:disabled):hover { color:var(--paper);background:#42433d }
+button.primary:not(:disabled):hover { color:var(--paper);background:color-mix(in srgb,var(--ink) 86%,var(--paper)) }
 button.secondary { border:1px solid var(--control);background:var(--paper) }
 button.secondary:not(:disabled):hover { background:var(--soft) }
 button.danger { background:var(--red);color:var(--paper) }
@@ -159,9 +159,8 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #manage[aria-current=page],body:has(#appsMenu:popover-open) #openApps { background:var(--soft);color:var(--ink) }
 #retained { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px }
 #retained button { padding:0 12px }
-.preference { display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer;
-  padding:0 8px 8px;border-bottom:1px solid var(--line);margin-bottom:12px }
-.preference input { width:18px;height:18px;accent-color:var(--ink);cursor:pointer }
+.preference { display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;
+  padding:0 8px 8px;border-bottom:1px solid var(--line);margin-bottom:12px;font-size:var(--label);font-weight:530 }
 #preferenceStatus { font-size:var(--small);margin-bottom:12px;color:var(--muted) }
 #rail button:not(.icon),.appLink { width:100%;justify-content:flex-start;text-align:left;padding:0 12px;font-size:var(--label) }
 #rail button:not(.icon) { gap:12px }
@@ -390,7 +389,6 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 .segments svg { width:17px;height:17px }
 .segments button[aria-pressed=true] { background:var(--paper);box-shadow:0 0 0 1px var(--control);color:var(--ink) }
 .measure { gap:16px }
-.measure input { flex:1;min-height:44px;cursor:ew-resize }
 .measure output { font-variant-numeric:tabular-nums;font-size:var(--small);color:var(--muted);min-width:52px;text-align:right }
 .setting { width:100%;justify-content:start;padding:0 8px;gap:12px }
 .setting svg { width:18px;height:18px }
@@ -521,7 +519,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   --rim:inset 0 0 0 1px var(--glassRim),inset 0 2px 3px var(--lip),inset 0 -1px 4px var(--glint),
     0 0 0 .5px var(--edge),0 2px 4px -2px var(--lift),0 12px 30px -12px var(--lift);
 }
-#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu) {
+#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,.modelPicker,.modelCentre,.uiDialog,.ownerSheet) {
   color-scheme:dark;--ink:#f4f3f0;--muted:#dadcde;--line:#eee6dd2e;--control:#686869;--soft:#313337;
   --hover:#363a3f;--active:#41464c;--rail:#202226;--paper:#191716;--card:#262729;--red:#fb9c87;
   --focus:#ffa38c;--green:#9adcb5;--amber:#efbb7b;--caution:#39291f;--rose:#482720;--sage:#282f29;

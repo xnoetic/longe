@@ -24,27 +24,16 @@ function renderEvent(entry,replay=false){
     const details=node('details')
     details.append(node('summary','已整理上下文 · 原记录仍可查阅'),node('pre',e.text))
     if(e.references?.length){
-      const row=node('div',null,'row original'), select=node('select')
-      select.setAttribute('aria-label','整理前的记录')
-      for(const seq of e.references){
-        const target=$('event-'+seq)
-        if(!target)continue
-        const option=node('option','#'+seq+' · '+(noteLabels[target.dataset.kind]||'原文'))
-        option.value=target.id
-        select.append(option)
-      }
-      if(select.length){
-        const open=node('button','查看原文','outline')
-        open.onclick=()=>{
-          const target=$(select.value)
-          if(!target)return
+      const row=node('div',null,'row original')
+      const open=button('查看整理前的 '+e.references.length+' 条记录',()=>pop(open,e.references.map(seq=>$('event-'+seq)).filter(Boolean)
+        .map(target=>['#'+target.id.slice(6)+' · '+(noteLabels[target.dataset.kind]||'原文'),()=>{
           pinned=false
           target.focus({preventScroll:true})
           target.scrollIntoView({block:'start'})
-        }
-        row.append(select,open)
-        details.append(row)
-      }
+        }])),'outline')
+      open.setAttribute('aria-haspopup','menu')
+      row.append(open)
+      details.append(row)
     }
     block.append(details)
   } else if(e.kind==='receipt'&&doc){

@@ -1,0 +1,283 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Longe.Agent;
+
+namespace Longe.Agent.Tests;
+
+// D-32, T-40. Automatic routing and the model a conversation keeps for itself.
+public sealed class ModelGroupTests
+{
+    private static ModelGroup Group(string strategy,params GroupSource[] sources)=>new("g1","日常",null,strategy,sources,[]);
+    private static GroupSource Source(string provider,string tier="primary",int weight=1,bool off=false)=>new(provider,"m",off,weight,tier);
+    private static SourceFacts[] Ready(int count)=>Enumerable.Range(0,count).Select(_=>new SourceFacts()).ToArray();
+
+    [Fact]
+    public void OrderTakesTheFirstUsableSourceAndExplainsTheRest()
+    {
+        var group=Group("order",Source("a",off:true),Source("b"),Source("c"),Source("d"));
+        var facts=Ready(4);
+        facts[1]=new("limited",DateTimeOffset.UnixEpoch);
+        var pick=GroupPicker.Pick(group,facts,new(),"d/m");
+        Assert.Equal(2,pick.Index);
+        Assert.Equal(["off","limited","order","standby"],pick.Trace.Select(t=>t.Why));
+        Assert.Null(GroupPicker.Pick(group,facts.Select(_=>new SourceFacts("noKey")).ToArray(),new(),null).Index);
+    }
+
+    [Fact]
+    public void AutomaticUsesTheNextTierOnlyWhenEveryEarlierOneIsOut()
+    {
+        var group=Group("auto",Source("a"),Source("b"),Source("c","secondary"),Source("d","fallback"));
+        var facts=Ready(4);
+        Assert.Equal(["balance","standby","secondaryReserve","tierReserve"],
+            GroupPicker.Pick(group,facts,new(),null).Trace.Select(t=>t.Why));
+        facts[0]=new(Running:1);
+        var busy=GroupPicker.Pick(group,facts,new(),null);
+        Assert.Equal((1,"lessBusy"),(busy.Index,busy.Trace[1].Why));
+        facts[0]=facts[1]=new("unstable");
+        Assert.Equal(2,GroupPicker.Pick(group,facts,new(),null).Index);
+        facts[2]=new("refused");
+        Assert.Equal("tierFallback",GroupPicker.Pick(group,facts,new(),null).Trace[3].Why);
+    }
+
+    [Fact]
+    public void AutomaticKeepsTheConversationsSourceUnlessItIsClearlyWorse()
+    {
+        var group=Group("auto",Source("a"),Source("b"));
+        Assert.Equal(1,GroupPicker.Pick(group,Ready(2),new(),"b/m").Index);
+        Assert.Equal(1,GroupPicker.Pick(group,[new(),new(Failures:1)],new(),"b/m").Index);
+        Assert.Equal(0,GroupPicker.Pick(group,[new(),new(Failures:2)],new(),"b/m").Index);
+        // Equal sources take turns between conversations.
+        Assert.Equal(1,GroupPicker.Pick(group,Ready(2),new() {Last="a/m"},null).Index);
+    }
+
+    [Fact]
+    public void RotationDrainingAndWeightsSpreadConversations()
+    {
+        var three=new[]{Source("a"),Source("b"),Source("c")};
+        Assert.Equal(0,GroupPicker.Pick(Group("rotate",three),Ready(3),new() {Last="c/m"},null).Index);
+        Assert.Equal(2,GroupPicker.Pick(Group("rotate",three),Ready(3),new() {Last="b/m"},null).Index);
+        Assert.Equal(1,GroupPicker.Pick(Group("drain",three),Ready(3),new() {Last="b/m"},null).Index);
+        var memory=new GroupMemory();
+        var weighted=Group("weighted",Source("a",weight:3),Source("b"));
+        var seen=Enumerable.Range(0,8).Select(_=>
+        {
+            var id=weighted.Sources[GroupPicker.Pick(weighted,Ready(2),memory,null).Index!.Value].Id;
+            memory.Counts[id]=memory.Counts.GetValueOrDefault(id)+1;
+            return id;
+        }).ToArray();
+        Assert.Equal(6,seen.Count(x=>x=="a/m"));
+    }
+
+    [Fact]
+    public void ASourceTooSmallForTheConversationIsTheLastResort()
+    {
+        var group=Group("order",Source("a"),Source("b"));
+        var pick=GroupPicker.Pick(group,[new(Fits:false),new()],new(),null);
+        Assert.Equal(1,pick.Index);
+        Assert.Equal("capacity",pick.Trace[0].Why);
+        Assert.Equal(0,GroupPicker.Pick(group,[new(Fits:false),new("limited")],new(),null).Index);
+    }
+
+    [Fact]
+    public void HoursAcrossMidnightBelongToTheDayTheyStart()
+    {
+        var friday=new GroupHours(22*60,8*60,[5],"g2");
+        Assert.True(friday.Covers(new(2026,12,18,23,0,0)));   // Friday night
+        Assert.True(friday.Covers(new(2026,12,19,7,59,0)));   // Saturday morning
+        Assert.False(friday.Covers(new(2026,12,18,7,0,0)));   // Friday morning belongs to Thursday
+        Assert.False(friday.Covers(new(2026,12,19,8,0,0)));
+    }
+
+    [Theory]
+    [InlineData("medium","low")]
+    [InlineData("max","high")]
+    [InlineData("high","high")]
+    public void EffortFallsToTheNearestOfferedLevel(string wanted,string expected)=>
+        Assert.Equal(expected,ModelGroup.Nearest(wanted,["off","low","high"]));
+
+    [Theory]
+    [InlineData("{\"id\":\"g\",\"name\":\"\"}")]
+    [InlineData("{\"id\":\"g:1\",\"name\":\"x\"}")]
+    [InlineData("{\"id\":\"g\",\"name\":\"x\",\"strategy\":\"cheapest\"}")]
+    [InlineData("{\"id\":\"g\",\"name\":\"x\",\"sources\":[{\"provider\":\"a\",\"model\":\"m\"},{\"provider\":\"a\",\"model\":\"m\"}]}")]
+    [InlineData("{\"id\":\"g\",\"name\":\"x\",\"sources\":[{\"provider\":\"a\",\"model\":\"m\",\"weight\":0}]}")]
+    [InlineData("{\"id\":\"g\",\"name\":\"x\",\"hours\":[{\"from\":60,\"to\":60,\"group\":\"h\"}]}")]
+    [InlineData("{\"id\":\"g\",\"name\":\"x\",\"hours\":[{\"from\":60}]}")]
+    [InlineData("{\"id\":\"g\",\"name\":7}")]
+    [InlineData("{\"id\":\"g\",\"name\":\"x\",\"apiKey\":\"k\"}")]
+    public void BrokenGroupsAreRejected(string json)=>
+        Assert.Throws<ProviderSettingsException>(()=>ModelGroup.Parse(JsonNode.Parse(json)));
+
+    [Fact]
+    public void SettingsKeepGroupsOrderAndVisibility()
+    {
+        var s=ProviderSettings.Parse("""
+            {"version":1,"providers":{"deepseek":{"disabledModels":["deepseek-v4-pro"]},"openai":{"suspended":true}},
+             "groups":[{"id":"g1","name":"日常","sources":[{"provider":"deepseek","model":"deepseek-flash","tier":"secondary"}]}],
+             "default":{"group":"g1","reasoningEffort":"high"}}
+            """u8.ToArray());
+        var again=ProviderSettings.Parse(s.WithOrder(["openai","deepseek"]).Serialize());
+        Assert.Equal(["openai","deepseek"],again.Providers.Select(p=>p.Key));
+        Assert.Equal("group:g1",again.Default!.Id);
+        Assert.Equal("secondary",again.Group("g1")!.Sources[0].Tier);
+        Assert.True(again.Profiles["openai"].Suspended);
+        Assert.Equal(["deepseek-v4-pro"],again.Profiles["deepseek"].DisabledModels);
+        // Offering fewer models or pausing does not change where requests go.
+        Assert.Equal(ProviderSettings.Empty.With("deepseek",new JsonObject()).Profiles["deepseek"].Fingerprint,
+            again.Profiles["deepseek"].Fingerprint);
+        Assert.Null(again.WithoutGroup("g1").Default);
+        Assert.Throws<ProviderSettingsException>(()=>s.WithOrder(["openai"]));
+    }
+
+    private sealed class Endpoint : IAsyncDisposable
+    {
+        private readonly HttpListener server=new();
+        private readonly Task loop;
+        internal readonly Uri Base;
+        internal int Status=200;
+        internal readonly ConcurrentQueue<string> Seen=new();
+        internal Endpoint(string answer)
+        {
+            using var port=new TcpListener(IPAddress.Loopback,0);
+            port.Start();
+            Base=new Uri($"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/");
+            port.Stop();
+            server.Prefixes.Add(Base.ToString());
+            server.Start();
+            loop=Task.Run(async ()=>
+            {
+                try
+                {
+                    while (server.IsListening)
+                    {
+                        var context=await server.GetContextAsync();
+                        using var reply=context.Response;
+                        using var reader=new StreamReader(context.Request.InputStream);
+                        Seen.Enqueue(await reader.ReadToEndAsync());
+                        reply.StatusCode=Status;
+                        if (Status!=200) continue;
+                        reply.ContentType="text/event-stream";
+                        await reply.OutputStream.WriteAsync(Wire.Utf8.GetBytes(
+                            "data: "+Wire.Text(new {choices=new[]{new {index=0,delta=new {content=answer},finish_reason="stop"}}})+
+                            "\n\ndata: [DONE]\n\n"));
+                    }
+                }
+                catch (Exception ex) when (!server.IsListening && ex is HttpListenerException or ObjectDisposedException) { }
+            });
+        }
+        public async ValueTask DisposeAsync() { server.Stop(); server.Close(); await loop; }
+    }
+
+    private static async Task<TestSession> Desk(Endpoint a,Endpoint b)
+    {
+        var t=new TestSession();
+        await t.Desk.DisposeAsync();
+        t.Desk=new AgentDesk(t.App,[new PracticeModel()],directory:new ProviderHub(t.App,_=>new FixtureSecret()));
+        foreach (var (route,endpoint) in new[]{("one",a),("two",b)})
+            t.Call("provider",new {action="save",route,profile=new {kind="openai-compatible",baseURL=endpoint.Base+"v1",
+                models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}},true);
+        t.Call("provider",new {action="group",group=new {id="g1",name="日常",strategy="order",effort="high",
+            sources=new[]{new {provider="one",model="m"},new {provider="two",model="m"}}}},true);
+        return t;
+    }
+
+    [Fact]
+    public async Task AGroupMovesToItsNextSourceAndRecordsWhereEachRequestWent()
+    {
+        await using var one=new Endpoint("来自甲") {Status=429};
+        await using var two=new Endpoint("来自乙");
+        await using var t=await Desk(one,two);
+        t.Route("group:g1",[],true);
+        t.Send("你好");
+        var done=(await t.Wait()).GetRawText();
+        Assert.Contains("来自乙",done);
+        Assert.Contains("SOURCE_SWITCH",done);
+        Assert.Single(one.Seen);
+        Assert.Contains("\"reasoning_effort\":\"high\"",Assert.Single(two.Seen));
+        var sent=t.Snapshot().GetProperty("history").EnumerateArray().Select(e=>e.GetProperty("item"))
+            .Where(i=>i.GetProperty("kind").GetString()=="modelIntent").Select(i=>i.GetProperty("model").GetString());
+        Assert.Equal(["one/m","two/m"],sent);
+        Assert.Equal("group:g1",t.Snapshot().GetProperty("model").GetString());
+
+        // The refused source rests, so the next task goes straight to the second one.
+        t.Send("再来");
+        await t.Wait();
+        Assert.Single(one.Seen);
+        var trace=t.Call("providers",new {},true).GetProperty("groups")[0].GetProperty("preview").GetProperty("trace");
+        Assert.Equal("limited",trace[0].GetProperty("why").GetString());
+    }
+
+    [Fact]
+    public async Task WithoutAutomaticSwitchingAGroupStaysAndOneWithNoSourceIsRefused()
+    {
+        await using var one=new Endpoint("甲") {Status=401};
+        await using var two=new Endpoint("乙");
+        await using var t=await Desk(one,two);
+        t.Call("provider",new {action="group",group=new {id="g1",name="日常",strategy="order",autoSwitch=false,
+            sources=new[]{new {provider="one",model="m"},new {provider="two",model="m"}}}},true);
+        t.Route("group:g1",[],true);
+        t.Send("你好");
+        Assert.Contains("AUTH",(await t.Wait()).GetRawText());
+        Assert.Empty(two.Seen);
+        t.Call("provider",new {action="suspend",route="two",enabled=false},true);
+        Assert.Equal("NO_SOURCE",Assert.Throws<DeskError>(()=>t.Route("group:g1",[],true)).Code);
+    }
+
+    [Fact]
+    public async Task ANewDestinationInAGroupNeedsANewChoice()
+    {
+        await using var one=new Endpoint("甲");
+        await using var two=new Endpoint("乙");
+        await using var t=await Desk(one,two);
+        void Save(string name,params string[] providers)=>t.Call("provider",new {action="group",group=new {id="g1",name,
+            sources=providers.Select(provider=>new {provider,model="m"})}},true);
+        Save("日常","one");
+        t.Route("group:g1",[],true);
+        Save("改名","one");
+        Assert.True(t.Snapshot().GetProperty("authorized").GetBoolean());
+        Save("改名","one","two");
+        Assert.False(t.Snapshot().GetProperty("authorized").GetBoolean());
+        Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>t.Send("不应静默发往新地址")).Code);
+        Assert.Empty(two.Seen);
+    }
+
+    [Fact]
+    public async Task EachConversationKeepsItsOwnModelAndNewOnesStartOnTheDefault()
+    {
+        await using var one=new Endpoint("甲");
+        await using var two=new Endpoint("乙");
+        await using var t=await Desk(one,two);
+        void Choose(string session,string model,string? effort)=>t.Call("route",new {session,
+            expected=t.Call("snapshot",new {session}).GetProperty("seq").GetInt64(),model,references=Array.Empty<long>(),
+            external=true,setReasoningEffort=true,reasoningEffort=effort},true);
+        Choose(t.Id,"one/m","high");
+        var next=Wire.Id();
+        t.Call("create",new {session=next});
+        var fresh=t.Call("snapshot",new {session=next});
+        Assert.Equal("one/m",fresh.GetProperty("model").GetString());
+        Assert.True(fresh.GetProperty("authorized").GetBoolean());
+        Assert.Equal("high",fresh.GetProperty("naming").GetProperty("effort").GetString());
+        Choose(next,"two/m",null);
+        Assert.Equal("one/m",t.Snapshot().GetProperty("model").GetString());
+        Assert.Equal("high",t.Snapshot().GetProperty("naming").GetProperty("effort").GetString());
+
+        // Changing only the level is not a hand-over: what was confirmed before stays.
+        var revision=t.Snapshot().GetProperty("revision").GetString();
+        Choose(t.Id,"one/m","low");
+        Assert.Equal(revision,t.Snapshot().GetProperty("revision").GetString());
+        t.Send("你好");
+        await t.Wait();
+        Assert.Contains("\"reasoning_effort\":\"low\"",Assert.Single(one.Seen));
+
+        // A hidden model is no longer offered; the conversation already on it goes on.
+        t.Call("provider",new {action="visibility",route="one",models=Array.Empty<string>()},true);
+        Assert.DoesNotContain(t.Call("handoff",new {session=t.Id},true).GetProperty("models").EnumerateArray(),
+            m=>m.GetProperty("id").GetString()=="one/m");
+        t.Send("继续");
+        await t.Wait();
+        Assert.Equal(2,one.Seen.Count);
+    }
+}

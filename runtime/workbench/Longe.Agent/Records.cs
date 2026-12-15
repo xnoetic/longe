@@ -94,7 +94,8 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     string? Code=null, DocumentFact? Document=null, string? Step=null, Usage? Usage=null,
     SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null,
     RequestInfo? Options=null, RequestTime? Timing=null, Branch? Origin=null, ProjectRelation[]? Links=null,
-    SkillStamp? Skill=null, MethodStamp? Method=null, MethodFact? Finding=null);
+    SkillStamp? Skill=null, MethodStamp? Method=null, MethodFact? Finding=null,
+    string? Effort=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -107,6 +108,8 @@ internal sealed class Conversation(string id)
     internal string Title { get; private set; } = "新会话";
     internal string Workspace { get; private set; } = "";
     internal string Model { get; private set; } = "";
+    /// <summary>Chosen with the model: a level, empty to follow the model, null in older records.</summary>
+    internal string? Effort { get; private set; }
     internal string? Project { get; private set; }
     internal bool Tutorial { get; private set; }
     internal Branch? Origin { get; private set; }
@@ -174,7 +177,11 @@ internal sealed class Conversation(string id)
             Workspace=note.Workspace;
             Project=note.Project ?? Project;
         }
-        if (note.Kind=="route") Model=note.Model ?? throw new DeskError("HISTORY_BROKEN");
+        if (note.Kind=="route")
+        {
+            Model=note.Model ?? throw new DeskError("HISTORY_BROKEN");
+            Effort=note.Effort;
+        }
         if (note.Kind=="draft" || note.Kind=="accepted" && note.DraftVersion==DraftVersion && Draft==note.Text)
         {
             Draft=note.Kind=="draft" ? note.Text : "";
