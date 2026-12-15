@@ -68,11 +68,16 @@ internal sealed class RailSettings(string home)
             var current=Read();
             if (input.Revision!=current.Revision) throw new HostError("STALE");
             if (!Valid(input)) throw new HostError("BAD_INPUT");
+            if (Same(input,current)) return current;
             var next=input with {Revision=current.Revision+1};
             DevelopmentProfile.Store(home,Name,next);
             return next;
         }
     }
+
+    private static bool Same(RailView a,RailView b) =>
+        a.Grouping==b.Grouping && a.Sorting==b.Sorting && a.Archive==b.Archive &&
+        a.Sessions.SequenceEqual(b.Sessions) && a.Projects.SequenceEqual(b.Projects);
 
     private static bool Valid(RailView view) =>
         view.Grouping is "project" or "tree" or "single" &&
