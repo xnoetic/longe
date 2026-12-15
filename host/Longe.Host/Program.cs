@@ -8,12 +8,33 @@ try
     var access = new LocalAccess(home, TimeProvider.System);
     await using var runtime = new HostRuntime();
     await runtime.StartAsync();
-    await using var center = new ApplicationCenter(home,runtime);
+    await using var center = new ApplicationCenter(home,runtime,new BuiltinServices(home));
     await center.StartAsync();
     await using var app = LocalServer.Create(access);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
     app.MapGet("/api/state", () => Results.Json(center.State()));
+    var settings=new ShellSettings(home);
+    app.MapGet("/api/preferences", () => Results.Json(settings.Read()));
+    app.MapPost("/api/preferences", (ShellPreferences input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(settings.Save(input));
+    });
+    app.MapGet("/api/catalogue", () => Results.Json(center.Catalogue()));
+    app.MapGet("/api/history/{key}", async (string key) =>
+        Results.Json(new { text=await center.ExportSessionsAsync(key) ?? throw new HostError("NO_DATA") }));
+    app.MapPost("/api/service",async (ServiceRequest call) => Results.Json(await center.InvokeAsync(call)));
+    app.MapPost("/api/authority",async (ServiceRequest call,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui" || call.Operation=="picker") throw new HostError("DENIED",403);
+        return Results.Json(await center.DecideAsync(call));
+    });
+    app.MapPost("/api/picker", (ServiceRequest call,HttpRequest request,CancellationToken token) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return ProjectPicker.ChooseAsync(center,call,token);
+    });
     app.MapGet("/api/receipt/{key}/{requestId}", (string key,string requestId) =>
         Results.Json(center.Find(key,requestId)));
     app.MapPost("/api/preview", (SignedBundle package) => Results.Json(center.Inspect(package)));

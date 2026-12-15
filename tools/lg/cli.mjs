@@ -1,4 +1,7 @@
 import { spawnSync } from 'node:child_process'
+import { meetingSeed } from './meeting.mjs'
+import { m3Ids, m3Seed } from './m3.mjs'
+import { liupeiSeed } from './liupei.mjs'
 import { connect, errors, Failure, root, status } from './client.mjs'
 import { checkHome, openApp, pack, reset, revision, seed, start, stop } from './local.mjs'
 
@@ -25,11 +28,18 @@ function tool(name, args) {
 async function run() {
   if (!allowed.has(cmd) || [...flags].some(x => !['--write','--open','--apps'].includes(x))) usage()
   if ((flags.has('--open') || flags.has('--apps')) && !['up','login'].includes(cmd)) usage()
+  const meeting = cmd === 'data' && values[0] === 'seed' && values[1] === 'meeting'
+  if (meeting && (values.length !== 3 || !/^(0|[1-9][0-9]{0,9})$/.test(values[2]) ||
+      Number(values[2]) > 0xffffffff)) usage()
+  const m3 = cmd === 'data' && values[0] === 'seed' && values[1] === 'm3'
+  if (m3 && (values.length !== 3 || !m3Ids().includes(values[2]))) usage()
+  const liupei = cmd === 'data' && values[0] === 'seed' && values[1] === 'liupei'
+  if (liupei && values.length !== 2) usage()
   const needsArg = ['api','code','why','data'].includes(cmd)
-  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== Number(needsArg)) usage()
+  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting || m3 ? 3 : liupei ? 2 : Number(needsArg))) usage()
   const [arg] = values
   if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','code NAME','why ACTION','login'],
-    change: ['up','login --open [--apps]','down','reset','data seed','pack DIRECTORY FILE','verify'], flag: '--write' })
+    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','pack DIRECTORY FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()
     return reply('OK', { code: arg, description: errors[arg] })
@@ -38,9 +48,11 @@ async function run() {
   if (cmd === 'data' && arg !== 'seed') usage()
   const mutating = ['up','down','reset','data','pack','verify'].includes(cmd) || flags.has('--open')
   if (mutating && !write) return reply('PREVIEW', { action: cmd, changed: false })
+  if (meeting) return reply('OK',meetingSeed(Number(values[2])))
+  if (m3) return reply('OK',m3Seed(values[2]))
+  if (liupei) return reply('OK',liupeiSeed())
   if (cmd === 'verify') {
-    // Submission and scheduling belong to ct. Only a worker executes this command.
-    if (!process.env.CALLTABLE_JOB_ID) throw new Failure('UNAVAILABLE', 3, { step: 'calltable' })
+    if (!['linux','darwin'].includes(process.platform)) throw new Failure('UNAVAILABLE', 3, { step: 'platform' })
     const run = spawnSync('bash',['build/verify.sh'],{ cwd: root, stdio: ['ignore', 2, 2] })
     if (run.status !== 0) throw new Failure('UNAVAILABLE', 1, { exit: run.status })
     return reply('OK', { gate: 'verified' })
@@ -66,14 +78,15 @@ async function run() {
   if (cmd === 'data') return reply('OK',seed())
   if (cmd === 'down') return reply('OK', await stop())
   if (cmd === 'reset') return reply('OK', await reset())
+  const entry = flags.has('--apps') ? '/apps' : '/apps?home'
   if (cmd === 'up') {
     const result = await start()
-    if (flags.has('--open')) await openApp('/apps', await connect())
+    if (flags.has('--open')) await openApp(entry, await connect())
     return reply('OK', result, 0, './lg login --open --write')
   }
   const session = await connect()
   if (cmd === 'login' && flags.has('--open'))
-    return reply('OK', await openApp('/apps', session))
+    return reply('OK', await openApp(entry, session))
   if (cmd === 'why') {
     const state = await session.api('/api/state')
     if (!['install','upgrade','disable','enable','restore','reinstall','uninstall'].includes(arg))

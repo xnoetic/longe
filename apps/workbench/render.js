@@ -1,0 +1,176 @@
+// S-17. Fixed line icons. All user, file and provider text stays in text nodes.
+const glyphs={
+  book:'M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14',
+  edit:'M13 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M17 3l4 4-10 10-5 1 1-5z',
+  panel:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M15 4v16m3-12v.5m0 3v.5',
+  more:'M5 12h.1M12 12h.1M19 12h.1',
+  clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
+  collapse:'M5 5h14v14H5zM8 12h8',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
+  down:'m6 9 6 6 6-6',up:'m6 15 6-6 6 6',right:'m9 6 6 6-6 6',close:'m6 6 12 12M6 18 18 6',
+  plus:'M5 12h14m-7-7v14',send:'M12 20V4m-7 7 7-7 7 7',stop:'M6 6h12v12H6z',
+  expand:'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
+  folder:'M2 7V5a1 1 0 0 1 1-1h6l2 3h9q2 0 2 2l-1 9q0 2-2 2H4q-2 0-2-2zm0 3h20',
+  agent:'M14 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0M6 8l-2 5m14-5 2 5M9 18h6M7 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0m14 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+  shield:'M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM12 8v4m0 3v.1',
+  paperclip:'m20 12-8 8a6 6 0 0 1-8-8L14 2a4 4 0 0 1 6 6L10 18a2 2 0 0 1-3-3l9-9',
+  copy:'M6 6h10v14H4V8q0-2 2-2m2-3h10q2 0 2 2v11',
+  fork:'M8 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M6 9v7m2 2a2 2 0 1 1-4 0 2 2 0 1 1 4 0M20 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0m-2 2q0 5-6 5t-6 4',
+  usage:'M19 6a7 3 0 1 1-14 0 7 3 0 1 1 14 0v12a7 3 0 0 1-14 0V6m0 6a7 3 0 0 0 14 0',
+  like:'M3 10h4v10H3zm4 0q5-5 5-8 4 0 2 7h5q2 0 1 4l-2 6q0 1-2 1H7',
+  file:'M6 3h8l5 5v13H5V3zM14 3v6h5M8 13h7m-7 4h6',
+  trace:'M4 6h7m3 0h5M7 12h10m-5 6h8M3 18h4',
+  design:'M4 6h10M4 12h7M4 18h10M17 9l3 3-3 3',
+  reins:'M4 6h6m4 0h6M4 12h16M4 18h6m4 0h6',
+  check:'m4 12 5 5L20 6',wrap:'M3 6h18M3 12h14a3 3 0 0 1 0 6h-6m2-3-3 3 3 3M3 18h3'
+}
+function symbol(name){
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  const path=document.createElementNS(svg.namespaceURI,'path')
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('aria-hidden','true')
+  svg.dataset.glyph=name
+  path.setAttribute('d',glyphs[name])
+  svg.append(path)
+  return svg
+}
+function button(label,action,cls,icon){
+  const b=node('button',null,cls)
+  b.type='button'
+  b.title=label
+  if(icon){
+    b.setAttribute('aria-label',label)
+    b.append(symbol(icon))
+  }else b.textContent=label
+  b.onclick=guard(action)
+  return b
+}
+let toastTimer
+function toast(text){
+  clearTimeout(toastTimer)
+  $('toast').textContent=text
+  $('toast').hidden=false
+  toastTimer=setTimeout(()=>{$('toast').hidden=true},2400)
+}
+function copyValue(value){
+  const text=node('textarea'),active=document.activeElement
+  text.value=value;text.className='clip'
+  document.body.append(text)
+  text.focus({preventScroll:true})
+  text.select()
+  let ok=false
+  try{ok=document.execCommand('copy')}catch{}
+  text.remove()
+  active?.focus({preventScroll:true})
+  if(ok)toast('已复制')
+  else{
+    const box=node('textarea',null,'manualCopy')
+    box.readOnly=true;box.value=value
+    modal('按 ⌘ C 或 Ctrl C 复制',[box],null)
+    box.select()
+  }
+}
+function tabs(section,choose){
+  section.onkeydown=e=>{
+    if(!['Home','End','ArrowLeft','ArrowRight'].includes(e.key))return
+    const all=[...section.querySelectorAll('[role=tab]')]
+    const i=all.indexOf(e.target)
+    if(i<0)return
+    e.preventDefault()
+    const next=e.key==='Home'?0:e.key==='End'?all.length-1:(i+(e.key==='ArrowRight'?1:-1)+all.length)%all.length
+    choose(all[next])
+    section.querySelectorAll('[role=tab]')[next]?.focus({preventScroll:true})
+  }
+}
+function selectTab(section,current){
+  for(const tab of section.querySelectorAll('[role=tab]')){
+    tab.tabIndex=tab===current?0:-1
+    tab.setAttribute('aria-selected',String(tab===current))
+  }
+}
+function pretty(value){return typeof value==='string'?value:JSON.stringify(value,null,2)}
+function elapsed(ms){
+  if(ms==null||!Number.isFinite(ms)||ms<0)return '未记录'
+  if(ms<1000)return Math.round(ms)+' 毫秒'
+  return (ms<60000?Number((ms/1000).toFixed(2))+' 秒':Math.floor(ms/60000)+' 分 '+Math.floor(ms%60000/1000)+' 秒')
+}
+function localTime(value,full=false){
+  if(!value)return '未记录'
+  const date=new Date(value)
+  if(!Number.isFinite(+date))return '未记录'
+  const hhmm=date.toLocaleTimeString('zh-CN',{hour12:false,hour:'2-digit',minute:'2-digit'})
+  return full?date.toLocaleDateString('zh-CN')+' '+hhmm+':'+String(date.getSeconds()).padStart(2,'0')+'.'+String(date.getMilliseconds()).padStart(3,'0'):hhmm
+}
+function pair(key,value){
+  const row=node('div',null,'pair')
+  row.append(node('span',key),node('span',value??'未记录'))
+  return row
+}
+function codeBlock(text,label='原文',wrap=true){
+  const box=node('section',null,'codebox'),bar=node('div',null,'row')
+  const pre=node('pre',text)
+  const toggle=button('自动换行',()=>{
+    pre.classList.toggle('wrapLines')
+    toggle.setAttribute('aria-pressed',String(pre.classList.contains('wrapLines')))
+  },null,'wrap')
+  toggle.setAttribute('aria-pressed',String(wrap))
+  pre.classList.toggle('wrapLines',wrap);pre.tabIndex=0
+  bar.append(node('small',label),toggle,button('复制'+label,()=>copyValue(text),null,'copy'))
+  box.append(bar,pre)
+  return box
+}
+
+// A deliberately small Markdown subset. No HTML, remote images or executable URLs.
+// Large responses remain plain text to cap time and node count on the UI thread.
+function markdown(source){
+  if(source.length>48000)return node('pre',source,'prose')
+  const box=node('div',null,'prose')
+  const lines=source.replaceAll('\r','').split('\n')
+  if(lines.length>900)return node('pre',source,'prose')
+  const tick=String.fromCharCode(96),fence=tick.repeat(3)
+  const inline=(target,text)=>{
+    let start=0,n=0
+    for(const m of text.matchAll(/\x60([^\x60\r\n]+)\x60|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~/g)){
+      if(++n>90)break
+      target.append(text.slice(start,m.index),node(m[1]?'code':m[2]?'strong':'s',m[1]||m[2]||m[3]))
+      start=m.index+m[0].length
+    }
+    target.append(text.slice(start))
+    return target
+  }
+  const columns=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(v=>v.trim())
+  let list,paragraph
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i]
+    if(!line.trim()){list=paragraph=null;continue}
+    if(line.startsWith(fence)){
+      const block=[]
+      while(++i<lines.length&&!lines[i].startsWith(fence))block.push(lines[i])
+      box.append(codeBlock(block.join('\n'),line.slice(3).trim().slice(0,24)||'代码',false))
+    }else if(line.includes('|')&&lines[i+1]?.includes('|')&&columns(lines[i+1]).every(c=>/^:?-{3,}:?$/.test(c))){
+      const frame=node('div',null,'tableFrame'),table=node('table')
+      const add=(txt,kind)=>{
+        const tr=node('tr')
+        for(const value of columns(txt).slice(0,32))tr.append(inline(node(kind),value))
+        table.append(tr)
+      }
+      add(line,'th');i++
+      while(lines[i+1]?.includes('|'))add(lines[++i],'td')
+      frame.append(table);frame.tabIndex=0;box.append(frame)
+    }else if(/^#{1,5}\s/.test(line)){
+      box.append(inline(node('h'+Math.min(5,line.indexOf(' ')+1)),line.slice(line.indexOf(' ')+1)))
+    }else if(/^(\s*[-+*]|\s*\d+\.)\s/.test(line)){
+      const tag=/^\s*\d/.test(line)?'ol':'ul'
+      if(list?.localName!==tag){list=node(tag);box.append(list)}
+      list.append(inline(node('li'),line.replace(/^\s*(?:[-+*]|\d+\.)\s+/,'')))
+      paragraph=null;continue
+    }else if(line.startsWith('> '))box.append(inline(node('blockquote'),line.slice(2)))
+    else{
+      if(!paragraph){paragraph=node('p');box.append(paragraph)}
+      else paragraph.append(node('br'))
+      inline(paragraph,line);list=null;continue
+    }
+    list=paragraph=null
+  }
+  return box
+}

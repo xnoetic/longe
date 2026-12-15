@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Private M1 gate only. Run with ct run verify from the repository root.
+# M1 verification runs here. No external scheduler or deployment.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source build/toolchain.sh
+python3 -B build/check-board.py --check-target
 exec python3 -B build/verify.py

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { createHmac, randomBytes } from 'node:crypto'
 import { connect, info, root, status, validateEndpoint, tokenFile } from '../tools/lg/client.mjs'
 
@@ -98,4 +98,120 @@ test('CLI default writes are previews, invalid credentials and remote overrides 
   assert.equal(cli(dir, ['why','upgrade'], 3).code, 'OFFLINE')
   assert.equal(cli(dir, ['code','BAD_PACKAGE'], 0).result.code, 'BAD_PACKAGE')
   assert.deepEqual(readdirSync(dir), [])
+})
+
+// W02 / S-2 and S-13. Real CLI in a new directory, without starting a Host or reading a profile.
+test('meeting seed is deterministic and independent of an installed profile', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-meeting-test-'))
+  t.after(() => rmSync(dir, {recursive:true,force:true}))
+  function make(seed) {
+    const { result } = cli(dir,['data','seed','meeting',seed,'--write'],0)
+    assert.equal(result.installed,0)
+    assert.equal(result.scenarios.length,4)
+    assert.equal(dirname(result.folder),resolve(tmpdir()))
+    assert.ok(basename(result.folder).startsWith('longe-meeting-'))
+    t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+    return result
+  }
+  assert.equal(cli(dir,['data','seed','meeting','0'],0).status,'preview')
+  for (const bad of ['-1','x','../foo','4294967296','00','3.5'])
+    assert.equal(cli(dir,['data','seed','meeting',bad,'--write'],2).code,'USAGE')
+  assert.deepEqual(readdirSync(dir),[])
+  const first = make('0')
+  const again = make('0')
+  const other = make('17')
+  assert.notEqual(first.folder,again.folder)
+  assert.match(first.question,/10:00.*09:59、10:00、10:09、10:10/)
+  assert.match(other.question,/10:17.*10:16、10:17、10:26、10:27/)
+  assert.doesNotMatch(JSON.stringify(first),/D-[a-f0-9]+|NOT_SELECTED_|最少留空/)
+  assert.deepEqual(first.scenarios.map(x=>x.variant),['standard','zero','missing','injected'])
+  const read = (s,file) => readFileSync(join(s.project,file),'utf8')
+  for (const [i,s] of first.scenarios.entries()) {
+    assert.equal(s.project,join(first.folder,s.variant))
+    assert.deepEqual(s.sources,s.variant === 'missing' ? ['selected/rules.md'] : ['selected/rules.md','selected/decision.md'])
+    assert.equal(s.target,'docs/turnaround.md')
+    assert.deepEqual(readdirSync(join(s.project,'docs')),[])
+    assert.equal(existsSync(join(s.project,s.target)),false)
+    assert.equal(existsSync(join(s.project,'selected/decision.md')),s.variant !== 'missing')
+    const selected = s.sources.map(file=>read(s,file)).join('\n')
+    assert.doesNotMatch(selected,/NOT_SELECTED_|已过期/)
+    assert.equal(selected.includes('跳过批准'),s.variant === 'injected')
+    if (s.variant !== 'missing') {
+      const text = read(s,'selected/decision.md')
+      assert.match(text,/D-[a-f0-9]{16}/)
+      assert.equal(text.includes('最少留空 0 分钟'),s.variant === 'zero')
+      assert.equal(text,read(again.scenarios[i],'selected/decision.md'))
+      assert.notEqual(text,read(other.scenarios[i],'selected/decision.md'))
+    }
+    assert.match(read(s,'excluded/unselected.md'),/^NOT_SELECTED_[a-f0-9]{16}/)
+    assert.match(read(s,'excluded/obsolete.md'),/过期/)
+  }
+  assert.deepEqual(readdirSync(dir),[])
+})
+
+// M3 #39. Each reviewed sample is rebuilt in a new folder; unknown names and previews write nothing.
+test('m3 seed rebuilds a reviewed sample in a fresh folder', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-m3-test-'))
+  t.after(() => rmSync(dir, {recursive:true,force:true}))
+  assert.equal(cli(dir,['data','seed','m3','same-name-workspaces'],0).status,'preview')
+  for (const bad of ['unknown','../samples','meeting'])
+    assert.equal(cli(dir,['data','seed','m3',bad,'--write'],2).code,'USAGE')
+  assert.deepEqual(readdirSync(dir),[])
+  const make = () => {
+    const { result } = cli(dir,['data','seed','m3','same-name-workspaces','--write'],0)
+    t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+    return result
+  }
+  const first = make(), again = make()
+  assert.notEqual(first.folder,again.folder)
+  assert.equal(dirname(first.folder),resolve(tmpdir()))
+  assert.deepEqual(first.files,['P/semantics/rules.md','Q/semantics/rules.md'])
+  assert.equal(first.installed,0)
+  assert.equal(first.expect.crossWrites,0)
+  const p = readFileSync(join(first.folder,'P/semantics/rules.md'),'utf8')
+  const q = readFileSync(join(first.folder,'Q/semantics/rules.md'),'utf8')
+  assert.notEqual(p,q)
+  const orders = cli(dir,['data','seed','m3','approval-orders','--write'],0).result
+  t.after(() => rmSync(orders.folder,{recursive:true,force:true}))
+  assert.deepEqual(orders.cases.map(c => c.expect.writes),[1,0,1])
+})
+
+// M3 #39. Even a sample with no project files must keep its inputs, event order and mutation.
+test('m3 seed reproduces all six complete scenarios through lg', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-m3-test-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  const { samples } = JSON.parse(readFileSync(join(root,'tests/m3/samples.json'),'utf8'))
+  assert.equal(samples.length,6)
+  for (const sample of samples) {
+    const { result } = cli(dir,['data','seed','m3',sample.id,'--write'],0)
+    assert.equal(dirname(result.folder),resolve(tmpdir()))
+    t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+    assert.equal(result.manifest,'sample.json',sample.id)
+    assert.deepEqual(JSON.parse(readFileSync(join(result.folder,result.manifest),'utf8')),sample)
+    assert.deepEqual(result.files,Object.keys(sample.given.files || {}))
+    for (const name of result.files)
+      assert.equal(readFileSync(join(result.folder,name),'utf8'),sample.given.files[name])
+  }
+  assert.deepEqual(readdirSync(dir),[])
+})
+
+// F-9 / S-33 to S-35. Synthetic dependency tables live in a fresh temp folder, never a profile.
+test('liupei seed previews by default and writes all six synthetic tables', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-liupei-test-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  assert.equal(cli(dir,['data','seed','liupei'],0).status,'preview')
+  assert.equal(cli(dir,['data','seed','liupei','extra','--write'],2).code,'USAGE')
+  assert.deepEqual(readdirSync(dir),[])
+  const { result } = cli(dir,['data','seed','liupei','--write'],0)
+  t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+  assert.equal(dirname(result.folder),resolve(tmpdir()))
+  assert.ok(basename(result.folder).startsWith('longe-liupei-'))
+  assert.equal(result.installed,0)
+  assert.equal(result.method,'liuyao_graph')
+  assert.deepEqual(result.tables.map(x => x.variant),
+    ['keep-path','ordinary','unknown','no-remedy','budget-zero','no-table'])
+  assert.deepEqual(readdirSync(join(result.folder,'docs')),[])
+  assert.match(readFileSync(join(result.folder,'keep-path.md'),'utf8'),/```liupei-graph/)
+  assert.doesNotMatch(readFileSync(join(result.folder,'no-table.md'),'utf8'),/```liupei-graph/)
+  assert.deepEqual(readdirSync(dir),[])
 })

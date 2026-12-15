@@ -61,13 +61,20 @@ document.querySelector('button').onclick = async () => {
     revision = result.revision
   } catch (error) {
     // 保留尚未保存的文字，让用户核对，不能静默覆盖。
-    document.querySelector('[role=status]').textContent = '保存失败，请先保留原文。'
+    document.querySelector('[role=status]').textContent = error.message === 'DENIED' ?
+      '保存失败，请保留原文并重新打开。' : '请先保留原文，再核对保存结果。'
   }
 }
 window.Longe.ready()
 ```
 
 Host 持有管理会话与应用调用凭据。应用页无权指定另一个应用、修改代次或执行管理命令。管理用户能单独导出自己的数据。停用、卸载、版本替换、进程重新启动后，旧调用一律重新校验。
+
+### 如何停止页面中的任务
+
+`window.Longe.signal` 是当前页面的 `AbortSignal`。可以在应用内用 `input.addEventListener('input', update, { signal: window.Longe.signal })` 管理监听。长任务还需监听 `abort` 并执行自己的清理。停用、卸载或切换版本后，管理页获知原实例失效时通知旧页面。重新打开会获得独立的信号。旧页面的输入仍可复制。试运行失败且原实例没有被替换时，不应停止原实例的任务。
+
+撤权在 Host 生效，不依赖页面响应。通知到达前在途的写入仍要在提交处核对权限。若终止通知先于保存回执送达，未返回的调用以 `AbortError` 结束。写入可能已经生效，先重新打开并核对已保存的内容。收到回执时也只确认提交的那一份文字。该通知没有跨应用访问、后台常驻或强制停止任意脚本的能力。可见[验收应用](../tests/applications/observer/observer.html)。
 
 ## 用户怎样带走数据
 

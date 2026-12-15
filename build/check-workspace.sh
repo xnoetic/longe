@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source build/toolchain.sh
+python3 -B build/check-board.py --check-target
 node tools/package/workbench.mjs --check
 node --test --test-reporter=junit --test-reporter-destination="$report/lg.xml" tests/lg.test.mjs || {
   head -c 4000 "$report/lg.xml" >&2
@@ -31,4 +32,4 @@ node --test --test-reporter=junit --test-reporter-destination="$report/docs-brow
   exit 1
 }
 python3 build/check-results.py lg.xml docs.json docs-tests.xml docs-browser.xml board.json
-echo 'XP private workspace checks passed'
+echo 'XP workspace checks passed'

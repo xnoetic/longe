@@ -61,8 +61,10 @@ public class ConsoleCrossEndDispatchTests
             var contained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var subscription = context.On("demo/fail", () =>
             {
-                Interlocked.Increment(ref later);
-                contained.TrySetResult();
+                if (Interlocked.Increment(ref later) == 2)
+                {
+                    contained.TrySetResult();
+                }
             });
             using var http = new HttpClient();
 
@@ -85,7 +87,6 @@ public class ConsoleCrossEndDispatchTests
                 parallel.GetProperty("fault").GetString());
             Assert.Equal(1, Volatile.Read(ref later));
 
-            contained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var notified = await Dispatch(http, url, "contained");
             Assert.Equal(JsonValueKind.Null, notified.GetProperty("fault").ValueKind);
             Assert.False(notified.GetProperty("settled").GetBoolean());

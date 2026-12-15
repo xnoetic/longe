@@ -1283,9 +1283,11 @@ public class DynamicPackageRegistryTests
             FiberStatusFact? failed = null;
             using var listener = harness.Context.On<FiberStatusFact>(FiberLifecycleEvents.Status,
                 fact => { if (fact.FiberId == handle!.FiberId && fact.Phase == FiberPhase.Failed) failed = fact; });
+            var retraction = ExpectPublicationAsync(harness.Registry,
+                cleanupFails ? DynamicPackagePhase.Faulted : DynamicPackagePhase.Failed);
             var gate = harness.Context.Provide<IDynamicActivationGate>(new ActivationGate());
             await Assert.ThrowsAnyAsync<Exception>(() => gate.Completion);
-            await WaitForStateAsync(harness.Registry, cleanupFails ? DynamicPackagePhase.Faulted : DynamicPackagePhase.Failed);
+            var withdrawn = await retraction;
             Assert.NotNull(failed);
             Assert.NotNull(failed.Correlation);
             var incident = Assert.Single(supervisor.Snapshot().Incidents);
@@ -1293,7 +1295,7 @@ public class DynamicPackageRegistryTests
             Assert.Equal(handle!.FiberId, incident.FiberId);
             Assert.Equal("probe", incident.PackageId);
             Assert.Equal(cleanupFails ? LifecycleSeverity.Faulted : LifecycleSeverity.Degraded, incident.Severity);
-            Assert.False(harness.Publications[^1].Published);
+            Assert.False(withdrawn.Published);
         }
         finally
         {
@@ -1453,21 +1455,23 @@ public class DynamicPackageRegistryTests
         await harness.Registry.RunAsync("probe");
         Assert.Equal(DynamicPackagePhase.Pending, Assert.Single(harness.Registry.List()).Phase);
         Assert.False(Assert.Single(harness.Publications).Published);
+        var activation = ExpectPublicationAsync(harness.Registry, DynamicPackagePhase.Active);
         var gate = harness.Context.Provide<IDynamicActivationGate>(new ActivationGate());
         await gate.Completion;
         Assert.True(harness.Handles["probe"].TryGetTarget(out var handle));
         await handle.AwaitSettledAsync();
-        await WaitForStateAsync(harness.Registry, DynamicPackagePhase.Active);
+        var published = await activation;
 
-        Assert.True(harness.Publications[^1].Published);
-        Assert.Equal(1, harness.Publications[^1].Version);
+        Assert.True(published.Published);
+        Assert.Equal(1, published.Version);
         Assert.Equal(DynamicPackagePhase.Active, Assert.Single(harness.Registry.List()).Phase);
 
+        var retraction = ExpectPublicationAsync(harness.Registry, DynamicPackagePhase.Pending);
         await gate.DisposeAsync();
-        await WaitForStateAsync(harness.Registry, DynamicPackagePhase.Pending);
+        var withdrawn = await retraction;
 
-        Assert.False(harness.Publications[^1].Published);
-        Assert.Equal(1, harness.Publications[^1].Version);
+        Assert.False(withdrawn.Published);
+        Assert.Equal(1, withdrawn.Version);
     }
 
     [Fact]
@@ -1479,12 +1483,14 @@ public class DynamicPackageRegistryTests
         await harness.Registry.RunAsync("probe");
         Assert.True(harness.Handles["probe"].TryGetTarget(out var handle));
 
+        var activation = ExpectPublicationAsync(harness.Registry, DynamicPackagePhase.Active);
         var gate = harness.Context.Provide<IDynamicActivationGate>(new ActivationGate());
         await gate.Completion;
         await handle.AwaitSettledAsync();
-        await WaitForStateAsync(harness.Registry, DynamicPackagePhase.Active);
+        await activation;
 
         var failure = new InvalidOperationException("deferred boom");
+        var retraction = ExpectPublicationAsync(harness.Registry, DynamicPackagePhase.Failed);
         await harness.Context.Events.EmitAsync(
             FiberLifecycleEvents.Status,
             new FiberStatusFact
@@ -1495,12 +1501,12 @@ public class DynamicPackageRegistryTests
                 Phase = FiberPhase.Failed,
                 Failure = failure,
             });
-        await WaitForStateAsync(harness.Registry, DynamicPackagePhase.Failed);
+        var withdrawn = await retraction;
 
         var state = Assert.Single(harness.Registry.List());
         Assert.False(state.Running);
         Assert.Equal("deferred boom", state.LastFailure?.Message);
-        Assert.False(harness.Publications[^1].Published);
+        Assert.False(withdrawn.Published);
     }
 
     [Fact]
@@ -1512,15 +1518,17 @@ public class DynamicPackageRegistryTests
         await harness.Registry.RunAsync("probe");
         Assert.True(harness.Handles["probe"].TryGetTarget(out var handle));
 
+        var activation = ExpectPublicationAsync(harness.Registry, DynamicPackagePhase.Active);
         var gate = harness.Context.Provide<IDynamicActivationGate>(new ActivationGate());
         await gate.Completion;
         await handle.AwaitSettledAsync();
-        await WaitForStateAsync(harness.Registry, DynamicPackagePhase.Active);
+        await activation;
 
         var failure = new PluginApplyException(
             new ActivationGateProvider(),
             new InvalidOperationException("deferred cleanup boom"),
             cleanupFailed: true);
+        var retraction = ExpectPublicationAsync(harness.Registry, DynamicPackagePhase.Faulted);
         await harness.Context.Events.EmitAsync(
             FiberLifecycleEvents.Status,
             new FiberStatusFact
@@ -1531,12 +1539,12 @@ public class DynamicPackageRegistryTests
                 Phase = FiberPhase.Failed,
                 Failure = failure,
             });
-        await WaitForStateAsync(harness.Registry, DynamicPackagePhase.Faulted);
+        var withdrawn = await retraction;
 
         var state = Assert.Single(harness.Registry.List());
         Assert.False(state.Running);
         Assert.Contains("deferred cleanup boom", state.LastFailure?.Message, StringComparison.Ordinal);
-        Assert.False(harness.Publications[^1].Published);
+        Assert.False(withdrawn.Published);
     }
 
     [Fact]
@@ -1559,17 +1567,18 @@ public class DynamicPackageRegistryTests
         Assert.False(harness.Publications[^1].Published);
         Assert.Equal(ClientSource, harness.Publications[^1].ClientSource);
 
+        var activation = ExpectPublicationAsync(harness.Registry, DynamicPackagePhase.Active);
         var gate = harness.Context.Provide<IDynamicActivationGate>(new ActivationGate());
         await gate.Completion;
         Assert.True(harness.Handles["probe"].TryGetTarget(out var handle));
         await handle.AwaitSettledAsync();
-        await WaitForStateAsync(harness.Registry, DynamicPackagePhase.Active);
+        var published = await activation;
 
         var active = Assert.Single(harness.Registry.List());
         Assert.True(active.Running);
         Assert.NotNull(active.LastFailure);
-        Assert.True(harness.Publications[^1].Published);
-        Assert.Equal(ClientSource, harness.Publications[^1].ClientSource);
+        Assert.True(published.Published);
+        Assert.Equal(ClientSource, published.ClientSource);
     }
 
     [Fact]
@@ -1652,24 +1661,35 @@ public class DynamicPackageRegistryTests
             => context.Provide<IDynamicActivationGate>(new ActivationGate());
     }
 
-    private static async ValueTask WaitForStateAsync(
-        DynamicPackageRegistry registry,
-        DynamicPackagePhase expected,
-        IReadOnlyList<FiberStatusFact>? facts = null)
+    // S-5 / A-33. The registry publishes its snapshot before notifying the client.
+    // Subscribe before triggering a transition. A previous receipt cannot satisfy this wait.
+    private static async Task<DynamicPackagePublication> ExpectPublicationAsync(
+        DynamicPackageRegistry registry, DynamicPackagePhase expected)
     {
-        for (var attempt = 0; attempt < 100; attempt++)
+        var next = new TaskCompletionSource<DynamicPackagePublication>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        ValueTask Capture(DynamicPackagePublication publication)
         {
-            if (Assert.Single(registry.List()).Phase == expected)
-            {
-                return;
-            }
-
-            await Task.Delay(10);
+            next.TrySetResult(publication);
+            return ValueTask.CompletedTask;
         }
 
-        Assert.Fail(
-            $"Expected {expected}, observed {Assert.Single(registry.List()).Phase}; "
-            + $"facts: {string.Join(", ", facts?.Select(item => $"{item.FiberId}:{item.Generation}:{item.Phase}") ?? [])}");
+        registry.PublicationChanged += Capture;
+        try
+        {
+            var publication = await next.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var state = Assert.Single(registry.List());
+            Assert.Equal(expected, state.Phase);
+            Assert.Equal(state.PluginId, publication.PluginId);
+            Assert.Equal(state.CurrentVersion, publication.Version);
+            Assert.Equal(state.RunId, publication.RunId);
+            Assert.Equal(expected == DynamicPackagePhase.Active, publication.Published);
+            return publication;
+        }
+        finally
+        {
+            registry.PublicationChanged -= Capture;
+        }
     }
 
     [Fact]

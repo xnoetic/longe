@@ -1,0 +1,179 @@
+{
+  "A01": {
+    "input": {
+      "initial": "practice",
+      "next": "practice-alt"
+    },
+    "facts": {
+      "first": "practice-alt",
+      "second": "practice"
+    }
+  },
+  "A02": {
+    "input": {
+      "empty": "  \n ",
+      "draft": "第一条",
+      "next": "第二条"
+    },
+    "facts": {
+      "emptyAccepted": false,
+      "accepted": 1,
+      "nextPreserved": true
+    }
+  },
+  "A03": {
+    "input": {
+      "question": "读取材料",
+      "ids": [
+        "r-1"
+      ],
+      "tool": "read_material"
+    },
+    "facts": {
+      "requests": 2,
+      "tools": 1,
+      "results": 1,
+      "final": 1
+    }
+  },
+  "A04": {
+    "input": {
+      "tool": "propose_document",
+      "open": false
+    },
+    "facts": {
+      "accepted": false,
+      "decisions": 0
+    }
+  },
+  "A05": {
+    "input": {
+      "question": "各取一条依据",
+      "ids": [
+        "left",
+        "right"
+      ],
+      "tool": "read_material"
+    },
+    "facts": {
+      "calls": [
+        "left",
+        "right"
+      ],
+      "results": [
+        "left",
+        "right"
+      ]
+    }
+  },
+  "A06": {
+    "input": {
+      "marker": "selected-context-204",
+      "question": "请核对依据"
+    },
+    "facts": {
+      "admitted": true,
+      "retired": true
+    }
+  },
+  "A07": {
+    "input": {
+      "call": "r-1",
+      "tool": "read_material"
+    },
+    "facts": {
+      "afterCall": false,
+      "afterResult": true
+    }
+  },
+  "A08": {
+    "input": {
+      "text": "分片🧭边界",
+      "chunk": 1
+    },
+    "facts": {
+      "reassembled": true,
+      "committed": 1,
+      "eofRejected": true
+    }
+  },
+  "A09": {
+    "input": {
+      "question": "在空闲停止后正常提问"
+    },
+    "facts": {
+      "requests": 1,
+      "completed": true
+    }
+  },
+  "A10": {
+    "input": {
+      "question": "在发出请求的瞬间记下状态"
+    },
+    "facts": {
+      "recordedBeforeDispatch": true,
+      "requests": 1
+    }
+  },
+  "A11": {
+    "input": {
+      "started": "started",
+      "pending": "pending",
+      "tool": "read_material"
+    },
+    "facts": {
+      "started": "TOOL_OUTCOME_UNKNOWN",
+      "pending": "TOOL_NOT_STARTED",
+      "duplicate": 0
+    }
+  },
+  "A12": {
+    "input": {
+      "mode": "normal"
+    },
+    "facts": {
+      "retry": [
+        "EMPTY_RESPONSE",
+        "INVALID_TOOL_ARGUMENTS",
+        "RATE_LIMIT",
+        "SERVER",
+        "TIMEOUT",
+        "TRANSPORT"
+      ],
+      "delays": [
+        500,
+        1000,
+        2000,
+        4000,
+        8000
+      ],
+      "retries": 5,
+      "maximum": 10000
+    }
+  },
+  "A13": {
+    "input": {
+      "valid": "healthy-local-only",
+      "bad": "broken"
+    },
+    "facts": {
+      "healthy": true,
+      "failedViewPublished": false
+    }
+  },
+  "A14": {
+    "input": {
+      "order": [
+        "read_material",
+        "propose_document"
+      ],
+      "question": "核对当前工具"
+    },
+    "facts": {
+      "tools": [
+        "read_material",
+        "propose_document"
+      ]
+    }
+  }
+}

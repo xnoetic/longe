@@ -1,0 +1,62 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Longe.Agent;
+using Longe.Core;
+using Longe.LocalStorage;
+using Longe.PluginArtifacts;
+
+// Development fixture only. The private part exists only in this process. Recreating a
+// fixture changes its publisher, so ordinary builds verify the existing archive instead.
+const string file="apps/development-catalog.json";
+const string folder="apps/workbench";
+// D-28. Keep sources reviewable and deliver exactly the same two signed files.
+// Only named local modules are allowed. No runtime loader or extra sandbox origin.
+var source=await PluginArtifactArchive.ReadDirectoryAsync(folder);
+string[] modules=["workbench.css","trajectory.css","liupei.css","render.js","projection.js","trajectory.js",
+    "conversation.js","navigation.js","controls.js","skills.js","liupei.js","workbench.js"];
+var html=source.ReadText("index.html");
+if (source.Paths.Count!=modules.Length+2) throw new InvalidDataException("Unexpected workbench source.");
+foreach (var name in modules)
+{
+    var marker="/* @"+name+" */";
+    var module=source.ReadText(name);
+    if (html.Split(marker,StringSplitOptions.None).Length!=2 ||
+        module.Contains("</script",StringComparison.OrdinalIgnoreCase) ||
+        module.Contains("</style",StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Invalid inline module: "+name);
+    html=html.Replace(marker,module,StringComparison.Ordinal);
+}
+var snapshot=LocalContentSnapshot.FromFiles(new Dictionary<string,byte[]>
+{
+    [PluginArtifactArchive.ManifestPath]=source.ReadBytes(PluginArtifactArchive.ManifestPath),
+    ["index.html"]=Encoding.UTF8.GetBytes(html)
+});
+var manifest=snapshot.ReadText(PluginArtifactArchive.ManifestPath);
+var editor=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes("runtime/workbench/Longe.Agent/DocumentService.cs")));
+var descriptor=Encoding.UTF8.GetBytes("documents@1/"+editor);
+if (args is ["--write"] || args is ["--write","--rotate-development-fixture"])
+{
+    if (File.Exists(file) && args.Length<2) throw new InvalidOperationException("A new fixture changes the development publisher.");
+    using var signer=ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    byte[] Sign(byte[] value)=>signer.SignData(value,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+    var bytes=PluginArtifactArchive.Encode(snapshot);
+    var bundle=new SignedBundle(manifest,Convert.ToBase64String(Sign(bytes)),Archive:Convert.ToBase64String(bytes));
+    var publicKey=signer.ExportSubjectPublicKeyInfo();
+    var package=VerifiedPackage.Inspect(bundle,publicKey);
+    var built=new Distribution(publicKey,bundle,editor,Sign(descriptor),Sign(AgentDesk.BundledSkillDescriptor(package.Digest)));
+    File.WriteAllText(file,JsonSerializer.Serialize(built,DevelopmentProfile.Json)+"\n");
+}
+else if (args.Length!=0) throw new ArgumentException("Expected a verification or an explicit development fixture update.");
+var expected=JsonSerializer.Deserialize<Distribution>(File.ReadAllBytes(file),DevelopmentProfile.Json)!;
+var actual=VerifiedPackage.Inspect(expected.Bundle,expected.PublicKey);
+using var verifier=ECDsa.Create();
+verifier.ImportSubjectPublicKeyInfo(expected.PublicKey,out _);
+if (expected.Bundle.Manifest!=manifest || actual.Html!=snapshot.ReadText(actual.Application!.Entry) ||
+    expected.Editor!=editor || !verifier.VerifyData(descriptor,expected.EditorSignature,HashAlgorithmName.SHA256,
+    DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) throw new InvalidDataException("Stale bundled application or editor.");
+if (expected.SkillsSignature==null || !verifier.VerifyData(AgentDesk.BundledSkillDescriptor(actual.Digest),
+    expected.SkillsSignature,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+    throw new InvalidDataException("Stale bundled skills.");
+Console.WriteLine("Verified bundled application, skills and document service");
+internal sealed record Distribution(byte[] PublicKey,SignedBundle Bundle,string Editor,byte[] EditorSignature,byte[] SkillsSignature);

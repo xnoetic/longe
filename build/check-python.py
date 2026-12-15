@@ -1,4 +1,4 @@
-"""Run an explicit unittest suite. A missing or skipped test fails the private gate."""
+"""Run an explicit unittest suite. A missing or skipped test fails the local gate."""
 import json
 import os
 import sys

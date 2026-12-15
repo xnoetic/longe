@@ -1,0 +1,858 @@
+{
+  "version": 1,
+  "longe": "785d23edd53008db8ce755d9ff8e8c5e646aa831",
+  "legacy": "7d9f6a6c78c72ac2d0db4843995c2861809e18a4",
+  "legacyBehavior": "39163dd30f703a79079e2d2446545cff3c453738",
+  "dsh": "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
+  "tag": "dsh-v0.3.0-rc.1",
+  "roots": [
+    "Longe.Core.Contracts",
+    "Longe.Core.Session",
+    "Longe.Session.Persistence",
+    "Longe.Session.Persistence.Coordinator",
+    "Longe.Session.Persistence.Jsonl",
+    "Longe.Session.Checkpoint",
+    "Longe.Session.Projection.Runtime",
+    "Longe.Core.AgentLoop",
+    "Longe.Core.Agent",
+    "Longe.Core.Tools",
+    "Longe.Interaction",
+    "Longe.Fs.Local",
+    "Longe.Fs.Tools",
+    "Longe.Fs.Patch",
+    "Longe.Workspace",
+    "Longe.Session.WorkingDirectory",
+    "Longe.Compaction",
+    "Longe.Llm.Providers"
+  ],
+  "webRoots": [
+    "client/ui-approval",
+    "client/ui-conversation",
+    "client/ui-model-selection",
+    "api/session-controller"
+  ],
+  "existing": [
+    "Cordis",
+    "Cordis.Loader",
+    "Longe.LocalStorage"
+  ],
+  "indirect": {
+    "Longe.AgentContext": "W08、W09 只取计量接口，重做摘要预算与撤权测试。",
+    "Longe.Artifacts": "延后产物服务。W04 改用可核查的用户记录与导出测试。",
+    "Longe.Attachment": "延后附件和图片。W06 只测已选文本和拒绝分支。",
+    "Longe.Authorization.Contracts": "W03 按宿主能力重绑。用跨代、跨应用拒绝替代旧角色断言。",
+    "Longe.Compaction.Definitions": "W09 提取压缩片段和预算约束，保留工具配对反例。",
+    "Longe.Composition": "丢弃旧组合根。W03 在宿主作用域测试装配和回收。",
+    "Longe.Credentials": "W03、W10 只传安全引用。重写替换、清除、不可用测试。",
+    "Longe.Fs": "W06、W07 拆成材料与目标引用，保留链接和替换测试。",
+    "Longe.Http": "W10 只保留协议分类，重测目的地、重定向、取消与用量。",
+    "Longe.Identity": "W03 重绑本机用户和签名身份，不复用旧账号断言。",
+    "Longe.Interaction.Abstractions": "W07 保留决定结构。测试首个持久决定与关闭不批准。",
+    "Longe.Llm": "W08、W10 提取流、工具与错误合同，使用假服务对照。",
+    "Longe.Llm.DeepSeek.Extensions": "延后厂商扩展。W10 测不支持能力在发送前被拒。",
+    "Longe.Protocols": "W03、W08 仅保留已声明消息，重写未知消息拒绝测试。",
+    "Longe.Sandbox": "不开放任意执行。W03、W06 改验受信文件与应用隔离。",
+    "Longe.Session.Projection": "W04 只取序号和单键恢复语义。替换 SQL 专属断言。",
+    "Longe.Session.WorkingDirectory.Contracts": "W06 用选择器引用取代绝对路径，重测目录替换。",
+    "Longe.Settings": "W03、W05 重做可信连接设置，不读项目密钥。",
+    "Longe.Spill": "延后磁盘溢出。W09 测有界裁剪及超限停止。",
+    "Longe.Storage": "不迁入 SQLite。W04 改验日志损坏与冷重放。",
+    "Longe.Storage.Gc.Contracts": "延后旧 GC。W04 只验用户原件和导出保留。",
+    "Longe.Subprocess": "不迁入外部进程。W08 测工具集合不含命令执行。",
+    "Longe.Workspace.Contracts": "W06 提取工作区与材料标识。重测跨目录混用。"
+  },
+  "legacyFiles": {
+    "AGENTS.md": "36401de1ceff656005ca7e05c4dd059ce6545c85",
+    "LICENSE": "530dd687881d4536e0265c3e23a43725e5b057e6",
+    "README.md": "f047036cfa5a1b8aff370d8cfde83053e97147f2",
+    "THIRD_PARTY_NOTICES.md": "23632b796425dbf44ac5f1984127b2ade726fba1",
+    "extensions/longe-bundle-agent-workspace/longe-plugin.json": "332a1db531bdaaf246bf27caf484182c4da3c52d",
+    "extensions/longe-bundle-agent-workspace/profile/agent-workspace.patch.yml": "75e102cd6148dd6eadb0483c3afa2bff95b30b0b",
+    "src/Longe.AgentContext/TokenMeter.cs": "d6a3d35fb894b6df8c2e9511ef9cddcd28797fde",
+    "src/Longe.Compaction/CompactionPlugin.cs": "2868bce71bf1037dd846f995de6237f78d27282c",
+    "src/Longe.Compaction/CompactionService.cs": "501a7beff5fb5f44ec74b212e32f307125dc30e9",
+    "src/Longe.Compaction/Longe.Compaction.csproj": "2d081ff44e0f40e09204872935b87a40cbad7d3a",
+    "src/Longe.Core.Agent/AgentRegistry.cs": "68d8131e2e18ae40265ed81eec9d802b2bca155d",
+    "src/Longe.Core.Agent/Inbox.cs": "7af54cecc6b3e2080aedb9470fd5687a3c9462b6",
+    "src/Longe.Core.AgentLoop/Agent.Request.cs": "10f20754032ae9e0d830bb9510886961a21a4c0d",
+    "src/Longe.Core.AgentLoop/Agent.cs": "7f40c18997c40d95137da5b74c122c0c1d4cc257",
+    "src/Longe.Core.AgentLoop/AgentLoopPlugin.cs": "6472e55e9b776cef9aeee8cba067fb2227d0ed2a",
+    "src/Longe.Core.AgentLoop/AgentModelSelection.cs": "1f609a6e6a9213d0a502e7b9a7e54c732fb104b5",
+    "src/Longe.Core.AgentLoop/AgentPipelineStream.cs": "7af8a1473ba00787281890941b6206d5d28d4de6",
+    "src/Longe.Core.AgentLoop/AssistantBlockAssembly.cs": "9a2f4b6ff2533f302f3867a1a385ba1f0a76deec",
+    "src/Longe.Core.AgentLoop/Longe.Core.AgentLoop.csproj": "cc8683cfea79025cac7b7ecceca70605439bf095",
+    "src/Longe.Core.AgentLoop/SystemPromptProjection.Sections.cs": "16b587e9041f3c1cae7181dfdfd7d66daf2c6567",
+    "src/Longe.Core.Contracts/SessionHeader.cs": "e360218613b770122798c40c89d7731190f4c0f0",
+    "src/Longe.Core.Contracts/SessionPositionJson.cs": "cda9caa99d1bfdecb5dd2c1458eb753e78fb9bd9",
+    "src/Longe.Core.Contracts/SessionSeq.cs": "9f2618c5cd3fcd5c83c652650b96e40740740b98",
+    "src/Longe.Core.Contracts/SessionSeqCursor.cs": "6112b6b3d7c60d1da8e0d9049f5b529260b63dea",
+    "src/Longe.Core.Contracts/SurrogateSafeClip.cs": "6f9629a44857dccbcc65e22f244044c0897723b2",
+    "src/Longe.Core.Contracts/ToolCallRecovery.cs": "5190410833751e330f06fc5ed71dd464a67f241a",
+    "src/Longe.Core.Session/SessionEventLog.cs": "80da6a0d52a77ce06cacec01490d6cb842205df4",
+    "src/Longe.Core.SystemPrompt/SystemPromptRegistry.cs": "eaddee41b485db92e98ba0b053cd669a4a4c0fcc",
+    "src/Longe.Core.Tools/ToolRegistry.cs": "9cb2727bcd1d83e426bdced85832bbbb92d6d921",
+    "src/Longe.Fs.Local/LocalFileSystem.Write.cs": "7a02d0c89158b0303ae7730c8f93ffd40cd9aa51",
+    "src/Longe.Fs.Patch/LICENSE": "831895630e29cb060bf5efcd2895e5f7922ee700",
+    "src/Longe.Fs.Patch/PatchApplier.cs": "ecd3c10e4e15be0568a357aeccb19aada73917f1",
+    "src/Longe.Fs.Patch/PatchParser.cs": "8410c6e574b3cca6a1a3eaa23320a9552422f2ae",
+    "src/Longe.Fs.Patch/PatchTypes.cs": "302fdbe3fd989e84d8777b2cb861509a084b18b0",
+    "src/Longe.Fs.Search/SearchToolsPlugin.cs": "36f6fd37f1b8c3da6580ee02303a978593a9422e",
+    "src/Longe.Fs.Tools/ApplyPatchTool.cs": "b4933ed71b365dfd633a16085611f0c4d510de8e",
+    "src/Longe.Fs.Tools/FsToolsPlugin.cs": "60e73c0869c3699b9541a6198084c0e3ca4d85c6",
+    "src/Longe.Fs.Tools/ToolWorkingDirectory.cs": "84dcce21a77c948881e8b7fff94ab04098324651",
+    "src/Longe.Interaction/ApprovalService.cs": "1d4d6834c3df6c5ae5e49a61fb987095840cefb0",
+    "src/Longe.Llm.Providers/ChatCompletionsWire.cs": "e644fb1295699b702de1172bafedde08bc64728f",
+    "src/Longe.Llm.Providers/RetryPolicy.cs": "76121cf360648145d7ecfaa0a0cc6faf388703e6",
+    "src/Longe.Llm.Providers/StreamCompletion.cs": "09d33fca6b4c827ca3824b11003a21bd10bd0ab6",
+    "src/Longe.Llm.Providers/WireCommon.cs": "c0f3bdbd44791877d3aefe922319fd05661765b6",
+    "src/Longe.LocalStorage/AtomicFile.cs": "2adcd56d7f171c2d1babca33c2463047239d5e88",
+    "src/Longe.Orchestration/PlanMode.cs": "8c20a7e139bfb5e6bb0e6c239f0db61c35a5750c",
+    "src/Longe.Session.Checkpoint/SessionCheckpointPolicyPlugin.cs": "0f90793fc37a52344df8ae15daad9c626034dc16",
+    "src/Longe.Session.Persistence.Coordinator/InterruptedTurnRepair.cs": "aa7a98eb85bf0f081b78b961beaac2367fb93976",
+    "src/Longe.Session.Persistence.Coordinator/SessionPersistenceCoordinator.cs": "3b649e228efc729fa761ea6df29acbbddd9309c5",
+    "src/Longe.Session.Persistence.Coordinator/SessionWriteBehind.cs": "693722cf88d5b0eb9ca3f4565f08ace0378b54fb",
+    "src/Longe.Session.Persistence.Jsonl/JsonlSessionEventStore.cs": "fa0d7cc3092b0f4ed04e47a016cc41b6824bd7ee",
+    "src/Longe.Session.Persistence.Jsonl/Longe.Session.Persistence.Jsonl.csproj": "d27da0c126bc5da94b9abdbff1357ae60ab9f7e4",
+    "src/Longe.Session.Persistence/ISessionEventStore.cs": "c8be9591373e990bb8fd0c4e34087bf58c5d944a",
+    "src/Longe.Session.Projection.Runtime/SessionProjectionRegistry.cs": "60b222503215dd0c7d0ccc83ebf34ee44f9353f4",
+    "src/Longe.Session.WorkingDirectory/WorkingDirectoryService.cs": "f6f6fee5fe1ca1c71d7a9e48bf6f1b984aad28c8",
+    "src/Longe.Workspace/WorkspaceRegistryService.cs": "87363542855259289777732e44764c1a4c82df39",
+    "tests/Longe.Compaction.Tests/CompactionModelSwitchTests.cs": "d2638b00147fc02d52006357c4fe855f26282832",
+    "tests/Longe.Compaction.Tests/CompactionReplaceRangeTests.cs": "ba45af40c99ec3f2d02048f14ba1248269e93d3d",
+    "tests/Longe.Core.AgentLoop.Tests/AgentLoopTests.cs": "fc4ecd1e957c5915d439821e778611399376a4f5",
+    "tests/Longe.Core.AgentLoop.Tests/AgentRecoveryAndCancelTests.cs": "d86d50303e0fc4d9dceeac53055a63b9f0882c5e",
+    "tests/Longe.Core.AgentLoop.Tests/AgentStreamBudgetTests.cs": "8ad4a276cefb9fb84615544470d407cc49b375e2",
+    "tests/Longe.Core.AgentLoop.Tests/FailedStepToolRecoveryTests.cs": "9f2a3bb51d00bca1bfc1fcded91b3354f0bf4256",
+    "tests/Longe.Core.AgentLoop.Tests/Longe.Core.AgentLoop.Tests.csproj": "0385ab516a49d9deb67d3f6e05d97efa341db796",
+    "tests/Longe.Core.AgentLoop.Tests/ModelSwitchNoticeTests.cs": "554655ad96895ecc091f71b08a42ab9aa04b3994",
+    "tests/Longe.Core.AgentLoop.Tests/PublicationTransactionTests.cs": "5e0ec9c44f4f23de3d897fd5e34d8c9bed3cb1ec",
+    "tests/Longe.Core.AgentLoop.Tests/SectionAdmissionTests.cs": "c334d9fa924c52714ce3b2606d480f011886fb84",
+    "tests/Longe.Core.Session.Tests/SurrogateSafeClipTests.cs": "0262394af176473fd97dc3690648532b081cf66a",
+    "tests/Longe.Core.Tools.Tests/ToolCatalogLeaseAndBatchPublicationTests.cs": "ab668a8724edb0228f0ccaecb5af8bcd2e144e53",
+    "tests/Longe.Fs.Local.Tests/ApplyPatchToolTests.cs": "71c17582076cf1f353cee2cd969f0a61e4e010b3",
+    "tests/Longe.Fs.Local.Tests/FsGuardedFindingTests.cs": "0d98c20d37a415a03bfbc89a7bf55705bc643a45",
+    "tests/Longe.Fs.Patch.Tests/Fixtures/apply-fail.json": "c6fa1b16bfec8c5416ea07ef78e65a827e54b146",
+    "tests/Longe.Fs.Patch.Tests/Fixtures/apply-ok.json": "20a4637ea5a5621771def18f9e5a3d0fdff82edc",
+    "tests/Longe.Fs.Patch.Tests/Fixtures/parse-errors.json": "69a28439746e262abe6b15ef31528eaa093b27ef",
+    "tests/Longe.Fs.Patch.Tests/Longe.Fs.Patch.Tests.csproj": "8814ba30b8ec7a267648cf7b237aebd474ae2e03",
+    "tests/Longe.Fs.Patch.Tests/PatchApplierTests.cs": "2d98442fdbb88b69338a8c7365116a2b41d8ad4e",
+    "tests/Longe.Fs.Patch.Tests/PatchParserTests.cs": "295c9675e95724324eb88aa770626eff9e684584",
+    "tests/Longe.Interaction.Tests/ApprovalServiceTests.cs": "48b87a29ae1571f471f4ca2a02eb5edc7deaeaeb",
+    "tests/Longe.Interaction.Tests/PermissionDecisionMatrixTests.cs": "f9ed06c88d8590d21a7d397623f63a0560425074",
+    "tests/Longe.Llm.Providers.Tests/RequestRecoveryTests.cs": "cf7c9abe51d00a34ae251a46b9d312e9b7e247f8",
+    "tests/Longe.Llm.Providers.Tests/StreamCompletionTests.cs": "95e424268f6bed4a9246fedd83d3e7e5ee73cf9c",
+    "tests/Longe.Session.Checkpoint.KillChild/Program.cs": "2459044411dca5a68e3a147a84437e67cf379e0b",
+    "tests/Longe.Session.Checkpoint.Tests/SessionCheckpointHardKillTests.cs": "c41b1a7e20a0ede5cbb64ec643869d04f4288a00",
+    "tests/Longe.Session.Persistence.Coordinator.Tests/WriteBehindFailClosedTests.cs": "e87c4d309b941df6cfaf183fd585e153a0b22a95",
+    "tests/Longe.Session.Persistence.Jsonl.Tests/JsonlSessionEventStoreTests.cs": "a3f2c19dfcf70fc7db2f1328337d07e1f15a94a0",
+    "tests/Longe.Session.Projection.Tests/ReadOnlyColdRestoreTests.cs": "1529dbefad76311bd97811a839008bf1b1881332",
+    "tests/Longe.Session.Projection.Tests/StoppedProjectionTests.cs": "a3f3340e745be1745f3e964fd4bde0f5f98bbbe5",
+    "tests/Longe.Session.Projection.Tests/StorageHubProjectionCheckpointStoreTests.cs": "2820d17c4f032c32cbce6241913a59aab328a6d5",
+    "web/THIRD_PARTY_NOTICES.md": "42041aa14f7ad5896bfa638fee59e7a777d1fb4d",
+    "web/packages/api/session-controller/src/client/index.ts": "c1317681dd076fee2e9533a011be82eb3d718b42",
+    "web/packages/api/session-controller/tests/session-pending-submissions.client.spec.ts": "a71d61a4aa61fe2335bf894cc6513585c662bb10",
+    "web/packages/client/ui-approval/src/client/ApprovalPanel.tsx": "66d15e5754fe03d23d7717e5ca104769ff3ae6c2",
+    "web/packages/client/ui-approval/tests/ui-approval.client.spec.tsx": "764c339cd965f01c2b26fb20169ad5da6cacb983",
+    "web/packages/client/ui-conversation/src/client/input/machine.ts": "910a0a66fec9c122207e41197b4826132777b890",
+    "web/packages/client/ui-conversation/tests/input-scenarios.client.spec.tsx": "719c982cd812d2d9a269d689f6b83aaf899fe4ac",
+    "web/packages/client/ui-model-selection/src/client/ModelSelect.tsx": "23c2cd852c2a54bfb8df8eb169fa035fa35865c4"
+  },
+  "dshFiles": {
+    "LICENSE": "c1f7a78e89e4e4dc7b86664c3b3c76eb5eee1785",
+    "docs/subsystems/credentials.zh.md": "1aeb209dfbf5be72051cffacc8ba533907c2ef51",
+    "docs/user/guide/index.zh.md": "f14b890c5d00d34c1d078e1b2a03b0d393a8913f",
+    "docs/user/guide/providers.zh.md": "f962bc7fa6aa4c894b81497386df4b750708e765",
+    "package.json": "c23c9b36dce032f5cb497768f45f5b8ff4300f58",
+    "packages/api/session-controller/tests/session-pending-submissions.client.spec.ts": "09b411ecdf306afbdb308cad3ed712cd75b204da",
+    "packages/bundle/base/cordis.patch.yml": "11f668adbdcebd4c033cab8d17f90c709279a132",
+    "packages/client/ui-conversation/src/client/input/machine.ts": "8545f964e5f005807f4058424d8bd415048fbffc",
+    "packages/client/ui-conversation/tests/submit-machine.client.spec.ts": "785c73ae49781db203a9df2cf2fcd2d7d0b49b00",
+    "packages/client/ui-model-selection/src/client/ModelSelect.tsx": "3cb84c2e132e9cd54cdf2b2451d24d1ca20c0bbe",
+    "packages/compaction/compaction-basic/src/region.ts": "6b5ceca60c8fb3f61417f90176b1772f96686bf2",
+    "packages/compaction/compaction-basic/tests/compaction-loop-repro.spec.ts": "e86f403b12056f9d6c408a0a85578cd8af5b4bc2",
+    "packages/compaction/compaction/tests/tool-pairing.spec.ts": "3f2cb892bfee4784559d3c50c2d299ea83457237",
+    "packages/context/agent-instructions/src/config.ts": "b14dfede84a3fdc89cf75240573eaea0434649c6",
+    "packages/context/agent-instructions/src/files.ts": "8c97f3515452cf613eb39e41b0bcb4814206290d",
+    "packages/core/agent-loop/src/agent.ts": "6b8ec17d40d1b3e8c224b27260fb7e5b241763ca",
+    "packages/core/agent-loop/src/assistant-stream.ts": "18f5164d96313432f18b0391e543495ddee3a2ed",
+    "packages/core/agent-loop/tests/cancel.spec.ts": "55537d4d9d459c9e30d8e18835556539b7be610e",
+    "packages/core/agent-loop/tests/input-lifecycle.spec.ts": "8d2094231ec2a0573d8fe7541f626cb554b6cda9",
+    "packages/core/agent-loop/tests/loop.spec.ts": "7c2d583ece8e845108c41329a3f46052b9f5fe9a",
+    "packages/core/agent-loop/tests/model.spec.ts": "2cdab5206281e1c520e59abc5814c9277a2b76ec",
+    "packages/core/agent-loop/tests/request-freeze.spec.ts": "7b1ee600c3e2c7ea790c7b6ba48eee41d30c1ed5",
+    "packages/core/agent-loop/tests/resume.spec.ts": "033eec60ad5f30173f983fde4de8d47a55ac13aa",
+    "packages/core/agent-loop/tests/tool-calls.spec.ts": "03da1f4024bbbf0cf95a325ec071964283830176",
+    "packages/core/agent-loop/tests/tool-executors.spec.ts": "94aa58359792835bca61b90a846c50452a930a2f",
+    "packages/core/agent-loop/tests/tool-order.spec.ts": "ef5795a0cddb41e2581da3d552b1862fe1bbe83c",
+    "packages/core/session/src/repair.ts": "bb32f01ca06af2c496fa4c68fed287297e1b7fce",
+    "packages/core/session/src/types.ts": "39237f1b4d807504b1f0fd40e088073598f44f92",
+    "packages/core/session/tests/repair.spec.ts": "a0bf48af75f6bb7764c29d5fc37d9a215e296460",
+    "packages/core/system-prompt/src/admission.ts": "c20a7d0af9591b90c4e5c0ec17ccb3a198a81a7d",
+    "packages/core/system-prompt/tests/admission.spec.ts": "7b219952373fa4733c85e7c113bfdc140f1b47c4",
+    "packages/core/tools/src/step.ts": "22b4d3d9bce2c9cfff0bee3ebaeec3bb142006d4",
+    "packages/fs/tool-fs/src/apply-patch.ts": "4051db67037a04aa6d153c4c454c0e99ab7178dd",
+    "packages/fs/tool-fs/tests/apply-patch.spec.ts": "bf11aeab728cd933ef9bf32a9ef7763c06351263",
+    "packages/interaction/user-approval/src/index.ts": "2dda47ff1d1a07be83f58d0c2696bd1554fa9edf",
+    "packages/interaction/user-approval/tests/approval.spec.ts": "a775971250c752c0845c5be89f26ed7cc14315fc",
+    "packages/llm/llm-deepseek/tests/stream.spec.ts": "0eb8c8b6d8b030afc82c65b29118422249d62c6a",
+    "packages/llm/llm-retry/src/index.ts": "0844f07248c78e1dfdc79351fd3a34ba3904bb06",
+    "packages/llm/llm-retry/tests/transport-recovery.spec.ts": "452524a3ab79e0702924512a7c6a626b79cf6e38",
+    "packages/llm/llm/src/retry-policy.ts": "c99b2165ca6249f7f4cf6295401347a4f5ab3e1b",
+    "packages/llm/llm/tests/retry-policy.spec.ts": "b5d1ebb2d8c166961905c61d202a470aa9e43972",
+    "packages/plan/plan-mode/src/index.ts": "62e222a203647ddb25d83712bacc5bc7de445a74",
+    "packages/plan/plan-mode/tests/integration.spec.ts": "b3e57bdff7f7e8a2161ad7a95ac1827fca54bed9",
+    "packages/session/session-checkpoint-policy/src/index.ts": "0fc456eb08853b9fe54d0bf9ca3a26c05b4413cf",
+    "packages/session/session-checkpoint-policy/tests/crash-recovery.e2e.ts": "d7150bbba4cc19425244cb73e4df45b6553ee251",
+    "packages/session/session-persistence-jsonl/tests/lease.two-process.e2e.ts": "b168a3705dc6e65de80299dac7aa096ae6efbb90",
+    "packages/session/session-projection/src/index.ts": "a640015eace00e443e68bd34bfa4329ab57aa0bb",
+    "packages/session/session-projection/tests/registry.spec.ts": "0e5d4756ed2bfd759d8793e91656ef7a798f93a3",
+    "packages/session/working-directory/src/index.ts": "cf1840bfb2492cc0d1b008f86d6b59a969dcd364",
+    "packages/session/working-directory/tests/working-directory.spec.ts": "b587de5e09caed8ff2ffc6dbbc6cd8454c1a6e1f",
+    "packages/test-support/agent-loop-testkit/package.json": "5bb8a631ed0a44f3212a446c0efe879aef4582f0",
+    "packages/test-support/llm-mock-server/package.json": "5b3878e688d7ef9fb7400968d8b052abfa67f46a",
+    "packages/util/output-retention/src/index.ts": "9d90d6b7013331662f79eabab1ca1105e9cf22c1",
+    "packages/util/output-retention/tests/output-retention.spec.ts": "e1f5c93d92fe4051c5af6bfed2147e6757e6e69c"
+  },
+  "comparisons": [
+    {
+      "id": "A01",
+      "title": "选择项目和模型",
+      "owner": 22,
+      "sources": [
+        "docs/user/guide/index.zh.md#L5-L23",
+        "packages/client/ui-model-selection/src/client/ModelSelect.tsx#L1-L22",
+        "packages/core/agent-loop/tests/model.spec.ts#L32-L78"
+      ],
+      "expected": "对齐工作区与会话明确选模。无工作区不能发项目任务，无模型能安全留稿。恢复不落到进程当前目录。T01、T12"
+    },
+    {
+      "id": "A02",
+      "title": "发送与输入",
+      "owner": 25,
+      "sources": [
+        "packages/client/ui-conversation/src/client/input/machine.ts#L178-L215",
+        "packages/client/ui-conversation/tests/submit-machine.client.spec.ts",
+        "packages/api/session-controller/tests/session-pending-submissions.client.spec.ts#L364-L475"
+      ],
+      "expected": "对齐按请求认领回声。接受后才清对应草稿，失败不吞下一条。同文两次倒序返回仍可区分。首版每会话串行，保留下一条草稿，暂缓执行中插入新指令。T04、T17"
+    },
+    {
+      "id": "A03",
+      "title": "一轮多步",
+      "owner": 25,
+      "sources": [
+        "packages/core/agent-loop/src/agent.ts#L315-L375",
+        "packages/core/agent-loop/src/agent.ts#L569-L589",
+        "packages/core/agent-loop/tests/loop.spec.ts#L95-L230"
+      ],
+      "expected": "对齐受理、步骤准入、模型、工具、结果回送、终态。空步骤不花 token。失败已取得的结果保留。限制轮数、调用数、用时及费用，防止空转。T02、T10、T14"
+    },
+    {
+      "id": "A04",
+      "title": "计划与批准",
+      "owner": 24,
+      "sources": [
+        "packages/plan/plan-mode/src/index.ts#L1-L17",
+        "packages/plan/plan-mode/tests/integration.spec.ts#L99-L110",
+        "packages/interaction/user-approval/src/index.ts#L230-L249",
+        "packages/interaction/user-approval/tests/approval.spec.ts#L56-L95"
+      ],
+      "expected": "收窄。上游计划不代替权限。M2 只读阶段不给写句柄，计划接受后仍须人审确切文件和字节。审批无人应答、日志写失败、授权变动一律不提交。T03、T05、T06"
+    },
+    {
+      "id": "A05",
+      "title": "工具装配与顺序",
+      "owner": 25,
+      "sources": [
+        "packages/core/tools/src/step.ts",
+        "packages/core/agent-loop/tests/tool-calls.spec.ts#L128-L267",
+        "packages/core/agent-loop/tests/tool-executors.spec.ts#L129-L193"
+      ],
+      "expected": "对齐每步固定名称、schema、实现摘要和调用归属，拒绝旧注册，结果按原调用配对。只允许限量并行读取，写入串行。T06、T10、T19"
+    },
+    {
+      "id": "A06",
+      "title": "上下文与指令",
+      "owner": 26,
+      "sources": [
+        "packages/core/system-prompt/src/admission.ts#L82-L116",
+        "packages/core/system-prompt/tests/admission.spec.ts#L249-L260",
+        "packages/core/agent-loop/tests/request-freeze.spec.ts#L64-L78"
+      ],
+      "expected": "对齐按来源提交、变更、退役、重建。压缩和重试不重复注入废弃指令。收窄材料、工具结果和历史摘要的权限，均不可批准动作。T11、T13"
+    },
+    {
+      "id": "A07",
+      "title": "压缩与换模",
+      "owner": 26,
+      "sources": [
+        "packages/compaction/compaction-basic/src/region.ts#L350-L376",
+        "packages/compaction/compaction-basic/src/region.ts#L421-L429",
+        "packages/compaction/compaction/tests/tool-pairing.spec.ts#L78-L144",
+        "packages/compaction/compaction-basic/tests/compaction-loop-repro.spec.ts#L394-L482"
+      ],
+      "expected": "对齐保护系统头、近期尾段和工具对，完整保留原日志。目标窗口扣掉输出预留再算。历史变化、摘要不缩小、未闭合调用或权限收缩时丢弃候选，停止并提供手动缩小，不无限再压。T11、T12"
+    },
+    {
+      "id": "A08",
+      "title": "流式输出",
+      "owner": 27,
+      "sources": [
+        "packages/core/agent-loop/src/assistant-stream.ts#L50-L108",
+        "packages/core/agent-loop/src/agent.ts#L482-L521",
+        "packages/core/agent-loop/tests/loop.spec.ts#L95-L230",
+        "packages/llm/llm-deepseek/tests/stream.spec.ts#L105-L136"
+      ],
+      "expected": "对齐开始、增量、结算或放弃。按尝试和序号去重，断线后依据持久事件补齐。取消后部分文字带中断标记，未完成工具参数绝不执行，提交失败不显示成功。T08、T09"
+    },
+    {
+      "id": "A09",
+      "title": "取消与退出",
+      "owner": 25,
+      "sources": [
+        "packages/core/agent-loop/src/agent.ts#L189-L220",
+        "packages/core/agent-loop/tests/cancel.spec.ts#L155-L298",
+        "packages/core/agent-loop/tests/input-lifecycle.spec.ts#L61-L135"
+      ],
+      "expected": "对齐空闲取消不污染下次，区分申请、等待回收、实际终止。关视图仅解绑，停用撤权。取消、自然结束和销毁竞争只有一个终态，已经发生的效果仍查原回执。T06、T09"
+    },
+    {
+      "id": "A10",
+      "title": "检查点和历史恢复",
+      "owner": 21,
+      "sources": [
+        "packages/session/session-checkpoint-policy/src/index.ts#L53-L81",
+        "packages/session/session-checkpoint-policy/tests/crash-recovery.e2e.ts#L93-L119",
+        "packages/session/session-persistence-jsonl/tests/lease.two-process.e2e.ts#L34-L56",
+        "packages/core/agent-loop/tests/resume.spec.ts#L138-L206"
+      ],
+      "expected": "对齐先落意图、再执行，重启回到唯一会话，第二个写入者被拒绝。仅不完整的可修尾段按明确规则处理，完整段损坏不得当空白。上游硬杀用例跳过 Windows，其他平台单独取证。T07、T15、T18"
+    },
+    {
+      "id": "A11",
+      "title": "中断工具",
+      "owner": 25,
+      "sources": [
+        "packages/core/session/src/repair.ts#L116-L178",
+        "packages/core/session/tests/repair.spec.ts#L55-L99",
+        "packages/fs/tool-fs/tests/apply-patch.spec.ts#L108-L150"
+      ],
+      "expected": "对齐 `TOOL_NOT_STARTED` 与 `TOOL_OUTCOME_UNKNOWN`。先补缺失工具结果再闭步骤与轮。收窄未知写入的恢复，只核对，即使模型建议重试也不重做。多文件补丁、删除和移动关闭。T05、T07、T10"
+    },
+    {
+      "id": "A12",
+      "title": "提供方错误",
+      "owner": 27,
+      "sources": [
+        "packages/llm/llm/src/retry-policy.ts#L15-L27",
+        "packages/llm/llm/tests/retry-policy.spec.ts#L131-L138",
+        "packages/llm/llm-retry/tests/transport-recovery.spec.ts#L168-L220",
+        "packages/llm/llm-deepseek/tests/stream.spec.ts#L42-L65"
+      ],
+      "expected": "对齐异常分类，区分空答、拒答、坏参数、截断、过限、超时、模型不兼容。对齐 normal 的六类有界重试，未知效果和无授权时收窄。W13 真实批次明确禁用。详见 #25、#27。终结信号或 usage 单独出现不代表成功。T08、T14"
+    },
+    {
+      "id": "A13",
+      "title": "投影与可恢复性",
+      "owner": 21,
+      "sources": [
+        "packages/session/session-projection/src/index.ts#L191-L222",
+        "packages/session/session-projection/tests/registry.spec.ts#L258-L304"
+      ],
+      "expected": "对齐故障键停在最后可证明前缀，不污染其他视图。缺少权限或审批投影时该动作关闭。客户端不泄露私有故障详情。T15、T17"
+    },
+    {
+      "id": "A14",
+      "title": "必要扩展",
+      "owner": 20,
+      "sources": [
+        "packages/session/working-directory/src/index.ts#L57-L98",
+        "packages/session/working-directory/tests/working-directory.spec.ts#L178-L215",
+        "packages/core/agent-loop/tests/tool-order.spec.ts#L86-L114",
+        "packages/fs/tool-fs/src/apply-patch.ts#L24-L28"
+      ],
+      "expected": "保留可替换的模型、工具、提示段、压缩器、存储接口及必选工作区。拒绝未声明工具，工作目录不能替代授权根。收窄为本地签名能力。T05、T12、T19"
+    }
+  ],
+  "projects": {
+    "Cordis": {
+      "project": "6a43d33f1473c45151447fc701e9bbf25c7ee1de",
+      "tree": "7736a9a5df01a9e1c8fd994379ee32409644682a",
+      "referencedBy": [
+        "Cordis.Loader",
+        "Longe.AgentContext",
+        "Longe.Authorization.Contracts",
+        "Longe.Compaction",
+        "Longe.Core.Agent",
+        "Longe.Core.AgentLoop",
+        "Longe.Core.Session",
+        "Longe.Core.Tools",
+        "Longe.Fs.Local",
+        "Longe.Fs.Tools",
+        "Longe.Identity",
+        "Longe.Interaction",
+        "Longe.Llm.Providers",
+        "Longe.Sandbox",
+        "Longe.Session.Checkpoint",
+        "Longe.Session.Persistence.Coordinator",
+        "Longe.Session.Persistence.Jsonl",
+        "Longe.Session.Projection.Runtime",
+        "Longe.Session.WorkingDirectory",
+        "Longe.Storage",
+        "Longe.Workspace"
+      ]
+    },
+    "Cordis.Loader": {
+      "project": "f8d387ba95280eae860e22d31b23ad27bd779c38",
+      "tree": "661bf54e1ebe0ccefe22126a1c4a14efaf3f011c",
+      "referencedBy": [
+        "Longe.Core.AgentLoop",
+        "Longe.Llm.Providers"
+      ]
+    },
+    "Longe.AgentContext": {
+      "project": "84c0b963ebcf9feba1b7e4fad3bc554cf14eb9fd",
+      "tree": "c963148ef7ae0bff92159e9d054f27ff8c0ced49",
+      "referencedBy": [
+        "Longe.Compaction"
+      ]
+    },
+    "Longe.Artifacts": {
+      "project": "07bd440f522fe831ca07083aeceded5c9d72e726",
+      "tree": "d2768ed4b4afea52a9bc59d2684f855c2a451865",
+      "referencedBy": [
+        "Longe.Fs.Tools"
+      ]
+    },
+    "Longe.Attachment": {
+      "project": "c91717199a05d3c491dace468abaad49df9885a7",
+      "tree": "bfe61a488830c67b6bd8a92e58cbc2db010705b0",
+      "referencedBy": [
+        "Longe.Core.AgentLoop",
+        "Longe.Fs.Tools",
+        "Longe.Interaction",
+        "Longe.Llm"
+      ]
+    },
+    "Longe.Authorization.Contracts": {
+      "project": "ac4f3357f3523c0bfef8a50dc86362f9dce3bec4",
+      "tree": "263f208d366d2b9d05a6817189154ce28574193b",
+      "referencedBy": [
+        "Longe.Llm.Providers"
+      ]
+    },
+    "Longe.Compaction": {
+      "project": "2d081ff44e0f40e09204872935b87a40cbad7d3a",
+      "tree": "9683feeef641cd80830bc0b9220babb379629450",
+      "referencedBy": []
+    },
+    "Longe.Compaction.Definitions": {
+      "project": "9ed914b5ba4b6de64055464db897e7987951de4a",
+      "tree": "cbc54094d38a4ce4f53e195b1202ae09ba7e4eaa",
+      "referencedBy": [
+        "Longe.Compaction"
+      ]
+    },
+    "Longe.Composition": {
+      "project": "7e341c6dd869dd9f71e47db985c28938f0a35b0f",
+      "tree": "04060d8907258ebf89d3df01bc9d95416295f7ea",
+      "referencedBy": [
+        "Longe.Settings"
+      ]
+    },
+    "Longe.Core.Agent": {
+      "project": "4c313049045e6f50047441faa35cb0b4456b9607",
+      "tree": "a816c8be1471efd76858ac0e2159562373542343",
+      "referencedBy": [
+        "Longe.Core.AgentLoop"
+      ]
+    },
+    "Longe.Core.AgentLoop": {
+      "project": "cc8683cfea79025cac7b7ecceca70605439bf095",
+      "tree": "466c100d37c76259dded48f170d02f38f9b139e9",
+      "referencedBy": [
+        "Longe.AgentContext",
+        "Longe.Compaction",
+        "Longe.Llm.Providers",
+        "Longe.Session.Checkpoint",
+        "Longe.Workspace"
+      ]
+    },
+    "Longe.Core.Contracts": {
+      "project": "f84e453b5ada194168080cc3023aaab96ba152df",
+      "tree": "60450e0c7a9be3f0248b361b0eb75ae14851becf",
+      "referencedBy": [
+        "Longe.AgentContext",
+        "Longe.Artifacts",
+        "Longe.Attachment",
+        "Longe.Compaction",
+        "Longe.Core.Agent",
+        "Longe.Core.AgentLoop",
+        "Longe.Core.Session",
+        "Longe.Core.Tools",
+        "Longe.Credentials",
+        "Longe.Fs.Tools",
+        "Longe.Interaction",
+        "Longe.Interaction.Abstractions",
+        "Longe.Llm",
+        "Longe.Llm.DeepSeek.Extensions",
+        "Longe.Llm.Providers",
+        "Longe.Sandbox",
+        "Longe.Session.Checkpoint",
+        "Longe.Session.Persistence",
+        "Longe.Session.Persistence.Coordinator",
+        "Longe.Session.Projection",
+        "Longe.Session.Projection.Runtime",
+        "Longe.Session.WorkingDirectory",
+        "Longe.Session.WorkingDirectory.Contracts",
+        "Longe.Spill",
+        "Longe.Workspace",
+        "Longe.Workspace.Contracts"
+      ]
+    },
+    "Longe.Core.Session": {
+      "project": "1ea68bfe4dc82854c7dcf12e11d843719658ace2",
+      "tree": "1957d1baf40a86dfd536b28a797a856b67cd16e1",
+      "referencedBy": [
+        "Longe.Session.Persistence.Coordinator"
+      ]
+    },
+    "Longe.Core.Tools": {
+      "project": "23eccde3a294453476879c73a8966ad362256704",
+      "tree": "4d4ed9df97a14c776d08960a3f954b769b964cad",
+      "referencedBy": [
+        "Longe.AgentContext",
+        "Longe.Fs.Tools",
+        "Longe.Interaction",
+        "Longe.Session.WorkingDirectory"
+      ]
+    },
+    "Longe.Credentials": {
+      "project": "2b99084469a5a1ce0fcd1326dff5d2660586fff4",
+      "tree": "7c74cbe66298c1257813c98e4861778c5052d6d8",
+      "referencedBy": [
+        "Longe.Authorization.Contracts",
+        "Longe.Llm",
+        "Longe.Llm.Providers"
+      ]
+    },
+    "Longe.Fs": {
+      "project": "9ed914b5ba4b6de64055464db897e7987951de4a",
+      "tree": "ee6ad6bb98acffc7b1d03abcfbb3a86979b19b88",
+      "referencedBy": [
+        "Longe.AgentContext",
+        "Longe.Core.AgentLoop",
+        "Longe.Fs.Local",
+        "Longe.Fs.Tools",
+        "Longe.Session.WorkingDirectory"
+      ]
+    },
+    "Longe.Fs.Local": {
+      "project": "3519fcc36d422195a72ada89f38c0d0661aaa221",
+      "tree": "cbc5689968c535a6d842d92a30356db4032e8fcb",
+      "referencedBy": []
+    },
+    "Longe.Fs.Patch": {
+      "project": "e54aef5386d9175b8822241ee19b40ea3a39948b",
+      "tree": "1e3f5aa76ae7e6f97532250e2293d2a45f9285c9",
+      "referencedBy": [
+        "Longe.Fs.Tools"
+      ]
+    },
+    "Longe.Fs.Tools": {
+      "project": "e895db36ecba6097c949107991717f1afc7ee5fa",
+      "tree": "bfbdb488dcc5d63d7ea239105a30460fe3763edc",
+      "referencedBy": []
+    },
+    "Longe.Http": {
+      "project": "714bf7b26878cc9a98564646e45c793bca65893f",
+      "tree": "fe92c941690cbfa74b8aa4df8fdf33ec8e40128e",
+      "referencedBy": [
+        "Longe.Llm.Providers",
+        "Longe.Subprocess"
+      ]
+    },
+    "Longe.Identity": {
+      "project": "d4677f2fbdae399de5771e2eb4558f3f9057a310",
+      "tree": "0e354c79dbb69ba36fcf62ca307e3422d80dc11c",
+      "referencedBy": [
+        "Longe.Llm.Providers"
+      ]
+    },
+    "Longe.Interaction": {
+      "project": "70a2b38fb1d0427ba71b4868e745e9e980174ffc",
+      "tree": "4a70a392338129d22fabca8d208d13f25b086681",
+      "referencedBy": [
+        "Longe.Compaction"
+      ]
+    },
+    "Longe.Interaction.Abstractions": {
+      "project": "b85931dbefcb79053bd71094154016d317870bca",
+      "tree": "009f3f0d98fc93d9911a6681a5fbd14880a508d9",
+      "referencedBy": [
+        "Longe.Interaction"
+      ]
+    },
+    "Longe.Llm": {
+      "project": "bb6e44bf7c44f3a1469527ff5c5471bb1307242e",
+      "tree": "aa2b263d2e4258282f43feb72c459af217dfc0d9",
+      "referencedBy": [
+        "Longe.Compaction",
+        "Longe.Core.AgentLoop",
+        "Longe.Fs.Tools",
+        "Longe.Llm.Providers"
+      ]
+    },
+    "Longe.Llm.DeepSeek.Extensions": {
+      "project": "07bd914c7ee09ee853bea99cb3980d776bb5c299",
+      "tree": "00834a6ce172697ba4fe192ee7fa6581f18e7451",
+      "referencedBy": [
+        "Longe.Compaction"
+      ]
+    },
+    "Longe.Llm.Providers": {
+      "project": "a893b37dcf3ae41f963397e27808dbe878fc6d09",
+      "tree": "168b175e7a33e415e45b513e9111b996015726e2",
+      "referencedBy": []
+    },
+    "Longe.LocalStorage": {
+      "project": "9ed914b5ba4b6de64055464db897e7987951de4a",
+      "tree": "ef2dd855602da038f0de32540f9f724e437e722a",
+      "referencedBy": [
+        "Longe.Fs.Local",
+        "Longe.Identity",
+        "Longe.Session.Persistence.Jsonl",
+        "Longe.Session.Projection.Runtime",
+        "Longe.Workspace",
+        "Longe.Workspace.Contracts"
+      ]
+    },
+    "Longe.Protocols": {
+      "project": "9ed914b5ba4b6de64055464db897e7987951de4a",
+      "tree": "20432ec88ae9e97eedbcde788e878b58770d867d",
+      "referencedBy": [
+        "Longe.Llm"
+      ]
+    },
+    "Longe.Sandbox": {
+      "project": "001d2eb5132d2d8a0dc19b1f0470fcbcf762d9ee",
+      "tree": "69d89d96aec3caf73441ec6e00078b8c3f4ae2f3",
+      "referencedBy": [
+        "Longe.Fs.Local",
+        "Longe.Fs.Tools",
+        "Longe.Interaction"
+      ]
+    },
+    "Longe.Session.Checkpoint": {
+      "project": "d9f874934b2526f2633c4e8838bea6b6cf0216c7",
+      "tree": "279e9aee44f8a9ef82b9a7183662df4c163b6d6b",
+      "referencedBy": []
+    },
+    "Longe.Session.Persistence": {
+      "project": "2b99084469a5a1ce0fcd1326dff5d2660586fff4",
+      "tree": "037421fc06c937e9f5fd758f9eb41f597777b890",
+      "referencedBy": [
+        "Longe.Core.AgentLoop",
+        "Longe.Interaction",
+        "Longe.Session.Checkpoint",
+        "Longe.Session.Persistence.Coordinator",
+        "Longe.Session.Persistence.Jsonl",
+        "Longe.Session.Projection.Runtime",
+        "Longe.Workspace"
+      ]
+    },
+    "Longe.Session.Persistence.Coordinator": {
+      "project": "e83ab051d29480f6b6b5690d1e51690142d000af",
+      "tree": "92d3eb3fe64c5d4caca8226717fb5db64a3a6c12",
+      "referencedBy": []
+    },
+    "Longe.Session.Persistence.Jsonl": {
+      "project": "d27da0c126bc5da94b9abdbff1357ae60ab9f7e4",
+      "tree": "152ff73a7932d278a00fd0815157b0d14a1e80c9",
+      "referencedBy": []
+    },
+    "Longe.Session.Projection": {
+      "project": "2b99084469a5a1ce0fcd1326dff5d2660586fff4",
+      "tree": "646540ad0a5a9e119915903d441d3d3e1fe618db",
+      "referencedBy": [
+        "Longe.Compaction",
+        "Longe.Core.AgentLoop",
+        "Longe.Interaction",
+        "Longe.Llm.Providers",
+        "Longe.Session.Projection.Runtime",
+        "Longe.Session.WorkingDirectory",
+        "Longe.Session.WorkingDirectory.Contracts"
+      ]
+    },
+    "Longe.Session.Projection.Runtime": {
+      "project": "08e3fbd39813a8c978a5cfaed7564aee221e87db",
+      "tree": "4b7dff629144ae346a7a004aea30f6b72ff79b72",
+      "referencedBy": []
+    },
+    "Longe.Session.WorkingDirectory": {
+      "project": "a0acdc513ca8ec202a0c95bd0fcf5063d49737cb",
+      "tree": "e5458746649df79c0bce8a9e01349b6a93d5d35c",
+      "referencedBy": []
+    },
+    "Longe.Session.WorkingDirectory.Contracts": {
+      "project": "7a5e1aa5b28c1a68ce5848ef9e1414c9f7a5d1d6",
+      "tree": "4f15a98fc0ff5d5b855c3e46dccc89cacbd3fca6",
+      "referencedBy": [
+        "Longe.Session.WorkingDirectory"
+      ]
+    },
+    "Longe.Settings": {
+      "project": "a4b00ebb98417be7e1d9a0e1de4f9c0e94d00306",
+      "tree": "690c6176258d95f2be649129ccc094c3ee7e3893",
+      "referencedBy": [
+        "Longe.Interaction",
+        "Longe.Llm.Providers"
+      ]
+    },
+    "Longe.Spill": {
+      "project": "2b99084469a5a1ce0fcd1326dff5d2660586fff4",
+      "tree": "a91f6f41d4097e957be81f644eaba7bb140b6e94",
+      "referencedBy": [
+        "Longe.Compaction",
+        "Longe.Fs.Tools"
+      ]
+    },
+    "Longe.Storage": {
+      "project": "62f6fc7ec5f91b90385a10936eb2cc53caa2fba7",
+      "tree": "be2a6bfb8db1f5c3df77eea74deeffdced552e57",
+      "referencedBy": [
+        "Longe.Session.Projection.Runtime",
+        "Longe.Workspace"
+      ]
+    },
+    "Longe.Storage.Gc.Contracts": {
+      "project": "c7ecbbc45e81b1128ac038b6d3d52a3e34bcf59e",
+      "tree": "0fac9071ade0a1862298a47d6553435315d82ad7",
+      "referencedBy": [
+        "Longe.Attachment"
+      ]
+    },
+    "Longe.Subprocess": {
+      "project": "43fae8b04f8d07f26ac34d783a67132c67ba598c",
+      "tree": "0d78c6a7871bd293cc9fb4c115606a604601a998",
+      "referencedBy": [
+        "Longe.AgentContext",
+        "Longe.Sandbox"
+      ]
+    },
+    "Longe.Workspace": {
+      "project": "0ed8afb1ca304eb2e9c4913d0b326c062f257052",
+      "tree": "a382b303d1880d6a180880feca5ace28b60f1339",
+      "referencedBy": []
+    },
+    "Longe.Workspace.Contracts": {
+      "project": "fad07733cb79521d01c41cc1dc722afe8b8edc7c",
+      "tree": "9f5a9c8dfbf3ff7015428dabda9df46c7fec26d6",
+      "referencedBy": [
+        "Longe.Workspace"
+      ]
+    }
+  },
+  "webPackages": {
+    "web/packages/core/agent/package.json": "28ed7acc854db0a6bb58d64eada9f1567b2bb806",
+    "web/packages/core/agent-default-model/package.json": "09d26e7d7d063cb561fb7bae43af00e4d9bf0184",
+    "web/packages/preset/agent-preset-registry/package.json": "5201877889802df124ad22d3eef5aa073fef8823",
+    "web/packages/api/gateway/package.json": "3a34f220a592d7ec7928afbf3b583fe5a2c168bc",
+    "web/packages/api/session-controller/package.json": "b80cd1b6df9a5bc443c47d7176d7cd5c7c21662d",
+    "web/packages/boot/app-boot/package.json": "7fb834684b59559ba17b62d3c47baa2a3e7f82c6",
+    "web/packages/util/atomic-write/package.json": "b334e082e0d765a57793bc5184d08e3b9cae5da9",
+    "web/packages/attachment/attachment/package.json": "8c4f7305230eb79c2417fb2b75e4cb6de9d81b39",
+    "web/packages/util/brand/package.json": "f4421093563e02468071fc48745fe2bc70719702",
+    "web/packages/util/chunked-list/package.json": "fc5d904c9ebbd3c57802791e97ede351780d514e",
+    "web/packages/client/connection/package.json": "8ab5cab5cc7cb9bb9a4bc11e13412431dd9b51cc",
+    "web/packages/client/file-upload/package.json": "ce88f38f61b483bb92f92bb01abbab19071960b0",
+    "web/packages/client/ui-approval/package.json": "7329b6b1df1bb5bf1c180db29c9358325b709f61",
+    "web/packages/client/ui-conversation/package.json": "1ba7d9d7dbd419b571929ce2b23dea131bb94444",
+    "web/packages/client/ui-model-selection/package.json": "1431eb4c2dd65b0baad366bed6e7ccf9f7ddd454",
+    "web/packages/boot/cmdline/package.json": "6ca98c9c44eb61a067f9935e1d84430f1a5d15fa",
+    "web/packages/interaction/commands/package.json": "f74c44bc590f3f65b5c6f0ced2638086ace77644",
+    "web/packages/compaction/compaction/package.json": "488fe281e7f7a36b50d43c363f41b78a44569a6c",
+    "web/packages/compaction/compaction-image-offload/package.json": "0b9e4160635ba8804ab01d4412ae3a8eb6331fcc",
+    "web/packages/boot/config-editor/package.json": "9ae8500b5f74973aed97d9ba717d4bb55c67e34b",
+    "web/packages/credentials/credentials/package.json": "e8c68662f60a3a160b8ef7ac88b55f8044a6bef5",
+    "web/packages/util/deque/package.json": "1d91ea5f04a1f56a748c2b345adc504b34492371",
+    "web/packages/context/file-reference/package.json": "1a0972d1e65cf034a85b4b3e341fcfd9d30a0074",
+    "web/packages/fs/fs/package.json": "2a2a9d27b90f80f1d6acfe4f32aaf98c25229087",
+    "web/packages/boot/hmr/package.json": "38eb965818ddda82fdb5d8c049100d9b84b0ec75",
+    "web/packages/util/home-paths/package.json": "93aeaf99217259540e540ad1ac6cefad40af7f14",
+    "web/packages/util/http-proxy/package.json": "d22b34db1daea988c496de5771561d353569fda3",
+    "web/packages/jobs/jobs/package.json": "ec5ca4ec6d82b4ca549a50aae0317e2a6ff87f2c",
+    "web/packages/util/launch-environment/package.json": "f5875827e39637e3b1cadcfad5d1133bdf4bf98f",
+    "web/packages/llm/llm/package.json": "1f98661b6338e309265f0989bb0538d4689b13c8",
+    "web/packages/util/native-command/package.json": "c7b814399f5c55552380bab760ae3c652673e7ad",
+    "web/packages/util/package-manifest/package.json": "c45017c1d2e3487ebe475374d385526e86595ddb",
+    "web/packages/interaction/permission-presets/package.json": "209fe99f3db282de22dcb34de88c4b212b74f64f",
+    "web/packages/ptc-runtime/ptc-runtime/package.json": "b94490871f2b02dd2e7505ac7023f6af715ce165",
+    "web/packages/sandbox/sandbox/package.json": "f33a01156983b9c25e9f95d89199c11f89613e03",
+    "web/packages/sandbox/sandbox-policy/package.json": "e66bc8e96f36e3614b70c56428d113f8beacac2e",
+    "web/packages/core/scope/package.json": "6a3b6b9bbf614fc05ab4f6f2b3292d66f27ec37b",
+    "web/packages/core/session/package.json": "978ee8ee4304f87e7da999865bcf5ad0e098ecce",
+    "web/packages/session/session-format/package.json": "e21300d2cf7764a80a9b15c03d5e73cbde53681a",
+    "web/packages/session/session-format-catalog/package.json": "d1ed5a9d5f6b93024a47e8a7481d6f0aca8b33f6",
+    "web/packages/session/session-format-v0-to-v1/package.json": "22fc90b0f3f9abc404a510e75a188977805b514e",
+    "web/packages/session/session-format-v1-to-v2/package.json": "bf081c32c13e9689335167d87435d4a24aae35fe",
+    "web/packages/session/session-format-v2-to-v3/package.json": "ba8fe355cff3556e0cc97fb29e0349115f123bc1",
+    "web/packages/session/session-format-v3-to-v4/package.json": "b9c3fa07580b6cffbd1f56204f0c9ec130c72b27",
+    "web/packages/session/session-persistence/package.json": "090b1372f365867efbf06ec2b552b183700f7dd2",
+    "web/packages/session/session-projection/package.json": "1992e6152dadb0ee53922d519fc56e77ccbb9a6e",
+    "web/packages/session/session-projection-cache/package.json": "3cfd9a597759d9610215fa8d6f939c9edaea8735",
+    "web/packages/session-query/session-query/package.json": "e00c156a5c21ecdefa3d3bbc4c443220a3ded7c2",
+    "web/packages/session/session-title/package.json": "91953182a6c7224120fbbef173aac527c5be4af8",
+    "web/packages/settings/settings/package.json": "f56a7c45e262e97982803f40a5a03c495dde1283",
+    "web/packages/shell/shell/package.json": "4b39186c71a22a22450a78f2b215adcb2a8f27c8",
+    "web/packages/skill/skill/package.json": "3e6f0e10af087725a7d01bbe72e85c4b0dce8b94",
+    "web/packages/storage/storage/package.json": "4048bfc19115647bfc59ce093715682d817dcb3d",
+    "web/packages/storage/storage-domain/package.json": "1084ce92d2963dd7a4845b1634f0af337e35a796",
+    "web/packages/subagent/subagent/package.json": "e8d94914f0f84695e296d346143b2b6295a5d2b2",
+    "web/packages/subprocess/subprocess/package.json": "bbeae5292f74075a2bdbbc3127ace6938cb4e592",
+    "web/packages/core/system-prompt/package.json": "222ab66ca000b17d62c50818e2ee4c4c3056fb63",
+    "web/packages/util/timeout/package.json": "e9f5278865de3751f045154b3b0432736636edf4",
+    "web/packages/todo/tool-todo/package.json": "cfa8f2814d991ef3bfba68b9669330fad8aaa726",
+    "web/packages/core/tools/package.json": "ff7346f456f15ccd04aeac028bdc778ab64d31ab",
+    "web/packages/typert/protocol/package.json": "ffefba4a120763f690ee78a8db4dd6343332bbc8",
+    "web/packages/typert/registry/package.json": "4488566960748db1d7e732de18b5e7c53b47c211",
+    "web/packages/interaction/user-approval/package.json": "4c4ed261b27c371250ace6d1c74a6b1f542f5502",
+    "web/packages/util/crypto/package.json": "841734e09ff415ae809dc051224c93ee16d1dff7",
+    "web/packages/util/time/package.json": "d954da6196f3281e90db0f69289e8c0be946aecf",
+    "web/packages/util/values/package.json": "fc837894f8756b161e598a1572b8068e69fa1769",
+    "web/packages/util/workspace-path/package.json": "ccf979e1a399074297bed9c8ef431adb833383f0",
+    "web/packages/workspace/workspace/package.json": "c3d054c4d71e34e06c039713b3254244f3cff983"
+  },
+  "localStorage": {
+    "src/Longe.LocalStorage/AtomicDirectory.cs": "f4d53dea9b0574637aa12b8e1901fbe2421ab147",
+    "src/Longe.LocalStorage/AtomicFile.cs": "2adcd56d7f171c2d1babca33c2463047239d5e88",
+    "src/Longe.LocalStorage/AtomicFileExpectationException.cs": "29deb722dde3415c5ae29e24ca1e7bc8f2821ae3",
+    "src/Longe.LocalStorage/AtomicFilePublicationReceipt.cs": "ee88bd88ea362c1da069e14fa08fc05221d8ac55",
+    "src/Longe.LocalStorage/AtomicFileTargetExpectation.cs": "315ad740c3f9ed0dbfbdbdd9a449901bb69f08d2",
+    "src/Longe.LocalStorage/AtomicPublicationDirectory.cs": "ec6527d189a8bc8c4e38cb3dbe12b0da8f288ae7",
+    "src/Longe.LocalStorage/AtomicReplaceRetry.cs": "359c99a244ee5c78ef1c3d452b7225048cfc0b39",
+    "src/Longe.LocalStorage/BoundedPathRead.cs": "09825d11f91247f279715c9040d917b7cf7032e3",
+    "src/Longe.LocalStorage/ExclusiveLeaseWait.cs": "0ad38a336325016bcf0f506872f87cdab1dc5bb2",
+    "src/Longe.LocalStorage/LocalContentSnapshot.cs": "5746680378bffce24de9220838bb5b10f90a19a9",
+    "src/Longe.LocalStorage/LocalFileContentVersion.cs": "d805c69138b46f62f0df3baa32fe691cff194ae9",
+    "src/Longe.LocalStorage/LocalPathIdentity.cs": "509dfbbacf447ebf39a1a8c94165c25238a1d068",
+    "src/Longe.LocalStorage/LocalPathLeaseException.cs": "0dde5ab75016690022f8db9e4157272c63a0f9d5",
+    "src/Longe.LocalStorage/LocalPathProbe.cs": "d0b4e30e5d7dc319788df739739883c5eccaece6",
+    "src/Longe.LocalStorage/LocalPathSecurityException.cs": "a63c56ad7b45ac10b308dc8969ce45748513af01",
+    "src/Longe.LocalStorage/LocalPathTree.cs": "46986fc34888cd783c99a95ef313445b57e7f1be",
+    "src/Longe.LocalStorage/LocalRealPath.cs": "c28cc330b0711b6bdf9bd81750a1cab81b35859f",
+    "src/Longe.LocalStorage/Longe.LocalStorage.csproj": "9ed914b5ba4b6de64055464db897e7987951de4a",
+    "src/Longe.LocalStorage/OwnerOnlyDirectoryLease.cs": "99d23cdfffb41021dc5a56779b053f1befbb769e",
+    "src/Longe.LocalStorage/OwnerOnlyFileOpen.cs": "8067fb6d6c14d907d1bf96932de9b7e65d262455",
+    "src/Longe.LocalStorage/OwnerOnlyPath.PrivateFacts.cs": "0278be056f5a58fff380314e6abc2a2fb60fd4d4",
+    "src/Longe.LocalStorage/OwnerOnlyPath.ReadOnly.cs": "01460ca1181543c3a4e3d8476b1824ee4c5a9378",
+    "src/Longe.LocalStorage/OwnerOnlyPath.cs": "c495ed6cafdf91bb5aed1bab577f4d9052053866",
+    "src/Longe.LocalStorage/PathBoundFileStream.cs": "e3947dcd332066c6a8bfd52717655228f1cc7331",
+    "src/Longe.LocalStorage/Properties/AssemblyInfo.cs": "be7ddd08c3e2f7eb5017cd8447f871b7cdbb753e",
+    "src/Longe.LocalStorage/RegularFileReader.cs": "15982710bba060243000396675f675f45e9be3b5",
+    "src/Longe.LocalStorage/UnixPathSecurity.cs": "3cecbd38a403d4aca41251e084305a453808d558",
+    "src/Longe.LocalStorage/Utf16StorageKey.cs": "9fccb1e56b0d4773e664ca022ee7cc88e372e709",
+    "src/Longe.LocalStorage/VerifiedDirectoryCopy.cs": "b49ea56633b6db8b61712a7f1d51d0947aebe8fc",
+    "src/Longe.LocalStorage/WindowsPathSecurity.cs": "19bcfc0d5a3a6ec54cce85bb0bba7be68d5fba23"
+  }
+}

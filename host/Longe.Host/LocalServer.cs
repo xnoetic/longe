@@ -79,6 +79,10 @@ internal static class LocalServer
             {
                 await next(context);
             }
+            catch (Longe.Agent.DeskError failure) when (!response.HasStarted)
+            {
+                await Error(failure.Code, failure.Code=="DENIED" ? 403 : 409).ExecuteAsync(context);
+            }
             catch (HostError failure) when (!response.HasStarted)
             {
                 await Error(failure.Code, failure.HttpStatus).ExecuteAsync(context);
@@ -138,8 +142,29 @@ internal static class LocalServer
         {
 
             ("/apps", "index.html", "text/html; charset=utf-8"),
+            ("/authority.js", "authority.js", "text/javascript; charset=utf-8"),
+            ("/authority.css", "authority.css", "text/css; charset=utf-8"),
+            ("/help.js", "help.js", "text/javascript; charset=utf-8"),
+            ("/help.css", "help.css", "text/css; charset=utf-8"),
+            ("/help-cover.css", "help-cover.css", "text/css; charset=utf-8"),
+            ("/help-detail/index.js", "help-detail/index.js", "text/javascript; charset=utf-8"),
+            ("/help-cover.js", "help-cover.js", "text/javascript; charset=utf-8"),
+            ("/brand/seal.svg", "brand/seal.svg", "image/svg+xml"),
+            ("/brand/pendant.svg", "brand/pendant.svg", "image/svg+xml"),
+            ("/brand/wordmark-display.svg", "brand/wordmark-display.svg", "image/svg+xml"),
+            ("/brand/day-far.svg", "brand/day-far.svg", "image/svg+xml"),
+            ("/brand/day-mid.svg", "brand/day-mid.svg", "image/svg+xml"),
+            ("/brand/day-near.svg", "brand/day-near.svg", "image/svg+xml"),
+            ("/brand/day-clouds.svg", "brand/day-clouds.svg", "image/svg+xml"),
+            ("/brand/day-orb.svg", "brand/day-orb.svg", "image/svg+xml"),
             ("/mark.svg", "mark.svg", "image/svg+xml"),
+            ("/connection.js", "connection.js", "text/javascript; charset=utf-8"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
+            ("/workspace.js", "workspace.js", "text/javascript; charset=utf-8"),
+            ("/season.js", "season.js", "text/javascript; charset=utf-8"),
+            ("/landscape.js", "landscape.js", "text/javascript; charset=utf-8"),
+            ("/navigation.js", "navigation.js", "text/javascript; charset=utf-8"),
+            ("/projects.js", "projects.js", "text/javascript; charset=utf-8"),
             ("/shell.css", "shell.css", "text/css; charset=utf-8"),
             ("/errors.json", "errors.json", "application/json; charset=utf-8")
         })

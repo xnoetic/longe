@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a GitHub-readable private view of XP's canonical board, with no network."""
+"""Render a GitHub-readable local view of XP's canonical board, with no network."""
 from pathlib import Path
 import argparse
 import json
@@ -23,6 +23,23 @@ TASKS = (
     (13, "对拍 DSH Cordis", "S-5"),
     (14, "宿主验收与后续接入评审", "S-1 至 S-9"),
 )
+M2_TASKS = (
+    (18, "工作台、执行者与用户资产", "F-1 至 F-5"),
+    (19, "DSH 行为对照与旧仓审查", "A01 至 A14"),
+    (20, "安装、启停与单项能力", "S-1、S-6、S-16、S-19"),
+    (21, "会话日志与恢复", "S-4、S-7、S-15、S-16"),
+    (22, "工作台、草稿与历史", "S-1、S-17"),
+    (23, "项目材料与发送授权", "S-6、S-13"),
+    (24, "单份文档审阅与发布", "S-3、S-5、S-6、S-7"),
+    (25, "Longe Agent 与任务循环", "S-4、S-9、S-10、S-14"),
+    (26, "压缩与交接", "S-11、S-12"),
+    (27, "OpenCode Go 协议与用量", "S-8、S-12、S-14"),
+    (28, "会议室任务与重启接续", "S-2、S-6、S-7、S-16、S-19"),
+    (29, "确定性回放", "T01 至 T17、T19"),
+    (30, "真实模型验收", "G0 至 G3"),
+    (31, "跨平台实机", "T18"),
+    (32, "候选验收", "F-1 至 F-5，含宿主交接 #14"),
+)
 
 
 def cell(value):
@@ -41,11 +58,13 @@ def read_board():
 
 def render(data):
     lines = [
-        "# Longe · 私有进度看板", "",
-        "[全局规划](global-plan.md) · [GitHub 里程碑](https://github.com/xnoetic/longe/milestone/1) · "
+        "# Longe · 进度看板", "",
+        "[全局规划](global-plan.md) · [M1 任务](https://github.com/xnoetic/longe/milestone/1) · "
         "[宿主验收](../semantics/host/06-acceptance.md) · [裁定记录](../semantics/decisions.md)", "",
         "[六步规划](build-order.md) · [运行开发版](m1-start.md) · [实测截图](m1-experience.md) · [验收证据和限制](m1-verification.md) · "
         "[M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)", "",
+        "[M2 任务](https://github.com/xnoetic/longe/milestone/2) · [工作台验收](m2-verification.md) · "
+        "[场景判据](../semantics/workbench/06-acceptance.md) · [DSH 对照](workbench-reference.md)", "",
         "场景进度来自当前分支的 XP 语义包。主线的「已实现」要求代码与测试已合入。"
         "主线须先经人裁定语义定稿，才能标为已实现。实际运行结果见各场景备注。", "",
         "## 里程碑", "", "| 阶段 | 目标 | 状态 | 场景验收 |", "| --- | --- | --- | --- |",
@@ -67,10 +86,12 @@ def render(data):
             ])
             for s in line["scenarios"]:
                 sections.append(f"| S-{s['num']} {cell(s['title'])} | {s['status']} | {cell(s['note'])} |")
-    lines.extend(["", "## 主线", *sections, "", "## M1 的 GitHub 任务", "",
-                  "| Issue | 验收范围 |", "| --- | --- |"])
-    for number, title, scope in TASKS:
-        lines.append(f"| [#{number} {title}](https://github.com/xnoetic/longe/issues/{number}) | {scope} |")
+    lines.extend(["", "## 主线", *sections])
+    for milestone, tasks in (("M1", TASKS), ("M2", M2_TASKS)):
+        lines.extend(["", f"## {milestone} 的 GitHub 任务", "",
+                      "| Issue | 验收范围 |", "| --- | --- |"])
+        for number, title, scope in tasks:
+            lines.append(f"| [#{number} {title}](https://github.com/xnoetic/longe/issues/{number}) | {scope} |")
     lines.extend(["", "更新场景后运行 `python3 board/private.py`。使用 `--check` 检查本页是否与语义包一致。", ""])
     return "\n".join(lines)
 

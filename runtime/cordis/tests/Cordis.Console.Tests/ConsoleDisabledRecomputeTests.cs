@@ -15,36 +15,52 @@ public class ConsoleDisabledRecomputeTests
 
     private sealed class Marker : IMarker;
 
-    private static int s_provided;
-    private static readonly List<IMarker> s_seen = [];
+    private sealed class ProbeState
+    {
+        private int _provided;
+        private readonly List<IMarker> _seen = [];
 
-    private sealed class Provider : Plugin
+        public int Provided => Volatile.Read(ref _provided);
+
+        public void RecordProvide() => Interlocked.Increment(ref _provided);
+
+        public void RecordSeen(IMarker marker)
+        {
+            lock (_seen) _seen.Add(marker);
+        }
+
+        public IMarker[] SnapshotSeen()
+        {
+            lock (_seen) return [.. _seen];
+        }
+    }
+
+    private sealed class Provider(ProbeState state) : Plugin
     {
         protected override void Apply(Context context)
         {
-            Interlocked.Increment(ref s_provided);
+            state.RecordProvide();
             context.Provide<IMarker>(new Marker());
         }
     }
 
     [Inject(typeof(IMarker))]
-    private sealed class Consumer : Plugin
+    private sealed class Consumer(ProbeState state) : Plugin
     {
         protected override void Apply(Context context)
         {
-            lock (s_seen) s_seen.Add(context.Require<IMarker>());
+            state.RecordSeen(context.Require<IMarker>());
         }
     }
 
     [Fact]
     public async Task Enabling_a_disabled_provider_again_reactivates_its_consumer_once()
     {
-        s_provided = 0;
-        lock (s_seen) s_seen.Clear();
+        var probe = new ProbeState();
         var catalog = new PluginCatalog();
         catalog.Register("console", (ConsolePluginConfig config) => new ConsolePlugin(config));
-        catalog.Register("provider", () => new Provider());
-        catalog.Register("consumer", () => new Consumer());
+        catalog.Register("provider", () => new Provider(probe));
+        catalog.Register("consumer", () => new Consumer(probe));
         var context = new Context();
         var loader = new CompositionLoader(catalog, _ => null);
         var management = new ConsoleManagement(context, loader, [.. catalog.Names]);
@@ -58,7 +74,7 @@ public class ConsoleDisabledRecomputeTests
         await context.StartAsync();
         try
         {
-            Assert.Equal(1, s_provided);
+            Assert.Equal(1, probe.Provided);
             var disabled = await management.ApplyPatchAsync(
                 "patches:\n  - { id: provider, disabled: true }", mounted.Revision);
             Assert.True(disabled.Completed, disabled.Failure);
@@ -71,9 +87,8 @@ public class ConsoleDisabledRecomputeTests
             Assert.True(enabled.Completed, enabled.Failure);
             var state = await management.GetStateAsync();
             Assert.Equal("active", state.Fibers.Single(f => f.RowId == "consumer").Bucket);
-            Assert.Equal(2, s_provided);
-            IMarker[] seen;
-            lock (s_seen) seen = [.. s_seen];
+            Assert.Equal(2, probe.Provided);
+            var seen = probe.SnapshotSeen();
             Assert.Equal(2, seen.Length);
             Assert.NotSame(seen[0], seen[1]);
             Assert.Same(seen[1], context.Get<IMarker>());

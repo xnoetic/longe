@@ -125,12 +125,12 @@ public sealed class CrossEndEventTests
     public async Task An_asynchronous_failure_stops_EmitAsync_but_only_reaches_the_error_sink_when_contained()
     {
         // DSH ctx.emit does not await: a rejected listener is logged and later listeners still run.
-        var awaited = await RunAsync("emit",asynchronous: true);
+        var awaited = await RunAsync("emit", asynchronous: true);
         Assert.Equal(["A"], awaited.Seen);
         Assert.Equal("InvalidOperationException:A", awaited.Failure);
         Assert.Empty(awaited.Routed);
 
-        var contained = await RunAsync("contained",asynchronous: true);
+        var contained = await RunAsync("contained", asynchronous: true);
         Assert.Equal(["A", "second", "third"], contained.Seen);
         Assert.Null(contained.Failure);
         Assert.Equal(["A"], contained.Routed);

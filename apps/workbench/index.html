@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent 工作台</title>
+<!-- Longe classic pendant. web/brand/README.md
+MIT License
+
+Copyright (c) 2026 Longe Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<style>
+/* @workbench.css */
+/* @trajectory.css */
+/* @liupei.css */
+</style>
+</head>
+<body>
+<header class="row" id="header">
+  <h1><b id="title">新会话</b><span id="project"></span></h1>
+  <button id="backToWork" hidden>返回工作</button>
+  <button id="tutorial" aria-haspopup="dialog" aria-controls="switcher" aria-expanded="false" hidden><i data-icon="book"></i>教程</button>
+  <button id="editor" aria-label="编辑能力" title="编辑能力"><i data-icon="edit"></i></button>
+  <button id="sessionDetails" aria-label="会话详情" title="会话详情" aria-controls="sidebar" aria-expanded="false"><i data-icon="panel"></i></button>
+  <button id="more" aria-label="更多操作" title="更多操作" aria-haspopup="menu"><i data-icon="more"></i></button>
+</header>
+<div id="surface">
+  <main id="desk">
+    <nav role="tablist" id="tabs" aria-label="会话视图" hidden>
+      <button role="tab" id="chatTab" aria-selected="true" aria-controls="reading">对话</button>
+      <button role="tab" id="traceTab" aria-selected="false" aria-controls="trace" tabindex="-1">轨迹</button>
+    </nav>
+    <section id="reading" role="tabpanel" aria-labelledby="chatTab" tabindex="0">
+      <section class="wrap" id="thread" hidden>
+        <div id="record"></div>
+        <section id="live" hidden><h3 id="streamTitle">Longe Agent</h3><pre id="stream"></pre></section>
+      </section>
+    </section>
+    <nav id="jump" aria-label="轮次导航" hidden></nav>
+    <section role="tabpanel" id="trace" aria-labelledby="traceTab" hidden>
+      <div role="toolbar" aria-label="轨迹工具栏" id="traceTools" class="row">
+        <button id="duration" aria-pressed="false" aria-label="使用实际时长"><i data-icon="clock"></i>时长</button>
+        <button id="turns" aria-pressed="false" aria-label="收起所有轮次"><i data-icon="collapse"></i>轮次</button>
+        <button id="calls" aria-pressed="false" aria-label="收起所有调用"><i data-icon="collapse"></i>调用</button>
+        <label id="find" class="row"><i data-icon="search"></i><input type="search" aria-label="搜索轨迹" id="searchTrace" placeholder="搜索" maxlength="180" autocomplete="off"></label>
+        <output id="found" hidden></output>
+        <button id="prevHit" title="上一个匹配项" aria-label="上一个匹配项" hidden><i data-icon="up"></i></button>
+        <button id="nextHit" title="下一个匹配项" aria-label="下一个匹配项" hidden><i data-icon="down"></i></button>
+      </div>
+      <div id="timeline" role="region" aria-label="轨迹时间线">
+        <div class="tracks"><span>输入</span><span>模型</span><span>工具</span></div>
+        <div id="timelineScroll"><div id="blocks"></div></div>
+      </div>
+      <div id="ledger">
+        <div id="rows" tabindex="0" aria-label="轨迹记录">
+          <table aria-label="按轮次查看记录"><tbody id="evidence"></tbody></table>
+          <p class="empty" id="noHits" hidden>没有匹配的记录</p>
+          <button id="loadRows" hidden>加载更多记录</button>
+        </div>
+        <aside id="inspect" aria-label="轨迹详情" hidden>
+          <div class="row panelHead"><b id="detailKind"></b><span id="detailName"></span>
+            <button id="closeInspect" aria-label="关闭轨迹详情" title="关闭"><i data-icon="close"></i></button>
+          </div>
+          <div id="detailTabs" role="tablist" aria-label="记录详情"></div>
+          <div id="detailBody" tabindex="0" role="tabpanel"></div>
+        </aside>
+      </div>
+    </section>
+    <section id="dock" class="wrap" aria-label="任务输入">
+      <button id="latest" hidden>回到最新 ↓</button>
+      <div id="intro">
+        <div class="identity row"><span class="pendant" aria-hidden="true"><svg viewBox="0 0 48 48" class="logo" shape-rendering="crispEdges"><path fill="var(--longe-seal-w1, #E4A97D)" d="M11 15H14V16H13V17H12V18H10V19H9V20H7V18H8V17H10V16H11Z"/><path fill="var(--longe-seal-w2, #CF4D26)" d="M28 10H32V11H30V12H22V13H18V14H16V15H15V16H14V15H13V14H14V13H16V12H20V11H28ZM7 20H8V25H7V31H6V35H5V29H6V23H7ZM37 24H39V34H38V36H37V38H36V39H35V40H33V41H32V42H30V43H26V44H22V43H19V41H22V42H26V41H29V40H31V39H33V38H34V37H35V35H36V34H37Z"/><path fill="var(--longe-seal-w3, #B42318)" d="M30 11H33V12H34V14H35V15H37V16H38V17H39V19H40V20H41V25H40V31H39V24H38V22H37V20H36V19H35V18H33V17H32V16H30V15H26V14H22V15H18V16H16V17H15V18H13V19H12V20H11V22H10V24H9V34H10V36H11V38H12V39H13V40H15V41H16V42H18V43H22V44H26V43H28V44H26V45H20V44H16V43H12V42H11V41H10V40H9V38H8V37H7V36H6V31H7V25H8V20H9V19H10V18H12V17H13V16H15V15H16V14H18V13H22V12H30ZM22 16H26V17H29V18H31V19H33V20H34V21H35V23H36V24H37V34H36V35H35V37H34V38H33V39H32V36H31V35H27V34H29V32H31V31H32V21H31V20H30V19H18V20H17V30H18V31H19V32H20V33H21V34H22V38H23V39H24V40H29V41H26V42H22V41H19V40H17V39H15V38H14V37H13V35H12V34H11V24H12V23H13V21H14V20H15V19H17V18H19V17H22ZM22 24H27V27H22ZM38 34H39V37H38V38H37V36H38ZM37 38V39H36V38ZM36 39V40H35V39Z"/><path fill="var(--longe-seal-w4, #80001E)" d="M22 14H26V15H30V16H32V17H33V18H35V19H36V20H37V22H38V24H36V23H35V21H34V20H33V19H31V18H29V17H26V16H22V17H19V18H17V19H15V20H14V21H13V23H12V24H11V34H12V35H13V37H14V38H15V39H17V40H19V43H18V42H16V41H15V40H13V39H12V38H11V36H10V34H9V24H10V22H11V20H12V19H13V18H15V17H16V16H18V15H22ZM41 20H42V22H43V28H42V34H41V40H40V41H39V42H36V43H34V44H32V45H31V46H29V47H23V46H19V45H13V44H12V43H16V44H20V45H26V44H28V43H30V42H32V41H33V40H36V39H37V38H38V37H39V31H40V25H41Z"/><path fill="var(--longe-seal-e1, #FEE1D6)" d="M18 19H30V20H31V30H30V31H28V33H26V35H31V39H23V38H22V33H20V31H18V30H17V20H18ZM21 23V27H27V23Z"/><path fill="var(--longe-seal-e2, #31000E)" d="M31 21H32V31H31V32H29V34H27V35H26V33H28V31H30V30H31ZM21 23H27V24H22V27H21ZM19 31H20V32H19ZM21 33H22V34H21ZM31 36H32V39H31ZM31 39V40H24V39Z"/><path fill="var(--longe-seal-c1, #FBF1DC)" d="M24 5H25V7H23V6H24ZM27 6H28V7H27ZM21 7H22V8H21ZM23 8H24V9H23ZM27 8H28V9H27Z"/><path fill="var(--longe-seal-c2, #E2C690)" d="M23 5H24V6H23ZM25 5H26V6H27V7H25ZM27 7H29V8H27ZM22 7H24V8H22ZM22 8V9H21V8ZM24 8H27V9H26V10H24Z"/><path fill="var(--longe-seal-c3, #9F7950)" d="M22 5H23V7H21V6H22ZM26 5H28V6H26ZM28 6H30V8H29V7H28ZM21 7V9H20V7ZM24 7H27V8H24ZM29 8V9H28V8ZM21 9H22V8H23V9H24V10H21ZM28 9V10H26V9Z"/><path fill="var(--longe-seal-o1, #2F040B)" d="M28 9H32V10H28ZM28 10V11H20V10ZM32 10H33V11H32ZM20 11V12H16V11ZM33 11H34V12H33ZM16 12V13H14V12ZM34 12H35V14H34ZM14 13V14H13V13ZM13 14V15H11V14ZM35 14H37V15H35ZM11 15V16H10V15ZM37 15H38V16H37ZM10 16V17H8V16ZM38 16H39V17H38ZM8 17V18H7V17ZM39 17H40V19H39ZM7 18V23H6V18ZM40 19H42V20H40ZM42 20H43V22H42ZM43 22H44V28H43ZM6 23V29H5V23ZM43 28V34H42V28ZM5 29V35H4V29ZM42 34V40H41V34ZM5 35H6V36H5ZM6 36H7V37H6ZM7 37H8V38H7ZM8 38H9V40H8ZM9 40H10V41H9ZM41 40V41H40V40ZM10 41H11V42H10ZM40 41V42H39V41ZM11 42H12V44H13V45H11ZM39 42V43H36V42ZM36 43V44H34V43ZM34 44V45H32V44ZM13 45H19V46H13ZM32 45V46H31V45ZM19 46H23V47H19ZM31 46V47H29V46ZM23 47H29V48H23Z"/></svg></span><h2 id="greeting">Longe</h2><span class="preview">预览版</span></div>
+        <p id="explanation" hidden></p><p class="hint" id="hint" hidden></p>
+      </div>
+      <div class="row" id="banner" role="alert" hidden><span id="message"></span><button id="resolve" hidden></button><button id="hideError">关闭</button></div>
+      <div class="row" id="wait" hidden><span id="reason"></span><button class="primary" id="confirm">查看</button></div>
+      <div id="entry" hidden>
+        <div class="row" id="scope">
+          <button id="chooseProject" aria-label="选择项目" aria-haspopup="menu"><i data-icon="folder"></i><span id="projectLabel">对话</span><i data-icon="down"></i></button>
+          <button id="agent" title="查看 Longe Agent 详情"><i data-icon="agent"></i>Longe Agent</button>
+        </div>
+        <div id="composer">
+          <div id="sourceInfo" hidden></div>
+          <div id="skillInfo" hidden><div id="skillLines"></div><button id="clearSkill" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
+          <div id="methodInfo" hidden><div id="methodLines"></div><button id="clearMethod" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
+          <textarea id="input" spellcheck="false" rows="2" maxlength="32000" aria-label="任务内容" placeholder="描述你想要完成的任务，/ 调用指令，@ 文件或对话"></textarea>
+          <div id="suggestions" role="listbox" aria-label="可用操作" hidden></div>
+          <div class="row" id="buttons">
+            <button id="add" aria-haspopup="menu" aria-label="添加文件或调用指令" title="添加文件或调用指令"><i data-icon="plus"></i></button>
+            <button id="materials" title="选择材料" aria-label="选择材料"><i data-icon="paperclip"></i></button>
+            <button id="design" aria-haspopup="dialog" aria-pressed="false" aria-label="语义设计" title="选择语义设计动作"><i data-icon="design"></i><span>语义设计</span></button>
+            <button id="liupei" aria-haspopup="dialog" aria-pressed="false" aria-label="六辔" title="选择六辔规则内核"><i data-icon="reins"></i><span>六辔</span></button>
+            <button id="permissions" aria-label="访问模式" aria-haspopup="menu"><i data-icon="shield"></i><span id="mode">仅可查看</span><i data-icon="down"></i></button>
+            <label id="writeLabel" class="row" hidden><input type="checkbox" id="write">起草文档</label>
+            <button id="model" aria-label="选择模型" title="选择模型和交接内容"><span id="label"></span><i data-icon="down"></i></button>
+            <button class="primary" id="send" aria-label="发送消息" title="发送消息 (Enter)" disabled><i data-icon="send"></i></button>
+            <button id="stop" title="停止生成" aria-label="停止生成"><i data-icon="stop"></i></button>
+          </div>
+        </div>
+        <div class="row" id="foot">
+          <span id="phase" role="status"></span><span id="draft"></span>
+          <button id="roundStats" title="查看轨迹" hidden></button>
+          <button id="usageStats" title="查看会话用量" hidden></button>
+          <button id="contextStats" title="查看上下文" hidden></button>
+          <button id="compact" hidden>整理上下文</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <aside id="sidebar" aria-label="辅助面板" hidden>
+    <div id="sideResize" tabindex="0" role="separator" aria-orientation="vertical" aria-label="调整详情宽度"></div>
+    <div id="sideTop" class="row">
+      <div id="panelTabs" role="tablist" aria-label="辅助面板视图">
+        <button id="infoTab" role="tab" aria-selected="true" aria-controls="sideContent">会话详情</button>
+        <button id="filesTab" role="tab" aria-selected="false" aria-controls="sideContent" tabindex="-1">文件</button>
+        <button id="resultsTab" role="tab" aria-selected="false" aria-controls="sideContent" tabindex="-1">交付物</button>
+      </div>
+      <button id="maximize" title="全屏" aria-label="全屏"><i data-icon="expand"></i></button>
+      <button id="closeSide" title="关闭" aria-label="关闭辅助面板"><i data-icon="close"></i></button>
+    </div>
+    <div id="sideContent" tabindex="0" role="tabpanel"></div>
+  </aside>
+</div>
+<div id="menu" popover role="menu" aria-label="操作"></div>
+<dialog id="organizer" aria-labelledby="organizerTitle"><h2 id="organizerTitle"></h2><div id="organizerContent"></div><div id="organizerActions" class="row"></div></dialog>
+<div id="toast" hidden role="status"></div>
+<dialog id="designer" aria-labelledby="designTitle">
+  <div class="row between"><h2 id="designTitle">语义设计</h2><button id="closeDesign">关闭</button></div>
+  <p>只在这次发送时使用。方法不授予读写权限，未经批准不会写入文件。</p>
+  <div id="skills" role="group" aria-labelledby="designTitle"></div>
+</dialog>
+<dialog id="methodPicker" aria-labelledby="methodTitle">
+  <div class="row between"><h2 id="methodTitle">六辔</h2><button id="closeMethods">关闭</button></div>
+  <p>只在这次发送时使用。规则内核写在执行者里，同样的依赖表得同样的结果。只读，不授予写入权限。</p>
+  <div id="methods" role="group" aria-labelledby="methodTitle"></div>
+</dialog>
+<dialog id="termCard" aria-labelledby="termName">
+  <div class="row between"><h2 id="termName"></h2><button id="closeTerm">关闭</button></div>
+  <p id="termPlain"></p>
+  <p id="termEdge" class="edge"></p>
+  <cite id="termSource"></cite>
+</dialog>
+<dialog id="switcher" aria-labelledby="sessionsTitle">
+  <div class="row between"><h2 id="sessionsTitle">工作台教程</h2><button id="close">关闭</button></div>
+  <div class="lesson">
+    <h3>根据一条决议改写会议室规则</h3>
+    <p>在独立会话里练习选择材料、核对计划和批准写入。本机脚本只处理练习，不调用在线模型。</p>
+    <div class="lessonActions">
+      <button class="primary" id="sample">开始练习</button>
+      <button class="outline" id="practiceBlank">自选练习材料</button>
+    </div>
+  </div>
+  <div id="sessions"></div>
+</dialog>
+<script>
+'use strict'
+/* @render.js */
+/* @projection.js */
+/* @trajectory.js */
+/* @conversation.js */
+/* @navigation.js */
+/* @controls.js */
+/* @skills.js */
+/* @liupei.js */
+/* @workbench.js */
+</script>
+</body>
+</html>

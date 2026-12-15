@@ -1,11 +1,12 @@
 using System.Runtime.InteropServices;
+using Xunit.Abstractions;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Longe.LocalStorage;
 
 namespace Longe.LocalStorage.Tests;
 
-public sealed class OwnerOnlyPathTests : IDisposable
+public sealed class OwnerOnlyPathTests(ITestOutputHelper output) : IDisposable
 {
     private readonly string _root = OwnerOnlyTempDirectory.Create("longe-owner-path-");
 
@@ -1134,10 +1135,10 @@ public sealed class OwnerOnlyPathTests : IDisposable
         AssertOwnerOnly(new DirectoryInfo(directory).GetAccessControl(), directory: true);
     }
 
-    [Fact]
+    [SkippableFact]
     public void Linux_restrictive_creation_normalization_never_chmods_a_symlink_target()
     {
-        if (!OperatingSystem.IsLinux()) return;
+        if (!OperatingSystem.IsLinux()) throw new SkipException("Linux 受限目录创建与符号链接保护。");
 
         var outside = Path.Combine(_root, "normalization-outside");
         OwnerOnlyPath.EnsureDirectory(outside);
@@ -1186,26 +1187,60 @@ public sealed class OwnerOnlyPathTests : IDisposable
         }
     }
 
-    [Fact]
-    public void Linux_restrictive_creation_uses_an_exact_procfd_fallback_on_older_kernels()
+    [SkippableFact]
+    public void Linux_restrictive_creation_checks_procfd_authority_on_older_kernels()
     {
-        if (!OperatingSystem.IsLinux()) return;
+        if (!OperatingSystem.IsLinux()) throw new SkipException("Linux procfs 兼容路径。");
 
         var directory = Path.Combine(_root, "linux-procfd-fallback");
-        var created = OwnerOnlyPath.EnsureDirectory(
-            directory,
-            tightenExisting: true,
-            new OwnerOnlyPathTestHooks
+        LocalEntry? restricted = null;
+        LocalEntry Create(string path, bool forceFallback) =>
+            OwnerOnlyPath.EnsureDirectory(path, tightenExisting: true, new OwnerOnlyPathTestHooks
             {
-                AfterDirectoryCreate = path =>
-                    SetUnixMode(path, UnixFileMode.None),
-                ForceLinuxProcFdChmodFallback = true,
+                AfterDirectoryCreate = child =>
+                {
+                    SetUnixMode(child, UnixFileMode.None);
+                    restricted = PathSecurity.Inspect(child);
+                },
+                ForceLinuxProcFdChmodFallback = forceFallback,
             });
 
-        Assert.Equal(
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
-            created.UnixMode);
-        Assert.Equal(created, PathSecurity.Inspect(directory));
+        void CheckNormalized(string path, LocalEntry created)
+        {
+            Assert.NotNull(restricted);
+            Assert.True(restricted.SameObject(created));
+            Assert.Equal(UnixFileMode.None, restricted.UnixMode);
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, created.UnixMode);
+            Assert.Equal(created, PathSecurity.Inspect(path));
+        }
+
+        // D-20. The ordinary exact-handle path must still work on this kernel.
+        var native = Path.Combine(_root, "linux-native");
+        CheckNormalized(native, Create(native, false));
+        restricted = null;
+        if (UnixPathSecurity.Inspect("/proc").Owner == "65534"
+            && UnixPathSecurity.Inspect("/proc/self").Owner == "65534")
+        {
+            // Unmapped root in a user namespace. The forced fallback must refuse the untrusted link.
+            try
+            {
+                var failure = Assert.Throws<LocalPathSecurityException>(() => Create(directory, true));
+                Assert.Equal(LocalPathSecurityFailure.ReparsePoint, failure.Failure);
+                Assert.EndsWith("/proc/self", failure.Message);
+                Assert.NotNull(restricted);
+                Assert.Equal(UnixFileMode.None, restricted.UnixMode);
+                Assert.Equal(restricted, PathSecurity.Inspect(directory));
+                output.WriteLine("unmapped-proc-refused");
+            }
+            finally
+            {
+                if (restricted?.SameObject(PathSecurity.Inspect(directory)) == true)
+                    Directory.Delete(directory);
+            }
+            return;
+        }
+        CheckNormalized(directory, Create(directory, true));
+        output.WriteLine("trusted-proc-normalized");
     }
 
     [Fact]
@@ -1263,10 +1298,10 @@ public sealed class OwnerOnlyPathTests : IDisposable
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void MacOS_missing_directory_below_the_trusted_tmp_symlink_is_created_owner_only()
     {
-        if (!OperatingSystem.IsMacOS()) return;
+        if (!OperatingSystem.IsMacOS()) throw new SkipException("macOS 受信 /tmp 符号链接。");
 
         var directory = Path.Combine("/tmp", "longe-owner-tmp-link-" + Guid.NewGuid().ToString("N"));
         try

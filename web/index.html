@@ -7,78 +7,532 @@
   <title>应用管理 · Longe Host</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/shell.css">
+  <link rel="stylesheet" href="/authority.css">
+  <link rel="stylesheet" href="/help.css">
+  <link rel="stylesheet" href="/help-cover.css">
   <script type="module" src="/shell.js"></script>
+  <script type="module" src="/help.js"></script>
 </head>
 <body>
-  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+  <svg aria-hidden="true" class="symbols drawing" xmlns="http://www.w3.org/2000/svg">
+    <!-- S-6. Both the empty list and the guide need the gradient even while the other view is hidden. -->
+    <defs>
+      <svg class="drawing" id="packageArt" viewBox="0 0 172 134" aria-hidden="true">
+        <defs><linearGradient id="paper" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eeede8"/></linearGradient></defs>
+        <ellipse cx="87" cy="119" rx="54" ry="4" fill="#eeeDE9"/>
+        <g stroke="#b9b8b0" stroke-width="1.5" stroke-linejoin="round">
+          <path d="m37 55 46-19 51 19v42l-48 21-49-20z" fill="#e5e4df"/>
+          <path d="M37 55 25 40l44-19 14 15zm46-19 15-14 47 18-11 15" fill="#f6f5f1"/>
+          <g transform="rotate(-10 84 55)"><rect x="60" y="19" width="52" height="59" rx="9" fill="url(#paper)"/><path d="M70 30h13M70 36h20" stroke="#d6d3cb" stroke-linecap="round" stroke-width="2"/></g>
+          <g transform="rotate(9 95 52)"><rect x="74" y="28" width="45" height="47" rx="11" fill="#fff"/><g fill="#b0412f" stroke="none"><rect x="84" y="38" width="10" height="10" rx="3"/><rect x="98" y="38" width="10" height="10" rx="3"/><rect x="84" y="52" width="10" height="10" rx="3"/><rect x="98" y="52" width="10" height="10" rx="3"/></g></g>
+          <path d="m37 55 49 20v43L37 98z" fill="url(#paper)"/><path d="M86 75l48-20v42l-48 21z" fill="#e5e3dc"/>
+          <path d="M37 55 22 69l49 21 15-15zm49 20 16 14 47-20-15-14z" fill="#fafaf7"/>
+        </g>
+      </svg>
+    </defs>
+    <symbol id="i-longe" viewBox="0 0 24 24"><path fill="var(--longe-logo-r2, #FFFCF6)" d="M8 3H12V4H8ZM8 4V7H7V4ZM12 4H13V5H12ZM12 5V7H11V5ZM11 7V8H9V7ZM9 8V9H8V8ZM9 9H10V10H9ZM8 9V10H7V9ZM11 9H12V10H11ZM9 11H10V12H9ZM10 12H11V13H10ZM8 13H9V14H8ZM15 13H18V14H15ZM15 14V15H14V14ZM18 14H19V15H18ZM18 15V17H17V15ZM9 15H10V16H9ZM10 16H11V17H10ZM11 17H17V18H11ZM10 17V18H9V17Z"/><path fill="var(--longe-logo-r3, #F7F1E7)" d="M8 4H9V5H8ZM11 4H12V5H11ZM8 7H9V8H8ZM9 8H11V7H12V8H11V10H10V9H9ZM9 9V10H8V9ZM9 10H10V11H9ZM8 10V11H7V10ZM8 11H9V13H8ZM10 11H11V12H10ZM9 13H11V14H10V15H9V17H8V14H9ZM10 15H11V16H10ZM15 14H16V15H15ZM17 14H18V15H17ZM10 17H11V18H17V17H18V19H10Z"/><path fill="var(--longe-logo-r4, #DFD2C0)" d="M9 4H11V5H9ZM9 5V7H8V5ZM12 5H13V8H12ZM8 7V8H7V7ZM12 8V9H11V8ZM8 10H9V11H8ZM10 10H12V11H10ZM9 12H10V13H9ZM10 14H11V15H10ZM16 14H17V15H16ZM16 15V16H14V15ZM18 15H19V19H18ZM9 16H10V17H9ZM9 18H10V19H9ZM10 19H18V20H10Z"/><path fill="var(--longe-logo-o1, #6A000F)" d="M9 5H11V6H10V7H9ZM13 5H14V9H13V12H12V17H11V11H12V8H13ZM16 15H17V17H14V16H16ZM19 15H20V20H19V21H11V20H18V19H19Z"/><path fill="var(--longe-logo-t1, #C93C1E)" d="M4 0H20V1H4ZM4 1V2H2V1ZM20 1H22V2H20ZM2 2V4H1V2ZM1 4V20H0V4ZM1 20H2V22H1Z"/><path fill="var(--longe-logo-t2, #B42318)" d="M4 1H20V2H22V4H23V20H22V22H20V23H4V22H2V20H1V4H2V2H4ZM8 3V4H7V8H8V9H7V11H8V17H9V19H10V20H11V21H19V20H20V15H19V14H18V13H15V14H14V17H12V12H13V9H14V5H13V4H12V3ZM10 6H11V7H10Z"/><path fill="var(--longe-logo-t3, #990014)" d="M22 2H23V4H22ZM23 4H24V20H23ZM23 20V22H22V20ZM22 22V23H20V22ZM2 22H4V23H2ZM4 23H20V24H4Z"/></symbol>
     <symbol id="i-apps" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
     <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5.5A1.5 1.5 0 0 1 4.5 4H10l2 3h7.5A1.5 1.5 0 0 1 21 8.5v10A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 18V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3z"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="m4 20 1.3-4A9 9 0 1 1 8 19.8zM12 8v8M8 12h8"/></symbol>
+    <symbol id="i-add-folder" viewBox="0 0 24 24"><path d="M12 6 9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h15q2 0 2-2v-5m-7-7h8m-4-4v8"/></symbol>
+    <symbol id="i-select" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M12 6h9M12 17h9"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.6 14.7A9 9 0 1 1 9.4 3.4a8.8 8.8 0 0 0 11.2 11.3z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19m-14 0 1.4-1.4M17.6 6.4 19 5"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M7 3h10m-2 0v8l4 4H5l4-4V3m3 12v6"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.4"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
-    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5M4 18v-5h5M20 11a8 8 0 0 0-14-4m-2 6a8 8 0 0 0 14 4"/></symbol>
-    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.7 2.5c-1.2.8-1.7 1.4-1.7 2.5m0 3v.1"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="i-citation" viewBox="0 0 24 24"><path d="M4 6h6v6c0 3-1.5 5.5-5 7l-1-2c2-1 3-2.5 3-4H4zM14 6h6v6c0 3-1.5 5.5-5 7l-1-2c2-1 3-2.5 3-4h-3z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1"/></symbol>
     <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><rect x="2.75" y="4" width="18.5" height="16" rx="3"/><path d="M9 4v16M6 8v.1M6 11v.1"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><rect x="2.75" y="4" width="18.5" height="16" rx="3"/><path d="M15 4v16M18 8v.1M18 11v.1"/></symbol>
+    <symbol id="i-below" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M10 17h4"/></symbol>
+    <symbol id="i-pair" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></symbol>
+    <symbol id="i-beside" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4h6a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-6z" fill="currentColor"/></symbol>
+    <symbol id="i-adjust" viewBox="0 0 24 24"><path d="M4 8h8m6 0h2M4 16h2m6 0h8"/><circle cx="15" cy="8" r="3"/><circle cx="9" cy="16" r="3"/></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="18" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3m8 0h3a1 1 0 0 0 1-1v-3"/></symbol>
+    <symbol id="i-done" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-alternate" viewBox="0 0 24 24"><rect x="3" y="4" width="12" height="12" rx="2"/><path d="M9 20h10a2 2 0 0 0 2-2V9"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></symbol>
   </svg>
+  <!-- D-29. Static presentation for the bundled home only. It lives in the
+       same restricted document as the Host bridge, outside approval dialogs. -->
+  <template id="workbenchAppearance">
+    <style data-longe-home>
+      html:root { --paper:#fbfaf8;--muted:#56534e;--line:#d8d5cf;--hair:#e5e2dc;--soft:#f0efeb;--accent:#a43428 }
+      html:root[data-theme=dark] { --paper:#191716;--sheet:#262321;--muted:#c2bbb4;--line:#474440;--hair:#393633;--soft:#302c29;--accent:#f78e7c }
+      html:root #header { padding-top:0 }
+      html:root #header button { color:var(--muted) }
+      html:root #scope #agent { color:var(--muted) }
+      html:root .identity { gap:8px }
+      html:root .identity h2 { font:600 24px/1.4 Georgia,"Songti SC","Noto Serif CJK SC",serif;letter-spacing:-.025em }
+      html:root .preview { background:none;color:var(--muted);font-size:11px;letter-spacing:.075em;padding:0 2px }
+      html:root .pendant { animation:none;width:25px;height:25px;place-items:center }
+      html:root .pendant::before { content:none }
+      html:root .pendant .logo { width:26px;height:26px;translate:none }
+      html:root #intro { margin-bottom:25px }
+      html:root #scope { margin-bottom:9px;gap:6px }
+      html:root #chooseProject { background:transparent;border-color:transparent }
+      html:root #chooseProject:hover { background:var(--soft) }
+      html:root #composer { border-radius:13px;background:linear-gradient(154deg,var(--sheet),color-mix(in srgb,var(--sheet) 74%,var(--paper)));border-color:var(--line);
+        box-shadow:inset 0 1px 0 #fff4,0 1px 2px #27231e08,0 8px 28px -10px #39322a1c }
+      html:root #composer:focus-within { border-color:color-mix(in srgb,var(--line),var(--accent) 29%);
+        box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 5%,transparent),0 9px 27px -11px #39322a18 }
+      html:root #buttons button:not(.primary):not(#stop):not([aria-pressed=true]) { background:none;border-color:transparent;color:var(--muted) }
+      html:root #buttons button:not(.primary):not(#stop):hover { color:var(--ink);background:var(--soft) }
+      @media(min-width:720px) and (min-height:620px) {
+        html:root .newSession #dock { width:min(78%,860px);transform:translateY(-3.5vh) }
+        html:root .newSession #input { min-height:93px;padding:18px 20px 10px }
+        html:root #buttons { padding:8px 10px 10px;gap:6px }
+      }
+      /* Only a genuinely empty draft lets the lower landscape show through.
+         Conversations, trajectory, sheets and composing keep opaque paper. */
+      @media(min-width:600px) and (min-height:560px) and (forced-colors:none) {
+        html:root:has(body.newSession) { background:transparent }
+        html:root .newSession #composer {
+          background:linear-gradient(145deg,color-mix(in srgb,var(--sheet) 88%,transparent),
+            color-mix(in srgb,var(--sheet) 61%,transparent));
+          border:1px solid color-mix(in srgb,var(--sheet) 75%,var(--line));
+          box-shadow:inset 0 1px color-mix(in srgb,var(--sheet) 88%,#fff),0 0 0 1px #30394517,
+            0 2px 5px -2px #14233118,0 15px 35px -15px #15273638
+        }
+        html:root .newSession #composer:focus-within {
+          border-color:color-mix(in srgb,var(--sheet) 73%,var(--accent));
+        }
+        html:root body.newSession::before { content:"";position:fixed;inset:0;z-index:-1;
+          pointer-events:none;opacity:1;background:linear-gradient(color-mix(in srgb,var(--paper) 16%,transparent),
+            color-mix(in srgb,var(--paper) 30%,transparent) 54%,var(--paper) 72%) }
+        html:root .newSession #composer:has(#input:not(:placeholder-shown)) { background:var(--sheet) }
+        html:root body.newSession:has(#input:placeholder-shown):not(:has(
+          dialog[open],#sidebar:not([hidden]),#sourceInfo:not([hidden]),#skillInfo:not([hidden]),#suggestions:not([hidden])
+        ))::before { opacity:0 }
+      }
+      @media(prefers-reduced-transparency:reduce) {
+        html:root:has(body.newSession) { background:var(--paper) }
+        html:root .newSession #composer { background:var(--sheet) }
+      }
+      @media(prefers-reduced-motion:no-preference) {
+        html:root body.newSession::before { transition:opacity .16s cubic-bezier(.2,.75,.25,1) }
+      }
+    </style>
+  </template>
   <main class="opening" id="gate">
     <img alt="" src="/mark.svg" width="42" height="42">
-    <h1 id="opening">正在打开应用管理…</h1>
+    <h1 id="opening">正在打开 Longe…</h1>
     <p id="hint" role="status"></p>
-    <code id="command" hidden></code>
+    <button type="button" id="retryOpen" class="primary" hidden>重新连接</button>
     <noscript>请开启 JavaScript。</noscript>
   </main>
   <div id="layout" hidden>
-    <aside>
-      <div class="brand"><img alt="" src="/mark.svg" width="34" height="34">Longe Host</div>
-      <nav aria-label="宿主">
-        <button id="manage"><svg><use href="#i-apps"/></svg>应用管理</button>
-        <button id="runtime"><svg><use href="#i-pulse"/></svg>运行状态</button>
-      </nav>
-      <div id="shortcuts" hidden><h2>应用</h2><div id="pinned"></div></div>
-      <div id="machine"><svg><use href="#i-device"/></svg>本机<span id="ready" role="status"></span></div>
-    </aside>
-    <main class="page" id="page">
-      <header><button class="icon" id="back" aria-label="返回应用管理" hidden><svg><use href="#i-back"/></svg></button>
-        <h1 tabindex="-1" id="title">应用管理</h1>
-        <button class="primary" id="add" hidden><svg><use href="#i-plus"/></svg>添加应用</button>
-        <button id="reload" class="icon" aria-label="刷新运行状态" hidden><svg><use href="#i-refresh"/></svg></button>
-      </header>
-      <section id="stale" class="warning" hidden><span role="alert">暂时无法连接本机服务，当前显示上次的记录。</span><button class="secondary" id="reconnect">重试</button><p id="reopen" role="status" hidden>仍然无法连接。Longe 重新启动后，原页面不能继续使用，请从本机重新打开应用管理。<code>./lg login --open --write</code></p></section>
-      <div id="note" role="status" aria-live="polite" hidden></div>
-      <div class="warning" id="warning" role="alert" hidden></div>
-      <section id="pending" hidden><p id="unanswered" role="status"></p><button class="secondary" id="reconfirm" hidden>重新确认</button><button class="secondary" id="query">查询结果</button></section>
-      <section id="library">
-        <div id="empty" hidden>
-          <svg class="drawing" viewBox="0 0 172 134" aria-hidden="true">
-            <defs><linearGradient id="paper" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eeede8"/></linearGradient></defs>
-            <ellipse cx="87" cy="119" rx="54" ry="4" fill="#eeeDE9"/>
-            <g stroke="#b9b8b0" stroke-width="1.5" stroke-linejoin="round">
-              <path d="m37 55 46-19 51 19v42l-48 21-49-20z" fill="#e5e4df"/>
-              <path d="M37 55 25 40l44-19 14 15zm46-19 15-14 47 18-11 15" fill="#f6f5f1"/>
-              <g transform="rotate(-10 84 55)"><rect x="60" y="19" width="52" height="59" rx="9" fill="url(#paper)"/><path d="M70 30h13M70 36h20" stroke="#d6d3cb" stroke-linecap="round" stroke-width="2"/></g>
-              <g transform="rotate(9 95 52)"><rect x="74" y="28" width="45" height="47" rx="11" fill="#fff"/><g fill="#b0412f" stroke="none"><rect x="84" y="38" width="10" height="10" rx="3"/><rect x="98" y="38" width="10" height="10" rx="3"/><rect x="84" y="52" width="10" height="10" rx="3"/><rect x="98" y="52" width="10" height="10" rx="3"/></g></g>
-              <path d="m37 55 49 20v43L37 98z" fill="url(#paper)"/><path d="M86 75l48-20v42l-48 21z" fill="#e5e3dc"/>
-              <path d="M37 55 22 69l49 21 15-15zm49 20 16 14 47-20-15-14z" fill="#fafaf7"/>
-            </g>
-          </svg>
-          <h2>还没有安装应用</h2>
-          <p>选择本机的签名包，核对发布者和权限后安装。</p>
-          <button class="primary" id="first"><svg><use href="#i-plus"/></svg>添加应用</button>
+    <canvas id="terrain" width="2400" height="1440" aria-hidden="true"></canvas>
+    <div id="shade" aria-hidden="true" hidden></div>
+    <aside id="rail" aria-label="项目与会话">
+      <div class="brand"><span class="brandName"><svg aria-hidden="true" class="brandMark" viewBox="0 0 24 24" shape-rendering="crispEdges"><use href="#i-longe"/></svg>Longe</span>
+        <span class="railHeading">项目与会话</span>
+        <button id="newSession" hidden><svg aria-hidden="true"><use href="#i-new"/></svg>新会话</button>
+        <button class="icon" id="hideRail" aria-label="收起项目与会话" title="收起项目与会话" aria-controls="rail" aria-expanded="true"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+      </div>
+      <nav id="navigator" aria-label="项目与会话">
+        <div id="projects"></div>
+        <div id="season" hidden>
+          <div class="termPrint">
+            <canvas id="railPainting" width="800" height="400" aria-hidden="true"></canvas>
+            <div class="valleyMist" aria-hidden="true"></div>
+            <button id="almanac" title="查看二十四节气" aria-haspopup="dialog" popovertarget="seasonBook">
+              <svg viewBox="0 0 36 36" id="termDial" aria-hidden="true"></svg>
+              <span id="termName"></span><span id="termDates"></span>
+            </button>
+          </div>
         </div>
-        <div class="tools" id="filters" hidden><div id="tabs"></div><input id="search" type="search" aria-label="搜索应用" placeholder="搜索应用" hidden></div>
-        <div id="list"></div>
-        <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>
+      </nav>
+      <section id="seasonBook" popover="auto" role="dialog" aria-labelledby="seasonHeading">
+        <header>
+          <h2 id="seasonHeading">二十四节气</h2>
+          <button class="icon" popovertarget="seasonBook" popovertargetaction="hide" aria-label="关闭节气预览">
+            <svg aria-hidden="true"><use href="#i-close"/></svg>
+          </button>
+        </header>
+        <div class="panorama">
+          <div aria-live="polite"><b id="studyName"></b><span id="studyDates"></span></div>
+          <canvas width="1200" height="400" aria-hidden="true"></canvas>
+        </div>
+        <div id="termChoices" role="radiogroup" aria-label="选择预览的节气"></div>
       </section>
-      <section id="health" hidden></section>
-      <section id="surface" hidden></section>
+      <div class="railBottom">
+        <button id="runtime" aria-label="运行状态" title="运行状态"><svg aria-hidden="true"><use href="#i-pulse"/></svg>运行状态</button>
+        <button id="openHelp" aria-label="帮助" title="帮助" aria-haspopup="dialog" aria-controls="helpReader"><svg aria-hidden="true"><use href="#i-help"/></svg>帮助</button>
+        <div id="machine"><svg aria-hidden="true"><use href="#i-device"/></svg>本机<span id="ready" role="status"></span></div>
+      </div>
+    </aside>
+    <div id="navGrip" class="divider" role="separator" aria-controls="rail" aria-label="项目与会话宽度" tabindex="0" hidden></div>
+    <main id="page">
+      <header id="workbar">
+        <button class="brandName" id="barBrand" title="应用管理" aria-label="Longe · 应用管理">
+          <svg aria-hidden="true" class="brandMark" viewBox="0 0 24 24" shape-rendering="crispEdges"><use href="#i-longe"/></svg>
+          Longe<span>应用管理</span>
+        </button>
+        <button class="icon" id="toggleNav" hidden aria-label="展开项目与会话" title="展开项目与会话" aria-controls="rail" aria-expanded="true"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+
+        <h1 id="title" tabindex="-1">应用管理</h1>
+        <div id="opened" role="group" aria-label="已打开的页面" hidden></div>
+        <button class="icon" id="showPages" title="已打开的页面" aria-label="已打开的页面" aria-haspopup="dialog" popovertarget="pagesMenu" hidden><svg aria-hidden="true"><use href="#i-alternate"/></svg><span id="pageCount" aria-hidden="true"></span></button>
+        <div class="utility">
+          <button class="icon" id="reload" aria-label="刷新运行状态" title="刷新运行状态" hidden>刷新</button>
+          <button id="openApps" aria-label="应用" title="应用" popovertarget="appsMenu" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-apps"/></svg><span>应用</span></button>
+          <button class="icon" id="theme" hidden aria-label="切换深色模式" title="切换深色模式"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
+          <button class="icon" id="arrange" aria-label="设置" title="设置" popovertarget="settings" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-adjust"/></svg><span>设置</span></button>
+        </div>
+        <button class="icon" id="toggleSide" aria-label="展开辅助栏" title="展开辅助栏" aria-controls="sideHead sideChoices" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-pair"/></svg></button>
+      </header>
+      <div id="messages">
+        <section id="stale" hidden>
+          <p id="connectionMessage" role="status" aria-atomic="true"></p>
+          <button type="button" class="secondary" id="reconnect">立即重试</button>
+        </section>
+        <div id="note" role="status" aria-live="polite" hidden></div>
+        <div class="warning" id="warning" role="alert" hidden></div>
+        <section id="pending" hidden><p id="unanswered" role="status"></p><button class="secondary" id="reconfirm" hidden>重新确认</button><button class="secondary" id="query">查询结果</button></section>
+      </div>
+      <div id="horizon" aria-hidden="true"><canvas width="2400" height="480"></canvas></div>
+      <div id="desk">
+        <section id="library">
+          <div id="retained" hidden></div>
+          <div id="empty" hidden>
+            <svg class="drawing" viewBox="0 0 172 134" aria-hidden="true"><use href="#packageArt"/></svg>
+            <h2>还没有安装应用</h2>
+            <p>选择本机签名包，核对发布者和权限。</p>
+            <div class="bundleActions">
+              <button class="primary" id="first"><svg><use href="#i-plus"/></svg>添加应用</button>
+              <button class="secondary" id="firstBundled">随附应用</button>
+            </div>
+          </div>
+          <div class="tools" id="tools">
+            <div id="filters" hidden>
+              <div id="tabs"></div>
+              <label id="find" hidden><svg aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" aria-label="搜索应用" placeholder="搜索应用"></label>
+            </div>
+            <div class="bundleActions" id="addActions" hidden>
+              <button id="bundled">随附应用</button>
+              <button class="primary" id="add" hidden><svg aria-hidden="true"><use href="#i-plus"/></svg>添加应用</button>
+            </div>
+          </div>
+          <div id="list"></div>
+          <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>
+        </section>
+        <section id="health" hidden></section>
+      </div>
+      <section id="surface" aria-label="应用页面"></section>
     </main>
+    <div id="sideGrip" class="divider" role="separator" aria-controls="sideHead sideChoices" aria-label="辅助栏宽度" tabindex="0" hidden></div>
+    <header id="sideHead" hidden>
+      <h2 id="sideTitle" tabindex="-1">辅助栏</h2>
+      <button id="promote" hidden>移到主区</button>
+      <button id="pickSide" aria-label="更换并排应用" title="更换并排应用" hidden>更换</button>
+      <button class="icon" id="hideSide" aria-expanded="true" aria-label="收起辅助栏" title="收起辅助栏"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+    </header>
+    <section id="sideChoices" aria-label="选择并排应用" hidden></section>
+    <button id="leaveFocus" title="退出专注" hidden><svg aria-hidden="true"><use href="#i-layout"/></svg>退出专注</button>
+  </div>
+  <div id="pagesMenu" popover="auto" role="dialog" aria-labelledby="pagesHeading">
+    <h2 id="pagesHeading">已打开的页面</h2>
+    <div id="pageList"></div>
+  </div>
+  <div id="appsMenu" popover="auto" role="dialog" aria-label="应用">
+    <div id="shortcuts" hidden><h2>可用应用</h2><div id="pinned"></div></div>
+    <button id="manage"><svg aria-hidden="true"><use href="#i-apps"/></svg>应用管理</button>
+  </div>
+  <div id="settings" popover="auto" role="dialog" aria-labelledby="settingsTitle">
+    <div class="settingsHeading"><h2 id="settingsTitle">设置</h2><button id="resetLayout">重置布局</button></div>
+    <label class="preference"><input id="showTutorial" type="checkbox" disabled>显示教程</label>
+    <p id="preferenceStatus" role="status" hidden></p>
+    <div id="placement">
+      <fieldset><legend>项目与会话</legend>
+        <div class="segments" id="navPosition">
+          <button data-dock="left" aria-label="将项目与会话放在左侧"><svg aria-hidden="true"><use href="#i-left"/></svg>左侧</button>
+          <button data-dock="right" aria-label="将项目与会话放在右侧"><svg aria-hidden="true"><use href="#i-right"/></svg>右侧</button>
+        </div>
+        <div class="measure" id="navMeasure" hidden>
+          <input type="range" id="navRange" aria-label="项目与会话尺寸">
+          <output for="navRange" id="navSize"></output>
+        </div>
+      </fieldset>
+      <fieldset id="sideOptions"><legend>辅助栏</legend>
+        <div class="segments" id="sidePosition">
+          <button data-dock="left" aria-label="将辅助栏放在左侧"><svg aria-hidden="true"><use href="#i-left"/></svg>左侧</button>
+          <button data-dock="right" aria-label="将辅助栏放在右侧"><svg aria-hidden="true"><use href="#i-right"/></svg>右侧</button>
+        </div>
+        <div class="measure" id="sideMeasure" hidden>
+          <input type="range" id="sideRange" aria-label="辅助栏尺寸">
+          <output for="sideRange" id="sideSize"></output>
+        </div>
+      </fieldset>
+    </div>
+    <p id="compactHint" hidden>窄屏时，辅助栏在主区下方。</p>
+    <button id="togglePages" class="setting" aria-pressed="true"><svg aria-hidden="true"><use href="#i-done"/></svg>显示页面标签</button>
+    <button id="focusMode" class="setting"><svg aria-hidden="true"><use href="#i-focus"/></svg>只看主区</button>
   </div>
   <input type="file" id="file" accept=".longe,.json" hidden>
   <dialog id="modal" aria-labelledby="heading">
     <div class="dialogTop"><h2 id="heading"></h2><button class="icon" id="dismiss" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
     <div id="body"></div><div class="warning" id="dialogError" role="alert" hidden></div>
     <footer id="actions"></footer>
+  </dialog>
+  <!-- S-6 / R-6. Read in place so the active application and its unsaved input stay mounted. -->
+  <dialog id="helpReader" aria-labelledby="helpName">
+    <div class="helpBar">
+      <div class="helpBrand" id="helpName"><img alt="" src="/brand/seal.svg" width="32" height="32">Longe 帮助</div>
+      <button id="helpHome"><svg aria-hidden="true"><use href="#i-back"/></svg>返回简介</button>
+      <div class="coverTools">
+        <button id="coverStart" aria-label="使用入门" title="使用入门"><svg aria-hidden="true"><use href="#i-book"/></svg>使用入门</button>
+        <button id="coverSearch" aria-label="搜索帮助" title="搜索帮助" aria-keyshortcuts="Control+k Meta+k">
+          <svg aria-hidden="true"><use href="#i-search"/></svg><span>搜索帮助</span>
+        </button>
+        <button id="coverMotion" aria-label="动效" aria-pressed="false" class="icon">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 5 11 7-11 7z"/></svg>
+        </button>
+      </div>
+      <button id="helpMenu" aria-controls="helpChapters" aria-expanded="false">
+        <svg aria-hidden="true"><use href="#i-list"/></svg>目录
+      </button>
+      <div class="helpFind" role="search" aria-label="帮助">
+        <svg aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="helpSearch" type="text" role="searchbox" aria-label="搜索帮助" placeholder="搜索帮助"
+          autocomplete="off" spellcheck="false" maxlength="100" aria-keyshortcuts="Control+k Meta+k">
+        <kbd id="helpShortcut" aria-hidden="true"></kbd>
+        <button id="helpClear" class="icon" aria-label="清除搜索" hidden><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <button id="helpClose" aria-label="关闭帮助" title="关闭帮助 (Esc)">
+        <svg aria-hidden="true"><use href="#i-close"/></svg><span>关闭帮助</span>
+      </button>
+    </div>
+    <div id="helpCover">
+      <div class="coverSpread">
+        <div class="coverCopy">
+          <img src="/brand/wordmark-display.svg" class="coverWordmark" alt="Longe" width="207" height="70">
+          <h1 id="coverTitle" aria-describedby="coverSummary" tabindex="-1"><span></span><br><span></span></h1>
+          <p id="coverSummary"></p>
+          <button id="coverDetails">查看详细帮助<svg aria-hidden="true"><use href="#i-forward"/></svg></button>
+        </div>
+        <div class="coverExample">
+          <div class="coverChoices" role="group" aria-label="选择示例">
+            <button id="coverAgent" aria-pressed="true" aria-controls="coverSample">Agent 工作台</button>
+            <button id="coverDesign" aria-pressed="false" aria-controls="coverSample">语义设计</button>
+          </div>
+          <div class="coverSheet" id="coverSample">
+            <div class="coverSeal" aria-hidden="true"><img src="/brand/pendant.svg" alt="" width="96" height="96"></div>
+            <p class="coverKicker">文稿发布 · 功能示意</p>
+            <p id="coverQuestion"></p>
+            <div id="coverChart" aria-hidden="true">
+              <div class="coverMeeting">审核通过<span>10:00</span></div>
+              <div id="coverGap">10 分钟</div>
+              <div class="coverMeeting">最早发布<span id="coverTime">10:10</span></div>
+            </div>
+            <div class="coverOutput" role="status" aria-atomic="true">
+              <p id="coverResult"></p>
+              <p id="coverNote"></p>
+              <p id="coverEvidence" hidden>发布规范写明「审核通过后至少等待 <strong>10 分钟</strong>」。</p>
+            </div>
+            <div class="coverAction">
+              <button id="coverSource" aria-expanded="false" aria-controls="coverEvidence"><svg aria-hidden="true"><use href="#i-citation"/></svg><span>核对依据</span></button>
+              <div id="coverIntervals" role="group" aria-label="调整最小间隔" hidden>
+                <button aria-pressed="false">无需间隔</button>
+                <button aria-pressed="true">留出 10 分钟</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="coverLandscape" aria-hidden="true">
+        <img class="coverSun" src="/brand/day-orb.svg" alt="">
+        <img class="coverClouds" src="/brand/day-clouds.svg" alt="">
+        <img class="coverFar" src="/brand/day-far.svg" alt="">
+        <img class="coverMid" src="/brand/day-mid.svg" alt="">
+        <img class="coverNear" src="/brand/day-near.svg" alt="">
+      </div>
+    </div>
+    <div class="helpBody">
+      <nav id="helpChapters" aria-label="帮助目录"></nav>
+      <div id="helpReading">
+        <div id="helpPath"></div>
+        <article data-group="开始使用" id="guideStart">
+          <div class="helpIntro">
+            <div>
+              <h1 tabindex="-1">第一次使用 Longe</h1>
+              <p>打开 Longe 就能使用预装的 Agent 工作台。写下目标，按需选择模型和材料。左栏按项目列出会话，顶栏的「应用」可以切换和管理应用。</p>
+            </div>
+            <svg class="drawing" viewBox="0 0 172 134" aria-hidden="true"><use href="#packageArt"/></svg>
+          </div>
+          <section>
+            <h2>准备签名包</h2>
+            <p>要添加其他应用，请向开发者索取 <code>.longe</code> 文件。签名须来自本机信任的开发者。</p>
+          </section>
+          <section>
+            <h2>添加应用</h2>
+            <ol>
+              <li>点<strong>添加应用</strong>，选择本机的签名包。</li>
+              <li>核对发布者、版本和来源，再查看「声明能力」列出的数据权限。</li>
+              <li>选择<strong>确认安装</strong>。如果信息不符，点「取消」，应用列表会保持原样。</li>
+            </ol>
+          </section>
+          <section>
+            <h2>打开应用</h2>
+            <p>在显示「运行中」的应用旁点<strong>打开</strong>。离开应用前，请先保存输入。编辑时可以随时打开「帮助」，关闭帮助后继续编辑。</p>
+          </section>
+        </article>
+        <article data-group="开始使用" id="guideUpdate" hidden>
+          <h1 tabindex="-1">升级与恢复</h1>
+          <p>升级前先保存正在编辑的内容。切换版本后，旧窗口的权限会失效。</p>
+          <section>
+            <h2>选择新版本</h2>
+            <p>从应用所在行的「…」打开详情，点<strong>选择安装包</strong>，选同一发布者、同一应用的更高版本。已停用的应用需要先启用。</p>
+            <p>对照当前版本和新版本，核对声明能力和数据影响。确认无误后，点<strong>确认升级</strong>。</p>
+          </section>
+          <section>
+            <h2>安装包未通过检查</h2>
+            <p>核对安装包的来源和版本。签名不受信任、接口或数据版本不兼容、请求了不支持的权限时，Longe 会拒绝安装。向开发者取得兼容的签名包，再点「重新选择」。</p>
+          </section>
+          <section>
+            <h2>升级后无法打开</h2>
+            <p>新版本试启动失败时，继续使用之前可用的版本。查看详情中的「当前版本」和「最近操作」，确认实际生效的版本。</p>
+            <p>如果显示「需修复」，请打开详情。若有「恢复到」选项，可恢复到指定版本。也可以重新选择安装包。需要先取回内容时，查看<button data-topic="guideData">导出数据与重装</button>。</p>
+          </section>
+        </article>
+        <article data-group="应用与数据" id="guideAccess" hidden>
+          <h1 tabindex="-1">权限与运行状态</h1>
+          <p>在哪里查看已安装的应用？它们现在能读写哪些数据？</p>
+          <section>
+            <h2>查看权限</h2>
+            <p>点应用所在行的「…」，打开应用详情，对照以下两项。</p>
+            <ul>
+              <li><strong>声明能力</strong>由安装包列出，例如读取自己的数据、保存自己的数据。</li>
+              <li><strong>当前可用权限</strong>说明应用现在可以做什么。应用停用后，即使仍有声明，当前可用权限也会显示「无」。</li>
+            </ul>
+          </section>
+          <section>
+            <h2>查看运行中的应用</h2>
+            <p>打开<strong>运行状态</strong>，查看正在运行的应用和宿主服务。已经安装但已停用的应用仍在管理列表中，不会出现在运行列表里。</p>
+          </section>
+          <section>
+            <h2>权限显示待核对</h2>
+            <p>此时还不能判断权限是否有效。先<button data-topic="guidePending">查询原操作的结果</button>，再查看当前可用权限。</p>
+          </section>
+        </article>
+        <article data-group="应用与数据" id="guideData" hidden>
+          <h1 tabindex="-1">导出数据与重装</h1>
+          <p>导出只包含最后一次保存且仍可读取的内容。先保存或复制窗口里的新输入，再停用或卸载应用。</p>
+          <section>
+            <h2>导出已保存的内容</h2>
+            <p>点应用所在行的「…」，选择<strong>导出数据</strong>。已卸载的应用也可以在「已卸载」列表中直接导出，无需重新安装。</p>
+            <p>如果没有这个按钮，请查看详情里的「数据」。尚无保存记录或内容无法读取时，不能导出。</p>
+          </section>
+          <section>
+            <h2>停用和卸载有什么区别</h2>
+            <ul>
+              <li><strong>停用</strong>会关闭入口并撤销当前权限。安装包和已保存的内容都留在本机。以后点「启用」即可重新使用。</li>
+              <li><strong>卸载</strong>还会移除安装包。确认卸载后，已保存的内容仍保留在本机。</li>
+            </ul>
+          </section>
+          <section>
+            <h2>重装应用</h2>
+            <p>打开「已卸载」，找到原应用，点<strong>重装</strong>。选择同一应用身份且兼容的签名包，核对发布者和版本后重新确认。重装成功后，从新窗口继续使用原来保存的内容。</p>
+          </section>
+        </article>
+        <article data-group="遇到问题" id="guidePending" hidden>
+          <h1 tabindex="-1">操作结果待核对</h1>
+          <p>没有收到回执时，操作可能已经生效。先查原来的请求，避免重复提交。</p>
+          <section>
+            <h2>查询结果</h2>
+            <p>点应用所在行的<strong>核对</strong>，或在提示中点<strong>查询结果</strong>。首次安装还没有应用行时，从提示中查询。</p>
+            <p>在详情的「最近操作」里查看结果、请求号和目标版本。核对过程中，仍可使用其他正常运行的应用。</p>
+          </section>
+          <section>
+            <h2>何时重新确认</h2>
+            <p>只有查不到原请求时才会出现<strong>重新确认</strong>。点击后，Longe 会再查一次。如果请求已受理，就显示原来的进度或回执。确认没有受理后，Longe 才会作废原请求。请核对当前版本和影响，再决定是否提交。</p>
+          </section>
+          <section>
+            <h2>连接中断</h2>
+            <p>「待刷新」表示看到的是上次记录。Longe 会自动重连，也可以点<strong>立即重试</strong>。重连只刷新状态，不会重做刚才的操作。</p>
+            <p>如果连接一直没有恢复，先复制未保存的内容。要回到工作台，像平时一样打开<strong>Longe</strong>。要核对安装或更新，打开<strong>应用管理</strong>，在应用详情里查看「最近操作」。</p>
+          </section>
+          <section>
+            <h2>另一扇窗口已保存</h2>
+            <p>复制当前窗口的新输入，重新打开应用，对照最新内容后再编辑和保存。旧窗口不能覆盖已经保存的新版本。</p>
+          </section>
+        </article>
+        <article data-group="语义软件设计" id="guideTerms" hidden>
+          <h1 tabindex="-1">从用词到验收</h1>
+          <p>先讲一次真实经历。谁想做什么，遇到了什么情况，最后应该看到什么？把答案写成几条可以核对的约定。</p>
+          <section>
+            <h2>厘清术语</h2>
+            <p>例如，「移除应用」是暂时关掉它，还是连安装包一起移走？在 Longe 里，前者叫「停用」，后者叫「卸载」。两者都保留已保存的内容。</p>
+          </section>
+          <section>
+            <h2>寻找反例</h2>
+            <p>试着推翻一句看似合理的话。「应用没在运行，就说明卸载了。」只要找到一个已停用的应用，这句话就不成立了。先由人决定如何区分这些情况，再写规则。</p>
+          </section>
+          <section>
+            <h2>写出验收样例</h2>
+            <p>把条件、操作和预期写在一起。例如，应用里已保存一段文字，用户确认卸载后，仍能从「已卸载」导出这段文字。如果应用从未保存过内容，就不应出现导出入口。</p>
+            <p>把词表、场景、规则和验收样例放在一起，就有了一份语义包。<span id="lessonLink">试试<button data-topic="guideLesson">会议室练习</button>，看看改一条规则会改变哪些结果。</span></p>
+          </section>
+        </article>
+        <article data-group="语义软件设计" id="guideLesson" hidden>
+          <h1 tabindex="-1">会议室练习</h1>
+          <p>同一间会议室，上一场在 10:00 结束。下一场时长固定，也没有其他预订。你觉得 10:00 能开始吗？</p>
+          <section>
+            <h2>两场之间要留多久</h2>
+            <div class="helpOptions" role="group" aria-label="最小间隔">
+              <button aria-pressed="true" data-gap="0">无需间隔</button>
+              <button aria-pressed="false" data-gap="10">留出 10 分钟</button>
+            </div>
+            <p id="helpRule"></p>
+          </section>
+          <section>
+            <h2>选择开始时间</h2>
+            <div id="helpTimes" role="group" aria-label="下一场的开始时间"></div>
+            <p id="helpReason" role="status"></p>
+          </section>
+          <section>
+            <h2>哪些结果改变了</h2>
+            <p>09:59 仍有重叠，10:10 已留足时间。切换间隔后，只有 10:00 和 10:09 的结果会变。这两个例子能区分两种规则。</p>
+            <p class="helpSource">练习取材于 XNoetic Platform 公开示例。只在本页演算，不会提交预订或修改项目。</p>
+          </section>
+        </article>
+        <article data-group="Agent 工作台" id="guideAgent" hidden>
+          <h1 tabindex="-1">用 Longe Agent 起草文档</h1>
+          <p>打开预装的工作台，先写草稿。选定项目材料后，左栏会按项目收纳会话。点项目旁的「＋」可开新会话，每次都要重新确认可用材料。</p>
+          <section>
+            <h2>选好材料，交代任务</h2>
+            <p>例如，发布流程写着「审核通过后稍等片刻」，同一目录还有一份过期通知。先选模型，再选现行流程和发布规范。核对发送范围后，请 Agent 起草一份发布说明。</p>
+          </section>
+          <section>
+            <h2>从草稿查回依据</h2>
+            <p>规范要求审核通过后至少等待 10 分钟。10:00 审核通过的文稿，最早可在 10:10 发布。对照引用的原文，确认这 10 分钟来自现行规范。如果材料缺失或相互矛盾，先补充依据。</p>
+          </section>
+          <section>
+            <h2>核对改动和回执</h2>
+            <p>先看目标文件与逐处改动。一次批准只适用于眼前这份预览。预览后原文有变动，就重新比较。写入后查回执，确认保存的是哪份文件。</p>
+            <p>如果中途断开，重开会话先查原操作的结果。结果还不明确时，避免再次写入。换模型时，重新选择交接内容并确认发往何处。</p>
+          </section>
+        </article>
+        <nav id="helpPager" aria-label="相邻章节"></nav>
+      </div>
+      <nav id="helpOutline" aria-label="本页目录"></nav>
+      <div id="helpResults" hidden>
+        <h1 id="helpCount" aria-live="polite" aria-atomic="true"></h1>
+        <div id="helpMatches"></div>
+      </div>
+    </div>
   </dialog>
 </body>
 </html>

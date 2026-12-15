@@ -1,8 +1,10 @@
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using Xunit.Abstractions;
 
 namespace Longe.LocalStorage.Tests;
 
-public sealed class RegularFileReaderTests : IDisposable
+public sealed class RegularFileReaderTests(ITestOutputHelper output) : IDisposable
 {
     [Fact]
     public async Task Bounded_read_uses_the_native_handle_mode_and_rejects_links()
@@ -70,9 +72,23 @@ public sealed class RegularFileReaderTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
         var path = Path.Combine(_root, "s");
-        using var socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix,
-            System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified);
-        socket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(path));
+        // D-20. Some Linux sessions permit the filesystem inode but not a live AF_UNIX endpoint.
+        // The reader must reject a real socket inode in either case. Never substitute a regular file.
+        Socket? endpoint;
+        try
+        {
+            endpoint = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        }
+        catch (SocketException ex) when (OperatingSystem.IsLinux() && ex.SocketErrorCode == SocketError.AccessDenied)
+        {
+            const uint socketOwnerReadWrite = 0xC000 | 0x180; // S_IFSOCK | 0600
+            Assert.Equal(0, MakeNode(path, socketOwnerReadWrite, 0));
+            endpoint = null;
+        }
+        using var socket = endpoint;
+        socket?.Bind(new UnixDomainSocketEndPoint(path));
+        Assert.Equal(LocalEntryKind.Other, UnixPathSecurity.Inspect(path).Kind);
+        output.WriteLine(socket is null ? "socket-inode" : "bound-socket");
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         var failure = Assert.Throws<LocalPathSecurityException>(() => RegularFileReader.OpenRead(path));
         Assert.Equal(LocalPathSecurityFailure.UnexpectedType, failure.Failure);
@@ -229,6 +245,9 @@ public sealed class RegularFileReaderTests : IDisposable
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    [DllImport("libc", EntryPoint = "mknod", SetLastError = true)]
+    private static extern int MakeNode([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint mode, ulong device);
 
     [DllImport("libc", EntryPoint = "mkfifo", SetLastError = true)]
     private static extern int MakeFifo([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint mode);

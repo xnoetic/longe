@@ -40,8 +40,12 @@ public sealed class NestedDependencyTests
             c.Provide(built);
             c.Effect(() =>
             {
-                lock (log) { alive.Remove(built); log.Add("middle-cleanup:" + n); }
-                if (n == 1) middleCleanup = c.Get<Root>();
+                lock (log)
+                {
+                    alive.Remove(built);
+                    log.Add("middle-cleanup:" + n);
+                    if (n == 1) middleCleanup = c.Get<Root>();
+                }
             });
         });
         var leaf = root.Inject([typeof(Middle)], c =>
@@ -106,7 +110,9 @@ public sealed class NestedDependencyTests
     {
         var trace = await RunAsync(trigger);
         var log = trace.Log;
-        Assert.True(log.IndexOf("middle-cleanup:1") < log.IndexOf("leaf-cleanup:1:dead"), string.Join(",", log));
+        var middleIndex = Array.IndexOf(log, "middle-cleanup:1");
+        var leafIndex = Array.IndexOf(log, "leaf-cleanup:1:dead");
+        Assert.True(middleIndex >= 0 && leafIndex > middleIndex, string.Join(",", log));
         Assert.False(trace.LeafSawAlive);
     }
 

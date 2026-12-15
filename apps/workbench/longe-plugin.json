@@ -1,0 +1,16 @@
+{
+  "packageId": "ai.longe.workbench",
+  "name": "Agent 工作台",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "index.html",
+  "api": 2,
+  "data": 2,
+  "capabilities": [
+    "sessions@1",
+    "agent@1",
+    "materials@1",
+    "documents@1",
+    "models@1"
+  ]
+}

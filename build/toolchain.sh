@@ -1,8 +1,21 @@
-# Sourced on a calltable Linux worker. Only use installed toolchains.
-if [[ -z "${CALLTABLE_JOB_ID:-}" ]] || [[ "$(uname -s)" != Linux ]]; then
-  echo "Use ct run verify from the project root (longe, linux)." >&2
-  exit 2
-fi
+# Local prerequisites shared by the full gate and focused checks. Linux or macOS.
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin)
+    # The browser checks use an installed browser. macOS keeps it inside an application bundle.
+    if [[ -z "${CHROME_BIN:-}" && ! -x "${CHROME_PATH:-}" && ! -x "${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" ]]; then
+      for candidate in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+                       "/Applications/Chromium.app/Contents/MacOS/Chromium"; do
+        if [[ -x "$candidate" ]]; then
+          export CHROME_BIN="$candidate"
+          break
+        fi
+      done
+    fi ;;
+  *)
+    echo "Full verification requires Linux or macOS." >&2
+    exit 2 ;;
+esac
 export PATH="$HOME/.elan/bin:$PATH"
 if ! command -v dotnet >/dev/null && [[ -x "$HOME/.dotnet/dotnet" ]]; then
   export PATH="$HOME/.dotnet:$PATH"
@@ -13,7 +26,7 @@ export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 export npm_config_audit=false npm_config_fund=false npm_config_fetch_retries=1
 report="$PWD/artifacts/verification"
 mkdir -p "$report"
-printf 'calltable=%s revision=%s\n' "$CALLTABLE_JOB_ID" "$(git rev-parse HEAD)"
+printf 'local verification revision=%s\n' "$(git rev-parse HEAD)"
 node -v
 npm -v
 python3 --version

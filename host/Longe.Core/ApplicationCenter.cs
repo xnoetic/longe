@@ -10,9 +10,9 @@ public sealed record AppLabel(string Identity, string Name);
 // T-14, T-15. Capabilities is the verified declaration (when a package is installed).
 // AvailableCapabilities is an observation for the owner, never a credential.
 public sealed record AppSummary(string Key, string Id, string Name, string[] Capabilities,
-    HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities);
+    HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities, bool HasSessions=false);
 public sealed record CenterView(string View, AppSummary[] Applications, RuntimeView Runtime,
-    bool PreviousContent, string? Diagnostic);
+    bool PreviousContent, string? Diagnostic, LaunchPlan Home, RetainedHistory[] Histories);
 public sealed record Preview(string Key, ApplicationManifest Application, string Publisher, string Fingerprint,
     string Action, string Digest, long Revision, long Generation, string? CurrentVersion, string Seal);
 public sealed record Decision(string Key, Command Change, SignedBundle? Package = null, string? Seal = null,
@@ -27,7 +27,7 @@ public sealed record AppCall(string Key, long Generation, string Token, string O
 
 // S-1..S-9. One process lease, independent application journals. The directory is a projection,
 // not a second database. A slow trial or unreadable slot must not block any other identity.
-public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsyncDisposable
+public sealed partial class ApplicationCenter(string home, HostRuntime runtime, IApplicationServices? extensions = null) : IAsyncDisposable
 {
     private sealed class Slot(AppLabel label, HostService service)
     {
@@ -35,6 +35,7 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         internal HostService Service { get; } = service;
         internal SemaphoreSlim Gate { get; } = new(1,1);
         internal PluginHandle? Handle;
+        internal IScopedServices? Extensions;
         internal string? Problem;
     }
 
@@ -77,11 +78,13 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
 
     private Slot Load(string key, AppLabel label)
     {
-        var trust = Trust();
+        var bundle = Included(label.Identity ?? "");
+        var trust = bundle?.PublicKey ?? Trust();
         if (label.Identity is not { Length: > 65 and <= 193 } || label.Name is not { Length: > 0 and <= 48 } ||
             key != Key(label.Identity) || !label.Identity.EndsWith("@" + VerifiedPackage.Hash(trust),StringComparison.Ordinal))
             throw new HostError("READ_ONLY");
-        var source = VerifiedPackage.Local(label.Identity,trust);
+        var source = VerifiedPackage.Local(label.Identity,trust) with
+            { Publisher=bundle?.Publisher ?? VerifiedPackage.LocalPublisher };
         var slot = new Slot(label,new HostService(Path.Combine(directory,key),source,runtime));
         if (!slots.TryAdd(key,slot)) throw new HostError("CONFLICT");
         return slot;
@@ -117,7 +120,9 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
             {
                 var key = Path.GetFileName(path);
                 if (!IsKey(key) || !PrivateDirectory(path)) { damaged = true; continue; }
-                var slot = Load(key,DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048));
+                var label=DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048);
+                if (Retain(key,label)) continue;
+                var slot=Load(key,label);
                 if (!unavailable)
                 {
                     await slot.Service.StartAsync();
@@ -145,6 +150,7 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
             runtime.Lookup(key)?.Info.Generation == current.Generation) return;
         if (slot.Handle != null)
         {
+            await CloseServices(slot);
             await slot.Handle.DisposeAsync();
             slot.Handle = null;
         }
@@ -165,7 +171,8 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         if (unavailable || state is not { State:"active", Pending:null } ||
             slot.Handle is not { IsActive:true }) return null;
         var lease = runtime.Lookup(key);
-        return lease != null && lease.Info.Key == key && lease.Info.Generation == state.Generation ?
+        return lease != null && !lease.Stopping.IsCancellationRequested &&
+            lease.Info.Key == key && lease.Info.Generation == state.Generation ?
             lease : null;
     }
 
@@ -181,12 +188,15 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
                 var state = slot.Service.Describe(out var meta);
                 var lease = CurrentLease(pair.Key,slot,state);
                 summary.Add(new AppSummary(pair.Key,slot.Label.Identity.Split('@')[0],meta?.Name ?? slot.Label.Name,
-                    meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? []));
+                    meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? [],
+                    extensions != null && Directory.Exists(Owner(pair.Key,slot).Store)));
             }
             catch (Exception error) when (BadFile(error) || error is HostError) { broken = true; }
         }
         return new CenterView(unavailable ? "diagnostics" : "management",summary.ToArray(),runtime.View(),
-            legacy,unavailable ? "READ_ONLY" : broken ? "PARTIAL" : null);
+            legacy,unavailable ? "READ_ONLY" : broken ? "PARTIAL" : null,Plan(summary,broken || unavailable),
+            retired.Where(x=>Directory.Exists(Path.Combine(directory,x.Key,"sessions-v1")))
+                .Select(x=>new RetainedHistory(x.Key,x.Value.Label.Name)).ToArray());
     }
 
     private string Seal(string key, string action, string digest, long revision, long generation)
@@ -199,7 +209,7 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
     public Preview Inspect(SignedBundle package)
     {
         if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
-        var candidate = VerifiedPackage.Inspect(package,Trust());
+        var candidate = InspectSigned(package);
         var key = Key(candidate.Owner);
         var present = slots.ContainsKey(key);
         if (!present && Directory.Exists(Path.Combine(directory,key))) throw new HostError("READ_ONLY");
@@ -214,7 +224,7 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         if (choice is { Allowed:false }) throw new HostError(choice.Code);
         var rev = state?.Revision ?? 0;
         var generation = state?.Generation ?? 0;
-        return new Preview(key,candidate.Application!,VerifiedPackage.LocalPublisher,candidate.KeyFingerprint,
+        return new Preview(key,candidate.Application!,Included(candidate.Owner)?.Publisher ?? VerifiedPackage.LocalPublisher,candidate.KeyFingerprint,
             action,candidate.Digest,rev,generation,state?.Version,Seal(key,action,candidate.Digest,rev,generation));
     }
 
@@ -252,7 +262,7 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
         VerifiedPackage? selected = null;
         if (input.Package != null)
         {
-            selected = VerifiedPackage.Inspect(input.Package,Trust());
+            selected = InspectSigned(input.Package);
             if (Key(selected.Owner) != input.Key || cmd.Digest != selected.Digest ||
                 input.Seal != Seal(input.Key,cmd.Action,selected.Digest,cmd.Revision,cmd.Generation))
                 throw new HostError("STALE");
@@ -397,6 +407,7 @@ public sealed class ApplicationCenter(string home, HostRuntime runtime) : IAsync
     {
         foreach (var slot in slots.Values)
         {
+            await CloseServices(slot);
             if (slot.Handle != null) await slot.Handle.DisposeAsync();
             slot.Gate.Dispose();
         }

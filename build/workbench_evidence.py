@@ -1,0 +1,110 @@
+"""W12/W15. Identify one offline candidate. A hash or a test count cannot certify a live run."""
+from __future__ import annotations
+
+from base64 import b64decode
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from xml.etree import ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def digest(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def candidate():
+    folder = ROOT / "host/Longe.Host/bin/Debug/net10.0"
+    packages = ROOT / "apps/development-catalog.json"
+    descriptor = json.loads(packages.read_bytes())
+    manifest = json.loads(descriptor["bundle"]["manifest"])
+    archive = b64decode(descriptor["bundle"]["archive"], validate=True)
+    editor = digest(ROOT / "runtime/workbench/Longe.Agent/DocumentService.cs")
+    if (not archive or manifest != json.loads((ROOT / "apps/workbench/longe-plugin.json").read_bytes())
+            or editor.upper() != descriptor["editor"]):
+        raise ValueError("Workbench signing fixture does not match the candidate")
+    lock = json.loads((ROOT / "tests/workbench/baselines.json").read_bytes())
+    return {
+        "package": manifest["packageId"], "version": manifest["version"],
+        "api": manifest["api"], "data": manifest["data"], "capabilities": manifest["capabilities"],
+        "archiveSha256": sha256(archive).hexdigest(), "editorSha256": editor,
+        "catalogueSha256": digest(packages),
+        "publisherKeySha256": sha256(b64decode(descriptor["publicKey"], validate=True)).hexdigest(),
+        "sources": {key: lock[key] for key in ("legacy", "dsh")},
+        "components": {dll: digest(folder / dll) for dll in
+                       ("Longe.Host.dll", "Longe.Core.dll", "Longe.Agent.dll", "Cordis.dll", "Longe.LocalStorage.dll")},
+    }
+
+
+def tools():
+    def version(command):
+        return subprocess.check_output([command, "--version"], text=True, timeout=20).strip()
+
+    return {"python": sys.version.split()[0], "lean": (ROOT / "formal/lean-toolchain").read_text().strip(),
+            **{tool: version(tool) for tool in ("node", "npm", "dotnet")}}
+
+
+# Only the workbench browser suite shares scenario names across milestones.
+# Keep W15's exact offline set, including the prohibition on claiming physical T18.
+def browser_scopes(names):
+    # M2 scenarios are S-1 to S-19. M3 starts at S-20 (semantic design S-20, S-21; 六辔 S-33 to S-35).
+    m2, m3 = [], Counter()
+    entry = {"S-20", "S-21"}
+    for name in names:
+        scenarios = set(re.findall(r'(?<!\w)S-\d+', name))
+        later = {s for s in scenarios if int(s[2:]) >= 20}
+        if not later:
+            m2.append(name)
+        elif later == scenarios and all(int(s[2:]) <= 35 for s in later):
+            m3.update(scenarios)
+        else:
+            raise ValueError("Mixed or unknown semantic design scenarios: " + name)
+    if not entry <= set(m3):
+        raise ValueError("Missing S-20 or S-21 browser evidence")
+    return m2, dict(sorted(m3.items()))
+
+
+def labels(host, agent, browser):
+    # Count a named test once per label. One test may exercise several scenarios.
+    def count(names, pattern):
+        tally = Counter()
+        for name in names:
+            tally.update({int(n) for n in re.findall(pattern, name)})
+        return tally
+
+    pattern = r'(?<![A-Za-z0-9])T(\d{2})(?!\d)'
+    groups = {"host": count(host, pattern), "agent": count(agent, pattern),
+              "browser": count(browser, r'(?<!\w)S-(\d{1,2})(?!\d)')}
+    required = set(range(1, 20)) - {18}
+    if set().union(*groups.values()) != required:
+        raise ValueError("Incomplete T01–T19 offline evidence or physical claim in automated runs")
+    if not {1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 16, 17, 19} <= set(groups["browser"]):
+        raise ValueError("Missing mandatory workbench entry scenario")
+    return {f"T{i:02d}": {key: tally[i] for key, tally in groups.items()} for i in sorted(required)}
+
+
+def reports(output, include_upstream):
+    files = ["host.trx", "workbench.trx", "model.trx", "workbench-sources.json", "entry.json", "browser.xml",
+             "loopback.xml", "help-detail.xml", "workbench-classic.json", "workbench.json", "workbench-stream.json", "workbench-void.json",
+             "workbench-competition.json", "workbench-revocation.json", "workbench-cycles.json",
+             "dsh-harness.xml", "cordis.json", "cordis-lean.json"]
+    if include_upstream:
+        files.append("dsh-source.xml")
+
+    def names(file):
+        return [item.attrib["testName"] for item in ET.parse(output(file)).findall(".//{*}UnitTestResult")]
+
+    browser = [x.attrib["name"] for x in ET.parse(output("browser.xml")).iter("testcase")
+               if x.get("file", "").endswith("workbench.test.mjs")]
+    m2, _ = browser_scopes(browser)
+    return {"testsByScenario": labels(names("host.trx"), names("workbench.trx"), m2),
+            "reportSha256": {name: digest(output(name)) for name in files}}
+
+
+if __name__ == "__main__":
+    print(json.dumps(candidate(), ensure_ascii=False, indent=2))

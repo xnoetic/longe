@@ -8,15 +8,19 @@
 | 只读检查运行条件 | `./lg doctor` |
 | 查看服务存活、启动、就绪及版本、提交 | `./lg status` |
 | 核对本机身份 | `./lg login` 或 `./lg whoami` |
-| 单次打开应用管理 | `./lg login --open --write` 或 `./lg login --apps --open --write` |
+| 单次打开 Longe | `./lg login --open --write`，默认进入预装工作台，停用或卸载后转管理页 |
+| 直接打开应用管理 | `./lg login --apps --open --write`，不触发预装 |
 | 实际的安装状态与最近回执 | `./lg api state` |
 | 当前为什么不允许升级 | `./lg why upgrade` 或 `./lg why upgrade dev.longe.notes` |
 | 解释包错误 | `./lg code BAD_PACKAGE` |
 | 预览或制作两个测试包，不安装 | `./lg data seed` 或 `./lg data seed --write` |
+| 创建会议室合成项目 | 先预览 `./lg data seed meeting 0`，确认后加 `--write`。可用 0 至 4294967295 作为种子，0 对应 10:00。每次只在全新临时目录生成正常、零间隔、缺决议和材料干扰四种情形。返回待选材料及目标，不安装、不启动、不发模型请求。 |
+| 重建一份 M3 合成样本 | 先预览 `./lg data seed m3 meeting-grid`，确认后加 `--write`。样本名取自 [M3 样本](../../tests/m3/samples.json)：`meeting-grid`、`same-name-workspaces`、`v7-to-v8`、`approval-orders`、`skill-versions`、`broken-tutorial`。每次在全新临时目录写出完整清单 `sample.json` 和初始文件，返回独立预期，不安装、不启动、不发模型请求。 |
+| 生成六辔依赖表样本 | 先预览 `./lg data seed liupei`，确认后加 `--write`。在全新临时目录写出别名案、判据已定、关系未知、缺办法、预算为 0 和缺依赖表六份合成材料，返回问题与内核标识，不安装、不启动、不发模型请求。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write` |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |
-| 运行项目验证 | 调度机执行 `ct run verify`。`./lg verify --write` 仅供已分配的 Linux 作业调用。 |
+| 运行项目验证 | 在 Linux（x86_64、arm64）或 macOS（arm64） 本机运行 `./lg verify --write` 或 `bash build/verify.sh`。用 `./lg verify` 预览。[环境和取证](../../docs/m1-start.md#本机验收) |
 
 命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断。指定一个应用时查看 `result.allowed`，有多个应用时看 `result.applications`。升级要求选择具体的签名包。预检前不会把未知的升级报告为可执行。
 

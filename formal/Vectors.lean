@@ -1,4 +1,6 @@
 import Formal.HostVectors
+import Formal.WorkbenchVectors
+import Formal.HarnessVectors
 
 /-!
 向量生成入口：`lake exe vectors [输出目录]`，不给目录时写到 `vectors/`。
@@ -6,7 +8,7 @@ import Formal.HostVectors
 -/
 
 def manifest : List Formal.VectorFile :=
-  [ Formal.Host.vectorFile ]
+  [ Formal.Host.vectorFile, Formal.Workbench.vectorFile, Formal.Harness.vectorFile ]
 
 def main (args : List String) : IO Unit :=
   Formal.writeVectorFiles (System.FilePath.mk (args.head?.getD "vectors")) manifest

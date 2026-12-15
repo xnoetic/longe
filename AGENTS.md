@@ -2,11 +2,11 @@
 
 本文件约束在本仓库工作的人和编码助手。
 
-**每个新任务开工先查 fleet。** 在所有者机器上，用 `gh api repos/xnoetic/fleet/git/ref/heads/main --jq .object.sha` 核对 fleet 的远端 `origin/main`，读该 SHA 的[变更记录](https://github.com/xnoetic/fleet/blob/main/CHANGELOG.md)与适用规则，不只读本地缓存。calltable 怎么用看 [fleet 手册](https://github.com/xnoetic/fleet/blob/main/CALLTABLE.md)，在哪跑看[验证路由](https://github.com/xnoetic/fleet/blob/main/VERIFICATION.md)。没有私有 fleet 权限的外部贡献者按项目说明做；所有者机器临时不能核对时说明原因，不绕过验证机。
+**每个新任务开工先查 fleet。** 在所有者机器上，用 `gh api repos/xnoetic/fleet/git/ref/heads/main --jq .object.sha` 核对 fleet 的远端 `origin/main`，读该 SHA 的[变更记录](https://github.com/xnoetic/fleet/blob/main/CHANGELOG.md)与适用规则，不只读本地缓存。本项目的验证按 [D-20](semantics/decisions.md) 只在本机做，不投递 calltable，做法以第 6 节为准，不按 fleet 的[验证路由](https://github.com/xnoetic/fleet/blob/main/VERIFICATION.md)选机器。fleet 的其余规则照常适用，包括不在本机起容器。没有私有 fleet 权限的外部贡献者按项目说明做；所有者机器临时不能核对 fleet 时说明原因。
 
 ## 1. 这个项目是什么
 
-Longe 是从统一签名包分发应用的桌面产品。M1 默认打开应用管理。M2 才提供 Agent 工作台。参阅[全局规划](docs/global-plan.md)和[项目裁定](semantics/decisions.md)。
+Longe 是从统一签名包分发应用的桌面产品。M1 提供独立的应用管理。M2 默认打开预装的 Agent 工作台，停用、卸载或故障时回到应用管理。参阅[全局规划](docs/global-plan.md)和[项目裁定](semantics/decisions.md)。
 
 本项目基于 xp（XNoetic Platform，`xnoetic/xnoetic-platform`）开发，立项时对应 xp 提交 `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04`。XP 提供源代码和方法，复制进来的资源由本仓库独立维护。
 
@@ -28,17 +28,17 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 
 | # | 必须有 | 在哪 | 怎么用 | 现状 |
 | --- | --- | --- | --- | --- |
-| ① | 语义文档 | `semantics/` | 先改词表、场景、规则与验收 | 已有 M1 初稿及裁定记录 |
-| ② | 私有文档 | `docs/`、`docs-site/` | [全局规划](docs/global-plan.md)、[本机预览](docs-site/README.md) | 流转、词表与模块，禁止公开部署 |
-| ③ | 形式化验证 | `formal/` | `ct run model` 和 `ct run verify` | 宿主生命周期、向量回放及公理审计 |
+| ① | 语义文档 | `semantics/` | 先改词表、场景、规则与验收 | 已有宿主和工作台场景及裁定记录 |
+| ② | 项目文档 | `docs/`、`docs-site/` | [全局规划](docs/global-plan.md)、[本机预览](docs-site/README.md) | 流转、词表与模块，禁止公开部署 |
+| ③ | 形式化验证 | `formal/` | 本机运行 `bash formal/gate/model-check.sh`（只核对模型）和 `bash formal/gate/formal-gate.sh`（门禁） | 宿主生命周期、工作台决策与上下文、向量回放及公理审计 |
 | ④ | 调试 CLI | [命令表](tools/lg/README.md) | `./lg doctor`、`./lg why upgrade` | 本机调试命令，写操作需显式确认 |
 | ⑤ | 本地运行 | [使用说明](docs/m1-start.md) | `bash build/local.sh up --open` | 回环调试版，独立启动器和管理页 |
-| ⑥ | 一条命令验证 | [证据范围](docs/m1-verification.md) | 调度机 `ct run verify` | Linux 组调用 `bash build/verify.sh`，检查结果文件 |
+| ⑥ | 一条命令验证 | [本机环境](docs/m1-start.md#本机验收) · [证据范围](docs/m1-verification.md) | 在会话本机的 Linux（x86_64、arm64）或 macOS（arm64） 环境运行 `bash build/verify.sh` | 读取 `artifacts/verification/result.json`，核对系统、架构、提交、工作区状态与未覆盖项 |
 | ⑦ | 本文件 | 仓库根 | 每项变更自查 | 已搭建 |
-| ⑧ | [私有看板](docs/board.md) | [使用说明](board/README.md)、[场景进度](semantics/host/progress.md) | `python3 board/board.py check`、`status`、`set`，随后 `python3 board/private.py` | 仓库内可读，vmap 仅本机渲染 |
+| ⑧ | [进度看板](docs/board.md) | [使用说明](board/README.md)、[场景进度](semantics/host/progress.md) | `python3 board/board.py check`、`status`、`set`，随后 `python3 board/private.py` | 仓库内可读，vmap 仅本机渲染 |
 | ⑨ | 发行 | `deploy/`、`delivery/` | 按 XP 发行、交付规范另行授权 | 暂缓，未发布、未演练 |
 
-按 D-7 调整 XP 立项顺序，先做私有文档、看板和 M1。公开 Pages、演示部署及回滚不在本轮授权内。其余项目按实际验证逐项更新。引入脚本前不声称这些命令已经可执行。
+按 D-7 和 D-21，源码、文档和进度随公开仓库维护。公开 Pages、演示部署、正式发行及回滚演练仍需单独授权。
 
 ## 5. 每次改动的完成标准
 
@@ -51,7 +51,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 5. **流转变了**：更新 `docs-site/` 里的流转页和图示规格。
 6. **新增了场景**：补演示数据，`lg data seed` 能造出来。
 7. **服务有增减，或者依赖、挂的入口变了**：更新 `delivery/` 里的服务清单。业务代码里不写许可和服务开通的判断。
-8. **跑 `bash build/verify.sh`**（经 calltable，见第 6 节），通过才算完。
+8. **在本机跑完项目验证**（做法见第 6 节），通过才算完。
 9. **更新进度**：在该模块的 `progress.md` 里改场景的状态和主线的阶段，和这次改动一起提交。验收没通过的不标完成。
 
 不改行为的改动（重构、依赖升级、文案）只需要第 8 步。没有标「要形式化」的规则时，第 2、4 步跳过。
@@ -66,7 +66,7 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 
 全文见 xp 的 `method/development-discipline.md`，这里是要点：
 
-- **验证走 calltable。** 本项目的注册名为 `longe`，专用主机组为 `linux`；跑本项目规定的门禁，按 fleet 手册投递和取证。不就绪就报告，不退回开发机硬跑。地址、令牌、密钥路径不写进仓库。
+- **验证只在本机做，不投递 calltable。** 按 [D-20](semantics/decisions.md)，构建、单测、门禁和 Lean 都在当前会话本机运行。在仓库根运行 `bash build/verify.sh` 或 `./lg verify --write`。证据写本机、操作系统、架构、提交和工作区状态，不写作业号或主机组。完整检查在 Linux（x86_64、arm64）或 macOS（arm64） 上运行，包含独立控制台和 vmap 渲染。各系统专属的目录保护用例在另一系统上记为跳过，列入 `outsideScope`。其他系统可分项运行，跑不了的写「本机未验证」。地址、令牌、密钥路径不写进仓库。
 - **不用 GitHub Actions。** 不建 `.github/workflows/`；确实绕不开时先问负责人。
 - **什么直接推，什么开 PR。** 文档改动和简单的代码改动，验证通过后直接推 `origin/main`；整块功能或一个里程碑的实现才开 PR。拿不准就开 PR。跟着功能走的语义包和流转页改动，和代码放在同一个 PR 里。
 - **worktree 用完就清。** 分支推到远端或合入后立刻删本地 worktree，不等 PR 合并；清之前确认没有未提交、未推送的东西。收尾时 `git worktree list` 自查。不是自己建的不动。
@@ -80,14 +80,14 @@ xp 规定每个项目必须有下面九项。每一项的最低要求见 xp 的 
 - 本项目不签发许可：仓库里不放签发代码和签发用的密钥。许可由 xp 的交付中心签。
 - 会写数据的调试命令默认只演练，确认后才加写开关。
 - 只说证明了的话：形式化验证通过不等于「已验证安全」，未覆盖的路径要写明。
-- 开发机不安装或启动容器。禁止把原型演示当成产品验证。禁止将产品、看板、验证产物对外公开或部署演示实例。
+- 开发机不安装或启动容器。禁止把原型演示当成产品验证。只提交经过审查的合成样例，原始验证产物留在本机。禁止未经授权部署或发行。
 
 ## 8. 从 xp 复制了什么
 
 | 资源 | xp 提交 | 复制到 | 改了什么 |
 | --- | --- | --- | --- |
 | `foundation/agents-md` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `AGENTS.md` | 按 Longe 的项目范围和 D-7 调整 |
-| `foundation/board`、`method/semantic-package.md` 进度规范 | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `board/` | 新增 GitHub 可读的私有视图，固定上游规格并验证 vmap 实际输出 |
+| `foundation/board`、`method/semantic-package.md` 进度规范 | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `board/` | 新增 GitHub 可读的进度视图，固定上游规格并验证 vmap 实际输出 |
 | `foundation/docs-site` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `docs-site/` | 移除示例与公开发布入口，改由宿主词表及场景主线生成 |
 | `formal/lean-kit` | `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04` | `formal/` | 保留向量加载器和门禁，移除示例，以 Host 的真实决策回放 |
 

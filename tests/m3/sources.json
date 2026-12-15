@@ -1,0 +1,252 @@
+{
+  "version": 1,
+  "legacy": {
+    "repository": "xnoetic/longe-legacy",
+    "commit": "7d9f6a6c78c72ac2d0db4843995c2861809e18a4",
+    "license": "MIT",
+    "files": [
+      {
+        "path": "LICENSE",
+        "blob": "530dd687881d4536e0265c3e23a43725e5b057e6"
+      },
+      {
+        "path": "src/Longe.Skill/Longe.Skill.csproj",
+        "blob": "6d7d48e73231e1be9967c333c3400d8a797884d3"
+      },
+      {
+        "path": "src/Longe.Skill/LocalSkillConfig.cs",
+        "blob": "7b4e5e11791d5adec702922c3d857fc508320e26"
+      },
+      {
+        "path": "src/Longe.Skill/LocalSkillProvider.cs",
+        "blob": "4bc86826d5257d93c3a933766721203811460fb2"
+      },
+      {
+        "path": "src/Longe.Skill/ScopedSkillRuntimeCatalog.cs",
+        "blob": "920694ba5618ce2d72c81d7ee184649e75bec6c1"
+      },
+      {
+        "path": "src/Longe.Skill/SkillCatalogView.cs",
+        "blob": "296ed4fad6d560eb47bd200058f3b30b4c6ebb62"
+      },
+      {
+        "path": "src/Longe.Skill/SkillContent.cs",
+        "blob": "e30f9e3ae1a39ab95930b470c4742a0b9bb9ee8f"
+      },
+      {
+        "path": "src/Longe.Skill/SkillDiscoveryDiagnostic.cs",
+        "blob": "e70df2aa46299c78204d2aab09f474a2e630a256"
+      },
+      {
+        "path": "src/Longe.Skill/SkillDocument.cs",
+        "blob": "4233383a53694bfae6aa5bf30315821236c6f9be"
+      },
+      {
+        "path": "src/Longe.Skill/SkillHistory.cs",
+        "blob": "446bca69ff5f1001be1b4f4398ff9250ce3fea78"
+      },
+      {
+        "path": "src/Longe.Skill/SkillModel.cs",
+        "blob": "74a7f544c22c18ba4f870aa2327839111925c107"
+      },
+      {
+        "path": "src/Longe.Skill/SkillPlugin.cs",
+        "blob": "d9637b160a68bf1f716c7f099637dde7858f4bb7"
+      },
+      {
+        "path": "src/Longe.Skill/SkillProjections.cs",
+        "blob": "07c0561ad176eab77621e49a1da668f7c85dc6b1"
+      },
+      {
+        "path": "src/Longe.Skill/SkillRegistry.cs",
+        "blob": "a1c583ab77b4c6de1b21c0b94cdc379068ab3f30"
+      },
+      {
+        "path": "src/Longe.Skill/SkillTurnResources.cs",
+        "blob": "71a0a59d88043930db67e6f805fe9043bcf218b8"
+      },
+      {
+        "path": "tests/Longe.Skill.Tests/ScopedSkillRuntimeCatalogTests.cs",
+        "blob": "24abda82a01a87cb9feaf0d4a88f38a4b1cc1eab"
+      },
+      {
+        "path": "tests/Longe.Skill.Tests/SkillAuthorityTests.cs",
+        "blob": "34deefa24037d37a8d36c0ada564e5e7d85d482b"
+      },
+      {
+        "path": "tests/Longe.Skill.Tests/SkillContentTests.cs",
+        "blob": "4a78ed85f71f0a0439d0dfa81d6ba75482d6a547"
+      },
+      {
+        "path": "tests/Longe.Skill.Tests/SkillResumeRecoveryTests.cs",
+        "blob": "84f91160e9d8784c62d8e2bf0b18d3493529d788"
+      },
+      {
+        "path": "tests/Longe.Skill.Tests/SkillSourceRevisionTests.cs",
+        "blob": "255aa95327dfd828fa07c78bc6a8601319d2f592"
+      },
+      {
+        "path": "tests/Longe.Skill.Tests/LocalSkillBoundaryTests.cs",
+        "blob": "ce52e27e1ffac59c7d4718e88897eebfa8963e83"
+      },
+      {
+        "path": "web/packages/client/ui-layout/package.json",
+        "blob": "04aaa7b9dfa20de263f777fc74345b3b3f1ce480"
+      },
+      {
+        "path": "web/packages/client/ui-layout/src/client/index.ts",
+        "blob": "2c80a86e535581ee274137f7b56f582f99a46864"
+      },
+      {
+        "path": "web/packages/client/ui-layout/src/client/window-views.ts",
+        "blob": "9b8a68f4fcd2fde340068be170fccefa69e177b1"
+      },
+      {
+        "path": "web/packages/client/ui-layout/tests/window-hosting.client.spec.ts",
+        "blob": "01d45c82aa6d1872a2dd971cc83e805619da47fe"
+      },
+      {
+        "path": "web/packages/client/ui-dockkit/package.json",
+        "blob": "7eae156d992e357ef8095b9b8ebe402921e6da23"
+      },
+      {
+        "path": "web/packages/client/ui-dockkit/src/engine/controller.ts",
+        "blob": "9c599f71be59a73a7d00d3e7fe6f5834c270cf74"
+      },
+      {
+        "path": "web/packages/client/ui-dockkit/tests/controller.client.spec.ts",
+        "blob": "ad24e50f05d63d25b2a944b423789ad5bac612a5"
+      },
+      {
+        "path": "src/Longe.Session.Projection.Runtime/SessionProjectionCachePlugin.cs",
+        "blob": "9b1bba431080db0d734355fb81326f2076cf57bb"
+      },
+      {
+        "path": "src/Longe.Session.Projection.Runtime/SessionProjectionCache.cs",
+        "blob": "5e8776dedbb9d883a86594a54a510734fd8def2c"
+      },
+      {
+        "path": "tests/Longe.Session.Projection.Tests/Issue128CacheDisposalTests.cs",
+        "blob": "d00ebf618ca442566cbc4fe6f34aa8213b203dfd"
+      }
+    ]
+  },
+  "xp": {
+    "repository": "xnoetic/xnoetic-platform",
+    "commit": "ffe1fca4172f0940d347b7b47f0cb6856b7ffd04",
+    "site": "https://docs.xnoetic.com/xnoetic-platform/",
+    "license": null,
+    "redistribution": "unclear",
+    "packable": [],
+    "published": [
+      {
+        "path": "docs-site/site.config.json",
+        "blob": "b91bd1246c83599e1f1912d6b0bc3be97b11ab3a"
+      },
+      {
+        "path": "docs-site/method-publish.json",
+        "blob": "af08d153aef975d616893f27d256d50619fa8261"
+      },
+      {
+        "path": "docs-site/content/process/index.md",
+        "blob": "a5659e6f57d978096e6dc1b4859acca591a7d584"
+      },
+      {
+        "path": "docs-site/content/process/method-stages.md",
+        "blob": "e2b4fad997a4ed25b907ce1a1bb5ff61df1afc0a"
+      },
+      {
+        "path": "docs-site/content/process/change-flow.md",
+        "blob": "89db0c99c6b93ebc574f8552cca32108dede6f7d"
+      },
+      {
+        "path": "docs-site/content/method/index.md",
+        "blob": "fa4285917af6b3d4a50eb3acc2dd589456ed3a77"
+      },
+      {
+        "path": "docs-site/content/method/overview.md",
+        "blob": "12947e58ab89b5a0f78f50bb670b3c04e6b231fe"
+      },
+      {
+        "path": "docs-site/content/method/development-discipline.md",
+        "blob": "cf1ed5ae7bcea4f603aae961468a45c963115215"
+      },
+      {
+        "path": "docs-site/content/method/semantic-package.md",
+        "blob": "1c68f22d4adbbe25553947abb67ac4b6fc86229b"
+      },
+      {
+        "path": "docs-site/diagrams/specs/process/method-stages.json",
+        "blob": "21258ccec2aec1c9ca6260e74fb55065876c2ec2"
+      },
+      {
+        "path": "docs-site/diagrams/specs/process/change-steps.json",
+        "blob": "fbd5f0fe26f1b0d9d81c249aff4023c4e7af8d2f"
+      },
+      {
+        "path": "docs-site/public/assets/diagrams/process-method-stages.svg",
+        "blob": "bcca4517f9065b37cd8e3b5a3c37abb47cfe2ff5"
+      },
+      {
+        "path": "docs-site/public/assets/diagrams/process-change-steps.svg",
+        "blob": "b1251e59ae0eaa0a883c0ab3bd4c338248293a9c"
+      },
+      {
+        "path": "docs-site/src/pages/Home.tsx",
+        "blob": "bcdcd3d0820563bb108ec9f994b792883865c672"
+      }
+    ],
+    "excluded": [
+      {
+        "pattern": "method/delivery.md",
+        "reason": "发布配置删去了这一页的入口，内容涉及许可与发行"
+      },
+      {
+        "pattern": "method/ownership.md",
+        "reason": "未列入 methodPages，未发布"
+      },
+      {
+        "pattern": "method/project-baseline.md",
+        "reason": "未列入 methodPages，未发布"
+      },
+      {
+        "pattern": "method/references/**",
+        "reason": "未发布，含其他项目的评审材料"
+      },
+      {
+        "pattern": "samples/**",
+        "reason": "工程样例与运行记录，不是教程"
+      },
+      {
+        "pattern": "skills/**",
+        "reason": "工程技能，不是教程，按 D-10 另行审查"
+      },
+      {
+        "pattern": "delivery/**",
+        "reason": "交付工程资料"
+      },
+      {
+        "pattern": "resources/**",
+        "reason": "工程资源，随 XP 源码维护"
+      },
+      {
+        "pattern": "docs-site/dist/**",
+        "reason": "构建产物，以源文件为准"
+      }
+    ]
+  },
+  "skills": [
+    {
+      "path": ".agents/skills/longe-clarify-terms/SKILL.md",
+      "sha256": "78304095b3cc03d928bc5b327a3de8fa729f6409c211d76604de377c622868dd"
+    },
+    {
+      "path": ".agents/skills/longe-find-counterexamples/SKILL.md",
+      "sha256": "688b6ec195e1d2923659b546b499593456e8988b977ca141f2d0be1e98b74261"
+    },
+    {
+      "path": ".agents/skills/longe-generate-acceptance/SKILL.md",
+      "sha256": "47e329a7ea056cb195a88a569af6a7f7dbf379ca6189405d3533e57d2a1b52f6"
+    }
+  ]
+}

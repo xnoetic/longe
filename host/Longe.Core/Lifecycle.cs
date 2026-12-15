@@ -9,6 +9,15 @@ public static class Lifecycle
         _ => "diagnostics"
     };
 
+    // D-27 / R-9. Launching Longe may prepare one explicitly designated bundled application.
+    // Installing it still requires the same signed preview, trial, generation and receipt.
+    public static string Home(string? state, bool trusted, bool running) => (state, trusted, running) switch
+    {
+        ("fresh", true, false) => "prepare",
+        ("active", true, true) => "open",
+        _ => "management"
+    };
+
     // R-1/R-2. A null target is an unauthorized command, not an unsuccessful attempt.
     public static string? Transition(string state, string action, string actor, bool ok)
     {
