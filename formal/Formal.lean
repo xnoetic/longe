@@ -8,3 +8,5 @@ import Formal.Harness
 import Formal.HarnessVectors
 import Formal.Views
 import Formal.ViewsVectors
+import Formal.HarnessProtocol
+import Formal.HarnessProtocolVectors

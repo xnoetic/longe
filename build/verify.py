@@ -130,7 +130,7 @@ def workbench():
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
                   "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests",
-                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests"):
+                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "HarnessProtocolTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -191,13 +191,21 @@ def formal():
     views_replays = [r.attrib["testName"] for r in cases if "ViewsFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(views_inputs) != 32 or len(views_replays) != len(views_inputs) or len(set(views_replays)) != len(views_inputs):
         raise ValueError("Incomplete or duplicate views replay")
-    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs)), "hostVectors":count,
+    protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
+    protocol_inputs = json.loads(protocol)["vectors"]
+    protocol_runs = [r.attrib["testName"] for r in cases if "HarnessProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(protocol_inputs) != 604 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
+        raise ValueError("Incomplete or duplicate harness protocol replay")
+    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs)), "hostVectors":count,
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
             "workbenchDenials":sum(v["expected"] == "denied" for v in inputs),
             "harnessVectors":len(driver), "harnessSha256":sha256(harness).hexdigest(),
             "harnessDenials":sum(v["expected"] == "denied" for v in driver),
-            "viewsVectors":len(views_inputs), "viewsSha256":sha256(views_bytes).hexdigest()}
+            "viewsVectors":len(views_inputs), "viewsSha256":sha256(views_bytes).hexdigest(),
+            "harnessProtocolVectors":len(protocol_inputs),
+            "harnessProtocolSha256":sha256(protocol).hexdigest(),
+            "harnessProtocolDenials":sum(v["expected"] in ("deny", "denied") for v in protocol_inputs)}
 
 
 def python_suite(path, name):
