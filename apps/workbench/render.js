@@ -34,6 +34,12 @@ function symbol(name){
   svg.append(path)
   return svg
 }
+// D-33. No native check box: the button carries the role, and reads and writes like the input did.
+function checkbox(item){
+  const set=v=>item.setAttribute('aria-checked',String(!!v))
+  Object.defineProperty(item,'checked',{get:()=>item.getAttribute('aria-checked')==='true',set})
+  item.addEventListener('click',()=>{set(!item.checked);item.dispatchEvent(new Event('change'))})
+}
 function button(label,action,cls,icon){
   const b=node('button',null,cls)
   b.type='button'

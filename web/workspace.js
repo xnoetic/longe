@@ -1,3 +1,4 @@
+import { slider } from './controls.js'
 // A-34/35. Layout owns geometry only. It never opens an app or reads an application frame.
 const byId = id => document.getElementById(id)
 const storageKey = 'longe:layout:1'
@@ -77,6 +78,7 @@ export function createLayout(onSide,onPages) {
     placeMenu()
   }
   new ResizeObserver(() => requestAnimationFrame(measureTabs)).observe(opened)
+  for (const id of ['nav','side']) slider(byId(id+'Range'))
   function measure(id,visible,size,min,max,dock,vertical = false) {
     const grip = byId(id+'Grip'), range = byId(id+'Range')
     const name = id === 'nav' ? '项目与会话' : '辅助栏'
