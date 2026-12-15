@@ -47,13 +47,30 @@ function button(label,action,cls,icon){
   return b
 }
 let toastTimer
-function toast(text,label,action){
+function hideToast(){
+  clearTimeout(toastTimer)
+  const box=$('toast')
+  box.hidden=true
+  box.onpointerenter=box.onpointerleave=box.onfocusin=box.onfocusout=null
+}
+function toast(text,label,action,duration=label?6000:2400){
   clearTimeout(toastTimer)
   const box=$('toast')
   box.textContent=text
-  if(label)box.append(button(label,()=>{box.hidden=true;return action()}))
+  let end=performance.now()+duration
+  const arm=ms=>{
+    clearTimeout(toastTimer)
+    end=performance.now()+ms
+    toastTimer=setTimeout(()=>{hideToast()},ms)
+  }
+  if(label){
+    box.append(button(label,()=>{hideToast();return action()}))
+    box.onpointerenter=box.onfocusin=()=>clearTimeout(toastTimer)
+    box.onpointerleave=()=>{if(!box.hidden&&!box.contains(document.activeElement))arm(Math.max(1800,end-performance.now()))}
+    box.onfocusout=e=>{if(!box.hidden&&!box.contains(e.relatedTarget)&&!box.matches(':hover'))arm(Math.max(1800,end-performance.now()))}
+  }else box.onpointerenter=box.onpointerleave=box.onfocusin=box.onfocusout=null
   box.hidden=false
-  toastTimer=setTimeout(()=>{box.hidden=true},label?6000:2400)
+  arm(duration)
 }
 function copyValue(value){
   const text=node('textarea'),active=document.activeElement

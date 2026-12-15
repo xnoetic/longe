@@ -183,6 +183,7 @@ public sealed partial class CenterScenarios
         Assert.Equal(("project","updated","hide"),(initial.Grouping,initial.Sorting,initial.Archive));
         string first=new('a',32),second=new('b',32);
         var saved=rail.Save(initial with {Sorting="manual",Sessions=[second,first],Projects=[first]});
+        Assert.Equal(saved.Revision,rail.Save(saved).Revision);
         var again=new RailSettings(home).Read();
         Assert.Equal([second,first],again.Sessions);
         Assert.Equal((saved.Revision,"manual"),(again.Revision,again.Sorting));

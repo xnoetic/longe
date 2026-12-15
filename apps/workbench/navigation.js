@@ -3,6 +3,7 @@
 let directory=[],forking=false,queuedOpen=null,starting=false,queuedStart=null
 function modal(title,content,label,action){
   const dialog=$('organizer')
+  delete dialog.dataset.kind
   $('organizerTitle').textContent=title
   $('organizerContent').replaceChildren(...content)
   const cancel=button(action?'取消':'关闭',()=>dialog.close(),'outline')
@@ -76,11 +77,12 @@ async function startSession(request={}){
     const workspace=projectSession?rows.find(r=>r.session===projectSession)?.workspace:''
     if(projectSession&&!workspace)throw Error('STALE')
     const unsent=!!state&&!state.tutorial&&!state.hasTurns&&!state.readOnly
-    if(unsent&&(state.workspace||'')===workspace&&!(clean&&input.value)){
+    const blanks=rows.filter(r=>r.blank&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
+    if(unsent&&(state.workspace||'')===workspace&&!(clean&&input.value)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))){
       input.focus({preventScroll:true})
       return
     }
-    const spare=rows.find(r=>r.blank&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
+    const spare=(!clean&&!carry&&blanks.find(r=>r.hasDraft))||blanks[0]
     const from=carry&&unsent&&session&&input.value&&!spare?.hasDraft?{session,version,text:input.value}:null
     if(spare)await choose(spare.session)
     else await choose(null,projectSession?{projectSession}:{empty:true})
@@ -89,12 +91,22 @@ async function startSession(request={}){
       input.value=from.text
       queueSave()
       await flush()
-      if(!dirty&&!conflict)await call('draft',{session:from.session,version:from.version,text:''})
+      if(!dirty&&!conflict){
+        await call('draft',{session:from.session,version:from.version,text:''})
+        await list()
+      }
     }else if(spare?.hasDraft&&session===spare.session)toast('已找回这里未发送的草稿')
-  }finally{starting=false;actions()}
-  const next=queuedStart
-  queuedStart=null
-  if(next)await startSession(next)
+  }finally{
+    starting=false
+    actions()
+    const next=queuedStart
+    queuedStart=null
+    if(queuedOpen&&!opening&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+      const replay=queuedOpen
+      queuedOpen=null
+      await workspaceAction(replay)
+    }else if(next)await startSession(next)
+  }
 }
 async function forkSession(parent,through){
   const active=parent===session
@@ -141,7 +153,11 @@ async function changeSession(selection){
       if(!field.value.trim())throw Error('BAD_INPUT')
       return commit(field.value.trim())
     })
-    field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('organizerActions').lastChild.click()}
+    const save=$('organizerActions').lastChild
+    const check=()=>{save.disabled=!field.value.trim()}
+    field.oninput=check
+    field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!save.disabled)save.click()}
+    check()
     field.focus();field.select()
   }else if(verb==='ungroup'){
     modal('从项目列表移除？',[node('p','保留目录、记录和原来的材料范围。该项目下的会话将显示在未分组中。')],'移除分组',()=>commit())
@@ -164,6 +180,7 @@ async function undoArchive(target,reopen){
   await call('organize',{session:target,expected:row.seq,action:'restore'})
   await list()
   if(reopen)await choose(target)
+  toast('已恢复会话')
 }
 async function addProject(forceNew=false){
   if(forceNew&&(state?.bound||state?.hasTurns||input.value||state?.tutorial))await startSession({clean:true})
@@ -232,22 +249,29 @@ async function workspaceAction(selection){
   }
   if(selection.action==='compose')return state?.tutorial?resumeWork():input.focus()
   if(selection.action==='batch')return batchChange(selection)
-  if(selection.action==='command')return runCommand(selection.name)
+  if(selection.action==='command'){
+    if((opening||starting)&&selection.name!=='help'){queuedOpen=selection;return}
+    return runCommand(selection.name)
+  }
   if(selection.action==='manage'){
     // A double click opens the row first. Rename it once that switch has finished.
-    if(opening){queuedOpen=selection;return}
+    if(opening||starting){queuedOpen=selection;return}
     return changeSession(selection)
   }
   if(selection.action==='addProject')return addProject(true)
   if(selection.action==='open'){
-    if(opening){ queuedOpen=selection; return }
+    if(opening||starting){ queuedOpen=selection; return }
     if(selection.session!==session)await choose(selection.session)
+    else if(!selection.at)input.focus({preventScroll:true})
     if(session===selection.session&&selection.at)goMessage(selection.at)
     if(selection.unread&&session===selection.session&&directory.some(r=>r.session===session&&r.unread))
       await changeSession({...selection,verb:'read'})
     return
   }
-  if(selection.action==='new')await startSession({projectSession:selection.projectSession})
+  if(selection.action==='new'){
+    if(opening||starting){ queuedOpen=selection; return }
+    await startSession({projectSession:selection.projectSession})
+  }
 }
 function sessionOptions(){
   const can=session&&!state.readOnly,sent=can&&(state.hasTurns||state.tutorial)
@@ -291,22 +315,29 @@ function commandFor(e){
 }
 async function runCommand(name){
   if(aborted||!state)return
-  if(name==='new')return startSession()
-  if(name==='add')return addProject(true)
-  if(name==='search')return Longe.rail?.('search')
   if(name==='help'){
+    if($('organizer').open&&$('organizer').dataset.kind==='help'){$('organizer').close();return}
+    if(document.querySelector('dialog[open]'))return
     const key=(code,extra)=>(apple?'⌘ ':'Ctrl ')+({alt:apple?'⌥ ':'Alt ',shift:apple?'⇧ ':'Shift '}[extra]||'')+
       (code==='Slash'?'/':code.slice(3))
     const rows=[...shortcuts.map(([,code,extra,label])=>[label,key(code,extra)]),
       ['发送消息','Enter'],['换行',(apple?'⇧ ':'Shift ')+'Enter'],['停止当前任务','Esc Esc']]
-    return modal('快捷键',rows.map(([label,keys])=>{
+    modal('快捷键',rows.map(([label,keys])=>{
       const line=node('div',null,'keyRow')
       line.append(node('span',label),node('kbd',keys))
       return line
     }),null)
+    $('organizer').dataset.kind='help'
+    return
   }
-  if(!session||state.readOnly||!state.hasTurns)return toast('当前会话还没有发送过消息')
+  if(document.querySelector('dialog[open]'))return
+  if(name==='new')return startSession()
+  if(name==='add')return addProject(true)
+  if(name==='search')return Longe.rail?.('search')
+  if(state.archived)return toast('已归档的会话请先恢复后再操作')
+  if(state.readOnly)return toast('历史只读，无法执行这项操作')
+  if(!session||!state.hasTurns)return toast('当前会话还没有发送过消息')
   if(name==='fork')return forkSession(session)
-  if(state.tutorial&&name==='archive')return
+  if(state.tutorial&&name==='archive')return toast('教程会话不能归档')
   return changeSession({session,verb:name})
 }
