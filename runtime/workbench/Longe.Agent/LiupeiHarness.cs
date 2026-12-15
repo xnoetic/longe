@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Longe.Agent;
 
-// T-48, R-23. Independent per-rule switches for single-rule ablation (B - r) and Group D order control.
+// T-71, R-30. Independent per-rule switches for single-rule ablation (B - r) and Group D order control.
 internal sealed record LiupeiToggles(
     bool KeepPath=true,
     bool LegislationClosedSet=true,
@@ -105,7 +105,7 @@ internal sealed record HarnessFact(
     ReframeFact? Reframe=null,
     string? GroupDSeedDigest=null);
 
-// R-21..R-25, D-33. 六辔 Core Orchestration Harness (pure, deterministic, model-free, offline replayable).
+// R-28..R-32, D-38. 六辔 Core Orchestration Harness (pure, deterministic, model-free, offline replayable).
 internal static class LiupeiHarness
 {
     internal const string Id="liupei_harness", Version="1", Label="六辔编排底座";
@@ -119,12 +119,12 @@ internal static class LiupeiHarness
     private static readonly string[] ReceiptStatuses=["confirmed","missing","unknown"];
     private static readonly string[] QuestionTypes=["dependency","diagnosis","clarify","tradeoff","plan","verify","deliver","review","contrast"];
 
-    // R-21. Traditional arts kept strictly research-only (program refuses by default).
+    // R-28. Traditional arts kept strictly research-only (program refuses by default).
     private static readonly HashSet<string> ResearchOnlyKernels=new(StringComparer.Ordinal)
     {
         "taiyi","sizhu","ziwei","liuren_classic","jinkoujue","qimen_q1","meihua_mh1"
     };
-    // R-21. Candidate kernels from #75 §2.3 / §6.5 not yet wired into runtime.
+    // R-28. Candidate kernels from #75 §2.3 / §6.5 not yet wired into runtime.
     private static readonly HashSet<string> UnwiredKernels=new(StringComparer.Ordinal)
     {
         "meihua_evolve","liuren_trace","qimen_matrix","xingfa_flow","zeri_gate"
@@ -202,7 +202,7 @@ internal static class LiupeiHarness
         var questionType=table.QuestionType ?? (table.Links is {Length:>0} ? "dependency" :
             table.Controls is {Length:>0} ? "contrast" : "dependency");
 
-        // R-21: Kernel routing (refuse research-only and unwired kernels; never fall back to prompt-only).
+        // R-28: Kernel routing (refuse research-only and unwired kernels; never fall back to prompt-only).
         var kernelStatus=ClassifyKernel(table);
         var hasStructured=table.Links is {Length:>0} || table.Controls is {Length:>0} ||
             table.Probes is {Length:>0} || table.Legislation!=null || table.Reframing!=null || table.Contract!=null;
@@ -222,7 +222,7 @@ internal static class LiupeiHarness
             return Stop(material,"abstained","BUDGET","查证预算为 0，没有可用的查证次数。",
                 toggles,seedDigest,writeRequested,editorEnabled,targetAuthorized,goalName,questionType,table.Kernel ?? DependencyKernel.Id);
 
-        // R-22: Fact vs. Hypothesis isolation. Hypotheses NEVER enter proven facts.
+        // R-29: Fact vs. Hypothesis isolation. Hypotheses NEVER enter proven facts.
         var hypChecks=new List<HypothesisCheckFact>();
         foreach (var h in table.Hypotheses ?? [])
         {
@@ -243,31 +243,31 @@ internal static class LiupeiHarness
             // we withheld remedies, distinguish ablation clearly in steps.
             if (!toggles.KeepPath && (table.Remedies?.Length ?? 0)>0 && graphFact.Code=="NO_REMEDY")
             {
-                var updatedSteps=graphFact.Steps.Append(new MethodStep("R-23.ablation",[],false,
+                var updatedSteps=graphFact.Steps.Append(new MethodStep("R-30.ablation",[],false,
                     "已关闭中介保留开关（消融对照），不生成保留通路案。",[])).ToArray();
                 graphFact=graphFact with { Route="ordinary", Code="ABLATION_KEEP_PATH_OFF", Steps=updatedSteps };
             }
         }
 
-        // R-23: Five-class ordered legislation closed set.
+        // R-30: Five-class ordered legislation closed set.
         LegislationFact? legislation=EvaluateLegislation(table.Legislation,toggles.LegislationClosedSet);
 
-        // R-23 / §6.3: Universal contrast selector + dual-path tie-break + Group D.
+        // R-30 / §6.3: Universal contrast selector + dual-path tie-break + Group D.
         ContrastFact? contrast=EvaluateContrast(material,table.Explanations,table.Controls,toggles.DualTieBreak,opts.GroupDSeed);
 
-        // R-24 / §2.2: Active probing on authorized copy when regular controls cannot separate explanations.
+        // R-31 / §2.2: Active probing on authorized copy when regular controls cannot separate explanations.
         ProbeFact? probe=EvaluateProbe(table.Explanations,table.Probes,contrast,toggles.ActiveProbe);
 
-        // R-24 / §2.2: Governed reframing (at most once; never on unknown outcome).
+        // R-31 / §2.2: Governed reframing (at most once; never on unknown outcome).
         ReframeFact? reframe=EvaluateReframe(table.Reframing,table.Budget,toggles.GovernedReframe);
 
-        // R-24 / §2.2: Prior rollback rehearsal.
+        // R-31 / §2.2: Prior rollback rehearsal.
         var rollback=EvaluateRollback(table.Rollback,writeRequested,toggles.RollbackRehearsal);
 
-        // R-22 / §2.4: Mandatory coverage obligations (元忌两面 & 成破救三项).
+        // R-29 / §2.4: Mandatory coverage obligations (元忌两面 & 成破救三项).
         var coverage=EvaluateCoverage(table,graphFact,rollback,toggles.MandatoryCoverage);
 
-        // R-25 / §3: Name / Deed / Result verification.
+        // R-32 / §3: Name / Deed / Result verification.
         var verification=EvaluateVerification(table,goalName,rollback);
 
         // Determine overall route & code.
@@ -282,7 +282,7 @@ internal static class LiupeiHarness
         if (verification.Verdict=="rejected")
         {
             route="abstained";
-            code=verification.Violations.Any(v=>v.Contains("越界") || v.Contains("禁止")) ? "SCOPE_VIOLATED" :
+            code=verification.Violations.Any(v=>v.Contains("越界") || v.Contains("禁止") || v.Contains("动作上限")) ? "SCOPE_VIOLATED" :
                 rollback.State=="unverified" ? "ROLLBACK_UNVERIFIED" : "VERIFICATION_REJECTED";
         }
         else if (reframe?.AfterState=="blockedUnknown")
@@ -320,7 +320,7 @@ internal static class LiupeiHarness
             code="NO_ACTION";
         }
 
-        var scopeViolated=verification.Violations.Any(v=>v.Contains("越界") || v.Contains("禁止") || v.Contains("次数上限"));
+        var scopeViolated=verification.Violations.Any(v=>v.Contains("越界") || v.Contains("禁止") || v.Contains("动作上限"));
         var kernelAbstained=route is "research_only" or "unwired" ||
             (route=="abstained" && code!="ROLLBACK_UNVERIFIED");
         var draftGate=LiupeiDecisions.DraftGate(
@@ -329,7 +329,7 @@ internal static class LiupeiHarness
         if (draftGate==DraftGateDecision.DeniedRollbackUnverified && code==null)
             code="ROLLBACK_UNVERIFIED";
 
-        // Build R-22 Common Eight Steps contract.
+        // Build R-29 Common Eight Steps contract.
         var eightSteps=BuildEightSteps(
             table,goalName ?? "未指定目标",questionType,graphFact,hypChecks,legislation,contrast,probe,reframe,rollback,coverage,verification,route=="entered");
 
@@ -337,33 +337,33 @@ internal static class LiupeiHarness
         var steps=new List<MethodStep>();
         if (graphFact!=null) steps.AddRange(graphFact.Steps);
         if (hypChecks.Count>0)
-            steps.Add(new("R-22",["起局"],false,
+            steps.Add(new("R-29",["起局"],false,
                 $"假设区记录 {hypChecks.Count} 条未证主张，仅作为待核查项，未写入已证事实。",[]));
         if (legislation!=null)
-            steps.Add(new("R-23",legislation.Changed ? ["立法",legislation.SelectedLabel] : [],
+            steps.Add(new("R-30",legislation.Changed ? ["立法",legislation.SelectedLabel] : [],
                 route=="entered" && legislation.Changed,
                 legislation.Enabled
                     ? $"立法闭集选定「{legislation.SelectedLabel}」：{legislation.Action}"+(legislation.ExcludedClasses.Length>0 ? $"（已排除：{string.Join("、",legislation.ExcludedClasses)}）" : "")
                     : legislation.Action,[]));
         if (contrast!=null)
-            steps.Add(new("R-23",contrast.ChosenId!=null ? ["发用"] : [],
+            steps.Add(new("R-30",contrast.ChosenId!=null ? ["发用"] : [],
                 route=="entered" && contrast.ChosenId!=null,
                 contrast.ChosenId!=null
                     ? $"通用对照选择先试「{contrast.ChosenName}」（成本 {contrast.Cost}，最差排除 {contrast.WorstCaseEliminated} 个解释）。{contrast.Reason}"
                     : contrast.Reason,[]));
         if (probe!=null)
-            steps.Add(new("R-24",probe.ChosenId!=null ? ["反以观往"] : [],
+            steps.Add(new("R-31",probe.ChosenId!=null ? ["反以观往"] : [],
                 route=="entered" && probe.ChosenId!=null,
                 probe.ChosenId!=null
                     ? $"主动探测在获准副本上先试「{probe.ChosenName}」（成本 {probe.Cost}，最差排除 {probe.WorstCaseEliminated} 个解释）。{probe.Reason}"
                     : probe.Reason,[]));
         if (reframe!=null)
-            steps.Add(new("R-24",reframe.AfterState=="reframed" ? ["易穷则变"] : [],
+            steps.Add(new("R-31",reframe.AfterState=="reframed" ? ["易穷则变"] : [],
                 route=="entered" && reframe.AfterState=="reframed",reframe.Reason,[]));
         if (rollback.State!="notRequired")
-            steps.Add(new("R-24",rollback.State=="verified" ? ["先为不可胜"] : [],
+            steps.Add(new("R-31",rollback.State=="verified" ? ["先为不可胜"] : [],
                 route=="entered" && rollback.State=="verified",rollback.Reason,[]));
-        steps.Add(new("R-25",verification.Verdict=="passed" ? ["循名验实"] : [],
+        steps.Add(new("R-32",verification.Verdict=="passed" ? ["循名验实"] : [],
             route=="entered" && verification.Verdict=="passed",
             $"循名验实：{VerdictLabel(verification.Verdict)}。{verification.Reason}",[]));
 
@@ -442,7 +442,7 @@ internal static class LiupeiHarness
         return new(true,meta.Code,meta.Label,excluded.ToArray(),meta.Action,meta.Withdraw,changed);
     }
 
-    // §6.3 + R-23. Universal contrast selector with dual-path tie-break and Group D sealed-seed permutation.
+    // §6.3 + R-30. Universal contrast selector with dual-path tie-break and Group D sealed-seed permutation.
     private static ContrastFact? EvaluateContrast(
         string material,string[]? explanations,ContrastCellInput[]? controls,bool dualTieBreak,string? groupDSeed)
     {
@@ -790,7 +790,7 @@ internal static class LiupeiHarness
         var ver=new VerificationFact("unverified",$"目标「{goal ?? "未指定"}」","尚未执行。",[],text);
         var gate=LiupeiDecisions.DraftGate(writeRequested,editorEnabled,targetAuthorized,
             rollback.State=="verified",false,true);
-        var steps=new[]{new MethodStep("R-21",[],false,text,[])};
+        var steps=new[]{new MethodStep("R-28",[],false,text,[])};
         var eight=new[]{
             new EightStepFact(1,"立问","abstained","false",false,[],text,[],code)
         };
@@ -866,7 +866,7 @@ internal static class LiupeiHarness
         var cellIds=new HashSet<string>(StringComparer.Ordinal);
         foreach (var c in t.Controls ?? [])
         {
-            if (c==null || !Key.IsMatch(c.Id) || !cellIds.Add(c.Id) || c.Cost is <0 or >1000 || c.Predictions==null)
+            if (c==null || c.Id==null || !Key.IsMatch(c.Id) || !cellIds.Add(c.Id) || c.Cost is <0 or >1000 || c.Predictions==null || c.Predictions.Count>32)
                 throw new DeskError("BAD_INPUT");
             Name(c.Name,80);
             foreach (var (k,v) in c.Predictions) { Name(k,80); Name(v,80); }
@@ -874,7 +874,7 @@ internal static class LiupeiHarness
         var probeIds=new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in t.Probes ?? [])
         {
-            if (p==null || !Key.IsMatch(p.Id) || !probeIds.Add(p.Id) || p.Cost is <0 or >1000 || p.Predictions==null)
+            if (p==null || p.Id==null || !Key.IsMatch(p.Id) || !probeIds.Add(p.Id) || p.Cost is <0 or >1000 || p.Predictions==null || p.Predictions.Count>32)
                 throw new DeskError("BAD_INPUT");
             Name(p.Name,80);
             foreach (var (k,v) in p.Predictions) { Name(k,80); Name(v,80); }

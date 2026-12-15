@@ -1,13 +1,13 @@
 /-
-Workbench R-21, R-22, R-23, R-24, R-25 · D-33.
+Workbench R-28, R-29, R-30, R-31, R-32 · D-38.
 Formal specification of 六辔 Agent core invariants:
-- R-21: kernel routing refuses research-only and unwired kernels (never falls back to prompt-only).
-- R-22: fact vs. hypothesis zone isolation (hypothesis never becomes proven fact).
-- R-23: five-class ordered legislation closed set (调候→病药→扶抑→通关→从势) and dual-path tie-break
+- R-28: kernel routing refuses research-only and unwired kernels (never falls back to prompt-only).
+- R-29: fact vs. hypothesis zone isolation (hypothesis never becomes proven fact).
+- R-30: five-class ordered legislation closed set (调候→病药→扶抑→通关→从势) and dual-path tie-break
   that never overrides cost or exclusion power, plus Group D deterministic tie-layer swap.
-- R-24: at-most-once governed reframing (never reframes on unknown outcome; terminal states stay closed)
+- R-31: at-most-once governed reframing (never reframes on unknown outcome; terminal states stay closed)
   and prior rollback rehearsal (missing any of the five checks forces unverified / read-only).
-- R-25: Name/Deed/Result (循名验实) strict verdict precedence and controlled drafting gate.
+- R-32: Name/Deed/Result (循名验实) strict verdict precedence and controlled drafting gate.
 
 实现到模型的映射表
 
@@ -24,17 +24,17 @@ Formal specification of 六辔 Agent core invariants:
 -/
 namespace Formal.Liupei
 
-/-- R-22. Separation of confirmed observations vs. unverified hypotheses. -/
+/-- R-29. Separation of confirmed observations vs. unverified hypotheses. -/
 inductive EvidenceZone where
   | fact | hypothesis
   deriving DecidableEq
 
-/-- R-22. What an entry may enter into the frozen IR snapshot. -/
+/-- R-29. What an entry may enter into the frozen IR snapshot. -/
 inductive EvidenceAcceptance where
   | provenFact | checkRequired | rejected
   deriving DecidableEq
 
-/-- R-22. Hypotheses with testable expectations only request checks; they never prove facts. -/
+/-- R-29. Hypotheses with testable expectations only request checks; they never prove facts. -/
 def acceptEvidence (zone : EvidenceZone) (hasVerifiedOrTestable : Bool) : EvidenceAcceptance :=
   match zone, hasVerifiedOrTestable with
   | .fact, true => .provenFact
@@ -46,17 +46,17 @@ theorem hypothesis_never_proves_fact (ok : Bool) :
     acceptEvidence .hypothesis ok ≠ .provenFact := by
   cases ok <;> decide
 
-/-- R-21. Admission status of a requested or inferred kernel. -/
+/-- R-28. Admission status of a requested or inferred kernel. -/
 inductive KernelStatus where
   | active | contrastOnly | unwired | researchOnly
   deriving DecidableEq
 
-/-- R-21. Top-level routing outcome before rule execution. -/
+/-- R-28. Top-level routing outcome before rule execution. -/
 inductive RouteOutcome where
   | entered | missingSignal | unwiredKernel | researchOnly
   deriving DecidableEq
 
-/-- R-21. Research-only arts and unwired kernels are explicitly refused; never prompt-driven. -/
+/-- R-28. Research-only arts and unwired kernels are explicitly refused; never prompt-driven. -/
 def routeKernel (status : KernelStatus) (hasTable : Bool) : RouteOutcome :=
   match status with
   | .researchOnly => .researchOnly
@@ -72,12 +72,12 @@ theorem unwired_never_enters (hasTable : Bool) :
     routeKernel .unwired hasTable = .unwiredKernel := by
   rfl
 
-/-- R-23. Ordered five-class legislation closed set (调候→病药→扶抑→通关→从势). -/
+/-- R-30. Ordered five-class legislation closed set (调候→病药→扶抑→通关→从势). -/
 inductive RemedyClass where
   | tiaoHou | bingYao | fuYi | tongGuan | congShi | holdForEvidence | outside
   deriving DecidableEq
 
-/-- R-23. If a critical unknown could alter class selection, hold for evidence; otherwise open
+/-- R-30. If a critical unknown could alter class selection, hold for evidence; otherwise open
 only the first feasible class in fixed priority order, or abstain (`outside`). -/
 def evaluateLegislation
     (criticalUnknown envDeviated abnormalOverride singleTunable dualConflict equivalentPath : Bool) :
@@ -104,12 +104,12 @@ theorem legislation_outside_when_none_match :
     evaluateLegislation false false false false false false = .outside := by
   rfl
 
-/-- R-23. Tie-break choice between two candidate cells (A precedes B in sealed original order). -/
+/-- R-30. Tie-break choice between two candidate cells (A precedes B in sealed original order). -/
 inductive ContrastPick where
   | pickA | pickB
   deriving DecidableEq
 
-/-- R-23. Dual-path tie-break only replaces the final tie when cost and worst-case exclusion power
+/-- R-30. Dual-path tie-break only replaces the final tie when cost and worst-case exclusion power
 are identical. Group D deterministically swaps an exchangeable tie via `swapBit`. -/
 def contrastTieBreak
     (sameCostAndPower dualEnabled aDual bDual groupD swapBit : Bool) : ContrastPick :=
@@ -129,12 +129,12 @@ theorem contrast_disabled_preserves_order
     contrastTieBreak sameCostAndPower false aDual bDual groupD swapBit = .pickA := by
   cases sameCostAndPower <;> rfl
 
-/-- R-24. Explicit state of governed reframing (at most once). -/
+/-- R-31. Explicit state of governed reframing (at most once). -/
 inductive ReframeState where
   | initial | reframed | exhausted | blockedUnknown
   deriving DecidableEq
 
-/-- R-24. Transition of governed reframing.
+/-- R-31. Transition of governed reframing.
 - `unknownOutcome = true` always blocks reframing (`blockedUnknown`): check original receipt only.
 - Terminal states (`exhausted`, `blockedUnknown`) never reopen (`none`).
 - From `initial`, exhaustion with pre-authorized alternate and budget enters `reframed` (count 1).
@@ -171,12 +171,12 @@ theorem reframe_terminal_stable
     stepReframe .blockedUnknown ex alt bud unk = none := by
   exact ⟨rfl, rfl⟩
 
-/-- R-24. Prior rollback rehearsal status. -/
+/-- R-31. Prior rollback rehearsal status. -/
 inductive RollbackState where
   | notRequired | verified | unverified
   deriving DecidableEq
 
-/-- R-24. When reversibility is required, all five checks must hold; any omission yields `unverified`. -/
+/-- R-31. When reversibility is required, all five checks must hold; any omission yields `unverified`. -/
 def evaluateRollback
     (required targetMatched protectedChecked stopReachable isolationRecorded reserveAvailable : Bool) :
     RollbackState :=
@@ -191,12 +191,12 @@ theorem rollback_verified_requires_all_five
       req = true ∧ t = true ∧ p = true ∧ s = true ∧ i = true ∧ r = true := by
   cases req <;> cases t <;> cases p <;> cases s <;> cases i <;> cases r <;> simp [evaluateRollback]
 
-/-- R-25. Name / Deed / Result (循名验实) independent verdict. -/
+/-- R-32. Name / Deed / Result (循名验实) independent verdict. -/
 inductive VerificationVerdict where
   | rejected | pendingReceipt | unverified | pendingReview | passed
   deriving DecidableEq
 
-/-- R-25. Strict verdict priority: violations/mismatches/failures/unverified-rollback reject first;
+/-- R-32. Strict verdict priority: violations/mismatches/failures/unverified-rollback reject first;
 then missing receipt -> pendingReceipt; incomplete checks -> unverified; pending review -> pendingReview;
 all clear -> passed. -/
 def verifyNameDeedResult
@@ -227,12 +227,12 @@ theorem passed_requires_all_clean
   cases sc <;> cases ver <;> cases asrt <;> cases rb <;> cases rec <;> cases chk <;> cases rev <;>
     simp [verifyNameDeedResult]
 
-/-- R-24, R-25. Gate controlling whether 六辔 Agent may enter R-6 document planning/proposal. -/
+/-- R-31, R-32. Gate controlling whether 六辔 Agent may enter R-6 document planning/proposal. -/
 inductive DraftGateDecision where
   | readOnly | allowDraft | deniedScope | deniedAuthority | deniedRollbackUnverified
   deriving DecidableEq
 
-/-- R-24, R-25. Controlled drafting gate. Read-only by default; drafting requires explicit request,
+/-- R-31, R-32. Controlled drafting gate. Read-only by default; drafting requires explicit request,
 clean scope, active editor & authorized target, non-abstained harness, and verified rollback. -/
 def draftGate
     (writeRequested editorEnabled targetAuthorized rollbackVerified scopeViolated kernelAbstained : Bool) :

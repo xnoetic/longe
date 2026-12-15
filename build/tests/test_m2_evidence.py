@@ -29,9 +29,9 @@ class ScopeTests(unittest.TestCase):
             browser_scopes(self.entry + ["S-20 / missing S21"])
         # F-9 & F-10. 六辔 and 六辔 Agent browser evidence are M3 and leave the frozen M2 counts alone.
         m2, m3 = browser_scopes(self.entry + ["S-20 S-21 / lookup", "S-21 / read only", "S-33 S-34 / 六辔",
-                                              "S-36 S-37 S-38 S-39 S-40 / 六辔 Agent"])
+                                              "S-58 S-59 S-60 S-61 S-62 / 六辔 Agent"])
         self.assertEqual(m3, {"S-20": 1, "S-21": 2, "S-33": 1, "S-34": 1,
-                              "S-36": 1, "S-37": 1, "S-38": 1, "S-39": 1, "S-40": 1})
+                              "S-58": 1, "S-59": 1, "S-60": 1, "S-61": 1, "S-62": 1})
         self.assertEqual(labels(self.host, self.agent, m2), labels(self.host, self.agent, self.entry))
         with self.assertRaises(ValueError):
             browser_scopes(self.entry + ["S-20 S-21 / lookup", "S-2 S-33 / mixed"])

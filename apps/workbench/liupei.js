@@ -1,11 +1,11 @@
-// F-9, F-10 (D-31, D-33). 六辔 and independent 六辔 Agent in the workbench.
-// R-18/R-21: explicit choice, never replaces default Longe Agent, grants nothing.
+// F-9, F-10 (D-31, D-38). 六辔 and independent 六辔 Agent in the workbench.
+// R-18/R-28: explicit choice, never replaces default Longe Agent, grants nothing.
 // R-20: classical terms are shown ONLY beside steps that changed the next action.
 const methodKernels=[{id:'liuyao_graph',label:'依赖两面',version:'1',
   description:'按所选依赖表找出帮它成和压着它的因素，以及两面都起作用的因素。只读，不写文件。'}]
 const executorCatalog=[
   {id:'longe',label:'Longe Agent',description:'默认执行者，按会话处理材料、对话与受控文档起草。'},
-  {id:'liupei',label:'六辔 Agent',description:'独立可选执行者（D-33），用硬编码编排底座走共同八步、立法闭集、对照选择、先验退路与循名验实。默认只读。'}
+  {id:'liupei',label:'六辔 Agent',description:'独立可选执行者（D-38），用硬编码编排底座走共同八步、立法闭集、对照选择、先验退路与循名验实。默认只读。'}
 ]
 const toggleDefs=[
   ['keepPath','中介保留','允许生成保留中介通路案'],
@@ -21,7 +21,7 @@ let executor='longe'
 let liupeiToggles=Object.fromEntries(toggleDefs.map(([k])=>[k,true]))
 let groupDSeed=''
 
-// T-33 to T-48 and the term table of the glossary. Plain words, borrowed boundary, source.
+// T-33 to T-39, T-63 to T-71 and the term table of the glossary. Plain words, borrowed boundary, source.
 const termBook={
   用神:['focus','这次要达成的那件事。','先定判据，再看谁助谁阻。只取用，不起卦、不装爻。','《增删卜易》第九章'],
   元神:['feed','已证实直接帮它成的因素。','经规则或对照确认的正向关系才记。','《增删卜易》第十章'],
@@ -242,7 +242,7 @@ function methodOptionsPayload(){
   return {toggles:{...liupeiToggles},groupDSeed:seed||null}
 }
 
-// R-18, R-21. Original stamp shown under the user's message.
+// R-18, R-28. Original stamp shown under the user's message.
 function methodNote(stamp,exec,opts){
   const parts=[]
   if(exec==='liupei'){
@@ -260,7 +260,7 @@ function methodNote(stamp,exec,opts){
   return node('small',parts.join(' · '),'methodNote')
 }
 
-// R-19, R-20, R-22..R-25. Kernel/harness block in the record.
+// R-19, R-20, R-29..R-32. Kernel/harness block in the record.
 function renderFinding(entry,replay=false){
   const f=entry.item.finding
   const h=f.harness

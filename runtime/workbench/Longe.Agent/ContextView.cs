@@ -9,6 +9,7 @@ internal sealed record HistoryItem(long Seq,string Kind,string Text)
     // Local projection only. A handoff sends precisely the text shown in the chooser.
     internal bool HasSources { get; init; }
     internal bool NeedsInput { get; init; }
+    internal AttachmentStamp[]? Files { get; init; }
 }
 internal sealed record Condensed(string Text,long[] References,int Before,int After);
 internal static class ContextView
@@ -38,17 +39,21 @@ internal static class ContextView
         external || bound ? latest : barrier;
 
     private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "answer" or "plan" or
-        "approvedPlan" or "declined" or "published" or "summary";
+        "approvedPlan" or "revisePlan" or "answered" or "declined" or "published" or "summary";
     internal static HistoryItem[] Candidates(Conversation s)
     {
         var start=Math.Max(s.Origin?.RedactedThrough ?? 0,
             s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
-        return s.Events.Where(e=>e.Seq>start && CanShare(e) && !string.IsNullOrWhiteSpace(e.Item.Text))
-            .Select(e=>new HistoryItem(e.Seq,e.Item.Kind,e.Item.Text)
+        return s.Events.Where(e=>e.Seq>start && CanShare(e) && (e.Item.Attachments!=null || !string.IsNullOrWhiteSpace(e.Item.Text)))
+            .Select(e=>new HistoryItem(e.Seq,e.Item.Kind,Shared(e.Item))
             {
                 HasSources=e.Item.Sources is {Length:>0}, NeedsInput=e.Item.Code=="NEEDS_INPUT"
             }).ToArray();
     }
+
+    // R-25. A handoff names an attachment and never carries it.
+    private static string Shared(Note note)=>note.Attachments is not {Length:>0} files ? note.Text :
+        (note.Text+"\n（附件未转交："+Attachments.Names(files)+"）").TrimStart();
 
     internal static HistoryItem[] Select(Conversation s,long[] refs)
     {
@@ -63,7 +68,10 @@ internal static class ContextView
     // can display the old history but requires explicit handoff before sending it again.
     internal static HistoryItem[] Authorized(Conversation s,long from,long[] handoff)
     {
-        var rows=Candidates(s).Where(x=>x.Seq>from || handoff.Contains(x.Seq)).ToArray();
+        var rows=Candidates(s).Where(x=>x.Seq>from || handoff.Contains(x.Seq))
+            // The same model still holds the attachments of messages the user sent to it directly.
+            .Select(x=>x.Seq>from && s.Events[checked((int)x.Seq-1)].Item is {Attachments:{} files} own ?
+                x with {Text=own.Text,Files=files} : x).ToArray();
         var closed=new HashSet<long>();
         var positions=new Dictionary<long,long>();
         foreach (var row in rows)
@@ -82,7 +90,8 @@ internal static class ContextView
     }
 
     internal static Line[] Lines(HistoryItem[] rows)=>rows.Select(x=>
-        new Line(x.Kind=="accepted" ? "user" : "assistant",x.Text)).ToArray();
+        new Line(x.Kind is "accepted" or "answered" or "revisePlan" ? "user" : "assistant",x.Text,
+            Files:x.Files?.Select(f=>new LineFile(f)).ToArray())).ToArray();
 
     internal static Condensed Compact(Conversation session,HistoryItem[] rows)
     {
@@ -98,7 +107,8 @@ internal static class ContextView
         {
             // R-10. A previously selected excerpt can contain a whole sequence of decisions.
             // Never truncate it again or expand its references into unselected original text.
-            if (row.NeedsInput || row.Kind is "summary" or "plan" or "published" or "approvedPlan" or "declined")
+            if (row.NeedsInput || row.Kind is "summary" or "plan" or "published" or "approvedPlan" or
+                "revisePlan" or "answered" or "declined")
                 result.Append($"\n#{row.Seq} {row.Text}");
             else
             {
@@ -106,6 +116,9 @@ internal static class ContextView
                 if (text.Length<row.Text.Length) text+="…";
                 result.Append($"\n#{row.Seq} {text}");
             }
+            // R-25. Only the name survives, also when the excerpt above was cut.
+            if (row.Seq<=session.Seq && session.Events[(int)row.Seq-1].Item.Attachments is {Length:>0} files)
+                result.Append($"（附件 {Attachments.Names(files)} 见 #{row.Seq}）");
             if (row.HasSources) result.Append($"（材料见 #{row.Seq}）");
         }
         var body=result.ToString();

@@ -216,7 +216,7 @@ test('liupei seed previews by default and writes all six synthetic tables', t =>
   assert.deepEqual(readdirSync(dir),[])
 })
 
-// F-10 / S-36 to S-40 (D-33). Synthetic 六辔 Agent harness tables live in a fresh temp folder.
+// F-10 / S-58 to S-62 (D-38). Synthetic 六辔 Agent harness tables live in a fresh temp folder.
 test('liupei-agent seed previews by default and writes all six harness tables and target doc', t => {
   const dir = mkdtempSync(join(tmpdir(),'longe-liupei-agent-test-'))
   t.after(() => rmSync(dir,{recursive:true,force:true}))

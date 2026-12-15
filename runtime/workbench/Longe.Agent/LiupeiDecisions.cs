@@ -1,6 +1,6 @@
 namespace Longe.Agent;
 
-// R-21..R-25, D-33. Formal-verified explicit state machines and decision gates for 六辔 Agent.
+// R-28..R-32, D-38. Formal-verified explicit state machines and decision gates for 六辔 Agent.
 // Every function here matches formal/Formal/Liupei.lean 1-to-1 and is exhaustively replayed
 // by Formal.Replay.Tests.LiupeiFormalVectorTests.
 internal enum ExecutorKind { Longe, Liupei }
@@ -17,7 +17,7 @@ internal enum DraftGateDecision { ReadOnly, AllowDraft, DeniedScope, DeniedAutho
 
 internal static class LiupeiDecisions
 {
-    // R-22. Formal.Liupei.acceptEvidence
+    // R-29. Formal.Liupei.acceptEvidence
     public static EvidenceAcceptance AcceptEvidence(EvidenceZone zone, bool hasVerifiedOrTestable) =>
         (zone, hasVerifiedOrTestable) switch
         {
@@ -28,7 +28,7 @@ internal static class LiupeiDecisions
             _ => throw new InvalidDataException("Unknown evidence zone."),
         };
 
-    // R-21. Formal.Liupei.routeKernel
+    // R-28. Formal.Liupei.routeKernel
     public static RouteOutcome RouteKernel(KernelStatus status, bool hasTable) =>
         status switch
         {
@@ -39,7 +39,7 @@ internal static class LiupeiDecisions
             _ => throw new InvalidDataException("Unknown kernel status."),
         };
 
-    // R-23. Formal.Liupei.evaluateLegislation
+    // R-30. Formal.Liupei.evaluateLegislation
     public static RemedyClass EvaluateLegislation(
         bool criticalUnknown, bool envDeviated, bool abnormalOverride,
         bool singleTunable, bool dualConflict, bool equivalentPath) =>
@@ -51,7 +51,7 @@ internal static class LiupeiDecisions
         equivalentPath ? RemedyClass.CongShi :
         RemedyClass.Outside;
 
-    // R-23. Formal.Liupei.contrastTieBreak
+    // R-30. Formal.Liupei.contrastTieBreak
     public static ContrastPick ContrastTieBreak(
         bool sameCostAndPower, bool dualEnabled, bool aDual, bool bDual, bool groupD, bool swapBit) =>
         !sameCostAndPower ? ContrastPick.PickA :
@@ -60,7 +60,7 @@ internal static class LiupeiDecisions
         groupD ? (swapBit ? ContrastPick.PickB : ContrastPick.PickA) :
         aDual ? ContrastPick.PickA : ContrastPick.PickB;
 
-    // R-24. Formal.Liupei.stepReframe
+    // R-31. Formal.Liupei.stepReframe
     public static ReframeState? StepReframe(
         ReframeState state, bool currentExhausted, bool hasAlternate, bool budgetOk, bool unknownOutcome) =>
         state switch
@@ -78,7 +78,7 @@ internal static class LiupeiDecisions
             _ => throw new InvalidDataException("Unknown reframe state."),
         };
 
-    // R-24. Formal.Liupei.evaluateRollback
+    // R-31. Formal.Liupei.evaluateRollback
     public static RollbackState EvaluateRollback(
         bool required, bool targetMatched, bool protectedChecked,
         bool stopReachable, bool isolationRecorded, bool reserveAvailable) =>
@@ -87,7 +87,7 @@ internal static class LiupeiDecisions
             ? RollbackState.Verified
             : RollbackState.Unverified;
 
-    // R-25. Formal.Liupei.verifyNameDeedResult
+    // R-32. Formal.Liupei.verifyNameDeedResult
     public static VerificationVerdict VerifyNameDeedResult(
         bool scopeViolated, bool versionMismatch, bool assertionFailed, bool rollbackUnverified,
         bool missingReceipt, bool checksIncomplete, bool reviewPending) =>
@@ -97,7 +97,7 @@ internal static class LiupeiDecisions
         reviewPending ? VerificationVerdict.PendingReview :
         VerificationVerdict.Passed;
 
-    // R-24, R-25. Formal.Liupei.draftGate
+    // R-31, R-32. Formal.Liupei.draftGate
     public static DraftGateDecision DraftGate(
         bool writeRequested, bool editorEnabled, bool targetAuthorized,
         bool rollbackVerified, bool scopeViolated, bool kernelAbstained) =>

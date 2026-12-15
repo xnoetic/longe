@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-// Workbench R-21..R-25 (D-32). Exhaustive replay of Formal.Liupei against real Longe.Agent.LiupeiDecisions.
+// Workbench R-28..R-32 (D-38). Exhaustive replay of Formal.Liupei against real Longe.Agent.LiupeiDecisions.
 public sealed class LiupeiFormalVectorTests
 {
     private const string FileName = "liupei-vectors.json";

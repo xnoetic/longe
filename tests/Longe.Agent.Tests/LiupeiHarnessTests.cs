@@ -4,7 +4,7 @@ using Longe.Agent;
 
 namespace Longe.Agent.Tests;
 
-// F-10 / D-33 / S-36..S-40 / R-21..R-25.
+// F-10 / D-38 / S-58..S-62 / R-28..R-32.
 // Independent selectable executor 六辔 Agent, core orchestration harness, five-class legislation
 // closed set, universal contrast selector with dual-path tie-break and Group D order control,
 // active probe, at-most-once reframing, prior rollback rehearsal, Name/Deed/Result verification,
@@ -116,7 +116,7 @@ public sealed class LiupeiHarnessTests
     }
 
     [Fact]
-    public void S36_EightStepsHypothesisIsolationAndFiveClassLegislation()
+    public void S58_EightStepsHypothesisIsolationAndFiveClassLegislation()
     {
         var f=Run(TongguanTable());
         Assert.Equal("entered",f.Route);
@@ -125,13 +125,13 @@ public sealed class LiupeiHarnessTests
         Assert.Equal(Wire.Text(f),Wire.Text(Run(TongguanTable())));
         // R-20: raw evidence text must never leak into journaled MethodFact/HarnessFact.
         Assert.DoesNotContain("抢占",Wire.Text(f));
-        // R-22: 8 explicit steps + isolated hypothesis check.
+        // R-29: 8 explicit steps + isolated hypothesis check.
         Assert.Equal(8,f.Harness!.EightSteps.Length);
         Assert.Equal(["立问","起局","定位","取用","论势","成破救","发用","断与验"],
             f.Harness.EightSteps.Select(s=>s.Name).ToArray());
         var hc=Assert.Single(f.Harness.HypothesisChecks);
         Assert.Equal("check_required",hc.Status);
-        // R-23: TongGuan selected and prior classes recorded as excluded.
+        // R-30: TongGuan selected and prior classes recorded as excluded.
         Assert.Equal("tong_guan",f.Harness.Legislation!.SelectedClass);
         Assert.Equal(3,f.Harness.Legislation.ExcludedClasses.Length);
 
@@ -156,7 +156,7 @@ public sealed class LiupeiHarnessTests
     }
 
     [Fact]
-    public void S37_UniversalContrastSelectorDualTieBreakAndGroupD()
+    public void S59_UniversalContrastSelectorDualTieBreakAndGroupD()
     {
         // Normal B事: rejects multi-factor, irreversible, and non-distinguishing cells; dual tie-break picks cell-x.
         var bFact=Run(ContrastTieTable());
@@ -198,7 +198,7 @@ public sealed class LiupeiHarnessTests
     }
 
     [Fact]
-    public void S38_ActiveProbeAtMostOnceReframeAndRollbackGate()
+    public void S60_ActiveProbeAtMostOnceReframeAndRollbackGate()
     {
         var doc=JsonNode.Parse("""
         {
@@ -258,7 +258,7 @@ public sealed class LiupeiHarnessTests
     }
 
     [Fact]
-    public void S39_NameDeedResultStrictVerdictPrecedence()
+    public void S61_NameDeedResultStrictVerdictPrecedence()
     {
         // Scope violation rejects even if assertionsPassed = true.
         var badScope=TongguanTable();
@@ -267,6 +267,18 @@ public sealed class LiupeiHarnessTests
         Assert.Equal("rejected",r1.Harness!.Verification.Verdict);
         Assert.Equal("SCOPE_VIOLATED",r1.Code);
         Assert.Equal("deniedScope",r1.Harness.DraftGate);
+
+        // Exceeding MaxActions also enforces SCOPE_VIOLATED and deniedScope.
+        var overMax=TongguanTable();
+        overMax["deed"]!["observedActions"]=new JsonArray("a1","a2");
+        var rOver=Run(overMax,write:true,editor:true,target:true);
+        Assert.Equal("rejected",rOver.Harness!.Verification.Verdict);
+        Assert.Equal("SCOPE_VIOLATED",rOver.Code);
+        Assert.Equal("deniedScope",rOver.Harness.DraftGate);
+
+        // Missing required control id returns FORMAT instead of throwing.
+        var nullId=JsonNode.Parse("""{"budget":2,"controls":[{"name":"缺少编号","cost":1,"reversible":true,"singleChange":true,"dualFactor":false,"predictions":{"E1":"a","E2":"b"}}]}""")!.AsObject();
+        Assert.Equal("FORMAT",Run(nullId).Code);
 
         // Missing receipt -> pendingReceipt.
         var noRec=TongguanTable();
@@ -288,7 +300,7 @@ public sealed class LiupeiHarnessTests
     }
 
     [Fact]
-    public async Task S39_IndependentLiupeiAgentReadOnlyRollbackBlockAndControlledDraftEndToEnd()
+    public async Task S61_IndependentLiupeiAgentReadOnlyRollbackBlockAndControlledDraftEndToEnd()
     {
         // 1. Default read-only: zero writes, executor persisted & restored on restart and export.
         await using (var t=new TestSession())
@@ -386,7 +398,7 @@ public sealed class LiupeiHarnessTests
     }
 
     [Fact]
-    public async Task S40_AblationsUnwiredResearchRefusalPromptBypassAndOnlineWires()
+    public async Task S62_AblationsUnwiredResearchRefusalPromptBypassAndOnlineWires()
     {
         // Ablation: KeepPath=false removes keep-path candidate without changing other checks.
         var noKeep=Run(TongguanTable(),new(new LiupeiToggles(KeepPath:false)));
@@ -408,7 +420,7 @@ public sealed class LiupeiHarnessTests
         Assert.Equal("unverified",stillBlocked.Harness!.Rollback.State);
         Assert.Equal("deniedRollbackUnverified",stillBlocked.Harness.DraftGate);
 
-        // R-21: Research-only and unwired kernels are explicitly refused with zero lit terms.
+        // R-28: Research-only and unwired kernels are explicitly refused with zero lit terms.
         foreach (var research in new[]{"taiyi","sizhu","ziwei","qimen_q1","meihua_mh1"})
         {
             var d=JsonNode.Parse($$"""{"goal":{"id":"U","name":"目标"},"budget":2,"kernel":"{{research}}"}""")!.AsObject();
@@ -434,7 +446,7 @@ public sealed class LiupeiHarnessTests
             Assert.Equal("NO_EVIDENCE",Assert.Single(t.Notes("failed")).GetProperty("code").GetString());
         }
 
-        // R-2 & R-21: Same request ID changing executor or toggles is CONFLICT; unknown executor is STALE.
+        // R-2 & R-28: Same request ID changing executor or toggles is CONFLICT; unknown executor is STALE.
         await using (var t=new TestSession())
         {
             GrantFile(t,HarnessFile,Wrap(TongguanTable()));

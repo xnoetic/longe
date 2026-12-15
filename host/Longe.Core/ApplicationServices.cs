@@ -27,6 +27,8 @@ public interface IApplicationServices
 public interface IScopedServices : IAsyncDisposable
 {
     object Invoke(string operation, JsonElement input, bool trusted);
+    // R-23. The one call that outlives the gate: it starts an external request and returns text.
+    Task<string?> SuggestAsync(string grant, string line, CancellationToken token) => Task.FromResult<string?>(null);
 }
 
 // Version 1 remains the original two-method draft API. No implicit fallthrough.
@@ -50,18 +52,29 @@ internal static class ServiceProtocol
             [(false, "create")] = "sessions@1",
             [(false, "snapshot")] = "sessions@1",
             [(false, "draft")] = "sessions@1",
+            [(false, "attach")] = "sessions@1",
+            [(false, "detach")] = "sessions@1",
+            [(false, "attachment")] = "sessions@1",
             [(false, "lookup")] = "sessions@1",
             [(false, "submit")] = "agent@1",
             [(false, "void")] = "agent@1",
             [(false, "stop")] = "agent@1",
+            [(false, "answer")] = "agent@1",
+            [(false, "output")] = "agent@1",
             [(false, "compress")] = "agent@1",
             [(false, "reconcile")] = "agent@1",
             [(false, "skills")] = "agent@1",
+            [(false, "reattach")] = "agent@1",
+            [(false, "files")] = "materials@1",
+            [(false, "find")] = "materials@1",
             [(true, "review")] = "agent@1",
             [(true, "decide")] = "agent@1",
+            [(true, "access")] = "agent@1",
             [(true, "project")] = "materials@1",
             [(true, "folder")] = "materials@1",
             [(true, "material")] = "materials@1",
+            [(true, "artifact")] = "materials@1",
+            [(true, "preview")] = "materials@1",
             [(true, "select")] = "materials@1",
             [(true, "grant")] = "materials@1",
             [(true, "revoke")] = "materials@1",
@@ -75,6 +88,7 @@ internal static class ServiceProtocol
             [(true, "credential")] = "models@1",
             [(true, "handoff")] = "models@1",
             [(true, "route")] = "models@1",
+            [(true, "suggest")] = "models@1",
         }.ToFrozenDictionary();
 
     internal static string? Required(string method, bool owner) => Operations.GetValueOrDefault((owner, method));
@@ -175,7 +189,17 @@ public sealed partial class ApplicationCenter
     public Task<object> InvokeAsync(ServiceRequest call) => InvokeServiceAsync(call,false);
     public Task<object> DecideAsync(ServiceRequest call) => InvokeServiceAsync(call,true);
 
-    private async Task<object> InvokeServiceAsync(ServiceRequest call, bool trusted)
+    private Task<object> InvokeServiceAsync(ServiceRequest call, bool trusted) =>
+        EnterAsync(call,trusted,scope => scope.Invoke(call.Operation,call.Input,trusted));
+
+    // R-23. Same identity, generation and capability checks, then wait for the model outside the gate.
+    public async Task<string?> SuggestAsync(ServiceRequest call, string grant, string line, CancellationToken token)
+    {
+        if (call.Operation != "suggest") throw new HostError("DENIED",403);
+        return await await EnterAsync(call,true,scope => scope.SuggestAsync(grant,line,token));
+    }
+
+    private async Task<T> EnterAsync<T>(ServiceRequest call, bool trusted, Func<IScopedServices,T> action)
     {
         if (unavailable || extensions == null) throw new HostError("NOT_READY");
         var slot = Resolve(call.Key);
@@ -194,7 +218,7 @@ public sealed partial class ApplicationCenter
             if (call.Input.ValueKind != JsonValueKind.Object) throw new HostError("BAD_INPUT",400);
             slot.Extensions ??= extensions.Bind(new ServiceBinding(Owner(call.Key,slot),call.Generation,
                 state.Digest!,[..lease.Capabilities],(begin,token) => BoundaryAsync(call.Key,slot,lease,begin,token)));
-            var result = slot.Extensions.Invoke(call.Operation,call.Input,trusted);
+            var result = action(slot.Extensions);
             if (!IsCurrent(call.Key,slot,lease)) throw new HostError("DENIED",403);
             return result;
         }

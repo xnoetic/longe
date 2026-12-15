@@ -1,12 +1,14 @@
 const $=id=>document.getElementById(id)
 const input=$('input'),reading=$('reading')
 const prompt='找出会议室规则里一处含糊的地方。按生效决议起草说明，注明决议编号。上一场 10:00 结束，时长固定且没有其他冲突。说明 09:59、10:00、10:09、10:10 各自能否开始下一场。'
+const effortNames={off:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高'}
+let preferredModel=null
 const phases={accepted:'已受理',running:'运行中',waiting:'等待你的决定',completed:'已完成',failed:'执行中断',
   stopped:'已终止',stopping:'正在停止',interrupted:'上次执行已中断',declined:'未采纳'}
 const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'项目与当前会话不一致，请在对应项目下新建会话。',BAD_INPUT:'请核对输入。',DRAFT_CHANGED:'另一个窗口已修改草稿，已保留当前输入。',BUSY:'会话正在执行任务。',
   CHANGED:'材料或目标文件已变化。请重新选择并核对版本。',CAPACITY:'可用容量不足。请缩小材料范围或选择可用的模型。',
   LIMIT:'内容超出可用范围。',NO_EDITOR:'请先启用文档编辑并选择目标。',DENIED:'授权已失效，请重新打开应用。',
-  OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在「材料」或「模型」中确认发送范围。',
+  OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在输入框旁重新选择模型，确认发送范围。',NO_SOURCE:'这条智能路由现在没有可用的来源。请核对来源或另选模型。',SUSPENDED:'这个模型提供方已停用。请另选模型，或在模型提供方里启用。',
   NO_SAVING:'目前没有可进一步压缩的内容。原记录已保留。',TOOL_OPEN:'还有工具结果待核对。',
   NO_PROPOSAL:'模型没有提交可供审阅的文档，未写入文件。请核对要求后重试。',
   NO_EVIDENCE:'模型没有读取所需材料或运行六辔编排，已停止。',NO_TABLE:'六辔需要编排表或依赖表，请先在「材料」里选一份。',
@@ -14,21 +16,27 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   SCOPE_VIOLATED:'循名验实发现超出允许范围的动作，已拒收，未写入文件。',
   RESEARCH_ONLY:'所选传统术式仅作研究，程序默认拒绝执行。',
   UNWIRED_KERNEL:'所选候选内核尚未接入运行态，按规停手。',
-  NO_CREDENTIAL:'请先到「模型」设置连接。',
+  NO_CREDENTIAL:'请先在模型提供方里保存密钥。',
   UNSETTLED:'还有用量待核对，在线请求已暂停。',UNKNOWN_USAGE:'未收到最终用量，已暂停在线请求并保留额度预留。',
   SERVER:'模型服务暂不可用。未确认用量前不会再次调用。',AUTH:'请在模型连接中核对凭据。',
   BAD_STREAM:'收到不完整或乱序的数据，未继续执行。',TRUNCATED:'回复不完整，已停止。请先核对用量。',
   REFUSAL:'模型未接受这项任务。',EMPTY_RESPONSE:'模型未返回可用内容。',BILLING:'计量与已确认的套餐不符，已暂停。',
   BUDGET:'已达到本次限额。',RATE_LIMIT:'服务限制了本次调用。',USAGE_LIMIT:'套餐可用额度不足。',
-  CHECK_ACCOUNT:'请先在「模型」中检查连接并批准这项任务。',NO_SESSION:'会话不存在。',READ_ONLY:'历史只读，无法保存新内容。',
+  CHECK_ACCOUNT:'请先在「模型提供方 → OpenCode Go 计量验收」里检查并批准这项任务。',NO_SESSION:'会话不存在。',READ_ONLY:'历史只读，无法保存新内容。',
   RESULT_UNKNOWN:'写入结果待核对。请按原操作号查看，切勿重新写入。',EXPIRED:'本次决定已过期，文件未写入。',
   STORAGE:'无法确认本机保存结果，已保留输入。',STALE:'会话或授权已更新，请核对后再试。',CONFLICT:'请求号与原内容不一致。',
+  ATTACHMENT:'附件内容已损坏或丢失，请移除后重新添加。',ATTACHMENT_TYPE:'只支持 PNG、JPEG、WebP、GIF 图片和 UTF-8 文本文件。',
+  ATTACHMENT_BROKEN:'内容为空或不完整，无法读取。',NO_IMAGES:'当前模型不支持图片，请换用支持图片的模型或移除图片。',
+  ATTACHMENT_LIMIT:'超出上限。图片 20 MB，文本 256 KB，每条消息最多 10 个附件，合计 16 MB。',
+  FOLDER:'项目文件夹已移动或改变。请重新选择文件夹后再发送。',TOOL_FAILED:'工具没有完成这次操作。',
   DECISION_FAILED:'本次决定未能完成，请核对原操作。',CANCELLED:'已停止本次请求。',
-  MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。'}
+  MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。',SOURCE_SWITCH:'自动换来源',
+  STEP_LIMIT:'连续执行已达步数上限，请核对进展后再发新请求。',CANCELLATION_UNPROVEN:'停止请求已发出，缺少终止证据，状态待核对。',
+  UNSUPPORTED:'当前模型暂不支持这项操作。'}
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
-  review:'文档提案',approvedPlan:'已接受计划',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
+  review:'文档提案',access:'访问模式',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'你的回答',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执'}
-const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',declined:'未采纳',published:'已发布',
+const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
   route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
   tool:'工具请求',toolStarted:'开始读取',modelInterrupted:'请求已中断',review:'文档提案',confirmed:'已记录文档决定',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
   issuing:'提交文档',receipt:'发布回执',unknown:'结果待核对',expired:'授权到期',notExecuted:'未执行',grant:'授权范围'}
@@ -43,7 +51,7 @@ function node(name,text,cls){
 const call=(operation,value)=>Longe.service(operation,value)
 let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
 let pending,presenting,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
-let showTutorial=Longe.showTutorial,creating,listed
+let showTutorial=Longe.showTutorial,creating,listed,watching
 function guard(action){return async(...args)=>{try{await action(...args)}catch(e){if(!aborted)alertBox(msg(e))}}}
 function click(name,action){$(name).onclick=guard(action)}
 function alertBox(text,label,action){
@@ -72,7 +80,9 @@ reading.addEventListener('scroll',()=>{
   $('latest').hidden=pinned
 },{passive:true})
 function actions(){
-  const locked=aborted||opening||sending||!!presenting
+  renderAttachments()
+  // Starting a conversation ends by closing what was opened meanwhile, so nothing may open.
+  const locked=aborted||opening||starting||sending||!!presenting
   $('sample').disabled=$('practiceBlank').disabled=$('editor').disabled=locked||!!pending
   $('tutorial').disabled=$('backToWork').disabled=locked
   $('tutorial').hidden=!showTutorial
@@ -83,7 +93,7 @@ function actions(){
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
   $('stop').disabled=state.phase==='stopping'||aborted||opening
-  $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly||
+  $('send').disabled=locked||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly||
     ((!!method||executor==='liupei')&&!state.sources?.some(m=>!m.instruction))
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
   $('materials').disabled=locked||state.readOnly||!!pending
@@ -95,7 +105,7 @@ function actions(){
   $('writeLabel').hidden=!state.canWrite||presenting==='materials'
   if(!state.canWrite)$('write').checked=false
   $('write').disabled=locked||state.readOnly||state.busy||!!pending
-  $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value?'草稿已保存':''
+  $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value||draftFiles().length?'草稿已保存':''
 }
 function render(){
   const s=state
@@ -107,7 +117,7 @@ function render(){
   $('projectLabel').textContent=projectTitle(s)
   $('entry').hidden=false
   $('phase').textContent=s.orphan?'上次执行已中断':phases[s.phase]||(s.tutorial?'离线练习':'')
-  $('label').textContent=s.label
+  nameModel(s)
   const stamp=JSON.stringify([s.sources,s.target,s.canWrite])
   if(stamp!==render.stamp){
     const tags=s.sources.map(m=>{
@@ -145,27 +155,40 @@ function render(){
       await call('reconcile',{session,expected:state.seq});await fresh()
       if(state.unresolved.length)alertBox('仍缺少发布凭证，保留待核对。操作号 '+state.unresolved[0].id)
     }
-  } else if(s.pending){
-    reason=s.pending==='plan'?'先确认计划，尚未修改文件。':'请核对文档全文，决定是否写入。'
-    label=s.pending==='plan'?'查看计划':'审阅文档'
+  } else if(s.pending&&s.pending!=='question'){
+    reason=s.pending==='plan'?'先确认计划，尚未修改文件。':s.pending==='action'?'等你批准：'+s.action:'请核对文档全文，决定是否写入。'
+    label=s.pending==='plan'?'查看计划':s.pending==='action'?'核对操作':'审阅文档'
     taskAction=()=>present('review')
   }
   for(const button of document.querySelectorAll('.openResult')){
     button.hidden=s.document?.state!=='published'||s.document.id!==button.dataset.record||s.target!==s.document.target
   }
+  renderTodos()
+  renderAsk()
   $('wait').hidden=!label
   $('reason').textContent=reason||''
   $('confirm').textContent=label||''
   $('confirm').onclick=taskAction?guard(taskAction):null
   actions()
   renderMethod()
-  const mode=s.canWrite&&$('write').checked?'逐次批准':'仅可查看'
-  if($('mode').textContent!==mode)writeMode()
+  if($('mode').textContent!==modeText())writeMode()
+  else renderMode()
   if(pinned&&view==='chat')latest()
+}
+// The choice belongs to this conversation. After a restart or a changed provider it must be confirmed again.
+function nameModel(s){
+  const n=s.naming,again=!!s.external&&!s.authorized&&!s.readOnly
+  $('label').textContent=n?.name||s.label
+  $('effort').textContent=again?'待确认':n?.effort?effortNames[n.effort]||n.effort:''
+  $('effort').hidden=!$('effort').textContent
+  $('model').classList.toggle('again',again)
+  const full=n?.id?[n.name,n.provider,again?'需重新选择后才能发送':n.effort&&'推理强度 '+$('effort').textContent].filter(Boolean).join(' · '):'选择这段会话使用的模型'
+  $('model').title=full
+  $('model').setAttribute('aria-label','选择模型'+(n?.id?'，当前 '+full:''))
 }
 // D-27. The initial composer is local. Viewing Longe alone creates no journal.
 function blank() {
-  state={title:'新会话',model:'',label:'选择模型',sources:[],unresolved:[],available:[]}
+  state={title:'新会话',model:'',label:'选择模型',naming:preferredModel,sources:[],unresolved:[],available:[]}
   session=null
   skill=method=null
   renderMethod()
@@ -174,12 +197,17 @@ function blank() {
   resize()
 }
 async function list() {
-  const {sessions}=await call('list',{})
+  const {sessions,model}=await call('list',{})
   directory=sessions
+  preferredModel=model||null
+  if(!session&&state){state.naming=preferredModel;nameModel(state)}
   if(state?.bound){
     $('projectLabel').textContent=projectTitle(state)
     if(!state.archived)$('project').textContent=projectTitle(state)
   }
+  // A task left running in another conversation still reports its progress to the rail.
+  clearTimeout(watching)
+  if(!aborted&&sessions.some(r=>r.busy&&r.session!==session))watching=setTimeout(()=>list().catch(()=>{}),2000)
   return sessions
 }
 async function ensureSession() {
@@ -213,7 +241,7 @@ function sync(initial){
         await loadSkills().catch(()=>{})
         if(session!==selected||aborted)return
       }
-      state=data
+      state=keepFiles(data,state)
       if(data.toolSchemas)schemas=data.toolSchemas
       for(const entry of data.history){events.push(entry);renderEvent(entry,replay)}
       through=data.through
@@ -225,7 +253,7 @@ function sync(initial){
       version=state.draftVersion
     }
     render()
-    const change=[session,state.title,state.busy,state.draftVersion,state.project,state.readOnly,state.archived,state.pinned].join('/')
+    const change=[session,state.title,state.busy,state.pending,state.draftVersion,state.project,state.readOnly,state.archived,state.pinned].join('/')
     if(listed!==change){
       await list()
       listed=change
@@ -246,16 +274,18 @@ async function flush(){
     if(edits===before)dirty=false
     actions()
     guard(list)()
-  }).catch(e=>{
-    if(e.message!=='DRAFT_CHANGED')throw e
-    conflict=true
-    alertBox(msg(e),'用当前输入更新草稿',async()=>{
-      await fresh();version=state.draftVersion;conflict=false;await flush();hide()
-      await leaveHiddenTutorial()
-    })
-    actions()
-  }).finally(()=>{saving=null})
+  }).catch(e=>{if(!draftConflict(e))throw e}).finally(()=>{saving=null})
   await saving
+}
+function draftConflict(e){
+  if(e.message!=='DRAFT_CHANGED')return false
+  conflict=true
+  alertBox(msg(e),'用当前输入更新草稿',async()=>{
+    await fresh();version=state.draftVersion;conflict=false;await flush();hide()
+    await leaveHiddenTutorial()
+  })
+  actions()
+  return true
 }
 function queueSave(){
   dirty=true
@@ -310,8 +340,10 @@ async function settled(result){
   await leaveHiddenTutorial()
 }
 async function send(){
-  if(sending||presenting||pending||conflict||!state||state.busy||!input.value.trim()||aborted||composing)return
-  if(!state.model){
+  if(sending||presenting||pending||conflict||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||aborted||composing)return
+  // A new conversation starts on the saved default, so it has to exist before asking for a model.
+  if(!session)await ensureSession()
+  if(!state.model||state.external&&!state.authorized){
     await present('model')
     return
   }
@@ -329,6 +361,7 @@ async function send(){
       model:state.model,text:input.value,write:$('write').checked,
       skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,
       method:executor==='liupei'?null:(method?.id||null),
+      attachments:draftFiles().length?draftFiles().map(f=>f.id):null,
       executor,methodOptions:methodOptionsPayload()}
     await settled(await call('submit',pending))
   } catch(e){
@@ -358,8 +391,10 @@ async function present(view,material){
     if(conflict||pending||aborted)return
     await ensureSession()
     const revision=state?.revision,selected=session
-    const answer=await Longe.present(view,selected,state?.task,material)
+    const answer=await Longe.present(view,selected,state?.task,material,
+      view==='model'?$('model').getBoundingClientRect().toJSON():undefined)
     if(!session||session!==selected||aborted)return
+    if((view==='project'||view==='materials')&&answer){staleFiles();sideVersion=''}
     await fresh()
     if(session!==selected||aborted)return
     // Finish applying the exact authority result before exposing the access toggle.
@@ -392,6 +427,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     through=version=0
     listed=null
     input.value=''
+    resetFiles()
     skill=method=null
     executor=preview?.executor||'longe'
     resetLiupeiOptions()
@@ -409,8 +445,11 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     $('switcher').close()
     hide()
     pinned=true
-    if(empty)blank()
-    else {
+    if(empty){
+      blank()
+      // Nothing polls an unsent page. Keep watching what still runs elsewhere.
+      guard(list)()
+    }else{
       await fresh(preview)
       pending=await call('pending',{session})
       if(pending)unsure()
@@ -423,7 +462,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     if(!showTutorial&&state?.tutorial&&!pending&&!conflict&&!dirty&&!aborted){
       queuedOpen=null
       await resumeWork()
-    }else if(queuedOpen&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+    }else if(queuedOpen&&!starting&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
       const replay=queuedOpen
       queuedOpen=null
       await workspaceAction(replay)
@@ -514,7 +553,8 @@ click('clearMethod',()=>{if(executor==='liupei')pickExecutor('longe');else pickM
 click('latest',latest)
 click('hideError',hide)
 click('send',send)
-click('stop',async()=>{await call('stop',{session,task:state.task});await fresh()})
+async function stopTask(){hideToast();await call('stop',{session,task:state.task});await fresh()}
+click('stop',stopTask)
 click('compact',compact)
 async function compact(){
   if(!session||!state.hasTurns)throw Error('NO_SAVING')
@@ -527,11 +567,13 @@ Longe.signal.addEventListener('abort',()=>{
   aborted=true
   queuedOpen=null
   clearTimeout(timer)
+  clearTimeout(watching)
   clearTimeout(saveTimer)
   if($('switcher').open)$('switcher').close()
   if($('designer').open)$('designer').close()
   if($('methodPicker').open)$('methodPicker').close()
   if($('termCard').open)$('termCard').close()
+  if($('viewer').open)$('viewer').close()
   catalog=skill=method=null
   executor='longe'
   resetLiupeiOptions()
@@ -552,7 +594,7 @@ async function boot(){
     const replay=queuedOpen
     queuedOpen=null
     await workspaceAction(replay)
-  }else if(Longe.startNew)await choose()
+  }else if(Longe.startNew)await startSession()
   else if(recent)await choose(recent.session)
   else {blank();input.focus({preventScroll:true})}
 }

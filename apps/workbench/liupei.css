@@ -5,9 +5,9 @@
   --term:color-mix(in srgb,var(--tone) 84%,#10151a)}
 :root[data-theme=dark]{--jade:#9adcb5;--term:color-mix(in srgb,var(--tone) 78%,#fff)}
 
-#methodInfo{display:flex;align-items:flex-start;gap:6px;padding:7px 6px 0 13px;font-size:12px;color:var(--muted)}
+#methodInfo{display:flex;align-items:flex-start;gap:6px;padding:9px 6px 0 13px;font-size:var(--text-xs);color:var(--muted)}
 #methodInfo>div{flex:1;display:flex;flex-wrap:wrap;gap:1px 12px;overflow-wrap:anywhere;max-height:155px;overflow:auto}
-#methodInfo b{color:var(--term);font-weight:580;width:100%;font-family:"Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:.04em}
+#methodInfo b{color:var(--term);font-family:var(--font-sans);font-weight:var(--weight-semibold);width:100%;letter-spacing:0}
 #methodInfo span{max-width:100%}
 #methodInfo .need{color:var(--warning)}
 #methodInfo button{min-height:26px;width:26px;padding:0;flex:none;color:var(--muted)}
@@ -15,35 +15,35 @@
 #executors,#methods{display:flex;flex-direction:column;gap:2px;margin-top:8px}
 #executors button,#methods button{width:100%;height:auto;min-height:45px;display:block;text-align:left;padding:9px 10px;white-space:normal;overflow-wrap:anywhere;border-top:1px solid var(--hair);border-radius:6px}
 #executors button[aria-pressed=true],#methods button[aria-pressed=true]{background:var(--soft)}
-#executors small,#methods small{display:block;color:var(--muted);font-weight:400;margin-top:2px;line-height:1.45}
+#executors small,#methods small{display:block;color:var(--muted);font-weight:var(--weight-regular);margin-top:2px;line-height:var(--leading-ui)}
 .ruleControls{width:100%;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hair)}
-.ruleControls summary{cursor:pointer;color:var(--ink);font-weight:500}
+.ruleControls summary{cursor:pointer;color:var(--ink);font-weight:var(--weight-medium)}
 .toggleGrid{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px}
-.toggleGrid label{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--ink);cursor:pointer}
+.toggleGrid label{display:inline-flex;align-items:center;gap:4px;font-size:var(--text-xs);color:var(--ink);cursor:pointer}
 .toggleGrid input{width:auto;margin:0}
-.seedRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--muted)}
-.seedRow input{flex:1 1 160px;min-width:120px;padding:4px 8px;font-size:12px;border:1px solid var(--hair);border-radius:6px;background:var(--paper);color:var(--ink)}
+.seedRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:var(--text-xs);color:var(--muted)}
+.seedRow input{flex:1 1 160px;min-width:120px;padding:4px 8px;font-size:var(--text-xs);border:1px solid var(--hair);border-radius:6px;background:var(--paper);color:var(--ink)}
 .method .badges{flex-wrap:wrap;gap:6px;margin-bottom:6px}
-.method .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:12px;border:1px solid var(--hair);background:var(--paper);color:var(--ink)}
+.method .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:var(--text-xs);border:1px solid var(--hair);background:var(--paper);color:var(--ink)}
 .method .badge.verified,.method .badge.passed{color:var(--positive);border-color:color-mix(in srgb,var(--positive) 45%,var(--hair))}
 .method .badge.unverified,.method .badge.rejected{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 45%,var(--hair))}
 .method .badge.groupD{color:var(--term);border-color:color-mix(in srgb,var(--term) 45%,var(--hair))}
-.method .harnessAudit{margin-top:10px;padding-top:8px;border-top:1px dashed var(--hair);font-size:12px}
-.method .harnessAudit summary{cursor:pointer;font-weight:500;color:var(--ink)}
-.method .harnessAudit b{display:block;margin-top:8px;font-weight:580;color:var(--ink)}
+.method .harnessAudit{margin-top:10px;padding-top:8px;border-top:1px dashed var(--hair);font-size:var(--text-xs)}
+.method .harnessAudit summary{cursor:pointer;font-weight:var(--weight-medium);color:var(--ink)}
+.method .harnessAudit b{display:block;margin-top:8px;font-weight:var(--weight-semibold);color:var(--ink)}
 .method .harnessAudit .eightList{list-style:none;padding-left:0;margin:4px 0 0;display:flex;flex-direction:column;gap:4px}
-.method .harnessAudit .eightList strong{font-weight:580;color:var(--term)}
+.method .harnessAudit .eightList strong{font-weight:var(--weight-semibold);color:var(--term)}
 .method .harnessAudit ul{margin:4px 0 0;padding-left:1.3em}
 .method .harnessAudit p{margin:3px 0 0;color:var(--muted)}
 #record .method[data-route=research_only] h3,#record .method[data-route=unwired] h3{color:var(--ink)}
-.methodNote{display:block;margin-top:6px;font-size:12px;color:var(--muted)}
+.methodNote{display:block;margin-top:6px;font-size:var(--text-xs);color:var(--muted)}
 
 /* The kernel's own block in the record: steps with their marks, then the candidate. */
 #record .method{margin:14px 0 2px;padding:12px 14px 12px;border:1px solid var(--hair);border-left:2px solid var(--term);
-  border-radius:4px 10px 10px 4px;background:color-mix(in srgb,var(--sheet) 70%,var(--paper));font-size:13px;line-height:1.7}
+  border-radius:4px 10px 10px 4px;background:color-mix(in srgb,var(--sheet) 70%,var(--paper));font-size:var(--text-sm);line-height:var(--leading-reading)}
 #record .method h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0 0 8px;
-  font:600 14px/1.5 "Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:.04em;color:var(--term)}
-#record .method h3 small{font-weight:400;font-size:12px;line-height:1.5;font-family:inherit;color:var(--muted);letter-spacing:0}
+  font-family:var(--font-sans);font-size:var(--text-base);font-weight:var(--weight-semibold);line-height:var(--leading-tight);letter-spacing:0;color:var(--term)}
+#record .method h3 small{font-family:var(--font-sans);font-weight:var(--weight-regular);font-size:var(--text-xs);line-height:var(--leading-tight);color:var(--muted);letter-spacing:0;font-variant-numeric:tabular-nums}
 #record .method[data-route=abstained] h3,#record .method[data-route=ordinary] h3{color:var(--ink)}
 /* One shared column for the marks, so every step's text starts on the same line. */
 .method ol.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;align-items:baseline}
@@ -51,9 +51,9 @@
 .method .marks{display:flex;flex-wrap:wrap;gap:2px 4px;min-width:0}
 .method .steps p{margin:0;min-width:0;overflow-wrap:anywhere}
 .method section{margin-top:10px;padding-top:8px;border-top:1px dashed var(--hair)}
-.method section b{display:block;font-weight:580;margin-bottom:2px}
+.method section b{display:block;font-weight:var(--weight-semibold);margin-bottom:2px}
 .method section ul,.method section ol{margin:0;padding-left:1.3em}
-.method .nameReal{margin:10px 0 0;color:var(--muted);font-size:12px}
+.method .nameReal{margin:10px 0 0;color:var(--muted);font-size:var(--text-xs)}
 @container record (max-width:520px){
   .method ol.steps{grid-template-columns:minmax(0,1fr);gap:0}
   .method .marks:empty{display:none}
@@ -63,14 +63,14 @@
 
 /* The term card. Plain words first, then the borrowed boundary and the source. */
 #termCard{max-width:min(92vw,340px);padding:14px 16px}
-#termCard h2{font:600 17px/1.4 "Songti SC","STSong","Noto Serif CJK SC",serif;color:var(--term);letter-spacing:.06em}
-#termCard p{margin:6px 0 0;font-size:13px;line-height:1.65}
+#termCard h2{font-family:var(--font-sans);font-size:var(--text-lg);font-weight:var(--weight-semibold);line-height:var(--leading-tight);color:var(--term);letter-spacing:0}
+#termCard p{margin:6px 0 0;font-size:var(--text-sm);line-height:var(--leading-ui)}
 #termCard .edge{color:var(--muted)}
-#termCard cite{display:block;margin-top:8px;font-size:12px;font-style:normal;color:var(--muted)}
+#termCard cite{display:block;margin-top:8px;font-size:var(--text-xs);font-style:normal;color:var(--muted)}
 
-.term{--red:var(--term);position:relative;display:inline-flex;align-items:center;gap:3px;vertical-align:baseline;
-  font:560 13px/1.35 "Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:.08em;
-  color:var(--red);padding:1px 3px;margin:0;border:0;border-radius:4px;background:none;
+.term{--red:var(--term);position:relative;display:inline-flex;align-items:center;gap:4px;vertical-align:baseline;
+  font-family:var(--font-sans);font-size:var(--text-sm);font-weight:var(--weight-medium);line-height:var(--leading-tight);letter-spacing:0;
+  color:var(--red);padding:1px 4px;margin:0;border:0;border-radius:4px;background:none;
   cursor:help;white-space:nowrap;min-height:0;isolation:isolate}
 .term:hover:not(:disabled){background:color-mix(in srgb,var(--red) 7%,transparent)}
 .term:focus-visible{outline:1.5px solid var(--focus);outline-offset:1px}
@@ -118,8 +118,8 @@
 .play[data-fx=recoil] i:first-child{animation:hit .5s .7s ease both}
 @keyframes hit{40%{transform:translateX(-2.5px) rotate(-6deg)}}
 /* 八步：序号先跳一下，再各有一个小动作。 */
-.term .num{position:relative;display:inline-grid;place-items:center;width:13px;height:13px;border-radius:50%;
-  border:1px solid currentColor;font:600 8.5px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:0}
+.term .num{position:relative;display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;
+  border:1px solid currentColor;font-family:var(--font-sans);font-size:var(--text-xs);font-weight:var(--weight-semibold);line-height:1;letter-spacing:0;font-variant-numeric:tabular-nums}
 .play .num{animation:num 1s cubic-bezier(.2,.9,.3,1.4) both}
 @keyframes num{30%{transform:scale(1.35);background:var(--red);color:var(--paper);border-color:var(--red)}}
 .term[data-fx^=step-]::after{content:"";position:absolute;pointer-events:none;opacity:0}
@@ -139,7 +139,7 @@
 .spark{position:absolute;display:block;pointer-events:none;font-style:normal;will-change:transform,opacity}
 .spark.dot{width:5px;height:5px;border-radius:50%;box-shadow:0 0 6px currentColor}
 .spark.line{width:12px;height:2px;border-radius:1px}
-.spark.glyph{font:600 14px/1 "Songti SC","Apple Symbols","Noto Sans Symbols 2",serif;text-shadow:0 0 6px #fff8}
+.spark.glyph{font-family:var(--font-sans);font-size:var(--text-base);font-weight:var(--weight-semibold);line-height:1;text-shadow:0 0 6px #fff8}
 .spark.ring{width:26px;height:26px;border-radius:50%;border:2px solid;background:none}
 .spark.ring.dashed{border-style:dashed;border-width:1.5px}
 .term i.scramble{filter:saturate(1.6)}

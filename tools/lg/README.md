@@ -11,6 +11,7 @@
 | 单次打开 Longe | `./lg login --open --write`，默认进入预装工作台，停用或卸载后转管理页 |
 | 直接打开应用管理 | `./lg login --apps --open --write`，不触发预装 |
 | 实际的安装状态与最近回执 | `./lg api state` |
+| 当前活跃或历史系统窗口登记 | `./lg api views` |
 | 当前为什么不允许升级 | `./lg why upgrade` 或 `./lg why upgrade dev.longe.notes` |
 | 解释包错误 | `./lg code BAD_PACKAGE` |
 | 预览或制作两个测试包，不安装 | `./lg data seed` 或 `./lg data seed --write` |

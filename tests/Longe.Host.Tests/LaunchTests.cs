@@ -67,6 +67,15 @@ public sealed partial class CenterScenarios
         Assert.True(services.Retired("ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5"));
         Assert.True(services.Retired("ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102"));
         var current=Assert.Single(services.Included);
+        Assert.True(services.Retired("ai.longe.workbench@5abaa60304f77f7fec6619ec89b0fe7969c11f44158ccb8b63dddd15c1c2da57"));
+        Assert.True(services.Retired("ai.longe.workbench@38a3b94713df6714d686e580c5510d60d8d9d4dc3239fb5ebefc851a1a078926"));
+        Assert.True(services.Retired("ai.longe.workbench@07eca7b6a0da8f33a5aef35d182a8813198f6a4d06862c67e56a0c57cf1950cc"));
+        Assert.True(services.Retired("ai.longe.workbench@fb2c38aa273190ef759499d7b12f211759348173038884dbb3b2ef8b76a03441"));
+        Assert.True(services.Retired("ai.longe.workbench@271c5438b8b7bf383097bd95a32621db7c9f148734660c6cc3215a3fbdb1249f"));
+        Assert.True(services.Retired("ai.longe.workbench@7b6cb0979eeede805c64ad232baf29d01e8d99e90d995589ae0d7d5409bb7a3b"));
+        Assert.True(services.Retired("ai.longe.workbench@4be83d6e75e549f8d2a4afaee01b95378fbdc3c84b74ed2589da18a971581f8a"));
+        Assert.True(services.Retired("ai.longe.workbench@a9d4e292f2288f049e0ef9cd96ee0595aca922fa63ab1c4fc97349dfbe525f0a"));
+        Assert.True(services.Retired("ai.longe.workbench@7408d5f8c00f1b7be0330410d6c5de5f4cf2cee5aa791ba60e8fd1f01e7d72f7"));
         Assert.False(services.Retired(VerifiedPackage.Inspect(current.Bundle,current.PublicKey).Owner));
     }
 
@@ -173,5 +182,27 @@ public sealed partial class CenterScenarios
         Assert.Equal("STALE",Assert.Throws<HostError>(()=>ui.Save(initial)).Code);
         Assert.Equal(saved,ui.Read());
         Assert.True(ui.Save(saved with {ShowTutorial=true}).ShowTutorial);
+    }
+
+    [Fact]
+    public void D33_HandMadeOrderSurvivesRestartWithoutNamesAndRejectsStaleTabs()
+    {
+        var rail=new RailSettings(home);
+        var initial=rail.Read();
+        Assert.Equal(("project","updated","hide"),(initial.Grouping,initial.Sorting,initial.Archive));
+        string first=new('a',32),second=new('b',32);
+        var saved=rail.Save(initial with {Sorting="manual",Sessions=[second,first],Projects=[first]});
+        Assert.Equal(saved.Revision,rail.Save(saved).Revision);
+        var again=new RailSettings(home).Read();
+        Assert.Equal([second,first],again.Sessions);
+        Assert.Equal((saved.Revision,"manual"),(again.Revision,again.Sorting));
+        Assert.Equal("STALE",Assert.Throws<HostError>(()=>rail.Save(initial)).Code);
+        foreach (var bad in new[]
+        {
+            saved with {Sessions=["交付组的会话标题不能存在这里"]}, saved with {Sessions=[first,first]},
+            saved with {Sorting="other"}, saved with {Projects=null!}
+        })
+            Assert.Equal("BAD_INPUT",Assert.Throws<HostError>(()=>rail.Save(bad)).Code);
+        Assert.Equal(saved.Revision,rail.Read().Revision);
     }
 }

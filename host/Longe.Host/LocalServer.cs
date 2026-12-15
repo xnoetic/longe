@@ -144,6 +144,13 @@ internal static class LocalServer
             ("/apps", "index.html", "text/html; charset=utf-8"),
             ("/authority.js", "authority.js", "text/javascript; charset=utf-8"),
             ("/authority.css", "authority.css", "text/css; charset=utf-8"),
+            ("/controls.js", "controls.js", "text/javascript; charset=utf-8"),
+            ("/models.js", "models.js", "text/javascript; charset=utf-8"),
+            ("/controls.css", "controls.css", "text/css; charset=utf-8"),
+            ("/models.css", "models.css", "text/css; charset=utf-8"),
+            ("/files.js", "files.js", "text/javascript; charset=utf-8"),
+            ("/files.css", "files.css", "text/css; charset=utf-8"),
+            ("/highlight.js", "highlight.js", "text/javascript; charset=utf-8"),
             ("/help.js", "help.js", "text/javascript; charset=utf-8"),
             ("/help.css", "help.css", "text/css; charset=utf-8"),
             ("/help-cover.css", "help-cover.css", "text/css; charset=utf-8"),
@@ -159,6 +166,7 @@ internal static class LocalServer
             ("/brand/day-orb.svg", "brand/day-orb.svg", "image/svg+xml"),
             ("/mark.svg", "mark.svg", "image/svg+xml"),
             ("/connection.js", "connection.js", "text/javascript; charset=utf-8"),
+            ("/detached.js", "detached.js", "text/javascript; charset=utf-8"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
             ("/workspace.js", "workspace.js", "text/javascript; charset=utf-8"),
             ("/season.js", "season.js", "text/javascript; charset=utf-8"),
@@ -166,6 +174,11 @@ internal static class LocalServer
             ("/navigation.js", "navigation.js", "text/javascript; charset=utf-8"),
             ("/projects.js", "projects.js", "text/javascript; charset=utf-8"),
             ("/shell.css", "shell.css", "text/css; charset=utf-8"),
+            ("/terminal.js", "terminal.js", "text/javascript; charset=utf-8"),
+            ("/terminal.css", "terminal.css", "text/css; charset=utf-8"),
+            ("/vendor/xterm/xterm.mjs", "vendor/xterm/xterm.mjs", "text/javascript; charset=utf-8"),
+            ("/vendor/xterm/xterm.css", "vendor/xterm/xterm.css", "text/css; charset=utf-8"),
+            ("/vendor/xterm/addon-fit.mjs", "vendor/xterm/addon-fit.mjs", "text/javascript; charset=utf-8"),
             ("/errors.json", "errors.json", "application/json; charset=utf-8")
         })
         {

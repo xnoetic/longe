@@ -37,7 +37,7 @@ export function liupeiSeed() {
   return { folder, question: '旧条目能不能直接删？', method: 'liuyao_graph', tables, installed: 0 }
 }
 
-// F-10 / S-36 to S-40 (D-33). Synthetic 六辔 Agent harness tables covering eight-step contract,
+// F-10 / S-58 to S-62 (D-38). Synthetic 六辔 Agent harness tables covering eight-step contract,
 // legislation closed set, contrast selector + dual tie-break, probe/reframe, rollback rehearsal,
 // Name/Deed/Result scope verification, and research-only refusal.
 export const liupeiAgentVariants = {

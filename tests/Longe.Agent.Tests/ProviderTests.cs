@@ -167,7 +167,7 @@ public sealed class ProviderTests
         Assert.Equal("tool_result",root.GetProperty("messages")[2].GetProperty("content")[0].GetProperty("type").GetString());
     }
 
-    private sealed class Endpoint : IAsyncDisposable
+    internal sealed class Endpoint : IAsyncDisposable
     {
         private readonly HttpListener server=new();
         private readonly Task loop;
@@ -176,6 +176,7 @@ public sealed class ProviderTests
         internal readonly TaskCompletionSource<bool> Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource<bool> Arrived=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool PauseChat;
+        private volatile bool closing;
         internal Endpoint(bool pauseChat=false)
         {
             PauseChat=pauseChat;
@@ -189,7 +190,7 @@ public sealed class ProviderTests
             {
                 try
                 {
-                    while (server.IsListening)
+                    while (!closing && server.IsListening)
                     {
                         var context=await server.GetContextAsync();
                         using var reply=context.Response;
@@ -202,7 +203,7 @@ public sealed class ProviderTests
                         if (path=="/v1/models") { reply.ContentType="application/json"; output=Wire.Text(new {data=new[]{new {id="m1"},new {id="m2"}}}); }
                         else if (path=="/v1/chat/completions")
                         {
-                            if (PauseChat) { Arrived.TrySetResult(true); await Hold.Task; }
+                            if (PauseChat) { Arrived.TrySetResult(true); await Hold.Task; if (closing) break; }
                             reply.ContentType="text/event-stream";
                             output=Data(new {choices=new[]{new {index=0,delta=new {content="来自提供方"},finish_reason="stop"}}})+
                                 Data(new {choices=Array.Empty<object>(),usage=new {prompt_tokens=50,completion_tokens=5}})+"data: [DONE]\n\n";
@@ -222,14 +223,14 @@ public sealed class ProviderTests
                         await reply.OutputStream.WriteAsync(bytes);
                     }
                 }
-                catch (Exception ex) when (!server.IsListening && ex is HttpListenerException or ObjectDisposedException) { }
+                catch (Exception ex) when (closing && ex is HttpListenerException or ObjectDisposedException or IOException) { }
             });
         }
         public async ValueTask DisposeAsync()
         {
+            closing=true;
             Hold.TrySetResult(true);
-            server.Stop();
-            server.Close();
+            try { server.Close(); } catch (HttpListenerException) { }
             await loop;
         }
     }

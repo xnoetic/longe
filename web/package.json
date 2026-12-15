@@ -8,7 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "check": "node --check shell.js && node --check workspace.js && node --check help.js && node --check help-cover.js && node --check help-detail/index.js",
-    "build": "node --check shell.js && node --check workspace.js && node --check help.js && node --check help-cover.js && node --check help-detail/index.js"
+    "check": "node --check shell.js && node --check workspace.js && node --check terminal.js && node --check help.js && node --check help-cover.js && node --check help-detail/index.js",
+    "build": "node --check shell.js && node --check workspace.js && node --check terminal.js && node --check help.js && node --check help-cover.js && node --check help-detail/index.js"
   }
 }

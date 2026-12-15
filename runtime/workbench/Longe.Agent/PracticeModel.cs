@@ -46,7 +46,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             if (past!=null && t.Stage==Stage.Answer)
                 return Say("按交接的计划，"+past.Value+"提前一分钟会"+
                     (past.Groups[2].Value=="0" ? "与上一场重叠。" : "少留一分钟，未满足最短间隔。"));
-            return Say("这是本机会议室练习。请先选择规则和生效决议，或在「模型」中选择要交接的计划。",true);
+            return Say("这是本机会议室练习。请先选择规则和生效决议，或从输入框旁换到「交接复核」，带上要交接的计划。",true);
         }
 
         var docs=outputs.Select(body=>System.Text.Json.JsonSerializer.Deserialize<ReadResult>(body,Wire.Json)!)
@@ -103,7 +103,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
         return new(text.ToString(),[],new(0,0),facts.All(f=>f.Route=="abstained"));
     }
 
-    // R-21..R-25, D-33. Offline 六辔 Agent runs the deterministic core harness on every selected
+    // R-28..R-32, D-38. Offline 六辔 Agent runs the deterministic core harness on every selected
     // non-instruction material, restates the plain-Chinese result, and enters Plan/Propose ONLY when
     // the harness itself passed DraftGate (explicit write + verified rollback + clean Name/Deed/Result).
     private static Completion Harness(Turn t,string[] outputs)

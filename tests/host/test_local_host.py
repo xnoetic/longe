@@ -668,3 +668,36 @@ class LocalHost(unittest.TestCase):
         self.assertEqual(self.read(self.session(ka))["text"], "甲")
         self.assertEqual(self.read(self.session(kb))["text"], "乙")
         self.assertEqual(content.read_bytes(), saved)
+
+    def test_s10_system_view_tickets_revocation_and_bounds(self):
+        # M3 #48, S-10 / R-15. Host-issued view identities, one-time tickets and generation revocation.
+        self.start()
+        a, b = self.samples()
+        ka, kb = self.install(a), self.install(b)
+        ticket = self.request("/api/ticket", {})["ticket"]
+        ui = {"X-Longe-Client": "ui", "Origin": self.origin}
+        ui["Authorization"] = "Bearer " + self.request("/api/session", {"ticket": ticket}, auth=False, headers=ui)["session"]
+        # Non-UI clients cannot mutate detached system views.
+        self.request("/api/views", {"appKey": ka, "objectKind": "application", "objectId": ka}, expected=403)
+        # Registering a pending view mints a one-time ticket; closing revokes the unredeemed ticket.
+        blocked = self.request("/api/views", {"appKey": ka, "objectKind": "application", "objectId": ka}, headers=ui)
+        self.assertEqual(blocked["view"]["phase"], "pending")
+        self.request(f"/api/views/{blocked['view']['viewId']}/close", {"reason": "popup_blocked"}, headers=ui)
+        self.request("/api/session", {"ticket": blocked["ticket"]}, expected=401, auth=False, headers={"X-Longe-Client": "ui", "Origin": self.origin})
+        self.request(f"/api/views/{blocked['view']['viewId']}/attach", {}, expected=410, headers=ui)
+        # Valid detached window redeems its own ticket, attaches once, and revokes on disable while peer stays live.
+        opened_a = self.request("/api/views", {"appKey": ka, "objectKind": "application", "objectId": ka}, headers=ui)
+        opened_b = self.request("/api/views", {"appKey": kb, "objectKind": "application", "objectId": kb}, headers=ui)
+        pop_a = {"X-Longe-Client": "ui", "Origin": self.origin}
+        pop_a["Authorization"] = "Bearer " + self.request("/api/session", {"ticket": opened_a["ticket"]}, auth=False, headers=pop_a)["session"]
+        self.request("/api/session", {"ticket": opened_a["ticket"]}, expected=401, auth=False, headers=pop_a)
+        attached_a = self.request(f"/api/views/{opened_a['view']['viewId']}/attach", {}, headers=pop_a)
+        attached_b = self.request(f"/api/views/{opened_b['view']['viewId']}/attach", {}, headers=ui)
+        self.assertEqual((attached_a["phase"], attached_b["phase"]), ("active", "active"))
+        self.assertEqual(self.request("/api/views")["active"], 2)
+        self.apply(ka, "disable")
+        self.assertEqual(self.request(f"/api/views/{opened_a['view']['viewId']}")["phase"], "revoked")
+        self.request(f"/api/views/{opened_a['view']['viewId']}/attach", {}, expected=403, headers=pop_a)
+        self.assertEqual(self.request(f"/api/views/{opened_b['view']['viewId']}")["phase"], "active")
+        self.request(f"/api/views/{opened_b['view']['viewId']}/close", {"reason": "window_closed"}, headers=ui)
+        self.assertEqual(self.request("/api/views")["active"], 0)

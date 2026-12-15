@@ -31,6 +31,8 @@ SOFTWARE.
 /* @workbench.css */
 /* @trajectory.css */
 /* @liupei.css */
+/* @files.css */
+/* @attachments.css */
 </style>
 </head>
 <body>
@@ -60,7 +62,7 @@ SOFTWARE.
         <button id="duration" aria-pressed="false" aria-label="使用实际时长"><i data-icon="clock"></i>时长</button>
         <button id="turns" aria-pressed="false" aria-label="收起所有轮次"><i data-icon="collapse"></i>轮次</button>
         <button id="calls" aria-pressed="false" aria-label="收起所有调用"><i data-icon="collapse"></i>调用</button>
-        <label id="find" class="row"><i data-icon="search"></i><input type="search" aria-label="搜索轨迹" id="searchTrace" placeholder="搜索" maxlength="180" autocomplete="off"></label>
+        <label id="find" class="row"><i data-icon="search"></i><input type="text" role="searchbox" aria-label="搜索轨迹" id="searchTrace" spellcheck="false" placeholder="搜索" maxlength="180" autocomplete="off"></label>
         <output id="found" hidden></output>
         <button id="prevHit" title="上一个匹配项" aria-label="上一个匹配项" hidden><i data-icon="up"></i></button>
         <button id="nextHit" title="下一个匹配项" aria-label="下一个匹配项" hidden><i data-icon="down"></i></button>
@@ -91,6 +93,8 @@ SOFTWARE.
         <p id="explanation" hidden></p><p class="hint" id="hint" hidden></p>
       </div>
       <div class="row" id="banner" role="alert" hidden><span id="message"></span><button id="resolve" hidden></button><button id="hideError">关闭</button></div>
+      <details id="todos" hidden><summary><b id="todoCount"></b><span id="todoNow"></span></summary><div id="todoItems"></div></details>
+      <section id="ask" aria-label="需要你回答" hidden></section>
       <div class="row" id="wait" hidden><span id="reason"></span><button class="primary" id="confirm">查看</button></div>
       <div id="entry" hidden>
         <div class="row" id="scope">
@@ -101,18 +105,22 @@ SOFTWARE.
           <div id="sourceInfo" hidden></div>
           <div id="skillInfo" hidden><div id="skillLines"></div><button id="clearSkill" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
           <div id="methodInfo" hidden><div id="methodLines"></div><button id="clearMethod" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
+          <div id="fileRail" role="group" aria-label="待发送附件" hidden></div>
+          <p id="fileNote" role="status" hidden>当前模型不支持图片，请换用支持图片的模型或移除图片。</p>
           <textarea id="input" spellcheck="false" rows="2" maxlength="32000" aria-label="任务内容" placeholder="描述你想要完成的任务，/ 调用指令，@ 文件或对话"></textarea>
           <div id="suggestions" role="listbox" aria-label="可用操作" hidden></div>
+          <div id="dropHint" hidden><b></b><small>最多 10 个，图片 20 MB 以内，文本 256 KB 以内</small></div>
+          <input type="file" id="pickFiles" aria-label="选择图片或文件" multiple hidden>
           <div class="row" id="buttons">
             <button id="add" aria-haspopup="menu" aria-label="添加文件或调用指令" title="添加文件或调用指令"><i data-icon="plus"></i></button>
             <button id="materials" title="选择材料" aria-label="选择材料"><i data-icon="paperclip"></i></button>
             <button id="design" aria-haspopup="dialog" aria-pressed="false" aria-label="语义设计" title="选择语义设计动作"><i data-icon="design"></i><span>语义设计</span></button>
             <button id="liupei" aria-haspopup="dialog" aria-pressed="false" aria-label="六辔" title="选择执行者或六辔规则内核"><i data-icon="reins"></i><span id="liupeiLabel">六辔</span></button>
             <button id="permissions" aria-label="访问模式" aria-haspopup="menu"><i data-icon="shield"></i><span id="mode">仅可查看</span><i data-icon="down"></i></button>
-            <label id="writeLabel" class="row" hidden><input type="checkbox" id="write">起草文档</label>
-            <button id="model" aria-label="选择模型" title="选择模型和交接内容"><span id="label"></span><i data-icon="down"></i></button>
+            <span id="writeLabel" class="row" hidden><button id="write" role="checkbox" aria-checked="false"><span class="box"><i data-icon="check"></i></span>起草文档</button></span>
+            <button id="model" aria-haspopup="dialog" aria-label="选择模型" title="选择这段会话使用的模型"><span id="label"></span><small id="effort" hidden></small><i data-icon="down"></i></button>
             <button class="primary" id="send" aria-label="发送消息" title="发送消息 (Enter)" disabled><i data-icon="send"></i></button>
-            <button id="stop" title="停止生成" aria-label="停止生成"><i data-icon="stop"></i></button>
+            <button id="stop" title="停止生成 (Esc Esc)" aria-label="停止生成"><i data-icon="stop"></i></button>
           </div>
         </div>
         <div class="row" id="foot">
@@ -161,6 +169,10 @@ SOFTWARE.
   <p id="termEdge" class="edge"></p>
   <cite id="termSource"></cite>
 </dialog>
+<dialog id="viewer" aria-labelledby="viewerName">
+  <div class="row"><h2 id="viewerName"></h2><small id="viewerSize"></small><button id="viewerScale" hidden>实际大小</button><button id="closeViewer" aria-label="关闭预览" title="关闭"><i data-icon="close"></i></button></div>
+  <div id="viewerBody" tabindex="0"></div>
+</dialog>
 <dialog id="switcher" aria-labelledby="sessionsTitle">
   <div class="row between"><h2 id="sessionsTitle">工作台教程</h2><button id="close">关闭</button></div>
   <div class="lesson">
@@ -179,8 +191,12 @@ SOFTWARE.
 /* @projection.js */
 /* @trajectory.js */
 /* @conversation.js */
+/* @dialogue.js */
+/* @project.js */
+/* @attachments.js */
 /* @navigation.js */
 /* @controls.js */
+/* @files.js */
 /* @skills.js */
 /* @liupei.js */
 /* @workbench.js */
