@@ -30,6 +30,7 @@ SOFTWARE.
 <style>
 /* @workbench.css */
 /* @trajectory.css */
+/* @liupei.css */
 </style>
 </head>
 <body>
@@ -99,12 +100,14 @@ SOFTWARE.
         <div id="composer">
           <div id="sourceInfo" hidden></div>
           <div id="skillInfo" hidden><div id="skillLines"></div><button id="clearSkill" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
+          <div id="methodInfo" hidden><div id="methodLines"></div><button id="clearMethod" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
           <textarea id="input" spellcheck="false" rows="2" maxlength="32000" aria-label="任务内容" placeholder="描述你想要完成的任务，/ 调用指令，@ 文件或对话"></textarea>
           <div id="suggestions" role="listbox" aria-label="可用操作" hidden></div>
           <div class="row" id="buttons">
             <button id="add" aria-haspopup="menu" aria-label="添加文件或调用指令" title="添加文件或调用指令"><i data-icon="plus"></i></button>
             <button id="materials" title="选择材料" aria-label="选择材料"><i data-icon="paperclip"></i></button>
             <button id="design" aria-haspopup="dialog" aria-pressed="false" aria-label="语义设计" title="选择语义设计动作"><i data-icon="design"></i><span>语义设计</span></button>
+            <button id="liupei" aria-haspopup="dialog" aria-pressed="false" aria-label="六辔" title="选择六辔规则内核"><i data-icon="reins"></i><span>六辔</span></button>
             <button id="permissions" aria-label="访问模式" aria-haspopup="menu"><i data-icon="shield"></i><span id="mode">仅可查看</span><i data-icon="down"></i></button>
             <label id="writeLabel" class="row" hidden><input type="checkbox" id="write">起草文档</label>
             <button id="model" aria-label="选择模型" title="选择模型和交接内容"><span id="label"></span><i data-icon="down"></i></button>
@@ -144,6 +147,17 @@ SOFTWARE.
   <p>只在这次发送时使用。方法不授予读写权限，未经批准不会写入文件。</p>
   <div id="skills" role="group" aria-labelledby="designTitle"></div>
 </dialog>
+<dialog id="methodPicker" aria-labelledby="methodTitle">
+  <div class="row between"><h2 id="methodTitle">六辔</h2><button id="closeMethods">关闭</button></div>
+  <p>只在这次发送时使用。规则内核写在执行者里，同样的依赖表得同样的结果。只读，不授予写入权限。</p>
+  <div id="methods" role="group" aria-labelledby="methodTitle"></div>
+</dialog>
+<dialog id="termCard" aria-labelledby="termName">
+  <div class="row between"><h2 id="termName"></h2><button id="closeTerm">关闭</button></div>
+  <p id="termPlain"></p>
+  <p id="termEdge" class="edge"></p>
+  <cite id="termSource"></cite>
+</dialog>
 <dialog id="switcher" aria-labelledby="sessionsTitle">
   <div class="row between"><h2 id="sessionsTitle">工作台教程</h2><button id="close">关闭</button></div>
   <div class="lesson">
@@ -165,6 +179,7 @@ SOFTWARE.
 /* @navigation.js */
 /* @controls.js */
 /* @skills.js */
+/* @liupei.js */
 /* @workbench.js */
 </script>
 </body>

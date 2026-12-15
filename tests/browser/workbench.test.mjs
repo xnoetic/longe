@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import { meetingSeed } from '../../tools/lg/meeting.mjs'
+import { liupeiSeed } from '../../tools/lg/liupei.mjs'
 import { solarTerm } from '../../web/season.js'
 
 const output=join(root,'artifacts/verification')
@@ -293,6 +294,92 @@ test('S-21 / an offline skill stays read-only even with an authorized document t
   await desk.locator('#send').click()
   await button(desk,'查看计划').waitFor()
   assert.equal(existsSync(target),false)
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// F-9, R-18 to R-20. 六辔 is chosen per send, runs the local kernel on the selected table only,
+// answers read-only, and marks only the steps that changed the next action.
+test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only where a rule acted',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const seed=liupeiSeed()
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  await practice(desk)
+  async function table(name){
+    await desk.locator('#materials').click()
+    await owner.getByLabel('项目文件夹',{exact:true}).fill(seed.folder)
+    await owner.getByLabel('材料路径（每行一个）').fill(name+'.md')
+    await button(owner,'预览材料').click()
+    await owner.getByText('核对可用内容').waitFor()
+    await button(owner,'确认授权').click()
+    await owner.waitFor({state:'hidden'})
+    await desk.locator('#sourceInfo').filter({hasText:name+'.md'}).waitFor()
+  }
+  async function ask(){
+    await button(desk,'六辔').click()
+    await desk.locator('#methods button').filter({hasText:'依赖两面'}).click()
+    assert.match(await desk.locator('#methodInfo').innerText(),/只读，不写文件/)
+    const before=await desk.locator('#record [data-kind=finding]').count()
+    await desk.locator('#input').fill(seed.question)
+    await desk.locator('#send').click()
+    await desk.locator('#record [data-kind=finding]').nth(before).waitFor()
+    await desk.locator('#record [data-kind=answer]').nth(before).waitFor()
+    // R-18. One choice for one acceptance.
+    assert.equal(await desk.locator('#methodInfo').isVisible(),false)
+    return desk.locator('#record [data-kind=finding]').nth(before)
+  }
+  await table('keep-path')
+  const card=await ask()
+  assert.equal(await card.getAttribute('data-route'),'entered')
+  assert.match(await card.innerText(),/保留通路案/)
+  assert.match(await card.innerText(),/未起卦、未装爻/)
+  assert.deepEqual(await card.locator('.term').evaluateAll(list=>list.map(b=>b.dataset.term)),
+    ['取用','用神','忌神','元神','成破救','回头克'])
+  assert.match(await desk.locator('#record .methodNote').innerText(),/依赖两面 事版 1/)
+  await page.waitForTimeout(2600)
+  for(const [width,height] of [[1024,768],[702,587]]){
+    await checkGeometry(page,width,height)
+    const bad=await card.evaluate(block=>{
+      const box=block.getBoundingClientRect(),issues=[]
+      const rows=[...block.querySelectorAll('.steps li')]
+      for(const row of rows){
+        const text=row.querySelector('p').getBoundingClientRect()
+        const terms=[...row.querySelectorAll('.term')].map(t=>t.getBoundingClientRect())
+        for(const r of terms){
+          if(r.left<box.left-1||r.right>box.right+1)issues.push('term outside card')
+          if(r.right>text.left+1&&r.left<text.right-1&&r.bottom>text.top+1&&r.top<text.bottom-1)issues.push('term over text')
+        }
+        terms.forEach((a,i)=>terms.slice(i+1).forEach(b=>{
+          if(a.right>b.left+1&&b.right>a.left+1&&a.bottom>b.top+1&&b.bottom>a.top+1)issues.push('terms overlap')
+        }))
+      }
+      for(const el of block.querySelectorAll('p,li,b,h3'))
+        if(el.scrollWidth>el.clientWidth+1&&getComputedStyle(el).overflow!=='visible')issues.push('clipped '+el.tagName)
+      return issues
+    })
+    assert.deepEqual(bad,[],width+'x'+height)
+    await card.scrollIntoViewIfNeeded()
+    await shot(page,'liupei-'+width)
+  }
+  await card.locator('.term[data-term=回头克]').click()
+  assert.match(await desk.locator('#termCard').innerText(),/改完之后反过来损坏/)
+  await desk.locator('#closeTerm').click()
+  // Trajectory shows analyze_dependencies (not read_material) with its wire schema.
+  await desk.locator('#traceTab').click()
+  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await toolRow.waitFor()
+  assert.match(await toolRow.innerText(),/analyze_dependencies/)
+  await toolRow.click()
+  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await desk.locator('#detailBody').innerText(),/analyze_dependencies/)
+  await desk.locator('#chatTab').click()
+  // S-34. Decided by the plain criterion: no term lights.
+  await table('ordinary')
+  const plain=await ask()
+  assert.equal(await plain.getAttribute('data-route'),'ordinary')
+  assert.equal(await plain.locator('.term').count(),0)
+  assert.equal(readdirSync(join(seed.folder,'docs')).length,0)
   assert.deepEqual([...errors,...outside],[])
 })
 

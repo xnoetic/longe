@@ -1,4 +1,4 @@
-/* W05/W06/W07 + D-31. Confirmation is visually and structurally outside the app iframe. */
+/* W05/W06/W07 + D-32. Confirmation is visually and structurally outside the app iframe. */
 .bundleActions,.ownerRow,.ownerActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bundleActions {justify-content:center}
 .ownerSheet {

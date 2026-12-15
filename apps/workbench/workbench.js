@@ -9,7 +9,7 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在「材料」或「模型」中确认发送范围。',
   NO_SAVING:'目前没有可进一步压缩的内容。原记录已保留。',TOOL_OPEN:'还有工具结果待核对。',
   NO_PROPOSAL:'模型没有提交可供审阅的文档，未写入文件。请核对要求后重试。',
-  NO_EVIDENCE:'模型没有读取所需材料，已停止起草。',NO_CREDENTIAL:'请先到「模型」设置连接。',
+  NO_EVIDENCE:'模型没有读取所需材料，已停止起草。',NO_TABLE:'六辔需要依赖表，请先在「材料」里选一份。',NO_CREDENTIAL:'请先到「模型」设置连接。',
   UNSETTLED:'还有用量待核对，在线请求已暂停。',UNKNOWN_USAGE:'未收到最终用量，已暂停在线请求并保留额度预留。',
   SERVER:'模型服务暂不可用。未确认用量前不会再次调用。',AUTH:'请在模型连接中核对凭据。',
   BAD_STREAM:'收到不完整或乱序的数据，未继续执行。',TRUNCATED:'回复不完整，已停止。请先核对用量。',
@@ -78,10 +78,12 @@ function actions(){
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
   $('stop').disabled=state.phase==='stopping'||aborted||opening
-  $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly
+  $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly||
+    (!!method&&!state.sources?.some(m=>!m.instruction))
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
   $('materials').disabled=locked||state.readOnly||!!pending
   $('clearSkill').disabled=$('design').disabled=locked||state.readOnly||state.busy||!!pending
+  $('clearMethod').disabled=$('liupei').disabled=locked||state.readOnly||state.busy||!!pending
   $('compact').disabled=locked||state.readOnly||state.busy||!!pending
   $('confirm').disabled=locked||!!pending
   $('permissions').disabled=$('add').disabled=$('chooseProject').disabled=locked||state.readOnly||!!pending
@@ -151,6 +153,7 @@ function render(){
   $('confirm').textContent=label||''
   $('confirm').onclick=taskAction?guard(taskAction):null
   actions()
+  renderMethod()
   const mode=s.canWrite&&$('write').checked?'逐次批准':'仅可查看'
   if($('mode').textContent!==mode)writeMode()
   if(pinned&&view==='chat')latest()
@@ -159,7 +162,8 @@ function render(){
 function blank() {
   state={title:'新会话',model:'',label:'选择模型',sources:[],unresolved:[],available:[]}
   session=null
-  skill=null
+  skill=method=null
+  renderMethod()
   Longe.clear?.()
   render()
   resize()
@@ -195,6 +199,7 @@ function sync(initial){
   const readVersion=version
   refreshing=(async()=>{
     let data=initial
+    const replay=through===0
     while(true){
       data=data||await call('snapshot',{session:selected,after:through})
       if(session!==selected||aborted)return
@@ -205,7 +210,7 @@ function sync(initial){
       }
       state=data
       if(data.toolSchemas)schemas=data.toolSchemas
-      for(const entry of data.history){events.push(entry);renderEvent(entry)}
+      for(const entry of data.history){events.push(entry);renderEvent(entry,replay)}
       through=data.through
       if(through>=data.seq)break
       data=null
@@ -287,6 +292,7 @@ async function settled(result){
   pending=null
   // R-13. A direct receipt and a lookup of this exact request consume the same choice.
   if(result.state==='accepted'&&matched.skill)pick(null)
+  if(result.state==='accepted'&&matched.method)pickMethod(null)
   hide()
   await fresh()
   if(result.state==='accepted' && !dirty && input.value===matched.text){
@@ -316,7 +322,7 @@ async function send(){
     pinned=true
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
       model:state.model,text:input.value,write:$('write').checked,
-      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null}
+      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,method:method?.id||null}
     await settled(await call('submit',pending))
   } catch(e){
     if(pending){
@@ -379,9 +385,13 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     through=version=0
     listed=null
     input.value=''
-    skill=null
+    skill=method=null
+    renderMethod()
     closeSuggestions()
     if($('organizer').open)$('organizer').close()
+    if($('designer').open)$('designer').close()
+    if($('methodPicker').open)$('methodPicker').close()
+    if($('termCard').open)$('termCard').close()
     if(!$('sidebar').hidden)closePanel()
     $('record').replaceChildren()
     $('jump').replaceChildren()
@@ -488,6 +498,10 @@ click('materials',()=>present('materials'))
 click('design',designer)
 click('closeDesign',()=>$('designer').close())
 click('clearSkill',()=>{pick(null);input.focus({preventScroll:true})})
+click('liupei',methodPicker)
+click('closeMethods',()=>$('methodPicker').close())
+click('closeTerm',()=>$('termCard').close())
+click('clearMethod',()=>{pickMethod(null);input.focus({preventScroll:true})})
 click('latest',latest)
 click('hideError',hide)
 click('send',send)
@@ -507,8 +521,11 @@ Longe.signal.addEventListener('abort',()=>{
   clearTimeout(saveTimer)
   if($('switcher').open)$('switcher').close()
   if($('designer').open)$('designer').close()
-  catalog=skill=null
+  if($('methodPicker').open)$('methodPicker').close()
+  if($('termCard').open)$('termCard').close()
+  catalog=skill=method=null
   renderSkill()
+  renderMethod()
   input.readOnly=true
   for(const b of document.querySelectorAll('button'))b.disabled=true
   if(state)$('phase').textContent='已停止 · 未保存的内容可以复制'
