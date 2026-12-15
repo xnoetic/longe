@@ -1,6 +1,6 @@
 # Longe 宿主与工作台的视觉系统
 
-Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景、应用管理与运行状态、确认与受信决定弹窗）、内置帮助以及随附 Agent 工作台按办事类界面组织。本文是设计令牌与视觉口径的唯一出处；修改界面先核对本文。实现位于 [web/shell.css](web/shell.css)、[web/authority.css](web/authority.css)、[web/help.css](web/help.css)、[web/help-cover.css](web/help-cover.css)、[web/index.html](web/index.html)（`#workbenchAppearance`）、[apps/workbench/](apps/workbench/) 与 [web/landscape.js](web/landscape.js)。
+Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景、应用管理与运行状态、模型配置中心、确认与受信决定弹窗）、内置帮助以及随附 Agent 工作台按办事类界面组织。本文是设计令牌与视觉口径的唯一出处；修改界面先核对本文。实现位于 [web/shell.css](web/shell.css)、[web/controls.css](web/controls.css)、[web/authority.css](web/authority.css)、[web/models.css](web/models.css)、[web/help.css](web/help.css)、[web/help-cover.css](web/help-cover.css)、[web/index.html](web/index.html)（`#workbenchAppearance`）、[apps/workbench/](apps/workbench/) 与 [web/landscape.js](web/landscape.js)。
 
 2026-12-15（D-32）在 D-29（中国风二十四节气 + 毛玻璃 + 跨窗应用横栏）的基础上给出三版实渲染方向（A 宣纸清琉、B 墨玉窗棂、C 素绢无界），所有者选定 **方向 A「宣纸清琉」**，并采用 **方向 C 的一体无框窗口结构** 与 **方向 A 的输入框上下文条**，同时将应用管理页、运行状态页与确认/受信决定弹窗统一对齐至本套令牌（深色模式同步覆盖宿主弹窗，帮助阅读器保持独立封面主题）。
 
@@ -12,7 +12,7 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 | 语言 | 中文为主，品牌名 `Longe` 与等宽标识符除外 | 语义包 |
 | 主题 | 日、夜双主题；色温分别统一，不混暖棕与冷青 | D-29、2026-12-15 |
 | 标志与品牌色 | 沿用 Longe 朱砂印记（`#i-longe` 与 `web/brand/`），不自造新标 | [品牌资源](web/brand/README.md) |
-| 字体 | 系统字体栈，中文不加载网络字体；正文、控件、新会话 `Longe` 标题、侧栏节气名与六辔术语统一无衬线；宋体只用于 ≥ 24px 的独立纯中文文化题记（节气预览大字） | 语义包、D-29、2026-12-15 |
+| 字体 | 系统字体栈，中文不加载网络字体；正文、控件、新会话 `Longe` 标题与六辔术语统一无衬线；节气题记与节气转盘按 D-34 使用系统行书（`--font-brush`）；宋体（`--font-serif`）仅限 ≥ 24px 的独立纯中文文化题记 | 语义包、D-29、D-34、2026-12-15 |
 | 构建与签名边界 | 静态文件（HTML / CSS / 原生 ES 模块），零外部请求；宿主注入外观由 `web/index.html` 的 `#workbenchAppearance` 提供，改动随附工作台源码须同步更新开发样例签名 | [LocalServer](host/Longe.Host/LocalServer.cs)、[随附应用](apps/README.md) |
 
 ## 方向
@@ -24,7 +24,7 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 
 ## 特色从哪来
 
-- **字体**：全应用（宿主、工作台、弹窗、帮助）共享同一套无衬线与等宽系统栈，统一 6 档字号、3 档整数灰阶字重、中文零负字距与 3 档行高；新会话 `Longe` 标题、侧栏节气名与六辔术语全部统一无衬线，宋体仅用于节气浮层 `24px` 大字；版本号、时长、计数统一 `tabular-nums`。
+- **字体**：全应用（宿主、工作台、弹窗、模型配置中心、帮助）共享同一套无衬线与等宽系统栈，统一 6 档字号、3 档整数灰阶字重、中文零负字距与 3 档行高；新会话 `Longe` 标题与六辔术语全部统一无衬线；节气竖排题记与节气转盘按 D-34 使用系统行书（`--font-brush`，无行书时回退楷体或宋体，均 ≥ 24px 展示级）；宋体（`--font-serif`）仅限 ≥ 24px 的纯中文文化题记；版本号、时长、计数统一 `tabular-nums`。
 - **配色**：日间用微暖宣纸中性阶（`H=85`）配正朱砂强调（`H=26`）；夜间统一为月夜青墨中性阶（`H=240`）配亮朱红强调，彻底消除侧栏冷青与输入框暖棕的色温冲突。
 - **密度**：跨窗应用横栏 `48px`、侧栏 `280px`（工作台开启时）、侧栏会话行 `34px`、工具图标 `16px / 1.5px` 线宽，间距落 `4px` 刻度。
 - **标志性的做法**：
@@ -71,18 +71,19 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 
 本节约束全应用所有界面的字体与排版（含 `web/*.css`、`web/index.html` 的 `#workbenchAppearance` 与 `apps/workbench/*.css`；文档站 `docs-site/` 同步沿用同一套无衬线与等宽字体栈）。任何新增样式必须遵守以下六条，由 `python3 -B build/check-typography.py` 在 `build/verify.sh` 与 `build/check-workspace.sh` 中自动校验。
 
-### 1. 字体家族：两套主栈 + 严格限定的衬线边界
+### 1. 字体家族：两套主栈 + 严格限定的衬线与节气行书边界
 
 ```css
 --font-sans: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",system-ui,sans-serif;
 --font-mono: ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",monospace;
 --font-serif: "Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",Georgia,serif;
+--font-brush: "Xingkai SC","STXingkai","华文行楷","Kaiti SC","KaiTi","STKaiti","Songti SC","Noto Serif CJK SC",serif;
 ```
 
 - **UI 与正文唯一默认 `--font-sans`**：macOS 走 SF Pro + 苹方，Windows 由 Segoe UI 优先排拉丁字、微软雅黑排中文，Linux 由 Noto / 思源黑体兜底中文。
 - **代码与标识符唯一使用 `--font-mono`**：必须携带无衬线中文回退，防止轨迹、JSON 或路径里混入中文时跳字体。严禁把等宽字体用在普通中文界面标签上。
-- **`--font-serif` 三条禁令**：① `< 24px`（低于 `--text-xl`）禁用宋体；② 英文、品牌名 `Longe`、文件名与路径禁用宋体；③ 仅允许用于 `≥ 24px`、独立成行的纯中文文化题记（目前仅节气浮层 `#seasonBook .panorama b` 一处）。新会话 `Longe` 标题、侧栏节气名 `#termName` 与六辔卡片/术语全部使用 `--font-sans`。
-- **组件 CSS 禁止硬编码字体家族**：只允许引用 `var(--font-sans)` / `var(--font-mono)` / `var(--font-serif)` 或 `inherit`，禁止使用包含字体族的 `font:` 简写（`font: inherit` 除外）。
+- **`--font-serif` 与 `--font-brush` 三条禁令**：① `< 24px`（低于 `--text-xl`）禁用宋体与行书；② 英文、品牌名 `Longe`、文件名、路径与常规 UI 控件禁用宋体与行书；③ `--font-brush` 按 D-34 仅用于宿主侧栏竖排节气题记（`#rail #almanac`）与节气转盘（`#termRing text`、`#dialName`），`--font-serif` 仅用于 `≥ 24px`、独立成行的纯中文文化题记。新会话 `Longe` 标题与六辔卡片/术语全部使用 `--font-sans`。
+- **组件 CSS 禁止硬编码字体家族**：只允许引用 `var(--font-sans)` / `var(--font-mono)` / `var(--font-serif)` / `var(--font-brush)` 或 `inherit`，禁止使用包含字体族的 `font:` 简写（`font: inherit` 除外）。
 
 ### 2. 字号阶梯：16px 统一基准，6 档封顶，12px 封底
 
@@ -98,7 +99,7 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 | `--text-xl` | `1.5rem`（24px） | 展示级标题：新会话品牌问候、空态标题、帮助文章 `h1`、节气浮层大字 |
 
 - 行内 `code` 统一 `font-size: 0.92em`，使等宽拉丁字母的视觉字高与相邻中文齐平。
-- 帮助封面 Hero 主标题允许通过 `--text-hero` 使用展示级 `clamp(...)`（下限 ≥ `1.5rem`），其余界面一律落 6 档令牌。
+- 帮助封面 Hero 主标题允许通过 `--text-hero` 使用展示级 `clamp(...)`（下限 ≥ `1.5rem`），D-34 节气题记与转盘大字允许通过 `--text-almanac` / `--text-dial` / `--text-dial-ring` 使用 ≥ `24px` 的展示级字号令牌，其余界面一律落 6 档令牌。
 
 ### 3. 字重：只用 `400 / 500 / 600` 三档整百值
 
@@ -147,4 +148,5 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 
 - **应用管理页（`#library`）**：采用无框发丝分隔列表（不套卡片叠卡片），版本号与计数启用 `tabular-nums`；应用首字徽标改用六组低彩度宋瓷釉色（汝窑青灰、米黄绢、藕荷烟、天青石、淡赭红、苍苔灰）并配日夜双色与内嵌发丝描边（正文对比度均 ≥ 7.5:1）；次级按钮统一为白面纸笺态（`var(--card)` + `var(--line)` + `--shadow-lift`），主按钮采用墨黑实底与日夜反色悬停。
 - **运行状态页（`#health`）**：`Longe Host` 概览面板升为白面纸笺卡片（`var(--card)` + `1px` 发丝边框 + `--shadow-lift`），指标与代次编号统一 `tabular-nums`，服务列表按 `4px` 网格留白。
+- **节气转盘（`#seasonDial`）**：D-34。不铺幕布、不模糊窗口，让随转盘更换的画景一直可见。盘面用 `var(--card)` 半透玉色与 `--frost`，指针、当前选中的节气名和当天朱点用 `var(--red)`，其余节气名用 `var(--muted)`。项目栏里的题记只有文字，悬停不出底色，键盘焦点在左侧画一道朱线。
 - **确认弹窗（`#modal`）与受信决定弹窗（`dialog.ownerSheet`）**：统一使用 `var(--card)` 升起表面、`14px` 圆角、`4px` 间距刻度、`400/500/600` 标准字重与柔焦背景幕布（减少透明度时回退纯色幕布）；深色模式通过 `#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet)` 完整覆盖；文档差异预览（`.before` / `.after`）改用克制的淡青/淡赭纸面底色配低饱和边框，保留语义可辨性同时消除荧光粉绿感。

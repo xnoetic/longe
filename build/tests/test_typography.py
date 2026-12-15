@@ -58,11 +58,22 @@ class TypographyRuleTests(unittest.TestCase):
     def test_rejects_small_serif_and_font_shorthand(self):
         css = (
             '.smallSerif { font-family: var(--font-serif); font-size: var(--text-sm); }\n'
+            '.smallBrush { font-family: var(--font-brush); font-size: var(--text-base); }\n'
             '.shorthand { font: 600 15px/1.35 "Songti SC", serif; }\n'
             '.hardcoded { font-family: "PingFang SC", sans-serif; }\n'
         )
         violations, *_ = MOD.check_css_text("bad.css", css)
-        self.assertEqual(len(violations), 3)
+        self.assertEqual(len(violations), 4)
+
+    def test_accepts_display_brush_calligraphy(self):
+        css = (
+            ':root { --font-brush: "Xingkai SC","STXingkai","华文行楷","Kaiti SC","KaiTi","STKaiti","Songti SC","Noto Serif CJK SC",serif;'
+            ' --text-almanac: 2.25rem; --text-dial: clamp(1.5rem, 27cqi, 6rem); }\n'
+            '#almanac { font-family: var(--font-brush); font-size: var(--text-almanac); font-weight: var(--weight-semibold); line-height: 1; letter-spacing: 0.04em; }\n'
+            '#dialName { font-family: var(--font-brush); font-size: var(--text-dial); font-weight: var(--weight-semibold); line-height: 1; }\n'
+        )
+        violations, *_ = MOD.check_css_text("dial.css", css)
+        self.assertEqual(violations, [])
 
     def test_rejects_unscoped_font_smoothing(self):
         css = ":root { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }"

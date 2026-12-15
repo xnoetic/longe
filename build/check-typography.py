@@ -38,11 +38,26 @@ CANONICAL_TOKENS: dict[str, str] = {
     "--leading-reading": "1.7",
 }
 
+HOST_DISPLAY_TOKENS: dict[str, str] = {
+    "--font-brush": (
+        '"Xingkai SC","STXingkai","华文行楷","Kaiti SC","KaiTi","STKaiti",'
+        '"Songti SC","Noto Serif CJK SC",serif'
+    ),
+}
+
+DISPLAY_SIZE_TOKENS = {
+    "--text-hero",
+    "--text-almanac",
+    "--text-dial",
+    "--text-dial-ring",
+}
+
 ALLOWED_FONT_FAMILIES = {
     "inherit",
     "var(--font-sans)",
     "var(--font-mono)",
     "var(--font-serif)",
+    "var(--font-brush)",
 }
 
 ALLOWED_FONT_SIZES = {
@@ -53,10 +68,21 @@ ALLOWED_FONT_SIZES = {
     "var(--text-lg)",
     "var(--text-xl)",
     "var(--text-hero)",
+    "var(--text-almanac)",
+    "var(--text-dial)",
+    "var(--text-dial-ring)",
     "inherit",
     "0",
     "0.92em",
     ".92em",
+}
+
+DISPLAY_FONT_SIZES = {
+    "var(--text-xl)",
+    "var(--text-hero)",
+    "var(--text-almanac)",
+    "var(--text-dial)",
+    "var(--text-dial-ring)",
 }
 
 ALLOWED_FONT_WEIGHTS = {
@@ -309,18 +335,26 @@ def is_retina_media(at_context: tuple[str, ...]) -> bool:
     )
 
 
-def validate_hero_clamp(value: str) -> str | None:
-    m = re.fullmatch(r"clamp\(\s*([^,]+?)\s*,\s*([^,]+?)\s*,\s*([^,]+?)\s*\)", value)
-    if not m:
-        return "--text-hero must use clamp(min, preferred, max)"
-    min_part = m.group(1).strip()
-    m_rem = re.fullmatch(r"(\d*(?:\.\d+)?)rem", min_part)
-    m_px = re.fullmatch(r"(\d*(?:\.\d+)?)px", min_part)
+def validate_display_size_token(prop: str, value: str) -> str | None:
+    if prop == "--text-hero" or value.startswith("clamp("):
+        m = re.fullmatch(r"clamp\(\s*([^,]+?)\s*,\s*([^,]+?)\s*,\s*([^,]+?)\s*\)", value)
+        if not m:
+            return f"{prop} must use clamp(min, preferred, max)"
+        min_part = m.group(1).strip()
+        m_rem = re.fullmatch(r"(\d*(?:\.\d+)?)rem", min_part)
+        m_px = re.fullmatch(r"(\d*(?:\.\d+)?)px", min_part)
+        if m_rem and float(m_rem.group(1)) >= MIN_HERO_REM:
+            return None
+        if m_px and float(m_px.group(1)) >= MIN_HERO_PX:
+            return None
+        return f"{prop} minimum bound must be >= {MIN_HERO_REM}rem ({int(MIN_HERO_PX)}px), got {min_part!r}"
+    m_rem = re.fullmatch(r"(\d*(?:\.\d+)?)rem", value)
+    m_px = re.fullmatch(r"(\d*(?:\.\d+)?)px", value)
     if m_rem and float(m_rem.group(1)) >= MIN_HERO_REM:
         return None
     if m_px and float(m_px.group(1)) >= MIN_HERO_PX:
         return None
-    return f"--text-hero minimum bound must be >= {MIN_HERO_REM}rem ({int(MIN_HERO_PX)}px), got {min_part!r}"
+    return f"{prop} must be >= {MIN_HERO_REM}rem ({int(MIN_HERO_PX)}px), got {value!r}"
 
 
 def check_letter_spacing(value: str) -> str | None:
@@ -367,9 +401,19 @@ def check_css_text(path_label: str, css: str, base_line: int = 1) -> tuple[list[
                     root_tokens[prop] = norm_tok
                 continue
 
-            if prop == "--text-hero":
+            if prop in HOST_DISPLAY_TOKENS:
                 checked += 1
-                err = validate_hero_clamp(val)
+                norm_tok = normalize_token_value(val)
+                expected = normalize_token_value(HOST_DISPLAY_TOKENS[prop])
+                if norm_tok != expected:
+                    violations.append(
+                        f"{path_label}:{line} [{block.selector}] {prop} diverges from DESIGN.md: got {norm_tok!r}, expected {expected!r}"
+                    )
+                continue
+
+            if prop in DISPLAY_SIZE_TOKENS:
+                checked += 1
+                err = validate_display_size_token(prop, val)
                 if err:
                     violations.append(f"{path_label}:{line} [{block.selector}] {err}")
                 continue
@@ -386,7 +430,7 @@ def check_css_text(path_label: str, css: str, base_line: int = 1) -> tuple[list[
                 checked += 1
                 if val not in ALLOWED_FONT_FAMILIES:
                     violations.append(
-                        f"{path_label}:{line} [{block.selector}] font-family must use var(--font-sans|mono|serif) or inherit: {raw_val}"
+                        f"{path_label}:{line} [{block.selector}] font-family must use var(--font-sans|mono|serif|brush) or inherit: {raw_val}"
                     )
                 if root_rule:
                     root_props["font-family"] = val
@@ -435,10 +479,10 @@ def check_css_text(path_label: str, css: str, base_line: int = 1) -> tuple[list[
                     )
                 continue
 
-        if decl_map.get("font-family") == "var(--font-serif)":
-            if decl_map.get("font-size") != "var(--text-xl)":
+        if decl_map.get("font-family") in ("var(--font-serif)", "var(--font-brush)"):
+            if decl_map.get("font-size") not in DISPLAY_FONT_SIZES:
                 violations.append(
-                    f"{path_label}:{block.line} [{block.selector}] var(--font-serif) is restricted to >= 24px display titles (must declare font-size: var(--text-xl))"
+                    f"{path_label}:{block.line} [{block.selector}] {decl_map['font-family']} is restricted to >= 24px display titles (must declare a display font-size token)"
                 )
 
     return violations, checked, root_tokens, root_props
@@ -454,7 +498,7 @@ def check_repository(root: Path = ROOT) -> dict[str, object]:
         violations.append("DESIGN.md: missing typography specification")
     else:
         doc_text = design_doc.read_text(encoding="utf-8")
-        for token in CANONICAL_TOKENS:
+        for token in (*CANONICAL_TOKENS, *HOST_DISPLAY_TOKENS):
             if token not in doc_text:
                 violations.append(f"DESIGN.md: missing canonical token {token}")
 

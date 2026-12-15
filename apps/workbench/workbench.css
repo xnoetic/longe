@@ -94,7 +94,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 #record .issue h3{color:var(--accent)}
 #record .note{padding:12px 0;color:var(--muted);font-size:var(--text-sm)}
 #record .original{margin:8px 0;flex-wrap:wrap}
-.original select{padding:6px;border:1px solid var(--line);border-radius:6px;max-width:100%;background:var(--sheet)}
 #record .openResult{border:1px solid var(--line);background:var(--sheet)}
 .prose{overflow-wrap:anywhere}
 .prose :where(p,h2,h3,h4,h5,blockquote,ul,ol,.tableFrame,.codebox):not(:last-child){margin:0 0 13px}
@@ -163,10 +162,17 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 #buttons button:not(.primary):not(#stop){background:var(--paper);border:1px solid var(--hair);color:var(--ink)}
 #buttons button:not(.primary):not(#stop):hover{background:var(--hover)}
 #buttons #add,#buttons #materials,#send,#stop{padding:0;width:32px;flex:none}
-#model{margin-left:auto;max-width:45%;overflow:hidden}
+#model{margin-left:auto;max-width:45%;overflow:hidden;gap:6px}
+#model #label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#model small{color:var(--muted);flex:none;font-size:var(--text-xs);padding:1px 6px;border-radius:999px;background:var(--soft);line-height:var(--leading-tight);font-variant-numeric:tabular-nums}
+#buttons #model.again small{color:var(--warning);background:color-mix(in srgb,var(--warning) 14%,transparent)}
+#write{padding:0 8px}
+#write .box{display:grid;place-items:center;width:15px;height:15px;border:1.5px solid var(--line);border-radius:4px;background:var(--sheet);transition:background-color .14s,border-color .14s}
+#write .box svg{width:11px;height:11px;stroke-width:3;opacity:0;color:var(--sheet);transition:opacity .12s}
+#write[aria-checked=true] .box{background:var(--positive);border-color:var(--positive)}
+#write[aria-checked=true] .box svg{opacity:1}
 #buttons #permissions,#buttons #writeLabel{flex:none;gap:4px}
 #writeLabel{font-size:var(--text-sm);cursor:pointer;min-height:32px}
-#writeLabel input{margin:0;width:15px;height:15px}
 #send svg{width:20px;height:20px;stroke-width:2.3}
 #send:disabled{opacity:.36}
 #stop{color:var(--accent);border-color:var(--line)}
@@ -254,7 +260,7 @@ dialog textarea{min-height:130px}
   #buttons #model{max-width:33%;padding-inline:6px}
   #buttons #design span,#buttons #liupei span{display:none}
   #buttons #design,#buttons #liupei{width:32px;padding:0}
-  #buttons:has(#write:checked) #permissions span,#buttons:has(#writeLabel:not([hidden])) #permissions span{display:none}
+  #buttons:has(#write[aria-checked=true]) #permissions span,#buttons:has(#writeLabel:not([hidden])) #permissions span{display:none}
   #foot{gap:4px}
   #input{padding:13px 12px 5px}
 }
