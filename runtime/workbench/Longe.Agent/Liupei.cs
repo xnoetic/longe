@@ -46,11 +46,20 @@ internal static class DependencyKernel
     internal static MethodFact Run(string material,string text)
     {
         // Step 1. Entry.
-        var blocks=Block.Matches(text);
-        if (blocks.Count==0) return Stop(material,"MISSING_SIGNAL","所选材料里没有依赖表。");
-        if (blocks.Count>1) return Stop(material,"FORMAT","材料里有多份依赖表，请只留一份。");
+        string rawBlock;
+        try
+        {
+            var blocks=Block.Matches(text);
+            if (blocks.Count==0) return Stop(material,"MISSING_SIGNAL","所选材料里没有依赖表。");
+            if (blocks.Count>1) return Stop(material,"FORMAT","材料里有多份依赖表，请只留一份。");
+            rawBlock=blocks[0].Groups[1].Value;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return Stop(material,"FORMAT","依赖表格式不对，请对照字段说明修改。");
+        }
         DependencyTable table;
-        try { table=Parse(blocks[0].Groups[1].Value); }
+        try { table=Parse(rawBlock); }
         catch (DeskError) { return Stop(material,"FORMAT","依赖表格式不对，请对照字段说明修改。"); }
         if (table.Budget==0) return Stop(material,"BUDGET","查证预算为 0，没有可用的查证次数。");
 
@@ -101,10 +110,11 @@ internal static class DependencyKernel
                 }
             }
         }
+        stopped=stopped.Distinct().ToList();
 
         // Step 4. Second-order common cause: K weakens a helper and strengthens a hindrance.
         var twins=new List<(string K,string H,string J)>();
-        foreach (var k in names.Keys.Where(k=>k!=goal.Id))
+        foreach (var k in table.Factors.Select(f=>f.Id))
         {
             var h=helpers.FirstOrDefault(h=>h!=k && Rel(k,h)?.Is("hinders")==true);
             var j=hinders.FirstOrDefault(j=>j!=k && Rel(k,j)?.Is("helps")==true);
@@ -113,22 +123,25 @@ internal static class DependencyKernel
 
         // Step 5. Keep the path only with a remedy the table itself allows.
         var candidates=new List<KeepPath>();
+        var kept=new HashSet<(string K,string G)>();
         var noRemedy=new List<string>();
         foreach (var (k,g) in duals)
         {
             var remedy=table.Remedies?.FirstOrDefault(r=>r.Factor==k && r.Via==g);
             if (remedy==null) { noRemedy.Add(names[k]); continue; }
+            kept.Add((k,g));
             candidates.Add(new(names[k],names[g],remedy.Action,Rel(k,goal.Id)!.Ref,[Rel(k,g)!.Ref,Rel(g,goal.Id)!.Ref],
                 ["改后「"+names[g]+"」不再帮「"+goal.Name+"」，撤回此案。",
                  "改后「"+goal.Name+"」仍受「"+names[k]+"」直接妨碍，撤回此案。"]));
         }
 
-        // Step 6. Recheck after the change: back edges first, then protected items, up to the budget.
-        var back=new List<string>();
-        foreach (var (k,g) in duals.Where(d=>candidates.Any(c=>c.Factor==names[d.K] && c.Via==names[d.G])))
+        // Step 6. Recheck after the change: back edges first (in table order), then protected items, up to the budget.
+        var backEdges=new Dictionary<(string From,string To),int>();
+        foreach (var (k,g) in duals.Where(kept.Contains))
             foreach (var (from,to) in new[]{(goal.Id,k),(g,k),(goal.Id,g)})
-                if (Rel(from,to)!=null) back.Add("复查 "+Arrow(from,to)+" 会不会撤销这次改动的前提。");
-        back=back.Distinct().ToList();
+                if (Rel(from,to) is { } edge) backEdges.TryAdd((from,to),edge.Index);
+        var back=backEdges.OrderBy(e=>e.Value)
+            .Select(e=>"复查 "+Arrow(e.Key.From,e.Key.To)+" 会不会撤销这次改动的前提。").ToList();
         var protect=candidates.Count==0 ? [] : (table.Protect ?? []).Select(p=>"复测保护项「"+p+"」。").ToList();
         var all=back.Concat(protect).ToArray();
         var checks=all.Take(table.Budget).ToArray();
@@ -150,7 +163,7 @@ internal static class DependencyKernel
                 (unknown.Length>0 ? "未知或矛盾："+Names(unknown)+"，不计入。" : "")+
                 (stopped.Count>0 ? "关系未知，停在这一支："+string.Join("、",stopped)+"。" : ""),[]));
         foreach (var (k,g) in duals)
-            steps.Add(new("R-19.3",["忌神","元神"],candidates.Any(c=>c.Factor==names[k] && c.Via==names[g]),"「"+names[k]+"」直接压着目标，又经「"+names[g]+"」帮目标成，两面都已证生效。",
+            steps.Add(new("R-19.3",["忌神","元神"],kept.Contains((k,g)),"「"+names[k]+"」直接压着目标，又经「"+names[g]+"」帮目标成，两面都已证生效。",
                 [Rel(k,goal.Id)!.Ref,Rel(k,g)!.Ref,Rel(g,goal.Id)!.Ref]));
         foreach (var (k,h,j) in twins)
             steps.Add(new("R-19.4",["仇神"],true,"「"+names[k]+"」既削弱帮手「"+names[h]+"」，又加强阻力「"+names[j]+"」，先查它，不生成改法。",

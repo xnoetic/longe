@@ -228,7 +228,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             busy=job!=null,pending=job?.Pending?.Kind,stream=job?.Visible.ToString() ?? "",attempt=job?.Step,
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
             // S-17. Same schema as the actual wire serializer. No raw messages or tool arguments.
-            toolSchemas=input.After==0 ? new[]{GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Propose)} : null,
+            toolSchemas=input.After==0 ? new[]{GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),GoModel.Tool(Contracts.Propose)} : null,
             sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
             editor=editor.State,canWrite=live && editor.State=="enabled" && grant.TargetId!=null,
             history=history.Where(e=>e.Item.Kind is not ("draft" or "omitted")),through=history.LastOrDefault()?.Seq ?? input.After,
@@ -289,7 +289,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 return Lookup(new(s.Id,input.Request));
         }
         var model=Adapter(s.Model);
-        if (method!=null && grant.Materials.Length==0) throw new DeskError("NO_TABLE");
+        if (method!=null && !grant.Materials.Any(m=>!m.Source.Instruction)) throw new DeskError("NO_TABLE");
         var editor=ReadEditor();
         if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");

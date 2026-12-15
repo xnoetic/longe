@@ -79,7 +79,7 @@ function actions(){
   $('stop').hidden=!state.busy
   $('stop').disabled=state.phase==='stopping'||aborted||opening
   $('send').disabled=locked||!!pending||conflict||!input.value.trim()||state.orphan||state.readOnly||
-    (!!method&&!state.sources?.length)
+    (!!method&&!state.sources?.some(m=>!m.instruction))
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
   $('materials').disabled=locked||state.readOnly||!!pending
   $('clearSkill').disabled=$('design').disabled=locked||state.readOnly||state.busy||!!pending
@@ -199,6 +199,7 @@ function sync(initial){
   const readVersion=version
   refreshing=(async()=>{
     let data=initial
+    const replay=through===0
     while(true){
       data=data||await call('snapshot',{session:selected,after:through})
       if(session!==selected||aborted)return
@@ -209,7 +210,7 @@ function sync(initial){
       }
       state=data
       if(data.toolSchemas)schemas=data.toolSchemas
-      for(const entry of data.history){events.push(entry);renderEvent(entry)}
+      for(const entry of data.history){events.push(entry);renderEvent(entry,replay)}
       through=data.through
       if(through>=data.seq)break
       data=null
@@ -388,6 +389,9 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     renderMethod()
     closeSuggestions()
     if($('organizer').open)$('organizer').close()
+    if($('designer').open)$('designer').close()
+    if($('methodPicker').open)$('methodPicker').close()
+    if($('termCard').open)$('termCard').close()
     if(!$('sidebar').hidden)closePanel()
     $('record').replaceChildren()
     $('jump').replaceChildren()
@@ -518,6 +522,7 @@ Longe.signal.addEventListener('abort',()=>{
   if($('switcher').open)$('switcher').close()
   if($('designer').open)$('designer').close()
   if($('methodPicker').open)$('methodPicker').close()
+  if($('termCard').open)$('termCard').close()
   catalog=skill=method=null
   renderSkill()
   renderMethod()

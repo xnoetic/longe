@@ -44,7 +44,7 @@ internal static class Contracts
     // R-18. The kernel tool exists only for a request that chose 六辔 and has selected materials.
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null)=>[
         ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
-        ..method!=null && grant.Materials.Length>0 ? new[]{Graph} : Array.Empty<string>(),
+        ..method!=null && grant.Materials.Any(m=>!m.Source.Instruction) ? new[]{Graph} : Array.Empty<string>(),
         ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>()
     ];
 
@@ -116,7 +116,7 @@ internal static class Contracts
             else if (call.Name==Graph)
             {
                 var args=Parse<ReadArgs>(call);
-                if (turn.Method==null || !Wire.ValidId(args.MaterialId) || !turn.Sources.Any(s=>s.Id==args.MaterialId))
+                if (turn.Method==null || !Wire.ValidId(args.MaterialId) || !turn.Sources.Any(s=>s.Id==args.MaterialId && !s.Instruction))
                     throw new ModelError("DENIED",true);
             }
             else if (call.Name==Propose)

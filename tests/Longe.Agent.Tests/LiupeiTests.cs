@@ -277,4 +277,163 @@ public sealed class LiupeiTests
         Assert.DoesNotContain(t.Notes("toolResult"),n=>n.TryGetProperty("finding",out _));
         Assert.Empty(t.Notes("answer"));
     }
+
+    [Fact]
+    public void S33_OnlineWiresSerializeAnalyzeDependenciesSchema()
+    {
+        var s=ProviderSettings.Parse(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            version=1,
+            providers=new Dictionary<string,object> { ["openai"]=new {}, ["deepseek"]=new {} }
+        }));
+        static WireCall RouteCall(ProviderSettings settings,string route,string model)
+        {
+            var p=settings.Profiles[route];
+            var m=ModelCatalog.Resolve(p,model)!;
+            return new(p,m,ModelCatalog.WireId(p,model),p.ResolveCompat(model),m.DefaultReasoningEffort,4096);
+        }
+        var turn=new Turn(Wire.Id(),Wire.Id(),"1/1/"+Wire.Id(),Stage.Answer,"旧条目能不能直接删？",
+            [new("system","policy"),new("user","旧条目能不能直接删？")],
+            [new(Wire.Id(),"table.md",new string('a',64),false,false)],null,
+            [Contracts.Read,Contracts.Graph],Method:DependencyKernel.Stamp);
+
+        using var go=JsonDocument.Parse(GoModel.Serialize(GoClient.First,turn,1024));
+        Assert.Contains(go.RootElement.GetProperty("tools").EnumerateArray(),
+            x=>x.GetProperty("function").GetProperty("name").GetString()==Contracts.Graph &&
+               x.GetProperty("function").GetProperty("parameters").GetProperty("properties").TryGetProperty("materialId",out _));
+
+        using var chat=JsonDocument.Parse(ChatCompletionsWire.Serialize(RouteCall(s,"openai","o3"),turn));
+        Assert.Contains(chat.RootElement.GetProperty("tools").EnumerateArray(),
+            x=>x.GetProperty("function").GetProperty("name").GetString()==Contracts.Graph &&
+               x.GetProperty("function").GetProperty("parameters").GetProperty("properties").TryGetProperty("materialId",out _));
+
+        using var messages=JsonDocument.Parse(AnthropicMessagesWire.Serialize(RouteCall(s,"deepseek","deepseek-flash"),turn));
+        Assert.Contains(messages.RootElement.GetProperty("tools").EnumerateArray(),
+            x=>x.GetProperty("name").GetString()==Contracts.Graph &&
+               x.GetProperty("input_schema").GetProperty("properties").TryGetProperty("materialId",out _));
+    }
+
+    [Fact]
+    public void S33_DuplicateNamesAndTableOrderAndDedupedUnknownsFollowR19()
+    {
+        // Two distinct factors share a display name; only K1 has a remedy. K2 must not light up or add back-edges.
+        var dup=JsonNode.Parse("""
+        {
+          "goal": {"id": "U", "name": "目标"},
+          "factors": [
+            {"id": "K1", "name": "同名项"},
+            {"id": "K2", "name": "同名项"},
+            {"id": "G", "name": "中介"}
+          ],
+          "links": [
+            {"from": "K1", "to": "U", "effect": "hinders", "state": "effective"},
+            {"from": "K1", "to": "G", "effect": "helps", "state": "effective"},
+            {"from": "K2", "to": "U", "effect": "hinders", "state": "effective"},
+            {"from": "K2", "to": "G", "effect": "helps", "state": "effective"},
+            {"from": "G", "to": "U", "effect": "helps", "state": "effective"},
+            {"from": "U", "to": "K2", "effect": "unknown", "state": "unknown"},
+            {"from": "G", "to": "K1", "effect": "unknown", "state": "unknown"},
+            {"from": "U", "to": "K1", "effect": "unknown", "state": "unknown"}
+          ],
+          "remedies": [{"factor": "K1", "via": "G", "action": "仅处理一号"}],
+          "budget": 1
+        }
+        """)!.AsObject();
+        var f=Run(dup);
+        Assert.Equal("entered",f.Route);
+        Assert.Single(f.Candidates);
+        var dualSteps=f.Steps.Where(s=>s.Rule=="R-19.3").ToArray();
+        Assert.Equal(2,dualSteps.Length);
+        Assert.True(dualSteps[0].Changed);
+        Assert.False(dualSteps[1].Changed);
+        // R-19.6. Back-edges follow table row order: row 7 (G->K1) precedes row 8 (U->K1), and K2's row 6 is excluded.
+        Assert.Contains("表中第 7 条",Assert.Single(f.Checks));
+        Assert.Contains("表中第 8 条",Assert.Single(f.Handed));
+        Assert.DoesNotContain("表中第 6 条",Wire.Text(f));
+
+        // Two branches sharing the same unknown direct edge report that edge once, not twice.
+        var sharedUnknown=JsonNode.Parse("""
+        {
+          "goal": {"id": "U", "name": "目标"},
+          "factors": [
+            {"id": "K", "name": "旧条目"},
+            {"id": "G1", "name": "中介一"},
+            {"id": "G2", "name": "中介二"}
+          ],
+          "links": [
+            {"from": "K", "to": "U", "effect": "unknown", "state": "unknown"},
+            {"from": "K", "to": "G1", "effect": "helps", "state": "effective"},
+            {"from": "G1", "to": "U", "effect": "helps", "state": "effective"},
+            {"from": "K", "to": "G2", "effect": "helps", "state": "effective"},
+            {"from": "G2", "to": "U", "effect": "helps", "state": "effective"}
+          ],
+          "budget": 2
+        }
+        """)!.AsObject();
+        var u=Run(sharedUnknown);
+        Assert.Equal(("abstained","UNKNOWN"),(u.Route,u.Code));
+        var posture=u.Steps.Single(s=>s.Terms.Contains("论势")).Text;
+        Assert.Equal(1,posture.Split("表中第 1 条").Length-1);
+    }
+
+    private sealed class ExternalRelay : IModel
+    {
+        public ModelProfile Profile { get; }=new("external-test","在线测试模型","example.invalid",true,65536,4096,true,48*1024);
+        public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+        {
+            var outputs=turn.Messages.Where(l=>l.Role=="tool").ToArray();
+            if (outputs.Length==0)
+                return Task.FromResult(new Completion("",[new("g0",Contracts.Graph,
+                    Wire.Text(new Contracts.ReadArgs(turn.Sources.First(s=>!s.Instruction).Id)))],new(10,5)));
+            var fact=JsonSerializer.Deserialize<MethodFact>(outputs[0].Content,Wire.Json)!;
+            return Task.FromResult(new Completion("结论："+fact.Candidates[0].Action,[],new(20,10)));
+        }
+    }
+
+    [Fact]
+    public async Task S33_S35_WriteCheckedStaysReadOnlyInstructionOnlyRefusedAndJournalExportsCleanly()
+    {
+        var external=new ExternalRelay();
+        await using var t=new TestSession([new PracticeModel(),external]);
+        t.Editor("install"); t.Editor("enable");
+        File.WriteAllText(Path.Combine(t.Root,"AGENTS.md"),"# 说明\n");
+        var onlyInstr=t.Call("select",new {session=t.Id,root=t.Root,files=Array.Empty<string>(),discover=true,target=(string?)null},true);
+        var instrMats=onlyInstr.GetProperty("sources").EnumerateArray().Select(row=>new
+        {
+            id=row.GetProperty("source").GetProperty("id").GetString(),
+            parts=Enumerable.Range(0,row.GetProperty("parts").GetArrayLength()).ToArray()
+        }).ToArray();
+        t.Call("grant",new {session=t.Id,selection=onlyInstr.GetProperty("selection").GetString(),materials=instrMats,write=false,external=false},true);
+        // Instruction-only selection has no dependency table.
+        Assert.Equal("NO_TABLE",Assert.Throws<DeskError>(()=>t.Call("submit",Liupei(t))).Code);
+
+        // R-18. Even with an online model, enabled editor, target document and write=true, 六辔 stays read-only.
+        t.Route(external.Profile.Id,[],true);
+        File.WriteAllText(Path.Combine(t.Root,Table),Material(AliasCase()));
+        var withTarget=t.Call("select",new {session=t.Id,root=t.Root,files=new[]{Table},discover=true,target="docs/out.md"},true);
+        var allMats=withTarget.GetProperty("sources").EnumerateArray().Select(row=>new
+        {
+            id=row.GetProperty("source").GetProperty("id").GetString(),
+            parts=Enumerable.Range(0,row.GetProperty("parts").GetArrayLength()).ToArray()
+        }).ToArray();
+        t.Call("grant",new {session=t.Id,selection=withTarget.GetProperty("selection").GetString(),materials=allMats,write=true,external=true},true);
+        // Snapshot toolSchemas exposes analyze_dependencies for trajectory inspection.
+        Assert.Contains(t.Snapshot().GetProperty("toolSchemas").EnumerateArray(),
+            x=>x.GetProperty("function").GetProperty("name").GetString()==Contracts.Graph);
+        Assert.Equal("accepted",t.Call("submit",Liupei(t,write:true)).GetProperty("state").GetString());
+        await t.Wait();
+        Assert.All(t.Notes("modelIntent"),n=>
+        {
+            Assert.Equal("answer",n.GetProperty("options").GetProperty("stage").GetString());
+            Assert.DoesNotContain(Contracts.Propose,n.GetProperty("options").GetProperty("tools").EnumerateArray().Select(x=>x.GetString()));
+        });
+        Assert.Equal("liuyao_graph",Assert.Single(t.Notes("tool")).GetProperty("method").GetProperty("kernel").GetString());
+        Assert.Empty(t.Notes("plan"));
+        Assert.Empty(t.Notes("issuing"));
+        Assert.False(File.Exists(Path.Combine(t.Root,"docs/out.md")));
+        var exported=AgentDesk.Export(t.Store,t.App.Identity)!;
+        Assert.Contains("liuyao_graph",exported);
+        Assert.Contains("旧条目",exported);
+        Assert.DoesNotContain("抢占",exported);
+    }
 }

@@ -360,7 +360,7 @@ public sealed partial class AgentDesk
             {
                 var source=turn.Sources.Single(m=>m.Id==call.Id);
                 log.Append(job.Session,new Note("tool",(call.Graph ? "依赖两面 " : "读取 ")+source.Name,job.Id,
-                    Step:call.Key,Sources:[source]));
+                    Step:call.Key,Sources:[source],Method:call.Graph ? job.Method : null));
                 job.PendingTools.Add(call.Key);
             }
             foreach (var call in calls) log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:call.Key));

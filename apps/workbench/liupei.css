@@ -23,7 +23,7 @@
   border-radius:4px 10px 10px 4px;background:color-mix(in srgb,var(--sheet) 70%,var(--paper));font-size:13px;line-height:1.7}
 #record .method h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0 0 8px;
   font:600 14px/1.5 "Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:.04em;color:var(--term)}
-#record .method h3 small{font:400 12px/1.5 inherit;font-family:inherit;color:var(--muted);letter-spacing:0}
+#record .method h3 small{font-weight:400;font-size:12px;line-height:1.5;font-family:inherit;color:var(--muted);letter-spacing:0}
 #record .method[data-route=abstained] h3,#record .method[data-route=ordinary] h3{color:var(--ink)}
 /* One shared column for the marks, so every step's text starts on the same line. */
 .method ol.steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;align-items:baseline}

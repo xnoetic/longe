@@ -159,8 +159,9 @@ function burstTerm(el,delay){
       const ring=node('i',null,cls)
       ring.style.cssText=`left:${cx}px;top:${cy}px;border-color:${color}`
       box.append(ring)
-      ring.animate([{transform:'translate(-50%,-50%) scale(.3)',opacity:.9},{transform:`translate(-50%,-50%) scale(${scale})`,opacity:0}],
-        {duration:ms,delay:wait,easing:'cubic-bezier(.1,.7,.3,1)',fill:'backwards'}).onfinish=()=>ring.remove()
+      const anim=ring.animate([{transform:'translate(-50%,-50%) scale(.3)',opacity:.9},{transform:`translate(-50%,-50%) scale(${scale})`,opacity:0}],
+        {duration:ms,delay:wait,easing:'cubic-bezier(.1,.7,.3,1)',fill:'backwards'})
+      anim.onfinish=anim.oncancel=()=>ring.remove()
     }
     const count=26+Math.round(Math.random()*8)
     for(let k=0;k<count;k++){
@@ -170,11 +171,12 @@ function burstTerm(el,delay){
       box.append(p)
       const a=(k/count)*Math.PI*2+Math.random()*.5,d=26+Math.random()*54+r.width*.4
       const dx=Math.cos(a)*d,dy=Math.sin(a)*d*.7,rot=a*180/Math.PI
-      p.animate([
+      const anim=p.animate([
         {transform:`translate(-50%,-50%) rotate(${rot}deg) scale(.4)`,opacity:1},
         {transform:`translate(calc(-50% + ${dx*.7}px),calc(-50% + ${dy*.7}px)) rotate(${rot+90}deg) scale(1.1)`,opacity:1,offset:.45},
         {transform:`translate(calc(-50% + ${dx}px),calc(-50% + ${dy+6}px)) rotate(${rot+160}deg) scale(.3)`,opacity:0}
-      ],{duration:520+Math.random()*260,easing:'cubic-bezier(.15,.8,.3,1)',delay:Math.random()*60}).onfinish=()=>p.remove()
+      ],{duration:520+Math.random()*260,easing:'cubic-bezier(.15,.8,.3,1)',delay:Math.random()*60})
+      anim.onfinish=anim.oncancel=()=>p.remove()
     }
     setTimeout(()=>{if(el.isConnected)playTerm(el)},560)
   },delay)
@@ -196,7 +198,7 @@ function methodNote(stamp){
   return node('small','六辔 · '+(kernel?kernel.label:stamp.kernel)+' 事版 '+stamp.version,'methodNote')
 }
 // R-19, R-20. The kernel's own block. A new result enters dazzling; reopening history stays still.
-function renderFinding(entry){
+function renderFinding(entry,replay=false){
   const f=entry.item.finding
   const kernel=methodKernels.find(k=>k.id===f.kernel)
   const block=node('article',null,'method')
@@ -242,16 +244,16 @@ function renderFinding(entry){
   }
   block.append(node('p',f.note,'nameReal'))
   $('record').append(block)
-  if(Date.now()-Date.parse(entry.time)<20000)shown.forEach((b,i)=>burstTerm(b,120+i*140))
+  if(!replay&&Date.now()-Date.parse(entry.time)<20000)shown.forEach((b,i)=>burstTerm(b,120+i*140))
 }
 
 function renderMethod(){
   $('liupei').setAttribute('aria-pressed',String(!!method))
   $('methodInfo').hidden=!method
   if(!method||!state)return
-  const s=state
+  const s=state,tables=(s.sources||[]).filter(m=>!m.instruction)
   const lines=[node('b','六辔 · '+method.label+' 事版 '+method.version)]
-  if(s.sources?.length)lines.push(node('span','依赖表　'+s.sources.filter(m=>!m.instruction).map(m=>m.name).join('、')))
+  if(tables.length)lines.push(node('span','依赖表　'+tables.map(m=>m.name).join('、')))
   else lines.push(node('span','先在「材料」里选一份依赖表','need'))
   lines.push(node('span','能力　只读，不写文件'),node('span','模式　'+skillMode(s)))
   $('methodLines').replaceChildren(...lines)

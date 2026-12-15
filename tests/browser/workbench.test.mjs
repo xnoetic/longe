@@ -365,6 +365,15 @@ test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only whe
   await card.locator('.term[data-term=回头克]').click()
   assert.match(await desk.locator('#termCard').innerText(),/改完之后反过来损坏/)
   await desk.locator('#closeTerm').click()
+  // Trajectory shows analyze_dependencies (not read_material) with its wire schema.
+  await desk.locator('#traceTab').click()
+  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await toolRow.waitFor()
+  assert.match(await toolRow.innerText(),/analyze_dependencies/)
+  await toolRow.click()
+  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await desk.locator('#detailBody').innerText(),/analyze_dependencies/)
+  await desk.locator('#chatTab').click()
   // S-34. Decided by the plain criterion: no term lights.
   await table('ordinary')
   const plain=await ask()

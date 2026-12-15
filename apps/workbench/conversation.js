@@ -9,9 +9,9 @@ function goMessage(seq){
   target.scrollIntoView({block:'start'})
   $('latest').hidden=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
 }
-function renderEvent(entry){
+function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
-  if(e.kind==='toolResult'&&e.finding)return renderFinding(entry)
+  if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
   const type=e.kind==='accepted'?'user':e.kind==='plan'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
