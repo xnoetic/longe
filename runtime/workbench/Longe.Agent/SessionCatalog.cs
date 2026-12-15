@@ -43,6 +43,9 @@ public sealed partial class AgentDesk
         var source=log.Read(input.Session);
         Fresh(source,input.Expected);
         if (source.Archived) throw new DeskError("READ_ONLY");
+        if (Resolve(source.Model) is { } adapter &&
+            !ResolveSnapshot(adapter,View(source).Grant,false,ReadEditor()).AllowsFork)
+            throw new DeskError("UNSUPPORTED");
         long boundary=input.Through ?? source.Events.LastOrDefault(Conversation.Ended)?.Seq ??
             throw new DeskError("NO_TURN");
         var child=log.Fork(source,input.Child,boundary);

@@ -23,7 +23,8 @@ const errors={
   SUSPENDED:'这个提供方已停用。请先启用，或另选模型。', NO_SOURCE:'这条智能路由现在没有可用的来源。请核对来源，或另选模型。',
   SETTINGS:'设置未保存，请按提示修改。', RATE_LIMIT:'服务限流，请稍后再试。', SERVER:'模型服务暂不可用。',
   TIMEOUT:'连接超时。', TRANSPORT:'无法连接到服务。', REDIRECT:'服务要求跳转到其他地址，已拒绝。', MODEL_ERROR:'服务拒绝了这次请求。',
-  REVOKED:'提供方或凭据已变更，原有授权已撤回。请重新核对。', CREDENTIAL_CHANGED:'凭据已变更，请重新核对模型与外发范围。'
+  REVOKED:'提供方或凭据已变更，原有授权已撤回。请重新核对。', CREDENTIAL_CHANGED:'凭据已变更，请重新核对模型与外发范围。',
+  POPUP_BLOCKED:'系统阻止了打开新窗口。你可以继续在当前窗口审阅。'
 }
 const explain=e=>errors[e.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
 function group(...children){
@@ -76,7 +77,7 @@ export async function present(request) {
   }
 }
 
-async function show({owner,view,session,task,material,call,snapshot,pageName}) {
+async function show({owner,view,session,task,material,call,snapshot,pageName,onDetach}) {
   const dialog=node('dialog',null,'ownerSheet')
   dialog.setAttribute('aria-labelledby','authorityHeading')
   const heading=node('h2','正在核对…')
@@ -85,7 +86,22 @@ async function show({owner,view,session,task,material,call,snapshot,pageName}) {
   const title=node('div')
   title.append(context,heading)
   const exit=node('button','关闭','secondary')
-  const bar=group(title,exit)
+  const barActions=node('div',null,'ownerBarActions')
+  if(view==='review'&&typeof onDetach==='function'){
+    const detachBtn=node('button','独立窗口审阅','secondary')
+    detachBtn.type='button'
+    detachBtn.onclick=e=>{
+      if(!e.isTrusted)return
+      run(async()=>{
+        const ok=await onDetach()
+        if(ok)finish(false)
+        else throw {code:'POPUP_BLOCKED'}
+      })
+    }
+    barActions.append(detachBtn)
+  }
+  barActions.append(exit)
+  const bar=group(title,barActions)
   bar.classList.add('ownerBar')
   const body=node('div',null,'ownerBody')
   const footer=node('div',null,'ownerActions')
