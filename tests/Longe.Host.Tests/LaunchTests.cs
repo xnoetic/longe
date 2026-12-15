@@ -62,11 +62,19 @@ public sealed partial class CenterScenarios
     public void D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive()
     {
         var services=new BuiltinServices(home);
+        Assert.True(services.Retired("ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943"));
         Assert.True(services.Retired("ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd"));
         Assert.True(services.Retired("ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5"));
         Assert.True(services.Retired("ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102"));
-        Assert.True(services.Retired("ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943"));
         var current=Assert.Single(services.Included);
+        Assert.True(services.Retired("ai.longe.workbench@5abaa60304f77f7fec6619ec89b0fe7969c11f44158ccb8b63dddd15c1c2da57"));
+        Assert.True(services.Retired("ai.longe.workbench@38a3b94713df6714d686e580c5510d60d8d9d4dc3239fb5ebefc851a1a078926"));
+        Assert.True(services.Retired("ai.longe.workbench@07eca7b6a0da8f33a5aef35d182a8813198f6a4d06862c67e56a0c57cf1950cc"));
+        Assert.True(services.Retired("ai.longe.workbench@fb2c38aa273190ef759499d7b12f211759348173038884dbb3b2ef8b76a03441"));
+        Assert.True(services.Retired("ai.longe.workbench@271c5438b8b7bf383097bd95a32621db7c9f148734660c6cc3215a3fbdb1249f"));
+        Assert.True(services.Retired("ai.longe.workbench@7b6cb0979eeede805c64ad232baf29d01e8d99e90d995589ae0d7d5409bb7a3b"));
+        Assert.True(services.Retired("ai.longe.workbench@4be83d6e75e549f8d2a4afaee01b95378fbdc3c84b74ed2589da18a971581f8a"));
+        Assert.True(services.Retired("ai.longe.workbench@a9d4e292f2288f049e0ef9cd96ee0595aca922fa63ab1c4fc97349dfbe525f0a"));
         Assert.False(services.Retired(VerifiedPackage.Inspect(current.Bundle,current.PublicKey).Owner));
     }
 

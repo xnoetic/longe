@@ -5,6 +5,8 @@ import { createSeason } from './season.js'
 import { createTransitions } from './navigation.js'
 import { sessionCommand, sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
+import { startDetachedWindow } from './detached.js'
+import { binary } from './controls.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -28,6 +30,7 @@ const unanswered = new Map(), sentCommands = new Map()
 // S-6/7. Hold each document in its original iframe. Reparenting it would reload unsaved work.
 const pages = new Set()
 let companion, choosing = false, sideRequest = 0
+if (new URLSearchParams(location.search).has('view')) el('layout').classList.add('detachedWindow')
 const workspace = createLayout(toggleSide,renderPages)
 // R-10. The Host answered "not found" for this request. Only then is re-confirmation offered.
 const checking = new Map(), delayed = new Map(), missing = new Map()
@@ -273,6 +276,10 @@ const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && a
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
   const page=homePage(),app=homeApp()
   if (!app || connection.unavailable) return
+  if (selection.action==='detach') {
+    detachView({ appKey:app.key, objectKind:selection.kind, objectId:selection.session, workspace:selection.workspace || '' }).catch(report)
+    return
+  }
   if (!page) {
     if (selection.action==='new') openApp(app,false,true).catch(report)
     return
@@ -368,7 +375,7 @@ theme.onclick=()=>{
   syncChrome()
 }
 
-const toggleTutorial=el('showTutorial')
+const toggleTutorial=binary('switch','',false,'',el('showTutorial'))
 function preferenceMessage(text='') {
   el('preferenceStatus').textContent=text
   el('preferenceStatus').hidden=!text
@@ -406,7 +413,12 @@ toggleTutorial.onchange=async()=>{
     preferenceMessage('设置可能已变化，请核对后重试。')
   } finally { toggleTutorial.disabled=preferences.revision<0 }
 }
+el('modelSettings').onclick=()=>{
+  el('settings').hidePopover()
+  homePage()?.configure?.()
+}
 el('settings').addEventListener('toggle',event=>{
+  if (event.newState==='open') el('modelSettings').hidden=!homePage()?.configure || !!homePage().expired
   if (event.newState==='open' && preferences.revision<0) readPreferences()
   if (event.newState==='closed' && preferences.revision>=0) preferenceMessage()
 })
@@ -419,7 +431,7 @@ function draw() {
   if (connection.ended) {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
-    for (const id of ['desk','reload','openApps','barBrand','runtime','arrange','note','pending','warning']) el(id).hidden = true
+    for (const id of ['desk','reload','detachWindow','openApps','barBrand','runtime','arrange','note','pending','warning']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderPages()
@@ -710,6 +722,13 @@ function completed(key,requestId,receipt,queried = false,name) {
 // on the ephemeral data copy bound to the selected package, request and original revision.
 // W03/W05. Only the parent knows the generation token. Retain the unanswered envelope
 // for this page without storing the user's text or any credential in browser storage.
+// The page only says where its button is. The Host keeps that point inside the page's own area.
+function placed(target,at) {
+  const r=target.pane.querySelector('iframe')?.getBoundingClientRect()
+  if (!r || !at || !['left','top','right','bottom'].every(k=>Number.isFinite(at[k]))) return null
+  const x=v=>Math.max(r.left,Math.min(r.right,r.left+v)), y=v=>Math.max(r.top,Math.min(r.bottom,r.top+v))
+  return {left:x(at.left),right:x(at.right),top:y(at.top),bottom:y(at.bottom)}
+}
 async function scoped(target,payload,data) {
   const live=()=>pages.has(target) && !target.expired
   if (!live() || !payload.capabilities.includes('sessions@1')) throw failure('DENIED')
@@ -722,17 +741,19 @@ async function scoped(target,payload,data) {
   const valid=typeof session==='string' && /^[a-f0-9]{32}$/.test(session)
   if (data.operation==='authority') {
     if (!valid || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['materials','model','editor','review','publication','project','material','export'].includes(op)) throw failure('DENIED')
-    const result=await present({view:op,session,task:input.task,material:input.material,owner:target,pageName:target.name,
+        !['materials','model','models','editor','review','publication','project','access','material','file','export'].includes(op)) throw failure('DENIED')
+    const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''
+    const result=await present({view:op,session,task:input.task,material:input.material,anchor:placed(target,input.anchor),owner:target,pageName:target.name,
       snapshot:(after=0)=>request('service','snapshot',{session,after}),
-      call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args)})
-    if (live() && !['export','material'].includes(op)) changes.postMessage('sessions')
+      call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args),
+      onDetach:op==='review' ? () => detachView({ appKey:target.key, objectKind:'review', objectId:session, workspace:workspaceId, silent:true }) : undefined})
+    if (live() && !['export','material','file'].includes(op)) changes.postMessage('sessions')
     return result
   }
   if (data.operation!=='service' || (!valid && !['list','search','skills'].includes(op))) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','search','organize','fork','reference','create','snapshot','draft','attach','detach','attachment','lookup','submit','void','stop','answer','compress','reconcile','skills'].includes(op))
+  if (!['list','search','organize','fork','reference','create','snapshot','draft','attach','detach','attachment','lookup','submit','void','stop','answer','output','compress','reconcile','reattach','skills','files','find'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
@@ -754,7 +775,7 @@ async function scoped(target,payload,data) {
       } else if (op==='search' && result.tag===target.searchTag) {
         target.matches=result.matches
         renderNavigation()
-      } else if (['create','draft','attach','detach','submit','fork','organize'].includes(op)) {
+      } else if (['create','draft','attach','detach','submit','fork','organize','answer'].includes(op)) {
         changes.postMessage('sessions')
       } else if (op==='snapshot' && (!result.tutorial || preferences.showTutorial || target.selected===session)) {
         target.tutorial=!!result.tutorial
@@ -849,7 +870,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         service:(operation,input={})=>call('service',operation,input),
-        present:(view,session,task,material)=>call('authority',view,{session,task,material}),
+        present:(view,session,task,material,anchor)=>call('authority',view,{session,task,material,anchor}),
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
         rail:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ rail:name }) }) },
         ready:()=>{
@@ -1086,7 +1107,42 @@ function namedIcon(id,label,fn) {
 function pageName(page) {
   return page.name+(page.expired ? ' · 已停止' : '')
 }
-function tabFor(page) {
+// S-10 / R-15. Open a real standalone OS browser window backed by a Host-registered view.
+// If the browser or OS blocks the popup, immediately cancel the pending view and keep the original page intact.
+async function detachView({ appKey, objectKind, objectId, workspace = '', gap = null, silent = false }) {
+  if (connection.ended || connection.unavailable) {
+    if (!silent) notice('当前未连接到 Longe Host，无法拆出独立窗口。', true)
+    return false
+  }
+  const { view, ticket } = await api('views', {
+    appKey, objectKind, objectId, workspace: workspace || null, gap
+  })
+  const width = Math.min(980, Math.max(680, Math.round((window.outerWidth || 1120) * 0.78)))
+  const height = Math.min(760, Math.max(560, Math.round((window.outerHeight || 760) * 0.85)))
+  const left = Math.max(0, (window.screenX || 0) + 48)
+  const top = Math.max(0, (window.screenY || 0) + 40)
+  const features = `popup=yes,resizable=yes,scrollbars=yes,width=${width},height=${height},left=${left},top=${top}`
+  const url = '/apps?view=' + encodeURIComponent(view.viewId) + '#ticket=' + ticket
+  let popup = null
+  try { popup = window.open(url, 'longe-view-' + view.viewId, features) } catch { popup = null }
+  if (!popup) {
+    await api('views/' + encodeURIComponent(view.viewId) + '/close', { reason: 'popup_blocked' }).catch(() => {})
+    if (!silent) notice('系统阻止了打开新窗口。原视图和未保存的内容已保留。', true)
+    return false
+  }
+  try { popup.focus() } catch { /* ignore */ }
+  return true
+}
+function detachPage(page) {
+  if (!page || page.expired) return
+  el('pagesMenu').hidePopover()
+  if (page === homePage() && page.selected) {
+    const ws = page.sessions?.find(r => r.session === page.selected)?.workspace || ''
+    return detachView({ appKey: page.key, objectKind: 'session', objectId: page.selected, workspace: ws })
+  }
+  return detachView({ appKey: page.key, objectKind: 'application', objectId: page.key })
+}
+function tabFor(page, showDetach = false) {
   const tab = node('div',null,'place')
   const name = pageName(page)
   tab.classList.toggle('selected',active===page)
@@ -1099,7 +1155,10 @@ function tabFor(page) {
     select.append(icon('beside'))
     select.setAttribute('aria-label',name+'，在辅助栏')
   }
-  tab.append(select,namedIcon('close','关闭'+name+'的页面',() => requestClose(page)))
+  tab.append(select)
+  if (showDetach && !page.expired && !connection.ended)
+    tab.append(namedIcon('detach','在新窗口打开'+page.name,() => detachPage(page)))
+  tab.append(namedIcon('close','关闭'+name+'的页面',() => requestClose(page)))
   return tab
 }
 function railButton(app,side=false) {
@@ -1133,6 +1192,13 @@ function renderPages() {
   el('sideHead').hidden = !workspace.side
   el('sideChoices').hidden = !workspace.side || !!side
   el('pickSide').hidden = !side || !choices.length
+  el('detachSide').hidden = !side || side.expired || connection.ended
+  const canDetach = !!active && !active.expired && !connection.ended
+  const detachBtn = el('detachWindow')
+  detachBtn.hidden = !hasPages || connection.ended
+  detachBtn.disabled = !canDetach
+  detachBtn.classList.toggle('slotReserved', hasPages && !connection.ended && !canDetach)
+  detachBtn.setAttribute('aria-hidden', String(!canDetach))
   el('promote').hidden = !side
   const promotion = active?'交换位置':'移到主区'
   el('promote').textContent = promotion
@@ -1167,8 +1233,8 @@ function renderPages() {
     return line
   }))
   const previous=transitions.anchor()
-  opened.replaceChildren(...[...pages].map(tabFor))
-  el('pageList').replaceChildren(...[...pages].map(tabFor))
+  opened.replaceChildren(...[...pages].map(p => tabFor(p,false)))
+  el('pageList').replaceChildren(...[...pages].map(p => tabFor(p,true)))
   workspace.pagesChanged()
   syncChrome()
   transitions.show(active?.pane || el(current),side?.pane,previous)
@@ -1226,8 +1292,8 @@ async function openApp(app,side=false,startNew=false) {
   const outdated = () => seq!==(side ? sideRequest:navigationId)
   const existing = () => [...pages].find(p=>!p.expired && p.key===app.key &&
     p.generation===app.installation.generation)
-  const present = existing()
-  if (present) return activate(present,side)
+  const shown = existing()
+  if (shown) return activate(shown,side)
   let payload
   try { payload = await api('open/'+app.key) }
   catch (error) { if (!outdated()) throw error;return }
@@ -1254,6 +1320,16 @@ async function openApp(app,side=false,startNew=false) {
   const nonce = nextId()
   const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner }
   pages.add(target)
+  // T-32. The same centre as the composer's picker opens, without any conversation.
+  target.configure = payload.capabilities.includes('models@1') ? () => {
+    if (target.expired || document.querySelector('dialog[open]')) return
+    return present({view:'models',owner:target,pageName:target.name,
+      call:(method,args={})=>api('authority',{key:target.key,generation:target.generation,token:payload.token,operation:method,input:args})})
+      .finally(() => {
+        target.port?.postMessage({selection:{action:'refresh'}})
+        changes.postMessage('sessions')
+      })
+  } : null
   // R-7. The owner credential, the application token and the choice of target stay in Host.
   // No message can substitute a URL, an identity, another generation or a management command.
   target.bind = event => {
@@ -1281,7 +1357,7 @@ async function openApp(app,side=false,startNew=false) {
       if (operation==='service' || operation==='authority') {
         // Input events do not cross a frame boundary. Settle the rail when
         // the workbench starts work; initial reads and polling are not edits.
-        if (target===homePage() && !['list','snapshot','pending'].includes(data.text)) season.settle()
+        if (target===homePage() && !['list','snapshot','pending','files','find'].includes(data.text)) season.settle()
         try { reply({value:await scoped(target,payload,data)}) }
         catch(e) { reply({error:e.code || 'DENIED'}) }
         return
@@ -1302,6 +1378,11 @@ async function openApp(app,side=false,startNew=false) {
     else {
       syncChrome()
       if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences})
+      if (target.pendingSelection) {
+        const pendingSelection = target.pendingSelection
+        delete target.pendingSelection
+        target.port.postMessage({ selection: pendingSelection })
+      }
     }
   }
   window.addEventListener('message',target.bind)
@@ -1317,6 +1398,14 @@ el('pickSide').onclick = () => {
   el('sideChoices').querySelector('button')?.focus()
 }
 el('promote').onclick = () => { if (companion) activate(companion) }
+el('detachWindow').onclick = () => { if (active && !active.expired) detachPage(active).catch(report) }
+el('detachSide').onclick = () => { if (companion && !companion.expired) detachPage(companion).catch(report) }
+window.addEventListener('longe:detach-help', event => {
+  const { topic = 'cover', gap = null, done } = event.detail || {}
+  detachView({ appKey: 'host:tutorial', objectKind: 'tutorial', objectId: topic, gap, silent: true })
+    .then(ok => done?.(ok))
+    .catch(err => done?.(false, message(err.code)))
+})
 el('pagesMenu').addEventListener('toggle',() => {
   if (el('pagesMenu').matches(':popover-open'))
     el('pageList').querySelector('.placeName')?.focus()
@@ -1354,9 +1443,11 @@ async function launchHome() {
   if (snapshot.home?.action==='open' && app && !connection.unavailable) await openApp(app)
 }
 async function start() {
+  const params = new URLSearchParams(location.search)
   const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket')
-  const home=new URLSearchParams(location.search).has('home')
-  if (ticket !== null) history.replaceState(null,'',home?'/apps?home':'/apps')
+  const viewId = params.get('view')
+  const home = params.has('home')
+  if (ticket !== null) history.replaceState(null,'',viewId ? '/apps?view=' + encodeURIComponent(viewId) : home ? '/apps?home' : '/apps')
   // An unavailable error catalogue must not prevent the launcher opening its page.
   try { errors = await (await fetch('/errors.json',{cache:'no-store',credentials:'omit'})).json() }
   catch { errors = {} }
@@ -1365,6 +1456,18 @@ async function start() {
     sessionStorage.setItem(credential,token)
   } else token = sessionStorage.getItem(credential)
   if (!token) throw failure('UNAUTHORIZED')
+  if (viewId) {
+    await startDetachedWindow({
+      viewId, api, getToken: () => token, message, failure, applicationDocument,
+      present, dismissAuthority, changes,
+      getDark: () => dark,
+      setDark(next) {
+        dark = !!next
+        try { localStorage.setItem('longe:dark', String(dark)) } catch { /* Window only. */ }
+      }
+    })
+    return
+  }
   const previous = sessionStorage.getItem(pendingKey)
   if (previous) {
     try {
@@ -1460,8 +1563,28 @@ function autoRefresh(changed=false) {
 }
 window.addEventListener('focus',() => autoRefresh())
 window.addEventListener('online',() => { if (connection.unavailable) autoRefresh() })
+async function reattachView(view) {
+  if (!view || connection.ended) return
+  try { window.focus() } catch { /* ignore */ }
+  if (view.objectKind === 'tutorial') {
+    window.dispatchEvent(new CustomEvent('longe:open-help', {
+      detail: { topic: view.objectId || 'cover', gap: view.gap ?? null, standalone: false }
+    }))
+    return
+  }
+  await refresh()
+  const app = snapshot?.applications.find(a => a.key === view.appKey && activeEntry(a))
+  if (!app) return
+  await openApp(app)
+  if (['session', 'tools', 'review'].includes(view.objectKind)) {
+    const page = homePage()
+    if (page?.port) page.port.postMessage({ selection: { action: 'open', session: view.objectId } })
+    else if (page) page.pendingSelection = { action: 'open', session: view.objectId }
+  }
+}
 changes.onmessage = event => {
   if (connection.ended) return
+  if (event.data?.type === 'reattach') { reattachView(event.data.view).catch(report); return }
   if (event.data==='preferences') { readPreferences();return }
   if (event.data==='rail') { readRail();return }
   if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }

@@ -1,4 +1,4 @@
-// S-37, S-38, R-21. Progress and questions inside a running task. An answer only
+// S-44, S-38, R-27. Progress and questions inside a running task. An answer only
 // continues the conversation. Plans and documents still need the Host's own page.
 const todoNames={pending:'待办',in_progress:'进行中',completed:'已完成',cancelled:'已取消'}
 let asked=null

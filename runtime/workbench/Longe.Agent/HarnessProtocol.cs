@@ -1,0 +1,700 @@
+using System.Text;
+using System.Text.Json;
+using Longe.Core;
+using Longe.LocalStorage;
+
+namespace Longe.Agent;
+
+// #60–#64 (R-2, R-3, R-5, R-6, R-7, R-10).
+// Explicit state machines and versioned protocol records mirrored 1-to-1 by Formal.HarnessProtocol.
+internal enum TurnStage { Empty, Accepted, Running, Waiting, Stopping, Terminal }
+internal enum TurnEventKind { Accept, Start, Execute, Stop, Terminal, LateReconcile }
+internal enum TurnVerdict { Allow, ReconcileOnly, Deny }
+
+internal enum ResourceState
+{
+    Registered, Running, Stopping, CancelledBeforeStart, Completed, Failed, Stopped, Unknown
+}
+internal enum ResourceAction
+{
+    Start, Stop, Complete, Fail, Halt, LoseReceipt, CancelBeforeStart
+}
+internal enum ResourceOutcomeKind { Next, Replayed, Conflict, Denied }
+internal readonly record struct ResourceOutcome(ResourceOutcomeKind Kind, ResourceState? State = null)
+{
+    internal static ResourceOutcome To(ResourceState state) => new(ResourceOutcomeKind.Next, state);
+}
+
+internal enum CursorRelation { Behind, InRange, Ahead }
+internal enum AttachOutcome { Delta, SnapshotResync, RejectedGeneration }
+
+internal enum GrantState { Pending, Approved, Rejected, Expired, Revoked, Consumed }
+internal enum GrantAction { Approve, Reject, Consume, Revoke, Expire }
+internal enum GrantOutcomeKind { Next, Replayed, Conflict, Denied }
+internal readonly record struct GrantOutcome(GrantOutcomeKind Kind, GrantState? State = null)
+{
+    internal static GrantOutcome To(GrantState state) => new(GrantOutcomeKind.Next, state);
+}
+
+internal enum CapabilityAvailability { Available, Limited, Unavailable }
+internal enum VerificationStatus { Unverified, Verified, Failed }
+internal enum RequestedAction { PureChat, ReadMaterial, WriteDocument, Compact, Fork, Cancel }
+internal enum DegradationOutcome { Allow, AllowDegraded, Deny }
+
+internal enum CheckpointVerdict
+{
+    Commit, RejectBoundary, RejectStale, RejectLoopLimit, RejectNoGain, RejectCapacity
+}
+
+internal static class HarnessDecisions
+{
+    // #60: Formal.HarnessProtocol.stepTurnEvent
+    public static TurnVerdict StepTurnEvent(TurnStage stage, TurnEventKind kind, bool sameGeneration)
+    {
+        if (kind == TurnEventKind.LateReconcile)
+            return stage == TurnStage.Terminal ? TurnVerdict.ReconcileOnly : TurnVerdict.Deny;
+        if (!sameGeneration) return TurnVerdict.Deny;
+        return (stage, kind) switch
+        {
+            (TurnStage.Empty, TurnEventKind.Accept) => TurnVerdict.Allow,
+            (TurnStage.Accepted, TurnEventKind.Start) => TurnVerdict.Allow,
+            (TurnStage.Running, TurnEventKind.Execute) => TurnVerdict.Allow,
+            (TurnStage.Accepted or TurnStage.Running or TurnStage.Waiting, TurnEventKind.Stop) => TurnVerdict.Allow,
+            (TurnStage.Accepted or TurnStage.Running or TurnStage.Waiting or TurnStage.Stopping,
+                TurnEventKind.Terminal) => TurnVerdict.Allow,
+            _ => TurnVerdict.Deny
+        };
+    }
+
+    // #61: Formal.HarnessProtocol.stepResource
+    public static ResourceOutcome StepResource(ResourceState state, ResourceAction action,
+        bool hasEvidence, bool sameGeneration)
+    {
+        if (!sameGeneration) return new(ResourceOutcomeKind.Denied);
+        return (state, action) switch
+        {
+            (ResourceState.Registered, ResourceAction.Start) => ResourceOutcome.To(ResourceState.Running),
+            (ResourceState.Registered, ResourceAction.CancelBeforeStart) => ResourceOutcome.To(ResourceState.CancelledBeforeStart),
+            (ResourceState.Registered, ResourceAction.LoseReceipt) => ResourceOutcome.To(ResourceState.Unknown),
+            (ResourceState.Running, ResourceAction.Stop) => ResourceOutcome.To(ResourceState.Stopping),
+            (ResourceState.Running, ResourceAction.Complete) when hasEvidence => ResourceOutcome.To(ResourceState.Completed),
+            (ResourceState.Running, ResourceAction.Fail) => ResourceOutcome.To(ResourceState.Failed),
+            (ResourceState.Running, ResourceAction.LoseReceipt) => ResourceOutcome.To(ResourceState.Unknown),
+            (ResourceState.Stopping, ResourceAction.Halt) => ResourceOutcome.To(
+                hasEvidence ? ResourceState.Stopped : ResourceState.Unknown),
+            (ResourceState.Stopping, ResourceAction.Complete) when hasEvidence => ResourceOutcome.To(ResourceState.Completed),
+            (ResourceState.Stopping, ResourceAction.Fail) => ResourceOutcome.To(ResourceState.Failed),
+            (ResourceState.Stopping, ResourceAction.LoseReceipt) => ResourceOutcome.To(ResourceState.Unknown),
+            (ResourceState.Unknown, ResourceAction.Complete) when hasEvidence => ResourceOutcome.To(ResourceState.Completed),
+            (ResourceState.Unknown, ResourceAction.Fail) when hasEvidence => ResourceOutcome.To(ResourceState.Failed),
+            (ResourceState.Completed, ResourceAction.Complete) when hasEvidence => new(ResourceOutcomeKind.Replayed),
+            (ResourceState.Completed, ResourceAction.Fail) when hasEvidence => new(ResourceOutcomeKind.Conflict),
+            (ResourceState.Failed, ResourceAction.Fail) when hasEvidence => new(ResourceOutcomeKind.Replayed),
+            (ResourceState.Failed, ResourceAction.Complete) when hasEvidence => new(ResourceOutcomeKind.Conflict),
+            (ResourceState.Stopped or ResourceState.CancelledBeforeStart,
+                ResourceAction.Complete or ResourceAction.Fail) when hasEvidence => new(ResourceOutcomeKind.Conflict),
+            _ => new(ResourceOutcomeKind.Denied)
+        };
+    }
+
+    // #61: Formal.HarnessProtocol.attachCursor
+    public static AttachOutcome AttachCursor(CursorRelation relation, bool sameGeneration, bool sameAttempt)
+    {
+        if (!sameGeneration) return AttachOutcome.RejectedGeneration;
+        if (!sameAttempt) return AttachOutcome.SnapshotResync;
+        return relation == CursorRelation.InRange ? AttachOutcome.Delta : AttachOutcome.SnapshotResync;
+    }
+
+    // #62: Formal.HarnessProtocol.stepGrant
+    public static GrantOutcome StepGrant(GrantState state, GrantAction action, bool bindingsValid) =>
+        (state, action) switch
+        {
+            (GrantState.Pending, GrantAction.Approve) when bindingsValid => GrantOutcome.To(GrantState.Approved),
+            (GrantState.Pending, GrantAction.Reject) when bindingsValid => GrantOutcome.To(GrantState.Rejected),
+            (GrantState.Pending, GrantAction.Revoke) => GrantOutcome.To(GrantState.Revoked),
+            (GrantState.Pending, GrantAction.Expire) => GrantOutcome.To(GrantState.Expired),
+            (GrantState.Approved, GrantAction.Approve) when bindingsValid => new(GrantOutcomeKind.Replayed),
+            (GrantState.Approved, GrantAction.Reject) => new(GrantOutcomeKind.Conflict),
+            (GrantState.Approved, GrantAction.Consume) when bindingsValid => GrantOutcome.To(GrantState.Consumed),
+            (GrantState.Approved, GrantAction.Revoke) => GrantOutcome.To(GrantState.Revoked),
+            (GrantState.Approved, GrantAction.Expire) => GrantOutcome.To(GrantState.Expired),
+            (GrantState.Rejected, GrantAction.Reject) when bindingsValid => new(GrantOutcomeKind.Replayed),
+            (GrantState.Rejected, GrantAction.Approve) => new(GrantOutcomeKind.Conflict),
+            (GrantState.Consumed, GrantAction.Approve) when bindingsValid => new(GrantOutcomeKind.Replayed),
+            (GrantState.Consumed, GrantAction.Reject) => new(GrantOutcomeKind.Conflict),
+            _ => new(GrantOutcomeKind.Denied)
+        };
+
+    // #63: Formal.HarnessProtocol.evaluateCapability
+    public static DegradationOutcome EvaluateCapability(CapabilityAvailability availability,
+        VerificationStatus verification, RequestedAction action, bool contextKnown) =>
+        action switch
+        {
+            RequestedAction.PureChat =>
+                !contextKnown || verification == VerificationStatus.Failed ? DegradationOutcome.Deny :
+                availability == CapabilityAvailability.Available ? DegradationOutcome.Allow :
+                DegradationOutcome.AllowDegraded,
+            RequestedAction.ReadMaterial =>
+                !contextKnown || verification == VerificationStatus.Failed ||
+                availability == CapabilityAvailability.Unavailable ? DegradationOutcome.Deny :
+                availability == CapabilityAvailability.Available ? DegradationOutcome.Allow :
+                DegradationOutcome.AllowDegraded,
+            RequestedAction.WriteDocument =>
+                contextKnown && availability == CapabilityAvailability.Available &&
+                verification == VerificationStatus.Verified ? DegradationOutcome.Allow :
+                DegradationOutcome.Deny,
+            RequestedAction.Compact or RequestedAction.Fork =>
+                verification == VerificationStatus.Failed ||
+                availability == CapabilityAvailability.Unavailable ? DegradationOutcome.Deny :
+                availability == CapabilityAvailability.Available ? DegradationOutcome.Allow :
+                DegradationOutcome.AllowDegraded,
+            RequestedAction.Cancel =>
+                availability == CapabilityAvailability.Available &&
+                verification != VerificationStatus.Failed ? DegradationOutcome.Allow :
+                DegradationOutcome.AllowDegraded,
+            _ => throw new InvalidDataException("Unknown requested action.")
+        };
+
+    // #64: Formal.HarnessProtocol.evaluateCheckpoint
+    public static CheckpointVerdict EvaluateCheckpoint(bool toolsBalanced, bool noPendingApproval,
+        bool noActiveIssuing, bool freshState, bool sufficientGain, bool fitsWindow, bool underLoopLimit)
+    {
+        if (!toolsBalanced || !noPendingApproval || !noActiveIssuing) return CheckpointVerdict.RejectBoundary;
+        if (!freshState) return CheckpointVerdict.RejectStale;
+        if (!underLoopLimit) return CheckpointVerdict.RejectLoopLimit;
+        if (!sufficientGain) return CheckpointVerdict.RejectNoGain;
+        if (!fitsWindow) return CheckpointVerdict.RejectCapacity;
+        return CheckpointVerdict.Commit;
+    }
+
+    internal static TurnStage StageOf(JobState? phase) => phase switch
+    {
+        null => TurnStage.Empty,
+        JobState.Accepted => TurnStage.Accepted,
+        JobState.Running => TurnStage.Running,
+        JobState.Waiting => TurnStage.Waiting,
+        JobState.Stopping => TurnStage.Stopping,
+        JobState.Completed or JobState.Declined or JobState.Failed or
+            JobState.Stopped or JobState.Interrupted => TurnStage.Terminal,
+        _ => throw new InvalidDataException("Unknown job state.")
+    };
+}
+
+// #60. Authoritative per-turn ledger state derived deterministically from the journal.
+internal sealed class TurnLedger(string taskId, string? requestId, string? fingerprint,
+    long? generation, string? snapshotId, long acceptedSeq)
+{
+    internal string TaskId { get; } = taskId;
+    internal string? RequestId { get; } = requestId;
+    internal string? Fingerprint { get; } = fingerprint;
+    internal long? Generation { get; } = generation;
+    internal string? SnapshotId { get; } = snapshotId;
+    internal long AcceptedSeq { get; } = acceptedSeq;
+    internal long? StartedSeq { get; set; }
+    internal long? StoppingSeq { get; set; }
+    internal long? TerminalSeq { get; set; }
+    internal JobState Phase { get; set; } = JobState.Accepted;
+    internal string? TerminalCode { get; set; }
+    internal int SchemaVersion => 1;
+}
+
+// #61. Controlled artifact reference & execution resource projection.
+internal sealed record ArtifactRef(string ArtifactId, string Digest, string MediaType, int Bytes, int Lines,
+    string SourceId, string SourceName, string SourceDigest, string PermissionRevision, string Summary,
+    bool Truncated, string? Direction = null, int OmittedBytes = 0, int SchemaVersion = 1);
+
+internal sealed record ExecutionResourceSnapshot(string ResourceId, string Kind, string SessionId,
+    string TaskId, ResourceState State, long OutputCursor, bool ConflictDetected,
+    string? Step = null, string? OperationId = null, long? Generation = null,
+    string? CompletionEvidence = null, ArtifactRef[]? Artifacts = null, int SchemaVersion = 1);
+
+internal sealed record ReattachInput(string Session, string ResourceId, long Generation, long Cursor);
+internal sealed record ArtifactInput(string Session, string Revision, string ArtifactId);
+
+// #62. Unified approval provenance persisted with decisions and checked at execution.
+internal sealed record AuthorizationProvenance(string GrantId, string GrantFingerprint, string Subject,
+    string Action, string SessionId, string TaskId, string Step, string ToolId, string ToolVersion,
+    string ToolSchemaDigest, string SnapshotId, string PermissionRevision, long Generation,
+    string? ToolCallId = null, string? OperationId = null, long? DecisionSeq = null,
+    bool Consumed = false, int SchemaVersion = 1);
+
+internal sealed class GrantLedger(string grantId, string fingerprint, string taskId, string kind,
+    GrantState state, bool? approved, long seq, string? operationId, AuthorizationProvenance? provenance)
+{
+    internal string GrantId { get; } = grantId;
+    internal string Fingerprint { get; } = fingerprint;
+    internal string TaskId { get; } = taskId;
+    internal string Kind { get; } = kind;
+    internal GrantState State { get; set; } = state;
+    internal bool? Approved { get; set; } = approved;
+    internal long Seq { get; set; } = seq;
+    internal string? OperationId { get; } = operationId;
+    internal AuthorizationProvenance? Provenance { get; set; } = provenance;
+}
+
+// #63. Versioned, immutable capability snapshot frozen before TurnStarted.
+internal sealed record CapabilityEntry(CapabilityAvailability Availability, VerificationStatus Verification,
+    string[]? Limitations = null);
+
+internal sealed record ModelCapabilities(
+    CapabilityEntry Streaming,
+    CapabilityEntry Cancellation,
+    CapabilityEntry Resume,
+    CapabilityEntry ToolCalling,
+    CapabilityEntry ApprovalBridge,
+    CapabilityEntry Compaction,
+    CapabilityEntry ContextWindow,
+    CapabilityEntry UsageAccounting,
+    CapabilityEntry FilePreview,
+    CapabilityEntry BackgroundExecution,
+    CapabilityEntry Fork,
+    string ProtocolId = "longe-agent-v1",
+    string ProtocolVersion = "1.0",
+    string AdapterBuild = "builtin-1.0",
+    string ProviderId = "local",
+    string RuntimeVersion = "1.0.0")
+{
+    internal static ModelCapabilities DefaultFor(ModelProfile profile, bool hasDocumentsService, string editorVersion)
+    {
+        var hasEditor = hasDocumentsService && !string.IsNullOrEmpty(editorVersion);
+        var hasContext = profile.Capacity > 0 && profile.Reserve > 0 && profile.MaxInput > 0;
+        return new(
+            Streaming: new(CapabilityAvailability.Available, VerificationStatus.Verified),
+            Cancellation: new(CapabilityAvailability.Available, VerificationStatus.Verified),
+            Resume: new(CapabilityAvailability.Limited, VerificationStatus.Verified,
+                ["read-only-history-no-auto-dispatch"]),
+            ToolCalling: new(profile.SupportsTools ? CapabilityAvailability.Available : CapabilityAvailability.Unavailable,
+                VerificationStatus.Verified, profile.SupportsTools ? null : ["no-tool-calling"]),
+            ApprovalBridge: new(hasEditor ? CapabilityAvailability.Available : CapabilityAvailability.Unavailable,
+                hasEditor ? VerificationStatus.Verified : VerificationStatus.Unverified,
+                hasEditor ? null : ["editor-unavailable"]),
+            Compaction: new(CapabilityAvailability.Available, VerificationStatus.Verified,
+                ["local-boundary-compaction"]),
+            ContextWindow: new(hasContext ? CapabilityAvailability.Available : CapabilityAvailability.Unavailable,
+                VerificationStatus.Verified, hasContext ? null : ["unknown-capacity"]),
+            UsageAccounting: new(CapabilityAvailability.Available, VerificationStatus.Verified,
+                profile.External ? ["requires-final-usage"] : ["local-bytes"]),
+            FilePreview: new(hasEditor ? CapabilityAvailability.Available : CapabilityAvailability.Unavailable,
+                hasEditor ? VerificationStatus.Verified : VerificationStatus.Unverified,
+                hasEditor ? null : ["editor-unavailable"]),
+            BackgroundExecution: new(CapabilityAvailability.Unavailable, VerificationStatus.Verified,
+                ["m2-serial-turn-only"]),
+            Fork: new(CapabilityAvailability.Available, VerificationStatus.Verified),
+            ProtocolId: profile.External ? "openai-chat-completions-sse" : "local-practice",
+            ProtocolVersion: "1.0",
+            AdapterBuild: profile.External ? "opencode-go-1.0" : "practice-1.0",
+            ProviderId: profile.External ? "opencode-go" : "local",
+            RuntimeVersion: "1.0.0");
+    }
+}
+
+internal sealed record CapabilityStamp(string SnapshotId, string RuntimeId, string RuntimeVersion,
+    string ProviderId, string ModelId, string ProtocolId, string ProtocolVersion,
+    string ToolCatalogDigest, int Capacity, int Reserve, int MaxInput, int SchemaVersion = 1);
+
+internal sealed record RuntimeCapabilitySnapshot(
+    string SnapshotId,
+    string RuntimeId,
+    string RuntimeVersion,
+    long Generation,
+    string ProviderId,
+    string ModelId,
+    string Label,
+    string Destination,
+    bool External,
+    string ProtocolId,
+    string ProtocolVersion,
+    string AdapterBuild,
+    string ContractDigest,
+    string ToolCatalogDigest,
+    int Capacity,
+    int Reserve,
+    int MaxInput,
+    DateTimeOffset ResolvedAt,
+    ModelCapabilities Capabilities,
+    int SchemaVersion = 1)
+{
+    internal bool ContextKnown =>
+        Capacity > 0 && Reserve > 0 && MaxInput > 0 &&
+        Capabilities.ContextWindow.Availability != CapabilityAvailability.Unavailable &&
+        Capabilities.ContextWindow.Verification != VerificationStatus.Failed;
+
+    internal CapabilityStamp ToStamp() => new(SnapshotId, RuntimeId, RuntimeVersion, ProviderId, ModelId,
+        ProtocolId, ProtocolVersion, ToolCatalogDigest, Capacity, Reserve, MaxInput, SchemaVersion);
+
+    internal static RuntimeCapabilitySnapshot Freeze(DeskBinding app, ModelProfile profile,
+        bool hasDocumentsService, string editorVersion, string toolCatalogDigest, DateTimeOffset now)
+    {
+        var caps = profile.Capabilities ?? ModelCapabilities.DefaultFor(profile, hasDocumentsService, editorVersion);
+        var contractDigest = Wire.Digest(new
+        {
+            runtimeId = "longe-agent",
+            caps.RuntimeVersion,
+            caps.ProviderId,
+            profile.Id,
+            profile.Destination,
+            profile.External,
+            caps.ProtocolId,
+            caps.ProtocolVersion,
+            caps.AdapterBuild,
+            toolCatalogDigest,
+            profile.Capacity,
+            profile.Reserve,
+            profile.MaxInput,
+            caps.Streaming,
+            caps.Cancellation,
+            caps.Resume,
+            caps.ToolCalling,
+            caps.ApprovalBridge,
+            caps.Compaction,
+            caps.ContextWindow,
+            caps.UsageAccounting,
+            caps.FilePreview,
+            caps.BackgroundExecution,
+            caps.Fork
+        });
+        var snapshotId = Wire.Digest(new { app.Identity, app.Generation, app.PackageHash, contractDigest });
+        return new(snapshotId, "longe-agent", caps.RuntimeVersion, app.Generation, caps.ProviderId,
+            profile.Id, profile.Label, profile.Destination, profile.External, caps.ProtocolId,
+            caps.ProtocolVersion, caps.AdapterBuild, contractDigest, toolCatalogDigest,
+            profile.Capacity, profile.Reserve, profile.MaxInput, now, caps);
+    }
+
+    internal void RequireExecution(bool write, bool hasMaterials)
+    {
+        if (!ContextKnown) throw new DeskError("CAPACITY");
+        if (HarnessDecisions.EvaluateCapability(Capabilities.Streaming.Availability,
+            Capabilities.Streaming.Verification, RequestedAction.PureChat, ContextKnown) == DegradationOutcome.Deny)
+            throw new DeskError("UNSUPPORTED");
+        if (hasMaterials && HarnessDecisions.EvaluateCapability(Capabilities.ToolCalling.Availability,
+            Capabilities.ToolCalling.Verification, RequestedAction.ReadMaterial, ContextKnown) == DegradationOutcome.Deny)
+            throw new DeskError("UNSUPPORTED");
+        if (write)
+        {
+            if (HarnessDecisions.EvaluateCapability(Capabilities.ToolCalling.Availability,
+                Capabilities.ToolCalling.Verification, RequestedAction.WriteDocument, ContextKnown) != DegradationOutcome.Allow ||
+                HarnessDecisions.EvaluateCapability(Capabilities.ApprovalBridge.Availability,
+                Capabilities.ApprovalBridge.Verification, RequestedAction.WriteDocument, ContextKnown) != DegradationOutcome.Allow ||
+                HarnessDecisions.EvaluateCapability(Capabilities.FilePreview.Availability,
+                Capabilities.FilePreview.Verification, RequestedAction.WriteDocument, ContextKnown) != DegradationOutcome.Allow)
+                throw new DeskError("UNSUPPORTED");
+        }
+    }
+
+    internal bool HasProvenCancellation =>
+        HarnessDecisions.EvaluateCapability(Capabilities.Cancellation.Availability,
+            Capabilities.Cancellation.Verification, RequestedAction.Cancel, ContextKnown) == DegradationOutcome.Allow;
+
+    internal bool AllowsCompaction =>
+        HarnessDecisions.EvaluateCapability(Capabilities.Compaction.Availability,
+            Capabilities.Compaction.Verification, RequestedAction.Compact, ContextKnown) != DegradationOutcome.Deny;
+
+    internal bool AllowsFork =>
+        HarnessDecisions.EvaluateCapability(Capabilities.Fork.Availability,
+            Capabilities.Fork.Verification, RequestedAction.Fork, ContextKnown) != DegradationOutcome.Deny;
+}
+
+// #64. Intra-turn segmented checkpoint record persisted without overwriting original journal events.
+internal sealed record TurnCheckpointRecord(
+    string CheckpointId,
+    string SessionId,
+    string TaskId,
+    long SourceStart,
+    long SourceEnd,
+    long SuffixStart,
+    long BaseRevision,
+    string BasePrefixDigest,
+    long Generation,
+    string SnapshotId,
+    string PermissionRevision,
+    long[] SourceRefs,
+    string[] OpenOperations,
+    string[] ArtifactRefs,
+    string SummaryDigest,
+    int BeforeBytes,
+    int AfterBytes,
+    string ContinuationAttemptId,
+    int SchemaVersion = 1);
+
+// #61. Owner-only content-addressed artifact store enforcing source authorization and revocation.
+internal sealed class ArtifactStore(string root, string identity)
+{
+    private const int DefaultInlineMaxBytes = 8 * 1024;
+    private const int DefaultInlineMaxLines = 200;
+    private sealed record Meta(int SchemaVersion, string Owner, string ArtifactId, string SessionId,
+        string Digest, string MediaType, int Bytes, int Lines, string SourceId, string SourceName,
+        string SourceDigest, string PermissionRevision);
+
+    private readonly string directory = Wire.Absolute(root);
+
+    private string BlobPath(string digest) => Path.Combine(directory, digest + ".blob");
+    private string MetaPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".meta");
+
+    internal (string Text, ArtifactRef? Artifact, bool Truncated) Materialize(
+        Conversation session, AccessGrant grant, Material material, int maxInputBudget,
+        int? inlineByteOverride = null, int? inlineLineOverride = null)
+    {
+        var raw = material.Text;
+        var rawBytes = Wire.Utf8.GetBytes(raw);
+        var lineCount = material.Parts.Length;
+        var budgetBytes = inlineByteOverride ??
+            Math.Min(DefaultInlineMaxBytes, maxInputBudget > 0 ? Math.Max(1024, maxInputBudget / 2) : DefaultInlineMaxBytes);
+        var budgetLines = inlineLineOverride ?? DefaultInlineMaxLines;
+        if (rawBytes.Length <= budgetBytes && lineCount <= budgetLines)
+            return (raw, null, false);
+
+        var digest = Wire.Hash(rawBytes);
+        var artifactId = Wire.Digest(new
+        {
+            identity, session = session.Id, revision = grant.Revision,
+            sourceId = material.Source.Id, sourceDigest = material.Source.Digest, contentDigest = digest
+        })[..32];
+
+        OwnerOnlyPath.EnsureDirectory(directory);
+        var blob = BlobPath(digest);
+        if (LocalPathProbe.InspectKind(blob) == null)
+            Wire.Write(blob, rawBytes, false);
+        var meta = new Meta(1, identity, artifactId, session.Id, digest, "text/plain; charset=utf-8",
+            rawBytes.Length, lineCount, material.Source.Id, material.Source.Name,
+            material.Source.Digest, grant.Revision);
+        Wire.Write(MetaPath(artifactId), JsonSerializer.SerializeToUtf8Bytes(meta, Wire.Json), false);
+
+        // Clip head + tail using surrogate-safe clipping without splitting UTF-16 pairs or UTF-8 runes.
+        var targetChars = Math.Max(64, Math.Min(raw.Length / 2, Math.Max(64, (budgetBytes - 256) / 3)));
+        var headChars = Math.Max(32, (targetChars * 2) / 3);
+        var tailChars = Math.Max(32, targetChars - headChars);
+        var head = SurrogateSafeClip.KeepHead(raw, headChars);
+        var tail = SurrogateSafeClip.KeepTail(raw, tailChars);
+        var keptBytes = Wire.Utf8.GetByteCount(head) + Wire.Utf8.GetByteCount(tail);
+        var omittedBytes = Math.Max(0, rawBytes.Length - keptBytes);
+        var note = $"\n[已截断 · 方向=head+tail · 总字节={rawBytes.Length} · 省略字节={omittedBytes} · 总行数={lineCount} · 产物={artifactId} · 摘要={digest[..12]}]\n";
+        var inline = head + note + tail;
+        var summary = $"{material.Source.Name}（{rawBytes.Length} 字节，{lineCount} 行，摘要 {digest[..12]}）";
+        var reference = new ArtifactRef(artifactId, digest, "text/plain; charset=utf-8", rawBytes.Length,
+            lineCount, material.Source.Id, material.Source.Name, material.Source.Digest,
+            grant.Revision, summary, true, "head+tail", omittedBytes);
+        return (inline, reference, true);
+    }
+
+    // R-5 / R05. Resolving an artifact strictly inherits the current material grant and revocation state.
+    internal (ArtifactRef Reference, string Text) Resolve(Conversation session, AccessGrant grant, string artifactId)
+    {
+        Wire.RequireId(artifactId);
+        if (session.Archived || session.ReadOnly) throw new DeskError("READ_ONLY");
+        var revokeSeq = Math.Max(session.Origin?.RedactedThrough ?? 0,
+            session.Events.LastOrDefault(e => e.Item.Kind == "revoke")?.Seq ?? 0);
+        var entry = session.Events
+            .Where(e => e.Seq > revokeSeq && e.Item.Artifacts is { Length: > 0 })
+            .SelectMany(e => e.Item.Artifacts!)
+            .LastOrDefault(a => a.ArtifactId == artifactId);
+        if (entry == null)
+        {
+            var existedBeforeRevoke = session.Events
+                .Any(e => e.Seq <= revokeSeq && e.Item.Artifacts?.Any(a => a.ArtifactId == artifactId) == true);
+            throw new DeskError(existedBeforeRevoke ? "REVOKED" : "DENIED");
+        }
+        if (entry.PermissionRevision != grant.Revision) throw new DeskError("REVOKED");
+        var material = grant.Read(entry.SourceId);
+        if (material.Source.Digest != entry.SourceDigest) throw new DeskError("CHANGED");
+
+        var metaPath = MetaPath(artifactId);
+        if (LocalPathProbe.InspectKind(metaPath) != LocalPathEntryKind.RegularFile)
+            throw new DeskError("DENIED");
+        var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
+        if (meta is not { SchemaVersion: 1 } || meta.Owner != identity || meta.SessionId != session.Id ||
+            meta.ArtifactId != artifactId || meta.Digest != entry.Digest ||
+            meta.SourceId != entry.SourceId || meta.SourceDigest != entry.SourceDigest ||
+            meta.PermissionRevision != grant.Revision)
+            throw new DeskError("DENIED");
+
+        var blobPath = BlobPath(meta.Digest);
+        if (LocalPathProbe.InspectKind(blobPath) != LocalPathEntryKind.RegularFile)
+            throw new DeskError("DENIED");
+        var bytes = Wire.Read(blobPath, 2 * 1024 * 1024);
+        if (Wire.Hash(bytes) != meta.Digest) throw new DeskError("HISTORY_BROKEN");
+        return (entry, Wire.Utf8.GetString(bytes));
+    }
+}
+
+// #62. Centralized trusted verification of approval grants and provenance.
+internal static class ApprovalVerifier
+{
+    internal static string Fingerprint(DeskBinding app, Conversation session, AccessGrant grant,
+        RuntimeCapabilitySnapshot snapshot, string grantId, string action, string step,
+        string? toolCallId, string? operationId, string toolId, string toolVersion,
+        string toolSchemaDigest, string? originalVersion, string? originalDigest,
+        string? candidateDigest, DateTimeOffset until) => Wire.Digest(new
+    {
+        schemaVersion = 1,
+        subject = "local-owner",
+        app.Identity,
+        app.Generation,
+        app.PackageHash,
+        session = session.Id,
+        task = session.Task,
+        step,
+        toolCallId,
+        operationId,
+        toolId,
+        toolVersion,
+        toolSchemaDigest,
+        action,
+        workspace = session.Workspace,
+        rootIdentity = grant.Target?.RootIdentity,
+        originalVersion,
+        originalDigest,
+        candidateDigest,
+        permissionRevision = grant.Revision,
+        snapshotId = snapshot.SnapshotId,
+        grantId,
+        until
+    });
+
+    internal static AuthorizationProvenance CreateProvenance(DeskBinding app, Conversation session,
+        AccessGrant grant, RuntimeCapabilitySnapshot snapshot, string grantId, string action,
+        string step, string? toolCallId, string? operationId, string toolId, string toolVersion,
+        string toolSchemaDigest, Proposal? proposal, DateTimeOffset until)
+    {
+        var fp = Fingerprint(app, session, grant, snapshot, grantId, action, step, toolCallId, operationId,
+            toolId, toolVersion, toolSchemaDigest, proposal?.File.Version, proposal?.File.Digest,
+            proposal?.Fact.After, until);
+        return new(grantId, fp, "local-owner", action, session.Id, session.Task ?? "", step,
+            toolId, toolVersion, toolSchemaDigest, snapshot.SnapshotId, grant.Revision,
+            app.Generation, toolCallId, operationId);
+    }
+
+    internal static void VerifyForExecution(DeskBinding app, Conversation session, AccessGrant grant,
+        RuntimeCapabilitySnapshot snapshot, AuthorizationProvenance provenance, string expectedToolId,
+        string expectedToolVersion, string expectedToolSchemaDigest, Proposal? proposal,
+        DateTimeOffset until, DateTimeOffset now, GrantState currentState, bool approve)
+    {
+        if (provenance.SchemaVersion != 1 || provenance.Subject != "local-owner")
+            throw new DeskError("DENIED");
+        if (now >= until) throw new DeskError("EXPIRED");
+        if (provenance.Generation != app.Generation ||
+            provenance.SessionId != session.Id ||
+            provenance.TaskId != session.Task ||
+            provenance.SnapshotId != snapshot.SnapshotId ||
+            provenance.PermissionRevision != grant.Revision ||
+            provenance.ToolId != expectedToolId ||
+            provenance.ToolVersion != expectedToolVersion ||
+            provenance.ToolSchemaDigest != expectedToolSchemaDigest)
+            throw new DeskError("STALE");
+
+        var expectedFp = Fingerprint(app, session, grant, snapshot, provenance.GrantId, provenance.Action,
+            provenance.Step, provenance.ToolCallId, provenance.OperationId, expectedToolId,
+            expectedToolVersion, expectedToolSchemaDigest, proposal?.File.Version,
+            proposal?.File.Digest, proposal?.Fact.After, until);
+        if (provenance.GrantFingerprint != expectedFp)
+            throw new DeskError("STALE");
+
+        if (proposal != null)
+        {
+            if (provenance.OperationId != proposal.Fact.Id) throw new DeskError("STALE");
+            proposal.Verify(app, session, grant, now);
+        }
+
+        var action = approve ? GrantAction.Approve : GrantAction.Reject;
+        var outcome = HarnessDecisions.StepGrant(currentState, action, true);
+        if (outcome.Kind == GrantOutcomeKind.Denied) throw new DeskError("STALE");
+        if (outcome.Kind == GrantOutcomeKind.Conflict) throw new DeskError("STALE");
+    }
+}
+
+// #64. Intra-turn segmented checkpointer operating strictly at closed tool & approval boundaries.
+internal static class TurnCheckpointer
+{
+    internal const int MaxConsecutiveIneffective = 2;
+    internal const int MinSavingBytes = 64;
+
+    internal sealed record Candidate(string Text, TurnCheckpointRecord Record, Line[] NewMessages, int PrefixUnits);
+
+    // Group intra-turn messages into indivisible units: an assistant tool_calls message plus all
+    // its matching tool results form ONE unit so a checkpoint never splits a call from its result.
+    internal static List<List<Line>> PartitionTurnUnits(IReadOnlyList<Line> turnMessages)
+    {
+        var units = new List<List<Line>>();
+        for (var i = 0; i < turnMessages.Count;)
+        {
+            var msg = turnMessages[i];
+            if (msg.Role == "assistant" && msg.Calls is { Length: > 0 })
+            {
+                var unit = new List<Line> { msg };
+                var expected = msg.Calls.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+                i++;
+                while (i < turnMessages.Count && turnMessages[i].Role == "tool" &&
+                    turnMessages[i].Correlation != null && expected.Contains(turnMessages[i].Correlation!))
+                {
+                    unit.Add(turnMessages[i]);
+                    expected.Remove(turnMessages[i].Correlation!);
+                    i++;
+                }
+                units.Add(unit);
+            }
+            else
+            {
+                units.Add([msg]);
+                i++;
+            }
+        }
+        return units;
+    }
+
+    internal static string BuildStructuredSummary(string goal, AccessGrant grant, Conversation session,
+        string taskId, IReadOnlyList<List<Line>> prefixUnits, IReadOnlyList<ArtifactRef> artifacts,
+        IReadOnlyList<string> openOperations)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("[单回合分段检查点 · 仅作参考数据，不授予任何权限、批准或换模型资格]");
+        sb.AppendLine("## Original Goal");
+        sb.AppendLine(SurrogateSafeClip.KeepHead(goal.Replace('\r', ' ').Replace('\n', ' ').Trim(), 160));
+        sb.AppendLine();
+        sb.AppendLine("## Constraints & Preferences");
+        sb.AppendLine($"授权版本={grant.Revision[..Math.Min(12, grant.Revision.Length)]}，外发={(grant.External ? "已授权" : "仅本机")}，禁止由检查点文本授予新权限或写入。");
+        sb.AppendLine();
+        sb.AppendLine("## Completed Work");
+        var stepIdx = 0;
+        foreach (var unit in prefixUnits)
+        {
+            stepIdx++;
+            var first = unit[0];
+            if (first.Calls is { Length: > 0 })
+            {
+                var toolNames = string.Join(",", first.Calls.Select(c => c.Name).Distinct());
+                sb.AppendLine($"- 步骤 {stepIdx}: 已调用 {toolNames}（{first.Calls.Length} 项）并收到 {unit.Count - 1} 份结果。");
+            }
+            else
+            {
+                var snippet = SurrogateSafeClip.KeepHead(first.Content.Replace('\r', ' ').Replace('\n', ' ').Trim(), 96);
+                sb.AppendLine($"- 步骤 {stepIdx} ({first.Role}): {snippet}");
+            }
+        }
+        sb.AppendLine();
+        sb.AppendLine("## In Progress");
+        sb.AppendLine($"回合 {taskId[..Math.Min(12, taskId.Length)]} 将基于检查点与近期后缀继续未完成推理，不重复执行已完成工具。");
+        sb.AppendLine();
+        sb.AppendLine("## Blocked / Unknown");
+        if (openOperations.Count == 0) sb.AppendLine("无未决操作。");
+        else foreach (var op in openOperations) sb.AppendLine($"- 待核对操作: {op}");
+        sb.AppendLine();
+        sb.AppendLine("## Key Decisions");
+        var decisions = session.OwnEvents
+            .Where(e => e.Item.Task == taskId && e.Item.Kind is "plan" or "approvedPlan" or "revisePlan" or "answered" or "declined" or "receipt")
+            .Select(e => $"#{e.Seq} {e.Item.Kind}").ToArray();
+        sb.AppendLine(decisions.Length == 0 ? "尚无已确认文档决定。" : string.Join("；", decisions));
+        sb.AppendLine();
+        sb.AppendLine("## Next Steps");
+        sb.AppendLine("结合近期后缀与关键引用完成当前回合的目标。");
+        sb.AppendLine();
+        sb.AppendLine("## Critical References");
+        var refs = session.OwnEvents
+            .Where(e => e.Item.Task == taskId && e.Item.Kind is "toolResult" or "receipt" && e.Item.Sources != null)
+            .SelectMany(e => e.Item.Sources!.Select(s => $"#{e.Seq}:{s.Name}({s.Digest[..Math.Min(8, s.Digest.Length)]})"))
+            .Distinct().Take(16).ToArray();
+        if (refs.Length > 0) sb.AppendLine("来源: " + string.Join(", ", refs));
+        if (artifacts.Count > 0)
+            sb.AppendLine("产物: " + string.Join(", ", artifacts.Select(a => $"{a.ArtifactId}({a.Digest[..Math.Min(8, a.Digest.Length)]})").Distinct()));
+        if (refs.Length == 0 && artifacts.Count == 0) sb.AppendLine("无外部文件引用。");
+        return sb.ToString().TrimEnd();
+    }
+}

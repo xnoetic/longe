@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Longe.Agent;
 
-// R-21, D-33. Two tools that touch no file and grant nothing. The to-do list is a public note
+// R-27, D-33. Two tools that touch no file and grant nothing. The to-do list is a public note
 // of progress. A question collects information, and its answer never counts as an approval.
 internal sealed record TodoItem(string Text,string Status);
 internal sealed record AskOption(string Label,string? Detail=null);

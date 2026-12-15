@@ -1,0 +1,537 @@
+// M3 #48, Host S-10, Workbench R-15. Standalone OS window controller for detached views.
+// Explicit phase machine: attaching -> active -> (closed | revoked). First terminal reason wins.
+// Never persists user drafts, message text, paths or credentials in browser storage.
+const el = id => document.getElementById(id)
+const kindLabels = {
+  application: '应用',
+  session: '会话',
+  tools: '工具与轨迹',
+  review: '待审操作',
+  tutorial: '教程'
+}
+const taskPhases = {
+  accepted: '已受理',
+  running: '运行中',
+  waiting: '等待决定',
+  stopping: '停止中',
+  completed: '已完成',
+  declined: '未采纳',
+  failed: '执行失败',
+  stopped: '已终止',
+  interrupted: '已中断'
+}
+const eventLabels = {
+  accepted: '任务与来源',
+  running: '开始执行',
+  grant: '授权范围',
+  revoke: '已撤回授权',
+  access: '访问模式',
+  actionReview: '待批准操作',
+  actionApproved: '已批准操作',
+  actionDenied: '已拒绝操作',
+  modelIntent: '准备模型请求',
+  dispatch: '发出请求',
+  settled: '用量',
+  tool: '工具请求',
+  toolStarted: '开始读取',
+  toolResult: '材料来源',
+  toolInterrupted: '读取已中断',
+  plan: '待确认计划',
+  approvedPlan: '已接受计划',
+  revisePlan: '要求修改计划',
+  question: '向用户提问',
+  answered: '用户已回答',
+  retry: '重试或切换',
+  turnCheckpoint: '分段检查点',
+  review: '文档提案',
+  confirmed: '已记录文档决定',
+  approved: '已批准',
+  intent: '准备写入',
+  issuing: '提交文档',
+  published: '已发布文档',
+  receipt: '发布回执',
+  declined: '未采纳',
+  answer: '完成回复',
+  stopping: '停止中',
+  stopped: '已终止',
+  failed: '执行失败',
+  interrupt: '执行中断'
+}
+
+function node(tag, text, cls) {
+  const item = document.createElement(tag)
+  if (text != null) item.textContent = text
+  if (cls) item.className = cls
+  return item
+}
+
+function currentHelpState() {
+  const reader = el('helpReader')
+  const topic = reader?.dataset.view === 'intro' ? 'cover' :
+    (reader?.querySelector('#helpReading article:not([hidden])')?.id?.slice('guide'.length).toLowerCase() || 'start')
+  const pressed = reader?.querySelector('#guideLesson [data-gap][aria-pressed="true"]')
+  const gap = (topic === 'lesson' || topic === 'terms') && pressed ? Number(pressed.dataset.gap) : null
+  return { topic, gap }
+}
+
+export async function startDetachedWindow({
+  viewId, api, getToken, message, failure, applicationDocument, present, dismissAuthority, changes, getDark, setDark
+}) {
+  const root = el('layout')
+  root.classList.add('detachedWindow')
+  el('gate').hidden = true
+  root.hidden = false
+  for (const id of ['rail', 'navGrip', 'sideGrip', 'sideHead', 'sideChoices', 'workbar', 'desk', 'horizon', 'terrain', 'leaveFocus'])
+    el(id).hidden = true
+  el('detachedBar').hidden = false
+
+  // Explicit single state variable matching Formal.Views.ViewPhase.
+  let phase = 'attaching'
+  let view = null
+  let payload = null
+  let port = null
+  let bindHandler = null
+  let pollTimer = null
+  let autoReviewOpened = false
+  const ownerToken = {}
+
+  function applyTheme() {
+    const dark = getDark()
+    root.classList.toggle('dark', dark)
+    const btn = el('detachedTheme')
+    const label = dark ? '切换浅色模式' : '切换深色模式'
+    btn.title = label
+    btn.setAttribute('aria-label', label)
+    btn.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon')
+    if (port && phase === 'active' && view?.objectKind === 'session')
+      port.postMessage({ preferences: { chrome: 0, theme: dark ? 'dark' : 'light' } })
+  }
+  el('detachedTheme').onclick = () => { setDark(!getDark()); applyTheme() }
+  applyTheme()
+
+  function showBanner(text) {
+    const banner = el('detachedBanner')
+    banner.textContent = text
+    banner.hidden = !text
+  }
+
+  function updateIdentity(v, projectName = null, sessionTitle = null) {
+    el('detachedTitle').textContent = v.objectKind === 'tutorial' ? '帮助与教程' : v.appName
+    el('detachedKind').textContent = kindLabels[v.objectKind] || v.objectKind
+    const scope = el('detachedScope')
+    const scopeText = projectName ? projectName : (v.workspace ? '工作区 ' + v.workspace.slice(0, 6) : '')
+    scope.textContent = scopeText
+    scope.hidden = !scopeText
+    const gen = el('detachedGen')
+    gen.textContent = v.generation > 0 ? '第 ' + v.generation + ' 代' : ''
+    gen.hidden = !(v.generation > 0)
+    const parts = []
+    if (scopeText) parts.push(scopeText)
+    if (sessionTitle) parts.push(sessionTitle)
+    else parts.push(v.objectKind === 'tutorial' ? '帮助与教程' : v.appName)
+    parts.push(kindLabels[v.objectKind] || '独立窗口')
+    document.title = parts.join(' · ') + ' · Longe Host'
+  }
+
+  function cleanup() {
+    clearInterval(pollTimer)
+    pollTimer = null
+    dismissAuthority(ownerToken)
+    if (bindHandler) {
+      window.removeEventListener('message', bindHandler)
+      bindHandler = null
+    }
+    if (port) {
+      try { port.close() } catch { /* already closed */ }
+      port = null
+    }
+    window.removeEventListener('focus', onFocus)
+    changes.onmessage = null
+  }
+
+  function revoke(reasonText) {
+    if (phase === 'revoked' || phase === 'closed') return
+    phase = 'revoked'
+    dismissAuthority(ownerToken)
+    clearInterval(pollTimer)
+    pollTimer = null
+    if (port) {
+      try { port.postMessage({ stopped: true }) } catch { /* already closed */ }
+      try { port.close() } catch { /* already closed */ }
+      port = null
+    }
+    el('reattachView').disabled = true
+    showBanner(reasonText)
+    for (const btn of el('detachedInspector').querySelectorAll('button')) btn.disabled = true
+  }
+
+  function sendCloseKeepalive(reason) {
+    const token = getToken()
+    if (!token) return
+    try {
+      fetch('/api/views/' + encodeURIComponent(viewId) + '/close', {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'omit',
+        headers: {
+          'X-Longe-Client': 'ui',
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ reason })
+      }).catch(() => {})
+    } catch { /* unload best-effort */ }
+  }
+
+  async function closeAndExit(reason, reattach) {
+    if (reattach && view && phase === 'active') {
+      const target = {
+        appKey: view.appKey,
+        objectKind: view.objectKind,
+        objectId: view.objectId,
+        workspace: view.workspace,
+        gap: view.gap
+      }
+      if (view.objectKind === 'tutorial') {
+        const live = currentHelpState()
+        target.objectId = live.topic
+        target.gap = live.gap
+      }
+      changes.postMessage({ type: 'reattach', view: target })
+    }
+    const wasActive = phase === 'active' || phase === 'attaching'
+    if (wasActive) phase = 'closed'
+    cleanup()
+    if (wasActive) await api('views/' + encodeURIComponent(viewId) + '/close', { reason }).catch(() => {})
+    window.close()
+  }
+
+  el('reattachView').onclick = () => closeAndExit('reattached', true)
+  el('closeView').onclick = () => closeAndExit('window_closed', false)
+  window.addEventListener('pagehide', () => {
+    const shouldClose = phase === 'active' || phase === 'attaching'
+    if (shouldClose) phase = 'closed'
+    cleanup()
+    if (shouldClose) sendCloseKeepalive('window_closed')
+  }, { once: true })
+
+  async function verifyLiveGeneration() {
+    if (phase !== 'active' || !view || view.objectKind === 'tutorial') return true
+    try {
+      const state = await api('state')
+      const app = state.applications.find(a => a.key === view.appKey)
+      if (!app || !app.running || app.installation.state !== 'active' || app.installation.generation !== view.generation) {
+        revoke('应用已停止或版本已改变。当前独立窗口的权限已撤销，迟到操作不会生效。未保存的内容仍可复制，请回到主窗口重新打开。')
+        return false
+      }
+      return true
+    } catch (error) {
+      if (error.code === 'UNAUTHORIZED') {
+        revoke('宿主连接已结束。请复制未保存的内容后重新打开。')
+        return false
+      }
+      return true
+    }
+  }
+
+  async function serviceCall(path, operation, input) {
+    if (phase !== 'active' || !payload) throw failure('DENIED')
+    return api(path, { key: view.appKey, generation: view.generation, token: payload.token, operation, input })
+  }
+
+  async function renderInspector() {
+    if (phase !== 'active' || !view || !payload) return
+    const container = el('detachedInspector')
+    let s
+    try {
+      s = await serviceCall('service', 'snapshot', { session: view.objectId, after: 0 })
+    } catch (error) {
+      if (error.code === 'DENIED' || error.code === 'STALE') {
+        revoke('应用已停止或版本已改变。当前独立窗口的权限已撤销，迟到操作不会生效。')
+        return
+      }
+      showBanner(message(error.code))
+      return
+    }
+    if (phase !== 'active') return
+    const projectLabel = s.tutorial ? '练习项目' : (s.project || null)
+    updateIdentity(view, projectLabel, s.title || '会话')
+
+    const header = node('section', null, 'inspectorSummary')
+    const meta = node('div', null, 'inspectorMeta')
+    const phaseName = s.orphan ? '上次执行已中断' : (taskPhases[s.phase] || '空闲')
+    const facts = node('div', null, 'inspectorFacts')
+    for (const part of [
+      projectLabel || (s.workspace ? '工作区 ' + s.workspace.slice(0, 6) : '未关联项目'),
+      '状态：' + phaseName,
+      s.label ? '模型：' + s.label : '',
+      s.task ? '任务 ' + s.task.slice(0, 8) : ''
+    ].filter(Boolean)) {
+      facts.append(node('span', part, 'inspectorFact'))
+    }
+    meta.append(
+      node('h2', s.title || '新会话'),
+      facts,
+      node('p', '关闭此独立窗口只解除订阅，不会停止任务或停用应用。', 'inspectorHint')
+    )
+    const controls = node('div', null, 'inspectorControls')
+    const refreshBtn = node('button', '刷新状态', 'secondary')
+    refreshBtn.type = 'button'
+    refreshBtn.onclick = () => renderInspector()
+    controls.append(refreshBtn)
+
+    if ((s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
+      const reviewBtn = node('button', s.pending === 'plan' ? '审阅计划' : s.pending === 'action' ? '审阅操作' : '审阅文档修改', 'primary')
+      reviewBtn.type = 'button'
+      reviewBtn.onclick = () => openTrustedReview(s)
+      controls.append(reviewBtn)
+    } else if (s.pending === 'question' && s.task) {
+      meta.append(node('p', '当前任务正在等待回答，请在会话窗口中回复。', 'inspectorHint'))
+    }
+    if (s.busy && s.task && s.phase !== 'stopping') {
+      const stopBtn = node('button', '请求停止任务', 'secondary remove')
+      stopBtn.type = 'button'
+      stopBtn.onclick = async () => {
+        stopBtn.disabled = true
+        try {
+          await serviceCall('service', 'stop', { session: view.objectId, task: s.task })
+          changes.postMessage('sessions')
+          await renderInspector()
+        } catch (error) {
+          showBanner(message(error.code))
+        }
+      }
+      controls.append(stopBtn)
+    }
+    header.append(meta, controls)
+
+    const events = (s.history || []).filter(entry => eventLabels[entry.item?.kind])
+    const ledger = node('section', null, 'inspectorLedger')
+    ledger.append(node('h3', '任务、工具与审批记录（共 ' + events.length + ' 条）'))
+    if (!events.length) {
+      ledger.append(node('p', '当前会话暂无工具调用或待审操作。', 'inspectorEmpty'))
+    } else {
+      const list = node('ol', null, 'inspectorList')
+      for (const entry of events) {
+        const item = entry.item
+        const li = node('li', null, 'inspectorRow')
+        const head = node('div', null, 'inspectorRowHead')
+        head.append(...[
+          node('span', '#' + entry.seq, 'mono'),
+          node('strong', eventLabels[item.kind]),
+          item.step ? node('span', item.step, 'mono muted') : null,
+          item.code ? node('span', item.code, 'viewChip') : null
+        ].filter(Boolean))
+        li.append(head)
+        if (item.text) li.append(node('p', item.text))
+        if (item.document) {
+          li.append(node('p', '文档目标：' + item.document.target + ' · 状态：' + item.document.state + ' · 操作号 ' + item.document.id, 'mono'))
+        }
+        if (item.usage) {
+          li.append(node('p', '用量：输入 ' + item.usage.input + ' / 输出 ' + item.usage.output, 'mono'))
+        }
+        list.append(li)
+      }
+      ledger.append(list)
+    }
+    container.replaceChildren(header, ledger)
+
+    if (s.busy && !pollTimer) pollTimer = setInterval(() => { renderInspector() }, 450)
+    else if (!s.busy && pollTimer) { clearInterval(pollTimer); pollTimer = null }
+
+    if (view.objectKind === 'review' && !autoReviewOpened && (s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
+      autoReviewOpened = true
+      openTrustedReview(s)
+    }
+  }
+
+  async function openTrustedReview(s) {
+    if (phase !== 'active' || !s?.pending || !s?.task) return
+    const ok = await present({
+      owner: ownerToken,
+      view: 'review',
+      session: view.objectId,
+      task: s.task,
+      pageName: view.appName + ' · 独立窗口',
+      snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: view.objectId, after }),
+      call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
+    })
+    if (phase === 'active') {
+      if (ok) changes.postMessage('sessions')
+      await renderInspector()
+    }
+  }
+
+  function onFocus() {
+    if (phase !== 'active') return
+    verifyLiveGeneration().then(live => {
+      if (live && (view?.objectKind === 'tools' || view?.objectKind === 'review')) renderInspector()
+    })
+  }
+  window.addEventListener('focus', onFocus)
+  changes.onmessage = event => {
+    if (phase !== 'active') return
+    if (event.data === 'sessions') {
+      if (view?.objectKind === 'session' && port) port.postMessage({ selection: { action: 'refresh' } })
+      else if (view?.objectKind === 'tools' || view?.objectKind === 'review') renderInspector()
+      return
+    }
+    if (event.data === 'changed') verifyLiveGeneration()
+  }
+
+  // Step 1: Attach to Host view registration (pending -> active).
+  try {
+    view = await api('views/' + encodeURIComponent(viewId) + '/attach', {})
+  } catch (error) {
+    let info = null
+    try { info = await api('views/' + encodeURIComponent(viewId)) } catch { /* unknown id */ }
+    if (info) updateIdentity(info)
+    phase = info?.phase === 'revoked' ? 'revoked' : 'closed'
+    el('reattachView').disabled = true
+    showBanner(info?.phase === 'revoked'
+      ? '应用已停止或版本已改变，旧视图已撤销且不能复活。请从主窗口重新打开。'
+      : message(error.code || 'NO_VIEW'))
+    return
+  }
+
+  phase = 'active'
+  updateIdentity(view)
+
+  let prefs = { revision: 0, showTutorial: false }
+  try { prefs = await api('preferences') } catch { /* defaults */ }
+  document.documentElement.dataset.tutorial = String(!!prefs.showTutorial)
+  window.dispatchEvent(new CustomEvent('longe:preferences', { detail: prefs }))
+
+  // Step 2: Mount the detached view surface according to its verified objectKind.
+  if (view.objectKind === 'tutorial') {
+    el('surface').hidden = true
+    el('detachedInspector').hidden = true
+    window.dispatchEvent(new CustomEvent('longe:open-help', {
+      detail: { topic: view.objectId, gap: view.gap, standalone: true }
+    }))
+    return
+  }
+
+  try {
+    payload = await api('open/' + view.appKey)
+  } catch (error) {
+    revoke('应用已停止或版本已改变。当前独立窗口无法连接，请回到主窗口核对。')
+    return
+  }
+  if (payload.generation !== view.generation) {
+    revoke('应用版本已改变（第 ' + view.generation + ' 代已失效）。请回到主窗口重新打开。')
+    return
+  }
+
+  if (view.objectKind === 'tools' || view.objectKind === 'review') {
+    el('surface').hidden = true
+    el('detachedInspector').hidden = false
+    await renderInspector()
+    return
+  }
+
+  // Application or Session detached iframe view.
+  el('detachedInspector').hidden = true
+  el('surface').hidden = false
+  const frame = node('iframe')
+  frame.setAttribute('sandbox', 'allow-scripts')
+  frame.referrerPolicy = 'no-referrer'
+  frame.title = view.appName
+  const pane = node('section', null, 'appPane')
+  pane.id = 'detached-pane'
+  pane.dataset.slot = 'main'
+  pane.setAttribute('aria-label', view.appName)
+  const nonce = crypto.randomUUID().replaceAll('-', '')
+
+  bindHandler = event => {
+    if (phase !== 'active' || port || event.source !== frame.contentWindow ||
+      event.origin !== 'null' || event.data?.hello !== nonce) return
+    window.removeEventListener('message', bindHandler)
+    bindHandler = null
+    const channel = new MessageChannel()
+    port = channel.port1
+    port.onmessage = async ({ data }) => {
+      if (phase !== 'active') return
+      if (data?.blank === true) return
+      if (!Number.isSafeInteger(data?.id)) return
+      const reply = result => { if (phase === 'active' && port) port.postMessage({ id: data.id, ...result }) }
+      const operation = data.operation
+      if (operation === 'service' || operation === 'authority') {
+        if (!payload.capabilities.includes('sessions@1')) return reply({ error: 'DENIED' })
+        const op = data.text, input = data.revision
+        const sessionId = input?.session
+        const valid = typeof sessionId === 'string' && /^[a-f0-9]{32}$/.test(sessionId)
+        if (operation === 'authority') {
+          if (!valid || document.querySelector('dialog[open]') ||
+              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export'].includes(op))
+            return reply({ error: 'DENIED' })
+          const r = frame.getBoundingClientRect()
+          const at = input.anchor
+          const anchor = at && ['left', 'top', 'right', 'bottom'].every(k => Number.isFinite(at[k]))
+            ? {
+                left: Math.max(r.left, Math.min(r.right, r.left + at.left)),
+                right: Math.max(r.left, Math.min(r.right, r.left + at.right)),
+                top: Math.max(r.top, Math.min(r.bottom, r.top + at.top)),
+                bottom: Math.max(r.top, Math.min(r.bottom, r.top + at.bottom))
+              }
+            : null
+          try {
+            const value = await present({
+              owner: ownerToken,
+              view: op,
+              session: sessionId,
+              task: input.task,
+              material: input.material,
+              anchor,
+              pageName: view.appName + ' · 独立窗口',
+              snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: sessionId, after }),
+              call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
+            })
+            if (phase === 'active' && !['export', 'material', 'file'].includes(op)) changes.postMessage('sessions')
+            reply({ value })
+          } catch (error) { reply({ error: error.code || 'DENIED' }) }
+          return
+        }
+        if (!valid && !['list', 'search', 'skills'].includes(op)) return reply({ error: 'DENIED' })
+        if (op === 'pending') return reply({ value: null })
+        if (!['list', 'search', 'organize', 'fork', 'reference', 'create', 'snapshot', 'draft', 'attach', 'detach', 'attachment', 'lookup',
+          'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'skills', 'files', 'find'].includes(op)) return reply({ error: 'DENIED' })
+        try {
+          const value = await serviceCall('service', op, input)
+          if (phase === 'active' && op === 'snapshot' && sessionId === view.objectId) {
+            updateIdentity(view, value.tutorial ? '练习项目' : (value.project || null), value.title || '会话')
+          }
+          if (phase === 'active' && ['create', 'draft', 'attach', 'detach', 'submit', 'fork', 'organize', 'stop', 'answer'].includes(op))
+            changes.postMessage('sessions')
+          reply({ value })
+        } catch (error) {
+          if (error.code === 'DENIED' || error.code === 'STALE') verifyLiveGeneration()
+          reply({ error: error.code || 'DENIED' })
+        }
+        return
+      }
+      if (!['data.read', 'data.write'].includes(operation)) return reply({ error: 'DENIED' })
+      const edit = operation === 'data.write'
+        ? { text: data.text, revision: data.revision, generation: view.generation }
+        : null
+      if (edit && (typeof edit.text !== 'string' || edit.text.length > 24000 || !Number.isSafeInteger(edit.revision)))
+        return reply({ error: 'BAD_INPUT' })
+      try {
+        const value = await api('call', { key: view.appKey, generation: view.generation, token: payload.token, operation, edit })
+        reply({ value })
+      } catch (error) {
+        if (error.code === 'DENIED' || error.code === 'STALE') verifyLiveGeneration()
+        reply({ error: error.code || 'DENIED' })
+      }
+    }
+    frame.contentWindow.postMessage({ bind: nonce }, '*', [channel.port2])
+    if (view.objectKind === 'session') {
+      port.postMessage({ preferences: { chrome: 0, theme: getDark() ? 'dark' : 'light', showTutorial: !!prefs.showTutorial } })
+      port.postMessage({ selection: { action: 'open', session: view.objectId } })
+    }
+  }
+  window.addEventListener('message', bindHandler)
+  frame.srcdoc = applicationDocument(payload.html, nonce, false, false, view.objectKind === 'session')
+  pane.append(frame)
+  el('surface').replaceChildren(pane)
+}

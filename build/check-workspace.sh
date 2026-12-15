@@ -11,6 +11,7 @@ node --test --test-reporter=junit --test-reporter-destination="$report/lg.xml" t
 }
 python3 build/check-results.py lg.xml
 python3 build/check-docs.py
+python3 -B build/check-typography.py
 (
   cd docs-site
   npm ci --prefer-offline --ignore-scripts --no-audit --no-fund

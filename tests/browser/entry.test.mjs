@@ -182,6 +182,16 @@ async function library(page) {
   await page.locator('#openApps').click()
   await page.locator('#manage').click()
 }
+// A newly attached sandbox can paint before headless Chrome routes the pointer into it.
+// A click in that gap lands on the Host's iframe element and is lost.
+async function routed(page,target) {
+  for(let i=0;;i++){
+    await target.hover({position:{x:4+i%2,y:4}})
+    if(await target.evaluate(el=>el.matches(':hover')))return
+    assert.ok(i<100,'The application frame never received the pointer')
+    await page.waitForTimeout(50)
+  }
+}
 async function writeNote(page,body) {
   const entry = await openNote(page)
   await entry.fill(body)
@@ -317,6 +327,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
     ['allow-scripts','allow-scripts'])
   await frame(page).getByText('已打开',{exact:true}).waitFor()
   await frame(page).getByLabel('新待办').fill('一件独立的事')
+  await routed(page,frame(page).getByRole('button',{name:'添加'}))
   await frame(page).getByRole('button',{name:'添加'}).click()
   await frame(page).getByText('已保存',{exact:true}).waitFor()
   await sizes(page,'application',[390,320])

@@ -57,9 +57,10 @@ internal sealed class BuiltinServices : IApplicationServices
         }
     }
 
-    // D-27. Known public development fixture fingerprints through c478020. Export only.
+    // D-27. Known public development fixture fingerprints published on main. Export only.
     // No application code, editor capability or grants are carried to the new identity.
     public bool Retired(string identity)=>identity is
+        "ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943" or
         "ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd" or
         "ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5" or
         "ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102" or
@@ -68,7 +69,14 @@ internal sealed class BuiltinServices : IApplicationServices
         "ai.longe.workbench@739b347a1538a718b006580f24fed3a2579af84ea080b367fe50bef055f8f808" or
         "ai.longe.workbench@06f274a135baa1ddbb07d3e7739b7eb47a04809965b51e81dd236645a8c2f7a6" or
         "ai.longe.workbench@f23900c4c9aa1fe328c9a29c2f2a612592ff788cb059893b2aa0d1157e939277" or
-        "ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943";
+        "ai.longe.workbench@5abaa60304f77f7fec6619ec89b0fe7969c11f44158ccb8b63dddd15c1c2da57" or
+        "ai.longe.workbench@38a3b94713df6714d686e580c5510d60d8d9d4dc3239fb5ebefc851a1a078926" or
+        "ai.longe.workbench@07eca7b6a0da8f33a5aef35d182a8813198f6a4d06862c67e56a0c57cf1950cc" or
+        "ai.longe.workbench@fb2c38aa273190ef759499d7b12f211759348173038884dbb3b2ef8b76a03441" or
+        "ai.longe.workbench@271c5438b8b7bf383097bd95a32621db7c9f148734660c6cc3215a3fbdb1249f" or
+        "ai.longe.workbench@7b6cb0979eeede805c64ad232baf29d01e8d99e90d995589ae0d7d5409bb7a3b" or
+        "ai.longe.workbench@4be83d6e75e549f8d2a4afaee01b95378fbdc3c84b74ed2589da18a971581f8a" or
+        "ai.longe.workbench@a9d4e292f2288f049e0ef9cd96ee0595aca922fa63ab1c4fc97349dfbe525f0a";
 
     public string? Export(AppOwner owner)=>AgentDesk.Export(owner.Store,owner.Identity);
     public IScopedServices Bind(ServiceBinding binding)=>new Scope(new AgentDesk(new DeskBinding(binding.Owner.Identity,

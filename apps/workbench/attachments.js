@@ -8,7 +8,7 @@ let adding=[],fileTurn=0,dragDepth=0
 const draftFiles=()=>state?.attachments||[]
 const isImage=f=>f.type!=='text/plain'
 const byteLabel=n=>n<1024?n+' B':n<1024*1024?Math.round(n/1024)+' KB':(n/1024/1024).toFixed(1)+' MB'
-const canAttach=()=>!!state&&!aborted&&!opening&&!sending&&!presenting&&!pending&&!conflict&&!state.readOnly
+const canAttach=()=>!!state&&!aborted&&!opening&&!starting&&!sending&&!presenting&&!pending&&!conflict&&!state.readOnly
 // A model that has not been chosen yet cannot refuse anything.
 const imageRefused=()=>!!state?.model&&!state.images&&draftFiles().some(isImage)
 
@@ -197,10 +197,10 @@ async function moveFiles(from){
   }
   let at=from.version
   for(const file of from.files)at=(await call('detach',{session:from.session,version:at,id:file.id})).draftVersion
-  renderFiles()
+  renderAttachments()
   return at
 }
-function resetFiles(){if(adding.length)toast('未添加完的附件没有保留');fileTurn++;adding=[];renderFiles.stamp=null}
+function resetFiles(){if(adding.length)toast('未添加完的附件没有保留');fileTurn++;adding=[];renderAttachments.stamp=null}
 // A snapshot requested before the last change must not bring an older list back.
 function keepFiles(next,prior){
   if(next.session===prior?.session&&next.draftVersion<prior.draftVersion){
@@ -240,14 +240,14 @@ function fileCard(file,{large=false,remove=false}={}){
   const from=session,note=fileNotes.get(file.id)
   const card=node('div',null,'file'+(large&&isImage(file)?' large':''))
   card.dataset.file=file.id
-  const open=button('',()=>openFile(file,from),'fileOpen')
+  const open=button('',()=>openAttachment(file,from),'fileOpen')
   const face=node('span',null,'fileFace')
   open.title=(isImage(file)?'查看原图 · ':'查看内容 · ')+file.name+(note?' · '+note:'')
   open.setAttribute('aria-label',(isImage(file)?'查看原图 ':'查看内容 ')+file.name+'，'+byteLabel(file.size))
   const facts=node('span',null,'fileFacts')
   facts.append(node('b',file.name),node('small',byteLabel(file.size)+(remove&&note?' · 已处理':'')))
   open.append(face,facts)
-  open.onclick=e=>{e.stopPropagation();guard(()=>openFile(file,from))()}
+  open.onclick=e=>{e.stopPropagation();guard(()=>openAttachment(file,from))()}
   card.append(open)
   if(isImage(file)){
     face.append(symbol('image'))
@@ -267,12 +267,12 @@ function fileList(files,large){
   list.append(...files.map(f=>fileCard(f,{large})))
   return list
 }
-function renderFiles(){
+function renderAttachments(){
   const rail=$('fileRail'),files=draftFiles(),warn=$('fileNote')
   const stamp=[session,canAttach(),...files.map(f=>f.id+fileNotes.has(f.id)),'+',...adding.map(a=>a.id)].join()
   warn.hidden=!imageRefused()
-  if(stamp===renderFiles.stamp)return
-  renderFiles.stamp=stamp
+  if(stamp===renderAttachments.stamp)return
+  renderAttachments.stamp=stamp
   const grew=files.length+adding.length>rail.childElementCount,left=rail.scrollLeft
   rail.hidden=!files.length&&!adding.length
   rail.replaceChildren(...files.map(f=>fileCard(f,{remove:canAttach()})),...adding.filter(a=>!files.some(f=>f.id===a.id)).map(a=>{
@@ -283,7 +283,7 @@ function renderFiles(){
   }))
   rail.scrollLeft=grew?rail.scrollWidth:left
 }
-async function openFile(file,from=session){
+async function openAttachment(file,from=session){
   const body=$('viewerBody'),box=$('viewer')
   $('viewerName').textContent=file.name
   $('viewerSize').textContent=byteLabel(file.size)

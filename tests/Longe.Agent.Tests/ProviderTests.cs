@@ -228,8 +228,7 @@ public sealed class ProviderTests
         public async ValueTask DisposeAsync()
         {
             Hold.TrySetResult(true);
-            server.Stop();
-            server.Close();
+            try { server.Close(); } catch (HttpListenerException) { }
             await loop;
         }
     }

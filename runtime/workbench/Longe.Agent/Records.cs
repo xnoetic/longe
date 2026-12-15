@@ -95,7 +95,10 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null,
     RequestInfo? Options=null, RequestTime? Timing=null, Branch? Origin=null, ProjectRelation[]? Links=null,
     SkillStamp? Skill=null, MethodStamp? Method=null, MethodFact? Finding=null,
-    TodoItem[]? Todos=null, AskItem[]? Questions=null, AttachmentStamp[]? Attachments=null);
+    TodoItem[]? Todos=null, AskItem[]? Questions=null, AttachmentStamp[]? Attachments=null,
+    long? Generation=null, CapabilityStamp? Capability=null,
+    AuthorizationProvenance? Provenance=null, ArtifactRef[]? Artifacts=null,
+    TurnCheckpointRecord? Checkpoint=null, string? Effort=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -108,12 +111,16 @@ internal sealed class Conversation(string id)
     internal string Title { get; private set; } = "新会话";
     internal string Workspace { get; private set; } = "";
     internal string Model { get; private set; } = "";
+    /// <summary>Chosen with the model: a level, empty to follow the model, null in older records.</summary>
+    internal string? Effort { get; private set; }
     internal string? Project { get; private set; }
     internal bool Tutorial { get; private set; }
     internal Branch? Origin { get; private set; }
     internal bool Pinned { get; private set; }
     internal bool Unread { get; private set; }
     internal bool Archived { get; private set; }
+    // R-22, D-36. The owner's choice for this conversation. A branch keeps it.
+    internal AccessMode Mode { get; private set; }=AccessMode.Full;
     internal bool Named { get; private set; }
     internal bool HasTurns=>Task!=null || Origin!=null;
     internal IEnumerable<Entry> OwnEvents=>Events.Skip((int)(Origin?.Through ?? 0));
@@ -121,6 +128,8 @@ internal sealed class Conversation(string id)
     // An archived or damaged record stays reachable, so no text is ever lost without a trace.
     internal bool Blank=>!HasTurns && !Archived && !ReadOnly;
     internal static bool Ended(Entry e)=>e.Item.Phase is JobState.Completed or JobState.Declined
+        or JobState.Stopped or JobState.Interrupted or JobState.Failed;
+    internal static bool IsTerminal(JobState? phase)=>phase is JobState.Completed or JobState.Declined
         or JobState.Stopped or JobState.Interrupted or JobState.Failed;
     internal string ListTitle => !Named && Title=="新会话" && !string.IsNullOrWhiteSpace(Draft)
         ? string.Concat(Draft.Trim().Split('\n')[0].EnumerateRunes().Take(34)) : Title;
@@ -135,12 +144,88 @@ internal sealed class Conversation(string id)
     internal bool Broken { get; set; }
     internal bool ReadOnly => Torn || Broken;
     internal readonly Dictionary<string,Note> Requests=new(StringComparer.Ordinal);
+    internal readonly Dictionary<string,TurnLedger> Turns=new(StringComparer.Ordinal);
+    internal readonly Dictionary<string,ExecutionResourceSnapshot> Resources=new(StringComparer.Ordinal);
+    internal readonly Dictionary<string,GrantLedger> Grants=new(StringComparer.Ordinal);
+    internal readonly List<TurnCheckpointRecord> Checkpoints=[];
 
-    internal void Apply(Entry frame, string hash)
+    // #60. Pure pre-validation run BEFORE writing to disk so an invalid transition never
+    // persists a corrupt frame to the authoritative journal.
+    internal void Validate(Entry frame)
     {
         var note=frame.Item;
         if (note == null || frame.Seq!=Seq+1 || string.IsNullOrWhiteSpace(note.Kind) ||
             (frame.Seq==1)!=(note.Kind=="created")) throw new DeskError("HISTORY_BROKEN");
+        if (note.Kind=="access" && note.Code is not ("read" or "ask" or "full"))
+            throw new DeskError("HISTORY_BROKEN");
+        if (note.Kind=="created")
+        {
+            if (note.Origin is { } origin &&
+                (origin.Through is <2 or >int.MaxValue || !Wire.ValidId(origin.Parent) || origin.Parent==Id ||
+                 origin.RedactedThrough<0 || origin.RedactedThrough>origin.Through))
+                throw new DeskError("HISTORY_BROKEN");
+            return;
+        }
+        if (frame.Seq<=Origin?.Through)
+        {
+            if (frame.Seq==Origin.Through && !Ended(frame)) throw new DeskError("HISTORY_BROKEN");
+            return;
+        }
+        if (note.Workspace != null && Workspace.Length!=0 && Workspace!=note.Workspace)
+            throw new DeskError("WORKSPACE");
+        if (note.Kind=="route" && note.Model==null) throw new DeskError("HISTORY_BROKEN");
+        if (note.Kind is "accepted" or "voided")
+        {
+            if (!Wire.ValidId(note.Request) || Requests.ContainsKey(note.Request!))
+                throw new DeskError("HISTORY_BROKEN");
+            if (note.Kind=="accepted" && !string.IsNullOrEmpty(note.Task) && Turns.ContainsKey(note.Task))
+                throw new DeskError("HISTORY_BROKEN");
+        }
+        if (note.Phase!=null)
+        {
+            var effectiveTask=note.Kind=="accepted" ? note.Task : Task;
+            if (effectiveTask==null || note.Task!=effectiveTask) throw new DeskError("HISTORY_BROKEN");
+            if (note.Kind!="accepted" && Turns.TryGetValue(effectiveTask, out var turn))
+            {
+                var stage=HarnessDecisions.StageOf(turn.Phase);
+                if (stage==TurnStage.Terminal ||
+                    (turn.Phase==JobState.Stopping && note.Phase==JobState.Completed))
+                    throw new DeskError("HISTORY_BROKEN");
+            }
+        }
+        if (note.Task!=null && note.Kind!="accepted" && Turns.TryGetValue(note.Task, out var existing))
+        {
+            var stage=HarnessDecisions.StageOf(existing.Phase);
+            var sameGen=note.Generation==null || existing.Generation==null || note.Generation==existing.Generation;
+            if (note.Kind is "modelIntent" or "dispatch" or "tool" or "toolStarted")
+            {
+                if (HarnessDecisions.StepTurnEvent(stage, TurnEventKind.Execute, sameGen) != TurnVerdict.Allow)
+                    throw new DeskError("HISTORY_BROKEN");
+            }
+            else if (note.Kind=="receipt" && stage==TurnStage.Terminal)
+            {
+                if (HarnessDecisions.StepTurnEvent(stage, TurnEventKind.LateReconcile, sameGen) != TurnVerdict.ReconcileOnly)
+                    throw new DeskError("HISTORY_BROKEN");
+            }
+            else if (note.Phase!=null && note.Kind is not ("interrupt" or "toolInterrupted" or "modelInterrupted"))
+            {
+                var evKind=IsTerminal(note.Phase) ? TurnEventKind.Terminal :
+                    note.Phase==JobState.Running && existing.Phase==JobState.Accepted ? TurnEventKind.Start :
+                    note.Phase==JobState.Stopping ? TurnEventKind.Stop : (TurnEventKind?)null;
+                if (evKind!=null && HarnessDecisions.StepTurnEvent(stage, evKind.Value, sameGen) != TurnVerdict.Allow)
+                    throw new DeskError("HISTORY_BROKEN");
+            }
+        }
+    }
+
+    internal void Apply(Entry frame, string hash)
+    {
+        Validate(frame);
+        var note=frame.Item;
+        if (note.Kind=="access") Mode=note.Code switch
+        {
+            "read"=>AccessMode.Read, "ask"=>AccessMode.Ask, _=>AccessMode.Full
+        };
         // D-27. Older records used the local script implicitly. No new conversation does.
         if (note.Kind=="created")
         {
@@ -149,8 +234,6 @@ internal sealed class Conversation(string id)
             Origin=note.Origin;
             if (Origin!=null)
             {
-                if (Origin.Through is <2 or >int.MaxValue || !Wire.ValidId(Origin.Parent) || Origin.Parent==Id ||
-                    Origin.RedactedThrough<0 || Origin.RedactedThrough>Origin.Through) throw new DeskError("HISTORY_BROKEN");
                 Title=Origin.Title;
                 Named=true;
             }
@@ -158,7 +241,6 @@ internal sealed class Conversation(string id)
         else if (frame.Seq<=Origin?.Through)
         {
             // S-1, S-17. An inherited prefix is evidence, never a request, grant, effect or live draft.
-            if (frame.Seq==Origin.Through && !Ended(frame)) throw new DeskError("HISTORY_BROKEN");
             Events.Add(frame);
             Head=hash;
             return;
@@ -175,11 +257,14 @@ internal sealed class Conversation(string id)
         }
         if (note.Workspace != null)
         {
-            if (Workspace.Length!=0 && Workspace!=note.Workspace) throw new DeskError("WORKSPACE");
             Workspace=note.Workspace;
             Project=note.Project ?? Project;
         }
-        if (note.Kind=="route") Model=note.Model ?? throw new DeskError("HISTORY_BROKEN");
+        if (note.Kind=="route")
+        {
+            Model=note.Model ?? throw new DeskError("HISTORY_BROKEN");
+            Effort=note.Effort;
+        }
         if (note.Kind=="draft" || note.Kind=="accepted" && note.DraftVersion==DraftVersion && Draft==note.Text)
         {
             Draft=note.Kind=="draft" ? note.Text : "";
@@ -188,8 +273,7 @@ internal sealed class Conversation(string id)
         }
         if (note.Kind is "accepted" or "voided")
         {
-            if (!Wire.ValidId(note.Request) || !Requests.TryAdd(note.Request!,note))
-                throw new DeskError("HISTORY_BROKEN");
+            Requests.Add(note.Request!,note);
             if (note.Kind=="accepted")
             {
                 if (!Named && Title=="新会话")
@@ -197,17 +281,179 @@ internal sealed class Conversation(string id)
                         .Split('\n')[0].EnumerateRunes().Take(34));
                 Task=note.Task;
                 Document=null;
+                if (note.Task!=null)
+                {
+                    Turns[note.Task]=new TurnLedger(note.Task,note.Request,note.Fingerprint,
+                        note.Generation,note.Capability?.SnapshotId,frame.Seq);
+                }
             }
         }
         if (note.Phase!=null)
         {
-            if (Task==null || note.Task!=Task) throw new DeskError("HISTORY_BROKEN");
             Phase=note.Phase;
+            if (note.Task!=null && Turns.TryGetValue(note.Task, out var turn))
+            {
+                turn.Phase=note.Phase.Value;
+                if (note.Phase==JobState.Running && turn.StartedSeq==null) turn.StartedSeq=frame.Seq;
+                if (note.Phase==JobState.Stopping && turn.StoppingSeq==null) turn.StoppingSeq=frame.Seq;
+                if (IsTerminal(note.Phase) && turn.TerminalSeq==null)
+                {
+                    turn.TerminalSeq=frame.Seq;
+                    turn.TerminalCode=note.Code;
+                }
+            }
         }
         if (note.Document!=null && note.Task==Task) Document=note.Document;
+        ProjectResource(frame, note);
+        ProjectGrant(frame, note);
+        if (note.Kind=="turnCheckpoint" && note.Checkpoint is { } cp) Checkpoints.Add(cp);
         Events.Add(frame);
         Head=hash;
     }
+
+    private void ProjectResource(Entry frame, Note note)
+    {
+        if (note.Task==null) return;
+        var turnGen=Turns.GetValueOrDefault(note.Task)?.Generation ?? note.Generation;
+        if (note.Kind=="stopping")
+        {
+            foreach (var key in Resources.Keys.ToArray())
+            {
+                var r=Resources[key];
+                if (r.TaskId==note.Task && r.State==ResourceState.Running)
+                {
+                    var stepped=HarnessDecisions.StepResource(r.State,ResourceAction.Stop,true,true);
+                    if (stepped.Kind==ResourceOutcomeKind.Next)
+                        Resources[key]=r with { State=stepped.State!.Value, OutputCursor=frame.Seq };
+                }
+            }
+        }
+        if (!string.IsNullOrEmpty(note.Step))
+        {
+            if (note.Kind is "modelIntent" or "dispatch" or "settled" or "attemptFailed" or "modelInterrupted")
+            {
+                var id=$"model:{note.Task}:{note.Step}";
+                if (note.Kind=="modelIntent")
+                {
+                    Resources[id]=new ExecutionResourceSnapshot(id,"modelAttempt",Id,note.Task,
+                        ResourceState.Registered,frame.Seq,false,Step:note.Step,Generation:turnGen);
+                }
+                else if (Resources.TryGetValue(id, out var existing))
+                {
+                    var current=existing;
+                    if (note.Kind=="attemptFailed" && note.Code=="CANCELLED" && current.State==ResourceState.Running)
+                    {
+                        var stopping=HarnessDecisions.StepResource(current.State,ResourceAction.Stop,true,true);
+                        if (stopping.Kind==ResourceOutcomeKind.Next)
+                            current=current with { State=stopping.State!.Value };
+                    }
+                    var (act, ev, evidence)=note.Kind switch
+                    {
+                        "dispatch"=>(ResourceAction.Start,true,(string?)null),
+                        "settled"=>(ResourceAction.Complete,true,"settled"),
+                        "attemptFailed" when note.Code=="CANCELLED" && current.State==ResourceState.Registered=>
+                            (ResourceAction.CancelBeforeStart,true,"cancelled"),
+                        "attemptFailed" when note.Code=="CANCELLED"=>
+                            (ResourceAction.Halt,note.Code!="CANCELLATION_UNPROVEN","cancelled"),
+                        "attemptFailed"=>(ResourceAction.Fail,true,note.Code ?? "failed"),
+                        "modelInterrupted" when note.Code=="MODEL_NOT_STARTED"=>
+                            (ResourceAction.CancelBeforeStart,true,"notStarted"),
+                        "modelInterrupted" when note.Code=="CANCELLATION_UNPROVEN" && current.State==ResourceState.Stopping=>
+                            (ResourceAction.Halt,false,"cancellationUnproven"),
+                        _ => (ResourceAction.LoseReceipt,false,note.Code ?? "unknown")
+                    };
+                    var res=HarnessDecisions.StepResource(current.State,act,ev,true);
+                    Resources[id]=res.Kind switch
+                    {
+                        ResourceOutcomeKind.Next => current with { State=res.State!.Value, OutputCursor=frame.Seq,
+                            CompletionEvidence=evidence ?? current.CompletionEvidence },
+                        ResourceOutcomeKind.Conflict => current with { ConflictDetected=true },
+                        _ => current
+                    };
+                }
+            }
+            else if (note.Kind is "tool" or "toolStarted" or "toolResult" or "toolInterrupted")
+            {
+                var id=$"tool:{note.Task}:{note.Step}";
+                if (note.Kind=="tool")
+                {
+                    Resources[id]=new ExecutionResourceSnapshot(id,"toolCall",Id,note.Task,
+                        ResourceState.Registered,frame.Seq,false,Step:note.Step,Generation:turnGen);
+                }
+                else if (Resources.TryGetValue(id, out var existing))
+                {
+                    var (act, ev, evidence)=note.Kind switch
+                    {
+                        "toolStarted"=>(ResourceAction.Start,true,(string?)null),
+                        "toolResult" when existing.State==ResourceState.Registered && note.Code=="TOOL_FAILED"=>
+                            (ResourceAction.CancelBeforeStart,true,"refused"),
+                        "toolResult" when note.Code=="TOOL_FAILED"=>(ResourceAction.Fail,true,"toolFailed"),
+                        "toolResult"=>(ResourceAction.Complete,true,"toolResult"),
+                        "toolInterrupted" when note.Code=="TOOL_NOT_STARTED"=>(ResourceAction.CancelBeforeStart,true,"notStarted"),
+                        _ => (ResourceAction.LoseReceipt,false,note.Code ?? "unknown")
+                    };
+                    var res=HarnessDecisions.StepResource(existing.State,act,ev,true);
+                    Resources[id]=res.Kind switch
+                    {
+                        ResourceOutcomeKind.Next => existing with { State=res.State!.Value, OutputCursor=frame.Seq,
+                            CompletionEvidence=evidence ?? existing.CompletionEvidence,
+                            Artifacts=note.Artifacts ?? existing.Artifacts },
+                        ResourceOutcomeKind.Conflict => existing with { ConflictDetected=true },
+                        _ => existing
+                    };
+                }
+            }
+        }
+        if (note.Document is { } doc)
+        {
+            var id=$"doc:{doc.Id}";
+            var mapped=doc.State switch
+            {
+                OperationState.Review or OperationState.Approved or OperationState.Prepared => ResourceState.Registered,
+                OperationState.Issuing => ResourceState.Running,
+                OperationState.Published => ResourceState.Completed,
+                OperationState.Unknown => ResourceState.Unknown,
+                _ => ResourceState.CancelledBeforeStart
+            };
+            var evidence=doc.State switch
+            {
+                OperationState.Published => "receipt",
+                OperationState.NotExecuted => "notExecuted",
+                OperationState.Rejected => "rejected",
+                OperationState.Expired => "expired",
+                OperationState.Unknown => "unknown",
+                _ => (string?)null
+            };
+            Resources[id]=new ExecutionResourceSnapshot(id,"documentPublication",Id,note.Task,
+                mapped,frame.Seq,false,Step:note.Step,OperationId:doc.Id,Generation:turnGen,
+                CompletionEvidence:evidence);
+        }
+    }
+
+    private void ProjectGrant(Entry frame, Note note)
+    {
+        if (note.Provenance is not { } prov) return;
+        var isDoc=prov.OperationId!=null;
+        if (note.Kind is "approvedPlan" or "confirmed")
+        {
+            Grants[prov.GrantId]=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
+                isDoc ? "document" : "plan",GrantState.Consumed,true,frame.Seq,prov.OperationId,
+                prov with { DecisionSeq=frame.Seq, Consumed=true });
+        }
+        else if (note.Kind=="declined")
+        {
+            Grants[prov.GrantId]=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
+                isDoc ? "document" : "plan",GrantState.Rejected,false,frame.Seq,prov.OperationId,
+                prov with { DecisionSeq=frame.Seq, Consumed=false });
+        }
+    }
+
+    internal DocumentFact[] UnresolvedFor(string? taskId)=>
+        OwnEvents.Where(e=>e.Item.Document!=null && (taskId==null || e.Item.Task==taskId))
+            .GroupBy(e=>e.Item.Document!.Id)
+            .Select(g=>g.Last().Item.Document!)
+            .Where(d=>d.State is OperationState.Unknown or OperationState.Issuing)
+            .ToArray();
 
     internal DocumentFact? RecoveredDocument()
     {

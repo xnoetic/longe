@@ -3,10 +3,13 @@ using System.Text.Json.Nodes;
 
 namespace Longe.Agent;
 
-/// <summary>The default for new tasks (DSH agent-default-model, legacy ModelSelection).</summary>
+/// <summary>
+/// What a new conversation starts with (DSH agent-default-model, legacy ModelSelection). An empty
+/// provider means a model group (D-35).
+/// </summary>
 internal sealed record ModelSelection(string Provider,string Model,string? ReasoningEffort=null)
 {
-    public string Id=>Provider+"/"+Model;
+    public string Id=>Provider.Length==0 ? ModelGroup.Prefix+Model : Provider+"/"+Model;
 }
 
 /// <summary>
@@ -19,7 +22,8 @@ internal sealed class ProviderSettings
 {
     internal const int MaxRoutes=32, MaxModels=512;
     private static readonly string[] ProfileKeys=["kind","displayName","api","baseUrl","baseURL","headers","models",
-        "modelMap","defaultMaxOutputTokens","defaultContextWindow","compat","modelCompat","retryPolicy"];
+        "modelMap","defaultMaxOutputTokens","defaultContextWindow","compat","modelCompat","retryPolicy",
+        "suspended","disabledModels"];
     private static readonly string[] ModelKeys=["id","name","description","contextWindow","maxTokens",
         "inputModalities","input","reasoningEfforts","defaultReasoningEffort","recommended"];
     private static readonly string[] TemplateModelKeys=[..ModelKeys,"compat"];
@@ -28,9 +32,12 @@ internal sealed class ProviderSettings
     internal JsonObject Providers { get; }
     internal ModelSelection? Default { get; }
     internal IReadOnlyDictionary<string,ProviderProfile> Profiles { get; }
+    internal IReadOnlyList<ModelGroup> Groups { get; }
 
-    private ProviderSettings(JsonObject providers,ModelSelection? selection)
+    private ProviderSettings(JsonObject providers,ModelSelection? selection,IReadOnlyList<ModelGroup> groups)
     {
+        if (groups.Count>ModelGroup.MaxGroups) throw Invalid("智能路由最多 "+ModelGroup.MaxGroups+" 条");
+        if (groups.Select(g=>g.Id).Distinct().Count()!=groups.Count) throw Invalid("group id is used twice");
         if (providers.Count>MaxRoutes) throw Invalid("too many providers");
         var profiles=new Dictionary<string,ProviderProfile>(StringComparer.Ordinal);
         foreach (var (route,node) in providers)
@@ -41,10 +48,13 @@ internal sealed class ProviderSettings
         }
         Providers=providers;
         Profiles=profiles;
+        Groups=groups;
         Default=selection;
     }
 
-    internal static ProviderSettings Empty=>new([],null);
+    internal static ProviderSettings Empty=>new([],null,[]);
+
+    internal ModelGroup? Group(string? id)=>Groups.FirstOrDefault(g=>g.Id==id);
 
     internal static bool ValidRoute(string route)=>route.Length is >0 and <=64 && char.IsAsciiLetterLower(route[0]) &&
         route.All(c=>char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c=='-') && !route.EndsWith('-');
@@ -56,17 +66,25 @@ internal sealed class ProviderSettings
         var root=JsonNode.Parse(bytes,documentOptions:new JsonDocumentOptions {AllowDuplicateProperties=false,MaxDepth=16}) as JsonObject
             ?? throw Invalid("settings must be an object");
         foreach (var (key,_) in root)
-            if (key is not ("version" or "providers" or "default")) throw Invalid("unknown key "+key);
+            if (key is not ("version" or "providers" or "default" or "groups")) throw Invalid("unknown key "+key);
         if (root["version"]?.GetValue<int>()!=1) throw Invalid("version must be 1");
-        var providers=root["providers"] as JsonObject ?? [];
+        var rawProviders=root["providers"];
+        if (rawProviders!=null && rawProviders is not JsonObject) throw Invalid("providers must be an object");
+        var providers=rawProviders as JsonObject ?? [];
         root.Remove("providers");
         ModelSelection? selection=null;
-        if (root["default"] is JsonObject d)
+        var rawDefault=root["default"];
+        if (rawDefault!=null && rawDefault is not JsonObject) throw Invalid("default must be an object");
+        if (rawDefault is JsonObject d)
         {
-            selection=new(d["provider"]?.GetValue<string>() ?? throw Invalid("default.provider"),
-                d["model"]?.GetValue<string>() ?? throw Invalid("default.model"),d["reasoningEffort"]?.GetValue<string>());
+            var group=d["group"]?.GetValue<string>();
+            selection=new(group!=null ? "" : d["provider"]?.GetValue<string>() ?? throw Invalid("default.provider"),
+                group ?? d["model"]?.GetValue<string>() ?? throw Invalid("default.model"),d["reasoningEffort"]?.GetValue<string>());
         }
-        return new ProviderSettings(providers,selection);
+        var rawGroups=root["groups"];
+        if (rawGroups!=null && rawGroups is not JsonArray) throw Invalid("groups must be an array");
+        var groups=(rawGroups as JsonArray ?? []).Select(ModelGroup.Parse).ToArray();
+        return new ProviderSettings(providers,selection,groups);
     }
 
     internal byte[] Serialize()
@@ -76,12 +94,14 @@ internal sealed class ProviderSettings
             ["version"]=1,
             ["providers"]=Providers.DeepClone()
         };
+        if (Groups.Count>0) root["groups"]=new JsonArray(Groups.Select(g=>(JsonNode)g.ToJson()).ToArray());
         if (Default!=null)
-            root["default"]=new JsonObject
-            {
-                ["provider"]=Default.Provider,["model"]=Default.Model,
-                ["reasoningEffort"]=Default.ReasoningEffort==null ? null : JsonValue.Create(Default.ReasoningEffort)
-            };
+        {
+            var chosen=Default.Provider.Length==0 ? new JsonObject {["group"]=Default.Model} :
+                new JsonObject {["provider"]=Default.Provider,["model"]=Default.Model};
+            chosen["reasoningEffort"]=Default.ReasoningEffort==null ? null : JsonValue.Create(Default.ReasoningEffort);
+            root["default"]=chosen;
+        }
         return JsonSerializer.SerializeToUtf8Bytes(root,new JsonSerializerOptions {WriteIndented=true});
     }
 
@@ -89,9 +109,15 @@ internal sealed class ProviderSettings
     {
         if (!ValidRoute(route)) throw Invalid("route id must be lowercase letters, digits and dashes");
         var next=(JsonObject)Providers.DeepClone();
-        if (profile==null) next.Remove(route);
+        var nextGroups=Groups;
+        if (profile==null)
+        {
+            next.Remove(route);
+            nextGroups=Groups.Select(g=>g.Sources.Any(s=>s.Provider==route) ?
+                g with {Sources=g.Sources.Where(s=>s.Provider!=route).ToArray()} : g).ToArray();
+        }
         else next[route]=profile.DeepClone();
-        var updated=new ProviderSettings(next,Default);
+        var updated=new ProviderSettings(next,Default,nextGroups);
         var selection=updated.Default;
         if (selection?.Provider==route)
         {
@@ -100,13 +126,33 @@ internal sealed class ProviderSettings
                 selection=null;
             else if (selection.ReasoningEffort!=null && !model.ReasoningEfforts.Contains(selection.ReasoningEffort))
                 selection=selection with { ReasoningEffort=null };
-            if (selection!=updated.Default) updated=new ProviderSettings(next,selection);
+            if (selection!=updated.Default) updated=new ProviderSettings(next,selection,nextGroups);
         }
         return updated;
     }
 
     internal ProviderSettings WithDefault(ModelSelection? selection)=>
-        new((JsonObject)Providers.DeepClone(),selection);
+        new((JsonObject)Providers.DeepClone(),selection,Groups);
+
+    /// <summary>The order the user dragged the providers into. Every provider must be named once.</summary>
+    internal ProviderSettings WithOrder(string[] routes)
+    {
+        if (routes.Length!=Providers.Count || !routes.ToHashSet().SetEquals(Providers.Select(p=>p.Key)))
+            throw Invalid("the order must name every provider once");
+        return new(new JsonObject(routes.Select(r=>KeyValuePair.Create(r,Providers[r]?.DeepClone()))),Default,Groups);
+    }
+
+    internal ProviderSettings WithGroup(ModelGroup group)
+    {
+        if (group.Hours.Any(h=>Group(h.Group)==null)) throw Invalid("时段例外指向的路由已不存在");
+        return new((JsonObject)Providers.DeepClone(),Default,
+            Group(group.Id)==null ? [..Groups,group] : Groups.Select(g=>g.Id==group.Id ? group : g).ToArray());
+    }
+
+    /// <summary>Also removes the hour exceptions of other groups that pointed to it, and a default on it.</summary>
+    internal ProviderSettings WithoutGroup(string id)=>new((JsonObject)Providers.DeepClone(),
+        Default is {Provider:""} d && d.Model==id ? null : Default,
+        Groups.Where(g=>g.Id!=id).Select(g=>g with {Hours=g.Hours.Where(h=>h.Group!=id).ToArray()}).ToArray());
 
     private static ProviderProfile ParseProfile(string route,JsonElement node)
     {
@@ -195,13 +241,27 @@ internal sealed class ProviderSettings
                 retries=max.ValueKind==JsonValueKind.Number && max.TryGetInt32(out var n) && n is >=0 and <=5 ? n :
                     throw Invalid("route "+route+" retryPolicy.maxRetries must be 0 to 5");
         }
+        var suspended=node.TryGetProperty("suspended",out var sp) && (sp.ValueKind is JsonValueKind.True or JsonValueKind.False ?
+            sp.GetBoolean() : throw Invalid("route "+route+" suspended must be a boolean"));
+        string[] disabled=[];
+        if (node.TryGetProperty("disabledModels",out var dm))
+            disabled=dm.ValueKind==JsonValueKind.Array && dm.GetArrayLength()<=MaxModels &&
+                dm.EnumerateArray().All(x=>x.ValueKind==JsonValueKind.String) ?
+                dm.EnumerateArray().Select(x=>x.GetString()!).Distinct().ToArray() :
+                throw Invalid("route "+route+" disabledModels must be a list of strings");
+        // Which models are offered, or whether the provider is paused, does not change where requests go.
+        var connection=(JsonObject)JsonNode.Parse(node.GetRawText())!;
+        connection.Remove("suspended");
+        connection.Remove("disabledModels");
+        connection.Remove("models");
         var profile=new ProviderProfile
         {
+            Suspended=suspended,DisabledModels=disabled,
             Route=route,DisplayName=Text(node,"displayName",route),Kind=kind,Api=api,BaseUrl=baseUrl,Headers=headers,
             Models=models,ModelMap=map,DefaultContextWindow=contextWindow,DefaultMaxOutputTokens=maxOutput,
             Compat=node.TryGetProperty("compat",out var c) ? LlmCompat.Parse(c,route) : null,
             ModelCompat=modelCompat,MaxRetries=retries,Template=template?.Id,
-            Fingerprint=Wire.Hash(Wire.Utf8.GetBytes(node.GetRawText()))
+            Fingerprint=Wire.Hash(Wire.Utf8.GetBytes(connection.ToJsonString()))
         };
         _=profile.EffectiveBaseUrl();
         return profile;
