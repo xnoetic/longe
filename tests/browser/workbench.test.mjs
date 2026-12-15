@@ -44,6 +44,20 @@ async function openApp(page){
   const desk=app(page)
   await desk.locator('#input').waitFor()
   assert.equal(await page.locator('#modal').isVisible(),false)
+  // A fresh sandboxed frame can paint before headless Chrome routes the pointer into it.
+  // A click in that gap lands on the Host's iframe element and is lost.
+  // Measure in the page: boundingBox() across the frame retains nodes on every call (S-17 counts them).
+  const [x,y]=await page.evaluate(()=>{
+    const box=document.querySelector('#surface .appPane[data-slot="main"]:not([hidden]) iframe').getBoundingClientRect()
+    return [box.x+box.width/2,box.y+box.height/2]
+  })
+  for(let i=0;;i++){
+    await page.mouse.move(x+i%2,y)
+    if(await desk.locator('html').evaluate(el=>el.matches(':hover')))break
+    assert.ok(i<100,'The application frame never received the pointer')
+    await page.waitForTimeout(50)
+  }
+  await page.mouse.move(0,0)
   return desk
 }
 async function practice(desk,continueLast=false){
@@ -1333,6 +1347,13 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await checkGeometry(page,1536,960)
   await trigger.waitFor()
   assert.equal(await desk.locator('style[data-longe-home]').count(),1)
+  // Host S-6. Small chips keep a 44px target, including one extended by ::after.
+  assert.deepEqual(await page.evaluate(()=>['#opened .placeName','#opened .icon','#newSession','#almanac','#runtime','#openHelp']
+    .filter(selector=>{
+      const el=document.querySelector(selector),box=el.getBoundingClientRect()
+      const x=box.x+box.width/2,y=box.y+box.height/2
+      return box.width<44||[-21,21].some(dy=>!el.contains(document.elementFromPoint(x,y+dy)))
+    })),[])
   const date=async (year,month,day)=>{
     await page.clock.setFixedTime(new Date(year,month-1,day,12))
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
@@ -2101,6 +2122,7 @@ test('D-30 / configure local provider, discover and filter models, pick reasonin
   const desk=await openApp(page)
   const owner=dialog(page)
 
+  await checkGeometry(page,1024,768)
   // First-run model picker prompts to add a provider while keeping W13 acceptance available.
   await desk.locator('#model').click()
   await owner.getByText(/尚未添加模型提供方/).waitFor()
@@ -2170,7 +2192,8 @@ test('D-30 / configure local provider, discover and filter models, pick reasonin
   await owner.getByLabel(/允许把勾选的历史/).check()
   await button(owner,'确认使用').click()
   await owner.waitFor({state:'hidden'})
-  assert.equal(await desk.locator('#label').innerText(),'Think One · 本地思考')
+  // The sheet closes before the page reads the new route.
+  await desk.locator('#label').getByText('Think One · 本地思考',{exact:true}).waitFor()
 
   // Reopen model selection and confirm the selected model + effort persisted as default.
   await desk.locator('#model').click()

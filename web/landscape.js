@@ -1,6 +1,6 @@
-// D-29. A continuous underpainting, a close study and a long view at 2×.
+// D-29. Refined Song-dynasty seasonal shanshui renderer at 2x.
 // Render once per season/theme, never per frame.
-// Each term sets a crest, relative relief, waterline and a seasonal detail.
+// Each term sets a crest, relative relief, waterline and a seasonal motif.
 const studies=[
   [.84,.80,.71,'frost'],  [.91,.91,.76,'ice'],     // 小寒 大寒
   [.75,.52,.70,'buds'],   [.60,.48,.69,'rain'],    // 立春 雨水
@@ -15,20 +15,24 @@ const studies=[
   [.95,.82,.76,'pine'],   [.65,.72,.69,'snow'],    // 立冬 小雪
   [.88,.87,.74,'snow'],   [.78,.65,.70,'sun']      // 大雪 冬至
 ]
+// [dayInk, nightInk, warmAccent, dayMist, nightMist]
 const palettes=[
-  ['#55796c','#95b6a7','#b78672'], // spring, celadon
-  ['#356662','#7aa9a4','#a88b58'], // summer, malachite
-  ['#79634e','#c0a88e','#aa5935'], // autumn, umber
-  ['#465c70','#96abba','#af744d']  // winter, slate
+  ['#4e7267','#8db0a3','#b58068','#f2f5f2','#161d24'], // spring, celadon
+  ['#366360','#7aa8a3','#a48554','#f0f5f4','#151d23'], // summer, malachite
+  ['#735e4a','#baa38b','#a95936','#f6f3ee','#1a1b20'], // autumn, umber
+  ['#435a6c','#8ea5b6','#aa714d','#f2f5f7','#151a21']  // winter, slate
 ]
+
 export function paintLandscape(canvas,index,dark,view) {
   const rail=view==='rail'
   const ctx=canvas.getContext('2d')
   if (!ctx) return
   const w=canvas.width/2,h=canvas.height/2
   const season=Math.floor(((index+22)%24)/6)
-  const [day,night,ochre]=palettes[season]
-  const ink=dark?night:day,light=dark?'#c5ccd0':'#fffcf5'
+  const [day,night,ochre,dayMist,nightMist]=palettes[season]
+  const ink=dark?night:day
+  const mistTone=dark?nightMist:dayMist
+  const light=dark?'#cdd6de':'#fffdf8'
   const [peak,relief,level,motif]=studies[index]
   const water=h*level,summer=season===1,winter=season===3
   let seed=2741+index*109+(rail?233:0)
@@ -39,6 +43,7 @@ export function paintLandscape(canvas,index,dark,view) {
   ctx.setTransform(2,0,0,2,0,0)
   ctx.clearRect(0,0,w,h)
   ctx.lineJoin=ctx.lineCap='round'
+
   function begin(x,y) {
     ctx.beginPath()
     ctx.moveTo(x,y)
@@ -56,153 +61,209 @@ export function paintLandscape(canvas,index,dark,view) {
     ctx.globalAlpha=alpha
     ctx.fill()
   }
-  // Ridge lines use the same hand-set silhouettes at every pixel ratio.
-  // Small irregularities split the brush edge; the foot dissolves into mist.
-  function ridge(center,base,amplitude,span,depth) {
-    const phases=Array.from({length:7},()=>random()*Math.PI*2)
+
+  // Faceted Song-dynasty ridge silhouettes: smooth organic crags without noisy pixel jitter,
+  // paired with soft washed shadow planes and an atmospheric cloud veil at the mountain foot.
+  function ridge(center,base,amplitude,span,depth,{folds=false,crest=false,veil=0}={}) {
+    const phases=Array.from({length:5},()=>random()*Math.PI*2)
     const edge=[]
     const profile=x=>{
       const at=(x/w-center)/span
-      let height=.88*Math.exp(-at*at*2.1)+.1
+      const t=Math.abs(at)
+      let height=.88*Math.exp(-Math.pow(t,1.32)*1.65)+.06
       for(let k=0;k<phases.length;k++)
-        height+=Math.sin(phases[k]+at*5*(2**k))*.16/(1.7**k)
-      return base-amplitude*Math.max(.01,height)*Math.exp(-at*at*.17)
+        height+=Math.sin(phases[k]+at*4.4*(2**k))*.11/(1.85**k)
+      return base-amplitude*Math.max(.01,height)*Math.exp(-at*at*.14)
     }
-    const wash=ctx.createLinearGradient(0,base-amplitude*1.3,0,base+1)
+    const minY=base-amplitude*1.18
+    const wash=ctx.createLinearGradient(0,minY,0,base+4)
     wash.addColorStop(0,ink)
-    wash.addColorStop(.64,ink+'ad')
+    wash.addColorStop(.58,ink+'94')
     wash.addColorStop(1,ink+'00')
-    begin(0,base)
+    begin(0,base+6)
     for(let x=0;x<=w;x++) {
-      const y=profile(x)+random()*1.35
+      const y=profile(x)
       edge.push(y)
       ctx.lineTo(x,y)
     }
-    ctx.lineTo(w,base)
+    ctx.lineTo(w,base+6)
     ctx.closePath()
     ctx.fillStyle=wash
     ctx.globalAlpha=depth
     ctx.fill()
-    ctx.save()
-    ctx.clip()
-    for(let i=0;i<w*.8;i++) {
-      const x=Math.floor(random()*w)
-      const y=edge[x],length=(base-y)*random()*.74
-      begin(x,y)
-      const slant=length*(.12+random()*.49)
-      ctx.quadraticCurveTo(x-slant*.23,y+length*.6,x-slant,y+length)
-      stroke(ink,.25+random()*.84,depth*.12)
+
+    // Restrained axe-cut diagonal ink wash facets (no harsh random hairlines)
+    if (folds) {
+      ctx.save()
+      ctx.clip()
+      const step=Math.max(4,Math.round(w/110))
+      for(let x=step;x<w-step;x+=step) {
+        const y=edge[x]
+        const slope=edge[Math.min(w,x+2)]-edge[Math.max(0,x-2)]
+        const tall=base-y
+        if (slope>0.18 && tall>14) {
+          const len=tall*(.34+random()*.32)
+          const fg=ctx.createLinearGradient(x,y,x+len*.38,y+len)
+          fg.addColorStop(0,ink)
+          fg.addColorStop(.65,ink+'55')
+          fg.addColorStop(1,ink+'00')
+          ctx.fillStyle=fg
+          ctx.globalAlpha=depth*.22
+          begin(x,y)
+          ctx.lineTo(x+step*1.4,y+4)
+          ctx.lineTo(x+len*.44,y+len)
+          ctx.lineTo(x+len*.18,y+len)
+          ctx.closePath()
+          ctx.fill()
+        }
+      }
+      ctx.restore()
     }
-    ctx.restore()
+
+    // Subtle snow or moonlit mist rim along foreground crests
+    if (crest) {
+      begin(0,edge[0])
+      for(let x=2;x<=w;x+=2) ctx.lineTo(x,edge[x])
+      stroke(light,dark?.85:1.15,dark?.20:(motif==='snow'||motif==='frost'?.62:.34))
+    }
+
+    // Atmospheric mist veil softening the valley floor between ranges
+    if (veil>0) {
+      const mist=ctx.createLinearGradient(0,base-veil,0,base+10)
+      mist.addColorStop(0,mistTone+'00')
+      mist.addColorStop(.68,mistTone+(dark?'96':'b8'))
+      mist.addColorStop(1,mistTone+'00')
+      ctx.globalAlpha=1
+      ctx.fillStyle=mist
+      ctx.fillRect(0,base-veil,w,veil+12)
+    }
     return edge
   }
-  // D-29. A full-size underpainting runs uninterrupted behind the panes.
-  // Its distant crests stay sharp in the gaps and soften behind real glass.
+
+  // D-29. Keep upper 60% serene and luminous so frosted glass never looks smudged.
+  // Gentle atmospheric silhouettes along the lower horizon lend seasonal tint behind glass.
   if (view==='terrain') {
-    ridge(.09,h*.37,h*relief*.31,.26,.45)
-    ridge(.88,h*.56,h*relief*.41,.29,.43)
-    ridge(1-peak*.86,h*.91,h*relief*.59,.4,.69)
-    ridge(peak,h*1.19,h*relief*.75,.38,.76)
+    ridge(1-peak*.82,h*.90,h*relief*.28,.44,dark?.24:.15,{veil:h*.08})
+    ridge(peak,h*1.06,h*relief*.36,.40,dark?.32:.22)
     return ink
   }
+
   function pine(x,y,r) {
     begin(x,y)
-    ctx.lineTo(x-.7,y-r)
-    stroke(ink,.65,.55)
-    for(let i=1;i<6;i++) {
-      const a=y-r+i*r/7,b=r*(.07+i*.035)
-      begin(x-.6,a-1)
-      ctx.quadraticCurveTo(x+b,a+2,x+b*.9,a+b*.5)
-      ctx.quadraticCurveTo(x,a+1,x-b,a+b*.65)
-      ctx.lineTo(x-.6,a-1)
+    ctx.lineTo(x-.5,y-r)
+    stroke(ink,.6,.5)
+    for(let i=1;i<5;i++) {
+      const a=y-r+i*r/6,b=r*(.09+i*.042)
+      begin(x-.5,a-1)
+      ctx.quadraticCurveTo(x+b,a+1.8,x+b*.85,a+b*.45)
+      ctx.quadraticCurveTo(x,a+1,x-b,a+b*.55)
+      ctx.lineTo(x-.5,a-1)
       ctx.fillStyle=ink
-      ctx.globalAlpha=.48
+      ctx.globalAlpha=.46
       ctx.fill()
-      if (motif==='snow') stroke(light,.74,.8)
+      if (motif==='snow') stroke(light,.65,.68)
     }
   }
+
+  // Restrained sun or moon halo
   if (!rail && !['rain','snow','frost','ice'].includes(motif)) {
-    const size=motif==='moon' || motif==='sun' ? 14:9
-    dot(w*(.30+(index%5)*.055),water*.51,size,dark?'#d8c5a2':ochre,.46)
+    const cx=w*(.30+(index%5)*.055),cy=water*.48
+    const size=motif==='moon'||motif==='sun'?13:8.5
+    const glow=ctx.createRadialGradient(cx,cy,size*.3,cx,cy,size*3.4)
+    glow.addColorStop(0,(dark?'#e8d9bd':ochre)+'38')
+    glow.addColorStop(1,(dark?'#e8d9bd':ochre)+'00')
+    ctx.globalAlpha=1
+    ctx.fillStyle=glow
+    ctx.fillRect(cx-size*3.5,cy-size*3.5,size*7,size*7)
+    dot(cx,cy,size,dark?'#dfd0b2':ochre,.42)
   }
-  // Set the primary massif against a lower bank, with a river between.
+
+  // Layered Song-dynasty composition: distant haze -> mid faceted peaks -> framing shoulder
   const mountain=rail ? 1-peak*.77:peak
-  ridge(.53,water-15,h*relief*.36,.61,.19)
-  ridge(rail ? .92:.04,water-8,h*relief*.51,.34,.32)
-  ridge(mountain,water+1,h*relief*.78,.35,.48)
-  const near=ridge(rail ? .09:.98,water+8,h*relief*.51,.24,.56)
+  const scale=rail ? .88:1
+  ridge(.52,water-16,h*relief*.34*scale,.62,.16,{veil:h*.11})
+  ridge(rail?.88:.08,water-6,h*relief*.48*scale,.35,.28,{folds:true,veil:h*.09})
+  ridge(mountain,water+2,h*relief*.74*scale,.34,.44,{folds:true,crest:true,veil:h*.07})
+  const near=ridge(rail?.11:.96,water+9,h*relief*.48*scale,.24,.54,{folds:true,crest:true})
+
   if (winter || motif==='pine' || motif==='frost' || summer) {
-    for(let i=0;i<(rail?17:36);i++) {
-      const dx=Math.floor(random()**1.6*w*.21)
+    for(let i=0;i<(rail?14:30);i++) {
+      const dx=Math.floor(random()**1.55*w*.20)
       const x=rail?dx:w-dx
-      pine(x,near[x]+2+(random()*2),3+random()**2*(rail?16:13))
+      pine(x,near[x]+1.5+random()*2,3+random()**2*(rail?13:11))
     }
   }
-  // Fine broken horizontals are reflections, not a repeating texture.
-  for(let i=0;i<w*.18;i++) {
-    const x=random()*w,y=water+(h-water)*random()**2
+
+  // Calm water reflections along the lower margin
+  for(let i=0;i<w*.14;i++) {
+    const x=random()*w,y=water+(h-water)*random()**1.8
     begin(x,y)
-    ctx.lineTo(x+3+random()**2*(motif==='ice'?103:34),y)
-    stroke(ink,random()*.72+.26,.08+random()*.29)
+    ctx.lineTo(x+4+random()**2*(motif==='ice'?88:32),y)
+    stroke(ink,random()*.6+.24,.07+random()*.20)
   }
+
   if (motif==='sails' || motif==='sun' || motif==='moon') {
-    const x=w*(rail ? .57:.40),y=water+9
-    begin(x-12,y)
-    ctx.quadraticCurveTo(x,y+2,x+11,y-1)
-    ctx.lineTo(x+6,y+2)
-    ctx.lineTo(x-9,y+2)
+    const x=w*(rail?.56:.40),y=water+9
+    begin(x-11,y)
+    ctx.quadraticCurveTo(x,y+1.8,x+10,y-1)
+    ctx.lineTo(x+5.5,y+2)
+    ctx.lineTo(x-8,y+2)
     ctx.fillStyle=ink
-    ctx.globalAlpha=.70
+    ctx.globalAlpha=.62
     ctx.fill()
     if (motif==='sails') {
       begin(x,y)
-      ctx.lineTo(x,y-17)
-      ctx.quadraticCurveTo(x+7,y-10,x+6,y-4)
-      ctx.lineTo(x,y-3)
+      ctx.lineTo(x,y-15)
+      ctx.quadraticCurveTo(x+6.5,y-9,x+5.5,y-3.5)
+      ctx.lineTo(x,y-2.5)
       ctx.fill()
     }
   }
+
   if (motif==='birds' || motif==='willow' || motif==='buds') {
     for(let i=0;i<5;i++) {
-      const x=w*(rail ? .61:.52)+i*13
-      const y=water*.53+Math.abs(2-i)*6+random()*7,r=2+random()*4
-      begin(x-r,y-2)
-      ctx.quadraticCurveTo(x-1,y-2,x,y+1)
-      ctx.quadraticCurveTo(x+1,y-2,x+r,y-3)
-      stroke(ink,1.1,.78)
+      const x=w*(rail?.60:.52)+i*13
+      const y=water*.52+Math.abs(2-i)*5.5+random()*6,r=2+random()*3.5
+      begin(x-r,y-1.8)
+      ctx.quadraticCurveTo(x-1,y-1.8,x,y+1)
+      ctx.quadraticCurveTo(x+1,y-1.8,x+r,y-2.6)
+      stroke(ink,1.0,.68)
     }
   }
+
   if (['reeds','grain','frost','buds','willow'].includes(motif)) {
-    const n=motif==='buds'?9:35
+    const n=motif==='buds'?9:28
     for(let i=0;i<n;i++) {
-      const x=w*(rail ? .04:.91)+random()*w*.10
-      const y=h-(random()*.6+.3)*(h-water+30)
-      const tip=x-(6+random()*22)
+      const x=w*(rail?.05:.91)+random()*w*.09
+      const y=h-(random()*.55+.32)*(h-water+26)
+      const tip=x-(6+random()*20)
       begin(x,h)
-      ctx.quadraticCurveTo(x,h-37,tip,y)
-      stroke(ink,.55+random()*.5,.32+random()*.34)
-      if(motif==='grain' || motif==='willow') {
+      ctx.quadraticCurveTo(x,h-34,tip,y)
+      stroke(ink,.5+random()*.45,.26+random()*.30)
+      if (motif==='grain' || motif==='willow') {
         begin(tip,y)
-        ctx.quadraticCurveTo(tip-4,y-6,tip-13,y-8)
-        stroke(motif==='grain'?ochre:ink,1+random()*2,.65)
-      } else if(motif==='buds')dot(tip,y,2.2,ochre,.8)
-      else if(motif==='frost')dot(tip,y,1.7,light,.97)
+        ctx.quadraticCurveTo(tip-4,y-5.5,tip-12,y-7.5)
+        stroke(motif==='grain'?ochre:ink,.9+random()*1.6,.58)
+      } else if (motif==='buds') dot(tip,y,2.0,ochre,.76)
+      else if (motif==='frost') dot(tip,y,1.5,light,.86)
     }
   }
+
   if (motif==='snow' || motif==='rain') {
-    for(let i=0;i<w*.36;i++) {
-      const x=random()*w,y=random()*water
-      if (motif==='snow') dot(x,y,.3+random()*1.4,light,.26+random()*.5)
+    for(let i=0;i<w*.24;i++) {
+      const x=random()*w,y=water*.18+random()*water*.82
+      if (motif==='snow') dot(x,y,.35+random()*1.1,light,.22+random()*.42)
       else {
         begin(x,y)
-        ctx.lineTo(x-3,y+5+random()*12)
-        stroke(ink,.5,.10+random()*.16)
+        ctx.lineTo(x-2.5,y+5+random()*10)
+        stroke(ink,.45,.08+random()*.14)
       }
     }
   }
-  // Lose both paper edges softly, so the pair can be cropped independently.
+
+  // Softly dissolve top and bottom paper margins so the scroll breathes cleanly
   const fade=ctx.createLinearGradient(0,0,0,h)
-  for(const [at,color] of [[0,'#0000'],[.29,'#000'],[.77,'#000'],[1,'#0000']])
+  for(const [at,color] of [[0,'#0000'],[.24,'#000'],[.82,'#000'],[1,'#0000']])
     fade.addColorStop(at,color)
   ctx.globalCompositeOperation='destination-in'
   ctx.globalAlpha=1
