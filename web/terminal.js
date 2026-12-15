@@ -310,7 +310,7 @@ export function createTerminals({api,stream,project,pick,node,button,icon,namedI
   async function open(options={}) {
     notice=''
     const current=options.folder?null:project()
-    if(!options.folder&&!current?.session)return showStart()
+    if(!options.folder&&!current?.session)return showStart(true)
     add.disabled=true
     try {
       if(!client)await ready()
@@ -321,17 +321,19 @@ export function createTerminals({api,stream,project,pick,node,button,icon,namedI
       for(let i=0;!views.has(view.id)&&i<100;i++)await new Promise(done=>setTimeout(done,20))
       if(views.has(view.id))select(view.id)
     } catch(e){
-      if(['NO_FOLDER','DENIED'].includes(e.code)&&!options.folder)showStart()
+      if(['NO_FOLDER','DENIED'].includes(e.code)&&!options.folder)showStart(true)
       else fail(e)
     } finally { add.disabled=false }
   }
 
-  function showStart() {
+  // With a known project only the shell needs choosing. An unknown folder is always asked for.
+  function showStart(unknown=false) {
     starting=true
+    const here=!unknown&&!!project()?.session
     const shells=info?.shells||[]
     const folder=node('input'),shell=node('select')
     folder.setAttribute('aria-label','文件夹')
-    folder.placeholder='填写完整路径'
+    folder.placeholder=here?'留空则用当前项目的文件夹':'填写完整路径'
     folder.spellcheck=false
     folder.autocomplete='off'
     shell.setAttribute('aria-label','shell')
@@ -346,18 +348,19 @@ export function createTerminals({api,stream,project,pick,node,button,icon,namedI
     line.append(folder,native,home)
     const submit=node('button','打开终端','primary')
     submit.type='submit'
-    start.replaceChildren(node('h3','在哪个文件夹打开终端？'),
-      node('p','Longe 还不知道当前项目在哪里，或者这里没有选项目。终端以你自己的系统权限运行，Agent 看不到它。'),
+    start.replaceChildren(node('h3',here?'选择 shell 和文件夹':'在哪个文件夹打开终端？'),
+      node('p',(here?'':'Longe 还不知道当前项目在哪里，或者这里没有选项目。')+'终端以你自己的系统权限运行，Agent 看不到它。'),
       line,shell,submit)
     start.onsubmit=event=>{
       event.preventDefault()
       const value=folder.value.trim()
+      if(here&&!value)return open({shell:shell.value})
       if(!value.startsWith('/')){folder.focus();return say(messages.NO_FOLDER)}
       open({folder:value,shell:shell.value})
     }
     for(const view of views.values())view.box.hidden=true
     render()
-    folder.focus({preventScroll:true})
+    ;(here?shell:folder).focus({preventScroll:true})
   }
 
   async function close(view) {

@@ -2415,7 +2415,7 @@ async function command(page,text){
 
 test('S-45 S-46 S-49 / real shells in the project folder, kept across a reload and closed to every application',
   {timeout:150000},async t=>{
-  const {launch,down,errors,outside,temp}=await entry(t,shellHome(t))
+  const shell=shellHome(t),{launch,down,errors,outside,temp}=await entry(t,shell)
   const page=await launch(),desk=await openApp(page),panel=dock(page)
   await checkGeometry(page,1360,820)
   const folder=join(temp,'终端样例')
@@ -2472,6 +2472,21 @@ test('S-45 S-46 S-49 / real shells in the project folder, kept across a reload a
   await button(panel,/关闭终端样例 · zsh 2/).click()
   await page.waitForFunction(()=>document.querySelectorAll('.terminalTab').length===1)
   await sees(page,first)
+  // Another shell, still in this project. An empty folder means the current one.
+  await button(panel,'选择文件夹和 shell').click()
+  await panel.getByLabel('shell',{exact:true}).selectOption(await panel.locator('option',{hasText:/^bash/}).getAttribute('value'))
+  await button(panel,'打开终端').click()
+  await tab.filter({hasText:'终端样例 · bash'}).waitFor()
+  await command(page,'echo "in:${PWD##*/} $((2+3))"')
+  await sees(page,'in:终端样例 5')
+  await button(panel,'关闭终端样例 · bash').click()
+  await page.waitForFunction(()=>document.querySelectorAll('.terminalTab').length===1)
+  await button(panel,'选择文件夹和 shell').click()
+  await panel.getByLabel('shell',{exact:true}).selectOption({label:'zsh\u3000'+shell.SHELL})
+  await button(panel,'打开终端').click()
+  await tab.nth(1).waitFor()
+  await button(panel,'关闭终端样例 · zsh 2').click()
+  await page.waitForFunction(()=>document.querySelectorAll('.terminalTab').length===1)
   // S-49. Whatever a program prints is only drawn: no clipboard, no page, no setting.
   await command(page,"printf '\\e]52;c;%s\\a\\e]8;;http://127.0.0.1:9/\\a链接\\e]8;;\\a\\n' $(print -n stolen | base64)")
   await sees(page,'链接')
