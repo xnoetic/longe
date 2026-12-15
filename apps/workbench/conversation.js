@@ -57,7 +57,7 @@ function renderEvent(entry){
     open.onclick=guard(()=>present('publication'))
     block.append(more,open)
   } else if(e.kind==='failed')block.append(node('pre',msg(e.code)))
-  else if(e.kind==='attemptFailed')block.append(node('pre',e.text||msg(e.code)))
+  else if(e.kind==='attemptFailed'){if(!e.text&&e.code==='CANCELLED')return;block.append(node('pre',e.text||msg(e.code)))}
   else if(type==='answer'||type==='plan')block.append(markdown(e.text))
   else if(e.text)block.append(node('pre',e.text))
   else return

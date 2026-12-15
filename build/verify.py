@@ -121,7 +121,8 @@ def workbench():
         raise ValueError("Missing D-28 session or trajectory cases")
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
-                  "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests", "NavigationTests", "SkillTests"):
+                  "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests",
+                  "NavigationTests", "SkillTests", "AttemptTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
