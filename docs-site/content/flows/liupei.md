@@ -13,6 +13,10 @@ order: 75
 
 要离线试一遍，先用 `./lg data seed liupei --write` 生成六份合成材料，从「教程」打开自选练习材料，选其中一份发送。
 
+## 流转图
+
+![用户逐次选用六辔，执行者按依赖表运行本机规则内核，只读给出保留通路案或弃权。](assets/diagrams/workbench-liupei.svg)
+
 ## 步骤
 
 | 步骤 | 谁 | 输入与动作 | 结果 | 失败与恢复 |
@@ -28,4 +32,4 @@ order: 75
 
 ## 实现入口
 
-`sym:DependencyKernel` 是依赖两面的内核，纯函数，不调用模型。`sym:Contracts` 只在选了六辔且有材料时提供 `analyze_dependencies`。离线练习模型照原样转述内核结果。工作台的 `liupei.js` 负责入口、结果块、术语动效与节气配色。
+执行者里的 `DependencyKernel` 是依赖两面的内核，纯函数，不调用模型。`Contracts` 只在选了六辔且有材料时提供 `analyze_dependencies`。离线练习模型照原样转述内核结果。工作台的 `liupei.js` 负责入口、结果块、术语动效与节气配色。宿主的 `sym:BuiltinServices` 核对随附工作台的签名，旧开发版身份只能导出。
