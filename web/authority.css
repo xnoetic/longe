@@ -1,47 +1,55 @@
-/* W05/W06/W07. Confirmation is visually and structurally outside the app iframe. */
+/* W05/W06/W07 + D-30. Confirmation is visually and structurally outside the app iframe. */
 .bundleActions,.ownerRow,.ownerActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bundleActions {justify-content:center}
-.ownerSheet {width:min(690px,calc(100vw - 24px));max-height:min(92dvh,900px);padding:0;color:var(--ink);overflow:hidden}
+.ownerSheet {
+  width:min(688px,calc(100vw - 24px));max-height:min(92dvh,900px);padding:0;
+  color:var(--ink);background:var(--card,var(--paper));overflow:hidden
+}
 .ownerSheet[open] {display:flex;flex-direction:column}
-.ownerSheet .ownerBar {justify-content:space-between;flex:none;padding:16px 22px;border-bottom:1px solid var(--line)}
-.ownerSheet .ownerBar small {font-size:.78rem;color:var(--muted)}
-.ownerSheet h2 {font-size:1.24rem;font-weight:620}
-.ownerSheet h3 {font-size:.94rem;font-weight:620;line-height:1.5}
-.ownerBody {min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:15px;padding:20px 22px 24px}
+.ownerSheet .ownerBar {justify-content:space-between;flex:none;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--card,var(--paper))}
+.ownerSheet .ownerBar small {display:block;font-size:var(--small);color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:2px}
+.ownerSheet h2 {font-size:1.125rem;font-weight:var(--strong);letter-spacing:-.015em}
+.ownerSheet h3 {font-size:.9375rem;font-weight:var(--strong);line-height:1.5}
+.ownerBody {min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px;padding:20px 24px 24px}
 .ownerBody>* {flex:none;min-width:0}
-.ownerBody p,.ownerItem {font-size:.92rem;overflow-wrap:anywhere}
-.ownerItem {display:grid;grid-template-columns:minmax(75px,24%) 1fr;gap:8px;padding:5px 0}
+.ownerBody p,.ownerItem {font-size:var(--label);overflow-wrap:anywhere}
+.ownerItem {display:grid;grid-template-columns:minmax(76px,24%) 1fr;gap:8px;padding:4px 0;font-variant-numeric:tabular-nums}
 .ownerItem span {color:var(--muted)}
-.ownerItem strong {font-weight:550;min-width:0;overflow-wrap:anywhere}
-.ownerBody code {display:block;font-size:.77rem;white-space:normal;word-break:break-all}
+.ownerItem strong {font-weight:var(--medium);min-width:0;overflow-wrap:anywhere;color:var(--ink)}
+.ownerBody code {display:block;font-size:.75rem;white-space:normal;word-break:break-all}
 .ownerBody details {margin:0}
-.ownerField {display:flex;flex-direction:column;gap:6px;font-size:.9rem;font-weight:580}
-.ownerField input,.ownerField textarea,.ownerField select {background:var(--paper);color:var(--ink);font:inherit;font-weight:420;border:1px solid var(--control);padding:10px 12px;border-radius:9px;min-height:44px;width:100%;max-width:100%;margin:0}
-.ownerField textarea {resize:vertical;min-height:85px}
-.ownerCheck {display:flex;align-items:flex-start;gap:10px;padding:9px 0;font-size:.91rem;cursor:pointer;overflow-wrap:anywhere}
-.ownerCheck input {width:17px;height:17px;margin:3px 0 0;accent-color:var(--green);flex:none}
+.ownerField {display:flex;flex-direction:column;gap:8px;font-size:var(--label);font-weight:var(--medium)}
+.ownerField input,.ownerField textarea,.ownerField select {
+  background:var(--paper);color:var(--ink);font:inherit;font-weight:var(--normal);
+  border:1px solid var(--control);padding:8px 12px;border-radius:var(--r);
+  min-height:44px;width:100%;max-width:100%;margin:0
+}
+.ownerField textarea {resize:vertical;min-height:88px}
+.ownerCheck {display:flex;align-items:flex-start;gap:12px;padding:8px 0;font-size:var(--label);cursor:pointer;overflow-wrap:anywhere}
+.ownerCheck input {width:16px;height:16px;margin:4px 0 0;accent-color:var(--green);flex:none}
 .ownerCheck span {white-space:pre-wrap;word-break:break-word;min-width:0;overflow-wrap:anywhere}
-.ownerBody section {border:1px solid var(--line);border-radius:12px;padding:10px 16px 14px}
-.ownerLines {max-height:240px;overflow:auto;margin-top:10px}
-.ownerLines label:hover {background:var(--soft)}
-.ownerSheet pre {font-family:inherit;font-size:.95rem;line-height:1.75;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;margin:0}
-.ownerSheet .before {background:var(--rose)}
-.ownerSheet .after {background:var(--sage)}
-.ownerDiff {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:10px}
+.ownerBody section {border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px 16px;background:var(--paper)}
+.ownerLines {max-height:240px;overflow:auto;margin-top:8px}
+.ownerLines label:hover {background:var(--soft);border-radius:6px}
+.ownerSheet pre {font-family:inherit;font-size:.9375rem;line-height:1.75;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;margin:0}
+.ownerSheet .before {background:var(--diff-before,#fbf1ef);border-color:color-mix(in srgb,var(--red) 22%,var(--line))}
+.ownerSheet .after {background:var(--diff-after,#edf7f0);border-color:color-mix(in srgb,var(--green) 24%,var(--line))}
+.ownerDiff {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(248px,100%),1fr));gap:12px}
 .ownerDiff section {min-width:0}
 .ownerDiff h3 {margin:4px 0 12px}
-.ownerSheet .ownerActions {border-top:1px solid var(--line);padding:14px 22px;justify-content:flex-end;flex:none}
+.ownerSheet .ownerActions {border-top:1px solid var(--line);padding:16px 24px;justify-content:flex-end;flex:none;background:var(--paper)}
 .ownerSheet .ownerActions .remove {margin-right:auto}
-.ownerSheet .primary {background:var(--green)}
-.ownerSheet .ownerProblem {color:var(--red);padding:10px 22px;background:var(--rose);font-size:.91rem;overflow-wrap:anywhere}
+.ownerSheet .primary {background:var(--green);color:var(--paper);box-shadow:inset 0 1px 0 rgb(255 255 255 / 14%),0 1px 2px rgb(24 22 18 / 10%)}
+.ownerSheet .primary:not(:disabled):hover {background:var(--green-hover,#0f5430);color:var(--paper)}
+.ownerSheet .ownerProblem {color:var(--red);padding:12px 24px;background:var(--rose);border-bottom:1px solid color-mix(in srgb,var(--red) 18%,transparent);font-size:var(--label);overflow-wrap:anywhere}
 .ownerSheet[aria-busy=true] :is(.ownerBody,.ownerActions) {opacity:.75;pointer-events:none}
 .ownerSheet :is(textarea,select):focus-visible {outline:2px solid var(--focus);outline-offset:2px}
 @container (max-width:545px) {
   #addActions {grid-column:1/-1;justify-content:flex-end}
 }
 @media(max-width:500px){
-  .ownerSheet .ownerBar,.ownerSheet .ownerActions {padding:10px 14px}
-  .ownerBody {padding:14px 16px}
-  .ownerSheet .ownerActions button {padding-inline:10px}
-  .ownerSheet .ownerBar small {font-size:.77rem}
+  .ownerSheet .ownerBar,.ownerSheet .ownerActions {padding:12px 16px}
+  .ownerBody {padding:16px}
+  .ownerSheet .ownerActions button {padding-inline:12px}
+  .ownerSheet .ownerBar small {font-size:var(--small)}
 }
