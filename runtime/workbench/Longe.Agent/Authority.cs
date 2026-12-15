@@ -286,7 +286,7 @@ public sealed partial class AgentDesk
             proposed=p?.Bytes.Proposed,bytes=p?.Bytes.Data.Length,fact=p?.Fact};
     }
 
-    // R-21. The signed page may carry an answer, because it only continues the conversation.
+    // R-27. The signed page may carry an answer, because it only continues the conversation.
     // It can neither accept a plan nor approve a document: those kinds are refused here.
     private object Answer(AnswerInput input)
     {

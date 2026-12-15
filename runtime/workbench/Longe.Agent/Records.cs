@@ -114,7 +114,7 @@ internal sealed class Conversation(string id)
     internal bool Pinned { get; private set; }
     internal bool Unread { get; private set; }
     internal bool Archived { get; private set; }
-    // R-22, D-35. The owner's choice for this conversation. A branch keeps it.
+    // R-22, D-36. The owner's choice for this conversation. A branch keeps it.
     internal AccessMode Mode { get; private set; }=AccessMode.Full;
     internal bool Named { get; private set; }
     internal bool HasTurns=>Task!=null || Origin!=null;

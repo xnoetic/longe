@@ -182,7 +182,7 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
       const {root:path}=await call('picker',{session})
       if(path)root.item.value=path
     })
-    // D-35. Choosing the folder is what opens it, so the default is stated here, before the choice.
+    // D-36. Choosing the folder is what opens it, so the default is stated here, before the choice.
     page(again?'重新选择项目文件夹':'添加项目',[root.box,choose,again?
       node('p','请选择这个会话原来的文件夹。访问模式沿用'+accessNames[state.access||'full']+'。'):
       node('p','默认完全访问：你发送任务后，执行者可以直接修改文件、运行命令，不逐次询问，读到的内容会发给你选用的模型。需要时在输入框下方改为逐次批准或只读。')],

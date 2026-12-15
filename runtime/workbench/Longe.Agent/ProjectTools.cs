@@ -7,7 +7,7 @@ using Longe.LocalStorage;
 
 namespace Longe.Agent;
 
-// R-22, D-35. What the agent may do in a bound project. Only the owner's page changes it.
+// R-22, D-36. What the agent may do in a bound project. Only the owner's page changes it.
 internal enum AccessMode { Read, Ask, Full }
 internal sealed record AccessInput(string Session,long Expected,AccessMode Mode);
 internal sealed record OutputInput(string Session,string Step);
