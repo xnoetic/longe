@@ -463,7 +463,7 @@ export async function startDetachedWindow({
         const valid = typeof sessionId === 'string' && /^[a-f0-9]{32}$/.test(sessionId)
         if (operation === 'authority') {
           if (!valid || document.querySelector('dialog[open]') ||
-              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'export'].includes(op))
+              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export'].includes(op))
             return reply({ error: 'DENIED' })
           const r = frame.getBoundingClientRect()
           const at = input.anchor
@@ -487,7 +487,7 @@ export async function startDetachedWindow({
               snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: sessionId, after }),
               call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
             })
-            if (phase === 'active' && !['export', 'material'].includes(op)) changes.postMessage('sessions')
+            if (phase === 'active' && !['export', 'material', 'file'].includes(op)) changes.postMessage('sessions')
             reply({ value })
           } catch (error) { reply({ error: error.code || 'DENIED' }) }
           return
@@ -495,7 +495,7 @@ export async function startDetachedWindow({
         if (!valid && !['list', 'search', 'skills'].includes(op)) return reply({ error: 'DENIED' })
         if (op === 'pending') return reply({ value: null })
         if (!['list', 'search', 'organize', 'fork', 'reference', 'create', 'snapshot', 'draft', 'lookup',
-          'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'skills'].includes(op)) return reply({ error: 'DENIED' })
+          'submit', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'skills', 'files', 'find'].includes(op)) return reply({ error: 'DENIED' })
         try {
           const value = await serviceCall('service', op, input)
           if (phase === 'active' && op === 'snapshot' && sessionId === view.objectId) {

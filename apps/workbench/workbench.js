@@ -380,6 +380,7 @@ async function present(view,material){
     const answer=await Longe.present(view,selected,state?.task,material,
       view==='model'?$('model').getBoundingClientRect().toJSON():undefined)
     if(!session||session!==selected||aborted)return
+    if((view==='project'||view==='materials')&&answer){staleFiles();sideVersion=''}
     await fresh()
     if(session!==selected||aborted)return
     // Finish applying the exact authority result before exposing the access toggle.

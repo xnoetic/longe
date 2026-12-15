@@ -1,3 +1,5 @@
+import { showFile } from './files.js'
+
 // W03, W06, W07, W09. Trusted controls live in the Host document. The sandbox can
 // request a view by name, never supply its wording, checkboxes, credential or decision.
 import { closePopup, entry, node, picker, toggle } from './controls.js'
@@ -190,16 +192,16 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   // D-28. Paths and raw excerpts stay in this owner-controlled document.
   async function project(){
     const state=await snapshot()
-    const again=state.bound&&!state.folder
-    if(state.bound&&!again||state.tutorial)throw {code:'WORKSPACE'}
+    if(state.tutorial)throw {code:'WORKSPACE'}
+    const again=!!state.bound
     const root=field('项目文件夹','填写完整路径')
     const choose=button('选择文件夹',async()=>{
       const {root:path}=await call('picker',{session})
       if(path)root.item.value=path
     })
-    // D-36. Choosing the folder is what opens it, so the default is stated here, before the choice.
-    page(again?'重新选择项目文件夹':'添加项目',[root.box,choose,again?
-      node('p','请选择这个会话原来的文件夹。访问模式沿用'+accessNames[state.access||'full']+'。'):
+    // D-36, S-53, R-12. Re-selecting only accepts the original folder; a new project states the default mode upfront.
+    page(again?'重新选择项目文件夹':'添加项目',[again&&state.project&&info('项目',state.project),root.box,choose,again?
+      node('p','请选择这个会话原来的文件夹。选定后可以查看文件，访问模式沿用'+accessNames[state.access||'full']+'，材料和发送范围另行授权。目录已搬到别处时，请放回原处，或把它添加为新项目。'):
       node('p','默认完全访问：你发送任务后，执行者可以直接修改文件、运行命令，不逐次询问，读到的内容会发给你选用的模型。需要时在输入框下方改为逐次批准或只读。')],
       [back(),commit(again?'使用这个文件夹':'添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
   }
@@ -229,6 +231,10 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     const value=await call('material',{session,id:material,revision:state.revision})
     page('已选材料',[info('文件',value.source.name),node('pre',value.text),info('原文件摘要',value.source.digest)],
       [back(),button('管理材料',materials)])
+  }
+  async function projectFile(){
+    dialog.classList.add('ownerFile')
+    showFile(await call('preview',{session,node:material}),{page,button})
   }
   async function exportSession(){
     const first=await snapshot()
@@ -490,6 +496,6 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     }
     page('OpenCode Go 计量验收',rows,actions)
   }
-  await run(({materials,editor,connection,review,publication,project,access,material:showMaterial,export:exportSession})[view])
+  await run(({materials,editor,connection,review,publication,project,access,material:showMaterial,file:projectFile,export:exportSession})[view])
   return result
 }

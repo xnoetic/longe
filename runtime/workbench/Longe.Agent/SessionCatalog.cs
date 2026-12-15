@@ -93,11 +93,12 @@ public sealed partial class AgentDesk
         Fresh(s,input.Expected);
         Idle(s);
         if (s.Tutorial) throw new DeskError("WORKSPACE");
-        // S-43. Prepare refuses any other folder for a conversation that already has a project.
+        // S-43, S-53. Prepare refuses any other folder for a conversation that already has a project.
         var root=ProjectSelection.Prepare(new(s.Id,input.Root,[]),s.Model,s.Workspace,Now);
         var view=View(s);
         if (s.Workspace.Length!=0)
         {
+            movedRoots.Remove(s.Workspace);
             projectRoots[s.Workspace]=(root.Root,false);
             return new {s.Seq};
         }
@@ -142,7 +143,7 @@ public sealed partial class AgentDesk
             return new {root};
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError)
-        { projectRoots.Remove(s.Workspace);return new {}; }
+        { projectRoots.Remove(s.Workspace);movedRoots.Add(s.Workspace);return new {}; }
     }
 
     // R-5. Reading from a preview is not a grant. Only return the explicitly selected

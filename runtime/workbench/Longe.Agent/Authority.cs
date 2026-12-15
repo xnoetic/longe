@@ -170,6 +170,7 @@ public sealed partial class AgentDesk
         if (view.Grant.Materials.Length>0) view.Handoff=[];
         view.Grant=grant;
         view.Selection=null;
+        movedRoots.Remove(s.Workspace);
         projectRoots[s.Workspace]=(selected.Root,s.Tutorial);
         return new {s.Seq,grant.Revision};
     }
@@ -179,6 +180,7 @@ public sealed partial class AgentDesk
         var s=log.Read(input.Session);
         var view=View(s);
         projectRoots.Remove(s.Workspace);
+        movedRoots.Remove(s.Workspace);
         Forget(s.Id);
         view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
         view.From=long.MaxValue;

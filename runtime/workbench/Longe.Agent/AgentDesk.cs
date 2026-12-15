@@ -98,6 +98,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     public object Invoke(string operation,JsonElement input,bool trusted)
     {
+        if (Browses(operation,trusted)) return Browse(operation,input);
         lock (sync)
         {
             if (closed) throw new DeskError("DENIED");
@@ -290,7 +291,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,questions} : null,
             action=job?.Pending?.Action?.Subject,
             access=projectTools && s.Workspace.Length>0 && !s.Tutorial && model?.Dialogue!=false ? s.Mode : (AccessMode?)null,
-            folder=projectRoots.TryGetValue(s.Workspace,out var known) && known.Tutorial==s.Tutorial,
+            folder=projectRoots.TryGetValue(s.Workspace,out var known) && known.Tutorial==s.Tutorial && !movedRoots.Contains(s.Workspace),
             stream=job?.Visible.ToString() ?? "",
             streamCursor=job?.Visible.Length ?? 0,frame=job?.Frame ?? 0,
             attempt=job?.Step,generation=binding.Generation,

@@ -54,7 +54,8 @@ public sealed partial class AgentDesk
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray());
         try { tools.Check(); }
-        catch (DeskError) { projectRoots.Remove(s.Workspace);throw; }
+        catch (DeskError) { projectRoots.Remove(s.Workspace);movedRoots.Add(s.Workspace);throw; }
+        movedRoots.Remove(s.Workspace);
         return tools;
     }
 
