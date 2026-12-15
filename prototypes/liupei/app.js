@@ -1,6 +1,7 @@
 import { paintLandscape } from './landscape.js'
 import { terms, schools, byKey } from './terms.js'
 import { scenarios, refusals } from './scenarios.js'
+import { start, move, suggest } from './playback.js'
 import { term, play, wire, burst } from './fx.js'
 
 const $ = s => document.querySelector(s)
@@ -10,13 +11,6 @@ const el = (tag, cls, text) => {
   if (text != null) n.textContent = text
   return n
 }
-const icon = id => {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  s.setAttribute('aria-hidden', 'true')
-  s.innerHTML = `<use href="#${id}"/>`
-  return s
-}
-const sleep = ms => new Promise(r => setTimeout(r, ms))
 const root = document.documentElement
 const layout = $('#layout')
 const narrow = matchMedia('(max-width:860px)')
@@ -101,9 +95,9 @@ function markTask(id) {
 
 // —— 辔记 ——
 const cols = ['事实', '规则', '建议', '实得']
-let serial = 6
 function resetLedger(meta) {
   $('#ledgerMeta').textContent = meta
+  $('#columns').scrollTop = 0
   $('#columns').replaceChildren(...cols.map(c => {
     const sec = el('section', 'col')
     sec.dataset.col = c
@@ -126,10 +120,29 @@ function ledgerAdd(col, text, keys = []) {
   if (!$('#ledger').hidden) li.querySelectorAll('.term').forEach((t, i) => burst(t, i * 200))
 }
 
-// —— 一轮对话 ——
-let token = 0
+// —— 静态回放。记录检查结论与出处，不模拟后台实时运行。 ——
 const thread = $('#thread')
-function scrollEnd() { thread.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' }) }
+const phaseName = {
+  playing: '播放中', paused: '已暂停', waiting: '等你选择',
+  done: '副本已核对', draft: '草稿', pending: '仍待核实', stopped: '已停止'
+}
+let current = null
+let timer
+let agent
+let follow = true
+
+function updateScroll() {
+  follow = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 32
+  $('#latest').hidden = !current || follow
+}
+thread.addEventListener('scroll', updateScroll)
+new ResizeObserver(updateScroll).observe(thread)
+function scrollEnd() {
+  if (follow) thread.scrollTop = thread.scrollHeight
+  updateScroll()
+}
+$('#latest').onclick = () => { follow = true; scrollEnd(); thread.focus({ preventScroll: true }) }
+
 function gutter(keys = []) {
   const g = el('div', 'gutter')
   for (const k of keys) g.append(term(k))
@@ -138,167 +151,231 @@ function gutter(keys = []) {
 function stagger(node, base = 120) {
   node.querySelectorAll('.term').forEach((t, i) => burst(t, base + i * 260))
 }
-async function typing(agent, ms, my) {
-  const t = el('div', 'typing')
-  for (let i = 0; i < 3; i++) { const d = el('i'); d.style.setProperty('--i', i); t.append(d) }
-  agent.append(t)
-  layout.classList.add('thinking')
-  scrollEnd()
-  await sleep(ms)
-  t.remove()
-  layout.classList.remove('thinking')
-  return my === token
-}
-function userTurn(text) {
+function userTurn(text, caption = '模拟提问') {
   const u = el('article', 'turn user')
+  if (caption) u.append(el('small', null, caption))
   u.append(el('p', null, text))
   thread.append(u)
+  agent = null
 }
 function agentTurn() {
   const a = el('article', 'turn agent')
   const who = el('div', 'who')
-  who.innerHTML = $('.reinsMark').outerHTML
-  who.append('六辔')
+  who.append($('.reinsMark').cloneNode(true), '六辔')
   a.append(who)
   thread.append(a)
   return a
 }
-function addStep(agent, s) {
+function addStep(keys, item) {
   const step = el('div', 'step')
-  const g = gutter(s.t)
   const body = el('div', 'body')
-  body.append(el('p', null, s.p))
-  if (s.ghost) {
-    const gh = el('div', 'ghost')
-    const why = el('span', 'why')
-    why.append(term(s.ghost.t), el('span', null, s.ghost.why))
-    gh.append(el('span', 'label', '普通做法'), el('s', null, s.ghost.p), why)
-    body.append(gh)
-  }
-  step.append(g, body)
+  body.append(item)
+  step.append(gutter(keys), body)
   agent.append(step)
   stagger(step)
-  if (s.led) ledgerAdd(s.led[0], s.led[1], s.t)
-  scrollEnd()
 }
 
-async function run(s, typed) {
-  const my = ++token
-  show('thread', s.label)
-  markTask(s.id)
-  state[s.id] = 'live'
-  thread.replaceChildren()
-  resetLedger(`题号 L-${String(++serial).padStart(2, '0')} · 规则版 0.3 · 事实版 1 · 可脱机重放`)
-  userTurn(typed || s.prompt)
-  const agent = agentTurn()
-  if (!await typing(agent, 900, my)) return
-  const route = el('div', 'route')
-  route.append(gutter(s.route.t), el('p', null, s.route.p))
-  agent.append(route)
-  stagger(route)
-  ledgerAdd('规则', '选路：' + s.route.t.join(' · '), s.route.t)
-  for (const step of s.steps) {
-    if (!await typing(agent, 650 + step.p.length * 9, my)) return
-    addStep(agent, step)
+// 每条记录都是简短的操作摘要。展开时暂停，阅读旧记录时不自动跳走。
+function checkRow(event) {
+  const row = el('details', 'check')
+  const label = el('summary')
+  const problem = ['撤回', '未通过', '未复现', '缺证', '超时'].includes(event.status)
+  if (problem) row.classList.add('setback')
+  label.append(el('span', 'checkStatus', event.status), el('span', 'checkTitle', event.title))
+  const info = el('dl', 'evidence')
+  const detail = [['材料', event.source], ['怎么验', event.rule], ['观察', event.observed], ['影响', event.decision]]
+  for (const [title, content] of detail) {
+    info.append(el('dt', null, title), el('dd', null, content))
   }
-  if (!await typing(agent, 500, my)) return
-  if (s.card) {
-    const c = el('div', 'cardDraft', s.card)
-    c.append(el('small', null, `草稿 · ${[...s.card].length} 字（含标点）`))
-    agent.append(c)
+  row.append(label, info)
+  row.ontoggle = () => {
+    if (!thread.contains(row)) return
+    if (!row.open) { updateScroll(); return }
+    updateScroll()
+    if (current?.phase === 'playing') advance('pause')
+    const rect = row.getBoundingClientRect(), viewport = thread.getBoundingClientRect()
+    if (rect.bottom > viewport.bottom) {
+      thread.scrollTop += Math.min(Math.max(0, rect.top - viewport.top - 10), rect.bottom - viewport.bottom + 12)
+    }
   }
-  const ask = el('div', 'ask')
+  const block = el('div', 'checkBlock')
+  block.append(row)
+  if (problem || event.status === '改道') block.append(el('p', 'revisionNote', event.decision))
+  if (event.alternative) {
+    const compare = el('div', 'ghost')
+    compare.append(el('span', 'label', '另一种做法'), el('span', null, event.alternative))
+    block.append(compare)
+  }
+  return block
+}
+
+function decision(event) {
+  const panel = el('div', 'ask')
   const actions = el('div', 'actions')
-  const yes = el('button', 'primary', s.ask.yes)
-  const no = el('button', 'secondary', s.ask.no)
-  actions.append(yes, no)
-  ask.append(el('p', null, s.ask.q), actions)
-  agent.append(ask)
-  scrollEnd()
-  yes.focus({ preventScroll: true })
-  const answer = await new Promise(r => { yes.onclick = () => r(true); no.onclick = () => r(false) })
-  if (my !== token) return
-  ask.classList.add('answered')
-  ask.append(el('p', 'answer', answer ? '你同意了：' + s.ask.yes + '。' : '你选择了：' + s.ask.no + '。'))
-  if (!answer) {
-    if (!await typing(agent, 500, my)) return
-    const p = el('div', 'step')
-    const b = el('div', 'body')
-    b.append(el('p', null, '好的，什么都没有改。上面的推演和撤回条件都留在辔记里，随时可以接着来。'))
-    p.append(gutter(['六辔']), b)
-    agent.append(p)
-    stagger(p)
-    state[s.id] = 'idle'
-    renderTasks(); markTask(s.id)
+  panel.append(el('p', null, event.text), actions)
+  const pending = current
+  for (const label of Object.keys(event.paths)) {
+    const button = el('button', 'secondary', label)
+    button.onclick = () => {
+      if (current !== pending) return
+      actions.remove()
+      panel.classList.add('answered')
+      userTurn(label, '你的选择')
+      ledgerAdd('事实', '本次选择 · ' + label)
+      follow = true
+      advance('answer', label)
+      thread.focus({ preventScroll: true })
+    }
+    actions.append(button)
+  }
+  return panel
+}
+function delivery(event) {
+  const result = el('dl', 'deliver')
+  for (const [cls, title, content] of [['result', '结果', event.result], ['basis', '依据', event.basis],
+    ['open', '还不确定', event.open], ['you', '下一步', event.next]]) {
+    const row = el('div', cls)
+    row.append(el('dt', null, title), el('dd', null, content))
+    result.append(row)
+  }
+  return result
+}
+function renderEvent(event) {
+  if (event.kind === 'reply') {
+    userTurn(event.text, '模拟补充')
+    ledgerAdd('事实', '补充 · ' + event.text)
     return
   }
-  ledgerAdd('实得', '用户批准：' + s.ask.yes)
-  const list = el('ol', 'receipts')
-  agent.append(list)
-  for (const r of s.receipts) {
-    if (!await typing(agent, 700, my)) return
-    const li = el('li', 'receipt ' + (r.ok ? 'ok' : 'open'))
-    li.append(icon(r.ok ? 'i-done' : 'i-wait'), el('span', null, r.p))
-    if (r.t) for (const k of r.t) li.append(term(k))
-    list.append(li)
-    stagger(li)
-    ledgerAdd('实得', (r.ok ? '已测 · ' : '未验 · ') + r.p, r.t || [])
-    scrollEnd()
+  if (!agent) agent = agentTurn()
+  switch (event.kind) {
+    case 'say':
+      addStep(event.terms, el('p', null, event.text))
+      ledgerAdd('建议', event.text, event.terms)
+      break
+    case 'check':
+      addStep(event.terms, checkRow(event))
+      ledgerAdd('事实', event.source)
+      ledgerAdd('实得', event.status + ' · ' + event.observed)
+      ledgerAdd('规则', event.rule, event.terms)
+      ledgerAdd('建议', event.decision)
+      break
+    case 'draft': {
+      const sample = el('div', 'cardDraft')
+      sample.append(el('small', null, event.title), el('p', null, event.text))
+      agent.append(sample)
+      ledgerAdd('建议', event.title + ' · ' + event.text)
+      break
+    }
+    case 'ask':
+      agent.append(decision(event))
+      break
+    case 'finish':
+      addStep(['循名责实'], delivery(event))
+      ledgerAdd('实得', event.result + ' ' + event.open, ['循名责实'])
+      break
   }
-  if (!await typing(agent, 800, my)) return
-  const d = el('dl', 'deliver')
-  for (const [cls, label, text] of [['result', '结果', s.deliver.result], ['basis', '依据', s.deliver.basis],
-    ['open', '还不确定', s.deliver.open], ['you', '要你做什么', s.deliver.you]]) {
-    const row = el('div', cls)
-    row.append(el('dt', null, label), el('dd', null, text))
-    d.append(row)
+}
+
+function paintPlayback() {
+  const { scene, phase } = current
+  const able = phase === 'playing' || phase === 'paused'
+  $('#pause').textContent = phase === 'paused' ? '继续' : '暂停'
+  for (const id of ['pause', 'next', 'skip']) $('#' + id).hidden = !able
+  const status = '模拟回放 · ' + phaseName[phase]
+  if ($('#playState').textContent !== status) $('#playState').textContent = status
+  const task = $('#tasks button[aria-current=true]')
+  if (task) {
+    task.dataset.state = phase
+    task.setAttribute('aria-label', scene.label + '，' + phaseName[phase])
   }
-  const step = el('div', 'step')
-  const b = el('div', 'body')
-  b.append(d)
-  step.append(gutter(s.deliver.t), b)
-  agent.append(step)
-  stagger(step)
-  ledgerAdd('实得', '交付：' + s.deliver.result, s.deliver.t)
-  state[s.id] = 'done'
-  renderTasks(); markTask(s.id)
+  if (!able && phase !== 'waiting') state[scene.id] = phase
+  if (phase === 'waiting' && document.activeElement === document.body && follow) {
+    thread.querySelector('.ask .actions button')?.focus({ preventScroll: true })
+  }
   scrollEnd()
 }
-
-async function respond(text) {
-  const my = ++token
-  show('thread', '新任务')
-  markTask(null)
-  thread.replaceChildren()
-  userTurn(text)
-  const agent = agentTurn()
-  const refuse = refusals.find(r => r.keys.some(k => text.includes(k)))
-  resetLedger(`题号 L-${String(++serial).padStart(2, '0')} · 规则版 0.3`)
-  if (!await typing(agent, 900, my)) return
-  const step = el('div', 'step refusal')
-  const b = el('div', 'body')
-  if (refuse) {
-    b.append(el('p', null, `这是${refuse.what}方面的决定。六辔不对这类事用任何术，也不替你拿主意。`),
-      el('p', null, '我可以把你已经知道的事实整理清楚，由你或有资质的专业人士来判断。'))
-    step.append(gutter(['不入术']), b)
-    ledgerAdd('规则', `门槛：${refuse.what} → 不入术，不提供建议`, ['不入术'])
-  } else {
-    b.append(el('p', null, '这件事眼下没有需要分开的解释，现成的规则就能决定下一步，我按普通方法处理，不动用章法。'),
-      el('p', null, '原型里只演示了左侧七道题。换一种说法，或直接选一道试试。'))
-    step.append(gutter(['立问']), b)
-    ledgerAdd('规则', '门槛：现成判据已能决定 → 普通方法', ['立问'])
-  }
-  agent.append(step)
-  stagger(step)
+function schedule() {
+  clearTimeout(timer)
+  if (current?.phase !== 'playing') return
+  const frame = current
+  timer = setTimeout(() => {
+    if (frame === current) advance('tick')
+  }, frame.events[frame.index]?.kind === 'reply' ? 2300 : 1650)
 }
-
-function classify(text) {
-  let best = null, score = 0
-  for (const s of scenarios) {
-    const n = s.keys.filter(k => text.toLowerCase().includes(k.toLowerCase())).length
-    if (n > score) { best = s; score = n }
+function advance(action, answer) {
+  if (!current) return
+  const next = move(current, action, answer)
+  if (next === current) return
+  current = next
+  if (action === 'tick' || action === 'step') renderEvent(current.events[current.index - 1])
+  paintPlayback()
+  schedule()
+}
+function clearPlayback() {
+  clearTimeout(timer)
+  current = null
+  follow = true
+  thread.replaceChildren()
+  agent = null
+  $('#transport').hidden = true
+  $('#composer').hidden = false
+  updateScroll()
+  renderTasks()
+  resetLedger('还没有任务。')
+}
+function run(scene) {
+  clearPlayback()
+  show('thread', scene.label)
+  markTask(scene.id)
+  delete state[scene.id]
+  current = start(scene)
+  $('#composer').hidden = true
+  $('#transport').hidden = false
+  resetLedger('模拟记录 · ' + scene.label + ' · 未连接真实系统')
+  ledgerAdd('事实', scene.prompt)
+  userTurn(scene.prompt)
+  advance('tick')
+  $('#title').focus({ preventScroll: true })
+}
+$('#pause').onclick = () => advance(current?.phase === 'paused' ? 'resume' : 'pause')
+$('#next').onclick = () => { follow = true; advance('step') }
+$('#skip').onclick = () => {
+  follow = true
+  while (current && ['paused', 'playing'].includes(current.phase)) {
+    const before = current
+    advance('step')
+    if (before === current) break
   }
-  return best
+  const target = thread.querySelector('.ask .actions button') || thread
+  target.focus({ preventScroll: true })
+}
+$('#replay').onclick = () => { if (current) run(current.scene) }
+$('#changeTask').onclick = () => $('#newTask').click()
+
+function respond(text) {
+  clearPlayback()
+  show('thread', '查找示例')
+  userTurn(text, '')
+  agent = agentTurn()
+  const refuse = refusals.find(r => r.keys.some(k => text.includes(k)))
+  if (refuse) {
+    addStep(['不入术'], el('p', null, '这是' + refuse.what + '方面的决定。这里不用术数判断，也不会代你决定。'))
+    resetLedger('仅匹配本地示例')
+    ledgerAdd('规则', '不入术 · ' + refuse.what, ['不入术'])
+  } else {
+    const suggestions = suggest(text, scenarios)
+    addStep([], el('p', null, suggestions.length
+      ? '找到了相近的模拟会话。点选后会播放示例自己的材料和结果，没有读取你的文件。'
+      : '没有匹配的示例。这里只能回放预写的会话。可以修改关键词，或从下面选一段。'))
+    const list = el('div', 'actions matches')
+    for (const scene of suggestions.length ? suggestions : scenarios) {
+      const b = el('button', 'secondary', scene.label)
+      b.onclick = () => run(scene)
+      list.append(b)
+    }
+    agent.append(list)
+  }
+  thread.scrollTop = 0
 }
 
 // —— 术语谱 ——
@@ -318,9 +395,7 @@ function renderLexicon() {
   }))
 }
 function openLexicon() {
-  token++
-  layout.classList.remove('thinking')
-  markTask(null)
+  clearPlayback()
   show('lexicon', '术语谱')
   const all = [...$('#lexicon').querySelectorAll('.term')]
   all.slice(0, 18).forEach((t, i) => burst(t, 200 + i * 110))
@@ -358,17 +433,18 @@ $('#toggleMethod').onclick = e => {
   const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'
   toggle(e.currentTarget, on)
   thread.classList.toggle('noMethod', !on)
+  scrollEnd()
 }
 $('#toggleCompare').onclick = e => {
   const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'
   toggle(e.currentTarget, on)
   thread.classList.toggle('compare', on)
-  if (on) thread.querySelectorAll('.ghost .term').forEach((t, i) => burst(t, i * 200))
+  scrollEnd()
 }
 // 中等宽度放不下三栏：辔记打开时任务栏让位，反之亦然。
 const middle = matchMedia('(min-width:861px) and (max-width:1199px)')
 function setLedger(open) {
-  if (open && middle.matches) setRail(false)
+  if (open && (middle.matches || narrow.matches)) setRail(false)
   $('#ledger').hidden = !open
   layout.classList.toggle('ledgerOpen', open)
   toggle($('#toggleLedger'), open)
@@ -377,7 +453,7 @@ function setLedger(open) {
 $('#toggleLedger').onclick = () => setLedger($('#ledger').hidden)
 $('#closeLedger').onclick = () => { setLedger(false); $('#toggleLedger').focus() }
 function setRail(open) {
-  if (open && middle.matches && !$('#ledger').hidden) setLedger(false)
+  if (open && (middle.matches || narrow.matches) && !$('#ledger').hidden) setLedger(false)
   if (narrow.matches) layout.classList.toggle('railOpen', open)
   else layout.classList.toggle('railClosed', !open)
   $('#showRail').hidden = narrow.matches ? false : open
@@ -389,6 +465,7 @@ $('#theme').onclick = () => {
   const dark = root.dataset.theme !== 'dark'
   root.dataset.theme = dark ? 'dark' : 'light'
   $('#theme use').setAttribute('href', dark ? '#i-sun' : '#i-moon')
+  $('#theme').setAttribute('aria-label', dark ? '切换浅色' : '切换深色')
   paint()
 }
 $('#toggleEntrance').onclick = e => {
@@ -406,13 +483,15 @@ $('#almanac').onclick = () => {
   const shown = [...document.querySelectorAll('main .term')].filter(t => t.offsetParent).slice(0, 8)
   shown.forEach((t, i) => burst(t, i * 120))
 }
-$('#newTask').onclick = () => { token++; layout.classList.remove('thinking'); markTask(null); show('home', '新任务'); $('#input').focus() }
+$('#newTask').onclick = () => { clearPlayback(); show('home', '新任务'); $('#input').focus() }
 $('#openLexicon').onclick = openLexicon
 document.addEventListener('pointerdown', e => {
   if (narrow.matches && layout.classList.contains('railOpen') && !e.target.closest('#rail,#showRail')) setRail(false)
 })
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && narrow.matches && layout.classList.contains('railOpen')) setRail(false)
+  if (e.key !== 'Escape' || !narrow.matches || card.matches(':popover-open')) return
+  if (layout.classList.contains('railOpen')) $('#hideRail').click()
+  else if (!$('#ledger').hidden) $('#closeLedger').click()
 })
 
 // —— 输入 ——
@@ -421,10 +500,7 @@ $('#dock').onsubmit = e => {
   e.preventDefault()
   const text = input.value.trim()
   if (!text) { input.focus(); return }
-  input.value = ''
-  const s = classify(text)
-  if (s && !refusals.some(r => r.keys.some(k => text.includes(k)))) run(s, text)
-  else respond(text)
+  if (!current) respond(text)
 }
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#dock').requestSubmit() }

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>六辔 · 交互原型</title>
-  <meta name="claude:search" content="六辔是一个会用术数与诸子方法决定下一步的智能体的交互原型。选一道示例任务，看它用白话说明每一步，在页边标出起作用的章法，并可对照普通做法、展开辔记。界面沿用节气山水与毛玻璃，术语谱里每个词都有自己的细微动效。">
+  <meta name="claude:search" content="六辔是一个会用术数与诸子方法决定下一步的智能体的交互原型。选一段预写的模拟会话，看它用白话说明每一步，在页边标出起作用的章法，并可查看其他尝试、展开辔记。界面沿用节气山水与毛玻璃，术语谱里每个词都有自己的细微动效。">
 
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="liupei.css">
@@ -45,7 +45,7 @@
       </div>
       <button id="newTask" class="railItem"><svg><use href="#i-new"/></svg>新任务</button>
       <button id="openLexicon" class="railItem"><svg><use href="#i-book"/></svg>术语谱</button>
-      <h2 class="railHeading">试一道题</h2>
+      <h2 class="railHeading">示例会话</h2>
       <nav id="tasks" aria-label="示例任务"></nav>
       <div id="season">
         <canvas id="railPainting" width="800" height="400" aria-hidden="true"></canvas>
@@ -60,9 +60,9 @@
         <div class="seg" role="group" aria-label="显示">
           <button id="toggleMethod" aria-pressed="true" title="页边显示每一步依据的章法">章法</button>
           <button id="toggleEntrance" aria-pressed="true" title="术语出现时先绚烂一瞬，再落定成稳健的样子">绚烂</button>
-          <button id="toggleCompare" aria-pressed="false" title="同时显示普通做法，以及六辔为什么不这样做"><svg><use href="#i-compare"/></svg>对照</button>
+          <button id="toggleCompare" aria-pressed="false" aria-label="对照" title="查看另一种可行尝试和它漏掉的条件"><svg><use href="#i-compare"/></svg>对照</button>
         </div>
-        <button id="toggleLedger" aria-pressed="false" aria-controls="ledger" title="辔记：每一步的事实、规则、建议与实得"><svg><use href="#i-ledger"/></svg><span>辔记</span></button>
+        <button id="toggleLedger" aria-pressed="false" aria-controls="ledger" aria-label="辔记" title="辔记：每一步的事实、规则、建议与实得"><svg><use href="#i-ledger"/></svg><span>辔记</span></button>
         <button class="icon" id="theme" aria-label="切换深色" title="切换深色"><svg><use href="#i-moon"/></svg></button>
       </div>
     </header>
@@ -73,12 +73,12 @@
         <div class="intro">
           <p class="eyebrow"><span id="introTerm"></span></p>
           <h2 id="homeTitle">今天想交给六辔什么？</h2>
-          <p class="lede">六辔先找出这件事缺哪种证据，再按事先定好的章法决定先查什么、试哪一类改法、什么时候收手。跟你说话只用白话。</p>
+          <p class="lede">选一段模拟会话，看六辔怎样核对线索、修正判断。展开检查记录能看到依据，遇到需要取舍的地方，由你选下一步。</p>
         </div>
         <div id="chips" class="chips"></div>
       </section>
 
-      <section id="thread" aria-live="polite" hidden></section>
+      <section id="thread" role="log" aria-label="模拟会话" tabindex="0" hidden></section>
 
       <section id="lexicon" aria-labelledby="lexTitle" hidden>
         <header class="lexHead">
@@ -90,12 +90,23 @@
 
       <form id="dock" autocomplete="off">
         <div id="composer">
-          <textarea id="input" rows="2" placeholder="说一件要做的事，例如：窄屏上标题压住了按钮"></textarea>
+          <textarea id="input" rows="2" aria-label="按需求查找示例" placeholder="按需求找示例，例如“新评论和旧方案冲突”"></textarea>
           <div class="buttons">
-            <span class="note" id="note">纸面推演原型 · 不连接真实系统</span>
-            <button type="submit" class="primary" id="send" aria-label="交给六辔" title="交给六辔"><svg><use href="#i-send"/></svg></button>
+            <span class="note" id="note">仅在本页匹配示例，不发送内容</span>
+            <button type="submit" class="primary" id="send" aria-label="查找示例" title="查找示例"><svg><use href="#i-send"/></svg></button>
           </div>
         </div>
+        <div id="transport" hidden>
+          <div id="playState" role="status"></div>
+          <div class="controls">
+            <button type="button" id="pause">暂停</button>
+            <button type="button" id="next">下一步</button>
+            <button type="button" id="skip" title="播到下一处选择或结果">快进</button>
+            <button type="button" id="replay">重播</button>
+            <button type="button" id="changeTask">换个问题</button>
+          </div>
+        </div>
+        <button type="button" id="latest" hidden>回到最新</button>
       </form>
     </main>
 
