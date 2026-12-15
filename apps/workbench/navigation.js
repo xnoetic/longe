@@ -1,6 +1,9 @@
 // D-27 / D-28. The host owns the rail. The app flushes its own draft and
 // validates the version before changing selection or session metadata.
-let directory=[],forking=false,queuedOpen=null,starting=false,queuedStart=null
+let directory=[],forking=false,queuedOpen=null,starting=false,queuedStart=null,preparing=false
+// The rail is in the host's document, so it stays clickable while this page is still busy.
+// What it asks for then waits for its turn. Only the newest request is kept.
+const unsettled=()=>opening||starting||applying
 function modal(title,content,label,action){
   const dialog=$('organizer')
   delete dialog.dataset.kind
@@ -184,7 +187,13 @@ async function undoArchive(target,reopen){
   toast('已恢复会话')
 }
 async function addProject(forceNew=false){
-  if(forceNew&&(state?.bound||state?.hasTurns||input.value||draftFiles().length||state?.tutorial))await startSession({clean:true})
+  // A second click asks for the view that is already on its way.
+  if(preparing||presenting&&!applying)return
+  if(unsettled()){queuedOpen={action:'addProject'};return}
+  preparing=true
+  try{
+    if(forceNew&&(state?.bound||state?.hasTurns||input.value||draftFiles().length||state?.tutorial))await startSession({clean:true})
+  }finally{preparing=false}
   if(state?.bound||state?.tutorial||pending||conflict||opening)return
   return present('project')
 }
@@ -251,17 +260,17 @@ async function workspaceAction(selection){
   if(selection.action==='compose')return state?.tutorial?resumeWork():input.focus()
   if(selection.action==='batch')return batchChange(selection)
   if(selection.action==='command'){
-    if((opening||starting)&&selection.name!=='help'){queuedOpen=selection;return}
+    if(unsettled()&&selection.name!=='help'){queuedOpen=selection;return}
     return runCommand(selection.name)
   }
   if(selection.action==='manage'){
     // A double click opens the row first. Rename it once that switch has finished.
-    if(opening||starting){queuedOpen=selection;return}
+    if(unsettled()){queuedOpen=selection;return}
     return changeSession(selection)
   }
   if(selection.action==='addProject')return addProject(true)
   if(selection.action==='open'){
-    if(opening||starting){ queuedOpen=selection; return }
+    if(unsettled()){ queuedOpen=selection; return }
     if(selection.session!==session)await choose(selection.session)
     else if(!selection.at)input.focus({preventScroll:true})
     if(session===selection.session&&selection.at)goMessage(selection.at)
@@ -270,7 +279,7 @@ async function workspaceAction(selection){
     return
   }
   if(selection.action==='new'){
-    if(opening||starting){ queuedOpen=selection; return }
+    if(unsettled()){ queuedOpen=selection; return }
     await startSession({projectSession:selection.projectSession})
   }
 }

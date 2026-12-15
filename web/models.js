@@ -57,7 +57,7 @@ const searchable=m=>[m.name,m.model,m.modelName,m.modelId,m.providerLabel].filte
 /** The configuration centre. It never changes the model of a conversation. */
 export function centre({call,explain,register,focus=null,metered}){
   return new Promise(resolve=>{
-    let data,selected=focus||null,openGroup=null,waiting=false,closed=false,timer,filter='',suspendedOpen=false,tried=false
+    let data,selected=focus||null,openGroup=null,waiting=false,listing=null,closed=false,timer,filter='',suspendedOpen=false,tried=false
     const asked=new Set()
     const dialog=node('dialog',null,'modelCentre')
     dialog.setAttribute('aria-labelledby','modelCentreTitle')
@@ -97,6 +97,8 @@ export function centre({call,explain,register,focus=null,metered}){
     }
     /** Applies one change, then shows what was really saved. Returns whether it was. */
     async function update(args){
+      // A server's list is also read without being asked for. A change made meanwhile waits for that.
+      if(args.action!=='discover')await listing
       if(waiting||closed)return false
       waiting=true
       fail('')
@@ -110,6 +112,9 @@ export function centre({call,explain,register,focus=null,metered}){
       if(closed)return ok
       if(ok)render();else {await read().catch(()=>{});fail(message)}
       return ok
+    }
+    function discover(route){
+      if(!waiting)listing=update({action:'discover',route}).finally(()=>{listing=null})
     }
     const live=()=>data.providers?.find(p=>p.route===selected)
 
@@ -130,7 +135,7 @@ export function centre({call,explain,register,focus=null,metered}){
       else{
         const p=selected!=='routes'&&live()
         if(p&&!p.models.length&&!p.suspended&&p.key!=='missing'&&!p.discovery&&!asked.has(p.route)){
-          timer=setTimeout(()=>{asked.add(p.route);update({action:'discover',route:p.route})},60)
+          timer=setTimeout(()=>{asked.add(p.route);discover(p.route)},60)
         }
       }
     }
@@ -236,7 +241,7 @@ export function centre({call,explain,register,focus=null,metered}){
       if(p.suspended)pane.append(banner('已停用，新任务不会再使用它，密钥已保留。','',textButton('启用',()=>update({action:'suspend',route:p.route,enabled:true}))))
       const found=p.discovery
       if(found?.state==='failed')pane.append(banner('没有拿到模型列表：'+explain(found.issue),'bad',
-        textButton('重试',()=>update({action:'discover',route:p.route}))))
+        textButton('重试',()=>discover(p.route))))
 
       const onOffer=p.models.filter(m=>m.enabled).length,listed=new Set(p.models.map(m=>m.model))
       const extra=found?.state==='done'?found.models.filter(id=>!listed.has(id)):[]
@@ -244,7 +249,7 @@ export function centre({call,explain,register,focus=null,metered}){
       count.append(node('small','已选 '+onOffer+' / '+p.models.length))
       caption.append(count,node('small','打开的模型会出现在输入框旁的选择器里。关闭后，已经在用它的会话不受影响。'))
       const refresh=iconButton('refresh',found?.state==='running'?'正在获取模型列表':'获取服务端的模型列表',
-        ()=>update({action:'discover',route:p.route}),found?.state==='running'?'spinning':'')
+        ()=>discover(p.route),found?.state==='running'?'spinning':'')
       refresh.disabled=found?.state==='running'
       const manage=textButton('管理',b=>commandMenu(b,[
         ['全部打开',async()=>{

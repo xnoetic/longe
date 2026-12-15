@@ -58,7 +58,7 @@ function node(name,text,cls){
 }
 const call=(operation,value)=>Longe.service(operation,value)
 let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
-let pending,presenting,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
+let pending,presenting,applying=false,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
 let showTutorial=Longe.showTutorial,creating,listed,watching
 function guard(action){return async(...args)=>{try{await action(...args)}catch(e){if(!aborted)alertBox(msg(e))}}}
 function click(name,action){$(name).onclick=guard(action)}
@@ -401,6 +401,8 @@ async function present(view,material){
     const revision=state?.revision,selected=session
     const answer=await Longe.present(view,selected,state?.task,material,
       view==='model'?$('model').getBoundingClientRect().toJSON():undefined)
+    // The host's view has closed. Reading its result takes a moment, and the rail is live again.
+    applying=true
     if(!session||session!==selected||aborted)return
     if((view==='project'||view==='materials')&&answer){staleFiles();sideVersion=''}
     await fresh()
@@ -408,7 +410,16 @@ async function present(view,material){
     // Finish applying the exact authority result before exposing the access toggle.
     if(view==='materials'&&answer&&state.canWrite&&state.revision!==revision){$('write').checked=true;writeMode()}
     if(view==='review'&&answer)pinned=true
-  }finally{presenting=null;actions()}
+  }finally{
+    presenting=null
+    applying=false
+    actions()
+    if(queuedOpen&&!opening&&!starting&&!aborted){
+      const replay=queuedOpen
+      queuedOpen=null
+      await workspaceAction(replay)
+    }
+  }
 }
 async function choose(next,{tutorial=false,exercise=false,projectSession,empty=false}={}){
   if(sending||opening||aborted||composing)return

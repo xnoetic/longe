@@ -158,6 +158,16 @@ async function loopbackModel(t){
     await desk.locator('#model:enabled').waitFor()
   }}
 }
+/** Holds every matching call until release(), so a click can be placed while the page is still busy. */
+async function hold(page,path,matches){
+  let open,arrived
+  const gate=new Promise(resolve=>{open=resolve}),held=new Promise(resolve=>{arrived=resolve})
+  await page.route(url=>url.pathname==='/api/'+path,async route=>{
+    if(matches(route.request().postDataJSON())){arrived();await gate}
+    await route.fallback()
+  })
+  return {held,release:open}
+}
 async function say(page,text,wait=true){
   const desk=app(page)
   await desk.locator('#input').fill(text)
@@ -2788,6 +2798,86 @@ test('S-40 S-41 S-43 / project tools act at once by default, ask when told to, a
   await desk.getByRole('menuitem',{name:'重新选择项目文件夹…'}).click()
   await choose('使用这个文件夹')
   await desk.locator('#mode').filter({hasText:'逐次批准'}).waitFor()
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// D-35. A new provider without models has its list read by itself. Saving must not be lost to that.
+test('S-37 / saving a connection waits for the model list that is being read',
+  {timeout:60000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch()
+  await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  const list=await hold(page,'authority',call=>call.operation==='provider'&&call.input?.action==='discover')
+  await Promise.all([model.connect(page),(async()=>{
+    await list.held
+    await sheet(page).locator('button:disabled').filter({hasText:'保存'}).waitFor()
+    list.release()
+  })()])
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// R-12. The rail is in the Host's document, so it can be clicked while the page is still busy.
+test('S-40 / 「添加项目」 waits for a page that is still settling, and opens once',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t),rail=page.locator('#projects')
+  const folders=['甲项目','乙项目'].map(name=>join(temp,name))
+  for(const folder of folders)mkdirSync(folder)
+  await checkGeometry(page,1360,820)
+  const add=button(rail,'添加项目')
+  // The Host posts the click at once. A round trip through the frame shows that the page has it.
+  const during=async(busy,then)=>{
+    const read=await hold(page,'service',call=>call.operation==='snapshot')
+    await busy()
+    await read.held
+    await then()
+    await desk.locator('html').evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+    assert.equal(await owner.count(),0)
+    read.release()
+  }
+  const opens=async()=>{
+    await owner.getByRole('heading',{name:'添加项目',exact:true}).waitFor()
+    await owner.getByText('默认完全访问').waitFor()
+  }
+  const once=async()=>{
+    await button(owner,'取消').click()
+    await desk.locator('#model:enabled').waitFor()
+    await page.waitForTimeout(300)
+    assert.equal(await owner.count(),0)
+  }
+  await model.connect(page)
+  // The view has closed, but its result is still being read.
+  await desk.locator('#model').click()
+  await during(()=>choose(page,'回环模型'),()=>add.click())
+  await opens()
+  await once()
+  // A double click asks for one view.
+  await add.dblclick()
+  await opens()
+  await once()
+  await say(page,'先记一句')
+  await add.dblclick()
+  await opens()
+  // The same holds right after a project was added. The second one gets its own conversation.
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folders[0])
+  await during(()=>button(owner,'添加项目').click(),()=>add.click())
+  await opens()
+  await once()
+  // Switching conversations is the other busy moment.
+  const spoken=rail.locator('.sessionRow').filter({hasText:'先记一句'}).locator('.session')
+  await during(()=>spoken.click(),()=>add.click())
+  await opens()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folders[1])
+  // The newest request wins. Wait first, or the rail takes this and the last click for a double click.
+  await page.waitForTimeout(450)
+  await during(()=>button(owner,'添加项目').click(),async()=>{await add.click();await spoken.click()})
+  await desk.locator('#title').filter({hasText:'先记一句'}).waitFor()
+  await page.waitForTimeout(300)
+  assert.equal(await owner.count(),0)
+  for(const name of ['甲项目','乙项目'])await rail.locator('.projectName').filter({hasText:name}).waitFor()
   assert.deepEqual([errors,outside],[[],[]])
 })
 
