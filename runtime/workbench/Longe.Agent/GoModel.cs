@@ -26,7 +26,7 @@ internal sealed class GoModel(GoClient client,string id) : IModel
             }};
         if (ProjectTools.Schema(name) is { } project) return project;
         var fields=new Dictionary<string,object>();
-        if (name is Contracts.Read or Contracts.Graph) fields.Add("materialId",new {type="string"});
+        if (name is Contracts.Read or Contracts.Graph or Contracts.Harness) fields.Add("materialId",new {type="string"});
         else if (name==Contracts.Propose)
         {
             fields.Add("targetId",new {type="string"});
@@ -37,6 +37,7 @@ internal sealed class GoModel(GoClient client,string id) : IModel
         {
             Contracts.Read=>"读取已选材料",
             Contracts.Graph=>"在已选材料上运行本机六辔依赖两面内核，只读返回结构化结论",
+            Contracts.Harness=>"在已选材料上运行本机六辔核心编排底座，返回共同八步、立法闭集、对照选择、先验退路与循名验实结论",
             _=>"提交一份完整文档供用户审阅"
         };
         return new {type="function",function=new

@@ -37,8 +37,8 @@ function renderSkill(){
 }
 function pick(next){
   skill=next
-  // R-18. 六辔 and a semantic skill are alternatives for one request.
-  if(next&&method){method=null;renderMethod()}
+  // R-18. 六辔 / 六辔 Agent and a semantic skill are alternatives for one request.
+  if(next&&(method||executor==='liupei')){method=null;executor='longe';renderMethod()}
   renderSkill()
   actions()
 }

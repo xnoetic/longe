@@ -10,7 +10,8 @@ internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
 internal sealed record DraftInput(string Session,long Version,string Text);
 internal sealed record Submission(string Session,string Request,long Expected,long DraftVersion,string Revision,
-    string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,string[]? Attachments=null);
+    string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,
+    string[]? Attachments=null,string Executor="longe",LiupeiOptions? MethodOptions=null);
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null);
 internal sealed record EditorInput(string Action,string? Revision=null);
@@ -275,7 +276,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var live=!s.Archived;
         var resolvedCapability=job?.Snapshot.ToStamp() ??
             (chosen is { } liveAdapter ?
-                ResolveSnapshot(liveAdapter,grant,false,editor).ToStamp() : null);
+                ResolveSnapshot(liveAdapter,grant,false,editor,executor:s.Executor).ToStamp() : null);
         var activeTurn=s.Task!=null && s.Turns.TryGetValue(s.Task,out var turnLedger) ? new
         {
             turnLedger.TaskId,turnLedger.AcceptedSeq,turnLedger.StartedSeq,turnLedger.StoppingSeq,
@@ -284,7 +285,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         } : null;
         return new
         {
-            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,images=model?.Images,s.Model,s.Tutorial,
+            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,images=model?.Images,s.Model,s.Tutorial,s.Executor,
             naming=Naming(chosen,s.Model,s.Effort),
             label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
             destination=model?.Destination, external=model?.External,authorized=live && grant.External,
@@ -306,9 +307,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
             checkpoints=s.Checkpoints.ToArray(),
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
             // S-17. Same schema as the actual wire serializer. No raw messages or tool arguments.
-            toolSchemas=input.After==0 ? (object[])[GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),GoModel.Tool(Contracts.Propose),
+            toolSchemas=input.After==0 ? (object[])[GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),
+                GoModel.Tool(Contracts.Harness),GoModel.Tool(Contracts.Propose),
                 GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask),
                 ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
+            executors=input.After==0 ? new[]{
+                new {id="longe",label="Longe Agent",description="默认执行者，按会话处理材料、对话与受控文档起草。"},
+                new {id="liupei",label="六辔 Agent",description="独立可选执行者（D-38），用硬编码编排底座与规则内核走共同八步、立法闭集、对照选择、先验退路与循名验实。默认只读。"}
+            } : null,
             sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
             editor=editor.State,canWrite=live && editor.State=="enabled" && grant.TargetId!=null,
             history=history.Where(e=>e.Item.Kind is not ("draft" or "omitted")),through=history.LastOrDefault()?.Seq ?? input.After,
@@ -318,11 +324,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
-        MethodStamp? method=null,ProjectTools? project=null)
+        MethodStamp? method=null,ProjectTools? project=null,string executor="longe")
     {
-        var dialogue=model.Profile.Dialogue && model.Profile.SupportsTools &&
+        var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
-        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null);
+        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,executor);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State=="enabled";
         return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -431,13 +437,27 @@ public sealed partial class AgentDesk : IAsyncDisposable
             prior.Kind=="accepted" ? RequestState.Accepted : RequestState.Voided;
         // R-13. A stale catalogue revision or an unknown digest is an invalid request, not a new skill.
         var skill=skills.Resolve(input.Skill);
-        // R-18. One kernel per request, chosen explicitly, never together with a semantic skill.
-        var method=input.Method==null ? null : input.Method==DependencyKernel.Id ? DependencyKernel.Stamp : null;
+        // R-18, R-28. Explicit executor ("longe" default or "liupei"). Unknown executor or illegal
+        // combinations reject the submission without touching the journal.
+        var executor=input.Executor;
+        var executorOk=executor is "longe" or "liupei";
+        LiupeiOptions? methodOptions=null;
+        var optionsOk=true;
+        if (input.MethodOptions!=null)
+        {
+            try { methodOptions=LiupeiHarness.NormalizeOptions(input.MethodOptions); }
+            catch (DeskError) { optionsOk=false; }
+        }
+        // Per-request 六辔 kernel (D-31) under Longe Agent, or full 六辔 Harness under 六辔 Agent (D-38).
+        var method=executor=="liupei"
+            ? (input.Method==null || input.Method==LiupeiHarness.Id || input.Method==DependencyKernel.Id ? LiupeiHarness.Stamp : null)
+            : (input.Method==null ? null : input.Method==DependencyKernel.Id ? DependencyKernel.Stamp : null);
+        var methodOk=executor=="liupei" ? method!=null : (input.Method==null)==(method==null);
         var valid=!s.ReadOnly && !s.Archived && input.Revision==grant.Revision && s.Model==input.Model &&
             input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text &&
             s.DraftFiles.Select(f=>f.Id).SequenceEqual(input.Attachments ?? []) &&
-            (input.Skill==null)==(skill==null) && (input.Method==null)==(method==null) &&
-            (method==null || skill==null);
+            executorOk && optionsOk && (input.Skill==null)==(skill==null) && methodOk &&
+            (method==null || skill==null) && (executor=="longe" || skill==null);
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
         switch (result)
         {
@@ -450,34 +470,34 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 return Lookup(new(s.Id,input.Request));
         }
         var model=Resolve(s) ?? throw new DeskError("MODEL");
-        if (method!=null && !grant.Materials.Any(m=>!m.Source.Instruction)) throw new DeskError("NO_TABLE");
+        if ((method!=null || executor=="liupei") && !grant.Materials.Any(m=>!m.Source.Instruction)) throw new DeskError("NO_TABLE");
         var editor=ReadEditor();
         if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
         var files=s.DraftFiles;
-        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method);
+        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,executor:executor);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
-        var project=ProjectFor(s,model,grant,input.Write || method!=null,skill!=null);
-        if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project);
+        var project=executor=="liupei" ? null : ProjectFor(s,model,grant,input.Write || method!=null,skill!=null);
+        if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,executor);
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
-            var dialogue=group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
+            var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
-            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject));
-            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject)
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,executor));
+            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,executor)
                 .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,executor);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions);
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);
@@ -488,7 +508,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
             Skill:skill==null ? null : skills.Stamp(skill),Method:method,
             Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
-            Capability:snapshot.ToStamp()));
+            Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions));
         active.Add(s.Id,job);
         var worker=Task.Run(()=>DriveAsync(job));
         workers.Add(worker);

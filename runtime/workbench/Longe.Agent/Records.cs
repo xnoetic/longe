@@ -98,7 +98,8 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     TodoItem[]? Todos=null, AskItem[]? Questions=null, AttachmentStamp[]? Attachments=null,
     long? Generation=null, CapabilityStamp? Capability=null,
     AuthorizationProvenance? Provenance=null, ArtifactRef[]? Artifacts=null,
-    TurnCheckpointRecord? Checkpoint=null, string? Effort=null);
+    TurnCheckpointRecord? Checkpoint=null, string? Effort=null,
+    string? Executor=null, LiupeiOptions? MethodOptions=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -111,6 +112,7 @@ internal sealed class Conversation(string id)
     internal string Title { get; private set; } = "新会话";
     internal string Workspace { get; private set; } = "";
     internal string Model { get; private set; } = "";
+    internal string Executor { get; private set; } = "longe";
     /// <summary>Chosen with the model: a level, empty to follow the model, null in older records.</summary>
     internal string? Effort { get; private set; }
     internal string? Project { get; private set; }
@@ -157,6 +159,8 @@ internal sealed class Conversation(string id)
         if (note == null || frame.Seq!=Seq+1 || string.IsNullOrWhiteSpace(note.Kind) ||
             (frame.Seq==1)!=(note.Kind=="created")) throw new DeskError("HISTORY_BROKEN");
         if (note.Kind=="access" && note.Code is not ("read" or "ask" or "full"))
+            throw new DeskError("HISTORY_BROKEN");
+        if (note.Executor!=null && note.Executor is not ("longe" or "liupei"))
             throw new DeskError("HISTORY_BROKEN");
         if (note.Kind=="created")
         {
@@ -279,6 +283,7 @@ internal sealed class Conversation(string id)
                 if (!Named && Title=="新会话")
                     Title=string.Concat((note.Text.Trim() is {Length:>0} said ? said : note.Attachments?[0].Name ?? Title)
                         .Split('\n')[0].EnumerateRunes().Take(34));
+                if (note.Executor!=null) Executor=note.Executor;
                 Task=note.Task;
                 Document=null;
                 if (note.Task!=null)

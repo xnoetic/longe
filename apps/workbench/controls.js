@@ -40,7 +40,7 @@ function renderPanel(){
   }
   const {turns,requests,tools,totals,latest,stats}=traceModel
   if(sideView==='info'){
-    section('配置',pair('Agent','Longe Agent'),pair('项目',projectTitle(s)),
+    section('配置',pair('执行者',executorLabel()),pair('项目',projectTitle(s)),
       s.origin&&pair('分支来源',s.origin.parent.slice(0,8)+' · #'+s.origin.through),
       button('选择模型',()=>present('model'),'textlink'),pair('模型',s.label),
       s.destination&&pair('提供方',s.destination),
@@ -137,6 +137,7 @@ function permissions(){
 function writeMode(){
   renderMode()
   renderSkill()
+  renderMethod()
   sideVersion=''
   renderPanel()
 }
@@ -263,7 +264,7 @@ function suggestionKeys(e){
 function initControls(){
   document.querySelectorAll('i[data-icon]').forEach(i=>i.replaceWith(symbol(i.dataset.icon)))
   initTrace();initPanel();initFiles()
-  click('chooseProject',projectMenu);click('agent',()=>openPanel())
+  click('chooseProject',projectMenu);click('agent',methodPicker)
   click('permissions',permissions);click('more',sessionOptions);click('add',addOptions)
   click('roundStats',()=>showView('trace'))
   click('usageStats',()=>openPanel());click('contextStats',()=>openPanel())

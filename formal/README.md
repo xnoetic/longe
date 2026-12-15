@@ -31,6 +31,7 @@
 | `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9 的决策模型、十二条性质与向量生成器 |
 | `Formal/Harness.lean`、`Formal/HarnessVectors.lean` | 工作台 R-3、R-12 的 Longe Agent 驱动模型：尝试收尾、日志检查和修复前写法的反例 |
 | `Formal/Views.lean`、`Formal/ViewsVectors.lean` | 宿主 S-10 与工作台 R-15 的独立窗口视图模型：待连接/已显示/已关闭/已撤权四态、不复活、跨应用隔离、任务计数不变与仅由执行者推进 |
+| `Formal/Liupei.lean`、`Formal/LiupeiVectors.lean` | 工作台 D-38 与 R-28 至 R-32 的六辔 Agent 编排模型：内核准入拒绝、事实/假设隔离、五类立法闭集、双路平局与 D 组顺序、至多一次换框、五项退路核验、循名验实与受控起草门禁 |
 | `tests/` | 门禁脚本的单元测试和自测 |
 
 ## 加一个模型
@@ -81,5 +82,6 @@
 - [Harness 协议模型](Formal/HarnessProtocol.lean)针对 [#60–#64](../semantics/workbench/06-acceptance.md) 在 R-2、R-3、R-5、R-6、R-7、R-10 下的协议加固。24 条性质覆盖回合规范终态与代次隔离、执行资源证据与冲突保留、单调输出游标重新附着、统一授权来源一次性消费、能力快照验证与显式降级、单回合分段检查点安全边界与收益门禁。[回放](dotnet/Formal.Replay.Tests/HarnessProtocolFormalVectorTests.cs)在 [HarnessProtocol](../runtime/workbench/Longe.Agent/HarnessProtocol.cs) 上穷尽复验 `harness-protocol-vectors.json` 全部 604 条向量。
 - [模型](Formal/Host.lean)针对 [R-1 至 R-5](../semantics/host/03-rules.md)。八条性质分别覆盖停用或移除后的任意次重启、Agent 无权变更安装、准入所需全部证据、失败升级保持原状态、新代次排除旧实例、执行要求和待核对时禁止再次执行。
 - [视图模型](Formal/Views.lean)针对宿主 S-10 与工作台 [R-15](../semantics/workbench/03-rules.md)。十一条性质分别覆盖待连接不等于已显示、交付须处于活跃且匹配当前代次、终态视图不可复活且保留首个终态原因、关闭视图只影响目标视图、应用撤权命中所有旧代次且不波及他应用、任意视图开闭撤权序列不改变任务/请求/决定/写入计数、全部视图关闭后任务仍仅由执行者事件推进，以及一条把关窗错写成停止任务的反例证词。[回放](dotnet/Formal.Replay.Tests/ViewsFormalVectorTests.cs)穷尽核对 `ViewPhase × ViewAction × Bool` 全部 32 条向量，调用 [ViewLifecycle](../host/Longe.Core/ViewRegistry.cs)。
+- [六辔编排模型](Formal/Liupei.lean)针对工作台 [D-38](../semantics/decisions.md) 与 [R-28 至 R-32](../semantics/workbench/03-rules.md)。十八条性质覆盖仅研究/未接入内核拒绝、假设不入已证事实、五类立法闭集优先序与待补证/闭集外弃权、双路平局不压过成本或排除力、结果未知禁换框与至多一次换框、五项先验退路核验、循名验实裁决优先序及受控起草门禁。[回放](dotnet/Formal.Replay.Tests/LiupeiFormalVectorTests.cs)在 [LiupeiDecisions](../runtime/workbench/Longe.Agent/LiupeiDecisions.cs) 上穷尽复验 `liupei-vectors.json` 全部 460 条向量。
 - [向量](vectors/host-vectors.json)覆盖 7 项启动判定、240 项状态与操作者组合、32 项准入证据组合和 32 项请求判定。回放直接调用 [Lifecycle](../host/Longe.Core/Lifecycle.cs) 的函数。独立验收数据另由 [SemanticExamples](../tests/Longe.Host.Tests/SemanticExamples.cs) 读取。
 - 证明的前提是 Host 正确提供了身份、签名、摘要、兼容性、就绪和记录事实。密码学实现、原子换文件、并发互斥和跨进程行为需要[集成证据](../docs/m1-verification.md)。R-6 的只读性质通过副作用计数验证。
