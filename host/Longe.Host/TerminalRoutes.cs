@@ -73,26 +73,49 @@ internal static class TerminalRoutes
             Keep(kept with {History=input.History,Completion=input.Completion});
             return Results.Json(hub.Choose(input.History,input.Completion));
         });
-        // The consent stays bound to the exact workbench instance that gave it.
+        // The consent stays bound to the exact workbench instance that gave it. The service remembers it
+        // across restarts. This process asks once, then only the user or a revocation changes it.
         ServiceRequest? consent=null;
+        var settled=false;
+        var turn=new SemaphoreSlim(1,1);
         group.MapPost("/model",async (TerminalModel input)=>
         {
-            switch (input.Action)
+            await turn.WaitAsync();
+            try
             {
-                case "disable":
-                    consent=null;
-                    return Results.Json(hub.DisableModel());
-                case "check":
-                    return Results.Json(consent==null || hub.Assist.Label==null || await AliveAsync(center,consent) ?
-                        hub.Assist : hub.DisableModel("REVOKED"));
-                case "offer" or "enable" when input.Key!=null && input.Token!=null:
-                    var call=new ServiceRequest(input.Key,input.Generation,input.Token,"suggest",Json(new {}));
-                    if (input.Action=="offer") return Results.Json(await AskAsync(center,call,new {action="offer"}));
-                    var view=await EnableAsync(center,hub,call,input);
-                    consent=call;
-                    return Results.Json(view);
-                default: throw new TerminalError("BAD_INPUT");
+                switch (input.Action)
+                {
+                    case "disable":
+                        settled=true;
+                        var off=hub.DisableModel();
+                        if (consent is { } given)
+                        {
+                            // A stopped workbench has already ended this generation, and the record with it.
+                            try { await AskAsync(center,given,new {action="disable"}); }
+                            catch (HostError) { }
+                            consent=null;
+                        }
+                        return Results.Json(off);
+                    case "check":
+                        return Results.Json(consent==null || hub.Assist.Label==null || await AliveAsync(center,consent) ?
+                            hub.Assist : hub.DisableModel("REVOKED"));
+                    case "resume" when settled:
+                        return Results.Json(hub.Assist);
+                    case "offer" or "enable" or "resume" when input.Key!=null && input.Token!=null:
+                        var call=new ServiceRequest(input.Key,input.Generation,input.Token,"suggest",Json(new {}));
+                        if (input.Action=="offer") return Results.Json(await AskAsync(center,call,new {action="offer"}));
+                        var known=await AskAsync(center,call,input.Action=="resume" ? (object)new {action="state"} :
+                            new {action="enable",model=input.Model,destination=input.Destination});
+                        settled=true;
+                        if (!known.GetProperty("enabled").GetBoolean())
+                            return Results.Json(known.TryGetProperty("issue",out var why) ?
+                                hub.DisableModel(why.GetString()) : hub.Assist);
+                        consent=call;
+                        return Results.Json(Connect(center,hub,call,known));
+                    default: throw new TerminalError("BAD_INPUT");
+                }
             }
+            finally { turn.Release(); }
         });
 
         group.MapGet("/follow",async (HttpContext context)=>
@@ -155,11 +178,9 @@ internal static class TerminalRoutes
         catch (Exception e) when (e is HostError or DeskError) { return false; }
     }
 
-    // S-48, R-10. The service compares the destination with the one the user saw before it agrees.
-    private static async Task<AssistView> EnableAsync(ApplicationCenter center,TerminalHub hub,ServiceRequest call,
-        TerminalModel input)
+    // S-48, R-10. The service has compared the destination with the one the user saw.
+    private static AssistView Connect(ApplicationCenter center,TerminalHub hub,ServiceRequest call,JsonElement granted)
     {
-        var granted=await AskAsync(center,call,new {action="enable",model=input.Model,destination=input.Destination});
         var grant=granted.GetProperty("grant").GetString()!;
         return hub.EnableModel(granted.GetProperty("label").GetString()!,granted.GetProperty("destination").GetString()!,
             async (line,token)=>

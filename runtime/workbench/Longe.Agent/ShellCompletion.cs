@@ -1,18 +1,65 @@
 using System.Text;
 using System.Text.Json;
+using Longe.LocalStorage;
 
 namespace Longe.Agent;
 
 internal sealed record SuggestionInput(string Action,string? Model=null,string? Destination=null,string? Grant=null);
 
-// R-23, S-48. Shell completion has its own consent, separate from every conversation. It keeps
-// nothing: no journal entry, no draft and no setting on disk. Closing this generation ends it.
+// R-23, S-48. What the user confirmed, and nothing else: no key, no line and no reply.
+internal sealed record SuggestionRecord(string Model,string Destination,string Connection,long Generation,string Package);
+
+// R-23, S-48. Shell completion has its own consent, separate from every conversation. The record
+// outlives a restart only for the same model, connection and workbench generation.
 public sealed partial class AgentDesk
 {
     internal const int MaxSuggestionLine=4000, MaxSuggestionTokens=48;
     private static readonly TimeSpan SuggestionBudget=TimeSpan.FromSeconds(4);
     private sealed record SuggestionGrant(string Id,RouteModel Model,string Destination);
     private SuggestionGrant? suggestions;
+    private bool lapsed;
+    private string SuggestionFile=>Path.Combine(Wire.Absolute(binding.Store),"connection","shell-completion.json");
+
+    private void RestoreSuggestions()
+    {
+        if (providers==null) return;
+        try
+        {
+            if (LocalPathProbe.InspectKind(SuggestionFile)==null) return;
+            lapsed=true;
+            var kept=JsonSerializer.Deserialize<SuggestionRecord>(Wire.Read(SuggestionFile,16*1024),Wire.Json);
+            if (kept!=null && kept.Generation==binding.Generation && kept.Package==binding.PackageHash &&
+                providers.Find(kept.Model) is RouteModel model && model.Profile.Destination==kept.Destination &&
+                model.RouteFingerprint==kept.Connection)
+            {
+                model.Check("",null);
+                suggestions=new(Wire.Id(),model,kept.Destination);
+                lapsed=false;
+                return;
+            }
+        }
+        // An unreadable or outdated record means off. It never stops the workbench from opening.
+        catch (Exception e) when (e is DeskError or JsonException or IOException or UnauthorizedAccessException or
+            InvalidOperationException or ArgumentException) { }
+        try { File.Delete(SuggestionFile); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    // Any change to a provider is checked at once, also one that failed halfway. Changing it back
+    // later does not bring the consent back.
+    private object Rechecked(Func<object> change)
+    {
+        try { return change(); }
+        finally { if (suggestions!=null) Suggestion(new("state")); }
+    }
+
+    // Stop sending first. A record that cannot be removed is reported, not ignored.
+    private void ForgetSuggestions()
+    {
+        suggestions=null;
+        lapsed=false;
+        if (LocalPathProbe.InspectKind(SuggestionFile)!=null) File.Delete(SuggestionFile);
+    }
 
     private object Suggestion(SuggestionInput input)
     {
@@ -27,17 +74,21 @@ public sealed partial class AgentDesk
                 // R-10. The user confirmed this exact destination. A changed one needs a new look.
                 if (input.Destination!=model.Profile.Destination) throw new DeskError("STALE");
                 model.Check("",null);
+                OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(SuggestionFile)!);
+                Wire.Write(SuggestionFile,JsonSerializer.SerializeToUtf8Bytes(new SuggestionRecord(model.Id,
+                    model.Profile.Destination,model.RouteFingerprint,binding.Generation,binding.PackageHash),Wire.Json));
                 suggestions=new(Wire.Id(),model,model.Profile.Destination);
+                lapsed=false;
                 break;
             }
             case "disable":
-                suggestions=null;
+                ForgetSuggestions();
                 break;
             case "state":
                 break;
             default: throw new DeskError("BAD_INPUT");
         }
-        if (suggestions is not { } live) return new {enabled=false};
+        if (suggestions is not { } live) return lapsed ? new {enabled=false,issue="REVOKED"} : new {enabled=false};
         try
         {
             if (Resolve(live.Model.Id) is not RouteModel) throw new DeskError("REVOKED");
@@ -45,7 +96,7 @@ public sealed partial class AgentDesk
         }
         catch (DeskError)
         {
-            suggestions=null;
+            ForgetSuggestions();
             return new {enabled=false,issue="REVOKED"};
         }
         return new {enabled=true,grant=live.Id,live.Model.Id,label=live.Model.Profile.Label,live.Destination};
@@ -59,7 +110,7 @@ public sealed partial class AgentDesk
             if (Resolve(live.Model.Id) is not RouteModel) throw new DeskError("REVOKED");
             live.Model.Check("",null);
         }
-        catch (DeskError) { suggestions=null; throw new DeskError("REVOKED"); }
+        catch (DeskError) { ForgetSuggestions(); throw new DeskError("REVOKED"); }
         return live.Model;
     }
 
@@ -74,7 +125,7 @@ public sealed partial class AgentDesk
         {
             await binding.AtBoundary(()=>
             {
-                lock (sync) pending=Suggesting(grant).SuggestAsync(line,MaxSuggestionTokens,limit.Token);
+                lock (sync) pending=Suggesting(grant).SuggestAsync(grant,line,MaxSuggestionTokens,limit.Token);
             },limit.Token).ConfigureAwait(false);
             var reply=await pending!.ConfigureAwait(false);
             // A provider edited, a key replaced or a switch turned off while waiting voids the reply.

@@ -119,6 +119,14 @@ internal sealed record ProviderProfile
     /// <summary>Digest of the route's own settings entry; a change revokes tasks bound to it.</summary>
     public string Fingerprint { get; init; }="";
 
+    /// <summary>
+    /// R-8. OpenCode Go answers 400 MissingSessionID to any inference without a conversation id,
+    /// on both wires. OpenCode Zen and the other providers do not ask for one, so none is sent there.
+    /// </summary>
+    internal bool NeedsConversationId=>Template=="opencode-go" || EffectiveBaseUrl() is {Host:"opencode.ai"} url &&
+        (url.AbsolutePath.StartsWith("/zen/go/",StringComparison.Ordinal) ||
+            url.AbsolutePath.StartsWith("/inference/go/",StringComparison.Ordinal));
+
     public string Label=>DisplayName ?? ProviderTemplates.Find(Route)?.Name ?? ProviderDefaults.DisplayNameOf(Kind,Route);
 
     public LlmCompat ResolveCompat(string model)

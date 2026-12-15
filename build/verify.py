@@ -265,7 +265,7 @@ def browser():
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
                  "agent-terminal-start","agent-terminal-1360","agent-terminal-702","agent-terminal-suggestion",
-                 "agent-terminal-assist","agent-terminal-consent","agent-terminal-model","agent-terminal-model-702",
+                 "agent-terminal-assist","agent-terminal-consent","agent-terminal-model","agent-terminal-model-702","agent-terminal-restarted",
                  "agent-classic-blank","agent-classic-projects","agent-classic-tree","agent-classic-dark",
                  "agent-classic-two-turns","agent-classic-tool","agent-classic-trajectory","agent-classic-request",
                  "agent-classic-search","agent-classic-inspect-390","agent-classic-details","agent-classic-replay-chat",

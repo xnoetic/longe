@@ -3047,6 +3047,10 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   request('d','1/1/fault')
   record('modelInterrupted','d','1/1/fault',{code:'MODEL_OUTCOME_UNKNOWN',text:'断前片段'})
   record('failed','d','1/1/fault',{phase:'failed',code:'INTERRUPTED',text:'执行中断。'})
+  record('accepted','e',null,{text:'服务拒绝'})
+  request('e','1/1/rejected')
+  record('attemptFailed','e','1/1/rejected',{code:'MODEL_ERROR',text:''})
+  record('failed','e','1/1/rejected',{phase:'failed',code:'MODEL_ERROR',text:'执行中断。'})
   const summary={session,title:'请求收尾回放',workspace,project:'测试项目',seq:history.length,model:'practice',label:'回放模型',
     draft:'',draftVersion:0,available:[],busy:false,readOnly:false,phase:'failed',hasTurns:true,external:false,
     updated:new Date().toISOString(),sources:[],unresolved:[],through:history.length}
@@ -3061,20 +3065,22 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   })
   const page=await launch(),desk=await openApp(page)
   await desk.locator('#record [data-kind=failed]').last().waitFor()
-  // Only the partial-text cancellation renders an attemptFailed card in conversation; empty CANCELLED stays silent.
-  assert.equal(await desk.locator('#record [data-kind=attemptFailed]').count(),1)
-  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').innerText()).includes('已收到的半句'))
+  // The partial-text cancellation and the refused request each render an attemptFailed card; empty CANCELLED stays silent.
+  assert.equal(await desk.locator('#record [data-kind=attemptFailed]').count(),2)
+  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').first().innerText()).includes('已收到的半句'))
+  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').last().innerText()).includes('模型服务拒绝了这次请求'))
   const transcript=await desk.locator('#record').innerText()
   assert.ok(!transcript.includes('无法确认结果'))
   assert.ok(transcript.includes('执行已中断。'))
   await desk.locator('#traceTab').click()
   const bars=desk.locator('#blocks .assistant')
-  assert.equal(await bars.count(),4)
+  assert.equal(await bars.count(),5)
   const expected=[
     ['已停止','已停止本次请求。'],
     ['已停止','已停止本次请求。'],
     ['尚未发送','请求尚未发送。'],
     ['结果未知','请求已发出，结果未知。'],
+    ['','模型服务拒绝了这次请求'],
   ]
   for(const [i,[phase,reason]] of expected.entries()){
     await bars.nth(i).click()
@@ -3399,8 +3405,9 @@ test('S-45 S-46 S-49 / real shells in the project folder, kept across a reload a
 
 test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only after its destination is confirmed',
   {timeout:150000},async t=>{
-  const {launch,errors,outside,temp}=await entry(t,shellHome(t))
-  const page=await launch(),desk=await openApp(page),panel=dock(page),owner=dialog(page)
+  const {launch,down,errors,outside,temp}=await entry(t,shellHome(t))
+  let page=await launch(),panel=dock(page)
+  const desk=await openApp(page),owner=dialog(page)
   const model=await loopbackModel(t)
   await checkGeometry(page,1360,820)
   const folder=join(temp,'补全样例')
@@ -3502,6 +3509,32 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   await shot(page,'terminal-dark')
   await clear()
   await page.locator('#theme').click()
+  // A restart asks nothing again: the same destination is shown, then used.
+  const asked=model.lines.length
+  await page.close()
+  down()
+  page=await launch()
+  panel=dock(page)
+  await checkGeometry(page,1360,820)
+  await openApp(page)
+  await page.locator('#openTerminal').click()
+  await panel.getByText(/模型补全发往 回环/).waitFor()
+  assert.equal(await dialog(page).count(),0)
+  assert.equal(model.lines.length,asked)
+  const start=panel.getByText('在哪个文件夹打开终端？')
+  await start.or(panel.locator('.terminalTab')).first().waitFor()
+  if(await start.isVisible()){
+    await panel.getByRole('textbox').first().fill(folder)
+    await button(panel,'打开终端').click()
+  }
+  await panel.locator('.terminalTab').waitFor()
+  await sees(page,/^>/)
+  await area().focus()
+  await type('zz-none -s')
+  await sees(page,'> zz-none -s --from-model')
+  assert.match(JSON.parse(model.lines.at(-1)).messages[0].content,/\n\$ zz-none -s$/)
+  await shot(page,'terminal-restarted')
+  await clear()
   // Stopping the workbench withdraws the consent. The shell itself keeps running.
   await management(page)
   await button(row(page),'管理'+appName).click()

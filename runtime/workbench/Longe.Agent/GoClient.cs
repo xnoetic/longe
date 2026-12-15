@@ -159,8 +159,10 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
 
     // Use the same opaque partition for this conversation on every allowed route. No
     // application name, path, user identifier or provider credential is sent as the header.
-    private string ConversationId(string session)=>Wire.Digest(new {app.Identity,
+    internal const string SessionHeader="x-opencode-session";
+    internal static string ConversationId(DeskBinding app,string session)=>Wire.Digest(new {app.Identity,
         store=Wire.Hash(Wire.Utf8.GetBytes(app.Store)),Session=Wire.RequireId(session),provider="opencode-go"});
+    private string ConversationId(string session)=>ConversationId(app,session);
 
     private HttpRequestMessage Request(HttpMethod method,string path,string session)
     {
@@ -168,7 +170,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         var message=new HttpRequestMessage(method,path);
         message.Headers.UserAgent.ParseAdd("Longe/"+(typeof(GoClient).Assembly.GetName().Version?.ToString() ?? "1.0"));
         message.Headers.ConnectionClose=true;
-        message.Headers.Add("x-opencode-session",session);
+        message.Headers.Add(SessionHeader,session);
         var bytes=secret.Resolve();
         try
         {

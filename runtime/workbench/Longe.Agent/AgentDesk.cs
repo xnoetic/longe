@@ -89,6 +89,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         inlineToolOutputBytes=inlineToolBytes;
         inlineToolOutputLines=inlineToolLines;
         checkpointSummarizer=summarizer;
+        RestoreSuggestions();
     }
 
     public static string? Export(string store,string identity)
@@ -142,7 +143,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"revoke")=>Revoke(input.Input<SessionInput>()),
                     (true,"editor")=>ConfigureEditor(input.Input<EditorInput>()),
                     (true,"providers")=>providers?.Describe() ?? new {available=false},
-                    (true,"provider")=>ConfigureProvider(input),
+                    (true,"provider")=>Rechecked(()=>ConfigureProvider(input)),
                     (true,"connection")=>settings?.Describe() ?? new {available=false},
                     (true,"credential")=>ConfigureConnection(input),
                     (true,"handoff")=>PreviewRoute(input.Input<SessionInput>()),
