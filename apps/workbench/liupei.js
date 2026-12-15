@@ -1,21 +1,58 @@
-// F-9. 六辔 in the workbench. R-18 the choice is per request and grants nothing; R-20 a term is shown
-// only beside a step that changed the next action. Effects follow prototypes/liupei.
+// F-9, F-10 (D-31, D-33). 六辔 and independent 六辔 Agent in the workbench.
+// R-18/R-21: explicit choice, never replaces default Longe Agent, grants nothing.
+// R-20: classical terms are shown ONLY beside steps that changed the next action.
 const methodKernels=[{id:'liuyao_graph',label:'依赖两面',version:'1',
   description:'按所选依赖表找出帮它成和压着它的因素，以及两面都起作用的因素。只读，不写文件。'}]
+const executorCatalog=[
+  {id:'longe',label:'Longe Agent',description:'默认执行者，按会话处理材料、对话与受控文档起草。'},
+  {id:'liupei',label:'六辔 Agent',description:'独立可选执行者（D-33），用硬编码编排底座走共同八步、立法闭集、对照选择、先验退路与循名验实。默认只读。'}
+]
+const toggleDefs=[
+  ['keepPath','中介保留','允许生成保留中介通路案'],
+  ['legislationClosedSet','立法闭集','按调候、病药、扶抑、通关、从势依次选类'],
+  ['dualTieBreak','双路平局排序','同价同分末位平局优先查两面因素'],
+  ['mandatoryCoverage','强制覆盖','追问元忌两面与成破救三项'],
+  ['activeProbe','主动探测','常规不可分时在获准副本上最小探测'],
+  ['governedReframe','受控换框','穷尽且预算足时至多换一次等价表征'],
+  ['rollbackRehearsal','先验退路','依赖可逆性前核验五项退路凭据']
+]
 let method=null
+let executor='longe'
+let liupeiToggles=Object.fromEntries(toggleDefs.map(([k])=>[k,true]))
+let groupDSeed=''
 
-// T-33 to T-39 and the term table of the glossary. Plain words, borrowed boundary, source.
+// T-33 to T-48 and the term table of the glossary. Plain words, borrowed boundary, source.
 const termBook={
   用神:['focus','这次要达成的那件事。','先定判据，再看谁助谁阻。只取用，不起卦、不装爻。','《增删卜易》第九章'],
   元神:['feed','已证实直接帮它成的因素。','经规则或对照确认的正向关系才记。','《增删卜易》第十章'],
   忌神:['check','已证实直接压着它的因素。','只证一边就只记一边，不凑满五类。','《增删卜易》第十章'],
   仇神:['twin','同一个因素沿两条已证路径，既削弱帮手，又加强阻力。','只标出来先查，不生成改法。两跳为本版上限。','《增删卜易》第十章，研究草案 §2.5'],
+  立问:['step-1','先锁这次要解决的目标、范围、反证和预算，一问一锁。','目标或权责不明时交人，不在代码里自定。','研究草案 §2.4'],
+  起局:['step-2','只用已确认事实填入固定结构，未证实的单独放在假设区。','假设区只能提出查证，不能当已证事实。','研究草案 §2.4'],
+  定位:['step-3','先分清不能改的约束、能改的项和谁来核对。','模型不能增删关系、换表或自批。','研究草案 §2.4'],
   取用:['step-4','先定判据，再按依赖表分出助与阻。','未测的关系不填成中性。','研究草案 §2.4'],
   论势:['step-5','只在已证生效的关系上判断，未测的记未知。','缺测、失效、未变分开记。','研究草案 §2.4'],
   成破救:['step-6','写明候选成立的依据、推翻它的观察和改后要回查的项。','证据不全只准查证。','研究草案 §2.4'],
-  回头克:['recoil','改完之后反过来损坏这次改动依赖的前提。','只有推测时只列为回查，不当作已发现。','《增删卜易》〈动变生克冲合〉']
+  发用:['step-7','多处候选或冲突按规则选出第一个查证或处置点。','不压过成本或排除能力，可配 D 组核对排序。','研究草案 §2.4'],
+  断与验:['step-8','按事前冻结的名、实际回执和保留反例独立核对，缺证即停。','未执行记未验，结果未知只查原号。','研究草案 §2.4、§3'],
+  立法:['step-5','按固定优先次序从五类允许办法里选出首个可行处理类。','关键未知足以改类时先补证；闭集外按规弃权。','研究草案 §2.5'],
+  调候:['feed','外部环境偏离约定且允许恢复时，先恢复环境再重测。','原环境本在支持范围内不得改环境交差。','《子平真诠评注》第八章，研究草案 §2.5'],
+  病药:['check','存在独立可撤的异常覆盖时，先撤掉覆盖看原机制是否恢复。','覆盖未生效或撤去仍失败即撤回。','《子平真诠评注》第八章，研究草案 §2.5'],
+  扶抑:['focus','有可调单量且在合法范围内能补足缺口时，按已测方向调整。','越界、实测反向或伤及保护项即撤回。','《子平真诠评注》第八章，研究草案 §2.5'],
+  通关:['twin','两端都要保留却争用同一资源时，引入允许的中介或重新分配。','引入中介后仍互挡或改变硬条件即撤回。','《子平真诠评注》第八章，研究草案 §2.5'],
+  从势:['step-5','主导约束不可改且原约允许等效路径时，改走已证等效路径。','缺等价证明或丢失必需行为即撤回。','研究草案 §2.5'],
+  回头克:['recoil','改完之后反过来损坏这次改动依赖的前提。','只有推测时只列为回查，不当作已发现。','《增删卜易》〈动变生克冲合〉'],
+  循名验实:['focus','先锁承诺范围，再拿实际动作和权威回执逐项核符，越界即拒。','多改范围外文件即使分数更高也拒收。','《韩非子·定法》《二柄》，研究草案 §3'],
+  反以观往:['step-4','内部不可见时，在获准副本上做有界可恢复的小探测来分出解释。','绝不向人试探，仅淘汰不相容解释。','《鬼谷子·反应》，研究草案 §2.2'],
+  易穷则变:['step-7','当前察看办法分不出解释且预算尚足时，按冻结顺序至多换一次等价表征。','保留旧失败，第二次穷尽即停；结果未知绝不换框。','《系辞下》，研究草案 §2.2'],
+  先为不可胜:['step-6','动手前先核验同版可还原凭据和停止入口，撤回未验就停在只读建议。','演练成功也不授予任何写入权限。','《孙子兵法·军形》，研究草案 §2.2']
 }
-const routeNames={entered:'已入场',ordinary:'判据已定，按普通方法',abstained:'弃权'}
+const routeNames={entered:'已入场',ordinary:'判据已定，按普通方法',abstained:'弃权',
+  research_only:'仅研究（默认拒绝）',unwired:'未接入（停手）'}
+const verdictNames={passed:'通过',rejected:'拒收',pendingReceipt:'待核对',unverified:'未验',pendingReview:'待审'}
+const stepStatusNames={done:'完成',missing_evidence:'缺证',not_applicable:'不适用',abstained:'弃权'}
+const triNames={true:'真',false:'假',unknown:'未知'}
+const kernelLabels={liuyao_graph:'依赖两面',liupei_harness:'核心编排底座',contrast_selector:'通用对照选择'}
 
 // D-29. The same calendar as the host's season.js. Terms take the season's tone, not the accent.
 const seasonCoefficients=[5.4055,20.12,3.87,18.73,5.63,20.646,4.81,20.1,5.52,21.04,5.678,21.37,
@@ -91,7 +128,7 @@ function termCard(key){
   $('termPlain').textContent=entry[1]
   $('termEdge').textContent=entry[2]
   $('termSource').textContent='出处　'+entry[3]
-  $('termCard').showModal()
+  if(!$('termCard').open)$('termCard').showModal()
 }
 
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)')
@@ -104,8 +141,6 @@ function playTerm(el){
   clearTimeout(playTimers.get(el))
   playTimers.set(el,setTimeout(()=>el.classList.remove('play'),2400))
 }
-// The dazzling entrance: characters scramble through trigrams, stems, branches and hexagrams with
-// their widths locked, season-coloured sparks fly, then the word settles into its own steady effect.
 const sparkPool=[...'乾坤震巽坎离艮兑甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥元亨利贞'].concat(
   Array.from({length:64},(_,i)=>String.fromCodePoint(0x4DC0+i)))
 const anyOf=a=>a[Math.floor(Math.random()*a.length)]
@@ -181,7 +216,6 @@ function burstTerm(el,delay){
     setTimeout(()=>{if(el.isConnected)playTerm(el)},560)
   },delay)
 }
-// Top level runs before workbench.js defines $, so look the record up directly.
 const methodRecord=document.getElementById('record')
 methodRecord.addEventListener('pointerover',e=>{
   const t=e.target.closest?.('.term')
@@ -192,21 +226,52 @@ methodRecord.addEventListener('focusin',e=>{
   if(t)playTerm(t)
 })
 
-// R-18, R-14. The stamp in the history is the original basis of that request.
-function methodNote(stamp){
-  const kernel=methodKernels.find(k=>k.id===stamp.kernel)
-  return node('small','六辔 · '+(kernel?kernel.label:stamp.kernel)+' 事版 '+stamp.version,'methodNote')
+function executorLabel(id=executor){
+  return id==='liupei'?'六辔 Agent':'Longe Agent'
 }
-// R-19, R-20. The kernel's own block. A new result enters dazzling; reopening history stays still.
+function resetLiupeiOptions(){
+  liupeiToggles=Object.fromEntries(toggleDefs.map(([k])=>[k,true]))
+  groupDSeed=''
+  renderMethod.stamp=''
+}
+function methodOptionsPayload(){
+  if(executor!=='liupei')return null
+  const off=toggleDefs.some(([k])=>!liupeiToggles[k])
+  const seed=groupDSeed.trim()
+  if(!off&&!seed)return null
+  return {toggles:{...liupeiToggles},groupDSeed:seed||null}
+}
+
+// R-18, R-21. Original stamp shown under the user's message.
+function methodNote(stamp,exec,opts){
+  const parts=[]
+  if(exec==='liupei'){
+    parts.push('执行者：六辔 Agent')
+    if(stamp)parts.push((kernelLabels[stamp.kernel]||stamp.kernel)+' 事版 '+stamp.version)
+    if(opts?.toggles){
+      const closed=toggleDefs.filter(([k])=>opts.toggles[k]===false).map(([,l])=>l)
+      if(closed.length)parts.push('关闭规则：'+closed.join('、'))
+    }
+    if(opts?.groupDSeed)parts.push('D 组对照')
+  }else if(stamp){
+    const kernel=methodKernels.find(k=>k.id===stamp.kernel)
+    parts.push('六辔 · '+(kernel?kernel.label:stamp.kernel)+' 事版 '+stamp.version)
+  }
+  return node('small',parts.join(' · '),'methodNote')
+}
+
+// R-19, R-20, R-22..R-25. Kernel/harness block in the record.
 function renderFinding(entry,replay=false){
   const f=entry.item.finding
-  const kernel=methodKernels.find(k=>k.id===f.kernel)
-  const block=node('article',null,'method')
+  const h=f.harness
+  const kernelName=kernelLabels[f.kernel]||methodKernels.find(k=>k.id===f.kernel)?.label||f.kernel
+  const block=node('article',null,'method'+(h?' harness':''))
   block.dataset.kind='finding'
   block.dataset.route=f.route
+  if(h)block.dataset.verdict=h.verification.verdict
   block.id='event-'+entry.seq
   block.tabIndex=-1
-  const title=node('h3','六辔 · '+(kernel?kernel.label:f.kernel))
+  const title=node('h3',(h?'六辔 Agent · ':'六辔 · ')+kernelName)
   const source=entry.item.sources?.[0]?.name
   title.append(node('small','事版 '+f.version+' · '+(routeNames[f.route]||f.route)+(source?' · '+source:'')))
   block.append(title)
@@ -230,6 +295,36 @@ function renderFinding(entry,replay=false){
     keep.append(node('b','撤回条件'),list)
     block.append(keep)
   }
+  if(h?.legislation&&h.legislation.enabled&&h.legislation.changed){
+    const sec=node('section')
+    sec.append(node('b','立法选类 · '+h.legislation.selectedLabel),
+      node('p',h.legislation.action),node('p','撤回观察　'+h.legislation.withdraw))
+    block.append(sec)
+  }
+  if(h?.contrast?.chosenId){
+    const sec=node('section')
+    sec.append(node('b','首查对照 · '+h.contrast.chosenName),
+      node('p','成本 '+h.contrast.cost+' · 最差排除 '+h.contrast.worstCaseEliminated+' 个解释'+(h.contrast.groupDApplied?' · D 组顺序对照':'')),
+      node('p',h.contrast.reason))
+    block.append(sec)
+  }
+  if(h?.probe?.chosenId){
+    const sec=node('section')
+    sec.append(node('b','主动探测 · '+h.probe.chosenName),
+      node('p','成本 '+h.probe.cost+' · 最差排除 '+h.probe.worstCaseEliminated+' 个解释'),
+      node('p',h.probe.reason))
+    block.append(sec)
+  }
+  if(h){
+    const gateSec=node('section',null,'harnessSummary')
+    const rbBadge=node('span','退路核验：'+(h.rollback.state==='verified'?'已验':h.rollback.state==='unverified'?'撤回未验':'无需'),'badge '+h.rollback.state)
+    const verBadge=node('span','循名验实：'+(verdictNames[h.verification.verdict]||h.verification.verdict),'badge '+h.verification.verdict)
+    const row=node('div',null,'row badges')
+    row.append(rbBadge,verBadge)
+    if(h.groupDApplied)row.append(node('span','D 组种子 '+(h.groupDSeedDigest||''),'badge groupD'))
+    gateSec.append(row,node('p',h.verification.reason))
+    block.append(gateSec)
+  }
   if(f.checks.length){
     const sec=node('section'),list=node('ol')
     for(const c of f.checks)list.append(node('li',c))
@@ -242,36 +337,149 @@ function renderFinding(entry,replay=false){
     sec.append(node('b','交给你核对'),list)
     block.append(sec)
   }
+  if(h){
+    const details=node('details',null,'harnessAudit')
+    details.append(node('summary','查看共同八步、假设隔离与规则明细'))
+    const eightList=node('ol',null,'eightList')
+    for(const s of h.eightSteps){
+      const li=node('li')
+      li.append(node('strong',s.index+'. '+s.name+'（'+(stepStatusNames[s.status]||s.status)+' · '+(triNames[s.triState]||s.triState)+'）'),
+        node('span','　'+s.text))
+      eightList.append(li)
+    }
+    details.append(node('b','共同八步契约'),eightList)
+    if(h.hypothesisChecks?.length){
+      const hl=node('ul')
+      for(const hc of h.hypothesisChecks)
+        hl.append(node('li','['+(hc.status==='check_required'?'待核查':'拒收')+'] '+hc.claim+'（预期：'+hc.expected+'）'))
+      details.append(node('b','假设区（不作已证事实）'),hl)
+    }
+    if(h.coverage?.length){
+      const cl=node('ul')
+      for(const c of h.coverage)cl.append(node('li',c.obligation+'：'+c.detail))
+      details.append(node('b','强制覆盖义务'),cl)
+    }
+    if(h.contrast?.rejected?.length){
+      const rl=node('ul')
+      for(const r of h.contrast.rejected)rl.append(node('li',r.name+'：'+r.reason))
+      details.append(node('b','被剔除的对照格'),rl)
+    }
+    if(h.reframe){
+      details.append(node('b','受控换框'),node('p',h.reframe.reason))
+    }
+    details.append(node('b','名与事'),node('p','名：'+h.verification.nameSummary),node('p','事：'+h.verification.deedSummary))
+    block.append(details)
+  }
   block.append(node('p',f.note,'nameReal'))
   $('record').append(block)
   if(!replay&&Date.now()-Date.parse(entry.time)<20000)shown.forEach((b,i)=>burstTerm(b,120+i*140))
 }
 
 function renderMethod(){
-  $('liupei').setAttribute('aria-pressed',String(!!method))
-  $('methodInfo').hidden=!method
-  if(!method||!state)return
+  const activeLiupei=executor==='liupei'
+  $('liupei').setAttribute('aria-pressed',String(activeLiupei||!!method))
+  if($('liupeiLabel'))$('liupeiLabel').textContent=activeLiupei?'六辔 Agent':'六辔'
+  if($('agentLabel'))$('agentLabel').textContent=executorLabel()
+  if($('streamTitle'))$('streamTitle').textContent=executorLabel()
+  $('methodInfo').hidden=!activeLiupei&&!method
+  if((!activeLiupei&&!method)||!state){renderMethod.stamp='';return}
   const s=state,tables=(s.sources||[]).filter(m=>!m.instruction)
-  const lines=[node('b','六辔 · '+method.label+' 事版 '+method.version)]
-  if(tables.length)lines.push(node('span','依赖表　'+tables.map(m=>m.name).join('、')))
-  else lines.push(node('span','先在「材料」里选一份依赖表','need'))
-  lines.push(node('span','能力　只读，不写文件'),node('span','模式　'+skillMode(s)))
+  const canDraft=!!(s.canWrite&&$('write').checked)
+  const stamp=JSON.stringify([activeLiupei,method?.id||null,tables.map(m=>m.name),canDraft,skillMode(s)])
+  if(stamp===renderMethod.stamp)return
+  const wasOpen=$('liupeiControls')?.open||false
+  renderMethod.stamp=stamp
+  const lines=[]
+  if(activeLiupei){
+    lines.push(node('b','执行者 · 六辔 Agent（独立可选执行者）'))
+    if(tables.length)lines.push(node('span','编排表　'+tables.map(m=>m.name).join('、')))
+    else lines.push(node('span','先在「材料」里选一份编排表或依赖表','need'))
+    lines.push(node('span','能力　'+(canDraft?'受控起草：先验退路 + 计划确认 + 逐次批准':'默认只读；开启起草须先验退路并逐次批准')),
+      node('span','模式　'+skillMode(s)))
+    const ctrl=node('details',null,'ruleControls')
+    ctrl.id='liupeiControls'
+    ctrl.open=wasOpen
+    ctrl.append(node('summary','规则开关与 D 组对照'))
+    const grid=node('div',null,'toggleGrid')
+    for(const [key,label,hint] of toggleDefs){
+      const wrap=node('label')
+      wrap.title=hint
+      const box=node('input')
+      box.type='checkbox'
+      box.dataset.toggle=key
+      box.checked=!!liupeiToggles[key]
+      box.onchange=()=>{liupeiToggles[key]=box.checked}
+      wrap.append(box,document.createTextNode(' '+label))
+      grid.append(wrap)
+    }
+    const seedWrap=node('label',null,'seedRow')
+    seedWrap.append(document.createTextNode('D 组封存种子（可选）'))
+    const seedIn=node('input')
+    seedIn.type='text'
+    seedIn.id='groupDSeed'
+    seedIn.maxLength=64
+    seedIn.placeholder='留空按正常 B事 运行'
+    seedIn.value=groupDSeed
+    seedIn.oninput=()=>{groupDSeed=seedIn.value}
+    seedWrap.append(seedIn)
+    ctrl.append(grid,seedWrap)
+    lines.push(ctrl)
+    $('clearMethod').setAttribute('aria-label','切回 Longe Agent')
+    $('clearMethod').title='切回 Longe Agent'
+  }else{
+    lines.push(node('b','六辔 · '+method.label+' 事版 '+method.version))
+    if(tables.length)lines.push(node('span','依赖表　'+tables.map(m=>m.name).join('、')))
+    else lines.push(node('span','先在「材料」里选一份依赖表','need'))
+    lines.push(node('span','能力　只读，不写文件'),node('span','模式　'+skillMode(s)))
+    $('clearMethod').setAttribute('aria-label','改回普通对话')
+    $('clearMethod').title='改回普通对话'
+  }
   $('methodLines').replaceChildren(...lines)
+}
+function pickExecutor(next){
+  executor=next==='liupei'?'liupei':'longe'
+  if(executor==='liupei'){
+    method=null
+    if(skill){skill=null;renderSkill()}
+  }
+  renderMethod()
+  actions()
+  sideVersion=''
+  renderPanel()
 }
 function pickMethod(next){
   method=next
-  if(next&&skill){skill=null;renderSkill()}
+  if(next){
+    executor='longe'
+    if(skill){skill=null;renderSkill()}
+  }
   renderMethod()
   actions()
+  sideVersion=''
+  renderPanel()
 }
 async function methodPicker(){
   const selected=session
   if(aborted||$('liupei').disabled||$('methodPicker').open)return
-  const options=[{label:'普通对话',description:'不使用六辔，按原要求直接回答。'},...methodKernels]
+  $('executors').replaceChildren(...executorCatalog.map(item=>{
+    const b=node('button',item.label)
+    b.type='button'
+    b.dataset.executor=item.id
+    b.setAttribute('aria-pressed',String(executor===item.id))
+    b.append(node('small',item.description))
+    b.onclick=()=>{
+      $('methodPicker').close()
+      if(aborted||session!==selected||$('liupei').disabled)return
+      pickExecutor(item.id)
+      input.focus({preventScroll:true})
+    }
+    return b
+  }))
+  const options=[{label:'普通对话',description:'在 Longe Agent 下不使用六辔内核，按原要求直接回答。'},...methodKernels]
   $('methods').replaceChildren(...options.map(item=>{
     const b=node('button',item.label+(item.version?' · 事版 '+item.version:''))
     b.type='button'
-    b.setAttribute('aria-pressed',String(item.id?method?.id===item.id:!method))
+    b.setAttribute('aria-pressed',String(executor==='longe'&&(item.id?method?.id===item.id:!method)))
     b.append(node('small',item.description))
     b.onclick=()=>{
       $('methodPicker').close()
@@ -282,5 +490,5 @@ async function methodPicker(){
     return b
   }))
   $('methodPicker').showModal()
-  $('methods').querySelector('[aria-pressed=true]')?.focus()
+  $('methodPicker').querySelector('[aria-pressed=true]')?.focus()
 }

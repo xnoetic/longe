@@ -5,17 +5,37 @@
   --term:color-mix(in srgb,var(--tone) 84%,#10151a)}
 :root[data-theme=dark]{--jade:#9adcb5;--term:color-mix(in srgb,var(--tone) 78%,#fff)}
 
-#methodInfo{display:flex;align-items:flex-start;gap:6px;padding:9px 6px 0 13px;font-size:12px;color:var(--muted)}
-#methodInfo>div{flex:1;display:flex;flex-wrap:wrap;gap:1px 12px;overflow-wrap:anywhere;max-height:85px;overflow:auto}
+#methodInfo{display:flex;align-items:flex-start;gap:6px;padding:7px 6px 0 13px;font-size:12px;color:var(--muted)}
+#methodInfo>div{flex:1;display:flex;flex-wrap:wrap;gap:1px 12px;overflow-wrap:anywhere;max-height:155px;overflow:auto}
 #methodInfo b{color:var(--term);font-weight:580;width:100%;font-family:"Songti SC","STSong","Noto Serif CJK SC",serif;letter-spacing:.04em}
 #methodInfo span{max-width:100%}
 #methodInfo .need{color:var(--warning)}
 #methodInfo button{min-height:26px;width:26px;padding:0;flex:none;color:var(--muted)}
 #liupei[aria-pressed=true]{color:var(--term) !important}
-#methods{display:flex;flex-direction:column;gap:2px;margin-top:10px}
-#methods button{width:100%;height:auto;min-height:45px;display:block;text-align:left;padding:9px 10px;white-space:normal;overflow-wrap:anywhere;border-top:1px solid var(--hair);border-radius:6px}
-#methods button[aria-pressed=true]{background:var(--soft)}
-#methods small{display:block;color:var(--muted);font-weight:400;margin-top:2px;line-height:1.45}
+#executors,#methods{display:flex;flex-direction:column;gap:2px;margin-top:8px}
+#executors button,#methods button{width:100%;height:auto;min-height:45px;display:block;text-align:left;padding:9px 10px;white-space:normal;overflow-wrap:anywhere;border-top:1px solid var(--hair);border-radius:6px}
+#executors button[aria-pressed=true],#methods button[aria-pressed=true]{background:var(--soft)}
+#executors small,#methods small{display:block;color:var(--muted);font-weight:400;margin-top:2px;line-height:1.45}
+.ruleControls{width:100%;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hair)}
+.ruleControls summary{cursor:pointer;color:var(--ink);font-weight:500}
+.toggleGrid{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px}
+.toggleGrid label{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--ink);cursor:pointer}
+.toggleGrid input{width:auto;margin:0}
+.seedRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--muted)}
+.seedRow input{flex:1 1 160px;min-width:120px;padding:4px 8px;font-size:12px;border:1px solid var(--hair);border-radius:6px;background:var(--paper);color:var(--ink)}
+.method .badges{flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.method .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:12px;border:1px solid var(--hair);background:var(--paper);color:var(--ink)}
+.method .badge.verified,.method .badge.passed{color:var(--positive);border-color:color-mix(in srgb,var(--positive) 45%,var(--hair))}
+.method .badge.unverified,.method .badge.rejected{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 45%,var(--hair))}
+.method .badge.groupD{color:var(--term);border-color:color-mix(in srgb,var(--term) 45%,var(--hair))}
+.method .harnessAudit{margin-top:10px;padding-top:8px;border-top:1px dashed var(--hair);font-size:12px}
+.method .harnessAudit summary{cursor:pointer;font-weight:500;color:var(--ink)}
+.method .harnessAudit b{display:block;margin-top:8px;font-weight:580;color:var(--ink)}
+.method .harnessAudit .eightList{list-style:none;padding-left:0;margin:4px 0 0;display:flex;flex-direction:column;gap:4px}
+.method .harnessAudit .eightList strong{font-weight:580;color:var(--term)}
+.method .harnessAudit ul{margin:4px 0 0;padding-left:1.3em}
+.method .harnessAudit p{margin:3px 0 0;color:var(--muted)}
+#record .method[data-route=research_only] h3,#record .method[data-route=unwired] h3{color:var(--ink)}
 .methodNote{display:block;margin-top:6px;font-size:12px;color:var(--muted)}
 
 /* The kernel's own block in the record: steps with their marks, then the candidate. */

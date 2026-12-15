@@ -127,7 +127,7 @@ def workbench():
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
                   "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests",
-                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests"):
+                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "LiupeiHarnessTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -183,12 +183,18 @@ def formal():
     replays = [r.attrib["testName"] for r in cases if "HarnessFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(driver) != 288 or len(replays) != len(driver) or len(set(replays)) != len(driver):
         raise ValueError("Incomplete or duplicate harness replay")
-    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver)), "hostVectors":count,
+    liupei = (ROOT / "formal/vectors/liupei-vectors.json").read_bytes()
+    liupei_cases = json.loads(liupei)["vectors"]
+    liupei_replays = [r.attrib["testName"] for r in cases if "LiupeiFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(liupei_cases) != 460 or len(liupei_replays) != len(liupei_cases) or len(set(liupei_replays)) != len(liupei_cases):
+        raise ValueError("Incomplete or duplicate liupei replay")
+    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(liupei_cases)), "hostVectors":count,
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
             "workbenchDenials":sum(v["expected"] == "denied" for v in inputs),
             "harnessVectors":len(driver), "harnessSha256":sha256(harness).hexdigest(),
-            "harnessDenials":sum(v["expected"] == "denied" for v in driver)}
+            "harnessDenials":sum(v["expected"] == "denied" for v in driver),
+            "liupeiVectors":len(liupei_cases), "liupeiSha256":sha256(liupei).hexdigest()}
 
 
 def python_suite(path, name):
@@ -228,6 +234,7 @@ def browser():
     if help_detail < 2:
         raise ValueError("Missing help detail checks")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
+                 "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
                  "agent-classic-blank","agent-classic-projects","agent-classic-tree","agent-classic-dark",
                  "agent-classic-two-turns","agent-classic-tool","agent-classic-trajectory","agent-classic-request",

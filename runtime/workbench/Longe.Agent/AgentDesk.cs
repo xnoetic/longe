@@ -10,7 +10,8 @@ internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
 internal sealed record DraftInput(string Session,long Version,string Text);
 internal sealed record Submission(string Session,string Request,long Expected,long DraftVersion,string Revision,
-    string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null);
+    string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,
+    string Executor="longe",LiupeiOptions? MethodOptions=null);
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve);
 internal sealed record EditorInput(string Action,string? Revision=null);
@@ -218,7 +219,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var live=!s.Archived;
         return new
         {
-            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.Model,s.Tutorial,
+            session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.Model,s.Tutorial,s.Executor,
             label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
             destination=model?.Destination, external=model?.External,authorized=live && grant.External,
             readOnly=s.ReadOnly || s.Archived,s.Archived,s.Pinned,s.Origin,s.HasTurns,
@@ -228,7 +229,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
             busy=job!=null,pending=job?.Pending?.Kind,stream=job?.Visible.ToString() ?? "",attempt=job?.Step,
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
             // S-17. Same schema as the actual wire serializer. No raw messages or tool arguments.
-            toolSchemas=input.After==0 ? new[]{GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),GoModel.Tool(Contracts.Propose)} : null,
+            toolSchemas=input.After==0 ? new[]{GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),
+                GoModel.Tool(Contracts.Harness),GoModel.Tool(Contracts.Propose)} : null,
+            executors=input.After==0 ? new[]{
+                new {id="longe",label="Longe Agent",description="默认执行者，按会话处理材料、对话与受控文档起草。"},
+                new {id="liupei",label="六辔 Agent",description="独立可选执行者（D-33），用硬编码编排底座与规则内核走共同八步、立法闭集、对照选择、先验退路与循名验实。默认只读。"}
+            } : null,
             sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
             editor=editor.State,canWrite=live && editor.State=="enabled" && grant.TargetId!=null,
             history=history.Where(e=>e.Item.Kind is not ("draft" or "omitted")),through=history.LastOrDefault()?.Seq ?? input.After,
@@ -271,12 +277,26 @@ public sealed partial class AgentDesk : IAsyncDisposable
             prior.Kind=="accepted" ? RequestState.Accepted : RequestState.Voided;
         // R-13. A stale catalogue revision or an unknown digest is an invalid request, not a new skill.
         var skill=skills.Resolve(input.Skill);
-        // R-18. One kernel per request, chosen explicitly, never together with a semantic skill.
-        var method=input.Method==null ? null : input.Method==DependencyKernel.Id ? DependencyKernel.Stamp : null;
+        // R-18, R-21. Explicit executor ("longe" default or "liupei"). Unknown executor or illegal
+        // combinations reject the submission without touching the journal.
+        var executor=input.Executor;
+        var executorOk=executor is "longe" or "liupei";
+        LiupeiOptions? methodOptions=null;
+        var optionsOk=true;
+        if (input.MethodOptions!=null)
+        {
+            try { methodOptions=LiupeiHarness.NormalizeOptions(input.MethodOptions); }
+            catch (DeskError) { optionsOk=false; }
+        }
+        // Per-request 六辔 kernel (D-31) under Longe Agent, or full 六辔 Harness under 六辔 Agent (D-33).
+        var method=executor=="liupei"
+            ? (input.Method==null || input.Method==LiupeiHarness.Id || input.Method==DependencyKernel.Id ? LiupeiHarness.Stamp : null)
+            : (input.Method==null ? null : input.Method==DependencyKernel.Id ? DependencyKernel.Stamp : null);
+        var methodOk=executor=="liupei" ? method!=null : (input.Method==null)==(method==null);
         var valid=!s.ReadOnly && !s.Archived && input.Revision==grant.Revision && s.Model==input.Model &&
             input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text &&
-            (input.Skill==null)==(skill==null) && (input.Method==null)==(method==null) &&
-            (method==null || skill==null);
+            executorOk && optionsOk && (input.Skill==null)==(skill==null) && methodOk &&
+            (method==null || skill==null) && (executor=="longe" || skill==null);
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
         switch (result)
         {
@@ -289,14 +309,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 return Lookup(new(s.Id,input.Request));
         }
         var model=Adapter(s.Model);
-        if (method!=null && !grant.Materials.Any(m=>!m.Source.Instruction)) throw new DeskError("NO_TABLE");
+        if ((method!=null || executor=="liupei") && !grant.Materials.Any(m=>!m.Source.Instruction)) throw new DeskError("NO_TABLE");
         var editor=ReadEditor();
         if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
         ValidateModel(model,grant,input.Write,s.Id);
         grant.Check();
         if (input.Write) grant.Target!.Check();
-        var job=new Job(s,Wire.Id(),grant,model,input.Text,input.Write,editor.Revision,skill,method);
+        var job=new Job(s,Wire.Id(),grant,model,input.Text,input.Write,editor.Revision,skill,method,executor,methodOptions);
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);
@@ -304,7 +324,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (summary!=null) Summarize(s,summary);
         log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
-            Skill:skill==null ? null : skills.Stamp(skill),Method:method));
+            Skill:skill==null ? null : skills.Stamp(skill),Method:method,
+            Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions));
         active.Add(s.Id,job);
         var worker=Task.Run(()=>DriveAsync(job));
         workers.Add(worker);

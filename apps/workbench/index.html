@@ -95,7 +95,7 @@ SOFTWARE.
       <div id="entry" hidden>
         <div class="row" id="scope">
           <button id="chooseProject" aria-label="选择项目" aria-haspopup="menu"><i data-icon="folder"></i><span id="projectLabel">对话</span><i data-icon="down"></i></button>
-          <button id="agent" title="查看 Longe Agent 详情"><i data-icon="agent"></i>Longe Agent</button>
+          <button id="agent" aria-haspopup="dialog" title="切换执行者或六辔"><i data-icon="agent"></i><span id="agentLabel">Longe Agent</span><i data-icon="down"></i></button>
         </div>
         <div id="composer">
           <div id="sourceInfo" hidden></div>
@@ -107,7 +107,7 @@ SOFTWARE.
             <button id="add" aria-haspopup="menu" aria-label="添加文件或调用指令" title="添加文件或调用指令"><i data-icon="plus"></i></button>
             <button id="materials" title="选择材料" aria-label="选择材料"><i data-icon="paperclip"></i></button>
             <button id="design" aria-haspopup="dialog" aria-pressed="false" aria-label="语义设计" title="选择语义设计动作"><i data-icon="design"></i><span>语义设计</span></button>
-            <button id="liupei" aria-haspopup="dialog" aria-pressed="false" aria-label="六辔" title="选择六辔规则内核"><i data-icon="reins"></i><span>六辔</span></button>
+            <button id="liupei" aria-haspopup="dialog" aria-pressed="false" aria-label="六辔" title="选择执行者或六辔规则内核"><i data-icon="reins"></i><span id="liupeiLabel">六辔</span></button>
             <button id="permissions" aria-label="访问模式" aria-haspopup="menu"><i data-icon="shield"></i><span id="mode">仅可查看</span><i data-icon="down"></i></button>
             <label id="writeLabel" class="row" hidden><input type="checkbox" id="write">起草文档</label>
             <button id="model" aria-label="选择模型" title="选择模型和交接内容"><span id="label"></span><i data-icon="down"></i></button>
@@ -148,8 +148,11 @@ SOFTWARE.
   <div id="skills" role="group" aria-labelledby="designTitle"></div>
 </dialog>
 <dialog id="methodPicker" aria-labelledby="methodTitle">
-  <div class="row between"><h2 id="methodTitle">六辔</h2><button id="closeMethods">关闭</button></div>
-  <p>只在这次发送时使用。规则内核写在执行者里，同样的依赖表得同样的结果。只读，不授予写入权限。</p>
+  <div class="row between"><h2 id="methodTitle">执行者与六辔</h2><button id="closeMethods">关闭</button></div>
+  <p>默认执行者是 Longe Agent。你也可以显式切到独立的「六辔 Agent」（默认只读，开启起草须先验退路并逐次批准），或在 Longe Agent 下逐次选用「依赖两面」只读内核。</p>
+  <h3>执行者</h3>
+  <div id="executors" role="group" aria-label="选择执行者"></div>
+  <h3>逐次选用内核（Longe Agent · 只读）</h3>
   <div id="methods" role="group" aria-labelledby="methodTitle"></div>
 </dialog>
 <dialog id="termCard" aria-labelledby="termName">

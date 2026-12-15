@@ -94,7 +94,8 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     string? Code=null, DocumentFact? Document=null, string? Step=null, Usage? Usage=null,
     SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null,
     RequestInfo? Options=null, RequestTime? Timing=null, Branch? Origin=null, ProjectRelation[]? Links=null,
-    SkillStamp? Skill=null, MethodStamp? Method=null, MethodFact? Finding=null);
+    SkillStamp? Skill=null, MethodStamp? Method=null, MethodFact? Finding=null,
+    string? Executor=null, LiupeiOptions? MethodOptions=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -107,6 +108,7 @@ internal sealed class Conversation(string id)
     internal string Title { get; private set; } = "新会话";
     internal string Workspace { get; private set; } = "";
     internal string Model { get; private set; } = "";
+    internal string Executor { get; private set; } = "longe";
     internal string? Project { get; private set; }
     internal bool Tutorial { get; private set; }
     internal Branch? Origin { get; private set; }
@@ -188,6 +190,11 @@ internal sealed class Conversation(string id)
             {
                 if (!Named && Title=="新会话")
                     Title=string.Concat(note.Text.Trim().Split('\n')[0].EnumerateRunes().Take(34));
+                if (note.Executor!=null)
+                {
+                    if (note.Executor is not ("longe" or "liupei")) throw new DeskError("HISTORY_BROKEN");
+                    Executor=note.Executor;
+                }
                 Task=note.Task;
                 Document=null;
             }

@@ -63,7 +63,14 @@ function renderEvent(entry,replay=false){
   else if(e.text)block.append(node('pre',e.text))
   else return
   if(e.kind==='accepted'&&e.skill)block.append(skillNote(e.skill))
-  if(e.kind==='accepted'&&e.method)block.append(methodNote(e.method))
+  if(e.kind==='accepted'&&(e.method||e.executor==='liupei'))block.append(methodNote(e.method,e.executor,e.methodOptions))
+  if(type==='answer'){
+    const accepted=events.find(x=>x.item.kind==='accepted'&&x.item.task===e.task)
+    if(accepted?.item.executor==='liupei'){
+      block.dataset.executor='liupei'
+      block.prepend(node('small','六辔 Agent','methodNote'))
+    }
+  }
   const host=$('record')
   host.append(block)
   if(type==='user'){

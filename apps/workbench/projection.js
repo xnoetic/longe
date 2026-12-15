@@ -98,7 +98,9 @@ function buildTrace(events,s){
       // call name does not grant it membership in an unrelated turn.
       const owner=byStep.get(e.task+'|'+e.step.split('/').slice(0,3).join('/'))
       const source=e.sources?.[0]
-      const row=add(entry,'tool',e.text,turn,{name:e.method?'analyze_dependencies':'read_material',parent:owner,phase:'已登记',
+      const toolName=e.method?.kernel==='liupei_harness'||e.executor==='liupei'?'run_liupei_harness':
+        e.method?'analyze_dependencies':'read_material'
+      const row=add(entry,'tool',e.text,turn,{name:toolName,parent:owner,phase:'已登记',
         sources:e.sources,params:{materialId:source?.id},call:e.step})
       toolsByStep.set(stepKey(e),row)
       tools.push(row);turn?.tools.push(row)
@@ -109,7 +111,8 @@ function buildTrace(events,s){
       const row=toolsByStep.get(stepKey(e))
       if(!row){add(entry,'error','调用归属待核对',turn);continue}
       attach(row,entry)
-      if(k==='toolStarted'){row.start=entry.time;row.phase=row.name==='analyze_dependencies'?'运行内核':'正在读取'}
+      if(k==='toolStarted'){row.start=entry.time;row.phase=row.name==='run_liupei_harness'?'运行六辔编排':
+        row.name==='analyze_dependencies'?'运行内核':'正在读取'}
       else{
         row.phase=k==='toolResult'?'已完成':e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知'
         row.end=entry.time

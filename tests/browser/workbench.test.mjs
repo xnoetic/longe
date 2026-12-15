@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import { meetingSeed } from '../../tools/lg/meeting.mjs'
-import { liupeiSeed } from '../../tools/lg/liupei.mjs'
+import { liupeiAgentSeed, liupeiSeed } from '../../tools/lg/liupei.mjs'
 import { solarTerm } from '../../web/season.js'
 
 const output=join(root,'artifacts/verification')
@@ -380,6 +380,133 @@ test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only whe
   assert.equal(await plain.getAttribute('data-route'),'ordinary')
   assert.equal(await plain.locator('.term').count(),0)
   assert.equal(readdirSync(join(seed.folder,'docs')).length,0)
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// F-10, D-33, R-21 to R-25. Independent selectable 六辔 Agent: eight-step contract, five-class
+// legislation closed set, contrast tie-break & toggle ablation, rollback gate, controlled drafting,
+// and research-only refusal in the real signed workbench.
+test('S-36 S-37 S-38 S-39 S-40 / 六辔 Agent 独立执行者、共同八步、立法闭集、对照平局与退路阻断',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const seed=liupeiAgentSeed()
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  await practice(desk)
+
+  // Default executor stays Longe Agent until explicitly switched.
+  assert.equal(await desk.locator('#agentLabel').innerText(),'Longe Agent')
+  await desk.locator('#agent').click()
+  await desk.locator('#executors button[data-executor=liupei]').click()
+  assert.equal(await desk.locator('#agentLabel').innerText(),'六辔 Agent')
+  assert.equal(await desk.locator('#liupeiLabel').innerText(),'六辔 Agent')
+  assert.match(await desk.locator('#methodInfo').innerText(),/默认只读/)
+  // LB75-002: rule switches stay collapsed by default.
+  assert.equal(await desk.locator('#liupeiControls').evaluate(d=>d.open),false)
+
+  async function selectHarness(name,withTarget=false){
+    await desk.locator('#materials').click()
+    await owner.getByLabel('项目文件夹',{exact:true}).fill(seed.folder)
+    await owner.getByLabel('材料路径（每行一个）').fill(name+'.md')
+    if(withTarget)await owner.getByLabel('允许提议修改的文档').fill(seed.target)
+    await button(owner,'预览材料').click()
+    await owner.getByText('核对可用内容').waitFor()
+    if(withTarget)await owner.getByLabel(/提议(新建|替换)/).check()
+    await button(owner,'确认授权').click()
+    await owner.waitFor({state:'hidden'})
+    await desk.locator('#sourceInfo').filter({hasText:name+'.md'}).waitFor()
+  }
+  async function runTurn(question=seed.question){
+    const beforeFinding=await desk.locator('#record [data-kind=finding]').count()
+    const beforeAnswer=await desk.locator('#record [data-kind=answer]').count()
+    await desk.locator('#input').fill(question)
+    await desk.locator('#send').click()
+    await desk.locator('#record [data-kind=finding]').nth(beforeFinding).waitFor()
+    await desk.locator('#record [data-kind=answer]').nth(beforeAnswer).waitFor()
+    return desk.locator('#record [data-kind=finding]').nth(beforeFinding)
+  }
+
+  // S-36: Read-only eight-step contract, legislation TongGuan, hypothesis isolation, solar-term terms.
+  await selectHarness('legislation-tongguan')
+  const card=await runTurn()
+  assert.equal(await card.getAttribute('data-route'),'entered')
+  assert.equal(await card.getAttribute('data-verdict'),'passed')
+  assert.match(await card.innerText(),/立法选类 · 通关/)
+  assert.match(await card.innerText(),/退路核验：已验/)
+  assert.match(await card.innerText(),/循名验实：通过/)
+  await card.locator('.harnessAudit summary').click()
+  assert.equal(await card.locator('.eightList li').count(),8)
+  assert.match(await card.locator('.harnessAudit').innerText(),/假设区（不作已证事实）/)
+  // Executor stays 六辔 Agent across turns (independent executor, unlike one-shot method).
+  assert.equal(await desk.locator('#liupeiLabel').innerText(),'六辔 Agent')
+  await page.waitForTimeout(2600)
+  for(const [width,height] of [[1024,768],[702,587]]){
+    await checkGeometry(page,width,height)
+    await card.scrollIntoViewIfNeeded()
+    await shot(page,'liupei-agent-'+width)
+  }
+  await card.locator('.term[data-term=循名验实]').click()
+  assert.match(await desk.locator('#termCard').innerText(),/先锁承诺范围/)
+  await desk.locator('#closeTerm').click()
+
+  // Trajectory projects run_liupei_harness with its wire schema.
+  await desk.locator('#traceTab').click()
+  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await toolRow.waitFor()
+  assert.match(await toolRow.innerText(),/run_liupei_harness/)
+  await toolRow.click()
+  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await desk.locator('#detailBody').innerText(),/run_liupei_harness/)
+  await desk.locator('#chatTab').click()
+
+  // S-37 & S-40: Contrast tie-break picks X when DualTieBreak is ON, falls back to Y when toggled OFF.
+  await selectHarness('contrast-tie')
+  const tieOn=await runTurn('请比较这组对照格，选出先查项。')
+  assert.match(await tieOn.innerText(),/首查对照 · 单查快照选择 X/)
+  await desk.locator('#liupeiControls summary').click()
+  await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').uncheck()
+  const tieOff=await runTurn('关闭双路平局排序后再查一次。')
+  assert.match(await tieOff.innerText(),/首查对照 · 单查旧页过滤 Y/)
+  await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').check()
+  await desk.locator('#liupeiControls summary').click()
+
+  // S-38 & S-39: Enable editor + target doc; unverified rollback blocks drafting (zero write),
+  // whereas verified rollback + clean Name/Deed/Result completes R-6 Plan -> Review -> Publish.
+  await desk.locator('#editor').click()
+  await button(owner,'安装文档编辑').click()
+  await button(owner,'启用文档编辑').click()
+  await owner.waitFor({state:'hidden'})
+  const targetFile=join(seed.folder,seed.target)
+  const initialTarget=readFileSync(targetFile,'utf8')
+
+  await selectHarness('rollback-unverified',true)
+  const draft=desk.locator('#write:enabled')
+  await draft.waitFor({state:'visible'})
+  await draft.check()
+  const blocked=await runTurn('尝试起草文档（退路未验）。')
+  assert.match(await blocked.innerText(),/退路核验：撤回未验/)
+  assert.equal(readFileSync(targetFile,'utf8'),initialTarget)
+  assert.equal(await desk.locator('[data-kind=receipt]').count(),0)
+
+  await selectHarness('legislation-tongguan',true)
+  await desk.locator('#write:enabled').check()
+  await desk.locator('#input').fill('退路已验，请起草核验候选。')
+  await desk.locator('#send').click()
+  await button(desk,'查看计划').click()
+  await button(owner,'接受计划').click()
+  await button(desk,'审阅文档').click()
+  await owner.getByText('核对文档修改').waitFor()
+  await button(owner,'批准写入').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('[data-kind=receipt]').waitFor()
+  assert.match(readFileSync(targetFile,'utf8'),/六辔 Agent 核验候选/)
+
+  // S-40: Research-only traditional art is explicitly refused with zero lit terms.
+  await desk.locator('#write:enabled').uncheck()
+  await selectHarness('research-only')
+  const refused=await runTurn('运行太乙。')
+  assert.equal(await refused.getAttribute('data-route'),'research_only')
+  assert.equal(await refused.locator('.term').count(),0)
   assert.deepEqual([...errors,...outside],[])
 })
 

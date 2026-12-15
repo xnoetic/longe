@@ -17,9 +17,10 @@ internal sealed record MethodStamp(string Kernel,string Version);
 internal sealed record MethodStep(string Rule,string[] Terms,bool Changed,string Text,string[] Refs);
 // T-37. A keep-path candidate: cut the direct hindrance, keep the help through the intermediary.
 internal sealed record KeepPath(string Factor,string Via,string Action,string Cut,string[] Keep,string[] Withdraw);
-// R-19, R-20. The journalled result. Names and link numbers only, never the evidence text.
+// R-19, R-20, R-22..R-25. The journalled result. Names and link numbers only, never the evidence text.
 internal sealed record MethodFact(string Kernel,string Version,string Route,string Material,MethodStep[] Steps,
-    KeepPath[] Candidates,string[] Checks,string[] Handed,string Note,string? Code=null,string? Goal=null);
+    KeepPath[] Candidates,string[] Checks,string[] Handed,string Note,string? Code=null,string? Goal=null,
+    HarnessFact? Harness=null);
 
 // R-19. 依赖两面 (liuyao_graph) version 1. Deterministic and model free: the same table always gives
 // the same result. It reads one material text, never a file path, and grants nothing.

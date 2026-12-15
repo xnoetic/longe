@@ -215,3 +215,24 @@ test('liupei seed previews by default and writes all six synthetic tables', t =>
   assert.doesNotMatch(readFileSync(join(result.folder,'no-table.md'),'utf8'),/```liupei-graph/)
   assert.deepEqual(readdirSync(dir),[])
 })
+
+// F-10 / S-36 to S-40 (D-33). Synthetic 六辔 Agent harness tables live in a fresh temp folder.
+test('liupei-agent seed previews by default and writes all six harness tables and target doc', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-liupei-agent-test-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  assert.equal(cli(dir,['data','seed','liupei-agent'],0).status,'preview')
+  assert.equal(cli(dir,['data','seed','liupei-agent','extra','--write'],2).code,'USAGE')
+  assert.deepEqual(readdirSync(dir),[])
+  const { result } = cli(dir,['data','seed','liupei-agent','--write'],0)
+  t.after(() => rmSync(result.folder,{recursive:true,force:true}))
+  assert.equal(dirname(result.folder),resolve(tmpdir()))
+  assert.ok(basename(result.folder).startsWith('longe-liupei-agent-'))
+  assert.equal(result.installed,0)
+  assert.equal(result.executor,'liupei')
+  assert.equal(result.target,'docs/candidate.md')
+  assert.deepEqual(result.tables.map(x => x.variant),
+    ['legislation-tongguan','contrast-tie','probe-reframe','rollback-unverified','scope-violation','research-only'])
+  assert.match(readFileSync(join(result.folder,'legislation-tongguan.md'),'utf8'),/```liupei-harness/)
+  assert.ok(existsSync(join(result.folder,'docs','candidate.md')))
+  assert.deepEqual(readdirSync(dir),[])
+})

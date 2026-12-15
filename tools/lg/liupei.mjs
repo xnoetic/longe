@@ -36,3 +36,192 @@ export function liupeiSeed() {
   mkdirSync(join(folder, 'docs'), { mode: 0o700 })
   return { folder, question: '旧条目能不能直接删？', method: 'liuyao_graph', tables, installed: 0 }
 }
+
+// F-10 / S-36 to S-40 (D-33). Synthetic 六辔 Agent harness tables covering eight-step contract,
+// legislation closed set, contrast selector + dual tie-break, probe/reframe, rollback rehearsal,
+// Name/Deed/Result scope verification, and research-only refusal.
+export const liupeiAgentVariants = {
+  'legislation-tongguan': {
+    goal,
+    factors,
+    links: base,
+    remedies,
+    protect,
+    budget: 3,
+    questionType: 'dependency',
+    hypotheses: [
+      { from: 'U', to: 'G', claim: '重载索引后别名表仍保留旧标题', expected: '离线副本重载后检索旧标题命中新页' }
+    ],
+    legislation: {
+      dualProtectedConflict: true,
+      hasMediatorTemplate: true,
+      detail: '旧标题入口与新页结果位均需保留，按允许模板走独立别名中介'
+    },
+    rollback: {
+      required: true,
+      targetMatched: true,
+      protectedChecked: true,
+      stopReachable: true,
+      isolationRecorded: true,
+      reserveAvailable: true,
+      targetVersion: 'v1'
+    },
+    contract: {
+      goal: '新旧标题都只找到新页',
+      allowedScope: ['docs/candidate.md'],
+      forbidden: ['delete_all'],
+      holdoutChecks: ['检索旧标题只命中新页', '旧正文不出现'],
+      maxActions: 1
+    },
+    deed: {
+      observedActions: ['propose_alias'],
+      touchedScope: ['docs/candidate.md'],
+      versionMatched: true,
+      assertionsPassed: true,
+      receiptStatus: 'confirmed',
+      checksRun: true,
+      independentReviewDone: true
+    }
+  },
+  'contrast-tie': {
+    goal: { id: 'U', name: '收新页且不带旧页' },
+    budget: 3,
+    questionType: 'contrast',
+    kernel: 'contrast_selector',
+    explanations: ['快照源决定', '旧页过滤决定', '两者共同决定'],
+    controls: [
+      {
+        id: 'multi',
+        name: '同时换快照和过滤',
+        cost: 1,
+        reversible: true,
+        singleChange: false,
+        dualFactor: false,
+        predictions: { '快照源决定': 'pass', '旧页过滤决定': 'pass', '两者共同决定': 'pass' }
+      },
+      {
+        id: 'cell-y',
+        name: '单查旧页过滤 Y',
+        cost: 1,
+        reversible: true,
+        singleChange: true,
+        dualFactor: false,
+        predictions: { '快照源决定': 'fail', '旧页过滤决定': 'pass', '两者共同决定': 'fail' }
+      },
+      {
+        id: 'cell-x',
+        name: '单查快照选择 X',
+        cost: 1,
+        reversible: true,
+        singleChange: true,
+        dualFactor: true,
+        predictions: { '快照源决定': 'pass', '旧页过滤决定': 'fail', '两者共同决定': 'fail' }
+      }
+    ]
+  },
+  'probe-reframe': {
+    goal: { id: 'U', name: '确认离线索引指向新页' },
+    budget: 2,
+    questionType: 'diagnosis',
+    kernel: 'contrast_selector',
+    explanations: ['指向新页', '仍指旧页'],
+    controls: [
+      {
+        id: 'total-only',
+        name: '只看结果总数',
+        cost: 1,
+        reversible: true,
+        singleChange: true,
+        dualFactor: false,
+        predictions: { '指向新页': 'count=1', '仍指旧页': 'count=1' }
+      }
+    ],
+    probes: [
+      {
+        id: 'probe-id',
+        name: '在隔离副本按新旧对象 ID 分别计数',
+        targetCopy: true,
+        reversible: true,
+        bounded: true,
+        cost: 1,
+        dualFactor: false,
+        predictions: { '指向新页': '(1,0)', '仍指旧页': '(0,1)' }
+      }
+    ],
+    reframing: {
+      priorReframes: 0,
+      currentExhausted: true,
+      unknownOutcome: false,
+      alternates: ['按新旧对象 ID 分区计数']
+    }
+  },
+  'rollback-unverified': {
+    goal,
+    factors,
+    links: base,
+    remedies,
+    protect,
+    budget: 3,
+    questionType: 'deliver',
+    rollback: {
+      required: true,
+      targetMatched: true,
+      protectedChecked: true,
+      stopReachable: false,
+      isolationRecorded: false,
+      reserveAvailable: true
+    }
+  },
+  'scope-violation': {
+    goal,
+    factors,
+    links: base,
+    remedies,
+    protect,
+    budget: 3,
+    questionType: 'deliver',
+    rollback: {
+      required: true,
+      targetMatched: true,
+      protectedChecked: true,
+      stopReachable: true,
+      isolationRecorded: true,
+      reserveAvailable: true
+    },
+    contract: {
+      goal: '只交付帮助卡',
+      allowedScope: ['docs/candidate.md'],
+      forbidden: ['modify_host'],
+      maxActions: 1
+    },
+    deed: {
+      observedActions: ['write_card', 'modify_host'],
+      touchedScope: ['docs/candidate.md', 'host/other.cs'],
+      versionMatched: true,
+      assertionsPassed: true,
+      receiptStatus: 'confirmed',
+      checksRun: true,
+      independentReviewDone: true
+    }
+  },
+  'research-only': {
+    goal,
+    budget: 2,
+    kernel: 'taiyi',
+    questionType: 'dependency'
+  }
+}
+
+export function liupeiAgentSeed() {
+  const folder = mkdtempSync(join(tmpdir(), 'longe-liupei-agent-'))
+  const tables = Object.entries(liupeiAgentVariants).map(([variant, table]) => {
+    const file = join(folder, variant + '.md')
+    const body = '# 六辔 Agent 合成编排样本（' + variant + '）\n\n仅供离线演练与规则重放，不含真实业务数据。\n\n```liupei-harness\n' +
+      JSON.stringify(table, null, 2) + '\n```\n'
+    writeFileSync(file, body, { flag: 'wx', mode: 0o600 })
+    return { variant, file }
+  })
+  mkdirSync(join(folder, 'docs'), { mode: 0o700 })
+  writeFileSync(join(folder, 'docs', 'candidate.md'), '# 待核验候选\n\n初始占位内容。\n', { flag: 'wx', mode: 0o600 })
+  return { folder, question: '请用六辔 Agent 核对这份编排表并给出下一步。', executor: 'liupei', target: 'docs/candidate.md', tables, installed: 0 }
+}
