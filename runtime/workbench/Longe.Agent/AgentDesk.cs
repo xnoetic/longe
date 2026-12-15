@@ -172,7 +172,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return new { session=s.Id,s.Seq };
     }
 
-    // D-33. A new conversation starts on the default the user set on the trusted surface. It has no
+    // D-35. A new conversation starts on the default the user set on the trusted surface. It has no
     // history and no files, so nothing is handed over; the composer names the model before the first send.
     private void Begin(Conversation s)
     {
@@ -219,7 +219,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     alias=naming?.Item.Text,aliasTime=naming?.Time,
                     grouped=grouping==null ? null : grouping.Item.Kind=="ungroup" ? "ungroup" : "group",
                     groupTime=grouping?.Time,
-                    busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0}));
+                    busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0,blank=s.Blank,
+                    pending=active.GetValueOrDefault(id)?.Pending?.Kind}));
             }
             catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
             { rows.Add((DateTimeOffset.MinValue,new {session=id,title="会话记录损坏",readOnly=true,broken=true})); }

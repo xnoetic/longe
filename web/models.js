@@ -1,4 +1,4 @@
-// D-33, T-32, T-40. Where models come from, and which one this conversation uses. The layout of the
+// D-35, T-32, T-41. Where models come from, and which one this conversation uses. The layout of the
 // centre (a rail of sources beside one open source, automatic routing on top) and of the picker
 // follows Cindy (makecindy/cindy 8dee20a, Apache-2.0). Trusted Host document only: the sandbox can
 // ask for either view and say where its button is, never what they contain or what is chosen.

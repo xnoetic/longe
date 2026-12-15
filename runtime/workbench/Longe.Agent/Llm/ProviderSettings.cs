@@ -5,7 +5,7 @@ namespace Longe.Agent;
 
 /// <summary>
 /// What a new conversation starts with (DSH agent-default-model, legacy ModelSelection). An empty
-/// provider means a model group (D-33).
+/// provider means a model group (D-35).
 /// </summary>
 internal sealed record ModelSelection(string Provider,string Model,string? ReasoningEffort=null)
 {

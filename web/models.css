@@ -1,4 +1,4 @@
-/* D-33. Configuration centre and composer picker. Proportions follow Cindy (224px rail, 12px card radius),
+/* D-35. Configuration centre and composer picker. Proportions follow Cindy (224px rail, 12px card radius),
    surfaces and tokens follow DESIGN.md (Light 宣纸清琉 / Dark 月夜青墨). */
 .modelCentre {
   width:min(1040px,calc(100vw - 32px));height:min(780px,calc(100dvh - 32px));max-width:none;max-height:none;

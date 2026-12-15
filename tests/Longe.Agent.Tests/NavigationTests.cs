@@ -52,4 +52,51 @@ public sealed class NavigationTests
         Assert.Empty(state.GetProperty("draft").GetString()!);
         Assert.Empty(state.GetProperty("model").GetString()!);
     }
+
+    // S-1, R-12, D-33. An unsent conversation is marked, never searched, and keeps its draft.
+    [Fact]
+    public async Task D33_UnsentConversationIsNotHistoryUntilItsFirstMessage()
+    {
+        await using var t=new TestSession();
+        var blank=Wire.Id();
+        t.Call("create",new {session=blank});
+        t.Call("draft",new {session=blank,version=0,text="还没有发出的安排"});
+        JsonElement Row(string id)=>t.Call("list",new {}).GetProperty("sessions").EnumerateArray()
+            .Single(x=>x.GetProperty("session").GetString()==id);
+        JsonElement[] Find()=>t.Call("search",new {query="还没有发出"}).GetProperty("matches").EnumerateArray().ToArray();
+        Assert.True(Row(blank).GetProperty("blank").GetBoolean());
+        Assert.True(Row(blank).GetProperty("hasDraft").GetBoolean());
+        Assert.Empty(Find());
+
+        // Archived by an older version: still reachable from the archive, with the text in it.
+        long Seq()=>t.Call("snapshot",new {session=blank}).GetProperty("seq").GetInt64();
+        t.Call("organize",new {session=blank,expected=Seq(),action="archive"});
+        Assert.False(Row(blank).GetProperty("blank").GetBoolean());
+        Assert.Single(Find());
+        t.Call("organize",new {session=blank,expected=Seq(),action="restore"});
+        Assert.True(Row(blank).GetProperty("blank").GetBoolean());
+
+        Assert.True(Row(t.Id).GetProperty("blank").GetBoolean());
+        t.Send("先问一句");
+        Assert.False(Row(t.Id).GetProperty("blank").GetBoolean());
+        await t.Wait();
+        Assert.False(Row(t.Id).GetProperty("blank").GetBoolean());
+        var child=Wire.Id();
+        t.Call("fork",new {session=t.Id,expected=t.Seq,child});
+        Assert.False(Row(child).GetProperty("blank").GetBoolean());
+    }
+
+    [Fact]
+    public async Task D33_ListNamesTheDecisionARunningTaskIsWaitingFor()
+    {
+        await using var t=new TestSession();
+        t.Editor("install");
+        t.Editor("enable");
+        t.Grant();
+        t.Send(write:true);
+        await t.Wait("plan");
+        var row=t.Call("list",new {}).GetProperty("sessions").EnumerateArray().Single();
+        Assert.True(row.GetProperty("busy").GetBoolean());
+        Assert.Equal("plan",row.GetProperty("pending").GetString());
+    }
 }

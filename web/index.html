@@ -250,32 +250,23 @@
           <div class="termPrint">
             <canvas id="railPainting" width="800" height="400" aria-hidden="true"></canvas>
             <div class="valleyMist" aria-hidden="true"></div>
-            <button id="almanac" title="查看二十四节气" aria-haspopup="dialog" popovertarget="seasonBook">
-              <svg viewBox="0 0 36 36" id="termDial" aria-hidden="true"></svg>
-              <span id="termName"></span><span id="termDates"></span>
-            </button>
+            <button id="almanac" title="二十四节气" aria-haspopup="dialog" aria-controls="seasonDial"></button>
           </div>
         </div>
       </nav>
-      <section id="seasonBook" popover="auto" role="dialog" aria-labelledby="seasonHeading">
-        <header>
-          <h2 id="seasonHeading">二十四节气</h2>
-          <button class="icon" popovertarget="seasonBook" popovertargetaction="hide" aria-label="关闭节气预览">
-            <svg aria-hidden="true"><use href="#i-close"/></svg>
-          </button>
-        </header>
-        <div class="panorama">
-          <div aria-live="polite"><b id="studyName"></b><span id="studyDates"></span></div>
-          <canvas width="1200" height="400" aria-hidden="true"></canvas>
-        </div>
-        <div id="termChoices" role="radiogroup" aria-label="选择预览的节气"></div>
-      </section>
       <div class="railBottom">
         <button id="runtime" aria-label="运行状态" title="运行状态"><svg aria-hidden="true"><use href="#i-pulse"/></svg>运行状态</button>
         <button id="openHelp" aria-label="帮助" title="帮助" aria-haspopup="dialog" aria-controls="helpReader"><svg aria-hidden="true"><use href="#i-help"/></svg>帮助</button>
         <div id="machine"><svg aria-hidden="true"><use href="#i-device"/></svg>本机<span id="ready" role="status"></span></div>
       </div>
     </aside>
+    <dialog id="seasonDial" aria-label="二十四节气">
+      <div id="termWheel" role="slider" tabindex="0" aria-label="二十四节气" aria-valuemin="1" aria-valuemax="24">
+        <svg class="drawing" id="termRing" viewBox="-300 -300 600 600" aria-hidden="true"></svg>
+        <div id="termNeedle" aria-hidden="true"></div>
+        <div id="termFan"><canvas width="1120" height="560" aria-hidden="true"></canvas><b id="dialName"></b><span id="dialDates"></span></div>
+      </div>
+    </dialog>
     <div id="navGrip" class="divider" role="separator" aria-controls="rail" aria-label="项目与会话宽度" tabindex="0" hidden></div>
     <main id="page">
       <header id="workbar">

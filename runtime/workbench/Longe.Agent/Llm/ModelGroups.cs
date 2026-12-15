@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace Longe.Agent;
 
-// D-33, T-40. Automatic routing: several configured models behind one choice. The strategies, the
+// D-35, T-41. Automatic routing: several configured models behind one choice. The strategies, the
 // primary/secondary/fallback tiers and the scoring weights follow Cindy's model groups
 // (makecindy/cindy 8dee20a, Apache-2.0, apps/desktop/src/main/model-groups/pick.ts). Quota, price,
 // account and device inputs are left out: this workbench has none of that data.

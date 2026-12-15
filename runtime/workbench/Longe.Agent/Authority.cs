@@ -81,7 +81,7 @@ public sealed partial class AgentDesk
             foreach (var job in active.Values.Where(x=>x.Model.Selection==gid)) Cancel(job,"REVOKED");
             foreach (var view in access.Values.Where(x=>x.Grant.Model==gid)) Withdraw(view);
         }
-        // D-33. Choosing a group confirmed the addresses it could reach then. A new one needs a new choice.
+        // D-35. Choosing a group confirmed the addresses it could reach then. A new one needs a new choice.
         foreach (var group in providers.Widened(before))
             foreach (var view in access.Values.Where(x=>x.Grant.Model==group)) Withdraw(view);
         return result;

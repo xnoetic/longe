@@ -297,7 +297,7 @@ public sealed partial class AgentDesk
                     observing=false;
                     Check(job,false);
                     var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
-                    // D-33. A group moves to its next source at once, only before any output is emitted, within the same attempt budget.
+                    // D-35. A group moves to its next source at once, only before any output is emitted, within the same attempt budget.
                     var moved=attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
                         job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
                     delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,

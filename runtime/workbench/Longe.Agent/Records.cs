@@ -119,6 +119,9 @@ internal sealed class Conversation(string id)
     internal bool Named { get; private set; }
     internal bool HasTurns=>Task!=null || Origin!=null;
     internal IEnumerable<Entry> OwnEvents=>Events.Skip((int)(Origin?.Through ?? 0));
+    // R-12, D-33. Nothing was sent here yet. It is the composer's place, not history to list.
+    // An archived or damaged record stays reachable, so no text is ever lost without a trace.
+    internal bool Blank=>!HasTurns && !Archived && !ReadOnly;
     internal static bool Ended(Entry e)=>e.Item.Phase is JobState.Completed or JobState.Declined
         or JobState.Stopped or JobState.Interrupted or JobState.Failed;
     internal string ListTitle => !Named && Title=="新会话" && !string.IsNullOrWhiteSpace(Draft)

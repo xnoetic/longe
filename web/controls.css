@@ -1,4 +1,4 @@
-/* D-33. Shared look of every Host control, aligned to DESIGN.md Light & Dark tokens. */
+/* D-35. Shared look of every Host control, aligned to DESIGN.md Light & Dark tokens. */
 .uiInput,.uiSelect {
   display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 12px;border:1px solid var(--control);
   border-radius:var(--r,8px);background:var(--card,var(--paper));color:var(--ink);font:inherit;font-size:.875rem;

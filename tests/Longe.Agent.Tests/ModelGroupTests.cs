@@ -7,7 +7,7 @@ using Longe.Agent;
 
 namespace Longe.Agent.Tests;
 
-// D-33, T-40. Automatic routing and the model a conversation keeps for itself.
+// D-35, T-41. Automatic routing and the model a conversation keeps for itself.
 public sealed class ModelGroupTests
 {
     private static ModelGroup Group(string strategy,params GroupSource[] sources)=>new("g1","日常",null,strategy,sources,[]);
