@@ -74,7 +74,7 @@ public sealed partial class AgentDesk
             foreach (var view in access.Values.Where(x=>x.Grant.Model.StartsWith(prefix,StringComparison.Ordinal) ||
                 groups.Contains(x.Grant.Model))) Withdraw(view);
         }
-        // D-32. Choosing a group confirmed the addresses it could reach then. A new one needs a new choice.
+        // D-33. Choosing a group confirmed the addresses it could reach then. A new one needs a new choice.
         foreach (var group in providers.Widened(before))
             foreach (var view in access.Values.Where(x=>x.Grant.Model==group)) Withdraw(view);
         return result;

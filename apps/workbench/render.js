@@ -34,7 +34,7 @@ function symbol(name){
   svg.append(path)
   return svg
 }
-// D-32. No native check box: the button carries the role, and reads and writes like the input did.
+// D-33. No native check box: the button carries the role, and reads and writes like the input did.
 function checkbox(item){
   const set=v=>item.setAttribute('aria-checked',String(!!v))
   Object.defineProperty(item,'checked',{get:()=>item.getAttribute('aria-checked')==='true',set})

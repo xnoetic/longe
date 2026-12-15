@@ -1,4 +1,4 @@
-/* D-32. Configuration centre and composer picker. Proportions follow Cindy: 224px rail, 12px card radius. */
+/* D-33. Configuration centre and composer picker. Proportions follow Cindy: 224px rail, 12px card radius. */
 .modelCentre { width:min(1040px,calc(100vw - 32px));height:min(780px,calc(100dvh - 32px));max-width:none;max-height:none;margin:auto;padding:0;border:0;border-radius:16px;background:var(--paper);color:var(--ink);box-shadow:var(--pop);overflow:hidden }
 .modelCentre[open] { display:flex;flex-direction:column;container:centre / inline-size }
 .modelCentre::backdrop { background:var(--scrim) }

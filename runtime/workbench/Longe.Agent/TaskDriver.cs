@@ -292,7 +292,7 @@ public sealed partial class AgentDesk
             catch (ModelError err)
             {
                 failure=err;
-                // D-32. A group moves to its next source at once, within the same overall attempt budget.
+                // D-33. A group moves to its next source at once, within the same overall attempt budget.
                 var moved=attempt<=5 && !token.IsCancellationRequested && job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
                 delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
                     job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());

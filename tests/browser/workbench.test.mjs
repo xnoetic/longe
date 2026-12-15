@@ -22,7 +22,7 @@ const chrome=[process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYWRI
 const app=page=>page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 const row=(page,name=appName)=>page.locator('#list article').filter({has:page.getByRole('heading',{name,exact:true})})
 const dialog=page=>page.locator('dialog.ownerSheet[open]')
-// D-32. The picker beside the composer, the configuration centre, and the Host's own drop-down.
+// D-33. The picker beside the composer, the configuration centre, and the Host's own drop-down.
 const models=page=>page.locator('dialog.modelPicker[open]')
 const centre=page=>page.locator('dialog.modelCentre[open]')
 const sheet=page=>page.locator('dialog.uiDialog[open]').last()
@@ -58,6 +58,20 @@ async function openApp(page){
   const desk=app(page)
   await desk.locator('#input').waitFor()
   assert.equal(await page.locator('#modal').isVisible(),false)
+  // A fresh sandboxed frame can paint before headless Chrome routes the pointer into it.
+  // A click in that gap lands on the Host's iframe element and is lost.
+  // Measure in the page: boundingBox() across the frame retains nodes on every call (S-17 counts them).
+  const [x,y]=await page.evaluate(()=>{
+    const box=document.querySelector('#surface .appPane[data-slot="main"]:not([hidden]) iframe').getBoundingClientRect()
+    return [box.x+box.width/2,box.y+box.height/2]
+  })
+  for(let i=0;;i++){
+    await page.mouse.move(x+i%2,y)
+    if(await desk.locator('html').evaluate(el=>el.matches(':hover')))break
+    assert.ok(i<100,'The application frame never received the pointer')
+    await page.waitForTimeout(50)
+  }
+  await page.mouse.move(0,0)
   return desk
 }
 async function practice(desk,continueLast=false){
@@ -1352,6 +1366,13 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await checkGeometry(page,1536,960)
   await trigger.waitFor()
   assert.equal(await desk.locator('style[data-longe-home]').count(),1)
+  // Host S-6. Small chips keep a 44px target, including one extended by ::after.
+  assert.deepEqual(await page.evaluate(()=>['#opened .placeName','#opened .icon','#newSession','#almanac','#runtime','#openHelp']
+    .filter(selector=>{
+      const el=document.querySelector(selector),box=el.getBoundingClientRect()
+      const x=box.x+box.width/2,y=box.y+box.height/2
+      return box.width<44||[-21,21].some(dy=>!el.contains(document.elementFromPoint(x,y+dy)))
+    })),[])
   const date=async (year,month,day)=>{
     await page.clock.setFixedTime(new Date(year,month-1,day,12))
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
@@ -2030,7 +2051,7 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   assert.deepEqual(outside,[])
 })
 
-test('D-32 S-36 / configure providers, build a route, choose beside the composer and switch on failure',
+test('D-33 S-36 / configure providers, build a route, choose beside the composer and switch on failure',
   {timeout:90000},async t=>{
   const asked=[]
   const fake=createServer((req,res)=>{
@@ -2063,6 +2084,7 @@ test('D-32 S-36 / configure providers, build a route, choose beside the composer
     .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length)
   const settled=()=>page.locator('dialog.modelCentre[open]:not([aria-busy])').waitFor()
 
+  await checkGeometry(page,1024,768)
   // The centre opens from the empty picker. A local service needs no key, and its list is read at once.
   await desk.locator('#model').click()
   await button(models(page),'添加模型提供方').click()

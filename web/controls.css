@@ -1,4 +1,4 @@
-/* D-32. Shared look of every Host control. Nothing here depends on the browser's own widgets. */
+/* D-33. Shared look of every Host control. Nothing here depends on the browser's own widgets. */
 .uiInput,.uiSelect {
   display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 12px;border:1px solid var(--control);
   border-radius:9px;background:var(--paper);color:var(--ink);font:inherit;font-size:.86rem;font-weight:440;text-align:left;margin:0;

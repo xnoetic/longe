@@ -130,7 +130,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         return model==null ? null : new RouteModel(this,profile,model,KeyRevisionOf(profile.Route),effort);
     }
 
-    // D-32. Every destination the group can reach, including those behind an hour exception, so that
+    // D-33. Every destination the group can reach, including those behind an hour exception, so that
     // choosing the group confirms all of them at once.
     private GroupModel Bundle(ModelGroup group,string? effort=null)=>new(this,group,
         new[]{group}.Concat(group.Hours.Select(h=>settings.Group(h.Group)).OfType<ModelGroup>())
