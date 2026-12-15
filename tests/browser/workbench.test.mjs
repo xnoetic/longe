@@ -2038,6 +2038,7 @@ test('D-30 / configure local provider, discover and filter models, pick reasonin
   const desk=await openApp(page)
   const owner=dialog(page)
 
+  await checkGeometry(page,1024,768)
   // First-run model picker prompts to add a provider while keeping W13 acceptance available.
   await desk.locator('#model').click()
   await owner.getByText(/尚未添加模型提供方/).waitFor()
@@ -2107,7 +2108,8 @@ test('D-30 / configure local provider, discover and filter models, pick reasonin
   await owner.getByLabel(/允许把勾选的历史/).check()
   await button(owner,'确认使用').click()
   await owner.waitFor({state:'hidden'})
-  assert.equal(await desk.locator('#label').innerText(),'Think One · 本地思考')
+  // The sheet closes before the page reads the new route.
+  await desk.locator('#label').getByText('Think One · 本地思考',{exact:true}).waitFor()
 
   // Reopen model selection and confirm the selected model + effort persisted as default.
   await desk.locator('#model').click()
