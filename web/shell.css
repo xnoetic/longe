@@ -716,3 +716,13 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 @media (prefers-reduced-transparency:reduce),(forced-colors:active) {
   #termWheel { -webkit-backdrop-filter:none;backdrop-filter:none;background:var(--paper) }
 }
+/* System colours only. The fan keeps its lettering and drops the print, which
+   the browser would cut up with text backplates. */
+@media (forced-colors:active) {
+  #termWheel,#termFan { border:1px solid CanvasText;background:Canvas }
+  #termFan canvas { display:none }
+  #termNeedle { forced-color-adjust:none;background:Highlight }
+  #termRing path { stroke:CanvasText }
+  #termRing text { fill:CanvasText }
+  #termRing .today circle,#termRing .chosen text { fill:Highlight }
+}
