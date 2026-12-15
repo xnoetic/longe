@@ -281,7 +281,7 @@ export function createLayout(onSide,onPages) {
     menu.addEventListener('toggle',placeMenu)
   }
   document.addEventListener('keydown',e => {
-    if (byId('helpReader').open) return
+    if (byId('helpReader').open || byId('seasonDial')?.open) return
     if (drawer && e.key==='Tab') {
       const items = [...rail.querySelectorAll('button:enabled,input:enabled')].filter(b=>b.getClientRects().length)
       const first = items[0], last = items.at(-1)

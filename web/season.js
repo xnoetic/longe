@@ -29,29 +29,33 @@ export function solarTerm(date=new Date()) {
   return index<0 ? termInYear(year-1,23) : termInYear(year,index)
 }
 
-// The face advances one tick per term. It has a single text equivalent.
-function drawDial(dial,index) {
-  const svg=name=>document.createElementNS('http://www.w3.org/2000/svg',name)
-  const ticks=[]
-  for (let i=0;i<24;i++) {
-    const selected=i===index
-    const path=svg('path')
-    path.setAttribute('d',selected ? 'M18 1v8' : i%6===5 ? 'M18 2v5' : 'M18 2v2.5')
-    path.setAttribute('transform','rotate('+((i+1)*15)+' 18 18)')
-    if (selected) path.setAttribute('class','now')
-    ticks.push(path)
+// D-34. The ring reads clockwise in calendar order. Each term has a long tick,
+// with two short ones for its pentads. The ring turns, the needle stays on top.
+function drawRing(ring) {
+  const draw=(parent,name,attributes)=>{
+    const node=document.createElementNS('http://www.w3.org/2000/svg',name)
+    for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,value)
+    parent.append(node)
+    return node
   }
-  const center=svg('circle')
-  center.setAttribute('cx','18')
-  center.setAttribute('cy','18')
-  center.setAttribute('r','4.5')
-  dial.replaceChildren(...ticks,center)
+  return names.map((name,i)=>{
+    const term=draw(ring,'g',{transform:'rotate('+i*15+')'})
+    draw(term,'path',{d:'M0-292v17'})
+    for (const at of [-5,5]) draw(term,'path',{d:'M0-292v8',transform:'rotate('+at+')',class:'pentad'})
+    draw(term,'circle',{cy:-186,r:3.2})
+    for (const [line,letter] of Array.from(name).entries())
+      draw(term,'text',{y:line*29-233}).textContent=letter
+    return term
+  })
 }
 
 export function createSeason(root) {
   const plate=root.querySelector('#season')
   const mist=plate.querySelector('.valleyMist')
-  const book=root.querySelector('#seasonBook')
+  const almanac=plate.querySelector('#almanac')
+  const dial=root.querySelector('#seasonDial')
+  const wheel=dial.querySelector('#termWheel'),ring=dial.querySelector('#termRing')
+  const marks=drawRing(ring)
   let dark=false,enabled=false,last='',timer,settled=false
   // Only an untouched, visible window gets one short movement in the empty
   // margin. No restart on a theme change, a fresh project list or re-entry.
@@ -65,50 +69,137 @@ export function createSeason(root) {
   // That hand-off is not a user gesture and must not cancel the first frame.
   window.addEventListener('blur',()=>{ if (!document.hasFocus()) settle() })
   mist.addEventListener('animationend',settle,{once:true})
-  // Browse the cycle starting at 立春. The preview never mutates the shell's
-  // current term, the machine's date, storage or the active page.
-  const choices=book.querySelector('#termChoices')
-  let cycle,selected
-  function preview(position) {
-    selected=(position+24)%24
-    const term=cycle[selected]
-    book.querySelector('#studyName').textContent=term.name
-    book.querySelector('#studyDates').textContent=term.dates
-    paintLandscape(book.querySelector('canvas'),term.index,dark,'view')
-    for (const [i,button] of Array.from(choices.children).entries()) {
-      button.tabIndex=i===selected ? 0:-1
-      button.setAttribute('aria-checked',String(i===selected))
+
+  // D-34. One painter serves the day's term and the demonstration. The dial
+  // only lends a term to the window: nothing is stored, the machine's date is
+  // untouched, and closing repaints the day's own term.
+  let today,shown,frame
+  const still=matchMedia('(prefers-reduced-motion:reduce)')
+  function show(term,dissolve=false) {
+    cancelAnimationFrame(frame)
+    shown=term
+    root.dataset.term=term.name
+    almanac.textContent=term.name
+    let tone
+    for (const [id,view] of [['#terrain','terrain'],['#railPainting','rail'],['#horizon canvas','view'],['#termFan canvas','view']]) {
+      const canvas=root.querySelector(id)
+      if (dissolve && !still.matches) fade(canvas)
+      tone=paintLandscape(canvas,term.index,dark,view) || tone
     }
+    root.style.setProperty('--tone',tone || '#7b919b')
   }
-  book.addEventListener('beforetoggle',event=>{
-    if(event.newState!=='open') return
-    const today=solarTerm()
-    const start=today.year-(today.index<2?1:0)
-    cycle=names.map((_,i)=>termInYear(start+(i>=22?1:0),(i+2)%24))
-    choices.replaceChildren(...cycle.map((term,i)=>{
-      const button=document.createElement('button')
-      button.textContent=term.name
-      button.title=term.dates
-      button.setAttribute('role','radio')
-      if(term.index===today.index) button.setAttribute('aria-current','date')
-      button.onclick=()=>preview(i)
-      return button
-    }))
-    preview((today.index+22)%24)
+  // The outgoing print lingers on a copy laid over the canvas. A quicker hand
+  // gets plain cuts, so copies never pile up.
+  const fading=new Set()
+  function fade(canvas) {
+    if (fading.has(canvas) || !canvas.getClientRects().length) return
+    const old=canvas.cloneNode(),opacity=getComputedStyle(canvas).opacity
+    old.removeAttribute('id')
+    old.getContext('2d').drawImage(canvas,0,0)
+    canvas.after(old)
+    fading.add(canvas)
+    const timing={duration:240,easing:'cubic-bezier(0.2, 0, 0, 1)'}
+    canvas.animate({opacity:[0,opacity]},timing)
+    const clear=()=>{
+      old.remove()
+      fading.delete(canvas)
+    }
+    const exit=old.animate({opacity:[opacity,0]},{...timing,fill:'forwards'})
+    exit.onfinish=clear
+    exit.oncancel=clear
+  }
+  // The position counts terms from January of the current year and never wraps,
+  // so the ring keeps its direction when the year turns.
+  let position=0,chosen,grip
+  function turn(to) {
+    position=to
+    ring.style.transform='rotate('+-position*15+'deg)'
+    const at=Math.round(position),index=((at%24)+24)%24
+    if (at===chosen) return
+    chosen=at
+    const term=termInYear(today.year+Math.floor(at/24),index)
+    dial.querySelector('#dialName').textContent=term.name
+    dial.querySelector('#dialDates').textContent=term.dates
+    wheel.setAttribute('aria-valuenow',(index+22)%24+1)
+    wheel.setAttribute('aria-valuetext',term.name+' '+term.dates)
+    for (const [i,mark] of marks.entries()) mark.classList.toggle('chosen',i===index)
+    // Held keys and fast drags cross several terms per frame. Paint the last.
+    cancelAnimationFrame(frame)
+    if (dial.open) frame=requestAnimationFrame(()=>{ if (dial.open) show(term,true) })
+  }
+  almanac.onclick=()=>{
+    if (!today) return
+    for (const [i,mark] of marks.entries()) mark.classList.toggle('today',i===today.index)
+    chosen=undefined
+    // Snap directly to today without unwinding prior revolutions on a quick reopen.
+    ring.style.transition='none'
+    turn(today.index)
+    ring.getBoundingClientRect()
+    ring.style.transition=''
+    dial.showModal()
+    if (shown!==today) show(today)
+  }
+  dial.addEventListener('close',()=>{
+    grip=undefined
+    wheel.classList.remove('held')
+    cancelAnimationFrame(frame)
+    if (shown!==today) show(today,true)
   })
-  book.addEventListener('toggle',event=>{
-    if (event.newState==='open') choices.children[selected].focus({preventScroll:true})
+  // The dialog fills the window, so the page around the disc is the dialog
+  // itself. A drag that ends out there is still a drag.
+  let outside=false
+  dial.addEventListener('pointerdown',event=>{
+    outside=event.isPrimary && event.button===0 && event.target===dial
   })
-  choices.addEventListener('keydown',event=>{
-    const keys={ArrowLeft:selected-1,ArrowRight:selected+1,ArrowUp:selected-6,ArrowDown:selected+6,Home:0,End:23}
-    if (!Object.hasOwn(keys,event.key)) return
+  dial.addEventListener('click',event=>{ if (outside && event.target===dial) dial.close() })
+  dial.addEventListener('keydown',event=>{
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    if (event.key==='Escape') {
+      // The shell also listens for Escape, to fold the drawer or leave focus mode.
+      event.preventDefault()
+      return dial.close()
+    }
+    const step={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,a:-1,A:-1,d:1,D:1}[event.key] ??
+      (/^[a-z]$/i.test(event.key) ? undefined : {KeyA:-1,KeyD:1}[event.code])
+    if (!step) return
     event.preventDefault()
-    preview(keys[event.key])
-    choices.children[selected].focus()
+    if (!grip) turn(Math.round(position)+step)
   })
-  new ResizeObserver(([entry])=>{
-    if (!entry.contentRect.width && book.matches(':popover-open')) book.hidePopover()
-  }).observe(plate.querySelector('#almanac'))
+  // Degrees clockwise from the needle, and the distance from the hub.
+  function locate(event) {
+    const box=wheel.getBoundingClientRect()
+    const x=event.clientX-box.left-box.width/2,y=event.clientY-box.top-box.height/2
+    return {angle:Math.atan2(x,-y)*180/Math.PI,reach:Math.hypot(x,y)/box.width}
+  }
+  wheel.onpointerdown=event=>{
+    if (!event.isPrimary || event.button || grip) return
+    wheel.setPointerCapture(event.pointerId)
+    grip={...locate(event),id:event.pointerId,x:event.clientX,y:event.clientY,moved:false}
+  }
+  wheel.onpointermove=event=>{
+    if (grip?.id!==event.pointerId) return
+    if (!grip.moved && Math.hypot(event.clientX-grip.x,event.clientY-grip.y)<4) return
+    if (!grip.moved) wheel.classList.add('held')
+    grip.moved=true
+    const {angle,reach}=locate(event)
+    // Next to the hub a hair's breadth is half a turn. Wait for the ring.
+    if (reach>.08) turn(position-((angle-grip.angle+540)%360-180)/15)
+    grip.angle=angle
+  }
+  wheel.onpointerup=event=>{
+    if (grip?.id!==event.pointerId) return
+    const {angle,reach,moved}=grip
+    grip=undefined
+    wheel.classList.remove('held')
+    // A plain click on a name brings that name under the needle.
+    turn(Math.round(position+(!moved && reach>.27 ? angle/15:0)))
+  }
+  wheel.onpointercancel=wheel.onlostpointercapture=event=>{
+    if (grip?.id!==event.pointerId) return
+    grip=undefined
+    wheel.classList.remove('held')
+    turn(Math.round(position))
+  }
   function sync() {
     clearTimeout(timer)
     if (!enabled || document.hidden) return
@@ -118,15 +209,10 @@ export function createSeason(root) {
     const key=term.dates+'-'+dark
     if (last===key) return
     last=key
-    if (book.matches(':popover-open')) book.hidePopover()
-    root.dataset.term=term.name
-    plate.querySelector('#termName').textContent=term.name
-    plate.querySelector('#termDates').textContent=term.range
-    drawDial(plate.querySelector('#termDial'),term.index)
-    const tone=paintLandscape(root.querySelector('#terrain'),term.index,dark,'terrain')
-    root.style.setProperty('--tone',tone || '#7b919b')
-    paintLandscape(plate.querySelector('canvas'),term.index,dark,'rail')
-    paintLandscape(root.querySelector('#horizon canvas'),term.index,dark,'view')
+    today=term
+    dial.close()
+    almanac.setAttribute('aria-label',term.name+' '+term.range+'，二十四节气')
+    show(today)
     if (!settled) mist.hidden=false
   }
   window.addEventListener('focus',sync)
@@ -140,6 +226,7 @@ export function createSeason(root) {
     enabled=open
     dark=night
     plate.hidden=!open
+    if (!open) dial.close()
     sync()
   }}
 }
