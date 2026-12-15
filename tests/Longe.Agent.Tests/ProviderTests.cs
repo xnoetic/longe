@@ -54,6 +54,9 @@ public sealed class ProviderTests
     [InlineData("{\"kind\":\"openai-compatible\"}")]
     [InlineData("{\"retryPolicy\":{\"mode\":\"always\"}}")]
     [InlineData("{\"headers\":{\"Authorization\":\"Bearer x\"}}")]
+    [InlineData("{\"headers\":{\"Transfer-Encoding\":\"chunked\"}}")]
+    [InlineData("{\"headers\":{\"X-Bad\":\"a\\r\\nb\"}}")]
+    [InlineData("{\"headers\":{\"Bad Header\":\"x\"}}")]
     [InlineData("{\"surprise\":1}")]
     [InlineData("{\"api\":\"google-generative-ai\"}")]
     public void UnsafeOrUnknownSettingsAreRejected(string profile)
@@ -169,9 +172,13 @@ public sealed class ProviderTests
         private readonly HttpListener server=new();
         private readonly Task loop;
         internal readonly Uri Base;
-        internal readonly ConcurrentQueue<(string Path,string? Auth,string Body)> Seen=new();
-        internal Endpoint()
+        internal readonly ConcurrentQueue<(string Path,string? Auth,string Body,string? UserAgent,string? AnthropicVersion)> Seen=new();
+        internal readonly TaskCompletionSource<bool> Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<bool> Arrived=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool PauseChat;
+        internal Endpoint(bool pauseChat=false)
         {
+            PauseChat=pauseChat;
             using var port=new TcpListener(IPAddress.Loopback,0);
             port.Start();
             Base=new Uri($"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/");
@@ -189,14 +196,25 @@ public sealed class ProviderTests
                         using var reader=new StreamReader(context.Request.InputStream);
                         var body=await reader.ReadToEndAsync();
                         var path=context.Request.Url!.AbsolutePath;
-                        Seen.Enqueue((path,context.Request.Headers["Authorization"],body));
+                        Seen.Enqueue((path,context.Request.Headers["Authorization"],body,
+                            context.Request.Headers["User-Agent"],context.Request.Headers["anthropic-version"]));
                         var output="";
                         if (path=="/v1/models") { reply.ContentType="application/json"; output=Wire.Text(new {data=new[]{new {id="m1"},new {id="m2"}}}); }
                         else if (path=="/v1/chat/completions")
                         {
+                            if (PauseChat) { Arrived.TrySetResult(true); await Hold.Task; }
                             reply.ContentType="text/event-stream";
                             output=Data(new {choices=new[]{new {index=0,delta=new {content="来自提供方"},finish_reason="stop"}}})+
                                 Data(new {choices=Array.Empty<object>(),usage=new {prompt_tokens=50,completion_tokens=5}})+"data: [DONE]\n\n";
+                        }
+                        else if (path=="/v1/messages")
+                        {
+                            reply.ContentType="text/event-stream";
+                            output=Event("message_start",new {type="message_start",message=new {usage=new {input_tokens=10,output_tokens=1}}})+
+                                Event("content_block_start",new {type="content_block_start",index=0,content_block=new {type="text",text="来自消息协议"}})+
+                                Event("content_block_stop",new {type="content_block_stop",index=0})+
+                                Event("message_delta",new {type="message_delta",delta=new {stop_reason="end_turn"},usage=new {output_tokens=5}})+
+                                Event("message_stop",new {type="message_stop"});
                         }
                         else reply.StatusCode=404;
                         var bytes=Wire.Utf8.GetBytes(output);
@@ -209,6 +227,7 @@ public sealed class ProviderTests
         }
         public async ValueTask DisposeAsync()
         {
+            Hold.TrySetResult(true);
             server.Stop();
             server.Close();
             await loop;
@@ -267,5 +286,153 @@ public sealed class ProviderTests
         Assert.Empty(after.GetProperty("providers").EnumerateArray());
         Assert.False(after.TryGetProperty("default",out var d) && d.ValueKind!=JsonValueKind.Null);
         Assert.Equal("NO_CREDENTIAL",Assert.Throws<DeskError>(()=>secrets["acme"].Resolve()).Code);
+    }
+
+    [Fact]
+    public void AnthropicPathAvoidsDoubleV1AndThinkingRespectsModelCapabilities()
+    {
+        Assert.Equal("https://api.anthropic.com/v1/messages",AnthropicMessagesWire.Path(new Uri("https://api.anthropic.com")));
+        Assert.Equal("https://api.anthropic.com/v1/messages",AnthropicMessagesWire.Path(new Uri("https://api.anthropic.com/v1")));
+        Assert.Equal("https://api.deepseek.com/anthropic/v1/messages",AnthropicMessagesWire.Path(new Uri("https://api.deepseek.com/anthropic/v1/")));
+
+        var s=Settings(new {version=1,providers=new Dictionary<string,object>
+        {
+            ["deepseek"]=new {models=new object[]{new {id="deepseek-plain"}}},
+            ["anthropic"]=new {}
+        }});
+        using var plain=JsonDocument.Parse(AnthropicMessagesWire.Serialize(Call(s,"deepseek","deepseek-plain"),Ask()));
+        Assert.False(plain.RootElement.TryGetProperty("thinking",out _));
+        Assert.False(plain.RootElement.TryGetProperty("output_config",out _));
+
+        using var disabled=JsonDocument.Parse(AnthropicMessagesWire.Serialize(Call(s,"anthropic","claude-sonnet-4-5","off"),Ask()));
+        Assert.Equal("disabled",disabled.RootElement.GetProperty("thinking").GetProperty("type").GetString());
+
+        // Unsigned thinking block replays without emitting a null signature property.
+        var call=new ToolCall("t1",Contracts.Read,"{\"materialId\":\"m\"}");
+        var turn=Ask(tools:[Contracts.Read]) with
+        {
+            Messages=[new("system","policy"),new("user","q"),
+                new("assistant","",[call],PrivateReasoning:"[{\"type\":\"thinking\",\"thinking\":\"step\"}]"),
+                new("tool","data",Correlation:"t1")]
+        };
+        using var replay=JsonDocument.Parse(AnthropicMessagesWire.Serialize(Call(s,"anthropic","claude-sonnet-4-5","low"),turn));
+        var block=replay.RootElement.GetProperty("messages")[1].GetProperty("content")[0];
+        Assert.Equal("thinking",block.GetProperty("type").GetString());
+        Assert.False(block.TryGetProperty("signature",out _));
+    }
+
+    [Fact]
+    public async Task ChatWireDeduplicatesReasoningSupportsDeveloperRoleAndAlternateUsage()
+    {
+        var s=Settings(new {version=1,providers=new Dictionary<string,object>
+        {
+            ["deepseek"]=new {api="openai-completions",baseURL="https://api.deepseek.com/v1"},
+            ["dev"]=new {kind="openai-compatible",baseURL="https://g.example/v1",compat=new {supportsDeveloperRole=true},
+                models=new object[]{new {id="m1"}}}
+        }});
+        using var ds=JsonDocument.Parse(ChatCompletionsWire.Serialize(Call(s,"deepseek","deepseek-flash"),Ask()));
+        Assert.Equal("enabled",ds.RootElement.GetProperty("thinking").GetProperty("type").GetString());
+        using var dev=JsonDocument.Parse(ChatCompletionsWire.Serialize(Call(s,"dev","m1"),Ask()));
+        Assert.Equal("developer",dev.RootElement.GetProperty("messages")[0].GetProperty("role").GetString());
+
+        var frames=Data(new {choices=new[]{new {index=0,delta=new {reasoning_content="只取一次",reasoning="只取一次",
+            tool_calls=new[]{new {index=0,id="c1",type="function",function=new {name=Contracts.Read,arguments="{\"materialId\":\"m\"}"}}}},
+            finish_reason="tool_calls",usage=new {prompt_tokens=80,completion_tokens=20,prompt_cache_hit_tokens=50}}}})
+            +"data: [DONE]\n\n";
+        var reply=await ChatCompletionsWire.ReadAsync(Body(frames),_=>{},default);
+        Assert.Equal("只取一次",reply.PrivateReasoning);
+        Assert.Equal(new Usage(80,20,CacheRead:50),reply.Usage);
+    }
+
+    [Fact]
+    public async Task EditingProviderRevokesExternalGrantCancelsActiveTaskAndReconcilesDefault()
+    {
+        await using var endpointA=new Endpoint();
+        await using var endpointB=new Endpoint();
+        await using var t=new TestSession();
+        var secrets=new ConcurrentDictionary<string,FixtureSecret>();
+        await t.Desk.DisposeAsync();
+        var hub=new ProviderHub(t.App,route=>secrets.GetOrAdd(route,_=>new FixtureSecret()));
+        t.Desk=new AgentDesk(t.App,[new PracticeModel(),new GoModel(new GoClient(t.App,new FixtureSecret(),endpointA.Base),GoClient.First)],directory:hub);
+
+        t.Call("provider",new {action="save",route="acme",profile=new {kind="openai-compatible",baseURL=endpointA.Base+"v1",
+            models=new object[]{new {id="m1",reasoningEfforts=new[]{"off","low","high"},defaultReasoningEffort="high"}}}},true);
+
+        // User-configured provider models appear before OpenCode Go acceptance models.
+        var handoff=t.Call("handoff",new {session=t.Id},true);
+        var modelIds=handoff.GetProperty("models").EnumerateArray().Select(x=>x.GetProperty("id").GetString()).ToArray();
+        Assert.True(Array.IndexOf(modelIds,"acme/m1")>=0 &&
+            Array.IndexOf(modelIds,"acme/m1")<Array.IndexOf(modelIds,GoClient.First));
+
+        // Selecting a model with an unsupported reasoning effort is rejected before writing to the journal.
+        var beforeSeq=t.Snapshot().GetProperty("seq").GetInt64();
+        Assert.Equal("UNSUPPORTED",Assert.Throws<DeskError>(()=>t.Call("route",new {session=t.Id,expected=beforeSeq,
+            model="acme/m1",references=Array.Empty<long>(),external=true,reasoningEffort="max",setReasoningEffort=true},true)).Code);
+        Assert.Equal(beforeSeq,t.Snapshot().GetProperty("seq").GetInt64());
+
+        // Confirming route with reasoningEffort persists it as default.
+        t.Call("route",new {session=t.Id,expected=beforeSeq,model="acme/m1",references=Array.Empty<long>(),external=true,
+            reasoningEffort="low",setReasoningEffort=true},true);
+        Assert.Equal("low",t.Call("providers",new {},true).GetProperty("default").GetProperty("reasoningEffort").GetString());
+
+        // R-8 / T-32: Changing the provider's baseURL revokes the session's external authorization immediately.
+        t.Call("provider",new {action="save",route="acme",profile=new {kind="openai-compatible",baseURL=endpointB.Base+"v1",
+            models=new object[]{new {id="m1",reasoningEfforts=new[]{"off","low","high"},defaultReasoningEffort="high"}}}},true);
+        Assert.False(t.Snapshot().GetProperty("authorized").GetBoolean());
+        Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>t.Send("不应静默发往新地址")).Code);
+        Assert.Empty(endpointB.Seen);
+
+        // Removing the default model from the route clears the default selection.
+        t.Call("provider",new {action="models",route="acme",models=new[]{"m2"}},true);
+        var afterModels=t.Call("providers",new {},true);
+        Assert.False(afterModels.TryGetProperty("default",out var def) && def.ValueKind!=JsonValueKind.Null);
+
+        // Built-in provider custom models can be reset back to the built-in catalogue.
+        t.Call("provider",new {action="save",route="deepseek",profile=new {}},true);
+        t.Call("provider",new {action="models",route="deepseek",models=new[]{"custom-only"}},true);
+        Assert.Equal(["custom-only"],t.Call("providers",new {},true).GetProperty("providers").EnumerateArray()
+            .Single(p=>p.GetProperty("route").GetString()=="deepseek").GetProperty("models").EnumerateArray()
+            .Select(m=>m.GetProperty("model").GetString()!).ToArray());
+        t.Call("provider",new {action="resetModels",route="deepseek"},true);
+        Assert.Contains("deepseek-flash",t.Call("providers",new {},true).GetProperty("providers").EnumerateArray()
+            .Single(p=>p.GetProperty("route").GetString()=="deepseek").GetProperty("models").EnumerateArray()
+            .Select(m=>m.GetProperty("model").GetString()));
+    }
+
+    [Fact]
+    public async Task InFlightTaskIsCancelledOnProviderKeyChangeAndCustomHeadersDoNotDuplicate()
+    {
+        await using var endpoint=new Endpoint(pauseChat:true);
+        await using var t=new TestSession();
+        var secrets=new ConcurrentDictionary<string,FixtureSecret>();
+        await t.Desk.DisposeAsync();
+        var hub=new ProviderHub(t.App,route=>secrets.GetOrAdd(route,_=>new FixtureSecret()));
+        t.Desk=new AgentDesk(t.App,[new PracticeModel()],directory:hub);
+
+        // Verify custom User-Agent and anthropic-version headers override defaults without duplication.
+        t.Call("provider",new {action="save",route="msg",profile=new {kind="openai-compatible",api=Protocols.Messages,
+            baseURL=endpoint.Base+"v1",
+            headers=new Dictionary<string,string>{["User-Agent"]="CustomAgent/1.0",["anthropic-version"]="2024-01-01"},
+            models=new object[]{new {id="m1"}}}},true);
+        t.Route("msg/m1",[],true);
+        t.Send("检查头");
+        var msgDone=await t.Wait();
+        Assert.Contains("来自消息协议",msgDone.GetRawText());
+        var sentMsg=Assert.Single(endpoint.Seen,x=>x.Path=="/v1/messages");
+        Assert.Equal("CustomAgent/1.0",sentMsg.UserAgent);
+        Assert.Equal("2024-01-01",sentMsg.AnthropicVersion);
+
+        // Now start a paused chat task and clear the provider's key mid-flight: the task must stop immediately (R-8).
+        t.Call("provider",new {action="save",route="acme",profile=new {kind="openai-compatible",baseURL=endpoint.Base+"v1",
+            models=new object[]{new {id="m1"}}}},true);
+        t.Call("provider",new {action="key",route="acme",secret="k1"},true);
+        t.Route("acme/m1",[],true);
+        t.Send("正在运行");
+        await endpoint.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        t.Call("provider",new {action="clearKey",route="acme"},true);
+        endpoint.Hold.TrySetResult(true);
+        var stopped=await t.Wait();
+        Assert.Equal("stopped",stopped.GetProperty("phase").GetString());
+        Assert.False(stopped.GetProperty("authorized").GetBoolean());
     }
 }

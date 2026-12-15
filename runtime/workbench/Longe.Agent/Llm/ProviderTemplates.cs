@@ -7,7 +7,7 @@ namespace Longe.Agent;
 // from the same commit; its header records the upstream catalogue it was generated from.
 
 internal sealed record ProviderTemplate(string Id,string Name,string Api,string BaseUrl,bool RequiresApiKey,
-    bool BaseUrlEditable,string? DocsUrl,string? RegionHint,IReadOnlyDictionary<string,string> Headers,
+    bool BaseUrlEditable,string? ModelsUrl,string? DocsUrl,string? RegionHint,IReadOnlyDictionary<string,string> Headers,
     IReadOnlyList<ModelDescriptor> Models,IReadOnlyDictionary<string,LlmCompat> ModelCompat)
 {
     /// <summary>Some endpoints embed an account id, so the user must supply the address.</summary>
@@ -52,6 +52,7 @@ internal static class ProviderTemplates
             var template=new ProviderTemplate(id,node.GetProperty("name").GetString()!,api,
                 node.GetProperty("baseURL").GetString()!,node.GetProperty("authMethod").GetString()!="none",
                 node.TryGetProperty("baseUrlEditable",out var e) && e.GetBoolean(),
+                node.TryGetProperty("modelsUrl",out var mu) ? mu.GetString() : null,
                 node.TryGetProperty("docsUrl",out var d) ? d.GetString() : null,
                 node.TryGetProperty("regionHint",out var r) ? r.GetString() : null,headers,models,compat);
             list.Add(template);

@@ -81,7 +81,8 @@ internal static class ChatCompletionsWire
         var messages=new JsonArray();
         foreach (var line in turn.Messages)
         {
-            var message=new JsonObject {["role"]=line.Role,["content"]=line.Content};
+            var role=line.Role=="system" && call.Compat.SupportsDeveloperRole==true ? "developer" : line.Role;
+            var message=new JsonObject {["role"]=role,["content"]=line.Content};
             if (line.Calls is { Length:>0 } calls)
             {
                 message["tool_calls"]=new JsonArray(calls.Select(c=>(JsonNode)new JsonObject
@@ -195,9 +196,13 @@ internal static class ChatCompletionsWire
                                 text.Append(chunk);
                                 if (chunk.Length>0) display(chunk);
                             }
-                            foreach (var name in new[]{"reasoning_content","reasoning"})
-                                if (delta.TryGetProperty(name,out var thinking) && thinking.ValueKind==JsonValueKind.String)
-                                    reasoning.Append(thinking.GetString());
+                            foreach (var name in new[]{"reasoning_content","reasoning","reasoning_text"})
+                                if (delta.TryGetProperty(name,out var thinking) && thinking.ValueKind==JsonValueKind.String &&
+                                    thinking.GetString() is {Length:>0} chunk)
+                                {
+                                    reasoning.Append(chunk);
+                                    break;
+                                }
                             if (delta.TryGetProperty("refusal",out var refusal) && refusal.ValueKind==JsonValueKind.String &&
                                 refusal.GetString()!.Length>0) refused=true;
                             if (delta.TryGetProperty("tool_calls",out var fragments) && fragments.ValueKind==JsonValueKind.Array)
@@ -226,6 +231,8 @@ internal static class ChatCompletionsWire
                         }
                         if (choice.TryGetProperty("finish_reason",out var reason) && reason.ValueKind==JsonValueKind.String)
                             finish=reason.GetString();
+                        if (choice.TryGetProperty("usage",out var choiceMeter) && choiceMeter.ValueKind==JsonValueKind.Object)
+                            usage=ReadUsage(choiceMeter);
                     }
                 }
                 if (root.TryGetProperty("usage",out var meter) && meter.ValueKind==JsonValueKind.Object) usage=ReadUsage(meter);
@@ -249,7 +256,8 @@ internal static class ChatCompletionsWire
             v.ValueKind==JsonValueKind.Number ? Math.Max(0,v.GetInt32()) : 0;
         var input=Count(meter,"prompt_tokens");
         var output=Count(meter,"completion_tokens");
-        var cached=meter.TryGetProperty("prompt_tokens_details",out var pd) ? Count(pd,"cached_tokens") : 0;
+        var cached=meter.TryGetProperty("prompt_tokens_details",out var pd) ? Count(pd,"cached_tokens") :
+            Count(meter,"prompt_cache_hit_tokens");
         var thinking=meter.TryGetProperty("completion_tokens_details",out var cd) ? Count(cd,"reasoning_tokens") : 0;
         return new Usage(input,output,Math.Min(thinking,output),CacheRead:Math.Min(cached,input));
     }

@@ -26,6 +26,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly object gate=new();
     private readonly CancellationTokenSource stop=new();
     private readonly Dictionary<string,(string State,string[] Models,string? Issue)> discovered=new(StringComparer.Ordinal);
+    private readonly Dictionary<string,long> keyRevisions=new(StringComparer.Ordinal);
     private readonly HashSet<Task> probes=[];
     private ProviderSettings settings=ProviderSettings.Empty;
     private HashSet<string> keys=new(StringComparer.Ordinal);
@@ -87,11 +88,20 @@ internal sealed class ProviderHub : IAsyncDisposable
     }
 
     internal ModelSelection? Default { get { lock (gate) return settings.Default; } }
+    internal bool HasProviders { get { lock (gate) return settings.Profiles.Count>0; } }
+
+    private long KeyRevisionOf(string route)=>keyRevisions.TryGetValue(route,out var v) ? v : 0;
+
+    internal string KeyState(ProviderProfile p)
+    {
+        lock (gate) return keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing";
+    }
 
     internal IEnumerable<IModel> Models()
     {
         lock (gate)
-            return settings.Profiles.Values.SelectMany(p=>ModelCatalog.CatalogFor(p).Select(m=>(IModel)new RouteModel(this,p,m))).ToArray();
+            return settings.Profiles.Values.SelectMany(p=>ModelCatalog.CatalogFor(p)
+                .Select(m=>(IModel)new RouteModel(this,p,m,KeyRevisionOf(p.Route)))).ToArray();
     }
 
     internal IModel? Find(string id)
@@ -102,7 +112,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         {
             if (!settings.Profiles.TryGetValue(id[..slash],out var profile)) return null;
             var model=ModelCatalog.Resolve(profile,id[(slash+1)..]);
-            return model==null ? null : new RouteModel(this,profile,model);
+            return model==null ? null : new RouteModel(this,profile,model,KeyRevisionOf(profile.Route));
         }
     }
 
@@ -110,13 +120,14 @@ internal sealed class ProviderHub : IAsyncDisposable
         ProviderTemplates.Find(p.Template) is {RequiresApiKey:false};
 
     /// <summary>Cheap admission: no keychain access, only the saved-key marker.</summary>
-    internal void Require(ProviderProfile profile)
+    internal void Require(ProviderProfile profile,long keyRevision)
     {
         lock (gate)
         {
             if (closed) throw new DeskError("DENIED");
-            // Editing this route (address, protocol, models) revokes tasks bound to the old one.
-            if (!settings.Profiles.TryGetValue(profile.Route,out var live) || live.Fingerprint!=profile.Fingerprint)
+            // Editing this route (address, protocol, models) or changing its key revokes tasks bound to the old one.
+            if (!settings.Profiles.TryGetValue(profile.Route,out var live) || live.Fingerprint!=profile.Fingerprint ||
+                KeyRevisionOf(profile.Route)!=keyRevision)
                 throw new DeskError("REVOKED");
             if (!keys.Contains(profile.Route) && !Keyless(profile)) throw new DeskError("NO_CREDENTIAL");
         }
@@ -138,23 +149,31 @@ internal sealed class ProviderHub : IAsyncDisposable
                 available=vaultAvailable,issue,rejected,
                 @default=settings.Default==null ? null : new {settings.Default.Provider,settings.Default.Model,
                     settings.Default.ReasoningEffort,id=settings.Default.Id},
-                providers=settings.Profiles.Values.Select(p=>new
+                providers=settings.Profiles.Values.Select(p=>
                 {
-                    route=p.Route,label=p.Label,kind=ProviderDefaults.NameOf(p.Kind),api=p.Api,
-                    baseUrl=p.EffectiveBaseUrl().AbsoluteUri,template=p.Template,
-                    key=keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
-                    profile=settings.Providers[p.Route]?.DeepClone(),
-                    discovery=discovered.TryGetValue(p.Route,out var d) ? new {state=d.State,models=d.Models,issue=d.Issue} : null,
-                    models=ModelCatalog.CatalogFor(p).Select(m=>new
+                    var tmpl=p.Template==null ? null : ProviderTemplates.Find(p.Template);
+                    return new
                     {
-                        id=p.Route+"/"+m.Id,model=m.Id,m.Name,m.Description,contextWindow=m.ContextTokens,
-                        maxTokens=m.MaxOutputTokens,input=m.InputModalities,reasoningEfforts=m.ReasoningEfforts,
-                        defaultReasoningEffort=m.DefaultReasoningEffort,m.Recommended
-                    })
+                        route=p.Route,label=p.Label,displayName=p.DisplayName,kind=ProviderDefaults.NameOf(p.Kind),api=p.Api,
+                        baseUrl=p.EffectiveBaseUrl().AbsoluteUri,defaultBaseUrl=tmpl?.BaseUrl ?? ProviderDefaults.BaseUrlFor(p.Kind),
+                        baseUrlEditable=p.Template==null || tmpl is {BaseUrlEditable:true} or {NeedsBaseUrl:true},
+                        maxRetries=p.MaxRetries,template=p.Template,
+                        hasCustomModels=p.Models!=null,
+                        hasCatalogDefault=tmpl is {Models.Count:>0} || ModelCatalog.CatalogFor(p.Kind) is {Count:>0},
+                        key=keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
+                        profile=settings.Providers[p.Route]?.DeepClone(),
+                        discovery=discovered.TryGetValue(p.Route,out var d) ? new {state=d.State,models=d.Models,issue=d.Issue} : null,
+                        models=ModelCatalog.CatalogFor(p).Select(m=>new
+                        {
+                            id=p.Route+"/"+m.Id,model=m.Id,m.Name,m.Description,contextWindow=m.ContextTokens,
+                            maxTokens=m.MaxOutputTokens,input=m.InputModalities,reasoningEfforts=m.ReasoningEfforts,
+                            defaultReasoningEffort=m.DefaultReasoningEffort,m.Recommended
+                        })
+                    };
                 }),
                 templates=ProviderTemplates.All.Select(t=>new
                 {
-                    t.Id,t.Name,t.Api,baseUrl=t.BaseUrl,t.NeedsBaseUrl,t.RequiresApiKey,t.DocsUrl,t.RegionHint,
+                    t.Id,t.Name,t.Api,baseUrl=t.BaseUrl,t.NeedsBaseUrl,t.BaseUrlEditable,t.RequiresApiKey,t.DocsUrl,t.RegionHint,
                     models=t.Models.Count,added=settings.Profiles.ContainsKey(t.Id)
                 }),
                 kinds=ProviderDefaults.All.Select(k=>new
@@ -185,6 +204,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                     case "remove":
                         Known(route);
                         if (keys.Remove(route!)) { vault(route!).Clear(); PersistKeys(); }
+                        keyRevisions[route!]=KeyRevisionOf(route!)+1;
                         discovered.Remove(route!);
                         Persist(settings.With(route!,null));
                         break;
@@ -201,6 +221,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         }
                         finally { CryptographicOperations.ZeroMemory(value); }
                         keys.Add(route!);
+                        keyRevisions[route!]=KeyRevisionOf(route!)+1;
                         PersistKeys();
                         break;
                     }
@@ -208,6 +229,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         Known(route);
                         vault(route!).Clear();
                         keys.Remove(route!);
+                        keyRevisions[route!]=KeyRevisionOf(route!)+1;
                         PersistKeys();
                         break;
                     case "default":
@@ -225,8 +247,22 @@ internal sealed class ProviderHub : IAsyncDisposable
                         var node=(JsonObject)settings.Providers[route!]!.DeepClone();
                         node["models"]=new JsonArray(wanted.Select(id=>(JsonNode)Entry(known.GetValueOrDefault(id),id)).ToArray());
                         Persist(settings.With(route!,node));
+                        discovered.Remove(route!);
                         break;
                     }
+                    case "resetModels":
+                    {
+                        Known(route);
+                        var node=(JsonObject)settings.Providers[route!]!.DeepClone();
+                        node.Remove("models");
+                        Persist(settings.With(route!,node));
+                        discovered.Remove(route!);
+                        break;
+                    }
+                    case "dismissDiscovery":
+                        Known(route);
+                        discovered.Remove(route!);
+                        break;
                     case "discover":
                     {
                         var profile=Known(route);
@@ -262,6 +298,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         node["inputModalities"]=new JsonArray(m.InputModalities.Select(x=>(JsonNode)x).ToArray());
         if (m.ReasoningEfforts.Count>0) node["reasoningEfforts"]=new JsonArray(m.ReasoningEfforts.Select(x=>(JsonNode)x).ToArray());
         if (m.DefaultReasoningEffort!=null) node["defaultReasoningEffort"]=m.DefaultReasoningEffort;
+        if (m.Recommended) node["recommended"]=true;
         return node;
     }
 
@@ -292,10 +329,12 @@ internal sealed class ProviderHub : IAsyncDisposable
     private HttpRequestMessage Request(HttpMethod method,ProviderProfile profile,string url)
     {
         var message=new HttpRequestMessage(method,url);
-        message.Headers.UserAgent.ParseAdd("Longe/"+(typeof(ProviderHub).Assembly.GetName().Version?.ToString() ?? "1.0"));
+        if (!profile.Headers.ContainsKey("User-Agent"))
+            message.Headers.UserAgent.ParseAdd("Longe/"+(typeof(ProviderHub).Assembly.GetName().Version?.ToString() ?? "1.0"));
         foreach (var (name,value) in profile.Headers) message.Headers.TryAddWithoutValidation(name,value);
         var anthropic=profile.Api==Protocols.Messages;
-        if (anthropic) message.Headers.Add("anthropic-version","2023-06-01");
+        if (anthropic && !profile.Headers.ContainsKey("anthropic-version"))
+            message.Headers.Add("anthropic-version","2023-06-01");
         bool saved;
         lock (gate) saved=keys.Contains(profile.Route);
         if (!saved)
@@ -330,22 +369,50 @@ internal sealed class ProviderHub : IAsyncDisposable
         throw new ModelError(code,code is "RATE_LIMIT" or "SERVER" or "TIMEOUT",after);
     }
 
+    private static string DiscoveryUrl(ProviderProfile profile)
+    {
+        var baseUri=profile.EffectiveBaseUrl();
+        var tmpl=profile.Template==null ? null : ProviderTemplates.Find(profile.Template);
+        if (tmpl is {ModelsUrl:{Length:>0} modelsUrl} && (profile.BaseUrl==null ||
+            string.Equals(profile.BaseUrl.TrimEnd('/'),tmpl.BaseUrl.TrimEnd('/'),StringComparison.OrdinalIgnoreCase)))
+            return ProviderProfile.CheckUrl(modelsUrl,profile.Route).AbsoluteUri;
+        return profile.Api==Protocols.Messages ? AnthropicMessagesWire.Root(baseUri)+"/models" :
+            baseUri.AbsoluteUri.TrimEnd('/')+"/models";
+    }
+
+    private static string[] ParseDiscoveredIds(JsonElement root)
+    {
+        JsonElement list;
+        if (root.ValueKind==JsonValueKind.Array) list=root;
+        else if (root.ValueKind==JsonValueKind.Object && root.TryGetProperty("data",out var data) && data.ValueKind==JsonValueKind.Array)
+            list=data;
+        else if (root.ValueKind==JsonValueKind.Object && root.TryGetProperty("models",out var models) && models.ValueKind==JsonValueKind.Array)
+            list=models;
+        else throw new ModelError("MODEL_ERROR");
+        var ids=new List<string>();
+        foreach (var row in list.EnumerateArray())
+        {
+            string? id=row.ValueKind==JsonValueKind.String ? row.GetString() :
+                row.ValueKind==JsonValueKind.Object && row.TryGetProperty("id",out var p) && p.ValueKind==JsonValueKind.String ?
+                p.GetString() : null;
+            if (id is {Length:>0 and <=256}) ids.Add(id);
+        }
+        return ids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(ProviderSettings.MaxModels).ToArray();
+    }
+
     private async Task DiscoverAsync(ProviderProfile profile,CancellationToken token)
     {
         try
         {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
-            var baseUrl=profile.EffectiveBaseUrl().AbsoluteUri.TrimEnd('/');
-            using var request=Request(HttpMethod.Get,profile,profile.Api==Protocols.Messages ? baseUrl+"/v1/models" : baseUrl+"/models");
+            using var request=Request(HttpMethod.Get,profile,DiscoveryUrl(profile));
             using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false);
             CheckResponse(response);
             await response.Content.LoadIntoBufferAsync(2*1024*1024,timeout.Token).ConfigureAwait(false);
             using var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false),
                 new JsonDocumentOptions {MaxDepth=32});
-            var ids=doc.RootElement.GetProperty("data").EnumerateArray().Select(row=>row.GetProperty("id").GetString())
-                .OfType<string>().Where(id=>id.Length is >0 and <=256).Distinct().Order(StringComparer.Ordinal)
-                .Take(ProviderSettings.MaxModels).ToArray();
+            var ids=ParseDiscoveredIds(doc.RootElement);
             lock (gate) if (!closed) discovered[profile.Route]=("done",ids,null);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -353,14 +420,15 @@ internal sealed class ProviderHub : IAsyncDisposable
             lock (gate)
                 if (!closed) discovered[profile.Route]=("failed",[],e switch
                 {
-                    ModelError m=>m.Code, DeskError d=>d.Code, OperationCanceledException=>"TIMEOUT", _=>"TRANSPORT"
+                    ModelError m=>m.Code, DeskError d=>d.Code, JsonException=>"MODEL_ERROR",
+                    OperationCanceledException=>"TIMEOUT", _=>"TRANSPORT"
                 });
         }
     }
 
-    internal async Task<Completion> SendAsync(WireCall call,Turn turn,Action<string> display,CancellationToken token)
+    internal async Task<Completion> SendAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
-        Require(call.Route);
+        Require(call.Route,keyRevision);
         var baseUrl=call.Route.EffectiveBaseUrl();
         var messages=call.Route.Api==Protocols.Messages;
         var payload=messages ? AnthropicMessagesWire.Serialize(call,turn) : ChatCompletionsWire.Serialize(call,turn);
@@ -373,12 +441,13 @@ internal sealed class ProviderHub : IAsyncDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(300));
         HttpResponseMessage response;
         try { response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",true); }
         catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
         using (response)
         {
             CheckResponse(response);
-            if (response.Content.Headers.ContentType?.MediaType!="text/event-stream") throw new ModelError("BAD_STREAM");
+            if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
+                throw new ModelError("BAD_STREAM");
             timeout.CancelAfter(TimeSpan.FromMinutes(15));
             try
             {
@@ -386,7 +455,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                 return messages ? await AnthropicMessagesWire.ReadAsync(body,display,timeout.Token).ConfigureAwait(false) :
                     await ChatCompletionsWire.ReadAsync(body,display,timeout.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new ModelError("TIMEOUT"); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT"); }
             catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT"); }
         }
     }
@@ -402,18 +471,24 @@ internal sealed class ProviderHub : IAsyncDisposable
 }
 
 /// <summary>One catalogue model on one route, as the task driver sees it.</summary>
-internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDescriptor model) : IModel
+internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDescriptor model,long keyRevision) : IModel
 {
     // Reserve the model's declared output, capped so a mis-declared catalogue cannot demand more than
     // the provider accepts; the task driver also needs this to fit beside the input (Fits).
     private int Reserve=>Math.Max(1,Math.Min(model.MaxOutputTokens,Math.Min(65_536,model.ContextTokens/2)));
     internal string Id=>route.Route+"/"+model.Id;
+    internal string Route=>route.Route;
+    internal string ModelId=>model.Id;
+    internal string ProviderLabel=>route.Label;
+    internal ModelDescriptor Descriptor=>model;
+    internal string KeyState=>hub.KeyState(route);
+    internal bool SupportsEffort(string effort)=>model.ReasoningEfforts.Contains(effort);
 
     public ModelProfile Profile=>new(Id,model.Name+" · "+route.Label,route.Label+" · "+route.EffectiveBaseUrl().AbsoluteUri,
         true,model.ContextTokens,Reserve,true,Math.Max(0,model.ContextTokens-Reserve));
     public bool AllowRetry=>route.MaxRetries>0;
     public int MaxRetries=>route.MaxRetries;
-    public void Check(string session,string? task)=>hub.Require(route);
+    public void Check(string session,string? task)=>hub.Require(route,keyRevision);
 
     internal WireCall Call()=>new(route,model,ModelCatalog.WireId(route,model.Id),route.ResolveCompat(model.Id),
         hub.EffortFor(Id,model),Reserve);
@@ -426,5 +501,5 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     }
 
     public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>
-        hub.SendAsync(Call(),turn,onText,token);
+        hub.SendAsync(Call(),keyRevision,turn,onText,token);
 }

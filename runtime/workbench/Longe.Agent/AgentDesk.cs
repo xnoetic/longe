@@ -14,7 +14,8 @@ internal sealed record Submission(string Session,string Request,long Expected,lo
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve);
 internal sealed record EditorInput(string Action,string? Revision=null);
-internal sealed record RouteInput(string Session,long Expected,string Model,long[] References,bool External);
+internal sealed record RouteInput(string Session,long Expected,string Model,long[] References,bool External,
+    string? ReasoningEffort=null,bool SetReasoningEffort=false);
 internal sealed record SessionVersion(string Session,long Expected);
 internal interface IConnectionSettings
 {
@@ -118,7 +119,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"revoke")=>Revoke(input.Input<SessionInput>()),
                     (true,"editor")=>ConfigureEditor(input.Input<EditorInput>()),
                     (true,"providers")=>providers?.Describe() ?? new {available=false},
-                    (true,"provider")=>providers?.Update(input) ?? throw new DeskError("DENIED"),
+                    (true,"provider")=>ConfigureProvider(input),
                     (true,"connection")=>settings?.Describe() ?? new {available=false},
                     (true,"credential")=>ConfigureConnection(input),
                     (true,"handoff")=>PreviewRoute(input.Input<SessionInput>()),
@@ -147,11 +148,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         }
         return view;
     }
-    // D-30. Fixed adapters (offline practice, the metered OpenCode Go acceptance route) plus
-    // every model of every configured provider, resolved from the live settings on each use.
+    // D-30. Offline practice (for tutorials), then every model of every configured provider, then
+    // the metered OpenCode Go acceptance route (W13). Resolved from live settings on each use.
     private IModel? Resolve(string? model)=>model==null ? null : adapters.TryGetValue(model,out var m) ? m :
         providers?.Find(model);
-    private IEnumerable<IModel> AllModels()=>[..adapters.Values,..providers?.Models() ?? []];
+    private IEnumerable<IModel> AllModels()=>[..adapters.Values.Where(m=>m is PracticeModel),
+        ..providers?.Models() ?? [],..adapters.Values.Where(m=>m is not PracticeModel)];
     private IModel Adapter(string? model)=>Resolve(model) ?? throw new DeskError("MODEL");
     private static void Fresh(Conversation s,long expected)
     {

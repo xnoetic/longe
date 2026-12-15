@@ -21,8 +21,8 @@ internal sealed class ProviderSettings
     private static readonly string[] ProfileKeys=["kind","displayName","api","baseUrl","baseURL","headers","models",
         "modelMap","defaultMaxOutputTokens","defaultContextWindow","compat","modelCompat","retryPolicy"];
     private static readonly string[] ModelKeys=["id","name","description","contextWindow","maxTokens",
-        "inputModalities","input","reasoningEfforts","defaultReasoningEffort"];
-    private static readonly string[] TemplateModelKeys=[..ModelKeys,"recommended","compat"];
+        "inputModalities","input","reasoningEfforts","defaultReasoningEffort","recommended"];
+    private static readonly string[] TemplateModelKeys=[..ModelKeys,"compat"];
     private static readonly string[] CredentialKeys=["apiKey","apiKeyEnv","credentialId","credentialRecordKey","key","token"];
 
     internal JsonObject Providers { get; }
@@ -91,8 +91,18 @@ internal sealed class ProviderSettings
         var next=(JsonObject)Providers.DeepClone();
         if (profile==null) next.Remove(route);
         else next[route]=profile.DeepClone();
-        var selection=Default?.Provider==route && profile==null ? null : Default;
-        return new ProviderSettings(next,selection);
+        var updated=new ProviderSettings(next,Default);
+        var selection=updated.Default;
+        if (selection?.Provider==route)
+        {
+            if (!updated.Profiles.TryGetValue(route,out var live) ||
+                ModelCatalog.Resolve(live,selection.Model) is not { } model)
+                selection=null;
+            else if (selection.ReasoningEffort!=null && !model.ReasoningEfforts.Contains(selection.ReasoningEffort))
+                selection=selection with { ReasoningEffort=null };
+            if (selection!=updated.Default) updated=new ProviderSettings(next,selection);
+        }
+        return updated;
     }
 
     internal ProviderSettings WithDefault(ModelSelection? selection)=>
@@ -129,11 +139,16 @@ internal sealed class ProviderSettings
             if (h.ValueKind!=JsonValueKind.Object) throw Invalid("route "+route+" headers must be an object");
             foreach (var p in h.EnumerateObject())
             {
+                if (!IsHeaderName(p.Name))
+                    throw Invalid("route "+route+" header "+p.Name+" has an invalid name");
                 if (p.Name.ToLowerInvariant() is "authorization" or "x-api-key" or "api-key" or "cookie" or "host" or
-                    "content-length" or "proxy-authorization")
+                    "content-length" or "proxy-authorization" or "transfer-encoding" or "connection" or "te" or "upgrade")
                     throw Invalid("route "+route+" header "+p.Name+" is not allowed");
-                headers[p.Name]=p.Value.ValueKind==JsonValueKind.String ? p.Value.GetString()! :
+                var value=p.Value.ValueKind==JsonValueKind.String ? p.Value.GetString()! :
                     throw Invalid("route "+route+" headers must be strings");
+                if (!IsHeaderValue(value))
+                    throw Invalid("route "+route+" header "+p.Name+" has an invalid value");
+                headers[p.Name]=value;
             }
         }
         int? Count(string name,int max)
@@ -197,6 +212,12 @@ internal sealed class ProviderSettings
         ContextTokens=m.ContextTokens>0 ? m.ContextTokens : context ?? ProviderProfile.FallbackContextWindow,
         MaxOutputTokens=m.MaxOutputTokens>0 ? m.MaxOutputTokens : output ?? ProviderProfile.FallbackMaxOutputTokens
     };
+
+    private static bool IsHeaderName(string name)=>name.Length is >0 and <=128 && name.All(static c=>
+        char.IsAsciiLetterOrDigit(c) || c is '!' or '#' or '$' or '%' or '&' or '\'' or '*' or '+' or '-' or '.' or '^' or '_' or '`' or '|' or '~');
+
+    private static bool IsHeaderValue(string value)=>value.Length<=4096 && value.All(static c=>
+        c!='\r' && c!='\n' && c!='\0' && (c=='\t' || (c>=' ' && c!='\u007f')));
 
     private static string? Text(JsonElement node,string name,string where)
     {

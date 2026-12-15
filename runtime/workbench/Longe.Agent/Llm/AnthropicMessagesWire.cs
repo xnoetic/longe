@@ -12,7 +12,15 @@ namespace Longe.Agent;
 /// </summary>
 internal static class AnthropicMessagesWire
 {
-    internal static string Path(Uri baseUrl)=>baseUrl.AbsoluteUri.TrimEnd('/')+"/v1/messages";
+    // Matches longe-legacy LlmEndpoints.MessagesApiRoot: avoid doubling /v1 when baseURL already ends with /v1.
+    internal static string Root(Uri baseUrl)
+    {
+        var trimmed=baseUrl.AbsoluteUri.TrimEnd('/');
+        var path=baseUrl.AbsolutePath.TrimEnd('/');
+        return path.EndsWith("/v1",StringComparison.OrdinalIgnoreCase) ? trimmed : trimmed+"/v1";
+    }
+
+    internal static string Path(Uri baseUrl)=>Root(baseUrl)+"/messages";
 
     private sealed record Thought(string Type,string? Thinking=null,string? Signature=null,string? Data=null);
 
@@ -44,15 +52,22 @@ internal static class AnthropicMessagesWire
                 case "assistant":
                     if (line.Calls is {Length:>0} && line.PrivateReasoning!=null)
                         foreach (var t in JsonSerializer.Deserialize<Thought[]>(line.PrivateReasoning,Wire.Json) ?? [])
-                            Add("assistant",t.Type=="redacted_thinking" ?
-                                new JsonObject {["type"]="redacted_thinking",["data"]=t.Data} :
-                                new JsonObject {["type"]="thinking",["thinking"]=t.Thinking,["signature"]=t.Signature});
+                        {
+                            if (t.Type=="redacted_thinking")
+                                Add("assistant",new JsonObject {["type"]="redacted_thinking",["data"]=t.Data});
+                            else
+                            {
+                                var block=new JsonObject {["type"]="thinking",["thinking"]=t.Thinking ?? ""};
+                                if (t.Signature!=null) block["signature"]=t.Signature;
+                                Add("assistant",block);
+                            }
+                        }
                     if (line.Content.Length>0) Add("assistant",new JsonObject {["type"]="text",["text"]=line.Content});
                     foreach (var c in line.Calls ?? [])
                         Add("assistant",new JsonObject
                         {
                             ["type"]="tool_use",["id"]=c.Id,["name"]=c.Name,
-                            ["input"]=JsonNode.Parse(c.Arguments.Length==0 ? "{}" : c.Arguments)
+                            ["input"]=JsonNode.Parse(string.IsNullOrWhiteSpace(c.Arguments) ? "{}" : c.Arguments)
                         });
                     break;
                 default: throw new ModelError("BAD_INPUT");
@@ -71,16 +86,24 @@ internal static class AnthropicMessagesWire
                 };
             }).ToArray());
         }
-        if (DeepSeekThinking(call))
+        if (call.Model.ReasoningEfforts.Count>0)
         {
-            var effort=call.Effort ?? "high";
-            body["thinking"]=new JsonObject {["type"]=effort=="off" ? "disabled" : "enabled"};
-            if (effort!="off") body["output_config"]=new JsonObject {["effort"]=effort};
-        }
-        else if (call.Model.ReasoningEfforts.Count>0 && ChatCompletionsWire.EffortName(call.Effort) is { } level)
-        {
-            var budget=Math.Min(Budget(level),call.MaxTokens-1024);
-            if (budget>=1024) body["thinking"]=new JsonObject {["type"]="enabled",["budget_tokens"]=budget};
+            if (DeepSeekThinking(call))
+            {
+                var effort=call.Effort ?? "high";
+                var disabled=effort is "off" or "none";
+                body["thinking"]=new JsonObject {["type"]=disabled ? "disabled" : "enabled"};
+                if (!disabled) body["output_config"]=new JsonObject {["effort"]=effort};
+            }
+            else if (ChatCompletionsWire.EffortName(call.Effort) is { } level)
+            {
+                var budget=Math.Min(Budget(level),call.MaxTokens-1024);
+                if (budget>=1024) body["thinking"]=new JsonObject {["type"]="enabled",["budget_tokens"]=budget};
+            }
+            else if (call.Effort is "off" or "none")
+            {
+                body["thinking"]=new JsonObject {["type"]="disabled"};
+            }
         }
         return Wire.Utf8.GetBytes(body.ToJsonString());
     }
@@ -111,12 +134,16 @@ internal static class AnthropicMessagesWire
                 {
                     case "ping": break;
                     case "error":
-                        var code=root.GetProperty("error").GetProperty("type").GetString();
+                    {
+                        var code=root.TryGetProperty("error",out var errObj) && errObj.ValueKind==JsonValueKind.Object &&
+                            errObj.TryGetProperty("type",out var errType) && errType.ValueKind==JsonValueKind.String ?
+                            errType.GetString() : null;
                         throw new ModelError(code switch
                         {
                             "overloaded_error" or "api_error"=>"SERVER", "rate_limit_error"=>"RATE_LIMIT",
                             "authentication_error"=>"AUTH", "permission_error"=>"FORBIDDEN", _=>"MODEL_ERROR"
                         },true);
+                    }
                     case "message_start":
                         started=true;
                         if (root.GetProperty("message").TryGetProperty("usage",out var u)) Meter(u);
@@ -134,7 +161,11 @@ internal static class AnthropicMessagesWire
                         }
                         else if (b.Type=="redacted_thinking") b.Data=cb.GetProperty("data").GetString();
                         else if (b.Type=="text" && cb.TryGetProperty("text",out var t0)) Show(b,t0.GetString()!);
-                        else if (b.Type=="thinking" && cb.TryGetProperty("thinking",out var th0)) b.Text.Append(th0.GetString());
+                        else if (b.Type=="thinking")
+                        {
+                            if (cb.TryGetProperty("thinking",out var th0) && th0.ValueKind==JsonValueKind.String) b.Text.Append(th0.GetString());
+                            if (cb.TryGetProperty("signature",out var s0) && s0.ValueKind==JsonValueKind.String) b.Signature.Append(s0.GetString());
+                        }
                         blocks[index]=b;
                         break;
                     }

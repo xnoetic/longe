@@ -126,6 +126,7 @@ internal sealed record ProviderProfile
     private LlmCompat KindDefaults()=>Kind switch
     {
         ProviderKind.OpenAi=>new() { ThinkingFormat="openai",MaxTokensField="max_completion_tokens" },
+        ProviderKind.DeepSeek when Api==Protocols.Chat=>new() { ThinkingFormat="deepseek" },
         _=>new()
     };
 
