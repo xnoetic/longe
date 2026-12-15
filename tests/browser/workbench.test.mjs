@@ -1246,6 +1246,13 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await checkGeometry(page,1536,960)
   await trigger.waitFor()
   assert.equal(await desk.locator('style[data-longe-home]').count(),1)
+  // Host S-6. Small chips keep a 44px target, including one extended by ::after.
+  assert.deepEqual(await page.evaluate(()=>['#opened .placeName','#opened .icon','#newSession','#almanac','#runtime','#openHelp']
+    .filter(selector=>{
+      const el=document.querySelector(selector),box=el.getBoundingClientRect()
+      const x=box.x+box.width/2,y=box.y+box.height/2
+      return box.width<44||[-21,21].some(dy=>!el.contains(document.elementFromPoint(x,y+dy)))
+    })),[])
   const date=async (year,month,day)=>{
     await page.clock.setFixedTime(new Date(year,month-1,day,12))
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')))

@@ -12,7 +12,7 @@
   --glyph-2-bg:#ece9ee;--glyph-2-fg:#4c3f59;--glyph-3-bg:#e8edf1;--glyph-3-fg:#2f465b;
   --glyph-4-bg:#f2e8e5;--glyph-4-fg:#73352b;--glyph-5-bg:#e7eded;--glyph-5-fg:#294a4e;
   --pop:0 0 0 1px rgb(24 26 24 / 8%),0 4px 12px -4px rgb(24 26 24 / 10%),0 16px 40px -12px rgb(24 26 24 / 16%);
-  --shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),0 1px 2px rgb(24 30 34 / 5%);
+  --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
   --title:1.125rem;--label:.875rem;--ui:.8125rem;--small:.75rem;--normal:400;--medium:500;--strong:600;
   --r:8px;--radius:12px;--pad:clamp(20px,4.2cqi,64px);
@@ -43,7 +43,7 @@ button:not(:disabled):active { background:var(--active) }
 :where(h1,h2):focus { outline:none }
 button.primary { color:var(--paper);background:var(--ink);box-shadow:inset 0 1px 0 rgb(255 255 255 / 12%),0 1px 2px rgb(24 22 18 / 10%) }
 button.primary:not(:disabled):hover { color:var(--paper);background:var(--ink-hover) }
-button.secondary { border:1px solid var(--line);background:var(--card,var(--paper));box-shadow:var(--shadow-chip);color:var(--ink) }
+button.secondary { border:1px solid var(--line);background:var(--card,var(--paper));box-shadow:var(--shadow-lift);color:var(--ink) }
 button.secondary:not(:disabled):hover { background:var(--hover);border-color:var(--control) }
 button.danger { background:var(--red);color:var(--paper) }
 button.danger:not(:disabled):hover { background:var(--red-hover);color:var(--paper) }
@@ -113,7 +113,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #projects .navHeading { margin-bottom:4px }
 #projects .navHeading h2 { font-size:var(--small);color:var(--muted);font-weight:var(--medium);padding:0 0 0 8px;flex:1 }
 #rail #projects button { min-height:34px;gap:8px;color:var(--ink);font-weight:var(--normal);font-size:var(--label);min-width:0 }
-#rail #projects button.icon { color:var(--muted);padding:0;width:30px;min-height:30px;flex:none }
+#rail #projects button.icon { color:var(--muted);padding:0;width:32px;min-height:32px;flex:none }
 #projects svg { width:16px;height:16px;flex:none }
 #projects .navSearch { margin:4px 0 8px;gap:6px;padding-left:8px;
   background:var(--card,var(--paper));border-radius:var(--r);box-shadow:inset 0 0 0 1px var(--line) }
@@ -322,7 +322,7 @@ body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--so
 #health { max-width:880px }
 #health h2 { font-size:.9375rem;font-weight:var(--strong);letter-spacing:-.01em;margin:32px 0 12px }
 #health h2:first-child { margin-top:0 }
-#health dl { grid-template-columns:minmax(88px,auto) 1fr;background:var(--card,var(--paper));border:1px solid var(--line);box-shadow:var(--shadow-chip);border-radius:var(--radius);margin-top:12px;padding:20px 24px;gap:12px 24px;font-variant-numeric:tabular-nums }
+#health dl { grid-template-columns:minmax(88px,auto) 1fr;background:var(--card,var(--paper));border:1px solid var(--line);box-shadow:var(--shadow-lift);border-radius:var(--radius);margin-top:12px;padding:20px 24px;gap:12px 24px;font-variant-numeric:tabular-nums }
 #health dd { font-weight:var(--medium);color:var(--ink) }
 .service { justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line);font-size:var(--label);overflow-wrap:anywhere;font-variant-numeric:tabular-nums }
 .service span:last-child { color:var(--muted);font-size:var(--small);text-align:right;font-variant-numeric:tabular-nums }
@@ -446,19 +446,20 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 #workbar :is(#toggleNav,#toggleSide,#theme,#arrange,#openApps) svg,#rail #hideRail svg,#sideHead svg { width:16px;height:16px }
 .utility #arrange span,.railHeading { display:none }
 #opened { gap:4px;align-self:stretch }
-#opened .place { position:relative;align-self:stretch;padding-block:8px;border-radius:0;isolation:isolate }
+#opened .place { position:relative;align-self:stretch;border-radius:0;isolation:isolate }
 #opened .place::before { content:"";position:absolute;inset:7px 0;border-radius:var(--r);z-index:-1;pointer-events:none;transition:background-color .12s var(--ease-standard),box-shadow .12s var(--ease-standard) }
 #opened .place:hover:not(.selected)::before { background:var(--hover) }
 #opened .place.selected { background:transparent;color:var(--ink) }
 #opened .place.selected::before { background:color-mix(in srgb,var(--card,var(--paper)) 72%,transparent);box-shadow:inset 0 1px 0 var(--glassRim,transparent) }
-#opened .place .placeName { font-size:var(--ui);font-weight:var(--medium);min-height:32px;height:32px;padding:0 4px 0 10px;gap:8px;border-radius:var(--r) }
+#opened .place .placeName { font-size:var(--ui);font-weight:var(--medium);min-height:44px;padding:0 0 0 10px;gap:8px;border-radius:var(--r) }
 #opened .place .placeName:hover { background:transparent }
 #opened .place .glyph {
   width:18px;height:18px;border-radius:5px;font-size:11px;font-weight:var(--strong);
   background:var(--soft);color:var(--ink);outline:1px solid var(--outline-image);outline-offset:-1px
 }
 #opened .place.selected .glyph { background:var(--rose);color:var(--red) }
-#workbar #opened .place .icon { width:28px;min-height:32px;height:32px;border-radius:6px;margin-right:2px }
+/* S-6. The full 44px stays clickable; only the inner 28px shows on hover. */
+#workbar #opened .place .icon { width:44px;min-height:44px;border:8px solid transparent;background-clip:padding-box;border-radius:14px }
 #workbar #opened .place .icon svg { width:13px;height:13px }
 #workbar .locationLine {
   position:absolute;left:12px;right:12px;bottom:0;height:2px;background:var(--red);
@@ -476,16 +477,17 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 #rail .brand { min-height:var(--head);gap:6px;padding:0;flex:none }
 #rail .brand:has(#newSession:not([hidden])) :is(.railHeading,.brandName) { display:none }
 #rail .brand #newSession {
-  width:auto;flex:1;min-height:36px;height:36px;gap:8px;padding:0 12px;
+  position:relative;width:auto;flex:1;min-height:36px;height:36px;gap:8px;padding:0 12px;
   font-size:var(--label);font-weight:var(--medium);letter-spacing:0;border-radius:var(--r);
   background:var(--card,var(--paper));box-shadow:var(--shadow-chip);color:var(--ink)
 }
+#rail :is(.brand #newSession,#almanac)::after { content:"";position:absolute;inset:-4px 0 }
 #rail .brand #newSession:not(:disabled):hover { background:var(--hover) }
 #rail .brand #newSession svg { width:16px;height:16px }
 #rail #hideRail { width:44px;min-height:44px;height:44px }
 #projects .navHeading { padding-left:2px }
-#rail .railBottom { display:flex;align-items:center;gap:2px;border-top:1px solid var(--line);padding:6px 0 2px;flex:none }
-#rail .railBottom :is(#openHelp,#runtime) { width:36px;min-height:36px;height:36px;flex:none;justify-content:center;padding:0;gap:0;font-size:0 }
+#rail .railBottom { display:flex;align-items:center;gap:0;border-top:1px solid var(--line);padding:4px 0 0;flex:none }
+#rail .railBottom :is(#openHelp,#runtime) { width:44px;flex:none;justify-content:center;padding:0;gap:0;font-size:0 }
 #rail .railBottom svg { width:16px;height:16px }
 #machine { flex:1;justify-content:flex-start;order:-1;margin:0 6px;border:0;padding:0;font-size:0;gap:0 }
 #machine svg { display:none }
@@ -494,7 +496,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
 @container projectRail (max-width:162px) {
   #machine { margin:0 }
   #ready { gap:4px;font-size:11px }
-  #rail .railBottom :is(#openHelp,#runtime) { width:34px }
+  #rail .railBottom :is(#openHelp,#runtime) { width:40px }
 }
 @media(min-width:760px) {
   #layout:not(.stack):not(.focus) #workbar { grid-column:1/-1;grid-row:1 }
@@ -550,7 +552,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   --glass-bar:rgb(250 249 246 / 0.80);--glass-rail:rgb(247 246 242 / 0.74);
   --glass-horizon:rgb(252 251 248 / 0.34);--glassRim:rgb(255 255 255 / 0.74);
   --frost:blur(20px) saturate(1.16);
-  --shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),0 1px 2px rgb(24 30 34 / 5%);
+  --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
 }
 #layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet) {
@@ -571,7 +573,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
   --ground:#0c1116;--deep:#090e13;--sunlight:#161f29;--haze:#1c2530;
   --glass-bar:rgb(22 26 32 / 0.82);--glass-rail:rgb(20 24 30 / 0.76);
   --glass-horizon:rgb(11 16 21 / 0.32);--glassRim:rgb(255 255 255 / 0.08);
-  --shadow-chip:0 0 0 1px rgb(255 255 255 / 10%),0 1px 2px rgb(0 0 0 / 28%);
+  --shadow-lift:0 1px 2px rgb(0 0 0 / 28%);--shadow-chip:0 0 0 1px rgb(255 255 255 / 10%),var(--shadow-lift);
   --outline-image:rgb(255 255 255 / 12%);
 }
 .withWorkbench :is(#desk,#sideHead,#sideChoices) { background:var(--paper) }
