@@ -80,11 +80,14 @@ def unit():
         raise ValueError("No Node.js for A-12")
     run(["dotnet","test","tests/Longe.Host.Tests","--nologo","--logger","trx;LogFileName=host.trx",
          "--results-directory",str(OUT)], env=dict(os.environ, LONGE_NODE=str(Path(node).resolve())))
-    passed = check_trx("host.trx", 108)
+    passed = check_trx("host.trx", 113)
     records = ET.parse(output("host.trx")).findall(".//{*}UnitTestResult")
     names = [row.attrib["testName"] for row in records]
     if sum(name.startswith("Longe.Host.Tests.ProjectPickerTests.") for name in names) < 12:
         raise ValueError("Missing desktop chooser contract cases")
+    views = {name for name in names if name.startswith("Longe.Host.Tests.ViewWindowTests.")}
+    if len(views) < 5:
+        raise ValueError("Missing S-10 detached window lifecycle cases")
     binding = {name for name in names if name.startswith("Longe.Host.Tests.InjectedServiceTests.")}
     if sum(".D27_RetiredIdentityCanOnlyExportItsOwnHistory" in name for name in names) != 3:
         raise ValueError("Missing D-27 archive or preinstall choices")
@@ -112,7 +115,7 @@ def unit():
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
-            "nestedCases": len(nested), "handoff": sorted(required)}
+            "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required)}
 
 
 def workbench():
@@ -127,7 +130,7 @@ def workbench():
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
                   "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests",
-                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests"):
+                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "HarnessProtocolTests", "DialogueTests", "ProjectToolsTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -183,12 +186,26 @@ def formal():
     replays = [r.attrib["testName"] for r in cases if "HarnessFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(driver) != 288 or len(replays) != len(driver) or len(set(replays)) != len(driver):
         raise ValueError("Incomplete or duplicate harness replay")
-    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver)), "hostVectors":count,
+    views_bytes = (ROOT / "formal/vectors/views-vectors.json").read_bytes()
+    views_inputs = json.loads(views_bytes)["vectors"]
+    views_replays = [r.attrib["testName"] for r in cases if "ViewsFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(views_inputs) != 32 or len(views_replays) != len(views_inputs) or len(set(views_replays)) != len(views_inputs):
+        raise ValueError("Incomplete or duplicate views replay")
+    protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
+    protocol_inputs = json.loads(protocol)["vectors"]
+    protocol_runs = [r.attrib["testName"] for r in cases if "HarnessProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(protocol_inputs) != 604 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
+        raise ValueError("Incomplete or duplicate harness protocol replay")
+    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs)), "hostVectors":count,
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
             "workbenchDenials":sum(v["expected"] == "denied" for v in inputs),
             "harnessVectors":len(driver), "harnessSha256":sha256(harness).hexdigest(),
-            "harnessDenials":sum(v["expected"] == "denied" for v in driver)}
+            "harnessDenials":sum(v["expected"] == "denied" for v in driver),
+            "viewsVectors":len(views_inputs), "viewsSha256":sha256(views_bytes).hexdigest(),
+            "harnessProtocolVectors":len(protocol_inputs),
+            "harnessProtocolSha256":sha256(protocol).hexdigest(),
+            "harnessProtocolDenials":sum(v["expected"] in ("deny", "denied") for v in protocol_inputs)}
 
 
 def python_suite(path, name):
@@ -227,6 +244,13 @@ def browser():
     help_detail = len(list(ET.parse(output("help-detail.xml")).iter("testcase")))
     if help_detail < 2:
         raise ValueError("Missing help detail checks")
+    # S-10 / R-15. Real separate OS windows verified via CDP windowId on the prebuilt Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "windows.xml"),"tests/browser/windows.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","windows.xml","windows.json"])
+    if len(list(ET.parse(output("windows.xml")).iter("testcase"))) < 2:
+        raise ValueError("Missing S-10 detached window checks")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-season-day","agent-season-preview",
                  "agent-classic-blank","agent-classic-projects","agent-classic-tree","agent-classic-dark",
@@ -243,10 +267,23 @@ def browser():
                  "reconcile-1120","reconcile-390","connection-1120","connection-390","reopen-390",
                  "retry-start-390","desktop-entry-390","expired-390","workbench-disconnected-1120",
                  "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390",
-                 "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390"):
+                 "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390",
+                 "window-detached-tutorial","window-detached-session","window-detached-session-dark",
+                 "window-detached-review","window-detached-tools","window-detached-revoked"):
         output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
     evidence["helpDetail"] = help_detail
+    windows = json.loads(output("windows.json").read_bytes())
+    window_checks = {"independentBoundsVerified": True, "tutorialReattached": True, "sameSessionTasks": 1,
+                     "closeViewPreservedTask": True, "explicitStopTerminated": True, "crossWorkspaceLeaks": 0,
+                     "popupRefusalPreservedDraft": True, "revokedOnDisable": True,
+                     "revokedOnUninstallReinstall": True, "lateAttachBlocked": True, "peerAppSaved": True,
+                     "shellStorageHasDraft": False, "repeatCycles": 8, "activeViewsAfterClose": 0,
+                     "pendingViewsAfterClose": 0, "externalRequests": 0}
+    if (type(windows.get("distinctOsWindows")) is not int or windows["distinctOsWindows"] < 3 or
+            any(windows.get(k) != val for k, val in window_checks.items())):
+        raise ValueError("Incomplete S-10 detached OS window evidence")
+    evidence["windows"] = windows
     evidence["workbench"] = json.loads(output("workbench.json").read_bytes())
     classic = json.loads(output("workbench-classic.json").read_bytes())
     if (type(classic.get("requests")) is not int or classic["requests"] < 2 or
@@ -355,6 +392,12 @@ def browser():
     return evidence
 
 
+def typography():
+    run(["python3", "-B", "build/check-typography.py", "--report", str(OUT / "typography.json")])
+    run(["python3", "-B", "build/check-results.py", "typography.json"])
+    return json.loads(output("typography.json").read_bytes())
+
+
 def workspace():
     run(["bash","build/check-workspace.sh"])
     names = ["lg.xml","docs.json","docs-tests.xml","docs-browser.xml","board.json"]
@@ -423,6 +466,7 @@ def frozen_evidence():
             "provider": "loopback only", "realProviderRequests": 0, "physicalAcceptance": "not run"}
 
 
+step("typography", typography)
 step("workbench-sources",lambda: python_suite("build/tests","workbench-sources.json"))
 step("m3-sources",lambda: python_suite("tests/m3","m3-sources.json"))
 step("host-build",build)

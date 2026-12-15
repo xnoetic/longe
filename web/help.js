@@ -214,17 +214,58 @@ reader.oncancel = event => {
 }
 const detail = mountHelpDetail(reader,showTopic)
 const cover = mountHelpCover(reader,detail,search)
+const helpNotice = byId('helpNotice')
+let standaloneHelp = false
+function setHelpNotice(text = '') {
+  if (!helpNotice) return
+  helpNotice.textContent = text
+  helpNotice.hidden = !text
+}
 byId('helpHome').onclick = () => {
   clearSearch()
   toggleMenu(false)
+  setHelpNotice()
   cover.show()
 }
-byId('openHelp').onclick = () => cover.show()
+byId('openHelp').onclick = () => { setHelpNotice(); cover.show() }
 byId('helpClose').onclick = () => reader.close()
+byId('helpDetach').onclick = () => {
+  setHelpNotice()
+  const topic = reader.dataset.view === 'intro' ? 'cover' :
+    (current?.id?.startsWith('guide') ? current.id.slice('guide'.length).toLowerCase() : 'start')
+  window.dispatchEvent(new CustomEvent('longe:detach-help', {
+    detail: { topic, gap: topic === 'lesson' || topic === 'terms' ? gap : null,
+      done(ok, message) {
+        if (ok) reader.close()
+        else setHelpNotice(message || '系统阻止了打开新窗口。你可以继续在当前窗口阅读帮助。')
+      } }
+  }))
+}
+window.addEventListener('longe:open-help', event => {
+  const { topic = 'cover', gap: nextGap, standalone = false } = event.detail || {}
+  standaloneHelp = !!standalone
+  reader.classList.toggle('detachedHelp', standaloneHelp)
+  setHelpNotice()
+  if (topic === 'cover') {
+    if (standaloneHelp) {
+      reader.dataset.view = 'intro'
+      if (!reader.open) reader.show()
+    } else cover.show()
+    return
+  }
+  if (standaloneHelp) {
+    if (!reader.open) reader.show()
+    detail.open(topic, undefined, nextGap ?? undefined)
+    return
+  }
+  detail.open(topic, byId('openHelp'), nextGap ?? undefined)
+})
 reader.onclose = () => {
   if (reader.open) return
+  setHelpNotice()
   clearSearch()
   toggleMenu(false)
+  if (standaloneHelp) return
   // The workspace can collapse the rail when the viewport narrows while reading.
   const trigger = byId('openHelp')
   const target = trigger.getClientRects().length ? trigger : byId('toggleNav')

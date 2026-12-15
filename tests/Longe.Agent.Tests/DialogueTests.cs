@@ -161,4 +161,39 @@ public sealed class DialogueTests
         Assert.Equal([Dialogue.Todo,Dialogue.Ask],Contracts.Tools(Stage.Answer,grant,dialogue:true));
         Assert.DoesNotContain(Dialogue.Ask,Contracts.Instruction(Stage.Answer,grant));
     }
+
+    [Fact]
+    public async Task S38_S39_DialogueHonorsChatOnlyDegradationAndTracksTodoResourceCompletion()
+    {
+        var chatOnly=new ChatOnlyDialogueModel();
+        await using (var t=new TestSession([chatOnly]))
+        {
+            t.Send("纯对话");
+            var end=await t.Wait();
+            Assert.Equal("completed",end.GetProperty("phase").GetString());
+            Assert.Empty(chatOnly.Seen.Single().Tools);
+        }
+
+        var todoModel=new Scripted(Use(Dialogue.Todo,List(("一步","completed"))),Say("完成"));
+        await using (var t=new TestSession([todoModel]))
+        {
+            t.Send("记录进度");
+            var end=await t.Wait();
+            Assert.Equal("completed",end.GetProperty("phase").GetString());
+            var toolRes=end.GetProperty("resources").EnumerateArray()
+                .Single(r=>r.GetProperty("kind").GetString()=="toolCall");
+            Assert.Equal("completed",toolRes.GetProperty("state").GetString());
+        }
+    }
+
+    private sealed class ChatOnlyDialogueModel : IModel
+    {
+        internal readonly List<Turn> Seen=[];
+        public ModelProfile Profile { get; }=new("practice","纯对话","local",false,65536,1024,SupportsTools:false,Dialogue:true);
+        public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+        {
+            Seen.Add(turn);
+            return Task.FromResult(new Completion("仅回复",[],new(1,1)));
+        }
+    }
 }

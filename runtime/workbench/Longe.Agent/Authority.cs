@@ -103,10 +103,10 @@ public sealed partial class AgentDesk
         if (action is "arm" or "check" or "settle")
         {
             // R-4. Do not replace another window's consent between requests or during approval.
-            if (active.Values.Any(job=>job.Model.Profile.External)) throw new DeskError("BUSY");
+            if (active.Values.Any(job=>job.Snapshot.External)) throw new DeskError("BUSY");
             return settings.Update(input);
         }
-        foreach (var job in active.Values.Where(x=>x.Model.Profile.External)) Cancel(job,"CREDENTIAL_CHANGED");
+        foreach (var job in active.Values.Where(x=>x.Snapshot.External)) Cancel(job,"CREDENTIAL_CHANGED");
         foreach (var view in access.Values.Where(x=>x.Grant.External))
         {
             view.Grant=AccessGrant.Empty(view.Grant.Workspace,view.Grant.Model);
@@ -195,14 +195,18 @@ public sealed partial class AgentDesk
         var s=log.Read(input.Session);
         Idle(s);
         var preferred=providers?.Default;
+        var editor=ReadEditor();
+        var grant=View(s).Grant;
+        var available=AllModels().Where(m=>s.Tutorial || m is not PracticeModel).ToArray();
         return new
         {
             s.Seq,s.Model,s.Effort,authorized=View(s).Grant.External,@default=preferred?.Id,defaultEffort=preferred?.ReasoningEffort,
             hasProviders=providers?.HasProviders ?? false,
-            models=AllModels().Where(m=>s.Tutorial || m is not PracticeModel).Select(DescribeRouteModel),
+            models=available.Select(DescribeRouteModel),
+            snapshots=available.Select(m=>ResolveSnapshot(m,grant,false,editor)),
             history=ContextView.Candidates(s),
-            kept=View(s).Grant.External ? History(s,View(s)).Select(h=>h.Seq) : null,
-            sources=View(s).Grant.Materials.Select(m=>m.Source)
+            kept=grant.External ? History(s,View(s)).Select(h=>h.Seq) : null,
+            sources=grant.Materials.Select(m=>m.Source)
         };
     }
 
@@ -267,13 +271,15 @@ public sealed partial class AgentDesk
         var grant=AccessGrant.Empty(s.Workspace,input.Model) with {External=input.External};
         var references=input.All ? ContextView.Candidates(s).Select(x=>x.Seq).ToArray() : input.References;
         var rows=input.All ? ContextView.Authorized(s,s.Seq,references) : ContextView.Select(s,input.References);
-        ValidateModel(model,grant,false,s.Id);
-        if (!model.Profile.SupportsTools) throw new DeskError("UNSUPPORTED");
+        var editor=ReadEditor();
+        var snapshot=ResolveSnapshot(model,grant,false,editor);
+        ValidateModel(model,snapshot,grant,false,s.Id);
         // A group is measured on its roomiest currently available source; the one a task starts on is checked again then.
         var trialModel=model is GroupModel bundle ?
             bundle.Active.Where(x=>providers?.BlockOf(x)==null).MaxBy(x=>x.Profile.Capacity) ??
             bundle.Active.MaxBy(x=>x.Profile.Capacity) ?? model : model;
-        var trial=new Job(s,Wire.Id(),grant,trialModel,s.Draft,false,"");
+        var trialSnapshot=ReferenceEquals(trialModel,model) ? snapshot : ResolveSnapshot(trialModel,grant,false,editor);
+        var trial=new Job(s,Wire.Id(),grant,trialModel,trialSnapshot,s.Draft,false,"");
         SetHistory(trial,rows);
         if (!Fits(trial,trial.NextTurn()))
         {
@@ -283,7 +289,8 @@ public sealed partial class AgentDesk
             catch (DeskError) { throw new DeskError("CAPACITY"); }
             if (!Fits(trial,trial.NextTurn())) throw new DeskError("CAPACITY");
         }
-        log.Append(s,new Note("route","已选用「"+model.Profile.Label+"」",Model:input.Model,References:references,Effort:effort));
+        log.Append(s,new Note("route","已选用「"+model.Profile.Label+"」",Model:input.Model,References:references,Effort:effort,
+            Generation:binding.Generation,Capability:snapshot.ToStamp()));
         // DSH selectModel: a confirmed provider model becomes the default offered to the next session.
         if (model is RouteModel or GroupModel)
         {
@@ -294,7 +301,7 @@ public sealed partial class AgentDesk
         view.Handoff=references;
         view.Grant=grant;
         view.Selection=null;
-        return new {s.Seq,grant.Revision};
+        return new {s.Seq,grant.Revision,snapshot=snapshot.ToStamp()};
     }
 
     private void Check(Job job,bool files=true)
@@ -303,7 +310,7 @@ public sealed partial class AgentDesk
         if (closed || job.Cancel.IsCancellationRequested || s.Task!=job.Id || !s.Busy || s.ReadOnly ||
             !active.TryGetValue(s.Id,out var current) || !ReferenceEquals(current,job))
             throw new OperationCanceledException();
-        if (s.Model!=job.Model.Selection || View(s).Grant.Revision!=job.Grant.Revision)
+        if (s.Model!=job.Selection || View(s).Grant.Revision!=job.Grant.Revision)
             throw new DeskError("REVOKED");
         if (job.Write && (ReadEditor() is not {State:"enabled"} editor || editor.Revision!=job.Editor))
             throw new DeskError("NO_EDITOR");
@@ -327,14 +334,15 @@ public sealed partial class AgentDesk
         var wait=job.Pending!;
         if (wait.Questions!=null) throw new DeskError("STALE");
         if (wait.Action is { } act)
-            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Model.Profile.Label,
+            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
                 sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
-                folder=job.Project!.Root};
+                folder=job.Project!.Root,provenance=wait.Provenance};
         var p=wait.Proposal;
         return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
-            model=job.Model.Profile.Label, sources=job.Grant.Materials.Select(m=>m.Source),
+            model=job.Snapshot.Label, sources=job.Grant.Materials.Select(m=>m.Source),
             target=job.Grant.Target!.Name,create=p!=null && !p.File.Exists,original=p?.Bytes.Original,
-            proposed=p?.Bytes.Proposed,bytes=p?.Bytes.Data.Length,fact=p?.Fact};
+            proposed=p?.Bytes.Proposed,bytes=p?.Bytes.Data.Length,fact=p?.Fact,
+            provenance=wait.Provenance};
     }
 
     // R-27. The signed page may carry an answer, because it only continues the conversation.
@@ -371,6 +379,22 @@ public sealed partial class AgentDesk
 
     private object Decide(ReviewInput input)
     {
+        var existing=log.Read(input.Session);
+        // #62. Idempotent replay of the exact same durable decision returns the original receipt
+        // with zero re-consumption; an opposite decision conflicts (STALE).
+        if (existing.Grants.TryGetValue(input.Decision,out var prior) && prior.TaskId==input.Task)
+        {
+            if (input.Revise!=null) throw new DeskError("STALE");
+            var outcome=HarnessDecisions.StepGrant(prior.State,
+                input.Approve ? GrantAction.Approve : GrantAction.Reject,true);
+            if (outcome.Kind==GrantOutcomeKind.Replayed)
+            {
+                var doc=prior.OperationId==null ? existing.Document :
+                    existing.OwnEvents.LastOrDefault(e=>e.Item.Document?.Id==prior.OperationId)?.Item.Document;
+                return new {existing.Seq,existing.Phase,document=doc,replayed=true,provenance=prior.Provenance};
+            }
+            throw new DeskError("STALE");
+        }
         var job=Waiting(input.Session,input.Task);
         var wait=job.Pending!;
         var s=job.Session;
@@ -381,34 +405,67 @@ public sealed partial class AgentDesk
         try
         {
             Check(job,false);
-            if (Now>=wait.Until) throw new DeskError("EXPIRED");
+            var expectedToolId=wait.Proposal!=null ? Contracts.Propose : wait.Action?.Tool ?? "plan_approval";
+            var expectedToolVersion=wait.Proposal!=null ? binding.EditorVersion : job.Snapshot.RuntimeVersion;
+            var expectedSchemaDigest=wait.Proposal!=null ? Contracts.ToolSchemaDigest(Contracts.Propose) :
+                wait.Action!=null ? Contracts.ToolSchemaDigest(wait.Action.Tool) : job.Snapshot.ToolCatalogDigest;
+            var provenance=wait.Provenance ?? throw new DeskError("STALE");
+            ApprovalVerifier.VerifyForExecution(binding,s,job.Grant,job.Snapshot,provenance,
+                expectedToolId,expectedToolVersion,expectedSchemaDigest,wait.Proposal,wait.Until,
+                Now,wait.State,input.Approve);
             if (advice!=null)
             {
                 Check(job);
+                wait.State=GrantState.Revoked;
                 Move(job,JobSignal.Resume,"revisePlan",advice);
                 wait.Answer.TrySetResult(new(Course.Revise,advice));
             }
             else if (wait.Action!=null)
             {
                 // R-22. A refusal is an answer to the agent, so the task goes on either way.
-                if (input.Approve) Check(job);
-                Move(job,JobSignal.Resume,input.Approve ? "actionApproved" : "actionDenied",
-                    (input.Approve ? "已批准：" : "已拒绝：")+wait.Text);
-                wait.Answer.TrySetResult(new(input.Approve ? Course.Approved : Course.Denied));
+                if (input.Approve)
+                {
+                    Check(job);
+                    var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
+                    if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
+                    if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    wait.State=consumed.State!.Value;
+                    Move(job,JobSignal.Resume,"actionApproved","已批准："+wait.Text,
+                        provenance:provenance with { Consumed=true });
+                    wait.Answer.TrySetResult(new(Course.Approved));
+                }
+                else
+                {
+                    var rejected=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
+                    if (rejected.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    wait.State=rejected.State!.Value;
+                    Move(job,JobSignal.Resume,"actionDenied","已拒绝："+wait.Text,provenance:provenance);
+                    wait.Answer.TrySetResult(new(Course.Denied));
+                }
             }
             else if (!input.Approve)
             {
+                var step=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
+                if (step.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                wait.State=step.State!.Value;
                 var rejected=wait.Proposal==null ? null :
                     DocumentService.Change(wait.Proposal.Fact,OperationCommand.Reject);
                 Move(job,JobSignal.Decline,"declined",wait.Proposal==null ? "未采纳计划。" : "已拒绝修改，文件未变。",
-                    document:rejected);
+                    document:rejected,provenance:provenance);
                 wait.Answer.TrySetResult(new(Course.End));
             }
             else if (wait.Proposal!=null)
             {
+                var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
+                if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
+                if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                wait.State=consumed.State!.Value;
+                var consumedProvenance=provenance with { Consumed=true };
                 var done=documents.Commit(binding,log,s,job.Grant,wait.Proposal);
                 View(s).Grant=job.Grant with {TargetId=null};
-                Move(job,JobSignal.Resume,"confirmed","已记录文档决定。");
+                Move(job,JobSignal.Resume,"confirmed","已记录文档决定。",provenance:consumedProvenance);
                 Move(job,JobSignal.Finish,"published","已写入 "+done.Target+"。可按操作号核对回执。");
                 wait.Answer.TrySetResult(new(Course.End));
             }
@@ -416,15 +473,23 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 job.Grant.Target!.Check();
-                Move(job,JobSignal.Resume,"approvedPlan","已接受计划，尚未批准写入。");
+                var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
+                if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
+                if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                wait.State=consumed.State!.Value;
+                var consumedProvenance=provenance with { Consumed=true };
+                Move(job,JobSignal.Resume,"approvedPlan","已接受计划，尚未批准写入。",provenance:consumedProvenance);
                 wait.Answer.TrySetResult(new(Course.Draft));
             }
-            return new {s.Seq,s.Phase,s.Document};
+            return new {s.Seq,s.Phase,s.Document,replayed=false,
+                provenance=s.Grants.GetValueOrDefault(wait.Id)?.Provenance};
         }
-        catch
+        catch (Exception ex)
         {
+            if (ex is DeskError { Code: "EXPIRED" }) wait.State=GrantState.Expired;
             wait.Answer.TrySetException(new DeskError(s.Document?.State==OperationState.Unknown ?
-                "RESULT_UNKNOWN" : "DECISION_FAILED"));
+                "RESULT_UNKNOWN" : ex is DeskError de ? de.Code : "DECISION_FAILED"));
             throw;
         }
         finally { job.Pending=null; }
@@ -450,6 +515,7 @@ public sealed partial class AgentDesk
         catch (Exception e) when (e is not OutOfMemoryException) { s.Broken=true; }
         finally
         {
+            if (job.Pending!=null) job.Pending.State=GrantState.Revoked;
             job.Pending?.Answer.TrySetCanceled();
             job.Pending=null;
             job.Cleanup=job.Cancel.CancelAsync();

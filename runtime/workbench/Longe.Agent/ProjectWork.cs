@@ -85,10 +85,10 @@ public sealed partial class AgentDesk
             Check(job);
             foreach (var (call,key) in calls)
             {
-                log.Append(job.Session,new Note("tool",ProjectTools.Describe(call),job.Id,Step:key,Code:call.Name));
+                log.Append(job.Session,new Note("tool",ProjectTools.Describe(call),job.Id,Step:key,Code:call.Name,Generation:binding.Generation));
                 job.PendingTools.Add(key);
             }
-            foreach (var (_,key) in readers) log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key));
+            foreach (var (_,key) in readers) log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
         }
         project.Check();
         var token=job.Cancel.Token;
@@ -115,7 +115,7 @@ public sealed partial class AgentDesk
     private void Finish(Job job,ToolCall call,string key,ToolOutcome outcome,string? detail)
     {
         if (!job.PendingTools.Remove(key)) throw new DeskError("CALL_MISMATCH");
-        log.Append(job.Session,new Note("toolResult",outcome.Brief,job.Id,Step:key,Code:outcome.Failed ? "TOOL_FAILED" : null));
+        log.Append(job.Session,new Note("toolResult",outcome.Brief,job.Id,Step:key,Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation));
         Keep(job,key,detail);
         job.Messages.Add(new("tool",outcome.Text,Correlation:call.Id));
     }
@@ -139,8 +139,12 @@ public sealed partial class AgentDesk
                 Check(job);
                 var until=Now+Dialogue.Patience;
                 // The identity covers the exact change, the version it replaces and this grant.
-                decision=new(Wire.Digest(new {job.Id,key,action,job.Grant.Revision,until}),"action",action.Subject,null,until,Action:action);
-                Move(job,JobSignal.Prompt,"actionReview",action.Subject);
+                var grantId=Wire.Digest(new {job.Id,key,action,job.Grant.Revision,until});
+                var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
+                    job.Snapshot,grantId,action.Tool,job.Step,call.Id,null,action.Tool,
+                    job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(action.Tool),null,until);
+                decision=new(grantId,"action",action.Subject,null,until,provenance:provenance,action:action);
+                Move(job,JobSignal.Prompt,"actionReview",action.Subject,provenance:provenance);
                 job.Pending=decision;
             }
             var outcome=await decision.Answer.Task.WaitAsync(decision.Until-Now,time,token).ConfigureAwait(false);
@@ -155,7 +159,7 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 project.Check();
-                log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key));
+                log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
                 effect();
             }
         },token);

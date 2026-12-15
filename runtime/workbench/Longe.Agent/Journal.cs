@@ -138,6 +138,11 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
         if (id==source.Id || source.ReadOnly || source.Archived || source.Seq!=Read(source.Id).Seq ||
             through<2 || through>source.Seq || !Conversation.Ended(source.Events[(int)through-1]))
             throw new DeskError("STALE");
+        // #60 Invariant 10: never fork across an unclosed tool call pair.
+        var prefixTools=source.Events.Take((int)through)
+            .Where(e=>e.Item.Kind is "tool" or "toolResult" or "toolInterrupted")
+            .Select(e=>(e.Item.Step,e.Item.Kind=="tool"));
+        if (!ContextView.Balanced(prefixTools)) throw new DeskError("TOOL_OPEN");
         if (LocalPathProbe.InspectKind(FileAt(id))!=null || LocalPathProbe.InspectKind(HeadAt(id))!=null)
             throw new DeskError("CONFLICT");
         var revoked=Math.Max(source.Origin?.RedactedThrough ?? 0,
@@ -157,7 +162,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
                 "draft" or "voided" or "pin" or "unpin" or "rename" or "archive" or "restore"
                     or "feedback" or "rating" or "projectName" or "group" or "ungroup"
                     or "read" or "unread"=>new Note("omitted"),
-                _=>e.Item with {Request=null,Fingerprint=null,DraftVersion=null}
+                _=>e.Item with {Request=null,Fingerprint=null,DraftVersion=null,Provenance=null}
             };
             var entry=e with {Item=note};
             var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,id,child.Head,entry),Wire.Json);
@@ -180,6 +185,8 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
         if (session.ReadOnly) throw new DeskError("READ_ONLY");
         var path=FileAt(session.Id);
         var entry=new Entry(session.Seq+1,clock.GetUtcNow(),item);
+        // #60: Validate state transition BEFORE writing to disk so a rejected note never bricks the log.
+        session.Validate(entry);
         var payload=JsonSerializer.SerializeToUtf8Bytes(new Envelope(1,identity,session.Id,session.Head,entry),Wire.Json);
         var hash=Wire.Hash(payload);
         var frame=Wire.Utf8.GetBytes(Wire.Text(new Frame(hash,payload))+"\n");
@@ -262,7 +269,10 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
                     {
                         e.Seq,e.Time,e.Item.Kind,e.Item.Task,e.Item.Request,e.Item.Phase,e.Item.Model,
                         e.Item.Text,e.Item.Code,e.Item.Sources,e.Item.Usage,e.Item.Document,e.Item.References,e.Item.Step,
-                        e.Item.Options,e.Item.Timing,e.Item.Skill,e.Item.Method,e.Item.Finding
+                        e.Item.Options,e.Item.Timing,e.Item.Skill,e.Item.Method,e.Item.Finding,
+                        e.Item.Todos,e.Item.Questions,
+                        e.Item.Generation,e.Item.Capability,e.Item.Provenance,
+                        e.Item.Artifacts,e.Item.Checkpoint
                     })
                 };
                 var data=Wire.Text(projection);

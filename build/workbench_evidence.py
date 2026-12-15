@@ -91,7 +91,8 @@ def labels(host, agent, browser):
 
 def reports(output, include_upstream):
     files = ["host.trx", "workbench.trx", "model.trx", "workbench-sources.json", "entry.json", "browser.xml",
-             "loopback.xml", "help-detail.xml", "workbench-classic.json", "workbench.json", "workbench-stream.json", "workbench-void.json",
+             "loopback.xml", "help-detail.xml", "windows.xml", "windows.json",
+             "workbench-classic.json", "workbench.json", "workbench-stream.json", "workbench-void.json",
              "workbench-competition.json", "workbench-revocation.json", "workbench-cycles.json",
              "dsh-harness.xml", "cordis.json", "cordis-lean.json"]
     if include_upstream:

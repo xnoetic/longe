@@ -7,22 +7,23 @@
 }
 .ownerSheet[open] {display:flex;flex-direction:column}
 .ownerSheet .ownerBar {justify-content:space-between;flex:none;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--card,var(--paper))}
-.ownerSheet .ownerBar small {display:block;font-size:var(--small);color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:2px}
-.ownerSheet h2 {font-size:1.125rem;font-weight:var(--strong);letter-spacing:-.015em}
-.ownerSheet h3 {font-size:.9375rem;font-weight:var(--strong);line-height:1.5}
+.ownerBarActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ownerSheet .ownerBar small {display:block;font-size:var(--text-xs);color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:2px}
+.ownerSheet h2 {font-size:var(--text-lg);font-weight:var(--weight-semibold);letter-spacing:0}
+.ownerSheet h3 {font-size:var(--text-md);font-weight:var(--weight-semibold);line-height:var(--leading-tight)}
 .ownerBody {min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px;padding:20px 24px 24px}
 .ownerBody>* {flex:none;min-width:0}
-.ownerBody p,.ownerItem {font-size:var(--label);overflow-wrap:anywhere}
+.ownerBody p,.ownerItem {font-size:var(--text-base);overflow-wrap:anywhere}
 .ownerItem {display:grid;grid-template-columns:minmax(76px,24%) 1fr;gap:8px;padding:4px 0;font-variant-numeric:tabular-nums}
 .ownerItem span {color:var(--muted)}
-.ownerItem strong {font-weight:var(--medium);min-width:0;overflow-wrap:anywhere;color:var(--ink)}
-.ownerBody code {display:block;font-size:.75rem;white-space:normal;word-break:break-all}
+.ownerItem strong {font-weight:var(--weight-medium);min-width:0;overflow-wrap:anywhere;color:var(--ink)}
+.ownerBody code {display:block;font-size:var(--text-xs);white-space:normal;word-break:break-all}
 .ownerBody details {margin:0}
-.ownerField {display:flex;flex-direction:column;gap:8px;font-size:var(--label);font-weight:var(--medium)}
+.ownerField {display:flex;flex-direction:column;gap:8px;font-size:var(--text-base);font-weight:var(--weight-medium)}
 .ownerBody section {border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px 16px;background:var(--paper);display:flex;flex-direction:column;gap:8px}
 .ownerLines {max-height:240px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:var(--r);padding:4px 12px;background:var(--card,var(--paper))}
 .ownerLines .uiCheck:hover {background:var(--soft);border-radius:6px}
-.ownerSheet pre {font-family:inherit;font-size:.9375rem;line-height:1.75;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;margin:0}
+.ownerSheet pre {font-family:inherit;font-size:var(--text-base);line-height:var(--leading-reading);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;margin:0}
 .ownerSheet .before {background:var(--diff-before,#fbf1ef);border-color:color-mix(in srgb,var(--red) 22%,var(--line))}
 .ownerSheet .after {background:var(--diff-after,#edf7f0);border-color:color-mix(in srgb,var(--green) 24%,var(--line))}
 .ownerDiff {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(248px,100%),1fr));gap:12px}
@@ -32,7 +33,7 @@
 .ownerSheet .ownerActions .remove {margin-right:auto}
 .ownerSheet .primary {background:var(--green);color:var(--paper);box-shadow:inset 0 1px 0 rgb(255 255 255 / 14%),0 1px 2px rgb(24 22 18 / 10%)}
 .ownerSheet .primary:not(:disabled):hover {background:var(--green-hover,#0f5430);color:var(--paper)}
-.ownerSheet .ownerProblem {color:var(--red);padding:12px 24px;background:var(--rose);border-bottom:1px solid color-mix(in srgb,var(--red) 18%,transparent);font-size:var(--label);overflow-wrap:anywhere}
+.ownerSheet .ownerProblem {color:var(--red);padding:12px 24px;background:var(--rose);border-bottom:1px solid color-mix(in srgb,var(--red) 18%,transparent);font-size:var(--text-base);overflow-wrap:anywhere}
 .ownerSheet[aria-busy=true] :is(.ownerBody,.ownerActions) {opacity:.75;pointer-events:none}
 @container (max-width:545px) {
   #addActions:has(#bundled:not([hidden])) {grid-column:1/-1;justify-content:flex-end}
@@ -41,12 +42,12 @@
   .ownerSheet .ownerBar,.ownerSheet .ownerActions {padding:12px 16px}
   .ownerBody {padding:16px}
   .ownerSheet .ownerActions button {padding-inline:12px}
-  .ownerSheet .ownerBar small {font-size:var(--small)}
+  .ownerSheet .ownerBar small {font-size:var(--text-xs)}
 }
 .ownerChoices {display:grid;gap:8px;margin:4px 0 12px}
 .ownerChoices label {display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:9px;cursor:pointer}
 .ownerChoices label:has(:checked) {border-color:var(--red)}
 .ownerChoices input {margin:4px 0 0;flex:none;width:auto;min-height:0}
-.ownerChoices small {display:block;color:var(--muted);line-height:1.5;margin-top:2px}
+.ownerChoices small {display:block;color:var(--muted);line-height:var(--leading-ui);margin-top:2px}
 .ownerChoices input {appearance:none;width:16px;height:16px;border:1.5px solid var(--muted);border-radius:50%}
 .ownerChoices input:checked {border:5px solid var(--red)}

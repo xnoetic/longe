@@ -49,6 +49,7 @@ export function createLayout(onSide,onPages) {
   // S-7. Never leave part of a tab (or its close button) outside the strip.
   // The separate page list always contains every document, in opening order.
   function measureTabs() {
+    if (root.classList.contains('detachedWindow')) return
     const tabs = [...opened.children]
     if (!tabs.length || !opened.clientWidth) {
       bar.classList.remove('overflow')
@@ -113,6 +114,7 @@ export function createLayout(onSide,onPages) {
     if (!start && parent.lastElementChild!==button) parent.append(button)
   }
   function arrange() {
+    if (root.classList.contains('detachedWindow')) return
     const width = document.documentElement.clientWidth, height = window.innerHeight
     stack = width < 760
     const shown = side && !focus
@@ -283,7 +285,7 @@ export function createLayout(onSide,onPages) {
     menu.addEventListener('toggle',placeMenu)
   }
   document.addEventListener('keydown',e => {
-    if (byId('helpReader').open || byId('seasonDial')?.open) return
+    if (root.classList.contains('detachedWindow') || byId('helpReader').open || byId('seasonDial')?.open) return
     if (drawer && e.key==='Tab') {
       const items = [...rail.querySelectorAll('button:enabled,input:enabled')].filter(b=>b.getClientRects().length)
       const first = items[0], last = items.at(-1)

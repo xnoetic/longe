@@ -6,7 +6,8 @@ namespace Longe.Agent;
 // handles, mutable routes, credentials, or callbacks to the host cross this interface.
 internal enum Stage { Answer, Plan, Propose }
 internal sealed record ModelProfile(string Id,string Label,string Destination,bool External,int Capacity,
-    int Reserve,bool SupportsTools=true,int MaxInput=96*1024,bool Dialogue=false);
+    int Reserve,bool SupportsTools=true,int MaxInput=96*1024,bool Dialogue=false,
+    ModelCapabilities? Capabilities=null);
 internal sealed record ToolCall(string Id,string Name,string Arguments);
 internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,string? Correlation=null,
     [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
@@ -52,6 +53,11 @@ internal static class Contracts
         ..dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
         ..project?.Offered ?? []
     ];
+
+    // #62, #63. Canonical digest over the exact serialized tool schemas available to a turn or tool.
+    internal static string ToolSchemaDigest(string toolName) => Wire.Digest(GoModel.Tool(toolName));
+    internal static string ToolCatalogDigest(string[] tools) =>
+        Wire.Digest(tools.Order(StringComparer.Ordinal).Select(GoModel.Tool).ToArray());
 
     internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null,
         bool dialogue=false,ProjectTools? project=null)
