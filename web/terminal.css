@@ -39,7 +39,7 @@
 .terminalStart p { max-width:62ch }
 .terminalFolder { display:flex;flex-wrap:wrap;gap:8px;width:100%;max-width:760px }
 .terminalFolder input { flex:1 1 220px }
-.terminalStart :is(input,select) { background:var(--paper);border:1px solid var(--control);border-radius:var(--r);min-height:40px;padding:0 12px;color:var(--ink);font-family:inherit;font-size:var(--text-sm);max-width:100% }
+.terminalStart :is(input,select),.suggestModel { background:var(--paper);border:1px solid var(--control);border-radius:var(--r);min-height:40px;padding:0 12px;color:var(--ink);font-family:inherit;font-size:var(--text-sm);max-width:100% }
 .terminalStart button { min-height:40px }
 #terminalAssist { position:fixed;inset:auto 14px 14px auto;margin:0;width:min(360px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;padding:16px;border:0;border-radius:12px;background:var(--paper);color:var(--ink);box-shadow:var(--pop) }
 #terminalAssist:popover-open { display:flex;flex-direction:column;gap:12px }

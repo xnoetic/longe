@@ -19,6 +19,96 @@ public sealed class ShellCompletionTests
         return (t,secrets);
     }
 
+    // S-48. The same profile opened by the next Host process.
+    private static async Task Restart(TestSession t,ConcurrentDictionary<string,FixtureSecret> secrets,DeskBinding? app=null)
+    {
+        await t.Desk.DisposeAsync();
+        t.Desk=new AgentDesk(app ?? t.App,[new PracticeModel()],
+            directory:new ProviderHub(app ?? t.App,route=>secrets.GetOrAdd(route,_=>new FixtureSecret())));
+    }
+    private static string Record(TestSession t)=>Path.Combine(t.Store,"connection","shell-completion.json");
+    private static void SaveProvider(TestSession t,string address)=>t.Call("provider",new {action="save",route="acme",
+        profile=new {kind="openai-compatible",baseURL=address,models=new object[]{new {id="m1"},new {id="m2"}}}},true);
+
+    [Fact]
+    public async Task S48_AConsentSurvivesARestartWithoutKeepingLinesOrKeys()
+    {
+        await using var endpoint=new ProviderTests.Endpoint();
+        var (t,secrets)=await Start(endpoint.Base);
+        await using var owned=t;
+        t.Call("provider",new {action="key",route="acme",secret="local-only-key"},true);
+        var old=Enable(t);
+        await t.Desk.SuggestAsync(old,"git st",default);
+        var kept=File.ReadAllText(Record(t));
+        Assert.DoesNotContain("git st",kept);
+        Assert.DoesNotContain("local-only-key",kept);
+        // D-35. The offered list of models is not where requests go.
+        t.Call("provider",new {action="models",route="acme",models=new[]{"m1","m2"}},true);
+        await Restart(t,secrets);
+        Assert.Single(endpoint.Seen);
+        var state=t.Call("suggest",new {action="state"},true);
+        Assert.True(state.GetProperty("enabled").GetBoolean());
+        Assert.Contains(endpoint.Base.ToString(),state.GetProperty("destination").GetString());
+        await Assert.ThrowsAsync<DeskError>(()=>t.Desk.SuggestAsync(old,"git st",default));
+        Assert.Equal("来自提供方",await t.Desk.SuggestAsync(state.GetProperty("grant").GetString()!,"git st",default));
+        Assert.Equal(2,endpoint.Seen.Count);
+    }
+
+    [Theory]
+    [InlineData("off",false)]
+    [InlineData("key",false)]
+    [InlineData("clearKey",false)]
+    [InlineData("address",false)]
+    [InlineData("suspend",false)]
+    [InlineData("model",false)]
+    [InlineData("remove",false)]
+    [InlineData("generation",true)]
+    [InlineData("package",true)]
+    [InlineData("damaged",true)]
+    [InlineData("forged",true)]
+    public async Task S48_AChangeEndsTheConsentForTheNextRunToo(string change,bool lapsed)
+    {
+        await using var endpoint=new ProviderTests.Endpoint();
+        var (t,secrets)=await Start(endpoint.Base);
+        await using var owned=t;
+        Enable(t);
+        var app=t.App;
+        switch (change)
+        {
+            case "off": t.Call("suggest",new {action="disable"},true); break;
+            case "key": t.Call("provider",new {action="key",route="acme",secret="another-key"},true); break;
+            case "clearKey": t.Call("provider",new {action="clearKey",route="acme"},true); break;
+            case "address":
+                // Changed and changed back is still a change.
+                SaveProvider(t,"http://127.0.0.1:9/v1");
+                SaveProvider(t,endpoint.Base+"v1");
+                break;
+            case "suspend":
+                t.Call("provider",new {action="suspend",route="acme",enabled=false},true);
+                t.Call("provider",new {action="suspend",route="acme",enabled=true},true);
+                break;
+            case "model":
+                t.Call("provider",new {action="models",route="acme",models=new[]{"m2"}},true);
+                t.Call("provider",new {action="models",route="acme",models=new[]{"m1","m2"}},true);
+                break;
+            case "remove":
+                t.Call("provider",new {action="remove",route="acme"},true);
+                SaveProvider(t,endpoint.Base+"v1");
+                break;
+            case "generation": app=app with {Generation=2}; break;
+            case "package": app=app with {PackageHash="another"}; break;
+            case "damaged": File.WriteAllText(Record(t),"{"); break;
+            case "forged": File.WriteAllText(Record(t),File.ReadAllText(Record(t)).Replace("127.0.0.1","127.0.0.2")); break;
+        }
+        await Restart(t,secrets,app);
+        var state=t.Call("suggest",new {action="state"},true);
+        Assert.False(state.GetProperty("enabled").GetBoolean());
+        // Only a consent the user did not end in view is explained.
+        Assert.Equal(lapsed,state.TryGetProperty("issue",out var _));
+        Assert.False(File.Exists(Record(t)));
+        Assert.Empty(endpoint.Seen);
+    }
+
     private static JsonElement Offer(TestSession t)=>
         t.Call("suggest",new {action="offer"},true).GetProperty("models").EnumerateArray().Single();
     private static string Enable(TestSession t)=>t.Call("suggest",new {action="enable",model="acme/m1",

@@ -3272,8 +3272,9 @@ test('S-45 S-46 S-49 / real shells in the project folder, kept across a reload a
 
 test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only after its destination is confirmed',
   {timeout:150000},async t=>{
-  const {launch,errors,outside,temp}=await entry(t,shellHome(t))
-  const page=await launch(),desk=await openApp(page),panel=dock(page),owner=dialog(page)
+  const {launch,down,errors,outside,temp}=await entry(t,shellHome(t))
+  let page=await launch(),panel=dock(page)
+  const desk=await openApp(page),owner=dialog(page)
   const model=await loopbackModel(t)
   await checkGeometry(page,1360,820)
   const folder=join(temp,'补全样例')
@@ -3375,6 +3376,32 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   await shot(page,'terminal-dark')
   await clear()
   await page.locator('#theme').click()
+  // A restart asks nothing again: the same destination is shown, then used.
+  const asked=model.lines.length
+  await page.close()
+  down()
+  page=await launch()
+  panel=dock(page)
+  await checkGeometry(page,1360,820)
+  await openApp(page)
+  await page.locator('#openTerminal').click()
+  await panel.getByText(/模型补全发往 回环/).waitFor()
+  assert.equal(await dialog(page).count(),0)
+  assert.equal(model.lines.length,asked)
+  const start=panel.getByText('在哪个文件夹打开终端？')
+  await start.or(panel.locator('.terminalTab')).first().waitFor()
+  if(await start.isVisible()){
+    await panel.getByRole('textbox').first().fill(folder)
+    await button(panel,'打开终端').click()
+  }
+  await panel.locator('.terminalTab').waitFor()
+  await sees(page,/^>/)
+  await area().focus()
+  await type('zz-none -s')
+  await sees(page,'> zz-none -s --from-model')
+  assert.match(JSON.parse(model.lines.at(-1)).messages[0].content,/\n\$ zz-none -s$/)
+  await shot(page,'terminal-restarted')
+  await clear()
   // Stopping the workbench withdraws the consent. The shell itself keeps running.
   await management(page)
   await button(row(page),'管理'+appName).click()

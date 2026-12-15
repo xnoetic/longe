@@ -300,6 +300,10 @@ export function createTerminals({api,stream,project,pick,node,button,icon,namedI
   async function ready() {
     info=await api('terminal')
     assist=info.assist
+    // R-23. A consent given before a restart. The Host answers once per run; it stays visible here.
+    const current=project()
+    if(current)await api('terminal/model',{action:'resume',key:current.key,generation:current.generation,token:current.token})
+      .then(value=>{assist=value}).catch(()=>{})
     follow()
     for(let i=0;!told&&i<100&&!ended;i++)await new Promise(done=>setTimeout(done,50))
     if(!client)throw {code:'OFFLINE'}
@@ -494,7 +498,7 @@ export function createTerminals({api,stream,project,pick,node,button,icon,namedI
     if(!offer.models.length)
       body.append(node('p','还没有可用的模型。请先在会话的「模型」里添加提供方并保存密钥。'))
     else {
-      const box=node('label','用于补全的模型','ownerField'),picker=node('select')
+      const box=node('label','用于补全的模型','ownerField'),picker=node('select',null,'suggestModel')
       picker.setAttribute('aria-label','用于补全的模型')
       for(const item of offer.models)picker.add(new Option(item.label+(item.key==='missing'?'（未保存密钥）':''),item.id))
       if(offer.models.some(m=>m.id===offer.default))picker.value=offer.default
@@ -523,7 +527,7 @@ export function createTerminals({api,stream,project,pick,node,button,icon,namedI
       body.append(box,where,
         node('p','历史、命令和路径都没有建议时，你停下键入，正在输入的这一行就会发送。发送后无法收回。'),
         node('p','这一行里如果写着密码或密钥，也会一起发送。终端的输出、目录和历史不发送，命令要求输入密码时不发送。'),
-        node('p','对所有终端标签生效，与会话的模型授权无关。关闭它、停用工作台或退出 Longe 后停止，下次启动须重新确认。'))
+        node('p','对所有终端标签生效，与会话的模型授权无关。确认后一直开启，重启 Longe 也不变。你关闭它，或者提供方、密钥、工作台有改动时才停止。'))
       foot.append(agree)
     }
     sheet.append(bar,body,problem,foot)
