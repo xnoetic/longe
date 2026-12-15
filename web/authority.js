@@ -305,8 +305,19 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
           info('候选 SHA-256',data.fact.after),info('操作号',data.fact.id),info('审批指纹',data.decision)))
     }
     rows.push(details('材料来源',...facts(data.sources)),node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。'))
+    // S-39. Advice keeps the task planning. It accepts nothing.
+    const advice=plan&&field('修改意见','例如 先补上例子，再写规则','textarea')
+    if(advice){
+      advice.item.maxLength=4000
+      rows.push(advice.box)
+    }
     page(plan?'核对计划':data.create?'核对新文档':'核对文档修改',rows,[
       commit(plan?'拒绝计划':'拒绝修改','decide',decide(false),'secondary'),
+      plan&&commit('按意见修改','decide',()=>{
+        const revise=advice.item.value.trim()
+        if(!revise){advice.item.focus();throw {code:'BAD_INPUT'}}
+        return {...decide(false),revise}
+      },'secondary'),
       commit(plan?'接受计划':'批准写入','decide',decide(true))
     ])
   }

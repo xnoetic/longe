@@ -291,6 +291,7 @@ function inspectRow(row){
       if(state.sources.some(m=>m.id===id))summary.push(button('查看已授权的原文',()=>present('material',id),'outline'))
       else summary.push(node('p','仅保留材料来源和版本。原文需要重新选择。','secondary'))
     }
+    if(row.name==='update_todos')summary.unshift(todoLines(row.params.items))
     if(row.document)summary.push(pair('操作号',row.document.id),pair('字节格式',row.document.format))
   }else if(row.kind==='system'){
     summary.push(node('pre',row.instruction))

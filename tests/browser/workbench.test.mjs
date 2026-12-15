@@ -63,6 +63,17 @@ async function loopbackModel(t){
       const part=value=>res.write('data: '+JSON.stringify(value)+'\n\n')
       const last=JSON.parse(body||'{}').messages?.at(-1)?.content||''
       res.writeHead(200,{'content-type':'text/event-stream'})
+      const messages=JSON.parse(body||'{}').messages||[],asked=messages.findLastIndex(m=>m.role==='user')
+      if(String(messages[asked]?.content).includes('分步')&&messages.length-asked<5){
+        // Two steps with tools: a to-do list, then a question. The answer ends the task.
+        const [name,args]=messages.length-asked===1?['update_todos',{items:[{text:'核对收件人',status:'in_progress'},
+          {text:'写成通知',status:'pending'}]}]:['ask_user',{questions:[{question:'这份通知发给谁？',options:[
+            {label:'全体成员',detail:'每个人都会收到'},{label:'各组负责人'}]},{question:'还有什么必须写上？'}]}]
+        part({choices:[{index:0,delta:{tool_calls:[{index:0,id:'call_'+messages.length,type:'function',
+          function:{name,arguments:JSON.stringify(args)}}]}}]})
+        part({choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:20,completion_tokens:4}})
+        return res.end('data: [DONE]\n\n')
+      }
       part({choices:[{index:0,delta:{content:'已记下。'}}]})
       const finish=()=>{
         held.delete(finish)
@@ -754,6 +765,16 @@ test('S-2 S-4 S-13 S-17 / exercise setup, zero gap, missing decision, lost ackno
   await desk.locator('#send').click()
   await button(desk,'核对原请求').click()
   await accepted
+  await button(desk,'查看计划').click()
+  // S-39. Advice is a new round of planning, so the plan has to be confirmed again.
+  await button(owner,'按意见修改').click()
+  await owner.getByRole('alert').waitFor()
+  await owner.getByLabel('修改意见',{exact:true}).fill('先列出决议编号')
+  await button(owner,'按意见修改').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('[data-kind=revisePlan]').filter({hasText:'先列出决议编号'}).waitFor()
+  await desk.locator('[data-kind=plan]').nth(1).waitFor()
+  assert.equal(await desk.locator('[data-kind=approvedPlan]').count(),0)
   await button(desk,'查看计划').click()
   await button(owner,'接受计划').click()
   await button(desk,'审阅文档').waitFor()
@@ -1846,6 +1867,47 @@ test('D-33 / only sent conversations are listed, with the classic quota, order, 
   await fresh.locator('#projects .projectAdd').press('Enter')
   await next.locator('#toast').filter({hasText:'已找回'}).waitFor()
   assert.equal(await next.locator('#input').inputValue(),'先放在这里的草稿')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+test('S-37 S-38 / a running task shows its to-do list, asks and continues with the answer',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  await say(page,'分步写一份通知',false)
+  const ask=desk.locator('#ask'),send=button(ask,'回答并继续')
+  await ask.getByText('这份通知发给谁？').waitFor()
+  await desk.locator('#todoCount').filter({hasText:'待办 0/2'}).waitFor()
+  await desk.locator('#todoNow').filter({hasText:'核对收件人'}).waitFor()
+  await page.locator('#projects .sessionRow').getByText('等你回答').waitFor()
+  // No approval is offered for a question, and an incomplete answer cannot be sent.
+  assert.equal(await desk.locator('#confirm').isVisible(),false)
+  assert.equal(await send.isDisabled(),true)
+  await ask.getByText('各组负责人').click()
+  assert.equal(await send.isDisabled(),true)
+  await ask.locator('textarea').nth(1).fill('写上集合时间')
+  await desk.locator('#todos summary').click()
+  await shot(page,'question')
+  await checkGeometry(page,702,587)
+  assert.equal(await send.isVisible(),true)
+  // The way to stop the task stays inside the window beside an open question.
+  assert.equal(await desk.locator('#stop').evaluate(b=>b.getBoundingClientRect().bottom<=innerHeight),true)
+  await shot(page,'question-702')
+  await checkGeometry(page,390,844)
+  assert.equal(await desk.locator('body').evaluate(b=>b.scrollWidth<=b.clientWidth),true)
+  await shot(page,'question-390')
+  await checkGeometry(page,1360,820)
+  await send.click()
+  await desk.locator('[data-kind=answered]').filter({hasText:'各组负责人'}).waitFor()
+  await desk.locator('#stop').waitFor({state:'hidden'})
+  assert.equal(await ask.isVisible(),false)
+  assert.equal(await desk.locator('[data-kind=answer]').count(),1)
+  // The unfinished list says so instead of pretending the work is complete.
+  await desk.locator('#todoNow').filter({hasText:'仍有未完成的项'}).waitFor()
+  await shot(page,'question-answered')
   assert.deepEqual([errors,outside],[[],[]])
 })
 

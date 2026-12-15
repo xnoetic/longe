@@ -12,7 +12,7 @@ internal sealed record DraftInput(string Session,long Version,string Text);
 internal sealed record Submission(string Session,string Request,long Expected,long DraftVersion,string Revision,
     string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null);
 internal sealed record StopInput(string Session,string Task);
-internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve);
+internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null);
 internal sealed record EditorInput(string Action,string? Revision=null);
 internal sealed record RouteInput(string Session,long Expected,string Model,long[] References,bool External,
     string? ReasoningEffort=null,bool SetReasoningEffort=false);
@@ -104,6 +104,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"lookup")=>Lookup(input.Input<RequestRef>()),
                     (false,"submit" or "void")=>Submit(input.Input<Submission>(),operation=="void"),
                     (false,"stop")=>Stop(input.Input<StopInput>()),
+                    (false,"answer")=>Answer(input.Input<AnswerInput>()),
                     (false,"compress")=>Compress(input.Input<SessionVersion>()),
                     (false,"reconcile")=>Reconcile(input.Input<SessionVersion>()),
                     (true,"review")=>Review(input.Input<StopInput>()),
@@ -226,10 +227,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
             capacity=model?.Capacity,reserve=model?.Reserve,
             s.Torn,s.Task,phase=orphan ? JobState.Interrupted : s.Phase,orphan,
             document=orphan ? s.RecoveredDocument() : s.Document,unresolved,
-            busy=job!=null,pending=job?.Pending?.Kind,stream=job?.Visible.ToString() ?? "",attempt=job?.Step,
+            busy=job!=null,pending=job?.Pending?.Kind,
+            ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,questions} : null,
+            stream=job?.Visible.ToString() ?? "",attempt=job?.Step,
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
             // S-17. Same schema as the actual wire serializer. No raw messages or tool arguments.
-            toolSchemas=input.After==0 ? new[]{GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),GoModel.Tool(Contracts.Propose)} : null,
+            toolSchemas=input.After==0 ? new[]{GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),GoModel.Tool(Contracts.Propose),
+                GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask)} : null,
             sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
             editor=editor.State,canWrite=live && editor.State=="enabled" && grant.TargetId!=null,
             history=history.Where(e=>e.Item.Kind is not ("draft" or "omitted")),through=history.LastOrDefault()?.Seq ?? input.After,

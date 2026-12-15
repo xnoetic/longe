@@ -94,7 +94,8 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     string? Code=null, DocumentFact? Document=null, string? Step=null, Usage? Usage=null,
     SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null,
     RequestInfo? Options=null, RequestTime? Timing=null, Branch? Origin=null, ProjectRelation[]? Links=null,
-    SkillStamp? Skill=null, MethodStamp? Method=null, MethodFact? Finding=null);
+    SkillStamp? Skill=null, MethodStamp? Method=null, MethodFact? Finding=null,
+    TodoItem[]? Todos=null, AskItem[]? Questions=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.

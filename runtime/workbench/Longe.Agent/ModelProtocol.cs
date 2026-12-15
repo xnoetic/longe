@@ -6,7 +6,7 @@ namespace Longe.Agent;
 // handles, mutable routes, credentials, or callbacks to the host cross this interface.
 internal enum Stage { Answer, Plan, Propose }
 internal sealed record ModelProfile(string Id,string Label,string Destination,bool External,int Capacity,
-    int Reserve,bool SupportsTools=true,int MaxInput=96*1024);
+    int Reserve,bool SupportsTools=true,int MaxInput=96*1024,bool Dialogue=false);
 internal sealed record ToolCall(string Id,string Name,string Arguments);
 internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,string? Correlation=null,
     [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
@@ -42,13 +42,15 @@ internal static class Contracts
         +"缺关键证据或生效依据冲突时以「需要确认」开头向用户提问。不能声称文件已写入。";
 
     // R-18. The kernel tool exists only for a request that chose 六辔 and has selected materials.
-    internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null)=>[
+    internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false)=>[
         ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
         ..method!=null && grant.Materials.Any(m=>!m.Source.Instruction) ? new[]{Graph} : Array.Empty<string>(),
-        ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>()
+        ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
+        ..dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>()
     ];
 
-    internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null)
+    internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null,
+        bool dialogue=false)
     {
         var mode=stage switch
         {
@@ -61,7 +63,7 @@ internal static class Contracts
         return Policy+"\n"+mode+(grant.Materials.Length==0 ? "" :
             "\n请使用 read_material 获取相应编号的资料。资料索引 "+Wire.Text(refs))+
             (skill==null ? "" : "\n"+SkillCatalog.Instruction(Use(skill),skill.Body))+
-            (method==null ? "" : "\n"+Method);
+            (method==null ? "" : "\n"+Method)+(dialogue ? "\n"+Dialogue.Guide : "");
     }
 
     // R-18, R-19. The model may only relay the kernel's result in plain words. It cannot add or
@@ -84,7 +86,7 @@ internal static class Contracts
     {
         try
         {
-            using var doc=JsonDocument.Parse(call.Arguments,new JsonDocumentOptions { MaxDepth=5,AllowDuplicateProperties=false });
+            using var doc=JsonDocument.Parse(call.Arguments,new JsonDocumentOptions { MaxDepth=8,AllowDuplicateProperties=false });
             return doc.RootElement.Input<T>();
         }
         catch (Exception e) when (e is JsonException or DeskError or ArgumentException)
@@ -126,6 +128,13 @@ internal static class Contracts
                     args.TargetId!=turn.Target || reply.Calls.Length!=1)
                     throw new ModelError("DENIED",true);
                 if (string.IsNullOrWhiteSpace(args.Text)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
+            }
+            else if (call.Name==Dialogue.Todo) Dialogue.Todos(call);
+            else if (call.Name==Dialogue.Ask)
+            {
+                // The task stops here until the user answers, so nothing may run beside it.
+                if (reply.Calls.Length!=1) throw new ModelError("DENIED",true);
+                Dialogue.Questions(call);
             }
             else throw new ModelError("DENIED",true);
         }
