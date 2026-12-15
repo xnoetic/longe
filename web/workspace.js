@@ -30,7 +30,7 @@ export function createLayout(onSide,onPages) {
   const brand = hideRail.parentElement, sideHead = byId('sideHead')
   const utility = byId('arrange').parentElement, title = byId('title')
   let pref = preferences(), side = false, focus = false, drawer = false, overlay = false
-  let drag, stack = false, home = false
+  let drag, stack = false, hasWorkbench = false
   const sizes = {}
   function save() {
     try { localStorage.setItem(storageKey,JSON.stringify(pref)) } catch { /* Memory only. */ }
@@ -122,7 +122,7 @@ export function createLayout(onSide,onPages) {
     const minNav = 184, minSide = 304, minMain = 392
     // Constrain both against the actual opposite pane, including after a viewport shrink.
     const capNav = Math.min(376,width-minMain-(sideShown?minSide:0))
-    const nw = railShown ? clamp(pref.navWidth ?? (home ? 280:224),minNav,capNav) : 0
+    const nw = railShown ? clamp(pref.navWidth ?? (hasWorkbench ? 280:224),minNav,capNav) : 0
     const maxSide = Math.max(minSide,Math.min(760,width-minMain-nw))
     const sw = sideShown ? clamp(pref.sideWidth,minSide,maxSide) : 0
     const maxNav = Math.max(minNav,Math.min(376,width-minMain-sw))
@@ -296,10 +296,12 @@ export function createLayout(onSide,onPages) {
   window.addEventListener('blur',finish)
   arrange()
   return {
-    setHome(value) {
-      if (home===value) return
-      home=value
-      root.classList.toggle('homeSurface',home)
+    // D-29. Visiting management does not resize an open workbench's project tree.
+    setWorkbench(visible,open) {
+      root.classList.toggle('homeSurface',visible)
+      if (hasWorkbench===open) return
+      hasWorkbench=open
+      root.classList.toggle('withWorkbench',open)
       arrange()
     },
     get side() { return side },
