@@ -125,7 +125,7 @@ public sealed partial class AgentDesk
         {
             await binding.AtBoundary(()=>
             {
-                lock (sync) pending=Suggesting(grant).SuggestAsync(line,MaxSuggestionTokens,limit.Token);
+                lock (sync) pending=Suggesting(grant).SuggestAsync(grant,line,MaxSuggestionTokens,limit.Token);
             },limit.Token).ConfigureAwait(false);
             var reply=await pending!.ConfigureAwait(false);
             // A provider edited, a key replaced or a switch turned off while waiting voids the reply.

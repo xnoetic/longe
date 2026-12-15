@@ -2920,6 +2920,10 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   request('d','1/1/fault')
   record('modelInterrupted','d','1/1/fault',{code:'MODEL_OUTCOME_UNKNOWN',text:'断前片段'})
   record('failed','d','1/1/fault',{phase:'failed',code:'INTERRUPTED',text:'执行中断。'})
+  record('accepted','e',null,{text:'服务拒绝'})
+  request('e','1/1/rejected')
+  record('attemptFailed','e','1/1/rejected',{code:'MODEL_ERROR',text:''})
+  record('failed','e','1/1/rejected',{phase:'failed',code:'MODEL_ERROR',text:'执行中断。'})
   const summary={session,title:'请求收尾回放',workspace,project:'测试项目',seq:history.length,model:'practice',label:'回放模型',
     draft:'',draftVersion:0,available:[],busy:false,readOnly:false,phase:'failed',hasTurns:true,external:false,
     updated:new Date().toISOString(),sources:[],unresolved:[],through:history.length}
@@ -2934,20 +2938,22 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   })
   const page=await launch(),desk=await openApp(page)
   await desk.locator('#record [data-kind=failed]').last().waitFor()
-  // Only the partial-text cancellation renders an attemptFailed card in conversation; empty CANCELLED stays silent.
-  assert.equal(await desk.locator('#record [data-kind=attemptFailed]').count(),1)
-  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').innerText()).includes('已收到的半句'))
+  // The partial-text cancellation and the refused request each render an attemptFailed card; empty CANCELLED stays silent.
+  assert.equal(await desk.locator('#record [data-kind=attemptFailed]').count(),2)
+  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').first().innerText()).includes('已收到的半句'))
+  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').last().innerText()).includes('模型服务拒绝了这次请求'))
   const transcript=await desk.locator('#record').innerText()
   assert.ok(!transcript.includes('无法确认结果'))
   assert.ok(transcript.includes('执行已中断。'))
   await desk.locator('#traceTab').click()
   const bars=desk.locator('#blocks .assistant')
-  assert.equal(await bars.count(),4)
+  assert.equal(await bars.count(),5)
   const expected=[
     ['已停止','已停止本次请求。'],
     ['已停止','已停止本次请求。'],
     ['尚未发送','请求尚未发送。'],
     ['结果未知','请求已发出，结果未知。'],
+    ['','模型服务拒绝了这次请求'],
   ]
   for(const [i,[phase,reason]] of expected.entries()){
     await bars.nth(i).click()

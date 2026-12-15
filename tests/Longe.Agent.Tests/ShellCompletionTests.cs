@@ -179,6 +179,31 @@ public sealed class ShellCompletionTests
         Assert.Single(endpoint.Seen);
     }
 
+    // R-8. OpenCode Go refuses any inference without an id, and a shell line has no conversation.
+    [Fact]
+    public async Task S48_OpenCodeGoGetsOneIdPerConsent()
+    {
+        await using var endpoint=new ProviderTests.Endpoint {RequireSession=true};
+        var (t,_)=await Start(endpoint.Base);
+        await using var owned=t;
+        t.Call("provider",new {action="remove",route="acme"},true);
+        t.Call("provider",new {action="save",route="opencode-go",profile=new {baseURL=endpoint.Base+"v1",
+            models=new object[]{new {id="m1"}}}},true);
+        string On()=>t.Call("suggest",new {action="enable",model="opencode-go/m1",
+            destination=Offer(t).GetProperty("destination").GetString()},true).GetProperty("grant").GetString()!;
+        var grant=On();
+        Assert.Equal("来自提供方",await t.Desk.SuggestAsync(grant,"git st",default));
+        Assert.Equal("来自提供方",await t.Desk.SuggestAsync(grant,"git lo",default));
+        t.Call("suggest",new {action="disable"},true);
+        Assert.Equal("来自提供方",await t.Desk.SuggestAsync(On(),"git st",default));
+        var sent=endpoint.Seen.Select(x=>x.Session!).ToArray();
+        Assert.Equal(3,sent.Length);
+        Assert.Equal(sent[0],sent[1]);
+        Assert.NotEqual(sent[0],sent[2]);
+        Assert.All(sent,id=>Assert.Matches("^[0-9a-f]{64}$",id));
+        Assert.DoesNotContain(sent,id=>id.Contains(grant) || id.Contains(t.Id));
+    }
+
     [Fact]
     public async Task S48_TheNextKeyCancelsTheOlderRequest()
     {
