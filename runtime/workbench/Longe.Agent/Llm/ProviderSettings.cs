@@ -68,16 +68,22 @@ internal sealed class ProviderSettings
         foreach (var (key,_) in root)
             if (key is not ("version" or "providers" or "default" or "groups")) throw Invalid("unknown key "+key);
         if (root["version"]?.GetValue<int>()!=1) throw Invalid("version must be 1");
-        var providers=root["providers"] as JsonObject ?? [];
+        var rawProviders=root["providers"];
+        if (rawProviders!=null && rawProviders is not JsonObject) throw Invalid("providers must be an object");
+        var providers=rawProviders as JsonObject ?? [];
         root.Remove("providers");
         ModelSelection? selection=null;
-        if (root["default"] is JsonObject d)
+        var rawDefault=root["default"];
+        if (rawDefault!=null && rawDefault is not JsonObject) throw Invalid("default must be an object");
+        if (rawDefault is JsonObject d)
         {
             var group=d["group"]?.GetValue<string>();
             selection=new(group!=null ? "" : d["provider"]?.GetValue<string>() ?? throw Invalid("default.provider"),
                 group ?? d["model"]?.GetValue<string>() ?? throw Invalid("default.model"),d["reasoningEffort"]?.GetValue<string>());
         }
-        var groups=(root["groups"] as JsonArray ?? []).Select(ModelGroup.Parse).ToArray();
+        var rawGroups=root["groups"];
+        if (rawGroups!=null && rawGroups is not JsonArray) throw Invalid("groups must be an array");
+        var groups=(rawGroups as JsonArray ?? []).Select(ModelGroup.Parse).ToArray();
         return new ProviderSettings(providers,selection,groups);
     }
 
@@ -103,9 +109,15 @@ internal sealed class ProviderSettings
     {
         if (!ValidRoute(route)) throw Invalid("route id must be lowercase letters, digits and dashes");
         var next=(JsonObject)Providers.DeepClone();
-        if (profile==null) next.Remove(route);
+        var nextGroups=Groups;
+        if (profile==null)
+        {
+            next.Remove(route);
+            nextGroups=Groups.Select(g=>g.Sources.Any(s=>s.Provider==route) ?
+                g with {Sources=g.Sources.Where(s=>s.Provider!=route).ToArray()} : g).ToArray();
+        }
         else next[route]=profile.DeepClone();
-        var updated=new ProviderSettings(next,Default,Groups);
+        var updated=new ProviderSettings(next,Default,nextGroups);
         var selection=updated.Default;
         if (selection?.Provider==route)
         {
@@ -114,7 +126,7 @@ internal sealed class ProviderSettings
                 selection=null;
             else if (selection.ReasoningEffort!=null && !model.ReasoningEfforts.Contains(selection.ReasoningEffort))
                 selection=selection with { ReasoningEffort=null };
-            if (selection!=updated.Default) updated=new ProviderSettings(next,selection,Groups);
+            if (selection!=updated.Default) updated=new ProviderSettings(next,selection,nextGroups);
         }
         return updated;
     }

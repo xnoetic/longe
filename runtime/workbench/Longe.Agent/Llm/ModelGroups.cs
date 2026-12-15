@@ -53,11 +53,12 @@ internal sealed record ModelGroup(string Id,string Name,string? Note,string Stra
             var name=o["name"]?.GetValue<string>().Trim();
             if (name is not {Length:>0 and <=60} || name.Any(char.IsControl)) throw Bad("名称须为 1 至 60 个字");
             var note=o["note"]?.GetValue<string>().Trim();
-            if (note is {Length:>400}) throw Bad("备注过长");
+            if (note is {Length:>400} || note!=null && note.Any(char.IsControl)) throw Bad("备注格式有误");
             var strategy=o["strategy"]?.GetValue<string>() ?? "auto";
             if (!Strategies.Contains(strategy)) throw Bad("选法");
             var effort=EffortOf(o["effort"]);
-            var sources=(o["sources"] as JsonArray ?? []).Select(n=>
+            JsonArray ArrayOf(JsonNode? n,string label)=>n==null ? [] : n as JsonArray ?? throw Bad(label);
+            var sources=ArrayOf(o["sources"],"来源").Select(n=>
             {
                 if (n is not JsonObject s) throw Bad("来源");
                 foreach (var (key,_) in s)
@@ -72,10 +73,12 @@ internal sealed record ModelGroup(string Id,string Name,string? Note,string Stra
             }).ToArray();
             if (sources.Length>MaxSources) throw Bad("一条路由最多 "+MaxSources+" 个来源");
             if (sources.Select(s=>s.Id).Distinct().Count()!=sources.Length) throw Bad("同一个来源只能添加一次");
-            var hours=(o["hours"] as JsonArray ?? []).Select(n=>
+            var hours=ArrayOf(o["hours"],"时段").Select(n=>
             {
                 if (n is not JsonObject h) throw Bad("时段");
-                var days=(h["days"] as JsonArray ?? []).Select(d=>d!.GetValue<int>()).Distinct().Order().ToArray();
+                foreach (var (key,_) in h)
+                    if (key is not ("from" or "to" or "days" or "group")) throw Bad(key);
+                var days=ArrayOf(h["days"],"时段").Select(d=>d!.GetValue<int>()).Distinct().Order().ToArray();
                 var rule=new GroupHours(h["from"]!.GetValue<int>(),h["to"]!.GetValue<int>(),days,h["group"]?.GetValue<string>() ?? "");
                 if (rule.From is <0 or >=1440 || rule.To is <0 or >=1440 || rule.From==rule.To ||
                     days.Any(d=>d is <0 or >6) || !ValidId(rule.Group) || rule.Group==id) throw Bad("时段");
@@ -85,7 +88,7 @@ internal sealed record ModelGroup(string Id,string Name,string? Note,string Stra
             return new(id!,name,string.IsNullOrEmpty(note) ? null : note,strategy,sources,hours,effort,
                 o["autoSwitch"]?.GetValue<bool>() ?? true);
         }
-        catch (Exception e) when (e is InvalidOperationException and not ProviderSettingsException or FormatException or NullReferenceException)
+        catch (Exception e) when (e is InvalidOperationException and not ProviderSettingsException or FormatException or NullReferenceException or OverflowException)
         { throw Bad("格式"); }
 
         string? EffortOf(JsonNode? n)
@@ -133,7 +136,7 @@ internal sealed class GroupMemory
 
 internal static class GroupPicker
 {
-    private const double Base=.78, RunningPenalty=.30, FailurePenalty=.20, SoftRotate=.06, KeepGap=.25, EffortBonus=.05;
+    private const double Base=.78, RunningPenalty=.30, FailurePenalty=.20, SoftRotate=.06, KeepGap=.25, EffortBonus=.07;
 
     /// <param name="current">The source this conversation used last; keeps the provider's prompt cache warm.</param>
     internal static GroupPick Pick(ModelGroup group,IReadOnlyList<SourceFacts> facts,GroupMemory memory,string? current)
@@ -182,15 +185,16 @@ internal static class GroupPicker
                     var pool=usable.Where(i=>sources[i].Tier==tier).ToArray();
                     double Score(int i)=>Base-RunningPenalty*facts[i].Running-Math.Min(2,facts[i].Failures)*FailurePenalty+
                         (facts[i].EffortFit ? EffortBonus : 0);
-                    var best=pool.MaxBy(Score);
+                    var peak=pool.MaxBy(Score);
+                    var best=peak;
                     why=pool.Any(i=>i!=best && facts[i].Running>0) && facts[best].Running==0 ? "lessBusy" : "balance";
                     // Near-equal sources take turns between conversations instead of always the first.
                     if (sources[best].Id==memory.Last)
                     {
-                        var next=pool.Where(i=>i!=best && Score(best)-Score(i)<SoftRotate).ToArray();
+                        var next=pool.Where(i=>i!=best && Score(peak)-Score(i)<SoftRotate).ToArray();
                         if (next.Length>0) best=next.Cast<int?>().FirstOrDefault(i=>i>best) ?? next[0];
                     }
-                    if (kept>=0 && pool.Contains(kept) && Score(best)-Score(kept)<=KeepGap) { best=kept; why="kept"; }
+                    if (kept>=0 && pool.Contains(kept) && Score(peak)-Score(kept)<=KeepGap) { best=kept; why="kept"; }
                     chosen=best;
                     if (tier=="secondary") why="secondaryFallback";
                     else if (tier=="fallback") why="tierFallback";
@@ -211,10 +215,12 @@ internal static class GroupPicker
 }
 
 /// <summary>A group as the conversation's chosen model. It is never sent to: a task binds a source first.</summary>
-internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<RouteModel> sources) : IModel
+internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<RouteModel> sources,
+    IReadOnlyList<RouteModel>? active=null) : IModel
 {
     internal ModelGroup Group=>group;
     internal IReadOnlyList<RouteModel> Sources=>sources;
+    internal IReadOnlyList<RouteModel> Active=>active ?? sources;
     internal IReadOnlyList<string> Efforts=>ModelGroup.Efforts.Where(e=>sources.Any(s=>s.SupportsEffort(e))).ToArray();
     internal string Destination=>string.Join("、",sources.Select(s=>s.Profile.Destination).Distinct());
     public ModelProfile Profile=>new(group.ModelId,group.Name,Destination,true,
@@ -223,7 +229,7 @@ internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<
         sources.Count==0 ? 0 : sources.Max(s=>s.Profile.MaxInput));
     public void Check(string session,string? task)
     {
-        if (!sources.Any(s=>hub.BlockOf(s)==null)) throw new DeskError("NO_SOURCE");
+        if (!Active.Any(s=>hub.BlockOf(s)==null)) throw new DeskError("NO_SOURCE");
     }
     public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>throw new DeskError("MODEL");
 }
@@ -237,15 +243,27 @@ internal sealed class GroupTask : IModel
     private readonly ProviderHub hub;
     private readonly ModelGroup group;
     private readonly string selection;
+    private readonly string? effort;
     private readonly IReadOnlyList<RouteModel> sources;
     private readonly HashSet<string> tried=new(StringComparer.Ordinal);
+    private Action? onCommit;
     private string? notice;
-    private static readonly string[] Movable=["RATE_LIMIT","SERVER","TIMEOUT","TRANSPORT","AUTH","FORBIDDEN","MODEL"];
+    private static readonly string[] SettledMovable=["RATE_LIMIT","SERVER","TIMEOUT","TRANSPORT"];
+    private static readonly string[] RefusalMovable=["AUTH","FORBIDDEN","MODEL"];
 
-    internal GroupTask(ProviderHub hub,string selection,ModelGroup group,IReadOnlyList<RouteModel> sources,RouteModel first)
+    internal GroupTask(ProviderHub hub,string selection,ModelGroup group,IReadOnlyList<RouteModel> sources,
+        RouteModel first,string? effort=null,Action? onCommit=null)
     {
-        (this.hub,this.selection,this.group,this.sources,Current)=(hub,selection,group,sources,first);
+        (this.hub,this.selection,this.group,this.sources,Current,this.effort,this.onCommit)=
+            (hub,selection,group,sources,first,effort,onCommit);
         tried.Add(first.Id);
+    }
+
+    internal void Commit()
+    {
+        var action=onCommit;
+        onCommit=null;
+        action?.Invoke();
     }
 
     internal RouteModel Current { get; private set; }
@@ -258,20 +276,22 @@ internal sealed class GroupTask : IModel
     public void Check(string session,string? task)
     {
         try { Current.Check(session,task); }
-        catch (DeskError e) when (e.Code!="DENIED")
+        catch (DeskError e) when (e.Code is not ("DENIED" or "REVOKED"))
         {
             if (!Move(e.Code,null)) throw;
             Current.Check(session,task);
         }
     }
 
-    internal bool Advance(ModelError error,Turn turn)=>Movable.Contains(error.Code) && Move(error.Code,turn);
+    internal bool Advance(ModelError error,Turn turn)=>
+        (RefusalMovable.Contains(error.Code) || error.Settled && SettledMovable.Contains(error.Code)) &&
+        Move(error.Code,turn);
 
     private bool Move(string code,Turn? turn)
     {
         if (!group.AutoSwitch) return false;
         var left=sources.Where(s=>!tried.Contains(s.Id) && hub.BlockOf(s)==null && (turn==null || Fits(s,turn))).ToArray();
-        if (hub.Choose(group,left,null,0) is not { } next) return false;
+        if (hub.Choose(group,left,null,0,effort) is not { } next) return false;
         var before=Current;
         tried.Add(next.Id);
         Current=next;
@@ -281,7 +301,10 @@ internal sealed class GroupTask : IModel
 
     private static bool Fits(RouteModel model,Turn turn)
     {
-        var bytes=model.Measure(turn);
+        // R-10. Measure against scrubbed history so another provider's private reasoning format never leaks across protocols.
+        var clean=turn.Messages.Any(m=>m.PrivateReasoning!=null) ?
+            turn with {Messages=turn.Messages.Select(m=>m with {PrivateReasoning=null}).ToArray()} : turn;
+        var bytes=model.Measure(clean);
         return bytes>=0 && bytes<=model.Profile.MaxInput && (long)bytes+model.Profile.Reserve<=model.Profile.Capacity;
     }
 

@@ -292,15 +292,16 @@ public sealed partial class AgentDesk
             catch (ModelError err)
             {
                 failure=err;
-                // D-33. A group moves to its next source at once, within the same overall attempt budget.
-                var moved=attempt<=5 && !token.IsCancellationRequested && job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
-                delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
-                    job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                 lock (sync)
                 {
                     observing=false;
                     Check(job,false);
                     var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
+                    // D-33. A group moves to its next source at once, only before any output is emitted, within the same attempt budget.
+                    var moved=attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
+                        job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
+                    delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
+                        job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured()));
                     ended=true;

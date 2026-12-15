@@ -155,17 +155,17 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 #buttons button:not(.primary):not(#stop){background:var(--paper);border:1px solid var(--hair);color:var(--ink)}
 #buttons button:not(.primary):not(#stop):hover{background:var(--hover)}
 #buttons #add,#buttons #materials,#send,#stop{padding:0;width:32px;flex:none}
-#model{margin-left:auto;max-width:45%;overflow:hidden}
-#model small{color:var(--muted);flex:none}
-#buttons #model.again small{color:var(--warning)}
+#model{margin-left:auto;max-width:45%;overflow:hidden;gap:6px}
+#model #label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#model small{color:var(--muted);flex:none;font-size:11.5px;padding:1px 6px;border-radius:999px;background:var(--soft);line-height:1.45;font-variant-numeric:tabular-nums}
+#buttons #model.again small{color:var(--warning);background:color-mix(in srgb,var(--warning) 14%,transparent)}
 #write{padding:0 8px}
-#write .box{display:grid;place-items:center;width:15px;height:15px;border:1.5px solid var(--line);border-radius:4px;background:var(--sheet)}
-#write .box svg{width:11px;height:11px;stroke-width:3;opacity:0;color:var(--sheet)}
+#write .box{display:grid;place-items:center;width:15px;height:15px;border:1.5px solid var(--line);border-radius:4px;background:var(--sheet);transition:background-color .14s,border-color .14s}
+#write .box svg{width:11px;height:11px;stroke-width:3;opacity:0;color:var(--sheet);transition:opacity .12s}
 #write[aria-checked=true] .box{background:var(--positive);border-color:var(--positive)}
 #write[aria-checked=true] .box svg{opacity:1}
 #buttons #permissions,#buttons #writeLabel{flex:none;gap:4px}
 #writeLabel{font-size:13px;cursor:pointer;min-height:32px}
-#writeLabel input{margin:0;width:15px;height:15px}
 #send svg{width:20px;height:20px;stroke-width:2.3}
 #send:disabled{opacity:.36}
 #stop{color:var(--accent);border-color:var(--line)}

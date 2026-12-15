@@ -61,6 +61,7 @@ public sealed partial class AgentDesk
         if (providers==null) throw new DeskError("DENIED");
         var request=input.Input<ProviderAction>();
         var before=providers.Reach();
+        var groupsBefore=request.Route is {Length:>0} r ? providers.GroupsUsing(r).ToHashSet() : [];
         var result=providers.Update(input);
         if (request.Route is {Length:>0} route &&
             (request.Action is "save" or "remove" or "key" or "clearKey" ||
@@ -70,9 +71,15 @@ public sealed partial class AgentDesk
             var prefix=route+"/";
             foreach (var job in active.Values.Where(x=>(x.Model as RouteModel ?? (x.Model as GroupTask)?.Current)?.Route==route))
                 Cancel(job,reason);
-            var groups=providers.GroupsUsing(route).ToHashSet();
+            groupsBefore.UnionWith(providers.GroupsUsing(route));
             foreach (var view in access.Values.Where(x=>x.Grant.Model.StartsWith(prefix,StringComparison.Ordinal) ||
-                groups.Contains(x.Grant.Model))) Withdraw(view);
+                groupsBefore.Contains(x.Grant.Model))) Withdraw(view);
+        }
+        if (request.Action=="removeGroup" && request.Id is {Length:>0} removedGroup)
+        {
+            var gid=ModelGroup.Prefix+removedGroup;
+            foreach (var job in active.Values.Where(x=>x.Model.Selection==gid)) Cancel(job,"REVOKED");
+            foreach (var view in access.Values.Where(x=>x.Grant.Model==gid)) Withdraw(view);
         }
         // D-33. Choosing a group confirmed the addresses it could reach then. A new one needs a new choice.
         foreach (var group in providers.Widened(before))
@@ -208,7 +215,7 @@ public sealed partial class AgentDesk
                 source="group",provider="group",providerLabel="智能路由",modelName=bundle.Group.Name,modelId=bundle.Group.Id,
                 description=bundle.Group.Note,recommended=false,reasoningEfforts=bundle.Efforts,
                 defaultReasoningEffort=bundle.Group.Effort,
-                key=bundle.Sources.Any(s=>s.KeyState!="missing") ? "saved" : "missing",
+                key=bundle.Active.Any(s=>s.KeyState!="missing") ? "saved" : "missing",
                 sources=bundle.Sources.Select(s=>new {name=s.Descriptor.Name,s.ProviderLabel,s.Profile.Destination})
             };
         if (model is RouteModel rm)
@@ -246,12 +253,14 @@ public sealed partial class AgentDesk
             !checkedRoute.SupportsEffort(input.ReasoningEffort)) throw new DeskError("UNSUPPORTED");
         if (model is GroupModel && input.ReasoningEffort!=null && !ModelGroup.Efforts.Contains(input.ReasoningEffort))
             throw new DeskError("UNSUPPORTED");
+        if (model is not (RouteModel or GroupModel) && input.SetReasoningEffort && input.ReasoningEffort!=null)
+            throw new DeskError("UNSUPPORTED");
         model.Check(s.Id,null);
         if (input.SetReasoningEffort && input.Model==s.Model && view.Grant.External && model.Profile.External)
         {
             // Only the level changes: same destination, so the files and history already confirmed stay.
             log.Append(s,new Note("route","已调整推理强度",Model:input.Model,References:view.Handoff,Effort:effort));
-            providers?.Remember(input.Model,input.ReasoningEffort);
+            if (model is RouteModel or GroupModel) providers?.Remember(input.Model,input.ReasoningEffort);
             return new {s.Seq,view.Grant.Revision};
         }
         var grant=AccessGrant.Empty(s.Workspace,input.Model) with {External=input.External};
@@ -259,9 +268,11 @@ public sealed partial class AgentDesk
         var rows=input.All ? ContextView.Authorized(s,s.Seq,references) : ContextView.Select(s,input.References);
         ValidateModel(model,grant,false,s.Id);
         if (!model.Profile.SupportsTools) throw new DeskError("UNSUPPORTED");
-        // A group is measured on its roomiest source; the one a task starts on is checked again then.
-        var trial=new Job(s,Wire.Id(),grant,model is GroupModel {Sources.Count:>0} bundle ?
-            bundle.Sources.MaxBy(x=>x.Profile.Capacity)! : model,s.Draft,false,"");
+        // A group is measured on its roomiest currently available source; the one a task starts on is checked again then.
+        var trialModel=model is GroupModel bundle ?
+            bundle.Active.Where(x=>providers?.BlockOf(x)==null).MaxBy(x=>x.Profile.Capacity) ??
+            bundle.Active.MaxBy(x=>x.Profile.Capacity) ?? model : model;
+        var trial=new Job(s,Wire.Id(),grant,trialModel,s.Draft,false,"");
         SetHistory(trial,rows);
         if (!Fits(trial,trial.NextTurn()))
         {

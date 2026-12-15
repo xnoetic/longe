@@ -168,7 +168,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (source!=null && (source.ReadOnly || source.Archived || source.Tutorial || source.Workspace.Length==0 || request.Tutorial))
             throw new DeskError("WORKSPACE");
         var s=log.Create(Wire.RequireId(request.Session),request.Tutorial,source);
-        if (!request.Tutorial) Begin(s);
+        if (!request.Tutorial && s.Seq==1) Begin(s);
         return new { session=s.Id,s.Seq };
     }
 
@@ -176,7 +176,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     // history and no files, so nothing is handed over; the composer names the model before the first send.
     private void Begin(Conversation s)
     {
-        if (providers?.Default is not { } preferred || providers.Find(preferred.Id,preferred.ReasoningEffort) is not { } model) return;
+        if (providers?.Default is not { } preferred || providers.Find(preferred.Id,preferred.ReasoningEffort) is not { } model ||
+            !providers.IsOffered(model)) return;
         try { model.Check(s.Id,null); }
         catch (DeskError) { return; }
         log.Append(s,new Note("route","已使用"+model.Profile.Label,Model:preferred.Id,References:[],
@@ -192,7 +193,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         name=model switch {RouteModel r=>r.Descriptor.Name,null=>id=="" ? "选择模型" : "模型不可用",_=>model.Profile.Label},
         provider=model switch {RouteModel r=>r.ProviderLabel,GroupModel=>"智能路由",_=>null},
         group=model is GroupModel,
-        effort=model switch {RouteModel r=>r.Effort,GroupModel g=>string.IsNullOrEmpty(effort) ? g.Group.Effort : effort,_=>null}
+        effort=model switch {RouteModel r=>r.Effort,GroupModel g=>g.Efforts.Count==0 ? null : string.IsNullOrEmpty(effort) ? g.Group.Effort : effort,_=>null}
     };
 
     private object ListSessions()
@@ -225,6 +226,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         }
         var preferred=providers?.Default;
         var initial=preferred==null ? null : providers!.Find(preferred.Id,preferred.ReasoningEffort);
+        if (initial!=null && !providers!.IsOffered(initial)) initial=null;
         if (initial!=null)
             try { initial.Check("",null); } catch (DeskError) { initial=null; }
         return new {model=initial==null ? null : Naming(initial,preferred!.Id,preferred.ReasoningEffort),sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
@@ -328,13 +330,20 @@ public sealed partial class AgentDesk : IAsyncDisposable
         grant.Check();
         if (input.Write) grant.Target!.Check();
         if (model is GroupModel group)
+        {
+            var stage=input.Write ? Stage.Plan : Stage.Answer;
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method));
+            var toolsBytes=Contracts.Tools(stage,grant,method).Length>0 ? 1500 : 0;
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
-                Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+Wire.Utf8.GetByteCount(input.Text),s.Effort);
+                instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
+                Wire.Utf8.GetByteCount(input.Text),s.Effort);
+        }
         var job=new Job(s,Wire.Id(),grant,model,input.Text,input.Write,editor.Revision,skill,method);
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);
         model.Preflight(job.NextTurn());
+        (model as GroupTask)?.Commit();
         if (summary!=null) Summarize(s,summary);
         log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,

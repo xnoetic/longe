@@ -79,6 +79,7 @@ async function practice(desk,continueLast=false){
   await desk.locator(continueLast?'#sessions button':'#practiceBlank').first().click()
   await desk.locator('#switcher').waitFor({state:'hidden'})
   await desk.locator('#backToWork').waitFor()
+  await desk.locator('#model:enabled').waitFor()
 }
 async function management(page){
   await page.locator('#openApps').click()
@@ -183,6 +184,13 @@ async function entry(t){
     const url=readFileSync(ticket,'utf8')
     unlinkSync(ticket)
     const page=await context.newPage()
+    if(process.platform==='darwin'){
+      const session=await page.context().newCDPSession(page)
+      try{
+        const {windowId}=await session.send('Browser.getWindowForTarget')
+        await session.send('Browser.setWindowBounds',{windowId,bounds:{width:1024,height:768+140}})
+      }finally{await session.detach()}
+    }
     assert.equal(new URL(url).origin,origin)
     try{await page.goto(url)}catch{throw Error('Could not open the local launcher target')}
     await page.locator(name==='Longe'?'#layout':'#library').waitFor()
@@ -2160,12 +2168,16 @@ test('D-33 S-36 / configure providers, build a route, choose beside the composer
   await shot(page,'model-select-1120')
   await choose(page,'日常任务')
   await models(page).waitFor({state:'hidden'})
-  assert.equal(await desk.locator('#label').innerText(),'日常任务')
+  await desk.locator('#label').filter({hasText:'日常任务'}).waitFor()
   await desk.locator('#input').fill('说一句话')
   await desk.locator('#send').click()
   await desk.locator('[data-kind=answer]').filter({hasText:'回复来自 local-model-02'}).waitFor()
   assert.deepEqual(asked,['local-model-01','local-model-02'])
   await desk.getByText(/local-model-01.*改用 local-model-02/).waitFor()
+  // S-36 / R-21: The trajectory tab also records the automatic source switch.
+  await desk.locator('#traceTab').click()
+  await desk.locator('#trace').getByText(/local-model-01.*改用 local-model-02/).waitFor()
+  await desk.locator('#chatTab').click()
 
   // Each conversation keeps its own model. The last choice and its effort start the next one.
   await desk.locator('#model').click()

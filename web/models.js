@@ -29,8 +29,8 @@ const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStar
 const host=url=>{try{const u=new URL(url);return u.host}catch{return url}}
 const newId=()=>[...crypto.getRandomValues(new Uint8Array(6))].map(n=>n.toString(16).padStart(2,'0')).join('')
 
-function avatar(name,cls=''){return node('span',[...name.trim()][0]?.toLocaleUpperCase()||'?','mcAvatar '+cls)}
-function routeAvatar(cls=''){const e=node('span',null,'mcAvatar '+cls);e.append(icon('route'));return e}
+function avatar(name,cls=''){const e=node('span',[...name.trim()][0]?.toLocaleUpperCase()||'?','mcAvatar '+cls);e.setAttribute('aria-hidden','true');return e}
+function routeAvatar(cls='',glyph='route'){const e=node('span',null,'mcAvatar '+cls);e.setAttribute('aria-hidden','true');e.append(icon(glyph));return e}
 function textButton(label,action,cls='secondary',glyph){
   const b=node('button',null,cls)
   b.type='button'
@@ -168,6 +168,7 @@ export function centre({call,explain,register,focus=null,metered}){
         b.dataset.key='source:'+p.route
         b.setAttribute('aria-current',String(selected===p.route))
         const dot=node('span',null,'mcDot '+status(p)[1])
+        dot.setAttribute('aria-hidden','true')
         dot.title=status(p)[0]
         b.append(avatar(p.label),node('span',p.label),dot,node('span','，'+status(p)[0],'uiHidden'))
         b.onclick=()=>choose(p.route)
@@ -209,7 +210,7 @@ export function centre({call,explain,register,focus=null,metered}){
     }
     function renderEmpty(){
       const box=node('div',null,'mcBlank')
-      box.append(routeAvatar('large'),node('h3','接入第一个模型来源'),
+      box.append(routeAvatar('large','models'),node('h3','接入第一个模型来源'),
         node('p','可以用 DeepSeek、OpenAI、Anthropic、预置服务、本机服务，或任何兼容的地址。密钥只存入这台设备的安全存储。'),
         textButton('添加提供方',addProvider,'primary','plus'))
       pane.append(box)
@@ -257,11 +258,12 @@ export function centre({call,explain,register,focus=null,metered}){
       manage.setAttribute('aria-haspopup','menu')
       bar.append(caption,refresh,manage)
       pane.append(bar)
+      const hasReasoning=p.models.some(m=>m.reasoningEfforts.length)
       const list=node('div',null,'mcModels')
       const paint=()=>{
         list.replaceChildren()
         const own=p.models.filter(m=>!filter||searchable(m).includes(filter))
-        for(const m of own.sort((a,b)=>b.enabled-a.enabled||b.recommended-a.recommended))list.append(modelRow(p,m))
+        for(const m of own.sort((a,b)=>b.enabled-a.enabled||b.recommended-a.recommended))list.append(modelRow(p,m,hasReasoning))
         const more=extra.filter(id=>!filter||id.toLocaleLowerCase().includes(filter))
         if(more.length){
           list.append(node('h4','服务还提供 '+more.length+' 个'))
@@ -285,17 +287,18 @@ export function centre({call,explain,register,focus=null,metered}){
       paint()
       pane.append(list)
     }
-    function modelRow(p,m){
-      const line=node('div',null,'mcModel'+(m.enabled?'':' off')),name=node('span',null,'mcModelName')
-      name.append(node('b',m.name))
+    function modelRow(p,m,hasReasoning){
+      const line=node('div',null,'mcModel'+(m.enabled?'':' off')),name=node('span',null,'mcModelName'),head=node('span',null,'mcModelTitle')
+      head.append(node('b',m.name))
+      if(m.recommended)head.append(node('span','推荐','mcTag'))
+      name.append(head)
       if(m.name!==m.model)name.append(node('small',m.model))
       if(m.description)name.title=m.description
       line.append(name)
-      if(m.recommended)line.append(node('span','推荐','mcTag'))
-      const fact=(value,title)=>{const e=node('span',value,'mcFact');e.title=title;return e}
-      line.append(fact(size(m.contextWindow),'上下文 '+m.contextWindow.toLocaleString()+' token'),
-        fact(m.reasoningEfforts.length?'推理 '+effortName(m.defaultReasoningEffort||m.reasoningEfforts[0]):'',
-          '可选推理强度：'+m.reasoningEfforts.map(effortName).join('、')))
+      const fact=(value,title)=>{const e=node('span',value,'mcFact');if(title)e.title=title;return e}
+      line.append(fact(size(m.contextWindow),'上下文 '+m.contextWindow.toLocaleString()+' token'))
+      if(hasReasoning)line.append(fact(m.reasoningEfforts.length?'推理 '+effortName(m.defaultReasoningEffort||m.reasoningEfforts[0]):'',
+        m.reasoningEfforts.length?'可选推理强度：'+m.reasoningEfforts.map(effortName).join('、'):''))
       if(p.hasCustomModels){
         line.append(iconButton('close','移除模型 '+m.name,async()=>{
           if(await confirmSheet('移除「'+m.name+'」？','正在使用它的会话要另选模型。需要时可以再添加。','移除'))
@@ -334,47 +337,65 @@ export function centre({call,explain,register,focus=null,metered}){
         const api=picker('协议',Object.entries(protocols).map(([value,label])=>({value,label})),{value:p.api})
         const retries=picker('自动重试',[0,1,2,3,4,5].map(n=>({value:String(n),label:n?'最多 '+n+' 次':'不重试'})),{value:String(p.maxRetries)})
         const secret=entry('API 密钥',{type:'password',mono:true,placeholder:p.key==='saved'?'已保存，填写新的会替换':p.key==='none'?'本机服务通常不需要':'粘贴密钥'})
-        const clear=textButton('清除密钥',()=>{end();update({action:'clearKey',route:p.route})},'mcQuiet')
+        const clear=textButton('清除密钥',async()=>{
+          if(!await confirmSheet('清除「'+p.label+'」的密钥？','将从这台设备的安全存储移除密钥，正在使用它的任务会立即停止。','清除密钥'))return
+          end()
+          update({action:'clearKey',route:p.route})
+        },'mcQuiet')
         const wrong=node('p',null,'mcProblem')
         wrong.hidden=true
         wrong.setAttribute('role','alert')
-        body.append(wrong)
-        if(data.available||p.key==='saved')body.append(field('API 密钥',secret,'只存入这台设备的安全存储，不写进设置文件。'))
-        else body.append(node('p','此设备没有可用的安全存储，只能使用本机无需密钥的服务。'))
-        if(p.key==='saved')body.append(clear)
-        body.append(field('显示名称',name),field('服务地址',url,'必须是 HTTPS，本机地址可以用 HTTP。留空用默认地址。'))
+        const keyBlock=[]
+        if(data.available||p.key==='saved')keyBlock.push(field('API 密钥',secret,'只存入这台设备的安全存储，不写进设置文件。'))
+        else keyBlock.push(node('p','此设备没有可用的安全存储，只能使用本机无需密钥的服务。'))
+        if(p.key==='saved')keyBlock.push(clear)
+        const baseBlock=[field('显示名称',name),field('服务地址',url,'必须是 HTTPS，本机地址可以用 HTTP。留空用默认地址。')]
+        body.append(wrong,...(p.key==='none'?[...baseBlock,...keyBlock]:[...keyBlock,...baseBlock]))
         const pair=node('div',null,'mcPair')
         pair.append(field('协议',api),field('自动重试',retries))
         body.append(pair)
-        const raw=entry('高级设置',{rows:9,mono:true,value:JSON.stringify(p.profile,null,2)}),source=raw.value
+        const buildProfile=()=>{
+          const next=structuredClone(p.profile||{})
+          const label=name.value.trim(),address=url.value.trim()
+          if(label)next.displayName=label;else delete next.displayName
+          delete next.baseUrl
+          if(address)next.baseURL=address;else delete next.baseURL
+          if(api.value!==p.api||next.api)next.api=api.value
+          if(Number(retries.value)!==p.maxRetries)next.retryPolicy={mode:'normal',maxRetries:Number(retries.value)}
+          return next
+        }
+        let source=JSON.stringify(p.profile,null,2)
+        const raw=entry('高级设置',{rows:9,mono:true,value:source})
         const fold=node('button',null,'mcFold'),inner=node('div')
         fold.type='button'
         fold.setAttribute('aria-expanded','false')
         fold.append(icon('right'),node('span','高级设置（JSON）'))
         inner.hidden=true
         inner.append(raw,node('small','请求头、模型改名和兼容选项写在这里，不能写密钥。改动后以这里的内容为准。'))
-        fold.onclick=()=>{inner.hidden=!inner.hidden;fold.setAttribute('aria-expanded',String(!inner.hidden))}
+        fold.onclick=()=>{
+          const opening=inner.hidden
+          if(opening&&raw.value===source){source=JSON.stringify(buildProfile(),null,2);raw.value=source}
+          inner.hidden=!opening
+          fold.setAttribute('aria-expanded',String(opening))
+        }
         body.append(fold,inner)
-        const save=textButton('保存',async()=>{
+        const commit=async()=>{
           let next
           if(raw.value!==source){
             try{next=JSON.parse(raw.value)}catch{wrong.textContent='高级设置不是有效的 JSON。';wrong.hidden=false;return}
-          }else{
-            next=structuredClone(p.profile||{})
-            const label=name.value.trim(),address=url.value.trim()
-            if(label)next.displayName=label;else delete next.displayName
-            delete next.baseUrl
-            if(address)next.baseURL=address;else delete next.baseURL
-            if(api.value!==p.api||next.api)next.api=api.value
-            if(Number(retries.value)!==p.maxRetries)next.retryPolicy={mode:'normal',maxRetries:Number(retries.value)}
-          }
+          }else next=buildProfile()
           const key=secret.value
-          const saved=JSON.stringify(next)===JSON.stringify(p.profile)||await update({action:'save',route:p.route,profile:next})
-          if(!saved){wrong.textContent=problem.textContent;wrong.hidden=false;return}
-          if(key&&!await update({action:'key',route:p.route,secret:key})){wrong.textContent=problem.textContent;wrong.hidden=false;return}
-          secret.value=''
-          end()
-        },'primary')
+          save.disabled=true
+          try{
+            const saved=JSON.stringify(next)===JSON.stringify(p.profile)||await update({action:'save',route:p.route,profile:next})
+            if(!saved){wrong.textContent=problem.textContent;wrong.hidden=false;return}
+            if(key&&!await update({action:'key',route:p.route,secret:key})){wrong.textContent=problem.textContent;wrong.hidden=false;return}
+            secret.value=''
+            end()
+          }finally{save.disabled=false}
+        }
+        const save=textButton('保存',commit,'primary')
+        for(const box of [name,url,secret])box.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.isTrusted){e.preventDefault();commit()}}
         footer.append(textButton('取消',()=>end()),save)
       })
     }
@@ -444,7 +465,7 @@ export function centre({call,explain,register,focus=null,metered}){
             rows.push(docs)
           }
           body.replaceChildren(...rows)
-          const save=textButton('添加',async()=>{
+          const commit=async()=>{
             const address=url.value.trim(),label=name.value.trim(),profile={}
             if(address)profile.baseURL=address
             let route=t?.id
@@ -458,12 +479,17 @@ export function centre({call,explain,register,focus=null,metered}){
             }
             const key=secret.value
             selected=route
-            if(!await update({action:'save',route,profile})){wrong.textContent=problem.textContent;wrong.hidden=false;fail('');return}
-            end()
-            if(key&&!await update({action:'key',route,secret:key}))return
-            choose(route)
-          },'primary')
-          footer.replaceChildren(textButton('返回',list,'mcQuiet'),textButton('取消',()=>end()),save)
+            save.disabled=true
+            try{
+              if(!await update({action:'save',route,profile})){wrong.textContent=problem.textContent;wrong.hidden=false;fail('');return}
+              end()
+              if(key&&!await update({action:'key',route,secret:key}))return
+              choose(route)
+            }finally{save.disabled=false}
+          }
+          const save=textButton('添加',commit,'primary')
+          for(const box of [name,url,secret])box.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&e.isTrusted){e.preventDefault();commit()}}
+          footer.replaceChildren(textButton('返回',list,'mcQuiet mcBack','back'),textButton('取消',()=>end()),save)
           body.querySelector('input')?.focus()
         }
         list()
@@ -528,7 +554,7 @@ export function centre({call,explain,register,focus=null,metered}){
     }
     function renderGroup(g){
       const head=node('div',null,'mcHead')
-      const name=entry('路由名称',{value:g.name})
+      const name=entry('路由名称',{value:g.name,placeholder:'输入路由名称'})
       name.classList.add('mcTitleInput')
       name.maxLength=60
       name.dataset.key='group-name'
@@ -567,7 +593,8 @@ export function centre({call,explain,register,focus=null,metered}){
         grip.setAttribute('aria-label','调整 '+s.name+' 的先后，按 Alt 加上下方向键')
         grip.append(icon('grip'))
         const text=node('span',null,'mcRowText')
-        text.append(node('span',s.name),node('small',s.providerLabel+(s.block&&!s.off?' · '+blocks[s.block]:'')))
+        const sub=node('small',s.providerLabel+(s.block&&!s.off?' · '+blocks[s.block]:''),s.block&&!s.off?'mcWarn':'')
+        text.append(node('span',s.name),sub)
         const tools=node('span',null,'mcTools')
         if(g.strategy==='auto')tools.append(keyed(picker('「'+s.name+'」的优先级',Object.entries(tiers).map(([value,label])=>({value,label})),
           {value:s.tier,width:'84px',align:'end',onchange:tier=>each(s,{tier})}),'tier:'+s.id))
@@ -600,7 +627,7 @@ export function centre({call,explain,register,focus=null,metered}){
       const others=data.groups.filter(x=>x.id!==g.id)
       const hours=section('例外','到了这些时段，改走另一条路由。',others.length?textButton('添加时段',()=>addHours(g,others),'secondary','plus'):null)
       if(!g.hours.length)hours.append(node('p',others.length?'还没有例外。':'再建一条路由，才能按时段改走它。','uiEmpty'))
-      g.hours.forEach((h,i)=>hours.append(row(clock(h.from)+' 至 '+clock(h.to)+' 改走「'+(h.name||'已删除的路由')+'」',
+      g.hours.forEach((h,i)=>hours.append(row(clock(h.from)+' 至 '+(h.from>h.to?'次日 ':'')+clock(h.to)+' 改走「'+(h.name||'已删除的路由')+'」',
         h.days.length?'每周'+h.days.map(d=>days[d]).join('、'):'每天',
         iconButton('close','删除这条例外',()=>save(g,{hours:plain(g).hours.filter((_,n)=>n!==i)})))))
 
@@ -612,8 +639,9 @@ export function centre({call,explain,register,focus=null,metered}){
         for(const t of g.preview.trace){
           const line=node('div',null,'mcRow '+t.state),text=node('div',null,'mcRowText')
           text.append(node('span',t.name+' · '+t.providerLabel),node('small',reasons[t.why]||t.why))
+          const badge=t.state==='picked'?'mcTag ok':t.state==='skipped'?'mcTag warn':'mcTag'
           line.append(icon({picked:'check',standby:'standby',skipped:'minus'}[t.state]),text,
-            node('span',{picked:'用它',standby:'待命',skipped:'跳过'}[t.state],'mcTag'))
+            node('span',{picked:'用它',standby:'待命',skipped:'跳过'}[t.state],badge))
           trial.append(line)
         }
       }
@@ -675,6 +703,7 @@ export function choose({call,explain,register,session,anchor,focus}){
     function close(value=false){
       if(closed)return
       closed=true
+      removeEventListener('resize',place)
       closePopup()
       register(null)
       dialog.close()
@@ -756,6 +785,7 @@ export function choose({call,explain,register,session,anchor,focus}){
         list.append(head)
         if(first.source!=='group'&&models.every(m=>m.key==='missing')){
           const b=textButton('还没有保存密钥，去填写',()=>close({view:'models',focus:provider}),'mpMissing')
+          b.append(icon('right'))
           list.append(b)
           continue
         }

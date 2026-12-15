@@ -106,6 +106,9 @@ public sealed class ModelGroupTests
     [InlineData("{\"id\":\"g\",\"name\":\"x\",\"sources\":[{\"provider\":\"a\",\"model\":\"m\",\"weight\":0}]}")]
     [InlineData("{\"id\":\"g\",\"name\":\"x\",\"hours\":[{\"from\":60,\"to\":60,\"group\":\"h\"}]}")]
     [InlineData("{\"id\":\"g\",\"name\":\"x\",\"hours\":[{\"from\":60}]}")]
+    [InlineData("{\"id\":\"g\",\"name\":\"x\",\"hours\":[{\"from\":60,\"to\":120,\"group\":\"h\",\"apiKey\":\"k\"}]}")]
+    [InlineData("{\"id\":\"g\",\"name\":\"x\",\"hours\":[{\"from\":60,\"to\":120,\"days\":5,\"group\":\"h\"}]}")]
+    [InlineData("{\"id\":\"g\",\"name\":\"x\",\"sources\":{}}")]
     [InlineData("{\"id\":\"g\",\"name\":7}")]
     [InlineData("{\"id\":\"g\",\"name\":\"x\",\"apiKey\":\"k\"}")]
     public void BrokenGroupsAreRejected(string json)=>
@@ -138,6 +141,7 @@ public sealed class ModelGroupTests
         private readonly Task loop;
         internal readonly Uri Base;
         internal int Status=200;
+        internal bool AbortMidStream;
         internal readonly ConcurrentQueue<string> Seen=new();
         internal Endpoint(string answer)
         {
@@ -160,6 +164,14 @@ public sealed class ModelGroupTests
                         reply.StatusCode=Status;
                         if (Status!=200) continue;
                         reply.ContentType="text/event-stream";
+                        if (AbortMidStream)
+                        {
+                            await reply.OutputStream.WriteAsync(Wire.Utf8.GetBytes(
+                                "data: "+Wire.Text(new {choices=new[]{new {index=0,delta=new {content="半截"}}}})+"\n\n"));
+                            await reply.OutputStream.FlushAsync();
+                            reply.Abort();
+                            continue;
+                        }
                         await reply.OutputStream.WriteAsync(Wire.Utf8.GetBytes(
                             "data: "+Wire.Text(new {choices=new[]{new {index=0,delta=new {content=answer},finish_reason="stop"}}})+
                             "\n\ndata: [DONE]\n\n"));
@@ -168,7 +180,7 @@ public sealed class ModelGroupTests
                 catch (Exception ex) when (!server.IsListening && ex is HttpListenerException or ObjectDisposedException) { }
             });
         }
-        public async ValueTask DisposeAsync() { server.Stop(); server.Close(); await loop; }
+        public async ValueTask DisposeAsync() { try { server.Close(); } catch (HttpListenerException) { } await loop; }
     }
 
     private static async Task<TestSession> Desk(Endpoint a,Endpoint b)
@@ -213,17 +225,25 @@ public sealed class ModelGroupTests
     [Fact]
     public async Task WithoutAutomaticSwitchingAGroupStaysAndOneWithNoSourceIsRefused()
     {
-        await using var one=new Endpoint("甲") {Status=401};
+        await using var one=new Endpoint("甲") {Status=429};
         await using var two=new Endpoint("乙");
         await using var t=await Desk(one,two);
+        t.Call("provider",new {action="save",route="one",profile=new {kind="openai-compatible",baseURL=one.Base+"v1",
+            retryPolicy=new {mode="normal",maxRetries=1},
+            models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}},true);
         t.Call("provider",new {action="group",group=new {id="g1",name="日常",strategy="order",autoSwitch=false,
             sources=new[]{new {provider="one",model="m"},new {provider="two",model="m"}}}},true);
         t.Route("group:g1",[],true);
         t.Send("你好");
-        Assert.Contains("AUTH",(await t.Wait()).GetRawText());
+        Assert.Contains("RATE_LIMIT",(await t.Wait()).GetRawText());
+        Assert.Equal(2,one.Seen.Count);
         Assert.Empty(two.Seen);
+        t.Call("provider",new {action="suspend",route="one",enabled=false},true);
         t.Call("provider",new {action="suspend",route="two",enabled=false},true);
         Assert.Equal("NO_SOURCE",Assert.Throws<DeskError>(()=>t.Route("group:g1",[],true)).Code);
+        // Draft stays intact when submission is refused with no available sources.
+        Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>t.Send("草稿不能丢")).Code);
+        Assert.Equal("草稿不能丢",t.Snapshot().GetProperty("draft").GetString());
     }
 
     [Fact]
@@ -272,12 +292,88 @@ public sealed class ModelGroupTests
         await t.Wait();
         Assert.Contains("\"reasoning_effort\":\"low\"",Assert.Single(one.Seen));
 
-        // A hidden model is no longer offered; the conversation already on it goes on.
+        // A hidden model is no longer offered; the conversation already on it goes on,
+        // while brand-new conversations do not auto-start on the hidden default.
         t.Call("provider",new {action="visibility",route="one",models=Array.Empty<string>()},true);
         Assert.DoesNotContain(t.Call("handoff",new {session=t.Id},true).GetProperty("models").EnumerateArray(),
             m=>m.GetProperty("id").GetString()=="one/m");
         t.Send("继续");
         await t.Wait();
         Assert.Equal(2,one.Seen.Count);
+        Choose(next,"one/m","low");
+        var brandNew=Wire.Id();
+        t.Call("create",new {session=brandNew});
+        Assert.Equal("",t.Call("snapshot",new {session=brandNew}).GetProperty("model").GetString());
+    }
+
+    [Fact]
+    public async Task MidStreamAbortDoesNotFailOverToNextSource()
+    {
+        await using var one=new Endpoint("甲") {AbortMidStream=true};
+        await using var two=new Endpoint("乙");
+        await using var t=await Desk(one,two);
+        t.Route("group:g1",[],true);
+        t.Send("半截中断");
+        var done=(await t.Wait()).GetRawText();
+        Assert.DoesNotContain("SOURCE_SWITCH",done);
+        Assert.DoesNotContain("乙",done);
+        Assert.Empty(two.Seen);
+    }
+
+    [Fact]
+    public async Task CreateReplayDoesNotOverwriteExistingSessionOrGrantExternal()
+    {
+        await using var one=new Endpoint("甲");
+        await using var two=new Endpoint("乙");
+        await using var t=await Desk(one,two);
+        var session=Wire.Id();
+        t.Call("create",new {session});
+        t.Call("route",new {session,expected=t.Call("snapshot",new {session}).GetProperty("seq").GetInt64(),
+            model="one/m",references=Array.Empty<long>(),external=true},true);
+        t.Call("provider",new {action="save",route="one",profile=new {kind="openai-compatible",baseURL=one.Base+"v1",
+            displayName="已改地址",models=new object[]{new {id="m"}}}},true);
+        Assert.False(t.Call("snapshot",new {session}).GetProperty("authorized").GetBoolean());
+        // Untrusted create replay on an existing non-tutorial session must not re-run Begin() or re-authorize external send.
+        t.Call("create",new {session});
+        var snap=t.Call("snapshot",new {session});
+        Assert.False(snap.GetProperty("authorized").GetBoolean());
+        Assert.Equal("one/m",snap.GetProperty("model").GetString());
+    }
+
+    [Fact]
+    public async Task RemovingProviderOrGroupRevokesGrantsAndCleansGroupSources()
+    {
+        await using var one=new Endpoint("甲");
+        await using var two=new Endpoint("乙");
+        await using var t=await Desk(one,two);
+        t.Route("group:g1",[],true);
+        Assert.True(t.Snapshot().GetProperty("authorized").GetBoolean());
+        // Removing a provider strips its sources from groups and revokes group grants.
+        t.Call("provider",new {action="remove",route="one"},true);
+        Assert.False(t.Snapshot().GetProperty("authorized").GetBoolean());
+        var sources=t.Call("providers",new {},true).GetProperty("groups")[0].GetProperty("sources").EnumerateArray().ToArray();
+        Assert.Single(sources);
+        Assert.Equal("two",sources[0].GetProperty("provider").GetString());
+        // Re-authorizing and then removing the group withdraws grants; recreating the same id requires a new choice.
+        t.Route("group:g1",[],true);
+        Assert.True(t.Snapshot().GetProperty("authorized").GetBoolean());
+        t.Call("provider",new {action="removeGroup",id="g1"},true);
+        Assert.False(t.Snapshot().GetProperty("authorized").GetBoolean());
+        t.Call("provider",new {action="group",group=new {id="g1",name="重建",sources=new[]{new {provider="two",model="m"}}}},true);
+        Assert.False(t.Snapshot().GetProperty("authorized").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ReAddingPreviouslyDisabledCustomModelRestoresItEnabled()
+    {
+        await using var one=new Endpoint("甲");
+        await using var two=new Endpoint("乙");
+        await using var t=await Desk(one,two);
+        t.Call("provider",new {action="visibility",route="one",models=Array.Empty<string>()},true);
+        t.Call("provider",new {action="models",route="one",models=Array.Empty<string>()},true);
+        t.Call("provider",new {action="models",route="one",models=new[]{"m"}},true);
+        var provider=t.Call("providers",new {},true).GetProperty("providers").EnumerateArray()
+            .First(p=>p.GetProperty("route").GetString()=="one");
+        Assert.True(provider.GetProperty("models")[0].GetProperty("enabled").GetBoolean());
     }
 }
