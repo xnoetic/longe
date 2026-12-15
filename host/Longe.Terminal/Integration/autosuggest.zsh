@@ -54,7 +54,9 @@ _longe_autosuggest_highlight_apply() {
 
 _longe_autosuggest_highlight_reset() {
     if [[ -n "$_LONGE_AUTOSUGGEST_LAST_HIGHLIGHT" ]]; then
-        region_highlight=("${(@)region_highlight:#$_LONGE_AUTOSUGGEST_LAST_HIGHLIGHT}")
+        # 在灰字前插入字符时 zsh 会移动区段的起点，按原字符串找不到它，接受后的字就一直是灰的。
+        # 按样式清掉全部。别的插件每次重绘都会重建自己的区段。
+        region_highlight=("${(@)region_highlight:#*" $LONGE_AUTOSUGGEST_HIGHLIGHT_STYLE"}")
         unset _LONGE_AUTOSUGGEST_LAST_HIGHLIGHT
     fi
 }

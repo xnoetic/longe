@@ -13,7 +13,7 @@ public sealed record TerminalView(string Id,string Shell,string Folder,int Cols,
 /// <summary>R-23. What every window shows about suggestions. The model part is null until the user turns it on.</summary>
 public sealed record AssistView(bool History,bool Completion,string? Label,string? Destination,string? Issue);
 public sealed record TerminalFrame(string Kind,string? Client=null,IReadOnlyList<TerminalView>? Terminals=null,
-    AssistView? Assist=null,string? Id=null,byte[]? Data=null,bool Reset=false,int Cols=0,int Rows=0);
+    AssistView? Assist=null,string? Id=null,byte[]? Data=null,bool Reset=false,bool Replay=false,int Cols=0,int Rows=0);
 
 /// <summary>
 /// S-45 to S-49. Every user terminal of this Host process. Windows only watch: a terminal outlives a
@@ -34,7 +34,7 @@ public sealed class TerminalHub : IAsyncDisposable
         internal TerminalProcess? Process;
         internal SuggestionSocket? Socket;
         internal long IdleSince;
-        internal bool Closing;
+        internal bool Closing, Shown;
     }
 
     private readonly IReadOnlyList<string> helper;
@@ -242,8 +242,10 @@ public sealed class TerminalHub : IAsyncDisposable
                     if (!reset && bytes.Length==0) continue;
                     positions[entry.Id]=to;
                     sent=true;
+                    // Questions a program asked its terminal are answered once, not again on every replay.
+                    var replay=reset && Interlocked.Exchange(ref entry.Shown,true);
                     var view=entry.View;
-                    yield return new("data",Id:entry.Id,Data:bytes,Reset:reset,Cols:view.Cols,Rows:view.Rows);
+                    yield return new("data",Id:entry.Id,Data:bytes,Reset:reset,Replay:replay,Cols:view.Cols,Rows:view.Rows);
                 }
                 if (!sent && state==null) await next.WaitAsync(token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }

@@ -14,7 +14,7 @@ internal sealed record TerminalSize(string Client,string Id,int Cols,int Rows);
 internal sealed record TerminalClaim(string Client,string Id,bool Force);
 internal sealed record TerminalRef(string Id);
 internal sealed record TerminalSources(bool History,bool Completion);
-internal sealed record TerminalModel(string Action,string Key,long Generation,string Token,string? Model=null,
+internal sealed record TerminalModel(string Action,string? Key=null,long Generation=0,string? Token=null,string? Model=null,
     string? Destination=null);
 
 // R-23, S-45 to S-49. The only way to a user terminal. These routes sit behind the same loopback,
@@ -48,7 +48,8 @@ internal static class TerminalRoutes
             catch (TerminalError e) { return LocalServer.Error(e.Code,409); }
         });
 
-        group.MapGet("",()=>Results.Json(new {shells=hub.Shells,shell=kept.Shell,assist=hub.Assist}));
+        group.MapGet("",()=>Results.Json(new {shells=hub.Shells,shell=kept.Shell,assist=hub.Assist,
+            home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}));
         group.MapPost("/open",async (OpenTerminal input)=>
         {
             // The page names a project, the service remembers where it is. Only a folder the user
@@ -72,7 +73,27 @@ internal static class TerminalRoutes
             Keep(kept with {History=input.History,Completion=input.Completion});
             return Results.Json(hub.Choose(input.History,input.Completion));
         });
-        group.MapPost("/model",async (TerminalModel input)=>Results.Json(await ModelAsync(center,hub,input)));
+        // The consent stays bound to the exact workbench instance that gave it.
+        ServiceRequest? consent=null;
+        group.MapPost("/model",async (TerminalModel input)=>
+        {
+            switch (input.Action)
+            {
+                case "disable":
+                    consent=null;
+                    return Results.Json(hub.DisableModel());
+                case "check":
+                    return Results.Json(consent==null || hub.Assist.Label==null || await AliveAsync(center,consent) ?
+                        hub.Assist : hub.DisableModel("REVOKED"));
+                case "offer" or "enable" when input.Key!=null && input.Token!=null:
+                    var call=new ServiceRequest(input.Key,input.Generation,input.Token,"suggest",Json(new {}));
+                    if (input.Action=="offer") return Results.Json(await AskAsync(center,call,new {action="offer"}));
+                    var view=await EnableAsync(center,hub,call,input);
+                    consent=call;
+                    return Results.Json(view);
+                default: throw new TerminalError("BAD_INPUT");
+            }
+        });
 
         group.MapGet("/follow",async (HttpContext context)=>
         {
@@ -124,37 +145,28 @@ internal static class TerminalRoutes
         return known.TryGetProperty("root",out var root) ? root.GetString() : null;
     }
 
-    // S-48, R-10. The service compares the destination with the one the user saw before it agrees.
-    private static async Task<object> ModelAsync(ApplicationCenter center,TerminalHub hub,TerminalModel input)
+    private static async Task<JsonElement> AskAsync(ApplicationCenter center,ServiceRequest call,object body)=>
+        (JsonElement)await center.DecideAsync(call with {Input=Json(body)});
+
+    // A stopped workbench or an edited provider ends it without waiting for the next key.
+    private static async Task<bool> AliveAsync(ApplicationCenter center,ServiceRequest call)
     {
-        if (input.Action=="disable") return hub.DisableModel();
-        var call=new ServiceRequest(input.Key,input.Generation,input.Token,"suggest",Json(new {}));
-        async Task<JsonElement> Ask(object body)=>(JsonElement)await center.DecideAsync(call with {Input=Json(body)});
-        switch (input.Action)
-        {
-            case "offer": return await Ask(new {action="offer"});
-            case "enable":
+        try { return (await AskAsync(center,call,new {action="state"})).GetProperty("enabled").GetBoolean(); }
+        catch (Exception e) when (e is HostError or DeskError) { return false; }
+    }
+
+    // S-48, R-10. The service compares the destination with the one the user saw before it agrees.
+    private static async Task<AssistView> EnableAsync(ApplicationCenter center,TerminalHub hub,ServiceRequest call,
+        TerminalModel input)
+    {
+        var granted=await AskAsync(center,call,new {action="enable",model=input.Model,destination=input.Destination});
+        var grant=granted.GetProperty("grant").GetString()!;
+        return hub.EnableModel(granted.GetProperty("label").GetString()!,granted.GetProperty("destination").GetString()!,
+            async (line,token)=>
             {
-                var granted=await Ask(new {action="enable",model=input.Model,destination=input.Destination});
-                var grant=granted.GetProperty("grant").GetString()!;
-                return hub.EnableModel(granted.GetProperty("label").GetString()!,
-                    granted.GetProperty("destination").GetString()!,async (line,token)=>
-                    {
-                        try { return await center.SuggestAsync(call,grant,line,token); }
-                        catch (DeskError e) { throw new TerminalError(e.Code); }
-                        catch (HostError) { throw new TerminalError("REVOKED"); }
-                    });
-            }
-            // A stopped workbench or an edited provider ends it without waiting for the next key.
-            case "check" when hub.Assist.Label!=null:
-                try
-                {
-                    var state=await Ask(new {action="state"});
-                    return state.GetProperty("enabled").GetBoolean() ? hub.Assist : hub.DisableModel("REVOKED");
-                }
-                catch (HostError) { return hub.DisableModel("REVOKED"); }
-            case "check": return hub.Assist;
-            default: throw new TerminalError("BAD_INPUT");
-        }
+                try { return await center.SuggestAsync(call,grant,line,token); }
+                catch (DeskError e) { throw new TerminalError(e.Code); }
+                catch (HostError) { throw new TerminalError("REVOKED"); }
+            });
     }
 }

@@ -5,6 +5,7 @@ import { createSeason } from './season.js'
 import { createTransitions } from './navigation.js'
 import { sessionCommand, sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
+import { createTerminals } from './terminal.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -347,6 +348,7 @@ function syncChrome(){
   root.classList.toggle('dark',(!!page || copying) && dark)
   root.classList.toggle('classic',home && pages.size===1 && !workspace.side)
   season.update(!!page,dark)
+  terminals.sync({usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended})
   const label=dark?'切换浅色模式':'切换深色模式'
   theme.title=label
   theme.setAttribute('aria-label',label)
@@ -362,6 +364,22 @@ theme.onclick=()=>{
   try { localStorage.setItem('longe:dark',String(dark)) } catch { /* Window only. */ }
   syncChrome()
 }
+
+// R-23. Terminals belong to this trusted page. They get the project's identity, never a path from
+// the signed document, and no application operation leads here.
+function projectLease() {
+  const page=homePage()
+  return page?.lease && !connection.unavailable ? {...page.lease,session:page.selected || ''} : null
+}
+const terminals=createTerminals({api,node,button,icon,namedIcon,project:projectLease,
+  stream:path=>fetch('/api/'+path,{credentials:'omit',redirect:'error',cache:'no-store',
+    headers:{'X-Longe-Client':'ui',Authorization:'Bearer '+token}}),
+  async pick() {
+    const lease=projectLease()
+    if (!lease) throw failure('UNAVAILABLE')
+    const {key,generation,token}=lease
+    return api('picker',{key,generation,token,operation:'picker',input:{}})
+  }})
 
 const toggleTutorial=el('showTutorial')
 function preferenceMessage(text='') {
@@ -1247,7 +1265,8 @@ async function openApp(app,side=false,startNew=false) {
   banner.hidden = true
   pane.hidden = true
   const nonce = nextId()
-  const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner }
+  const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner,
+    lease:{ key:app.key,generation:payload.generation,token:payload.token } }
   pages.add(target)
   // R-7. The owner credential, the application token and the choice of target stay in Host.
   // No message can substitute a URL, an identity, another generation or a management command.

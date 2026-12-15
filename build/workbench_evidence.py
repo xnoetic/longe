@@ -37,7 +37,7 @@ def candidate():
         "publisherKeySha256": sha256(b64decode(descriptor["publicKey"], validate=True)).hexdigest(),
         "sources": {key: lock[key] for key in ("legacy", "dsh")},
         "components": {dll: digest(folder / dll) for dll in
-                       ("Longe.Host.dll", "Longe.Core.dll", "Longe.Agent.dll", "Cordis.dll", "Longe.LocalStorage.dll")},
+                       ("Longe.Host.dll", "Longe.Core.dll", "Longe.Agent.dll", "Longe.Terminal.dll", "Cordis.dll", "Longe.LocalStorage.dll")},
     }
 
 
@@ -53,7 +53,7 @@ def tools():
 # Keep W15's exact offline set, including the prohibition on claiming physical T18.
 def browser_scopes(names):
     # M2 scenarios are S-1 to S-19. M3 starts at S-20 (semantic design S-20, S-21; 六辔 S-33 to S-35,
-    # D-33 tools S-37 to S-39).
+    # D-33 tools S-37 to S-39 and the user terminal S-45 to S-49).
     m2, m3 = [], Counter()
     entry = {"S-20", "S-21"}
     for name in names:
@@ -61,7 +61,7 @@ def browser_scopes(names):
         later = {s for s in scenarios if int(s[2:]) >= 20}
         if not later:
             m2.append(name)
-        elif later == scenarios and all(int(s[2:]) <= 39 for s in later):
+        elif later == scenarios and all(int(s[2:]) <= 49 for s in later):
             m3.update(scenarios)
         else:
             raise ValueError("Mixed or unknown semantic design scenarios: " + name)
