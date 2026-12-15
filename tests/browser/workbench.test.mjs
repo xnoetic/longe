@@ -988,6 +988,7 @@ test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or
   await page.route('**/api/authority',async route=>{
     const {operation,input}=route.request().postDataJSON()
     if(operation==='handoff'){session=input.session;return route.fallback()}
+    if(operation==='providers')return route.fallback()
     if(operation==='connection')return route.fulfill({json:{
       available:true,status:checked?'verified':'unverified',plan:'go',
       models:[first,second],calibration:{first,second},destination:'OpenCode Go',
@@ -1004,7 +1005,9 @@ test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or
     throw Error('Unexpected authority call')
   })
   await desk.locator('#model').click()
-  await button(owner,'管理模型连接').click()
+  // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
+  await button(owner,'管理模型提供方').click()
+  await button(owner,'OpenCode Go 计量验收').click()
   await owner.getByText('逐次用量',{exact:true}).click()
   await checkGeometry(page,390,740,true)
   const waiting=page.waitForEvent('download')
@@ -1090,7 +1093,9 @@ test('S-13 S-14 / name a linked instruction file without reading it, and close a
     return route.fallback()
   })
   await desk.locator('#model').click()
-  await button(owner,'管理模型连接').click()
+  // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
+  await button(owner,'管理模型提供方').click()
+  await button(owner,'OpenCode Go 计量验收').click()
   const paused=owner.getByText('仍有用量待核对，已暂停新请求。',{exact:true})
   await paused.waitFor()
   const close=button(owner,'按预留额计入')
