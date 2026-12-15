@@ -8,7 +8,7 @@ html:has(#helpReader[open]) { overflow:hidden }
   color:var(--ink);text-align:left;
 }
 #helpReader[open] { display:grid;grid-template-rows:auto minmax(0,1fr) }
-#helpReader button { white-space:normal;text-align:left;line-height:1.45 }
+#helpReader button { white-space:normal;text-align:left;line-height:var(--leading-tight) }
 #helpReader :is(input,button,h2):focus-visible { outline:2px solid var(--focus);outline-offset:1px }
 #helpReader nav { display:flex;flex-direction:column;gap:0 }
 .helpBar,.helpBody {
@@ -16,7 +16,7 @@ html:has(#helpReader[open]) { overflow:hidden }
   padding-inline:24px;min-height:0;
 }
 .helpBar { align-items:center;padding-block:12px;border-bottom:1px solid var(--line) }
-.helpBrand { display:flex;gap:10px;align-items:center;padding-left:8px;font-weight:620;font-size:1.12rem }
+.helpBrand { display:flex;gap:10px;align-items:center;padding-left:8px;font-weight:var(--weight-semibold);font-size:var(--text-lg);line-height:var(--leading-tight) }
 #helpClose { color:var(--muted);justify-self:end }
 #helpMenu { display:none }
 .helpFind {
@@ -25,42 +25,42 @@ html:has(#helpReader[open]) { overflow:hidden }
   margin-inline:var(--space);max-width:30rem;
 }
 #helpReader .helpFind:focus-within { outline:2px solid var(--focus);outline-offset:1px;background:var(--paper) }
-#helpReader #helpSearch { min-width:0;width:100%;height:44px;padding:0;outline:none;color:var(--ink);font-size:1rem }
+#helpReader #helpSearch { min-width:0;width:100%;height:44px;padding:0;outline:none;color:var(--ink);font-size:var(--text-base) }
 #helpSearch::placeholder { color:var(--muted);opacity:1 }
 #helpShortcut { border:1px solid var(--line);border-radius:5px;white-space:nowrap;padding:1px 6px;
-  margin-right:10px;font-family:inherit;font-size:.78rem;font-weight:500;background:var(--paper) }
+  margin-right:10px;font-family:var(--font-mono);font-size:var(--text-xs);font-weight:var(--weight-medium);background:var(--paper) }
 #helpChapters,#helpReading,#helpResults,#helpOutline { min-width:0;overflow:auto;overscroll-behavior:contain }
 #helpChapters { padding:27px 18px 40px 0;border-right:1px solid var(--line) }
-.helpLabel,#helpPath { font-size:.84rem;color:var(--muted);line-height:1.55 }
-.helpLabel { margin:18px 12px 5px;font-weight:530 }
+.helpLabel,#helpPath { font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui) }
+.helpLabel { margin:18px 12px 5px;font-weight:var(--weight-medium) }
 .helpLabel:first-child { margin-top:0 }
-#helpChapters button,#helpOutline button { justify-content:flex-start;flex:none;font-size:.93rem;padding:6px 12px }
-#helpChapters button { font-weight:400 }
-#helpChapters button[aria-current] { background:var(--active);font-weight:600 }
+#helpChapters button,#helpOutline button { justify-content:flex-start;flex:none;font-size:var(--text-base);padding:6px 12px }
+#helpChapters button { font-weight:var(--weight-regular) }
+#helpChapters button[aria-current] { background:var(--active);font-weight:var(--weight-semibold) }
 #helpChapters button:focus-visible { outline-offset:-2px }
 #helpOutline { padding-block:27px 40px;align-self:start;max-height:100% }
-#helpOutline button { position:relative;text-wrap:balance;font-size:.88rem;color:var(--muted);font-weight:400 }
-#helpOutline button[aria-current] { font-weight:600;color:var(--ink) }
+#helpOutline button { position:relative;text-wrap:balance;font-size:var(--text-sm);color:var(--muted);font-weight:var(--weight-regular) }
+#helpOutline button[aria-current] { font-weight:var(--weight-semibold);color:var(--ink) }
 #helpOutline button[aria-current]::before {
   content:"";position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:2px;background:var(--link);
 }
 #helpReading,#helpResults { padding:27px var(--space) 36px;overflow-wrap:anywhere }
 #helpReading>*,#helpResults>* { max-width:40rem;margin-inline:auto }
-#helpReading h1,#helpCount { font-size:1.78rem;font-weight:600;letter-spacing:-.025em }
+#helpReading h1,#helpCount { font-size:var(--text-xl);font-weight:var(--weight-semibold);line-height:var(--leading-tight);letter-spacing:0 }
 #helpPath { margin-bottom:13px;white-space:pre }
 .helpIntro { display:flex;align-items:center;gap:14px }
 .helpIntro .drawing { flex:none;width:116px;max-width:26%;height:auto }
 #helpReading section { margin-top:29px }
-#helpReading h2 { font-size:1.22rem;font-weight:600;line-height:1.35 }
-#helpReading p,#helpReading li,#helpResults p { font-size:1rem;line-height:1.75;color:var(--ink);text-wrap:pretty }
+#helpReading h2 { font-size:var(--text-lg);font-weight:var(--weight-semibold);line-height:var(--leading-tight) }
+#helpReading p,#helpReading li,#helpResults p { font-size:var(--text-md);line-height:var(--leading-reading);color:var(--ink);text-wrap:pretty }
 #helpReading p,#helpReading :is(ol,ul) { margin:10px 0 0 }
 #helpReading h1+p,#helpReading .helpSource { color:var(--muted) }
-#helpReading .helpSource { font-size:.88rem;margin-top:22px }
+#helpReading .helpSource { font-size:var(--text-sm);margin-top:22px }
 #helpReading :is(ol,ul) { padding-left:1.5em }
 #helpReading li { padding-left:4px;margin:6px 0 }
 #helpReading li::marker { color:var(--muted);font-variant-numeric:tabular-nums }
-#helpReading strong,#helpMatches strong { font-weight:600 }
-#helpReading code { padding:2px 5px;font-size:.92em }
+#helpReading strong,#helpMatches strong { font-weight:var(--weight-semibold) }
+#helpReading code { padding:2px 5px;font-size:0.92em }
 #helpReading [data-topic] {
   display:inline;padding:0;margin:-8px 2px;font:inherit;color:var(--link);
   text-decoration:underline;text-underline-offset:4px;border-radius:3px;vertical-align:baseline;
@@ -69,25 +69,25 @@ html:has(#helpReader[open]) { overflow:hidden }
   flex-direction:row;justify-content:space-between;gap:16px;margin-top:36px;border-top:1px solid var(--line);padding-top:14px;
 }
 #helpPager button { flex:0 1 auto;width:auto;padding:5px 3px;gap:4px;flex-direction:column;align-items:start;color:var(--link) }
-#helpPager span { font-size:.82rem;color:var(--muted);font-weight:400 }
+#helpPager span { font-size:var(--text-xs);color:var(--muted);font-weight:var(--weight-regular) }
 #helpPager .helpNext { align-items:end;margin-left:auto;text-align:right }
-#helpCount { font-size:1.35rem;margin-bottom:20px }
+#helpCount { font-size:var(--text-lg);margin-bottom:20px }
 #helpResults { grid-column:2/-1 }
 #helpResults>* { margin-inline:0 }
 #helpMatches button { display:flex;flex-direction:column;align-items:flex-start;gap:6px;
   padding:13px 12px;margin:0 0 6px -12px;width:100%;color:var(--link);overflow-wrap:anywhere }
-#helpMatches strong { font-size:1rem;color:var(--ink) }
-#helpMatches span { color:var(--muted);font-weight:400;line-height:1.65 }
+#helpMatches strong { font-size:var(--text-md);color:var(--ink) }
+#helpMatches span { color:var(--muted);font-weight:var(--weight-regular);line-height:var(--leading-ui) }
 #helpMatches mark { color:var(--ink);background:#fae4d9;border-radius:2px }
 .helpOptions,#helpTimes { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:15px 0 8px }
 .helpOptions { padding:4px;background:var(--soft);border-radius:12px;width:fit-content;max-width:100% }
-#helpReader .helpOptions button { padding:6px 14px;font-size:.94rem;text-align:center }
+#helpReader .helpOptions button { padding:6px 14px;font-size:var(--text-base);text-align:center }
 .helpOptions button[aria-pressed=true] { background:var(--ink);color:var(--paper) }
 #helpReader .helpOptions button[aria-pressed=true]:hover { background:var(--ink) }
 #helpTimes { grid-template-columns:repeat(4,minmax(0,1fr));font-variant-numeric:tabular-nums;gap:8px }
 #helpTimes button { border:1px solid var(--line);flex-direction:column;gap:3px;padding:11px 3px;min-width:0 }
-#helpTimes strong { font-size:1.03rem }
-#helpTimes span { font-size:.91rem;color:var(--muted) }
+#helpTimes strong { font-size:var(--text-md) }
+#helpTimes span { font-size:var(--text-sm);color:var(--muted) }
 #helpTimes [aria-pressed=true] { border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);background:var(--soft) }
 #helpReading #helpReason { border-left:3px solid var(--line);padding-left:13px;margin-top:18px;font-variant-numeric:tabular-nums }
 @media (max-width:1023px) {
@@ -99,7 +99,7 @@ html:has(#helpReader[open]) { overflow:hidden }
 @media (max-width:760px) {
   #helpReader { --columns:minmax(0,1fr);--space:20px }
   .helpBar { grid-template-columns:1fr auto auto;padding:8px 14px 12px;gap:8px 4px }
-  .helpBrand { padding-left:3px;font-size:1.03rem;gap:8px }
+  .helpBrand { padding-left:3px;font-size:var(--text-md);gap:8px }
   #helpMenu { display:flex;padding-inline:8px;gap:6px }
   #helpClose { width:44px;padding:0 }
   #helpClose span,#helpShortcut { display:none }
@@ -108,14 +108,14 @@ html:has(#helpReader[open]) { overflow:hidden }
   #helpReader:not(.showChapters) #helpChapters,#helpReader.showChapters #helpReading { display:none }
   #helpChapters,#helpReading,#helpResults { padding:20px var(--space) 32px;grid-column:1;border:none }
   #helpChapters button { flex:none;justify-content:flex-start }
-  #helpReading h1 { font-size:1.46rem }
-  #helpReading h2 { font-size:1.15rem }
+  #helpReading h1 { font-size:var(--text-xl) }
+  #helpReading h2 { font-size:var(--text-lg) }
   .helpIntro { display:block }
   .helpIntro .drawing { display:none }
   #helpReading section { margin-top:24px }
   #helpReader .helpOptions button { padding-inline:7px }
   #helpTimes { gap:5px }
-  #helpTimes strong { font-size:.96rem }
+  #helpTimes strong { font-size:var(--text-base) }
 }
 @media (max-width:365px) {
   #helpReader { --space:15px }
