@@ -95,6 +95,7 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     SourceStamp[]? Sources=null, long[]? References=null, long? DraftVersion=null, string? Project=null,
     RequestInfo? Options=null, RequestTime? Timing=null, Branch? Origin=null, ProjectRelation[]? Links=null,
     SkillStamp? Skill=null, MethodStamp? Method=null, MethodFact? Finding=null,
+    TodoItem[]? Todos=null, AskItem[]? Questions=null,
     long? Generation=null, CapabilityStamp? Capability=null,
     AuthorizationProvenance? Provenance=null, ArtifactRef[]? Artifacts=null,
     TurnCheckpointRecord? Checkpoint=null, string? Effort=null);

@@ -98,8 +98,8 @@ function buildTrace(events,s){
       // call name does not grant it membership in an unrelated turn.
       const owner=byStep.get(e.task+'|'+e.step.split('/').slice(0,3).join('/'))
       const source=e.sources?.[0]
-      const row=add(entry,'tool',e.text,turn,{name:e.method?'analyze_dependencies':'read_material',parent:owner,phase:'已登记',
-        sources:e.sources,params:{materialId:source?.id},call:e.step})
+      const row=add(entry,'tool',e.text,turn,{name:e.todos?'update_todos':e.method?'analyze_dependencies':'read_material',parent:owner,phase:'已登记',
+        sources:e.sources,params:e.todos?{items:e.todos}:{materialId:source?.id},call:e.step})
       toolsByStep.set(stepKey(e),row)
       tools.push(row);turn?.tools.push(row)
       if(owner){owner.tools.push(row);owner.text='（仅工具调用）'}
@@ -141,7 +141,7 @@ function buildTrace(events,s){
       add(entry,'summary','整理了 '+(e.references?.length||0)+' 条记录 · '+e.usage.input+' → '+e.usage.output+' 字节（本机）',null,{body:e.text})
     }else if(['grant','revoke','route','project'].includes(k) || k==='retry' && e.code==='SOURCE_SWITCH'){
       add(entry,'context',e.text||e.project||'项目',k==='retry'?turn:null,{sources:e.sources,code:e.code})
-    }else if(['approvedPlan','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
+    }else if(['approvedPlan','revisePlan','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
       const issue=['failed','interrupt','attemptFailed'].includes(k)
       add(entry,issue?'error':k==='answer'||k==='plan'?'assistant':'decision',
         e.text||noteLabels[k]||stepLabels[k]||e.code,turn,{code:e.code})

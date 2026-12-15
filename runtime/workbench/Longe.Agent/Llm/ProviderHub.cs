@@ -778,7 +778,7 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     };
 
     public ModelProfile Profile=>new(Id,model.Name+" · "+route.Label,route.Label+" · "+route.EffectiveBaseUrl().AbsoluteUri,
-        true,model.ContextTokens,Reserve,true,Math.Max(0,model.ContextTokens-Reserve));
+        true,model.ContextTokens,Reserve,true,Math.Max(0,model.ContextTokens-Reserve),true);
     public bool AllowRetry=>route.MaxRetries>0;
     public int MaxRetries=>route.MaxRetries;
     public void Check(string session,string? task)=>hub.Require(route,keyRevision);

@@ -34,6 +34,11 @@ const eventLabels = {
   toolInterrupted: '读取已中断',
   plan: '待确认计划',
   approvedPlan: '已接受计划',
+  revisePlan: '要求修改计划',
+  question: '向用户提问',
+  answered: '用户已回答',
+  retry: '重试或切换',
+  turnCheckpoint: '分段检查点',
   review: '文档提案',
   confirmed: '已记录文档决定',
   approved: '已批准',
@@ -271,11 +276,13 @@ export async function startDetachedWindow({
     refreshBtn.onclick = () => renderInspector()
     controls.append(refreshBtn)
 
-    if (s.pending && s.task) {
+    if ((s.pending === 'plan' || s.pending === 'document') && s.task) {
       const reviewBtn = node('button', s.pending === 'plan' ? '审阅计划' : '审阅文档修改', 'primary')
       reviewBtn.type = 'button'
       reviewBtn.onclick = () => openTrustedReview(s)
       controls.append(reviewBtn)
+    } else if (s.pending === 'question' && s.task) {
+      meta.append(node('p', '当前任务正在等待回答，请在会话窗口中回复。', 'inspectorHint'))
     }
     if (s.busy && s.task && s.phase !== 'stopping') {
       const stopBtn = node('button', '请求停止任务', 'secondary remove')
@@ -328,7 +335,7 @@ export async function startDetachedWindow({
     if (s.busy && !pollTimer) pollTimer = setInterval(() => { renderInspector() }, 450)
     else if (!s.busy && pollTimer) { clearInterval(pollTimer); pollTimer = null }
 
-    if (view.objectKind === 'review' && !autoReviewOpened && s.pending && s.task) {
+    if (view.objectKind === 'review' && !autoReviewOpened && (s.pending === 'plan' || s.pending === 'document') && s.task) {
       autoReviewOpened = true
       openTrustedReview(s)
     }
@@ -484,13 +491,13 @@ export async function startDetachedWindow({
         if (!valid && !['list', 'search', 'skills'].includes(op)) return reply({ error: 'DENIED' })
         if (op === 'pending') return reply({ value: null })
         if (!['list', 'search', 'organize', 'fork', 'reference', 'create', 'snapshot', 'draft', 'lookup',
-          'submit', 'void', 'stop', 'compress', 'reconcile', 'skills'].includes(op)) return reply({ error: 'DENIED' })
+          'submit', 'void', 'stop', 'answer', 'compress', 'reconcile', 'reattach', 'skills'].includes(op)) return reply({ error: 'DENIED' })
         try {
           const value = await serviceCall('service', op, input)
           if (phase === 'active' && op === 'snapshot' && sessionId === view.objectId) {
             updateIdentity(view, value.tutorial ? '练习项目' : (value.project || null), value.title || '会话')
           }
-          if (phase === 'active' && ['create', 'draft', 'submit', 'fork', 'organize', 'stop'].includes(op))
+          if (phase === 'active' && ['create', 'draft', 'submit', 'fork', 'organize', 'stop', 'answer'].includes(op))
             changes.postMessage('sessions')
           reply({ value })
         } catch (error) {

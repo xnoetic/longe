@@ -66,7 +66,7 @@ public sealed partial class AgentDesk
                 System.Text.Json.JsonException) { continue; }
             if (s.Tutorial || s.Blank) continue;
             var hit=s.Events.LastOrDefault(e=>(e.Item.Kind is "accepted" or "answer" or "plan" or
-                "summary" or "receipt" or "published") && Match(e.Item.Text));
+                "answered" or "summary" or "receipt" or "published") && Match(e.Item.Text));
             if (hit==null && !Match(s.ListTitle) && !Match(s.Draft) && !Match(s.Project)) continue;
             matches.Add(new {session=id,at=hit?.Seq});
         }

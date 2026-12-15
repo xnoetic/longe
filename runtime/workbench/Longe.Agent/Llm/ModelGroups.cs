@@ -226,7 +226,9 @@ internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<
     public ModelProfile Profile=>new(group.ModelId,group.Name,Destination,true,
         sources.Count==0 ? 0 : sources.Max(s=>s.Profile.Capacity),
         sources.Count==0 ? 0 : sources.Max(s=>s.Profile.Reserve),true,
-        sources.Count==0 ? 0 : sources.Max(s=>s.Profile.MaxInput));
+        sources.Count==0 ? 0 : sources.Max(s=>s.Profile.MaxInput),
+        // A route offers the two dialogue tools exactly when every source it can reach does.
+        sources.Count>0 && sources.All(s=>s.Profile.Dialogue));
     public void Check(string session,string? task)
     {
         if (!Active.Any(s=>hub.BlockOf(s)==null)) throw new DeskError("NO_SOURCE");

@@ -38,7 +38,7 @@ internal static class ContextView
         external || bound ? latest : barrier;
 
     private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "answer" or "plan" or
-        "approvedPlan" or "declined" or "published" or "summary";
+        "approvedPlan" or "revisePlan" or "answered" or "declined" or "published" or "summary";
     internal static HistoryItem[] Candidates(Conversation s)
     {
         var start=Math.Max(s.Origin?.RedactedThrough ?? 0,
@@ -82,7 +82,7 @@ internal static class ContextView
     }
 
     internal static Line[] Lines(HistoryItem[] rows)=>rows.Select(x=>
-        new Line(x.Kind=="accepted" ? "user" : "assistant",x.Text)).ToArray();
+        new Line(x.Kind is "accepted" or "answered" or "revisePlan" ? "user" : "assistant",x.Text)).ToArray();
 
     internal static Condensed Compact(Conversation session,HistoryItem[] rows)
     {
@@ -98,7 +98,8 @@ internal static class ContextView
         {
             // R-10. A previously selected excerpt can contain a whole sequence of decisions.
             // Never truncate it again or expand its references into unselected original text.
-            if (row.NeedsInput || row.Kind is "summary" or "plan" or "published" or "approvedPlan" or "declined")
+            if (row.NeedsInput || row.Kind is "summary" or "plan" or "published" or "approvedPlan" or
+                "revisePlan" or "answered" or "declined")
                 result.Append($"\n#{row.Seq} {row.Text}");
             else
             {

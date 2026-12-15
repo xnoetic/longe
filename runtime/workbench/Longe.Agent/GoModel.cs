@@ -18,6 +18,12 @@ internal sealed class GoModel(GoClient client,string id) : IModel
 
     internal static object Tool(string name)
     {
+        if (Dialogue.Schema(name) is { } parameters)
+            return new {type="function",function=new
+            {
+                name,description=name==Dialogue.Todo ? "更新这次任务的待办清单" : "向用户提问并等待回答。回答不是批准",
+                parameters
+            }};
         var fields=new Dictionary<string,object>();
         if (name is Contracts.Read or Contracts.Graph) fields.Add("materialId",new {type="string"});
         else if (name==Contracts.Propose)

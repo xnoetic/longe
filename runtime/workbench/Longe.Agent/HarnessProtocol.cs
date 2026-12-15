@@ -679,7 +679,7 @@ internal static class TurnCheckpointer
         sb.AppendLine();
         sb.AppendLine("## Key Decisions");
         var decisions = session.OwnEvents
-            .Where(e => e.Item.Task == taskId && e.Item.Kind is "plan" or "approvedPlan" or "declined" or "receipt")
+            .Where(e => e.Item.Task == taskId && e.Item.Kind is "plan" or "approvedPlan" or "revisePlan" or "answered" or "declined" or "receipt")
             .Select(e => $"#{e.Seq} {e.Item.Kind}").ToArray();
         sb.AppendLine(decisions.Length == 0 ? "尚无已确认文档决定。" : string.Join("；", decisions));
         sb.AppendLine();

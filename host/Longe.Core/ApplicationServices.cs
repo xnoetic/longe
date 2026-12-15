@@ -54,6 +54,7 @@ internal static class ServiceProtocol
             [(false, "submit")] = "agent@1",
             [(false, "void")] = "agent@1",
             [(false, "stop")] = "agent@1",
+            [(false, "answer")] = "agent@1",
             [(false, "compress")] = "agent@1",
             [(false, "reconcile")] = "agent@1",
             [(false, "skills")] = "agent@1",
