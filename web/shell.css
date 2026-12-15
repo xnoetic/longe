@@ -122,8 +122,11 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #rail #projects .nested { margin-bottom:6px }
 #rail #projects .sessionRow { position:relative }
 #rail #projects .sessionRow:has([aria-current=page]),#rail #projects button[aria-pressed=true],
-#rail #projects button.blankSession { background:var(--active) }
-#rail #projects :is(.session,.blankSession) { padding:0 8px 0 28px;gap:6px;font-weight:400 }
+#rail #projects button.blankSession[aria-current=page] { background:var(--active) }
+#rail #projects .session { padding:0 8px 0 28px;gap:6px;font-weight:400 }
+#rail #projects .blankSession { padding:0 8px 0 calc(var(--row-pad,28px) + var(--indent,0px));gap:6px;font-weight:400;border-radius:9px;margin-bottom:3px }
+#rail #projects .blankSession:not([aria-current=page]):hover { background:var(--hover) }
+#rail #projects .single { --row-pad:8px }
 #rail #projects .single .session { padding-left:8px }
 #rail #projects .session:is(:hover,[aria-current]) { background:transparent }
 #rail #projects .session .truncate { flex:1 }
@@ -131,10 +134,13 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #rail #projects .unread ~ .truncate { font-weight:600 }
 #rail #projects .session svg { color:var(--muted);width:13px;height:13px }
 #rail #projects .session small { color:var(--muted);font-size:11px;white-space:nowrap }
-#rail #projects .session small.waiting { color:var(--red) }
+#rail #projects .session small.waiting { color:var(--red);font-weight:560 }
+#rail #projects .session small.active { color:var(--ink);font-weight:500 }
 #rail #projects .blankSession { width:100%;justify-content:flex-start }
 #rail #projects .blankSession small { margin-left:auto;color:var(--muted);font-size:11px }
-#rail #projects .moreSessions { width:100%;justify-content:flex-start;color:var(--muted);font-size:12px;min-height:28px }
+#rail #projects .moreSessions { width:100%;justify-content:flex-start;color:var(--muted);font-size:12px;min-height:28px;
+  padding-inline:calc(var(--row-pad,28px) + var(--indent,0px)) 8px }
+#rail #projects .dragging { opacity:.45 }
 #rail #projects [data-drop=before] { box-shadow:inset 0 2px var(--red) }
 #rail #projects [data-drop=after] { box-shadow:inset 0 -2px var(--red) }
 #rail #projects .emptyNav button { color:var(--red);font-size:13px;min-height:28px;padding:0 6px }
@@ -152,13 +158,16 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
   #rail #projects :is(.sessionRow,.projectHead):not(:hover):not(:focus-within) .icon { opacity:0 }
 }
 @media(pointer:coarse){
+  #rail #projects { --row-pad:16px }
   #rail #projects button { min-height:42px }
   #rail #projects button.icon { width:42px }
   #rail #projects .session { padding-left:16px }
 }
 @container nav (max-width:214px){
+  #rail #projects .navItems { --row-pad:4px }
   #rail #projects button.icon { width:30px }
   #rail #projects .projectName,#rail #projects .session { padding-left:4px;gap:3px }
+  #rail #projects .blankSession { gap:3px }
   #rail #projects .navBatch button { padding-inline:3px }
 }
 #openApps { color:var(--muted);gap:7px;min-width:44px;padding:0 10px;font-size:var(--label) }
@@ -577,7 +586,7 @@ legend,#compactHint { font-size:var(--small);color:var(--muted);margin:0 0 8px }
       border:0;box-shadow:var(--rim)
     }
     #layout.withWorkbench.drawer #rail { background-color:color-mix(in srgb,var(--paper) 78%,transparent) }
-    .withWorkbench #rail #projects :is(.sessionRow:has([aria-current=page]),button.blankSession) {
+    .withWorkbench #rail #projects :is(.sessionRow:has([aria-current=page]),button.blankSession[aria-current=page]) {
       background:var(--under);box-shadow:inset 0 0 0 1px var(--lip),0 1px 4px -2px var(--lift)
     }
     .withWorkbench #rail #projects .sessionRow:has([aria-current=page]) .session { background:transparent }
