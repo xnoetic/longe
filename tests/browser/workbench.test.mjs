@@ -1848,3 +1848,72 @@ test('S-10 S-17 / ordinary conversation replay joins calls by identity and rende
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })
+
+/* R-3, R-12 / S-6, S-8, S-9. Verify attempt end records render cleanly in both conversation and trajectory. */
+test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts render cleanly in chat and trace',
+  {timeout:65000},async t=>{
+  const {launch,context,errors,outside}=await entry(t)
+  const session='e'.repeat(32),workspace='f'.repeat(32)
+  const history=[]
+  const record=(kind,task,step,data={})=>history.push({seq:history.length+1,
+    time:new Date(Date.UTC(2026,11,1,5,0,0,history.length*100)),item:{kind,task,step,...data}})
+  const options={stage:'answer',label:'回放模型',external:false,capacity:8000,estimatedInput:200,
+    instruction:'只读回答。',tools:[]}
+  const request=(task,step)=>{record('modelIntent',task,step,{model:'practice',options});record('dispatch',task,step)}
+  record('accepted','a',null,{text:'首帧前停止'})
+  request('a','1/1/silent')
+  record('stopping','a','1/1/silent',{phase:'stopping',code:'USER_STOP',text:'正在停止。'})
+  record('attemptFailed','a','1/1/silent',{code:'CANCELLED',text:''})
+  record('stopped','a','1/1/silent',{phase:'stopped',text:'已终止。'})
+  record('accepted','b',null,{text:'流式后停止'})
+  request('b','1/1/partial')
+  record('stopping','b','1/1/partial',{phase:'stopping',code:'USER_STOP',text:'正在停止。'})
+  record('attemptFailed','b','1/1/partial',{code:'CANCELLED',text:'已收到的半句'})
+  record('stopped','b','1/1/partial',{phase:'stopped',text:'已终止。'})
+  record('accepted','c',null,{text:'发出前失败'})
+  request('c','1/1/refuse')
+  record('modelInterrupted','c','1/1/refuse',{code:'MODEL_NOT_STARTED',text:''})
+  record('failed','c','1/1/refuse',{phase:'failed',code:'INTERRUPTED',text:'执行中断。'})
+  record('accepted','d',null,{text:'发出后断开'})
+  request('d','1/1/fault')
+  record('modelInterrupted','d','1/1/fault',{code:'MODEL_OUTCOME_UNKNOWN',text:'断前片段'})
+  record('failed','d','1/1/fault',{phase:'failed',code:'INTERRUPTED',text:'执行中断。'})
+  const summary={session,title:'请求收尾回放',workspace,project:'测试项目',seq:history.length,model:'practice',label:'回放模型',
+    draft:'',draftVersion:0,available:[],busy:false,readOnly:false,phase:'failed',hasTurns:true,external:false,
+    updated:new Date().toISOString(),sources:[],unresolved:[],through:history.length}
+  let unexpected=0
+  await context.route('**/api/service',route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='list')return route.fulfill({json:{sessions:[summary]}})
+    if(operation==='snapshot'&&input.session===session)
+      return route.fulfill({json:{...summary,history:history.slice(input.after)}})
+    unexpected++
+    return route.abort()
+  })
+  const page=await launch(),desk=await openApp(page)
+  await desk.locator('#record [data-kind=failed]').last().waitFor()
+  // Only the partial-text cancellation renders an attemptFailed card in conversation; empty CANCELLED stays silent.
+  assert.equal(await desk.locator('#record [data-kind=attemptFailed]').count(),1)
+  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').innerText()).includes('已收到的半句'))
+  const transcript=await desk.locator('#record').innerText()
+  assert.ok(!transcript.includes('无法确认结果'))
+  assert.ok(transcript.includes('执行已中断。'))
+  await desk.locator('#traceTab').click()
+  const bars=desk.locator('#blocks .assistant')
+  assert.equal(await bars.count(),4)
+  const expected=[
+    ['已停止','已停止本次请求。'],
+    ['已停止','已停止本次请求。'],
+    ['尚未发送','请求尚未发送。'],
+    ['结果未知','请求已发出，结果未知。'],
+  ]
+  for(const [i,[phase,reason]] of expected.entries()){
+    await bars.nth(i).click()
+    const detail=await desk.locator('#detailBody').innerText()
+    assert.ok(detail.includes(phase),`bar ${i} missing phase ${phase}: ${detail}`)
+    assert.ok(detail.includes(reason),`bar ${i} missing reason ${reason}: ${detail}`)
+  }
+  assert.equal(unexpected,0)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})

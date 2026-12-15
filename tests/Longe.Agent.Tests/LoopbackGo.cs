@@ -26,6 +26,8 @@ internal sealed record RequestSample(string Model,string? Session,bool UserAgent
 internal sealed class LoopbackGo : IAsyncDisposable
 {
     private readonly HttpListener server=new();
+    // Close() can fail the pending accept before IsListening turns false. Decide by our own intent.
+    private volatile bool closing;
     private readonly Task loop;
     internal Uri Endpoint { get; }
     internal readonly ConcurrentQueue<RequestSample> Received=new();
@@ -136,10 +138,11 @@ internal sealed class LoopbackGo : IAsyncDisposable
                 await reply.OutputStream.WriteAsync(bytes);
             }
         }
-        catch (Exception ex) when (!server.IsListening && ex is HttpListenerException or ObjectDisposedException) { }
+        catch (Exception ex) when ((closing || !server.IsListening) && ex is HttpListenerException or ObjectDisposedException) { }
     }
     public async ValueTask DisposeAsync()
     {
+        closing=true;
         server.Close();
         await loop;
     }

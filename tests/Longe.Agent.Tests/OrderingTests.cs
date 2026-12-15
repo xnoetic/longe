@@ -90,7 +90,11 @@ public sealed class OrderingTests
             Assert.Single(t.Notes("stopping"));
             Assert.Single(t.Notes("stopped"));
             Assert.Empty(t.Notes("answer"));
-            Assert.Equal(first?0:1,t.Notes("attemptFailed").Count());
+            // R-3, R-12. Exactly one end record either way, so the trajectory shows "stopped"
+            // rather than "pending". Only text actually streamed before the stop is kept.
+            var stopped=Assert.Single(t.Notes("attemptFailed"));
+            Assert.Equal("CANCELLED",stopped.GetProperty("code").GetString());
+            Assert.Equal(first?"":"partial-"+seed,stopped.GetProperty("text").GetString());
             Assert.DoesNotContain("late",t.History().GetRawText());
             t.Send("next-"+seed);
             await t.Wait();
