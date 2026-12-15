@@ -34,7 +34,7 @@
 | 读写项目与运行命令 | 绑定项目的会话默认完全访问，执行者可直接查找、读取、修改文件和运行命令，与旧版默认一致。可改为逐次批准或只读。旧版另有系统沙箱，此处没有，所以只读档不提供命令，逐次批准档每条命令都要核对。改动和输出只在本次运行中可查看，不写入会话记录。重启后须重新选择文件夹。 | `ProjectTools.cs`、`ProjectWork.cs`、`apps/workbench/project.js` |
 | 用户终端与自动补全 | 横栏「终端」在当前项目目录打开自己的 shell，可开多个标签，刷新后还在，多窗时只有一个窗口能键入。zsh 有灰字建议，取自历史、命令和路径，→ 接受整条，Option+→（Linux 为 Ctrl+→）接受一个词。模型补全默认关闭，确认目的地后只发送正在输入的这一行。Agent 和签名页都用不了终端。 | `host/Longe.Terminal`、`TerminalRoutes.cs`、`web/terminal.js`、`ShellCompletion.cs` |
 | 项目文件与引用 | 按需展开目录，遵守 `.gitignore`，可显示收起的内容。按文件名搜索。在受信页只读预览代码、Markdown 和图片，二进制、过大和链接说明原因。`@` 只放入位置。重启后先选回同一目录。没有搬 Office 预览。 | `ProjectBrowser.cs`、`apps/workbench/files.js`、`web/files.js` |
-| 消息附件和图片 | 粘贴、拖入或选择图片和文本文件，草稿恢复后仍在。图片只发给支持图片的模型，换模型、撤回、重启或分支后只带名称。原件留在本机档案，导出的日志只列名称、类型、大小和摘要。 | `Attachments.cs`、`apps/workbench/attachments.js` |
+| 消息附件和图片 | 粘贴、拖入或选择图片和文本文件，草稿恢复后仍在。图片只发给支持图片的模型，换模型、撤回、重启或分支后只带名称。原件留在本机档案，可逐个删除内容，导出的日志只列名称、类型、大小和摘要。 | `Attachments.cs`、`apps/workbench/attachments.js` |
 | 文件、会话详情与命令 | 查看已选段落、任务状态、审批次数、压缩次数和有回执的轮次。`/file` 打开已选材料，`/plan` 检查起草权限，`/compact` 整理上下文，`/export` 导出该会话的 JSON。 | `controls.js`、`web/authority.js` |
 | 模型、访问模式、工具结果 | 沿用已确认的目的地和逐次文档批准。选目录不等于授权文件。轨迹不记录凭据或未选文件，不把读出的原始材料另存为工具日志。 | `Authority.cs`、`DocumentService.cs` |
 

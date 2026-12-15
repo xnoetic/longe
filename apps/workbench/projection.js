@@ -143,7 +143,7 @@ function buildTrace(events,s){
       attach(request,entry)
     }else if(k==='summary'){
       add(entry,'summary','整理了 '+(e.references?.length||0)+' 条记录 · '+e.usage.input+' → '+e.usage.output+' 字节（本机）',null,{body:e.text})
-    }else if(['grant','revoke','route','project','access'].includes(k) || k==='retry' && e.code==='SOURCE_SWITCH'){
+    }else if(['grant','revoke','route','project','access','erased'].includes(k) || k==='retry' && e.code==='SOURCE_SWITCH'){
       add(entry,'context',e.text||e.project||'项目',k==='retry'?turn:null,{sources:e.sources,code:e.code})
     }else if(['approvedPlan','revisePlan','actionReview','actionApproved','actionDenied','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
       const issue=['failed','interrupt','attemptFailed'].includes(k)

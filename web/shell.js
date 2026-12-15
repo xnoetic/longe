@@ -771,7 +771,7 @@ async function scoped(target,payload,data) {
   if (data.operation!=='service' || (!valid && !['list','search','skills'].includes(op))) throw failure('DENIED')
   const key='longe:request:'+target.key+':'+session
   if (op==='pending') return JSON.parse(sessionStorage.getItem(key)||'null')
-  if (!['list','search','organize','fork','reference','create','snapshot','draft','attach','detach','attachment','lookup','submit','void','stop','answer','output','compress','reconcile','reattach','skills','files','find'].includes(op))
+  if (!['list','search','organize','fork','reference','create','snapshot','draft','attach','detach','attachment','erase','lookup','submit','void','stop','answer','output','compress','reconcile','reattach','skills','files','find'].includes(op))
     throw failure('DENIED')
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
@@ -793,7 +793,7 @@ async function scoped(target,payload,data) {
       } else if (op==='search' && result.tag===target.searchTag) {
         target.matches=result.matches
         renderNavigation()
-      } else if (['create','draft','attach','detach','submit','fork','organize','answer'].includes(op)) {
+      } else if (['create','draft','attach','detach','erase','submit','fork','organize','answer'].includes(op)) {
         changes.postMessage('sessions')
       } else if (op==='snapshot' && (!result.tutorial || preferences.showTutorial || target.selected===session)) {
         target.tutorial=!!result.tutorial

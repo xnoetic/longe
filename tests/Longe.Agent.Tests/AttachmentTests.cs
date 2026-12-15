@@ -265,6 +265,90 @@ public sealed class AttachmentTests
         Assert.DoesNotContain(Convert.ToBase64String(Png())[..24],export);
     }
 
+    private static string[] Erased(TestSession t,string? session=null)=>t.Call("snapshot",new {session=session ?? t.Id})
+        .GetProperty("erased").EnumerateArray().Select(x=>x.GetString()!).ToArray();
+
+    [Fact]
+    public async Task S56_D39_DeletingOneSentAttachmentClearsItForEveryBranchAndKeepsTheRecord()
+    {
+        var model=new Camera();
+        await using var t=new TestSession([model]);
+        Attach(t,"误发.png","image/png",Png());
+        Attach(t,"run.log",Attachments.Text,"SECRET_LINE\n"u8.ToArray());
+        Attach(t,"留下.png","image/png",Png(5,5));
+        await Send(t,"看图");
+        var sent=t.Notes("accepted").Single().GetProperty("attachments").EnumerateArray().Select(Id).ToArray();
+        var child=Wire.Id();
+        t.Call("fork",new {session=t.Id,expected=t.Seq,child});
+        Assert.Empty(Erased(t));
+
+        // Deleted in the branch, gone in both. The other picture is untouched.
+        var result=t.Call("erase",new {session=child,id=sent[0]});
+        Assert.Equal(sent[0],Assert.Single(result.GetProperty("erased").EnumerateArray()).GetString());
+        t.Call("erase",new {session=t.Id,id=sent[1]});
+        Assert.Equal(sent[..2],Erased(t));
+        Assert.Equal(sent[..2],Erased(t,child));
+        foreach (var session in new[]{t.Id,child}) Assert.Equal("ERASED",Code(()=>Fetch(t,sent[0],session)));
+        Assert.Equal(Png(5,5),Fetch(t,sent[2]));
+        Assert.Equal([0L,0L,Png(5,5).Length],sent.Select(id=>new FileInfo(Path.Combine(Folder(t),id+".bin")).Length));
+        Assert.Equal(3,Stored(t).Length);
+        // Once more changes nothing and adds no second record.
+        t.Call("erase",new {session=t.Id,id=sent[1]});
+        Assert.Equal("run.log",Assert.Single(t.Notes("erased")).GetProperty("attachments")[0].GetProperty("name").GetString());
+        Assert.Equal(3,t.Notes("accepted").Single().GetProperty("attachments").GetArrayLength());
+
+        // The same model would have received all three again.
+        await Send(t,"再看一眼");
+        var first=model.Seen[^1].Messages.First(m=>m.Role=="user");
+        Assert.Equal("留下.png",Assert.Single(first.Files!).Stamp.Name);
+        Assert.Contains("「误发.png」的内容已由用户删除",first.Content);
+        Assert.Contains("「run.log」的内容已由用户删除",first.Content);
+        Assert.DoesNotContain("SECRET_LINE",Wire.Text(model.Seen[^1].Messages));
+
+        await t.Restart(model);
+        Assert.Equal(sent[..2],Erased(t));
+        Assert.Equal("ERASED",Code(()=>Fetch(t,sent[0])));
+        await t.Desk.DisposeAsync();
+        var export=AgentDeskExport(t);
+        Assert.Contains("已删除附件「误发.png」的内容",export);
+        Assert.Contains("\"digest\":\""+Wire.Hash(Png())+"\"",export);
+    }
+
+    [Fact]
+    public async Task S56_D39_DeletionIsRefusedForDraftsStrangersArchivesAndRunningTasks()
+    {
+        var model=new Held();
+        await using var t=new TestSession([model]);
+        Attach(t,"a.png","image/png",Png());
+        var id=Id(Draft(t).Single());
+        Assert.Equal("DENIED",Code(()=>t.Call("erase",new {session=t.Id,id})));
+        t.Call("submit",Request(t,"看图"));
+        await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal("BUSY",Code(()=>t.Call("erase",new {session=t.Id,id})));
+        model.Release.SetResult();
+        await t.Wait();
+
+        var other=Wire.Id();
+        t.Call("create",new {session=other,tutorial=true});
+        Assert.Equal("DENIED",Code(()=>t.Call("erase",new {session=other,id})));
+        t.Call("organize",new {session=t.Id,expected=t.Seq,action="archive"});
+        Assert.Equal("READ_ONLY",Code(()=>t.Call("erase",new {session=t.Id,id})));
+        Assert.Equal(Png(),Fetch(t,id));
+        t.Call("organize",new {session=t.Id,expected=t.Seq,action="restore"});
+        Assert.Empty(t.Notes("erased"));
+        t.Call("erase",new {session=t.Id,id});
+        Assert.Equal("ERASED",Code(()=>Fetch(t,id)));
+    }
+    private sealed class Held : IModel
+    {
+        internal readonly TaskCompletionSource Started=new(TaskCreationOptions.RunContinuationsAsynchronously),
+            Release=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ModelProfile Profile { get; }=new("practice","看图模型","local",false,300000,2048,MaxInput:262144,Images:true);
+        public int Measure(Turn turn)=>1;
+        public async Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+        { Started.TrySetResult(); await Release.Task.WaitAsync(token); return new("看到了",[],new(1,1)); }
+    }
+
     [Fact]
     public void S56_AnExcerptKeepsTheNameOfAnAttachment()
     {

@@ -78,7 +78,8 @@ internal sealed class BuiltinServices : IApplicationServices
         "ai.longe.workbench@4be83d6e75e549f8d2a4afaee01b95378fbdc3c84b74ed2589da18a971581f8a" or
         "ai.longe.workbench@a9d4e292f2288f049e0ef9cd96ee0595aca922fa63ab1c4fc97349dfbe525f0a" or
         "ai.longe.workbench@7408d5f8c00f1b7be0330410d6c5de5f4cf2cee5aa791ba60e8fd1f01e7d72f7" or
-        "ai.longe.workbench@98e17064a927a1b38a42ca16a45f5b70ad3148ed91f9ba65040bad36611f636e";
+        "ai.longe.workbench@98e17064a927a1b38a42ca16a45f5b70ad3148ed91f9ba65040bad36611f636e" or
+        "ai.longe.workbench@7d59012a646ae7503145d56740df19b5ddb6f73631dec04d94df15250bfd642b";
 
     public string? Export(AppOwner owner)=>AgentDesk.Export(owner.Store,owner.Identity);
     public IScopedServices Bind(ServiceBinding binding)=>new Scope(new AgentDesk(new DeskBinding(binding.Owner.Identity,

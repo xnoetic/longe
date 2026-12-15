@@ -77,6 +77,7 @@ public sealed partial class CenterScenarios
         Assert.True(services.Retired("ai.longe.workbench@a9d4e292f2288f049e0ef9cd96ee0595aca922fa63ab1c4fc97349dfbe525f0a"));
         Assert.True(services.Retired("ai.longe.workbench@7408d5f8c00f1b7be0330410d6c5de5f4cf2cee5aa791ba60e8fd1f01e7d72f7"));
         Assert.True(services.Retired("ai.longe.workbench@98e17064a927a1b38a42ca16a45f5b70ad3148ed91f9ba65040bad36611f636e"));
+        Assert.True(services.Retired("ai.longe.workbench@7d59012a646ae7503145d56740df19b5ddb6f73631dec04d94df15250bfd642b"));
         Assert.False(services.Retired(VerifiedPackage.Inspect(current.Bundle,current.PublicKey).Owner));
     }
 
