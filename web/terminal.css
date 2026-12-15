@@ -1,0 +1,73 @@
+/* S-45. The terminal is part of the trusted window, below the page it belongs to. */
+#terminalArea,#terminalDock { grid-column:main;grid-row:3;min-width:0 }
+#terminalArea { visibility:hidden;pointer-events:none }
+#terminalDock {
+  --shell:#fdfcfa;align-self:end;height:var(--dock);margin:0 var(--gap,0px) var(--gap,0px);position:relative;z-index:1;
+  display:flex;flex-direction:column;background:var(--shell);color:var(--ink);border-top:1px solid var(--line);overflow:hidden
+}
+.dark #terminalDock { --shell:#1b1a19 }
+#layout.focus #terminalDock,#layout:not(.hasDock) #terminalDock { display:none }
+#layout.hasDock:not(.focus) :is(#desk,#horizon,.appPane[data-slot=main]) { margin-bottom:calc(var(--dock) + var(--gap,0px)*2) }
+#layout.hasDock:not(.focus):not(.withWorkbench) :is(#desk,.appPane[data-slot=main]) { margin-bottom:var(--dock) }
+.terminalGrip { position:absolute;inset:0 0 auto;height:8px;cursor:row-resize;touch-action:none;z-index:2;outline:none }
+.terminalGrip::after { content:"";position:absolute;left:50%;top:3px;width:34px;height:3px;border-radius:3px;translate:-50%;background:var(--control) }
+.terminalGrip:is(:hover,:focus-visible)::after { background:var(--focus) }
+.terminalHead { display:flex;align-items:center;gap:2px;flex:none;padding:6px 6px 0 10px;min-width:0 }
+.terminalHead button { min-height:36px;font-size:var(--text-xs) }
+.terminalHead .icon { width:36px;padding:0;color:var(--muted);flex:none }
+.terminalHead svg { width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round }
+.terminalHead .assistButton { padding:0 10px;color:var(--muted);flex:none }
+.terminalTabs { display:flex;gap:2px;min-width:0;flex:0 1 auto;overflow-x:auto;scrollbar-width:none;margin-right:2px }
+.terminalTabs + .icon { margin-right:0 }
+.terminalHead .icon:nth-of-type(2) { margin-right:auto }
+.terminalTab { display:flex;align-items:center;flex:none;border-radius:var(--r);color:var(--muted);max-width:260px }
+.terminalTab button:first-child { padding:0 2px 0 10px;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis }
+.terminalTab .icon { width:28px }
+.terminalTab.selected { background:var(--active);color:var(--ink) }
+.tabState { font-size:var(--text-xs);color:var(--muted);font-weight:var(--weight-medium) }
+.modelBadge,.terminalStatus { display:flex;align-items:center;gap:8px;flex:none;padding:2px 14px;font-size:var(--text-xs);color:var(--muted);min-width:0 }
+.modelBadge { background:var(--caution);color:var(--amber);margin-top:4px }
+.modelBadge span { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.modelBadge button,.terminalStatus button { min-height:30px;padding:0 10px;font-size:var(--text-xs);flex:none }
+.terminalProblem { color:var(--red) }
+.terminalScreens { flex:1;min-height:0;position:relative;margin:6px 4px 6px 14px }
+.terminalScreen { position:absolute;inset:0 }
+.terminalScreen .xterm { height:100% }
+.terminalScreen .xterm-viewport { background:transparent !important }
+.terminalStart { flex:1;min-height:0;overflow:auto;padding:12px 16px 16px;display:flex;flex-direction:column;gap:10px;align-items:flex-start }
+.terminalStart h3 { font-size:var(--text-md) }
+.terminalStart p { max-width:62ch }
+.terminalFolder { display:flex;flex-wrap:wrap;gap:8px;width:100%;max-width:760px }
+.terminalFolder input { flex:1 1 220px }
+.terminalStart :is(input,select),.suggestModel { background:var(--paper);border:1px solid var(--control);border-radius:var(--r);min-height:40px;padding:0 12px;color:var(--ink);font-family:inherit;font-size:var(--text-sm);max-width:100% }
+.terminalStart button { min-height:40px }
+#terminalAssist { position:fixed;inset:auto 14px 14px auto;margin:0;width:min(360px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;padding:16px;border:0;border-radius:12px;background:var(--paper);color:var(--ink);box-shadow:var(--pop) }
+#terminalAssist:popover-open { display:flex;flex-direction:column;gap:12px }
+#terminalAssist h2 { font-size:var(--text-md) }
+#terminalAssist small { display:block;color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere }
+#terminalAssist p { font-size:var(--text-xs);border-top:1px solid var(--line);padding-top:10px }
+#terminalAssist b { font-weight:var(--weight-semibold);font-size:var(--text-sm) }
+#terminalAssist button { min-height:36px;margin-top:8px;font-size:var(--text-xs) }
+.assistRow { display:flex;gap:10px;align-items:flex-start;cursor:pointer }
+.assistRow input { width:17px;height:17px;margin:3px 0 0;flex:none }
+#terminalAssist .assistIssue { color:var(--red) }
+@media(max-width:759.98px) { .terminalHead { padding-left:8px } .terminalScreens { margin-left:10px } }
+@media(pointer:coarse) { .terminalHead button,.terminalTab .icon { min-height:44px;min-width:40px } .terminalGrip { height:14px } }
+/* The toolbar keeps every control inside a phone's width. The icon and its name stay for assistive tools. */
+#workbar #openTerminal { min-width:44px;min-height:44px;height:44px;padding:0 10px;gap:6px;font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--muted) }
+#workbar #openTerminal[aria-expanded=true] { background:var(--soft);color:var(--ink) }
+#openTerminal svg { width:16px;height:16px }
+@container toolbar (max-width:549.99px) {
+  #workbar #openTerminal { width:44px;padding:0;flex:none }
+  #workbar #openTerminal span,#workbar:has(#openTerminal:not([hidden])) #openApps span { display:none }
+  #workbar:has(#openTerminal:not([hidden])) #openApps { width:44px;padding:0 }
+}
+@container toolbar (max-width:399.99px) {
+  #workbar:has(#openTerminal:not([hidden])) #detachWindow { display:none }
+}
+@container toolbar (max-width:359.99px) {
+  #workbar:has(#openTerminal:not([hidden])) #showPages { min-width:36px;padding-inline:6px;gap:4px }
+}
+@media(max-width:399.99px) {
+  #workbar:has(#openTerminal:not([hidden])) { padding-inline:4px }
+}

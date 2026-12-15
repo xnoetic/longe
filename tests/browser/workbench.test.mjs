@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import { meetingSeed } from '../../tools/lg/meeting.mjs'
-import { liupeiSeed } from '../../tools/lg/liupei.mjs'
+import { liupeiAgentSeed, liupeiSeed } from '../../tools/lg/liupei.mjs'
 import { solarTerm } from '../../web/season.js'
 
 const output=join(root,'artifacts/verification')
@@ -84,7 +84,7 @@ async function practice(desk,continueLast=false){
 // D-33. A loopback model, so an ordinary conversation can really send and finish.
 // A message with 「慢」 keeps the reply open until release().
 async function loopbackModel(t){
-  const held=new Set(),bodies=[]
+  const held=new Set(),bodies=[],lines=[]
   const server=createServer((req,res)=>{
     if(req.url==='/v1/models'){
       res.writeHead(200,{'content-type':'application/json'})
@@ -98,6 +98,12 @@ async function loopbackModel(t){
       const part=value=>res.write('data: '+JSON.stringify(value)+'\n\n')
       const last=JSON.parse(body||'{}').messages?.at(-1)?.content||''
       res.writeHead(200,{'content-type':'text/event-stream'})
+      // S-48. One shell line. Keep the whole request, to show that nothing else was in it.
+      if(String(last).startsWith('Complete this shell command')){
+        lines.push(body)
+        part({choices:[{index:0,delta:{content:' --from-model'},finish_reason:'stop'}],usage:{prompt_tokens:9,completion_tokens:3}})
+        return res.end('data: [DONE]\n\n')
+      }
       const messages=JSON.parse(body||'{}').messages||[],asked=messages.findLastIndex(m=>m.role==='user')
       // S-40, S-41. One read, one change and one command, each in its own step.
       const work=[['read_file',{path:'notice.md'}],['edit_file',{path:'notice.md',old:'九点',new:'十点'}],
@@ -131,7 +137,7 @@ async function loopbackModel(t){
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve)}))
   const baseURL=`http://127.0.0.1:${server.address().port}/v1`
-  return {release:()=>{for(const finish of [...held])finish()},waiting:()=>held.size,bodies,async connect(page,more=[]){
+  return {release:()=>{for(const finish of [...held])finish()},waiting:()=>held.size,bodies,lines,async connect(page,more=[]){
     const desk=app(page),view=centre(page)
     await desk.locator('#model').click()
     await button(models(page),'添加模型提供方').or(button(models(page),'管理模型提供方')).click()
@@ -149,6 +155,7 @@ async function loopbackModel(t){
     await view.getByRole('switch',{name:'在选择器里显示 回环模型'}).waitFor()
     await button(view,'关闭模型提供方').click()
     await view.waitFor({state:'hidden'})
+    await desk.locator('#model:enabled').waitFor()
   }}
 }
 async function say(page,text,wait=true){
@@ -236,7 +243,7 @@ async function propose(page,question,replace=false){
   await owner.getByText(replace?'核对文档修改':'核对新文档').waitFor()
   return owner.locator('.after pre').textContent()
 }
-async function entry(t){
+async function entry(t,extra={}){
   assert.ok(chrome,'A local Chrome installation is required')
   mkdirSync(output,{recursive:true})
   const temp=mkdtempSync(join(tmpdir(),'longe-workbench-'))
@@ -244,7 +251,7 @@ async function entry(t){
   writeFileSync(opener,'#!/bin/sh\numask 077\nprintf "%s" "$1" > "$LONGE_TEST_FILE"\n')
   chmodSync(opener,0o700)
   const env={...process.env,LONGE_DEV_HOME:join(temp,'home'),LONGE_DEV_PREBUILT:'1',
-    LONGE_TEST_FILE:ticket,PATH:temp+':'+process.env.PATH}
+    LONGE_TEST_FILE:ticket,PATH:temp+':'+process.env.PATH,...extra}
   function run(...args){
     const proc=spawnSync(args[0],args.slice(1),{cwd:root,env,encoding:'utf8',timeout:55000})
     assert.equal(proc.status,0,'Local launcher failed')
@@ -501,6 +508,133 @@ test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only whe
   assert.equal(await plain.getAttribute('data-route'),'ordinary')
   assert.equal(await plain.locator('.term').count(),0)
   assert.equal(readdirSync(join(seed.folder,'docs')).length,0)
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// F-10, D-38, R-28 to R-32. Independent selectable 六辔 Agent: eight-step contract, five-class
+// legislation closed set, contrast tie-break & toggle ablation, rollback gate, controlled drafting,
+// and research-only refusal in the real signed workbench.
+test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、立法闭集、对照平局与退路阻断',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const seed=liupeiAgentSeed()
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  await practice(desk)
+
+  // Default executor stays Longe Agent until explicitly switched.
+  assert.equal(await desk.locator('#agentLabel').innerText(),'Longe Agent')
+  await desk.locator('#agent').click()
+  await desk.locator('#executors button[data-executor=liupei]').click()
+  assert.equal(await desk.locator('#agentLabel').innerText(),'六辔 Agent')
+  assert.equal(await desk.locator('#liupeiLabel').innerText(),'六辔 Agent')
+  assert.match(await desk.locator('#methodInfo').innerText(),/默认只读/)
+  // LB75-002: rule switches stay collapsed by default.
+  assert.equal(await desk.locator('#liupeiControls').evaluate(d=>d.open),false)
+
+  async function selectHarness(name,withTarget=false){
+    await desk.locator('#materials').click()
+    await owner.getByLabel('项目文件夹',{exact:true}).fill(seed.folder)
+    await owner.getByLabel('材料路径（每行一个）').fill(name+'.md')
+    if(withTarget)await owner.getByLabel('允许提议修改的文档').fill(seed.target)
+    await button(owner,'预览材料').click()
+    await owner.getByText('核对可用内容').waitFor()
+    if(withTarget)await owner.getByLabel(/提议(新建|替换)/).check()
+    await button(owner,'确认授权').click()
+    await owner.waitFor({state:'hidden'})
+    await desk.locator('#sourceInfo').filter({hasText:name+'.md'}).waitFor()
+  }
+  async function runTurn(question=seed.question){
+    const beforeFinding=await desk.locator('#record [data-kind=finding]').count()
+    const beforeAnswer=await desk.locator('#record [data-kind=answer]').count()
+    await desk.locator('#input').fill(question)
+    await desk.locator('#send').click()
+    await desk.locator('#record [data-kind=finding]').nth(beforeFinding).waitFor()
+    await desk.locator('#record [data-kind=answer]').nth(beforeAnswer).waitFor()
+    return desk.locator('#record [data-kind=finding]').nth(beforeFinding)
+  }
+
+  // S-58: Read-only eight-step contract, legislation TongGuan, hypothesis isolation, solar-term terms.
+  await selectHarness('legislation-tongguan')
+  const card=await runTurn()
+  assert.equal(await card.getAttribute('data-route'),'entered')
+  assert.equal(await card.getAttribute('data-verdict'),'passed')
+  assert.match(await card.innerText(),/立法选类 · 通关/)
+  assert.match(await card.innerText(),/退路核验：已验/)
+  assert.match(await card.innerText(),/循名验实：通过/)
+  await card.locator('.harnessAudit summary').click()
+  assert.equal(await card.locator('.eightList li').count(),8)
+  assert.match(await card.locator('.harnessAudit').innerText(),/假设区（不作已证事实）/)
+  // Executor stays 六辔 Agent across turns (independent executor, unlike one-shot method).
+  assert.equal(await desk.locator('#liupeiLabel').innerText(),'六辔 Agent')
+  await page.waitForTimeout(2600)
+  for(const [width,height] of [[1024,768],[702,587]]){
+    await checkGeometry(page,width,height)
+    await card.scrollIntoViewIfNeeded()
+    await shot(page,'liupei-agent-'+width)
+  }
+  await card.locator('.term[data-term=循名验实]').click()
+  assert.match(await desk.locator('#termCard').innerText(),/先锁承诺范围/)
+  await desk.locator('#closeTerm').click()
+
+  // Trajectory projects run_liupei_harness with its wire schema.
+  await desk.locator('#traceTab').click()
+  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await toolRow.waitFor()
+  assert.match(await toolRow.innerText(),/run_liupei_harness/)
+  await toolRow.click()
+  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await desk.locator('#detailBody').innerText(),/run_liupei_harness/)
+  await desk.locator('#chatTab').click()
+
+  // S-59 & S-62: Contrast tie-break picks X when DualTieBreak is ON, falls back to Y when toggled OFF.
+  await selectHarness('contrast-tie')
+  const tieOn=await runTurn('请比较这组对照格，选出先查项。')
+  assert.match(await tieOn.innerText(),/首查对照 · 单查快照选择 X/)
+  await desk.locator('#liupeiControls summary').click()
+  await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').uncheck()
+  const tieOff=await runTurn('关闭双路平局排序后再查一次。')
+  assert.match(await tieOff.innerText(),/首查对照 · 单查旧页过滤 Y/)
+  await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').check()
+  await desk.locator('#liupeiControls summary').click()
+
+  // S-60 & S-61: Enable editor + target doc; unverified rollback blocks drafting (zero write),
+  // whereas verified rollback + clean Name/Deed/Result completes R-6 Plan -> Review -> Publish.
+  await desk.locator('#editor').click()
+  await button(owner,'安装文档编辑').click()
+  await button(owner,'启用文档编辑').click()
+  await owner.waitFor({state:'hidden'})
+  const targetFile=join(seed.folder,seed.target)
+  const initialTarget=readFileSync(targetFile,'utf8')
+
+  await selectHarness('rollback-unverified',true)
+  const draft=desk.locator('#write:enabled')
+  await draft.waitFor({state:'visible'})
+  await draft.check()
+  const blocked=await runTurn('尝试起草文档（退路未验）。')
+  assert.match(await blocked.innerText(),/退路核验：撤回未验/)
+  assert.equal(readFileSync(targetFile,'utf8'),initialTarget)
+  assert.equal(await desk.locator('[data-kind=receipt]').count(),0)
+
+  await selectHarness('legislation-tongguan',true)
+  await desk.locator('#write:enabled').check()
+  await desk.locator('#input').fill('退路已验，请起草核验候选。')
+  await desk.locator('#send').click()
+  await button(desk,'查看计划').click()
+  await button(owner,'接受计划').click()
+  await button(desk,'审阅文档').click()
+  await owner.getByText('核对文档修改').waitFor()
+  await button(owner,'批准写入').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('[data-kind=receipt]').waitFor()
+  assert.match(readFileSync(targetFile,'utf8'),/六辔 Agent 核验候选/)
+
+  // S-62: Research-only traditional art is explicitly refused with zero lit terms.
+  await desk.locator('#write:enabled').uncheck()
+  await selectHarness('research-only')
+  const refused=await runTurn('运行太乙。')
+  assert.equal(await refused.getAttribute('data-route'),'research_only')
+  assert.equal(await refused.locator('.term').count(),0)
   assert.deepEqual([...errors,...outside],[])
 })
 
@@ -2279,7 +2413,7 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
   const last=JSON.stringify(model.bodies[2].messages)
   assert.equal(last.includes('base64'),false)
   assert.match(last,/附件未转交：截图\.png、run\.log、照片\.jpg/)
-  // S-56, D-38. Delete one sent picture from a branch. The original conversation shows it too.
+  // S-56, D-39. Delete one sent picture from a branch. The original conversation shows it too.
   const sentCard=name=>desk.locator('#record [data-kind=accepted] .file').filter({hasText:name})
   await sentCard('截图.png').locator('.fileOpen').click()
   await viewer.locator('img').waitFor()
@@ -2961,6 +3095,10 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   request('d','1/1/fault')
   record('modelInterrupted','d','1/1/fault',{code:'MODEL_OUTCOME_UNKNOWN',text:'断前片段'})
   record('failed','d','1/1/fault',{phase:'failed',code:'INTERRUPTED',text:'执行中断。'})
+  record('accepted','e',null,{text:'服务拒绝'})
+  request('e','1/1/rejected')
+  record('attemptFailed','e','1/1/rejected',{code:'MODEL_ERROR',text:''})
+  record('failed','e','1/1/rejected',{phase:'failed',code:'MODEL_ERROR',text:'执行中断。'})
   const summary={session,title:'请求收尾回放',workspace,project:'测试项目',seq:history.length,model:'practice',label:'回放模型',
     draft:'',draftVersion:0,available:[],busy:false,readOnly:false,phase:'failed',hasTurns:true,external:false,
     updated:new Date().toISOString(),sources:[],unresolved:[],through:history.length}
@@ -2975,20 +3113,22 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   })
   const page=await launch(),desk=await openApp(page)
   await desk.locator('#record [data-kind=failed]').last().waitFor()
-  // Only the partial-text cancellation renders an attemptFailed card in conversation; empty CANCELLED stays silent.
-  assert.equal(await desk.locator('#record [data-kind=attemptFailed]').count(),1)
-  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').innerText()).includes('已收到的半句'))
+  // The partial-text cancellation and the refused request each render an attemptFailed card; empty CANCELLED stays silent.
+  assert.equal(await desk.locator('#record [data-kind=attemptFailed]').count(),2)
+  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').first().innerText()).includes('已收到的半句'))
+  assert.ok((await desk.locator('#record [data-kind=attemptFailed]').last().innerText()).includes('模型服务拒绝了这次请求'))
   const transcript=await desk.locator('#record').innerText()
   assert.ok(!transcript.includes('无法确认结果'))
   assert.ok(transcript.includes('执行已中断。'))
   await desk.locator('#traceTab').click()
   const bars=desk.locator('#blocks .assistant')
-  assert.equal(await bars.count(),4)
+  assert.equal(await bars.count(),5)
   const expected=[
     ['已停止','已停止本次请求。'],
     ['已停止','已停止本次请求。'],
     ['尚未发送','请求尚未发送。'],
     ['结果未知','请求已发出，结果未知。'],
+    ['','模型服务拒绝了这次请求'],
   ]
   for(const [i,[phase,reason]] of expected.entries()){
     await bars.nth(i).click()
@@ -3137,4 +3277,325 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   assert.deepEqual(asked.length,2)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
+})
+
+// D-33, S-45 to S-49. A real zsh on a real pseudo-terminal, with a configuration made for the test.
+function shellHome(t){
+  const zsh=['/bin/zsh','/usr/bin/zsh'].find(existsSync)
+  assert.ok(zsh,'zsh is required for the terminal checks')
+  const folder=mkdtempSync(join(tmpdir(),'longe-shell-'))
+  t.after(()=>rmSync(folder,{recursive:true,force:true}))
+  writeFileSync(join(folder,'.zshrc'),"HISTFILE=$ZDOTDIR/history\nHISTSIZE=100\nSAVEHIST=100\nPROMPT='> '\n")
+  writeFileSync(join(folder,'history'),'echo status-done\necho one two three\n')
+  return {SHELL:zsh,ZDOTDIR:folder}
+}
+async function addProject(page,folder){
+  const owner=dialog(page)
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+}
+const dock=page=>page.locator('#terminalDock')
+const screen=page=>dock(page).locator('.terminalScreen:not([hidden]) .xterm-rows')
+// The renderer pads rows with blanks and splits them by colour. Read whole rows.
+const lines=page=>screen(page).evaluate(rows=>[...rows.children].map(r=>r.textContent.replace(/\u00a0/g,' ').trimEnd()).filter(Boolean))
+async function sees(page,text,what='screen'){
+  let now=[]
+  for(let i=0;i<150;i++){
+    now=await lines(page).catch(()=>[])
+    if(now.some(line=>typeof text==='string'?line===text:text.test(line)))return now
+    await page.waitForTimeout(100)
+  }
+  assert.fail(what+' is missing '+text+' in '+JSON.stringify(now.slice(-8)))
+}
+async function command(page,text){
+  await dock(page).locator('.terminalScreen:not([hidden]) textarea').focus()
+  await page.keyboard.type(text)
+  await page.keyboard.press('Enter')
+}
+
+test('S-45 S-46 S-49 / real shells in the project folder, kept across a reload and closed to every application',
+  {timeout:150000},async t=>{
+  const shell=shellHome(t),{launch,down,errors,outside,temp}=await entry(t,shell)
+  const page=await launch(),desk=await openApp(page),panel=dock(page)
+  await checkGeometry(page,1360,820)
+  const folder=join(temp,'终端样例')
+  mkdirSync(folder)
+  await page.locator('#openTerminal').click()
+  // No project yet: ask, never fall back to another folder silently.
+  await panel.getByText('在哪个文件夹打开终端？').waitFor()
+  assert.equal(await panel.locator('.terminalTab').count(),0)
+  await shot(page,'terminal-start')
+  await button(panel,'收起终端').click()
+  await addProject(page,folder)
+  await page.locator('#openTerminal').click()
+  const tab=panel.locator('.terminalTab')
+  await tab.filter({hasText:'终端样例 · zsh'}).waitFor()
+  await command(page,'print at:${PWD:t} pid:$$')
+  const first=(await sees(page,/^at:终端样例 pid:\d+$/)).find(l=>l.startsWith('at:'))
+  await command(page,"print -P '%F{red}红%f %F{green}绿%f' $(stty size)")
+  const size=(await sees(page,/^红 绿 \d+ \d+$/)).find(l=>l.startsWith('红')).split(' ').slice(2).map(Number)
+  assert.equal(await screen(page).evaluate(rows=>rows.childElementCount),size[0])
+  const colours=await screen(page).evaluate(rows=>[...[...rows.children].findLast(r=>r.textContent.startsWith('红')).querySelectorAll('span')].filter(s=>/^[红绿]$/.test(s.textContent))
+    .map(s=>getComputedStyle(s).color))
+  assert.equal(new Set(colours).size,2)
+  await shot(page,'terminal-1360')
+  // Resizing the window reaches the program, in both directions.
+  await checkGeometry(page,702,587)
+  await page.waitForTimeout(400)
+  await command(page,'stty size')
+  const narrow=(await sees(page,/^\d+ \d+$/)).findLast(l=>/^\d+ \d+$/.test(l)).split(' ').map(Number)
+  assert.ok(narrow[1]<size[1],'fewer columns')
+  assert.equal(await screen(page).evaluate(rows=>rows.childElementCount),narrow[0])
+  // The composer above and the last line below both stay inside the window.
+  const boxes=await page.evaluate(()=>[document.querySelector('#terminalDock'),document.querySelector('.appPane[data-slot=main]')]
+    .map(e=>e.getBoundingClientRect().toJSON()))
+  assert.ok(boxes[0].bottom<=587&&boxes[1].bottom<=boxes[0].top+1&&boxes[1].height>=120,JSON.stringify(boxes))
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+  await shot(page,'terminal-702')
+  await checkGeometry(page,1360,820)
+  // A second shell, switching, paste and the exit state.
+  await button(panel,'新建终端').click()
+  await tab.filter({hasText:'zsh 2'}).waitFor()
+  assert.equal(await tab.count(),2)
+  await sees(page,/^>/)
+  await page.evaluate(()=>{
+    const data=new DataTransfer()
+    data.setData('text/plain','print pasted-$((6*7))')
+    document.querySelector('.terminalScreen:not([hidden]) textarea').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+  })
+  await page.keyboard.press('Enter')
+  await sees(page,'pasted-42')
+  await command(page,'exit 7')
+  await panel.getByText('shell 已退出，退出码 7。').waitFor()
+  await tab.filter({hasText:'已退出 7'}).waitFor()
+  await sees(page,'pasted-42')
+  await button(panel,/关闭终端样例 · zsh 2/).click()
+  await page.waitForFunction(()=>document.querySelectorAll('.terminalTab').length===1)
+  await sees(page,first)
+  // Another shell, still in this project. An empty folder means the current one.
+  await button(panel,'选择文件夹和 shell').click()
+  await panel.getByLabel('shell',{exact:true}).selectOption(await panel.locator('option',{hasText:/^bash/}).getAttribute('value'))
+  await button(panel,'打开终端').click()
+  await tab.filter({hasText:'终端样例 · bash'}).waitFor()
+  await command(page,'echo "in:${PWD##*/} $((2+3))"')
+  await sees(page,'in:终端样例 5')
+  await button(panel,'关闭终端样例 · bash').click()
+  await page.waitForFunction(()=>document.querySelectorAll('.terminalTab').length===1)
+  await button(panel,'选择文件夹和 shell').click()
+  await panel.getByLabel('shell',{exact:true}).selectOption({label:'zsh\u3000'+shell.SHELL})
+  await button(panel,'打开终端').click()
+  await tab.nth(1).waitFor()
+  await button(panel,'关闭终端样例 · zsh 2').click()
+  await page.waitForFunction(()=>document.querySelectorAll('.terminalTab').length===1)
+  // S-49. Whatever a program prints is only drawn: no clipboard, no page, no setting.
+  await command(page,"printf '\\e]52;c;%s\\a\\e]8;;http://127.0.0.1:9/\\a链接\\e]8;;\\a\\n' $(print -n stolen | base64)")
+  await sees(page,'链接')
+  await screen(page).getByText('链接',{exact:true}).last().click({force:true})
+  assert.equal(page.context().pages().length,1)
+  // S-49. The signed page and any other origin have no way in.
+  const frame=page.frames().find(f=>f.parentFrame()===page.mainFrame())
+  const origin=new URL(page.url()).origin
+  const tried=await frame.evaluate(async origin=>{
+    const out=[]
+    for(const call of [()=>window.Longe.service('terminal',{}),()=>window.Longe.service('folder',{session:'0'.repeat(32)}),
+      ()=>window.Longe.service('suggest',{action:'offer'}),()=>window.Longe.present('terminal','0'.repeat(32)),
+      ()=>fetch(origin+'/api/terminal',{headers:{'X-Longe-Client':'ui'}}),
+      ()=>fetch(origin+'/api/terminal/open',{method:'POST',body:'{}'}),
+      ()=>new Promise((_,no)=>{const s=new EventSource(origin+'/api/terminal/follow');s.onerror=()=>no(Error('blocked'))})]){
+      try{await call();out.push('reached')}catch(e){out.push('refused')}
+    }
+    try{out.push(parent.document.title)}catch{out.push('refused')}
+    return out
+  },origin)
+  assert.deepEqual(tried,Array(8).fill('refused'))
+  const token=await page.evaluate(()=>sessionStorage.getItem('longe:session'))
+  const ask=(path,headers,body)=>fetch(origin+path,{method:body?'POST':'GET',body,
+    headers:{...headers,...(body?{'Content-Type':'application/json'}:{})}}).then(r=>r.status)
+  const held='Bearer '+token
+  assert.deepEqual([await ask('/api/terminal',{}),await ask('/api/terminal/follow',{'X-Longe-Client':'ui'}),
+    await ask('/api/terminal',{'X-Longe-Client':'ui',Authorization:held,Origin:'null'}),
+    await ask('/api/terminal/open',{'X-Longe-Client':'ui',Authorization:held},'{}'),
+    await ask('/api/terminal',{'X-Longe-Client':'lg',Authorization:held})],[401,401,403,401,401])
+  assert.equal(await tab.count(),1)
+  // S-46. Another window watches, takes over, and the first becomes read-only.
+  const other=await launch()
+  await openApp(other)
+  await other.locator('#openTerminal').click()
+  await dock(other).getByText('另一个窗口正在使用，这里只能看。').waitFor()
+  await sees(other,first)
+  await dock(other).locator('textarea').focus()
+  await other.keyboard.type('print ignored-$((1+1))\n')
+  await button(dock(other),'接管输入').click()
+  await panel.getByText('另一个窗口正在使用，这里只能看。').waitFor()
+  await command(other,'print taken-$((1+2)) pid:$$')
+  await sees(page,'taken-3 pid:'+first.split('pid:')[1])
+  assert.equal((await lines(page)).some(l=>l.includes('ignored-2')),false)
+  await other.close()
+  // S-46. A reload keeps the process and the screen, and opens no second shell.
+  await page.reload()
+  await openApp(page)
+  await sees(page,'taken-3 pid:'+first.split('pid:')[1])
+  assert.equal(await tab.count(),1)
+  await command(page,'print again pid:$$')
+  await sees(page,'again pid:'+first.split('pid:')[1])
+  const pid=Number(first.split('pid:')[1])
+  assert.equal(spawnSync('/bin/ps',['-p',String(pid)]).status,0)
+  await page.keyboard.press('Control+Backquote')
+  await panel.waitFor({state:'hidden'})
+  assert.equal(spawnSync('/bin/ps',['-p',String(pid)]).status,0)
+  down()
+  assert.notEqual(spawnSync('/bin/ps',['-p',String(pid)]).status,0)
+  assert.deepEqual([errors,outside],[[],[]])
+  void desk
+})
+
+test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only after its destination is confirmed',
+  {timeout:150000},async t=>{
+  const {launch,down,errors,outside,temp}=await entry(t,shellHome(t))
+  let page=await launch(),panel=dock(page)
+  const desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  const folder=join(temp,'补全样例')
+  mkdirSync(join(folder,'alpha-notes'),{recursive:true})
+  await addProject(page,folder)
+  await model.connect(page)
+  // Allowing a conversation to send does not allow the terminal to.
+  await say(page,'先说一句')
+  await page.locator('#openTerminal').click()
+  await panel.locator('.terminalTab').waitFor()
+  await sees(page,/^>/)
+  const area=()=>panel.locator('.terminalScreen:not([hidden]) textarea')
+  const type=text=>page.keyboard.type(text,{delay:15})
+  const clear=()=>page.keyboard.press('Control+u')
+  await area().focus()
+  await type('echo st')
+  await sees(page,'> echo status-done')
+  const shade=await screen(page).evaluate(rows=>{
+    const row=[...rows.children].findLast(r=>r.textContent.includes('status-done'))
+    const spans=[...row.querySelectorAll('span')].filter(s=>s.textContent.trim())
+    const of=text=>getComputedStyle(spans.find(s=>s.textContent.includes(text))).color
+    return {typed:of('echo'),grey:of('done')}
+  })
+  assert.notEqual(shade.typed,shade.grey)
+  await shot(page,'terminal-suggestion')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await sees(page,'status-done')
+  // Accepted text is ordinary text. No part of it stays grey.
+  assert.equal(await screen(page).evaluate(rows=>new Set([...[...rows.children].find(r=>r.textContent.includes('echo status-done'))
+    .querySelectorAll('span')].filter(s=>s.textContent.trim()).map(s=>getComputedStyle(s).color)).size),1)
+  await type('echo o')
+  await sees(page,'> echo one two three')
+  await page.keyboard.press(process.platform==='darwin'?'Alt+ArrowRight':'Control+ArrowRight')
+  await page.waitForTimeout(200)
+  await page.keyboard.press('Enter')
+  await sees(page,'one')
+  await type('ls alp')
+  await sees(page,'> ls alpha-notes/')
+  await clear()
+  // Off by default: nothing local, so nothing at all, and no request.
+  await type('zz-none -q')
+  await page.waitForTimeout(1200)
+  await sees(page,'> zz-none -q')
+  assert.equal(model.lines.length,0)
+  await clear()
+  await button(panel,'自动补全').click()
+  const settings=page.locator('#terminalAssist')
+  await settings.getByText('已关闭。本机没有建议时').waitFor()
+  await shot(page,'terminal-assist')
+  await button(settings,'开启…').click()
+  await owner.getByText('开启模型补全').waitFor()
+  await owner.getByLabel('用于补全的模型').selectOption({label:'回环模型 · 回环'})
+  assert.match(await owner.innerText(),/发往[\s\S]*回环 · http:\/\/127\.0\.0\.1/)
+  assert.match(await owner.innerText(),/密码或密钥，也会一起发送/)
+  await shot(page,'terminal-consent')
+  await button(owner,'取消').click()
+  await owner.waitFor({state:'hidden'})
+  assert.equal(await panel.locator('.modelBadge').isVisible(),false)
+  await button(panel,'自动补全').click()
+  await button(settings,'开启…').click()
+  await owner.getByLabel('用于补全的模型').selectOption({label:'回环模型 · 回环'})
+  await button(owner,'确认开启').click()
+  await owner.waitFor({state:'hidden'})
+  await panel.getByText(/模型补全发往 回环/).waitFor()
+  await page.keyboard.press('Enter')
+  await type('zz-none -q')
+  await sees(page,'> zz-none -q --from-model')
+  await shot(page,'terminal-model')
+  assert.ok(model.lines.length>=1)
+  const sent=JSON.parse(model.lines.at(-1))
+  assert.equal(sent.messages.length,1)
+  assert.match(sent.messages[0].content,/\n\$ zz-none -q$/)
+  assert.equal(model.lines.some(body=>/补全样例|status-done|先说一句|longe-/.test(body)),false)
+  await clear()
+  // A hidden answer is neither suggested nor sent.
+  await type('read -s answer')
+  await page.keyboard.press('Enter')
+  const before=model.lines.length
+  await type('synthetic-pass')
+  await page.waitForTimeout(900)
+  await page.keyboard.press('Enter')
+  await type('print length:${#answer}')
+  await page.keyboard.press('Enter')
+  await sees(page,'length:14')
+  assert.equal((await lines(page)).some(l=>l.includes('synthetic')),false)
+  assert.equal(model.lines.slice(before).some(body=>body.includes('synthetic')),false)
+  await checkGeometry(page,702,587)
+  await shot(page,'terminal-model-702')
+  await checkGeometry(page,1360,820)
+  await page.locator('#theme').click()
+  await area().focus()
+  await type('echo st')
+  await page.waitForFunction(()=>{
+    const light=c=>c.match(/[\d.]+/g).slice(0,3).reduce((a,n)=>a+Number(n),0)
+    const term=document.querySelector('.terminalScreen:not([hidden]) .xterm-rows')
+    return light(getComputedStyle(term).color)>500&&light(getComputedStyle(document.querySelector('#terminalDock')).backgroundColor)<200
+  })
+  await shot(page,'terminal-dark')
+  await clear()
+  await page.locator('#theme').click()
+  // A restart asks nothing again: the same destination is shown, then used.
+  const asked=model.lines.length
+  await page.close()
+  down()
+  page=await launch()
+  panel=dock(page)
+  await checkGeometry(page,1360,820)
+  await openApp(page)
+  await page.locator('#openTerminal').click()
+  await panel.getByText(/模型补全发往 回环/).waitFor()
+  assert.equal(await dialog(page).count(),0)
+  assert.equal(model.lines.length,asked)
+  const start=panel.getByText('在哪个文件夹打开终端？')
+  await start.or(panel.locator('.terminalTab')).first().waitFor()
+  if(await start.isVisible()){
+    await panel.getByRole('textbox').first().fill(folder)
+    await button(panel,'打开终端').click()
+  }
+  await panel.locator('.terminalTab').waitFor()
+  await sees(page,/^>/)
+  await area().focus()
+  await type('zz-none -s')
+  await sees(page,'> zz-none -s --from-model')
+  assert.match(JSON.parse(model.lines.at(-1)).messages[0].content,/\n\$ zz-none -s$/)
+  await shot(page,'terminal-restarted')
+  await clear()
+  // Stopping the workbench withdraws the consent. The shell itself keeps running.
+  await management(page)
+  await button(row(page),'管理'+appName).click()
+  await button(page.locator('#modal'),'停用').click()
+  await managed(page,'停用')
+  await panel.locator('.modelBadge').waitFor({state:'hidden'})
+  const count=model.lines.length
+  await area().focus()
+  await page.keyboard.press('Enter')
+  await type('zz-none -r')
+  await page.waitForTimeout(1200)
+  assert.equal(model.lines.length,count)
+  await sees(page,'> zz-none -r')
+  assert.deepEqual([errors,outside],[[],[]])
+  void desk
 })

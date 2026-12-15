@@ -11,7 +11,12 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在输入框旁重新选择模型，确认发送范围。',NO_SOURCE:'这条智能路由现在没有可用的来源。请核对来源或另选模型。',SUSPENDED:'这个模型提供方已停用。请另选模型，或在模型提供方里启用。',
   NO_SAVING:'目前没有可进一步压缩的内容。原记录已保留。',TOOL_OPEN:'还有工具结果待核对。',
   NO_PROPOSAL:'模型没有提交可供审阅的文档，未写入文件。请核对要求后重试。',
-  NO_EVIDENCE:'模型没有读取所需材料，已停止起草。',NO_TABLE:'六辔需要依赖表，请先在「材料」里选一份。',NO_CREDENTIAL:'请先在模型提供方里保存密钥。',
+  NO_EVIDENCE:'模型没有读取所需材料或运行六辔编排，已停止。',NO_TABLE:'六辔需要编排表或依赖表，请先在「材料」里选一份。',
+  ROLLBACK_UNVERIFIED:'撤回未验，已停在只读建议，未进入提案或写入。',
+  SCOPE_VIOLATED:'循名验实发现超出允许范围的动作，已拒收，未写入文件。',
+  RESEARCH_ONLY:'所选传统术式仅作研究，程序默认拒绝执行。',
+  UNWIRED_KERNEL:'所选候选内核尚未接入运行态，按规停手。',
+  NO_CREDENTIAL:'请先在模型提供方里保存密钥。',
   UNSETTLED:'还有用量待核对，在线请求已暂停。',UNKNOWN_USAGE:'未收到最终用量，已暂停在线请求并保留额度预留。',
   SERVER:'模型服务暂不可用。未确认用量前不会再次调用。',AUTH:'请在模型连接中核对凭据。',
   BAD_STREAM:'收到不完整或乱序的数据，未继续执行。',TRUNCATED:'回复不完整，已停止。请先核对用量。',
@@ -28,7 +33,14 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   DECISION_FAILED:'本次决定未能完成，请核对原操作。',CANCELLED:'已停止本次请求。',
   MODEL_NOT_STARTED:'请求尚未发送。',MODEL_OUTCOME_UNKNOWN:'请求已发出，结果未知。',INTERRUPTED:'执行已中断。',SOURCE_SWITCH:'自动换来源',
   STEP_LIMIT:'连续执行已达步数上限，请核对进展后再发新请求。',CANCELLATION_UNPROVEN:'停止请求已发出，缺少终止证据，状态待核对。',
-  UNSUPPORTED:'当前模型暂不支持这项操作。'}
+  UNSUPPORTED:'当前模型暂不支持这项操作。',
+  MODEL_ERROR:'模型服务拒绝了这次请求。请另选模型，或在模型提供方里核对设置。',FORBIDDEN:'账户无权使用这个模型。请另选模型，或核对提供方账户。',
+  MODEL:'这个模型当前不可用，请在输入框旁重新选择。',TIMEOUT:'等待模型服务超时，请稍后再试。',TRANSPORT:'连不上模型服务，请检查网络后再试。',
+  REDIRECT:'模型服务要求跳转到其他地址，已拒绝。请核对提供方地址。',UNEXPECTED_ROUTE:'返回结果的模型与所选不符，已停止。',
+  INVALID_TOOL_ARGUMENTS:'模型给出的工具参数有误，没有执行。请重试或另选模型。',DUPLICATE_CALL:'模型重复提交了同一个工具请求，已停止。',
+  REVOKED:'原有授权已变更或撤回，请重新确认模型和材料后再发送。',CREDENTIAL_CHANGED:'密钥已变更，原授权已撤回。请重新选择模型。',
+  KEYCHAIN:'无法读取设备安全存储里的密钥。请解锁后再试。',NO_KEYCHAIN:'当前设备没有可用的安全存储。',
+  BAD_CREDENTIAL:'保存的密钥格式有误，请在模型提供方里重新保存。'}
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
   review:'文档提案',access:'访问模式',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'你的回答',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执'}
@@ -89,12 +101,12 @@ function actions(){
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
   $('stop').disabled=state.phase==='stopping'||aborted||opening
-  $('send').disabled=locked||!!pending||conflict||!input.value.trim()&&!draftFiles().length||!!adding.length||imageRefused()||state.orphan||state.readOnly||
-    (!!method&&!state.sources?.some(m=>!m.instruction))
+  $('send').disabled=locked||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly||
+    ((!!method||executor==='liupei')&&!state.sources?.some(m=>!m.instruction))
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
   $('materials').disabled=locked||state.readOnly||!!pending
   $('clearSkill').disabled=$('design').disabled=locked||state.readOnly||state.busy||!!pending
-  $('clearMethod').disabled=$('liupei').disabled=locked||state.readOnly||state.busy||!!pending
+  $('clearMethod').disabled=$('liupei').disabled=$('agent').disabled=locked||state.readOnly||state.busy||!!pending
   $('compact').disabled=locked||state.readOnly||state.busy||!!pending
   $('confirm').disabled=locked||!!pending
   $('permissions').disabled=$('add').disabled=$('chooseProject').disabled=locked||state.readOnly||!!pending
@@ -109,7 +121,7 @@ function render(){
   const first=!has
   $('title').textContent=s.title
   $('title').title=s.title
-  $('project').textContent=s.archived?'已归档':s.bound?projectTitle(s):'Longe Agent'
+  $('project').textContent=s.archived?'已归档':s.bound?projectTitle(s):executorLabel()
   $('projectLabel').textContent=projectTitle(s)
   $('entry').hidden=false
   $('phase').textContent=s.orphan?'上次执行已中断':phases[s.phase]||(s.tutorial?'离线练习':'')
@@ -355,8 +367,10 @@ async function send(){
     pinned=true
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
       model:state.model,text:input.value,write:$('write').checked,
-      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,method:method?.id||null,
-      attachments:draftFiles().length?draftFiles().map(f=>f.id):null}
+      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,
+      method:executor==='liupei'?null:(method?.id||null),
+      attachments:draftFiles().length?draftFiles().map(f=>f.id):null,
+      executor,methodOptions:methodOptionsPayload()}
     await settled(await call('submit',pending))
   } catch(e){
     if(pending){
@@ -423,6 +437,8 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     input.value=''
     resetFiles()
     skill=method=null
+    executor=preview?.executor||'longe'
+    resetLiupeiOptions()
     renderMethod()
     closeSuggestions()
     if($('organizer').open)$('organizer').close()
@@ -541,7 +557,7 @@ click('clearSkill',()=>{pick(null);input.focus({preventScroll:true})})
 click('liupei',methodPicker)
 click('closeMethods',()=>$('methodPicker').close())
 click('closeTerm',()=>$('termCard').close())
-click('clearMethod',()=>{pickMethod(null);input.focus({preventScroll:true})})
+click('clearMethod',()=>{if(executor==='liupei')pickExecutor('longe');else pickMethod(null);input.focus({preventScroll:true})})
 click('latest',latest)
 click('hideError',hide)
 click('send',send)
@@ -567,6 +583,8 @@ Longe.signal.addEventListener('abort',()=>{
   if($('termCard').open)$('termCard').close()
   if($('viewer').open)$('viewer').close()
   catalog=skill=method=null
+  executor='longe'
+  resetLiupeiOptions()
   renderSkill()
   renderMethod()
   input.readOnly=true

@@ -9,7 +9,7 @@ namespace Longe.Agent;
 // S-54 to S-57, R-25, T-54 to T-56. Images and text files handed over with one message, ported
 // from longe-legacy 7d9f6a6 (Longe.Attachment, RequestAttachmentMaterializer). The journal keeps a
 // reference only. The bytes live beside it, one owner-only file per attachment, never rewritten
-// except to empty it when the user deletes the content (D-38).
+// except to empty it when the user deletes the content (D-39).
 internal sealed record AttachmentStamp(string Id,string Name,string Type,long Size,string Digest)
 {
     [JsonIgnore] internal bool Image=>Type!=Attachments.Text;
@@ -314,7 +314,7 @@ public sealed partial class AgentDesk
         s.Events.Where(e=>e.Item.Kind=="accepted").SelectMany(e=>e.Item.Attachments ?? []);
     private string[] ErasedIn(Conversation s)=>Sent(s).Select(f=>f.Id).Where(IsErased).Distinct().ToArray();
 
-    // S-56, D-38. The message and its reference stay. A running task may still hold the bytes, so
+    // S-56, D-39. The message and its reference stay. A running task may still hold the bytes, so
     // nothing is deleted until every conversation that refers to them is idle.
     private object Erase(EraseInput input)
     {

@@ -237,7 +237,7 @@ function thumbnail(file,from=session){
 const nearby=new IntersectionObserver(rows=>{
   for(const row of rows)if(row.isIntersecting){nearby.unobserve(row.target);row.target.load()}
 },{rootMargin:'300px'})
-// D-38. What is left of an attachment after its content was deleted. Nothing to open.
+// D-39. What is left of an attachment after its content was deleted. Nothing to open.
 function erasedCard(file){
   const card=node('div',null,'file erased'),face=node('span',null,'fileFace'),facts=node('span',null,'fileFacts')
   face.append(symbol(isImage(file)?'image':'file'))
@@ -251,7 +251,7 @@ function erasedCard(file){
 function renderErased(){
   for(const id of state?.erased||[]){
     fileThumbs.delete(id)
-    for(const card of document.querySelectorAll('.file[data-file="'+id+'"]'))card.replaceWith(erasedCard(card.file))
+    for(const card of document.querySelectorAll('.file[data-file="'+CSS.escape(id)+'"]'))card.replaceWith(erasedCard(card.file))
   }
   const box=$('viewer')
   if(box.open)viewerActions()
@@ -332,12 +332,12 @@ async function openAttachment(file,from=session){
   $('viewerScale').textContent='实际大小'
 }
 
-// ---- Deleting what was sent (D-38). The draft has its own remove button.
-let viewed=null
+// ---- Deleting what was sent (D-39). The draft has its own remove button.
+let viewed=null,erasing=false
 function viewerActions(){
   const {file,from}=viewed||{},button=$('viewerErase')
-  button.hidden=!file||from!==session||state.readOnly||isErased(file)||draftFiles().some(f=>f.id===file.id)
-  button.disabled=$('eraseYes').disabled=!!state?.busy
+  button.hidden=!file||from!==session||!!state?.readOnly||isErased(file)||draftFiles().some(f=>f.id===file.id)
+  button.disabled=$('eraseYes').disabled=!!state?.busy||erasing
   button.title=state?.busy?'任务结束后才能删除':''
   if(button.hidden)askErase(false)
 }
@@ -349,17 +349,20 @@ function askErase(on){
   $('eraseNo').focus()
 }
 async function eraseFile(){
-  const {file,from}=viewed,yes=$('eraseYes')
-  yes.disabled=true
+  if(!viewed||erasing)return
+  const {file,from}=viewed
+  erasing=true;viewerActions()
   try{
     const data=await call('erase',{session:from,id:file.id})
     if(session===from)state.erased=data.erased
   }catch(e){
+    erasing=false
     // The page behind the dialog is covered, so the reason belongs here.
     if(!aborted)$('eraseText').textContent=e.message==='BUSY'?'有任务正在使用这个附件，结束后再删除。':msg(e)
-    yes.disabled=false
+    viewerActions()
     return
   }
+  erasing=false
   $('viewer').close()
   renderErased()
   reading.focus({preventScroll:true})

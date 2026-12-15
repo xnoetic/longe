@@ -25,7 +25,8 @@ public sealed partial class AgentDesk
 
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
-        SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null,AttachmentStamp[]? files=null)
+        SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null,AttachmentStamp[]? files=null,
+        string executor="longe",LiupeiOptions? methodOptions=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -42,9 +43,15 @@ public sealed partial class AgentDesk
         internal readonly SkillProfile? Skill=skill;
         internal readonly MethodStamp? Method=method;
         internal readonly ProjectTools? Project=project;
+        internal readonly string Executor=executor;
+        internal readonly LiupeiOptions? MethodOptions=methodOptions;
         // R-13. Offline skills only explain the manual steps, even with a preselected target.
-        // R-18. 六辔 only answers read-only. Keep the original write flag for permission and revocation checks.
-        internal Stage Stage=write && method==null && (skill==null || snapshot.External) ? Stage.Plan : Stage.Answer;
+        // R-18. Per-request 六辔 under Longe Agent stays strictly read-only.
+        // R-31, R-32 (D-38). Independent 六辔 Agent defaults to read-only, and may enter Plan only
+        // when explicitly asked to write; DriveAsync still enforces DraftGate (rollback + Name/Deed/Result).
+        internal Stage Stage=executor=="liupei"
+            ? (write ? Stage.Plan : Stage.Answer)
+            : (write && method==null && (skill==null || snapshot.External) ? Stage.Plan : Stage.Answer);
         internal readonly List<Line> Messages=[];
         internal int HistoryPrefixCount;
         internal readonly List<ArtifactRef> Artifacts=[];
@@ -56,14 +63,15 @@ public sealed partial class AgentDesk
         internal string Step="";
         internal Decision? Pending;
         internal bool ReceivedEvidence;
+        internal readonly List<MethodFact> HarnessFacts=[];
         internal readonly HashSet<string> PendingTools=new(StringComparer.Ordinal);
-        private bool UsesDialogue=>Model.Profile.Dialogue &&
+        private bool UsesDialogue=>Executor!="liupei" && Model.Profile.Dialogue &&
             Snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         private ProjectTools? ActiveProject=>UsesDialogue ? Project : null;
         internal Turn NextTurn(Line[]? overrideMessages=null)=>new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject)),..(overrideMessages ?? Messages.ToArray())],
+            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,Executor)),..(overrideMessages ?? Messages.ToArray())],
             Grant.Materials.Select(m=>m.Source).ToArray(),Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject),Skill==null ? null : Contracts.Use(Skill),Method);
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,Executor),Skill==null ? null : Contracts.Use(Skill),Method,Executor);
     }
 
     private const int MaxSteps=8,MaxRounds=40;
@@ -159,7 +167,7 @@ public sealed partial class AgentDesk
                     if (await WorkAsync(job,turn,reply).ConfigureAwait(false)) left=steps;
                     continue;
                 }
-                if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Dialogue.Todo))
+                if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
                     continue;
@@ -169,6 +177,30 @@ public sealed partial class AgentDesk
                 {
                     Check(job);
                     var unresolved=reply.NeedsInput || reply.Text.TrimStart().StartsWith("需要确认",StringComparison.Ordinal);
+                    if (job.Executor=="liupei")
+                    {
+                        // LB75-001, R-28..R-32. 六辔 Agent never produces an answer, plan or proposal
+                        // without first executing the deterministic local harness on authorized material.
+                        if (job.HarnessFacts.Count==0) throw new DeskError("NO_EVIDENCE");
+                        if (reply.Calls.Length==1 || job.Stage==Stage.Plan)
+                        {
+                            var gates=job.HarnessFacts.Select(f=>f.Harness?.DraftGate).ToArray();
+                            if (gates.Contains("deniedScope")) throw new DeskError("SCOPE_VIOLATED");
+                            if (gates.Contains("deniedAuthority")) throw new DeskError("NO_EDITOR");
+                            if (gates.Contains("deniedRollbackUnverified"))
+                            {
+                                Move(job,JobSignal.Finish,"answer",reply.Text,"ROLLBACK_UNVERIFIED");
+                                return;
+                            }
+                            if (!gates.All(g=>g=="allowDraft"))
+                            {
+                                var stopCode=job.HarnessFacts.Select(f=>f.Code).FirstOrDefault(c=>c!=null)
+                                    ?? (unresolved ? "NEEDS_INPUT" : null);
+                                Move(job,JobSignal.Finish,"answer",reply.Text,stopCode);
+                                return;
+                            }
+                        }
+                    }
                     if (reply.Calls is [{Name:Dialogue.Ask} call])
                     {
                         var questions=Dialogue.Questions(call);
@@ -450,7 +482,7 @@ public sealed partial class AgentDesk
                         {
                             // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
                             for (var i=0;i<job.Messages.Count;i++) job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
-                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project);
+                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,job.Executor);
                             log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
                         }
                         ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id);
@@ -572,16 +604,17 @@ public sealed partial class AgentDesk
         var notes=all.Where(c=>c.Call.Name==Dialogue.Todo).Select(c=>(c.Call,c.Key,Items:Dialogue.Todos(c.Call))).ToArray();
         // Project tools of the same step follow in WorkAsync, under the same assistant message.
         var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ProjectTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
-            c.Key,Graph:c.Call.Name==Contracts.Graph)).ToArray();
+            c.Key,Graph:c.Call.Name==Contracts.Graph,Harness:c.Call.Name==Contracts.Harness)).ToArray();
         lock (sync)
         {
             Check(job);
             foreach (var call in calls)
             {
                 var source=turn.Sources.Single(m=>m.Id==call.Id);
-                log.Append(job.Session,new Note("tool",(call.Graph ? "依赖两面 " : "读取 ")+source.Name,job.Id,
-                    Step:call.Key,Sources:[source],Method:call.Graph ? job.Method : null,
-                    Generation:binding.Generation));
+                var prefix=call.Harness ? "六辔编排 " : call.Graph ? "依赖两面 " : "读取 ";
+                log.Append(job.Session,new Note("tool",prefix+source.Name,job.Id,
+                    Step:call.Key,Sources:[source],Method:call.Graph || call.Harness ? job.Method : null,
+                    Generation:binding.Generation,Executor:job.Executor=="longe" ? null : job.Executor));
                 job.PendingTools.Add(call.Key);
             }
             foreach (var call in calls)
@@ -604,8 +637,12 @@ public sealed partial class AgentDesk
         {
             token.ThrowIfCancellationRequested();
             var item=job.Grant.Read(call.Id);
-            // R-19. The kernel runs on the authorized text only after the same read check.
-            return (Item:item,Fact:call.Graph ? DependencyKernel.Run(item.Source.Id,item.Text) : null);
+            // R-19, R-29. The kernel or harness runs on the authorized text only after the same read check.
+            MethodFact? fact=call.Harness
+                ? LiupeiHarness.Run(item.Source.Id,item.Text,job.MethodOptions,job.Write,
+                    job.Editor.Length>0 && binding.Services.Contains("documents@1"),job.Grant.TargetId!=null)
+                : call.Graph ? DependencyKernel.Run(item.Source.Id,item.Text) : null;
+            return (Item:item,Fact:fact);
         },token)).ToArray();
         try { await Task.WhenAll(tasks).ConfigureAwait(false); }
         finally
@@ -634,11 +671,22 @@ public sealed partial class AgentDesk
                         throw new DeskError("CALL_MISMATCH");
                     if (fact!=null)
                     {
-                        // R-20. The journal keeps the kernel's conclusion, never the table's evidence text.
-                        log.Append(job.Session,new Note("toolResult","依赖两面 "+item.Source.Name+" · "+Contracts.Route(fact),
-                            job.Id,Sources:[item.Source],Step:call.Key,Finding:fact,Generation:binding.Generation));
+                        // R-20, R-29. The journal keeps the kernel/harness conclusion, never the table's evidence text.
+                        var label=call.Harness ? "六辔编排 " : "依赖两面 ";
+                        log.Append(job.Session,new Note("toolResult",label+item.Source.Name+" · "+Contracts.Route(fact),
+                            job.Id,Sources:[item.Source],Step:call.Key,Finding:fact,
+                            Method:job.Method,Generation:binding.Generation,
+                            Executor:job.Executor=="longe" ? null : job.Executor));
                         job.PendingTools.Remove(call.Key);
-                        if (!stoppingOnly) job.Messages.Add(new("tool",Wire.Text(fact),Correlation:call.Call.Id));
+                        if (!stoppingOnly)
+                        {
+                            job.Messages.Add(new("tool",Wire.Text(fact),Correlation:call.Call.Id));
+                            if (call.Harness)
+                            {
+                                job.ReceivedEvidence=true;
+                                job.HarnessFacts.Add(fact);
+                            }
+                        }
                         continue;
                     }
                     var (inlineText,artifact,truncated)=artifacts.Materialize(job.Session,job.Grant,item,

@@ -1,5 +1,10 @@
 using Longe.Core;
 using Longe.Host;
+using Longe.Terminal;
+
+// S-48. bash and fish start this briefly on Ctrl+G. It opens no listener and reads no profile.
+if (args is ["_","suggest",var directory])
+    return await SuggestionClient.RunAsync(directory,Console.OpenStandardInput(),Console.OpenStandardOutput());
 
 try
 {
@@ -10,7 +15,10 @@ try
     await runtime.StartAsync();
     await using var center = new ApplicationCenter(home,runtime,new BuiltinServices(home));
     await center.StartAsync();
+    await using var terminals = new TerminalHub([Environment.ProcessPath!,
+        ..Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet" ? new[]{typeof(LocalServer).Assembly.Location} : []]);
     await using var app = LocalServer.Create(access);
+    TerminalRoutes.Map(app,access,center,terminals,home);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
     app.MapGet("/api/state", () => Results.Json(center.State()));

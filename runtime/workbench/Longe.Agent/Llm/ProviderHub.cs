@@ -594,12 +594,14 @@ internal sealed class ProviderHub : IAsyncDisposable
         Remember(id[..slash],id[(slash+1)..],effort);
     }
 
-    private HttpRequestMessage Request(HttpMethod method,ProviderProfile profile,string url)
+    private HttpRequestMessage Request(HttpMethod method,ProviderProfile profile,string url,string? session=null)
     {
         var message=new HttpRequestMessage(method,url);
         if (!profile.Headers.ContainsKey("User-Agent"))
             message.Headers.UserAgent.ParseAdd("Longe/"+(typeof(ProviderHub).Assembly.GetName().Version?.ToString() ?? "1.0"));
         foreach (var (name,value) in profile.Headers) message.Headers.TryAddWithoutValidation(name,value);
+        if (session!=null && profile.NeedsConversationId && !profile.Headers.ContainsKey(GoClient.SessionHeader))
+            message.Headers.Add(GoClient.SessionHeader,GoClient.ConversationId(app,session));
         var anthropic=profile.Api==Protocols.Messages;
         if (anthropic && !profile.Headers.ContainsKey("anthropic-version"))
             message.Headers.Add("anthropic-version","2023-06-01");
@@ -715,7 +717,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         var baseUrl=call.Route.EffectiveBaseUrl();
         var messages=call.Route.Api==Protocols.Messages;
         var payload=messages ? AnthropicMessagesWire.Serialize(call,turn) : ChatCompletionsWire.Serialize(call,turn);
-        using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl));
+        using var request=Request(HttpMethod.Post,call.Route,messages ? AnthropicMessagesWire.Path(baseUrl) : ChatCompletionsWire.Path(baseUrl),turn.Session);
         request.Headers.Accept.ParseAdd("text/event-stream");
         request.Content=new ByteArrayContent(payload);
         request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
@@ -794,6 +796,12 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
             ChatCompletionsWire.Serialize(Call(),turn);
         return checked(GoModel.UpperBound(payload,turn)+images);
     }
+
+    // R-23. One shell line, no tools, no conversation, no reasoning and no retry. R-8: the consent
+    // stands in for a conversation where the provider needs a stable id. Enabling again or restarting changes it.
+    internal Task<Completion> SuggestAsync(string grant,string line,int tokens,CancellationToken token)=>
+        hub.SendAsync(Call() with {Effort="off",MaxTokens=Math.Min(tokens,Reserve)},keyRevision,
+            new(grant,"","",Stage.Answer,line,[new("user",ShellContinuation.Prompt(line))],[],null,[]),_=>{},token);
 
     public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>
         hub.SendAsync(Call(),keyRevision,turn,onText,token);

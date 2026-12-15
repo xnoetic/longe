@@ -174,6 +174,11 @@ internal static class LocalServer
             ("/navigation.js", "navigation.js", "text/javascript; charset=utf-8"),
             ("/projects.js", "projects.js", "text/javascript; charset=utf-8"),
             ("/shell.css", "shell.css", "text/css; charset=utf-8"),
+            ("/terminal.js", "terminal.js", "text/javascript; charset=utf-8"),
+            ("/terminal.css", "terminal.css", "text/css; charset=utf-8"),
+            ("/vendor/xterm/xterm.mjs", "vendor/xterm/xterm.mjs", "text/javascript; charset=utf-8"),
+            ("/vendor/xterm/xterm.css", "vendor/xterm/xterm.css", "text/css; charset=utf-8"),
+            ("/vendor/xterm/addon-fit.mjs", "vendor/xterm/addon-fit.mjs", "text/javascript; charset=utf-8"),
             ("/errors.json", "errors.json", "application/json; charset=utf-8")
         })
         {

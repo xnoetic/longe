@@ -172,10 +172,11 @@ public sealed class ProviderTests
         private readonly HttpListener server=new();
         private readonly Task loop;
         internal readonly Uri Base;
-        internal readonly ConcurrentQueue<(string Path,string? Auth,string Body,string? UserAgent,string? AnthropicVersion)> Seen=new();
+        internal readonly ConcurrentQueue<(string Path,string? Auth,string Body,string? UserAgent,string? AnthropicVersion,string? Session)> Seen=new();
         internal readonly TaskCompletionSource<bool> Hold=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource<bool> Arrived=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal bool PauseChat;
+        internal bool PauseChat,RequireSession;
+        private volatile bool closing;
         internal Endpoint(bool pauseChat=false)
         {
             PauseChat=pauseChat;
@@ -189,7 +190,7 @@ public sealed class ProviderTests
             {
                 try
                 {
-                    while (server.IsListening)
+                    while (!closing && server.IsListening)
                     {
                         var context=await server.GetContextAsync();
                         using var reply=context.Response;
@@ -197,12 +198,21 @@ public sealed class ProviderTests
                         var body=await reader.ReadToEndAsync();
                         var path=context.Request.Url!.AbsolutePath;
                         Seen.Enqueue((path,context.Request.Headers["Authorization"],body,
-                            context.Request.Headers["User-Agent"],context.Request.Headers["anthropic-version"]));
+                            context.Request.Headers["User-Agent"],context.Request.Headers["anthropic-version"],
+                            context.Request.Headers["x-opencode-session"]));
                         var output="";
+                        // The live service answers 400 MissingSessionID before it looks at the key or the body.
+                        if (RequireSession && path!="/v1/models" && context.Request.Headers["x-opencode-session"]==null)
+                        {
+                            reply.StatusCode=400;
+                            reply.ContentType="application/json";
+                            await reply.OutputStream.WriteAsync("{\"type\":\"error\",\"error\":{\"type\":\"MissingSessionID\"}}"u8.ToArray());
+                            continue;
+                        }
                         if (path=="/v1/models") { reply.ContentType="application/json"; output=Wire.Text(new {data=new[]{new {id="m1"},new {id="m2"}}}); }
                         else if (path=="/v1/chat/completions")
                         {
-                            if (PauseChat) { Arrived.TrySetResult(true); await Hold.Task; }
+                            if (PauseChat) { Arrived.TrySetResult(true); await Hold.Task; if (closing) break; }
                             reply.ContentType="text/event-stream";
                             output=Data(new {choices=new[]{new {index=0,delta=new {content="来自提供方"},finish_reason="stop"}}})+
                                 Data(new {choices=Array.Empty<object>(),usage=new {prompt_tokens=50,completion_tokens=5}})+"data: [DONE]\n\n";
@@ -222,11 +232,12 @@ public sealed class ProviderTests
                         await reply.OutputStream.WriteAsync(bytes);
                     }
                 }
-                catch (Exception ex) when (!server.IsListening && ex is HttpListenerException or ObjectDisposedException) { }
+                catch (Exception ex) when (closing && ex is HttpListenerException or ObjectDisposedException or IOException) { }
             });
         }
         public async ValueTask DisposeAsync()
         {
+            closing=true;
             Hold.TrySetResult(true);
             try { server.Close(); } catch (HttpListenerException) { }
             await loop;
@@ -433,5 +444,79 @@ public sealed class ProviderTests
         var stopped=await t.Wait();
         Assert.Equal("stopped",stopped.GetProperty("phase").GetString());
         Assert.False(stopped.GetProperty("authorized").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("opencode-go",null,true)]
+    [InlineData("mine","https://opencode.ai/zen/go/v1",true)]
+    [InlineData("mine","https://opencode.ai/inference/go/openai/v1",true)]
+    [InlineData("opencode",null,false)]
+    [InlineData("mine","https://opencode.ai/zen/v1",false)]
+    [InlineData("mine","https://opencode.ai.example/zen/go/v1",false)]
+    [InlineData("openrouter",null,false)]
+    public void R8_OnlyOpenCodeGoGetsAConversationId(string route,string? url,bool expected)
+    {
+        object profile=url==null ? new {} : new {kind="openai-compatible",baseURL=url};
+        var s=Settings(new {version=1,providers=new Dictionary<string,object> {[route]=profile}});
+        Assert.Equal(expected,s.Profiles[route].NeedsConversationId);
+    }
+
+    // R-8 / S-14. Every inference to OpenCode Go carries one opaque id per conversation, on both wires.
+    [Theory]
+    [InlineData(Protocols.Chat,"/v1/chat/completions")]
+    [InlineData(Protocols.Messages,"/v1/messages")]
+    public async Task R8_OpenCodeGoConversationIdIsStableAcrossRestartAndDiffersPerConversation(string api,string path)
+    {
+        await using var endpoint=new Endpoint {RequireSession=true};
+        await using var t=new TestSession();
+        var secrets=new ConcurrentDictionary<string,FixtureSecret>();
+        async Task Restart()
+        {
+            await t.Desk.DisposeAsync();
+            t.Desk=new AgentDesk(t.App,[new PracticeModel()],
+                directory:new ProviderHub(t.App,route=>secrets.GetOrAdd(route,_=>new FixtureSecret())));
+        }
+        async Task Ask(string text)
+        {
+            t.Route("opencode-go/m1",[],true);
+            t.Send(text);
+            Assert.Equal("completed",(await t.Wait()).GetProperty("phase").GetString());
+        }
+        await Restart();
+        t.Call("provider",new {action="save",route="opencode-go",profile=new {api,baseURL=endpoint.Base+"v1",
+            models=new object[]{new {id="m1"}}}},true);
+        t.Call("provider",new {action="key",route="opencode-go",secret="local-only-key"},true);
+        await Ask("第一句");
+        await Ask("第二句");
+        await Restart();
+        await Ask("重启之后");
+        var first=t.Id;
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id,tutorial=true});
+        await Ask("另一段对话");
+
+        var sent=endpoint.Seen.Where(x=>x.Path==path).Select(x=>x.Session).ToArray();
+        Assert.Equal(4,sent.Length);
+        Assert.Single(sent.Take(3).Distinct());
+        Assert.NotEqual(sent[0],sent[3]);
+        Assert.All(sent,id=>Assert.Matches("^[0-9a-f]{64}$",id!));
+        Assert.DoesNotContain(sent,id=>id!.Contains(first) || id.Contains(t.Id));
+    }
+
+    // Negative control: another provider gets no id, and a 400 ends the task as a refusal by the service.
+    [Fact]
+    public async Task R8_OtherProvidersGetNoConversationIdAndARefusalKeepsItsCode()
+    {
+        await using var endpoint=new Endpoint {RequireSession=true};
+        await using var t=new TestSession();
+        await t.Desk.DisposeAsync();
+        t.Desk=new AgentDesk(t.App,[new PracticeModel()],directory:new ProviderHub(t.App,_=>new FixtureSecret()));
+        t.Call("provider",new {action="save",route="acme",profile=new {kind="openai-compatible",baseURL=endpoint.Base+"v1",
+            models=new object[]{new {id="m1"}}}},true);
+        t.Route("acme/m1",[],true);
+        t.Send("你好");
+        Assert.Equal("failed",(await t.Wait()).GetProperty("phase").GetString());
+        Assert.Null(Assert.Single(endpoint.Seen).Session);
+        Assert.Equal("MODEL_ERROR",Assert.Single(t.Notes("failed")).GetProperty("code").GetString());
     }
 }

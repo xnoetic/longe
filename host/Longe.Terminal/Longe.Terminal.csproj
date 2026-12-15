@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="LICENSE-zsh-autosuggestions" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="Longe.Host.Tests" />
+    <EmbeddedResource Include="Integration/*" LogicalName="terminal/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
