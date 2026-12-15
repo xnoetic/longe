@@ -1748,8 +1748,22 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await page.mouse.click(...spot(45))
   await borrowed(year[8])
   // Anywhere off the disc closes it, without pressing what lies beneath.
+  // D-34. Keep the disc centred while its exit fade runs under allow-discrete.
+  const closingCenters=dial.evaluate(el=>new Promise(resolve=>{
+    const w=el.querySelector('#termWheel'),centers=[]
+    const sample=()=>{
+      const {x,y,width,height}=w.getBoundingClientRect()
+      if (width>0 && height>0) centers.push([x+width/2,y+height/2])
+    }
+    el.addEventListener('close',()=>{
+      sample()
+      requestAnimationFrame(()=>{ sample();resolve(centers) })
+    },{once:true})
+  }))
   const manage=await page.locator('#barBrand').boundingBox()
   await page.mouse.click(manage.x+manage.width/2,manage.y+manage.height/2)
+  const centers=await closingCenters
+  assert.ok(centers.length>=2 && centers.every(([x,y])=>Math.abs(x-disc.x)<1 && Math.abs(y-disc.y)<1),JSON.stringify({disc,centers}))
   await restored()
   assert.equal(await page.locator('#library').isVisible(),false)
   // The day can turn while the dial is open. The new day's term wins.

@@ -721,10 +721,10 @@ legend,#compactHint { font-size:var(--text-xs);color:var(--muted);margin:0 0 8px
 #rail #almanac {
   width:auto;min-width:44px;min-height:0;padding:6px 4px;justify-content:center;pointer-events:auto;
   position:absolute;left:6px;bottom:min(calc(100% - 94px),35cqw);background:none;border-radius:4px;
-  writing-mode:vertical-rl;font-family:var(--font-brush);font-size:var(--text-almanac);font-weight:var(--weight-semibold);line-height:1;letter-spacing:0.04em;color:var(--ink);opacity:.86;
+  writing-mode:vertical-rl;font-family:var(--font-brush);font-size:var(--text-almanac);font-weight:var(--weight-semibold);line-height:1;letter-spacing:0.04em;color:var(--ink);opacity:.3;
   transition:opacity .12s var(--ease-standard)
 }
-#rail #almanac:hover { background:none;opacity:1 }
+#rail #almanac:is(:hover,:focus-visible) { background:none;opacity:1 }
 #rail #almanac:focus-visible { outline:none;box-shadow:inset 2px 0 var(--focus);border-radius:0 }
 @media (prefers-reduced-motion:no-preference) {
   .withWorkbench:not(.focus):not(.drawer) .valleyMist { animation:mist 3.8s cubic-bezier(.28,.46,.24,1) both }
@@ -743,9 +743,9 @@ legend,#compactHint { font-size:var(--text-xs);color:var(--muted);margin:0 0 8px
    changes stays in view. The dialog itself is the page around the disc. */
 #seasonDial {
   position:fixed;inset:0;margin:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;
-  background:none;border:0;box-shadow:none;border-radius:0;overflow:hidden;color:var(--ink)
+  place-items:center;background:none;border:0;box-shadow:none;border-radius:0;overflow:hidden;color:var(--ink)
 }
-#seasonDial[open] { display:grid;place-items:center }
+#seasonDial[open] { display:grid }
 #seasonDial:not([open]) { pointer-events:none }
 #seasonDial::backdrop { background:none;-webkit-backdrop-filter:none;backdrop-filter:none }
 #termWheel {
@@ -801,6 +801,7 @@ legend,#compactHint { font-size:var(--text-xs);color:var(--muted);margin:0 0 8px
 /* System colours only. The fan keeps its lettering and drops the print, which
    the browser would cut up with text backplates. */
 @media (forced-colors:active) {
+  #rail #almanac { opacity:1 }
   #rail #almanac:focus-visible { outline:2px solid Highlight;outline-offset:2px }
   #termWheel,#termFan { border:1px solid CanvasText;background:Canvas }
   #termWheel:focus-visible { outline:2px solid Highlight;outline-offset:3px }
