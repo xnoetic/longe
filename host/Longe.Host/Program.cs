@@ -21,6 +21,13 @@ try
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
         return Results.Json(settings.Save(input));
     });
+    var rail=new RailSettings(home);
+    app.MapGet("/api/rail", () => Results.Json(rail.Read()));
+    app.MapPost("/api/rail", (RailView input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(rail.Save(input));
+    });
     app.MapGet("/api/catalogue", () => Results.Json(center.Catalogue()));
     app.MapGet("/api/history/{key}", async (string key) =>
         Results.Json(new { text=await center.ExportSessionsAsync(key) ?? throw new HostError("NO_DATA") }));

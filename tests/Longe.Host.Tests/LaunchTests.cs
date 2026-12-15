@@ -65,6 +65,7 @@ public sealed partial class CenterScenarios
         Assert.True(services.Retired("ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd"));
         Assert.True(services.Retired("ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5"));
         Assert.True(services.Retired("ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102"));
+        Assert.True(services.Retired("ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943"));
         var current=Assert.Single(services.Included);
         Assert.False(services.Retired(VerifiedPackage.Inspect(current.Bundle,current.PublicKey).Owner));
     }
@@ -172,5 +173,27 @@ public sealed partial class CenterScenarios
         Assert.Equal("STALE",Assert.Throws<HostError>(()=>ui.Save(initial)).Code);
         Assert.Equal(saved,ui.Read());
         Assert.True(ui.Save(saved with {ShowTutorial=true}).ShowTutorial);
+    }
+
+    [Fact]
+    public void D33_HandMadeOrderSurvivesRestartWithoutNamesAndRejectsStaleTabs()
+    {
+        var rail=new RailSettings(home);
+        var initial=rail.Read();
+        Assert.Equal(("project","updated","hide"),(initial.Grouping,initial.Sorting,initial.Archive));
+        string first=new('a',32),second=new('b',32);
+        var saved=rail.Save(initial with {Sorting="manual",Sessions=[second,first],Projects=[first]});
+        Assert.Equal(saved.Revision,rail.Save(saved).Revision);
+        var again=new RailSettings(home).Read();
+        Assert.Equal([second,first],again.Sessions);
+        Assert.Equal((saved.Revision,"manual"),(again.Revision,again.Sorting));
+        Assert.Equal("STALE",Assert.Throws<HostError>(()=>rail.Save(initial)).Code);
+        foreach (var bad in new[]
+        {
+            saved with {Sessions=["交付组的会话标题不能存在这里"]}, saved with {Sessions=[first,first]},
+            saved with {Sorting="other"}, saved with {Projects=null!}
+        })
+            Assert.Equal("BAD_INPUT",Assert.Throws<HostError>(()=>rail.Save(bad)).Code);
+        Assert.Equal(saved.Revision,rail.Read().Revision);
     }
 }
