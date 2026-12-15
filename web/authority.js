@@ -325,7 +325,7 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
     for(const m of data.models){
       const name=m.external?m.destination.split(' · ')[0]:'本机练习'
       if(!groups.has(name)){const g=node('optgroup');g.label=name;groups.set(name,g);selector.item.append(g)}
-      groups.get(name).append(new Option(m.label+(m.external?'　'+size(m.capacity)+' 上下文':''),m.id))
+      groups.get(name).append(new Option(m.label+(m.external&&m.capacity>0?'　'+size(m.capacity)+' 上下文':''),m.id))
     }
     const preferred=[data.model,data.default].find(id=>data.models.some(m=>m.id===id))
     if(preferred)selector.item.value=preferred
@@ -334,7 +334,7 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
     const send=toggle('允许把勾选的历史和接下来的任务发给所选服务。已发送的内容无法收回。')
     function describe(){
       const next=data.models.find(m=>m.id===selector.item.value)
-      dest.textContent=next.external?'目的地　'+next.destination+'　·　上下文 '+size(next.capacity)+'，单次输出最多 '+size(next.reserve):
+      dest.textContent=next.external?'目的地　'+next.destination+(next.capacity>0?'　·　上下文 '+size(next.capacity)+'，单次输出最多 '+size(next.reserve):''):
         '仅在本机按会议室材料练习，不连接在线模型。'
       send.box.hidden=!next.external
       send.item.checked=false
@@ -382,7 +382,7 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
       pick.item.onchange=efforts
       efforts()
       const section=node('section',null,'ownerHandoff')
-      section.append(node('h3','默认模型'),pick.box,effort.box,group(button('设为默认',()=>{
+      section.append(pick.box,effort.box,group(button('设为默认',()=>{
         const m=all.find(x=>x.id===pick.item.value)
         return update({action:'default',provider:m.provider,model:m.model,reasoningEffort:effort.item.value||null})
       },'secondary',true)),node('p','新会话打开「模型与交接」时预选这个模型。外发前仍需你确认目的地和交接内容。'))
@@ -464,7 +464,7 @@ export async function present({owner,view,session,task,material,call,snapshot,pa
     choice.item.onchange=shape
     shape()
     const add=node('section',null,'ownerHandoff')
-    add.append(node('h3','添加'),choice.box,hint,route.box,url.box,protocol.box,group(button('添加',()=>{
+    add.append(choice.box,hint,route.box,url.box,protocol.box,group(button('添加',()=>{
       const [type,id]=choice.item.value.split(':')
       const profile={}
       if(url.item.value.trim())profile.baseURL=url.item.value.trim()
