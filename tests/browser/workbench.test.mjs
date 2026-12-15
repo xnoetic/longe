@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
@@ -1066,6 +1067,7 @@ test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or
   await page.route('**/api/authority',async route=>{
     const {operation,input}=route.request().postDataJSON()
     if(operation==='handoff'){session=input.session;return route.fallback()}
+    if(operation==='providers')return route.fallback()
     if(operation==='connection')return route.fulfill({json:{
       available:true,status:checked?'verified':'unverified',plan:'go',
       models:[first,second],calibration:{first,second},destination:'OpenCode Go',
@@ -1082,7 +1084,9 @@ test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or
     throw Error('Unexpected authority call')
   })
   await desk.locator('#model').click()
-  await button(owner,'管理模型连接').click()
+  // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
+  await button(owner,'管理模型提供方').click()
+  await button(owner,'OpenCode Go 计量验收').click()
   await owner.getByText('逐次用量',{exact:true}).click()
   await checkGeometry(page,390,740,true)
   const waiting=page.waitForEvent('download')
@@ -1168,7 +1172,9 @@ test('S-13 S-14 / name a linked instruction file without reading it, and close a
     return route.fallback()
   })
   await desk.locator('#model').click()
-  await button(owner,'管理模型连接').click()
+  // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
+  await button(owner,'管理模型提供方').click()
+  await button(owner,'OpenCode Go 计量验收').click()
   const paused=owner.getByText('仍有用量待核对，已暂停新请求。',{exact:true})
   await paused.waitFor()
   const close=button(owner,'按预留额计入')
@@ -1992,6 +1998,108 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
     assert.ok(detail.includes(reason),`bar ${i} missing reason ${reason}: ${detail}`)
   }
   assert.equal(unexpected,0)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
+test('D-30 / configure local provider, discover and filter models, pick reasoning effort and check narrow geometry',
+  {timeout:60000},async t=>{
+  const fake=createServer((req,res)=>{
+    if(req.url==='/v1/models'){
+      res.writeHead(200,{'content-type':'application/json'})
+      res.end(JSON.stringify({data:Array.from({length:10},(_,i)=>({id:`local-model-${String(i+1).padStart(2,'0')}`}))}))
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise(resolve=>fake.listen(0,'127.0.0.1',resolve))
+  t.after(()=>new Promise(resolve=>fake.close(resolve)))
+  const baseUrl=`http://127.0.0.1:${fake.address().port}/v1`
+
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch()
+  const desk=await openApp(page)
+  const owner=dialog(page)
+
+  // First-run model picker prompts to add a provider while keeping W13 acceptance available.
+  await desk.locator('#model').click()
+  await owner.getByText(/尚未添加模型提供方/).waitFor()
+  await button(owner,'管理模型提供方').click()
+
+  const addSection=owner.locator('section').filter({has:page.getByRole('heading',{name:'添加模型提供方'})})
+  // LM Studio template exposes editable baseURL right in the add flow (baseUrlEditable).
+  await addSection.getByLabel('提供方或预置模板').selectOption('template:lmstudio')
+  await addSection.getByLabel('服务地址',{exact:true}).fill(baseUrl)
+  await button(addSection,'添加').click()
+  await owner.getByText('已添加提供方。').waitFor()
+
+  // Discover 10 models from the loopback server, filter, pick all, apply.
+  const lmCard=owner.locator('details.ownerProvider').filter({hasText:'LM Studio'})
+  await button(lmCard,'获取可用模型').click()
+  await lmCard.getByText('服务返回 10 个模型').waitFor()
+  await lmCard.getByLabel('筛选返回的模型').fill('05')
+  await button(lmCard,'全选当前').click()
+  await lmCard.getByLabel('筛选返回的模型').fill('')
+  await lmCard.getByText('已勾选 1 / 10 个模型').waitFor()
+  await button(lmCard,'全选当前').click()
+  await button(lmCard,'使用勾选的模型').click()
+  await owner.getByText('已更新 LM Studio 模型列表。').waitFor()
+
+  // Add a custom provider with reasoning efforts via advanced JSON, then check structured retry editing & geometry.
+  await addSection.getByLabel('提供方或预置模板').selectOption('custom')
+  await addSection.getByLabel('标识',{exact:true}).fill('local-think')
+  await addSection.getByLabel('显示名称（可选）',{exact:true}).fill('本地思考')
+  await addSection.getByLabel('服务地址',{exact:true}).fill(baseUrl)
+  await button(addSection,'添加').click()
+  await owner.getByText('已添加提供方。').waitFor()
+  const thinkCard=owner.locator('details.ownerProvider').filter({hasText:'本地思考'})
+  await thinkCard.getByText('高级设置',{exact:true}).click()
+  await thinkCard.getByLabel('高级设置（JSON）').fill(JSON.stringify({
+    kind:'openai-compatible',api:'openai-completions',baseURL:baseUrl,displayName:'本地思考',
+    models:[{id:'think-1',name:'Think One',recommended:true,contextWindow:131072,maxTokens:16384,
+      reasoningEfforts:['off','low','high'],defaultReasoningEffort:'high'}]
+  },null,2))
+  await button(thinkCard,'保存设置').click()
+  await owner.getByText('已保存 本地思考 高级设置。').waitFor()
+
+  // Edit retry policy via structured connection settings (R-9: 0..5).
+  const editedCard=owner.locator('details.ownerProvider').filter({hasText:'本地思考'})
+  await editedCard.getByText('连接与重试设置',{exact:true}).click()
+  await editedCard.getByLabel('最大自动重试（R-9）').selectOption('2')
+  await button(editedCard,'保存连接设置').click()
+  await owner.getByText('已保存 本地思考 连接设置。').waitFor()
+  assert.match(await owner.locator('details.ownerProvider').filter({hasText:'本地思考'}).innerText(),/最多 2 次/)
+
+  // Verify providers page geometry at desktop & narrow mobile viewports.
+  await checkGeometry(page,1120,760,true)
+  await shot(page,'providers-1120')
+  await checkGeometry(page,390,740,true)
+  await shot(page,'providers-390')
+
+  // Return to model selection: verify search filter (>8 models), reasoning effort picker, and narrow geometry.
+  await button(owner,'返回模型选择').click()
+  const picker=owner.getByLabel('下一次任务使用的模型')
+  await picker.waitFor()
+  await owner.getByLabel('筛选模型').fill('Think')
+  await owner.getByText(/匹配 1 \//).waitFor()
+  assert.equal(await picker.inputValue(),'local-think/think-1')
+  await owner.getByLabel('推理强度').selectOption('low')
+  await checkGeometry(page,390,740,true)
+  await checkGeometry(page,1120,760,true)
+  await shot(page,'model-select-1120')
+  await owner.getByLabel(/允许把勾选的历史/).check()
+  await button(owner,'确认使用').click()
+  await owner.waitFor({state:'hidden'})
+  assert.equal(await desk.locator('#label').innerText(),'Think One · 本地思考')
+
+  // Reopen model selection and confirm the selected model + effort persisted as default.
+  await desk.locator('#model').click()
+  await owner.getByLabel('下一次任务使用的模型').waitFor()
+  assert.equal(await owner.getByLabel('下一次任务使用的模型').inputValue(),'local-think/think-1')
+  assert.equal(await owner.getByLabel('推理强度').inputValue(),'low')
+  await page.keyboard.press('Escape')
+  await owner.waitFor({state:'hidden'})
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })

@@ -4,7 +4,7 @@ const methodKernels=[{id:'liuyao_graph',label:'依赖两面',version:'1',
   description:'按所选依赖表找出帮它成和压着它的因素，以及两面都起作用的因素。只读，不写文件。'}]
 let method=null
 
-// T-32 to T-38 and the term table of the glossary. Plain words, borrowed boundary, source.
+// T-33 to T-39 and the term table of the glossary. Plain words, borrowed boundary, source.
 const termBook={
   用神:['focus','这次要达成的那件事。','先定判据，再看谁助谁阻。只取用，不起卦、不装爻。','《增删卜易》第九章'],
   元神:['feed','已证实直接帮它成的因素。','经规则或对照确认的正向关系才记。','《增删卜易》第十章'],

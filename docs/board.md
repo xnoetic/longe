@@ -192,7 +192,7 @@
 
 ### workbench/F-9　用六辔查一件事的两面
 
-**已实现**　D-30。依赖两面事版 1 与界面已合入，离线回放覆盖 S-33 至 S-35。真实模型转述待验，待裁定 10、11。
+**已实现**　D-31。依赖两面事版 1 与界面已合入，离线回放覆盖 S-33 至 S-35。真实模型转述待验，待裁定 10、11。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 

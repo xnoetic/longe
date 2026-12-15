@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Longe.Agent;
 
-// T-34. The dependency table as written in a selected material. Field names are a machine contract.
+// T-35. The dependency table as written in a selected material. Field names are a machine contract.
 internal sealed record GraphNode(string Id,string Name);
 internal sealed record GraphLink(string From,string To,string Effect,string State,string? Evidence=null);
 internal sealed record GraphRemedy(string Factor,string Via,string Action);
@@ -15,7 +15,7 @@ internal sealed record MethodStamp(string Kernel,string Version);
 // R-20. One step of the kernel: the rule it applies, whether it changed the next action and the
 // classical words that may be shown beside it. Terms are shown only when Changed is true.
 internal sealed record MethodStep(string Rule,string[] Terms,bool Changed,string Text,string[] Refs);
-// T-36. A keep-path candidate: cut the direct hindrance, keep the help through the intermediary.
+// T-37. A keep-path candidate: cut the direct hindrance, keep the help through the intermediary.
 internal sealed record KeepPath(string Factor,string Via,string Action,string Cut,string[] Keep,string[] Withdraw);
 // R-19, R-20. The journalled result. Names and link numbers only, never the evidence text.
 internal sealed record MethodFact(string Kernel,string Version,string Route,string Material,MethodStep[] Steps,
@@ -177,7 +177,7 @@ internal static class DependencyKernel
     private static MethodFact Stop(string material,string code,string text,string? goal=null)=>
         new(Id,Version,"abstained",material,[new("R-19.1",[],false,text,[])],[],[],[],Translation,code,goal);
 
-    // T-34. Strict: unknown fields, duplicate keys, bad numbers, dangling ends or oversize names reject
+    // T-35. Strict: unknown fields, duplicate keys, bad numbers, dangling ends or oversize names reject
     // the whole table. A rejected table is never partly interpreted.
     internal static DependencyTable Parse(string json)
     {

@@ -73,11 +73,11 @@ Host 按包、签名者和版本识别应用，确认安装、装配服务、收
 
 ## R-8 模型连接
 
-设置界面只允许用户录入、更换和清除设备安全存储中的凭据，其他组件只见引用及脱敏状态。禁止从项目环境文件取密钥、允许重定向到未确认的地址或降级为明文。每次请求按批准目的地解析引用。OpenCode Go 的每个出口都要有自己的 User-Agent 和同会话稳定的 x-opencode-session，重启不变、不同会话不同。
+按 [D-30](../decisions.md)，用户在受信的「模型提供方」里添加内置提供方、旧仓模板或自定义的兼容服务，选择模型并设新会话的默认模型。服务地址必须是 HTTPS，只有本机地址允许 HTTP，不得带账号、查询或片段，不跟随重定向。设置界面只允许用户录入、更换和清除设备安全存储中的凭据，每家提供方一份，其他组件只见引用及脱敏状态。设置文件不能写入密钥，禁止从项目环境文件或环境变量取密钥，禁止降级为明文。每次请求按批准目的地解析引用。修改或移除提供方会撤回绑定它的任务，移除时一并清除凭据。OpenCode Go 计量验收的每个出口都要有自己的 User-Agent 和同会话稳定的 x-opencode-session，重启不变、不同会话不同。
 
 ## R-9 模型重试有预算和停止条件
 
-按 [DSH normal](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/llm/llm/src/retry-policy.ts) 对 EMPTY_RESPONSE、INVALID_TOOL_ARGUMENTS、RATE_LIMIT、SERVER、TIMEOUT、TRANSPORT 最多追加五次。起始 500 ms，逐次加倍，抖动 ±10%，上限 10 秒。有效 Retry-After 优先，超过上限则停止。等待可取消。重试前复核当前授权、尝试、可用额度和预算。截断、未知用量、结果待核对、额度不足、停用和撤权均停止。禁用无限重试和余额付费回退。W13 真实计费批次关闭自动重试。
+按 [DSH normal](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/llm/llm/src/retry-policy.ts) 对 EMPTY_RESPONSE、INVALID_TOOL_ARGUMENTS、RATE_LIMIT、SERVER、TIMEOUT、TRANSPORT 最多追加五次，提供方可设得更少（D-30）。起始 500 ms，逐次加倍，抖动 ±10%，上限 10 秒。有效 Retry-After 优先，超过上限则停止。等待可取消。重试前复核当前授权、尝试、可用额度和预算。截断、未知用量、结果待核对、额度不足、停用和撤权均停止。禁用无限重试和余额付费回退。W13 真实计费批次关闭自动重试。
 
 没有最终用量的请求保留预留并暂停新请求。按 [D-26](../decisions.md)，所有者可在受信的模型设置里逐条确认按预留额计入，随后重新检查账户才能继续。按预留额计入不算已结算，各项上限仍按预留额累计。
 
@@ -142,7 +142,7 @@ F-6 至 F-8 的场景按序对应 [M3 任务索引](https://github.com/xnoetic/l
 
 关闭最后一窗时列出运行中和待处理的任务。离开不等于请求停止，请求停止不等于已终止。关闭、按 Esc 或重开都不能批准、重试或付费。关闭最后一窗时是否必须先处理仍在运行的任务尚待裁定（[待裁定](open-questions.md) 7）。
 
-## 六辔增量（D-30）
+## 六辔增量（D-31）
 
 依据[研究草案 #75](https://github.com/xnoetic/longe/issues/75) 的 `LB75-001`（规则内核写死、可重放）和 `LB75-002`（白话）。本版只实现 §2.5 的「两面都找」「保留通路」「变后回查」和二阶共因的标记。§2.5 的立法闭集与双路平局排序未实现（[待裁定](open-questions.md) 10、11）。
 
