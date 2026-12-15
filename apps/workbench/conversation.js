@@ -24,27 +24,16 @@ function renderEvent(entry,replay=false){
     const details=node('details')
     details.append(node('summary','已整理上下文 · 原记录仍可查阅'),node('pre',e.text))
     if(e.references?.length){
-      const row=node('div',null,'row original'), select=node('select')
-      select.setAttribute('aria-label','整理前的记录')
-      for(const seq of e.references){
-        const target=$('event-'+seq)
-        if(!target)continue
-        const option=node('option','#'+seq+' · '+(noteLabels[target.dataset.kind]||'原文'))
-        option.value=target.id
-        select.append(option)
-      }
-      if(select.length){
-        const open=node('button','查看原文','outline')
-        open.onclick=()=>{
-          const target=$(select.value)
-          if(!target)return
+      const row=node('div',null,'row original')
+      const open=button('查看整理前的 '+e.references.length+' 条记录',()=>pop(open,e.references.map(seq=>$('event-'+seq)).filter(Boolean)
+        .map(target=>['#'+target.id.slice(6)+' · '+(noteLabels[target.dataset.kind]||'原文'),()=>{
           pinned=false
           target.focus({preventScroll:true})
           target.scrollIntoView({block:'start'})
-        }
-        row.append(select,open)
-        details.append(row)
-      }
+        }])),'outline')
+      open.setAttribute('aria-haspopup','menu')
+      row.append(open)
+      details.append(row)
     }
     block.append(details)
   } else if(e.kind==='receipt'&&doc){
@@ -61,7 +50,8 @@ function renderEvent(entry,replay=false){
   else if(e.kind==='attemptFailed'){if(!e.text&&e.code==='CANCELLED')return;block.append(node('pre',e.text||msg(e.code)))}
   else if(type==='answer'||type==='plan')block.append(markdown(e.text))
   else if(e.text)block.append(node('pre',e.text))
-  else return
+  else if(!e.attachments)return
+  if(e.attachments)block.append(fileList(e.attachments,true))
   if(e.kind==='accepted'&&e.skill)block.append(skillNote(e.skill))
   if(e.kind==='accepted'&&e.method)block.append(methodNote(e.method))
   const host=$('record')
@@ -140,6 +130,8 @@ function renderTurns(){
     const duration=interval(turn.start,turn.end)
     const labels=[duration!=null?'用时 '+elapsed(duration):status]
     if(total)labels.push(total+' 次工具调用')
+    const current=turn.tools.at(-1)
+    if(!turn.phase&&!state.orphan&&current&&isProjectTool(current.name))labels.push(current.text.split('\n')[0].slice(0,80))
     const fingerprint=labels.join(' · ')+turn.tools.map(t=>t.phase).join()
     if(group.dataset.version===fingerprint)continue
     group.hidden=false
@@ -147,6 +139,7 @@ function renderTurns(){
     const summary=node('summary',labels.join(' · '))
     group.replaceChildren(summary)
     for(const row of turn.tools){
+      if(isProjectTool(row.name)){group.append(projectCall(row));continue}
       const b=button(row.text+' · '+row.phase,()=>locateTrace(row),'toolLink')
       b.replaceChildren(symbol('file'),node('span',row.text),node('small',row.phase),symbol('right'))
       group.append(b)

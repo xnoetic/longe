@@ -64,6 +64,8 @@ public sealed class ShellCompletionTests
     [Theory]
     [InlineData("key")]
     [InlineData("edit")]
+    [InlineData("remove-model")]
+    [InlineData("suspend")]
     [InlineData("off")]
     public async Task S48_AChangeWhileWaitingVoidsTheReplyAndTheConsent(string change)
     {
@@ -74,7 +76,11 @@ public sealed class ShellCompletionTests
         var pending=t.Desk.SuggestAsync(grant,"git st",default);
         await endpoint.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
         if (change=="key") t.Call("provider",new {action="key",route="acme",secret="local-only-key"},true);
-        else if (change=="edit") t.Call("provider",new {action="models",route="acme",models=new[]{"m1","m2"}},true);
+        else if (change=="edit") t.Call("provider",new {action="save",route="acme",profile=new {kind="openai-compatible",
+            baseURL=endpoint.Base+"v1",headers=new Dictionary<string,string> {["X-Edited"]="1"},
+            models=new object[]{new {id="m1",reasoningEfforts=new[]{"low","high"}}}}},true);
+        else if (change=="remove-model") t.Call("provider",new {action="models",route="acme",models=new[]{"m2"}},true);
+        else if (change=="suspend") t.Call("provider",new {action="suspend",route="acme",enabled=false},true);
         else t.Call("suggest",new {action="disable"},true);
         endpoint.Hold.SetResult(true);
         Assert.Equal("REVOKED",(await Assert.ThrowsAsync<DeskError>(()=>pending)).Code);

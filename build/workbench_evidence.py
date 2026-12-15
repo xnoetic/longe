@@ -52,8 +52,8 @@ def tools():
 # Only the workbench browser suite shares scenario names across milestones.
 # Keep W15's exact offline set, including the prohibition on claiming physical T18.
 def browser_scopes(names):
-    # M2 scenarios are S-1 to S-19. M3 starts at S-20 (semantic design S-20, S-21; 六辔 S-33 to S-35,
-    # D-33 tools S-37 to S-39 and the user terminal S-45 to S-49).
+    # M2 scenarios are S-1 to S-19. M3 starts at S-20 (semantic design S-20, S-21; 六辔 S-33 to S-35).
+    # S-36 to S-57 (未发送会话, 智能路由, D-33 tools, project tools, terminal, project files, attachments) joined after M2 closed.
     m2, m3 = [], Counter()
     entry = {"S-20", "S-21"}
     for name in names:
@@ -61,7 +61,7 @@ def browser_scopes(names):
         later = {s for s in scenarios if int(s[2:]) >= 20}
         if not later:
             m2.append(name)
-        elif later == scenarios and all(int(s[2:]) <= 49 for s in later):
+        elif later == scenarios and all(int(s[2:]) <= 57 for s in later):
             m3.update(scenarios)
         else:
             raise ValueError("Mixed or unknown semantic design scenarios: " + name)
@@ -91,7 +91,8 @@ def labels(host, agent, browser):
 
 def reports(output, include_upstream):
     files = ["host.trx", "workbench.trx", "model.trx", "workbench-sources.json", "entry.json", "browser.xml",
-             "loopback.xml", "help-detail.xml", "workbench-classic.json", "workbench.json", "workbench-stream.json", "workbench-void.json",
+             "loopback.xml", "help-detail.xml", "windows.xml", "windows.json",
+             "workbench-classic.json", "workbench.json", "workbench-stream.json", "workbench-void.json",
              "workbench-competition.json", "workbench-revocation.json", "workbench-cycles.json",
              "dsh-harness.xml", "cordis.json", "cordis-lean.json"]
     if include_upstream:

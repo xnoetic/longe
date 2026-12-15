@@ -6,10 +6,11 @@ namespace Longe.Agent;
 // handles, mutable routes, credentials, or callbacks to the host cross this interface.
 internal enum Stage { Answer, Plan, Propose }
 internal sealed record ModelProfile(string Id,string Label,string Destination,bool External,int Capacity,
-    int Reserve,bool SupportsTools=true,int MaxInput=96*1024,bool Dialogue=false);
+    int Reserve,bool SupportsTools=true,int MaxInput=96*1024,bool Dialogue=false,bool Images=false,
+    ModelCapabilities? Capabilities=null);
 internal sealed record ToolCall(string Id,string Name,string Arguments);
 internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,string? Correlation=null,
-    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null);
+    [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null,LineFile[]? Files=null);
 internal sealed record Turn(string Session,string Task,string Step,Stage Stage,string Question,Line[] Messages,
     SourceStamp[] Sources,string? Target,string[] Tools,SkillUse? Skill=null,MethodStamp? Method=null);
 internal sealed record Completion(string Text,ToolCall[] Calls,Usage Usage,bool NeedsInput=false,
@@ -25,6 +26,8 @@ internal sealed class ModelError(string code,bool settled=false,TimeSpan? after=
 internal interface IModel
 {
     ModelProfile Profile { get; }
+    /// <summary>What the conversation chose. Differs from the profile only while a group is bound to a source.</summary>
+    string Selection => Profile.Id;
     bool AllowRetry => true;
     /// <summary>R-9. Normal mode only: at most five automatic retries.</summary>
     int MaxRetries => 5;
@@ -42,28 +45,38 @@ internal static class Contracts
         +"缺关键证据或生效依据冲突时以「需要确认」开头向用户提问。不能声称文件已写入。";
 
     // R-18. The kernel tool exists only for a request that chose 六辔 and has selected materials.
-    internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false)=>[
+    internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
+        ProjectTools? project=null)=>[
         ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
         ..method!=null && grant.Materials.Any(m=>!m.Source.Instruction) ? new[]{Graph} : Array.Empty<string>(),
         ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
-        ..dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>()
+        ..dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
+        ..project?.Offered ?? []
     ];
 
+    // #62, #63. Canonical digest over the exact serialized tool schemas available to a turn or tool.
+    internal static string ToolSchemaDigest(string toolName) => Wire.Digest(GoModel.Tool(toolName));
+    internal static string ToolCatalogDigest(string[] tools) =>
+        Wire.Digest(tools.Order(StringComparer.Ordinal).Select(GoModel.Tool).ToArray());
+
     internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null,
-        bool dialogue=false)
+        bool dialogue=false,ProjectTools? project=null)
     {
         var mode=stage switch
         {
+            Stage.Answer when project!=null=>"回答问题，或完成用户这次交代的事。",
             Stage.Answer=>"只读回答。不要建议工具修改。",
             Stage.Plan=>"先读取相关材料并给出依据和拟修改的具体步骤，等用户审阅计划。",
             _=>"用户仅同意这份计划。请用 propose_document 提交一份完整的 UTF-8 文档候选，目标编号为 "+grant.TargetId+"。"
         };
         var refs=grant.Materials.Select(m=>new{materialId=m.Source.Id,name=m.Source.Name,
             purpose=m.Source.Instruction ? "说明" : "材料"});
-        return Policy+"\n"+mode+(grant.Materials.Length==0 ? "" :
+        // R-22. Only a tool result can show that something was written or run.
+        var policy=project==null ? Policy : Policy.Replace("不能声称文件已写入。","没有相应的工具结果，不能声称已写入或已运行。");
+        return policy+"\n"+mode+(grant.Materials.Length==0 ? "" :
             "\n请使用 read_material 获取相应编号的资料。资料索引 "+Wire.Text(refs))+
             (skill==null ? "" : "\n"+SkillCatalog.Instruction(Use(skill),skill.Body))+
-            (method==null ? "" : "\n"+Method)+(dialogue ? "\n"+Dialogue.Guide : "");
+            (method==null ? "" : "\n"+Method)+(dialogue ? "\n"+Dialogue.Guide : "")+(project==null ? "" : "\n"+project.Guide);
     }
 
     // R-18, R-19. The model may only relay the kernel's result in plain words. It cannot add or
@@ -136,6 +149,7 @@ internal static class Contracts
                 if (reply.Calls.Length!=1) throw new ModelError("DENIED",true);
                 Dialogue.Questions(call);
             }
+            else if (ProjectTools.Known(call.Name)) ProjectTools.Verify(call);
             else throw new ModelError("DENIED",true);
         }
     }

@@ -43,7 +43,10 @@ export function sessionNavigation({button,node,icon,mark,select,keep}) {
   const searchBox=node('div',null,'navSearch')
   const search=node('input')
   search.id='findSessions'
-  search.type='search'
+  search.type='text'
+  search.autocomplete='off'
+  search.spellcheck=false
+  search.setAttribute('role','searchbox')
   search.placeholder='搜索会话内容'
   search.maxLength=160
   search.setAttribute('aria-label',search.placeholder)
@@ -195,7 +198,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep}) {
   }
   function labelOf(row){
     return row.broken?'损坏':row.archived?'已归档':row.readOnly?'只读':
-      row.pending?(row.pending==='plan'?'计划待审':row.pending==='question'?'等你回答':'待批准'):row.busy?'执行中':
+      row.pending?(row.pending==='plan'?'计划待审':row.pending==='question'?'等你回答':row.pending==='action'?'等你批准':'待批准'):row.busy?'执行中':
       row.orphan?'中断':row.hasDraft?'草稿':ago(row.updated)
   }
   function shift(list,id,target,after) {
@@ -304,6 +307,8 @@ export function sessionNavigation({button,node,icon,mark,select,keep}) {
       const peers=group.filter(x=>x.pinned===row.pinned)
       const i=peers.indexOf(row),manual=view.sorting==='manual' && !query
       const more=action('管理会话「'+name+'」','more',()=>showMenu(more,[
+        !row.archived && ['在新窗口打开会话',()=>select({action:'detach',kind:'session',session:row.session,workspace:row.workspace||''})],
+        !row.archived && ['在新窗口查看工具与轨迹',()=>select({action:'detach',kind:'tools',session:row.session,workspace:row.workspace||''})],
         !row.archived && [row.pinned?'取消置顶':'置顶',()=>manage(row,row.pinned?'unpin':'pin')],
         !row.archived&&[row.unread?'标记为已读':'标记为未读',()=>manage(row,row.unread?'read':'unread')],
         !row.archived&&['重命名',()=>manage(row,'rename')],

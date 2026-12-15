@@ -1,6 +1,6 @@
 // D-27 / D-28. The host owns the rail. The app flushes its own draft and
 // validates the version before changing selection or session metadata.
-let directory=[],forking=false,queuedOpen=null,starting=false
+let directory=[],forking=false,queuedOpen=null,starting=false,queuedStart=null
 function modal(title,content,label,action){
   const dialog=$('organizer')
   delete dialog.dataset.kind
@@ -63,9 +63,13 @@ async function editSession(action,fields={}){
 }
 // R-12, D-33. One unsent conversation per project is enough. Starting again returns to
 // it, with its draft, instead of leaving another empty row behind.
-async function startSession({projectSession,clean=false,carry=false}={}){
-  if(starting||sending||opening||aborted||composing)return
+async function startSession(request={}){
+  const {projectSession,clean=false,carry=false}=request
+  // A click while the last one is still saving its draft is a request, not noise.
+  if(starting){queuedStart=request;return}
+  if(sending||opening||aborted||composing)return
   starting=true
+  actions()
   try{
     await flush()
     if(dirty||conflict||pending){if(pending)unsure();return}
@@ -73,13 +77,14 @@ async function startSession({projectSession,clean=false,carry=false}={}){
     const workspace=projectSession?rows.find(r=>r.session===projectSession)?.workspace:''
     if(projectSession&&!workspace)throw Error('STALE')
     const unsent=!!state&&!state.tutorial&&!state.hasTurns&&!state.readOnly
+    const filled=!!input.value||!!draftFiles().length
     const blanks=rows.filter(r=>r.blank&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
-    if(unsent&&(state.workspace||'')===workspace&&!(clean&&input.value)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))){
+    if(unsent&&(state.workspace||'')===workspace&&!(clean&&filled)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))){
       input.focus({preventScroll:true})
       return
     }
     const spare=(!clean&&!carry&&blanks.find(r=>r.hasDraft))||blanks[0]
-    const from=carry&&unsent&&session&&input.value&&!spare?.hasDraft?{session,version,text:input.value}:null
+    const from=carry&&unsent&&session&&filled&&!spare?.hasDraft?{session,version,text:input.value,files:draftFiles()}:null
     if(spare)await choose(spare.session)
     else await choose(null,projectSession?{projectSession}:{empty:true})
     if(from&&session!==from.session&&!input.value){
@@ -88,17 +93,20 @@ async function startSession({projectSession,clean=false,carry=false}={}){
       queueSave()
       await flush()
       if(!dirty&&!conflict){
-        await call('draft',{session:from.session,version:from.version,text:''})
+        await call('draft',{session:from.session,version:await moveFiles(from),text:''})
         await list()
       }
     }else if(spare?.hasDraft&&session===spare.session)toast('已找回这里未发送的草稿')
   }finally{
     starting=false
+    actions()
+    const next=queuedStart
+    queuedStart=null
     if(queuedOpen&&!opening&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
       const replay=queuedOpen
       queuedOpen=null
       await workspaceAction(replay)
-    }
+    }else if(next)await startSession(next)
   }
 }
 async function forkSession(parent,through){
@@ -176,7 +184,7 @@ async function undoArchive(target,reopen){
   toast('已恢复会话')
 }
 async function addProject(forceNew=false){
-  if(forceNew&&(state?.bound||state?.hasTurns||input.value||state?.tutorial))await startSession({clean:true})
+  if(forceNew&&(state?.bound||state?.hasTurns||input.value||draftFiles().length||state?.tutorial))await startSession({clean:true})
   if(state?.bound||state?.tutorial||pending||conflict||opening)return
   return present('project')
 }

@@ -6,6 +6,7 @@ const glyphs={
   more:'M5 12h.1M12 12h.1M19 12h.1',
   clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
   collapse:'M5 5h14v14H5zM8 12h8',
+  terminal:'M4 5h16v14H4zM7 9l3 3-3 3M12 15h5',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6',
   down:'m6 9 6 6 6-6',up:'m6 15 6-6 6 6',right:'m9 6 6 6-6 6',close:'m6 6 12 12M6 18 18 6',
   plus:'M5 12h14m-7-7v14',send:'M12 20V4m-7 7 7-7 7 7',stop:'M6 6h12v12H6z',
@@ -19,6 +20,7 @@ const glyphs={
   usage:'M19 6a7 3 0 1 1-14 0 7 3 0 1 1 14 0v12a7 3 0 0 1-14 0V6m0 6a7 3 0 0 0 14 0',
   like:'M3 10h4v10H3zm4 0q5-5 5-8 4 0 2 7h5q2 0 1 4l-2 6q0 1-2 1H7',
   file:'M6 3h8l5 5v13H5V3zM14 3v6h5M8 13h7m-7 4h6',
+  image:'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2m-2 13 6-6 5 5 3-3 4 4M15 9h.1',
   trace:'M4 6h7m3 0h5M7 12h10m-5 6h8M3 18h4',
   design:'M4 6h10M4 12h7M4 18h10M17 9l3 3-3 3',
   reins:'M4 6h6m4 0h6M4 12h16M4 18h6m4 0h6',
@@ -33,6 +35,12 @@ function symbol(name){
   path.setAttribute('d',glyphs[name])
   svg.append(path)
   return svg
+}
+// D-33. No native check box: the button carries the role, and reads and writes like the input did.
+function checkbox(item){
+  const set=v=>item.setAttribute('aria-checked',String(!!v))
+  Object.defineProperty(item,'checked',{get:()=>item.getAttribute('aria-checked')==='true',set})
+  item.addEventListener('click',()=>{set(!item.checked);item.dispatchEvent(new Event('change'))})
 }
 function button(label,action,cls,icon){
   const b=node('button',null,cls)

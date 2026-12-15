@@ -38,7 +38,11 @@ public sealed partial class AgentDesk
             default: throw new DeskError("BAD_INPUT");
         }
         if (suggestions is not { } live) return new {enabled=false};
-        try { live.Model.Check("",null); }
+        try
+        {
+            if (Resolve(live.Model.Id) is not RouteModel) throw new DeskError("REVOKED");
+            live.Model.Check("",null);
+        }
         catch (DeskError)
         {
             suggestions=null;
@@ -50,7 +54,11 @@ public sealed partial class AgentDesk
     private RouteModel Suggesting(string? grant)
     {
         if (closed || suggestions is not { } live || live.Id!=grant) throw new DeskError("REVOKED");
-        try { live.Model.Check("",null); }
+        try
+        {
+            if (Resolve(live.Model.Id) is not RouteModel) throw new DeskError("REVOKED");
+            live.Model.Check("",null);
+        }
         catch (DeskError) { suggestions=null; throw new DeskError("REVOKED"); }
         return live.Model;
     }

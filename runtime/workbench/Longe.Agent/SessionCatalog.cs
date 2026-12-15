@@ -43,6 +43,9 @@ public sealed partial class AgentDesk
         var source=log.Read(input.Session);
         Fresh(source,input.Expected);
         if (source.Archived) throw new DeskError("READ_ONLY");
+        if (Resolve(source.Model) is { } adapter &&
+            !ResolveSnapshot(adapter,View(source).Grant,false,ReadEditor()).AllowsFork)
+            throw new DeskError("UNSUPPORTED");
         long boundary=input.Through ?? source.Events.LastOrDefault(Conversation.Ended)?.Seq ??
             throw new DeskError("NO_TURN");
         var child=log.Fork(source,input.Child,boundary);
@@ -89,9 +92,16 @@ public sealed partial class AgentDesk
         var s=log.Read(input.Session);
         Fresh(s,input.Expected);
         Idle(s);
-        if (s.Tutorial || s.Workspace.Length!=0) throw new DeskError("WORKSPACE");
-        var root=ProjectSelection.Prepare(new(s.Id,input.Root,[]),s.Model,"",Now);
+        if (s.Tutorial) throw new DeskError("WORKSPACE");
+        // S-43, S-53. Prepare refuses any other folder for a conversation that already has a project.
+        var root=ProjectSelection.Prepare(new(s.Id,input.Root,[]),s.Model,s.Workspace,Now);
         var view=View(s);
+        if (s.Workspace.Length!=0)
+        {
+            movedRoots.Remove(s.Workspace);
+            projectRoots[s.Workspace]=(root.Root,false);
+            return new {s.Seq};
+        }
         log.Append(s,new Note("project",Workspace:root.Workspace,Project:Path.GetFileName(root.Root),
             Links:ProjectLinks(root)));
         view.Grant=view.Grant with {Workspace=s.Workspace,Revision=Wire.Id()};
@@ -133,7 +143,7 @@ public sealed partial class AgentDesk
             return new {root};
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError)
-        { projectRoots.Remove(s.Workspace);return new {}; }
+        { projectRoots.Remove(s.Workspace);movedRoots.Add(s.Workspace);return new {}; }
     }
 
     // R-5. Reading from a preview is not a grant. Only return the explicitly selected
