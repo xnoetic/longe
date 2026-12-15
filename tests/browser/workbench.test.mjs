@@ -44,6 +44,16 @@ async function openApp(page){
   const desk=app(page)
   await desk.locator('#input').waitFor()
   assert.equal(await page.locator('#modal').isVisible(),false)
+  // A fresh sandboxed frame can paint before headless Chrome routes the pointer into it.
+  // A click in that gap lands on the Host's iframe element and is lost.
+  const {x,y}=await desk.locator('#input').boundingBox()
+  for(let i=0;;i++){
+    await page.mouse.move(x+20+i%2,y+12)
+    if(await desk.locator('#input').evaluate(el=>el.matches(':hover')))break
+    assert.ok(i<100,'The application frame never received the pointer')
+    await page.waitForTimeout(50)
+  }
+  await page.mouse.move(0,0)
   return desk
 }
 async function practice(desk,continueLast=false){
