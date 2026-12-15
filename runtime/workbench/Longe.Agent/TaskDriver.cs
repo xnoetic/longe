@@ -399,7 +399,7 @@ public sealed partial class AgentDesk
             }
             foreach (var call in calls) log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:call.Key));
             job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
-            // R-21. A to-do update is complete as soon as the journal has it.
+            // R-27. A to-do update is complete as soon as the journal has it.
             foreach (var note in notes)
             {
                 var text=Dialogue.Progress(note.Items);

@@ -2002,7 +2002,7 @@ test('D-33 / only sent conversations are listed, with the classic quota, order, 
   assert.deepEqual([errors,outside],[[],[]])
 })
 
-test('S-37 S-38 / a running task shows its to-do list, asks and continues with the answer',
+test('S-44 S-38 / a running task shows its to-do list, asks and continues with the answer',
   {timeout:90000},async t=>{
   const {launch,errors,outside}=await entry(t)
   const page=await launch(),desk=await openApp(page)

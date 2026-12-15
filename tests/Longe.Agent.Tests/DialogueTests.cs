@@ -3,7 +3,7 @@ using Longe.Agent;
 
 namespace Longe.Agent.Tests;
 
-// S-37, S-38, S-39. R-21: progress notes, questions and plan revisions.
+// S-44, S-38, S-39. R-27: progress notes, questions and plan revisions.
 public sealed class DialogueTests
 {
     private sealed class Scripted(params Func<Turn,Completion>[] steps) : IModel
