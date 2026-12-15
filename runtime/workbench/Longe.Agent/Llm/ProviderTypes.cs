@@ -112,6 +112,10 @@ internal sealed record ProviderProfile
     /// <summary>R-9: normal mode only; zero disables automatic retries for this route.</summary>
     public int MaxRetries { get; init; }=5;
     public string? Template { get; init; }
+    /// <summary>Paused by the user: nothing new is sent to it, the saved key stays.</summary>
+    public bool Suspended { get; init; }
+    /// <summary>Not offered when choosing a model. A conversation already on one keeps working.</summary>
+    public IReadOnlyList<string> DisabledModels { get; init; }=[];
     /// <summary>Digest of the route's own settings entry; a change revokes tasks bound to it.</summary>
     public string Fingerprint { get; init; }="";
 

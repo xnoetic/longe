@@ -451,8 +451,19 @@ export async function startDetachedWindow({
         const sessionId = input?.session
         const valid = typeof sessionId === 'string' && /^[a-f0-9]{32}$/.test(sessionId)
         if (operation === 'authority') {
-          if (!valid || !['materials', 'model', 'editor', 'review', 'publication', 'project', 'material', 'export'].includes(op))
+          if (!valid || document.querySelector('dialog[open]') ||
+              !['materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'material', 'export'].includes(op))
             return reply({ error: 'DENIED' })
+          const r = frame.getBoundingClientRect()
+          const at = input.anchor
+          const anchor = at && ['left', 'top', 'right', 'bottom'].every(k => Number.isFinite(at[k]))
+            ? {
+                left: Math.max(r.left, Math.min(r.right, r.left + at.left)),
+                right: Math.max(r.left, Math.min(r.right, r.left + at.right)),
+                top: Math.max(r.top, Math.min(r.bottom, r.top + at.top)),
+                bottom: Math.max(r.top, Math.min(r.bottom, r.top + at.bottom))
+              }
+            : null
           try {
             const value = await present({
               owner: ownerToken,
@@ -460,6 +471,7 @@ export async function startDetachedWindow({
               session: sessionId,
               task: input.task,
               material: input.material,
+              anchor,
               pageName: view.appName + ' · 独立窗口',
               snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: sessionId, after }),
               call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)

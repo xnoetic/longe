@@ -34,6 +34,12 @@ function symbol(name){
   svg.append(path)
   return svg
 }
+// D-33. No native check box: the button carries the role, and reads and writes like the input did.
+function checkbox(item){
+  const set=v=>item.setAttribute('aria-checked',String(!!v))
+  Object.defineProperty(item,'checked',{get:()=>item.getAttribute('aria-checked')==='true',set})
+  item.addEventListener('click',()=>{set(!item.checked);item.dispatchEvent(new Event('change'))})
+}
 function button(label,action,cls,icon){
   const b=node('button',null,cls)
   b.type='button'
@@ -46,11 +52,30 @@ function button(label,action,cls,icon){
   return b
 }
 let toastTimer
-function toast(text){
+function hideToast(){
   clearTimeout(toastTimer)
-  $('toast').textContent=text
-  $('toast').hidden=false
-  toastTimer=setTimeout(()=>{$('toast').hidden=true},2400)
+  const box=$('toast')
+  box.hidden=true
+  box.onpointerenter=box.onpointerleave=box.onfocusin=box.onfocusout=null
+}
+function toast(text,label,action,duration=label?6000:2400){
+  clearTimeout(toastTimer)
+  const box=$('toast')
+  box.textContent=text
+  let end=performance.now()+duration
+  const arm=ms=>{
+    clearTimeout(toastTimer)
+    end=performance.now()+ms
+    toastTimer=setTimeout(()=>{hideToast()},ms)
+  }
+  if(label){
+    box.append(button(label,()=>{hideToast();return action()}))
+    box.onpointerenter=box.onfocusin=()=>clearTimeout(toastTimer)
+    box.onpointerleave=()=>{if(!box.hidden&&!box.contains(document.activeElement))arm(Math.max(1800,end-performance.now()))}
+    box.onfocusout=e=>{if(!box.hidden&&!box.contains(e.relatedTarget)&&!box.matches(':hover'))arm(Math.max(1800,end-performance.now()))}
+  }else box.onpointerenter=box.onpointerleave=box.onfocusin=box.onfocusout=null
+  box.hidden=false
+  arm(duration)
 }
 function copyValue(value){
   const text=node('textarea'),active=document.activeElement

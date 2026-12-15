@@ -15,7 +15,7 @@ internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve);
 internal sealed record EditorInput(string Action,string? Revision=null);
 internal sealed record RouteInput(string Session,long Expected,string Model,long[] References,bool External,
-    string? ReasoningEffort=null,bool SetReasoningEffort=false);
+    string? ReasoningEffort=null,bool SetReasoningEffort=false,bool All=false);
 internal sealed record SessionVersion(string Session,long Expected);
 internal interface IConnectionSettings
 {
@@ -141,7 +141,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             // A purely local conversation can reconstruct its derived context. A file-backed
             // or external session needs a fresh selection before any old text is transferred.
             var boundary=s.OwnEvents.LastOrDefault(e=>e.Item.Kind is "grant" or "revoke" or "route");
-            var external=Resolve(s.Model) is not { } m || m.Profile.External;
+            var external=Resolve(s) is not { } m || m.Profile.External;
             var start=ContextView.RecoverFrom(s.Seq,boundary?.Seq ?? 0,external,
                 boundary?.Item.Kind is "grant" or "route");
             access[s.Id]=view=new Access(s.Workspace,s.Model,Math.Max(start,s.Origin?.Through ?? 0));
@@ -152,6 +152,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     // the metered OpenCode Go acceptance route (W13). Resolved from live settings on each use.
     private IModel? Resolve(string? model)=>model==null ? null : adapters.TryGetValue(model,out var m) ? m :
         providers?.Find(model);
+    private IModel? Resolve(Conversation s)=>adapters.GetValueOrDefault(s.Model) ?? providers?.Find(s.Model,s.Effort);
     private IEnumerable<IModel> AllModels()=>[..adapters.Values.Where(m=>m is PracticeModel),
         ..providers?.Models() ?? [],..adapters.Values.Where(m=>m is not PracticeModel)];
     private IModel Adapter(string? model)=>Resolve(model) ?? throw new DeskError("MODEL");
@@ -167,8 +168,33 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (source!=null && (source.ReadOnly || source.Archived || source.Tutorial || source.Workspace.Length==0 || request.Tutorial))
             throw new DeskError("WORKSPACE");
         var s=log.Create(Wire.RequireId(request.Session),request.Tutorial,source);
+        if (!request.Tutorial && s.Seq==1) Begin(s);
         return new { session=s.Id,s.Seq };
     }
+
+    // D-35. A new conversation starts on the default the user set on the trusted surface. It has no
+    // history and no files, so nothing is handed over; the composer names the model before the first send.
+    private void Begin(Conversation s)
+    {
+        if (providers?.Default is not { } preferred || providers.Find(preferred.Id,preferred.ReasoningEffort) is not { } model ||
+            !providers.IsOffered(model)) return;
+        try { model.Check(s.Id,null); }
+        catch (DeskError) { return; }
+        log.Append(s,new Note("route","已使用"+model.Profile.Label,Model:preferred.Id,References:[],
+            Effort:preferred.ReasoningEffort ?? ""));
+        access[s.Id]=new Access(s.Workspace,s.Model,s.Seq)
+            {Grant=AccessGrant.Empty(s.Workspace,s.Model) with {External=model.Profile.External}};
+    }
+
+    // What the composer shows. Never an address, a key state or a decision.
+    private static object Naming(IModel? model,string id,string? effort)=>new
+    {
+        id,
+        name=model switch {RouteModel r=>r.Descriptor.Name,null=>id=="" ? "选择模型" : "模型不可用",_=>model.Profile.Label},
+        provider=model switch {RouteModel r=>r.ProviderLabel,GroupModel=>"智能路由",_=>null},
+        group=model is GroupModel,
+        effort=model switch {RouteModel r=>r.Effort,GroupModel g=>g.Efforts.Count==0 ? null : string.IsNullOrEmpty(effort) ? g.Group.Effort : effort,_=>null}
+    };
 
     private object ListSessions()
     {
@@ -193,12 +219,18 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     alias=naming?.Item.Text,aliasTime=naming?.Time,
                     grouped=grouping==null ? null : grouping.Item.Kind=="ungroup" ? "ungroup" : "group",
                     groupTime=grouping?.Time,
-                    busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0}));
+                    busy=active.ContainsKey(id),hasDraft=s.Draft.Length!=0,blank=s.Blank,
+                    pending=active.GetValueOrDefault(id)?.Pending?.Kind}));
             }
             catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
             { rows.Add((DateTimeOffset.MinValue,new {session=id,title="会话记录损坏",readOnly=true,broken=true})); }
         }
-        return new {sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
+        var preferred=providers?.Default;
+        var initial=preferred==null ? null : providers!.Find(preferred.Id,preferred.ReasoningEffort);
+        if (initial!=null && !providers!.IsOffered(initial)) initial=null;
+        if (initial!=null)
+            try { initial.Check("",null); } catch (DeskError) { initial=null; }
+        return new {model=initial==null ? null : Naming(initial,preferred!.Id,preferred.ReasoningEffort),sessions=rows.OrderByDescending(x=>x.Updated).Select(x=>x.Row),
             projectTree=links.OrderBy(t=>t.Distance).Select(t=>new {t.Parent,t.Child})};
     }
 
@@ -214,11 +246,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var editor=ReadEditor();
         var unresolved=s.OwnEvents.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
             .Select(g=>g.Last().Item.Document!).Where(d=>d.State is OperationState.Unknown or OperationState.Issuing).ToArray();
-        var model=Resolve(s.Model)?.Profile;
+        var chosen=Resolve(s);
+        var model=chosen?.Profile;
         var live=!s.Archived;
         return new
         {
             session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.Model,s.Tutorial,
+            naming=Naming(chosen,s.Model,s.Effort),
             label=model?.Label ?? (s.Model=="" ? "选择模型" : "模型不可用"),
             destination=model?.Destination, external=model?.External,authorized=live && grant.External,
             readOnly=s.ReadOnly || s.Archived,s.Archived,s.Pinned,s.Origin,s.HasTurns,
@@ -288,7 +322,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 log.Append(s,new Note("voided",Request:input.Request,Fingerprint:fingerprint,DraftVersion:s.DraftVersion));
                 return Lookup(new(s.Id,input.Request));
         }
-        var model=Adapter(s.Model);
+        var model=Resolve(s) ?? throw new DeskError("MODEL");
         if (method!=null && !grant.Materials.Any(m=>!m.Source.Instruction)) throw new DeskError("NO_TABLE");
         var editor=ReadEditor();
         if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
@@ -296,11 +330,21 @@ public sealed partial class AgentDesk : IAsyncDisposable
         ValidateModel(model,grant,input.Write,s.Id);
         grant.Check();
         if (input.Write) grant.Target!.Check();
+        if (model is GroupModel group)
+        {
+            var stage=input.Write ? Stage.Plan : Stage.Answer;
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method));
+            var toolsBytes=Contracts.Tools(stage,grant,method).Length>0 ? 1500 : 0;
+            model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
+                instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
+                Wire.Utf8.GetByteCount(input.Text),s.Effort);
+        }
         var job=new Job(s,Wire.Id(),grant,model,input.Text,input.Write,editor.Revision,skill,method);
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);
         model.Preflight(job.NextTurn());
+        (model as GroupTask)?.Commit();
         if (summary!=null) Summarize(s,summary);
         log.Append(s,new Note("accepted",input.Text,job.Id,JobState.Accepted,input.Request,fingerprint,
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,

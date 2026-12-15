@@ -7,6 +7,7 @@
   --ink:#2a2019;--muted:#665645;--paper:#fcf8ee;--line:#ddd0b5;--active:#efe7d5;
   --focus:#a06000;--link:#8f4e00;--brass:#c99645;--edge:#c2ae8a;--page:#fffcf5;
   --ease:cubic-bezier(.22,1,.36,1);
+  --text-hero:clamp(2rem,3.75vw,3rem);
   color:var(--ink);background:var(--paper)
 }
 #helpReader[data-view="intro"] .helpBar {
@@ -35,15 +36,15 @@
 .coverCopy { min-width:0 }
 .coverWordmark { width:clamp(152px,15vw,208px);height:auto;display:block;margin-left:-.4% }
 #coverTitle {
-  margin:25px 0 16px;font-size:clamp(2rem,3.75vw,3.02rem);font-weight:650;
-  line-height:1.28;letter-spacing:-.04em;text-wrap:pretty
+  margin:25px 0 16px;font-size:var(--text-hero);font-weight:var(--weight-semibold);
+  line-height:var(--leading-tight);letter-spacing:0;text-wrap:pretty
 }
 #coverSummary {
-  font-size:1.09rem;line-height:1.75;max-width:22em;color:#574838;text-wrap:pretty;min-height:3.5em
+  font-size:var(--text-md);line-height:var(--leading-reading);max-width:22em;color:#574838;text-wrap:pretty;min-height:3.5em
 }
 #helpReader #coverDetails {
   margin-top:30px;min-height:50px;padding:0 22px;background:#3b2a20;color:var(--page);
-  font-size:1rem;border-radius:9px;gap:16px
+  font-size:var(--text-md);border-radius:9px;gap:16px
 }
 #helpReader #coverDetails:hover { background:#574838;color:var(--page) }
 #helpReader #coverDetails:active { background:var(--ink) }
@@ -60,11 +61,11 @@
 .coverExample { min-width:0;isolation:isolate }
 .coverChoices { display:flex;align-items:end;padding-left:12px;gap:4px }
 #helpReader .coverChoices button {
-  min-height:48px;padding:0 21px;line-height:1.2;font-size:1rem;border-radius:11px 11px 0 0;
+  min-height:48px;padding:0 21px;line-height:var(--leading-tight);font-size:var(--text-md);border-radius:11px 11px 0 0;
   border:1px solid var(--edge);border-bottom:none;color:var(--muted);background:var(--active)
 }
 #helpReader .coverChoices button[aria-pressed="true"] {
-  background:var(--page);color:var(--ink);font-weight:640;
+  background:var(--page);color:var(--ink);font-weight:var(--weight-semibold);
   position:relative;z-index:1;box-shadow:inset 0 3px #9c6a2e,0 1px var(--page)
 }
 #helpReader .coverChoices button:hover { color:var(--ink);background:#f3ead7 }
@@ -88,10 +89,10 @@
   content:"";position:absolute;width:3px;top:0;height:32px;
   background:repeating-linear-gradient(135deg,#e2c690 0 1px,#9f7950 1px 2px)
 }
-.coverKicker { font-size:.94rem;font-weight:550;color:var(--link);padding-right:50px }
+.coverKicker { font-size:var(--text-base);font-weight:var(--weight-medium);color:var(--link);padding-right:50px }
 #coverQuestion {
-  margin-top:9px;color:var(--ink);font-weight:600;font-size:clamp(1.18rem,1.84vw,1.45rem);
-  line-height:1.45;letter-spacing:-.02em;text-wrap:pretty
+  margin-top:9px;color:var(--ink);font-weight:var(--weight-semibold);font-size:var(--text-lg);
+  line-height:var(--leading-tight);letter-spacing:0;text-wrap:pretty
 }
 #coverChart {
   display:grid;grid-template-columns:minmax(0,1fr) 22% minmax(0,1fr);align-items:stretch;
@@ -100,32 +101,32 @@
   border-block:1px solid var(--line);padding-block:9px
 }
 #coverChart.noGap { grid-template-columns:minmax(0,1fr) 0% minmax(0,1fr) }
-.coverMeeting { padding:9px 0;background:#efe7d5;color:#574838;border-radius:5px 0 0 5px;font-size:.94rem }
-.coverMeeting span { display:block;font-size:1rem;font-weight:630 }
+.coverMeeting { padding:9px 0;background:#efe7d5;color:#574838;border-radius:5px 0 0 5px;font-size:var(--text-base) }
+.coverMeeting span { display:block;font-size:var(--text-md);font-weight:var(--weight-semibold) }
 .coverMeeting:last-child { background:#dcead9;color:#285938;border-radius:0 5px 5px 0 }
 #coverGap {
-  overflow:hidden;white-space:nowrap;display:grid;place-content:center;color:#774300;font-size:.94rem;
+  overflow:hidden;white-space:nowrap;display:grid;place-content:center;color:#774300;font-size:var(--text-base);
   background:repeating-linear-gradient(120deg,#e9b24a25 0 3px,transparent 3px 7px);
   border-inline:1px dashed var(--brass)
 }
 .noGap #coverGap { visibility:hidden }
 .coverOutput { min-height:5.6rem }
-#coverResult { font-size:1.16rem;font-weight:600;color:var(--ink) }
-#coverEvidence,#coverNote { margin-top:5px;font-size:1rem;line-height:1.6;text-wrap:pretty }
+#coverResult { font-size:var(--text-lg);font-weight:var(--weight-semibold);color:var(--ink) }
+#coverEvidence,#coverNote { margin-top:5px;font-size:var(--text-md);line-height:var(--leading-ui);text-wrap:pretty }
 .coverSheet:has(#coverSource[aria-expanded="true"]:not([hidden])) #coverGap {
-  color:#2a1704;font-weight:650;background-color:#e9b24a
+  color:#2a1704;font-weight:var(--weight-semibold);background-color:#e9b24a
 }
 #coverEvidence strong {
   color:var(--ink);background:linear-gradient(#e9b24a80 0 0) no-repeat 0 95% / 100% 40%;white-space:nowrap
 }
 .coverAction { display:flex;align-items:center;margin-top:6px }
 #helpReader #coverSource,#helpReader #coverIntervals button {
-  min-height:46px;color:var(--link);padding:0 16px;font-size:1rem;border-radius:8px;
+  min-height:46px;color:var(--link);padding:0 16px;font-size:var(--text-md);border-radius:8px;
   background:#f3ead7
 }
 #helpReader #coverSource:hover,#helpReader #coverIntervals button:hover { background:#eae1cb }
 #coverIntervals { display:flex;gap:6px }
-#helpReader #coverIntervals button[aria-pressed="true"] { color:var(--ink);background:#e9b24a;font-weight:620 }
+#helpReader #coverIntervals button[aria-pressed="true"] { color:var(--ink);background:#e9b24a;font-weight:var(--weight-semibold) }
 
 /* A short, damped swing and one landscape entrance. Changes remain legible with every motion disabled. */
 @keyframes cover-settle {
@@ -158,14 +159,15 @@
   .coverSheet { padding:23px }
   .coverSeal { right:0 }
   #helpReader .coverChoices button { padding-inline:14px }
-  #coverSummary { font-size:1rem }
+  #coverSummary { font-size:var(--text-md) }
 }
 @media (min-width:761px) and (max-height:690px) {
+  #helpReader[data-view="intro"] { --text-hero:clamp(1.75rem,3.5vw,2.5rem) }
   #helpReader[data-view="intro"] .helpBar { padding-block:5px }
   #helpCover { --land:17dvh }
   .coverSpread { padding-top:10px }
   .coverWordmark { width:148px }
-  #coverTitle { margin:14px 0 10px;font-size:clamp(1.9rem,3.7vw,2.65rem) }
+  #coverTitle { margin:14px 0 10px }
   #helpReader #coverDetails { margin-top:18px }
   .coverSheet { padding-block:21px }
   .coverSeal img { width:75px }
@@ -174,6 +176,7 @@
   .coverAction { margin-top:0 }
 }
 @media (max-width:760px) {
+  #helpReader[data-view="intro"] { --text-hero:clamp(1.75rem,8vw,2.25rem) }
   #helpReader[data-view="intro"] .helpBar { padding:7px 12px;gap:0 }
   .coverTools { gap:0 }
   #helpReader #coverStart { padding:0 8px }
@@ -185,8 +188,8 @@
     padding:clamp(12px,4.4vw,26px) 20px 101px
   }
   .coverWordmark { width:135px }
-  #coverTitle { font-size:clamp(1.86rem,8.6vw,2.3rem);margin:16px 0 10px }
-  #coverSummary { line-height:1.65 }
+  #coverTitle { margin:16px 0 10px }
+  #coverSummary { line-height:var(--leading-ui) }
   #helpReader #coverDetails { margin-top:17px;min-height:46px;padding:0 18px }
   #helpReader .coverChoices button { min-height:46px }
   .coverSheet { padding:22px 20px }
@@ -201,7 +204,7 @@
 }
 @media (max-width:380px) {
   #helpReader[data-view="intro"] .helpBar { padding-inline:6px }
-  #helpReader .helpBrand { gap:4px;font-size:1rem }
+  #helpReader .helpBrand { gap:4px;font-size:var(--text-md) }
   .helpBrand img { width:26px;height:26px }
   #helpReader #coverStart { padding:0 4px }
   .coverSpread { padding-inline:14px }
@@ -211,12 +214,12 @@
   .coverChoices { padding-left:4px }
   #helpReader .coverChoices button { padding-inline:10px }
   #helpReader #coverIntervals button { padding-inline:12px }
-  .coverMeeting span { font-size:.94rem }
+  .coverMeeting span { font-size:var(--text-base) }
 }
 @media (max-width:350px) {
   #helpReader #coverStart { width:44px;font-size:0;gap:0 }
   #coverStart svg { display:block }
-  #coverGap { font-size:.875rem }
+  #coverGap { font-size:var(--text-sm) }
 }
 @media (forced-colors:active) {
   #helpCover button { border:1px solid ButtonText }

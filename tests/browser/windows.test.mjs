@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 
@@ -18,6 +19,60 @@ const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLA
 const shot = (page, name) => page.screenshot({ path: join(output, 'window-' + name + '.png') })
 const appFrame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+const models = page => page.locator('dialog.modelPicker[open]')
+const centre = page => page.locator('dialog.modelCentre[open]')
+const sheet = page => page.locator('dialog.uiDialog[open]')
+
+async function loopbackModel(t) {
+  const server = createServer((req, res) => {
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{"data":[]}')
+      return
+    }
+    req.resume()
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: '已记下。' } }] }) + '\n\n')
+      res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 18, completion_tokens: 4 } }) + '\n\n')
+      res.end('data: [DONE]\n\n')
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
+  const baseURL = `http://127.0.0.1:${server.address().port}/v1`
+  return {
+    async connect(page) {
+      const desk = appFrame(page), view = centre(page)
+      await desk.locator('#model').click()
+      await button(models(page), '添加模型提供方').or(button(models(page), '管理模型提供方')).click()
+      await button(view, '添加提供方').first().click()
+      await button(sheet(page), '没找到？添加自定义').click()
+      await sheet(page).getByLabel('显示名称').fill('回环')
+      await sheet(page).getByLabel('服务地址').fill(baseURL)
+      await button(sheet(page), '添加').click()
+      await view.getByRole('heading', { name: '回环' }).waitFor()
+      await button(view, '编辑连接').click()
+      await button(sheet(page), '高级设置（JSON）').click()
+      await sheet(page).getByLabel('高级设置').fill(JSON.stringify({
+        kind: 'openai-compatible', api: 'openai-completions', baseURL, displayName: '回环',
+        models: [{ id: 'echo', name: '回环模型', recommended: true, contextWindow: 131072, maxTokens: 8192 }]
+      }))
+      await button(sheet(page), '保存').click()
+      await view.getByRole('switch', { name: '在选择器里显示 回环模型' }).waitFor()
+      await button(view, '关闭模型提供方').click()
+      await view.waitFor({ state: 'hidden' })
+    },
+    async pick(page) {
+      await appFrame(page).locator('#model').click()
+      const row = models(page).locator('.mpRow').filter({ hasText: '回环模型' })
+      await row.waitFor()
+      await page.waitForTimeout(300)
+      await row.click()
+      await models(page).waitFor({ state: 'hidden' })
+    }
+  }
+}
 
 async function windowInfo(page) {
   const cdp = await page.context().newCDPSession(page)
@@ -268,6 +323,7 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   await waitViews(env, v => v.active === 0 && v.pending === 0)
 
   // 4. Two distinct workspaces P and Q: detached window for P must never leak Q's name or text.
+  //    Under D-33, only sessions with a sent message stay listed in the sidebar after switching away.
   const wsRoot = mkdtempSync(join(tmpdir(), 'longe-ws-'))
   t.after(() => rmSync(wsRoot, { recursive: true, force: true }))
   const dirP = join(wsRoot, 'ProjectAlpha')
@@ -277,13 +333,17 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   writeFileSync(join(dirP, 'rules.md'), '# 规则甲\nALPHA_ONLY_TOKEN\n')
   writeFileSync(join(dirQ, 'rules.md'), '# 规则乙\nBETA_SECRET_TOKEN\n')
 
+  const model = await loopbackModel(t)
   await page.locator('#projects').getByRole('button', { name: '添加项目' }).click()
   await owner.waitFor()
   await owner.getByLabel('项目文件夹', { exact: true }).fill(dirP)
   await button(owner, '添加项目').click()
   await owner.waitFor({ state: 'hidden' })
+  await model.connect(page)
+  await model.pick(page)
   await desk.locator('#input').fill('核对项目甲的规则')
-  await desk.locator('#draft').filter({ hasText: /已保存/ }).waitFor()
+  await desk.locator('#send').click()
+  await desk.locator('#record').filter({ hasText: '已记下。' }).waitFor()
 
   await page.locator('#projects').getByRole('button', { name: '添加项目' }).click()
   await owner.waitFor()

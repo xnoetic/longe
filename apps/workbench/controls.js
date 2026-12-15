@@ -1,6 +1,6 @@
 // S-1, S-2, S-11, S-12. Secondary inspector and composer commands share
 // the same trusted operations as the corresponding visible buttons.
-let sideView='info',sideVersion='',sideReturn
+let sideView='info',sideVersion='',sideReturn,stopPress
 function openPanel(which='info'){
   if($('sidebar').hidden)sideReturn=document.activeElement
   sideView=which
@@ -39,7 +39,7 @@ function renderPanel(){
   if(sideView==='info'){
     section('配置',pair('Agent','Longe Agent'),pair('项目',projectTitle(s)),
       s.origin&&pair('分支来源',s.origin.parent.slice(0,8)+' · #'+s.origin.through),
-      button('模型与交接',()=>present('model'),'textlink'),pair('模型',s.label),
+      button('选择模型',()=>present('model'),'textlink'),pair('模型',s.label),
       s.destination&&pair('提供方',s.destination),
       s.capacity&&pair('上下文窗口',s.capacity.toLocaleString()+(s.external?' token':' 字节')),
       s.reserve&&pair('输出预留',s.reserve.toLocaleString()),
@@ -177,7 +177,8 @@ async function chooseExcerpt(row){
 }
 function commands(){
   return [
-    ['model','选择模型和交接内容',()=>present('model')],
+    ['model','选择这段会话使用的模型',()=>present('model')],
+    ['models','管理模型提供方和智能路由',()=>present('models')],
     ['permission','访问模式和审批',permissions],
     ['plan','检查起草文档所需权限',permissions],
     ['file','查看已选材料',()=>openPanel('files')],
@@ -254,20 +255,31 @@ function initControls(){
   click('permissions',permissions);click('more',sessionOptions);click('add',addOptions)
   click('roundStats',()=>showView('trace'))
   click('usageStats',()=>openPanel());click('contextStats',()=>openPanel())
+  checkbox($('write'))
   $('write').onchange=writeMode
   input.addEventListener('input',suggestions)
   input.addEventListener('compositionend',suggestions)
   input.addEventListener('blur',closeSuggestions)
   input.addEventListener('click',closeSuggestions)
   document.addEventListener('keydown',e=>{
-    if(e.isComposing||e.defaultPrevented||document.querySelector('dialog[open],:popover-open'))return
+    if(e.isComposing||e.defaultPrevented)return
+    const command=commandFor(e)
+    if(command==='help'&&$('organizer').open&&$('organizer').dataset.kind==='help'){
+      e.preventDefault();$('organizer').close();return
+    }
+    if(document.querySelector('dialog[open],:popover-open'))return
     if(e.key==='Escape'&&!$('inspect').hidden&&view==='trace'){e.preventDefault();collapseDetail();return}
     if(e.key==='Escape'&&!$('sidebar').hidden){e.preventDefault();closePanel();return}
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'&&view==='trace'&&e.target!==input){
-      e.preventDefault();$('searchTrace').focus();$('searchTrace').select()
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='f'&&view==='trace'&&e.target!==input){
+      e.preventDefault();$('searchTrace').focus();$('searchTrace').select();return
     }
-    if((e.ctrlKey||e.metaKey)&&e.altKey&&e.key.toLowerCase()==='f'&&state?.hasTurns&&!state.readOnly){
-      e.preventDefault();guard(()=>forkSession(session))()
-    }
+    if(command){e.preventDefault();guard(runCommand)(command);return}
+    // S-9. Two separate presses of Escape, for the same task, ask it to stop.
+    const now=performance.now()
+    if(e.key!=='Escape'||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||
+      !state?.busy||state.pending||state.phase==='stopping'||opening){stopPress=null;return}
+    e.preventDefault()
+    if(stopPress?.task===state.task&&now-stopPress.at<1800){stopPress=null;guard(stopTask)()}
+    else{stopPress={task:state.task,at:now};toast('再按一次 Esc 停止当前任务',null,null,1800)}
   })
 }

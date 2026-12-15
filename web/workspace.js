@@ -1,3 +1,4 @@
+import { slider } from './controls.js'
 // A-34/35. Layout owns geometry only. It never opens an app or reads an application frame.
 const byId = id => document.getElementById(id)
 const storageKey = 'longe:layout:1'
@@ -78,6 +79,7 @@ export function createLayout(onSide,onPages) {
     placeMenu()
   }
   new ResizeObserver(() => requestAnimationFrame(measureTabs)).observe(opened)
+  for (const id of ['nav','side']) slider(byId(id+'Range'))
   function measure(id,visible,size,min,max,dock,vertical = false) {
     const grip = byId(id+'Grip'), range = byId(id+'Range')
     const name = id === 'nav' ? '项目与会话' : '辅助栏'
@@ -283,7 +285,7 @@ export function createLayout(onSide,onPages) {
     menu.addEventListener('toggle',placeMenu)
   }
   document.addEventListener('keydown',e => {
-    if (root.classList.contains('detachedWindow') || byId('helpReader').open) return
+    if (root.classList.contains('detachedWindow') || byId('helpReader').open || byId('seasonDial')?.open) return
     if (drawer && e.key==='Tab') {
       const items = [...rail.querySelectorAll('button:enabled,input:enabled')].filter(b=>b.getClientRects().length)
       const first = items[0], last = items.at(-1)
