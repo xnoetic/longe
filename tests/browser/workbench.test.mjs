@@ -1439,7 +1439,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   const {launch,errors,outside}=await entry(t)
   const page=await launch(),desk=await openApp(page)
   const input=desk.locator('#input'),trigger=page.locator('#almanac')
-  const book=page.locator('#seasonBook'),rail=page.locator('#rail')
+  const dial=page.locator('#seasonDial'),wheel=page.locator('#termWheel'),rail=page.locator('#rail')
   await checkGeometry(page,1536,960)
   await trigger.waitFor()
   assert.equal(await desk.locator('style[data-longe-home]').count(),1)
@@ -1453,7 +1453,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   const date=async (year,month,day)=>{
     await page.clock.setFixedTime(new Date(year,month-1,day,12))
     await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
-    return page.locator('#termName').textContent()
+    return trigger.textContent()
   }
   const paper=()=>desk.locator('body').evaluate(async body=>{
     // Wait for this short transition alone. Other animations can be endless.
@@ -1496,7 +1496,8 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
     copy.getContext('2d').drawImage(canvas,0,0,120,40)
     return copy.toDataURL()
   })
-  const horizon=page.locator('#horizon canvas')
+  // While a print dissolves, its fading copy follows the live canvas.
+  const horizon=page.locator('#horizon canvas').first()
   // Preserve the sky, ridgelines and round sun on short, wide displays.
   for (const [width,height] of [[2160,760],[1536,960]]) {
     await checkGeometry(page,width,height)
@@ -1504,34 +1505,107 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
     assert.ok(h>0 && h<height*.29 && Math.abs(w/h-5)<.02)
   }
   const original=await picture(horizon)
-  await trigger.click()
-  await book.getByRole('radio',{checked:true,name:'雨水'}).waitFor()
-  assert.equal(await page.locator('.valleyMist').isVisible(),false)
-  const terms=book.getByRole('radio')
-  assert.equal(await terms.count(),24)
-  const images=new Set()
-  for(const choice of await terms.all()) {
-    await choice.click()
-    assert.equal(await choice.textContent(),await book.locator('#studyName').textContent())
-    images.add(await picture(book.locator('canvas')))
+  // D-34. The entry is bare vertical lettering, with no icon, date or plate.
+  const railPrint=page.locator('#railPainting'),railOriginal=await picture(railPrint)
+  await trigger.hover()
+  assert.deepEqual(await trigger.evaluate(el=>{
+    const {writingMode,backgroundColor,backgroundImage,boxShadow,borderStyle}=getComputedStyle(el)
+    return [el.children.length,writingMode,backgroundColor,backgroundImage,boxShadow,borderStyle]
+  }),[0,'vertical-rl','rgba(0, 0, 0, 0)','none','none','none'])
+  // The whole window follows the dial: rail lettering, rail print and horizon.
+  const tone=()=>page.locator('#layout').evaluate(el=>el.style.getPropertyValue('--tone'))
+  const springTone=await tone()
+  const borrowed=async name=>{
+    await page.locator('#layout[data-term="'+name+'"]').waitFor()
+    assert.equal(await page.locator('#dialName').textContent(),name)
+    assert.equal(await trigger.textContent(),name)
+    assert.match(await wheel.getAttribute('aria-valuetext'),new RegExp('^'+name+' \\d{4}\\.'))
   }
-  assert.equal(images.size,24)
-  await page.keyboard.press('Home')
-  await page.keyboard.press('ArrowDown')
-  assert.equal(await book.locator(':focus').textContent(),'立夏')
+  const restored=async()=>{
+    await dial.waitFor({state:'hidden'})
+    await page.locator('#layout[data-term="雨水"]').waitFor()
+    assert.equal(await trigger.textContent(),'雨水')
+    assert.equal(await picture(horizon),original)
+    assert.equal(await picture(railPrint),railOriginal)
+    assert.equal(await tone(),springTone)
+    assert.equal(await trigger.evaluate(el=>el===document.activeElement),true)
+  }
+  await trigger.click()
+  await borrowed('雨水')
+  assert.equal(await page.locator('.valleyMist').isVisible(),false)
+  assert.equal(await page.locator('#termRing g').count(),24)
+  const disc=await wheel.evaluate(async el=>{
+    await Promise.allSettled(el.getAnimations().map(a=>a.finished))
+    const {x,y,width,height}=el.getBoundingClientRect()
+    return {x:x+width/2,y:y+height/2,width,height}
+  })
+  assert.ok(Math.abs(disc.x-768)<1 && Math.abs(disc.y-480)<1 && Math.abs(disc.width-disc.height)<1)
+  // A full turn with D visits every term once and reaches next year's 雨水.
+  const year='惊蛰 春分 清明 谷雨 立夏 小满 芒种 夏至 小暑 大暑 立秋 处暑 白露 秋分 寒露 霜降 立冬 小雪 大雪 冬至 小寒 大寒 立春 雨水'.split(' ')
+  const horizons=new Set(),rails=new Set()
+  for(const name of year) {
+    await page.keyboard.press('d')
+    await borrowed(name)
+    horizons.add(await picture(horizon))
+    rails.add(await picture(railPrint))
+  }
+  assert.deepEqual(await page.evaluate(()=>[document.querySelectorAll('#terrain').length,
+    document.querySelectorAll('#railPainting').length]),[1,1])
+  assert.equal(horizons.size,24)
+  assert.equal(rails.size,24)
+  assert.match(await page.locator('#dialDates').textContent(),/^2027\./)
+  for(const [key,name] of [['ArrowRight','惊蛰'],['ArrowLeft','雨水'],['a','立春'],['A','大寒']]) {
+    await page.keyboard.press(key)
+    await borrowed(name)
+  }
+  assert.notEqual(await tone(),springTone)
+  // Reopening right after closing snaps directly to today without unwinding prior turns.
   await page.keyboard.press('Escape')
-  await book.waitFor({state:'hidden'})
-  assert.equal(await trigger.evaluate(el=>el===document.activeElement),true)
+  await trigger.click()
+  assert.equal(await page.locator('#termRing').evaluate(el=>el.getAnimations().length),0)
+  await borrowed('雨水')
+  await page.keyboard.press('Escape')
+  await restored()
+  // Dragging the ring anticlockwise brings later terms up. Letting go outside
+  // the disc ends the drag and does not count as a click on the page.
+  const spot=(degrees,reach=.42)=>[disc.x+disc.width*reach*Math.sin(degrees*Math.PI/180),
+    disc.y-disc.width*reach*Math.cos(degrees*Math.PI/180)]
+  await trigger.click()
+  await page.mouse.move(...spot(60))
+  await page.mouse.down()
+  for(let at=55;at>=-30;at-=5) await page.mouse.move(...spot(at))
+  await borrowed(year[5])
+  await page.mouse.move(...spot(-30,.62))
+  await page.mouse.up()
+  await borrowed(year[5])
+  // A plain click brings the clicked name up, three places on.
+  await page.mouse.click(...spot(45))
+  await borrowed(year[8])
+  // Anywhere off the disc closes it, without pressing what lies beneath.
+  const manage=await page.locator('#barBrand').boundingBox()
+  await page.mouse.click(manage.x+manage.width/2,manage.y+manage.height/2)
+  await restored()
+  assert.equal(await page.locator('#library').isVisible(),false)
+  // The day can turn while the dial is open. The new day's term wins.
+  await trigger.click()
+  await page.keyboard.press('d')
+  await borrowed('惊蛰')
+  assert.equal(await date(2026,4,5),'清明')
+  await dial.waitFor({state:'hidden'})
+  assert.equal(await trigger.textContent(),'清明')
+  assert.equal(await date(2026,2,18),'雨水')
   assert.equal(await picture(horizon),original)
   await page.locator('#theme').click()
   await desk.locator('html[data-theme=dark]').waitFor()
   assert.notEqual(await picture(horizon),original)
-  assert.equal(await page.locator('#termName').textContent(),'雨水')
+  assert.equal(await trigger.textContent(),'雨水')
   await trigger.click()
-  await book.getByRole('radio',{name:'秋分'}).click()
+  for(let i=0;i<14;i++) await page.keyboard.press('ArrowRight')
+  await borrowed('秋分')
+  await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished)))
   await shot(page,'season-preview')
   await page.keyboard.press('Escape')
-  await book.waitFor({state:'hidden'})
+  await dial.waitFor({state:'hidden'})
   await page.locator('#theme').click()
   await desk.locator('html[data-theme=light]').waitFor()
   await input.fill('返回时保留这一行草稿。')
@@ -1599,15 +1673,40 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.equal(await input.inputValue(),'返回时保留这一行草稿。')
   assert.ok(await desk.locator('#skillInfo').isVisible())
   assert.equal(await page.locator('#workbar>.locationLine').count(),0)
+  const checkFanFit=()=>page.evaluate(()=>{
+    const fan=document.getElementById('termFan').getBoundingClientRect()
+    const name=document.getElementById('dialName').getBoundingClientRect()
+    const range=document.createRange()
+    range.selectNodeContents(document.getElementById('dialDates'))
+    const dates=range.getBoundingClientRect()
+    const cx=fan.left+fan.width/2,cy=fan.top+fan.height/2,r=fan.width/2
+    const inside=[[dates.left,dates.top],[dates.right,dates.top],[dates.left,dates.bottom],[dates.right,dates.bottom]]
+      .every(([x,y])=>Math.hypot(x-cx,y-cy)<=r+0.5)
+    return {vertical:name.height>name.width*1.4,inside,separated:dates.top>name.bottom}
+  })
+  // Compact landscape keeps vertical lettering and fits the widest cross-year date (冬至).
+  await page.setViewportSize({width:900,height:520})
+  await trigger.click()
+  await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a')
+  await borrowed('冬至')
+  assert.deepEqual(await checkFanFit(),{vertical:true,inside:true,separated:true})
+  await page.keyboard.press('Escape')
+  await dial.waitFor({state:'hidden'})
   await page.setViewportSize({width:980,height:340})
   await trigger.waitFor({state:'hidden'})
   assert.ok(await page.locator('#navigator').evaluate(n=>n.scrollHeight<=n.clientHeight+1))
   await page.setViewportSize({width:390,height:844})
   await page.locator('#toggleNav').click()
+  // Escape folds one thing at a time: the dial first, then the drawer.
   await trigger.click()
-  await book.waitFor()
+  await dial.waitFor()
+  const small=await wheel.boundingBox()
+  assert.ok(small.x>0 && small.x+small.width<390 && Math.abs(small.y+small.height/2-422)<1)
+  await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a');await page.keyboard.press('a')
+  await borrowed('冬至')
+  assert.deepEqual(await checkFanFit(),{vertical:true,inside:true,separated:true})
   await page.keyboard.press('Escape')
-  await book.waitFor({state:'hidden'})
+  await dial.waitFor({state:'hidden'})
   await rail.waitFor()
   await page.keyboard.press('Escape')
   await rail.waitFor({state:'hidden'})
