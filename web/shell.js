@@ -488,6 +488,19 @@ function workbenchContext() {
   const projectName=(sameSummary && summary.projectName) || row?.alias || row?.project || ''
   return { page, lease:page.lease, session, workspace, bound, folderKnown, readOnly, tutorial, projectName }
 }
+// The project view has closed, but the workbench is still reading its result. Until then the context
+// names the old scope, and a terminal or tab opened now would end up there, out of sight.
+let adopting=null
+function adoptProject(page,session) {
+  const known=()=>{
+    const ctx=workbenchContext()
+    return !ctx || ctx.page!==page || ctx.session!==session || ctx.bound && !!ctx.workspace
+  }
+  const wait=(async()=>{
+    for (let i=0;i<100 && !known();i++) await new Promise(done=>setTimeout(done,50))
+  })().finally(()=>{ if (adopting===wait) adopting=null })
+  adopting=wait
+}
 function openHostProjectPicker() {
   const ctx=workbenchContext()
   if (!ctx || !ctx.session || document.querySelector('dialog[open]')) {
@@ -500,6 +513,7 @@ function openHostProjectPicker() {
     call:(method,args={})=>req(method==='picker'?'picker':'authority',method,args)})
     .then(changed=>{
       if (changed) {
+        adoptProject(ctx.page,ctx.session)
         rightPanel.invalidateFiles()
         ctx.page.port?.postMessage({selection:{action:'refresh'}})
         changes.postMessage('sessions')
@@ -510,7 +524,7 @@ function openHostProjectPicker() {
 const rightPanel=createRightPanel({
   panel:el('projectPanel'), triggers:el('projectPanelTriggers'),
   openBtn:el('openProjectPanel'), termBtn:el('openProjectTerminal'), layout:root,
-  node, button, icon, namedIcon, context:workbenchContext,
+  node, button, icon, namedIcon, context:workbenchContext, settling:()=>adopting,
   callService(op,input) {
     const ctx=workbenchContext()
     if (!ctx) return Promise.reject(failure('DENIED'))
@@ -919,7 +933,10 @@ async function scoped(target,payload,data) {
       call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args),
       onDetach:op==='review' ? () => detachView({ appKey:target.key, objectKind:'review', objectId:session, workspace:workspaceId, silent:true }) : undefined})
     if (live() && !['export','material','file'].includes(op)) changes.postMessage('sessions')
-    if (live() && op==='project' && result) rightPanel.invalidateFiles()
+    if (live() && op==='project' && result) {
+      if (target===homePage()) adoptProject(target,session)
+      rightPanel.invalidateFiles()
+    }
     return result
   }
   if (data.operation!=='service' || (!valid && !['list','search','skills'].includes(op))) throw failure('DENIED')
@@ -1047,6 +1064,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
         rail:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ rail:name }) }) },
         panel:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panel:name }) }) },
+        focus:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ focus:true }) }) },
         panelSummary:summary=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panelSummary:summary }) }) },
         ready:()=>{
           announce(true)
@@ -1534,6 +1552,14 @@ async function openApp(app,side=false,startNew=false) {
       if (data?.rail === 'search' && target === homePage() && target === active && !target.expired) return findSessions()
       if (data?.panel && ['files','info','results'].includes(data.panel) && target === homePage() && target === active && !target.expired) {
         rightPanel.openKind(data.panel)
+        return
+      }
+      // R-23. The page asks before it takes the keyboard back. Someone may be typing in the terminal or
+      // another field here, and the rest of that line would land in the conversation.
+      if (data?.focus === true) {
+        if (target === homePage() && target === active && !target.expired && !document.querySelector('dialog[open]') &&
+            !document.activeElement?.closest('input,textarea,[contenteditable],#projectPanel'))
+          target.port.postMessage({selection:{action:'focus'}})
         return
       }
       if (data?.panelSummary && typeof data.panelSummary === 'object' && target === homePage() && !target.expired) {

@@ -1,0 +1,95 @@
+# 旧仓模块的去留
+
+[构建顺序](build-order.md) · [逐应用迁移依赖](legacy-apps.md) · [Cordis 复用评审](cordis-review.md) · [工作台源码对照](workbench-reference.md) · [M3 来源清单](m3-reference.md) · [经典工作台](workbench-classic.md) · [项目裁定](../semantics/decisions.md)
+
+**按现行规划，把 longe-legacy 已实现的模块分成四档：必须搬、最好搬、无所谓、不能搬。** 基线是 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4)，范围为 `src/` 的 277 个工程、`extensions/` 的 106 个包，以及 `web/packages/longe` 与 `web/packages/client` 的 99 个客户端包。依据是[全局规划](global-plan.md)、[构建顺序](build-order.md)、本目录的各份对照、裁定 D-1 至 D-41 和 M2、M3、M7 的在办 Issue，截至本仓 `ce5621c`。
+
+| 档 | 判定 |
+| --- | --- |
+| 必须 | 规划点名复用，对应里程碑不搬就无法验收，或所有者已裁定要搬 |
+| 最好 | 规划要求参考或以后评估，或能明显减少 M3 至 M7 的工作，但不在关键路径上 |
+| 无所谓 | 规划没提，也不与现有裁定冲突 |
+| 不能 | 搬入即违反现有裁定、红线或已写明的「不迁」 |
+
+**搬运不是拷贝。** 按 D-10 和[复用纪律](build-order.md#复用纪律)，每批先看调用者和依赖，记下来源，再决定原样迁入、拆适配或替换。前端只取交互行为和测试观察点，不引入旧版的 React 依赖树。D-33 要求旧工作台的成熟功能按批次搬入，每批单列规则、验收和未搬部分。本页只做归类，不代替逐批评审。
+
+## 必须搬
+
+### 已经搬入
+
+| 旧模块 | 用在哪里 | 现状 |
+| --- | --- | --- |
+| Cordis、Cordis.Loader、Cordis.Hmr、Cordis.PluginLoading、Cordis.Scripting、Cordis.Supervision、Cordis.Console；Longe.Extensions(+Contracts)、LocalStorage、PluginArtifacts、Web.CordisConsole；`web/vendor`、十个 client-cordis-* 面板、客户端基础包、boot/hmr；17 个 Cordis Lean 模型 | M1 运行时 | 已迁入，见[运行时来源](../runtime/cordis/README.md) |
+| client-ui-brand 的标识与字标 | 宿主和工作台品牌 | 已迁入，见[品牌资源](../web/brand/README.md) |
+| Core.Contracts、Core.Session、Core.Agent、Core.AgentLoop、Core.Tools、Core.SystemPrompt；Session.Persistence(.Jsonl/.Coordinator)、Session.Checkpoint、Session.Projection(.Runtime)、Session.WorkingDirectory；Workspace(+Contracts)；AgentContext；Compaction | M2 会话、循环、恢复与压缩 | 已拆适配（W04、W08、W09），见[工作台源码对照](workbench-reference.md) |
+| Llm、Llm.Providers | D-30 多提供方 | 已改写，见[模型提供方](model-providers.md)。D-35 的智能路由取自 Cindy，不取旧仓 |
+| Fs.Local、Fs.Tools、Fs.Search、Shell、Interaction 的审批与提问、Orchestration 的计划模式、todo | D-36、D-40 的项目工具、四档权限、提问与待办 | 新仓已有对应实现（R-22、R-27） |
+| Terminal、Terminal.Local、Terminal.Autosuggest(.Llm)、Cli.Commands 的 ShellIntegration、ui-sidebar-terminal | R-23 用户终端与补全 | 已改写。标签改名、Windows、终端内链接和给 Agent 的终端工具未搬 |
+| ui-workspace、ui-session、ui-chat、ui-conversation、ui-trajectory、ui-tool、ui-approval、ui-plan、ui-user-questions、ui-model-selection、ui-message-feedback、ui-sidebar-files、ui-sidebar-documentpreview、ui-attachment、ui-reference、ui-commands、ui-shortcuts、client-classic-details、client-harness-facts、api/session-controller；Feedback、Attachment | D-28、D-33、D-39 的经典工作台 | 新仓已有对应界面，差别见[经典工作台](workbench-classic.md)。Office 预览未搬 |
+| Skill 中 ScopedSkillRuntimeCatalog 的两条判定和撤销反例 | R-13 随附技能目录 | 已沿用，其余部件归入「不能」 |
+
+### 还要搬
+
+| 旧模块 | 里程碑 | 依据 | 取哪些 |
+| --- | --- | --- | --- |
+| ui-layout（WindowViews）、ui-dockkit | M3 | [M3 来源清单](m3-reference.md) | S-10 已参照反例，S-11 布局恢复（#51）还要用 |
+| PluginPackages 的 PackageAdmission、PackageAdmission.Abi | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 清单准入、依赖和 ABI 判定，交给现有单一写入者。不取旧安装器的补丁、模板和 profile |
+| PluginRegistry、PluginPublishing.Local | M4 | 同上第 4 步 | 签名、清单、暂存和版本检查。先拆掉对旧账号的引用 |
+| ExternalAgents、longe-plugin-external-agents、agent-codex、agent-claude、agent-acp、Longe.Acp | M5 | 构建顺序、同上第 5 步、D-40 | 探测、启动、恢复、流式输出、取消和关闭。「每个提供方自动成为子 Agent」不随之搬 |
+| Subprocess、Subprocess.Local、Protocols | M5 | 构建顺序的「进程桥」 | 子进程管理与有界行帧 |
+| 写作：Novel.Core、Novel.Context、Novel.Production(.Local)、Novel.Review(.Local)、Novel.Export(.Local)、Novel.Tools、Novel.Web，对应的 novel 插件，client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 领域实现与测试。client-mode-writing 只取视图，不取模式注册 |
+| 会议：Meeting.Contracts、longe-plugin-meeting、meeting-web、client-meeting | M6 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权 |
+| 远征：Expedition.Definitions、Expedition.Logbook、Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M6 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
+| 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles、metaphysics-web、bazi-chart、bazi-analysis、ziwei-chart、四个 client-expedition-metaphysics-* | M6 | 同上 | 计算、保存档案和请求外部解释分开授权 |
+| DurableTasks、longe-plugin-durable-tasks、Storage、Storage.Json | M6 | 写作批次和远征传感器直接依赖 | 随第一个用到它们的应用迁入 |
+
+M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。Novel、Expedition 的旧 Lean 模型只作建模参考，新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
+
+## 最好搬
+
+| 类别 | 旧模块 | 理由与前提 |
+| --- | --- | --- |
+| D-33 后续批次候选 | Subagent(+Definitions/Bridge)、ui-subagent；Goal(+RoundDriver)、ui-goal；Schedule、Routines、Jobs、Workflow、Webhook、file-trigger 及其界面；client-project-board；OfficeToPdf；Session.Title；memory、persona、Presets、ui-agent-preset；compaction-recipes；notify；git-read、git-checkpoint；crash-continue | 都是旧工作台功能，[经典工作台](workbench-classic.md)列为未接入。由所有者按批确认成熟度后升为「必须」 |
+| 先补规则才能接 | Mcp、Mcp.OAuth.*、mcp-approval、connector-notion、connector-slack；Web.Tools；BrowserUse、browser-playwright | 会把内容发往第三方。R-22 的工具清单和 R-10 的外发确认尚未覆盖 |
+| | auto-review | D-40 写明 AI 审批器实现后再加入四档权限。现行[执行者接口](../semantics/workbench/04-agent.md)仍拒绝自动批准，要先改规则 |
+| | Sandbox、guardrails、Hooks | 完全访问目前没有沙箱（R-22）。旧版用系统机制约束路径和命令，不起容器 |
+| M7 | AgentTeams、Takeover(.Core)、Experimental.Worktree、Evolution.Shadow 与 apps/Longe.ShadowHost（只取影子隔离）、apps/Longe.Eval 与 `evals/`、ExecutionPolicy、Deliverables | [#66](https://github.com/xnoetic/longe/issues/66) 要求先审旧仓资产。M7 仍是规划提案 |
+| 调试与回放 | Debug(.Host/.Replay)、Diagnostics、Session.Query、Session.TurnOutline、Session.Stats、client-debug | 供 `lg` 和 #69 参考。#66 要求不另建运行日志 |
+| 底层 | Credentials 的接口与错误码、Artifacts.Core、Storage.Gc、storage-gc、Spill | 后续应用和长输出会用到 |
+| 发行（第 ⑨ 项暂缓） | Desktop.PhotinoX、Desktop.Web、apps/Longe.Desktop；Update(.Local)、apps/Longe.Updater、`workers/updates`、client-ui-system-update | S-10 已用浏览器独立窗口完成，原生外壳不再是 M3 的前提。正式发行时再评估 |
+| 候选应用 | chengsheng 全组；canvas 全组与 client-canvas；MediaGen、MediaAssets、MediaOps、MediaLibrary、MediaBudget 与各 media-* 插件、client-media-gen、CinePresets、Novel.Media | [应用与开放分发](apps.md)：成圣验证全屏和存档，画布、看板、媒体生成按独立任务和数据边界逐一评估，首发不预装 |
+
+## 无所谓
+
+- **多 Agent 社交**：rooms、roster、AgentRoster、Lanes、lanes-index、lanes-web、client-lanes、frontier。
+- **开发者工具**：Lsp、Roslyn、Typert、Wasm.*、PtcRuntime.*、Sdk.* 与 `sdk/python`、apps/Longe.SdkHost、Attach.*、Evidence、`spikes/`、`templates/`。
+- **已被新 Host 取代的旧外壳**：Web.Client、WebServer、Web.Http、Http、Api、Cli.Commands 的其余部分、apps/Longe.Headless、apps/Longe.Cli、apps/Longe.WebHost。WebHost 仍用作经典模式的对照运行版。
+- **与新实现重复**：Interaction 中的 PermissionPresets 与 ui-permission-presets（D-40 按 Cindy 实现四档）；llm-failover 与 client-llm-failover（D-35 的智能路由取自 Cindy）；Session.Chain（会话日志已有哈希链）；client-ui-themes（D-29、D-32 的视觉系统）；`web/packages` 下仿 DSH 的 TS 后端（本仓直接锁定 DSH 原版作对照）。
+- **其他**：local-inference（已有本机推理模板）、Usage.* 与 client-usage（其中要粘贴 Claude、Codex OAuth 令牌的提供方不要带）、client-ui-sharing。
+- **渠道**：Channels、channel-telegram、channel-wechat、channel-feishu、Lark、lark、lark-cli-tools。规划只要求没有渠道账号也能用，以后要做就按独立应用接入。
+
+## 不能搬
+
+| 旧模块 | 依据 |
+| --- | --- |
+| Accounts、Accounts.Cli、Accounts.Evm、Accounts.Hosting、Accounts.Local、Accounts.Protocol、Accounts.Runtime；Identity；ConfigSealing.* | 构建顺序把「旧市场、账号服务变成启动必需」列为失败反例 |
+| PluginMarket(.Local/.Tools/.Web)、client-plugin-market、PluginManager.Tools、PluginInventory、client-ui-plugin-inventory、ui-plugin-manager、ui-settings-plugins、ui-settings-plugin-inventory | M1 不导入旧市场，不自动信任旧发布者，首发不设官方目录 |
+| Evm(.Rpc/.Wallets)、Payments(.Evm/.Protocol)、Names(.Cli/.Evm/.Hosting/.Protocol)、`contracts/` | 首版不连接钱包、链或真实资金 |
+| Hosting.Audit 等 11 个托管工程、11 个 hosted-* 插件、apps/Longe.HostedCtl、Sdk.Server 的托管方法 | 本机桌面产品。#66 写明企业权限、身份和审计归 Xenda |
+| 企业业务系统集成：`src/Longe.Hosting.Embedded` 及其中的客户适配、`extensions/longe-plugin-<客户>`、对应 Lean 模型 | 私有客户业务，本仓公开（D-21、红线） |
+| Bundles(.Core/.Web)、Boot、Profiles、Settings.Profile、Composition 的 profile 补丁、Web.ClientModules、ui-modes、example-mode、各 longe-bundle-* 的 profile patch | D-1 不沿用旧模式注册，新增应用不改宿主的模式枚举，不承诺任意代码热替换 |
+| Credentials.Local 的环境变量与 `.env` 取值层，Llm 设置里的 `apiKeyEnv`、`credentialId`、`credentialRecordKey` | R-8、D-30 |
+| Skill 的 SkillPlugin（模型可调的 `skill_get`）、LocalSkillProvider、SkillRegistry，Skill.Library(.Integration/.Local/.Web)、client-skill-library | R-13 只用随附签名目录，由用户选用。[M3 来源清单](m3-reference.md)已判放弃 |
+| Evolution、Evolution.Local、Evolution.Tools、Evolution.Web | 执行者自写插件并装进宿主进程，违反「普通包不得取得程序集载入权」和「不承诺任意代码热替换」 |
+| Terminal.Tools | R-23：Agent 和签名页都用不了用户终端 |
+
+## 需要所有者确认
+
+1. D-33 的后续批次按什么顺序、哪些算「比较成熟」。「最好搬」第一行只是候选。
+2. MCP、网页工具和浏览器自动化要不要进项目工具，外发目的地怎样确认。
+3. AI 审批器进入四档权限之前，执行者接口中「拒绝自动批准」怎样修订。
+4. 正式发行要不要原生桌面外壳，还是继续用浏览器独立窗口。
+
+## 核对范围
+
+本页读了旧仓 7d9f6a6 的工程引用、插件清单和关键源码注释，以及本仓 `ce5621c` 的规划、裁定、语义包和 Issue。没有构建或运行旧模块，依赖闭包只按工程引用计算。「已迁入」「已改写」「新仓已有对应实现」以本仓文档和源码为准，不代表逐行等价。规划或裁定变化后按同一口径重排。

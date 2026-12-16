@@ -40,7 +40,7 @@ const KIND_META = {
 export function createRightPanel({
   panel, triggers, openBtn, termBtn, layout,
   callService, openFile, linkProject, addProject, quoteFile, panelAction,
-  node, button, icon, namedIcon, context, onLayoutChange
+  node, button, icon, namedIcon, context, settling, onLayoutChange
 }) {
   // Build panel chrome: resize grip + Cindy flush TabBar + Body panes
   const grip = node('div', null, 'rpGrip')
@@ -214,6 +214,11 @@ export function createRightPanel({
 
   async function openKind(kind, options = {}) {
     if (!homeActive || !available) return
+    if (settling()) {
+      setOpen(true)
+      await settling()
+      if (!homeActive || !available) return
+    }
     if (kind === 'terminal') {
       setOpen(true)
       const ws = scopeKey()
