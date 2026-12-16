@@ -1,6 +1,6 @@
 # 用旧应用检验 Longe Host 能承载什么
 
-[实施顺序](build-order.md) · [底座评审](cordis-review.md) · [本机开发包](local-package.md) · [交接任务 #14](https://github.com/xnoetic/longe/issues/14)
+[实施顺序](build-order.md) · [底座评审](cordis-review.md) · [本机开发包](local-package.md) · [旧仓模块的去留](legacy-modules.md) · [交接任务 #14](https://github.com/xnoetic/longe/issues/14)
 
 **先让同一个 Host 承载两个应用，再用旧应用暴露出来的依赖校验契约。** 当前的随记和待办验证了安装、独立入口、作用域、数据、回执和撤权。它们只使用一段本地文本，无法证明会话、作品库、多窗口、长期任务或模型接入已经可用。下面的评审基于 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/)。依赖数为本次核对时清单 `requires` 的直接条目数，没有展开传递依赖。
 
