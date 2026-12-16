@@ -96,7 +96,6 @@
 
 /* Otty command block left-gutter outcome marker */
 .ottyGutterMark {
-  position: relative;
   pointer-events: none;
 }
 .ottyGutterMark::before {
@@ -156,6 +155,9 @@
 }
 .ottyStickyDot[data-status="failed"] {
   background: var(--red);
+}
+.ottyStickyDot[data-status="ended"] {
+  background: var(--control);
 }
 .ottyStickyCmd {
   font-family: var(--font-mono);
@@ -253,7 +255,7 @@
   height: 14px;
 }
 
-/* Otty 28px bottom status bar */
+/* Otty 30px bottom status bar */
 .ottyStatusBar {
   display: flex;
   flex-wrap: nowrap;
@@ -321,7 +323,7 @@
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--muted);
-  min-width: 0;
+  min-width: 4em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -342,6 +344,8 @@
   flex: none;
 }
 .ottyBlockCount {
+  display: inline-flex;
+  gap: 4px;
   font-size: var(--text-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -459,13 +463,9 @@
   color: var(--red);
 }
 
-@container (max-width: 440px) {
-  .ottyStickyLines,
-  .ottyBlockCount {
-    display: none;
-  }
-}
-@container (max-width: 360px) {
+/* The folder matters more than words beside an icon. Give up those first. */
+@container (max-width: 520px) {
+  .ottyBlockWord,
   .ottyAssistBtn span {
     display: none;
   }
@@ -474,7 +474,7 @@
     padding: 0;
   }
 }
-@media (max-width: 520px) {
+@container (max-width: 400px) {
   .ottyStickyLines,
   .ottyBlockCount {
     display: none;

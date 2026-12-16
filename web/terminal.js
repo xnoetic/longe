@@ -56,6 +56,7 @@ const palettes = {
 
 const limits = { cols: 500, rows: 200 }
 const MAX_BLOCKS = 400
+const READING = 1.45 // Row height for command output.
 const mac = /Mac/.test(navigator.platform)
 const base64 = bytes => {
   let text = ''
@@ -64,13 +65,25 @@ const base64 = bytes => {
 }
 const bytesOf = text => Uint8Array.from(atob(text), c => c.charCodeAt(0))
 const folderName = path => !path ? '~' : path === '/' ? '/' : path.split('/').filter(Boolean).at(-1) || '/'
-const sanitizeText = text => String(text || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 240)
+// What a program prints may try to look like something else: no control or direction-changing characters.
+const plain = text => String(text || '').replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').trim()
+const sanitizeText = text => plain(text).slice(0, 240)
+
+/** R-23. The line the shell itself reported, exactly as typed, or null. Only such a line may be run again. */
+function reportedLine(payload, mark) {
+  const at = payload.indexOf(';')
+  if (!mark || payload.slice(0, at) !== mark) return null
+  try {
+    const line = decodeURIComponent(payload.slice(at + 1))
+    return line.trim() && !/[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(line) ? line : null
+  } catch { return null }
+}
 
 function formatDuration(ms) {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return ''
   if (ms < 1000) return Math.round(ms) + ' ms'
   const sec = ms / 1000
-  if (sec < 60) return sec.toFixed(sec < 10 ? 1 : 0) + ' s'
+  if (sec < 60) return (Number.isInteger(sec) || sec >= 10 ? Math.floor(sec) : sec.toFixed(1)) + ' s'
   const m = Math.floor(sec / 60), s = Math.floor(sec % 60)
   return m + ' m ' + String(s).padStart(2, '0') + ' s'
 }
@@ -79,8 +92,8 @@ function parseOsc7(data) {
   if (typeof data !== 'string') return null
   const stripped = data.replace(/^file:\/\/[^/]*/i, '')
   if (!stripped.startsWith('/')) return null
-  try { return sanitizeText(decodeURIComponent(stripped)) }
-  catch { return sanitizeText(stripped) }
+  try { return plain(decodeURIComponent(stripped)) }
+  catch { return plain(stripped) }
 }
 
 function shortCwd(cwd, root, home) {
@@ -119,8 +132,9 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   sticky.append(stickyDot, stickyCmd, stickyLines, stickyExit, stickyDur, stickyJump, stickyMore)
   sticky.addEventListener('wheel', e => {
     const view = views.get(selected)
-    const vp = view?.box.querySelector('.xterm-viewport')
-    if (vp) vp.scrollTop += e.deltaY
+    if (!view || !e.deltaY) return
+    const step = e.deltaMode === 1 ? e.deltaY : e.deltaY / Math.max(1, view.box.clientHeight / view.term.rows)
+    view.term.scrollLines(Math.trunc(step) || Math.sign(step))
   }, { passive: true })
 
   // Otty inline search bar
@@ -160,7 +174,8 @@ export function createTerminals({ container, api, stream, context, linkProject, 
 
   const blockNav = node('div', null, 'ottyBlockNav')
   blockNav.hidden = true
-  const blockCount = node('span', '', 'ottyBlockCount')
+  const blockCount = node('span', null, 'ottyBlockCount'), blockAt = node('span')
+  blockCount.append(node('span', '命令', 'ottyBlockWord'), blockAt)
   const prevBlockBtn = namedIcon('chevron-up', '上一条命令 (Ctrl+Shift+↑)', () => stepBlock(-1))
   prevBlockBtn.className = 'ottyBarBtn'
   const nextBlockBtn = namedIcon('chevron-down', '下一条命令 (Ctrl+Shift+↓)', () => stepBlock(1))
@@ -171,13 +186,16 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   outcomeBtn.hidden = true
   outcomeBtn.title = '最近命令块操作'
 
-  const searchBtn = namedIcon('search', '查找 (' + (mac ? '⌘F' : 'Ctrl+F') + ')', () => toggleSearch(searchBar.hidden))
+  const searchBtn = namedIcon('search', '查找 (' + (mac ? '⌘F' : 'Ctrl+Shift+F') + ')', () => toggleSearch(searchBar.hidden))
   searchBtn.className = 'ottyBarBtn'
   const clearBtn = namedIcon('clear', '清屏', () => clearActive())
   clearBtn.className = 'ottyBarBtn'
   const assistButton = button(null, () => {}, 'ottyAssistBtn')
   assistButton.setAttribute('popovertarget', 'terminalAssist')
   assistButton.append(icon('sparkle'), node('span', '自动补全'))
+  // Narrow panels keep only the icon.
+  assistButton.title = '自动补全'
+  assistButton.setAttribute('aria-label', '自动补全')
 
   barRight.append(blockNav, outcomeBtn, searchBtn, clearBtn, assistButton)
   bar.append(barLeft, barRight)
@@ -214,7 +232,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
       import('/vendor/xterm/addon-fit.mjs')
     ])
     return { Terminal, FitAddon }
-  })()
+  })().catch(e => { libraries = undefined; throw e })
 
   const theme = () => ({ ...palettes[dark ? 'dark' : 'light'] })
 
@@ -282,7 +300,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
         view.info = item
         view.term.options.disableStdin = item.control !== client
         if (item.state === 'exited' && view.activeBlock) {
-          finishBlock(view, item.exitCode ?? 1)
+          finishBlock(view, item.exitCode)
         }
       }
       told = true
@@ -302,7 +320,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
         view.lastFinishedBlock = null
         view.selectedBlockId = null
         view.lastPromptMarker = null
-        view.pendingCmd = ''
+        view.pendingLine = null
       }
       view.waiting += 1
       const written = new Promise(done => view.term.write(bytesOf(frame.data), () => {
@@ -328,13 +346,20 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   }
 
   function startBlock(view) {
+    // Some shells send their own markers beside ours. One command is one block.
+    if (view.activeBlock) {
+      if (!view.activeBlock.line && view.pendingLine) Object.assign(view.activeBlock, { line: view.pendingLine, cmd: sanitizeText(view.pendingLine) })
+      view.pendingLine = null
+      return
+    }
     const { term } = view
     const promptMarker = (view.lastPromptMarker && !view.lastPromptMarker.isDisposed)
       ? view.lastPromptMarker
       : term.registerMarker(0)
     const outputMarker = term.registerMarker(0)
-    const cmd = view.pendingCmd || extractPromptCommand(term, promptMarker) || '命令'
-    view.pendingCmd = ''
+    const line = view.pendingLine
+    const cmd = line ? sanitizeText(line) : extractPromptCommand(term, promptMarker) || '命令'
+    view.pendingLine = null
     let deco = null
     try {
       if (promptMarker && !promptMarker.isDisposed && typeof term.registerDecoration === 'function') {
@@ -351,11 +376,14 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     const block = {
       id: ++view.blockSeq,
       cmd,
+      line, // Null unless the shell reported it. Never run or copy the label instead.
       cwd: view.cwd,
       promptMarker,
       outputMarker,
       endMarker: null,
-      startedAt: Date.now(),
+      endColumn: 0,
+      // A replay shows what ran before. When it ran is not known, so no duration is shown.
+      startedAt: view.replaying ? null : Date.now(),
       finishedAt: null,
       durationMs: null,
       status: 'running',
@@ -372,8 +400,6 @@ export function createTerminals({ container, api, stream, context, linkProject, 
       try { dropped.endMarker?.dispose() } catch {}
     }
     view.activeBlock = block
-    view.command = 'running'
-    view.code = null
     ensureTicker()
     emitTabs()
     render()
@@ -381,14 +407,15 @@ export function createTerminals({ container, api, stream, context, linkProject, 
 
   function finishBlock(view, exitCode) {
     const block = view.activeBlock
-    view.command = null
-    view.code = Number(exitCode) || 0
     if (block) {
-      block.exitCode = view.code
-      block.status = view.code === 0 ? 'success' : 'failed'
+      block.exitCode = Number.isInteger(exitCode) ? exitCode : null
+      block.status = block.exitCode === null ? 'ended' : block.exitCode === 0 ? 'success' : 'failed'
       block.finishedAt = Date.now()
-      block.durationMs = Math.max(0, block.finishedAt - block.startedAt)
-      try { block.endMarker = view.term.registerMarker(0) } catch {}
+      block.durationMs = block.startedAt === null || view.replaying ? null : Math.max(0, block.finishedAt - block.startedAt)
+      try {
+        block.endMarker = view.term.registerMarker(0)
+        block.endColumn = view.term.buffer.active.cursorX
+      } catch {}
       if (block.decoEl) block.decoEl.dataset.status = block.status
       view.lastFinishedBlock = block
       view.activeBlock = null
@@ -402,10 +429,11 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     const term = new Terminal({
       fontFamily: 'ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",monospace',
       fontSize: 13,
-      lineHeight: 1.45,
+      lineHeight: READING,
       cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches,
       scrollback: 5000,
       minimumContrastRatio: 4.5,
+      allowProposedApi: true, // Decorations: the outcome mark beside each command.
       cols: item.cols,
       rows: item.rows,
       theme: theme(),
@@ -419,12 +447,18 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     const view = {
       id: item.id, info: item, term, addon, box,
       queue: [], waiting: 0, replaying: false,
-      command: null, code: null, cwd: item.folder,
+      cwd: item.folder,
       blockSeq: 0, blocks: [], activeBlock: null, lastFinishedBlock: null,
-      selectedBlockId: null, lastPromptMarker: null, pendingCmd: ''
+      selectedBlockId: null, lastPromptMarker: null, pendingLine: null
     }
     views.set(item.id, view)
     term.open(box)
+    // Frames drawn by full-screen programs only join at the natural row height.
+    term.buffer.onBufferChange(({ type: kind }) => requestAnimationFrame(() => {
+      if (views.get(view.id) !== view) return
+      term.options.lineHeight = kind === 'alternate' ? 1 : READING
+      fit(view)
+    }))
     term.textarea.setAttribute('aria-label', '终端 ' + tabLabel(view) + '，按 Control 加反引号切换')
     const send = bytes => { if (!view.replaying && view.info.control === client) type(view, bytes) }
     term.onData(text => send(new TextEncoder().encode(text)))
@@ -447,13 +481,15 @@ export function createTerminals({ container, api, stream, context, linkProject, 
       const mark = sep < 0 ? data : data.slice(0, sep)
       const payload = sep < 0 ? '' : data.slice(sep + 1)
       if (mark === 'A') {
+        // A new prompt without a reported end, for example after an inner shell was left.
+        if (view.activeBlock) finishBlock(view, null)
         try { view.lastPromptMarker = term.registerMarker(0) } catch {}
       } else if (mark === 'L') {
-        view.pendingCmd = sanitizeText(payload)
+        view.pendingLine = reportedLine(payload, view.info.mark)
       } else if (mark === 'C') {
         startBlock(view)
       } else if (mark === 'D') {
-        finishBlock(view, Number(payload) || 0)
+        finishBlock(view, parseInt(payload, 10))
       }
       return true
     })
@@ -469,8 +505,8 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     term.attachCustomKeyEventHandler(event => {
       if (event.ctrlKey && !event.metaKey && !event.altKey && event.code === 'Backquote') return false
       if (event.type === 'keydown') {
-        // Cmd+F (mac) / Ctrl+F (linux/win): Otty inline search
-        if ((mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.altKey && !event.shiftKey && event.code === 'KeyF') {
+        // ⌘F on macOS, Ctrl+Shift+F elsewhere: plain Ctrl+F belongs to the shell and to programs such as vim.
+        if ((mac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey && !event.metaKey) && !event.altKey && event.code === 'KeyF') {
           event.preventDefault()
           toggleSearch(true)
           return false
@@ -512,12 +548,14 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   function readBlockOutput(view, block) {
     const buf = view.term.buffer.active
     const start = Math.max(0, (block.outputMarker?.line ?? block.promptMarker?.line ?? 0))
-    const end = Math.min(buf.length - 1, block.endMarker?.line ?? (buf.baseY + buf.cursorY))
+    const finished = block.endMarker && !block.endMarker.isDisposed
+    const end = Math.min(buf.length - 1, finished ? block.endMarker.line : buf.baseY + buf.cursorY)
     const lines = []
     for (let y = start; y <= end; y++) {
       const line = buf.getLine(y)
-      if (!line) continue
-      const text = line.translateToString(true)
+      // The next prompt is drawn where the output ended. Only what came before that point is output.
+      if (!line || (finished && y === end && !block.endColumn)) continue
+      const text = finished && y === end ? line.translateToString(true, 0, block.endColumn) : line.translateToString(true)
       if (line.isWrapped && lines.length) lines[lines.length - 1] += text
       else lines.push(text)
     }
@@ -530,11 +568,29 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     navigator.clipboard.writeText(text).catch(() => {})
   }
 
+  // R-23. Typing again what the shell reported, whole. The first two keys (end of line, then delete to
+  // the start) clear a half-typed line, which would otherwise become part of the command.
+  const canRun = (view, block) => !!block?.line && view.info.control === client && view.info.state === 'running' && !view.activeBlock
   function rerunBlock(view, block) {
-    if (!view || !block?.cmd) return
-    if (view.info.control !== client || view.info.state !== 'running' || view.activeBlock) return
-    type(view, new TextEncoder().encode(block.cmd + '\r'))
+    if (!view || !canRun(view, block)) return
+    const keys = text => type(view, new TextEncoder().encode(text))
+    keys('\x05\x15')
+    view.term.paste(block.line)
+    keys('\r')
+    view.term.scrollToBottom()
     view.term.focus()
+  }
+
+  const ownWorkspace = () => ({ workspace: context?.()?.workspace || null })
+  function blockRows(view, block) {
+    const rows = []
+    if (block.line) rows.push(['复制命令', () => copyUserText(block.line)])
+    rows.push(['复制输出', () => copyUserText(readBlockOutput(view, block))])
+    if (canRun(view, block)) rows.push(['重新运行', () => rerunBlock(view, block)])
+    if (block.promptMarker && !block.promptMarker.isDisposed) {
+      rows.push(['跳到命令开头', () => { view.term.scrollToLine(block.promptMarker.line); view.term.focus() }])
+    }
+    return rows
   }
 
   function openPaneContextMenu(view, event) {
@@ -549,43 +605,27 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     rows.push(['粘贴', async () => {
       try {
         const text = await navigator.clipboard.readText()
+        // Through the emulator, so that several pasted lines wait for Enter as they do with the keyboard.
         if (text && view.info.control === client && view.info.state === 'running') {
-          type(view, new TextEncoder().encode(text))
+          view.term.paste(text)
           view.term.focus()
         }
       } catch { /* clipboard unavailable */ }
     }])
     if (block) {
-      rows.push(null)
-      rows.push(['复制命令', () => copyUserText(block.cmd)])
-      rows.push(['复制输出', () => copyUserText(readBlockOutput(view, block))])
-      if (view.info.control === client && view.info.state === 'running' && !view.activeBlock) {
-        rows.push(['重新运行', () => rerunBlock(view, block)])
-      }
-      if (block.promptMarker && !block.promptMarker.isDisposed) {
-        rows.push(['跳到命令开头', () => { view.term.scrollToLine(block.promptMarker.line); view.term.focus() }])
-      }
+      rows.push(null, ...blockRows(view, block))
     }
     rows.push(null)
     rows.push(['查找…', () => toggleSearch(true)])
     rows.push(['清屏', () => clearActive()])
+    rows.push(['新建终端', () => open(ownWorkspace())])
     commandMenu(anchor, rows, 'start')
     setTimeout(() => anchor.remove(), 0)
   }
 
   function openBlockActions(trigger, view, block) {
     if (!view || !block) return
-    const items = [
-      ['复制命令', () => copyUserText(block.cmd)],
-      ['复制输出', () => copyUserText(readBlockOutput(view, block))]
-    ]
-    if (view.info.control === client && view.info.state === 'running' && !view.activeBlock) {
-      items.push(['重新运行', () => rerunBlock(view, block)])
-    }
-    if (block.promptMarker && !block.promptMarker.isDisposed) {
-      items.push(['跳到命令开头', () => { view.term.scrollToLine(block.promptMarker.line); view.term.focus() }])
-    }
-    commandMenu(trigger, items, 'end')
+    commandMenu(trigger, blockRows(view, block), 'end')
   }
 
   function jumpToSticky() {
@@ -608,11 +648,9 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   function openShellMenu() {
     const shells = info?.shells || []
     if (!shells.length) return
-    const ctx = context?.()
-    const ws = ctx?.workspace || null
     commandMenu(shellBtn, shells.map(s => [
       s.name + (s.path === (info?.shell || shells[0]?.path) ? '（默认）' : ''),
-      () => open({ shell: s.path, workspace: ws })
+      () => open({ shell: s.path, ...ownWorkspace() })
     ]), 'start')
   }
 
@@ -635,13 +673,19 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   function clearActive() {
     const view = views.get(selected)
     if (!view) return
+    const running = view.activeBlock
     view.term.clear()
-    view.blocks = []
-    view.activeBlock = null
+    for (const block of view.blocks) if (block !== running) block.deco?.dispose()
+    view.blocks = running ? [running] : []
     view.lastFinishedBlock = null
     view.selectedBlockId = null
-    if (view.info.control === client && view.info.state === 'running') {
-      type(view, new Uint8Array([12])) // Ctrl+L redraw prompt
+    if (running) {
+      // The command goes on. Its lines above are gone, so what follows starts here.
+      running.promptMarker = running.outputMarker = view.term.registerMarker(0)
+    } else {
+      view.lastPromptMarker = view.term.registerMarker(0)
+      // Ask the shell to draw its prompt again. Never type into a program that is running.
+      if (view.info.control === client && view.info.state === 'running') type(view, new Uint8Array([12]))
     }
     renderSticky(view)
     renderBar(view)
@@ -663,7 +707,18 @@ export function createTerminals({ container, api, stream, context, linkProject, 
       views.get(selected)?.term.focus()
     }
   }
-  function runSearch(dir = 0) {
+  // Wide characters take two columns, so a position in the text is not a column on the screen.
+  function columnsOf(line) {
+    const at = []
+    for (let x = 0; x < line.length; x++) {
+      const cell = line.getCell(x)
+      if (!cell || !cell.getWidth()) continue
+      for (let n = cell.getChars().length || 1; n > 0; n--) at.push(x)
+      at.next = x + cell.getWidth()
+    }
+    return at
+  }
+  function runSearch(dir = 0, from = -1) {
     const view = views.get(selected)
     const raw = searchInput.value
     searchMatches = []
@@ -673,15 +728,18 @@ export function createTerminals({ container, api, stream, context, linkProject, 
       view?.term.clearSelection()
       return
     }
-    const needle = caseSensitive ? raw : raw.toLocaleLowerCase()
+    // Folding one character at a time keeps the text as long as it was.
+    const fold = text => caseSensitive ? text : text.replace(/\p{Lu}/gu, c => { const low = c.toLowerCase(); return low.length === c.length ? low : c })
+    const needle = fold(raw)
     const buf = view.term.buffer.active
     for (let y = 0; y < buf.length; y++) {
-      const text = buf.getLine(y)?.translateToString(true) || ''
-      const hay = caseSensitive ? text : text.toLocaleLowerCase()
-      let at = 0
+      const line = buf.getLine(y), hay = fold(line?.translateToString(true) || '')
+      let at = 0, columns
       while ((at = hay.indexOf(needle, at)) >= 0) {
-        searchMatches.push({ line: y, col: at, len: raw.length })
-        at += Math.max(1, raw.length)
+        columns ??= columnsOf(line)
+        const first = columns[at] ?? at, last = columns[at + needle.length] ?? columns.next ?? at + needle.length
+        searchMatches.push({ line: y, col: first, len: Math.max(1, last - first) })
+        at += needle.length
         if (searchMatches.length >= 2000) break
       }
       if (searchMatches.length >= 2000) break
@@ -691,14 +749,12 @@ export function createTerminals({ container, api, stream, context, linkProject, 
       view.term.clearSelection()
       return
     }
-    searchIndex = dir < 0 ? searchMatches.length - 1 : 0
+    searchIndex = from < 0 ? (dir < 0 ? searchMatches.length - 1 : 0)
+      : (from + dir + searchMatches.length) % searchMatches.length
     focusSearchHit()
   }
-  function stepSearch(delta) {
-    if (!searchMatches.length) { runSearch(delta); return }
-    searchIndex = (searchIndex + delta + searchMatches.length) % searchMatches.length
-    focusSearchHit()
-  }
+  // Output may have arrived since the last look, so every step reads the screen again.
+  const stepSearch = delta => runSearch(delta, searchIndex)
   function focusSearchHit() {
     const view = views.get(selected), hit = searchMatches[searchIndex]
     if (!view || !hit) return
@@ -709,7 +765,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   searchInput.oninput = () => runSearch(0)
   searchInput.onkeydown = e => {
     if (e.isComposing) return
-    if (e.key === 'Escape') { e.preventDefault(); toggleSearch(false) }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleSearch(false) }
     else if (e.key === 'Enter') { e.preventDefault(); stepSearch(e.shiftKey ? -1 : 1) }
   }
 
@@ -758,8 +814,14 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     } else {
       stickyExit.hidden = true
     }
-    const dur = candidate.status === 'running' ? Date.now() - candidate.startedAt : candidate.durationMs
-    stickyDur.textContent = formatDuration(dur)
+    stickyDur.textContent = formatDuration(elapsedOf(candidate))
+  }
+
+  // A running command shows its time from the first full second, in step with the half-second redraw.
+  function elapsedOf(block) {
+    if (block.status !== 'running') return block.durationMs
+    const ms = block.startedAt === null ? 0 : Date.now() - block.startedAt
+    return ms < 1000 ? null : Math.floor(ms / 1000) * 1000
   }
 
   function renderBar(view) {
@@ -787,18 +849,14 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     blockNav.hidden = !validBlocks.length
     if (validBlocks.length) {
       const idx = validBlocks.findIndex(b => b.id === view.selectedBlockId)
-      blockCount.textContent = '命令 ' + (idx >= 0 ? idx + 1 : validBlocks.length) + '/' + validBlocks.length
+      blockAt.textContent = (idx >= 0 ? idx + 1 : validBlocks.length) + '/' + validBlocks.length
     }
     const latest = view.activeBlock || view.lastFinishedBlock
     if (latest) {
       outcomeBtn.hidden = false
       outcomeBtn.dataset.status = latest.status
-      const dur = latest.status === 'running' ? Date.now() - latest.startedAt : latest.durationMs
-      outcomeBtn.textContent = latest.status === 'running'
-        ? '运行中 ' + formatDuration(dur)
-        : latest.status === 'failed'
-          ? '✕ exit ' + latest.exitCode
-          : '✓ ' + formatDuration(dur)
+      const label = { running: '运行中', failed: '✕ exit ' + latest.exitCode, success: '✓', ended: '已结束' }[latest.status]
+      outcomeBtn.textContent = [label, latest.status === 'failed' ? '' : formatDuration(elapsedOf(latest))].filter(Boolean).join(' ')
     } else {
       outcomeBtn.hidden = true
     }
@@ -857,9 +915,10 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   const claim = (view, force) => api('terminal/claim', { client, id: view.id, force }).catch(fail)
 
   function select(id, focus = true) {
+    // Every change of any terminal selects the current one again. Only a real change ends a search.
+    if (selected !== id && !searchBar.hidden) toggleSearch(false)
     selected = id
     for (const view of views.values()) view.box.hidden = view.id !== id
-    if (!searchBar.hidden) toggleSearch(false)
     render()
     settle()
     const target = views.get(id)
@@ -870,6 +929,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     if (told && client) return
     if (readyPromise) return readyPromise
     readyPromise = (async () => {
+      await load()
       info = await api('terminal')
       assist = info.assist
       const ctx = context?.()
@@ -905,12 +965,10 @@ export function createTerminals({ container, api, stream, context, linkProject, 
         workspace,
         ...guess()
       })
+      if (options.shell && info) info.shell = options.shell
       for (let i = 0; !views.has(created.id) && i < 100; i++) await new Promise(done => setTimeout(done, 20))
-      if (views.has(created.id)) {
-        emitTabs()
-        onCreated?.(created)
-        select(created.id, true)
-      }
+      // The panel decides whether this project is still the one on screen.
+      if (views.has(created.id)) onCreated?.(created)
       return created
     } catch (e) {
       fail(e)

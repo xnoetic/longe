@@ -493,19 +493,57 @@ public sealed class SuggestionTests : IAsyncLifetime
         Assert.Equal("",await Ask(new string('x',9000)));
     }
 
+    private static string Reported(TerminalView view,string line)=>"\u001b]133;L;"+view.Mark+";"+line+"\u0007";
+
+    // S-45, R-23, D-42. The panel offers to run a command again, so the report has to be the exact line
+    // and has to come from the shell itself.
     [Fact]
-    public async Task D42_WorkspaceScopeAndOttyOsc7AndOsc133LHooksEmitCleanly()
+    public async Task R23_ZshReportsTheWholeTypedLineUnderAMarkThatProgramsCannotSee()
     {
-        var scoped=hub.Open(window.Client,hub.Shells.First(s=>s.Name=="zsh").Path,Path.Combine(home,"work"),100,30,"ws-alpha",fallbackHome:true);
-        Assert.Equal("ws-alpha",scoped.Workspace);
-        Assert.True(scoped.FallbackHome);
-        await TerminalWindow.Until(()=>window.Terminals.Any(t=>t.Id==scoped.Id && t.Workspace=="ws-alpha" && t.FallbackHome),"scoped state");
-        await TerminalWindow.Until(()=>window.Text(scoped.Id).Contains("\u001b]7;file://",StringComparison.Ordinal),"initial osc7",30);
-        window.Type(scoped.Id,"cd alpha-notes && echo osc-check\r");
-        await window.Sees(scoped.Id,"osc-check");
-        await TerminalWindow.Until(()=>
-            window.Text(scoped.Id).Contains("\u001b]133;L;cd alpha-notes && echo osc-check\u0007",StringComparison.Ordinal) &&
-            Regex.IsMatch(window.Text(scoped.Id),"\u001b\\]7;file://[^\u0007]*/alpha-notes\u0007"),"osc133L and updated osc7",30);
-        await hub.CloseAsync(scoped.Id);
+        var view=hub.Open(window.Client,hub.Shells.First(s=>s.Name=="zsh").Path,Path.Combine(home,"work"),100,30,"ws-alpha",fallbackHome:true);
+        Assert.Equal(("ws-alpha",true),(view.Workspace,view.FallbackHome));
+        Assert.Matches("^[0-9a-f]{32}$",view.Mark);
+        Assert.NotEqual(view.Mark,window.Terminals.First(t=>t.Id==id).Mark);
+        await TerminalWindow.Until(()=>window.Text(view.Id).Contains("\u001b]7;file:///",StringComparison.Ordinal),"first folder",30);
+        window.Type(view.Id,"cd alpha-notes && echo osc-$((40+2))\r");
+        await window.Sees(view.Id,"osc-42");
+        await TerminalWindow.Until(()=>window.Text(view.Id).Contains(Reported(view,"cd alpha-notes && echo osc-$((40+2))"),StringComparison.Ordinal) &&
+            Regex.IsMatch(window.Text(view.Id),"\u001b\\]7;file://[^\u0007]*/alpha-notes\u0007"),"line and new folder",30);
+        // Longer than any label, with characters the report has to carry unchanged.
+        var long_=new string('y',600);
+        window.Type(view.Id,"printf '%s\\n' 100%25 "+long_+" | wc -c\r");
+        await TerminalWindow.Until(()=>window.Text(view.Id).Contains(Reported(view,"printf '%25s\\n' 100%2525 "+long_+" | wc -c"),StringComparison.Ordinal),"long line",30);
+        window.Type(view.Id,"for n in 1 2; do\recho loop-$n\rdone\r");
+        await window.Sees(view.Id,"loop-2");
+        await TerminalWindow.Until(()=>window.Text(view.Id).Contains(Reported(view,"for n in 1 2; do%0Aecho loop-$n%0Adone"),StringComparison.Ordinal),"several lines",30);
+        window.Type(view.Id,"echo seen:$(env | grep -c LONGE_TERMINAL)\r");
+        await window.Sees(view.Id,"seen:0");
+        await hub.CloseAsync(view.Id);
+    }
+
+    // bash has no hook for the typed line. $BASH_COMMAND alone would report `cd alpha-notes` here.
+    [Fact]
+    public async Task R23_BashReportsTheTypedLineOrNothing()
+    {
+        File.WriteAllText(Path.Combine(home,".bashrc"),"PS1='$ '\nHISTCONTROL=ignoreboth\nHISTFILE=\"$HOME/bash_history\"\n");
+        File.WriteAllText(Path.Combine(home,"bash_history"),"echo from-last-time\n");
+        var view=hub.Open(window.Client,hub.Shells.First(s=>s.Name=="bash").Path,Path.Combine(home,"work"),100,30);
+        await TerminalWindow.Until(()=>window.Text(view.Id).Contains("\u001b]133;A\u0007",StringComparison.Ordinal),"first prompt",30);
+        // Not recorded by bash, so the newest entry is another command. It must not be reported.
+        window.Type(view.Id," echo quiet-$((1+1))\r");
+        await window.Sees(view.Id,"quiet-2");
+        window.Type(view.Id,"cd alpha-notes && echo whole-$((1+2))\r");
+        await window.Sees(view.Id,"whole-3");
+        await TerminalWindow.Until(()=>window.Text(view.Id).Contains(Reported(view,"cd alpha-notes && echo whole-$((1+2))"),StringComparison.Ordinal),"typed line",30);
+        // What the hooks run between two commands must not disturb what the second one reads.
+        window.Type(view.Id,"[[ abc =~ (b) ]]\r");
+        window.Type(view.Id,"echo kept:${BASH_REMATCH[1]} status:$?\r");
+        await window.Sees(view.Id,"kept:b status:0");
+        window.Type(view.Id,"echo seen:$(env | grep -c LONGE_TERMINAL)\r");
+        await window.Sees(view.Id,"seen:0");
+        Assert.DoesNotContain("from-last-time",window.Text(view.Id));
+        Assert.DoesNotContain(";L;"+view.Mark+"; echo quiet",window.Text(view.Id));
+        Assert.Equal(4,Regex.Count(window.Text(view.Id),"\u001b\\]133;L;"));
+        await hub.CloseAsync(view.Id);
     }
 }

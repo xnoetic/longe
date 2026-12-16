@@ -5,15 +5,19 @@ status --is-interactive; or return 0
 test -t 1; or return 0
 set -q LONGE_TERMINAL_DIR; or return 0
 set -gu LONGE_TERMINAL_DIR $LONGE_TERMINAL_DIR
+set -gu LONGE_TERMINAL_MARK $LONGE_TERMINAL_MARK
 
 function __longe_fish_prompt_start --on-event fish_prompt
-    set -l cwd (string replace -a '%' '%25' -- "$PWD" | string replace -a ' ' '%20')
-    printf '\e]7;file://%s\a\e]133;A\a' "$cwd"
+    printf '\e]7;file://%s\a\e]133;A\a' (string escape --style=url -- "$PWD")
 end
 
 function __longe_fish_command_start --on-event fish_preexec
-    set -l cmd (string sub -l 240 -- (string replace -ra '[\r\n\e\a]+' ' ' -- "$argv[1]"))
-    printf '\e]133;B\a\e]133;L;%s\a\e]133;C\a' "$cmd"
+    printf '\e]133;B\a'
+    # A line too long to report whole is not reported at all. It must never be run again cut short.
+    if test (string length -- "$argv[1]") -le 4096
+        printf '\e]133;L;%s;%s\a' "$LONGE_TERMINAL_MARK" (string escape --style=url -- "$argv[1]")
+    end
+    printf '\e]133;C\a'
 end
 
 function __longe_fish_command_end --on-event fish_postexec

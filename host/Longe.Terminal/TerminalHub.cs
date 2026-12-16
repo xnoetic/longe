@@ -8,8 +8,10 @@ public sealed class TerminalError(string code) : Exception(code)
     public string Code { get; }=code;
 }
 
+/// <param name="Mark">R-23. The shell's own scripts put this in front of the typed line they report. Program
+/// output cannot know it, so a window never offers to run text that a program merely printed.</param>
 public sealed record TerminalView(string Id,string Shell,string Folder,int Cols,int Rows,string State,int? ExitCode,
-    string? Control,string? Workspace=null,bool FallbackHome=false);
+    string? Control,string? Workspace=null,bool FallbackHome=false,string? Mark=null);
 /// <summary>R-23. What every window shows about suggestions. The model part is null until the user turns it on.</summary>
 public sealed record AssistView(bool History,bool Completion,string? Label,string? Destination,string? Issue);
 public sealed record TerminalFrame(string Kind,string? Client=null,IReadOnlyList<TerminalView>? Terminals=null,
@@ -90,13 +92,14 @@ public sealed class TerminalHub : IAsyncDisposable
             var id=Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
             var own=Path.Combine(root,id[..8]);
             Directory.CreateDirectory(own,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var mark=ShellCatalog.Reports(choice) ? Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) : null;
             var entry=new Entry
             {
                 Id=id,Own=own,IdleSince=clock.GetTimestamp(),
-                View=new(id,choice.Name,folder,cols,rows,"running",null,client,scope,fallbackHome)
+                View=new(id,choice.Name,folder,cols,rows,"running",null,client,scope,fallbackHome,mark)
             };
             WriteSources(entry);
-            var (args,extra)=ShellCatalog.Launch(choice,Path.Combine(root,"scripts"),own,Inherited);
+            var (args,extra)=ShellCatalog.Launch(choice,Path.Combine(root,"scripts"),own,mark,Inherited);
             var env=ShellCatalog.Environments(Inherited);
             foreach (var (key,value) in extra) env[key]=value;
             env["PWD"]=folder;

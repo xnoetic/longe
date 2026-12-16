@@ -109,6 +109,7 @@ export function createRightPanel({
   let tabSig = ''
   let lastScope = '__chat__'
   let placing = false
+  let opening = false
 
   try { width = Number(localStorage.getItem(WIDTH_KEY)) || 0 } catch { /* Window only. */ }
 
@@ -225,10 +226,11 @@ export function createRightPanel({
           return
         }
       }
-      if (!terminals) return
-      const created = await terminals.open({ shell: options.shell, workspace: ws === '__chat__' ? null : ws })
-      if (!created) return
-      activateCreatedTerminal(created)
+      // A second press while the first shell is still starting would leave two of them.
+      if (!terminals || opening) return
+      opening = true
+      try { await terminals.open({ shell: options.shell, workspace: ws === '__chat__' ? null : ws }) }
+      finally { opening = false }
       return
     }
     if (!['files', 'info', 'results'].includes(kind)) return
@@ -259,7 +261,7 @@ export function createRightPanel({
       await terminals.close(tab.terminalId)
     }
     const next = activeTab(b)
-    if (next?.kind === 'terminal') terminals?.select(next.terminalId, true)
+    if (next?.kind === 'terminal' && b === bucketFor()) terminals?.select(next.terminalId, true)
   }
 
   async function closeOtherTabs(keepId) {
@@ -467,7 +469,8 @@ export function createRightPanel({
       tree.bound = !!ctx?.bound
       tree.readOnly = !!ctx?.readOnly
       loadTree()
-    } else {
+    } else if (!filesBodyEl.childElementCount) {
+      // S-50. A running task reports often. It must not redraw the list under the owner's hands.
       renderFiles()
     }
   }
@@ -708,9 +711,23 @@ export function createRightPanel({
     r.append(node('span', k), node('span', v ?? '未记录'))
     return r
   }
-  function renderInfo() {
+  // A running task reports often. Keep the place and the focus, and leave an unchanged pane alone.
+  const drawn = new Map()
+  function refresh(pane, data, build) {
+    const session = summary?.session || '', text = JSON.stringify(data ?? null), last = drawn.get(pane)
+    const same = last?.session === session
+    if (same && last.text === text) return
+    const top = same ? pane.firstElementChild?.scrollTop || 0 : 0
+    const held = same && pane.contains(document.activeElement) ? document.activeElement.textContent : null
+    drawn.set(pane, { session, text })
+    build(data)
+    pane.firstElementChild.scrollTop = top
+    if (held) [...pane.querySelectorAll('button')].find(b => b.textContent === held)?.focus({ preventScroll: true })
+  }
+  const renderInfo = () => refresh(infoPane, summary?.info, drawInfo)
+  const renderResults = () => refresh(resultsPane, summary?.results, drawResults)
+  function drawInfo(data) {
     const scroll = node('div', null, 'rpScroll')
-    const data = summary?.info
     if (!data) {
       const empty = node('div', null, 'rpFileEmpty')
       empty.append(node('p', '当前会话尚无详情记录。'))
@@ -747,9 +764,8 @@ export function createRightPanel({
     infoPane.replaceChildren(scroll)
   }
 
-  function renderResults() {
+  function drawResults(data) {
     const scroll = node('div', null, 'rpScroll')
-    const data = summary?.results
     if (data?.plans?.length) {
       const sec = node('section', null, 'rpSection')
       sec.append(node('h3', '计划'), ...data.plans.map(p =>
@@ -836,7 +852,7 @@ export function createRightPanel({
           e.preventDefault()
           commandMenu(selectBtn, [
             ['关闭标签', () => closeTab(id)],
-            ['关闭其他标签', () => closeOtherTabs(id), { disabled: b.tabs.length <= 1 }],
+            ['关闭其他标签', () => closeOtherTabs(id), { disabled: bucketFor().tabs.length <= 1 }],
             ['关闭全部标签', () => closeAllTabs()]
           ], 'start')
         }
@@ -922,7 +938,7 @@ export function createRightPanel({
       else openKind('terminal')
       return
     }
-    if (e.key === 'Escape' && maximized && !document.querySelector(':popover-open')) {
+    if (e.key === 'Escape' && maximized && !e.defaultPrevented && !document.querySelector(':popover-open')) {
       e.preventDefault()
       maximized = false
       place()
