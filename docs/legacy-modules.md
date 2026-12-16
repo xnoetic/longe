@@ -31,6 +31,7 @@
 | ExternalAgents、agent-codex、agent-claude、agent-acp，Subprocess(.Local)、Http、Sandbox、Fs、Shell，以及作为编译依赖整包迁入的 Core.Contracts | M5 本机执行者 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。会话描述与审批桥仍说旧契约 |
 | 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles，bazi-chart、bazi-analysis、ziwei-chart 的计算服务 | M6 命理 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | 会议：Meeting.Contracts，longe-plugin-meeting 的投影折叠与状态插件 | M6 会议 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
+| 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm | M6 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 
 ### 还要搬
 
@@ -40,7 +41,7 @@
 | PluginPackages 的 PackageAdmission、PackageAdmission.Abi | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 清单准入、依赖和 ABI 判定，交给现有单一写入者。不取旧安装器的补丁、模板和 profile |
 | PluginRegistry、PluginPublishing.Local | M4 | 同上第 4 步 | 签名、清单、暂存和版本检查。先拆掉对旧账号的引用 |
 | longe-plugin-external-agents 的 CLI 通用适配、执行者注册表和审批桥 | M5 | 构建顺序、同上第 5 步、D-40 | 绑定旧 Agent 会话与审批服务，要按新工作台的执行者接口重接后再迁。「每个提供方自动成为子 Agent」不随之搬 |
-| 写作：Novel.Core、Novel.Context、Novel.Production(.Local)、Novel.Review(.Local)、Novel.Export(.Local)、Novel.Tools、Novel.Web，对应的 novel 插件，client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 领域实现与测试。client-mode-writing 只取视图，不取模式注册 |
+| 写作：Novel.Tools、Novel.Web、novel-web、client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 工具要经应用契约重新暴露；client-mode-writing 只取视图，不取模式注册 |
 | 会议：会议主持的七个工具、meeting-web、client-meeting | M6 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权。工具要经应用契约重新暴露 |
 | 远征：Expedition.Definitions、Expedition.Logbook、Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M6 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
 | 命理：metaphysics-web、四个 client-expedition-metaphysics-*；八字、紫微的 Agent 工具与模型解释 | M6 | 同上 | 计算、保存档案和请求外部解释分开授权。工具与解释要经应用契约重新暴露，不走旧工具注册表和旧模型客户端 |

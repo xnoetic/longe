@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Cordis/Cordis.csproj" />
+    <ProjectReference Include="../../src/Longe.Core.Contracts/Longe.Core.Contracts.csproj" />
+    <ProjectReference Include="../../src/Longe.Novel.Core/Longe.Novel.Core.csproj" />
+    <ProjectReference Include="../../src/Longe.LocalStorage/Longe.LocalStorage.csproj" />
+    <ProjectReference Include="../../extensions/longe-plugin-novel-core/longe-plugin-novel-core.csproj" />
+  </ItemGroup>
+
+</Project>

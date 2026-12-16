@@ -1,0 +1,26 @@
+{
+  "packageId": "dev.longe.plugin.novel-review",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-novel-review.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "requires": [
+    {
+      "packageId": "dev.longe.plugin.novel-core",
+      "versionRange": "^0.1.0"
+    }
+  ],
+  "catalog": [
+    {
+      "autoMount": false,
+      "name": "dev.longe.plugin.novel-review.review",
+      "type": "LongePlugins.NovelReview.NovelReviewEntry",
+      "configType": "Longe.Novel.Review.Local.NovelReviewOptions",
+      "description": "ChangeSet 影响账本、连续性编辑、证据审校与受控修订（#1050/#1051）：审校消费固定快照真实正文、证据必须可定位；Synchronized 只凭真实审校报告+新证据清账；修订应用不自动清账且 Major 关卡只由作者放行"
+    }
+  ]
+}

@@ -78,6 +78,36 @@
       "tests": {
         "Longe.Meeting.Tests": 13
       }
+    },
+    "novel": {
+      "title": "M6 写作的作品库、上下文、生产、审校与导出",
+      "milestone": "M6",
+      "projects": [
+        "Longe.Novel.Core",
+        "Longe.Novel.Context",
+        "Longe.Novel.Production",
+        "Longe.Novel.Production.Local",
+        "Longe.Novel.Review",
+        "Longe.Novel.Review.Local",
+        "Longe.Novel.Export",
+        "Longe.Novel.Export.Local",
+        "longe-plugin-novel-core",
+        "longe-plugin-novel-context",
+        "longe-plugin-novel-production",
+        "longe-plugin-novel-review",
+        "longe-plugin-novel-export",
+        "Longe.Llm",
+        "Longe.Attachment",
+        "Longe.Credentials",
+        "Longe.Storage.Gc.Contracts"
+      ],
+      "tests": {
+        "Longe.Novel.Core.Tests": 83,
+        "Longe.Novel.Context.Tests": 69,
+        "Longe.Novel.Production.Tests": 348,
+        "Longe.Novel.Review.Tests": 128,
+        "Longe.Novel.Export.Tests": 50
+      }
     }
   },
   "files": {
@@ -307,6 +337,105 @@
     "extensions/longe-plugin-metaphysics-profiles/longe-plugin.json": {
       "upstream": "8dedfc0b7711e79e92ed520e332febd09d0edda968aadf0457ad598a32343d29"
     },
+    "extensions/longe-plugin-novel-context/BiographyProjectionService.cs": {
+      "upstream": "5d9e397b95b80392e741b17c5cbfaa7e4d1ced70628249cf59ed6e33844c8497"
+    },
+    "extensions/longe-plugin-novel-context/LlmBiographyExtractor.cs": {
+      "upstream": "144b243da705085769cc874de450ee181525900b3b645433ad43b681835dc9a9"
+    },
+    "extensions/longe-plugin-novel-context/NovelContextCompiler.cs": {
+      "upstream": "ab0741a055131b162ea5b4695330b719f17d903e79af5f1e28dfabc9a51130cf"
+    },
+    "extensions/longe-plugin-novel-context/NovelContextOptions.cs": {
+      "upstream": "ddd6288c8a7b78e32179fbdf36511d174cf1ca792b863f69291b9b4a6ad6598c"
+    },
+    "extensions/longe-plugin-novel-context/NovelContextPlugin.cs": {
+      "upstream": "78762d8076d39a03ed9462b76b396f8d882aa8b4a0911518093696cfee353520"
+    },
+    "extensions/longe-plugin-novel-context/NovelProjectionDefinition.cs": {
+      "upstream": "5a5a8810fed3b7d6f157839ea4a9c99231b8bdad8ca4ab2d5221301424ef828b"
+    },
+    "extensions/longe-plugin-novel-context/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-context/longe-plugin-novel-context.csproj": {
+      "upstream": "558a16906194fa1a9d7f53818629ccb798f1715219eab757694458991db74636"
+    },
+    "extensions/longe-plugin-novel-context/longe-plugin.json": {
+      "upstream": "b5084e3f85f5964b5282a2748424801831e65027a9e37ea57012f38bc2886471"
+    },
+    "extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs": {
+      "upstream": "2629193347367788562c628228f3064a2b0eefe68e5179133cff7ffcad267d08"
+    },
+    "extensions/longe-plugin-novel-core/LocalNovelStore.Books.cs": {
+      "upstream": "877e8a1a54bd5cce3b572a8033c8b526947ea004718d8e656bc24fa54f34ab3e"
+    },
+    "extensions/longe-plugin-novel-core/LocalNovelStore.Commits.cs": {
+      "upstream": "5c93d837677a04f333f9f5f20b28b97de810a585001e7ed9cfd09ca52f78cffd"
+    },
+    "extensions/longe-plugin-novel-core/LocalNovelStore.cs": {
+      "upstream": "5468c34b375fc75ad40e903a4753002e7ef2e0e2a286fa93544a3c61a80bf874"
+    },
+    "extensions/longe-plugin-novel-core/NovelCorePlugin.cs": {
+      "upstream": "5c19cc6110ed8616d0641e117a63915f274f5e970cdc78b874e9acdb585d0ca2",
+      "reason": "作品根目录不读旧 Boot 的 ProfileContext/BootPaths，只取显式配置，缺省时按原文档的环境变量回退；接入新宿主时由宿主传入根目录",
+      "local": "0aa2c1a31206a9f3723024437cdf1fb2ac1f26699fd37102ee5feb212a2b2014"
+    },
+    "extensions/longe-plugin-novel-core/NovelFileFormat.cs": {
+      "upstream": "63c7e59c92d1f5659f34a368b8f4bf5aed31ecd818a551c697d51bf140d15c75"
+    },
+    "extensions/longe-plugin-novel-core/NovelStoreTestHooks.cs": {
+      "upstream": "24ec1fb24cfa8388ca3104b59b6a5f0af23196a2ff4a340498728db20699aecf"
+    },
+    "extensions/longe-plugin-novel-core/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-core/longe-plugin-novel-core.csproj": {
+      "upstream": "8f652dc022f147d53343666d3f5d0d488a5a6d458522eb6727d1054400deb2c7",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "35fe7aa3dd847537b5b2eb4dee90d37ea55beaf6e1ae44563229dcbbc3b7fcfb"
+    },
+    "extensions/longe-plugin-novel-core/longe-plugin.json": {
+      "upstream": "52bd341e79e8e0ad9fa1eda99e216967dd09870d817b265ed053af0c6ca1ba1c"
+    },
+    "extensions/longe-plugin-novel-export/NovelExportEntry.cs": {
+      "upstream": "74c4488658b4fb1b64266531b7670275a8f59dac1a8d2481de39c0a95348f72d"
+    },
+    "extensions/longe-plugin-novel-export/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-export/longe-plugin-novel-export.csproj": {
+      "upstream": "612fa4c152bb8ff9be45ea424a6b76535ccbb9c98d0f52662bf16958e9e698c6",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "dd43ff219f689b170a2ab17e5cf303a0b9c1aaa227c9e350e506d325019c28d9"
+    },
+    "extensions/longe-plugin-novel-export/longe-plugin.json": {
+      "upstream": "b90eb9b739144bd381f3b4056f74f7775f1982696afda69da54575af71236642"
+    },
+    "extensions/longe-plugin-novel-production/NovelProductionEntry.cs": {
+      "upstream": "1bc47c67d83a6892e1a342ee821e9c3a46fcde30f583324481abdecfe8cd976d"
+    },
+    "extensions/longe-plugin-novel-production/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-production/longe-plugin-novel-production.csproj": {
+      "upstream": "116afe685fbfa8a24171c6c90eec87b5d962431f4e90633ffb6521549293f92d"
+    },
+    "extensions/longe-plugin-novel-production/longe-plugin.json": {
+      "upstream": "c48a9525664534c93fd0914c402f4eb2394980c3c0b6b0db25b5377dece49326"
+    },
+    "extensions/longe-plugin-novel-review/NovelReviewEntry.cs": {
+      "upstream": "5ce0d7cb8bcd208a58a012462bca1a44c98bd4eb7ad458c25125bfc7ad93e4b6"
+    },
+    "extensions/longe-plugin-novel-review/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-review/longe-plugin-novel-review.csproj": {
+      "upstream": "e0321572866ccc95579500beee7e24dd2d3ff29ca44039aedd5f204e847b04f2"
+    },
+    "extensions/longe-plugin-novel-review/longe-plugin.json": {
+      "upstream": "35c0f1e4a0176f6b279bc0b59dbf7c7b1befe737d61996d2ad0529196a8acc40"
+    },
     "extensions/longe-plugin-ziwei-chart/ZiweiChartPlugin.cs": {
       "upstream": "5d4412a6117c5e69c82b9a2690f714085f5a72fcf8940e449f9564c38eda76af"
     },
@@ -325,6 +454,33 @@
       "upstream": "71548f7e2625870b262b46183f4ccf72c9d2086b09e911630f463ec1f556f2f6",
       "reason": "目录只保留计算服务，删去未迁入的 Agent 工具插件条目",
       "local": "41566ff44deb2dd8e92837bb71ef6fec72a10f7b65bdb59144d67f8d1a47b834"
+    },
+    "src/Longe.Attachment/AttachmentTypes.cs": {
+      "upstream": "2996c3815cdce81836e5886688a7cfb64fc4e0ca319cd022010c02a82c3aec5d"
+    },
+    "src/Longe.Attachment/FileAttachmentTypes.cs": {
+      "upstream": "0d8dac4497def4e52a798520014bb18305f3d02129d6db537ccc9fd9d072bbce"
+    },
+    "src/Longe.Attachment/IAttachmentStore.cs": {
+      "upstream": "cc964427145cb76901cffa5a2f9c59c228602e8d00c955faf21010b1d65557d4"
+    },
+    "src/Longe.Attachment/ImageNormalizationPolicy.cs": {
+      "upstream": "ea159b7a0b84e7ad9a8a195dd1a13ff0302219a2474edf10114d1550c0c571a5"
+    },
+    "src/Longe.Attachment/ImageRequestTarget.cs": {
+      "upstream": "50db3e056b7648d39f1f14ec1c32e889d724dd7d220dfe6be6542c48fd3145f4"
+    },
+    "src/Longe.Attachment/ImageSizing.cs": {
+      "upstream": "169a71e8f90bac907d0bd9d4eda33a2ffdb90ec15e6167fd2e300de167ca709a"
+    },
+    "src/Longe.Attachment/Longe.Attachment.csproj": {
+      "upstream": "38a5259bc602bcae061398796dd613f945cc6fab9afe664b4961b1bf4f95dab3"
+    },
+    "src/Longe.Attachment/PromptContent.cs": {
+      "upstream": "7d36bc7b40ab7da6c2b15933dd653b9a821bfa448cf92d2b3d891d5b50f0d97f"
+    },
+    "src/Longe.Attachment/ReceivedMediaAdmission.cs": {
+      "upstream": "10a99f2e164981cbe1b00b7bda2bbefd063f949fe506f985ca6c118bb759be53"
     },
     "src/Longe.Core.Contracts/AgentDefaultModel.cs": {
       "upstream": "4c43bbdcb28a0adc832c999cf9ee0da4ab12eff96915a770c29b0abaa7d332bc"
@@ -641,6 +797,27 @@
     "src/Longe.Core.Session/SessionEventLog.cs": {
       "upstream": "a67fd92c876fa3440fb0d2585ac3b9977a670797ba3ef7cb8368f93f87cc2422"
     },
+    "src/Longe.Credentials/CredentialKey.cs": {
+      "upstream": "e585b7d97848865deb570303fb16bed644b04565938521428f8be15986cae4c8"
+    },
+    "src/Longe.Credentials/CredentialRecord.cs": {
+      "upstream": "ee855d82e18a1590ecd5ff22a1ffa562e321b7960071b9c079352699a08a2506"
+    },
+    "src/Longe.Credentials/CredentialRecordJson.cs": {
+      "upstream": "197d8b5df8b116402d4e5ab38fe0efb09a9b1a20c23b2ec67fda4d200a4f584a"
+    },
+    "src/Longe.Credentials/CredentialSealing.cs": {
+      "upstream": "b8d647bfabf13a8cf5b781fb08ea1905c121c9f55872745c2c2b1cf19618de13"
+    },
+    "src/Longe.Credentials/CredentialTypes.cs": {
+      "upstream": "550d3d51a8b4548e06bec9869b1f1d40237a1aaad6690f8742401b83832b4d45"
+    },
+    "src/Longe.Credentials/ICredentials.cs": {
+      "upstream": "a016f1917b0a08ab9296e7868d7c50e4b9d4deb4393d75be2b7b096fa5a7aebd"
+    },
+    "src/Longe.Credentials/Longe.Credentials.csproj": {
+      "upstream": "ad0675406603046ef3a6f3e5b45cacf800924ba5c059e865534c97ca96411501"
+    },
     "src/Longe.DurableTasks/DurableTaskErrors.cs": {
       "upstream": "3bbd88f984b3c867ef6b4cce4f2ff7fbc8fc2f6bfb76141d96a6c7fe2958615a"
     },
@@ -707,6 +884,123 @@
     "src/Longe.Http/WebFetchTransport.cs": {
       "upstream": "9578b1ba13cc9235f50cf29011362aabf0531d329be2ebb58e8e85bc5665038f"
     },
+    "src/Longe.Llm/FileRequestText.cs": {
+      "upstream": "e8c9b74a12cd83eea16dd884d49ba2ec38f2d2c8053f1c3f2adb0fa869f9d0c3"
+    },
+    "src/Longe.Llm/IInferenceTokenSource.cs": {
+      "upstream": "4a98a0f6e7f5b7ec89a593320fedf42be5dea79fa1879f55d20265f815fff2bb"
+    },
+    "src/Longe.Llm/ILlmClient.cs": {
+      "upstream": "2529f6beec0847dbdfcca2180a4ab04ea725ae904f75bdd1bb8b7acee20e5231"
+    },
+    "src/Longe.Llm/ILlmClientDecorator.cs": {
+      "upstream": "de8bd84fb30553668131c02804d30c9380113ded2654da323da7533d6dceb897"
+    },
+    "src/Longe.Llm/ILlmModelCatalog.cs": {
+      "upstream": "80f85d390628535a57319935dc368acf3cd33b21ea3b7515270be8529be34e92"
+    },
+    "src/Longe.Llm/ILlmProviderDirectory.cs": {
+      "upstream": "16f672fa3dcf1b311957c7b784e9795437785c718e08e6ffb1ed4cd1a6ccd955"
+    },
+    "src/Longe.Llm/ILlmRouteDirectory.cs": {
+      "upstream": "9e255457789c4d699e040d88a9c8e3aa76ec1a7c2c344898bb4d5c7eb8d7a053"
+    },
+    "src/Longe.Llm/ImageOffload.cs": {
+      "upstream": "4d7cc25581ebf623b52c4a5395c98e78dd1bb022fb9eed441726aa924fe47571"
+    },
+    "src/Longe.Llm/ImageRequestText.cs": {
+      "upstream": "44460494cbd84ee8afe1d6349bbbefb2c8663dc4cbcc09f140c6ccddb2224954"
+    },
+    "src/Longe.Llm/LlmAttribution.cs": {
+      "upstream": "d5805a73b5092dc1750c29239f13dd90f529057b1e9fc2584936fcd390444095"
+    },
+    "src/Longe.Llm/LlmCallConfig.cs": {
+      "upstream": "9593e9506b483bfcdb12cbede13027ce2f901d5093461fbd0550a6ffc5501bd6"
+    },
+    "src/Longe.Llm/LlmCompat.cs": {
+      "upstream": "02181e31920589594cfdb98c21811e44422c5b12fe1a32f4c5f3c109e401594c"
+    },
+    "src/Longe.Llm/LlmContentProperties.cs": {
+      "upstream": "f7f23b46ee1c3a7e0f217580c1e3b1e745711c5892ee41d67e5186dcdf4ad462"
+    },
+    "src/Longe.Llm/LlmEndpoints.cs": {
+      "upstream": "6bd391f506c59c0a69067e73fee3b446a0e4e0965869fdb04d5ef8ddafef84d9"
+    },
+    "src/Longe.Llm/LlmEvents.cs": {
+      "upstream": "66f00dbb5b93f5732ce0370bd7cc62c059c48c2c299ea28948c7c52187b61c7a"
+    },
+    "src/Longe.Llm/LlmException.cs": {
+      "upstream": "d348ddecf5e634742d6998719e419f8b8d4bf1cf26ac626932e99864d32c30c1"
+    },
+    "src/Longe.Llm/LlmFrozenRequestPolicy.cs": {
+      "upstream": "54096bbcb98f48caa513584673576144ecd1f4434e145199ed74344df18c69de"
+    },
+    "src/Longe.Llm/LlmImageRequestPricing.cs": {
+      "upstream": "f828e633f6ba4c66ecea5c8a536db205aa960730e648e8aae307359f97ab09f5"
+    },
+    "src/Longe.Llm/LlmInputCapabilities.cs": {
+      "upstream": "d54665a454f4fca83a5e904df4707f898efc3e4fdb45f9e3075ccfcba1d2def6"
+    },
+    "src/Longe.Llm/LlmModelDiscoveryException.cs": {
+      "upstream": "71248e3957c8496b848421c9041ebef1779729aa7c68038f57401a739e6c67ac"
+    },
+    "src/Longe.Llm/LlmPreparedRequest.cs": {
+      "upstream": "bd0e12823ffe871a6a941806b231674d5047d3c119f63fa69637ae10c077f05b"
+    },
+    "src/Longe.Llm/LlmReplayCapture.cs": {
+      "upstream": "1210943f330c20b70a56028fc8db28d5d5266fd178e47fc5c9ef2aa9c9c6e525"
+    },
+    "src/Longe.Llm/LlmRequestImageContent.cs": {
+      "upstream": "e7d11556845ca06b84764a4739b81ca4115a23cc0fff3f49b5d337df82cca9af"
+    },
+    "src/Longe.Llm/LlmResponseAggregation.cs": {
+      "upstream": "2ea526046a70a347b8cece1fa5cd5dec4c7e92b1d82bb3c08ce355aa3979bd83"
+    },
+    "src/Longe.Llm/LlmStreamRequest.cs": {
+      "upstream": "9cf6c020aa670382b8d469c295731f44663028c05d8c2e833127d9773ba5ab43"
+    },
+    "src/Longe.Llm/LlmToolImageAdmission.cs": {
+      "upstream": "f2bbc0696d979ecc41378550da6937e7de1c50330b857fac83e35a87cd18223e"
+    },
+    "src/Longe.Llm/LlmToolResultContent.cs": {
+      "upstream": "7193df671740f6e22a1ed27349c52099cd49eb05cf2f6a37cd27a4a67c4da2c5"
+    },
+    "src/Longe.Llm/LlmToolUpdateProjection.cs": {
+      "upstream": "e60c72f83dc1aa401a9032105f01e0d814130ede33782c7686df2e452eb07c09"
+    },
+    "src/Longe.Llm/LlmVirtualRoutes.cs": {
+      "upstream": "250267182b8639dc3c3e481e9aa02f7e285a5e1625a99392424af33d301c55e3"
+    },
+    "src/Longe.Llm/LlmWire.cs": {
+      "upstream": "e21379709080d1045dc297a2c279c569f16e908e4259f7c42f9acea8c62b105e"
+    },
+    "src/Longe.Llm/Longe.Llm.csproj": {
+      "upstream": "f73027636248d4b757f98ccc0fa8e0669f7ceb0337111595023b4bd73022d841"
+    },
+    "src/Longe.Llm/ModelDescriptor.cs": {
+      "upstream": "d506f7d46644e2650b6222c1816fce79c12b68466e323d2f6d09bef28669a69a"
+    },
+    "src/Longe.Llm/ProviderTemplate.cs": {
+      "upstream": "732a2e675a35b574cbae2a50b22dea7e2c29fb76a42d9b660c0bffdad199c65d"
+    },
+    "src/Longe.Llm/ProviderTemplateJson.cs": {
+      "upstream": "d9e39b0e78281a8a4cec2b9850e925ec0959252ff2ff4d6e70e4ea99dedaa47e"
+    },
+    "src/Longe.Llm/ReasoningEffortNames.cs": {
+      "upstream": "5229b0133ddca8fdd84a1498c5843873f2a78182cba650cac1b54155828b41ae"
+    },
+    "src/Longe.Llm/ReplayLlm.cs": {
+      "upstream": "b504290f9b8623c84c9c0ba1830be9bf41cab81702f145b2fe3df5df44d0b43c"
+    },
+    "src/Longe.Llm/Sse/SseParser.cs": {
+      "upstream": "9cf9957796aca402cc4fbfc4e85fe0488dd2100431b1a004ae1afd0bc0a6ebfe"
+    },
+    "src/Longe.Llm/StreamedToolCall.cs": {
+      "upstream": "92b9fe15cd839749049a9faab69b25216f802e1baf63d14bd6232d454c0b365c"
+    },
+    "src/Longe.Llm/ToolCallDeltaContent.cs": {
+      "upstream": "d88007f33dc1a2ce36be40ebdb9b0dbc9a5b15671ece4d5bceeb6480c32313e5"
+    },
     "src/Longe.Meeting.Contracts/Longe.Meeting.Contracts.csproj": {
       "upstream": "dd54466ec971735f18a7013c19dd2334a8d0f28d994bd9e9a03272be1d1b9469"
     },
@@ -736,6 +1030,169 @@
     },
     "src/Longe.Metaphysics.Contracts/Services.cs": {
       "upstream": "3e6a8c35341d84725ec999e0289dabe1b04f68bab6e3443b46365ccffbc569b6"
+    },
+    "src/Longe.Novel.Context/Longe.Novel.Context.csproj": {
+      "upstream": "68e6a41962321b91ee641f95f3b76d18c19ad25cac5a618d48d1bb635dea84a7"
+    },
+    "src/Longe.Novel.Context/NovelContext.cs": {
+      "upstream": "96e760884eef8c26899ae96e77c99157b1e75501e952449b2b2684869deca63c"
+    },
+    "src/Longe.Novel.Context/NovelContextStyleSections.cs": {
+      "upstream": "8b4019e8fae407e816f5be52d5d653ee2aa7e08063b816316595aaae096f041c"
+    },
+    "src/Longe.Novel.Context/NovelProjection.cs": {
+      "upstream": "e573537f05e525777715e349ccde454aec7462f25af24c5e6c020ac55978d2e0"
+    },
+    "src/Longe.Novel.Core/INovelMaintenanceService.cs": {
+      "upstream": "b298e85ea938aca10833d49830e07abec8f790f1ca6e7ed08b25132990beeac3"
+    },
+    "src/Longe.Novel.Core/INovelStore.cs": {
+      "upstream": "055897faeb88e8f8547983012068764b9999d53b6ca4f925d1904cd0dd09fcdd"
+    },
+    "src/Longe.Novel.Core/IStoryArchiveService.cs": {
+      "upstream": "4ff4bbf6f5c196854d422e4c9ea5b9626db9b067ae16fb834f04bafc82e992eb"
+    },
+    "src/Longe.Novel.Core/Longe.Novel.Core.csproj": {
+      "upstream": "ad0675406603046ef3a6f3e5b45cacf800924ba5c059e865534c97ca96411501"
+    },
+    "src/Longe.Novel.Core/NovelArchive.cs": {
+      "upstream": "05446dcfa7f9501d1239e239e9e5d2f7e1eb932a7858981f5be86dcb60b6090b"
+    },
+    "src/Longe.Novel.Core/NovelArchiveSchema.cs": {
+      "upstream": "6ddb7d7bbe4b53a6ff2f8739d09e956f7a4dae471b24455df506b5f80d70121c"
+    },
+    "src/Longe.Novel.Core/NovelCommit.cs": {
+      "upstream": "841db58fd0f0823360ebdd604219e6e9197b30acac87296a4d8c43d830ce8b22"
+    },
+    "src/Longe.Novel.Core/NovelFailure.cs": {
+      "upstream": "bb378be29e1dfa5b6778761ce3986f6e74f5eab17ad400860fe7283cccb439a7"
+    },
+    "src/Longe.Novel.Core/NovelModel.cs": {
+      "upstream": "cbf4779e6ef3c940c9df354f08c18367e09353ad07cecabdc9c7dac65526ceb4"
+    },
+    "src/Longe.Novel.Core/NovelPayload.cs": {
+      "upstream": "6d1ac65b99accc5825a2eab921482299d5044d4fb4f57b0fb5dd0bbfa6e813ad"
+    },
+    "src/Longe.Novel.Core/NovelScope.cs": {
+      "upstream": "2a92a01807b6d36bf29dfe320db564837f85eb79a402d11845709f99a56a4264"
+    },
+    "src/Longe.Novel.Core/NovelStyleSamples.cs": {
+      "upstream": "9e6c36f8576f0b6941af6ef22e024af41202d28cbcbb963650f20c59a7aeca4d"
+    },
+    "src/Longe.Novel.Export.Local/Longe.Novel.Export.Local.csproj": {
+      "upstream": "3331e7a0c12f69b37abf84c791e8e9add4ea3600373b352ba96d6ccfc01bea56",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "77e0bc4d57369e285c7ffdd8a09d56b9dbfbfc4a3936f0ec2cf507bc32d98c3c"
+    },
+    "src/Longe.Novel.Export.Local/NovelExportPlugin.cs": {
+      "upstream": "44e0d86c6ea47f7e0695cf7e2939c02edce49afbef40d5f7be57dfa52a7f9a8a",
+      "reason": "导出根目录不读旧 Boot 的 ProfileContext/BootPaths，只取显式配置，缺省时按原文档的环境变量回退",
+      "local": "80d7b43c30ed9bcd5d187d6b09f9f773a31be4fb7e2db72589d58d83bc3ceb2a"
+    },
+    "src/Longe.Novel.Export.Local/NovelExportService.cs": {
+      "upstream": "cdf87f72fee2bbb0d690bc694c7b28e5f284f2ba788cccd84ebce861db932416"
+    },
+    "src/Longe.Novel.Export/ExportContracts.cs": {
+      "upstream": "6df3a099fff19f226261e1e34d2e6b7da52625077797988706bdccd7745ec81d"
+    },
+    "src/Longe.Novel.Export/Longe.Novel.Export.csproj": {
+      "upstream": "54bdbb0cb73e01fc0b329c3374ad30828b2b326d94fd17b452c7cc4de1385628"
+    },
+    "src/Longe.Novel.Production.Local/BatchStateMachine.cs": {
+      "upstream": "83e077d3c684127f641283605ad1bc11a2140163983d84b35e73401dd7115c6f"
+    },
+    "src/Longe.Novel.Production.Local/LlmNovelGenerationModel.cs": {
+      "upstream": "123626e9a386a4b8e2cf47fe1e88da00893bb85b00853aa27ba408d6c363105f"
+    },
+    "src/Longe.Novel.Production.Local/Longe.Novel.Production.Local.csproj": {
+      "upstream": "8f0c2cbb70dfd99f75981a5380d84beb8955dd5cc5a4d83dead5882f5e77fd20"
+    },
+    "src/Longe.Novel.Production.Local/NovelBatchEngine.cs": {
+      "upstream": "2533883a742314bc61fc18805fe2771ddb25aa08c3de5dffcaca7c09eb0b40b8"
+    },
+    "src/Longe.Novel.Production.Local/NovelBatchEngineRegistrationPlugin.cs": {
+      "upstream": "6bbd669ff48ed9e93ffc7dedfe30fd899129a13991f4a6ea18d98024f399dac7"
+    },
+    "src/Longe.Novel.Production.Local/NovelContractDocument.cs": {
+      "upstream": "7c7a6302aff11a8403c08cdbe0cb4ad6da5dee1f37a07772f049a5d868c82f1c"
+    },
+    "src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs": {
+      "upstream": "ea853fbb08c1078d236520087b112588d9bc7d9b8fe3c3a9b51d57b704b6f532"
+    },
+    "src/Longe.Novel.Production.Local/NovelLocalTypes.cs": {
+      "upstream": "f0efa35f4952b348c8ba16014ea5bbf682a317af8ef02c4eea3bb03eb0552449"
+    },
+    "src/Longe.Novel.Production.Local/NovelPlanningService.cs": {
+      "upstream": "b65fb7c60af4690aba5ea7ab48d4336c179e2d789df0e1e323fab56ea5c3d492"
+    },
+    "src/Longe.Novel.Production.Local/NovelProductionPlugin.cs": {
+      "upstream": "f5523d79a70bcabf7f3ba1f525417cbed5ac7782ae5e7376627163ef7f613d74"
+    },
+    "src/Longe.Novel.Production.Local/NovelProductionService.DirectionGate.cs": {
+      "upstream": "5071f3df719340e5feee36759e996d4f766a3d1f189fafb5c8bb3d3f35daeb1c"
+    },
+    "src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs": {
+      "upstream": "e3f8c09643652ef466aee00a4aa428a9b2b14d2d8d22f53f6ba865c17c1335b5"
+    },
+    "src/Longe.Novel.Production.Local/NovelProductionService.cs": {
+      "upstream": "1ae45e95846f65e2cb76bbbe8fa80374f8a4943d990b4dbc3b949cb60b7de9ce"
+    },
+    "src/Longe.Novel.Production.Local/NovelProtagonistName.cs": {
+      "upstream": "f248c8b7fb8b1d67624df552019bb56b86fe464bc74082597ce9e62be8aaa5f7"
+    },
+    "src/Longe.Novel.Production.Local/NovelTrialSeed.cs": {
+      "upstream": "ed656cd43226f5633600fc321bf9e4d04d5a038ecf1538a70d2b10b3e5b47253"
+    },
+    "src/Longe.Novel.Production/INovelGenerationModel.cs": {
+      "upstream": "d82c102ff06804340fac320a7797f3466f1fa1459b1dabe755bb07c7a75bb6eb"
+    },
+    "src/Longe.Novel.Production/INovelPlanningService.cs": {
+      "upstream": "825bcfcdbeca13af6a16b3347dcc739b2efcd91a6359fd0b2176b41de85a3c12"
+    },
+    "src/Longe.Novel.Production/INovelProductionService.cs": {
+      "upstream": "70e0f30150c4cfbc6f3e9b4cb3bf6941f4909caf4f552dce7b537a4ed6a7fb79"
+    },
+    "src/Longe.Novel.Production/Longe.Novel.Production.csproj": {
+      "upstream": "a9ab0c3360d68f27ef1a435a9b226d5402c431184b112965c35194ecdd2f5ec0"
+    },
+    "src/Longe.Novel.Production/NovelShared.cs": {
+      "upstream": "0fea24ea4910f1a79d1872d5796bbaf0015cac5172b912133761a9fd0c3c92ca"
+    },
+    "src/Longe.Novel.Production/PlanningContracts.cs": {
+      "upstream": "f48b950c83282c8e2377cb88d53d4a996f81f640ba3259222e5d5cd2f7983922"
+    },
+    "src/Longe.Novel.Production/ProductionContracts.cs": {
+      "upstream": "1f998a2ce51948a29df2200b4c2be462c87d8b103bf479a6a06baaaca21fa442"
+    },
+    "src/Longe.Novel.Review.Local/Longe.Novel.Review.Local.csproj": {
+      "upstream": "11cba8919717c197692eee77d6498a9a6a226354ac420d170ec6d8c4f2d23877"
+    },
+    "src/Longe.Novel.Review.Local/NovelContinuityAggregator.cs": {
+      "upstream": "32e9ef1be3c73d9de285c8db90d650f9228f7e00ebdf39385ad7023324d15c6f"
+    },
+    "src/Longe.Novel.Review.Local/NovelContinuityService.cs": {
+      "upstream": "c05b0204a1fa0f9d9ab0d3f30da73a3a1d65d27f58b511ce0da4bc5895755029"
+    },
+    "src/Longe.Novel.Review.Local/NovelReviewPlugin.cs": {
+      "upstream": "f8c3a2a596019e0c7daa5f8acea66e74e96fa2030fec6c439aa3aaa576e58c87"
+    },
+    "src/Longe.Novel.Review.Local/NovelReviewService.cs": {
+      "upstream": "9d39c3d0417d3dde0925af1c524cdb12e2f13c2a4f218866df5fc4c10fe9fd69"
+    },
+    "src/Longe.Novel.Review.Local/NovelRevisionProposalService.cs": {
+      "upstream": "6b1b0287cdd5ee6e66bf7e1d476909169195975d60c88a34260253c6856c6d93"
+    },
+    "src/Longe.Novel.Review.Local/ReviewJson.cs": {
+      "upstream": "8fbd887eff3abe6ce25f59ed04a4f4631b892a89108b27f0464aa5d898861e7e"
+    },
+    "src/Longe.Novel.Review/ContinuityContracts.cs": {
+      "upstream": "080c4b6a21d7c82a6a3bab6bbbdec39c6f1a917f46d0b610c4358a6a44c5fe50"
+    },
+    "src/Longe.Novel.Review/Longe.Novel.Review.csproj": {
+      "upstream": "fc8afa01cc6a75036fe46461e8f63f51bf982f709184c64443370f495cb20539"
+    },
+    "src/Longe.Novel.Review/ReviewContracts.cs": {
+      "upstream": "e687a867d3854cdd1403c15ee7cdd09127e233fc705009192aaa2cdacff45749"
     },
     "src/Longe.Protocols/BoundedLineReader.cs": {
       "upstream": "ade32481deace8fb3576fb6995d23839c43daa132a9c34819945585d32d93fe3"
@@ -802,6 +1259,12 @@
     },
     "src/Longe.Shell/ShellTypes.cs": {
       "upstream": "b56fc711dd452d1f84747e71f27a4ef812f1501b8da57cc6c026fe50410259b1"
+    },
+    "src/Longe.Storage.Gc.Contracts/Longe.Storage.Gc.Contracts.csproj": {
+      "upstream": "4bfd9c61d5bee25fc14a026fd8161658447cee8c9a27edc0eeb01e42b77743a7"
+    },
+    "src/Longe.Storage.Gc.Contracts/StorageGcContracts.cs": {
+      "upstream": "1a31b34c2ae113dbf5d031f10d6fcbcfd209a537326afc7993988188177c2835"
     },
     "src/Longe.Storage.Json/JsonStorageBackend.cs": {
       "upstream": "b92b457589ef7a46a3619d7a8b6c802493d3f814335e7d797f9f06365cf34f20"
@@ -1024,6 +1487,252 @@
       "reason": "删去走旧 Agent 工具注册表的那一条测试及其调用辅助；档案作用域、容量与到期、会话结束清理三条保留原样",
       "local": "417c57d2b9d3e433f4fefe1518151ff5efb337c577c8d95eef819f859d286917"
     },
+    "tests/Longe.Novel.Context.Tests/LlmBiographyExtractorTests.cs": {
+      "upstream": "da7b9497d0e03772687766c16020b867cee619dd543a8888aad7ed0d7c0364c4"
+    },
+    "tests/Longe.Novel.Context.Tests/Longe.Novel.Context.Tests.csproj": {
+      "upstream": "e562aa21015ff389108ef79694d42c1f702a660bb787533aa7021bde6c5d32dd"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelContextCompileTests.cs": {
+      "upstream": "f4b260bf4e7ff3dc29bdc611f95df1bd26a61ed68f2351b4ae0381d7b148f1d6"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelContextPluginTests.cs": {
+      "upstream": "e49484b51173729212b7fe7957a2b116c2f753dc7bd08c22aeeb261572977d01"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelContextPropertyTests.cs": {
+      "upstream": "a87066b23f839b1c7b0711b6d5e41e063323a8b074dc39b16b0a7369625e0fd8"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelContextTestKit.cs": {
+      "upstream": "4d4ecb5ba4feb35f91d6aefeaf1d64223c00375d678151b83ce72e94a103afe2"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelProjectionFaultTests.cs": {
+      "upstream": "80963fa81b9f06e083344193b75e23e970fcd03b33ae498c6dd54023d67c8a08"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelProjectionTests.cs": {
+      "upstream": "070fb6292e7b9d0c8663808244cdd48b2ee47d3dc3d391f3f15f1437c08d29b8"
+    },
+    "tests/Longe.Novel.Core.Tests/Longe.Novel.Core.Tests.csproj": {
+      "upstream": "0d68b81ba54916744212dd677a42df7ac10adcd56f6434a67ecd26d016b00d4c"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelArchiveSchemaBehaviorTests.cs": {
+      "upstream": "aa03bd30aff7bee7615169a1f15bac44c41dee526a9392bd7d9c085be8ff8057"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelArchiveSchemaPropertyTests.cs": {
+      "upstream": "3c6c8f9f852532ce03784a545efd8e687173249c702cc26401ca5d17a882dab0"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelArchiveSchemaTests.cs": {
+      "upstream": "a890e2d68162fc7723aa04f14c9f36cb2f9f20c82c4889cc8f7068d871284ddc"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelClaimConflictTests.cs": {
+      "upstream": "925fa7b7d6ea38d2ba6add97e338c91fc5d0bb07b1dc6040b1a15e121d658064"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelPayloadTests.cs": {
+      "upstream": "f970c109ad60d59102d3e6f4c898672a457b1b6782f3565fade76b44d13e4522"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreArchiveDerivedTests.cs": {
+      "upstream": "33be96f29f45a8fd2b2d5878200bca324f6cd29ec0663df481ac62ddadb34cd3"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreArchiveQueryTests.cs": {
+      "upstream": "aeda01125a1214c43e23e1e7f305bd0b59008d0a4879c225dfd8902c75fab610"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreArchiveTests.cs": {
+      "upstream": "18da57a9ebd13f4c97fcf80d6a93bebd4de95ad278011fbf9a67c7bd028806be"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreCommitTests.cs": {
+      "upstream": "2dd1562f150fbf54ba6b14a83fd32c43e2b8017bdd7b31edf3b896332a64351a"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreLifecycleTests.cs": {
+      "upstream": "342507456633d47de2cc2fb99f801c42d3bfcec33d50a0106162572ebe784fab"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreSubscriptionTests.cs": {
+      "upstream": "44da5c7429ff6df3294b95d6709c9202738680bac21fe7463e71300a5e7f44f5"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreTestBase.cs": {
+      "upstream": "9535b9c1691519e0c1d741b54c03e1845505044277ce78dc64f26fc5549d375d"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStyleSampleTests.cs": {
+      "upstream": "6b40d07dd64f448804d0b1d4e2d7a1ace755709a701d16d8ba2aae58784b00c8"
+    },
+    "tests/Longe.Novel.Export.Tests/ExportFixture.cs": {
+      "upstream": "8d0b627c7b496a5bd7c79076e64ed505541c41fc89bb059f9f761c1226d0b2f7"
+    },
+    "tests/Longe.Novel.Export.Tests/ExportPluginWiringTests.cs": {
+      "upstream": "1b50a338810455f5bd71f9160d08f1ff8e7e5ce6cb3d0bdd6495fdc4564bee83"
+    },
+    "tests/Longe.Novel.Export.Tests/Longe.Novel.Export.Tests.csproj": {
+      "upstream": "d46b97e3f94a90beecf475128e8f47b5f09d77a1e35d3cba21938cebfcc4bc94",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "fedeed3e43add3d7ea13472726a238cb244533f7721cf2a47e7fbcaf8c8641cb"
+    },
+    "tests/Longe.Novel.Export.Tests/NovelExportChapterHeadingTests.cs": {
+      "upstream": "d7414f5055ea61ecb567429135ce3765c97a5d9c5f4d36df41cb703e03ba7c99"
+    },
+    "tests/Longe.Novel.Export.Tests/NovelExportTests.cs": {
+      "upstream": "0315ea8672fe5794510bebab623b57362b0b41431d44c08b1fffd0f8f18e123e"
+    },
+    "tests/Longe.Novel.Production.Tests/DurableTaskHarness.cs": {
+      "upstream": "d7510c17b5167efc3332882d2259b20b8c76ea11a6d99495014a32b203bc35c2"
+    },
+    "tests/Longe.Novel.Production.Tests/Fakes.cs": {
+      "upstream": "3f94243b7de2cf60c3562c2e6132fdabb8075cccb2e7bc604f27858d2e01b0bb"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/chapter-0003-review-response.txt": {
+      "upstream": "64ad962e43fc8b5ad07673417df1f97442f6c587bf87474f40f6e22adc058b9f"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/concept-text-32k.txt": {
+      "upstream": "cc9fcc2d81da562d2c4e6310bd2a79b6fc535d950ce2dce14b8a75f5e5bc8d99"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/concept-text-truncated.txt": {
+      "upstream": "d1db66e27b0a57fff55aba60751618bab50011a237bad823b704510fa3623fbe"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/concepts-live-m58.json": {
+      "upstream": "c2bab027ab26d93d4f8217a3b5702becb178f1002ec9edc1d48e1f756bc645cb"
+    },
+    "tests/Longe.Novel.Production.Tests/InterceptingNovelStore.cs": {
+      "upstream": "fa4bdcebbc646ad11d8d984dfd8f3160cf4ee756629a52ed1b62952b721a3e6d"
+    },
+    "tests/Longe.Novel.Production.Tests/Longe.Novel.Production.Tests.csproj": {
+      "upstream": "d6d9bcaadafa6027836c9d1605e97de08d700f866c041272115e4bf5c149ae7c",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "656651eddd3ba0d5346e95e64e1a56821fd84cbe68da582ee9d4acdb4bc75be9"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchChapterContinuityTests.cs": {
+      "upstream": "a4c9f40e812077c851495685049ecfba360cdc6de6c30ad0f5383b2425a4fe4b"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchChapterPositioningTests.cs": {
+      "upstream": "0b832d2ada829f7a800feeb3ba8f0742b8b2cc51181144a434277d67000df9d7"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchDirectionGateTests.cs": {
+      "upstream": "77e9124e658bae76ae94cc030e35a0d4c5bf2c43d199def43ae7223dd8a2be33"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchDurableTests.cs": {
+      "upstream": "450c80db6d22e6b6682ec37e210612c9366473b2a5fede1e2ca4d99895fe15b2"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchPropertyTests.cs": {
+      "upstream": "ad14aa55dd56271fbf751cb5d9f8b2dbcc4380ef6ecd0d9a2462b5a7000826ec"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchProseStylePromptTests.cs": {
+      "upstream": "9a1ee8c0cc0647a960fa090bc8f744c7d538a95723a2c9d2eab13d1b6b93071d"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchRevisionFindingsTests.cs": {
+      "upstream": "1efb57a9ea690e8e101efc9a3f8b9ece550801e8964ce15571e65b92653d428a"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchSceneBoundaryTests.cs": {
+      "upstream": "d45f42eb0634a3a5ae99120265843aa9581e665a32b2de45ffd1ec72cf724f56"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchStateActionTests.cs": {
+      "upstream": "79746a74eca6411849620b8d500640514a885fa26ff0d1ac499ab7cbbd3e5776"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchTests.cs": {
+      "upstream": "4008170b1e45fbe84d74ef82252a3abc50bbac4df74c7b02a0584aacbce1d1d9"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelCoreFixture.cs": {
+      "upstream": "542a48a95e7c31b9d173caad49479737a2b2b3376b4cf667c78c78699e0110d5"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelDirectionLiveReplayTests.cs": {
+      "upstream": "3380f3e5aafe7c41af53ed7081531f3d5337696b8401b33c902572f7c0374991"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelEnvelopeShapeTests.cs": {
+      "upstream": "ef89d6b7ee70c1540c07dc5ed1acae2f6f02fbdb809d0c987fe17537de62aeb0"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelFaultInjectionMatrixTests.cs": {
+      "upstream": "890833478ca5366769b0e93c13e2dbe5b968c63c6b25d8b75762faabeef0a470"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelPlanningPropertyTests.cs": {
+      "upstream": "25a4b3ff178f25b4b7fbce5da4d777123fe983d11783cd285edb9d51a269373c"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelPlanningTests.cs": {
+      "upstream": "0db0939472533f3b80f4b49aaa99e397b29f8bf897464a879ec8a1fbb2a5af39"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelProductionExtensionTests.cs": {
+      "upstream": "35c88d1f6c4285217bf1e66c412d4e75151746607f50b60b298a5a7661c6183b"
+    },
+    "tests/Longe.Novel.Production.Tests/StoreContextCompiler.cs": {
+      "upstream": "9180ead1f8740d3bd046af7098a9011c0c3a0521f2ba48a4ac67300d0094a865"
+    },
+    "tests/Longe.Novel.Review.Tests/BarrierStore.cs": {
+      "upstream": "e7f07b65c3250105765e92be1f842eaf0a4664d2dc4ca9f770b77b7d8993c96f"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/README.md": {
+      "upstream": "753a7e64460dd85a4a90ec4cb21bf0a8223508af8ad3492f930a78e1a9dcc3ba"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0001.r2.txt": {
+      "upstream": "a839f9add96e860fa69b9e56e25fd19ba5ccf94618a43b1dbb04458ae6d597d8"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0002.r1.txt": {
+      "upstream": "707954ed353918a041e6dfd0340087b6541c81d1b70540fb8b4060e1289b8ed2"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0003.r1.txt": {
+      "upstream": "8f712a39c72977fba9a55dc07475679ec9faf54b8dc21d29c1b8a1f6c1e09472"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0003.r2.txt": {
+      "upstream": "b90240163414ea11b3b19cfda8f17d0d5dcd44dd78250bc943d54840e6377801"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0004.r1.txt": {
+      "upstream": "7d538266eaa0fa0c207d7790d2483f7c91bf9a410b2c05ce40961526b9031faa"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/creative-contract.r2.md": {
+      "upstream": "3318434f0263173400110737672239c6f9fb89304dfcf07c3a8def6e2a3cbc52"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-chapter-0002.r1.json": {
+      "upstream": "0709855ac71120c9b00cec4d2d796c5968a9a7f8b4829c944538892f0e6dc1b7"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-chapter-0003.r1.json": {
+      "upstream": "5c882af9d42aa0ecd8a49af825442ad49cb8a9c8eb53a00f1f7a0cc730c2c0bb"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-chapter-0003.r2.json": {
+      "upstream": "1e9f3239c2e5e9db64ef4420ca16cdd52a7832dba92e6275c875a2b42ed0aa3a"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-chapter-0004.r1.json": {
+      "upstream": "ffcea856e7792f1e6faa4d8b7e93272f3e43c6c2d56a610682808d4e796cbaa3"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-live.chapter-0001.r2.json": {
+      "upstream": "7fa00cbde5fbd6296db3eeb4e5fcae616e986c5c93c5eb7ebf18bfb3bee1ad55"
+    },
+    "tests/Longe.Novel.Review.Tests/ItemRaceStore.cs": {
+      "upstream": "b152a21a2228828d288f87f8eb4b745f43e38a03e6ba1bebaed66e3b1362cbbd"
+    },
+    "tests/Longe.Novel.Review.Tests/LiveM58Fixture.cs": {
+      "upstream": "441b280e77c920f42bc85fa5e2a4cf62b6d0cf7c343a821fe785285edd7fbce5"
+    },
+    "tests/Longe.Novel.Review.Tests/Longe.Novel.Review.Tests.csproj": {
+      "upstream": "dabeaf8c0b2c67497c0290443a8cb9d8620b8bd8488f35c92a11fa86b408f447",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "1e0d1dbcac9453ff92daeb156dc2c2bbd2de2752643f8946233fe2e8e27b2f17"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelItemCasTests.cs": {
+      "upstream": "791aa080491c241acd2e0664fc2c12f8e97d5cdafecc476ce7835f353c27d151"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelLedgerVerificationTests.cs": {
+      "upstream": "cdd11586ad40da6f08d0d6756e4d5e1aa34f02fba26f0712ad097a56e4543af0"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewAggregationTests.cs": {
+      "upstream": "c9f82d7399cba617047998bdf13d2af3dbe98321b24cd1aa388dad9a9e79696f"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewBaselineEvidenceTests.cs": {
+      "upstream": "4a568c5c26b9d92f73b17123b283e583ab30b8d6b52eeafd711deab4b441c21d"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewChapterSampleTests.cs": {
+      "upstream": "3e2a5b3f92b985170110b87399b83260e26ff291c3f9542fb687de46a28fb693"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewQuoteLocationTests.cs": {
+      "upstream": "5d5ea474123905b3086254a76392ac930e85c0116a2d9fa971314ef145eb4c52"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewStyleTests.cs": {
+      "upstream": "b18ce89eb10c79e0e0a7eb45aac77b806b65e6cd856ddb1ec4ff1db4fc046c57"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewTests.cs": {
+      "upstream": "2ad66fc05c110054dd50f00e8a58bb4c3ed5f1098401aacb9872ad7dccce8c10"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelSupersedeTests.cs": {
+      "upstream": "36ac046d0289f472551b277501976504e16af1ac4bcf09dbf2b0a6a7c21a664b"
+    },
+    "tests/Longe.Novel.Review.Tests/PatchMergeTests.cs": {
+      "upstream": "5d74d1cccc19e8c0d8e97c29d218699d203a50781661f1c63570c173662dbc87"
+    },
+    "tests/Longe.Novel.Review.Tests/ReviewFixture.cs": {
+      "upstream": "022f418205143287f9debded69ef00c4e584bf7645ef17c96900615096a54a5b"
+    },
     "tests/Longe.Protocols.Tests/BoundedLineReaderTests.cs": {
       "upstream": "9e3d8b15caeaeb763f49427bb7edba6d8804b99a1637117d798f2f35ae2a2b92"
     },
@@ -1072,7 +1781,7 @@
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "aa5337192c5b337f38e210c1cbedec3bb354a4a98d1dc8be5b8ed3e35704f6c1",
+      "sha256": "213d5223dd2cfecbec95fdb3dc555ec6fb118f4424a53e4e093da6e26d15c615",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {

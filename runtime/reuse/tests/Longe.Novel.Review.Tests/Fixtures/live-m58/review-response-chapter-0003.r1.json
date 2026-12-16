@@ -1,0 +1,76 @@
+[
+  {
+    "documentId": "chapter-0003",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "同一只父亲旧表在前文走时仪测得“一天快三秒，正常”，后文却把“留在原位，表还是慢的”作为不调调速器的依据；中间没有清洗后复测或走时变化的交代，快/慢判断直接矛盾，影响人物是否校准表的核心选择。",
+    "evidence": [
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "一天快三秒，正常。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "偏移是单向的，朝慢侧，幅度不大，但超出了走时误差能解释的范围。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "往回调一点，表就是准的；留在原位，表还是慢的。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0003",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "工具包和绒布袋前文被留在已上锁的店内台面上，后文又出现在父亲家并用于修表；物件位置与携带关系断裂，导致修理场景缺少合理来源。",
+    "evidence": [
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "绒布袋和工具包留在台面上。他拉下卷帘门，锁了。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "他换鞋，把工具包搁在饭桌上。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "绒布袋放在手边。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0003",
+    "kind": "needs-confirmation",
+    "severity": "major",
+    "explanation": "正文引入“腾退材料”作为商场/摊位腾退的现实主线，但作者契约的核心承诺只写旧商场修表与七只旧表推进父子关系，且方向关卡规定主线或契约冲突需作者拍板；需确认腾退线是否获准、是否会和“七只旧表”主线争夺重心。",
+    "evidence": [
+      {
+        "documentId": "creative-contract",
+        "blockId": "contract-body",
+        "quote": "故事承诺：一个在旧商场修表的中年人，借七只旧表的拆洗与校准，逐日靠近父亲沉默的晚年，并在一次次微小误差里重新辨认父子之间藏在日常里的照料。"
+      },
+      {
+        "documentId": "creative-contract",
+        "blockId": "contract-body",
+        "quote": "核心身份/命运/关系逆转、世界规则边界、主线或契约冲突需作者拍板"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "他把腾退材料从包里取出来。一个牛皮纸文件袋，三张表，一份须知。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "腾退的事一个字没提。"
+      }
+    ]
+  }
+]
