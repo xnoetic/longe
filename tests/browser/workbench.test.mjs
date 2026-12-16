@@ -2797,9 +2797,17 @@ test('S-40 / 「添加项目」 waits for a page that is still settling, and ope
   await during(()=>choose(page,'回环模型'),()=>add.click())
   await opens()
   await once()
-  // A double click asks for one view.
+  // A double click asks for one view. At a person's pace its second half lands on the open view's backdrop.
   await add.dblclick()
   await opens()
+  await once()
+  const spot=await add.boundingBox(),at=[spot.x+spot.width/2,spot.y+spot.height/2]
+  await page.mouse.click(...at)
+  await opens()
+  await page.mouse.down({clickCount:2})
+  await page.mouse.up({clickCount:2})
+  await page.waitForTimeout(300)
+  assert.equal(await owner.count(),1)
   await once()
   await say(page,'先记一句')
   await add.dblclick()

@@ -374,7 +374,8 @@ export function backdropClose(dialog,onClose){
   dialog.addEventListener('click',e=>{
     if(!armed)return
     armed=false
-    if(!outside(e))return
+    // The second half of the double click that opened this dialog is not a wish to close it.
+    if(!outside(e)||e.detail>1)return
     if(closePopup(true))return
     onClose()
   })
