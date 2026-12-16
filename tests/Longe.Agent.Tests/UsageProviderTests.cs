@@ -5,7 +5,7 @@ using Longe.Agent;
 
 namespace Longe.Agent.Tests;
 
-// D-41 / R-33 / S-63. Wire contract tests for all 13 read-only usage providers,
+// D-43 / R-33 / S-63. Wire contract tests for all 13 read-only usage providers,
 // ported from longe-legacy 7d9f6a6 (tests/Longe.Usage.Providers.Tests/ProviderContractTests.cs).
 public sealed class UsageProviderTests
 {

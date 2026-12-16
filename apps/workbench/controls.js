@@ -1,110 +1,75 @@
 // S-1, S-2, S-11, S-12. Secondary inspector and composer commands share
 // the same trusted operations as the corresponding visible buttons.
-let sideView='info',sideVersion='',sideReturn,stopPress
+// D-42. The project right sidebar (Terminal, Files, Session Details, Deliverables) lives in the
+// trusted Host shell. This page forwards panel open requests ('files' | 'info' | 'results') and
+// pushes a read-only summary snapshot for the active session.
+let sideVersion='',stopPress
 function openPanel(which='info'){
-  if($('sidebar').hidden)sideReturn=document.activeElement
-  sideView=which
-  $('sidebar').hidden=false
-  $('sessionDetails').setAttribute('aria-expanded','true')
-  selectTab($('panelTabs'),$(which+'Tab'))
-  $('sideContent').setAttribute('aria-labelledby',which+'Tab')
-  $('sideContent').scrollTop=0
+  if(!['files','info','results'].includes(which))which='info'
   sideVersion=''
-  if(which==='files')staleFiles()
   renderPanel()
-  $(which+'Tab').focus({preventScroll:true})
+  Longe.panel?.(which)
 }
-function closePanel(){
-  $('sidebar').hidden=true
-  $('sidebar').classList.remove('wide')
-  $('sessionDetails').setAttribute('aria-expanded','false')
-  $('sideContent').replaceChildren()
-  $('maximize').setAttribute('aria-label','全屏')
-  sideReturn?.focus({preventScroll:true})
-  sideReturn=null
-}
+function closePanel(){}
+function initPanel(){}
 function renderPanel(){
-  if($('sidebar').hidden||!state)return
+  if(!state)return
   const s=state
-  // S-50. A running task must not redraw the file list under the owner's hands.
-  const version=(sideView==='files'?[sideView,session,s.workspace,s.revision,s.readOnly,projectTitle(s)]:
-    [sideView,session,through,s.phase,s.revision,s.authorized,s.access,s.executor||s.agent]).join('|')
+  const version=[session||'',through,s.phase||'',s.revision||0,s.authorized?1:0,s.access||'',
+    s.executor||s.agent||'',s.workspace||'',s.bound?1:0,s.folder?1:0,s.readOnly?1:0,s.tutorial?1:0,
+    projectTitle(s),s.label||'',s.destination||'',s.hasTurns?1:0,events.length].join('|')
   if(version===sideVersion)return
   sideVersion=version
-  const panel=$('sideContent'),top=panel.scrollTop
-  const fragment=document.createDocumentFragment()
-  function section(title,...lines){
-    const group=node('section',null,'panelSection')
-    group.append(node('h3',title),...lines.filter(Boolean))
-    fragment.append(group)
-  }
   const {turns,requests,tools,totals,latest,stats}=traceModel
-  if(sideView==='info'){
-    section('配置',pair('执行者',activeAgent().label),pair('项目',projectTitle(s)),
-      s.origin&&pair('分支来源',s.origin.parent.slice(0,8)+' · #'+s.origin.through),
-      button('选择模型',()=>present('model'),'textlink'),pair('模型',s.label),
-      s.destination&&pair('提供方',s.destination),
-      s.capacity&&pair('上下文窗口',s.capacity.toLocaleString()+(s.external?' token':' 字节')),
-      s.reserve&&pair('输出预留',s.reserve.toLocaleString()),
-      pair('访问权限',modeText()),
-      pair('在线发送',s.external&&s.authorized?'已确认目的地':'未授权'))
-    const available=node('p',s.available.length?'当前模型可用的历史　'+s.available.map(n=>'#'+n).join('、'):'尚未交接历史','secondary')
-    available.id='available'
-    section('运行情况',pair('任务',s.orphan?'上次执行已中断':phases[s.phase]||'尚无任务'),
-      pair('本会话统计',turns.length+' 轮 · '+stats.steps+' 步 · '+tools.length+' 次工具调用'),
-      pair('模型请求',requests.length),pair('审批请求',stats.approvals),
-      pair('上下文压缩',stats.summaries),pair('有文件改动的轮次',stats.changedTurns),
-      pair('用量',usageLabel(totals)),
-      totals.provider&&pair('已报告的输入',totals.input.toLocaleString()+' tok'),
-      totals.provider&&pair('已报告的输出',totals.output.toLocaleString()+' tok'),
-      totals.input&&pair('缓存命中率',Math.round(totals.cached/totals.input*100)+'%'),
-      totals.cached&&pair('缓存读取',totals.cached.toLocaleString()+' tok'),
-      latest&&pair('最近请求',elapsed(latest.ms)),latest&&pair('首段文本延迟',elapsed(latest.timing?.firstTextMs)),
-      latest?.options&&pair('上次输入上界',latest.options.estimatedInput+(latest.local?' 字节':' token')),
-      available,s.hasTurns&&button('查看轨迹',()=>{closePanel();showView('trace')},'textlink'))
-    const failed=traceModel.rows.filter(r=>r.kind==='error'||['结果未知','中断','结果待核对'].includes(r.phase)).slice(-5)
-    if(failed.length)section('最近的异常',...failed.map(row=>button(row.preview.slice(0,96),()=>{closePanel();locateTrace(row)},'textlink')))
-    const feedback=events.filter(e=>e.item.kind==='feedback')
-    if(feedback.length)section('本机反馈',...feedback.map(e=>node('pre',e.item.text)))
-  }else if(sideView==='files'){
-    fragment.append(projectFiles())
-  }else{
-    const plans=events.filter(e=>e.item.kind==='plan'),receipts=events.filter(e=>e.item.kind==='receipt')
-    if(plans.length)section('计划',...plans.map(e=>button('#'+e.seq+'　'+e.item.text.slice(0,70),()=>{
-      closePanel();goMessage(e.seq)
-    },'fileLink')))
-    section('交付物',!receipts.length&&node('p','尚无已发布的文档。','secondary'),...receipts.map(e=>{
-      const doc=e.item.document
-      const row=node('div',null,'receiptPanel')
-      row.append(pair('文档',doc.target),pair('写入后',doc.after),
-        button('查看回执',()=>{closePanel();goMessage(e.seq);$('event-'+e.seq).querySelector('details').open=true},'textlink'))
-      if(doc.id===s.document?.id&&s.target===doc.target)row.append(button('打开文档',()=>present('publication'),'outline'))
-      return row
-    }))
-  }
-  panel.replaceChildren(fragment)
-  panel.scrollTop=top
-}
-function initPanel(){
-  const panel=$('sidebar'),grip=$('sideResize')
-  click('sessionDetails',()=>panel.hidden?openPanel():closePanel())
-  for(const key of ['info','files','results'])click(key+'Tab',()=>openPanel(key))
-  tabs($('panelTabs'),b=>openPanel(b.id.slice(0,-3)))
-  click('maximize',()=>{
-    const label=panel.classList.toggle('wide')?'退出全屏':'全屏'
-    $('maximize').title=label;$('maximize').setAttribute('aria-label',label)
+  const config=[
+    ['执行者',activeAgent().label],
+    ['项目',projectTitle(s)],
+    ...(s.origin?[['分支来源',s.origin.parent.slice(0,8)+' · #'+s.origin.through]]:[]),
+    ['__modelAction__',''],
+    ['模型',s.label],
+    ...(s.destination?[['提供方',s.destination]]:[]),
+    ...(s.capacity?[['上下文窗口',s.capacity.toLocaleString()+(s.external?' token':' 字节')]]:[]),
+    ...(s.reserve?[['输出预留',s.reserve.toLocaleString()]]:[]),
+    ['访问权限',modeText()],
+    ['在线发送',s.external&&s.authorized?'已确认目的地':'未授权']
+  ]
+  const run=[
+    ['任务',s.orphan?'上次执行已中断':phases[s.phase]||'尚无任务'],
+    ['本会话统计',turns.length+' 轮 · '+stats.steps+' 步 · '+tools.length+' 次工具调用'],
+    ['模型请求',String(requests.length)],
+    ['审批请求',String(stats.approvals)],
+    ['上下文压缩',String(stats.summaries)],
+    ['有文件改动的轮次',String(stats.changedTurns)],
+    ['用量',usageLabel(totals)],
+    ...(totals.provider?[['已报告的输入',totals.input.toLocaleString()+' tok'],['已报告的输出',totals.output.toLocaleString()+' tok']]:[]),
+    ...(totals.input?[['缓存命中率',Math.round(totals.cached/totals.input*100)+'%']]:[]),
+    ...(totals.cached?[['缓存读取',totals.cached.toLocaleString()+' tok']]:[]),
+    ...(latest?[['最近请求',elapsed(latest.ms)]]:[]),
+    ...(latest&&latest.timing?.firstTextMs!=null?[['首段文本延迟',elapsed(latest.timing.firstTextMs)]]:[]),
+    ...(latest?.options?[['上次输入上界',latest.options.estimatedInput+(latest.local?' 字节':' token')]]:[])
+  ]
+  const availableHistory=s.available.length?'当前模型可用的历史　'+s.available.map(n=>'#'+n).join('、'):'尚未交接历史'
+  const failed=traceModel.rows
+    .filter(r=>r.kind==='error'||['结果未知','中断','结果待核对'].includes(r.phase))
+    .slice(-5)
+    .map(row=>({key:row.key,seq:row.seq,preview:row.preview.slice(0,96)}))
+  const feedback=events.filter(e=>e.item.kind==='feedback').map(e=>e.item.text)
+  const plans=events.filter(e=>e.item.kind==='plan').map(e=>({seq:e.seq,preview:e.item.text.slice(0,70)}))
+  const receipts=events.filter(e=>e.item.kind==='receipt').map(e=>{
+    const doc=e.item.document
+    return {seq:e.seq,target:doc.target,after:doc.after,canOpen:doc.id===s.document?.id&&s.target===doc.target}
   })
-  click('closeSide',closePanel)
-  const resizeSide=w=>{
-    const width=Math.round(Math.max(290,Math.min(w,innerWidth-365)))
-    panel.style.setProperty('--panel',width+'px');grip.setAttribute('aria-valuenow',width)
-  }
-  grip.onpointerdown=e=>{grip.setPointerCapture(e.pointerId);e.preventDefault()}
-  grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId))resizeSide(innerWidth-e.clientX)}
-  grip.ondblclick=()=>resizeSide(innerWidth*.38)
-  grip.onkeydown=e=>{
-    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resizeSide(panel.clientWidth+(e.key==='ArrowLeft'?18:-18))}
-  }
+  Longe.panelSummary?.({
+    session:session||'',
+    workspace:s.workspace||'',
+    bound:!!s.bound,
+    folderKnown:!!s.folder,
+    readOnly:!!s.readOnly,
+    tutorial:!!s.tutorial,
+    projectName:projectTitle(s),
+    info:{config,run,availableHistory,hasTurns:!!s.hasTurns,failed,feedback},
+    results:{plans,receipts}
+  })
 }
 // D-40, R-22. Clicking the permission trigger opens the Host's 4-tier picker directly.
 function permissions(){return present('access')}
@@ -351,7 +316,6 @@ function initControls(){
     }
     if(document.querySelector('dialog[open],:popover-open'))return
     if(e.key==='Escape'&&!$('inspect').hidden&&view==='trace'){e.preventDefault();collapseDetail();return}
-    if(e.key==='Escape'&&!$('sidebar').hidden){e.preventDefault();closePanel();return}
     if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='f'&&view==='trace'&&e.target!==input){
       e.preventDefault();$('searchTrace').focus();$('searchTrace').select();return
     }

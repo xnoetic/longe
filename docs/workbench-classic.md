@@ -13,7 +13,7 @@
 
 ## 工作台与应用
 
-横栏按打开顺序列出应用。点应用名接着操作，点左端的 Longe 回到应用管理。换页时保留项目栏宽度、应用内容和未发送的草稿。名称放不下时用「已打开的页面」切换。应用管理和运行状态都不占一个应用标签。
+横栏按打开顺序列出应用，右键应用标签可拆到独立窗口或关闭页面。点应用名接着操作，点左端的 Longe 或顶栏最右上角的「应用管理」进入应用管理；「外观与布局」将明暗模式切换与布局设置合为同一弹层。换页时保留项目栏宽度、应用内容和未发送的草稿。名称放不下时用「已打开的页面」切换。应用管理和运行状态都不占一个应用标签。
 
 宽屏拖动项目栏边缘时，可以看到横栏和项目栏下是同一幅山水。系统要求减少透明度或使用强制颜色时，面板改用实色。
 
@@ -32,18 +32,18 @@
 | 轨迹、请求详情和用量 | 同一记录投影到对话与轨迹。按调用标识配对结果。展示公开的指令、工具定义、输入估计、首段文本延迟和提供方返回的计量。练习按本机字节标记。 | `projection.js`、`trajectory.js`、`TaskDriver.cs` |
 | 待办、提问与计划修改 | 执行者在任务中列出待办并更新进度，缺信息时停下提问，回答后同一任务继续。核对计划时可附意见退回重拟。回答和意见都不算批准。只有自己配置的模型使用待办和提问，离线练习不变。 | `Dialogue.cs`、`apps/workbench/dialogue.js`、`web/authority.js` |
 | 读写项目与运行命令 | 遵循 D-40（Cindy 四档逻辑）：新会话默认「默认权限」（查找和读取直接放行，写文件和运行命令由你逐次批准），未绑定项目也可预设并切换。可切换为「计划模式」（只读规划，不修改文件、不运行命令）、「允许编辑」（项目内读写编辑放行，运行命令逐次批准）或「完全访问」（常规操作直接放行，可访问项目外文件并运行命令）。改动和输出只在本次运行中可查看，不写入会话记录。重启后须重新选择文件夹。 | `ProjectTools.cs`、`ProjectWork.cs`、`apps/workbench/project.js`、`web/authority.js` |
-| 用户终端与自动补全 | 横栏「终端」在当前项目目录打开自己的 shell，可开多个标签，刷新后还在，多窗时只有一个窗口能键入。zsh 有灰字建议，取自历史、命令和路径，→ 接受整条，Option+→（Linux 为 Ctrl+→）接受一个词。模型补全默认关闭，确认目的地后只发送正在输入的这一行。Agent 和签名页都用不了终端。 | `host/Longe.Terminal`、`TerminalRoutes.cs`、`web/terminal.js`、`ShellCompletion.cs` |
-| 项目文件与引用 | 按需展开目录，遵守 `.gitignore`，可显示收起的内容。按文件名搜索。在受信页只读预览代码、Markdown 和图片，二进制、过大和链接说明原因。`@` 只放入位置。重启后先选回同一目录。没有搬 Office 预览。 | `ProjectBrowser.cs`、`apps/workbench/files.js`、`web/files.js` |
+| 用户终端与自动补全 | 项目右侧栏的「终端」直接落在当前项目根目录（未关联项目时落在用户主目录 `~`），不弹前置选目录表单。参考 Otty 追踪命令块、OSC 7 实时工作目录、长输出吸顶命令头、块导航与右键菜单，支持 `+` 新开多标签、底部切换 shell、刷新保留与多窗接管。zsh 有灰字建议，取自历史、命令和路径，→ 接受整条，Option+→（Linux 为 Ctrl+→）接受一个词。模型补全默认关闭，确认目的地后只发送正在输入的这一行。Agent 和签名页都用不了终端（D-42、R-23）。 | `host/Longe.Terminal`、`TerminalRoutes.cs`、`web/rightpanel.js`、`web/terminal.js`、`ShellCompletion.cs` |
+| 项目文件与右侧栏 | 参考 Cindy 的项目右侧栏统一收纳当前项目的终端、文件、会话详情与交付物，按项目隔离标签，提供齐平标签栏、`+` 下拉菜单、空态引导、最大化/收起与左缘拖拽。文件按需展开目录、遵守 `.gitignore`、按文件名搜索并在受信页只读预览，`@` 与「引用」只放入位置。 | `ProjectBrowser.cs`、`web/rightpanel.js`、`apps/workbench/files.js`、`web/files.js` |
 | 消息附件和图片 | 通过 `+` 直接调用系统文件选择、粘贴或拖入图片和文本文件，草稿恢复后仍在。图片只发给支持图片的模型，换模型、撤回、重启或分支后只带名称。原件留在本机档案，可逐个删除内容（D-39），导出的日志只列名称、类型、大小和摘要。 | `Attachments.cs`、`apps/workbench/attachments.js` |
 | 技能、执行者、上下文与指令 | 新会话输入框下方展示语义化软件设计推荐技能，`/` 面板分组提供技能与指令。执行者选择器在「Longe Agent」与「六辔 Agent」（LiuPei Agent，D-38、D-40）间切换。输入框右下角环形容量指示器展示上下文占比与用量，点击展开详情及「整理上下文」按钮。换模型自动携带可见历史；所有弹窗点背景蒙层自动关闭。 | `apps/workbench/skills.js`、`liupei.js`、`controls.js`、`web/models.js`、`web/authority.js` |
 | 模型、访问模式、工具结果 | 沿用已确认的目的地和逐次文档批准。选目录不等于授权文件。轨迹不记录凭据或未选文件，不把读出的原始材料另存为工具日志。 | `Authority.cs`、`DocumentService.cs` |
-| 用量与额度（D-41） | 工作台左栏底部展示「用量与额度」入口与提醒/耗尽徽标，点开宿主受信弹窗查看 13 家只读适配器的窗口额度、耗尽倒计时、货币余额与告警，自动关联 5 家模型提供方并支持将未识别路由标记为 `sub2api`。凭据仅存本机安全存储。 | `runtime/workbench/Longe.Agent/Usage/`、`UsageRoutes.cs`、`web/usage.js`、`web/usage.css` |
+| 用量与额度（D-43） | 工作台左栏底部展示「用量与额度」入口与提醒/耗尽徽标，点开宿主受信弹窗查看 13 家只读适配器的窗口额度、耗尽倒计时、货币余额与告警，自动关联 5 家模型提供方并支持将未识别路由标记为 `sub2api`。凭据仅存本机安全存储。 | `runtime/workbench/Longe.Agent/Usage/`、`UsageRoutes.cs`、`web/usage.js`、`web/usage.css` |
 
 旧版完整产品另有自动化、持续目标、项目看板采集配方、插件调试、账号服务、远征模式等。此处没有接入这些系统，也没有永久删除或整包 ZIP 导出。旧开发签名的历史可从应用管理单独导出，不能跨发布者自动合入新会话。范围见 [D-27 至 D-29](../semantics/decisions.md) 与[运行时对照](workbench-reference.md)。
 
 ## 用量与额度与旧版的差别
 
-源码取自旧仓同一提交（`longe-legacy 7d9f6a6`）的可选插件包 `dev.longe.bundle.usage`（`src/Longe.Usage*`、`web/packages/longe/client-usage`）。规则见 [R-33](../semantics/workbench/03-rules.md)。
+源码取自旧仓同一提交（`longe-legacy 7d9f6a6`）的可选插件包 `dev.longe.bundle.usage`（`src/Longe.Usage*`、`web/packages/longe/client-usage`）。规则见 [R-33](../semantics/workbench/03-rules.md)，第三方来源与许可见 [THIRD-PARTY-NOTICES](../runtime/workbench/Longe.Agent/Usage/THIRD-PARTY-NOTICES.md)。
 
 | 旧版 | 现在 | 原因 |
 | --- | --- | --- |

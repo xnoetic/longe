@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Longe.Agent;
 
-// D-41 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Providers/UsageJson.cs).
+// D-43 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Providers/UsageJson.cs).
 internal static class UsageJson
 {
     internal static UsageException Protocol() => new("protocol", "平台未返回可用额度，或响应格式已变化。");

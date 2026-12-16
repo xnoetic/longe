@@ -1,4 +1,4 @@
-// D-41 / R-33. Trusted Host "用量与额度" centre and left-rail status badge sync.
+// D-43 / R-33. Trusted Host "用量与额度" centre and left-rail status badge sync.
 // Communicates strictly through Host POST /api/usage with live workbench lease credentials.
 // Uses web/controls.js widgets (picker, searchBox, entry, toggle, sheet, confirmSheet, backdropClose).
 import {
@@ -80,6 +80,7 @@ function formatNumber(n) {
 function formatPercent(n) {
   if (n == null || Number.isNaN(Number(n))) return '未知'
   const v = Math.max(0, Math.min(100, Number(n)))
+  if (v > 0 && v < 0.1) return '不足 0.1%' // Only an exhausted window reads 0%.
   return (Number.isInteger(v) ? String(v) : v.toFixed(1).replace(/\.0$/, '')) + '%'
 }
 
@@ -149,9 +150,9 @@ function cardTone(item) {
 
 function parseError(err) {
   if (!err) return '用量服务暂时不可用，请稍后重试。'
+  if (err.code === 'conflict') return '账号刚刚在别处改过，已载入最新状态，请核对后再操作。'
   if (err.detail) return err.detail
   switch (err.code) {
-    case 'conflict': return '账号已被修改，已为你重新载入最新状态，请重试。'
     case 'not_found': return '账号不存在或已被移除。'
     case 'rate_limited': return '刷新过于频繁，请稍后再试。'
     case 'no_keychain': return '当前环境缺少设备安全存储，无法保存手动账号凭据。'
@@ -169,11 +170,15 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   let snapshot = null
   let loading = true
   let refreshingAll = false
-  let refreshingId = null
+  const refreshing = new Set()
+  const changing = new Set()
   let tab = 'overview'
-  let searchTerm = ''
+  let searchText = ''
   let providerFilter = 'all'
-  let errorText = ''
+  let actionError = '' // The last action that failed. Reloading the state keeps it on screen.
+  let loadError = ''
+  let cardNote = null
+  let pendingFocus = null
   let closed = false
   let highlightId = null
   let flashTimer = 0
@@ -231,13 +236,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     const count = node('span', '', 'ucTabCount')
     count.hidden = true
     btn.append(count)
-    btn.onclick = () => {
-      if (tab === id) return
-      tab = id
-      body.scrollTop = 0
-      updateTabSelection()
-      renderBody()
-    }
+    btn.onclick = () => showTab(id)
     tabButtons.set(id, btn)
     tabCounts.set(id, count)
     tablist.append(btn)
@@ -270,6 +269,47 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     return Date.now() + clockOffsetMs
   }
 
+  function showTab(id) {
+    if (tab === id) return
+    tab = id
+    body.scrollTop = 0
+    updateTabSelection()
+    renderBody()
+  }
+
+  function action(label, act, onclick, cls = 'ucBtn') {
+    const btn = node('button', label, cls)
+    btn.type = 'button'
+    btn.dataset.act = act
+    btn.onclick = onclick
+    return btn
+  }
+  const isBusy = item => item.account.enabled
+    && (refreshingAll || refreshing.has(item.account.id) || item.status === 'refreshing')
+
+  // Every redraw replaces the rows. The same control keeps the keyboard, and the list stays where it was.
+  function focusKey() {
+    const at = document.activeElement
+    if (!at || !body.contains(at)) return null
+    if (at.matches('.ucToolbar input')) return { act: 'search', from: at.selectionStart, to: at.selectionEnd }
+    const act = at.closest('[data-act]')?.dataset.act
+    return act ? { act, row: at.closest('[data-row]')?.dataset.row } : null
+  }
+  function restoreFocus(key) {
+    pendingFocus = null
+    if (!key) return
+    if (key.act === 'search') {
+      const input = body.querySelector('.ucToolbar input')
+      input?.focus({ preventScroll: true })
+      input?.setSelectionRange(key.from, key.to)
+      return
+    }
+    const root = key.row ? body.querySelector(`[data-row="${CSS.escape(key.row)}"]`) : body
+    const target = root?.querySelector(`[data-act="${CSS.escape(key.act)}"]`)
+    if (target && !target.disabled) target.focus({ preventScroll: true })
+    else if (target) pendingFocus = key // A busy button takes the keyboard back once it is usable.
+  }
+
   function close() {
     if (closed) return
     closed = true
@@ -294,6 +334,8 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   dialog.showModal()
 
   function acceptSnapshot(next) {
+    // Replies can arrive out of order. An older one never replaces a newer one.
+    if (snapshot && Date.parse(next?.now) < Date.parse(snapshot.now)) return
     snapshot = next
     loading = false
     if (next?.now) {
@@ -314,10 +356,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     const alerts = snapshot?.alerts || []
     const unlinked = snapshot?.unlinkedRoutes || []
     const enabledCount = accounts.filter(a => a.account.enabled).length
-    const exhaustedCount = collectExhausted(accounts).length
-    const authCount = accounts.filter(a => a.account.enabled && a.status === 'auth').length
     const providersUsed = new Set(accounts.map(a => a.account.provider)).size
-    const actionableAlerts = alerts.filter(a => a.severity !== 'info').length
 
     const latestUpdated = accounts
       .map(a => a.updatedAt ? Date.parse(a.updatedAt) : 0)
@@ -345,11 +384,11 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
 
     // Banners
     banners.replaceChildren()
-    if (errorText) {
+    for (const text of new Set([actionError, loadError].filter(Boolean))) {
       const box = node('div', null, 'ucProblem')
       box.setAttribute('role', 'alert')
-      box.append(node('span', errorText))
-      const dismiss = iconButton('close', '关闭提示', () => { errorText = ''; updateHeaderAndBar() })
+      box.append(node('span', text))
+      const dismiss = iconButton('close', '关闭提示', () => { actionError = loadError = ''; updateHeaderAndBar() })
       box.append(dismiss)
       banners.append(box)
     }
@@ -369,7 +408,6 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     const acctBadge = tabCounts.get('accounts')
     acctBadge.textContent = String(acctTotal)
     acctBadge.hidden = acctTotal === 0
-    void exhaustedCount; void authCount; void actionableAlerts
   }
 
   function updateTabSelection() {
@@ -386,6 +424,15 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   }
 
   function renderBody() {
+    const top = body.scrollTop
+    const key = focusKey() || (document.activeElement === document.body || document.activeElement === dialog ? pendingFocus : null)
+    drawBody()
+    body.scrollTop = top
+    restoreFocus(key)
+    showHighlighted()
+  }
+
+  function drawBody() {
     body.replaceChildren()
     if (loading) {
       body.append(renderSkeleton())
@@ -393,11 +440,8 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     }
     if (!snapshot) {
       const box = node('div', null, 'ucEmpty')
-      box.append(node('h3', '未能读取用量状态'), node('p', errorText || '请稍后重试。'))
-      const retry = node('button', '重新加载', 'primary')
-      retry.type = 'button'
-      retry.onclick = () => loadState(true)
-      box.append(retry)
+      box.append(node('h3', '未能读取用量状态'), node('p', loadError || '请稍后重试。'),
+        action('重新加载', 'reload', () => loadState(true), 'primary'))
       body.append(box)
       return
     }
@@ -450,6 +494,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
         const def = pmap.get(item.account.provider)
         const cd = formatCountdown(w.resetsAt, now, true)
         const card = node('article', null, 'ucExhaustedCard' + (cd.overdue ? ' overdue' : ''))
+        card.dataset.row = `exhausted ${item.account.id} ${w.id}`
         const left = node('div', null, 'ucExhaustedLeft')
         const top = node('div', null, 'ucExhaustedTop')
         top.append(
@@ -467,10 +512,8 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
           timerEl.dataset.resetAt = w.resetsAt
           timerEl.dataset.resetDetail = '1'
         }
-        const quickRefresh = node('button', '刷新', 'ucBtn')
-        quickRefresh.type = 'button'
-        quickRefresh.disabled = refreshingAll || refreshingId === item.account.id
-        quickRefresh.onclick = () => doRefresh(item.account.id)
+        const quickRefresh = action('刷新', 'refresh', () => doRefresh(item.account.id))
+        quickRefresh.disabled = isBusy(item)
         right.append(timerEl, quickRefresh)
 
         card.append(left, right)
@@ -480,20 +523,18 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       body.append(board)
     }
 
-    // 2. Filter Toolbar (search + custom platform picker)
-    const toolbar = node('div', null, 'ucToolbar')
-    const search = searchBox('搜索账号、平台或套餐', val => {
-      searchTerm = val
-      renderGroups()
-    })
-    search.item.value = searchTerm
-    if (searchTerm) {
-      const clearBtn = search.box.querySelector('.uiIcon')
-      if (clearBtn) clearBtn.hidden = false
-    }
+    // 2. Filter toolbar (search + custom platform picker)
+    body.append(filterToolbar(accounts, pmap), groupsHost)
+    renderGroups()
+  }
 
+  // The toolbar outlives a redraw while the platforms stay the same, so typing or an open list is not cut off.
+  const groupsHost = node('div', null, 'ucGroups')
+  let toolbar = null, toolbarFor = ''
+  function filterToolbar(accounts, pmap) {
     const activeProviderIds = [...new Set(accounts.map(a => a.account.provider))]
-    const pickerOptions = [
+    if (providerFilter !== 'all' && !activeProviderIds.includes(providerFilter)) providerFilter = 'all'
+    const options = [
       { value: 'all', label: `全部平台 (${accounts.length})` },
       ...activeProviderIds.map(pid => ({
         value: pid,
@@ -501,102 +542,115 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
         meta: String(accounts.filter(a => a.account.provider === pid).length)
       }))
     ]
-    if (providerFilter !== 'all' && !activeProviderIds.includes(providerFilter)) providerFilter = 'all'
-    const platformPicker = picker('筛选平台', pickerOptions, {
+    const key = JSON.stringify(options)
+    if (toolbar && toolbarFor === key) return toolbar
+    toolbarFor = key
+    const search = searchBox('搜索账号、平台或套餐', () => {
+      searchText = search.item.value
+      renderGroups()
+    })
+    search.item.value = searchText
+    const clear = search.box.querySelector('.uiIcon')
+    if (clear) clear.hidden = !searchText
+    const platform = picker('筛选平台', options, {
       value: providerFilter,
       onchange: val => {
         providerFilter = val
         renderGroups()
       }
     })
-    toolbar.append(search.box, platformPicker)
-    body.append(toolbar)
+    platform.dataset.act = 'platform'
+    toolbar = node('div', null, 'ucToolbar')
+    toolbar.append(search.box, platform)
+    return toolbar
+  }
+  function clearFilters() {
+    searchText = ''
+    providerFilter = 'all'
+    toolbar = null
+  }
 
-    const groupsHost = node('div', null, 'ucGroups')
-    body.append(groupsHost)
+  function renderGroups() {
+    const accounts = snapshot?.accounts || []
+    const pmap = providerMap()
+    const term = searchText.trim().toLocaleLowerCase()
+    groupsHost.replaceChildren()
+    const filtered = accounts.filter(item => {
+      if (providerFilter !== 'all' && item.account.provider !== providerFilter) return false
+      if (!term) return true
+      const def = pmap.get(item.account.provider)
+      const hay = [
+        item.account.name,
+        item.account.provider,
+        def?.name,
+        item.reading?.plan,
+        item.reading?.accountLabel,
+        item.account.link?.route,
+        item.account.link?.host,
+        item.account.endpoint
+      ].filter(Boolean).join(' ').toLocaleLowerCase()
+      return hay.includes(term)
+    })
 
-    function renderGroups() {
-      groupsHost.replaceChildren()
-      const filtered = accounts.filter(item => {
-        if (providerFilter !== 'all' && item.account.provider !== providerFilter) return false
-        if (!searchTerm) return true
-        const def = pmap.get(item.account.provider)
-        const hay = [
-          item.account.name,
-          item.account.provider,
-          def?.name,
-          item.reading?.plan,
-          item.reading?.accountLabel,
-          item.account.link?.route,
-          item.account.link?.host,
-          item.account.endpoint
-        ].filter(Boolean).join(' ').toLocaleLowerCase()
-        return hay.includes(searchTerm)
-      })
-
-      if (filtered.length === 0) {
-        const empty = node('div', null, 'ucEmpty')
-        empty.append(node('h3', '没有符合筛选条件的账号'), node('p', '尝试清空搜索词或切换回「全部平台」。'))
-        const resetBtn = node('button', '清除筛选', 'secondary')
-        resetBtn.type = 'button'
-        resetBtn.onclick = () => {
-          searchTerm = ''
-          providerFilter = 'all'
-          renderOverview()
-        }
-        empty.append(resetBtn)
-        groupsHost.append(empty)
-        return
-      }
-
-      // Group in provider catalog order
-      const byProvider = new Map()
-      for (const item of filtered) {
-        const list = byProvider.get(item.account.provider) || []
-        list.push(item)
-        byProvider.set(item.account.provider, list)
-      }
-      const order = (snapshot.providers || []).map(p => p.id).filter(id => byProvider.has(id))
-      for (const id of byProvider.keys()) if (!order.includes(id)) order.push(id)
-
-      for (const pid of order) {
-        const def = pmap.get(pid)
-        const list = byProvider.get(pid)
-        const group = node('section', null, 'ucGroup')
-        const ghead = node('div', null, 'ucGroupHead')
-        const gtitle = node('div', null, 'ucGroupTitle')
-        gtitle.append(node('h3', def?.name || pid), node('span', String(list.length), 'ucTabCount'))
-        ghead.append(gtitle)
-        if (def?.description) ghead.append(node('span', def.description, 'ucGroupDesc'))
-        group.append(ghead)
-
-        const grid = node('div', null, 'ucGrid')
-        for (const item of list) grid.append(renderAccountCard(item, def))
-        group.append(grid)
-        groupsHost.append(group)
-      }
-
-      if (highlightId) {
-        const target = groupsHost.querySelector(`[data-account-id="${CSS.escape(highlightId)}"]`)
-        if (target) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          target.classList.add('flash')
-          clearTimeout(flashTimer)
-          flashTimer = setTimeout(() => { target.classList.remove('flash'); highlightId = null }, 1800)
-        }
-      }
+    if (filtered.length === 0) {
+      const empty = node('div', null, 'ucEmpty')
+      empty.append(node('h3', '没有符合筛选条件的账号'), node('p', '尝试清空搜索词或切换回「全部平台」。'))
+      empty.append(action('清除筛选', 'clear', () => {
+        clearFilters()
+        renderBody()
+        body.querySelector('.ucToolbar input')?.focus()
+      }, 'secondary'))
+      groupsHost.append(empty)
+      return
     }
 
-    renderGroups()
+    // Group in provider catalog order
+    const byProvider = new Map()
+    for (const item of filtered) {
+      const list = byProvider.get(item.account.provider) || []
+      list.push(item)
+      byProvider.set(item.account.provider, list)
+    }
+    const order = (snapshot.providers || []).map(p => p.id).filter(id => byProvider.has(id))
+    for (const id of byProvider.keys()) if (!order.includes(id)) order.push(id)
+
+    for (const pid of order) {
+      const def = pmap.get(pid)
+      const list = byProvider.get(pid)
+      const group = node('section', null, 'ucGroup')
+      const ghead = node('div', null, 'ucGroupHead')
+      const gtitle = node('div', null, 'ucGroupTitle')
+      gtitle.append(node('h3', def?.name || pid), node('span', String(list.length), 'ucTabCount'))
+      ghead.append(gtitle)
+      if (def?.description) ghead.append(node('span', def.description, 'ucGroupDesc'))
+      group.append(ghead)
+
+      const grid = node('div', null, 'ucGrid')
+      for (const item of list) grid.append(renderAccountCard(item, def))
+      group.append(grid)
+      groupsHost.append(group)
+    }
+  }
+
+  function showHighlighted() {
+    if (!highlightId || tab !== 'overview') return
+    const target = groupsHost.querySelector(`[data-row="${CSS.escape(highlightId)}"]`)
+    highlightId = null
+    if (!target) return
+    target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' })
+    target.classList.add('flash')
+    clearTimeout(flashTimer)
+    flashTimer = setTimeout(() => target.classList.remove('flash'), 1800)
   }
 
   function renderAccountCard(item, def) {
     const acct = item.account
     const reading = item.reading
-    const statusInfo = accountStatusInfo(item)
+    const busy = isBusy(item)
+    const statusInfo = busy ? STATUS_META.refreshing : accountStatusInfo(item)
     const tone = cardTone(item)
     const card = node('article', null, ['ucCard', tone, !acct.enabled ? 'is-paused' : ''].filter(Boolean).join(' '))
-    card.dataset.accountId = acct.id
+    card.dataset.accountId = card.dataset.row = acct.id
 
     // Card header
     const head = node('div', null, 'ucCardHead')
@@ -698,7 +752,12 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     } else if (!acct.enabled) {
       card.append(node('p', '已暂停查询，启用后将恢复刷新与提醒。', 'ucCardNote'))
     } else if (windows.length === 0 && balances.length === 0) {
-      card.append(node('p', item.status === 'refreshing' ? '正在向平台查询最新额度…' : '尚未查询额度，点击下方刷新获取读数。', 'ucCardNote'))
+      card.append(node('p', busy ? '正在向平台查询最新额度…' : '尚未查询额度，点击下方刷新获取读数。', 'ucCardNote'))
+    }
+    if (cardNote?.id === acct.id) {
+      const note = node('p', cardNote.text, 'ucCardNote')
+      note.setAttribute('role', 'status')
+      card.append(note)
     }
 
     // Footer
@@ -706,14 +765,9 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     const stamp = item.updatedAt ? `更新于 ${formatClock(item.updatedAt, true)}` : '尚未更新'
     foot.append(node('span', stamp, 'ucCardTime'))
     const acts = node('div', null, 'ucCardActions')
-    const rbtn = node('button', item.status === 'refreshing' ? '刷新中…' : '刷新', 'ucBtn')
-    rbtn.type = 'button'
-    rbtn.disabled = !acct.enabled || refreshingAll || refreshingId === acct.id || item.status === 'refreshing'
-    rbtn.onclick = () => doRefresh(acct.id)
-    const ebtn = node('button', '编辑', 'ucBtn')
-    ebtn.type = 'button'
-    ebtn.onclick = () => openAccountSheet(acct)
-    acts.append(rbtn, ebtn)
+    const rbtn = action(busy ? '刷新中…' : '刷新', 'refresh', () => doRefresh(acct.id))
+    rbtn.disabled = !acct.enabled || busy
+    acts.append(rbtn, action('编辑', 'edit', () => openAccountSheet(acct)))
     foot.append(acts)
     card.append(foot)
 
@@ -746,10 +800,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     if (unlinked.length > 0) {
       const hint = node('div', null, 'ucEmptyHint')
       hint.append(node('span', `检测到 ${unlinked.length} 条可标记为 sub2api 的模型路由`))
-      const jump = node('button', '前往账号页标记', 'ucBtn')
-      jump.type = 'button'
-      jump.onclick = () => { tab = 'accounts'; renderAll() }
-      hint.append(jump)
+      hint.append(action('前往账号页标记', 'jump', () => { showTab('accounts'); tabButtons.get('accounts').focus() }))
       box.append(hint)
     }
     return box
@@ -781,6 +832,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       const acct = state?.account
       const def = acct ? pmap.get(acct.provider) : null
       const card = node('article', null, `ucAlertCard sev-${a.severity}`)
+      card.dataset.row = [a.accountId, a.kind, a.windowId || ''].join(' ')
       const main = node('div', null, 'ucAlertMain')
       const head = node('div', null, 'ucAlertHead')
       head.append(
@@ -793,24 +845,17 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       const acts = node('div', null, 'ucAlertActions')
       if (acct) {
         if (a.kind === 'auth') {
-          const fixBtn = node('button', acct.link ? '模型提供方' : '更新凭据', 'ucBtn')
-          fixBtn.type = 'button'
-          fixBtn.onclick = () => {
+          acts.append(action(acct.link ? '模型提供方' : '更新凭据', 'fix', () => {
             if (acct.link && openModels) { close(); openModels() }
             else openAccountSheet(acct)
-          }
-          acts.append(fixBtn)
+          }))
         }
-        const viewBtn = node('button', '查看账号', 'ucBtn')
-        viewBtn.type = 'button'
-        viewBtn.onclick = () => {
+        acts.append(action('查看账号', 'view', () => {
           highlightId = acct.id
-          providerFilter = 'all'
-          searchTerm = ''
-          tab = 'overview'
-          renderAll()
-        }
-        acts.append(viewBtn)
+          clearFilters()
+          showTab('overview')
+          tabButtons.get('overview').focus({ preventScroll: true })
+        }))
       }
       card.append(main, acts)
       list.append(card)
@@ -842,6 +887,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
         const def = pmap.get(acct.provider)
         const statusInfo = accountStatusInfo(item)
         const row = node('div', null, 'ucAcctRow')
+        row.dataset.row = acct.id
         const info = node('div', null, 'ucAcctInfo')
         const top = node('div', null, 'ucAcctTop')
         top.append(
@@ -866,27 +912,11 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
         info.append(sub)
 
         const controls = node('div', null, 'ucAcctControls')
-        const editBtn = node('button', '编辑', 'ucBtn')
-        editBtn.type = 'button'
-        editBtn.onclick = () => openAccountSheet(acct)
-
-        const toggleBtn = node('button', acct.enabled ? '暂停' : '启用', 'ucBtn')
-        toggleBtn.type = 'button'
-        toggleBtn.onclick = () => doToggleEnabled(acct)
-
-        controls.append(editBtn, toggleBtn)
-
-        if (!acct.link) {
-          const delBtn = node('button', '删除', 'ucBtn danger')
-          delBtn.type = 'button'
-          delBtn.onclick = () => doRemove(acct)
-          controls.append(delBtn)
-        } else if (acct.link.explicit) {
-          const unlinkBtn = node('button', '取消标记', 'ucBtn danger')
-          unlinkBtn.type = 'button'
-          unlinkBtn.onclick = () => doUnlink(acct)
-          controls.append(unlinkBtn)
-        }
+        const toggleBtn = action(acct.enabled ? '暂停' : '启用', 'toggle', () => doToggleEnabled(acct))
+        controls.append(action('编辑', 'edit', () => openAccountSheet(acct)), toggleBtn)
+        if (!acct.link) controls.append(action('删除', 'remove', () => doRemove(acct), 'ucBtn danger'))
+        else if (acct.link.explicit) controls.append(action('取消标记', 'unlink', () => doUnlink(acct), 'ucBtn danger'))
+        if (changing.has(acct.id)) for (const b of controls.children) b.disabled = true
 
         row.append(info, controls)
         list.append(row)
@@ -900,10 +930,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     const h2 = node('div', null, 'ucSectionHead')
     h2.append(node('h3', `未识别的模型路由 (${unlinked.length})`))
     if (openModels) {
-      const manageBtn = node('button', '管理模型提供方', 'ucBtn')
-      manageBtn.type = 'button'
-      manageBtn.onclick = () => { close(); openModels() }
-      h2.append(manageBtn)
+      h2.append(action('管理模型提供方', 'models', () => { close(); openModels() }))
     }
     sec2.append(h2)
     sec2.append(node('p', unlinked.length > 0
@@ -914,6 +941,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       const list = node('div', null, 'ucList')
       for (const route of unlinked) {
         const row = node('div', null, 'ucAcctRow')
+        row.dataset.row = 'route ' + route.route
         const info = node('div', null, 'ucAcctInfo')
         const top = node('div', null, 'ucAcctTop')
         top.append(node('span', route.displayName || route.route, 'ucAcctName'), node('span', route.kind, 'ucChip'))
@@ -921,9 +949,8 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
         sub.append(node('span', `路由：${route.route}`, 'mono'), node('span', route.host, 'mono'))
         info.append(top, sub)
 
-        const markBtn = node('button', '标记为 sub2api', 'secondary')
-        markBtn.type = 'button'
-        markBtn.onclick = () => doLink(route.route, 'sub2api')
+        const markBtn = action('标记为 sub2api', 'link', () => doLink(route.route, 'sub2api'), 'secondary')
+        markBtn.disabled = changing.has('link:' + route.route)
         row.append(info, markBtn)
         list.append(row)
       }
@@ -933,63 +960,77 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   }
 
   async function loadState(activate = false) {
-    errorText = ''
     try {
       const next = await call(activate ? { operation: 'state', activate: true } : { operation: 'state' })
       if (closed) return
+      loadError = ''
       acceptSnapshot(next)
       renderAll()
       // On first open, automatically refresh enabled accounts that have never been fetched or are stale.
       if (activate && (next.accounts || []).some(a => a.account.enabled && (a.status === 'never' || a.stale))) {
-        doRefresh(null, true)
+        doRefresh(null)
       }
     } catch (err) {
       if (closed) return
       loading = false
-      errorText = parseError(err)
+      loadError = parseError(err)
       renderAll()
     }
   }
 
-  async function doRefresh(id, quiet = false) {
-    if (closed) return
-    if (id) refreshingId = id
+  async function doRefresh(id) {
+    if (closed || (id ? refreshing.has(id) : refreshingAll)) return
+    const attempt = () => snapshot?.accounts?.find(a => a.account.id === id)
+    const before = attempt()?.lastAttemptAt
+    if (id) refreshing.add(id)
     else refreshingAll = true
-    if (!quiet) errorText = ''
-    updateHeaderAndBar()
-    if (tab === 'overview') renderBody()
+    actionError = ''
+    cardNote = null
+    renderAll()
+    // One slow platform must not hold back the readings that already arrived.
+    const progress = id ? 0 : setInterval(() => loadState(), 1500)
     try {
-      const payload = id ? { operation: 'refresh', id } : { operation: 'refresh' }
-      const next = await call(payload)
+      const next = await call(id ? { operation: 'refresh', id } : { operation: 'refresh' })
       if (closed) return
+      loadError = ''
       acceptSnapshot(next)
+      const now = attempt()
+      if (id && now?.account.enabled && now.lastAttemptAt && now.lastAttemptAt === before)
+        cardNote = { id, text: now.status === 'rate-limited' ? '平台正在限流，稍后才会再次查询。' : '刚刚查询过，每个账号 15 秒内只查询一次。' }
     } catch (err) {
       if (closed) return
-      errorText = parseError(err)
-      if (err?.code === 'conflict') await loadState(false)
+      actionError = parseError(err)
+      if (err?.code === 'conflict' || err?.code === 'not_found') await loadState()
     } finally {
-      if (id) refreshingId = null
+      clearInterval(progress)
+      if (id) refreshing.delete(id)
       else refreshingAll = false
-      if (!closed) renderAll()
+      renderAll()
     }
   }
 
-  async function doToggleEnabled(acct) {
-    errorText = ''
+  // One change at a time per account. A failure stays on screen after the state has been read again.
+  async function change(id, request) {
+    if (closed || changing.has(id)) return null
+    changing.add(id)
+    actionError = ''
+    renderAll()
+    let result = null
     try {
-      const account = {
-        provider: acct.provider,
-        name: acct.name,
-        enabled: !acct.enabled,
-        alerts: acct.alerts
-      }
-      if (!acct.link && acct.endpoint) account.endpoint = acct.endpoint
-      await call({ operation: 'save', id: acct.id, expectedRevision: acct.revision, account })
-      await loadState(false)
+      result = await call(request)
     } catch (err) {
-      errorText = parseError(err)
-      await loadState(false)
+      actionError = parseError(err)
     }
+    await loadState()
+    changing.delete(id)
+    renderAll()
+    return result
+  }
+
+  function doToggleEnabled(acct) {
+    const account = { provider: acct.provider, name: acct.name, enabled: !acct.enabled, alerts: acct.alerts }
+    if (!acct.link && acct.endpoint) account.endpoint = acct.endpoint
+    return change(acct.id, { operation: 'save', id: acct.id, expectedRevision: acct.revision, account })
   }
 
   async function doRemove(acct) {
@@ -999,27 +1040,12 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       '删除账号',
       true
     )
-    if (!ok || closed) return
-    errorText = ''
-    try {
-      await call({ operation: 'remove', id: acct.id, expectedRevision: acct.revision })
-      await loadState(false)
-    } catch (err) {
-      errorText = parseError(err)
-      await loadState(false)
-    }
+    if (ok) await change(acct.id, { operation: 'remove', id: acct.id, expectedRevision: acct.revision })
   }
 
   async function doLink(route, provider) {
-    errorText = ''
-    try {
-      const linked = await call({ operation: 'link', route, provider })
-      await loadState(false)
-      if (linked?.id) doRefresh(linked.id, true)
-    } catch (err) {
-      errorText = parseError(err)
-      await loadState(false)
-    }
+    const linked = await change('link:' + route, { operation: 'link', route, provider })
+    if (linked?.id) doRefresh(linked.id)
   }
 
   async function doUnlink(acct) {
@@ -1029,19 +1055,12 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       '取消标记',
       true
     )
-    if (!ok || closed) return
-    errorText = ''
-    try {
-      await call({ operation: 'unlink', id: acct.id, expectedRevision: acct.revision })
-      await loadState(false)
-    } catch (err) {
-      errorText = parseError(err)
-      await loadState(false)
-    }
+    if (ok) await change(acct.id, { operation: 'unlink', id: acct.id, expectedRevision: acct.revision })
   }
 
   function openAccountSheet(existing) {
     const isEdit = !!existing
+    let revision = existing?.revision
     const isLinked = !!existing?.link
     const providers = snapshot?.providers || []
     if (providers.length === 0) return
@@ -1208,18 +1227,21 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
         let credentials
         if (!isLinked) {
           credentials = {}
-          for (const [fid, { input, field }] of credInputs) {
+          for (const [fid, { input, field, retype }] of credInputs) {
             const val = input.value
             if (val.trim()) credentials[fid] = val
-            else if (field.required && !sameProviderEdit) {
-              setErr(`请填写必填字段「${field.label}」。`)
+            else if (retype || (field.required && !sameProviderEdit)) {
+              setErr(retype ? `「${field.label}」已清空，请重新填写。` : `请填写必填字段「${field.label}」。`)
               input.focus()
               return
             }
           }
           // Immediately wipe secret inputs from DOM once read into the in-memory request object.
-          for (const { input, field } of credInputs.values()) {
-            if (field.secret) input.value = ''
+          // Until a save succeeds an emptied field must be typed again, or the old credential would quietly stay.
+          for (const item of credInputs.values()) {
+            if (!item.field.secret || !item.input.value) continue
+            item.input.value = ''
+            item.retype = true
           }
         }
 
@@ -1233,7 +1255,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
         if (credentials && Object.keys(credentials).length > 0) account.credentials = credentials
 
         const payload = isEdit
-          ? { operation: 'save', id: existing.id, expectedRevision: existing.revision, account }
+          ? { operation: 'save', id: existing.id, expectedRevision: revision, account }
           : { operation: 'save', account }
 
         saving = true
@@ -1242,13 +1264,17 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
         try {
           const saved = await call(payload)
           closeSheet(true)
-          await loadState(false)
+          await loadState()
           if (saved?.id && saved.enabled && (!isEdit || !sameProviderEdit || (credentials && Object.keys(credentials).length > 0))) {
-            doRefresh(saved.id, true)
+            doRefresh(saved.id)
           }
         } catch (err) {
-          setErr(parseError(err))
-          if (err?.code === 'conflict') await loadState(false)
+          const emptied = [...credInputs.values()].some(c => c.retype)
+          setErr(parseError(err) + (emptied ? ' 凭据输入框已清空，请重新填写。' : ''))
+          if (err?.code === 'conflict') {
+            await loadState()
+            revision = snapshot?.accounts?.find(a => a.account.id === existing.id)?.account.revision ?? revision
+          }
         } finally {
           saving = false
           saveBtn.disabled = false
@@ -1274,6 +1300,6 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
 
   return {
     close,
-    reload: () => { if (!closed) loadState(false) }
+    reload: () => { if (!closed) loadState() }
   }
 }

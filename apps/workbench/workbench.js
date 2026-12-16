@@ -196,6 +196,7 @@ function blank() {
   state={title:'新会话',model:'',label:'选择模型',naming:preferredModel,access:'ask',agent:preferredAgent,executor:preferredAgent,sources:[],unresolved:[],available:[]}
   session=null
   skill=null
+  sideVersion=''
   Longe.clear?.()
   render()
   resize()
@@ -450,7 +451,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     closeContextPanel()
     if($('organizer').open)$('organizer').close()
     if($('termCard').open)$('termCard').close()
-    if(!$('sidebar').hidden)closePanel()
+    sideVersion=''
     $('record').replaceChildren()
     $('jump').replaceChildren()
     clearTrace()

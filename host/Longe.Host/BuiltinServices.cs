@@ -23,12 +23,15 @@ internal sealed class BuiltinServices : IApplicationServices
     }
     private readonly VerifiedPackage? skillPackage;
     private readonly string effects;
+    private readonly string providers;
+    private readonly string? workbench;
     private readonly string editor="";
     public IReadOnlyList<BundledPackage> Included { get; }=[];
 
     internal BuiltinServices(string home)
     {
         effects=Path.Combine(home,"document-receipts-v1");
+        providers=Path.Combine(home,"model-providers-v1");
         try
         {
             var assembly=typeof(BuiltinServices).Assembly;
@@ -39,6 +42,7 @@ internal sealed class BuiltinServices : IApplicationServices
             var package=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey);
             Included=[new(signed.PublicKey,"Longe · 开发版",signed.Bundle,
                 Home:package.Application?.PackageId=="ai.longe.workbench")];
+            if (Included[0].Home) workbench=package.Owner;
             var current=assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .SingleOrDefault(m=>m.Key=="Longe.Editor")?.Value;
             using var key=ECDsa.Create();
@@ -86,7 +90,11 @@ internal sealed class BuiltinServices : IApplicationServices
 
     public string? Export(AppOwner owner)=>AgentDesk.Export(owner.Store,owner.Identity);
     public IScopedServices Bind(ServiceBinding binding)=>new Scope(new AgentDesk(new DeskBinding(binding.Owner.Identity,
-        binding.Owner.Store,binding.Generation,binding.Digest,binding.Services,editor,binding.AtBoundary,effects),
+        binding.Owner.Store,binding.Generation,binding.Digest,binding.Services,editor,binding.AtBoundary,effects,
+        // D-41. The catalogue inside this Host is what vouches for the workbench, not the throwaway development
+        // key it was last signed with. An application installed from a file keeps its own settings.
+        workbench==binding.Owner.Identity ? new(providers,[new(binding.Owner.Identity,binding.Owner.Store),
+            ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null),
         useBundledSkills:skillPackage?.Owner==binding.Owner.Identity && skillPackage.Digest==binding.Digest));
 
     private sealed class Scope(AgentDesk desk) : IScopedServices

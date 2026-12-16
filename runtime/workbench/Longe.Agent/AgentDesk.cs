@@ -66,12 +66,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
     }));
 
     public AgentDesk(DeskBinding app,bool useBundledSkills=false)
-        : this(app,app.Services.Contains("models@1") ? new GoClient(app) : null,
-            app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills) { }
-    private AgentDesk(DeskBinding app,GoClient? client,ProviderHub? hub,bool useBundledSkills)
-        : this(app,[new PracticeModel(),new PracticeModel(true),..client?.Models() ?? []],connections:client,
-            catalog:useBundledSkills ? SkillCatalog.Bundled : [],directory:hub,workspaceTools:useBundledSkills,
-            usageService:hub != null ? new UsageService(app,hub) : null) { }
+        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills) { }
+    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills)
+        : this(app,[new PracticeModel(),new PracticeModel(true)],catalog:useBundledSkills ? SkillCatalog.Bundled : [],
+            directory:hub,workspaceTools:useBundledSkills,usageService:hub != null ? new UsageService(app,hub) : null) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
         IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,
@@ -178,8 +176,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         }
         return view;
     }
-    // D-30. Offline practice (for tutorials), then every model of every configured provider, then
-    // the metered OpenCode Go acceptance route (W13). Resolved from live settings on each use.
+    // D-30. Offline practice (for tutorials), then every model of every configured provider, resolved from
+    // live settings on each use. D-41: the metered W13 route comes last and only where a test adds it.
     private IModel? Resolve(string? model)=>model==null ? null : adapters.TryGetValue(model,out var m) ? m :
         providers?.Find(model);
     private IModel? Resolve(Conversation s)=>adapters.GetValueOrDefault(s.Model) ?? providers?.Find(s.Model,s.Effort);
@@ -547,7 +545,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return new {s.Seq};
     }
 
-    // D-41 / R-33. Read-only provider usage queries run outside slot.Gate and sync lock; cancelled on dispose.
+    // D-43 / R-33. Read-only provider usage queries run outside slot.Gate and sync lock; cancelled on dispose.
     public async Task<object> UsageAsync(JsonElement input,CancellationToken token)
     {
         UsageService service;
@@ -561,7 +559,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
             var result=await service.DispatchAsync(input,token).ConfigureAwait(false);
             return JsonSerializer.SerializeToElement(result,UsageService.ResponseJson);
         }
-        catch (ObjectDisposedException) { throw new DeskError("DENIED"); }
+        // The workbench stopped while the query ran. A caller that went away itself is not told anything.
+        catch (Exception e) when (e is ObjectDisposedException ||
+            e is OperationCanceledException && !token.IsCancellationRequested) { throw new DeskError("DENIED"); }
     }
 
     public async ValueTask DisposeAsync()
@@ -574,10 +574,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
             foreach (var job in active.Values) Cancel(job,"DISABLED");
             tasks=workers.ToArray();
         }
+        // R-33. Usage queries stop at once. They do not wait for running tasks to wind down.
+        var queries=usage?.DisposeAsync() ?? ValueTask.CompletedTask;
         try { await Task.WhenAll(tasks).ConfigureAwait(false); }
         finally
         {
-            if (usage!=null) await usage.DisposeAsync().ConfigureAwait(false);
+            await queries.ConfigureAwait(false);
             if (settings is IAsyncDisposable lifetime) await lifetime.DisposeAsync().ConfigureAwait(false);
             if (providers!=null) await providers.DisposeAsync().ConfigureAwait(false);
             lock (sync)

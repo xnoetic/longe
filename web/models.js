@@ -55,7 +55,7 @@ function row(title,hint,...controls){
 const searchable=m=>[m.name,m.model,m.modelName,m.modelId,m.providerLabel].filter(Boolean).join(' ').toLocaleLowerCase()
 
 /** The configuration centre. It never changes the model of a conversation. */
-export function centre({call,explain,register,focus=null,metered}){
+export function centre({call,explain,register,focus=null}){
   return new Promise(resolve=>{
     let data,selected=focus||null,openGroup=null,waiting=false,listing=null,closed=false,timer,filter='',suspendedOpen=false,tried=false
     const asked=new Set()
@@ -205,7 +205,6 @@ export function centre({call,explain,register,focus=null,metered}){
       }
       const bottom=node('div',null,'mcRailBottom')
       bottom.append(textButton('添加提供方',addProvider,'secondary','plus'))
-      if(metered)bottom.append(textButton('OpenCode Go 计量验收',()=>{close();metered()},'mcQuiet'))
       const compact=node('button',null,'mcCompact')
       compact.type='button'
       compact.append(node('span',selected==='routes'?'智能路由':live()?.label||'选择来源'),icon('down'))
@@ -765,14 +764,12 @@ export function choose({call,explain,register,session,anchor,focus}){
         if(!closed){problem.textContent=explain(e);problem.hidden=false}
       }finally{waiting=false;dialog.removeAttribute('aria-busy')}
     }
-    const usable=m=>m.key!=='missing'&&(m.source!=='opencode-go'||m.capacity>0)
-    // The metered route is only a choice after one task has been approved for it.
-    const offered=()=>data.models.filter(m=>m.source!=='opencode-go'||m.capacity>0||m.id===data.model)
+    const usable=m=>m.key!=='missing'
     function fill(term=''){
       options=[]
       list.replaceChildren()
       const groups=new Map()
-      for(const m of offered()){
+      for(const m of data.models){
         if(term&&!searchable(m).includes(term))continue
         if(!groups.has(m.provider))groups.set(m.provider,[])
         groups.get(m.provider).push(m)
@@ -830,7 +827,7 @@ export function choose({call,explain,register,session,anchor,focus}){
     }
     function footer(){
       foot.replaceChildren()
-      if(!offered().length){requestAnimationFrame(place);return}
+      if(!data.models.length){requestAnimationFrame(place);return}
       const now=data.models.find(m=>m.id===data.model)
       if(now&&now.reasoningEfforts.length&&data.authorized){
         const follow=now.defaultReasoningEffort?'默认（'+effortName(now.defaultReasoningEffort)+'）':'默认'
@@ -861,7 +858,7 @@ export function choose({call,explain,register,session,anchor,focus}){
     call('handoff',{session}).then(result=>{
       if(closed)return
       data=result
-      find.box.hidden=offered().length<=3
+      find.box.hidden=data.models.length<=3
       fill(find.item.value.trim().toLocaleLowerCase())
       footer()
       place()

@@ -8,7 +8,8 @@ namespace Longe.Host;
 
 internal sealed record TerminalPreferences(string? Shell,bool History,bool Completion);
 internal sealed record TerminalProject(string Key,long Generation,string Token,string Session);
-internal sealed record OpenTerminal(string Client,string? Shell,TerminalProject? Project,string? Folder,int Cols,int Rows);
+internal sealed record OpenTerminal(string Client,string? Shell,TerminalProject? Project,string? Folder,int Cols,int Rows,
+    string? Workspace=null);
 internal sealed record TerminalInput(string Client,string Id,byte[] Data);
 internal sealed record TerminalSize(string Client,string Id,int Cols,int Rows);
 internal sealed record TerminalClaim(string Client,string Id,bool Force);
@@ -52,11 +53,30 @@ internal static class TerminalRoutes
             home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}));
         group.MapPost("/open",async (OpenTerminal input)=>
         {
-            // The page names a project, the service remembers where it is. Only a folder the user
-            // typed or picked in this trusted page is taken as given.
-            var folder=input.Project==null ? input.Folder : await FolderAsync(center,input.Project);
+            // D-42, R-23. Start straight in the bound project root, or fall back to user home (~)
+            // when no project folder is available — never force an upfront folder-picker form.
+            var fallbackHome=false;
+            string? folder;
+            if (input.Folder!=null)
+            {
+                folder=input.Folder;
+            }
+            else
+            {
+                folder=input.Project==null ? null : await FolderAsync(center,input.Project);
+                if (folder==null)
+                {
+                    var userHome=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    if (!string.IsNullOrEmpty(userHome) && Directory.Exists(userHome))
+                    {
+                        folder=userHome;
+                        fallbackHome=true;
+                    }
+                }
+            }
             if (folder==null) throw new TerminalError("NO_FOLDER");
-            var view=hub.Open(input.Client,input.Shell ?? Preferred(hub,kept.Shell),folder,input.Cols,input.Rows);
+            var view=hub.Open(input.Client,input.Shell ?? Preferred(hub,kept.Shell),folder,input.Cols,input.Rows,
+                input.Workspace,fallbackHome);
             if (input.Shell!=null) Keep(kept with {Shell=input.Shell});
             return Results.Json(view);
         });
@@ -163,9 +183,14 @@ internal static class TerminalRoutes
 
     private static async Task<string?> FolderAsync(ApplicationCenter center,TerminalProject project)
     {
-        var known=(JsonElement)await center.DecideAsync(new(project.Key,project.Generation,project.Token,"folder",
-            Json(new {session=project.Session})));
-        return known.TryGetProperty("root",out var root) ? root.GetString() : null;
+        if (string.IsNullOrEmpty(project.Session)) return null;
+        try
+        {
+            var known=(JsonElement)await center.DecideAsync(new(project.Key,project.Generation,project.Token,"folder",
+                Json(new {session=project.Session})));
+            return known.TryGetProperty("root",out var root) ? root.GetString() : null;
+        }
+        catch (Exception e) when (e is HostError or DeskError) { return null; }
     }
 
     private static async Task<JsonElement> AskAsync(ApplicationCenter center,ServiceRequest call,object body)=>

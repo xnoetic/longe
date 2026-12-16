@@ -8,7 +8,7 @@ using Longe.LocalStorage;
 
 namespace Longe.Agent;
 
-// D-41 / R-8 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Runtime + UsageHttpApi).
+// D-43 / R-8 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Runtime + UsageHttpApi).
 // Multi-account usage runtime backed by Longe's owner-only metadata files + R-8 IDeviceSecret vault
 // (ai.longe.workbench.usage) and live ProviderHub route linking.
 // Opening history, cold boot, ReadAsync, and metadata-only edits never unlock Keychain or hit network.
@@ -95,11 +95,13 @@ internal sealed class UsageService : IAsyncDisposable
         TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(app);
-        _folder = Path.Combine(Wire.Absolute(app.Store), "usage");
+        // D-41. The bundled workbench keeps its accounts beside its provider settings, so a new development
+        // signature finds them again. Every other app keeps its own under its own identity.
+        _folder = Path.Combine(Wire.Absolute(app.Providers?.Folder ?? app.Store), "usage");
         _time = timeProvider ?? TimeProvider.System;
         IDeviceSecret MakeVault(string accountId)
         {
-            var partition = Wire.Digest(new { app.Identity, folder = _folder, usageAccount = accountId });
+            var partition = Place(app, _folder, accountId);
             return OperatingSystem.IsLinux()
                 ? new LinuxSecretService(partition, VaultServiceName, VaultItemLabel, VaultMaxBytes)
                 : new DeviceKeychain(partition, VaultServiceName, VaultMaxBytes);
@@ -116,6 +118,13 @@ internal sealed class UsageService : IAsyncDisposable
         _routes = routeSource ?? (hub is not null ? new ProviderHubRouteSource(hub) : null);
         if (_routes is not null) _routes.Changed += OnRoutesChanged;
     }
+
+    internal static string Place(DeskBinding app, string folder, string accountId) => Wire.Digest(new
+    {
+        Identity = app.Providers is null ? app.Identity : "bundled-workbench",
+        folder,
+        usageAccount = accountId,
+    });
 
     private void OnRoutesChanged(string? route)
     {
@@ -169,14 +178,14 @@ internal sealed class UsageService : IAsyncDisposable
                 var now = _time.GetUtcNow();
                 if (_nextAttempts.TryGetValue(account.Id, out var nextAttempt) && now < nextAttempt) continue;
                 _states[account.Id] = StateFor(account, now) with { Status = "refreshing" };
-                var task = Task.Run(() => FetchAsync(subject, cancellation), CancellationToken.None);
+                var task = Task.Run(() => FetchAsync(subject), CancellationToken.None);
                 _inflight.Add(account.Id, task);
                 pending.Add(task);
             }
         }
         finally { _gate.Release(); }
-        await Task.WhenAll(pending).ConfigureAwait(false);
-        cancellation.ThrowIfCancellationRequested();
+        // Several callers may share one query. A caller that gives up stops waiting and cancels nobody else's.
+        await Task.WhenAll(pending).WaitAsync(cancellation).ConfigureAwait(false);
     }
 
     internal async ValueTask<UsageAccount> SaveAsync(UsageAccountInput input, string? id = null,
@@ -519,10 +528,10 @@ internal sealed class UsageService : IAsyncDisposable
             });
     }
 
-    private async Task FetchAsync(FetchSubject subject, CancellationToken caller)
+    private async Task FetchAsync(FetchSubject subject)
     {
         var account = subject.Account;
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, caller);
+        var lifetime = _shutdown;
         var entered = false;
         try
         {
@@ -629,8 +638,9 @@ internal sealed class UsageService : IAsyncDisposable
                 await Task.Delay(TimeSpan.FromMinutes(5), _time, _shutdown.Token).ConfigureAwait(false);
             while (!_shutdown.IsCancellationRequested)
             {
+                // One bad round, such as an unreadable record, must not end the polling.
                 try { await RefreshAsync(cancellation: _shutdown.Token).ConfigureAwait(false); }
-                catch (UsageException) { }
+                catch (Exception) when (!_shutdown.IsCancellationRequested) { }
                 await Task.Delay(TimeSpan.FromMinutes(5), _time, _shutdown.Token).ConfigureAwait(false);
             }
         }
@@ -742,26 +752,26 @@ internal sealed class UsageService : IAsyncDisposable
         {
             var raw = Wire.Read(AccountsPath, 512 * 1024);
             var file = JsonSerializer.Deserialize<AccountsFile>(raw, StoreJson);
-            if (file is null || file.Version != 1 || file.Accounts is null) throw Failure("protocol");
+            if (file is null || file.Version != 1 || file.Accounts is null) throw Failure("storage");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             List<StoredAccountEntry> result = [];
             foreach (var entry in file.Accounts)
             {
-                if (entry is null || entry.Account is null || entry.SavedFields is null) throw Failure("protocol");
+                if (entry is null || entry.Account is null || entry.SavedFields is null) throw Failure("storage");
                 RequireManualId(entry.Account.Id);
                 if (!seen.Add(entry.Account.Id) || entry.Account.Revision < 1 || entry.Account.Alerts is null || entry.Account.CreatedAt == default)
-                    throw Failure("protocol");
-                if (!_providers.TryGetValue(entry.Account.Provider, out var provider)) throw Failure("protocol");
+                    throw Failure("storage");
+                if (!_providers.TryGetValue(entry.Account.Provider, out var provider)) throw Failure("storage");
                 ValidateInput(new(entry.Account.Provider, entry.Account.Name, entry.Account.Enabled,
                     entry.Account.Endpoint, entry.Account.Alerts), provider.Definition);
                 result.Add(entry);
             }
             return result;
         }
-        catch (UsageException) { throw; }
-        catch (Exception ex) when (ex is JsonException or DeskError or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        catch (Exception ex) when (ex is UsageException or JsonException or DeskError or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
-            throw Failure("protocol");
+            // A damaged record is reported, never replaced by an empty one.
+            throw Failure("storage");
         }
     }
 
@@ -779,25 +789,25 @@ internal sealed class UsageService : IAsyncDisposable
         {
             var raw = Wire.Read(LinksPath, 256 * 1024);
             var file = JsonSerializer.Deserialize<LinksFile>(raw, StoreJson);
-            if (file is null || file.Version != 2 || file.Links is null) throw Failure("protocol");
+            if (file is null || file.Version != 2 || file.Links is null) throw Failure("storage");
             var seen = new HashSet<string>(StringComparer.Ordinal);
             List<StoredLink> result = [];
             foreach (var link in file.Links)
             {
                 if (link is null || link.Version != 2 || link.Kind != "link" || string.IsNullOrWhiteSpace(link.Route)
                     || link.Revision < 1 || link.Alerts is null || link.CreatedAt == default || !seen.Add(link.Route))
-                    throw Failure("protocol");
+                    throw Failure("storage");
                 if (link.Provider is not null && (!_providers.TryGetValue(link.Provider, out var provider) || !provider.Definition.ExplicitLink))
-                    throw Failure("protocol");
+                    throw Failure("storage");
                 ValidateAlerts(link.Alerts);
                 result.Add(link);
             }
             return result;
         }
-        catch (UsageException) { throw; }
-        catch (Exception ex) when (ex is JsonException or DeskError or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        catch (Exception ex) when (ex is UsageException or JsonException or DeskError or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
-            throw Failure("protocol");
+            // A damaged record is reported, never replaced by an empty one.
+            throw Failure("storage");
         }
     }
 
@@ -994,6 +1004,7 @@ internal sealed class UsageService : IAsyncDisposable
         "rate-limited" => new(code, "查询受到限流，请稍后重试。", retryAfter),
         "network" => new(code, "暂时无法连接服务商。"),
         "no-keychain" => new(code, "当前环境缺少设备安全存储，无法保存手动账号凭据。"),
+        "storage" => new(code, "本机保存的用量账号记录读不出来，原文件没有改动。"),
         _ => new("protocol", "服务商数据或账号记录无效。"),
     };
 
@@ -1018,7 +1029,7 @@ internal sealed class UsageService : IAsyncDisposable
         try { pending = [.. _inflight.Values, .. _loop is null ? Array.Empty<Task>() : [_loop]]; }
         finally { _gate.Release(); }
         try { await Task.WhenAll(pending).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
+        catch (Exception) { /* Each failure was reported to its caller. Shutdown continues. */ }
         finally
         {
             _states.Clear();

@@ -1,6 +1,6 @@
 namespace Longe.Agent;
 
-// D-41 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Runtime/UsageLinkMatcher.cs).
+// D-43 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Runtime/UsageLinkMatcher.cs).
 /// <summary>按适配器公开规则判定模型路由能否派生账号；纯函数，不发网络。</summary>
 internal static class UsageLinkMatcher
 {

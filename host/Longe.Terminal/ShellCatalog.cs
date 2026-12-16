@@ -59,11 +59,15 @@ internal static class ShellCatalog
         return env;
     }
 
+    /// <summary>R-23. Only these shells report the line that was typed, and only they are handed the mark.</summary>
+    internal static bool Reports(ShellChoice shell)=>shell.Name is "zsh" or "bash" or "fish";
+
     /// <summary>Start-up arguments. Nothing in the user's own configuration is edited.</summary>
     internal static (string[] Args,Dictionary<string,string> Extra) Launch(ShellChoice shell,string scripts,string own,
-        IDictionary? source=null)
+        string? mark,IDictionary? source=null)
     {
         var extra=new Dictionary<string,string> {["LONGE_TERMINAL_DIR"]=own,["SHELL"]=shell.Path};
+        if (mark!=null) extra["LONGE_TERMINAL_MARK"]=mark;
         switch (shell.Name)
         {
             case "zsh":

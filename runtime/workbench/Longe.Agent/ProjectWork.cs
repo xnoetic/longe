@@ -54,7 +54,8 @@ public sealed partial class AgentDesk
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial) return null;
         var tools=new ProjectTools(known.Root,s.Workspace,readOnly ? AccessMode.Plan : s.Mode,
-            [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore]],
+            [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
+                ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray());
         try { tools.Check(); }
         catch (DeskError) { projectRoots.Remove(s.Workspace);movedRoots.Add(s.Workspace);throw; }

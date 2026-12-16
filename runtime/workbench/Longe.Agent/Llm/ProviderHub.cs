@@ -11,7 +11,7 @@ internal sealed record ProviderAction(string Action,string? Route=null,JsonEleme
     string? Provider=null,string? Model=null,string? ReasoningEffort=null,string[]? Models=null,
     JsonElement? Group=null,string? Id=null,string[]? Order=null,bool? Enabled=null);
 
-// D-41 / R-33. Secret-free snapshot of a configured provider route exposed to UsageService for auto/explicit linking.
+// D-43 / R-33. Secret-free snapshot of a configured provider route exposed to UsageService for auto/explicit linking.
 internal sealed record UsageRouteEntry(string Route,string DisplayName,string Kind,string BaseUrl,
     string Fingerprint,long KeyRevision,bool HasKey,bool Keyless);
 
@@ -26,6 +26,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly DeskBinding app;
     private readonly string folder;
     private readonly Func<string,IDeviceSecret> vault;
+    private readonly Func<string,IDeviceSecret> earlier;
     private readonly bool vaultAvailable;
     private readonly HttpClient http;
     private readonly object gate=new();
@@ -38,23 +39,25 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly TimeProvider clock;
     private ProviderSettings settings=ProviderSettings.Empty;
     private HashSet<string> keys=new(StringComparer.Ordinal);
+    // D-41. Keys saved before the settings moved here stay where the device keeps them. Route to place.
+    private Dictionary<string,string> places=new(StringComparer.Ordinal);
     private string? issue,rejected;
     private bool closed;
 
     private string SettingsFile=>Path.Combine(folder,"providers.json");
     private string KeysFile=>Path.Combine(folder,"provider-keys.json");
+    private string PlacesFile=>Path.Combine(folder,"provider-key-places.json");
 
-    internal ProviderHub(DeskBinding binding,Func<string,IDeviceSecret>? secrets=null,TimeProvider? time=null)
+    internal ProviderHub(DeskBinding binding,Func<string,IDeviceSecret>? secrets=null,TimeProvider? time=null,
+        Func<string,IDeviceSecret>? earlierSecrets=null)
     {
         clock=time ?? TimeProvider.System;
         app=binding;
-        folder=Path.Combine(Wire.Absolute(app.Store),"connection");
-        IDeviceSecret Make(string route)
-        {
-            var partition=Wire.Digest(new {app.Identity,folder,provider=route});
-            return OperatingSystem.IsLinux() ? new LinuxSecretService(partition) : new DeviceKeychain(partition);
-        }
-        vault=secrets ?? Make;
+        folder=app.Providers==null ? Own(app.Store) : Wire.Absolute(app.Providers.Folder);
+        // The publisher of the bundled workbench is not part of the shared place. Other apps keep theirs.
+        var owner=app.Providers==null ? app.Identity : "bundled-workbench";
+        vault=secrets ?? (route=>Device(Place(owner,folder,route)));
+        earlier=earlierSecrets ?? (secrets==null ? Device : _=>throw new DeskError("KEYCHAIN"));
         vaultAvailable=secrets!=null || vault("probe").Available;
         http=new HttpClient(new SocketsHttpHandler
         {
@@ -65,10 +68,48 @@ internal sealed class ProviderHub : IAsyncDisposable
         Load();
     }
 
+    private static string Own(string store)=>Path.Combine(Wire.Absolute(store),"connection");
+    internal static string Place(string identity,string folder,string route)=>
+        Wire.Digest(new {Identity=identity,folder,provider=route});
+    private static IDeviceSecret Device(string place)=>
+        OperatingSystem.IsLinux() ? new LinuxSecretService(place) : new DeviceKeychain(place);
+    private IDeviceSecret Key(string route)=>places.TryGetValue(route,out var place) ? earlier(place) : vault(route);
+
+    /// <summary>
+    /// D-41. Once, when the shared place is still empty: take the settings the bundled workbench saved last.
+    /// No key is read or copied here, only where it is kept, so this never unlocks the keychain.
+    /// </summary>
+    private void TakeOver(ProviderStore shared)
+    {
+        var last=shared.Earlier.Select(e=>(e.Identity,Folder:Own(e.Store)))
+            .Select(e=>(e.Identity,e.Folder,File:Path.Combine(e.Folder,"providers.json")))
+            .Where(e=>LocalPathProbe.InspectKind(e.File)!=null)
+            .OrderByDescending(e=>File.GetLastWriteTimeUtc(e.File)).FirstOrDefault();
+        // A damaged file is reported by Load. Older settings never stand in for it.
+        if (last.File==null) return;
+        var found=ProviderSettings.Parse(Wire.Read(last.File,4*1024*1024));
+        var marker=Path.Combine(last.Folder,"provider-keys.json");
+        var saved=LocalPathProbe.InspectKind(marker)==null ? [] :
+            JsonSerializer.Deserialize<string[]>(Wire.Read(marker,64*1024),Wire.Json) ?? [];
+        keys=new(saved.Where(found.Profiles.ContainsKey),StringComparer.Ordinal);
+        places=keys.ToDictionary(route=>route,route=>Place(last.Identity,last.Folder,route),StringComparer.Ordinal);
+        // The settings file comes last. Until it exists, the next start does all of this again.
+        PersistPlaces();
+        PersistKeys();
+        Persist(found);
+    }
+
     private void Load()
     {
         try
         {
+            if (app.Providers is { } shared && LocalPathProbe.InspectKind(SettingsFile)==null) TakeOver(shared);
+            if (LocalPathProbe.InspectKind(PlacesFile)!=null)
+            {
+                places=new(JsonSerializer.Deserialize<Dictionary<string,string>>(Wire.Read(PlacesFile,256*1024),Wire.Json) ?? [],
+                    StringComparer.Ordinal);
+                if (places.Values.Any(p=>p is not {Length:64} || !p.All(char.IsAsciiHexDigitLower))) throw new DeskError("STORAGE");
+            }
             if (LocalPathProbe.InspectKind(SettingsFile)!=null) settings=ProviderSettings.Parse(Wire.Read(SettingsFile,4*1024*1024));
             if (LocalPathProbe.InspectKind(KeysFile)!=null)
                 keys=new(JsonSerializer.Deserialize<string[]>(Wire.Read(KeysFile,64*1024),Wire.Json) ?? [],StringComparer.Ordinal);
@@ -90,6 +131,12 @@ internal sealed class ProviderHub : IAsyncDisposable
         issue=null;
     }
 
+    private void PersistPlaces()
+    {
+        OwnerOnlyPath.EnsureDirectory(folder);
+        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(places,Wire.Json));
+    }
+
     private void PersistKeys()
     {
         OwnerOnlyPath.EnsureDirectory(folder);
@@ -98,7 +145,7 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     internal ModelSelection? Default { get { lock (gate) return settings.Default; } }
     internal bool HasProviders { get { lock (gate) return settings.Profiles.Count>0; } }
-    // D-41 / R-33. Raised outside gate with the affected route (or null for order) so UsageService drops stale readings.
+    // D-43 / R-33. Raised outside gate with the affected route (or null for order) so UsageService drops stale readings.
     internal event Action<string?>? Changed;
 
     private long KeyRevisionOf(string route)=>keyRevisions.TryGetValue(route,out var v) ? v : 0;
@@ -116,14 +163,16 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     internal string ResolveUsageApiKey(string route,string expectedFingerprint,long expectedKeyRevision)
     {
+        IDeviceSecret secret;
         lock (gate)
         {
             if (closed || !settings.Profiles.TryGetValue(route,out var live) || live.Suspended ||
                 live.Fingerprint!=expectedFingerprint || KeyRevisionOf(route)!=expectedKeyRevision)
                 throw new DeskError("REVOKED");
             if (!keys.Contains(route)) throw new DeskError("NO_CREDENTIAL");
+            secret=Key(route);
         }
-        var bytes=vault(route).Resolve();
+        var bytes=secret.Resolve();
         string key;
         try
         {
@@ -463,7 +512,12 @@ internal sealed class ProviderHub : IAsyncDisposable
                         break;
                     case "remove":
                         Known(route);
-                        if (keys.Remove(route!)) { vault(route!).Clear(); PersistKeys(); }
+                        if (keys.Remove(route!))
+                        {
+                            Key(route!).Clear();
+                            if (places.Remove(route!)) PersistPlaces();
+                            PersistKeys();
+                        }
                         keyRevisions[route!]=KeyRevisionOf(route!)+1;
                         discovered.Remove(route!);
                         Persist(settings.With(route!,null));
@@ -481,6 +535,12 @@ internal sealed class ProviderHub : IAsyncDisposable
                             vault(route!).Save(value);
                         }
                         finally { CryptographicOperations.ZeroMemory(value); }
+                        if (places.Remove(route!,out var old))
+                        {
+                            PersistPlaces();
+                            // The new key already works. A leftover of the replaced one is no reason to report a failure.
+                            try { earlier(old).Clear(); } catch (DeskError) { }
+                        }
                         keys.Add(route!);
                         keyRevisions[route!]=KeyRevisionOf(route!)+1;
                         PersistKeys();
@@ -489,7 +549,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                     }
                     case "clearKey":
                         Known(route);
-                        vault(route!).Clear();
+                        Key(route!).Clear();
+                        if (places.Remove(route!)) PersistPlaces();
                         keys.Remove(route!);
                         keyRevisions[route!]=KeyRevisionOf(route!)+1;
                         PersistKeys();
@@ -658,14 +719,14 @@ internal sealed class ProviderHub : IAsyncDisposable
         var anthropic=profile.Api==Protocols.Messages;
         if (anthropic && !profile.Headers.ContainsKey("anthropic-version"))
             message.Headers.Add("anthropic-version","2023-06-01");
-        bool saved;
-        lock (gate) saved=keys.Contains(profile.Route);
-        if (!saved)
+        IDeviceSecret? secret;
+        lock (gate) secret=keys.Contains(profile.Route) ? Key(profile.Route) : null;
+        if (secret==null)
         {
             if (!Keyless(profile)) throw new DeskError("NO_CREDENTIAL");
             return message;
         }
-        var bytes=vault(profile.Route).Resolve();
+        var bytes=secret.Resolve();
         try
         {
             DeviceKeychain.Check(bytes);

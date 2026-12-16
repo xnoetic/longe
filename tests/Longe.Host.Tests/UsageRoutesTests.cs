@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Longe.Host.Tests;
 
-// D-41 / R-33 / S-65. Host /api/usage route boundary: requires X-Longe-Client: ui, models@1 lease,
+// D-43 / R-33 / S-65. Host /api/usage route boundary: requires X-Longe-Client: ui, models@1 lease,
 // <= 64 KiB JSON body with strict whitelist, and revokes immediately on workbench disable.
 public sealed partial class CenterScenarios
 {

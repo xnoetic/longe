@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Longe.Agent;
 
-// D-41 / R-33. All 13 read-only provider adapters ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Providers).
+// D-43 / R-33. All 13 read-only provider adapters ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Providers).
 
 internal abstract class HttpUsageProvider(HttpClient http) : IUsageProvider
 {

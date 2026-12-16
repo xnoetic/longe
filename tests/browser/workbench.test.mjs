@@ -79,6 +79,32 @@ async function enableTutorial(page){
   await page.keyboard.press('Escape')
   await desk.locator('#tutorial').waitFor()
 }
+async function setTheme(page,toDark){
+  await page.locator('#arrange').click()
+  await page.locator('#settings').waitFor()
+  await page.locator(toDark?'#themeDark':'#themeLight').click()
+  await page.keyboard.press('Escape')
+}
+async function openRightTab(page,kind){
+  const panel=page.locator('#projectPanel')
+  if(!await panel.isVisible()){
+    await page.locator('#openProjectPanel').click()
+    await panel.waitFor()
+  }
+  const existing=panel.locator(`#panelTabs .rpTab[data-kind="${kind}"] [role=tab]`)
+  if(await existing.count()){
+    await existing.first().click()
+    return panel
+  }
+  const emptyRow=panel.locator(`.rpEmptyRow[data-empty-kind="${kind}"]`)
+  if(await emptyRow.isVisible()){
+    await emptyRow.click()
+    return panel
+  }
+  await panel.locator('#addPanelTab').click()
+  await page.locator(`.rpAddMenu [data-add-kind="${kind}"]`).click()
+  return panel
+}
 async function openApp(page){
   if(await page.locator('#library').isVisible())await button(row(page),'打开').click()
   const desk=app(page)
@@ -1324,13 +1350,13 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
   await desk.locator('#toast').filter({hasText:'已整理上下文'}).waitFor()
   const result=desk.locator('[data-kind=summary]')
   await result.locator('summary').click()
-  await desk.locator('#sessionDetails').click()
-  const visible=await desk.locator('#available').textContent()
+  await openRightTab(page,'info')
+  const visible=await page.locator('#rpAvailableHistory').textContent()
   const excerpt=await result.locator('pre').textContent()
   assert.equal((visible.match(/#\d+/g)||[]).length,3)
   assert.match(excerpt,/第 1 项/)
   assert.doesNotMatch(excerpt,/专属尾标/)
-  await desk.locator('#closeSide').click()
+  await page.locator('#collapseProjectPanel').click()
   await desk.locator('#traceTab').click()
   assert.match(await desk.locator('#evidence').textContent(),/整理了 6 条记录.*字节（本机）/)
   await desk.locator('#chatTab').click()
@@ -1346,89 +1372,8 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
   assert.deepEqual(outside,[])
 })
 
-// Exercise the trusted controls with synthetic account state only. Real catalogue parsing,
-// transport, credential isolation and metering are separate loopback tests in GoContractTests.
-test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or touching a vault',
-  {timeout:60000},async t=>{
-  const {launch,errors,outside,temp}=await entry(t)
-  const page=await launch()
-  const desk=await openApp(page)
-  await desk.locator('#input').waitFor()
-  const owner=dialog(page)
-  const first='deepseek-v4.1-flash',second='glm-5.3-flash'
-  const meter={requests:1,input:80,output:22,points:.00003,blocked:false,
-    attempts:[{number:1,job:1,conversation:1,stage:'regression',model:first,
-      actual:{input:80,output:22,reasoning:10,cacheRead:12,allowance:.00003}}]}
-  const actions=[]
-  let checked=false,session,submitted=0
-  page.on('request',req=>{
-    if(new URL(req.url()).pathname==='/api/service'&&req.postDataJSON().operation==='submit')submitted++
-  })
-  await page.route('**/api/authority',async route=>{
-    const {operation,input}=route.request().postDataJSON()
-    if(operation==='handoff'){
-      session=input.session
-      if(!actions.includes('arm'))return route.fallback()
-      const response=await route.fetch(), value=await response.json()
-      for(const m of value.models)if(m.id===second)m.capacity=8192
-      return route.fulfill({response,json:value})
-    }
-    if(operation==='route')return route.fallback()
-    if(operation==='providers')return route.fallback()
-    if(operation==='connection')return route.fulfill({json:{
-      available:true,status:checked?'verified':'unverified',plan:'go',
-      models:[first,second],calibration:{first,second},destination:'OpenCode Go',
-      windows:checked?{rolling:10,weekly:9,monthly:8}:null,meter
-    }})
-    if(operation==='credential'){
-      actions.push(input.action)
-      assert.ok(input.session===session&&input.balanceOff&&input.plan==='go'&&!input.secret)
-      if(input.action==='check')checked=true
-      else assert.ok(input.action==='arm'&&checked&&input.confirmed&&input.rechecked&&input.resume&&
-        input.stage==='regression'&&input.model===second&&input.cap===.75)
-      return route.fulfill({json:{}})
-    }
-    throw Error('Unexpected authority call')
-  })
-  await desk.locator('#model').click()
-  // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
-  await button(models(page),'管理模型提供方').or(button(models(page),'添加模型提供方')).click()
-  await button(centre(page),'OpenCode Go 计量验收').click()
-  await owner.getByText('逐次用量',{exact:true}).click()
-  await checkGeometry(page,390,740,true)
-  const waiting=page.waitForEvent('download')
-  await button(owner,'导出用量记录').click()
-  const file=await waiting
-  const path=join(temp,'usage.json')
-  await file.saveAs(path)
-  assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),{version:1,provider:'OpenCode Go',meter})
-  assert.deepEqual(actions,[])
-  await owner.getByLabel(/Use balance/).check()
-  await button(owner,'检查模型和额度').click()
-  await pick(page,owner,'本次限额','回归换模')
-  await pick(page,owner,'允许使用的模型',second)
-  await owner.getByLabel(/本机累计套餐上限/).fill('0.75')
-  await owner.getByLabel(/Use balance/).check()
-  await owner.getByLabel(/已复核剩余用量/).check()
-  await owner.getByLabel(/我已确认模型/).check()
-  await button(owner,'批准一次任务').press('Enter')
-  assert.deepEqual(actions,['check'])
-  await button(owner,'批准一次任务').click()
-  await models(page).locator('.mpRow.active').filter({hasText:second}).waitFor()
-  assert.deepEqual(actions,['check','arm'])
-  await choose(page,second)
-  await models(page).getByRole('alert').waitFor()
-  await page.keyboard.press('Escape')
-  await models(page).waitFor({state:'hidden'})
-  assert.equal(await desk.locator('#label').innerText(),'选择模型')
-  assert.equal(submitted,0)
-  assert.deepEqual(errors,[])
-  assert.deepEqual(outside,[])
-})
-
-// D-24 uses real discovery on a temporary project. D-26 uses synthetic account state, as above.
-// The ledger, its totals and the stage limits are covered in GoContractTests.
-test('S-13 S-14 / name a linked instruction file without reading it, and close a request without usage row by row',
+// D-24 uses real discovery on a temporary project.
+test('S-13 / name a linked instruction file without reading it',
   {timeout:60000},async t=>{
   const {launch,errors,outside,temp}=await entry(t)
   const project=join(temp,'linked')
@@ -1457,50 +1402,6 @@ test('S-13 S-14 / name a linked instruction file without reading it, and close a
   await button(owner,'确认授权').click()
   await owner.waitFor({state:'hidden'})
   await desk.locator('#projectLabel').filter({hasText:'linked'}).waitFor()
-
-  const model='deepseek-v4.1-flash'
-  const done={number:1,job:1,conversation:1,stage:'normal',model,state:'settled',reservedPoints:.01,
-    actual:{input:80,output:22,reasoning:10,cacheRead:12,allowance:.00003}}
-  const held={number:2,job:2,conversation:1,stage:'normal',model,state:'pending',reservedPoints:.01,missing:true}
-  const calls=[]
-  await page.route('**/api/authority',async route=>{
-    const {operation,input}=route.request().postDataJSON()
-    if(operation==='connection')return route.fulfill({json:{
-      available:true,status:'unverified',plan:'go',models:[],calibration:{first:model,second:model},
-      destination:'OpenCode Go',windows:null,inFlight:false,
-      meter:{requests:2,input:2128,output:534,points:.01003,blocked:!calls.length,
-        attempts:[done,calls.length?{...held,state:'assumed'}:held]}}})
-    if(operation==='credential'){
-      calls.push(input)
-      return route.fulfill({json:{}})
-    }
-    return route.fallback()
-  })
-  await desk.locator('#model').click()
-  // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
-  await button(models(page),'管理模型提供方').or(button(models(page),'添加模型提供方')).click()
-  await centre(page).locator('.mcCompact').click()
-  await button(centre(page),'OpenCode Go 计量验收').click()
-  const paused=owner.getByText('仍有用量待核对，已暂停新请求。',{exact:true})
-  await paused.waitFor()
-  const close=button(owner,'按预留额计入')
-  assert.equal(await close.count(),1)
-  await checkGeometry(page,390,740,true)
-  await close.scrollIntoViewIfNeeded()
-  await shot(page,'usage-held-390')
-  await close.press('Enter')
-  await close.click()
-  await owner.getByRole('alert').filter({hasText:'请核对选项'}).waitFor()
-  assert.deepEqual(calls,[])
-  await owner.getByLabel(/我已核对 #2/).check()
-  await close.click()
-  await paused.waitFor({state:'detached'})
-  assert.deepEqual(calls,[{action:'settle',number:2,confirmed:true}])
-  assert.equal(await close.count(),0)
-  await owner.getByText('逐次用量',{exact:true}).click()
-  assert.equal(await owner.locator('.ownerItem').filter({hasText:'#2 · '+model}).locator('strong').innerText(),
-    '按预留额计入 · 0.01000 个百分点')
-  await checkGeometry(page,390,740,true)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })
@@ -1796,7 +1697,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.equal(await trigger.textContent(),'清明')
   assert.equal(await date(2026,2,18),'雨水')
   assert.equal(await picture(horizon),original)
-  await page.locator('#theme').click()
+  await setTheme(page,true)
   await desk.locator('html[data-theme=dark]').waitFor()
   assert.notEqual(await picture(horizon),original)
   assert.equal(await trigger.textContent(),'雨水')
@@ -1807,7 +1708,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await shot(page,'season-preview')
   await page.keyboard.press('Escape')
   await dial.waitFor({state:'hidden'})
-  await page.locator('#theme').click()
+  await setTheme(page,false)
   await desk.locator('html[data-theme=light]').waitFor()
   // D-37. Typing in a new session keeps the landscape behind the frosted composer.
   await input.fill('返回时保留这一行草稿。')
@@ -1817,8 +1718,11 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await desk.locator('#skillChip').filter({hasText:'厘清术语'}).waitFor()
   assert.equal(await paper(),'1')
   const frame=await page.locator('#surface iframe').elementHandle()
-  const geometry=()=>page.evaluate(()=>['rail','workbar','barBrand','arrange','theme','opened'].map(id=>{
-    const rect=document.getElementById(id).getBoundingClientRect()
+  const geometry=()=>page.evaluate(()=>[
+    ...['rail','workbar','barBrand','arrange','openApps'].map(id=>document.getElementById(id)),
+    ...document.querySelectorAll('#opened .place')
+  ].map(el=>{
+    const rect=el.getBoundingClientRect()
     return [rect.x,rect.y,rect.width,rect.height]
   }))
   const before=await geometry()
@@ -2015,7 +1919,7 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   await rail.locator('.projectName').filter({hasText:'交付组'}).waitFor()
   // Rail session actions must keep focus in the rail rather than jumping to the hidden classic title.
   assert.notEqual(await page.evaluate(()=>document.activeElement?.id),'title')
-  await page.locator('#theme').click()
+  await setTheme(page,true)
   await desk.locator('html[data-theme=dark]').waitFor()
   await page.locator('#openApps').click()
   await page.locator('#appsMenu').waitFor()
@@ -2023,7 +1927,7 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   assert.notEqual(activeBg,'rgb(229, 228, 221)')
   await page.keyboard.press('Escape')
   await shot(page,'classic-dark')
-  await page.locator('#theme').click()
+  await setTheme(page,false)
   await desk.locator('html[data-theme=light]').waitFor()
   const nested=join(folder,'private-ancestor','审校组')
   mkdirSync(nested,{recursive:true})
@@ -2535,15 +2439,15 @@ test('S-50 S-51 / the file list opens one level at a time, refreshes, searches a
   const {folder,put}=fileProject(temp)
   const page=await launch(),desk=await openApp(page),owner=dialog(page)
   await checkGeometry(page,1360,820)
-  await desk.locator('#sessionDetails').click()
-  await desk.locator('#filesTab').click()
-  await desk.locator('.projectFiles').getByText('还没有关联项目').waitFor()
-  await button(desk.locator('.projectFiles'),'添加项目').click()
+  const panel=await openRightTab(page,'files')
+  const filesPane=panel.locator('#filesPane')
+  await filesPane.getByText('还没有关联项目').waitFor()
+  await button(filesPane,'添加项目').click()
   await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
   await button(owner,'添加项目').click()
   await owner.waitFor({state:'hidden'})
-  const inTree=name=>desk.locator('.fileTree [role=treeitem]').filter({hasText:name})
-  const names=()=>desk.locator('.fileTree .fileName').allTextContents()
+  const inTree=name=>filesPane.locator('.rpFileTree [role=treeitem]').filter({hasText:name})
+  const names=()=>filesPane.locator('.rpFileTree .rpFileName').allTextContents()
   await inTree('docs').waitFor()
   assert.deepEqual(await names(),['docs','many','src','.gitignore','away'])
   await inTree('src').click()
@@ -2555,21 +2459,21 @@ test('S-50 S-51 / the file list opens one level at a time, refreshes, searches a
 
   // A refresh keeps what is open and shows what is new.
   put('src/app/new.ts','x')
-  await button(desk.locator('.projectFiles'),'重新读取').click()
+  await button(filesPane,'重新读取').click()
   await inTree('new.ts').waitFor()
   assert.equal(await inTree('app').first().getAttribute('aria-expanded'),'true')
-  await desk.locator('.projectFiles').getByRole('button',{name:/^显示忽略的内容/}).click()
+  await filesPane.getByRole('button',{name:/^显示忽略的内容/}).click()
   await inTree('node_modules').waitFor()
   await inTree('scratch.tmp').waitFor()
   assert.equal(await inTree('.git').filter({hasNotText:'.gitignore'}).count(),0)
-  await button(desk.locator('.projectFiles'),'收起忽略的内容').click()
+  await button(filesPane,'收起忽略的内容').click()
   await inTree('node_modules').waitFor({state:'detached'})
 
   // Links are named, never opened. The keyboard walks the same rows.
   assert.equal(await inTree('away').getAttribute('aria-disabled'),'true')
   await inTree('away').click({force:true})
   assert.equal(await owner.count(),0)
-  assert.ok(!(await desk.locator('#sideContent').innerText()).includes('outside-secret'))
+  assert.ok(!(await filesPane.innerText()).includes('outside-secret'))
   await inTree('src').focus()
   await page.keyboard.press('ArrowLeft')
   await inTree('main.ts').waitFor({state:'detached'})
@@ -2577,16 +2481,16 @@ test('S-50 S-51 / the file list opens one level at a time, refreshes, searches a
   await page.keyboard.press('ArrowRight')
   await inTree('file-0.txt').waitFor()
   assert.equal(await inTree('file-').count(),300)
-  await desk.getByRole('button',{name:/^再显示 120 项/}).click()
+  await filesPane.getByRole('button',{name:/^再显示 120 项/}).click()
   await inTree('file-419.txt').waitFor()
   assert.equal(await inTree('file-').count(),420)
   await inTree('many').click()
   await inTree('file-0.txt').waitFor({state:'detached'})
 
-  const search=desk.locator('#fileSearch'),found=desk.locator('.fileFound')
+  const search=filesPane.locator('#rpFileSearch'),found=filesPane.locator('.rpFileFound')
   await search.fill('main')
   await found.first().waitFor()
-  assert.deepEqual(await found.locator('.fileName>span').allInnerTexts(),['main.ts'])
+  assert.deepEqual(await found.locator('.rpFileName>span').allInnerTexts(),['main.ts'])
   await shot(page,'files-search')
   await search.press('Enter')
   await owner.getByRole('heading',{name:'main.ts'}).waitFor()
@@ -2601,10 +2505,10 @@ test('S-50 S-51 / the file list opens one level at a time, refreshes, searches a
   await inTree('main.ts').waitFor()
   assert.equal(await search.inputValue(),'')
   await search.fill('没有这个')
-  await desk.getByText(/^没有匹配的文件/).waitFor()
+  await filesPane.getByText(/^没有匹配的文件/).waitFor()
   await search.press('Escape')
   await inTree('docs').waitFor()
-  assert.equal(await desk.locator('#sidebar').isVisible(),true)
+  assert.equal(await panel.isVisible(),true)
 
   await inTree('docs').click()
   await inTree('说明.md').click()
@@ -2682,14 +2586,14 @@ test('S-51 S-52 S-53 / a mention carries only a place, and a missing folder expl
   assert.equal(await option.filter({hasText:'选择材料'}).count(),0)
   await input.press('Escape')
   await input.press('Backspace')
-  await desk.locator('#sessionDetails').click()
-  await desk.locator('#filesTab').click()
-  const tree=desk.locator('.fileTree [role=treeitem]')
+  const rpanel=await openRightTab(page,'files')
+  const tree=rpanel.locator('#filesPane .rpFileTree [role=treeitem]')
   await tree.filter({hasText:'src'}).hover()
-  await desk.getByRole('button',{name:'引用 src',exact:true}).click()
+  await rpanel.getByRole('button',{name:'引用 src',exact:true}).click()
   const text='看看 @src/app/main.ts @"docs/会议室 说明.md" @src/ '
+  await page.waitForFunction(()=>true)
   assert.equal(await input.inputValue(),text)
-  await desk.locator('#closeSide').click()
+  await page.locator('#collapseProjectPanel').click()
   await say(page,text)
   await desk.locator('#more').click()
   await desk.getByRole('menuitem',{name:'下载会话日志'}).click()
@@ -2705,11 +2609,10 @@ test('S-51 S-52 S-53 / a mention carries only a place, and a missing folder expl
 
   await page.close()
   down()
-  const fresh=await launch(),next=await openApp(fresh),sheet=dialog(fresh),files=next.locator('.projectFiles')
+  const fresh=await launch(),next=await openApp(fresh),sheet=dialog(fresh),files=fresh.locator('#filesPane')
   await fresh.locator('#projects .session').first().click()
   await next.locator('#record [data-kind=accepted]').first().waitFor()
-  await next.locator('#sessionDetails').click()
-  await next.locator('#filesTab').click()
+  await openRightTab(fresh,'files')
   await files.getByText(/需要再选一次/).waitFor()
   assert.equal(await files.locator('[role=treeitem]').count(),0)
   await shot(fresh,'files-closed')
@@ -2952,9 +2855,9 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   await input.fill('/file')
   await desk.locator('#suggestions [role=option][aria-selected=true]').filter({hasText:'/file'}).waitFor()
   await input.press('Enter')
-  await desk.locator('#filesTab[aria-selected=true]').waitFor()
-  await desk.locator('#sideContent .fileTree [role=treeitem]').first().waitFor()
-  await desk.locator('#closeSide').click()
+  await page.locator('#panelTabs .rpTab[data-kind="files"] [role=tab][aria-selected="true"]').waitFor()
+  await page.locator('#filesPane .rpFileTree [role=treeitem]').first().waitFor()
+  await page.locator('#collapseProjectPanel').click()
   await input.fill('整理材料中的关键时间点')
   await input.press('Enter')
   await records.locator('[data-kind=answer]').waitFor()
@@ -3051,17 +2954,18 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   await checkGeometry(page,1360,820)
   await desk.locator('#chatTab').click()
   assert.equal(await input.inputValue(),draft)
-  await desk.locator('#sessionDetails').click()
-  await desk.locator('#infoTab[aria-selected=true]').waitFor()
-  const count=async key=>desk.locator('#sideContent .pair').filter({hasText:key}).locator('span').last().innerText()
+  await openRightTab(page,'info')
+  await page.locator('#panelTabs .rpTab[data-kind="info"] [role=tab][aria-selected="true"]').waitFor()
+  const count=async key=>page.locator('#infoPane .rpPair').filter({hasText:key}).locator('span').last().innerText()
   assert.equal(await count('审批请求'),'2')
   assert.equal(await count('有文件改动的轮次'),'1')
   assert.equal(await count('模型请求'),String(requestCount))
   await shot(page,'classic-details')
-  await desk.locator('#resultsTab').click()
-  assert.match(await desk.locator('#sideContent').innerText(),new RegExp(digest))
-  await button(desk.locator('#sideContent'),'查看回执').click()
+  await openRightTab(page,'results')
+  assert.match(await page.locator('#resultsPane').innerText(),new RegExp(digest))
+  await button(page.locator('#resultsPane'),'查看回执').click()
   await records.locator('[data-kind=receipt] details[open]').waitFor()
+  await page.locator('#collapseProjectPanel').click()
   await desk.locator('#more').click()
   await desk.getByRole('menuitem',{name:'反馈',exact:true}).click()
   await desk.locator('#organizer textarea').fill('仅保存在本机的反馈')
@@ -3168,15 +3072,15 @@ test('S-10 S-17 / ordinary conversation replay joins calls by identity and rende
   assert.match(await ctx.innerText(),/2 轮 · 3 步.*200 tok/)
   await desk.locator('#record').click({position:{x:10,y:10}})
   await ctx.waitFor({state:'hidden'})
-  await desk.locator('#sessionDetails').click()
-  const info=desk.locator('#sideContent')
-  const number=key=>info.locator('.pair').filter({hasText:key}).locator('span').last().innerText()
+  await openRightTab(page,'info')
+  const info=page.locator('#infoPane')
+  const number=key=>info.locator('.rpPair').filter({hasText:key}).locator('span').last().innerText()
   assert.equal(await number('模型请求'),'4')
   assert.equal(await number('有文件改动的轮次'),'0')
   assert.equal(await number('已报告的输入'),'360 tok')
   assert.equal(await number('已报告的输出'),'180 tok')
   assert.equal(await number('缓存命中率'),'25%')
-  await desk.locator('#closeSide').click()
+  await page.locator('#collapseProjectPanel').click()
   await desk.locator('#record [data-kind=answer]').first().scrollIntoViewIfNeeded()
   await shot(page,'classic-replay-chat')
   await desk.locator('.usageLink').first().click()
@@ -3523,7 +3427,8 @@ async function addProject(page,folder){
   await button(owner,'添加项目').click()
   await owner.waitFor({state:'hidden'})
 }
-const dock=page=>page.locator('#terminalDock')
+const dock=page=>page.locator('#projectPanel')
+const termTabs=page=>dock(page).locator('#panelTabs .rpTab[data-kind="terminal"]')
 const screen=page=>dock(page).locator('.terminalScreen:not([hidden]) .xterm-rows')
 // The renderer pads rows with blanks and splits them by colour. Read whole rows.
 const lines=page=>screen(page).evaluate(rows=>[...rows.children].map(r=>r.textContent.replace(/\u00a0/g,' ').trimEnd()).filter(Boolean))
@@ -3542,48 +3447,190 @@ async function command(page,text){
   await page.keyboard.press('Enter')
 }
 
-test('S-45 S-46 S-49 / real shells in the project folder, kept across a reload and closed to every application',
+test('S-45 S-46 S-49 / Otty terminal inside Cindy project right sidebar opens directly to root, tracks blocks & cwd, and stays closed to apps',
   {timeout:150000},async t=>{
   const shell=shellHome(t),{launch,down,errors,outside,temp}=await entry(t,shell)
   const page=await launch(),desk=await openApp(page),panel=dock(page)
   await checkGeometry(page,1360,820)
   const folder=join(temp,'终端样例')
-  mkdirSync(folder)
-  await page.locator('#openTerminal').click()
-  // No project yet: ask, never fall back to another folder silently.
-  await panel.getByText('在哪个文件夹打开终端？').waitFor()
-  assert.equal(await panel.locator('.terminalTab').count(),0)
+  mkdirSync(join(folder,'sub','deep'),{recursive:true})
+  // D-42. Opening right panel when empty shows Cindy EmptyState hub (no topbar terminal button).
+  assert.equal(await page.locator('#workbar #openTerminal').count(),0)
+  await page.locator('#openProjectPanel').click()
+  await panel.locator('.rpEmpty').waitFor()
+  await shot(page,'rightbar-empty')
+  await page.locator('#collapseProjectPanel').click()
+  await panel.waitFor({state:'hidden'})
+  // D-42. Unbound conversation opens terminal directly in user home (~) — NEVER a folder-picker form!
+  // A second press while the shell is still starting does not open another one.
+  await page.locator('#openProjectPanel').focus()
+  await page.keyboard.press('Control+Backquote')
+  await page.keyboard.press('Control+Backquote')
+  const tab=termTabs(page)
+  await tab.filter({hasText:'~ · zsh'}).waitFor()
+  assert.equal(await panel.getByText('在哪个文件夹打开终端？').count(),0)
+  await sees(page,/^>/)
   await shot(page,'terminal-start')
-  await button(panel,'收起终端').click()
+  await button(panel,'关闭~ · zsh').click()
+  await panel.locator('.rpEmpty').waitFor()
+  await page.locator('#collapseProjectPanel').click()
+  // Bind project and open terminal directly at project root inside the Cindy right sidebar.
   await addProject(page,folder)
-  await page.locator('#openTerminal').click()
-  const tab=panel.locator('.terminalTab')
+  await page.locator('#openProjectTerminal').click()
   await tab.filter({hasText:'终端样例 · zsh'}).waitFor()
   await command(page,'print at:${PWD:t} pid:$$')
   const first=(await sees(page,/^at:终端样例 pid:\d+$/)).find(l=>l.startsWith('at:'))
+  // Otty OSC 7 live cwd update + command block counter + outcome chip.
+  await command(page,'cd sub/deep && print moved-ok')
+  await sees(page,'moved-ok')
+  await panel.locator('.ottyCwd').filter({hasText:'终端样例/sub/deep'}).waitFor()
+  await panel.locator('.ottyBlockCount').filter({hasText:/命令\s*\d+\/\d+/}).waitFor()
+  await panel.locator('.ottyOutcome[data-status="success"]').waitFor()
+  await command(page,'cd ../..')
+  await panel.locator('.ottyCwd').filter({hasText:/^终端样例$/}).waitFor()
+  // Otty long command output -> sticky command header when scrolled above viewport + inline search.
+  await command(page,'for i in {1..48}; do print "otty-row-$i"; done')
+  await sees(page,'otty-row-48')
+  await panel.locator('.ottySticky').waitFor()
+  assert.match(await panel.locator('.ottyStickyCmd').innerText(),/otty-row/)
+  assert.match(await panel.locator('.ottyStickyLines').innerText(),/\d+ 行在上方/)
+  await shot(page,'terminal-sticky')
+  // Scrolling by hand moves the header too, and the wheel still works on top of it.
+  const above=async()=>parseInt(await panel.locator('.ottyStickyLines').innerText(),10)
+  const bottom=await above()
+  const until=async(test,what)=>{for(let i=0;i<60;i++){if(test(await above()))return;await page.waitForTimeout(50)}assert.fail(what+' '+await above())}
+  await panel.locator('.terminalScreen:not([hidden])').hover()
+  await page.mouse.wheel(0,-120)
+  await until(n=>n<bottom,'header after scrolling up')
+  await panel.locator('.ottyStickyCmd').hover()
+  await page.mouse.wheel(0,400)
+  await until(n=>n===bottom,'header after scrolling down')
+  await button(panel,'回到命令开头').click()
+  await panel.locator('.ottySticky').waitFor({state:'hidden'})
+  await button(panel,/查找/).click()
+  await panel.locator('.ottySearch input').fill('otty-row-25')
+  await panel.locator('.ottySearchCount').filter({hasText:'1 / 1'}).waitFor()
+  await panel.locator('.ottySearch input').press('Escape')
+  await panel.locator('.ottySearch').waitFor({state:'hidden'})
+  // Otty right-click context menu offers block & pane actions.
+  await panel.locator('.terminalScreen:not([hidden])').click({button:'right'})
+  await page.locator('.uiPopup [role=menuitem]').filter({hasText:'复制命令'}).waitFor()
+  await page.locator('.uiPopup [role=menuitem]').filter({hasText:'重新运行'}).waitFor()
+  await page.keyboard.press('Escape')
+  // D-42, R-23. Each command carries its outcome beside its first line.
+  const marks=status=>panel.locator('.terminalScreen:not([hidden]) .ottyGutterMark[data-status="'+status+'"]')
+  await command(page,'false')
+  await marks('failed').first().waitFor({state:'attached'})
+  assert.ok(await marks('success').count()>0)
+  const mark=await marks('failed').first().evaluate(e=>{
+    const bar=getComputedStyle(e,'::before'),own=e.getBoundingClientRect(),stage=e.closest('.ottyStage').getBoundingClientRect()
+    return {left:own.left+parseFloat(bar.left)-stage.left,width:parseFloat(bar.width),row:own.height,colour:bar.backgroundColor}
+  })
+  assert.ok(mark.left>=2&&mark.left+mark.width<=14&&mark.width>=3&&mark.row>10,JSON.stringify(mark))
+  // What the block menu copies and runs is the reported line and only its own output.
+  await page.evaluate(()=>{window.copied=[];navigator.clipboard.writeText=async text=>{window.copied.push(text)}})
+  const copied=()=>page.evaluate(()=>window.copied.at(-1)),menu=page.locator('.uiPopup [role=menuitem]')
+  const act=async name=>{await panel.locator('.ottyOutcome').click();await menu.filter({hasText:name}).click()}
+  const long='print again-$((again+=1)) '+'长'.repeat(150)+'x'.repeat(150)+' | cut -c1-7'
+  await command(page,long)
+  await sees(page,'again-1')
+  await panel.locator('.ottyOutcome[data-status="success"]').waitFor()
+  await act('复制命令')
+  assert.equal(await copied(),long)
+  await act('复制输出')
+  assert.equal(await copied(),'again-1')
+  // A half-typed line does not become part of the command that runs again.
+  await dock(page).locator('.terminalScreen:not([hidden]) textarea').focus()
+  await page.keyboard.type('print half-typed')
+  await act('重新运行')
+  await page.waitForFunction(()=>[...document.querySelectorAll('.terminalScreen:not([hidden]) .xterm-rows>div')]
+    .filter(e=>e.textContent.trim()==='again-1').length===2)
+  assert.equal((await lines(page)).some(l=>l.startsWith('half-typed')),false)
+  // Markers printed by a program are drawn, but their text is never offered for copying or running.
+  await command(page,"printf '\\e]133;D;0\\a\\e]133;A\\a\\e]133;L;touch%%20forged\\a\\e]133;L;x;touch%%20forged\\a\\e]133;C\\aprinted-only\\n'")
+  await sees(page,'printed-only')
+  await panel.locator('.ottyOutcome[data-status="success"]').click()
+  await menu.filter({hasText:'复制输出'}).waitFor()
+  assert.deepEqual(await menu.allInnerTexts(),['复制输出','跳到命令开头'])
+  await page.keyboard.press('Escape')
+  // Wide characters: the highlight covers the match itself. Output arriving meanwhile does not end the search.
+  await command(page,'clear; print 会议室 会议室; sleep 1; print 会议-late')
+  await sees(page,'会议室 会议室')
+  await button(panel,/查找/).click()
+  const find=panel.locator('.ottySearch input')
+  await find.fill('会议室')
+  await panel.locator('.ottySearchCount').filter({hasText:/^1 \/ 2$/}).waitFor()
+  await find.press('Enter')
+  await panel.locator('.ottySearchCount').filter({hasText:/^2 \/ 2$/}).waitFor()
+  await panel.locator('.terminalScreen:not([hidden]) .xterm-selection>div').first().waitFor({state:'attached'})
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
+  const hit=await page.evaluate(()=>{
+    const box=document.querySelector('.terminalScreen:not([hidden])')
+    const row=[...box.querySelectorAll('.xterm-rows>div')].find(e=>e.textContent.trimEnd()==='会议室 会议室').getBoundingClientRect()
+    const mark=box.querySelector('.xterm-selection>div').getBoundingClientRect()
+    return {left:mark.left-row.left,width:mark.width,top:mark.top-row.top}
+  })
+  assert.ok(Math.abs(hit.left/hit.width-7/6)<.05&&Math.abs(hit.top)<2,JSON.stringify(hit))
+  await sees(page,'会议-late')
+  assert.equal(await find.evaluate(e=>e===document.activeElement&&e.value),'会议室')
+  await find.fill('会议')
+  await panel.locator('.ottySearchCount').filter({hasText:/^1 \/ 3$/}).waitFor()
+  await find.press('Escape')
+  // Clearing the screen types nothing into a program that is still running.
+  await command(page,'sleep 1.5; print after-clear')
+  await panel.locator('.ottyOutcome[data-status="running"]').waitFor()
+  await button(panel,'清屏').click()
+  await sees(page,'after-clear')
+  assert.equal((await lines(page)).some(l=>l.includes('^L')),false)
+  await panel.locator('.ottyOutcome[data-status="success"]').waitFor()
+  await act('复制输出')
+  assert.match(await copied(),/after-clear$/)
+  await command(page,'for i in {1..48}; do print "otty-row-$i"; done')
+  await sees(page,'otty-row-48')
+  // Colours & exact TTY size check.
   await command(page,"print -P '%F{red}红%f %F{green}绿%f' $(stty size)")
   const size=(await sees(page,/^红 绿 \d+ \d+$/)).find(l=>l.startsWith('红')).split(' ').slice(2).map(Number)
   assert.equal(await screen(page).evaluate(rows=>rows.childElementCount),size[0])
+  // Full-screen programs get the natural row height, so their frames join, and are told the new size.
+  const height=()=>screen(page).evaluate(rows=>rows.firstElementChild.getBoundingClientRect().height), reading=await height()
+  await command(page,"printf '\\e[?1049h'; sleep .6; print full $(stty size); read -k1; printf '\\e[?1049l'")
+  const full=(await sees(page,/^full \d+ \d+$/)).find(l=>/^full \d/.test(l)).split(' ').slice(1).map(Number)
+  assert.ok(await height()<reading&&full[0]>size[0],`${await height()}/${reading} ${full}/${size}`)
+  assert.equal(await screen(page).evaluate(rows=>rows.childElementCount),full[0])
+  await page.keyboard.press('q')
+  await page.waitForFunction(([tall,count])=>{const rows=document.querySelector('.terminalScreen:not([hidden]) .xterm-rows')
+    return rows.childElementCount===count&&rows.firstElementChild.getBoundingClientRect().height===tall},[reading,size[0]])
   const colours=await screen(page).evaluate(rows=>[...[...rows.children].findLast(r=>r.textContent.startsWith('红')).querySelectorAll('span')].filter(s=>/^[红绿]$/.test(s.textContent))
     .map(s=>getComputedStyle(s).color))
   assert.equal(new Set(colours).size,2)
   await shot(page,'terminal-1360')
-  // Resizing the window reaches the program, in both directions.
+  // Maximize & restore right sidebar.
+  await page.locator('#maximizeProjectPanel').click()
+  await page.locator('#projectPanel.maximized').waitFor()
+  // Esc typed into a terminal belongs to the program.
+  await panel.locator('.terminalScreen:not([hidden]) textarea').focus()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(600)
+  await page.keyboard.press('Control+u')
+  assert.equal(await page.locator('#projectPanel.maximized').count(),1)
+  await page.locator('#maximizeProjectPanel').focus()
+  await page.keyboard.press('Escape')
+  await page.locator('#projectPanel:not(.maximized)').waitFor()
+  // Resizing the window reaches the program, and narrow layout stays inside bounds with zero overflow.
   await checkGeometry(page,702,587)
   await page.waitForTimeout(400)
   await command(page,'stty size')
   const narrow=(await sees(page,/^\d+ \d+$/)).findLast(l=>/^\d+ \d+$/.test(l)).split(' ').map(Number)
-  assert.ok(narrow[1]<size[1],'fewer columns')
   assert.equal(await screen(page).evaluate(rows=>rows.childElementCount),narrow[0])
-  // The composer above and the last line below both stay inside the window.
-  const boxes=await page.evaluate(()=>[document.querySelector('#terminalDock'),document.querySelector('.appPane[data-slot=main]')]
+  const boxes=await page.evaluate(()=>[document.querySelector('#projectPanel'),document.querySelector('.appPane[data-slot=main]')]
     .map(e=>e.getBoundingClientRect().toJSON()))
-  assert.ok(boxes[0].bottom<=587&&boxes[1].bottom<=boxes[0].top+1&&boxes[1].height>=120,JSON.stringify(boxes))
+  assert.ok(boxes[0].right<=703&&boxes[0].bottom<=588&&boxes[1].height>=200,JSON.stringify(boxes))
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
   await shot(page,'terminal-702')
   await checkGeometry(page,1360,820)
-  // A second shell, switching, paste and the exit state.
-  await button(panel,'新建终端').click()
+  // A second shell via Cindy '+' menu, switching, paste and the exit state.
+  await panel.locator('#addPanelTab').click()
+  await page.locator('.rpAddMenu [data-add-kind="terminal"]').click()
   await tab.filter({hasText:'zsh 2'}).waitFor()
   assert.equal(await tab.count(),2)
   await sees(page,/^>/)
@@ -3596,36 +3643,31 @@ test('S-45 S-46 S-49 / real shells in the project folder, kept across a reload a
   await sees(page,'pasted-42')
   await command(page,'exit 7')
   await panel.getByText('shell 已退出，退出码 7。').waitFor()
-  await tab.filter({hasText:'已退出 7'}).waitFor()
+  await tab.filter({hasText:'zsh 2'}).locator('.rpTabDot[data-state="failed"]').waitFor()
   await sees(page,'pasted-42')
   await button(panel,/关闭终端样例 · zsh 2/).click()
-  await page.waitForFunction(()=>document.querySelectorAll('.terminalTab').length===1)
-  await sees(page,first)
-  // Another shell, still in this project. An empty folder means the current one.
-  await button(panel,'选择文件夹和 shell').click()
-  await panel.getByLabel('shell',{exact:true}).selectOption(await panel.locator('option',{hasText:/^bash/}).getAttribute('value'))
-  await button(panel,'打开终端').click()
+  await page.waitForFunction(()=>document.querySelectorAll('#panelTabs .rpTab[data-kind="terminal"]').length===1)
+  await sees(page,/^红 绿/)
+  // Switch shell directly from Otty bottom status bar shell menu (still opens straight into project root).
+  await panel.locator('.ottyShellBtn').click()
+  await page.locator('.uiPopup [role=menuitem]').filter({hasText:/^bash/}).click()
   await tab.filter({hasText:'终端样例 · bash'}).waitFor()
+  await sees(page,/\$/)
   await command(page,'echo "in:${PWD##*/} $((2+3))"')
   await sees(page,'in:终端样例 5')
   await button(panel,'关闭终端样例 · bash').click()
-  await page.waitForFunction(()=>document.querySelectorAll('.terminalTab').length===1)
-  await button(panel,'选择文件夹和 shell').click()
-  await panel.getByLabel('shell',{exact:true}).selectOption({label:'zsh\u3000'+shell.SHELL})
-  await button(panel,'打开终端').click()
-  await tab.nth(1).waitFor()
-  await button(panel,'关闭终端样例 · zsh 2').click()
-  await page.waitForFunction(()=>document.querySelectorAll('.terminalTab').length===1)
+  await page.waitForFunction(()=>document.querySelectorAll('#panelTabs .rpTab[data-kind="terminal"]').length===1)
   // S-49. Whatever a program prints is only drawn: no clipboard, no page, no setting.
   await command(page,"printf '\\e]52;c;%s\\a\\e]8;;http://127.0.0.1:9/\\a链接\\e]8;;\\a\\n' $(print -n stolen | base64)")
   await sees(page,'链接')
   await screen(page).getByText('链接',{exact:true}).last().click({force:true})
   assert.equal(page.context().pages().length,1)
-  // S-49. The signed page and any other origin have no way in.
+  // S-49 / R-23. The signed page and any other origin have no way in (including Longe.panel('terminal')).
   const frame=page.frames().find(f=>f.parentFrame()===page.mainFrame())
   const origin=new URL(page.url()).origin
   const tried=await frame.evaluate(async origin=>{
     const out=[]
+    window.Longe.panel?.('terminal')
     for(const call of [()=>window.Longe.service('terminal',{}),()=>window.Longe.service('folder',{session:'0'.repeat(32)}),
       ()=>window.Longe.service('suggest',{action:'offer'}),()=>window.Longe.present('terminal','0'.repeat(32)),
       ()=>fetch(origin+'/api/terminal',{headers:{'X-Longe-Client':'ui'}}),
@@ -3646,12 +3688,12 @@ test('S-45 S-46 S-49 / real shells in the project folder, kept across a reload a
     await ask('/api/terminal/open',{'X-Longe-Client':'ui',Authorization:held},'{}'),
     await ask('/api/terminal',{'X-Longe-Client':'lg',Authorization:held})],[401,401,403,401,401])
   assert.equal(await tab.count(),1)
-  // S-46. Another window watches, takes over, and the first becomes read-only.
+  // S-46. Another window watches the same project terminal, takes over, and the first becomes read-only.
   const other=await launch()
   await openApp(other)
-  await other.locator('#openTerminal').click()
+  await other.locator('#openProjectTerminal').click()
   await dock(other).getByText('另一个窗口正在使用，这里只能看。').waitFor()
-  await sees(other,first)
+  await sees(other,'链接')
   await dock(other).locator('textarea').focus()
   await other.keyboard.type('print ignored-$((1+1))\n')
   await button(dock(other),'接管输入').click()
@@ -3665,6 +3707,8 @@ test('S-45 S-46 S-49 / real shells in the project folder, kept across a reload a
   await openApp(page)
   await sees(page,'taken-3 pid:'+first.split('pid:')[1])
   assert.equal(await tab.count(),1)
+  // What ran before the reload is drawn again. When it ran is not known, so no duration is made up.
+  assert.equal(await panel.locator('.ottyOutcome').innerText(),'✓')
   await command(page,'print again pid:$$')
   await sees(page,'again pid:'+first.split('pid:')[1])
   const pid=Number(first.split('pid:')[1])
@@ -3691,8 +3735,8 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   await model.connect(page)
   // Allowing a conversation to send does not allow the terminal to.
   await say(page,'先说一句')
-  await page.locator('#openTerminal').click()
-  await panel.locator('.terminalTab').waitFor()
+  await page.locator('#openProjectTerminal').click()
+  await termTabs(page).waitFor()
   await sees(page,/^>/)
   const area=()=>panel.locator('.terminalScreen:not([hidden]) textarea')
   const type=text=>page.keyboard.type(text,{delay:15})
@@ -3732,10 +3776,12 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   await button(panel,'自动补全').click()
   const settings=page.locator('#terminalAssist')
   await settings.getByText('已关闭。本机没有建议时').waitFor()
+  assert.equal(await settings.locator('input[type=checkbox], select').count(),0)
   await shot(page,'terminal-assist')
   await button(settings,'开启…').click()
   await owner.getByText('开启模型补全').waitFor()
-  await owner.getByLabel('用于补全的模型').selectOption({label:'回环模型 · 回环'})
+  assert.equal(await owner.locator('select').count(),0)
+  await pick(page,owner,'用于补全的模型','回环模型 · 回环')
   assert.match(await owner.innerText(),/发往[\s\S]*回环 · http:\/\/127\.0\.0\.1/)
   assert.match(await owner.innerText(),/密码或密钥，也会一起发送/)
   await shot(page,'terminal-consent')
@@ -3744,7 +3790,7 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   assert.equal(await panel.locator('.modelBadge').isVisible(),false)
   await button(panel,'自动补全').click()
   await button(settings,'开启…').click()
-  await owner.getByLabel('用于补全的模型').selectOption({label:'回环模型 · 回环'})
+  await pick(page,owner,'用于补全的模型','回环模型 · 回环')
   await button(owner,'确认开启').click()
   await owner.waitFor({state:'hidden'})
   await panel.getByText(/模型补全发往 回环/).waitFor()
@@ -3773,18 +3819,19 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   await checkGeometry(page,702,587)
   await shot(page,'terminal-model-702')
   await checkGeometry(page,1360,820)
-  await page.locator('#theme').click()
+  // Dark mode switched from unified 外观与布局 popover harmonizes Otty terminal with 月夜青墨.
+  await setTheme(page,true)
   await area().focus()
   await type('echo st')
   await page.waitForFunction(()=>{
     const light=c=>c.match(/[\d.]+/g).slice(0,3).reduce((a,n)=>a+Number(n),0)
     const term=document.querySelector('.terminalScreen:not([hidden]) .xterm-rows')
-    return light(getComputedStyle(term).color)>500&&light(getComputedStyle(document.querySelector('#terminalDock')).backgroundColor)<200
+    return light(getComputedStyle(term).color)>500&&light(getComputedStyle(document.querySelector('.ottyTerminal')).backgroundColor)<200
   })
   await shot(page,'terminal-dark')
   await clear()
-  await page.locator('#theme').click()
-  // A restart asks nothing again: the same destination is shown, then used.
+  await setTheme(page,false)
+  // A restart asks nothing again: opens straight into ~ (fallback) with optional 关联项目目录 link and keeps model consent.
   const asked=model.lines.length
   await page.close()
   down()
@@ -3792,17 +3839,12 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   panel=dock(page)
   await checkGeometry(page,1360,820)
   await openApp(page)
-  await page.locator('#openTerminal').click()
+  await page.locator('#openProjectTerminal').click()
   await panel.getByText(/模型补全发往 回环/).waitFor()
   assert.equal(await dialog(page).count(),0)
   assert.equal(model.lines.length,asked)
-  const start=panel.getByText('在哪个文件夹打开终端？')
-  await start.or(panel.locator('.terminalTab')).first().waitFor()
-  if(await start.isVisible()){
-    await panel.getByRole('textbox').first().fill(folder)
-    await button(panel,'打开终端').click()
-  }
-  await panel.locator('.terminalTab').waitFor()
+  await termTabs(page).waitFor()
+  assert.equal(await panel.getByText('在哪个文件夹打开终端？').count(),0)
   await sees(page,/^>/)
   await area().focus()
   await type('zz-none -s')
@@ -3810,11 +3852,20 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   assert.match(JSON.parse(model.lines.at(-1)).messages[0].content,/\n\$ zz-none -s$/)
   await shot(page,'terminal-restarted')
   await clear()
-  // Stopping the workbench withdraws the consent. The shell itself keeps running.
+  await command(page,'print alive-pid:$$')
+  const alivePid=Number((await sees(page,/^alive-pid:\d+$/)).find(l=>l.startsWith('alive-pid:')).split(':')[1])
+  // Stopping the workbench withdraws the consent. The project sidebar hides in 应用管理, while the shell process keeps running.
   await management(page)
+  await panel.waitFor({state:'hidden'})
   await button(row(page),'管理'+appName).click()
   await button(page.locator('#modal'),'停用').click()
   await managed(page,'停用')
+  assert.equal(spawnSync('/bin/ps',['-p',String(alivePid)]).status,0)
+  // Re-enable & open workbench: the same shell is still alive, consent is revoked, and no model calls are sent.
+  await button(row(page),'启用').click()
+  await managed(page,'启用')
+  await openApp(page)
+  await panel.waitFor()
   await panel.locator('.modelBadge').waitFor({state:'hidden'})
   const count=model.lines.length
   await area().focus()
@@ -3827,7 +3878,7 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   void desk
 })
 
-test('S-63 S-64 S-65 / D-41 token usage sidebar entry, modal centre, exhausted countdown, linking and revocation',
+test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted countdown, linking and revocation',
   {timeout:120000},async t=>{
   // Local loopback mock sub2api endpoint so zero external network requests are ever made.
   const usageHits=[]
@@ -3957,8 +4008,29 @@ test('S-63 S-64 S-65 / D-41 token usage sidebar entry, modal centre, exhausted c
     // Verify search & platform filter work.
     await usageDlg.getByRole('searchbox').fill('备用')
     assert.equal(await usageDlg.locator('.ucCard').count(),1)
-    await usageDlg.getByRole('searchbox').fill('')
-    assert.equal(await usageDlg.locator('.ucCard').count(),2)
+    await usageDlg.getByRole('searchbox').fill('没有这个账号')
+    await button(usageDlg,'清除筛选').click()
+    assert.deepEqual(await usageDlg.evaluate(d=>['.ucToolbar','.ucExhausted','.ucCard'].map(q=>d.querySelectorAll(q).length)),[1,1,2])
+
+    // Reading one account again keeps the list where it was and the keyboard on the same button.
+    await checkGeometry(page,702,587)
+    const spare=usageDlg.locator('.ucCard',{hasText:'备用网关'}),again=spare.locator('[data-act=refresh]')
+    await again.scrollIntoViewIfNeeded()
+    const scrolled=await usageDlg.locator('.ucBody').evaluate(b=>b.scrollTop)
+    assert.ok(scrolled>0)
+    await again.click()
+    await spare.getByText('15 秒内只查询一次').waitFor()
+    assert.equal(await usageDlg.locator('.ucBody').evaluate(b=>b.scrollTop),scrolled)
+    assert.equal(await again.evaluate(b=>b===document.activeElement),true)
+    // Typing survives the progress redraws of a full refresh.
+    const search=usageDlg.getByRole('searchbox')
+    await search.fill('Dev')
+    await button(usageDlg,'刷新用量').click()
+    await search.focus()
+    await page.waitForFunction(()=>!document.querySelector('.ucSpinning'))
+    assert.deepEqual(await search.evaluate(e=>[e.value,e===document.activeElement]),['Dev',true])
+    await search.fill('')
+    await checkGeometry(page,1440,900)
 
     // Alerts tab: critical alerts appear before warnings; "查看账号" jumps back to overview.
     await usageDlg.getByRole('tab',{name:/提醒/}).click()
@@ -3971,6 +4043,29 @@ test('S-63 S-64 S-65 / D-41 token usage sidebar entry, modal centre, exhausted c
     await usageDlg.getByRole('tab',{name:/账号/}).click()
     await usageDlg.locator('.ucAcctRow').first().waitFor()
     await shot(page,'usage-accounts')
+
+    // A refused change says so, and the message outlives the reload that follows it.
+    const refuse=(status,code)=>page.route('**/api/usage',route=>/"operation":"save"/.test(route.request().postData())
+      ?route.fulfill({status,contentType:'application/json',body:JSON.stringify({code,message:code})}):route.continue())
+    await refuse(409,'conflict')
+    const spareRow=usageDlg.locator('.ucAcctRow',{hasText:'备用网关'})
+    await spareRow.getByRole('button',{name:'暂停'}).click()
+    await usageDlg.locator('.ucProblem').getByText('账号刚刚在别处改过').waitFor()
+    await spareRow.locator('[data-act=toggle]:enabled').waitFor()
+    assert.equal(await usageDlg.locator('.ucProblem').count(),1)
+    await button(usageDlg,'关闭提示').click()
+    // A failed save empties the credential field. Saving again must not quietly keep the old credential.
+    await spareRow.getByRole('button',{name:'编辑'}).click()
+    await sheet(page).getByLabel('API Key').fill('sk-sub2api-new')
+    await button(sheet(page),'保存更改').click()
+    await sheet(page).getByText('凭据输入框已清空').waitFor()
+    assert.equal(await sheet(page).getByLabel('API Key').inputValue(),'')
+    await page.unroute('**/api/usage')
+    await button(sheet(page),'保存更改').click()
+    await sheet(page).getByText('已清空，请重新填写').waitFor()
+    await sheet(page).getByLabel('API Key').fill('sk-sub2api-bad')
+    await button(sheet(page),'保存更改').click()
+    await sheet(page).waitFor({state:'hidden'})
 
     await usageDlg.locator('.ucAcctRow',{hasText:'研发主网关'}).getByRole('button',{name:'编辑'}).click()
     await sheet(page).waitFor()
@@ -3990,11 +4085,11 @@ test('S-63 S-64 S-65 / D-41 token usage sidebar entry, modal centre, exhausted c
 
     // Dark mode screenshot (月夜青墨) — wait for theme color transitions to settle cleanly.
     await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
-    await page.locator('#theme').evaluate(el=>el.click())
+    await page.locator('#themeDark').evaluate(el=>el.click())
     await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
     await page.waitForTimeout(220)
     await shot(page,'usage-dark')
-    await page.locator('#theme').evaluate(el=>el.click())
+    await page.locator('#themeLight').evaluate(el=>el.click())
     await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('dark'))
     await page.waitForTimeout(220)
 

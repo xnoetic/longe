@@ -4,7 +4,7 @@ using Longe.Agent;
 
 namespace Longe.Agent.Tests;
 
-// D-41 / R-8 / R-33 / S-64. Live ProviderHub auto-linking, explicit sub2api linking/unlinking,
+// D-43 / R-8 / R-33 / S-64. Live ProviderHub auto-linking, explicit sub2api linking/unlinking,
 // route/key mutation race rejection, and link override persistence.
 public sealed class UsageLinkTests : IDisposable
 {
@@ -118,6 +118,33 @@ public sealed class UsageLinkTests : IDisposable
         var snap = await usage.ReadAsync();
         Assert.Empty(snap.Accounts);
         Assert.Single(snap.UnlinkedRoutes, r => r.Route == "gw");
+    }
+
+    // D-41. A key the bundled workbench took over stays where an earlier signature saved it.
+    [Fact]
+    public async Task S64_A_key_saved_under_an_earlier_signature_still_answers_usage()
+    {
+        DeskBinding Signed(string name) => Binding() with
+        {
+            Identity = "ai.longe.workbench@" + name,
+            Store = Directory.CreateDirectory(Path.Combine(_root, name)).FullName,
+        };
+        var before = Signed("before");
+        await using (var old = new ProviderHub(before,
+            route => _secrets.Get(ProviderHub.Place(before.Identity, Path.Combine(Wire.Absolute(before.Store), "connection"), route)), _clock))
+        {
+            old.Update(Json(new { action = "save", route = "ds",
+                profile = new { displayName = "DeepSeek", api = "openai-completions", baseUrl = "https://api.deepseek.com/v1" } }));
+            old.Update(Json(new { action = "key", route = "ds", secret = "sk-kept" }));
+        }
+
+        var now = Signed("now") with { Providers = new(Path.Combine(_root, "shared"), [new(before.Identity, before.Store)]) };
+        await using var hub = new ProviderHub(now, route => _secrets.Get("shared/" + route), _clock, _secrets.Get);
+        var provider = new StubProvider("deepseek", [new("api.deepseek.com")]);
+        await using var usage = new UsageService(now, hub, _secrets.Get, new StubCatalog(provider), timeProvider: _clock);
+        await usage.RefreshAsync("link:ds");
+        Assert.Equal([("link:ds", "sk-kept")], provider.Calls);
+        Assert.Equal("ok", Assert.Single((await usage.ReadAsync()).Accounts).Status);
     }
 
     [Fact]

@@ -4,7 +4,7 @@ using Longe.Core;
 
 namespace Longe.Host;
 
-// D-41 / R-33. Trusted Host entry point for the Workbench "用量与额度" modal and sidebar monitor.
+// D-43 / R-33. Trusted Host entry point for the Workbench "用量与额度" modal and sidebar monitor.
 // Sits behind LocalServer's loopback, origin, and bearer checks; accepts only the trusted UI client
 // with a live workbench lease carrying models@1, enforces a 64 KiB body cap, and maps UsageException
 // cleanly without leaking credentials or provider raw responses.
@@ -70,6 +70,7 @@ internal static class UsageRoutes
                     "not-found" => (404, "not_found", "账号不存在。"),
                     "rate-limited" => (429, "rate_limited", "刷新过于频繁，请稍后重试。"),
                     "no-keychain" => (503, "no_keychain", "当前环境缺少设备安全存储，无法保存手动账号凭据。"),
+                    "storage" => (503, "storage", "本机保存的用量账号记录读不出来，原文件没有改动。"),
                     "bad-input" => (400, "invalid", "账号或请求字段不正确，请检查后重试。"),
                     _ => (503, "unavailable", "用量服务暂时不可用，请稍后重试。"),
                 };

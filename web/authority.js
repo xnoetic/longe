@@ -2,7 +2,7 @@ import { showFile } from './files.js'
 
 // W03, W06, W07, W09, D-40. Trusted controls live in the Host document. The sandbox can
 // request a view by name, never supply its wording, checkboxes, credential or decision.
-import { backdropClose, closePopup, entry, icon, node, picker, toggle } from './controls.js'
+import { backdropClose, closePopup, entry, icon, node, toggle } from './controls.js'
 import { centre, choose } from './models.js'
 const sessions=new WeakMap()
 const accessOptions=[
@@ -21,15 +21,14 @@ const errors={
   LIMIT:'材料过大。请减少文件或缩短内容。', WORKSPACE:'一个会话只关联一个项目。请新建会话后选择其他项目。',
   RESULT_UNKNOWN:'写入结果待核对。请按原操作号检查，切勿重新写入。', NO_EDITOR:'请先安装并启用文档编辑。',
   CAPACITY:'所选内容超出模型的可用容量。请减少交接内容，或核对模型连接。',
-  MODEL:'请先选择可用模型。', KEYCHAIN:'无法使用设备的安全存储。', BALANCE:'请先核实 Use balance 已关闭。',
+  MODEL:'请先选择可用模型。', KEYCHAIN:'无法使用设备的安全存储。',
   NO_KEYCHAIN:'当前设备没有可用的安全存储。', NO_CREDENTIAL:'请在设备上保存凭据。',
-  CHECK_ACCOUNT:'请先检查账户并确认本次任务限额。', BAD_CREDENTIAL:'请核对输入，不能含空格或换行。',
-  USAGE_LIMIT:'套餐窗口的可用额度不足。请稍后再检查。', UNSETTLED:'仍有用量待核对，已暂停新请求。',
+  BAD_CREDENTIAL:'请核对输入，不能含空格或换行。',
   EXPIRED:'本次预览已过期。请重新提议。', OFFLINE:'与宿主失去连接。请先核对已保存的结果。',
   FOLDER:'项目文件夹已移动或改变，请重新选择。',
   UNSUPPORTED:'当前服务暂不支持所选模型或操作。', UNAVAILABLE:'此设备暂不支持系统选择器。可以手动填写路径。',
-  AUTH:'凭据验证失败。', FORBIDDEN:'账户无权使用此服务或模型。', BUDGET:'请求超出已确认的额度。',
-  STAGE:'请核对阶段、模型和会话，并明确复核上一阶段结果。', INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。',
+  AUTH:'凭据验证失败。', FORBIDDEN:'账户无权使用此服务或模型。',
+  INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。',
   SUSPENDED:'这个提供方已停用。请先启用，或另选模型。', NO_SOURCE:'这条智能路由现在没有可用的来源。请核对来源，或另选模型。',
   SETTINGS:'设置未保存，请按提示修改。', RATE_LIMIT:'服务限流，请稍后再试。', SERVER:'模型服务暂不可用。',
   TIMEOUT:'连接超时。', TRANSPORT:'无法连接到服务。', REDIRECT:'服务要求跳转到其他地址，已拒绝。', MODEL_ERROR:'服务拒绝了这次请求。',
@@ -58,11 +57,6 @@ function field(label,placeholder='',type='text'){
   box.append(item)
   return {box,item}
 }
-function menu(label,items){
-  const box=node('div',null,'ownerField'),item=picker(label,items.map(([value,title])=>({value,label:title})))
-  box.append(node('span',label),item)
-  return {box,item}
-}
 function time(value){return new Date(value).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}
 function facts(sources) {
   return sources.map(source=>info(source.name,source.digest))
@@ -78,12 +72,11 @@ export async function present(request) {
   let next={view:request.view}
   for(;;){
     const {view,focus}=next
-    next=null
     const result=view==='model'?await choose({call,explain,register,session,anchor,focus}):
-      view==='models'?await centre({call,explain,register,focus,metered:session?()=>{next={view:'connection'}}:null}):
+      view==='models'?await centre({call,explain,register,focus}):
       view==='access'?await chooseAccess({call,explain,register,session,anchor,snapshot:request.snapshot}):
       await show({...request,view})
-    next??=result?.view?result:null
+    next=result?.view?result:null
     if(!next)return result
   }
 }
@@ -248,12 +241,11 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   problem.hidden=true
   dialog.append(bar,body,problem,footer)
   document.body.append(dialog)
-  let waiting=false,reading=false,done,closed=false,timer
+  let waiting=false,reading=false,done,closed=false
   const result=new Promise(resolve=>{done=resolve})
   function finish(value=false){
     if(closed)return
     closed=true
-    clearTimeout(timer)
     closePopup()
     sessions.delete(owner)
     dialog.close()
@@ -296,7 +288,6 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   }
   function page(label,rows,actions=[]){
     if(closed)return
-    clearTimeout(timer)
     closePopup()
     heading.textContent=label
     body.replaceChildren(...rows.filter(Boolean))
@@ -518,107 +509,6 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     page('已写入的文档',[info('文件',fact.target),node('pre',text),info('格式',fact.format),
       info('核对后的 SHA-256',fact.after),info('操作号',fact.id)])
   }
-  async function connection(){
-    const config=await call('connection')
-    if(closed)return
-    const backToModel=button('返回模型提供方',()=>finish({view:'models'}))
-    if(!config.available){
-      page('OpenCode Go 计量验收',[node('p','此设备当前没有可用的系统安全存储。可以继续留稿或查看已有会话。')],[backToModel])
-      return
-    }
-    const labels={unconfigured:'未配置',unverified:'已保存在设备上，尚未核对',checking:'正在检查目录和额度…',
-      verified:'已核对',stopped:'已停止',failed:'检查未通过'}
-    const secret=field('OpenCode Go 密钥','只存入本机系统的安全存储','password')
-    secret.item.setAttribute('autocapitalize','none')
-    const update=async args=>{await call('credential',args);if(!closed)await connection()}
-    const save=button(config.status==='unconfigured'?'保存到设备':'更换凭据',async()=>{
-      const value=secret.item.value
-      secret.item.value=''
-      await update({action:'save',secret:value})
-    },'secondary',true)
-    const controls=group(save)
-    if(config.status!=='unconfigured')controls.append(button('清除凭据',()=>update({action:'clear'}),'remove',true))
-    const rows=[info('服务地址',config.destination),info('状态',labels[config.status]),
-      config.issue && node('p',explain(config.issue),'ownerProblem'),secret.box,controls,
-      node('p','请在本机输入，勿粘贴到聊天。更换或清除会撤回对应模型的授权。')]
-    const plan=menu('账户套餐',[['go','Go'],['go-plus','Go Plus'],['go-teams','Go Teams']])
-    plan.item.value=config.plan||'go'
-    const balance=toggle('我已在 OpenCode 控制台核实 Use balance 已关闭。')
-    const stop=button('停止在线调用',()=>update({action:'stop'}),'remove')
-    const actions=[stop,backToModel]
-    if(config.status==='checking'){
-      timer=setTimeout(()=>{if(!closed)run(connection)},550)
-    } else if(config.status!=='unconfigured') {
-      rows.push(plan.box,balance.box,
-        button('检查模型和额度',()=>update({action:'check',session,plan:plan.item.value,balanceOff:balance.item.checked})),
-        node('p','只查询当前账户可用模型和额度，不发送会话内容。'))
-    }
-    if(config.meter?.requests){
-      const meter=config.meter
-      rows.push(info('本机计量',meter.requests+' 次 · 输入 '+meter.input+
-        ' · 输出 '+meter.output+' · 套餐占额 '+meter.points.toFixed(5)+' 个百分点（含预留）'))
-      const exportUsage=button('导出用量记录',()=>{
-        const bytes=JSON.stringify({version:1,provider:'OpenCode Go',meter},null,2)
-        const url=URL.createObjectURL(new Blob([bytes],{type:'application/json'}))
-        const link=node('a')
-        link.href=url
-        link.download='Longe-模型用量.json'
-        link.click()
-        setTimeout(()=>URL.revokeObjectURL(url),2000)
-      })
-      rows.push(details('逐次用量',node('p','仅包含本机编号、时间、模型和计量等信息，不含密钥、原文、文件路径或请求头。'),
-        exportUsage,...meter.attempts.slice().reverse().map(item=>{
-          const actual=item.actual
-          const reading=actual?'输入 '+actual.input+'（缓存 '+actual.cacheRead+'） · 输出 '+actual.output+
-            '（含推理 '+actual.reasoning+'） · 套餐占用 '+actual.allowance+' 美元':
-            (item.state==='assumed'?'按预留额计入 · ':'用量待核对 · 已预留 ')+item.reservedPoints.toFixed(5)+' 个百分点'
-          return info('#'+item.number+' · '+item.model,reading)
-        })))
-    }
-    if(config.meter?.blocked){
-      rows.push(node('p',errors.UNSETTLED,'ownerProblem'))
-      if(!config.inFlight){
-        rows.push(node('p','没有收到最终用量的请求可以逐条按预留额计入。请先在 OpenCode 控制台核对。实际没有扣费的请求也会占用这部分额度，计入后无法改回，并需要重新检查模型和额度。'))
-        for(const item of config.meter.attempts.filter(item=>item.state==='pending')){
-          const sure=toggle('我已核对 #'+item.number+' · '+item.model+'，同意按预留的 '+item.reservedPoints.toFixed(5)+' 个百分点计入。')
-          const section=node('section')
-          section.append(sure.box,button('按预留额计入',()=>{
-            if(!sure.item.checked)throw {code:'BAD_INPUT'}
-            return update({action:'settle',number:item.number,confirmed:true})
-          },'secondary',true))
-          rows.push(section)
-        }
-      }
-    }
-    else if(config.status==='verified' && config.windows){
-      const w=config.windows
-      const chosen=menu('允许使用的模型',config.models.map(id=>[id,id]))
-      const stage=menu('本次限额',[
-        ['smokeA','首次校准 A · 1 次 · 2,048 入 / 512 出'],
-        ['smokeB','校准 B · 1 次 · 2,048 入 / 512 出'],
-        ['task','任务验收 · 最多 4 次 · 每次 4,096 入 / 1,024 出'],
-        ['regression','回归验收 · 最多 6 次 · 每次 8,192 入 / 2,048 出'],
-        ['resume','回归换模 · 用 B 接续上次 A，共用 6 次限额'],
-        ['normal','日常任务 · 含重试最多 6 次 · 每次 8,192 入 / 2,048 出']
-      ])
-      const cap=field('本机累计套餐上限（百分点，最多 1）','1')
-      cap.item.inputMode='decimal';cap.item.value='1'
-      const ok=toggle('我已确认模型、计量和本次限额，允许下一项任务使用套餐。验收只使用合成项目。')
-      const checked=toggle('已复核剩余用量和上一阶段结果，批准继续。')
-      rows.push(info('当前已用', '5 小时 '+w.rolling+'% · 本周 '+w.weekly+'% · 本月 '+w.monthly+'%'),
-        info('验收模型','A　'+config.calibration.first+' · B　'+config.calibration.second),
-        chosen.box,stage.box,cap.box,node('p','批准后仍需确认模型并发送。验收任务不自动重试，用量缺失时暂停。从校准 B 开始，每项验收都要先复核上一阶段。'),
-        checked.box,ok.box)
-      actions.push(button('批准一次任务',async()=>{
-        await call('credential',{action:'arm',session,model:chosen.item.value,
-          stage:stage.item.value==='resume'?'regression':stage.item.value,resume:stage.item.value==='resume',
-          cap:Number(cap.item.value),balanceOff:balance.item.checked,plan:plan.item.value,
-          confirmed:ok.item.checked,rechecked:checked.item.checked})
-        finish({view:'model',focus:chosen.item.value})
-      },'primary',true))
-    }
-    page('OpenCode Go 计量验收',rows,actions)
-  }
-  await run(({materials,editor,connection,review,publication,project,material:showMaterial,file:projectFile,export:exportSession})[view],true)
+  await run(({materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession})[view],true)
   return result
 }

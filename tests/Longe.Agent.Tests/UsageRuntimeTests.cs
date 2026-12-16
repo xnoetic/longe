@@ -4,7 +4,7 @@ using Longe.Agent;
 
 namespace Longe.Agent.Tests;
 
-// D-41 / R-8 / R-33 / S-63 / S-65. Multi-account UsageService runtime, R-8 device secret isolation,
+// D-43 / R-8 / R-33 / S-63 / S-65. Multi-account UsageService runtime, R-8 device secret isolation,
 // CAS concurrency, cooldown/429 backoff, alerts, and cancellation on disposal.
 public sealed class UsageRuntimeTests : IDisposable
 {
@@ -65,6 +65,76 @@ public sealed class UsageRuntimeTests : IDisposable
         Assert.Equal(resolvesBeforeReopen, _vaults.ResolveCount);
         Assert.Equal(3, after.Accounts.Count);
         Assert.All(after.Accounts, x => { Assert.Null(x.Reading); Assert.Equal("never", x.Status); });
+    }
+
+    // D-41. A new development signature gives the bundled workbench a new identity and an empty store.
+    [Fact]
+    public async Task R8_Accounts_of_the_bundled_workbench_outlive_the_development_signer()
+    {
+        var shared = new ProviderStore(Path.Combine(_root, "shared"), []);
+        DeskBinding Signed(string name, bool bundled) => Binding() with
+        {
+            Identity = "ai.longe.workbench@" + name,
+            Store = Directory.CreateDirectory(Path.Combine(_root, name)).FullName,
+            Providers = bundled ? shared : null,
+        };
+        UsageService Open(DeskBinding app) => new(app, null, _vaults.Get, new TestCatalog(new TestProvider()), timeProvider: _clock);
+
+        string id;
+        await using (var first = Open(Signed("first", bundled: true))) id = (await first.SaveAsync(Input())).Id;
+        await using (var second = Open(Signed("second", bundled: true)))
+        {
+            Assert.Equal(id, Assert.Single((await second.ReadAsync()).Accounts).Account.Id);
+            await second.RefreshAsync(id);
+            Assert.Equal("ok", Assert.Single((await second.ReadAsync()).Accounts).Status);
+        }
+        // An application installed from a file sees neither the record nor the credential.
+        await using (var other = Open(Signed("other", bundled: false))) Assert.Empty((await other.ReadAsync()).Accounts);
+
+        string Place(string name, bool bundled) => UsageService.Place(Signed(name, bundled), "/same", id);
+        Assert.Equal(Place("first", true), Place("second", true));
+        Assert.NotEqual(Place("first", false), Place("second", false));
+        Assert.NotEqual(Place("first", true), Place("first", false));
+    }
+
+    [Fact]
+    public async Task R33_A_damaged_record_is_reported_and_never_replaced()
+    {
+        await using var service = Service();
+        await service.SaveAsync(Input());
+        var file = Path.Combine(_root, "usage", "accounts.json");
+        var damaged = File.ReadAllText(file)[..^5];
+        File.WriteAllText(file, damaged);
+        Assert.Equal("storage", (await Assert.ThrowsAsync<UsageException>(() => service.ReadAsync().AsTask())).Code);
+        Assert.Equal("storage", (await Assert.ThrowsAsync<UsageException>(() => service.SaveAsync(Input()).AsTask())).Code);
+        Assert.Equal(damaged, File.ReadAllText(file));
+    }
+
+    [Fact]
+    public async Task R33_A_caller_that_gives_up_does_not_cancel_a_shared_query()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new TestProvider
+        {
+            Handler = async (_, _, ct) =>
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return new UsageReading([new("w", "5小时", 50m)], []);
+            }
+        };
+        await using var service = Service(provider);
+        var account = await service.SaveAsync(Input());
+        using var leaving = new CancellationTokenSource();
+        var first = service.RefreshAsync(account.Id, leaving.Token).AsTask();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = service.RefreshAsync().AsTask();
+        await leaving.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        release.SetResult();
+        await second.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("ok", Assert.Single((await service.ReadAsync()).Accounts).Status);
     }
 
     [Fact]

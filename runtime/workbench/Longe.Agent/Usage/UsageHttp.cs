@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Longe.Agent;
 
-// D-41 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Providers/UsageHttp.cs).
+// D-43 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage.Providers/UsageHttp.cs).
 // Strict read-only HTTP client: no auto-redirects, no shared cookies, no proxy, 2 MiB body cap.
 internal static class UsageHttp
 {

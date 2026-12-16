@@ -1,6 +1,6 @@
 namespace Longe.Agent;
 
-// D-41 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage).
+// D-43 / R-33. Ported from longe-legacy 7d9f6a6 (src/Longe.Usage).
 // Secret-free domain contracts for read-only multi-provider quota & balance tracking.
 
 /// <summary>服务商要求用户填写的字段；Secret 决定表单遮蔽，所有值只写不回显。</summary>

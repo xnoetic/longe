@@ -10,7 +10,12 @@ namespace Longe.Core;
 public sealed record ServiceRequest(string Key, long Generation, string Token, string Operation, JsonElement Input);
 public sealed record AppOwner(string Key, string Identity, string Store);
 public sealed record ServiceBinding(AppOwner Owner, long Generation, string Digest, string[] Services,
-    Func<Action,CancellationToken,Task> AtBoundary);
+    Func<Action,CancellationToken,Task> AtBoundary)
+{
+    // D-41. Partitions of retired development publishers in this profile. Only the composition root
+    // may use them, and only for the workbench it bundles. Never sessions or grants.
+    public IReadOnlyList<AppOwner> Earlier { get; init; }=[];
+}
 public sealed record BundledPackage(byte[] PublicKey, string Publisher, SignedBundle Bundle, bool Home=false);
 public sealed record LaunchPlan(string? Key, string Action);
 public sealed record RetainedHistory(string Key, string Name);
@@ -29,7 +34,7 @@ public interface IScopedServices : IAsyncDisposable
     object Invoke(string operation, JsonElement input, bool trusted);
     // R-23. The one call that outlives the gate: it starts an external request and returns text.
     Task<string?> SuggestAsync(string grant, string line, CancellationToken token) => Task.FromResult<string?>(null);
-    // D-41 / R-33. Read-only provider usage queries run outside the slot gate after generation and capability checks.
+    // D-43 / R-33. Read-only provider usage queries run outside the slot gate after generation and capability checks.
     Task<object> UsageAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
 }
 
@@ -87,8 +92,6 @@ internal static class ServiceProtocol
             [(true, "publication")] = "documents@1",
             [(true, "providers")] = "models@1",
             [(true, "provider")] = "models@1",
-            [(true, "connection")] = "models@1",
-            [(true, "credential")] = "models@1",
             [(true, "handoff")] = "models@1",
             [(true, "route")] = "models@1",
             [(true, "suggest")] = "models@1",
@@ -203,7 +206,7 @@ public sealed partial class ApplicationCenter
         return await await EnterAsync(call,true,scope => scope.SuggestAsync(grant,line,token));
     }
 
-    // D-41 / R-33. Same identity, generation and capability checks, then run read-only usage queries outside the gate.
+    // D-43 / R-33. Same identity, generation and capability checks, then run read-only usage queries outside the gate.
     public async Task<object> UsageAsync(ServiceRequest call, CancellationToken token)
     {
         if (call.Operation != "usage") throw new HostError("DENIED",403);
@@ -228,7 +231,8 @@ public sealed partial class ApplicationCenter
                 throw new HostError("DENIED",403);
             if (call.Input.ValueKind != JsonValueKind.Object) throw new HostError("BAD_INPUT",400);
             slot.Extensions ??= extensions.Bind(new ServiceBinding(Owner(call.Key,slot),call.Generation,
-                state.Digest!,[..lease.Capabilities],(begin,token) => BoundaryAsync(call.Key,slot,lease,begin,token)));
+                state.Digest!,[..lease.Capabilities],(begin,token) => BoundaryAsync(call.Key,slot,lease,begin,token))
+                { Earlier=[..retired.Select(x => new AppOwner(x.Key,x.Value.Label.Identity,Path.Combine(directory,x.Key,"sessions-v1")))] });
             var result = action(slot.Extensions);
             if (!IsCurrent(call.Key,slot,lease)) throw new HostError("DENIED",403);
             return result;

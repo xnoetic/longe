@@ -81,8 +81,8 @@ export async function startDetachedWindow({
   root.classList.add('detachedWindow')
   el('gate').hidden = true
   root.hidden = false
-  for (const id of ['rail', 'navGrip', 'sideGrip', 'sideHead', 'sideChoices', 'workbar', 'desk', 'horizon', 'terrain', 'leaveFocus', 'terminalArea', 'terminalDock'])
-    el(id).hidden = true
+  for (const id of ['rail', 'navGrip', 'sideGrip', 'sideHead', 'sideChoices', 'workbar', 'desk', 'horizon', 'terrain', 'leaveFocus', 'projectPanelTriggers', 'projectPanel'])
+    if (el(id)) el(id).hidden = true
   el('detachedBar').hidden = false
 
   // Explicit single state variable matching Formal.Views.ViewPhase.
@@ -93,6 +93,7 @@ export async function startDetachedWindow({
   let bindHandler = null
   let pollTimer = null
   let autoReviewOpened = false
+  let returning = false
   const ownerToken = {}
 
   function applyTheme() {
@@ -194,7 +195,8 @@ export async function startDetachedWindow({
         workspace: view.workspace,
         gap: view.gap
       }
-      if (view.objectKind === 'tutorial') {
+      // Before the reader is on screen it holds defaults, not the chapter this window was opened for.
+      if (view.objectKind === 'tutorial' && el('helpReader').open) {
         const live = currentHelpState()
         target.objectId = live.topic
         target.gap = live.gap
@@ -208,7 +210,11 @@ export async function startDetachedWindow({
     window.close()
   }
 
-  el('reattachView').onclick = () => closeAndExit('reattached', true)
+  el('reattachView').onclick = () => {
+    // Until it is attached, this window does not know which view to hand back. The click waits for that.
+    if (phase === 'attaching') returning = true
+    else closeAndExit('reattached', true)
+  }
   el('closeView').onclick = () => closeAndExit('window_closed', false)
   window.addEventListener('pagehide', () => {
     const shouldClose = phase === 'active' || phase === 'attaching'
@@ -396,8 +402,10 @@ export async function startDetachedWindow({
     return
   }
 
+  if (phase !== 'attaching') return // Closed meanwhile.
   phase = 'active'
   updateIdentity(view)
+  if (returning) return closeAndExit('reattached', true)
 
   let prefs = { revision: 0, showTutorial: false }
   try { prefs = await api('preferences') } catch { /* defaults */ }
