@@ -184,6 +184,34 @@ async function waitForIframeHover(page, frame) {
   await page.mouse.move(0, 0)
 }
 
+/** Connects the model, adds the folder as a project and leaves one file edit waiting for a decision. */
+async function editAwaitingApproval({ page, desk, owner, model, folder }) {
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'notice.md'), '# 通知\n\n上午九点集合。\n')
+  await model.connect(page)
+  await page.locator('#projects').getByRole('button', { name: '添加项目' }).click()
+  await owner.waitFor()
+  await owner.getByLabel('项目文件夹', { exact: true }).fill(folder)
+  await button(owner, '添加项目').click()
+  await owner.waitFor({ state: 'hidden' })
+  await model.pick(page)
+  await desk.locator('#input').fill('动手把 notice.md 改成十点')
+  await desk.locator('#send').click()
+  await desk.locator('#wait').waitFor()
+}
+
+/** Holds matching Host calls until release(), so a click can be placed while a read is still on its way. */
+async function hold(scope, matches) {
+  let open, arrived
+  const gate = new Promise(resolve => { open = resolve }), held = new Promise(resolve => { arrived = resolve })
+  await scope.route(url => url.pathname.startsWith('/api/'), async route => {
+    const request = route.request()
+    if (matches(new URL(request.url()).pathname, request.postDataJSON())) { arrived(); await gate }
+    await route.fallback()
+  })
+  return { held, release: open }
+}
+
 test('S-10 / detach tutorial, session, tools and review into distinct OS windows, handle popup refusal and isolate workspaces', { timeout: 120000 }, async t => {
   const ctx = await setup(t, './desktop/Longe.command')
   const { page, context, env, track, errors } = ctx
@@ -254,20 +282,9 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   const wsRoot = mkdtempSync(join(tmpdir(), 'longe-ws-'))
   t.after(() => rmSync(wsRoot, { recursive: true, force: true }))
   const dirReview = join(wsRoot, 'ProjectReview')
-  mkdirSync(dirReview, { recursive: true })
-  writeFileSync(join(dirReview, 'notice.md'), '# 通知\n\n上午九点集合。\n')
   const owner = page.locator('dialog.ownerSheet[open]')
   const model = await loopbackModel(t)
-  await model.connect(page)
-  await page.locator('#projects').getByRole('button', { name: '添加项目' }).click()
-  await owner.waitFor()
-  await owner.getByLabel('项目文件夹', { exact: true }).fill(dirReview)
-  await button(owner, '添加项目').click()
-  await owner.waitFor({ state: 'hidden' })
-  await model.pick(page)
-  await desk.locator('#input').fill('动手把 notice.md 改成十点')
-  await desk.locator('#send').click()
-  await desk.locator('#wait').waitFor()
+  await editAwaitingApproval({ page, desk, owner, model, folder: dirReview })
   assert.match(await desk.locator('#phase').textContent(), /等待.*决定/)
 
   // Detach the same session to OS window 2 from the main toolbar.
@@ -316,7 +333,8 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   ])
   track(reviewPop)
   await owner.waitFor({ state: 'hidden' })
-  await reviewPop.locator('#detachedKind').filter({ hasText: '待审操作' }).waitFor()
+  await reviewPop.locator('#detachedKind').waitFor()
+  assert.equal(await reviewPop.locator('#detachedKind').textContent(), '待审操作')
   const reviewWin = await windowInfo(reviewPop)
   assert.notEqual(reviewWin.windowId, mainWin.windowId)
   evidence.distinctOsWindows++
@@ -576,4 +594,68 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
     pendingViewsAfterClose: finalViews.pending,
     externalRequests: ctx.external() + wbEvidence.externalRequests
   }, null, 2) + '\n')
+})
+
+// Both calls are fast, so a click or a look rarely lands before they return. Holding them makes it certain.
+test('S-10 / a review detaches while it is still being read, and the new window names its kind only once attached', { timeout: 90000 }, async t => {
+  const ctx = await setup(t, './desktop/Longe.command')
+  const { page, context, env, track, errors } = ctx
+  const desk = appFrame(page), owner = page.locator('dialog.ownerSheet[open]')
+  const detach = button(owner, '独立窗口审阅'), refused = owner.getByText(/系统阻止了打开新窗口/)
+  await desk.locator('#input').waitFor()
+  await waitForIframeHover(page, desk)
+  const folder = join(ctx.dir, 'ProjectReview')
+  await editAwaitingApproval({ page, desk, owner, model: await loopbackModel(t), folder })
+  const reading = async () => {
+    const read = await hold(page, (path, body) => path === '/api/authority' && body?.operation === 'review')
+    await desk.locator('#confirm').click()
+    await read.held
+    await owner.getByRole('heading', { name: '正在核对…' }).waitFor()
+    return read
+  }
+
+  // A refused window leaves this dialog as it was: the review still arrives and can be detached again.
+  let read = await reading()
+  await page.evaluate(() => { window.__origOpen = window.open; window.open = () => null })
+  await detach.click()
+  await refused.waitFor()
+  assert.equal(await owner.getAttribute('aria-busy'), 'true')
+  await page.evaluate(() => { window.open = window.__origOpen; delete window.__origOpen })
+  read.release()
+  await owner.getByRole('heading', { name: '核对文件修改' }).waitFor()
+  assert.equal(await refused.isVisible(), true)
+  assert.equal(await owner.getAttribute('aria-busy'), null)
+  await waitViews(env, v => v.active === 0 && v.pending === 0)
+  await button(owner, '关闭').click()
+  await owner.waitFor({ state: 'hidden' })
+
+  // The window opens although this page is still reading, and this dialog gives way to it.
+  read = await reading()
+  const attach = await hold(context, path => /^\/api\/views\/[a-f0-9]{32}\/attach$/.test(path))
+  const [pop] = await Promise.all([context.waitForEvent('page'), detach.click()])
+  track(pop)
+  await owner.waitFor({ state: 'hidden' })
+
+  // Until it is attached, the window does not know its kind and shows no empty label for it.
+  await attach.held
+  await pop.locator('#detachedBar').waitFor()
+  assert.equal(await pop.locator('#detachedKind').isVisible(), false)
+  attach.release()
+  await pop.locator('#detachedKind').waitFor()
+  assert.equal(await pop.locator('#detachedKind').textContent(), '待审操作')
+  await pop.locator('dialog.ownerSheet[open]').getByRole('heading', { name: '核对文件修改' }).waitFor()
+
+  // The late answer does not bring the dialog back here, and nothing was decided.
+  read.release()
+  await desk.locator('#confirm:enabled').waitFor()
+  assert.equal(await owner.count(), 0)
+  assert.match(await desk.locator('#phase').textContent(), /等待.*决定/)
+  assert.match(readFileSync(join(folder, 'notice.md'), 'utf8'), /九点/)
+  const closed = pop.waitForEvent('close')
+  await button(pop.locator('dialog.ownerSheet[open]'), '关闭').click()
+  await pop.locator('#closeView').click()
+  await closed
+  await waitViews(env, v => v.active === 0 && v.pending === 0)
+  assert.equal(ctx.external(), 0)
+  assert.deepEqual(errors, [])
 })

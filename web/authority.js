@@ -248,7 +248,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   problem.hidden=true
   dialog.append(bar,body,problem,footer)
   document.body.append(dialog)
-  let waiting=false,done,closed=false,timer
+  let waiting=false,reading=false,done,closed=false,timer
   const result=new Promise(resolve=>{done=resolve})
   function finish(value=false){
     if(closed)return
@@ -270,14 +270,22 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   })
   dialog.showModal()
   exit.focus()
-  async function run(action){
+  // S-10. The first read changes nothing and its page has no buttons yet. Only 「独立窗口审阅」 can be
+  // clicked meanwhile. It must not wait: the new window reads for itself, and the browser lets a page
+  // open a window only shortly after the click.
+  async function run(action,first=false){
     if(waiting||closed)return
-    waiting=true
+    if(first)reading=true
+    else waiting=true
     problem.hidden=true
     dialog.setAttribute('aria-busy','true')
     try { await action() }
     catch(e){if(!closed){problem.textContent=explain(e);problem.hidden=false}}
-    finally { waiting=false; dialog.removeAttribute('aria-busy') }
+    finally {
+      if(first)reading=false
+      else waiting=false
+      if(!reading&&!waiting)dialog.removeAttribute('aria-busy')
+    }
   }
   function button(text,action,cls='secondary',confirm=false){
     const b=node('button',text,cls)
@@ -611,6 +619,6 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     }
     page('OpenCode Go 计量验收',rows,actions)
   }
-  await run(({materials,editor,connection,review,publication,project,material:showMaterial,file:projectFile,export:exportSession})[view])
+  await run(({materials,editor,connection,review,publication,project,material:showMaterial,file:projectFile,export:exportSession})[view],true)
   return result
 }

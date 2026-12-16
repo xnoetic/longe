@@ -117,7 +117,9 @@ export async function startDetachedWindow({
 
   function updateIdentity(v, projectName = null, sessionTitle = null) {
     el('detachedTitle').textContent = v.objectKind === 'tutorial' ? '帮助与教程' : v.appName
-    el('detachedKind').textContent = kindLabels[v.objectKind] || v.objectKind
+    const kind = el('detachedKind')
+    kind.textContent = kindLabels[v.objectKind] || v.objectKind
+    kind.hidden = false
     const scope = el('detachedScope')
     const scopeText = projectName ? projectName : (v.workspace ? '工作区 ' + v.workspace.slice(0, 6) : '')
     scope.textContent = scopeText

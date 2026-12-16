@@ -259,7 +259,7 @@ def browser():
          "--test-reporter-destination=" + str(OUT / "windows.xml"),"tests/browser/windows.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","windows.xml","windows.json"])
-    if len(list(ET.parse(output("windows.xml")).iter("testcase"))) < 2:
+    if len(list(ET.parse(output("windows.xml")).iter("testcase"))) < 3:
         raise ValueError("Missing S-10 detached window checks")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
