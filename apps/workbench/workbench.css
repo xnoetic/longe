@@ -80,9 +80,11 @@ pre{max-width:100%}
 .messageButtons:not(.userMeta) button:not(.usageLink){flex:none}
 .turnActions{margin:0 0 5px;font-size:var(--text-sm);color:var(--muted);font-variant-numeric:tabular-nums;border-bottom:1px solid var(--line);padding:0 0 9px}
 summary{cursor:pointer;overflow-wrap:anywhere}
-.turnActions summary{display:inline-block;padding:4px 0;list-style:none}
-.turnActions summary::after{content:"›";display:inline-block;margin-left:10px;font-size:var(--text-md);line-height:1;transition:transform .14s}
-.turnActions[open] summary::after{transform:rotate(90deg)}
+:is(.turnActions,.retries) summary{display:inline-block;padding:4px 0;list-style:none}
+:is(.turnActions,.retries) summary::after{content:"›";display:inline-block;margin-left:10px;font-size:var(--text-md);line-height:1;transition:transform .14s}
+:is(.turnActions,.retries)[open] summary::after{transform:rotate(90deg)}
+.retries{margin:0 0 5px;color:var(--muted);font-size:var(--text-sm);font-variant-numeric:tabular-nums}
+#record .retries article{padding:2px 0 2px 12px}
 .turnActions .toolLink,.fileLink{justify-content:start;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere}
 .toolLink span,.fileLink span{overflow-wrap:anywhere}
 .toolLink small,.fileLink svg:last-child{margin-left:auto;flex:none}

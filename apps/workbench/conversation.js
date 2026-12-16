@@ -5,9 +5,52 @@ function goMessage(seq){
   if(!target)return
   if(view!=='chat')showView('chat',false)
   pinned=false
+  const fold=target.closest('.retries')
+  if(fold){fold.hidden=false;fold.open=true}
   target.focus({preventScroll:true})
   target.scrollIntoView({block:'start'})
   $('latest').hidden=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
+}
+// R-9, S-14. Failed attempts that follow each other in a turn share one closed line. A reply that was cut off
+// keeps its own block until another attempt replaces it. The trace still lists every attempt.
+// R-21. A change of source sends the conversation elsewhere, so that note always stays in view.
+function foldRetry(block,e){
+  const host=$('record'),last=host.lastElementChild
+  const failed=e.kind==='attemptFailed'
+  if(failed?e.text:e.kind!=='retry'||e.code==='SOURCE_SWITCH')return false
+  let fold=last?.dataset.retries===e.task?last:null
+  const cut=!failed&&last?.dataset.kind==='attemptFailed'?last:null
+  if(!fold){
+    const before=cut?.previousElementSibling
+    fold=before?.dataset.retries===e.task?before:node('details',null,'retries')
+    if(fold!==before){
+      fold.dataset.retries=e.task
+      fold.append(node('summary'))
+      host.append(fold)
+    }
+  }
+  if(cut)fold.append(cut)
+  fold.append(block)
+  fold.dataset.code=e.code
+  if(e.step)fold.dataset.step=block.dataset.step=e.step.split('/')[0]
+  return true
+}
+function renderRetries(byId){
+  for(const fold of document.querySelectorAll('#record > .retries')){
+    const turn=byId.get(fold.dataset.retries),next=fold.nextElementSibling
+    const retries=[...fold.querySelectorAll('[data-kind=retry]')],count=retries.length
+    const cause=msg(fold.dataset.code).split(/[，。]/)[0]
+    // A tool call leaves no block here, so ask the trace whether this step has had its reply.
+    const request=turn?.requests.at(-1),step=fold.dataset.step
+    const live=state.busy&&!state.orphan&&!state.stream&&!turn?.phase&&!next&&request?.step===step&&request.phase!=='收到回复'
+    const nth=retries.filter(x=>x.dataset.step===step).length
+    const label=live?cause+(nth?'，正在重试（第 '+nth+' 次）':''):
+      count?'已重试 '+count+' 次':cause
+    const summary=fold.firstChild
+    if(summary.textContent!==label)summary.textContent=label
+    // One refused request needs one explanation, not the same sentence twice.
+    if(!count&&next?.dataset.kind==='failed'&&!fold.open)fold.hidden=true
+  }
 }
 function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
@@ -19,18 +62,14 @@ function renderEvent(entry,replay=false){
   block.dataset.kind=e.kind
   block.id='event-'+entry.seq
   block.tabIndex=-1
-  if(['plan','issue','done'].includes(type))block.append(node('h3',noteLabels[e.kind]))
+  if(['plan','issue','done'].includes(type)&&(e.kind!=='attemptFailed'||e.text))block.append(node('h3',noteLabels[e.kind]))
   if(e.kind==='summary'){
     const details=node('details')
     details.append(node('summary','已整理上下文 · 原记录仍可查阅'),node('pre',e.text))
     if(e.references?.length){
       const row=node('div',null,'row original')
       const open=button('查看整理前的 '+e.references.length+' 条记录',()=>pop(open,e.references.map(seq=>$('event-'+seq)).filter(Boolean)
-        .map(target=>['#'+target.id.slice(6)+' · '+(noteLabels[target.dataset.kind]||'原文'),()=>{
-          pinned=false
-          target.focus({preventScroll:true})
-          target.scrollIntoView({block:'start'})
-        }])),'outline')
+        .map(target=>['#'+target.id.slice(6)+' · '+(noteLabels[target.dataset.kind]||'原文'),()=>goMessage(target.id.slice(6))])),'outline')
       open.setAttribute('aria-haspopup','menu')
       row.append(open)
       details.append(row)
@@ -47,7 +86,10 @@ function renderEvent(entry,replay=false){
     open.onclick=guard(()=>present('publication'))
     block.append(more,open)
   } else if(e.kind==='failed')block.append(node('pre',msg(e.code)))
-  else if(e.kind==='attemptFailed'){if(!e.text&&e.code==='CANCELLED')return;block.append(node('pre',e.text||msg(e.code)))}
+  else if(e.kind==='attemptFailed'){
+    if(!e.text&&e.code==='CANCELLED')return
+    block.append(node('pre',e.text||msg(e.code)))
+  }
   else if(type==='answer'||type==='plan')block.append(markdown(e.text))
   else if(e.text)block.append(node('pre',e.text))
   else if(!e.attachments)return
@@ -61,6 +103,7 @@ function renderEvent(entry,replay=false){
       block.prepend(node('small','六辔 Agent','methodNote'))
     }
   }
+  if(foldRetry(block,e))return
   const host=$('record')
   host.append(block)
   if(type==='user'){
@@ -153,6 +196,7 @@ function renderTurns(){
     }
     if(turn.requests.length)group.append(button('在轨迹中查看',()=>locateTrace(turn.requests[0]),'textlink'))
   }
+  renderRetries(byId)
   for(const row of document.querySelectorAll('.messageButtons[data-task]')){
     const turn=byId.get(row.dataset.task)
     if(!turn)continue

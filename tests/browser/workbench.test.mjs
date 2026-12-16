@@ -3256,8 +3256,10 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   })
   const page=await launch(),desk=await openApp(page)
   await desk.locator('#record [data-kind=failed]').last().waitFor()
-  // The partial-text cancellation and the refused request each render an attemptFailed card; empty CANCELLED stays silent.
+  // Text already received stays in view; empty CANCELLED stays silent. A refused request without a retry is explained once.
   assert.equal(await desk.locator('#record [data-kind=attemptFailed]').count(),2)
+  assert.equal(await desk.locator('#record [data-kind=attemptFailed]:visible').count(),1)
+  assert.equal(await desk.locator('#record pre:visible').filter({hasText:'模型服务拒绝了这次请求'}).count(),1)
   assert.ok((await desk.locator('#record [data-kind=attemptFailed]').first().innerText()).includes('已收到的半句'))
   assert.ok((await desk.locator('#record [data-kind=attemptFailed]').last().innerText()).includes('模型服务拒绝了这次请求'))
   const transcript=await desk.locator('#record').innerText()
@@ -3279,6 +3281,86 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
     assert.ok(detail.includes(phase),`bar ${i} missing phase ${phase}: ${detail}`)
     assert.ok(detail.includes(reason),`bar ${i} missing reason ${reason}: ${detail}`)
   }
+  assert.equal(unexpected,0)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
+/* R-9 / S-14. The history grows between polls, as it does while a provider is unreachable. */
+test('S-14 / retries stay on one closed line that updates in place and replays the same way',
+  {timeout:65000},async t=>{
+  const {launch,context,errors,outside}=await entry(t)
+  const session='a'.repeat(32),workspace='b'.repeat(32)
+  const history=[]
+  const record=(kind,task,step,data={})=>history.push({seq:history.length+1,
+    time:new Date(Date.UTC(2026,11,1,6,0,0,history.length*100)),item:{kind,task,step,...data}})
+  const options={stage:'answer',label:'回放模型',external:true,capacity:8000,estimatedInput:200,instruction:'只读回答。',tools:[]}
+  const request=(task,step)=>{record('modelIntent',task,step,{model:'replay',options});record('dispatch',task,step)}
+  const refuse=(task,step,text='')=>{request(task,step);record('attemptFailed',task,step,{code:'TRANSPORT',text})}
+  const wait=(task,step,code='TRANSPORT')=>record('retry',task,step,{code,text:'等待 '+step.split('/')[1]+' 秒后再试。'})
+  const settle=(task,step)=>record('settled',task,step,{code:'PROVIDER',timing:{elapsedMs:450},usage:{input:120,output:60}})
+  let busy=true,unexpected=0
+  const summary=()=>({session,title:'重试回放',workspace,project:'测试项目',seq:history.length,model:'replay',label:'回放模型',
+    draft:'',draftVersion:0,available:[],busy,readOnly:false,phase:busy?'running':'failed',hasTurns:true,external:true,
+    updated:new Date().toISOString(),sources:[],unresolved:[],through:history.length})
+  await context.route('**/api/service',route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='list')return route.fulfill({json:{sessions:[summary()]}})
+    if(operation==='snapshot'&&input.session===session)
+      return route.fulfill({json:{...summary(),history:history.slice(input.after)}})
+    unexpected++
+    return route.abort()
+  })
+  record('accepted','a',null,{text:'你好'})
+  refuse('a','1/1/x');wait('a','1/1/x')
+  const page=await launch(),desk=await openApp(page)
+  const folds=desk.locator('#record .retries'),line=folds.locator('summary'),pre=desk.locator('#record pre:visible')
+  await line.filter({hasText:'连不上模型服务，正在重试（第 1 次）'}).waitFor()
+  const height=(await folds.first().boundingBox()).height,quiet=await pre.count()
+  for(const n of [2,3,4]){refuse('a',`1/${n}/x`);wait('a',`1/${n}/x`)}
+  await line.filter({hasText:'正在重试（第 4 次）'}).waitFor()
+  assert.equal(await folds.count(),1)
+  assert.equal((await folds.first().boundingBox()).height,height,'More attempts must not take more room')
+  assert.equal(await pre.count(),quiet)
+  await shot(page,'retries-running')
+
+  // Opened by hand, it stays open while attempts keep arriving.
+  await line.click()
+  assert.equal(await folds.locator('[data-kind=attemptFailed]:visible').count(),4)
+  refuse('a','1/5/x');wait('a','1/5/x')
+  await line.filter({hasText:'正在重试（第 5 次）'}).waitFor()
+  assert.equal(await folds.first().evaluate(el=>el.open),true)
+  await line.click()
+
+  // The step got its reply and went on to a tool. Nothing is being retried any more.
+  request('a','1/6/x');settle('a','1/6/x')
+  await line.filter({hasText:/^已重试 5 次$/}).waitFor()
+  record('answer','a','1/6/x',{phase:'completed',text:'你好，有什么可以帮你？'})
+
+  // A cut-off reply is kept in view until the next attempt replaces it; the end states its reason once.
+  record('accepted','b',null,{text:'再试一次'})
+  refuse('b','1/1/y','只收到半句')
+  await pre.filter({hasText:'只收到半句'}).waitFor()
+  wait('b','1/1/y')
+  await folds.nth(1).locator('summary').filter({hasText:'正在重试（第 1 次）'}).waitFor()
+  assert.equal(await pre.filter({hasText:'只收到半句'}).count(),0)
+  refuse('b','1/2/y')
+  record('failed','b','1/2/y',{phase:'failed',code:'TRANSPORT',text:'执行中断。'})
+  busy=false
+  await desk.locator('#record [data-kind=failed]').waitFor()
+  const look=async()=>({lines:await line.allInnerTexts(),open:await folds.evaluateAll(all=>all.map(x=>x.open)),
+    causes:await pre.filter({hasText:'连不上模型服务'}).count()})
+  const live=await look()
+  assert.deepEqual(live,{lines:['已重试 5 次','已重试 1 次'],open:[false,false],causes:1})
+  await shot(page,'retries-ended')
+
+  // A cold start reads the same record. The trace still has one bar per request.
+  await page.reload()
+  const again=await openApp(page)
+  await again.locator('#record [data-kind=failed]').waitFor()
+  assert.deepEqual(await look(),live)
+  await desk.locator('#traceTab').click()
+  assert.equal(await desk.locator('#blocks .assistant').count(),8)
   assert.equal(unexpected,0)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
