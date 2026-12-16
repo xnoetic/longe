@@ -32,14 +32,15 @@
 | 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles，bazi-chart、bazi-analysis、ziwei-chart 的计算服务 | M6 命理 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | 会议：Meeting.Contracts，longe-plugin-meeting 的投影折叠与状态插件 | M6 会议 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm | M6 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
+| PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 开放分发 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入宿主的单一写入者 |
 
 ### 还要搬
 
 | 旧模块 | 里程碑 | 依据 | 取哪些 |
 | --- | --- | --- | --- |
 | ui-layout（WindowViews）、ui-dockkit | M3 | [M3 来源清单](m3-reference.md) | S-10 已参照反例，S-11 布局恢复（#51）还要用 |
-| PluginPackages 的 PackageAdmission、PackageAdmission.Abi | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 清单准入、依赖和 ABI 判定，交给现有单一写入者。不取旧安装器的补丁、模板和 profile |
-| PluginRegistry、PluginPublishing.Local | M4 | 同上第 4 步 | 签名、清单、暂存和版本检查。先拆掉对旧账号的引用 |
+| 把已迁入的清单准入接到宿主现有的单一写入者 | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 不取旧安装器的补丁、模板和 profile |
+| PluginRegistry、PluginPublishing.Local | M4 | 同上第 4 步 | 签名身份建在旧账号保险库和 EVM 账户上，拆掉账号后剩下的不多；发布者信任要按 D-15 的轮换证明重做，再看能复用哪些清单与暂存检查 |
 | longe-plugin-external-agents 的 CLI 通用适配、执行者注册表和审批桥 | M5 | 构建顺序、同上第 5 步、D-40 | 绑定旧 Agent 会话与审批服务，要按新工作台的执行者接口重接后再迁。「每个提供方自动成为子 Agent」不随之搬 |
 | 写作：Novel.Tools、Novel.Web、novel-web、client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 工具要经应用契约重新暴露；client-mode-writing 只取视图，不取模式注册 |
 | 会议：会议主持的七个工具、meeting-web、client-meeting | M6 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权。工具要经应用契约重新暴露 |
