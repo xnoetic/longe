@@ -935,7 +935,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     sec2.append(h2)
     sec2.append(node('p', unlinked.length > 0
       ? '以下已在「模型提供方」配置的路由未被内置规则自动识别；如果该地址运行的是 sub2api 部署，可一键标记并复用其地址与已保存密钥。'
-      : '当前所有模型提供方路由均已识别，或尚未配置其他自建网关路由。', 'ucSectionDesc'))
+      : '没有需要手动关联的模型路由。', 'ucSectionDesc'))
 
     if (unlinked.length > 0) {
       const list = node('div', null, 'ucList')
