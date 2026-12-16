@@ -115,7 +115,7 @@ public sealed class DurableTasksPlugin : Plugin, IConfigurablePlugin
         context.Provide(registry);
         context.Provide(scheduler);
 
-        // 复用批次：会话耐久准入（ISessionDurableAdmission 及其服务）依赖旧会话运行时，未迁入。
+        // 复用批次：会话耐久准入服务依赖旧会话运行时，未迁入；ISessionDurableAdmission 契约原样保留。
 
         scheduler.Start();
     }

@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="本地子进程" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="带安全审计的底层操作系统子进程驱动。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="系统" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Subprocess.Local.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\Longe.Sandbox\Longe.Sandbox.csproj" />
+    <ProjectReference Include="..\Longe.Http\Longe.Http.csproj" />
+    <ProjectReference Include="..\Longe.Subprocess\Longe.Subprocess.csproj" />
+    <ProjectReference Include="..\Longe.LocalStorage\Longe.LocalStorage.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows')) != 'true'">
+    <SpawnGroupHelper>$(MSBuildProjectDirectory)/obj/$(Configuration)/$(TargetFramework)/longe-spawn-group</SpawnGroupHelper>
+  </PropertyGroup>
+
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows')) != 'true'">
+    <None Include="$(SpawnGroupHelper)"
+          Link="longe-spawn-group"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="BuildSpawnGroupHelper"
+          BeforeTargets="CoreCompile"
+          Condition="$([MSBuild]::IsOSPlatform('Windows')) != 'true'"
+          Inputs="$(MSBuildProjectDirectory)/native/longe-spawn-group.c"
+          Outputs="$(SpawnGroupHelper)">
+    <Exec Command="cc -std=c11 -O2 -Wall -Wextra -Werror &quot;$(MSBuildProjectDirectory)/native/longe-spawn-group.c&quot; -o &quot;$(SpawnGroupHelper)&quot;" />
+  </Target>
+
+</Project>

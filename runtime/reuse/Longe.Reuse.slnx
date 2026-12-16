@@ -3,14 +3,30 @@
     <Project Path="../cordis/src/Cordis/Cordis.csproj" />
     <Project Path="../cordis/src/Longe.LocalStorage/Longe.LocalStorage.csproj" />
   </Folder>
+  <Project Path="extensions/longe-plugin-agent-acp/longe-plugin-agent-acp.csproj" />
+  <Project Path="extensions/longe-plugin-agent-claude/longe-plugin-agent-claude.csproj" />
+  <Project Path="extensions/longe-plugin-agent-codex/longe-plugin-agent-codex.csproj" />
   <Project Path="extensions/longe-plugin-durable-tasks/longe-plugin-durable-tasks.csproj" />
   <Project Path="src/Longe.Core.Contracts/Longe.Core.Contracts.csproj" />
   <Project Path="src/Longe.DurableTasks/Longe.DurableTasks.csproj" />
+  <Project Path="src/Longe.ExternalAgents/Longe.ExternalAgents.csproj" />
+  <Project Path="src/Longe.Fs/Longe.Fs.csproj" />
+  <Project Path="src/Longe.Http.Host/Longe.Http.Host.csproj" />
+  <Project Path="src/Longe.Http/Longe.Http.csproj" />
   <Project Path="src/Longe.Protocols/Longe.Protocols.csproj" />
+  <Project Path="src/Longe.Sandbox/Longe.Sandbox.csproj" />
+  <Project Path="src/Longe.Shell/Longe.Shell.csproj" />
   <Project Path="src/Longe.Storage.Json/Longe.Storage.Json.csproj" />
   <Project Path="src/Longe.Storage/Longe.Storage.csproj" />
+  <Project Path="src/Longe.Subprocess.Local/Longe.Subprocess.Local.csproj" />
+  <Project Path="src/Longe.Subprocess/Longe.Subprocess.csproj" />
   <Project Path="tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj" />
+  <Project Path="tests/Longe.ExternalAgentProviders.Fakes/Longe.ExternalAgentProviders.Fakes.csproj" />
+  <Project Path="tests/Longe.ExternalAgentProviders.Tests/Longe.ExternalAgentProviders.Tests.csproj" />
+  <Project Path="tests/Longe.ExternalAgents.Tests/Longe.ExternalAgents.Tests.csproj" />
+  <Project Path="tests/Longe.Http.Tests/Longe.Http.Tests.csproj" />
   <Project Path="tests/Longe.Protocols.Tests/Longe.Protocols.Tests.csproj" />
   <Project Path="tests/Longe.Storage.Json.Tests/Longe.Storage.Json.Tests.csproj" />
   <Project Path="tests/Longe.Storage.Tests/Longe.Storage.Tests.csproj" />
+  <Project Path="tests/Longe.Subprocess.Local.Tests/Longe.Subprocess.Local.Tests.csproj" />
 </Solution>

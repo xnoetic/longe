@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <UseOwnerOnlyTempDirectory>true</UseOwnerOnlyTempDirectory>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\longe-plugin-agent-acp\longe-plugin-agent-acp.csproj" Aliases="global,acp" />
+    <ProjectReference Include="..\..\extensions\longe-plugin-agent-codex\longe-plugin-agent-codex.csproj" />
+    <ProjectReference Include="..\..\extensions\longe-plugin-agent-claude\longe-plugin-agent-claude.csproj" />
+    <!-- 夹具工程引用以便定位其输出 DLL。 -->
+    <ProjectReference Include="..\..\tests\Longe.ExternalAgentProviders.Fakes\Longe.ExternalAgentProviders.Fakes.csproj"
+                      ReferenceOutputAssembly="false"
+                      OutputItemType="FakeAgentAssembly" />
+    <ProjectReference Include="..\..\src\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Core.Contracts\Longe.Core.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Longe.ExternalAgents\Longe.ExternalAgents.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Subprocess\Longe.Subprocess.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Subprocess.Local\Longe.Subprocess.Local.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Http\Longe.Http.csproj" />
+  </ItemGroup>
+
+</Project>
