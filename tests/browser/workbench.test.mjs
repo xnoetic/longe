@@ -391,6 +391,8 @@ test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
   assert.match(await desk.locator('#record .skillNote').innerText(),/未使用教程/)
   await shot(page,'skill-recovered')
   const showing=await chip.isVisible()
+  // The answer can be drawn one poll before the task is idle, and Enter does nothing until then.
+  await desk.locator('#phase').filter({hasText:'已完成'}).waitFor()
   await input.fill('只排两版会议卡，看看哪版更容易读。')
   await input.press('Enter')
   await desk.locator('[data-kind=accepted]').nth(1).waitFor()
