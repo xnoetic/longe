@@ -248,11 +248,18 @@ public sealed class ProjectToolsTests
     public async Task S40_LongeRecordsAndSelectedMaterialsStayOutOfReach()
     {
         Project? p=null;
-        var model=new Scripted(turn=>Use(Read(p!.T.Store+"/x"),Read(p.T.Store.ToUpperInvariant()+"/x"))(turn),Say("完"));
-        p=new(model);
+        string Shared()=>Path.Combine(p!.T.Root,"model-providers-v1");
+        var model=new Scripted(turn=>Use(Read(p!.T.Store+"/x"),Read(p.T.Store.ToUpperInvariant()+"/x"),
+            Read(Shared()+"/providers.json"))(turn),Say("完"));
+        p=new(model,bind:false);
         await using var _=p;
+        // D-41. The bundled workbench keeps its provider settings outside its own store.
+        await p.T.Desk.DisposeAsync();
+        p.T.Desk=new AgentDesk(p.T.App with {Providers=new(Shared(),[])},[new PracticeModel(),model]);
+        p.Bind();
         p.Mode("full");
         await p.Do();
+        Assert.Equal(3,model.Seen[1].Messages.Count(m=>m.Role=="tool"));
         Assert.All(model.Seen[1].Messages.Where(m=>m.Role=="tool"),m=>Assert.Contains("Longe 保存会话",m.Content));
     }
 

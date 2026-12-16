@@ -176,6 +176,48 @@ public sealed partial class CenterScenarios
         Assert.Equal(archive,await next.ExportSessionsAsync(prior.Key));
     }
 
+    // D-41. Real partitions and bindings. Only the workbench in this Host's own catalogue takes the settings
+    // along. Sessions stay behind, and an application installed from a file sees neither.
+    [Fact]
+    public async Task D41_OnlyTheBundledWorkbenchKeepsProviderSettingsAcrossSigners()
+    {
+        var services=new BuiltinServices(home);
+        string[] scopes=["sessions@1","agent@1","models@1"];
+        var package=Make("previous",scopes:scopes,api:2,data:2);
+        var identity=VerifiedPackage.Inspect(package,author.ExportSubjectPublicKeyInfo()).Owner;
+        var session=Guid.NewGuid().ToString("N");
+        ServiceRequest Owner(OpenedApplication page,string operation,object input)=>
+            Message(page,operation) with {Input=JsonSerializer.SerializeToElement(input)};
+        async Task<string[]> Routes(ApplicationCenter center,OpenedApplication page)=>
+            [..((JsonElement)await center.DecideAsync(Owner(page,"providers",new {}))).GetProperty("providers")
+                .EnumerateArray().Select(p=>p.GetProperty("route").GetString()!)];
+        await using (var runtime=new HostRuntime())
+        {
+            await runtime.StartAsync();
+            await using var center=new ApplicationCenter(home,runtime,services);
+            await center.StartAsync();
+            var selected=Choose(center,package);
+            await center.ApplyAsync(selected);
+            var prior=await center.OpenAsync(selected.Key);
+            await center.InvokeAsync(Owner(prior,"create",new {session}));
+            await center.DecideAsync(Owner(prior,"provider",new {action="save",route="deepseek",profile=new {}}));
+            Assert.Equal(["deepseek"],await Routes(center,prior));
+        }
+        await using var engine=new HostRuntime();
+        await engine.StartAsync();
+        await using var next=new ApplicationCenter(home,engine,new NextEdition(services,identity));
+        await next.StartAsync();
+        var bundled=Choose(next,Assert.Single(services.Included).Bundle);
+        await next.ApplyAsync(bundled);
+        var page=await next.OpenAsync(bundled.Key);
+        Assert.Equal(["deepseek"],await Routes(next,page));
+        var list=(JsonElement)await next.InvokeAsync(Message(page));
+        Assert.Empty(list.GetProperty("sessions").EnumerateArray());
+        var chosen=Choose(next,Make("other",scopes:scopes,api:2,data:2));
+        await next.ApplyAsync(chosen);
+        Assert.Empty(await Routes(next,await next.OpenAsync(chosen.Key)));
+    }
+
     [Fact]
     public void D27_TutorialChoiceSurvivesRestartAndRejectsStaleTabs()
     {

@@ -65,11 +65,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     }));
 
     public AgentDesk(DeskBinding app,bool useBundledSkills=false)
-        : this(app,app.Services.Contains("models@1") ? new GoClient(app) : null,
-            app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills) { }
-    private AgentDesk(DeskBinding app,GoClient? client,ProviderHub? hub,bool useBundledSkills)
-        : this(app,[new PracticeModel(),new PracticeModel(true),..client?.Models() ?? []],connections:client,
-            catalog:useBundledSkills ? SkillCatalog.Bundled : [],directory:hub,workspaceTools:useBundledSkills) { }
+        : this(app,[new PracticeModel(),new PracticeModel(true)],catalog:useBundledSkills ? SkillCatalog.Bundled : [],
+            directory:app.Services.Contains("models@1") ? new ProviderHub(app) : null,workspaceTools:useBundledSkills) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
         IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,
@@ -174,8 +171,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         }
         return view;
     }
-    // D-30. Offline practice (for tutorials), then every model of every configured provider, then
-    // the metered OpenCode Go acceptance route (W13). Resolved from live settings on each use.
+    // D-30. Offline practice (for tutorials), then every model of every configured provider, resolved from
+    // live settings on each use. D-41: the metered W13 route comes last and only where a test adds it.
     private IModel? Resolve(string? model)=>model==null ? null : adapters.TryGetValue(model,out var m) ? m :
         providers?.Find(model);
     private IModel? Resolve(Conversation s)=>adapters.GetValueOrDefault(s.Model) ?? providers?.Find(s.Model,s.Effort);

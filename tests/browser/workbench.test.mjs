@@ -1346,89 +1346,8 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
   assert.deepEqual(outside,[])
 })
 
-// Exercise the trusted controls with synthetic account state only. Real catalogue parsing,
-// transport, credential isolation and metering are separate loopback tests in GoContractTests.
-test('S-12 S-14 / inspect redacted usage and confirm a switch without sending or touching a vault',
-  {timeout:60000},async t=>{
-  const {launch,errors,outside,temp}=await entry(t)
-  const page=await launch()
-  const desk=await openApp(page)
-  await desk.locator('#input').waitFor()
-  const owner=dialog(page)
-  const first='deepseek-v4.1-flash',second='glm-5.3-flash'
-  const meter={requests:1,input:80,output:22,points:.00003,blocked:false,
-    attempts:[{number:1,job:1,conversation:1,stage:'regression',model:first,
-      actual:{input:80,output:22,reasoning:10,cacheRead:12,allowance:.00003}}]}
-  const actions=[]
-  let checked=false,session,submitted=0
-  page.on('request',req=>{
-    if(new URL(req.url()).pathname==='/api/service'&&req.postDataJSON().operation==='submit')submitted++
-  })
-  await page.route('**/api/authority',async route=>{
-    const {operation,input}=route.request().postDataJSON()
-    if(operation==='handoff'){
-      session=input.session
-      if(!actions.includes('arm'))return route.fallback()
-      const response=await route.fetch(), value=await response.json()
-      for(const m of value.models)if(m.id===second)m.capacity=8192
-      return route.fulfill({response,json:value})
-    }
-    if(operation==='route')return route.fallback()
-    if(operation==='providers')return route.fallback()
-    if(operation==='connection')return route.fulfill({json:{
-      available:true,status:checked?'verified':'unverified',plan:'go',
-      models:[first,second],calibration:{first,second},destination:'OpenCode Go',
-      windows:checked?{rolling:10,weekly:9,monthly:8}:null,meter
-    }})
-    if(operation==='credential'){
-      actions.push(input.action)
-      assert.ok(input.session===session&&input.balanceOff&&input.plan==='go'&&!input.secret)
-      if(input.action==='check')checked=true
-      else assert.ok(input.action==='arm'&&checked&&input.confirmed&&input.rechecked&&input.resume&&
-        input.stage==='regression'&&input.model===second&&input.cap===.75)
-      return route.fulfill({json:{}})
-    }
-    throw Error('Unexpected authority call')
-  })
-  await desk.locator('#model').click()
-  // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
-  await button(models(page),'管理模型提供方').or(button(models(page),'添加模型提供方')).click()
-  await button(centre(page),'OpenCode Go 计量验收').click()
-  await owner.getByText('逐次用量',{exact:true}).click()
-  await checkGeometry(page,390,740,true)
-  const waiting=page.waitForEvent('download')
-  await button(owner,'导出用量记录').click()
-  const file=await waiting
-  const path=join(temp,'usage.json')
-  await file.saveAs(path)
-  assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),{version:1,provider:'OpenCode Go',meter})
-  assert.deepEqual(actions,[])
-  await owner.getByLabel(/Use balance/).check()
-  await button(owner,'检查模型和额度').click()
-  await pick(page,owner,'本次限额','回归换模')
-  await pick(page,owner,'允许使用的模型',second)
-  await owner.getByLabel(/本机累计套餐上限/).fill('0.75')
-  await owner.getByLabel(/Use balance/).check()
-  await owner.getByLabel(/已复核剩余用量/).check()
-  await owner.getByLabel(/我已确认模型/).check()
-  await button(owner,'批准一次任务').press('Enter')
-  assert.deepEqual(actions,['check'])
-  await button(owner,'批准一次任务').click()
-  await models(page).locator('.mpRow.active').filter({hasText:second}).waitFor()
-  assert.deepEqual(actions,['check','arm'])
-  await choose(page,second)
-  await models(page).getByRole('alert').waitFor()
-  await page.keyboard.press('Escape')
-  await models(page).waitFor({state:'hidden'})
-  assert.equal(await desk.locator('#label').innerText(),'选择模型')
-  assert.equal(submitted,0)
-  assert.deepEqual(errors,[])
-  assert.deepEqual(outside,[])
-})
-
-// D-24 uses real discovery on a temporary project. D-26 uses synthetic account state, as above.
-// The ledger, its totals and the stage limits are covered in GoContractTests.
-test('S-13 S-14 / name a linked instruction file without reading it, and close a request without usage row by row',
+// D-24 uses real discovery on a temporary project.
+test('S-13 / name a linked instruction file without reading it',
   {timeout:60000},async t=>{
   const {launch,errors,outside,temp}=await entry(t)
   const project=join(temp,'linked')
@@ -1457,50 +1376,6 @@ test('S-13 S-14 / name a linked instruction file without reading it, and close a
   await button(owner,'确认授权').click()
   await owner.waitFor({state:'hidden'})
   await desk.locator('#projectLabel').filter({hasText:'linked'}).waitFor()
-
-  const model='deepseek-v4.1-flash'
-  const done={number:1,job:1,conversation:1,stage:'normal',model,state:'settled',reservedPoints:.01,
-    actual:{input:80,output:22,reasoning:10,cacheRead:12,allowance:.00003}}
-  const held={number:2,job:2,conversation:1,stage:'normal',model,state:'pending',reservedPoints:.01,missing:true}
-  const calls=[]
-  await page.route('**/api/authority',async route=>{
-    const {operation,input}=route.request().postDataJSON()
-    if(operation==='connection')return route.fulfill({json:{
-      available:true,status:'unverified',plan:'go',models:[],calibration:{first:model,second:model},
-      destination:'OpenCode Go',windows:null,inFlight:false,
-      meter:{requests:2,input:2128,output:534,points:.01003,blocked:!calls.length,
-        attempts:[done,calls.length?{...held,state:'assumed'}:held]}}})
-    if(operation==='credential'){
-      calls.push(input)
-      return route.fulfill({json:{}})
-    }
-    return route.fallback()
-  })
-  await desk.locator('#model').click()
-  // D-30. The metered OpenCode Go acceptance now sits behind the providers page.
-  await button(models(page),'管理模型提供方').or(button(models(page),'添加模型提供方')).click()
-  await centre(page).locator('.mcCompact').click()
-  await button(centre(page),'OpenCode Go 计量验收').click()
-  const paused=owner.getByText('仍有用量待核对，已暂停新请求。',{exact:true})
-  await paused.waitFor()
-  const close=button(owner,'按预留额计入')
-  assert.equal(await close.count(),1)
-  await checkGeometry(page,390,740,true)
-  await close.scrollIntoViewIfNeeded()
-  await shot(page,'usage-held-390')
-  await close.press('Enter')
-  await close.click()
-  await owner.getByRole('alert').filter({hasText:'请核对选项'}).waitFor()
-  assert.deepEqual(calls,[])
-  await owner.getByLabel(/我已核对 #2/).check()
-  await close.click()
-  await paused.waitFor({state:'detached'})
-  assert.deepEqual(calls,[{action:'settle',number:2,confirmed:true}])
-  assert.equal(await close.count(),0)
-  await owner.getByText('逐次用量',{exact:true}).click()
-  assert.equal(await owner.locator('.ownerItem').filter({hasText:'#2 · '+model}).locator('strong').innerText(),
-    '按预留额计入 · 0.01000 个百分点')
-  await checkGeometry(page,390,740,true)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })

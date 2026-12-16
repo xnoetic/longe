@@ -409,6 +409,105 @@ public sealed class ProviderTests
             .Select(m=>m.GetProperty("model").GetString()));
     }
 
+    // R-8, D-41. A new development signature gives the bundled workbench a new identity and an empty store.
+    // Its provider settings, default model and saved key must still be there, and still be one key to clear.
+    [Theory]
+    [InlineData("use")]
+    [InlineData("replace")]
+    [InlineData("clear")]
+    [InlineData("remove")]
+    public async Task R8_SettingsAndKeysOutliveTheDevelopmentSigner(string then)
+    {
+        await using var endpoint=new Endpoint();
+        await using var t=new TestSession();
+        await t.Desk.DisposeAsync();
+        // Stands for the device: the same place always gives the same secret.
+        var device=new ConcurrentDictionary<string,FixtureSecret>();
+        IDeviceSecret At(string place)=>device.GetOrAdd(place,_=>new FixtureSecret());
+        static string Folder(string store)=>Path.Combine(Wire.Absolute(store),"connection");
+        AgentDesk Open(DeskBinding app)=>new(app,[new PracticeModel()],directory:new ProviderHub(app,
+            route=>At(app.Providers==null ? ProviderHub.Place(app.Identity,Folder(app.Store),route) : "shared/"+route),
+            earlierSecrets:At));
+        DeskBinding Signed(string name)=>t.App with {Identity="desk@"+name,Store=Path.Combine(t.Root,name)};
+        void Configure(string model,string key)
+        {
+            t.Call("provider",new {action="save",route="acme",profile=new {kind="openai-compatible",baseURL=endpoint.Base+"v1",
+                models=new object[]{new {id=model}}}},true);
+            t.Call("provider",new {action="key",route="acme",secret=key},true);
+            t.Call("provider",new {action="default",provider="acme",model},true);
+        }
+        JsonElement Directory()=>t.Call("providers",new {},true);
+        string KeyOf()=>Directory().GetProperty("providers")[0].GetProperty("key").GetString()!;
+
+        DeskBinding first=Signed("first"),second=Signed("second"),third=Signed("third"),fourth=Signed("fourth");
+        t.Desk=Open(first);
+        Configure("old","key-of-first");
+        await t.Desk.DisposeAsync();
+        t.Desk=Open(second);
+        Configure("m1","key-of-second");
+        await t.Desk.DisposeAsync();
+        File.SetLastWriteTimeUtc(Path.Combine(Folder(first.Store),"providers.json"),DateTime.UtcNow.AddHours(-1));
+        var origin=ProviderHub.Place(second.Identity,Folder(second.Store),"acme");
+
+        var shared=Path.Combine(t.Root,"model-providers-v1");
+        DeskBinding Bundled(DeskBinding app,params DeskBinding[] earlier)=>app with
+            {Providers=new(shared,[new(app.Identity,app.Store),..earlier.Select(e=>new EarlierStore(e.Identity,e.Store))])};
+        t.Desk=Open(Bundled(third,first,second));
+        Assert.Equal("acme/m1",Directory().GetProperty("default").GetProperty("id").GetString());
+        Assert.Equal("saved",KeyOf());
+        Assert.Equal(0,device[origin].Reads);
+
+        if (then=="replace") t.Call("provider",new {action="key",route="acme",secret="key-of-third"},true);
+        if (then=="clear") t.Call("provider",new {action="clearKey",route="acme"},true);
+        if (then=="remove") t.Call("provider",new {action="remove",route="acme"},true);
+        await t.Desk.DisposeAsync();
+
+        // The next signature no longer looks at older partitions, whatever they hold.
+        t.Desk=Open(Bundled(fourth,first,second,third));
+        var kept=Record.Exception(()=>(object)At(origin).Resolve());
+        if (then=="use") Assert.Null(kept); else Assert.Equal("NO_CREDENTIAL",Assert.IsType<DeskError>(kept).Code);
+        if (then=="remove") { Assert.Empty(Directory().GetProperty("providers").EnumerateArray()); return; }
+        if (then=="clear") { Assert.NotEqual("saved",KeyOf()); return; }
+        Assert.Equal("saved",KeyOf());
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        t.Send("你好");
+        Assert.Contains("来自提供方",(await t.Wait()).GetRawText());
+        Assert.All(endpoint.Seen.Where(x=>x.Path=="/v1/chat/completions"),
+            x=>Assert.Equal(then=="use" ? "Bearer key-of-second" : "Bearer key-of-third",x.Auth));
+        // No key value was written into the profile on the way.
+        foreach (var file in System.IO.Directory.EnumerateFiles(t.Root,"*",SearchOption.AllDirectories)
+            .Where(f=>Path.GetFileName(f)!="writer.lock"))
+            Assert.DoesNotContain("key-of-",File.ReadAllText(file));
+    }
+
+    // R-8. A damaged file is reported. An older file never quietly picks another destination in its place.
+    [Fact]
+    public async Task R8_ADamagedLatestFileIsReportedInsteadOfAnOlderOne()
+    {
+        await using var t=new TestSession();
+        await t.Desk.DisposeAsync();
+        DeskBinding Signed(string name)=>t.App with {Identity="desk@"+name,Store=Path.Combine(t.Root,name)};
+        AgentDesk Open(DeskBinding app)=>new(app,[new PracticeModel()],
+            directory:new ProviderHub(app,_=>new FixtureSecret(),earlierSecrets:_=>new FixtureSecret()));
+        DeskBinding older=Signed("older"),latest=Signed("latest");
+        foreach (var app in new[]{older,latest})
+        {
+            t.Desk=Open(app);
+            t.Call("provider",new {action="save",route="acme",profile=new {kind="openai-compatible",
+                baseURL="https://"+app.Identity["desk@".Length..]+".example/v1"}},true);
+            await t.Desk.DisposeAsync();
+        }
+        string Of(DeskBinding app)=>Path.Combine(app.Store,"connection","providers.json");
+        File.SetLastWriteTimeUtc(Of(older),DateTime.UtcNow.AddHours(-1));
+        File.WriteAllText(Of(latest),"{");
+        t.Desk=Open(Signed("next") with {Providers=new(Path.Combine(t.Root,"shared"),
+            [new(older.Identity,older.Store),new(latest.Identity,latest.Store)])});
+        var now=t.Call("providers",new {},true);
+        Assert.Empty(now.GetProperty("providers").EnumerateArray());
+        Assert.False(string.IsNullOrEmpty(now.GetProperty("issue").GetString()));
+    }
+
     [Fact]
     public async Task InFlightTaskIsCancelledOnProviderKeyChangeAndCustomHeadersDoNotDuplicate()
     {
