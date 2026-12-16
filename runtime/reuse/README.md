@@ -25,6 +25,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `extensions/longe-plugin-durable-tasks/longe-plugin-durable-tasks.csproj`、`DurableTasksPlugin.cs` | 去掉 Boot、旧会话持久化和 Web 依赖。组合来源只取显式选项，不再注入会话耐久准入 |
 | `tests/Longe.ExternalAgentProviders.Tests/Longe.ExternalAgentProviders.Tests.csproj`、`tests/Longe.ExternalAgents.Tests/Longe.ExternalAgents.Tests.csproj` | 去掉旧 Agent 循环、子 Agent 和 CLI 通用适配的测试依赖，只留本批能独立运行的测试 |
 | `Directory.Build.targets` 的 `UseEphemeralKestrel` | Http 测试的回环 Kestrel 夹具，取自旧仓 `tests/TestSupport` |
+| `src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs` | 修正旧实现的竞态：辅助进程写入失败阶段后立即退出时，读启动记录前的 `HasExited` 判断会丢掉已缓冲的阶段，只报「exited before」。`EnvelopeTests` 的 rlimit 用例单独运行 30 次失败 8 次，修正后 40 次全过 |
 | `tests/Longe.DurableTasks.Tests/DurableTasksTests.cs` | 旧测试有竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 再断言，终态化或一直停在 Running 照样失败 |
 | `tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj`（新增） | 旧仓的持久任务测试放在 `Longe.PluginExtensions.Tests` 里，单独成工程，只引用本批工程 |
 

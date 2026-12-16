@@ -653,7 +653,9 @@
       "upstream": "f163ba4c0e5567d2a7c14d17e774431523e5a8c3549bde802bdbec6a831cf6e5"
     },
     "src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs": {
-      "upstream": "81dbbdf96309c7f143332695e2b32fc4efae0755a51d163099518ec7a77cd45f"
+      "upstream": "81dbbdf96309c7f143332695e2b32fc4efae0755a51d163099518ec7a77cd45f",
+      "reason": "修正旧实现的竞态：helper 写入失败阶段后立即退出时，读启动记录前的 HasExited 短路会丢掉已缓冲的阶段，只报 exited before。EnvelopeTests 的 rlimit 用例单独运行 30 次失败 8 次，修正后 40 次全过。没写记录就退出仍报 exited before",
+      "local": "5a87f9e3844a58f938beb4a97ef2ee937f3b07d349ef2977e52b3afe93d61e5e"
     },
     "src/Longe.Subprocess.Local/Longe.Subprocess.Local.csproj": {
       "upstream": "03f0e5c81e08e1b1990c98d2c86063aa258fc1aed4317fa2140387a7cc9ae680"

@@ -731,13 +731,14 @@ public sealed partial class LocalSubprocessRuntime :
     {
         var remaining = handshakeTimeoutMs
             - (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        if (remaining <= 0 || process.HasExited)
+        // 复用批次：helper 先写失败阶段再退出时，旧实现在读之前看到 HasExited 就报「exited before」，
+        // 已缓冲的阶段记录被丢掉（EnvelopeTests 的 rlimit 用例单独运行 30 次失败 8 次）。
+        // 已退出也照常读：没写记录就退出时读到 EOF 返回 null，调用方仍报「exited before」。
+        if (remaining <= 0)
         {
             reader.Dispose();
             throw new SubprocessSpawnException(
-                process.HasExited
-                    ? $"native process-group helper exited before starting {command}"
-                    : $"native process-group helper timed out before starting {command}");
+                $"native process-group helper timed out before starting {command}");
         }
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
