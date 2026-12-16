@@ -659,3 +659,79 @@ test('S-10 / a review detaches while it is still being read, and the new window 
   assert.equal(ctx.external(), 0)
   assert.deepEqual(errors, [])
 })
+
+// The new window's bar is usable before the window is attached. Holding a call keeps it in that moment.
+test('S-10 / 「收回到主窗口」 brings the view back even when clicked before the new window is ready', { timeout: 90000 }, async t => {
+  const ctx = await setup(t, './desktop/Longe.command')
+  const { page, context, env, track, errors } = ctx
+  const desk = appFrame(page), reader = page.locator('#helpReader[open]')
+  const attaching = path => /^\/api\/views\/[a-f0-9]{32}\/attach$/.test(path)
+  await desk.locator('#input').waitFor()
+  await waitForIframeHover(page, desk)
+  const detach = async (trigger, matches) => {
+    const call = await hold(context, matches)
+    const [pop] = await Promise.all([context.waitForEvent('page'), trigger.click()])
+    track(pop)
+    await call.held
+    await pop.locator('#detachedBar').waitFor()
+    return { pop, release: call.release, closed: pop.waitForEvent('close') }
+  }
+  const lesson = async () => {
+    await reader.waitFor()
+    assert.equal(await page.locator('#guideLesson').isVisible(), true)
+    assert.match(await page.locator('#helpRule').textContent(), /10:10/)
+  }
+  await page.locator('#arrange').click()
+  await page.locator('#showTutorial').check()
+  await page.locator('#arrange').click()
+  await page.locator('#openHelp').click()
+  await page.locator('#coverDetails').click()
+  await page.locator('#helpChapters').getByRole('button', { name: '会议室练习' }).click()
+  await page.locator('#guideLesson [data-gap="10"]').click()
+
+  // Not attached yet: the window cannot say which view to return, so the click waits for that.
+  let view = await detach(page.locator('#helpDetach'), attaching)
+  await reader.waitFor({ state: 'hidden' })
+  await view.pop.locator('#reattachView').dblclick()
+  view.release()
+  await view.closed
+  await lesson()
+
+  // Attached, but the chapter is not on screen yet: the one that was detached comes back, not a default.
+  view = await detach(page.locator('#helpDetach'), path => path === '/api/preferences')
+  await view.pop.locator('#detachedKind').waitFor()
+  await view.pop.locator('#reattachView').click()
+  await view.closed
+  view.release()
+  await lesson()
+
+  // The Host refuses the window: it stays open with the reason, and the main window is left alone.
+  view = await detach(page.locator('#helpDetach'), attaching)
+  await view.pop.locator('#reattachView').click()
+  const id = new URL(view.pop.url()).searchParams.get('view')
+  assert.equal(await page.evaluate(async id => (await fetch('/api/views/' + id + '/close', {
+    method: 'POST',
+    headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + sessionStorage.getItem('longe:session'), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason: 'window_closed' })
+  })).status, id), 200)
+  view.release()
+  await view.pop.locator('#detachedBanner').waitFor()
+  assert.equal(await view.pop.locator('#reattachView').isDisabled(), true)
+  assert.equal(await reader.count(), 0)
+  await view.pop.locator('#closeView').click()
+  await view.closed
+
+  // A conversation comes back to the page it was detached from.
+  view = await detach(page.locator('#detachWindow'), attaching)
+  await page.locator('#barBrand').click()
+  await page.locator('#library').waitFor()
+  await view.pop.locator('#reattachView').click()
+  view.release()
+  await view.closed
+  await desk.locator('#input').waitFor()
+  assert.equal(await page.locator('#library').isVisible(), false)
+
+  await waitViews(env, v => v.active === 0 && v.pending === 0)
+  assert.equal(ctx.external(), 0)
+  assert.deepEqual(errors, [])
+})
