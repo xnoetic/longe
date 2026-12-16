@@ -39,7 +39,8 @@ function symbol(name){
   svg.append(path)
   return svg
 }
-// D-40. Click on the backdrop outside any modal dialog closes it (drag-safe).
+// D-40. Click on the backdrop outside any modal dialog closes it (drag-safe). The second half of
+// the double click that opened the dialog does not.
 function backdropClose(dialog,onClose){
   let armed=false
   const outside=e=>{
@@ -49,8 +50,9 @@ function backdropClose(dialog,onClose){
   }
   dialog.addEventListener('pointerdown',e=>{armed=e.button===0&&outside(e)})
   dialog.addEventListener('click',e=>{
-    if(armed&&outside(e)){armed=false;onClose()}
-    else armed=false
+    const close=armed&&outside(e)&&e.detail<2
+    armed=false
+    if(close)onClose()
   })
 }
 // D-33. No native check box: the button carries the role, and reads and writes like the input did.
