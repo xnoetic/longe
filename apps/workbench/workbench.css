@@ -17,7 +17,7 @@
 :root[data-theme=dark]{color-scheme:dark;--ink:#f5eeeb;--muted:#bfb0a9;--line:#4a403c;--hair:#382f2c;--soft:#302926;--hover:#413733;
   --accent:#f57462;--tint:#482720;--focus:#f57462;--paper:#191514;--sheet:#251f1d;--code:#352d2a;--positive:#91cea4;--warning:#efbb7b;--shadow:0 6px 24px #0004}
 *{box-sizing:border-box;min-width:0}
-[hidden],.privateExercise :is(#header,#tabs,#reading,#jump,#trace,#intro,#wait,#entry,#sidebar){display:none!important}
+[hidden],.privateExercise :is(#header,#tabs,#reading,#jump,#trace,#intro,#wait,#entry){display:none!important}
 body,h1,h2,h3,h4,p,pre,button{margin:0}
 body{height:100dvh;display:flex;flex-direction:column;overflow:hidden;font-size:var(--text-base)}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -274,16 +274,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 #suggestions button,#menu button{display:flex;width:100%;justify-content:space-between;text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:34px}
 #suggestions button[aria-selected=true]{background:var(--soft)}
 #suggestions small{color:var(--muted);text-align:right}
-#sidebar{width:clamp(290px,var(--panel,38%),min(57%,calc(100% - 355px)));position:relative;display:flex;flex-direction:column;
-  border-left:1px solid var(--line);background:var(--paper);min-height:0}
-#sideResize{position:absolute;inset:0 auto 0 -4px;width:7px;cursor:col-resize;touch-action:none}
-#sideResize:hover,#sideResize:focus-visible{background:var(--tint)}
-#sideTop{padding:6px 8px;border-bottom:1px solid var(--hair);gap:1px}
-#panelTabs{gap:2px;border:0;flex:1}
-#panelTabs button{padding:0 7px;border-radius:6px;min-height:30px;height:30px}
-#panelTabs button[aria-selected=true]{background:var(--code);color:var(--ink);font-weight:var(--weight-medium)}
-#panelTabs button[aria-selected=true]::after{display:none}
-#sideContent,#detailBody{overflow:auto;overscroll-behavior:contain;flex:1;padding:0 16px;overflow-wrap:anywhere}
+#detailBody{overflow:auto;overscroll-behavior:contain;flex:1;padding:0 16px;overflow-wrap:anywhere}
 .panelSection{padding:17px 0;border-bottom:1px solid var(--line);font-size:var(--text-sm)}
 .panelSection h3{font-size:var(--text-base);margin-bottom:11px}
 .panelSection .outline{margin-top:10px}
@@ -293,8 +284,6 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 .pair+p{margin-top:10px}
 .receiptPanel{padding:6px 0}
 .receiptPanel button+button{margin-left:8px}
-#sidebar.wide{position:absolute;inset:0;width:100%;z-index:5}
-#sidebar.wide #sideResize{display:none}
 dialog{width:min(475px,calc(100% - 32px));max-height:85dvh;overflow:auto;padding:20px;
   border:1px solid var(--line);border-radius:13px;background:var(--sheet);color:var(--ink);box-shadow:var(--shadow)}
 dialog::backdrop{background:#1b120e40}
@@ -327,10 +316,6 @@ dialog textarea{min-height:130px}
 #organizer .keyRow:first-child{border-top:0}
 #organizer kbd{font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-tight);color:var(--muted);white-space:nowrap;
   padding:2px 7px;border-radius:5px;background:var(--soft);border:1px solid var(--hair)}
-@media (max-width:755px){
-  #sidebar{position:absolute;inset:0 0 0 auto;width:min(390px,100%);z-index:5;box-shadow:var(--shadow)}
-  #sideResize{display:none}
-}
 @container desk (max-width:645px){
   .wrap{width:calc(100% - 32px)}
   #thread{padding:16px 11px 6px 0}
@@ -360,8 +345,6 @@ dialog textarea{min-height:130px}
   #header button{padding-inline:6px}
   #project{display:none}
   #header h1 b{max-width:100%}
-  #sideTop{padding-inline:6px}
-  #panelTabs button{padding-inline:5px}
 }
 @media(max-width:355px){
   #header button svg[data-glyph=book]{display:none}

@@ -148,7 +148,7 @@ export function createLayout(onSide,onPages) {
     atEdge(bar,navButton,pref.nav==='left')
     if (!stack && pref.side==='left') {
       if (title.previousElementSibling!==sideButton) title.before(sideButton)
-    } else if (utility.nextElementSibling!==sideButton) utility.after(sideButton)
+    } else if (byId('arrange').previousElementSibling!==sideButton) byId('arrange').before(sideButton)
     root.dataset.nav = pref.nav
     root.dataset.side = pref.side
     root.classList.toggle('stack',stack)

@@ -105,7 +105,7 @@ async function startSession(request={}){
     const filled=!!input.value||!!draftFiles().length
     const blanks=rows.filter(r=>r.blank&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
     if(unsent&&(state.workspace||'')===workspace&&!(clean&&filled)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))){
-      input.focus({preventScroll:true})
+      takeFocus()
       return
     }
     const spare=(!clean&&!carry&&blanks.find(r=>r.hasDraft))||blanks[0]
@@ -280,6 +280,7 @@ async function workspaceAction(selection){
   if(selection.action==='search'){
     return call('search',{query:selection.query,tag:selection.tag})
   }
+  if(selection.action==='focus')return input.focus({preventScroll:true})
   if(selection.action==='compose')return state?.tutorial?resumeWork():input.focus()
   if(selection.action==='batch')return batchChange(selection)
   if(selection.action==='command'){
@@ -292,6 +293,25 @@ async function workspaceAction(selection){
     return changeSession(selection)
   }
   if(selection.action==='addProject')return addProject(true)
+  if(selection.action==='quoteFile')return quoteFilePath(selection.path,selection.folder)
+  if(selection.action==='panelAction'){
+    if(selection.kind==='model')return present('model')
+    if(selection.kind==='trace')return state?.hasTurns?showView('trace'):undefined
+    if(selection.kind==='locateTrace'){
+      const row=traceModel.rows.find(r=>r.key===selection.key||r.seq===selection.seq)
+      if(row)locateTrace(row)
+      return
+    }
+    if(selection.kind==='goMessage'&&selection.seq)return goMessage(selection.seq)
+    if(selection.kind==='receipt'&&selection.seq){
+      goMessage(selection.seq)
+      const box=$('event-'+selection.seq)?.querySelector('details')
+      if(box)box.open=true
+      return
+    }
+    if(selection.kind==='publication')return present('publication')
+    return
+  }
   if(selection.action==='open'){
     if(unsettled()){ queuedOpen=selection; return }
     if(selection.session!==session)await choose(selection.session)

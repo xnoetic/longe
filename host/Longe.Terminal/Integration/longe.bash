@@ -6,7 +6,7 @@ case $- in
 esac
 [ -t 1 ] || return 0
 [ -n "${LONGE_TERMINAL_DIR:-}" ] || return 0
-export -n LONGE_TERMINAL_DIR
+export -n LONGE_TERMINAL_DIR LONGE_TERMINAL_MARK
 [ -z "${__longe_cmd_running:-}" ] || return 0
 
 # OSC 133 prompt boundaries (A = prompt start, B = prompt end / input start,
@@ -50,7 +50,35 @@ __longe_cmd_running=0
 __longe_preexec_armed=
 __longe_prev_debug_trap=${__longe_prev_debug_trap-}
 
-# First PROMPT_COMMAND entry: D for the finished command line, then A.
+# __longe_osc_text <var> <text>: percent-encode into <var>. Text that is too long or holds other
+# control characters is left out: a line that was cut or altered must never be offered for running again.
+__longe_osc_text() {
+    local s=$2
+    if [ "${#s}" -gt 4096 ]; then
+        s=
+    else
+        s=${s//\%/%25}
+        s=${s//$'\n'/%0A}
+        s=${s//$'\t'/%09}
+        case "$s" in *[[:cntrl:]]*) s= ;; esac
+    fi
+    builtin printf -v "$1" '%s' "$s"
+}
+
+# __longe_last_entry <number-var> <text-var>: the newest history entry. $BASH_COMMAND holds only the
+# first simple command of `a && b`, so the typed line has to come from the history. One subshell.
+# Parameter expansion only: `=~` would overwrite the BASH_REMATCH the user's next command may read.
+__longe_last_entry() {
+    local entry digits
+    entry=$(HISTTIMEFORMAT= builtin history 1 2>/dev/null)
+    entry=${entry#"${entry%%[![:space:]]*}"}
+    digits=${entry%%[!0-9]*}
+    entry=${entry#"$digits"}
+    builtin printf -v "$1" '%s' "$digits"
+    builtin printf -v "$2" '%s' "${entry:2}"
+}
+
+# First PROMPT_COMMAND entry: D for the finished command line, then OSC 7 cwd + A.
 __longe_precmd() {
     local last_exit=$?
     __longe_preexec_armed=
@@ -58,6 +86,11 @@ __longe_precmd() {
         builtin printf '\e]133;D;%s\a' "$last_exit"
         __longe_cmd_running=0
     fi
+    local __longe_cwd __longe_skip
+    # What the history held before the first command. Later numbers are read as commands start.
+    [ -n "${__longe_history_seen+set}" ] || __longe_last_entry __longe_history_seen __longe_skip
+    __longe_osc_text __longe_cwd "$PWD"
+    [ -z "$__longe_cwd" ] || builtin printf '\e]7;file://%s\a' "${__longe_cwd// /%20}"
     builtin printf '\e]133;A\a'
     # Hand the original status on to the user's own prompt-command entries.
     return "$last_exit"
@@ -108,7 +141,16 @@ __longe_debug_trap() {
     if __longe_in_prompt_command "$BASH_COMMAND"; then
         return "$prev_status"
     fi
+    # An unchanged number means bash did not record this line (HISTCONTROL, history off), so what
+    # the history holds is some earlier command. Report nothing rather than that one.
+    local __longe_number __longe_line
+    __longe_last_entry __longe_number __longe_line
     builtin printf '\e]133;B\a'
+    if [ "$__longe_number" != "$__longe_history_seen" ]; then
+        __longe_history_seen=$__longe_number
+        __longe_osc_text __longe_line "$__longe_line"
+        [ -z "$__longe_line" ] || builtin printf '\e]133;L;%s;%s\a' "$LONGE_TERMINAL_MARK" "$__longe_line"
+    fi
     builtin printf '\e]133;C\a'
     __longe_cmd_running=1
     return "$prev_status"

@@ -40,7 +40,6 @@ SOFTWARE.
   <h1><b id="title">新会话</b><span id="project"></span></h1>
   <button id="backToWork" hidden>返回工作</button>
   <button id="tutorial" aria-haspopup="dialog" aria-controls="switcher" aria-expanded="false" hidden><i data-icon="book"></i>教程</button>
-  <button id="sessionDetails" aria-label="会话详情" title="会话详情" aria-controls="sidebar" aria-expanded="false"><i data-icon="panel"></i></button>
   <button id="more" aria-label="更多操作" title="更多操作" aria-haspopup="menu"><i data-icon="more"></i></button>
 </header>
 <div id="surface">
@@ -132,19 +131,6 @@ SOFTWARE.
       </div>
     </section>
   </main>
-  <aside id="sidebar" aria-label="辅助面板" hidden>
-    <div id="sideResize" tabindex="0" role="separator" aria-orientation="vertical" aria-label="调整详情宽度"></div>
-    <div id="sideTop" class="row">
-      <div id="panelTabs" role="tablist" aria-label="辅助面板视图">
-        <button id="infoTab" role="tab" aria-selected="true" aria-controls="sideContent">会话详情</button>
-        <button id="filesTab" role="tab" aria-selected="false" aria-controls="sideContent" tabindex="-1">文件</button>
-        <button id="resultsTab" role="tab" aria-selected="false" aria-controls="sideContent" tabindex="-1">交付物</button>
-      </div>
-      <button id="maximize" title="全屏" aria-label="全屏"><i data-icon="expand"></i></button>
-      <button id="closeSide" title="关闭" aria-label="关闭辅助面板"><i data-icon="close"></i></button>
-    </div>
-    <div id="sideContent" tabindex="0" role="tabpanel"></div>
-  </aside>
 </div>
 <div id="menu" popover role="menu" aria-label="操作"></div>
 <div id="contextPanel" popover="manual" role="dialog" aria-label="上下文与用量"></div>
