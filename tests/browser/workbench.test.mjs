@@ -3483,9 +3483,19 @@ test('S-45 S-46 S-49 / Otty terminal inside Cindy project right sidebar opens di
   await panel.locator('.rpEmpty').waitFor()
   await page.locator('#collapseProjectPanel').click()
   // Bind project and open terminal directly at project root inside the Cindy right sidebar.
-  await addProject(page,folder)
+  // The click lands while the workbench is still reading the new project. The terminal waits for it.
+  await button(page.locator('#projects'),'添加项目').click()
+  await dialog(page).getByLabel('项目文件夹',{exact:true}).fill(folder)
+  const read=await hold(page,'service',call=>call.operation==='snapshot')
+  await button(dialog(page),'添加项目').click()
+  await read.held
+  await dialog(page).waitFor({state:'hidden'})
   await page.locator('#openProjectTerminal').click()
+  await page.waitForTimeout(400)
+  assert.equal(await tab.count(),0)
+  read.release()
   await tab.filter({hasText:'终端样例 · zsh'}).waitFor()
+  assert.equal(await tab.count(),1)
   await command(page,'print at:${PWD:t} pid:$$')
   const first=(await sees(page,/^at:终端样例 pid:\d+$/)).find(l=>l.startsWith('at:'))
   // Otty OSC 7 live cwd update + command block counter + outcome chip.
@@ -3659,8 +3669,9 @@ test('S-45 S-46 S-49 / Otty terminal inside Cindy project right sidebar opens di
   // Switch shell directly from Otty bottom status bar shell menu (still opens straight into project root).
   await panel.locator('.ottyShellBtn').click()
   await page.locator('.uiPopup [role=menuitem]').filter({hasText:/^bash/}).click()
-  await tab.filter({hasText:'终端样例 · bash'}).waitFor()
-  await sees(page,/\$/)
+  // The tab shows up before it is in front. Until then keys still go to the terminal next to it.
+  await tab.filter({hasText:'终端样例 · bash'}).filter({has:page.locator('[aria-selected=true]')}).waitFor()
+  await sees(page,/\$$/)
   await command(page,'echo "in:${PWD##*/} $((2+3))"')
   await sees(page,'in:终端样例 5')
   await button(panel,'关闭终端样例 · bash').click()
@@ -3706,6 +3717,8 @@ test('S-45 S-46 S-49 / Otty terminal inside Cindy project right sidebar opens di
   await other.keyboard.type('print ignored-$((1+1))\n')
   await button(dock(other),'接管输入').click()
   await panel.getByText('另一个窗口正在使用，这里只能看。').waitFor()
+  // Taking over also fits the shell to this window. Let it draw its prompt again before typing.
+  await other.waitForTimeout(600)
   await command(other,'print taken-$((1+2)) pid:$$')
   await sees(page,'taken-3 pid:'+first.split('pid:')[1])
   assert.equal((await lines(page)).some(l=>l.includes('ignored-2')),false)
@@ -3725,7 +3738,13 @@ test('S-45 S-46 S-49 / Otty terminal inside Cindy project right sidebar opens di
   await panel.waitFor({state:'hidden'})
   assert.equal(spawnSync('/bin/ps',['-p',String(pid)]).status,0)
   down()
-  assert.notEqual(spawnSync('/bin/ps',['-p',String(pid)]).status,0)
+  // R-23. The Host tells the shells to end, then ends them by force. This takes a moment after it stops listening.
+  let alive=true
+  for(let i=0;i<100&&alive;i++){
+    alive=spawnSync('/bin/ps',['-p',String(pid)]).status===0
+    if(alive)await new Promise(resolve=>setTimeout(resolve,50))
+  }
+  assert.equal(alive,false)
   assert.deepEqual([errors,outside],[[],[]])
   void desk
 })
@@ -3749,6 +3768,27 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   const area=()=>panel.locator('.terminalScreen:not([hidden]) textarea')
   const type=text=>page.keyboard.type(text,{delay:15})
   const clear=()=>page.keyboard.press('Control+u')
+  // R-23. A message is still being sent while someone already types here. The workbench must not take the
+  // keyboard when the send ends, or the rest of the command goes into the conversation.
+  const composer=desk.locator('#input'),posting=await hold(page,'service',call=>call.operation==='submit')
+  await composer.fill('再说一句')
+  await desk.locator('#send:enabled').click()
+  await posting.held
+  await area().focus()
+  await type('print sta')
+  posting.release()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+  await desk.locator('#model:enabled').waitFor()
+  await page.waitForTimeout(300)
+  await type('yed-$((4+4))')
+  await page.keyboard.press('Enter')
+  await sees(page,'stayed-8')
+  assert.equal(await composer.inputValue(),'')
+  // With nobody typing here, the composer gets the keyboard back as before.
+  await page.locator('#collapseProjectPanel').click()
+  await say(page,'第三句')
+  await desk.locator('#input:focus').waitFor()
+  await page.locator('#openProjectTerminal').click()
   await area().focus()
   await type('echo st')
   await sees(page,'> echo status-done')

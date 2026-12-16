@@ -384,8 +384,14 @@ async function send(){
     actions()
     if(dirty&&!pending&&!conflict)await flush()
     await leaveHiddenTutorial()
-    if(!aborted)input.focus({preventScroll:true})
+    if(!aborted)takeFocus()
   }
+}
+// R-23. These run when a read or a send has finished. By then someone may be typing in the Host's
+// terminal, so this page takes the keyboard only if it has it already or the Host agrees.
+function takeFocus(){
+  if(document.hasFocus()||!Longe.focus)input.focus({preventScroll:true})
+  else Longe.focus()
 }
 async function present(view,material){
   if(sending||aborted||presenting)return
@@ -468,7 +474,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
       if(pending)unsure()
       else if(exercise&&showTutorial)await fill()
     }
-    input.focus({preventScroll:true})
+    takeFocus()
   } finally {
     opening=false
     actions()
@@ -593,7 +599,7 @@ async function boot(){
     await workspaceAction(replay)
   }else if(Longe.startNew)await startSession()
   else if(recent)await choose(recent.session)
-  else {blank();input.focus({preventScroll:true})}
+  else {blank();takeFocus()}
 }
 initControls()
 Longe.ready()

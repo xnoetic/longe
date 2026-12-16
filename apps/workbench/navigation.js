@@ -105,7 +105,7 @@ async function startSession(request={}){
     const filled=!!input.value||!!draftFiles().length
     const blanks=rows.filter(r=>r.blank&&!r.tutorial&&r.session!==session&&r.workspace===workspace&&!(clean&&r.hasDraft))
     if(unsent&&(state.workspace||'')===workspace&&!(clean&&filled)&&(session||clean||carry||!blanks.some(r=>r.hasDraft))){
-      input.focus({preventScroll:true})
+      takeFocus()
       return
     }
     const spare=(!clean&&!carry&&blanks.find(r=>r.hasDraft))||blanks[0]
@@ -280,6 +280,7 @@ async function workspaceAction(selection){
   if(selection.action==='search'){
     return call('search',{query:selection.query,tag:selection.tag})
   }
+  if(selection.action==='focus')return input.focus({preventScroll:true})
   if(selection.action==='compose')return state?.tutorial?resumeWork():input.focus()
   if(selection.action==='batch')return batchChange(selection)
   if(selection.action==='command'){
