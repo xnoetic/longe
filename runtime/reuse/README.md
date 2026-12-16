@@ -51,7 +51,7 @@ bash build/verify-reuse.sh                                  # 来源核对、构
 
 ## 加一个批次
 
-1. 从固定提交原样取文件，路径与旧仓一致，在 `upstream.json` 的 `files` 里记上游摘要。
-2. 必须改的文件写明原因并记改后摘要，新增文件记在 `added`。能拆掉旧依赖就不搬旧依赖。
-3. 在 `batches` 里登记工程和每个测试工程的最少通过数，把工程加入 [Longe.Reuse.slnx](Longe.Reuse.slnx)。
-4. 运行上面两条命令，再更新本页和[旧仓模块的去留](../../docs/legacy-modules.md)。
+1. 用 `python3 -B build/reuse-take.py --legacy ../longe-legacy take <旧仓路径>` 从固定提交原样取文件，路径与旧仓一致，上游摘要自动记入 `upstream.json` 的 `files`。旧测试换了工程时加 `--to <本地路径>`。
+2. 必须改的文件改完后运行 `reuse-take.py adapt <路径> "<原因>"`，新写的文件运行 `reuse-take.py add <路径> "<原因>"`，不要的运行 `reuse-take.py drop <路径>`。能拆掉旧依赖就不搬旧依赖。
+3. 在 `batches` 里登记工程和每个测试工程的最少通过数，允许的跳过写进 `skips`，把工程加入 [Longe.Reuse.slnx](Longe.Reuse.slnx)。
+4. 运行上面两条复核命令，再更新本页和[旧仓模块的去留](../../docs/legacy-modules.md)。
