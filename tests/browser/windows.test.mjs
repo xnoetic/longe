@@ -171,6 +171,11 @@ async function setup(t, launcher) {
   return { dir, env, run, host, browser, context, page, track, errors, external: () => externalRequests }
 }
 
+// D-42. The active tab's context menu opens it in a new window. The top bar has no button for this.
+async function detachActiveTab(page) {
+  await page.locator('#opened .place.selected .placeName').click({ button: 'right' })
+  await page.locator('.uiPopup [role=menuitem]').filter({ hasText: '在新窗口打开' }).click()
+}
 async function waitForIframeHover(page, frame) {
   const [x, y] = await page.evaluate(() => {
     const box = document.querySelector('#surface .appPane[data-slot="main"]:not([hidden]) iframe').getBoundingClientRect()
@@ -286,12 +291,6 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   const model = await loopbackModel(t)
   await editAwaitingApproval({ page, desk, owner, model, folder: dirReview })
   assert.match(await desk.locator('#phase').textContent(), /等待.*决定/)
-
-  // D-42. Detach via the active tab's context menu instead of a cluttered topbar button.
-  const detachActiveTab = async targetPage => {
-    await targetPage.locator('#opened .place.selected .placeName').click({ button: 'right' })
-    await targetPage.locator('.uiPopup [role=menuitem]').filter({ hasText: '在新窗口打开' }).click()
-  }
 
   // Detach the same session to OS window 2 from the tab context menu.
   const [sessionPop] = await Promise.all([
@@ -460,11 +459,6 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   await page.locator('#pinned').getByRole('button', { name: '待办', exact: true }).click()
   const tasksFrame = appFrame(page)
   await tasksFrame.getByText('已打开', { exact: true }).waitFor()
-
-  const detachActiveTab = async targetPage => {
-    await targetPage.locator('#opened .place.selected .placeName').click({ button: 'right' })
-    await targetPage.locator('.uiPopup [role=menuitem]').filter({ hasText: '在新窗口打开' }).click()
-  }
 
   // Switch back to 随记 and detach it into a standalone OS window.
   await page.locator('#opened .placeName').filter({ hasText: '随记' }).click()
@@ -679,9 +673,9 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
   const attaching = path => /^\/api\/views\/[a-f0-9]{32}\/attach$/.test(path)
   await desk.locator('#input').waitFor()
   await waitForIframeHover(page, desk)
-  const detach = async (trigger, matches) => {
+  const detach = async (open, matches) => {
     const call = await hold(context, matches)
-    const [pop] = await Promise.all([context.waitForEvent('page'), trigger.click()])
+    const [pop] = await Promise.all([context.waitForEvent('page'), open()])
     track(pop)
     await call.held
     await pop.locator('#detachedBar').waitFor()
@@ -701,7 +695,7 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
   await page.locator('#guideLesson [data-gap="10"]').click()
 
   // Not attached yet: the window cannot say which view to return, so the click waits for that.
-  let view = await detach(page.locator('#helpDetach'), attaching)
+  let view = await detach(() => page.locator('#helpDetach').click(), attaching)
   await reader.waitFor({ state: 'hidden' })
   await view.pop.locator('#reattachView').dblclick()
   view.release()
@@ -709,7 +703,7 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
   await lesson()
 
   // Attached, but the chapter is not on screen yet: the one that was detached comes back, not a default.
-  view = await detach(page.locator('#helpDetach'), path => path === '/api/preferences')
+  view = await detach(() => page.locator('#helpDetach').click(), path => path === '/api/preferences')
   await view.pop.locator('#detachedKind').waitFor()
   await view.pop.locator('#reattachView').click()
   await view.closed
@@ -717,7 +711,7 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
   await lesson()
 
   // The Host refuses the window: it stays open with the reason, and the main window is left alone.
-  view = await detach(page.locator('#helpDetach'), attaching)
+  view = await detach(() => page.locator('#helpDetach').click(), attaching)
   await view.pop.locator('#reattachView').click()
   const id = new URL(view.pop.url()).searchParams.get('view')
   assert.equal(await page.evaluate(async id => (await fetch('/api/views/' + id + '/close', {
@@ -733,7 +727,7 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
   await view.closed
 
   // A conversation comes back to the page it was detached from.
-  view = await detach(page.locator('#detachWindow'), attaching)
+  view = await detach(() => detachActiveTab(page), attaching)
   await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
   await view.pop.locator('#reattachView').click()
