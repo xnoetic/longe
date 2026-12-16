@@ -11,6 +11,10 @@ internal sealed record ProviderAction(string Action,string? Route=null,JsonEleme
     string? Provider=null,string? Model=null,string? ReasoningEffort=null,string[]? Models=null,
     JsonElement? Group=null,string? Id=null,string[]? Order=null,bool? Enabled=null);
 
+// D-43 / R-33. Secret-free snapshot of a configured provider route exposed to UsageService for auto/explicit linking.
+internal sealed record UsageRouteEntry(string Route,string DisplayName,string Kind,string BaseUrl,
+    string Fingerprint,long KeyRevision,bool HasKey,bool Keyless);
+
 /// <summary>
 /// D-30. The multi-provider directory: longe-legacy's llm-multi row (route table, templates,
 /// model discovery) with DSH's agent-default-model. The owner surface edits it; tasks only resolve
@@ -141,8 +145,49 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     internal ModelSelection? Default { get { lock (gate) return settings.Default; } }
     internal bool HasProviders { get { lock (gate) return settings.Profiles.Count>0; } }
+    // D-43 / R-33. Raised outside gate with the affected route (or null for order) so UsageService drops stale readings.
+    internal event Action<string?>? Changed;
 
     private long KeyRevisionOf(string route)=>keyRevisions.TryGetValue(route,out var v) ? v : 0;
+
+    internal UsageRouteEntry[] ListUsageRoutes()
+    {
+        lock (gate)
+        {
+            if (closed) return [];
+            return settings.Profiles.Values.Where(p=>!p.Suspended).Select(p=>new UsageRouteEntry(
+                p.Route,p.Label,ProviderDefaults.NameOf(p.Kind),p.EffectiveBaseUrl().AbsoluteUri,
+                p.Fingerprint,KeyRevisionOf(p.Route),keys.Contains(p.Route),Keyless(p))).ToArray();
+        }
+    }
+
+    internal string ResolveUsageApiKey(string route,string expectedFingerprint,long expectedKeyRevision)
+    {
+        IDeviceSecret secret;
+        lock (gate)
+        {
+            if (closed || !settings.Profiles.TryGetValue(route,out var live) || live.Suspended ||
+                live.Fingerprint!=expectedFingerprint || KeyRevisionOf(route)!=expectedKeyRevision)
+                throw new DeskError("REVOKED");
+            if (!keys.Contains(route)) throw new DeskError("NO_CREDENTIAL");
+            secret=Key(route);
+        }
+        var bytes=secret.Resolve();
+        string key;
+        try
+        {
+            DeviceKeychain.Check(bytes);
+            key=Wire.Utf8.GetString(bytes);
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+        lock (gate)
+        {
+            if (closed || !settings.Profiles.TryGetValue(route,out var live) || live.Suspended ||
+                live.Fingerprint!=expectedFingerprint || KeyRevisionOf(route)!=expectedKeyRevision)
+                throw new DeskError("REVOKED");
+            return key;
+        }
+    }
 
     internal string KeyState(ProviderProfile p)
     {
@@ -450,6 +495,8 @@ internal sealed class ProviderHub : IAsyncDisposable
     public object Update(JsonElement input)
     {
         var request=input.Input<ProviderAction>();
+        object described;
+        var notify=false;
         lock (gate)
         {
             if (closed) throw new DeskError("DENIED");
@@ -461,6 +508,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                     case "save":
                         if (route==null || request.Profile is not {ValueKind:JsonValueKind.Object} raw) throw new DeskError("BAD_INPUT");
                         Persist(settings.With(route,JsonNode.Parse(raw.GetRawText()) as JsonObject));
+                        notify=true;
                         break;
                     case "remove":
                         Known(route);
@@ -473,6 +521,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         keyRevisions[route!]=KeyRevisionOf(route!)+1;
                         discovered.Remove(route!);
                         Persist(settings.With(route!,null));
+                        notify=true;
                         break;
                     case "key":
                     {
@@ -495,6 +544,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         keys.Add(route!);
                         keyRevisions[route!]=KeyRevisionOf(route!)+1;
                         PersistKeys();
+                        notify=true;
                         break;
                     }
                     case "clearKey":
@@ -504,6 +554,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         keys.Remove(route!);
                         keyRevisions[route!]=KeyRevisionOf(route!)+1;
                         PersistKeys();
+                        notify=true;
                         break;
                     case "default":
                         if (request.Id!=null) Remember(request.Id,request.ReasoningEffort);
@@ -511,6 +562,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         break;
                     case "order":
                         Persist(settings.WithOrder(request.Order ?? throw new DeskError("BAD_INPUT")));
+                        notify=true;
                         break;
                     case "suspend":
                     {
@@ -518,6 +570,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         var node=(JsonObject)settings.Providers[route!]!.DeepClone();
                         if (request.Enabled==true) node.Remove("suspended"); else node["suspended"]=true;
                         Persist(settings.With(route!,node));
+                        notify=true;
                         break;
                     }
                     case "visibility":
@@ -596,8 +649,10 @@ internal sealed class ProviderHub : IAsyncDisposable
             rejected=null;
             if (request.Route!=null && request.Action is not ("visibility" or "discover" or "dismissDiscovery"))
                 Forget(request.Route,request.Action=="remove");
-            return Describe();
+            described=Describe();
         }
+        if (notify) Changed?.Invoke(request.Action=="order" ? null : request.Route);
+        return described;
     }
 
     private static JsonObject Entry(ModelDescriptor? m,string id)

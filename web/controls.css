@@ -47,11 +47,11 @@ button.uiSwitch:not(:disabled):hover { background:var(--active);box-shadow:inset
 .uiSwitch[aria-checked=true] { background:var(--green);box-shadow:inset 0 0 0 1px transparent }
 button.uiSwitch[aria-checked=true]:not(:disabled):hover { background:var(--green-hover,var(--green));box-shadow:inset 0 0 0 1px transparent }
 .uiSwitch[aria-checked=true]>span { translate:16px 0;box-shadow:0 1px 2px rgb(0 0 0 / 22%) }
-#layout.dark .uiSwitch>span,#layout.dark ~ :is(#settings,.modelCentre,.modelPicker,.uiDialog,.ownerSheet) .uiSwitch>span {
+#layout.dark .uiSwitch>span,#layout.dark ~ :is(#settings,.modelCentre,.usageCentre,.modelPicker,.uiDialog,.ownerSheet) .uiSwitch>span {
   background:var(--muted);box-shadow:0 1px 2px rgb(0 0 0 / 35%)
 }
 #layout.dark .uiSwitch[aria-checked=true]>span,
-#layout.dark ~ :is(#settings,.modelCentre,.modelPicker,.uiDialog,.ownerSheet) .uiSwitch[aria-checked=true]>span {
+#layout.dark ~ :is(#settings,.modelCentre,.usageCentre,.modelPicker,.uiDialog,.ownerSheet) .uiSwitch[aria-checked=true]>span {
   background:var(--paper)
 }
 .uiSwitch:focus-visible { outline-offset:2px }
@@ -133,10 +133,10 @@ button.uiCheck:not(:disabled):hover { background:none }
 .uiDialog>footer { margin:0;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--line);background:var(--paper);flex:none }
 .uiDialog>footer button { min-height:36px;font-size:var(--text-base) }
 .uiDialog>footer button.mcBack { margin-right:auto;padding-inline:8px 12px;gap:4px }
-#layout.dark ~ :is(.uiDialog,.modelCentre,.modelPicker) :is(.uiInput:not(.mcTitleInput),.uiSelect:not(.mcAdd),.uiSearch) {
+#layout.dark ~ :is(.uiDialog,.modelCentre,.usageCentre,.modelPicker) :is(.uiInput:not(.mcTitleInput),.uiSelect:not(.mcAdd),.uiSearch) {
   background:color-mix(in srgb,var(--paper) 55%,var(--card))
 }
-#layout.dark ~ :is(.uiDialog,.modelCentre,.modelPicker) button.uiSelect:not(:disabled):hover {
+#layout.dark ~ :is(.uiDialog,.modelCentre,.usageCentre,.modelPicker) button.uiSelect:not(:disabled):hover {
   background:var(--soft)
 }
 @media(prefers-reduced-motion:no-preference) {

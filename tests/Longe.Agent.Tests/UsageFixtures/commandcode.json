@@ -1,0 +1,13 @@
+{
+  "credits": {
+    "monthlyCredits": 8.5,
+    "purchasedCredits": 2
+  },
+  "windowLimits": {
+    "fiveHour": {
+      "cap": 3,
+      "used": 0.75,
+      "resetAt": 1800000000000
+    }
+  }
+}

@@ -19,6 +19,7 @@ try
         ..Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet" ? new[]{typeof(LocalServer).Assembly.Location} : []]);
     await using var app = LocalServer.Create(access);
     TerminalRoutes.Map(app,access,center,terminals,home);
+    UsageRoutes.Map(app,center);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
     app.MapGet("/api/state", () => Results.Json(center.State()));
@@ -42,7 +43,7 @@ try
     app.MapPost("/api/service",async (ServiceRequest call) => Results.Json(await center.InvokeAsync(call)));
     app.MapPost("/api/authority",async (ServiceRequest call,HttpRequest request) =>
     {
-        if (request.Headers["X-Longe-Client"]!="ui" || call.Operation=="picker") throw new HostError("DENIED",403);
+        if (request.Headers["X-Longe-Client"]!="ui" || call.Operation is "picker" or "usage") throw new HostError("DENIED",403);
         return Results.Json(await center.DecideAsync(call));
     });
     app.MapPost("/api/picker", (ServiceRequest call,HttpRequest request,CancellationToken token) =>

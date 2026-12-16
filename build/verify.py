@@ -113,7 +113,8 @@ def unit():
                 "T19_EnvelopeDoesNotWidenV1OrAcceptUnknownOrDuplicateServices",
                 "A33_HandoffCancelsTheOldConsumerOnly",
                 "A33_HandoffSharesEventInputsWithDsh",
-                "A33_HandoffReloadsTheTrustedFileAndRestoresAfterFailure"}
+                "A33_HandoffReloadsTheTrustedFileAndRestoresAfterFailure",
+                "R33_Usage_route_enforces_ui_client_lease_size_limit_and_revocation"}
     actual = {row.attrib["testName"].split(".")[-1] for row in records
               if row.attrib["testName"].startswith("Longe.Host.Tests.CenterScenarios.")}
     if required - actual:
@@ -126,7 +127,7 @@ def workbench():
     run(["dotnet", "run", "--project", "build/PrepareBundledApp"])
     run(["dotnet", "test", "tests/Longe.Agent.Tests", "--nologo", "--logger",
          "trx;LogFileName=workbench.trx", "--results-directory", str(OUT)])
-    passed = check_trx("workbench.trx", 420)
+    passed = check_trx("workbench.trx", 490)
     records = ET.parse(output("workbench.trx")).findall(".//{*}UnitTestResult")
     names = {r.attrib["testName"] for r in records}
     if sum(".ClassicTests.D28_" in name for name in names) < 8:
@@ -134,7 +135,10 @@ def workbench():
     for suite in ("DecisionTests", "SurrogateSafeClipTests", "RetentionTests", "DocumentTests",
                   "AgentDeskTests", "JournalTests", "GoContractTests", "LinuxSecretServiceTests",
                   "OrderingTests", "ContextTests", "CrashTests", "DeadlineTests", "ClassicTests",
-                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "LiupeiHarnessTests", "HarnessProtocolTests", "DialogueTests", "ProjectToolsTests", "ProjectBrowserTests", "AttachmentTests", "ShellCompletionTests"):
+                  "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "LiupeiHarnessTests",
+                  "HarnessProtocolTests", "DialogueTests", "ProjectToolsTests", "ProjectBrowserTests",
+                  "AttachmentTests", "ShellCompletionTests", "UsageProviderTests", "UsageRuntimeTests",
+                  "UsageLinkTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -282,8 +286,14 @@ def browser():
                  "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390",
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390",
                  "window-detached-tutorial","window-detached-session","window-detached-session-dark",
-                 "window-detached-review","window-detached-tools","window-detached-revoked"):
+                 "window-detached-review","window-detached-tools","window-detached-revoked",
+                 "agent-usage-empty"):
         output(name + ".png")
+    if sys.platform == "darwin":
+        for name in ("agent-usage-rail","agent-usage-overview","agent-usage-dark","agent-usage-alerts",
+                     "agent-usage-accounts","agent-usage-edit","agent-usage-edit-702","agent-usage-702",
+                     "agent-usage-390"):
+            output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
     evidence["helpDetail"] = help_detail
     windows = json.loads(output("windows.json").read_bytes())
@@ -339,10 +349,10 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",31), ("connection.test.mjs",3)):
+    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",32), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
-    for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
+    for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
         if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
                for case in cases) < count:
             raise ValueError("Missing workbench entry evidence for " + prefix)
@@ -399,7 +409,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 41):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 42):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence

@@ -573,7 +573,7 @@ legend,#compactHint { font-size:var(--text-xs);color:var(--muted);margin:0 0 8px
   --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
 }
-#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.accessPicker,.uiDialog,.uiPopup) {
+#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.usageCentre,.accessPicker,.uiDialog,.uiPopup) {
   /* Exact sRGB equivalents of DESIGN.md Dark (月夜青墨, OKLCH H=240 / accent H=26). */
   color-scheme:dark;
   --ink:#e5eaee;--ink-hover:#cfd6dc;--muted:#aeb5bb;--line:#282f34;

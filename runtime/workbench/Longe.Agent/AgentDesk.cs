@@ -44,6 +44,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly Dictionary<string,IModel> adapters;
     private readonly IConnectionSettings? settings;
     private readonly ProviderHub? providers;
+    private readonly UsageService? usage;
     private readonly SkillCatalog skills;
     // R-22. Only the bundled workbench gets project tools. The Host decides which app that is.
     private readonly bool projectTools;
@@ -65,19 +66,23 @@ public sealed partial class AgentDesk : IAsyncDisposable
     }));
 
     public AgentDesk(DeskBinding app,bool useBundledSkills=false)
+        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills) { }
+    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills)
         : this(app,[new PracticeModel(),new PracticeModel(true)],catalog:useBundledSkills ? SkillCatalog.Bundled : [],
-            directory:app.Services.Contains("models@1") ? new ProviderHub(app) : null,workspaceTools:useBundledSkills) { }
+            directory:hub,workspaceTools:useBundledSkills,usageService:hub != null ? new UsageService(app,hub) : null) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
         IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,
         int? inlineToolBytes=null,int? inlineToolLines=null,
-        Func<Conversation,string,string,CancellationToken,Task<string>>? summarizer=null)
+        Func<Conversation,string,string,CancellationToken,Task<string>>? summarizer=null,
+        UsageService? usageService=null)
     {
         binding=app;
         time=clock ?? TimeProvider.System;
         adapters=models.ToDictionary(m=>m.Profile.Id,StringComparer.Ordinal);
         settings=connections;
         providers=directory;
+        usage=usageService;
         projectTools=workspaceTools;
         skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
         log=journal ?? new Journal(app.Store,app.Identity,time);
@@ -540,6 +545,25 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return new {s.Seq};
     }
 
+    // D-43 / R-33. Read-only provider usage queries run outside slot.Gate and sync lock; cancelled on dispose.
+    public async Task<object> UsageAsync(JsonElement input,CancellationToken token)
+    {
+        UsageService service;
+        lock (sync)
+        {
+            if (closed || usage==null) throw new DeskError("DENIED");
+            service=usage;
+        }
+        try
+        {
+            var result=await service.DispatchAsync(input,token).ConfigureAwait(false);
+            return JsonSerializer.SerializeToElement(result,UsageService.ResponseJson);
+        }
+        // The workbench stopped while the query ran. A caller that went away itself is not told anything.
+        catch (Exception e) when (e is ObjectDisposedException ||
+            e is OperationCanceledException && !token.IsCancellationRequested) { throw new DeskError("DENIED"); }
+    }
+
     public async ValueTask DisposeAsync()
     {
         Task[] tasks;
@@ -550,9 +574,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
             foreach (var job in active.Values) Cancel(job,"DISABLED");
             tasks=workers.ToArray();
         }
+        // R-33. Usage queries stop at once. They do not wait for running tasks to wind down.
+        var queries=usage?.DisposeAsync() ?? ValueTask.CompletedTask;
         try { await Task.WhenAll(tasks).ConfigureAwait(false); }
         finally
         {
+            await queries.ConfigureAwait(false);
             if (settings is IAsyncDisposable lifetime) await lifetime.DisposeAsync().ConfigureAwait(false);
             if (providers!=null) await providers.DisposeAsync().ConfigureAwait(false);
             lock (sync)

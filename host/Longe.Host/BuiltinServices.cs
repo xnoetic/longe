@@ -102,6 +102,7 @@ internal sealed class BuiltinServices : IApplicationServices
     {
         public object Invoke(string operation,JsonElement input,bool trusted)=>desk.Invoke(operation,input,trusted);
         public Task<string?> SuggestAsync(string grant,string line,CancellationToken token)=>desk.SuggestAsync(grant,line,token);
+        public Task<object> UsageAsync(JsonElement input,CancellationToken token)=>desk.UsageAsync(input,token);
         public ValueTask DisposeAsync()=>desk.DisposeAsync();
     }
 }

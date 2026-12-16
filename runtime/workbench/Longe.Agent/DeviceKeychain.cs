@@ -13,12 +13,13 @@ internal interface IDeviceSecret
     void Clear();
 }
 
-internal sealed class DeviceKeychain(string partition) : IDeviceSecret
+internal sealed class DeviceKeychain(string partition,string serviceName="ai.longe.workbench.opencode.go",int maxBytes=4096) : IDeviceSecret
 {
     private const string Security="/System/Library/Frameworks/Security.framework/Security";
     private const string Core="/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
-    private readonly byte[] service=Wire.Utf8.GetBytes("ai.longe.workbench.opencode.go");
+    private readonly byte[] service=Wire.Utf8.GetBytes(serviceName);
     private readonly byte[] account=Wire.Utf8.GetBytes(partition);
+    private readonly int limit=maxBytes;
     private const int NotFound=-25300;
     public bool Available=>OperatingSystem.IsMacOS();
 
@@ -59,7 +60,7 @@ internal sealed class DeviceKeychain(string partition) : IDeviceSecret
                     status=SecKeychainItemModifyAttributesAndData(item,IntPtr.Zero,(uint)bytes.Length,bytes);
                 else
                 {
-                    if (length is <1 or >4096 || data==IntPtr.Zero) throw new DeskError("KEYCHAIN");
+                    if (length<1 || length>(uint)limit || data==IntPtr.Zero) throw new DeskError("KEYCHAIN");
                     var value=new byte[(int)length];
                     Marshal.Copy(data,value,0,(int)length);
                     return value;
@@ -76,14 +77,14 @@ internal sealed class DeviceKeychain(string partition) : IDeviceSecret
         }
     }
 
-    internal static void Check(byte[] bytes)
+    internal static void Check(byte[] bytes,int maxBytes=4096)
     {
-        if (bytes.Length is <1 or >4096 || bytes.Any(b=>b is <33 or >126)) throw new DeskError("BAD_CREDENTIAL");
+        if (bytes.Length<1 || bytes.Length>maxBytes || bytes.Any(b=>b is <33 or >126)) throw new DeskError("BAD_CREDENTIAL");
     }
     public byte[] Resolve()=>Access("read");
     public void Save(byte[] value)
     {
-        try { Check(value); Access("save",value); }
+        try { Check(value,limit); Access("save",value); }
         finally { CryptographicOperations.ZeroMemory(value); }
     }
     public void Clear()=>Access("clear");

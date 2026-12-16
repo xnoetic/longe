@@ -34,6 +34,8 @@ public interface IScopedServices : IAsyncDisposable
     object Invoke(string operation, JsonElement input, bool trusted);
     // R-23. The one call that outlives the gate: it starts an external request and returns text.
     Task<string?> SuggestAsync(string grant, string line, CancellationToken token) => Task.FromResult<string?>(null);
+    // D-43 / R-33. Read-only provider usage queries run outside the slot gate after generation and capability checks.
+    Task<object> UsageAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
 }
 
 // Version 1 remains the original two-method draft API. No implicit fallthrough.
@@ -93,6 +95,7 @@ internal static class ServiceProtocol
             [(true, "handoff")] = "models@1",
             [(true, "route")] = "models@1",
             [(true, "suggest")] = "models@1",
+            [(true, "usage")] = "models@1",
         }.ToFrozenDictionary();
 
     internal static string? Required(string method, bool owner) => Operations.GetValueOrDefault((owner, method));
@@ -201,6 +204,13 @@ public sealed partial class ApplicationCenter
     {
         if (call.Operation != "suggest") throw new HostError("DENIED",403);
         return await await EnterAsync(call,true,scope => scope.SuggestAsync(grant,line,token));
+    }
+
+    // D-43 / R-33. Same identity, generation and capability checks, then run read-only usage queries outside the gate.
+    public async Task<object> UsageAsync(ServiceRequest call, CancellationToken token)
+    {
+        if (call.Operation != "usage") throw new HostError("DENIED",403);
+        return await await EnterAsync(call,true,scope => scope.UsageAsync(call.Input,token));
     }
 
     private async Task<T> EnterAsync<T>(ServiceRequest call, bool trusted, Func<IScopedServices,T> action)
