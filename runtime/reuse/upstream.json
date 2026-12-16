@@ -481,8 +481,8 @@
     },
     "formal/lean/LongeFormal.lean": {
       "upstream": "5363bbb3cc21acb37ad10c88a85acf3d076d90821525fb35424af577e64500be",
-      "reason": "只导入随代码迁入的 45 个旧模型（持久任务、子进程、执行者协议、出站重定向、清单准入与语义版本、会议、写作、LocalStorage），保留旧仓的导入顺序与头注释",
-      "local": "f3d56ba8c667df221381cd2bd25d21cf3143308f890d1277b15dbd45ee6fddd3"
+      "reason": "只导入随代码迁入的 50 个旧模型（持久任务、子进程、执行者协议、出站重定向、清单准入与语义版本、会议、写作、远征的蓝图与营地、LocalStorage），保留旧仓的导入顺序与头注释",
+      "local": "aac15746bbd1b96a6e659a9efb2c8bf72306e6a229727b33c68822c9f7115efa"
     },
     "formal/lean/LongeFormal/DurableTasks/Idempotency.lean": {
       "upstream": "0b0f8ad990da4cca0b621bf2db9b5f4cad307cc933fa17935b47e4137769c4b7"
@@ -507,6 +507,21 @@
     },
     "formal/lean/LongeFormal/Evolution/EgressRedirect.lean": {
       "upstream": "d1eff5fd2e39ae2e7456e618750c698ebb9aa84cc0f5e071bbce234269e5a1f2"
+    },
+    "formal/lean/LongeFormal/Expedition/Blueprint.lean": {
+      "upstream": "ea28d78c3d2bce4fd6a8dac6cd224383c31273c4cacde6f365493ad6d5ba1b45"
+    },
+    "formal/lean/LongeFormal/Expedition/BlueprintTemplates.lean": {
+      "upstream": "62e7f90e6b423d72ed1401cd5be804164836fe0580c71dc2d630dbb211c2e54c"
+    },
+    "formal/lean/LongeFormal/Expedition/Construction.lean": {
+      "upstream": "93c31f0e020d908bb15d96c2517ae3dcbd321aa7667881842d0f1c6b9c30ca1a"
+    },
+    "formal/lean/LongeFormal/Expedition/LayoutSync.lean": {
+      "upstream": "7bf57b7e75c71d01d682a3e52b4d1a6a44c0d6be566286df310cd39eba33713d"
+    },
+    "formal/lean/LongeFormal/Expedition/ShowPreferences.lean": {
+      "upstream": "483b8ab0b09276eb8e51aa6d4d030158ae52f44f307bffe7db3b59209bba89d9"
     },
     "formal/lean/LongeFormal/Jobs/SubprocessFence.lean": {
       "upstream": "60bcb014ed6c9d30442595c1b8c0a9754b11ea624cd9cf071c74b9d399316242"
@@ -643,6 +658,21 @@
     "formal/lean/anchors/Evolution/EgressRedirect.yaml": {
       "upstream": "00fed0f77ebf018dd2c9a90bb3344153f7416198ab84e21df2b1ed12e0f3e928"
     },
+    "formal/lean/anchors/Expedition/Blueprint.yaml": {
+      "upstream": "497c2494d7d4bd73730d4351efef97cb6e192279d3af203cde82234ce44505d3"
+    },
+    "formal/lean/anchors/Expedition/BlueprintTemplates.yaml": {
+      "upstream": "2c81f15ce1794d2308c140bd6c2384f4efaf30404547dfcc121484cffe20cdc3"
+    },
+    "formal/lean/anchors/Expedition/Construction.yaml": {
+      "upstream": "bbc39c33d660c2be42bf0329d9339e4a7e05976e0a5a631a3a22ee92373e0a56"
+    },
+    "formal/lean/anchors/Expedition/LayoutSync.yaml": {
+      "upstream": "fc7be5cea75e7366fb7e88c4586aaa6b191776d64bbdff4f614f43c5c7925a77"
+    },
+    "formal/lean/anchors/Expedition/ShowPreferences.yaml": {
+      "upstream": "2f7d4ca233dfdef530de45a43a49ed219546e8efde7e8993603e17a9f0ece9e8"
+    },
     "formal/lean/anchors/Jobs/SubprocessFence.yaml": {
       "upstream": "f4486a7dfd9fe8f86948e81e9b6eafe361facb68fb0d1dbccbaee54744823589"
     },
@@ -768,6 +798,9 @@
     },
     "formal/lean/findings/2026-11-18-windows-replace-file-drops-inherited-target-dacl.md": {
       "upstream": "255903830d69cfe4829e466b45f4aa58570ab930746e8cbfcab2decd288edded"
+    },
+    "formal/lean/findings/2026-11-19-pr1282-expedition-review.md": {
+      "upstream": "a8a5f22fa14f31f061acc8b254d3fe80ee3eb67cd0738fc48c9821bda4b007bc"
     },
     "formal/lean/findings/2026-11-27-durable-tasks-full-scan-polling.md": {
       "upstream": "3fa37a90f543d2c0594fab6cdab2694607c19267f76c92a72a62eccc3f3da1a8"
@@ -2312,6 +2345,31 @@
       "Evolution/EgressRedirect": {
         "batch": "agents",
         "theorems": 12,
+        "private": 0
+      },
+      "Expedition/Blueprint": {
+        "batch": "expedition",
+        "theorems": 23,
+        "private": 5
+      },
+      "Expedition/BlueprintTemplates": {
+        "batch": "expedition",
+        "theorems": 15,
+        "private": 2
+      },
+      "Expedition/Construction": {
+        "batch": "expedition",
+        "theorems": 18,
+        "private": 1
+      },
+      "Expedition/LayoutSync": {
+        "batch": "expedition",
+        "theorems": 5,
+        "private": 0
+      },
+      "Expedition/ShowPreferences": {
+        "batch": "expedition",
+        "theorems": 6,
         "private": 0
       },
       "Jobs/SubprocessFence": {
