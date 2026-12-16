@@ -5,7 +5,7 @@ using Longe.LocalStorage;
 namespace Longe.Agent;
 
 internal sealed record SessionInput(string Session);
-internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null);
+internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null,bool Exercise=false,string? Agent=null);
 internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
 internal sealed record DraftInput(string Session,long Version,string Text);
@@ -189,8 +189,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var source=request.ProjectSession==null ? null : log.Read(Wire.RequireId(request.ProjectSession));
         if (source!=null && (source.ReadOnly || source.Archived || source.Tutorial || source.Workspace.Length==0 || request.Tutorial))
             throw new DeskError("WORKSPACE");
+        if (request.Agent!=null && request.Agent is not ("longe" or "liupei")) throw new DeskError("BAD_INPUT");
         var s=log.Create(Wire.RequireId(request.Session),request.Tutorial,source);
-        if (!request.Tutorial && s.Seq==1) Begin(s);
+        if (request.Agent is "liupei" && s.Seq==1) log.Append(s,new Note("agent","liupei",Code:"liupei"));
+        if (!request.Tutorial && s.Seq<=2 && s.Model=="") Begin(s);
+        // D-37. Tutorial exercises bind and read their own local practice files automatically without a picker modal.
+        if (request.Tutorial && request.Exercise && s.Workspace.Length==0) SetupPracticeProject(s);
         return new { session=s.Id,s.Seq };
     }
 
@@ -293,7 +297,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             busy=job!=null,pending=job?.Pending?.Kind,
             ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,questions} : null,
             action=job?.Pending?.Action?.Subject,
-            access=projectTools && s.Workspace.Length>0 && !s.Tutorial && model?.Dialogue!=false ? s.Mode : (AccessMode?)null,
+            access=projectTools ? s.Mode : (AccessMode?)null,
+            agent=s.Agent,
             folder=projectRoots.TryGetValue(s.Workspace,out var known) && known.Tutorial==s.Tutorial && !movedRoots.Contains(s.Workspace),
             stream=job?.Visible.ToString() ?? "",
             streamCursor=job?.Visible.Length ?? 0,frame=job?.Frame ?? 0,
@@ -316,11 +321,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
-        MethodStamp? method=null,ProjectTools? project=null)
+        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false)
     {
         var dialogue=model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
-        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null);
+        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State=="enabled";
         return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -429,13 +434,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
             prior.Kind=="accepted" ? RequestState.Accepted : RequestState.Voided;
         // R-13. A stale catalogue revision or an unknown digest is an invalid request, not a new skill.
         var skill=skills.Resolve(input.Skill);
-        // R-18. One kernel per request, chosen explicitly, never together with a semantic skill.
-        var method=input.Method==null ? null : input.Method==DependencyKernel.Id ? DependencyKernel.Stamp : null;
+        // R-18, D-37. Explicit kernel choice or active 六辔 Agent; explicit method still never combines with a semantic skill.
+        var explicitMethod=input.Method==null ? null : input.Method==DependencyKernel.Id ? DependencyKernel.Stamp : null;
+        var method=explicitMethod ?? (s.Agent=="liupei" && skill==null ? DependencyKernel.Stamp : null);
         var valid=!s.ReadOnly && !s.Archived && input.Revision==grant.Revision && s.Model==input.Model &&
             input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text &&
             s.DraftFiles.Select(f=>f.Id).SequenceEqual(input.Attachments ?? []) &&
-            (input.Skill==null)==(skill==null) && (input.Method==null)==(method==null) &&
-            (method==null || skill==null);
+            (input.Skill==null)==(skill==null) && (input.Method==null)==(explicitMethod==null) &&
+            (explicitMethod==null || skill==null);
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
         switch (result)
         {
@@ -448,34 +454,36 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 return Lookup(new(s.Id,input.Request));
         }
         var model=Resolve(s) ?? throw new DeskError("MODEL");
-        if (method!=null && !grant.Materials.Any(m=>!m.Source.Instruction)) throw new DeskError("NO_TABLE");
         var editor=ReadEditor();
         if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
         var files=s.DraftFiles;
-        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method);
+        var graphInputs=method==null ? null : CollectGraphInputs(files,input.Text,!model.Profile.External);
+        var hasExtraGraph=graphInputs is {Count:>0};
+        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
         var project=ProjectFor(s,model,grant,input.Write || method!=null,skill!=null);
-        if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project);
+        if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph);
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
             var dialogue=group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
-            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject));
-            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject)
+            var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps));
+            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph)
                 .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,graphInputs);
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);

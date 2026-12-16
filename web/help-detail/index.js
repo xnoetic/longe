@@ -50,5 +50,21 @@ export function mountHelpDetail(container, selectTopic) {
     if (reader.open) reader.close()
   }
 
+  // D-37. Click on the backdrop outside the dialog closes the help reader (drag-safe).
+  let backdropArmed = false
+  const outside = event => {
+    if (event.target !== reader) return false
+    const box = reader.getBoundingClientRect()
+    return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom
+  }
+  if (typeof reader.addEventListener === 'function') {
+    reader.addEventListener('pointerdown',event => { backdropArmed = event.button === 0 && outside(event) })
+    reader.addEventListener('click',event => {
+      if (!backdropArmed) return
+      backdropArmed = false
+      if (outside(event)) close()
+    })
+  }
+
   return {open,close}
 }

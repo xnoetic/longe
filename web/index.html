@@ -120,7 +120,6 @@
       html:root button.primary:hover:not(:disabled) { background:var(--accent-hover);filter:none }
       html:root [role=tablist] button[aria-selected=true] { font-weight:var(--weight-semibold) }
       html:root [role=tablist] button[aria-selected=true]::after { border-radius:1px }
-      html:root #skillInfo b { font-weight:var(--weight-semibold) }
       html:root #foot,html:root time,html:root .usageDetail { font-variant-numeric:tabular-nums }
       html:root #header { height:44px;padding-top:0;gap:4px }
       html:root #header button { color:var(--muted);border-radius:8px;transition:background-color .14s cubic-bezier(.2,0,0,1),color .14s cubic-bezier(.2,0,0,1) }
@@ -129,7 +128,7 @@
       html:root #record .user { background:var(--soft);border:1px solid var(--hair);border-radius:14px;padding:12px 16px }
       html:root .codebox { border-color:var(--hair);border-radius:10px }
       html:root #sidebar { border-left-color:var(--hair) }
-      html:root #menu,html:root #suggestions,html:root dialog { border-color:var(--composer-border);border-radius:12px }
+      html:root #menu,html:root #suggestions,html:root #contextPanel,html:root dialog { border-color:var(--composer-border);border-radius:12px }
       html:root .identity { gap:10px }
       html:root .identity h2 { font-family:var(--font-sans);font-size:var(--text-xl);font-weight:var(--weight-semibold);line-height:var(--leading-tight);letter-spacing:0;color:var(--ink) }
       html:root .preview { background:var(--soft);border:1px solid var(--hair);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-medium);letter-spacing:0.04em;padding:2px 8px;border-radius:999px;line-height:var(--leading-tight) }
@@ -150,8 +149,10 @@
       html:root #scope button { min-height:28px;padding:0 8px;border-radius:7px;font-size:var(--text-sm);border-color:transparent;background:transparent }
       html:root #chooseProject { color:var(--ink);font-weight:var(--weight-medium) }
       html:root #chooseProject:hover:not(:disabled) { background:var(--soft) }
-      html:root #scope #agent { color:var(--muted);font-weight:var(--weight-regular);margin-left:auto }
+      html:root #scope #agent { color:var(--ink);font-weight:var(--weight-medium);margin-left:auto }
       html:root #scope #agent:hover:not(:disabled) { color:var(--ink);background:var(--soft) }
+      html:root #skillSuggestions { margin-top:12px;padding:6px;border-radius:12px }
+      html:root .skillRow:hover:not(:disabled) { background:var(--soft) }
       /* Text, the project label and the first tool share one left edge at every width. */
       html:root #input { padding-inline:20px }
       html:root #composer {
@@ -215,6 +216,12 @@
           -webkit-backdrop-filter:blur(18px) saturate(1.14);
           backdrop-filter:blur(18px) saturate(1.14);
         }
+        html:root .newSession #skillSuggestions {
+          background:var(--scope-glass);
+          border:1px solid var(--hair);
+          -webkit-backdrop-filter:blur(14px) saturate(1.1);
+          backdrop-filter:blur(14px) saturate(1.1);
+        }
         html:root .newSession #entry:has(#input:not(:placeholder-shown)) #scope { background:var(--sunken) }
         html:root .newSession #composer:has(#input:not(:placeholder-shown)) { background:var(--sheet) }
         html:root body.newSession::before {
@@ -223,13 +230,14 @@
             color-mix(in srgb,var(--paper) 92%,transparent) 52%,var(--paper) 74%);
         }
         html:root body.newSession:has(#input:placeholder-shown):not(:has(
-          dialog[open],#sidebar:not([hidden]),#sourceInfo:not([hidden]),#skillInfo:not([hidden]),#suggestions:not([hidden])
+          dialog[open],#sidebar:not([hidden]),#activeTags:not([hidden]),#suggestions:not([hidden])
         ))::before { opacity:0 }
       }
       @media(prefers-reduced-transparency:reduce) {
         html:root:has(body.newSession) { background:var(--paper) }
         html:root .newSession #scope { background:var(--sunken);-webkit-backdrop-filter:none;backdrop-filter:none }
         html:root .newSession #composer { background:var(--sheet);-webkit-backdrop-filter:none;backdrop-filter:none }
+        html:root .newSession #skillSuggestions { background:var(--sheet);-webkit-backdrop-filter:none;backdrop-filter:none }
       }
       @media(prefers-reduced-motion:no-preference) {
         html:root body.newSession::before { transition:opacity .16s cubic-bezier(.2,0,0,1) }
@@ -637,20 +645,15 @@
           </section>
         </article>
         <article data-group="Agent 工作台" id="guideAgent" hidden>
-          <h1 tabindex="-1">用 Longe Agent 起草文档</h1>
-          <p>打开预装的工作台，先写草稿。选定项目材料后，左栏会按项目收纳会话。点项目旁的「＋」可开新会话，每次都要重新确认可用材料。</p>
+          <h1 tabindex="-1">使用 Longe Agent 工作台</h1>
+          <p>打开预装的工作台即可直接对话、分析并编辑项目文件，无需额外安装文档编辑组件。关联项目目录后，左栏按项目收纳会话；输入框旁可切换执行者（Longe Agent / 六辔 Agent）、模型与访问权限。</p>
           <section>
-            <h2>选好材料，交代任务</h2>
-            <p>例如，发布流程写着「审核通过后稍等片刻」，同一目录还有一份过期通知。先选模型，再选现行流程和发布规范。核对发送范围后，请 Agent 起草一份发布说明。</p>
+            <h2>添加文件与切换权限</h2>
+            <p>点输入框左下角「＋」直接选择本机图片或文本文件，也支持拖拽与粘贴；输入「@」可引用项目文件或同项目对话，输入「/」可随时调用语义化软件设计技能与指令。新会话默认使用「默认权限」（查找和读取放行，写文件和跑命令由你批准），可随时切到计划模式、允许编辑或完全访问。</p>
           </section>
           <section>
-            <h2>从草稿查回依据</h2>
-            <p>规范要求审核通过后至少等待 10 分钟。10:00 审核通过的文稿，最早可在 10:10 发布。对照引用的原文，确认这 10 分钟来自现行规范。如果材料缺失或相互矛盾，先补充依据。</p>
-          </section>
-          <section>
-            <h2>核对改动和回执</h2>
-            <p>先看目标文件与逐处改动。一次批准只适用于眼前这份预览。预览后原文有变动，就重新比较。写入后查回执，确认保存的是哪份文件。</p>
-            <p>如果中途断开，重开会话先查原操作的结果。结果还不明确时，避免再次写入。换模型时，重新选择交接内容并确认发往何处。</p>
+            <h2>核对改动与上下文</h2>
+            <p>需要批准的写入或命令会展示改动前后对照与命令全文，每次批准仅对眼前这次生效。右下角环形容量指示器展示上下文占比，点开即可查看用量并整理上下文。换模型时会自动带上当前会话的可见历史。</p>
           </section>
         </article>
         <nav id="helpPager" aria-label="相邻章节"></nav>

@@ -66,6 +66,12 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
     await page.waitForFunction(expected => document.activeElement.id === expected,id)
     assert.equal(await target.evaluate(el => el === document.activeElement && !el.closest('[inert]')),true,id)
   }
+  // D-37. Tutorials are hidden by default; enable 显示教程 before offline help-lesson checks.
+  await page.locator('#arrange').click()
+  assert.equal(await page.locator('#showTutorial').isChecked(),false)
+  await page.locator('#showTutorial').check()
+  await page.locator('#preferenceStatus').filter({hasText:'已显示教程'}).waitFor()
+  await page.keyboard.press('Escape')
   // Exercise the controller's explicit trigger and invalid inputs separately from the shipped UI below.
   const detail = await reader.evaluateHandle(async el => (await import('/help-detail/index.js')).mountHelpDetail(el))
   const open = (topic,gap) => detail.evaluate((api,[name,minutes]) => api.open(name,undefined,minutes),[topic,gap])

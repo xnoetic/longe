@@ -24,6 +24,9 @@ const glyphs={
   trace:'M4 6h7m3 0h5M7 12h10m-5 6h8M3 18h4',
   design:'M4 6h10M4 12h7M4 18h10M17 9l3 3-3 3',
   reins:'M4 6h6m4 0h6M4 12h16M4 18h6m4 0h6',
+  plan:'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v0a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2zm0 7h6m-6 4h4',
+  alert:'M10.3 4.3 2.5 17.7A2 2 0 0 0 4.2 20.7h15.6a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0zM12 9v4m0 3.5v.1',
+  sparkle:'M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7z',
   check:'m4 12 5 5L20 6',wrap:'M3 6h18M3 12h14a3 3 0 0 1 0 6h-6m2-3-3 3 3 3M3 18h3'
 }
 function symbol(name){
@@ -35,6 +38,20 @@ function symbol(name){
   path.setAttribute('d',glyphs[name])
   svg.append(path)
   return svg
+}
+// D-37. Click on the backdrop outside any modal dialog closes it (drag-safe).
+function backdropClose(dialog,onClose){
+  let armed=false
+  const outside=e=>{
+    if(e.target!==dialog)return false
+    const r=dialog.getBoundingClientRect()
+    return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom
+  }
+  dialog.addEventListener('pointerdown',e=>{armed=e.button===0&&outside(e)})
+  dialog.addEventListener('click',e=>{
+    if(armed&&outside(e)){armed=false;onClose()}
+    else armed=false
+  })
 }
 // D-33. No native check box: the button carries the role, and reads and writes like the input did.
 function checkbox(item){

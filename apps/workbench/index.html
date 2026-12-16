@@ -40,7 +40,6 @@ SOFTWARE.
   <h1><b id="title">新会话</b><span id="project"></span></h1>
   <button id="backToWork" hidden>返回工作</button>
   <button id="tutorial" aria-haspopup="dialog" aria-controls="switcher" aria-expanded="false" hidden><i data-icon="book"></i>教程</button>
-  <button id="editor" aria-label="编辑能力" title="编辑能力"><i data-icon="edit"></i></button>
   <button id="sessionDetails" aria-label="会话详情" title="会话详情" aria-controls="sidebar" aria-expanded="false"><i data-icon="panel"></i></button>
   <button id="more" aria-label="更多操作" title="更多操作" aria-haspopup="menu"><i data-icon="more"></i></button>
 </header>
@@ -99,36 +98,35 @@ SOFTWARE.
       <div id="entry" hidden>
         <div class="row" id="scope">
           <button id="chooseProject" aria-label="选择项目" aria-haspopup="menu"><i data-icon="folder"></i><span id="projectLabel">对话</span><i data-icon="down"></i></button>
-          <button id="agent" title="查看 Longe Agent 详情"><i data-icon="agent"></i>Longe Agent</button>
+          <button id="agent" aria-label="切换执行者" aria-haspopup="menu" title="切换执行者"><i data-icon="agent"></i><span id="agentLabel">Longe Agent</span><i data-icon="down"></i></button>
         </div>
         <div id="composer">
-          <div id="sourceInfo" hidden></div>
-          <div id="skillInfo" hidden><div id="skillLines"></div><button id="clearSkill" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
-          <div id="methodInfo" hidden><div id="methodLines"></div><button id="clearMethod" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></div>
+          <div id="activeTags" hidden>
+            <span id="skillChip" class="skillChip" hidden><i data-icon="sparkle"></i><span id="skillName"></span><button id="clearSkill" type="button" aria-label="改回普通对话" title="改回普通对话"><i data-icon="close"></i></button></span>
+          </div>
           <div id="fileRail" role="group" aria-label="待发送附件" hidden></div>
           <p id="fileNote" role="status" hidden>当前模型不支持图片，请换用支持图片的模型或移除图片。</p>
-          <textarea id="input" spellcheck="false" rows="2" maxlength="32000" aria-label="任务内容" placeholder="描述你想要完成的任务，/ 调用指令，@ 文件或对话"></textarea>
+          <textarea id="input" spellcheck="false" rows="2" maxlength="32000" aria-label="任务内容" placeholder="描述你想要完成的任务，/ 调用技能或指令，@ 文件或对话"></textarea>
           <div id="suggestions" role="listbox" aria-label="可用操作" hidden></div>
           <div id="dropHint" hidden><b></b><small>最多 10 个，图片 20 MB 以内，文本 256 KB 以内</small></div>
           <input type="file" id="pickFiles" aria-label="选择图片或文件" multiple hidden>
           <div class="row" id="buttons">
-            <button id="add" aria-haspopup="menu" aria-label="添加文件或调用指令" title="添加文件或调用指令"><i data-icon="plus"></i></button>
-            <button id="materials" title="选择材料" aria-label="选择材料"><i data-icon="paperclip"></i></button>
-            <button id="design" aria-haspopup="dialog" aria-pressed="false" aria-label="语义设计" title="选择语义设计动作"><i data-icon="design"></i><span>语义设计</span></button>
-            <button id="liupei" aria-haspopup="dialog" aria-pressed="false" aria-label="六辔" title="选择六辔规则内核"><i data-icon="reins"></i><span>六辔</span></button>
-            <button id="permissions" aria-label="访问模式" aria-haspopup="menu"><i data-icon="shield"></i><span id="mode">仅可查看</span><i data-icon="down"></i></button>
-            <span id="writeLabel" class="row" hidden><button id="write" role="checkbox" aria-checked="false"><span class="box"><i data-icon="check"></i></span>起草文档</button></span>
-            <button id="model" aria-haspopup="dialog" aria-label="选择模型" title="选择这段会话使用的模型"><span id="label"></span><small id="effort" hidden></small><i data-icon="down"></i></button>
-            <button class="primary" id="send" aria-label="发送消息" title="发送消息 (Enter)" disabled><i data-icon="send"></i></button>
-            <button id="stop" title="停止生成 (Esc Esc)" aria-label="停止生成"><i data-icon="stop"></i></button>
+            <div class="row toolsLeft">
+              <button id="add" aria-haspopup="menu" aria-label="添加文件或调用指令" title="添加文件或调用指令"><i data-icon="plus"></i></button>
+              <button id="permissions" aria-label="访问权限" aria-haspopup="dialog" title="访问权限"><i data-icon="shield"></i><span id="mode">默认权限</span><i data-icon="down"></i></button>
+              <span id="agentSlot" class="row" hidden></span>
+            </div>
+            <div class="row toolsRight">
+              <button id="contextRing" aria-label="上下文容量" aria-haspopup="dialog" aria-expanded="false" title="查看上下文与整理" hidden><svg class="ctxRing" viewBox="0 0 20 20" aria-hidden="true"><circle class="ctxTrack" cx="10" cy="10" r="7.5"/><circle class="ctxArc" cx="10" cy="10" r="7.5"/></svg><span id="contextPct"></span></button>
+              <button id="model" aria-haspopup="dialog" aria-label="选择模型" title="选择这段会话使用的模型"><span id="label"></span><small id="effort" hidden></small><i data-icon="down"></i></button>
+              <button class="primary" id="send" aria-label="发送消息" title="发送消息 (Enter)" disabled><i data-icon="send"></i></button>
+              <button id="stop" title="停止生成 (Esc Esc)" aria-label="停止生成"><i data-icon="stop"></i></button>
+            </div>
           </div>
         </div>
+        <section id="skillSuggestions" aria-label="推荐技能" hidden></section>
         <div class="row" id="foot">
           <span id="phase" role="status"></span><span id="draft"></span>
-          <button id="roundStats" title="查看轨迹" hidden></button>
-          <button id="usageStats" title="查看会话用量" hidden></button>
-          <button id="contextStats" title="查看上下文" hidden></button>
-          <button id="compact" hidden>整理上下文</button>
         </div>
       </div>
     </section>
@@ -148,18 +146,9 @@ SOFTWARE.
   </aside>
 </div>
 <div id="menu" popover role="menu" aria-label="操作"></div>
+<div id="contextPanel" popover="manual" role="dialog" aria-label="上下文与用量"></div>
 <dialog id="organizer" aria-labelledby="organizerTitle"><h2 id="organizerTitle"></h2><div id="organizerContent"></div><div id="organizerActions" class="row"></div></dialog>
 <div id="toast" hidden role="status"></div>
-<dialog id="designer" aria-labelledby="designTitle">
-  <div class="row between"><h2 id="designTitle">语义设计</h2><button id="closeDesign">关闭</button></div>
-  <p>只在这次发送时使用。方法不授予读写权限，未经批准不会写入文件。</p>
-  <div id="skills" role="group" aria-labelledby="designTitle"></div>
-</dialog>
-<dialog id="methodPicker" aria-labelledby="methodTitle">
-  <div class="row between"><h2 id="methodTitle">六辔</h2><button id="closeMethods">关闭</button></div>
-  <p>只在这次发送时使用。规则内核写在执行者里，同样的依赖表得同样的结果。只读，不授予写入权限。</p>
-  <div id="methods" role="group" aria-labelledby="methodTitle"></div>
-</dialog>
 <dialog id="termCard" aria-labelledby="termName">
   <div class="row between"><h2 id="termName"></h2><button id="closeTerm">关闭</button></div>
   <p id="termPlain"></p>
@@ -174,10 +163,9 @@ SOFTWARE.
   <div class="row between"><h2 id="sessionsTitle">工作台教程</h2><button id="close">关闭</button></div>
   <div class="lesson">
     <h3>根据一条决议改写会议室规则</h3>
-    <p>在独立会话里练习选择材料、核对计划和批准写入。本机脚本只处理练习，不调用在线模型。</p>
+    <p>在独立会话里自动准备好本机练习材料，体验项目分析与对话。本机脚本只处理练习，不调用在线模型。</p>
     <div class="lessonActions">
       <button class="primary" id="sample">开始练习</button>
-      <button class="outline" id="practiceBlank">自选练习材料</button>
     </div>
   </div>
   <div id="sessions"></div>

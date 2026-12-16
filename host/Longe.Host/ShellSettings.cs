@@ -16,7 +16,7 @@ internal sealed class ShellSettings(string home)
         lock (gate)
         {
             var info=new FileInfo(Path.Combine(home,Name));
-            if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName)) return new(true,0);
+            if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName)) return new(false,0);
             var value=DevelopmentProfile.Load<ShellPreferences>(home,Name,1024);
             if (value.Revision is <1 or >=9007199254740991L) throw new HostError("READ_ONLY");
             return value;

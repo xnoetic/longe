@@ -26,11 +26,18 @@ internal sealed record MethodFact(string Kernel,string Version,string Route,stri
 internal static class DependencyKernel
 {
     internal const string Id="liuyao_graph", Version="1", Label="依赖两面";
+    internal const string InlineGraphId="00000000000000000000000000000001";
     internal const string Translation="依赖分析的转译，未起卦、未装爻，不计作六爻。";
     internal static readonly MethodStamp Stamp=new(Id,Version);
 
     private static readonly Regex Block=new(@"(?ms)^```liupei-graph[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
         RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+    internal static bool HasBlock(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        try { return Block.IsMatch(text); }
+        catch (RegexMatchTimeoutException) { return false; }
+    }
     private static readonly Regex Key=new(@"^[A-Za-z0-9_-]{1,32}$",RegexOptions.CultureInvariant);
     private static readonly string[] Effects=["helps","hinders","unknown"], States=["effective","ineffective","unknown"];
 

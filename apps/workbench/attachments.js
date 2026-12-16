@@ -321,7 +321,7 @@ function showDrop(on){
 function initFiles(){
   click('closeViewer',()=>$('viewer').close())
   $('viewer').onclose=()=>$('viewerBody').replaceChildren()
-  $('viewer').onclick=e=>{if(e.target===$('viewer'))$('viewer').close()}
+  backdropClose($('viewer'),()=>$('viewer').close())
   click('viewerScale',()=>{$('viewerScale').textContent=$('viewerBody').classList.toggle('actual')?'适合窗口':'实际大小'})
   $('pickFiles').onchange=e=>{
     const files=[...e.target.files]

@@ -1,20 +1,26 @@
-// S-40 to S-43, R-22. How far the agent may go in the project, and what each call did.
-// The page only shows the mode and the results. The Host's own page changes or approves them.
-const modeNames={read:'只读',ask:'逐次批准',full:'完全访问'}
+// S-40 to S-43, R-22, D-37. Cindy-style 4-tier permissions.
+// The page only shows the current mode and tool results; the Host picker commits changes.
+const modeNames={plan:'计划模式',read:'计划模式',ask:'默认权限',acceptEdits:'允许编辑',full:'完全访问'}
+const modeIcons={plan:'plan',read:'plan',ask:'shield',acceptEdits:'edit',full:'alert'}
 const openedCalls=new Set(),callOutputs=new Map()
 const projectIcons={find_files:'search',search_text:'search',read_file:'file',write_file:'edit',edit_file:'edit',run_command:'terminal'}
 const isProjectTool=name=>Object.hasOwn(projectIcons,name)
-function modeText(){
-  if(state?.canWrite&&$('write').checked)return '逐次批准'
-  if(!state?.access)return '仅可查看'
-  return state.folder?modeNames[state.access]:'重选文件夹'
+function currentMode(){
+  const raw=state?.access
+  if(!raw)return 'ask'
+  return raw==='read'?'plan':raw
 }
+function modeText(){return modeNames[currentMode()]||'默认权限'}
 function renderMode(){
-  const text=modeText(),b=$('permissions')
+  const mode=currentMode(),text=modeText(),b=$('permissions')
   $('mode').textContent=text
-  b.dataset.access=state?.access&&state.folder&&!$('write').checked?state.access:''
-  b.setAttribute('aria-label','访问模式，当前'+text)
-  b.title=b.dataset.access==='full'?'执行者可直接修改文件和运行命令':state?.access&&!state.folder?'重启后需要重新选择项目文件夹':'访问模式'
+  b.dataset.access=mode
+  const stale=!!(state?.bound&&!state?.folder)
+  b.dataset.staleFolder=stale?'true':''
+  const first=b.firstElementChild,want=modeIcons[mode]||'shield'
+  if(first?.dataset?.glyph!==want)first.replaceWith(symbol(want))
+  b.setAttribute('aria-label','访问权限，当前'+text)
+  b.title=mode==='full'?'执行者可直接修改文件和运行命令':stale?'重启后需要重新选择项目文件夹':'访问权限'
 }
 // Outputs live only in this run of the agent. A missing one is said to be missing.
 async function loadOutput(row,box){

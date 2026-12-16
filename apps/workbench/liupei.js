@@ -1,8 +1,14 @@
-// F-9. 六辔 in the workbench. R-18 the choice is per request and grants nothing; R-20 a term is shown
-// only beside a step that changed the next action. Effects follow prototypes/liupei.
+// F-9, D-37. 六辔 Agent & term cards in the workbench. R-18/R-20: terms appear only beside steps
+// that changed the next action. Agent selection switches between Longe Agent and 六辔 Agent.
 const methodKernels=[{id:'liuyao_graph',label:'依赖两面',version:'1',
-  description:'按所选依赖表找出帮它成和压着它的因素，以及两面都起作用的因素。只读，不写文件。'}]
-let method=null
+  description:'按依赖表找出帮它成和压着它的因素，以及两面都起作用的因素。只读，不写文件。'}]
+const agentCatalog=[
+  {id:'longe',label:'Longe Agent',icon:'agent',subtitle:'通用工作台执行者，按权限读写项目并审批命令'},
+  {id:'liupei',label:'六辔 Agent',icon:'reins',subtitle:'LiuPei Agent · 依赖两面分析与对话引导'}
+]
+let preferredAgent='longe'
+const activeAgentId=()=>state?.agent||preferredAgent||'longe'
+const activeAgent=()=>agentCatalog.find(a=>a.id===activeAgentId())||agentCatalog[0]
 
 // T-33 to T-39 and the term table of the glossary. Plain words, borrowed boundary, source.
 const termBook={
@@ -247,40 +253,39 @@ function renderFinding(entry,replay=false){
   if(!replay&&Date.now()-Date.parse(entry.time)<20000)shown.forEach((b,i)=>burstTerm(b,120+i*140))
 }
 
-function renderMethod(){
-  $('liupei').setAttribute('aria-pressed',String(!!method))
-  $('methodInfo').hidden=!method
-  if(!method||!state)return
-  const s=state,tables=(s.sources||[]).filter(m=>!m.instruction)
-  const lines=[node('b','六辔 · '+method.label+' 事版 '+method.version)]
-  if(tables.length)lines.push(node('span','依赖表　'+tables.map(m=>m.name).join('、')))
-  else lines.push(node('span','先在「材料」里选一份依赖表','need'))
-  lines.push(node('span','能力　只读，不写文件'),node('span','模式　'+skillMode(s)))
-  $('methodLines').replaceChildren(...lines)
+function renderAgent(){
+  const current=activeAgent(),b=$('agent')
+  if(!b)return
+  $('agentLabel').textContent=current.label
+  b.dataset.agent=current.id
+  const first=b.firstElementChild
+  if(first?.dataset?.glyph!==current.icon)first.replaceWith(symbol(current.icon))
+  b.setAttribute('aria-label','执行者，当前 '+current.label)
+  b.title='切换执行者（当前：'+current.label+'）'
 }
-function pickMethod(next){
-  method=next
-  if(next&&skill){skill=null;renderSkill()}
-  renderMethod()
-  actions()
+async function selectAgent(nextId){
+  if(aborted||sending||opening||pending)return
+  if(nextId===activeAgentId())return
+  preferredAgent=nextId
+  if(session){
+    await editSession('agent',{text:nextId})
+  }else if(state){
+    state.agent=nextId
+    renderAgent()
+    updatePlaceholder()
+    renderPanel()
+    actions()
+  }
+  input.focus({preventScroll:true})
 }
-async function methodPicker(){
-  const selected=session
-  if(aborted||$('liupei').disabled||$('methodPicker').open)return
-  const options=[{label:'普通对话',description:'不使用六辔，按原要求直接回答。'},...methodKernels]
-  $('methods').replaceChildren(...options.map(item=>{
-    const b=node('button',item.label+(item.version?' · 事版 '+item.version:''))
-    b.type='button'
-    b.setAttribute('aria-pressed',String(item.id?method?.id===item.id:!method))
-    b.append(node('small',item.description))
-    b.onclick=()=>{
-      $('methodPicker').close()
-      if(aborted||session!==selected||$('liupei').disabled)return
-      pickMethod(item.id?item:null)
-      input.focus({preventScroll:true})
-    }
-    return b
-  }))
-  $('methodPicker').showModal()
-  $('methods').querySelector('[aria-pressed=true]')?.focus()
+function agentMenu(){
+  if(!state||state.readOnly||state.busy)return
+  const current=activeAgentId()
+  pop($('agent'),agentCatalog.map(item=>({
+    label:item.label,
+    subtitle:item.subtitle,
+    icon:item.icon,
+    selected:item.id===current,
+    action:()=>selectAgent(item.id)
+  })))
 }

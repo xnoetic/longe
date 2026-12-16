@@ -188,23 +188,38 @@ function updatePosition(){
   jump.querySelector('[aria-current]')?.removeAttribute('aria-current')
   current.setAttribute('aria-current','step')
 }
-function stats(){
+const CTX_CIRCUMFERENCE=2*Math.PI*7.5
+function contextMetrics(){
   const {turns,totals,latest}=traceModel
-  const has=!!turns.length
-  const a=$('roundStats'),b=$('usageStats'),c=$('contextStats')
-  a.hidden=!has;b.hidden=!totals.requests
-  $('compact').hidden=!has
-  a.textContent=turns.length+' 轮 '+traceModel.stats.steps+' 步'
-  const last=latest
-  if(last&&!last.local&&last.usage.output&&last.timing?.firstTextMs!=null&&last.ms>last.timing.firstTextMs)
-    a.textContent+=' · '+Math.round(last.usage.output*1000/(last.ms-last.timing.firstTextMs))+' tok/s'
-  b.textContent=usageLabel(totals)+(totals.cached&&totals.input?' · 缓存命中 '+Math.round(totals.cached/totals.input*100)+'%':'')
-  const option=last?.options
-  const used=last?.local?option?.estimatedInput:last?.usage?.input
-  c.hidden=!option?.capacity||used==null
-  if(!c.hidden){
-    const pc=Math.min(100,Math.round(100*used/option.capacity))
-    c.textContent='上下文 '+pc+'%'
-    c.title='上次请求 · '+used+' / '+option.capacity+(last.local?' 字节':' token')
+  const has=!!(state?.hasTurns||turns.length)
+  const option=latest?.options
+  const used=latest?.local?option?.estimatedInput:latest?.usage?.input
+  const cap=option?.capacity||state?.capacity||0
+  const unit=latest?(latest.local?'字节':'token'):(state?.external?'token':'字节')
+  const pct=cap&&used!=null?Math.min(100,Math.round(100*used/cap)):null
+  const level=pct==null?'idle':pct>=90?'danger':pct>=70?'warn':'ok'
+  const speed=latest&&!latest.local&&latest.usage?.output&&latest.timing?.firstTextMs!=null&&latest.ms>latest.timing.firstTextMs
+    ?Math.round(latest.usage.output*1000/(latest.ms-latest.timing.firstTextMs)):null
+  const cacheRate=totals.cached&&totals.input?Math.round(totals.cached/totals.input*100):null
+  return {has,turns,totals,latest,used,cap,unit,pct,level,speed,cacheRate}
+}
+function renderContextRing(){
+  const ring=$('contextRing')
+  if(!ring)return
+  const m=contextMetrics()
+  ring.hidden=!m.has
+  if(!m.has){closeContextPanel();return}
+  ring.dataset.level=m.level
+  const arc=ring.querySelector('.ctxArc')
+  if(arc){
+    arc.style.strokeDasharray=CTX_CIRCUMFERENCE.toFixed(2)
+    const shown=m.pct==null?0:m.pct===0?0:Math.max(4,m.pct)
+    arc.style.strokeDashoffset=(CTX_CIRCUMFERENCE*(1-shown/100)).toFixed(2)
   }
+  const pctEl=$('contextPct')
+  pctEl.textContent=m.pct!=null?m.pct+'%':''
+  pctEl.hidden=m.pct==null
+  ring.title=m.pct!=null?'上下文已用 '+m.pct+'%（'+m.used.toLocaleString()+' / '+m.cap.toLocaleString()+' '+m.unit+'），点击查看或整理':'查看上下文与整理'
+  ring.setAttribute('aria-label',m.pct!=null?'上下文已用 '+m.pct+'%，查看或整理':'查看上下文与整理')
+  if($('contextPanel')?.matches(':popover-open'))renderContextPanel()
 }

@@ -33,14 +33,17 @@ public sealed partial class AgentDesk
         var s=log.Read(input.Session);
         Fresh(s,input.Expected);
         Idle(s);
-        if (!projectTools || s.Tutorial || s.Workspace.Length==0 || !Enum.IsDefined(input.Mode)) throw new DeskError("DENIED");
+        if (!projectTools || !Enum.IsDefined(input.Mode)) throw new DeskError("DENIED");
         if (input.Mode==s.Mode) return new {s.Seq};
         var view=View(s);
         var (code,label)=input.Mode switch
         {
-            AccessMode.Read=>("read","只读"), AccessMode.Ask=>("ask","逐次批准"), _=>("full","完全访问")
+            AccessMode.Plan=>("plan","计划模式"),
+            AccessMode.Ask=>("ask","默认权限"),
+            AccessMode.AcceptEdits=>("acceptEdits","允许编辑"),
+            _=>("full","完全访问")
         };
-        log.Append(s,new Note("access","访问模式改为"+label,Code:code));
+        log.Append(s,new Note("access","访问权限改为"+label,Code:code));
         // A request prepared under the old mode is stale.
         view.Grant=view.Grant with {Revision=Wire.Id()};
         return new {s.Seq};
@@ -50,7 +53,7 @@ public sealed partial class AgentDesk
     {
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial) return null;
-        var tools=new ProjectTools(known.Root,s.Workspace,readOnly ? AccessMode.Read : s.Mode,
+        var tools=new ProjectTools(known.Root,s.Workspace,readOnly ? AccessMode.Plan : s.Mode,
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray());
         try { tools.Check(); }
@@ -131,7 +134,7 @@ public sealed partial class AgentDesk
             action=project.Prepare(call);
         }
         catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException) { return (ProjectTools.Refused(e),false); }
-        var asked=project.Mode==AccessMode.Ask;
+        var asked=project.Mode==AccessMode.Ask || (project.Mode==AccessMode.AcceptEdits && call.Name==ProjectTools.Run);
         if (asked)
         {
             Decision decision;

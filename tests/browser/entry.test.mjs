@@ -1760,6 +1760,12 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
     await settled(page)
     await page.screenshot({path:join(report,'help-'+name+'.png')})
   }
+  // D-37. Tutorials are hidden by default; turn on 显示教程 to exercise the interactive lesson inside Help.
+  await page.locator('#arrange').click()
+  assert.equal(await page.locator('#showTutorial').isChecked(),false)
+  await page.locator('#showTutorial').check()
+  await page.locator('#preferenceStatus').filter({hasText:'已显示教程'}).waitFor()
+  await page.keyboard.press('Escape')
   const request = r => requests.push(r.method() + ' ' + new URL(r.url()).pathname)
   page.on('request',request)
   await context.setOffline(true)

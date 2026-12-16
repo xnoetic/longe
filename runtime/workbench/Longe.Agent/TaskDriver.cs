@@ -25,7 +25,8 @@ public sealed partial class AgentDesk
 
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
-        SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null,AttachmentStamp[]? files=null)
+        SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null,AttachmentStamp[]? files=null,
+        IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -37,6 +38,7 @@ public sealed partial class AgentDesk
         internal RuntimeCapabilitySnapshot Snapshot=snapshot;
         internal readonly string Question=question;
         internal readonly LineFile[]? Files=files is {Length:>0} ? files.Select(f=>new LineFile(f)).ToArray() : null;
+        internal readonly IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? GraphInputs=graphInputs;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
@@ -60,10 +62,13 @@ public sealed partial class AgentDesk
         private bool UsesDialogue=>Model.Profile.Dialogue &&
             Snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         private ProjectTools? ActiveProject=>UsesDialogue ? Project : null;
+        private SourceStamp[] ExtraGraphStamps=>GraphInputs is {Count:>0} ? GraphInputs.Values.Select(v=>v.Stamp).ToArray() : [];
+        private SourceStamp[] TurnSources=>Method!=null && ExtraGraphStamps.Length>0 ? ExtraGraphStamps :
+            [..Grant.Materials.Select(m=>m.Source),..ExtraGraphStamps];
         internal Turn NextTurn(Line[]? overrideMessages=null)=>new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject)),..(overrideMessages ?? Messages.ToArray())],
-            Grant.Materials.Select(m=>m.Source).ToArray(),Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject),Skill==null ? null : Contracts.Use(Skill),Method);
+            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps)),..(overrideMessages ?? Messages.ToArray())],
+            TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0),Skill==null ? null : Contracts.Use(Skill),Method);
     }
 
     private const int MaxSteps=8,MaxRounds=40;
@@ -600,12 +605,14 @@ public sealed partial class AgentDesk
         }
         // Run independent reads concurrently. Never let completion order reassign a correlation.
         var token=job.Cancel.Token;
-        var tasks=calls.Select(call=>Task.Run(()=>
+        var tasks=calls.Select(call=>Task.Run<(SourceStamp Source,Material? Item,MethodFact? Fact)>(()=>
         {
             token.ThrowIfCancellationRequested();
+            if (call.Graph && job.GraphInputs!=null && job.GraphInputs.TryGetValue(call.Id,out var extra))
+                return (extra.Stamp,null,DependencyKernel.Run(extra.Stamp.Id,extra.Text));
             var item=job.Grant.Read(call.Id);
             // R-19. The kernel runs on the authorized text only after the same read check.
-            return (Item:item,Fact:call.Graph ? DependencyKernel.Run(item.Source.Id,item.Text) : null);
+            return (item.Source,item,call.Graph ? DependencyKernel.Run(item.Source.Id,item.Text) : null);
         },token)).ToArray();
         try { await Task.WhenAll(tasks).ConfigureAwait(false); }
         finally
@@ -628,22 +635,22 @@ public sealed partial class AgentDesk
                 for (int i=0;i<calls.Length;i++)
                 {
                     if (!tasks[i].IsCompletedSuccessfully) continue;
-                    var (item,fact)=tasks[i].Result;
+                    var (source,item,fact)=tasks[i].Result;
                     var call=calls[i];
-                    if (item.Source.Id!=call.Id || !job.PendingTools.Contains(call.Key))
+                    if (source.Id!=call.Id || !job.PendingTools.Contains(call.Key))
                         throw new DeskError("CALL_MISMATCH");
                     if (fact!=null)
                     {
                         // R-20. The journal keeps the kernel's conclusion, never the table's evidence text.
-                        log.Append(job.Session,new Note("toolResult","依赖两面 "+item.Source.Name+" · "+Contracts.Route(fact),
-                            job.Id,Sources:[item.Source],Step:call.Key,Finding:fact,Generation:binding.Generation));
+                        log.Append(job.Session,new Note("toolResult","依赖两面 "+source.Name+" · "+Contracts.Route(fact),
+                            job.Id,Sources:[source],Step:call.Key,Finding:fact,Generation:binding.Generation));
                         job.PendingTools.Remove(call.Key);
                         if (!stoppingOnly) job.Messages.Add(new("tool",Wire.Text(fact),Correlation:call.Call.Id));
                         continue;
                     }
-                    var (inlineText,artifact,truncated)=artifacts.Materialize(job.Session,job.Grant,item,
+                    var (inlineText,artifact,truncated)=artifacts.Materialize(job.Session,job.Grant,item!,
                         job.Snapshot.MaxInput,inlineToolOutputBytes,inlineToolOutputLines);
-                    var stamp=truncated ? item.Source with { Truncated=true } : item.Source;
+                    var stamp=truncated ? source with { Truncated=true } : source;
                     var data=new ReadResult(stamp,inlineText);
                     log.Append(job.Session,new Note("toolResult","已读取 "+data.Source.Name,job.Id,
                         Sources:[data.Source],Step:call.Key,Generation:binding.Generation,

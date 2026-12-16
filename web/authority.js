@@ -1,11 +1,17 @@
 import { showFile } from './files.js'
 
-// W03, W06, W07, W09. Trusted controls live in the Host document. The sandbox can
+// W03, W06, W07, W09, D-37. Trusted controls live in the Host document. The sandbox can
 // request a view by name, never supply its wording, checkboxes, credential or decision.
-import { closePopup, entry, node, picker, toggle } from './controls.js'
+import { backdropClose, closePopup, entry, icon, node, picker, toggle } from './controls.js'
 import { centre, choose } from './models.js'
 const sessions=new WeakMap()
-const accessNames={read:'只读',ask:'逐次批准',full:'完全访问'}
+const accessOptions=[
+  {id:'plan',label:'计划模式',icon:'plan',description:'只读分析和制定计划，不修改文件、不运行命令。'},
+  {id:'ask',label:'默认权限',icon:'shield',description:'查找和读取直接放行，写文件和运行命令由你批准。'},
+  {id:'acceptEdits',label:'允许编辑',icon:'edit',description:'项目内读写文件直接放行，运行命令由你批准。'},
+  {id:'full',label:'完全访问',icon:'alert',danger:true,description:'常规操作直接放行，可访问项目外文件并运行命令。'}
+]
+const accessNames=Object.fromEntries(accessOptions.map(o=>[o.id,o.label]))
 const errors={
   STALE:'内容或权限已变化。请关闭后重新核对。', BUSY:'当前任务尚未结束。请先停止任务。',
   NO_ROUTE:'请核对目的地并明确确认外发范围。',
@@ -75,10 +81,138 @@ export async function present(request) {
     next=null
     const result=view==='model'?await choose({call,explain,register,session,anchor,focus}):
       view==='models'?await centre({call,explain,register,focus,metered:session?()=>{next={view:'connection'}}:null}):
+      view==='access'?await chooseAccess({call,explain,register,session,anchor,snapshot:request.snapshot}):
       await show({...request,view})
     next??=result?.view?result:null
     if(!next)return result
   }
+}
+
+// D-37, R-22. Cindy-style 4-tier permission popover anchored to the composer trigger.
+// The sandboxed workbench can only ask the Host to open this picker; every choice commits here.
+function chooseAccess({call,explain,register,session,anchor,snapshot}){
+  return new Promise(resolve=>{
+    const dialog=node('dialog',null,'accessPicker')
+    dialog.setAttribute('aria-label','访问权限')
+    const problem=node('p',null,'apProblem')
+    problem.setAttribute('role','alert')
+    problem.hidden=true
+    const list=node('div',null,'apList')
+    list.setAttribute('role','listbox')
+    list.setAttribute('aria-label','访问权限')
+    list.tabIndex=-1
+    const foot=node('div',null,'apFoot')
+    foot.hidden=true
+    dialog.append(problem,list,foot)
+    let closed=false,waiting=false,state=null,rows=[],at=0
+    function close(value=false){
+      if(closed)return
+      closed=true
+      removeEventListener('resize',place)
+      closePopup()
+      register(null)
+      dialog.close()
+      dialog.remove()
+      resolve(value)
+    }
+    register(()=>close())
+    dialog.oncancel=e=>{e.preventDefault();if(!closePopup(true))close()}
+    backdropClose(dialog,()=>close())
+    document.body.append(dialog)
+    dialog.showModal()
+    function place(){
+      if(closed||!anchor)return
+      const edge=10,gap=6,w=dialog.offsetWidth||320
+      dialog.style.left=Math.max(edge,Math.min(innerWidth-w-edge,anchor.left))+'px'
+      const above=anchor.top-gap-edge,below=innerHeight-anchor.bottom-gap-edge
+      if(above>=220||above>=below){
+        dialog.style.maxHeight=Math.min(420,Math.max(200,above))+'px'
+        dialog.style.top='auto'
+        dialog.style.bottom=Math.max(edge,innerHeight-anchor.top+gap)+'px'
+      }else{
+        dialog.style.maxHeight=Math.min(420,Math.max(200,below))+'px'
+        dialog.style.top=Math.min(innerHeight-210,anchor.bottom+gap)+'px'
+        dialog.style.bottom='auto'
+      }
+    }
+    function mark(i){
+      if(!rows.length)return
+      rows[at]?.el.classList.remove('active')
+      at=(i+rows.length)%rows.length
+      rows[at].el.classList.add('active')
+      rows[at].el.focus({preventScroll:true})
+    }
+    async function select(mode){
+      if(waiting||closed||!state)return
+      const current=state.access==='read'?'plan':(state.access||'ask')
+      if(mode===current){close(true);return}
+      waiting=true
+      problem.hidden=true
+      dialog.setAttribute('aria-busy','true')
+      try{
+        await call('access',{session,expected:state.seq,mode})
+        close(true)
+      }catch(e){
+        if(!closed){problem.textContent=explain(e);problem.hidden=false}
+      }finally{waiting=false;dialog.removeAttribute('aria-busy')}
+    }
+    function render(){
+      rows=[]
+      list.replaceChildren()
+      foot.replaceChildren()
+      const current=state.access==='read'?'plan':(state.access||'ask')
+      const locked=!state.access||state.busy
+      if(locked){
+        problem.textContent=explain(state.busy?'BUSY':'DENIED')
+        problem.hidden=false
+      }
+      for(const opt of accessOptions){
+        const el=node('button',null,'apRow'+(opt.danger?' caution':''))
+        el.type='button'
+        el.setAttribute('role','option')
+        el.dataset.mode=opt.id
+        el.setAttribute('aria-selected',String(opt.id===current))
+        el.disabled=locked
+        const text=node('span',null,'apText')
+        text.append(node('strong',opt.label),node('small',opt.description))
+        el.append(icon(opt.icon),text,icon('check'))
+        const item={el,opt}
+        el.onpointermove=()=>{const i=rows.indexOf(item);if(i>=0&&i!==at&&!el.disabled){rows[at]?.el.classList.remove('active');at=i;el.classList.add('active')}}
+        el.onclick=e=>{if(e.isTrusted&&!el.disabled)select(opt.id)}
+        rows.push(item)
+        list.append(el)
+      }
+      if(state.bound&&!state.folder){
+        const fix=node('button',null)
+        fix.type='button'
+        fix.append(icon('folder'),node('span','重新选择项目文件夹…'))
+        fix.onclick=e=>{if(e.isTrusted)close({view:'project'})}
+        foot.append(fix)
+        foot.hidden=false
+      }else foot.hidden=true
+      place()
+      const currentIndex=rows.findIndex(r=>r.opt.id===current)
+      if(!locked)mark(currentIndex>=0?currentIndex:0)
+      else list.focus({preventScroll:true})
+    }
+    dialog.addEventListener('keydown',e=>{
+      if(!e.isTrusted||!rows.length)return
+      if(e.key==='ArrowDown'){e.preventDefault();mark(at+1)}
+      else if(e.key==='ArrowUp'){e.preventDefault();mark(at-1)}
+      else if(e.key==='Home'){e.preventDefault();mark(0)}
+      else if(e.key==='End'){e.preventDefault();mark(rows.length-1)}
+    })
+    addEventListener('resize',place)
+    list.append(node('p','正在读取…','uiEmpty'))
+    place()
+    snapshot().then(result=>{
+      if(closed)return
+      state=result
+      render()
+    }).catch(e=>{
+      if(!closed){list.replaceChildren();problem.textContent=explain(e);problem.hidden=false}
+    })
+  })
 }
 
 async function show({owner,view,session,task,material,call,snapshot,pageName,onDetach}) {
@@ -130,6 +264,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   sessions.set(owner,finish)
   exit.onclick=()=>finish()
   dialog.oncancel=e=>{e.preventDefault();if(e.target===dialog&&!closePopup(true))finish()}
+  backdropClose(dialog,()=>finish())
   dialog.addEventListener('keydown',e=>{
     if(e.key==='Enter' && e.target.matches('[data-confirm]'))e.preventDefault()
   })
@@ -199,31 +334,11 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       const {root:path}=await call('picker',{session})
       if(path)root.item.value=path
     })
-    // D-36, S-53, R-12. Re-selecting only accepts the original folder; a new project states the default mode upfront.
+    // D-37, S-53, R-12. Re-selecting only accepts the original folder; a new project states the default mode upfront.
     page(again?'重新选择项目文件夹':'添加项目',[again&&state.project&&info('项目',state.project),root.box,choose,again?
-      node('p','请选择这个会话原来的文件夹。选定后可以查看文件，访问模式沿用'+accessNames[state.access||'full']+'，材料和发送范围另行授权。目录已搬到别处时，请放回原处，或把它添加为新项目。'):
-      node('p','默认完全访问：你发送任务后，执行者可以直接修改文件、运行命令，不逐次询问，读到的内容会发给你选用的模型。需要时在输入框下方改为逐次批准或只读。')],
+      node('p','请选择这个会话原来的文件夹。选定后可以查看和读取文件，访问权限沿用「'+accessNames[state.access||'ask']+'」。目录已搬到别处时，请放回原处，或把它添加为新项目。'):
+      node('p','默认使用「默认权限」：项目内查找与读取直接放行，写文件和运行命令由你逐次批准。可随时在输入框左下角切换为计划模式、允许编辑或完全访问。')],
       [back(),commit(again?'使用这个文件夹':'添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
-  }
-  // R-22. The only place that changes the mode. The signed page can just ask to open it.
-  async function access(){
-    const state=await snapshot()
-    if(!state.access||state.busy)throw {code:state.busy?'BUSY':'DENIED'}
-    const about={read:'只能在项目里查找和读取，不能修改文件或运行命令。',
-      ask:'在项目里查找和读取不询问。每次写文件或运行命令都由你核对。',
-      full:'直接修改文件、运行命令，不询问，也不限于项目目录。命令以你的身份运行，没有沙箱，Longe 不能撤回已经生效的操作。'}
-    const choices=node('div',null,'ownerChoices')
-    choices.setAttribute('role','radiogroup')
-    choices.setAttribute('aria-label','访问模式')
-    for(const mode of ['read','ask','full']){
-      const box=node('label'),item=node('input'),text=node('span')
-      item.type='radio';item.name='access';item.value=mode;item.checked=mode===state.access
-      text.append(node('strong',accessNames[mode]),node('small',about[mode]))
-      box.append(item,text)
-      choices.append(box)
-    }
-    page('访问模式',[choices,node('p','只影响这个会话，从下一次发送起生效。读到的内容会发给这个会话选用的模型。')],
-      [back(),commit('使用这个模式','access',()=>({session,expected:state.seq,mode:choices.querySelector(':checked').value}))])
   }
   async function showMaterial(){
     const state=await snapshot()
@@ -496,6 +611,6 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     }
     page('OpenCode Go 计量验收',rows,actions)
   }
-  await run(({materials,editor,connection,review,publication,project,access,material:showMaterial,file:projectFile,export:exportSession})[view])
+  await run(({materials,editor,connection,review,publication,project,material:showMaterial,file:projectFile,export:exportSession})[view])
   return result
 }

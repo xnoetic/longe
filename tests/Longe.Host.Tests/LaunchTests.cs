@@ -175,12 +175,12 @@ public sealed partial class CenterScenarios
     {
         var ui=new ShellSettings(home);
         var initial=ui.Read();
-        Assert.True(initial.ShowTutorial);
-        var saved=ui.Save(initial with {ShowTutorial=false});
-        Assert.False(new ShellSettings(home).Read().ShowTutorial);
+        Assert.False(initial.ShowTutorial);
+        var saved=ui.Save(initial with {ShowTutorial=true});
+        Assert.True(new ShellSettings(home).Read().ShowTutorial);
         Assert.Equal("STALE",Assert.Throws<HostError>(()=>ui.Save(initial)).Code);
         Assert.Equal(saved,ui.Read());
-        Assert.True(ui.Save(saved with {ShowTutorial=true}).ShowTutorial);
+        Assert.False(ui.Save(saved with {ShowTutorial=false}).ShowTutorial);
     }
 
     [Fact]
