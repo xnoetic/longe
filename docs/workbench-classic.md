@@ -37,8 +37,22 @@
 | 消息附件和图片 | 通过 `+` 直接调用系统文件选择、粘贴或拖入图片和文本文件，草稿恢复后仍在。图片只发给支持图片的模型，换模型、撤回、重启或分支后只带名称。原件留在本机档案，可逐个删除内容（D-39），导出的日志只列名称、类型、大小和摘要。 | `Attachments.cs`、`apps/workbench/attachments.js` |
 | 技能、执行者、上下文与指令 | 新会话输入框下方展示语义化软件设计推荐技能，`/` 面板分组提供技能与指令。执行者选择器在「Longe Agent」与「六辔 Agent」（LiuPei Agent，D-38、D-40）间切换。输入框右下角环形容量指示器展示上下文占比与用量，点击展开详情及「整理上下文」按钮。换模型自动携带可见历史；所有弹窗点背景蒙层自动关闭。 | `apps/workbench/skills.js`、`liupei.js`、`controls.js`、`web/models.js`、`web/authority.js` |
 | 模型、访问模式、工具结果 | 沿用已确认的目的地和逐次文档批准。选目录不等于授权文件。轨迹不记录凭据或未选文件，不把读出的原始材料另存为工具日志。 | `Authority.cs`、`DocumentService.cs` |
+| 用量与额度（D-41） | 工作台左栏底部展示「用量与额度」入口与提醒/耗尽徽标，点开宿主受信弹窗查看 13 家只读适配器的窗口额度、耗尽倒计时、货币余额与告警，自动关联 5 家模型提供方并支持将未识别路由标记为 `sub2api`。凭据仅存本机安全存储。 | `runtime/workbench/Longe.Agent/Usage/`、`UsageRoutes.cs`、`web/usage.js`、`web/usage.css` |
 
 旧版完整产品另有自动化、持续目标、项目看板采集配方、插件调试、账号服务、远征模式等。此处没有接入这些系统，也没有永久删除或整包 ZIP 导出。旧开发签名的历史可从应用管理单独导出，不能跨发布者自动合入新会话。范围见 [D-27 至 D-29](../semantics/decisions.md) 与[运行时对照](workbench-reference.md)。
+
+## 用量与额度与旧版的差别
+
+源码取自旧仓同一提交（`longe-legacy 7d9f6a6`）的可选插件包 `dev.longe.bundle.usage`（`src/Longe.Usage*`、`web/packages/longe/client-usage`）。规则见 [R-33](../semantics/workbench/03-rules.md)。
+
+| 旧版 | 现在 | 原因 |
+| --- | --- | --- |
+| 侧栏以独立可选包挂载并嵌一个 iframe 打开静态页 | 入口直接置于工作台左栏下方，点开宿主受信弹窗（`dialog.usageCentre`），与模型配置中心共用自定义控件和日夜令牌 | 免去双层 iframe 嵌套、对齐 [DESIGN.md](../DESIGN.md) 与宿主撤权边界，且无需重签随附应用包 |
+| 凭据通过通用 SecretStore 插件保存，冷启宿主即开始定时巡检 | 独立命名空间 `ai.longe.workbench.usage` 写入本机钥匙串/Secret Service（R-8）；只读查状态与冷启动不解锁钥匙串也不发外网请求，5 分钟巡检在首次打开或操作后惰性启动 | 遵守 R-8 凭据边界与 S-18 离线首启零外网请求约束 |
+| 前端使用原生 `<select>` / `<input type=checkbox>`、左侧 3px 色条强调与纯白卡片模板 | 全部切换为 [web/controls.js](../web/controls.js) 自定义控件、全周发丝边框 + 语义徽标、结构化骨架屏、日夜双主题（宣纸清琉 / 月夜青墨）与 `tabular-nums` 等宽数字 | 遵循 `DESIGN.md` 字体/对比度硬门禁与办事类界面规范 |
+| HTTP API 挂在独立 Web 插件路由，不校验应用代次 | 接入 Host `POST /api/usage` 与 `ServiceProtocol`（`models@1` + `X-Longe-Client: ui`），工作台停用/卸载/升级即按代次取消在途查询与巡检 | 对齐 R-1 / R-7 代次撤权与通道隔离 |
+
+保留全部 13 家只读适配器（Codex、Claude、OpenCode Go、CommandCode、Kimi Code、BigModel、z.ai、Devin、Kiro、Grok、DeepSeek、Antigravity、sub2api）、多账号管理、乐观并发版本校验、15 秒单账号刷新冷却、429 退避、5 家模型提供方自动关联以及 `sub2api` 手动路由标记。
 
 ## 终端与旧版的差别
 

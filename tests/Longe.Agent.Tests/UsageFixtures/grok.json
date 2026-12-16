@@ -1,0 +1,10 @@
+{
+  "config": {
+    "creditUsagePercent": 37.5,
+    "currentPeriod": {
+      "start": "2026-09-18T00:00:00Z",
+      "end": "2026-09-25T00:00:00Z"
+    },
+    "subscriptionTier": "SUPER_GROK"
+  }
+}

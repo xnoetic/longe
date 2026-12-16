@@ -17,7 +17,11 @@ const paths={
   shield:'M12 3 5 6v6c0 4.6 3 7.7 7 9 4-1.3 7-4.4 7-9V6Z',
   edit:'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
   alert:'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4M12 17h.01',
-  folder:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'
+  folder:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',
+  usage:'M12 14l3.5-3.5M4.6 17a9 9 0 1 1 14.8 0M5 17h14',
+  link:'M10 13a5 5 0 0 0 7.1 0l2.1-2.1a5 5 0 0 0-7.1-7.1L10.6 5.3M14 11a5 5 0 0 0-7.1 0l-2.1 2.1a5 5 0 0 0 7.1 7.1l1.5-1.5',
+  external:'M14 5h5v5M19 5l-9 9M17 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5',
+  clock:'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z'
 }
 export function icon(name){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')

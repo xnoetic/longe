@@ -5,7 +5,7 @@
     <ProjectReference Include="../Longe.Terminal/Longe.Terminal.csproj" />
     <ProjectReference Include="../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
     <EmbeddedResource Include="../../apps/development-catalog.json" LogicalName="Longe.BundledCatalog" />
-    <Content Include="../../web/authority.css;../../web/authority.js;../../web/controls.css;../../web/controls.js;../../web/models.css;../../web/models.js;../../web/files.css;../../web/files.js;../../web/highlight.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/authority.css;../../web/authority.js;../../web/controls.css;../../web/controls.js;../../web/models.css;../../web/models.js;../../web/usage.css;../../web/usage.js;../../web/files.css;../../web/files.js;../../web/highlight.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help.js;../../web/help.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help-cover.js;../../web/help-cover.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

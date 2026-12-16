@@ -12,8 +12,12 @@ namespace Longe.Agent;
 internal sealed class LinuxSecretService : IDeviceSecret
 {
     private const string Client="/usr/bin/secret-tool";
-    private const string Service="ai.longe.workbench.opencode.go";
-    private const int Limit=4096;
+    private const string DefaultService="ai.longe.workbench.opencode.go";
+    private const string DefaultLabel="Longe · OpenCode Go";
+    private const int DefaultLimit=4096;
+    private readonly string service;
+    private readonly string label;
+    private readonly int limit;
     private readonly string partition;
     private readonly string runtime;
     private readonly Func<ProcessStartInfo,byte[],Task<(int Code,byte[] Bytes,bool Silent)>> execute;
@@ -22,16 +26,20 @@ internal sealed class LinuxSecretService : IDeviceSecret
     [DllImport("libc")]
     private static extern uint geteuid();
 
-    internal LinuxSecretService(string partition)
-        : this(partition,RuntimeDirectory(),RunAsync) { }
+    internal LinuxSecretService(string partition,string serviceName=DefaultService,string itemLabel=DefaultLabel,int maxBytes=DefaultLimit)
+        : this(partition,RuntimeDirectory(),(cmd,input)=>RunAsync(cmd,input,maxBytes),serviceName,itemLabel,maxBytes) { }
 
     // The test double only receives a fixed command descriptor and synthetic bytes.
     internal LinuxSecretService(string partition,string? directory,
-        Func<ProcessStartInfo,byte[],Task<(int Code,byte[] Bytes,bool Silent)>> execute)
+        Func<ProcessStartInfo,byte[],Task<(int Code,byte[] Bytes,bool Silent)>> execute,
+        string serviceName=DefaultService,string itemLabel=DefaultLabel,int maxBytes=DefaultLimit)
     {
         if (partition.Length!=64 || !partition.All(char.IsAsciiHexDigitLower))
             throw new DeskError("KEYCHAIN");
         this.partition=partition;
+        service=serviceName;
+        label=itemLabel;
+        limit=maxBytes;
         runtime=directory ?? "";
         Available=directory!=null;
         this.execute=execute;
@@ -69,20 +77,20 @@ internal sealed class LinuxSecretService : IDeviceSecret
         start.Environment["XDG_RUNTIME_DIR"]=runtime;
         start.Environment["DBUS_SESSION_BUS_ADDRESS"]="unix:path="+runtime+"/bus";
         start.ArgumentList.Add(operation);
-        if (operation=="store") start.ArgumentList.Add("--label=Longe · OpenCode Go");
-        foreach (var arg in new[]{"service",Service,"account",partition}) start.ArgumentList.Add(arg);
+        if (operation=="store") start.ArgumentList.Add("--label="+label);
+        foreach (var arg in new[]{"service",service,"account",partition}) start.ArgumentList.Add(arg);
         return start;
     }
 
     // secret-tool emits the exact value when stdout is a pipe. Never trim extra
     // bytes, accept an unterminated partial read on error, or print stderr.
-    internal static async Task<byte[]> ReceiveAsync(Stream output,CancellationToken token)
+    internal static async Task<byte[]> ReceiveAsync(Stream output,CancellationToken token,int maxBytes=DefaultLimit)
     {
-        var buffer=new byte[Limit+1];
+        var buffer=new byte[maxBytes+1];
         try
         {
             int count=await output.ReadAtLeastAsync(buffer,buffer.Length,false,token).ConfigureAwait(false);
-            if (count>Limit) throw new DeskError("KEYCHAIN");
+            if (count>maxBytes) throw new DeskError("KEYCHAIN");
             return buffer[..count];
         }
         finally { CryptographicOperations.ZeroMemory(buffer); }
@@ -97,7 +105,7 @@ internal sealed class LinuxSecretService : IDeviceSecret
         return silent;
     }
 
-    private static async Task<(int Code,byte[] Bytes,bool Silent)> RunAsync(ProcessStartInfo command,byte[] input)
+    private static async Task<(int Code,byte[] Bytes,bool Silent)> RunAsync(ProcessStartInfo command,byte[] input,int maxBytes)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token=deadline.Token;
@@ -108,7 +116,7 @@ internal sealed class LinuxSecretService : IDeviceSecret
             var drain=SilentAsync(child.StandardError.BaseStream,token);
             if (input.Length!=0) await child.StandardInput.BaseStream.WriteAsync(input,token).ConfigureAwait(false);
             child.StandardInput.Close();
-            output=await ReceiveAsync(child.StandardOutput.BaseStream,token).ConfigureAwait(false);
+            output=await ReceiveAsync(child.StandardOutput.BaseStream,token,maxBytes).ConfigureAwait(false);
             await child.WaitForExitAsync(token).ConfigureAwait(false);
             var silent=await drain.ConfigureAwait(false);
             var result=(child.ExitCode,output,silent);
@@ -128,7 +136,7 @@ internal sealed class LinuxSecretService : IDeviceSecret
         try
         {
             if (!Available) throw new DeskError("NO_KEYCHAIN");
-            if (value!=null) DeviceKeychain.Check(value);
+            if (value!=null) DeviceKeychain.Check(value,limit);
             var result=execute(Command(operation),value ?? []).GetAwaiter().GetResult();
             output=result.Bytes;
             // secret-tool lookup exits 1 for a missing item and for a failure. Only a failure writes a diagnostic.
@@ -141,7 +149,7 @@ internal sealed class LinuxSecretService : IDeviceSecret
                 return [];
             }
             if (output.Length==0) throw new DeskError("NO_CREDENTIAL");
-            DeviceKeychain.Check(output);
+            DeviceKeychain.Check(output,limit);
             var bytes=output;
             output=null;
             return bytes; // GoClient clears this buffer after constructing the request.

@@ -44,6 +44,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly Dictionary<string,IModel> adapters;
     private readonly IConnectionSettings? settings;
     private readonly ProviderHub? providers;
+    private readonly UsageService? usage;
     private readonly SkillCatalog skills;
     // R-22. Only the bundled workbench gets project tools. The Host decides which app that is.
     private readonly bool projectTools;
@@ -69,18 +70,21 @@ public sealed partial class AgentDesk : IAsyncDisposable
             app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills) { }
     private AgentDesk(DeskBinding app,GoClient? client,ProviderHub? hub,bool useBundledSkills)
         : this(app,[new PracticeModel(),new PracticeModel(true),..client?.Models() ?? []],connections:client,
-            catalog:useBundledSkills ? SkillCatalog.Bundled : [],directory:hub,workspaceTools:useBundledSkills) { }
+            catalog:useBundledSkills ? SkillCatalog.Bundled : [],directory:hub,workspaceTools:useBundledSkills,
+            usageService:hub != null ? new UsageService(app,hub) : null) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
         IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,
         int? inlineToolBytes=null,int? inlineToolLines=null,
-        Func<Conversation,string,string,CancellationToken,Task<string>>? summarizer=null)
+        Func<Conversation,string,string,CancellationToken,Task<string>>? summarizer=null,
+        UsageService? usageService=null)
     {
         binding=app;
         time=clock ?? TimeProvider.System;
         adapters=models.ToDictionary(m=>m.Profile.Id,StringComparer.Ordinal);
         settings=connections;
         providers=directory;
+        usage=usageService;
         projectTools=workspaceTools;
         skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
         log=journal ?? new Journal(app.Store,app.Identity,time);
@@ -543,6 +547,23 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return new {s.Seq};
     }
 
+    // D-41 / R-33. Read-only provider usage queries run outside slot.Gate and sync lock; cancelled on dispose.
+    public async Task<object> UsageAsync(JsonElement input,CancellationToken token)
+    {
+        UsageService service;
+        lock (sync)
+        {
+            if (closed || usage==null) throw new DeskError("DENIED");
+            service=usage;
+        }
+        try
+        {
+            var result=await service.DispatchAsync(input,token).ConfigureAwait(false);
+            return JsonSerializer.SerializeToElement(result,UsageService.ResponseJson);
+        }
+        catch (ObjectDisposedException) { throw new DeskError("DENIED"); }
+    }
+
     public async ValueTask DisposeAsync()
     {
         Task[] tasks;
@@ -556,6 +577,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         try { await Task.WhenAll(tasks).ConfigureAwait(false); }
         finally
         {
+            if (usage!=null) await usage.DisposeAsync().ConfigureAwait(false);
             if (settings is IAsyncDisposable lifetime) await lifetime.DisposeAsync().ConfigureAwait(false);
             if (providers!=null) await providers.DisposeAsync().ConfigureAwait(false);
             lock (sync)

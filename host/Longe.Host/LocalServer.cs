@@ -148,6 +148,8 @@ internal static class LocalServer
             ("/models.js", "models.js", "text/javascript; charset=utf-8"),
             ("/controls.css", "controls.css", "text/css; charset=utf-8"),
             ("/models.css", "models.css", "text/css; charset=utf-8"),
+            ("/usage.js", "usage.js", "text/javascript; charset=utf-8"),
+            ("/usage.css", "usage.css", "text/css; charset=utf-8"),
             ("/files.js", "files.js", "text/javascript; charset=utf-8"),
             ("/files.css", "files.css", "text/css; charset=utf-8"),
             ("/highlight.js", "highlight.js", "text/javascript; charset=utf-8"),

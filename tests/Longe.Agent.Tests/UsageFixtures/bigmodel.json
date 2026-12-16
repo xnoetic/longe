@@ -1,0 +1,19 @@
+{
+  "code": 200,
+  "success": true,
+  "data": {
+    "planName": "Example Plan",
+    "limits": [
+      {
+        "type": "CREDIT_LIMIT",
+        "unit": 3,
+        "number": 5,
+        "percentage": 25,
+        "usage": 1000,
+        "currentValue": 250,
+        "remaining": 750,
+        "nextResetTime": 1790000000000
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "nextDateReset": 1790812800,
+  "usageBreakdownList": [
+    {
+      "resourceType": "CREDIT",
+      "displayName": "Credits",
+      "usageLimitWithPrecision": 1000,
+      "currentUsageWithPrecision": 250.5
+    }
+  ]
+}

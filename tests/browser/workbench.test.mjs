@@ -3826,3 +3826,269 @@ test('S-47 S-48 S-49 / grey suggestions from this device, and from a model only 
   assert.deepEqual([errors,outside],[[],[]])
   void desk
 })
+
+test('S-63 S-64 S-65 / D-41 token usage sidebar entry, modal centre, exhausted countdown, linking and revocation',
+  {timeout:120000},async t=>{
+  // Local loopback mock sub2api endpoint so zero external network requests are ever made.
+  const usageHits=[]
+  const resetIso=new Date(Date.now()+2*3600*1000+14*60*1000).toISOString()
+  const mockUsage=createServer((req,res)=>{
+    if(req.url.endsWith('/models')){
+      res.writeHead(200,{'Content-Type':'application/json'})
+      return res.end(JSON.stringify({data:[{id:'mock-model'}]}))
+    }
+    usageHits.push({url:req.url,auth:req.headers.authorization||''})
+    if(req.headers.authorization==='Bearer sk-sub2api-bad'){
+      res.writeHead(401,{'Content-Type':'application/json'})
+      return res.end(JSON.stringify({error:'invalid token'}))
+    }
+    if(req.headers.authorization==='Bearer sk-linked-gw'){
+      res.writeHead(200,{'Content-Type':'application/json'})
+      return res.end(JSON.stringify({
+        isValid:true,planName:'Linked Team',unit:'USD',balance:28.5,
+        quota:{used:18,limit:100,remaining:82,unit:'USD'},
+        subscription:{daily_used_usd:1.5,daily_limit_usd:10}
+      }))
+    }
+    res.writeHead(200,{'Content-Type':'application/json'})
+    res.end(JSON.stringify({
+      isValid:true,planName:'Team Pro',unit:'USD',balance:4.2,
+      quota:{used:36,limit:100,remaining:64,unit:'USD'},
+      subscription:{daily_usage_usd:8.5,daily_limit_usd:10,weekly_usage_usd:22,weekly_limit_usd:50},
+      rate_limits:[{window:'5h',used:20,limit:20,remaining:0,reset_at:resetIso}]
+    }))
+  })
+  await new Promise(resolve=>mockUsage.listen(0,'127.0.0.1',resolve))
+  t.after(()=>new Promise(resolve=>{mockUsage.closeAllConnections();mockUsage.close(resolve)}))
+  const mockUrl=`http://127.0.0.1:${mockUsage.address().port}`
+
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch()
+  let usageRequests=0
+  page.on('request',req=>{ if(new URL(req.url()).pathname==='/api/usage') usageRequests++ })
+  const desk=await openApp(page)
+  await checkGeometry(page,1440,900)
+
+  // Cold boot: #openUsage is visible at the bottom of #rail with >= 44px hit target, zero /api/usage traffic before click.
+  const usageBtn=page.locator('#openUsage')
+  await usageBtn.waitFor({state:'visible'})
+  assert.equal(usageRequests,0,'cold boot must not call /api/usage before user interaction')
+  assert.equal(usageHits.length,0,'cold boot must not call external/mock usage providers')
+  const hitOk=await page.evaluate(()=>{
+    const el=document.querySelector('#openUsage'),box=el.getBoundingClientRect()
+    const x=box.x+box.width/2,y=box.y+box.height/2
+    return box.width>=44&&box.height>=44&&[-21,21].every(dy=>el.contains(document.elementFromPoint(x,y+dy)))
+  })
+  assert.equal(hitOk,true,'#openUsage must provide a >=44px hit target')
+  assert.equal(await page.locator('#usageExhaustedBadge').isVisible(),false)
+  assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
+
+  // Open Usage modal: clean empty state with Model Providers cross-link.
+  const usageDlg=page.locator('dialog.usageCentre[open]')
+  await usageBtn.click()
+  await usageDlg.waitFor()
+  await usageDlg.getByText('还没有配置用量账号').waitFor()
+  await shot(page,'usage-empty')
+
+  // Cross-link to Model Providers works cleanly.
+  await button(usageDlg,'打开模型提供方').click()
+  await usageDlg.waitFor({state:'hidden'})
+  await centre(page).waitFor()
+  await button(centre(page),'关闭模型提供方').click()
+  await centre(page).waitFor({state:'hidden'})
+
+  // Reopen Usage modal and inspect vault availability.
+  await usageBtn.click()
+  await usageDlg.waitFor()
+  await usageDlg.getByText('还没有配置用量账号').waitFor()
+  const vaultMissing=await usageDlg.locator('.ucNotice').isVisible()
+  if(!vaultMissing){
+    const createdNames=[]
+    t.after(async()=>{
+      // Best-effort safety net if assertions fail before cleanup step.
+      if(!createdNames.length||page.isClosed())return
+      try{
+        if(!await usageDlg.isVisible()&&await usageBtn.isVisible())await usageBtn.click()
+        await usageDlg.getByRole('tab',{name:/账号/}).click()
+        for(const _ of createdNames){
+          const del=usageDlg.locator('.ucAcctRow button',{hasText:'删除'}).first()
+          if(await del.isVisible()){
+            await del.click()
+            await button(sheet(page),'删除账号').click()
+            await sheet(page).waitFor({state:'hidden'})
+          }
+        }
+      }catch{}
+    })
+
+    // 1. Add primary manual sub2api account (exhausted 5h window + low balance + low daily quota).
+    await button(usageDlg,'添加账号').click()
+    await sheet(page).waitFor()
+    await pick(page,sheet(page),'选择平台','sub2api')
+    await sheet(page).getByLabel('账号别名').fill('研发主网关')
+    await sheet(page).getByLabel('部署地址').fill(mockUrl)
+    await sheet(page).getByLabel('API Key').fill('sk-sub2api-ok')
+    await button(sheet(page),'保存账号').click()
+    await sheet(page).waitFor({state:'hidden'})
+    createdNames.push('研发主网关')
+
+    await usageDlg.locator('.ucExhausted').waitFor()
+    await usageDlg.getByText('Team Pro').waitFor()
+    await usageDlg.getByText('4.2 USD').waitFor()
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).getByText('额度耗尽').waitFor()
+    assert.ok(usageHits.some(h=>h.url.startsWith('/v1/usage')&&h.auth==='Bearer sk-sub2api-ok'))
+
+    // 2. Add second account with invalid key to verify auth-failure card + critical alert sorting.
+    await button(usageDlg,'添加账号').first().click()
+    await sheet(page).waitFor()
+    await pick(page,sheet(page),'选择平台','sub2api')
+    await sheet(page).getByLabel('账号别名').fill('备用网关')
+    await sheet(page).getByLabel('部署地址').fill(mockUrl)
+    await sheet(page).getByLabel('API Key').fill('sk-sub2api-bad')
+    await button(sheet(page),'保存账号').click()
+    await sheet(page).waitFor({state:'hidden'})
+    createdNames.push('备用网关')
+
+    await usageDlg.locator('.ucCard',{hasText:'备用网关'}).getByText('凭据失效').waitFor()
+
+    // Overview screenshot (Light 1440x900)
+    await shot(page,'usage-overview')
+
+    // Verify search & platform filter work.
+    await usageDlg.getByRole('searchbox').fill('备用')
+    assert.equal(await usageDlg.locator('.ucCard').count(),1)
+    await usageDlg.getByRole('searchbox').fill('')
+    assert.equal(await usageDlg.locator('.ucCard').count(),2)
+
+    // Alerts tab: critical alerts appear before warnings; "查看账号" jumps back to overview.
+    await usageDlg.getByRole('tab',{name:/提醒/}).click()
+    await usageDlg.locator('.ucAlertCard.sev-critical').first().waitFor()
+    await shot(page,'usage-alerts')
+    await usageDlg.locator('.ucAlertCard').first().getByRole('button',{name:'查看账号'}).click()
+    await usageDlg.locator('.ucCard.flash').waitFor()
+
+    // Accounts tab + edit sheet screenshot + metadata-only edit preserves cached reading.
+    await usageDlg.getByRole('tab',{name:/账号/}).click()
+    await usageDlg.locator('.ucAcctRow').first().waitFor()
+    await shot(page,'usage-accounts')
+
+    await usageDlg.locator('.ucAcctRow',{hasText:'研发主网关'}).getByRole('button',{name:'编辑'}).click()
+    await sheet(page).waitFor()
+    await shot(page,'usage-edit')
+    // Verify edit modal fits 702x587 compact desktop with pinned footer buttons fully visible.
+    await checkGeometry(page,702,587)
+    const saveBox=await button(sheet(page),'保存更改').boundingBox()
+    assert.ok(saveBox&&saveBox.y+saveBox.height<=587,'edit modal footer must stay visible at 702x587')
+    await shot(page,'usage-edit-702')
+    await checkGeometry(page,1440,900)
+    await sheet(page).getByLabel('账号别名').fill('研发主网关 · 杭州')
+    await button(sheet(page),'保存更改').click()
+    await sheet(page).waitFor({state:'hidden'})
+    await usageDlg.getByRole('tab',{name:/总览/}).click()
+    // Cached reading must survive metadata-only rename.
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).getByText('4.2 USD').waitFor()
+
+    // Dark mode screenshot (月夜青墨) — wait for theme color transitions to settle cleanly.
+    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
+    await page.locator('#theme').evaluate(el=>el.click())
+    await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
+    await page.waitForTimeout(220)
+    await shot(page,'usage-dark')
+    await page.locator('#theme').evaluate(el=>el.click())
+    await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('dark'))
+    await page.waitForTimeout(220)
+
+    // Compact 702x587 and narrow 390x844 responsive screenshots
+    await checkGeometry(page,702,587)
+    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
+    await shot(page,'usage-702')
+    await page.setViewportSize({width:390,height:844})
+    await page.waitForTimeout(180)
+    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
+    // Verify close button remains pinned on row 1 alongside the modal title at 390px.
+    const [titleBox,closeBox]=await Promise.all([
+      usageDlg.locator('#usageCentreTitle').boundingBox(),
+      usageDlg.locator('.ucCloseBtn').boundingBox()
+    ])
+    assert.ok(titleBox&&closeBox&&Math.abs(closeBox.y-titleBox.y)<24,'close button must stay on row 1 at 390px')
+    await shot(page,'usage-390')
+    await checkGeometry(page,1440,900)
+
+    // Backdrop click closes Usage modal and restores focus; left-rail shows deduplicated highest-severity badge.
+    await clickBackdrop(page,usageDlg)
+    await page.locator('#usageExhaustedBadge').waitFor({state:'visible'})
+    assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
+    assert.match(await page.locator('#usageExhaustedBadge').innerText(),/^1/)
+    assert.match(await usageBtn.getAttribute('aria-label')||'',/1 项耗尽.*4 条提醒/)
+    await shot(page,'usage-rail')
+
+    // Esc closes Usage modal and restores focus to #openUsage.
+    await usageBtn.click()
+    await usageDlg.waitFor()
+    await page.keyboard.press('Escape')
+    await usageDlg.waitFor({state:'hidden'})
+    assert.equal(await page.evaluate(()=>document.activeElement?.id),'openUsage')
+
+    // Explicit sub2api linking from Model Providers (S-64): add custom loopback route with key, link, fetch, unlink & clean up!
+    await desk.locator('#model').click()
+    await button(models(page),'添加模型提供方').or(button(models(page),'管理模型提供方')).click()
+    const mc=centre(page)
+    await button(mc,'添加提供方').first().click()
+    await button(sheet(page),'没找到？添加自定义').click()
+    await sheet(page).getByLabel('显示名称').fill('自建回环网关')
+    await sheet(page).getByLabel('服务地址').fill(mockUrl+'/v1')
+    await sheet(page).getByLabel('密钥').fill('sk-linked-gw')
+    await button(sheet(page),'添加').click()
+    await mc.getByRole('heading',{name:'自建回环网关'}).waitFor()
+    await button(mc,'关闭模型提供方').click()
+    await mc.waitFor({state:'hidden'})
+
+    await usageBtn.click()
+    await usageDlg.waitFor()
+    await usageDlg.getByRole('tab',{name:/账号/}).click()
+    const routeRow=usageDlg.locator('.ucAcctRow',{hasText:'自建回环网关'})
+    await routeRow.waitFor()
+    await button(routeRow,'标记为 sub2api').click()
+    await usageDlg.getByRole('tab',{name:/总览/}).click()
+    await usageDlg.locator('.ucCard',{hasText:'自建回环网关'}).getByText('28.5 USD').waitFor()
+
+    // Unlink route and remove both manual accounts (cleaning macOS Keychain items cleanly!).
+    await usageDlg.getByRole('tab',{name:/账号/}).click()
+    await usageDlg.locator('.ucAcctRow',{hasText:'自建回环网关'}).getByRole('button',{name:'取消标记'}).click()
+    await button(sheet(page),'取消标记').click()
+    await sheet(page).waitFor({state:'hidden'})
+
+    for(const label of ['研发主网关 · 杭州','备用网关']){
+      await usageDlg.locator('.ucAcctRow',{hasText:label}).getByRole('button',{name:'删除'}).click()
+      await button(sheet(page),'删除账号').click()
+      await sheet(page).waitFor({state:'hidden'})
+    }
+    createdNames.length=0
+    await usageDlg.getByRole('tab',{name:/总览/}).click()
+    await usageDlg.getByText('还没有配置用量账号').waitFor()
+
+    // Remove the temporary loopback Model Provider so its Keychain entry is cleared too.
+    await button(usageDlg,'打开模型提供方').click()
+    await usageDlg.waitFor({state:'hidden'})
+    await mc.waitFor()
+    await mc.getByRole('heading',{name:'自建回环网关'}).waitFor()
+    await mc.locator('.mcModel',{hasText:'mock-model'}).waitFor()
+    await mc.getByRole('button',{name:'更多操作'}).click()
+    await page.getByRole('menuitem',{name:'移除提供方…'}).click()
+    await button(sheet(page),'移除').click()
+    await sheet(page).waitFor({state:'hidden'})
+    await button(mc,'关闭模型提供方').click()
+    await mc.waitFor({state:'hidden'})
+  } else {
+    await clickBackdrop(page,usageDlg)
+  }
+
+  // Disabling workbench hides #railUsage and revokes Usage access (S-65).
+  await management(page)
+  await button(row(page),'管理'+appName).click()
+  await button(page.locator('#modal'),'停用').click()
+  await managed(page,'停用')
+  await page.locator('#railUsage').waitFor({state:'hidden'})
+  assert.deepEqual([errors,outside],[[],[]])
+  void desk
+})

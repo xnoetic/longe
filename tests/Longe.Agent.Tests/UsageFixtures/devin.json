@@ -1,0 +1,7 @@
+{
+  "daily_percentage": 0.12,
+  "weekly_percentage": 42,
+  "hide_daily_quota": false,
+  "daily_reset_at": "2026-09-20T00:00:00-08:00",
+  "overage_balance": 70.87
+}

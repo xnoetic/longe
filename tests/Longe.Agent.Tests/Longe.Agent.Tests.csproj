@@ -15,5 +15,6 @@
     <Using Include="Xunit" />
     <Content Include="../workbench/paired.json" Link="paired.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../workbench/clip-cases.json" Link="clip-cases.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="UsageFixtures/*.json" Link="UsageFixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

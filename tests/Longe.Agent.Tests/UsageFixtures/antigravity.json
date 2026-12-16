@@ -1,0 +1,9 @@
+{
+  "buckets": [
+    {
+      "modelId": "gemini-example",
+      "remainingFraction": 0.75,
+      "resetTime": "2026-09-19T20:00:00Z"
+    }
+  ]
+}

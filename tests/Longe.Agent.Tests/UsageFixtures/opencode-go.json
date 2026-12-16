@@ -1,0 +1,8 @@
+{
+  "usage": {
+    "rolling": {
+      "percent": 0.5,
+      "resetsAt": "2026-09-19T18:00:00Z"
+    }
+  }
+}

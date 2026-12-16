@@ -1,6 +1,6 @@
 # Longe 宿主与工作台的视觉系统
 
-Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景、应用管理与运行状态、模型配置中心、确认与受信决定弹窗）、内置帮助以及随附 Agent 工作台按办事类界面组织。本文是设计令牌与视觉口径的唯一出处；修改界面先核对本文。实现位于 [web/shell.css](web/shell.css)、[web/controls.css](web/controls.css)、[web/authority.css](web/authority.css)、[web/models.css](web/models.css)、[web/help.css](web/help.css)、[web/help-cover.css](web/help-cover.css)、[web/index.html](web/index.html)（`#workbenchAppearance`）、[apps/workbench/](apps/workbench/) 与 [web/landscape.js](web/landscape.js)。
+Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景、应用管理与运行状态、模型配置中心、用量与额度弹窗、确认与受信决定弹窗）、内置帮助以及随附 Agent 工作台按办事类界面组织。本文是设计令牌与视觉口径的唯一出处；修改界面先核对本文。实现位于 [web/shell.css](web/shell.css)、[web/controls.css](web/controls.css)、[web/authority.css](web/authority.css)、[web/models.css](web/models.css)、[web/usage.css](web/usage.css)、[web/help.css](web/help.css)、[web/help-cover.css](web/help-cover.css)、[web/index.html](web/index.html)（`#workbenchAppearance`）、[apps/workbench/](apps/workbench/) 与 [web/landscape.js](web/landscape.js)。
 
 2026-12-15（D-32）在 D-29（中国风二十四节气 + 毛玻璃 + 跨窗应用横栏）的基础上给出三版实渲染方向（A 宣纸清琉、B 墨玉窗棂、C 素绢无界），所有者选定 **方向 A「宣纸清琉」**，并采用 **方向 C 的一体无框窗口结构** 与 **方向 A 的输入框上下文条**，同时将应用管理页、运行状态页与确认/受信决定弹窗统一对齐至本套令牌（深色模式同步覆盖宿主弹窗，帮助阅读器保持独立封面主题）。
 
@@ -149,5 +149,6 @@ Longe 桌面外壳（应用横栏、项目与会话栏、二十四节气画景�
 - **应用管理页（`#library`）**：采用无框发丝分隔列表（不套卡片叠卡片），版本号与计数启用 `tabular-nums`；应用首字徽标改用六组低彩度宋瓷釉色（汝窑青灰、米黄绢、藕荷烟、天青石、淡赭红、苍苔灰）并配日夜双色与内嵌发丝描边（正文对比度均 ≥ 7.5:1）；次级按钮统一为白面纸笺态（`var(--card)` + `var(--line)` + `--shadow-lift`），主按钮采用墨黑实底与日夜反色悬停。
 - **运行状态页（`#health`）**：`Longe Host` 概览面板升为白面纸笺卡片（`var(--card)` + `1px` 发丝边框 + `--shadow-lift`），指标与代次编号统一 `tabular-nums`，服务列表按 `4px` 网格留白。
 - **节气转盘（`#seasonDial`）**：D-34。不铺幕布、不模糊窗口，让随转盘更换的画景一直可见。盘面用 `var(--card)` 半透玉色与 `--frost`，指针、当前选中的节气名和当天朱点用 `var(--red)`，其余节气名用 `var(--muted)`。项目栏里的题记只有文字，悬停不出底色，键盘焦点在左侧画一道朱线。
-- **确认弹窗（`#modal`）与受信决定弹窗（`dialog.ownerSheet`）**：统一使用 `var(--card)` 升起表面、`14px` 圆角、`4px` 间距刻度、`400/500/600` 标准字重与柔焦背景幕布（减少透明度时回退纯色幕布）；深色模式通过 `#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet)` 完整覆盖；所有宿主与工作台弹窗及轻浮层（含权限选择浮层 `dialog.accessPicker` 与模型选择浮层 `dialog.modelPicker`）均支持点击背景蒙层自动关闭（防框选拖拽误触）；文档差异预览（`.before` / `.after`）改用克制的淡青/淡赭纸面底色配低饱和边框，保留语义可辨性同时消除荧光粉绿感。
+- **确认弹窗（`#modal`）与受信决定弹窗（`dialog.ownerSheet`）**：统一使用 `var(--card)` 升起表面、`14px` 圆角、`4px` 间距刻度、`400/500/600` 标准字重与柔焦背景幕布（减少透明度时回退纯色幕布）；深色模式通过 `#layout.dark ~ :is(#appsMenu,#settings,#pagesMenu,#modal,dialog.ownerSheet,dialog.modelCentre,dialog.usageCentre,.uiDialog)` 完整覆盖；所有宿主与工作台弹窗及轻浮层（含权限选择浮层 `dialog.accessPicker` 与模型选择浮层 `dialog.modelPicker`）均支持点击背景蒙层自动关闭（防框选拖拽误触）；文档差异预览（`.before` / `.after`）改用克制的淡青/淡赭纸面底色配低饱和边框，保留语义可辨性同时消除荧光粉绿感。
 - **工作台输入区与技能推荐（D-40）**：新会话融合顶沿条左端为项目选择、右端为 Agent 选择器（对话中收进底栏）；底栏左侧为 `+` 操作菜单与四档权限选择器，右侧为上下文容量环（点开浮层查看用量与整理上下文）、模型选择器与发送钮；新会话输入框正下方以轻量化无框悬停行展示内置语义设计技能推荐。
+- **工作台左栏「用量与额度」入口与弹窗（D-41）**：入口 `#openUsage` 置于 `#rail` 底部（`.railBottom` 上方，最小点击高度 `44px`），展示 `16px / 1.5px` 仪表图标、标签与紧凑提醒/耗尽状态徽标；点击打开与模型配置中心同源的宿主弹窗 `dialog.usageCentre`（`var(--card)` 纸面卡片 + `1px` 发丝全周边框，禁用圆角卡片左侧竖色条、`tabular-nums` 等宽数字、自定义 `web/controls.js` 筛选与表单控件、结构化骨架屏加载态）。

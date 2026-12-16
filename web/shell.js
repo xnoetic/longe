@@ -6,6 +6,7 @@ import { createTransitions } from './navigation.js'
 import { sessionCommand, sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
 import { createTerminals } from './terminal.js'
+import { openUsage, summarizeUsage } from './usage.js'
 import { startDetachedWindow } from './detached.js'
 import { backdropClose, binary } from './controls.js'
 const el = id => document.getElementById(id)
@@ -57,7 +58,7 @@ async function api(path, body, raw = false) {
   const headers = { 'X-Longe-Client':'ui' }
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
-    redirect:'error', headers, cache:'no-store', signal:AbortSignal.timeout(path==='picker' ? 120000 : 15000) }
+    redirect:'error', headers, cache:'no-store', signal:AbortSignal.timeout(path==='picker' ? 120000 : path==='usage' ? 50000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -76,7 +77,7 @@ async function api(path, body, raw = false) {
   if (connection.ended) throw failure('UNAUTHORIZED')
   if (!response.ok) {
     const error = Object.assign(failure(value.code || 'UNAVAILABLE'),
-      { confirmed: response.status < 500, status: response.status })
+      { confirmed: response.status < 500, status: response.status, detail: value.message || value.error?.message || '' })
     // App calls, preference reads and receipts do not all pass through report().
     if (error.code === 'UNAUTHORIZED') stopped(error)
     throw error
@@ -360,6 +361,7 @@ function syncChrome(){
   root.classList.toggle('dark',(!!page || copying) && dark)
   root.classList.toggle('classic',home && pages.size===1 && !workspace.side)
   season.update(!!page,dark)
+  syncUsageEntry(!!page && !page.expired && !connection.ended)
   terminals.sync({usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended})
   const label=dark?'切换浅色模式':'切换深色模式'
   theme.title=label
@@ -375,6 +377,92 @@ theme.onclick=()=>{
   dark=!dark
   try { localStorage.setItem('longe:dark',String(dark)) } catch { /* Window only. */ }
   syncChrome()
+}
+
+// D-41 / R-33. Trusted Host "用量与额度" entry at the bottom of #rail.
+// Never probes /api/usage during cold boot; activates lazy 5-min polling only after user interaction.
+let usageController = null, usageActivated = false, usagePollTimer = 0
+function usageLease() {
+  const page = homePage()
+  return page?.lease && !page.expired && !connection.ended && !connection.unavailable ? page.lease : null
+}
+function paintUsageBadges(summary) {
+  const exhausted = summary?.exhausted || 0
+  const alerts = summary?.alerts || 0
+  const critical = summary?.critical || 0
+  const exEl = el('usageExhaustedBadge'), alEl = el('usageAlertBadge'), btn = el('openUsage')
+  const setBadge = (target, count, suffix) => {
+    target.replaceChildren()
+    if (count > 0) {
+      target.append(node('span', String(count)), node('span', suffix, 'usageNavSuffix'))
+      target.hidden = false
+    } else {
+      target.hidden = true
+    }
+  }
+  // Show only the single highest-severity badge in the left rail to avoid redundant noise and double-counting.
+  if (exhausted > 0) {
+    setBadge(exEl, exhausted, '耗尽')
+    setBadge(alEl, 0, '提醒')
+  } else if (alerts > 0) {
+    setBadge(exEl, 0, '耗尽')
+    alEl.className = 'usageNavBadge ' + (critical > 0 ? 'bad' : 'warn')
+    setBadge(alEl, alerts, '提醒')
+  } else {
+    setBadge(exEl, 0, '耗尽')
+    setBadge(alEl, 0, '提醒')
+  }
+  const parts = ['用量与额度']
+  if (exhausted > 0) parts.push(`${exhausted} 项耗尽`)
+  if (alerts > 0) parts.push(`${alerts} 条提醒`)
+  const label = parts.join('，')
+  btn.title = label
+  btn.setAttribute('aria-label', label)
+}
+function dismissUsage() {
+  if (usageController) usageController.close()
+  usageController = null
+  el('openUsage').setAttribute('aria-expanded', 'false')
+}
+function syncUsageEntry(available) {
+  el('railUsage').hidden = !available
+  if (!available) {
+    dismissUsage()
+    paintUsageBadges(null)
+    clearInterval(usagePollTimer)
+    usagePollTimer = 0
+    usageActivated = false
+  }
+}
+async function callUsage(input) {
+  const lease = usageLease()
+  if (!lease) throw failure('DENIED')
+  const { key, generation, token: leaseToken } = lease
+  return api('usage', { key, generation, token: leaseToken, operation: 'usage', input })
+}
+async function pollUsageBadges() {
+  if (!usageActivated || !usageLease()) return
+  try {
+    const snap = await callUsage({ operation: 'state' })
+    paintUsageBadges(summarizeUsage(snap))
+  } catch { /* quiet background badge check */ }
+}
+el('openUsage').onclick = () => {
+  if (usageController) { usageController.close(); return }
+  if (!usageLease()) return
+  usageActivated = true
+  if (!usagePollTimer) usagePollTimer = setInterval(pollUsageBadges, 60000)
+  el('openUsage').setAttribute('aria-expanded', 'true')
+  usageController = openUsage({
+    call: callUsage,
+    openModels: () => homePage()?.configure?.(),
+    trigger: el('openUsage'),
+    onSummary: snap => paintUsageBadges(summarizeUsage(snap)),
+    onClose: () => {
+      usageController = null
+      el('openUsage').setAttribute('aria-expanded', 'false')
+    }
+  })
 }
 
 // R-23. Terminals belong to this trusted page. They get the project's identity, never a path from
@@ -449,7 +537,8 @@ function draw() {
   if (connection.ended) {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
-    for (const id of ['desk','reload','detachWindow','openApps','barBrand','runtime','arrange','note','pending','warning']) el(id).hidden = true
+    dismissUsage()
+    for (const id of ['desk','reload','detachWindow','openApps','barBrand','runtime','arrange','note','pending','warning','railUsage']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderPages()
@@ -1608,6 +1697,8 @@ changes.onmessage = event => {
   if (event.data==='preferences') { readPreferences();return }
   if (event.data==='rail') { readRail();return }
   if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
+  if (usageController) usageController.reload()
+  else if (usageActivated) pollUsageBadges()
   autoRefresh(true)
 }
 start().catch(stopped)
