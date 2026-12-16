@@ -7,12 +7,13 @@ set -q LONGE_TERMINAL_DIR; or return 0
 set -gu LONGE_TERMINAL_DIR $LONGE_TERMINAL_DIR
 
 function __longe_fish_prompt_start --on-event fish_prompt
-    printf '\e]133;A\a'
+    set -l cwd (string replace -a '%' '%25' -- "$PWD" | string replace -a ' ' '%20')
+    printf '\e]7;file://%s\a\e]133;A\a' "$cwd"
 end
 
 function __longe_fish_command_start --on-event fish_preexec
-    printf '\e]133;B\a'
-    printf '\e]133;C\a'
+    set -l cmd (string sub -l 240 -- (string replace -ra '[\r\n\e\a]+' ' ' -- "$argv[1]"))
+    printf '\e]133;B\a\e]133;L;%s\a\e]133;C\a' "$cmd"
 end
 
 function __longe_fish_command_end --on-event fish_postexec

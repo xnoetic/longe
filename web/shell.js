@@ -6,8 +6,9 @@ import { createTransitions } from './navigation.js'
 import { sessionCommand, sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
 import { createTerminals } from './terminal.js'
+import { createRightPanel } from './rightpanel.js'
 import { startDetachedWindow } from './detached.js'
-import { backdropClose, binary } from './controls.js'
+import { backdropClose, binary, commandMenu } from './controls.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -345,53 +346,110 @@ function renderNavigation() {
   projectRail(page,!!homeApp() && !connection.unavailable,!!page && active===page)
 }
 
-// D-29. The Host owns a single, stable toolbar. The signed page never needs
-// to guess how much of its own header is covered by the Host.
-const root=el('layout'),theme=el('theme')
+// D-29, D-42. The Host owns a single, stable toolbar and unified appearance/layout preferences.
+const root=el('layout')
 const season=createSeason(root), transitions=createTransitions(root)
 let dark=false
 try { dark=localStorage.getItem('longe:dark')==='true' } catch { /* Window only. */ }
+function syncWorkbenchChrome(){
+  const page=homePage()
+  if (!page?.port) return
+  const mode=dark?'dark':'light'
+  const chrome=rightPanel?.triggersVisible?76:0
+  if (page.theme===mode && page.chrome===chrome) return
+  page.theme=mode
+  page.chrome=chrome
+  page.port.postMessage({preferences:{chrome,theme:mode}})
+}
 function syncChrome(){
   const page=homePage(),home=!!page && active===page
   // A stopped editor keeps its last theme even after it releases the channel.
   const copying = connection.ended && !!active && active.key===snapshot.home?.key
   workspace.setWorkbench(home || copying,!!page || copying)
-  theme.hidden=!page
-  root.classList.toggle('dark',(!!page || copying) && dark)
+  root.classList.toggle('dark',dark)
   root.classList.toggle('classic',home && pages.size===1 && !workspace.side)
   season.update(!!page,dark)
-  terminals.sync({usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended})
-  const label=dark?'切换浅色模式':'切换深色模式'
-  theme.title=label
-  theme.setAttribute('aria-label',label)
-  theme.querySelector('use').setAttribute('href',dark?'#i-sun':'#i-moon')
-  if (!page?.port) return
-  const mode=dark?'dark':'light'
-  if (page.theme===mode) return
-  page.theme=mode
-  page.port.postMessage({preferences:{chrome:0,theme:mode}})
+  el('themeLight').setAttribute('aria-pressed',String(!dark))
+  el('themeDark').setAttribute('aria-pressed',String(dark))
+  rightPanel.sync({isHome:home,usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended})
+  syncWorkbenchChrome()
 }
-theme.onclick=()=>{
-  dark=!dark
+function setDark(next){
+  dark=!!next
   try { localStorage.setItem('longe:dark',String(dark)) } catch { /* Window only. */ }
   syncChrome()
 }
+el('themeLight').onclick=()=>setDark(false)
+el('themeDark').onclick=()=>setDark(true)
 
-// R-23. Terminals belong to this trusted page. They get the project's identity, never a path from
-// the signed document, and no application operation leads here.
-function projectLease() {
+// D-42, R-23, R-24. Project Right Sidebar & Terminals belong to this trusted Host page.
+// Terminals never accept paths or commands from the sandboxed document; files preview in Host.
+function workbenchContext() {
   const page=homePage()
-  return page?.lease && !connection.unavailable ? {...page.lease,session:page.selected || ''} : null
+  if (!page?.lease || connection.unavailable) return null
+  const session=page.selected || ''
+  const row=session ? page.sessions?.find(r => r.session === session) : null
+  const summary=page.panelSummary
+  const sameSummary=!!summary && (summary.session || '') === session
+  const workspace=sameSummary ? (summary.workspace || '') : (row?.workspace || '')
+  const bound=sameSummary ? !!summary.bound : !!row?.workspace
+  const folderKnown=sameSummary ? !!summary.folderKnown : false
+  const readOnly=sameSummary ? !!summary.readOnly : !!row?.readOnly
+  const tutorial=sameSummary ? !!summary.tutorial : !!row?.tutorial
+  const projectName=(sameSummary && summary.projectName) || row?.alias || row?.project || ''
+  return { page, lease:page.lease, session, workspace, bound, folderKnown, readOnly, tutorial, projectName }
 }
-const terminals=createTerminals({api,node,button,icon,namedIcon,project:projectLease,
+function openHostProjectPicker() {
+  const ctx=workbenchContext()
+  if (!ctx || !ctx.session || document.querySelector('dialog[open]')) {
+    homePage()?.port?.postMessage({selection:{action:'addProject'}})
+    return Promise.resolve(false)
+  }
+  const req=(path,operation,body)=>api(path,{key:ctx.page.key,generation:ctx.page.generation,token:ctx.lease.token,operation,input:body})
+  return present({view:'project',session:ctx.session,owner:ctx.page,pageName:ctx.page.name,
+    snapshot:(after=0)=>req('service','snapshot',{session:ctx.session,after}),
+    call:(method,args={})=>req(method==='picker'?'picker':'authority',method,args)})
+    .then(changed=>{
+      if (changed) {
+        rightPanel.invalidateFiles()
+        ctx.page.port?.postMessage({selection:{action:'refresh'}})
+        changes.postMessage('sessions')
+      }
+      return changed
+    })
+}
+const rightPanel=createRightPanel({
+  panel:el('projectPanel'), triggers:el('projectPanelTriggers'),
+  openBtn:el('openProjectPanel'), termBtn:el('openProjectTerminal'), layout:root,
+  node, button, icon, namedIcon, context:workbenchContext,
+  callService(op,input) {
+    const ctx=workbenchContext()
+    if (!ctx) return Promise.reject(failure('DENIED'))
+    return api('service',{key:ctx.page.key,generation:ctx.page.generation,token:ctx.lease.token,operation:op,input})
+  },
+  openFile(fileId) {
+    const ctx=workbenchContext()
+    if (!ctx || !ctx.session || document.querySelector('dialog[open]')) return
+    const req=(path,operation,body)=>api(path,{key:ctx.page.key,generation:ctx.page.generation,token:ctx.lease.token,operation,input:body})
+    return present({view:'file',session:ctx.session,material:fileId,owner:ctx.page,pageName:ctx.page.name,
+      snapshot:(after=0)=>req('service','snapshot',{session:ctx.session,after}),
+      call:(method,args={})=>req(method==='picker'?'picker':'authority',method,args)})
+  },
+  linkProject:openHostProjectPicker,
+  addProject() { homePage()?.port?.postMessage({selection:{action:'addProject'}}) },
+  quoteFile(path,folder) { homePage()?.port?.postMessage({selection:{action:'quoteFile',path,folder:!!folder}}) },
+  panelAction(action) { homePage()?.port?.postMessage({selection:{action:'panelAction',...action}}) },
+  onLayoutChange() { syncWorkbenchChrome() }
+})
+const terminals=createTerminals({
+  container:rightPanel.terminalContainer,
+  api, node, button, icon, namedIcon, context:workbenchContext, linkProject:openHostProjectPicker,
   stream:path=>fetch('/api/'+path,{credentials:'omit',redirect:'error',cache:'no-store',
     headers:{'X-Longe-Client':'ui',Authorization:'Bearer '+token}}),
-  async pick() {
-    const lease=projectLease()
-    if (!lease) throw failure('UNAVAILABLE')
-    const {key,generation,token}=lease
-    return api('picker',{key,generation,token,operation:'picker',input:{}})
-  }})
+  onTabsChange(allViews) { rightPanel.syncTerminalTabs(allViews) },
+  onCreated(created) { rightPanel.activateCreatedTerminal(created) }
+})
+rightPanel.attachTerminals(terminals)
 
 const toggleTutorial=binary('switch','',false,'',el('showTutorial'))
 function preferenceMessage(text='') {
@@ -449,7 +507,7 @@ function draw() {
   if (connection.ended) {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
-    for (const id of ['desk','reload','detachWindow','openApps','barBrand','runtime','arrange','note','pending','warning']) el(id).hidden = true
+    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderPages()
@@ -496,7 +554,6 @@ function draw() {
   if (archives.length) el('retained').replaceChildren(...archives.map(a=>
     button('导出旧版'+a.name+'会话 · '+a.key.slice(0,6),()=>exportData({...a,id:'Longe'},true),'secondary')))
   el('tools').hidden = el('filters').hidden && el('add').hidden
-  el('reload').hidden = !isHealth
   renderPending()
   pageTitle(isList ? '应用管理' : isHealth ? '运行状态' : active.name)
   if (isList) renderList()
@@ -557,7 +614,13 @@ function renderRuntime() {
     item.append(node('span',a),node('span',b))
     return item
   }
-  const out = [node('h2',connection.unavailable ? 'Longe Host · 上次记录' : 'Longe Host'),rows([['宿主',r.ready ? '运行中' : '未就绪'],
+  const head = node('div',null,'healthHead')
+  const reloadBtn = button('刷新',() => connection.refresh().catch(report),'secondary')
+  reloadBtn.id = 'reload'
+  reloadBtn.title = '刷新运行状态'
+  reloadBtn.setAttribute('aria-label','刷新运行状态')
+  head.append(node('h2',connection.unavailable ? 'Longe Host · 上次记录' : 'Longe Host'),reloadBtn)
+  const out = [head,rows([['宿主',r.ready ? '运行中' : '未就绪'],
     ['应用',r.applications.length+' 个运行中'],['插件实例',r.active+' 个活跃，'+r.pending+' 个等待，'+r.failed+' 个失败']]),
     node('h2','运行中的应用')]
   for (const entry of r.applications) {
@@ -766,6 +829,7 @@ async function scoped(target,payload,data) {
       call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args),
       onDetach:op==='review' ? () => detachView({ appKey:target.key, objectKind:'review', objectId:session, workspace:workspaceId, silent:true }) : undefined})
     if (live() && !['export','material','file'].includes(op)) changes.postMessage('sessions')
+    if (live() && op==='project' && result) rightPanel.invalidateFiles()
     return result
   }
   if (data.operation!=='service' || (!valid && !['list','search','skills'].includes(op))) throw failure('DENIED')
@@ -800,6 +864,7 @@ async function scoped(target,payload,data) {
         if (target.selected!==session) {
           target.selected=session
           renderNavigation()
+          syncChrome()
         }
       }
     }
@@ -891,6 +956,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
         present:(view,session,task,material,anchor)=>call('authority',view,{session,task,material,anchor}),
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
         rail:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ rail:name }) }) },
+        panel:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panel:name }) }) },
+        panelSummary:summary=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panelSummary:summary }) }) },
         ready:()=>{
           announce(true)
           if (!readyToReceive) {
@@ -1176,6 +1243,15 @@ function tabFor(page, showDetach = false) {
   tab.append(select)
   if (showDetach && !page.expired && !connection.ended)
     tab.append(namedIcon('detach','在新窗口打开'+page.name,() => detachPage(page)))
+  else if (!showDetach) {
+    tab.oncontextmenu = e => {
+      e.preventDefault()
+      commandMenu(select, [
+        ...(!page.expired && !connection.ended ? [['在新窗口打开', () => detachPage(page)]] : []),
+        ['关闭页面', () => requestClose(page)]
+      ], 'start')
+    }
+  }
   tab.append(namedIcon('close','关闭'+name+'的页面',() => requestClose(page)))
   return tab
 }
@@ -1211,12 +1287,6 @@ function renderPages() {
   el('sideChoices').hidden = !workspace.side || !!side
   el('pickSide').hidden = !side || !choices.length
   el('detachSide').hidden = !side || side.expired || connection.ended
-  const canDetach = !!active && !active.expired && !connection.ended
-  const detachBtn = el('detachWindow')
-  detachBtn.hidden = !hasPages || connection.ended
-  detachBtn.disabled = !canDetach
-  detachBtn.classList.toggle('slotReserved', hasPages && !connection.ended && !canDetach)
-  detachBtn.setAttribute('aria-hidden', String(!canDetach))
   el('promote').hidden = !side
   const promotion = active?'交换位置':'移到主区'
   el('promote').textContent = promotion
@@ -1362,13 +1432,26 @@ async function openApp(app,side=false,startNew=false) {
       if (data?.blank === true && target === homePage() && !target.expired) {
         if (target.tutorial) dismissAuthority(target)
         target.tutorial = false
+        target.panelSummary = null
+        rightPanel.setSummary(null)
         if (target.selected !== null) {
           target.selected = null
           renderNavigation()
         }
+        syncChrome()
         return
       }
       if (data?.rail === 'search' && target === homePage() && target === active && !target.expired) return findSessions()
+      if (data?.panel && ['files','info','results'].includes(data.panel) && target === homePage() && target === active && !target.expired) {
+        rightPanel.openKind(data.panel)
+        return
+      }
+      if (data?.panelSummary && typeof data.panelSummary === 'object' && target === homePage() && !target.expired) {
+        target.panelSummary = data.panelSummary
+        rightPanel.setSummary(data.panelSummary)
+        syncChrome()
+        return
+      }
       if (!Number.isSafeInteger(data?.id)) return
       const reply = result => { if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result }) }
       if (target.expired) return
@@ -1417,7 +1500,6 @@ el('pickSide').onclick = () => {
   el('sideChoices').querySelector('button')?.focus()
 }
 el('promote').onclick = () => { if (companion) activate(companion) }
-el('detachWindow').onclick = () => { if (active && !active.expired) detachPage(active).catch(report) }
 el('detachSide').onclick = () => { if (companion && !companion.expired) detachPage(companion).catch(report) }
 window.addEventListener('longe:detach-help', event => {
   const { topic = 'cover', gap = null, done } = event.detail || {}
@@ -1557,7 +1639,7 @@ el('barBrand').onclick = el('manage').onclick = () => {
   refresh().catch(report)
 }
 el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
-el('reconnect').onclick = el('reload').onclick = () => connection.refresh().catch(report)
+el('reconnect').onclick = () => connection.refresh().catch(report)
 el('first').onclick = el('add').onclick = () => choose()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (busy) return

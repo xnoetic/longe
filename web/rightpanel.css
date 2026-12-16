@@ -1,0 +1,742 @@
+/* D-42. Cindy-style project right sidebar hosted in the trusted Host document.
+   Strictly follows DESIGN.md tokens (宣纸清琉 light / 月夜青墨 dark) and 6-step typography scale. */
+
+#projectPanelTriggers {
+  grid-column: main;
+  grid-row: 3;
+  justify-self: end;
+  align-self: start;
+  height: 44px;
+  padding: 5px 10px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  z-index: 3;
+  pointer-events: auto;
+}
+#projectPanelTriggers button.icon {
+  width: 34px;
+  min-height: 34px;
+  height: 34px;
+  border-radius: var(--r);
+  color: var(--muted);
+}
+#projectPanelTriggers button.icon:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--ink);
+}
+#projectPanelTriggers svg {
+  width: 16px;
+  height: 16px;
+}
+#layout.focus #projectPanelTriggers,
+#layout.hasProjectPanel #projectPanelTriggers {
+  display: none;
+}
+
+/* Main stage layout split when the project right sidebar is expanded. */
+#layout.hasProjectPanel:not(.focus) :is(.appPane[data-slot=main], #horizon) {
+  margin-right: var(--right-panel, 420px);
+}
+#layout.hasProjectPanel.rpOverlay:not(.focus) :is(.appPane[data-slot=main], #horizon) {
+  margin-right: 0;
+}
+
+#projectPanel {
+  grid-column: main;
+  grid-row: 3;
+  justify-self: end;
+  width: var(--right-panel, 420px);
+  max-width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+}
+#layout.focus #projectPanel,
+#layout:not(.hasProjectPanel) #projectPanel {
+  display: none;
+}
+#layout.hasProjectPanel.rpOverlay #projectPanel {
+  box-shadow: var(--pop);
+}
+#projectPanel.maximized {
+  width: 100%;
+  border-left: 0;
+}
+#projectPanel.maximized .rpGrip {
+  display: none;
+}
+
+/* Resize handle on the left seam (mirrors Cindy & Longe divider ergonomics). */
+.rpGrip {
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 6;
+  outline: none;
+}
+.rpGrip::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 2px;
+  height: 28px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: transparent;
+  transition: background-color .14s var(--ease-standard), height .14s var(--ease-standard);
+}
+.rpGrip:is(:hover, :focus-visible, :active)::after {
+  background: var(--control);
+  height: 44px;
+}
+.rpGrip:focus-visible::after {
+  background: var(--focus);
+}
+
+/* Cindy-style flush TabBar (44px matches workbench #header rhythm). */
+.rpBar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  height: 44px;
+  flex: none;
+  padding: 0 6px 0 8px;
+  gap: 6px;
+  background: var(--rail);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.rpStripWrap {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+  height: 100%;
+}
+.rpTabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.rpTabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* Individual Cindy flush tab pill */
+.rpTab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 36px;
+  max-width: 184px;
+  padding: 0 4px 0 10px;
+  gap: 4px;
+  border-radius: 8px 8px 0 0;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  color: var(--muted);
+  margin-bottom: -1px;
+  transition: background-color .12s var(--ease-standard), color .12s var(--ease-standard);
+}
+.rpTab:not(.selected):hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.rpTab.selected {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--ink);
+  z-index: 1;
+}
+.rpTab.selected::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--paper);
+}
+.rpTabSelect {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 2px 0 0;
+  min-width: 0;
+  flex: 1;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-tight);
+  color: inherit;
+  border-radius: 6px;
+}
+.rpTabSelect:hover {
+  background: transparent;
+}
+.rpTab.selected .rpTabSelect {
+  font-weight: var(--weight-medium);
+}
+.rpTabSelect svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted);
+}
+.rpTab.selected .rpTabSelect svg {
+  color: var(--ink);
+}
+.rpTabLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rpTabDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--green);
+}
+.rpTabDot[data-state="exited"] {
+  background: var(--control);
+}
+.rpTabDot[data-state="failed"] {
+  background: var(--red);
+}
+.rpTabDot[data-state="readonly"] {
+  background: var(--amber);
+}
+.rpTabClose {
+  width: 22px;
+  min-height: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  flex: none;
+  opacity: 0;
+  transition: opacity .12s var(--ease-standard), background-color .12s var(--ease-standard), color .12s var(--ease-standard);
+}
+.rpTabClose svg {
+  width: 12px;
+  height: 12px;
+}
+.rpTab:is(:hover, :focus-within, .selected) .rpTabClose,
+.rpTabClose:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .rpTabClose { opacity: 1 }
+}
+.rpTabClose:hover:not(:disabled) {
+  background: var(--soft);
+  color: var(--ink);
+}
+
+/* Add-tab '+' trigger hugging the tab strip */
+.rpAddWrap {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  flex: none;
+}
+#addPanelTab {
+  width: 28px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--muted);
+}
+#addPanelTab:hover:not(:disabled),
+#addPanelTab[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+#addPanelTab svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Window controls at far right of TabBar */
+.rpControls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  flex: none;
+}
+.rpControls button.icon {
+  width: 30px;
+  min-height: 30px;
+  height: 30px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.rpControls button.icon:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.rpControls svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Cindy-style Add-Tab dropdown popup */
+.rpAddMenu {
+  min-width: 224px;
+  padding: 6px;
+}
+.rpMenuHeading {
+  padding: 5px 8px 4px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+.rpMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  color: var(--ink);
+  justify-content: flex-start;
+  text-align: left;
+}
+.rpMenuItem:hover:not(:disabled) {
+  background: var(--hover);
+}
+.rpMenuItem svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex: none;
+}
+.rpMenuItemLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rpMenuMeta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex: none;
+}
+.rpMenuKbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex: none;
+}
+
+/* Panel body host */
+.rpBody {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.rpPane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.rpScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px 20px;
+}
+
+/* Cindy-style EmptyState hub */
+.rpEmpty {
+  container-type: inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 28px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.rpEmptyHead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rpEmptyEyebrow {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.rpEmptyTitle {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  color: var(--ink);
+}
+.rpEmptyDesc {
+  font-size: var(--text-sm);
+  line-height: var(--leading-ui);
+  color: var(--muted);
+}
+.rpEmptyList {
+  display: flex;
+  flex-direction: column;
+}
+.rpEmptyRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 6px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  transition: background-color .12s var(--ease-standard);
+}
+.rpEmptyRow:hover:not(:disabled) {
+  background: var(--hover);
+}
+.rpEmptyRow > svg:first-child {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  flex: none;
+}
+.rpEmptyText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rpEmptyText strong {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  color: var(--ink);
+}
+.rpEmptyText small {
+  font-size: var(--text-xs);
+  line-height: var(--leading-ui);
+  color: var(--muted);
+}
+.rpEmptyRow kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex: none;
+}
+.rpEmptyArrow {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex: none;
+  transition: transform .14s var(--ease-standard);
+}
+.rpEmptyRow:hover:not(:disabled) .rpEmptyArrow {
+  transform: translateX(2px);
+  color: var(--ink);
+}
+
+/* Info & Deliverables sections inside right panel */
+.rpSection {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+.rpSection:last-child {
+  border-bottom: 0;
+}
+.rpSection h3 {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  margin: 0 0 10px;
+  color: var(--ink);
+}
+.rpPair {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  line-height: var(--leading-ui);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.rpPair span:first-child {
+  flex: none;
+  color: var(--muted);
+  max-width: 44%;
+}
+.rpPair span:last-child {
+  text-align: right;
+  color: var(--ink);
+}
+.rpNote {
+  margin-top: 8px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-ui);
+}
+.rpTextLink {
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 32px;
+  padding: 4px 0;
+  color: var(--red);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rpTextLink:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rpReceipt {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.rpReceipt:first-of-type {
+  border-top: 0;
+}
+.rpReceiptActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.rpReceiptActions .secondary {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: var(--text-xs);
+}
+.rpPre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--r);
+  background: var(--soft);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Host-rendered Project File Tree (R-24) inside the Files tab */
+.rpFilesHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 0 8px;
+}
+.rpFilesHead h3 {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+}
+.rpFilesHead button {
+  min-height: 28px;
+  padding: 0 6px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex: none;
+}
+.rpFilesHead button:hover:not(:disabled) {
+  color: var(--ink);
+}
+#rpFileSearch {
+  width: 100%;
+  min-height: 34px;
+  margin: 0 0 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--card, var(--paper));
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+#rpFileSearch::placeholder {
+  color: var(--muted);
+}
+.rpFileTree {
+  margin: 0 -8px;
+}
+.rpFileRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 6px 2px calc(6px + var(--level, 0) * 14px);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+.rpFileRow:hover,
+.rpFileResults li:hover {
+  background: var(--hover);
+}
+.rpFileRow[aria-disabled="true"] {
+  cursor: default;
+}
+.rpFileRow.faint {
+  color: var(--muted);
+}
+.rpFileRow svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex: none;
+}
+.rpFileRow small {
+  flex: none;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.rpFileMark {
+  width: 14px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.rpFileMark svg {
+  width: 12px;
+  height: 12px;
+  transition: transform .12s var(--ease-standard);
+}
+.rpFileRow[aria-expanded="true"] > .rpFileMark svg {
+  transform: rotate(90deg);
+}
+.rpFileName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rpFileQuote {
+  flex: none;
+  min-height: 24px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--text-xs);
+  color: var(--red);
+  opacity: 0;
+  border-radius: 5px;
+}
+:is(.rpFileRow, .rpFileResults li):is(:hover, :focus-within) .rpFileQuote,
+.rpFileQuote:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .rpFileQuote { opacity: 1 }
+}
+.rpFileNote {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  padding: 6px 8px 6px calc(24px + var(--level, 0) * 14px);
+}
+.rpFileBody > .rpFileNote {
+  padding-left: 0;
+}
+.rpFileEmpty {
+  padding: 16px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.rpFileEmpty p {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.rpFileEmpty .secondary {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: var(--text-sm);
+}
+.rpFileResults {
+  list-style: none;
+  margin: 0 -8px;
+  padding: 0;
+}
+.rpFileResults li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+  padding-right: 6px;
+}
+.rpFileFound {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 40px;
+  padding: 4px 8px;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+.rpFileFound .rpFileName > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rpFileFound small {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rpGrip::after, .rpTab, .rpTabClose, .rpEmptyArrow, .rpFileMark svg {
+    transition: none;
+  }
+}

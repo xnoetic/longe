@@ -1,0 +1,973 @@
+// D-42. Cindy-style Project Right Sidebar hosted in the trusted Host document.
+// Owns per-project/workspace tabs (Terminal, Files, Session Details, Deliverables),
+// dynamic TabBar with '+' menu, EmptyState hub, maximize/collapse, and left-seam resize.
+// R-23: Terminal tabs live exclusively in this trusted Host page; the sandboxed workbench
+// iframe can request 'files', 'info', or 'results' panels, never 'terminal'.
+import { commandMenu, closePopup } from './controls.js'
+
+const WIDTH_KEY = 'longe:right-panel-width'
+const OPEN_KEY = 'longe:right-panel-open'
+const natural = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+const FIRST_ROWS = 300
+const noFolder = {
+  unbound: ['这个会话还没有关联项目。添加项目后可以在这里查看文件。', '添加项目'],
+  moved: ['项目目录不在原来的位置，或者权限已改变。放回原处后重新读取，或者重新选择目录。', '选择目录'],
+  closed: ['重新打开 Longe 或撤回授权后，需要再选一次这个项目的目录。', '选择目录'],
+  readOnly: ['这个会话只读，不能查看项目文件。']
+}
+const levelFailures = {
+  missing: '这个目录不在了，可能已被移动或删除。',
+  notFolder: '这里已不是目录。',
+  link: '这里已变成链接，没有跟随。',
+  denied: '所有者或权限不符，不能读取。',
+  changed: '读取期间目录发生了变化，请重新读取。',
+  name: '名称含有不支持的字符。'
+}
+const closedRows = {
+  private: '受保护的目录，不展开',
+  name: '名称含有不支持的字符，不能打开',
+  special: '不是普通文件，不能打开'
+}
+const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+
+const KIND_META = {
+  terminal: { label: '终端', icon: 'terminal', desc: '在当前项目根目录打开交互式终端', shortcut: 'Ctrl+`', singleton: false },
+  files: { label: '文件', icon: 'folder', desc: '浏览、按名搜索并预览当前项目目录', singleton: true },
+  info: { label: '会话详情', icon: 'info', desc: '查看模型、权限、运行统计与异常', singleton: true },
+  results: { label: '交付物', icon: 'check-circle', desc: '查看计划与已发布文档回执', singleton: true }
+}
+
+export function createRightPanel({
+  panel, triggers, openBtn, termBtn, layout,
+  callService, openFile, linkProject, addProject, quoteFile, panelAction,
+  node, button, icon, namedIcon, context, onLayoutChange
+}) {
+  // Build panel chrome: resize grip + Cindy flush TabBar + Body panes
+  const grip = node('div', null, 'rpGrip')
+  grip.id = 'projectPanelGrip'
+  grip.tabIndex = 0
+  grip.setAttribute('role', 'separator')
+  grip.setAttribute('aria-orientation', 'vertical')
+  grip.setAttribute('aria-controls', 'projectPanel')
+  grip.setAttribute('aria-label', '右侧栏宽度')
+  grip.title = '拖动调整右侧栏宽度，双击恢复默认'
+
+  const bar = node('div', null, 'rpBar')
+  bar.id = 'panelTabBar'
+  const stripWrap = node('div', null, 'rpStripWrap')
+  const tabList = node('div', null, 'rpTabs')
+  tabList.id = 'panelTabs'
+  tabList.setAttribute('role', 'tablist')
+  tabList.setAttribute('aria-label', '右侧栏标签')
+
+  const addWrap = node('div', null, 'rpAddWrap')
+  const addBtn = namedIcon('plus', '添加标签', () => toggleAddMenu())
+  addBtn.id = 'addPanelTab'
+  addBtn.setAttribute('aria-haspopup', 'menu')
+  addBtn.setAttribute('aria-expanded', 'false')
+  addWrap.append(addBtn)
+  stripWrap.append(tabList, addWrap)
+
+  const controls = node('div', null, 'rpControls')
+  const maxBtn = namedIcon('expand', '最大化右侧栏', () => toggleMaximize())
+  maxBtn.id = 'maximizeProjectPanel'
+  const closeBtn = namedIcon('right', '收起右侧栏', () => setOpen(false))
+  closeBtn.id = 'collapseProjectPanel'
+  controls.append(maxBtn, closeBtn)
+  bar.append(stripWrap, controls)
+
+  const body = node('div', null, 'rpBody')
+  const emptyPane = node('div', null, 'rpEmpty')
+  emptyPane.hidden = true
+  const terminalPane = node('div', null, 'rpPane rpTerminalHost')
+  terminalPane.id = 'terminalPane'
+  terminalPane.hidden = true
+  const filesPane = node('div', null, 'rpPane')
+  filesPane.id = 'filesPane'
+  filesPane.hidden = true
+  const infoPane = node('div', null, 'rpPane')
+  infoPane.id = 'infoPane'
+  infoPane.hidden = true
+  const resultsPane = node('div', null, 'rpPane')
+  resultsPane.id = 'resultsPane'
+  resultsPane.hidden = true
+
+  body.append(emptyPane, terminalPane, filesPane, infoPane, resultsPane)
+  panel.replaceChildren(grip, bar, body)
+
+  // State
+  const buckets = new Map() // workspaceKey -> { tabs: [{ id, kind, terminalId? }], activeId }
+  let terminals = null
+  let visible = false
+  let maximized = false
+  let available = false
+  let homeActive = false
+  let restored = false
+  let width = 0
+  let summary = null // latest read-only panelSummary from workbench
+  let addMenuPopup = null
+  let tabSig = ''
+  let lastScope = '__chat__'
+  let placing = false
+
+  try { width = Number(localStorage.getItem(WIDTH_KEY)) || 0 } catch { /* Window only. */ }
+
+  const scopeKey = () => context()?.workspace || '__chat__'
+  function bucketFor(key = scopeKey()) {
+    let b = buckets.get(key)
+    if (!b) { b = { tabs: [], activeId: null }; buckets.set(key, b) }
+    return b
+  }
+
+  function keepOpen(next) {
+    try { next ? sessionStorage.setItem(OPEN_KEY, '1') : sessionStorage.removeItem(OPEN_KEY) } catch { /* Window only. */ }
+  }
+
+  function clampWidth(next) {
+    const stageWidth = Math.max(320, layout.clientWidth - (layout.classList.contains('stack') ? 0 : (parseFloat(getComputedStyle(layout).getPropertyValue('--nav-width')) || 0)))
+    const overlay = stageWidth < 640
+    layout.classList.toggle('rpOverlay', overlay)
+    if (overlay) {
+      return Math.min(400, stageWidth)
+    }
+    const minChat = stageWidth >= 900 ? 380 : 320
+    const min = 296
+    const max = Math.max(min, Math.min(820, stageWidth - minChat))
+    const fallback = Math.round(Math.max(336, Math.min(500, stageWidth * 0.42)))
+    return Math.round(Math.max(min, Math.min(max, next || fallback)))
+  }
+
+  function place() {
+    if (placing) return width || 420
+    placing = true
+    try {
+      const shown = visible && homeActive && !layout.classList.contains('focus')
+      const showTriggers = !visible && homeActive && available && !layout.classList.contains('focus')
+      const w = clampWidth(width)
+      layout.classList.toggle('hasProjectPanel', shown)
+      layout.style.setProperty('--right-panel', shown ? (maximized ? '100%' : w + 'px') : '0px')
+      panel.hidden = !shown
+      panel.classList.toggle('maximized', maximized && shown)
+      triggers.hidden = !showTriggers
+      openBtn.setAttribute('aria-expanded', String(shown))
+      grip.setAttribute('aria-valuemin', '296')
+      grip.setAttribute('aria-valuemax', '820')
+      grip.setAttribute('aria-valuenow', String(w))
+      const maxLabel = maximized ? '还原右侧栏' : '最大化右侧栏'
+      maxBtn.title = maxLabel
+      maxBtn.setAttribute('aria-label', maxLabel)
+      maxBtn.querySelector('use').setAttribute('href', maximized ? '#i-shrink' : '#i-expand')
+      onLayoutChange?.()
+      if (shown) requestAnimationFrame(() => terminals?.refit())
+      return w
+    } finally {
+      placing = false
+    }
+  }
+
+  function setOpen(next, focusTarget = null) {
+    if (next && !homeActive) return
+    visible = !!next
+    if (!visible) maximized = false
+    keepOpen(visible)
+    closeAddMenu()
+    place()
+    render()
+    if (visible) {
+      terminals?.ensureFollowed?.()
+      if (focusTarget === 'terminal') {
+        const active = activeTab()
+        if (active?.kind === 'terminal') terminals?.select(active.terminalId, true)
+      }
+    } else if (focusTarget === 'return') {
+      openBtn.focus({ preventScroll: true })
+    }
+  }
+
+  function toggleMaximize() {
+    if (!visible) return
+    maximized = !maximized
+    place()
+  }
+
+  function activeTab(b = bucketFor()) {
+    if (!b.tabs.length) { b.activeId = null; return null }
+    const hit = b.tabs.find(t => t.id === b.activeId)
+    if (hit) return hit
+    b.activeId = b.tabs[0].id
+    return b.tabs[0]
+  }
+
+  function activateTab(id, focus = false) {
+    const b = bucketFor()
+    const tab = b.tabs.find(t => t.id === id)
+    if (!tab) return
+    b.activeId = tab.id
+    render()
+    if (tab.kind === 'terminal') {
+      terminals?.select(tab.terminalId, focus)
+    } else if (tab.kind === 'files') {
+      ensureFilesLoaded()
+    }
+  }
+
+  async function openKind(kind, options = {}) {
+    if (!homeActive || !available) return
+    if (kind === 'terminal') {
+      setOpen(true)
+      const ws = scopeKey()
+      const b = bucketFor(ws)
+      if (!options.forceNew) {
+        await terminals?.ensureFollowed?.()
+        const existing = b.tabs.findLast(t => t.kind === 'terminal')
+        if (existing) {
+          activateTab(existing.id, true)
+          return
+        }
+      }
+      if (!terminals) return
+      const created = await terminals.open({ shell: options.shell, workspace: ws === '__chat__' ? null : ws })
+      if (!created) return
+      activateCreatedTerminal(created)
+      return
+    }
+    if (!['files', 'info', 'results'].includes(kind)) return
+    setOpen(true)
+    const b = bucketFor()
+    let tab = b.tabs.find(t => t.id === kind)
+    if (!tab) {
+      tab = { id: kind, kind }
+      b.tabs.push(tab)
+    }
+    b.activeId = tab.id
+    if (kind === 'files') staleFiles()
+    render()
+    if (kind === 'files') ensureFilesLoaded()
+  }
+
+  async function closeTab(id) {
+    const b = bucketFor()
+    const idx = b.tabs.findIndex(t => t.id === id)
+    if (idx < 0) return
+    const tab = b.tabs[idx]
+    b.tabs.splice(idx, 1)
+    if (b.activeId === id) {
+      b.activeId = (b.tabs[idx] || b.tabs[idx - 1])?.id || null
+    }
+    render()
+    if (tab.kind === 'terminal' && terminals) {
+      await terminals.close(tab.terminalId)
+    }
+    const next = activeTab(b)
+    if (next?.kind === 'terminal') terminals?.select(next.terminalId, true)
+  }
+
+  async function closeOtherTabs(keepId) {
+    const b = bucketFor()
+    const victims = b.tabs.filter(t => t.id !== keepId)
+    b.tabs = b.tabs.filter(t => t.id === keepId)
+    b.activeId = b.tabs[0]?.id || null
+    render()
+    for (const tab of victims) {
+      if (tab.kind === 'terminal' && terminals) await terminals.close(tab.terminalId)
+    }
+  }
+
+  async function closeAllTabs() {
+    const b = bucketFor()
+    const victims = [...b.tabs]
+    b.tabs = []
+    b.activeId = null
+    render()
+    for (const tab of victims) {
+      if (tab.kind === 'terminal' && terminals) await terminals.close(tab.terminalId)
+    }
+  }
+
+  function activateCreatedTerminal(created) {
+    const key = created.workspace || '__chat__'
+    const b = bucketFor(key)
+    const tabId = 'term:' + created.id
+    if (!b.tabs.some(t => t.id === tabId)) {
+      b.tabs.push({ id: tabId, kind: 'terminal', terminalId: created.id })
+    }
+    b.activeId = tabId
+    if (key === scopeKey()) {
+      if (!visible) setOpen(true)
+      else render()
+      terminals?.select(created.id, true)
+    }
+  }
+
+  // Sync terminal tabs from TerminalHub state frames into their respective workspace buckets.
+  function syncTerminalTabs(allViews) {
+    const liveIds = new Set(allViews.map(v => 'term:' + v.id))
+    // Remove closed terminals from all buckets
+    for (const b of buckets.values()) {
+      const before = b.tabs.length
+      b.tabs = b.tabs.filter(t => t.kind !== 'terminal' || liveIds.has(t.id))
+      if (b.tabs.length !== before && !b.tabs.some(t => t.id === b.activeId)) {
+        b.activeId = b.tabs.at(-1)?.id || null
+      }
+    }
+    // Insert live terminals into their workspace bucket
+    for (const v of allViews) {
+      const key = v.workspace || '__chat__'
+      const b = bucketFor(key)
+      const tabId = 'term:' + v.id
+      if (!b.tabs.some(t => t.id === tabId)) {
+        b.tabs.push({ id: tabId, kind: 'terminal', terminalId: v.id })
+        if (!b.activeId) b.activeId = tabId
+      }
+    }
+    render()
+    const cur = activeTab()
+    if (visible && homeActive && cur?.kind === 'terminal') {
+      terminals?.select(cur.terminalId, false)
+    }
+  }
+
+  // Cindy-style Add Tab dropdown
+  function closeAddMenu(restore = false) {
+    if (!addMenuPopup) return
+    addMenuPopup.remove()
+    addMenuPopup = null
+    addBtn.setAttribute('aria-expanded', 'false')
+    if (restore) addBtn.focus({ preventScroll: true })
+  }
+
+  function toggleAddMenu() {
+    if (addMenuPopup) { closeAddMenu(true); return }
+    closePopup()
+    const b = bucketFor()
+    const existingKinds = new Set(b.tabs.map(t => t.kind))
+    const popup = node('div', null, 'uiPopup rpAddMenu')
+    popup.popover = 'manual'
+    popup.setAttribute('role', 'menu')
+    popup.setAttribute('aria-label', '添加标签')
+    popup.append(node('div', '添加到右侧栏', 'rpMenuHeading'))
+    for (const kind of ['terminal', 'files', 'info', 'results']) {
+      const meta = KIND_META[kind]
+      const opened = meta.singleton && existingKinds.has(kind)
+      const item = button(null, () => {
+        closeAddMenu()
+        return openKind(kind, { forceNew: kind === 'terminal' })
+      }, 'rpMenuItem')
+      item.setAttribute('role', 'menuitem')
+      item.dataset.addKind = kind
+      item.append(icon(meta.icon), node('span', meta.label, 'rpMenuItemLabel'))
+      if (opened) item.append(node('span', '已打开', 'rpMenuMeta'))
+      else if (meta.shortcut) item.append(node('kbd', meta.shortcut, 'rpMenuKbd'))
+      popup.append(item)
+    }
+    document.body.append(popup)
+    popup.showPopover()
+    const r = addBtn.getBoundingClientRect(), edge = 8, gap = 5
+    const w = popup.offsetWidth, h = popup.offsetHeight
+    popup.style.left = Math.max(edge, Math.min(innerWidth - w - edge, r.left)) + 'px'
+    popup.style.top = Math.max(edge, Math.min(innerHeight - h - edge, r.bottom + gap)) + 'px'
+    addBtn.setAttribute('aria-expanded', 'true')
+    addMenuPopup = popup
+    popup.onkeydown = e => {
+      const items = [...popup.querySelectorAll('button:not(:disabled)')]
+      const i = items.indexOf(document.activeElement)
+      if (e.key === 'ArrowDown') items[(i + 1) % items.length]?.focus()
+      else if (e.key === 'ArrowUp') items[(i - 1 + items.length) % items.length]?.focus()
+      else if (e.key === 'Escape') closeAddMenu(true)
+      else if (e.key === 'Tab') { closeAddMenu(true); return }
+      else return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    popup.querySelector('button')?.focus({ preventScroll: true })
+  }
+
+  document.addEventListener('pointerdown', e => {
+    if (addMenuPopup && !addMenuPopup.contains(e.target) && !addBtn.contains(e.target)) closeAddMenu()
+  }, true)
+  addEventListener('resize', () => { closeAddMenu(); place() })
+
+  // Render Cindy-style EmptyState
+  function renderEmpty() {
+    if (emptyPane.childElementCount) return
+    const head = node('div', null, 'rpEmptyHead')
+    head.append(
+      node('span', '工作区面板', 'rpEmptyEyebrow'),
+      node('span', '打开工具开始工作', 'rpEmptyTitle'),
+      node('span', '终端、项目文件与会话信息都收纳在这里，随当前项目切换。', 'rpEmptyDesc')
+    )
+    const list = node('div', null, 'rpEmptyList')
+    for (const kind of ['terminal', 'files', 'info', 'results']) {
+      const meta = KIND_META[kind]
+      const row = button(null, () => openKind(kind, { forceNew: kind === 'terminal' }), 'rpEmptyRow')
+      row.dataset.emptyKind = kind
+      const text = node('span', null, 'rpEmptyText')
+      text.append(node('strong', meta.label), node('small', meta.desc))
+      row.append(icon(meta.icon), text)
+      if (meta.shortcut) row.append(node('kbd', meta.shortcut))
+      const arrow = icon('chevron-right')
+      arrow.classList.add('rpEmptyArrow')
+      row.append(arrow)
+      list.append(row)
+    }
+    emptyPane.replaceChildren(head, list)
+  }
+
+  // ---- Host-owned Project Files Tab (R-24) ----
+  let tree = null, filesStale = true, fileTimer, fileTag = 0
+  let filesBuilt = false, filesHeadTitle, filesRefreshBtn, fileSearchInput, filesBodyEl
+
+  function staleFiles() { filesStale = true }
+  function newTree(ctx) {
+    return {
+      session: ctx?.session || '', workspace: ctx?.workspace || '', bound: !!ctx?.bound, readOnly: !!ctx?.readOnly,
+      ignored: false, levels: new Map(), open: new Map(), current: '',
+      reason: null, loading: false, query: '', matches: null, partial: false
+    }
+  }
+  function buildFilesShell() {
+    if (filesBuilt) return
+    filesBuilt = true
+    const scroll = node('div', null, 'rpScroll')
+    const head = node('div', null, 'rpFilesHead')
+    filesHeadTitle = node('h3', '项目文件')
+    filesRefreshBtn = button('重新读取', () => loadTree())
+    head.append(filesHeadTitle, filesRefreshBtn)
+    fileSearchInput = node('input')
+    fileSearchInput.type = 'search'
+    fileSearchInput.id = 'rpFileSearch'
+    fileSearchInput.maxLength = 160
+    fileSearchInput.autocomplete = 'off'
+    fileSearchInput.spellcheck = false
+    fileSearchInput.placeholder = '按文件名搜索'
+    fileSearchInput.setAttribute('aria-label', '按文件名搜索')
+    fileSearchInput.oninput = () => { clearTimeout(fileTimer); fileTimer = setTimeout(() => findFiles(), 140) }
+    fileSearchInput.onkeydown = e => {
+      if (e.isComposing) return
+      if (e.key === 'Escape' && fileSearchInput.value) { e.preventDefault(); fileSearchInput.value = ''; findFiles() }
+      if (e.key === 'ArrowDown') { e.preventDefault(); filesBodyEl.querySelector('.rpFileFound,[role=treeitem][tabindex="0"]')?.focus() }
+      if (e.key === 'Enter' && tree?.matches?.length && tree.query === fileSearchInput.value.trim()) {
+        e.preventDefault(); filesBodyEl.querySelector('.rpFileFound')?.click()
+      }
+    }
+    filesBodyEl = node('div', null, 'rpFileBody')
+    scroll.append(head, fileSearchInput, filesBodyEl)
+    filesPane.replaceChildren(scroll)
+  }
+  function ensureFilesLoaded() {
+    buildFilesShell()
+    const ctx = context()
+    filesHeadTitle.textContent = ctx?.bound && ctx.projectName ? '项目文件 · ' + ctx.projectName : '项目文件'
+    const ws = ctx?.workspace || ''
+    const moved = !tree || tree.workspace !== ws
+    if (moved) fileSearchInput.value = ''
+    if (moved || tree.session !== (ctx?.session || '') || tree.bound !== !!ctx?.bound || tree.readOnly !== !!ctx?.readOnly || filesStale) {
+      if (moved) tree = newTree(ctx)
+      tree.session = ctx?.session || ''
+      tree.bound = !!ctx?.bound
+      tree.readOnly = !!ctx?.readOnly
+      loadTree()
+    } else {
+      renderFiles()
+    }
+  }
+  async function loadLevel(target, id) {
+    const result = await callService('files', { session: target.session, ...(id ? { node: id } : {}), ignored: target.ignored })
+    const known = target.levels.get(id)
+    if (result.entries) result.entries.sort((a, b) => (b.kind === 'folder') - (a.kind === 'folder') || natural.compare(a.name, b.name))
+    target.levels.set(id, { ...result, shown: known?.shown || FIRST_ROWS })
+    return result
+  }
+  async function loadTree() {
+    const target = tree
+    filesStale = false
+    if (!target) return
+    const ctx = context()
+    if (!ctx?.session || !ctx.bound) {
+      target.reason = 'unbound'
+      target.levels.clear()
+      target.matches = null
+      return renderFiles()
+    }
+    target.loading = true
+    renderFiles()
+    try {
+      const top = await loadLevel(target, '')
+      target.reason = top.reason || null
+      if (target.reason) { target.levels.clear(); target.matches = null }
+      else await Promise.all([...target.open.keys()].map(id => loadLevel(target, id).catch(() => {
+        target.open.delete(id); target.levels.delete(id)
+      })))
+    } catch {
+      target.reason = 'closed'
+      target.levels.clear()
+    } finally {
+      target.loading = false
+    }
+    if (tree !== target) return
+    if (!target.reason && target.query) return findFiles()
+    renderFiles()
+  }
+  async function toggleFolder(row, open = !tree.open.has(row.id)) {
+    const target = tree
+    if (!open) target.open.delete(row.id)
+    else {
+      target.open.set(row.id, row.path)
+      renderFiles()
+      try { await loadLevel(target, row.id) }
+      catch {
+        target.open.delete(row.id)
+        if (tree === target) await loadTree()
+        return
+      }
+    }
+    if (tree === target) renderFiles()
+  }
+  async function findFiles() {
+    const target = tree, query = fileSearchInput.value.trim(), tag = ++fileTag
+    if (!target) return
+    target.query = query
+    if (!query || target.reason) { target.matches = null; return renderFiles() }
+    try {
+      const result = await callService('find', { session: target.session, query, tag })
+      if (tree !== target || result.tag !== fileTag) return
+      if (result.reason) return loadTree()
+      target.matches = result.matches
+      target.partial = result.partial
+      renderFiles()
+    } catch { /* keep previous results */ }
+  }
+  async function revealFolder(match) {
+    const target = tree
+    fileSearchInput.value = ''
+    target.query = ''
+    target.matches = null
+    const ids = [...match.parents, match.id], parts = match.path.split('/')
+    ids.forEach((id, i) => target.open.set(id, parts.slice(0, i + 1).join('/')))
+    target.current = match.id
+    await loadTree()
+    if (tree === target) focusFileRow(match.id)
+  }
+  function focusFileRow(id) {
+    const row = filesBodyEl.querySelector('[data-node="' + id + '"]')
+    row?.focus({ preventScroll: true })
+    row?.scrollIntoView({ block: 'nearest' })
+  }
+  function selectFileRow(list, item) {
+    for (const old of list.querySelectorAll('[role=treeitem][tabindex="0"],.rpFileQuote[tabindex="0"]')) old.tabIndex = -1
+    item.tabIndex = 0
+    const quote = item.querySelector('.rpFileQuote')
+    if (quote) quote.tabIndex = 0
+    if (item.dataset.node) tree.current = item.dataset.node
+  }
+  function fileRow(row, level) {
+    const item = node('div', null, 'rpFileRow'), folder = row.kind === 'folder', usable = !!row.id
+    item.setAttribute('role', 'treeitem')
+    item.setAttribute('aria-level', level)
+    item.style.setProperty('--level', level - 1)
+    if (usable) item.dataset.node = row.id
+    if (folder) item.setAttribute('aria-expanded', String(tree.open.has(row.id)))
+    const why = row.kind === 'link' ? '链接，不跟随' : closedRows[row.why]
+    if (!usable) item.setAttribute('aria-disabled', 'true')
+    item.classList.toggle('faint', !usable || !!row.ignored)
+    item.title = row.path + (why ? ' · ' + why : row.ignored ? ' · 按忽略规则收起' : '')
+    const mark = node('span', null, 'rpFileMark')
+    if (folder) mark.append(icon('chevron-right'))
+    item.append(mark, icon(folder ? 'folder' : 'file'), node('span', row.name, 'rpFileName'))
+    if (why || row.ignored) item.append(node('small', row.kind === 'link' ? '链接' : why ? '不能打开' : '已忽略'))
+    item.tabIndex = -1
+    if (usable) {
+      const quote = node('button', '引用', 'rpFileQuote')
+      quote.type = 'button'
+      quote.tabIndex = -1
+      quote.setAttribute('aria-label', '引用 ' + row.path)
+      quote.title = '把位置放进输入框'
+      quote.onclick = e => { e.stopPropagation(); quoteFile(row.path, folder) }
+      item.append(quote)
+      item.onclick = () => {
+        tree.current = row.id
+        if (folder) toggleFolder(row)
+        else { renderFiles(); openFile(row.id) }
+      }
+    }
+    return item
+  }
+  function treeRows() {
+    const rows = []
+    const note = (text, level) => {
+      const line = node('p', text, 'rpFileNote')
+      line.style.setProperty('--level', level - 1)
+      rows.push(line)
+      return line
+    }
+    const add = (id, level) => {
+      const data = tree.levels.get(id)
+      if (!data) return note('正在读取…', level)
+      if (data.failure) return note(levelFailures[data.failure] || '无法读取这个目录。', level)
+      if (!data.entries) return
+      for (const row of data.entries.slice(0, data.shown)) {
+        rows.push(fileRow(row, level))
+        if (row.kind === 'folder' && tree.open.has(row.id)) add(row.id, level + 1)
+      }
+      const rest = data.entries.length - data.shown
+      if (rest > 0) {
+        const line = note(null, level)
+        line.append(button('再显示 ' + Math.min(rest, FIRST_ROWS) + ' 项（还有 ' + rest + ' 项）', () => { data.shown += FIRST_ROWS; renderFiles() }, 'rpTextLink'))
+      }
+      if (data.truncated) note('条目太多，只列出了一部分。可以按文件名搜索。', level)
+      if (!data.entries.length) note(data.hidden ? '其余内容已按忽略规则收起' : '空目录', level)
+    }
+    add('', 1)
+    return rows
+  }
+  function treeKeys(e) {
+    const item = e.target.closest('[role=treeitem]')
+    if (!item || e.target !== item || e.ctrlKey || e.metaKey || e.altKey) return
+    const all = [...e.currentTarget.querySelectorAll('[role=treeitem]')], at = all.indexOf(item)
+    const level = el => +el.getAttribute('aria-level'), open = item.getAttribute('aria-expanded')
+    let next
+    if (e.key === 'ArrowDown') next = all[at + 1]
+    else if (e.key === 'ArrowUp') next = all[at - 1]
+    else if (e.key === 'Home') next = all[0]
+    else if (e.key === 'End') next = all.at(-1)
+    else if (e.key === 'ArrowRight' && open === 'true') next = all[at + 1] && level(all[at + 1]) > level(item) ? all[at + 1] : null
+    else if (e.key === 'ArrowLeft' && open !== 'true') next = all.slice(0, at).findLast(el => level(el) < level(item))
+    else if (e.key === 'ArrowRight' && open === 'false' || e.key === 'ArrowLeft' && open === 'true' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault(); item.click(); return
+    } else if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+    e.preventDefault()
+    if (next) { selectFileRow(e.currentTarget, next); next.focus({ preventScroll: true }); next.scrollIntoView({ block: 'nearest' }) }
+  }
+  function foundRows() {
+    if (!tree.matches.length) return [node('p', '没有匹配的文件。收起的内容不在搜索范围内。', 'rpFileNote')]
+    const list = node('ul', null, 'rpFileResults')
+    for (const row of tree.matches) {
+      const line = node('li')
+      const open = button(null, () => row.kind === 'folder' ? revealFolder(row) : openFile(row.id), 'rpFileFound')
+      open.title = row.path
+      const words = node('span', null, 'rpFileName')
+      words.append(node('span', row.name), node('small', parentOf(row.path) || '项目根目录'))
+      open.append(icon(row.kind === 'folder' ? 'folder' : 'file'), words)
+      const quote = button('引用', () => quoteFile(row.path, row.kind === 'folder'), 'rpFileQuote')
+      quote.setAttribute('aria-label', '引用 ' + row.path)
+      line.append(open, quote)
+      list.append(line)
+    }
+    list.onkeydown = e => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      const all = [...list.querySelectorAll('.rpFileFound')], at = all.indexOf(e.target.closest('li')?.firstChild)
+      e.preventDefault()
+      const next = all[at + (e.key === 'ArrowDown' ? 1 : -1)]
+      if (next) next.focus()
+      else if (e.key === 'ArrowUp') fileSearchInput.focus()
+    }
+    return [list, ...(tree.partial ? [node('p', '项目文件很多，只搜索了一部分。输入更完整的名称也可能找不到靠后的文件。', 'rpFileNote')] : [])]
+  }
+  function renderFiles() {
+    if (!filesBuilt || !tree) return
+    const scroll = filesPane.firstElementChild, top = scroll.scrollTop
+    const held = filesBodyEl.contains(document.activeElement) && document.activeElement.closest('[data-node]')?.dataset.node
+    filesPane.setAttribute('aria-busy', String(tree.loading))
+    fileSearchInput.hidden = !!tree.reason
+    filesRefreshBtn.hidden = tree.reason === 'unbound' || tree.reason === 'readOnly'
+    const ctx = context()
+    if (tree.reason) {
+      const [text, label] = noFolder[tree.reason] || noFolder.closed
+      const box = node('div', null, 'rpFileEmpty')
+      box.append(node('p', text))
+      if (label && !ctx?.tutorial) {
+        box.append(button(label, () => tree.reason === 'unbound' ? addProject() : linkProject(), 'secondary'))
+      }
+      filesBodyEl.replaceChildren(box)
+      return
+    }
+    if (tree.matches) { filesBodyEl.replaceChildren(...foundRows()); return }
+    const list = node('div', null, 'rpFileTree')
+    list.setAttribute('role', 'tree')
+    list.setAttribute('aria-label', '项目文件')
+    list.append(...treeRows())
+    list.onkeydown = treeKeys
+    list.addEventListener('focusin', e => { const item = e.target.closest('[role=treeitem]'); if (item) selectFileRow(list, item) })
+    const cur = tree.current && list.querySelector('[data-node="' + tree.current + '"]') || list.querySelector('[role=treeitem]')
+    if (cur) selectFileRow(list, cur)
+    const hidden = [...tree.levels.values()].reduce((n, l) => n + (l.hidden || 0), 0)
+    filesBodyEl.replaceChildren(list)
+    if (hidden || tree.ignored) {
+      filesBodyEl.append(button(tree.ignored ? '收起忽略的内容' : '显示忽略的内容（' + hidden + '）', () => {
+        tree.ignored = !tree.ignored
+        return loadTree()
+      }, 'rpTextLink'))
+    }
+    scroll.scrollTop = top
+    if (held) focusFileRow(held)
+  }
+
+  // ---- Info & Results Panes (from workbench read-only panelSummary) ----
+  function pairRow(k, v) {
+    const r = node('div', null, 'rpPair')
+    r.append(node('span', k), node('span', v ?? '未记录'))
+    return r
+  }
+  function renderInfo() {
+    const scroll = node('div', null, 'rpScroll')
+    const data = summary?.info
+    if (!data) {
+      const empty = node('div', null, 'rpFileEmpty')
+      empty.append(node('p', '当前会话尚无详情记录。'))
+      scroll.append(empty)
+      infoPane.replaceChildren(scroll)
+      return
+    }
+    const sec = (title, items) => {
+      const s = node('section', null, 'rpSection')
+      s.append(node('h3', title), ...items.filter(Boolean))
+      scroll.append(s)
+    }
+    const cfg = []
+    for (const [k, v] of data.config || []) {
+      if (k === '__modelAction__') cfg.push(button('选择模型', () => panelAction({ kind: 'model' }), 'rpTextLink'))
+      else cfg.push(pairRow(k, v))
+    }
+    sec('配置', cfg)
+    const run = (data.run || []).map(([k, v]) => pairRow(k, v))
+    if (data.availableHistory) {
+      const p = node('p', data.availableHistory, 'rpNote')
+      p.id = 'rpAvailableHistory'
+      run.push(p)
+    }
+    if (data.hasTurns) run.push(button('查看轨迹', () => panelAction({ kind: 'trace' }), 'rpTextLink'))
+    sec('运行情况', run)
+    if (data.failed?.length) {
+      sec('最近的异常', data.failed.map(row =>
+        button(row.preview, () => panelAction({ kind: 'locateTrace', key: row.key, seq: row.seq }), 'rpTextLink')))
+    }
+    if (data.feedback?.length) {
+      sec('本机反馈', data.feedback.map(text => node('pre', text, 'rpPre')))
+    }
+    infoPane.replaceChildren(scroll)
+  }
+
+  function renderResults() {
+    const scroll = node('div', null, 'rpScroll')
+    const data = summary?.results
+    if (data?.plans?.length) {
+      const sec = node('section', null, 'rpSection')
+      sec.append(node('h3', '计划'), ...data.plans.map(p =>
+        button('#' + p.seq + '　' + p.preview, () => panelAction({ kind: 'goMessage', seq: p.seq }), 'rpTextLink')))
+      scroll.append(sec)
+    }
+    const sec = node('section', null, 'rpSection')
+    sec.append(node('h3', '交付物'))
+    const receipts = data?.receipts || []
+    if (!receipts.length) {
+      sec.append(node('p', '尚无已发布的文档。', 'rpNote'))
+    } else {
+      for (const r of receipts) {
+        const box = node('div', null, 'rpReceipt')
+        box.append(pairRow('文档', r.target), pairRow('写入后', r.after))
+        const acts = node('div', null, 'rpReceiptActions')
+        acts.append(button('查看回执', () => panelAction({ kind: 'receipt', seq: r.seq }), 'rpTextLink'))
+        if (r.canOpen) acts.append(button('打开文档', () => panelAction({ kind: 'publication' }), 'secondary'))
+        box.append(acts)
+        sec.append(box)
+      }
+    }
+    scroll.append(sec)
+    resultsPane.replaceChildren(scroll)
+  }
+
+  function render() {
+    const ws = scopeKey()
+    if (ws !== lastScope) {
+      const prevScope = lastScope
+      lastScope = ws
+      staleFiles()
+      // When an unbound conversation binds a project while viewing a non-terminal tool
+      // (e.g. clicking '添加项目' from inside the Files tab), carry that tab into the new project.
+      if (prevScope === '__chat__' && ws !== '__chat__') {
+        const prevBucket = buckets.get(prevScope)
+        const prevActive = prevBucket ? activeTab(prevBucket) : null
+        const nextBucket = bucketFor(ws)
+        if (prevActive && prevActive.kind !== 'terminal' && !nextBucket.tabs.length) {
+          nextBucket.tabs.push({ id: prevActive.id, kind: prevActive.kind })
+          nextBucket.activeId = prevActive.id
+        }
+      }
+    }
+    const b = bucketFor(ws)
+    const active = activeTab(b)
+    const termList = terminals ? terminals.list(ws === '__chat__' ? null : ws) : []
+    const termMap = new Map(termList.map(v => [v.id, v]))
+
+    const rows = b.tabs.map(t => {
+      if (t.kind === 'terminal') {
+        const tv = termMap.get(t.terminalId)
+        return [t.id, t.kind, tv?.label || '终端', tv?.fullTitle || '', tv?.dotState || 'running', t === active]
+      }
+      return [t.id, t.kind, KIND_META[t.kind].label, KIND_META[t.kind].label, '', t === active]
+    })
+    const sig = JSON.stringify(rows)
+    if (sig !== tabSig) {
+      tabSig = sig
+      const held = tabList.contains(document.activeElement) && document.activeElement.dataset.tabKey
+      tabList.replaceChildren(...rows.map(([id, kind, label, titleText, dotState, selected]) => {
+        const pill = node('div', null, 'rpTab' + (selected ? ' selected' : ''))
+        pill.dataset.tabId = id
+        pill.dataset.kind = kind
+        const selectBtn = button(null, () => activateTab(id, true), 'rpTabSelect')
+        selectBtn.setAttribute('role', 'tab')
+        selectBtn.setAttribute('aria-selected', String(selected))
+        selectBtn.tabIndex = selected ? 0 : -1
+        selectBtn.dataset.tabKey = 'sel:' + id
+        selectBtn.title = titleText || label
+        selectBtn.append(icon(KIND_META[kind].icon), node('span', label, 'rpTabLabel'))
+        if (kind === 'terminal' && dotState) {
+          const dot = node('span', null, 'rpTabDot')
+          dot.dataset.state = dotState
+          dot.setAttribute('aria-hidden', 'true')
+          selectBtn.append(dot)
+        }
+        const x = namedIcon('close', '关闭' + label, e => { e?.stopPropagation?.(); return closeTab(id) })
+        x.className = 'rpTabClose'
+        x.dataset.tabKey = 'cls:' + id
+        pill.onauxclick = e => { if (e.button === 1) { e.preventDefault(); e.stopPropagation(); closeTab(id) } }
+        pill.onmousedown = e => { if (e.button === 1) e.preventDefault() }
+        pill.oncontextmenu = e => {
+          e.preventDefault()
+          commandMenu(selectBtn, [
+            ['关闭标签', () => closeTab(id)],
+            ['关闭其他标签', () => closeOtherTabs(id), { disabled: b.tabs.length <= 1 }],
+            ['关闭全部标签', () => closeAllTabs()]
+          ], 'start')
+        }
+        pill.append(selectBtn, x)
+        return pill
+      }))
+      if (held) [...tabList.querySelectorAll('button')].find(el => el.dataset.tabKey === held)?.focus({ preventScroll: true })
+      tabList.querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+
+    // Show the active body pane
+    const hasTabs = !!active
+    emptyPane.hidden = hasTabs
+    terminalPane.hidden = !hasTabs || active.kind !== 'terminal'
+    filesPane.hidden = !hasTabs || active.kind !== 'files'
+    infoPane.hidden = !hasTabs || active.kind !== 'info'
+    resultsPane.hidden = !hasTabs || active.kind !== 'results'
+
+    if (!hasTabs) renderEmpty()
+    else if (active.kind === 'terminal' && visible && homeActive && terminals && terminals.activeId !== active.terminalId) {
+      terminals.select(active.terminalId, false)
+    }
+    else if (active.kind === 'files' && visible && homeActive) ensureFilesLoaded()
+    else if (active.kind === 'info') renderInfo()
+    else if (active.kind === 'results') renderResults()
+  }
+
+  // Keyboard navigation on the Cindy TabList (Left/Right/Home/End)
+  tabList.onkeydown = e => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+    const items = [...tabList.querySelectorAll('[role=tab]')]
+    const i = items.indexOf(e.target)
+    if (i < 0 || !items.length) return
+    e.preventDefault()
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length
+    const target = items[next]
+    activateTab(target.closest('.rpTab').dataset.tabId, false)
+    tabList.querySelectorAll('[role=tab]')[next]?.focus({ preventScroll: true })
+  }
+
+  // Left-seam drag resize + keyboard + double-click reset
+  let drag = null
+  const persistWidth = () => { try { width ? localStorage.setItem(WIDTH_KEY, String(width)) : localStorage.removeItem(WIDTH_KEY) } catch {} }
+  grip.onpointerdown = e => {
+    if (e.button !== 0 || maximized) return
+    grip.setPointerCapture(e.pointerId)
+    drag = { x: e.clientX, size: place() }
+    layout.classList.add('resizing')
+    e.preventDefault()
+  }
+  grip.onpointermove = e => {
+    if (!drag) return
+    width = clampWidth(drag.size + (drag.x - e.clientX))
+    place()
+  }
+  grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = () => {
+    if (!drag) return
+    drag = null
+    layout.classList.remove('resizing')
+    persistWidth()
+  }
+  grip.onkeydown = e => {
+    const step = { ArrowLeft: 24, ArrowRight: -24 }[e.key]
+    if (!step) return
+    e.preventDefault()
+    width = clampWidth(place() + step)
+    place()
+    persistWidth()
+  }
+  grip.ondblclick = () => { width = 0; place(); persistWidth() }
+
+  // Triggers & global shortcuts
+  openBtn.onclick = () => setOpen(true)
+  termBtn.onclick = () => openKind('terminal')
+
+  const isToggleTerminal = e => e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Backquote'
+  document.addEventListener('keydown', e => {
+    if (!homeActive || !available || document.querySelector('dialog[open]')) return
+    if (isToggleTerminal(e)) {
+      e.preventDefault()
+      const cur = activeTab()
+      if (visible && cur?.kind === 'terminal') setOpen(false, 'return')
+      else openKind('terminal')
+      return
+    }
+    if (e.key === 'Escape' && maximized && !document.querySelector(':popover-open')) {
+      e.preventDefault()
+      maximized = false
+      place()
+    }
+  })
+
+  new MutationObserver(() => place()).observe(layout, { attributes: true, attributeFilter: ['class'] })
+
+  return {
+    terminalContainer: terminalPane,
+    attachTerminals(api) { terminals = api },
+    syncTerminalTabs,
+    activateCreatedTerminal,
+    openKind,
+    openTerminal(options = {}) { return openKind('terminal', { forceNew: true, ...options }) },
+    setSummary(next) {
+      summary = next
+      if (visible && homeActive) {
+        const cur = activeTab()
+        if (cur?.kind === 'info') renderInfo()
+        else if (cur?.kind === 'results') renderResults()
+        else if (cur?.kind === 'files') ensureFilesLoaded()
+      }
+    },
+    invalidateFiles() {
+      staleFiles()
+      if (visible && homeActive && activeTab()?.kind === 'files') ensureFilesLoaded()
+    },
+    sync({ isHome, usable, connected, isDark, stopped }) {
+      homeActive = !!isHome
+      available = !!usable
+      terminals?.sync({ usable, connected, isDark, stopped })
+      if (usable && homeActive && !restored) {
+        restored = true
+        let wasOpen = false
+        try { wasOpen = sessionStorage.getItem(OPEN_KEY) === '1' } catch {}
+        if (wasOpen) {
+          visible = true
+          terminals?.ensureFollowed?.()
+        }
+      }
+      place()
+      if (visible && homeActive) render()
+    },
+    get open() { return visible && homeActive && !layout.classList.contains('focus') },
+    get triggersVisible() { return !visible && homeActive && available && !layout.classList.contains('focus') }
+  }
+}

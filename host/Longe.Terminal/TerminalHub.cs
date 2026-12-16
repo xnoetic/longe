@@ -9,7 +9,7 @@ public sealed class TerminalError(string code) : Exception(code)
 }
 
 public sealed record TerminalView(string Id,string Shell,string Folder,int Cols,int Rows,string State,int? ExitCode,
-    string? Control);
+    string? Control,string? Workspace=null,bool FallbackHome=false);
 /// <summary>R-23. What every window shows about suggestions. The model part is null until the user turns it on.</summary>
 public sealed record AssistView(bool History,bool Completion,string? Label,string? Destination,string? Issue);
 public sealed record TerminalFrame(string Kind,string? Client=null,IReadOnlyList<TerminalView>? Terminals=null,
@@ -67,13 +67,15 @@ public sealed class TerminalHub : IAsyncDisposable
     internal string? RunDirectory=>root;
     internal int Pid(string id) { lock (gate) return entries[id].Process!.Pid; }
 
-    public TerminalView Open(string client,string? shell,string folder,int cols,int rows)
+    public TerminalView Open(string client,string? shell,string folder,int cols,int rows,string? workspace=null,bool fallbackHome=false)
     {
         var choice=shell==null ? Shells.FirstOrDefault() : Shells.FirstOrDefault(s=>s.Path==shell);
         if (choice==null || OperatingSystem.IsWindows()) throw new TerminalError("NO_SHELL");
         if (!Path.IsPathFullyQualified(folder) || folder.Contains('\0') || !Directory.Exists(folder))
             throw new TerminalError("NO_FOLDER");
         CheckSize(cols,rows);
+        var scope=string.IsNullOrWhiteSpace(workspace) ? null : workspace.Trim();
+        if (scope!=null && scope.Length>128) throw new TerminalError("BAD_INPUT");
         lock (gate)
         {
             Known(client);
@@ -91,7 +93,7 @@ public sealed class TerminalHub : IAsyncDisposable
             var entry=new Entry
             {
                 Id=id,Own=own,IdleSince=clock.GetTimestamp(),
-                View=new(id,choice.Name,folder,cols,rows,"running",null,client)
+                View=new(id,choice.Name,folder,cols,rows,"running",null,client,scope,fallbackHome)
             };
             WriteSources(entry);
             var (args,extra)=ShellCatalog.Launch(choice,Path.Combine(root,"scripts"),own,Inherited);

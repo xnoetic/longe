@@ -50,7 +50,18 @@ __longe_cmd_running=0
 __longe_preexec_armed=
 __longe_prev_debug_trap=${__longe_prev_debug_trap-}
 
-# First PROMPT_COMMAND entry: D for the finished command line, then A.
+# __longe_osc_safe <var> <text>: strip control bytes and cap length for display-only OSC markers.
+__longe_osc_safe() {
+    local s=$2
+    s=${s//$'\r'/ }
+    s=${s//$'\n'/ }
+    s=${s//$'\e'/}
+    s=${s//$'\a'/}
+    s=${s:0:240}
+    builtin printf -v "$1" '%s' "$s"
+}
+
+# First PROMPT_COMMAND entry: D for the finished command line, then OSC 7 cwd + A.
 __longe_precmd() {
     local last_exit=$?
     __longe_preexec_armed=
@@ -58,7 +69,11 @@ __longe_precmd() {
         builtin printf '\e]133;D;%s\a' "$last_exit"
         __longe_cmd_running=0
     fi
-    builtin printf '\e]133;A\a'
+    local cwd_safe
+    __longe_osc_safe cwd_safe "$PWD"
+    cwd_safe=${cwd_safe//%/%25}
+    cwd_safe=${cwd_safe// /%20}
+    builtin printf '\e]7;file://%s\a\e]133;A\a' "$cwd_safe"
     # Hand the original status on to the user's own prompt-command entries.
     return "$last_exit"
 }
@@ -108,8 +123,9 @@ __longe_debug_trap() {
     if __longe_in_prompt_command "$BASH_COMMAND"; then
         return "$prev_status"
     fi
-    builtin printf '\e]133;B\a'
-    builtin printf '\e]133;C\a'
+    local cmd_safe
+    __longe_osc_safe cmd_safe "$BASH_COMMAND"
+    builtin printf '\e]133;B\a\e]133;L;%s\a\e]133;C\a' "$cmd_safe"
     __longe_cmd_running=1
     return "$prev_status"
 }

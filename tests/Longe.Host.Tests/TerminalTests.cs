@@ -492,4 +492,20 @@ public sealed class SuggestionTests : IAsyncLifetime
         Assert.Equal("[git st]",await Ask("git st"));
         Assert.Equal("",await Ask(new string('x',9000)));
     }
+
+    [Fact]
+    public async Task D42_WorkspaceScopeAndOttyOsc7AndOsc133LHooksEmitCleanly()
+    {
+        var scoped=hub.Open(window.Client,hub.Shells.First(s=>s.Name=="zsh").Path,Path.Combine(home,"work"),100,30,"ws-alpha",fallbackHome:true);
+        Assert.Equal("ws-alpha",scoped.Workspace);
+        Assert.True(scoped.FallbackHome);
+        await TerminalWindow.Until(()=>window.Terminals.Any(t=>t.Id==scoped.Id && t.Workspace=="ws-alpha" && t.FallbackHome),"scoped state");
+        await TerminalWindow.Until(()=>window.Text(scoped.Id).Contains("\u001b]7;file://",StringComparison.Ordinal),"initial osc7",30);
+        window.Type(scoped.Id,"cd alpha-notes && echo osc-check\r");
+        await window.Sees(scoped.Id,"osc-check");
+        await TerminalWindow.Until(()=>
+            window.Text(scoped.Id).Contains("\u001b]133;L;cd alpha-notes && echo osc-check\u0007",StringComparison.Ordinal) &&
+            Regex.IsMatch(window.Text(scoped.Id),"\u001b\\]7;file://[^\u0007]*/alpha-notes\u0007"),"osc133L and updated osc7",30);
+        await hub.CloseAsync(scoped.Id);
+    }
 }

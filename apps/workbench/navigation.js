@@ -292,6 +292,25 @@ async function workspaceAction(selection){
     return changeSession(selection)
   }
   if(selection.action==='addProject')return addProject(true)
+  if(selection.action==='quoteFile')return quoteFilePath(selection.path,selection.folder)
+  if(selection.action==='panelAction'){
+    if(selection.kind==='model')return present('model')
+    if(selection.kind==='trace')return state?.hasTurns?showView('trace'):undefined
+    if(selection.kind==='locateTrace'){
+      const row=traceModel.rows.find(r=>r.key===selection.key||r.seq===selection.seq)
+      if(row)locateTrace(row)
+      return
+    }
+    if(selection.kind==='goMessage'&&selection.seq)return goMessage(selection.seq)
+    if(selection.kind==='receipt'&&selection.seq){
+      goMessage(selection.seq)
+      const box=$('event-'+selection.seq)?.querySelector('details')
+      if(box)box.open=true
+      return
+    }
+    if(selection.kind==='publication')return present('publication')
+    return
+  }
   if(selection.action==='open'){
     if(unsettled()){ queuedOpen=selection; return }
     if(selection.session!==session)await choose(selection.session)

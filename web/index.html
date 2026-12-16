@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/authority.css">
   <link rel="stylesheet" href="/models.css">
   <link rel="stylesheet" href="/files.css">
+  <link rel="stylesheet" href="/rightpanel.css">
   <link rel="stylesheet" href="/terminal.css">
   <link rel="stylesheet" href="/help.css">
   <link rel="stylesheet" href="/help-cover.css">
@@ -71,6 +72,19 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></symbol>
     <symbol id="i-detach" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></symbol>
     <symbol id="i-reattach" viewBox="0 0 24 24"><path d="M10 14H4v-6M4 14l9-9"/><path d="M19 10v8a2 2 0 0 1-2 2H9"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H5V3zM14 3v6h5M8 13h7m-7 4h6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4m0-4h.01"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.3 2.3 4.7-4.8"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+    <symbol id="i-clear" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L13 19M22 21H7M5 11l9 9"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7z"/></symbol>
   </svg>
   <!-- D-29. Static presentation for the bundled home only. It lives in the
        same restricted document as the Host bridge, outside approval dialogs. -->
@@ -129,7 +143,6 @@
       html:root #tabs { border-bottom-color:var(--hair);gap:28px }
       html:root #record .user { background:var(--soft);border:1px solid var(--hair);border-radius:14px;padding:12px 16px }
       html:root .codebox { border-color:var(--hair);border-radius:10px }
-      html:root #sidebar { border-left-color:var(--hair) }
       html:root #menu,html:root #suggestions,html:root #contextPanel,html:root dialog { border-color:var(--composer-border);border-radius:12px }
       html:root .identity { gap:10px }
       html:root .identity h2 { font-family:var(--font-sans);font-size:var(--text-xl);font-weight:var(--weight-semibold);line-height:var(--leading-tight);letter-spacing:0;color:var(--ink) }
@@ -230,7 +243,7 @@
             color-mix(in srgb,var(--paper) 92%,transparent) 52%,var(--paper) 74%);
         }
         html:root body.newSession:not(:has(
-          dialog[open],#sidebar:not([hidden]),#skillChip:not([hidden]),#liupeiControls[open],#suggestions:not([hidden]),#contextPanel:popover-open
+          dialog[open],#skillChip:not([hidden]),#liupeiControls[open],#suggestions:not([hidden]),#contextPanel:popover-open
         ))::before { opacity:0 }
       }
       @media(prefers-reduced-transparency:reduce) {
@@ -313,14 +326,10 @@
         <div id="opened" role="group" aria-label="已打开的页面" hidden></div>
         <button class="icon" id="showPages" title="已打开的页面" aria-label="已打开的页面" aria-haspopup="dialog" popovertarget="pagesMenu" hidden><svg aria-hidden="true"><use href="#i-alternate"/></svg><span id="pageCount" aria-hidden="true"></span></button>
         <div class="utility">
-          <button class="icon" id="reload" aria-label="刷新运行状态" title="刷新运行状态" hidden>刷新</button>
-          <button id="openTerminal" aria-label="终端" title="终端（Ctrl+`）" aria-controls="terminalDock" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-terminal"/></svg><span>终端</span></button>
-          <button class="icon" id="detachWindow" aria-label="在新窗口打开" title="在新窗口打开" hidden><svg aria-hidden="true"><use href="#i-detach"/></svg></button>
-          <button id="openApps" aria-label="应用" title="应用" popovertarget="appsMenu" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-apps"/></svg><span>应用</span></button>
-          <button class="icon" id="theme" hidden aria-label="切换深色模式" title="切换深色模式"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
-          <button class="icon" id="arrange" aria-label="设置" title="设置" popovertarget="settings" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-adjust"/></svg><span>设置</span></button>
+          <button class="icon" id="toggleSide" aria-label="展开辅助栏" title="展开辅助栏" aria-controls="sideHead sideChoices" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-pair"/></svg></button>
+          <button class="icon" id="arrange" aria-label="外观与布局" title="外观与布局" popovertarget="settings" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-adjust"/></svg><span>外观与布局</span></button>
+          <button id="openApps" aria-label="应用管理" title="应用管理" popovertarget="appsMenu" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-apps"/></svg><span>应用管理</span></button>
         </div>
-        <button class="icon" id="toggleSide" aria-label="展开辅助栏" title="展开辅助栏" aria-controls="sideHead sideChoices" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-pair"/></svg></button>
       </header>
       <div id="messages">
         <section id="stale" hidden>
@@ -360,8 +369,11 @@
         <section id="health" hidden></section>
       </div>
       <section id="surface" aria-label="应用页面"></section>
-      <div id="terminalArea" aria-hidden="true"></div>
-      <section id="terminalDock" aria-label="终端" hidden></section>
+      <div id="projectPanelTriggers" hidden>
+        <button class="icon" id="openProjectTerminal" aria-label="终端" title="终端（Ctrl+`）"><svg aria-hidden="true"><use href="#i-terminal"/></svg></button>
+        <button class="icon" id="openProjectPanel" aria-label="展开右侧栏" title="展开右侧栏" aria-controls="projectPanel" aria-expanded="false"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+      </div>
+      <aside id="projectPanel" aria-label="项目右侧栏" hidden></aside>
     </main>
     <div id="sideGrip" class="divider" role="separator" aria-controls="sideHead sideChoices" aria-label="辅助栏宽度" tabindex="0" hidden></div>
     <header id="sideHead" hidden>
@@ -383,10 +395,13 @@
     <button id="manage"><svg aria-hidden="true"><use href="#i-apps"/></svg>应用管理</button>
   </div>
   <div id="settings" popover="auto" role="dialog" aria-labelledby="settingsTitle">
-    <div class="settingsHeading"><h2 id="settingsTitle">设置</h2><button id="resetLayout">重置布局</button></div>
-    <button id="modelSettings" class="setting" hidden><svg aria-hidden="true"><use href="#i-models"/></svg>模型提供方</button>
-    <div class="preference"><span id="showTutorialLabel">显示教程</span><button id="showTutorial" type="button" class="uiSwitch" aria-labelledby="showTutorialLabel" disabled><span></span></button></div>
-    <p id="preferenceStatus" role="status" hidden></p>
+    <div class="settingsHeading"><h2 id="settingsTitle">外观与布局</h2><button id="resetLayout">重置布局</button></div>
+    <fieldset id="appearanceOptions"><legend>外观模式</legend>
+      <div class="segments" id="themeMode" role="group" aria-label="外观模式">
+        <button type="button" id="themeLight" data-theme-choice="light" aria-pressed="true"><svg aria-hidden="true"><use href="#i-sun"/></svg>浅色</button>
+        <button type="button" id="themeDark" data-theme-choice="dark" aria-pressed="false"><svg aria-hidden="true"><use href="#i-moon"/></svg>深色</button>
+      </div>
+    </fieldset>
     <div id="placement">
       <fieldset><legend>项目与会话</legend>
         <div class="segments" id="navPosition">
@@ -412,6 +427,10 @@
     <p id="compactHint" hidden>窄屏时，辅助栏在主区下方。</p>
     <button id="togglePages" class="setting" aria-pressed="true"><svg aria-hidden="true"><use href="#i-done"/></svg>显示页面标签</button>
     <button id="focusMode" class="setting"><svg aria-hidden="true"><use href="#i-focus"/></svg>只看主区</button>
+    <hr class="settingsDivider">
+    <button id="modelSettings" class="setting" hidden><svg aria-hidden="true"><use href="#i-models"/></svg>模型提供方</button>
+    <div class="preference"><span id="showTutorialLabel">显示教程</span><button id="showTutorial" type="button" class="uiSwitch" aria-labelledby="showTutorialLabel" disabled><span></span></button></div>
+    <p id="preferenceStatus" role="status" hidden></p>
   </div>
   <input type="file" id="file" accept=".longe,.json" hidden>
   <dialog id="modal" aria-labelledby="heading">

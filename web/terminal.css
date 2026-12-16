@@ -1,73 +1,488 @@
-/* S-45. The terminal is part of the trusted window, below the page it belongs to. */
-#terminalArea,#terminalDock { grid-column:main;grid-row:3;min-width:0 }
-#terminalArea { visibility:hidden;pointer-events:none }
-#terminalDock {
-  --shell:#fdfcfa;align-self:end;height:var(--dock);margin:0 var(--gap,0px) var(--gap,0px);position:relative;z-index:1;
-  display:flex;flex-direction:column;background:var(--shell);color:var(--ink);border-top:1px solid var(--line);overflow:hidden
+/* D-42, S-45..S-49, R-23. Otty-inspired terminal embedded inside the trusted Project Right Sidebar.
+   Follows DESIGN.md (宣纸清琉 light / 月夜青墨 dark) and 6-step typography rules. */
+
+.ottyTerminal {
+  container-type: inline-size;
+  --shell: #faf8f5;
+  --shell-bar: #f7f6f2;
+  --shell-sticky: rgb(250 248 245 / 0.92);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--shell);
+  color: var(--ink);
+  overflow: hidden;
 }
-.dark #terminalDock { --shell:#1b1a19 }
-#layout.focus #terminalDock,#layout:not(.hasDock) #terminalDock { display:none }
-#layout.hasDock:not(.focus) :is(#desk,#horizon,.appPane[data-slot=main]) { margin-bottom:calc(var(--dock) + var(--gap,0px)*2) }
-#layout.hasDock:not(.focus):not(.withWorkbench) :is(#desk,.appPane[data-slot=main]) { margin-bottom:var(--dock) }
-.terminalGrip { position:absolute;inset:0 0 auto;height:8px;cursor:row-resize;touch-action:none;z-index:2;outline:none }
-.terminalGrip::after { content:"";position:absolute;left:50%;top:3px;width:34px;height:3px;border-radius:3px;translate:-50%;background:var(--control) }
-.terminalGrip:is(:hover,:focus-visible)::after { background:var(--focus) }
-.terminalHead { display:flex;align-items:center;gap:2px;flex:none;padding:6px 6px 0 10px;min-width:0 }
-.terminalHead button { min-height:36px;font-size:var(--text-xs) }
-.terminalHead .icon { width:36px;padding:0;color:var(--muted);flex:none }
-.terminalHead svg { width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round }
-.terminalHead .assistButton { padding:0 10px;color:var(--muted);flex:none }
-.terminalTabs { display:flex;gap:2px;min-width:0;flex:0 1 auto;overflow-x:auto;scrollbar-width:none;margin-right:2px }
-.terminalTabs + .icon { margin-right:0 }
-.terminalHead .icon:nth-of-type(2) { margin-right:auto }
-.terminalTab { display:flex;align-items:center;flex:none;border-radius:var(--r);color:var(--muted);max-width:260px }
-.terminalTab button:first-child { padding:0 2px 0 10px;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis }
-.terminalTab .icon { width:28px }
-.terminalTab.selected { background:var(--active);color:var(--ink) }
-.tabState { font-size:var(--text-xs);color:var(--muted);font-weight:var(--weight-medium) }
-.modelBadge,.terminalStatus { display:flex;align-items:center;gap:8px;flex:none;padding:2px 14px;font-size:var(--text-xs);color:var(--muted);min-width:0 }
-.modelBadge { background:var(--caution);color:var(--amber);margin-top:4px }
-.modelBadge span { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
-.modelBadge button,.terminalStatus button { min-height:30px;padding:0 10px;font-size:var(--text-xs);flex:none }
-.terminalProblem { color:var(--red) }
-.terminalScreens { flex:1;min-height:0;position:relative;margin:6px 4px 6px 14px }
-.terminalScreen { position:absolute;inset:0 }
-.terminalScreen .xterm { height:100% }
-.terminalScreen .xterm-viewport { background:transparent !important }
-.terminalStart { flex:1;min-height:0;overflow:auto;padding:12px 16px 16px;display:flex;flex-direction:column;gap:10px;align-items:flex-start }
-.terminalStart h3 { font-size:var(--text-md) }
-.terminalStart p { max-width:62ch }
-.terminalFolder { display:flex;flex-wrap:wrap;gap:8px;width:100%;max-width:760px }
-.terminalFolder input { flex:1 1 220px }
-.terminalStart :is(input,select),.suggestModel { background:var(--paper);border:1px solid var(--control);border-radius:var(--r);min-height:40px;padding:0 12px;color:var(--ink);font-family:inherit;font-size:var(--text-sm);max-width:100% }
-.terminalStart button { min-height:40px }
-#terminalAssist { position:fixed;inset:auto 14px 14px auto;margin:0;width:min(360px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow:auto;padding:16px;border:0;border-radius:12px;background:var(--paper);color:var(--ink);box-shadow:var(--pop) }
-#terminalAssist:popover-open { display:flex;flex-direction:column;gap:12px }
-#terminalAssist h2 { font-size:var(--text-md) }
-#terminalAssist small { display:block;color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere }
-#terminalAssist p { font-size:var(--text-xs);border-top:1px solid var(--line);padding-top:10px }
-#terminalAssist b { font-weight:var(--weight-semibold);font-size:var(--text-sm) }
-#terminalAssist button { min-height:36px;margin-top:8px;font-size:var(--text-xs) }
-.assistRow { display:flex;gap:10px;align-items:flex-start;cursor:pointer }
-.assistRow input { width:17px;height:17px;margin:3px 0 0;flex:none }
-#terminalAssist .assistIssue { color:var(--red) }
-@media(max-width:759.98px) { .terminalHead { padding-left:8px } .terminalScreens { margin-left:10px } }
-@media(pointer:coarse) { .terminalHead button,.terminalTab .icon { min-height:44px;min-width:40px } .terminalGrip { height:14px } }
-/* The toolbar keeps every control inside a phone's width. The icon and its name stay for assistive tools. */
-#workbar #openTerminal { min-width:44px;min-height:44px;height:44px;padding:0 10px;gap:6px;font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--muted) }
-#workbar #openTerminal[aria-expanded=true] { background:var(--soft);color:var(--ink) }
-#openTerminal svg { width:16px;height:16px }
-@container toolbar (max-width:549.99px) {
-  #workbar #openTerminal { width:44px;padding:0;flex:none }
-  #workbar #openTerminal span,#workbar:has(#openTerminal:not([hidden])) #openApps span { display:none }
-  #workbar:has(#openTerminal:not([hidden])) #openApps { width:44px;padding:0 }
+.dark .ottyTerminal {
+  --shell: #0c1116;
+  --shell-bar: #0e1318;
+  --shell-sticky: rgb(14 19 24 / 0.92);
 }
-@container toolbar (max-width:399.99px) {
-  #workbar:has(#openTerminal:not([hidden])) #detachWindow { display:none }
+
+/* Banners (R-23 model destination, exited/read-only/offline notices) */
+.modelBadge,
+.terminalStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 5px 12px;
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
 }
-@container toolbar (max-width:359.99px) {
-  #workbar:has(#openTerminal:not([hidden])) #showPages { min-width:36px;padding-inline:6px;gap:4px }
+.modelBadge {
+  background: var(--caution);
+  color: var(--amber);
 }
-@media(max-width:399.99px) {
-  #workbar:has(#openTerminal:not([hidden])) { padding-inline:4px }
+.modelBadge span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.terminalStatus {
+  background: var(--shell-bar);
+  flex-wrap: wrap;
+}
+.terminalStatus span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.modelBadge button,
+.terminalStatus button {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: var(--text-xs);
+  flex: none;
+}
+.terminalProblem {
+  color: var(--red);
+}
+
+/* Main terminal viewport stage */
+.ottyStage {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.terminalScreens {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  margin: 8px 6px 6px 14px;
+}
+.terminalScreen {
+  position: absolute;
+  inset: 0;
+}
+.terminalScreen .xterm {
+  height: 100%;
+}
+.terminalScreen .xterm-viewport {
+  background: transparent !important;
+}
+
+/* Otty command block left-gutter outcome marker */
+.ottyGutterMark {
+  position: relative;
+  pointer-events: none;
+}
+.ottyGutterMark::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  width: 4px;
+  height: 10px;
+  border-radius: 2px;
+  transform: translateY(-50%);
+  background: var(--control);
+}
+.ottyGutterMark[data-status="running"]::before {
+  background: var(--amber);
+}
+.ottyGutterMark[data-status="success"]::before {
+  background: var(--green);
+}
+.ottyGutterMark[data-status="failed"]::before {
+  background: var(--red);
+}
+
+/* Otty 30px sticky command header overlaid at top when a long block scrolls above viewport */
+.ottySticky {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 30px;
+  padding: 0 8px 0 14px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--shell-sticky);
+  border-bottom: 1px solid var(--line);
+  box-shadow: var(--shadow-lift);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  color: var(--ink);
+  min-width: 0;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ottySticky {
+    -webkit-backdrop-filter: blur(12px) saturate(1.1);
+    backdrop-filter: blur(12px) saturate(1.1);
+  }
+}
+.ottyStickyDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--green);
+}
+.ottyStickyDot[data-status="running"] {
+  background: var(--amber);
+}
+.ottyStickyDot[data-status="failed"] {
+  background: var(--red);
+}
+.ottyStickyCmd {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--ink);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ottyStickyLines {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.ottyStickyExit {
+  color: var(--red);
+  font-family: var(--font-mono);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.ottyStickyDur {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.ottySticky button.icon {
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.ottySticky button.icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Otty inline terminal search pill */
+.ottySearch {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--card, var(--paper));
+  box-shadow: var(--pop);
+  max-width: calc(100% - 24px);
+}
+.ottySearch input {
+  width: 164px;
+  min-width: 80px;
+  height: 26px;
+  font-size: var(--text-xs);
+  color: var(--ink);
+  outline: none;
+}
+.ottySearch input::placeholder {
+  color: var(--muted);
+}
+.ottySearchCount {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.ottySearch button {
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.ottySearch button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+}
+.ottySearch button svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Otty 28px bottom status bar */
+.ottyStatusBar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 30px;
+  min-height: 30px;
+  flex: none;
+  padding: 0 8px 0 10px;
+  background: var(--shell-bar);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+}
+.ottyBarLeft,
+.ottyBarRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ottyBarLeft {
+  flex: 1;
+}
+.ottyBarRight {
+  flex: none;
+}
+.ottyTargetDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--green);
+}
+.ottyTargetDot[data-state="exited"] {
+  background: var(--control);
+}
+.ottyTargetDot[data-state="failed"] {
+  background: var(--red);
+}
+.ottyTargetDot[data-state="readonly"] {
+  background: var(--amber);
+}
+.ottyShellBtn {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 6px;
+  gap: 3px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--ink);
+  border-radius: 5px;
+  flex: none;
+}
+.ottyShellBtn svg {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+}
+.ottyCwd {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ottyLinkBtn {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: var(--text-xs);
+  color: var(--red);
+  flex: none;
+  border-radius: 5px;
+}
+.ottyBlockNav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.ottyBlockCount {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 2px;
+}
+.ottyOutcome {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  border-radius: 5px;
+  flex: none;
+}
+.ottyOutcome[data-status="success"] {
+  color: var(--green);
+}
+.ottyOutcome[data-status="failed"] {
+  color: var(--red);
+}
+.ottyOutcome[data-status="running"] {
+  color: var(--amber);
+}
+.ottyBarBtn {
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  flex: none;
+}
+.ottyBarBtn svg {
+  width: 14px;
+  height: 14px;
+}
+.ottyAssistBtn {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  border-radius: 5px;
+  flex: none;
+}
+.ottyAssistBtn[data-model="on"] {
+  color: var(--amber);
+}
+.ottyAssistBtn svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Autocomplete settings popover (uses DESIGN.md controls.js switches) */
+#terminalAssist {
+  position: fixed;
+  inset: auto 14px 40px auto;
+  margin: 0;
+  width: min(360px, calc(100vw - 28px));
+  max-height: calc(100dvh - 56px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card, var(--paper));
+  color: var(--ink);
+  box-shadow: var(--pop);
+}
+#terminalAssist:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+#terminalAssist h2 {
+  font-size: var(--text-md);
+}
+#terminalAssist small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+#terminalAssist p {
+  font-size: var(--text-xs);
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+#terminalAssist b {
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-sm);
+}
+#terminalAssist .assistModel button {
+  min-height: 34px;
+  margin-top: 8px;
+  font-size: var(--text-xs);
+}
+.assistRow {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.assistWords {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+#terminalAssist .assistIssue {
+  color: var(--red);
+}
+
+@container (max-width: 440px) {
+  .ottyStickyLines,
+  .ottyBlockCount {
+    display: none;
+  }
+}
+@container (max-width: 360px) {
+  .ottyAssistBtn span {
+    display: none;
+  }
+  .ottyAssistBtn {
+    width: 24px;
+    padding: 0;
+  }
+}
+@media (max-width: 520px) {
+  .ottyStickyLines,
+  .ottyBlockCount {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .ottyStatusBar button {
+    min-height: 32px;
+    min-width: 32px;
+  }
 }

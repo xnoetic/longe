@@ -287,10 +287,16 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   await editAwaitingApproval({ page, desk, owner, model, folder: dirReview })
   assert.match(await desk.locator('#phase').textContent(), /等待.*决定/)
 
-  // Detach the same session to OS window 2 from the main toolbar.
+  // D-42. Detach via the active tab's context menu instead of a cluttered topbar button.
+  const detachActiveTab = async targetPage => {
+    await targetPage.locator('#opened .place.selected .placeName').click({ button: 'right' })
+    await targetPage.locator('.uiPopup [role=menuitem]').filter({ hasText: '在新窗口打开' }).click()
+  }
+
+  // Detach the same session to OS window 2 from the tab context menu.
   const [sessionPop] = await Promise.all([
     context.waitForEvent('page'),
-    page.locator('#detachWindow').click()
+    detachActiveTab(page)
   ])
   track(sessionPop)
   await sessionPop.locator('#detachedBar').waitFor()
@@ -410,7 +416,7 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   const unsaved = '拒弹后保留的未提交草稿'
   await desk.locator('#input').fill(unsaved)
   await page.evaluate(() => { window.__origOpen = window.open; window.open = () => null })
-  await page.locator('#detachWindow').click()
+  await detachActiveTab(page)
   await page.locator('#note').filter({ hasText: /系统阻止了打开新窗口/ }).waitFor()
   await page.evaluate(() => { window.open = window.__origOpen; delete window.__origOpen })
   assert.equal(await desk.locator('#input').inputValue(), unsaved)
@@ -455,11 +461,16 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   const tasksFrame = appFrame(page)
   await tasksFrame.getByText('已打开', { exact: true }).waitFor()
 
+  const detachActiveTab = async targetPage => {
+    await targetPage.locator('#opened .place.selected .placeName').click({ button: 'right' })
+    await targetPage.locator('.uiPopup [role=menuitem]').filter({ hasText: '在新窗口打开' }).click()
+  }
+
   // Switch back to 随记 and detach it into a standalone OS window.
   await page.locator('#opened .placeName').filter({ hasText: '随记' }).click()
   const [notesPop] = await Promise.all([
     context.waitForEvent('page'),
-    page.locator('#detachWindow').click()
+    detachActiveTab(page)
   ])
   track(notesPop)
   const popFrame = appFrame(notesPop)
@@ -521,7 +532,7 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   await appRow('随记').getByRole('button', { name: '打开', exact: true }).click()
   const [gen2Pop] = await Promise.all([
     context.waitForEvent('page'),
-    page.locator('#detachWindow').click()
+    detachActiveTab(page)
   ])
   track(gen2Pop)
   await appFrame(gen2Pop).getByText('已打开', { exact: true }).waitFor()
@@ -562,7 +573,7 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   for (let i = 0; i < cycles; i++) {
     const [pop] = await Promise.all([
       context.waitForEvent('page'),
-      page.locator('#detachWindow').click()
+      detachActiveTab(page)
     ])
     track(pop)
     await appFrame(pop).getByText('已打开', { exact: true }).waitFor()
