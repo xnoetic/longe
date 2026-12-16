@@ -66,6 +66,18 @@
         "Longe.Metaphysics.Calendar.Tests": 13,
         "Longe.Metaphysics.Tests": 12
       }
+    },
+    "meeting": {
+      "title": "M6 会议的事件词汇与投影折叠",
+      "milestone": "M6",
+      "projects": [
+        "Longe.Meeting.Contracts",
+        "Longe.Session.Projection",
+        "longe-plugin-meeting"
+      ],
+      "tests": {
+        "Longe.Meeting.Tests": 13
+      }
     }
   },
   "files": {
@@ -245,6 +257,25 @@
       "upstream": "755e9fd3586302447a758fdddeb973fb02062479d4811cea58aff830b3a60e95",
       "reason": "去掉 Boot、Session.Persistence、WebServer、Web.ClientModules 引用和内嵌 Web 资源；InternalsVisibleTo 改为本批测试工程",
       "local": "5cee199708c201da78a5520a78802a4745618389bb5ab1921fa0923b865dd010"
+    },
+    "extensions/longe-plugin-meeting/MeetingProjectionFold.cs": {
+      "upstream": "aff7cefc2836038c7ca0a17a88d34028832c94d5a6a9a88f4296f47dce1e0acf"
+    },
+    "extensions/longe-plugin-meeting/MeetingStatePlugin.cs": {
+      "upstream": "e96c679390f76619e23f8e65b805beec7fc279e944148ea3fa4be2b06663ed57"
+    },
+    "extensions/longe-plugin-meeting/icon.svg": {
+      "upstream": "96ff868411b474eab9f5a0baee572b2bd05bcee06dacc78466d4ba8946ed2018"
+    },
+    "extensions/longe-plugin-meeting/longe-plugin-meeting.csproj": {
+      "upstream": "fc1c5fef2043c7039f049dd57df988035f8881bf319b018b2dd98751f4d5b349",
+      "reason": "去掉 Core.Tools、Fs、Interaction.Abstractions、Session.Stats 的引用；会议工具插件未迁",
+      "local": "a3ee9f7e25c3833b64961028acfea11b456c8fc8d5bda21e61a9f267d5c6d892"
+    },
+    "extensions/longe-plugin-meeting/longe-plugin.json": {
+      "upstream": "73295c08315691412fa3c8aa4f4174d22de28aa4f36412e311e2fa51d8473aa4",
+      "reason": "目录只保留会议状态插件，删去未迁入的会议工具插件条目",
+      "local": "f200263c13d22ea32e8b9edff78822d0d8ec71fb8a710d1972892d4d98fa94cd"
     },
     "extensions/longe-plugin-metaphysics-calendar/CalendarService.cs": {
       "upstream": "145f3d9ff5752a097b23f5b4ec8659d35fee171cf10dc5a8996c189390b879e8"
@@ -676,6 +707,21 @@
     "src/Longe.Http/WebFetchTransport.cs": {
       "upstream": "9578b1ba13cc9235f50cf29011362aabf0531d329be2ebb58e8e85bc5665038f"
     },
+    "src/Longe.Meeting.Contracts/Longe.Meeting.Contracts.csproj": {
+      "upstream": "dd54466ec971735f18a7013c19dd2334a8d0f28d994bd9e9a03272be1d1b9469"
+    },
+    "src/Longe.Meeting.Contracts/MeetingEvents.cs": {
+      "upstream": "2a117db9d843a8af1fe00e33978b221db0668a43a5fadb6ce977ba1ee56bf70a"
+    },
+    "src/Longe.Meeting.Contracts/MeetingJsonContext.cs": {
+      "upstream": "5073c809f0f00dbf045df36849b32da2cb596ad13ec50334bee579ef18026b2e"
+    },
+    "src/Longe.Meeting.Contracts/MeetingProjectionModels.cs": {
+      "upstream": "c7d157540a20cd62d16894e007608e647d90651a45507c29e24ab5cd839a253d"
+    },
+    "src/Longe.Meeting.Contracts/MeetingToolNames.cs": {
+      "upstream": "addee809106e40402929968bdbbe62fc9c403487d2451261b2fe38ae66e7d90d"
+    },
     "src/Longe.Metaphysics.Contracts/BirthProfile.cs": {
       "upstream": "35aac92d289f658b72b07dde75cdbd1c8d2e46c979d454aa80a0440551b8ae96"
     },
@@ -726,6 +772,24 @@
     },
     "src/Longe.Sandbox/WorldReport.cs": {
       "upstream": "ec3ba3035ff9ad70152f81639f49278db85bc11a40207be7ba24d9c66491b88a"
+    },
+    "src/Longe.Session.Projection/ISessionProjectionRegistry.cs": {
+      "upstream": "f6c6a5af9328aa0a1fc9913e6611ffb8de550853101bb50087e29710e7552d04"
+    },
+    "src/Longe.Session.Projection/Longe.Session.Projection.csproj": {
+      "upstream": "ad0675406603046ef3a6f3e5b45cacf800924ba5c059e865534c97ca96411501"
+    },
+    "src/Longe.Session.Projection/ProjectionSchema.cs": {
+      "upstream": "bfd5dcd6c749dc36d3ee121b8487b37b888ec5e1baadf45935308f5b0a48bdcb"
+    },
+    "src/Longe.Session.Projection/ProjectionSnapshot.cs": {
+      "upstream": "4f602f4ca3876c54753a038a097dd9d5a7aef712ad86ea4f438fc47f92d21660"
+    },
+    "src/Longe.Session.Projection/ProjectionTypes.cs": {
+      "upstream": "148fbf031623c143db68e0d4db60cadb7561b2dd0de402f689d56a2890dfa624"
+    },
+    "src/Longe.Session.Projection/Properties/AssemblyInfo.cs": {
+      "upstream": "5f845e9e957568068c08ae138e77a21dc9513e88c93767b88bc8cba4122e919d"
     },
     "src/Longe.Shell/IShellExecutor.cs": {
       "upstream": "a29431f7469e742a6a8baab2f374ac7c84657acdab8a2c2a392a812904a82c2b"
@@ -927,6 +991,14 @@
     "tests/Longe.Http.Tests/Longe.Http.Tests.csproj": {
       "upstream": "0d41cd58e6fde29310ee9558e5b5085c666c958a46a45ca395dd703ba7defe9c"
     },
+    "tests/Longe.Meeting.Tests/Longe.Meeting.Tests.csproj": {
+      "upstream": "64ac6d62b1a32876270c8d392689418020f2bd7afc28a65479ba0cec4c83b400",
+      "reason": "只跑会议投影折叠测试，去掉旧 Agent、Core.Tools、Fs.Local、Interaction、PluginPackages 等引用",
+      "local": "ee09e893c99e6b85ba87ba3a3cbfc7aa70985c4b54bf5f1241b43ce7a19c4bb9"
+    },
+    "tests/Longe.Meeting.Tests/MeetingProjectionFoldTests.cs": {
+      "upstream": "3e2448c7849fa478f7b5117c2a9bc142b36aa9ce4c218bad04c241b60ec82a71"
+    },
     "tests/Longe.Metaphysics.Calendar.Tests/CalendarVectors.cs": {
       "upstream": "425956b2651da47a520526c4eea8e96ff98bda2e4758ae1f46f708bedf4ea7cf"
     },
@@ -1000,7 +1072,7 @@
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "8b150beaa2535e5bbadb40f762289650ff0655372cba6b1ad7b4058203dd5928",
+      "sha256": "aa5337192c5b337f38e210c1cbedec3bb354a4a98d1dc8be5b8ed3e35704f6c1",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {

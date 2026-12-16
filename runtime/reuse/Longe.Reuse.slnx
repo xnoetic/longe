@@ -9,6 +9,7 @@
   <Project Path="extensions/longe-plugin-bazi-analysis/longe-plugin-bazi-analysis.csproj" />
   <Project Path="extensions/longe-plugin-bazi-chart/longe-plugin-bazi-chart.csproj" />
   <Project Path="extensions/longe-plugin-durable-tasks/longe-plugin-durable-tasks.csproj" />
+  <Project Path="extensions/longe-plugin-meeting/longe-plugin-meeting.csproj" />
   <Project Path="extensions/longe-plugin-metaphysics-calendar/longe-plugin-metaphysics-calendar.csproj" />
   <Project Path="extensions/longe-plugin-metaphysics-profiles/longe-plugin-metaphysics-profiles.csproj" />
   <Project Path="extensions/longe-plugin-ziwei-chart/longe-plugin-ziwei-chart.csproj" />
@@ -19,9 +20,11 @@
   <Project Path="src/Longe.Fs/Longe.Fs.csproj" />
   <Project Path="src/Longe.Http.Host/Longe.Http.Host.csproj" />
   <Project Path="src/Longe.Http/Longe.Http.csproj" />
+  <Project Path="src/Longe.Meeting.Contracts/Longe.Meeting.Contracts.csproj" />
   <Project Path="src/Longe.Metaphysics.Contracts/Longe.Metaphysics.Contracts.csproj" />
   <Project Path="src/Longe.Protocols/Longe.Protocols.csproj" />
   <Project Path="src/Longe.Sandbox/Longe.Sandbox.csproj" />
+  <Project Path="src/Longe.Session.Projection/Longe.Session.Projection.csproj" />
   <Project Path="src/Longe.Shell/Longe.Shell.csproj" />
   <Project Path="src/Longe.Storage.Json/Longe.Storage.Json.csproj" />
   <Project Path="src/Longe.Storage/Longe.Storage.csproj" />
@@ -32,6 +35,7 @@
   <Project Path="tests/Longe.ExternalAgentProviders.Tests/Longe.ExternalAgentProviders.Tests.csproj" />
   <Project Path="tests/Longe.ExternalAgents.Tests/Longe.ExternalAgents.Tests.csproj" />
   <Project Path="tests/Longe.Http.Tests/Longe.Http.Tests.csproj" />
+  <Project Path="tests/Longe.Meeting.Tests/Longe.Meeting.Tests.csproj" />
   <Project Path="tests/Longe.Metaphysics.Calendar.Tests/Longe.Metaphysics.Calendar.Tests.csproj" />
   <Project Path="tests/Longe.Metaphysics.Contracts.Tests/Longe.Metaphysics.Contracts.Tests.csproj" />
   <Project Path="tests/Longe.Metaphysics.Tests/Longe.Metaphysics.Tests.csproj" />
