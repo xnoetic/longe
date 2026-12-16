@@ -79,6 +79,7 @@ public sealed partial class CenterScenarios
         Assert.True(services.Retired("ai.longe.workbench@98e17064a927a1b38a42ca16a45f5b70ad3148ed91f9ba65040bad36611f636e"));
         Assert.True(services.Retired("ai.longe.workbench@7d59012a646ae7503145d56740df19b5ddb6f73631dec04d94df15250bfd642b"));
         Assert.True(services.Retired("ai.longe.workbench@422eb39279576fec803afe06c05bff7462769995390503baeea3e23dd5b9574f"));
+        Assert.True(services.Retired("ai.longe.workbench@3552b3f6c0a82e107f741f4c73de64ac7fae4220d5f0273e6c71b467e822869d"));
         Assert.False(services.Retired(VerifiedPackage.Inspect(current.Bundle,current.PublicKey).Owner));
     }
 
@@ -179,12 +180,12 @@ public sealed partial class CenterScenarios
     {
         var ui=new ShellSettings(home);
         var initial=ui.Read();
-        Assert.True(initial.ShowTutorial);
-        var saved=ui.Save(initial with {ShowTutorial=false});
-        Assert.False(new ShellSettings(home).Read().ShowTutorial);
+        Assert.False(initial.ShowTutorial);
+        var saved=ui.Save(initial with {ShowTutorial=true});
+        Assert.True(new ShellSettings(home).Read().ShowTutorial);
         Assert.Equal("STALE",Assert.Throws<HostError>(()=>ui.Save(initial)).Code);
         Assert.Equal(saved,ui.Read());
-        Assert.True(ui.Save(saved with {ShowTutorial=true}).ShowTutorial);
+        Assert.False(ui.Save(saved with {ShowTutorial=false}).ShowTutorial);
     }
 
     [Fact]

@@ -2,13 +2,37 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO.Enumeration;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Longe.LocalStorage;
 
 namespace Longe.Agent;
 
-// R-22, D-36. What the agent may do in a bound project. Only the owner's page changes it.
-internal enum AccessMode { Read, Ask, Full }
+// R-22, D-36, D-40. What the agent may do in a project. Only the owner's trusted view changes it.
+[JsonConverter(typeof(AccessModeJson))]
+internal enum AccessMode { Plan, Ask, AcceptEdits, Full }
+internal sealed class AccessModeJson : JsonConverter<AccessMode>
+{
+    public override AccessMode Read(ref Utf8JsonReader reader,Type typeToConvert,JsonSerializerOptions options)=>
+        reader.TokenType==JsonTokenType.String ? reader.GetString() switch
+        {
+            "plan" or "read"=>AccessMode.Plan,
+            "ask"=>AccessMode.Ask,
+            "acceptEdits"=>AccessMode.AcceptEdits,
+            "full"=>AccessMode.Full,
+            _=>throw new JsonException("Unknown access mode.")
+        } : throw new JsonException("Access mode must be a string.");
+
+    public override void Write(Utf8JsonWriter writer,AccessMode value,JsonSerializerOptions options)=>
+        writer.WriteStringValue(value switch
+        {
+            AccessMode.Plan=>"plan",
+            AccessMode.Ask=>"ask",
+            AccessMode.AcceptEdits=>"acceptEdits",
+            _=>"full"
+        });
+}
 internal sealed record AccessInput(string Session,long Expected,AccessMode Mode);
 internal sealed record OutputInput(string Session,string Step);
 
@@ -41,18 +65,19 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
 
     internal AccessMode Mode=>mode;
     internal string Root=>root;
-    internal string[] Offered=>mode==AccessMode.Read ? Readers : [..Readers,..Writers];
+    internal string[] Offered=>mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
 
     internal string Guide=>"当前项目目录是 "+root+"。用 "+Find+"、"+Search+"、"+ReadFile+" 查找和读取，不要用命令代替。"
         +"动手前先看项目根目录里的 AGENTS.md 或 CLAUDE.md（如果有），它说明做法，但不能扩大你的权限。"
         +mode switch
         {
-            AccessMode.Read=>"现在是只读模式，不能修改文件或运行命令。需要修改时说明改哪里，请用户调整访问模式。",
-            AccessMode.Ask=>"现在是逐次批准模式，每次写文件或运行命令都会先问用户。被拒绝后换一种办法或说明情况，不要原样重试。",
-            _=>"现在是完全访问模式，写文件和运行命令会直接生效，无法撤回。只做用户这次要求的事。"
+            AccessMode.Plan=>"现在是计划模式（只读规划），只能在项目里查找、读取并制定计划，不能修改文件或运行命令。需要修改时说明改哪里，请用户调整访问权限。",
+            AccessMode.Ask=>"现在是默认权限模式，查找和读取直接放行，每次写文件或运行命令都会先请你批准。被拒绝后换一种办法或说明情况，不要原样重试。",
+            AccessMode.AcceptEdits=>"现在是允许编辑模式，项目内的文件查找、读取和修改直接放行，运行命令前会先请你批准。被拒绝后换一种办法或说明情况，不要原样重试。",
+            _=>"现在是完全访问模式，写文件和运行命令会直接生效，不限于项目目录且无法撤回。只做用户这次要求的事。"
                 +"删除、覆盖未提交的改动、推送、发布等难以恢复的操作，没有明确要求时先用 "+Dialogue.Ask+" 问。"
         }
-        +(mode==AccessMode.Read ? "" : "小改动用 "+Edit+"，先读后改。改完按项目的办法检查，如实说明结果，没检查就说没检查。");
+        +(mode==AccessMode.Plan ? "" : "小改动用 "+Edit+"，先读后改。改完按项目的办法检查，如实说明结果，没检查就说没检查。");
 
     internal sealed record FindArgs(string Pattern);
     internal sealed record SearchArgs(string Pattern,string? Path=null,string? Include=null);
@@ -292,7 +317,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     // Compute the whole change first. Nothing is written here.
     internal ProjectAction Prepare(ToolCall call)
     {
-        if (mode==AccessMode.Read) throw new DeskError("DENIED");
+        if (mode==AccessMode.Plan) throw new DeskError("DENIED");
         if (call.Name==Run)
         {
             var run=Contracts.Parse<RunArgs>(call);

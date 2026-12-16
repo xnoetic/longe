@@ -5,19 +5,12 @@
   --term:color-mix(in srgb,var(--tone) 84%,#10151a)}
 :root[data-theme=dark]{--jade:#9adcb5;--term:color-mix(in srgb,var(--tone) 78%,#fff)}
 
-#methodInfo{display:flex;align-items:flex-start;gap:6px;padding:9px 6px 0 13px;font-size:var(--text-xs);color:var(--muted)}
-#methodInfo>div{flex:1;display:flex;flex-wrap:wrap;gap:1px 12px;overflow-wrap:anywhere;max-height:155px;overflow:auto}
-#methodInfo b{color:var(--term);font-family:var(--font-sans);font-weight:var(--weight-semibold);width:100%;letter-spacing:0}
-#methodInfo span{max-width:100%}
-#methodInfo .need{color:var(--warning)}
-#methodInfo button{min-height:26px;width:26px;padding:0;flex:none;color:var(--muted)}
-#liupei[aria-pressed=true]{color:var(--term) !important}
-#executors,#methods{display:flex;flex-direction:column;gap:2px;margin-top:8px}
-#executors button,#methods button{width:100%;height:auto;min-height:45px;display:block;text-align:left;padding:9px 10px;white-space:normal;overflow-wrap:anywhere;border-top:1px solid var(--hair);border-radius:6px}
-#executors button[aria-pressed=true],#methods button[aria-pressed=true]{background:var(--soft)}
-#executors small,#methods small{display:block;color:var(--muted);font-weight:var(--weight-regular);margin-top:2px;line-height:var(--leading-ui)}
-.ruleControls{width:100%;margin-top:6px;padding-top:6px;border-top:1px dashed var(--hair)}
-.ruleControls summary{cursor:pointer;color:var(--ink);font-weight:var(--weight-medium)}
+#agent[data-agent=liupei]{color:var(--term) !important}
+#liupeiBar{flex:1 1 100%;min-width:0}
+.ruleControls{width:100%;font-size:var(--text-xs);color:var(--muted)}
+.ruleControls summary{cursor:pointer;color:var(--muted);font-weight:var(--weight-medium);user-select:none}
+.ruleControls summary:hover{color:var(--ink)}
+.ruleControls[open] summary{color:var(--ink)}
 .toggleGrid{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px}
 .toggleGrid label{display:inline-flex;align-items:center;gap:4px;font-size:var(--text-xs);color:var(--ink);cursor:pointer}
 .toggleGrid input{width:auto;margin:0}

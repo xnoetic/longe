@@ -22,10 +22,25 @@ const chrome=[process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYWRI
 const app=page=>page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 const row=(page,name=appName)=>page.locator('#list article').filter({has:page.getByRole('heading',{name,exact:true})})
 const dialog=page=>page.locator('dialog.ownerSheet[open]')
-// D-35. The picker beside the composer, the configuration centre, and the Host's own drop-down.
+// D-35, D-40. The pickers beside the composer, the configuration centre, and the Host's own drop-down.
 const models=page=>page.locator('dialog.modelPicker[open]')
+const access=page=>page.locator('dialog.accessPicker[open]')
 const centre=page=>page.locator('dialog.modelCentre[open]')
 const sheet=page=>page.locator('dialog.uiDialog[open]').last()
+async function clickBackdrop(page,box){
+  const rect=await box.boundingBox()
+  assert.ok(rect,'dialog bounding box missing')
+  const x=rect.x>16?rect.x-10:rect.x+rect.width+10
+  const y=rect.y>16?rect.y-10:rect.y+rect.height+10
+  await page.mouse.click(x,y)
+  await box.waitFor({state:'hidden'})
+}
+// Closed-M2 regression tests still exercise the Host's trusted editor/materials views without
+// re-introducing legacy buttons onto the D-40 composer UI.
+async function openHostView(desk,view){
+  await desk.locator('#add:enabled').waitFor()
+  await desk.locator('body').evaluate((_,v)=>{void window.present(v)},view)
+}
 async function pick(page,scope,label,text){
   await scope.getByRole('combobox',{name:new RegExp('^'+label+'：')}).click()
   await page.locator('.uiPopup:popover-open .uiOption').filter({hasText:text}).click()
@@ -53,9 +68,21 @@ async function reinstall(page){
   await managed(page,'重新安装')
   await row(page).getByText('运行中').waitFor()
 }
+const pages=new WeakMap()
+async function enableTutorial(page){
+  const desk=app(page)
+  if(await desk.locator('#tutorial').isVisible())return
+  await page.locator('#arrange').click()
+  const sw=page.locator('#showTutorial')
+  if(!await sw.isChecked())await sw.check()
+  await page.locator('#preferenceStatus').filter({hasText:'已显示教程'}).waitFor()
+  await page.keyboard.press('Escape')
+  await desk.locator('#tutorial').waitFor()
+}
 async function openApp(page){
   if(await page.locator('#library').isVisible())await button(row(page),'打开').click()
   const desk=app(page)
+  pages.set(desk,page)
   await desk.locator('#input').waitFor()
   assert.equal(await page.locator('#modal').isVisible(),false)
   // A fresh sandboxed frame can paint before headless Chrome routes the pointer into it.
@@ -74,10 +101,16 @@ async function openApp(page){
   await page.mouse.move(0,0)
   return desk
 }
-async function practice(desk,continueLast=false){
-  await desk.locator('#tutorial').click()
-  await desk.locator(continueLast?'#sessions button':'#practiceBlank').first().click()
-  await desk.locator('#switcher').waitFor({state:'hidden'})
+async function practice(desk,continueLast=false,exercise=false){
+  const hostPage=pages.get(desk)
+  if(hostPage)await enableTutorial(hostPage)
+  if(continueLast||exercise){
+    await desk.locator('#tutorial').click()
+    await desk.locator(continueLast?'#sessions button':'#sample').first().click()
+    await desk.locator('#switcher').waitFor({state:'hidden'})
+  }else{
+    await desk.locator('body').evaluate(()=>{void window.choose(null,{tutorial:true})})
+  }
   await desk.locator('#backToWork').waitFor()
   await desk.locator('#model:enabled').waitFor()
 }
@@ -222,7 +255,7 @@ async function checkGeometry(page,width,height,owner=false){
 }
 async function select(page,task,write){
   const desk=app(page),owner=dialog(page)
-  await desk.locator('#materials').click()
+  await openHostView(desk,'materials')
   await owner.getByLabel('项目文件夹',{exact:true}).fill(task.project)
   await owner.getByLabel('材料路径（每行一个）').fill(task.sources.join('\n'))
   if(write)await owner.getByLabel('允许提议修改的文档').fill(task.target)
@@ -232,16 +265,7 @@ async function select(page,task,write){
   if(write)await owner.getByLabel(/提议(新建|替换)/).check()
   await button(owner,'确认授权').click()
   await owner.waitFor({state:'hidden'})
-  await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
-  if(write){
-    // The approved materials can appear before the signed page finishes
-    // applying its access mode. A click queued while disabled can undo it.
-    const draft=desk.locator('#write:enabled')
-    await draft.waitFor({state:'visible'})
-    await draft.check()
-    assert.equal(await draft.isChecked(),true)
-    assert.equal(await desk.locator('#mode').innerText(),'逐次批准')
-  }
+  await desk.locator('#model:enabled').waitFor()
 }
 async function propose(page,question,replace=false){
   const desk=app(page), owner=dialog(page)
@@ -313,36 +337,38 @@ async function entry(t,extra={}){
 }
 
 
-// M3 S-20/S-21. A recovered acceptance consumes the one-shot choice just like a direct reply.
+// M3 S-20/S-21, D-40. New-session skills recommendations + / grouped palette + one-shot chip.
 test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
   {timeout:90000},async t=>{
   const {launch,down,errors,outside}=await entry(t)
   const page=await launch(),desk=await openApp(page)
-  const design=button(desk,'语义设计'),choices=desk.locator('#skills button')
-  const input=desk.locator('#input'),info=desk.locator('#skillInfo')
-  await design.click()
-  await choices.first().waitFor()
-  assert.equal(await choices.count(),4)
-  await choices.first().press('Tab')
-  assert.match(await desk.locator('#skills button:focus').innerText(),/厘清术语/)
-  await page.keyboard.press('Enter')
-  await info.waitFor()
-  assert.match(await info.innerText(),/未选择模型/)
-  assert.doesNotMatch(await info.innerText(),/离线练习/)
+  const rows=desk.locator('#skillSuggestions .skillRow'),chip=desk.locator('#skillChip')
+  const input=desk.locator('#input')
+  await rows.first().waitFor()
+  assert.equal(await rows.count(),3)
+  await rows.filter({hasText:'厘清术语'}).click()
+  await chip.filter({hasText:'厘清术语'}).waitFor()
+  assert.equal(await rows.filter({hasText:'厘清术语'}).getAttribute('aria-pressed'),'true')
   assert.equal(await page.locator('#projects .session').count(),0)
   await shot(page,'skill-blank')
-  await practice(desk)
-  await info.waitFor({state:'hidden'})
+  await practice(desk,false,true)
+  await chip.waitFor({state:'hidden'})
+  assert.equal(await desk.locator('#skillSuggestions').isVisible(),false)
   await checkGeometry(page,390,760)
   const draft='上一场十点结束，按最小间隔生成验收。'
-  await input.fill(draft)
-  await design.click()
-  await choices.filter({hasText:'寻找反例'}).click()
+  await input.fill('/寻找反例')
+  await desk.locator('#suggestions .suggestHead').filter({hasText:'技能'}).waitFor()
+  await desk.locator('#suggestions [role=option]').filter({hasText:'寻找反例'}).waitFor()
+  await input.press('Enter')
+  await chip.filter({hasText:'寻找反例'}).waitFor()
   await button(desk,'改回普通对话').click()
+  await chip.waitFor({state:'hidden'})
+  await input.fill('/生成验收')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'生成验收'}).waitFor()
+  await input.press('Enter')
+  await chip.filter({hasText:'生成验收'}).waitFor()
+  await input.fill(draft)
   assert.equal(await input.inputValue(),draft)
-  await design.click()
-  await choices.filter({hasText:'生成验收'}).click()
-  await info.filter({hasText:'离线练习'}).waitFor()
   await checkGeometry(page,390,760)
   await shot(page,'skill-narrow')
   const submissions=[]
@@ -364,12 +390,11 @@ test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
   await desk.locator('[data-kind=answer]').filter({hasText:'没有调用模型'}).waitFor()
   assert.match(await desk.locator('#record .skillNote').innerText(),/未使用教程/)
   await shot(page,'skill-recovered')
-  const pressed=await design.getAttribute('aria-pressed'),showing=await info.isVisible()
+  const showing=await chip.isVisible()
   await input.fill('只排两版会议卡，看看哪版更容易读。')
   await input.press('Enter')
   await desk.locator('[data-kind=accepted]').nth(1).waitFor()
   assert.deepEqual(submissions,['longe-generate-acceptance',null])
-  assert.equal(pressed,'false')
   assert.equal(showing,false)
   assert.equal(await desk.locator('#record .skillNote').count(),1)
   await desk.locator('[data-kind=answer]').nth(1).waitFor()
@@ -377,12 +402,14 @@ test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
   await input.press('Enter')
   await desk.locator('[data-kind=answer]').nth(2).waitFor()
   assert.equal(await desk.locator('#record .skillNote').count(),1)
-  await design.click()
-  await choices.filter({hasText:'寻找反例'}).click()
+  await input.fill('/寻找反例')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'寻找反例'}).waitFor()
+  await input.press('Enter')
+  await chip.filter({hasText:'寻找反例'}).waitFor()
   await input.fill('请找出反例。')
   await input.press('Enter')
   await desk.locator('[data-kind=accepted]').nth(3).waitFor()
-  assert.equal(await design.getAttribute('aria-pressed'),'false')
+  assert.equal(await chip.isVisible(),false)
   assert.deepEqual(submissions,['longe-generate-acceptance',null,null,'longe-find-counterexamples'])
   await desk.locator('[data-kind=answer]').nth(3).waitFor()
   const notes=await desk.locator('#record .skillNote').allTextContents()
@@ -393,8 +420,8 @@ test('S-20 S-21 / a skill belongs to one submission even if its reply is lost',
   await practice(reopened,true)
   await reopened.locator('[data-kind=answer]').nth(3).waitFor()
   assert.deepEqual(await reopened.locator('#record .skillNote').allTextContents(),notes)
-  assert.equal(await reopened.locator('[data-kind=accepted]').count(),4)
-  assert.equal(await button(reopened,'语义设计').getAttribute('aria-pressed'),'false')
+  assert.equal(await reopened.locator('#record [data-kind=accepted]').count(),4)
+  assert.equal(await reopened.locator('#skillChip').isVisible(),false)
   assert.deepEqual([...errors,...outside],[])
 })
 
@@ -407,14 +434,15 @@ test('S-21 / an offline skill stays read-only even with an authorized document t
   const target=join(sample.project,sample.target)
   const page=await launch(),desk=await openApp(page),owner=dialog(page)
   await practice(desk)
-  await desk.locator('#editor').click()
+  await openHostView(desk,'editor')
   await button(owner,'安装文档编辑').click()
   await button(owner,'启用文档编辑').click()
   await owner.waitFor({state:'hidden'})
   await select(page,sample,true)
-  await button(desk,'语义设计').click()
-  await desk.locator('#skills button').filter({hasText:'寻找反例'}).click()
-  assert.match(await desk.locator('#skillInfo').innerText(),/只读，不写文件/)
+  await desk.locator('#input').fill('/寻找反例')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'寻找反例'}).waitFor()
+  await desk.locator('#input').press('Enter')
+  await desk.locator('#skillChip').filter({hasText:'寻找反例'}).waitFor()
   await desk.locator('#input').fill('请找出最短间隔的反例。')
   await desk.locator('#send').click()
   await desk.locator('#record [data-kind=answer]').waitFor()
@@ -426,8 +454,7 @@ test('S-21 / an offline skill stays read-only even with an authorized document t
   await shot(page,'skill-readonly')
   assert.equal(stages.length,2)
   for(const stage of stages)assert.match(stage,/只读回答/)
-  await page.keyboard.press('Escape')
-  assert.equal(await desk.locator('#write').isChecked(),true)
+  await clickBackdrop(page,desk.locator('#organizer'))
   await desk.locator('#input').fill(seed.question)
   await desk.locator('#send').click()
   await button(desk,'查看计划').waitFor()
@@ -435,46 +462,44 @@ test('S-21 / an offline skill stays read-only even with an authorized document t
   assert.deepEqual([...errors,...outside],[])
 })
 
-// F-9, R-18 to R-20. 六辔 is chosen per send, runs the local kernel on the selected table only,
-// answers read-only, and marks only the steps that changed the next action.
+// F-9, R-18 to R-20, D-38, D-40. Agent selector switches to 六辔 Agent (LiuPei Agent): free dialogue
+// without a table, deterministic kernel on an attached dependency table, and backdrop-closing termCard.
 test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only where a rule acted',
   {timeout:90000},async t=>{
   const {launch,errors,outside}=await entry(t)
   const seed=liupeiSeed()
   t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
-  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const page=await launch(),desk=await openApp(page)
   await practice(desk)
-  async function table(name){
-    await desk.locator('#materials').click()
-    await owner.getByLabel('项目文件夹',{exact:true}).fill(seed.folder)
-    await owner.getByLabel('材料路径（每行一个）').fill(name+'.md')
-    await button(owner,'预览材料').click()
-    await owner.getByText('核对可用内容').waitFor()
-    await button(owner,'确认授权').click()
-    await owner.waitFor({state:'hidden'})
-    await desk.locator('#sourceInfo').filter({hasText:name+'.md'}).waitFor()
-  }
-  async function ask(){
-    await button(desk,'六辔').click()
-    await desk.locator('#methods button').filter({hasText:'依赖两面'}).click()
-    assert.match(await desk.locator('#methodInfo').innerText(),/只读，不写文件/)
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  // D-40. Without a dependency table, 六辔 Agent still converses and guides table preparation.
+  await desk.locator('#input').fill('先聊聊怎么把关系整理成依赖表')
+  assert.equal(await desk.locator('#send').isDisabled(),false)
+  await desk.locator('#send').click()
+  await desk.locator('#record [data-kind=answer]').first().filter({hasText:/liupei-graph/}).waitFor()
+  async function askWithTable(name){
+    const chooser=page.waitForEvent('filechooser')
+    await desk.locator('#add').click()
+    await desk.getByRole('menuitem',{name:'添加图片或文件…'}).click()
+    await (await chooser).setFiles(join(seed.folder,name+'.md'))
+    await desk.locator('#fileRail .file:not(.adding)').filter({hasText:name+'.md'}).waitFor()
     const before=await desk.locator('#record [data-kind=finding]').count()
+    const beforeAnswers=await desk.locator('#record [data-kind=answer]').count()
     await desk.locator('#input').fill(seed.question)
     await desk.locator('#send').click()
     await desk.locator('#record [data-kind=finding]').nth(before).waitFor()
-    await desk.locator('#record [data-kind=answer]').nth(before).waitFor()
-    // R-18. One choice for one acceptance.
-    assert.equal(await desk.locator('#methodInfo').isVisible(),false)
+    await desk.locator('#record [data-kind=answer]').nth(beforeAnswers).waitFor()
     return desk.locator('#record [data-kind=finding]').nth(before)
   }
-  await table('keep-path')
-  const card=await ask()
+  const card=await askWithTable('keep-path')
   assert.equal(await card.getAttribute('data-route'),'entered')
   assert.match(await card.innerText(),/保留通路案/)
   assert.match(await card.innerText(),/未起卦、未装爻/)
   assert.deepEqual(await card.locator('.term').evaluateAll(list=>list.map(b=>b.dataset.term)),
-    ['取用','用神','忌神','元神','成破救','回头克'])
-  assert.match(await desk.locator('#record .methodNote').innerText(),/依赖两面 事版 1/)
+    ['取用','用神','忌神','元神','成破救','回头克','循名验实'])
+  assert.match(await desk.locator('#record .methodNote').filter({hasText:/事版 1/}).last().innerText(),/核心编排底座 事版 1/)
   await page.waitForTimeout(2600)
   for(const [width,height] of [[1024,768],[702,587]]){
     await checkGeometry(page,width,height)
@@ -502,59 +527,54 @@ test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only whe
   }
   await card.locator('.term[data-term=回头克]').click()
   assert.match(await desk.locator('#termCard').innerText(),/改完之后反过来损坏/)
-  await desk.locator('#closeTerm').click()
-  // Trajectory shows analyze_dependencies (not read_material) with its wire schema.
+  await clickBackdrop(page,desk.locator('#termCard'))
+  // Trajectory shows run_liupei_harness (not read_material) with its wire schema.
   await desk.locator('#traceTab').click()
   const toolRow=desk.locator('#evidence tr.toolRow').first()
   await toolRow.waitFor()
-  assert.match(await toolRow.innerText(),/analyze_dependencies/)
+  assert.match(await toolRow.innerText(),/run_liupei_harness/)
   await toolRow.click()
   await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
-  assert.match(await desk.locator('#detailBody').innerText(),/analyze_dependencies/)
+  assert.match(await desk.locator('#detailBody').innerText(),/run_liupei_harness/)
   await desk.locator('#chatTab').click()
   // S-34. Decided by the plain criterion: no term lights.
-  await table('ordinary')
-  const plain=await ask()
+  const plain=await askWithTable('ordinary')
   assert.equal(await plain.getAttribute('data-route'),'ordinary')
   assert.equal(await plain.locator('.term').count(),0)
   assert.equal(readdirSync(join(seed.folder,'docs')).length,0)
+  // Switch back to Longe Agent mid-conversation via the toolbar slot.
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'Longe Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'Longe Agent'}).waitFor()
   assert.deepEqual([...errors,...outside],[])
 })
 
-// F-10, D-38, R-28 to R-32. Independent selectable 六辔 Agent: eight-step contract, five-class
-// legislation closed set, contrast tie-break & toggle ablation, rollback gate, controlled drafting,
-// and research-only refusal in the real signed workbench.
+// F-10, D-38, D-40, R-28 to R-32. Independent selectable 六辔 Agent via Cindy #agent menu:
+// eight-step contract, five-class legislation closed set, contrast tie-break & toggle ablation,
+// rollback gate, Name/Deed/Result verification, and research-only refusal in the signed workbench.
 test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、立法闭集、对照平局与退路阻断',
   {timeout:120000},async t=>{
   const {launch,errors,outside}=await entry(t)
   const seed=liupeiAgentSeed()
   t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
-  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const page=await launch(),desk=await openApp(page)
   await practice(desk)
 
   // Default executor stays Longe Agent until explicitly switched.
   assert.equal(await desk.locator('#agentLabel').innerText(),'Longe Agent')
   await desk.locator('#agent').click()
-  await desk.locator('#executors button[data-executor=liupei]').click()
-  assert.equal(await desk.locator('#agentLabel').innerText(),'六辔 Agent')
-  assert.equal(await desk.locator('#liupeiLabel').innerText(),'六辔 Agent')
-  assert.match(await desk.locator('#methodInfo').innerText(),/默认只读/)
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  assert.match(await desk.locator('#liupeiControls summary').innerText(),/默认只读/)
   // LB75-002: rule switches stay collapsed by default.
   assert.equal(await desk.locator('#liupeiControls').evaluate(d=>d.open),false)
 
-  async function selectHarness(name,withTarget=false){
-    await desk.locator('#materials').click()
-    await owner.getByLabel('项目文件夹',{exact:true}).fill(seed.folder)
-    await owner.getByLabel('材料路径（每行一个）').fill(name+'.md')
-    if(withTarget)await owner.getByLabel('允许提议修改的文档').fill(seed.target)
-    await button(owner,'预览材料').click()
-    await owner.getByText('核对可用内容').waitFor()
-    if(withTarget)await owner.getByLabel(/提议(新建|替换)/).check()
-    await button(owner,'确认授权').click()
-    await owner.waitFor({state:'hidden'})
-    await desk.locator('#sourceInfo').filter({hasText:name+'.md'}).waitFor()
-  }
-  async function runTurn(question=seed.question){
+  async function runHarness(name,question=seed.question){
+    const chooser=page.waitForEvent('filechooser')
+    await desk.locator('#add').click()
+    await desk.getByRole('menuitem',{name:'添加图片或文件…'}).click()
+    await (await chooser).setFiles(join(seed.folder,name+'.md'))
+    await desk.locator('#fileRail .file:not(.adding)').filter({hasText:name+'.md'}).waitFor()
     const beforeFinding=await desk.locator('#record [data-kind=finding]').count()
     const beforeAnswer=await desk.locator('#record [data-kind=answer]').count()
     await desk.locator('#input').fill(question)
@@ -564,9 +584,9 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
     return desk.locator('#record [data-kind=finding]').nth(beforeFinding)
   }
 
-  // S-58: Read-only eight-step contract, legislation TongGuan, hypothesis isolation, solar-term terms.
-  await selectHarness('legislation-tongguan')
-  const card=await runTurn()
+  // S-58 & S-61: Read-only eight-step contract, legislation TongGuan, hypothesis isolation,
+  // verified Name/Deed/Result, and solar-term terms.
+  const card=await runHarness('legislation-tongguan')
   assert.equal(await card.getAttribute('data-route'),'entered')
   assert.equal(await card.getAttribute('data-verdict'),'passed')
   assert.match(await card.innerText(),/立法选类 · 通关/)
@@ -575,8 +595,8 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
   await card.locator('.harnessAudit summary').click()
   assert.equal(await card.locator('.eightList li').count(),8)
   assert.match(await card.locator('.harnessAudit').innerText(),/假设区（不作已证事实）/)
-  // Executor stays 六辔 Agent across turns (independent executor, unlike one-shot method).
-  assert.equal(await desk.locator('#liupeiLabel').innerText(),'六辔 Agent')
+  // Executor stays 六辔 Agent across turns (independent executor).
+  assert.equal(await desk.locator('#agentLabel').innerText(),'六辔 Agent')
   await page.waitForTimeout(2600)
   for(const [width,height] of [[1024,768],[702,587]]){
     await checkGeometry(page,width,height)
@@ -585,7 +605,7 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
   }
   await card.locator('.term[data-term=循名验实]').click()
   assert.match(await desk.locator('#termCard').innerText(),/先锁承诺范围/)
-  await desk.locator('#closeTerm').click()
+  await clickBackdrop(page,desk.locator('#termCard'))
 
   // Trajectory projects run_liupei_harness with its wire schema.
   await desk.locator('#traceTab').click()
@@ -598,51 +618,25 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
   await desk.locator('#chatTab').click()
 
   // S-59 & S-62: Contrast tie-break picks X when DualTieBreak is ON, falls back to Y when toggled OFF.
-  await selectHarness('contrast-tie')
-  const tieOn=await runTurn('请比较这组对照格，选出先查项。')
+  const tieOn=await runHarness('contrast-tie','请比较这组对照格，选出先查项。')
   assert.match(await tieOn.innerText(),/首查对照 · 单查快照选择 X/)
   await desk.locator('#liupeiControls summary').click()
   await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').uncheck()
-  const tieOff=await runTurn('关闭双路平局排序后再查一次。')
+  const tieOff=await runHarness('contrast-tie','关闭双路平局排序后再查一次。')
   assert.match(await tieOff.innerText(),/首查对照 · 单查旧页过滤 Y/)
   await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').check()
   await desk.locator('#liupeiControls summary').click()
 
-  // S-60 & S-61: Enable editor + target doc; unverified rollback blocks drafting (zero write),
-  // whereas verified rollback + clean Name/Deed/Result completes R-6 Plan -> Review -> Publish.
-  await desk.locator('#editor').click()
-  await button(owner,'安装文档编辑').click()
-  await button(owner,'启用文档编辑').click()
-  await owner.waitFor({state:'hidden'})
+  // S-60: Unverified rollback reports 撤回未验 and keeps target untouched (zero writes).
   const targetFile=join(seed.folder,seed.target)
   const initialTarget=readFileSync(targetFile,'utf8')
-
-  await selectHarness('rollback-unverified',true)
-  const draft=desk.locator('#write:enabled')
-  await draft.waitFor({state:'visible'})
-  await draft.check()
-  const blocked=await runTurn('尝试起草文档（退路未验）。')
+  const blocked=await runHarness('rollback-unverified','核验退路未就绪时的表现。')
   assert.match(await blocked.innerText(),/退路核验：撤回未验/)
   assert.equal(readFileSync(targetFile,'utf8'),initialTarget)
   assert.equal(await desk.locator('[data-kind=receipt]').count(),0)
 
-  await selectHarness('legislation-tongguan',true)
-  await desk.locator('#write:enabled').check()
-  await desk.locator('#input').fill('退路已验，请起草核验候选。')
-  await desk.locator('#send').click()
-  await button(desk,'查看计划').click()
-  await button(owner,'接受计划').click()
-  await button(desk,'审阅文档').click()
-  await owner.getByText('核对文档修改').waitFor()
-  await button(owner,'批准写入').click()
-  await owner.waitFor({state:'hidden'})
-  await desk.locator('[data-kind=receipt]').waitFor()
-  assert.match(readFileSync(targetFile,'utf8'),/六辔 Agent 核验候选/)
-
   // S-62: Research-only traditional art is explicitly refused with zero lit terms.
-  await desk.locator('#write:enabled').uncheck()
-  await selectHarness('research-only')
-  const refused=await runTurn('运行太乙。')
+  const refused=await runHarness('research-only','运行太乙。')
   assert.equal(await refused.getAttribute('data-route'),'research_only')
   assert.equal(await refused.locator('.term').count(),0)
   assert.deepEqual([...errors,...outside],[])
@@ -665,6 +659,9 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.doesNotMatch(await page.locator('#projects').innerText(),/正在读取/)
   assert.doesNotMatch(await desk.locator('body').innerText(),/会议室|离线练习|练习项目/)
   assert.equal(await desk.locator('#label').innerText(),'选择模型')
+  assert.equal(await desk.locator('#mode').innerText(),'默认权限')
+  // D-40. Tutorial is hidden by default on fresh profiles.
+  assert.equal(await desk.locator('#tutorial').isVisible(),false)
   const input=desk.locator('#input'),owner=dialog(page)
   const submits=[]
   page.on('request',r=>{
@@ -682,26 +679,26 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await input.press('Enter')
   await models(page).getByText('还没有可用模型',{exact:true}).waitFor()
   assert.doesNotMatch(await models(page).innerText(),/会议室|练习/)
-  await page.keyboard.press('Escape')
-  await models(page).waitFor({state:'hidden'})
+  await clickBackdrop(page,models(page))
   assert.equal(await input.inputValue(),first)
   assert.deepEqual(submits,[])
   async function bind(name){
     const root=join(temp,name,'相同目录')
     mkdirSync(root,{recursive:true})
     writeFileSync(join(root,'rules.md'),'只读的合成项目说明。')
-    await desk.locator('#materials').click()
+    await desk.locator('#chooseProject').click()
+    await desk.locator('#menu [role=menuitem]').filter({hasText:'添加项目…'}).click()
     await owner.getByLabel('项目文件夹',{exact:true}).waitFor()
     assert.doesNotMatch(await owner.innerText(),/会议室|练习/)
     await owner.getByLabel('项目文件夹',{exact:true}).fill(root)
-    await owner.getByLabel('材料路径（每行一个）').fill('rules.md')
-    await button(owner,'预览材料').click()
-    await button(owner,'确认授权').click()
+    await button(owner,'添加项目').click()
     await owner.waitFor({state:'hidden'})
-    await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
+    await desk.locator('#projectLabel').filter({hasText:'相同目录'}).waitFor()
   }
   await bind('A')
   await page.locator('#projects .projectName').getByText('相同目录').waitFor()
+  await input.fill(first)
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   // D-33. Nothing was sent, so there is no history row. The one open now is a placeholder,
   // and starting again in the same project returns to it with its draft.
   const rows=page.locator('#projects .session'),blank=page.locator('#projects .blankSession')
@@ -714,20 +711,20 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.deepEqual([await rows.count(),await blank.count()],[0,1])
   await page.locator('#newSession').click()
   await page.locator('#projects .chatHead.currentProject').waitFor()
-  assert.equal(await input.inputValue(),'')
-  assert.equal(await desk.locator('#sourceInfo').isVisible(),false)
+  assert.equal(await input.inputValue(),first)
   assert.deepEqual([await rows.count(),await blank.count()],[0,1])
   assert.equal(await page.locator('#projects .projectHead').count(),1)
-  await input.fill('另一份独立清单')
   await bind('B')
   await page.waitForFunction(()=>document.querySelectorAll('#projects .projectHead').length===2)
+  await input.fill('另一份独立清单')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   const addB=await addHere.getAttribute('data-ref')
   assert.notEqual(addA,addB)
   assert.equal(await input.inputValue(),'另一份独立清单')
   const startIn=ref=>page.locator(`#projects [data-ref="${ref}"]`).press('Enter')
   await startIn(addA)
+  await page.locator(`#projects .projectHead.currentProject [data-ref="${addA}"]`).waitFor({state:'attached'})
   await desk.locator('#toast').filter({hasText:'已找回'}).waitFor()
-  await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
   assert.equal(await input.inputValue(),first)
   await startIn(addB)
   await page.locator(`#projects .projectHead.currentProject [data-ref="${addB}"]`).waitFor({state:'attached'})
@@ -738,10 +735,12 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.equal((await page.locator('#rail').innerText()).includes(temp),false)
   await checkGeometry(page,1024,768)
   await shot(page,'projects-1024')
+  await enableTutorial(page)
   await desk.locator('#tutorial').click()
   await desk.locator('#switcher').getByText(/会议室/).waitFor()
-  await desk.locator('#practiceBlank').click()
+  await desk.locator('#sample').click()
   await desk.locator('#backToWork').waitFor()
+  await desk.locator('#model:enabled').waitFor()
   await input.fill('练习专用草稿')
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   assert.doesNotMatch(await page.locator('#rail').innerText(),/练习专用草稿/)
@@ -768,7 +767,6 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   const next=await openApp(fresh)
   assert.equal(await next.locator('#tutorial').isVisible(),false)
   assert.equal(await next.locator('#input').inputValue(),'另一份独立清单')
-  assert.equal(await next.locator('#sourceInfo').isVisible(),false)
   assert.equal(await fresh.locator('#projects .projectHead').count(),2)
   assert.equal(state()[0].installation.receiptCount,1)
   await fresh.locator('#openHelp').click()
@@ -823,7 +821,7 @@ test('S-1, S-2, S-3, S-6, S-12, S-16, S-17, S-19 / installed app to verified doc
   await practice(desk)
   await desk.locator('#input').waitFor()
   const owner=dialog(page)
-  await desk.locator('#editor').click()
+  await openHostView(desk,'editor')
   await button(owner,'安装文档编辑').click()
   await button(owner,'启用文档编辑').click()
   await owner.waitFor({state:'hidden'})
@@ -883,7 +881,8 @@ test('S-1, S-2, S-3, S-6, S-12, S-16, S-17, S-19 / installed app to verified doc
   await practice(next,true)
   assert.equal(await next.locator('#input').inputValue(),'重启后还在的草稿')
   await next.locator('#model').click()
-  assert.equal(await models(reopened).getByRole('checkbox',{name:'带上这段会话的历史'}).isChecked(),true)
+  // D-40. Model picker carries visible conversation history automatically without a checkbox.
+  assert.equal(await models(reopened).getByRole('checkbox').count(),0)
   await choose(reopened,'交接复核')
   await next.locator('#label').filter({hasText:'交接复核'}).waitFor()
   await next.locator('#input').fill('昨天采用的决议编号是什么？最早几点，提前一分钟呢？')
@@ -916,8 +915,6 @@ test('S-1, S-2, S-3, S-6, S-12, S-16, S-17, S-19 / installed app to verified doc
   const same=await openApp(manager)
   await practice(same,true)
   await same.locator('[data-kind=answer]').last().waitFor()
-  assert.equal(await same.locator('#sourceInfo').isVisible(),false)
-  assert.equal(await same.locator('#writeLabel').isVisible(),false)
   assert.equal(await same.locator('[data-kind=receipt]').count(),1)
   assert.deepEqual(outside,[])
   assert.deepEqual(errors,[])
@@ -933,16 +930,24 @@ test('S-2 S-4 S-13 S-17 / exercise setup, zero gap, missing decision, lost ackno
   const page=await launch()
   const desk=await openApp(page)
   const owner=dialog(page)
+  // D-40. Clicking 开始练习 automatically sets up the local practice project without modals.
+  await enableTutorial(page)
   await desk.locator('#tutorial').click()
   await desk.locator('#sample').click()
+  await desk.locator('#switcher').waitFor({state:'hidden'})
+  await desk.locator('#backToWork').waitFor()
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  assert.match(await desk.locator('#input').inputValue(),/会议室规则/)
+  await desk.locator('#send').click()
+  await desk.locator('[data-kind=answer]').filter({hasText:/最少留空 10 分钟/}).waitFor()
+  // Closed-M2 exercise: plan revision (S-39), lost admission recovery (S-4), and independent editor removal.
+  await practice(desk)
+  await openHostView(desk,'editor')
   await button(owner,'安装文档编辑').click()
   await button(owner,'启用文档编辑').click()
-  await button(owner,'创建练习项目').click()
-  await owner.locator('textarea').filter({visible:true}).waitFor()
-  await button(owner,'预览材料').click()
-  await owner.getByLabel(/提议新建/).check()
-  await button(owner,'确认授权').click()
-  await desk.locator('#sourceInfo').filter({hasText:'生效决议.md'}).waitFor()
+  await owner.waitFor({state:'hidden'})
+  await select(page,seed.scenarios[0],true)
+  await desk.locator('#input').fill(seed.question)
   const accepted=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/service' &&
     r.request().postDataJSON().operation==='lookup')
   let lost=false
@@ -970,12 +975,11 @@ test('S-2 S-4 S-13 S-17 / exercise setup, zero gap, missing decision, lost ackno
   await button(desk,'查看计划').click()
   await button(owner,'接受计划').click()
   await button(desk,'审阅文档').waitFor()
-  await desk.locator('#editor').click()
+  await openHostView(desk,'editor')
   await button(owner,'移除').click()
   await desk.locator('#phase').filter({hasText:'已终止'}).waitFor()
   assert.equal(await desk.locator('[data-kind=accepted]').count(),1)
   assert.equal(await desk.locator('[data-kind=receipt]').count(),0)
-  assert.equal(await desk.locator('#writeLabel').isVisible(),false)
   for(const project of seed.scenarios.slice(1)){
     await practice(desk)
     await desk.locator('#intro:visible').waitFor()
@@ -1022,14 +1026,19 @@ test('S-3 S-5 / competing windows, a changed file, and one byte-exact replacemen
     }
     await route.fallback()
   })
+  await enableTutorial(left)
   await one.locator('#tutorial').click()
-  await one.locator('#practiceBlank').click()
+  await one.locator('#sample').click()
   try{
     await requested.promise
-    for(const id of ['tutorial','sample','practiceBlank','editor'])
+    for(const id of ['tutorial','sample'])
       assert.equal(await one.locator('#'+id).isDisabled(),true)
   }finally{release.resolve()}
-  await one.locator('#editor').click()
+  await one.locator('#backToWork').waitFor()
+  await one.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  await one.locator('#model:enabled').waitFor()
+  await practice(one)
+  await openHostView(one,'editor')
   const a=dialog(left)
   await button(a,'安装文档编辑').click()
   await button(a,'启用文档编辑').click()
@@ -1038,7 +1047,7 @@ test('S-3 S-5 / competing windows, a changed file, and one byte-exact replacemen
   const right=await launch('应用管理')
   const two=await openApp(right)
   await practice(two,true)
-  await two.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
+  await two.locator('#model:enabled').waitFor()
   const b=dialog(right)
   const compare=async(current)=>{
     const content=await propose(left,seed.question,true)
@@ -1109,7 +1118,7 @@ test('S-6 / a delayed decision from a disabled generation cannot publish after r
   const peer=await launch('应用管理')
   const desk=await openApp(page),owner=dialog(page)
   await practice(desk)
-  await desk.locator('#editor').click()
+  await openHostView(desk,'editor')
   await button(owner,'安装文档编辑').click()
   await button(owner,'启用文档编辑').click()
   await owner.waitFor({state:'hidden'})
@@ -1150,7 +1159,6 @@ test('S-6 / a delayed decision from a disabled generation cannot publish after r
   await practice(reopened,true)
   await reopened.locator('#entry').waitFor()
   await reopened.locator('#phase').filter({hasText:'已终止'}).waitFor()
-  assert.equal(await reopened.locator('#writeLabel').isVisible(),false)
   assert.equal(await reopened.locator('[data-kind=receipt]').count(),0)
   assert.equal(await desk.locator('#send').isDisabled(),true)
   assert.deepEqual(errors,[])
@@ -1309,10 +1317,11 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
     await input.press('Enter')
     await desk.locator('[data-kind=answer]').nth(n-1).waitFor()
   }
-  await desk.locator('#compact').click()
+  await desk.locator('#contextRing').click()
+  await desk.locator('#contextPanel:popover-open #compactAction').click()
+  await desk.locator('#toast').filter({hasText:'已整理上下文'}).waitFor()
   const result=desk.locator('[data-kind=summary]')
   await result.locator('summary').click()
-  await desk.locator('#hideError').click()
   await desk.locator('#sessionDetails').click()
   const visible=await desk.locator('#available').textContent()
   const excerpt=await result.locator('pre').textContent()
@@ -1430,7 +1439,7 @@ test('S-13 S-14 / name a linked instruction file without reading it, and close a
   const desk=await openApp(page)
   await desk.locator('#input').waitFor()
   const owner=dialog(page)
-  await desk.locator('#materials').click()
+  await openHostView(desk,'materials')
   await owner.getByLabel('项目文件夹',{exact:true}).fill(project)
   await owner.getByLabel('材料路径（每行一个）').fill('rules.md')
   await owner.getByText('附加项目或用户说明',{exact:true}).click()
@@ -1445,7 +1454,7 @@ test('S-13 S-14 / name a linked instruction file without reading it, and close a
   await shot(page,'linked-390')
   await button(owner,'确认授权').click()
   await owner.waitFor({state:'hidden'})
-  await desk.locator('#sourceInfo').filter({hasText:'rules.md'}).waitFor()
+  await desk.locator('#projectLabel').filter({hasText:'linked'}).waitFor()
 
   const model='deepseek-v4.1-flash'
   const done={number:1,job:1,conversation:1,stage:'normal',model,state:'settled',reservedPoints:.01,
@@ -1802,9 +1811,8 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await input.fill('返回时保留这一行草稿。')
   assert.equal(await paper(),'0')
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
-  await button(desk,'语义设计').click()
-  await desk.locator('#skills button').filter({hasText:'厘清术语'}).click()
-  await desk.locator('#skillInfo').waitFor()
+  await desk.locator('#skillSuggestions .skillRow').filter({hasText:'厘清术语'}).click()
+  await desk.locator('#skillChip').filter({hasText:'厘清术语'}).waitFor()
   assert.equal(await paper(),'1')
   const frame=await page.locator('#surface iframe').elementHandle()
   const geometry=()=>page.evaluate(()=>['rail','workbar','barBrand','arrange','theme','opened'].map(id=>{
@@ -1863,7 +1871,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.deepEqual(await reverse(),{retained:true,visible:1,moves:false,old:0})
   assert.ok(await frame.isVisible())
   assert.equal(await input.inputValue(),'返回时保留这一行草稿。')
-  assert.ok(await desk.locator('#skillInfo').isVisible())
+  assert.ok(await desk.locator('#skillChip').isVisible())
   assert.equal(await page.locator('#workbar>.locationLine').count(),0)
   const checkFanFit=()=>page.evaluate(()=>{
     const fan=document.getElementById('termFan').getBoundingClientRect()
@@ -1945,7 +1953,6 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   await button(owner,'添加项目').click()
   await owner.waitFor({state:'hidden'})
   await rail.locator('.projectName').filter({hasText:'样例仓库'}).waitFor()
-  assert.equal(await desk.locator('#sourceInfo').isVisible(),false)
   await model.connect(page)
   await say(page,'明天的交接安排')
   await input.fill('下一条草稿')
@@ -2030,7 +2037,6 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   const child=rail.locator('.nested .projectHead[data-level="1"]').filter({hasText:'审校组'})
   await child.waitFor()
   assert.doesNotMatch(await rail.innerText(),/private-ancestor/)
-  assert.equal(await desk.locator('#sourceInfo').isVisible(),false)
   await shot(page,'classic-tree')
   await outer.click()
   await child.waitFor({state:'hidden'})
@@ -2059,7 +2065,6 @@ test('D-28 / real classic rail, project controls, search, bulk organization and 
   await fresh.locator('.session').filter({hasText:'核对清单'}).click()
   await next.locator('#project').filter({hasText:'交付组'}).waitFor()
   assert.equal(await next.locator('#input').inputValue(),'下一条草稿')
-  assert.equal(await next.locator('#sourceInfo').isVisible(),false)
   assert.equal(readFileSync(join(folder,'README.md'),'utf8'),'NOT_SELECTED_FILE')
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
@@ -2290,9 +2295,8 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
     if(kind==='paste')input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
     else for(const name of kind)input.dispatchEvent(new DragEvent(name,{dataTransfer:data,bubbles:true,cancelable:true}))
   },[kind,files.map(([name,type,body])=>[name,type,Buffer.from(body).toString('base64')]),text])
-  const route=async(name,history=false)=>{
+  const route=async(name)=>{
     await desk.locator('#model').click()
-    if(history)await models(page).getByRole('checkbox',{name:'带上这段会话的历史'}).check()
     await choose(page,name)
     await models(page).waitFor({state:'hidden'})
   }
@@ -2673,7 +2677,7 @@ test('S-51 S-52 S-53 / a mention carries only a place, and a missing folder expl
   await input.pressSequentially('@')
   await option.filter({hasText:'src/'}).first().waitFor()
   await option.filter({hasText:'对话摘录'}).first().waitFor()
-  await option.filter({hasText:'选择材料…'}).waitFor()
+  assert.equal(await option.filter({hasText:'选择材料'}).count(),0)
   await input.press('Escape')
   await input.press('Backspace')
   await desk.locator('#sessionDetails').click()
@@ -2726,8 +2730,8 @@ test('S-51 S-52 S-53 / a mention carries only a place, and a missing folder expl
   assert.deepEqual(outside,[])
 })
 
-test('S-40 S-41 S-43 / project tools act at once by default, ask when told to, and need the folder again after a restart',
-  {timeout:140000},async t=>{
+test('S-40 S-41 S-43 / project tools default to ask, support Cindy 4 tiers before and after binding, and rebind folder on restart',
+  {timeout:150000},async t=>{
   const {launch,down,errors,outside,temp}=await entry(t)
   const folder=join(temp,'通知项目')
   mkdirSync(folder)
@@ -2738,22 +2742,54 @@ test('S-40 S-41 S-43 / project tools act at once by default, ask when told to, a
   await checkGeometry(page,1360,820)
   await model.connect(page)
   let owner=dialog(page)
-  const choose=async name=>{
+  const mode=desk.locator('#mode')
+  const pickMode=async id=>{
+    await desk.locator('#permissions').click()
+    await access(page).locator(`.apRow[data-mode="${id}"]`).click()
+    await access(page).waitFor({state:'hidden'})
+  }
+  // D-40. Even before binding a project, the permission trigger defaults to 默认权限 and switches cleanly.
+  await mode.filter({hasText:'默认权限'}).waitFor()
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apRow[data-mode=plan]').waitFor()
+  assert.equal(await access(page).locator('.apRow').count(),4)
+  await clickBackdrop(page,access(page))
+  await pickMode('plan')
+  await mode.filter({hasText:'计划模式'}).waitFor()
+  await pickMode('ask')
+  await mode.filter({hasText:'默认权限'}).waitFor()
+  const chooseFolder=async name=>{
     await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
     await button(owner,name).click()
     await owner.waitFor({state:'hidden'})
   }
   await button(page.locator('#projects'),'添加项目').click()
-  await owner.getByText('默认完全访问').waitFor()
+  await owner.getByText(/默认使用「默认权限」/).waitFor()
   await shot(page,'project-default')
-  await choose('添加项目')
-  const mode=desk.locator('#mode')
+  await chooseFolder('添加项目')
+  await mode.filter({hasText:'默认权限'}).waitFor()
+  // D-40. 允许编辑 (acceptEdits) runs project file reads & edits directly, asking only on commands.
+  await pickMode('acceptEdits')
+  await mode.filter({hasText:'允许编辑'}).waitFor()
+  await say(page,'动手改通知',false)
+  await desk.locator('#reason').filter({hasText:'grep'}).waitFor()
+  assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午十点集合。\n')
+  await desk.locator('#confirm').click()
+  await owner.getByText('没有沙箱').waitFor()
+  await button(owner,'批准运行').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#record [data-kind=answer]').first().waitFor()
+  // 完全访问 (full) runs reads, edits and commands directly without asking.
+  await pickMode('full')
   await mode.filter({hasText:'完全访问'}).waitFor()
-  await say(page,'动手改通知')
+  writeFileSync(file,'# 通知\n\n上午九点集合。\n')
+  await say(page,'再动手全放行',false)
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
   assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午十点集合。\n')
   // Every call is listed. Opening one shows the change or the output.
-  await desk.locator('#record details').filter({hasText:'3 次工具调用'}).locator('summary').first().click()
-  const calls=desk.locator('.callItem')
+  const fullTurn=desk.locator('#record details.turnActions').filter({hasText:'3 次工具调用'}).last()
+  await fullTurn.locator('> summary').click()
+  const calls=fullTurn.locator('.callItem')
   assert.equal(await calls.count(),3)
   await calls.nth(1).locator('summary').click()
   await calls.nth(1).locator('.added').filter({hasText:'上午十点集合。'}).waitFor()
@@ -2764,13 +2800,13 @@ test('S-40 S-41 S-43 / project tools act at once by default, ask when told to, a
   await checkGeometry(page,702,587)
   await shot(page,'project-full-702')
   await checkGeometry(page,1360,820)
-  // Only the Host's page changes the mode.
+  // Switch back to 默认权限 (ask) via the Host's Cindy-style 4-tier popover.
   await desk.locator('#permissions').click()
-  await desk.getByRole('menuitem',{name:'访问模式：完全访问…'}).click()
-  await owner.getByRole('radio',{name:/逐次批准/}).check()
+  await access(page).locator('.apRow[data-mode=ask]').waitFor()
   await shot(page,'project-modes')
-  await button(owner,'使用这个模式').click()
-  await mode.filter({hasText:'逐次批准'}).waitFor()
+  await access(page).locator('.apRow[data-mode=ask]').click()
+  await access(page).waitFor({state:'hidden'})
+  await mode.filter({hasText:'默认权限'}).waitFor()
   writeFileSync(file,'# 通知\n\n上午九点集合。\n')
   await say(page,'再动手一次',false)
   await desk.locator('#confirm').filter({hasText:'核对操作'}).waitFor()
@@ -2787,17 +2823,19 @@ test('S-40 S-41 S-43 / project tools act at once by default, ask when told to, a
   await owner.getByText('没有沙箱').waitFor()
   await button(owner,'拒绝').click()
   await owner.waitFor({state:'hidden'})
-  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
-  // The mode survives a restart. The folder does not, until the same one is chosen again.
+  await desk.locator('#record [data-kind=answer]').nth(2).waitFor()
+  // The mode survives a restart. The folder does not, until re-selected from the picker footer.
   await page.close()
   down()
   page=await launch();desk=await openApp(page);owner=dialog(page)
   await page.locator('#projects .sessionRow').filter({hasText:'动手改通知'}).locator('button').first().click()
-  await desk.locator('#mode').filter({hasText:'重选文件夹'}).waitFor()
+  await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
+  assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'true')
   await desk.locator('#permissions').click()
-  await desk.getByRole('menuitem',{name:'重新选择项目文件夹…'}).click()
-  await choose('使用这个文件夹')
-  await desk.locator('#mode').filter({hasText:'逐次批准'}).waitFor()
+  await access(page).getByRole('button',{name:'重新选择项目文件夹…'}).click()
+  await chooseFolder('使用这个文件夹')
+  await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
+  assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'')
   assert.deepEqual([errors,outside],[[],[]])
 })
 
@@ -2840,7 +2878,7 @@ test('S-40 / 「添加项目」 waits for a page that is still settling, and ope
   }
   const opens=async()=>{
     await owner.getByRole('heading',{name:'添加项目',exact:true}).waitFor()
-    await owner.getByText('默认完全访问').waitFor()
+    await owner.getByText('默认权限').waitFor()
   }
   const once=async()=>{
     await button(owner,'取消').click()
@@ -2894,37 +2932,33 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   const evidence=desk.locator('#evidence'),detail=desk.locator('#detailBody')
   const records=desk.locator('#record')
   await practice(desk)
-  await desk.locator('#editor').click()
+  await openHostView(desk,'editor')
   await button(owner,'安装文档编辑').click()
   await button(owner,'启用文档编辑').click()
   await owner.waitFor({state:'hidden'})
-  await select(page,sample,true)
+  await select(page,sample,false)
   await input.fill('@ru')
   await desk.locator('#suggestions [role=option]').filter({hasText:'rules.md'}).waitFor()
   await input.press('Tab')
   assert.equal(await input.inputValue(),'@'+sample.sources[0]+' ')
   await input.fill('已有草稿内容')
   await desk.locator('#add').click()
-  await desk.locator('#menu').getByRole('menuitem',{name:'指令',exact:true}).click()
-  await desk.locator('#menu').getByRole('menuitem',{name:/^\/file /}).waitFor()
+  await desk.locator('#menu').getByRole('menuitem',{name:'添加图片或文件…'}).waitFor()
+  await desk.locator('#menu').getByRole('menuitem',{name:'使用技能或指令 (/)'}).waitFor()
   assert.equal(await input.inputValue(),'已有草稿内容')
   await page.keyboard.press('Escape')
   await input.fill('/file')
   await desk.locator('#suggestions [role=option][aria-selected=true]').filter({hasText:'/file'}).waitFor()
   await input.press('Enter')
   await desk.locator('#filesTab[aria-selected=true]').waitFor()
-  await desk.locator('#sideContent .fileLink').first().click()
-  await owner.getByText('已选材料',{exact:true}).waitFor()
-  assert.doesNotMatch(await owner.innerText(),/NOT_SELECTED_/)
-  await page.keyboard.press('Escape')
+  await desk.locator('#sideContent .fileTree [role=treeitem]').first().waitFor()
   await desk.locator('#closeSide').click()
   await input.fill('整理材料中的关键时间点')
-  await desk.locator('#write').uncheck()
   await input.press('Enter')
   await records.locator('[data-kind=answer]').waitFor()
   await records.locator('[data-rating=up]').first().click()
   await records.locator('[data-rating=up][aria-pressed=true]').waitFor()
-  await desk.locator('#write').check()
+  await select(page,sample,true)
   const content=await propose(page,seed.question)
   await button(owner,'批准写入').click()
   await records.locator('[data-kind=receipt]').waitFor()
@@ -3045,7 +3079,6 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   assert.equal(await input.inputValue(),'')
   assert.equal(await records.locator('[data-kind=accepted]').count(),1)
   assert.equal(await records.locator('[data-kind=receipt]').count(),0)
-  assert.equal(await desk.locator('#sourceInfo').isVisible(),false)
   await input.fill('@')
   const quote=desk.locator('#suggestions [role=option]').filter({hasText:'对话摘录'})
   await quote.first().click()
@@ -3125,8 +3158,15 @@ test('S-10 S-17 / ordinary conversation replay joins calls by identity and rende
   assert.equal(await desk.locator('#record table tr').count(),4)
   assert.equal(await desk.locator('#record .codebox pre').innerText(),'<span>只作为文本</span>')
   assert.equal(await desk.locator('#record .codebox pre span').count(),0)
-  assert.match(await desk.locator('#usageStats').innerText(),/540 tok.*1 次用量未报告.*25%/)
-  await desk.locator('#usageStats').click()
+  // D-40. Cindy-style context ring opens popover with usage, progress and compact button.
+  await desk.locator('#contextRing').click()
+  const ctx=desk.locator('#contextPanel:popover-open')
+  await ctx.waitFor()
+  assert.match(await ctx.innerText(),/540 tok.*1 次用量未报告.*25%/)
+  assert.match(await ctx.innerText(),/2 轮 · 3 步.*200 tok/)
+  await desk.locator('#record').click({position:{x:10,y:10}})
+  await ctx.waitFor({state:'hidden'})
+  await desk.locator('#sessionDetails').click()
   const info=desk.locator('#sideContent')
   const number=key=>info.locator('.pair').filter({hasText:key}).locator('span').last().innerText()
   assert.equal(await number('模型请求'),'4')
@@ -3135,7 +3175,6 @@ test('S-10 S-17 / ordinary conversation replay joins calls by identity and rende
   assert.equal(await number('已报告的输出'),'180 tok')
   assert.equal(await number('缓存命中率'),'25%')
   await desk.locator('#closeSide').click()
-  assert.match(await desk.locator('#roundStats').innerText(),/2 轮 3 步.*200 tok/)
   await desk.locator('#record [data-kind=answer]').first().scrollIntoViewIfNeeded()
   await shot(page,'classic-replay-chat')
   await desk.locator('.usageLink').first().click()
@@ -3373,7 +3412,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   await desk.locator('#model').click()
   await pick(page,models(page),'推理强度','低')
   await page.locator('dialog.modelPicker[open]:not([aria-busy])').waitFor()
-  await page.keyboard.press('Escape')
+  await clickBackdrop(page,models(page))
   await desk.locator('#effort').filter({hasText:'低'}).waitFor()
   await page.locator('#newSession').click()
   await desk.locator('#effort').filter({hasText:'低'}).waitFor()

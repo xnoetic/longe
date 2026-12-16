@@ -123,12 +123,9 @@ public sealed partial class AgentDesk
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
     }
 
-    // S-2. Explicit development exercise, maintained as user files outside the signed bundle.
-    private object Practice(SessionInput input)
+    // S-2, D-40. Explicit development exercise, maintained as user files outside the signed bundle.
+    private (string Root,string[] Files,string Target) EnsurePracticeFolder(Conversation s)
     {
-        var s=log.Read(input.Session);
-        Idle(s);
-        if (!s.Tutorial || s.Workspace.Length!=0 || Adapter(s.Model).Profile.External) throw new DeskError("WORKSPACE");
         log.Own();
         var root=Path.Combine(log.DirectoryPath,"practice",s.Id);
         if (LocalPathProbe.InspectKind(root)==null)
@@ -140,7 +137,50 @@ public sealed partial class AgentDesk
             Wire.Write(Path.Combine(root,"生效决议.md"),Wire.Utf8.GetBytes(
                 "# 生效决议 D-"+decision+"\n\n两场会议之间最少留空 10 分钟。\n"),true);
         }
-        return new {root,files=new[]{"会议室规则.md","生效决议.md"},target="docs/turnaround.md"};
+        return (root,["会议室规则.md","生效决议.md"],"docs/turnaround.md");
+    }
+
+    private void SetupPracticeProject(Conversation s)
+    {
+        var (root,files,_)=EnsurePracticeFolder(s);
+        var selected=ProjectSelection.Prepare(new(s.Id,root,files),s.Model,"",Now);
+        var picks=selected.Materials.Select(m=>new SelectedParts(m.Source.Id,Enumerable.Range(0,m.Parts.Length).ToArray())).ToArray();
+        var grant=selected.Accept(new GrantInput(s.Id,selected.Id,picks,false,false),s.Model,Now);
+        var view=View(s);
+        log.Append(s,new Note("grant","已载入练习项目",Workspace:grant.Workspace,Model:s.Model,
+            Project:"会议室练习",Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision));
+        view.From=s.Seq;
+        view.Grant=grant;
+        view.Selection=null;
+        movedRoots.Remove(s.Workspace);
+        projectRoots[s.Workspace]=(selected.Root,true);
+    }
+
+    private Dictionary<string,(SourceStamp Stamp,string Text)>? CollectGraphInputs(AttachmentStamp[] files,string text,bool offline,bool harness=false)
+    {
+        bool Matches(string value)=>harness ? LiupeiHarness.HasBlock(value) : DependencyKernel.HasBlock(value);
+        var map=new Dictionary<string,(SourceStamp Stamp,string Text)>(StringComparer.Ordinal);
+        foreach (var f in files)
+        {
+            if (f.Image) continue;
+            var content=Wire.Utf8.GetString(Load(f));
+            if (offline || Matches(content))
+                map[f.Id]=(new SourceStamp(f.Id,f.Name,f.Digest,false,false),content);
+        }
+        if (Matches(text))
+            map[DependencyKernel.InlineGraphId]=(new SourceStamp(DependencyKernel.InlineGraphId,
+                harness ? "消息中的编排表" : "消息中的依赖表",
+                Wire.Hash(Wire.Utf8.GetBytes(text)),false,false),text);
+        return map.Count==0 ? null : map;
+    }
+
+    private object Practice(SessionInput input)
+    {
+        var s=log.Read(input.Session);
+        Idle(s);
+        if (!s.Tutorial || s.Workspace.Length!=0 || Adapter(s.Model).Profile.External) throw new DeskError("WORKSPACE");
+        var (root,files,target)=EnsurePracticeFolder(s);
+        return new {root,files,target};
     }
 
     private object Select(ProjectInput input)

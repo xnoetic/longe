@@ -1,6 +1,7 @@
 // S-45 to S-49, R-23. The user's own terminals. This document belongs to the Host: no application
 // frame can reach the panel, its stream or the window credential, and none of its text goes to a
 // conversation. A program's output is only drawn. It cannot copy, open a page or change a setting.
+import { backdropClose } from './controls.js'
 const messages={
   NO_FOLDER:'请先选择终端所在的文件夹。',NO_SHELL:'没有找到可用的 shell。',
   TERMINAL_LIMIT:'终端数量已达上限，请先关闭不用的标签。已退出的也计入数量。',
@@ -495,6 +496,7 @@ export function createTerminals({api,stream,project,pick,node,button,icon,namedI
     bar.append(title)
     foot.append(cancel)
     sheet.oncancel=event=>{event.preventDefault();leave()}
+    backdropClose(sheet,leave)
     if(!offer.models.length)
       body.append(node('p','还没有可用的模型。请先在会话的「模型」里添加提供方并保存密钥。'))
     else {

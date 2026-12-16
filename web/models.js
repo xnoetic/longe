@@ -2,7 +2,7 @@
 // centre (a rail of sources beside one open source, automatic routing on top) and of the picker
 // follows Cindy (makecindy/cindy 8dee20a, Apache-2.0). Trusted Host document only: the sandbox can
 // ask for either view and say where its button is, never what they contain or what is chosen.
-import { closePopup, commandMenu, confirmSheet, entry, icon, iconButton, node, picker, searchBox, sheet, sortable, switcher, toggle } from './controls.js'
+import { backdropClose, closePopup, commandMenu, confirmSheet, entry, icon, iconButton, node, picker, searchBox, sheet, sortable, switcher, toggle } from './controls.js'
 
 const efforts={off:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高'}
 const allEfforts=Object.keys(efforts)
@@ -84,6 +84,7 @@ export function centre({call,explain,register,focus=null,metered}){
     top.append(titles,iconButton('close','关闭模型提供方',()=>close()))
     dialog.append(top,problem,card)
     dialog.oncancel=e=>{e.preventDefault();if(e.target===dialog&&!closePopup(true))close()}
+    backdropClose(dialog,()=>close())
     register(()=>{for(const d of document.querySelectorAll('.uiDialog'))d.dispatchEvent(new Event('cancel',{cancelable:true}));close(false)})
     document.body.append(dialog)
     dialog.showModal()
@@ -693,7 +694,7 @@ export function centre({call,explain,register,focus=null,metered}){
 export function choose({call,explain,register,session,anchor,focus}){
   return new Promise(resolve=>{
     const opened=performance.now()
-    let data,closed=false,waiting=false,at=-1,options=[],specific=null
+    let data,closed=false,waiting=false,at=-1,options=[]
     const dialog=node('dialog',null,'modelPicker')
     dialog.setAttribute('aria-label','选择模型')
     const problem=node('p',null,'mcProblem')
@@ -704,6 +705,7 @@ export function choose({call,explain,register,session,anchor,focus}){
     list.setAttribute('aria-label','模型')
     list.tabIndex=-1
     const find=searchBox('搜索模型',term=>{if(data)fill(term)})
+    find.box.hidden=true
     dialog.append(find.box,problem,list,foot)
     function close(value=false){
       if(closed)return
@@ -717,11 +719,7 @@ export function choose({call,explain,register,session,anchor,focus}){
     }
     register(()=>close())
     dialog.oncancel=e=>{e.preventDefault();if(!closePopup(true))close()}
-    dialog.onpointerdown=e=>{
-      if(e.target!==dialog)return
-      const r=dialog.getBoundingClientRect()
-      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close()
-    }
+    backdropClose(dialog,()=>close())
     document.body.append(dialog)
     dialog.showModal()
     function place(){
@@ -753,10 +751,8 @@ export function choose({call,explain,register,session,anchor,focus}){
       problem.hidden=true
       dialog.setAttribute('aria-busy','true')
       try{
-        const payload={session,expected:data.seq,model:model.id,external:model.external,references:[]}
-        const history=data.history.length&&carry.item.checked
-        if(history&&specific)payload.references=specific
-        else if(history)payload.all=true
+        // D-40. Switching models carries the conversation's visible history automatically like Cindy.
+        const payload={session,expected:data.seq,model:model.id,external:model.external,references:[],all:data.history.length>0}
         if(model.reasoningEfforts?.length||model.source==='provider'||model.source==='group'){
           payload.setReasoningEffort=true
           payload.reasoningEffort=effort||null
@@ -769,7 +765,6 @@ export function choose({call,explain,register,session,anchor,focus}){
         if(!closed){problem.textContent=explain(e);problem.hidden=false}
       }finally{waiting=false;dialog.removeAttribute('aria-busy')}
     }
-    const carry=toggle('带上这段会话的历史',true)
     const usable=m=>m.key!=='missing'&&(m.source!=='opencode-go'||m.capacity>0)
     // The metered route is only a choice after one task has been approved for it.
     const offered=()=>data.models.filter(m=>m.source!=='opencode-go'||m.capacity>0||m.id===data.model)
@@ -845,34 +840,9 @@ export function choose({call,explain,register,session,anchor,focus}){
         line.append(node('span','推理强度'),effort)
         foot.append(line)
       }
-      if(data.history.length){
-        const line=node('div',null,'mpLine')
-        const pick=textButton(specific?'已选 '+specific.length+' 条':'全部 '+data.history.length+' 条',pickHistory,'mcQuiet')
-        pick.setAttribute('aria-label','选择要带上的历史，当前'+pick.textContent)
-        pick.hidden=!carry.item.checked
-        carry.item.onchange=()=>{pick.hidden=!carry.item.checked}
-        line.append(carry.box,pick)
-        foot.append(line)
-      }
-      foot.append(node('p','选中后，接下来的消息'+(data.history.length?'和带上的历史':'')+'会发往该模型的服务地址。材料要重新选择。'))
       const manage=textButton('管理模型提供方',()=>close({view:'models'}),'mpManage','sliders')
       foot.append(manage)
       requestAnimationFrame(place)
-    }
-    function pickHistory(){
-      sheet('带上哪些历史','',({body,footer:bar,close:end})=>{
-        body.append(node('p','只带走勾选的原文。凭据、材料授权和模型的内部状态不会带走。'))
-        const picks=data.history.map(h=>({seq:h.seq,...toggle('#'+h.seq+'　'+h.text,!specific||specific.includes(h.seq))}))
-        const box=node('div',null,'mcHistory')
-        box.append(...picks.map(p=>p.box))
-        body.append(box)
-        bar.append(textButton('取消',()=>end()),textButton('确定',()=>{
-          const chosen=picks.filter(p=>p.item.checked).map(p=>p.seq)
-          specific=chosen.length===picks.length?null:chosen
-          end()
-          footer()
-        },'primary'))
-      })
     }
     dialog.addEventListener('keydown',e=>{
       if(e.isComposing||![find.item,list].includes(e.target)||!e.isTrusted)return
@@ -891,7 +861,7 @@ export function choose({call,explain,register,session,anchor,focus}){
     call('handoff',{session}).then(result=>{
       if(closed)return
       data=result
-      find.box.hidden=offered().length<=4
+      find.box.hidden=offered().length<=3
       fill(find.item.value.trim().toLocaleLowerCase())
       footer()
       place()

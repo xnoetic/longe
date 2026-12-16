@@ -25,17 +25,39 @@ function modal(title,content,label,action){
 function pop(anchor,options){
   const menu=$('menu')
   if(menu.matches(':popover-open'))menu.hidePopover()
-  const items=options.filter(Boolean).map(([label,action,selected,disabled])=>{
-    const item=button(label,()=>{
+  const nodes=[],items=[]
+  for(const entry of options){
+    if(entry===false||entry===undefined)continue
+    if(entry===null){
+      if(nodes.length&&nodes.at(-1).tagName!=='HR'){
+        const hr=document.createElement('hr')
+        hr.setAttribute('role','separator')
+        nodes.push(hr)
+      }
+      continue
+    }
+    const spec=Array.isArray(entry)?{label:entry[0],action:entry[1],selected:entry[2],disabled:entry[3]}:entry
+    const item=button(spec.label,()=>{
       menu.hidePopover()
-      return action()
-    })
+      return spec.action()
+    },spec.subtitle?'rich':'')
     item.setAttribute('role','menuitem')
-    if(selected)item.append(symbol('check'))
-    item.disabled=!!disabled
-    return item
-  })
-  menu.replaceChildren(...items)
+    if(spec.subtitle||spec.icon){
+      item.replaceChildren()
+      if(spec.icon)item.append(symbol(spec.icon))
+      if(spec.subtitle){
+        const text=node('span',null,'menuText')
+        text.append(node('strong',spec.label),node('small',spec.subtitle))
+        item.append(text)
+      }else item.append(node('span',spec.label,'menuLabel'))
+    }
+    if(spec.selected)item.append(symbol('check'))
+    item.disabled=!!spec.disabled
+    nodes.push(item)
+    items.push(item)
+  }
+  while(nodes.at(-1)?.tagName==='HR')nodes.pop()
+  menu.replaceChildren(...nodes)
   menu.showPopover()
   const r=anchor.getBoundingClientRect()
   menu.style.top=Math.max(6,Math.min(innerHeight-menu.offsetHeight-6,r.bottom+menu.offsetHeight+8>innerHeight?r.top-menu.offsetHeight-5:r.bottom+5))+'px'
@@ -233,7 +255,8 @@ async function batchChange({verb,sessions}) {
   })
 }
 async function projectMenu(){
-  if(!state||state.tutorial)return present('materials')
+  if(!state)return
+  if(state.tutorial)return openPanel('files')
   const items=(await list()).filter(t=>!t.tutorial&&!t.readOnly&&!t.archived&&t.workspace)
   const unique=[...new Map(items.map(t=>[t.workspace,t])).values()]
   const options=unique.map(row=>{
@@ -244,7 +267,7 @@ async function projectMenu(){
   })
   pop($('chooseProject'),[
     ['对话',()=>state.bound?startSession({carry:true}):input.focus(),!state.bound],...options,
-    ['添加项目…',()=>addProject(true)],['选择材料…',()=>present('materials')]
+    ['添加项目…',()=>addProject(true)]
   ])
 }
 async function workspaceAction(selection){
@@ -295,7 +318,6 @@ function sessionOptions(){
     can&&['反馈',feedback],
     sent&&!state.tutorial&&['归档会话',()=>change('archive')],
     ['会话详情',()=>openPanel('info')],['文件',()=>openPanel('files')],['交付物',()=>openPanel('results')],
-    ['编辑能力',()=>present('editor')],
     ['快捷键',()=>runCommand('help')]
   ])
 }

@@ -234,7 +234,7 @@ public sealed class ModelGroupTests
         t.Call("create",new {session=t.Id});
         t.Call("project",new {session=t.Id,expected=t.Seq,root=folder},true);
         t.Route("group:g1",[],true);
-        Assert.Equal("full",t.Snapshot().GetProperty("access").GetString());
+        Assert.Equal("ask",t.Snapshot().GetProperty("access").GetString());
         t.Send("看看项目");
         await t.Wait();
         foreach (var name in new[]{"run_command","write_file","update_todos"})

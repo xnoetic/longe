@@ -12,7 +12,12 @@ const paths={
   refresh:'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6',route:'M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.500 10.500l5.600-1.900ZM19 16v4M17 18h4',
   models:'M12 3 4 7.5v9L12 21l8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
   grip:'M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01',sliders:'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5',
-  standby:'M7 5v7a3 3 0 0 0 3 3h8M15 12l3 3-3 3'
+  standby:'M7 5v7a3 3 0 0 0 3 3h8M15 12l3 3-3 3',
+  plan:'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2M9 5h6M9 12h6M9 16h4',
+  shield:'M12 3 5 6v6c0 4.6 3 7.7 7 9 4-1.3 7-4.4 7-9V6Z',
+  edit:'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+  alert:'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0ZM12 9v4M12 17h.01',
+  folder:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'
 }
 export function icon(name){
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
@@ -353,6 +358,24 @@ export function sortable(list,done){
   })
 }
 
+/** Close a modal dialog when the user clicks its backdrop (drag-safe, respects nested popups). */
+export function backdropClose(dialog,onClose){
+  let armed=false
+  const outside=e=>{
+    if(e.target!==dialog)return false
+    const r=dialog.getBoundingClientRect()
+    return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom
+  }
+  dialog.addEventListener('pointerdown',e=>{armed=e.button===0&&outside(e)})
+  dialog.addEventListener('click',e=>{
+    if(!armed)return
+    armed=false
+    if(!outside(e))return
+    if(closePopup(true))return
+    onClose()
+  })
+}
+
 /** A nested dialog. Resolves when closed; `fill` receives the body, the footer and a close function. */
 export function sheet(title,cls,fill){
   return new Promise(resolve=>{
@@ -373,6 +396,7 @@ export function sheet(title,cls,fill){
     head.append(heading,iconButton('close','关闭',()=>close()))
     dialog.append(head,body,footer)
     dialog.oncancel=e=>{e.preventDefault();if(e.target===dialog&&!closePopup(true))close()}
+    backdropClose(dialog,()=>close())
     document.body.append(dialog)
     fill({dialog,head,heading,body,footer,close})
     dialog.showModal()

@@ -25,7 +25,7 @@ internal static class Wire
         RespectRequiredConstructorParameters=true, UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,
         NumberHandling=JsonNumberHandling.Strict, DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull,
         Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        Converters={new JsonStringEnumConverter(JsonNamingPolicy.CamelCase,false)}
+        Converters={new AccessModeJson(),new JsonStringEnumConverter(JsonNamingPolicy.CamelCase,false)}
     };
     internal static readonly UTF8Encoding Utf8 = new(false,true);
     internal static string Text(object item) => JsonSerializer.Serialize(item,Json);
@@ -121,8 +121,8 @@ internal sealed class Conversation(string id)
     internal bool Pinned { get; private set; }
     internal bool Unread { get; private set; }
     internal bool Archived { get; private set; }
-    // R-22, D-36. The owner's choice for this conversation. A branch keeps it.
-    internal AccessMode Mode { get; private set; }=AccessMode.Full;
+    // R-22, D-36, D-40. The owner's choice for this conversation (default: ask). A branch keeps it.
+    internal AccessMode Mode { get; private set; }=AccessMode.Ask;
     internal bool Named { get; private set; }
     internal bool HasTurns=>Task!=null || Origin!=null;
     internal IEnumerable<Entry> OwnEvents=>Events.Skip((int)(Origin?.Through ?? 0));
@@ -158,7 +158,9 @@ internal sealed class Conversation(string id)
         var note=frame.Item;
         if (note == null || frame.Seq!=Seq+1 || string.IsNullOrWhiteSpace(note.Kind) ||
             (frame.Seq==1)!=(note.Kind=="created")) throw new DeskError("HISTORY_BROKEN");
-        if (note.Kind=="access" && note.Code is not ("read" or "ask" or "full"))
+        if (note.Kind=="access" && note.Code is not ("plan" or "read" or "ask" or "acceptEdits" or "full"))
+            throw new DeskError("HISTORY_BROKEN");
+        if (note.Kind=="agent" && note.Code is not ("longe" or "liupei"))
             throw new DeskError("HISTORY_BROKEN");
         if (note.Executor!=null && note.Executor is not ("longe" or "liupei"))
             throw new DeskError("HISTORY_BROKEN");
@@ -228,8 +230,10 @@ internal sealed class Conversation(string id)
         var note=frame.Item;
         if (note.Kind=="access") Mode=note.Code switch
         {
-            "read"=>AccessMode.Read, "ask"=>AccessMode.Ask, _=>AccessMode.Full
+            "plan" or "read"=>AccessMode.Plan, "ask"=>AccessMode.Ask,
+            "acceptEdits"=>AccessMode.AcceptEdits, _=>AccessMode.Full
         };
+        if (note.Kind=="agent") Executor=note.Code ?? "longe";
         // D-27. Older records used the local script implicitly. No new conversation does.
         if (note.Kind=="created")
         {

@@ -113,6 +113,12 @@ internal static class LiupeiHarness
 
     private static readonly Regex Block=new(@"(?ms)^```liupei-(?:harness|graph)[ \t]*\r?\n(.*?)^```[ \t]*\r?$",
         RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+    internal static bool HasBlock(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        try { return Block.IsMatch(text); }
+        catch (RegexMatchTimeoutException) { return false; }
+    }
     private static readonly Regex Key=new(@"^[A-Za-z0-9_-]{1,32}$",RegexOptions.CultureInvariant);
     private static readonly string[] Effects=["helps","hinders","unknown"];
     private static readonly string[] States=["effective","ineffective","unknown"];

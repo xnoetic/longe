@@ -63,6 +63,9 @@ public sealed class ProjectToolsTests
             Use(Edit("src/app.txt","二","贰"),Run("cat src/app.txt; echo SECRET_OUTPUT; exit 3")),Say("改好了"));
         await using var p=new Project(model);
         File.SetUnixFileMode(p.At("src/app.txt"),UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        // D-40. New sessions start on ask (默认权限) and can switch cleanly to full.
+        Assert.Equal("ask",p.T.Snapshot().GetProperty("access").GetString());
+        p.Mode("full");
         Assert.Equal("full",p.T.Snapshot().GetProperty("access").GetString());
         var end=await p.Do();
         Assert.Equal("completed",end.GetProperty("phase").GetString());
@@ -95,6 +98,7 @@ public sealed class ProjectToolsTests
             Use((ProjectTools.WriteFile,new {path="new/a.txt",content="新"})),Say("完"));
         p=new(model);
         await using var _=p;
+        p.Mode("full");
         await p.Do();
         Assert.Contains("请先读取",model.Last(1));
         Assert.Contains("被改动过",model.Last(3));
@@ -130,6 +134,7 @@ public sealed class ProjectToolsTests
         const string hang="(sleep 60 & echo $! > child; wait)";
         var model=new Scripted(Use(Run(hang,1)),Say("超时了"),Use(Run("rm child; "+hang)),Say("不会到这里"));
         await using var p=new Project(model);
+        p.Mode("full");
         await p.Do();
         Assert.StartsWith("超过 1 秒，已结束",p.Results.Single());
         await Gone(await Pid(p.At("child")));
@@ -184,9 +189,9 @@ public sealed class ProjectToolsTests
         File.WriteAllText(Path.Combine(p.T.Root,"outside.txt"),"OUTSIDE");
         File.CreateSymbolicLink(p.At("link.txt"),"../outside.txt");
         File.CreateSymbolicLink(p.At("folder"),p.T.Root);
-        Assert.Equal("DENIED",Code(()=>p.T.Call("access",new {session=p.T.Id,expected=p.T.Seq,mode="read"})));
+        Assert.Equal("DENIED",Code(()=>p.T.Call("access",new {session=p.T.Id,expected=p.T.Seq,mode="plan"})));
         var old=p.T.Snapshot().GetProperty("revision").GetString();
-        p.Mode("read");
+        p.Mode("plan");
         Assert.NotEqual(old,p.T.Snapshot().GetProperty("revision").GetString());
         // The command is not offered, so the reply is refused as a whole.
         Assert.Equal("failed",(await p.Do()).GetProperty("phase").GetString());
@@ -203,7 +208,7 @@ public sealed class ProjectToolsTests
     {
         var model=new Scripted(Use((Dialogue.Ask,new {questions=new[]{new {question="哪一处？"}}})),Say("好"));
         await using var p=new Project(model);
-        p.Mode("read");
+        p.Mode("plan");
         p.T.Send("看看");
         while (!p.T.Snapshot().TryGetProperty("ask",out _)) await Task.Delay(5);
         Assert.Equal("BUSY",Code(()=>p.Mode("full")));
@@ -212,7 +217,7 @@ public sealed class ProjectToolsTests
         var child=Wire.Id();
         p.T.Call("fork",new {session=p.T.Id,expected=end.GetProperty("seq").GetInt64(),child});
         p.T.Id=child;
-        Assert.Equal("read",p.T.Snapshot().GetProperty("access").GetString());
+        Assert.Equal("plan",p.T.Snapshot().GetProperty("access").GetString());
     }
 
     [Fact]
@@ -232,7 +237,7 @@ public sealed class ProjectToolsTests
         Assert.True(p.T.Snapshot().GetProperty("folder").GetBoolean());
         await p.Do("有目录");
         Assert.Contains(ProjectTools.Run,model.Seen[^1].Tools);
-        Assert.Contains("逐次批准",model.Seen[^1].Messages[0].Content);
+        Assert.Contains("默认权限",model.Seen[^1].Messages[0].Content);
         // A replaced folder is another folder.
         Directory.Move(p.Folder,p.Folder+"-old");
         Directory.CreateDirectory(p.Folder);
@@ -246,8 +251,30 @@ public sealed class ProjectToolsTests
         var model=new Scripted(turn=>Use(Read(p!.T.Store+"/x"),Read(p.T.Store.ToUpperInvariant()+"/x"))(turn),Say("完"));
         p=new(model);
         await using var _=p;
+        p.Mode("full");
         await p.Do();
         Assert.All(model.Seen[1].Messages.Where(m=>m.Role=="tool"),m=>Assert.Contains("Longe 保存会话",m.Content));
+    }
+
+    // D-40. AcceptEdits allows project file writes directly while still asking before running commands,
+    // and unbound sessions can switch access modes before choosing a folder.
+    [Fact]
+    public async Task D40_AcceptEditsRunsFileEditsDirectlyAsksOnCommandsAndWorksBeforeBinding()
+    {
+        var model=new Scripted(Use(Read("src/app.txt")),Use(Edit("src/app.txt","一","壹")),Use(Run("touch ran")),Say("完"));
+        await using var p=new Project(model,bind:false);
+        Assert.Equal("ask",p.T.Snapshot().GetProperty("access").GetString());
+        p.Mode("acceptEdits");
+        Assert.Equal("acceptEdits",p.T.Snapshot().GetProperty("access").GetString());
+        p.Bind();
+        Assert.Equal("acceptEdits",p.T.Snapshot().GetProperty("access").GetString());
+        p.T.Send("修改并执行");
+        var pending=await p.T.Wait("action");
+        Assert.Equal("壹\n二\n三\n",File.ReadAllText(p.At("src/app.txt")));
+        Assert.Equal("touch ran",pending.GetProperty("command").GetString());
+        p.T.Decide(pending,false);
+        Assert.Equal("completed",(await p.T.Wait()).GetProperty("phase").GetString());
+        Assert.False(File.Exists(p.At("ran")));
     }
 
     [Fact]

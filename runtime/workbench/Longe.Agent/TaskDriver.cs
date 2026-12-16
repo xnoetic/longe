@@ -26,7 +26,8 @@ public sealed partial class AgentDesk
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
         SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null,AttachmentStamp[]? files=null,
-        string executor="longe",LiupeiOptions? methodOptions=null)
+        string executor="longe",LiupeiOptions? methodOptions=null,
+        IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -38,6 +39,7 @@ public sealed partial class AgentDesk
         internal RuntimeCapabilitySnapshot Snapshot=snapshot;
         internal readonly string Question=question;
         internal readonly LineFile[]? Files=files is {Length:>0} ? files.Select(f=>new LineFile(f)).ToArray() : null;
+        internal readonly IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? GraphInputs=graphInputs;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
@@ -68,10 +70,15 @@ public sealed partial class AgentDesk
         private bool UsesDialogue=>Executor!="liupei" && Model.Profile.Dialogue &&
             Snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         private ProjectTools? ActiveProject=>UsesDialogue ? Project : null;
+        private SourceStamp[] ExtraGraphStamps=>GraphInputs is {Count:>0} ? GraphInputs.Values.Select(v=>v.Stamp).ToArray() : [];
+        private SourceStamp[] TurnSources=>(Method!=null || Executor=="liupei") && ExtraGraphStamps.Length>0
+            ? [..Grant.Materials.Select(m=>m.Source),..ExtraGraphStamps]
+            : Grant.Materials.Select(m=>m.Source).ToArray();
         internal Turn NextTurn(Line[]? overrideMessages=null)=>new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,Executor)),..(overrideMessages ?? Messages.ToArray())],
-            Grant.Materials.Select(m=>m.Source).ToArray(),Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,Executor),Skill==null ? null : Contracts.Use(Skill),Method,Executor);
+            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor)),..(overrideMessages ?? Messages.ToArray())],
+            TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor),
+            Skill==null ? null : Contracts.Use(Skill),Method,Executor);
     }
 
     private const int MaxSteps=8,MaxRounds=40;
@@ -179,10 +186,12 @@ public sealed partial class AgentDesk
                     var unresolved=reply.NeedsInput || reply.Text.TrimStart().StartsWith("需要确认",StringComparison.Ordinal);
                     if (job.Executor=="liupei")
                     {
-                        // LB75-001, R-28..R-32. 六辔 Agent never produces an answer, plan or proposal
-                        // without first executing the deterministic local harness on authorized material.
-                        if (job.HarnessFacts.Count==0) throw new DeskError("NO_EVIDENCE");
-                        if (reply.Calls.Length==1 || job.Stage==Stage.Plan)
+                        // LB75-001, R-28..R-32, D-40. Whenever a table is present or drafting/planning is attempted,
+                        // 六辔 Agent must have executed the deterministic local harness first.
+                        var hasTable=turn.Sources.Any(s=>!s.Instruction);
+                        if ((hasTable || reply.Calls.Length==1 || job.Stage==Stage.Plan) && job.HarnessFacts.Count==0)
+                            throw new DeskError("NO_EVIDENCE");
+                        if (job.HarnessFacts.Count>0 && (reply.Calls.Length==1 || job.Stage==Stage.Plan))
                         {
                             var gates=job.HarnessFacts.Select(f=>f.Harness?.DraftGate).ToArray();
                             if (gates.Contains("deniedScope")) throw new DeskError("SCOPE_VIOLATED");
@@ -482,7 +491,8 @@ public sealed partial class AgentDesk
                         {
                             // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
                             for (var i=0;i<job.Messages.Count;i++) job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
-                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,job.Executor);
+                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
+                                job.GraphInputs is {Count:>0},job.Executor);
                             log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
                         }
                         ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id);
@@ -633,16 +643,24 @@ public sealed partial class AgentDesk
         }
         // Run independent reads concurrently. Never let completion order reassign a correlation.
         var token=job.Cancel.Token;
-        var tasks=calls.Select(call=>Task.Run(()=>
+        var tasks=calls.Select(call=>Task.Run<(SourceStamp Source,Material? Item,MethodFact? Fact)>(()=>
         {
             token.ThrowIfCancellationRequested();
+            if ((call.Graph || call.Harness) && job.GraphInputs!=null && job.GraphInputs.TryGetValue(call.Id,out var extra))
+            {
+                MethodFact extraFact=call.Harness
+                    ? LiupeiHarness.Run(extra.Stamp.Id,extra.Text,job.MethodOptions,job.Write,
+                        job.Editor.Length>0 && binding.Services.Contains("documents@1"),job.Grant.TargetId!=null)
+                    : DependencyKernel.Run(extra.Stamp.Id,extra.Text);
+                return (extra.Stamp,null,extraFact);
+            }
             var item=job.Grant.Read(call.Id);
             // R-19, R-29. The kernel or harness runs on the authorized text only after the same read check.
             MethodFact? fact=call.Harness
                 ? LiupeiHarness.Run(item.Source.Id,item.Text,job.MethodOptions,job.Write,
                     job.Editor.Length>0 && binding.Services.Contains("documents@1"),job.Grant.TargetId!=null)
                 : call.Graph ? DependencyKernel.Run(item.Source.Id,item.Text) : null;
-            return (Item:item,Fact:fact);
+            return (item.Source,item,fact);
         },token)).ToArray();
         try { await Task.WhenAll(tasks).ConfigureAwait(false); }
         finally
@@ -665,16 +683,16 @@ public sealed partial class AgentDesk
                 for (int i=0;i<calls.Length;i++)
                 {
                     if (!tasks[i].IsCompletedSuccessfully) continue;
-                    var (item,fact)=tasks[i].Result;
+                    var (source,item,fact)=tasks[i].Result;
                     var call=calls[i];
-                    if (item.Source.Id!=call.Id || !job.PendingTools.Contains(call.Key))
+                    if (source.Id!=call.Id || !job.PendingTools.Contains(call.Key))
                         throw new DeskError("CALL_MISMATCH");
                     if (fact!=null)
                     {
                         // R-20, R-29. The journal keeps the kernel/harness conclusion, never the table's evidence text.
                         var label=call.Harness ? "六辔编排 " : "依赖两面 ";
-                        log.Append(job.Session,new Note("toolResult",label+item.Source.Name+" · "+Contracts.Route(fact),
-                            job.Id,Sources:[item.Source],Step:call.Key,Finding:fact,
+                        log.Append(job.Session,new Note("toolResult",label+source.Name+" · "+Contracts.Route(fact),
+                            job.Id,Sources:[source],Step:call.Key,Finding:fact,
                             Method:job.Method,Generation:binding.Generation,
                             Executor:job.Executor=="longe" ? null : job.Executor));
                         job.PendingTools.Remove(call.Key);
@@ -689,9 +707,9 @@ public sealed partial class AgentDesk
                         }
                         continue;
                     }
-                    var (inlineText,artifact,truncated)=artifacts.Materialize(job.Session,job.Grant,item,
+                    var (inlineText,artifact,truncated)=artifacts.Materialize(job.Session,job.Grant,item!,
                         job.Snapshot.MaxInput,inlineToolOutputBytes,inlineToolOutputLines);
-                    var stamp=truncated ? item.Source with { Truncated=true } : item.Source;
+                    var stamp=truncated ? source with { Truncated=true } : source;
                     var data=new ReadResult(stamp,inlineText);
                     log.Append(job.Session,new Note("toolResult","已读取 "+data.Source.Name,job.Id,
                         Sources:[data.Source],Step:call.Key,Generation:binding.Generation,

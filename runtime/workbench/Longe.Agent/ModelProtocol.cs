@@ -49,12 +49,12 @@ internal static class Contracts
         +"再用白话向用户汇报结果、依据、还不确定的事和下一步。不能增删关系、修改立法选类、绕过对照排序、篡改退路核验或名实核对结论。"
         +"内核弃权、仅研究或未接入时照实说明，绝不以提示词或占辞代替规则驱动。默认只读；仅在用户显式开启起草、先验退路已验、名实核对无越界并经计划确认后，才可用 propose_document 提交完整文档候选。";
 
-    // R-18, R-28. Kernel tools exist only when explicitly opted into 六辔 or 六辔 Agent with non-instruction materials.
+    // R-18, R-28, D-40. Kernel/harness tools exist when explicitly opted into 六辔 or 六辔 Agent with a table source.
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
-        ProjectTools? project=null,string executor="longe")=>[
+        ProjectTools? project=null,bool extraGraph=false,string executor="longe")=>[
         ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
-        ..executor=="liupei" && grant.Materials.Any(m=>!m.Source.Instruction) ? new[]{Harness} : Array.Empty<string>(),
-        ..executor=="longe" && method!=null && grant.Materials.Any(m=>!m.Source.Instruction) ? new[]{Graph} : Array.Empty<string>(),
+        ..executor=="liupei" && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Harness} : Array.Empty<string>(),
+        ..executor=="longe" && method!=null && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Graph} : Array.Empty<string>(),
         ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
         ..executor=="longe" && dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
         ..executor=="longe" ? project?.Offered ?? [] : []
@@ -66,7 +66,7 @@ internal static class Contracts
         Wire.Digest(tools.Order(StringComparer.Ordinal).Select(GoModel.Tool).ToArray());
 
     internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null,
-        bool dialogue=false,ProjectTools? project=null,string executor="longe")
+        bool dialogue=false,ProjectTools? project=null,SourceStamp[]? extraGraphSources=null,string executor="longe")
     {
         var mode=stage switch
         {
@@ -77,24 +77,35 @@ internal static class Contracts
         };
         var refs=grant.Materials.Select(m=>new{materialId=m.Source.Id,name=m.Source.Name,
             purpose=m.Source.Instruction ? "说明" : "材料"});
+        var graphRefs=extraGraphSources?.Select(s=>new{materialId=s.Id,name=s.Name}).ToArray() ?? [];
+        var hasGraph=graphRefs.Length>0 || grant.Materials.Any(m=>!m.Source.Instruction);
         // R-22. Only a tool result can show that something was written or run.
         var activeProject=executor=="liupei" ? null : project;
         var activeDialogue=executor!="liupei" && dialogue;
-        var policy=executor=="liupei" ? LiupeiPolicy :
+        var policy=executor=="liupei" ? (hasGraph ? LiupeiPolicy : LiupeiChat) :
             activeProject==null ? Policy : Policy.Replace("不能声称文件已写入。","没有相应的工具结果，不能声称已写入或已运行。");
         return policy+"\n"+mode+(grant.Materials.Length==0 ? "" :
             "\n请使用 read_material 获取相应编号的资料。资料索引 "+Wire.Text(refs))+
+            (executor=="liupei" && graphRefs.Length>0 ? "\n编排表索引 "+Wire.Text(graphRefs) : "")+
             (skill==null ? "" : "\n"+SkillCatalog.Instruction(Use(skill),skill.Body))+
-            (executor=="longe" && method!=null ? "\n"+Method : "")+
+            (executor=="longe" && method!=null ? "\n"+(hasGraph ? Method+(graphRefs.Length==0 ? "" : " 依赖表索引 "+Wire.Text(graphRefs)) : MethodChat) : "")+
             (activeDialogue ? "\n"+Dialogue.Guide : "")+(activeProject==null ? "" : "\n"+activeProject.Guide);
     }
 
-    // R-18, R-19. The model may only relay the kernel's result in plain words. It cannot add or
+    // R-18, R-19, D-40. The model may only relay the kernel's result in plain words. It cannot add or
     // remove relations, flip a direction or pick another remedy, and an abstention stays one.
-    internal const string Method="用户本次选用了六辔「"+DependencyKernel.Label+"」事版 "+DependencyKernel.Version+
-        "。请先用 "+Graph+" 对含依赖表的材料运行本机内核，再用白话转述结果：目标、帮它成和压着它的因素、"+
+    internal const string Method="用户本次选用了六辔 Agent（LiuPei Agent）「"+DependencyKernel.Label+"」事版 "+DependencyKernel.Version+
+        "。请先用 "+Graph+" 对含依赖表的来源运行本机内核，再用白话转述结果：目标、帮它成和压着它的因素、"+
         "两面因素、保留通路案及其撤回条件、改后回查项。不能增删关系、改方向或换处理办法，内核弃权时照实说明缺什么、"+
         "下一步由谁做。不要使用术语，界面会另行标注。只读回答，不建议修改文件。";
+
+    // D-40. When 六辔 Agent has no harness/dependency table yet, hold a normal conversation and help prepare one.
+    internal const string LiupeiChat="你是六辔 Agent（LiuPei Agent，独立可选执行者）。当前消息尚未附带 ```liupei-harness``` 或 ```liupei-graph``` 表格，请正常与用户对话，"
+        +"并在用户需要做六辔编排或依赖两面分析时，引导用户整理目标、因素、已证关系与对照方案，点击输入框「+」附上文本文件或直接粘贴到消息中；"
+        +"未运行本机确定性编排底座前，不要自行编造规则结论、退路核验或标注术语。";
+    internal const string MethodChat="你是六辔 Agent（LiuPei Agent）。当前消息尚未附带 ```liupei-graph``` 依赖表，请正常与用户对话，"
+        +"并在用户需要做依赖两面分析时，引导用户整理目标、因素、已证关系与备选办法，附上含 ```liupei-graph``` 的文本文件或直接粘贴到消息中；"
+        +"未运行本机确定性内核前，不要自行编造依赖两面结论或标注术语。";
 
     internal static string Route(MethodFact f)=>f.Route switch
     {

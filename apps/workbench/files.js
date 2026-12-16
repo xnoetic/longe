@@ -245,9 +245,9 @@ function renderFiles(){
   $('fileSearch')?.toggleAttribute('hidden',!!tree.reason)
   treeView.querySelector('.between button').hidden=tree.reason==='unbound'||tree.reason==='readOnly'
   if(tree.reason){
-    const [text,label]=noFolder[tree.reason]||noFolder.closed,tutorial=!!state.tutorial
+    const [text,label]=noFolder[tree.reason]||noFolder.closed
     body.replaceChildren(node('p',text,'secondary'))
-    if(label)body.append(button(tutorial?'选择材料':label,()=>present(tutorial?'materials':'project'),'outline'))
+    if(label&&!state.tutorial)body.append(button(label,()=>present('project'),'outline'))
     return
   }
   if(tree.matches){body.replaceChildren(...foundRows());return}
@@ -287,12 +287,12 @@ function fileChoices(term){
       if(now?.term===term&&document.activeElement===input)suggestions(true)
     }).catch(()=>{}).finally(()=>{if(fileAsk===key)fileAsk=''})
   }
-  if(fresh&&fileHits.reason&&fileHits.reason!=='readOnly')
-    return [['选择项目目录…','重新选择后才能引用文件',()=>present(state.tutorial?'materials':'project')]]
-  const word=term.toLocaleLowerCase(),granted=new Set(state.sources.map(m=>m.name))
+  if(fresh&&fileHits.reason&&fileHits.reason!=='readOnly'&&!state.tutorial)
+    return [['选择项目目录…','重新选择后才能引用文件',()=>present('project')]]
+  const word=term.toLocaleLowerCase()
   // Until the answer is in, keep the earlier rows that still fit.
   return (fresh?fileHits.rows:fileHits.rows.filter(r=>fileHits.key.startsWith(session+'\n'+state.workspace+'\n')&&
-    r.path.toLocaleLowerCase().includes(word)&&word)).filter(r=>!granted.has(r.path)).slice(0,20).map(row=>{
+    r.path.toLocaleLowerCase().includes(word)&&word)).slice(0,20).map(row=>{
     const folder=row.kind==='folder'
     return [row.name+(folder?'/':''),(parentOf(row.path)||'项目根目录')+(folder?' · 目录':' · 项目文件'),drill=>{
       if(folder&&drill===true){

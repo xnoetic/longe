@@ -30,9 +30,21 @@ async function loopbackModel(t) {
       res.end('{"data":[]}')
       return
     }
-    req.resume()
+    let body = ''
+    req.on('data', d => { body += d })
     req.on('end', () => {
+      const parsed = JSON.parse(body || '{}')
+      const messages = parsed.messages || []
+      const asked = messages.findLastIndex(m => m.role === 'user')
       res.writeHead(200, { 'content-type': 'text/event-stream' })
+      const work = [['read_file', { path: 'notice.md' }],
+        ['edit_file', { path: 'notice.md', old: '九点', new: '十点' }]][(messages.length - asked - 1) / 2]
+      if (String(messages[asked]?.content).includes('动手') && work) {
+        res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_' + messages.length, type: 'function',
+          function: { name: work[0], arguments: JSON.stringify(work[1]) } }] } }] }) + '\n\n')
+        res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 18, completion_tokens: 4 } }) + '\n\n')
+        return res.end('data: [DONE]\n\n')
+      }
       res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: '已记下。' } }] }) + '\n\n')
       res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 18, completion_tokens: 4 } }) + '\n\n')
       res.end('data: [DONE]\n\n')
@@ -51,7 +63,10 @@ async function loopbackModel(t) {
       await sheet(page).getByLabel('显示名称').fill('回环')
       await sheet(page).getByLabel('服务地址').fill(baseURL)
       await button(sheet(page), '添加').click()
+      await sheet(page).waitFor({ state: 'hidden' })
       await view.getByRole('heading', { name: '回环' }).waitFor()
+      await page.waitForTimeout(150)
+      await page.locator('dialog.modelCentre[open]:not([aria-busy])').waitFor()
       await button(view, '编辑连接').click()
       await button(sheet(page), '高级设置（JSON）').click()
       await sheet(page).getByLabel('高级设置').fill(JSON.stringify({
@@ -62,6 +77,7 @@ async function loopbackModel(t) {
       await view.getByRole('switch', { name: '在选择器里显示 回环模型' }).waitFor()
       await button(view, '关闭模型提供方').click()
       await view.waitFor({ state: 'hidden' })
+      await desk.locator('#model:enabled').waitFor()
     },
     async pick(page) {
       await appFrame(page).locator('#model').click()
@@ -70,6 +86,7 @@ async function loopbackModel(t) {
       await page.waitForTimeout(300)
       await row.click()
       await models(page).waitFor({ state: 'hidden' })
+      await appFrame(page).locator('#model:enabled').waitFor()
     }
   }
 }
@@ -232,23 +249,23 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   await page.locator('#helpReader').waitFor({ state: 'hidden' })
   await waitViews(env, v => v.active === 0 && v.pending === 0)
 
-  // 2. Create a meeting-room practice task waiting for plan review, then open the same session
-  //    in a second OS window, a tools/trajectory OS window, and a detached review OS window.
-  await desk.locator('#tutorial').click()
-  await desk.locator('#sample').click()
-  // Install/enable document editor and create the practice project inside the trusted Host dialog.
+  // 2. Create a bound-project task waiting for ask-mode edit approval (D-40 default), then open the same
+  //    session in a second OS window, a tools/trajectory OS window, and a detached review OS window.
+  const wsRoot = mkdtempSync(join(tmpdir(), 'longe-ws-'))
+  t.after(() => rmSync(wsRoot, { recursive: true, force: true }))
+  const dirReview = join(wsRoot, 'ProjectReview')
+  mkdirSync(dirReview, { recursive: true })
+  writeFileSync(join(dirReview, 'notice.md'), '# 通知\n\n上午九点集合。\n')
   const owner = page.locator('dialog.ownerSheet[open]')
+  const model = await loopbackModel(t)
+  await model.connect(page)
+  await page.locator('#projects').getByRole('button', { name: '添加项目' }).click()
   await owner.waitFor()
-  await button(owner, '安装文档编辑').click()
-  await button(owner, '启用文档编辑').click()
-  await button(owner, '创建练习项目').click()
-  await owner.locator('textarea').filter({ visible: true }).waitFor()
-  await button(owner, '预览材料').click()
-  await owner.getByLabel(/提议新建/).check()
-  await button(owner, '确认授权').click()
+  await owner.getByLabel('项目文件夹', { exact: true }).fill(dirReview)
+  await button(owner, '添加项目').click()
   await owner.waitFor({ state: 'hidden' })
-  await desk.locator('#sourceInfo').filter({ hasText: '生效决议.md' }).waitFor()
-
+  await model.pick(page)
+  await desk.locator('#input').fill('动手把 notice.md 改成十点')
   await desk.locator('#send').click()
   await desk.locator('#wait').waitFor()
   assert.match(await desk.locator('#phase').textContent(), /等待.*决定/)
@@ -299,8 +316,7 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   ])
   track(reviewPop)
   await owner.waitFor({ state: 'hidden' })
-  await reviewPop.locator('#detachedBar').waitFor()
-  assert.equal(await reviewPop.locator('#detachedKind').textContent(), '待审操作')
+  await reviewPop.locator('#detachedKind').filter({ hasText: '待审操作' }).waitFor()
   const reviewWin = await windowInfo(reviewPop)
   assert.notEqual(reviewWin.windowId, mainWin.windowId)
   evidence.distinctOsWindows++
@@ -324,8 +340,6 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
 
   // 4. Two distinct workspaces P and Q: detached window for P must never leak Q's name or text.
   //    Under D-33, only sessions with a sent message stay listed in the sidebar after switching away.
-  const wsRoot = mkdtempSync(join(tmpdir(), 'longe-ws-'))
-  t.after(() => rmSync(wsRoot, { recursive: true, force: true }))
   const dirP = join(wsRoot, 'ProjectAlpha')
   const dirQ = join(wsRoot, 'ProjectBeta')
   mkdirSync(dirP, { recursive: true })
@@ -333,13 +347,11 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   writeFileSync(join(dirP, 'rules.md'), '# 规则甲\nALPHA_ONLY_TOKEN\n')
   writeFileSync(join(dirQ, 'rules.md'), '# 规则乙\nBETA_SECRET_TOKEN\n')
 
-  const model = await loopbackModel(t)
   await page.locator('#projects').getByRole('button', { name: '添加项目' }).click()
   await owner.waitFor()
   await owner.getByLabel('项目文件夹', { exact: true }).fill(dirP)
   await button(owner, '添加项目').click()
   await owner.waitFor({ state: 'hidden' })
-  await model.connect(page)
   await model.pick(page)
   await desk.locator('#input').fill('核对项目甲的规则')
   await desk.locator('#send').click()

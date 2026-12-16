@@ -7,11 +7,11 @@ const phases={accepted:'已受理',running:'运行中',waiting:'等待你的决�
   stopped:'已终止',stopping:'正在停止',interrupted:'上次执行已中断',declined:'未采纳'}
 const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'项目与当前会话不一致，请在对应项目下新建会话。',BAD_INPUT:'请核对输入。',DRAFT_CHANGED:'另一个窗口已修改草稿，已保留当前输入。',BUSY:'会话正在执行任务。',
   CHANGED:'材料或目标文件已变化。请重新选择并核对版本。',CAPACITY:'可用容量不足。请缩小材料范围或选择可用的模型。',
-  LIMIT:'内容超出可用范围。',NO_EDITOR:'请先启用文档编辑并选择目标。',DENIED:'授权已失效，请重新打开应用。',
+  LIMIT:'内容超出可用范围。',NO_EDITOR:'当前无法写入目标文档。',DENIED:'授权已失效，请重新打开应用。',
   OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在输入框旁重新选择模型，确认发送范围。',NO_SOURCE:'这条智能路由现在没有可用的来源。请核对来源或另选模型。',SUSPENDED:'这个模型提供方已停用。请另选模型，或在模型提供方里启用。',
   NO_SAVING:'目前没有可进一步压缩的内容。原记录已保留。',TOOL_OPEN:'还有工具结果待核对。',
   NO_PROPOSAL:'模型没有提交可供审阅的文档，未写入文件。请核对要求后重试。',
-  NO_EVIDENCE:'模型没有读取所需材料或运行六辔编排，已停止。',NO_TABLE:'六辔需要编排表或依赖表，请先在「材料」里选一份。',
+  NO_EVIDENCE:'模型没有读取所需材料或运行六辔编排，已停止。',NO_TABLE:'六辔需要编排表或依赖表，请点击「+」附上文本文件或粘贴到消息里。',
   ROLLBACK_UNVERIFIED:'撤回未验，已停在只读建议，未进入提案或写入。',
   SCOPE_VIOLATED:'循名验实发现超出允许范围的动作，已拒收，未写入文件。',
   RESEARCH_ONLY:'所选传统术式仅作研究，程序默认拒绝执行。',
@@ -91,7 +91,7 @@ function actions(){
   renderAttachments();renderErased()
   // Starting a conversation ends by closing what was opened meanwhile, so nothing may open.
   const locked=aborted||opening||starting||sending||!!presenting
-  $('sample').disabled=$('practiceBlank').disabled=$('editor').disabled=locked||!!pending
+  $('sample').disabled=locked||!!pending
   $('tutorial').disabled=$('backToWork').disabled=locked
   $('tutorial').hidden=!showTutorial
   document.body.classList.toggle('privateExercise',!!state?.tutorial&&!showTutorial)
@@ -101,19 +101,21 @@ function actions(){
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
   $('stop').disabled=state.phase==='stopping'||aborted||opening
-  $('send').disabled=locked||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly||
-    ((!!method||executor==='liupei')&&!state.sources?.some(m=>!m.instruction))
+  $('send').disabled=locked||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
-  $('materials').disabled=locked||state.readOnly||!!pending
-  $('clearSkill').disabled=$('design').disabled=locked||state.readOnly||state.busy||!!pending
-  $('clearMethod').disabled=$('liupei').disabled=$('agent').disabled=locked||state.readOnly||state.busy||!!pending
-  $('compact').disabled=locked||state.readOnly||state.busy||!!pending
+  $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
   $('confirm').disabled=locked||!!pending
-  $('permissions').disabled=$('add').disabled=$('chooseProject').disabled=locked||state.readOnly||!!pending
-  $('writeLabel').hidden=!state.canWrite||presenting==='materials'
-  if(!state.canWrite)$('write').checked=false
-  $('write').disabled=locked||state.readOnly||state.busy||!!pending
+  $('permissions').disabled=$('agent').disabled=locked||state.readOnly||state.busy||!!pending
+  $('add').disabled=$('chooseProject').disabled=locked||state.readOnly||!!pending
+  $('contextRing').disabled=locked||!!pending
   $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value||draftFiles().length?'草稿已保存':''
+}
+function updatePlaceholder(){
+  if(!state)return
+  const first=!state.hasTurns
+  if(skill)input.placeholder='使用「'+skill.label+'」描述你的需求，/ 切换技能，@ 文件或对话'
+  else if(activeAgentId()==='liupei')input.placeholder='输入问题或附上依赖表，让六辔 Agent 分析或引导准备'
+  else input.placeholder=first?'描述你想要完成的任务，/ 调用技能或指令，@ 文件或对话':'发消息，/ 调用技能或指令，@ 文件或对话'
 }
 function render(){
   const s=state
@@ -121,38 +123,35 @@ function render(){
   const first=!has
   $('title').textContent=s.title
   $('title').title=s.title
-  $('project').textContent=s.archived?'已归档':s.bound?projectTitle(s):executorLabel()
+  $('project').textContent=s.archived?'已归档':s.bound?projectTitle(s):activeAgent().label
   $('projectLabel').textContent=projectTitle(s)
   $('entry').hidden=false
   $('phase').textContent=s.orphan?'上次执行已中断':phases[s.phase]||(s.tutorial?'离线练习':'')
   nameModel(s)
-  const stamp=JSON.stringify([s.sources,s.target,s.canWrite])
-  if(stamp!==render.stamp){
-    const tags=s.sources.map(m=>{
-      const tag=button(m.name,()=>present('material',m.id),'chip')
-      tag.title='查看材料 · '+m.name
-      tag.prepend(symbol('file'))
-      return tag
-    })
-    if(s.target&&s.canWrite)tags.push(button('可提议修改 '+s.target,()=>present('materials'),'chip target'))
-    $('sourceInfo').replaceChildren(...tags)
-    $('sourceInfo').hidden=!tags.length
-    render.stamp=stamp
+  const agentBtn=$('agent'),targetHost=has?$('agentSlot'):$('scope')
+  if(agentBtn.parentNode!==targetHost){
+    const focused=document.activeElement===agentBtn
+    targetHost.append(agentBtn)
+    if(focused)agentBtn.focus({preventScroll:true})
   }
+  $('agentSlot').hidden=!has
+  renderAgent()
   renderSkill()
+  if(first&&!s.tutorial&&!s.readOnly&&!catalog)loadSkills().then(()=>{if(!aborted)renderSkillSuggestions()}).catch(()=>{})
   $('intro').hidden=$('scope').hidden=has
   $('tabs').hidden=$('thread').hidden=first
   document.body.classList.toggle('newSession',first)
-  input.placeholder=first?'描述你想要完成的任务，/ 调用指令，@ 文件或对话':'发消息，/ 调用指令，@ 文件或对话'
+  updatePlaceholder()
   $('explanation').hidden=!s.tutorial
-  $('explanation').textContent=s.tutorial?'练习核对会议室决议，批准前不会修改文档。':''
+  $('explanation').textContent=s.tutorial?'练习核对会议室决议，已自动准备好本机练习材料。':''
   $('hint').hidden=!s.tutorial||!!s.external
   $('hint').textContent=s.tutorial&&!s.external?'本机脚本练习，不调用在线模型。':''
   if(updateTrace()){
     renderTurns()
-    stats()
-  }
+    renderContextRing()
+  }else if(first)renderContextRing()
   renderPanel()
+  $('streamTitle').textContent=activeAgent().label
   $('live').hidden=!s.busy||!s.stream
   $('stream').textContent=s.stream
   let label,reason,taskAction
@@ -178,9 +177,7 @@ function render(){
   $('confirm').textContent=label||''
   $('confirm').onclick=taskAction?guard(taskAction):null
   actions()
-  renderMethod()
-  if($('mode').textContent!==modeText())writeMode()
-  else renderMode()
+  renderMode()
   if(pinned&&view==='chat')latest()
 }
 // The choice belongs to this conversation. After a restart or a changed provider it must be confirmed again.
@@ -194,12 +191,11 @@ function nameModel(s){
   $('model').title=full
   $('model').setAttribute('aria-label','选择模型'+(n?.id?'，当前 '+full:''))
 }
-// D-27. The initial composer is local. Viewing Longe alone creates no journal.
+// D-27, D-40. The initial composer is local. Viewing Longe alone creates no journal.
 function blank() {
-  state={title:'新会话',model:'',label:'选择模型',naming:preferredModel,sources:[],unresolved:[],available:[]}
+  state={title:'新会话',model:'',label:'选择模型',naming:preferredModel,access:'ask',agent:preferredAgent,executor:preferredAgent,sources:[],unresolved:[],available:[]}
   session=null
-  skill=method=null
-  renderMethod()
+  skill=null
   Longe.clear?.()
   render()
   resize()
@@ -222,7 +218,7 @@ async function ensureSession() {
   if(session)return
   if(!creating)creating=(async()=>{
     const target=id()
-    await call('create',{session:target})
+    await call('create',{session:target,...(preferredAgent!=='longe'?{agent:preferredAgent}:{})})
     session=target
     await fresh()
   })().finally(()=>{creating=null})
@@ -250,6 +246,7 @@ function sync(initial){
         if(session!==selected||aborted)return
       }
       state=keepFiles(data,state)
+      if(state.executor||state.agent)preferredAgent=state.executor||state.agent
       if(data.toolSchemas)schemas=data.toolSchemas
       for(const entry of data.history){events.push(entry);renderEvent(entry,replay)}
       through=data.through
@@ -335,7 +332,6 @@ async function settled(result){
   pending=null
   // R-13. A direct receipt and a lookup of this exact request consume the same choice.
   if(result.state==='accepted'&&matched.skill)pick(null)
-  if(result.state==='accepted'&&matched.method)pickMethod(null)
   hide()
   await fresh()
   if(result.state==='accepted' && !dirty && input.value===matched.text){
@@ -365,12 +361,12 @@ async function send(){
       return
     }
     pinned=true
+    const exec=activeAgentId()
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
-      model:state.model,text:input.value,write:$('write').checked,
-      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,
-      method:executor==='liupei'?null:(method?.id||null),
+      model:state.model,text:input.value,write:exec!=='liupei'&&!!state.canWrite&&!skill,
+      skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,method:null,
       attachments:draftFiles().length?draftFiles().map(f=>f.id):null,
-      executor,methodOptions:methodOptionsPayload()}
+      executor:exec,methodOptions:methodOptionsPayload()}
     await settled(await call('submit',pending))
   } catch(e){
     if(pending){
@@ -398,17 +394,16 @@ async function present(view,material){
     await flush()
     if(conflict||pending||aborted)return
     await ensureSession()
-    const revision=state?.revision,selected=session
+    const selected=session
+    const anchorEl=view==='model'?$('model'):view==='access'?$('permissions'):null
     const answer=await Longe.present(view,selected,state?.task,material,
-      view==='model'?$('model').getBoundingClientRect().toJSON():undefined)
+      anchorEl?anchorEl.getBoundingClientRect().toJSON():undefined)
     // The host's view has closed. Reading its result takes a moment, and the rail is live again.
     applying=true
     if(!session||session!==selected||aborted)return
     if((view==='project'||view==='materials')&&answer){staleFiles();sideVersion=''}
     await fresh()
     if(session!==selected||aborted)return
-    // Finish applying the exact authority result before exposing the access toggle.
-    if(view==='materials'&&answer&&state.canWrite&&state.revision!==revision){$('write').checked=true;writeMode()}
     if(view==='review'&&answer)pinned=true
   }finally{
     presenting=null
@@ -436,31 +431,29 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     if(tutorial&&!showTutorial)return
     const target=next||id()
     let preview
-    if(!next&&!empty)await call('create',{session:target,tutorial,projectSession})
+    if(!next&&!empty)await call('create',{session:target,tutorial,exercise,projectSession,...(!tutorial&&preferredAgent!=='longe'?{agent:preferredAgent}:{})})
     if(next&&!empty){
       preview=await call('snapshot',{session:target,after:0})
       if(preview.tutorial&&!showTutorial)return
     }
     clearTimeout(timer)
     session=empty?null:target
+    if(empty)preferredAgent='longe'
     through=version=0
     listed=null
     input.value=''
     resetFiles()
-    skill=method=null
-    executor=preview?.executor||'longe'
+    skill=null
+    if(preview?.executor||preview?.agent)preferredAgent=preview.executor||preview.agent
     resetLiupeiOptions()
-    renderMethod()
     closeSuggestions()
+    closeContextPanel()
     if($('organizer').open)$('organizer').close()
-    if($('designer').open)$('designer').close()
-    if($('methodPicker').open)$('methodPicker').close()
     if($('termCard').open)$('termCard').close()
     if(!$('sidebar').hidden)closePanel()
     $('record').replaceChildren()
     $('jump').replaceChildren()
     clearTrace()
-    $('write').checked=false
     $('switcher').close()
     hide()
     pinned=true
@@ -506,11 +499,6 @@ async function fill(){
   queueSave()
   await flush()
   await fresh()
-  if(state.editor!=='enabled'){
-    await present('editor')
-    if(state.editor!=='enabled')return
-  }
-  if(showTutorial&&state.tutorial&&!state.bound&&!aborted)await present('materials')
 }
 async function tutorial(){
   if(!showTutorial)return
@@ -539,9 +527,7 @@ $('switcher').onclose=()=>$('tutorial').setAttribute('aria-expanded','false')
 click('tutorial',tutorial)
 click('close',()=>$('switcher').close())
 click('sample',()=>choose(null,{tutorial:true,exercise:true}))
-click('practiceBlank',()=>choose(null,{tutorial:true}))
 click('backToWork',resumeWork)
-click('editor',()=>present('editor'))
 // Only the host's bound port delivers navigation. It never authorizes a model, a file or a write.
 window.addEventListener('longe:workspace',({detail:{selection,preferences}})=>guard(async()=>{
   if(aborted)return
@@ -561,26 +547,19 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences}})=>gu
   await workspaceAction(selection)
 })())
 click('model',()=>present('model'))
-click('materials',()=>present('materials'))
-click('design',designer)
-click('closeDesign',()=>$('designer').close())
 click('clearSkill',()=>{pick(null);input.focus({preventScroll:true})})
-click('liupei',methodPicker)
-click('closeMethods',()=>$('methodPicker').close())
 click('closeTerm',()=>$('termCard').close())
-click('clearMethod',()=>{if(executor==='liupei')pickExecutor('longe');else pickMethod(null);input.focus({preventScroll:true})})
 click('latest',latest)
 click('hideError',hide)
 click('send',send)
 async function stopTask(){hideToast();await call('stop',{session,task:state.task});await fresh()}
 click('stop',stopTask)
-click('compact',compact)
 async function compact(){
   if(!session||!state.hasTurns)throw Error('NO_SAVING')
   if(!await currentVersion())return
   const answer=await call('compress',{session,expected:state.seq})
   await fresh()
-  alertBox('本机整理完成，较早的上下文由 '+answer.before+' 字节缩至 '+answer.after+' 字节。原记录已保留。')
+  toast('已整理上下文（'+answer.before+' → '+answer.after+' 字节），原记录已保留')
 }
 Longe.signal.addEventListener('abort',()=>{
   aborted=true
@@ -588,16 +567,14 @@ Longe.signal.addEventListener('abort',()=>{
   clearTimeout(timer)
   clearTimeout(watching)
   clearTimeout(saveTimer)
+  closeContextPanel()
   if($('switcher').open)$('switcher').close()
-  if($('designer').open)$('designer').close()
-  if($('methodPicker').open)$('methodPicker').close()
   if($('termCard').open)$('termCard').close()
   if($('viewer').open)$('viewer').close()
-  catalog=skill=method=null
-  executor='longe'
+  catalog=skill=null
+  preferredAgent='longe'
   resetLiupeiOptions()
   renderSkill()
-  renderMethod()
   input.readOnly=true
   for(const b of document.querySelectorAll('button'))b.disabled=true
   if(state)$('phase').textContent='已停止 · 未保存的内容可以复制'

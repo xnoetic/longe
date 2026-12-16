@@ -7,7 +7,7 @@ import { sessionCommand, sessionNavigation } from './projects.js'
 import { present, dismissAuthority } from './authority.js'
 import { createTerminals } from './terminal.js'
 import { startDetachedWindow } from './detached.js'
-import { binary } from './controls.js'
+import { backdropClose, binary } from './controls.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -17,7 +17,7 @@ const actionNames = { install:'安装', reinstall:'重新安装', upgrade:'升�
 const labels = { active:'已启用', disabled:'已停用', removed:'已卸载', fresh:'待安装', repair:'需修复', diagnostics:'只读' }
 const scopes = { 'data.read':'读取自己的数据', 'data.write':'保存自己的数据',
   'sessions@1':'保存会话和草稿','agent@1':'运行 Agent 任务','materials@1':'读取选定材料',
-  'documents@1':'提议修改一份文档，逐次批准','models@1':'按确认范围连接模型' }
+  'documents@1':'修改项目文件与文档','models@1':'按确认范围连接模型' }
 const phases = { probing:'正在试启动', draining:'正在停止', checking:'正在检查', applied:'已生效', failed:'未生效',
   voided:'已作废', reconciling:'待核对' }
 const permissions = arr => arr.map(name => scopes[name] || name).join('、') || '无需数据权限'
@@ -1577,6 +1577,7 @@ el('query').onclick = () => query().catch(report)
 el('exportOld').onclick = () => exportData(null).catch(report)
 el('dismiss').onclick = close
 el('modal').oncancel = e => { if (busy) e.preventDefault() }
+backdropClose(el('modal'), close)
 function autoRefresh(changed=false) {
   if (!busy && snapshot && (!el('modal').open || detailView)) connection.refresh(changed).catch(report)
 }

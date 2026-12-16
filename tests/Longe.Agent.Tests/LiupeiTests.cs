@@ -226,7 +226,10 @@ public sealed class LiupeiTests
     public async Task S35_NoMaterialOrBothChoicesAreRefusedAndKeepTheDraft()
     {
         await using var t=new TestSession();
-        Assert.Equal("NO_TABLE",Assert.Throws<DeskError>(()=>t.Call("submit",Liupei(t))).Code);
+        // D-40. Without a table, 六辔 guides the user instead of refusing submission.
+        Assert.Equal("accepted",t.Call("submit",Liupei(t)).GetProperty("state").GetString());
+        await t.Wait();
+        Assert.Contains("依赖表",Assert.Single(t.Notes("answer")).GetProperty("text").GetString()!);
         GrantTable(t,AliasCase());
         var list=t.Call("skills",new {session=t.Id});
         var skill=list.GetProperty("skills")[0];
@@ -234,8 +237,38 @@ public sealed class LiupeiTests
             list.GetProperty("catalog").GetString()!)};
         Assert.Equal("STALE",Assert.Throws<DeskError>(()=>t.Call("submit",both)).Code);
         Assert.Equal("STALE",Assert.Throws<DeskError>(()=>t.Call("submit",Liupei(t) with {Method="other"})).Code);
-        Assert.Empty(t.Notes("accepted"));
+        Assert.Single(t.Notes("accepted"));
         Assert.Equal("旧条目能不能直接删？",t.Snapshot().GetProperty("draft").GetString());
+    }
+
+    // D-40. Switching agent to 六辔 Agent persists on the session, analyzes text attachments or inline
+    // liupei-graph blocks deterministically, and allows normal conversation without a table.
+    [Fact]
+    public async Task D40_LiupeiAgentAnalyzesAttachmentAndInlineGraphWithoutMaterialGrant()
+    {
+        await using var t=new TestSession();
+        Assert.Equal("longe",t.Snapshot().GetProperty("agent").GetString());
+        t.Call("organize",new {session=t.Id,expected=t.Seq,action="agent",text="liupei"});
+        Assert.Equal("liupei",t.Snapshot().GetProperty("agent").GetString());
+        var bytes=Wire.Utf8.GetBytes(Material(AliasCase()));
+        var aid=Wire.Id();
+        var draft=t.Call("attach",new {session=t.Id,id=aid,version=t.Snapshot().GetProperty("draftVersion").GetInt64(),
+            name="alias.md",type="text/plain",size=bytes.Length,offset=0,data=Convert.ToBase64String(bytes)});
+        t.Call("draft",new {session=t.Id,version=draft.GetProperty("draftVersion").GetInt64(),text="请分析这份依赖表"});
+        var snap=t.Snapshot();
+        var req=new Submission(t.Id,Wire.Id(),snap.GetProperty("seq").GetInt64(),snap.GetProperty("draftVersion").GetInt64(),
+            snap.GetProperty("revision").GetString()!,snap.GetProperty("model").GetString()!,"请分析这份依赖表",Attachments:[aid]);
+        Assert.Equal("accepted",t.Call("submit",req).GetProperty("state").GetString());
+        await t.Wait();
+        var finding=t.Notes("toolResult").Single(n=>n.TryGetProperty("finding",out _)).GetProperty("finding");
+        Assert.Equal("entered",finding.GetProperty("route").GetString());
+        Assert.Equal("旧条目",finding.GetProperty("candidates")[0].GetProperty("factor").GetString());
+        // Tutorial auto-bind (D-40): creating with Exercise=true binds readable practice files immediately.
+        var ex=Wire.Id();
+        t.Call("create",new {session=ex,tutorial=true,exercise=true});
+        var exSnap=t.Call("snapshot",new {session=ex});
+        Assert.True(exSnap.GetProperty("bound").GetBoolean());
+        Assert.Equal(2,exSnap.GetProperty("sources").GetArrayLength());
     }
 
     [Fact]
@@ -404,8 +437,10 @@ public sealed class LiupeiTests
             parts=Enumerable.Range(0,row.GetProperty("parts").GetArrayLength()).ToArray()
         }).ToArray();
         t.Call("grant",new {session=t.Id,selection=onlyInstr.GetProperty("selection").GetString(),materials=instrMats,write=false,external=false},true);
-        // Instruction-only selection has no dependency table.
-        Assert.Equal("NO_TABLE",Assert.Throws<DeskError>(()=>t.Call("submit",Liupei(t))).Code);
+        // D-40. Instruction-only selection without a dependency table guides instead of refusing.
+        Assert.Equal("accepted",t.Call("submit",Liupei(t)).GetProperty("state").GetString());
+        await t.Wait();
+        Assert.Contains("依赖表",Assert.Single(t.Notes("answer")).GetProperty("text").GetString()!);
 
         // R-18. Even with an online model, enabled editor, target document and write=true, 六辔 stays read-only.
         t.Route(external.Profile.Id,[],true);

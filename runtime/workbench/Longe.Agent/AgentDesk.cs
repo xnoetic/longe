@@ -5,13 +5,13 @@ using Longe.LocalStorage;
 namespace Longe.Agent;
 
 internal sealed record SessionInput(string Session);
-internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null);
+internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null,bool Exercise=false,string? Agent=null);
 internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
 internal sealed record DraftInput(string Session,long Version,string Text);
 internal sealed record Submission(string Session,string Request,long Expected,long DraftVersion,string Revision,
     string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,
-    string[]? Attachments=null,string Executor="longe",LiupeiOptions? MethodOptions=null);
+    string[]? Attachments=null,string? Executor=null,LiupeiOptions? MethodOptions=null);
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null);
 internal sealed record EditorInput(string Action,string? Revision=null);
@@ -193,8 +193,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var source=request.ProjectSession==null ? null : log.Read(Wire.RequireId(request.ProjectSession));
         if (source!=null && (source.ReadOnly || source.Archived || source.Tutorial || source.Workspace.Length==0 || request.Tutorial))
             throw new DeskError("WORKSPACE");
+        if (request.Agent!=null && request.Agent is not ("longe" or "liupei")) throw new DeskError("BAD_INPUT");
         var s=log.Create(Wire.RequireId(request.Session),request.Tutorial,source);
-        if (!request.Tutorial && s.Seq==1) Begin(s);
+        if (request.Agent is "liupei" && s.Seq==1) log.Append(s,new Note("agent","liupei",Code:"liupei"));
+        if (!request.Tutorial && s.Seq<=2 && s.Model=="") Begin(s);
+        // D-40. Tutorial exercises bind and read their own local practice files automatically without a picker modal.
+        if (request.Tutorial && request.Exercise && s.Workspace.Length==0) SetupPracticeProject(s);
         return new { session=s.Id,s.Seq };
     }
 
@@ -297,7 +301,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             busy=job!=null,pending=job?.Pending?.Kind,
             ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,questions} : null,
             action=job?.Pending?.Action?.Subject,
-            access=projectTools && s.Workspace.Length>0 && !s.Tutorial && model?.Dialogue!=false ? s.Mode : (AccessMode?)null,
+            access=projectTools ? s.Mode : (AccessMode?)null,
+            agent=s.Executor,
             folder=projectRoots.TryGetValue(s.Workspace,out var known) && known.Tutorial==s.Tutorial && !movedRoots.Contains(s.Workspace),
             stream=job?.Visible.ToString() ?? "",
             streamCursor=job?.Visible.Length ?? 0,frame=job?.Frame ?? 0,
@@ -325,11 +330,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
-        MethodStamp? method=null,ProjectTools? project=null,string executor="longe")
+        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe")
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
-        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,executor);
+        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State=="enabled";
         return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -438,9 +443,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
             prior.Kind=="accepted" ? RequestState.Accepted : RequestState.Voided;
         // R-13. A stale catalogue revision or an unknown digest is an invalid request, not a new skill.
         var skill=skills.Resolve(input.Skill);
-        // R-18, R-28. Explicit executor ("longe" default or "liupei"). Unknown executor or illegal
-        // combinations reject the submission without touching the journal.
-        var executor=input.Executor;
+        // R-18, R-28, D-40. Explicit executor ("longe" default or "liupei") or persisted session executor.
+        // Unknown executor or illegal combinations reject the submission without touching the journal.
+        var executor=input.Executor ?? s.Executor;
         var executorOk=executor is "longe" or "liupei";
         LiupeiOptions? methodOptions=null;
         var optionsOk=true;
@@ -471,34 +476,36 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 return Lookup(new(s.Id,input.Request));
         }
         var model=Resolve(s) ?? throw new DeskError("MODEL");
-        if ((method!=null || executor=="liupei") && !grant.Materials.Any(m=>!m.Source.Instruction)) throw new DeskError("NO_TABLE");
         var editor=ReadEditor();
         if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
         var files=s.DraftFiles;
-        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,executor:executor);
+        var graphInputs=method==null && executor!="liupei" ? null : CollectGraphInputs(files,input.Text,!model.Profile.External,executor=="liupei");
+        var hasExtraGraph=graphInputs is {Count:>0};
+        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
         var project=executor=="liupei" ? null : ProjectFor(s,model,grant,input.Write || method!=null,skill!=null);
-        if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,executor);
+        if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor);
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
             var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
-            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,executor));
-            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,executor)
+            var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor));
+            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor)
                 .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,executor);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs);
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);

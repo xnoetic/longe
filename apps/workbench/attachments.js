@@ -385,7 +385,7 @@ function initFiles(){
   click('viewerErase',()=>askErase($('eraseAsk').hidden))
   click('eraseNo',()=>{askErase(false);$('viewerErase').focus()})
   click('eraseYes',eraseFile)
-  $('viewer').onclick=e=>{if(e.target===$('viewer'))$('viewer').close()}
+  backdropClose($('viewer'),()=>{if(!erasing)$('viewer').close()})
   click('viewerScale',()=>{$('viewerScale').textContent=$('viewerBody').classList.toggle('actual')?'适合窗口':'实际大小'})
   $('pickFiles').onchange=e=>{
     const files=[...e.target.files]

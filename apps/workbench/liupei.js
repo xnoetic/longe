@@ -1,11 +1,11 @@
-// F-9, F-10 (D-31, D-38). 六辔 and independent 六辔 Agent in the workbench.
+// F-9, F-10 (D-31, D-38, D-40). Independent 六辔 Agent & term cards in the workbench.
 // R-18/R-28: explicit choice, never replaces default Longe Agent, grants nothing.
 // R-20: classical terms are shown ONLY beside steps that changed the next action.
 const methodKernels=[{id:'liuyao_graph',label:'依赖两面',version:'1',
-  description:'按所选依赖表找出帮它成和压着它的因素，以及两面都起作用的因素。只读，不写文件。'}]
-const executorCatalog=[
-  {id:'longe',label:'Longe Agent',description:'默认执行者，按会话处理材料、对话与受控文档起草。'},
-  {id:'liupei',label:'六辔 Agent',description:'独立可选执行者（D-38），用硬编码编排底座走共同八步、立法闭集、对照选择、先验退路与循名验实。默认只读。'}
+  description:'按依赖表找出帮它成和压着它的因素，以及两面都起作用的因素。只读，不写文件。'}]
+const agentCatalog=[
+  {id:'longe',label:'Longe Agent',icon:'agent',subtitle:'通用工作台执行者，按权限读写项目并审批命令'},
+  {id:'liupei',label:'六辔 Agent',icon:'reins',subtitle:'LiuPei Agent · 核心编排底座、立法闭集与对照核验（默认只读）'}
 ]
 const toggleDefs=[
   ['keepPath','中介保留','允许生成保留中介通路案'],
@@ -16,10 +16,11 @@ const toggleDefs=[
   ['governedReframe','受控换框','穷尽且预算足时至多换一次等价表征'],
   ['rollbackRehearsal','先验退路','依赖可逆性前核验五项退路凭据']
 ]
-let method=null
-let executor='longe'
+let preferredAgent='longe'
 let liupeiToggles=Object.fromEntries(toggleDefs.map(([k])=>[k,true]))
 let groupDSeed=''
+const activeAgentId=()=>state?.executor||state?.agent||preferredAgent||'longe'
+const activeAgent=()=>agentCatalog.find(a=>a.id===activeAgentId())||agentCatalog[0]
 
 // T-33 to T-39, T-63 to T-71 and the term table of the glossary. Plain words, borrowed boundary, source.
 const termBook={
@@ -226,16 +227,16 @@ methodRecord.addEventListener('focusin',e=>{
   if(t)playTerm(t)
 })
 
-function executorLabel(id=executor){
+function executorLabel(id=activeAgentId()){
   return id==='liupei'?'六辔 Agent':'Longe Agent'
 }
 function resetLiupeiOptions(){
   liupeiToggles=Object.fromEntries(toggleDefs.map(([k])=>[k,true]))
   groupDSeed=''
-  renderMethod.stamp=''
+  renderLiupeiBar.stamp=''
 }
 function methodOptionsPayload(){
-  if(executor!=='liupei')return null
+  if(activeAgentId()!=='liupei')return null
   const off=toggleDefs.some(([k])=>!liupeiToggles[k])
   const seed=groupDSeed.trim()
   if(!off&&!seed)return null
@@ -375,120 +376,78 @@ function renderFinding(entry,replay=false){
   if(!replay&&Date.now()-Date.parse(entry.time)<20000)shown.forEach((b,i)=>burstTerm(b,120+i*140))
 }
 
-function renderMethod(){
-  const activeLiupei=executor==='liupei'
-  $('liupei').setAttribute('aria-pressed',String(activeLiupei||!!method))
-  if($('liupeiLabel'))$('liupeiLabel').textContent=activeLiupei?'六辔 Agent':'六辔'
-  if($('agentLabel'))$('agentLabel').textContent=executorLabel()
-  if($('streamTitle'))$('streamTitle').textContent=executorLabel()
-  $('methodInfo').hidden=!activeLiupei&&!method
-  if((!activeLiupei&&!method)||!state){renderMethod.stamp='';return}
-  const s=state,tables=(s.sources||[]).filter(m=>!m.instruction)
-  const canDraft=!!(s.canWrite&&$('write').checked)
-  const stamp=JSON.stringify([activeLiupei,method?.id||null,tables.map(m=>m.name),canDraft,skillMode(s)])
-  if(stamp===renderMethod.stamp)return
+function renderLiupeiBar(){
+  const host=$('liupeiBar')
+  if(!host)return
+  const show=activeAgentId()==='liupei'&&!!state&&!state.readOnly
+  host.hidden=!show
+  syncActiveTags()
+  if(!show){renderLiupeiBar.stamp='';return}
+  const stamp=session||'blank'
+  if(stamp===renderLiupeiBar.stamp&&$('liupeiControls'))return
   const wasOpen=$('liupeiControls')?.open||false
-  renderMethod.stamp=stamp
-  const lines=[]
-  if(activeLiupei){
-    lines.push(node('b','执行者 · 六辔 Agent（独立可选执行者）'))
-    if(tables.length)lines.push(node('span','编排表　'+tables.map(m=>m.name).join('、')))
-    else lines.push(node('span','先在「材料」里选一份编排表或依赖表','need'))
-    lines.push(node('span','能力　'+(canDraft?'受控起草：先验退路 + 计划确认 + 逐次批准':'默认只读；开启起草须先验退路并逐次批准')),
-      node('span','模式　'+skillMode(s)))
-    const ctrl=node('details',null,'ruleControls')
-    ctrl.id='liupeiControls'
-    ctrl.open=wasOpen
-    ctrl.append(node('summary','规则开关与 D 组对照'))
-    const grid=node('div',null,'toggleGrid')
-    for(const [key,label,hint] of toggleDefs){
-      const wrap=node('label')
-      wrap.title=hint
-      const box=node('input')
-      box.type='checkbox'
-      box.dataset.toggle=key
-      box.checked=!!liupeiToggles[key]
-      box.onchange=()=>{liupeiToggles[key]=box.checked}
-      wrap.append(box,document.createTextNode(' '+label))
-      grid.append(wrap)
-    }
-    const seedWrap=node('label',null,'seedRow')
-    seedWrap.append(document.createTextNode('D 组封存种子（可选）'))
-    const seedIn=node('input')
-    seedIn.type='text'
-    seedIn.id='groupDSeed'
-    seedIn.maxLength=64
-    seedIn.placeholder='留空按正常 B事 运行'
-    seedIn.value=groupDSeed
-    seedIn.oninput=()=>{groupDSeed=seedIn.value}
-    seedWrap.append(seedIn)
-    ctrl.append(grid,seedWrap)
-    lines.push(ctrl)
-    $('clearMethod').setAttribute('aria-label','切回 Longe Agent')
-    $('clearMethod').title='切回 Longe Agent'
-  }else{
-    lines.push(node('b','六辔 · '+method.label+' 事版 '+method.version))
-    if(tables.length)lines.push(node('span','依赖表　'+tables.map(m=>m.name).join('、')))
-    else lines.push(node('span','先在「材料」里选一份依赖表','need'))
-    lines.push(node('span','能力　只读，不写文件'),node('span','模式　'+skillMode(s)))
-    $('clearMethod').setAttribute('aria-label','改回普通对话')
-    $('clearMethod').title='改回普通对话'
+  renderLiupeiBar.stamp=stamp
+  const ctrl=node('details',null,'ruleControls')
+  ctrl.id='liupeiControls'
+  ctrl.open=wasOpen
+  ctrl.append(node('summary','规则开关与 D 组对照 · 默认只读'))
+  const grid=node('div',null,'toggleGrid')
+  for(const [key,label,hint] of toggleDefs){
+    const wrap=node('label')
+    wrap.title=hint
+    const box=node('input')
+    box.type='checkbox'
+    box.dataset.toggle=key
+    box.checked=!!liupeiToggles[key]
+    box.onchange=()=>{liupeiToggles[key]=box.checked}
+    wrap.append(box,document.createTextNode(' '+label))
+    grid.append(wrap)
   }
-  $('methodLines').replaceChildren(...lines)
+  const seedWrap=node('label',null,'seedRow')
+  seedWrap.append(document.createTextNode('D 组封存种子（可选）'))
+  const seedIn=node('input')
+  seedIn.type='text'
+  seedIn.id='groupDSeed'
+  seedIn.maxLength=64
+  seedIn.placeholder='留空按正常 B事 运行'
+  seedIn.value=groupDSeed
+  seedIn.oninput=()=>{groupDSeed=seedIn.value}
+  seedWrap.append(seedIn)
+  ctrl.append(grid,seedWrap)
+  host.replaceChildren(ctrl)
 }
-function pickExecutor(next){
-  executor=next==='liupei'?'liupei':'longe'
-  if(executor==='liupei'){
-    method=null
-    if(skill){skill=null;renderSkill()}
-  }
-  renderMethod()
-  actions()
-  sideVersion=''
+function renderAgent(){
+  const current=activeAgent(),b=$('agent')
+  if(!b)return
+  $('agentLabel').textContent=current.label
+  b.dataset.agent=current.id
+  const first=b.firstElementChild
+  if(first?.dataset?.glyph!==current.icon)first.replaceWith(symbol(current.icon))
+  b.setAttribute('aria-label','执行者，当前 '+current.label)
+  b.title='切换执行者（当前：'+current.label+'）'
+  renderLiupeiBar()
+}
+async function selectAgent(nextId){
+  if(aborted||sending||opening||pending)return
+  if(nextId===activeAgentId())return
+  preferredAgent=nextId
+  if(nextId==='liupei'&&skill){skill=null;renderSkill()}
+  if(state){state.executor=state.agent=nextId}
+  renderAgent()
+  updatePlaceholder()
   renderPanel()
-}
-function pickMethod(next){
-  method=next
-  if(next){
-    executor='longe'
-    if(skill){skill=null;renderSkill()}
-  }
-  renderMethod()
   actions()
-  sideVersion=''
-  renderPanel()
+  if(session)await editSession('agent',{text:nextId})
+  input.focus({preventScroll:true})
 }
-async function methodPicker(){
-  const selected=session
-  if(aborted||$('liupei').disabled||$('methodPicker').open)return
-  $('executors').replaceChildren(...executorCatalog.map(item=>{
-    const b=node('button',item.label)
-    b.type='button'
-    b.dataset.executor=item.id
-    b.setAttribute('aria-pressed',String(executor===item.id))
-    b.append(node('small',item.description))
-    b.onclick=()=>{
-      $('methodPicker').close()
-      if(aborted||session!==selected||$('liupei').disabled)return
-      pickExecutor(item.id)
-      input.focus({preventScroll:true})
-    }
-    return b
-  }))
-  const options=[{label:'普通对话',description:'在 Longe Agent 下不使用六辔内核，按原要求直接回答。'},...methodKernels]
-  $('methods').replaceChildren(...options.map(item=>{
-    const b=node('button',item.label+(item.version?' · 事版 '+item.version:''))
-    b.type='button'
-    b.setAttribute('aria-pressed',String(executor==='longe'&&(item.id?method?.id===item.id:!method)))
-    b.append(node('small',item.description))
-    b.onclick=()=>{
-      $('methodPicker').close()
-      if(aborted||session!==selected||$('liupei').disabled)return
-      pickMethod(item.id?item:null)
-      input.focus({preventScroll:true})
-    }
-    return b
-  }))
-  $('methodPicker').showModal()
-  $('methodPicker').querySelector('[aria-pressed=true]')?.focus()
+function agentMenu(){
+  if(!state||state.readOnly||state.busy)return
+  const current=activeAgentId()
+  pop($('agent'),agentCatalog.map(item=>({
+    label:item.label,
+    subtitle:item.subtitle,
+    icon:item.icon,
+    selected:item.id===current,
+    action:()=>selectAgent(item.id)
+  })))
 }

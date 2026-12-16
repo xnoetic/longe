@@ -27,8 +27,8 @@ function renderPanel(){
   if($('sidebar').hidden||!state)return
   const s=state
   // S-50. A running task must not redraw the file list under the owner's hands.
-  const version=(sideView==='files'?[sideView,session,s.workspace,s.revision,s.canWrite,s.target,s.readOnly,projectTitle(s)]:
-    [sideView,session,through,s.phase,s.revision,s.canWrite,s.authorized,s.editor]).join('|')
+  const version=(sideView==='files'?[sideView,session,s.workspace,s.revision,s.readOnly,projectTitle(s)]:
+    [sideView,session,through,s.phase,s.revision,s.authorized,s.access,s.executor||s.agent]).join('|')
   if(version===sideVersion)return
   sideVersion=version
   const panel=$('sideContent'),top=panel.scrollTop
@@ -40,15 +40,14 @@ function renderPanel(){
   }
   const {turns,requests,tools,totals,latest,stats}=traceModel
   if(sideView==='info'){
-    section('配置',pair('执行者',executorLabel()),pair('项目',projectTitle(s)),
+    section('配置',pair('执行者',activeAgent().label),pair('项目',projectTitle(s)),
       s.origin&&pair('分支来源',s.origin.parent.slice(0,8)+' · #'+s.origin.through),
       button('选择模型',()=>present('model'),'textlink'),pair('模型',s.label),
       s.destination&&pair('提供方',s.destination),
       s.capacity&&pair('上下文窗口',s.capacity.toLocaleString()+(s.external?' token':' 字节')),
       s.reserve&&pair('输出预留',s.reserve.toLocaleString()),
-      pair('权限模式',s.canWrite&&$('write').checked?'逐次批准一份文档':modeText()),
-      pair('在线发送',s.external&&s.authorized?'已确认目的地':'未授权'),
-      button('编辑能力',()=>present('editor'),'textlink'))
+      pair('访问权限',modeText()),
+      pair('在线发送',s.external&&s.authorized?'已确认目的地':'未授权'))
     const available=node('p',s.available.length?'当前模型可用的历史　'+s.available.map(n=>'#'+n).join('、'):'尚未交接历史','secondary')
     available.id='available'
     section('运行情况',pair('任务',s.orphan?'上次执行已中断':phases[s.phase]||'尚无任务'),
@@ -68,14 +67,6 @@ function renderPanel(){
     const feedback=events.filter(e=>e.item.kind==='feedback')
     if(feedback.length)section('本机反馈',...feedback.map(e=>node('pre',e.item.text)))
   }else if(sideView==='files'){
-    section('已授权的材料',node('p',s.sources.length?'执行者可以读取这些材料。':'还没有选择材料。下方的项目文件供你查看和引用。','secondary'),
-      ...s.sources.map(m=>{
-        const row=button(m.name,()=>present('material',m.id),'fileLink')
-        row.replaceChildren(symbol('file'),node('span',m.name),symbol('right'))
-        row.title=m.name+' · '+m.digest
-        return row
-      }),button('选择材料',()=>present('materials'),'outline'))
-    if(s.target)section('目标文档',pair('文件',s.target),pair('审批',s.canWrite?'每次须批准':'不可写入'))
     fragment.append(projectFiles())
   }else{
     const plans=events.filter(e=>e.item.kind==='plan'),receipts=events.filter(e=>e.item.kind==='receipt')
@@ -115,44 +106,70 @@ function initPanel(){
     if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resizeSide(panel.clientWidth+(e.key==='ArrowLeft'?18:-18))}
   }
 }
-function permissions(){
-  const readOnly=()=>{$('write').checked=false;writeMode()}
-  // R-22. A bound project has its own three modes. Documents stay a separate path.
-  const bound=state?.access?[state.folder?['访问模式：'+modeNames[state.access]+'…',()=>present('access'),!$('write').checked,state.busy]:
-    ['重新选择项目文件夹…',()=>present('project'),false,state.busy]]:[]
-  pop($('permissions'),[
-    ...bound,
-    ...(state?.access?($('write').checked?[['不起草文档',readOnly]]:[]):[['仅可查看',readOnly,!$('write').checked]]),
-    ['逐次批准文档',async()=>{
-      if(!state.canWrite){
-        if(state.editor!=='enabled')await present('editor')
-        if(state.editor==='enabled')await present('materials')
-      }else $('write').checked=true
-      writeMode()
-    },$('write').checked,state.busy],
-    ['选择或撤回材料',()=>present('materials')],
-    ['管理编辑能力',()=>present('editor')]
-  ])
+// D-40, R-22. Clicking the permission trigger opens the Host's 4-tier picker directly.
+function permissions(){return present('access')}
+function closeContextPanel(){
+  const panel=$('contextPanel')
+  if(!panel)return
+  if(panel.matches(':popover-open'))panel.hidePopover()
+  $('contextRing')?.setAttribute('aria-expanded','false')
 }
-function writeMode(){
-  renderMode()
-  renderSkill()
-  renderMethod()
-  sideVersion=''
-  renderPanel()
+function placeContextPanel(){
+  const panel=$('contextPanel'),ring=$('contextRing')
+  if(!panel||!ring||!panel.matches(':popover-open'))return
+  const r=ring.getBoundingClientRect(),edge=10,gap=6
+  const w=panel.offsetWidth||280,h=panel.offsetHeight||160
+  panel.style.left=Math.max(edge,Math.min(innerWidth-w-edge,r.right-w))+'px'
+  const above=r.top-h-gap
+  panel.style.top=(above>=edge?above:Math.min(innerHeight-h-edge,r.bottom+gap))+'px'
 }
-function commandMenu(){
-  pop($('add'),commands().map(([name,subtitle,action])=>['/'+name+' · '+subtitle,action]))
+function renderContextPanel(){
+  const panel=$('contextPanel')
+  if(!panel||!state)return
+  const m=contextMetrics()
+  const head=node('div',null,'ctxHead')
+  head.append(node('b','上下文'),node('span',m.pct!=null?m.pct+'%':'待统计','ctxValue'))
+  const rows=[head]
+  if(m.pct!=null){
+    const bar=node('div',null,'ctxBar'),fill=node('span',null,'ctxFill')
+    bar.dataset.level=m.level
+    fill.style.width=m.pct+'%'
+    bar.append(fill)
+    rows.push(bar)
+  }
+  const pairs=node('div',null,'ctxPairs')
+  if(m.used!=null&&m.cap)pairs.append(pair('已用容量',m.used.toLocaleString()+' / '+m.cap.toLocaleString()+' '+m.unit))
+  pairs.append(pair('对话进度',m.turns.length+' 轮 · '+traceModel.stats.steps+' 步'+(m.speed?' · '+m.speed+' tok/s':'')))
+  if(m.totals.requests)pairs.append(pair('累计用量',usageLabel(m.totals)+(m.cacheRate!=null?' · 缓存 '+m.cacheRate+'%':'')))
+  rows.push(pairs)
+  const foot=node('div',null,'row between ctxFoot')
+  const compactBtn=button('整理上下文',async()=>{closeContextPanel();await compact()},'outline')
+  compactBtn.id='compactAction'
+  compactBtn.disabled=aborted||opening||starting||sending||!!presenting||state.readOnly||state.busy||!!pending
+  foot.append(button('查看轨迹',()=>{closeContextPanel();showView('trace')},'textlink'),compactBtn)
+  rows.push(foot)
+  panel.replaceChildren(...rows)
+  requestAnimationFrame(placeContextPanel)
+}
+function toggleContextPanel(){
+  const panel=$('contextPanel'),ring=$('contextRing')
+  if(!panel||!ring||ring.hidden)return
+  if(panel.matches(':popover-open')){closeContextPanel();return}
+  renderContextPanel()
+  panel.showPopover()
+  ring.setAttribute('aria-expanded','true')
+  placeContextPanel()
+  panel.querySelector('#compactAction:not(:disabled),button')?.focus({preventScroll:true})
 }
 function addOptions(){
   pop($('add'),[
-    ['添加图片或文件…',()=>$('pickFiles').click()],
-    ['选择材料…',()=>present('materials')],
-    ['引用文件或对话',()=>beginTrigger('@')],
-    ['指令',commandMenu],
-    ['会话详情',()=>openPanel()],
-    ['查看文件',()=>openPanel('files')],
-    ['查看交付物',()=>openPanel('results')]
+    {label:'添加图片或文件…',icon:'paperclip',action:()=>$('pickFiles').click()},
+    {label:'引用文件或对话 (@)',icon:'file',action:()=>beginTrigger('@')},
+    {label:'使用技能或指令 (/)',icon:'sparkle',action:()=>beginTrigger('/')},
+    null,
+    {label:'会话详情',icon:'panel',action:()=>openPanel()},
+    {label:'查看文件',icon:'folder',action:()=>openPanel('files')},
+    {label:'查看交付物',icon:'check',action:()=>openPanel('results')}
   ])
 }
 function insertText(text,start=input.selectionStart,end=input.selectionEnd){
@@ -186,32 +203,33 @@ async function chooseExcerpt(row){
 }
 function commands(){
   return [
+    ['plan','切换到计划模式或调整访问权限',()=>present('access')],
+    ['permission','切换访问权限（计划 / 默认 / 允许编辑 / 完全访问）',()=>present('access')],
+    ['agent','切换执行者（Longe Agent / 六辔 Agent）',agentMenu],
     ['model','选择这段会话使用的模型',()=>present('model')],
     ['models','管理模型提供方和智能路由',()=>present('models')],
-    ['permission','访问模式和审批',permissions],
-    ['plan','检查起草文档所需权限',permissions],
-    ['file','查看项目文件和已选材料',()=>openPanel('files')],
     ['compact','整理上下文，保留原始记录',compact],
+    ['file','查看项目文件',()=>openPanel('files')],
     ['trace','查看轨迹',()=>state.hasTurns?showView('trace'):toast('尚无执行记录')],
     ['export','下载本次会话的记录',()=>present('export')],
     ['feedback','记录本机会话反馈',feedback]
   ]
 }
-let pickIndex=0,choices=[]
+let pickIndex=0,choices=[],optionNodes=[]
 function closeSuggestions(){
   $('suggestions').hidden=true
   $('suggestions').replaceChildren()
   input.removeAttribute('aria-activedescendant')
   choices=[]
+  optionNodes=[]
 }
 function highlightChoice(){
-  const menu=$('suggestions')
-  for(const [i,item] of [...menu.children].entries())item.setAttribute('aria-selected',String(i===pickIndex))
-  input.setAttribute('aria-activedescendant','choice-'+pickIndex)
-  menu.children[pickIndex]?.scrollIntoView({block:'nearest'})
+  for(const [i,item] of optionNodes.entries())item.setAttribute('aria-selected',String(i===pickIndex))
+  input.setAttribute('aria-activedescendant',optionNodes[pickIndex]?.id||'')
+  optionNodes[pickIndex]?.scrollIntoView({block:'nearest'})
 }
 function suggestions(update){
-  const menu=$('suggestions'),held=update===true&&pickIndex?menu.children[pickIndex]?.textContent:null
+  const menu=$('suggestions'),held=update===true&&pickIndex?optionNodes[pickIndex]?.textContent:null
   closeSuggestions()
   if(composing||aborted||input.readOnly||pending||input.selectionStart!==input.selectionEnd)return
   const end=input.selectionStart,prior=input.value.slice(0,end)
@@ -219,34 +237,77 @@ function suggestions(update){
   const trigger=command?{sign:'/',term:command[1],lead:1}:atTrigger(prior)
   if(!trigger)return
   const term=trigger.term.toLocaleLowerCase(),start=end-trigger.term.length-trigger.lead
-  const list=trigger.sign==='/'?commands():[
-    ...state.sources.map(m=>[m.name,'已授权的文件',()=>insertText('@'+m.name+' ')]),
-    ...directory.filter(r=>!r.broken&&!r.archived&&!r.readOnly&&r.session!==session&&
-      r.workspace===(state.workspace||'')&&r.tutorial===!!state.tutorial&&r.boundary)
-      .map(r=>[r.title,'对话摘录',()=>chooseExcerpt(r)]),
-    ['选择材料…','文件',()=>present('materials')]
-  ]
-  const query=trigger.sign==='/'&&term==='files'?'file':term
-  const match=list.filter(([a,b])=>(a+' '+b).toLocaleLowerCase().includes(query)).slice(0,30)
-  // Authorized materials first, then project files, then conversations.
-  if(trigger.sign==='@')match.splice(match.findLastIndex(r=>r[1]==='已授权的文件')+1,0,...fileChoices(trigger.term))
-  if(!match.length)return
   const revision=input.value
-  choices=match.map(([title,subtitle,action],i)=>{
+  const addOption=({display,badge,subtitle,action})=>{
+    const i=choices.length
     const run=guard(async drill=>{
       closeSuggestions()
       if(input.value!==revision||composing||input.readOnly)return
       insertText('',start,end)
       await action(drill)
     })
-    const choice=button(title,run)
+    const choice=button(display,run)
     choice.id='choice-'+i;choice.setAttribute('role','option');choice.tabIndex=-1
-    choice.replaceChildren(node('span',(trigger.sign==='/'?'/':'')+title),node('small',subtitle))
+    const main=node('span',null,'suggestMain')
+    main.append(node('span',display))
+    if(badge)main.append(node('span',badge,'suggestBadge'))
+    choice.replaceChildren(main,node('small',subtitle))
     choice.onpointerdown=e=>e.preventDefault()
     menu.append(choice)
-    return run
-  })
-  pickIndex=Math.max(0,held?[...menu.children].findIndex(c=>c.textContent===held):0)
+    optionNodes.push(choice)
+    choices.push(run)
+  }
+  if(trigger.sign==='/'){
+    if(!catalog)loadSkills().then(()=>{if(!aborted&&document.activeElement===input)suggestions(true)}).catch(()=>{})
+    const query=term==='files'?'file':term
+    const rank=(key,label,desc)=>{
+      if(!query)return 1
+      const k=key.toLocaleLowerCase(),l=(label||'').toLocaleLowerCase(),d=(desc||'').toLocaleLowerCase()
+      if(k===query||l===query)return 1
+      if(k.startsWith(query)||l.startsWith(query))return 2
+      if(k.includes(query)||l.includes(query))return 3
+      if(d.includes(query))return 4
+      return 0
+    }
+    // D-40. Grouped slash palette: Skills first, Commands second (future App scopes slot cleanly between them).
+    const groups=[
+      {heading:'技能',items:(catalog?.skills||[]).map(item=>({
+        display:'/'+item.id,badge:item.label,subtitle:skillSummary(item),
+        score:rank(item.id,item.label,item.description),
+        action:()=>{pick(item);input.focus({preventScroll:true})}
+      }))},
+      {heading:'指令',items:commands().map(([name,subtitle,action])=>({
+        display:'/'+name,subtitle,
+        score:rank(name,name==='file'?'files':'',subtitle),
+        action
+      }))}
+    ]
+    let total=0
+    for(const group of groups){
+      const matched=group.items.filter(it=>it.score>0).sort((a,b)=>a.score-b.score)
+      if(!matched.length)continue
+      const head=node('div',group.heading,'suggestHead')
+      head.setAttribute('role','presentation')
+      menu.append(head)
+      for(const item of matched){
+        if(++total>30)break
+        addOption(item)
+      }
+      if(total>=30)break
+    }
+    if(!choices.length)return
+  }else{
+    const list=[
+      ...directory.filter(r=>!r.broken&&!r.archived&&!r.readOnly&&r.session!==session&&
+        r.workspace===(state.workspace||'')&&r.tutorial===!!state.tutorial&&r.boundary)
+        .map(r=>[r.title,'对话摘录',()=>chooseExcerpt(r)]),
+      ...(!state.bound&&!state.tutorial?[['添加项目…','关联项目目录后可引用文件',()=>addProject(true)]]:[])
+    ]
+    const match=[...fileChoices(trigger.term),...list.filter(([a,b])=>(a+' '+b).toLocaleLowerCase().includes(term))].slice(0,30)
+    if(!match.length)return
+    for(const [title,subtitle,action] of match)addOption({display:title,subtitle,action})
+  }
+  pickIndex=Math.max(0,held?optionNodes.findIndex(c=>c.textContent===held):0)
   menu.hidden=false;highlightChoice()
 }
 function suggestionKeys(e){
@@ -264,18 +325,26 @@ function suggestionKeys(e){
 function initControls(){
   document.querySelectorAll('i[data-icon]').forEach(i=>i.replaceWith(symbol(i.dataset.icon)))
   initTrace();initPanel();initFiles()
-  click('chooseProject',projectMenu);click('agent',methodPicker)
+  click('chooseProject',projectMenu);click('agent',agentMenu)
   click('permissions',permissions);click('more',sessionOptions);click('add',addOptions)
-  click('roundStats',()=>showView('trace'))
-  click('usageStats',()=>openPanel());click('contextStats',()=>openPanel())
-  checkbox($('write'))
-  $('write').onchange=writeMode
+  click('contextRing',toggleContextPanel)
+  backdropClose($('organizer'),()=>$('organizer').close())
+  backdropClose($('termCard'),()=>$('termCard').close())
+  backdropClose($('switcher'),()=>$('switcher').close())
+  document.addEventListener('pointerdown',e=>{
+    const panel=$('contextPanel')
+    if(panel?.matches(':popover-open')&&!panel.contains(e.target)&&!$('contextRing').contains(e.target))closeContextPanel()
+  })
+  addEventListener('resize',placeContextPanel)
   input.addEventListener('input',()=>suggestions())
   input.addEventListener('compositionend',()=>suggestions())
   input.addEventListener('blur',closeSuggestions)
   input.addEventListener('click',closeSuggestions)
   document.addEventListener('keydown',e=>{
     if(e.isComposing||e.defaultPrevented)return
+    if(e.key==='Escape'&&$('contextPanel')?.matches(':popover-open')){
+      e.preventDefault();closeContextPanel();$('contextRing').focus({preventScroll:true});return
+    }
     const command=commandFor(e)
     if(command==='help'&&$('organizer').open&&$('organizer').dataset.kind==='help'){
       e.preventDefault();$('organizer').close();return
