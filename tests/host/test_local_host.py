@@ -190,6 +190,8 @@ class LocalHost(unittest.TestCase):
             shutil.copytree(ROOT / item, self.root / item,
                             ignore=shutil.ignore_patterns("bin", "obj", "node_modules", "__pycache__", ".lake"))
         shutil.copy2(ROOT / "lg", self.root / "lg")
+        # A fresh checkout carries the pinned package source; without it a machine-wide extra source fails restore.
+        shutil.copy2(ROOT / "NuGet.config", self.root / "NuGet.config")
         self.env.pop("LONGE_DEV_PREBUILT", None)
         self.assertFalse((self.root / "host/Longe.Host/bin").exists())
         self.assertTrue(self.command("./lg", "doctor")["result"]["ready"])
