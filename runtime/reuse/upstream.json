@@ -97,8 +97,6 @@
         "longe-plugin-novel-review",
         "longe-plugin-novel-export",
         "Longe.Llm",
-        "Longe.Attachment",
-        "Longe.Credentials",
         "Longe.Storage.Gc.Contracts"
       ],
       "tests": {
@@ -106,7 +104,7 @@
         "Longe.Novel.Context.Tests": 69,
         "Longe.Novel.Production.Tests": 348,
         "Longe.Novel.Review.Tests": 128,
-        "Longe.Novel.Export.Tests": 50
+        "Longe.Novel.Export.Tests": 52
       }
     },
     "packages": {
@@ -124,13 +122,13 @@
   "files": {
     "Directory.Build.props": {
       "upstream": "be88d211ae4666f427ad745d1e94f85b8508b1fed7cac2d84439c1270a20a568",
-      "reason": "只保留警告即错误与许可声明，去掉旧桌面入口的产物名分流；新增 LongeCordisRoot 指向 runtime/cordis",
-      "local": "199cad257cc14efbb753f61aee8d1247b20b39366288c19760c588365aca81e3"
+      "reason": "只保留警告即错误与许可声明，去掉旧桌面入口的产物名分流；新增 LongeCordisRoot 指向 runtime/cordis（M1 迁入并改写过的 Cordis，不与旧仓逐字节相同）",
+      "local": "e2ad4a91c96483e8ee83eb070801d597695caa5288860115c50ee65df62af7ac"
     },
     "Directory.Build.targets": {
       "upstream": "1147f4ae90939cde11084c4cd845e8120ad7fe98ed7737cddfa6f0fdc1996edb",
-      "reason": "保留文档注释强制与包身份写入；测试辅助只留本批用到的三组并改取 runtime/cordis/tests/TestSupport；新增目标把指向 Cordis、LocalStorage 的旧相对引用改指 runtime/cordis，工程文件不改",
-      "local": "f67dd6efc888cd880c3d7324d0909c96750d824dc49184a9238b60940661e77a"
+      "reason": "保留文档注释强制与包身份写入；测试辅助只留本批用到的三组并改取 runtime/cordis/tests/TestSupport；新增目标只把指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的旧相对引用改指 runtime/cordis，其余找不到的引用报错，工程文件不改",
+      "local": "b7fe37cebdef08d5ccfe31b7eafe6363f75608fc1d01199b5c21f327d3cf7af9"
     },
     "Directory.Packages.props": {
       "upstream": "b946b7cc1887f8139b995abea018eeca597e0df8d05603b24023f7e186a001ea",
@@ -237,8 +235,8 @@
     },
     "extensions/longe-plugin-bazi-analysis/longe-plugin.json": {
       "upstream": "6f4b9998499eaa5283be1aaf24a6788d214bef7776fa5e91926e23742d454529",
-      "reason": "目录只保留确定性分析服务，删去未迁入的工具插件和模型解释适配器条目",
-      "local": "78d15cfc533976204cd0c7116f64d99acee0dae110ac71491acf731b51d6ab62"
+      "reason": "目录只保留确定性分析服务，删去未迁入的工具插件和模型解释适配器条目；私密档案只有工具插件注入，requires 随之去掉 metaphysics-profiles",
+      "local": "b1208ba1942475f8be6af53f78a7ebcb3d6c82bd92f582d87df44ae7761f221c"
     },
     "extensions/longe-plugin-bazi-chart/BaziChartPlugin.cs": {
       "upstream": "433f4b85b0dd7a71cba5bb46175cc3902fe1007008c9229a5e246eb355fd1a71"
@@ -256,8 +254,8 @@
     },
     "extensions/longe-plugin-bazi-chart/longe-plugin.json": {
       "upstream": "7be9934a82b7071b48b6bc950e0b111ce5f387ed81023b8bb051b26a58af7c87",
-      "reason": "目录只保留计算服务，删去未迁入的 Agent 工具插件条目",
-      "local": "976667473dc73ee8b94893e71bcf36774c89ff8dd03b5aa75c755c5251402e08"
+      "reason": "目录只保留计算服务，删去未迁入的 Agent 工具插件条目；私密档案只有工具插件注入，requires 随之去掉 metaphysics-profiles",
+      "local": "61350141e0fe65ed92fbf5ae83245a590f382ea8b808fc1f91e497d13d937582"
     },
     "extensions/longe-plugin-durable-tasks/DurableTaskEngine.cs": {
       "upstream": "241e0b2b3f5a29f4b2a7aa5702bf4354753ece70da138921f9b8344656208674"
@@ -389,8 +387,8 @@
     },
     "extensions/longe-plugin-novel-core/NovelCorePlugin.cs": {
       "upstream": "5c19cc6110ed8616d0641e117a63915f274f5e970cdc78b874e9acdb585d0ca2",
-      "reason": "作品根目录不读旧 Boot 的 ProfileContext/BootPaths，只取显式配置，缺省时按原文档的环境变量回退；接入新宿主时由宿主传入根目录",
-      "local": "0aa2c1a31206a9f3723024437cdf1fb2ac1f26699fd37102ee5feb212a2b2014"
+      "reason": "作品根目录不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe（旧注释指出这样会写进用户全局目录、破坏隔离）；未显式配置即拒绝启动，接入新宿主时由宿主传入",
+      "local": "a380b8a2db7ce473cfe622a29a7b411561f784f540bb44a0e46c87608d8e6df0"
     },
     "extensions/longe-plugin-novel-core/NovelFileFormat.cs": {
       "upstream": "63c7e59c92d1f5659f34a368b8f4bf5aed31ecd818a551c697d51bf140d15c75"
@@ -463,35 +461,8 @@
     },
     "extensions/longe-plugin-ziwei-chart/longe-plugin.json": {
       "upstream": "71548f7e2625870b262b46183f4ccf72c9d2086b09e911630f463ec1f556f2f6",
-      "reason": "目录只保留计算服务，删去未迁入的 Agent 工具插件条目",
-      "local": "41566ff44deb2dd8e92837bb71ef6fec72a10f7b65bdb59144d67f8d1a47b834"
-    },
-    "src/Longe.Attachment/AttachmentTypes.cs": {
-      "upstream": "2996c3815cdce81836e5886688a7cfb64fc4e0ca319cd022010c02a82c3aec5d"
-    },
-    "src/Longe.Attachment/FileAttachmentTypes.cs": {
-      "upstream": "0d8dac4497def4e52a798520014bb18305f3d02129d6db537ccc9fd9d072bbce"
-    },
-    "src/Longe.Attachment/IAttachmentStore.cs": {
-      "upstream": "cc964427145cb76901cffa5a2f9c59c228602e8d00c955faf21010b1d65557d4"
-    },
-    "src/Longe.Attachment/ImageNormalizationPolicy.cs": {
-      "upstream": "ea159b7a0b84e7ad9a8a195dd1a13ff0302219a2474edf10114d1550c0c571a5"
-    },
-    "src/Longe.Attachment/ImageRequestTarget.cs": {
-      "upstream": "50db3e056b7648d39f1f14ec1c32e889d724dd7d220dfe6be6542c48fd3145f4"
-    },
-    "src/Longe.Attachment/ImageSizing.cs": {
-      "upstream": "169a71e8f90bac907d0bd9d4eda33a2ffdb90ec15e6167fd2e300de167ca709a"
-    },
-    "src/Longe.Attachment/Longe.Attachment.csproj": {
-      "upstream": "38a5259bc602bcae061398796dd613f945cc6fab9afe664b4961b1bf4f95dab3"
-    },
-    "src/Longe.Attachment/PromptContent.cs": {
-      "upstream": "7d36bc7b40ab7da6c2b15933dd653b9a821bfa448cf92d2b3d891d5b50f0d97f"
-    },
-    "src/Longe.Attachment/ReceivedMediaAdmission.cs": {
-      "upstream": "10a99f2e164981cbe1b00b7bda2bbefd063f949fe506f985ca6c118bb759be53"
+      "reason": "目录只保留计算服务，删去未迁入的 Agent 工具插件条目；私密档案只有工具插件注入，requires 随之去掉 metaphysics-profiles",
+      "local": "a3e178cd506ab5bba87313e16453e841005214d1096327a37477bbefbb4816d0"
     },
     "src/Longe.Core.Contracts/AgentDefaultModel.cs": {
       "upstream": "4c43bbdcb28a0adc832c999cf9ee0da4ab12eff96915a770c29b0abaa7d332bc"
@@ -808,27 +779,6 @@
     "src/Longe.Core.Session/SessionEventLog.cs": {
       "upstream": "a67fd92c876fa3440fb0d2585ac3b9977a670797ba3ef7cb8368f93f87cc2422"
     },
-    "src/Longe.Credentials/CredentialKey.cs": {
-      "upstream": "e585b7d97848865deb570303fb16bed644b04565938521428f8be15986cae4c8"
-    },
-    "src/Longe.Credentials/CredentialRecord.cs": {
-      "upstream": "ee855d82e18a1590ecd5ff22a1ffa562e321b7960071b9c079352699a08a2506"
-    },
-    "src/Longe.Credentials/CredentialRecordJson.cs": {
-      "upstream": "197d8b5df8b116402d4e5ab38fe0efb09a9b1a20c23b2ec67fda4d200a4f584a"
-    },
-    "src/Longe.Credentials/CredentialSealing.cs": {
-      "upstream": "b8d647bfabf13a8cf5b781fb08ea1905c121c9f55872745c2c2b1cf19618de13"
-    },
-    "src/Longe.Credentials/CredentialTypes.cs": {
-      "upstream": "550d3d51a8b4548e06bec9869b1f1d40237a1aaad6690f8742401b83832b4d45"
-    },
-    "src/Longe.Credentials/ICredentials.cs": {
-      "upstream": "a016f1917b0a08ab9296e7868d7c50e4b9d4deb4393d75be2b7b096fa5a7aebd"
-    },
-    "src/Longe.Credentials/Longe.Credentials.csproj": {
-      "upstream": "ad0675406603046ef3a6f3e5b45cacf800924ba5c059e865534c97ca96411501"
-    },
     "src/Longe.DurableTasks/DurableTaskErrors.cs": {
       "upstream": "3bbd88f984b3c867ef6b4cce4f2ff7fbc8fc2f6bfb76141d96a6c7fe2958615a"
     },
@@ -901,122 +851,21 @@
     "src/Longe.Http/WebFetchTransport.cs": {
       "upstream": "9578b1ba13cc9235f50cf29011362aabf0531d329be2ebb58e8e85bc5665038f"
     },
-    "src/Longe.Llm/FileRequestText.cs": {
-      "upstream": "e8c9b74a12cd83eea16dd884d49ba2ec38f2d2c8053f1c3f2adb0fa869f9d0c3"
-    },
-    "src/Longe.Llm/IInferenceTokenSource.cs": {
-      "upstream": "4a98a0f6e7f5b7ec89a593320fedf42be5dea79fa1879f55d20265f815fff2bb"
-    },
     "src/Longe.Llm/ILlmClient.cs": {
       "upstream": "2529f6beec0847dbdfcca2180a4ab04ea725ae904f75bdd1bb8b7acee20e5231"
     },
-    "src/Longe.Llm/ILlmClientDecorator.cs": {
-      "upstream": "de8bd84fb30553668131c02804d30c9380113ded2654da323da7533d6dceb897"
-    },
-    "src/Longe.Llm/ILlmModelCatalog.cs": {
-      "upstream": "80f85d390628535a57319935dc368acf3cd33b21ea3b7515270be8529be34e92"
-    },
-    "src/Longe.Llm/ILlmProviderDirectory.cs": {
-      "upstream": "16f672fa3dcf1b311957c7b784e9795437785c718e08e6ffb1ed4cd1a6ccd955"
-    },
-    "src/Longe.Llm/ILlmRouteDirectory.cs": {
-      "upstream": "9e255457789c4d699e040d88a9c8e3aa76ec1a7c2c344898bb4d5c7eb8d7a053"
-    },
-    "src/Longe.Llm/ImageOffload.cs": {
-      "upstream": "4d7cc25581ebf623b52c4a5395c98e78dd1bb022fb9eed441726aa924fe47571"
-    },
-    "src/Longe.Llm/ImageRequestText.cs": {
-      "upstream": "44460494cbd84ee8afe1d6349bbbefb2c8663dc4cbcc09f140c6ccddb2224954"
-    },
-    "src/Longe.Llm/LlmAttribution.cs": {
-      "upstream": "d5805a73b5092dc1750c29239f13dd90f529057b1e9fc2584936fcd390444095"
-    },
     "src/Longe.Llm/LlmCallConfig.cs": {
-      "upstream": "9593e9506b483bfcdb12cbede13027ce2f901d5093461fbd0550a6ffc5501bd6"
-    },
-    "src/Longe.Llm/LlmCompat.cs": {
-      "upstream": "02181e31920589594cfdb98c21811e44422c5b12fe1a32f4c5f3c109e401594c"
-    },
-    "src/Longe.Llm/LlmContentProperties.cs": {
-      "upstream": "f7f23b46ee1c3a7e0f217580c1e3b1e745711c5892ee41d67e5186dcdf4ad462"
-    },
-    "src/Longe.Llm/LlmEndpoints.cs": {
-      "upstream": "6bd391f506c59c0a69067e73fee3b446a0e4e0965869fdb04d5ef8ddafef84d9"
-    },
-    "src/Longe.Llm/LlmEvents.cs": {
-      "upstream": "66f00dbb5b93f5732ce0370bd7cc62c059c48c2c299ea28948c7c52187b61c7a"
+      "upstream": "9593e9506b483bfcdb12cbede13027ce2f901d5093461fbd0550a6ffc5501bd6",
+      "reason": "去掉逐次凭据地址 credentialRecordKey 及其 longe:credential-record-key 透传；写作只传 provider、model 与采样参数，凭据由新的模型提供方解析（R-8、D-30）",
+      "local": "4106a2c56967ae5b7f2effedebfb4bbadc06afa93e1f2343dd1ee63df869fa98"
     },
     "src/Longe.Llm/LlmException.cs": {
       "upstream": "d348ddecf5e634742d6998719e419f8b8d4bf1cf26ac626932e99864d32c30c1"
     },
-    "src/Longe.Llm/LlmFrozenRequestPolicy.cs": {
-      "upstream": "54096bbcb98f48caa513584673576144ecd1f4434e145199ed74344df18c69de"
-    },
-    "src/Longe.Llm/LlmImageRequestPricing.cs": {
-      "upstream": "f828e633f6ba4c66ecea5c8a536db205aa960730e648e8aae307359f97ab09f5"
-    },
-    "src/Longe.Llm/LlmInputCapabilities.cs": {
-      "upstream": "d54665a454f4fca83a5e904df4707f898efc3e4fdb45f9e3075ccfcba1d2def6"
-    },
-    "src/Longe.Llm/LlmModelDiscoveryException.cs": {
-      "upstream": "71248e3957c8496b848421c9041ebef1779729aa7c68038f57401a739e6c67ac"
-    },
-    "src/Longe.Llm/LlmPreparedRequest.cs": {
-      "upstream": "bd0e12823ffe871a6a941806b231674d5047d3c119f63fa69637ae10c077f05b"
-    },
-    "src/Longe.Llm/LlmReplayCapture.cs": {
-      "upstream": "1210943f330c20b70a56028fc8db28d5d5266fd178e47fc5c9ef2aa9c9c6e525"
-    },
-    "src/Longe.Llm/LlmRequestImageContent.cs": {
-      "upstream": "e7d11556845ca06b84764a4739b81ca4115a23cc0fff3f49b5d337df82cca9af"
-    },
-    "src/Longe.Llm/LlmResponseAggregation.cs": {
-      "upstream": "2ea526046a70a347b8cece1fa5cd5dec4c7e92b1d82bb3c08ce355aa3979bd83"
-    },
-    "src/Longe.Llm/LlmStreamRequest.cs": {
-      "upstream": "9cf6c020aa670382b8d469c295731f44663028c05d8c2e833127d9773ba5ab43"
-    },
-    "src/Longe.Llm/LlmToolImageAdmission.cs": {
-      "upstream": "f2bbc0696d979ecc41378550da6937e7de1c50330b857fac83e35a87cd18223e"
-    },
-    "src/Longe.Llm/LlmToolResultContent.cs": {
-      "upstream": "7193df671740f6e22a1ed27349c52099cd49eb05cf2f6a37cd27a4a67c4da2c5"
-    },
-    "src/Longe.Llm/LlmToolUpdateProjection.cs": {
-      "upstream": "e60c72f83dc1aa401a9032105f01e0d814130ede33782c7686df2e452eb07c09"
-    },
-    "src/Longe.Llm/LlmVirtualRoutes.cs": {
-      "upstream": "250267182b8639dc3c3e481e9aa02f7e285a5e1625a99392424af33d301c55e3"
-    },
-    "src/Longe.Llm/LlmWire.cs": {
-      "upstream": "e21379709080d1045dc297a2c279c569f16e908e4259f7c42f9acea8c62b105e"
-    },
     "src/Longe.Llm/Longe.Llm.csproj": {
-      "upstream": "f73027636248d4b757f98ccc0fa8e0669f7ceb0337111595023b4bd73022d841"
-    },
-    "src/Longe.Llm/ModelDescriptor.cs": {
-      "upstream": "d506f7d46644e2650b6222c1816fce79c12b68466e323d2f6d09bef28669a69a"
-    },
-    "src/Longe.Llm/ProviderTemplate.cs": {
-      "upstream": "732a2e675a35b574cbae2a50b22dea7e2c29fb76a42d9b660c0bffdad199c65d"
-    },
-    "src/Longe.Llm/ProviderTemplateJson.cs": {
-      "upstream": "d9e39b0e78281a8a4cec2b9850e925ec0959252ff2ff4d6e70e4ea99dedaa47e"
-    },
-    "src/Longe.Llm/ReasoningEffortNames.cs": {
-      "upstream": "5229b0133ddca8fdd84a1498c5843873f2a78182cba650cac1b54155828b41ae"
-    },
-    "src/Longe.Llm/ReplayLlm.cs": {
-      "upstream": "b504290f9b8623c84c9c0ba1830be9bf41cab81702f145b2fe3df5df44d0b43c"
-    },
-    "src/Longe.Llm/Sse/SseParser.cs": {
-      "upstream": "9cf9957796aca402cc4fbfc4e85fe0488dd2100431b1a004ae1afd0bc0a6ebfe"
-    },
-    "src/Longe.Llm/StreamedToolCall.cs": {
-      "upstream": "92b9fe15cd839749049a9faab69b25216f802e1baf63d14bd6232d454c0b365c"
-    },
-    "src/Longe.Llm/ToolCallDeltaContent.cs": {
-      "upstream": "d88007f33dc1a2ce36be40ebdb9b0dbc9a5b15671ece4d5bceeb6480c32313e5"
+      "upstream": "f73027636248d4b757f98ccc0fa8e0669f7ceb0337111595023b4bd73022d841",
+      "reason": "只编译写作用到的 ILlmClient、LlmCallConfig、LlmException，去掉 Attachment、Credentials、Protocols 引用；旧的路由凭据描述（apiKeyEnv、credentialId）、凭据记录与其余模型客户端类型不迁（R-8、D-30）",
+      "local": "4d39d81e3611b70bb2ee1de28fe3efcd0e35e1e4baae69c5a255f0bb2f32e226"
     },
     "src/Longe.Meeting.Contracts/Longe.Meeting.Contracts.csproj": {
       "upstream": "dd54466ec971735f18a7013c19dd2334a8d0f28d994bd9e9a03272be1d1b9469"
@@ -1103,8 +952,8 @@
     },
     "src/Longe.Novel.Export.Local/NovelExportPlugin.cs": {
       "upstream": "44e0d86c6ea47f7e0695cf7e2939c02edce49afbef40d5f7be57dfa52a7f9a8a",
-      "reason": "导出根目录不读旧 Boot 的 ProfileContext/BootPaths，只取显式配置，缺省时按原文档的环境变量回退",
-      "local": "80d7b43c30ed9bcd5d187d6b09f9f773a31be4fb7e2db72589d58d83bc3ceb2a"
+      "reason": "导出根目录不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe；未显式配置即拒绝启动，接入新宿主时由宿主传入",
+      "local": "cc4eddcbb0cab3e5d6482093a2ea1834e9e08be5b293c29813374063bed65898"
     },
     "src/Longe.Novel.Export.Local/NovelExportService.cs": {
       "upstream": "cdf87f72fee2bbb0d690bc694c7b28e5f284f2ba788cccd84ebce861db932416"
@@ -1832,12 +1681,16 @@
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "c96ccf6d75fa16b670818184bdb8be276db262f50e2629866e2683efb5a2efae",
+      "sha256": "19eb80ea8a209da42bcddead1409e010a660a451a1f76e197ed0fef3f9041d54",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {
       "sha256": "97b8afabf2ebd692ab225b41f04f6ade1cf123c33b732828c5c9d92b35400961",
       "reason": "旧仓持久任务测试原在 Longe.PluginExtensions.Tests，单独成工程，只引用本批工程"
+    },
+    "tests/Longe.Novel.Export.Tests/UnconfiguredRootTests.cs": {
+      "sha256": "00f5af7807959e854a4fc16645f5cd71480993f1473b9f183356e064cf30a0d2",
+      "reason": "作品库与导出未配置根目录时拒绝启动、不提供服务的回归测试（复用批次的改写）"
     }
   }
 }

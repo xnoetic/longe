@@ -13,9 +13,6 @@
   <ItemGroup>
 
     <ProjectReference Include="..\Longe.Core.Contracts\Longe.Core.Contracts.csproj" />
-    <ProjectReference Include="..\Longe.Attachment\Longe.Attachment.csproj" />
-    <ProjectReference Include="..\Longe.Credentials\Longe.Credentials.csproj" />
-    <ProjectReference Include="..\Longe.Protocols\Longe.Protocols.csproj" />
   </ItemGroup>
 
 </Project>

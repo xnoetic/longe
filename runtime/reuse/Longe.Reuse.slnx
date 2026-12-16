@@ -20,10 +20,8 @@
   <Project Path="extensions/longe-plugin-novel-production/longe-plugin-novel-production.csproj" />
   <Project Path="extensions/longe-plugin-novel-review/longe-plugin-novel-review.csproj" />
   <Project Path="extensions/longe-plugin-ziwei-chart/longe-plugin-ziwei-chart.csproj" />
-  <Project Path="src/Longe.Attachment/Longe.Attachment.csproj" />
   <Project Path="src/Longe.Core.Contracts/Longe.Core.Contracts.csproj" />
   <Project Path="src/Longe.Core.Session/Longe.Core.Session.csproj" />
-  <Project Path="src/Longe.Credentials/Longe.Credentials.csproj" />
   <Project Path="src/Longe.DurableTasks/Longe.DurableTasks.csproj" />
   <Project Path="src/Longe.Evolution/Longe.Evolution.csproj" />
   <Project Path="src/Longe.ExternalAgents/Longe.ExternalAgents.csproj" />
