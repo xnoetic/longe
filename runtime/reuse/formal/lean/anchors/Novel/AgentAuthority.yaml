@@ -1,0 +1,94 @@
+model: Novel/AgentAuthority.lean
+reviewedAt: 3828d6a2bf4b8ce10cf0840480216b12a00d2850
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelProductionService.CancelBatchAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: guard
+  claims:
+  - author_cancel_reaches_terminal
+  - author_cancel_freezes_receipt_and_tasks
+  assumptions:
+  - RequireHuman is the first statement of the method body, before ReadStateForActionAsync and any record, receipt, state write or durable abort
+  - the human cancel path is unchanged from the pre-fix rule (terminal Cancelled plus the frozen request receipt and the frozen task abort list)
+  normalizedSignatureHash: sha256:f57883654c3f0bb1963c2aac4392717b2027acc0f6b0e85e0285f0f9f27f259a
+  normalizedBodyHash: sha256:fc55d77718e9a79e2f900bf8b56e5f68efab37eaac62a3bb9ffb579bcbdb21e3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.NovelCaller.RequireHuman
+  pathHint: src/Longe.Novel.Production/NovelShared.cs
+  role: guard
+  claims:
+  - non_human_cancel_leaves_no_trace
+  - restored_cancel_tool_would_still_be_refused
+  assumptions:
+  - RequireHuman throws NovelException(NovelErrorCodes.Forbidden) for every actor kind other than Human and returns without touching domain state for Human
+  - the tool pipeline always constructs NovelActor(NovelActorKind.Agent, ...) for model calls and NovelTaskActor.ForTask(...) for the batch engine, so both are non-human and are refused
+  normalizedSignatureHash: sha256:b1fb2ee7acb24b52abfb83f298e78b8449c56a0820ed402492d5989cafa3050e
+  normalizedBodyHash: sha256:3f08c84f98914fe49dee883064b2c94535001ef7553af6d1abfa40437c2b8271
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.BatchStateMachine.CanAct
+  pathHint: src/Longe.Novel.Production.Local/BatchStateMachine.cs
+  role: schema
+  claims:
+  - cancellable_of_running
+  - cancellable_of_paused
+  - cancelled_not_cancellable
+  - completed_not_cancellable
+  - author_cancel_terminal_is_noop
+  assumptions:
+  - the model keeps only the terminal/non-terminal distinction that CanAct uses for the Cancel row (Proposed/Approved/Running/Paused/Blocked are cancellable; Completed/Cancelled are not)
+  - the actor gate is orthogonal to CanAct (it removes actors and never widens or narrows the cancellable state set)
+  normalizedSignatureHash: sha256:75a8dfcf53219e972679864767795e20beee9560424483fac7f09ce5bb660987
+  normalizedBodyHash: sha256:842f623ea1e3d4ca672eee2ae98c8907bb6c7ced749d62c013fbc5da8f36a489
+  referencedSymbolsHash: sha256:bbf5118bd3b5c1429ad4f9406f6143e10d50800f2398137e076e5d0db8b65386
+  disposition: mapped
+- symbol: Longe.Novel.Tools.NovelToolsPlugin.RegisterWorkflow
+  pathHint: src/Longe.Novel.Tools/NovelWorkflowTools.cs
+  role: schema
+  claims:
+  - legacy_exposed_cancel
+  - cancel_not_model_visible
+  - pause_remains_model_visible
+  assumptions:
+  - modelTools enumerates exactly the batch-control registrations of RegisterWorkflow (propose, start, pause, resume, batch read, briefs); novel_batch_cancel is gone and novel_batch_pause stays
+  - the tool surface is only the first line of defence; the domain gate refuses any restored cancel tool used by an agent
+  normalizedSignatureHash: sha256:fbdf6eefa44ced445203fc8e8dc1403509d43a5b68c161ebba4c5b35b9448665
+  normalizedBodyHash: sha256:f6bb2b0e83e31cf31e42d00fd9f74b3cf6a9ac0f4f6421d027ca503dbd91910e
+  referencedSymbolsHash: sha256:83f1f821efa23eb1de847017e455a38e61cf462bfba2bf00e0218865563842c1
+  disposition: mapped
+- symbol: Longe.Novel.Tools.NovelToolsPlugin.Apply
+  pathHint: src/Longe.Novel.Tools/NovelToolsPlugin.cs
+  role: schema
+  claims: []
+  assumptions:
+  - the novel_context registration awaits RequireAgentFreshSnapshotAsync before Require<INovelContextService>(context).CompileAsync, so the gate runs ahead of any context compilation work
+  - novel_batch_pause remains registered in the same method
+  normalizedSignatureHash: sha256:801ede514afe0de0d32fb85ac6df2d498e1aceb7889c9a6519f17e099236737b
+  normalizedBodyHash: sha256:bb80a1d0e78a46c17e61efa0a6ff2548ede99946c8055e34e6dd77215a20617c
+  referencedSymbolsHash: sha256:3d790b0b2bff3801637dfcc36908092841433ee3292ba8c06e3331e9241d4743
+  disposition: mapped
+- symbol: Longe.Novel.Tools.NovelToolsPlugin.RequireAgentFreshSnapshotAsync
+  pathHint: src/Longe.Novel.Tools/NovelToolsPlugin.cs
+  role: guard
+  claims:
+  - behind_self
+  - agent_stale_context_rejected
+  - agent_current_context_compiles
+  - agent_rejection_iff_stale
+  - incomplete_coverage_is_not_staleness
+  - author_context_never_rejected
+  - system_context_never_rejected
+  - gate_rejects_every_doomed_pack
+  - gate_stricter_than_read_set_cas
+  - reread_snapshot_passes
+  - stale_request_never_compiles
+  assumptions:
+  - the gate only compares the requested snapshot revision vector with the branch head snapshot; the pack's "is current" flag is coverage-gated and is deliberately not consulted
+  - only NovelActorKind.Agent is gated; author (human) historical snapshot queries and the batch engine's Task-actor compiles on a fixed snapshot are unaffected
+  - a missing head snapshot is reported as NotFound, not as staleness; author baseline pointer (Canon/Intent) movement is outside this gate
+  - the gate compares the branch revision, so it is stricter than the dependency-level read-set CAS of the store (unrelated changes also require a snapshot re-read); it never changes which commits the store accepts
+  normalizedSignatureHash: sha256:9dd9fc15c3619448502c73e93303748059049d6677ad2df73d6cb53a496357f0
+  normalizedBodyHash: sha256:ff87410775eec8e3ca67ae1a44cb05bc3e18e9d5654a4559016f90944000e425
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

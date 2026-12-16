@@ -1,0 +1,44 @@
+model: Protocols/ClaudePermissionRouting.lean
+reviewedAt: 2b808075f629ab800dbc32e3969504de0f67e066
+anchors:
+- symbol: LongePlugins.AgentClaude.AgentClaudeOptions.Argv
+  pathHint: extensions/longe-plugin-agent-claude/AgentClaudeOptions.cs
+  role: schema
+  claims:
+  - legacy_default_never_reaches_bridge
+  - fixed_default_has_stdio_prompt_tool
+  - fixed_default_reaches_bridge
+  - fixed_default_with_user_flags_reaches_bridge
+  assumptions:
+  - claude-cli-sends-can-use-tool-only-with-permission-prompt-tool-stdio
+  normalizedSignatureHash: sha256:f02392ea52acec634795e7f5698d9b8595dfc7221f5bd27ff929361f9ad54147
+  normalizedBodyHash: sha256:6bb8049db36d8cba92db7d2d6b3be635587ddeeb20077b42056f2e00bac9ffad
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.AgentClaude.ClaudeRuntime.SpawnSessionAsync
+  pathHint: extensions/longe-plugin-agent-claude/ClaudeRuntime.cs
+  role: transition
+  claims:
+  - legacy_default_with_mcp_and_resume_never_reaches_bridge
+  - legacy_user_prompt_tool_override_never_reaches_bridge
+  - legacy_user_argv_without_prompt_tool_never_reaches_bridge
+  - hasStdioPromptTool_append
+  - hasStdioPromptTool_pair_suffix
+  - fixed_tail_reaches_bridge
+  assumptions:
+  - runtime-cleans-configured-argv-then-appends-mcp-resume-and-fixed-permission-tail
+  normalizedSignatureHash: sha256:361b034521f7253cd1750029a3d08ed39d647720a95676874c829b06e9c37473
+  normalizedBodyHash: sha256:7884025b341d9e2688ef0a16065fbb3e09859e187818a7d3cab9baaaf066b63c
+  referencedSymbolsHash: sha256:c51b5eb6be09983fa994367ecd8c760a1603d29bb4dc2f0f6176017e0b0d6cbc
+  disposition: mapped
+- symbol: LongePlugins.AgentClaude.ClaudeRuntime.ClaudeSessionHandle.OnControlRequestAsync
+  pathHint: extensions/longe-plugin-agent-claude/ClaudeRuntime.cs
+  role: guard
+  claims:
+  - fixed_default_reaches_bridge
+  assumptions:
+  - can-use-tool-control-request-is-forwarded-to-approval-bridge
+  normalizedSignatureHash: sha256:2edf059f8f6c1f9884f273c53a011a95540c7bef58eafe386d59bad48d4bc06b
+  normalizedBodyHash: sha256:89e9fd96985f4c27b38ac7fd17be3ca86c82c3852b5a2834a06f20a241238bb2
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

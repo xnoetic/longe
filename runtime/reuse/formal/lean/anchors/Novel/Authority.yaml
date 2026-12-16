@@ -1,0 +1,81 @@
+model: Novel/Authority.lean
+reviewedAt: b101fefd27a1edc4fd087e642f28068bbd1101af
+anchors:
+- symbol: LongePlugins.NovelCore.LocalNovelStore.ApplyBlockPatches
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Commits.cs
+  role: transition
+  claims:
+  - block_cas_reads_original
+  - same_transaction_chain_accepts
+  - stale_rule_rejects_chain
+  assumptions:
+  - block-level-cas-compares-original-block-versions
+  - patches-in-one-transaction-share-entry-versions
+  normalizedSignatureHash: sha256:741cbc7d46065d547719551c8d33df736184ef3d5d834a87e34dee21264037b6
+  normalizedBodyHash: sha256:bdea1856e751525ba4d96b5c09c1382ba9a92cf3a1dcc7fc1675fdbecfa95e5b
+  referencedSymbolsHash: sha256:6085a94ba4c3897f17d2c4b191fb1eba363ac8cb3c31a3e5843817a5981109fe
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.RunPlannedAsync
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.cs
+  role: transition
+  claims:
+  - replay_is_noop
+  - conflicting_replay_rejected
+  assumptions:
+  - requestId-idempotency-keyed-by-payload-hash
+  - receipts-are-authoritative-across-restart
+  normalizedSignatureHash: sha256:29f0550ab9d63d7d4b678622f6488ec7edd8653a9dc03c604702222500aca68b
+  normalizedBodyHash: sha256:b745c82b9dbfe1022e72d04a44cb2ee5812c11aceff0dc118a5dc163180d719c
+  referencedSymbolsHash: sha256:376f40c1b3487e605dbd234157c5343b3a090123c192a92a314a34fbb6157015
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.PlanCommit
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Commits.cs
+  role: guard
+  claims:
+  - doc_cas_mismatch_no_write
+  - stale_writer_rejected
+  assumptions:
+  - expected-revision-cas-precedes-any-write
+  normalizedSignatureHash: sha256:308ab075fd8be6eeb781c3ae611572b42463f80288d01d2a66169ae9afd15202
+  normalizedBodyHash: sha256:9464dfb66042f9c35cae53b6018a20e2791876c4397962e0bb2c63a84e6f1186
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.TrySlice
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: guard
+  claims:
+  - slice_safe_bounds
+  - old_check_accepts_overflow
+  - overflow_rejected
+  assumptions:
+  - source-span-arithmetic-wraps-in-int32
+  - length-checked-against-text-length-minus-start
+  normalizedSignatureHash: sha256:e73e006c8ca249175747bfc6bc4652704f9d4f6a3fe397532086159d7afd22e9
+  normalizedBodyHash: sha256:8c5b71c3f0b662fd776e8a1bb9ca87eeaeffa3e457e42c3dfd8d87fc8d4eef55
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.SourceFailure
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: guard
+  claims:
+  - slice_safe_bounds
+  - overflow_rejected
+  assumptions:
+  - source-revision-and-block-must-exist
+  - quote-hash-compared-against-immutable-revision
+  normalizedSignatureHash: sha256:8913414c89f4d73e69ea66342085d34b1cfe4e974d1c5c12fefed4fd7f9d34e2
+  normalizedBodyHash: sha256:44bcdc431f9a370c19964efa00e363e3619da6a00a38887970bf187c732dbeb8
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Core.NovelBaselineDependency
+  pathHint: src/Longe.Novel.Core/NovelCommit.cs
+  role: schema
+  claims:
+  - pointer_change_rejects_dependent_generation
+  - ordinary_save_ignores_baseline_pointer
+  assumptions:
+  - only-generation-commands-declare-baseline-dependencies
+  normalizedSignatureHash: sha256:93aabfb4cc35c52c1171b81ec6d113b252fdc9b0f7feefdd978688b9fb16d5d2
+  normalizedBodyHash: sha256:ff684ac55c9871e08052fadf318d04c635ec5303086412f57f84595aec3d260f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

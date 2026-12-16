@@ -1,0 +1,97 @@
+model: Evolution/EgressRedirect.lean
+reviewedAt: fd24cc228e3c38bc589ccf838c63869737ac076f
+anchors:
+- symbol: Longe.Http.HttpEgressClientFactory.ScopedEgressHandler.CrossOriginHeaderAllowList
+  pathHint: src/Longe.Http/HttpEgressClientFactory.cs
+  role: guard
+  claims:
+  - old_rule_keeps_non_denied_header_on_cross_origin
+  - cross_origin_header_is_allow_listed
+  - non_allow_listed_header_is_dropped_on_cross_origin
+  - same_origin_keeps_every_present_header
+  - rules_diverge_on_headers_outside_both_lists
+  assumptions:
+  - header-set-modelled-as-boolean-presence-per-hop
+  - allowed-and-denied-lists-are-the-only-header-classification
+  normalizedSignatureHash: sha256:5dc00a3d04f9036fab2640d569be3982c1da8fad0c33764107f3d7ba2ab19558
+  normalizedBodyHash: sha256:1e4865a7c6f9d259f396e96408f14f6664ab5ff37bc856a08d97cc6d8dea1603
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Http.HttpEgressClientFactory.ScopedEgressHandler.CloneForRedirect
+  pathHint: src/Longe.Http/HttpEgressClientFactory.cs
+  role: guard
+  claims:
+  - cross_origin_header_is_allow_listed
+  - same_origin_keeps_every_present_header
+  assumptions:
+  - host-header-never-copied-and-excluded-from-model
+  - uri-origin-equality-only-checks-scheme-host-port
+  normalizedSignatureHash: sha256:6ad6361253adba685653d976de644e80359fed36434a06ab4f74c0bf904ec42b
+  normalizedBodyHash: sha256:efc1a62abd0b7651ba3bbaf2d27b23a59bb52d05da96b96068df1d82bd9e6163
+  referencedSymbolsHash: sha256:b6b1c60b867d13bfcabe36b15e1404d55fe8f243a0aa3aeb0545820c3b0309f1
+  disposition: mapped
+- symbol: Longe.Http.HttpEgressClientFactory.ScopedEgressHandler.SendAsync(HttpRequestMessage, CancellationToken)
+  pathHint: src/Longe.Http/HttpEgressClientFactory.cs
+  role: transition
+  claims:
+  - ungranted_hop_never_advances_either_mode
+  - noFollow_emits_first_granted_hop
+  - noFollow_sends_at_most_one_hop
+  - noFollow_sends_no_second_hop
+  - follow_emits_granted_hop
+  - mkHop_cross_origin_headers_are_allow_listed
+  - mkHop_marks_cross_origin
+  assumptions:
+  - allow-predicate-is-evaluated-before-every-hop-emission
+  - redirect-hop-limit-and-3xx-status-classification-are-not-modelled
+  normalizedSignatureHash: sha256:78bdd740ff1eff72ceedb6100b1bb525349e8eef49aaacb6dd47c7ceaaf3f20a
+  normalizedBodyHash: sha256:061c5db8bc368234d17021ab68cae550451517401aa70273506b880392e2b474
+  referencedSymbolsHash: sha256:aca219c09f3c16b72f4a07e624acde7cdb49323d4a64a0e29e3f534c5774875a
+  disposition: mapped
+- symbol: Longe.Http.HttpEgressClientFactory.CreateScopedClient(HttpEgressChannel, Func<Uri, bool>, bool)
+  pathHint: src/Longe.Http/HttpEgressClientFactory.cs
+  role: transition
+  claims:
+  - noFollow_sends_at_most_one_hop
+  assumptions:
+  - follow-redirects-flag-is-carried-verbatim-into-the-handler
+  normalizedSignatureHash: sha256:956bb9c964a899158a58291d25a8fca4d21dfb3ee9b990eda73235ff30d4d696
+  normalizedBodyHash: sha256:12e37486529a9537896fb7ec3d057688708be36b299870d21ae9b2546ce17d3d
+  referencedSymbolsHash: sha256:c90f45f474d97404bd27cc442adc6ae24348e33bebaf6ce048aade3cbde48c09
+  disposition: mapped
+- symbol: Longe.Http.IHttpEgressClientFactory.CreateScopedClient(HttpEgressChannel, Func<Uri, bool>, bool)
+  pathHint: src/Longe.Http/HttpEgressPolicy.cs
+  role: guard
+  claims:
+  - noFollow_sends_at_most_one_hop
+  assumptions:
+  - default-interface-body-fails-closed-instead-of-degrading-to-follow
+  normalizedSignatureHash: sha256:e597ee1fa76b9ec945260bba30a5a5886980f6010244d8db306fbc11f672f4e0
+  normalizedBodyHash: sha256:4e86b2aed91a41c1f4e4a0eb91148fa7a70cfaac0b309a2f085f53fd237c1bbd
+  referencedSymbolsHash: sha256:c1cf00e9b90264021984aaca4f53c4ce67f4ab03050fb3c88d065f6d4b186ec7
+  disposition: mapped
+- symbol: Longe.Evolution.IPluginCapabilityScope.Http(bool)
+  pathHint: src/Longe.Evolution/CapabilityTypes.cs
+  role: guard
+  claims:
+  - noFollow_sends_no_second_hop
+  assumptions:
+  - default-interface-body-fails-closed-instead-of-degrading-to-follow
+  - plugin-allow-predicate-is-exact-origin-see-egress-origin-grant
+  normalizedSignatureHash: sha256:bfc925574e64912cb8aef38fe95f6d36b4a09a8ca61e94ec388ecd28957007a0
+  normalizedBodyHash: sha256:e25b91d0b17e305d00eaef683e7246794f9bc85ab82d1ca47fbfeccddceb7415
+  referencedSymbolsHash: sha256:89e439eff5d6031430582dd91d3255bc32f270a971a24c5f1bca69f31877c710
+  disposition: mapped
+- symbol: Longe.Evolution.Local.PluginCapabilitiesFacade.Scope.Http(bool)
+  pathHint: src/Longe.Evolution.Local/PluginCapabilitiesFacade.cs
+  role: transition
+  claims:
+  - noFollow_sends_at_most_one_hop
+  - noFollow_sends_no_second_hop
+  assumptions:
+  - builtin-artifacts-use-a-non-redirecting-client-and-package-artifacts-use-the-scoped-form
+  - plugin-allow-predicate-is-exact-origin-see-egress-origin-grant
+  normalizedSignatureHash: sha256:72203477687b72f0e98609046fdf845c28719776470e766c2e8e6b50e28bad86
+  normalizedBodyHash: sha256:4c1fa60f532341f2a6bb72265b0036ad7da6f4e833f88db5b1804a768b99ff93
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

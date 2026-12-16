@@ -1,0 +1,66 @@
+model: LocalStorage/AtomicPublish.lean
+reviewedAt: f01234a5d5f0e44aa38699e1ceeac1123c1d001c
+anchors:
+- symbol: Longe.LocalStorage.AtomicFile.TryPublishNewFile(string, LocalPathIdentity, string, AtomicFileTestHooks, AtomicFilePublicationCapture?, bool)
+  pathHint: src/Longe.LocalStorage/AtomicFile.cs
+  role: transition
+  claims:
+  - rollback_exchange_normal
+  - rollback_exchange_preserves_winner
+  assumptions:
+  - no-replace-move-and-post-publish-identity-verification
+  normalizedSignatureHash: sha256:c5c08497d1e3621a92c7c7e060575ab73a06adb99ccd054e43886ae48e08f029
+  normalizedBodyHash: sha256:11250a8e4bc76ca978162079684b717948da42ed9c4824308a177f32d14617a1
+  referencedSymbolsHash: sha256:e444d33dc8f34261013deda91ac98b6039a8fc31d8828b32b71fd0a96ec9308d
+  disposition: mapped
+- symbol: Longe.LocalStorage.AtomicFile.ReplaceExisting
+  pathHint: src/Longe.LocalStorage/AtomicFile.cs
+  role: transition
+  claims:
+  - exchange_puts_old_target_at_staging
+  - exchange_involutive
+  assumptions:
+  - posix-exchange-or-windows-replace-swaps-staging-and-target
+  normalizedSignatureHash: sha256:e65c936bec5114c90fec7f14964bd4e02e65ddaa7a0138509bc711a6f414d733
+  normalizedBodyHash: sha256:746e380c3fe2a8382edddbb6dc76322689fd405e777d7826f980557a3b76240a
+  referencedSymbolsHash: sha256:84f839721fe7c6df374a79a24eb3dea13c3d6e504dd289398f3bedf765e2c4f8
+  disposition: mapped
+- symbol: Longe.LocalStorage.AtomicFile.RollBackReplacement
+  pathHint: src/Longe.LocalStorage/AtomicFile.cs
+  role: transition
+  claims:
+  - rollback_exchange_evicts_winner_pre_fix
+  - rollback_exchange_normal
+  - rollback_exchange_preserves_winner
+  assumptions:
+  - rollback-verifies-target-still-matches-published-before-restoring-displaced
+  normalizedSignatureHash: sha256:5161921c7b134b6399dcb88478ca439e0d0bb0d7e9e2aa81b6181b5d62ab2d39
+  normalizedBodyHash: sha256:aefe7f8376f34498911dcf62b4dbd671e03a15d3245f413d5c19cb826e8accb0
+  referencedSymbolsHash: sha256:2ed7ecaac90a4a3a49c73a63dbf840a02ea6c3f84662e2ee5069ec3be945ef5f
+  disposition: mapped
+- symbol: Longe.LocalStorage.AtomicFile.RestoreDisplacedTarget
+  pathHint: src/Longe.LocalStorage/AtomicFile.cs
+  role: transition
+  claims:
+  - rollback_exchange_normal
+  - rollback_exchange_preserves_winner
+  assumptions:
+  - displaced-entry-restored-only-when-target-was-not-replaced-by-third-party
+  normalizedSignatureHash: sha256:269d6db5085ca03e3123b3c1d9f507f769498a2dc8d6a11561de4f6091368d78
+  normalizedBodyHash: sha256:12f9bf1435a8d84be1472eeaac8be5f0041559a9f9a04496d942fab7ac6745dd
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.LocalStorage.WindowsPathSecurity.OpenEntryForRename(SafeFileHandle, string, string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: guard
+  claims:
+  - old_fixture_assumption_displacement_possible_everywhere
+  - fixed_fixture_is_platform_exact
+  assumptions:
+  - win32-rename-requires-file-share-delete-on-every-open-handle
+  - macos-quarantine-has-no-entry-handle
+  - aftermove-hook-runs-outside-the-guard-region
+  normalizedSignatureHash: sha256:ca8431e1088a4ae9fccda43a556b9608a2c4d6501379fcf263796989415dd28d
+  normalizedBodyHash: sha256:1d0d071e26ac2c9b8a1254f9c5935c80e8b33397328f13e6d5bdd00f54eb78f6
+  referencedSymbolsHash: sha256:5fb049f133accd66bfce235fda3663f752e630efd5bbf16bea5a9296cd2208cf
+  disposition: mapped

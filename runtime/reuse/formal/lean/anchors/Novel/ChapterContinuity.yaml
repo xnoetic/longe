@@ -1,0 +1,69 @@
+model: Novel/ChapterContinuity.lean
+reviewedAt: 52fe010ccbfb966244fffbdf226662d284210944
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.DeriveSceneNodeId
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: transition
+  claims:
+  - legacy_misses_earlier_bodies
+  - legacy_leaks_future_body
+  - fixed_sees_earlier_bodies
+  - fixed_hides_future_body
+  - fixed_rejects_other_chapter_on_positional_fallback
+  - fixed_uses_own_node
+  - fixed_boundary_is_previous_node
+  - fixed_sees_all_earlier_chapters
+  - fixed_hides_later_chapters
+  - legacy_leaks_through_unbound_position
+  - fixed_rejects_mostly_bound_positional_fallback
+  - sample5none_hides_future_body
+  assumptions:
+  - the structure is modelled as the bound chapter number per reading position; a synthetic node id that is not in the snapshot is none
+  - chapter nodes appear in reading order with non-decreasing bound chapter numbers (Monotone)
+  - the manuscript node of a chapter is the first position bound to that chapter (NodeOf FirstOrDefault)
+  - the positional fallback uses the N-th chapter node only when the first N chapter nodes are all unbound; otherwise the boundary is the synthetic id (not in the structure)
+  - story bodies are included for the drafting purpose iff the boundary position is inside the structure and the chapter position is at or before it
+  normalizedSignatureHash: sha256:9b50f41cff4b2a1d6ded622f3994e96130db9af0f0aa0d62f7d38fae047f18ba
+  normalizedBodyHash: sha256:27f278beac8b94d88e5364c91ad8fac9f5ff25bad072898c36b6e679c9db7a9e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.CompilePackAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: guard
+  claims:
+  - explicit_scene_boundary_wins
+  assumptions:
+  - an explicit batch SceneNodeId takes precedence over the chapter-derived boundary (batch.SceneNodeId ?? DeriveSceneNodeId)
+  normalizedSignatureHash: sha256:3fcdef1a3e531abdc92f132c14745ac4b4f012efe568332522ccd5c440e3dd6a
+  normalizedBodyHash: sha256:599c5b0b6f64a2193faa555fc7a548bfcf1076a3d242fee5d21f9bb9103b7f6d
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.ChapterPositioning
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: schema
+  claims:
+  - positioning_distinguishes_chapters
+  - first_chapter_has_no_continuation
+  - later_chapter_continues_previous
+  assumptions:
+  - the positioning paragraph is a function of the chapter number only (this chapter plus the continuation chapter)
+  - the outline block ids referenced by the paragraph follow the production rules (trial-ch1 seed and chK-plan per chapter)
+  normalizedSignatureHash: sha256:9018b9c57da1753ad3517bb63ea917bf7db8ede00e2680c3f22da17397323fdc
+  normalizedBodyHash: sha256:3bf91c7adfb048c4ae1ffc88ceaf881d315417203f769fe6e573b850c2ea5742
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.NovelContextCompiler.CompileAsync
+  pathHint: extensions/longe-plugin-novel-context/NovelContextCompiler.cs
+  role: schema
+  claims:
+  - header_block_injective
+  - legacy_header_collides
+  - legacy_header_block_ids_differ
+  - fixed_header_distinguishes_blocks
+  assumptions:
+  - the setting header is the tuple (document id, revision, block id, future-plan flag); rendering it as text only adds fixed prefixes/suffixes
+  - story excerpt inclusion keeps the Context.lean storyExcerptAllowed rule (boundary known, position known, at or before the boundary)
+  normalizedSignatureHash: sha256:74d4ffeaed0197e19956f08e0331ea077fe00989ed3f73257b04b83d59c3d2aa
+  normalizedBodyHash: sha256:f17f148edbf9d430a35feeb290c8612fab7a6c5a1de3d8fbef0666a24d66c2de
+  referencedSymbolsHash: sha256:8ee74f5889a95d9d5cb3f130d24118998d1398d9d0fb80db74788453f525ec12
+  disposition: mapped

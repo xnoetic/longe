@@ -1,0 +1,87 @@
+model: Jobs/SubprocessFence.lean
+reviewedAt: 0ccb917e58e1b5d6f5d529fca9f046553721c1ef
+anchors:
+- symbol: Longe.Subprocess.Local.LocalSubprocessRuntime.LocalHandle.Terminate
+  pathHint: src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs
+  role: transition
+  claims:
+  - late_terminate_does_not_signal
+  - terminateHandle_idempotent
+  - settleDrainsOnTerminate_idempotent
+  assumptions:
+  - terminate-fenced-after-handle-closing
+  - escalation-claimed-before-drain-settlement
+  normalizedSignatureHash: sha256:c5fe02a5743f31813bac2e9894b2bac5791a69b675cbfea4d9674dd6770ed9e3
+  normalizedBodyHash: sha256:2892e4f0d504040d35534fc77db5862ffec877aafb103872b16513506d55e1ca
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Subprocess.Local.LocalSubprocessRuntime.LocalHandle.SettleDrainsAsync
+  pathHint: src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs
+  role: transition
+  claims:
+  - settleDrains_delivers_pending_tail
+  - settleDrainsOnTerminate_stops_the_pump
+  assumptions:
+  - drains-cancelled-only-after-escalation-fault-or-join-budget
+  - pending-tail-delivered-before-ownership-release
+  normalizedSignatureHash: sha256:758bf946df447f9f5740bef4af06061b6e00c98ba8a2d7e270575cec05dac96c
+  normalizedBodyHash: sha256:cfc52302ba738bc0bb486387462358401ef0375369744bc5ebb71ff4020037d1
+  referencedSymbolsHash: sha256:d23eaf26c6b64a3182c525d8df1af572f86d29fdebde50907df708396984fbf2
+  disposition: mapped
+- symbol: Longe.Subprocess.Local.LocalSubprocessRuntime.LocalHandle.DriveAsync
+  pathHint: src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs
+  role: transition
+  claims:
+  - settleDrains_delivers_pending_tail
+  - computeReadSlice_in_bounds
+  assumptions:
+  - drain-pumps-published-for-termination-settlement
+  normalizedSignatureHash: sha256:001029105e26ece9a488d5d0c02edd975d290c06f447a41127c6503a1200370c
+  normalizedBodyHash: sha256:1610d486f58d25e97a40eb16ef1bb01383d7cbd5dba61b4572181000be7d61d6
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Subprocess.Local.LocalSubprocessRuntime.LocalHandle.EscalateAsync
+  pathHint: src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs
+  role: transition
+  claims:
+  - terminateHandle_idempotent
+  assumptions:
+  - single-escalation-per-handle-lifetime
+  normalizedSignatureHash: sha256:34d0d1be876544c7ae560139617a7e9d0a21a16d7b5fb3fe5a3fb087c72d1c8d
+  normalizedBodyHash: sha256:58138a9977d95ec118a9b3f7dbd6abf49ca78e2d25a17b122e8c70f143d23208
+  referencedSymbolsHash: sha256:b67f0d1667661b2221c5757a6aca1135c131ddc870c52a98151cbf1e2b1e2b71
+  disposition: mapped
+- symbol: Longe.Subprocess.Local.DesktopLoginShellEnvironment.PosixSpawnProbe.Dispose
+  pathHint: src/Longe.Subprocess.Local/DesktopLoginShellEnvironment.cs
+  role: transition
+  claims:
+  - disposeProbe_always_closes_fd_and_reaps
+  assumptions:
+  - dispose-closes-read-fd-and-reaps-child
+  normalizedSignatureHash: sha256:4a41ca7b131dfdd1657118b1f74de50033d5109f48140b4bf72ffe440f504fb2
+  normalizedBodyHash: sha256:7554e71051c7f8e93b1fe1f32ce184c6425c77686177dcfcac3720d9ade2c9a4
+  referencedSymbolsHash: sha256:1af5d0d8802908e3059c5890a4876d1580375cd465f0419d632e36ecd1be6b6f
+  disposition: mapped
+- symbol: Longe.Subprocess.Local.OutputCollector.ReadFrom
+  pathHint: src/Longe.Subprocess.Local/OutputCollector.cs
+  role: guard
+  claims:
+  - computeReadSlice_clamps_past_end
+  - computeReadSlice_in_bounds
+  assumptions:
+  - cursor-clamped-to-retained-window
+  normalizedSignatureHash: sha256:bd741c19d9922cd8607401c6633f607e110f1b3af522a8952f5aad28f2849e1a
+  normalizedBodyHash: sha256:bd84a10db850bcfc58eabafe1d953b79f6a860ceba5f563d95c3a573ab3302c4
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Subprocess.Local.OutputCollector.TrimLeadingContinuationBytes
+  pathHint: src/Longe.Subprocess.Local/OutputCollector.cs
+  role: transition
+  claims:
+  - computeReadSlice_in_bounds
+  assumptions:
+  - retained-start-not-past-total
+  normalizedSignatureHash: sha256:d6769d3cc8bb8b60b88e96f2e8024bea2bd8ebe5d79ac083beb37ebc1f15a2de
+  normalizedBodyHash: sha256:ed2964c833b4e3604182273df8e0ff90329f6745d3a028f355810ce8749bab0e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

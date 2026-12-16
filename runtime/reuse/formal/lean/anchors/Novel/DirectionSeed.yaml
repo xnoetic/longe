@@ -1,0 +1,58 @@
+model: Novel/DirectionSeed.lean
+reviewedAt: 1c371b738f19b05bcfb882652afd70374ab71e39
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelProtagonistName
+  pathHint: src/Longe.Novel.Production.Local/NovelProtagonistName.cs
+  role: guard
+  claims:
+  - mapName_not_base
+  - rewrite_no_base_name
+  - rewrite_keeps_literals
+  - rewrite_maps_base_to_adopted
+  - rewrite_single_protagonist_consistent
+  - rewrite_same_name_identity
+  assumptions:
+  - the chapter seed is modelled as a list of segments; a name segment is one occurrence of a character name and literal segments are chapter events that must not be rewritten
+  - name extraction is modelled as Option String (failure = none); the separator table, the eight-character limit and the digit rejection live in C#
+  - the ordinal string replacement is modelled as an if on the name segment; the known approximation (a base name that also occurs inside another character's name is replaced too) is out of scope
+  normalizedSignatureHash: sha256:0ca8dcfe69c989ed7c6cd11ee2a286b3e1fea8c6b9ff0d0bd662efda8557fcfe
+  normalizedBodyHash: sha256:f200ec440c4e1f1b839805eb8d8037f6b9e0ceb4f5309ce1245a04e8bc8544a4
+  referencedSymbolsHash: sha256:ff6f10a365d1b7ea3c0d39da90c93bcde58a8b2d6d8bca560630d4652bd3c7ca
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelPlanningService.DecideDirectionAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelPlanningService.cs
+  role: transition
+  claims:
+  - legacy_mixed_seed_knows_only_base_name
+  - before_core_promise_keeps_base_name
+  - before_and_fixed_promise_agree_outside_rename
+  - fixed_mixed_seed_follows_adopted_protagonist
+  - fixed_mixed_removes_base_name
+  - fixed_mixed_records_pending_decision
+  - fixed_extraction_failure_keeps_seed
+  - fixed_same_name_keeps_seed
+  - fixed_nonmixed_unchanged
+  - fixed_mixed_core_promise_follows_adopted_protagonist
+  - fixed_mixed_core_promise_removes_base_name
+  - fixed_mixed_core_promise_maps_base_to_adopted
+  - fixed_mixed_core_promise_keeps_literals
+  - fixed_role_word_extraction_keeps_promise
+  - fixed_promise_renamed_of_guard
+  - fixed_promise_kept_of_no_guard
+  - guard_implies_promise_mem
+  - fixed_same_name_keeps_promise
+  - fixed_extraction_failure_keeps_promise
+  assumptions:
+  - mixed means the concept resolved from protagonistFrom is not the base concept; only then is the seed name rewritten and the PendingDecision clause written
+  - the pre-fix rule (origin/main 918b4bae9) copies baseConcept.FirstThreeChapters verbatim for every selection and never records a pending decision, so the legacy counterexample is the real pre-fix behaviour
+  - pendingDecision membership is the only clause information modelled; the rendered Markdown, clause ids and origins are covered by the C# unit tests
+  - the desire/gap of the protagonist sheet follows the adopted protagonist concept when mixed (also stated in the pending decision clause); non-mixed output is byte-identical to the pre-fix renderer
+  - the contract core promise (clause-core-promise) is modelled as the same segment sequence as the chapter seed; the rename is only applied when the guard holds (see the next assumption), while same name / extraction failure / guard-false / non-mixed leave it verbatim
+  - the promise rename guard is shouldRenamePromise, meaning the base concept's own chapter seed uses that token as a name AND the promise text contains it; this mirrors the C# seedUsesName and Contains checks, which keep a mis-extracted role word (for example the profession word at the head of a protagonist description) out of a hard constraint
+  - the C# extra guard that drops the rename when the adopted name still contains the base name (ordinally) is a textual approximation and is not modelled, because the model treats a name segment as an atomic occurrence
+  - the pre-fix rule of the 1125 issue is origin/main 6fc80a122 (after the 1119 fix), where the seed is rewritten but the core promise is copied verbatim from the base concept, which is proven by before_core_promise_keeps_base_name
+  - the note text appended to the pending decision clause (it states that the core promise got the same rename) and the rendered contract markdown are covered by the C# unit tests, not modelled
+  normalizedSignatureHash: sha256:1d12e3e0fe8a958722f54071f51e92ade757d463d1e20349ea354046ea7af3e4
+  normalizedBodyHash: sha256:803a2f89beb45e937586c205f8d9096e7dc95ccd8e355d6d7b83b8903cd3fd53
+  referencedSymbolsHash: sha256:19a0aaa1520f60b598f6571255c5e8e95f00d00c01bbbe7bffbea4694db07e8a
+  disposition: mapped

@@ -1,0 +1,36 @@
+model: Novel/ReviewQuoteLocation.lean
+reviewedAt: 3ec9090d3464b99e3c2113bef1848b39146d0792
+anchors:
+- symbol: Longe.Novel.Review.Local.NovelReviewService.TryLocateQuote
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: guard
+  claims:
+  - locate_exact_same_span
+  - locate_slice_matches
+  - locate_none_of_not_infix
+  - locate_bounds
+  - locate_length_pos
+  - locate_complete
+  - legacy_rejects_cross_paragraph
+  - cross_paragraph_span
+  - cross_paragraph_slice
+  assumptions:
+  - locate returns the interval (start, length) following the C# branch order (empty quote, exact ordinal hit, whitespace-insensitive hit via the h-th and h+n-1-th non-space character indices, otherwise none)
+  - whitespace-insensitive location only widens the whitespace spelling; the non-whitespace content must still match (the located slice squeezes to squeeze quote)
+  - the interval slice reliability is proven for arbitrary text and quote (slice_matches / locate_slice_matches), so the slice that QuoteHash hashes is the located original span
+  - completeness (locate_complete) covers the regression this fix targets, for arbitrary text and quote whose squeezed quote occurs in squeezed text
+  normalizedSignatureHash: sha256:42db1382d5584327c458edc97b0c1940ed0a22932e36856f6549be760b4689ab
+  normalizedBodyHash: sha256:9c8fabfc2d41c63bdfa54decf19b38359b8e87179b66caa843579dcd81a84e31
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelReviewService.ValidateFinding
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: guard
+  claims: []
+  assumptions:
+  - a located quote records Span from locate and the hash of that original slice, not the hash of the model quote
+  - rejection still uses invalid-evidence:quote-mismatch when the squeezed quote is not an infix of the squeezed text
+  normalizedSignatureHash: sha256:7ed53a98dab8720c4de20c994d44e08a2adb70d92eb9a54aecf3fd52375ee120
+  normalizedBodyHash: sha256:eb25962634244a122ea31e1ea985ee224333332ec7303c64fad2f5fa62d62f33
+  referencedSymbolsHash: sha256:42440dcc3cde9c71833cffaf883eb0b181ffe97007d29444e4bde4f83e7bf4fc
+  disposition: mapped

@@ -1,0 +1,8 @@
+# Finding: 插件产品目录在 umask 0002 下未按 owner-only 创建（#997）
+
+- **状态：** 已修复
+- **根因：** PluginSdk、CapabilityScanner、NuGetPackageSource 与 PluginScaffold 使用默认 Directory.CreateDirectory 创建随后交给 Longe.LocalStorage 校验的目录。调用方 umask 0002 时这些目录可能为 0775，路径链检查因此 fail closed。
+- **修复：** 所有受 LocalStorage 保护的插件项目根、本机指针、模板目录、扫描暂存、NuGet 解包目录和脚手架输出目录统一经 OwnerOnlyPath.EnsureDirectory 创建或收紧；用户自己的插件项目目录也按 owner-only 处理。
+- **C# 锚点：** src/Longe.PluginPackages/PluginSdk.cs（WriteLocalPointersAsync、InstantiateTemplateAsync）、CapabilityScanner.ScanAsync、NuGetPackageSource.ResolveAsync/ExtractEntries、PluginScaffold.CreateAsync/WriteFileAsync；以及排查收敛的 src/Longe.PluginMarket.Local/Project/PluginProjectService.cs、src/Longe.PluginMarket.Local/Project/PluginArchiveExtractor.cs、src/Longe.PluginMarket.Tools/PluginProjectLifecycleService.cs（AllocateBuildDirectory）、src/Longe.Evolution.Local/EvolutionController.cs、src/Longe.Cli.Commands/WebHostRunner.cs、extensions/longe-plugin-durable-tasks/DurableTasksPlugin.cs。
+- **模型证据：** formal/lean/LongeFormal/LocalStorage/OwnerOnly.lean 中的 `issue997_pre_fix_nested_product_dir_under_umask_0002_rejected`（及 `issue963_pre_fix_default_mkdir_under_umask_0002_rejected`）重现默认 0777 创建在 umask 0002 下得到 0775 并被拒绝；`issue997_post_fix_nested_product_dir_ensure_0700_ok`、`issue963_post_fix_explicit_0700_under_umask_0002_ok` 与 `umaskResult_0700_stableDirAuthority_ok` 证明显式 0700 创建与归一在同一 umask 下通过 `isPrivate` 与目录链权限判定。本修复的每个调用点均改为该 owner-only 创建路径。
+- **验证：** `(umask 0002; dotnet test tests/Longe.PluginPackages.Tests)` 475/475 全绿，以及 `Longe.PluginMarket.Tests`、`Longe.DurableTasks.Tests` 在 `umask 0002` 下全绿。

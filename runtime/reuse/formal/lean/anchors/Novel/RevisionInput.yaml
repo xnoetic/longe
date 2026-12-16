@@ -1,0 +1,116 @@
+model: Novel/RevisionInput.lean
+reviewedAt: 06a816dfa0abe690ba171f31e9ff5d24bb13ab62
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.RequiresRevision
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: guard
+  claims:
+  - not_open_is_not_required
+  - resolved_never_required
+  assumptions:
+  - requires-revision-depends-only-on-kind-severity-status
+  normalizedSignatureHash: sha256:7e02ed5b9f5b1515c915754d46be5d1aa7ebcfe11700b9a5e22660e16001f9fb
+  normalizedBodyHash: sha256:17b1e4c47a4c3aed5a9b3aee4ef07b67a7f4c419a92ce95adf15ab3cff18bcbc
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.RunReviewCoreAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: transition
+  claims:
+  - required_implies_needsRevision
+  - needsRevision_implies_required_nonempty
+  assumptions:
+  - needs-revision-is-report-findings-any-requires-revision
+  - progress-record-carries-the-report-id-of-the-same-report
+  normalizedSignatureHash: sha256:a8e51b8c7684135f935311950cd85ad324f327f94645c2fd6826d9176d82b42a
+  normalizedBodyHash: sha256:166e2612849bef3bf7a2869ec3f4b5a5764ae45fa1bc62007d88587cee5069d6
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.RunReviseGateAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: transition
+  claims:
+  - before_drops_the_findings
+  - before_input_has_no_findings
+  - previous_step_zero
+  - previous_step_succ
+  - call_implies_required_nonempty
+  - missing_report_id_skips
+  - service_unavailable_skips
+  - unreadable_report_skips
+  - mismatched_report_skips
+  - empty_required_skips
+  - sample_before_drops_required
+  - sample_requires_revision
+  assumptions:
+  - report-content-is-immutable-between-reads
+  - skip-path-records-the-gap-on-both-revise-and-recheck-progress-records
+  - retry-confirmed-unbilled-reuses-the-same-verdict
+  normalizedSignatureHash: sha256:eebbaabb5c7aa58f46caace4202b34d033b2bd187be244d281637fb578e15e6b
+  normalizedBodyHash: sha256:403ed5cbbc123e26751e2f4e5473373622de670bbadbf6a9c2f3c0c1fbfc6978
+  referencedSymbolsHash: sha256:47eb5d509e78f77510e119c538a186b8b5fca3e10fbffd01ecf08349b54871cb
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.LoadRevisionBriefingAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: transition
+  claims:
+  - resolve_required_complete
+  - resolve_required_nonempty
+  - resolve_deterministic
+  - reference_excludes_required
+  assumptions:
+  - gap-branch-order-matches-the-source
+  - mismatch-means-book-branch-scanned-unscanned
+  - empty-required-is-a-gap-not-a-pass
+  - retry-path-calls-the-same-loader
+  normalizedSignatureHash: sha256:e3d8b193beafb47c2700ed64f85d68b6765e527a166af91fca85f44b8e267788
+  normalizedBodyHash: sha256:5632e7b0961902d504da7c260c511e350606ebe448dea2f586ffca5a1b72ef40
+  referencedSymbolsHash: sha256:601464c3fdecf85f86465862b235ae6512e10771562c119156fb67a5c20f20d2
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.BuildRevisionFindingsSectionAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: transition
+  claims: []
+  assumptions:
+  - findings-section-lists-briefing-required-then-briefing-reference-in-order
+  - prompt-text-is-not-modelled
+  normalizedSignatureHash: sha256:bd707c3ac24a7ee561a5417768c7d54463e94a73faa4825a84950e65ea486e98
+  normalizedBodyHash: sha256:9a4ea4178ba8a75fe1ffb27b6de4292944bcf66031478353a71e00ecd48ecec0
+  referencedSymbolsHash: sha256:c5a10b2dd577ff0e442608a0a5a472a9f1bca0a74f694dc26c733d89b9e83485
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.DescribeEvidenceAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: schema
+  claims: []
+  assumptions:
+  - quote-is-sliced-from-the-evidence-revision-not-head
+  - unresolvable-quote-degrades-to-block-id-without-inventing-text
+  - rendering-only-no-state-semantics
+  normalizedSignatureHash: sha256:336af4c1c266d568bcbae1206b596e075177515c15b7c70d8e6e78cc99e7c13f
+  normalizedBodyHash: sha256:c42743156e1e0437b5d0af85c9802bde735e39a8ad8b799db6d8285526abbbf0
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.BuildStepPrompt
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: schema
+  claims: []
+  assumptions:
+  - prompt-text-is-not-modelled
+  - revise-system-prompt-is-controlled-revision
+  - draft-and-revise-share-prose-style-guidance
+  normalizedSignatureHash: sha256:3a81b7a231a431ee8e480b813d7ec6603eb88bbd192c0031770dc382f5086dea
+  normalizedBodyHash: sha256:a549e988c395a9f0c95a7a3dab33d753c94c9e29451e702b6400e7da7f969697
+  referencedSymbolsHash: sha256:80e82e43b6298adac484a6d76213198c5dbd7b6fadbf989600a9c9974e38ade1
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Review.Local.NovelReviewService.ValidateFinding
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: guard
+  claims: []
+  assumptions:
+  - quote-is-located-with-contains-before-the-span-is-recorded
+  - span-uses-indexof-and-quote-hash-uses-the-same-utf8-sha256-as-novelfileformat-hashtext
+  - intake-validation-semantics-unchanged
+  normalizedSignatureHash: sha256:7ed53a98dab8720c4de20c994d44e08a2adb70d92eb9a54aecf3fd52375ee120
+  normalizedBodyHash: sha256:eb25962634244a122ea31e1ea985ee224333332ec7303c64fad2f5fa62d62f33
+  referencedSymbolsHash: sha256:42440dcc3cde9c71833cffaf883eb0b181ffe97007d29444e4bde4f83e7bf4fc
+  disposition: out-of-scope-with-assumption

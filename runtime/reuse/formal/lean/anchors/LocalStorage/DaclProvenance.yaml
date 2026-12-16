@@ -1,0 +1,83 @@
+model: LocalStorage/DaclProvenance.lean
+reviewedAt: 78e7442e9fdb73099fb89c9623323cc171a4e757
+anchors:
+- symbol: Longe.LocalStorage.WindowsPathSecurity.NormalizeDaclProvenance(string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: transition
+  claims:
+  - normalizeDacl_preserves_evalBit
+  - evalBit_foldAdjacentPlain
+  - evalBit_adjacent_plain_idempotent
+  - negative_non_adjacent_duplicates_not_folded
+  assumptions:
+  - windows-dacl-provenance-stripping-and-adjacent-identical-ace-folding
+  normalizedSignatureHash: sha256:ee7630e733df0c2396dcedc7cb01ca634d693cff8690ccf5be1da57c9467a676
+  normalizedBodyHash: sha256:b6c1cdbf6bb7c4a2ef181d4199d79fcf0112a28cd4a3cb61f686fd270c9a2c91
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.LocalStorage.WindowsPathSecurity.HaveEquivalentPermissions(string?, string?)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: guard
+  claims:
+  - equivalentDacl_preserves_authorization
+  - new_rules_accept_probe
+  - old_rules_reject_probe
+  - negative_rights_change_rejected
+  - negative_order_change_rejected
+  - negative_protection_change_rejected
+  - negative_flags_change_rejected
+  - negative_payload_change_rejected
+  assumptions:
+  - equivalent-permissions-preserve-access-check-authorization
+  normalizedSignatureHash: sha256:fb9bde0b9801ac648f066a09b42ed501b15e5e05053da8d84e904f0703b26b21
+  normalizedBodyHash: sha256:8d280c5d25b7fcf068783ff1bf7355c007440d30030c53be1904ded09f791123
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.LocalStorage.WindowsPathSecurity.NormalizeAce(string, int, int)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: transition
+  claims:
+  - evalBit_map_stripInherited
+  assumptions:
+  - strip-inherited-provenance-and-preserve-opaque-flags-and-payload
+  normalizedSignatureHash: sha256:d55cc430c4d40584eef2f7491b80b3de1139ebdac810e7a9d6a6a9bc6235cc23
+  normalizedBodyHash: sha256:784d15d0c3fc2c5e18d1e167460d11a17e57116ba0dca6e38822d26db5d11f7a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.LocalStorage.WindowsPathSecurity.IsStandardPlainAce(string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: guard
+  claims:
+  - evalBit_adjacent_plain_idempotent
+  - negative_audit_aces_not_folded
+  - negative_payload_aces_not_folded
+  assumptions:
+  - plain-ace-predicate-identifies-only-standard-allow-and-deny
+  normalizedSignatureHash: sha256:8f098a6a88903884f8bec1ba3d188c98d69c26f434c5337e94b99e4d9479457a
+  normalizedBodyHash: sha256:663147df3cd78d201e1b4c97089537555988ce3a32acb7023c8f8c4956fec415
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.LocalStorage.AtomicFile.WriteAsync(string, Func<FileStream, CancellationToken, ValueTask>, AtomicFilePermissions, AtomicFileTargetExpectation, AtomicFilePublicationCapture?, AtomicFileTestHooks?, CancellationToken)
+  pathHint: src/Longe.LocalStorage/AtomicFile.cs
+  role: guard
+  claims:
+  - equivalentDacl_preserves_authorization
+  assumptions:
+  - atomic-replace-preserves-existing-target-permissions
+  - atomic-replace-lifecycle-and-publication-modeled-in-atomic-publish
+  normalizedSignatureHash: sha256:7f2b6d2e3f936a680e08a849caaad6bd7d535897eca398b91ff27a2929c7217f
+  normalizedBodyHash: sha256:317e6ae47c06d40c93c3435b50957c6aeb55256159beb119552f4f8c82f28c88
+  referencedSymbolsHash: sha256:09043ab206508f8bdb85d56fd42ea085676a80495d1ca482d82ebf0ad48994bf
+  disposition: mapped
+- symbol: Longe.LocalStorage.Tests.WindowsDaclProvenanceTests.Probe_case_reproducing_windows_replace_file_duplicate_aces_is_accepted
+  pathHint: tests/Longe.LocalStorage.Tests/WindowsDaclProvenanceTests.cs
+  role: evidence
+  claims:
+  - new_rules_accept_probe
+  - probe_authorizations_identical
+  assumptions:
+  - windows-replace-file-duplicate-aces-are-equivalent
+  normalizedSignatureHash: sha256:34a4a987f1ca23023b9bb190c13c847a384cd822fc814e3faa5b37543988b7b3
+  normalizedBodyHash: sha256:df083352357f914b5cb88573b3b0b0a3b49089cc92d9274917e4c7a73ee3f671
+  referencedSymbolsHash: sha256:f0149807e83076785fb49ad48271cf0f1d3782d8ca8360394b41907acfd3252f
+  disposition: mapped

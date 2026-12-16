@@ -1,0 +1,60 @@
+model: DurableTasks/ScanCoalescing.lean
+reviewedAt: fec1e9b5c2370747cea49a2909aab169d4462457
+anchors:
+- symbol: LongePlugins.DurableTasks.ReadCoalescer.ReadAsync
+  pathHint: extensions/longe-plugin-durable-tasks/ReadCoalescer.cs
+  role: guard
+  claims:
+  - assigned_round_starts_after_arrival
+  - overlapping_batch_shares_next_round
+  - join_running_misses_prior_write
+  assumptions:
+  - round-reads-after-start
+  normalizedSignatureHash: sha256:9a8696fa586b5190185b94580e5d8e1514caee2c51651a0e7487286e1801cc1b
+  normalizedBodyHash: sha256:ddd5f5e87c22e9f5024bc2e36576959edfe5ebd5b58afaec8d1a7815e1014804
+  referencedSymbolsHash: sha256:dc5f40a2d0342ab25f487f1ae3c5c66587d23005e071b5fb15e5eb7fadfa4067
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.ReadCoalescer.RunAsync
+  pathHint: extensions/longe-plugin-durable-tasks/ReadCoalescer.cs
+  role: transition
+  claims:
+  - overlapping_batch_shares_next_round
+  assumptions:
+  - next-round-starts-after-running-ends
+  normalizedSignatureHash: sha256:31216d230101e20ebd3475e618e1378e45d2d60f87665c5ff348d73eac1cbb5a
+  normalizedBodyHash: sha256:4034716f2d326463beeb269f614ed0dd253999de65d54ece9dc22a7b331687bc
+  referencedSymbolsHash: sha256:dc5f40a2d0342ab25f487f1ae3c5c66587d23005e071b5fb15e5eb7fadfa4067
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.ReadAllAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: transition
+  claims:
+  - prior_write_visible
+  assumptions:
+  - round-reads-after-start
+  normalizedSignatureHash: sha256:23d37e25dc2291ae70973d859173cab9a5e69be1803793abac860938eb554849
+  normalizedBodyHash: sha256:6424fa20a472bf536d0e9ed9b7d37642635352e16e77ad5bd4a1937274eadb63
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.ReadAllTombstonesAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: transition
+  claims:
+  - prior_write_visible
+  assumptions:
+  - round-reads-after-start
+  normalizedSignatureHash: sha256:073ed1181d9b0e0930b46bb5435b2b910065e2c537552ccd3ca961b107c52dee
+  normalizedBodyHash: sha256:f8b7310b65fa7f3901869d1b453f00be178742ec6cff9adcf4b10de305931a34
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.ReadForWaitAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: transition
+  claims:
+  - prior_write_visible
+  assumptions:
+  - round-reads-after-start
+  normalizedSignatureHash: sha256:f42f9f26ef9dd17da3ce394af10f90ccd019e6f872306df87155842dea73aca5
+  normalizedBodyHash: sha256:d154c7205d54a3733e6593042e677abf19ce76faaba1980c4d8674534f01a3a3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

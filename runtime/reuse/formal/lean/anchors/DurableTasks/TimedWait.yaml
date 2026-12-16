@@ -1,0 +1,76 @@
+model: DurableTasks/TimedWait.lean
+reviewedAt: 4447c5a31641b4e2c1d7128531f2956d79b5a95d
+anchors:
+- symbol: LongePlugins.DurableTasks.DurableTaskRunContext.CommitSleepAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskRunContext.cs
+  role: transition
+  claims:
+  - commitSleep_keeps_count
+  - commitSleep_clears_claim
+  - commitSleep_writes_wakeAt
+  - legacyRound_returned_dropped
+  - fixedRound_persists_returned
+  - legacyRound_persisted_unchanged
+  - legacyRound_wakeAt_persisted
+  - legacyRound_wakeAt_present
+  - legacyFlights_persisted
+  assumptions:
+  - sleep-merge-wakeat-into-round-start-checkpoint
+  normalizedSignatureHash: sha256:f9f462663129b8efcecca051b15b21b96760a799f7aad089e911a37d93f96c77
+  normalizedBodyHash: sha256:ed1afdc338bbb425207027518606a7ebf5b6fd0021eaec401a24023d63ce4b0c
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskRunContext.CommitAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskRunContext.cs
+  role: guard
+  claims:
+  - commitReturn_fenced
+  - commitReturn_commits
+  - fixedRound_persists_returned
+  - fixedRound_wakeAt_persisted
+  - fixedFlights_succ_count
+  assumptions:
+  - claim-generation-fence-before-cas-write
+  normalizedSignatureHash: sha256:2fdef4b5bcdd62cc5fdcc65fbb5ff61616b4f531faf2d5122a5284632ba73419
+  normalizedBodyHash: sha256:678c2041186035b765a173ff134dd6859c590bc82664b8394d85854dbfb3512f
+  referencedSymbolsHash: sha256:3a4e221f735a2c6ba4bdf1a318fefeaabcb92f04dd19083acd964a8f0cda00e3
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskRunContext.ApplyWaiting
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskRunContext.cs
+  role: guard
+  claims:
+  - fixedRound_wakeAt_present
+  - legacyRound_wakeAt_present
+  assumptions:
+  - waiting-time-checkpoint-requires-wakeat-basis
+  normalizedSignatureHash: sha256:56c702d63b73b9f44388bcdceb21b5b2b254817d48b2f0c84f5f7d7c52a24f0b
+  normalizedBodyHash: sha256:9a68c5fda2fc2df09cde0fa7400d3ec53f55b7b79d5cd9efcab259ce10ddd95b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskTransitions.EnterWaiting
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskEngine.cs
+  role: transition
+  claims:
+  - commitSleep_clears_claim
+  - legacyRound_returned_dropped
+  - legacyFlights_persisted
+  assumptions:
+  - entering-waiting-releases-claim
+  normalizedSignatureHash: sha256:157d20447af6d5675a0d7332f928c0eee6ffff4e33bee36423a8bab9e6f4767c
+  normalizedBodyHash: sha256:56a362be3cb6c2c678b7df3698a793baf47b369333d6c22072150389b44a671e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.RunFlightAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: guard
+  claims:
+  - fixedFlights_succ_count
+  - commitReturn_fenced
+  - legacyFlights_persisted
+  assumptions:
+  - flight-abandons-round-when-claim-generation-changes
+  - reclaim-on-flight-start-and-fence-stale-generation
+  normalizedSignatureHash: sha256:e2309d97bcb269f4f6cbabff6ee736746c820baec53379ab6dac733abe2c98f5
+  normalizedBodyHash: sha256:a44ee0a0a65e07539c31ec444c4833c8e13fc703493ab6c42a80fa5dde6101fb
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

@@ -1,0 +1,67 @@
+model: DurableTasks/LeaseSignal.lean
+reviewedAt: ec76781e64d509f5d8c5f1bc28e081bd2f0155ad
+anchors:
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.TryAcquireLease
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: transition
+  claims:
+  - legacy_reports_a_successful_acquisition_as_an_error
+  - legacy_adds_one_error_per_acquisition
+  - acquisition_raises_no_error
+  - healthy_single_owner_start_is_error_free
+  - errors_count_only_passive_reports
+  assumptions:
+  - one-acquisition-attempt-either-opens-the-exclusive-lease-or-finds-it-held-by-another-owner
+  - an-untrusted-lease-path-throws-and-fails-closed-outside-this-model
+  normalizedSignatureHash: sha256:57c7aeca64b9b4bb107eac405378a40e90777666a010bf4e1e2bd891075c974e
+  normalizedBodyHash: sha256:64e7b31012ae2fa5dc38448cb90ea435ce9af631632e6cfeacecf2beea2bf792
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.ReportPassive
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: transition
+  claims:
+  - contention_reporting_is_unchanged
+  - errors_count_only_passive_reports
+  assumptions:
+  - the-passive-round-counter-is-abstracted-to-whether-this-round-is-due-to-report
+  normalizedSignatureHash: sha256:e4772bf88ed70efdf7bb7defdab39d7ddf8e6b963112fcb706a846851bb4008a
+  normalizedBodyHash: sha256:617ffaca68fb54ca50ee125d3690114c87e0461828364dd4e2ff6a2a553cc8fb
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.EmitEvent
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: schema
+  claims:
+  - acquisition_raises_no_error
+  assumptions:
+  - a-contained-domain-event-carries-no-payload-and-is-not-observed-on-the-error-channel
+  normalizedSignatureHash: sha256:88a04e2d136e56e669b6c9cd65f4c1f6a02ff6d9501d39298393a677046eb0a0
+  normalizedBodyHash: sha256:89436475e22b2681e01995a7604715ccfb77cfcd27ac45a7bc1ef3ef1c6c051e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.EmitDiagnostic
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: schema
+  claims:
+  - legacy_reports_a_successful_acquisition_as_an_error
+  - errors_count_only_passive_reports
+  assumptions:
+  - every-diagnostic-is-one-labelled-notification-on-the-internal-error-channel-and-now-requires-a-real-failure
+  normalizedSignatureHash: sha256:2d2904bf405cc1ec0056556437af5890dcbb6bac500f4efefe958d31e90cf715
+  normalizedBodyHash: sha256:742b02d357589c694523e0fae31fe2fc83e13c81791c2093eb68fbd7bbadc71b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Sensors.ExpeditionSensorsPlugin.Apply
+  pathHint: src/Longe.Expedition.Sensors/ExpeditionSensorsPlugin.cs
+  role: guard
+  claims:
+  - every_acquisition_triggers_exactly_one_reconcile
+  - reconcile_count_is_the_same_under_both_rules
+  assumptions:
+  - the-sensors-plugin-reconciles-once-per-lease-acquired-notification-on-either-channel
+  - contained-emission-async-listeners-and-the-reconcile-gate-are-abstracted-away
+  normalizedSignatureHash: sha256:af6be6ec36aab0c66eaf2649ca8e2d545dc902d5c9d6c349ddc77e6cf9bb9b81
+  normalizedBodyHash: sha256:149b8b7b89ae692984a58d5f9115244969a3777751a34c102193ec437e50aa14
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
