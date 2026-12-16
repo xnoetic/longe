@@ -29,6 +29,7 @@
 | Skill 中 ScopedSkillRuntimeCatalog 的两条判定和撤销反例 | R-13 随附技能目录 | 已沿用，其余部件归入「不能」 |
 | Storage、Storage.Json、Protocols、DurableTasks，以及 longe-plugin-durable-tasks 的引擎、调度器和存储 | M5、M6 的底层 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | ExternalAgents、agent-codex、agent-claude、agent-acp，Subprocess(.Local)、Http、Sandbox、Fs、Shell，以及作为编译依赖整包迁入的 Core.Contracts | M5 本机执行者 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。会话描述与审批桥仍说旧契约 |
+| 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles，bazi-chart、bazi-analysis、ziwei-chart 的计算服务 | M6 命理 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 
 ### 还要搬
 
@@ -41,7 +42,7 @@
 | 写作：Novel.Core、Novel.Context、Novel.Production(.Local)、Novel.Review(.Local)、Novel.Export(.Local)、Novel.Tools、Novel.Web，对应的 novel 插件，client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 领域实现与测试。client-mode-writing 只取视图，不取模式注册 |
 | 会议：Meeting.Contracts、longe-plugin-meeting、meeting-web、client-meeting | M6 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权 |
 | 远征：Expedition.Definitions、Expedition.Logbook、Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M6 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
-| 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles、metaphysics-web、bazi-chart、bazi-analysis、ziwei-chart、四个 client-expedition-metaphysics-* | M6 | 同上 | 计算、保存档案和请求外部解释分开授权 |
+| 命理：metaphysics-web、四个 client-expedition-metaphysics-*；八字、紫微的 Agent 工具与模型解释 | M6 | 同上 | 计算、保存档案和请求外部解释分开授权。工具与解释要经应用契约重新暴露，不走旧工具注册表和旧模型客户端 |
 
 M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。Novel、Expedition 的旧 Lean 模型只作建模参考，新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
 

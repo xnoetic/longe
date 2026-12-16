@@ -48,6 +48,24 @@
         "LongeExternalAgentProvidersTests.RealClaudeRuntimeTests.Real_model_reuses_turns_and_resumes_its_native_session",
         "LongeExternalAgentProvidersTests.RealCodexRuntimeTests.Real_model_reuses_turns_and_resumes_its_native_thread"
       ]
+    },
+    "metaphysics": {
+      "title": "M6 命理的计算、历法与私密档案",
+      "milestone": "M6",
+      "projects": [
+        "Longe.Core.Session",
+        "Longe.Metaphysics.Contracts",
+        "longe-plugin-metaphysics-calendar",
+        "longe-plugin-metaphysics-profiles",
+        "longe-plugin-bazi-chart",
+        "longe-plugin-bazi-analysis",
+        "longe-plugin-ziwei-chart"
+      ],
+      "tests": {
+        "Longe.Metaphysics.Contracts.Tests": 5,
+        "Longe.Metaphysics.Calendar.Tests": 13,
+        "Longe.Metaphysics.Tests": 12
+      }
     }
   },
   "files": {
@@ -64,7 +82,7 @@
     "Directory.Packages.props": {
       "upstream": "b946b7cc1887f8139b995abea018eeca597e0df8d05603b24023f7e186a001ea",
       "reason": "只保留本批用到的包，版本与旧仓一致",
-      "local": "a42dccf23e9e68ace48fdba387fa1459ae3e7e0b3356bfdf87fbe05f728aad4e"
+      "local": "5bee8314e019bea62d5a8c69dfb6f7b31eb9dab2f65dcd8b6dff130d7e893045"
     },
     "LICENSE": {
       "upstream": "95032b3ec930331e608032e31f62e2d7728dd56e8a772b5140bd40219bf60398"
@@ -147,6 +165,47 @@
     "extensions/longe-plugin-agent-codex/longe-plugin.json": {
       "upstream": "39561d218cb5ba9783f7c8d08126d6b25567a19f44dac97a1e4e103ac6ddbe59"
     },
+    "extensions/longe-plugin-bazi-analysis/BaziAnalysisPlugin.cs": {
+      "upstream": "251b8d7926cb4c29b820ea7c280098e35108d24dd73dbebfc690fb58e3b6d480"
+    },
+    "extensions/longe-plugin-bazi-analysis/BaziAnalysisService.cs": {
+      "upstream": "b57891323fdd1020b4a9b657507c2bbbf704371032ce6b74249e3adebb3afedb"
+    },
+    "extensions/longe-plugin-bazi-analysis/ExplanationService.cs": {
+      "upstream": "e1a6f45372a05b8f80457524a5b409dd1a9e1477df5c319f84544164f4d652f7"
+    },
+    "extensions/longe-plugin-bazi-analysis/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-bazi-analysis/longe-plugin-bazi-analysis.csproj": {
+      "upstream": "cd1ffe3aa076028b62deb4bdab1bcb30a399576ae0c904df506cc9d7caad1539",
+      "reason": "去掉 Core.Tools 与旧模型客户端 Longe.Llm 的引用和工具基类链接；工具插件与模型解释适配器未迁",
+      "local": "75503e25e6248127fbbfcbce7a1046375737b95330b94f7f510d15b9fb886a82"
+    },
+    "extensions/longe-plugin-bazi-analysis/longe-plugin.json": {
+      "upstream": "6f4b9998499eaa5283be1aaf24a6788d214bef7776fa5e91926e23742d454529",
+      "reason": "目录只保留确定性分析服务，删去未迁入的工具插件和模型解释适配器条目",
+      "local": "78d15cfc533976204cd0c7116f64d99acee0dae110ac71491acf731b51d6ab62"
+    },
+    "extensions/longe-plugin-bazi-chart/BaziChartPlugin.cs": {
+      "upstream": "433f4b85b0dd7a71cba5bb46175cc3902fe1007008c9229a5e246eb355fd1a71"
+    },
+    "extensions/longe-plugin-bazi-chart/BaziChartService.cs": {
+      "upstream": "999ebb5c259fe931875f2eefb759f47d79449195a748e553241cffe700226a81"
+    },
+    "extensions/longe-plugin-bazi-chart/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-bazi-chart/longe-plugin-bazi-chart.csproj": {
+      "upstream": "8bd9faaa381405bdc890a35cb9c8d64ff5a5993d06216cba4a68f57fda0cc54a",
+      "reason": "去掉旧 Agent 工具框架 Core.Tools 的引用和共享的工具基类链接；工具插件未迁",
+      "local": "75503e25e6248127fbbfcbce7a1046375737b95330b94f7f510d15b9fb886a82"
+    },
+    "extensions/longe-plugin-bazi-chart/longe-plugin.json": {
+      "upstream": "7be9934a82b7071b48b6bc950e0b111ce5f387ed81023b8bb051b26a58af7c87",
+      "reason": "目录只保留计算服务，删去未迁入的 Agent 工具插件条目",
+      "local": "976667473dc73ee8b94893e71bcf36774c89ff8dd03b5aa75c755c5251402e08"
+    },
     "extensions/longe-plugin-durable-tasks/DurableTaskEngine.cs": {
       "upstream": "241e0b2b3f5a29f4b2a7aa5702bf4354753ece70da138921f9b8344656208674"
     },
@@ -186,6 +245,55 @@
       "upstream": "755e9fd3586302447a758fdddeb973fb02062479d4811cea58aff830b3a60e95",
       "reason": "去掉 Boot、Session.Persistence、WebServer、Web.ClientModules 引用和内嵌 Web 资源；InternalsVisibleTo 改为本批测试工程",
       "local": "5cee199708c201da78a5520a78802a4745618389bb5ab1921fa0923b865dd010"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/CalendarService.cs": {
+      "upstream": "145f3d9ff5752a097b23f5b4ec8659d35fee171cf10dc5a8996c189390b879e8"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/MetaphysicsCalendarPlugin.cs": {
+      "upstream": "a7c2a5375905fce72866b2a80a369abed2178dd6336b0cd3da2a50c45b632981"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/longe-plugin-metaphysics-calendar.csproj": {
+      "upstream": "71b5dce400e5cc2067b16e1e41bc177f7bcc8085c61e4116fab57cd05972b404"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/longe-plugin.json": {
+      "upstream": "cda31cf9e1d3c7e8cc949d4094fa9308cb656e1938923a249821591e11791591"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/MetaphysicsProfileStore.cs": {
+      "upstream": "796e93e83d1e2a2ed9979e7d0b38e583d4dc3ecd9702aaa7f1cbc74734fe8273"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/MetaphysicsProfilesPlugin.cs": {
+      "upstream": "c314498c58092b6e5fdfeab277da698f1acf23be075ab789accb307b78dfeed5"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/longe-plugin-metaphysics-profiles.csproj": {
+      "upstream": "73c2de76ea323502638c3dc7027e0c881f2ef3994a04586a6f2f461acf514508"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/longe-plugin.json": {
+      "upstream": "8dedfc0b7711e79e92ed520e332febd09d0edda968aadf0457ad598a32343d29"
+    },
+    "extensions/longe-plugin-ziwei-chart/ZiweiChartPlugin.cs": {
+      "upstream": "5d4412a6117c5e69c82b9a2690f714085f5a72fcf8940e449f9564c38eda76af"
+    },
+    "extensions/longe-plugin-ziwei-chart/ZiweiChartService.cs": {
+      "upstream": "9fc3dcc9f6181fbef0145faab3d1b3de3d15679397b69f42fbbf273be2839134"
+    },
+    "extensions/longe-plugin-ziwei-chart/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-ziwei-chart/longe-plugin-ziwei-chart.csproj": {
+      "upstream": "cd672427f509af70817742c2896e6974106ff1f07140bc1c8cc13c82b4e9c9a2",
+      "reason": "去掉旧 Agent 工具框架 Core.Tools 的引用和共享的工具基类链接；工具插件未迁",
+      "local": "75503e25e6248127fbbfcbce7a1046375737b95330b94f7f510d15b9fb886a82"
+    },
+    "extensions/longe-plugin-ziwei-chart/longe-plugin.json": {
+      "upstream": "71548f7e2625870b262b46183f4ccf72c9d2086b09e911630f463ec1f556f2f6",
+      "reason": "目录只保留计算服务，删去未迁入的 Agent 工具插件条目",
+      "local": "41566ff44deb2dd8e92837bb71ef6fec72a10f7b65bdb59144d67f8d1a47b834"
     },
     "src/Longe.Core.Contracts/AgentDefaultModel.cs": {
       "upstream": "4c43bbdcb28a0adc832c999cf9ee0da4ab12eff96915a770c29b0abaa7d332bc"
@@ -481,6 +589,27 @@
     "src/Longe.Core.Contracts/Utf16JsonString.cs": {
       "upstream": "d073cdb3fcf8503b614f3bfa12936b89fa426278cb4ce6494617e3a25eb3c299"
     },
+    "src/Longe.Core.Session/InMemorySession.cs": {
+      "upstream": "79ae1539661a8df2b72d9493fff26836f5a71397161a0018e9edd90eb470f923"
+    },
+    "src/Longe.Core.Session/InMemorySessionFactory.cs": {
+      "upstream": "4b519f9fd9fc93592043118b22cf96fbc14606ec2edbdc8633a4d41e142fb2a6"
+    },
+    "src/Longe.Core.Session/InMemorySessionPlugin.cs": {
+      "upstream": "efb9bb5925c2a3d77b48bfb2e366dc754e1ceaa8999d8b0cf3baba60fe51cf07"
+    },
+    "src/Longe.Core.Session/Longe.Core.Session.csproj": {
+      "upstream": "00b682549f376b38de3f8570b22ac19dd260455c1fe7a1254f4ecb55a035d7af"
+    },
+    "src/Longe.Core.Session/SessionConfig.cs": {
+      "upstream": "290cda3613c17441fc321484e7d9a0b3e4a70f64e3096793f93af03a6096b0cf"
+    },
+    "src/Longe.Core.Session/SessionEnclosure.cs": {
+      "upstream": "797a3d6d4c2d2c027590ecccaeb9d9c8ac0891eefcda450f5d932bd441855eda"
+    },
+    "src/Longe.Core.Session/SessionEventLog.cs": {
+      "upstream": "a67fd92c876fa3440fb0d2585ac3b9977a670797ba3ef7cb8368f93f87cc2422"
+    },
     "src/Longe.DurableTasks/DurableTaskErrors.cs": {
       "upstream": "3bbd88f984b3c867ef6b4cce4f2ff7fbc8fc2f6bfb76141d96a6c7fe2958615a"
     },
@@ -546,6 +675,21 @@
     },
     "src/Longe.Http/WebFetchTransport.cs": {
       "upstream": "9578b1ba13cc9235f50cf29011362aabf0531d329be2ebb58e8e85bc5665038f"
+    },
+    "src/Longe.Metaphysics.Contracts/BirthProfile.cs": {
+      "upstream": "35aac92d289f658b72b07dde75cdbd1c8d2e46c979d454aa80a0440551b8ae96"
+    },
+    "src/Longe.Metaphysics.Contracts/Longe.Metaphysics.Contracts.csproj": {
+      "upstream": "3472fccce5613343d3b55f6c2bbc48cbfd3de01f9cf32fd8607b8ac3a7e26395"
+    },
+    "src/Longe.Metaphysics.Contracts/MetaphysicsJsonContext.cs": {
+      "upstream": "cb8908fb6a76b90865189c064568d2355b3f5e58d4e8a00f8baec6a6120a026b"
+    },
+    "src/Longe.Metaphysics.Contracts/Results.cs": {
+      "upstream": "d6f30f74ec1b742f617c8ff6fc4a351e0ec06a157400a314e35464df1673e334"
+    },
+    "src/Longe.Metaphysics.Contracts/Services.cs": {
+      "upstream": "3e6a8c35341d84725ec999e0289dabe1b04f68bab6e3443b46365ccffbc569b6"
     },
     "src/Longe.Protocols/BoundedLineReader.cs": {
       "upstream": "ade32481deace8fb3576fb6995d23839c43daa132a9c34819945585d32d93fe3"
@@ -783,6 +927,31 @@
     "tests/Longe.Http.Tests/Longe.Http.Tests.csproj": {
       "upstream": "0d41cd58e6fde29310ee9558e5b5085c666c958a46a45ca395dd703ba7defe9c"
     },
+    "tests/Longe.Metaphysics.Calendar.Tests/CalendarVectors.cs": {
+      "upstream": "425956b2651da47a520526c4eea8e96ff98bda2e4758ae1f46f708bedf4ea7cf"
+    },
+    "tests/Longe.Metaphysics.Calendar.Tests/Longe.Metaphysics.Calendar.Tests.csproj": {
+      "upstream": "b1bd6908c749ab0db83ffbebff9b9856c1cbf0b88ab922965e6af59f6e55921b"
+    },
+    "tests/Longe.Metaphysics.Contracts.Tests/ContractTests.cs": {
+      "upstream": "6488c651fc819d3bf2b39276b31d293f777d6724bafcf8909590c125dd90b5db"
+    },
+    "tests/Longe.Metaphysics.Contracts.Tests/Longe.Metaphysics.Contracts.Tests.csproj": {
+      "upstream": "f634237adee2ea42096685a338ebfaf2cd0fcfcd75e5df8191ae5d40afb912f4"
+    },
+    "tests/Longe.Metaphysics.Tests/DeterministicVectors.cs": {
+      "upstream": "4a7260e65abae254604d9cc106b9f68e2536c13e53636c3ab43ebd4777211199"
+    },
+    "tests/Longe.Metaphysics.Tests/Longe.Metaphysics.Tests.csproj": {
+      "upstream": "aafa956ea4ff28962ef29b1694d5b0e8bad800fbd3169bb4fcabac84bfae5f95",
+      "reason": "去掉 Core.Tools 与 Longe.Llm 引用",
+      "local": "187a2d3b27ff97f04300ed99cddb9b94a371a869c0d2773d75fd90077cc127f9"
+    },
+    "tests/Longe.Metaphysics.Tests/MetaphysicsInfrastructureTests.cs": {
+      "upstream": "fc8a3d4431f05189b303bc4605be50ea6f5026315e3184e03ce7327efc2c3bda",
+      "reason": "删去走旧 Agent 工具注册表的那一条测试及其调用辅助；档案作用域、容量与到期、会话结束清理三条保留原样",
+      "local": "417c57d2b9d3e433f4fefe1518151ff5efb337c577c8d95eef819f859d286917"
+    },
     "tests/Longe.Protocols.Tests/BoundedLineReaderTests.cs": {
       "upstream": "9e3d8b15caeaeb763f49427bb7edba6d8804b99a1637117d798f2f35ae2a2b92"
     },
@@ -831,7 +1000,7 @@
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "27ce7e083bbe3721a31ff9e1b8b6a9352cea666114ffdd4b23c010401eefd227",
+      "sha256": "8b150beaa2535e5bbadb40f762289650ff0655372cba6b1ad7b4058203dd5928",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {
