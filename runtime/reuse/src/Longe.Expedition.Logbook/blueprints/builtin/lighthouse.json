@@ -1,0 +1,44 @@
+{
+  "schema": "longe.expedition.blueprint/v1",
+  "id": "longe.builtin.lighthouse",
+  "kind": "building",
+  "name": "海岸灯塔",
+  "parts": [
+    { "part": "floor/stone", "x": 0, "y": 0, "w": 2, "h": 4 },
+    { "part": "wall/plaster", "x": 0, "y": 1, "w": 2, "h": 2 },
+    { "part": "roof/shingle-blue", "x": 0, "y": 0, "w": 2, "h": 1 },
+    { "part": "light/lamp", "x": 0, "y": 0, "w": 1, "h": 1 },
+    { "part": "light/candle", "x": 1, "y": 3, "w": 1, "h": 1 }
+  ],
+  "pixel": {
+    "w": 6,
+    "h": 6,
+    "rows": [
+      "..KK..",
+      ".KyyK.",
+      ".K1yK.",
+      ".KwwK.",
+      ".KssK.",
+      "..KK.."
+    ]
+  },
+  "placement": {
+    "anchor": "south-gate",
+    "w": 2,
+    "h": 4
+  },
+  "fields": [
+    {
+      "key": "latency",
+      "jsonPath": "$.latencyMs",
+      "component": "sparkline",
+      "label": "航标延迟",
+      "unit": "ms",
+      "order": 0
+    }
+  ],
+  "rules": [
+    { "kind": "tool-family", "value": "webFetch" },
+    { "kind": "tool-family", "value": "webSearch" }
+  ]
+}

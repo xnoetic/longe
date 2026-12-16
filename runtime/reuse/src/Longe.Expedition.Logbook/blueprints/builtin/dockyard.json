@@ -1,0 +1,33 @@
+{
+  "schema": "longe.expedition.blueprint/v1",
+  "id": "longe.builtin.dockyard",
+  "kind": "building",
+  "name": "船坞补给站",
+  "parts": [
+    { "part": "floor/deck", "x": 0, "y": 0, "w": 4, "h": 3 },
+    { "part": "wall/plank", "x": 0, "y": 0, "w": 3, "h": 2 },
+    { "part": "roof/plank", "x": 0, "y": 0, "w": 3, "h": 1 },
+    { "part": "prop/barrel", "x": 3, "y": 1, "w": 1, "h": 1 },
+    { "part": "prop/crate", "x": 3, "y": 2, "w": 1, "h": 1 },
+    { "part": "light/lantern", "x": 0, "y": 2, "w": 1, "h": 1 }
+  ],
+  "placement": {
+    "anchor": "camp-edge",
+    "w": 4,
+    "h": 3
+  },
+  "fields": [
+    {
+      "key": "artifacts",
+      "jsonPath": "$.artifacts",
+      "component": "number",
+      "label": "补给箱数",
+      "unit": "箱",
+      "order": 0
+    }
+  ],
+  "rules": [
+    { "kind": "tool-family", "value": "commands" },
+    { "kind": "tool-family", "value": "code" }
+  ]
+}

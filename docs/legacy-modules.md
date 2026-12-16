@@ -33,6 +33,7 @@
 | 会议：Meeting.Contracts，longe-plugin-meeting 的投影折叠与状态插件 | M6 会议 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm 的三个类型（不含凭据描述） | M6 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 开放分发 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入宿主的单一写入者 |
+| 远征：Expedition.Definitions，Expedition.Logbook 的蓝图校验、内建模板、营地存储与奖章目录 | M6 远征 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。迁入的部分不读会话 |
 | 上面各批对应的旧 Lean 模型 40 个（持久任务、子进程、执行者协议、出站重定向、清单准入、会议、写作）及 M1 LocalStorage 的 5 个，共 45 个，连同锚点与缺陷记录 | M1、M4 至 M6 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考 |
 
 ### 还要搬
@@ -45,10 +46,10 @@
 | longe-plugin-external-agents 的 CLI 通用适配、执行者注册表和审批桥 | M5 | 构建顺序、同上第 5 步、D-40 | 绑定旧 Agent 会话与审批服务，要按新工作台的执行者接口重接后再迁。「每个提供方自动成为子 Agent」不随之搬 |
 | 写作：Novel.Tools、Novel.Web、novel-web、client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 工具要经应用契约重新暴露；client-mode-writing 只取视图，不取模式注册 |
 | 会议：会议主持的七个工具、meeting-web、client-meeting | M6 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权。工具要经应用契约重新暴露 |
-| 远征：Expedition.Definitions、Expedition.Logbook、Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M6 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
+| 远征：Expedition.Logbook 的账本服务与插件、会话事件摄取、月报与交叉统计、蓝图提交工具和插件目录适配器，Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M6 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
 | 命理：metaphysics-web、四个 client-expedition-metaphysics-*；八字、紫微的 Agent 工具与模型解释 | M6 | 同上 | 计算、保存档案和请求外部解释分开授权。工具与解释要经应用契约重新暴露，不走旧工具注册表和旧模型客户端 |
 
-M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。旧 Lean 模型只作建模参考：随代码迁入的 45 个（含写作 26 个）在 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型) 构建并审计公理，不算任何场景的形式化验收；Expedition 的旧模型随远征批次再议。新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
+M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。已迁入的远征两个工程按同样口径展开，只另需 Core.Contracts、Storage、LocalStorage 和 Cordis 四个工程。旧 Lean 模型只作建模参考：随代码迁入的 45 个（含写作 26 个）在 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型) 构建并审计公理，不算任何场景的形式化验收；Expedition 的旧模型随远征批次再议。新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
 
 ## 最好搬
 

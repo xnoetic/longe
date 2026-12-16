@@ -1,0 +1,32 @@
+{
+  "schema": "longe.expedition.blueprint/v1",
+  "id": "longe.builtin.trial-ground",
+  "kind": "building",
+  "name": "试炼演武场",
+  "parts": [
+    { "part": "floor/dirt", "x": 0, "y": 0, "w": 4, "h": 3 },
+    { "part": "prop/fence", "x": 0, "y": 0, "w": 4, "h": 1 },
+    { "part": "prop/scarecrow", "x": 1, "y": 1, "w": 1, "h": 1 },
+    { "part": "prop/crate", "x": 3, "y": 1, "w": 1, "h": 1 },
+    { "part": "light/lamp", "x": 0, "y": 2, "w": 1, "h": 1 }
+  ],
+  "placement": {
+    "anchor": "yard-side",
+    "w": 4,
+    "h": 3
+  },
+  "fields": [
+    {
+      "key": "passed",
+      "jsonPath": "$.passed",
+      "component": "number",
+      "label": "通过用例",
+      "unit": "个",
+      "order": 0
+    }
+  ],
+  "rules": [
+    { "kind": "tool-family", "value": "commands" },
+    { "kind": "tool-family", "value": "code" }
+  ]
+}
