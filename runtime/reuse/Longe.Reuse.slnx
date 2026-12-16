@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/cordis/">
+    <Project Path="../cordis/src/Cordis/Cordis.csproj" />
+    <Project Path="../cordis/src/Longe.LocalStorage/Longe.LocalStorage.csproj" />
+  </Folder>
+  <Project Path="extensions/longe-plugin-durable-tasks/longe-plugin-durable-tasks.csproj" />
+  <Project Path="src/Longe.Core.Contracts/Longe.Core.Contracts.csproj" />
+  <Project Path="src/Longe.DurableTasks/Longe.DurableTasks.csproj" />
+  <Project Path="src/Longe.Protocols/Longe.Protocols.csproj" />
+  <Project Path="src/Longe.Storage.Json/Longe.Storage.Json.csproj" />
+  <Project Path="src/Longe.Storage/Longe.Storage.csproj" />
+  <Project Path="tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj" />
+  <Project Path="tests/Longe.Protocols.Tests/Longe.Protocols.Tests.csproj" />
+  <Project Path="tests/Longe.Storage.Json.Tests/Longe.Storage.Json.Tests.csproj" />
+  <Project Path="tests/Longe.Storage.Tests/Longe.Storage.Tests.csproj" />
+</Solution>

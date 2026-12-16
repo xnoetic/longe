@@ -1,0 +1,221 @@
+{
+  "repository": "xnoetic/longe-legacy",
+  "commit": "7d9f6a6c78c72ac2d0db4843995c2861809e18a4",
+  "batches": {
+    "foundation": {
+      "title": "底层存储、协议帧与持久任务",
+      "milestone": "M5、M6",
+      "projects": [
+        "Longe.Core.Contracts",
+        "Longe.Storage",
+        "Longe.Storage.Json",
+        "Longe.Protocols",
+        "Longe.DurableTasks",
+        "longe-plugin-durable-tasks"
+      ],
+      "tests": {
+        "Longe.Storage.Tests": 34,
+        "Longe.Storage.Json.Tests": 46,
+        "Longe.Protocols.Tests": 8,
+        "Longe.DurableTasks.Tests": 49
+      }
+    }
+  },
+  "files": {
+    "Directory.Build.props": {
+      "upstream": "be88d211ae4666f427ad745d1e94f85b8508b1fed7cac2d84439c1270a20a568",
+      "reason": "只保留警告即错误与许可声明，去掉旧桌面入口的产物名分流；新增 LongeCordisRoot 指向 runtime/cordis",
+      "local": "199cad257cc14efbb753f61aee8d1247b20b39366288c19760c588365aca81e3"
+    },
+    "Directory.Build.targets": {
+      "upstream": "1147f4ae90939cde11084c4cd845e8120ad7fe98ed7737cddfa6f0fdc1996edb",
+      "reason": "保留文档注释强制与包身份写入；测试辅助只留本批用到的三组并改取 runtime/cordis/tests/TestSupport；新增目标把指向 Cordis、LocalStorage 的旧相对引用改指 runtime/cordis，工程文件不改",
+      "local": "13156ca81d12a1096bd2402ba2dd316b6605e36b5fb0e5ceadfc16b72ef0eae1"
+    },
+    "Directory.Packages.props": {
+      "upstream": "b946b7cc1887f8139b995abea018eeca597e0df8d05603b24023f7e186a001ea",
+      "reason": "只保留本批用到的包，版本与旧仓一致",
+      "local": "a42dccf23e9e68ace48fdba387fa1459ae3e7e0b3356bfdf87fbe05f728aad4e"
+    },
+    "LICENSE": {
+      "upstream": "95032b3ec930331e608032e31f62e2d7728dd56e8a772b5140bd40219bf60398"
+    },
+    "THIRD_PARTY_NOTICES.md": {
+      "upstream": "7b8235bb4d287d45046a259425009a3c55ff913dea8328975b3b2d0df6c75bb9"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskEngine.cs": {
+      "upstream": "241e0b2b3f5a29f4b2a7aa5702bf4354753ece70da138921f9b8344656208674"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskJson.cs": {
+      "upstream": "cd8cd807015dfe7321c64e544b59ffb9698af416cf03218ffa37faa671c729b8"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskPluginOptions.cs": {
+      "upstream": "70b5e96a78f5720bb114b0553bd51653368cab3cba4e3dd09c8678fe94a10a82"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskRegistryService.cs": {
+      "upstream": "968086147ade5b4c74770b73ed036845f13848dcb6ccf3baa891dd3146525f6d"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskRunContext.cs": {
+      "upstream": "e20bc962e64205ff2805fb9ec51f3e557bb3ab00fcb86956abbba6b7d4591677"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs": {
+      "upstream": "7c22c324009fd3c05cc4c718a2c855f891c76e7295d251a8412c55968fcdc9a2"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskService.cs": {
+      "upstream": "b5654c79b5d91b0d9cba79355c6635d8695143fea79bdc3cc5e8e4a79365a6f4"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskStore.cs": {
+      "upstream": "2234d577ab7864800ba0e16489f4f7d04f209023d9395abb5f165a9badcbae07"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTasksJsonContext.cs": {
+      "upstream": "9ac8f9763313d82e689403410273a53218a847fdf233a006e0b0fb42ddad40e9"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTasksPlugin.cs": {
+      "upstream": "1dc6267e270fe63d73c9974a7bf91a68fded21feb86d4b4df8ce1b5edee18e68",
+      "reason": "组合来源只取显式选项，不读旧 Boot 的 ICompositionInfo；去掉依赖旧会话运行时的会话耐久准入注入",
+      "local": "14bcef4f4bb4ec53ccd05790b3f225f999c0108722ffa4f309beafca158e015c"
+    },
+    "extensions/longe-plugin-durable-tasks/ReadCoalescer.cs": {
+      "upstream": "f875e151201589c327b5442199fa46c50df17ba2127ff9acbd6ccdf9cc64e776"
+    },
+    "extensions/longe-plugin-durable-tasks/longe-plugin-durable-tasks.csproj": {
+      "upstream": "755e9fd3586302447a758fdddeb973fb02062479d4811cea58aff830b3a60e95",
+      "reason": "去掉 Boot、Session.Persistence、WebServer、Web.ClientModules 引用和内嵌 Web 资源；InternalsVisibleTo 改为本批测试工程",
+      "local": "5cee199708c201da78a5520a78802a4745618389bb5ab1921fa0923b865dd010"
+    },
+    "src/Longe.Core.Contracts/Longe.Core.Contracts.csproj": {
+      "upstream": "5f3c65511f6a9d84210753132935d9d11da5691b1a6e1a6c164a5c0499665e91"
+    },
+    "src/Longe.Core.Contracts/RemoteFailures.cs": {
+      "upstream": "a89fbfcb126ee031c76d18937bffee93e4e57bbe291967d1bc7fe4b941f7fcbb"
+    },
+    "src/Longe.DurableTasks/DurableTaskErrors.cs": {
+      "upstream": "3bbd88f984b3c867ef6b4cce4f2ff7fbc8fc2f6bfb76141d96a6c7fe2958615a",
+      "reason": "删去指向未迁入的 ISessionDurableAdmission 的文档引用",
+      "local": "672ae1551ef2ab6de9253100b89014b38955792af9f09b736fe721734d7d0149"
+    },
+    "src/Longe.DurableTasks/DurableTaskRecord.cs": {
+      "upstream": "babf6ed6b8b86122f9186c71f377848ae5521e80ee50e38b5831204bad1a46a4"
+    },
+    "src/Longe.DurableTasks/DurableTaskStates.cs": {
+      "upstream": "f09f1bbc8f43ef08a59c10e697a4b9eb41e884f2519b35a1dbfa8160157d50ad"
+    },
+    "src/Longe.DurableTasks/IDurableTaskContext.cs": {
+      "upstream": "364bf22bf519b43e9fe115e4b8cb28e95371196504bb33fa8e0a5163051ec20d"
+    },
+    "src/Longe.DurableTasks/IDurableTaskDefinition.cs": {
+      "upstream": "db40a29965a597d97473c139c15ea71f53967e8efc73a258ef67406daab3c31e"
+    },
+    "src/Longe.DurableTasks/IDurableTasks.cs": {
+      "upstream": "eba4bb11be8707d81407af905f9d781734c187cbf6ec11519c532ae8f3167f0b"
+    },
+    "src/Longe.DurableTasks/Longe.DurableTasks.csproj": {
+      "upstream": "0529a1c9510ca72c76ef40d81b5bee2d0f52778fdd26c905174cf2ebd59d5d48"
+    },
+    "src/Longe.Protocols/BoundedLineReader.cs": {
+      "upstream": "ade32481deace8fb3576fb6995d23839c43daa132a9c34819945585d32d93fe3"
+    },
+    "src/Longe.Protocols/Longe.Protocols.csproj": {
+      "upstream": "2c82dae7a6492e5dc0d99b6b5a5d1c89a4702b892f71757981e46302949d6115"
+    },
+    "src/Longe.Storage.Json/JsonStorageBackend.cs": {
+      "upstream": "b92b457589ef7a46a3619d7a8b6c802493d3f814335e7d797f9f06365cf34f20"
+    },
+    "src/Longe.Storage.Json/JsonStoragePlugins.cs": {
+      "upstream": "50f2341ff185c13874cd1887a67f744d7a0922683787b841926bae938abfd784"
+    },
+    "src/Longe.Storage.Json/Longe.Storage.Json.csproj": {
+      "upstream": "62cda0875e7f51bc847143a6dd864124172a8ff36f7de9c968e5eaad5c1cdd0a"
+    },
+    "src/Longe.Storage.Json/StorageJsonConfig.cs": {
+      "upstream": "19065998d0ec33c13cb59627b3c3d36e2f776d53180e64c01069de949c0588f9"
+    },
+    "src/Longe.Storage/IStorageBackend.cs": {
+      "upstream": "4874709d3865a162da9af367a728a5431e404ee60a90e0bda1c2c680da6bb95e"
+    },
+    "src/Longe.Storage/Longe.Storage.csproj": {
+      "upstream": "56daa0fa15259d0743c112e31d1f6fbaa10ff2bb4a59cfa549d30f2c9342383b"
+    },
+    "src/Longe.Storage/Properties/AssemblyInfo.cs": {
+      "upstream": "9b644dc907a940ee8a4072435d33962f8fad1151fae7f4b9a759a7797c334a72"
+    },
+    "src/Longe.Storage/StorageDiagnostics.cs": {
+      "upstream": "b7f7f95d4dde16fb6fac866ea6ff873e5917cd05955b4c3aa64aff2335dad231"
+    },
+    "src/Longe.Storage/StorageDomain.cs": {
+      "upstream": "d91bb849924f515b34422ae2bb55161ef11efa14e65dd6f5c76db7c66267d886"
+    },
+    "src/Longe.Storage/StorageDomainOptions.cs": {
+      "upstream": "89b57dedbf6e9759a297ece04f1fdec704bc34d21ba95a7eefcb7eba0214ad0c"
+    },
+    "src/Longe.Storage/StorageException.cs": {
+      "upstream": "78c65b7139868edae1876615a2bf609c677119fbe6ea38ce98f29831001807ea"
+    },
+    "src/Longe.Storage/StorageHub.cs": {
+      "upstream": "5a580f0b35fd5b8b4a1c6839421f0546c66c0a2bf2d79b5b3b9711b11e9a5d17"
+    },
+    "src/Longe.Storage/StorageHubConfig.cs": {
+      "upstream": "ca428b12e4782fec23ea61cd363c6e377910883aa65b78d425f803c2365577f9"
+    },
+    "src/Longe.Storage/StorageKeyValue.cs": {
+      "upstream": "915a3e89f9f511da5648bacd5b96e0e56bf3341e9ef3d8ed64cf2704b2d88315"
+    },
+    "src/Longe.Storage/StoragePlugins.cs": {
+      "upstream": "bf07acbca4f3a20e66b554e0d26a69d0777d1c4491da9180c7b778aae244c627"
+    },
+    "src/Longe.Storage/TypedStorageRecord.cs": {
+      "upstream": "60beb8ecab3e6fdfc56dab1be4ea7dba2d0448da16be7614e73c802cc5932545"
+    },
+    "tests/Longe.DurableTasks.Tests/DurableTasksReadCoalescerTests.cs": {
+      "upstream": "bffb76a8c66a1c2fbcde5e68ff347d76fec5783ef7acc6fc58eee2de008b51a8",
+      "from": "tests/Longe.PluginExtensions.Tests/DurableTasksReadCoalescerTests.cs"
+    },
+    "tests/Longe.DurableTasks.Tests/DurableTasksRecordCacheTests.cs": {
+      "upstream": "0b24efb840981716a4dc9080fe51765439a5f625f9bfd92e05036dc99d32b6a8",
+      "from": "tests/Longe.PluginExtensions.Tests/DurableTasksRecordCacheTests.cs"
+    },
+    "tests/Longe.DurableTasks.Tests/DurableTasksTests.cs": {
+      "upstream": "98361f585710d235cdc0226fa37255d8dd6f86f0dc0ac96e9aa5ac901702eba8",
+      "from": "tests/Longe.PluginExtensions.Tests/DurableTasksTests.cs",
+      "reason": "旧测试的竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 后再断言 Waiting，终态化或停在 Running 仍失败",
+      "local": "88acbed2d5249f353bf0bfea784716d8005c721b99015dd4c6447d8ea990d97c"
+    },
+    "tests/Longe.Protocols.Tests/BoundedLineReaderTests.cs": {
+      "upstream": "9e3d8b15caeaeb763f49427bb7edba6d8804b99a1637117d798f2f35ae2a2b92"
+    },
+    "tests/Longe.Protocols.Tests/Longe.Protocols.Tests.csproj": {
+      "upstream": "e810bf429988eb8eb9cdc27c550c6d2e0a344ada712338d528415cc9508867b2"
+    },
+    "tests/Longe.Storage.Json.Tests/JsonStorageBackendTests.cs": {
+      "upstream": "7bf08fd2abf6244a6971a248dcae52c002d44d0f8ee3a91686cb265b0e9b8d4e"
+    },
+    "tests/Longe.Storage.Json.Tests/JsonStorageQuarantineTests.cs": {
+      "upstream": "b452a9d569d1e85de117045fa662192c2d8b43f3f4d3f01269817c2c3b26a052"
+    },
+    "tests/Longe.Storage.Json.Tests/Longe.Storage.Json.Tests.csproj": {
+      "upstream": "f462a7a5ce78d3637fe4146d75686c38eaa5554e4bb5712257bb24db961a48fe"
+    },
+    "tests/Longe.Storage.Tests/Longe.Storage.Tests.csproj": {
+      "upstream": "4bc757c1e1f4b135ee5f9aaa26eea656a66e385f818fd385a8d590aea2d94f98"
+    },
+    "tests/Longe.Storage.Tests/StorageDomainPolicyTests.cs": {
+      "upstream": "0696886f33b34b55519464138274e0e5e2657ef02e89d6d65a2e1e3266d831fb"
+    },
+    "tests/Longe.Storage.Tests/StorageDomainTypedCasTests.cs": {
+      "upstream": "5362a09b1e52ed68208eaaf4a6fbf95def0776f018f2ad34513ce801bd11eb7e"
+    },
+    "tests/Longe.Storage.Tests/StorageHubTests.cs": {
+      "upstream": "020a499a264e6413e6a71cdf02167095e3a4421a1b2e462ff97f9372ef2ab0b4"
+    }
+  },
+  "added": {
+    "Longe.Reuse.slnx": {
+      "sha256": "b1041d2ee600cdbca1819b5a3d54ffb7b733f77d004fa061107dc1385a53c80d",
+      "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
+    },
+    "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {
+      "sha256": "97b8afabf2ebd692ab225b41f04f6ade1cf123c33b732828c5c9d92b35400961",
+      "reason": "旧仓持久任务测试原在 Longe.PluginExtensions.Tests，单独成工程，只引用本批工程"
+    }
+  }
+}

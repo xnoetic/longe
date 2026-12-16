@@ -1,0 +1,62 @@
+<Project>
+
+  <PropertyGroup Condition="'$(IsTestProject)' != 'true'">
+    <GenerateDocumentationFile Condition="'$(GenerateDocumentationFile)' == ''">true</GenerateDocumentationFile>
+    <DocumentationFile Condition="'$(GenerateDocumentationFile)' == 'true' and '$(DocumentationFile)' == ''">$(IntermediateOutputPath)$(AssemblyName).xml</DocumentationFile>
+    <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
+  </PropertyGroup>
+
+  <!--
+    旧工程按旧仓目录写相对引用。Cordis 与 LocalStorage 已在 runtime/cordis 迁入并单独验证，
+    这里把指向不存在路径、且与 runtime/cordis/src 下工程同名的引用改指过去，工程文件保持原样。
+    在还原和解析引用之前改写；目标内才能按条目元数据判断。
+  -->
+  <Target Name="LongeRedirectCordisReferences"
+          BeforeTargets="_GenerateRestoreProjectPathWalk;_GenerateRestoreProjectReferencePaths;_GetProjectReferenceTargetFrameworkProperties;AssignProjectConfiguration;ResolveProjectReferences;CollectPackageReferences">
+    <ItemGroup>
+      <_LongeCordisRedirect Include="@(ProjectReference)"
+                            Condition="!Exists('%(FullPath)') and Exists('$(LongeCordisRoot)src/%(Filename)/%(Filename)%(Extension)')" />
+      <ProjectReference Remove="@(_LongeCordisRedirect)" />
+      <ProjectReference Include="@(_LongeCordisRedirect->'$(LongeCordisRoot)src/%(Filename)/%(Filename)%(Extension)')" />
+    </ItemGroup>
+  </Target>
+
+  <!-- 所有测试程序集共享的进程环境隔离（不读开发者真实的 ~/.agents/AGENTS.md）。 -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <Compile Include="$(LongeCordisRoot)tests/TestSupport/TestEnvironmentIsolation.cs"
+             Link="TestSupport/TestEnvironmentIsolation.cs" />
+    <Compile Include="$(LongeCordisRoot)tests/TestSupport/TestBuildConfiguration.cs"
+             Link="TestSupport/TestBuildConfiguration.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseOwnerOnlyTempDirectory)' == 'true'">
+    <Compile Include="$(LongeCordisRoot)tests/TestSupport/OwnerOnlyTempDirectory.cs"
+             Link="OwnerOnlyTempDirectory.cs" />
+    <ProjectReference Include="$(LongeCordisRoot)src/Longe.LocalStorage/Longe.LocalStorage.csproj" />
+  </ItemGroup>
+
+  <!-- #1081/#1083：唯一的有界等待原语 EventuallyAsync / SignalAsync（替代逐文件复制的轮询 helper）。 -->
+  <ItemGroup Condition="'$(UseEventually)' == 'true'">
+    <Compile Include="$(LongeCordisRoot)tests/TestSupport/Eventually.cs"
+             Link="TestSupport/Eventually.cs" />
+    <Using Include="Longe.TestSupport.Eventually" Static="true" />
+  </ItemGroup>
+
+  <!-- 把 SDK 已求值的发行包身份写入产物；Loader 不从 AssemblyVersion 推断。 -->
+  <Target Name="EmitCordisPackageIdentity" BeforeTargets="GetAssemblyAttributes"
+          Condition="'$(GenerateAssemblyInfo)' == 'true'">
+    <Error Condition="'$(PackageId)' == '' or '$(PackageVersion)' == ''"
+           Text="PackageId and PackageVersion are required for plugin provenance." />
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>Cordis.PackageId</_Parameter1>
+        <_Parameter2>$(PackageId)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>Cordis.PackageVersion</_Parameter1>
+        <_Parameter2>$(PackageVersion)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+
+</Project>

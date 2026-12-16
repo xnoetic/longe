@@ -1,0 +1,10 @@
+<Project>
+
+  <PropertyGroup>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <!-- 运行时与旧仓同一份 Cordis、LocalStorage，取自本仓 runtime/cordis，不另存副本。 -->
+    <LongeCordisRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../cordis/'))</LongeCordisRoot>
+  </PropertyGroup>
+
+</Project>
