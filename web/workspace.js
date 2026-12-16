@@ -1,4 +1,3 @@
-import { slider } from './controls.js'
 // A-34/35. Layout owns geometry only. It never opens an app or reads an application frame.
 const byId = id => document.getElementById(id)
 const storageKey = 'longe:layout:1'
@@ -37,14 +36,21 @@ export function createLayout(onSide,onPages) {
     try { localStorage.setItem(storageKey,JSON.stringify(pref)) } catch { /* Memory only. */ }
   }
   const opened = byId('opened'), bar = byId('workbar'), pagesMenu = byId('pagesMenu')
-  const popovers = [[settings,byId('arrange')],[pagesMenu,byId('showPages')],[byId('appsMenu'),byId('openApps')]]
+  const appSettings = byId('appSettings')
+  const popovers = [
+    [settings, byId('arrange')],
+    [appSettings, byId('openSettings')],
+    [pagesMenu, byId('showPages')],
+    [byId('appsMenu'), byId('openApps')]
+  ]
   function placeMenu() {
-    const [menu,button] = popovers.find(([menu])=>menu.matches(':popover-open')) || []
+    const [menu, button] = popovers.find(([menu]) => menu.matches(':popover-open')) || []
     if (!menu) return
-    if (!button.getClientRects().length) { menu.hidePopover();return }
+    if (!button.getClientRects().length) { menu.hidePopover(); return }
     const rect = button.getBoundingClientRect()
-    menu.style.left = clamp(rect.right-menu.offsetWidth,8,innerWidth-menu.offsetWidth-8)+'px'
-    menu.style.top = clamp(rect.bottom+6+menu.offsetHeight>innerHeight?rect.top-menu.offsetHeight-6:rect.bottom+6,8,innerHeight-menu.offsetHeight-8)+'px'
+    menu.style.bottom = ''
+    menu.style.left = clamp(rect.right - menu.offsetWidth, 8, innerWidth - menu.offsetWidth - 8) + 'px'
+    menu.style.top = clamp(rect.bottom + 6 + menu.offsetHeight > innerHeight ? rect.top - menu.offsetHeight - 6 : rect.bottom + 6, 8, innerHeight - menu.offsetHeight - 8) + 'px'
   }
   // S-7. Never leave part of a tab (or its close button) outside the strip.
   // The separate page list always contains every document, in opening order.
@@ -79,9 +85,8 @@ export function createLayout(onSide,onPages) {
     placeMenu()
   }
   new ResizeObserver(() => requestAnimationFrame(measureTabs)).observe(opened)
-  for (const id of ['nav','side']) slider(byId(id+'Range'))
   function measure(id,visible,size,min,max,dock,vertical = false) {
-    const grip = byId(id+'Grip'), range = byId(id+'Range')
+    const grip = byId(id+'Grip')
     const name = id === 'nav' ? '项目与会话' : '辅助栏'
     const field = id+(vertical ? 'Height':'Width')
     sizes[id] = {field,min,max,size,vertical,sign:vertical || dock==='right' ? -1:1}
@@ -95,15 +100,9 @@ export function createLayout(onSide,onPages) {
     grip.setAttribute('aria-valuenow',size)
     grip.setAttribute('aria-valuetext',size+' 像素')
     grip.title = '拖动调整'+label+'，双击恢复默认'
-    byId(id+'Measure').hidden = !visible
-    range.setAttribute('aria-label',label)
-    range.min = min
-    range.max = max
-    range.value = size
-    byId(id+'Size').value = size+' px'
     const buttons = byId(id+'Position')
     buttons.hidden = vertical || (id==='nav' && overlay)
-    buttons.closest('fieldset').hidden = buttons.hidden && !visible ||
+    buttons.closest('fieldset').hidden = buttons.hidden ||
       (id==='side' && !visible && sideButton.hidden)
     for (const b of buttons.children) b.setAttribute('aria-pressed',String(b.dataset.dock===dock))
   }
@@ -193,7 +192,6 @@ export function createLayout(onSide,onPages) {
   }
   for (const id of ['nav','side']) {
     const grip = byId(id+'Grip')
-    byId(id+'Range').oninput = e => changeSize(id,Number(e.target.value))
     for (const button of byId(id+'Position').children) button.onclick = () => {
       pref[id] = button.dataset.dock
       save()
@@ -278,9 +276,15 @@ export function createLayout(onSide,onPages) {
     menu.addEventListener('beforetoggle',e => {
       if (e.newState!=='open') return
       const rect = button.getBoundingClientRect()
-      const width = Math.min(304,innerWidth-16)
-      menu.style.left = clamp(rect.right-width,8,innerWidth-width-8)+'px'
-      menu.style.top = (rect.bottom>innerHeight/2?8:rect.bottom+6)+'px'
+      const width = Math.min(menu === appSettings ? 264 : 304, innerWidth - 16)
+      menu.style.left = clamp(rect.right - width, 8, innerWidth - width - 8) + 'px'
+      if (rect.bottom > innerHeight / 2) {
+        menu.style.top = 'auto'
+        menu.style.bottom = Math.max(8, innerHeight - rect.top + 6) + 'px'
+      } else {
+        menu.style.bottom = ''
+        menu.style.top = (rect.bottom + 6) + 'px'
+      }
     })
     menu.addEventListener('toggle',placeMenu)
   }
@@ -292,7 +296,7 @@ export function createLayout(onSide,onPages) {
       if (e.shiftKey && document.activeElement===first) { e.preventDefault();last.focus() }
       if (!e.shiftKey && document.activeElement===last) { e.preventDefault();first.focus() }
     }
-    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || settings.matches(':popover-open') || rail.querySelector(':popover-open')) return
+    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || settings.matches(':popover-open') || appSettings.matches(':popover-open') || rail.querySelector(':popover-open')) return
     if (drawer) hideDrawer()
     else if (focus) setFocus(false)
   })

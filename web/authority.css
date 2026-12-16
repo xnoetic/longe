@@ -2,8 +2,11 @@
 .bundleActions,.ownerRow,.ownerActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bundleActions {justify-content:center}
 .ownerSheet {
-  width:min(688px,calc(100vw - 24px));max-height:min(92dvh,900px);padding:0;
+  width:min(688px,calc(100vw - 64px));max-height:min(82dvh,680px);padding:0;
   color:var(--ink);background:var(--card,var(--paper));overflow:hidden
+}
+@media (max-width:560px) {
+  .ownerSheet { width:calc(100vw - 24px);max-height:calc(100dvh - 48px) }
 }
 .ownerSheet[open] {display:flex;flex-direction:column}
 .ownerSheet .ownerBar {justify-content:space-between;flex:none;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--card,var(--paper))}

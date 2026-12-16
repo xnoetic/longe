@@ -396,26 +396,17 @@ function paintUsageBadges(summary) {
   const alerts = summary?.alerts || 0
   const critical = summary?.critical || 0
   const exEl = el('usageExhaustedBadge'), alEl = el('usageAlertBadge'), btn = el('openUsage')
-  const setBadge = (target, count, suffix) => {
-    target.replaceChildren()
-    if (count > 0) {
-      target.append(node('span', String(count)), node('span', suffix, 'usageNavSuffix'))
-      target.hidden = false
-    } else {
-      target.hidden = true
-    }
-  }
-  // Show only the single highest-severity badge in the left rail to avoid redundant noise and double-counting.
+  // Show only the single highest-severity compact indicator dot on the bottom-left icon; full counts live in aria-label/title.
   if (exhausted > 0) {
-    setBadge(exEl, exhausted, '耗尽')
-    setBadge(alEl, 0, '提醒')
+    exEl.hidden = false
+    alEl.hidden = true
   } else if (alerts > 0) {
-    setBadge(exEl, 0, '耗尽')
-    alEl.className = 'usageNavBadge ' + (critical > 0 ? 'bad' : 'warn')
-    setBadge(alEl, alerts, '提醒')
+    exEl.hidden = true
+    alEl.className = 'usageStatusDot ' + (critical > 0 ? 'bad' : 'warn')
+    alEl.hidden = false
   } else {
-    setBadge(exEl, 0, '耗尽')
-    setBadge(alEl, 0, '提醒')
+    exEl.hidden = true
+    alEl.hidden = true
   }
   const parts = ['用量与额度']
   if (exhausted > 0) parts.push(`${exhausted} 项耗尽`)
@@ -430,7 +421,7 @@ function dismissUsage() {
   el('openUsage').setAttribute('aria-expanded', 'false')
 }
 function syncUsageEntry(available) {
-  el('railUsage').hidden = !available
+  el('openUsage').hidden = !available
   if (!available) {
     dismissUsage()
     paintUsageBadges(null)
@@ -593,12 +584,20 @@ toggleTutorial.onchange=async()=>{
   } finally { toggleTutorial.disabled=preferences.revision<0 }
 }
 el('modelSettings').onclick=()=>{
-  el('settings').hidePopover()
-  homePage()?.configure?.()
+  el('appSettings').hidePopover()
+  const result=homePage()?.configure?.()
+  Promise.resolve(result).finally(()=>{
+    if (!document.querySelector('dialog[open]')) {
+      const target=el('openSettings').getClientRects().length ? el('openSettings') : el('toggleNav')
+      target.focus({preventScroll:true})
+    }
+  })
 }
-el('settings').addEventListener('toggle',event=>{
-  if (event.newState==='open') el('modelSettings').hidden=!homePage()?.configure || !!homePage().expired
-  if (event.newState==='open' && preferences.revision<0) readPreferences()
+el('appSettings').addEventListener('toggle',event=>{
+  if (event.newState==='open') {
+    el('modelSettings').hidden=!homePage()?.configure || !!homePage().expired
+    if (preferences.revision<0) readPreferences()
+  }
   if (event.newState==='closed' && preferences.revision>=0) preferenceMessage()
 })
 
@@ -611,7 +610,7 @@ function draw() {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
     dismissUsage()
-    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','railUsage']) el(id).hidden = true
+    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderPages()

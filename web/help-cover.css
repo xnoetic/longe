@@ -7,12 +7,18 @@
   --ink:#2a2019;--muted:#665645;--paper:#fcf8ee;--line:#ddd0b5;--active:#efe7d5;
   --focus:#a06000;--link:#8f4e00;--brass:#c99645;--edge:#c2ae8a;--page:#fffcf5;
   --ease:cubic-bezier(.22,1,.36,1);
-  --text-hero:clamp(2rem,3.75vw,3rem);
+  --text-hero:clamp(1.5rem,3.4cqi,2.25rem);
   color:var(--ink);background:var(--paper)
 }
+#helpReader[data-view="intro"].detachedHelp {
+  --text-hero:clamp(2rem,3.75vw,3rem);
+}
 #helpReader[data-view="intro"] .helpBar {
-  grid-template-columns:1fr auto auto;padding:14px clamp(16px,4.8vw,80px);gap:6px;
+  grid-template-columns:1fr auto auto;padding:8px clamp(14px,3.2cqi,28px);gap:6px;
   border:none;max-width:1600px
+}
+#helpReader[data-view="intro"].detachedHelp .helpBar {
+  padding:14px clamp(16px,4.8vw,80px);
 }
 #helpReader .helpBrand { padding:0;white-space:nowrap }
 .helpBrand img,.coverSeal img { image-rendering:pixelated }
@@ -25,26 +31,38 @@
 #helpCover {
   display:grid;grid-template-rows:1fr;position:relative;isolation:isolate;
   min-height:0;overflow:auto;overscroll-behavior:contain;
+  --land:clamp(96px,21cqh,150px);
+}
+#helpReader.detachedHelp #helpCover {
   --land:clamp(150px,min(27dvh,23vw),340px);
 }
 .coverLandscape,.coverSpread { grid-area:1/1 }
 .coverSpread {
-  max-width:1180px;width:100%;margin:auto;padding:24px clamp(30px,5.3vw,76px) calc(.62 * var(--land));
+  max-width:1180px;width:100%;margin:auto;padding:14px clamp(20px,3.6cqi,36px) calc(.62 * var(--land));
   display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);
-  align-items:center;column-gap:clamp(34px,6.1vw,88px)
+  align-items:center;column-gap:clamp(22px,3.6cqi,44px)
+}
+#helpReader.detachedHelp .coverSpread {
+  padding:24px clamp(30px,5.3vw,76px) calc(.62 * var(--land));
+  column-gap:clamp(34px,6.1vw,88px);
 }
 .coverCopy { min-width:0 }
-.coverWordmark { width:clamp(152px,15vw,208px);height:auto;display:block;margin-left:-.4% }
+.coverWordmark { width:clamp(124px,16cqi,156px);height:auto;display:block;margin-left:-.4% }
+#helpReader.detachedHelp .coverWordmark { width:clamp(152px,15vw,208px) }
 #coverTitle {
-  margin:25px 0 16px;font-size:var(--text-hero);font-weight:var(--weight-semibold);
+  margin:14px 0 10px;font-size:var(--text-hero);font-weight:var(--weight-semibold);
   line-height:var(--leading-tight);letter-spacing:0;text-wrap:pretty
 }
 #coverSummary {
-  font-size:var(--text-md);line-height:var(--leading-reading);max-width:22em;color:#574838;text-wrap:pretty;min-height:3.5em
+  font-size:var(--text-base);line-height:var(--leading-reading);max-width:22em;color:#574838;text-wrap:pretty;min-height:3.2em
 }
+#helpReader.detachedHelp #coverSummary { font-size:var(--text-md) }
 #helpReader #coverDetails {
-  margin-top:30px;min-height:50px;padding:0 22px;background:#3b2a20;color:var(--page);
-  font-size:var(--text-md);border-radius:9px;gap:16px
+  margin-top:18px;min-height:46px;padding:0 18px;background:#3b2a20;color:var(--page);
+  font-size:var(--text-base);border-radius:9px;gap:12px
+}
+#helpReader.detachedHelp #coverDetails {
+  margin-top:30px;min-height:50px;padding:0 22px;font-size:var(--text-md);gap:16px
 }
 #helpReader #coverDetails:hover { background:#574838;color:var(--page) }
 #helpReader #coverDetails:active { background:var(--ink) }
@@ -61,8 +79,11 @@
 .coverExample { min-width:0;isolation:isolate }
 .coverChoices { display:flex;align-items:end;padding-left:12px;gap:4px }
 #helpReader .coverChoices button {
-  min-height:48px;padding:0 21px;line-height:var(--leading-tight);font-size:var(--text-md);border-radius:11px 11px 0 0;
+  min-height:44px;padding:0 16px;line-height:var(--leading-tight);font-size:var(--text-base);border-radius:10px 10px 0 0;
   border:1px solid var(--edge);border-bottom:none;color:var(--muted);background:var(--active)
+}
+#helpReader.detachedHelp .coverChoices button {
+  min-height:48px;padding:0 21px;font-size:var(--text-md);border-radius:11px 11px 0 0
 }
 #helpReader .coverChoices button[aria-pressed="true"] {
   background:var(--page);color:var(--ink);font-weight:var(--weight-semibold);
@@ -72,57 +93,68 @@
 #helpReader .coverChoices button:focus-visible { outline-offset:-4px }
 .coverSheet {
   position:relative;min-width:0;border-radius:9px;border:1px solid var(--edge);
-  background:var(--page);padding:clamp(24px,3.1vw,40px);
+  background:var(--page);padding:clamp(18px,2.4cqi,26px);
   box-shadow:0 3px 0 -1px var(--paper),0 3px 0 var(--edge),0 6px 0 -1px var(--paper),
     0 6px 0 var(--edge),0 18px 38px -13px #4a2a2030
 }
+#helpReader.detachedHelp .coverSheet { padding:clamp(24px,3.1vw,40px) }
 .coverSeal {
-  position:absolute;right:2%;top:-38px;display:grid;justify-items:center;pointer-events:none;
+  position:absolute;right:2%;top:-30px;display:grid;justify-items:center;pointer-events:none;
   transform-origin:50% 0
 }
-.coverSeal img { display:block;position:relative;width:clamp(74px,8vw,104px);height:auto;margin-top:14px }
+.coverSeal img { display:block;position:relative;width:clamp(60px,7.5cqi,78px);height:auto;margin-top:12px }
+#helpReader.detachedHelp .coverSeal { top:-38px }
+#helpReader.detachedHelp .coverSeal img { width:clamp(74px,8vw,104px);margin-top:14px }
 .coverSeal::after {
   content:"";position:absolute;top:-3px;width:7px;height:7px;background:#c99645;
   border:1px solid #9c6a2e;border-radius:50%;box-shadow:inset 1px 1px #fff3cc
 }
 .coverSeal::before {
-  content:"";position:absolute;width:3px;top:0;height:32px;
+  content:"";position:absolute;width:3px;top:0;height:28px;
   background:repeating-linear-gradient(135deg,#e2c690 0 1px,#9f7950 1px 2px)
 }
-.coverKicker { font-size:var(--text-base);font-weight:var(--weight-medium);color:var(--link);padding-right:50px }
+.coverKicker { font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--link);padding-right:50px }
 #coverQuestion {
-  margin-top:9px;color:var(--ink);font-weight:var(--weight-semibold);font-size:var(--text-lg);
+  margin-top:6px;color:var(--ink);font-weight:var(--weight-semibold);font-size:var(--text-lg);
   line-height:var(--leading-tight);letter-spacing:0;text-wrap:pretty
 }
 #coverChart {
   display:grid;grid-template-columns:minmax(0,1fr) 22% minmax(0,1fr);align-items:stretch;
-  margin:27px 0 23px;text-align:center;font-variant-numeric:tabular-nums;
+  margin:14px 0 14px;text-align:center;font-variant-numeric:tabular-nums;
   background:repeating-linear-gradient(90deg,#e9b24a38 0 1px,transparent 1px 5%);
-  border-block:1px solid var(--line);padding-block:9px
+  border-block:1px solid var(--line);padding-block:7px
 }
+#helpReader.detachedHelp #coverChart { margin:27px 0 23px;padding-block:9px }
 #coverChart.noGap { grid-template-columns:minmax(0,1fr) 0% minmax(0,1fr) }
-.coverMeeting { padding:9px 0;background:#efe7d5;color:#574838;border-radius:5px 0 0 5px;font-size:var(--text-base) }
-.coverMeeting span { display:block;font-size:var(--text-md);font-weight:var(--weight-semibold) }
+.coverMeeting { padding:7px 0;background:#efe7d5;color:#574838;border-radius:5px 0 0 5px;font-size:var(--text-sm) }
+.coverMeeting span { display:block;font-size:var(--text-base);font-weight:var(--weight-semibold) }
+#helpReader.detachedHelp .coverMeeting { padding:9px 0;font-size:var(--text-base) }
+#helpReader.detachedHelp .coverMeeting span { font-size:var(--text-md) }
 .coverMeeting:last-child { background:#dcead9;color:#285938;border-radius:0 5px 5px 0 }
 #coverGap {
-  overflow:hidden;white-space:nowrap;display:grid;place-content:center;color:#774300;font-size:var(--text-base);
+  overflow:hidden;white-space:nowrap;display:grid;place-content:center;color:#774300;font-size:var(--text-sm);
   background:repeating-linear-gradient(120deg,#e9b24a25 0 3px,transparent 3px 7px);
   border-inline:1px dashed var(--brass)
 }
 .noGap #coverGap { visibility:hidden }
-.coverOutput { min-height:5.6rem }
+.coverOutput { min-height:4.4rem }
+#helpReader.detachedHelp .coverOutput { min-height:5.6rem }
 #coverResult { font-size:var(--text-lg);font-weight:var(--weight-semibold);color:var(--ink) }
-#coverEvidence,#coverNote { margin-top:5px;font-size:var(--text-md);line-height:var(--leading-ui);text-wrap:pretty }
+#coverEvidence,#coverNote { margin-top:4px;font-size:var(--text-base);line-height:var(--leading-ui);text-wrap:pretty }
+#helpReader.detachedHelp :is(#coverEvidence,#coverNote) { font-size:var(--text-md) }
 .coverSheet:has(#coverSource[aria-expanded="true"]:not([hidden])) #coverGap {
   color:#2a1704;font-weight:var(--weight-semibold);background-color:#e9b24a
 }
 #coverEvidence strong {
   color:var(--ink);background:linear-gradient(#e9b24a80 0 0) no-repeat 0 95% / 100% 40%;white-space:nowrap
 }
-.coverAction { display:flex;align-items:center;margin-top:6px }
+.coverAction { display:flex;align-items:center;margin-top:4px }
 #helpReader #coverSource,#helpReader #coverIntervals button {
-  min-height:46px;color:var(--link);padding:0 16px;font-size:var(--text-md);border-radius:8px;
+  min-height:44px;color:var(--link);padding:0 14px;font-size:var(--text-base);border-radius:8px;
   background:#f3ead7
+}
+#helpReader.detachedHelp #coverSource,#helpReader.detachedHelp #coverIntervals button {
+  min-height:46px;padding:0 16px;font-size:var(--text-md)
 }
 #helpReader #coverSource:hover,#helpReader #coverIntervals button:hover { background:#eae1cb }
 #coverIntervals { display:flex;gap:6px }
@@ -162,18 +194,20 @@
   #coverSummary { font-size:var(--text-md) }
 }
 @media (min-width:761px) and (max-height:690px) {
-  #helpReader[data-view="intro"] { --text-hero:clamp(1.75rem,3.5vw,2.5rem) }
+  #helpReader[data-view="intro"] { --text-hero:clamp(1.5rem,3vw,2rem) }
   #helpReader[data-view="intro"] .helpBar { padding-block:5px }
-  #helpCover { --land:17dvh }
-  .coverSpread { padding-top:10px }
-  .coverWordmark { width:148px }
-  #coverTitle { margin:14px 0 10px }
-  #helpReader #coverDetails { margin-top:18px }
-  .coverSheet { padding-block:21px }
-  .coverSeal img { width:75px }
-  #coverChart { margin:16px 0 }
-  .coverOutput { min-height:4.8rem }
-  .coverAction { margin-top:0 }
+  #helpCover { --land:82px }
+  .coverSpread { padding-top:8px }
+  .coverWordmark { width:118px }
+  #coverTitle { margin:8px 0 6px }
+  #coverSummary { min-height:2.8em }
+  #helpReader #coverDetails { margin-top:12px;min-height:44px }
+  .coverSheet { padding:14px 18px }
+  .coverSeal { top:-26px }
+  .coverSeal img { width:56px }
+  #coverChart { margin:10px 0 }
+  .coverOutput { min-height:4rem }
+  .coverAction { margin-top:2px }
 }
 @media (max-width:760px) {
   #helpReader[data-view="intro"] { --text-hero:clamp(1.75rem,8vw,2.25rem) }

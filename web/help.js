@@ -227,7 +227,7 @@ byId('helpHome').onclick = () => {
   setHelpNotice()
   cover.show()
 }
-byId('openHelp').onclick = () => { setHelpNotice(); cover.show() }
+byId('openHelp').onclick = () => { byId('appSettings')?.hidePopover?.(); setHelpNotice(); cover.show() }
 byId('helpClose').onclick = () => reader.close()
 byId('helpDetach').onclick = () => {
   setHelpNotice()
@@ -258,7 +258,7 @@ window.addEventListener('longe:open-help', event => {
     detail.open(topic, undefined, nextGap ?? undefined)
     return
   }
-  detail.open(topic, byId('openHelp'), nextGap ?? undefined)
+  detail.open(topic, byId('openSettings'), nextGap ?? undefined)
 })
 reader.onclose = () => {
   if (reader.open) return
@@ -267,7 +267,7 @@ reader.onclose = () => {
   toggleMenu(false)
   if (standaloneHelp) return
   // The workspace can collapse the rail when the viewport narrows while reading.
-  const trigger = byId('openHelp')
+  const trigger = byId('openSettings')
   const target = trigger.getClientRects().length ? trigger : byId('toggleNav')
   target.focus({preventScroll:true})
 }

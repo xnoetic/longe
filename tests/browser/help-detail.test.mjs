@@ -66,8 +66,8 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
     await page.waitForFunction(expected => document.activeElement.id === expected,id)
     assert.equal(await target.evaluate(el => el === document.activeElement && !el.closest('[inert]')),true,id)
   }
-  // D-40. Tutorials are hidden by default; enable 显示教程 before offline help-lesson checks.
-  await page.locator('#arrange').click()
+  // D-40 / D-44. Tutorials are hidden by default; enable 显示教程 from 设置 before offline help-lesson checks.
+  await page.locator('#openSettings').click()
   assert.equal(await page.locator('#showTutorial').isChecked(),false)
   await page.locator('#showTutorial').check()
   await page.locator('#preferenceStatus').filter({hasText:'已显示教程'}).waitFor()
@@ -140,11 +140,15 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   // launch button first, then require zero requests from opening help until return.
   await page.locator('#toggleNav').press('Enter')
   await rail.waitFor()
-  const help = page.getByRole('button',{name:'帮助',exact:true})
-  await help.focus()
-  await focused('openHelp')
+  const settingsBtn = page.getByRole('button',{name:'设置',exact:true})
+  await settingsBtn.focus()
+  await focused('openSettings')
   await context.setOffline(true)
   page.on('request',watch)
+  await page.keyboard.press('Enter')
+  const help = page.locator('#appSettings').getByRole('button',{name:'帮助',exact:true})
+  await help.focus()
+  await focused('openHelp')
   await page.keyboard.press('Enter')
   await focused('coverTitle')
   const cover = reader.locator('#helpCover')
@@ -174,7 +178,7 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   await focused('helpSearch')
   await page.keyboard.press('Escape')
   await reader.waitFor({state:'hidden'})
-  await focused('openHelp')
+  await focused('openSettings')
   assert.equal(await rail.isVisible(),true)
   await page.keyboard.press('Escape')
   await rail.waitFor({state:'hidden'})

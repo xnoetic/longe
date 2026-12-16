@@ -72,7 +72,7 @@ const pages=new WeakMap()
 async function enableTutorial(page){
   const desk=app(page)
   if(await desk.locator('#tutorial').isVisible())return
-  await page.locator('#arrange').click()
+  await page.locator('#openSettings').click()
   const sw=page.locator('#showTutorial')
   if(!await sw.isChecked())await sw.check()
   await page.locator('#preferenceStatus').filter({hasText:'已显示教程'}).waitFor()
@@ -772,7 +772,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await input.fill('练习专用草稿')
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   assert.doesNotMatch(await page.locator('#rail').innerText(),/练习专用草稿/)
-  await page.locator('#arrange').click()
+  await page.locator('#openSettings').click()
   await page.locator('#showTutorial').uncheck()
   await page.locator('#preferenceStatus').filter({hasText:'已隐藏'}).waitFor()
   await desk.locator('#backToWork').waitFor({state:'hidden'})
@@ -783,7 +783,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   const peer=await launch()
   const other=await openApp(peer)
   assert.equal(await other.locator('#tutorial').isVisible(),false)
-  await peer.locator('#arrange').click()
+  await peer.locator('#openSettings').click()
   await peer.locator('#showTutorial').check()
   await desk.locator('#tutorial').waitFor()
   await peer.locator('#showTutorial').uncheck()
@@ -797,6 +797,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.equal(await next.locator('#input').inputValue(),'另一份独立清单')
   assert.equal(await fresh.locator('#projects .projectHead').count(),2)
   assert.equal(state()[0].installation.receiptCount,1)
+  await fresh.locator('#openSettings').click()
   await fresh.locator('#openHelp').click()
   const reader=fresh.locator('#helpReader')
   assert.doesNotMatch(await reader.innerText(),/会议室|预订|练习/)
@@ -1531,8 +1532,8 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   await checkGeometry(page,1536,960)
   await trigger.waitFor()
   assert.equal(await desk.locator('style[data-longe-home]').count(),1)
-  // Host S-6. Small chips keep a 44px target, including one extended by ::after.
-  assert.deepEqual(await page.evaluate(()=>['#opened .placeName','#opened .icon','#newSession','#almanac','#runtime','#openHelp']
+  // Host S-6 / D-44. Small chips keep a 44px target, including one extended by ::after.
+  assert.deepEqual(await page.evaluate(()=>['#opened .placeName','#opened .icon','#newSession','#almanac','#openUsage','#runtime','#openSettings']
     .filter(selector=>{
       const el=document.querySelector(selector),box=el.getBoundingClientRect()
       const x=box.x+box.width/2,y=box.y+box.height/2
@@ -3968,25 +3969,48 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   const desk=await openApp(page)
   await checkGeometry(page,1440,900)
 
-  // Cold boot: #openUsage is visible at the bottom of #rail with >= 44px hit target, zero /api/usage traffic before click.
+  // Cold boot: #openUsage sits beside #runtime and #openSettings in .railBottom as a 44px icon-only control; zero /api/usage traffic before click (D-44).
   const usageBtn=page.locator('#openUsage')
   await usageBtn.waitFor({state:'visible'})
+  assert.equal(await page.locator('#railUsage').count(),0)
+  assert.equal(await page.locator('#rail #openHelp').count(),0)
   assert.equal(usageRequests,0,'cold boot must not call /api/usage before user interaction')
   assert.equal(usageHits.length,0,'cold boot must not call external/mock usage providers')
-  const hitOk=await page.evaluate(()=>{
-    const el=document.querySelector('#openUsage'),box=el.getBoundingClientRect()
-    const x=box.x+box.width/2,y=box.y+box.height/2
-    return box.width>=44&&box.height>=44&&[-21,21].every(dy=>el.contains(document.elementFromPoint(x,y+dy)))
+  const railPlacement=await page.evaluate(()=>{
+    const usage=document.querySelector('#openUsage'),rt=document.querySelector('#runtime'),cfg=document.querySelector('#openSettings')
+    const ub=usage.getBoundingClientRect(),rb=rt.getBoundingClientRect(),cb=cfg.getBoundingClientRect()
+    const x=ub.x+ub.width/2,y=ub.y+ub.height/2
+    return {
+      inBottom:usage.closest('.railBottom')===rt.closest('.railBottom')&&rt.closest('.railBottom')===cfg.closest('.railBottom'),
+      aligned:Math.abs(ub.y-rb.y)<2&&Math.abs(rb.y-cb.y)<2&&ub.x<rb.x&&rb.x<cb.x,
+      hitOk:ub.width>=44&&ub.height>=44&&[-21,21].every(dy=>usage.contains(document.elementFromPoint(x,y+dy)))
+    }
   })
-  assert.equal(hitOk,true,'#openUsage must provide a >=44px hit target')
+  assert.deepEqual(railPlacement,{inBottom:true,aligned:true,hitOk:true})
   assert.equal(await page.locator('#usageExhaustedBadge').isVisible(),false)
   assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
 
-  // Open Usage modal: clean empty state with Model Providers cross-link.
+  // D-44. Model Providers lives inside bottom-left 设置 (#appSettings), not top-right 外观与布局 (#settings); both modals stay smaller than the main window.
+  await page.locator('#arrange').click()
+  await page.locator('#settings').waitFor()
+  assert.equal(await page.locator('#settings #modelSettings, #settings #navRange, #settings #sideRange').count(),0)
+  await page.keyboard.press('Escape')
+  await page.locator('#openSettings').click()
+  await page.locator('#appSettings').waitFor()
+  await page.locator('#modelSettings').click()
+  await centre(page).waitFor()
+  const mcBox=await centre(page).boundingBox()
+  assert.ok(mcBox&&mcBox.x>=40&&mcBox.y>=40&&mcBox.width<=900&&mcBox.height<=640,`modelCentre must stay smaller than main page: ${JSON.stringify(mcBox)}`)
+  await button(centre(page),'关闭模型提供方').click()
+  await centre(page).waitFor({state:'hidden'})
+
+  // Open Usage modal: clean empty state with Model Providers cross-link and visibly smaller centered modal bounds.
   const usageDlg=page.locator('dialog.usageCentre[open]')
   await usageBtn.click()
   await usageDlg.waitFor()
   await usageDlg.getByText('还没有配置用量账号').waitFor()
+  const usageBox=await usageDlg.boundingBox()
+  assert.ok(usageBox&&usageBox.x>=40&&usageBox.y>=40&&usageBox.width<=900&&usageBox.height<=640,`usageCentre must stay smaller than main page: ${JSON.stringify(usageBox)}`)
   await shot(page,'usage-empty')
 
   // Cross-link to Model Providers works cleanly.
@@ -4157,11 +4181,10 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await shot(page,'usage-390')
     await checkGeometry(page,1440,900)
 
-    // Backdrop click closes Usage modal and restores focus; left-rail shows deduplicated highest-severity badge.
+    // Backdrop click closes Usage modal and restores focus; left-rail icon shows compact highest-severity status dot + accessible counts.
     await clickBackdrop(page,usageDlg)
     await page.locator('#usageExhaustedBadge').waitFor({state:'visible'})
     assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
-    assert.match(await page.locator('#usageExhaustedBadge').innerText(),/^1/)
     assert.match(await usageBtn.getAttribute('aria-label')||'',/1 项耗尽.*4 条提醒/)
     await shot(page,'usage-rail')
 
@@ -4226,12 +4249,12 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await clickBackdrop(page,usageDlg)
   }
 
-  // Disabling workbench hides #railUsage and revokes Usage access (S-65).
+  // Disabling workbench hides #openUsage and revokes Usage access (S-65).
   await management(page)
   await button(row(page),'管理'+appName).click()
   await button(page.locator('#modal'),'停用').click()
   await managed(page,'停用')
-  await page.locator('#railUsage').waitFor({state:'hidden'})
+  await page.locator('#openUsage').waitFor({state:'hidden'})
   assert.deepEqual([errors,outside],[[],[]])
   void desk
 })

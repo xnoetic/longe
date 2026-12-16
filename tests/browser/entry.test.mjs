@@ -520,6 +520,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await draft.fill('尚未保存的第二稿')
   await frame(editor).getByText('有修改未保存').waitFor()
   const editorSize = editor.viewportSize()
+  await editor.locator('#openSettings').click()
   await editor.locator('#openHelp').click()
   await editor.setViewportSize({width:1120,height:760})
   await editor.locator('#coverDetails').click()
@@ -1457,8 +1458,10 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     assert.equal(await at(list+' [aria-label="待办，在辅助栏"] use').getAttribute('href'),'#i-beside')
   await panelEdges('left','right')
   await image('pair-1440')
-  // S-6 / A-34. Opening either help view must leave both live panes untouched.
+  // S-6 / A-34 / D-44. Help lives inside Settings (#appSettings), not directly on the main rail; opening leaves live panes untouched.
   const beforeHelp = [opens,actions]
+  assert.equal(await at('#rail #openHelp').count(),0)
+  await click('#openSettings')
   await click('#openHelp')
   await click('#coverDesign')
   await click('#coverDetails')
@@ -1527,10 +1530,9 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.ok(await at('#rail').evaluate(e=>e.scrollWidth<=e.clientWidth))
   await at('#navGrip').dblclick()
   assert.equal(await measure('nav'),224)
+  // D-44. Top-right 外观与布局 removes width sliders, 模型提供方, and 显示教程 (which belong in 设置).
   await click('#arrange')
-  await at('#sideRange').press('ArrowRight')
-  assert.equal(await measure('side'),361)
-  await at('#sideRange').press('ArrowLeft')
+  assert.equal(await at('#settings #navRange, #settings #sideRange, #settings #navMeasure, #settings #sideMeasure, #settings #modelSettings, #settings #showTutorial').count(),0)
   await page.keyboard.press('Escape')
   await drag('nav',32,0,32)
   await drag('side',-36,0,36)
@@ -1751,7 +1753,11 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   })
   context.on('page',p => p.on('pageerror',e => errors.push(e.name)))
   const page = await pageWithTicket(context,take(),'#first')
-  const trigger = page.getByRole('button',{name:'帮助',exact:true})
+  const settingsBtn = page.locator('#openSettings')
+  const openHelp = async () => {
+    await settingsBtn.click()
+    await page.locator('#openHelp').click()
+  }
   const help = page.getByRole('dialog',{name:'Longe 帮助'})
   const input = help.getByRole('searchbox',{name:'搜索帮助'})
   const active = () => page.evaluate(() => document.activeElement.id)
@@ -1768,8 +1774,9 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
     await settled(page)
     await page.screenshot({path:join(report,'help-'+name+'.png')})
   }
-  // D-40. Tutorials are hidden by default; turn on 显示教程 to exercise the interactive lesson inside Help.
-  await page.locator('#arrange').click()
+  // D-40 / D-44. Tutorials are hidden by default; turn on 显示教程 from bottom-left 设置 to exercise the interactive lesson inside Help.
+  assert.equal(await page.locator('#rail #openHelp').count(),0)
+  await settingsBtn.click()
   assert.equal(await page.locator('#showTutorial').isChecked(),false)
   await page.locator('#showTutorial').check()
   await page.locator('#preferenceStatus').filter({hasText:'已显示教程'}).waitFor()
@@ -1777,9 +1784,15 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   const request = r => requests.push(r.method() + ' ' + new URL(r.url()).pathname)
   page.on('request',request)
   await context.setOffline(true)
-  await trigger.focus()
+  await settingsBtn.focus()
+  await page.keyboard.press('Enter')
+  await page.locator('#openHelp').focus()
   await page.keyboard.press('Enter')
   await help.locator('#helpCover').waitFor()
+  // D-44. Help modal stays visibly smaller than the main window so the underlying page remains recognizable.
+  const helpBox = await help.boundingBox()
+  assert.ok(helpBox && helpBox.x >= 20 && helpBox.y >= 20 && helpBox.width <= 1120 - 40 && helpBox.height <= 760 - 40,
+    `Help modal must stay smaller than main page: ${JSON.stringify(helpBox)}`)
   assert.equal(await active(),'coverTitle')
   assert.equal(await help.getByRole('heading',{level:1}).count(),1)
   assert.equal(await input.isVisible(),false)
@@ -1788,7 +1801,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   await page.keyboard.press('Tab')
   assert.equal(await active(),'coverAgent')
   const cover = help.locator('#helpCover')
-  for (const [id,icon] of Object.entries({openHelp:'help',coverStart:'book',coverSearch:'search',
+  for (const [id,icon] of Object.entries({openSettings:'settings',openHelp:'help',coverStart:'book',coverSearch:'search',
     coverSource:'citation',coverDetails:'forward',helpHome:'back'})) {
     assert.equal(await page.locator('#'+id+' use').getAttribute('href'),'#i-'+icon)
     assert.equal(await page.locator('symbol#i-'+icon).count(),1)
@@ -1952,14 +1965,20 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   }
   await page.keyboard.press('Escape')
   await help.waitFor({state:'hidden'})
-  assert.equal(await active(),'openHelp')
+  assert.equal(await active(),'openSettings')
+  // D-44. Backdrop click outside the floating Help modal closes it cleanly and restores focus to 设置.
+  await openHelp()
+  await help.locator('#helpCover').waitFor()
+  await page.mouse.click(8, 8)
+  await help.waitFor({state:'hidden'})
+  assert.equal(await active(),'openSettings')
   assert.equal(new URL(page.url()).hash,'')
   assert.deepEqual(requests,[])
   assert.deepEqual(run('./lg','api','state').applications,[])
   await context.setOffline(false)
 
   // Shrinking while reading may hide the original rail button. Return to its disclosure.
-  await trigger.click()
+  await openHelp()
   await page.setViewportSize({width:320,height:640})
   await page.locator('#rail').waitFor({state:'hidden'})
   await page.keyboard.press('Escape')
@@ -1973,7 +1992,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   await status.click()
   await page.locator('#health').waitFor()
   await page.locator('#toggleNav').click()
-  await trigger.click()
+  await openHelp()
   await page.keyboard.press('Meta+k')
   assert.equal(await active(),'helpSearch')
   await input.fill('运行状态')
@@ -1982,7 +2001,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   await help.locator('#helpReading').waitFor()
   await page.keyboard.press('Escape')
   await help.waitFor({state:'hidden'})
-  assert.equal(await active(),'openHelp')
+  assert.equal(await active(),'openSettings')
   assert.equal(await status.getAttribute('aria-current'),'page')
   assert.equal(await page.locator('#health').isVisible(),true)
   assert.equal(await page.locator('#rail').isVisible(),true)
@@ -1997,7 +2016,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   await editor.fill(draft)
   const before = stateFor(run)
   requests.length = 0
-  await trigger.click()
+  await openHelp()
   await button('搜索帮助').click()
   await input.fill(draft)
   await text(page,'#helpCount','没有找到')

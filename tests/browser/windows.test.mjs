@@ -238,9 +238,8 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   }
 
   // 1. Enable tutorial preference and detach Help / Meeting Room Lesson into a real OS window.
-  await page.locator('#arrange').click()
+  await page.locator('#openSettings').click()
   await page.locator('#showTutorial').check()
-  await page.locator('#arrange').click()
   await page.locator('#openHelp').click()
   await page.locator('#coverDetails').click()
   await page.locator('#helpChapters').getByRole('button', { name: '会议室练习' }).click()
@@ -686,9 +685,8 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
     assert.equal(await page.locator('#guideLesson').isVisible(), true)
     assert.match(await page.locator('#helpRule').textContent(), /10:10/)
   }
-  await page.locator('#arrange').click()
+  await page.locator('#openSettings').click()
   await page.locator('#showTutorial').check()
-  await page.locator('#arrange').click()
   await page.locator('#openHelp').click()
   await page.locator('#coverDetails').click()
   await page.locator('#helpChapters').getByRole('button', { name: '会议室练习' }).click()

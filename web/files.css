@@ -1,5 +1,8 @@
 /* S-51, R-24. Read-only project file, inside the trusted sheet. */
-.ownerSheet.ownerFile {width:min(1040px,calc(100vw - 24px));max-height:94dvh}
+.ownerSheet.ownerFile {width:min(860px,calc(100vw - 112px));max-height:min(620px,calc(100dvh - 104px))}
+@media(max-width:1024px),(max-height:700px){
+  .ownerSheet.ownerFile {width:min(860px,calc(100vw - 64px));max-height:min(620px,calc(100dvh - 64px))}
+}
 .ownerFile .ownerBody {gap:12px;flex:1 1 auto}
 .filePlace {display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;color:var(--muted)}
 .filePlace span {min-width:0;overflow-wrap:anywhere}
@@ -40,7 +43,7 @@
 .fileTable th {background:var(--soft);font-weight:var(--weight-semibold)}
 .fileLinkText {text-decoration:underline;text-decoration-color:var(--control);text-underline-offset:3px}
 .fileImageName {color:var(--muted)}
-@media(max-width:720px){
-  .ownerSheet.ownerFile {width:100vw;max-width:100vw;max-height:100dvh;height:100dvh;border-radius:0;margin:0;border:0}
+@media(max-width:560px){
+  .ownerSheet.ownerFile {width:calc(100vw - 24px);max-width:calc(100vw - 24px);max-height:calc(100dvh - 48px)}
   .fileCode {max-height:none}
 }

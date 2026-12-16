@@ -1,27 +1,37 @@
-/* S-6 / A-34. Use a native modal for focus isolation, with a full reading surface. */
+/* S-6 / A-34 / D-44. Native modal centered inside the main window so the page behind stays visible;
+   detached standalone help windows still fill their own OS window below #detachedBar. */
 html:has(#helpReader[open]) { overflow:hidden }
 #helpReader {
-  --paper:#fff;--focus:#ac3f2e;--link:#963a2b;--side:226px;--space:clamp(24px,3.8vw,56px);
-  --columns:var(--side) minmax(0,1fr) 172px;
-  position:fixed;inset:0;margin:0;padding:0;border:0;border-radius:0;box-shadow:none;
-  background:var(--paper);width:100%;height:100dvh;max-width:none;max-height:none;overflow:hidden;
-  color:var(--ink);text-align:left;
+  --paper:#fff;--focus:#ac3f2e;--link:#963a2b;--side:198px;--space:clamp(18px,2.8cqi,36px);
+  --columns:var(--side) minmax(0,1fr) 136px;
+  position:fixed;inset:0;margin:auto;padding:0;border:1px solid var(--line);border-radius:16px;
+  box-shadow:var(--pop);background:var(--paper);
+  width:min(880px,calc(100vw - 112px));height:min(620px,calc(100dvh - 104px));
+  max-width:none;max-height:none;overflow:hidden;
+  color:var(--ink);text-align:left;container:helpReader / size;
 }
+#helpReader::backdrop { background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px) }
 #helpReader[open] { display:grid;grid-template-rows:auto minmax(0,1fr) }
 #helpReader button { white-space:normal;text-align:left;line-height:var(--leading-tight) }
 #helpReader :is(input,button,h2):focus-visible { outline:2px solid var(--focus);outline-offset:1px }
 #helpReader nav { display:flex;flex-direction:column;gap:0 }
 .helpBar,.helpBody {
   display:grid;grid-template-columns:var(--columns);max-width:1260px;width:100%;margin:0 auto;
-  padding-inline:24px;min-height:0;
+  padding-inline:20px;min-height:0;
 }
-.helpBar { align-items:center;padding-block:12px;border-bottom:1px solid var(--line) }
+.helpBar { grid-template-columns:var(--side) minmax(0,1fr) auto;align-items:center;padding-block:10px;border-bottom:1px solid var(--line) }
 .helpBrand { display:flex;gap:10px;align-items:center;padding-left:8px;font-weight:var(--weight-semibold);font-size:var(--text-lg);line-height:var(--leading-tight) }
 .helpEnd { display:flex;align-items:center;gap:4px;justify-self:end }
+#helpReader .helpEnd button { white-space:nowrap;flex:none }
 #helpClose,#helpDetach { color:var(--muted) }
-#helpDetach { padding-inline:10px }
+#helpReader:not(.detachedHelp) :is(#helpClose,#helpDetach) { width:44px;padding:0;justify-content:center }
+#helpReader:not(.detachedHelp) :is(#helpClose,#helpDetach) span { display:none }
 #helpNotice { margin:0;padding:10px 24px;font-size:var(--text-base);color:var(--amber,#8a5100);background:var(--caution,#fdf0d5);border-bottom:1px solid var(--line) }
-#helpReader.detachedHelp { top:var(--bar,48px);height:calc(100dvh - var(--bar,48px)) }
+#helpReader.detachedHelp {
+  inset:var(--bar,48px) 0 0 0;margin:0;border:0;border-radius:0;box-shadow:none;
+  width:100%;height:calc(100dvh - var(--bar,48px));
+  --side:226px;--space:clamp(24px,3.8vw,56px);--columns:var(--side) minmax(0,1fr) 172px;
+}
 #helpReader.detachedHelp .helpEnd { display:none }
 #helpMenu { display:none }
 .helpFind {
@@ -95,16 +105,22 @@ html:has(#helpReader[open]) { overflow:hidden }
 #helpTimes span { font-size:var(--text-sm);color:var(--muted) }
 #helpTimes [aria-pressed=true] { border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);background:var(--soft) }
 #helpReading #helpReason { border-left:3px solid var(--line);padding-left:13px;margin-top:18px;font-variant-numeric:tabular-nums }
+@media (max-width:1024px),(max-height:700px) {
+  #helpReader:not(.detachedHelp) {
+    width:min(880px,calc(100vw - 64px));
+    height:min(620px,calc(100dvh - 64px));
+  }
+}
 @media (max-width:1023px) {
-  #helpReader { --columns:198px minmax(0,1fr);--space:26px }
+  #helpReader { --columns:180px minmax(0,1fr);--space:20px }
   #helpReader #helpOutline { display:none }
-  .helpBar { grid-template-columns:198px minmax(0,1fr) auto }
+  .helpBar { grid-template-columns:180px minmax(0,1fr) auto }
   #helpDetach { width:44px;padding:0 }
   #helpDetach span { display:none }
-  #helpResults,#helpReading { padding-right:5px }
+  #helpResults,#helpReading { padding-right:8px }
 }
 @media (max-width:760px) {
-  #helpReader { --columns:minmax(0,1fr);--space:20px }
+  #helpReader { --columns:minmax(0,1fr);--space:18px }
   .helpBar { grid-template-columns:1fr auto auto;padding:8px 14px 12px;gap:8px 4px }
   .helpBrand { padding-left:3px;font-size:var(--text-md);gap:8px }
   #helpMenu { display:flex;padding-inline:8px;gap:6px }
@@ -124,6 +140,13 @@ html:has(#helpReader[open]) { overflow:hidden }
   #helpTimes { gap:5px }
   #helpTimes strong { font-size:var(--text-base) }
 }
+@media (max-width:560px) {
+  #helpReader:not(.detachedHelp) {
+    width:calc(100vw - 24px);
+    height:calc(100dvh - 48px);
+    border-radius:14px;
+  }
+}
 @media (max-width:365px) {
-  #helpReader { --space:15px }
+  #helpReader { --space:14px }
 }

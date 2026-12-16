@@ -1,9 +1,15 @@
 /* D-35. Configuration centre and composer picker. Proportions follow Cindy (224px rail, 12px card radius),
    surfaces and tokens follow DESIGN.md (Light 宣纸清琉 / Dark 月夜青墨). */
 .modelCentre {
-  width:min(1040px,calc(100vw - 32px));height:min(780px,calc(100dvh - 32px));max-width:none;max-height:none;
+  width:min(860px,calc(100vw - 112px));height:min(620px,calc(100dvh - 104px));max-width:none;max-height:none;
   margin:auto;padding:0;border:1px solid var(--line);border-radius:16px;background:var(--card,var(--paper));
   color:var(--ink);box-shadow:var(--pop);overflow:hidden
+}
+@media (max-width:1024px),(max-height:700px) {
+  .modelCentre { width:min(860px,calc(100vw - 64px));height:min(620px,calc(100dvh - 64px)) }
+}
+@media (max-width:560px) {
+  .modelCentre { width:calc(100vw - 24px);height:calc(100dvh - 48px);border-radius:14px }
 }
 .modelCentre[open] { display:flex;flex-direction:column;container:centre / inline-size }
 .modelCentre::backdrop { background:var(--scrim) }
@@ -16,7 +22,7 @@ dialog.modelCentre>header p { font-size:var(--text-sm);margin-top:4px;color:var(
 .modelCentre button:has(>svg:first-child):not(.uiIcon):not(.mcSource):not(.mcChoice):not(.mcFold) { padding-left:12px }
 .modelCentre button svg { width:16px;height:16px }
 .mcCard {
-  display:grid;grid-template-columns:224px minmax(0,1fr);flex:1;min-height:0;margin:0 24px 24px;
+  display:grid;grid-template-columns:212px minmax(0,1fr);flex:1;min-height:0;margin:0 20px 20px;
   border:1px solid var(--line);border-radius:var(--radius,12px);overflow:hidden;background:var(--card,var(--paper))
 }
 .modelCentre[aria-busy=true] .mcCard { cursor:progress }
@@ -163,7 +169,7 @@ button.uiSelect.mcAdd { border:0;border-radius:0 0 11px 11px;min-height:48px;pad
 .mcChoices { border-top:1px solid var(--line);margin:0 -12px;padding-top:4px;overflow:auto;min-height:0 }
 .mcChoices h4 { padding:12px 12px 4px;font-size:var(--text-xs);font-weight:var(--weight-medium);color:var(--muted) }
 .mcChoices .mcChoice { border-radius:var(--r,8px);min-height:46px;font-size:var(--text-base) }
-.uiDialog.wide:has(.mcChoices) { height:min(600px,calc(100dvh - 32px)) }
+.uiDialog.wide:has(.mcChoices) { height:min(540px,calc(100dvh - 72px)) }
 .uiDialog.wide:has(.mcChoices) .uiDialogBody { flex:1 }
 .uiDialogBody:has(>.mcChoices) { overflow:hidden }
 .uiDialogBody>.mcChoices { flex:1 }
