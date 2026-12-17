@@ -6,14 +6,14 @@ using Longe.Novel.Production.Local;
 namespace Longe.Novel.Production.Tests;
 
 /// <summary>
-/// #1055 真实试写阻塞：模型输出**形状漂移**的信封宽容解析。
+/// #1055 试写阻塞：模型输出**形状漂移**的信封宽容解析。
 /// </summary>
 /// <remarks>
 /// <para>
-/// 两份夹具是 DeepSeek（<c>deepseek-flash</c>）对同一份开书提示的两次真实原始输出
-/// （截断的一份、完整的一份；无密钥、无凭据）：一次 <c>max_tokens</c> 截断且列表字段全是
-/// 字符串，一次完整但 <c>firstThreeChapters</c> 是对象数组。严格解析两次都判“不可解析”，
-/// 于是真实用户开书每次都会失败。
+/// 两份夹具是手写的合成样例，模仿早先一次真实试跑里同一份开书提示的两次原始输出形态
+/// （截断的一份、完整的一份）：一次 <c>max_tokens</c> 截断且列表字段全是字符串，
+/// 一次完整但 <c>firstThreeChapters</c> 是对象数组。严格解析两次都判“不可解析”，
+/// 于是那次试跑里开书每次都会失败。
 /// </para>
 /// <para>
 /// 这些用例钉住的是：宽容只放宽**字段形状**，不放宽“是不是 JSON”——截断仍然无效；
@@ -32,9 +32,9 @@ public sealed class NovelEnvelopeShapeTests
     }
 
     [Fact]
-    public void RealOutputWithObjectArrayChapters_ParsesThreeUsableCandidates()
+    public void SampleOutputWithObjectArrayChapters_ParsesThreeUsableCandidates()
     {
-        var envelopes = NovelEnvelopeJson.TryParseArray<ConceptEnvelope>(Fixture("concept-text-32k.txt"));
+        var envelopes = NovelEnvelopeJson.TryParseArray<ConceptEnvelope>(Fixture("concepts-object-chapters.txt"));
 
         Assert.NotNull(envelopes);
         Assert.Equal(3, envelopes.Count);
@@ -51,22 +51,22 @@ public sealed class NovelEnvelopeShapeTests
             Assert.NotEmpty(concept.LongTermRisks);
         }
 
-        // 第一项的首章对象是 {"chapter":1,"title":"三十七只","summary":…}：
+        // 第一项的首章对象是 {"chapter":1,"title":"九级风","summary":…}：
         // 展平后必须同时含标题与摘要原文（不丢叶子值），且没有人读不了的 JSON 花括号/引号。
         var first = envelopes[0].FirstThreeChapters[0];
-        Assert.Contains("三十七只", first, StringComparison.Ordinal);
-        Assert.Contains("卷帘门只拉到一半", first, StringComparison.Ordinal);
+        Assert.Contains("九级风", first, StringComparison.Ordinal);
+        Assert.Contains("百叶箱的门只关上一半", first, StringComparison.Ordinal);
         Assert.Contains("summary", first, StringComparison.Ordinal);
         Assert.DoesNotContain("{", first, StringComparison.Ordinal);
         Assert.DoesNotContain("\"", first, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void RealTruncatedOutput_IsStillInvalid()
+    public void SampleTruncatedOutput_IsStillInvalid()
     {
-        // 8192 上限时 thinking 吃掉大半预算，正文 JSON 在字符串中途被截断：
+        // 样例模仿 8192 上限时 thinking 吃掉大半预算、正文 JSON 在字符串中途被截断的输出：
         // 形状宽容绝不能把“截断”宽容成成功。
-        var raw = Fixture("concept-text-truncated.txt");
+        var raw = Fixture("concepts-truncated.txt");
         Assert.Null(NovelEnvelopeJson.TryParseArray<ConceptEnvelope>(raw));
         Assert.Null(NovelEnvelopeJson.TryParse<ChapterDraftEnvelope>(raw));
         Assert.Null(NovelEnvelopeJson.TryParseArray<ConceptEnvelope>("这不是 JSON"));
@@ -217,7 +217,7 @@ public sealed class NovelEnvelopeShapeTests
             Assert.Contains(field, prompt, StringComparison.Ordinal);
         }
 
-        // 列表字段必须写明“字符串数组”，尤其 firstThreeChapters（真实输出漂移就在这里）。
+        // 列表字段必须写明“字符串数组”，尤其 firstThreeChapters（早先试跑的输出就在这里漂移）。
         Assert.Contains("minimalWorldRules/longTermRisks 是字符串数组", prompt, StringComparison.Ordinal);
         Assert.Contains("firstThreeChapters 是 3 个字符串的数组", prompt, StringComparison.Ordinal);
 
@@ -254,10 +254,10 @@ public sealed class NovelEnvelopeShapeTests
 }
 
 /// <summary>
-/// 端到端：<see cref="NovelPlanningService.GenerateConceptsAsync"/> 用真实模型输出驱动。
+/// 端到端：<see cref="NovelPlanningService.GenerateConceptsAsync"/> 用合成的模型输出样例驱动。
 /// </summary>
 /// <remarks>
-/// 走真实 core 权威 + 确定性脚本模型（不产生任何付费调用）：同一份提示的两种真实输出，
+/// 走真实 core 权威 + 确定性脚本模型（不产生任何付费调用）：同一份提示的两种输出形态，
 /// 形状漂移的那次必须成功、截断的那次必须 422 并记录无效结果——不伪造成功。
 /// </remarks>
 public sealed class NovelEnvelopeShapeEndToEndTests : IAsyncLifetime
@@ -282,14 +282,14 @@ public sealed class NovelEnvelopeShapeEndToEndTests : IAsyncLifetime
         => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
 
     [Fact]
-    public async Task GenerateConcepts_RealShapeDriftedOutput_Succeeds()
+    public async Task GenerateConcepts_SampleShapeDriftedOutput_Succeeds()
     {
         var book = await _fixture.CreateEmptyBookAsync();
-        _model.Reply(Fixture("concept-text-32k.txt"));
+        _model.Reply(Fixture("concepts-object-chapters.txt"));
         var service = CreateService();
 
         var result = await service.GenerateConceptsAsync(
-            "concepts-live-shape", Caller,
+            "concepts-sample-shape", Caller,
             new OpeningBrief("brief-1", book.BookId, "想写一个冬天的悬疑故事", ["悬疑"], []));
 
         Assert.Equal(3, result.Concepts.Count);
@@ -301,9 +301,9 @@ public sealed class NovelEnvelopeShapeEndToEndTests : IAsyncLifetime
             Assert.NotEmpty(concept.LongTermRisks);
         });
         // 首章对象里的标题/摘要以可读文本进入候选（不是 JSON 字面量、不是空串）。
-        Assert.Contains("三十七只", result.Concepts[0].FirstThreeChapters[0], StringComparison.Ordinal);
+        Assert.Contains("九级风", result.Concepts[0].FirstThreeChapters[0], StringComparison.Ordinal);
         Assert.DoesNotContain("{", result.Concepts[0].FirstThreeChapters[0], StringComparison.Ordinal);
-        // 提示必须写明字段类型（真实模型不会猜），且候选数与请求一致（缺省 3）。
+        // 提示必须写明字段类型（模型不会猜），且候选数与请求一致（缺省 3）。
         Assert.Equal(NovelPlanningService.ConceptSystemPrompt(3), _model.Calls[0].SystemPrompt);
     }
 
@@ -314,11 +314,11 @@ public sealed class NovelEnvelopeShapeEndToEndTests : IAsyncLifetime
         // options.count 自相矛盾，模型只能随机按其中一个回答。夹具只给 3 个信封：候选数是
         // 提示约束，不是解析上限，服务不因此报无效输出。
         var book = await _fixture.CreateEmptyBookAsync();
-        _model.Reply(Fixture("concept-text-32k.txt"));
+        _model.Reply(Fixture("concepts-object-chapters.txt"));
         var service = CreateService();
 
         var result = await service.GenerateConceptsAsync(
-            "concepts-live-count", Caller,
+            "concepts-sample-count", Caller,
             new OpeningBrief("brief-count", book.BookId, "想写一个冬天的悬疑故事", ["悬疑"], []),
             new ConceptGenerationOptions(Count: 5));
 
@@ -329,15 +329,15 @@ public sealed class NovelEnvelopeShapeEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task GenerateConcepts_RealTruncatedOutput_ReportsInvalidModelOutput()
+    public async Task GenerateConcepts_SampleTruncatedOutput_ReportsInvalidModelOutput()
     {
         var book = await _fixture.CreateEmptyBookAsync();
-        _model.Reply(Fixture("concept-text-truncated.txt")).Reply("不应该被第二次调用");
+        _model.Reply(Fixture("concepts-truncated.txt")).Reply("不应该被第二次调用");
         var service = CreateService();
 
         var failure = await Assert.ThrowsAsync<NovelException>(async () =>
             await service.GenerateConceptsAsync(
-                "concepts-live-truncated", Caller,
+                "concepts-sample-truncated", Caller,
                 new OpeningBrief("brief-2", book.BookId, "想写一个冬天的悬疑故事", ["悬疑"], [])));
 
         Assert.Equal(NovelProductionErrorCodes.InvalidModelOutput, failure.Failure.Code);

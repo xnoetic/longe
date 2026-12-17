@@ -1,0 +1,64 @@
+[
+  {
+    "documentId": "creative-contract",
+    "kind": "verifiable-conflict",
+    "severity": "minor",
+    "explanation": "同一份契约，头部写 r1，审校基线标的是第 2 版，两个编号互相矛盾。",
+    "evidence": [
+      {
+        "documentId": "creative-contract",
+        "blockId": "contract-body",
+        "quote": "契约修订：r1"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0004",
+    "kind": "needs-confirmation",
+    "severity": "major",
+    "explanation": "站长说这一季结束就改成无人值守，老魏却说明年开春还要带新人；站点去留是主线走向，两处说法需要作者确认以哪一个为准。",
+    "evidence": [
+      {
+        "documentId": "chapter-0004",
+        "blockId": "body",
+        "quote": "这一季结束，站里就改成无人值守"
+      },
+      {
+        "documentId": "chapter-0004",
+        "blockId": "body",
+        "quote": "说明年开春还要带新人"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0004",
+    "kind": "needs-confirmation",
+    "severity": "minor",
+    "explanation": "苏禾的出身前后说法不一：先写她十四岁才第一次见到海，后面又说她从小在码头边长大，需要确认哪一个是设定。",
+    "evidence": [
+      {
+        "documentId": "chapter-0004",
+        "blockId": "body",
+        "quote": "她第一次见到海是在十四岁"
+      },
+      {
+        "documentId": "chapter-0004",
+        "blockId": "body",
+        "quote": "自己从小在码头边长大"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0004",
+    "kind": "needs-confirmation",
+    "severity": "info",
+    "explanation": "“像回到了十年前”是比喻，不构成穿越；只是提醒一下，契约排除了穿越，这类说法不要写成真的回到过去。",
+    "evidence": [
+      {
+        "documentId": "chapter-0004",
+        "blockId": "body",
+        "quote": "觉得自己像回到了十年前"
+      }
+    ]
+  }
+]

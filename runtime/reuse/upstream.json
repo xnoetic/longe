@@ -1996,7 +1996,9 @@
       "upstream": "e562aa21015ff389108ef79694d42c1f702a660bb787533aa7021bde6c5d32dd"
     },
     "tests/Longe.Novel.Context.Tests/NovelContextCompileTests.cs": {
-      "upstream": "f4b260bf4e7ff3dc29bdc611f95df1bd26a61ed68f2351b4ae0381d7b148f1d6"
+      "upstream": "f4b260bf4e7ff3dc29bdc611f95df1bd26a61ed68f2351b4ae0381d7b148f1d6",
+      "reason": "范文、反例和 AI 自写的范文换成手写的合成句子（所有者 2026-12-17 裁定换掉取自真实试跑的文字）",
+      "local": "e4a0168c5715586cdb499f760d224679b2483f0afabdae0b237b487664b21980"
     },
     "tests/Longe.Novel.Context.Tests/NovelContextPluginTests.cs": {
       "upstream": "e49484b51173729212b7fe7957a2b116c2f753dc7bd08c22aeeb261572977d01"
@@ -2053,7 +2055,9 @@
       "upstream": "9535b9c1691519e0c1d741b54c03e1845505044277ce78dc64f26fc5549d375d"
     },
     "tests/Longe.Novel.Core.Tests/NovelStyleSampleTests.cs": {
-      "upstream": "6b40d07dd64f448804d0b1d4e2d7a1ace755709a701d16d8ba2aae58784b00c8"
+      "upstream": "6b40d07dd64f448804d0b1d4e2d7a1ace755709a701d16d8ba2aae58784b00c8",
+      "reason": "反例的默认正文换成手写的合成句子（所有者 2026-12-17 裁定换掉取自真实试跑的文字）",
+      "local": "275deebec14fa743b0c3c6388c5607cdea6bf6c8418188153fae5eedb912b9de"
     },
     "tests/Longe.Novel.Export.Tests/ExportFixture.cs": {
       "upstream": "8d0b627c7b496a5bd7c79076e64ed505541c41fc89bb059f9f761c1226d0b2f7"
@@ -2067,7 +2071,9 @@
       "local": "fedeed3e43add3d7ea13472726a238cb244533f7721cf2a47e7fbcaf8c8641cb"
     },
     "tests/Longe.Novel.Export.Tests/NovelExportChapterHeadingTests.cs": {
-      "upstream": "d7414f5055ea61ecb567429135ce3765c97a5d9c5f4d36df41cb703e03ba7c99"
+      "upstream": "d7414f5055ea61ecb567429135ce3765c97a5d9c5f4d36df41cb703e03ba7c99",
+      "reason": "取自真实试跑的书名、章标题和正文句子换成手写的合成样例（所有者 2026-12-17 裁定），章标题规则的断言不变",
+      "local": "96b1d2f659a9f10f7cd7bf58b066c1b4529d966787225294c891c2ae7098d9e4"
     },
     "tests/Longe.Novel.Export.Tests/NovelExportTests.cs": {
       "upstream": "0315ea8672fe5794510bebab623b57362b0b41431d44c08b1fffd0f8f18e123e"
@@ -2076,30 +2082,22 @@
       "upstream": "d7510c17b5167efc3332882d2259b20b8c76ea11a6d99495014a32b203bc35c2"
     },
     "tests/Longe.Novel.Production.Tests/Fakes.cs": {
-      "upstream": "3f94243b7de2cf60c3562c2e6132fdabb8075cccb2e7bc604f27858d2e01b0bb"
-    },
-    "tests/Longe.Novel.Production.Tests/Fixtures/chapter-0003-review-response.txt": {
-      "upstream": "64ad962e43fc8b5ad07673417df1f97442f6c587bf87474f40f6e22adc058b9f"
-    },
-    "tests/Longe.Novel.Production.Tests/Fixtures/concept-text-32k.txt": {
-      "upstream": "cc9fcc2d81da562d2c4e6310bd2a79b6fc535d950ce2dce14b8a75f5e5bc8d99"
-    },
-    "tests/Longe.Novel.Production.Tests/Fixtures/concept-text-truncated.txt": {
-      "upstream": "d1db66e27b0a57fff55aba60751618bab50011a237bad823b704510fa3623fbe"
-    },
-    "tests/Longe.Novel.Production.Tests/Fixtures/concepts-live-m58.json": {
-      "upstream": "c2bab027ab26d93d4f8217a3b5702becb178f1002ec9edc1d48e1f756bc645cb"
+      "upstream": "3f94243b7de2cf60c3562c2e6132fdabb8075cccb2e7bc604f27858d2e01b0bb",
+      "reason": "带主角姓名的候选概念换成手写的合成样例（所有者 2026-12-17 裁定换掉取自真实试跑的文字），姓名替换所需的形态不变",
+      "local": "c5796c219a147d7c70d10a8b9be3b16bc8467152463544697a14cd1e7c39a5f9"
     },
     "tests/Longe.Novel.Production.Tests/InterceptingNovelStore.cs": {
       "upstream": "fa4bdcebbc646ad11d8d984dfd8f3160cf4ee756629a52ed1b62952b721a3e6d"
     },
     "tests/Longe.Novel.Production.Tests/Longe.Novel.Production.Tests.csproj": {
       "upstream": "d6d9bcaadafa6027836c9d1605e97de08d700f866c041272115e4bf5c149ae7c",
-      "reason": "去掉对旧 Longe.Boot 的引用",
-      "local": "656651eddd3ba0d5346e95e64e1a56821fd84cbe68da582ee9d4acdb4bc75be9"
+      "reason": "去掉对旧 Longe.Boot 的引用；夹具注释改为手写的合成样例（所有者 2026-12-17 裁定换掉真实试跑的样例）",
+      "local": "7943827668147fdb622121bf995ff2f93f6fbebf31aae5a114f21cb9223e0ffc"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchChapterContinuityTests.cs": {
-      "upstream": "a4c9f40e812077c851495685049ecfba360cdc6de6c30ad0f5383b2425a4fe4b"
+      "upstream": "a4c9f40e812077c851495685049ecfba360cdc6de6c30ad0f5383b2425a4fe4b",
+      "reason": "试跑期间写进测试、与那次试跑同一故事的人名和句子（周启、取件单、卷帘门、拆迁告示）换成手写的合成句子（所有者 2026-12-17 裁定），前章正文进入提示的断言不变",
+      "local": "5df12044e2eba8ac1a001175c410a8bfcdd01441e75c53fa0f62138ce06af9c2"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchChapterPositioningTests.cs": {
       "upstream": "0b832d2ada829f7a800feeb3ba8f0742b8b2cc51181144a434277d67000df9d7"
@@ -2114,10 +2112,14 @@
       "upstream": "ad14aa55dd56271fbf751cb5d9f8b2dbcc4380ef6ecd0d9a2462b5a7000826ec"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchProseStylePromptTests.cs": {
-      "upstream": "9a1ee8c0cc0647a960fa090bc8f744c7d538a95723a2c9d2eab13d1b6b93071d"
+      "upstream": "9a1ee8c0cc0647a960fa090bc8f744c7d538a95723a2c9d2eab13d1b6b93071d",
+      "reason": "试跑期间写进测试、与那次试跑同一故事的章名和句子（拆表、父亲把工具推过来）换成手写的合成句子（所有者 2026-12-17 裁定），起草与修订提示共用文风约束的断言不变",
+      "local": "59e6a90b452d19643204a9031ae4818db1945f493bca489bfe3ecf6ce1b11c44"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchRevisionFindingsTests.cs": {
-      "upstream": "1efb57a9ea690e8e101efc9a3f8b9ece550801e8964ce15571e65b92653d428a"
+      "upstream": "1efb57a9ea690e8e101efc9a3f8b9ece550801e8964ce15571e65b92653d428a",
+      "reason": "第 3 章正文载体和脚本发现改用合成样例，读取换名后的 Fixtures/review-response-chapter-0003.txt（所有者 2026-12-17 裁定换掉真实试跑的模型输出）；一条测试改名，断言的修订提示行为不变",
+      "local": "772ba57dcdf85e01cfcc6eb4616fe92a2e37123ba97407b5a05d0c1d2b928779"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchSceneBoundaryTests.cs": {
       "upstream": "d45f42eb0634a3a5ae99120265843aa9581e665a32b2de45ffd1ec72cf724f56"
@@ -2126,16 +2128,17 @@
       "upstream": "79746a74eca6411849620b8d500640514a885fa26ff0d1ac499ab7cbbd3e5776"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchTests.cs": {
-      "upstream": "4008170b1e45fbe84d74ef82252a3abc50bbac4df74c7b02a0584aacbce1d1d9"
+      "upstream": "4008170b1e45fbe84d74ef82252a3abc50bbac4df74c7b02a0584aacbce1d1d9",
+      "reason": "范文和反例换成手写的合成句子（所有者 2026-12-17 裁定换掉取自真实试跑的文字）",
+      "local": "53947d7179e29489b5eb45aad4b779049cdbbfefeacf0e65821115e6722bc013"
     },
     "tests/Longe.Novel.Production.Tests/NovelCoreFixture.cs": {
       "upstream": "542a48a95e7c31b9d173caad49479737a2b2b3376b4cf667c78c78699e0110d5"
     },
-    "tests/Longe.Novel.Production.Tests/NovelDirectionLiveReplayTests.cs": {
-      "upstream": "3380f3e5aafe7c41af53ed7081531f3d5337696b8401b33c902572f7c0374991"
-    },
     "tests/Longe.Novel.Production.Tests/NovelEnvelopeShapeTests.cs": {
-      "upstream": "ef89d6b7ee70c1540c07dc5ed1acae2f6f02fbdb809d0c987fe17537de62aeb0"
+      "upstream": "ef89d6b7ee70c1540c07dc5ed1acae2f6f02fbdb809d0c987fe17537de62aeb0",
+      "reason": "改读合成样例 concepts-object-chapters.txt 和 concepts-truncated.txt（所有者 2026-12-17 裁定换掉真实试跑的模型输出）；四条测试名去掉 Real，断言的解析行为不变",
+      "local": "e109b26a5799c4bcba8628609d3a0523a6d6df9ffd0c26e8183525298013f8e1"
     },
     "tests/Longe.Novel.Production.Tests/NovelFaultInjectionMatrixTests.cs": {
       "upstream": "890833478ca5366769b0e93c13e2dbe5b968c63c6b25d8b75762faabeef0a470"
@@ -2144,7 +2147,9 @@
       "upstream": "25a4b3ff178f25b4b7fbce5da4d777123fe983d11783cd285edb9d51a269373c"
     },
     "tests/Longe.Novel.Production.Tests/NovelPlanningTests.cs": {
-      "upstream": "0db0939472533f3b80f4b49aaa99e397b29f8bf897464a879ec8a1fbb2a5af39"
+      "upstream": "0db0939472533f3b80f4b49aaa99e397b29f8bf897464a879ec8a1fbb2a5af39",
+      "reason": "取自真实试跑的排除句式、主角姓名和章纲换成手写的合成样例（所有者 2026-12-17 裁定），句式结构与断言的判定不变",
+      "local": "2f0a5be18a3dc039406176798f6dc7187f45500ae64002cb1f76a8f20a571a30"
     },
     "tests/Longe.Novel.Production.Tests/NovelProductionExtensionTests.cs": {
       "upstream": "35c88d1f6c4285217bf1e66c412d4e75151746607f50b60b298a5a7661c6183b"
@@ -2155,52 +2160,13 @@
     "tests/Longe.Novel.Review.Tests/BarrierStore.cs": {
       "upstream": "e7f07b65c3250105765e92be1f842eaf0a4664d2dc4ca9f770b77b7d8993c96f"
     },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/README.md": {
-      "upstream": "753a7e64460dd85a4a90ec4cb21bf0a8223508af8ad3492f930a78e1a9dcc3ba"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0001.r2.txt": {
-      "upstream": "a839f9add96e860fa69b9e56e25fd19ba5ccf94618a43b1dbb04458ae6d597d8"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0002.r1.txt": {
-      "upstream": "707954ed353918a041e6dfd0340087b6541c81d1b70540fb8b4060e1289b8ed2"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0003.r1.txt": {
-      "upstream": "8f712a39c72977fba9a55dc07475679ec9faf54b8dc21d29c1b8a1f6c1e09472"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0003.r2.txt": {
-      "upstream": "b90240163414ea11b3b19cfda8f17d0d5dcd44dd78250bc943d54840e6377801"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/chapter-0004.r1.txt": {
-      "upstream": "7d538266eaa0fa0c207d7790d2483f7c91bf9a410b2c05ce40961526b9031faa"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/creative-contract.r2.md": {
-      "upstream": "3318434f0263173400110737672239c6f9fb89304dfcf07c3a8def6e2a3cbc52"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-chapter-0002.r1.json": {
-      "upstream": "0709855ac71120c9b00cec4d2d796c5968a9a7f8b4829c944538892f0e6dc1b7"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-chapter-0003.r1.json": {
-      "upstream": "5c882af9d42aa0ecd8a49af825442ad49cb8a9c8eb53a00f1f7a0cc730c2c0bb"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-chapter-0003.r2.json": {
-      "upstream": "1e9f3239c2e5e9db64ef4420ca16cdd52a7832dba92e6275c875a2b42ed0aa3a"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-chapter-0004.r1.json": {
-      "upstream": "ffcea856e7792f1e6faa4d8b7e93272f3e43c6c2d56a610682808d4e796cbaa3"
-    },
-    "tests/Longe.Novel.Review.Tests/Fixtures/live-m58/review-response-live.chapter-0001.r2.json": {
-      "upstream": "7fa00cbde5fbd6296db3eeb4e5fcae616e986c5c93c5eb7ebf18bfb3bee1ad55"
-    },
     "tests/Longe.Novel.Review.Tests/ItemRaceStore.cs": {
       "upstream": "b152a21a2228828d288f87f8eb4b745f43e38a03e6ba1bebaed66e3b1362cbbd"
     },
-    "tests/Longe.Novel.Review.Tests/LiveM58Fixture.cs": {
-      "upstream": "441b280e77c920f42bc85fa5e2a4cf62b6d0cf7c343a821fe785285edd7fbce5"
-    },
     "tests/Longe.Novel.Review.Tests/Longe.Novel.Review.Tests.csproj": {
       "upstream": "dabeaf8c0b2c67497c0290443a8cb9d8620b8bd8488f35c92a11fa86b408f447",
-      "reason": "去掉对旧 Longe.Boot 的引用",
-      "local": "1e0d1dbcac9453ff92daeb156dc2c2bbd2de2752643f8946233fe2e8e27b2f17"
+      "reason": "去掉对旧 Longe.Boot 的引用；夹具注释改为手写的合成样例（所有者 2026-12-17 裁定换掉真实试跑的样例）",
+      "local": "9f3f670e6a431c9dbf2c41b3701488c4992b247f3d1827467900044ae0fd5633"
     },
     "tests/Longe.Novel.Review.Tests/NovelItemCasTests.cs": {
       "upstream": "791aa080491c241acd2e0664fc2c12f8e97d5cdafecc476ce7835f353c27d151"
@@ -2212,16 +2178,24 @@
       "upstream": "c9f82d7399cba617047998bdf13d2af3dbe98321b24cd1aa388dad9a9e79696f"
     },
     "tests/Longe.Novel.Review.Tests/NovelReviewBaselineEvidenceTests.cs": {
-      "upstream": "4a568c5c26b9d92f73b17123b283e583ab30b8d6b52eeafd711deab4b441c21d"
+      "upstream": "4a568c5c26b9d92f73b17123b283e583ab30b8d6b52eeafd711deab4b441c21d",
+      "reason": "改用合成样例的契约和第 2–4 章应答（所有者 2026-12-17 裁定换掉真实试跑的模型输出）；两条回放测试改名，引用的契约句随新样例改写，断言的拒收原因不变",
+      "local": "7bb3480b7713b06b9754177a92ac8f029f018aefbf1b2be9226b98689922f026"
     },
     "tests/Longe.Novel.Review.Tests/NovelReviewChapterSampleTests.cs": {
-      "upstream": "3e2a5b3f92b985170110b87399b83260e26ff291c3f9542fb687de46a28fb693"
+      "upstream": "3e2a5b3f92b985170110b87399b83260e26ff291c3f9542fb687de46a28fb693",
+      "reason": "改读 Fixtures/review-sample/ 的合成样例（所有者 2026-12-17 裁定换掉真实试跑的模型输出）；测试名、请求号和断言里的正文句子随新样例改写，钉住的采纳、拒收与确定性文风行为不变",
+      "local": "3349730a5956e75960857c9da1cf10d123dac140b867d7e898100517e7da333b"
     },
     "tests/Longe.Novel.Review.Tests/NovelReviewQuoteLocationTests.cs": {
-      "upstream": "5d5ea474123905b3086254a76392ac930e85c0116a2d9fa971314ef145eb4c52"
+      "upstream": "5d5ea474123905b3086254a76392ac930e85c0116a2d9fa971314ef145eb4c52",
+      "reason": "取自真实试跑的引文换成手写的合成句子（所有者 2026-12-17 裁定），跨段落、空白差异、精确匹配、失配与契约基线几种定位情形不变",
+      "local": "ea28b8dffb340f663ef3590358d65ded4c3ae5e268177006cc2241d24213f236"
     },
     "tests/Longe.Novel.Review.Tests/NovelReviewStyleTests.cs": {
-      "upstream": "b18ce89eb10c79e0e0a7eb45aac77b806b65e6cd856ddb1ec4ff1db4fc046c57"
+      "upstream": "b18ce89eb10c79e0e0a7eb45aac77b806b65e6cd856ddb1ec4ff1db4fc046c57",
+      "reason": "取自真实试跑的正文句子换成手写的合成样例（所有者 2026-12-17 裁定），「了一下」的次数与对白回声的形态不变",
+      "local": "d6ae87cf461a1de707fb6cfd4263e4575903aa44b2599b4fcd21fbfb7d46aed4"
     },
     "tests/Longe.Novel.Review.Tests/NovelReviewTests.cs": {
       "upstream": "2ad66fc05c110054dd50f00e8a58bb4c3ed5f1098401aacb9872ad7dccce8c10"
@@ -2301,6 +2275,82 @@
     "tests/Longe.Novel.Export.Tests/UnconfiguredRootTests.cs": {
       "sha256": "00f5af7807959e854a4fc16645f5cd71480993f1473b9f183356e064cf30a0d2",
       "reason": "作品库与导出未配置根目录时拒绝启动、不提供服务的回归测试（复用批次的改写）"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/README.md": {
+      "sha256": "f7d77eaa3877993e9ca90632b8c9a17293634577d3406fa3dfe0978953d2041c",
+      "reason": "合成样例的说明：所有者 2026-12-17 裁定把旧仓这里真实试跑的模型输出换成手写的合成样例，这里列出每个文件覆盖的行为"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/concepts-mixed-choice.json": {
+      "sha256": "6d3d074b54a54b6bc2ecbb610ceb7080d0064d8b352dfa360979aab505b9ff75",
+      "reason": "手写的三个候选概念，替换旧仓 Fixtures/concepts-live-m58.json（真实试跑的模型输出，所有者 2026-12-17 裁定换掉），供混搭选向回放"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/concepts-object-chapters.txt": {
+      "sha256": "038d8469bdef3c90c6af3bfc1465382779c69eefbdc769d3fc5f9182573e70c2",
+      "reason": "手写的合成模型输出，替换旧仓 Fixtures/concept-text-32k.txt（真实试跑的模型输出，所有者 2026-12-17 裁定换掉）；带 json 围栏，章纲是对象数组"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/concepts-truncated.txt": {
+      "sha256": "66ea24a88b5a015a57e30ba6e26f09787cf13f08368abb1e4278009c3e059d1f",
+      "reason": "手写的合成模型输出，替换旧仓 Fixtures/concept-text-truncated.txt（真实试跑的模型输出，所有者 2026-12-17 裁定换掉）；第二个候选在章纲中途截断"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/review-response-chapter-0003.txt": {
+      "sha256": "d71985c6ca33bc200fa87113c1f911ff1160b8ed2b235c8907ca3c2de43e36af",
+      "reason": "手写的合成审校应答，替换旧仓 Fixtures/chapter-0003-review-response.txt（真实试跑的模型输出，所有者 2026-12-17 裁定换掉）；内容与审校测试的第三章 r1 应答相同"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelDirectionSampleReplayTests.cs": {
+      "sha256": "73ea3663bfaa9bff9add1019f82bbdf877bd630e4d4dd90f0615291458974d73",
+      "reason": "由旧仓 tests/Longe.Novel.Production.Tests/NovelDirectionLiveReplayTests.cs 改名改写：回放的候选概念换成手写的合成样例 Fixtures/concepts-mixed-choice.json（所有者 2026-12-17 裁定换掉真实试跑的样例），断言的混搭选向行为不变"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/README.md": {
+      "sha256": "5fc85c22b978ecf82aa8ace12aae20be4c29dd338d623a9253e8f0e2c140cfe8",
+      "reason": "合成样例的说明：所有者 2026-12-17 裁定把旧仓 Fixtures/live-m58/ 里真实试跑的模型输出和正文换成手写的合成样例，这里列出每个文件覆盖的行为"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0001.r2.txt": {
+      "sha256": "3e0b96def76efd5b4e6c06e7eb820d6e5d048c07ac8541cb9ba8bad3260031fc",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0001.r2.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）；「了一下」8 次、一处问句被逐字复述，另有四处章内矛盾供审校回放"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0002.r1.txt": {
+      "sha256": "dc3f873ec9196b9d10000af9036709e07f2a506f0746aaddc5c78827491ef8dd",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0002.r1.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0003.r1.txt": {
+      "sha256": "96274847659c961e2eeced0d05605c1880d4f54d6305ebe8807a878eadaee57e",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0003.r1.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0003.r2.txt": {
+      "sha256": "f4feaa5367ef48110c84ba3c2a98c8d8c093a004d6850c70b133d93875d7f56d",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0003.r2.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0004.r1.txt": {
+      "sha256": "51f7762f61bd590e8cb35ec58fc5e6a151ae940b8c06c473356cb4ffc32c92bd",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0004.r1.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/creative-contract.r2.md": {
+      "sha256": "ce79ab804ef34864ead488153579644cfe874b43eea3266c6349b478e3c4b162",
+      "reason": "手写的合成契约，替换旧仓 Fixtures/live-m58/creative-contract.r2.md（所有者 2026-12-17 裁定换掉真实试跑的样例）；沿用旧渲染格式，正文仍写契约修订 r1"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0001.r2.json": {
+      "sha256": "6d13c5773c521699ea8c1ca7c4e105296d314b7242171cba8917e7b011045d91",
+      "reason": "手写的合成审校应答，替换旧仓 Fixtures/live-m58/review-response-live.chapter-0001.r2.json（真实试跑的模型输出，所有者 2026-12-17 裁定换掉）；9 条发现全部可采纳，其中 3 条引文把相邻两段拼成一句"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0002.r1.json": {
+      "sha256": "14f2d83c139ea703f024869881368afc44ea72350b8b72c798009365cf8f10ed",
+      "reason": "手写的合成审校应答，替换旧仓同名的真实试跑输出（所有者 2026-12-17 裁定）；一条引文带半角逗号的文风建议，一条只引用契约的发现"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0003.r1.json": {
+      "sha256": "7fd9b770510c965095820137922382c668810a4c1c0edfec7649f8177aad97f5",
+      "reason": "手写的合成审校应答，替换旧仓同名的真实试跑输出（所有者 2026-12-17 裁定）；3 条发现，第 3 条同时引用契约条款和正文"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0003.r2.json": {
+      "sha256": "40cebdc25d9997d813f8dfe1d086f932b119acd4acad7386d9553b15ee5caa4c",
+      "reason": "手写的合成审校应答，替换旧仓同名的真实试跑输出（所有者 2026-12-17 裁定）；含一条引文对不上正文的发现和一条只引用契约的发现"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0004.r1.json": {
+      "sha256": "e85364a47b7649697882fb619e2db7ad9c7e62a3150f062b1fbe1da915d01c47",
+      "reason": "手写的合成审校应答，替换旧仓同名的真实试跑输出（所有者 2026-12-17 裁定）；一条只引用契约的发现和三条严重度不同的正文发现"
+    },
+    "tests/Longe.Novel.Review.Tests/ReviewSampleFixture.cs": {
+      "sha256": "1081252ff319c06c97ee5fb50355d53fb8570cd0326cdac8d76ac0f05e22b971",
+      "reason": "替换旧仓 tests/Longe.Novel.Review.Tests/LiveM58Fixture.cs，改读 Fixtures/review-sample/ 下的合成样例（所有者 2026-12-17 裁定换掉真实试跑的样例）"
     }
   },
   "lean": {

@@ -139,7 +139,7 @@ public sealed class NovelBatchChapterContinuityTests : IAsyncLifetime
             title = "第三章 缓",
             bodyMarkdown = body,
             plotChanges = new[] { "接续上一章" },
-            characterChanges = new[] { "周启继续核对取件单" },
+            characterChanges = new[] { "程屿继续核对雨量记录" },
             coverageGaps = Array.Empty<string>(),
             nextChapterPlan = "第二只表",
         });
@@ -147,12 +147,12 @@ public sealed class NovelBatchChapterContinuityTests : IAsyncLifetime
     [Fact]
     public async Task ChapterThree_PlanAndDraft_SeeEarlierChaptersButNotLaterOnes()
     {
-        await SeedChapterAsync(1, "第一章正文：周启回到老城，卷帘门旁贴着拆迁告示。");
-        await SeedChapterAsync(2, "第二章正文：七张取件单摊在柜台上，最早一张背面写着“缓”。");
+        await SeedChapterAsync(1, "第一章正文：程屿回到海岛，码头边贴着停航通知。");
+        await SeedChapterAsync(2, "第二章正文：三本旧观测簿摊在桌上，最早一本封底写着“补”。");
         await SeedChapterAsync(4, "第四章正文：这段未来正文不能出现在第三章的任何请求里。");
         _model
-            .Reply(ModelEnvelopes.Plan("第3章：接续第二章的取件单。"))
-            .Reply(ChapterReply("第三章正文：他先把第一张取件单翻过来。"));
+            .Reply(ModelEnvelopes.Plan("第3章：接续第二章的观测簿。"))
+            .Reply(ChapterReply("第三章正文：他先把第一本观测簿翻过来。"));
         _reviewModel.Reply("[]");
 
         var harness = await PrepareAsync(Proposal(3, 3));
@@ -165,8 +165,8 @@ public sealed class NovelBatchChapterContinuityTests : IAsyncLifetime
             Assert.Contains("[excerpt chapter-0001#body@", prompt, StringComparison.Ordinal);
             Assert.Contains("[excerpt chapter-0002#body@", prompt, StringComparison.Ordinal);
             Assert.DoesNotContain("不在快照结构内", prompt, StringComparison.Ordinal);
-            Assert.True(prompt.Contains("第一章正文：周启回到老城", StringComparison.Ordinal), label);
-            Assert.True(prompt.Contains("第二章正文：七张取件单摊在柜台上", StringComparison.Ordinal), label);
+            Assert.True(prompt.Contains("第一章正文：程屿回到海岛", StringComparison.Ordinal), label);
+            Assert.True(prompt.Contains("第二章正文：三本旧观测簿摊在桌上", StringComparison.Ordinal), label);
         }
 
         // 起草目的（DraftScene）不能读到后章正文；章纲是 AuthorPlanning，按设计允许把后章作为
@@ -206,11 +206,11 @@ public sealed class NovelBatchChapterContinuityTests : IAsyncLifetime
     {
         // 真实试写的形状：结构里只有第 1、2 章节点（第 3 章节点要到起草提交才创建）。
         // 修复前推导出合成 id chapter-node-0003，编译器判定边界不可判定，正文整体被排除。
-        await SeedChapterAsync(1, "第一章正文：周启回到老城，卷帘门旁贴着拆迁告示。");
-        await SeedChapterAsync(2, "第二章正文：七张取件单摊在柜台上，最早一张背面写着“缓”。");
+        await SeedChapterAsync(1, "第一章正文：程屿回到海岛，码头边贴着停航通知。");
+        await SeedChapterAsync(2, "第二章正文：三本旧观测簿摊在桌上，最早一本封底写着“补”。");
         _model
-            .Reply(ModelEnvelopes.Plan("第3章：接续第二章的取件单。"))
-            .Reply(ChapterReply("第三章正文：他先把第一张取件单翻过来。"));
+            .Reply(ModelEnvelopes.Plan("第3章：接续第二章的观测簿。"))
+            .Reply(ChapterReply("第三章正文：他先把第一本观测簿翻过来。"));
         _reviewModel.Reply("[]");
 
         var harness = await PrepareAsync(Proposal(3, 3));

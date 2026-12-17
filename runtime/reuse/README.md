@@ -38,7 +38,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `expedition` | 蓝图校验、内建模板、营地布局同步、展示偏好、施工申请（同一模型里蓝图提交工具、远征 Web 与客户端对应的代码没有迁入） | 67 |
 | M1 随 Cordis 迁入的 LocalStorage | 仅属主权限、原子发布、DACL 来源、权限保持、安全打开 | 161 |
 
-共 1379 条命名定理，其中 17 条 `private` 只在临时副本里公开后审计。每个模型保留旧仓的锚点文件（`anchors/`，337 条，其中 249 条指向本目录、41 条指向 `runtime/cordis`、47 条指向没迁入的代码）和相关的缺陷记录（`findings/`，62 份）。锚点里的成员摘要是旧仓评审时的记录，这里不重算；检查只要求每条锚点声称的定理都在迁入的模型里。`DurableTasks/UnloadOrder` 锚在本仓改写过的 `DurableTasksPlugin.Apply` 上，模型里的会话耐久准入一步已不存在，接入前要复核。
+共 1379 条命名定理，其中 17 条 `private` 只在临时副本里公开后审计。每个模型保留旧仓的锚点文件（`anchors/`，337 条，其中 249 条指向本目录、41 条指向 `runtime/cordis`、47 条指向没迁入的代码）和相关的缺陷记录（`findings/`，62 份）。`findings/` 是旧仓评审记录的原文，没有改动，其中提到的 `Fixtures/live-m58/`、`concepts-live-m58.json` 等夹具路径和 `LiveM58…`、`Real…` 一类测试名指旧仓真实试跑的样例，本仓已换成合成样例并改名（见[改了哪些地方](#改了哪些地方)）。锚点里的成员摘要是旧仓评审时的记录，这里不重算；检查只要求每条锚点声称的定理都在迁入的模型里。`DurableTasks/UnloadOrder` 锚在本仓改写过的 `DurableTasksPlugin.Apply` 上，模型里的会话耐久准入一步已不存在，接入前要复核。
 
 没有迁入的模型：DurableTasks 的会话耐久准入两份（代码没迁）与托管运行一份（托管属「不能搬」）；Session、Sandbox、Credentials、Protocols 的其余模型（对应的实现没迁，或只迁了契约）；写作的 15 个客户端、Web、工具与媒体模型；远征的其余 39 个模型（账本、裁决、哨兵、统计与客户端，对应的代码没迁）；做差分测试的 `Differential`。
 
@@ -64,6 +64,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `tests/Longe.DurableTasks.Tests/DurableTasksTests.cs` | 旧测试有竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 再断言，终态化或一直停在 Running 照样失败 |
 | `tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj`（新增） | 旧仓的持久任务测试放在 `Longe.PluginExtensions.Tests` 里，单独成工程，只引用本批工程 |
 | `formal/lean/lakefile.toml`、`formal/lean/LongeFormal.lean` | 只构建 LongeFormal 库，根文件只导入迁入的 50 个模型；旧仓的 CheckAxioms 库和差分测试可执行文件依赖没迁入的模型，公理审计改由 `build/reuse-model.py` 完成 |
+| 写作测试的样例：审校的 `tests/Longe.Novel.Review.Tests/Fixtures/review-sample/` 与 `ReviewSampleFixture.cs`，生产的 `tests/Longe.Novel.Production.Tests/Fixtures/` 四个样例与 `NovelDirectionSampleReplayTests.cs`（均为新增，替换旧仓的同类文件），以及引用它们或内联了试跑文字的 16 个测试与工程文件 | 所有者 2026-12-17 裁定：旧仓这些样例和测试里的句子取自真实试跑的模型输出，换成手写的合成样例。新样例只模仿当时的输出形态，不沿用当时的文字、人物和情节；断言钉住的行为和各工程的测试数不变，10 条测试随样例改名，逐个文件的理由见来源清单 |
 
 ## 怎样复核
 

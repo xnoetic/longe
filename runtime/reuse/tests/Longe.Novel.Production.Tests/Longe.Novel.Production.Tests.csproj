@@ -18,9 +18,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 真实模型输出夹具（#1055 真实试写现场抓到的两份原文；无密钥、无凭据）。 -->
+    <!-- 手写的合成样例（#1055 / #1123：模型输出形态与审校应答），见 Fixtures/README.md。 -->
     <None Update="Fixtures/*.txt" CopyToOutputDirectory="PreserveNewest" />
-    <!-- M58 真实试写的三个候选概念原文（#1119 混搭选向回放；无密钥、无凭据）。 -->
+    <!-- 手写的合成样例（#1119 混搭选向回放用的三个候选概念），见 Fixtures/README.md。 -->
     <None Update="Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -91,7 +91,7 @@ public sealed class NovelBatchProseStylePromptTests : IAsyncLifetime
     private static string ChapterReply(string body)
         => JsonSerializer.Serialize(new
         {
-            title = "第一章 拆表",
+            title = "第一章 换班",
             bodyMarkdown = body,
             plotChanges = new[] { "接下委托" },
             characterChanges = new[] { "林昭开始怀疑" },
@@ -119,12 +119,12 @@ public sealed class NovelBatchProseStylePromptTests : IAsyncLifetime
     public async Task DraftAndReviseSystemPrompts_CarryTheSameProseStyleGuidance()
     {
         _model
-            .Reply(ModelEnvelopes.Plan("第1章：拆表。"))
-            .Reply(ChapterReply("父亲把工具推过来。\n\n林昭想起小时候他也这样推过。"))
+            .Reply(ModelEnvelopes.Plan("第1章：换班。"))
+            .Reply(ChapterReply("老魏把量杯推过来。\n\n苏禾想起第一次值夜时他也这样推过。"))
             .Reply("修订后的正文");
         // 审校报一条 major 硬冲突，逼出 revise0（同一份文风约束也要在修订提示里）。
         _reviewModel.Reply(ModelEnvelopes.Findings(
-            NovelIds.ChapterDocumentId(1), "body", "父亲把工具推过来。"));
+            NovelIds.ChapterDocumentId(1), "body", "老魏把量杯推过来。"));
         _reviewModel.Reply("[]");
 
         var harness = await PrepareAsync();
@@ -162,7 +162,7 @@ public sealed class NovelBatchProseStylePromptTests : IAsyncLifetime
     [Fact]
     public async Task PlanSystemPrompt_ForbidsStyleRulesInTheOutlineAndKeepsFieldContracts()
     {
-        _model.Reply(ModelEnvelopes.Plan("第1章：拆表。")).Reply(ChapterReply("正文。"));
+        _model.Reply(ModelEnvelopes.Plan("第1章：换班。")).Reply(ChapterReply("正文。"));
         _reviewModel.Reply("[]");
 
         var harness = await PrepareAsync();

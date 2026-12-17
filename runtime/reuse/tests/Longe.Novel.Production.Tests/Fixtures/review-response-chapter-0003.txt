@@ -1,0 +1,81 @@
+# 合成样例：为 #1123 手写的第 3 章审校应答，不是模型输出，不含凭据。
+# 内容与 Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0003.r1.json 相同。
+# 用途：按这份应答构造审校报告，断言受控修订提示里出现它报出的两条 major 冲突及其引文。
+# 第 3 条引用的契约条款在本批次的契约文档里找不到，证据校验会整条拒收。
+#
+[
+  {
+    "documentId": "chapter-0003",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "雨量偏差的判断前后矛盾：先说量杯比自动站多两毫米属于正常，下一段又说十几次都是量杯多、不可能只是读刻度马虎，再往后按两种抄法给出相反的结论，读者无法判断哪个读数可信。",
+    "evidence": [
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "量杯比自动站多两毫米，正常。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "十几次里没有一次是自动站多。读刻度再马虎，也不会回回都马虎在同一边。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "照自动站的数抄，记录就是对的；照量杯的数抄，记录还是多的。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0003",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "物件位置矛盾：手电和雨衣都留在了值班室的桌上，她关灯带门空手离开，回到宿舍后却把手电搁在床头、把雨衣挂在门后。",
+    "evidence": [
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "雨衣和手电留在值班室的桌上。她关了灯，带上门。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "她回到宿舍，把手电搁在床头。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "雨衣挂在门后。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0003",
+    "kind": "needs-confirmation",
+    "severity": "major",
+    "explanation": "正文新引入了“被撕掉的记录页”这条线，契约的故事承诺里没有它；这是否属于方向关卡要求作者拍板的主线变化，需要作者确认。",
+    "evidence": [
+      {
+        "documentId": "creative-contract",
+        "blockId": "contract-body",
+        "quote": "故事承诺：一个刚到海岛气象站的年轻观测员，跟着快退休的老观测员守完一整个台风季，学会对每一条记录负责。"
+      },
+      {
+        "documentId": "creative-contract",
+        "blockId": "contract-body",
+        "quote": "核心身份/命运/关系逆转、世界规则边界、主线或契约冲突需作者拍板"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "她把那页被撕掉的记录从抽屉底下翻出来。纸已经发黄，边上有铅笔写的日期。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "那一页的事，她没有问，老魏也没有说。"
+      }
+    ]
+  }
+]

@@ -13,8 +13,9 @@ namespace Longe.Novel.Review.Tests;
 /// 命中后把区间映射回原文，`QuoteHash` 对原文切片求哈希。
 /// </summary>
 /// <remarks>
-/// 真实样本里模型把相邻两段拼成一句（丢掉了段落之间的空行），内容逐字正确却被
-/// <c>invalid-evidence:quote-mismatch</c> 误拒——第一章「4 处硬伤」里的手机朝向矛盾就是这样丢的。
+/// 早先一次真实试跑里，模型把相邻两段拼成一句（丢掉了段落之间的空行），内容逐字正确却被
+/// <c>invalid-evidence:quote-mismatch</c> 误拒，一条 major 的章内矛盾因此丢失。
+/// 下面的正文都是手写的合成样例，模仿这种引文形态。
 /// </remarks>
 public sealed class NovelReviewQuoteLocationTests : IAsyncLifetime
 {
@@ -69,19 +70,19 @@ public sealed class NovelReviewQuoteLocationTests : IAsyncLifetime
     [Fact]
     public async Task Quote_AcrossParagraphsIsLocatedByWhitespaceNormalization()
     {
-        const string text = "手机屏幕还亮着，那条通知在上面。\n\n他没有翻过来。\n";
+        const string text = "海面上起了白浪，那只浮标早就看不见了。\n\n她没有再找。\n";
         var bookId = await BookAsync(text, "open-quote-cross-paragraph");
 
-        // 模型把相邻两段拼成一句（丢掉 "\n\n"）——真实样本里的形态。
+        // 模型把相邻两段拼成一句（丢掉 "\n\n"）——早先试跑里见过的形态。
         var report = await ReviewAsync(
-            "review-quote-cross-paragraph", bookId, "手机屏幕还亮着，那条通知在上面。他没有翻过来。");
+            "review-quote-cross-paragraph", bookId, "海面上起了白浪，那只浮标早就看不见了。她没有再找。");
 
         var finding = Assert.Single(report.Findings);
         var reference = Assert.Single(finding.Evidence);
         // 区间映射回原文：切片保留了段落间的空行。
         Assert.NotNull(reference.Span);
         var slice = text.Substring(reference.Span!.Start, reference.Span.Length);
-        Assert.Equal("手机屏幕还亮着，那条通知在上面。\n\n他没有翻过来。", slice);
+        Assert.Equal("海面上起了白浪，那只浮标早就看不见了。\n\n她没有再找。", slice);
         Assert.Contains("\n\n", slice, StringComparison.Ordinal);
         // QuoteHash 是对**原文切片**的哈希，不是对模型给的 quote 的哈希。
         Assert.Equal(HashText(slice), reference.QuoteHash);
@@ -91,22 +92,22 @@ public sealed class NovelReviewQuoteLocationTests : IAsyncLifetime
     [Fact]
     public async Task Quote_WhitespaceOnlyDifferencesStillLocate()
     {
-        const string text = "他把清洗机的盖扣上，\n\n按下开关。\n";
+        const string text = "她把百叶箱的门扣上，\n\n抄下读数。\n";
         var bookId = await BookAsync(text, "open-quote-whitespace");
 
         // 换行变空格 + 多空格。
         var report = await ReviewAsync(
-            "review-quote-whitespace", bookId, "他把清洗机的盖扣上，   按下开关。");
+            "review-quote-whitespace", bookId, "她把百叶箱的门扣上，   抄下读数。");
 
         var reference = Assert.Single(Assert.Single(report.Findings).Evidence);
-        Assert.Equal(HashText("他把清洗机的盖扣上，\n\n按下开关。"), reference.QuoteHash);
+        Assert.Equal(HashText("她把百叶箱的门扣上，\n\n抄下读数。"), reference.QuoteHash);
     }
 
     [Fact]
     public async Task Quote_ExactMatchKeepsQuoteHashEqualToTheQuote()
     {
-        const string text = "他穿那件洗得发白的蓝夹克，右肩比左肩低一点。\n";
-        const string quote = "他穿那件洗得发白的蓝夹克，右肩比左肩低一点。";
+        const string text = "她穿一件旧的橙色雨衣，袖口卷到了手腕上。\n";
+        const string quote = "她穿一件旧的橙色雨衣，袖口卷到了手腕上。";
         var bookId = await BookAsync(text, "open-quote-exact");
 
         var report = await ReviewAsync("review-quote-exact", bookId, quote);
@@ -120,12 +121,12 @@ public sealed class NovelReviewQuoteLocationTests : IAsyncLifetime
     [Fact]
     public async Task Quote_WithNonWhitespaceDifferenceIsStillRejected()
     {
-        const string text = "手机屏幕还亮着，那条通知在上面。\n\n他没有翻过来。\n";
+        const string text = "海面上起了白浪，那只浮标早就看不见了。\n\n她没有再找。\n";
         var bookId = await BookAsync(text, "open-quote-mismatch");
 
-        // 去空白后仍不是正文的子串（「转过来」≠「翻过来」）：照样拒绝，原因码不变。
+        // 去空白后仍不是正文的子串（「再看」≠「再找」）：照样拒绝，原因码不变。
         var report = await ReviewAsync(
-            "review-quote-mismatch", bookId, "手机屏幕还亮着，那条通知在上面。他没有转过来。");
+            "review-quote-mismatch", bookId, "海面上起了白浪，那只浮标早就看不见了。她没有再看。");
 
         Assert.Empty(report.Findings);
         Assert.Contains("invalid-evidence:quote-mismatch:chapter-0001/body", report.UnknownAreas);
@@ -137,7 +138,7 @@ public sealed class NovelReviewQuoteLocationTests : IAsyncLifetime
     public async Task Quote_WhitespaceInsensitiveLocationAppliesToBaselineEvidenceToo()
     {
         // 基线（契约）证据走同一条定位规则：跨段落拼接同样能命中。
-        var contractText = "# 创作契约\n\n- 故事承诺：一个在旧商场修表的中年人。\n\n- 方向关卡：需作者拍板。\n";
+        var contractText = "# 创作契约\n\n- 故事承诺：一个刚到海岛气象站的年轻观测员。\n\n- 方向关卡：需作者拍板。\n";
         var book = await _fixture.Store.CreateBookAsync(
             new NovelCreateBookRequest("open-quote-baseline", "引文定位测试-基线"),
             _fixture.Scope, _fixture.Author);
@@ -160,7 +161,7 @@ public sealed class NovelReviewQuoteLocationTests : IAsyncLifetime
                     {
                         documentId = "creative-contract",
                         blockId = "contract-body",
-                        quote = "- 故事承诺：一个在旧商场修表的中年人。- 方向关卡：需作者拍板。",
+                        quote = "- 故事承诺：一个刚到海岛气象站的年轻观测员。- 方向关卡：需作者拍板。",
                     },
                     new { documentId = ChapterId, blockId = "body", quote = "沈砚在雪夜收尸" },
                 },
@@ -175,7 +176,7 @@ public sealed class NovelReviewQuoteLocationTests : IAsyncLifetime
 
         var finding = Assert.Single(report.Findings);
         var baseline = Assert.Single(finding.EffectiveBaselineEvidence);
-        Assert.Equal(HashText("- 故事承诺：一个在旧商场修表的中年人。\n\n- 方向关卡：需作者拍板。"),
+        Assert.Equal(HashText("- 故事承诺：一个刚到海岛气象站的年轻观测员。\n\n- 方向关卡：需作者拍板。"),
             baseline.QuoteHash);
         Assert.Empty(report.EffectiveRejectedFindings);
     }

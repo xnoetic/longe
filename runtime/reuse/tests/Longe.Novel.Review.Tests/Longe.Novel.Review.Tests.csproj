@@ -17,7 +17,7 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
-  <!-- M58 真实试写回放数据（#1118）：来自 live-final4 脱敏证据的正文/契约片段与真实审校应答。 -->
+  <!-- 审校回放用的合成样例（#1118 / #1122）：手写的正文、契约与审校应答，见 Fixtures/review-sample/README.md。 -->
   <ItemGroup>
     <None Include="Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

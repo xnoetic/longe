@@ -32,7 +32,7 @@
 | 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles，bazi-chart、bazi-analysis、ziwei-chart 的计算服务 | M6 命理 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | 会议：Meeting.Contracts，longe-plugin-meeting 的投影折叠与状态插件 | M6 会议 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm 的三个类型（不含凭据描述） | M6 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
-| PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 开放分发 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入宿主的单一写入者 |
+| PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 开放分发 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试。按 [D-51](../semantics/decisions.md) 不整体接入宿主：旧清单没有 name、api、data，能力名不许带 @，宿主只取版本范围比较、包 ID 规则这类纯逻辑。Evolution 只取能力词表，其余部件归入「不能」 |
 | 远征：Expedition.Definitions，Expedition.Logbook 的蓝图校验、内建模板、营地存储与奖章目录 | M6 远征 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。迁入的部分不读会话 |
 | 上面各批对应的旧 Lean 模型 45 个（持久任务、子进程、执行者协议、出站重定向、清单准入、会议、写作、远征）及 M1 LocalStorage 的 5 个，共 50 个，连同锚点与缺陷记录 | M1、M4 至 M6 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考 |
 
@@ -87,7 +87,7 @@ M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 | Bundles(.Core/.Web)、Boot、Profiles、Settings.Profile、Composition 的 profile 补丁、Web.ClientModules、ui-modes、example-mode、各 longe-bundle-* 的 profile patch | D-1 不沿用旧模式注册，新增应用不改宿主的模式枚举，不承诺任意代码热替换 |
 | Credentials.Local 的环境变量与 `.env` 取值层，Llm 设置里的 `apiKeyEnv`、`credentialId`、`credentialRecordKey` | R-8、D-30 |
 | Skill 的 SkillPlugin（模型可调的 `skill_get`）、LocalSkillProvider、SkillRegistry，Skill.Library(.Integration/.Local/.Web)、client-skill-library | R-13 只用随附签名目录，由用户选用。[M3 来源清单](m3-reference.md)已判放弃 |
-| Evolution、Evolution.Local、Evolution.Tools、Evolution.Web | 执行者自写插件并装进宿主进程，违反「普通包不得取得程序集载入权」和「不承诺任意代码热替换」 |
+| Evolution（能力词表除外）、Evolution.Local、Evolution.Tools、Evolution.Web | 执行者自写插件并装进宿主进程，违反「普通包不得取得程序集载入权」和「不承诺任意代码热替换」 |
 | Terminal.Tools | R-23：Agent 和签名页都用不了用户终端 |
 
 ## 需要所有者确认

@@ -37,7 +37,7 @@ public sealed class NovelStyleSampleTests : NovelStoreTestBase
         NovelBlockOwnership ownership = NovelBlockOwnership.Author)
         => new($"style-sample-{index}", text, ownership, false, "style-sample");
 
-    private static NovelBlock Counter(int index, string text = "反例正文：他没有翻过来。")
+    private static NovelBlock Counter(int index, string text = "反例正文：她心里五味杂陈。")
         => new($"style-counter-{index}", text, NovelBlockOwnership.Author, false, "style-counter-sample");
 
     [Fact]

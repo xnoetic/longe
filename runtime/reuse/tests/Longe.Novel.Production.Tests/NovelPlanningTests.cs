@@ -725,9 +725,9 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     }
 
     [Theory]
-    // 真实 DeepSeek 输出（M58 真机试写卡在方向关卡的那一条）：排除词后面跟着另一个并列否定项。
-    [InlineData("当代普通城市，无超自然、无穿越、无巧合性奇迹。", "穿越", NovelExclusionMatcher.Verdict.NegatedOnly)]
-    [InlineData("当代普通城市，无超自然、无穿越、无巧合性奇迹。", "超能力", NovelExclusionMatcher.Verdict.NotMentioned)]
+    // 合成样例，模仿早先真实试跑里卡在方向关卡的那种写法：排除词后面跟着另一个并列否定项。
+    [InlineData("近海小岛，无神怪、无穿越、无天降横财。", "穿越", NovelExclusionMatcher.Verdict.NegatedOnly)]
+    [InlineData("近海小岛，无神怪、无穿越、无天降横财。", "超能力", NovelExclusionMatcher.Verdict.NotMentioned)]
     // 后续单元不是否定 ⇒ 仍按违反处理（改写语义的句子也要交作者决策，保守不变）。
     [InlineData("无超自然、无穿越，主角有超能力", "穿越", NovelExclusionMatcher.Verdict.Violated)]
     [InlineData("无穿越、主角偷偷使用", "穿越", NovelExclusionMatcher.Verdict.Violated)]
@@ -748,17 +748,17 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     }
 
     [Theory]
-    // —— 真实 DeepSeek 输出里出现排除项的 5 种句式（原文逐字，每个都同时试两个排除项）——
-    [InlineData("当代普通城市，无超自然、无穿越、无巧合性奇迹。", "穿越", NovelExclusionMatcher.Verdict.NegatedOnly)]
-    [InlineData("当代普通城市，无超自然、无穿越、无巧合性奇迹。", "超能力", NovelExclusionMatcher.Verdict.NotMentioned)]
-    [InlineData("全部现实，无任何超常元素；不出现奇迹、不作梦、不穿越。", "穿越", NovelExclusionMatcher.Verdict.NegatedOnly)]
-    [InlineData("全部现实，无任何超常元素；不出现奇迹、不作梦、不穿越。", "超能力", NovelExclusionMatcher.Verdict.NotMentioned)]
-    [InlineData("不出现超能力、梦境预言、神秘顾客或癌症奇迹。", "超能力", NovelExclusionMatcher.Verdict.NegatedOnly)]
-    [InlineData("不出现超能力、梦境预言、神秘顾客或癌症奇迹。", "穿越", NovelExclusionMatcher.Verdict.NotMentioned)]
-    [InlineData("不写超能力、梦境或巧合认亲。", "超能力", NovelExclusionMatcher.Verdict.NegatedOnly)]
-    [InlineData("不写超能力、梦境或巧合认亲。", "穿越", NovelExclusionMatcher.Verdict.NotMentioned)]
-    [InlineData("不出现超能力、灵异或黑恶势力夸张威胁。", "超能力", NovelExclusionMatcher.Verdict.NegatedOnly)]
-    [InlineData("不出现超能力、灵异或黑恶势力夸张威胁。", "穿越", NovelExclusionMatcher.Verdict.NotMentioned)]
+    // —— 模仿早先真实试跑里模型写排除项的 5 种句式（合成样例，每个都同时试两个排除项）——
+    [InlineData("近海小岛，无神怪、无穿越、无天降横财。", "穿越", NovelExclusionMatcher.Verdict.NegatedOnly)]
+    [InlineData("近海小岛，无神怪、无穿越、无天降横财。", "超能力", NovelExclusionMatcher.Verdict.NotMentioned)]
+    [InlineData("只写眼前的日子，无任何离奇巧合；不托梦、不显灵、不穿越。", "穿越", NovelExclusionMatcher.Verdict.NegatedOnly)]
+    [InlineData("只写眼前的日子，无任何离奇巧合；不托梦、不显灵、不穿越。", "超能力", NovelExclusionMatcher.Verdict.NotMentioned)]
+    [InlineData("不出现超能力、鬼魂托梦、离奇失踪或天降遗产。", "超能力", NovelExclusionMatcher.Verdict.NegatedOnly)]
+    [InlineData("不出现超能力、鬼魂托梦、离奇失踪或天降遗产。", "穿越", NovelExclusionMatcher.Verdict.NotMentioned)]
+    [InlineData("不写超能力、幻觉或失忆反转。", "超能力", NovelExclusionMatcher.Verdict.NegatedOnly)]
+    [InlineData("不写超能力、幻觉或失忆反转。", "穿越", NovelExclusionMatcher.Verdict.NotMentioned)]
+    [InlineData("不出现超能力、鬼怪或反派过于离谱的追杀。", "超能力", NovelExclusionMatcher.Verdict.NegatedOnly)]
+    [InlineData("不出现超能力、鬼怪或反派过于离谱的追杀。", "穿越", NovelExclusionMatcher.Verdict.NotMentioned)]
     // —— 光杆「不」只认紧贴排除词；中间隔任何字都不算否定 ——
     [InlineData("主角不穿越。", "穿越", NovelExclusionMatcher.Verdict.NegatedOnly)]
     [InlineData("他从头到尾不穿越。", "穿越", NovelExclusionMatcher.Verdict.NegatedOnly)]
@@ -873,8 +873,8 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     [InlineData("没有超能力和穿越。", "穿越")]
     [InlineData("不涉及超能力、穿越、系统。", "穿越")]
     [InlineData("现实题材，不写超能力、黑社会或穿越。", "穿越")]
-    [InlineData("现实题材，不出现超能力、穿越等元素。", "超能力")]
-    [InlineData("现实题材，不出现超能力、穿越等元素。", "穿越")]
+    [InlineData("写实题材，不出现超能力、穿越等桥段。", "超能力")]
+    [InlineData("写实题材，不出现超能力、穿越等桥段。", "穿越")]
     // 「等 + 合格普通项」也是允许的紧接段收尾（“无超能力、穿越等元素”）。
     [InlineData("无超能力、穿越等元素。", "超能力")]
     [InlineData("无超能力、穿越等元素。", "穿越")]
@@ -907,10 +907,10 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     [Fact]
     public async Task DecideDirection_LongRealityRuleWithListTail_IsAdopted()
     {
-        // 真实输出里最长的那种写法：“现实题材，不出现超能力、穿越等元素。”
-        // 前置标记「不出现」+ 前置链 + “等元素”收尾，所有层都放行，方向关卡不能再给 409。
+        // 早先真实试跑里最长的那种写法（这里是合成样例）：“写实题材，不出现超能力、穿越等桥段。”
+        // 前置标记「不出现」+ 前置链 + “等桥段”收尾，所有层都放行，方向关卡不能再给 409。
         var book = await _fixture.CreateEmptyBookAsync();
-        _model.Reply(RealityConcepts(superpowerRule: "现实题材，不出现超能力、穿越等元素。"));
+        _model.Reply(RealityConcepts(superpowerRule: "写实题材，不出现超能力、穿越等桥段。"));
         var service = CreateService();
         var generated = await GenerateAsync(service, book.BookId, "concepts-list-tail");
 
@@ -940,10 +940,10 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     [Fact]
     public async Task DecideDirection_RealWorldRulesWithParallelNegations_IsAdopted()
     {
-        // M58 真机试写的原文：排除「穿越」时被判违反的真实世界规则是
-        // “当代普通城市，无超自然、无穿越、无巧合性奇迹。”——“无穿越”后面跟着另一个并列否定项。
+        // 早先真实试跑里，排除「穿越」时被判违反的世界规则就是这种形态（这里是合成样例）：
+        // “近海小岛，无神怪、无穿越、无天降横财。”——“无穿越”后面跟着另一个并列否定项。
         var book = await _fixture.CreateEmptyBookAsync();
-        _model.Reply(RealityConcepts(superpowerRule: "当代普通城市，无超自然、无穿越、无巧合性奇迹。"));
+        _model.Reply(RealityConcepts(superpowerRule: "近海小岛，无神怪、无穿越、无天降横财。"));
         var service = CreateService();
         var generated = await GenerateAsync(service, book.BookId, "concepts-1");
 
@@ -957,14 +957,14 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     [Fact]
     public async Task DecideDirection_EveryRealWorldPhrasing_IsAdopted()
     {
-        // 三个候选分别用真实 DeepSeek 输出里的三种句式（base / protagonistFrom / backgroundFrom），
+        // 三个候选分别用模仿早先真实试跑的三种句式（合成样例；base / protagonistFrom / backgroundFrom），
         // 排除项同时是「超能力」与「穿越」：三种写法都必须判成不冲突。
         var book = await _fixture.CreateEmptyBookAsync();
         _model.Reply(RealWorldConcepts(
         [
-            "当代普通城市，无超自然、无穿越、无巧合性奇迹。",
-            "全部现实，无任何超常元素；不出现奇迹、不作梦、不穿越。",
-            "不出现超能力、梦境预言、神秘顾客或癌症奇迹。",
+            "近海小岛，无神怪、无穿越、无天降横财。",
+            "只写眼前的日子，无任何离奇巧合；不托梦、不显灵、不穿越。",
+            "不出现超能力、鬼魂托梦、离奇失踪或天降遗产。",
         ]));
         var service = CreateService();
         var generated = await GenerateAsync(service, book.BookId, "concepts-phrasings");
@@ -1082,7 +1082,8 @@ public sealed class NovelPlanningTests : IAsyncLifetime
 
     /// <summary>
     /// #1119：混搭选向（base = 候选 1，主角取候选 2）时，卷纲种子不得原样沿用 base 候选的
-    /// 主角身份——真实试写里种子写“陈默”、人物设定写“林致远”，第一二章章纲都自报 major。
+    /// 主角身份——早先一次真实试跑里种子写的是 base 候选的主角、人物设定写的是被采用的主角，
+    /// 第一二章章纲都自报 major。
     /// </summary>
     [Fact]
     public async Task DecideDirection_MixedProtagonist_RewritesOutlineSeedNameAndUsesAdoptedDesireGap()
@@ -1102,16 +1103,16 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         var outline = await _fixture.DocumentTextAsync(book.BookId, NovelIds.OutlineDocumentId);
         Assert.NotNull(outline);
         // 种子里的 base 主角姓名被替换成被采用的主角姓名。
-        Assert.DoesNotContain("陈默", outline, StringComparison.Ordinal);
-        Assert.Contains("林致远", outline, StringComparison.Ordinal);
+        Assert.DoesNotContain("苏禾", outline, StringComparison.Ordinal);
+        Assert.Contains("程屿", outline, StringComparison.Ordinal);
         // 只换姓名，不改写事件：不提姓名的那一章逐字保留（章号由 #1125 统一按位置渲染）。
-        Assert.Contains("第 2 章：他把表送去父亲家试戴，发现父亲每天仍给表上发条。", outline,
+        Assert.Contains("第 2 章：她第一次独自值夜班，发现量杯的读数比自动站多出一截。", outline,
             StringComparison.Ordinal);
 
         // 章节人物与人物小传一致。
         var sheet = await _fixture.DocumentTextAsync(book.BookId, NovelIds.ProtagonistDocumentId);
         Assert.NotNull(sheet);
-        Assert.Contains("林致远", sheet, StringComparison.Ordinal);
+        Assert.Contains("程屿", sheet, StringComparison.Ordinal);
         // 欲望/缺口也来自被采用的主角候选（base 候选的是另一个主角的动机）。
         Assert.Contains(generated.Concepts[1].DesireGap, sheet, StringComparison.Ordinal);
         Assert.DoesNotContain(generated.Concepts[0].DesireGap, sheet, StringComparison.Ordinal);
@@ -1157,8 +1158,8 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         // 三个候选 id 都挂在这条条款的来源上（种子/人物/背景各来自哪一候选）。
         Assert.Contains($"{ids[0]}+{ids[1]}+{ids[2]}", contract, StringComparison.Ordinal);
         // 替换做了什么写清楚（含替换前后姓名）。
-        Assert.Contains("陈默", contract, StringComparison.Ordinal);
-        Assert.Contains("林致远", contract, StringComparison.Ordinal);
+        Assert.Contains("苏禾", contract, StringComparison.Ordinal);
+        Assert.Contains("程屿", contract, StringComparison.Ordinal);
         // 条款来源标 AI 推断，不是伪造的作者原话。
         Assert.Contains("AI 推断", contract, StringComparison.Ordinal);
     }
@@ -1223,14 +1224,14 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("陈默，43岁，旧商场钟表维修摊主。", "陈默")]
-    [InlineData("林致远", "林致远")]
+    [InlineData("苏禾，24岁，海岛气象站观测员。", "苏禾")]
+    [InlineData("程屿", "程屿")]
     [InlineData("沈砚（39岁）", "沈砚")]
-    [InlineData("阿七 街角修表铺店主", "阿七")]
+    [InlineData("阿七 码头调度员", "阿七")]
     [InlineData("欧阳修文，复姓四字也在上限内", "欧阳修文")]
     // 提取失败：太长的描述、含数字、空串/空白都不猜姓名。
-    [InlineData("一位不愿透露姓名的钟表行技师，回老屋暂住。", null)]
-    [InlineData("陈默43岁", null)]
+    [InlineData("一位不肯报出名字的码头调度员，暂住在站里。", null)]
+    [InlineData("苏禾24岁", null)]
     [InlineData("", null)]
     [InlineData("   ", null)]
     [InlineData(null, null)]
@@ -1245,23 +1246,23 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     [Fact]
     public void ProtagonistName_ReplaceInChapters_KeepsInputWhenNamesMatchOrMissing()
     {
-        string[] chapters = ["第一章：陈默拆表。", "第二章：他不说话。"];
+        string[] chapters = ["第一章：苏禾量雨。", "第二章：他不说话。"];
 
         // 同名或任一侧缺失时原样返回（非混搭/同名时输出与替换前逐字节一致）。
-        Assert.Same(chapters, NovelProtagonistName.ReplaceInChapters(chapters, "陈默", "陈默"));
-        Assert.Same(chapters, NovelProtagonistName.ReplaceInChapters(chapters, "", "林致远"));
-        Assert.Same(chapters, NovelProtagonistName.ReplaceInChapters(chapters, "陈默", ""));
+        Assert.Same(chapters, NovelProtagonistName.ReplaceInChapters(chapters, "苏禾", "苏禾"));
+        Assert.Same(chapters, NovelProtagonistName.ReplaceInChapters(chapters, "", "程屿"));
+        Assert.Same(chapters, NovelProtagonistName.ReplaceInChapters(chapters, "苏禾", ""));
         // 替换只改姓名，其余文字逐字保留。
         Assert.Equal(
-            ["第一章：林致远拆表。", "第二章：他不说话。"],
-            NovelProtagonistName.ReplaceInChapters(chapters, "陈默", "林致远"));
-        Assert.Equal("第一章：陈默拆表。", chapters[0]);
+            ["第一章：程屿量雨。", "第二章：他不说话。"],
+            NovelProtagonistName.ReplaceInChapters(chapters, "苏禾", "程屿"));
+        Assert.Equal("第一章：苏禾量雨。", chapters[0]);
     }
 
     /// <summary>
     /// #1125：混搭且异名时，契约的核心承诺（硬约束）也必须做与种子相同的确定性姓名替换。
-    /// 真实试写里硬约束写「故事承诺：省城修表师林默回老城……」、人物小传写周启，
-    /// 第 1、3、4 章按硬约束写成林默、第 2 章按小传写成周启。
+    /// 早先一次真实试跑里，硬约束的故事承诺写着 base 候选的主角、人物小传写着被采用的主角，
+    /// 有的章节按硬约束写、有的按小传写，主角在章与章之间换了人。
     /// </summary>
     [Fact]
     public async Task DecideDirection_MixedProtagonist_CorePromiseFollowsAdoptedProtagonist()
@@ -1272,7 +1273,7 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         var generated = await GenerateAsync(service, book.BookId, "concepts-1");
         var ids = generated.Concepts.Select(concept => concept.ConceptId).ToArray();
         var basePromise = generated.Concepts[0].StoryPromise;
-        Assert.Contains("陈默", basePromise, StringComparison.Ordinal);
+        Assert.Contains("苏禾", basePromise, StringComparison.Ordinal);
 
         await service.DecideDirectionAsync(
             "decide-1", Caller, book.BookId, "main",
@@ -1282,7 +1283,7 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         Assert.NotNull(contract);
         // 核心承诺改用被采用主角的姓名，不再逐字沿用 base 候选的故事承诺。
         Assert.Contains(
-            $"故事承诺：{basePromise.Replace("陈默", "林致远", StringComparison.Ordinal)}",
+            $"故事承诺：{basePromise.Replace("苏禾", "程屿", StringComparison.Ordinal)}",
             contract, StringComparison.Ordinal);
         Assert.DoesNotContain($"故事承诺：{basePromise}", contract, StringComparison.Ordinal);
         // 待决项里写明核心承诺也做了同一替换，作者不必自己对比两份文本。
@@ -1317,9 +1318,9 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         var outline = await _fixture.DocumentTextAsync(book.BookId, NovelIds.OutlineDocumentId);
         Assert.Equal(
             TrialSeedText(
-                "陈默在商场摊位上接到父亲递来的上海牌旧表。",
-                "他把表送去父亲家试戴，发现父亲每天仍给表上发条。",
-                "陈默在比对机芯时发现摆轮被人为调慢。"),
+                "苏禾在码头上接过站长递来的一本旧记录册。",
+                "她第一次独自值夜班，发现量杯的读数比自动站多出一截。",
+                "苏禾在比对旧记录时发现有一页被人撕掉。"),
             outline);
     }
 
@@ -1348,7 +1349,7 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// #1125：base 候选的故事承诺里没有主角姓名（真实回放素材就是这种形态）时，
+    /// #1125：base 候选的故事承诺里没有主角姓名（早先真实试跑的候选就是这种形态）时，
     /// 核心承诺原样保留，待决项如实写“无需替换”，不假装做过替换。
     /// </summary>
     [Fact]
@@ -1360,7 +1361,7 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         var generated = await GenerateAsync(service, book.BookId, "concepts-1");
         var ids = generated.Concepts.Select(concept => concept.ConceptId).ToArray();
         var basePromise = generated.Concepts[0].StoryPromise;
-        Assert.DoesNotContain("陈默", basePromise, StringComparison.Ordinal);
+        Assert.DoesNotContain("苏禾", basePromise, StringComparison.Ordinal);
 
         await service.DecideDirectionAsync(
             "decide-1", Caller, book.BookId, "main",
@@ -1369,14 +1370,14 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         var contract = await _fixture.DocumentTextAsync(book.BookId, NovelIds.ContractDocumentId);
         Assert.NotNull(contract);
         Assert.Contains($"故事承诺：{basePromise}", contract, StringComparison.Ordinal);
-        Assert.Contains("契约的核心承诺（clause-core-promise）文本里没有「陈默」，无需替换", contract,
+        Assert.Contains("契约的核心承诺（clause-core-promise）文本里没有「苏禾」，无需替换", contract,
             StringComparison.Ordinal);
         Assert.DoesNotContain("也做了同一姓名替换", contract, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// #1125：姓名提取把职业词（「修表师」）当成了姓名时不得改硬约束——base 候选自己的章纲
-    /// 并没有把这个片段当姓名用过，替换只会把「修表师陈默……」改成「林致远陈默……」这种坏文本。
+    /// #1125：姓名提取把职业词（「观测员」）当成了姓名时不得改硬约束——base 候选自己的章纲
+    /// 并没有把这个片段当姓名用过，替换只会把「观测员守着……」改成「程屿守着……」这种坏文本。
     /// </summary>
     [Fact]
     public async Task DecideDirection_MixedProtagonist_RoleWordNameDoesNotRewriteCorePromise()
@@ -1387,7 +1388,7 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         var generated = await GenerateAsync(service, book.BookId, "concepts-1");
         var ids = generated.Concepts.Select(concept => concept.ConceptId).ToArray();
         var basePromise = generated.Concepts[0].StoryPromise;
-        Assert.Contains("修表师", basePromise, StringComparison.Ordinal);
+        Assert.Contains("观测员", basePromise, StringComparison.Ordinal);
 
         await service.DecideDirectionAsync(
             "decide-1", Caller, book.BookId, "main",
@@ -1397,14 +1398,14 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         Assert.NotNull(contract);
         // 核心承诺逐字保留，没有被“被采用主角名”替换掉职业词。
         Assert.Contains($"故事承诺：{basePromise}", contract, StringComparison.Ordinal);
-        Assert.DoesNotContain("林致远借七只旧表", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("程屿守着一座海岛气象站", contract, StringComparison.Ordinal);
         Assert.Contains("契约的核心承诺（clause-core-promise）未做替换", contract, StringComparison.Ordinal);
-        Assert.Contains("没有把「修表师」当主角姓名用过", contract, StringComparison.Ordinal);
+        Assert.Contains("没有把「观测员」当主角姓名用过", contract, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// #1125：被采用的主角名包含 base 主角名（「陈默声」对「陈默」）时，ordinal 替换会把旧名留在
-    /// 新名里（变成「陈默声」同时含「陈默」），所以硬约束不做替换，交作者改写。
+    /// #1125：被采用的主角名包含 base 主角名（「苏禾安」对「苏禾」）时，ordinal 替换会把旧名留在
+    /// 新名里（变成「苏禾安」同时含「苏禾」），所以硬约束不做替换，交作者改写。
     /// </summary>
     [Fact]
     public async Task DecideDirection_MixedProtagonist_NameResidueKeepsCorePromise()
@@ -1423,8 +1424,8 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         var contract = await _fixture.DocumentTextAsync(book.BookId, NovelIds.ContractDocumentId);
         Assert.NotNull(contract);
         Assert.Contains($"故事承诺：{basePromise}", contract, StringComparison.Ordinal);
-        Assert.DoesNotContain("陈默声借七只旧表", contract, StringComparison.Ordinal);
-        Assert.Contains("契约的核心承诺（clause-core-promise）未做替换：替换后仍会残留「陈默」", contract,
+        Assert.DoesNotContain("苏禾安守着一座海岛气象站", contract, StringComparison.Ordinal);
+        Assert.Contains("契约的核心承诺（clause-core-promise）未做替换：替换后仍会残留「苏禾」", contract,
             StringComparison.Ordinal);
     }
 
@@ -1437,14 +1438,14 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     public async Task DecideDirection_MixedProtagonist_SeedWithoutNameSaysNothingToReplace()
     {
         var book = await _fixture.CreateEmptyBookAsync();
-        // 这份夹具的 base 章纲里没有「修表师」（只有真名「陈默」），职业词只出现在故事承诺里。
+        // 这份夹具的 base 章纲里没有「观测员」（只有真名「苏禾」），职业词只出现在故事承诺里。
         _model.Reply(ModelEnvelopes.PromiseNamedConcepts(roleWordProtagonist: true));
         var service = CreateService();
         var generated = await GenerateAsync(service, book.BookId, "concepts-1");
         var ids = generated.Concepts.Select(concept => concept.ConceptId).ToArray();
         Assert.All(
             generated.Concepts[0].FirstThreeChapters,
-            chapter => Assert.DoesNotContain("修表师", chapter, StringComparison.Ordinal));
+            chapter => Assert.DoesNotContain("观测员", chapter, StringComparison.Ordinal));
 
         await service.DecideDirectionAsync(
             "decide-1", Caller, book.BookId, "main",
@@ -1452,8 +1453,8 @@ public sealed class NovelPlanningTests : IAsyncLifetime
 
         var contract = await _fixture.DocumentTextAsync(book.BookId, NovelIds.ContractDocumentId);
         Assert.NotNull(contract);
-        Assert.Contains("种子里没有出现「修表师」，未做替换", contract, StringComparison.Ordinal);
-        Assert.DoesNotContain("种子里的主角姓名已从「修表师」替换为", contract, StringComparison.Ordinal);
+        Assert.Contains("种子里没有出现「观测员」，未做替换", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("种子里的主角姓名已从「观测员」替换为", contract, StringComparison.Ordinal);
         // 同一段待决项里的核心承诺一句同样是“未做替换”，两句口径一致。
         Assert.Contains("契约的核心承诺（clause-core-promise）未做替换", contract, StringComparison.Ordinal);
     }
@@ -1481,7 +1482,7 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// #1125：模型没写章号时（真实试写这一轮的形态），种子逐条渲染出位置章号，
+    /// #1125：模型没写章号时（早先一次真实试跑里见过这种形态），种子逐条渲染出位置章号，
     /// 不再把三条事件都当成第 1 章的内容。
     /// </summary>
     [Fact]
@@ -1544,34 +1545,34 @@ public sealed class NovelPlanningTests : IAsyncLifetime
     /// <summary>`ModelEnvelopes.NamedConcepts()` 候选 1 的前三章事件（已剥掉夹具自带的「第一章：」前缀）。</summary>
     private static readonly string[] NamedSeedBodies =
     [
-        "陈默在商场摊位上接到父亲递来的上海牌旧表。",
-        "他把表送去父亲家试戴，发现父亲每天仍给表上发条。",
-        "一个客户拿来同型号上海表换电池，陈默在比对机芯时发现摆轮被人为调慢。",
+        "苏禾在码头上接过站长递来的一本旧记录册。",
+        "她第一次独自值夜班，发现量杯的读数比自动站多出一截。",
+        "补给船晚到三天，苏禾在比对旧记录时发现有一页被人撕掉。",
     ];
 
     [Theory]
-    [InlineData("第一章：陈默拆表。", "陈默拆表。")]
-    [InlineData("第1章：陈默拆表。", "陈默拆表。")]
-    [InlineData("第 1 章: 陈默拆表。", "陈默拆表。")]
-    [InlineData("第十二章、陈默拆表。", "陈默拆表。")]
-    [InlineData("第一章。陈默拆表。", "陈默拆表。")]
-    [InlineData("第一章）陈默拆表。", "陈默拆表。")]
-    [InlineData("第１章：陈默拆表。", "陈默拆表。")]
-    [InlineData("- 第二章：陈默拆表。", "陈默拆表。")]
-    [InlineData("第三章 陈默拆表。", "陈默拆表。")]
-    [InlineData("第一章　陈默拆表。", "陈默拆表。")]
+    [InlineData("第一章：苏禾量雨。", "苏禾量雨。")]
+    [InlineData("第1章：苏禾量雨。", "苏禾量雨。")]
+    [InlineData("第 1 章: 苏禾量雨。", "苏禾量雨。")]
+    [InlineData("第十二章、苏禾量雨。", "苏禾量雨。")]
+    [InlineData("第一章。苏禾量雨。", "苏禾量雨。")]
+    [InlineData("第一章）苏禾量雨。", "苏禾量雨。")]
+    [InlineData("第１章：苏禾量雨。", "苏禾量雨。")]
+    [InlineData("- 第二章：苏禾量雨。", "苏禾量雨。")]
+    [InlineData("第三章 苏禾量雨。", "苏禾量雨。")]
+    [InlineData("第一章　苏禾量雨。", "苏禾量雨。")]
     // 「章」字后面直接接正文不剥：那是章节标题本身，不是章号前缀。
     [InlineData("第一章风起", "第一章风起")]
     [InlineData("第一桌客人", "第一桌客人")]
     [InlineData("他翻开第三章", "他翻开第三章")]
-    [InlineData("陈默拆表。", "陈默拆表。")]
+    [InlineData("苏禾量雨。", "苏禾量雨。")]
     public void TrialSeed_StripsOnlyPlausibleChapterPrefixes(string chapter, string expected)
         => Assert.Equal(expected, NovelTrialSeed.StripChapterNumber(chapter));
 
     [Fact]
     public void TrialSeed_RendersPositionalNumbersAndKeepsCount()
     {
-        // 模型没写章号（真实试写这一轮的形态）：章号全部由位置给出。
+        // 模型没写章号（早先一次真实试跑里见过这种形态）：章号全部由位置给出。
         Assert.Equal(
             "# 第一阶段大纲（前三章；试写只写第 1 章）\n\n"
             + "- 第 1 章：替一名不该死的人收尸\n"
@@ -1582,9 +1583,9 @@ public sealed class NovelPlanningTests : IAsyncLifetime
         // 模型已经写了章号：先剥再加，不双章号。
         Assert.Equal(
             "# 第一阶段大纲（前三章；试写只写第 1 章）\n\n"
-            + "- 第 1 章：陈默拆表。\n"
+            + "- 第 1 章：苏禾量雨。\n"
             + "- 第 2 章：他不说话。",
-            NovelTrialSeed.Render(["第一章：陈默拆表。", "第2章: 他不说话。"]));
+            NovelTrialSeed.Render(["第一章：苏禾量雨。", "第2章: 他不说话。"]));
 
         // 兜底单条（种子待生成）格式一致。
         Assert.Equal(
