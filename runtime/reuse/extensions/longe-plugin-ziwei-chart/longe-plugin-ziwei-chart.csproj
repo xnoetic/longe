@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <CopyProjectReferencesToOutputDirectory>false</CopyProjectReferencesToOutputDirectory>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Cordis/Cordis.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="../../src/Longe.Core.Contracts/Longe.Core.Contracts.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="../../src/Longe.Metaphysics.Contracts/Longe.Metaphysics.Contracts.csproj" Private="false" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" PrivateAssets="all" />
+    <None Include="longe-plugin.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="icon.svg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
