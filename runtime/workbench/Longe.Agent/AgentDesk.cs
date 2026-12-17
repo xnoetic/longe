@@ -323,7 +323,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
             executors=input.After==0 ? new[]{
                 new {id="longe",label="Longe Agent",description="默认执行者，按会话处理材料、对话与受控文档起草。"},
-                new {id="liupei",label="六辔 Agent",description="独立可选执行者（D-38），用硬编码编排底座与规则内核走共同八步、立法闭集、对照选择、先验退路与循名验实。默认只读。"}
+                new {id="liupei",label="六辔 Agent",description="独立可选执行者。用白话交代一件事，先交约定卡由你确认，再用只读探针取证，按账交付四段卡。不写文件，不运行命令。"}
             } : null,
             sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
             editor=editor.State,canWrite=live && editor.State=="enabled" && grant.TargetId!=null,
@@ -334,11 +334,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
-        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe")
+        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool loading=false)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
-        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor);
+        // R-34 §2. The loading loop's catalogue is fixed for the task; every round offers a subset.
+        var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
+            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State=="enabled";
         return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -467,7 +469,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text &&
             s.DraftFiles.Select(f=>f.Id).SequenceEqual(input.Attachments ?? []) &&
             executorOk && optionsOk && (input.Skill==null)==(skill==null) && methodOk &&
-            (method==null || skill==null) && (executor=="longe" || skill==null);
+            // R-35 §4 (D-46). 六辔 Agent may take one of the semantic skills; the per-request kernel still may not.
+            (executor=="liupei" || method==null || skill==null);
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
         switch (result)
         {
@@ -491,8 +494,15 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
-        var project=executor=="liupei" ? null : ProjectFor(s,model,grant,input.Write || method!=null);
-        if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor);
+        // R-34 (D-46). 六辔 Agent without a sealed table loads the task in plain language. That needs a
+        // model that calls tools; the offline practice model keeps the guidance of D-40.
+        var loading=executor=="liupei" && !hasExtraGraph && !input.Write && model.Profile.Dialogue &&
+            model.Profile.SupportsTools && snapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable &&
+            !grant.Materials.Any(m=>!m.Source.Instruction && LiupeiHarness.HasBlock(grant.Read(m.Source.Id).Text));
+        // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
+        var project=executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
+            ProjectFor(s,model,grant,input.Write || method!=null);
+        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading);
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
@@ -505,11 +515,17 @@ public sealed partial class AgentDesk : IAsyncDisposable
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs);
+        if (loading)
+        {
+            // R-34. One case per task: a new message is a new 立问.
+            job.Case=new LiupeiCase { ProjectBound=project!=null,HasMaterials=grant.Materials.Length>0,Question=input.Text };
+            (job.Next,job.Reins,_)=job.Case.Compute();
+        }
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);

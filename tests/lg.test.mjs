@@ -234,5 +234,10 @@ test('liupei-agent seed previews by default and writes all six harness tables an
     ['legislation-tongguan','contrast-tie','probe-reframe','rollback-unverified','scope-violation','research-only'])
   assert.match(readFileSync(join(result.folder,'legislation-tongguan.md'),'utf8'),/```liupei-harness/)
   assert.ok(existsSync(join(result.folder,'docs','candidate.md')))
+  // S-66, S-72 (D-47). The plain-language sample needs no table, only a rules file to read.
+  assert.equal(result.plain.rules,'docs/rooms.md')
+  assert.match(readFileSync(join(result.folder,'docs','rooms.md'),'utf8'),/最少留空 10 分钟[\s\S]*适当延迟/)
+  assert.match(result.plain.task,/适当延迟/)
+  assert.match(result.plain.decided,/10:09/)
   assert.deepEqual(readdirSync(dir),[])
 })

@@ -18,7 +18,7 @@
 | 创建会议室合成项目 | 先预览 `./lg data seed meeting 0`，确认后加 `--write`。可用 0 至 4294967295 作为种子，0 对应 10:00。每次只在全新临时目录生成正常、零间隔、缺决议和材料干扰四种情形。返回待选材料及目标，不安装、不启动、不发模型请求。 |
 | 重建一份 M3 合成样本 | 先预览 `./lg data seed m3 meeting-grid`，确认后加 `--write`。样本名取自 [M3 样本](../../tests/m3/samples.json)：`meeting-grid`、`same-name-workspaces`、`v7-to-v8`、`approval-orders`、`skill-versions`、`broken-tutorial`。每次在全新临时目录写出完整清单 `sample.json` 和初始文件，返回独立预期，不安装、不启动、不发模型请求。 |
 | 生成六辔依赖表样本 | 先预览 `./lg data seed liupei`，确认后加 `--write`。在全新临时目录写出别名案、判据已定、关系未知、缺办法、预算为 0 和缺依赖表六份合成材料，返回问题与内核标识，不安装、不启动、不发模型请求。 |
-| 生成六辔 Agent 编排样本 | 先预览 `./lg data seed liupei-agent`，确认后加 `--write`。在全新临时目录写出立法闭集通关、对照平局排序、主动探测与一次换框、退路未验、名实越界与仅研究拒绝六份合成编排表及候选目标文件，不安装、不启动、不发模型请求。 |
+| 生成六辔 Agent 编排样本 | 先预览 `./lg data seed liupei-agent`，确认后加 `--write`。在全新临时目录写出立法闭集通关、对照平局排序、主动探测与一次换框、退路未验、名实越界与仅研究拒绝六份合成编排表及候选目标文件，另写一份合成的会议室规则，供把目录绑定为项目后用白话交代一件事（`plain`）。不安装、不启动、不发模型请求。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write` |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |

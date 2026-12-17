@@ -5,7 +5,7 @@ const methodKernels=[{id:'liuyao_graph',label:'依赖两面',version:'1',
   description:'按依赖表找出帮它成和压着它的因素，以及两面都起作用的因素。只读，不写文件。'}]
 const agentCatalog=[
   {id:'longe',label:'Longe Agent',icon:'agent',subtitle:'通用工作台执行者，按权限读写项目并审批命令'},
-  {id:'liupei',label:'六辔 Agent',icon:'reins',subtitle:'LiuPei Agent · 核心编排底座、立法闭集与对照核验（默认只读）'}
+  {id:'liupei',label:'六辔 Agent',icon:'reins',subtitle:'LiuPei Agent · 白话交代一件事，先确认约定卡，再只读取证'}
 ]
 const toggleDefs=[
   ['keepPath','中介保留','允许生成保留中介通路案'],
@@ -431,7 +431,6 @@ async function selectAgent(nextId){
   if(aborted||sending||opening||pending)return
   if(nextId===activeAgentId())return
   preferredAgent=nextId
-  if(nextId==='liupei'&&skill){skill=null;renderSkill()}
   if(state){state.executor=state.agent=nextId}
   renderAgent()
   updatePlaceholder()

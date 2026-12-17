@@ -72,8 +72,6 @@ function renderSkill(){
 }
 function pick(next){
   skill=next
-  // R-18, R-28. 六辔 Agent and a semantic skill are alternatives for one request.
-  if(next&&activeAgentId()==='liupei')guard(selectAgent)('longe')
   renderSkill()
   updatePlaceholder()
   actions()

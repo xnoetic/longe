@@ -446,6 +446,19 @@ public sealed class LiupeiHarnessTests
             Assert.Equal("NO_EVIDENCE",Assert.Single(t.Notes("failed")).GetProperty("code").GetString());
         }
 
+        // R-34 §1. The seven topics are refused on the sealed-table path too, before the model and the kernel.
+        await using (var t=new TestSession([new PromptOnlyModel()]))
+        {
+            GrantFile(t,HarnessFile,Wrap(TongguanTable()));
+            Assert.Equal("accepted",t.Call("submit",LiupeiSubmit(t,"这只股票要不要加仓？请用六辔 Agent 核对。")).GetProperty("state").GetString());
+            await t.Wait();
+            Assert.Equal("completed",t.Snapshot().GetProperty("phase").GetString());
+            var refused=Assert.Single(t.Notes("answer"));
+            Assert.Equal("NON_ENTRY_DOMAIN",refused.GetProperty("code").GetString());
+            Assert.Equal("nonEntry",refused.GetProperty("liupei").GetProperty("triage").GetString());
+            Assert.Empty(t.Notes("modelIntent"));
+        }
+
         // R-2 & R-28: Same request ID changing executor or toggles is CONFLICT; unknown executor is STALE.
         await using (var t=new TestSession())
         {

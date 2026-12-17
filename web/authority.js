@@ -602,10 +602,41 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       commit(data.command?'批准运行':'批准写入','decide',decide(true))
     ])
   }
+  // R-41 §1, T-93. The covenant card: accept it, or return it with advice. There is no bare refusal.
+  // Accepting only lets 六辔 Agent go on preparing; it approves no write.
+  function covenant(data,decide){
+    const card=data.card
+    const rows=[info('做成什么',card.goal),info('动哪一份',card.target||'不改文件'),info('最多查几次',card.budget+' 次')]
+    for(const [title,items] of [['只读范围',card.scope],['怎么算成',card.acceptance],['不碰什么',card.protect]]){
+      if(!items?.length)continue
+      const box=node('section')
+      box.append(node('h3',title),...items.map(text=>node('p',text)))
+      rows.push(box)
+    }
+    if(card.readings?.length){
+      const box=node('section')
+      box.append(node('h3','关键读法'),...card.readings.map(r=>node('p',r.text||r.claim)),
+        node('p','接受约定卡，就是确认这几条读法成立。','ownerNote'))
+      rows.push(box)
+    }
+    rows.push(node('p','接受只允许往下准备，不批准任何写入。仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。','ownerNote'))
+    const advice=field('退回的意见','例如 第二条读法不对，规则只是没写清','textarea')
+    advice.item.maxLength=4000
+    rows.push(advice.box)
+    page('核对约定卡',rows,[
+      commit('附意见退回','decide',()=>{
+        const revise=advice.item.value.trim()
+        if(!revise){advice.item.focus();throw {code:'BAD_INPUT'}}
+        return {...decide(false),revise}
+      },'secondary'),
+      commit('接受','decide',decide(true))
+    ])
+  }
   async function review(){
     const data=await call('review',{session,task})
     const decide=approve=>({session,task,decision:data.decision,approve})
     if(data.kind==='action')return action(data,decide)
+    if(data.kind==='covenant')return covenant(data,decide)
     const plan=data.kind==='plan'
     const rows=[]
     if(plan){

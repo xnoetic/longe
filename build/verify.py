@@ -209,7 +209,14 @@ def formal():
     liupei_replays = [r.attrib["testName"] for r in cases if "LiupeiFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(liupei_cases) != 460 or len(liupei_replays) != len(liupei_cases) or len(set(liupei_replays)) != len(liupei_cases):
         raise ValueError("Incomplete or duplicate liupei replay")
-    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)), "hostVectors":count,
+    # D-47 batch 1A. The reins, gates, covenant, promotion, reserve, badge and 察传察今 decisions.
+    reins = (ROOT / "formal/vectors/liupei-reins-vectors.json").read_bytes()
+    reins_cases = json.loads(reins)["vectors"]
+    reins_replays = [r.attrib["testName"] for r in cases if "LiupeiReinsFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(reins_cases) != 1422 or len(reins_replays) != len(reins_cases) or len(set(reins_replays)) != len(reins_cases):
+        raise ValueError("Incomplete or duplicate liupei reins replay")
+    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
+                               + len(reins_cases)), "hostVectors":count,
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
             "workbenchDenials":sum(v["expected"] == "denied" for v in inputs),
@@ -219,7 +226,8 @@ def formal():
             "harnessProtocolVectors":len(protocol_inputs),
             "harnessProtocolSha256":sha256(protocol).hexdigest(),
             "harnessProtocolDenials":sum(v["expected"] in ("deny", "denied") for v in protocol_inputs),
-            "liupeiVectors":len(liupei_cases), "liupeiSha256":sha256(liupei).hexdigest()}
+            "liupeiVectors":len(liupei_cases), "liupeiSha256":sha256(liupei).hexdigest(),
+            "liupeiReinsVectors":len(reins_cases), "liupeiReinsSha256":sha256(reins).hexdigest()}
 
 
 def python_suite(path, name):
@@ -352,7 +360,7 @@ def browser():
     for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",32), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
-    for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
+    for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-66 S-72 S-76 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
         if sum(case.get("file","").endswith("workbench.test.mjs") and case.get("name","").startswith(prefix)
                for case in cases) < count:
             raise ValueError("Missing workbench entry evidence for " + prefix)

@@ -380,6 +380,10 @@ public sealed partial class AgentDesk
         var job=Waiting(input.Session,input.Task);
         var wait=job.Pending!;
         if (wait.Questions!=null) throw new DeskError("STALE");
+        // R-41 §1. The covenant card: accept or return with advice. Accepting grants no write.
+        if (wait.Card is { } card)
+            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,card,
+                sources=job.Grant.Materials.Select(m=>m.Source),provenance=wait.Provenance};
         if (wait.Action is { } act)
             return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
                 sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
@@ -408,7 +412,7 @@ public sealed partial class AgentDesk
         {
             Check(job);
             Move(job,JobSignal.Resume,"answered",text);
-            wait.Answer.TrySetResult(new(Course.Answered,text));
+            wait.Answer.TrySetResult(new(Course.Answered,text,input.Answers));
             return new {job.Session.Seq,job.Session.Phase};
         }
         catch
@@ -448,8 +452,10 @@ public sealed partial class AgentDesk
         var wait=job.Pending!;
         var s=job.Session;
         if (input.Decision!=wait.Id || wait.Questions!=null) throw new DeskError("STALE");
-        // Only a plan can be revised, and a revision is not an acceptance.
+        // Only a plan or a covenant card can be revised, and a revision is not an acceptance.
         if (input.Revise!=null && (wait.Proposal!=null || wait.Action!=null || input.Approve)) throw new DeskError("BAD_INPUT");
+        // R-41 §1. A covenant card is either accepted or returned with advice; there is no bare refusal.
+        if (wait.Card!=null && !input.Approve && input.Revise==null) throw new DeskError("BAD_INPUT");
         // D-45. Quick mode-switch + approve is only valid when approving a pending project tool action
         // and the target mode actually permits that tool without asking.
         if (input.Mode!=null && (wait.Action==null || !input.Approve || input.Revise!=null ||
@@ -461,7 +467,8 @@ public sealed partial class AgentDesk
         try
         {
             Check(job,false);
-            var expectedToolId=wait.Proposal!=null ? Contracts.Propose : wait.Action?.Tool ?? "plan_approval";
+            var expectedToolId=wait.Proposal!=null ? Contracts.Propose : wait.Action?.Tool ??
+                (wait.Card!=null ? Contracts.Covenant : "plan_approval");
             var expectedToolVersion=wait.Proposal!=null ? binding.EditorVersion : job.Snapshot.RuntimeVersion;
             var expectedSchemaDigest=wait.Proposal!=null ? Contracts.ToolSchemaDigest(Contracts.Propose) :
                 wait.Action!=null ? Contracts.ToolSchemaDigest(wait.Action.Tool) : job.Snapshot.ToolCatalogDigest;
@@ -473,8 +480,20 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 wait.State=GrantState.Revoked;
-                Move(job,JobSignal.Resume,"revisePlan",advice);
+                Move(job,JobSignal.Resume,wait.Card!=null ? "covenantReturned" : "revisePlan",advice);
                 wait.Answer.TrySetResult(new(Course.Revise,advice));
+            }
+            else if (wait.Card!=null)
+            {
+                Check(job);
+                var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
+                if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
+                if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                wait.State=consumed.State!.Value;
+                Move(job,JobSignal.Resume,"covenantAccepted","已接受约定卡，名契锁定。这不批准任何写入。",
+                    provenance:provenance with { Consumed=true });
+                wait.Answer.TrySetResult(new(Course.Accepted));
             }
             else if (wait.Action!=null)
             {

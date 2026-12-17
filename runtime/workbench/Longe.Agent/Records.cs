@@ -103,7 +103,9 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     long? Generation=null, CapabilityStamp? Capability=null,
     AuthorizationProvenance? Provenance=null, ArtifactRef[]? Artifacts=null,
     TurnCheckpointRecord? Checkpoint=null, string? Effort=null,
-    string? Executor=null, LiupeiOptions? MethodOptions=null);
+    string? Executor=null, LiupeiOptions? MethodOptions=null,
+    // R-34, R-41..R-43. 六辔 Agent's case ledger: names, claims, locations and digests, never evidence text.
+    LiupeiCaseRecord? Liupei=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -447,11 +449,11 @@ internal sealed class Conversation(string id)
     {
         if (note.Provenance is not { } prov) return;
         var isDoc=prov.OperationId!=null;
-        if (note.Kind is "approvedPlan" or "confirmed")
+        if (note.Kind is "approvedPlan" or "confirmed" or "covenantAccepted")
         {
             Grants[prov.GrantId]=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
-                isDoc ? "document" : "plan",GrantState.Consumed,true,frame.Seq,prov.OperationId,
-                prov with { DecisionSeq=frame.Seq, Consumed=true });
+                isDoc ? "document" : note.Kind=="covenantAccepted" ? "covenant" : "plan",GrantState.Consumed,true,
+                frame.Seq,prov.OperationId,prov with { DecisionSeq=frame.Seq, Consumed=true });
         }
         else if (note.Kind=="declined")
         {

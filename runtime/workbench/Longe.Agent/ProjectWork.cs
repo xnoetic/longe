@@ -89,14 +89,14 @@ public sealed partial class AgentDesk
     }
 
     // D-49. A chosen skill does not matter here: the message gets the tools of the conversation's mode.
-    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded)
+    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,bool probesOnly=false)
     {
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial) return null;
         var tools=new ProjectTools(known.Root,s.Workspace,s.Mode,
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
-            grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray());
+            grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray()) { ProbesOnly=probesOnly };
         try { tools.Check(); }
         catch (DeskError) { projectRoots.Remove(s.Workspace);movedRoots.Add(s.Workspace);throw; }
         movedRoots.Remove(s.Workspace);
