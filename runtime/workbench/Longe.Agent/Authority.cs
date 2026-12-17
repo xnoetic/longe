@@ -491,7 +491,7 @@ public sealed partial class AgentDesk
                 var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
                 if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
                 wait.State=consumed.State!.Value;
-                Move(job,JobSignal.Resume,"covenantAccepted","已接受约定卡，名契锁定。这不批准任何写入。",
+                Move(job,JobSignal.Resume,"covenantAccepted","已接受约定卡。这不批准任何写入。",
                     provenance:provenance with { Consumed=true });
                 wait.Answer.TrySetResult(new(Course.Accepted));
             }

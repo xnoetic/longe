@@ -719,7 +719,8 @@ test('S-66 S-72 S-76 / 六辔 Agent 白话办事：不入术、约定卡确认�
   await desk.locator('#agent').click()
   await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
   await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
-  assert.match(await desk.locator('#input').getAttribute('placeholder'),/约定卡/)
+  // The switch is saved to the session after the label changes; a snapshot in between may redraw both.
+  await desk.locator('#input[placeholder*="约定卡"]').waitFor()
 
   // S-66, R-34 §1. A seven-topic question is refused before any model call.
   const asked=model.bodies.length

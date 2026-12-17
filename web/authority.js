@@ -606,7 +606,8 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   // Accepting only lets 六辔 Agent go on preparing; it approves no write.
   function covenant(data,decide){
     const card=data.card
-    const rows=[info('做成什么',card.goal),info('动哪一份',card.target||'不改文件'),info('最多查几次',card.budget+' 次')]
+    const rows=[info('做成什么',card.goal),info('动哪一份',card.target||'不改文件'),info('最多查几次',card.budget+' 次'),
+      node('p','接受只允许往下准备，不批准任何写入。','ownerNote')]
     for(const [title,items] of [['只读范围',card.scope],['怎么算成',card.acceptance],['不碰什么',card.protect]]){
       if(!items?.length)continue
       const box=node('section')
@@ -619,7 +620,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
         node('p','接受约定卡，就是确认这几条读法成立。','ownerNote'))
       rows.push(box)
     }
-    rows.push(node('p','接受只允许往下准备，不批准任何写入。仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。','ownerNote'))
+    rows.push(node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。','ownerNote'))
     const advice=field('退回的意见','例如 第二条读法不对，规则只是没写清','textarea')
     advice.item.maxLength=4000
     rows.push(advice.box)
