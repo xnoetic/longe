@@ -105,7 +105,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #layout[data-nav=left] #rail { border-right:1px solid var(--line) }
 #layout[data-nav=right] #rail { border-left:1px solid var(--line) }
 .brand,#rail button,#machine,.railItem,.row,#workbar,#sideHead,#sideTitle,.dialogTop,footer,.tools,
-#tabs,.service,#previous,#pending,.split,#filters,#find,.utility,.settingsHeading {
+#tabs,.service,#previous,#pending,.split,#filters,#find,.utility {
   display:flex;align-items:center;gap:12px;
 }
 .brand { font-size:var(--text-lg);font-weight:var(--weight-semibold);line-height:1;letter-spacing:0;min-height:var(--bar);padding:0 0 0 8px;gap:8px }
@@ -195,11 +195,6 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #manage[aria-current=page],body:has(#appsMenu:popover-open) #openApps { background:var(--soft);color:var(--ink) }
 #retained { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px }
 #retained button { padding:0 12px }
-.preference { display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;
-  padding:4px 8px 0;font-size:var(--text-base);font-weight:var(--weight-medium) }
-.settingsDivider { border:0;border-top:1px solid var(--line);margin:12px 0 8px }
-#appearanceOptions { margin-bottom:12px }
-#preferenceStatus { font-size:var(--text-xs);margin-bottom:12px;color:var(--muted) }
 #rail button:not(.icon),.appLink { width:100%;justify-content:flex-start;text-align:left;padding:0 12px;font-size:var(--text-base) }
 #rail button:not(.icon) { gap:12px }
 #rail button:not(:disabled):hover,.railItem:hover { background:var(--active) }
@@ -255,7 +250,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 .utility { margin-left:auto;gap:0;flex:none }
 /* Only collapsed panels need an opening control in the main toolbar. */
 #toggleSide[aria-expanded=true] { display:none }
-body:has(#settings:popover-open) #arrange { color:var(--ink);background:var(--soft) }
+#arrange[aria-expanded=true] { color:var(--ink);background:var(--soft) }
 #opened,.place,.placeName { display:flex;align-items:center;gap:4px;min-width:0 }
 #opened { overflow:hidden;flex:1 }
 #opened .place { flex:0 0 auto;max-width:min(200px,100%) }
@@ -466,24 +461,8 @@ footer:empty { display:none }
 .split { gap:8px;flex-wrap:wrap;margin-top:20px;padding-top:16px;border-top:1px solid var(--line) }
 .split .remove { margin-left:auto }
 [popover] { position:fixed;inset:auto;margin:0;top:56px;right:12px;width:min(304px,calc(100% - 16px));max-height:calc(100dvh - 72px);padding:12px }
-#settings,#appSettings,#pagesMenu,#appsMenu { right:auto }
-#settings { padding:16px }
-#appSettings { width:min(264px,calc(100% - 16px));padding:14px }
-#appSettingsTitle { padding:2px 8px 8px }
+#pagesMenu,#appsMenu { right:auto }
 [popover] h2 { font-size:var(--text-base) }
-.settingsHeading { justify-content:space-between;margin:-8px -8px 8px 0 }
-#resetLayout { font-size:var(--text-xs);padding:0 8px;color:var(--muted) }
-#placement { display:grid;gap:12px }
-#placement:not(:has(fieldset:not([hidden]))) { display:none }
-legend,#compactHint { font-size:var(--text-xs);color:var(--muted);margin:0 0 8px }
-.segments { display:flex;align-items:center;gap:4px;background:var(--soft);border-radius:10px;padding:3px }
-.segments button { gap:8px;flex:1;min-height:44px;font-size:var(--text-sm);color:var(--muted) }
-.segments svg { width:17px;height:17px }
-.segments button[aria-pressed=true] { background:var(--paper);box-shadow:0 0 0 1px var(--control);color:var(--ink) }
-.setting { width:100%;justify-content:start;padding:0 8px;gap:12px }
-.setting svg { width:18px;height:18px }
-#togglePages { margin-top:12px }
-#togglePages[aria-pressed=false] svg { visibility:hidden }
 #pagesHeading { padding:8px 8px 12px }
 /* Release borrowed space in the same style pass as a viewport change.
    The resize event that updates the grips can arrive a frame later. */
@@ -565,7 +544,7 @@ legend,#compactHint { font-size:var(--text-xs);color:var(--muted);margin:0 0 8px
 #rail .railBottom { display:flex;align-items:center;gap:0;border-top:1px solid var(--line);padding:4px 0 0;flex:none }
 #rail .railBottom :is(#openUsage,#runtime,#openSettings) { position:relative;width:44px;flex:none;justify-content:center;padding:0;gap:0;font-size:0 }
 #rail .railBottom svg { width:16px;height:16px }
-body:has(#appSettings:popover-open) #openSettings { color:var(--ink);background:var(--active) }
+#rail .railBottom #openSettings[aria-expanded=true] { color:var(--ink);background:var(--active) }
 #machine { flex:1;justify-content:flex-start;order:-1;margin:0 6px;border:0;padding:0;font-size:0;gap:0 }
 #machine svg { display:none }
 #ready { margin:0;font-size:var(--text-xs);font-weight:var(--weight-medium);font-variant-numeric:tabular-nums }
@@ -623,7 +602,7 @@ body:has(#appSettings:popover-open) #openSettings { color:var(--ink);background:
   --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
 }
-#layout.dark,#layout.dark ~ :is(#appsMenu,#settings,#appSettings,#pagesMenu,#modal,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.usageCentre,.accessPicker,.uiDialog,.uiPopup) {
+#layout.dark,#layout.dark ~ :is(#appsMenu,#pagesMenu,#settingsPage,#modal,dialog.ownerSheet,#helpReader.detachedHelp,.modelPicker,.modelCentre,.usageCentre,.accessPicker,.uiDialog,.uiPopup) {
   /* Exact sRGB equivalents of DESIGN.md Dark (月夜青墨, OKLCH H=240 / accent H=26). */
   color-scheme:dark;
   --ink:#e5eaee;--ink-hover:#cfd6dc;--muted:#aeb5bb;--line:#282f34;
@@ -689,7 +668,7 @@ body:has(#appSettings:popover-open) #openSettings { color:var(--ink);background:
       background:var(--card);box-shadow:var(--shadow-chip)
     }
     .withWorkbench #rail #projects .sessionRow:has([aria-current=page]) .session { background:transparent }
-    #layout.withWorkbench ~ :is(#appsMenu,#settings,#appSettings,#pagesMenu) {
+    #layout.withWorkbench ~ :is(#appsMenu,#pagesMenu) {
       background:color-mix(in srgb,var(--card) 86%,transparent);
       -webkit-backdrop-filter:blur(22px) saturate(1.18);backdrop-filter:blur(22px) saturate(1.18);
       box-shadow:inset 0 1px 0 var(--glassRim),var(--pop)
@@ -783,6 +762,9 @@ body:has(#appSettings:popover-open) #openSettings { color:var(--ink);background:
     to { opacity:0;transform:translateX(18%) }
   }
 }
+#layout.noLandscape :is(#terrain,#horizon,.termPrint>canvas,.valleyMist) { display:none !important }
+#layout.noLandscape.withWorkbench :is(#workbar,#rail) { background:var(--rail) }
+#layout.noLandscape.withWorkbench #workbar { background:var(--paper) }
 @media (forced-colors:active),(prefers-reduced-transparency:reduce) {
   #layout.withWorkbench :is(#workbar,#rail,#horizon) { background:var(--paper);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none }
   .termPrint>canvas,#layout #horizon,#layout>canvas,.valleyMist { display:none }

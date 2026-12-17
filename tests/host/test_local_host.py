@@ -518,6 +518,35 @@ class LocalHost(unittest.TestCase):
         why = self.command("./lg", "why", "enable", self.app(key)["id"])["result"]
         self.assertEqual((why["allowed"], why["code"]), (True, "OK"))
 
+    def test_m4_seed_reproduces_dependency_and_refusal_samples(self):
+        self.start()
+        self.assertEqual(self.command("./lg", "data", "seed", "m4", "--write", expected=1)["code"], "DENIED")
+        self.developer()
+        seeded = self.command("./lg", "data", "seed", "m4", "--write")["result"]
+        self.addCleanup(shutil.rmtree, seeded["folder"], True)
+        self.assertEqual(seeded["publisher"], self.request("/api/developer")["fingerprint"])
+        package = {p["name"]: read_json(Path(p["file"])) for p in seeded["packages"]}
+        # S-15. Tasks waits for notes; then both install.
+        unmet = self.request("/api/preview", package["tasks-needs-notes"], 409)
+        self.assertEqual((unmet["code"], unmet["detail"][0]["reason"]), ("DEPENDENCY_UNMET", "absent"))
+        notes = self.install(package["notes-1.0.0"])
+        preview = self.request("/api/preview", package["tasks-needs-notes"])
+        self.assertEqual([(d["status"], d["otherPublisher"]) for d in preview["dependencies"]], [("present", False)])
+        self.install(package["tasks-needs-notes"])
+        # S-17, S-20. Past the dependent's range is refused; the same version reinstalls.
+        refused = self.request("/api/preview", package["notes-2.0.0"], 409)
+        self.assertEqual((refused["code"], refused["detail"][0]["reason"]), ("DEPENDED_ON", "range"))
+        self.assertEqual(self.request("/api/preview", package["notes-1.0.0-again"])["action"], "replace")
+        self.assertEqual(self.app(notes)["installation"]["version"], "1.0.0")
+        # S-12 to S-14. Packing refuses the unsigned folders and signs nothing.
+        for source in seeded["sources"]:
+            out = Path(seeded["folder"]) / (source["name"] + ".longe")
+            refused = self.command("./lg", "pack", source["folder"], str(out), "--write", expected=1)
+            self.assertEqual(refused["code"], source["refused"])
+            if "detail" in source:
+                self.assertEqual(refused["result"]["detail"], source["detail"])
+            self.assertFalse(out.exists())
+
     def test_s1_unreadable_registry_never_reinitialized(self):
         self.start()
         ka = self.install(self.samples()[0])

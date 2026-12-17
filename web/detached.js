@@ -544,7 +544,8 @@ export async function startDetachedWindow({
     }
     frame.contentWindow.postMessage({ bind: nonce }, '*', [channel.port2])
     if (view.objectKind === 'session') {
-      port.postMessage({ preferences: { chrome: 0, theme: getDark() ? 'dark' : 'light', showTutorial: !!prefs.showTutorial } })
+      port.postMessage({ preferences: { chrome: 0, theme: getDark() ? 'dark' : 'light', showTutorial: !!prefs.showTutorial,
+        sendShortcut: prefs.sendShortcut === 'mod-enter' ? 'mod-enter' : 'enter', chatWidth: prefs.chatWidth === 'wide' ? 'wide' : 'standard' } })
       port.postMessage({ selection: { action: 'open', session: view.objectId } })
     }
   }

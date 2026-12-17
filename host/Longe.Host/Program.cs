@@ -26,10 +26,10 @@ try
     app.MapGet("/api/state", () => Results.Json(center.State()));
     var settings=new ShellSettings(home);
     app.MapGet("/api/preferences", () => Results.Json(settings.Read()));
-    app.MapPost("/api/preferences", (ShellPreferences input,HttpRequest request) =>
+    app.MapPost("/api/preferences", (ShellPreferencesPatch input,HttpRequest request) =>
     {
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
-        return Results.Json(settings.Save(input));
+        return Results.Json(settings.Apply(input));
     });
     var rail=new RailSettings(home);
     app.MapGet("/api/rail", () => Results.Json(rail.Read()));

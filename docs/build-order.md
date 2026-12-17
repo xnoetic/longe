@@ -1,6 +1,6 @@
 # Longe 的构建顺序
 
-[全局规划](global-plan.md) · [应用架构 v2 草案](app-architecture.md) · [M1 看板](board.md) · [Cordis 复用评审](cordis-review.md) · [任务](https://github.com/xnoetic/longe/milestone/1) · [验收场景](../semantics/host/02-scenarios.md) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
+[全局规划](global-plan.md) · [应用架构 v2](app-architecture.md) · [M1 看板](board.md) · [Cordis 复用评审](cordis-review.md) · [任务](https://github.com/xnoetic/longe/milestone/1) · [验收场景](../semantics/host/02-scenarios.md) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
 
 ## M1 要交付什么
 
@@ -33,11 +33,14 @@
 | --- | --- | --- |
 | M2 · Longe Agent 与 Agent 工作台 | `Longe.Core.AgentLoop`、`Longe.Core.Agent`、`Longe.Session.*`、`Longe.Workspace`、会话界面和审批组件 | 第一个默认应用通过同一宿主契约接入。真实模型完成选择工作区、计划、预览、批准或拒绝、取消、恢复。此时才交付工作台。 |
 | M3 · 语义创作和多窗口 | `Longe.Skill*`、`client/ui-*`、会话投影和布局。XP 教程独立固定版本。 | 内置定需求、挑漏洞和做验收三项 Skills。教程、审批、会话可拆窗。升级前看差异，旧任务可复现。 |
-| M4 · 开放分发与笔记 | `Longe.PluginArtifacts`、`PluginRegistry`、`PluginPackages`、`PluginPublishing.Local` 的签名、清单、暂存和版本检查 | 本地包契约扩展到来源 URL。作者直链与第三方店同一确认。单本只读，拒绝跨本、写入和重装继承。无官方目录。 |
-| M5 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见。 |
-| M6 · 独立应用 | `client-mode-writing`、`client-meeting`、`Longe.Meeting.Contracts`、`Longe.Expedition.*`、`client-expedition-metaphysics-*` | 复用领域实现与测试。逐个移除旧模式路由、全局设置和账号假设。写作、会议、远征、命理各自拥有可升级包和数据边界。 |
+| M4 · 应用清单与应用间调用 | `PluginPackages` 里的版本范围比较和包 ID 规则，按 D-51 只取纯逻辑 | 清单只认契约版本范围的新写法，依赖按在场拦，作者在开发者模式里打包试装。两款本地应用经用户同意完成一次调用，任一边停用、升级或卸载即失效。 |
+| M5 · 可替换的工作台模块 | 不从旧仓另取，沿用工作台现有的模型配置、用量和终端 | 工作台的三块挂到接口后面。一款不碰密钥的测试应用接替其中一块，停用或卸载后回到工作台自带的。密钥仍只在受信界面录，终端先不开放接替。 |
+| M6 · 开放分发与笔记 | `Longe.PluginArtifacts`、`PluginRegistry`、`PluginPublishing.Local` 的签名、清单、暂存和版本检查 | 先做拾页的本地闭环，再把本地包契约扩展到来源 URL。作者直链与第三方店同一确认。单本只读，拒绝跨本、写入和重装继承。无官方目录。 |
+| M7 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见。 |
+| M8 · 独立应用 | `client-mode-writing`、`client-meeting`、`Longe.Meeting.Contracts`、`Longe.Expedition.*`、`client-expedition-metaphysics-*` | 复用领域实现与测试，先拿会议做边界验证。逐个移除旧模式路由、全局设置和账号假设。写作、会议、远征、命理各自拥有可升级包和数据边界。 |
+| M9 · Agent 协作与狗粮闭环 | `AgentTeams`、`Takeover`、`ExecutionPolicy`、`Longe.Eval`，见[旧仓模块的去留](legacy-modules.md) | 只依赖 M2 的 #60 至 #64 的部分先做。看门狗的视图和异构对照等 M7。 |
 
-第一条完整产品路径是 M1 至 M4。成圣验证独立窗口与存档，Xenda 验证租户权限。M1 先定义接入边界，暂缓远程不可信程序、交易、真实模型和旧模式整包接入。当前没有对外部署或发布安排。按 [D-50](../semantics/decisions.md)，未启动的 M4 至 M6（含是否新增里程碑与衔接 M7）正在 [#112](https://github.com/xnoetic/longe/issues/112) 及[应用架构 v2 草案](app-architecture.md)接受多 Agent 讨论与重排，待所有者裁定后更新上表。
+第一条完整产品路径是 M1 至 M4，再加 M6。成圣验证独立窗口与存档，Xenda 验证租户权限。M1 先定义接入边界，暂缓远程不可信程序、交易、真实模型和旧模式整包接入。当前没有对外部署或发布安排。M4 至 M9 的编号和先后按 [D-73](../semantics/decisions.md) 定，旧号对照见[里程碑](../semantics/milestones.md)，依赖见[应用架构 v2](app-architecture.md) 第 7 节。
 
 ## 复用纪律
 

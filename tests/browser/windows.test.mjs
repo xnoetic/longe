@@ -20,7 +20,7 @@ const shot = (page, name) => page.screenshot({ path: join(output, 'window-' + na
 const appFrame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const models = page => page.locator('dialog.modelPicker[open]')
-const centre = page => page.locator('dialog.modelCentre[open]')
+const centre = page => page.locator('#settingsPage:not([hidden]) .modelCentre.embedded, dialog.modelCentre[open]')
 const sheet = page => page.locator('dialog.uiDialog[open]')
 
 async function loopbackModel(t) {
@@ -66,7 +66,7 @@ async function loopbackModel(t) {
       await sheet(page).waitFor({ state: 'hidden' })
       await view.getByRole('heading', { name: '回环' }).waitFor()
       await page.waitForTimeout(150)
-      await page.locator('dialog.modelCentre[open]:not([aria-busy])').waitFor()
+      await page.locator('#settingsPage:not([hidden]) .modelCentre.embedded:not([aria-busy]), dialog.modelCentre[open]:not([aria-busy])').waitFor()
       await button(view, '编辑连接').click()
       await button(sheet(page), '高级设置（JSON）').click()
       await sheet(page).getByLabel('高级设置').fill(JSON.stringify({
@@ -75,7 +75,8 @@ async function loopbackModel(t) {
       }))
       await button(sheet(page), '保存').click()
       await view.getByRole('switch', { name: '在选择器里显示 回环模型' }).waitFor()
-      await button(view, '关闭模型提供方').click()
+      if (await page.locator('#settingsBack').isVisible()) await page.locator('#settingsBack').click()
+      else await button(view, '关闭模型提供方').click()
       await view.waitFor({ state: 'hidden' })
       await desk.locator('#model:enabled').waitFor()
     },
@@ -239,7 +240,9 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
 
   // 1. Enable tutorial preference and detach Help / Meeting Room Lesson into a real OS window.
   await page.locator('#openSettings').click()
+  await page.locator('#settingsPage').waitFor()
   await page.locator('#showTutorial').check()
+  await page.locator('#settingsTab-help').click()
   await page.locator('#openHelp').click()
   await page.locator('#coverDetails').click()
   await page.locator('#helpChapters').getByRole('button', { name: '会议室练习' }).click()
@@ -256,6 +259,8 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   assert.match(await tutorialPop.locator('#helpRule').textContent(), /10:10/)
   assert.equal(await tutorialPop.locator('#detachedKind').textContent(), '教程')
   assert.equal(await page.locator('#helpReader').isVisible(), false)
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({ state: 'hidden' })
   // Workbench remains usable side-by-side in the main OS window.
   assert.equal(await desk.locator('#input').isVisible(), true)
 
@@ -696,7 +701,9 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
     assert.match(await page.locator('#helpRule').textContent(), /10:10/)
   }
   await page.locator('#openSettings').click()
+  await page.locator('#settingsPage').waitFor()
   await page.locator('#showTutorial').check()
+  await page.locator('#settingsTab-help').click()
   await page.locator('#openHelp').click()
   await page.locator('#coverDetails').click()
   await page.locator('#helpChapters').getByRole('button', { name: '会议室练习' }).click()
@@ -733,6 +740,8 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
   assert.equal(await reader.count(), 0)
   await view.pop.locator('#closeView').click()
   await view.closed
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({ state: 'hidden' })
 
   // A conversation comes back to the page it was detached from.
   view = await detach(() => detachActiveTab(page), attaching)

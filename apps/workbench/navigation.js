@@ -373,8 +373,10 @@ async function runCommand(name){
     if(document.querySelector('dialog[open]'))return
     const key=(code,extra)=>(apple?'⌘ ':'Ctrl ')+({alt:apple?'⌥ ':'Alt ',shift:apple?'⇧ ':'Shift '}[extra]||'')+
       (code==='Slash'?'/':code.slice(3))
+    const sendKey=sendShortcut==='mod-enter'?(apple?'⌘ Enter':'Ctrl Enter'):'Enter'
+    const newlineKey=sendShortcut==='mod-enter'?'Enter':(apple?'⇧ ':'Shift ')+'Enter'
     const rows=[...shortcuts.map(([,code,extra,label])=>[label,key(code,extra)]),
-      ['发送消息','Enter'],['换行',(apple?'⇧ ':'Shift ')+'Enter'],['停止当前任务','Esc Esc']]
+      ['发送消息',sendKey],['换行',newlineKey],['停止当前任务','Esc Esc']]
     modal('快捷键',rows.map(([label,keys])=>{
       const line=node('div',null,'keyRow')
       line.append(node('span',label),node('kbd',keys))

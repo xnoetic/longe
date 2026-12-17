@@ -14,17 +14,18 @@
 | 当前活跃或历史系统窗口登记 | `./lg api views` |
 | 当前为什么不允许升级 | `./lg why upgrade` 或 `./lg why upgrade dev.longe.notes` |
 | 解释包错误 | `./lg code BAD_PACKAGE` |
-| 预览或制作两个测试包，不安装 | `./lg data seed` 或 `./lg data seed --write` |
+| 预览或制作两个测试包，不安装 | `./lg data seed` 或 `./lg data seed --write`。先在应用管理里打开开发者模式，否则答复 `DENIED`。 |
 | 创建会议室合成项目 | 先预览 `./lg data seed meeting 0`，确认后加 `--write`。可用 0 至 4294967295 作为种子，0 对应 10:00。每次只在全新临时目录生成正常、零间隔、缺决议和材料干扰四种情形。返回待选材料及目标，不安装、不启动、不发模型请求。 |
 | 重建一份 M3 合成样本 | 先预览 `./lg data seed m3 meeting-grid`，确认后加 `--write`。样本名取自 [M3 样本](../../tests/m3/samples.json)：`meeting-grid`、`same-name-workspaces`、`v7-to-v8`、`approval-orders`、`skill-versions`、`broken-tutorial`。每次在全新临时目录写出完整清单 `sample.json` 和初始文件，返回独立预期，不安装、不启动、不发模型请求。 |
 | 生成六辔依赖表样本 | 先预览 `./lg data seed liupei`，确认后加 `--write`。在全新临时目录写出别名案、判据已定、关系未知、缺办法、预算为 0 和缺依赖表六份合成材料，返回问题与内核标识，不安装、不启动、不发模型请求。 |
 | 生成六辔 Agent 编排样本 | 先预览 `./lg data seed liupei-agent`，确认后加 `--write`。在全新临时目录写出立法闭集通关、对照平局排序、主动探测与一次换框、退路未验、名实越界与仅研究拒绝六份合成编排表及候选目标文件，不安装、不启动、不发模型请求。 |
-| 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。见[本机契约](../../docs/local-package.md)。 |
+| 生成 M4 准入与依赖样例 | 先预览 `./lg data seed m4`，在应用管理里打开开发者模式后加 `--write`。在全新临时目录签出随记 1.0.0、依赖它的待办、同版本另一份随记和随记 2.0.0 四个包，另写带主题、旧写法和契约版本不符的三个文件夹，打包它们会被拒。返回每项预期的动作或拒绝代码，不安装、不启动。 |
+| 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。开发者模式打开时才签名，与应用管理的打包用同一把本机开发密钥、同一套判定，被拒时 `result.detail` 逐项给出原因。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write` |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |
 | 运行项目验证 | 在 Linux（x86_64、arm64）或 macOS（arm64） 本机运行 `./lg verify --write` 或 `bash build/verify.sh`。用 `./lg verify` 预览。[环境和取证](../../docs/m1-start.md#本机验收) |
 
-命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断。指定一个应用时查看 `result.allowed`，有多个应用时看 `result.applications`。升级要求选择具体的签名包。预检前不会把未知的升级报告为可执行。
+命令成功或预览返回 0，业务拒绝或检查失败返回 1，用法错误返回 2，服务或工具链不可用返回 3。`why` 成功表示读到了 Host 的判断，可查 `install`、`upgrade`、`replace`（重装同一版本）、`disable`、`enable`、`restore`、`reinstall`、`uninstall`。指定一个应用时查看 `result.allowed`，有多个应用时看 `result.applications`。被依赖或依赖未满足时，`result.detail` 和应用管理一样逐项列出是哪一款、差在哪里。升级要求选择具体的签名包。预检前不会把未知的升级报告为可执行。
 
 `lg` 不接受口令、任意目标地址、任意 API 路径或绕过 Host 的写入请求。使用 `LONGE_DEV_HOME` 选开发配置，先核对回环实例和随机挑战证明，再发送本地凭据。只有版本和健康状态可以脱离调试身份读取。`./lg status` 把本地提交和实例报告分开，缺少实例信息不会拿本地提交号填补。
 

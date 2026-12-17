@@ -7,6 +7,7 @@
   <title>应用管理 · Longe Host</title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/shell.css">
+  <link rel="stylesheet" href="/settings.css">
   <link rel="stylesheet" href="/controls.css">
   <link rel="stylesheet" href="/authority.css">
   <link rel="stylesheet" href="/models.css">
@@ -88,6 +89,8 @@
     <symbol id="i-clear" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L13 19M22 21H7M5 11l9 9"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"/></symbol>
     <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7z"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".75" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".75" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".75" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".75" fill="currentColor"/><path d="M12 2a10 10 0 0 0 0 20 1.6 1.6 0 0 0 1.6-1.6c0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.6-1.6h2A5.6 5.6 0 0 0 22 11c0-5-4.5-9-10-9z"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 13h6M7 16h10"/></symbol>
   </svg>
   <!-- D-29. Static presentation for the bundled home only. It lives in the
        same restricted document as the Host bridge, outside approval dialogs. -->
@@ -207,6 +210,7 @@
       html:root #buttons #stop { width:32px;min-height:32px;border-radius:8px;border-color:var(--line);background:var(--sheet);color:var(--accent) }
       @media(min-width:720px) and (min-height:620px) {
         html:root .newSession #dock { width:min(76%,760px);transform:translateY(-4vh);transform:translateY(round(-4vh,1px)) }
+        html:root[data-chat-width=wide] .newSession #dock { width:min(88%,960px) }
         html:root .newSession #input { min-height:92px;padding:16px 20px 10px }
         html:root #buttons { padding:8px 12px 10px;gap:6px }
       }
@@ -290,7 +294,7 @@
       <div class="railBottom">
         <button type="button" id="openUsage" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="用量与额度" title="用量与额度"><svg aria-hidden="true"><use href="#i-usage"/></svg><span id="usageExhaustedBadge" class="usageStatusDot bad" hidden aria-hidden="true"></span><span id="usageAlertBadge" class="usageStatusDot warn" hidden aria-hidden="true"></span>用量与额度</button>
         <button id="runtime" aria-label="运行状态" title="运行状态"><svg aria-hidden="true"><use href="#i-pulse"/></svg>运行状态</button>
-        <button id="openSettings" aria-label="设置" title="设置" popovertarget="appSettings" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-settings"/></svg>设置</button>
+        <button id="openSettings" aria-label="设置" title="设置" aria-haspopup="dialog" aria-expanded="false"><svg aria-hidden="true"><use href="#i-settings"/></svg>设置</button>
         <div id="machine"><svg aria-hidden="true"><use href="#i-device"/></svg>本机<span id="ready" role="status"></span></div>
       </div>
     </aside>
@@ -334,7 +338,7 @@
         <div class="utility">
           <span id="developerBadge" class="modeBadge" hidden>开发者模式</span>
           <button class="icon" id="toggleSide" aria-label="展开辅助栏" title="展开辅助栏" aria-controls="sideHead sideChoices" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-pair"/></svg></button>
-          <button class="icon" id="arrange" aria-label="外观与布局" title="外观与布局" popovertarget="settings" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-adjust"/></svg><span>外观与布局</span></button>
+          <button class="icon" id="arrange" aria-label="外观与布局" title="外观与布局" aria-haspopup="dialog" aria-expanded="false"><svg aria-hidden="true"><use href="#i-adjust"/></svg><span>外观与布局</span></button>
           <button id="openApps" aria-label="应用管理" title="应用管理" popovertarget="appsMenu" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-apps"/></svg><span>应用管理</span></button>
         </div>
       </header>
@@ -409,40 +413,8 @@
     <div id="shortcuts" hidden><h2>可用应用</h2><div id="pinned"></div></div>
     <button id="manage"><svg aria-hidden="true"><use href="#i-apps"/></svg>应用管理</button>
   </div>
-  <div id="settings" popover="auto" role="dialog" aria-labelledby="settingsTitle">
-    <div class="settingsHeading"><h2 id="settingsTitle">外观与布局</h2><button id="resetLayout">重置布局</button></div>
-    <fieldset id="appearanceOptions"><legend>外观模式</legend>
-      <div class="segments" id="themeMode" role="group" aria-label="外观模式">
-        <button type="button" id="themeLight" data-theme-choice="light" aria-pressed="true"><svg aria-hidden="true"><use href="#i-sun"/></svg>浅色</button>
-        <button type="button" id="themeDark" data-theme-choice="dark" aria-pressed="false"><svg aria-hidden="true"><use href="#i-moon"/></svg>深色</button>
-      </div>
-    </fieldset>
-    <div id="placement">
-      <fieldset><legend>项目与会话</legend>
-        <div class="segments" id="navPosition">
-          <button data-dock="left" aria-label="将项目与会话放在左侧"><svg aria-hidden="true"><use href="#i-left"/></svg>左侧</button>
-          <button data-dock="right" aria-label="将项目与会话放在右侧"><svg aria-hidden="true"><use href="#i-right"/></svg>右侧</button>
-        </div>
-      </fieldset>
-      <fieldset id="sideOptions"><legend>辅助栏</legend>
-        <div class="segments" id="sidePosition">
-          <button data-dock="left" aria-label="将辅助栏放在左侧"><svg aria-hidden="true"><use href="#i-left"/></svg>左侧</button>
-          <button data-dock="right" aria-label="将辅助栏放在右侧"><svg aria-hidden="true"><use href="#i-right"/></svg>右侧</button>
-        </div>
-      </fieldset>
-    </div>
-    <p id="compactHint" hidden>窄屏时，辅助栏在主区下方。</p>
-    <button id="togglePages" class="setting" aria-pressed="true"><svg aria-hidden="true"><use href="#i-done"/></svg>显示页面标签</button>
-    <button id="focusMode" class="setting"><svg aria-hidden="true"><use href="#i-focus"/></svg>只看主区</button>
-  </div>
-  <div id="appSettings" popover="auto" role="dialog" aria-labelledby="appSettingsTitle">
-    <h2 id="appSettingsTitle">设置</h2>
-    <button id="modelSettings" class="setting" hidden><svg aria-hidden="true"><use href="#i-models"/></svg>模型提供方</button>
-    <div class="preference"><span id="showTutorialLabel">显示教程</span><button id="showTutorial" type="button" class="uiSwitch" aria-labelledby="showTutorialLabel" disabled><span></span></button></div>
-    <p id="preferenceStatus" role="status" hidden></p>
-    <hr class="settingsDivider">
-    <button id="openHelp" class="setting" aria-haspopup="dialog" aria-controls="helpReader"><svg aria-hidden="true"><use href="#i-help"/></svg>帮助</button>
-  </div>
+  <!-- D-67. Cindy-inspired full-screen Settings page hosted in the trusted Host document. -->
+  <section id="settingsPage" hidden role="dialog" aria-modal="true" aria-labelledby="settingsHeading"></section>
   <input type="file" id="file" accept=".longe,.json" hidden>
   <dialog id="modal" aria-labelledby="heading">
     <div class="dialogTop"><h2 id="heading"></h2><button class="icon" id="dismiss" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
