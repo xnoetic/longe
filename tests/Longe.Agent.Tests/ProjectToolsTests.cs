@@ -158,6 +158,12 @@ public sealed class ProjectToolsTests
         var first=await p.T.Wait("action");
         Assert.Equal("一\n二\n三\n",first.GetProperty("before").GetString());
         Assert.Equal("壹\n二\n三\n",first.GetProperty("after").GetString());
+        var change=first.GetProperty("change");
+        Assert.Equal((1,1,0),(change.GetProperty("added").GetInt32(),change.GetProperty("removed").GetInt32(),change.GetProperty("hidden").GetInt32()));
+        var spot=change.GetProperty("spots").EnumerateArray().Single();
+        Assert.Equal(1,spot.GetProperty("line").GetInt32());
+        Assert.Equal(["-一","+壹"," 二"," 三"," "],spot.GetProperty("rows").EnumerateArray().Select(r=>
+            r.GetProperty("mark").GetString()+string.Concat(r.GetProperty("parts").EnumerateArray().Select(x=>x.GetString()))));
         Assert.Equal("一\n二\n三\n",File.ReadAllText(p.At("src/app.txt")));
         var decision=first.GetProperty("decision").GetString();
         // Neither the signed page nor the question path can approve it.
@@ -167,6 +173,7 @@ public sealed class ProjectToolsTests
         Assert.Equal("STALE",Code(()=>p.T.Decide(first,true)));
         var second=await p.T.Wait("action");
         Assert.Equal("touch ran",second.GetProperty("command").GetString());
+        Assert.False(second.TryGetProperty("change",out _));
         p.T.Decide(second,false);
         var third=await p.T.Wait("action");
         Assert.Contains("拒绝",model.Last(3));
@@ -615,5 +622,123 @@ public sealed class ProjectToolsTests
         Assert.Equal((2,1),(added,removed));
         Assert.Contains("-b\n+B\n",text);
         Assert.Equal((1,0),(LineDiff.Between("","新").Added,LineDiff.Between("","新").Removed));
+        Assert.Equal((0,0,"（内容没有变化）\n"),LineDiff.Between("同","同"));
+    }
+
+    private static string Lines(int from,int to)=>string.Concat(Enumerable.Range(from,to-from+1).Select(i=>$"第 {i} 条规定\n"));
+    private static string[] Marked(LineDiff.Spot spot)=>[..spot.Rows.Select(r=>r.Mark+string.Join('|',r.Parts))];
+    private static (string Gone,string Came) Edited(string before,string after)
+    {
+        var rows=Assert.Single(LineDiff.Compare(before,after).Spots).Rows;
+        return (string.Join('|',Assert.Single(rows,r=>r.Mark=='-').Parts),string.Join('|',Assert.Single(rows,r=>r.Mark=='+').Parts));
+    }
+
+    [Fact]
+    public void S41_ChangesFarApartAreListedOneByOneWithoutTheLinesBetween()
+    {
+        var before=Lines(1,900);
+        var after=before.Replace("第 8 条规定\n","").Replace("第 700 条规定","第 700 条暂缓");
+        var change=LineDiff.Compare(before,after);
+        Assert.Equal((1,2,0),(change.Added,change.Removed,change.Hidden));
+        Assert.Equal([5,697],change.Spots.Select(s=>s.Line));
+        Assert.Equal([" 第 5 条规定"," 第 6 条规定"," 第 7 条规定","-|第 8 条规定"," 第 9 条规定"," 第 10 条规定"," 第 11 条规定"],Marked(change.Spots[0]));
+        Assert.Equal(["-第 700 条|规定","+第 700 条|暂缓"],Marked(change.Spots[1])[3..5]);
+        // The chat folds the same way. Its line numbers are those of the file as written.
+        var text=LineDiff.Between(before,after).Text;
+        Assert.Contains("@@ 第 5 行起\n",text);
+        Assert.Contains("@@ 第 696 行起\n",text);
+        Assert.DoesNotContain("第 300 条规定",text);
+        // Changes whose surroundings touch stay together.
+        Assert.Single(LineDiff.Compare(before,before.Replace("第 20 条规定","改").Replace("第 27 条规定","改")).Spots);
+        Assert.Equal(2,LineDiff.Compare(before,before.Replace("第 20 条规定","改").Replace("第 28 条规定","改")).Spots.Length);
+    }
+
+    [Fact]
+    public void S41_OnlyTheWordsThatChangeAreMarkedInsideALine()
+    {
+        var long1=string.Concat(Enumerable.Repeat("新会话输入时保留山水，",60));
+        Assert.Equal(("| D-37 | "+long1+"输入框|继续|用毛玻璃 |","| D-37 | "+long1+"输入框|不再|用毛玻璃 |"),
+            Edited("前\n| D-37 | "+long1+"输入框继续用毛玻璃 |\n后","前\n| D-37 | "+long1+"输入框不再用毛玻璃 |\n后"));
+        // Latin words and emoji stay whole, and a lone match between two changes is not worth pointing out.
+        Assert.Equal(("新会话默认 |ask|，可以切换","新会话默认 |acceptEdits|，可以切换"),Edited("新会话默认 ask，可以切换","新会话默认 acceptEdits，可以切换"));
+        Assert.Equal(("核对后写上 |👩‍🏫| 再发出","核对后写上 |👩‍🔬| 再发出"),Edited("核对后写上 👩‍🏫 再发出","核对后写上 👩‍🔬 再发出"));
+        Assert.Equal(("上一场结束，|甲的乙|开始","上一场结束，|丙的丁|开始"),Edited("上一场结束，甲的乙开始","上一场结束，丙的丁开始"));
+        // Text that is only added leaves an empty part on the other side. So does a change nobody can see.
+        Assert.Equal(("写文件前先问。|","写文件前先问。|命令也一样。"),Edited("写文件前先问。","写文件前先问。命令也一样。"));
+        Assert.Equal(("十点集合。|\r","十点集合。|"),Edited("十点集合。\r","十点集合。"));
+        // Lines with little in common are not one line edited.
+        Assert.Equal(("|会议室规则","|完全不同的内容"),Edited("会议室规则","完全不同的内容"));
+        // A new line in front does not take the place of the edited one.
+        var rows=Assert.Single(LineDiff.Compare("写文件前先问用户。","上面新加的一段，与后文无关。\n写文件前先请用户批准。").Spots).Rows;
+        Assert.Equal(["+|上面新加的一段，与后文无关。","-写文件前先|问用户|。","+写文件前先|请用户批准|。"],Marked(new(1,rows)));
+        // Edited lines in a row are read in pairs, each line before and after.
+        rows=Assert.Single(LineDiff.Compare("| 甲 | 可以写 |\n| 乙 | 可以写 |\n要删的一行","| 甲 | 不可以写 |\n| 乙 | 先问再写 |\n新加").Spots).Rows;
+        Assert.Equal(["-| 甲 | ||可以写 |","+| 甲 | |不|可以写 |","-| 乙 | |可以|写 |","+| 乙 | |先问再|写 |","-|要删的一行","+|新加"],Marked(new(1,rows)));
+    }
+
+    // What is listed, applied to the original, gives exactly the text that will be written.
+    internal static string Apply(string before,LineDiff.Change change)
+    {
+        string[] lines=before.Length==0 ? [] : before.Split('\n');
+        var result=new List<string>();
+        int at=0;
+        foreach (var spot in change.Spots)
+        {
+            result.AddRange(lines[at..(spot.Line-1)]);
+            at=spot.Line-1;
+            foreach (var row in spot.Rows)
+            {
+                if (row.Mark!='+') Assert.Equal(lines[at++],string.Concat(row.Parts));
+                if (row.Mark!='-') result.Add(string.Concat(row.Parts));
+            }
+        }
+        result.AddRange(lines[at..]);
+        return string.Join('\n',result);
+    }
+
+    [Fact]
+    public void S41_WhatIsListedTurnsTheOriginalIntoExactlyTheNewText()
+    {
+        string[] words=["规定","批准","写入"," ","，","ask","D-37","。","\r","👩‍🏫","|","不"];
+        for (int seed=0;seed<600;seed++)
+        {
+            var random=new Random(seed);
+            string Line()=>string.Concat(Enumerable.Range(0,random.Next(0,9)).Select(_=>words[random.Next(words.Length)]));
+            var lines=Enumerable.Range(0,random.Next(0,40)).Select(_=>Line()).ToList();
+            var before=string.Join('\n',lines);
+            for (int n=random.Next(0,7);n>0;n--)
+            {
+                var at=random.Next(lines.Count+1);
+                if (at==lines.Count || random.Next(3)==0) lines.Insert(at,Line());
+                else if (random.Next(2)==0) lines.RemoveAt(at);
+                else lines[at]=lines[at].Insert(lines[at].Length/2,words[random.Next(words.Length)]);
+            }
+            var after=string.Join('\n',lines);
+            var change=LineDiff.Compare(before,after);
+            Assert.Equal(after,Apply(before,change));
+            var rows=change.Spots.SelectMany(s=>s.Rows).ToArray();
+            Assert.Equal((change.Added,change.Removed,0),(rows.Count(r=>r.Mark=='+'),rows.Count(r=>r.Mark=='-'),change.Hidden));
+            Assert.All(rows.Where(r=>r.Mark==' '),r=>Assert.Single(r.Parts));
+            // Both sides of an edited line agree on every part that stays.
+            string[][] Kept(char mark)=>[..rows.Where(r=>r.Mark==mark && r.Parts is not ["",_]).Select(r=>r.Parts.Where((_,i)=>i%2==0).ToArray())];
+            Assert.Equal(Kept('-'),Kept('+'));
+        }
+    }
+
+    [Fact]
+    public void S41_AListThatStopsEarlySaysHowMuchIsMissing()
+    {
+        var before=Lines(1,3000);
+        var rewritten=LineDiff.Compare(before,Lines(5001,7500));
+        Assert.Equal((2500,3000),(rewritten.Added,rewritten.Removed));
+        var listed=rewritten.Spots.SelectMany(s=>s.Rows).ToArray();
+        Assert.Equal(LineDiff.MaxRows,listed.Length);
+        Assert.Equal(5500,rewritten.Hidden+listed.Count(r=>r.Mark!=' '));
+        Assert.Equal((1000,1000),(listed.Count(r=>r.Mark=='-'),listed.Count(r=>r.Mark=='+')));
+        // One word replaced all over a file too long to line up still lists only the lines it touches.
+        var after=before.Replace("第 2 条规定","第 2 条暂缓").Replace("第 2999 条规定","第 2999 条暂缓");
+        var replaced=LineDiff.Compare(before,after);
+        Assert.Equal((2,2,0,2),(replaced.Added,replaced.Removed,replaced.Hidden,replaced.Spots.Length));
+        Assert.Equal(after,Apply(before,replaced));
     }
 }

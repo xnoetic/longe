@@ -2,7 +2,7 @@ import { showFile } from './files.js'
 
 // W03, W06, W07, W09, D-40. Trusted controls live in the Host document. The sandbox can
 // request a view by name, never supply its wording, checkboxes, credential or decision.
-import { backdropClose, closePopup, entry, icon, node, toggle } from './controls.js'
+import { backdropClose, closePopup, entry, icon, iconButton, node, toggle } from './controls.js'
 import { centre, choose } from './models.js'
 const sessions=new WeakMap()
 const accessOptions=[
@@ -61,6 +61,107 @@ function field(label,placeholder='',type='text'){
 function time(value){return new Date(value).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}
 function facts(sources) {
   return sources.map(source=>info(source.name,source.digest))
+}
+
+// S-41. What changes comes first, the two full texts stay one click away. This only helps the owner
+// read. The decision is bound to the exact content, so nothing shown here is ever sent back.
+const sides={'-':['删','gone','del'],'+':['加','came','ins']}
+const unseen=/^[\s\p{Cc}\p{Cf}]*$/u
+// Enough of a sentence on either side of a change. Never cut a character in half, nor a number: D-36 is not D-3.
+const LEAD=20
+function start(text,n=LEAD){
+  const cut=text.slice(0,n).replace(/[\ud800-\udbff]$/,'')
+  return /^[\w.-]/.test(text.slice(cut.length))&&cut.replace(/[\w.-]+$/,'')||cut
+}
+function end(text){
+  const cut=text.slice(-LEAD).replace(/^[\udc00-\udfff]/,'')
+  return /[\w.-]$/.test(text.slice(0,-cut.length))&&cut.replace(/^[\w.-]+/,'')||cut
+}
+/** Parts take turns: text that stays, text that changes. A line that changes as a whole starts with ''. */
+function changeLine({mark,parts},lineNumber=''){
+  const [name,cls,tag]=sides[mark]||[]
+  const line=node('div',null,'changeLine '+(cls||'')),text=node('span')
+  line.dataset.line=lineNumber
+  function stays(part,more){
+    if(!name)return [part.length>LEAD*5?start(part,LEAD*5)+'…':part.trimEnd()]
+    if(part.length<=LEAD*(more?3:2))return [part]
+    const head=start(part),tail=more?end(part):'',rest=part.slice(head.length,part.length-tail.length)
+    const fold=node('button','…没改的 '+[...rest].length+' 字…','changeFold')
+    fold.type='button'
+    fold.setAttribute('aria-expanded','false')
+    fold.onclick=()=>{
+      fold.replaceWith(rest)
+      text.tabIndex=-1
+      text.focus({preventScroll:true})
+    }
+    return [head,fold,tail]
+  }
+  function changes(part){
+    const whole=parts.length===2&&!parts[0],hidden=unseen.test(part)
+    const label=!hidden?part:whole&&/^\r?$/.test(part)?'空行':/^ +$/.test(part)?'空格':'看不见的字符'
+    return whole?[hidden?node('small',label):label]:part?[node(tag,label,hidden?'unseen':'')]:[]
+  }
+  text.append(...parts.flatMap((part,i)=>i%2?changes(part):stays(part,i+1<parts.length)))
+  line.append(...name?[node('b',name)]:[],text)
+  return line
+}
+function changeStat(change){
+  if(!change)return null
+  if(!change.spots.length)return node('span','没有变化，写入后与原文相同','changeStat same')
+  const badge=node('span',null,'changeStat')
+  badge.append(
+    node('span','加 '+change.added+' 行',change.added?'statAdd':'statZero'),
+    '，',
+    node('span','删 '+change.removed+' 行',change.removed?'statDel':'statZero')
+  )
+  return badge
+}
+function fileHeader({target,folder,detail,change}){
+  const box=node('div',null,'changeMeta')
+  const top=node('div',null,'changeMetaTop')
+  const cleanFolder=folder?folder.replace(/[\\/]+$/,''):''
+  const nested=cleanFolder&&(target.startsWith(cleanFolder+'/')||target.startsWith(cleanFolder+'\\'))
+  top.append(node('strong',nested?target.slice(cleanFolder.length+1):target,'changeFileName'))
+  const stat=changeStat(change)
+  if(stat)top.append(stat)
+  box.append(top)
+  const sub=cleanFolder||(detail||'')
+  if(sub){
+    const base=node('span',sub,'changeFileBase')
+    if(cleanFolder)base.title=cleanFolder
+    box.append(base)
+  }
+  return box
+}
+function comparison({create,change},before,after,title){
+  const panes=node('div',null,'ownerDiff')
+  for(const [label,text,cls] of [!create&&['原文',before,'before'],
+    [create?'拟新建的全文':title,after,'after']].filter(Boolean)){
+    const box=node('section',null,cls)
+    box.append(node('h3',label),node('pre',text))
+    panes.append(box)
+  }
+  if(create)return [panes]
+  const whole=details('完整的原文和新文',panes)
+  if(!change.spots.length)return [whole]
+  const partial=()=>{
+    if(!change.hidden)return []
+    const box=node('div',null,'changePartial'),open=node('button','打开完整的原文和新文','secondary')
+    open.type='button'
+    open.onclick=()=>{
+      whole.open=true
+      whole.scrollIntoView({block:'start'})
+      whole.firstElementChild.focus({preventScroll:true})
+    }
+    box.append(icon('alert'),node('p','改动太长，这里没有列全，还有 '+change.hidden+' 行改动没有列出。'),open)
+    return [box]
+  }
+  return [...partial(),...change.spots.map(({line,rows})=>{
+    const box=node('section',null,'ownerChange')
+    let n=line
+    box.append(node('h3','原文第 '+line+' 行起'),...rows.map(row=>changeLine(row,row.mark==='+'?'':String(n++))))
+    return box
+  }),...partial(),whole]
 }
 
 export function dismissAuthority(owner){ sessions.get(owner)?.() }
@@ -228,14 +329,15 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   dialog.setAttribute('aria-labelledby','authorityHeading')
   const heading=node('h2','正在核对…')
   heading.id='authorityHeading'
-  const context=node('small','Longe Host　/　'+pageName)
-  const title=node('div')
+  const context=node('small','Longe Host · '+pageName)
+  const title=node('div',null,'ownerTitle')
   title.append(context,heading)
-  const exit=node('button','关闭','secondary')
+  const exit=iconButton('close','关闭',()=>finish(),'ownerClose')
   const barActions=node('div',null,'ownerBarActions')
   if(view==='review'&&typeof onDetach==='function'){
-    const detachBtn=node('button','独立窗口审阅','secondary')
+    const detachBtn=node('button',null,'secondary ownerDetach')
     detachBtn.type='button'
+    detachBtn.append(icon('external'),node('span','独立窗口审阅'))
     detachBtn.onclick=e=>{
       if(!e.isTrusted)return
       run(async()=>{
@@ -256,11 +358,19 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   problem.hidden=true
   dialog.append(bar,body,problem,footer)
   document.body.append(dialog)
+  const syncScroll=()=>{
+    dialog.dataset.scrollTop=body.scrollTop>2?'true':''
+    dialog.dataset.scrollBottom=body.scrollTop+body.clientHeight<body.scrollHeight-2?'true':''
+  }
+  body.addEventListener('scroll',syncScroll,{passive:true})
+  const resizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(syncScroll):null
+  resizeObserver?.observe(body)
   let waiting=false,reading=false,done,closed=false
   const result=new Promise(resolve=>{done=resolve})
   function finish(value=false){
     if(closed)return
     closed=true
+    resizeObserver?.disconnect()
     closePopup()
     sessions.delete(owner)
     dialog.close()
@@ -309,6 +419,8 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     footer.replaceChildren(...actions.filter(Boolean))
     footer.hidden=!footer.childElementCount
     body.scrollTop=0
+    syncScroll()
+    requestAnimationFrame(syncScroll)
     exit.focus({preventScroll:true})
   }
   const back=()=>button('取消',()=>finish())
@@ -463,20 +575,18 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
 
   // S-41, D-45. One change, shown as it will be applied. Refusing it lets the task go on.
   function action(data,decide){
-    const rows=[info('项目',data.folder)]
-    if(data.command)rows.push(info('限时',data.seconds+' 秒'),node('pre',data.command),
-      node('p','命令以你的身份运行，没有沙箱，可能影响项目以外的内容。'))
-    else{
-      const panes=node('div',null,'ownerDiff')
-      for(const [title,text,cls] of [!data.create&&['原文',data.before,'before'],
-        [data.create?'拟新建的全文':'修改后的全文',data.after,'after']].filter(Boolean)){
-        const box=node('section',null,cls)
-        box.append(node('h3',title),node('pre',text))
-        panes.append(box)
-      }
-      rows.push(info('文件',data.target),panes)
+    const rows=[]
+    if(data.command){
+      rows.push(info('项目',data.folder),info('限时',data.seconds+' 秒'),node('pre',data.command,'ownerCmd'),
+        node('p','命令以你的身份运行，没有沙箱，可能影响项目以外的内容。','ownerNote'))
+    } else {
+      dialog.classList.add('ownerReview')
+      rows.push(
+        fileHeader({target:data.target,folder:data.folder,change:data.create?null:data.change}),
+        ...comparison(data,data.before,data.after,'修改后的全文')
+      )
     }
-    rows.push(node('p','拒绝后任务继续，执行者会得知结果。关闭窗口保留待决定状态。'))
+    rows.push(node('p','拒绝后任务继续，执行者会得知结果。关闭窗口保留待决定状态。','ownerNote'))
     const mode=data.access==='read'?'plan':(data.access||'ask')
     const quick=data.command
       ?(mode!=='full'&&commit('完全访问并批准','decide',()=>({...decide(true),mode:'full'}),'caution'))
@@ -495,22 +605,21 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     const decide=approve=>({session,task,decision:data.decision,approve})
     if(data.kind==='action')return action(data,decide)
     const plan=data.kind==='plan'
-    const rows=[info('目标',data.target),info('模型',data.model)]
-    if(plan)rows.push(node('pre',data.text),node('p','接受后继续起草，写入前还会请你核对完整内容。'))
-    else {
-      const comparison=node('div',null,'ownerDiff')
-      function pane(title,text,cls){
-        const box=node('section',null,cls)
-        box.append(node('h3',title),node('pre',text))
-        return box
-      }
-      if(!data.create)comparison.append(pane('原文',data.original,'before'))
-      comparison.append(pane(data.create?'拟新建的全文':'拟替换的全文',data.proposed,'after'))
-      rows.push(info('写入格式',data.fact.format+' · '+data.bytes+' 字节'),comparison,
+    const rows=[]
+    if(plan){
+      rows.push(info('目标',data.target),info('模型',data.model),node('pre',data.text),
+        node('p','接受后继续起草，写入前还会请你核对完整内容。','ownerNote'))
+    } else {
+      dialog.classList.add('ownerReview')
+      rows.push(
+        fileHeader({target:data.target,detail:data.model+' · '+data.fact.format+' · '+data.bytes+' 字节',
+          change:data.create?null:data.change}),
+        ...comparison(data,data.original,data.proposed,'拟替换的全文'),
         details('内容摘要和操作号',info('原版本',data.create?'不存在':data.fact.before),
-          info('候选 SHA-256',data.fact.after),info('操作号',data.fact.id),info('审批指纹',data.decision)))
+          info('候选 SHA-256',data.fact.after),info('操作号',data.fact.id),info('审批指纹',data.decision))
+      )
     }
-    rows.push(details('材料来源',...facts(data.sources)),node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。'))
+    rows.push(details('材料来源',...facts(data.sources)),node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。','ownerNote'))
     // S-39. Advice keeps the task planning. It accepts nothing.
     const advice=plan&&field('修改意见','例如 先补上例子，再写规则','textarea')
     if(advice){

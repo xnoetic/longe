@@ -560,20 +560,90 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     }
 }
 
-// Line counts and a compact change for the user. Presentation only, never an input to a write.
+// What a change does to a text, for the owner to read. Presentation only, never an input to a write or an
+// approval (R-6, R-22). The chat shows Between, the trusted view shows Compare. Both come from the same rows.
 internal static class LineDiff
 {
+    // Parts alternate: text that stays, text that changes, and so on. A line that changes as a whole starts
+    // with an empty part. The two sides of an edited line have equally many parts, in the same order.
+    internal sealed record Row(char Mark,string[] Parts);
+    internal sealed record Spot(int Line,Row[] Rows);
+    // Hidden counts the changed lines that are in no spot. The page must say so.
+    internal sealed record Change(int Added,int Removed,int Hidden,Spot[] Spots);
+    private sealed record Hunk(int Before,int After,List<(char Mark,string Text)> Rows);
+
+    internal const int MaxRows=2000;
+    private const int Around=3,Near=4,LineWork=4_000_000,WordWork=20_000_000;
+
     internal static (int Added,int Removed,string Text) Between(string before,string after)
     {
-        string[] a=before.Length==0 ? [] : before.Split('\n'),b=after.Length==0 ? [] : after.Split('\n');
+        var (added,removed,hunks)=Hunks(before,after);
+        if (hunks.Count==0) return (0,0,"（内容没有变化）\n");
+        var text=new StringBuilder();
+        foreach (var (_,line,rows) in hunks)
+        {
+            text.Append($"@@ 第 {line} 行起\n");
+            foreach (var (mark,row) in rows)
+            {
+                text.Append(mark).Append(row).Append('\n');
+                if (text.Length>ProjectTools.MaxOutput) return (added,removed,text.Append("…（改动过长，已截断）\n").ToString());
+            }
+        }
+        return (added,removed,text.ToString());
+    }
+
+    internal static Change Compare(string before,string after)
+    {
+        var (added,removed,hunks)=Hunks(before,after);
+        var spots=new List<Spot>();
+        int room=MaxRows,shown=0;
+        long work=WordWork;
+        foreach (var hunk in hunks)
+        {
+            if (room==0) break;
+            Row[] rows=[..Edits(hunk.Rows,ref work).Take(room)];
+            room-=rows.Length;
+            shown+=rows.Count(r=>r.Mark!=' ');
+            spots.Add(new(hunk.Before,rows));
+        }
+        return new(added,removed,added+removed-shown,[..spots]);
+    }
+
+    // Every change with the lines around it, and where it starts on both sides. The rest did not change.
+    private static (int Added,int Removed,List<Hunk> Hunks) Hunks(string before,string after)
+    {
+        static string[] Lines(string text)=>text.Length==0 ? [] : text.Split('\n');
+        long work=LineWork;
+        var rows=Align(Lines(before),Lines(after),ref work);
+        var hunks=new List<Hunk>();
+        for (int at=0,x=1,y=1;rows.FindIndex(at,r=>r.Mark!=' ') is >=0 and var first;)
+        {
+            int from=Math.Max(at,first-Around),last=first;
+            for (int i=first+1;i<rows.Count && i<=last+2*Around+1;i++) if (rows[i].Mark!=' ') last=i;
+            var part=rows[from..Math.Min(rows.Count,last+Around+1)];
+            x+=from-at;
+            y+=from-at;
+            hunks.Add(new(x,y,part));
+            x+=part.Count(r=>r.Mark!='+');
+            y+=part.Count(r=>r.Mark!='-');
+            at=from+part.Count;
+        }
+        return (rows.Count(r=>r.Mark=='+'),rows.Count(r=>r.Mark=='-'),hunks);
+    }
+
+    // ' ' stays, '-' goes, '+' comes. Used for the lines of a text and again for the words of one line.
+    private static List<(char Mark,string Text)> Align(string[] a,string[] b,ref long work)
+    {
         int head=0,end=0;
         while (head<a.Length && head<b.Length && a[head]==b[head]) head++;
         while (end<a.Length-head && end<b.Length-head && a[^(end+1)]==b[^(end+1)]) end++;
-        var left=a[head..(a.Length-end)];
-        var right=b[head..(b.Length-end)];
-        var rows=new List<(char Mark,string Line)>();
-        if ((long)left.Length*right.Length<=4_000_000)
+        var left=a[head..^end];
+        var right=b[head..^end];
+        List<(char Mark,string Text)> rows=[..a[..head].Select(l=>(' ',l))];
+        var cost=(long)left.Length*right.Length;
+        if (cost<=work)
         {
+            work-=cost;
             var common=new int[left.Length+1,right.Length+1];
             for (int i=left.Length-1;i>=0;i--)
                 for (int j=right.Length-1;j>=0;j--)
@@ -585,17 +655,78 @@ internal static class LineDiff
                 else rows.Add(('+',right[j++]));
             }
         }
-        else rows=[..left.Select(l=>('-',l)),..right.Select(l=>('+',l))];
-        var added=rows.Count(r=>r.Mark=='+');
-        var removed=rows.Count(r=>r.Mark=='-');
-        var text=new StringBuilder($"@@ 第 {Math.Max(0,head-3)+1} 行起\n");
-        foreach (var line in a[Math.Max(0,head-3)..head]) text.Append(' ').Append(line).Append('\n');
-        foreach (var (mark,line) in rows)
+        // Too large to line up. Replacing a word all over a long file keeps every line in its place.
+        else if (left.Length==right.Length)
+            foreach (var (was,now) in left.Zip(right)) rows.AddRange(was==now ? [(' ',was)] : [('-',was),('+',now)]);
+        else rows.AddRange([..left.Select(l=>('-',l)),..right.Select(l=>('+',l))]);
+        rows.AddRange(a[^end..].Select(l=>(' ',l)));
+        return rows;
+    }
+
+    // Put each edited line right after the line it replaces: the first of the next few added lines that is
+    // still mostly the same text. Either side keeps its own order.
+    private static List<Row> Edits(List<(char Mark,string Text)> rows,ref long work)
+    {
+        static Row Whole(char mark,string line)=>new(mark,mark==' ' ? [line] : ["",line]);
+        var result=new List<Row>();
+        for (int at=0;at<rows.Count;)
         {
-            text.Append(mark).Append(line).Append('\n');
-            if (text.Length>ProjectTools.MaxOutput) { text.Append("…（改动过长，已截断）\n");break; }
+            if (rows[at].Mark==' ') { result.Add(Whole(' ',rows[at++].Text));continue; }
+            var run=rows.Skip(at).TakeWhile(r=>r.Mark!=' ').ToLookup(r=>r.Mark,r=>r.Text);
+            string[] gone=[..run['-']],came=[..run['+']];
+            at+=gone.Length+came.Length;
+            int next=0;
+            foreach (var line in gone)
+            {
+                (string[],string[])? same=null;
+                int n=next;
+                for (;n<Math.Min(came.Length,next+Near) && (same=Words(line,came[n],ref work))==null;) n++;
+                if (same is not var (was,now)) { result.Add(Whole('-',line));continue; }
+                result.AddRange([..came[next..n].Select(l=>Whole('+',l)),new('-',was),new('+',now)]);
+                next=n+1;
+            }
+            result.AddRange(came[next..].Select(l=>Whole('+',l)));
         }
-        foreach (var line in a[(a.Length-end)..Math.Min(a.Length,a.Length-end+3)]) text.Append(' ').Append(line).Append('\n');
-        return (added,removed,text.ToString());
+        return result;
+    }
+
+    private static (string[] Gone,string[] Came)? Words(string before,string after,ref long work)
+    {
+        if ((work-=before.Length+after.Length)<0) return null;
+        // Where each part starts on both sides. The first part stays, so it can be empty.
+        List<(int X,int Y)> cuts=[(0,0)];
+        int x=0,y=0,run=0;
+        var stays=true;
+        foreach (var (mark,text) in Align(Tokens(before),Tokens(after),ref work))
+        {
+            if (stays!=(mark==' '))
+            {
+                // One or two characters that happen to match between two changes only make them harder to read.
+                if (stays && cuts.Count>1 && run<3) cuts.RemoveAt(cuts.Count-1);
+                else cuts.Add((x,y));
+                (stays,run)=(!stays,0);
+            }
+            run++;
+            if (mark!='+') x+=text.Length;
+            if (mark!='-') y+=text.Length;
+        }
+        string[] gone=[..cuts.Select((c,i)=>before[c.X..(i+1<cuts.Count ? cuts[i+1].X : before.Length)])];
+        string[] came=[..cuts.Select((c,i)=>after[c.Y..(i+1<cuts.Count ? cuts[i+1].Y : after.Length)])];
+        static int Ink(string text)=>text.Count(c=>!char.IsWhiteSpace(c));
+        var kept=gone.Where((_,i)=>i%2==0).Sum(Ink);
+        return kept>0 && kept*2>=Math.Min(Ink(before),Ink(after)) ? (gone,came) : null;
+    }
+
+    // Latin words and numbers are compared whole, anything else one visible character at a time.
+    private static string[] Tokens(string line)
+    {
+        var tokens=new List<string>();
+        for (int at=0,end;at<line.Length;at=end)
+        {
+            for (end=at;end<line.Length && char.IsAsciiLetterOrDigit(line[end]);) end++;
+            if (end==at) end+=StringInfo.GetNextTextElementLength(line,at);
+            tokens.Add(line[at..end]);
+        }
+        return [..tokens];
     }
 }
