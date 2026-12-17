@@ -270,6 +270,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 .suggestHead{padding:6px 10px 3px;font-size:var(--text-xs);font-weight:var(--weight-semibold);color:var(--muted)}
 .suggestHead:not(:first-child){margin-top:4px;border-top:1px solid var(--hair);padding-top:8px}
 #suggestions button,#menu button{display:flex;width:100%;justify-content:space-between;text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:34px}
+#suggestions button{padding-block:6px;gap:12px}
 #suggestions button[aria-selected=true]{background:var(--soft)}
 #suggestions small{color:var(--muted);text-align:right}
 /* Command names are short and stay whole. File paths in the @ list may still wrap. */

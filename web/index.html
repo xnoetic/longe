@@ -150,7 +150,7 @@
       html:root .identity { gap:10px }
       html:root .identity h2 { font-family:var(--font-sans);font-size:var(--text-xl);font-weight:var(--weight-semibold);line-height:var(--leading-tight);letter-spacing:0;color:var(--ink) }
       html:root .preview { background:var(--soft);border:1px solid var(--hair);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-medium);letter-spacing:0.04em;padding:2px 8px;border-radius:999px;line-height:var(--leading-tight) }
-      html:root .pendant { animation:none;width:26px;height:26px;place-items:center }
+      html:root .pendant { animation:none;isolation:isolate;width:26px;height:26px;place-items:center }
       /* D-29 (#58). The wax seal carries the app bar's mark, i-longe. The signed page stays as it is. */
       html:root .pendant .logo :is([fill*="seal-e1"],[fill*="seal-e2"]) { fill:var(--longe-seal-w3,#B42318) }
       html:root .pendant::before { content:"";position:absolute;inset:0;width:26px;height:26px;translate:none;z-index:1;
