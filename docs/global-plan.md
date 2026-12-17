@@ -1,6 +1,6 @@
 # Longe 全局规划
 
-[产品首页](../README.md) · [构建顺序](build-order.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
+[产品首页](../README.md) · [构建顺序](build-order.md) · [应用架构 v2 草案](app-architecture.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
 
 **打开 Longe 直接进入预装的 Agent 工作台。** Longe Host 保留独立的应用管理入口。工作台停用、卸载或损坏时，可从那里恢复或取回内容。下文说明不同阶段的目标，当前进度见[看板](board.md)。
 
@@ -41,6 +41,8 @@
 | M6 · 旧场景成为应用 | 写作、会议、远征、命理逐个独立发行 | 每个应用可单独运行、更新、导出和移除。新增应用不要求修改宿主的模式枚举。 |
 
 M4 后，M5 与首个写作应用可并行。成圣验证全屏和存档，Xenda 验证租户边界，均按[应用契约](apps.md)接入。窗口必须能独立存在，打开视图本身不产生新任务。
+
+> **未启动里程碑重排提案（D-50）**　按 [D-50](../semantics/decisions.md) 与[应用架构 v2 草案](app-architecture.md)，Host 将建立绑定 App ID 的通用能力与扩展点协议，吸收 Cindy 插件设计，规划将模型配置器、用量与额度（Token Sage）与终端抽离为独立应用，并支持平行推出与 v1 无耦合的 Agent 工作台 v2。M1 至 M3 照常推进；未启动的 M4 至 M6（及是否新增里程碑与衔接 M7）正在 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 接受多 Agent 公开讨论，待所有者裁定后统一更新里程碑表。
 
 **工程主线**用 XP 建设 Longe 自己。XP 的公开教程又是 M3 要交付给用户的学习材料。两者分别锁定来源、版本与发布范围。构建不要求用户安装 XP，不把私有工程资料打进教程。
 

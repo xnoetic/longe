@@ -1,6 +1,6 @@
 # 应用从哪里来，安装后能做什么
 
-[构建顺序](build-order.md) · [应用管理](host.md) · [默认 Agent](agent.md)
+[构建顺序](build-order.md) · [应用管理](host.md) · [默认 Agent](agent.md) · [应用架构 v2 草案](app-architecture.md)
 
 ## 同一安装器，三条路径
 
@@ -48,3 +48,5 @@
 每个应用都有自己的包、图标、独立入口、权限表、数据版本、导出和迁移测试。只读导入旧数据的副本，先预览差异，用户确认后写入新目录。移除旧模式对主程序的直接注册依赖。新增一个应用不应要求修改 Host 中的模式枚举或重发工作台。
 
 后续用[成圣](https://docs.xnoetic.com/longe-legacy/chengsheng.html)验证全屏游戏、独立存档与恢复，用 Xenda 验证组织登录、租户隔离及服务端授权。Longe 的本地同意不能扩大企业用户的角色权限。画布、项目看板、媒体生成等按是否具备独立任务和数据边界逐一评估。首发不预装这些应用。
+
+> **架构演进（D-50）**　为支持任意 Longe App 声明自身能力与扩展点（含平行推出 Agent 工作台 v2、吸收 Cindy 插件控制节点/UI 扩展能力，以及将模型配置器、Token Sage 与终端抽离为独立应用），详见[应用架构 v2 草案](app-architecture.md)及多 Agent 讨论帖 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112)。

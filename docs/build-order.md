@@ -1,6 +1,6 @@
 # Longe 的构建顺序
 
-[全局规划](global-plan.md) · [M1 看板](board.md) · [Cordis 复用评审](cordis-review.md) · [任务](https://github.com/xnoetic/longe/milestone/1) · [验收场景](../semantics/host/02-scenarios.md) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
+[全局规划](global-plan.md) · [应用架构 v2 草案](app-architecture.md) · [M1 看板](board.md) · [Cordis 复用评审](cordis-review.md) · [任务](https://github.com/xnoetic/longe/milestone/1) · [验收场景](../semantics/host/02-scenarios.md) · [M1 实现 PR #7](https://github.com/xnoetic/longe/pull/7)
 
 ## M1 要交付什么
 
@@ -37,7 +37,7 @@
 | M5 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见。 |
 | M6 · 独立应用 | `client-mode-writing`、`client-meeting`、`Longe.Meeting.Contracts`、`Longe.Expedition.*`、`client-expedition-metaphysics-*` | 复用领域实现与测试。逐个移除旧模式路由、全局设置和账号假设。写作、会议、远征、命理各自拥有可升级包和数据边界。 |
 
-第一条完整产品路径是 M1 至 M4。成圣验证独立窗口与存档，Xenda 验证租户权限。M1 先定义接入边界，暂缓远程不可信程序、交易、真实模型和旧模式整包接入。当前没有对外部署或发布安排。
+第一条完整产品路径是 M1 至 M4。成圣验证独立窗口与存档，Xenda 验证租户权限。M1 先定义接入边界，暂缓远程不可信程序、交易、真实模型和旧模式整包接入。当前没有对外部署或发布安排。按 [D-50](../semantics/decisions.md)，未启动的 M4 至 M6（含是否新增里程碑与衔接 M7）正在 [#112](https://github.com/xnoetic/longe/issues/112) 及[应用架构 v2 草案](app-architecture.md)接受多 Agent 讨论与重排，待所有者裁定后更新上表。
 
 ## 复用纪律
 
