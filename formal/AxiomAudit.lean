@@ -16,6 +16,8 @@ import Formal
 #print axioms Formal.Host.agent_cannot_manage
 #print axioms Formal.Host.eligibility_requires_all
 #print axioms Formal.Host.failed_upgrade_preserves_active
+#print axioms Formal.Host.replace_is_an_activation
+#print axioms Formal.Host.replace_outcome
 #print axioms Formal.Host.activation_excludes_every_old_generation
 #print axioms Formal.Host.execution_requires_fresh_request
 #print axioms Formal.Host.pending_blocks_execution

@@ -60,7 +60,7 @@ public sealed class HostFormalVectorTests
         Assert.Equal(new[] { "startup", "home", "transition", "admit", "gate", "void", "call" }, counts.Keys);
         Assert.Equal(7, counts["startup"]);
         Assert.Equal(6 * 2 * 2, counts["home"]);
-        Assert.Equal(5 * 9 * 3 * 2, counts["transition"]);
+        Assert.Equal(5 * 10 * 3 * 2, counts["transition"]);
         Assert.Equal(1 << 5, counts["admit"]);
         Assert.Equal(1 << 5, counts["call"]);
         Assert.Equal(4 * 2 * 2 * 2, counts["gate"]);

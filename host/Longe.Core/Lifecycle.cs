@@ -26,6 +26,8 @@ public static class Lifecycle
             ("fresh", "install", "user") => "active",
             ("active", "damage", "host") => "repair",
             ("active", "upgrade", "user") => "active",
+            // R-22. Same-version replacement in developer mode: trial, receipt and a new generation.
+            ("active", "replace", "user") => "active",
             ("active", "disable", "user") => "disabled",
             ("active" or "disabled" or "repair", "uninstall", "user") => "removed",
             ("disabled", "enable", "user") => "active",

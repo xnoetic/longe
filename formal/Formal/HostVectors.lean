@@ -10,7 +10,7 @@ def slots : List (String × Slot) :=
 def actions : List (String × Action) :=
   [("bootstrap", .bootstrap), ("install", .install), ("upgrade", .upgrade), ("disable", .disable),
    ("uninstall", .uninstall), ("damage", .damage), ("enable", .enable),
-   ("reinstall", .reinstall), ("restore", .restore)]
+   ("reinstall", .reinstall), ("restore", .restore), ("replace", .replace)]
 
 def actors : List (String × Actor) := [("host", .host), ("user", .user), ("agent", .agent)]
 
