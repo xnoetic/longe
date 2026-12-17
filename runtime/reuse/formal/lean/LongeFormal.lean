@@ -57,3 +57,8 @@ import LongeFormal.Novel.StateTransitionAtomicity
 import LongeFormal.Novel.AgentAuthority
 import LongeFormal.Novel.VariantPromotion
 import LongeFormal.Novel.StyleSamples
+import LongeFormal.Expedition.Blueprint
+import LongeFormal.Expedition.BlueprintTemplates
+import LongeFormal.Expedition.Construction
+import LongeFormal.Expedition.LayoutSync
+import LongeFormal.Expedition.ShowPreferences

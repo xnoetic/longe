@@ -24,6 +24,8 @@
   <Project Path="src/Longe.Core.Session/Longe.Core.Session.csproj" />
   <Project Path="src/Longe.DurableTasks/Longe.DurableTasks.csproj" />
   <Project Path="src/Longe.Evolution/Longe.Evolution.csproj" />
+  <Project Path="src/Longe.Expedition.Definitions/Longe.Expedition.Definitions.csproj" />
+  <Project Path="src/Longe.Expedition.Logbook/Longe.Expedition.Logbook.csproj" />
   <Project Path="src/Longe.ExternalAgents/Longe.ExternalAgents.csproj" />
   <Project Path="src/Longe.Fs/Longe.Fs.csproj" />
   <Project Path="src/Longe.Http.Host/Longe.Http.Host.csproj" />
@@ -50,6 +52,7 @@
   <Project Path="src/Longe.Subprocess.Local/Longe.Subprocess.Local.csproj" />
   <Project Path="src/Longe.Subprocess/Longe.Subprocess.csproj" />
   <Project Path="tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj" />
+  <Project Path="tests/Longe.Expedition.Logbook.Tests/Longe.Expedition.Logbook.Tests.csproj" />
   <Project Path="tests/Longe.ExternalAgentProviders.Fakes/Longe.ExternalAgentProviders.Fakes.csproj" />
   <Project Path="tests/Longe.ExternalAgentProviders.Tests/Longe.ExternalAgentProviders.Tests.csproj" />
   <Project Path="tests/Longe.ExternalAgents.Tests/Longe.ExternalAgents.Tests.csproj" />

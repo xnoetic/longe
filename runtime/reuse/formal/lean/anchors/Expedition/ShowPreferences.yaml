@@ -1,0 +1,114 @@
+model: Expedition/ShowPreferences.lean
+reviewedAt: a474f4eae4216f1a1baa93912d491a44f0df60d4
+anchors:
+- symbol: Longe.Expedition.Definitions.ExpeditionShowPreferences
+  pathHint: src/Longe.Expedition.Definitions/ExpeditionModels.cs
+  role: schema
+  claims:
+  - volume_bounded_0_100
+  assumptions:
+  - show-preferences-record-stores-display-level-sound-switch-and-volume-percentage
+  normalizedSignatureHash: sha256:0293bd88b6a21418ea720e8a5b66ad23f7e497fa7384bdd4699565f7e6fda2a9
+  normalizedBodyHash: sha256:eba768f79d4d5b34a8b64d572351cb19621fa6e22f95b83f5e054009b5f9182b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Logbook.ExpeditionStorageDomains.IsValidPreferences
+  pathHint: src/Longe.Expedition.Logbook/ExpeditionStorage.cs
+  role: guard
+  claims:
+  - volume_bounded_0_100
+  assumptions:
+  - storage-validation-enforces-level-sound-enum-whitelist-and-volume-within-0-to-100
+  normalizedSignatureHash: sha256:6258de04e000bbaf802a464404f7e770c503eae7c3a8100e29429c343db871be
+  normalizedBodyHash: sha256:93af89c6f0c80de7cdcb7003df0c1048ac1cf1bfc06cf8be4ab89912f6c64d90
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Logbook.ExpeditionCampStore.GetPlayerAsync
+  pathHint: src/Longe.Expedition.Logbook/ExpeditionCampStore.cs
+  role: evidence
+  claims:
+  - player_cas_monotone
+  assumptions:
+  - reads-current-player-record-with-authoritative-cas-revision
+  normalizedSignatureHash: sha256:ce61f2bf883a29c1386f8bdf987fb5eea5cd5546436e8b0608795cc1fe660141
+  normalizedBodyHash: sha256:59df7bd416a96e11e8346ceb98ea59e37828f78151934d2c2ab5f2127d88801c
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Logbook.ExpeditionCampStore.PutPlayerAsync
+  pathHint: src/Longe.Expedition.Logbook/ExpeditionCampStore.cs
+  role: transition
+  claims:
+  - player_cas_monotone
+  - volume_bounded_0_100
+  assumptions:
+  - player-cas-strictly-advances-revision-on-matching-expectedRevision-and-rejects-stale-or-out-of-bounds-writes
+  normalizedSignatureHash: sha256:226d7e739197aa2af91566ce2d4c1ad10193f82ffd493bcc7db8e15490f42996
+  normalizedBodyHash: sha256:190ed6200a013f398feadd67d15dab5c27d77a38c5159d6f32f019d6c139eab9
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Web.ExpeditionLogbookRemoteFace.GetPlayerAsync
+  pathHint: src/Longe.Expedition.Web/ExpeditionLogbookRemoteFace.cs
+  role: evidence
+  claims:
+  - player_cas_monotone
+  assumptions:
+  - remote-get-surfaces-player-preferences-and-revision-for-cas-roundtrip
+  normalizedSignatureHash: sha256:2b8a563f4eafb8f1690d283b214c27de75d3c5f44c032e4675bdccf6df81257e
+  normalizedBodyHash: sha256:ab5e9b3d7d4d41d814e38a1b56e0579f622b8d043befef3dc82e1ddc535993ee
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Web.ExpeditionLogbookRemoteFace.PutPlayerAsync
+  pathHint: src/Longe.Expedition.Web/ExpeditionLogbookRemoteFace.cs
+  role: guard
+  claims:
+  - player_cas_monotone
+  - volume_bounded_0_100
+  assumptions:
+  - remote-put-enforces-cas-revision-match-and-validates-preferences-before-store-commit
+  normalizedSignatureHash: sha256:9d3bb8c22bda3da0c48e8fdc9fd10382479009c308145b3b34f58de3f859fd52
+  normalizedBodyHash: sha256:4c07b87bf623025f5dcec04e452819d0ae2a9469ff1c0bc7ac08c9d31cc9b2a6
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: normalizeShowPreferences
+  pathHint: web/packages/longe/client-expedition/src/client/sound.ts
+  language: typescript
+  role: guard
+  claims:
+  - volume_bounded_0_100
+  - sound_off_absorbs
+  assumptions:
+  - clamps-volume-to-0-100-and-normalizes-sound-and-level-enums
+  normalizedSignatureHash: sha256:cec65883eb8975e1d4d6a78af8802175ecd1bdc92eb78d101b6016c629f54e35
+  normalizedBodyHash: sha256:b3fe7d7b73c8270f6283d16d831bc2fcb8dc787b95a16a8438e8f3cad6751ecc
+  referencedSymbolsHash: sha256:ca30d3ae3b70ae4601bed5f862d4c3b09a4a2ad34ddb042e2c1128d3a1cf0132
+  disposition: mapped
+- symbol: ShowPreferencesController.bootstrap
+  pathHint: web/packages/longe/client-expedition/src/client/sound.ts
+  language: typescript
+  role: transition
+  claims:
+  - system_caps
+  - cap_release_keeps_saved
+  - level_monotone
+  assumptions:
+  - loads-saved-preferences-without-mutating-saved-level-under-prefers-reduced-motion-cap
+  normalizedSignatureHash: sha256:72b954f13b45a53b5be3742713c476536912e053804f66d57ee8d5d584d39339
+  normalizedBodyHash: sha256:939f1c333a06b0274feeac5d8591908e654f920b2a509ee552d4acc3e8931ce6
+  referencedSymbolsHash: sha256:df88219bf91c4557624838b2599c143920bffa61c78f35e65e8b98fefbce48cc
+  disposition: mapped
+- symbol: ShowPreferencesController.update
+  pathHint: web/packages/longe/client-expedition/src/client/sound.ts
+  language: typescript
+  role: transition
+  claims:
+  - system_caps
+  - cap_release_keeps_saved
+  - sound_off_absorbs
+  - level_monotone
+  - player_cas_monotone
+  assumptions:
+  - updates-preferences-via-cas-keeps-media-cap-invariant-and-preserves-saved-on-cap-release
+  normalizedSignatureHash: sha256:93172be0597ebcdd2283e620e29ba573f8b95e5978532aa1962253ebca18b784
+  normalizedBodyHash: sha256:7015f69319f167f08902a88208b135c54f87fef8e6544514d58d5862cf7b8749
+  referencedSymbolsHash: sha256:df88219bf91c4557624838b2599c143920bffa61c78f35e65e8b98fefbce48cc
+  disposition: mapped

@@ -117,6 +117,18 @@
       "tests": {
         "Longe.PluginPackages.Tests": 124
       }
+    },
+    "expedition": {
+      "title": "M6 远征的定义、营地、蓝图与奖章目录",
+      "milestone": "M6",
+      "projects": [
+        "Longe.Expedition.Definitions",
+        "Longe.Expedition.Logbook"
+      ],
+      "tests": {
+        "Longe.Expedition.Logbook.Tests": 11
+      },
+      "skips": []
     }
   },
   "files": {
@@ -469,8 +481,8 @@
     },
     "formal/lean/LongeFormal.lean": {
       "upstream": "5363bbb3cc21acb37ad10c88a85acf3d076d90821525fb35424af577e64500be",
-      "reason": "只导入随代码迁入的 45 个旧模型（持久任务、子进程、执行者协议、出站重定向、清单准入与语义版本、会议、写作、LocalStorage），保留旧仓的导入顺序与头注释",
-      "local": "f3d56ba8c667df221381cd2bd25d21cf3143308f890d1277b15dbd45ee6fddd3"
+      "reason": "只导入随代码迁入的 50 个旧模型（持久任务、子进程、执行者协议、出站重定向、清单准入与语义版本、会议、写作、远征的蓝图与营地、LocalStorage），保留旧仓的导入顺序与头注释",
+      "local": "aac15746bbd1b96a6e659a9efb2c8bf72306e6a229727b33c68822c9f7115efa"
     },
     "formal/lean/LongeFormal/DurableTasks/Idempotency.lean": {
       "upstream": "0b0f8ad990da4cca0b621bf2db9b5f4cad307cc933fa17935b47e4137769c4b7"
@@ -495,6 +507,21 @@
     },
     "formal/lean/LongeFormal/Evolution/EgressRedirect.lean": {
       "upstream": "d1eff5fd2e39ae2e7456e618750c698ebb9aa84cc0f5e071bbce234269e5a1f2"
+    },
+    "formal/lean/LongeFormal/Expedition/Blueprint.lean": {
+      "upstream": "ea28d78c3d2bce4fd6a8dac6cd224383c31273c4cacde6f365493ad6d5ba1b45"
+    },
+    "formal/lean/LongeFormal/Expedition/BlueprintTemplates.lean": {
+      "upstream": "62e7f90e6b423d72ed1401cd5be804164836fe0580c71dc2d630dbb211c2e54c"
+    },
+    "formal/lean/LongeFormal/Expedition/Construction.lean": {
+      "upstream": "93c31f0e020d908bb15d96c2517ae3dcbd321aa7667881842d0f1c6b9c30ca1a"
+    },
+    "formal/lean/LongeFormal/Expedition/LayoutSync.lean": {
+      "upstream": "7bf57b7e75c71d01d682a3e52b4d1a6a44c0d6be566286df310cd39eba33713d"
+    },
+    "formal/lean/LongeFormal/Expedition/ShowPreferences.lean": {
+      "upstream": "483b8ab0b09276eb8e51aa6d4d030158ae52f44f307bffe7db3b59209bba89d9"
     },
     "formal/lean/LongeFormal/Jobs/SubprocessFence.lean": {
       "upstream": "60bcb014ed6c9d30442595c1b8c0a9754b11ea624cd9cf071c74b9d399316242"
@@ -631,6 +658,21 @@
     "formal/lean/anchors/Evolution/EgressRedirect.yaml": {
       "upstream": "00fed0f77ebf018dd2c9a90bb3344153f7416198ab84e21df2b1ed12e0f3e928"
     },
+    "formal/lean/anchors/Expedition/Blueprint.yaml": {
+      "upstream": "497c2494d7d4bd73730d4351efef97cb6e192279d3af203cde82234ce44505d3"
+    },
+    "formal/lean/anchors/Expedition/BlueprintTemplates.yaml": {
+      "upstream": "2c81f15ce1794d2308c140bd6c2384f4efaf30404547dfcc121484cffe20cdc3"
+    },
+    "formal/lean/anchors/Expedition/Construction.yaml": {
+      "upstream": "bbc39c33d660c2be42bf0329d9339e4a7e05976e0a5a631a3a22ee92373e0a56"
+    },
+    "formal/lean/anchors/Expedition/LayoutSync.yaml": {
+      "upstream": "fc7be5cea75e7366fb7e88c4586aaa6b191776d64bbdff4f614f43c5c7925a77"
+    },
+    "formal/lean/anchors/Expedition/ShowPreferences.yaml": {
+      "upstream": "2f7d4ca233dfdef530de45a43a49ed219546e8efde7e8993603e17a9f0ece9e8"
+    },
     "formal/lean/anchors/Jobs/SubprocessFence.yaml": {
       "upstream": "f4486a7dfd9fe8f86948e81e9b6eafe361facb68fb0d1dbccbaee54744823589"
     },
@@ -756,6 +798,9 @@
     },
     "formal/lean/findings/2026-11-18-windows-replace-file-drops-inherited-target-dacl.md": {
       "upstream": "255903830d69cfe4829e466b45f4aa58570ab930746e8cbfcab2decd288edded"
+    },
+    "formal/lean/findings/2026-11-19-pr1282-expedition-review.md": {
+      "upstream": "a8a5f22fa14f31f061acc8b254d3fe80ee3eb67cd0738fc48c9821bda4b007bc"
     },
     "formal/lean/findings/2026-11-27-durable-tasks-full-scan-polling.md": {
       "upstream": "3fa37a90f543d2c0594fab6cdab2694607c19267f76c92a72a62eccc3f3da1a8"
@@ -1278,6 +1323,77 @@
     "src/Longe.Evolution/Longe.Evolution.csproj": {
       "upstream": "bd701b0949f1dd51acffe527441642ccd52bdc3fa0b3e1c4e502bdac651d6623"
     },
+    "src/Longe.Expedition.Definitions/ExpeditionModels.cs": {
+      "upstream": "5689a0f115b2b0fb85deaea1d6681d04ecc998efd2d91eeab56aa4755253ea5e"
+    },
+    "src/Longe.Expedition.Definitions/ExpeditionRemoteParameters.cs": {
+      "upstream": "c95ea2c46f435c5a35bb684919c486f36715b2eaf7015ea5eb718405b7f4d883"
+    },
+    "src/Longe.Expedition.Definitions/ExpeditionSensorModels.cs": {
+      "upstream": "cc8f27476c4cd28cb2a15db351800a2c4044959ccadb23437925465230be7046"
+    },
+    "src/Longe.Expedition.Definitions/IExpeditionExtensionSources.cs": {
+      "upstream": "d2875b8a3b63d1f6a178e308a39212121ce52850727f786196f3b7856e451f1b"
+    },
+    "src/Longe.Expedition.Definitions/IExpeditionLogbook.cs": {
+      "upstream": "797ef9f02733dda310eea401f4ec607289de3c407e40e5326490a24a0d1b04ce"
+    },
+    "src/Longe.Expedition.Definitions/IExpeditionSensors.cs": {
+      "upstream": "028ca778f7a5b8955b9403dbeb2460193d3bf7d1d920a5340d5127fe1650c62d"
+    },
+    "src/Longe.Expedition.Definitions/Longe.Expedition.Definitions.csproj": {
+      "upstream": "f56751c973cb9285f487f8fe762bf3cabae8dd15ad16c75f18b9ad257a9eb4b1"
+    },
+    "src/Longe.Expedition.Logbook/BlueprintValidator.cs": {
+      "upstream": "f2854eaa47c5b3309836c7cbd5d60d8f4542fb5aa0d077d2afa7ab9f7fe34a47"
+    },
+    "src/Longe.Expedition.Logbook/BuiltinTemplateCatalog.cs": {
+      "upstream": "2de4ebe1491bd901cadef12678655a24731b67b0bc15d4363726f3183ff263d5"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionCampStore.cs": {
+      "upstream": "43b7259fb12d765f9f8e849b2660cc47ef65210810df591a938ef31fb10be0b2"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionJsonContext.cs": {
+      "upstream": "29c831382918623f1464608b8ab446bd03a8b3a81ae0b8427afedc3f5660c079"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionLogbookOptions.cs": {
+      "upstream": "ee6f9fa248c7f77c5d775c6b639520bea926a5cbf5c27b40d7ee47c72785aee7"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionMedalCatalog.cs": {
+      "upstream": "9da4080caff5c8cc572cea841efb34cf6aa641ac0373772258bba8f1a509b94f"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionStorage.cs": {
+      "upstream": "78aa10010e9e3f5377c06f0ab4e5d50955596f4f1abd4e9803674ca30e13fe62"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionStorageRecords.cs": {
+      "upstream": "db5f677be907538e4936215dde531c8bf2230c65a28fa763d04d7db44f20ffea"
+    },
+    "src/Longe.Expedition.Logbook/Longe.Expedition.Logbook.csproj": {
+      "upstream": "c9b3183e6dffc19ad24590997f6393eca6a9773ad9672cdc5dc8c935261ac4de",
+      "reason": "只编译蓝图校验、内建模板目录、营地存储、存储域与奖章目录；去掉 Cordis、Core.Contracts、Core.Tools、Storage.Gc、Session.Query、Workspace.Contracts、PluginPackages 的引用和 Microsoft.Extensions.AI 包，它们只供未迁入的账本服务、会话事件摄取、插件、蓝图提交工具与插件目录适配器使用（Core.Contracts 仍经 Definitions 传入）；内建模板内容与测试的 InternalsVisibleTo 保留",
+      "local": "f3d88105890021dad60f26b458738ab7ef57cf5463f8ff2ce4029b0ffef6c15f"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/ci-tower.json": {
+      "upstream": "4ce886acdfbf00d0c60a2617d3b4f6ed25b070f326ef671b4c4e47f6f339cbc5"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/dockyard.json": {
+      "upstream": "8bdc4e972de5fb15527c6df95ebbedb79e7f5f4bda407f51bc77e319d8abdd7b"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/index.json": {
+      "upstream": "f787690cc835cf477f5728d7d3a8ec989138abfb94f25bab9d49f0a4908ace94"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/lighthouse.json": {
+      "upstream": "bcfd4ccaa2b64e94647a6289c0693a45c82b6b57d96da64e3b4e9466a13a3323"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/notice-board.json": {
+      "upstream": "0c57f6e4cac16ccfe2660b16834aac255e3787c60f2a9add5120997bc2a109c2"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/scriptorium.json": {
+      "upstream": "06d8c09d16056da649c153e3bd38cf799c9b3c03becd6211f1b3ae23e9907a9e"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/trial-ground.json": {
+      "upstream": "e8340f2baf25abbe1eaf26e248cd9bd5ec0a0f01a292c5befd133c825bc5d327"
+    },
     "src/Longe.ExternalAgents/ExternalAgentTypes.cs": {
       "upstream": "53c103b94741e94171068ac3001bbe29780a239cc308602098ec6fcdc9a28494"
     },
@@ -1742,6 +1858,31 @@
       "reason": "旧测试的竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 后再断言 Waiting，终态化或停在 Running 仍失败",
       "local": "88acbed2d5249f353bf0bfea784716d8005c721b99015dd4c6447d8ea990d97c"
     },
+    "tests/Longe.Expedition.Logbook.Tests/ExpeditionCampAndBlueprintTests.cs": {
+      "upstream": "c699236dfb1bc71c995ad1063420476a75bf6631ab84b75b6762b8f0eca035b8",
+      "reason": "删去两条测试及其 using：CordisPluginActivation_… 要旧账本插件、Core.Tools 的工具注册表和蓝图提交工具；PluginExpeditionCatalog_… 要全局插件目录 PluginExpeditionCatalog 与旧仓的 expedition-example 包。布局、偏好、两条蓝图校验、官方模板、施工申请与营地存储七条保留原样",
+      "local": "1ef208c55592dd6f681aeced651709b3ed9cba020c5c032549fe0c0fa91b8e79"
+    },
+    "tests/Longe.Expedition.Logbook.Tests/ExpeditionLogbookAndIngestorTests.cs": {
+      "upstream": "302ef1a6fb3890bffd16cd1acff850a794c3b03431249e20d53b74a6a40b11f2",
+      "reason": "只留奖章目录一条，删去其余七条及其 using：它们都要旧账本服务或其插件，其中六条还要读其他会话的事件、会话查询或工作区登记",
+      "local": "4e2f606a1ff56526bd0ee495979b49a5a1970743ed93683e33eb4ab3a354c6e6"
+    },
+    "tests/Longe.Expedition.Logbook.Tests/ExpeditionStorageAndJsonTests.cs": {
+      "upstream": "3e53d0e05fa53fe9129e31490774e4b5b6a5a94fd11728f48f852e01f591fd08",
+      "reason": "删去 CorruptRecordPolicies_… 及其 using：它经旧账本服务写入会话事件、用 Storage.Json 后端读回。域配置、JSON 往返与键名三条保留原样",
+      "local": "922ae91d6d42ae1ab9b8011aa5e0c5a8f1e9ef3fc910457245ed421ad5e3648f"
+    },
+    "tests/Longe.Expedition.Logbook.Tests/Longe.Expedition.Logbook.Tests.csproj": {
+      "upstream": "651d086edbfd9671c65f572be75cab3685ae594d607657f1e390697aa2cc0aff",
+      "reason": "去掉 Core.Session、Storage.Json 的引用和 Microsoft.Extensions.AI 包，它们只供删去的账本服务与会话事件测试使用",
+      "local": "e1e79e3e67ae9e74cc8c3aeb49a9022e2da7dba21f15a907887f74feb73ad4a1"
+    },
+    "tests/Longe.Expedition.Logbook.Tests/TestDoubles.cs": {
+      "upstream": "9d6470f9dded3bf9f5023ae6ca637241777c85a566714ead4712862782e26b08",
+      "reason": "删去会话查询、工作区登记和测试会话的替身及会话事件构造方法，只留剩余测试用的内存存储后端、模板源和 JSON 辅助",
+      "local": "f6e97dbf23073b28291352fb78242b9767ae576286b840fab1800b83f459cbfe"
+    },
     "tests/Longe.ExternalAgentProviders.Fakes/FakeAcpAgent.cs": {
       "upstream": "d550db4281206482a4c70369b676657f0758cbfcb273ddd6c8af9ead911242e8"
     },
@@ -2150,7 +2291,7 @@
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "19eb80ea8a209da42bcddead1409e010a660a451a1f76e197ed0fef3f9041d54",
+      "sha256": "0cc206cd09736289b3f7c21ed08395dbf10a22277aec7a5f8bb8ac91c2960469",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {
@@ -2204,6 +2345,31 @@
       "Evolution/EgressRedirect": {
         "batch": "agents",
         "theorems": 12,
+        "private": 0
+      },
+      "Expedition/Blueprint": {
+        "batch": "expedition",
+        "theorems": 23,
+        "private": 5
+      },
+      "Expedition/BlueprintTemplates": {
+        "batch": "expedition",
+        "theorems": 15,
+        "private": 2
+      },
+      "Expedition/Construction": {
+        "batch": "expedition",
+        "theorems": 18,
+        "private": 1
+      },
+      "Expedition/LayoutSync": {
+        "batch": "expedition",
+        "theorems": 5,
+        "private": 0
+      },
+      "Expedition/ShowPreferences": {
+        "batch": "expedition",
+        "theorems": 6,
         "private": 0
       },
       "Jobs/SubprocessFence": {
