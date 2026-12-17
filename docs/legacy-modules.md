@@ -27,6 +27,7 @@
 | Terminal、Terminal.Local、Terminal.Autosuggest(.Llm)、Cli.Commands 的 ShellIntegration、ui-sidebar-terminal | R-23 用户终端与补全 | 已改写。标签改名、Windows、终端内链接和给 Agent 的终端工具未搬 |
 | ui-workspace、ui-session、ui-chat、ui-conversation、ui-trajectory、ui-tool、ui-approval、ui-plan、ui-user-questions、ui-model-selection、ui-message-feedback、ui-sidebar-files、ui-sidebar-documentpreview、ui-attachment、ui-reference、ui-commands、ui-shortcuts、client-classic-details、client-harness-facts、api/session-controller；Feedback、Attachment | D-28、D-33、D-39 的经典工作台 | 新仓已有对应界面，差别见[经典工作台](workbench-classic.md)。Office 预览未搬 |
 | Skill 中 ScopedSkillRuntimeCatalog 的两条判定和撤销反例 | R-13 随附技能目录 | 已沿用，其余部件归入「不能」 |
+| Storage、Storage.Json、Protocols、DurableTasks，以及 longe-plugin-durable-tasks 的引擎、调度器和存储 | M5、M6 的底层 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 
 ### 还要搬
 
@@ -36,12 +37,11 @@
 | PluginPackages 的 PackageAdmission、PackageAdmission.Abi | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 清单准入、依赖和 ABI 判定，交给现有单一写入者。不取旧安装器的补丁、模板和 profile |
 | PluginRegistry、PluginPublishing.Local | M4 | 同上第 4 步 | 签名、清单、暂存和版本检查。先拆掉对旧账号的引用 |
 | ExternalAgents、longe-plugin-external-agents、agent-codex、agent-claude、agent-acp、Longe.Acp | M5 | 构建顺序、同上第 5 步、D-40 | 探测、启动、恢复、流式输出、取消和关闭。「每个提供方自动成为子 Agent」不随之搬 |
-| Subprocess、Subprocess.Local、Protocols | M5 | 构建顺序的「进程桥」 | 子进程管理与有界行帧 |
+| Subprocess、Subprocess.Local | M5 | 构建顺序的「进程桥」 | 子进程管理 |
 | 写作：Novel.Core、Novel.Context、Novel.Production(.Local)、Novel.Review(.Local)、Novel.Export(.Local)、Novel.Tools、Novel.Web，对应的 novel 插件，client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 领域实现与测试。client-mode-writing 只取视图，不取模式注册 |
 | 会议：Meeting.Contracts、longe-plugin-meeting、meeting-web、client-meeting | M6 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权 |
 | 远征：Expedition.Definitions、Expedition.Logbook、Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M6 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
 | 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles、metaphysics-web、bazi-chart、bazi-analysis、ziwei-chart、四个 client-expedition-metaphysics-* | M6 | 同上 | 计算、保存档案和请求外部解释分开授权 |
-| DurableTasks、longe-plugin-durable-tasks、Storage、Storage.Json | M6 | 写作批次和远征传感器直接依赖 | 随第一个用到它们的应用迁入 |
 
 M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。Novel、Expedition 的旧 Lean 模型只作建模参考，新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
 
