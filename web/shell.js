@@ -16,7 +16,7 @@ const credential = 'longe:session'
 const pendingKey = 'longe:operation'
 const changes = new BroadcastChannel('longe:app-changes')
 const actionNames = { install:'安装', reinstall:'重新安装', upgrade:'升级', disable:'停用', enable:'启用',
-  uninstall:'卸载', restore:'恢复', damage:'损坏检查', bootstrap:'安装' }
+  uninstall:'卸载', restore:'恢复', damage:'损坏检查', bootstrap:'安装', replace:'重装同一版本' }
 const labels = { active:'已启用', disabled:'已停用', removed:'已卸载', fresh:'待安装', repair:'需修复', diagnostics:'只读' }
 const scopes = { 'data.read':'读取自己的数据', 'data.write':'保存自己的数据',
   'sessions@1':'保存会话和草稿','agent@1':'运行 Agent 任务','materials@1':'读取选定材料',
@@ -24,6 +24,22 @@ const scopes = { 'data.read':'读取自己的数据', 'data.write':'保存自己
 const phases = { probing:'正在试启动', draining:'正在停止', checking:'正在检查', applied:'已生效', failed:'未生效',
   voided:'已作废', reconciling:'待核对' }
 const permissions = arr => arr.map(name => scopes[name] || name).join('、') || '无需数据权限'
+// M4, R-11..R-25. Every word below comes from the host glossary (T-23..T-39) and 05-ui.
+// T-24 / R-12. The six declarations, always named in this order.
+const declarations = { patches:'配置补丁', replaces:'替换内置组件', assembly:'加载 DLL 插件',
+  sensorPresets:'定时运行命令的传感器配方', blueprintTemplates:'蓝图模板', themes:'主题' }
+// R-13, R-25. Why a startup re-check moved an application to repair (05-ui, 需修复的应用).
+const repairReasons = { OUTDATED_MANIFEST:'清单写法过时', BAD_SIGNATURE:'签名不受信', UNSUPPORTED_PERMISSION:'试验接口已正式发布或取消' }
+// T-28, T-29. How one dependency stands, and why another application stops this one (R-6 code table).
+const situations = { present:'已启用', absent:'未安装', disabled:'已停用', repair:'需修复', pending:'待核对',
+  version:'在用版本不在范围内', developer:'靠开发者模式安装的应用', self:'不能依赖自己' }
+const blockers = { enabled:'启用中', range:'不接受这个版本', developer:'不能依赖靠开发者模式安装的应用' }
+// R-6. Refusals the page explains before any confirmation. Others keep their one sentence.
+const explained = new Set(['UNSUPPORTED_DECLARATION','INCOMPATIBLE','DATA_VERSION_CHANGED','OUTDATED_MANIFEST',
+  'DEPENDENCY_UNMET','DEPENDED_ON','DEPENDENCY_CYCLE'])
+// R-24. Packing decides only on the folder. These come from the install preview that follows it.
+const previewOnly = new Set(['DEPENDENCY_UNMET','DEPENDED_ON','DEPENDENCY_CYCLE','VERSION_CONFLICT',
+  'DATA_VERSION_CHANGED','PENDING'])
 // T-14..T-16. A user's export is independent of the app's ability to read its data.
 const canExport = state => state.data.readable && state.data.saved
 const nextId = () => crypto.randomUUID().replaceAll('-','')
@@ -54,13 +70,17 @@ const message = code => code === 'OFFLINE' ? '暂时连不上 Longe，请稍后�
   errors[code] || '暂时无法确认结果，请检查本机服务。'
 const failure = code => Object.assign(new Error(message(code)),{ code })
 const offered = (app, action) => app.installation.actions.find(choice => choice.allowed && choice.action === action)
+// R-6, R-18, R-21. The Host marks cross-application refusals on the offer before confirmation.
+const refused = (app, action) => app.installation.actions.find(choice =>
+  !choice.allowed && choice.action === action && explained.has(choice.code))
 
 async function api(path, body, raw = false) {
   if (connection.ended) throw failure('UNAUTHORIZED')
   const headers = { 'X-Longe-Client':'ui' }
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
-    redirect:'error', headers, cache:'no-store', signal:AbortSignal.timeout(path==='picker' ? 120000 : path==='usage' ? 50000 : 15000) }
+    redirect:'error', headers, cache:'no-store',
+    signal:AbortSignal.timeout(['picker','developer/folder'].includes(path) ? 120000 : path==='usage' ? 50000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -78,8 +98,10 @@ async function api(path, body, raw = false) {
   }
   if (connection.ended) throw failure('UNAUTHORIZED')
   if (!response.ok) {
+    // R-6, M4 code table. `info` keeps the Host's itemized reason exactly as it was sent.
     const error = Object.assign(failure(value.code || 'UNAVAILABLE'),
-      { confirmed: response.status < 500, status: response.status, detail: value.message || value.error?.message || '' })
+      { confirmed: response.status < 500, status: response.status, detail: value.message || value.error?.message || '',
+        info: value.detail })
     // App calls, preference reads and receipts do not all pass through report().
     if (error.code === 'UNAUTHORIZED') stopped(error)
     throw error
@@ -115,7 +137,9 @@ function rows(items) {
     if (value == null) continue
     const term = node('dt',key)
     if (hint) term.title = hint
-    box.append(term,node('dd',value,mono ? 'mono' : ''))
+    const data = node('dd',value instanceof Node ? null : value,mono ? 'mono' : '')
+    if (value instanceof Node) data.append(value)
+    box.append(term,data)
   }
   return box
 }
@@ -160,6 +184,8 @@ function stopped(error) {
   navigationId++
   sideRequest++
   el('modal').close()
+  closeRuntimeDialog(false)
+  hideRailTooltip()
   settingsPage?.close(false)
   workspace.dismissDrawer()
   for (const menu of document.querySelectorAll(':popover-open')) menu.hidePopover()
@@ -173,6 +199,7 @@ function stopped(error) {
   showGate(title,desktopHint())
 }
 function modal(label,content,actions = []) {
+  hideRailTooltip()
   detailView = null
   el('heading').textContent = label
   el('body').replaceChildren(...content)
@@ -251,13 +278,101 @@ function checkButton(app,fromDetail = false) {
   b.disabled = inProgress
   return b
 }
+// D-67. Instant hover & focus tooltip for bottom-left rail icon buttons (escapes #rail overflow).
+const railTip = el('railTooltip')
+const railTipMac = /Mac|iPhone|iPad/.test(navigator.platform)
+let railTipTarget = null, railTipTimer = 0
+el('openSettings').dataset.shortcut = railTipMac ? '⌘,' : 'Ctrl+,'
+function positionRailTooltip(btn) {
+  if (!railTip || railTip.hidden || !btn?.isConnected) return
+  const rect = btn.getBoundingClientRect()
+  if (!rect.width && !rect.height) return hideRailTooltip()
+  const w = railTip.offsetWidth, h = railTip.offsetHeight
+  const gap = 8, edge = 8
+  const center = rect.left + rect.width / 2
+  const left = Math.max(edge, Math.min(innerWidth - w - edge, Math.round(center - w / 2)))
+  const above = rect.top - gap - h >= edge
+  const top = above ? Math.round(rect.top - gap - h) : Math.round(rect.bottom + gap)
+  railTip.dataset.side = above ? 'top' : 'bottom'
+  railTip.style.left = left + 'px'
+  railTip.style.top = top + 'px'
+  const arrowX = Math.max(12, Math.min(w - 12, Math.round(center - left)))
+  railTip.style.setProperty('--tip-arrow-x', arrowX + 'px')
+}
+function renderRailTooltip(btn) {
+  if (!railTip || !btn) return
+  const text = btn.dataset.tooltip || btn.getAttribute('aria-label') || ''
+  if (!text) return hideRailTooltip()
+  const parts = [node('span', text)]
+  if (btn.dataset.shortcut) parts.push(node('kbd', btn.dataset.shortcut, 'uiTooltipKey'))
+  railTip.replaceChildren(...parts)
+  railTip.hidden = false
+  btn.setAttribute('aria-describedby', railTip.id)
+  positionRailTooltip(btn)
+}
+function hideRailTooltip() {
+  if (!railTipTimer && !railTipTarget && (!railTip || railTip.hidden)) return
+  clearTimeout(railTipTimer)
+  railTipTimer = 0
+  if (railTipTarget) {
+    if (railTipTarget.getAttribute('aria-describedby') === railTip?.id)
+      railTipTarget.removeAttribute('aria-describedby')
+    railTipTarget = null
+  }
+  if (railTip) railTip.hidden = true
+}
+function showRailTooltip(btn, immediate = false) {
+  if (!railTip || !btn || btn.hidden || btn.disabled || settingsPage?.openState ||
+      document.querySelector('dialog[open]')) return
+  clearTimeout(railTipTimer)
+  const wasVisible = !railTip.hidden && railTipTarget !== null
+  if (railTipTarget && railTipTarget !== btn && railTipTarget.getAttribute('aria-describedby') === railTip.id)
+    railTipTarget.removeAttribute('aria-describedby')
+  railTipTarget = btn
+  if (immediate || wasVisible) renderRailTooltip(btn)
+  else railTipTimer = setTimeout(() => { if (railTipTarget === btn) renderRailTooltip(btn) }, 90)
+}
+function setRailTooltipLabel(btn, tooltipText, ariaLabel = tooltipText) {
+  if (!btn) return
+  btn.dataset.tooltip = tooltipText
+  btn.setAttribute('aria-label', ariaLabel)
+  if (railTipTarget === btn && railTip && !railTip.hidden) renderRailTooltip(btn)
+}
+for (const btn of document.querySelectorAll('#rail .railBottom button[data-tooltip]')) {
+  btn.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') showRailTooltip(btn, false) })
+  btn.addEventListener('pointerleave', () => { if (railTipTarget === btn) hideRailTooltip() })
+  btn.addEventListener('mouseleave', () => { if (railTipTarget === btn) hideRailTooltip() })
+  btn.addEventListener('pointerout', e => { if (railTipTarget === btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) hideRailTooltip() })
+  btn.addEventListener('mouseout', e => { if (railTipTarget === btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) hideRailTooltip() })
+  btn.addEventListener('pointerdown', hideRailTooltip)
+  btn.addEventListener('click', hideRailTooltip)
+  btn.addEventListener('focusin', () => { if (btn.matches(':focus-visible')) showRailTooltip(btn, true) })
+  btn.addEventListener('focusout', () => { if (railTipTarget === btn) hideRailTooltip() })
+}
+el('rail').addEventListener('mouseleave', hideRailTooltip)
+el('rail').addEventListener('pointerleave', hideRailTooltip)
+document.addEventListener('pointermove', e => {
+  if (railTipTarget && !railTipTarget.contains(e.target)) hideRailTooltip()
+})
+document.addEventListener('pointerover', e => {
+  if (railTipTarget && !railTipTarget.contains(e.target)) hideRailTooltip()
+})
+window.addEventListener('resize', hideRailTooltip)
+window.addEventListener('blur', hideRailTooltip)
+document.addEventListener('scroll', hideRailTooltip, true)
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideRailTooltip() })
+
 // A-29. The latest state read measures connectivity. A lost write response is not a failed read.
 function renderConnection() {
   const connected = !connection.unavailable && snapshot.runtime.ready
   const retry = el('reconnect')
   const message = el('connectionMessage')
   const wasFocused = document.activeElement === retry
+  const runtimeRetry = el('runtimeReconnect')
+  const runtimeMsg = el('runtimeConnectionMessage')
+  const runtimeRetryFocused = document.activeElement === runtimeRetry
   el('stale').hidden = !connection.unavailable
+  el('runtimeStale').hidden = !connection.unavailable
   if (connection.unavailable) {
     const phase = connection.phase
     const text = phase === 'ended' ? '连接已结束。'+desktopHint(true) :
@@ -267,11 +382,21 @@ function renderConnection() {
     retry.hidden = connection.ended
     retry.setAttribute('aria-disabled',String(phase === 'retrying'))
     retry.textContent = phase === 'retrying' ? '连接中…' : phase === 'paused' ? '重新连接' : '立即重试'
+    if (runtimeMsg.textContent !== text) runtimeMsg.textContent = text
+    runtimeRetry.hidden = connection.ended
+    runtimeRetry.setAttribute('aria-disabled',String(phase === 'retrying'))
+    runtimeRetry.textContent = retry.textContent
   }
   el('ready').classList.toggle('ok',connected)
   el('ready').classList.toggle('lost',connection.unavailable)
   el('ready').textContent = connection.unavailable ? '未连接' : connected ? '已连接' : '未就绪'
+  setRailTooltipLabel(
+    el('runtime'),
+    connection.unavailable ? '运行状态 · 未连接' : connected ? '运行状态' : '运行状态 · 未就绪',
+    '运行状态'
+  )
   if (wasFocused && (retry.hidden || !connection.unavailable)) el('title').focus({preventScroll:true})
+  if (runtimeRetryFocused && (runtimeRetry.hidden || !connection.unavailable)) el('runtimeHeading').focus({preventScroll:true})
 }
 // D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
@@ -427,8 +552,8 @@ function paintUsageBadges(summary) {
   if (exhausted > 0) parts.push(`${exhausted} 项耗尽`)
   if (alerts > 0) parts.push(`${alerts} 条提醒`)
   const label = parts.join('，')
-  btn.title = label
-  btn.setAttribute('aria-label', label)
+  const tip = parts.join(' · ')
+  setRailTooltipLabel(btn, tip, label)
   settingsPage?.setUsageSummary(summary)
 }
 function dismissUsage() {
@@ -566,7 +691,6 @@ function applyPreferences(value) {
   window.dispatchEvent(new CustomEvent('longe:preferences',{detail:preferences}))
   const page=homePage()
   if (page) {
-    if (!preferences.showTutorial && page.tutorial) dismissAuthority(page)
     page.port?.postMessage({preferences})
   }
   settingsPage?.sync({reason:'preferences'})
@@ -579,6 +703,142 @@ async function readPreferences() {
 function optimisticPreferences(patch) {
   applyPreferences({ ...preferences, ...patch, revision: preferences.revision })
 }
+// S-19..S-24, R-22..R-24. Developer mode is the owner's switch in this trusted page. No application
+// page, Agent or lg can turn it on or off or pack: the Host takes only this UI client, after the
+// one confirmation below. The mode persists across restarts until the owner closes it here.
+let developer = { enabled:false, closing:false, relying:[], fingerprint:null }
+async function readDeveloper() {
+  try { applyDeveloper(await api('developer')) }
+  catch (error) { if (error.code === 'UNAUTHORIZED') throw error }
+}
+function applyDeveloper(view) {
+  if (typeof view?.enabled !== 'boolean') return
+  developer = view
+  renderDeveloper()
+  // D-67. Settings embeds 应用管理 too; it shows the same mode from the same state.
+  settingsPage.sync({reason:'state'})
+}
+const developerHint = () => developer.enabled ? '关闭时，靠开发者模式安装的应用会一并停用。' :
+  '供应用作者在正式发布前，在自己的机器上测试。'
+// S-19. Words, not a borrowed icon, in the top bar and on the management page while the mode is on.
+function renderDeveloper() {
+  const on = developer.enabled
+  el('developerBadge').hidden = el('devStrip').hidden = !on
+  el('developerSwitch').setAttribute('aria-checked',String(on))
+  el('developerSwitch').disabled = el('pack').disabled = busy
+  el('developerHint').textContent = developerHint()
+}
+// D-64 second point. Cancel, Esc and a click on the backdrop all leave it closed.
+function openDeveloper() {
+  if (busy) return
+  const relaxed = node('ul',null,'points')
+  for (const item of ['信任本机开发密钥签的包','试用试验接口','重装同一版本']) relaxed.append(node('li',item))
+  modal('打开开发者模式？',[node('p','打开后放宽三项：'),relaxed,
+    node('p','另外可以打包。清单准入、能力和隔离都不放宽。'),
+    node('p','重启后仍保持打开，直到在应用管理里关闭。')],
+  [button('取消',close,'secondary'),button('打开开发者模式',() => switchDeveloper(true),'primary')])
+}
+// R-23 (D-64 sixth point). List what the close disables first. An application with an unresolved
+// result blocks the close; it is named, with its own 「核对」.
+async function closeDeveloper() {
+  if (busy) return
+  const view = await api('developer')
+  applyDeveloper(view)
+  if (!view.enabled) return
+  const blocked = view.relying.filter(item => {
+    const app = snapshot.applications.find(entry => entry.key === item.key)
+    return app && waiting(app)
+  })
+  if (blocked.length) return closingBlocked(blocked)
+  const content = [node('p','关闭后不再放宽这三项，也不能打包。')]
+  if (view.relying.length) content.push(node('p','下列靠开发者模式安装的应用会随之停用：'),
+    names(view.relying),node('p','停用后已保存的内容仍可导出。再打开开发者模式，它们也不会自动启用。'))
+  modal('关闭开发者模式？',content,
+    [button('取消',close,'secondary'),button('关闭开发者模式',() => switchDeveloper(false),'primary')])
+}
+function closingBlocked(items) {
+  const list = node('ul',null,'relations')
+  for (const item of items) {
+    const line = node('li',null,'relation')
+    line.append(node('div',item.name,'relationBody'))
+    const app = snapshot.applications.find(entry => entry.key === item.key)
+    if (app) {
+      const check = button(checking.has(app.key) ? '核对中' : '核对',() => { close(); return query(app.key) },'secondary')
+      check.setAttribute('aria-label','核对'+app.name)
+      check.disabled = checking.has(app.key)
+      line.append(check)
+    }
+    list.append(line)
+  }
+  modal('关闭开发者模式？',[node('p','下列应用的操作结果待核对，核对后才能关闭：'),list],
+    [button('取消',close,'secondary')])
+}
+function names(items) {
+  const list = node('ul',null,'points')
+  for (const item of items) list.append(node('li',item.name))
+  return list
+}
+async function switchDeveloper(on) {
+  if (busy) return
+  busy = true
+  el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
+  let blocked = null
+  try {
+    applyDeveloper(await api('developer',{ enabled:on,confirmed:true }))
+    el('modal').close()
+    notice(on ? '已打开开发者模式。' : '已关闭开发者模式。')
+    changes.postMessage('developer')
+    if (!on) changes.postMessage('changed')
+  } catch (e) {
+    el('modal').close()
+    if (e.code === 'PENDING' && Array.isArray(e.info)) blocked = e.info
+    else report(e)
+  } finally {
+    busy = false
+    el('dismiss').disabled = false
+    renderDeveloper()
+    await refresh()
+  }
+  if (blocked && !connection.ended) closingBlocked(blocked)
+}
+// One code path for every switch that shows this mode, here and in Settings → 应用管理.
+const toggleDeveloper = () => Promise.resolve(developer.enabled ? closeDeveloper() : openDeveloper()).catch(report)
+el('developerSwitch').onclick = toggleDeveloper
+// S-23, R-24. The system's own folder dialog, then the Host decides and signs with the local key.
+// A refusal lists every reason and signs nothing; a packed folder goes straight to the review.
+async function packFolder() {
+  if (busy || !developer.enabled) return
+  busy = true
+  notice()
+  renderDeveloper()
+  let folder = '', packed = null, refusal = null
+  try {
+    folder = (await api('developer/folder',{})).folder || ''
+    if (folder) packed = await api('developer/pack',{ folder })
+  } catch (e) {
+    if (e.code === 'UNAUTHORIZED') throw e
+    refusal = e
+  } finally {
+    busy = false
+    renderDeveloper()
+  }
+  if (refusal?.code === 'DENIED' && refusal.info?.developerMode === false) return readDeveloper()
+  if (!refusal && !packed) return
+  // The first packing creates the local development key; its fingerprint reads 「本机开发者」 from now on.
+  await readDeveloper()
+  if (refusal) {
+    // A folder that passed and was signed can still be refused by the install preview that follows.
+    // That is the refusal a chosen file would get (R-16..R-21), not a packing one.
+    const later = previewOnly.has(refusal.code)
+    return modal(later ? '无法添加应用' : '无法打包',explanation(refusal.code,refusal.info,
+      { context:later ? 'preview' : 'pack',subject:{ fingerprint:developer.fingerprint } }),
+    [button('取消',close,'secondary'),button('重新选择',() => { close(); return packFolder() },'primary')])
+  }
+  if (outstanding().has(packed.preview.key)) return report(failure('PENDING'))
+  expectedKey = null
+  showReview(packed.preview,packed.package,folder.split(/[\\/]/).filter(Boolean).pop() || folder)
+}
+el('pack').onclick = () => packFolder().catch(report)
 async function savePreferences(patch) {
   if (preferences.revision<0) await readPreferences()
   const baseRevision=preferences.revision
@@ -650,6 +910,15 @@ const settingsPage=createSettingsPage({
   isWaiting:waiting,
   isActiveEntry:activeEntry,
   offeredAction:offered,
+  // M4. The same marks, refusals, developer mode and packing as the main 应用管理 (R-13..R-24).
+  refusedAction:refused,
+  explainAppOffer:(app,offer)=>explainOffer(app,offer),
+  appMarks:app=>marks(app),
+  developerState:()=>developer,
+  developerHint,
+  isBusy:()=>busy,
+  toggleDeveloper:()=>toggleDeveloper(),
+  packFolder:()=>packFolder().catch(report),
   pendingActionButton:app=>canReconfirm(app.key)?reconfirmButton(app):checkButton(app),
   openApp:app=>openApp(app).catch(report),
   confirmAppAction:(app,offer)=>confirmAction(app,offer),
@@ -667,9 +936,36 @@ const settingsPage=createSettingsPage({
     navigate('library')
     refresh().catch(report)
   },
-  openRuntime:()=>{ navigate('health'); refresh().catch(report) },
+  getTutorialSessions:()=>homePage()?.sessions?.filter(s=>s.tutorial)||[],
+  startWorkbenchPractice:async ({session=null,exercise=true}={})=>{
+    const selection={action:'tutorial',session,exercise}
+    const existing=homePage()
+    if (existing) {
+      activate(existing)
+      if (existing.port) existing.port.postMessage({selection})
+      else existing.pendingSelection=selection
+      return true
+    }
+    const app=homeApp()
+    if (app) {
+      await openApp(app)
+      const opened=homePage()
+      if (opened?.port) opened.port.postMessage({selection})
+      else if (opened) opened.pendingSelection=selection
+      return true
+    }
+    if (snapshot?.home?.action==='prepare') {
+      await launchHome()
+      const opened=homePage()
+      if (opened?.port) opened.port.postMessage({selection})
+      else if (opened) opened.pendingSelection=selection
+      return true
+    }
+    return false
+  },
   refreshState:()=>refresh().catch(report),
   onOpenChange:(open,tab)=>{
+    if (open) hideRailTooltip()
     el('openSettings').setAttribute('aria-expanded',String(open && tab!=='appearance' && tab!=='usage'))
     el('arrange').setAttribute('aria-expanded',String(open && tab==='appearance'))
     el('openUsage').setAttribute('aria-expanded',String(open && tab==='usage'))
@@ -713,13 +1009,12 @@ function draw() {
   el('gate').hidden = true
   el('layout').hidden = false
   const apps = snapshot.applications
-  const isList = current === 'library', isHealth = current === 'health'
+  const isList = current === 'library'
   mark(el('manage'),isList)
   mark(el('barBrand'),isList)
-  mark(el('runtime'),isHealth)
   el('page').classList.toggle('app',!!active)
-  // The companion may stay open alongside management or health.
-  for (const view of ['library','health']) el(view).hidden = current !== view
+  // The companion may stay open alongside management.
+  el('library').hidden = !isList
   renderConnection()
   el('desk').hidden = !!active
   renderPages()
@@ -738,6 +1033,7 @@ function draw() {
   el('empty').querySelector('h2').textContent=prepared?'Agent 工作台随 Longe 提供':'还没有安装应用'
   el('empty').querySelector('p').textContent=prepared?'可以直接打开工作台，也可以添加本机签名包。':'选择本机签名包，核对发布者和权限。'
   el('first').disabled = el('add').disabled = busy
+  renderDeveloper()
   el('empty').hidden = !empty
   el('previous').hidden = !snapshot.previousContent
   el('filters').hidden = !apps.length
@@ -747,9 +1043,9 @@ function draw() {
     button('导出旧版'+a.name+'会话 · '+a.key.slice(0,6),()=>exportData({...a,id:'Longe'},true),'secondary')))
   el('tools').hidden = el('filters').hidden && el('add').hidden
   renderPending()
-  pageTitle(isList ? '应用管理' : isHealth ? '运行状态' : active.name)
+  pageTitle(isList ? '应用管理' : active.name)
   if (isList) renderList()
-  if (isHealth) renderRuntime()
+  if (el('runtimeDialog').open) renderRuntime()
   if (changed && !active) desk.scrollTop=scrollPositions.get(current) || 0
   if (detailView && el('modal').open) refreshDetail()
   settingsPage?.sync({reason:'state'})
@@ -774,7 +1070,10 @@ function renderList() {
     const caption = state.state === 'removed' ?
       (!state.data.readable ? '无法读取已保存的内容' : state.data.saved ? '已保存的内容仍在本机' : '尚无内容') :
       [state.publisher,state.version].filter(Boolean).join(' · ')
-    title.append(node('h3',app.name),node('p',caption))
+    // The heading stays the bare name; marks sit beside it (T-32, T-37).
+    const name = node('div',null,'nameLine')
+    name.append(node('h3',app.name),...marks(app))
+    title.append(name,node('p',caption))
     const status = waiting(app) ? '待核对' : connection.unavailable ? '待刷新' : app.problem ? '启动失败' :
       activeEntry(app) ? '运行中' : labels[state.state]
     row.append(glyph(app),title,node('span',status,'status ' + (connection.unavailable ? '' : activeEntry(app) ? 'running' :
@@ -783,6 +1082,8 @@ function renderList() {
     if (waiting(app)) primary = canReconfirm(app.key) ? reconfirmButton(app) : checkButton(app)
     else if (activeEntry(app)) primary = button('打开',() => openApp(app),'secondary')
     else if (offered(app,'enable')) primary = button('启用',() => confirmAction(app,offered(app,'enable')),'secondary')
+    // R-13, R-17. Enabling is refused before any confirmation; the button says why instead.
+    else if (refused(app,'enable')) primary = button('启用',() => explainOffer(app,refused(app,'enable')),'secondary')
     else if (state.state === 'removed') primary = button('重装',() => choose(app.key),'secondary')
     else primary = button('查看',() => detail(app),'secondary')
     const menu = button(null,() => detail(app),'icon')
@@ -798,7 +1099,9 @@ function renderList() {
   }))
   if (!list.length && apps.length) el('list').append(node('p',term ? '没有匹配的应用' : '当前没有已安装的应用'))
 }
+let runtimeTrigger = null
 function renderRuntime() {
+  if (!snapshot) return
   const r = snapshot.runtime
   const services = { DirectoryService:'应用运行记录', ILifecycleSupervisor:'生命周期监督', IBoundaryStateRegistry:'边界状态', RenderedComposition:'运行配置' }
   function line(a,b,technical) {
@@ -807,23 +1110,52 @@ function renderRuntime() {
     item.append(node('span',a),node('span',b))
     return item
   }
-  const head = node('div',null,'healthHead')
-  const reloadBtn = button('刷新',() => connection.refresh().catch(report),'secondary')
-  reloadBtn.id = 'reload'
-  reloadBtn.title = '刷新运行状态'
-  reloadBtn.setAttribute('aria-label','刷新运行状态')
-  head.append(node('h2',connection.unavailable ? 'Longe Host · 上次记录' : 'Longe Host'),reloadBtn)
-  const out = [head,rows([['宿主',r.ready ? '运行中' : '未就绪'],
-    ['应用',r.applications.length+' 个运行中'],['插件实例',r.active+' 个活跃，'+r.pending+' 个等待，'+r.failed+' 个失败']]),
-    node('h2','运行中的应用')]
-  for (const entry of r.applications) {
-    const app = snapshot.applications.find(a => a.key === entry.key)
-    out.push(line(app?.name || '应用','第 '+entry.generation+' 代'))
+  el('runtimeHeading').textContent = connection.unavailable ? '运行状态 · 上次记录' : '运行状态'
+  const out = [
+    node('h3','Longe Host'),
+    rows([['宿主',r.ready ? '运行中' : '未就绪'],
+      ['应用',r.applications.length+' 个运行中'],
+      ['插件实例',r.active+' 个活跃，'+r.pending+' 个等待，'+r.failed+' 个失败']]),
+    node('h3','运行中的应用')
+  ]
+  if (r.applications.length) {
+    const appList = node('div',null,'runtimeList')
+    for (const entry of r.applications) {
+      const app = snapshot.applications.find(a => a.key === entry.key)
+      appList.append(line(app?.name || '应用','第 '+entry.generation+' 代'))
+    }
+    out.push(appList)
+  } else {
+    out.push(node('p','没有正在运行的应用。','runtimeEmpty'))
   }
-  if (!r.applications.length) out.push(node('p','没有正在运行的应用。'))
   // The runtime's type names stay out of the Chinese UI; hover shows them for diagnostics.
-  out.push(node('h2','宿主服务'),...r.services.map(name => line(services[name] || '其他服务','已注册',name)))
-  el('health').replaceChildren(...out)
+  const svcList = node('div',null,'runtimeList')
+  for (const name of r.services) svcList.append(line(services[name] || '其他服务','已注册',name))
+  out.push(node('h3','宿主服务'),svcList)
+  el('runtimeBody').replaceChildren(...out)
+}
+function openRuntimeDialog(trigger = el('runtime')) {
+  if (connection.ended || !snapshot) return
+  hideRailTooltip()
+  for (const menu of document.querySelectorAll(':popover-open')) {
+    try { menu.hidePopover() } catch {}
+  }
+  const dialog = el('runtimeDialog')
+  runtimeTrigger = trigger
+  renderRuntime()
+  renderConnection()
+  if (!dialog.open) {
+    dialog.showModal()
+    el('runtime').setAttribute('aria-expanded','true')
+    el('runtimeHeading').focus({preventScroll:true})
+  }
+  refresh().catch(report)
+}
+function closeRuntimeDialog(restoreFocus = true) {
+  const dialog = el('runtimeDialog')
+  if (!restoreFocus) runtimeTrigger = null
+  if (dialog.open) dialog.close()
+  el('runtime').setAttribute('aria-expanded','false')
 }
 function navigate(view) {
   navigationId++
@@ -876,14 +1208,30 @@ function detail(app,note) {
   // R-7. Never infer live access from a declaration or an old state response.
   const available = unknown ?? (app.availableCapabilities.length ? permissions(app.availableCapabilities) : '无')
   const facts = note ? [node('p',note,'note')] : []
+  // T-37. An application installed through developer mode says so here as on its row.
+  if (app.developer) {
+    const line = node('div',null,'tags')
+    line.append(node('span','开发者模式','tag'))
+    facts.push(line)
+  }
+  // R-13, R-25. A startup re-check names why the application needs repair.
+  const reason = s.state === 'repair' && !app.problem ? repairReasons[s.diagnostic] : null
   facts.push(rows([['状态',status],['当前版本',s.version],['发布者',s.publisher],
     ['数据',s.data.readable ? (s.data.saved ? '已保存在本机' : '尚无内容') : '无法读取'],
-    ['声明能力',declared],['当前可用权限',available]]))
-  if (s.diagnostic || app.problem) facts.push(node('p', message(app.problem || s.diagnostic),'warning'))
+    ['声明能力',declared],['当前可用权限',available],['修复原因',reason]]))
+  if (reason) facts.push(node('p',(app.key === snapshot.home?.key ? '可以用随附应用恢复。' :
+    '请选择新写法或重新打包的新版本。') + '恢复前仍可导出已保存的内容。','warning'))
+  else if (s.diagnostic || app.problem) facts.push(node('p', message(app.problem || s.diagnostic),'warning'))
+  // T-32, R-20. Only a mark: this application keeps running while what it depends on is repaired.
+  const repairing = repairingDependencies(app)
+  if (repairing.length) facts.push(repairNote(repairing))
   const pendingId = unanswered.get(app.key)
   const last = pendingId ? { phase:'reconciling',requestId:pendingId } : s.pending || s.latest
   if (last) facts.push(more('最近操作',[['动作',actionNames[last.action]],['结果',phases[last.phase]],
     ['目标版本',last.targetVersion],['安装代次',last.generation],['请求号',last.requestId,true]]))
+  // R-16, R-18. What this application needs, and which enabled applications need it.
+  if (app.dependencies?.length) facts.push(group('依赖',relations(app.dependencies,{subject:s})))
+  if (app.dependents?.length) facts.push(group('依赖它的应用',relations(app.dependents,{code:'DEPENDED_ON',subject:s})))
   facts.push(identity(app.id,s.fingerprint,s.digest))
   const options = node('div',null,'split')
   if (canExport(s)) options.append(button('导出数据',() => exportData(app),'secondary'))
@@ -893,7 +1241,9 @@ function detail(app,note) {
     if (canReconfirm(app.key)) options.append(reconfirmButton(app))
   } else if (snapshot.view !== 'diagnostics') {
     for (const action of ['disable','enable','restore']) {
-      const offer = offered(app,action)
+      const offer = offered(app,action), blocked = refused(app,action)
+      // 05-ui. A refused action stays visible and explains who or what stops it, before any confirmation.
+      if (blocked) options.append(button(actionNames[action],() => explainOffer(app,blocked),'secondary'))
       if (!offer) continue
       const title = action === 'restore' ? '恢复到 '+offer.targetVersion : actionNames[action]
       options.append(button(title,() => confirmAction(app,offer),'secondary'))
@@ -901,8 +1251,9 @@ function detail(app,note) {
     if (['repair','removed','active','fresh'].includes(s.state))
       options.append(button('选择安装包',() => { close(); choose(app.key) },'secondary'))
     // Removal stays last and apart from the everyday actions.
-    const removal = offered(app,'uninstall')
+    const removal = offered(app,'uninstall'), blocked = refused(app,'uninstall')
     if (removal) options.append(button(actionNames.uninstall,() => confirmAction(app,removal),'secondary remove'))
+    else if (blocked) options.append(button(actionNames.uninstall,() => explainOffer(app,blocked),'secondary remove'))
   }
   facts.push(options)
   modal(app.name,facts)
@@ -918,11 +1269,133 @@ function confirmAction(app,choice) {
     enable:'重新核验安装包并启用应用。之前窗口的调用凭据仍然失效。'
   }
   const action = choice.action
-  modal(actionNames[action]+'「'+app.name+'」？',[node('p',reasons[action])],
+  const content = [node('p',reasons[action])]
+  // T-32, R-20 (D-63 first point). Stopping an application whose dependency is being repaired
+  // cannot be undone until that repair: say so first, and stop only after confirmation.
+  const repairing = action === 'disable' ? repairingDependencies(app) : []
+  if (repairing.length) content.unshift(node('p','被依赖的应用修好之前，启用不回来。','note'),
+    node('p',repairing.map(item => '「'+(item.name || item.packageId)+'」').join('')+'需修复。'))
+  modal(actionNames[action]+'「'+app.name+'」？',content,
     [button('取消',close,'secondary'),button('确认'+actionNames[action],() => commit({
       key:app.key,change:{ action,digest:choice.digest,generation:s.generation,revision:s.revision,requestId:nextId() }
     },app.name),action === 'uninstall' ? 'danger' : 'primary')])
 }
+// M4, R-6. A refused offer explains itself instead of asking for a confirmation it could not honour.
+function explainOffer(app,offer) {
+  if (!offer || waiting(app) || busy) return
+  const actions = [button('取消',close,'secondary')]
+  const removal = offered(app,'uninstall')
+  // R-13, R-17 (D-62 third point, D-74 third point). An outdated manifest, or a dependency now out of
+  // its range: the way forward is to uninstall, which keeps the content, and install another version.
+  if (offer.action === 'enable' && removal && (offer.code === 'OUTDATED_MANIFEST' || outOfRange(offer.code,offer.detail)))
+    actions.push(button(actionNames.uninstall,() => confirmAction(app,removal),'secondary remove'))
+  modal('无法'+actionNames[offer.action]+'「'+app.name+'」',
+    explanation(offer.code,offer.detail,{ context:offer.action,subject:app.installation }),actions)
+}
+// T-32. Enabled applications whose dependency is being repaired after a startup re-check.
+function repairingDependencies(app) {
+  return app.installation.state === 'active' ? (app.dependencies || []).filter(item => item.status === 'repair') : []
+}
+// T-32, T-37. Marks beside the name on a row. Text always, an icon for the hint.
+function marks(app) {
+  const out = []
+  if (app.developer) out.push(node('span','开发者模式','tag'))
+  const repairing = repairingDependencies(app)
+  if (repairing.length) {
+    const flag = node('span',null,'flag')
+    flag.append(icon('alert'),node('span','依赖待修复：'+repairing.map(item => item.name || item.packageId).join('、')))
+    out.push(flag)
+  }
+  return out
+}
+// T-32, R-20. Points from the dependent to each application being repaired.
+function repairNote(items) {
+  const box = node('div',null,'flagNote')
+  const copy = node('div')
+  copy.append(node('strong','依赖待修复'),
+    node('p',items.map(item => '「'+(item.name || item.packageId)+'」').join('')+'需修复。打开和保存不受影响。'))
+  const links = node('div',null,'links')
+  for (const item of items) {
+    const target = snapshot.applications.find(app => app.key === item.key)
+    if (target) links.append(button('查看'+target.name,() => detail(target),'secondary'))
+  }
+  if (links.childNodes.length) copy.append(links)
+  box.append(icon('alert'),copy)
+  return box
+}
+function group(label,content) {
+  const box = node('details')
+  box.append(node('summary',label),content)
+  return box
+}
+// T-34. The local development key always reads 「本机开发者」; another installed publisher by its name.
+function publisherOf(fingerprint) {
+  if (fingerprint && fingerprint === developer.fingerprint) return node('span','本机开发者')
+  const owner = snapshot?.applications.find(app => app.installation.fingerprint === fingerprint && app.installation.publisher)
+  if (owner) return node('span',owner.installation.publisher)
+  const short = node('span',String(fingerprint).slice(0,12)+'…','mono')
+  short.title = fingerprint
+  return short
+}
+// R-6, R-16..R-21. One line per application: name when installed, publisher, package ID, range and
+// how it stands. Each installed one opens its own detail. Nothing here acts on the other application.
+function relations(items,{ code,subject } = {}) {
+  const list = node('ul',null,'relations')
+  for (const item of items) {
+    const line = node('li',null,'relation')
+    const body = node('div',null,'relationBody')
+    const head = node('div',null,'relationName')
+    head.append(item.name ? node('span',item.name) : node('span',item.packageId,'mono'))
+    const other = item.otherPublisher ?? (!!subject?.fingerprint && item.publisher !== subject.fingerprint)
+    if (other) head.append(node('span','另一位发布者的应用','tag'))
+    const meta = node('div',null,'relationMeta')
+    meta.append('发布者 ',publisherOf(item.publisher),' · 包 ID ',node('span',item.packageId,'mono'))
+    if (item.versions) meta.append(' · 版本范围 ',node('span',item.versions,'mono'))
+    body.append(head,meta)
+    line.append(body)
+    const reason = item.status ?? item.reason
+    const target = item.key ? snapshot.applications.find(app => app.key === item.key) : null
+    const said = code === 'DEPENDED_ON' ? blockers[reason] : code === 'DEPENDENCY_CYCLE' ? null :
+      reason === 'absent' && target?.installation.state === 'removed' ? labels.removed : situations[reason]
+    if (said) line.append(node('span',said,'relationState' + (code !== 'DEPENDED_ON' && reason !== 'present' ? ' bad' : '')))
+    if (target) {
+      const view = button('查看',() => detail(target),'secondary')
+      view.setAttribute('aria-label','查看'+target.name)
+      line.append(view)
+    }
+    list.append(line)
+  }
+  return list
+}
+// R-6, M4 code table. The same explanation for preview, packing, a refused offer and a refused commit.
+// `context` is the action or 'preview' / 'pack'. The Host's detail is shown, never reinterpreted.
+function explanation(code,info,{ context,subject } = {}) {
+  const out = [node('p',message(code))]
+  if (code === 'UNSUPPORTED_DECLARATION' && Array.isArray(info)) {
+    const list = node('ul',null,'points')
+    const named = [...Object.keys(declarations).filter(name => info.includes(name)),...info.filter(name => !declarations[name])]
+    for (const name of named) list.append(node('li',declarations[name] || name))
+    out.push(list)
+  } else if (code === 'INCOMPATIBLE' && info?.required) {
+    out.push(rows([['需要的范围',info.required,true],['本机支持',(info.supported || []).join('、'),true]]))
+  } else if (code === 'DATA_VERSION_CHANGED' && info && 'candidate' in info) {
+    // R-15, D-74 second point. `current` is null when the retained content's data version is unknown.
+    out.push(rows([['数据版本',(info.current ?? '无法确定')+' → '+info.candidate]]))
+    if (info.current == null || subject?.state === 'removed' && canExport(subject))
+      out.push(node('p','已保存的内容仍可导出。'))
+  } else if (code === 'OUTDATED_MANIFEST') {
+    if (context === 'enable') out.push(node('p','要先卸载，再装新写法的版本。卸载不删内容。'))
+    else if (context !== 'pack') out.push(node('p','请等作者用新写法发布新版本。'))
+  } else if (Array.isArray(info) && info.length && ['DEPENDENCY_UNMET','DEPENDED_ON','DEPENDENCY_CYCLE'].includes(code)) {
+    out.push(node('h3',{ DEPENDENCY_UNMET:'依赖未满足',DEPENDED_ON:'依赖它的应用',DEPENDENCY_CYCLE:'环上的应用' }[code]))
+    out.push(relations(info,{ code,subject }))
+    // D-74 third point. A disabled application whose dependency moved out of its range comes back
+    // as another version of itself.
+    if (context === 'enable' && outOfRange(code,info)) out.push(node('p','要先卸载，再装接受新范围的版本。卸载不删内容。'))
+  }
+  return out
+}
+const outOfRange = (code,info) => code === 'DEPENDENCY_UNMET' && Array.isArray(info) && info.some(item => item.reason === 'version')
 let expectedKey
 function choose(key) {
   if (busy || (key && outstanding().has(key))) return
@@ -930,7 +1403,8 @@ function choose(key) {
   el('file').value = ''
   el('file').click()
 }
-async function preview(file) {
+// `subject` is the application this package would change, when this window knows it (R-16 marks).
+async function preview(file,subject = null) {
   if (!file || busy) return
   busy = true
   notice()
@@ -944,24 +1418,44 @@ async function preview(file) {
     const review = await api('preview',source,true)
     if (expectedKey && expectedKey !== review.key) throw failure('BAD_PACKAGE')
     if (outstanding().has(review.key)) throw failure('PENDING')
-    const app = review.application, text = actionNames[review.action]
-    const facts = [node('p','签名验证通过。请核对这份本机安装包。'),
-      rows([['发布者',review.publisher],['版本',review.currentVersion ? review.currentVersion+' → '+app.version : app.version],
-        ['来源',file.name],['声明能力',permissions(app.capabilities)]]),
-      identity(app.packageId,review.fingerprint,review.digest)]
-    if (review.action !== 'install') facts.push(node('p','保留已有数据。当前窗口的凭据将在切换后失效。'))
-    const change = { action:review.action, digest:review.digest, generation:review.generation,
-      revision:review.revision, requestId:nextId() }
-    modal(text+'「'+app.name+'」',facts,[button('取消',close,'secondary'),
-      button('确认'+text,() => commit({ key:review.key, change, package:bundle, seal:review.seal },app.name),'primary')])
+    showReview(review,bundle,file.name)
   } catch (e) {
-    modal('无法添加应用',[node('p',message(e.code))],[button('取消',close,'secondary'),
+    // 05-ui, 添加应用. Each refusal is explained item by item and never offers a confirmation. An untrusted
+    // signature or a package that is not Longe's keeps its single sentence (D-64 second point).
+    const known = subject ?? snapshot.applications.find(app => app.key === expectedKey)?.installation
+    modal('无法添加应用',explanation(e.code,e.info,{ context:'preview',subject:known }),[button('取消',close,'secondary'),
       button('重新选择',() => { close(); choose(expectedKey) },'primary')])
   } finally {
     busy = false
-    el('first').disabled = el('add').disabled = false
+    el('first').disabled = el('add').disabled = el('pack').disabled = false
     renderPending()
   }
+}
+// S-1, S-20..S-23. One review for a chosen file and for a folder packed just now. Nothing is installed
+// without the confirmation below; a dependency that is not present leaves no confirmation at all.
+function showReview(review,bundle,source) {
+  const app = review.application, text = actionNames[review.action]
+  const deps = review.dependencies || []
+  const facts = [node('p','签名验证通过。请核对这份本机安装包。'),
+    rows([['发布者',review.publisher],
+      ['版本',review.currentVersion && review.action !== 'replace' ? review.currentVersion+' → '+app.version : app.version],
+      ['来源',source],['声明能力',permissions(app.capabilities)],
+      // T-35. Not part of any contract version yet: it can change or be withdrawn later.
+      ['试验接口',review.experimental?.length ? experimentalNote(review.experimental) : null]])]
+  // R-16, D-63 fifth point. Each dependency as it stands now; another publisher's is marked, confirmed with this install.
+  if (deps.length) facts.push(node('h3','依赖'),relations(deps,{ subject:review }))
+  facts.push(identity(app.packageId,review.fingerprint,review.digest))
+  if (review.action !== 'install') facts.push(node('p','保留已有数据。当前窗口的凭据将在切换后失效。'))
+  const change = { action:review.action, digest:review.digest, generation:review.generation,
+    revision:review.revision, requestId:nextId() }
+  const ready = deps.every(item => item.status === 'present')
+  modal(text+'「'+app.name+'」',facts,[button('取消',close,'secondary'),...(ready ? [
+    button('确认'+text,() => commit({ key:review.key, change, package:bundle, seal:review.seal },app.name),'primary')] : [])])
+}
+function experimentalNote(names) {
+  const box = node('span')
+  box.append(node('span',names.join('、'),'mono'),node('span','以后可能改变或取消。','hint'))
+  return box
 }
 function remember(key,requestId,change,name) {
   delayed.delete(key)
@@ -1051,12 +1545,13 @@ async function scoped(target,payload,data) {
         target.sessions=result.sessions
         target.projectTree=result.projectTree
         renderNavigation()
+        settingsPage?.sync({reason:'sessions'})
       } else if (op==='search' && result.tag===target.searchTag) {
         target.matches=result.matches
         renderNavigation()
       } else if (['create','draft','attach','detach','erase','submit','fork','organize','answer'].includes(op)) {
         changes.postMessage('sessions')
-      } else if (op==='snapshot' && (!result.tutorial || preferences.showTutorial || target.selected===session)) {
+      } else if (op==='snapshot') {
         target.tutorial=!!result.tutorial
         if (target.selected!==session) {
           target.selected=session
@@ -1147,6 +1642,17 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
           if (document.scripts.length === 1) announce(true)
         },{ once:true })
       }
+      let lastPointer = 0
+      const notifyPointer = (force = false) => {
+        const now = Date.now()
+        if (!force && now - lastPointer < 120) return
+        lastPointer = now
+        available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ pointer:true }) })
+      }
+      document.addEventListener('pointerenter',()=>notifyPointer(true),true)
+      document.addEventListener('pointermove',()=>notifyPointer(false),{passive:true})
+      document.addEventListener('pointerdown',()=>notifyPointer(true),{passive:true})
+      document.addEventListener('pointerleave',()=>{ lastPointer = 0 },true)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         sendShortcut:'${preferences.sendShortcut==='mod-enter'?'mod-enter':'enter'}',
@@ -1225,6 +1731,7 @@ async function commit(input,name) {
   if (busy || outstanding().has(input.key)) return
   busy = true
   el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
+  let refusal = null
   try {
     if (input.change.digest != null) {
       const progress = node('p','正在用副本试运行…')
@@ -1243,12 +1750,20 @@ async function commit(input,name) {
     el('modal').close()
     const sent = unanswered.get(input.key) === input.change.requestId
     if (e.confirmed && sent) remember(input.key,null)
-    if (!sent || e.code !== 'OFFLINE') report(e)
+    // R-21. The Host checks again at commit time; a refusal there is explained like the one before it.
+    if (e.confirmed && explained.has(e.code)) refusal = e
+    else if (!sent || e.code !== 'OFFLINE') report(e)
   } finally {
     busy = false
     el('dismiss').disabled = false
     renderPending()
     await refresh()
+  }
+  if (refusal && !connection.ended && !el('modal').open) {
+    const app = snapshot.applications.find(item => item.key === input.key)
+    modal('无法'+actionNames[input.change.action]+'「'+name+'」',
+      explanation(refusal.code,refusal.info,{ context:input.change.action,subject:app?.installation }),
+      [button('取消',close,'secondary')])
   }
 }
 // A-29 / S-7. A read never takes the page's submission lock. Render each result as
@@ -1625,6 +2140,7 @@ async function openApp(app,side=false,startNew=false) {
     target.port = channel.port1
     target.port.onmessage = async ({data}) => {
       if (!pages.has(target)) return
+      if (data?.pointer === true) { hideRailTooltip(); return }
       if (data?.blank === true && target === homePage() && !target.expired) {
         if (target.tutorial) dismissAuthority(target)
         target.tutorial = false
@@ -1708,7 +2224,10 @@ el('detachSide').onclick = () => { if (companion && !companion.expired) detachPa
 window.addEventListener('longe:detach-help', event => {
   const { topic = 'cover', gap = null, done } = event.detail || {}
   detachView({ appKey: 'host:tutorial', objectKind: 'tutorial', objectId: topic, gap, silent: true })
-    .then(ok => done?.(ok))
+    .then(ok => {
+      if (ok && settingsPage.openState && settingsPage.activeTab === 'help') settingsPage.close(false)
+      done?.(ok)
+    })
     .catch(err => done?.(false, message(err.code)))
 })
 el('pagesMenu').addEventListener('toggle',() => {
@@ -1814,7 +2333,7 @@ async function openWindow(home) {
   if (!retry.hidden) el('hint').textContent = '正在连接…'
   launching=home
   try {
-    const [state] = await Promise.all([api('state'),readPreferences(),readRail()])
+    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readDeveloper()])
     if (connection.ended) return
     // Preparing the home app can take longer than the read. Retire the
     // recovery action before the first launch or it could start a second one.
@@ -1851,7 +2370,20 @@ el('barBrand').onclick = el('manage').onclick = () => {
   navigate('library')
   refresh().catch(report)
 }
-el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
+el('runtime').onclick = () => openRuntimeDialog(el('runtime'))
+el('runtimeDismiss').onclick = () => closeRuntimeDialog(true)
+el('reload').onclick = () => connection.refresh().catch(report)
+el('runtimeReconnect').onclick = () => connection.refresh().catch(report)
+el('runtimeDialog').onclose = () => {
+  el('runtime').setAttribute('aria-expanded','false')
+  const trigger = runtimeTrigger
+  runtimeTrigger = null
+  if (!trigger) return
+  const target = document.contains(trigger) && trigger.getClientRects().length ? trigger
+    : el('runtime').getClientRects().length ? el('runtime') : el('toggleNav')
+  try { target?.focus({preventScroll:true}) } catch {}
+}
+backdropClose(el('runtimeDialog'), () => closeRuntimeDialog(true))
 el('reconnect').onclick = () => connection.refresh().catch(report)
 el('first').onclick = el('add').onclick = () => choose()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
@@ -1861,7 +2393,8 @@ el('bundled').onclick = el('firstBundled').onclick = async () => {
     const available=await api('catalogue')
     if (!available.length) throw failure('UNAVAILABLE')
     expectedKey=null
-    const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'))
+    const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'),
+      snapshot.applications.find(app=>app.key===row.key)?.installation ?? {fingerprint:row.keyFingerprint})
     if (available.length===1) await select(available[0])
     else modal('随附应用',available.map(row=>button(row.name,()=>select(row),'secondary')))
   } catch(e) { report(e) }
@@ -1882,9 +2415,10 @@ async function reattachView(view) {
   if (!view || connection.ended) return
   try { window.focus() } catch { /* ignore */ }
   if (view.objectKind === 'tutorial') {
-    window.dispatchEvent(new CustomEvent('longe:open-help', {
-      detail: { topic: view.objectId || 'cover', gap: view.gap ?? null, standalone: false }
-    }))
+    settingsPage.open('help', {
+      helpTopic: view.objectId || 'cover',
+      helpGap: view.gap ?? null
+    })
     return
   }
   await refresh()
@@ -1901,6 +2435,7 @@ changes.onmessage = event => {
   if (connection.ended) return
   if (event.data?.type === 'reattach') { reattachView(event.data.view).catch(report); return }
   if (event.data==='preferences') { readPreferences();return }
+  if (event.data==='developer') { readDeveloper().catch(report);return }
   if (event.data==='rail') { readRail();return }
   if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
   pollUsageBadges()

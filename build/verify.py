@@ -265,7 +265,7 @@ def browser():
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
-    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml",
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","developer.json","browser.xml",
          "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json",
          "workbench-competition.json","workbench-revocation.json","workbench-classic.json"])
     # S-6 / A-32, A-34. The help detail checks start their own Host. Run them alone, after the
@@ -305,7 +305,13 @@ def browser():
                  "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390",
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390",
                  "window-detached-tutorial","window-detached-session","window-detached-session-dark",
-                 "window-detached-review","window-detached-tools","window-detached-revoked",
+                 "window-detached-review","window-detached-tools","window-detached-revoked","window-detached-developer",
+                 # M4, S-19..S-24. Developer mode, packing, dependencies and refusals, light and dark.
+                 "developer-dialog-1120","developer-empty-390","developer-preview-1120","developer-refused-1120",
+                 "developer-dependencies-1120","developer-dependencies-390","developer-depended-1120","developer-close-1120",
+                 "developer-repair-1120","developer-repair-390","developer-repair-detail-1120","developer-repair-stop-1120",
+                 "developer-repair-dark-1120","developer-repair-stop-dark-1120","developer-unmet-dark-1120",
+                 "developer-settings-1120","developer-settings-dark-1120","developer-out-of-range-1120","developer-data-version-390",
                  "agent-usage-empty"):
         output(name + ".png")
     if sys.platform == "darwin":
@@ -368,7 +374,7 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",32), ("connection.test.mjs",3)):
+    for name, expected_count in (("entry.test.mjs",8), ("workbench.test.mjs",32), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
     for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):

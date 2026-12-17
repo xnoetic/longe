@@ -66,13 +66,7 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
     await page.waitForFunction(expected => document.activeElement.id === expected,id)
     assert.equal(await target.evaluate(el => el === document.activeElement && !el.closest('[inert]')),true,id)
   }
-  // D-40 / D-44. Tutorials are hidden by default; enable 显示教程 from 设置 before offline help-lesson checks.
-  await page.locator('#openSettings').click()
-  assert.equal(await page.locator('#showTutorial').isChecked(),false)
-  await page.locator('#showTutorial').check()
-  await page.locator('#preferenceStatus').filter({hasText:'已显示教程'}).waitFor()
-  await page.keyboard.press('Escape')
-  // Exercise the controller's explicit trigger and invalid inputs separately from the shipped UI below.
+  // D-67. Built-in Help & Tutorial embeds directly inside Settings (no #showTutorial toggle, all chapters offline-ready).
   const detail = await reader.evaluateHandle(async el => (await import('/help-detail/index.js')).mountHelpDetail(el))
   const open = (topic,gap) => detail.evaluate((api,[name,minutes]) => api.open(name,undefined,minutes),[topic,gap])
   const input = reader.getByRole('searchbox')
@@ -126,6 +120,12 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   page.off('request',watch)
   await context.setOffline(false)
 
+  // R-22 (A-49, M4-22). The debug build starts with developer mode off; lg cannot turn it on.
+  // Open it the way the owner does, in 应用管理, before lg signs with the local development key.
+  await page.getByRole('switch',{name:'开发者模式',exact:true}).click()
+  await page.locator('#modal').getByRole('button',{name:'打开开发者模式',exact:true}).click()
+  await page.locator('#modal').waitFor({state:'hidden'})
+  await page.locator('#developerBadge').waitFor()
   const [notes] = run('./lg','data','seed','--write').files
   const chooser = page.waitForEvent('filechooser')
   await page.locator('#first').click()
@@ -150,10 +150,9 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   const mobileNav = page.locator('#settingsPage .spMobileNavBtn')
   if (await mobileNav.isVisible()) await mobileNav.click()
   await page.locator('#settingsTab-help').click()
-  const help = page.locator('#openHelp')
-  await help.focus()
-  await focused('openHelp')
-  await page.keyboard.press('Enter')
+  await reader.waitFor()
+  assert.equal(await reader.evaluate(el => el.classList.contains('embeddedHelp') && !!el.closest('#settingsPage')),true)
+  assert.equal(await page.locator('#openHelp').count(),0)
   await focused('coverTitle')
   const cover = reader.locator('#helpCover')
   const button = name => reader.getByRole('button',{name,exact:true})
@@ -181,10 +180,8 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   await page.keyboard.press('Escape')
   await focused('helpSearch')
   await page.keyboard.press('Escape')
-  await reader.waitFor({state:'hidden'})
-  await focused('openHelp')
-  await page.keyboard.press('Escape')
   await page.locator('#settingsPage').waitFor({state:'hidden'})
+  await reader.waitFor({state:'hidden'})
   await focused('openSettings')
   assert.equal(await rail.isVisible(),true)
   await page.keyboard.press('Escape')

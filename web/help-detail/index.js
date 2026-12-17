@@ -34,12 +34,16 @@ export function mountHelpDetail(container, selectTopic) {
     }
 
     if (!reader.open) {
-      reader.showModal()
-      reader.addEventListener('close',() => {
-        if (reader.open || !trigger?.isConnected || reader.contains(trigger)) return
-        if (trigger.getClientRects().length && !trigger.closest('[inert]'))
-          trigger.focus({preventScroll:true})
-      },{once:true})
+      const inline = reader.classList?.contains('embeddedHelp') || reader.classList?.contains('detachedHelp')
+      if (inline && typeof reader.show === 'function') reader.show()
+      else reader.showModal()
+      if (!inline) {
+        reader.addEventListener('close',() => {
+          if (reader.open || !trigger?.isConnected || reader.contains(trigger)) return
+          if (trigger.getClientRects().length && !trigger.closest('[inert]'))
+            trigger.focus({preventScroll:true})
+        },{once:true})
+      }
     }
     option?.click()
     select(article)
@@ -50,9 +54,10 @@ export function mountHelpDetail(container, selectTopic) {
     if (reader.open) reader.close()
   }
 
-  // D-40. Click on the backdrop outside the dialog closes the help reader (drag-safe).
+  // D-40. Click on the backdrop outside the modal dialog closes the help reader (drag-safe).
   let backdropArmed = false
   const outside = event => {
+    if (reader.classList?.contains('embeddedHelp') || reader.classList?.contains('detachedHelp')) return false
     if (event.target !== reader) return false
     const box = reader.getBoundingClientRect()
     return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom

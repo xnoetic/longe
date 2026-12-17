@@ -64,11 +64,15 @@ export function mountHelpCover(reader, detail, search) {
   }
   selectScene(false)
 
-  function show() {
+  function show({ focus = true } = {}) {
     reader.dataset.view = 'intro'
-    if (!reader.open) reader.showModal()
+    if (!reader.open) {
+      const inline = reader.classList.contains('embeddedHelp') || reader.classList.contains('detachedHelp')
+      if (inline && typeof reader.show === 'function') reader.show()
+      else reader.showModal()
+    }
     cover.scrollTop = 0
-    title.focus({preventScroll:true})
+    if (focus) title.focus({preventScroll:true})
   }
   return {show}
 }

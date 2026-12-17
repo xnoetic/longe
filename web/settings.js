@@ -3,6 +3,7 @@
 // shortcuts, application management, built-in help, and runtime/about into one searchable hub
 // without ever unmounting active application iframes or running terminals.
 import { closePopup, node, picker, searchBox, switcher } from './controls.js'
+import { handleEmbeddedEscape, isEmbeddedHelpOpen, mountEmbeddedHelp, syncHelpPractice, unmountEmbeddedHelp } from './help.js'
 import { mountCentre } from './models.js'
 import { openUsage } from './usage.js'
 
@@ -19,7 +20,7 @@ const TABS = [
   { id: 'terminal', label: '终端', icon: 'terminal', group: 1 },
   { id: 'shortcuts', label: '快捷键', icon: 'keyboard', group: 1 },
   { id: 'apps', label: '应用管理', icon: 'apps', group: 2 },
-  { id: 'help', label: '帮助', icon: 'help', group: 2 },
+  { id: 'help', label: '帮助与教程', icon: 'help', group: 2, wide: true, fill: true, flush: true },
   { id: 'about', label: '运行状态与关于', icon: 'info', group: 2 }
 ]
 
@@ -30,7 +31,6 @@ const SEARCH_CATALOG = [
   { id: 'rail-grouping', tab: 'general', title: '会话分组方式', section: '会话列表', keywords: '项目 项目树 单列表 分组 侧栏' },
   { id: 'rail-sorting', tab: 'general', title: '会话排序方式', section: '会话列表', keywords: '排序 最近更新 创建时间 手动 拖动' },
   { id: 'rail-archive', tab: 'general', title: '已归档会话显示', section: '会话列表', keywords: '归档 隐藏 显示 筛选' },
-  { id: 'show-tutorial', tab: 'general', title: '显示教程入口', section: '学习与引导', keywords: '教程 练习 会议室 新手 引导 tutorial' },
   { id: 'theme-mode', tab: 'appearance', title: '主题模式（浅色 / 深色 / 跟随系统）', section: '主题模式', keywords: '深色 浅色 暗黑 夜间 日间 跟随系统 宣纸清琉 月夜青墨 dark light system theme' },
   { id: 'show-landscape', tab: 'appearance', title: '二十四节气画景', section: '二十四节气画景', keywords: '节气 山水 背景 壁纸 画景 转盘 wallpaper season' },
   { id: 'show-solar-term-name', tab: 'appearance', title: '显示左侧栏节气名称', section: '二十四节气画景', keywords: '左侧栏 二十四节气 节气名称 题记 转盘 almanac solar term' },
@@ -50,20 +50,13 @@ const SEARCH_CATALOG = [
   { id: 'terminal-model-assist', tab: 'terminal', title: '模型智能补全', section: '行内自动补全', keywords: '终端 模型 补全 ai 建议' },
   { id: 'tab-shortcuts', tab: 'shortcuts', title: '键盘快捷键速查', section: '快捷键', keywords: '快捷键 键盘 按键 组合键 shortcut keymap' },
   { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 随附 app package' },
-  { id: 'help-reader', tab: 'help', title: '打开内置帮助阅读器', section: '帮助', keywords: '帮助 文档 说明书 指南 教程 help manual' },
+  { id: 'developer-mode', tab: 'apps', title: '开发者模式', section: '应用管理', keywords: '开发者 开发者模式 打包 本机开发者 试验接口 developer pack' },
+  { id: 'help-cover', tab: 'help', helpTopic: 'cover', title: '帮助与教程简介', section: '帮助与教程', keywords: '帮助 教程 文档 说明书 指南 help tutorial manual' },
+  { id: 'help-start', tab: 'help', helpTopic: 'start', title: '第一次使用 Longe', section: '帮助与教程', keywords: '入门 新手 安装 签名包 添加应用 start' },
+  { id: 'help-agent', tab: 'help', helpTopic: 'agent', title: '使用 Longe Agent 工作台', section: '帮助与教程', keywords: '工作台 agent 权限 上下文 附件 技能' },
+  { id: 'help-lesson', tab: 'help', helpTopic: 'lesson', title: '会议室练习与工作台实操', section: '帮助与教程', keywords: '教程 练习 会议室 语义设计 实操 间隔 lesson practice tutorial' },
   { id: 'about-host', tab: 'about', title: '关于 Longe Host', section: '关于', keywords: '版本 修订 关于 宿主 version about' },
   { id: 'about-runtime', tab: 'about', title: '运行状态与宿主服务', section: '运行状态', keywords: '运行状态 宿主 服务 插件 实例 刷新 健康 health runtime' }
-]
-
-const HELP_TOPICS = [
-  { id: 'start', title: '第一次使用 Longe', hint: '准备签名包、添加应用与打开工作台' },
-  { id: 'agent', title: '使用 Longe Agent 工作台', hint: '添加文件、四档访问权限、核对改动与上下文' },
-  { id: 'access', title: '权限与运行状态', hint: '核对声明能力、当前可用权限与运行中的应用' },
-  { id: 'update', title: '升级与恢复', hint: '选择新版本、检查不通过与回退恢复' },
-  { id: 'data', title: '导出数据与重装', hint: '停用与卸载的区别、导出已保存内容与重装' },
-  { id: 'pending', title: '操作结果待核对', hint: '查询原回执、重新确认与连接中断处理' },
-  { id: 'terms', title: '从用词到验收（语义软件设计）', hint: '厘清术语、寻找反例与写出验收样例' },
-  { id: 'lesson', title: '会议室练习', hint: '离线演算两场会议间隔规则（需开启教程）', tutorialOnly: true }
 ]
 
 const HOST_SERVICES = {
@@ -391,6 +384,10 @@ export function createSettingsPage(ctx) {
     clearSearch()
     mobileNavOpen = false
     syncMobileNav()
+    if (entry.tab === 'help') {
+      selectTab('help', { helpTopic: entry.helpTopic || 'cover', focusHelp: true })
+      return
+    }
     selectTab(entry.tab)
     requestAnimationFrame(() => {
       const target = contentEl.querySelector(`[data-setting-id="${CSS.escape(entry.id)}"]`)
@@ -435,7 +432,7 @@ export function createSettingsPage(ctx) {
     btn.onclick = () => {
       mobileNavOpen = false
       syncMobileNav()
-      selectTab(tab.id)
+      selectTab(tab.id, tab.id === 'help' ? { focusHelp: true } : {})
     }
     navButtons.set(tab.id, btn)
     nav.append(btn)
@@ -511,9 +508,12 @@ export function createSettingsPage(ctx) {
       usageLeaseKey = ''
       h.close()
     }
+    if (keepTab !== 'help' && isEmbeddedHelpOpen()) {
+      unmountEmbeddedHelp()
+    }
   }
 
-  function selectTab(tabId, { focusProvider = null } = {}) {
+  function selectTab(tabId, { focusProvider = null, helpTopic = null, helpGap = null, focusHelp = false } = {}) {
     const next = TAB_MAP[tabId] ? tabId : 'general'
     const changed = activeTab !== next
     activeTab = next
@@ -522,12 +522,12 @@ export function createSettingsPage(ctx) {
     }
     contentEl.setAttribute('aria-labelledby', 'settingsTab-' + activeTab)
     const meta = TAB_MAP[activeTab]
-    contentEl.className = 'spContent' + (meta.wide ? ' spWide' : '') + (meta.fill ? ' spFill' : '')
+    contentEl.className = 'spContent' + (meta.wide ? ' spWide' : '') + (meta.fill ? ' spFill' : '') + (meta.flush ? ' spFlush' : '')
     mainEl.classList.toggle('spLockedScroll', !!meta.fill)
     syncMobileNav()
     unmountHeavyTabs(activeTab)
     if (changed) mainEl.scrollTop = 0
-    renderActiveTab({ focusProvider, resetScroll: changed })
+    renderActiveTab({ focusProvider, helpTopic, helpGap, focusHelp, resetScroll: changed })
   }
 
   let queuedPatch = null
@@ -583,9 +583,16 @@ export function createSettingsPage(ctx) {
       ? `按 ${MOD} + Enter 发送消息，直接按 Enter 换行。`
       : `按 Enter 发送消息，按 ${SHIFT} + Enter 换行。`
 
-    const inputSection = section('消息与输入', card(
+    const inputCard = card(
       row({ id: 'send-shortcut', title: '发送消息快捷键', hint: sendHint, control: sendControl, wrap: true })
-    ))
+    )
+    if (prefMessage) {
+      const note = node('p', prefMessage, 'spStatusNote' + (prefMessageBad ? ' bad' : ''))
+      note.id = 'preferenceStatus'
+      note.setAttribute('role', 'status')
+      inputCard.append(note)
+    }
+    const inputSection = section('消息与输入', inputCard)
 
     // 2. Session Rail preferences (backed by Host /api/rail)
     const groupingCtrl = segmented('会话分组方式', [
@@ -612,35 +619,10 @@ export function createSettingsPage(ctx) {
       row({ id: 'rail-archive', title: '已归档会话', hint: hasWb ? '随时在左栏隐藏或找回已归档的历史会话。' : '打开工作台后按此偏好展示左栏会话列表。', control: archiveCtrl, wrap: true })
     ))
 
-    // 3. Learning & Onboarding (existing showTutorial preference)
-    const tutSwitch = switcher('显示教程', !!prefs.showTutorial, next => {
-      savePref({ showTutorial: next }, next ? '已显示教程入口。' : '已隐藏教程，重启后仍然生效。')
-    })
-    tutSwitch.id = 'showTutorial'
-    tutSwitch.disabled = prefs.revision < 0 || savingPref
-
-    const tutCard = card(
-      row({
-        id: 'show-tutorial',
-        title: '显示教程入口',
-        hint: '在工作台顶栏与帮助目录中显示离线会议室练习。关闭后重启不恢复，不删除已有历史。',
-        control: tutSwitch
-      })
-    )
-    if (prefMessage) {
-      const note = node('p', prefMessage, 'spStatusNote' + (prefMessageBad ? ' bad' : ''))
-      note.id = 'preferenceStatus'
-      note.setAttribute('role', 'status')
-      tutCard.append(note)
-    }
-
-    const learningSection = section('学习与引导', tutCard)
-
     contentEl.replaceChildren(
-      pageHeader('通用', '调整消息输入、会话列表与学习引导偏好。所有改动立即保存到本机配置。'),
+      pageHeader('通用', '调整消息输入与会话列表偏好。所有改动立即保存到本机配置。'),
       inputSection,
-      railSection,
-      learningSection
+      railSection
     )
   }
 
@@ -1141,6 +1123,12 @@ export function createSettingsPage(ctx) {
     const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用，与顶栏「应用管理」实时同步。', headerActions)
 
     const blocks = [head]
+    // S-19, S-23 (R-22, R-24). The mode's mark in words and 「打包」 beside it, as in the main 应用管理.
+    if (ctx.developerState().enabled) {
+      const strip = node('div', null, 'spDevStrip')
+      strip.append(node('span', '开发者模式', 'modeBadge'), actionBtn('打包', () => ctx.packFolder(), 'secondary'))
+      blocks.push(strip)
+    }
 
     if (!apps.length) {
       const empty = node('div', null, 'spEmptyState')
@@ -1155,7 +1143,7 @@ export function createSettingsPage(ctx) {
         node('p', '选择本机 .longe 签名包，核对发布者与权限后即可安装运行。'),
         acts
       )
-      blocks.push(empty)
+      blocks.push(empty, developerSection())
       contentEl.replaceChildren(...blocks)
       return
     }
@@ -1204,7 +1192,10 @@ export function createSettingsPage(ctx) {
         const caption = st.state === 'removed'
           ? (!st.data.readable ? '无法读取已保存的内容' : st.data.saved ? '已保存的内容仍在本机' : '尚无内容')
           : [st.publisher, st.version].filter(Boolean).join(' · ')
-        meta.append(node('b', app.name), node('small', caption))
+        // T-32, T-37. The same marks beside the name as on the main list.
+        const name = node('div', null, 'spAppName')
+        name.append(node('b', app.name), ...ctx.appMarks(app))
+        meta.append(name, node('small', caption))
 
         const waiting = ctx.isWaiting(app)
         const active = ctx.isActiveEntry(app)
@@ -1223,6 +1214,9 @@ export function createSettingsPage(ctx) {
           actions.append(actionBtn('打开', () => { close(); ctx.openApp(app) }, 'secondary'))
         } else if (ctx.offeredAction(app, 'enable')) {
           actions.append(actionBtn('启用', () => ctx.confirmAppAction(app, ctx.offeredAction(app, 'enable')), 'secondary'))
+        } else if (ctx.refusedAction(app, 'enable')) {
+          // R-13, R-17. Refused before any confirmation: the button says why instead.
+          actions.append(actionBtn('启用', () => ctx.explainAppOffer(app, ctx.refusedAction(app, 'enable')), 'secondary'))
         } else if (st.state === 'removed') {
           actions.append(actionBtn('重装', () => ctx.choosePackage(app.key), 'secondary'))
         } else {
@@ -1242,55 +1236,49 @@ export function createSettingsPage(ctx) {
       listBlock = card(...rows)
       listBlock.dataset.settingId = 'tab-apps'
     }
-    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }))
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), developerSection())
 
     contentEl.replaceChildren(...blocks)
   }
 
-  function renderHelp() {
-    const prefs = ctx.getPreferences()
-    const openReaderBtn = actionBtn('打开帮助阅读器', e => {
-      window.dispatchEvent(new CustomEvent('longe:open-help', {
-        detail: { topic: 'cover', standalone: false, returnFocus: e.currentTarget }
-      }))
-    }, 'primary', 'help', 'openHelp')
+  // S-19, R-22. The owner's switch for developer mode. It opens the same trusted dialogs as the
+  // main 应用管理; the switch itself never flips until the Host has switched.
+  function developerSection() {
+    const mode = ctx.developerState()
+    const toggle = node('button', null, 'uiSwitch')
+    toggle.type = 'button'
+    toggle.setAttribute('role', 'switch')
+    toggle.setAttribute('aria-checked', String(mode.enabled))
+    toggle.setAttribute('aria-label', '开发者模式')
+    toggle.append(node('span'))
+    toggle.disabled = ctx.isBusy()
+    toggle.onclick = () => ctx.toggleDeveloper()
+    return section('', card(row({ id: 'developer-mode', title: '开发者模式', hint: ctx.developerHint(), control: toggle })))
+  }
 
-    const detachBtn = actionBtn('在新窗口打开', () => {
-      window.dispatchEvent(new CustomEvent('longe:detach-help', {
-        detail: { topic: 'cover', done() {} }
-      }))
-    }, 'secondary', 'detach', 'settingsDetachHelp')
-
-    const readerCard = card(
-      row({
-        id: 'help-reader',
-        title: 'Longe 内置帮助',
-        hint: '随本机离线提供，随时查阅操作步骤、权限模型与语义软件设计方法，不中断当前任务。',
-        control: [detachBtn, openReaderBtn],
-        wrap: true
-      })
-    )
-
-    const visibleTopics = HELP_TOPICS.filter(t => !t.tutorialOnly || prefs.showTutorial)
-    const chapterRows = visibleTopics.map(t => {
-      const btn = node('button', null, 'spRowAction')
-      btn.type = 'button'
-      const text = node('div', null, 'spRowText')
-      text.append(node('span', t.title, 'spRowTitle'), node('span', t.hint, 'spRowHint'))
-      btn.append(text, svgUse('chevron-right'))
-      btn.onclick = () => {
-        window.dispatchEvent(new CustomEvent('longe:open-help', {
-          detail: { topic: t.id, standalone: false, returnFocus: btn }
-        }))
+  function helpPracticeBridge() {
+    return {
+      canStart: !!ctx.homePage() || !!ctx.canOpenWorkbench?.(),
+      sessions: ctx.getTutorialSessions?.() || [],
+      start: async opts => {
+        close(false)
+        await ctx.startWorkbenchPractice?.(opts)
       }
-      return btn
-    })
+    }
+  }
 
-    contentEl.replaceChildren(
-      pageHeader('帮助', '离线查阅使用说明、排障指引与语义软件设计章节。'),
-      section('帮助阅读器', readerCard),
-      section('常用章节', card(...chapterRows))
-    )
+  function renderHelp({ helpTopic = null, helpGap = null, focusHelp = false } = {}) {
+    if (isEmbeddedHelpOpen() && contentEl.contains(document.getElementById('helpReader')) && !helpTopic && helpGap == null) {
+      syncHelpPractice(helpPracticeBridge())
+      return
+    }
+    contentEl.replaceChildren()
+    mountEmbeddedHelp(contentEl, {
+      topic: helpTopic || 'cover',
+      gap: helpGap,
+      focusContent: !!focusHelp,
+      practice: helpPracticeBridge()
+    })
   }
 
   function renderAbout() {
@@ -1341,15 +1329,10 @@ export function createSettingsPage(ctx) {
       })
     )
 
-    // Live Runtime section (synced with #health)
+    // Live Runtime section (synced with Host snapshot)
     const refreshBtn = actionBtn('刷新运行状态', () => {
       ctx.refreshState().then(() => { if (isOpen && activeTab === 'about') renderAbout() })
     }, 'secondary', 'refresh', 'settingsReloadRuntime')
-
-    const openHealthBtn = actionBtn('在主界面查看', () => {
-      close()
-      ctx.openRuntime()
-    }, 'secondary')
 
     const runtimeRows = []
     if (r) {
@@ -1384,7 +1367,7 @@ export function createSettingsPage(ctx) {
     }
 
     const blocks = [
-      pageHeader('运行状态与关于', '查看 Longe Host 版本信息、实时运行作用域与宿主服务。', [openHealthBtn, refreshBtn]),
+      pageHeader('运行状态与关于', '查看 Longe Host 版本信息、实时运行作用域与宿主服务。', [refreshBtn]),
       section('关于 Longe', aboutCard),
       section('运行概览', card(...runtimeRows))
     ]
@@ -1426,10 +1409,10 @@ export function createSettingsPage(ctx) {
       case 'terminal': renderTerminal(); break
       case 'shortcuts': renderShortcuts(); break
       case 'apps': renderApps(); break
-      case 'help': renderHelp(); break
+      case 'help': renderHelp(opts); break
       case 'about': renderAbout(); break
     }
-    if (keepScroll && activeTab !== 'providers' && activeTab !== 'usage') {
+    if (keepScroll && activeTab !== 'providers' && activeTab !== 'usage' && activeTab !== 'help') {
       mainEl.scrollTop = prevTop
       if (focusKey) {
         const scope = focusHostId ? contentEl.querySelector(`[data-setting-id="${CSS.escape(focusHostId)}"]`) || contentEl : contentEl
@@ -1441,7 +1424,7 @@ export function createSettingsPage(ctx) {
 
   // ---- Open / Close & Global Keyboard --------------------------------------------------------
 
-  function open(tab = 'general', { trigger = null, focusProvider = null, modelsSession = null } = {}) {
+  function open(tab = 'general', { trigger = null, focusProvider = null, modelsSession = null, helpTopic = null, helpGap = null, focusHelp = false } = {}) {
     if (ctx.isEnded()) return
     for (const menu of document.querySelectorAll(':popover-open')) {
       try { menu.hidePopover() } catch {}
@@ -1463,9 +1446,9 @@ export function createSettingsPage(ctx) {
     prefMessage = ''
     prefMessageBad = false
     if (ctx.getPreferences().revision < 0) ctx.reloadPreferences?.()
-    selectTab(tab, { focusProvider })
+    selectTab(tab, { focusProvider, helpTopic, helpGap, focusHelp: focusHelp || tab === 'help' })
     updateNavBadges()
-    if (tab !== 'providers' && tab !== 'usage') {
+    if (tab !== 'providers' && tab !== 'usage' && tab !== 'help') {
       heading.focus({ preventScroll: true })
     }
     ctx.onOpenChange?.(true, activeTab)
@@ -1523,7 +1506,7 @@ export function createSettingsPage(ctx) {
     if (layoutEl.classList.contains('detachedWindow')) return
     const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
     if (mod && !e.altKey && !e.shiftKey && e.code === 'Comma' && !e.repeat && !e.isComposing) {
-      if (document.querySelector('dialog[open]')) return
+      if (document.querySelector('dialog[open]:not(.embeddedHelp)')) return
       e.preventDefault()
       if (isOpen) close()
       else open('general')
@@ -1531,11 +1514,15 @@ export function createSettingsPage(ctx) {
     }
     if (!isOpen) return
     if (e.key === 'Escape' && !e.defaultPrevented) {
-      if (document.querySelector('dialog[open], :popover-open, .uiPopup')) return
+      if (document.querySelector('dialog[open]:not(.embeddedHelp), :popover-open, .uiPopup')) return
       if (searchQuery) {
         e.preventDefault()
         clearSearch()
         searchWidget.item.focus({ preventScroll: true })
+        return
+      }
+      if (activeTab === 'help' && handleEmbeddedEscape()) {
+        e.preventDefault()
         return
       }
       e.preventDefault()
@@ -1577,7 +1564,11 @@ export function createSettingsPage(ctx) {
         if (!bridge || bridge.leaseKey !== usageLeaseKey) renderUsage()
         return
       }
-      if (reason === 'preferences' && ['general', 'appearance', 'terminal', 'shortcuts', 'help'].includes(activeTab)) {
+      if (activeTab === 'help') {
+        syncHelpPractice(helpPracticeBridge())
+        return
+      }
+      if (reason === 'preferences' && ['general', 'appearance', 'terminal', 'shortcuts'].includes(activeTab)) {
         renderActiveTab()
       } else if (reason === 'layout' && activeTab === 'appearance') {
         renderActiveTab()
