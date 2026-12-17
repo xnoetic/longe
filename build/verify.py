@@ -474,9 +474,13 @@ def legacy_reuse():
     run(["bash","build/verify-reuse.sh"], timeout=3600)
     evidence = json.loads(output("reuse.json").read_bytes())
     check_context(evidence, CONTEXT)
+    isolation = evidence.get("hostIsolation") or {}
     if evidence["pass"] is not True or evidence["wired"] is not False or not evidence["batches"]:
         raise ValueError("Incomplete legacy reuse evidence")
+    if isolation.get("pass") is not True or isolation.get("references") or not isolation.get("hostProjects"):
+        raise ValueError("A host project reaches runtime/reuse")
     return {"sources": evidence["sources"], "passed": evidence["passed"],
+            "hostIsolation": {key: isolation[key] for key in ("hostProjects", "filesVisited", "references")},
             "batches": {name: {project: row["passed"] for project, row in batch["tests"].items()}
                         for name, batch in evidence["batches"].items()}}
 

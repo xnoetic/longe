@@ -6,6 +6,10 @@
 
 **这里的代码没有接入宿主和工作台。** M4 至 M6 还没有语义包，安装、授权、数据归属和界面要等规则定下后再接。测试通过只说明迁入的代码仍按旧测试描述的方式工作，不算任何场景的验收。
 
+宿主不引用这里的任何工程。整套验证的 `legacy-reuse` 一步用 [`build/check-host-isolation.py`](../../build/check-host-isolation.py) 核对：从 `host/` 的解决方案和工程文件出发，沿工程引用、导入和各工程自动带入的 `Directory.Build.props`、`Directory.Build.targets` 逐层找，碰到 `runtime/reuse/` 下的文件或无法展开的路径就不过。
+
+`packages` 批次是临时的。宿主自己的封闭准入落地时（D-51、D-65），同一个 PR 把用得上的纯逻辑连同测试移进宿主，并从这里删掉 Longe.PluginPackages、Longe.Evolution 两个工程，以及对着它们的旧 Lean 模型 `Packages/Admission`、`Packages/SemVer`。
+
 ## 已迁入的批次
 
 | 批次 | 迁入的工程 | 原测试 | 没有迁入 |
