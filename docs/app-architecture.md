@@ -285,7 +285,7 @@ flowchart LR
 | 工作进程自带运行时，还是每个系统各出一个原生可执行文件 | 和桌面壳的规划一起 | D-72 第一点、[#115](https://github.com/xnoetic/longe/pull/115)，[宿主待裁定](../semantics/host/open-questions.md)。macOS 上各自要付的见[桌面客户端规划](desktop-app-plan.md)第 2.9 节 |
 | 看门狗退出期间付费步骤走不走 | 做 [#72](https://github.com/xnoetic/longe/issues/72) 时 | D-70 第七点 |
 | 应用包大小的新上限是多少 | 改那条规则时，写明依据 | D-69 第六点，[宿主待裁定](../semantics/host/open-questions.md) |
-| 桌面客户端什么时候开工、排进哪个里程碑 | 所有者在里程碑安排里定 | [D-75](../semantics/decisions.md) 第五点，[桌面客户端规划](desktop-app-plan.md) |
+| 桌面客户端什么时候开工、排进哪个里程碑 | 所有者在里程碑安排里定 | [D-76](../semantics/decisions.md) 第五点，[桌面客户端规划](desktop-app-plan.md) |
 
 ## 9. 讨论记录
 
