@@ -182,6 +182,14 @@ async function library(page) {
   await page.locator('#openApps').click()
   await page.locator('#manage').click()
 }
+// R-22, M4-22 (A-49). The debug build starts with developer mode off, and lg neither opens it nor
+// signs while it is off. The owner opens it here, in 应用管理, through its one trusted confirmation.
+async function developerMode(page) {
+  await page.getByRole('switch',{name:'开发者模式',exact:true}).click()
+  await dialogAction(page,'打开开发者模式')
+  await page.locator('#modal').waitFor({state:'hidden'})
+  await page.locator('#developerBadge').waitFor()
+}
 // A newly attached sandbox can paint before headless Chrome routes the pointer into it.
 // A click in that gap lands on the Host's iframe element and is lost. The same gap, a few
 // frames long, follows the closing of a modal dialog above the sandbox and a growing viewport.
@@ -282,6 +290,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.match(policy,/worker-src 'none'/)
   assert.deepEqual(run('./lg','api','state').applications,[])
   await sizes(page,'empty',[1440,1120,820,390,320])
+  await developerMode(page)
   const [notes,tasks] = run('./lg','data','seed','--write').files
   const altered = join(dir,'altered.longe')
   writeFileSync(altered,JSON.stringify({...JSON.parse(readFileSync(notes)),signature:JSON.parse(readFileSync(tasks)).signature}))
@@ -935,6 +944,7 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
     cpSync(join(root,path),join(repo,path),{recursive:true})
   }
   const start = await open()
+  await developerMode(start)
   const [notes,tasks] = run('./lg','data','seed','--write').files
   await install(start,notes,'随记',true)
   await install(start,tasks,'待办')
@@ -1155,6 +1165,7 @@ test('A-33 / signed consumer stops, stale work is rejected and its peer remains 
     return route.abort()
   })
   const manager = await pageWithTicket(context,take(),'#library')
+  await developerMode(manager)
   const pack = run('./lg','pack',join(root,'tests/applications/observer'),join(dir,'observer.longe'),'--write').file
   const [notes] = run('./lg','data','seed','--write').files
   await install(manager,pack,'字数统计',true)
@@ -1320,6 +1331,7 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
   const first = await boot('应用管理','#first')
   assert.deepEqual(run('./lg','api','state').applications,[])
   stages.push(await sampleNetwork('empty', isolated))
+  await developerMode(first.page)
   const pack = run('./lg','pack',join(root,'tests/applications/notebook'),join(dir,'notebook.longe'),'--write').file
   await selectFile(first.page,pack,'安装「随记」',first.page.locator('#first'))
   await first.page.keyboard.press('Escape')
@@ -1418,6 +1430,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     const a = await at('#hideRail').boundingBox(), b = await at('#hideSide').boundingBox()
     assert.ok(Math.abs(a.y-b.y)<1)
   }
+  await developerMode(page)
   const [notes,tasks] = run('./lg','data','seed','--write').files
   await install(page,notes,'随记',true)
   await install(page,tasks,'待办')
@@ -2013,6 +2026,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   await page.locator('#first').waitFor()
   await page.setViewportSize({width:1120,height:760})
 
+  await developerMode(page)
   const [notes] = run('./lg','data','seed','--write').files
   await install(page,notes,'随记',true)
   const editor = await openNote(page)
@@ -2033,4 +2047,351 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   assert.deepEqual(requests.filter(path => path !== 'GET /api/state'),[])
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
+})
+
+// S-19..S-24, R-16..R-25 (A-49, A-53, A-57). Developer mode, packing, dependencies and its close,
+// all through the real management page and Host. Local packages are signed by this profile's own
+// development key, so the bundled workbench is the one application from another publisher.
+test('S-19..S-24 / developer mode, packing and dependencies in 应用管理', {timeout:240000}, async t => {
+  assert.ok(chrome,'The local machine needs a system Chrome or Chromium binary')
+  mkdirSync(report,{recursive:true})
+  const dir = mkdtempSync(join(tmpdir(),'longe-developer-'))
+  const {run,take} = launcher(dir)
+  const browser = await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking']})
+  const context = await browser.newContext({viewport:{width:1120,height:700},locale:'zh-CN'})
+  context.setDefaultTimeout(12000)
+  let origin, running = false, folder = ''
+  const outside = [], errors = []
+  context.on('page',p => p.on('pageerror',e => errors.push(e.name+': '+e.message)))
+  await context.route('**/*',route => {
+    const url = new URL(route.request().url())
+    if (url.origin === origin) return route.continue()
+    outside.push(url.protocol)
+    return route.abort()
+  })
+  function stop() {
+    if (running) run('bash','build/local.sh','down')
+    running = false
+  }
+  t.after(async () => {
+    try { await browser.close() }
+    finally {
+      stop()
+      rmSync(dir,{recursive:true,force:true})
+    }
+  })
+  async function open(selector = '#library') {
+    const info = run('./desktop/应用管理.command')
+    running = true
+    origin = info.origin
+    const page = await pageWithTicket(context,take(),selector)
+    // Test adapter, the only one here: the Host opens the system's own folder dialog for 「打包」, which
+    // a headless run cannot answer. Only that answer is supplied, as the dialog would return it. The
+    // Host still reads the folder, decides, signs it with the local key and returns the real preview.
+    await page.route('**/api/developer/folder',route => route.request().method() === 'POST' ?
+      route.fulfill({json:{folder}}) : route.fallback())
+    return page
+  }
+  // What the Host itself says about the mode, read with this page's own session (never lg).
+  const mode = page => page.evaluate(async () => (await fetch('/api/developer',{credentials:'omit',cache:'no-store',
+    headers:{'X-Longe-Client':'ui',Authorization:'Bearer '+sessionStorage.getItem('longe:session')}})).json())
+  const keyOf = id => run('./lg','api','state').applications.find(item => item.id === id).key
+  const count = () => run('./lg','api','state').applications.length
+  // A copy of the notebook fixture with the given manifest changes and a distinct heading.
+  function fixture(name,change = {}) {
+    const src = join(dir,name)
+    cpSync(join(root,'tests/applications/notebook'),src,{recursive:true})
+    const meta = join(src,'longe-plugin.json')
+    writeFileSync(meta,JSON.stringify({ ...JSON.parse(readFileSync(meta)), ...change }))
+    if (change.name) {
+      const html = join(src,'note.html')
+      writeFileSync(html,readFileSync(html,'utf8').replaceAll('随记',change.name))
+    }
+    return src
+  }
+  async function pack(page,src,heading) {
+    folder = src
+    await page.locator('#devStrip').getByRole('button',{name:'打包',exact:true}).click()
+    await page.locator('#modal[open]').waitFor()
+    await text(page,'#heading',heading)
+  }
+  async function theme(page,dark) {
+    await page.locator('#arrange').click()
+    await page.locator(dark ? '#themeDark' : '#themeLight').click()
+    await page.keyboard.press('Escape')
+  }
+  const noConfirmation = async page =>
+    assert.equal(await page.locator('#modal').getByRole('button',{name:/^确认/}).count(),0)
+
+  const page = await open('#first')
+  const toggle = page.getByRole('switch',{name:'开发者模式',exact:true})
+  // M4-22. Off by default: no mark anywhere, no packing, and the switch is in management.
+  assert.equal((await mode(page)).enabled,false)
+  assert.equal(await toggle.getAttribute('aria-checked'),'false')
+  assert.equal(await page.locator('#developerBadge').isVisible(),false)
+  assert.equal(await page.getByRole('button',{name:'打包'}).count(),0)
+  // D-64 second point. One trusted dialog names the three relaxations, packing and what stays strict.
+  await toggle.click()
+  await text(page,'#heading','打开开发者模式？')
+  assert.deepEqual(await page.locator('#body .points li').allTextContents(),
+    ['信任本机开发密钥签的包','试用试验接口','重装同一版本'])
+  await text(page,'#body','另外可以打包。清单准入、能力和隔离都不放宽。')
+  await sizes(page,'developer-dialog',[1120,390,320])
+  // Cancel, Esc and a click on the backdrop each leave it closed.
+  await dialogAction(page,'取消')
+  await page.locator('#modal').waitFor({state:'hidden'})
+  await toggle.click()
+  await text(page,'#heading','打开开发者模式？')
+  await page.keyboard.press('Escape')
+  await page.locator('#modal').waitFor({state:'hidden'})
+  await toggle.click()
+  await text(page,'#heading','打开开发者模式？')
+  await page.mouse.click(6,6)
+  await page.locator('#modal').waitFor({state:'hidden'})
+  assert.equal((await mode(page)).enabled,false)
+  assert.equal(await toggle.getAttribute('aria-checked'),'false')
+  assert.equal(await page.locator('#developerBadge').isVisible(),false)
+  await toggle.click()
+  await dialogAction(page,'打开开发者模式')
+  await page.locator('#modal').waitFor({state:'hidden'})
+  await text(page,'#note','已打开开发者模式')
+  // S-19. Words, in the top bar and on the management page, with 「打包」 beside them.
+  await page.locator('#developerBadge').filter({hasText:'开发者模式'}).waitFor()
+  await page.locator('#devStrip .modeBadge').filter({hasText:'开发者模式'}).waitFor()
+  assert.equal(await toggle.getAttribute('aria-checked'),'true')
+  assert.deepEqual((await mode(page)).relying,[])
+  await sizes(page,'developer-empty',[1120,390,320])
+
+  // The bundled workbench, prepared the usual way. It is another publisher's application below.
+  await page.locator('#firstBundled').click()
+  await page.locator('#surface iframe[title="Agent 工作台"]').waitFor({timeout:60000})
+  await library(page)
+  await row(page,'Agent 工作台').waitFor()
+  const bench = stateFor(run,'ai.longe.workbench')
+  assert.equal(bench.state,'active')
+
+  // S-23, R-24. 「打包」 reads the chosen folder, signs it locally and goes straight to the preview.
+  const notebook = fixture('随记')
+  await pack(page,notebook,'安装「随记」')
+  assert.equal(await fact(page,'发布者').textContent(),'本机开发者')
+  assert.equal(await fact(page,'版本').textContent(),'1.0.0')
+  assert.equal(await fact(page,'来源').textContent(),'随记')
+  await uniformDialog(page)
+  await sizes(page,'developer-preview',[1120,390])
+  await approve(page,'安装')
+  await text(page,'#note','「随记」已安装')
+  // T-37. An application installed through developer mode says so on its row and in its detail.
+  await row(page,'随记').locator('.tag').filter({hasText:'开发者模式'}).waitFor()
+  assert.equal(stateFor(run).publisher,'本机开发者')
+  await menu(page,'随记')
+  await page.locator('#body .tags .tag').filter({hasText:'开发者模式'}).waitFor()
+  await uniformDialog(page,true)
+  await page.keyboard.press('Escape')
+  // R-22 (versionGate). The same version with other content is 「重装同一版本」, marked as such.
+  const entry = join(notebook,'note.html')
+  writeFileSync(entry,readFileSync(entry,'utf8').replace('</body>','<!-- 同一版本里的新内容 --></body>'))
+  const original = stateFor(run)
+  await pack(page,notebook,'重装同一版本「随记」')
+  assert.equal(await fact(page,'版本').textContent(),'1.0.0')
+  await approve(page,'重装同一版本')
+  const replaced = stateFor(run)
+  assert.equal(replaced.version,'1.0.0')
+  assert.notEqual(replaced.digest,original.digest)
+  assert.equal(replaced.generation,original.generation+1)
+
+  // R-11, R-12, R-24. A refused folder lists every reason, offers no confirmation and signs nothing.
+  const apps = count()
+  const declared = fixture('带声明',{ themes:['夜色'],replaces:['editor'],patches:[] })
+  await pack(page,declared,'无法打包')
+  await text(page,'#body','安装包里有 Longe 不接的声明')
+  assert.deepEqual(await page.locator('#body .points li').allTextContents(),['配置补丁','替换内置组件','主题'])
+  await noConfirmation(page)
+  await sizes(page,'developer-refused',[1120,390])
+  await dialogAction(page,'取消')
+  await pack(page,fixture('旧写法',{ api:'1.0',data:1 }),'无法打包')
+  await text(page,'#body','旧写法')
+  await noConfirmation(page)
+  await dialogAction(page,'取消')
+  await pack(page,fixture('新契约',{ contract:'>=9.0.0 <10.0.0' }),'无法打包')
+  assert.equal(await fact(page,'需要的范围').textContent(),'>=9.0.0 <10.0.0')
+  await noConfirmation(page)
+  await dialogAction(page,'取消')
+  assert.equal(count(),apps)
+
+  // R-16, D-63 fifth point. The preview lists each dependency as it stands now; the workbench is
+  // another publisher's application and is marked so, confirmed together with this install.
+  const notes = stateFor(run)
+  const range = '>=1.0.0 <2.0.0'
+  const reading = fixture('读书笔记',{ packageId:'dev.longe.reading',name:'读书笔记',dependencies:[
+    { packageId:'ai.longe.workbench',publisher:bench.fingerprint,versions:range },
+    { packageId:'dev.longe.notes',publisher:notes.fingerprint,versions:range }] })
+  await pack(page,reading,'安装「读书笔记」')
+  await text(page,'#body','依赖')
+  const needs = page.locator('#body .relation')
+  assert.equal(await needs.count(),2)
+  const other = needs.filter({hasText:'Agent 工作台'})
+  await other.getByText('另一位发布者的应用',{exact:true}).waitFor()
+  for (const part of ['Longe · 开发版','ai.longe.workbench',range,'已启用']) assert.ok((await other.innerText()).includes(part),part)
+  const same = needs.filter({hasText:'随记'})
+  assert.equal(await same.getByText('另一位发布者的应用').count(),0)
+  for (const part of ['本机开发者','dev.longe.notes',range,'已启用']) assert.ok((await same.innerText()).includes(part),part)
+  await uniformDialog(page)
+  await sizes(page,'developer-dependencies',[1120,390,320])
+  await approve(page,'安装')
+  await row(page,'读书笔记').getByText('运行中').waitFor()
+  // R-16, R-17. A dependency that is not there is named with what is missing; nothing can be confirmed.
+  await pack(page,fixture('摘抄',{ packageId:'dev.longe.excerpt',name:'摘抄',dependencies:[
+    { packageId:'dev.longe.absent',publisher:notes.fingerprint,versions:range }] }),'无法添加应用')
+  await text(page,'#body','依赖未满足')
+  const unmet = page.locator('#body .relation')
+  assert.equal(await unmet.count(),1)
+  for (const part of ['dev.longe.absent','本机开发者',range,'未安装']) assert.ok((await unmet.innerText()).includes(part),part)
+  await noConfirmation(page)
+  await dialogAction(page,'取消')
+  assert.equal(count(),apps+1)
+
+  // R-18, R-21. Stopping or removing a depended-on application is refused before any confirmation,
+  // naming who depends on it, their publisher and range. Another publisher's dependent is marked.
+  const benchBefore = stateFor(run,'ai.longe.workbench')
+  await menu(page,'Agent 工作台')
+  const users = page.locator('#body details').filter({has:page.locator('summary',{hasText:'依赖它的应用'})})
+  await users.locator('summary').click()
+  await users.locator('.relation').filter({hasText:'读书笔记'}).waitFor()
+  await dialogAction(page,'停用')
+  await text(page,'#heading','无法停用「Agent 工作台」')
+  await text(page,'#body','还有启用中的应用依赖它')
+  const blocker = page.locator('#body .relation').filter({hasText:'读书笔记'})
+  await blocker.getByText('另一位发布者的应用',{exact:true}).waitFor()
+  for (const part of ['本机开发者','dev.longe.reading',range,'启用中']) assert.ok((await blocker.innerText()).includes(part),part)
+  await noConfirmation(page)
+  await sizes(page,'developer-depended',[1120,390,320])
+  // Each one opens its own detail.
+  await blocker.getByRole('button',{name:'查看读书笔记'}).click()
+  await text(page,'#heading','读书笔记')
+  await page.locator('#body .tags .tag').filter({hasText:'开发者模式'}).waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('#modal').waitFor({state:'hidden'})
+  await menu(page,'Agent 工作台')
+  await page.locator('#body .split').getByRole('button',{name:'卸载',exact:true}).click()
+  await text(page,'#heading','无法卸载「Agent 工作台」')
+  await page.locator('#body .relation').filter({hasText:'读书笔记'}).waitFor()
+  await noConfirmation(page)
+  await page.keyboard.press('Escape')
+  assert.deepEqual(stateFor(run,'ai.longe.workbench'),benchBefore)
+  // The same publisher's dependent is not marked as another publisher's.
+  await menu(page,'随记')
+  await dialogAction(page,'停用')
+  await text(page,'#heading','无法停用「随记」')
+  const peer = page.locator('#body .relation').filter({hasText:'读书笔记'})
+  await peer.waitFor()
+  assert.equal(await peer.getByText('另一位发布者的应用').count(),0)
+  await page.keyboard.press('Escape')
+  await writeNote(page,'开发版里写的草稿')
+
+  // R-23 (D-64 sixth point). Closing lists what it disables; afterwards they stay exportable.
+  await toggle.click()
+  await text(page,'#heading','关闭开发者模式？')
+  assert.deepEqual((await page.locator('#body .points li').allTextContents()).sort(),['读书笔记','随记'].sort())
+  await sizes(page,'developer-close',[1120,390])
+  await dialogAction(page,'关闭开发者模式')
+  await page.locator('#modal').waitFor({state:'hidden'})
+  await text(page,'#note','已关闭开发者模式')
+  await page.locator('#developerBadge').waitFor({state:'hidden'})
+  assert.equal(await page.getByRole('button',{name:'打包'}).count(),0)
+  for (const name of ['随记','读书笔记']) await row(page,name).getByText('已停用',{exact:true}).waitFor()
+  assert.equal(stateFor(run,'ai.longe.workbench').state,'active')
+  const closed = await mode(page)
+  assert.deepEqual([closed.enabled,closed.relying],[false,[]])
+  await menu(page,'随记')
+  assert.equal(await fact(page,'当前可用权限').textContent(),'无')
+  const download = page.waitForEvent('download')
+  await dialogAction(page,'导出数据')
+  assert.equal(readFileSync(await (await download).path(),'utf8'),'开发版里写的草稿')
+  await page.keyboard.press('Escape')
+  // Opening it again enables nothing by itself. Each one is enabled from its own row, in order.
+  await developerMode(page)
+  for (const name of ['随记','读书笔记']) await row(page,name).getByText('已停用',{exact:true}).waitFor()
+  assert.equal(stateFor(run).state,'disabled')
+  // R-17. The dependent cannot come back before what it depends on, and says so first.
+  await row(page,'读书笔记').getByRole('button',{name:'启用'}).click()
+  await text(page,'#heading','无法启用「读书笔记」')
+  await page.locator('#body .relation').filter({hasText:'随记'}).getByText('已停用',{exact:true}).waitFor()
+  await noConfirmation(page)
+  await dialogAction(page,'取消')
+  await row(page,'随记').getByRole('button',{name:'启用'}).click()
+  await approve(page,'启用')
+  await row(page,'读书笔记').getByRole('button',{name:'启用'}).click()
+  await approve(page,'启用')
+  await row(page,'读书笔记').getByText('运行中').waitFor()
+
+  // T-32, R-20, R-25 (D-63 first point). A restart re-checks every copy. 随记's copy no longer
+  // passes: it needs repair, while its dependent keeps running with a mark that points to it.
+  const notesKey = keyOf('dev.longe.notes')
+  const signature = JSON.parse(readFileSync(join(dir,'profile/applications',keyOf('dev.longe.reading'),'registry.json')))
+    .active.signature
+  await page.close()
+  stop()
+  const registry = join(dir,'profile/applications',notesKey,'registry.json')
+  const record = JSON.parse(readFileSync(registry))
+  record.active.signature = signature
+  if (record.recovery) record.recovery.signature = signature
+  writeFileSync(registry,JSON.stringify(record))
+  const rescue = await open()
+  // D-64 eighth point. The mode is still on after the restart, and still says so.
+  await rescue.locator('#developerBadge').filter({hasText:'开发者模式'}).waitFor()
+  assert.equal((await mode(rescue)).enabled,true)
+  await row(rescue,'随记').getByText('需修复',{exact:true}).waitFor()
+  const marked = row(rescue,'读书笔记')
+  await marked.getByText('运行中').waitFor()
+  await marked.locator('.flag').filter({hasText:'依赖待修复：随记'}).waitFor()
+  assert.equal(await marked.locator('.flag svg').count(),1)
+  await sizes(rescue,'developer-repair',[1120,390,320])
+  await menu(rescue,'随记')
+  assert.equal(await fact(rescue,'修复原因').textContent(),'签名不受信')
+  await text(rescue,'#body','请选择新写法或重新打包的新版本')
+  await rescue.keyboard.press('Escape')
+  await menu(rescue,'读书笔记')
+  const note = rescue.locator('#body .flagNote')
+  await note.filter({hasText:'依赖待修复'}).waitFor()
+  await text(rescue,'#body','「随记」需修复。打开和保存不受影响。')
+  await uniformDialog(rescue,true)
+  await sizes(rescue,'developer-repair-detail',[1120,390])
+  await note.getByRole('button',{name:'查看随记'}).click()
+  await text(rescue,'#heading','随记')
+  await rescue.keyboard.press('Escape')
+  // Stopping the dependent now cannot be undone until the repair: it is said first, then confirmed.
+  await menu(rescue,'读书笔记')
+  await dialogAction(rescue,'停用')
+  await text(rescue,'#heading','停用「读书笔记」？')
+  await text(rescue,'#body','被依赖的应用修好之前，启用不回来。')
+  await sizes(rescue,'developer-repair-stop',[1120,390])
+  await dialogAction(rescue,'取消')
+  await rescue.locator('#modal').waitFor({state:'hidden'})
+  assert.equal(stateFor(run,'dev.longe.reading').state,'active')
+  // The same marks in the dark theme.
+  await theme(rescue,true)
+  await sizes(rescue,'developer-repair-dark',[1120,390])
+  await menu(rescue,'读书笔记')
+  await dialogAction(rescue,'停用')
+  await text(rescue,'#body','被依赖的应用修好之前，启用不回来。')
+  await sizes(rescue,'developer-repair-stop-dark',[1120,390])
+  await approve(rescue,'停用')
+  await row(rescue,'读书笔记').getByText('已停用',{exact:true}).waitFor()
+  await row(rescue,'读书笔记').getByRole('button',{name:'启用'}).click()
+  await text(rescue,'#heading','无法启用「读书笔记」')
+  await rescue.locator('#body .relation').filter({hasText:'随记'}).getByText('需修复',{exact:true}).waitFor()
+  await noConfirmation(rescue)
+  await sizes(rescue,'developer-unmet-dark',[1120,390])
+  await dialogAction(rescue,'取消')
+  await theme(rescue,false)
+  assert.equal(stateFor(run,'dev.longe.reading').state,'disabled')
+  assert.deepEqual(outside,[])
+  assert.deepEqual(errors,[])
+  const evidence = {pass:true,tests:1,chrome:browser.version(),defaultOff:true,keptOffBy:['取消','Esc','背景'],
+    badges:['横栏','应用管理'],afterRestart:true,packedPreview:'本机开发者',replaced:replaced.generation-original.generation,
+    refusals:['UNSUPPORTED_DECLARATION','OUTDATED_MANIFEST','INCOMPATIBLE','DEPENDENCY_UNMET'],
+    otherPublisherMarked:true,dependedOnBeforeConfirmation:['停用','卸载'],closedDisabled:2,
+    reopenedStillDisabled:true,repairMarked:true,repairReason:'签名不受信',
+    untested:['试验接口: 本机未登记任何试验接口（M4-25）','关闭时有待核对的应用'],externalRequests:outside.length}
+  writeFileSync(join(report,'developer.json'),JSON.stringify(evidence,null,2)+'\n')
 })
