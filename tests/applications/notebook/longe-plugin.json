@@ -4,8 +4,7 @@
   "version": "1.0.0",
   "kind": "bundle",
   "entry": "note.html",
-  "api": 1,
-  "data": 1,
+  "contract": ">=1.0.0 <2.0.0",
   "capabilities": [
     "data.read",
     "data.write"
