@@ -100,7 +100,8 @@ reading.addEventListener('scroll',()=>{
 },{passive:true})
 function renderSpace(){
   const shown=!!space&&['notice','severe','paused'].includes(space.status)&&spaceDismissed!==space.status
-  const focused=!shown&&$('storageNotice').contains(document.activeElement)
+  // The element stays active here while the user types in the Host, so ask where the keyboard really is.
+  const focused=!shown&&document.hasFocus()&&$('storageNotice').contains(document.activeElement)
   $('storageNotice').hidden=!shown
   if(focused)input.focus({preventScroll:true})
   if(!shown)return
