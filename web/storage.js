@@ -51,6 +51,9 @@ export function checkedAt(s) {
   return at && Number.isFinite(+at) ? at.toLocaleString('zh-CN') : '尚未检查'
 }
 
+// R-28. A click inside a frame also activates the windows around it. A check that a page starts by itself does not.
+export const userActed = () => navigator.userActivation?.isActive === true
+
 // What a page inside a frame may know.
 export const brief = (s, details = true) => ({ status: s.status, paused: s.admissionPaused, text: explain(s), label: LEVELS[s.status].label, details })
 

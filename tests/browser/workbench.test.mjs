@@ -4804,6 +4804,11 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   down()
   writeFileSync(mark,'')
   const last=await launch(),lastDesk=await openApp(last),lastNotice=lastDesk.locator('#storageNotice')
+  // R-28. The page alone cannot lift the pause. Activation from the setup expires before it asks.
+  await lastDesk.locator('body').evaluate(()=>{setTimeout(()=>Longe.storage('recheck').then(()=>{window.alone='allowed'},e=>{window.alone=e.message}),7000)})
+  await last.waitForTimeout(8000)
+  assert.equal(await lastDesk.locator('body').evaluate(()=>window.alone),'DENIED')
+  assert.ok(existsSync(mark))
   await button(lastNotice,'重新检查').focus()
   await last.keyboard.press('Enter')
   await lastDesk.locator('#toast').filter({hasText:'存储已恢复，可以继续新工作'}).waitFor()

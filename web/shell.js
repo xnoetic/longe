@@ -11,7 +11,7 @@ import { summarizeUsage } from './usage.js'
 import { createSettingsPage } from './settings.js'
 import { startDetachedWindow } from './detached.js'
 import { backdropClose, commandMenu } from './controls.js'
-import { LEVELS, RESUMED, brief, createStorage, explain } from './storage.js'
+import { LEVELS, RESUMED, brief, createStorage, explain, userActed } from './storage.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -1711,6 +1711,7 @@ async function openApp(app,side=false,startNew=false) {
       if (operation==='storage') {
         if (target !== homePage()) return reply({error:'DENIED'})
         if (data.text==='recheck') {
+          if (!userActed()) return reply({error:'DENIED'})
           try { reply({value:brief(await storage.recheck())}) }
           catch (e) { reply({error:e.code || 'OFFLINE'}) }
         } else {

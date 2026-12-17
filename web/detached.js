@@ -1,7 +1,7 @@
 // M3 #48, Host S-10, Workbench R-15. Standalone OS window controller for detached views.
 // Explicit phase machine: attaching -> active -> (closed | revoked). First terminal reason wins.
 // Never persists user drafts, message text, paths or credentials in browser storage.
-import { brief } from './storage.js'
+import { brief, userActed } from './storage.js'
 const el = id => document.getElementById(id)
 const kindLabels = {
   application: '应用',
@@ -473,7 +473,7 @@ export async function startDetachedWindow({
       const reply = result => { if (phase === 'active' && port) port.postMessage({ id: data.id, ...result }) }
       const operation = data.operation
       if (operation === 'storage') {
-        if (view.objectKind !== 'session' || data.text !== 'recheck') return reply({ error: 'DENIED' })
+        if (view.objectKind !== 'session' || data.text !== 'recheck' || !userActed()) return reply({ error: 'DENIED' })
         try { reply({ value: brief(await storage.recheck(), false) }) }
         catch (error) { reply({ error: error.code || 'OFFLINE' }) }
         return
