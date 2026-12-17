@@ -213,7 +213,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   // Runtime state
   const views = new Map()
   let client, selected, ended = false, available = false, following = false, told = false, readyPromise = null
-  let info, assist, notice = '', dark = false, libraries, retry = 0, checking = false, again = false
+  let info, assist, notice = '', dark = false, fontSize = 13, libraries, retry = 0, checking = false, again = false
   let tickTimer = null, stickyBlock = null, stickyRaf = 0
   let searchMatches = [], searchIndex = -1, caseSensitive = false
 
@@ -428,7 +428,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   function create(item, Terminal, FitAddon) {
     const term = new Terminal({
       fontFamily: 'ui-monospace,SFMono-Regular,Menlo,Consolas,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",monospace',
-      fontSize: 13,
+      fontSize,
       lineHeight: READING,
       cursorBlink: !matchMedia('(prefers-reduced-motion: reduce)').matches,
       scrollback: 5000,
@@ -1079,26 +1079,35 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   }
 
   // R-10. Trusted model consent sheet using custom controls.js picker.
-  async function consent() {
+  async function consent(returnFocus = null) {
     const ctx = context?.()
-    if (!ctx?.lease) return say('请先打开 Agent 工作台。')
+    if (!ctx?.lease) { say('请先打开 Agent 工作台。'); return false }
     const lease = { key: ctx.lease.key, generation: ctx.lease.generation, token: ctx.lease.token }
     let offer
-    try { offer = await model({ action: 'offer', ...lease }) } catch { return }
+    try { offer = await model({ action: 'offer', ...lease }) } catch { return false }
+    return new Promise(resolveConsent => {
     const sheet = node('dialog', null, 'ownerSheet'), body = node('div', null, 'ownerBody'), foot = node('div', null, 'ownerActions')
     const title = node('h2', '开启模型补全'), barHead = node('div', null, 'ownerRow ownerBar'), problem = node('p', null, 'ownerProblem')
     title.id = 'suggestHeading'
     sheet.setAttribute('aria-labelledby', title.id)
     problem.hidden = true
     problem.setAttribute('role', 'alert')
-    const leave = () => { sheet.close(); sheet.remove(); views.get(selected)?.term.focus() }
-    const cancel = button('取消', leave, 'secondary')
+    const leave = (changed = false) => {
+      sheet.close(); sheet.remove()
+      if (returnFocus && document.contains(returnFocus)) {
+        try { returnFocus.focus({ preventScroll: true }) } catch {}
+      } else {
+        views.get(selected)?.term.focus()
+      }
+      resolveConsent(changed)
+    }
+    const cancel = button('取消', () => leave(false), 'secondary')
     barHead.append(title)
     foot.append(cancel)
-    sheet.oncancel = event => { event.preventDefault(); leave() }
-    backdropClose(sheet, leave)
+    sheet.oncancel = event => { event.preventDefault(); leave(false) }
+    backdropClose(sheet, () => leave(false))
     if (!offer.models.length) {
-      body.append(node('p', '还没有可用的模型。请先在会话的「模型」里添加提供方并保存密钥。'))
+      body.append(node('p', '还没有可用的模型。请先在「设置 → 模型提供方」里添加提供方并保存密钥。'))
     } else {
       const box = node('div', null, 'ownerField')
       box.append(node('span', '用于补全的模型'))
@@ -1124,7 +1133,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
           const value = await api('terminal/model', { action: 'enable', ...lease, model: chosen().id, destination: chosen().destination })
           assist = value
           render()
-          leave()
+          leave(true)
         } catch (e) {
           problem.textContent = explain(e.code)
           problem.hidden = false
@@ -1143,6 +1152,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     document.body.append(sheet)
     sheet.showModal()
     cancel.focus()
+    })
   }
 
   new ResizeObserver(() => fit(views.get(selected))).observe(screens)
@@ -1162,6 +1172,40 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     refit() {
       fit(views.get(selected))
     },
+    setFontSize(next) {
+      const clamped = Math.max(12, Math.min(16, Math.round(Number(next) || 13)))
+      if (fontSize === clamped) return
+      fontSize = clamped
+      requestAnimationFrame(() => {
+        for (const view of views.values()) {
+          view.term.options.fontSize = fontSize
+          fit(view)
+        }
+      })
+    },
+    async readConfig() {
+      const latest = await api('terminal')
+      info = latest
+      assist = latest.assist
+      assistDrawn = ''
+      render()
+      return latest
+    },
+    async setShell(shellPath) {
+      const result = await api('terminal/shell', { shell: shellPath || null })
+      if (info) info = { ...info, shell: result.shell, shells: result.shells }
+      return result
+    },
+    async setSources(next) {
+      const base = assist || { history: true, completion: true }
+      const value = await api('terminal/sources', { history: base.history, completion: base.completion, ...next })
+      assist = value
+      assistDrawn = ''
+      render()
+      return value
+    },
+    configureModel(returnFocus = null) { return consent(returnFocus) },
+    disableModel() { return model({ action: 'disable' }) },
     list(workspaceKey) {
       return [...views.values()]
         .filter(v => workspaceKey === undefined || (v.info.workspace || null) === (workspaceKey || null))

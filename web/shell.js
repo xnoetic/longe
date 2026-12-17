@@ -4,12 +4,13 @@ import { observeConnection } from './connection.js'
 import { createSeason } from './season.js'
 import { createTransitions } from './navigation.js'
 import { sessionCommand, sessionNavigation } from './projects.js'
-import { present, dismissAuthority } from './authority.js'
+import { present, dismissAuthority, explain as explainAuthority } from './authority.js'
 import { createTerminals } from './terminal.js'
 import { createRightPanel } from './rightpanel.js'
-import { openUsage, summarizeUsage } from './usage.js'
+import { summarizeUsage } from './usage.js'
+import { createSettingsPage } from './settings.js'
 import { startDetachedWindow } from './detached.js'
-import { backdropClose, binary, commandMenu } from './controls.js'
+import { backdropClose, commandMenu } from './controls.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -159,6 +160,7 @@ function stopped(error) {
   navigationId++
   sideRequest++
   el('modal').close()
+  settingsPage?.close(false)
   workspace.dismissDrawer()
   for (const menu of document.querySelectorAll(':popover-open')) menu.hidePopover()
   if (pages.size) {
@@ -271,9 +273,10 @@ function renderConnection() {
   el('ready').textContent = connection.unavailable ? '未连接' : connected ? '已连接' : '未就绪'
   if (wasFocused && (retry.hidden || !connection.unavailable)) el('title').focus({preventScroll:true})
 }
-// D-27. Keep page selection and the user's preference on the authenticated
+// D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
-let launching=false,preferences={revision:-1,showTutorial:false}
+let launching=false
+let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13}
 const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
 const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
@@ -301,6 +304,8 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
 },keep:value=>{
   nextRail=value
   savingRail||=saveRail().finally(()=>{savingRail=null})
+},onViewChange:()=>{
+  settingsPage?.sync({reason:'rail'})
 }})
 // D-33. Writes go one at a time. When another window saved first, its view wins here too.
 let railRevision=-1,nextRail=null,savingRail=null
@@ -336,7 +341,7 @@ function findSessions() {
 document.addEventListener('keydown',e=>{
   const name=sessionCommand(e),page=homePage()
   if (!name || e.defaultPrevented || active!==page || !page?.port || current!=='surface' || connection.unavailable ||
-      document.querySelector('dialog[open],:popover-open')) return
+      settingsPage?.openState || document.querySelector('dialog[open],:popover-open')) return
   e.preventDefault()
   if (name==='search') return findSessions()
   workspace.dismissDrawer()
@@ -347,11 +352,18 @@ function renderNavigation() {
   projectRail(page,!!homeApp() && !connection.unavailable,!!page && active===page)
 }
 
-// D-29, D-42. The Host owns a single, stable toolbar and unified appearance/layout preferences.
+// D-29, D-42, D-67. The Host owns a single, stable toolbar and unified appearance/layout preferences.
 const root=el('layout')
 const season=createSeason(root), transitions=createTransitions(root)
-let dark=false
-try { dark=localStorage.getItem('longe:dark')==='true' } catch { /* Window only. */ }
+const systemDarkMedia=matchMedia('(prefers-color-scheme: dark)')
+let themeMode='light'
+try {
+  const savedMode=localStorage.getItem('longe:theme')
+  if (['light','dark','system'].includes(savedMode)) themeMode=savedMode
+  else if (localStorage.getItem('longe:dark')==='true') themeMode='dark'
+} catch { /* Window only. */ }
+const resolveDark=()=>themeMode==='dark' || (themeMode==='system' && systemDarkMedia.matches)
+let dark=resolveDark()
 function syncWorkbenchChrome(){
   const page=homePage()
   if (!page?.port) return
@@ -363,6 +375,7 @@ function syncWorkbenchChrome(){
   page.port.postMessage({preferences:{chrome,theme:mode}})
 }
 function syncChrome(){
+  dark=resolveDark()
   const page=homePage(),home=!!page && active===page
   // A stopped editor keeps its last theme even after it releases the channel.
   const copying = connection.ended && !!active && active.key===snapshot.home?.key
@@ -371,22 +384,24 @@ function syncChrome(){
   root.classList.toggle('classic',home && pages.size===1 && !workspace.side)
   season.update(!!page,dark)
   syncUsageEntry(!!page && !page.expired && !connection.ended)
-  el('themeLight').setAttribute('aria-pressed',String(!dark))
-  el('themeDark').setAttribute('aria-pressed',String(dark))
   rightPanel.sync({isHome:home,usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended})
   syncWorkbenchChrome()
+  settingsPage?.sync({reason:'preferences'})
 }
-function setDark(next){
-  dark=!!next
-  try { localStorage.setItem('longe:dark',String(dark)) } catch { /* Window only. */ }
+function setThemeMode(mode){
+  themeMode=['light','dark','system'].includes(mode)?mode:'light'
+  dark=resolveDark()
+  try {
+    localStorage.setItem('longe:theme',themeMode)
+    localStorage.setItem('longe:dark',String(dark))
+  } catch { /* Window only. */ }
   syncChrome()
 }
-el('themeLight').onclick=()=>setDark(false)
-el('themeDark').onclick=()=>setDark(true)
+systemDarkMedia.addEventListener('change',()=>{ if (themeMode==='system') syncChrome() })
 
-// D-43 / R-33. Trusted Host "用量与额度" entry at the bottom of #rail.
+// D-43, D-67 / R-33. Trusted Host "用量与额度" entry at the bottom of #rail.
 // Never probes /api/usage during cold boot; activates lazy 5-min polling only after user interaction.
-let usageController = null, usageActivated = false, usagePollTimer = 0
+let usageActivated = false, usagePollTimer = 0
 function usageLease() {
   const page = homePage()
   return page?.lease && !page.expired && !connection.ended && !connection.unavailable ? page.lease : null
@@ -414,10 +429,10 @@ function paintUsageBadges(summary) {
   const label = parts.join('，')
   btn.title = label
   btn.setAttribute('aria-label', label)
+  settingsPage?.setUsageSummary(summary)
 }
 function dismissUsage() {
-  if (usageController) usageController.close()
-  usageController = null
+  if (settingsPage?.openState && settingsPage.activeTab === 'usage') settingsPage.sync({ reason: 'state' })
   el('openUsage').setAttribute('aria-expanded', 'false')
 }
 function syncUsageEntry(available) {
@@ -438,28 +453,14 @@ async function callUsage(input) {
 }
 async function pollUsageBadges() {
   if (!usageActivated || !usageLease()) return
-  if (usageController) return usageController.reload()
+  if (settingsPage?.openState && settingsPage.activeTab === 'usage') {
+    settingsPage.reloadUsage()
+    return
+  }
   try {
     const snap = await callUsage({ operation: 'state' })
     paintUsageBadges(summarizeUsage(snap))
   } catch { /* quiet background badge check */ }
-}
-el('openUsage').onclick = () => {
-  if (usageController) { usageController.close(); return }
-  if (!usageLease()) return
-  usageActivated = true
-  if (!usagePollTimer) usagePollTimer = setInterval(pollUsageBadges, 60000)
-  el('openUsage').setAttribute('aria-expanded', 'true')
-  usageController = openUsage({
-    call: callUsage,
-    openModels: () => homePage()?.configure?.(),
-    trigger: el('openUsage'),
-    onSummary: snap => paintUsageBadges(summarizeUsage(snap)),
-    onClose: () => {
-      usageController = null
-      el('openUsage').setAttribute('aria-expanded', 'false')
-    }
-  })
 }
 
 // D-42, R-23, R-24. Project Right Sidebar & Terminals belong to this trusted Host page.
@@ -545,61 +546,149 @@ const terminals=createTerminals({
 })
 rightPanel.attachTerminals(terminals)
 
-const toggleTutorial=binary('switch','',false,'',el('showTutorial'))
-function preferenceMessage(text='') {
-  el('preferenceStatus').textContent=text
-  el('preferenceStatus').hidden=!text
-}
 function applyPreferences(value) {
   if (value.revision<preferences.revision) return
-  preferences=value
-  toggleTutorial.checked=value.showTutorial
-  toggleTutorial.disabled=false
-  document.documentElement.dataset.tutorial=String(value.showTutorial)
-  window.dispatchEvent(new CustomEvent('longe:preferences',{detail:value}))
+  preferences={
+    revision:value.revision,
+    showTutorial:!!value.showTutorial,
+    themeMode:['light','dark','system'].includes(value.themeMode)?value.themeMode:null,
+    showLandscape:value.showLandscape!==false,
+    showSolarTermName:value.showSolarTermName!==false,
+    chatWidth:value.chatWidth==='wide'?'wide':'standard',
+    sendShortcut:value.sendShortcut==='mod-enter'?'mod-enter':'enter',
+    terminalFontSize:Number.isInteger(value.terminalFontSize)?value.terminalFontSize:13
+  }
+  if (preferences.themeMode && preferences.themeMode!==themeMode) setThemeMode(preferences.themeMode)
+  season.setVisible(preferences.showLandscape)
+  season.setAlmanacVisible(preferences.showSolarTermName)
+  terminals.setFontSize(preferences.terminalFontSize)
+  document.documentElement.dataset.tutorial=String(preferences.showTutorial)
+  window.dispatchEvent(new CustomEvent('longe:preferences',{detail:preferences}))
   const page=homePage()
-  if (!page) return
-  if (!value.showTutorial && page.tutorial) dismissAuthority(page)
-  page.port?.postMessage({preferences:value})
+  if (page) {
+    if (!preferences.showTutorial && page.tutorial) dismissAuthority(page)
+    page.port?.postMessage({preferences})
+  }
+  settingsPage?.sync({reason:'preferences'})
 }
 async function readPreferences() {
   try {
     applyPreferences(await api('preferences'))
-    preferenceMessage()
-  } catch {
-    preferenceMessage('无法读取设置。请重新打开设置后再试。')
-  }
+  } catch { /* Settings page reports save/read failures inline when open. */ }
 }
-toggleTutorial.onchange=async()=>{
-  toggleTutorial.disabled=true
-  try {
-    const next=await api('preferences',{revision:preferences.revision,showTutorial:toggleTutorial.checked})
-    applyPreferences(next)
-    preferenceMessage(next.showTutorial?'已显示教程入口。':'已隐藏教程，重启后仍然生效。')
-    changes.postMessage('preferences')
-  } catch {
-    toggleTutorial.checked=preferences.showTutorial
-    await readPreferences()
-    preferenceMessage('设置可能已变化，请核对后重试。')
-  } finally { toggleTutorial.disabled=preferences.revision<0 }
+function optimisticPreferences(patch) {
+  applyPreferences({ ...preferences, ...patch, revision: preferences.revision })
 }
-el('modelSettings').onclick=()=>{
-  el('appSettings').hidePopover()
-  const result=homePage()?.configure?.()
-  Promise.resolve(result).finally(()=>{
-    if (!document.querySelector('dialog[open]')) {
-      const target=el('openSettings').getClientRects().length ? el('openSettings') : el('toggleNav')
-      target.focus({preventScroll:true})
+async function savePreferences(patch) {
+  if (preferences.revision<0) await readPreferences()
+  const baseRevision=preferences.revision
+  // Optimistically reflect UI controls immediately while preserving server revision for the write.
+  optimisticPreferences(patch)
+  const next=await api('preferences',{revision:baseRevision,...patch})
+  applyPreferences(next)
+  changes.postMessage('preferences')
+  return next
+}
+
+// D-67. Full-screen Cindy-inspired Settings page in the trusted Host document.
+const settingsPage=createSettingsPage({
+  isEnded:()=>connection.ended,
+  isUnavailable:()=>connection.unavailable,
+  getSnapshot:()=>snapshot,
+  getPreferences:()=>({...preferences,themeMode}),
+  optimisticPreferences,
+  savePreferences,
+  reloadPreferences:readPreferences,
+  setThemeMode,
+  setShowLandscape:next=>season.setVisible(next),
+  setShowSolarTermName:next=>season.setAlmanacVisible(next),
+  setTerminalFontSize:next=>terminals.setFontSize(next),
+  currentSolarTerm:()=>season.currentTerm(),
+  openSolarDial:()=>season.openDial(),
+  getLayoutState:()=>workspace.getState(),
+  setDock:(id,side)=>workspace.setDock(id,side),
+  setTabs:value=>workspace.setTabs(value),
+  setFocus:value=>workspace.setFocus(value),
+  resetLayout:()=>workspace.resetLayout(),
+  getRailView:()=>projectRail.getView(),
+  setRailView:(k,v)=>projectRail.setView(k,v),
+  homePage,
+  canOpenWorkbench:()=>!!homeApp() || snapshot?.home?.action==='prepare',
+  openWorkbench:()=>{
+    const app=homeApp()
+    if (app) return openApp(app).catch(report)
+    if (snapshot?.home?.action==='prepare') return launchHome().catch(report)
+  },
+  getModelsBridge:()=>{
+    const page=homePage()
+    if (!page?.lease || page.expired || connection.ended || !page.canConfigureModels) return null
+    const { key, generation, token: leaseToken }=page.lease
+    return {
+      leaseKey:`${key}:${generation}`,
+      call:(method,args={})=>api('authority',{key,generation,token:leaseToken,operation:method,input:args}),
+      explain:explainAuthority
     }
-  })
-}
-el('appSettings').addEventListener('toggle',event=>{
-  if (event.newState==='open') {
-    el('modelSettings').hidden=!homePage()?.configure || !!homePage().expired
-    if (preferences.revision<0) readPreferences()
+  },
+  onModelsChanged:()=>{
+    homePage()?.port?.postMessage({selection:{action:'refresh'}})
+    changes.postMessage('sessions')
+    pollUsageBadges()
+  },
+  getUsageBridge:()=>{
+    const lease=usageLease()
+    if (!lease) return null
+    return { leaseKey:`${lease.key}:${lease.generation}`, call:callUsage }
+  },
+  activateUsagePolling:()=>{
+    usageActivated=true
+    if (!usagePollTimer) usagePollTimer=setInterval(pollUsageBadges,60000)
+  },
+  onUsageSummary:snap=>paintUsageBadges(summarizeUsage(snap)),
+  getTerminalBridge:()=>terminals,
+  hasPendingApps:()=>!!snapshot && outstanding().size>0,
+  glyph,
+  isWaiting:waiting,
+  isActiveEntry:activeEntry,
+  offeredAction:offered,
+  pendingActionButton:app=>canReconfirm(app.key)?reconfirmButton(app):checkButton(app),
+  openApp:app=>openApp(app).catch(report),
+  confirmAppAction:(app,offer)=>confirmAction(app,offer),
+  showAppDetail:app=>detail(app),
+  exportApp:app=>exportData(app).catch(report),
+  choosePackage:key=>choose(key),
+  canInstallBundled:()=>{
+    const prepared=snapshot?.home?.action==='prepare'
+    const installed=snapshot?.applications?.find(a=>a.key===snapshot.home?.key)?.installation.state
+    return !installed || installed==='removed' || prepared
+  },
+  openBundled:()=>el('bundled').click(),
+  openLibrary:()=>{
+    history.replaceState(null,'','/apps')
+    navigate('library')
+    refresh().catch(report)
+  },
+  openRuntime:()=>{ navigate('health'); refresh().catch(report) },
+  refreshState:()=>refresh().catch(report),
+  onOpenChange:(open,tab)=>{
+    el('openSettings').setAttribute('aria-expanded',String(open && tab!=='appearance' && tab!=='usage'))
+    el('arrange').setAttribute('aria-expanded',String(open && tab==='appearance'))
+    el('openUsage').setAttribute('aria-expanded',String(open && tab==='usage'))
   }
-  if (event.newState==='closed' && preferences.revision>=0) preferenceMessage()
 })
+workspace.onChange(()=>settingsPage.sync({reason:'layout'}))
+el('openSettings').onclick=()=>{
+  if (settingsPage.openState && settingsPage.activeTab==='general') settingsPage.close()
+  else settingsPage.open('general',{trigger:el('openSettings')})
+}
+el('arrange').onclick=()=>{
+  if (settingsPage.openState && settingsPage.activeTab==='appearance') settingsPage.close()
+  else settingsPage.open('appearance',{trigger:el('arrange')})
+}
+el('openUsage').onclick=()=>{
+  if (!usageLease()) return
+  if (settingsPage.openState && settingsPage.activeTab==='usage') settingsPage.close()
+  else settingsPage.open('usage',{trigger:el('openUsage')})
+}
 
 // Keep each Host view's reading position in this window. App documents own
 // their own scroll/selection and never need to expose it to the Host.
@@ -610,7 +699,7 @@ function draw() {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
     dismissUsage()
-    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage']) el(id).hidden = true
+    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderPages()
@@ -663,6 +752,7 @@ function draw() {
   if (isHealth) renderRuntime()
   if (changed && !active) desk.scrollTop=scrollPositions.get(current) || 0
   if (detailView && el('modal').open) refreshDetail()
+  settingsPage?.sync({reason:'state'})
 }
 function renderList() {
   const apps = snapshot.applications
@@ -928,6 +1018,7 @@ async function scoped(target,payload,data) {
         !['materials','model','models','editor','review','publication','project','access','material','file','export'].includes(op)) throw failure('DENIED')
     const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''
     const result=await present({view:op,session,task:input.task,material:input.material,anchor:placed(target,input.anchor),owner:target,pageName:target.name,
+      openModelsCentre:({focus,register})=>settingsPage.openModelsAuthority({focus,register}),
       snapshot:(after=0)=>request('service','snapshot',{session,after}),
       call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args),
       onDetach:op==='review' ? () => detachView({ appKey:target.key, objectKind:'review', objectId:session, workspace:workspaceId, silent:true }) : undefined})
@@ -1058,6 +1149,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
       }
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
+        sendShortcut:'${preferences.sendShortcut==='mod-enter'?'mod-enter':'enter'}',
+        chatWidth:'${preferences.chatWidth==='wide'?'wide':'standard'}',
         service:(operation,input={})=>call('service',operation,input),
         present:(view,session,task,material,anchor)=>call('authority',view,{session,task,material,anchor}),
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
@@ -1516,15 +1609,11 @@ async function openApp(app,side=false,startNew=false) {
   const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner,
     lease:{ key:app.key,generation:payload.generation,token:payload.token } }
   pages.add(target)
-  // T-32. The same centre as the composer's picker opens, without any conversation.
-  target.configure = payload.capabilities.includes('models@1') ? () => {
+  // T-32, D-67. The same centre as the composer's picker opens, embedded inside full-screen Settings.
+  target.canConfigureModels = payload.capabilities.includes('models@1')
+  target.configure = target.canConfigureModels ? () => {
     if (target.expired || document.querySelector('dialog[open]')) return
-    return present({view:'models',owner:target,pageName:target.name,
-      call:(method,args={})=>api('authority',{key:target.key,generation:target.generation,token:payload.token,operation:method,input:args})})
-      .finally(() => {
-        target.port?.postMessage({selection:{action:'refresh'}})
-        changes.postMessage('sessions')
-      })
+    settingsPage.open('providers', { trigger: el('openSettings') })
   } : null
   // R-7. The owner credential, the application token and the choice of target stay in Host.
   // No message can substitute a URL, an identity, another generation or a management command.
@@ -1556,7 +1645,7 @@ async function openApp(app,side=false,startNew=false) {
       // R-23. The page asks before it takes the keyboard back. Someone may be typing in the terminal or
       // another field here, and the rest of that line would land in the conversation.
       if (data?.focus === true) {
-        if (target === homePage() && target === active && !target.expired && !document.querySelector('dialog[open]') &&
+        if (target === homePage() && target === active && !target.expired && !settingsPage?.openState && !document.querySelector('dialog[open]') &&
             !document.activeElement?.closest('input,textarea,[contenteditable],#projectPanel'))
           target.port.postMessage({selection:{action:'focus'}})
         return
@@ -1679,7 +1768,16 @@ async function start() {
       getDark: () => dark,
       setDark(next) {
         dark = !!next
-        try { localStorage.setItem('longe:dark', String(dark)) } catch { /* Window only. */ }
+        themeMode = dark ? 'dark' : 'light'
+        try {
+          localStorage.setItem('longe:dark', String(dark))
+          localStorage.setItem('longe:theme', themeMode)
+        } catch { /* Window only. */ }
+        // D-67. The theme lives in the owner's profile, so the main window keeps this choice.
+        api('preferences')
+          .then(current => api('preferences', { revision: current.revision, themeMode }))
+          .then(() => changes.postMessage('preferences'))
+          .catch(() => { /* Window keeps its local choice. */ })
       }
     })
     return

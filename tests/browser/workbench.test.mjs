@@ -25,7 +25,7 @@ const dialog=page=>page.locator('dialog.ownerSheet[open]')
 // D-35, D-40. The pickers beside the composer, the configuration centre, and the Host's own drop-down.
 const models=page=>page.locator('dialog.modelPicker[open]')
 const access=page=>page.locator('dialog.accessPicker[open]')
-const centre=page=>page.locator('dialog.modelCentre[open]')
+const centre=page=>page.locator('#settingsPage:not([hidden]) .modelCentre.embedded, dialog.modelCentre[open]')
 const sheet=page=>page.locator('dialog.uiDialog[open]').last()
 async function clickBackdrop(page,box){
   const rect=await box.boundingBox()
@@ -82,9 +82,10 @@ async function enableTutorial(page){
 }
 async function setTheme(page,toDark){
   await page.locator('#arrange').click()
-  await page.locator('#settings').waitFor()
+  await page.locator('#settingsPage').waitFor()
   await page.locator(toDark?'#themeDark':'#themeLight').click()
   await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 }
 async function openRightTab(page,kind){
   const panel=page.locator('#projectPanel')
@@ -217,7 +218,8 @@ async function loopbackModel(t){
       baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',recommended:true,contextWindow:131072,maxTokens:8192},...more]}))
     await button(sheet(page),'保存').click()
     await view.getByRole('switch',{name:'在选择器里显示 回环模型'}).waitFor()
-    await button(view,'关闭模型提供方').click()
+    if(await page.locator('#settingsBack').isVisible())await page.locator('#settingsBack').click()
+    else await button(view,'关闭模型提供方').click()
     await view.waitFor({state:'hidden'})
     await desk.locator('#model:enabled').waitFor()
   }}
@@ -813,6 +815,8 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.equal(await fresh.locator('#projects .projectHead').count(),2)
   assert.equal(state()[0].installation.receiptCount,1)
   await fresh.locator('#openSettings').click()
+  await fresh.locator('#settingsPage').waitFor()
+  await fresh.locator('#settingsTab-help').click()
   await fresh.locator('#openHelp').click()
   const reader=fresh.locator('#helpReader')
   assert.doesNotMatch(await reader.innerText(),/会议室|预订|练习/)
@@ -828,6 +832,8 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await fresh.keyboard.press('Escape')
   await fresh.keyboard.press('Escape')
   await reader.waitFor({state:'hidden'})
+  await fresh.keyboard.press('Escape')
+  await fresh.locator('#settingsPage').waitFor({state:'hidden'})
   await checkGeometry(fresh,390,844)
   await shot(fresh,'home-390')
   await fresh.locator('#toggleNav').press('Enter')
@@ -2876,9 +2882,7 @@ test('D-45 / permission can be changed anytime during active tasks and takes eff
   await desk.locator('#reason').filter({hasText:'grep'}).waitFor()
   assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午十点集合。\n')
   // Switch to real dark theme via Host Appearance & Layout before checking command review & dark popover.
-  await page.locator('#arrange').click()
-  await page.locator('#themeDark').click()
-  await page.locator('#arrange').click()
+  await setTheme(page,true)
   await desk.locator('#confirm').click()
   await owner.getByRole('heading',{name:'核对命令'}).waitFor()
   await button(owner,'完全访问并批准').waitFor()
@@ -3607,7 +3611,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   const desk=await openApp(page), view=centre(page)
   const natives=()=>page.evaluate(()=>[...document.querySelectorAll('select,input')]
     .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length)
-  const settled=()=>page.locator('dialog.modelCentre[open]:not([aria-busy])').waitFor()
+  const settled=()=>page.locator('#settingsPage:not([hidden]) .modelCentre.embedded:not([aria-busy]), dialog.modelCentre[open]:not([aria-busy])').waitFor()
 
   await checkGeometry(page,1024,768)
   // The centre opens from the empty picker. A local service needs no key, and its list is read at once.
@@ -3676,7 +3680,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   await shot(page,'route-390')
   await checkGeometry(page,1120,760,view)
   await shot(page,'route-1120')
-  await button(view,'关闭模型提供方').click()
+  await page.locator('#settingsBack').click()
   await view.waitFor({state:'hidden'})
 
   // S-37. Choosing is one click. The refused source is replaced, and the conversation says so.
@@ -4285,55 +4289,71 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   assert.equal(await page.locator('#usageExhaustedBadge').isVisible(),false)
   assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
 
-  // D-44. Model Providers lives inside bottom-left 设置 (#appSettings), not top-right 外观与布局 (#settings); both modals stay smaller than the main window.
+  // D-67. Full-screen Settings unifies 外观与布局, 模型提供方, 用量与额度, 终端, 快捷键, 应用管理, 帮助 & 运行状态与关于.
   await page.locator('#arrange').click()
-  await page.locator('#settings').waitFor()
-  assert.equal(await page.locator('#settings #modelSettings, #settings #navRange, #settings #sideRange').count(),0)
+  await page.locator('#settingsPage').waitFor()
+  assert.equal(await page.locator('#settingsTab-appearance').getAttribute('aria-selected'),'true')
+  assert.equal(await page.locator('#settings, #appSettings, #navRange, #sideRange').count(),0)
   await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
   await page.locator('#openSettings').click()
-  await page.locator('#appSettings').waitFor()
-  await page.locator('#modelSettings').click()
+  await page.locator('#settingsPage').waitFor()
+  await page.locator('#settingsTab-providers').click()
   await centre(page).waitFor()
-  const mcBox=await centre(page).boundingBox()
-  assert.ok(mcBox&&mcBox.x>=40&&mcBox.y>=40&&mcBox.width<=900&&mcBox.height<=640,`modelCentre must stay smaller than main page: ${JSON.stringify(mcBox)}`)
-  await button(centre(page),'关闭模型提供方').click()
-  await centre(page).waitFor({state:'hidden'})
+  const spBox=await page.locator('#settingsPage').boundingBox()
+  assert.ok(spBox&&spBox.x===0&&spBox.y===0&&spBox.width>=1438&&spBox.height>=898,`settingsPage must fill viewport: ${JSON.stringify(spBox)}`)
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 
-  // Open Usage modal: clean empty state with Model Providers cross-link and visibly smaller centered modal bounds.
-  const usageDlg=page.locator('dialog.usageCentre[open]')
+  // Open Usage directly in full-screen Settings (D-67 / D-75): the single-screen panel without tabs fills the Settings canvas, with a Model Providers tab switch.
+  const usageDlg=page.locator('#settingsPage:not([hidden]) .usageCentre.embedded')
   await usageBtn.click()
   await usageDlg.waitFor()
   await usageDlg.getByText('还没有配置用量账号').waitFor()
+  assert.equal(await usageDlg.locator('[role=tablist]').count(),0,'D-75: usage panel must stay a single screen with no tab bar')
+  assert.equal(await usageDlg.locator('.ucCloseBtn').isVisible(),false,'D-75: Settings owns closing, the panel shows no close button')
+  await page.waitForTimeout(220)
   const usageBox=await usageDlg.boundingBox()
-  assert.ok(usageBox&&usageBox.x>=40&&usageBox.y>=40&&usageBox.width<=900&&usageBox.height<=640,`usageCentre must stay smaller than main page: ${JSON.stringify(usageBox)}`)
+  const contentBox=await page.locator('#settingsPage .spContent').boundingBox()
+  assert.ok(usageBox&&contentBox&&usageBox.width>=820&&usageBox.height>=600&&usageBox.y+usageBox.height<=contentBox.y+contentBox.height+1,`usage panel must fill the Settings canvas: ${JSON.stringify({usageBox,contentBox})}`)
+  const panelSize=[Math.round(usageBox.width),Math.round(usageBox.height)]
   await shot(page,'usage-empty')
 
-  // Cross-link to Model Providers works cleanly.
+  // Cross-link to Model Providers switches directly to providers tab inside Settings.
   await button(usageDlg,'打开模型提供方').click()
-  await usageDlg.waitFor({state:'hidden'})
   await centre(page).waitFor()
-  await button(centre(page),'关闭模型提供方').click()
-  await centre(page).waitFor({state:'hidden'})
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 
-  // Reopen Usage modal and inspect vault availability.
+  // Reopen Usage tab and inspect vault availability.
   await usageBtn.click()
   await usageDlg.waitFor()
   await usageDlg.getByText('还没有配置用量账号').waitFor()
   const vaultMissing=await usageDlg.locator('.ucNotice').isVisible()
   if(!vaultMissing){
     const createdNames=[]
+    const cardMenu=async label=>{
+      const card=usageDlg.locator('.ucCard',{hasText:label})
+      await card.locator('[data-act=menu]').click()
+      const menu=usageDlg.locator('.uiMenu:popover-open')
+      await menu.waitFor()
+      return menu
+    }
     t.after(async()=>{
       // Best-effort safety net if assertions fail before cleanup step.
       if(!createdNames.length||page.isClosed())return
       try{
         if(!await usageDlg.isVisible()&&await usageBtn.isVisible())await usageBtn.click()
-        await usageDlg.getByRole('tab',{name:/账号/}).click()
         for(const _ of createdNames){
-          const del=usageDlg.locator('.ucAcctRow button',{hasText:'删除'}).first()
-          if(await del.isVisible()){
-            await del.click()
-            await button(sheet(page),'删除账号').click()
-            await sheet(page).waitFor({state:'hidden'})
+          const more=usageDlg.locator('.ucCard [data-act=menu]').first()
+          if(await more.isVisible()){
+            await more.click()
+            const del=usageDlg.locator('.uiMenu:popover-open').getByRole('menuitem',{name:/删除账号/})
+            if(await del.isVisible()){
+              await del.click()
+              await button(sheet(page),'删除账号').click()
+              await sheet(page).waitFor({state:'hidden'})
+            }
           }
         }
       }catch{}
@@ -4351,12 +4371,10 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     createdNames.push('研发主网关')
 
     await usageDlg.locator('.ucExhausted').waitFor()
-    await usageDlg.getByText('Team Pro').waitFor()
-    await usageDlg.getByText('4.2 USD').waitFor()
     await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).getByText('额度耗尽').waitFor()
     assert.ok(usageHits.some(h=>h.url.startsWith('/v1/usage')&&h.auth==='Bearer sk-sub2api-ok'))
 
-    // 2. Add second account with invalid key to verify auth-failure card + critical alert sorting.
+    // 2. Add second account with invalid key to verify auth-failure card + inline recovery action.
     await button(usageDlg,'添加账号').first().click()
     await sheet(page).waitFor()
     await pick(page,sheet(page),'选择平台','sub2api')
@@ -4368,26 +4386,115 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     createdNames.push('备用网关')
 
     await usageDlg.locator('.ucCard',{hasText:'备用网关'}).getByText('凭据失效').waitFor()
+    await usageDlg.locator('.ucCard',{hasText:'备用网关'}).getByRole('button',{name:'更新凭据'}).waitFor()
 
-    // Overview screenshot (Light 1440x900)
+    // D-75 fixed panel size + single-screen + fixed single-strip card + trailing circular rings + progressive disclosure guarantee.
+    await page.mouse.move(10,10)
+    await page.waitForTimeout(480)
+    const overviewBox=await usageDlg.boundingBox()
+    assert.deepEqual([Math.round(overviewBox.width),Math.round(overviewBox.height)],panelSize,'panel size must not change with its content')
+    const singleScreenFit=await usageDlg.evaluate(d=>{
+      const b=d.querySelector('.ucBody')
+      const cards=[...d.querySelectorAll('.ucCard')]
+      const rects=cards.map(c=>c.getBoundingClientRect())
+      const mainCard=cards[0]
+      const barRect=mainCard.querySelector('.ucPrimaryMeter').getBoundingClientRect()
+      const ringsRect=mainCard.querySelector('.ucRings').getBoundingClientRect()
+      return {
+        tabs:d.querySelectorAll('[role=tablist]').length,
+        defaultToolbar:d.querySelectorAll('.ucToolbar').length,
+        cardCount:cards.length,
+        equalFixedHeight:rects.length===2&&Math.round(rects[0].height)===88&&Math.round(rects[1].height)===88,
+        equalWidth:rects.length===2&&Math.abs(rects[0].width-rects[1].width)<1,
+        singleBarOnMain:mainCard.querySelectorAll('[role=progressbar]').length,
+        ringCountOnMain:mainCard.querySelectorAll('.ucRings .ucRing').length,
+        ringsTrailAfterBar:ringsRect.left>=barRect.right-2&&Math.abs((ringsRect.top+ringsRect.height/2)-(barRect.top+barRect.height/2))<12,
+        restSubHidden:getComputedStyle(mainCard.querySelector('.ucWinSub')).opacity==='0',
+        restToolsHidden:getComputedStyle(mainCard.querySelector('.ucCardHoverTools')).opacity==='0',
+        fitsOneScreen:b.scrollHeight<=b.clientHeight+2
+      }
+    })
+    assert.deepEqual(singleScreenFit,{
+      tabs:0,
+      defaultToolbar:0,
+      cardCount:2,
+      equalFixedHeight:true,
+      equalWidth:true,
+      singleBarOnMain:1,
+      ringCountOnMain:4,
+      ringsTrailAfterBar:true,
+      restSubHidden:true,
+      restToolsHidden:true,
+      fitsOneScreen:true
+    })
+
+    // Overview screenshot (Light 1440x900: calm resting state with non-essential details tucked away)
     await shot(page,'usage-overview')
 
-    // Verify search & platform filter work.
+    // Hover card -> reveals secondary reset countdown & card action tools smoothly in place ("鼠标悬停展示非关键信息").
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).hover()
+    await page.waitForTimeout(220)
+    const hoverReveal=await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).evaluate(c=>({
+      subShown:Number(getComputedStyle(c.querySelector('.ucWinSub')).opacity)>0.9,
+      toolsShown:Number(getComputedStyle(c.querySelector('.ucCardHoverTools')).opacity)>0.9
+    }))
+    assert.deepEqual(hoverReveal,{subShown:true,toolsShown:true})
+    await shot(page,'usage-hover')
+
+    // Click card -> pops open full quota detail popover ("查看详情点击一下弹出来完整的额度"); Escape closes detail without closing Settings.
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).locator('.ucCardTrigger').click()
+    const detailPop=usageDlg.locator('.ucDetail:popover-open')
+    await detailPop.waitFor()
+    await detailPop.getByText('Team Pro').waitFor()
+    await detailPop.getByText('4.2 USD').waitFor()
+    assert.equal(await detailPop.locator('.ucDetailWin').count(),4)
+    await page.waitForTimeout(460)
+    await shot(page,'usage-detail')
+    await page.keyboard.press('Escape')
+    await detailPop.waitFor({state:'hidden'})
+    assert.equal(await usageDlg.isVisible(),true,'Esc on detail popover must leave Settings and the usage panel open')
+    assert.equal(await usageDlg.evaluate(d=>d.querySelector('.ucCard .ucCardTrigger')===document.activeElement),true)
+
+    // Exhausted ribbon locates card and opens its full quota detail popover.
+    await usageDlg.locator('.ucExhaustedLead').first().click()
+    await detailPop.waitFor()
+    await usageDlg.locator('.ucCard.flash').waitFor()
+    await detailPop.getByRole('button',{name:'关闭额度详情'}).click()
+    await detailPop.waitFor({state:'hidden'})
+    // Clicking elsewhere in Settings (outside the panel) folds the detail popover but keeps Settings open.
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).locator('.ucCardTrigger').click()
+    await detailPop.waitFor()
+    const navBox=await page.locator('#settingsPage .spSidebar').boundingBox()
+    await page.mouse.click(navBox.x+navBox.width/2,navBox.y+navBox.height-12)
+    await detailPop.waitFor({state:'hidden'})
+    assert.equal(await usageDlg.isVisible(),true)
+
+    // On-demand search & platform filter works cleanly and tucks back away.
+    const filterToggle=usageDlg.locator('[data-act=filter]')
+    await filterToggle.click()
+    await usageDlg.locator('.ucToolbar').waitFor()
     await usageDlg.getByRole('searchbox').fill('备用')
     assert.equal(await usageDlg.locator('.ucCard').count(),1)
     await usageDlg.getByRole('searchbox').fill('没有这个账号')
     await button(usageDlg,'清除筛选').click()
     assert.deepEqual(await usageDlg.evaluate(d=>['.ucToolbar','.ucExhausted','.ucCard'].map(q=>d.querySelectorAll(q).length)),[1,1,2])
 
-    // Reading one account again keeps the list where it was and the keyboard on the same button.
-    await checkGeometry(page,702,587)
+    // Reading one account again keeps the list where it was and the keyboard on the same button, without expanding card height.
+    await page.setViewportSize({width:620,height:300})
     const spare=usageDlg.locator('.ucCard',{hasText:'备用网关'}),again=spare.locator('[data-act=refresh]')
     await again.scrollIntoViewIfNeeded()
-    const scrolled=await usageDlg.locator('.ucBody').evaluate(b=>b.scrollTop)
+    const scrollHost=usageDlg.locator('.ucBody')
+    const scrolled=await scrollHost.evaluate(b=>b.scrollTop)
     assert.ok(scrolled>0)
     await again.click()
     await spare.getByText('15 秒内只查询一次').waitFor()
-    assert.equal(await usageDlg.locator('.ucBody').evaluate(b=>b.scrollTop),scrolled)
+    assert.equal(await spare.evaluate(c=>Math.round(c.getBoundingClientRect().height)),88)
+    assert.equal(await scrollHost.evaluate(b=>b.scrollTop),scrolled)
+    assert.equal(await again.evaluate(b=>b===document.activeElement),true)
+    // The cooldown notice is brief: the card's own reason returns in the same strip and the keyboard stays put.
+    await spare.getByText('15 秒内只查询一次').waitFor({state:'detached',timeout:10000})
+    await spare.getByText('凭据已失效').waitFor()
+    assert.equal(await spare.evaluate(c=>Math.round(c.getBoundingClientRect().height)),88)
     assert.equal(await again.evaluate(b=>b===document.activeElement),true)
     // Typing survives the progress redraws of a full refresh.
     const search=usageDlg.getByRole('searchbox')
@@ -4396,33 +4503,28 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await search.focus()
     await page.waitForFunction(()=>!document.querySelector('.ucSpinning'))
     assert.deepEqual(await search.evaluate(e=>[e.value,e===document.activeElement]),['Dev',true])
-    await search.fill('')
+    await filterToggle.click()
+    assert.equal(await usageDlg.locator('.ucToolbar').count(),0)
     await checkGeometry(page,1440,900)
 
-    // Alerts tab: critical alerts appear before warnings; "查看账号" jumps back to overview.
-    await usageDlg.getByRole('tab',{name:/提醒/}).click()
-    await usageDlg.locator('.ucAlertCard.sev-critical').first().waitFor()
-    await shot(page,'usage-alerts')
-    await usageDlg.locator('.ucAlertCard').first().getByRole('button',{name:'查看账号'}).click()
-    await usageDlg.locator('.ucCard.flash').waitFor()
+    // Card management menu screenshot + refused change banner outlives reload.
+    const menuPreview=await cardMenu('研发主网关')
+    await page.waitForTimeout(180)
+    await shot(page,'usage-menu')
+    await page.keyboard.press('Escape')
+    await menuPreview.waitFor({state:'hidden'})
 
-    // Accounts tab + edit sheet screenshot + metadata-only edit preserves cached reading.
-    await usageDlg.getByRole('tab',{name:/账号/}).click()
-    await usageDlg.locator('.ucAcctRow').first().waitFor()
-    await shot(page,'usage-accounts')
-
-    // A refused change says so, and the message outlives the reload that follows it.
     const refuse=(status,code)=>page.route('**/api/usage',route=>/"operation":"save"/.test(route.request().postData())
       ?route.fulfill({status,contentType:'application/json',body:JSON.stringify({code,message:code})}):route.continue())
     await refuse(409,'conflict')
-    const spareRow=usageDlg.locator('.ucAcctRow',{hasText:'备用网关'})
-    await spareRow.getByRole('button',{name:'暂停'}).click()
+    const spareMenu=await cardMenu('备用网关')
+    await spareMenu.getByRole('menuitem',{name:'暂停查询'}).click()
     await usageDlg.locator('.ucProblem').getByText('账号刚刚在别处改过').waitFor()
-    await spareRow.locator('[data-act=toggle]:enabled').waitFor()
+    await usageDlg.locator('.ucCard',{hasText:'备用网关'}).locator('[data-act=menu]:enabled').waitFor()
     assert.equal(await usageDlg.locator('.ucProblem').count(),1)
     await button(usageDlg,'关闭提示').click()
-    // A failed save empties the credential field. Saving again must not quietly keep the old credential.
-    await spareRow.getByRole('button',{name:'编辑'}).click()
+    // Inline recovery button opens edit sheet; a failed save empties the credential field and requires re-typing.
+    await usageDlg.locator('.ucCard',{hasText:'备用网关'}).getByRole('button',{name:'更新凭据'}).click()
     await sheet(page).getByLabel('API Key').fill('sk-sub2api-new')
     await button(sheet(page),'保存更改').click()
     await sheet(page).getByText('凭据输入框已清空').waitFor()
@@ -4434,7 +4536,8 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await button(sheet(page),'保存更改').click()
     await sheet(page).waitFor({state:'hidden'})
 
-    await usageDlg.locator('.ucAcctRow',{hasText:'研发主网关'}).getByRole('button',{name:'编辑'}).click()
+    const mainMenu=await cardMenu('研发主网关')
+    await mainMenu.getByRole('menuitem',{name:'编辑账号…'}).click()
     await sheet(page).waitFor()
     await shot(page,'usage-edit')
     // Verify edit modal fits 702x587 compact desktop with pinned footer buttons fully visible.
@@ -4446,51 +4549,132 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await sheet(page).getByLabel('账号别名').fill('研发主网关 · 杭州')
     await button(sheet(page),'保存更改').click()
     await sheet(page).waitFor({state:'hidden'})
-    await usageDlg.getByRole('tab',{name:/总览/}).click()
-    // Cached reading must survive metadata-only rename.
-    await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).getByText('4.2 USD').waitFor()
+    // Cached reading must survive metadata-only rename (primary strip + clicking trailing ring opens full detail popover).
+    const renamedCard=usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'})
+    await renamedCard.getByText('5h 频控').waitFor()
+    await renamedCard.locator('.ucRing').first().click()
+    await detailPop.getByText('4.2 USD').waitFor()
+    await page.keyboard.press('Escape')
+    await detailPop.waitFor({state:'hidden'})
+    await page.evaluate(()=>document.activeElement?.blur?.())
 
-    // Dark mode screenshot (月夜青墨) — wait for theme color transitions to settle cleanly.
-    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
-    await page.locator('#themeDark').evaluate(el=>el.click())
+    // Dark mode screenshot (月夜青墨) via Settings 外观与布局 tab!
+    await page.locator('#settingsTab-appearance').click()
+    await page.locator('#themeDark').click()
     await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
+    await page.locator('#settingsTab-usage').click()
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).waitFor()
     await page.waitForTimeout(220)
     await shot(page,'usage-dark')
-    await page.locator('#themeLight').evaluate(el=>el.click())
+    await page.locator('#settingsTab-appearance').click()
+    await page.locator('#themeLight').click()
     await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('dark'))
+    await page.locator('#settingsTab-usage').click()
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).waitFor()
     await page.waitForTimeout(220)
 
     // Compact 702x587 and narrow 390x844 responsive screenshots
     await checkGeometry(page,702,587)
-    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
+    await scrollHost.evaluate(el=>{el.scrollTop=0})
     await shot(page,'usage-702')
     await page.setViewportSize({width:390,height:844})
     await page.waitForTimeout(180)
-    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
-    // Verify close button remains pinned on row 1 alongside the modal title at 390px.
-    const [titleBox,closeBox]=await Promise.all([
-      usageDlg.locator('#usageCentreTitle').boundingBox(),
-      usageDlg.locator('.ucCloseBtn').boundingBox()
-    ])
-    assert.ok(titleBox&&closeBox&&Math.abs(closeBox.y-titleBox.y)<24,'close button must stay on row 1 at 390px')
+    await scrollHost.evaluate(el=>{el.scrollTop=0})
+    // Verify narrow sidebar collapses cleanly above embedded Usage at 390px.
+    assert.equal(await page.locator('#settingsPage .spMobileNavBtn').isVisible(),true)
     await shot(page,'usage-390')
     await checkGeometry(page,1440,900)
 
-    // Backdrop click closes Usage modal and restores focus; left-rail icon shows compact highest-severity status dot + accessible counts.
-    await clickBackdrop(page,usageDlg)
+    // Back button closes Settings and restores focus; left-rail icon shows compact highest-severity status dot + accessible counts.
+    await page.locator('#settingsBack').click()
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
     await page.locator('#usageExhaustedBadge').waitFor({state:'visible'})
     assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
     assert.match(await usageBtn.getAttribute('aria-label')||'',/1 项耗尽.*4 条提醒/)
     await shot(page,'usage-rail')
 
-    // Esc closes Usage modal and restores focus to #openUsage.
+    // Esc closes full-screen Settings and restores focus to #openUsage.
     await usageBtn.click()
     await usageDlg.waitFor()
     await page.keyboard.press('Escape')
-    await usageDlg.waitFor({state:'hidden'})
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
     assert.equal(await page.evaluate(()=>document.activeElement?.id),'openUsage')
 
-    // Explicit sub2api linking from Model Providers (S-64): add custom loopback route with key, link, fetch, unlink & clean up!
+    // Many-cards overflow test (D-75): the panel keeps its size while overflowing cards automatically show vertical wheel scroll.
+    await page.route('**/api/usage',async route=>{
+      if(!/"operation":"state"/.test(route.request().postData()||''))return route.continue()
+      const resp=await route.fetch()
+      const snap=await resp.json()
+      const extras=[
+        ['codex','Codex 主力','Pro',76,[['5h 频控',76],['每周额度',88]]],
+        ['claude','Claude 研发','Max 5x',42,[['5h 窗口',42],['7d 总额',69],['Sonnet',81]]],
+        ['deepseek','DeepSeek 推理','',85,[['API 池',85]],[['可用余额',64.8,'CNY']]],
+        ['kimi','Kimi Code','',18,[['月度配额',18],['并发窗口',90]]],
+        ['bigmodel','智谱清言','GLM Coding',63,[['编码包',63],['通用包',91]]],
+        ['zai','z.ai 国际','Team',54,[['月度额度',54]]],
+        ['opencode-go','OpenCode Go','Plus',31,[['快速请求',31],['慢速池',95]]],
+        ['antigravity','Antigravity','Ultra',92,[['AI Credits',92],['Flash 池',98]]]
+      ].map(([provider,name,plan,pct,wins,bals],idx)=>({
+        account:{
+          id:`syn-${idx}`,
+          name,
+          provider,
+          enabled:true,
+          alerts:{warningPercent:20,criticalPercent:5,balanceWarning:5}
+        },
+        status:'ok',
+        updatedAt:snap.now,
+        stale:false,
+        reading:{
+          plan:plan||null,
+          windows:wins.map(([label,rem],wi)=>({id:`w-${wi}`,label,remainingPercent:rem,used:100-rem,limit:100,unit:'%'})),
+          balances:(bals||[]).map(([label,remaining,currency])=>({label,remaining,currency}))
+        }
+      }))
+      snap.accounts=[...(snap.accounts||[]),...extras]
+      await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(snap)})
+    })
+    // A shorter window: ten cards fit the Settings canvas at 900px.
+    await page.setViewportSize({width:1440,height:520})
+    await usageBtn.click()
+    await usageDlg.waitFor()
+    await usageDlg.locator('.ucCard',{hasText:'Antigravity'}).waitFor()
+    await page.waitForTimeout(480)
+    const overflowMetrics=await usageDlg.evaluate(d=>{
+      const r=d.getBoundingClientRect()
+      const b=d.querySelector('.ucBody')
+      const healthyCard=[...d.querySelectorAll('.ucCard')].find(c=>c.textContent.includes('Antigravity'))
+      return {
+        width:Math.round(r.width),
+        height:Math.round(r.height),
+        cards:d.querySelectorAll('.ucCard').length,
+        healthyHasNoStatusPill:healthyCard?.querySelectorAll('.ucStatus').length===0,
+        overflows:b.scrollHeight>b.clientHeight+80
+      }
+    })
+    assert.deepEqual({...overflowMetrics,width:undefined,height:undefined},{width:undefined,height:undefined,cards:10,healthyHasNoStatusPill:true,overflows:true})
+    const dlgCenter=await usageDlg.boundingBox()
+    await page.mouse.move(dlgCenter.x+dlgCenter.width/2,dlgCenter.y+dlgCenter.height*0.65)
+    await page.mouse.wheel(0,170)
+    await page.mouse.move(10,10)
+    await page.waitForFunction(()=>{
+      const b=document.querySelector('#settingsPage .usageCentre.embedded .ucBody')
+      return b&&b.scrollTop>=120
+    })
+    await page.waitForTimeout(180)
+    const afterWheel=await usageDlg.evaluate(d=>{
+      const r=d.getBoundingClientRect()
+      const h=d.querySelector('header').getBoundingClientRect()
+      return {width:Math.round(r.width),height:Math.round(r.height),headerPinned:Math.abs(h.top-r.top)<=2}
+    })
+    assert.deepEqual(afterWheel,{width:overflowMetrics.width,height:overflowMetrics.height,headerPinned:true})
+    await shot(page,'usage-scroll')
+    await page.keyboard.press('Escape')
+    await usageDlg.waitFor({state:'hidden'})
+    await page.setViewportSize({width:1440,height:900})
+    await page.unroute('**/api/usage')
+
+    // Explicit sub2api linking from Model Providers on the single screen (S-64): add custom loopback route, link inline, fetch, unlink & clean up!
     await desk.locator('#model').click()
     await button(models(page),'添加模型提供方').or(button(models(page),'管理模型提供方')).click()
     const mc=centre(page)
@@ -4501,36 +4685,38 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await sheet(page).getByLabel('密钥').fill('sk-linked-gw')
     await button(sheet(page),'添加').click()
     await mc.getByRole('heading',{name:'自建回环网关'}).waitFor()
-    await button(mc,'关闭模型提供方').click()
-    await mc.waitFor({state:'hidden'})
-
-    await usageBtn.click()
+    await page.locator('#settingsTab-usage').click()
     await usageDlg.waitFor()
-    await usageDlg.getByRole('tab',{name:/账号/}).click()
-    const routeRow=usageDlg.locator('.ucAcctRow',{hasText:'自建回环网关'})
+    const routeRow=usageDlg.locator('.ucRouteRow',{hasText:'自建回环网关'})
     await routeRow.waitFor()
+    await page.waitForTimeout(480)
+    await shot(page,'usage-routes')
     await button(routeRow,'标记为 sub2api').click()
-    await usageDlg.getByRole('tab',{name:/总览/}).click()
-    await usageDlg.locator('.ucCard',{hasText:'自建回环网关'}).getByText('28.5 USD').waitFor()
+    const linkedCard=usageDlg.locator('.ucCard',{hasText:'自建回环网关'})
+    await linkedCard.getByText('剩余 82%').waitFor()
+    assert.equal(await linkedCard.locator('.ucRings .ucRing').count(),2)
+    await linkedCard.locator('.ucCardTrigger').click()
+    await detailPop.getByText('28.5 USD').waitFor()
+    await page.keyboard.press('Escape')
+    await detailPop.waitFor({state:'hidden'})
 
-    // Unlink route and remove both manual accounts (cleaning macOS Keychain items cleanly!).
-    await usageDlg.getByRole('tab',{name:/账号/}).click()
-    await usageDlg.locator('.ucAcctRow',{hasText:'自建回环网关'}).getByRole('button',{name:'取消标记'}).click()
+    // Unlink route and remove both manual accounts via card menu (cleaning macOS Keychain items cleanly!).
+    const linkedMenu=await cardMenu('自建回环网关')
+    await linkedMenu.getByRole('menuitem',{name:'取消标记…'}).click()
     await button(sheet(page),'取消标记').click()
     await sheet(page).waitFor({state:'hidden'})
 
     for(const label of ['研发主网关 · 杭州','备用网关']){
-      await usageDlg.locator('.ucAcctRow',{hasText:label}).getByRole('button',{name:'删除'}).click()
+      const m=await cardMenu(label)
+      await m.getByRole('menuitem',{name:'删除账号…'}).click()
       await button(sheet(page),'删除账号').click()
       await sheet(page).waitFor({state:'hidden'})
     }
     createdNames.length=0
-    await usageDlg.getByRole('tab',{name:/总览/}).click()
     await usageDlg.getByText('还没有配置用量账号').waitFor()
 
     // Remove the temporary loopback Model Provider so its Keychain entry is cleared too.
     await button(usageDlg,'打开模型提供方').click()
-    await usageDlg.waitFor({state:'hidden'})
     await mc.waitFor()
     await mc.getByRole('heading',{name:'自建回环网关'}).waitFor()
     await mc.locator('.mcModel',{hasText:'mock-model'}).waitFor()
@@ -4538,10 +4724,11 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await page.getByRole('menuitem',{name:'移除提供方…'}).click()
     await button(sheet(page),'移除').click()
     await sheet(page).waitFor({state:'hidden'})
-    await button(mc,'关闭模型提供方').click()
-    await mc.waitFor({state:'hidden'})
+    await page.locator('#settingsBack').click()
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
   } else {
-    await clickBackdrop(page,usageDlg)
+    await page.locator('#settingsBack').click()
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
   }
 
   // Disabling workbench hides #openUsage and revokes Usage access (S-65).
@@ -4552,4 +4739,141 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   await page.locator('#openUsage').waitFor({state:'hidden'})
   assert.deepEqual([errors,outside],[[],[]])
   void desk
+})
+
+test('D-67 / Cindy-style full-screen Settings: search, new preferences, send shortcut, apps entry, terminal & about',
+  {skip:!chrome,timeout:120000},async t=>{
+  const {launch,down,errors,outside}=await entry(t)
+  const page=await launch()
+  const desk=await openApp(page)
+  await checkGeometry(page,1280,800)
+
+  // Left-rail 24 solar term name (#almanac) is visible by default.
+  await page.locator('#almanac').waitFor({state:'visible'})
+
+  // Open via global shortcut Cmd+, / Ctrl+, and keep live workbench draft untouched.
+  const input=desk.locator('#input')
+  await input.fill('设置验证草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  await page.locator('#openSettings').focus()
+  await page.keyboard.press(process.platform==='darwin'?'Meta+,':'Control+,')
+  const sp=page.locator('#settingsPage')
+  await sp.waitFor()
+  await shot(page,'settings-general-light')
+
+  // Verify 9 reorganized navigation tabs and zero native form controls inside Settings.
+  assert.equal(await sp.locator('.spNavItem[role=tab]').count(),9)
+  assert.equal(await sp.evaluate(root=>[...root.querySelectorAll('select,input')]
+    .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length),0)
+
+  // Global search box: filter, keyboard select & jump-to-setting highlight.
+  const search=sp.locator('#settingsSearch')
+  await search.fill('节气')
+  await sp.locator('#settingsSearchResults .spSearchItem').first().waitFor()
+  await search.press('Enter')
+  assert.equal(await sp.locator('#settingsTab-appearance').getAttribute('aria-selected'),'true')
+  await sp.locator('[data-setting-id="show-landscape"]').waitFor()
+  await shot(page,'settings-appearance-light')
+
+  // Toggle theme to system & dark, toggle solar landscape off/on, toggle chat width to wide.
+  await page.emulateMedia({colorScheme:'dark'})
+  await sp.locator('#themeSystem').click()
+  await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
+  await shot(page,'settings-appearance-dark')
+  await page.emulateMedia({colorScheme:'light'})
+  await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('dark'))
+  await sp.locator('#themeLight').click()
+
+  await sp.locator('#showLandscape').uncheck()
+  await page.waitForFunction(()=>document.getElementById('layout').classList.contains('noLandscape'))
+  await sp.locator('#showLandscape').check()
+  await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('noLandscape'))
+
+  // Toggle left-rail 24 solar term name off: hides #almanac and disables solar dial entry while keeping landscape visible.
+  assert.equal(await sp.locator('#showSolarTermName').isChecked(),true)
+  assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),false)
+  await sp.locator('#showSolarTermName').uncheck()
+  await page.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+  assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),true)
+  assert.equal(await page.evaluate(()=>document.getElementById('layout').classList.contains('noLandscape')),false)
+  await sp.locator('#showSolarTermName').check()
+  await page.waitForFunction(()=>document.getElementById('almanac').hidden===false)
+  assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),false)
+  await sp.locator('#showSolarTermName').uncheck()
+  await page.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+
+  await sp.locator('#chatWidthControl').getByRole('button',{name:'宽屏'}).click()
+  await desk.locator('html[data-chat-width=wide]').waitFor()
+
+  // General tab: switch Send Shortcut to Mod+Enter, verify bare Enter inserts newline in workbench!
+  await sp.locator('#settingsTab-general').click()
+  await sp.locator('#sendShortcutControl button').nth(1).click()
+  await sp.locator('#railGroupingControl').getByRole('button',{name:'单列表'}).click()
+
+  // Shortcuts tab dynamically reflects Mod+Enter send shortcut.
+  await sp.locator('#settingsTab-shortcuts').click()
+  await sp.getByText('修改发送快捷键').waitFor()
+  assert.match(await sp.locator('.spContent').innerText(),/(⌘|Ctrl)\s*Enter/)
+  await shot(page,'settings-shortcuts')
+
+  // Terminal tab: adjust font size and read detected shells.
+  await sp.locator('#settingsTab-terminal').click()
+  await sp.locator('#terminalFontSizeControl').getByRole('button',{name:'15'}).click()
+  await sp.locator('.spTermSample').waitFor()
+  await shot(page,'settings-terminal')
+
+  // Apps management entry inside Settings lists installed Agent Workbench and opens detail modal cleanly above Settings.
+  await sp.locator('#settingsTab-apps').click()
+  await sp.locator('.spAppRow',{hasText:appName}).waitFor()
+  await shot(page,'settings-apps')
+  await sp.locator('.spAppRow',{hasText:appName}).getByRole('button',{name:'管理'+appName}).click()
+  await page.locator('#modal[open]').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('#modal').waitFor({state:'hidden'})
+
+  // About & Runtime tab shows live version and Host services.
+  await sp.locator('#settingsTab-about').click()
+  await sp.getByText('Longe Host').first().waitFor()
+  await sp.getByRole('heading',{name:'宿主服务'}).waitFor()
+  await shot(page,'settings-about')
+
+  // Narrow viewport collapses Settings sidebar cleanly.
+  await checkGeometry(page,390,760,sp)
+  assert.equal(await sp.locator('.spMobileNavBtn').isVisible(),true)
+  await shot(page,'settings-mobile-390')
+  await checkGeometry(page,1280,800)
+
+  // Exit Settings via Esc -> workbench draft preserved, #almanac hidden (dial unreachable), and bare Enter inserts newline under mod-enter mode!
+  await page.keyboard.press('Escape')
+  await sp.waitFor({state:'hidden'})
+  assert.equal(await page.locator('#almanac').isVisible(),false)
+  assert.equal(await page.locator('#seasonDial').evaluate(d=>d.open),false)
+  assert.equal(await input.inputValue(),'设置验证草稿')
+  await input.focus()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('第二行')
+  assert.equal(await input.inputValue(),'设置验证草稿\n第二行')
+
+  // Restart Host and verify D-67 preferences survived across loopback port change!
+  await page.close()
+  down()
+  const fresh=await launch()
+  const nextDesk=await openApp(fresh)
+  await nextDesk.locator('html[data-chat-width=wide]').waitFor()
+  await fresh.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+  assert.equal(await fresh.locator('#almanac').isVisible(),false)
+  await fresh.locator('#openSettings').click()
+  await fresh.locator('#settingsPage').waitFor()
+  assert.equal(await fresh.locator('#sendShortcutControl button').nth(1).getAttribute('aria-pressed'),'true')
+  await fresh.locator('#settingsTab-appearance').click()
+  assert.equal(await fresh.locator('#showSolarTermName').isChecked(),false)
+  assert.equal(await fresh.locator('#openSolarDialBtn').isDisabled(),true)
+  await fresh.locator('#settingsTab-terminal').click()
+  assert.equal(await fresh.locator('#terminalFontSizeControl').getByRole('button',{name:'15'}).getAttribute('aria-pressed'),'true')
+  await fresh.locator('#settingsTab-apps').click()
+  await fresh.locator('#settingsOpenLibrary').click()
+  await fresh.locator('#settingsPage').waitFor({state:'hidden'})
+  await fresh.locator('#library').waitFor()
+  assert.deepEqual([errors,outside],[[],[]])
 })

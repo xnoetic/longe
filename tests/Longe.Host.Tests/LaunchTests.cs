@@ -86,6 +86,7 @@ public sealed partial class CenterScenarios
         Assert.True(services.Retired("ai.longe.workbench@c808e2ba09c2c154482a771991c70cdc0702362c953b6bf488b086682031e5f3"));
         Assert.True(services.Retired("ai.longe.workbench@e5de1682d0c8b812999250c5421dc5888318077ea02a6d47ab87b622d16c70a3"));
         Assert.True(services.Retired("ai.longe.workbench@14e861fc6dffca384da86dec3b0903b81a3a7b6529e12100d40ac6a1b5d1d7da"));
+        Assert.True(services.Retired("ai.longe.workbench@4fade3a267c82673a4e1f3caf423d6929b62db2479a9e0fa0755fd6fdc7a8b4c"));
         Assert.False(services.Retired(VerifiedPackage.Inspect(current.Bundle,current.PublicKey).Owner));
     }
 
@@ -438,6 +439,40 @@ public sealed partial class CenterScenarios
         Assert.Equal("STALE",Assert.Throws<HostError>(()=>ui.Save(initial)).Code);
         Assert.Equal(saved,ui.Read());
         Assert.False(ui.Save(saved with {ShowTutorial=false}).ShowTutorial);
+    }
+
+    [Fact]
+    public void D67_ExtendedShellPreferencesPatchValidateAndLoadLegacyProfiles()
+    {
+        // Legacy profile containing only ShowTutorial + Revision loads cleanly with D-67 defaults.
+        File.WriteAllText(Path.Combine(home,"shell-preferences-v1.json"),"{\"showTutorial\":true,\"revision\":3}\n");
+        var ui=new ShellSettings(home);
+        var loaded=ui.Read();
+        Assert.Equal((true,3L,(string?)null,true,true,"standard","enter",13),
+            (loaded.ShowTutorial,loaded.Revision,loaded.ThemeMode,loaded.ShowLandscape,loaded.ShowSolarTermName,loaded.ChatWidth,loaded.SendShortcut,loaded.TerminalFontSize));
+
+        // Partial patches preserve untouched fields and bump revision.
+        var themed=ui.Apply(new ShellPreferencesPatch(loaded.Revision,ThemeMode:"system",ChatWidth:"wide",SendShortcut:"mod-enter",TerminalFontSize:15));
+        Assert.Equal((true,4L,"system",true,true,"wide","mod-enter",15),
+            (themed.ShowTutorial,themed.Revision,themed.ThemeMode,themed.ShowLandscape,themed.ShowSolarTermName,themed.ChatWidth,themed.SendShortcut,themed.TerminalFontSize));
+
+        var noLandscape=ui.Apply(new ShellPreferencesPatch(themed.Revision,ShowLandscape:false,ShowSolarTermName:false));
+        Assert.Equal((5L,"system",false,false,"wide","mod-enter",15),
+            (noLandscape.Revision,noLandscape.ThemeMode,noLandscape.ShowLandscape,noLandscape.ShowSolarTermName,noLandscape.ChatWidth,noLandscape.SendShortcut,noLandscape.TerminalFontSize));
+        Assert.Equal(noLandscape,new ShellSettings(home).Read());
+
+        // Stale revision and invalid field values are rejected without mutating saved state.
+        Assert.Equal("STALE",Assert.Throws<HostError>(()=>ui.Apply(new ShellPreferencesPatch(themed.Revision,ThemeMode:"dark"))).Code);
+        foreach (var bad in new[]
+        {
+            new ShellPreferencesPatch(noLandscape.Revision,ThemeMode:"sepia"),
+            new ShellPreferencesPatch(noLandscape.Revision,ChatWidth:"ultra"),
+            new ShellPreferencesPatch(noLandscape.Revision,SendShortcut:"ctrl"),
+            new ShellPreferencesPatch(noLandscape.Revision,TerminalFontSize:9),
+            new ShellPreferencesPatch(noLandscape.Revision,TerminalFontSize:24)
+        })
+            Assert.Equal("BAD_INPUT",Assert.Throws<HostError>(()=>ui.Apply(bad)).Code);
+        Assert.Equal(noLandscape,ui.Read());
     }
 
     [Fact]
