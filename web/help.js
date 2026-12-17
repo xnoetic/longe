@@ -216,6 +216,7 @@ const detail = mountHelpDetail(reader,showTopic)
 const cover = mountHelpCover(reader,detail,search)
 const helpNotice = byId('helpNotice')
 let standaloneHelp = false
+let returnFocusEl = null
 function setHelpNotice(text = '') {
   if (!helpNotice) return
   helpNotice.textContent = text
@@ -227,7 +228,7 @@ byId('helpHome').onclick = () => {
   setHelpNotice()
   cover.show()
 }
-byId('openHelp').onclick = () => { byId('appSettings')?.hidePopover?.(); setHelpNotice(); cover.show() }
+if (byId('openHelp')) byId('openHelp').onclick = () => { returnFocusEl = byId('openHelp'); setHelpNotice(); cover.show() }
 byId('helpClose').onclick = () => reader.close()
 byId('helpDetach').onclick = () => {
   setHelpNotice()
@@ -242,8 +243,9 @@ byId('helpDetach').onclick = () => {
   }))
 }
 window.addEventListener('longe:open-help', event => {
-  const { topic = 'cover', gap: nextGap, standalone = false } = event.detail || {}
+  const { topic = 'cover', gap: nextGap, standalone = false, returnFocus = null } = event.detail || {}
   standaloneHelp = !!standalone
+  returnFocusEl = returnFocus
   reader.classList.toggle('detachedHelp', standaloneHelp)
   setHelpNotice()
   if (topic === 'cover') {
@@ -258,7 +260,7 @@ window.addEventListener('longe:open-help', event => {
     detail.open(topic, undefined, nextGap ?? undefined)
     return
   }
-  detail.open(topic, byId('openSettings'), nextGap ?? undefined)
+  detail.open(topic, returnFocus || byId('openSettings'), nextGap ?? undefined)
 })
 reader.onclose = () => {
   if (reader.open) return
@@ -266,10 +268,12 @@ reader.onclose = () => {
   clearSearch()
   toggleMenu(false)
   if (standaloneHelp) return
-  // The workspace can collapse the rail when the viewport narrows while reading.
-  const trigger = byId('openSettings')
-  const target = trigger.getClientRects().length ? trigger : byId('toggleNav')
-  target.focus({preventScroll:true})
+  // Restore focus to the trigger inside Settings (or fall back to #openSettings / #toggleNav).
+  const preferred = returnFocusEl && document.contains(returnFocusEl) && returnFocusEl.getClientRects().length ? returnFocusEl : null
+  returnFocusEl = null
+  const fallback = byId('openSettings')
+  const target = preferred || (fallback?.getClientRects().length ? fallback : byId('toggleNav'))
+  target?.focus({preventScroll:true})
 }
 
 // Offline exercise from docs/agent.md. Compare offsets from 10:00, never parse a local date.

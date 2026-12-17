@@ -14,7 +14,7 @@ export function sessionCommand(e) {
 const visibleRows=5
 // D-27/D-28. Only opaque identities select a session or a project. This view
 // owns layout and navigation, never a draft, an authorization or a clipboard.
-export function sessionNavigation({button,node,icon,mark,select,keep}) {
+export function sessionNavigation({button,node,icon,mark,select,keep,onViewChange}) {
   const projects=byId('projects'),start=byId('newSession')
   const collapsed=new Set(),chosen=new Set()
   let owner,previous,previousRows,current,rows=[],tag=0,query='',multi=false,waiting,pressed,dragging=null
@@ -126,6 +126,8 @@ export function sessionNavigation({button,node,icon,mark,select,keep}) {
     if(k==='sorting'&&v!==view.sorting)order=v==='manual'?sorted(rows).map(r=>r.session):[]
     view[k]=v
     save()
+    render()
+    onViewChange?.({...view})
   }
   function sorted(list){
     const ranks=new Map(order.map((s,i)=>[s,i]))
@@ -555,6 +557,13 @@ export function sessionNavigation({button,node,icon,mark,select,keep}) {
     projectOrder=saved.projects
     syncOrder()
     render()
+    onViewChange?.({...view})
+  }
+  update.getView=()=>({...view})
+  update.setView=(k,v)=>{
+    if(!choices[k])return
+    choose(k,v)
+    toggleSelect(false)
   }
   // D-33. Open the search field from the keyboard, also from inside the signed page.
   update.find=()=>{if(!projects.hidden&&!heading.hidden){toggleSearch(true);search.select()}}

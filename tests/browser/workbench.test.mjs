@@ -25,7 +25,7 @@ const dialog=page=>page.locator('dialog.ownerSheet[open]')
 // D-35, D-40. The pickers beside the composer, the configuration centre, and the Host's own drop-down.
 const models=page=>page.locator('dialog.modelPicker[open]')
 const access=page=>page.locator('dialog.accessPicker[open]')
-const centre=page=>page.locator('dialog.modelCentre[open]')
+const centre=page=>page.locator('#settingsPage:not([hidden]) .modelCentre.embedded, dialog.modelCentre[open]')
 const sheet=page=>page.locator('dialog.uiDialog[open]').last()
 async function clickBackdrop(page,box){
   const rect=await box.boundingBox()
@@ -82,9 +82,10 @@ async function enableTutorial(page){
 }
 async function setTheme(page,toDark){
   await page.locator('#arrange').click()
-  await page.locator('#settings').waitFor()
+  await page.locator('#settingsPage').waitFor()
   await page.locator(toDark?'#themeDark':'#themeLight').click()
   await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 }
 async function openRightTab(page,kind){
   const panel=page.locator('#projectPanel')
@@ -217,7 +218,8 @@ async function loopbackModel(t){
       baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',recommended:true,contextWindow:131072,maxTokens:8192},...more]}))
     await button(sheet(page),'保存').click()
     await view.getByRole('switch',{name:'在选择器里显示 回环模型'}).waitFor()
-    await button(view,'关闭模型提供方').click()
+    if(await page.locator('#settingsBack').isVisible())await page.locator('#settingsBack').click()
+    else await button(view,'关闭模型提供方').click()
     await view.waitFor({state:'hidden'})
     await desk.locator('#model:enabled').waitFor()
   }}
@@ -813,6 +815,8 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.equal(await fresh.locator('#projects .projectHead').count(),2)
   assert.equal(state()[0].installation.receiptCount,1)
   await fresh.locator('#openSettings').click()
+  await fresh.locator('#settingsPage').waitFor()
+  await fresh.locator('#settingsTab-help').click()
   await fresh.locator('#openHelp').click()
   const reader=fresh.locator('#helpReader')
   assert.doesNotMatch(await reader.innerText(),/会议室|预订|练习/)
@@ -828,6 +832,8 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await fresh.keyboard.press('Escape')
   await fresh.keyboard.press('Escape')
   await reader.waitFor({state:'hidden'})
+  await fresh.keyboard.press('Escape')
+  await fresh.locator('#settingsPage').waitFor({state:'hidden'})
   await checkGeometry(fresh,390,844)
   await shot(fresh,'home-390')
   await fresh.locator('#toggleNav').press('Enter')
@@ -2876,9 +2882,7 @@ test('D-45 / permission can be changed anytime during active tasks and takes eff
   await desk.locator('#reason').filter({hasText:'grep'}).waitFor()
   assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午十点集合。\n')
   // Switch to real dark theme via Host Appearance & Layout before checking command review & dark popover.
-  await page.locator('#arrange').click()
-  await page.locator('#themeDark').click()
-  await page.locator('#arrange').click()
+  await setTheme(page,true)
   await desk.locator('#confirm').click()
   await owner.getByRole('heading',{name:'核对命令'}).waitFor()
   await button(owner,'完全访问并批准').waitFor()
@@ -3607,7 +3611,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   const desk=await openApp(page), view=centre(page)
   const natives=()=>page.evaluate(()=>[...document.querySelectorAll('select,input')]
     .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length)
-  const settled=()=>page.locator('dialog.modelCentre[open]:not([aria-busy])').waitFor()
+  const settled=()=>page.locator('#settingsPage:not([hidden]) .modelCentre.embedded:not([aria-busy]), dialog.modelCentre[open]:not([aria-busy])').waitFor()
 
   await checkGeometry(page,1024,768)
   // The centre opens from the empty picker. A local service needs no key, and its list is read at once.
@@ -3676,7 +3680,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   await shot(page,'route-390')
   await checkGeometry(page,1120,760,view)
   await shot(page,'route-1120')
-  await button(view,'关闭模型提供方').click()
+  await page.locator('#settingsBack').click()
   await view.waitFor({state:'hidden'})
 
   // S-37. Choosing is one click. The refused source is replaced, and the conversation says so.
@@ -4285,37 +4289,36 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   assert.equal(await page.locator('#usageExhaustedBadge').isVisible(),false)
   assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
 
-  // D-44. Model Providers lives inside bottom-left 设置 (#appSettings), not top-right 外观与布局 (#settings); both modals stay smaller than the main window.
+  // D-67. Full-screen Settings unifies 外观与布局, 模型提供方, 用量与额度, 终端, 快捷键, 应用管理, 帮助 & 运行状态与关于.
   await page.locator('#arrange').click()
-  await page.locator('#settings').waitFor()
-  assert.equal(await page.locator('#settings #modelSettings, #settings #navRange, #settings #sideRange').count(),0)
+  await page.locator('#settingsPage').waitFor()
+  assert.equal(await page.locator('#settingsTab-appearance').getAttribute('aria-selected'),'true')
+  assert.equal(await page.locator('#settings, #appSettings, #navRange, #sideRange').count(),0)
   await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
   await page.locator('#openSettings').click()
-  await page.locator('#appSettings').waitFor()
-  await page.locator('#modelSettings').click()
+  await page.locator('#settingsPage').waitFor()
+  await page.locator('#settingsTab-providers').click()
   await centre(page).waitFor()
-  const mcBox=await centre(page).boundingBox()
-  assert.ok(mcBox&&mcBox.x>=40&&mcBox.y>=40&&mcBox.width<=900&&mcBox.height<=640,`modelCentre must stay smaller than main page: ${JSON.stringify(mcBox)}`)
-  await button(centre(page),'关闭模型提供方').click()
-  await centre(page).waitFor({state:'hidden'})
+  const spBox=await page.locator('#settingsPage').boundingBox()
+  assert.ok(spBox&&spBox.x===0&&spBox.y===0&&spBox.width>=1438&&spBox.height>=898,`settingsPage must fill viewport: ${JSON.stringify(spBox)}`)
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 
-  // Open Usage modal: clean empty state with Model Providers cross-link and visibly smaller centered modal bounds.
-  const usageDlg=page.locator('dialog.usageCentre[open]')
+  // Open Usage directly in full-screen Settings: clean empty state with Model Providers tab switch.
+  const usageDlg=page.locator('#settingsPage:not([hidden]) .usageCentre.embedded')
   await usageBtn.click()
   await usageDlg.waitFor()
   await usageDlg.getByText('还没有配置用量账号').waitFor()
-  const usageBox=await usageDlg.boundingBox()
-  assert.ok(usageBox&&usageBox.x>=40&&usageBox.y>=40&&usageBox.width<=900&&usageBox.height<=640,`usageCentre must stay smaller than main page: ${JSON.stringify(usageBox)}`)
   await shot(page,'usage-empty')
 
-  // Cross-link to Model Providers works cleanly.
+  // Cross-link to Model Providers switches directly to providers tab inside Settings.
   await button(usageDlg,'打开模型提供方').click()
-  await usageDlg.waitFor({state:'hidden'})
   await centre(page).waitFor()
-  await button(centre(page),'关闭模型提供方').click()
-  await centre(page).waitFor({state:'hidden'})
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 
-  // Reopen Usage modal and inspect vault availability.
+  // Reopen Usage tab and inspect vault availability.
   await usageBtn.click()
   await usageDlg.waitFor()
   await usageDlg.getByText('还没有配置用量账号').waitFor()
@@ -4383,11 +4386,12 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await checkGeometry(page,702,587)
     const spare=usageDlg.locator('.ucCard',{hasText:'备用网关'}),again=spare.locator('[data-act=refresh]')
     await again.scrollIntoViewIfNeeded()
-    const scrolled=await usageDlg.locator('.ucBody').evaluate(b=>b.scrollTop)
+    const scrollHost=page.locator('#settingsPage .spMain')
+    const scrolled=await scrollHost.evaluate(b=>b.scrollTop)
     assert.ok(scrolled>0)
     await again.click()
     await spare.getByText('15 秒内只查询一次').waitFor()
-    assert.equal(await usageDlg.locator('.ucBody').evaluate(b=>b.scrollTop),scrolled)
+    assert.equal(await scrollHost.evaluate(b=>b.scrollTop),scrolled)
     assert.equal(await again.evaluate(b=>b===document.activeElement),true)
     // Typing survives the progress redraws of a full refresh.
     const search=usageDlg.getByRole('searchbox')
@@ -4450,44 +4454,46 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     // Cached reading must survive metadata-only rename.
     await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).getByText('4.2 USD').waitFor()
 
-    // Dark mode screenshot (月夜青墨) — wait for theme color transitions to settle cleanly.
-    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
-    await page.locator('#themeDark').evaluate(el=>el.click())
+    // Dark mode screenshot (月夜青墨) via Settings 外观与布局 tab!
+    await page.locator('#settingsTab-appearance').click()
+    await page.locator('#themeDark').click()
     await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
+    await page.locator('#settingsTab-usage').click()
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).waitFor()
     await page.waitForTimeout(220)
     await shot(page,'usage-dark')
-    await page.locator('#themeLight').evaluate(el=>el.click())
+    await page.locator('#settingsTab-appearance').click()
+    await page.locator('#themeLight').click()
     await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('dark'))
+    await page.locator('#settingsTab-usage').click()
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).waitFor()
     await page.waitForTimeout(220)
 
     // Compact 702x587 and narrow 390x844 responsive screenshots
     await checkGeometry(page,702,587)
-    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
+    await scrollHost.evaluate(el=>{el.scrollTop=0})
     await shot(page,'usage-702')
     await page.setViewportSize({width:390,height:844})
     await page.waitForTimeout(180)
-    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
-    // Verify close button remains pinned on row 1 alongside the modal title at 390px.
-    const [titleBox,closeBox]=await Promise.all([
-      usageDlg.locator('#usageCentreTitle').boundingBox(),
-      usageDlg.locator('.ucCloseBtn').boundingBox()
-    ])
-    assert.ok(titleBox&&closeBox&&Math.abs(closeBox.y-titleBox.y)<24,'close button must stay on row 1 at 390px')
+    await scrollHost.evaluate(el=>{el.scrollTop=0})
+    // Verify narrow sidebar collapses cleanly above embedded Usage at 390px.
+    assert.equal(await page.locator('#settingsPage .spMobileNavBtn').isVisible(),true)
     await shot(page,'usage-390')
     await checkGeometry(page,1440,900)
 
-    // Backdrop click closes Usage modal and restores focus; left-rail icon shows compact highest-severity status dot + accessible counts.
-    await clickBackdrop(page,usageDlg)
+    // Back button closes Settings and restores focus; left-rail icon shows compact highest-severity status dot + accessible counts.
+    await page.locator('#settingsBack').click()
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
     await page.locator('#usageExhaustedBadge').waitFor({state:'visible'})
     assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
     assert.match(await usageBtn.getAttribute('aria-label')||'',/1 项耗尽.*4 条提醒/)
     await shot(page,'usage-rail')
 
-    // Esc closes Usage modal and restores focus to #openUsage.
+    // Esc closes full-screen Settings and restores focus to #openUsage.
     await usageBtn.click()
     await usageDlg.waitFor()
     await page.keyboard.press('Escape')
-    await usageDlg.waitFor({state:'hidden'})
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
     assert.equal(await page.evaluate(()=>document.activeElement?.id),'openUsage')
 
     // Explicit sub2api linking from Model Providers (S-64): add custom loopback route with key, link, fetch, unlink & clean up!
@@ -4501,10 +4507,7 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await sheet(page).getByLabel('密钥').fill('sk-linked-gw')
     await button(sheet(page),'添加').click()
     await mc.getByRole('heading',{name:'自建回环网关'}).waitFor()
-    await button(mc,'关闭模型提供方').click()
-    await mc.waitFor({state:'hidden'})
-
-    await usageBtn.click()
+    await page.locator('#settingsTab-usage').click()
     await usageDlg.waitFor()
     await usageDlg.getByRole('tab',{name:/账号/}).click()
     const routeRow=usageDlg.locator('.ucAcctRow',{hasText:'自建回环网关'})
@@ -4530,7 +4533,6 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
 
     // Remove the temporary loopback Model Provider so its Keychain entry is cleared too.
     await button(usageDlg,'打开模型提供方').click()
-    await usageDlg.waitFor({state:'hidden'})
     await mc.waitFor()
     await mc.getByRole('heading',{name:'自建回环网关'}).waitFor()
     await mc.locator('.mcModel',{hasText:'mock-model'}).waitFor()
@@ -4538,10 +4540,11 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await page.getByRole('menuitem',{name:'移除提供方…'}).click()
     await button(sheet(page),'移除').click()
     await sheet(page).waitFor({state:'hidden'})
-    await button(mc,'关闭模型提供方').click()
-    await mc.waitFor({state:'hidden'})
+    await page.locator('#settingsBack').click()
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
   } else {
-    await clickBackdrop(page,usageDlg)
+    await page.locator('#settingsBack').click()
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
   }
 
   // Disabling workbench hides #openUsage and revokes Usage access (S-65).
@@ -4552,4 +4555,141 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   await page.locator('#openUsage').waitFor({state:'hidden'})
   assert.deepEqual([errors,outside],[[],[]])
   void desk
+})
+
+test('D-67 / Cindy-style full-screen Settings: search, new preferences, send shortcut, apps entry, terminal & about',
+  {skip:!chrome,timeout:120000},async t=>{
+  const {launch,down,errors,outside}=await entry(t)
+  const page=await launch()
+  const desk=await openApp(page)
+  await checkGeometry(page,1280,800)
+
+  // Left-rail 24 solar term name (#almanac) is visible by default.
+  await page.locator('#almanac').waitFor({state:'visible'})
+
+  // Open via global shortcut Cmd+, / Ctrl+, and keep live workbench draft untouched.
+  const input=desk.locator('#input')
+  await input.fill('设置验证草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  await page.locator('#openSettings').focus()
+  await page.keyboard.press(process.platform==='darwin'?'Meta+,':'Control+,')
+  const sp=page.locator('#settingsPage')
+  await sp.waitFor()
+  await shot(page,'settings-general-light')
+
+  // Verify 9 reorganized navigation tabs and zero native form controls inside Settings.
+  assert.equal(await sp.locator('.spNavItem[role=tab]').count(),9)
+  assert.equal(await sp.evaluate(root=>[...root.querySelectorAll('select,input')]
+    .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length),0)
+
+  // Global search box: filter, keyboard select & jump-to-setting highlight.
+  const search=sp.locator('#settingsSearch')
+  await search.fill('节气')
+  await sp.locator('#settingsSearchResults .spSearchItem').first().waitFor()
+  await search.press('Enter')
+  assert.equal(await sp.locator('#settingsTab-appearance').getAttribute('aria-selected'),'true')
+  await sp.locator('[data-setting-id="show-landscape"]').waitFor()
+  await shot(page,'settings-appearance-light')
+
+  // Toggle theme to system & dark, toggle solar landscape off/on, toggle chat width to wide.
+  await page.emulateMedia({colorScheme:'dark'})
+  await sp.locator('#themeSystem').click()
+  await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
+  await shot(page,'settings-appearance-dark')
+  await page.emulateMedia({colorScheme:'light'})
+  await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('dark'))
+  await sp.locator('#themeLight').click()
+
+  await sp.locator('#showLandscape').uncheck()
+  await page.waitForFunction(()=>document.getElementById('layout').classList.contains('noLandscape'))
+  await sp.locator('#showLandscape').check()
+  await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('noLandscape'))
+
+  // Toggle left-rail 24 solar term name off: hides #almanac and disables solar dial entry while keeping landscape visible.
+  assert.equal(await sp.locator('#showSolarTermName').isChecked(),true)
+  assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),false)
+  await sp.locator('#showSolarTermName').uncheck()
+  await page.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+  assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),true)
+  assert.equal(await page.evaluate(()=>document.getElementById('layout').classList.contains('noLandscape')),false)
+  await sp.locator('#showSolarTermName').check()
+  await page.waitForFunction(()=>document.getElementById('almanac').hidden===false)
+  assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),false)
+  await sp.locator('#showSolarTermName').uncheck()
+  await page.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+
+  await sp.locator('#chatWidthControl').getByRole('button',{name:'宽屏'}).click()
+  await desk.locator('html[data-chat-width=wide]').waitFor()
+
+  // General tab: switch Send Shortcut to Mod+Enter, verify bare Enter inserts newline in workbench!
+  await sp.locator('#settingsTab-general').click()
+  await sp.locator('#sendShortcutControl button').nth(1).click()
+  await sp.locator('#railGroupingControl').getByRole('button',{name:'单列表'}).click()
+
+  // Shortcuts tab dynamically reflects Mod+Enter send shortcut.
+  await sp.locator('#settingsTab-shortcuts').click()
+  await sp.getByText('修改发送快捷键').waitFor()
+  assert.match(await sp.locator('.spContent').innerText(),/(⌘|Ctrl)\s*Enter/)
+  await shot(page,'settings-shortcuts')
+
+  // Terminal tab: adjust font size and read detected shells.
+  await sp.locator('#settingsTab-terminal').click()
+  await sp.locator('#terminalFontSizeControl').getByRole('button',{name:'15'}).click()
+  await sp.locator('.spTermSample').waitFor()
+  await shot(page,'settings-terminal')
+
+  // Apps management entry inside Settings lists installed Agent Workbench and opens detail modal cleanly above Settings.
+  await sp.locator('#settingsTab-apps').click()
+  await sp.locator('.spAppRow',{hasText:appName}).waitFor()
+  await shot(page,'settings-apps')
+  await sp.locator('.spAppRow',{hasText:appName}).getByRole('button',{name:'管理'+appName}).click()
+  await page.locator('#modal[open]').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('#modal').waitFor({state:'hidden'})
+
+  // About & Runtime tab shows live version and Host services.
+  await sp.locator('#settingsTab-about').click()
+  await sp.getByText('Longe Host').first().waitFor()
+  await sp.getByRole('heading',{name:'宿主服务'}).waitFor()
+  await shot(page,'settings-about')
+
+  // Narrow viewport collapses Settings sidebar cleanly.
+  await checkGeometry(page,390,760,sp)
+  assert.equal(await sp.locator('.spMobileNavBtn').isVisible(),true)
+  await shot(page,'settings-mobile-390')
+  await checkGeometry(page,1280,800)
+
+  // Exit Settings via Esc -> workbench draft preserved, #almanac hidden (dial unreachable), and bare Enter inserts newline under mod-enter mode!
+  await page.keyboard.press('Escape')
+  await sp.waitFor({state:'hidden'})
+  assert.equal(await page.locator('#almanac').isVisible(),false)
+  assert.equal(await page.locator('#seasonDial').evaluate(d=>d.open),false)
+  assert.equal(await input.inputValue(),'设置验证草稿')
+  await input.focus()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('第二行')
+  assert.equal(await input.inputValue(),'设置验证草稿\n第二行')
+
+  // Restart Host and verify D-67 preferences survived across loopback port change!
+  await page.close()
+  down()
+  const fresh=await launch()
+  const nextDesk=await openApp(fresh)
+  await nextDesk.locator('html[data-chat-width=wide]').waitFor()
+  await fresh.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+  assert.equal(await fresh.locator('#almanac').isVisible(),false)
+  await fresh.locator('#openSettings').click()
+  await fresh.locator('#settingsPage').waitFor()
+  assert.equal(await fresh.locator('#sendShortcutControl button').nth(1).getAttribute('aria-pressed'),'true')
+  await fresh.locator('#settingsTab-appearance').click()
+  assert.equal(await fresh.locator('#showSolarTermName').isChecked(),false)
+  assert.equal(await fresh.locator('#openSolarDialBtn').isDisabled(),true)
+  await fresh.locator('#settingsTab-terminal').click()
+  assert.equal(await fresh.locator('#terminalFontSizeControl').getByRole('button',{name:'15'}).getAttribute('aria-pressed'),'true')
+  await fresh.locator('#settingsTab-apps').click()
+  await fresh.locator('#settingsOpenLibrary').click()
+  await fresh.locator('#settingsPage').waitFor({state:'hidden'})
+  await fresh.locator('#library').waitFor()
+  assert.deepEqual([errors,outside],[[],[]])
 })

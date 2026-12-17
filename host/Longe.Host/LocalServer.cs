@@ -170,6 +170,8 @@ internal static class LocalServer
             ("/connection.js", "connection.js", "text/javascript; charset=utf-8"),
             ("/detached.js", "detached.js", "text/javascript; charset=utf-8"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
+            ("/settings.js", "settings.js", "text/javascript; charset=utf-8"),
+            ("/settings.css", "settings.css", "text/css; charset=utf-8"),
             ("/workspace.js", "workspace.js", "text/javascript; charset=utf-8"),
             ("/season.js", "season.js", "text/javascript; charset=utf-8"),
             ("/landscape.js", "landscape.js", "text/javascript; charset=utf-8"),
