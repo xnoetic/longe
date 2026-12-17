@@ -36,7 +36,7 @@
 | 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm 的三个类型（不含凭据描述） | M8 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 清单准入 | 曾迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，已按 [#111](https://github.com/xnoetic/longe/issues/111) 条件 3 删除。按 [D-51](../semantics/decisions.md) 不整体接入宿主：旧清单没有 name、api、data，能力名不许带 @，宿主另写封闭准入，只取纯逻辑：包 ID 规则（[VerifiedPackage](../host/Longe.Core/ArchivePackage.cs)，总长仍以 128 为限，旧规则是 214）和版本范围比较（[Version3、VersionRange](../host/Longe.Core/Admission.cs)）。旧测试和旧模型 Packages/Admission、Packages/SemVer 里适用于宿主格式的用例移进了宿主测试，之后两个工程、它们的原测试和这两个模型一并删除。ABI 判定 `RequireAbi`（`runtime/reuse/src/Longe.PluginPackages/PackageAdmission.Abi.cs`）和能力词表的 `http:<origin>` 规范化（`runtime/reuse/src/Longe.Evolution/CapabilityTypes.cs` 的 `CapabilityVocabulary.HttpCapabilityFor`、`TryParseHttpOrigin`、`SuggestHttpCapability`）M4 用不上，没有移，原样留在 git 历史里，可从迁入它们的提交 `8a66ad5` 取（此后到删除前没有改动）。源规范化留给以后凭证盲注入的代理绑定目的地时再取。Evolution 其余部件归入「不能」 |
 | 远征：Expedition.Definitions，Expedition.Logbook 的蓝图校验、内建模板、营地存储与奖章目录 | M8 远征 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。迁入的部分不读会话 |
-| 上面各批对应的旧 Lean 模型 43 个（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征）及 M1 LocalStorage 的 5 个，共 48 个，连同锚点与缺陷记录。清单准入与语义版本两个模型随 M4 批次删除 | M1、M7、M8 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考 |
+| 上面各批对应的旧 Lean 模型 43 个（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征）及 M1 LocalStorage 的 5 个，共 48 个，连同锚点。清单准入与语义版本两个模型随 M4 批次删除 | M1、M7、M8 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考。配套的缺陷记录没有搬，原件留在旧仓 |
 
 ### 还要搬
 

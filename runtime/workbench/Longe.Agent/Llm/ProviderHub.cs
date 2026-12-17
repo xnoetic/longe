@@ -507,7 +507,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         {
                             id=p.Route+"/"+m.Id,model=m.Id,m.Name,m.Description,contextWindow=m.ContextTokens,
                             maxTokens=m.MaxOutputTokens,input=m.InputModalities,reasoningEfforts=m.ReasoningEfforts,
-                            defaultReasoningEffort=m.DefaultReasoningEffort,m.Recommended,defaultEnabled=m.DefaultEnabled,
+                            defaultReasoningEffort=m.DefaultReasoningEffort,defaultEnabled=m.DefaultEnabled,
                             visible=p.IsVisible(m),disabled=p.DisabledModels.Contains(m.Id),
                             // Kept as an alias for older trusted pages; new pages use visible and disabled separately.
                             enabled=p.IsVisible(m)
@@ -753,7 +753,6 @@ internal sealed class ProviderHub : IAsyncDisposable
         node["inputModalities"]=new JsonArray(m.InputModalities.Select(x=>(JsonNode)x).ToArray());
         if (m.ReasoningEfforts.Count>0) node["reasoningEfforts"]=new JsonArray(m.ReasoningEfforts.Select(x=>(JsonNode)x).ToArray());
         if (m.DefaultReasoningEffort!=null) node["defaultReasoningEffort"]=m.DefaultReasoningEffort;
-        if (m.Recommended) node["recommended"]=true;
         if (!m.DefaultEnabled) node["defaultEnabled"]=false;
         return node;
     }

@@ -357,7 +357,6 @@ internal sealed class ProviderSettings
         return new ModelDescriptor(id,Number("contextWindow"),Number("maxTokens"),input,efforts)
         {
             Name=Text(m,"name",where) ?? id,Description=Text(m,"description",where),DefaultReasoningEffort=preferred,
-            Recommended=m.TryGetProperty("recommended",out var r) && r.ValueKind==JsonValueKind.True,
             DefaultEnabled=defaultEnabled
         };
     }

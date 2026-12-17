@@ -104,7 +104,7 @@ internal sealed class TestSession : IAsyncDisposable
     internal async ValueTask Restart(params IModel[] models)
     {
         await Desk.DisposeAsync();
-        Desk=models.Length==0 ? new AgentDesk(App,useBundledSkills:true) : new AgentDesk(App,models);
+        Desk=models.Length==0 ? new AgentDesk(App,useBundledSkills:true,useWorkspaceTools:true) : new AgentDesk(App,models);
     }
 
     public async ValueTask DisposeAsync()

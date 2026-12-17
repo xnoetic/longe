@@ -31,9 +31,9 @@ public sealed class ProjectToolsTests
     {
         internal readonly TestSession T;
         internal readonly string Folder;
-        internal Project(IModel model,bool bind=true)
+        internal Project(IModel model,bool bind=true,IEnumerable<SkillProfile>? catalog=null)
         {
-            T=new([new PracticeModel(),model]);
+            T=new([new PracticeModel(),model],catalog:catalog);
             Folder=Path.Combine(T.Root,"work");
             Directory.CreateDirectory(Path.Combine(Folder,"src"));
             File.WriteAllText(At("src/app.txt"),"一\n二\n三\n");
@@ -208,6 +208,37 @@ public sealed class ProjectToolsTests
         Assert.DoesNotContain("OUTSIDE",string.Concat(results));
         Assert.Contains("2\t二",results[3]);
         Assert.False(File.Exists(p.At("ran")));
+    }
+
+    // S-21, R-22. Inspect what the model sees, not the static schemas in the session snapshot.
+    [Theory]
+    [InlineData("plan")]
+    [InlineData("ask")]
+    [InlineData("acceptEdits")]
+    [InlineData("full")]
+    public async Task S21_EmptySkillCatalogKeepsProjectAndModeBoundaries(string mode)
+    {
+        var model=new Scripted(Say("好"));
+        await using var p=new Project(model,bind:false,catalog:[]);
+        Assert.Empty(p.T.Call("skills",new {}).GetProperty("skills").EnumerateArray());
+        p.Mode(mode);
+        await p.Do();
+        Assert.DoesNotContain(Assert.Single(model.Seen).Tools,ProjectTools.Known);
+        p.Bind();
+        await p.Do();
+        Assert.Equal(mode=="plan" ? ProjectTools.Readers : [..ProjectTools.Readers,..ProjectTools.Writers],
+            model.Seen[1].Tools.Where(ProjectTools.Known));
+    }
+
+    [Fact]
+    public async Task S21_AnAuthorizedProjectDoesNotGiveToolsToAChatOnlyModel()
+    {
+        var model=new Scripted(Say("好"))
+            {Profile=new("helper","纯对话","local",false,262144,2048,SupportsTools:false,Dialogue:true)};
+        await using var p=new Project(model,catalog:[]);
+        p.Mode("full");
+        Assert.Equal("completed",(await p.Do()).GetProperty("phase").GetString());
+        Assert.Empty(Assert.Single(model.Seen).Tools);
     }
 
     private static void SendWithSkill(Project p,string text)

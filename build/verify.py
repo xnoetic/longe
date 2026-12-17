@@ -505,7 +505,7 @@ def legacy_reuse():
     if evidence["pass"] is not True or evidence["wired"] is not False or not evidence["batches"]:
         raise ValueError("Incomplete legacy reuse evidence")
     if isolation.get("pass") is not True or isolation.get("references") or not isolation.get("hostProjects"):
-        raise ValueError("A host project reaches runtime/reuse")
+        raise ValueError("A project outside runtime/reuse reaches it")
     return {"sources": evidence["sources"], "passed": evidence["passed"],
             "hostIsolation": {key: isolation[key] for key in ("hostProjects", "filesVisited", "references")},
             "batches": {name: {project: row["passed"] for project, row in batch["tests"].items()}
