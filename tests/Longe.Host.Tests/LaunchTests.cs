@@ -329,6 +329,54 @@ public sealed partial class CenterScenarios
         }
     }
 
+    // D-41, D-59. A profile that has not moved its provider settings yet: copying the sessions into the fixed
+    // store must not change where the key of the bundled workbench is looked up. It stays in the partition
+    // that saved it, under the signature that saved it.
+    [Fact]
+    public async Task D59_SessionCopyDoesNotMoveWhereEarlierProviderKeysAreKept()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string olderIdentity="ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd";
+        var key=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(olderIdentity)));
+        var path=Path.Combine(home,"applications",key);
+        DevelopmentProfile.InitializeApp(path,new AppLabel(olderIdentity,"Agent 工作台"));
+        var store=Path.Combine(path,"sessions-v1");
+        await using (var desk=new AgentDesk(new DeskBinding(olderIdentity,store,1,new string('0',64),
+            ["sessions@1","agent@1","models@1"],"",(_,_)=>Task.CompletedTask)))
+        {
+            desk.Invoke("create",JsonSerializer.SerializeToElement(new{session=Guid.NewGuid().ToString("N")}),false);
+            desk.Invoke("provider",JsonSerializer.SerializeToElement(new{action="save",route="deepseek",profile=new{}}),true);
+        }
+        // Where the key was saved: the marker the old signature wrote next to its settings.
+        var connection=Path.Combine(store,"connection");
+        var marker=Path.Combine(connection,"provider-keys.json");
+        File.WriteAllText(marker,"[\"deepseek\"]");
+        File.SetUnixFileMode(marker,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+        File.SetLastWriteTimeUtc(Path.Combine(connection,"providers.json"),DateTime.UtcNow.AddHours(-1));
+        var services=new BuiltinServices(home);
+        await using (var runtime=new HostRuntime())
+        {
+            await runtime.StartAsync();
+            await using var center=new ApplicationCenter(home,runtime,services);
+            await center.StartAsync();
+            var bundled=Choose(center,Assert.Single(services.Included).Bundle);
+            await center.ApplyAsync(bundled);
+            var page=await center.OpenAsync(bundled.Key);
+            var routes=((JsonElement)await center.DecideAsync(Message(page,"providers") with
+                {Input=JsonSerializer.SerializeToElement(new{})})).GetProperty("providers");
+            Assert.Equal(["deepseek"],routes.EnumerateArray().Select(p=>p.GetProperty("route").GetString()!).ToArray());
+        }
+        Assert.True(Directory.Exists(Path.Combine(home,"workbench-sessions-v1")));
+        // ProviderHub.Place: SHA-256 of the camelCase JSON {identity, folder, provider}; macOS names /var as /private/var.
+        var folder=OperatingSystem.IsMacOS() && connection.StartsWith("/var/",StringComparison.Ordinal) ? "/private"+connection : connection;
+        var expected=Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new {Identity=olderIdentity,folder,provider="deepseek"},new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            {Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping})));
+        var places=JsonSerializer.Deserialize<Dictionary<string,string>>(
+            File.ReadAllText(Path.Combine(home,"model-providers-v1","provider-key-places.json")))!;
+        Assert.Equal(expected,places["deepseek"]);
+    }
+
     // D-59. Explicit LONGE_DEV_PORT wins (0 means ephemeral); otherwise only the default profile pins 17310.
     [Fact]
     public void D59_DefaultProfilePortResolutionDoesNotTouchUserProfile()

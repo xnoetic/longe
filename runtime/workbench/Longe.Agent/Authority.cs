@@ -16,6 +16,10 @@ public sealed partial class AgentDesk
         try
         {
             var descriptor=JsonSerializer.Deserialize<Editor>(Wire.Read(EditorFile,4096),Wire.Json);
+            // D-59. The bundled workbench keeps one store across development signatures. A choice made
+            // under an earlier signature is not carried: the editor starts absent and can be chosen again.
+            if (descriptor!=null && descriptor.Owner!=binding.Identity && binding.Owners?.Contains(descriptor.Owner)==true)
+                return new(binding.Identity,binding.EditorVersion,"absent","");
             if (descriptor?.Owner==binding.Identity && descriptor.Version==binding.EditorVersion &&
                 descriptor.State is "absent" or "disabled" or "enabled" && Wire.ValidId(descriptor.Revision))
                 return descriptor.State=="enabled" && descriptor.Generation!=binding.Generation ?

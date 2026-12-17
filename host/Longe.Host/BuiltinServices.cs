@@ -25,6 +25,7 @@ internal sealed class BuiltinServices : IApplicationServices
     private readonly VerifiedPackage? skillPackage;
     private readonly string effects;
     private readonly string providers;
+    private readonly string applications;
     private readonly string? workbench;
     private readonly string editor="";
     private readonly object storeGate=new();
@@ -38,6 +39,7 @@ internal sealed class BuiltinServices : IApplicationServices
     {
         effects=Path.Combine(home,"document-receipts-v1");
         providers=Path.Combine(home,"model-providers-v1");
+        applications=Path.Combine(home,"applications");
         try
         {
             var assembly=typeof(BuiltinServices).Assembly;
@@ -268,7 +270,9 @@ internal sealed class BuiltinServices : IApplicationServices
             binding.Owner.Store,binding.Generation,binding.Digest,binding.Services,editor,binding.AtBoundary,effects,
             // D-41, D-59. The catalogue inside this Host is what vouches for the workbench, not the throwaway
             // development key it was last signed with. An application installed from a file keeps its own settings.
-            bundled ? new(providers,[new(binding.Owner.Identity,binding.Owner.Store),
+            // Settings are taken from the partition that saved them, never from the D-59 copy of its sessions:
+            // where an earlier key is kept depends on that partition and that signature.
+            bundled ? new(providers,[new(binding.Owner.Identity,Path.Combine(applications,binding.Owner.Key,"sessions-v1")),
                 ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null,
             bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null),
             useBundledSkills:skillPackage?.Owner==binding.Owner.Identity && skillPackage.Digest==binding.Digest));

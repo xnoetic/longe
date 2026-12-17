@@ -189,6 +189,22 @@ public sealed class AgentDeskTests
         Assert.Empty(t.Notes("issuing"));
     }
 
+    // D-59. The bundled workbench keeps one session store across development signatures. The document
+    // editor chosen under an earlier signature is not carried, and the later one can choose it again.
+    [Fact]
+    public async Task D59_TheEditorChoiceOfAnEarlierSignatureIsNotCarried()
+    {
+        await using var t=new TestSession();
+        t.Editor("install");
+        Assert.Equal("enabled",t.Editor("enable").GetProperty("state").GetString());
+        await t.Desk.DisposeAsync();
+        t.Desk=new AgentDesk(t.App with {Identity="later@owner",Owners=[t.App.Identity]},[new PracticeModel()]);
+        Assert.Equal("absent",t.Call("editor",new {action="inspect"},true).GetProperty("state").GetString());
+        Assert.Equal("disabled",t.Editor("install").GetProperty("state").GetString());
+        Assert.Equal("enabled",t.Editor("enable").GetProperty("state").GetString());
+        Assert.Equal("enabled",t.Snapshot().GetProperty("editor").GetString());
+    }
+
     [Fact]
     public async Task T03_WriterFailureBeforeIntentNeverPublishes()
     {
