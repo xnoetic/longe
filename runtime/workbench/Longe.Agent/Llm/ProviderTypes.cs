@@ -13,7 +13,6 @@ internal sealed record ModelDescriptor(string Id,int ContextTokens,int MaxOutput
     public string Name { get; init; }=Id;
     public string? Description { get; init; }
     public string? DefaultReasoningEffort { get; init; }
-    public bool Recommended { get; init; }
     /// <summary>D-66: default picker visibility before the user's explicit override.</summary>
     public bool DefaultEnabled { get; init; }=true;
 }
@@ -213,7 +212,7 @@ internal static class ModelCatalog
     private static readonly ModelDescriptor[] DeepSeekModels=
     [
         new("deepseek-flash",1_048_576,256_000,["text","image"],["off","low","high","max"])
-            { Name="DeepSeek-V4.1-Flash",DefaultReasoningEffort="high",Recommended=true },
+            { Name="DeepSeek-V4.1-Flash",DefaultReasoningEffort="high" },
         new("deepseek-v4-pro",1_048_576,256_000,["text"],["off","low","high","max"])
         {
             Name="DeepSeek-V4-Pro",DefaultReasoningEffort="high",
