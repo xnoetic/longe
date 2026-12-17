@@ -22,11 +22,12 @@ internal sealed class BuiltinServices : IApplicationServices
             key.VerifyData(AgentDesk.BundledSkillDescriptor(package.Digest),bytes,
                 HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
     }
-    private readonly VerifiedPackage? skillPackage;
     private readonly string effects;
     private readonly string providers;
     private readonly string applications;
     private readonly string? workbench;
+    private readonly string? workbenchDigest;
+    private readonly bool skillsVerified;
     private readonly string editor="";
     private readonly object storeGate=new();
     private static readonly HashSet<string> Historical=LoadHistorical();
@@ -36,6 +37,9 @@ internal sealed class BuiltinServices : IApplicationServices
     private const UnixFileMode PrivateFileMode=UnixFileMode.UserRead|UnixFileMode.UserWrite;
 
     internal BuiltinServices(string home)
+        : this(home,()=>typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog")) { }
+
+    internal BuiltinServices(string home,Func<Stream?> openCatalog)
     {
         effects=Path.Combine(home,"document-receipts-v1");
         providers=Path.Combine(home,"model-providers-v1");
@@ -43,14 +47,15 @@ internal sealed class BuiltinServices : IApplicationServices
         try
         {
             var assembly=typeof(BuiltinServices).Assembly;
-            using var input=assembly.GetManifestResourceStream("Longe.BundledCatalog");
+            using var input=openCatalog();
             if (input==null) return;
             var signed=JsonSerializer.Deserialize<Distribution>(input,DevelopmentProfile.Json);
             if (signed is not {PublicKey.Length:>0,Bundle:not null}) return;
             var package=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey);
             Included=[new(signed.PublicKey,"Longe · 开发版",signed.Bundle,
                 Home:package.Application?.PackageId=="ai.longe.workbench")];
-            if (Included[0].Home) workbench=package.Owner;
+            // R-22. The signed workbench stands on its own, even if the optional skill proof fails.
+            if (Included[0].Home) (workbench,workbenchDigest)=(package.Owner,package.Digest);
             var current=assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .SingleOrDefault(m=>m.Key=="Longe.Editor")?.Value;
             using var key=ECDsa.Create();
@@ -59,8 +64,7 @@ internal sealed class BuiltinServices : IApplicationServices
                 key.VerifyData(Encoding.UTF8.GetBytes("documents@1/"+current),signed.EditorSignature,
                 HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
                 editor="1.0.0+"+current.ToLowerInvariant();
-            if (package.Application?.PackageId=="ai.longe.workbench" && signed.VerifySkills(package,key))
-                skillPackage=package;
+            skillsVerified=workbench!=null && signed.VerifySkills(package,key);
         }
         catch (Exception error) when (error is HostError or JsonException or CryptographicException or
             InvalidDataException or IOException or ArgumentException or InvalidOperationException)
@@ -266,6 +270,8 @@ internal sealed class BuiltinServices : IApplicationServices
     public IScopedServices Bind(ServiceBinding binding)
     {
         var bundled=workbench==binding.Owner.Identity;
+        // R-13, R-22. Sharing the history partition does not qualify a different package for tools.
+        var currentWorkbench=bundled && workbenchDigest!=null && workbenchDigest==binding.Digest;
         return new Scope(new AgentDesk(new DeskBinding(binding.Owner.Identity,
             binding.Owner.Store,binding.Generation,binding.Digest,binding.Services,editor,binding.AtBoundary,effects,
             // D-41, D-59. The catalogue inside this Host is what vouches for the workbench, not the throwaway
@@ -275,7 +281,7 @@ internal sealed class BuiltinServices : IApplicationServices
             bundled ? new(providers,[new(binding.Owner.Identity,Path.Combine(applications,binding.Owner.Key,"sessions-v1")),
                 ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null,
             bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null),
-            useBundledSkills:skillPackage?.Owner==binding.Owner.Identity && skillPackage.Digest==binding.Digest));
+            useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench));
     }
 
     private sealed class Scope(AgentDesk desk) : IScopedServices
