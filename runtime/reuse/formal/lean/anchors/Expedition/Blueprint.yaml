@@ -1,0 +1,140 @@
+model: Expedition/Blueprint.lean
+reviewedAt: a474f4eae4216f1a1baa93912d491a44f0df60d4
+anchors:
+- symbol: Longe.Expedition.Logbook.BlueprintValidator.ApprovedParts
+  pathHint: src/Longe.Expedition.Logbook/BlueprintValidator.cs
+  role: schema
+  claims:
+  - rejects_unknown_part
+  - closed_rejects
+  assumptions:
+  - closed-whitelist-of-approved-camp-building-pet-crop-parts
+  normalizedSignatureHash: sha256:b1b72ae284d138345c25e470cb26c687971b12095dcafc845f0a3c05d80f95ac
+  normalizedBodyHash: sha256:e9d63973661bb0bb02c50665ccbda91414f42c0d263e72e92ff0c096fb405396
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Logbook.BlueprintValidator.ApprovedAnchors
+  pathHint: src/Longe.Expedition.Logbook/BlueprintValidator.cs
+  role: schema
+  claims:
+  - rejects_unknown_anchor
+  - closed_rejects
+  assumptions:
+  - closed-whitelist-of-approved-camp-anchors
+  normalizedSignatureHash: sha256:25104fb759791cdcc3ab92c1b673b9ec4868b87b6ac8502d109db506c5ff8c14
+  normalizedBodyHash: sha256:03535a41a11eebbb8659c00e63c65812dc5d93de434c68f77c7741d394802eae
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Logbook.BlueprintValidator.Validate
+  pathHint: src/Longe.Expedition.Logbook/BlueprintValidator.cs
+  role: guard
+  claims:
+  - validate_total
+  - rejects_unknown_part
+  - rejects_invalid_part_bounds
+  - rejects_unknown_field
+  - rejects_unknown_anchor
+  - rejects_invalid_placement_size
+  - rejects_null_component_or_order
+  - rejects_unknown_tool_family
+  - closed_rejects
+  - no_code_field
+  - canonical_tool_families_count
+  - placement_size_bounds_counterexamples_decide
+  - part_bounds_counterexamples_decide
+  - field_and_rule_allowlist_counterexamples_decide
+  assumptions:
+  - host-validator-fails-closed-on-unknown-fields-parts-anchors-placement-dimensions-1-to-32-and-code-free-closed-schema
+  normalizedSignatureHash: sha256:af2612aac563a079e5622fabaae28b61a589886bf6b8d9ce610401e7ead7259c
+  normalizedBodyHash: sha256:71731f54928533e20276be2907e0d690afd051f80270036ecc7d7472ecf429d2
+  referencedSymbolsHash: sha256:68b70a7ea871ee6b3566528a8c93dbd7c400bf29d4c8f0353a16a8d7d4467d50
+  disposition: updated-model
+- symbol: Longe.Expedition.Logbook.BlueprintValidator.ValidatePixel
+  pathHint: src/Longe.Expedition.Logbook/BlueprintValidator.cs
+  role: guard
+  claims:
+  - rejects_oversize_pixel
+  - rejects_bad_palette_char
+  - rejects_missing_outline
+  assumptions:
+  - enforces-1-to-48-grid-dimension-closed-palette-chars-and-dark-outline-perimeter
+  normalizedSignatureHash: sha256:26db946887540f5ab8d2ae74006672dffa79ca83864c983e08bd9634e78215a1
+  normalizedBodyHash: sha256:72e79038ef321ae55d83a78c569ffebe4afdd54b3f7add1357d30e16cc835dda
+  referencedSymbolsHash: sha256:6ef430169e6c4738fcb6956469ab90175aca2eef2fc7ca8f66b01849455ef364
+  disposition: mapped
+- symbol: Longe.Expedition.Definitions.ExpeditionBlueprintValidationResult
+  pathHint: src/Longe.Expedition.Definitions/ExpeditionModels.cs
+  role: schema
+  claims:
+  - validate_total
+  - reject_never_drawn
+  assumptions:
+  - validation-result-gates-downstream-acceptance-and-carries-structured-errors-without-rendering
+  normalizedSignatureHash: sha256:7b87bbbb58d405a827bdb9b3e68c0599e6d60f64afddb0174b7c13343acc4666
+  normalizedBodyHash: sha256:ff684ac55c9871e08052fadf318d04c635ec5303086412f57f84595aec3d260f
+  referencedSymbolsHash: sha256:f78f52395f8f82ce16fc81eef19da7050336a6c1f10135b128e4f1d61cf0755a
+  disposition: mapped
+- symbol: BLUEPRINT_JSON_SCHEMA
+  pathHint: web/packages/longe/client-expedition/src/client/blueprints/schema.ts
+  language: typescript
+  role: schema
+  claims:
+  - rejects_unknown_field
+  - closed_rejects
+  - no_code_field
+  assumptions:
+  - client-schema-enumerates-closed-top-level-properties-and-excludes-executable-code-fields
+  normalizedSignatureHash: sha256:1a75108ef2d57fb9413ff368a9ffdb7678f126fe52e31632bc2244a591540386
+  normalizedBodyHash: sha256:e94bfcb78cb009e3dfa56340066d15d554bddb456b46e031febc1d10e8f5660c
+  referencedSymbolsHash: sha256:0e7b49d351b747f64900d73413f009f7e7cbc209b75bae74b64ce122e6266038
+  disposition: mapped
+- symbol: validateBlueprint
+  pathHint: web/packages/longe/client-expedition/src/client/blueprints/validate.ts
+  language: typescript
+  role: guard
+  claims:
+  - validate_total
+  - rejects_unknown_part
+  - rejects_invalid_part_bounds
+  - rejects_unknown_field
+  - rejects_oversize_pixel
+  - rejects_bad_palette_char
+  - rejects_missing_outline
+  - rejects_unknown_anchor
+  - rejects_invalid_placement_size
+  - rejects_null_component_or_order
+  - rejects_unknown_tool_family
+  - closed_rejects
+  - no_code_field
+  assumptions:
+  - client-validator-implements-closed-deterministic-validation-matching-host-rules
+  normalizedSignatureHash: sha256:6045a98ae4160212c1fd482cfbceffab5c86dc93e872d94ea163253ce0af5fd1
+  normalizedBodyHash: sha256:a933834659593009d7f1f7ebb90055c4a659c941af040c4f18844256df4b5e28
+  referencedSymbolsHash: sha256:daeff1f01b88e6834a682735ecc1624e865244cc1f0d94af4579ab937a827093
+  disposition: updated-model
+- symbol: blueprintRejectionNotice
+  pathHint: web/packages/longe/client-expedition/src/client/blueprints/validate.ts
+  language: typescript
+  role: evidence
+  claims:
+  - reject_never_drawn
+  assumptions:
+  - invalid-blueprints-render-only-rejection-notice-and-zero-draw-calls
+  normalizedSignatureHash: sha256:276af21ced940f30cef62baf444ba5f420b9b57539952d82ef97c06449d2fcb0
+  normalizedBodyHash: sha256:cb72b8d20e211baacf33cb11032d1ced8df311c6d9ab9426ef3020d1630634af
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: parseValidatedBlueprint
+  pathHint: web/packages/longe/client-expedition/src/client/blueprints/validate.ts
+  language: typescript
+  role: transition
+  claims:
+  - validate_total
+  - closed_rejects
+  - reject_never_drawn
+  assumptions:
+  - returns-parsed-blueprint-only-after-full-validation-succeeds-failing-closed-on-error
+  normalizedSignatureHash: sha256:71e004d337d32abff3faa8b4e6e1beacccebe9fbb1ffbaa59c1deeacef45d73e
+  normalizedBodyHash: sha256:da0f73227b4dd8784505772eb7d0ba1ad0926d3bf759b9fa6fdeddb386b19b75
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

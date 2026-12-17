@@ -10,6 +10,7 @@ try
 {
     var home = DevelopmentProfile.Home();
     using var lease = DevelopmentProfile.Acquire(home);
+    var port = DevelopmentProfile.Port(home);
     var access = new LocalAccess(home, TimeProvider.System);
     await using var runtime = new HostRuntime();
     await runtime.StartAsync();
@@ -17,7 +18,7 @@ try
     await center.StartAsync();
     await using var terminals = new TerminalHub([Environment.ProcessPath!,
         ..Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet" ? new[]{typeof(LocalServer).Assembly.Location} : []]);
-    await using var app = LocalServer.Create(access);
+    await using var app = LocalServer.Create(access,port);
     TerminalRoutes.Map(app,access,center,terminals,home);
     UsageRoutes.Map(app,center);
 
@@ -25,10 +26,10 @@ try
     app.MapGet("/api/state", () => Results.Json(center.State()));
     var settings=new ShellSettings(home);
     app.MapGet("/api/preferences", () => Results.Json(settings.Read()));
-    app.MapPost("/api/preferences", (ShellPreferences input,HttpRequest request) =>
+    app.MapPost("/api/preferences", (ShellPreferencesPatch input,HttpRequest request) =>
     {
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
-        return Results.Json(settings.Save(input));
+        return Results.Json(settings.Apply(input));
     });
     var rail=new RailSettings(home);
     app.MapGet("/api/rail", () => Results.Json(rail.Read()));

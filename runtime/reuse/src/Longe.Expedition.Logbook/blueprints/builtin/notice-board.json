@@ -1,0 +1,30 @@
+{
+  "schema": "longe.expedition.blueprint/v1",
+  "id": "longe.builtin.notice-board",
+  "kind": "building",
+  "name": "公会告示牌",
+  "parts": [
+    { "part": "floor/stone-path", "x": 0, "y": 0, "w": 2, "h": 2 },
+    { "part": "wall/notice", "x": 0, "y": 0, "w": 2, "h": 1 },
+    { "part": "prop/sign", "x": 1, "y": 1, "w": 1, "h": 1 },
+    { "part": "light/lantern", "x": 0, "y": 1, "w": 1, "h": 1 }
+  ],
+  "placement": {
+    "anchor": "plaza",
+    "w": 2,
+    "h": 2
+  },
+  "fields": [
+    {
+      "key": "notices",
+      "jsonPath": "$.notices",
+      "component": "list",
+      "label": "近期通告",
+      "order": 0
+    }
+  ],
+  "rules": [
+    { "kind": "tool-family", "value": "commands" },
+    { "kind": "workspace", "value": "default" }
+  ]
+}

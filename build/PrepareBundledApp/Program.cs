@@ -9,6 +9,7 @@ using Longe.PluginArtifacts;
 // Development fixture only. The private part exists only in this process. Recreating a
 // fixture changes its publisher, so ordinary builds verify the existing archive instead.
 const string file="apps/development-catalog.json";
+const string retiredFile="apps/retired-workbench-identities.json";
 const string folder="apps/workbench";
 // D-28. Keep sources reviewable and deliver exactly the same two signed files.
 // Only named local modules are allowed. No runtime loader or extra sandbox origin.
@@ -45,6 +46,23 @@ if (args is ["--write"] || args is ["--write","--rotate-development-fixture"])
     var publicKey=signer.ExportSubjectPublicKeyInfo();
     var package=VerifiedPackage.Inspect(bundle,publicKey);
     var built=new Distribution(publicKey,bundle,editor,Sign(descriptor),Sign(AgentDesk.BundledSkillDescriptor(package.Digest)));
+    if (args.Length==2 && File.Exists(file))
+    {
+        using var previous=JsonDocument.Parse(File.ReadAllBytes(file));
+        var previousKey=Convert.FromBase64String(previous.RootElement.GetProperty("publicKey").GetString()!);
+        var previousBundle=previous.RootElement.GetProperty("bundle").Deserialize<SignedBundle>(DevelopmentProfile.Json)!;
+        var previousOwner=VerifiedPackage.Inspect(previousBundle,previousKey).Owner;
+        var retired=File.Exists(retiredFile)
+            ? JsonSerializer.Deserialize<List<string>>(File.ReadAllBytes(retiredFile),DevelopmentProfile.Json) ?? []
+            : [];
+        if (previousOwner!=package.Owner && !retired.Contains(previousOwner))
+        {
+            retired.Add(previousOwner);
+            retired.Sort(StringComparer.Ordinal);
+            var indented=new JsonSerializerOptions(DevelopmentProfile.Json){WriteIndented=true};
+            File.WriteAllText(retiredFile,JsonSerializer.Serialize(retired,indented)+"\n");
+        }
+    }
     File.WriteAllText(file,JsonSerializer.Serialize(built,DevelopmentProfile.Json)+"\n");
 }
 else if (args.Length!=0) throw new ArgumentException("Expected a verification or an explicit development fixture update.");

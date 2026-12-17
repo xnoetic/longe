@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="JSON 存储" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="轻量级 JSON 格式键值持久化存储。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="系统" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Storage.Json.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\Longe.LocalStorage\Longe.LocalStorage.csproj" />
+    <ProjectReference Include="..\Longe.Storage\Longe.Storage.csproj" />
+  </ItemGroup>
+
+</Project>

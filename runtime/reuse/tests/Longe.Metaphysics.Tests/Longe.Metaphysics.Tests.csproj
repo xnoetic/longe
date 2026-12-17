@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="lunar-csharp" />
+    <PackageReference Include="NodaTime" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../../src/Cordis/Cordis.csproj" />
+    <ProjectReference Include="../../src/Longe.Core.Contracts/Longe.Core.Contracts.csproj" />
+    <ProjectReference Include="../../src/Longe.Core.Session/Longe.Core.Session.csproj" />
+    <ProjectReference Include="../../src/Longe.Metaphysics.Contracts/Longe.Metaphysics.Contracts.csproj" />
+    <ProjectReference Include="../../extensions/longe-plugin-metaphysics-calendar/longe-plugin-metaphysics-calendar.csproj" />
+    <ProjectReference Include="../../extensions/longe-plugin-metaphysics-profiles/longe-plugin-metaphysics-profiles.csproj" />
+    <ProjectReference Include="../../extensions/longe-plugin-bazi-chart/longe-plugin-bazi-chart.csproj" />
+    <ProjectReference Include="../../extensions/longe-plugin-bazi-analysis/longe-plugin-bazi-analysis.csproj" />
+    <ProjectReference Include="../../extensions/longe-plugin-ziwei-chart/longe-plugin-ziwei-chart.csproj" />
+  </ItemGroup>
+</Project>

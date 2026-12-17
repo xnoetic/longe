@@ -27,23 +27,29 @@
 | Terminal、Terminal.Local、Terminal.Autosuggest(.Llm)、Cli.Commands 的 ShellIntegration、ui-sidebar-terminal | R-23 用户终端与补全 | 已改写。标签改名、Windows、终端内链接和给 Agent 的终端工具未搬 |
 | ui-workspace、ui-session、ui-chat、ui-conversation、ui-trajectory、ui-tool、ui-approval、ui-plan、ui-user-questions、ui-model-selection、ui-message-feedback、ui-sidebar-files、ui-sidebar-documentpreview、ui-attachment、ui-reference、ui-commands、ui-shortcuts、client-classic-details、client-harness-facts、api/session-controller；Feedback、Attachment | D-28、D-33、D-39 的经典工作台 | 新仓已有对应界面，差别见[经典工作台](workbench-classic.md)。Office 预览未搬 |
 | Skill 中 ScopedSkillRuntimeCatalog 的两条判定和撤销反例 | R-13 随附技能目录 | 已沿用，其余部件归入「不能」 |
+| Storage、Storage.Json、Protocols、DurableTasks，以及 longe-plugin-durable-tasks 的引擎、调度器和存储 | M5、M6 的底层 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
+| ExternalAgents、agent-codex、agent-claude、agent-acp，Subprocess(.Local)、Http、Sandbox、Fs、Shell，以及作为编译依赖整包迁入的 Core.Contracts | M5 本机执行者 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。会话描述与审批桥仍说旧契约 |
+| 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles，bazi-chart、bazi-analysis、ziwei-chart 的计算服务 | M6 命理 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
+| 会议：Meeting.Contracts，longe-plugin-meeting 的投影折叠与状态插件 | M6 会议 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
+| 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm 的三个类型（不含凭据描述） | M6 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
+| PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 开放分发 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试。按 [D-51](../semantics/decisions.md) 不整体接入宿主：旧清单没有 name、api、data，能力名不许带 @，宿主只取版本范围比较、包 ID 规则这类纯逻辑。Evolution 只取能力词表，其余部件归入「不能」 |
+| 远征：Expedition.Definitions，Expedition.Logbook 的蓝图校验、内建模板、营地存储与奖章目录 | M6 远征 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。迁入的部分不读会话 |
+| 上面各批对应的旧 Lean 模型 45 个（持久任务、子进程、执行者协议、出站重定向、清单准入、会议、写作、远征）及 M1 LocalStorage 的 5 个，共 50 个，连同锚点与缺陷记录 | M1、M4 至 M6 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考 |
 
 ### 还要搬
 
 | 旧模块 | 里程碑 | 依据 | 取哪些 |
 | --- | --- | --- | --- |
 | ui-layout（WindowViews）、ui-dockkit | M3 | [M3 来源清单](m3-reference.md) | S-10 已参照反例，S-11 布局恢复（#51）还要用 |
-| PluginPackages 的 PackageAdmission、PackageAdmission.Abi | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 清单准入、依赖和 ABI 判定，交给现有单一写入者。不取旧安装器的补丁、模板和 profile |
-| PluginRegistry、PluginPublishing.Local | M4 | 同上第 4 步 | 签名、清单、暂存和版本检查。先拆掉对旧账号的引用 |
-| ExternalAgents、longe-plugin-external-agents、agent-codex、agent-claude、agent-acp、Longe.Acp | M5 | 构建顺序、同上第 5 步、D-40 | 探测、启动、恢复、流式输出、取消和关闭。「每个提供方自动成为子 Agent」不随之搬 |
-| Subprocess、Subprocess.Local、Protocols | M5 | 构建顺序的「进程桥」 | 子进程管理与有界行帧 |
-| 写作：Novel.Core、Novel.Context、Novel.Production(.Local)、Novel.Review(.Local)、Novel.Export(.Local)、Novel.Tools、Novel.Web，对应的 novel 插件，client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 领域实现与测试。client-mode-writing 只取视图，不取模式注册 |
-| 会议：Meeting.Contracts、longe-plugin-meeting、meeting-web、client-meeting | M6 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权 |
-| 远征：Expedition.Definitions、Expedition.Logbook、Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M6 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
-| 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles、metaphysics-web、bazi-chart、bazi-analysis、ziwei-chart、四个 client-expedition-metaphysics-* | M6 | 同上 | 计算、保存档案和请求外部解释分开授权 |
-| DurableTasks、longe-plugin-durable-tasks、Storage、Storage.Json | M6 | 写作批次和远征传感器直接依赖 | 随第一个用到它们的应用迁入 |
+| 把已迁入的清单准入接到宿主现有的单一写入者 | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 不取旧安装器的补丁、模板和 profile |
+| PluginRegistry、PluginPublishing.Local | M4 | 同上第 4 步 | 签名身份建在旧账号保险库和 EVM 账户上，拆掉账号后剩下的不多；发布者信任要按 D-15 的轮换证明重做，再看能复用哪些清单与暂存检查 |
+| longe-plugin-external-agents 的 CLI 通用适配、执行者注册表和审批桥 | M5 | 构建顺序、同上第 5 步、D-40 | 绑定旧 Agent 会话与审批服务，要按新工作台的执行者接口重接后再迁。「每个提供方自动成为子 Agent」不随之搬 |
+| 写作：Novel.Tools、Novel.Web、novel-web、client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 工具要经应用契约重新暴露；client-mode-writing 只取视图，不取模式注册 |
+| 会议：会议主持的七个工具、meeting-web、client-meeting | M6 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权。工具要经应用契约重新暴露 |
+| 远征：Expedition.Logbook 的账本服务与插件、会话事件摄取、月报与交叉统计、蓝图提交工具和插件目录适配器，Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M6 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
+| 命理：metaphysics-web、四个 client-expedition-metaphysics-*；八字、紫微的 Agent 工具与模型解释 | M6 | 同上 | 计算、保存档案和请求外部解释分开授权。工具与解释要经应用契约重新暴露，不走旧工具注册表和旧模型客户端 |
 
-M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。Novel、Expedition 的旧 Lean 模型只作建模参考，新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
+M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。已迁入的远征两个工程按同样口径展开，只另需 Core.Contracts、Storage、LocalStorage 和 Cordis 四个工程。旧 Lean 模型只作建模参考：随代码迁入的 50 个（含写作 26 个、远征 5 个）在 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型) 构建并审计公理，不算任何场景的形式化验收；远征其余 39 个模型对应的代码没迁。新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
 
 ## 最好搬
 
@@ -52,7 +58,7 @@ M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 | D-33 后续批次候选 | Subagent(+Definitions/Bridge)、ui-subagent；Goal(+RoundDriver)、ui-goal；Schedule、Routines、Jobs、Workflow、Webhook、file-trigger 及其界面；client-project-board；OfficeToPdf；Session.Title；memory、persona、Presets、ui-agent-preset；compaction-recipes；notify；git-read、git-checkpoint；crash-continue | 都是旧工作台功能，[经典工作台](workbench-classic.md)列为未接入。由所有者按批确认成熟度后升为「必须」 |
 | 先补规则才能接 | Mcp、Mcp.OAuth.*、mcp-approval、connector-notion、connector-slack；Web.Tools；BrowserUse、browser-playwright | 会把内容发往第三方。R-22 的工具清单和 R-10 的外发确认尚未覆盖 |
 | | auto-review | D-40 写明 AI 审批器实现后再加入四档权限。现行[执行者接口](../semantics/workbench/04-agent.md)仍拒绝自动批准，要先改规则 |
-| | Sandbox、guardrails、Hooks | 完全访问目前没有沙箱（R-22）。旧版用系统机制约束路径和命令，不起容器 |
+| | Sandbox.Local、guardrails、Hooks | 完全访问目前没有沙箱（R-22）。旧版用系统机制约束路径和命令，不起容器。Sandbox 的契约已随 M5 批次迁入，本机实现未迁 |
 | M7 | AgentTeams、Takeover(.Core)、Experimental.Worktree、Evolution.Shadow 与 apps/Longe.ShadowHost（只取影子隔离）、apps/Longe.Eval 与 `evals/`、ExecutionPolicy、Deliverables | [#66](https://github.com/xnoetic/longe/issues/66) 要求先审旧仓资产。M7 仍是规划提案 |
 | 调试与回放 | Debug(.Host/.Replay)、Diagnostics、Session.Query、Session.TurnOutline、Session.Stats、client-debug | 供 `lg` 和 #69 参考。#66 要求不另建运行日志 |
 | 底层 | Credentials 的接口与错误码、Artifacts.Core、Storage.Gc、storage-gc、Spill | 后续应用和长输出会用到 |
@@ -63,7 +69,8 @@ M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 
 - **多 Agent 社交**：rooms、roster、AgentRoster、Lanes、lanes-index、lanes-web、client-lanes、frontier。
 - **开发者工具**：Lsp、Roslyn、Typert、Wasm.*、PtcRuntime.*、Sdk.* 与 `sdk/python`、apps/Longe.SdkHost、Attach.*、Evidence、`spikes/`、`templates/`。
-- **已被新 Host 取代的旧外壳**：Web.Client、WebServer、Web.Http、Http、Api、Cli.Commands 的其余部分、apps/Longe.Headless、apps/Longe.Cli、apps/Longe.WebHost。WebHost 仍用作经典模式的对照运行版。
+- **Longe 作为 ACP 服务端**：Longe.Acp 与 apps/Longe.AcpHost 让编辑器驱动旧 Agent 循环，M5 只要 Longe 驱动外部执行者，用不上。
+- **已被新 Host 取代的旧外壳**：Web.Client、WebServer、Web.Http、Api、Cli.Commands 的其余部分、apps/Longe.Headless、apps/Longe.Cli、apps/Longe.WebHost。WebHost 仍用作经典模式的对照运行版。Http 不在此列：Longe.Http(.Host) 是执行者插件的出站与回环依赖，已随 M5 批次迁入。
 - **与新实现重复**：Interaction 中的 PermissionPresets 与 ui-permission-presets（D-40 按 Cindy 实现四档）；llm-failover 与 client-llm-failover（D-35 的智能路由取自 Cindy）；Session.Chain（会话日志已有哈希链）；client-ui-themes（D-29、D-32 的视觉系统）；`web/packages` 下仿 DSH 的 TS 后端（本仓直接锁定 DSH 原版作对照）。
 - **其他**：local-inference（已有本机推理模板）、Usage.* 与 client-usage（其中要粘贴 Claude、Codex OAuth 令牌的提供方不要带）、client-ui-sharing。
 - **渠道**：Channels、channel-telegram、channel-wechat、channel-feishu、Lark、lark、lark-cli-tools。规划只要求没有渠道账号也能用，以后要做就按独立应用接入。
@@ -80,7 +87,7 @@ M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 | Bundles(.Core/.Web)、Boot、Profiles、Settings.Profile、Composition 的 profile 补丁、Web.ClientModules、ui-modes、example-mode、各 longe-bundle-* 的 profile patch | D-1 不沿用旧模式注册，新增应用不改宿主的模式枚举，不承诺任意代码热替换 |
 | Credentials.Local 的环境变量与 `.env` 取值层，Llm 设置里的 `apiKeyEnv`、`credentialId`、`credentialRecordKey` | R-8、D-30 |
 | Skill 的 SkillPlugin（模型可调的 `skill_get`）、LocalSkillProvider、SkillRegistry，Skill.Library(.Integration/.Local/.Web)、client-skill-library | R-13 只用随附签名目录，由用户选用。[M3 来源清单](m3-reference.md)已判放弃 |
-| Evolution、Evolution.Local、Evolution.Tools、Evolution.Web | 执行者自写插件并装进宿主进程，违反「普通包不得取得程序集载入权」和「不承诺任意代码热替换」 |
+| Evolution（能力词表除外）、Evolution.Local、Evolution.Tools、Evolution.Web | 执行者自写插件并装进宿主进程，违反「普通包不得取得程序集载入权」和「不承诺任意代码热替换」 |
 | Terminal.Tools | R-23：Agent 和签名页都用不了用户终端 |
 
 ## 需要所有者确认

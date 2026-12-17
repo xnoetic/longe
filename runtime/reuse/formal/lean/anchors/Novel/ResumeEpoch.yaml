@@ -1,0 +1,148 @@
+model: Novel/ResumeEpoch.lean
+reviewedAt: b101fefd27a1edc4fd087e642f28068bbd1101af
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ResumeBatchAsync(string, Longe.Novel.Core.NovelCaller, string, string, string, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: transition
+  claims:
+  - legacy_winner_advance_creates_second_generation
+  - legacy_ignores_state
+  - legacy_two_generations_for_one_epoch
+  - fixed_winner_advance_reuses_winner
+  - fixed_requires_paused
+  - fixed_requires_same_epoch
+  - fixed_creates_when_epoch_unchanged
+  - resumeOnce_claims_when_free
+  - resumeOnce_reuses_when_claimed
+  - fixed_single_winner_for_one_epoch
+  - publish_requires_all_three
+  - publish_loser_publishes_nothing
+  - publish_rejects_stale_state
+  - publish_rejects_stale_active
+  - revision_math_breaks_after_engine_step
+  assumptions:
+  - the resume claim record key is NovelIds.ResumeClaimId(batchId, epoch) where epoch is the exact Paused state record revision captured at entry, and CreateOnly admits exactly one winner per key
+  - the epoch identity never comes from a fresh ActiveTaskId read or from TaskIds ordering; the claim transaction also CASes that same state record revision
+  - the claim record, the Paused-to-Running state write, the active-task switch and the operation receipt are published in one core transaction (each with its own CAS), so there is no window where Running is committed while active still points at the previous epoch or where another action takes the requestId
+  - the frozen creation input (scope/actor) is persisted with the claim and active records; replays for the same requestId never substitute a later caller's input, and the generic operation fingerprint binds caller.Scope and caller.Actor
+  - when the CAS loses, the same-generation winner is reused only while that generation is still Running and the authoritative active record still carries its claim key and task id; otherwise the attempt reports stale-revision instead of returning a task of a paused or superseded generation
+  - only the vertical "one paused epoch yields one execution generation" property is modelled; durable task creation and scheduling are abstracted away
+  normalizedSignatureHash: sha256:f006e2f1a2523a135575e1b696476bcaddab97963f1d0f0ca8d42b83fa7faaa0
+  normalizedBodyHash: sha256:ef408b765ac0639d5621566c64f0c12ccaeb5eb1836048bc10ad338827ce59ef
+  referencedSymbolsHash: sha256:b4cade5e5ca1a85a4adea5cad04e3c069450430ce895129b6e566e5cf113793f
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ReadStateForActionAsync(Longe.Novel.Core.NovelCaller, string, string, string, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs
+  role: guard
+  claims:
+  - paused_epoch_key_survives_engine_steps
+  - unbound_late_resume_overwrites_newer_pause
+  - bound_late_resume_is_rejected
+  - bound_requires_entry_revision
+  - bound_same_epoch_resumes
+  assumptions:
+  - this helper captures the authoritative batch-state record and its revision exactly once, before the batch view is materialized; the resume CAS and the claim key are both derived from that captured revision
+  - re-reading a newer Paused record during readset validation, durable creation or replay is modelled as resumeUnbound, which is exactly the defect the counterexample demonstrates
+  - a revision mismatch on that captured record rejects the whole attempt (no state, active, claim or receipt write) instead of adopting the newer pause
+  normalizedSignatureHash: sha256:6d38b8af2ed341ddbe80b2f079f597a1193974fe7cd8f65e137d229ad49d486b
+  normalizedBodyHash: sha256:00fce692c281f0c05d17aa6122b8da735f7f523b548e87bd9ea0046b862b6331
+  referencedSymbolsHash: sha256:c45c86a95ab04c53a67e0176260744add4510a7fc1fd27e0ecca92672e4dad5f
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.RequireObservedState(Longe.Novel.Production.ProductionBatch, Longe.Novel.Production.Local.NovelProductionService.ObservedState, string)
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs
+  role: guard
+  claims: []
+  assumptions:
+  - this check only compares the batch-state enum seen at entry with the materialized view, so it is a fast fail rather than the exact guard; the model's binding property is carried by the entry revision used in the CAS, not by this enum comparison
+  normalizedSignatureHash: sha256:f2a0f627d40e3b37f38dc2a6e355a79b0af22b287b20b1b5533bf0618c0944ec
+  normalizedBodyHash: sha256:6d52ac98307180b27404193eba133582c2c527cf7db5b726cae8db4bc5a51a61
+  referencedSymbolsHash: sha256:c45c86a95ab04c53a67e0176260744add4510a7fc1fd27e0ecca92672e4dad5f
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ObservedState
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs
+  role: schema
+  claims: []
+  assumptions:
+  - the record carries the authoritative state record view, the parsed state and its revision; the model represents exactly the revision as the entry generation key
+  normalizedSignatureHash: sha256:c769083d14e9f6fe4fe18a4bcd1ee881b50ea405f28d0456a449dc619ba0df46
+  normalizedBodyHash: sha256:ff684ac55c9871e08052fadf318d04c635ec5303086412f57f84595aec3d260f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Production.Local.NovelProductionService.LoadActiveTaskIdentityAsync(Longe.Novel.Core.NovelCaller, Longe.Novel.Production.ProductionBatch, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: transition
+  claims:
+  - running_identity_is_active_record
+  - revision_derived_claim_key_misses_identity
+  assumptions:
+  - the authoritative active record persists the task id, the creating requestId, the pause generation key and the frozen creation input, so a Running batch resolves its execution identity without consulting claim records
+  - the state revision is rewritten by the engine on every inflight/content commit, so deriving the generation key from it is modelled only as a refuted alternative
+  normalizedSignatureHash: sha256:d2226c699ff4c5a1addb4ce6b8f1922215cbe571037db4b56c3ac06932142838
+  normalizedBodyHash: sha256:c87544283cf14f538cdaa758686958fae96b0d885b9b3f8f3f93e7d2c8ae7157
+  referencedSymbolsHash: sha256:16a28f3cf42fe21dcfc372693332107d3e95f1efc58b2cc9a35a81d874205b00
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ResolveTaskIdentityAsync(Longe.Novel.Core.NovelCaller, Longe.Novel.Production.ProductionBatch, string, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: guard
+  claims: []
+  assumptions:
+  - when a receipt already carries a task id, its frozen creation identity is looked up first in the authoritative active record and then in the claim records of the same batch; the model abstracts this lookup as "identity of the recorded task" and only requires that a missing identity fails closed rather than returning an unverified task id
+  normalizedSignatureHash: sha256:f3ab555f57e90f7f41d673fe700d1cb32b82d8e0c8c8623603a5abbc3063f9c5
+  normalizedBodyHash: sha256:1f0b23a9cecd980048e2e0b5769d4f99cc197b5006fddf4abc45949a447ba8fb
+  referencedSymbolsHash: sha256:16a28f3cf42fe21dcfc372693332107d3e95f1efc58b2cc9a35a81d874205b00
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Production.Local.NovelProductionService.EnsureResumeTaskCreatedAsync(Longe.Novel.Core.NovelCaller, Longe.Novel.Production.ProductionBatch, Longe.Novel.Production.Local.NovelProductionService.ResumeTaskIdentity, Longe.DurableTasks.IDurableTasks, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: transition
+  claims:
+  - crash_retry_creates_exactly_one_task
+  - crash_retry_task_exists
+  - skipping_creation_returns_missing_task
+  - replay_requires_existing_task
+  - replay_after_ensure_returns_task
+  - receipt_alone_is_not_enough
+  assumptions:
+  - creation is keyed by the frozen task id plus the claim's requestId, so every retry and replay materializes the same single durable task and never a second generation
+  - a receipt may be written before the durable task exists, therefore returning a task id is only allowed after this ensure step; reading a receipt alone is not sufficient
+  - durable creation, scheduling and retention windows are abstracted away; only the idempotence and existence obligation is modelled
+  normalizedSignatureHash: sha256:f18694667f9aa4996b7390fd28a3ee245172ba70ad9786c7a164ec9b3b94a724
+  normalizedBodyHash: sha256:4168fc49b51abdf7c385958da351f5c621bc817bb02db76d573adc95f0c04db2
+  referencedSymbolsHash: sha256:c2a214310b79c7706234d7d4e924d19b65be6b273101383bf81909eada0814cd
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.RecordOperationAsync(Longe.Novel.Core.NovelCaller, Longe.Novel.Production.ProductionBatch, string, string, System.Threading.CancellationToken, string, string)
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: transition
+  claims:
+  - claim_occupies_free_slot
+  - claim_cannot_overwrite_taken_slot
+  - late_receipt_leaves_foreign_owner
+  assumptions:
+  - the resume receipt lives in the shared operation record namespace (same RecordId as approve/pause/cancel) and is written CreateOnly inside the claim transaction, so a concurrent action cannot take that requestId between the publish and the receipt
+  - a refused or conflicting receipt write only counts as success when a same-fingerprint receipt is actually read back; otherwise the original conflict or denied failure is raised
+  normalizedSignatureHash: sha256:823d79f08389ad0641377c25f16defa61ee95b7a2bf325e8d8e7bcc87566992a
+  normalizedBodyHash: sha256:2ec3e0276dc27db26dfbd8c0434348458b62a1f71e8215fd3990d1d6358edd49
+  referencedSymbolsHash: sha256:ecf4b92002f2b5f08df663c1268890efc23c8b078838a86b80ca087b2ba48554
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.BatchTaskBody
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: schema
+  claims:
+  - replay_with_frozen_identity_is_same_task
+  - replay_with_later_caller_conflicts
+  assumptions:
+  - the record persists TaskId, the creating RequestId, the epoch, the pause generation key and the frozen creation input; replaying with a later caller's input yields a different identity for the same task id and is rejected as a payload conflict
+  normalizedSignatureHash: sha256:8662306616b259c81cf21ab9b66c4886a215c5387af15c694c021a73654b9992
+  normalizedBodyHash: sha256:ff684ac55c9871e08052fadf318d04c635ec5303086412f57f84595aec3d260f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ClaimActiveTaskAsync(Longe.Novel.Core.NovelCaller, Longe.Novel.Production.ProductionBatch, string, bool, string, Longe.Novel.Production.Local.BatchJson.BatchInput, string, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: transition
+  claims: []
+  assumptions:
+  - the resume path never claims the active task again; re-claiming with nextEpoch would let a late resume steal the new generation's active record, so the model deliberately replaces this helper with the atomic publish inside ResumeBatchAsync
+  - this helper remains the Start path's claim primitive and is out of scope for the resume-generation properties modelled here
+  normalizedSignatureHash: sha256:25dde108ded1b11120f59eb4af228fbf8c061620a9e372f6e1d2385c4da89c78
+  normalizedBodyHash: sha256:7123b6e21ef82198933a39037a5e85167038bcf1f07164ad1cde38bc595354c5
+  referencedSymbolsHash: sha256:d774fb16b283dab24d17e76b079ffc3b34bf87909cbc82733f10c1ba480bb9f4
+  disposition: out-of-scope-with-assumption

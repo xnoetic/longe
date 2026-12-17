@@ -1,0 +1,154 @@
+[
+  {
+    "documentId": "chapter-0001",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "雨衣颜色对不上：开头写苏禾穿的是橙色雨衣，后文出门时拉上的却是灰雨衣，中间没有换衣服的交代。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "苏禾穿一件旧的橙色雨衣，兜帽压得很低，从观测场跑回值班室。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "她拉上那件灰雨衣的拉链，推门出去。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "动作顺序颠倒：水壶已经从炉子上提下来、倒过水也喝过了，后文水壶却还在炉子上才烧响，她又起身去关火。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "她把水壶从炉子上提下来，倒了半杯热水"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "捧着杯子喝了一口"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "炉子上的水壶这时才响起来"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "视角矛盾：本章是苏禾的有限视角，她背对着门、没有回头，却写她看见老魏在门口皱眉。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "她背对着门，没有回头，却看见老魏在门口皱了一下眉。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "相框朝向矛盾：她进门时已经把相框扣倒，之后没有人扶起，回来时却写相框里的人在朝她笑，下一句还说她没有去扶。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "她顺手把桌上的相框扣倒"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "相框里的人还在朝她笑，那张字条压在框角。她没有去扶。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "needs-confirmation",
+    "severity": "minor",
+    "explanation": "需确认：浮标灯白天一般不点亮，“和白天一样”的比较依据不明，是指白天对过的灯质表，还是笔误。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "十秒一次，和白天一样。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "needs-confirmation",
+    "severity": "minor",
+    "explanation": "「那张字条」没有前文对象：本章此前没有出现过任何字条，读者不知道是哪一张、谁留下的，属于悬空指代。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "那张字条压在框角。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "相框里的人还在朝她笑，那张字条压在框角。她没有去扶。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "style-suggestion",
+    "severity": "minor",
+    "explanation": "问题：老魏把苏禾的问句原样复述一遍，像在学舌，读者得不到新信息；改写方向：让他直接报出风级，或者用沉默和动作代替回答。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "“风是几级？”"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "“风是几级。”老魏说。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "style-suggestion",
+    "severity": "minor",
+    "explanation": "问题：铁皮屋顶的响动在几段末尾反复出现，成了固定的收尾音效；改写方向：只留风最大时那一次，其余换成别的细节或直接删掉。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "铁皮屋顶响了一下。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "铁皮屋顶又响了一下。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "style-suggestion",
+    "severity": "info",
+    "explanation": "问题：气压下降在相邻两段里说了两遍，第二遍没有新信息；改写方向：合并成一句，或者第二遍写出她看到的具体读数。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "气压还在往下掉。她又看了一遍气压计，数字还在往下掉。"
+      }
+    ]
+  }
+]

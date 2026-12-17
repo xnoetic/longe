@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="AI 小说工作室 · 成书导出" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="完本验收快照、审定门与 TXT/Markdown 原子导出的本地 provider（owner-only 产物 + 可验证下载 seam）。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="编排与自动化" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Novel.Export.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Longe.Novel.Export\Longe.Novel.Export.csproj" />
+    <ProjectReference Include="..\Longe.Novel.Review\Longe.Novel.Review.csproj" />
+    <!-- 只依赖 Production 合同（能力缝）：provider 之间不互相引用，测试可自行引用真实 provider。 -->
+    <ProjectReference Include="..\Longe.Novel.Production\Longe.Novel.Production.csproj" />
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\Longe.LocalStorage\Longe.LocalStorage.csproj" />
+  </ItemGroup>
+
+</Project>

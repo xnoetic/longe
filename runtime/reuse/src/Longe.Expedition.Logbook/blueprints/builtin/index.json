@@ -1,0 +1,36 @@
+{
+  "schema": "longe.expedition.template-index/v1",
+  "packageId": "builtin",
+  "templates": [
+    {
+      "templateId": "longe.builtin.ci-tower",
+      "file": "ci-tower.json",
+      "sha256": "4ce886acdfbf00d0c60a2617d3b4f6ed25b070f326ef671b4c4e47f6f339cbc5"
+    },
+    {
+      "templateId": "longe.builtin.trial-ground",
+      "file": "trial-ground.json",
+      "sha256": "e8340f2baf25abbe1eaf26e248cd9bd5ec0a0f01a292c5befd133c825bc5d327"
+    },
+    {
+      "templateId": "longe.builtin.notice-board",
+      "file": "notice-board.json",
+      "sha256": "0c57f6e4cac16ccfe2660b16834aac255e3787c60f2a9add5120997bc2a109c2"
+    },
+    {
+      "templateId": "longe.builtin.dockyard",
+      "file": "dockyard.json",
+      "sha256": "8bdc4e972de5fb15527c6df95ebbedb79e7f5f4bda407f51bc77e319d8abdd7b"
+    },
+    {
+      "templateId": "longe.builtin.lighthouse",
+      "file": "lighthouse.json",
+      "sha256": "bcfd4ccaa2b64e94647a6289c0693a45c82b6b57d96da64e3b4e9466a13a3323"
+    },
+    {
+      "templateId": "longe.builtin.scriptorium",
+      "file": "scriptorium.json",
+      "sha256": "06d8c09d16056da649c153e3bd38cf799c9b3c03becd6211f1b3ae23e9907a9e"
+    }
+  ]
+}

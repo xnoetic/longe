@@ -1,0 +1,93 @@
+model: Novel/ProductionGate.lean
+reviewedAt: 70bb56539c2352e619729884346bb3028dd5e95f
+anchors:
+- symbol: Longe.Novel.Core.NovelPayload
+  pathHint: src/Longe.Novel.Core/NovelPayload.cs
+  role: schema
+  claims:
+  - fence_preserves_impact
+  - fence_preserves_fingerprint
+  - legacy_fenced_envelope_is_rejected
+  - fixed_fenced_envelope_is_accepted
+  - non_json_envelope_stays_invalid
+  assumptions:
+  - only-one-outer-code-fence-is-stripped
+  - extraction-does-not-rewrite-other-text
+  - fingerprint-is-computed-on-the-extracted-payload
+  normalizedSignatureHash: sha256:973919496d761c2b925a41f32df62e15e3bfc21d4003377dc175053ab38a04da
+  normalizedBodyHash: sha256:d3d54e4ab49abc7c61e32028405689f5d975604191990549004c03ddf6898151
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: transition
+  claims:
+  - unknown_declaration_is_major
+  - gated_unknown_plan_pauses
+  - absent_declaration_runs_unattended
+  - ordinary_plans_run_unattended
+  - fenced_major_plan_pauses_like_plain
+  - fenced_ordinary_plan_runs_unattended
+  - fenced_envelope_reaches_drafting
+  - legacy_major_drafts_without_gate
+  - legacy_swallows_major_direction
+  - gateOff_registers_open_decision
+  - gateOn_pauses_before_draft
+  - draft_guard_writes_pending_gate_after_crash
+  - draft_guard_rejects_stale_approval
+  - rejected_gate_guard_keeps_state
+  - dropping_trace_guard_drafts_without_approval
+  - resume_and_draft_cannot_bypass_pending_gate
+  - mismatched_chapter_keeps_gate_pending
+  - later_major_chapter_blocks_further_drafts
+  - gate_adds_no_model_call
+  - paused_state_holds_pending_gate
+  - approvedFor_sound
+  - approvedFor_complete
+  - non_draft_preserves_draft_calls
+  - draft_step_requires_matching_approval
+  - any_prefix_draft_step_requires_approval
+  assumptions:
+  - plan-self-report-is-the-only-impact-signal
+  - unparseable-plan-is-major
+  - gate-record-is-the-single-authority
+  - impact-record-commits-with-the-plan
+  - draft-step-runs-the-second-guard
+  normalizedSignatureHash: sha256:1bdb86be8de5705045657bdb09746fb6bd14af4f682f5e8fb0c5bbc0f9615675
+  normalizedBodyHash: sha256:96b6a264b9c5eb57ccecb165386c69263ccfa1fbb9848444019f4fe125698246
+  referencedSymbolsHash: sha256:7c9c69a3fe6453d7cc220924cb24e65963955ea4e13c8ad2aa85bed2738c0155
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.DirectionGate.cs
+  role: guard
+  claims:
+  - approval_keeps_batch_paused
+  - approval_resumes_without_replanning
+  - replay_after_approval_crash_resumes
+  - plain_resume_after_approval_crash_resumes
+  - replay_when_not_paused_keeps_phase
+  - replay_after_completion_keeps_done
+  - replay_while_later_gate_pending_keeps_state
+  - repeated_approval_is_idempotent
+  - mismatched_fingerprint_keeps_gate_pending
+  - rejection_is_terminal
+  - rejection_keeps_spend
+  assumptions:
+  - approval-binds-chapter-plan-fingerprint-and-human-actor
+  - approval-transaction-is-atomic
+  - restart-rebuilds-state-from-records
+  - replay-branch-resumes-once
+  normalizedSignatureHash: sha256:9f920461c7ed578f88021e5b9a633b116ac3d264e87745567dc6455599f36628
+  normalizedBodyHash: sha256:e305ecc5f9b80c8da8379552ef02350147b4da8adad6a4e8aa6cd13d807a83fe
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Web.NovelWebRoutes
+  pathHint: src/Longe.Novel.Web/NovelWorkflowRoutes.cs
+  role: guard
+  claims: []
+  assumptions:
+  - batch-gate-routing-is-thin
+  normalizedSignatureHash: sha256:57abe68b4ba26a6f03d01c0de04bca4e37d74a5536abcb418afca14ae13180f0
+  normalizedBodyHash: sha256:2c0734f7a8cd000c981f4910da0931f2b1af1aa14e1ffee56445fde2118dfa54
+  referencedSymbolsHash: sha256:9dc2455885cfcd7eba0d000fea3d7e3790f44d31594a23543dbfc2f1077afabe
+  disposition: out-of-scope-with-assumption

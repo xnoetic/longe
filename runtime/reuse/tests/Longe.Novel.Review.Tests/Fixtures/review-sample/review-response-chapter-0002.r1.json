@@ -1,0 +1,28 @@
+[
+  {
+    "documentId": "chapter-0002",
+    "kind": "style-suggestion",
+    "severity": "minor",
+    "explanation": "这句对白中间混进了一个英文逗号，本章别处用的都是中文标点；改成中文逗号即可，和契约条款无关。",
+    "evidence": [
+      {
+        "documentId": "chapter-0002",
+        "blockId": "body",
+        "quote": "“淡水、柴油、两箱罐头,我都点过了。”她说。"
+      }
+    ]
+  },
+  {
+    "documentId": "creative-contract",
+    "kind": "needs-confirmation",
+    "severity": "minor",
+    "explanation": "契约头部标的修订号是 r1，可这次审校拿到的契约文档是第 2 版；是不是改版时漏改了，需要作者看一下。",
+    "evidence": [
+      {
+        "documentId": "creative-contract",
+        "blockId": "contract-body",
+        "quote": "契约修订：r1"
+      }
+    ]
+  }
+]

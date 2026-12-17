@@ -5,6 +5,7 @@
     <ProjectReference Include="../Longe.Terminal/Longe.Terminal.csproj" />
     <ProjectReference Include="../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
     <EmbeddedResource Include="../../apps/development-catalog.json" LogicalName="Longe.BundledCatalog" />
+    <EmbeddedResource Include="../../apps/retired-workbench-identities.json" LogicalName="Longe.RetiredWorkbenchIdentities" />
     <Content Include="../../web/authority.css;../../web/authority.js;../../web/controls.css;../../web/controls.js;../../web/models.css;../../web/models.js;../../web/usage.css;../../web/usage.js;../../web/files.css;../../web/files.js;../../web/highlight.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help.js;../../web/help.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -14,7 +15,7 @@
     <Content Include="../../web/terminal.js;../../web/terminal.css;../../web/rightpanel.js;../../web/rightpanel.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/vendor/xterm/*" Link="web/vendor/xterm/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/mark.svg" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../web/index.html;../../web/connection.js;../../web/detached.js;../../web/shell.js;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../web/index.html;../../web/connection.js;../../web/detached.js;../../web/shell.js;../../web/settings.js;../../web/settings.css;../../web/workspace.js;../../web/season.js;../../web/landscape.js;../../web/navigation.js;../../web/projects.js;../../web/shell.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="DescribeEditor" BeforeTargets="GetAssemblyAttributes">
     <GetFileHash Files="../../runtime/workbench/Longe.Agent/DocumentService.cs" Algorithm="SHA256">

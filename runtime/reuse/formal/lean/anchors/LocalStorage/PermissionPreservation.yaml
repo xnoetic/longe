@@ -1,0 +1,91 @@
+model: LocalStorage/PermissionPreservation.lean
+reviewedAt: 9d9aedf89afb9fb61f6eb9ae572fb06f0ceea814
+anchors:
+- symbol: Longe.LocalStorage.AtomicFile.WriteAsync(string, Func<FileStream, CancellationToken, ValueTask>, AtomicFilePermissions, AtomicFileTargetExpectation, AtomicFilePublicationCapture?, AtomicFileTestHooks?, CancellationToken)
+  pathHint: src/Longe.LocalStorage/AtomicFile.cs
+  role: guard
+  claims:
+  - new_rule_published_dacl_is_the_verified_dacl
+  - new_rule_success_leaves_no_staging
+  - new_rule_restore_failure_rolls_back_and_cleans
+  - new_rule_foreign_target_is_rejected
+  - new_rule_accepts_everything_old_rule_accepted
+  - old_rule_reports_failure_after_publishing_and_leaves_staging
+  assumptions:
+  - windows-replace-file-does-not-preserve-the-replaced-file-dacl
+  - publish-existing-restores-the-verified-dacl-before-the-receipt
+  normalizedSignatureHash: sha256:7f2b6d2e3f936a680e08a849caaad6bd7d535897eca398b91ff27a2929c7217f
+  normalizedBodyHash: sha256:317e6ae47c06d40c93c3435b50957c6aeb55256159beb119552f4f8c82f28c88
+  referencedSymbolsHash: sha256:09043ab206508f8bdb85d56fd42ea085676a80495d1ca482d82ebf0ad48994bf
+  disposition: mapped
+- symbol: Longe.LocalStorage.AtomicFile.RestorePreservedTargetPermissions
+  pathHint: src/Longe.LocalStorage/AtomicFile.cs
+  role: transition
+  claims:
+  - new_rule_publishes_with_the_preserved_dacl
+  - new_rule_publishes_an_equivalent_dacl
+  - restoreDacl_idempotent
+  assumptions:
+  - dacl-restore-requires-identity-bound-write-dac-handle-and-reverification
+  normalizedSignatureHash: sha256:9fda18814dc0e3d31093897113d5e079f0353ce2d75b6089087c606cdb9608d5
+  normalizedBodyHash: sha256:7323231aef4d9b314a9f9f91929ce55a293a9fb90b034feb5387ecf963568814
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.LocalStorage.AtomicFile.RollBackReplacement
+  pathHint: src/Longe.LocalStorage/AtomicFile.cs
+  role: transition
+  claims:
+  - new_rule_restore_failure_rolls_back_and_cleans
+  - rollback_restores_the_displaced_entry
+  - rollback_leaves_no_staging
+  assumptions:
+  - rollback-compares-against-the-captured-published-dacl-not-the-displaced-dacl
+  normalizedSignatureHash: sha256:5161921c7b134b6399dcb88478ca439e0d0bb0d7e9e2aa81b6181b5d62ab2d39
+  normalizedBodyHash: sha256:aefe7f8376f34498911dcf62b4dbd671e03a15d3245f413d5c19cb826e8accb0
+  referencedSymbolsHash: sha256:2ed7ecaac90a4a3a49c73a63dbf840a02ea6c3f84662e2ee5069ec3be945ef5f
+  disposition: mapped
+- symbol: Longe.LocalStorage.WindowsPathSecurity.RestoreDacl
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: transition
+  claims:
+  - restoreDacl_idempotent
+  assumptions:
+  - dacl-section-write-through-setkernelobjectsecurity-preserves-ace-provenance
+  normalizedSignatureHash: sha256:4fe9bca8d90d3090eca2a132ba226b7107f4fd8c919f2bbc2340102374ffb30b
+  normalizedBodyHash: sha256:534a5d59e6d4b9896544924200aeafe96e5076ff4f0e2e8fa89d8f42e504c708
+  referencedSymbolsHash: sha256:1f431f4020b1ddfdc186118cbbc5048070af77b5305ba10fd731d4c97d2f044a
+  disposition: mapped
+- symbol: Longe.LocalStorage.WindowsPathSecurity.OpenDaclAuthority
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: guard
+  claims:
+  - new_rule_foreign_target_is_rejected
+  assumptions:
+  - dacl-authority-opens-with-read-control-and-write-dac-only
+  normalizedSignatureHash: sha256:807b2b44ce06b07d0d1ed2f1337504361582c61ab98bd4713870f6501efd2c0e
+  normalizedBodyHash: sha256:0c2b60658fa63c252f2637c0e09bdc01b8639c6555d69c4a5467dcfade3e03f5
+  referencedSymbolsHash: sha256:497ad9e010d43b4460643df6f8aec20ca9229a09d5f46aed88759165e153a723
+  disposition: mapped
+- symbol: Longe.LocalStorage.Tests.WindowsInheritedDaclPublicationTests.PreserveExisting_republishes_the_inherited_target_dacl_on_the_first_write
+  pathHint: tests/Longe.LocalStorage.Tests/WindowsInheritedDaclPublicationTests.cs
+  role: evidence
+  claims:
+  - new_rule_publishes_with_the_preserved_dacl
+  - old_rule_reports_failure_after_publishing_and_leaves_staging
+  assumptions:
+  - repro-parent-is-a-non-protected-directory-with-inheritable-aces
+  normalizedSignatureHash: sha256:612e2938acffe38aa8c58e0d2bad73438240b0f617a5e3ef4e66c670036cea71
+  normalizedBodyHash: sha256:c5133754362a8acb4a276bbf52d229a645e136e028291c36f10179a3f077f46e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.LocalStorage.Tests.WindowsInheritedDaclPublicationTests.Failed_publication_rolls_back_the_original_dacl_and_leaves_no_staging
+  pathHint: tests/Longe.LocalStorage.Tests/WindowsInheritedDaclPublicationTests.cs
+  role: evidence
+  claims:
+  - new_rule_restore_failure_rolls_back_and_cleans
+  assumptions:
+  - synthetic-post-syscall-failure-still-rolls-back-with-the-original-dacl
+  normalizedSignatureHash: sha256:c81cc59e3f7978eaba1bd984c37a55b75c22b40344d32aa8a5fbe108e27361d5
+  normalizedBodyHash: sha256:b102a1df4bc80885a6d224ba0420dbc74ac16a0d3ff4ade2f703300ccd1062e2
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

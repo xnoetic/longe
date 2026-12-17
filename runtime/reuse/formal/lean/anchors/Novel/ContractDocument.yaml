@@ -1,0 +1,40 @@
+model: Novel/ContractDocument.lean
+reviewedAt: 33945fb52d87a159262068037d7192bc494fb372
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelContractDocument
+  pathHint: src/Longe.Novel.Production.Local/NovelContractDocument.cs
+  role: transition
+  claims:
+  - document_keeps_text
+  - document_contains_every_clause
+  - document_length_matches
+  - json_render_is_not_the_text
+  - document_render_has_no_escape_prefix
+  - provenance_marks_author
+  - provenance_marks_inference
+  - legacy_line_contradicts_document_revision
+  - version_line_consistent_with_any_document_revision
+  - version_line_does_not_claim_document_revision
+  - version_line_keeps_contract_revision
+  - version_label_text
+  assumptions:
+  - the contract document body is rendered as literal CJK text, not the memo/fingerprint JSON
+  - the version line of the contract body is modelled as label + CreativeContract.Revision + a "document revision counted separately" disclaimer; the literal string template lives in C#
+  - the pre-fix counterexample is CreativeContract.Revision = 1 while the author's calibration block has moved the contract document revision to 2, which the old "契约修订：r1" line contradicted
+  - json-escape-lossiness-is-modelled-as-a-prefix-marker
+  normalizedSignatureHash: sha256:4366dc3dcd391d3444f6380e2b641f2aeb7c91aa08b2a951d8eb323962809547
+  normalizedBodyHash: sha256:c063c765a3adafcc869fbd9da8a5d270f36200a599993acba1593ad02f07922c
+  referencedSymbolsHash: sha256:e70beaa0fb626f18aeddef43594f6bbea9e2d1d3b2f753623c95ce3499fbf6f0
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelPlanningService.DecideDirectionAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelPlanningService.cs
+  role: transition
+  claims:
+  - document_keeps_text
+  assumptions:
+  - the direction decision writes the rendered contract into the contract document block
+  - a non-blank opening-brief StyleNote appends a soft-preference clause with the author's verbatim text
+  normalizedSignatureHash: sha256:1d12e3e0fe8a958722f54071f51e92ade757d463d1e20349ea354046ea7af3e4
+  normalizedBodyHash: sha256:803a2f89beb45e937586c205f8d9096e7dc95ccd8e355d6d7b83b8903cd3fd53
+  referencedSymbolsHash: sha256:19a0aaa1520f60b598f6571255c5e8e95f00d00c01bbbe7bffbea4694db07e8a
+  disposition: mapped

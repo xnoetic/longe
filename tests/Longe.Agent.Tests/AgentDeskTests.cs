@@ -121,6 +121,39 @@ public sealed class AgentDeskTests
         Assert.Equal(2,t.Notes("answer").Count());
     }
 
+    // S-41, S-5. A replaced document lists its change like a project file. What is written does not depend on it.
+    [Fact]
+    public async Task S41_AReplacedDocumentListsItsChangeAndANewOneDoesNot()
+    {
+        await using var t=new TestSession();
+        t.Editor("install"); t.Editor("enable");
+        async Task<JsonElement> Propose()
+        {
+            t.Grant();
+            t.Send(write:true);
+            t.Decide(await t.Wait("plan"),true);
+            return await t.Wait("document");
+        }
+        var created=await Propose();
+        Assert.True(created.GetProperty("create").GetBoolean());
+        Assert.False(created.TryGetProperty("change",out _));
+        t.Decide(created,true);
+        await t.Wait();
+        var text=created.GetProperty("proposed").GetString()!;
+        Assert.Contains("09:59　不可以",text);
+        File.WriteAllText(t.FilePath,"\ufeff"+text.Replace("09:59　不可以","09:59　可以").Replace("\n","\r\n"));
+        var replaced=await Propose();
+        string original=replaced.GetProperty("original").GetString()!,proposed=replaced.GetProperty("proposed").GetString()!;
+        var change=replaced.GetProperty("change").Deserialize<LineDiff.Change>(Wire.Json)!;
+        Assert.Equal((1,1,0),(change.Added,change.Removed,change.Hidden));
+        Assert.Equal("不",Assert.Single(change.Spots).Rows.Single(r=>r.Mark=='+').Parts[1]);
+        Assert.Equal(proposed,ProjectToolsTests.Apply(original,change));
+        t.Decide(replaced,true);
+        Assert.Equal("completed",(await t.Wait()).GetProperty("phase").GetString());
+        Assert.Equal(Wire.Utf8.GetBytes("\ufeff"+proposed),await File.ReadAllBytesAsync(t.FilePath));
+        Assert.Equal(text.Replace("\n","\r\n"),proposed);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -187,6 +220,22 @@ public sealed class AgentDeskTests
         Assert.Single(t.Notes("stopped"));
         Assert.False(File.Exists(t.FilePath));
         Assert.Empty(t.Notes("issuing"));
+    }
+
+    // D-59. The bundled workbench keeps one session store across development signatures. The document
+    // editor chosen under an earlier signature is not carried, and the later one can choose it again.
+    [Fact]
+    public async Task D59_TheEditorChoiceOfAnEarlierSignatureIsNotCarried()
+    {
+        await using var t=new TestSession();
+        t.Editor("install");
+        Assert.Equal("enabled",t.Editor("enable").GetProperty("state").GetString());
+        await t.Desk.DisposeAsync();
+        t.Desk=new AgentDesk(t.App with {Identity="later@owner",Owners=[t.App.Identity]},[new PracticeModel()]);
+        Assert.Equal("absent",t.Call("editor",new {action="inspect"},true).GetProperty("state").GetString());
+        Assert.Equal("disabled",t.Editor("install").GetProperty("state").GetString());
+        Assert.Equal("enabled",t.Editor("enable").GetProperty("state").GetString());
+        Assert.Equal("enabled",t.Snapshot().GetProperty("editor").GetString());
     }
 
     [Fact]

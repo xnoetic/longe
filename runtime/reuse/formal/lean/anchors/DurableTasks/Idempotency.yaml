@@ -1,0 +1,62 @@
+model: DurableTasks/Idempotency.lean
+reviewedAt: 13e3d6f5651c36d97ed58996df2b7dbb14f18d71
+anchors:
+- symbol: Longe.DurableTasks.DurableTaskCreateOptions
+  pathHint: src/Longe.DurableTasks/IDurableTasks.cs
+  role: schema
+  claims:
+  - dedupe_iff_same_payload
+  - producer_namespace_isolates
+  assumptions:
+  - request-id-scoped-by-authority-and-producer
+  normalizedSignatureHash: sha256:62b996d31659252a19590ed26e85ef82df30fe46578446ac05ee61b3d117b066
+  normalizedBodyHash: sha256:b2349bdfad271ceeec6c96825b44e0e94b013040775b9b86c9728103cdff11a7
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.DeriveRequestKey
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: guard
+  claims:
+  - producer_namespace_isolates
+  - bare_join_still_collides
+  assumptions:
+  - unit-separator-joined-sha256-request-key
+  normalizedSignatureHash: sha256:283c24c00ea8e879245db9ee5018230bf67b15008df81c8c7a7cba8fa3e1d742
+  normalizedBodyHash: sha256:4c4ab528bc93ef168bcc78c00b0337baca72d4d3fca8d792a021a56840ee0994
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.CompactToTombstoneAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: transition
+  claims:
+  - tombstone_view
+  assumptions:
+  - create-only-tombstone-written-before-record-deletion
+  normalizedSignatureHash: sha256:d2a00794173a2ccfdec1ea3153d42f98356e775164d6189d5bd21be744b80709
+  normalizedBodyHash: sha256:73eb968a9ded6cae4d3616c27707e06c2a70e02b29af89f7ff36d3a39824415f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskService.CreateAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskService.cs
+  role: transition
+  claims:
+  - dedupe_iff_same_payload
+  - conflict_on_drift
+  assumptions:
+  - cas-conflict-verifies-kind-owner-and-input-hash
+  normalizedSignatureHash: sha256:5aa0f92210df5fa53da7d6ffb6695f232b06cfeb0c8e8edce34c7ba67bd164be
+  normalizedBodyHash: sha256:51fce2687561033ae0a8bd3dfe12bb4fe72aa0168f0e510b7c50cdaeac04979d
+  referencedSymbolsHash: sha256:e707e9046ead08916270c587af23d9fbae854e1b66431cf1b5b03fc75698851b
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskService.ResolveTombstoneView
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskService.cs
+  role: guard
+  claims:
+  - tombstone_view
+  - conflict_on_drift
+  assumptions:
+  - tombstone-preserves-idempotent-terminal-view-and-rejects-drift
+  normalizedSignatureHash: sha256:97e25fcd9abba09d28f2ccf0820f182df112232449c76ba8158d8591c7ee568a
+  normalizedBodyHash: sha256:6b0e15efa76c6ee17506be7fe02155353e7b8b89e403db5e4a86905e3198847b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

@@ -1,0 +1,19 @@
+{
+  "packageId": "dev.longe.plugin.meeting",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-meeting.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "catalog": [
+    {
+      "autoMount": false,
+      "name": "dev.longe.plugin.meeting.state",
+      "type": "LongePlugins.Meeting.MeetingStatePlugin",
+      "description": "会议状态：meeting/* 事件词汇登记 + clientVisible meeting 投影折叠（view = truth 推导：phase/status/reopen）"
+    }
+  ]
+}

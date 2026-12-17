@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- 契约来自宿主：产物目录只应含本包 DLL，不复制引用程序集。 -->
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <!-- 包 payload 只含本包 DLL 与清单：宿主契约经 PluginLoadContext 回落 Default，不复制任何引用程序集。 -->
+    <CopyProjectReferencesToOutputDirectory>false</CopyProjectReferencesToOutputDirectory>
+    <!-- 引用工程的依赖不得经 transitive project reference 流入包产物:宿主契约由 PluginLoadContext
+         回落 Default 提供,包内只允许本包 DLL 与清单。 -->
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.DurableTasks.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Cordis\Cordis.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Core.Contracts\Longe.Core.Contracts.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.DurableTasks\Longe.DurableTasks.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.LocalStorage\Longe.LocalStorage.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Storage\Longe.Storage.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+</Project>

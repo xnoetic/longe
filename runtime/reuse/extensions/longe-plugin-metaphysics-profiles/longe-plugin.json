@@ -1,0 +1,19 @@
+{
+  "packageId": "dev.longe.plugin.metaphysics-profiles",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-metaphysics-profiles.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "catalog": [
+    {
+      "autoMount": false,
+      "name": "dev.longe.plugin.metaphysics-profiles.service",
+      "type": "LongePlugins.MetaphysicsProfiles.MetaphysicsProfilesPlugin",
+      "description": "仅保存在进程内、按精确会话与工作区授权的私密出生资料"
+    }
+  ]
+}

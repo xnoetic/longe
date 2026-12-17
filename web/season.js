@@ -56,7 +56,7 @@ export function createSeason(root) {
   const dial=root.querySelector('#seasonDial')
   const wheel=dial.querySelector('#termWheel'),ring=dial.querySelector('#termRing')
   const marks=drawRing(ring)
-  let dark=false,enabled=false,last='',timer,settled=false
+  let dark=false,enabled=false,visible=true,showAlmanac=true,last='',timer,settled=false
   // Only an untouched, visible window gets one short movement in the empty
   // margin. No restart on a theme change, a fresh project list or re-entry.
   function settle() {
@@ -127,7 +127,9 @@ export function createSeason(root) {
     cancelAnimationFrame(frame)
     if (dial.open) frame=requestAnimationFrame(()=>{ if (dial.open) show(term,true) })
   }
-  almanac.onclick=()=>{
+  function openDial() {
+    if (!enabled || !visible || !showAlmanac) return
+    if (!today) sync()
     if (!today) return
     for (const [i,mark] of marks.entries()) mark.classList.toggle('today',i===today.index)
     chosen=undefined
@@ -139,6 +141,7 @@ export function createSeason(root) {
     dial.showModal()
     if (shown!==today) show(today)
   }
+  almanac.onclick=openDial
   dial.addEventListener('close',()=>{
     grip=undefined
     wheel.classList.remove('held')
@@ -202,7 +205,7 @@ export function createSeason(root) {
   }
   function sync() {
     clearTimeout(timer)
-    if (!enabled || document.hidden) return
+    if (!enabled || !visible || document.hidden) return
     const now=new Date(),term=solarTerm(now)
     const midnight=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)
     timer=setTimeout(sync,Math.max(1,midnight-now+50))
@@ -221,12 +224,33 @@ export function createSeason(root) {
     if (document.hidden) settle()
     sync()
   })
-  return {settle,update(open,night) {
-    if (open===enabled && dark===night) return
-    enabled=open
-    dark=night
-    plate.hidden=!open
-    if (!open) dial.close()
-    sync()
-  }}
+  return {
+    settle,
+    openDial,
+    currentTerm() { return today || solarTerm(new Date()) },
+    setVisible(next) {
+      const showNext=!!next
+      if (visible===showNext) return
+      visible=showNext
+      root.classList.toggle('noLandscape',!visible)
+      plate.hidden=!enabled || !visible
+      if (!visible) dial.close()
+      else { last=''; sync() }
+    },
+    setAlmanacVisible(next) {
+      const showNext=!!next
+      if (showAlmanac===showNext) return
+      showAlmanac=showNext
+      almanac.hidden=!showAlmanac
+      if (!showAlmanac) dial.close()
+    },
+    update(open,night) {
+      if (open===enabled && dark===night) return
+      enabled=open
+      dark=night
+      plate.hidden=!open || !visible
+      if (!open) dial.close()
+      sync()
+    }
+  }
 }

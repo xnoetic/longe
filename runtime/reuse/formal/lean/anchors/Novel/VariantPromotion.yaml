@@ -1,0 +1,40 @@
+model: Novel/VariantPromotion.lean
+reviewedAt: 063568073a91a259bed610e09ae1e6ce98a0f659
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelPlanningService.SelectVariantAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelPlanningService.cs
+  role: transition
+  claims:
+  - nextStatus_target
+  - nextStatus_sibling_not_selected
+  - select_keeps_canon
+  - select_sets_plan
+  - select_keeps_variant_contents
+  - select_marks_target
+  - select_marks_proposed_siblings
+  - select_rejects_rejected_variant
+  - select_is_not_fact_promotion
+  - legacy_select_promotes_fact
+  - select_does_not_promote_fact
+  - select_promotes_plan_only
+  assumptions:
+  - selection-record-is-create-only-so-one-winner
+  - selected-plan-is-current-plan-not-a-canon-fact
+  - rejected-and-superseded-variants-cannot-be-selected
+  normalizedSignatureHash: sha256:2d08bf994aef24f8b2a6792bbcbece9989790f5985ce813ed21f5af738f6b3ce
+  normalizedBodyHash: sha256:643071d826fe9f3a24e9ab8fbe4e16cd14aa548a0320a1c94c5cccfb26815e23
+  referencedSymbolsHash: sha256:58c4263c1bf2cf4102f1f7c034d29f238f0d80af9b43bfd8932cc7f6cb7c950b
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.NovelContextCompiler.CompileAsync
+  pathHint: extensions/longe-plugin-novel-context/NovelContextCompiler.cs
+  role: guard
+  claims:
+  - sibling_fact_not_in_pack
+  - selected_fact_in_pack
+  assumptions:
+  - default-pack-reads-canon-plus-the-selected-branch-only
+  - canon-facts-carry-branch-zero
+  normalizedSignatureHash: sha256:74d4ffeaed0197e19956f08e0331ea077fe00989ed3f73257b04b83d59c3d2aa
+  normalizedBodyHash: sha256:f17f148edbf9d430a35feeb290c8612fab7a6c5a1de3d8fbef0666a24d66c2de
+  referencedSymbolsHash: sha256:8ee74f5889a95d9d5cb3f130d24118998d1398d9d0fb80db74788453f525ec12
+  disposition: mapped

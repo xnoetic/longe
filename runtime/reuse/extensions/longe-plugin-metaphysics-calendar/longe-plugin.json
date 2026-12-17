@@ -1,0 +1,19 @@
+{
+  "packageId": "dev.longe.plugin.metaphysics-calendar",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-metaphysics-calendar.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "catalog": [
+    {
+      "name": "dev.longe.plugin.metaphysics-calendar.service",
+      "type": "LongePlugins.MetaphysicsCalendar.MetaphysicsCalendarPlugin",
+      "autoMount": false,
+      "description": "冻结历法与 TZDB、立春节气边界、平太阳时及子初换日；不联网、不猜测缺失资料。"
+    }
+  ]
+}

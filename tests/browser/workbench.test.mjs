@@ -25,7 +25,7 @@ const dialog=page=>page.locator('dialog.ownerSheet[open]')
 // D-35, D-40. The pickers beside the composer, the configuration centre, and the Host's own drop-down.
 const models=page=>page.locator('dialog.modelPicker[open]')
 const access=page=>page.locator('dialog.accessPicker[open]')
-const centre=page=>page.locator('dialog.modelCentre[open]')
+const centre=page=>page.locator('#settingsPage:not([hidden]) .modelCentre.embedded, dialog.modelCentre[open]')
 const sheet=page=>page.locator('dialog.uiDialog[open]').last()
 async function clickBackdrop(page,box){
   const rect=await box.boundingBox()
@@ -52,6 +52,7 @@ async function choose(page,text){
   await models(page).locator('.mpRow').filter({hasText:text}).click()
 }
 const button=(scope,name)=>scope.getByRole('button',{name,exact:true})
+const fullTexts=owner=>owner.getByText('完整的原文和新文',{exact:true})
 const shot=(page,name)=>page.screenshot({path:join(output,'agent-'+name+'.png')})
 const hash=b=>createHash('sha256').update(b).digest('hex')
 async function managed(page,action){
@@ -81,9 +82,10 @@ async function enableTutorial(page){
 }
 async function setTheme(page,toDark){
   await page.locator('#arrange').click()
-  await page.locator('#settings').waitFor()
+  await page.locator('#settingsPage').waitFor()
   await page.locator(toDark?'#themeDark':'#themeLight').click()
   await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 }
 async function openRightTab(page,kind){
   const panel=page.locator('#projectPanel')
@@ -144,6 +146,9 @@ async function practice(desk,continueLast=false,exercise=false){
 // A message with 「慢」 keeps the reply open until release().
 async function loopbackModel(t){
   const held=new Set(),bodies=[],lines=[]
+  // S-40, S-41. One read, one change and one command, each in its own step. A test can set other steps.
+  const tools={steps:[['read_file',{path:'notice.md'}],['edit_file',{path:'notice.md',old:'九点',new:'十点'}],
+    ['run_command',{command:'grep -c 十点 notice.md'}]]}
   const server=createServer((req,res)=>{
     if(req.url==='/v1/models'){
       res.writeHead(200,{'content-type':'application/json'})
@@ -166,9 +171,8 @@ async function loopbackModel(t){
       const payload=JSON.parse(body||'{}')
       const messages=payload.messages||[],asked=messages.findLastIndex(m=>m.role==='user')
       const offered=new Set((payload.tools||[]).map(x=>x.function?.name))
-      // S-40, S-41, D-45. One read, one change and one command, each in its own step when offered.
-      const work=[['read_file',{path:'notice.md'}],['edit_file',{path:'notice.md',old:'九点',new:'十点'}],
-        ['run_command',{command:'grep -c 十点 notice.md'}]][(messages.length-asked-1)/2]
+      // D-45. A step runs only while its tool is offered.
+      const work=tools.steps[(messages.length-asked-1)/2]
       if(String(messages[asked]?.content).includes('动手')&&work&&offered.has(work[0])){
         part({choices:[{index:0,delta:{tool_calls:[{index:0,id:'call_'+messages.length,type:'function',
           function:{name:work[0],arguments:JSON.stringify(work[1])}}]}}]})
@@ -198,7 +202,7 @@ async function loopbackModel(t){
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve)}))
   const baseURL=`http://127.0.0.1:${server.address().port}/v1`
-  return {release:()=>{for(const finish of [...held])finish()},waiting:()=>held.size,bodies,lines,async connect(page,more=[]){
+  return {tools,release:()=>{for(const finish of [...held])finish()},waiting:()=>held.size,bodies,lines,async connect(page,more=[]){
     const desk=app(page),view=centre(page)
     await desk.locator('#model').click()
     await button(models(page),'添加模型提供方').or(button(models(page),'管理模型提供方')).click()
@@ -214,7 +218,8 @@ async function loopbackModel(t){
       baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',recommended:true,contextWindow:131072,maxTokens:8192},...more]}))
     await button(sheet(page),'保存').click()
     await view.getByRole('switch',{name:'在选择器里显示 回环模型'}).waitFor()
-    await button(view,'关闭模型提供方').click()
+    if(await page.locator('#settingsBack').isVisible())await page.locator('#settingsBack').click()
+    else await button(view,'关闭模型提供方').click()
     await view.waitFor({state:'hidden'})
     await desk.locator('#model:enabled').waitFor()
   }}
@@ -810,6 +815,8 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.equal(await fresh.locator('#projects .projectHead').count(),2)
   assert.equal(state()[0].installation.receiptCount,1)
   await fresh.locator('#openSettings').click()
+  await fresh.locator('#settingsPage').waitFor()
+  await fresh.locator('#settingsTab-help').click()
   await fresh.locator('#openHelp').click()
   const reader=fresh.locator('#helpReader')
   assert.doesNotMatch(await reader.innerText(),/会议室|预订|练习/)
@@ -825,6 +832,8 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await fresh.keyboard.press('Escape')
   await fresh.keyboard.press('Escape')
   await reader.waitFor({state:'hidden'})
+  await fresh.keyboard.press('Escape')
+  await fresh.locator('#settingsPage').waitFor({state:'hidden'})
   await checkGeometry(fresh,390,844)
   await shot(fresh,'home-390')
   await fresh.locator('#toggleNav').press('Enter')
@@ -1099,7 +1108,15 @@ test('S-3 S-5 / competing windows, a changed file, and one byte-exact replacemen
     assert.ok(!content.endsWith('\n'))
     const candidate=Buffer.from('\ufeff'+content)
     for(const owner of [a,b]){
-      assert.equal(await owner.locator('.before pre').textContent(),current.toString('utf8').slice(1))
+      // S-41. What goes and what comes is listed first. The two full texts open in place.
+      const original=current.toString('utf8').slice(1)
+      assert.equal((await owner.locator('.changeLine.gone>span').allTextContents()).join('\n'),original)
+      assert.equal(await owner.locator('.changeLine.came').count(),content.split('\n').length)
+      assert.equal(await owner.locator('.before pre').isVisible(),false)
+      await fullTexts(owner).click()
+      await owner.locator('.before pre').waitFor()
+      await owner.locator('.after pre').waitFor()
+      assert.equal(await owner.locator('.before pre').textContent(),original)
       assert.match(await owner.innerText(),/UTF-8 BOM · CRLF · 末尾无换行/)
       await owner.getByText('内容摘要和操作号',{exact:true}).click()
       await owner.getByText(hash(current),{exact:true}).waitFor()
@@ -1274,7 +1291,7 @@ test('S-9 S-17 / keep the reading position, cancel a long stream and send the re
   await select(page,seed.scenarios[0],false)
   await checkGeometry(page,702,587)
   const logSize=()=>{
-    const dir=join(temp,'home','applications')
+    const dir=join(temp,'home')
     return readdirSync(dir,{recursive:true}).filter(n=>n.endsWith('.events'))
       .reduce((n,p)=>n+statSync(join(dir,p)).size,0)
   }
@@ -2731,8 +2748,11 @@ test('S-40 S-41 S-43 / project tools default to ask, support Cindy 4 tiers befor
   await page.locator('#projects .sessionRow').getByText('等你批准').waitFor()
   assert.match(readFileSync(file,'utf8'),/九点/)
   await desk.locator('#confirm').click()
-  await owner.locator('.after pre').filter({hasText:'上午十点集合。'}).waitFor()
+  await owner.locator('.changeLine.gone').filter({hasText:'上午九点集合。'}).waitFor()
+  await owner.locator('.changeLine.came').filter({hasText:'上午十点集合。'}).waitFor()
   await shot(page,'project-approve')
+  await fullTexts(owner).click()
+  await owner.locator('.after pre').filter({hasText:'上午十点集合。'}).waitFor()
   await button(owner,'批准写入').click()
   await owner.waitFor({state:'hidden'})
   await desk.locator('#reason').filter({hasText:'grep'}).waitFor()
@@ -2754,6 +2774,8 @@ test('S-40 S-41 S-43 / project tools default to ask, support Cindy 4 tiers befor
   assert.match(readFileSync(file,'utf8'),/九点/)
   await shot(page,'skill-approve')
   await desk.locator('#confirm').click()
+  await owner.locator('.changeLine.came').filter({hasText:'上午十点集合。'}).waitFor()
+  await fullTexts(owner).click()
   await owner.locator('.after pre').filter({hasText:'上午十点集合。'}).waitFor()
   await button(owner,'批准写入').click()
   await owner.waitFor({state:'hidden'})
@@ -2860,9 +2882,7 @@ test('D-45 / permission can be changed anytime during active tasks and takes eff
   await desk.locator('#reason').filter({hasText:'grep'}).waitFor()
   assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午十点集合。\n')
   // Switch to real dark theme via Host Appearance & Layout before checking command review & dark popover.
-  await page.locator('#arrange').click()
-  await page.locator('#themeDark').click()
-  await page.locator('#arrange').click()
+  await setTheme(page,true)
   await desk.locator('#confirm').click()
   await owner.getByRole('heading',{name:'核对命令'}).waitFor()
   await button(owner,'完全访问并批准').waitFor()
@@ -2891,6 +2911,136 @@ test('D-45 / permission can be changed anytime during active tasks and takes eff
   await mode.filter({hasText:'计划模式'}).waitFor()
   await desk.locator('#record [data-kind=answer]').nth(3).waitFor()
   assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午九点集合。\n')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// S-41. The owner does not read code, and a table row can run past a thousand characters.
+test('S-41 / the change in a long file is marked where it is, and both full texts stay at hand',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'决议项目'),file=join(folder,'notice.md')
+  mkdirSync(folder)
+  const kept='每次改动都写明原因和日期，改前改后都要能查到。'.repeat(24)
+  const lines=Array.from({length:330},(_,i)=>`| D-${i+1} | 第 ${i+1} 条照旧执行。 |`)
+  lines[199]='| D-200 | '+kept+'第 1203 条办理，每次都要提前说明白。上午九点集合，照着以前定下来的办法执行，见 D-36 的说明。'+kept+' |'
+  lines[200]='| D-201 | '+kept+' |'
+  const before=lines.join('\n')+'\n',after=before.replace('九点','十点')
+  writeFileSync(file,before)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t),answers=desk.locator('#record [data-kind=answer]')
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  await addFolder(page,folder)
+  const side=mark=>owner.locator('.changeLine.'+mark)
+  const review=async(text,title='核对文件修改')=>{
+    await say(page,text,false)
+    await desk.locator('#confirm').filter({hasText:'核对操作'}).click()
+    await owner.getByRole('heading',{name:title,exact:true}).waitFor()
+  }
+  const decide=async(name,done)=>{
+    await button(owner,name).click()
+    await owner.waitFor({state:'hidden'})
+    if(done)await answers.nth(done-1).waitFor()
+  }
+  const inView=line=>line.evaluate(el=>{
+    const box=el.getBoundingClientRect(),view=el.closest('.ownerBody').getBoundingClientRect()
+    return box.top>=view.top&&box.bottom<=view.bottom&&box.left>=view.left&&box.right<=view.right
+  })
+  await review('动手改通知')
+  await owner.getByText('加 1 行，删 1 行',{exact:true}).waitFor()
+  await owner.getByRole('heading',{name:'原文第 197 行起',exact:true}).waitFor()
+  assert.equal(await owner.locator('.ownerChange').count(),1)
+  assert.equal(await owner.locator('.changeLine').count(),8)
+  assert.match(await owner.locator('.changeLine').nth(5).innerText(),/^\| D-201 \| .{80,90}…$/)
+  for(const dark of [false,true]){
+    await page.evaluate(on=>document.querySelector('#layout').classList.toggle('dark',on),dark)
+    for(const [width,height] of [[1024,768],[390,844]]){
+      await checkGeometry(page,width,height,true)
+      for(const [mark,name,tag,word] of [['gone','删','del','九'],['came','加','ins','十']]){
+        assert.equal(await side(mark).count(),1)
+        assert.ok((await side(mark).innerText()).startsWith(name))
+        assert.deepEqual(await side(mark).locator(tag).allInnerTexts(),[word])
+        assert.ok(await inView(side(mark).locator(tag)),`${word} is out of view at ${width}`)
+      }
+      await shot(page,`change-${width}${dark?'-dark':''}`)
+    }
+  }
+  await page.evaluate(()=>document.querySelector('#layout').classList.remove('dark'))
+  assert.equal(await owner.locator('.before pre').isVisible(),false)
+  // What stays the same is folded. It opens in place, and the line then reads exactly as in the file.
+  for(const [mark,text] of [['gone',before],['came',after]]){
+    const folds=side(mark).getByRole('button',{name:/^…没改的 \d+ 字…$/}),line=side(mark).locator('span')
+    assert.equal(await folds.count(),2)
+    // A number is never cut in two. Half of D-36 would read as another decision.
+    assert.match(await line.textContent(),
+      /^\| D-200 \| 每次改动都写明原因和…没改的 \d+ 字… 条办理，每次都要提前说明白。上午[九十]点集合，照着以前定下来的办法执行，见 …没改的 \d+ 字…$/)
+    await folds.first().press('Enter')
+    assert.ok(await line.evaluate(el=>el===document.activeElement))
+    await folds.click()
+    assert.equal(await line.textContent(),text.split('\n')[199])
+  }
+  await checkGeometry(page,390,844,true)
+  await fullTexts(owner).click()
+  for(const [pane,text] of [['.before pre',before],['.after pre',after]]){
+    await owner.locator(pane).waitFor()
+    assert.equal(await owner.locator(pane).textContent(),text)
+  }
+  await checkGeometry(page,390,844,true)
+  await checkGeometry(page,1360,820)
+  assert.equal(readFileSync(file,'utf8'),before)
+  await decide('批准写入')
+  await desk.locator('#reason').filter({hasText:'grep'}).waitFor()
+  assert.equal(readFileSync(file,'utf8'),after)
+  await desk.locator('#confirm').click()
+  await decide('拒绝',1)
+
+  // Two places far apart. One of them differs only in a space nobody can see.
+  const read=['read_file',{path:'notice.md'}]
+  const twice=lines.with(1,'| D-2 | 改为每周执行。 |').with(320,lines[320]+' ').join('\n')+'\n'
+  writeFileSync(file,before)
+  model.tools.steps=[read,['write_file',{path:'notice.md',content:twice}]]
+  await review('动手改两处')
+  await owner.getByText('加 2 行，删 2 行',{exact:true}).waitFor()
+  assert.deepEqual(await owner.locator('.ownerChange h3').allInnerTexts(),['原文第 1 行起','原文第 318 行起'])
+  assert.equal(await side('came').last().locator('ins').innerText(),'空格')
+  assert.equal(await owner.locator('.changeLine').filter({hasText:'第 150 条'}).count(),0)
+  await shot(page,'change-twice')
+  await decide('批准写入',2)
+  assert.equal(readFileSync(file,'utf8'),twice)
+
+  // The same text again is said to be the same.
+  model.tools.steps=[read,['write_file',{path:'notice.md',content:twice}]]
+  await review('动手原样再写一次')
+  await owner.getByText('没有变化，写入后与原文相同',{exact:true}).waitFor()
+  assert.equal(await owner.locator('.changeLine').count(),0)
+  await decide('拒绝',3)
+
+  // Too much to list. The page counts what is missing and opens the full texts.
+  const many='上午九点集合。\n'.repeat(2600)
+  writeFileSync(file,many)
+  model.tools.steps=[read,['edit_file',{path:'notice.md',old:'九点',new:'十点',all:true}]]
+  await review('动手全部改掉')
+  await owner.getByText('加 2600 行，删 2600 行',{exact:true}).waitFor()
+  assert.equal(await owner.getByText('改动太长，这里没有列全，还有 3200 行改动没有列出。',{exact:true}).count(),2)
+  assert.deepEqual([await side('gone').count(),await side('came').count()],[1000,1000])
+  assert.deepEqual((await owner.locator('.changeLine b').allTextContents()).slice(0,4),['删','加','删','加'])
+  await shot(page,'change-partial')
+  await button(owner,'打开完整的原文和新文').first().click()
+  assert.ok(await fullTexts(owner).evaluate(el=>el===document.activeElement&&el.parentElement.open))
+  assert.ok(await inView(fullTexts(owner)))
+  assert.equal(await owner.locator('.after pre').textContent(),many.replaceAll('九点','十点'))
+  await decide('拒绝',4)
+  assert.equal(readFileSync(file,'utf8'),many)
+
+  // A new file has nothing to compare with. Its full text is there at once.
+  const fresh='# 新通知\n\n上午十点集合。\n'
+  model.tools.steps=[['write_file',{path:'new.md',content:fresh}]]
+  await review('动手新建一份','核对新文件')
+  await owner.locator('.after pre').waitFor()
+  assert.equal(await owner.locator('.after pre').textContent(),fresh)
+  assert.equal(await owner.locator('.ownerChange').count()+await fullTexts(owner).count(),0)
+  await decide('批准写入',5)
+  assert.equal(readFileSync(join(folder,'new.md'),'utf8'),fresh)
   assert.deepEqual([errors,outside],[[],[]])
 })
 
@@ -3461,7 +3611,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   const desk=await openApp(page), view=centre(page)
   const natives=()=>page.evaluate(()=>[...document.querySelectorAll('select,input')]
     .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length)
-  const settled=()=>page.locator('dialog.modelCentre[open]:not([aria-busy])').waitFor()
+  const settled=()=>page.locator('#settingsPage:not([hidden]) .modelCentre.embedded:not([aria-busy]), dialog.modelCentre[open]:not([aria-busy])').waitFor()
 
   await checkGeometry(page,1024,768)
   // The centre opens from the empty picker. A local service needs no key, and its list is read at once.
@@ -3530,7 +3680,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   await shot(page,'route-390')
   await checkGeometry(page,1120,760,view)
   await shot(page,'route-1120')
-  await button(view,'关闭模型提供方').click()
+  await page.locator('#settingsBack').click()
   await view.waitFor({state:'hidden'})
 
   // S-37. Choosing is one click. The refused source is replaced, and the conversation says so.
@@ -4139,37 +4289,36 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   assert.equal(await page.locator('#usageExhaustedBadge').isVisible(),false)
   assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
 
-  // D-44. Model Providers lives inside bottom-left 设置 (#appSettings), not top-right 外观与布局 (#settings); both modals stay smaller than the main window.
+  // D-67. Full-screen Settings unifies 外观与布局, 模型提供方, 用量与额度, 终端, 快捷键, 应用管理, 帮助 & 运行状态与关于.
   await page.locator('#arrange').click()
-  await page.locator('#settings').waitFor()
-  assert.equal(await page.locator('#settings #modelSettings, #settings #navRange, #settings #sideRange').count(),0)
+  await page.locator('#settingsPage').waitFor()
+  assert.equal(await page.locator('#settingsTab-appearance').getAttribute('aria-selected'),'true')
+  assert.equal(await page.locator('#settings, #appSettings, #navRange, #sideRange').count(),0)
   await page.keyboard.press('Escape')
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
   await page.locator('#openSettings').click()
-  await page.locator('#appSettings').waitFor()
-  await page.locator('#modelSettings').click()
+  await page.locator('#settingsPage').waitFor()
+  await page.locator('#settingsTab-providers').click()
   await centre(page).waitFor()
-  const mcBox=await centre(page).boundingBox()
-  assert.ok(mcBox&&mcBox.x>=40&&mcBox.y>=40&&mcBox.width<=900&&mcBox.height<=640,`modelCentre must stay smaller than main page: ${JSON.stringify(mcBox)}`)
-  await button(centre(page),'关闭模型提供方').click()
-  await centre(page).waitFor({state:'hidden'})
+  const spBox=await page.locator('#settingsPage').boundingBox()
+  assert.ok(spBox&&spBox.x===0&&spBox.y===0&&spBox.width>=1438&&spBox.height>=898,`settingsPage must fill viewport: ${JSON.stringify(spBox)}`)
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 
-  // Open Usage modal: clean empty state with Model Providers cross-link and visibly smaller centered modal bounds.
-  const usageDlg=page.locator('dialog.usageCentre[open]')
+  // Open Usage directly in full-screen Settings: clean empty state with Model Providers tab switch.
+  const usageDlg=page.locator('#settingsPage:not([hidden]) .usageCentre.embedded')
   await usageBtn.click()
   await usageDlg.waitFor()
   await usageDlg.getByText('还没有配置用量账号').waitFor()
-  const usageBox=await usageDlg.boundingBox()
-  assert.ok(usageBox&&usageBox.x>=40&&usageBox.y>=40&&usageBox.width<=900&&usageBox.height<=640,`usageCentre must stay smaller than main page: ${JSON.stringify(usageBox)}`)
   await shot(page,'usage-empty')
 
-  // Cross-link to Model Providers works cleanly.
+  // Cross-link to Model Providers switches directly to providers tab inside Settings.
   await button(usageDlg,'打开模型提供方').click()
-  await usageDlg.waitFor({state:'hidden'})
   await centre(page).waitFor()
-  await button(centre(page),'关闭模型提供方').click()
-  await centre(page).waitFor({state:'hidden'})
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 
-  // Reopen Usage modal and inspect vault availability.
+  // Reopen Usage tab and inspect vault availability.
   await usageBtn.click()
   await usageDlg.waitFor()
   await usageDlg.getByText('还没有配置用量账号').waitFor()
@@ -4237,11 +4386,12 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await checkGeometry(page,702,587)
     const spare=usageDlg.locator('.ucCard',{hasText:'备用网关'}),again=spare.locator('[data-act=refresh]')
     await again.scrollIntoViewIfNeeded()
-    const scrolled=await usageDlg.locator('.ucBody').evaluate(b=>b.scrollTop)
+    const scrollHost=page.locator('#settingsPage .spMain')
+    const scrolled=await scrollHost.evaluate(b=>b.scrollTop)
     assert.ok(scrolled>0)
     await again.click()
     await spare.getByText('15 秒内只查询一次').waitFor()
-    assert.equal(await usageDlg.locator('.ucBody').evaluate(b=>b.scrollTop),scrolled)
+    assert.equal(await scrollHost.evaluate(b=>b.scrollTop),scrolled)
     assert.equal(await again.evaluate(b=>b===document.activeElement),true)
     // Typing survives the progress redraws of a full refresh.
     const search=usageDlg.getByRole('searchbox')
@@ -4304,44 +4454,46 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     // Cached reading must survive metadata-only rename.
     await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).getByText('4.2 USD').waitFor()
 
-    // Dark mode screenshot (月夜青墨) — wait for theme color transitions to settle cleanly.
-    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
-    await page.locator('#themeDark').evaluate(el=>el.click())
+    // Dark mode screenshot (月夜青墨) via Settings 外观与布局 tab!
+    await page.locator('#settingsTab-appearance').click()
+    await page.locator('#themeDark').click()
     await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
+    await page.locator('#settingsTab-usage').click()
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).waitFor()
     await page.waitForTimeout(220)
     await shot(page,'usage-dark')
-    await page.locator('#themeLight').evaluate(el=>el.click())
+    await page.locator('#settingsTab-appearance').click()
+    await page.locator('#themeLight').click()
     await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('dark'))
+    await page.locator('#settingsTab-usage').click()
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).waitFor()
     await page.waitForTimeout(220)
 
     // Compact 702x587 and narrow 390x844 responsive screenshots
     await checkGeometry(page,702,587)
-    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
+    await scrollHost.evaluate(el=>{el.scrollTop=0})
     await shot(page,'usage-702')
     await page.setViewportSize({width:390,height:844})
     await page.waitForTimeout(180)
-    await usageDlg.locator('.ucBody').evaluate(el=>{el.scrollTop=0})
-    // Verify close button remains pinned on row 1 alongside the modal title at 390px.
-    const [titleBox,closeBox]=await Promise.all([
-      usageDlg.locator('#usageCentreTitle').boundingBox(),
-      usageDlg.locator('.ucCloseBtn').boundingBox()
-    ])
-    assert.ok(titleBox&&closeBox&&Math.abs(closeBox.y-titleBox.y)<24,'close button must stay on row 1 at 390px')
+    await scrollHost.evaluate(el=>{el.scrollTop=0})
+    // Verify narrow sidebar collapses cleanly above embedded Usage at 390px.
+    assert.equal(await page.locator('#settingsPage .spMobileNavBtn').isVisible(),true)
     await shot(page,'usage-390')
     await checkGeometry(page,1440,900)
 
-    // Backdrop click closes Usage modal and restores focus; left-rail icon shows compact highest-severity status dot + accessible counts.
-    await clickBackdrop(page,usageDlg)
+    // Back button closes Settings and restores focus; left-rail icon shows compact highest-severity status dot + accessible counts.
+    await page.locator('#settingsBack').click()
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
     await page.locator('#usageExhaustedBadge').waitFor({state:'visible'})
     assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
     assert.match(await usageBtn.getAttribute('aria-label')||'',/1 项耗尽.*4 条提醒/)
     await shot(page,'usage-rail')
 
-    // Esc closes Usage modal and restores focus to #openUsage.
+    // Esc closes full-screen Settings and restores focus to #openUsage.
     await usageBtn.click()
     await usageDlg.waitFor()
     await page.keyboard.press('Escape')
-    await usageDlg.waitFor({state:'hidden'})
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
     assert.equal(await page.evaluate(()=>document.activeElement?.id),'openUsage')
 
     // Explicit sub2api linking from Model Providers (S-64): add custom loopback route with key, link, fetch, unlink & clean up!
@@ -4355,10 +4507,7 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await sheet(page).getByLabel('密钥').fill('sk-linked-gw')
     await button(sheet(page),'添加').click()
     await mc.getByRole('heading',{name:'自建回环网关'}).waitFor()
-    await button(mc,'关闭模型提供方').click()
-    await mc.waitFor({state:'hidden'})
-
-    await usageBtn.click()
+    await page.locator('#settingsTab-usage').click()
     await usageDlg.waitFor()
     await usageDlg.getByRole('tab',{name:/账号/}).click()
     const routeRow=usageDlg.locator('.ucAcctRow',{hasText:'自建回环网关'})
@@ -4384,7 +4533,6 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
 
     // Remove the temporary loopback Model Provider so its Keychain entry is cleared too.
     await button(usageDlg,'打开模型提供方').click()
-    await usageDlg.waitFor({state:'hidden'})
     await mc.waitFor()
     await mc.getByRole('heading',{name:'自建回环网关'}).waitFor()
     await mc.locator('.mcModel',{hasText:'mock-model'}).waitFor()
@@ -4392,10 +4540,11 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await page.getByRole('menuitem',{name:'移除提供方…'}).click()
     await button(sheet(page),'移除').click()
     await sheet(page).waitFor({state:'hidden'})
-    await button(mc,'关闭模型提供方').click()
-    await mc.waitFor({state:'hidden'})
+    await page.locator('#settingsBack').click()
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
   } else {
-    await clickBackdrop(page,usageDlg)
+    await page.locator('#settingsBack').click()
+    await page.locator('#settingsPage').waitFor({state:'hidden'})
   }
 
   // Disabling workbench hides #openUsage and revokes Usage access (S-65).
@@ -4406,4 +4555,141 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   await page.locator('#openUsage').waitFor({state:'hidden'})
   assert.deepEqual([errors,outside],[[],[]])
   void desk
+})
+
+test('D-67 / Cindy-style full-screen Settings: search, new preferences, send shortcut, apps entry, terminal & about',
+  {skip:!chrome,timeout:120000},async t=>{
+  const {launch,down,errors,outside}=await entry(t)
+  const page=await launch()
+  const desk=await openApp(page)
+  await checkGeometry(page,1280,800)
+
+  // Left-rail 24 solar term name (#almanac) is visible by default.
+  await page.locator('#almanac').waitFor({state:'visible'})
+
+  // Open via global shortcut Cmd+, / Ctrl+, and keep live workbench draft untouched.
+  const input=desk.locator('#input')
+  await input.fill('设置验证草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  await page.locator('#openSettings').focus()
+  await page.keyboard.press(process.platform==='darwin'?'Meta+,':'Control+,')
+  const sp=page.locator('#settingsPage')
+  await sp.waitFor()
+  await shot(page,'settings-general-light')
+
+  // Verify 9 reorganized navigation tabs and zero native form controls inside Settings.
+  assert.equal(await sp.locator('.spNavItem[role=tab]').count(),9)
+  assert.equal(await sp.evaluate(root=>[...root.querySelectorAll('select,input')]
+    .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length),0)
+
+  // Global search box: filter, keyboard select & jump-to-setting highlight.
+  const search=sp.locator('#settingsSearch')
+  await search.fill('节气')
+  await sp.locator('#settingsSearchResults .spSearchItem').first().waitFor()
+  await search.press('Enter')
+  assert.equal(await sp.locator('#settingsTab-appearance').getAttribute('aria-selected'),'true')
+  await sp.locator('[data-setting-id="show-landscape"]').waitFor()
+  await shot(page,'settings-appearance-light')
+
+  // Toggle theme to system & dark, toggle solar landscape off/on, toggle chat width to wide.
+  await page.emulateMedia({colorScheme:'dark'})
+  await sp.locator('#themeSystem').click()
+  await page.waitForFunction(()=>document.getElementById('layout').classList.contains('dark'))
+  await shot(page,'settings-appearance-dark')
+  await page.emulateMedia({colorScheme:'light'})
+  await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('dark'))
+  await sp.locator('#themeLight').click()
+
+  await sp.locator('#showLandscape').uncheck()
+  await page.waitForFunction(()=>document.getElementById('layout').classList.contains('noLandscape'))
+  await sp.locator('#showLandscape').check()
+  await page.waitForFunction(()=>!document.getElementById('layout').classList.contains('noLandscape'))
+
+  // Toggle left-rail 24 solar term name off: hides #almanac and disables solar dial entry while keeping landscape visible.
+  assert.equal(await sp.locator('#showSolarTermName').isChecked(),true)
+  assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),false)
+  await sp.locator('#showSolarTermName').uncheck()
+  await page.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+  assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),true)
+  assert.equal(await page.evaluate(()=>document.getElementById('layout').classList.contains('noLandscape')),false)
+  await sp.locator('#showSolarTermName').check()
+  await page.waitForFunction(()=>document.getElementById('almanac').hidden===false)
+  assert.equal(await sp.locator('#openSolarDialBtn').isDisabled(),false)
+  await sp.locator('#showSolarTermName').uncheck()
+  await page.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+
+  await sp.locator('#chatWidthControl').getByRole('button',{name:'宽屏'}).click()
+  await desk.locator('html[data-chat-width=wide]').waitFor()
+
+  // General tab: switch Send Shortcut to Mod+Enter, verify bare Enter inserts newline in workbench!
+  await sp.locator('#settingsTab-general').click()
+  await sp.locator('#sendShortcutControl button').nth(1).click()
+  await sp.locator('#railGroupingControl').getByRole('button',{name:'单列表'}).click()
+
+  // Shortcuts tab dynamically reflects Mod+Enter send shortcut.
+  await sp.locator('#settingsTab-shortcuts').click()
+  await sp.getByText('修改发送快捷键').waitFor()
+  assert.match(await sp.locator('.spContent').innerText(),/(⌘|Ctrl)\s*Enter/)
+  await shot(page,'settings-shortcuts')
+
+  // Terminal tab: adjust font size and read detected shells.
+  await sp.locator('#settingsTab-terminal').click()
+  await sp.locator('#terminalFontSizeControl').getByRole('button',{name:'15'}).click()
+  await sp.locator('.spTermSample').waitFor()
+  await shot(page,'settings-terminal')
+
+  // Apps management entry inside Settings lists installed Agent Workbench and opens detail modal cleanly above Settings.
+  await sp.locator('#settingsTab-apps').click()
+  await sp.locator('.spAppRow',{hasText:appName}).waitFor()
+  await shot(page,'settings-apps')
+  await sp.locator('.spAppRow',{hasText:appName}).getByRole('button',{name:'管理'+appName}).click()
+  await page.locator('#modal[open]').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('#modal').waitFor({state:'hidden'})
+
+  // About & Runtime tab shows live version and Host services.
+  await sp.locator('#settingsTab-about').click()
+  await sp.getByText('Longe Host').first().waitFor()
+  await sp.getByRole('heading',{name:'宿主服务'}).waitFor()
+  await shot(page,'settings-about')
+
+  // Narrow viewport collapses Settings sidebar cleanly.
+  await checkGeometry(page,390,760,sp)
+  assert.equal(await sp.locator('.spMobileNavBtn').isVisible(),true)
+  await shot(page,'settings-mobile-390')
+  await checkGeometry(page,1280,800)
+
+  // Exit Settings via Esc -> workbench draft preserved, #almanac hidden (dial unreachable), and bare Enter inserts newline under mod-enter mode!
+  await page.keyboard.press('Escape')
+  await sp.waitFor({state:'hidden'})
+  assert.equal(await page.locator('#almanac').isVisible(),false)
+  assert.equal(await page.locator('#seasonDial').evaluate(d=>d.open),false)
+  assert.equal(await input.inputValue(),'设置验证草稿')
+  await input.focus()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('第二行')
+  assert.equal(await input.inputValue(),'设置验证草稿\n第二行')
+
+  // Restart Host and verify D-67 preferences survived across loopback port change!
+  await page.close()
+  down()
+  const fresh=await launch()
+  const nextDesk=await openApp(fresh)
+  await nextDesk.locator('html[data-chat-width=wide]').waitFor()
+  await fresh.waitForFunction(()=>document.getElementById('almanac').hidden===true)
+  assert.equal(await fresh.locator('#almanac').isVisible(),false)
+  await fresh.locator('#openSettings').click()
+  await fresh.locator('#settingsPage').waitFor()
+  assert.equal(await fresh.locator('#sendShortcutControl button').nth(1).getAttribute('aria-pressed'),'true')
+  await fresh.locator('#settingsTab-appearance').click()
+  assert.equal(await fresh.locator('#showSolarTermName').isChecked(),false)
+  assert.equal(await fresh.locator('#openSolarDialBtn').isDisabled(),true)
+  await fresh.locator('#settingsTab-terminal').click()
+  assert.equal(await fresh.locator('#terminalFontSizeControl').getByRole('button',{name:'15'}).getAttribute('aria-pressed'),'true')
+  await fresh.locator('#settingsTab-apps').click()
+  await fresh.locator('#settingsOpenLibrary').click()
+  await fresh.locator('#settingsPage').waitFor({state:'hidden'})
+  await fresh.locator('#library').waitFor()
+  assert.deepEqual([errors,outside],[[],[]])
 })

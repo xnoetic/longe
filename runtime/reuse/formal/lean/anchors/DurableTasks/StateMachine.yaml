@@ -1,0 +1,90 @@
+model: DurableTasks/StateMachine.lean
+reviewedAt: 13e3d6f5651c36d97ed58996df2b7dbb14f18d71
+anchors:
+- symbol: Longe.DurableTasks.DurableTaskStateKind
+  pathHint: src/Longe.DurableTasks/DurableTaskStates.cs
+  role: schema
+  claims:
+  - terminal_absorbing
+  assumptions:
+  - five-task-lifecycle-states
+  normalizedSignatureHash: sha256:9b56d0d04cd2b6577dc4f4e4adf3e03ef6f84109ebbddc280ab6fc0ef22cfb58
+  normalizedBodyHash: sha256:17f30761ef4aef5f6dbeb6f7f7807cdd38bd98d9196308e5e4021546f6e989bc
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.DurableTasks.DurableTaskOutcome
+  pathHint: src/Longe.DurableTasks/DurableTaskStates.cs
+  role: schema
+  claims:
+  - terminal_absorbing
+  assumptions:
+  - five-terminal-outcomes
+  normalizedSignatureHash: sha256:0978a2128d4c7f7858cc7c25bfb6bcdc2e1738a9603457d9925c31fb74b78119
+  normalizedBodyHash: sha256:2913e99ec14a731f42e2ed208362c871034001a3afce62f4ef5d6999530ad042
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskTransitions
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskEngine.cs
+  role: transition
+  claims:
+  - terminal_absorbing
+  - flight_terminal_quiet
+  - flight_unclaimed_quiet
+  assumptions:
+  - pure-transition-guards-enforce-generation-and-state-preconditions
+  normalizedSignatureHash: sha256:6ece8b1e8c2b1a27c448b6a30a887483d2990b7f94ab5e046cc35aef31e60c63
+  normalizedBodyHash: sha256:a093f1b5022748629ab6a35f5ac17f182325bea52a7e510726e83b0ab0492a63
+  referencedSymbolsHash: sha256:1f71a6b835a5b92446132f01a87e6cfecbab952beaf6972333ead0c452b72f56
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.RunFlightAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: transition
+  claims:
+  - cancelled_exception_is_awaiting_peer
+  - abort_settlement_exception_parks
+  - legacy_cancelled_exception_settles
+  - legacy_cancelled_exception_settles_terminal
+  assumptions:
+  - abort-settlement-uses-the-shutdown-token-not-the-cancelled-abort-signal
+  normalizedSignatureHash: sha256:e2309d97bcb269f4f6cbabff6ee736746c820baec53379ab6dac733abe2c98f5
+  normalizedBodyHash: sha256:a44ee0a0a65e07539c31ec444c4833c8e13fc703493ab6c42a80fa5dde6101fb
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.RunAbortDefinitionAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: transition
+  claims:
+  - any_abort_failure_is_awaiting_peer
+  - cancelled_exception_is_awaiting_peer
+  - plain_definition_exception_keeps_legacy
+  - settled_definition_settles
+  - abort_settlement_exception_parks
+  assumptions:
+  - settlement-definitions-park-on-any-non-settled-outcome-including-cancellation
+  normalizedSignatureHash: sha256:e35432bbb666b0c0328973a57246518c919c32e6996163bf5a39ee43529f5e60
+  normalizedBodyHash: sha256:6d700d9d155c25d1ada6c56fd0f662f68ed0db85efa0a36b0c5f9ff87ee2dbb0
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.AdjudicateAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: transition
+  claims:
+  - abort_pending_no_children_settles
+  - abort_pending_no_def_orphans
+  assumptions:
+  - scheduler-dispatches-by-task-state-for-current-authority
+  normalizedSignatureHash: sha256:6ffad18db6017ce9feaa6ac1b3fe1ee2e525289e5b69694c1376feacd4b9e0a0
+  normalizedBodyHash: sha256:3208d5fdb10cfe503ef1fd0eb9803f878a3c8b758d81e71cd2e0aa050ad61383
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.AdjudicateWaitingAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: transition
+  claims:
+  - abort_pending_no_children_settles
+  assumptions:
+  - waiting-abort-cascades-to-children-before-join-settlement
+  normalizedSignatureHash: sha256:3e4eb135ffd68f1840524fe108ffaac62cd2100cf6750b4d2c1396218a9e551b
+  normalizedBodyHash: sha256:3ddeee358913e68102df5428fec146f9e3cabaef3188ba56b0e56711cec6aa33
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

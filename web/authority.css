@@ -2,37 +2,102 @@
 .bundleActions,.ownerRow,.ownerActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bundleActions {justify-content:center}
 .ownerSheet {
-  width:min(688px,calc(100vw - 64px));max-height:min(82dvh,680px);padding:0;
+  width:min(688px,calc(100vw - 64px));max-height:min(82dvh,680px);padding:0;border-radius:16px;
   color:var(--ink);background:var(--card,var(--paper));overflow:hidden
 }
+.ownerSheet.ownerReview {
+  width:min(780px,calc(100vw - 64px));max-height:min(84dvh,660px)
+}
 @media (max-width:560px) {
-  .ownerSheet { width:calc(100vw - 24px);max-height:calc(100dvh - 48px) }
+  .ownerSheet,.ownerSheet.ownerReview { width:calc(100vw - 24px);max-height:calc(100dvh - 48px);border-radius:14px }
 }
 .ownerSheet[open] {display:flex;flex-direction:column}
-.ownerSheet .ownerBar {justify-content:space-between;flex:none;padding:16px 24px;border-bottom:1px solid var(--line);background:var(--card,var(--paper))}
-.ownerBarActions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.ownerSheet .ownerBar small {display:block;font-size:var(--text-xs);color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:2px}
+.ownerSheet .ownerBar {position:relative;z-index:1;justify-content:space-between;flex-wrap:nowrap;gap:12px;flex:none;padding:16px 16px 16px 24px;border-bottom:1px solid var(--line);background:var(--card,var(--paper));transition:box-shadow .15s var(--ease-standard)}
+.ownerSheet[data-scroll-top=true] .ownerBar {box-shadow:0 4px 12px -6px rgb(24 26 24 / 10%)}
+.ownerTitle {min-width:0;flex:1}
+.ownerBarActions {display:flex;align-items:center;gap:8px;flex:none}
+.ownerSheet .ownerDetach {min-height:36px;padding:0 12px;gap:8px;font-size:var(--text-sm)}
+.ownerSheet .ownerDetach svg {width:16px;height:16px;color:var(--muted)}
+.ownerSheet .ownerClose {position:relative;width:36px;height:36px;min-height:36px}
+.ownerSheet .ownerClose::before {content:'';position:absolute;inset:-4px}
+.ownerSheet .ownerClose svg {width:16px;height:16px}
+.ownerSheet .ownerBar small {display:block;font-size:var(--text-xs);color:var(--muted);font-variant-numeric:tabular-nums;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ownerSheet h2 {font-size:var(--text-lg);font-weight:var(--weight-semibold);letter-spacing:0}
 .ownerSheet h3 {font-size:var(--text-md);font-weight:var(--weight-semibold);line-height:var(--leading-tight)}
-.ownerBody {min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:16px;padding:20px 24px 24px}
+.ownerBody {min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;display:flex;flex-direction:column;gap:12px;padding:16px 24px 20px}
 .ownerBody>* {flex:none;min-width:0}
 .ownerBody p,.ownerItem {font-size:var(--text-base);overflow-wrap:anywhere}
+.ownerBody p.ownerNote {font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui)}
 .ownerItem {display:grid;grid-template-columns:minmax(76px,24%) 1fr;gap:8px;padding:4px 0;font-variant-numeric:tabular-nums}
 .ownerItem span {color:var(--muted)}
 .ownerItem strong {font-weight:var(--weight-medium);min-width:0;overflow-wrap:anywhere;color:var(--ink)}
 .ownerBody code {display:block;font-size:var(--text-xs);white-space:normal;word-break:break-all}
-.ownerBody details {margin:0}
+.ownerBody pre.ownerCmd {padding:12px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--paper);font-family:var(--font-mono);font-size:var(--text-sm);line-height:var(--leading-ui);color:var(--ink)}
+.ownerBody details {margin:0;border:1px solid var(--line);border-radius:var(--r);background:var(--card,var(--paper));overflow:hidden}
+.ownerBody details>summary {min-height:40px;padding:0 16px;font-size:var(--text-sm);color:var(--muted);transition:background-color .12s var(--ease-standard),color .12s var(--ease-standard)}
+.ownerBody details>summary:hover,.ownerBody details[open]>summary {color:var(--ink)}
+.ownerBody details>summary:hover {background:var(--paper)}
+.ownerBody details[open]>summary {border-bottom:1px solid var(--line)}
+.ownerBody details>.ownerItem {padding:4px 16px}
+.ownerBody details>.ownerItem:first-of-type {padding-top:12px}
+.ownerBody details>.ownerItem:last-child {padding-bottom:12px}
+.ownerBody details>.ownerDiff {padding:12px;background:var(--paper)}
 .ownerField {display:flex;flex-direction:column;gap:8px;font-size:var(--text-base);font-weight:var(--weight-medium)}
 .ownerBody section {border:1px solid var(--line);border-radius:var(--radius);padding:12px 16px 16px;background:var(--paper);display:flex;flex-direction:column;gap:8px}
 .ownerLines {max-height:240px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:var(--r);padding:4px 12px;background:var(--card,var(--paper))}
-.ownerLines .uiCheck:hover {background:var(--soft);border-radius:6px}
+.ownerLines .uiCheck:hover {background:var(--soft);border-radius:4px}
 .ownerSheet pre {font-family:inherit;font-size:var(--text-base);line-height:var(--leading-reading);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;margin:0}
 .ownerSheet .before {background:var(--diff-before,#fbf1ef);border-color:color-mix(in srgb,var(--red) 22%,var(--line))}
 .ownerSheet .after {background:var(--diff-after,#edf7f0);border-color:color-mix(in srgb,var(--green) 24%,var(--line))}
-.ownerDiff {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(248px,100%),1fr));gap:12px}
-.ownerDiff section {min-width:0}
-.ownerDiff h3 {margin:4px 0 12px}
-.ownerSheet .ownerActions {border-top:1px solid var(--line);padding:16px 24px;justify-content:flex-end;flex:none;background:var(--paper)}
+.ownerDiff {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px}
+.ownerDiff section {min-width:0;padding:0;gap:0;overflow:hidden}
+.ownerDiff h3 {margin:0;padding:8px 16px;font-size:var(--text-xs);font-weight:var(--weight-medium);color:var(--muted);border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--ink) 3%,transparent)}
+.ownerDiff pre {padding:12px 16px}
+/* S-41. 2-row unboxed target header + framed diff card with unified left gutter. */
+.changeMeta {display:flex;flex-direction:column;gap:4px;padding:0}
+.changeMetaTop {display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
+.changeFileName {font-size:var(--text-base);font-weight:var(--weight-semibold);line-height:var(--leading-tight);color:var(--ink);overflow-wrap:anywhere;min-width:0;flex:1 1 auto}
+.changeFileBase {font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-ui);color:var(--muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.changeStat {display:inline-flex;align-items:center;flex:none;padding:4px 12px;border:1px solid var(--line);border-radius:999px;background:var(--soft);font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:var(--leading-tight);color:var(--muted);font-variant-numeric:tabular-nums;font-feature-settings:"palt";white-space:nowrap}
+.changeStat .statAdd {color:var(--green)}
+.changeStat .statDel {color:var(--red)}
+.changeStat .statZero {color:var(--muted)}
+.changeStat.same {color:var(--muted);background:var(--soft)}
+.ownerBody .ownerChange {padding:0;gap:0;overflow:hidden}
+.ownerSheet .ownerChange h3 {padding:8px 16px;font-size:var(--text-xs);font-weight:var(--weight-medium);color:var(--muted);background:var(--soft);border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.changeLine {display:grid;grid-template-columns:3em 24px minmax(0,1fr);column-gap:4px;align-items:start;font-size:var(--text-base);line-height:var(--leading-ui);color:var(--muted)}
+.changeLine::before {content:attr(data-line) / "";grid-column:1;display:flex;align-items:flex-start;justify-content:flex-end;align-self:stretch;padding:4px 4px 4px 8px;font-size:var(--text-xs);line-height:var(--leading-ui);color:var(--muted);font-variant-numeric:tabular-nums;user-select:none}
+.changeLine:is(.gone,.came),.changeLine:is(.gone,.came)::before {line-height:var(--leading-reading)}
+.changeLine>b {grid-column:2;justify-self:center;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-top:4px;border-radius:4px;font-size:var(--text-xs);font-weight:var(--weight-semibold);line-height:1}
+.changeLine>span {grid-column:3;min-height:1lh;align-self:stretch;padding:4px 16px 4px 12px;border-left:1px solid color-mix(in srgb,var(--line) 85%,transparent);white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;tab-size:4}
+.changeLine:not(.gone,.came)>span {white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.changeLine>span:empty {min-height:.4lh}
+.changeLine small {font-size:var(--text-xs);color:var(--muted)}
+.changeLine:is(.gone,.came) {color:var(--ink)}
+.changeLine.gone {background:var(--diff-before,#fbf1ef)}
+.changeLine.came {background:var(--diff-after,#edf7f0)}
+.changeLine.gone>b {color:var(--red);background:color-mix(in srgb,var(--red) 14%,transparent)}
+.changeLine.came>b {color:var(--green);background:color-mix(in srgb,var(--green) 14%,transparent)}
+.changeLine:not(.gone,.came)+.changeLine:is(.gone,.came),
+.changeLine:is(.gone,.came)+.changeLine:not(.gone,.came) {border-top:1px solid color-mix(in srgb,var(--line) 75%,transparent)}
+.changeLine.came+.changeLine.gone {border-top:1px solid var(--line)}
+.changeLine :is(del,ins) {padding:1px 2px;border-radius:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.changeLine del {background:color-mix(in srgb,var(--red) 22%,transparent);text-decoration:line-through 1.5px var(--red)}
+.changeLine ins {background:color-mix(in srgb,var(--green) 22%,transparent);padding-bottom:2px;text-decoration:underline 1.5px var(--green);text-underline-offset:4px;text-decoration-skip-ink:none}
+.changeLine .unseen {margin-inline:4px 2px;padding:0 4px;border:1px solid color-mix(in srgb,currentColor 35%,transparent);font-size:var(--text-xs)}
+.changeLine>span:focus-visible {outline:2px solid var(--focus);outline-offset:1px;border-radius:4px}
+.changeFold {position:relative;display:inline;min-height:0;margin:0 2px;padding:0 8px;border:1px solid var(--control);border-radius:4px;background:color-mix(in srgb,var(--card,var(--paper)) 80%,transparent);
+  color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-regular);line-height:var(--leading-tight);font-variant-numeric:tabular-nums;
+  transition:background-color .12s var(--ease-standard),border-color .12s var(--ease-standard),color .12s var(--ease-standard)}
+.changeFold:hover {background:var(--card,var(--paper));border-color:var(--ink);color:var(--ink)}
+.changeFold::before {content:'';position:absolute;inset:-4px 0}
+.changePartial {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 16px;border:1px solid color-mix(in srgb,var(--amber) 30%,var(--line));border-radius:var(--r);background:color-mix(in srgb,var(--caution) 65%,var(--paper))}
+.changePartial>svg {width:16px;height:16px;color:var(--amber);flex:none}
+.ownerBody .changePartial p {flex:1 1 16em;font-size:var(--text-sm);color:var(--ink)}
+.changePartial button {min-height:32px;padding:0 12px;font-size:var(--text-sm)}
+.ownerSheet .ownerActions {position:relative;z-index:1;border-top:1px solid var(--line);padding:12px 24px;justify-content:flex-end;flex:none;background:var(--paper);transition:box-shadow .15s var(--ease-standard)}
+.ownerSheet[data-scroll-bottom=true] .ownerActions {box-shadow:0 -10px 24px -6px rgb(24 26 24 / 22%)}
+.ownerSheet .ownerActions button {min-height:36px;padding:0 16px}
 .ownerSheet .ownerActions .remove {margin-right:auto}
 .ownerSheet .primary {background:var(--green);color:var(--paper);box-shadow:inset 0 1px 0 rgb(255 255 255 / 14%),0 1px 2px rgb(24 22 18 / 10%)}
 .ownerSheet .primary:not(:disabled):hover {background:var(--green-hover,#0f5430);color:var(--paper)}
@@ -40,14 +105,43 @@
 .ownerSheet .caution:not(:disabled):hover {background:color-mix(in srgb,var(--caution) 82%,var(--amber) 18%);color:var(--amber)}
 .ownerSheet .ownerProblem {color:var(--red);padding:12px 24px;background:var(--rose);border-bottom:1px solid color-mix(in srgb,var(--red) 18%,transparent);font-size:var(--text-base);overflow-wrap:anywhere}
 .ownerSheet[aria-busy=true] :is(.ownerBody,.ownerActions) {opacity:.75;pointer-events:none}
+#layout.dark ~ dialog.ownerSheet[data-scroll-top=true] .ownerBar {box-shadow:0 6px 16px -6px rgb(0 0 0 / 50%)}
+#layout.dark ~ dialog.ownerSheet[data-scroll-bottom=true] .ownerActions {box-shadow:0 -10px 24px -6px rgb(0 0 0 / 58%)}
+#layout.dark ~ dialog.ownerSheet :is(.ownerChange,.ownerBody pre.ownerCmd,.ownerBody details>.ownerDiff) {background:color-mix(in srgb,var(--paper) 45%,var(--card))}
+#layout.dark ~ dialog.ownerSheet .ownerBody details {background:var(--card)}
+#layout.dark ~ dialog.ownerSheet .ownerBody details>summary:hover {background:var(--soft)}
+#layout.dark ~ dialog.ownerSheet .changeStat {background:var(--soft);border-color:color-mix(in srgb,var(--control) 60%,var(--line))}
+#layout.dark ~ dialog.ownerSheet .changePartial {background:var(--caution)}
+#layout.dark ~ dialog.ownerSheet .changeLine>span {border-left-color:color-mix(in srgb,var(--ink) 14%,transparent)}
+#layout.dark ~ dialog.ownerSheet .changeLine.gone>b {background:color-mix(in srgb,var(--red) 16%,transparent)}
+#layout.dark ~ dialog.ownerSheet .changeLine.came>b {background:color-mix(in srgb,var(--green) 16%,transparent)}
+#layout.dark ~ dialog.ownerSheet .changeLine del {background:color-mix(in srgb,var(--red) 26%,transparent)}
+#layout.dark ~ dialog.ownerSheet .changeLine ins {background:color-mix(in srgb,var(--green) 26%,transparent)}
+#layout.dark ~ dialog.ownerSheet .changeFold {background:color-mix(in srgb,var(--card) 70%,transparent)}
+#layout.dark ~ dialog.ownerSheet .changeFold:hover {background:var(--soft);border-color:var(--ink);color:var(--ink)}
+#layout.dark ~ dialog.ownerSheet button.secondary {background:var(--soft);border-color:color-mix(in srgb,var(--control) 75%,var(--line));color:var(--ink)}
+#layout.dark ~ dialog.ownerSheet button.secondary:not(:disabled):hover {background:var(--active);border-color:var(--control)}
+#layout.dark ~ dialog.ownerSheet .primary {background:#1d6b42;color:#eef4f0;box-shadow:inset 0 1px 0 rgb(255 255 255 / 12%),0 1px 2px rgb(0 0 0 / 32%)}
+#layout.dark ~ dialog.ownerSheet .primary:not(:disabled):hover {background:#217548;color:#eef4f0}
+@media (prefers-reduced-motion:no-preference) {
+  .ownerSheet .ownerActions :is(button.primary,button.secondary,button.caution):active:not(:disabled) {transform:scale(.96)}
+}
 @container (max-width:545px) {
   #addActions:has(#bundled:not([hidden])) {grid-column:1/-1;justify-content:flex-end}
 }
 @media(max-width:500px){
-  .ownerSheet .ownerBar,.ownerSheet .ownerActions {padding:12px 16px}
-  .ownerBody {padding:16px}
+  .ownerSheet .ownerBar {padding:12px 12px 12px 16px;gap:8px}
+  .ownerSheet .ownerActions {padding:12px 16px}
+  .ownerBody {padding:12px 16px 16px}
+  .ownerSheet .ownerDetach {padding:0 8px;gap:4px;font-size:var(--text-xs)}
+  .ownerSheet .ownerDetach svg {display:none}
   .ownerSheet .ownerActions button {padding-inline:12px}
   .ownerSheet .ownerBar small {font-size:var(--text-xs)}
+  .changeLine {grid-template-columns:2.5em 24px minmax(0,1fr);column-gap:4px}
+  .changeLine::before {padding:4px 4px}
+  .changeLine>span {padding:4px 12px 4px 8px}
+  .changeLine:not(.gone,.came)::before {padding-block:2px}
+  .changeLine:not(.gone,.came)>span {padding-block:2px}
 }
 .ownerChoices {display:grid;gap:8px;margin:4px 0 12px}
 .ownerChoices label {display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:9px;cursor:pointer}

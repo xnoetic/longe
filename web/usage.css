@@ -37,11 +37,32 @@
   overflow:hidden;
 }
 .usageCentre.is-empty { height:min(460px,calc(100dvh - 104px)) }
-.usageCentre[open] {
+.usageCentre[open],.usageCentre.embedded {
   display:flex;
   flex-direction:column;
   container:usageCentre / inline-size;
 }
+.usageCentre.embedded {
+  width:100%;
+  height:auto;
+  min-height:0;
+  margin:0;
+  border:0;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
+  overflow:visible;
+}
+.usageCentre.embedded.is-empty { height:auto }
+.usageCentre.embedded > header {
+  grid-template-columns:minmax(0,1fr) auto;
+  padding:0 0 16px;
+  background:transparent;
+}
+.usageCentre.embedded .ucHeadTitles h2 { font-size:var(--text-xl) }
+.usageCentre.embedded .ucBannerWrap { padding:0 0 12px }
+.usageCentre.embedded .ucBar { padding:0;background:transparent }
+.usageCentre.embedded .ucBody { padding:16px 0 0;overflow:visible }
 .usageCentre::backdrop { background:var(--scrim) }
 .usageCentre :is(h2,h3,h4,p) { margin:0 }
 .usageCentre button { font-size:var(--text-base) }
@@ -779,43 +800,54 @@
 }
 
 /* Dark theme ("月夜青墨" H=240): keep surfaces cool ink without muddy brown washes, lift track visibility */
-#layout.dark ~ .usageCentre .ucExhaustedCard {
+#layout.dark ~ .usageCentre .ucExhaustedCard,
+#layout.dark ~ #settingsPage .usageCentre .ucExhaustedCard {
   background:color-mix(in srgb,var(--red) 8%,var(--card));
   border-color:color-mix(in srgb,var(--red) 28%,var(--line));
 }
-#layout.dark ~ .usageCentre .ucExhaustedCard.overdue {
+#layout.dark ~ .usageCentre .ucExhaustedCard.overdue,
+#layout.dark ~ #settingsPage .usageCentre .ucExhaustedCard.overdue {
   background:color-mix(in srgb,var(--amber) 9%,var(--card));
   border-color:color-mix(in srgb,var(--amber) 30%,var(--line));
 }
-#layout.dark ~ .usageCentre .ucCard.tone-bad {
+#layout.dark ~ .usageCentre .ucCard.tone-bad,
+#layout.dark ~ #settingsPage .usageCentre .ucCard.tone-bad {
   border-color:color-mix(in srgb,var(--red) 26%,var(--line));
 }
-#layout.dark ~ .usageCentre .ucCard.tone-warn {
+#layout.dark ~ .usageCentre .ucCard.tone-warn,
+#layout.dark ~ #settingsPage .usageCentre .ucCard.tone-warn {
   border-color:color-mix(in srgb,var(--amber) 26%,var(--line));
 }
-#layout.dark ~ .usageCentre .ucCardNote.bad {
+#layout.dark ~ .usageCentre .ucCardNote.bad,
+#layout.dark ~ #settingsPage .usageCentre .ucCardNote.bad {
   background:color-mix(in srgb,var(--red) 11%,var(--card));
   border-color:color-mix(in srgb,var(--red) 28%,var(--line));
 }
-#layout.dark ~ .usageCentre .ucCardNote.warn {
+#layout.dark ~ .usageCentre .ucCardNote.warn,
+#layout.dark ~ #settingsPage .usageCentre .ucCardNote.warn {
   background:color-mix(in srgb,var(--amber) 11%,var(--card));
   border-color:color-mix(in srgb,var(--amber) 28%,var(--line));
 }
-#layout.dark ~ .usageCentre .ucTrack {
+#layout.dark ~ .usageCentre .ucTrack,
+#layout.dark ~ #settingsPage .usageCentre .ucTrack {
   background:color-mix(in srgb,var(--control) 34%,var(--soft));
 }
-#layout.dark ~ .usageCentre .ucTrack.is-empty {
+#layout.dark ~ .usageCentre .ucTrack.is-empty,
+#layout.dark ~ #settingsPage .usageCentre .ucTrack.is-empty {
   background:color-mix(in srgb,var(--red) 22%,var(--soft));
 }
-#layout.dark ~ .usageCentre button.ucBtn {
+#layout.dark ~ .usageCentre button.ucBtn,
+#layout.dark ~ #settingsPage .usageCentre button.ucBtn {
   background:color-mix(in srgb,var(--paper) 45%,var(--card));
   border-color:var(--line);
 }
-#layout.dark ~ .usageCentre button.ucBtn:not(:disabled):hover {
+#layout.dark ~ .usageCentre button.ucBtn:not(:disabled):hover,
+#layout.dark ~ #settingsPage .usageCentre button.ucBtn:not(:disabled):hover {
   background:var(--soft);
   border-color:var(--control);
 }
-#layout.dark ~ .usageCentre button.ucBtn.danger:not(:disabled):hover {
+#layout.dark ~ .usageCentre button.ucBtn.danger:not(:disabled):hover,
+#layout.dark ~ #settingsPage .usageCentre button.ucBtn.danger:not(:disabled):hover {
   background:color-mix(in srgb,var(--red) 14%,var(--card));
   border-color:color-mix(in srgb,var(--red) 34%,var(--line));
 }
@@ -835,6 +867,7 @@
   .ucHeadActions { grid-column:1 / -1;grid-row:2;justify-content:flex-start }
   .ucToolbar { flex-direction:column;align-items:stretch }
   .ucToolbar .uiSelect { width:100% }
+  .ucExhaustedHead { flex-direction:column;align-items:flex-start;gap:2px }
   .ucExhaustedCard { flex-direction:column;align-items:stretch;gap:10px }
   .ucExhaustedRight { justify-content:space-between }
   .ucGroupHead { flex-direction:column;align-items:flex-start;gap:2px }

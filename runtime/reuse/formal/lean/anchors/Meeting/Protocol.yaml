@@ -1,0 +1,236 @@
+model: Meeting/Protocol.lean
+reviewedAt: b3999f0f70cfbaeb4a5955d34aa102ba75debcfa
+anchors:
+- symbol: Longe.Meeting.MeetingProjectionState
+  pathHint: src/Longe.Meeting.Contracts/MeetingProjectionModels.cs
+  role: schema
+  claims:
+  - empty_satisfies_phaseDeliberationInvariant
+  - applyEvent_preserves_phaseDeliberationInvariant
+  - foldEvents_satisfies_phaseDeliberationInvariant
+  assumptions:
+  - in-deliberation-bit-mirrors-deliberating-phase
+  normalizedSignatureHash: sha256:e6c82edac07cb54f2017209bbfca9697558868c45943acaaaf27cd3dc6048169
+  normalizedBodyHash: sha256:655abe2b10232fa62d0f76f35d6fc57f7dc7df8563bf65e1d8777ca1999efefa
+  referencedSymbolsHash: sha256:b901fafa0cfb8f95e99c4bbe7f79bd074d3166c91ab8c68a3414f58c77c48ad3
+  disposition: mapped
+- symbol: Longe.Plugin.Meeting.MeetingProjectionFold.Apply
+  pathHint: extensions/longe-plugin-meeting/MeetingProjectionFold.cs
+  role: transition
+  claims:
+  - applyEvent_preserves_phaseDeliberationInvariant
+  - foldEvents_satisfies_phaseDeliberationInvariant
+  assumptions:
+  - unrecognized-or-malformed-events-preserve-state
+  normalizedSignatureHash: sha256:ff3f23612b81451ad18a61d3b86421a15d98c1d6ff699fed776364b3243ae446
+  normalizedBodyHash: sha256:b0a9c4e693973def5069b2c0dc12c13813b7b7ec8308c72cd0cd402e32432c85
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Plugin.Meeting.MeetingProjectionFold.ApplyAgenda
+  pathHint: extensions/longe-plugin-meeting/MeetingProjectionFold.cs
+  role: transition
+  claims:
+  - applyAgenda_resets_approval_and_phase
+  - applyAgenda_preserves_startedAt
+  - mergeAgendaItem_preserves_history
+  assumptions:
+  - agenda-items-merge-by-ordinal-id
+  normalizedSignatureHash: sha256:3df78f2c26ca7e30b0270f9d112212acb73fd0e668788ee859032705e0ea8771
+  normalizedBodyHash: sha256:4d5cd72d946ceaa09fc2d0edf7d0a996686b4027cecb9c65260a77db8223e025
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Plugin.Meeting.MeetingProjectionFold.ApplyVote
+  pathHint: extensions/longe-plugin-meeting/MeetingProjectionFold.cs
+  role: transition
+  claims:
+  - reopenItemWithRound_clears_resolution_and_appends
+  - applyVote_item_sets_deliberating_phase
+  - applyEvent_preserves_phaseDeliberationInvariant
+  assumptions:
+  - item-vote-clears-resolution-and-returns-phase-to-deliberating
+  normalizedSignatureHash: sha256:55c63482a5a30d0d52dc9cebf52612cab15b7a4811f17b55736fb4311470b3d0
+  normalizedBodyHash: sha256:8a0b2abe19d3880d67a1ba7f01e2285fcc3aabe87bace1fef1e1d78011c54b27
+  referencedSymbolsHash: sha256:f4ea38ac413a5ae42534325f064b7e9b859f87e13e7c573f67b409d1dd15c02f
+  disposition: mapped
+- symbol: Longe.Plugin.Meeting.MeetingProjectionFold.ApplyResolution
+  pathHint: extensions/longe-plugin-meeting/MeetingProjectionFold.cs
+  role: transition
+  claims:
+  - applyResolution_preserves_phase_and_agendaRounds
+  - applyEvent_preserves_phaseDeliberationInvariant
+  assumptions:
+  - resolution-updates-item-without-changing-phase
+  normalizedSignatureHash: sha256:aac5f85d15bec3e4a1ffa40989d141b0943fae3af43cfa75b232551b90d17376
+  normalizedBodyHash: sha256:e1956e47e335effb45f267679830c992960eb0797f69adb8f25bb5eeac64b941
+  referencedSymbolsHash: sha256:1e4b008426f1e4858d0d94654ace47613249a2313648d932fa53ce4814e05b9d
+  disposition: mapped
+- symbol: Longe.Plugin.Meeting.MeetingProjectionFold.ApplyOutput
+  pathHint: extensions/longe-plugin-meeting/MeetingProjectionFold.cs
+  role: transition
+  claims:
+  - derivedOutput_allowed_after_fresh_minutes
+  - applyEvent_preserves_phaseDeliberationInvariant
+  assumptions:
+  - output-event-advances-phase-to-minutes-or-outputs
+  normalizedSignatureHash: sha256:eb1c56e8c5f3d934bbfca1092bbec7885a651832b4dd1ea0b644b056720b7598
+  normalizedBodyHash: sha256:cf79be8935b5c0501efee5a1a42658c57d5520b5a04b9f0964de2fe50c288ee3
+  referencedSymbolsHash: sha256:01d849348510a5b212b8821ccdbb104cf1ed69e1f9e0ef251eef7c2e7293a7d5
+  disposition: mapped
+- symbol: LongePlugins.Meeting.MeetingFunctionBase.RequireCurrentMinutes
+  pathHint: extensions/longe-plugin-meeting/MeetingToolsPlugin.cs
+  role: guard
+  claims:
+  - counterexample_old_allows_revise_after_reopen
+  - derivedOutput_rejected_when_reopened
+  - derivedOutput_allowed_after_fresh_minutes
+  assumptions:
+  - revise-and-handoff-require-active-minutes-or-outputs-phase
+  normalizedSignatureHash: sha256:684efe2f02e5a61f24d29eeee3d28141f5ef93f194b65a2994a5ec0c1f4e9fd6
+  normalizedBodyHash: sha256:532d0f7dd170a4e2deb640b7e963b92ab0942598db514434c4602bef8aa16c6d
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.Meeting.MeetingOutputs.WriteNewFileAsync
+  pathHint: extensions/longe-plugin-meeting/MeetingToolsPlugin.cs
+  role: transition
+  claims:
+  - pickFreshFileName_skips_existing_minutes
+  assumptions:
+  - create-if-absent-increments-suffix-on-collision
+  normalizedSignatureHash: sha256:11713197828ce2e1ef0c01e061061636aa901eb3a8abad29c917525af49aa695
+  normalizedBodyHash: sha256:a18fd36b53c2a7e8f86a2c77187e91dc031d1e6ccced81b6819d71985af0a0bf
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.Meeting.MeetingAgendaFunction.InvokeCoreAsync
+  pathHint: extensions/longe-plugin-meeting/MeetingToolsPlugin.cs
+  role: transition
+  claims:
+  - canSubmitAgenda_locks_outputDir
+  - canSubmitAgenda_retains_locked_items
+  - canSubmitAgenda_rejects_self_session_material
+  assumptions:
+  - gate-serializes-agenda-submissions-per-session
+  normalizedSignatureHash: sha256:485de4ac506ecbd7289bd8a547e2a7d60298e022b379f03910b1b87def430a9d
+  normalizedBodyHash: sha256:1d2406fb690861a3ce034b5785c010c3f16bf2d0bde1a19b7f7f02413ae56749
+  referencedSymbolsHash: sha256:887e5ca0bf0306589b0a785cece91db0b9e6ad69d3cfc5349fbe40e506af72ea
+  disposition: mapped
+- symbol: LongePlugins.Meeting.MeetingVoteFunction.InvokeCoreAsync
+  pathHint: extensions/longe-plugin-meeting/MeetingToolsPlugin.cs
+  role: transition
+  claims:
+  - commitVote_rejects_stale_revision
+  - itemVote_requires_approved_agenda
+  assumptions:
+  - vote-releases-gate-while-awaiting-user-and-rechecks-revision-on-commit
+  normalizedSignatureHash: sha256:485de4ac506ecbd7289bd8a547e2a7d60298e022b379f03910b1b87def430a9d
+  normalizedBodyHash: sha256:e4c8cc335cae8e73af568425b16b31379add84d302448d323a078f864973331d
+  referencedSymbolsHash: sha256:a77179701b752acbb236f9adac928c12873097f00c44c346950c43451a64bcd7
+  disposition: mapped
+- symbol: LongePlugins.Meeting.MeetingVoteFunction.MapAnswer
+  pathHint: extensions/longe-plugin-meeting/MeetingToolsPlugin.cs
+  role: guard
+  claims:
+  - mapVoteAnswer_cancelled_or_multi_returns_none
+  - mapVoteAnswer_comment_requires_text
+  assumptions:
+  - single-selection-and-nonblank-comment-required
+  normalizedSignatureHash: sha256:5bd32ce60002624dae78d61af0b77a99890b095d42fb94052bd9ab76ecb20bea
+  normalizedBodyHash: sha256:b1cdc24d5ed44cdff7ff17f79b5a23f428a14262110d7cb1fbb3f36c20e0c5e6
+  referencedSymbolsHash: sha256:a77179701b752acbb236f9adac928c12873097f00c44c346950c43451a64bcd7
+  disposition: mapped
+- symbol: LongePlugins.Meeting.MeetingResolveFunction.InvokeCoreAsync
+  pathHint: extensions/longe-plugin-meeting/MeetingToolsPlugin.cs
+  role: transition
+  claims:
+  - canResolve_passed_iff
+  - canResolve_deferred_requires_note
+  assumptions:
+  - resolution-requires-approved-agenda-and-matching-last-round
+  normalizedSignatureHash: sha256:485de4ac506ecbd7289bd8a547e2a7d60298e022b379f03910b1b87def430a9d
+  normalizedBodyHash: sha256:f372d6b8eeff55c33d90ce447d2b30cc4afbf855da1128b147bfd7e14d5a0be5
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.Meeting.MeetingMinutesFunction.InvokeCoreAsync
+  pathHint: extensions/longe-plugin-meeting/MeetingToolsPlugin.cs
+  role: transition
+  claims:
+  - canWriteMinutes_nonAdjourned_requires_all_resolved
+  assumptions:
+  - non-adjourned-minutes-require-all-items-resolved
+  normalizedSignatureHash: sha256:485de4ac506ecbd7289bd8a547e2a7d60298e022b379f03910b1b87def430a9d
+  normalizedBodyHash: sha256:e13cd16ad315d841daeb9e5922dd96c50dbba16e4a3223edb1a94804ac82f6d7
+  referencedSymbolsHash: sha256:887e5ca0bf0306589b0a785cece91db0b9e6ad69d3cfc5349fbe40e506af72ea
+  disposition: mapped
+- symbol: LongePlugins.Meeting.MeetingReviseFunction.InvokeCoreAsync
+  pathHint: extensions/longe-plugin-meeting/MeetingToolsPlugin.cs
+  role: transition
+  claims:
+  - counterexample_old_allows_revise_after_reopen
+  - derivedOutput_rejected_when_reopened
+  - derivedOutput_allowed_after_fresh_minutes
+  assumptions:
+  - revise-requires-current-minutes-via-requirecurrentminutes
+  normalizedSignatureHash: sha256:485de4ac506ecbd7289bd8a547e2a7d60298e022b379f03910b1b87def430a9d
+  normalizedBodyHash: sha256:f8547a0cbce7acb99260b0238a4d9a81cd696d917e837b8afcf5871d8a1b59bf
+  referencedSymbolsHash: sha256:887e5ca0bf0306589b0a785cece91db0b9e6ad69d3cfc5349fbe40e506af72ea
+  disposition: mapped
+- symbol: LongePlugins.Meeting.MeetingHandoffFunction.InvokeCoreAsync
+  pathHint: extensions/longe-plugin-meeting/MeetingToolsPlugin.cs
+  role: transition
+  claims:
+  - counterexample_old_allows_revise_after_reopen
+  - derivedOutput_rejected_when_reopened
+  - derivedOutput_allowed_after_fresh_minutes
+  assumptions:
+  - handoff-requires-current-minutes-via-requirecurrentminutes
+  normalizedSignatureHash: sha256:485de4ac506ecbd7289bd8a547e2a7d60298e022b379f03910b1b87def430a9d
+  normalizedBodyHash: sha256:6e99221c30342c2605d79ed0cece1c170f89b3f2bf1b7adec7ef2f9e82386c0a
+  referencedSymbolsHash: sha256:887e5ca0bf0306589b0a785cece91db0b9e6ad69d3cfc5349fbe40e506af72ea
+  disposition: mapped
+- symbol: LongePlugins.GitRead.GitReadPlugin.GitReadTools.ValidateRevision
+  pathHint: extensions/longe-plugin-git-read/GitReadPlugin.cs
+  role: guard
+  claims:
+  - validGitRevision_rejects_flags_and_colon_paths
+  - validGitRevision_sound
+  assumptions:
+  - revision-forbids-leading-dash-colon-and-whitespace
+  normalizedSignatureHash: sha256:1fc4604e06cbcd75dd1137627da1d2631ba825da9551599b767eacd859dd7a8e
+  normalizedBodyHash: sha256:f71bd374b9bbfd1f2e5f6e2d72753cf4d792783d12e0c259269f8aa929268529
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Web.Client.SessionWritersRemoteFace.TopLevelSummaryAsync
+  pathHint: src/Longe.Web.Client/SessionWritersRemoteFace.cs
+  role: guard
+  claims:
+  - counterexample_old_topLevel_leaks_subagent
+  - topLevelSummaryNew_always_root
+  assumptions:
+  - top-level-summary-requires-null-subagent-origin
+  normalizedSignatureHash: sha256:03dd67a20094d05f15df93994a5adde6f40e44f9ee0cc4877eaaac51beb92e4a
+  normalizedBodyHash: sha256:9a5906a311062f8c7a16def00fa1e7a7d41c42c42a6b641ff65a2b285dd303f6
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Meeting.Tests.MeetingToolsTests.Reopen_after_minutes_returns_phase_to_deliberating
+  pathHint: tests/Longe.Meeting.Tests/MeetingToolsTests.cs
+  role: evidence
+  claims:
+  - counterexample_old_allows_revise_after_reopen
+  - derivedOutput_rejected_when_reopened
+  assumptions:
+  - reopen-test-asserts-revise-and-handoff-fail-until-fresh-minutes
+  normalizedSignatureHash: sha256:d519bc568d85f96af767850cbbd45238f9cb675a44d26dfe3c6845c6f2773b20
+  normalizedBodyHash: sha256:e46e48eb2347e8b5f5c512f93b9bf44afbd5b08918892ea58c853dab19805d8d
+  referencedSymbolsHash: sha256:d1674663e3cf48216baad66e19e4cc00080397caed50a0cbcdfa951436981b43
+  disposition: mapped
+- symbol: Longe.Web.Client.Tests.SessionWritersRemoteFaceTests.Writers_maps_request_paths_to_writing_sessions_and_filters_outsiders
+  pathHint: tests/Longe.Web.Client.Tests/SessionWritersRemoteFaceTests.cs
+  role: evidence
+  claims:
+  - counterexample_old_topLevel_leaks_subagent
+  - topLevelSummaryNew_always_root
+  assumptions:
+  - writers-test-verifies-cyclic-subagent-is-filtered
+  normalizedSignatureHash: sha256:029ae4dafb586016689b9d0ddba7d10cc3d96a1fcd1de2f4b49e001f25c198b5
+  normalizedBodyHash: sha256:fda6c51b134be1966d53e938729c468affe2b6b989e2fc2c0de4dfde6aa1b591
+  referencedSymbolsHash: sha256:c82e31df79e68b3175f147ac6d4b01cd0280f52375001a5a6ea0d9392e6d72ba
+  disposition: mapped

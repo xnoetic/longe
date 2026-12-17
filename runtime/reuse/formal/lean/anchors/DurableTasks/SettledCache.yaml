@@ -1,0 +1,173 @@
+model: DurableTasks/SettledCache.lean
+reviewedAt: 710b2486c7bf27ddbad5845c586f9ad4bb34e928
+anchors:
+- symbol: Longe.Storage.StorageDomain.ReadDecodedRecordAsync
+  pathHint: src/Longe.Storage/StorageDomain.cs
+  role: guard
+  claims:
+  - readDecoded_eq_direct
+  - unchanged_decodes_none
+  - recreated_redecodes
+  assumptions:
+  - decode-is-deterministic
+  normalizedSignatureHash: sha256:a45759a4c711ca61975304b9a8f9871f060d2ec9af9a427b1bb9f18d61d2055f
+  normalizedBodyHash: sha256:4b20e63d07234ec72efb91f8ac0047e98b5b8e13904c17d684aa8197f011e255
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.ScanAllAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: transition
+  claims:
+  - readDecoded_eq_direct
+  - external_delete_pruned
+  - unchanged_decodes_none
+  assumptions:
+  - list-keys-is-exact-medium-snapshot
+  normalizedSignatureHash: sha256:f5424c84383404f0d221d0838de041bd3448687cb442b7c6d80520846161c63e
+  normalizedBodyHash: sha256:208056554c88f9919a57fe5ce73c708f8585f41ce3b0329e34190d8abe731bf6
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.ScanAllTombstonesAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: transition
+  claims:
+  - readDecoded_eq_direct
+  - external_delete_pruned
+  assumptions:
+  - list-keys-is-exact-medium-snapshot
+  normalizedSignatureHash: sha256:9012baedd9e10ae16df059633487e6b4bd690121adcb432836aeec8e58df22e9
+  normalizedBodyHash: sha256:434c16f3b73e845e21b02a01433e48ff281fbcdfdc808e4fdb117699ef570838
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.ReadCachedAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: guard
+  claims:
+  - readDecoded_eq_direct
+  - fillDecoded_valid
+  - recreated_redecodes
+  - ttl_rule_stale_counterexample
+  assumptions:
+  - decode-is-deterministic
+  normalizedSignatureHash: sha256:1a95c8bb973efa6296b06fb7518ad62798745fbf810f37516c8df70c261e188c
+  normalizedBodyHash: sha256:3c0dc315cfba1509405c9ab3aa4d4041405fec3e6e46ac18bbcff77c42289925
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.ReadTaskCachedAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: guard
+  claims:
+  - readDecoded_eq_direct
+  assumptions:
+  - decode-is-deterministic
+  normalizedSignatureHash: sha256:dc2f5985ab9d3237bcde0ff3c2432c1b1c3edd5d1d0ebb18c1958725a8325883
+  normalizedBodyHash: sha256:758117460c5115b55db6079682f2ffb2c38877532fd5e9d1bed8dbf9be45f8d7
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.Prune
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: guard
+  claims:
+  - external_delete_pruned
+  assumptions:
+  - list-keys-is-exact-medium-snapshot
+  normalizedSignatureHash: sha256:5d29cdc6d46d6c7527c0cdb3627c51b1a85db5d0d325aad609c4efc1ad89fff9
+  normalizedBodyHash: sha256:100b1672361b06fb083e0c58dc82565a978baddd7d6558a1a4a4bd2433568aaf
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.InvalidateTask
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: transition
+  claims:
+  - write_invalidate_preserves
+  - wake_not_lost
+  assumptions:
+  - in-process-writes-invalidate-before-return
+  normalizedSignatureHash: sha256:e35341a232117cb8212b8a02f12a4393d902c6a92b9a100543325a2d2dd31a1b
+  normalizedBodyHash: sha256:a7f9ed1298d64c9d19fd9d6c6706d0d87b065b6de406b316c77e371afa1dd4ef
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskStore.ObserveTaskChangeAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskStore.cs
+  role: guard
+  claims:
+  - wake_not_lost
+  - read_then_subscribe_loses_wake
+  assumptions:
+  - subscribe-before-read
+  normalizedSignatureHash: sha256:b437c3a4766e0a786e1d0d4f1af8ebc10741f9638def540ad00c525c006ae296
+  normalizedBodyHash: sha256:99d0fea8bab7920f33dff9ac27f531cb50a0843033f5649f9507060bb806e5bb
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.GarbageCollectAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: guard
+  claims:
+  - gcGuarded_only_deletes_view
+  - gcGuarded_keeps_live
+  - gcOld_deletes_recreated_live
+  - gcGuarded_keeps_recreated_live
+  assumptions:
+  - etag-is-content-hash
+  normalizedSignatureHash: sha256:affd9f5c7f918c3b1502702fca1234869852e431912234d541b99ad8aca7e02a
+  normalizedBodyHash: sha256:351b9309c36ac9945da102cd804890ed31d776cab824ae027446f336c9c56790
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.SweepTombstonesAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: guard
+  claims:
+  - gcGuarded_only_deletes_view
+  assumptions:
+  - etag-is-content-hash
+  normalizedSignatureHash: sha256:419ef57bf2524383afaf71ea2a6aee868e1f38ce1c6fe9576c9e9505b57fc4ba
+  normalizedBodyHash: sha256:8868d0e2ac17c8ca823b5623ebcdf4a20d7ea5c6033802ca340790186eb73da5
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.ScanCycleAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: transition
+  claims:
+  - unchanged_decodes_none
+  - old_rule_idle_reads_all
+  assumptions:
+  - decode-is-deterministic
+  normalizedSignatureHash: sha256:11c8e76f8b101d3602e7b71959478277cc0965fb04c013bcd5b8388d53675553
+  normalizedBodyHash: sha256:ac894b57e2c8a9d01c6f02cd47101f20f53ea02dd0aa0e6b54654a208988e827
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskService.WaitAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskService.cs
+  role: guard
+  claims:
+  - wake_not_lost
+  - read_then_subscribe_loses_wake
+  assumptions:
+  - subscribe-before-read
+  - cross-process-poll-kept-at-120ms
+  normalizedSignatureHash: sha256:8ad40afac4ad0cd57f4423ba9821cc8e6084f3950ff215fc8512fe756886d9cd
+  normalizedBodyHash: sha256:338d2d37474260f741352ebedaa49ad53d22a7d0679b5e02a7f58de134a150a7
+  referencedSymbolsHash: sha256:a6d5ee841dba2a0dc4c82f74ff125ac23052bda37a1de6c126f403cd96209fdd
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskService.ListAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskService.cs
+  role: transition
+  claims:
+  - readDecoded_eq_direct
+  assumptions:
+  - decode-is-deterministic
+  normalizedSignatureHash: sha256:7f387879cbe5f571178bd0e35afbb48987ddffa39aab3bb87f9963eee3e0ea7a
+  normalizedBodyHash: sha256:b0f5e6e3698102448db3fd18b951983cc6d3695c6a9ea3a0ea70894f0b81b051
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskService.OutcomesAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskService.cs
+  role: transition
+  claims:
+  - readDecoded_eq_direct
+  assumptions:
+  - decode-is-deterministic
+  normalizedSignatureHash: sha256:0718d2836694d784e7db5b519cef0261242bf07112204a52c0cd1d305e11d1e7
+  normalizedBodyHash: sha256:48758ef56064b5edf45cbd80f6cb4752565b2c4c09d6e11f886eb2d40998e05e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

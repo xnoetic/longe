@@ -1,0 +1,91 @@
+model: Expedition/LayoutSync.lean
+reviewedAt: a474f4eae4216f1a1baa93912d491a44f0df60d4
+anchors:
+- symbol: Longe.Expedition.Logbook.ExpeditionCampStore.GetLayoutAsync
+  pathHint: src/Longe.Expedition.Logbook/ExpeditionCampStore.cs
+  role: guard
+  claims:
+  - mode_isolation
+  - revision_monotone
+  assumptions:
+  - camp-store-reads-only-requested-sync-mode-bucket-and-returns-monotone-revision
+  normalizedSignatureHash: sha256:9ff84d8d7cce8df8a6da148d700e3441404d0b6156a34e425a654a532f4e4832
+  normalizedBodyHash: sha256:cf67aac7adb0f7e2e9250e5545baa67af2f2d05945c864a7fcfedf7e9516faf3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Logbook.ExpeditionCampStore.PutLayoutAsync
+  pathHint: src/Longe.Expedition.Logbook/ExpeditionCampStore.cs
+  role: transition
+  claims:
+  - no_lost_update
+  - revision_monotone
+  - stale_revision_rejected
+  - mode_isolation
+  - oversize_or_forbidden_rejected
+  assumptions:
+  - optimistic-cas-on-expectedRevision-prevents-lost-updates-advances-revision-and-isolates-modes
+  normalizedSignatureHash: sha256:9cc38808e5dcbaaf6266c09d93641cada408e31f8be0676315574b1bf521c23e
+  normalizedBodyHash: sha256:048d9708e4daeba3defee33ff1af3474eecd5633449b62f9cb2d45194f71f121
+  referencedSymbolsHash: sha256:a499e101cbe63cd7fbe0ac90e8a7374a59ef0f2108de981debd35b2ec1b08cd3
+  disposition: mapped
+- symbol: Longe.Expedition.Logbook.ExpeditionCampStore.ValidateLayout
+  pathHint: src/Longe.Expedition.Logbook/ExpeditionCampStore.cs
+  role: guard
+  claims:
+  - oversize_or_forbidden_rejected
+  assumptions:
+  - store-validation-rejects-layouts-exceeding-256kib-or-containing-forbidden-html-script-fields
+  normalizedSignatureHash: sha256:a01a5f726876d0ad04d1723882bac6566a66b5e3055f84b7df8d8d411cb4f3ba
+  normalizedBodyHash: sha256:bd85a68792f723923652d83437f18169430d001a36e5f65f184d3ea22e68d85b
+  referencedSymbolsHash: sha256:a9cd8215a95db82bf6aedf0026c04392f4a6b94af89ecb6adc7f164705308be5
+  disposition: mapped
+- symbol: Longe.Expedition.Definitions.ExpeditionLayoutRecord
+  pathHint: src/Longe.Expedition.Definitions/ExpeditionModels.cs
+  role: schema
+  claims:
+  - revision_monotone
+  - mode_isolation
+  assumptions:
+  - layout-record-carries-mode-scoped-revision-and-validated-layout-payload
+  normalizedSignatureHash: sha256:75fa4a6684262145530967e6bf96975689fd07b62e9385670b013c33f7f95109
+  normalizedBodyHash: sha256:ff684ac55c9871e08052fadf318d04c635ec5303086412f57f84595aec3d260f
+  referencedSymbolsHash: sha256:2134f6e4abacca6faddcf1e4be1b62abdf4dd1949ebbfaad664ee0623602cbb9
+  disposition: mapped
+- symbol: Longe.Expedition.Web.ExpeditionLogbookRemoteFace.PutLayoutAsync
+  pathHint: src/Longe.Expedition.Web/ExpeditionLogbookRemoteFace.cs
+  role: guard
+  claims:
+  - stale_revision_rejected
+  - oversize_or_forbidden_rejected
+  assumptions:
+  - remote-face-validates-size-and-returns-explicit-conflict-status-on-revision-mismatch
+  normalizedSignatureHash: sha256:7da7d2999bf33d816e84a2a3cfe9777cd0a10f08dc0d15501e787f4a08a9c66c
+  normalizedBodyHash: sha256:0e34c2a03ddcac50d7f455fb94a8b242c433c201628d6491137bddb90f03708a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: validateLayout
+  pathHint: web/packages/longe/client-expedition/src/client/layout-sync.ts
+  language: typescript
+  role: guard
+  claims:
+  - oversize_or_forbidden_rejected
+  assumptions:
+  - client-validator-enforces-same-256kib-limit-and-forbidden-script-field-rejection
+  normalizedSignatureHash: sha256:7508c926e1133a621a7b33f13c4b2843c7861479e5843c83a11d39e84bff9e61
+  normalizedBodyHash: sha256:0a5366fcf60918fe71cfc574df83872bc01fc6a12e33e84ffb2691630ee4053a
+  referencedSymbolsHash: sha256:e8d7fd3c38593514170fa6dd80abb5a517a58b77b339d4d05cf981adc3ecdf78
+  disposition: mapped
+- symbol: LayoutSyncController.flush
+  pathHint: web/packages/longe/client-expedition/src/client/layout-sync.ts
+  language: typescript
+  role: transition
+  claims:
+  - no_lost_update
+  - revision_monotone
+  - stale_revision_rejected
+  assumptions:
+  - controller-flushes-with-expectedRevision-and-surfaces-needs-resolution-conflict-preserving-local-draft
+  normalizedSignatureHash: sha256:56a87dadf03e04c9ba88482eacc873b2e0815f4324971b4867f8a366b9fc83ef
+  normalizedBodyHash: sha256:7059265cf0a609088ac84722ad36112d7184206baac76f64ff72ed1705d0da67
+  referencedSymbolsHash: sha256:d1a74288545d0dc16d1186516064184e6a4633c537027ff834ed3784cc0ec86c
+  disposition: mapped

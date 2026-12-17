@@ -1,0 +1,182 @@
+model: Novel/ExportCompletion.lean
+reviewedAt: 7f5639cad964e164564ed1827a49c87bda4d53ec
+anchors:
+- symbol: Longe.Novel.Export.Local.NovelExportService.CreateSnapshotAsync(string, Longe.Novel.Core.NovelCaller, string, string, System.Collections.Generic.IReadOnlyList<string>, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: transition
+  claims:
+  - rendered_document_is_frozen_chapter
+  - rendered_length_le_frozen_order
+  assumptions:
+  - the frozen structure is the only source of chapter order; documents outside it are never exported
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:5ed24a21b89571337569734572c76150b7a3d5ff28bd447cb4fbed9398ca7d34
+  normalizedBodyHash: sha256:d8f2f7862564e9f6bef367a190210023dd013b33ba88bda7227c34576cd6663d
+  referencedSymbolsHash: sha256:123ce9f8d9959d21ea26919d6bb4419a21347f9e059ddd679e202da3461b4673
+  disposition: mapped
+- symbol: Longe.Novel.Export.Local.NovelExportService.ReadChaptersAsync(Longe.Novel.Core.NovelCaller, string, string, Longe.Novel.Export.CompletionSnapshot, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: transition
+  claims:
+  - advance_other_revision_keeps_output
+  - render_depends_only_on_frozen_revisions
+  assumptions:
+  - chapters are read at the frozen revisions, so later head edits cannot change the artifact
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:6b25791456d7373aace06173c5c8a0de90205ed71d53f67a15cabf0f35470763
+  normalizedBodyHash: sha256:31cd0d36641951726324fac266e104f8c36add0745f64bf3c205cf419816a534
+  referencedSymbolsHash: sha256:98de412f7358e65ac87e1efad2e5dc788c6e054ce2bbc37de21c4fce2ba23677
+  disposition: mapped
+- symbol: Longe.Novel.Export.Local.NovelExportService.AuditAsync(Longe.Novel.Core.NovelCaller, string, string, string, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: guard
+  claims:
+  - decision_final_iff
+  - final_requires_coverage
+  - final_requires_no_blocking
+  - flagged_draft_when_gate_fails
+  - blocked_without_flag
+  - draft_export_is_marked
+  - appendNew_mem
+  - appendNew_nodup
+  - appendNew_prefix
+  - appendNew_sublist
+  - audit_warnings_nodup
+  - audit_warnings_members_preserved
+  - audit_warnings_subsequence
+  - audit_warnings_keep_base_prefix
+  - outstanding_union_in_warnings
+  - outstanding_union_in_blocking
+  - outstanding_warning_exactly_once
+  - frozen_waiver_exactly_once
+  - dedup_keeps_blocking
+  - dedup_keeps_gate
+  - outstanding_still_blocks_final
+  assumptions:
+  - an uncovered chapter or a blocking issue forbids final export; the working-draft flag never unlocks it
+  - the warnings assembled from BuildAuditAsync plus the current-or-frozen outstanding change sets and frozen waivers are deduplicated by exact (ordinal) string, keeping first-occurrence order; blocking is never deduplicated or changed
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:78c74bfaa7cca739f9e36492848ea6314850fa30a18af13112f89cbf034e67a6
+  normalizedBodyHash: sha256:9c0a7422316c758768b82cfc90b42616ae79fcc027823294eb2e1c1038039a43
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Export.Local.NovelExportService.ExportAsync(Longe.Novel.Core.NovelCaller, Longe.Novel.Export.ExportRequest, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: transition
+  claims:
+  - replay_returns_original
+  - replay_adds_nothing
+  - different_payload_conflicts
+  - first_export_appends_one
+  - published_content_matches
+  - published_keeps_other_paths
+  - corrupted_keeps_existing
+  - retry_after_publish_recovers
+  - recovered_keeps_content
+  - corrupted_leaves_files_untouched
+  - replay_reproduces_hash
+  - replay_ignores_current_audit
+  - failed_publish_leaves_no_receipt
+  - receipt_matches_published
+  - recovered_does_not_append
+  assumptions:
+  - same requestId with the same payload replays the stored receipt; a different payload is rejected
+  - publication only happens when the target is missing; an existing identical artifact is a crash-window retry, a different one fails closed
+  - the export intent is persisted before publishing and recovery replays it instead of recomputing warnings or title
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:b2fd93f5b26f63859026c893d4940ca823f3f5469b146851c7d3195c0138e870
+  normalizedBodyHash: sha256:dd3b0dffb26dbb59413ef2d8aa8ee52febf7d44b969877ad66092fb7a7e8d889
+  referencedSymbolsHash: sha256:14d87646fe59305a02d8c4f51208e8da05570a245e0a2f45219121faf328ab6a
+  disposition: mapped
+- symbol: Longe.Novel.Export.Local.NovelExportService.IsSnapshotCurrentAsync(Longe.Novel.Core.NovelCaller, string, string, string, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: guard
+  claims:
+  - edited_book_is_stale
+  - unchanged_book_is_current
+  assumptions:
+  - currency compares the content (revision vector, structure, canon/intent), not the branch head
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:e3c38b6c4dc9fe95cb7ab8f258763cd9663640baa04e3d4e94825bbe535e923f
+  normalizedBodyHash: sha256:9c982f4ddf54992e4cf63c4cf96e1a296a96eb204391939a35ab13edc52b092f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Export.Local.NovelExportService.ArtifactRefFor(Longe.Novel.Core.NovelCaller, Longe.Novel.Export.ExportRequest)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: guard
+  claims:
+  - artifact_ref_separates_branches
+  - artifact_ref_separates_requests
+  assumptions:
+  - the artifact reference encodes scope, book, branch, snapshot and request fingerprint, never a physical path
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:d35916fc167ade376b8aea117345e9b5acb6ab45f304370db2f0736ee188338f
+  normalizedBodyHash: sha256:ae7162b9423a8f63bb1ca7969264ba9b2c066084aa1489ddc8a7e463c5d32886
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Export.Local.NovelExportService.DeriveChapterOrder(Longe.Novel.Core.NovelSnapshot)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: transition
+  claims:
+  - walk_mem_chapter
+  - empty_structure_has_no_chapters
+  assumptions:
+  - traversal follows the frozen parent/child structure; siblings are ordered by (OrderKey, NodeId) in the implementation
+  - only chapter nodes bound to manuscript documents are exportable
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:3c1005e7c1cf8a76323e86f764797a77a149e63d29c7f14be06a676cf894c14f
+  normalizedBodyHash: sha256:2c6640a251e41ddcc634b38d005c7bbc3505c18b8e02c5c55e879004be6406a2
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Export.Local.NovelExportService.BuildAuditAsync(Longe.Novel.Core.NovelCaller, string, string, System.Collections.Generic.IReadOnlyList<string>, Longe.Novel.Core.NovelSnapshot, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: guard
+  claims:
+  - blocking_survives_clean_report
+  - clean_report_adds_nothing
+  - no_kinds_never_covers
+  - rules_only_kinds_not_certified
+  - full_kinds_certified
+  - empty_kinds_not_certified
+  - stale_report_never_covers
+  - readset_mismatch_invalidates
+  - baseline_mismatch_invalidates
+  - full_report_covers
+  assumptions:
+  - blocking findings are unioned over every report that read the frozen state, so a later clean report cannot erase an earlier unresolved one
+  - coverage requires the report to have scanned the chapter at the frozen revision with matching canon/intent baselines
+  - a report certifies a final export only when its actually completed check kinds cover rules + semantic + placeholder
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:11659d6ed3769bcaa17346da484cf15084a27813b9aa4edf3b1e47370ec29bce
+  normalizedBodyHash: sha256:3a5d63643e2097a92d699ee42a448b45290d3986bc188275ba371fcaa397d54b
+  referencedSymbolsHash: sha256:acb2e27973974bba807f771df92d7caf9db7a2d4b3aa3f1ee946b8a42b4cfc07
+  disposition: mapped
+- symbol: Longe.Novel.Export.Local.NovelExportService.QueryAllRecordsAsync(Longe.Novel.Core.NovelCaller, string, string, string, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: guard
+  claims: []
+  assumptions:
+  - records are paged with an after cursor so the 501st record is not silently treated as absent; malformed records fail closed
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:cdecdb6eee4fcb8713627197e13b059ace26ab6d16dc2d6d686df571c4b83d53
+  normalizedBodyHash: sha256:2d2dca8ea86893174f4eda31c4be7941991027fd07fd4321a825cb21f3a589de
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Export.Local.NovelExportService.RenderMarkdown(string, System.Collections.Generic.IReadOnlyList<Longe.Novel.Export.Local.NovelExportService.ChapterText>, System.Collections.Generic.IReadOnlyList<string>)
+  pathHint: src/Longe.Novel.Export.Local/NovelExportService.cs
+  role: transition
+  claims:
+  - toc_length_eq_rendered_chapters
+  - toc_entry_is_frozen_chapter
+  - toc_length_le_frozen_order
+  - toc_depends_only_on_frozen_revisions
+  - toc_stable_under_later_edits
+  - fixed_toc_lists_every_chapter
+  - legacy_toc_drops_every_chapter
+  assumptions:
+  - the table of contents is derived from the same frozen chapter order as the body; entries are numbered from 1 with stable chapter-n anchors, so no separate TOC state exists
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:3a37af1b872932d1fddae9a0356932d1d60dcf9805cfbcfd5c239771319edbd0
+  normalizedBodyHash: sha256:e28156d4373aadc1dd90f484ceb573f18e7210f50240d6d6621f09e82e5580cb
+  referencedSymbolsHash: sha256:9201e73524b74de44ea4308c6e9c9de476c492209a57ad33348c52529fa20994
+  disposition: mapped

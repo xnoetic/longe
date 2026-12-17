@@ -1,0 +1,92 @@
+model: Novel/ReviewStyle.lean
+reviewedAt: 1dfa5dc5051d6d2c633f09d2a7f2a46084f15f8d
+anchors:
+- symbol: Longe.Novel.Review.ReviewCheckKinds.Default
+  pathHint: src/Longe.Novel.Review/ReviewContracts.cs
+  role: schema
+  claims:
+  - style_is_not_in_default
+  - legacy_batch_never_reports_style
+  - fixed_batch_reports_style
+  assumptions:
+  - ReviewCheckKinds.Default stays [rules, semantic, placeholder]; style is only added at the batch review request site
+  - the web default review request keeps using Default (no style)
+  normalizedSignatureHash: sha256:34cc0bec5dba06c518af399ce84d9d400db34987919acd3563a9584f9d0203f5
+  normalizedBodyHash: sha256:0a3d254729a5c4798285bbd2ab958acf7a63db280b61c2174cd8431239da534b
+  referencedSymbolsHash: sha256:cbb2fdc469c097d80ff49b2d506492f5bfac5694494b141b3b8d7ba95969b8cd
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine.RunReviewCoreAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: guard
+  claims:
+  - style_finding_never_requires_revision
+  - major_conflict_requires_revision
+  assumptions:
+  - needsRevision counts only verifiable-conflict findings at critical/major severity and status open
+  - style suggestions never trigger revision rounds or the hard-conflict pause
+  normalizedSignatureHash: sha256:a8e51b8c7684135f935311950cd85ad324f327f94645c2fd6826d9176d82b42a
+  normalizedBodyHash: sha256:166e2612849bef3bf7a2869ec3f4b5a5764ae45fa1bc62007d88587cee5069d6
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelReviewService.ValidateFinding
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: guard
+  claims:
+  - legacy_accepts_style_without_quote
+  - fixed_rejects_style_without_quote
+  - accepted_style_has_locatable_quote
+  - accept_non_style_unchanged
+  assumptions:
+  - a style suggestion must carry a non-empty quote that locates in the reviewed manuscript
+  - the first failing evidence still decides the reason code, so the style-quote check runs after kind parsing
+  normalizedSignatureHash: sha256:7ed53a98dab8720c4de20c994d44e08a2adb70d92eb9a54aecf3fd52375ee120
+  normalizedBodyHash: sha256:eb25962634244a122ea31e1ea985ee224333332ec7303c64fad2f5fa62d62f33
+  referencedSymbolsHash: sha256:42440dcc3cde9c71833cffaf883eb0b181ffe97007d29444e4bde4f83e7bf4fc
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelReviewService.AddDeterministicStyleFindings
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: guard
+  claims:
+  - fixed_batch_reports_style
+  assumptions:
+  - deterministic style checks run only when style is requested and never call a model
+  - the tic threshold, the tic word list and the dialogue-echo boundary live in C# and are pinned by unit tests
+  normalizedSignatureHash: sha256:84970b861e78d82eecce691b45723658d74b4560d2e0cb96da2e8c3ade8c39c9
+  normalizedBodyHash: sha256:3c6f8d574a299c4b92a487b5b3ac3a24622482f73d61c3f1bf837bf1f2778812
+  referencedSymbolsHash: sha256:7c0fa96e28bd7783acebb2d9dc6f376f222e6b66da16bdb68098d97c89b4d692
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelReviewService.ReviewAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: transition
+  claims:
+  - style_covered_iff_all_conditions
+  - uncovered_style_has_gap
+  - gap_when_semantic_not_requested
+  - gap_when_no_scanned_documents
+  - gap_when_model_unavailable
+  - gap_when_budget_zero
+  - gap_when_output_unparsed
+  - full_coverage_has_no_gap
+  - unrequested_style_is_silent
+  - unavailable_model_is_partial_coverage
+  - zero_budget_is_partial_coverage
+  - no_scanned_documents_is_partial_coverage
+  assumptions:
+  - style counts as covered only when style was requested, semantic was requested, the scan set is non-empty, the model is available, the budget allows a call and the output parsed
+  - styleGaps mirrors the C# branch order exactly (not-requested, no-scanned-documents, model-unavailable, calls-not-permitted, output-unparsed)
+  - a requested style that is not covered always leaves exactly one style-* gap
+  normalizedSignatureHash: sha256:9a5495efd4f64a63bf256e7e277d8900e8ff0bb8dcd4264139c9d1ceb74d066a
+  normalizedBodyHash: sha256:490a3abf41b4963fe054d347ad47fb459b119ddcabd7e5a53e4573ef089f5686
+  referencedSymbolsHash: sha256:4111f4ea6c77b15a4eac887102bdc11e553cbe7752f40e55face53482027b922
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelReviewService.BuildSystemPrompt
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: schema
+  claims: []
+  assumptions:
+  - the in-chapter consistency checklist and the style criteria are prompt text only; they do not gate acceptance
+  - the checklist asks for located evidence instead of demanding detections
+  normalizedSignatureHash: sha256:c17d108b2b33cffbf720221a503765198ca693278ae23cb5fa1fe10627fd445b
+  normalizedBodyHash: sha256:4772e00ca7acad6e64cdd8aeb828132ed161add81ae1243f4d7dc9cca9cc0af6
+  referencedSymbolsHash: sha256:a649be6a140e7a22e459090337b8c43f7607768f13acc9fccb913990b3e3c830
+  disposition: mapped

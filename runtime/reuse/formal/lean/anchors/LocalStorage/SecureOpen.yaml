@@ -1,0 +1,165 @@
+model: LocalStorage/SecureOpen.lean
+reviewedAt: f01234a5d5f0e44aa38699e1ceeac1123c1d001c
+anchors:
+- symbol: Longe.LocalStorage.OwnerOnlyPath.OpenFile(string, FileMode, FileAccess, FileShare, FileOptions, bool, OwnerOnlyPathTestHooks)
+  pathHint: src/Longe.LocalStorage/OwnerOnlyPath.cs
+  role: transition
+  claims:
+  - plan_createNew_on_existing_fails
+  - plan_create_exclusive_when_missing
+  - plan_open_existing_truncates_only_for_create_truncate
+  - plan_open_missing_does_not_create
+  - existing_never_exclusive
+  assumptions:
+  - nofollow-open-verifies-handle-identity-and-tightens-permissions-before-truncation
+  normalizedSignatureHash: sha256:aa72147847182d46c9845aef05533636aba78c4b9b278f9cdd5a24e18f3d3664
+  normalizedBodyHash: sha256:3a33d477266ca2ec1b8460db9d3e1c18052a3d7e243290d1767b2387c76597f2
+  referencedSymbolsHash: sha256:076ba5b7cd6f12772dfb28936ddbf40482e34adc8f23aa3cd65e69bcd6e697ee
+  disposition: mapped
+- symbol: Longe.LocalStorage.OwnerOnlyPath.OpenExclusiveLease(string, OwnerOnlyPathTestHooks)
+  pathHint: src/Longe.LocalStorage/OwnerOnlyPath.cs
+  role: transition
+  claims:
+  - existing_never_exclusive
+  assumptions:
+  - exclusive-lease-verifies-stream-and-path-refer-to-same-regular-file
+  normalizedSignatureHash: sha256:fd9162f8211d5e6a629cc2c180fce56ced0caf9ccd938c580125a0d43deb3717
+  normalizedBodyHash: sha256:8bea0feee375fb4749e61287bdd4b20d943bf6ec33846802173a1c31264001db
+  referencedSymbolsHash: sha256:e248a680b416b5f81496102b11bc8b90a2ac2a6c55bd8f33bfea24c1ac7c4afd
+  disposition: mapped
+- symbol: Longe.LocalStorage.PathBoundFileStream
+  pathHint: src/Longe.LocalStorage/PathBoundFileStream.cs
+  role: schema
+  claims:
+  - existing_never_exclusive
+  assumptions:
+  - explicit-unlock-before-descriptor-close-on-dispose
+  normalizedSignatureHash: sha256:e6f7e2c272b9155aec012f1235ddfc0972eb94048adc72b80b7093367b817ef9
+  normalizedBodyHash: sha256:3b070617d28e95c9f602475a04cd0b2bf17e0ecb6cefc5480b261c6b162b6798
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.LocalStorage.WindowsPathSecurity.ExtendedPath(string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: guard
+  claims:
+  - long_path_rejected_without_prefix
+  - long_drive_path_accepted_after_widening
+  - long_unc_path_accepted_after_widening
+  - already_extended_long_path_stays_accepted
+  - already_extended_paths_are_not_rewritten
+  - non_canonical_paths_are_not_widened
+  - relative_paths_are_not_widened
+  - device_namespace_is_preserved
+  - short_paths_are_not_widened
+  - legacy_limit_is_exclusive
+  assumptions:
+  - longpaths-enabled-registry-disabled-is-the-measured-acceptance-configuration
+  - path-kind-classification-and-260-limit-are-abstraction-premises-not-proved-classifiers
+  - device-namespace-length-semantics-out-of-scope
+  - extended-length-prefix-is-the-only-way-past-max-path
+  referencedSymbols:
+  - Longe.LocalStorage.WindowsPathSecurity.IsWindowsFullyQualified(string)
+  normalizedSignatureHash: sha256:4637d995c82075242d4e39a2b8ec26d933da147a69f3f6e1f4093a8b7139b509
+  normalizedBodyHash: sha256:42723def6c928a2ba9812b91a152acba6340a04a734d320fa095dbae6ff06c29
+  referencedSymbolsHash: sha256:935fda10f8a89945d396b1986f74ebd12811c7b66a3239fd18d142ed2c584258
+  disposition: mapped
+- symbol: Longe.LocalStorage.WindowsPathSecurity.IsWindowsFullyQualified(string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: guard
+  claims: []
+  assumptions:
+  - windows-absolute-classification-is-string-prefix-only-and-host-independent
+  - classification-is-an-abstraction-premise-not-a-proved-classifier
+  normalizedSignatureHash: sha256:70c3d534043e41322b810437e70b524c67c6a10adff76751bec3773fe45ef11d
+  normalizedBodyHash: sha256:b8412c292a695ad84bc27ec6018c20ff72e61256ff6bc4650c61f08522c341f4
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.LocalStorage.WindowsPathSecurity.MoveFileNoReplace(string, string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: transition
+  claims:
+  - move_widens_both_sides
+  assumptions:
+  - movefileex-no-replace-widens-both-source-and-target-via-extended-path
+  - no-replace-failure-mapping-out-of-scope
+  normalizedSignatureHash: sha256:83ec4f71bedd28cb7bd965f4fb673b5de93d4c71edbeaa0d2a52ec010235d822
+  normalizedBodyHash: sha256:eba6aba48a64c77ad6ebd7b416c37aa48013f612a3a2a9ef475a41b0e8e566b4
+  referencedSymbolsHash: sha256:0d5668bfea8bc132d06a03b98edac4163b1aa4eadcce42ad2d79f9b615f2fc5a
+  disposition: mapped
+- symbol: Longe.LocalStorage.WindowsPathSecurity.Inspect(string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: guard
+  claims: []
+  assumptions:
+  - path-passes-through-extended-path-before-this-win32-call
+  - inspect-error-mapping-out-of-scope-for-length-gate
+  normalizedSignatureHash: sha256:8e8287a3f5a6a0810e0238e4561f49e368a841ffdd2fe434a99097d1419c951b
+  normalizedBodyHash: sha256:b69b56cee02b69389663a38fe5c1b97ca57543bafcfcbf42ac88c29baa1f9361
+  referencedSymbolsHash: sha256:3f88a11aa645a64b93e06fb40a20fb750451e098685b13a7882131707313ae7a
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.LocalStorage.WindowsPathSecurity.InspectPathIdentity(string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: guard
+  claims: []
+  assumptions:
+  - path-passes-through-extended-path-before-this-win32-call
+  - identity-binding-semantics-covered-by-owneronly-and-i-o-out-of-scope
+  normalizedSignatureHash: sha256:2ab62e81fb945feab5d608d4a832005ad0ac4f1ac1255208582f9d44c2cdf186
+  normalizedBodyHash: sha256:5b9e2ff7fb164ec23ce964edb26fd7f47241de7349c1fda3c00368c5d2102454
+  referencedSymbolsHash: sha256:094c6fd556c9abf2121a125ed5bb6b3879a032c18107f5727c21104660315632
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.LocalStorage.WindowsPathSecurity.TryResolveRealPath(string, out string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: guard
+  claims: []
+  assumptions:
+  - path-passes-through-extended-path-before-this-win32-call
+  - final-path-resolution-is-handle-based-and-out-of-scope-for-length-gate
+  normalizedSignatureHash: sha256:cfc0a08ebde05b024e4666774e7d987e1278ffdf1be0a7be0461b9141ce2b984
+  normalizedBodyHash: sha256:a6d22de66940c0fd83d1807fce33c22737f9ec2e6a73517174a52775523d2159
+  referencedSymbolsHash: sha256:6a5d5cf43de177961e8d4452474a02d556e2e04baf63c91ebcccbf9c8c175ac9
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.LocalStorage.WindowsPathSecurity.LockDirectory(string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: transition
+  claims: []
+  assumptions:
+  - path-passes-through-extended-path-before-this-win32-call
+  - directory-lock-handle-permissions-covered-by-owneronly-out-of-scope
+  normalizedSignatureHash: sha256:3601b3aa4262e2da717d1d0a4adcdf5526709184a4ac4468795b0eabce3f4eb9
+  normalizedBodyHash: sha256:f05bc45a291fc72c8c6519879c7ac3eb05834408ae2dd6d0cc308120007f59e1
+  referencedSymbolsHash: sha256:146d1fe4b67550e19d3b385a1a35ae7ab5406d9202566f7ecc35eb94cc427368
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.LocalStorage.WindowsPathSecurity.OpenGeneratedFile(string)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: transition
+  claims: []
+  assumptions:
+  - path-passes-through-extended-path-before-this-win32-call
+  - generated-file-adoption-permissions-covered-by-owneronly-out-of-scope
+  normalizedSignatureHash: sha256:2b4d8d3c0a06d988f0b542e8cacae32b9f725e5e77f6039bb2212360ac66107a
+  normalizedBodyHash: sha256:0132b88885a160b9aef2780ecdd7557271e45905ca805324ef12b614d7895bf2
+  referencedSymbolsHash: sha256:62bf8591b0f59b7fc3956cb1de88b8e5b72819042ce9125d81857d1cf630509a
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.LocalStorage.WindowsPathSecurity.OpenFile(string, FileMode, FileAccess, FileShare, FileOptions, bool)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: transition
+  claims: []
+  assumptions:
+  - path-passes-through-extended-path-before-this-win32-call
+  - open-decision-table-and-owner-checks-covered-elsewhere-out-of-scope
+  normalizedSignatureHash: sha256:99d04673a6c7b64b11a25b09f3e141537a293b216141fea4ae75ab244882a367
+  normalizedBodyHash: sha256:1da3eba689b2bd92fd6a28ced5d7db5a3f898112663cdb2fb11a04817d129c2d
+  referencedSymbolsHash: sha256:99aadf74b5d8bfcd9b14390dc95c437c7c94cb364f15e9e1f5f32d804e2918f1
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.LocalStorage.WindowsPathSecurity.CreatePrivateFile(string, uint, uint, uint)
+  pathHint: src/Longe.LocalStorage/WindowsPathSecurity.cs
+  role: transition
+  claims: []
+  assumptions:
+  - path-passes-through-extended-path-before-this-win32-call
+  - private-dacl-creation-covered-by-owneronly-out-of-scope
+  normalizedSignatureHash: sha256:3d4e4171c3e436cddbb64b392db707ac564763fa9ab4c1fe74ba64c698b44b12
+  normalizedBodyHash: sha256:77ada577831f5bcdd24213f80f3e9427ca409343237b093954a56c66e85a48dd
+  referencedSymbolsHash: sha256:e1d65e993c2242a075dab2e6e41890f6fffa87f3953a81400da1237734221b3d
+  disposition: out-of-scope-with-assumption

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="远征驻地契约" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="远征记录账本、只读哨兵与营地蓝图/扩展接口定义。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="系统" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Longe.Core.Contracts\Longe.Core.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -7,7 +7,9 @@ namespace Longe.Agent;
 internal sealed record SuggestionInput(string Action,string? Model=null,string? Destination=null,string? Grant=null);
 
 // R-23, S-48. What the user confirmed, and nothing else: no key, no line and no reply.
-internal sealed record SuggestionRecord(string Model,string Destination,string Connection,long Generation,string Package);
+// D-59. The owner identity is part of the consent, so a copied or rotated bundled store does not
+// inherit a terminal completion grant from an earlier development signature.
+internal sealed record SuggestionRecord(string Model,string Destination,string Connection,long Generation,string Package,string Owner="");
 
 // R-23, S-48. Shell completion has its own consent, separate from every conversation. The record
 // outlives a restart only for the same model, connection and workbench generation.
@@ -28,7 +30,8 @@ public sealed partial class AgentDesk
             if (LocalPathProbe.InspectKind(SuggestionFile)==null) return;
             lapsed=true;
             var kept=JsonSerializer.Deserialize<SuggestionRecord>(Wire.Read(SuggestionFile,16*1024),Wire.Json);
-            if (kept!=null && kept.Generation==binding.Generation && kept.Package==binding.PackageHash &&
+            if (kept!=null && kept.Owner==binding.Identity &&
+                kept.Generation==binding.Generation && kept.Package==binding.PackageHash &&
                 providers.Find(kept.Model) is RouteModel model && model.Profile.Destination==kept.Destination &&
                 model.RouteFingerprint==kept.Connection)
             {
@@ -76,7 +79,8 @@ public sealed partial class AgentDesk
                 model.Check("",null);
                 OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(SuggestionFile)!);
                 Wire.Write(SuggestionFile,JsonSerializer.SerializeToUtf8Bytes(new SuggestionRecord(model.Id,
-                    model.Profile.Destination,model.RouteFingerprint,binding.Generation,binding.PackageHash),Wire.Json));
+                    model.Profile.Destination,model.RouteFingerprint,binding.Generation,binding.PackageHash,
+                    binding.Identity),Wire.Json));
                 suggestions=new(Wire.Id(),model,model.Profile.Destination);
                 lapsed=false;
                 break;

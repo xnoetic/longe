@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="AI 小说工作室 · 生产（合同）" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="开书规划、创作契约、大纲分支与有界章节批次的 Service Definition 与领域合同。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="编排与自动化" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Longe.Novel.Core\Longe.Novel.Core.csproj" />
+    <ProjectReference Include="..\Longe.Novel.Context\Longe.Novel.Context.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,2612 @@
+{
+  "repository": "xnoetic/longe-legacy",
+  "commit": "7d9f6a6c78c72ac2d0db4843995c2861809e18a4",
+  "batches": {
+    "foundation": {
+      "title": "底层存储、协议帧与持久任务",
+      "milestone": "M5、M6",
+      "projects": [
+        "Longe.Storage",
+        "Longe.Storage.Json",
+        "Longe.Protocols",
+        "Longe.DurableTasks",
+        "longe-plugin-durable-tasks"
+      ],
+      "tests": {
+        "Longe.Storage.Tests": 34,
+        "Longe.Storage.Json.Tests": 46,
+        "Longe.Protocols.Tests": 8,
+        "Longe.DurableTasks.Tests": 49
+      }
+    },
+    "agents": {
+      "title": "M5 进程桥与外部执行者",
+      "milestone": "M5",
+      "projects": [
+        "Longe.Core.Contracts",
+        "Longe.Http",
+        "Longe.Http.Host",
+        "Longe.Subprocess",
+        "Longe.Subprocess.Local",
+        "Longe.Sandbox",
+        "Longe.Fs",
+        "Longe.Shell",
+        "Longe.ExternalAgents",
+        "longe-plugin-agent-codex",
+        "longe-plugin-agent-claude",
+        "longe-plugin-agent-acp",
+        "Longe.ExternalAgentProviders.Fakes"
+      ],
+      "tests": {
+        "Longe.Subprocess.Local.Tests": 58,
+        "Longe.Http.Tests": 28,
+        "Longe.ExternalAgents.Tests": 4,
+        "Longe.ExternalAgentProviders.Tests": 65
+      },
+      "skips": [
+        "LongeExternalAgentProvidersTests.RealClaudeRuntimeTests.Real_cli_routes_tool_permission_to_bridge_and_honours_denial",
+        "LongeExternalAgentProvidersTests.RealClaudeRuntimeTests.Real_model_reuses_turns_and_resumes_its_native_session",
+        "LongeExternalAgentProvidersTests.RealCodexRuntimeTests.Real_model_reuses_turns_and_resumes_its_native_thread"
+      ]
+    },
+    "metaphysics": {
+      "title": "M6 命理的计算、历法与私密档案",
+      "milestone": "M6",
+      "projects": [
+        "Longe.Core.Session",
+        "Longe.Metaphysics.Contracts",
+        "longe-plugin-metaphysics-calendar",
+        "longe-plugin-metaphysics-profiles",
+        "longe-plugin-bazi-chart",
+        "longe-plugin-bazi-analysis",
+        "longe-plugin-ziwei-chart"
+      ],
+      "tests": {
+        "Longe.Metaphysics.Contracts.Tests": 5,
+        "Longe.Metaphysics.Calendar.Tests": 13,
+        "Longe.Metaphysics.Tests": 12
+      }
+    },
+    "meeting": {
+      "title": "M6 会议的事件词汇与投影折叠",
+      "milestone": "M6",
+      "projects": [
+        "Longe.Meeting.Contracts",
+        "Longe.Session.Projection",
+        "longe-plugin-meeting"
+      ],
+      "tests": {
+        "Longe.Meeting.Tests": 13
+      }
+    },
+    "novel": {
+      "title": "M6 写作的作品库、上下文、生产、审校与导出",
+      "milestone": "M6",
+      "projects": [
+        "Longe.Novel.Core",
+        "Longe.Novel.Context",
+        "Longe.Novel.Production",
+        "Longe.Novel.Production.Local",
+        "Longe.Novel.Review",
+        "Longe.Novel.Review.Local",
+        "Longe.Novel.Export",
+        "Longe.Novel.Export.Local",
+        "longe-plugin-novel-core",
+        "longe-plugin-novel-context",
+        "longe-plugin-novel-production",
+        "longe-plugin-novel-review",
+        "longe-plugin-novel-export",
+        "Longe.Llm",
+        "Longe.Storage.Gc.Contracts"
+      ],
+      "tests": {
+        "Longe.Novel.Core.Tests": 83,
+        "Longe.Novel.Context.Tests": 69,
+        "Longe.Novel.Production.Tests": 348,
+        "Longe.Novel.Review.Tests": 128,
+        "Longe.Novel.Export.Tests": 52
+      }
+    },
+    "packages": {
+      "title": "M4 清单准入与 ABI 判定",
+      "milestone": "M4",
+      "projects": [
+        "Longe.PluginPackages",
+        "Longe.Evolution"
+      ],
+      "tests": {
+        "Longe.PluginPackages.Tests": 124
+      }
+    },
+    "expedition": {
+      "title": "M6 远征的定义、营地、蓝图与奖章目录",
+      "milestone": "M6",
+      "projects": [
+        "Longe.Expedition.Definitions",
+        "Longe.Expedition.Logbook"
+      ],
+      "tests": {
+        "Longe.Expedition.Logbook.Tests": 11
+      },
+      "skips": []
+    }
+  },
+  "files": {
+    "Directory.Build.props": {
+      "upstream": "be88d211ae4666f427ad745d1e94f85b8508b1fed7cac2d84439c1270a20a568",
+      "reason": "只保留警告即错误与许可声明，去掉旧桌面入口的产物名分流；新增 LongeCordisRoot 指向 runtime/cordis（M1 迁入并改写过的 Cordis，不与旧仓逐字节相同）",
+      "local": "e2ad4a91c96483e8ee83eb070801d597695caa5288860115c50ee65df62af7ac"
+    },
+    "Directory.Build.targets": {
+      "upstream": "1147f4ae90939cde11084c4cd845e8120ad7fe98ed7737cddfa6f0fdc1996edb",
+      "reason": "保留文档注释强制与包身份写入；测试辅助只留本批用到的三组并改取 runtime/cordis/tests/TestSupport；新增目标只把指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的旧相对引用改指 runtime/cordis，其余找不到的引用报错，工程文件不改",
+      "local": "b7fe37cebdef08d5ccfe31b7eafe6363f75608fc1d01199b5c21f327d3cf7af9"
+    },
+    "Directory.Packages.props": {
+      "upstream": "b946b7cc1887f8139b995abea018eeca597e0df8d05603b24023f7e186a001ea",
+      "reason": "只保留本批用到的包，版本与旧仓一致",
+      "local": "5bee8314e019bea62d5a8c69dfb6f7b31eb9dab2f65dcd8b6dff130d7e893045"
+    },
+    "LICENSE": {
+      "upstream": "95032b3ec930331e608032e31f62e2d7728dd56e8a772b5140bd40219bf60398"
+    },
+    "THIRD_PARTY_NOTICES.md": {
+      "upstream": "7b8235bb4d287d45046a259425009a3c55ff913dea8328975b3b2d0df6c75bb9"
+    },
+    "extensions/longe-plugin-agent-acp/AcpClientRuntime.cs": {
+      "upstream": "1e8c860832226f3374893bef184f2ab9a3e23a5bba7c73199b9bb34066ffb6a7"
+    },
+    "extensions/longe-plugin-agent-acp/AcpHostCallbacks.cs": {
+      "upstream": "6511b002e321c84cab296a362058a084aee758f501466f82476310da37f064b9"
+    },
+    "extensions/longe-plugin-agent-acp/AgentAcpOptions.cs": {
+      "upstream": "7c96d0ef2380ab59b1ff576a90d8941fecd9d670fa8e51ee58e1a1eff505fd82"
+    },
+    "extensions/longe-plugin-agent-acp/AgentAcpPlugin.cs": {
+      "upstream": "bfe6abff06e2361ddac5849e81b8d32fbdd37aa05c1e4922fecb216fcacef26e"
+    },
+    "extensions/longe-plugin-agent-acp/NdjsonPeer.cs": {
+      "upstream": "c3dc67573ab664f536944a4082f386e67ddef3d33017080af244f18c767c9f27"
+    },
+    "extensions/longe-plugin-agent-acp/README.md": {
+      "upstream": "f677e662b80ee410322e142439fa5a70de08a5b4a48383133144564ed5ee9566"
+    },
+    "extensions/longe-plugin-agent-acp/icon.svg": {
+      "upstream": "1c2ceb7ca1afdd4c68e9c7e97dc1916acb61649cadb501cc0778931c83c9fe5e"
+    },
+    "extensions/longe-plugin-agent-acp/longe-plugin-agent-acp.csproj": {
+      "upstream": "8793877290927225d46630407d5feabef08a0c4f35b5e745520a02dbe5a9fee8"
+    },
+    "extensions/longe-plugin-agent-acp/longe-plugin.json": {
+      "upstream": "7931964078d958abef185615f57da4088f08bbb05d1fe198e55871e44c5fbd16"
+    },
+    "extensions/longe-plugin-agent-claude/AgentClaudeOptions.cs": {
+      "upstream": "971aabbcf040770a0a0cefb503cf3d28c969d50fe7d8880244d6f802b428e820"
+    },
+    "extensions/longe-plugin-agent-claude/AgentClaudePlugin.cs": {
+      "upstream": "1a8c3e25850962cc0013138a252ca41039dc1d2a1b25b841bb99590153a61563"
+    },
+    "extensions/longe-plugin-agent-claude/ClaudeRuntime.cs": {
+      "upstream": "55f897c8cefce816a67d5b43eb26901cbd5f7e6485241db7e2d7b1a838d70d3b"
+    },
+    "extensions/longe-plugin-agent-claude/README.md": {
+      "upstream": "4ea51ef0eb1e9d49fc0c969f1207c06f75994f04cad648bbb9a1b07a90fd8d23"
+    },
+    "extensions/longe-plugin-agent-claude/icon.svg": {
+      "upstream": "1c2ceb7ca1afdd4c68e9c7e97dc1916acb61649cadb501cc0778931c83c9fe5e"
+    },
+    "extensions/longe-plugin-agent-claude/longe-plugin-agent-claude.csproj": {
+      "upstream": "b4af177b1bf3b7af5542be110205370de0fdf3041d67717c7f72087ce1878ed4"
+    },
+    "extensions/longe-plugin-agent-claude/longe-plugin.json": {
+      "upstream": "0fea7c1d1b30a9627869b7a75131bd5807e5dce890b4c0bd0aaa3db1ed959a98"
+    },
+    "extensions/longe-plugin-agent-codex/AgentCodexOptions.cs": {
+      "upstream": "177657f1bbc8b2f57f9e4499313c14c779864fa07c7a269241735909abed23ed"
+    },
+    "extensions/longe-plugin-agent-codex/AgentCodexPlugin.cs": {
+      "upstream": "588270eb3cbad2066f422c8f80fa932e0e1ce6423ac52e68f40846d61db245c9"
+    },
+    "extensions/longe-plugin-agent-codex/CodexCliOneShotProvider.cs": {
+      "upstream": "b96d0be5afda8672a60013a016160befa47c7e23f64c1462865dbc4cce7ffdb5"
+    },
+    "extensions/longe-plugin-agent-codex/CodexRuntime.cs": {
+      "upstream": "a26ee419c346025131f8657be82c992492ebb36cc04e5afda18ef41dfa34458c"
+    },
+    "extensions/longe-plugin-agent-codex/NativeMcpConfiguration.cs": {
+      "upstream": "6c76ffe648e24d98c38ff83b55e0f1a7cb566ff25b769b60113614b0166ffbf1"
+    },
+    "extensions/longe-plugin-agent-codex/README.md": {
+      "upstream": "3022afd4a51e81e8b493375d2b1fda2fe0f058f47cb9d5ddc5d007869e3f4b86"
+    },
+    "extensions/longe-plugin-agent-codex/icon.svg": {
+      "upstream": "1c2ceb7ca1afdd4c68e9c7e97dc1916acb61649cadb501cc0778931c83c9fe5e"
+    },
+    "extensions/longe-plugin-agent-codex/longe-plugin-agent-codex.csproj": {
+      "upstream": "357a174b6cd23fcd86b1eb0616794bd5da893cd6f6ad0bbac5eb5f988fb7f23a"
+    },
+    "extensions/longe-plugin-agent-codex/longe-plugin.json": {
+      "upstream": "39561d218cb5ba9783f7c8d08126d6b25567a19f44dac97a1e4e103ac6ddbe59"
+    },
+    "extensions/longe-plugin-bazi-analysis/BaziAnalysisPlugin.cs": {
+      "upstream": "251b8d7926cb4c29b820ea7c280098e35108d24dd73dbebfc690fb58e3b6d480"
+    },
+    "extensions/longe-plugin-bazi-analysis/BaziAnalysisService.cs": {
+      "upstream": "b57891323fdd1020b4a9b657507c2bbbf704371032ce6b74249e3adebb3afedb"
+    },
+    "extensions/longe-plugin-bazi-analysis/ExplanationService.cs": {
+      "upstream": "e1a6f45372a05b8f80457524a5b409dd1a9e1477df5c319f84544164f4d652f7"
+    },
+    "extensions/longe-plugin-bazi-analysis/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-bazi-analysis/longe-plugin-bazi-analysis.csproj": {
+      "upstream": "cd1ffe3aa076028b62deb4bdab1bcb30a399576ae0c904df506cc9d7caad1539",
+      "reason": "去掉 Core.Tools 与旧模型客户端 Longe.Llm 的引用和工具基类链接；工具插件与模型解释适配器未迁",
+      "local": "75503e25e6248127fbbfcbce7a1046375737b95330b94f7f510d15b9fb886a82"
+    },
+    "extensions/longe-plugin-bazi-analysis/longe-plugin.json": {
+      "upstream": "6f4b9998499eaa5283be1aaf24a6788d214bef7776fa5e91926e23742d454529",
+      "reason": "目录只保留确定性分析服务，删去未迁入的工具插件和模型解释适配器条目；私密档案只有工具插件注入，requires 随之去掉 metaphysics-profiles",
+      "local": "b1208ba1942475f8be6af53f78a7ebcb3d6c82bd92f582d87df44ae7761f221c"
+    },
+    "extensions/longe-plugin-bazi-chart/BaziChartPlugin.cs": {
+      "upstream": "433f4b85b0dd7a71cba5bb46175cc3902fe1007008c9229a5e246eb355fd1a71"
+    },
+    "extensions/longe-plugin-bazi-chart/BaziChartService.cs": {
+      "upstream": "999ebb5c259fe931875f2eefb759f47d79449195a748e553241cffe700226a81"
+    },
+    "extensions/longe-plugin-bazi-chart/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-bazi-chart/longe-plugin-bazi-chart.csproj": {
+      "upstream": "8bd9faaa381405bdc890a35cb9c8d64ff5a5993d06216cba4a68f57fda0cc54a",
+      "reason": "去掉旧 Agent 工具框架 Core.Tools 的引用和共享的工具基类链接；工具插件未迁",
+      "local": "75503e25e6248127fbbfcbce7a1046375737b95330b94f7f510d15b9fb886a82"
+    },
+    "extensions/longe-plugin-bazi-chart/longe-plugin.json": {
+      "upstream": "7be9934a82b7071b48b6bc950e0b111ce5f387ed81023b8bb051b26a58af7c87",
+      "reason": "目录只保留计算服务，删去未迁入的 Agent 工具插件条目；私密档案只有工具插件注入，requires 随之去掉 metaphysics-profiles",
+      "local": "61350141e0fe65ed92fbf5ae83245a590f382ea8b808fc1f91e497d13d937582"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskEngine.cs": {
+      "upstream": "241e0b2b3f5a29f4b2a7aa5702bf4354753ece70da138921f9b8344656208674"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskJson.cs": {
+      "upstream": "cd8cd807015dfe7321c64e544b59ffb9698af416cf03218ffa37faa671c729b8"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskPluginOptions.cs": {
+      "upstream": "70b5e96a78f5720bb114b0553bd51653368cab3cba4e3dd09c8678fe94a10a82"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskRegistryService.cs": {
+      "upstream": "968086147ade5b4c74770b73ed036845f13848dcb6ccf3baa891dd3146525f6d"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskRunContext.cs": {
+      "upstream": "e20bc962e64205ff2805fb9ec51f3e557bb3ab00fcb86956abbba6b7d4591677"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs": {
+      "upstream": "7c22c324009fd3c05cc4c718a2c855f891c76e7295d251a8412c55968fcdc9a2"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskService.cs": {
+      "upstream": "b5654c79b5d91b0d9cba79355c6635d8695143fea79bdc3cc5e8e4a79365a6f4"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTaskStore.cs": {
+      "upstream": "2234d577ab7864800ba0e16489f4f7d04f209023d9395abb5f165a9badcbae07"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTasksJsonContext.cs": {
+      "upstream": "9ac8f9763313d82e689403410273a53218a847fdf233a006e0b0fb42ddad40e9"
+    },
+    "extensions/longe-plugin-durable-tasks/DurableTasksPlugin.cs": {
+      "upstream": "1dc6267e270fe63d73c9974a7bf91a68fded21feb86d4b4df8ce1b5edee18e68",
+      "reason": "组合来源只取显式选项，不读旧 Boot 的 ICompositionInfo；去掉依赖旧会话运行时的会话耐久准入注入",
+      "local": "69e681a7b649d03b3f6871b97529c1361ec42135bf3d15ddedc51b9311216384"
+    },
+    "extensions/longe-plugin-durable-tasks/ReadCoalescer.cs": {
+      "upstream": "f875e151201589c327b5442199fa46c50df17ba2127ff9acbd6ccdf9cc64e776"
+    },
+    "extensions/longe-plugin-durable-tasks/longe-plugin-durable-tasks.csproj": {
+      "upstream": "755e9fd3586302447a758fdddeb973fb02062479d4811cea58aff830b3a60e95",
+      "reason": "去掉 Boot、Session.Persistence、WebServer、Web.ClientModules 引用和内嵌 Web 资源；InternalsVisibleTo 改为本批测试工程",
+      "local": "5cee199708c201da78a5520a78802a4745618389bb5ab1921fa0923b865dd010"
+    },
+    "extensions/longe-plugin-meeting/MeetingProjectionFold.cs": {
+      "upstream": "aff7cefc2836038c7ca0a17a88d34028832c94d5a6a9a88f4296f47dce1e0acf"
+    },
+    "extensions/longe-plugin-meeting/MeetingStatePlugin.cs": {
+      "upstream": "e96c679390f76619e23f8e65b805beec7fc279e944148ea3fa4be2b06663ed57"
+    },
+    "extensions/longe-plugin-meeting/icon.svg": {
+      "upstream": "96ff868411b474eab9f5a0baee572b2bd05bcee06dacc78466d4ba8946ed2018"
+    },
+    "extensions/longe-plugin-meeting/longe-plugin-meeting.csproj": {
+      "upstream": "fc1c5fef2043c7039f049dd57df988035f8881bf319b018b2dd98751f4d5b349",
+      "reason": "去掉 Core.Tools、Fs、Interaction.Abstractions、Session.Stats 的引用；会议工具插件未迁",
+      "local": "a3ee9f7e25c3833b64961028acfea11b456c8fc8d5bda21e61a9f267d5c6d892"
+    },
+    "extensions/longe-plugin-meeting/longe-plugin.json": {
+      "upstream": "73295c08315691412fa3c8aa4f4174d22de28aa4f36412e311e2fa51d8473aa4",
+      "reason": "目录只保留会议状态插件，删去未迁入的会议工具插件条目",
+      "local": "f200263c13d22ea32e8b9edff78822d0d8ec71fb8a710d1972892d4d98fa94cd"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/CalendarService.cs": {
+      "upstream": "145f3d9ff5752a097b23f5b4ec8659d35fee171cf10dc5a8996c189390b879e8"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/MetaphysicsCalendarPlugin.cs": {
+      "upstream": "a7c2a5375905fce72866b2a80a369abed2178dd6336b0cd3da2a50c45b632981"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/longe-plugin-metaphysics-calendar.csproj": {
+      "upstream": "71b5dce400e5cc2067b16e1e41bc177f7bcc8085c61e4116fab57cd05972b404"
+    },
+    "extensions/longe-plugin-metaphysics-calendar/longe-plugin.json": {
+      "upstream": "cda31cf9e1d3c7e8cc949d4094fa9308cb656e1938923a249821591e11791591"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/MetaphysicsProfileStore.cs": {
+      "upstream": "796e93e83d1e2a2ed9979e7d0b38e583d4dc3ecd9702aaa7f1cbc74734fe8273"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/MetaphysicsProfilesPlugin.cs": {
+      "upstream": "c314498c58092b6e5fdfeab277da698f1acf23be075ab789accb307b78dfeed5"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/longe-plugin-metaphysics-profiles.csproj": {
+      "upstream": "73c2de76ea323502638c3dc7027e0c881f2ef3994a04586a6f2f461acf514508"
+    },
+    "extensions/longe-plugin-metaphysics-profiles/longe-plugin.json": {
+      "upstream": "8dedfc0b7711e79e92ed520e332febd09d0edda968aadf0457ad598a32343d29"
+    },
+    "extensions/longe-plugin-novel-context/BiographyProjectionService.cs": {
+      "upstream": "5d9e397b95b80392e741b17c5cbfaa7e4d1ced70628249cf59ed6e33844c8497"
+    },
+    "extensions/longe-plugin-novel-context/LlmBiographyExtractor.cs": {
+      "upstream": "144b243da705085769cc874de450ee181525900b3b645433ad43b681835dc9a9"
+    },
+    "extensions/longe-plugin-novel-context/NovelContextCompiler.cs": {
+      "upstream": "ab0741a055131b162ea5b4695330b719f17d903e79af5f1e28dfabc9a51130cf"
+    },
+    "extensions/longe-plugin-novel-context/NovelContextOptions.cs": {
+      "upstream": "ddd6288c8a7b78e32179fbdf36511d174cf1ca792b863f69291b9b4a6ad6598c"
+    },
+    "extensions/longe-plugin-novel-context/NovelContextPlugin.cs": {
+      "upstream": "78762d8076d39a03ed9462b76b396f8d882aa8b4a0911518093696cfee353520"
+    },
+    "extensions/longe-plugin-novel-context/NovelProjectionDefinition.cs": {
+      "upstream": "5a5a8810fed3b7d6f157839ea4a9c99231b8bdad8ca4ab2d5221301424ef828b"
+    },
+    "extensions/longe-plugin-novel-context/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-context/longe-plugin-novel-context.csproj": {
+      "upstream": "558a16906194fa1a9d7f53818629ccb798f1715219eab757694458991db74636"
+    },
+    "extensions/longe-plugin-novel-context/longe-plugin.json": {
+      "upstream": "b5084e3f85f5964b5282a2748424801831e65027a9e37ea57012f38bc2886471"
+    },
+    "extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs": {
+      "upstream": "2629193347367788562c628228f3064a2b0eefe68e5179133cff7ffcad267d08"
+    },
+    "extensions/longe-plugin-novel-core/LocalNovelStore.Books.cs": {
+      "upstream": "877e8a1a54bd5cce3b572a8033c8b526947ea004718d8e656bc24fa54f34ab3e"
+    },
+    "extensions/longe-plugin-novel-core/LocalNovelStore.Commits.cs": {
+      "upstream": "5c93d837677a04f333f9f5f20b28b97de810a585001e7ed9cfd09ca52f78cffd"
+    },
+    "extensions/longe-plugin-novel-core/LocalNovelStore.cs": {
+      "upstream": "5468c34b375fc75ad40e903a4753002e7ef2e0e2a286fa93544a3c61a80bf874"
+    },
+    "extensions/longe-plugin-novel-core/NovelCorePlugin.cs": {
+      "upstream": "5c19cc6110ed8616d0641e117a63915f274f5e970cdc78b874e9acdb585d0ca2",
+      "reason": "作品根目录不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe（旧注释指出这样会写进用户全局目录、破坏隔离）；未显式配置即拒绝启动，接入新宿主时由宿主传入",
+      "local": "a380b8a2db7ce473cfe622a29a7b411561f784f540bb44a0e46c87608d8e6df0"
+    },
+    "extensions/longe-plugin-novel-core/NovelFileFormat.cs": {
+      "upstream": "63c7e59c92d1f5659f34a368b8f4bf5aed31ecd818a551c697d51bf140d15c75"
+    },
+    "extensions/longe-plugin-novel-core/NovelStoreTestHooks.cs": {
+      "upstream": "24ec1fb24cfa8388ca3104b59b6a5f0af23196a2ff4a340498728db20699aecf"
+    },
+    "extensions/longe-plugin-novel-core/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-core/longe-plugin-novel-core.csproj": {
+      "upstream": "8f652dc022f147d53343666d3f5d0d488a5a6d458522eb6727d1054400deb2c7",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "35fe7aa3dd847537b5b2eb4dee90d37ea55beaf6e1ae44563229dcbbc3b7fcfb"
+    },
+    "extensions/longe-plugin-novel-core/longe-plugin.json": {
+      "upstream": "52bd341e79e8e0ad9fa1eda99e216967dd09870d817b265ed053af0c6ca1ba1c"
+    },
+    "extensions/longe-plugin-novel-export/NovelExportEntry.cs": {
+      "upstream": "74c4488658b4fb1b64266531b7670275a8f59dac1a8d2481de39c0a95348f72d"
+    },
+    "extensions/longe-plugin-novel-export/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-export/longe-plugin-novel-export.csproj": {
+      "upstream": "612fa4c152bb8ff9be45ea424a6b76535ccbb9c98d0f52662bf16958e9e698c6",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "dd43ff219f689b170a2ab17e5cf303a0b9c1aaa227c9e350e506d325019c28d9"
+    },
+    "extensions/longe-plugin-novel-export/longe-plugin.json": {
+      "upstream": "b90eb9b739144bd381f3b4056f74f7775f1982696afda69da54575af71236642"
+    },
+    "extensions/longe-plugin-novel-production/NovelProductionEntry.cs": {
+      "upstream": "1bc47c67d83a6892e1a342ee821e9c3a46fcde30f583324481abdecfe8cd976d"
+    },
+    "extensions/longe-plugin-novel-production/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-production/longe-plugin-novel-production.csproj": {
+      "upstream": "116afe685fbfa8a24171c6c90eec87b5d962431f4e90633ffb6521549293f92d"
+    },
+    "extensions/longe-plugin-novel-production/longe-plugin.json": {
+      "upstream": "c48a9525664534c93fd0914c402f4eb2394980c3c0b6b0db25b5377dece49326"
+    },
+    "extensions/longe-plugin-novel-review/NovelReviewEntry.cs": {
+      "upstream": "5ce0d7cb8bcd208a58a012462bca1a44c98bd4eb7ad458c25125bfc7ad93e4b6"
+    },
+    "extensions/longe-plugin-novel-review/icon.svg": {
+      "upstream": "5e51788f65b8d7a08da15320f7738283a8efaa9f03c1aff017987b8c7ff35d63"
+    },
+    "extensions/longe-plugin-novel-review/longe-plugin-novel-review.csproj": {
+      "upstream": "e0321572866ccc95579500beee7e24dd2d3ff29ca44039aedd5f204e847b04f2"
+    },
+    "extensions/longe-plugin-novel-review/longe-plugin.json": {
+      "upstream": "35c0f1e4a0176f6b279bc0b59dbf7c7b1befe737d61996d2ad0529196a8acc40"
+    },
+    "extensions/longe-plugin-ziwei-chart/ZiweiChartPlugin.cs": {
+      "upstream": "5d4412a6117c5e69c82b9a2690f714085f5a72fcf8940e449f9564c38eda76af"
+    },
+    "extensions/longe-plugin-ziwei-chart/ZiweiChartService.cs": {
+      "upstream": "9fc3dcc9f6181fbef0145faab3d1b3de3d15679397b69f42fbbf273be2839134"
+    },
+    "extensions/longe-plugin-ziwei-chart/icon.svg": {
+      "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
+    },
+    "extensions/longe-plugin-ziwei-chart/longe-plugin-ziwei-chart.csproj": {
+      "upstream": "cd672427f509af70817742c2896e6974106ff1f07140bc1c8cc13c82b4e9c9a2",
+      "reason": "去掉旧 Agent 工具框架 Core.Tools 的引用和共享的工具基类链接；工具插件未迁",
+      "local": "75503e25e6248127fbbfcbce7a1046375737b95330b94f7f510d15b9fb886a82"
+    },
+    "extensions/longe-plugin-ziwei-chart/longe-plugin.json": {
+      "upstream": "71548f7e2625870b262b46183f4ccf72c9d2086b09e911630f463ec1f556f2f6",
+      "reason": "目录只保留计算服务，删去未迁入的 Agent 工具插件条目；私密档案只有工具插件注入，requires 随之去掉 metaphysics-profiles",
+      "local": "a3e178cd506ab5bba87313e16453e841005214d1096327a37477bbefbb4816d0"
+    },
+    "formal/lean/.gitignore": {
+      "upstream": "fde850d24186b6e99c8c0debd641fb3ab85198b109eb66f71a1fea02bd6ea1b3"
+    },
+    "formal/lean/LongeFormal.lean": {
+      "upstream": "5363bbb3cc21acb37ad10c88a85acf3d076d90821525fb35424af577e64500be",
+      "reason": "只导入随代码迁入的 50 个旧模型（持久任务、子进程、执行者协议、出站重定向、清单准入与语义版本、会议、写作、远征的蓝图与营地、LocalStorage），保留旧仓的导入顺序与头注释",
+      "local": "aac15746bbd1b96a6e659a9efb2c8bf72306e6a229727b33c68822c9f7115efa"
+    },
+    "formal/lean/LongeFormal/DurableTasks/Idempotency.lean": {
+      "upstream": "0b0f8ad990da4cca0b621bf2db9b5f4cad307cc933fa17935b47e4137769c4b7"
+    },
+    "formal/lean/LongeFormal/DurableTasks/LeaseSignal.lean": {
+      "upstream": "54d5c02e6e8a0a10bef507dbdd7bd26ab57c1fc1711a9835aaaab7cc68425e93"
+    },
+    "formal/lean/LongeFormal/DurableTasks/ScanCoalescing.lean": {
+      "upstream": "e7e2cb40e17d7ad3ad08470778ed6a3d1d026898a17fcdb54105de55c96a8455"
+    },
+    "formal/lean/LongeFormal/DurableTasks/SettledCache.lean": {
+      "upstream": "d30eef040dec3f7475a8b064ecdbcedd2f4ccfebabd854c59c9c6a72eb34e74b"
+    },
+    "formal/lean/LongeFormal/DurableTasks/StateMachine.lean": {
+      "upstream": "3c5e6d2dc9dc8a8158eedf43c613bea5ebf443bcd162692bbefc752afcc48644"
+    },
+    "formal/lean/LongeFormal/DurableTasks/TimedWait.lean": {
+      "upstream": "090c25aaf0fe1132db12ddd7445d8b45ff0d6406233a85f671794acdb359db46"
+    },
+    "formal/lean/LongeFormal/DurableTasks/UnloadOrder.lean": {
+      "upstream": "4decf9dd745bdfd8498408639e2ff9fc67c8887d23002c4c036071f70dcf0a3e"
+    },
+    "formal/lean/LongeFormal/Evolution/EgressRedirect.lean": {
+      "upstream": "d1eff5fd2e39ae2e7456e618750c698ebb9aa84cc0f5e071bbce234269e5a1f2"
+    },
+    "formal/lean/LongeFormal/Expedition/Blueprint.lean": {
+      "upstream": "ea28d78c3d2bce4fd6a8dac6cd224383c31273c4cacde6f365493ad6d5ba1b45"
+    },
+    "formal/lean/LongeFormal/Expedition/BlueprintTemplates.lean": {
+      "upstream": "62e7f90e6b423d72ed1401cd5be804164836fe0580c71dc2d630dbb211c2e54c"
+    },
+    "formal/lean/LongeFormal/Expedition/Construction.lean": {
+      "upstream": "93c31f0e020d908bb15d96c2517ae3dcbd321aa7667881842d0f1c6b9c30ca1a"
+    },
+    "formal/lean/LongeFormal/Expedition/LayoutSync.lean": {
+      "upstream": "7bf57b7e75c71d01d682a3e52b4d1a6a44c0d6be566286df310cd39eba33713d"
+    },
+    "formal/lean/LongeFormal/Expedition/ShowPreferences.lean": {
+      "upstream": "483b8ab0b09276eb8e51aa6d4d030158ae52f44f307bffe7db3b59209bba89d9"
+    },
+    "formal/lean/LongeFormal/Jobs/SubprocessFence.lean": {
+      "upstream": "60bcb014ed6c9d30442595c1b8c0a9754b11ea624cd9cf071c74b9d399316242"
+    },
+    "formal/lean/LongeFormal/LocalStorage/AtomicPublish.lean": {
+      "upstream": "773d89398e250725f5aa4b3958e1198478e858c467eee12b4481f60bdf9001e7"
+    },
+    "formal/lean/LongeFormal/LocalStorage/DaclProvenance.lean": {
+      "upstream": "aea85ebf5e2514f99e82cdbd7d33b9d51568d71b42c69a7fc84f7626d3ab769b"
+    },
+    "formal/lean/LongeFormal/LocalStorage/OwnerOnly.lean": {
+      "upstream": "a87ed6c314d1c88377170d26b1003d26c98c8d484feb316af19d6c816f3d1da9"
+    },
+    "formal/lean/LongeFormal/LocalStorage/PermissionPreservation.lean": {
+      "upstream": "394c19f1d488fc1ca5604e190e4633dfba06c4224072a8401720b39c56373c2a"
+    },
+    "formal/lean/LongeFormal/LocalStorage/SecureOpen.lean": {
+      "upstream": "d51eeaec70ca61e98ad10d4d9dfbfb9804308df74b9032ece7a81b814bc187d5"
+    },
+    "formal/lean/LongeFormal/Meeting/Protocol.lean": {
+      "upstream": "ec4d3fc25c25a3220424e3ef0bae81e902a6daf92dca2a18861619c2521b89c9"
+    },
+    "formal/lean/LongeFormal/Novel/AgentAuthority.lean": {
+      "upstream": "ef550fdbf04a88c29febf5b251bffae96e8e32f43bfa129c58d86afe297a1a50"
+    },
+    "formal/lean/LongeFormal/Novel/ArchiveSchema.lean": {
+      "upstream": "6561e5dc82b42b57a9c140e834d7b489a3d285a180c03bcc93f6721000b3c2b8"
+    },
+    "formal/lean/LongeFormal/Novel/Authority.lean": {
+      "upstream": "d67e61d272dfb0f41cb9e8d03da48bbd1d943711d88d9c0214c16a1898fb1a8e"
+    },
+    "formal/lean/LongeFormal/Novel/ChapterContinuity.lean": {
+      "upstream": "d438c4a55a102890a30ba2fb60b389d27c8f00421dba7b344246477ab706e0ac"
+    },
+    "formal/lean/LongeFormal/Novel/Context.lean": {
+      "upstream": "d58b752b86127b378e8a9ae2dac1e7972ad55738ca1d685f03396cd1b18df1b5"
+    },
+    "formal/lean/LongeFormal/Novel/ContinuityLedger.lean": {
+      "upstream": "587165a97495c62e20fd6e7b612c5368596900cb547f37d1b7570cbcdf6c3769"
+    },
+    "formal/lean/LongeFormal/Novel/ContractDocument.lean": {
+      "upstream": "dc79ddad0256e2fda405a414b5092a24c2f0a5c817555b8e853c82f49a6f1f18"
+    },
+    "formal/lean/LongeFormal/Novel/DirectionSeed.lean": {
+      "upstream": "e59a08c18d8dfa5d29068dc493a933b889cd8213093a3709214c11afb8c96537"
+    },
+    "formal/lean/LongeFormal/Novel/ExclusionMatching.lean": {
+      "upstream": "3def8fc4ad7c42a1dee8d3d5fa99df73a5d01f8304ff896a15c0a8a3cc099733"
+    },
+    "formal/lean/LongeFormal/Novel/ExportCompletion.lean": {
+      "upstream": "f6bb36f090187b9dc48c45d78fbdfb7e7c2de31ed939e68ebacf8b1c8c941c34"
+    },
+    "formal/lean/LongeFormal/Novel/ModelEnvelopeShape.lean": {
+      "upstream": "0eb5e40c347f9dd3d5e0ad6f1e580ffc676d4678b3cd9f3aa5172c7e5dae54fe"
+    },
+    "formal/lean/LongeFormal/Novel/OutcomeResolution.lean": {
+      "upstream": "cf75b69805f6b541d3f34cef3998059e74dac5eba1f77bdf64431cb8b357b460"
+    },
+    "formal/lean/LongeFormal/Novel/ProductionBasic.lean": {
+      "upstream": "f05582b973d2b31913d61b20f59a8f6c7d4d2132733535106774b5a76cbe7477"
+    },
+    "formal/lean/LongeFormal/Novel/ProductionGate.lean": {
+      "upstream": "91a27cd59433b50dcab9a991a4ee7f0de08387991217e7827d7e66bbe0bae718"
+    },
+    "formal/lean/LongeFormal/Novel/ResumeEpoch.lean": {
+      "upstream": "1863184dcbe73ed9971abae553cac294733522bb40415df7b6a5cfd3ffc2056c"
+    },
+    "formal/lean/LongeFormal/Novel/ReviewEvidence.lean": {
+      "upstream": "cdb5df5b32809b67aae011c87a88fd1c0bd77427b686e95a8f1a588e4dc4cb43"
+    },
+    "formal/lean/LongeFormal/Novel/ReviewIntake.lean": {
+      "upstream": "428f05809be365deed863d8f76dbc9fd221722cdb57cefd2655e9856b3f73562"
+    },
+    "formal/lean/LongeFormal/Novel/ReviewQuoteLocation.lean": {
+      "upstream": "985a21a79540f512b6fa8caf18754b7054842b6b585f61482c9c30bf28376fc0"
+    },
+    "formal/lean/LongeFormal/Novel/ReviewStyle.lean": {
+      "upstream": "c8ee3ba07308991f82af7f03df9610f15ca98680d89fda9f8cf13d62453c05fc"
+    },
+    "formal/lean/LongeFormal/Novel/RevisionInput.lean": {
+      "upstream": "cf77113cc4f0cff2a3d05757aff81b8b23d0321a5b023ff38724a478edff1509"
+    },
+    "formal/lean/LongeFormal/Novel/RevisionSafety.lean": {
+      "upstream": "896c8c1997b9c953c215c13da3adbbdb2bf4a9ce9c5d84b6b64609e5d7891b40"
+    },
+    "formal/lean/LongeFormal/Novel/StateTransitionAtomicity.lean": {
+      "upstream": "438f5d59aff508cde0dbe89a9863f07bf8fd0f173a411f3237e74b4c12226d4e"
+    },
+    "formal/lean/LongeFormal/Novel/Story.lean": {
+      "upstream": "d614565a927e5f273ee2ab6cb464aac648aa14ae2a10949f8b140506373141c3"
+    },
+    "formal/lean/LongeFormal/Novel/StyleSamples.lean": {
+      "upstream": "d1b7503e15f36a5bb6f2f251983cb2d4cb763836b4d6ed5810feb4b9e523edd6"
+    },
+    "formal/lean/LongeFormal/Novel/TrialSeedRendering.lean": {
+      "upstream": "1836b5349ea40a74d48d8dace424efa21c0d66787d43029d4a20c6d14dd0caa2"
+    },
+    "formal/lean/LongeFormal/Novel/VariantPromotion.lean": {
+      "upstream": "ca7a692999db0a2fb10f78f42a5b9f355131b9bf6c4f2cf74f8c0b91867e8483"
+    },
+    "formal/lean/LongeFormal/Packages/Admission.lean": {
+      "upstream": "b7cedc21959d6ae197bb9edeacadd8ed709f195df74c8d06b817a7a0be964007"
+    },
+    "formal/lean/LongeFormal/Packages/SemVer.lean": {
+      "upstream": "24e19dbdbc9bc499252d8b95220c0e6412f9b2ec431689d7e03d12ec90f45f8d"
+    },
+    "formal/lean/LongeFormal/Protocols/ClaudePermissionRouting.lean": {
+      "upstream": "627aaaa3a844d7f814433fef0656ae2e904dbbf11e27d63d010c69b6aa1bd7c4"
+    },
+    "formal/lean/LongeFormal/Protocols/CodexForeignMcpDiagnostic.lean": {
+      "upstream": "791c0ef3e4f1af393eabc64f3d62b87371f3e50050def7ba283f0610a1162da7"
+    },
+    "formal/lean/anchors/DurableTasks/Idempotency.yaml": {
+      "upstream": "193bb1b26d4831a9494e0f76cac28817bd5c760021013550d73723ada04f50d4"
+    },
+    "formal/lean/anchors/DurableTasks/LeaseSignal.yaml": {
+      "upstream": "e5d960b4d92d4906fcbfb6262c6f6537818342a73bd20cb21f5d7c6a36d5a0a8"
+    },
+    "formal/lean/anchors/DurableTasks/ScanCoalescing.yaml": {
+      "upstream": "eca7356a72a2cc79edcf91150e67e4a9c5c3494dc4f1bdd6ef24f3b1a9a92d24"
+    },
+    "formal/lean/anchors/DurableTasks/SettledCache.yaml": {
+      "upstream": "805a5ba4776137bb8f22c7045ee30295cf4d60f4d0f6a60ebb1181c76ef1e311"
+    },
+    "formal/lean/anchors/DurableTasks/StateMachine.yaml": {
+      "upstream": "6941c62607cbf91673da137150231af1a1f184c0193817c15128ad1898ffd723"
+    },
+    "formal/lean/anchors/DurableTasks/TimedWait.yaml": {
+      "upstream": "a9878e49d701706021e5b33aa1c3e3326b1a074b618e9fd994fc34a49215c218"
+    },
+    "formal/lean/anchors/DurableTasks/UnloadOrder.yaml": {
+      "upstream": "2f8baa62bd70a9ee4f50265724b09922ceb177ffbc93c10aa89e25573605a10d"
+    },
+    "formal/lean/anchors/Evolution/EgressRedirect.yaml": {
+      "upstream": "00fed0f77ebf018dd2c9a90bb3344153f7416198ab84e21df2b1ed12e0f3e928"
+    },
+    "formal/lean/anchors/Expedition/Blueprint.yaml": {
+      "upstream": "497c2494d7d4bd73730d4351efef97cb6e192279d3af203cde82234ce44505d3"
+    },
+    "formal/lean/anchors/Expedition/BlueprintTemplates.yaml": {
+      "upstream": "2c81f15ce1794d2308c140bd6c2384f4efaf30404547dfcc121484cffe20cdc3"
+    },
+    "formal/lean/anchors/Expedition/Construction.yaml": {
+      "upstream": "bbc39c33d660c2be42bf0329d9339e4a7e05976e0a5a631a3a22ee92373e0a56"
+    },
+    "formal/lean/anchors/Expedition/LayoutSync.yaml": {
+      "upstream": "fc7be5cea75e7366fb7e88c4586aaa6b191776d64bbdff4f614f43c5c7925a77"
+    },
+    "formal/lean/anchors/Expedition/ShowPreferences.yaml": {
+      "upstream": "2f7d4ca233dfdef530de45a43a49ed219546e8efde7e8993603e17a9f0ece9e8"
+    },
+    "formal/lean/anchors/Jobs/SubprocessFence.yaml": {
+      "upstream": "f4486a7dfd9fe8f86948e81e9b6eafe361facb68fb0d1dbccbaee54744823589"
+    },
+    "formal/lean/anchors/LocalStorage/AtomicPublish.yaml": {
+      "upstream": "dc37ac51ceef3cf17c151d8652beb339c97a51aad39e38bbf863a0eadb4138c3"
+    },
+    "formal/lean/anchors/LocalStorage/DaclProvenance.yaml": {
+      "upstream": "8ee7e19dac6e8bc8a67108312d380c3ea8a0ca85f8e3ec0aa84bad83c775aaed"
+    },
+    "formal/lean/anchors/LocalStorage/OwnerOnly.yaml": {
+      "upstream": "644f030755fea9423ed81c5b84b7b59bc3f016806502ba3c2234a676c292dfe0"
+    },
+    "formal/lean/anchors/LocalStorage/PermissionPreservation.yaml": {
+      "upstream": "236ae4ae17dac90215846e7d5efbf7eb07f5cd6e8e9f260393bb3b3f78afc533"
+    },
+    "formal/lean/anchors/LocalStorage/SecureOpen.yaml": {
+      "upstream": "06cf0baaf35605c69bcb5d4f6c46bbf514699f9fad496c8e0baf75f8fb86e03f"
+    },
+    "formal/lean/anchors/Meeting/Protocol.yaml": {
+      "upstream": "ad434daf5a713f943d2ff7abaf280d042b673c24b0cdf86d9db6e6a4d69a4214"
+    },
+    "formal/lean/anchors/Novel/AgentAuthority.yaml": {
+      "upstream": "9b1e17f350febabcc31d825cc978cd9fdc07161df1f90a25ca8e2f62d3253728"
+    },
+    "formal/lean/anchors/Novel/ArchiveSchema.yaml": {
+      "upstream": "5f7f7338792808ef121dd964437178592bf8e654212d2fe26d09948a9fa2bd1d"
+    },
+    "formal/lean/anchors/Novel/Authority.yaml": {
+      "upstream": "5ce18aa7000877a87a7953fd33840d3f309a3b29882aa6c595f4e08438823a69"
+    },
+    "formal/lean/anchors/Novel/ChapterContinuity.yaml": {
+      "upstream": "ac4f83e8e81219b0ef7824123939bbbfa26e1e2cf4cdc0ec38c6e4a00e3cb7a8"
+    },
+    "formal/lean/anchors/Novel/Context.yaml": {
+      "upstream": "a933f9eb8559be9fd66124d3ae7bbfafe957e59d0782491a56f8c98c85c4e7d6"
+    },
+    "formal/lean/anchors/Novel/ContinuityLedger.yaml": {
+      "upstream": "3d4cc0c8dd651519d34063458bac690d30d459a01e2f04a4d1fd53c7e134f54b"
+    },
+    "formal/lean/anchors/Novel/ContractDocument.yaml": {
+      "upstream": "ac976bcdea84a019e2ac7a9d3ac78eaffb6c5d3dbdc66ba21ca34e108f1fe924"
+    },
+    "formal/lean/anchors/Novel/DirectionSeed.yaml": {
+      "upstream": "746cdf1edf1400e126f3d42d8f8b6ad6b817ae01ec2e032ed01bc0759a7658f2"
+    },
+    "formal/lean/anchors/Novel/ExclusionMatching.yaml": {
+      "upstream": "4c3d981a3a3b4498822d3642936083c379ffb5a285e92f053daf00d993725b9c"
+    },
+    "formal/lean/anchors/Novel/ExportCompletion.yaml": {
+      "upstream": "4a2bea48cb556d84de8f8bfaa306494407d8e483dd8ba802b7ce63a1c3ce93be"
+    },
+    "formal/lean/anchors/Novel/ModelEnvelopeShape.yaml": {
+      "upstream": "5d263f4226d0e2ca57579d252009e9b07a5392d884674ebfe384f7a30c4c8b79"
+    },
+    "formal/lean/anchors/Novel/OutcomeResolution.yaml": {
+      "upstream": "201a8611fefd71a5a8d5095953c2067939db4f9a6947c46e3c33c6fe06329858"
+    },
+    "formal/lean/anchors/Novel/ProductionBasic.yaml": {
+      "upstream": "da02aaabe356601e8fa5a3f998b05033fb2f5cb708b09a4abef3ecd4458f73ae"
+    },
+    "formal/lean/anchors/Novel/ProductionGate.yaml": {
+      "upstream": "a933152b870488e276ad44be34d56f0b36f7009f352b0b4823406a710e738f32"
+    },
+    "formal/lean/anchors/Novel/ResumeEpoch.yaml": {
+      "upstream": "89be2ec555d9c4365937c6cd82df547f7cf6890a410a6f6bb2192233431ca1e6"
+    },
+    "formal/lean/anchors/Novel/ReviewEvidence.yaml": {
+      "upstream": "e546d4cbfa5c474319b0d4648ab79d78650e04868cb60c782a0ad8421658599c"
+    },
+    "formal/lean/anchors/Novel/ReviewIntake.yaml": {
+      "upstream": "fb4098908ac7b287b0bbec464c1814fbddc4fd237fe407f9a230dbbf205694dd"
+    },
+    "formal/lean/anchors/Novel/ReviewQuoteLocation.yaml": {
+      "upstream": "a0b3df4ac11827d75bfc99a7bff81a2d22086470da0353c795e54c12372d84ec"
+    },
+    "formal/lean/anchors/Novel/ReviewStyle.yaml": {
+      "upstream": "9430f4a3bc95feeaccb718fd573ad3a130f1088fd004f0e7b67ee875f11795d7"
+    },
+    "formal/lean/anchors/Novel/RevisionInput.yaml": {
+      "upstream": "db4518f598172b94982333cd847bfda06f19a6bb859da75a97a63ed3ae0b52b0"
+    },
+    "formal/lean/anchors/Novel/RevisionSafety.yaml": {
+      "upstream": "740be55a65865b272233d75e8db28ebcb10211e5aa3a394c7203512904aa643e"
+    },
+    "formal/lean/anchors/Novel/StateTransitionAtomicity.yaml": {
+      "upstream": "31f1b39b5530e7ad09035552843256113df847986b942e0d4f710d3931e519dd"
+    },
+    "formal/lean/anchors/Novel/Story.yaml": {
+      "upstream": "dc4e6fa2710feafc29d82c43ce02eac49bddd4d779a2b3c726a8038943443b6f"
+    },
+    "formal/lean/anchors/Novel/StyleSamples.yaml": {
+      "upstream": "c6228a6ea4c3b362561d410b8a03a22f09b8e32d08f4906e2dcaacff66d3e131"
+    },
+    "formal/lean/anchors/Novel/TrialSeedRendering.yaml": {
+      "upstream": "c183e8b0439f2d917e13265a1ee1257dd206dfd6913641a6a9d8ce9431e039e4"
+    },
+    "formal/lean/anchors/Novel/VariantPromotion.yaml": {
+      "upstream": "cbbb2de54144e62dbe144d8055c5acdcc47084e84754efe6203090a77e5c2d0a"
+    },
+    "formal/lean/anchors/Packages/Admission.yaml": {
+      "upstream": "1ecfcc5f3fac4b9e780e13c5b3003b9b4270d4a05278c1d29e0953f525caf8af"
+    },
+    "formal/lean/anchors/Packages/SemVer.yaml": {
+      "upstream": "128b925eb5799695b23f0b0fcbac0b4dd5d639d14fd235a87fd53b10f17cc48d"
+    },
+    "formal/lean/anchors/Protocols/ClaudePermissionRouting.yaml": {
+      "upstream": "a0b26f5b993ce49f8d2212ed8b9ecd66bdbe7925cfa8a8b8de7240a0d637456a"
+    },
+    "formal/lean/anchors/Protocols/CodexForeignMcpDiagnostic.yaml": {
+      "upstream": "4721f50affe968f141d73ca5f65bf0fd8dad208e6f37a53092098ea50270fa50"
+    },
+    "formal/lean/findings/2026-10-25-localstorage-baseline-three-platform-assumptions.md": {
+      "upstream": "478027f1bb8a28a3367d2babbd7dc1ee38a2ab0eba4d1fd41f9da19cd5fb8d3d"
+    },
+    "formal/lean/findings/2026-10-26-windows-acl-duplicate-ace-false-rejection.md": {
+      "upstream": "447b50c521475fc9dce7e251f0911fbd942ddb75d47bfcbd8844a25a48b668c4"
+    },
+    "formal/lean/findings/2026-11-15-claude-permission-prompt-tool-stdio.md": {
+      "upstream": "f13495f645b0e62b9e5ed9f030ff06104324f69c4452be5fe8b6265ea41abdd5"
+    },
+    "formal/lean/findings/2026-11-17-codex-foreign-mcp-diagnostic-redaction.md": {
+      "upstream": "cfb02dac97279483c58ff4fc5e9f55878d7641a962451a18b3640f5911cf8386"
+    },
+    "formal/lean/findings/2026-11-18-windows-replace-file-drops-inherited-target-dacl.md": {
+      "upstream": "255903830d69cfe4829e466b45f4aa58570ab930746e8cbfcab2decd288edded"
+    },
+    "formal/lean/findings/2026-11-19-pr1282-expedition-review.md": {
+      "upstream": "a8a5f22fa14f31f061acc8b254d3fe80ee3eb67cd0738fc48c9821bda4b007bc"
+    },
+    "formal/lean/findings/2026-11-27-durable-tasks-full-scan-polling.md": {
+      "upstream": "3fa37a90f543d2c0594fab6cdab2694607c19267f76c92a72a62eccc3f3da1a8"
+    },
+    "formal/lean/findings/2026-11-30-durable-tasks-scan-coalescing.md": {
+      "upstream": "4b702029709a3bdf0e58cc86a67cfe21012c57074c3fc2eeee4c920e717e9eca"
+    },
+    "formal/lean/findings/canvas-run-attach-grace-submit-and-backoff.md": {
+      "upstream": "6e1641426be1d30f2b82c220c969ed456e2363455f5f9d69a1243a6ca4fc6adb"
+    },
+    "formal/lean/findings/durabletasks-completing-abort.md": {
+      "upstream": "1c4a9bcbf7f2c36a07e6e590acaf0bf58bfdd6f75a483c0afe3cbbf72fe26744"
+    },
+    "formal/lean/findings/durabletasks-completing-child-toctou.md": {
+      "upstream": "710657e8568bedc9e932562942f9a27dd36a5834cae68c6f82678328cfb1f473"
+    },
+    "formal/lean/findings/durabletasks-lease-acquired-error-channel.md": {
+      "upstream": "1c70d6edecc3905c4000b03397186d7145ec32163f50b7891208f5632a172a90"
+    },
+    "formal/lean/findings/durabletasks-requestid-join-injection.md": {
+      "upstream": "7b3691e61123e5bb2c80cde5755fb1475546f41bfd9fc69e7e65f7ee6b02795f"
+    },
+    "formal/lean/findings/durabletasks-unload-lease-order.md": {
+      "upstream": "8f4c231eb78fd96b0553acfec8b9f1bb98c23766d2d14490598caf081f0df4ee"
+    },
+    "formal/lean/findings/evolution-egress-cross-origin-header-leak.md": {
+      "upstream": "87765b4c4e59a3071f59ce02291db6f8e64dc35b698e2e1e1d59d7f0608e9705"
+    },
+    "formal/lean/findings/issue-963-umask-fixture-and-retirement-gate-hint.md": {
+      "upstream": "9dc3cf8bc0dd20592a07b4f6cd68613ab42a757b5c98293d132e987444948055"
+    },
+    "formal/lean/findings/issue-997-plugin-private-directories-under-umask.md": {
+      "upstream": "12525afad1248227028630033068e8b75238e5a6a3124e02775f7ef45330f793"
+    },
+    "formal/lean/findings/localstorage-dir-move-restore-skip.md": {
+      "upstream": "265f95a1cc92fa2e3d287f28fa459499b563803b714debf50124f96669eb2ac0"
+    },
+    "formal/lean/findings/localstorage-posix-rollback-exchange.md": {
+      "upstream": "a1775b2105bc51fe29ff693bbdef0e4ee31c009fa2684a6fd64a52446581f1c1"
+    },
+    "formal/lean/findings/media-library-extension-deployment-metadata.md": {
+      "upstream": "1ef3e47d49502fff5472ca7ce8d2820b7db16118767f3e0c22c45a51211401bf"
+    },
+    "formal/lean/findings/mediagen-sleepuntil-checkpoint-discard.md": {
+      "upstream": "7d041e1dec486fd610c31a4846aef6b155535c2d25297a04daa439943ec203e3"
+    },
+    "formal/lean/findings/meeting-reopen-stale-minutes-and-writer-lineage.md": {
+      "upstream": "a440a1097fa40b29d9f85537ccccaa222e7bf397c282014d5d73613649acbab4"
+    },
+    "formal/lean/findings/novel-agent-authority-cancel-and-stale-context.md": {
+      "upstream": "13f1f48aa637e2eb9f3e4c93d703ef16db38bff462ee1bdd455c789d5cc5ba7f"
+    },
+    "formal/lean/findings/novel-archive-schema.md": {
+      "upstream": "d3a327bdee307fb94e22543d626e90a706b9555c5e5929d824ce52fd697c0d6f"
+    },
+    "formal/lean/findings/novel-batch-chapter-continuity.md": {
+      "upstream": "0a4d6627b19d6ce8f6ac2c359279db4de556228e0c80340e45b4d5e3fe50bbc8"
+    },
+    "formal/lean/findings/novel-batch-direction-gate-unwired.md": {
+      "upstream": "65f224e33d9ff9410c021d57ebd4e29e9e8b452501e3cd2cc10e7e164b35c0c8"
+    },
+    "formal/lean/findings/novel-batch-init-completion-fence.md": {
+      "upstream": "6a3e8089eaaf5ee3c01cbf71f85b844b83b67880568b25973682fd290d1fb6dc"
+    },
+    "formal/lean/findings/novel-batch-write-without-state-fence.md": {
+      "upstream": "2a13dee82f5b5c20c4d6bc33bd349972432f516f71aa87dd163ac5d92e39adb5"
+    },
+    "formal/lean/findings/novel-changeset-supersede-conflict.md": {
+      "upstream": "b12276de5d17ccaa2d4e1ea97de4b9510b415a4e6daf5ff84977dab99eb5cb09"
+    },
+    "formal/lean/findings/novel-context-baseline-boundary-and-recovery.md": {
+      "upstream": "f635313bdc17a2ae94bec963b7c1c83ab5c340eb75ac1bddd97701a22efa5ed7"
+    },
+    "formal/lean/findings/novel-context-excerpt-and-coverage-bypass.md": {
+      "upstream": "a12d6a9f3fa68e58ae691ef77d89a44dda37ca60cf03ae1e0e925c5449e006c6"
+    },
+    "formal/lean/findings/novel-contract-document-readable-render.md": {
+      "upstream": "4e75924f8c55c3c7305379aadd7d340293a0b2656c0a3d9ea16c7f57e922fb7c"
+    },
+    "formal/lean/findings/novel-direction-core-promise-and-seed-chapters.md": {
+      "upstream": "29f0ef816b1ffc134858e8bad1e04007e124b4e06ab5cede43bf957c986a9099"
+    },
+    "formal/lean/findings/novel-direction-mix-seed-protagonist.md": {
+      "upstream": "68853d4cfbda0cf466b9cf87467ee923863195d43ca50203359f3e840c2d4757"
+    },
+    "formal/lean/findings/novel-exclusion-negation-false-positive.md": {
+      "upstream": "f6d54ba82e318045a03dee42f54a532f7d471e97fda0c00366af6effcf04902a"
+    },
+    "formal/lean/findings/novel-exclusion-parallel-negation-tail.md": {
+      "upstream": "fb3c45179b9917abb192e4d409a8e1f2b1f35e31880e51c196177e3d411630bb"
+    },
+    "formal/lean/findings/novel-export-atomic-publish-and-audit.md": {
+      "upstream": "5eb289b14cc41023f24020b93142dea24a2ea4df7d22eeb871fc34f042803e5e"
+    },
+    "formal/lean/findings/novel-export-audit-duplicate-warnings.md": {
+      "upstream": "3f0c6e873def004341389e64811544bb0fbc46291c531dda51bfc9a53850712a"
+    },
+    "formal/lean/findings/novel-export-chapter-heading-duplication.md": {
+      "upstream": "3a2a651bb9ddee8108d035a5827bd0a904dd3f2d58d1e9db9282cd2dd772abfb"
+    },
+    "formal/lean/findings/novel-export-markdown-toc.md": {
+      "upstream": "bc64d1761aff46cd249bb45f856c90032c688901fc6f1ffd143923d29264c2a4"
+    },
+    "formal/lean/findings/novel-impact-item-stale-overwrite.md": {
+      "upstream": "a05e53152013ff388ba37f9cb859f7fe71041c0ba9cb9b8ead40774a11173f82"
+    },
+    "formal/lean/findings/novel-inflight-replay-double-call.md": {
+      "upstream": "738b9181c7082d0a1c2dbaf6db32492e960b89b3eb78c71d2e5fc5a3c7654811"
+    },
+    "formal/lean/findings/novel-ledger-verification-reachability.md": {
+      "upstream": "80e7a0715b69db296b0374eaf4df3c9c8a6d2d8866ef7c879df4d26dc606fbfc"
+    },
+    "formal/lean/findings/novel-live-model-output-shapes.md": {
+      "upstream": "07cd0f3ba47b016a54bf3adcbff0f2dd454a3adae7eb815f059891fd9fa833ed"
+    },
+    "formal/lean/findings/novel-outcome-resolution-transaction.md": {
+      "upstream": "1ed64fba24403474f58de3903f47ff13cf5551bcdea570e962eda358a32c65d4"
+    },
+    "formal/lean/findings/novel-projection-recovery-and-target.md": {
+      "upstream": "a202026ab7378cb6f1864f3de1bcf53ee650f6ad658d31a63ecfc83e4e3843f3"
+    },
+    "formal/lean/findings/novel-review-apply-auto-pass-clears-ledger.md": {
+      "upstream": "3fac1a3b5353aa620f5d7723561126b37536aa64a05103886dea63b91f795d56"
+    },
+    "formal/lean/findings/novel-review-baseline-evidence-rejected.md": {
+      "upstream": "244e77efa30de08548da07e95d94f854dd7d7fc72f0ae80fa2710eca39bfd297"
+    },
+    "formal/lean/findings/novel-review-in-chapter-continuity-gaps.md": {
+      "upstream": "ec7f2b9d1a396b2c5bfaff44a0a913716abcee440807aefc9618611cba0f56c0"
+    },
+    "formal/lean/findings/novel-review-intake-and-ledger-atomicity.md": {
+      "upstream": "7499585c2917fb6b594e33caf5ce59ead36912b8a41809f1a10341511febca08"
+    },
+    "formal/lean/findings/novel-review-quote-location.md": {
+      "upstream": "fd173d3316cf90d323b13f55c047932df4d083ed91646b161550fab80c978de0"
+    },
+    "formal/lean/findings/novel-review-style-findings.md": {
+      "upstream": "ce8101a4cb4258add69e8a40ce42696d992a02b9920f341d0afc419cacfa46f7"
+    },
+    "formal/lean/findings/novel-revise-without-findings.md": {
+      "upstream": "2cfc14270b4523e471600a5cdf47bf7cba6c93abe5f3b8633e07d67db7f3f150"
+    },
+    "formal/lean/findings/novel-source-and-coverage-drift.md": {
+      "upstream": "a233a978b96fe2913fe1fef2c2c6045d8584d36f2d26e2064bc78f4412ad1765"
+    },
+    "formal/lean/findings/novel-state-action-atomicity.md": {
+      "upstream": "7b82686ec24c130054ee5f2fd4d951009f561ec14989d66da8c2348f79ce9c1c"
+    },
+    "formal/lean/findings/novel-verification-empty-evidence-clears-ledger.md": {
+      "upstream": "a19bfec7510b0b0e1df0f315dcc6644394e91002563673091aebd4425ae82315"
+    },
+    "formal/lean/findings/novel-writing-mode-c2-defects.md": {
+      "upstream": "dde39d4eecb161e467a6bccbf36a9a5a0fe22f660793aac90c44dae2bbf8eb5f"
+    },
+    "formal/lean/findings/packages-digit-pkgid.md": {
+      "upstream": "1e0c1b3dd73f4ef8e828a359897539014681bad8ccaaa89a5f6dbab76c636516"
+    },
+    "formal/lean/findings/packages-range-prerelease.md": {
+      "upstream": "83fecb37c22228c1bc3012739e3464d570bb4540f3527e9d861b29f5d1432421"
+    },
+    "formal/lean/findings/subprocess-login-probe-zombie-and-late-terminate.md": {
+      "upstream": "1f59e1a3a86aff0fea673cfe0a8b4d2ccf07ac0155b71901608b2f91755df143"
+    },
+    "formal/lean/findings/subprocess-terminate-drops-drained-tail.md": {
+      "upstream": "3d9d7a5797606f655008aa971b8db6e34861dd3cb6f762023935ae269fbc71b7"
+    },
+    "formal/lean/findings/windows-long-path-extended-prefix.md": {
+      "upstream": "2304551d11e73615b18eb72f90763635f01c26017962caaf2429592a2b9ac687"
+    },
+    "formal/lean/lakefile.toml": {
+      "upstream": "15248125ce727fb02dd309b65910c31677be1500c656de4bac72dfd20bbdf564",
+      "reason": "只构建 LongeFormal 库；旧仓的 CheckAxioms 库与 longe-differential 可执行文件依赖未迁入的模型，公理审计改由 build/reuse-model.py 在临时副本里用 XP 门禁完成",
+      "local": "52f083ea768091be1a4eb8530ad37790cc42698c95df5448d6ac3224d12d3ef9"
+    },
+    "formal/lean/lean-toolchain": {
+      "upstream": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"
+    },
+    "src/Longe.Core.Contracts/AgentDefaultModel.cs": {
+      "upstream": "4c43bbdcb28a0adc832c999cf9ee0da4ab12eff96915a770c29b0abaa7d332bc"
+    },
+    "src/Longe.Core.Contracts/AgentDelivery.cs": {
+      "upstream": "69f3f430e690c12a894ac45fae04998d7a577ff7d695dc16ce6ae554eff4b1bc"
+    },
+    "src/Longe.Core.Contracts/AgentLifecycleEvents.cs": {
+      "upstream": "2844c64de2627e44c194bb954c54ab723ffff40f094e206fec58c61d8b9b3bd8"
+    },
+    "src/Longe.Core.Contracts/AgentOperationInitiator.cs": {
+      "upstream": "c010327618dbcdac2bf3bbf16a5781b5860f84791f174e82f72c85348eae9c9b"
+    },
+    "src/Longe.Core.Contracts/AgentOwnerToken.cs": {
+      "upstream": "2ab34b696b7a6344c54b42e9897ce331d5bf14a50648cab588f12ea3e65be953"
+    },
+    "src/Longe.Core.Contracts/AgentPipelineScope.cs": {
+      "upstream": "b5691805e674a495834a476cbc171141a812087cd472a2823fa4a2f1da27a4a2"
+    },
+    "src/Longe.Core.Contracts/AgentPublicationFence.cs": {
+      "upstream": "6f44d5505a60717b83504723423bf51267795ddc0b66f6c671c4b96f805e181e"
+    },
+    "src/Longe.Core.Contracts/AgentTypes.cs": {
+      "upstream": "1aca3ad10cb32cf918130fdc9251b0e03a71abc79f812da30cbc8df689dcc392"
+    },
+    "src/Longe.Core.Contracts/AmbientSession.cs": {
+      "upstream": "47a74a16231f5eae5edd4f3e721a4d9af15802c743ede19d81b0d25d81bd9bd0"
+    },
+    "src/Longe.Core.Contracts/AssemblyInfo.cs": {
+      "upstream": "d470d0d7ca126ef1b197c105d1206e9cd16e6ab11b34ffd7dc9bc790a1e18a2f"
+    },
+    "src/Longe.Core.Contracts/AssistantChunkEvents.cs": {
+      "upstream": "0722d8e8eeb74fcf519e8e09379e2e4e44c295f69eec0a9a012ac66396afa4fd"
+    },
+    "src/Longe.Core.Contracts/AssistantMessageEvents.cs": {
+      "upstream": "d283ba16ba45e052d324ed9e58964aec0a970f325dc143f20612f380b8f66774"
+    },
+    "src/Longe.Core.Contracts/CommonErrorCodes.cs": {
+      "upstream": "93316df0dd6521bda336e2919c993b3d640748552350c5b601c81aa6cc41fcfd"
+    },
+    "src/Longe.Core.Contracts/CoreEvents.cs": {
+      "upstream": "45948333c05659f98389c12b729403edd5c7ac4fdc06ae350888c6cc2ba50041"
+    },
+    "src/Longe.Core.Contracts/CoreJsonContext.cs": {
+      "upstream": "7fc0055e209e18fd0c744802b8d714788d78adf9ff13035ea9ffda334c0c8d94"
+    },
+    "src/Longe.Core.Contracts/DeveloperMessageEvents.cs": {
+      "upstream": "85416517c60d65bf4342a9325c93ccd13f1b3d1585cc3c42b1efa3336fece9a9"
+    },
+    "src/Longe.Core.Contracts/EndSeedEventData.cs": {
+      "upstream": "822420b9d42eb6f7414baf8c3ac630d61f4c17d02b299027a4d6a81b7888ad0f"
+    },
+    "src/Longe.Core.Contracts/HostContractVersions.cs": {
+      "upstream": "ba508b9c0367cb305be6b6a08e9ffdc4d398fa3f8e90bd5c6dbff32d78ca18a2"
+    },
+    "src/Longe.Core.Contracts/IAgent.cs": {
+      "upstream": "90cde1741cadd2ad6320c0291f42a44c5bba1011a88eb499c4012d297b6750fd"
+    },
+    "src/Longe.Core.Contracts/IAgentRegistry.cs": {
+      "upstream": "67e97b2ddb1f3a67cb89925601151a2c36a15fc2f0eac6e0ca9d5b8cf93ce880"
+    },
+    "src/Longe.Core.Contracts/IApprovalService.cs": {
+      "upstream": "21d675d14d53c0eb7d1ba09ec8b6029107583efa3573c0ced7e32da9669f34a2"
+    },
+    "src/Longe.Core.Contracts/IInbox.cs": {
+      "upstream": "8cb79b763c62d8cbca10f95ac817b0dd92c5946aff60ce19fd7ec81e46893322"
+    },
+    "src/Longe.Core.Contracts/IPackageDirectoryLocator.cs": {
+      "upstream": "2c186f3baf47d2ff52b44d44894828d578cf914be22d6a1fa8495f307ddfbbfc"
+    },
+    "src/Longe.Core.Contracts/ISession.cs": {
+      "upstream": "bf73e87c7db42835a88334bc77c3b1ba1c6fe04ea638fc740eb6de617ab0e556"
+    },
+    "src/Longe.Core.Contracts/ISessionCommitBarrier.cs": {
+      "upstream": "1a2c7f238dc9342e2c5e16b9bcfb86dfd34f8b5898b90b62ba72a0093a09ecf0"
+    },
+    "src/Longe.Core.Contracts/ISessionEventInspector.cs": {
+      "upstream": "e766fa1e20a16d5a2b6abbcb01c499d4cdba6a89b79a0b969bad06c95c6ce7ce"
+    },
+    "src/Longe.Core.Contracts/ISessionFactory.cs": {
+      "upstream": "4758a4322819b192e0cde2a5559899fca419ffd32169d27967a6a8e928221365"
+    },
+    "src/Longe.Core.Contracts/ISystemPromptProvider.cs": {
+      "upstream": "c1e91bf1487e15f41cbd8238abaf107b8c9cda61bd18564ec48f248d419d81c3"
+    },
+    "src/Longe.Core.Contracts/IToolRegistry.cs": {
+      "upstream": "b77df410f842d1eb40a50d570fe323db0160b6c1fbe8d437146252d575b733b2"
+    },
+    "src/Longe.Core.Contracts/IWorkingDirectoryAccessGate.cs": {
+      "upstream": "c3a9e314fed056cdda61b4f6613fc07904dba9e1e3ee1bea5b5e6e022dfe926a"
+    },
+    "src/Longe.Core.Contracts/IWorkingDirectoryService.cs": {
+      "upstream": "49ee2ed60350ce782556631c786523f9a94d6b7a3e765bef09d5373797cf4a6a"
+    },
+    "src/Longe.Core.Contracts/IanaTimeZone.cs": {
+      "upstream": "79492f7fc3704b3b6939e65754f93db3d3b683114e302ae4dab6ff8cb758c71e"
+    },
+    "src/Longe.Core.Contracts/ImageDimensions.cs": {
+      "upstream": "b5473185b13c97bb789a3e28a57bf7a9023b243e30f007850794096946a5545c"
+    },
+    "src/Longe.Core.Contracts/ImageOffloadEvents.cs": {
+      "upstream": "f0172108a2a91cb433e596f657c9fa2cfaad00c21df17575f4b65a1165dec9ef"
+    },
+    "src/Longe.Core.Contracts/InboxAdmission.cs": {
+      "upstream": "5147427acc7185951d45e39ed932289089406201882a9feaab01a9fd744ec096"
+    },
+    "src/Longe.Core.Contracts/InboxEvents.cs": {
+      "upstream": "4bec467d7cc11f8c36362e169e3aef379523dcf02501dc55f2a10adef26f7fe1"
+    },
+    "src/Longe.Core.Contracts/InboxMessageProvenance.cs": {
+      "upstream": "969e4d78b2861823febf8f9d704a9ca2af42c25e1a1b3a4180f183b05f81691b"
+    },
+    "src/Longe.Core.Contracts/InboxMessageSource.cs": {
+      "upstream": "074560d2defc08d79113206da2a0fb67c0e3395d99e77fb8942ca6174c7d67ff"
+    },
+    "src/Longe.Core.Contracts/KnownSessionEvent.cs": {
+      "upstream": "0e6f42e4c0ab4bbb0144fb32b6e8329fd1138bbf94b783f3e822bdb0dc2cea89"
+    },
+    "src/Longe.Core.Contracts/Longe.Core.Contracts.csproj": {
+      "upstream": "5f3c65511f6a9d84210753132935d9d11da5691b1a6e1a6c164a5c0499665e91"
+    },
+    "src/Longe.Core.Contracts/MessageAttachment.cs": {
+      "upstream": "e34a85d064bc4173e545fd4cfa29f0be4cfc632bead339d54e765c90205c7126"
+    },
+    "src/Longe.Core.Contracts/MessageFileAttachment.cs": {
+      "upstream": "beb45c3df840c752fcae477992744066409806d0c3d0f7fcc29e5cd48e98d7f2"
+    },
+    "src/Longe.Core.Contracts/ModelFacingJson.cs": {
+      "upstream": "a51be3d876527db362b8032c10f7230533042114d954f62ba09944f7fa9766af"
+    },
+    "src/Longe.Core.Contracts/ModelSelectionEvents.cs": {
+      "upstream": "c69bb55f1565f0b90f8a909a54cbad99287ea6205f7f0099ac4da8f76a22a062"
+    },
+    "src/Longe.Core.Contracts/PackageAdmissionCodes.cs": {
+      "upstream": "9756ef256e0b33d162cc3f5ab52e0b7eefef00fa5b281059b1d22f8fc476cfcd"
+    },
+    "src/Longe.Core.Contracts/PromptAssembly.cs": {
+      "upstream": "526d69e34b403f01232e220bd350cdbf32dfb560403b234eaac47e769cf9acd3"
+    },
+    "src/Longe.Core.Contracts/PromptSectionOrders.cs": {
+      "upstream": "aae564ec6171613f4f9829ae634cf2e8d39e9e841397957e8eae9a845415fdbb"
+    },
+    "src/Longe.Core.Contracts/PtcToolPresentationPolicies.cs": {
+      "upstream": "b585b63b72111cffb7288bc9791752e7291986a431e1c08d7d158f3e188eff41"
+    },
+    "src/Longe.Core.Contracts/RasterMedia.cs": {
+      "upstream": "16fa66a12ab0a70aa8129d46043c6d30e84145e3a84dee76980a743aff7662de"
+    },
+    "src/Longe.Core.Contracts/RemoteFailures.cs": {
+      "upstream": "a89fbfcb126ee031c76d18937bffee93e4e57bbe291967d1bc7fe4b941f7fcbb"
+    },
+    "src/Longe.Core.Contracts/RequestFailedEventData.cs": {
+      "upstream": "1dac308a31d2ef1e05631428c04cd229897ee88ea81bb44ba08e9863e07b022b"
+    },
+    "src/Longe.Core.Contracts/RequestHeaderSnapshot.cs": {
+      "upstream": "66f806fd389d4f491acfbf17795c88ed69e520c79ec868c835d94cd1dbb2f9e9"
+    },
+    "src/Longe.Core.Contracts/RequestRouteProjectionState.cs": {
+      "upstream": "0f5eb1a407b810503167f4307f61d1580fd4d05be92a8bd453ce380341e9dc55"
+    },
+    "src/Longe.Core.Contracts/RequestStartEventData.cs": {
+      "upstream": "e8b10fd5d3fe2e4c419f0c373e3c5724ebbeb19c0770658ccfe11b43884f03a3"
+    },
+    "src/Longe.Core.Contracts/SemVer.cs": {
+      "upstream": "ee179d416abb21e5d1217db156b48f4daea805c2eb590dada6755307ee594c4f"
+    },
+    "src/Longe.Core.Contracts/SessionActivity.cs": {
+      "upstream": "cde05872cd13710496d7317dc6b7841de8f683258723a9cb677cd648b4a295f5"
+    },
+    "src/Longe.Core.Contracts/SessionEvent.cs": {
+      "upstream": "7ebb08768c992033b9b7cf9a36b465b8604ab00c1509e4b8d50c8fae8c08cff4"
+    },
+    "src/Longe.Core.Contracts/SessionEventCatalog.cs": {
+      "upstream": "10a6fff167fac025e0fff9f3052e1654c6783e2f863df373c4ac11561d8aae58"
+    },
+    "src/Longe.Core.Contracts/SessionEventHistoryPage.cs": {
+      "upstream": "70f71cf9323534c9be6a1fb3283ab7de699deeea1a143000f1cffbe189bf4e0f"
+    },
+    "src/Longe.Core.Contracts/SessionEventInput.cs": {
+      "upstream": "fdce8c292731355bf5123735ced4f97b92ef409ccc18e3ce8168320efd56481e"
+    },
+    "src/Longe.Core.Contracts/SessionEventType.cs": {
+      "upstream": "925c2d24c9c3bf2bb613dbfbd9ee295f9dc07680d86699875617ad203d5e9feb"
+    },
+    "src/Longe.Core.Contracts/SessionEventTypes.cs": {
+      "upstream": "3e28fe7e253fcb119b3c44063d1af2c387995307fe7132c557444f5cc8269d4b"
+    },
+    "src/Longe.Core.Contracts/SessionFileReferences.cs": {
+      "upstream": "0f6395f1fd40de543911d8298257d189e5dee84f94ea67da0d9ed1a333be9137"
+    },
+    "src/Longe.Core.Contracts/SessionHeader.cs": {
+      "upstream": "4b548c7fcc9299006d54f5a84aa5f50e0983423e3addc1e92e4679d326f97200"
+    },
+    "src/Longe.Core.Contracts/SessionId.cs": {
+      "upstream": "a2499e1f09f8c014d2618f7a85d4fb9830625edf7d8bf670194e7014695e95f9"
+    },
+    "src/Longe.Core.Contracts/SessionImageReferences.cs": {
+      "upstream": "b0608f02530dbdb6d05f22a5c32545554d7fb149b0b4d2987d45f973fef58c44"
+    },
+    "src/Longe.Core.Contracts/SessionLog/ToolCallPairing.cs": {
+      "upstream": "e9463c6b0f93b9db29bc57fafd7e6322635a03b4cfaf028d1690dc581002256a"
+    },
+    "src/Longe.Core.Contracts/SessionLogOffset.cs": {
+      "upstream": "448cff2e15d0272ebad2fda1591ffea73102235b849fa12dd94dcf1edc5cb65a"
+    },
+    "src/Longe.Core.Contracts/SessionMessageProjection.cs": {
+      "upstream": "9d8fdf98149d3ddb2dc3d4bc444aff7d7ba087991063e207409514aeb43ec493"
+    },
+    "src/Longe.Core.Contracts/SessionPositionJson.cs": {
+      "upstream": "41d742b7e0bc5cfe28bdc07a2c91c8a3d55e12ec76d31eb8596c31c52df99a92"
+    },
+    "src/Longe.Core.Contracts/SessionProjections.cs": {
+      "upstream": "e37f45fd750f12519f010d9daaec4ceaa7718775c68e200c91e3074986821014"
+    },
+    "src/Longe.Core.Contracts/SessionPublicationGate.cs": {
+      "upstream": "7dfc9c201a884c8faf6989372818ebbf2e5a9383913a97c92bd8b8f4d083caea"
+    },
+    "src/Longe.Core.Contracts/SessionSeq.cs": {
+      "upstream": "76d5168736d0dd3698cc6d3e52baee97324636b4ca6c69affef4d83329958bcc"
+    },
+    "src/Longe.Core.Contracts/SessionSeqCursor.cs": {
+      "upstream": "811f2e814b76e5217b7c7768f783cfb08b7abf7ba7024dd824d0a454db58570a"
+    },
+    "src/Longe.Core.Contracts/SessionSubagentOrigin.cs": {
+      "upstream": "6857aa4809b3947817a5f41e386e7af1402ce9a65fce4984586e6b7a65f71218"
+    },
+    "src/Longe.Core.Contracts/SessionSurfaceFold.cs": {
+      "upstream": "d11d32bfda57b634a6bb3a0d92214d3c721ec46824539460564ed285004f3bdb"
+    },
+    "src/Longe.Core.Contracts/SurrogateSafeClip.cs": {
+      "upstream": "7b20cb17407b74c45a7504800325ef3f944328d5ecabc7664ee39d1ee34c57ad"
+    },
+    "src/Longe.Core.Contracts/SystemMessageEvents.cs": {
+      "upstream": "66facde3ec5e12f8915e6cc2ea6efdca536b8ebddf61b014e1ca3e685e3fc87d"
+    },
+    "src/Longe.Core.Contracts/ToolActivationContracts.cs": {
+      "upstream": "a9021b9e61072b274cccf96faeb54ec2208bf54bbe2a1a8047192b23e975f4ae"
+    },
+    "src/Longe.Core.Contracts/ToolCallRecovery.cs": {
+      "upstream": "5923a2cfd49103648453ff8db63d35c7aeab90af3a89ca1937c0273631a70b40"
+    },
+    "src/Longe.Core.Contracts/ToolCatalogLeaseContracts.cs": {
+      "upstream": "775e96bc31eedfd4701d437e32589317368ea3449c3e4ca90472ef836d9ab55d"
+    },
+    "src/Longe.Core.Contracts/ToolContentResult.cs": {
+      "upstream": "145b629ab8c2a4beb31457e1fe719c35b51db57b2a265702b985c8eb89a8e8e3"
+    },
+    "src/Longe.Core.Contracts/ToolErrorContracts.cs": {
+      "upstream": "9b6eefbab8d4e26c8253ce49aff1e2d8833e9a96d91e6679bc8839211ac37fe9"
+    },
+    "src/Longe.Core.Contracts/ToolExecutionContracts.cs": {
+      "upstream": "ecc1bfc8b0bd690bc4be1f7bda06810f1fee19df4e3b0e45bcef783449268458"
+    },
+    "src/Longe.Core.Contracts/ToolHistory.cs": {
+      "upstream": "eede554251b416c7de31e01d8fd89052daaf369843bd6e9a5c40755a6970cda5"
+    },
+    "src/Longe.Core.Contracts/ToolImplementationIdentity.cs": {
+      "upstream": "e562f7273b79d91ef67707cdd43a013745bbb5aaee55ecf2c8bd5a6e258ea068"
+    },
+    "src/Longe.Core.Contracts/ToolInvocationContextKeys.cs": {
+      "upstream": "5fdc39381ccb79ead530bb202c6ab1e235898529fa8f7d903794e47125c461eb"
+    },
+    "src/Longe.Core.Contracts/ToolInvocationEvidence.cs": {
+      "upstream": "b3004b3abdfa140db77bee28c68c9923d990bd5df7a783c485df8c89bbe21a07"
+    },
+    "src/Longe.Core.Contracts/ToolInvocationEvidences.cs": {
+      "upstream": "a94457340aaf64984c0d80fd691972c119ef924a7233563601530c9972d8cd7a"
+    },
+    "src/Longe.Core.Contracts/ToolInvocationFailureEvidence.cs": {
+      "upstream": "78d545c00b61accaf7f95b2cec48accd667f89e53e2105dc291aee679fd22646"
+    },
+    "src/Longe.Core.Contracts/ToolPresentationContracts.cs": {
+      "upstream": "b9fd1d2d636edbb0ec383f97ea34925aeedf67ef530f08ddef3b0f872ce6943e"
+    },
+    "src/Longe.Core.Contracts/ToolUpdateContents.cs": {
+      "upstream": "73e9222dacd2f6523545146ef180a5872495c827e1de81cf17a9544d5dcd4777"
+    },
+    "src/Longe.Core.Contracts/TurnBoundaryProjectionState.cs": {
+      "upstream": "3f516943362e26d580035c8111d27bff5cb62f06768eca784186a59d7af1241a"
+    },
+    "src/Longe.Core.Contracts/UserMessageEvents.cs": {
+      "upstream": "eda5cbb4120142774a5dfea02b3535a594a8e1203b018adafa0da20096bf7ab3"
+    },
+    "src/Longe.Core.Contracts/UserMessageIdentity.cs": {
+      "upstream": "956c278dd7a786e228a9964ce9d282839bd9013bd9655c6ba28c6f3a07115ff7"
+    },
+    "src/Longe.Core.Contracts/Utf16Json.cs": {
+      "upstream": "bdf7fc88d02a8b3036182b549edbc09052160165ef9c2b96ee40b99eeba60ec2"
+    },
+    "src/Longe.Core.Contracts/Utf16JsonCodec.cs": {
+      "upstream": "c3d34bcb731e331058463f1807a8548f80726eed820a5712a40309eeba5a752c"
+    },
+    "src/Longe.Core.Contracts/Utf16JsonString.cs": {
+      "upstream": "d073cdb3fcf8503b614f3bfa12936b89fa426278cb4ce6494617e3a25eb3c299"
+    },
+    "src/Longe.Core.Session/InMemorySession.cs": {
+      "upstream": "79ae1539661a8df2b72d9493fff26836f5a71397161a0018e9edd90eb470f923"
+    },
+    "src/Longe.Core.Session/InMemorySessionFactory.cs": {
+      "upstream": "4b519f9fd9fc93592043118b22cf96fbc14606ec2edbdc8633a4d41e142fb2a6"
+    },
+    "src/Longe.Core.Session/InMemorySessionPlugin.cs": {
+      "upstream": "efb9bb5925c2a3d77b48bfb2e366dc754e1ceaa8999d8b0cf3baba60fe51cf07"
+    },
+    "src/Longe.Core.Session/Longe.Core.Session.csproj": {
+      "upstream": "00b682549f376b38de3f8570b22ac19dd260455c1fe7a1254f4ecb55a035d7af"
+    },
+    "src/Longe.Core.Session/SessionConfig.cs": {
+      "upstream": "290cda3613c17441fc321484e7d9a0b3e4a70f64e3096793f93af03a6096b0cf"
+    },
+    "src/Longe.Core.Session/SessionEnclosure.cs": {
+      "upstream": "797a3d6d4c2d2c027590ecccaeb9d9c8ac0891eefcda450f5d932bd441855eda"
+    },
+    "src/Longe.Core.Session/SessionEventLog.cs": {
+      "upstream": "a67fd92c876fa3440fb0d2585ac3b9977a670797ba3ef7cb8368f93f87cc2422"
+    },
+    "src/Longe.DurableTasks/DurableTaskErrors.cs": {
+      "upstream": "3bbd88f984b3c867ef6b4cce4f2ff7fbc8fc2f6bfb76141d96a6c7fe2958615a"
+    },
+    "src/Longe.DurableTasks/DurableTaskRecord.cs": {
+      "upstream": "babf6ed6b8b86122f9186c71f377848ae5521e80ee50e38b5831204bad1a46a4"
+    },
+    "src/Longe.DurableTasks/DurableTaskStates.cs": {
+      "upstream": "f09f1bbc8f43ef08a59c10e697a4b9eb41e884f2519b35a1dbfa8160157d50ad"
+    },
+    "src/Longe.DurableTasks/IDurableTaskContext.cs": {
+      "upstream": "364bf22bf519b43e9fe115e4b8cb28e95371196504bb33fa8e0a5163051ec20d"
+    },
+    "src/Longe.DurableTasks/IDurableTaskDefinition.cs": {
+      "upstream": "db40a29965a597d97473c139c15ea71f53967e8efc73a258ef67406daab3c31e"
+    },
+    "src/Longe.DurableTasks/IDurableTasks.cs": {
+      "upstream": "eba4bb11be8707d81407af905f9d781734c187cbf6ec11519c532ae8f3167f0b"
+    },
+    "src/Longe.DurableTasks/ISessionDurableAdmission.cs": {
+      "upstream": "6ff88a2d136800726a00d6c378d55240167a4acf360dffac9e0f5162ab5b391d"
+    },
+    "src/Longe.DurableTasks/Longe.DurableTasks.csproj": {
+      "upstream": "0529a1c9510ca72c76ef40d81b5bee2d0f52778fdd26c905174cf2ebd59d5d48"
+    },
+    "src/Longe.Evolution/CapabilityTypes.cs": {
+      "upstream": "018d88ac68e68665fb11ff290ee710c5f4559f140f27b7165d302817570eb3c8"
+    },
+    "src/Longe.Evolution/Longe.Evolution.csproj": {
+      "upstream": "bd701b0949f1dd51acffe527441642ccd52bdc3fa0b3e1c4e502bdac651d6623"
+    },
+    "src/Longe.Expedition.Definitions/ExpeditionModels.cs": {
+      "upstream": "5689a0f115b2b0fb85deaea1d6681d04ecc998efd2d91eeab56aa4755253ea5e"
+    },
+    "src/Longe.Expedition.Definitions/ExpeditionRemoteParameters.cs": {
+      "upstream": "c95ea2c46f435c5a35bb684919c486f36715b2eaf7015ea5eb718405b7f4d883"
+    },
+    "src/Longe.Expedition.Definitions/ExpeditionSensorModels.cs": {
+      "upstream": "cc8f27476c4cd28cb2a15db351800a2c4044959ccadb23437925465230be7046"
+    },
+    "src/Longe.Expedition.Definitions/IExpeditionExtensionSources.cs": {
+      "upstream": "d2875b8a3b63d1f6a178e308a39212121ce52850727f786196f3b7856e451f1b"
+    },
+    "src/Longe.Expedition.Definitions/IExpeditionLogbook.cs": {
+      "upstream": "797ef9f02733dda310eea401f4ec607289de3c407e40e5326490a24a0d1b04ce"
+    },
+    "src/Longe.Expedition.Definitions/IExpeditionSensors.cs": {
+      "upstream": "028ca778f7a5b8955b9403dbeb2460193d3bf7d1d920a5340d5127fe1650c62d"
+    },
+    "src/Longe.Expedition.Definitions/Longe.Expedition.Definitions.csproj": {
+      "upstream": "f56751c973cb9285f487f8fe762bf3cabae8dd15ad16c75f18b9ad257a9eb4b1"
+    },
+    "src/Longe.Expedition.Logbook/BlueprintValidator.cs": {
+      "upstream": "f2854eaa47c5b3309836c7cbd5d60d8f4542fb5aa0d077d2afa7ab9f7fe34a47"
+    },
+    "src/Longe.Expedition.Logbook/BuiltinTemplateCatalog.cs": {
+      "upstream": "2de4ebe1491bd901cadef12678655a24731b67b0bc15d4363726f3183ff263d5"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionCampStore.cs": {
+      "upstream": "43b7259fb12d765f9f8e849b2660cc47ef65210810df591a938ef31fb10be0b2"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionJsonContext.cs": {
+      "upstream": "29c831382918623f1464608b8ab446bd03a8b3a81ae0b8427afedc3f5660c079"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionLogbookOptions.cs": {
+      "upstream": "ee6f9fa248c7f77c5d775c6b639520bea926a5cbf5c27b40d7ee47c72785aee7"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionMedalCatalog.cs": {
+      "upstream": "9da4080caff5c8cc572cea841efb34cf6aa641ac0373772258bba8f1a509b94f"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionStorage.cs": {
+      "upstream": "78aa10010e9e3f5377c06f0ab4e5d50955596f4f1abd4e9803674ca30e13fe62"
+    },
+    "src/Longe.Expedition.Logbook/ExpeditionStorageRecords.cs": {
+      "upstream": "db5f677be907538e4936215dde531c8bf2230c65a28fa763d04d7db44f20ffea"
+    },
+    "src/Longe.Expedition.Logbook/Longe.Expedition.Logbook.csproj": {
+      "upstream": "c9b3183e6dffc19ad24590997f6393eca6a9773ad9672cdc5dc8c935261ac4de",
+      "reason": "只编译蓝图校验、内建模板目录、营地存储、存储域与奖章目录；去掉 Cordis、Core.Contracts、Core.Tools、Storage.Gc、Session.Query、Workspace.Contracts、PluginPackages 的引用和 Microsoft.Extensions.AI 包，它们只供未迁入的账本服务、会话事件摄取、插件、蓝图提交工具与插件目录适配器使用（Core.Contracts 仍经 Definitions 传入）；内建模板内容与测试的 InternalsVisibleTo 保留",
+      "local": "f3d88105890021dad60f26b458738ab7ef57cf5463f8ff2ce4029b0ffef6c15f"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/ci-tower.json": {
+      "upstream": "4ce886acdfbf00d0c60a2617d3b4f6ed25b070f326ef671b4c4e47f6f339cbc5"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/dockyard.json": {
+      "upstream": "8bdc4e972de5fb15527c6df95ebbedb79e7f5f4bda407f51bc77e319d8abdd7b"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/index.json": {
+      "upstream": "f787690cc835cf477f5728d7d3a8ec989138abfb94f25bab9d49f0a4908ace94"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/lighthouse.json": {
+      "upstream": "bcfd4ccaa2b64e94647a6289c0693a45c82b6b57d96da64e3b4e9466a13a3323"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/notice-board.json": {
+      "upstream": "0c57f6e4cac16ccfe2660b16834aac255e3787c60f2a9add5120997bc2a109c2"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/scriptorium.json": {
+      "upstream": "06d8c09d16056da649c153e3bd38cf799c9b3c03becd6211f1b3ae23e9907a9e"
+    },
+    "src/Longe.Expedition.Logbook/blueprints/builtin/trial-ground.json": {
+      "upstream": "e8340f2baf25abbe1eaf26e248cd9bd5ec0a0f01a292c5befd133c825bc5d327"
+    },
+    "src/Longe.ExternalAgents/ExternalAgentTypes.cs": {
+      "upstream": "53c103b94741e94171068ac3001bbe29780a239cc308602098ec6fcdc9a28494"
+    },
+    "src/Longe.ExternalAgents/IExternalAgentRuntime.cs": {
+      "upstream": "7d146b14ff2fc7d7edfc885c7f8a27aec7412d363c80c8d5efdc9f464f94876c"
+    },
+    "src/Longe.ExternalAgents/IExternalAgents.cs": {
+      "upstream": "1f899b8674db97d99f18e709e00b2fdcb29c6d1b7e6f5523aeb99d6611878d07"
+    },
+    "src/Longe.ExternalAgents/Longe.ExternalAgents.csproj": {
+      "upstream": "0529a1c9510ca72c76ef40d81b5bee2d0f52778fdd26c905174cf2ebd59d5d48"
+    },
+    "src/Longe.Fs/FsObservation.cs": {
+      "upstream": "9f2fee315cb40c85d982c89a8c8990789ea9471777aba69832c6a756cbc9abce"
+    },
+    "src/Longe.Fs/FsTypes.cs": {
+      "upstream": "38515561d1d6f1555e6a7efee17044893e2b2afc128f6a4222f8e893478d0f4a"
+    },
+    "src/Longe.Fs/IFileSystem.cs": {
+      "upstream": "af1aaae8c5ea966a1a9cb55c397ddc924d8c11b9e912b7ba1d2e459d049402a2"
+    },
+    "src/Longe.Fs/Longe.Fs.csproj": {
+      "upstream": "2c82dae7a6492e5dc0d99b6b5a5d1c89a4702b892f71757981e46302949d6115"
+    },
+    "src/Longe.Http.Host/HttpEgressServicePlugin.cs": {
+      "upstream": "2576b0df68c5b930216b4a85e74cfa735e3aa3db3d47976a9da76efffff2a4ab"
+    },
+    "src/Longe.Http.Host/Longe.Http.Host.csproj": {
+      "upstream": "08aeada4ded2a1c50f6af105c133cd94bb438725fc37f48a97a4d140021ec27b"
+    },
+    "src/Longe.Http/HttpEgressClientFactory.cs": {
+      "upstream": "ff208b4e2f5dc35b3487a9593be1eeff1c9c7a91839f5c394e56d419542006de"
+    },
+    "src/Longe.Http/HttpEgressPolicy.cs": {
+      "upstream": "ae4259dfa767a43b02a79bb23cf3bc6248e2ff56e5f5938971901bbfe0efd948"
+    },
+    "src/Longe.Http/Longe.Http.csproj": {
+      "upstream": "58a47c3677b98b715863f56f038a1530a0af8892bcd2aa31ad31f5fccdd95308"
+    },
+    "src/Longe.Http/WebFetchTransport.cs": {
+      "upstream": "9578b1ba13cc9235f50cf29011362aabf0531d329be2ebb58e8e85bc5665038f"
+    },
+    "src/Longe.Llm/ILlmClient.cs": {
+      "upstream": "2529f6beec0847dbdfcca2180a4ab04ea725ae904f75bdd1bb8b7acee20e5231"
+    },
+    "src/Longe.Llm/LlmCallConfig.cs": {
+      "upstream": "9593e9506b483bfcdb12cbede13027ce2f901d5093461fbd0550a6ffc5501bd6",
+      "reason": "去掉逐次凭据地址 credentialRecordKey 及其 longe:credential-record-key 透传；写作只传 provider、model 与采样参数，凭据由新的模型提供方解析（R-8、D-30）",
+      "local": "4106a2c56967ae5b7f2effedebfb4bbadc06afa93e1f2343dd1ee63df869fa98"
+    },
+    "src/Longe.Llm/LlmException.cs": {
+      "upstream": "d348ddecf5e634742d6998719e419f8b8d4bf1cf26ac626932e99864d32c30c1"
+    },
+    "src/Longe.Llm/Longe.Llm.csproj": {
+      "upstream": "f73027636248d4b757f98ccc0fa8e0669f7ceb0337111595023b4bd73022d841",
+      "reason": "只编译写作用到的 ILlmClient、LlmCallConfig、LlmException，去掉 Attachment、Credentials、Protocols 引用；旧的路由凭据描述（apiKeyEnv、credentialId）、凭据记录与其余模型客户端类型不迁（R-8、D-30）",
+      "local": "4d39d81e3611b70bb2ee1de28fe3efcd0e35e1e4baae69c5a255f0bb2f32e226"
+    },
+    "src/Longe.Meeting.Contracts/Longe.Meeting.Contracts.csproj": {
+      "upstream": "dd54466ec971735f18a7013c19dd2334a8d0f28d994bd9e9a03272be1d1b9469"
+    },
+    "src/Longe.Meeting.Contracts/MeetingEvents.cs": {
+      "upstream": "2a117db9d843a8af1fe00e33978b221db0668a43a5fadb6ce977ba1ee56bf70a"
+    },
+    "src/Longe.Meeting.Contracts/MeetingJsonContext.cs": {
+      "upstream": "5073c809f0f00dbf045df36849b32da2cb596ad13ec50334bee579ef18026b2e"
+    },
+    "src/Longe.Meeting.Contracts/MeetingProjectionModels.cs": {
+      "upstream": "c7d157540a20cd62d16894e007608e647d90651a45507c29e24ab5cd839a253d"
+    },
+    "src/Longe.Meeting.Contracts/MeetingToolNames.cs": {
+      "upstream": "addee809106e40402929968bdbbe62fc9c403487d2451261b2fe38ae66e7d90d"
+    },
+    "src/Longe.Metaphysics.Contracts/BirthProfile.cs": {
+      "upstream": "35aac92d289f658b72b07dde75cdbd1c8d2e46c979d454aa80a0440551b8ae96"
+    },
+    "src/Longe.Metaphysics.Contracts/Longe.Metaphysics.Contracts.csproj": {
+      "upstream": "3472fccce5613343d3b55f6c2bbc48cbfd3de01f9cf32fd8607b8ac3a7e26395"
+    },
+    "src/Longe.Metaphysics.Contracts/MetaphysicsJsonContext.cs": {
+      "upstream": "cb8908fb6a76b90865189c064568d2355b3f5e58d4e8a00f8baec6a6120a026b"
+    },
+    "src/Longe.Metaphysics.Contracts/Results.cs": {
+      "upstream": "d6f30f74ec1b742f617c8ff6fc4a351e0ec06a157400a314e35464df1673e334"
+    },
+    "src/Longe.Metaphysics.Contracts/Services.cs": {
+      "upstream": "3e6a8c35341d84725ec999e0289dabe1b04f68bab6e3443b46365ccffbc569b6"
+    },
+    "src/Longe.Novel.Context/Longe.Novel.Context.csproj": {
+      "upstream": "68e6a41962321b91ee641f95f3b76d18c19ad25cac5a618d48d1bb635dea84a7"
+    },
+    "src/Longe.Novel.Context/NovelContext.cs": {
+      "upstream": "96e760884eef8c26899ae96e77c99157b1e75501e952449b2b2684869deca63c"
+    },
+    "src/Longe.Novel.Context/NovelContextStyleSections.cs": {
+      "upstream": "8b4019e8fae407e816f5be52d5d653ee2aa7e08063b816316595aaae096f041c"
+    },
+    "src/Longe.Novel.Context/NovelProjection.cs": {
+      "upstream": "e573537f05e525777715e349ccde454aec7462f25af24c5e6c020ac55978d2e0"
+    },
+    "src/Longe.Novel.Core/INovelMaintenanceService.cs": {
+      "upstream": "b298e85ea938aca10833d49830e07abec8f790f1ca6e7ed08b25132990beeac3"
+    },
+    "src/Longe.Novel.Core/INovelStore.cs": {
+      "upstream": "055897faeb88e8f8547983012068764b9999d53b6ca4f925d1904cd0dd09fcdd"
+    },
+    "src/Longe.Novel.Core/IStoryArchiveService.cs": {
+      "upstream": "4ff4bbf6f5c196854d422e4c9ea5b9626db9b067ae16fb834f04bafc82e992eb"
+    },
+    "src/Longe.Novel.Core/Longe.Novel.Core.csproj": {
+      "upstream": "ad0675406603046ef3a6f3e5b45cacf800924ba5c059e865534c97ca96411501"
+    },
+    "src/Longe.Novel.Core/NovelArchive.cs": {
+      "upstream": "05446dcfa7f9501d1239e239e9e5d2f7e1eb932a7858981f5be86dcb60b6090b"
+    },
+    "src/Longe.Novel.Core/NovelArchiveSchema.cs": {
+      "upstream": "6ddb7d7bbe4b53a6ff2f8739d09e956f7a4dae471b24455df506b5f80d70121c"
+    },
+    "src/Longe.Novel.Core/NovelCommit.cs": {
+      "upstream": "841db58fd0f0823360ebdd604219e6e9197b30acac87296a4d8c43d830ce8b22"
+    },
+    "src/Longe.Novel.Core/NovelFailure.cs": {
+      "upstream": "bb378be29e1dfa5b6778761ce3986f6e74f5eab17ad400860fe7283cccb439a7"
+    },
+    "src/Longe.Novel.Core/NovelModel.cs": {
+      "upstream": "cbf4779e6ef3c940c9df354f08c18367e09353ad07cecabdc9c7dac65526ceb4"
+    },
+    "src/Longe.Novel.Core/NovelPayload.cs": {
+      "upstream": "6d1ac65b99accc5825a2eab921482299d5044d4fb4f57b0fb5dd0bbfa6e813ad"
+    },
+    "src/Longe.Novel.Core/NovelScope.cs": {
+      "upstream": "2a92a01807b6d36bf29dfe320db564837f85eb79a402d11845709f99a56a4264"
+    },
+    "src/Longe.Novel.Core/NovelStyleSamples.cs": {
+      "upstream": "9e6c36f8576f0b6941af6ef22e024af41202d28cbcbb963650f20c59a7aeca4d"
+    },
+    "src/Longe.Novel.Export.Local/Longe.Novel.Export.Local.csproj": {
+      "upstream": "3331e7a0c12f69b37abf84c791e8e9add4ea3600373b352ba96d6ccfc01bea56",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "77e0bc4d57369e285c7ffdd8a09d56b9dbfbfc4a3936f0ec2cf507bc32d98c3c"
+    },
+    "src/Longe.Novel.Export.Local/NovelExportPlugin.cs": {
+      "upstream": "44e0d86c6ea47f7e0695cf7e2939c02edce49afbef40d5f7be57dfa52a7f9a8a",
+      "reason": "导出根目录不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe；未显式配置即拒绝启动，接入新宿主时由宿主传入",
+      "local": "cc4eddcbb0cab3e5d6482093a2ea1834e9e08be5b293c29813374063bed65898"
+    },
+    "src/Longe.Novel.Export.Local/NovelExportService.cs": {
+      "upstream": "cdf87f72fee2bbb0d690bc694c7b28e5f284f2ba788cccd84ebce861db932416"
+    },
+    "src/Longe.Novel.Export/ExportContracts.cs": {
+      "upstream": "6df3a099fff19f226261e1e34d2e6b7da52625077797988706bdccd7745ec81d"
+    },
+    "src/Longe.Novel.Export/Longe.Novel.Export.csproj": {
+      "upstream": "54bdbb0cb73e01fc0b329c3374ad30828b2b326d94fd17b452c7cc4de1385628"
+    },
+    "src/Longe.Novel.Production.Local/BatchStateMachine.cs": {
+      "upstream": "83e077d3c684127f641283605ad1bc11a2140163983d84b35e73401dd7115c6f"
+    },
+    "src/Longe.Novel.Production.Local/LlmNovelGenerationModel.cs": {
+      "upstream": "123626e9a386a4b8e2cf47fe1e88da00893bb85b00853aa27ba408d6c363105f"
+    },
+    "src/Longe.Novel.Production.Local/Longe.Novel.Production.Local.csproj": {
+      "upstream": "8f0c2cbb70dfd99f75981a5380d84beb8955dd5cc5a4d83dead5882f5e77fd20"
+    },
+    "src/Longe.Novel.Production.Local/NovelBatchEngine.cs": {
+      "upstream": "2533883a742314bc61fc18805fe2771ddb25aa08c3de5dffcaca7c09eb0b40b8"
+    },
+    "src/Longe.Novel.Production.Local/NovelBatchEngineRegistrationPlugin.cs": {
+      "upstream": "6bbd669ff48ed9e93ffc7dedfe30fd899129a13991f4a6ea18d98024f399dac7"
+    },
+    "src/Longe.Novel.Production.Local/NovelContractDocument.cs": {
+      "upstream": "7c7a6302aff11a8403c08cdbe0cb4ad6da5dee1f37a07772f049a5d868c82f1c"
+    },
+    "src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs": {
+      "upstream": "ea853fbb08c1078d236520087b112588d9bc7d9b8fe3c3a9b51d57b704b6f532"
+    },
+    "src/Longe.Novel.Production.Local/NovelLocalTypes.cs": {
+      "upstream": "f0efa35f4952b348c8ba16014ea5bbf682a317af8ef02c4eea3bb03eb0552449"
+    },
+    "src/Longe.Novel.Production.Local/NovelPlanningService.cs": {
+      "upstream": "b65fb7c60af4690aba5ea7ab48d4336c179e2d789df0e1e323fab56ea5c3d492"
+    },
+    "src/Longe.Novel.Production.Local/NovelProductionPlugin.cs": {
+      "upstream": "f5523d79a70bcabf7f3ba1f525417cbed5ac7782ae5e7376627163ef7f613d74"
+    },
+    "src/Longe.Novel.Production.Local/NovelProductionService.DirectionGate.cs": {
+      "upstream": "5071f3df719340e5feee36759e996d4f766a3d1f189fafb5c8bb3d3f35daeb1c"
+    },
+    "src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs": {
+      "upstream": "e3f8c09643652ef466aee00a4aa428a9b2b14d2d8d22f53f6ba865c17c1335b5"
+    },
+    "src/Longe.Novel.Production.Local/NovelProductionService.cs": {
+      "upstream": "1ae45e95846f65e2cb76bbbe8fa80374f8a4943d990b4dbc3b949cb60b7de9ce"
+    },
+    "src/Longe.Novel.Production.Local/NovelProtagonistName.cs": {
+      "upstream": "f248c8b7fb8b1d67624df552019bb56b86fe464bc74082597ce9e62be8aaa5f7"
+    },
+    "src/Longe.Novel.Production.Local/NovelTrialSeed.cs": {
+      "upstream": "ed656cd43226f5633600fc321bf9e4d04d5a038ecf1538a70d2b10b3e5b47253"
+    },
+    "src/Longe.Novel.Production/INovelGenerationModel.cs": {
+      "upstream": "d82c102ff06804340fac320a7797f3466f1fa1459b1dabe755bb07c7a75bb6eb"
+    },
+    "src/Longe.Novel.Production/INovelPlanningService.cs": {
+      "upstream": "825bcfcdbeca13af6a16b3347dcc739b2efcd91a6359fd0b2176b41de85a3c12"
+    },
+    "src/Longe.Novel.Production/INovelProductionService.cs": {
+      "upstream": "70e0f30150c4cfbc6f3e9b4cb3bf6941f4909caf4f552dce7b537a4ed6a7fb79"
+    },
+    "src/Longe.Novel.Production/Longe.Novel.Production.csproj": {
+      "upstream": "a9ab0c3360d68f27ef1a435a9b226d5402c431184b112965c35194ecdd2f5ec0"
+    },
+    "src/Longe.Novel.Production/NovelShared.cs": {
+      "upstream": "0fea24ea4910f1a79d1872d5796bbaf0015cac5172b912133761a9fd0c3c92ca"
+    },
+    "src/Longe.Novel.Production/PlanningContracts.cs": {
+      "upstream": "f48b950c83282c8e2377cb88d53d4a996f81f640ba3259222e5d5cd2f7983922"
+    },
+    "src/Longe.Novel.Production/ProductionContracts.cs": {
+      "upstream": "1f998a2ce51948a29df2200b4c2be462c87d8b103bf479a6a06baaaca21fa442"
+    },
+    "src/Longe.Novel.Review.Local/Longe.Novel.Review.Local.csproj": {
+      "upstream": "11cba8919717c197692eee77d6498a9a6a226354ac420d170ec6d8c4f2d23877"
+    },
+    "src/Longe.Novel.Review.Local/NovelContinuityAggregator.cs": {
+      "upstream": "32e9ef1be3c73d9de285c8db90d650f9228f7e00ebdf39385ad7023324d15c6f"
+    },
+    "src/Longe.Novel.Review.Local/NovelContinuityService.cs": {
+      "upstream": "c05b0204a1fa0f9d9ab0d3f30da73a3a1d65d27f58b511ce0da4bc5895755029"
+    },
+    "src/Longe.Novel.Review.Local/NovelReviewPlugin.cs": {
+      "upstream": "f8c3a2a596019e0c7daa5f8acea66e74e96fa2030fec6c439aa3aaa576e58c87"
+    },
+    "src/Longe.Novel.Review.Local/NovelReviewService.cs": {
+      "upstream": "9d39c3d0417d3dde0925af1c524cdb12e2f13c2a4f218866df5fc4c10fe9fd69"
+    },
+    "src/Longe.Novel.Review.Local/NovelRevisionProposalService.cs": {
+      "upstream": "6b1b0287cdd5ee6e66bf7e1d476909169195975d60c88a34260253c6856c6d93"
+    },
+    "src/Longe.Novel.Review.Local/ReviewJson.cs": {
+      "upstream": "8fbd887eff3abe6ce25f59ed04a4f4631b892a89108b27f0464aa5d898861e7e"
+    },
+    "src/Longe.Novel.Review/ContinuityContracts.cs": {
+      "upstream": "080c4b6a21d7c82a6a3bab6bbbdec39c6f1a917f46d0b610c4358a6a44c5fe50"
+    },
+    "src/Longe.Novel.Review/Longe.Novel.Review.csproj": {
+      "upstream": "fc8afa01cc6a75036fe46461e8f63f51bf982f709184c64443370f495cb20539"
+    },
+    "src/Longe.Novel.Review/ReviewContracts.cs": {
+      "upstream": "e687a867d3854cdd1403c15ee7cdd09127e233fc705009192aaa2cdacff45749"
+    },
+    "src/Longe.PluginPackages/Longe.PluginPackages.csproj": {
+      "upstream": "d72217015f6585d28c8976456a2347d77b9516e1ff55aa84a8a627cd952b7cf8",
+      "reason": "只编译清单准入、ABI 判定和它们直接用到的清单类型；去掉 Boot、Profiles、账号、注册表、HMR、客户端模块、NuGet 与插件 SDK 内容",
+      "local": "1b81047ab7aaebc85040c3ffee1a175ada5bdd8c521ed67a825d01b994b84c32"
+    },
+    "src/Longe.PluginPackages/PackageAdmission.Abi.cs": {
+      "upstream": "62f47183c0bf5a54a666f9759d5a76849c5bbdd30b1375374c0540f11afac3f6"
+    },
+    "src/Longe.PluginPackages/PackageAdmission.cs": {
+      "upstream": "5dfac97921c35acfaa1302c3cced0d2531e1dd03c736ddb9f43315b288847384"
+    },
+    "src/Longe.PluginPackages/PluginExpeditionCatalog.cs": {
+      "upstream": "e0372766976cb28f278002870efa8eba0584c280307d6f919e2f4e483cb6caa7"
+    },
+    "src/Longe.PluginPackages/PluginMeta.cs": {
+      "upstream": "c64204c1e2e0f4e3a35033948d6ea4ebf6036d689e727c3a1ae5da8634a83265"
+    },
+    "src/Longe.PluginPackages/PluginPackageManifest.cs": {
+      "upstream": "1ae9ed5d8ae9a52e45c98346d00a1facc1e94d33e2b0d57136818df45cd01b7d"
+    },
+    "src/Longe.PluginPackages/PluginProtection.cs": {
+      "upstream": "fdc6167d864acba65c5e6cd8be7762afd017ecd54d1eea943b663f774f87d93c"
+    },
+    "src/Longe.PluginPackages/PluginThemeCatalog.cs": {
+      "upstream": "d796b64402a643eadb1227006ed1ed8e8cad44d1c6ae3d7f71abc8def4c534b7"
+    },
+    "src/Longe.Protocols/BoundedLineReader.cs": {
+      "upstream": "ade32481deace8fb3576fb6995d23839c43daa132a9c34819945585d32d93fe3"
+    },
+    "src/Longe.Protocols/Longe.Protocols.csproj": {
+      "upstream": "2c82dae7a6492e5dc0d99b6b5a5d1c89a4702b892f71757981e46302949d6115"
+    },
+    "src/Longe.Sandbox/IToolManagedSandboxEscalation.cs": {
+      "upstream": "f7f11bea5573ad55cc5fcde7ef568cf3aca0f622f5e05f36d279d1c2938273ce"
+    },
+    "src/Longe.Sandbox/Longe.Sandbox.csproj": {
+      "upstream": "befb5167f7315955c32c72d6f50d1c7302474fe9ca1d87e100d8b4f8e03ec9f5"
+    },
+    "src/Longe.Sandbox/SandboxEscalation.cs": {
+      "upstream": "f13950dc18e1ad15ff7ffb5539a05e0fac46402eb3e4e19c9a516f56a30aefc7"
+    },
+    "src/Longe.Sandbox/SandboxHostSafety.cs": {
+      "upstream": "ec5158bd84921df7d2a21c92afd6866ea5d5919a79a7aac64421ad4902b5e45b"
+    },
+    "src/Longe.Sandbox/SandboxPolicyConfig.cs": {
+      "upstream": "f3165ac5c5549d2894c8e45cf7903ff7cd4c48d130d68d9376a692e1edc5270d"
+    },
+    "src/Longe.Sandbox/SandboxProcessLaunch.cs": {
+      "upstream": "2dfca83b05816c76b98e0c702665ae63c41a6f525d553d95b8ef90894fecc76e"
+    },
+    "src/Longe.Sandbox/SandboxRunnerDiagnostics.cs": {
+      "upstream": "7c8d4c6301afbeab2e23703a789c53973f1279bfcc51422b3329b0f69b91dacc"
+    },
+    "src/Longe.Sandbox/SandboxTypes.cs": {
+      "upstream": "472cc858ce230653f3e1c909966fe363c4cad74a9c63900f23523841bb4a9360"
+    },
+    "src/Longe.Sandbox/SessionSandboxScope.cs": {
+      "upstream": "078b0ac0e4df65c08a5bd97dc4bfac3f66beaab8a732c4ac1f196687792226ef"
+    },
+    "src/Longe.Sandbox/WorldReport.cs": {
+      "upstream": "ec3ba3035ff9ad70152f81639f49278db85bc11a40207be7ba24d9c66491b88a"
+    },
+    "src/Longe.Session.Projection/ISessionProjectionRegistry.cs": {
+      "upstream": "f6c6a5af9328aa0a1fc9913e6611ffb8de550853101bb50087e29710e7552d04"
+    },
+    "src/Longe.Session.Projection/Longe.Session.Projection.csproj": {
+      "upstream": "ad0675406603046ef3a6f3e5b45cacf800924ba5c059e865534c97ca96411501"
+    },
+    "src/Longe.Session.Projection/ProjectionSchema.cs": {
+      "upstream": "bfd5dcd6c749dc36d3ee121b8487b37b888ec5e1baadf45935308f5b0a48bdcb"
+    },
+    "src/Longe.Session.Projection/ProjectionSnapshot.cs": {
+      "upstream": "4f602f4ca3876c54753a038a097dd9d5a7aef712ad86ea4f438fc47f92d21660"
+    },
+    "src/Longe.Session.Projection/ProjectionTypes.cs": {
+      "upstream": "148fbf031623c143db68e0d4db60cadb7561b2dd0de402f689d56a2890dfa624"
+    },
+    "src/Longe.Session.Projection/Properties/AssemblyInfo.cs": {
+      "upstream": "5f845e9e957568068c08ae138e77a21dc9513e88c93767b88bc8cba4122e919d"
+    },
+    "src/Longe.Shell/IShellExecutor.cs": {
+      "upstream": "a29431f7469e742a6a8baab2f374ac7c84657acdab8a2c2a392a812904a82c2b"
+    },
+    "src/Longe.Shell/Longe.Shell.csproj": {
+      "upstream": "018784d329da2f5b402a2690ba4b81604b9b44ee4e3269687f476796e55e1fb5"
+    },
+    "src/Longe.Shell/ShellEnv.cs": {
+      "upstream": "d78804d6bd9c430ccf06799c5eade3a034e1ae31dd93208e427d726509cd964b"
+    },
+    "src/Longe.Shell/ShellTypes.cs": {
+      "upstream": "b56fc711dd452d1f84747e71f27a4ef812f1501b8da57cc6c026fe50410259b1"
+    },
+    "src/Longe.Storage.Gc.Contracts/Longe.Storage.Gc.Contracts.csproj": {
+      "upstream": "4bfd9c61d5bee25fc14a026fd8161658447cee8c9a27edc0eeb01e42b77743a7"
+    },
+    "src/Longe.Storage.Gc.Contracts/StorageGcContracts.cs": {
+      "upstream": "1a31b34c2ae113dbf5d031f10d6fcbcfd209a537326afc7993988188177c2835"
+    },
+    "src/Longe.Storage.Json/JsonStorageBackend.cs": {
+      "upstream": "b92b457589ef7a46a3619d7a8b6c802493d3f814335e7d797f9f06365cf34f20"
+    },
+    "src/Longe.Storage.Json/JsonStoragePlugins.cs": {
+      "upstream": "50f2341ff185c13874cd1887a67f744d7a0922683787b841926bae938abfd784"
+    },
+    "src/Longe.Storage.Json/Longe.Storage.Json.csproj": {
+      "upstream": "62cda0875e7f51bc847143a6dd864124172a8ff36f7de9c968e5eaad5c1cdd0a"
+    },
+    "src/Longe.Storage.Json/StorageJsonConfig.cs": {
+      "upstream": "19065998d0ec33c13cb59627b3c3d36e2f776d53180e64c01069de949c0588f9"
+    },
+    "src/Longe.Storage/IStorageBackend.cs": {
+      "upstream": "4874709d3865a162da9af367a728a5431e404ee60a90e0bda1c2c680da6bb95e"
+    },
+    "src/Longe.Storage/Longe.Storage.csproj": {
+      "upstream": "56daa0fa15259d0743c112e31d1f6fbaa10ff2bb4a59cfa549d30f2c9342383b"
+    },
+    "src/Longe.Storage/Properties/AssemblyInfo.cs": {
+      "upstream": "9b644dc907a940ee8a4072435d33962f8fad1151fae7f4b9a759a7797c334a72"
+    },
+    "src/Longe.Storage/StorageDiagnostics.cs": {
+      "upstream": "b7f7f95d4dde16fb6fac866ea6ff873e5917cd05955b4c3aa64aff2335dad231"
+    },
+    "src/Longe.Storage/StorageDomain.cs": {
+      "upstream": "d91bb849924f515b34422ae2bb55161ef11efa14e65dd6f5c76db7c66267d886"
+    },
+    "src/Longe.Storage/StorageDomainOptions.cs": {
+      "upstream": "89b57dedbf6e9759a297ece04f1fdec704bc34d21ba95a7eefcb7eba0214ad0c"
+    },
+    "src/Longe.Storage/StorageException.cs": {
+      "upstream": "78c65b7139868edae1876615a2bf609c677119fbe6ea38ce98f29831001807ea"
+    },
+    "src/Longe.Storage/StorageHub.cs": {
+      "upstream": "5a580f0b35fd5b8b4a1c6839421f0546c66c0a2bf2d79b5b3b9711b11e9a5d17"
+    },
+    "src/Longe.Storage/StorageHubConfig.cs": {
+      "upstream": "ca428b12e4782fec23ea61cd363c6e377910883aa65b78d425f803c2365577f9"
+    },
+    "src/Longe.Storage/StorageKeyValue.cs": {
+      "upstream": "915a3e89f9f511da5648bacd5b96e0e56bf3341e9ef3d8ed64cf2704b2d88315"
+    },
+    "src/Longe.Storage/StoragePlugins.cs": {
+      "upstream": "bf07acbca4f3a20e66b554e0d26a69d0777d1c4491da9180c7b778aae244c627"
+    },
+    "src/Longe.Storage/TypedStorageRecord.cs": {
+      "upstream": "60beb8ecab3e6fdfc56dab1be4ea7dba2d0448da16be7614e73c802cc5932545"
+    },
+    "src/Longe.Subprocess.Local/DesktopLoginShellEnvironment.cs": {
+      "upstream": "cd6aa38143056d7f686162cc46f1f35569cd2951553e2a4c7b154d6353080ba3"
+    },
+    "src/Longe.Subprocess.Local/LocalSubprocessPlugin.cs": {
+      "upstream": "db2c40bba2580b0a57aa6ce0edb86c1d425d0551da0c0573c6f640d521a86456"
+    },
+    "src/Longe.Subprocess.Local/LocalSubprocessRuntime.WindowsControlPipeStream.cs": {
+      "upstream": "f163ba4c0e5567d2a7c14d17e774431523e5a8c3549bde802bdbec6a831cf6e5"
+    },
+    "src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs": {
+      "upstream": "81dbbdf96309c7f143332695e2b32fc4efae0755a51d163099518ec7a77cd45f",
+      "reason": "修正旧实现的竞态：helper 写入失败阶段后立即退出时，读启动记录前的 HasExited 短路会丢掉已缓冲的阶段，只报 exited before。EnvelopeTests 的 rlimit 用例单独运行 30 次失败 8 次，修正后 40 次全过。没写记录就退出仍报 exited before",
+      "local": "5a87f9e3844a58f938beb4a97ef2ee937f3b07d349ef2977e52b3afe93d61e5e"
+    },
+    "src/Longe.Subprocess.Local/Longe.Subprocess.Local.csproj": {
+      "upstream": "03f0e5c81e08e1b1990c98d2c86063aa258fc1aed4317fa2140387a7cc9ae680"
+    },
+    "src/Longe.Subprocess.Local/OutputCollector.cs": {
+      "upstream": "a4eed4e433473bf8d9d15399c937e77e04fd04f1177d1877109beca976daf05a"
+    },
+    "src/Longe.Subprocess.Local/PosixUserInfo.cs": {
+      "upstream": "8f68480180e71ec444f23f6bc7d1ebdf5bfd37f9db41d193b6da713d42f65637"
+    },
+    "src/Longe.Subprocess.Local/ProcessOwnershipObservation.cs": {
+      "upstream": "e2c18a7d200a6ccf4e2f44a7a97d7df8777690070cc68586075bf03d7f0cf04c"
+    },
+    "src/Longe.Subprocess.Local/WindowsJobObject.cs": {
+      "upstream": "fcbf4b43cb49d123c2b902a31252db9c948d88a2bcb1ab94c3ac207792a1545f"
+    },
+    "src/Longe.Subprocess.Local/native/longe-spawn-group.c": {
+      "upstream": "731d7209de21d51c9044ffe0ad2895d247d963854ac8adb61d07aecbc5bc927d"
+    },
+    "src/Longe.Subprocess/EnvironmentScrub.cs": {
+      "upstream": "e13faae2954094f5eb90a5f4358bab4730fc3bebef668bb4a345cb7142b9ab0a"
+    },
+    "src/Longe.Subprocess/ExternalAgentDetection.cs": {
+      "upstream": "d8ffa5c1fff21f55ed0a378d62888a6bf6772d35821c3102a87e20e6f0dad2c5"
+    },
+    "src/Longe.Subprocess/ExternalAgentEnvironment.cs": {
+      "upstream": "d2fbe805c5846d19d0d2719a51fd8cd315dce48eabac4a920444bf16b42812ee"
+    },
+    "src/Longe.Subprocess/ISubprocessRuntime.cs": {
+      "upstream": "9f4cc70895b8a7ca9ac11036f4e137cee8dedfd97dc0630abd9439d6e27d59f0"
+    },
+    "src/Longe.Subprocess/Longe.Subprocess.csproj": {
+      "upstream": "83e3d2d11667a803ed80e030e961198b3bcbef8f141c6440832512dfd394dd78"
+    },
+    "src/Longe.Subprocess/SubprocessControl.cs": {
+      "upstream": "51d815c9c4f1c6f1e70967ed28259cb5512aa37bfd6a47e4d343ecdbe0a5e035"
+    },
+    "src/Longe.Subprocess/SubprocessTypes.cs": {
+      "upstream": "a6f9b82e72bf7a7d8c038d4c34069381f5ab5b3a2b823da9fe972da1c3dc976a"
+    },
+    "tests/Longe.DurableTasks.Tests/DurableTasksReadCoalescerTests.cs": {
+      "upstream": "bffb76a8c66a1c2fbcde5e68ff347d76fec5783ef7acc6fc58eee2de008b51a8",
+      "from": "tests/Longe.PluginExtensions.Tests/DurableTasksReadCoalescerTests.cs"
+    },
+    "tests/Longe.DurableTasks.Tests/DurableTasksRecordCacheTests.cs": {
+      "upstream": "0b24efb840981716a4dc9080fe51765439a5f625f9bfd92e05036dc99d32b6a8",
+      "from": "tests/Longe.PluginExtensions.Tests/DurableTasksRecordCacheTests.cs"
+    },
+    "tests/Longe.DurableTasks.Tests/DurableTasksTests.cs": {
+      "upstream": "98361f585710d235cdc0226fa37255d8dd6f86f0dc0ac96e9aa5ac901702eba8",
+      "from": "tests/Longe.PluginExtensions.Tests/DurableTasksTests.cs",
+      "reason": "旧测试的竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 后再断言 Waiting，终态化或停在 Running 仍失败",
+      "local": "88acbed2d5249f353bf0bfea784716d8005c721b99015dd4c6447d8ea990d97c"
+    },
+    "tests/Longe.Expedition.Logbook.Tests/ExpeditionCampAndBlueprintTests.cs": {
+      "upstream": "c699236dfb1bc71c995ad1063420476a75bf6631ab84b75b6762b8f0eca035b8",
+      "reason": "删去两条测试及其 using：CordisPluginActivation_… 要旧账本插件、Core.Tools 的工具注册表和蓝图提交工具；PluginExpeditionCatalog_… 要全局插件目录 PluginExpeditionCatalog 与旧仓的 expedition-example 包。布局、偏好、两条蓝图校验、官方模板、施工申请与营地存储七条保留原样",
+      "local": "1ef208c55592dd6f681aeced651709b3ed9cba020c5c032549fe0c0fa91b8e79"
+    },
+    "tests/Longe.Expedition.Logbook.Tests/ExpeditionLogbookAndIngestorTests.cs": {
+      "upstream": "302ef1a6fb3890bffd16cd1acff850a794c3b03431249e20d53b74a6a40b11f2",
+      "reason": "只留奖章目录一条，删去其余七条及其 using：它们都要旧账本服务或其插件，其中六条还要读其他会话的事件、会话查询或工作区登记",
+      "local": "4e2f606a1ff56526bd0ee495979b49a5a1970743ed93683e33eb4ab3a354c6e6"
+    },
+    "tests/Longe.Expedition.Logbook.Tests/ExpeditionStorageAndJsonTests.cs": {
+      "upstream": "3e53d0e05fa53fe9129e31490774e4b5b6a5a94fd11728f48f852e01f591fd08",
+      "reason": "删去 CorruptRecordPolicies_… 及其 using：它经旧账本服务写入会话事件、用 Storage.Json 后端读回。域配置、JSON 往返与键名三条保留原样",
+      "local": "922ae91d6d42ae1ab9b8011aa5e0c5a8f1e9ef3fc910457245ed421ad5e3648f"
+    },
+    "tests/Longe.Expedition.Logbook.Tests/Longe.Expedition.Logbook.Tests.csproj": {
+      "upstream": "651d086edbfd9671c65f572be75cab3685ae594d607657f1e390697aa2cc0aff",
+      "reason": "去掉 Core.Session、Storage.Json 的引用和 Microsoft.Extensions.AI 包，它们只供删去的账本服务与会话事件测试使用",
+      "local": "e1e79e3e67ae9e74cc8c3aeb49a9022e2da7dba21f15a907887f74feb73ad4a1"
+    },
+    "tests/Longe.Expedition.Logbook.Tests/TestDoubles.cs": {
+      "upstream": "9d6470f9dded3bf9f5023ae6ca637241777c85a566714ead4712862782e26b08",
+      "reason": "删去会话查询、工作区登记和测试会话的替身及会话事件构造方法，只留剩余测试用的内存存储后端、模板源和 JSON 辅助",
+      "local": "f6e97dbf23073b28291352fb78242b9767ae576286b840fab1800b83f459cbfe"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/FakeAcpAgent.cs": {
+      "upstream": "d550db4281206482a4c70369b676657f0758cbfcb273ddd6c8af9ead911242e8"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/FakeClaudeCli.cs": {
+      "upstream": "17198740b976de9255913a48f09bbb9dcefbe48205583722e84df2b4c2cd1cbb"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/FakeCliAgent.cs": {
+      "upstream": "55fcac3396d6f3d5e6e9449e5d828a89473e93c25d37b6e0c7e1c4938b972054"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/FakeCodexAppServer.cs": {
+      "upstream": "9bf8738acd58f18acb65b1e84781b0f37601552b45b58844e02b8dfad9371e6f"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/Longe.ExternalAgentProviders.Fakes.csproj": {
+      "upstream": "f14a2e6dfad83715c239b34587513f54418f5f5029dbd80dc013184eb7587843"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/NativeMcpReceipt.cs": {
+      "upstream": "50e0094d47b05b4a3955ad3716d37dc0230fc05202977220920d83033e2a6916"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/Program.cs": {
+      "upstream": "379fa4cf8756d2ef80caee1dd75bd418843ad0db0eb21d5193768fe5c1a95426"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/AcpClientRuntimeTests.cs": {
+      "upstream": "510949425da36cd0598ce87eb0a7b8c154b7ffb45881a0b683ddff54d9a54637"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/ClaudeApprovalArgvTests.cs": {
+      "upstream": "5ee2331f9d22dd86d9da7bbb7bdd5941ae30dcf4cb5eb055c4a90a10c9e8c642"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/ClaudeBrokenPipeRaceTests.cs": {
+      "upstream": "0aad4b6d93ecb619022694f834e633c455372a5862078db83ecbe3d42df89c8c"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/ClaudeRuntimeTests.cs": {
+      "upstream": "1996200032a3be7fe5a2eb1133840c5b9adc99eb74c4eca75c714fa2331aa9a1"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/CodexRuntimeTests.cs": {
+      "upstream": "f9b626b56d2a5707c60683acd714773ab64ce282f99ec64256f467f20e8ebefa"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/FakeHarness.cs": {
+      "upstream": "ef2763a7bd8b6333f5166cb8def5e6fdfe311885c6ef7e5b611370b09f11488e"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/Longe.ExternalAgentProviders.Tests.csproj": {
+      "upstream": "e4eeff2f72aec556e7b42c667e4d8957a61574198ab0824f878ad2430e397bbd",
+      "reason": "去掉旧 Agent 循环、会话、Shell.Local、Sandbox.Local、Fs.Local 等测试依赖和 CLI 通用适配引用；本批只跑 Codex、Claude、ACP 客户端与 NDJSON 的测试",
+      "local": "489c5edab7f65e29e6c46bca4c93379f41062797de6cd8b7d17279915aa59536"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/NativeMcpTests.cs": {
+      "upstream": "c12c9854d70230cba48c27ede424408ab75c14476e7ba6fef241982eadadc4ad"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/NdjsonReaderAdmissionTests.cs": {
+      "upstream": "f8625546ca3caaa7e4f51c204b7a4d67eb6a3532696b64077a564019e87fa0bb"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/RealClaudeRuntimeTests.cs": {
+      "upstream": "3dc82b6dd3f29260112829854de468110955949341e5456faceeece433cddaa3"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/RealCodexRuntimeTests.cs": {
+      "upstream": "e825574bbdaaefd34cfb198b70cff1c97642c09a788840a509e3281ac0e9e532"
+    },
+    "tests/Longe.ExternalAgents.Tests/ExternalAgentEnvironmentTests.cs": {
+      "upstream": "51caaad6a13a832b6f1dac495c6c3efa1e132b6aa8f5fa62ffca0c155377b769"
+    },
+    "tests/Longe.ExternalAgents.Tests/Longe.ExternalAgents.Tests.csproj": {
+      "upstream": "584933204a4a768619c1afe17142e0235bbf9027a53b5fb2e08585643a93a1af",
+      "reason": "只保留外部执行者环境测试，去掉旧 Agent 循环、子 Agent 与 CLI 适配的引用",
+      "local": "3fde01a4c42d47a904654c970804919c70fa9d14f2e47a6dd5621d8c2cced1da"
+    },
+    "tests/Longe.Http.Tests/HostHttpEgressServiceTests.cs": {
+      "upstream": "5e94c5946b2b78e5cfcf56940c8e802755e2efd291f0fdc83f2a6fa8c8decb9b"
+    },
+    "tests/Longe.Http.Tests/HttpEgressPolicyTests.cs": {
+      "upstream": "d804d5bbc5e121bd54220433af3730f994cecb7b35ea81139bc74586748fe106"
+    },
+    "tests/Longe.Http.Tests/Longe.Http.Tests.csproj": {
+      "upstream": "0d41cd58e6fde29310ee9558e5b5085c666c958a46a45ca395dd703ba7defe9c"
+    },
+    "tests/Longe.Meeting.Tests/Longe.Meeting.Tests.csproj": {
+      "upstream": "64ac6d62b1a32876270c8d392689418020f2bd7afc28a65479ba0cec4c83b400",
+      "reason": "只跑会议投影折叠测试，去掉旧 Agent、Core.Tools、Fs.Local、Interaction、PluginPackages 等引用",
+      "local": "ee09e893c99e6b85ba87ba3a3cbfc7aa70985c4b54bf5f1241b43ce7a19c4bb9"
+    },
+    "tests/Longe.Meeting.Tests/MeetingProjectionFoldTests.cs": {
+      "upstream": "3e2448c7849fa478f7b5117c2a9bc142b36aa9ce4c218bad04c241b60ec82a71"
+    },
+    "tests/Longe.Metaphysics.Calendar.Tests/CalendarVectors.cs": {
+      "upstream": "425956b2651da47a520526c4eea8e96ff98bda2e4758ae1f46f708bedf4ea7cf"
+    },
+    "tests/Longe.Metaphysics.Calendar.Tests/Longe.Metaphysics.Calendar.Tests.csproj": {
+      "upstream": "b1bd6908c749ab0db83ffbebff9b9856c1cbf0b88ab922965e6af59f6e55921b"
+    },
+    "tests/Longe.Metaphysics.Contracts.Tests/ContractTests.cs": {
+      "upstream": "6488c651fc819d3bf2b39276b31d293f777d6724bafcf8909590c125dd90b5db"
+    },
+    "tests/Longe.Metaphysics.Contracts.Tests/Longe.Metaphysics.Contracts.Tests.csproj": {
+      "upstream": "f634237adee2ea42096685a338ebfaf2cd0fcfcd75e5df8191ae5d40afb912f4"
+    },
+    "tests/Longe.Metaphysics.Tests/DeterministicVectors.cs": {
+      "upstream": "4a7260e65abae254604d9cc106b9f68e2536c13e53636c3ab43ebd4777211199"
+    },
+    "tests/Longe.Metaphysics.Tests/Longe.Metaphysics.Tests.csproj": {
+      "upstream": "aafa956ea4ff28962ef29b1694d5b0e8bad800fbd3169bb4fcabac84bfae5f95",
+      "reason": "去掉 Core.Tools 与 Longe.Llm 引用",
+      "local": "187a2d3b27ff97f04300ed99cddb9b94a371a869c0d2773d75fd90077cc127f9"
+    },
+    "tests/Longe.Metaphysics.Tests/MetaphysicsInfrastructureTests.cs": {
+      "upstream": "fc8a3d4431f05189b303bc4605be50ea6f5026315e3184e03ce7327efc2c3bda",
+      "reason": "删去走旧 Agent 工具注册表的那一条测试及其调用辅助；档案作用域、容量与到期、会话结束清理三条保留原样",
+      "local": "417c57d2b9d3e433f4fefe1518151ff5efb337c577c8d95eef819f859d286917"
+    },
+    "tests/Longe.Novel.Context.Tests/LlmBiographyExtractorTests.cs": {
+      "upstream": "da7b9497d0e03772687766c16020b867cee619dd543a8888aad7ed0d7c0364c4"
+    },
+    "tests/Longe.Novel.Context.Tests/Longe.Novel.Context.Tests.csproj": {
+      "upstream": "e562aa21015ff389108ef79694d42c1f702a660bb787533aa7021bde6c5d32dd"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelContextCompileTests.cs": {
+      "upstream": "f4b260bf4e7ff3dc29bdc611f95df1bd26a61ed68f2351b4ae0381d7b148f1d6",
+      "reason": "范文、反例和 AI 自写的范文换成手写的合成句子（所有者 2026-12-17 裁定换掉取自真实试跑的文字）",
+      "local": "e4a0168c5715586cdb499f760d224679b2483f0afabdae0b237b487664b21980"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelContextPluginTests.cs": {
+      "upstream": "e49484b51173729212b7fe7957a2b116c2f753dc7bd08c22aeeb261572977d01"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelContextPropertyTests.cs": {
+      "upstream": "a87066b23f839b1c7b0711b6d5e41e063323a8b074dc39b16b0a7369625e0fd8"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelContextTestKit.cs": {
+      "upstream": "4d4ecb5ba4feb35f91d6aefeaf1d64223c00375d678151b83ce72e94a103afe2"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelProjectionFaultTests.cs": {
+      "upstream": "80963fa81b9f06e083344193b75e23e970fcd03b33ae498c6dd54023d67c8a08"
+    },
+    "tests/Longe.Novel.Context.Tests/NovelProjectionTests.cs": {
+      "upstream": "070fb6292e7b9d0c8663808244cdd48b2ee47d3dc3d391f3f15f1437c08d29b8"
+    },
+    "tests/Longe.Novel.Core.Tests/Longe.Novel.Core.Tests.csproj": {
+      "upstream": "0d68b81ba54916744212dd677a42df7ac10adcd56f6434a67ecd26d016b00d4c"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelArchiveSchemaBehaviorTests.cs": {
+      "upstream": "aa03bd30aff7bee7615169a1f15bac44c41dee526a9392bd7d9c085be8ff8057"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelArchiveSchemaPropertyTests.cs": {
+      "upstream": "3c6c8f9f852532ce03784a545efd8e687173249c702cc26401ca5d17a882dab0"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelArchiveSchemaTests.cs": {
+      "upstream": "a890e2d68162fc7723aa04f14c9f36cb2f9f20c82c4889cc8f7068d871284ddc"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelClaimConflictTests.cs": {
+      "upstream": "925fa7b7d6ea38d2ba6add97e338c91fc5d0bb07b1dc6040b1a15e121d658064"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelPayloadTests.cs": {
+      "upstream": "f970c109ad60d59102d3e6f4c898672a457b1b6782f3565fade76b44d13e4522"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreArchiveDerivedTests.cs": {
+      "upstream": "33be96f29f45a8fd2b2d5878200bca324f6cd29ec0663df481ac62ddadb34cd3"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreArchiveQueryTests.cs": {
+      "upstream": "aeda01125a1214c43e23e1e7f305bd0b59008d0a4879c225dfd8902c75fab610"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreArchiveTests.cs": {
+      "upstream": "18da57a9ebd13f4c97fcf80d6a93bebd4de95ad278011fbf9a67c7bd028806be"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreCommitTests.cs": {
+      "upstream": "2dd1562f150fbf54ba6b14a83fd32c43e2b8017bdd7b31edf3b896332a64351a"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreLifecycleTests.cs": {
+      "upstream": "342507456633d47de2cc2fb99f801c42d3bfcec33d50a0106162572ebe784fab"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreSubscriptionTests.cs": {
+      "upstream": "44da5c7429ff6df3294b95d6709c9202738680bac21fe7463e71300a5e7f44f5"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStoreTestBase.cs": {
+      "upstream": "9535b9c1691519e0c1d741b54c03e1845505044277ce78dc64f26fc5549d375d"
+    },
+    "tests/Longe.Novel.Core.Tests/NovelStyleSampleTests.cs": {
+      "upstream": "6b40d07dd64f448804d0b1d4e2d7a1ace755709a701d16d8ba2aae58784b00c8",
+      "reason": "反例的默认正文换成手写的合成句子（所有者 2026-12-17 裁定换掉取自真实试跑的文字）",
+      "local": "275deebec14fa743b0c3c6388c5607cdea6bf6c8418188153fae5eedb912b9de"
+    },
+    "tests/Longe.Novel.Export.Tests/ExportFixture.cs": {
+      "upstream": "8d0b627c7b496a5bd7c79076e64ed505541c41fc89bb059f9f761c1226d0b2f7"
+    },
+    "tests/Longe.Novel.Export.Tests/ExportPluginWiringTests.cs": {
+      "upstream": "1b50a338810455f5bd71f9160d08f1ff8e7e5ce6cb3d0bdd6495fdc4564bee83"
+    },
+    "tests/Longe.Novel.Export.Tests/Longe.Novel.Export.Tests.csproj": {
+      "upstream": "d46b97e3f94a90beecf475128e8f47b5f09d77a1e35d3cba21938cebfcc4bc94",
+      "reason": "去掉对旧 Longe.Boot 的引用",
+      "local": "fedeed3e43add3d7ea13472726a238cb244533f7721cf2a47e7fbcaf8c8641cb"
+    },
+    "tests/Longe.Novel.Export.Tests/NovelExportChapterHeadingTests.cs": {
+      "upstream": "d7414f5055ea61ecb567429135ce3765c97a5d9c5f4d36df41cb703e03ba7c99",
+      "reason": "取自真实试跑的书名、章标题和正文句子换成手写的合成样例（所有者 2026-12-17 裁定），章标题规则的断言不变",
+      "local": "96b1d2f659a9f10f7cd7bf58b066c1b4529d966787225294c891c2ae7098d9e4"
+    },
+    "tests/Longe.Novel.Export.Tests/NovelExportTests.cs": {
+      "upstream": "0315ea8672fe5794510bebab623b57362b0b41431d44c08b1fffd0f8f18e123e"
+    },
+    "tests/Longe.Novel.Production.Tests/DurableTaskHarness.cs": {
+      "upstream": "d7510c17b5167efc3332882d2259b20b8c76ea11a6d99495014a32b203bc35c2"
+    },
+    "tests/Longe.Novel.Production.Tests/Fakes.cs": {
+      "upstream": "3f94243b7de2cf60c3562c2e6132fdabb8075cccb2e7bc604f27858d2e01b0bb",
+      "reason": "带主角姓名的候选概念换成手写的合成样例（所有者 2026-12-17 裁定换掉取自真实试跑的文字），姓名替换所需的形态不变",
+      "local": "c5796c219a147d7c70d10a8b9be3b16bc8467152463544697a14cd1e7c39a5f9"
+    },
+    "tests/Longe.Novel.Production.Tests/InterceptingNovelStore.cs": {
+      "upstream": "fa4bdcebbc646ad11d8d984dfd8f3160cf4ee756629a52ed1b62952b721a3e6d"
+    },
+    "tests/Longe.Novel.Production.Tests/Longe.Novel.Production.Tests.csproj": {
+      "upstream": "d6d9bcaadafa6027836c9d1605e97de08d700f866c041272115e4bf5c149ae7c",
+      "reason": "去掉对旧 Longe.Boot 的引用；夹具注释改为手写的合成样例（所有者 2026-12-17 裁定换掉真实试跑的样例）",
+      "local": "7943827668147fdb622121bf995ff2f93f6fbebf31aae5a114f21cb9223e0ffc"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchChapterContinuityTests.cs": {
+      "upstream": "a4c9f40e812077c851495685049ecfba360cdc6de6c30ad0f5383b2425a4fe4b",
+      "reason": "试跑期间写进测试、与那次试跑同一故事的人名和句子（周启、取件单、卷帘门、拆迁告示）换成手写的合成句子（所有者 2026-12-17 裁定），前章正文进入提示的断言不变",
+      "local": "5df12044e2eba8ac1a001175c410a8bfcdd01441e75c53fa0f62138ce06af9c2"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchChapterPositioningTests.cs": {
+      "upstream": "0b832d2ada829f7a800feeb3ba8f0742b8b2cc51181144a434277d67000df9d7"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchDirectionGateTests.cs": {
+      "upstream": "77e9124e658bae76ae94cc030e35a0d4c5bf2c43d199def43ae7223dd8a2be33"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchDurableTests.cs": {
+      "upstream": "450c80db6d22e6b6682ec37e210612c9366473b2a5fede1e2ca4d99895fe15b2"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchPropertyTests.cs": {
+      "upstream": "ad14aa55dd56271fbf751cb5d9f8b2dbcc4380ef6ecd0d9a2462b5a7000826ec"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchProseStylePromptTests.cs": {
+      "upstream": "9a1ee8c0cc0647a960fa090bc8f744c7d538a95723a2c9d2eab13d1b6b93071d",
+      "reason": "试跑期间写进测试、与那次试跑同一故事的章名和句子（拆表、父亲把工具推过来）换成手写的合成句子（所有者 2026-12-17 裁定），起草与修订提示共用文风约束的断言不变",
+      "local": "59e6a90b452d19643204a9031ae4818db1945f493bca489bfe3ecf6ce1b11c44"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchRevisionFindingsTests.cs": {
+      "upstream": "1efb57a9ea690e8e101efc9a3f8b9ece550801e8964ce15571e65b92653d428a",
+      "reason": "第 3 章正文载体和脚本发现改用合成样例，读取换名后的 Fixtures/review-response-chapter-0003.txt（所有者 2026-12-17 裁定换掉真实试跑的模型输出）；一条测试改名，断言的修订提示行为不变",
+      "local": "772ba57dcdf85e01cfcc6eb4616fe92a2e37123ba97407b5a05d0c1d2b928779"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchSceneBoundaryTests.cs": {
+      "upstream": "d45f42eb0634a3a5ae99120265843aa9581e665a32b2de45ffd1ec72cf724f56"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchStateActionTests.cs": {
+      "upstream": "79746a74eca6411849620b8d500640514a885fa26ff0d1ac499ab7cbbd3e5776"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelBatchTests.cs": {
+      "upstream": "4008170b1e45fbe84d74ef82252a3abc50bbac4df74c7b02a0584aacbce1d1d9",
+      "reason": "范文和反例换成手写的合成句子（所有者 2026-12-17 裁定换掉取自真实试跑的文字）",
+      "local": "53947d7179e29489b5eb45aad4b779049cdbbfefeacf0e65821115e6722bc013"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelCoreFixture.cs": {
+      "upstream": "542a48a95e7c31b9d173caad49479737a2b2b3376b4cf667c78c78699e0110d5"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelEnvelopeShapeTests.cs": {
+      "upstream": "ef89d6b7ee70c1540c07dc5ed1acae2f6f02fbdb809d0c987fe17537de62aeb0",
+      "reason": "改读合成样例 concepts-object-chapters.txt 和 concepts-truncated.txt（所有者 2026-12-17 裁定换掉真实试跑的模型输出）；四条测试名去掉 Real，断言的解析行为不变",
+      "local": "e109b26a5799c4bcba8628609d3a0523a6d6df9ffd0c26e8183525298013f8e1"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelFaultInjectionMatrixTests.cs": {
+      "upstream": "890833478ca5366769b0e93c13e2dbe5b968c63c6b25d8b75762faabeef0a470"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelPlanningPropertyTests.cs": {
+      "upstream": "25a4b3ff178f25b4b7fbce5da4d777123fe983d11783cd285edb9d51a269373c"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelPlanningTests.cs": {
+      "upstream": "0db0939472533f3b80f4b49aaa99e397b29f8bf897464a879ec8a1fbb2a5af39",
+      "reason": "取自真实试跑的排除句式、主角姓名和章纲换成手写的合成样例（所有者 2026-12-17 裁定），句式结构与断言的判定不变",
+      "local": "2f0a5be18a3dc039406176798f6dc7187f45500ae64002cb1f76a8f20a571a30"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelProductionExtensionTests.cs": {
+      "upstream": "35c88d1f6c4285217bf1e66c412d4e75151746607f50b60b298a5a7661c6183b"
+    },
+    "tests/Longe.Novel.Production.Tests/StoreContextCompiler.cs": {
+      "upstream": "9180ead1f8740d3bd046af7098a9011c0c3a0521f2ba48a4ac67300d0094a865"
+    },
+    "tests/Longe.Novel.Review.Tests/BarrierStore.cs": {
+      "upstream": "e7f07b65c3250105765e92be1f842eaf0a4664d2dc4ca9f770b77b7d8993c96f"
+    },
+    "tests/Longe.Novel.Review.Tests/ItemRaceStore.cs": {
+      "upstream": "b152a21a2228828d288f87f8eb4b745f43e38a03e6ba1bebaed66e3b1362cbbd"
+    },
+    "tests/Longe.Novel.Review.Tests/Longe.Novel.Review.Tests.csproj": {
+      "upstream": "dabeaf8c0b2c67497c0290443a8cb9d8620b8bd8488f35c92a11fa86b408f447",
+      "reason": "去掉对旧 Longe.Boot 的引用；夹具注释改为手写的合成样例（所有者 2026-12-17 裁定换掉真实试跑的样例）",
+      "local": "9f3f670e6a431c9dbf2c41b3701488c4992b247f3d1827467900044ae0fd5633"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelItemCasTests.cs": {
+      "upstream": "791aa080491c241acd2e0664fc2c12f8e97d5cdafecc476ce7835f353c27d151"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelLedgerVerificationTests.cs": {
+      "upstream": "cdd11586ad40da6f08d0d6756e4d5e1aa34f02fba26f0712ad097a56e4543af0"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewAggregationTests.cs": {
+      "upstream": "c9f82d7399cba617047998bdf13d2af3dbe98321b24cd1aa388dad9a9e79696f"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewBaselineEvidenceTests.cs": {
+      "upstream": "4a568c5c26b9d92f73b17123b283e583ab30b8d6b52eeafd711deab4b441c21d",
+      "reason": "改用合成样例的契约和第 2–4 章应答（所有者 2026-12-17 裁定换掉真实试跑的模型输出）；两条回放测试改名，引用的契约句随新样例改写，断言的拒收原因不变",
+      "local": "7bb3480b7713b06b9754177a92ac8f029f018aefbf1b2be9226b98689922f026"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewChapterSampleTests.cs": {
+      "upstream": "3e2a5b3f92b985170110b87399b83260e26ff291c3f9542fb687de46a28fb693",
+      "reason": "改读 Fixtures/review-sample/ 的合成样例（所有者 2026-12-17 裁定换掉真实试跑的模型输出）；测试名、请求号和断言里的正文句子随新样例改写，钉住的采纳、拒收与确定性文风行为不变",
+      "local": "3349730a5956e75960857c9da1cf10d123dac140b867d7e898100517e7da333b"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewQuoteLocationTests.cs": {
+      "upstream": "5d5ea474123905b3086254a76392ac930e85c0116a2d9fa971314ef145eb4c52",
+      "reason": "取自真实试跑的引文换成手写的合成句子（所有者 2026-12-17 裁定），跨段落、空白差异、精确匹配、失配与契约基线几种定位情形不变",
+      "local": "ea28b8dffb340f663ef3590358d65ded4c3ae5e268177006cc2241d24213f236"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewStyleTests.cs": {
+      "upstream": "b18ce89eb10c79e0e0a7eb45aac77b806b65e6cd856ddb1ec4ff1db4fc046c57",
+      "reason": "取自真实试跑的正文句子换成手写的合成样例（所有者 2026-12-17 裁定），「了一下」的次数与对白回声的形态不变",
+      "local": "d6ae87cf461a1de707fb6cfd4263e4575903aa44b2599b4fcd21fbfb7d46aed4"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelReviewTests.cs": {
+      "upstream": "2ad66fc05c110054dd50f00e8a58bb4c3ed5f1098401aacb9872ad7dccce8c10"
+    },
+    "tests/Longe.Novel.Review.Tests/NovelSupersedeTests.cs": {
+      "upstream": "36ac046d0289f472551b277501976504e16af1ac4bcf09dbf2b0a6a7c21a664b"
+    },
+    "tests/Longe.Novel.Review.Tests/PatchMergeTests.cs": {
+      "upstream": "5d74d1cccc19e8c0d8e97c29d218699d203a50781661f1c63570c173662dbc87"
+    },
+    "tests/Longe.Novel.Review.Tests/ReviewFixture.cs": {
+      "upstream": "022f418205143287f9debded69ef00c4e584bf7645ef17c96900615096a54a5b"
+    },
+    "tests/Longe.PluginPackages.Tests/Longe.PluginPackages.Tests.csproj": {
+      "upstream": "01cb1a51cf9a51e82533a024d2295160aa7866b2de80e0ffa8a1e9799e328bac",
+      "reason": "只跑清单准入测试，引用准入工程及其依赖；去掉安装器、市场、账号、Web 客户端等测试依赖",
+      "local": "60207873bad6e575e9a8cdc7a947d7aaec3312ce1380ee840e1a68be9d543e34"
+    },
+    "tests/Longe.PluginPackages.Tests/ManifestAdmissionTests.cs": {
+      "upstream": "1eb5b63f2eecb71b6d29196b658ba112c6f26a2e0ad6276aecad6deaa9d79081"
+    },
+    "tests/Longe.Protocols.Tests/BoundedLineReaderTests.cs": {
+      "upstream": "9e3d8b15caeaeb763f49427bb7edba6d8804b99a1637117d798f2f35ae2a2b92"
+    },
+    "tests/Longe.Protocols.Tests/Longe.Protocols.Tests.csproj": {
+      "upstream": "e810bf429988eb8eb9cdc27c550c6d2e0a344ada712338d528415cc9508867b2"
+    },
+    "tests/Longe.Storage.Json.Tests/JsonStorageBackendTests.cs": {
+      "upstream": "7bf08fd2abf6244a6971a248dcae52c002d44d0f8ee3a91686cb265b0e9b8d4e"
+    },
+    "tests/Longe.Storage.Json.Tests/JsonStorageQuarantineTests.cs": {
+      "upstream": "b452a9d569d1e85de117045fa662192c2d8b43f3f4d3f01269817c2c3b26a052"
+    },
+    "tests/Longe.Storage.Json.Tests/Longe.Storage.Json.Tests.csproj": {
+      "upstream": "f462a7a5ce78d3637fe4146d75686c38eaa5554e4bb5712257bb24db961a48fe"
+    },
+    "tests/Longe.Storage.Tests/Longe.Storage.Tests.csproj": {
+      "upstream": "4bc757c1e1f4b135ee5f9aaa26eea656a66e385f818fd385a8d590aea2d94f98"
+    },
+    "tests/Longe.Storage.Tests/StorageDomainPolicyTests.cs": {
+      "upstream": "0696886f33b34b55519464138274e0e5e2657ef02e89d6d65a2e1e3266d831fb"
+    },
+    "tests/Longe.Storage.Tests/StorageDomainTypedCasTests.cs": {
+      "upstream": "5362a09b1e52ed68208eaaf4a6fbf95def0776f018f2ad34513ce801bd11eb7e"
+    },
+    "tests/Longe.Storage.Tests/StorageHubTests.cs": {
+      "upstream": "020a499a264e6413e6a71cdf02167095e3a4421a1b2e462ff97f9372ef2ab0b4"
+    },
+    "tests/Longe.Subprocess.Local.Tests/DesktopLoginShellEnvironmentTests.cs": {
+      "upstream": "34d433c7ff7e8b93b4ead343688ccdcec009a42bacfd2b08d50c36685431d591"
+    },
+    "tests/Longe.Subprocess.Local.Tests/EnvelopeTests.cs": {
+      "upstream": "ef1d691a9991355159563474284e550837098a13917d9a9cf1744f105cca7347"
+    },
+    "tests/Longe.Subprocess.Local.Tests/EnvironmentTrustTierTests.cs": {
+      "upstream": "8ca549f285d368c73b5df150a2aad6e4264e035873ddfb01178e4801c296e631"
+    },
+    "tests/Longe.Subprocess.Local.Tests/LocalSubprocessTests.cs": {
+      "upstream": "6a6f43f5846e4541c7008c9a4e1e5aa1433ef451e2c0cf6ce35754803ea0335b"
+    },
+    "tests/Longe.Subprocess.Local.Tests/Longe.Subprocess.Local.Tests.csproj": {
+      "upstream": "ab93c969ec7730aab5710e583a167d293edb6b5973ac5c612f0f5c5f24792276"
+    },
+    "tests/TestSupport/EphemeralKestrel.cs": {
+      "upstream": "aec4ea918355fdc0351812f6a010c2ba87b0c2be345a01455a9612419ea22038"
+    }
+  },
+  "added": {
+    "Longe.Reuse.slnx": {
+      "sha256": "0cc206cd09736289b3f7c21ed08395dbf10a22277aec7a5f8bb8ac91c2960469",
+      "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
+    },
+    "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {
+      "sha256": "97b8afabf2ebd692ab225b41f04f6ade1cf123c33b732828c5c9d92b35400961",
+      "reason": "旧仓持久任务测试原在 Longe.PluginExtensions.Tests，单独成工程，只引用本批工程"
+    },
+    "tests/Longe.Novel.Export.Tests/UnconfiguredRootTests.cs": {
+      "sha256": "00f5af7807959e854a4fc16645f5cd71480993f1473b9f183356e064cf30a0d2",
+      "reason": "作品库与导出未配置根目录时拒绝启动、不提供服务的回归测试（复用批次的改写）"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/README.md": {
+      "sha256": "f7d77eaa3877993e9ca90632b8c9a17293634577d3406fa3dfe0978953d2041c",
+      "reason": "合成样例的说明：所有者 2026-12-17 裁定把旧仓这里真实试跑的模型输出换成手写的合成样例，这里列出每个文件覆盖的行为"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/concepts-mixed-choice.json": {
+      "sha256": "6d3d074b54a54b6bc2ecbb610ceb7080d0064d8b352dfa360979aab505b9ff75",
+      "reason": "手写的三个候选概念，替换旧仓 Fixtures/concepts-live-m58.json（真实试跑的模型输出，所有者 2026-12-17 裁定换掉），供混搭选向回放"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/concepts-object-chapters.txt": {
+      "sha256": "038d8469bdef3c90c6af3bfc1465382779c69eefbdc769d3fc5f9182573e70c2",
+      "reason": "手写的合成模型输出，替换旧仓 Fixtures/concept-text-32k.txt（真实试跑的模型输出，所有者 2026-12-17 裁定换掉）；带 json 围栏，章纲是对象数组"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/concepts-truncated.txt": {
+      "sha256": "66ea24a88b5a015a57e30ba6e26f09787cf13f08368abb1e4278009c3e059d1f",
+      "reason": "手写的合成模型输出，替换旧仓 Fixtures/concept-text-truncated.txt（真实试跑的模型输出，所有者 2026-12-17 裁定换掉）；第二个候选在章纲中途截断"
+    },
+    "tests/Longe.Novel.Production.Tests/Fixtures/review-response-chapter-0003.txt": {
+      "sha256": "d71985c6ca33bc200fa87113c1f911ff1160b8ed2b235c8907ca3c2de43e36af",
+      "reason": "手写的合成审校应答，替换旧仓 Fixtures/chapter-0003-review-response.txt（真实试跑的模型输出，所有者 2026-12-17 裁定换掉）；内容与审校测试的第三章 r1 应答相同"
+    },
+    "tests/Longe.Novel.Production.Tests/NovelDirectionSampleReplayTests.cs": {
+      "sha256": "73ea3663bfaa9bff9add1019f82bbdf877bd630e4d4dd90f0615291458974d73",
+      "reason": "由旧仓 tests/Longe.Novel.Production.Tests/NovelDirectionLiveReplayTests.cs 改名改写：回放的候选概念换成手写的合成样例 Fixtures/concepts-mixed-choice.json（所有者 2026-12-17 裁定换掉真实试跑的样例），断言的混搭选向行为不变"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/README.md": {
+      "sha256": "5fc85c22b978ecf82aa8ace12aae20be4c29dd338d623a9253e8f0e2c140cfe8",
+      "reason": "合成样例的说明：所有者 2026-12-17 裁定把旧仓 Fixtures/live-m58/ 里真实试跑的模型输出和正文换成手写的合成样例，这里列出每个文件覆盖的行为"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0001.r2.txt": {
+      "sha256": "3e0b96def76efd5b4e6c06e7eb820d6e5d048c07ac8541cb9ba8bad3260031fc",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0001.r2.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）；「了一下」8 次、一处问句被逐字复述，另有四处章内矛盾供审校回放"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0002.r1.txt": {
+      "sha256": "dc3f873ec9196b9d10000af9036709e07f2a506f0746aaddc5c78827491ef8dd",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0002.r1.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0003.r1.txt": {
+      "sha256": "96274847659c961e2eeced0d05605c1880d4f54d6305ebe8807a878eadaee57e",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0003.r1.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0003.r2.txt": {
+      "sha256": "f4feaa5367ef48110c84ba3c2a98c8d8c093a004d6850c70b133d93875d7f56d",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0003.r2.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/chapter-0004.r1.txt": {
+      "sha256": "51f7762f61bd590e8cb35ec58fc5e6a151ae940b8c06c473356cb4ffc32c92bd",
+      "reason": "手写的合成正文，替换旧仓 Fixtures/live-m58/chapter-0004.r1.txt（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/creative-contract.r2.md": {
+      "sha256": "ce79ab804ef34864ead488153579644cfe874b43eea3266c6349b478e3c4b162",
+      "reason": "手写的合成契约，替换旧仓 Fixtures/live-m58/creative-contract.r2.md（所有者 2026-12-17 裁定换掉真实试跑的样例）；沿用旧渲染格式，正文仍写契约修订 r1"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0001.r2.json": {
+      "sha256": "6d13c5773c521699ea8c1ca7c4e105296d314b7242171cba8917e7b011045d91",
+      "reason": "手写的合成审校应答，替换旧仓 Fixtures/live-m58/review-response-live.chapter-0001.r2.json（真实试跑的模型输出，所有者 2026-12-17 裁定换掉）；9 条发现全部可采纳，其中 3 条引文把相邻两段拼成一句"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0002.r1.json": {
+      "sha256": "14f2d83c139ea703f024869881368afc44ea72350b8b72c798009365cf8f10ed",
+      "reason": "手写的合成审校应答，替换旧仓同名的真实试跑输出（所有者 2026-12-17 裁定）；一条引文带半角逗号的文风建议，一条只引用契约的发现"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0003.r1.json": {
+      "sha256": "7fd9b770510c965095820137922382c668810a4c1c0edfec7649f8177aad97f5",
+      "reason": "手写的合成审校应答，替换旧仓同名的真实试跑输出（所有者 2026-12-17 裁定）；3 条发现，第 3 条同时引用契约条款和正文"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0003.r2.json": {
+      "sha256": "40cebdc25d9997d813f8dfe1d086f932b119acd4acad7386d9553b15ee5caa4c",
+      "reason": "手写的合成审校应答，替换旧仓同名的真实试跑输出（所有者 2026-12-17 裁定）；含一条引文对不上正文的发现和一条只引用契约的发现"
+    },
+    "tests/Longe.Novel.Review.Tests/Fixtures/review-sample/review-response-chapter-0004.r1.json": {
+      "sha256": "e85364a47b7649697882fb619e2db7ad9c7e62a3150f062b1fbe1da915d01c47",
+      "reason": "手写的合成审校应答，替换旧仓同名的真实试跑输出（所有者 2026-12-17 裁定）；一条只引用契约的发现和三条严重度不同的正文发现"
+    },
+    "tests/Longe.Novel.Review.Tests/ReviewSampleFixture.cs": {
+      "sha256": "1081252ff319c06c97ee5fb50355d53fb8570cd0326cdac8d76ac0f05e22b971",
+      "reason": "替换旧仓 tests/Longe.Novel.Review.Tests/LiveM58Fixture.cs，改读 Fixtures/review-sample/ 下的合成样例（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    }
+  },
+  "lean": {
+    "root": "formal/lean",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "modules": {
+      "DurableTasks/Idempotency": {
+        "batch": "foundation",
+        "theorems": 11,
+        "private": 0
+      },
+      "DurableTasks/LeaseSignal": {
+        "batch": "foundation",
+        "theorems": 8,
+        "private": 0
+      },
+      "DurableTasks/ScanCoalescing": {
+        "batch": "foundation",
+        "theorems": 4,
+        "private": 0
+      },
+      "DurableTasks/SettledCache": {
+        "batch": "foundation",
+        "theorems": 30,
+        "private": 0
+      },
+      "DurableTasks/StateMachine": {
+        "batch": "foundation",
+        "theorems": 23,
+        "private": 0
+      },
+      "DurableTasks/TimedWait": {
+        "batch": "foundation",
+        "theorems": 14,
+        "private": 0
+      },
+      "DurableTasks/UnloadOrder": {
+        "batch": "foundation",
+        "theorems": 15,
+        "private": 0
+      },
+      "Evolution/EgressRedirect": {
+        "batch": "agents",
+        "theorems": 12,
+        "private": 0
+      },
+      "Expedition/Blueprint": {
+        "batch": "expedition",
+        "theorems": 23,
+        "private": 5
+      },
+      "Expedition/BlueprintTemplates": {
+        "batch": "expedition",
+        "theorems": 15,
+        "private": 2
+      },
+      "Expedition/Construction": {
+        "batch": "expedition",
+        "theorems": 18,
+        "private": 1
+      },
+      "Expedition/LayoutSync": {
+        "batch": "expedition",
+        "theorems": 5,
+        "private": 0
+      },
+      "Expedition/ShowPreferences": {
+        "batch": "expedition",
+        "theorems": 6,
+        "private": 0
+      },
+      "Jobs/SubprocessFence": {
+        "batch": "agents",
+        "theorems": 9,
+        "private": 0
+      },
+      "LocalStorage/AtomicPublish": {
+        "batch": "cordis",
+        "theorems": 28,
+        "private": 0
+      },
+      "LocalStorage/DaclProvenance": {
+        "batch": "cordis",
+        "theorems": 20,
+        "private": 0
+      },
+      "LocalStorage/OwnerOnly": {
+        "batch": "cordis",
+        "theorems": 50,
+        "private": 0
+      },
+      "LocalStorage/PermissionPreservation": {
+        "batch": "cordis",
+        "theorems": 16,
+        "private": 0
+      },
+      "LocalStorage/SecureOpen": {
+        "batch": "cordis",
+        "theorems": 47,
+        "private": 4
+      },
+      "Meeting/Protocol": {
+        "batch": "meeting",
+        "theorems": 30,
+        "private": 0
+      },
+      "Novel/AgentAuthority": {
+        "batch": "novel",
+        "theorems": 23,
+        "private": 0
+      },
+      "Novel/ArchiveSchema": {
+        "batch": "novel",
+        "theorems": 24,
+        "private": 0
+      },
+      "Novel/Authority": {
+        "batch": "novel",
+        "theorems": 25,
+        "private": 0
+      },
+      "Novel/ChapterContinuity": {
+        "batch": "novel",
+        "theorems": 33,
+        "private": 0
+      },
+      "Novel/Context": {
+        "batch": "novel",
+        "theorems": 80,
+        "private": 0
+      },
+      "Novel/ContinuityLedger": {
+        "batch": "novel",
+        "theorems": 98,
+        "private": 0
+      },
+      "Novel/ContractDocument": {
+        "batch": "novel",
+        "theorems": 12,
+        "private": 0
+      },
+      "Novel/DirectionSeed": {
+        "batch": "novel",
+        "theorems": 29,
+        "private": 0
+      },
+      "Novel/ExclusionMatching": {
+        "batch": "novel",
+        "theorems": 72,
+        "private": 0
+      },
+      "Novel/ExportCompletion": {
+        "batch": "novel",
+        "theorems": 93,
+        "private": 0
+      },
+      "Novel/ModelEnvelopeShape": {
+        "batch": "novel",
+        "theorems": 36,
+        "private": 0
+      },
+      "Novel/OutcomeResolution": {
+        "batch": "novel",
+        "theorems": 21,
+        "private": 0
+      },
+      "Novel/ProductionBasic": {
+        "batch": "novel",
+        "theorems": 27,
+        "private": 0
+      },
+      "Novel/ProductionGate": {
+        "batch": "novel",
+        "theorems": 41,
+        "private": 0
+      },
+      "Novel/ResumeEpoch": {
+        "batch": "novel",
+        "theorems": 33,
+        "private": 0
+      },
+      "Novel/ReviewEvidence": {
+        "batch": "novel",
+        "theorems": 38,
+        "private": 0
+      },
+      "Novel/ReviewIntake": {
+        "batch": "novel",
+        "theorems": 33,
+        "private": 0
+      },
+      "Novel/ReviewQuoteLocation": {
+        "batch": "novel",
+        "theorems": 28,
+        "private": 0
+      },
+      "Novel/ReviewStyle": {
+        "batch": "novel",
+        "theorems": 21,
+        "private": 0
+      },
+      "Novel/RevisionInput": {
+        "batch": "novel",
+        "theorems": 20,
+        "private": 0
+      },
+      "Novel/RevisionSafety": {
+        "batch": "novel",
+        "theorems": 9,
+        "private": 0
+      },
+      "Novel/StateTransitionAtomicity": {
+        "batch": "novel",
+        "theorems": 29,
+        "private": 5
+      },
+      "Novel/Story": {
+        "batch": "novel",
+        "theorems": 29,
+        "private": 0
+      },
+      "Novel/StyleSamples": {
+        "batch": "novel",
+        "theorems": 25,
+        "private": 0
+      },
+      "Novel/TrialSeedRendering": {
+        "batch": "novel",
+        "theorems": 22,
+        "private": 0
+      },
+      "Novel/VariantPromotion": {
+        "batch": "novel",
+        "theorems": 15,
+        "private": 0
+      },
+      "Packages/Admission": {
+        "batch": "packages",
+        "theorems": 24,
+        "private": 0
+      },
+      "Packages/SemVer": {
+        "batch": "packages",
+        "theorems": 32,
+        "private": 0
+      },
+      "Protocols/ClaudePermissionRouting": {
+        "batch": "agents",
+        "theorems": 10,
+        "private": 0
+      },
+      "Protocols/CodexForeignMcpDiagnostic": {
+        "batch": "agents",
+        "theorems": 13,
+        "private": 0
+      }
+    }
+  }
+}

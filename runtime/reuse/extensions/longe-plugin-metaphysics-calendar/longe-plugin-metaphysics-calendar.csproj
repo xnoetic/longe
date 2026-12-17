@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <CopyProjectReferencesToOutputDirectory>false</CopyProjectReferencesToOutputDirectory>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Metaphysics.Calendar.Tests" />
+    <ProjectReference Include="../../src/Cordis/Cordis.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="../../src/Longe.Metaphysics.Contracts/Longe.Metaphysics.Contracts.csproj" Private="false" ExcludeAssets="runtime" />
+    <PackageReference Include="lunar-csharp" PrivateAssets="all" />
+    <PackageReference Include="NodaTime" PrivateAssets="all" />
+    <None Include="longe-plugin.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="icon.svg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
