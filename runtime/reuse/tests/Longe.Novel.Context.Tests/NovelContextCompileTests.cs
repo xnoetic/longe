@@ -915,8 +915,9 @@ public sealed class NovelContextCompileTests : NovelContextTestBase
     public async Task Compile_AuthorStyleSamples_LandInTheirOwnSections()
     {
         var book = await OpenBookAsync();
-        var sampleText = "他把表壳扣上，听见一声轻响。她说：走吧。";
-        var counterText = "他没有翻过来。凳子腿又刮了一下地。";
+        // 范文/反例是手写的合成样例。
+        var sampleText = "雨点打在百叶箱上，她数到第三下才去开门。老魏在屋里咳了一声。";
+        var counterText = "她心里五味杂陈，泪水模糊了双眼。";
         var snapshot = await AppendIntentBlocksAsync(
             book.BookId,
             [
@@ -945,7 +946,7 @@ public sealed class NovelContextCompileTests : NovelContextTestBase
     public async Task Compile_AiManagedBlockWithStyleKind_StaysAHardConstraint()
     {
         var book = await OpenBookAsync();
-        var aiText = "AI 自己写的所谓范文：他解了半分钟，指甲盖刮到纸。";
+        var aiText = "AI 自己写的所谓范文：海风呜咽着，仿佛在诉说岛上的往事。";
         var snapshot = await AppendIntentBlocksAsync(
             book.BookId,
             [new NovelBlock("style-sample-2", aiText, NovelBlockOwnership.AiManaged, false, "style-sample")]);

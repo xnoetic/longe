@@ -11,11 +11,13 @@ namespace Longe.Novel.Review.Tests;
 /// 同时发现仍必须锚定在被审正文。
 /// </summary>
 /// <remarks>
-/// 修复前的真实缺陷（M58 live-final4 第 2–4 章）：模型把创作契约条款列进 evidence 时，
+/// 修复前的缺陷（早先一次真实试跑的第 2–4 章暴露）：模型把创作契约条款列进 evidence 时，
 /// <c>NovelReviewService.ValidateFinding</c> 只认本次扫描集合（只有被审那一章），
 /// 于是整条发现被丢弃，报告只在 <c>unknownAreas</c> 留一笔
 /// <c>invalid-evidence:unknown-document:creative-contract</c>——最该报的“违反创作契约”类发现
 /// 因此消失，而且作者无法区分“真没查到”和“证据格式被拒”。
+/// 回放用的正文、契约与应答都是手写的合成样例（<c>Fixtures/review-sample/</c>），
+/// 模仿那次试跑里见过的应答形态。
 /// </remarks>
 public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
 {
@@ -48,7 +50,7 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
         await _fixture.WriteChapterAsync(
             book.BookId, ChapterId, "第三章", "沈砚在雪夜收尸。", "seed-chapter-r1");
         await _fixture.PinContractAsync(
-            book.BookId, ContractId, "契约草稿：条款待定。", LiveM58Fixture.ContractR2);
+            book.BookId, ContractId, "契约草稿：条款待定。", ReviewSampleFixture.ContractR2);
         return book.BookId;
     }
 
@@ -80,7 +82,7 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
                 documentId = ChapterId,
                 kind = "verifiable-conflict",
                 severity = "major",
-                explanation = "正文新增了契约里没有的腾退限期线",
+                explanation = "撤站的期限是正文自己加的，契约里没有这条线",
                 evidence,
             },
         });
@@ -91,9 +93,9 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
     [Fact]
     public async Task Review_ContractClauseEvidenceIsAcceptedAlongsideManuscriptEvidence()
     {
-        // 真实模型就是这样给的：正文句子 + 契约条款作依据。
+        // 早先试跑里模型就是这样给的：正文句子 + 契约条款作依据。
         _model.Reply(Envelope(
-            Evidence(ContractId, ContractBlock, "故事承诺：一个在旧商场修表的中年人"),
+            Evidence(ContractId, ContractBlock, "故事承诺：一个刚到海岛气象站的年轻观测员"),
             Evidence(ChapterId, "body", "沈砚在雪夜收尸")));
 
         var report = await ReviewAsync("review-contract-mixed");
@@ -130,7 +132,7 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
 
         // r2 才有的句子接受；r3 才有的句子按 quote-mismatch 拒绝（证明不是拿 head 校验）。
         _model.Reply(Envelope(
-            Evidence(ContractId, ContractBlock, "故事承诺：一个在旧商场修表的中年人"),
+            Evidence(ContractId, ContractBlock, "故事承诺：一个刚到海岛气象站的年轻观测员"),
             Evidence(ChapterId, "body", "沈砚在雪夜收尸")));
         var accepted = await ReviewAsync("review-pinned-r2");
         var acceptedFinding = Assert.Single(accepted.Findings);
@@ -151,7 +153,7 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
     {
         // 只有契约引用（没有一条指向被审正文）：整条拒绝，并且原因说得清。
         _model.Reply(Envelope(
-            Evidence(ContractId, ContractBlock, "故事承诺：一个在旧商场修表的中年人")));
+            Evidence(ContractId, ContractBlock, "故事承诺：一个刚到海岛气象站的年轻观测员")));
 
         var report = await ReviewAsync("review-baseline-only");
 
@@ -214,10 +216,10 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
                 documentId = ChapterId,
                 kind = "verifiable-conflict",
                 severity = "major",
-                explanation = "正文新增了契约里没有的腾退限期线",
+                explanation = "撤站的期限是正文自己加的，契约里没有这条线",
                 evidence = new object[]
                 {
-                    Evidence(ContractId, ContractBlock, "故事承诺：一个在旧商场修表的中年人"),
+                    Evidence(ContractId, ContractBlock, "故事承诺：一个刚到海岛气象站的年轻观测员"),
                     Evidence(ChapterId, "body", "沈砚在雪夜收尸"),
                 },
             },
@@ -246,12 +248,12 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Replay_LiveChapterThreeAdoptsTheContractCitingFinding()
+    public async Task Replay_SampleChapterThreeAdoptsTheContractCitingFinding()
     {
-        // M58 live-final4 第 3 章 r1 的真实应答：3 条发现，第 3 条同时引用契约条款与正文。
+        // 第 3 章 r1 的样例应答：3 条发现，第 3 条同时引用契约条款与正文。
         await _fixture.WriteChapterAsync(
-            _bookId, ChapterId, "第三章", LiveM58Fixture.Chapter(ChapterId, 1), "replay-ch3-r1");
-        _model.Reply(LiveM58Fixture.Response(ChapterId, 1));
+            _bookId, ChapterId, "第三章", ReviewSampleFixture.Chapter(ChapterId, 1), "replay-ch3-r1");
+        _model.Reply(ReviewSampleFixture.Response(ChapterId, 1));
 
         var report = await ReviewAsync("review-replay-ch3-r1");
 
@@ -322,7 +324,7 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
     {
         // 采纳一条“正文 + 契约”混合证据的发现：契约引用只能是参照，不能变成可改目标。
         _model.Reply(Envelope(
-            Evidence(ContractId, ContractBlock, "故事承诺：一个在旧商场修表的中年人"),
+            Evidence(ContractId, ContractBlock, "故事承诺：一个刚到海岛气象站的年轻观测员"),
             Evidence(ChapterId, "body", "沈砚在雪夜收尸")));
         var report = await ReviewAsync("review-proposal-scope");
         var finding = Assert.Single(report.Findings);
@@ -398,7 +400,7 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
                         [
                             new NovelBlockPatch(
                                 chapter.Blocks[0].BlockId, NovelBlockPatchKind.Upsert,
-                                "补上腾退线的交代", Ownership: NovelBlockOwnership.AiManaged),
+                                "交代撤站期限从哪儿来", Ownership: NovelBlockOwnership.AiManaged),
                         ]),
                 ],
                 [finding.Id],
@@ -408,12 +410,12 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Replay_LiveChaptersTwoThreeFourMakeRejectionReasonsExplicit()
+    public async Task Replay_SampleChaptersTwoThreeFourMakeRejectionReasonsExplicit()
     {
         // 第 2 章：一条可定位的排版建议 + 一条只有契约证据的发现（仍拒，但原因改成 baseline-only）。
         await _fixture.WriteChapterAsync(
-            _bookId, "chapter-0002", "第二章", LiveM58Fixture.Chapter("chapter-0002", 1), "replay-ch2");
-        _model.Reply(LiveM58Fixture.Response("chapter-0002", 1));
+            _bookId, "chapter-0002", "第二章", ReviewSampleFixture.Chapter("chapter-0002", 1), "replay-ch2");
+        _model.Reply(ReviewSampleFixture.Response("chapter-0002", 1));
         var chapterTwo = await ReviewAsync("review-replay-ch2", "chapter-0002");
         Assert.DoesNotContain(
             chapterTwo.UnknownAreas, area => area.Contains("unknown-document", StringComparison.Ordinal));
@@ -426,10 +428,10 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
         // 第 3 章 r2：引文失配的那条仍拒（证据照样严格），契约-only 那条改成 baseline-only。
         await _fixture.WriteChapterAsync(
             _bookId, ChapterId, "第三章",
-            LiveM58Fixture.Chapter(ChapterId, 1), "replay-ch3-r2-a");
+            ReviewSampleFixture.Chapter(ChapterId, 1), "replay-ch3-r2-a");
         await _fixture.WriteChapterAsync(
-            _bookId, ChapterId, "第三章", LiveM58Fixture.Chapter(ChapterId, 2), "replay-ch3-r2-b");
-        _model.Reply(LiveM58Fixture.Response(ChapterId, 2));
+            _bookId, ChapterId, "第三章", ReviewSampleFixture.Chapter(ChapterId, 2), "replay-ch3-r2-b");
+        _model.Reply(ReviewSampleFixture.Response(ChapterId, 2));
         var chapterThree = await ReviewAsync("review-replay-ch3-r2");
         Assert.DoesNotContain(
             chapterThree.UnknownAreas, area => area.Contains("unknown-document", StringComparison.Ordinal));
@@ -443,8 +445,8 @@ public sealed class NovelReviewBaselineEvidenceTests : IAsyncLifetime
         // 第 4 章：3 条正文发现照旧采纳，契约-only 那条按 baseline-only 记原因。
         await _fixture.WriteChapterAsync(
             _bookId, "chapter-0004", "第四章",
-            LiveM58Fixture.Chapter("chapter-0004", 1), "replay-ch4");
-        _model.Reply(LiveM58Fixture.Response("chapter-0004", 1));
+            ReviewSampleFixture.Chapter("chapter-0004", 1), "replay-ch4");
+        _model.Reply(ReviewSampleFixture.Response("chapter-0004", 1));
         var chapterFour = await ReviewAsync("review-replay-ch4", "chapter-0004");
         Assert.DoesNotContain(
             chapterFour.UnknownAreas, area => area.Contains("unknown-document", StringComparison.Ordinal));

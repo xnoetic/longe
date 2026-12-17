@@ -175,8 +175,9 @@ public sealed class NovelBatchTests : IAsyncLifetime
     [Fact]
     public async Task Batch_StyleSamples_ReachDraftPromptButNotPlanPrompt()
     {
-        const string sampleText = "范文：他把表壳扣上，听见一声轻响，然后把账单推过来。";
-        const string counterText = "反例：他没有翻过来。镊子尖点了一下清洗盘边缘，轻轻一声。";
+        // 范文/反例是手写的合成样例。
+        const string sampleText = "范文：雨点打在百叶箱上，她数到第三下才去开门。";
+        const string counterText = "反例：她心里五味杂陈，泪水模糊了双眼。";
         _contractRevision = await AppendContractStyleSamplesAsync(sampleText, counterText);
         _model.Reply(ModelEnvelopes.Plan()).Reply(ModelEnvelopes.Chapter("第一章", "雪落长街，第一具尸首不是活人送来的。"));
         var run = await PrepareAsync(Proposal());

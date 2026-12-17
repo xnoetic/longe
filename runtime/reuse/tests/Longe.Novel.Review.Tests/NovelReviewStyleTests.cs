@@ -25,8 +25,9 @@ public sealed class NovelReviewStyleTests : IAsyncLifetime
         _fixture = await ReviewFixture.CreateAsync();
         _model = new ReviewScriptedModel();
         // 口头禅低于阈值、没有回声对白的正文（正例用的正文在各自的测试里另建书）。
+        // 本类的正文都是手写的合成样例。
         _bookId = await _fixture.SeedBookAsync(
-            "下午两点，他把寸镜推上眼眶，镊子尖拨了一下摆轮。父亲把表放在柜台上，说晚上来取。");
+            "天黑前要对一次数。她敲了一下风速仪的外壳，听听里面有没有杂音。记录本摊在窗台上，被风掀起一角。");
     }
 
     public async Task DisposeAsync() => await _fixture.DisposeAsync();
@@ -125,8 +126,8 @@ public sealed class NovelReviewStyleTests : IAsyncLifetime
     public async Task DeterministicStyle_TicAboveThresholdIsReportedAsStyleSuggestion()
     {
         var bookId = await CreateBookWithChapterAsync(
-            "他蹭了一下表壳，抖了一下——不重，就一下，笔停了一下，镊子尖点了一下清洗盘，"
-            + "凳子腿刮了一下地，杯子放回桌上碰了一下，卷帘门又响了一下。", "open-style-tic-high");
+            "雨下大了。她看了一下表，拍了一下雨衣上的水，又跺了一下脚。"
+            + "老魏咳了一下，翻了一下记录本，把铅笔在桌上敲了一下，窗户被风推得晃了一下。", "open-style-tic-high");
         _model.Reply("[]");
         var report = await ReviewAsync(
             "review-style-tic-high", bookId,
@@ -148,7 +149,7 @@ public sealed class NovelReviewStyleTests : IAsyncLifetime
     public async Task DeterministicStyle_DialogueEchoIsReportedButPlainAnswerIsNot()
     {
         var echoBook = await CreateBookWithChapterAsync(
-            "“停了几年了？”\n“停了几年了。”父亲说。", "open-style-echo");
+            "“灯塔几点亮？”\n“灯塔几点亮。”站长说。", "open-style-echo");
         _model.Reply("[]");
         var echoReport = await ReviewAsync(
             "review-style-echo", echoBook,
@@ -158,12 +159,12 @@ public sealed class NovelReviewStyleTests : IAsyncLifetime
             echoReport.Findings,
             finding => finding.Explanation.Contains("对白像回声", StringComparison.Ordinal));
         Assert.Equal(FindingKind.StyleSuggestion, echo.Kind);
-        Assert.Contains("停了几年了？", echo.Explanation, StringComparison.Ordinal);
+        Assert.Contains("灯塔几点亮？", echo.Explanation, StringComparison.Ordinal);
         Assert.Contains("改写方向", echo.Explanation, StringComparison.Ordinal);
 
         // 反例：正常一问一答（改变措辞）不算回声。
         var plainBook = await CreateBookWithChapterAsync(
-            "“停了几年了？”\n“记不清了。”父亲说。", "open-style-echo-plain");
+            "“灯塔几点亮？”\n“天黑就亮。”站长说。", "open-style-echo-plain");
         _model.Reply("[]");
         var plainReport = await ReviewAsync(
             "review-style-echo-plain", plainBook,
@@ -177,7 +178,7 @@ public sealed class NovelReviewStyleTests : IAsyncLifetime
     public async Task DeterministicStyle_NotRunWhenStyleIsNotRequested()
     {
         var bookId = await CreateBookWithChapterAsync(
-            "他蹭了一下表壳，抖了一下，笔停了一下，镊子点了一下，凳子刮了一下。", "open-style-not-requested");
+            "她看了一下表，拍了一下雨衣，老魏咳了一下，翻了一下本子，窗户晃了一下。", "open-style-not-requested");
         _model.Reply("[]");
         // 默认请求（rules/semantic/placeholder）不包含 style：不报文风发现。
         var report = await ReviewAsync("review-style-not-requested", bookId, ReviewCheckKinds.Default);
@@ -208,7 +209,7 @@ public sealed class NovelReviewStyleTests : IAsyncLifetime
         _model.Reply(Envelope(
             "style-suggestion", "major",
             "问题：段尾套路化——每段都用一声轻响收尾；改写方向：留一处最有力的收尾，其余删掉。",
-            quote: "父亲把表放在柜台上"));
+            quote: "记录本摊在窗台上，被风掀起一角"));
         var report = await ReviewAsync("review-style-quoted", _bookId, ReviewCheckKinds.Default);
 
         var style = Assert.Single(report.Findings);
@@ -270,7 +271,7 @@ public sealed class NovelReviewStyleTests : IAsyncLifetime
         // 文风的模型部分固定搭在语义那一次调用上：只请求 style 时不发模型调用，
         // 也不把 style 记成已覆盖，并显式记缺口。
         var bookId = await CreateBookWithChapterAsync(
-            "他蹭了一下表壳，抖了一下，笔停了一下，镊子点了一下，凳子刮了一下。", "open-style-only");
+            "她看了一下表，拍了一下雨衣，老魏咳了一下，翻了一下本子，窗户晃了一下。", "open-style-only");
         var report = await ReviewAsync("review-style-only", bookId, [ReviewCheckKinds.Style]);
 
         Assert.Empty(_model.Calls);
