@@ -1,6 +1,8 @@
-/* D-43 / D-44 / R-33. Workbench bottom-left "用量与额度" icon entry and trusted Usage Centre dialog.
-   Aligned with DESIGN.md (Light 宣纸清琉 / Dark 月夜青墨), 6-step typography scale,
-   4px spacing rhythm, hairline full-perimeter borders, and custom web/controls.js widgets. */
+/* D-43 / D-44 / D-67 / D-75 / R-33. Workbench bottom-left "用量与额度" icon entry and the single-screen Usage Centre panel,
+   shown inside full-screen Settings (embedded) or as a standalone trusted dialog.
+   Aligned with DESIGN.md (Light 宣纸清琉 / Dark 月夜青墨) and ui-color restrained paper-and-ink discipline:
+   uniform fixed-height single-strip quota cards, trailing circular quota rings, click-to-open full quota detail popover,
+   and GPU-composited (transform / opacity) data-flow micro-motions with complete prefers-reduced-motion fallback. */
 
 /* Compact icon-only entry inside .railBottom beside #runtime */
 #rail .railBottom #openUsage[aria-expanded=true] { background:var(--active);color:var(--ink) }
@@ -21,94 +23,167 @@
   #rail .railBottom #openUsage .usageStatusDot { right:5px }
 }
 
-/* Host Usage Centre modal: visibly smaller than the main page with generous perimeter margin (D-44) */
+/* Host Usage Centre single-screen modal: fixed pleasing proportions; card list auto-scrolls vertically on overflow (D-44 / D-75) */
 .usageCentre {
-  width:min(860px,calc(100vw - 112px));
-  height:min(620px,calc(100dvh - 104px));
+  width:min(820px,calc(100vw - 112px));
+  height:min(480px,calc(100dvh - 104px));
+  min-height:min(480px,calc(100dvh - 104px));
+  max-height:min(480px,calc(100dvh - 104px));
   max-width:none;
-  max-height:none;
   margin:auto;
   padding:0;
   border:1px solid var(--line);
   border-radius:16px;
-  background:var(--card,var(--paper));
+  background:var(--paper);
   color:var(--ink);
   box-shadow:var(--pop);
   overflow:hidden;
 }
-.usageCentre.is-empty { height:min(460px,calc(100dvh - 104px)) }
-.usageCentre[open],.usageCentre.embedded {
+.usageCentre[open] {
   display:flex;
   flex-direction:column;
   container:usageCentre / inline-size;
 }
-.usageCentre.embedded {
-  width:100%;
-  height:auto;
-  min-height:0;
-  margin:0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-  box-shadow:none;
-  overflow:visible;
-}
-.usageCentre.embedded.is-empty { height:auto }
-.usageCentre.embedded > header {
-  grid-template-columns:minmax(0,1fr) auto;
-  padding:0 0 16px;
-  background:transparent;
-}
-.usageCentre.embedded .ucHeadTitles h2 { font-size:var(--text-xl) }
-.usageCentre.embedded .ucBannerWrap { padding:0 0 12px }
-.usageCentre.embedded .ucBar { padding:0;background:transparent }
-.usageCentre.embedded .ucBody { padding:16px 0 0;overflow:visible }
 .usageCentre::backdrop { background:var(--scrim) }
 .usageCentre :is(h2,h3,h4,p) { margin:0 }
 .usageCentre button { font-size:var(--text-base) }
 .usageCentre button svg { width:16px;height:16px;flex:none }
 
-/* Header: title + close pinned on Row 1; action cluster wraps cleanly on narrow screens */
+/* Header: single-row instrument bar with title + live telemetry capsule on left, actions + close on right */
 .usageCentre > header {
+  position:relative;
   display:grid;
   grid-template-columns:minmax(0,1fr) auto auto;
   align-items:center;
-  gap:10px 12px;
-  padding:18px 18px 12px 24px;
+  gap:8px 12px;
+  padding:12px 16px 12px 20px;
+  border-bottom:1px solid var(--line);
   background:var(--card,var(--paper));
   flex:none;
+  overflow:hidden;
 }
-.ucHeadTitles { min-width:0 }
+.usageCentre.is-syncing > header::after {
+  content:"";
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:0;
+  height:1.5px;
+  background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--ink) 38%,transparent) 50%,transparent 100%);
+  transform:translateX(-100%);
+  pointer-events:none;
+}
+/* One line at every width: the live status may change length while syncing, so it truncates instead of wrapping and the
+   header height (and therefore the card list's scroll position) never jumps. */
+.ucHeadTitles {
+  display:flex;
+  align-items:center;
+  flex-wrap:nowrap;
+  gap:6px 12px;
+  min-width:0;
+}
+.ucHeadTitles h2 { flex:none;white-space:nowrap }
 .ucHeadTitles h2 {
   font-size:var(--text-lg);
   font-weight:var(--weight-semibold);
   line-height:var(--leading-tight);
   color:var(--ink);
 }
+.ucLivePill {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  min-height:24px;
+  min-width:0;
+  max-width:100%;
+  overflow:hidden;
+}
 .ucHeadSub {
-  margin-top:3px;
   font-size:var(--text-sm);
   color:var(--muted);
-  line-height:var(--leading-ui);
+  line-height:var(--leading-tight);
   font-variant-numeric:tabular-nums;
-  word-break:keep-all;
-  overflow-wrap:anywhere;
+  min-width:0;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
 }
-.ucHeadActions { display:flex;align-items:center;gap:8px;flex:none }
-.ucHeadActions :is(button.primary,button.secondary) { min-height:36px;padding-inline:14px;gap:6px }
-.ucHeadActions button.ucSpinning svg { animation:ucSpin .85s linear infinite }
+.ucHeadUpdated {
+  font-size:var(--text-xs);
+  color:var(--muted);
+  line-height:var(--leading-tight);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+  transition:opacity .16s var(--ease-standard);
+}
+@media (hover:hover) and (pointer:fine) {
+  .usageCentre > header .ucHeadUpdated { opacity:0 }
+  .usageCentre > header:is(:hover,:focus-within) .ucHeadUpdated { opacity:.85 }
+}
+
+/* Breathing telemetry status dot: neutral ink when normal, color reserved only for warnings/exhausted */
+.ucPulseDot {
+  position:relative;
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:var(--control);
+  color:var(--control);
+  flex:none;
+}
+.ucPulseDot.ok,.ucPulseDot.sync {
+  background:color-mix(in srgb,var(--ink) 62%,var(--paper));
+  color:color-mix(in srgb,var(--ink) 62%,var(--paper));
+}
+.ucPulseDot.warn { background:var(--amber);color:var(--amber) }
+.ucPulseDot.bad { background:var(--red);color:var(--red) }
+.ucPulseDot::after {
+  content:"";
+  position:absolute;
+  inset:-3px;
+  border-radius:50%;
+  background:currentColor;
+  opacity:0;
+  pointer-events:none;
+}
+
+.ucHeadActions { display:flex;align-items:center;gap:6px;flex:none }
+.ucHeadActions button.ucHeadBtn {
+  min-height:34px;
+  padding-inline:12px;
+  gap:6px;
+  font-size:var(--text-sm);
+}
+.ucHeadActions button.ucFilterBtn {
+  width:34px;
+  height:34px;
+  min-height:34px;
+  border:1px solid transparent;
+  color:var(--muted);
+}
+.ucHeadActions button.ucFilterBtn.is-active {
+  background:var(--soft);
+  border-color:var(--line);
+  color:var(--ink);
+}
 .ucCloseBtn { grid-column:3;grid-row:1;justify-self:end }
-@keyframes ucSpin { to { transform:rotate(360deg) } }
 
 /* Inline notices */
-.ucBannerWrap { display:flex;flex-direction:column;gap:8px;padding:0 24px 12px;flex:none }
+.ucBannerWrap {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:10px 20px 0;
+  background:var(--paper);
+  flex:none;
+}
 .ucBannerWrap:empty { display:none }
 .ucProblem {
   display:flex;
   align-items:center;
   justify-content:space-between;
   gap:12px;
-  padding:10px 14px;
+  padding:8px 12px;
   border-radius:var(--r,8px);
   border:1px solid color-mix(in srgb,var(--red) 28%,transparent);
   background:var(--rose);
@@ -121,7 +196,7 @@
   display:flex;
   align-items:center;
   gap:10px;
-  padding:10px 14px;
+  padding:8px 12px;
   border-radius:var(--r,8px);
   border:1px solid color-mix(in srgb,var(--amber) 28%,transparent);
   background:var(--caution);
@@ -131,207 +206,147 @@
 }
 .ucNotice svg { width:16px;height:16px;flex:none }
 
-/* Clean single-row tab bar */
-.ucBar {
-  display:flex;
-  align-items:center;
-  padding:0 24px;
-  border-bottom:1px solid var(--line);
-  background:var(--card,var(--paper));
-  flex:none;
-}
-.ucTabs { display:flex;align-items:center;gap:4px }
-.ucTab {
-  position:relative;
-  display:inline-flex;
-  align-items:center;
-  gap:6px;
-  min-height:42px;
-  padding:0 12px;
-  border-radius:var(--r) var(--r) 0 0;
-  color:var(--muted);
-  font-size:var(--text-base);
-  font-weight:var(--weight-medium);
-  line-height:var(--leading-tight);
-  background:transparent;
-  transition:color .12s var(--ease-standard),background-color .12s var(--ease-standard);
-}
-.ucTab:hover { color:var(--ink);background:var(--soft) }
-.ucTab[aria-selected=true] { color:var(--ink);font-weight:var(--weight-semibold) }
-.ucTab[aria-selected=true]::after {
-  content:"";
-  position:absolute;
-  left:10px;
-  right:10px;
-  bottom:-1px;
-  height:2px;
-  border-radius:2px 2px 0 0;
-  background:var(--red);
-}
-.ucTabCount {
-  display:inline-flex;
-  align-items:center;
-  justify-content:center;
-  min-width:18px;
-  height:18px;
-  padding:0 6px;
-  border-radius:999px;
-  background:var(--soft);
-  color:var(--muted);
-  font-size:var(--text-xs);
-  font-weight:var(--weight-medium);
-  line-height:1;
-  font-variant-numeric:tabular-nums;
-}
-.ucTabCount.warn { background:var(--caution);color:var(--amber) }
-.ucTabCount.bad { background:var(--rose);color:var(--red) }
-
-/* Scrollable body */
+/* Single-screen body canvas */
 .ucBody {
   flex:1;
   min-height:0;
-  overflow:auto;
+  overflow-y:auto;
+  overflow-x:hidden;
   overscroll-behavior:contain;
-  scrollbar-gutter:stable;
-  padding:16px 24px 24px;
+  padding:14px 20px 18px;
   background:var(--paper);
   display:flex;
   flex-direction:column;
-  gap:16px;
+  gap:10px;
+}
+.ucBody::-webkit-scrollbar,
+.ucDetailBody::-webkit-scrollbar {
+  width:9px;
+  height:9px;
+}
+.ucBody::-webkit-scrollbar-track,
+.ucDetailBody::-webkit-scrollbar-track {
+  background:transparent;
+  margin-block:6px;
+}
+.ucBody::-webkit-scrollbar-thumb,
+.ucDetailBody::-webkit-scrollbar-thumb {
+  background:color-mix(in srgb,var(--muted) 42%,transparent);
+  border:2px solid transparent;
+  border-radius:999px;
+  background-clip:content-box;
+}
+.ucBody::-webkit-scrollbar-thumb:hover,
+.ucDetailBody::-webkit-scrollbar-thumb:hover {
+  background:color-mix(in srgb,var(--ink) 52%,transparent);
+  border:2px solid transparent;
+  background-clip:content-box;
 }
 
-/* Skeleton loading cards */
+/* Skeleton loading cards matching 86px fixed-height single-strip Quota Card geometry */
 .ucSkeletonGrid {
   display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(340px,1fr));
-  gap:14px;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px;
 }
 .ucSkeletonCard {
+  height:88px;
   background:var(--card,var(--paper));
   border:1px solid var(--line);
-  border-radius:var(--radius,12px);
-  padding:16px;
+  border-radius:12px;
+  padding:13px 15px;
   display:flex;
   flex-direction:column;
-  gap:14px;
+  justify-content:space-between;
 }
-.ucSkelBar {
-  height:12px;
-  border-radius:6px;
-  background:var(--soft);
-  animation:ucPulse 1.4s ease-in-out infinite;
-}
-.ucSkelBar.title { width:52%;height:16px }
-.ucSkelBar.short { width:34% }
-.ucSkelBar.track { width:100%;height:8px }
-@keyframes ucPulse { 0%,100% { opacity:.55 } 50% { opacity:1 } }
+.ucSkelHead,.ucSkelStrip { display:flex;align-items:center;gap:8px }
+.ucSkelGlyph { width:24px;height:24px;border-radius:6px;background:var(--soft);flex:none }
+.ucSkelRing { width:22px;height:22px;border-radius:50%;background:var(--soft);flex:none }
+.ucSkelBar { height:10px;border-radius:999px;background:var(--soft) }
+.ucSkelBar.title { width:44%;height:13px }
+.ucSkelBar.pill { width:20%;height:16px;margin-left:auto }
+.ucSkelBar.track { flex:1;height:6px }
 
-/* Single-layer compact Exhausted Quota strip (no nested double boxes) */
+/* Compact single-row Exhausted Quota live countdown ribbon */
 .ucExhausted {
   display:flex;
   flex-direction:column;
-  gap:8px;
-}
-.ucExhaustedHead {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:10px;
-  flex-wrap:wrap;
-}
-.ucExhaustedTitle {
-  display:flex;
-  align-items:center;
   gap:6px;
-  color:var(--red);
-  font-size:var(--text-sm);
-  font-weight:var(--weight-semibold);
-  line-height:var(--leading-tight);
-}
-.ucExhaustedTitle svg { width:15px;height:15px }
-.ucExhaustedNote { font-size:var(--text-xs);color:var(--muted) }
-.ucExhaustedGrid {
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(320px,1fr));
-  gap:10px;
+  flex:none;
 }
 .ucExhaustedCard {
   display:flex;
   align-items:center;
   justify-content:space-between;
-  gap:16px;
-  padding:12px 16px;
-  border-radius:var(--radius,12px);
-  border:1px solid color-mix(in srgb,var(--red) 30%,var(--line));
-  background:color-mix(in srgb,var(--rose) 36%,var(--card,var(--paper)));
+  gap:12px;
+  padding:7px 14px;
+  border-radius:12px;
+  border:1px solid var(--line);
+  background:var(--card,var(--paper));
   box-shadow:var(--shadow-lift);
 }
-.ucExhaustedCard.overdue {
-  border-color:color-mix(in srgb,var(--amber) 36%,var(--line));
-  background:color-mix(in srgb,var(--caution) 36%,var(--card,var(--paper)));
-}
-.ucExhaustedLeft {
-  display:flex;
-  flex-direction:column;
-  gap:4px;
-  min-width:0;
-  flex:1;
-}
-.ucExhaustedTop {
+.ucExhaustedLead {
   display:flex;
   align-items:center;
   gap:8px;
-  flex-wrap:wrap;
   min-width:0;
+  min-height:26px;
+  padding:2px 4px;
+  border-radius:6px;
+  flex:1;
+  justify-content:flex-start;
+  text-align:left;
+  font-weight:var(--weight-regular);
+  overflow:hidden;
 }
+.ucExhaustedLead:not(:disabled):hover { background:var(--soft) }
 .ucExhaustedName {
-  font-size:var(--text-base);
+  font-size:var(--text-sm);
   font-weight:var(--weight-semibold);
   color:var(--ink);
   line-height:var(--leading-tight);
-  overflow-wrap:anywhere;
+  flex:0 1 auto;
 }
-.ucExhaustedTag {
-  flex:none;
-  padding:2px 8px;
-  border-radius:999px;
-  background:var(--rose);
-  color:var(--red);
-  font-size:var(--text-xs);
-  font-weight:var(--weight-medium);
-  line-height:var(--leading-tight);
-  white-space:nowrap;
-}
-.ucExhaustedCard.overdue .ucExhaustedTag { background:var(--caution);color:var(--amber) }
 .ucExhaustedMeta {
-  font-size:var(--text-xs);
+  font-size:var(--text-sm);
   color:var(--muted);
   font-variant-numeric:tabular-nums;
+  line-height:var(--leading-tight);
+  flex:0 1 auto;
 }
-.ucExhaustedRight {
+.ucExhaustedTail {
   display:flex;
   align-items:center;
-  gap:12px;
+  gap:10px;
   flex:none;
 }
+.ucHoverReveal { transition:opacity .15s var(--ease-standard) }
+@media (hover:hover) and (pointer:fine) {
+  .ucExhaustedCard .ucHoverReveal { opacity:0 }
+  .ucExhaustedCard:is(:hover,:focus-within) .ucHoverReveal { opacity:1 }
+}
 .ucCountdown {
-  font-size:var(--text-lg);
+  font-size:var(--text-sm);
   font-weight:var(--weight-semibold);
   line-height:var(--leading-tight);
   font-variant-numeric:tabular-nums;
   color:var(--red);
   white-space:nowrap;
 }
-.ucExhaustedCard.overdue .ucCountdown { color:var(--amber);font-size:var(--text-base) }
+.ucExhaustedCard.overdue .ucCountdown {
+  color:var(--muted);
+  font-size:var(--text-sm);
+}
 
-/* Filter toolbar: stays single-row down to 520px (including 702x587 compact desktop) */
+/* On-demand Filter toolbar */
 .ucToolbar {
   display:flex;
   align-items:center;
-  gap:10px;
+  gap:8px;
+  flex:none;
 }
 .ucToolbar .uiSearch { flex:1;min-width:180px }
-.ucToolbar .uiSelect { width:200px;flex:none }
+.ucToolbar .uiSelect { width:188px;flex:none }
 .usageCentre :is(.uiInput,.uiSelect,.uiSearch):focus-within,
 .usageCentre :is(.uiInput,.uiSelect):focus-visible,
 .usageCentre .uiSelect[aria-expanded=true] {
@@ -340,289 +355,738 @@
   box-shadow:0 0 0 3px color-mix(in srgb,var(--ink) 12%,transparent);
 }
 
-/* Provider groups and account cards */
-.ucGroups { display:flex;flex-direction:column;gap:18px }
-.ucGroup { display:flex;flex-direction:column;gap:10px }
-.ucGroupHead {
-  display:flex;
-  align-items:baseline;
-  justify-content:space-between;
-  gap:8px 14px;
-  flex-wrap:wrap;
-}
-.ucGroupTitle {
-  display:flex;
-  align-items:center;
-  gap:8px;
-}
-.ucGroupTitle h3 {
-  font-size:var(--text-md);
-  font-weight:var(--weight-semibold);
-  line-height:var(--leading-tight);
-  color:var(--ink);
-}
-.ucGroupDesc {
-  font-size:var(--text-xs);
-  color:var(--muted);
-  line-height:var(--leading-ui);
-}
+/* Unified 2-column Fixed-Size Single-Strip Quota Card grid */
+.ucCardsHost { display:flex;flex-direction:column }
 .ucGrid {
   display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(340px,1fr));
-  align-items:start;
-  gap:14px;
-}
-.ucCard {
-  display:flex;
-  flex-direction:column;
+  grid-template-columns:repeat(2,minmax(0,1fr));
   gap:12px;
-  padding:15px 16px;
-  border-radius:var(--radius,12px);
-  border:1px solid var(--line);
-  background:var(--card,var(--paper));
-  box-shadow:var(--shadow-lift);
-  transition:border-color .14s var(--ease-standard),box-shadow .14s var(--ease-standard);
-}
-.ucCard.tone-bad { border-color:color-mix(in srgb,var(--red) 30%,var(--line)) }
-.ucCard.tone-warn { border-color:color-mix(in srgb,var(--amber) 32%,var(--line)) }
-.ucCard.is-paused { opacity:.76 }
-.ucCard.flash {
-  border-color:var(--red);
-  box-shadow:0 0 0 2px color-mix(in srgb,var(--red) 20%,transparent),var(--shadow-lift);
 }
 
-.ucCardHead {
+/* Fixed-size 88px Single-Strip Quota Card */
+.ucCard {
+  position:relative;
+  height:88px;
+  min-height:88px;
+  max-height:88px;
   display:flex;
-  align-items:flex-start;
+  flex-direction:column;
   justify-content:space-between;
-  gap:10px;
+  gap:8px;
+  padding:13px 15px;
+  border-radius:12px;
+  border:1px solid var(--line);
+  background:var(--card,var(--paper));
+  box-shadow:inset 0 1px 0 var(--glassRim,rgb(255 255 255 / 72%)),var(--shadow-lift);
+  overflow:hidden;
+  cursor:pointer;
+  transition:border-color .15s var(--ease-standard),background-color .15s var(--ease-standard),box-shadow .16s var(--ease-standard),opacity .15s var(--ease-standard);
 }
-.ucCardIdentity { flex:1;min-width:0;display:flex;flex-direction:column;gap:4px }
+.ucCard.is-paused { opacity:.72 }
+.ucCard.is-open {
+  border-color:var(--control);
+  background:color-mix(in srgb,var(--soft) 32%,var(--card,var(--paper)));
+}
+.ucCard.flash,.ucCard.just-updated {
+  border-color:var(--control);
+}
+.ucCard:has(.ucCardTrigger:focus-visible) {
+  outline:1.5px solid var(--ink);
+  outline-offset:1px;
+}
+/* Live top-edge ink shimmer while an account is actively refreshing */
+.ucCard.is-busy::before {
+  content:"";
+  position:absolute;
+  top:0;
+  left:0;
+  right:0;
+  height:2px;
+  background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--ink) 45%,transparent) 50%,transparent 100%);
+  transform:translateX(-100%);
+  pointer-events:none;
+}
+
+@media (hover:hover) and (pointer:fine) {
+  .ucCard:hover {
+    border-color:color-mix(in srgb,var(--control) 55%,var(--line));
+  }
+}
+
+/* Row 1: Monochrome monogram + stretched card trigger + quiet inline status & hover-revealed icon tools */
+.ucCardHead {
+  position:relative;
+  display:flex;
+  align-items:center;
+  gap:9px;
+  height:26px;
+  min-width:0;
+  flex:none;
+}
+.ucGlyph {
+  display:grid;
+  place-items:center;
+  width:24px;
+  height:24px;
+  border-radius:6px;
+  flex:none;
+  font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
+  line-height:1;
+  color:var(--muted);
+  background:var(--paper);
+  border:1px solid var(--line);
+}
+.usageCentre button.ucCardTrigger {
+  flex:1;
+  min-width:0;
+  height:26px;
+  min-height:26px;
+  padding:0;
+  gap:6px;
+  justify-content:flex-start;
+  align-items:center;
+  background:transparent;
+  border-radius:6px;
+  text-align:left;
+}
+.usageCentre button.ucCardTrigger:hover,
+.usageCentre button.ucCardTrigger:active { background:transparent }
+.usageCentre button.ucCardTrigger:focus-visible { outline:none }
+.usageCentre button.ucCardTrigger::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:1;
+  border-radius:12px;
+}
 .ucCardName {
   font-size:var(--text-base);
   font-weight:var(--weight-semibold);
   line-height:var(--leading-tight);
   color:var(--ink);
-  overflow-wrap:anywhere;
-}
-.ucCardMeta {
-  display:flex;
-  align-items:center;
-  flex-wrap:wrap;
-  gap:6px;
-  font-size:var(--text-xs);
-  color:var(--muted);
-  line-height:var(--leading-tight);
-}
-.ucChip {
-  display:inline-flex;
-  align-items:center;
-  gap:4px;
-  padding:2px 8px;
-  border-radius:999px;
-  border:1px solid var(--line);
-  background:var(--paper);
-  color:var(--muted);
-  font-size:var(--text-xs);
-  font-weight:var(--weight-medium);
-  line-height:var(--leading-tight);
-  max-width:100%;
+  min-width:0;
   overflow:hidden;
   text-overflow:ellipsis;
   white-space:nowrap;
 }
-.ucChip svg { width:12px;height:12px }
-.ucChip.mono { font-family:var(--font-mono) }
 
-.ucStatusWrap { display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap;justify-content:flex-end }
+.ucCardTools {
+  position:relative;
+  z-index:2;
+  display:flex;
+  align-items:center;
+  gap:4px;
+  flex:none;
+  min-height:26px;
+}
+.ucCardHoverTools {
+  display:flex;
+  align-items:center;
+  gap:2px;
+  transition:opacity .15s var(--ease-standard);
+}
+.ucAboveOverlay {
+  position:relative;
+  z-index:2;
+}
+
+/* Quiet borderless inline status indicator: only the 5px dot carries restrained semantic state */
 .ucStatus {
   display:inline-flex;
   align-items:center;
-  gap:6px;
-  padding:3px 9px;
-  border-radius:999px;
-  background:var(--soft);
+  gap:5px;
   color:var(--muted);
   font-size:var(--text-xs);
   font-weight:var(--weight-medium);
   line-height:var(--leading-tight);
   white-space:nowrap;
+  transition:opacity .14s var(--ease-standard);
 }
 .ucStatus::before {
   content:"";
-  width:6px;
-  height:6px;
+  width:5px;
+  height:5px;
   border-radius:50%;
-  background:currentColor;
+  background:var(--control);
   flex:none;
 }
-.ucStatus.ok { background:var(--sage);color:var(--green) }
-.ucStatus.warn { background:var(--caution);color:var(--amber) }
-.ucStatus.bad { background:var(--rose);color:var(--red) }
+.ucStatus.ok::before,.ucStatus.sync::before { background:color-mix(in srgb,var(--ink) 60%,var(--paper)) }
+.ucStatus.warn { color:var(--muted) }
+.ucStatus.warn::before { background:var(--amber) }
+.ucStatus.bad { color:var(--ink) }
+.ucStatus.bad::before { background:var(--red) }
 
-/* Quota windows */
-.ucWindows { display:flex;flex-direction:column;gap:10px }
-.ucWindow { display:flex;flex-direction:column;gap:4px }
-.ucWinTop {
+/* On hover-capable desktops, keep resting card right edge spotless and reveal [refresh]/[more] in place on hover/focus */
+@media (hover:hover) and (pointer:fine) {
+  .ucCard .ucStatus { pointer-events:none }
+  .ucCard .ucCardHoverTools {
+    position:absolute;
+    right:0;
+    top:50%;
+    transform:translateY(-50%);
+    padding-left:14px;
+    background:linear-gradient(90deg,transparent 0%,var(--card,var(--paper)) 22%);
+    opacity:0;
+  }
+  .ucCard.is-open .ucCardHoverTools {
+    background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--soft) 32%,var(--card,var(--paper))) 22%);
+  }
+  .ucCard:is(:hover,:focus-within,.is-open,.is-busy) .ucCardHoverTools { opacity:1 }
+  .ucCard:is(:hover,:focus-within,.is-open,.is-busy) .ucStatus { opacity:0 }
+}
+
+.usageCentre button.ucIconBtn,
+.ucDetail button.ucIconBtn {
+  width:26px;
+  height:26px;
+  min-height:26px;
+  border-radius:6px;
+  color:var(--muted);
+}
+.usageCentre button.ucIconBtn svg,
+.ucDetail button.ucIconBtn svg { width:14px;height:14px }
+.usageCentre button.ucIconBtn svg[data-icon=more] { stroke-width:3.6 }
+.usageCentre button.ucIconBtn:not(:disabled):hover,
+.ucDetail button.ucIconBtn:not(:disabled):hover {
+  background:var(--soft);
+  color:var(--ink);
+}
+
+/* Row 2: Single primary quota strip + trailing circular rings ("只有一条，多个额度通过圆圈摆在这一条的后面") */
+.ucCardStrip {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  height:28px;
+  min-width:0;
+  flex:none;
+}
+.ucPrimaryMeter {
+  flex:1;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  gap:5px;
+}
+.ucPrimaryMeta {
   display:flex;
   align-items:baseline;
   justify-content:space-between;
   gap:8px;
+  min-width:0;
 }
+.ucPrimaryLead {
+  display:flex;
+  align-items:baseline;
+  gap:7px;
+  min-width:0;
+  flex:1;
+  overflow:hidden;
+}
+.ucStripNote {
+  font-size:var(--text-xs);
+  color:var(--muted);
+  line-height:var(--leading-tight);
+}
+
 .ucWinLabel {
   font-size:var(--text-sm);
   font-weight:var(--weight-medium);
   color:var(--ink);
   line-height:var(--leading-tight);
-  overflow-wrap:anywhere;
 }
-.ucWinPct {
-  font-size:var(--text-sm);
-  font-weight:var(--weight-semibold);
-  font-variant-numeric:tabular-nums;
-  line-height:var(--leading-tight);
-  white-space:nowrap;
-  color:var(--green);
+.ucPrimaryLead .ucWinLabel {
+  flex:0 0 auto;
+  max-width:65%;
 }
-.ucWinPct.warn { color:var(--amber) }
-.ucWinPct.bad { color:var(--red) }
-.ucWinPct.unknown { color:var(--muted);font-weight:var(--weight-medium) }
-
-.ucTrack {
-  height:6px;
-  border-radius:999px;
-  background:var(--soft);
-  overflow:hidden;
-}
-.ucTrack.is-empty {
-  background:color-mix(in srgb,var(--red) 18%,var(--soft));
-}
-.ucFill {
-  height:100%;
-  border-radius:999px;
-  background:var(--green);
-  transition:width .2s var(--ease-standard);
-}
-.ucFill.warn { background:var(--amber) }
-.ucFill.bad { background:var(--red) }
-.ucFill.unknown { background:var(--control);width:100%;opacity:.35 }
-
-.ucWinMeta {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:8px;
-  flex-wrap:wrap;
+.ucWinUsed,.ucWinReset {
   font-size:var(--text-xs);
   color:var(--muted);
   font-variant-numeric:tabular-nums;
   line-height:var(--leading-tight);
 }
-.ucWinReset { display:inline-flex;align-items:center;gap:4px }
-.ucWinReset svg { width:12px;height:12px }
-.ucWinReset.overdue { color:var(--amber) }
+.ucWinSub {
+  transition:opacity .16s var(--ease-standard);
+}
+@media (hover:hover) and (pointer:fine) {
+  .ucCard .ucWinSub { opacity:0 }
+  .ucCard:is(:hover,:focus-within,.is-open) .ucWinSub { opacity:1 }
+}
+.ucWinPct {
+  font-size:var(--text-sm);
+  font-weight:var(--weight-medium);
+  font-variant-numeric:tabular-nums;
+  line-height:var(--leading-tight);
+  white-space:nowrap;
+  flex:none;
+  color:var(--ink);
+}
+.ucWinPct.warn { color:var(--ink) }
+.ucWinPct.bad { color:var(--red) }
+.ucWinPct.unknown { color:var(--muted) }
 
-/* Balances */
-.ucBalances {
+/* GPU-composited scaleX gauge track: neutral ink-stone bar by default */
+.ucTrack {
+  position:relative;
+  height:5px;
+  border-radius:999px;
+  background:color-mix(in srgb,var(--control) 18%,var(--soft));
+  overflow:hidden;
+}
+.ucTrack.is-balance-line {
+  height:3px;
+  background:var(--line);
+}
+.ucFill {
+  position:relative;
+  width:100%;
+  height:100%;
+  border-radius:999px;
+  background:color-mix(in srgb,var(--ink) 74%,var(--paper));
+  transform-origin:left center;
+  transform:scaleX(var(--pct,0));
+  overflow:hidden;
+  transition:transform .42s var(--ease-enter),background-color .2s var(--ease-standard);
+}
+.ucFill.warn {
+  background:color-mix(in srgb,var(--amber) 70%,var(--muted));
+}
+.ucFill.bad {
+  background:var(--red);
+}
+.ucFill.unknown {
+  background:var(--control);
+  transform:scaleX(1);
+  opacity:.26;
+}
+.ucCard:not(.is-paused) .ucFill:not(.unknown)::after,
+.ucDetail .ucFill:not(.unknown)::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:linear-gradient(90deg,transparent 0%,rgb(255 255 255 / 30%) 48%,transparent 100%);
+  transform:translateX(-120%);
+  pointer-events:none;
+}
+
+/* Trailing Circular Progress Rings for additional quotas */
+.ucRings {
+  position:relative;
+  z-index:2;
+  pointer-events:none;
+  display:flex;
+  align-items:center;
+  gap:5px;
+  flex:none;
+}
+.ucRing {
+  pointer-events:auto;
+  position:relative;
+  display:grid;
+  place-items:center;
+  width:20px;
+  height:20px;
+  border-radius:50%;
+  flex:none;
+  font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
+  line-height:1;
+  font-variant-numeric:tabular-nums;
+  color:var(--muted);
+}
+.ucRingSvg {
+  width:20px;
+  height:20px;
+  display:block;
+}
+.ucRingTrack {
+  fill:none;
+  stroke:color-mix(in srgb,var(--control) 34%,var(--soft));
+  stroke-width:2.2;
+}
+.ucRing.is-empty .ucRingTrack {
+  stroke:color-mix(in srgb,var(--red) 35%,var(--line));
+}
+.ucRingArc {
+  fill:none;
+  stroke:color-mix(in srgb,var(--ink) 76%,var(--paper));
+  stroke-width:2.2;
+  stroke-linecap:round;
+  transform:rotate(-90deg);
+  transform-origin:10px 10px;
+  stroke-dashoffset:var(--ring-offset,53.41);
+  transition:stroke-dashoffset .45s var(--ease-enter),stroke .2s var(--ease-standard);
+}
+.ucRingArc.warn { stroke:color-mix(in srgb,var(--amber) 78%,var(--ink)) }
+.ucRingArc.bad { stroke:var(--red) }
+.ucRingArc.unknown { stroke:var(--control);opacity:.3 }
+.ucRingZero { fill:var(--red);stroke:none }
+
+.ucRing.is-balance,
+.ucRing.is-more {
+  width:20px;
+  height:20px;
+  border:1.8px solid color-mix(in srgb,var(--control) 48%,var(--line));
+  background:var(--paper);
+  color:var(--muted);
+}
+.ucRing.is-balance.warn {
+  border-color:color-mix(in srgb,var(--amber) 72%,var(--line));
+  color:var(--ink);
+}
+.ucRing.is-balance.bad {
+  border-color:color-mix(in srgb,var(--red) 75%,var(--line));
+  color:var(--red);
+}
+
+/* Single-line Error / Paused / Pending strip inside fixed 88px card (clean borderless row, no box-in-box) */
+.ucStateStrip {
+  position:relative;
+  width:100%;
+  height:28px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:0;
+  border-radius:6px;
+  background:transparent;
+  border:0;
+  min-width:0;
+  overflow:hidden;
+}
+.ucStateMsg {
+  font-size:var(--text-sm);
+  color:var(--muted);
+  line-height:var(--leading-tight);
+  min-width:0;
+  flex:1;
+}
+.ucStateStrip.is-syncing::after,
+.ucCardNote.is-syncing::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:linear-gradient(90deg,transparent 0%,color-mix(in srgb,var(--ink) 6%,transparent) 50%,transparent 100%);
+  transform:translateX(-100%);
+  pointer-events:none;
+}
+
+/* Click-to-open Full Quota Detail Popover ("弹出来完整的额度") */
+.ucDetail {
+  position:fixed;
+  inset:auto;
+  margin:0;
+  padding:0;
+  width:min(392px,calc(100vw - 24px));
+  border:1px solid var(--line);
+  border-radius:14px;
+  background:var(--card,var(--paper));
+  color:var(--ink);
+  box-shadow:var(--pop);
+  overflow:hidden;
+}
+.ucDetail:popover-open {
+  display:flex;
+  flex-direction:column;
+}
+.ucDetail[data-place=above] { transform-origin:bottom left }
+.ucDetail[data-place=below] { transform-origin:top left }
+.ucDetail[data-place=side-right] { transform-origin:center left }
+.ucDetail[data-place=side-left] { transform-origin:center right }
+
+.ucDetailHead {
+  display:grid;
+  grid-template-columns:28px minmax(0,1fr) auto;
+  align-items:center;
+  gap:4px 10px;
+  padding:11px 12px 10px 14px;
+  border-bottom:1px solid var(--line);
+  background:var(--card,var(--paper));
+  flex:none;
+}
+.ucDetailHead .ucGlyph {
+  grid-column:1;
+  grid-row:1 / 3;
+  align-self:center;
+  width:28px;
+  height:28px;
+  border-radius:7px;
+}
+.ucDetailName {
+  grid-column:2;
+  grid-row:1;
+  min-width:0;
+  font-size:var(--text-base);
+  font-weight:var(--weight-semibold);
+  line-height:var(--leading-tight);
+  color:var(--ink);
+}
+.ucDetailSub {
+  grid-column:2 / 4;
+  grid-row:2;
+  min-width:0;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-size:var(--text-xs);
+  color:var(--muted);
+  line-height:var(--leading-tight);
+  font-variant-numeric:tabular-nums;
+}
+.ucDetailMetaText { min-width:0 }
+.ucPlan {
+  padding:1px 6px;
+  border-radius:999px;
+  background:var(--soft);
+  color:var(--muted);
+  font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
+  line-height:var(--leading-tight);
+  white-space:nowrap;
+  flex:none;
+}
+.ucDetailTools {
+  grid-column:3;
+  grid-row:1;
+  display:flex;
+  align-items:center;
+  gap:2px;
+  flex:none;
+}
+
+.ucDetailBody {
+  flex:1;
+  min-height:0;
+  overflow-y:auto;
+  overflow-x:hidden;
+  overscroll-behavior:contain;
+  padding:14px 16px;
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  background:var(--paper);
+}
+.ucDetailWindows {
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+}
+.ucDetailWin {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+.ucDetailWin .ucTrack { height:6px }
+.ucWinTop {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.ucWinLead {
+  display:flex;
+  align-items:baseline;
+  gap:6px;
+  min-width:0;
+  flex-wrap:wrap;
+}
+.ucDetailReset {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:4px;
+  font-size:var(--text-xs);
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+  line-height:var(--leading-tight);
+}
+
+.ucDetailBalances {
   display:flex;
   flex-direction:column;
   gap:6px;
   padding-top:10px;
   border-top:1px solid var(--line);
 }
-.ucBalances:first-child { padding-top:0;border-top:0 }
+.ucDetailBalances:first-child { padding-top:0;border-top:0 }
 .ucBalanceRow {
   display:flex;
   align-items:baseline;
   justify-content:space-between;
   gap:10px;
   font-size:var(--text-sm);
-  line-height:var(--leading-ui);
+  line-height:var(--leading-tight);
 }
-.ucBalanceLabel { color:var(--muted) }
+.ucBalanceLabel { color:var(--muted);font-size:var(--text-sm) }
 .ucBalanceVal {
-  font-weight:var(--weight-semibold);
+  font-size:var(--text-sm);
+  font-weight:var(--weight-medium);
   font-variant-numeric:tabular-nums;
   color:var(--ink);
   white-space:nowrap;
 }
-.ucBalanceVal.warn { color:var(--amber) }
+.ucBalanceVal.warn { color:var(--ink) }
 .ucBalanceVal.bad { color:var(--red) }
 
-/* Card inline note / error */
+.ucDetailFoot {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:6px 10px;
+  padding:8px 14px;
+  border-top:1px solid var(--line);
+  background:var(--card,var(--paper));
+  font-size:var(--text-xs);
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+  line-height:var(--leading-tight);
+  flex:none;
+}
+
+/* Actionable inline note / error recovery row inside detail popup */
 .ucCardNote {
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
   padding:8px 10px;
-  border-radius:var(--r,8px);
-  background:var(--paper);
+  border-radius:9px;
+  background:var(--card,var(--paper));
   border:1px solid var(--line);
   font-size:var(--text-xs);
   color:var(--muted);
   line-height:var(--leading-ui);
+  overflow:hidden;
   overflow-wrap:anywhere;
 }
-.ucCardNote.bad {
-  background:var(--rose);
-  border-color:color-mix(in srgb,var(--red) 26%,transparent);
-  color:var(--red);
-}
-.ucCardNote.warn {
-  background:var(--caution);
-  border-color:color-mix(in srgb,var(--amber) 26%,transparent);
-  color:var(--amber);
+.ucCardNote.bad,.ucCardNote.warn { color:var(--ink) }
+.ucCardToast {
+  font-size:var(--text-xs);
+  color:var(--muted);
+  line-height:var(--leading-tight);
+  padding:0 2px;
 }
 
-/* Card footer & tactile paper action buttons */
-.ucCardFoot {
-  margin-top:auto;
-  padding-top:10px;
-  border-top:1px solid var(--line);
+/* Tactile paper buttons */
+.usageCentre button.ucBtn,
+.usageCentre button.ucInlineBtn,
+.ucDetail button.ucInlineBtn {
+  min-height:24px;
+  padding:0 9px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:var(--card,var(--paper));
+  box-shadow:var(--shadow-lift);
+  font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
+  color:var(--ink);
+  flex:none;
+  transition:background-color .12s var(--ease-standard),border-color .12s var(--ease-standard),color .12s var(--ease-standard),transform .12s var(--ease-standard);
+}
+.usageCentre button.ucBtn:not(:disabled):hover,
+.usageCentre button.ucInlineBtn:not(:disabled):hover,
+.ucDetail button.ucInlineBtn:not(:disabled):hover {
+  background:var(--hover);
+  border-color:var(--control);
+}
+
+/* Inline Unlinked Model Provider routes strip (S-64) */
+.ucUnlinked {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  padding-top:2px;
+  flex:none;
+}
+.ucUnlinkedHead {
   display:flex;
   align-items:center;
   justify-content:space-between;
-  gap:8px;
+  gap:10px;
+  padding:0 2px;
 }
-.ucCardTime {
+.ucUnlinkedTitle {
   font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
   color:var(--muted);
+  line-height:var(--leading-tight);
   font-variant-numeric:tabular-nums;
 }
-.ucCardActions { display:flex;align-items:center;gap:6px }
-
-.usageCentre button.ucBtn {
-  min-height:30px;
-  padding:0 10px;
+.usageCentre button.ucQuietLink {
+  min-height:24px;
+  padding:0 6px;
+  border-radius:6px;
+  font-size:var(--text-xs);
+  font-weight:var(--weight-regular);
+  color:var(--muted);
+}
+.usageCentre button.ucQuietLink:not(:disabled):hover {
+  background:var(--soft);
+  color:var(--ink);
+}
+.ucRouteList {
   border:1px solid var(--line);
-  border-radius:var(--r,8px);
+  border-radius:11px;
   background:var(--card,var(--paper));
   box-shadow:var(--shadow-lift);
+  overflow:hidden;
+}
+.ucRouteList > :not(:last-child) { border-bottom:1px solid var(--line) }
+.ucRouteRow {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:8px 14px;
+}
+.ucRouteInfo {
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:4px 10px;
+  min-width:0;
+}
+.ucRouteName {
   font-size:var(--text-sm);
   font-weight:var(--weight-medium);
   color:var(--ink);
-  transition:background-color .12s var(--ease-standard),border-color .12s var(--ease-standard),color .12s var(--ease-standard);
+  overflow-wrap:anywhere;
 }
-.usageCentre button.ucBtn:not(:disabled):hover { background:var(--hover);border-color:var(--control) }
-.usageCentre button.ucBtn.danger { color:var(--red);margin-left:4px }
-.usageCentre button.ucBtn.danger:not(:disabled):hover {
-  background:var(--rose);
-  border-color:color-mix(in srgb,var(--red) 32%,var(--line));
-  color:var(--red);
+.ucRouteHost {
+  font-size:var(--text-xs);
+  color:var(--muted);
+  font-family:var(--font-mono);
 }
 
 /* Empty state */
+.ucEmptyWrap {
+  flex:1;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  gap:16px;
+}
 .ucEmpty {
   margin:auto;
-  max-width:460px;
-  padding:28px 20px;
+  max-width:440px;
+  padding:20px 16px;
   display:flex;
   flex-direction:column;
   align-items:center;
   text-align:center;
-  gap:12px;
+  gap:10px;
 }
+.ucFilterEmpty { padding:28px 16px }
 .ucEmptyMark {
-  width:48px;
-  height:48px;
-  border-radius:14px;
+  width:46px;
+  height:46px;
+  border-radius:13px;
   border:1px solid var(--line);
   background:var(--card,var(--paper));
   box-shadow:var(--shadow-lift);
@@ -630,7 +1094,7 @@
   place-items:center;
   color:var(--muted);
 }
-.ucEmptyMark svg { width:22px;height:22px }
+.ucEmptyMark svg { width:20px;height:20px }
 .ucEmpty h3 {
   font-size:var(--text-md);
   font-weight:var(--weight-semibold);
@@ -642,108 +1106,15 @@
   color:var(--muted);
   line-height:var(--leading-ui);
 }
-.ucEmptyActions { display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:4px }
-.ucEmptyActions :is(button.primary,button.secondary) { min-height:38px;padding-inline:16px;gap:6px }
-.ucEmptyHint {
-  margin-top:6px;
+.ucEmptyActions {
   display:flex;
   align-items:center;
-  gap:8px;
-  flex-wrap:wrap;
   justify-content:center;
-  font-size:var(--text-sm);
-  color:var(--muted);
-}
-
-/* Unified single-container hairline list (shared by 提醒 and 账号 tabs per DESIGN.md) */
-.ucSection { display:flex;flex-direction:column;gap:10px }
-.ucSectionHead {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:12px;
+  gap:10px;
   flex-wrap:wrap;
+  margin-top:4px;
 }
-.ucSectionHead h3 {
-  font-size:var(--text-base);
-  font-weight:var(--weight-semibold);
-  color:var(--ink);
-  line-height:var(--leading-tight);
-}
-.ucSectionDesc { font-size:var(--text-sm);color:var(--muted);line-height:var(--leading-ui) }
-.ucList {
-  border:1px solid var(--line);
-  border-radius:var(--radius,12px);
-  background:var(--card,var(--paper));
-  box-shadow:var(--shadow-lift);
-  overflow:hidden;
-}
-.ucList > :not(:last-child) { border-bottom:1px solid var(--line) }
-
-/* Alert list rows */
-.ucAlertCard {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:14px;
-  padding:13px 16px;
-}
-.ucAlertMain { flex:1;min-width:0;display:flex;flex-direction:column;gap:4px }
-.ucAlertHead { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
-.ucSeverity {
-  display:inline-flex;
-  align-items:center;
-  padding:2px 8px;
-  border-radius:999px;
-  font-size:var(--text-xs);
-  font-weight:var(--weight-medium);
-  line-height:var(--leading-tight);
-  background:var(--soft);
-  color:var(--muted);
-}
-.ucSeverity.sev-critical { background:var(--rose);color:var(--red) }
-.ucSeverity.sev-warning { background:var(--caution);color:var(--amber) }
-.ucAlertWho {
-  font-size:var(--text-sm);
-  font-weight:var(--weight-semibold);
-  color:var(--ink);
-}
-.ucAlertProvider { font-size:var(--text-xs);color:var(--muted) }
-.ucAlertMsg {
-  font-size:var(--text-base);
-  color:var(--ink);
-  line-height:var(--leading-ui);
-  overflow-wrap:anywhere;
-}
-.ucAlertActions { display:flex;align-items:center;gap:6px;flex:none }
-
-/* Account & route list rows */
-.ucAcctRow {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:14px;
-  padding:13px 16px;
-}
-.ucAcctInfo { flex:1;min-width:0;display:flex;flex-direction:column;gap:5px }
-.ucAcctTop { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
-.ucAcctName {
-  font-size:var(--text-base);
-  font-weight:var(--weight-semibold);
-  color:var(--ink);
-  overflow-wrap:anywhere;
-}
-.ucAcctSub {
-  display:flex;
-  align-items:center;
-  flex-wrap:wrap;
-  gap:4px 8px;
-  font-size:var(--text-xs);
-  color:var(--muted);
-  font-variant-numeric:tabular-nums;
-}
-.ucAcctSub .mono { font-family:var(--font-mono) }
-.ucAcctControls { display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap }
+.ucEmptyActions :is(button.primary,button.secondary) { min-height:36px;padding-inline:16px;gap:6px }
 
 /* Add / Edit account modal body (reuses web/controls.js sheet) */
 .uiDialog.ucForm { max-height:min(720px,calc(100dvh - 32px)) }
@@ -799,93 +1170,184 @@
   line-height:var(--leading-ui);
 }
 
-/* Dark theme ("月夜青墨" H=240): keep surfaces cool ink without muddy brown washes, lift track visibility */
-#layout.dark ~ .usageCentre .ucExhaustedCard,
-#layout.dark ~ #settingsPage .usageCentre .ucExhaustedCard {
-  background:color-mix(in srgb,var(--red) 8%,var(--card));
-  border-color:color-mix(in srgb,var(--red) 28%,var(--line));
+/* Dark theme ("月夜青墨" H=240): serene cool-ink surfaces, silver-ink gauges & rings */
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucCard {
+  box-shadow:inset 0 1px 0 var(--glassRim,rgb(255 255 255 / 8%)),var(--shadow-lift);
 }
-#layout.dark ~ .usageCentre .ucExhaustedCard.overdue,
-#layout.dark ~ #settingsPage .usageCentre .ucExhaustedCard.overdue {
-  background:color-mix(in srgb,var(--amber) 9%,var(--card));
-  border-color:color-mix(in srgb,var(--amber) 30%,var(--line));
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) :is(.ucGlyph,.ucRing.is-balance,.ucRing.is-more),
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucDetail .ucCardNote {
+  background:color-mix(in srgb,var(--paper) 62%,var(--card));
+  border-color:var(--line);
 }
-#layout.dark ~ .usageCentre .ucCard.tone-bad,
-#layout.dark ~ #settingsPage .usageCentre .ucCard.tone-bad {
-  border-color:color-mix(in srgb,var(--red) 26%,var(--line));
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucTrack {
+  background:color-mix(in srgb,var(--control) 26%,var(--soft));
 }
-#layout.dark ~ .usageCentre .ucCard.tone-warn,
-#layout.dark ~ #settingsPage .usageCentre .ucCard.tone-warn {
-  border-color:color-mix(in srgb,var(--amber) 26%,var(--line));
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucFill {
+  background:color-mix(in srgb,var(--ink) 72%,var(--card));
 }
-#layout.dark ~ .usageCentre .ucCardNote.bad,
-#layout.dark ~ #settingsPage .usageCentre .ucCardNote.bad {
-  background:color-mix(in srgb,var(--red) 11%,var(--card));
-  border-color:color-mix(in srgb,var(--red) 28%,var(--line));
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucFill.warn {
+  background:color-mix(in srgb,var(--amber) 68%,var(--muted));
 }
-#layout.dark ~ .usageCentre .ucCardNote.warn,
-#layout.dark ~ #settingsPage .usageCentre .ucCardNote.warn {
-  background:color-mix(in srgb,var(--amber) 11%,var(--card));
-  border-color:color-mix(in srgb,var(--amber) 28%,var(--line));
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucFill.bad {
+  background:color-mix(in srgb,var(--red) 82%,var(--muted));
 }
-#layout.dark ~ .usageCentre .ucTrack,
-#layout.dark ~ #settingsPage .usageCentre .ucTrack {
-  background:color-mix(in srgb,var(--control) 34%,var(--soft));
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucRingTrack {
+  stroke:color-mix(in srgb,var(--control) 32%,var(--soft));
 }
-#layout.dark ~ .usageCentre .ucTrack.is-empty,
-#layout.dark ~ #settingsPage .usageCentre .ucTrack.is-empty {
-  background:color-mix(in srgb,var(--red) 22%,var(--soft));
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucRingArc {
+  stroke:color-mix(in srgb,var(--ink) 74%,var(--card));
 }
-#layout.dark ~ .usageCentre button.ucBtn,
-#layout.dark ~ #settingsPage .usageCentre button.ucBtn {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucRingArc.warn {
+  stroke:color-mix(in srgb,var(--amber) 72%,var(--muted));
+}
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucRingArc.bad {
+  stroke:color-mix(in srgb,var(--red) 84%,var(--muted));
+}
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucCard:not(.is-paused) .ucFill:not(.unknown)::after,
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucDetail .ucFill:not(.unknown)::after {
+  background:linear-gradient(90deg,transparent 0%,rgb(255 255 255 / 24%) 48%,transparent 100%);
+}
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) :is(button.ucBtn,button.ucInlineBtn) {
   background:color-mix(in srgb,var(--paper) 45%,var(--card));
   border-color:var(--line);
 }
-#layout.dark ~ .usageCentre button.ucBtn:not(:disabled):hover,
-#layout.dark ~ #settingsPage .usageCentre button.ucBtn:not(:disabled):hover {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) :is(button.ucBtn,button.ucInlineBtn):not(:disabled):hover {
   background:var(--soft);
   border-color:var(--control);
 }
-#layout.dark ~ .usageCentre button.ucBtn.danger:not(:disabled):hover,
-#layout.dark ~ #settingsPage .usageCentre button.ucBtn.danger:not(:disabled):hover {
-  background:color-mix(in srgb,var(--red) 14%,var(--card));
-  border-color:color-mix(in srgb,var(--red) 34%,var(--line));
-}
 
 /* Responsive container adjustments */
-@container usageCentre (max-width:720px) {
-  .usageCentre > header { padding:14px 14px 10px 16px }
-  .ucBar { padding:0 16px }
-  .ucBody { padding:14px 16px 20px;gap:14px }
+@container usageCentre (max-width:680px) {
+  .usageCentre > header { padding:12px 14px 10px 16px }
+  .ucBody { padding:12px 16px 16px;gap:10px }
   .ucGrid,.ucSkeletonGrid { grid-template-columns:minmax(0,1fr) }
-  .ucExhaustedGrid { grid-template-columns:minmax(0,1fr) }
 }
 @container usageCentre (max-width:560px) {
-  /* Keep close button pinned on Row 1 top-right while action buttons move cleanly to Row 2 */
+  /* Keep close button pinned on Row 1 top-right while action buttons wrap cleanly to Row 2 */
   .usageCentre > header { grid-template-columns:minmax(0,1fr) auto }
   .ucCloseBtn { grid-column:2;grid-row:1 }
   .ucHeadActions { grid-column:1 / -1;grid-row:2;justify-content:flex-start }
   .ucToolbar { flex-direction:column;align-items:stretch }
   .ucToolbar .uiSelect { width:100% }
-  .ucExhaustedHead { flex-direction:column;align-items:flex-start;gap:2px }
-  .ucExhaustedCard { flex-direction:column;align-items:stretch;gap:10px }
-  .ucExhaustedRight { justify-content:space-between }
-  .ucGroupHead { flex-direction:column;align-items:flex-start;gap:2px }
-  .ucAcctRow,.ucAlertCard { flex-direction:column;align-items:stretch;gap:10px }
-  .ucAcctControls,.ucAlertActions { justify-content:flex-end }
+  .ucExhaustedCard { flex-direction:column;align-items:stretch;gap:8px }
+  .ucExhaustedTail { flex-direction:row-reverse;justify-content:space-between }
+  .ucExhaustedCard .ucHoverReveal { opacity:1 }
+  .ucRouteRow { flex-direction:column;align-items:stretch;gap:8px }
 }
 @media (max-width:1024px),(max-height:700px) {
-  .usageCentre { width:min(860px,calc(100vw - 64px));height:min(620px,calc(100dvh - 64px)) }
-  .usageCentre.is-empty { height:min(460px,calc(100dvh - 64px)) }
+  .usageCentre {
+    width:min(820px,calc(100vw - 64px));
+    height:min(480px,calc(100dvh - 64px));
+    min-height:min(480px,calc(100dvh - 64px));
+    max-height:min(480px,calc(100dvh - 64px));
+  }
 }
 @media (max-width:560px) {
-  .usageCentre { width:calc(100vw - 24px);height:calc(100dvh - 48px);border-radius:14px }
-  .usageCentre.is-empty { height:min(460px,calc(100dvh - 48px)) }
+  .usageCentre {
+    width:calc(100vw - 24px);
+    height:min(520px,calc(100dvh - 48px));
+    min-height:min(520px,calc(100dvh - 48px));
+    max-height:min(520px,calc(100dvh - 48px));
+    border-radius:14px;
+  }
 }
 @media (max-width:480px) {
   .ucAlertGrid { grid-template-columns:minmax(0,1fr) }
 }
+
+/* D-67 / D-75: the same single-screen panel embedded in Settings' fill canvas. Settings owns the page frame and closing;
+   the panel keeps its fixed header and scrolls the cards inside .ucBody. Declared after the dialog sizing so it wins at every width. */
+.usageCentre.embedded {
+  display:flex;
+  flex-direction:column;
+  container:usageCentre / inline-size;
+  width:100%;
+  height:100%;
+  min-height:0;
+  max-height:none;
+  margin:0;
+  border:0;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
+}
+.usageCentre.embedded > header {
+  grid-template-columns:minmax(0,1fr) auto;
+  padding:0 0 14px;
+  background:transparent;
+}
+.usageCentre.embedded .ucHeadTitles h2 { font-size:var(--text-xl) }
+.usageCentre.embedded .ucBannerWrap { padding-inline:0;background:transparent }
+.usageCentre.embedded .ucBody {
+  padding:14px 4px 18px 0;
+  background:transparent;
+}
+@container usageCentre (max-width:560px) {
+  .usageCentre.embedded .ucHeadActions { grid-column:1 / -1;grid-row:2 }
+}
+
+/* Motion layer: GPU-composited transform & opacity only; full degradation under prefers-reduced-motion */
+@keyframes ucSpin { to { transform:rotate(360deg) } }
+@keyframes ucPulse { 0%,100% { opacity:.52 } 50% { opacity:1 } }
+@keyframes ucBreath {
+  0% { transform:scale(0.85);opacity:.48 }
+  70% { transform:scale(2.15);opacity:0 }
+  100% { transform:scale(2.15);opacity:0 }
+}
+@keyframes ucFlow {
+  0% { transform:translateX(-120%) }
+  58%,100% { transform:translateX(220%) }
+}
+@keyframes ucSyncSweep {
+  0% { transform:translateX(-105%) }
+  100% { transform:translateX(105%) }
+}
+@keyframes ucDetailPop {
+  from { opacity:0;transform:scale(0.97) translateY(-3px) }
+  to { opacity:1;transform:none }
+}
+
+@media (prefers-reduced-motion:no-preference) {
+  .usageCentre[open] {
+    transition:opacity .18s var(--ease-standard),transform .2s var(--ease-enter);
+  }
+  @starting-style {
+    .usageCentre[open] { opacity:0;transform:scale(0.98) translateY(6px) }
+  }
+  .ucDetail:popover-open {
+    animation:ucDetailPop .16s var(--ease-enter) both;
+  }
+  .ucHeadActions button.ucSpinning svg { animation:ucSpin .85s linear infinite }
+  .ucSkelBar,.ucSkelGlyph,.ucSkelRing { animation:ucPulse 1.4s ease-in-out infinite }
+  .ucPulseDot:is(.ok,.sync,.warn,.bad)::after {
+    animation:ucBreath 2.4s var(--ease-enter) infinite;
+  }
+  .ucPulseDot.sync::after { animation-duration:1.25s }
+  .ucCard:not(.is-paused) .ucFill:not(.unknown)::after,
+  .ucDetail .ucFill:not(.unknown)::after {
+    animation:ucFlow 3.6s cubic-bezier(0.4,0,0.2,1) var(--flow-delay,0s) infinite;
+  }
+  .usageCentre.is-syncing > header::after,
+  .ucCard.is-busy::before,
+  .ucStateStrip.is-syncing::after,
+  .ucCardNote.is-syncing::after {
+    animation:ucSyncSweep 1.3s cubic-bezier(0.4,0,0.2,1) infinite;
+  }
+  .usageCentre :is(button.primary,button.secondary,button.ucBtn,button.ucInlineBtn):active:not(:disabled),
+  .ucDetail button.ucInlineBtn:active:not(:disabled) {
+    transform:scale(0.97);
+  }
+}
+
 @media (prefers-reduced-motion:reduce) {
-  .ucHeadActions button.ucSpinning svg,.ucSkelBar { animation:none }
-  .ucFill,.ucCard,.ucTab,#rail #openUsage,.usageCentre button.ucBtn { transition:none }
+  .ucHeadActions button.ucSpinning svg,
+  .ucSkelBar,.ucSkelGlyph,.ucSkelRing,
+  .ucPulseDot::after,
+  .ucFill::after,
+  .usageCentre > header::after,
+  .ucCard::before,
+  .ucStateStrip::after,
+  .ucCardNote::after,
+  .ucDetail:popover-open { animation:none }
+  .ucFill,.ucRingArc,.ucCard,#rail #openUsage,.usageCentre button.ucBtn,.usageCentre button.ucInlineBtn { transition:none }
 }
