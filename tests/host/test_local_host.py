@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import stat
 import subprocess
 import tempfile
@@ -264,6 +265,49 @@ class LocalHost(unittest.TestCase):
         self.assertEqual(self.read(session,403)["code"], "DENIED")
         for secret in ("第一章", session["token"], self.key):
             self.assertNotIn(secret, (self.home/"host.log").read_text())
+
+    def test_d59_development_port_fixed_across_restart_and_invalid_rejected(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        self.env["LONGE_DEV_PORT"] = str(port)
+        self.start()
+        self.assertEqual(self.port, port)
+        self.assertEqual(urlsplit(self.origin).port, port)
+        self.assertEqual(read_json(self.home / "endpoint.json")["port"], port)
+        self.restart()
+        self.assertEqual(self.port, port)
+        self.assertEqual(read_json(self.home / "endpoint.json")["port"], port)
+        self.stop()
+        for bad in ("80", "65536", "abc", "-1", ""):
+            with self.subTest(bad=bad):
+                self.env["LONGE_DEV_PORT"] = bad
+                failed = self.command("bash", "build/local.sh", "up", expected=3)
+                self.assertEqual(failed["code"], "UNAVAILABLE")
+                self.assertFalse((self.home / "endpoint.json").exists())
+        self.env.pop("LONGE_DEV_PORT", None)
+        self.start()
+        self.assertNotEqual(self.port, 0)
+        self.assertGreaterEqual(self.port, 1024)
+        self.stop()
+
+    def test_d59_development_port_zero_uses_ephemeral_port(self):
+        self.env["LONGE_DEV_PORT"] = "0"
+        self.start()
+        self.assertGreaterEqual(self.port, 1024)
+        self.assertEqual(read_json(self.home / "endpoint.json")["port"], self.port)
+        self.stop()
+
+    def test_d59_development_port_conflict_is_rejected(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as blocker:
+            blocker.bind(("127.0.0.1", 0))
+            blocker.listen(1)
+            port = blocker.getsockname()[1]
+            self.assertGreaterEqual(port, 1024)
+            self.env["LONGE_DEV_PORT"] = str(port)
+            failed = self.command("bash", "build/local.sh", "up", expected=3)
+            self.assertEqual(failed["code"], "UNAVAILABLE")
+            self.assertFalse((self.home / "endpoint.json").exists())
 
     def test_owner_ui_origin_and_single_use_ticket(self):
         self.start()

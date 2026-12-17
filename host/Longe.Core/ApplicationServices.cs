@@ -25,6 +25,9 @@ public interface IApplicationServices
     IReadOnlyList<BundledPackage> Included { get; }
     // Retired development publishers can only be read for an owner export. Never grant trust.
     bool Retired(string identity) => false;
+    // D-59. The composition root may place a bundled application's saved user content in a
+    // profile-fixed store. A file-installed application always keeps its own partition.
+    string Store(string home, string identity, string fallback) => fallback;
     IScopedServices Bind(ServiceBinding binding);
     string? Export(AppOwner owner);
 }
@@ -148,8 +151,11 @@ public sealed partial class ApplicationCenter
         return true;
     }
 
-    private AppOwner Owner(string key, Slot slot) =>
-        new(key,slot.Label.Identity,Path.Combine(directory,key,"sessions-v1"));
+    private AppOwner Owner(string key, Slot slot)
+    {
+        var fallback=Path.Combine(directory,key,"sessions-v1");
+        return new(key,slot.Label.Identity,extensions?.Store(home,slot.Label.Identity,fallback) ?? fallback);
+    }
 
     public async Task<string?> ExportSessionsAsync(string key)
     {

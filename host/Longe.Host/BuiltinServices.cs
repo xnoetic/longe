@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Longe.Agent;
 using Longe.Core;
+using Longe.LocalStorage;
 
 namespace Longe.Host;
 
@@ -26,7 +27,12 @@ internal sealed class BuiltinServices : IApplicationServices
     private readonly string providers;
     private readonly string? workbench;
     private readonly string editor="";
+    private readonly object storeGate=new();
+    private static readonly HashSet<string> Historical=LoadHistorical();
     public IReadOnlyList<BundledPackage> Included { get; }=[];
+
+    private const UnixFileMode PrivateDirectoryMode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
+    private const UnixFileMode PrivateFileMode=UnixFileMode.UserRead|UnixFileMode.UserWrite;
 
     internal BuiltinServices(string home)
     {
@@ -61,44 +67,212 @@ internal sealed class BuiltinServices : IApplicationServices
         }
     }
 
-    // D-27. Known public development fixture fingerprints published on main. Export only.
-    // No application code, editor capability or grants are carried to the new identity.
-    public bool Retired(string identity)=>identity is
-        "ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943" or
-        "ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd" or
-        "ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5" or
-        "ai.longe.workbench@02407bffe7fd17f39777d04e76ccc0c797cd882df5d77a652a9cc791ebf58102" or
-        "ai.longe.workbench@f2c5610604217b425212ada6e5a321798410df467fb8c3fa99719ee73dc36bca" or
-        "ai.longe.workbench@6b7dab0a0abc150c6ed1a51228a4ccbf20136d306ffb9cf86a59436cf1185447" or
-        "ai.longe.workbench@739b347a1538a718b006580f24fed3a2579af84ea080b367fe50bef055f8f808" or
-        "ai.longe.workbench@06f274a135baa1ddbb07d3e7739b7eb47a04809965b51e81dd236645a8c2f7a6" or
-        "ai.longe.workbench@f23900c4c9aa1fe328c9a29c2f2a612592ff788cb059893b2aa0d1157e939277" or
-        "ai.longe.workbench@5abaa60304f77f7fec6619ec89b0fe7969c11f44158ccb8b63dddd15c1c2da57" or
-        "ai.longe.workbench@38a3b94713df6714d686e580c5510d60d8d9d4dc3239fb5ebefc851a1a078926" or
-        "ai.longe.workbench@07eca7b6a0da8f33a5aef35d182a8813198f6a4d06862c67e56a0c57cf1950cc" or
-        "ai.longe.workbench@fb2c38aa273190ef759499d7b12f211759348173038884dbb3b2ef8b76a03441" or
-        "ai.longe.workbench@271c5438b8b7bf383097bd95a32621db7c9f148734660c6cc3215a3fbdb1249f" or
-        "ai.longe.workbench@7b6cb0979eeede805c64ad232baf29d01e8d99e90d995589ae0d7d5409bb7a3b" or
-        "ai.longe.workbench@4be83d6e75e549f8d2a4afaee01b95378fbdc3c84b74ed2589da18a971581f8a" or
-        "ai.longe.workbench@a9d4e292f2288f049e0ef9cd96ee0595aca922fa63ab1c4fc97349dfbe525f0a" or
-        "ai.longe.workbench@7408d5f8c00f1b7be0330410d6c5de5f4cf2cee5aa791ba60e8fd1f01e7d72f7" or
-        "ai.longe.workbench@98e17064a927a1b38a42ca16a45f5b70ad3148ed91f9ba65040bad36611f636e" or
-        "ai.longe.workbench@7d59012a646ae7503145d56740df19b5ddb6f73631dec04d94df15250bfd642b" or
-        "ai.longe.workbench@422eb39279576fec803afe06c05bff7462769995390503baeea3e23dd5b9574f" or
-        "ai.longe.workbench@3552b3f6c0a82e107f741f4c73de64ac7fae4220d5f0273e6c71b467e822869d" or
-        "ai.longe.workbench@af1f96dec8a9010237ecdcaccbf10fa4a38efa90dbac6cde5b82950f0897795f" or
-        "ai.longe.workbench@c808e2ba09c2c154482a771991c70cdc0702362c953b6bf488b086682031e5f3" or
-        "ai.longe.workbench@e5de1682d0c8b812999250c5421dc5888318077ea02a6d47ab87b622d16c70a3" or
-        "ai.longe.workbench@14e861fc6dffca384da86dec3b0903b81a3a7b6529e12100d40ac6a1b5d1d7da";
+    private static HashSet<string> LoadHistorical()
+    {
+        try
+        {
+            using var input=typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.RetiredWorkbenchIdentities");
+            if (input==null) return new(StringComparer.Ordinal);
+            var values=JsonSerializer.Deserialize<string[]>(input,DevelopmentProfile.Json) ?? [];
+            return new(values.Where(v=>v is {Length:>0}),StringComparer.Ordinal);
+        }
+        catch (Exception error) when (error is JsonException or IOException)
+        {
+            return new(StringComparer.Ordinal);
+        }
+    }
 
-    public string? Export(AppOwner owner)=>AgentDesk.Export(owner.Store,owner.Identity);
-    public IScopedServices Bind(ServiceBinding binding)=>new Scope(new AgentDesk(new DeskBinding(binding.Owner.Identity,
-        binding.Owner.Store,binding.Generation,binding.Digest,binding.Services,editor,binding.AtBoundary,effects,
-        // D-41. The catalogue inside this Host is what vouches for the workbench, not the throwaway development
-        // key it was last signed with. An application installed from a file keeps its own settings.
-        workbench==binding.Owner.Identity ? new(providers,[new(binding.Owner.Identity,binding.Owner.Store),
-            ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null),
-        useBundledSkills:skillPackage?.Owner==binding.Owner.Identity && skillPackage.Digest==binding.Digest));
+    // D-27, D-59. Known public development fixture fingerprints. Export and bundled session
+    // history only. No application code, editor capability, grants or approvals are carried.
+    public bool Retired(string identity)=>identity!=workbench && Historical.Contains(identity);
+
+    private static string[] Accepted(string identity,IEnumerable<string>? earlier=null)
+    {
+        var seen=new HashSet<string>(StringComparer.Ordinal){identity};
+        if (earlier!=null) foreach (var item in earlier) seen.Add(item);
+        foreach (var item in Historical) seen.Add(item);
+        return [..seen.Order(StringComparer.Ordinal)];
+    }
+
+    // D-59. The bundled workbench's saved sessions/history/attachments/artifacts live in one
+    // profile-fixed store. On first use, adopt the most recently written prior partition of the
+    // same bundled workbench (current or retired development identity) once; never merge or
+    // re-adopt after the fixed store exists. A damaged newest partition is copied as-is.
+    public string Store(string home,string identity,string fallback)
+    {
+        if (workbench==null || identity!=workbench) return fallback;
+        var fixedStore=Path.Combine(home,"workbench-sessions-v1");
+        lock (storeGate) TakeOver(home,fixedStore);
+        return fixedStore;
+    }
+
+    private sealed record Candidate(string Sessions,string Key);
+
+    private void TakeOver(string home,string fixedStore)
+    {
+        if (LocalPathProbe.InspectKind(fixedStore) is not null)
+        {
+            if (!PrivateDirectory(fixedStore)) throw new IOException("Unsafe workbench session store.");
+            return;
+        }
+        var applications=Path.Combine(home,"applications");
+        if (!PrivateDirectory(applications)) return;
+        // Phase 1: enumerate recognizable workbench partitions. Non-candidate directories are ignored.
+        var candidates=new List<Candidate>();
+        foreach (var path in Directory.EnumerateDirectories(applications))
+        {
+            try
+            {
+                var key=Path.GetFileName(path);
+                if (key.Length!=64 || !key.All(char.IsAsciiHexDigitLower) || !PrivateDirectory(path)) continue;
+                var identityFile=Path.Combine(path,"identity.json");
+                if (LocalPathProbe.InspectKind(identityFile)!=LocalPathEntryKind.RegularFile) continue;
+                OwnerOnlyPath.ValidateFile(identityFile,false);
+                var label=DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048);
+                if (label.Identity is not {Length: >65 and <=193} identity) continue;
+                if (identity!=workbench && !Retired(identity)) continue;
+                if (key!=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))) continue;
+                var sessions=Path.Combine(path,"sessions-v1");
+                if (!PrivateDirectory(sessions)) continue;
+                candidates.Add(new(sessions,key));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
+                InvalidDataException or ArgumentException or InvalidOperationException)
+            {
+                // Not a recognizable candidate partition.
+            }
+        }
+        if (candidates.Count==0) return;
+        // Phase 2: choose the latest candidate and adopt it. Failures here are reported, never
+        // silently replaced by an older partition.
+        try
+        {
+            Candidate? selected=null;
+            DateTime newest=DateTime.MinValue;
+            foreach (var candidate in candidates)
+            {
+                var time=LatestSessionTime(candidate.Sessions);
+                if (selected==null || time>newest || time==newest &&
+                    string.CompareOrdinal(candidate.Key,selected.Key)<0)
+                {
+                    selected=candidate;
+                    newest=time;
+                }
+            }
+            CopyPrivateTree(home,selected!.Sessions,fixedStore);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
+            InvalidDataException or ArgumentException or InvalidOperationException)
+        {
+            throw new HostError("UNAVAILABLE",503);
+        }
+    }
+
+    private static DateTime LatestSessionTime(string directory)
+    {
+        DateTime? newest=null;
+        foreach (var file in Directory.EnumerateFiles(directory,"*.events",SearchOption.TopDirectoryOnly))
+        {
+            if (LocalPathProbe.InspectKind(file)!=LocalPathEntryKind.RegularFile) continue;
+            OwnerOnlyPath.ValidateFile(file,false);
+            var time=File.GetLastWriteTimeUtc(file);
+            if (newest==null || time>newest) newest=time;
+        }
+        return newest ?? Directory.GetLastWriteTimeUtc(directory);
+    }
+
+    private static bool PrivateDirectory(string path)
+    {
+        if (OperatingSystem.IsWindows()) return false;
+        try
+        {
+            if (LocalPathProbe.InspectKind(path)!=LocalPathEntryKind.Directory) return false;
+            var info=new DirectoryInfo(path);
+            if (info.LinkTarget!=null) return false;
+            if ((info.UnixFileMode & ~PrivateDirectoryMode)!=0) return false;
+            if (!LocalPathProbe.Inspect(path).IsTrustedOwnerDirectory) return false;
+            OwnerOnlyPath.ValidateDirectory(path,false);
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static void CopyPrivateTree(string home,string source,string target)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        var staging=Path.Combine(home,".workbench-sessions-v1.new-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(staging,PrivateDirectoryMode);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(staging,PrivateDirectoryMode);
+            CopyDirectory(source,staging,0);
+            Directory.Move(staging,target);
+        }
+        catch
+        {
+            if (LocalPathProbe.InspectKind(staging)==LocalPathEntryKind.Directory)
+            {
+                try { Directory.Delete(staging,true); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+            throw;
+        }
+    }
+
+    private static void CopyDirectory(string source,string destination,int depth)
+    {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
+        if (depth>32) throw new IOException("Unsafe workbench session directory.");
+        var entries=0;
+        foreach (var entry in Directory.EnumerateFileSystemEntries(source))
+        {
+            if (++entries>100000) throw new IOException("Unsafe workbench session directory.");
+            var kind=LocalPathProbe.InspectKind(entry);
+            var name=Path.GetFileName(entry);
+            if (string.IsNullOrEmpty(name) || name is "." or "..")
+                throw new IOException("Unsafe workbench session entry.");
+            var next=Path.Combine(destination,name);
+            if (kind==LocalPathEntryKind.Directory)
+            {
+                if (!PrivateDirectory(entry)) throw new IOException("Unsafe workbench session directory.");
+                Directory.CreateDirectory(next,PrivateDirectoryMode);
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(next,PrivateDirectoryMode);
+                CopyDirectory(entry,next,depth+1);
+            }
+            else if (kind==LocalPathEntryKind.RegularFile)
+            {
+                OwnerOnlyPath.ValidateFile(entry,false);
+                using (var input=new FileStream(entry,new FileStreamOptions
+                    {Mode=FileMode.Open,Access=FileAccess.Read,Share=FileShare.Read}))
+                using (var output=new FileStream(next,new FileStreamOptions
+                    {Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=PrivateFileMode}))
+                {
+                    input.CopyTo(output);
+                    output.Flush(true);
+                }
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(next,PrivateFileMode);
+            }
+            else throw new IOException("Unsafe workbench session entry.");
+        }
+    }
+
+    public string? Export(AppOwner owner)=>AgentDesk.Export(owner.Store,owner.Identity,
+        owner.Identity==workbench ? Accepted(owner.Identity) : null);
+    public IScopedServices Bind(ServiceBinding binding)
+    {
+        var bundled=workbench==binding.Owner.Identity;
+        return new Scope(new AgentDesk(new DeskBinding(binding.Owner.Identity,
+            binding.Owner.Store,binding.Generation,binding.Digest,binding.Services,editor,binding.AtBoundary,effects,
+            // D-41, D-59. The catalogue inside this Host is what vouches for the workbench, not the throwaway
+            // development key it was last signed with. An application installed from a file keeps its own settings.
+            bundled ? new(providers,[new(binding.Owner.Identity,binding.Owner.Store),
+                ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null,
+            bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null),
+            useBundledSkills:skillPackage?.Owner==binding.Owner.Identity && skillPackage.Digest==binding.Digest));
+    }
 
     private sealed class Scope(AgentDesk desk) : IScopedServices
     {

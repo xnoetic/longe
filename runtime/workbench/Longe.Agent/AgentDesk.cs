@@ -85,18 +85,20 @@ public sealed partial class AgentDesk : IAsyncDisposable
         usage=usageService;
         projectTools=workspaceTools;
         skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
-        log=journal ?? new Journal(app.Store,app.Identity,time);
+        IReadOnlyList<string> owners=app.Owners is null ? new[]{app.Identity} :
+            [..app.Owners.Append(app.Identity).Distinct(StringComparer.Ordinal)];
+        log=journal ?? new Journal(app.Store,app.Identity,time,owners);
         documents=effects ?? new DocumentService(app.EffectStore ?? Path.Combine(app.Store,"effects"),app.Identity,time);
-        artifacts=new ArtifactStore(Path.Combine(app.Store,"artifacts"),app.Identity);
+        artifacts=new ArtifactStore(Path.Combine(app.Store,"artifacts"),app.Identity,owners);
         inlineToolOutputBytes=inlineToolBytes;
         inlineToolOutputLines=inlineToolLines;
         checkpointSummarizer=summarizer;
         RestoreSuggestions();
     }
 
-    public static string? Export(string store,string identity)
+    public static string? Export(string store,string identity,IReadOnlyList<string>? owners=null)
     {
-        using var original=new Journal(store,identity,TimeProvider.System);
+        using var original=new Journal(store,identity,TimeProvider.System,owners);
         return original.Export();
     }
 
