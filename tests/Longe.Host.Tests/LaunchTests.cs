@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Longe.Agent;
 using Longe.Core;
 using Xunit;
@@ -115,22 +116,106 @@ public sealed partial class CenterScenarios
         Assert.False(Read().VerifySkills(first,author));
     }
 
-    // R-13. An unrelated signed application with agent@1 can chat but has no workbench catalogue.
+    // S-21, R-13, R-22. Only the optional proof changes on the real embedded workbench.
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("missing")]
+    [InlineData("malformed")]
+    [InlineData("mismatch")]
+    public async Task S21_WorkbenchModesDoNotDependOnTheSkillSignature(string proof)
+    {
+        using var original=typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog");
+        var catalog=JsonNode.Parse(original!)!.AsObject();
+        switch (proof)
+        {
+            case "missing": Assert.True(catalog.Remove("skillsSignature")); break;
+            case "malformed": catalog["skillsSignature"]="not-base64"; break;
+            case "mismatch": catalog["skillsSignature"]=catalog["editorSignature"]!.DeepClone(); break;
+        }
+        var services=new BuiltinServices(home,()=>new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(catalog)));
+        var included=Assert.Single(services.Included);
+        Assert.True(included.Home);
+        await CheckWorkspaceBinding(services,included.Bundle,workbench:true,skills:proof=="valid");
+    }
+
+    // R-13, R-22. An unrelated signed application with the same services inherits neither capability.
     [Fact]
     public async Task S21_OtherApplicationDoesNotInheritTheWorkbenchSkills()
     {
-        var services=new BuiltinServices(home);
+        var other=Make("other",api:2,data:2,scopes:["sessions@1","agent@1","materials@1","documents@1","models@1"]);
+        await CheckWorkspaceBinding(new BuiltinServices(home),other,workbench:false,skills:false);
+    }
+
+    private async Task CheckWorkspaceBinding(BuiltinServices services,SignedBundle bundle,bool workbench,bool skills)
+    {
         await using var runtime=new HostRuntime();
         await runtime.StartAsync();
         await using var center=new ApplicationCenter(home,runtime,services);
         await center.StartAsync();
-        var selected=Choose(center,Make("other",scopes:["sessions@1","agent@1"],api:2,data:2));
+        var selected=Choose(center,bundle);
         await center.ApplyAsync(selected);
         var page=await center.OpenAsync(selected.Key);
         var list=(JsonElement)await center.InvokeAsync(Message(page,"skills"));
-        Assert.Empty(list.GetProperty("skills").EnumerateArray());
+        Assert.Equal(skills,list.GetProperty("skills").GetArrayLength()>0);
         var sessions=(JsonElement)await center.InvokeAsync(Message(page));
         Assert.Empty(sessions.GetProperty("sessions").EnumerateArray());
+
+        var session=Guid.NewGuid().ToString("N");
+        ServiceRequest Call(string operation,object value)=>Message(page,operation) with
+            {Input=JsonSerializer.SerializeToElement(value)};
+        async Task<JsonElement> State()=>(JsonElement)await center.InvokeAsync(Call("snapshot",new {session}));
+        await center.InvokeAsync(Call("create",new {session}));
+        var state=await State();
+        Assert.False(state.GetProperty("bound").GetBoolean());
+        Assert.Equal(workbench,state.TryGetProperty("access",out var initial));
+        if (workbench) Assert.Equal("ask",initial.GetString());
+        var root=Directory.CreateDirectory(Path.Combine(home,"sample")).FullName;
+        await center.DecideAsync(Call("project",new {session,root,expected=state.GetProperty("seq")}));
+        state=await State();
+        Assert.True(state.GetProperty("folder").GetBoolean());
+        foreach (var mode in new[]{"plan","ask","acceptEdits","full"})
+        {
+            var change=Call("access",new {session,expected=state.GetProperty("seq"),mode});
+            Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(()=>center.InvokeAsync(change))).Code);
+            if (workbench)
+            {
+                await center.DecideAsync(change);
+                state=await State();
+                Assert.Equal(mode,state.GetProperty("access").GetString());
+            }
+            else
+            {
+                Assert.Equal("DENIED",(await Assert.ThrowsAsync<DeskError>(()=>center.DecideAsync(change))).Code);
+                Assert.False((await State()).TryGetProperty("access",out _));
+            }
+        }
+    }
+
+    // R-22. Vary one half of the Host binding at a time. History ownership alone grants no tools.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task S21_WorkbenchRequiresBothPublisherAndCurrentDigest(bool samePublisher)
+    {
+        var services=new BuiltinServices(home);
+        var bundled=Assert.Single(services.Included);
+        var package=VerifiedPackage.Inspect(bundled.Bundle,bundled.PublicKey);
+        var other=VerifiedPackage.Inspect(Make("other"),author.ExportSubjectPublicKeyInfo());
+        var identity=samePublisher ? package.Owner : "ai.longe.workbench@"+other.KeyFingerprint;
+        var digest=samePublisher ? other.Digest : package.Digest;
+        var owner=new AppOwner(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),
+            identity,Path.Combine(home,"sessions"));
+        await using var scope=services.Bind(new(owner,1,digest,package.Application!.Capabilities,
+            (_,_)=>throw new InvalidOperationException()));
+        JsonElement Call(string op,object data,bool trusted=false)=>
+            (JsonElement)scope.Invoke(op,JsonSerializer.SerializeToElement(data),trusted);
+        Assert.Empty(Call("skills",new {}).GetProperty("skills").EnumerateArray());
+        var session=Guid.NewGuid().ToString("N");
+        Call("create",new {session});
+        var snapshot=Call("snapshot",new {session});
+        Assert.False(snapshot.TryGetProperty("access",out _));
+        Assert.Equal("DENIED",Assert.Throws<DeskError>(()=>
+            Call("access",new {session,expected=snapshot.GetProperty("seq"),mode="plan"},true)).Code);
     }
 
     // A retired development signer can leave an archive but never a runnable page.
