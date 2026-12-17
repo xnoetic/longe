@@ -1,6 +1,6 @@
 # Longe Host 与应用管理
 
-[构建顺序](build-order.md) · [应用架构 v2 草案](app-architecture.md) · [运行时复用评审](cordis-review.md) · [本机启动](m1-start.md) · [默认 Agent](agent.md) · [开放分发](apps.md)
+[构建顺序](build-order.md) · [应用架构 v2](app-architecture.md) · [运行时复用评审](cordis-review.md) · [本机启动](m1-start.md) · [默认 Agent](agent.md) · [开放分发](apps.md)
 
 ## 入口和职责
 
@@ -56,7 +56,7 @@ flowchart LR
 
 ## 从现在到 M2
 
-M1 的安装输入是显式选择的本地开发包，详见[作者契约](local-package.md)。Longe Agent、教程、云端安装和交易不进入这条路径。M2 由宿主顶栏提供「应用」入口，打开同一个管理服务。M3 再让会话、工具、教程和审批移到不同窗口。M4 才增加统一 URL、第三方店和对 Agent 的单本资料授权。
+M1 的安装输入是显式选择的本地开发包，详见[作者契约](local-package.md)。Longe Agent、教程、云端安装和交易不进入这条路径。M2 由宿主顶栏提供「应用」入口，打开同一个管理服务。M3 再让会话、工具、教程和审批移到不同窗口。M6 才增加统一 URL、第三方店和对 Agent 的单本资料授权。
 
 ## 后续窗口如何分工
 

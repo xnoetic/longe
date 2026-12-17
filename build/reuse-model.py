@@ -2,7 +2,7 @@
 
 Build them on the legacy pin in a scratch tree and audit every named theorem with the XP gate, like the
 Cordis models (build/cordis-model.py). The models describe the legacy code they were written against; a
-pass shows they still compile and use only the standard axioms. It does not accept any M4–M6 scenario.
+pass shows they still compile and use only the standard axioms. It does not accept any M4, M7 or M8 scenario.
 
 Usage: python3 -B build/reuse-model.py <report-dir> <toolchain>
 """

@@ -4,23 +4,25 @@
 
 **从 longe-legacy 迁入的模块和它们的原测试，按批次放在这里。** 来源固定为 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4)，目录结构照旧仓的 `src/`、`extensions/`、`tests/` 排列。按 D-10 能原样用的原样迁入，依赖旧产品的地方拆掉，每处改动在[来源清单](upstream.json)里写明理由。
 
-**这里的代码没有接入宿主和工作台。** M4 至 M6 还没有语义包，安装、授权、数据归属和界面要等规则定下后再接。测试通过只说明迁入的代码仍按旧测试描述的方式工作，不算任何场景的验收。
+**这里的代码没有接入宿主和工作台。** M7、M8 还没有语义包，M4 的语义包不采用这里的旧准入（D-51），安装、授权、数据归属和界面要等规则定下后再接。测试通过只说明迁入的代码仍按旧测试描述的方式工作，不算任何场景的验收。
 
 宿主不引用这里的任何工程。整套验证的 `legacy-reuse` 一步用 [`build/check-host-isolation.py`](../../build/check-host-isolation.py) 核对：从 `host/` 的解决方案和工程文件出发，沿工程引用、导入和各工程自动带入的 `Directory.Build.props`、`Directory.Build.targets` 逐层找，碰到 `runtime/reuse/` 下的文件或无法展开的路径就不过。
 
 `packages` 批次是临时的。宿主自己的封闭准入落地时（D-51、D-65），同一个 PR 把用得上的纯逻辑连同测试移进宿主，并从这里删掉 Longe.PluginPackages、Longe.Evolution 两个工程，以及对着它们的旧 Lean 模型 `Packages/Admission`、`Packages/SemVer`。
+
+里程碑编号是 [D-73](../../semantics/decisions.md) 改过的：本机执行者是 M7（原 M5），旧模式独立应用是 M8（原 M6），清单准入仍在 M4。
 
 ## 已迁入的批次
 
 | 批次 | 迁入的工程 | 原测试 | 没有迁入 |
 | --- | --- | --- | --- |
 | 底层存储、协议帧与持久任务（`foundation`） | Longe.Storage、Longe.Storage.Json、Longe.Protocols、Longe.DurableTasks；longe-plugin-durable-tasks 的引擎、调度器、存储、服务和注册表 | Storage 34、Storage.Json 46、Protocols 8、DurableTasks 49，均无跳过 | 持久任务的 HTTP 接口、Web 插件与面板资源、插件清单；会话耐久准入服务（依赖旧会话运行时，契约保留） |
-| M5 进程桥与外部执行者（`agents`） | Longe.Http(.Host)、Longe.Subprocess(.Local)、Longe.Sandbox、Longe.Fs、Longe.Shell、Longe.ExternalAgents；Codex、Claude Code、ACP 三个执行者插件；测试用的假执行者 | Subprocess.Local 58、Http 28、ExternalAgents 4、执行者适配 65；真实 Codex、Claude 模型调用 3 条按设计跳过 | CLI 通用适配、执行者注册表和审批桥（绑定旧 Agent 会话与审批服务）；Longe.Acp 与 Longe 作为 ACP 服务端的端到端测试（依赖旧 Agent 循环）；Http 的全仓构造点清单测试（扫描旧仓目录） |
-| M6 命理的计算、历法与私密档案（`metaphysics`） | Longe.Metaphysics.Contracts；历法、私密档案，以及八字排盘、八字分析和紫微排盘的确定性服务；Longe.Core.Session（档案测试用的会话） | 契约 5、历法 13、计算与档案 12，均无跳过 | 给旧 Agent 用的四个工具插件和 Longe.Core.Tools（要访问 Cordis 的内部成员，M1 已收窄）；模型解释适配器（旧模型客户端 Longe.Llm）；命理 Web 路由与远征面板 |
-| M6 会议的事件词汇与投影折叠（`meeting`） | Longe.Meeting.Contracts（议程、投票、决议、纪要的事件与投影模型）；longe-plugin-meeting 的投影折叠和状态插件；Longe.Session.Projection（折叠用的投影契约） | 折叠 13，无跳过 | 会议主持的七个工具（挂在 Core.Tools 上）及其测试；会议 Web 客户端 |
-| M6 写作的作品库、上下文、生产、审校与导出（`novel`） | Longe.Novel.Core、Context、Production(.Local)、Review(.Local)、Export(.Local)；novel-core、novel-context、novel-production、novel-review、novel-export 五个插件；编译依赖 Longe.Llm（只含 ILlmClient、LlmCallConfig、LlmException 三个文件）、Longe.Storage.Gc.Contracts | 核心 83、上下文 69、生产 348、审校 128、导出 52（含 2 条本仓新增），均无跳过 | Longe.Novel.Tools（挂在 Core.Tools 上，并依赖媒体生成）；视觉参考 Novel.Media；写作与小说的 Web 客户端和经典文档入口 |
+| M7 进程桥与外部执行者（`agents`） | Longe.Http(.Host)、Longe.Subprocess(.Local)、Longe.Sandbox、Longe.Fs、Longe.Shell、Longe.ExternalAgents；Codex、Claude Code、ACP 三个执行者插件；测试用的假执行者 | Subprocess.Local 58、Http 28、ExternalAgents 4、执行者适配 65；真实 Codex、Claude 模型调用 3 条按设计跳过 | CLI 通用适配、执行者注册表和审批桥（绑定旧 Agent 会话与审批服务）；Longe.Acp 与 Longe 作为 ACP 服务端的端到端测试（依赖旧 Agent 循环）；Http 的全仓构造点清单测试（扫描旧仓目录） |
+| M8 命理的计算、历法与私密档案（`metaphysics`） | Longe.Metaphysics.Contracts；历法、私密档案，以及八字排盘、八字分析和紫微排盘的确定性服务；Longe.Core.Session（档案测试用的会话） | 契约 5、历法 13、计算与档案 12，均无跳过 | 给旧 Agent 用的四个工具插件和 Longe.Core.Tools（要访问 Cordis 的内部成员，M1 已收窄）；模型解释适配器（旧模型客户端 Longe.Llm）；命理 Web 路由与远征面板 |
+| M8 会议的事件词汇与投影折叠（`meeting`） | Longe.Meeting.Contracts（议程、投票、决议、纪要的事件与投影模型）；longe-plugin-meeting 的投影折叠和状态插件；Longe.Session.Projection（折叠用的投影契约） | 折叠 13，无跳过 | 会议主持的七个工具（挂在 Core.Tools 上）及其测试；会议 Web 客户端 |
+| M8 写作的作品库、上下文、生产、审校与导出（`novel`） | Longe.Novel.Core、Context、Production(.Local)、Review(.Local)、Export(.Local)；novel-core、novel-context、novel-production、novel-review、novel-export 五个插件；编译依赖 Longe.Llm（只含 ILlmClient、LlmCallConfig、LlmException 三个文件）、Longe.Storage.Gc.Contracts | 核心 83、上下文 69、生产 348、审校 128、导出 52（含 2 条本仓新增），均无跳过 | Longe.Novel.Tools（挂在 Core.Tools 上，并依赖媒体生成）；视觉参考 Novel.Media；写作与小说的 Web 客户端和经典文档入口 |
 | M4 清单准入与 ABI 判定（`packages`） | Longe.PluginPackages 只含 `PackageAdmission`、`PackageAdmission.Abi` 和它们用到的清单、元数据、保护名单、主题与远征目录；Longe.Evolution 只含能力词表 `CapabilityTypes.cs` | 清单准入 124，无跳过 | 安装器、插件管理器、配置补丁、档案快照、NuGet 来源与插件 SDK；注册表契约与本地发布（签名身份建在旧账号保险库和 EVM 账户上）；扫描旧仓全部插件清单的两份测试 |
-| M6 远征的定义、营地、蓝图与奖章目录（`expedition`） | Longe.Expedition.Definitions（账本、哨兵、营地与扩展来源的接口和模型）；Longe.Expedition.Logbook 只含蓝图校验、内建模板目录与六份官方蓝图、营地存储（布局、偏好、蓝图库与施工申请）、存储域与奖章目录 | 远征 11（旧仓 23 条里不经账本服务或插件的部分），无跳过 | 账本服务与插件、会话事件摄取（要读其他应用的会话，[逐应用迁移依赖](../../docs/legacy-apps.md)要求默认不订阅）；月报与交叉统计（旧测试只经账本服务调用）；蓝图提交工具（挂在 Core.Tools 上）与插件目录适配器（读全局插件目录）；哨兵 Longe.Expedition.Sensors（定时轮询与外发，凭据授权未定）；远征 Web 端点与客户端、expedition-example 示例包 |
+| M8 远征的定义、营地、蓝图与奖章目录（`expedition`） | Longe.Expedition.Definitions（账本、哨兵、营地与扩展来源的接口和模型）；Longe.Expedition.Logbook 只含蓝图校验、内建模板目录与六份官方蓝图、营地存储（布局、偏好、蓝图库与施工申请）、存储域与奖章目录 | 远征 11（旧仓 23 条里不经账本服务或插件的部分），无跳过 | 账本服务与插件、会话事件摄取（要读其他应用的会话，[逐应用迁移依赖](../../docs/legacy-apps.md)要求默认不订阅）；月报与交叉统计（旧测试只经账本服务调用）；蓝图提交工具（挂在 Core.Tools 上）与插件目录适配器（读全局插件目录）；哨兵 Longe.Expedition.Sensors（定时轮询与外发，凭据授权未定）；远征 Web 端点与客户端、expedition-example 示例包 |
 
 Longe.Llm 是旧的模型客户端抽象，写作的生成模型和传记提取器通过它调用模型。这里只取写作用到的三个文件，旧的路由凭据描述（`apiKeyEnv`、`credentialId`）、逐次凭据地址 `credentialRecordKey` 和 Credentials 契约都不迁（[不能搬](../../docs/legacy-modules.md#不能搬)，R-8、D-30）；新工作台的模型接入另有实现，接线时要换成新的提供方。Longe.Core.Contracts 是旧 Agent 的契约词汇，原样整包迁入，只作为上面这些模块的编译依赖，新工作台不引用它。执行者插件里的会话描述、审批桥仍然说旧契约，接到新工作台的执行者接口要另做。
 
@@ -30,7 +32,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 
 ## 旧 Lean 模型
 
-旧仓为上面这些代码写过 Lean 模型。**随代码迁入 50 个，放在 [formal/lean](formal/lean/LongeFormal.lean)，只作建模参考。** 它们描述的是旧代码，不是 M4 至 M6 语义包的模型；新模型仍按语义包写（[AGENTS.md](../../AGENTS.md) 第 5 节），这里的检查通过不算任何场景的形式化验收。
+旧仓为上面这些代码写过 Lean 模型。**随代码迁入 50 个，放在 [formal/lean](formal/lean/LongeFormal.lean)，只作建模参考。** 它们描述的是旧代码，不是 M4、M7、M8 语义包的模型；新模型仍按语义包写（[AGENTS.md](../../AGENTS.md) 第 5 节），这里的检查通过不算任何场景的形式化验收。
 
 | 对应批次 | 模型 | 定理 |
 | --- | --- | --- |
