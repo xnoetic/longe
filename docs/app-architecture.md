@@ -2,7 +2,7 @@
 
 [全局规划](global-plan.md) · [应用管理](host.md) · [开放分发](apps.md) · [构建顺序](build-order.md) · [里程碑](../semantics/milestones.md) · [裁定记录](../semantics/decisions.md)
 
-> **文档性质**　本文记录 [D-50](../semantics/decisions.md) 的方向经 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 讨论后定下的应用架构，依据是 D-51 至 D-53、D-56、D-61 至 D-65 和 D-68 至 D-74。本文与裁定不一致时以裁定为准。哪些是所有者选定的、哪些是 agent 受委托代定而所有者尚未逐条确认，裁定行里逐条写明。还没定的列在第 8 节，各自写明等什么时候定。M1 至 M3 照常收尾。
+> **文档性质**　本文记录 [D-50](../semantics/decisions.md) 的方向经 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 讨论后定下的应用架构，依据是 D-51 至 D-53、D-56、D-61 至 D-65、D-68 至 D-74 和 D-78。本文与裁定不一致时以裁定为准。哪些是所有者选定的、哪些是 agent 受委托代定而所有者尚未逐条确认，裁定行里逐条写明。还没定的列在第 8 节，各自写明等什么时候定。M1 至 M3 照常收尾。
 
 ## 1. 为什么改
 
@@ -152,6 +152,7 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 | 模型目录、模型调用 | 写作这类要调模型的应用，接替模型配置的应用 | M5 |
 | 执行者 | 本机 Codex 等，与 Longe Agent 的引擎并列 | M7 |
 | 面板槽位；徽标，纯数据，由 Longe 绘制；不含正文的回合与用量事件 | 接替用量的应用，或远征 | 等第一个真实贡献方 |
+| 技能目录：列出启用的技能、按摘要取正文，不带权限 | 工作台 `/` 面板的「技能库」组（D-78） | M8 |
 
 模型选择器不做成应用可以贡献的位置。点选模型就是确认外发目的地，这个控件由 Longe 画。
 
@@ -240,7 +241,7 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 | M5 | 可替换的工作台模块 | 工作台的模型配置、用量、终端挂到接口后面，可以被提供同一接口的应用接替 | M4 |
 | M6 | 开放安装与单本笔记 | 拾页的本地闭环，再做链接安装、换钥证明和第三方商店 | M4，M2 的 [#62](https://github.com/xnoetic/longe/issues/62)、[#63](https://github.com/xnoetic/longe/issues/63)。和 M5 谁先都行 |
 | M7 | 用户本机 Agent | 执行者接口，Longe Agent 的引擎和本机 Codex 等并列 | M4，M2 的 #62、#63 |
-| M8 | 旧模式独立应用 | 会议先行，再做写作、远征、命理 | M4；要调模型的应用还要 M5 的模型接口 |
+| M8 | 旧模式独立应用 | 会议先行，再做写作、远征、命理；技能库（D-78）在会议做出工作进程之后 | M4；要调模型的应用还要 M5 的模型接口 |
 | M9 | Agent 协作与狗粮闭环 | 任务所有权、可执行宪章的语义包与模型、只读回放现在就能做；看门狗的视图和异构对照等 M7 | M2 的 #60 至 #64；一部分等 M7 |
 
 ```mermaid
@@ -285,6 +286,9 @@ flowchart LR
 | 工作进程自带运行时，还是每个系统各出一个原生可执行文件 | 和桌面壳的规划一起 | D-72 第一点、[#115](https://github.com/xnoetic/longe/pull/115)，[宿主待裁定](../semantics/host/open-questions.md) |
 | 看门狗退出期间付费步骤走不走 | 做 [#72](https://github.com/xnoetic/longe/issues/72) 时 | D-70 第七点 |
 | 应用包大小的新上限是多少 | 改那条规则时，写明依据 | D-69 第六点，[宿主待裁定](../semantics/host/open-questions.md) |
+| 技能库给工作台的技能目录接口长什么样 | M4 的接线落地、技能库开工时 | D-78，[技能库规则](../semantics/skills/03-rules.md) R-2 |
+| 贴 Git 链接导入技能 | Longe 能代发出站请求时 | D-78 第④点、D-72 第一点 |
+| Longe 的 Agent 读技能里的参考文件、运行脚本 | 有真实需求时另立规则，权限仍按工作台 R-22 | D-78 第⑤点 |
 
 ## 9. 讨论记录
 
