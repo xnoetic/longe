@@ -74,6 +74,12 @@ public sealed class AdmissionFormalVectorTests
                 var updated = Admission.Update(Host(v), ParseContract(v.GetString("current")), Facts(v));
                 Assert.Equal(Expected(), updated.Accepted is { } u ? "accept:" + u.Version : updated.Code);
                 break;
+            case "reinstall":
+                var retained = v.Get("retained");
+                var again = Admission.Reinstall(Host(v), retained.ValueKind == System.Text.Json.JsonValueKind.Null ? null : retained.GetInt32(),
+                    v.Get("saved").GetBoolean(), Facts(v));
+                Assert.Equal(Expected(), again.Accepted is { } a ? "accept:" + a.Version : again.Code);
+                break;
             case "pack":
                 var (signed, rejected) = Admission.Pack(Host(v), v.GetString("who") == "owner", Facts(v, withSigner: false));
                 Assert.Equal(Expected(), signed is { } s ? "signed:" + s.Version :
@@ -88,6 +94,6 @@ public sealed class AdmissionFormalVectorTests
     public void EveryOpIsReplayed()
     {
         var ops = FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray();
-        Assert.Equal(new[] { "range", "select", "caps", "inspect", "update", "pack" }, ops);
+        Assert.Equal(new[] { "range", "select", "caps", "inspect", "update", "reinstall", "pack" }, ops);
     }
 }

@@ -344,6 +344,65 @@ public sealed partial class CenterScenarios
         await Close((runtime,center));
     }
 
+    // R-15, D-74 second point. A removed application whose uninstall receipt may lack the recorded data version.
+    private string SeedRemoved(string id, SignedBundle used, int? data, long saved)
+    {
+        var identity = "test." + id + "@" + Fp(author);
+        var path = Path.Combine(home,"applications",AppKey(identity));
+        DevelopmentProfile.InitializeApp(path,new AppLabel(identity,id));
+        var digest = Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(used.Archive!)));
+        Receipt[] receipts =
+        [
+            new("user",Guid.NewGuid().ToString("N"),new string('a',64),"install","applied","OK","1.0.0",digest,1,1),
+            new("user",Guid.NewGuid().ToString("N"),new string('b',64),"uninstall","applied","OK",null,null,1,2,Data:data)
+        ];
+        DevelopmentProfile.Store(path,DevelopmentProfile.Registry,new Registry(1,identity,"removed",2,1,null,null,receipts));
+        DevelopmentProfile.Store(path,DevelopmentProfile.Draft,new Draft(1,identity,saved > 0 ? "第一章" : "",saved));
+        return AppKey(identity);
+    }
+
+    [Fact]
+    public async Task A58_ReinstallAfterUninstallKeepsTheDataVersion()
+    {
+        var (runtime,center) = await Open();
+        var original = Make("notes","1.2.0");
+        var key = await Install(center,original);
+        var page = await center.OpenAsync(key);
+        await center.CallAsync(new AppCall(key,page.Generation,page.Token,"data.write",new DraftEdit("第一章",0,page.Generation)));
+        await center.ApplyAsync(Request(center,key,"uninstall"));
+        var path = Path.Combine(home,"applications",key);
+        var removed = DevelopmentProfile.Load<Registry>(path,DevelopmentProfile.Registry,1 << 24);
+        Assert.Equal(("uninstall",1),(removed.Receipts[^1].Action,removed.Receipts[^1].Data));
+        // Another data version is refused before confirmation; the content can still be exported.
+        var crossing = Make("notes","2.0.0",scopes:["sessions@1"],api:2,data:2);
+        var error = Refused(() => center.Inspect(crossing));
+        Assert.Equal("DATA_VERSION_CHANGED",error.Code);
+        Assert.Equal(JsonSerializer.Serialize(new { current = 1, candidate = 2 }),JsonSerializer.Serialize(error.Detail));
+        Assert.Equal("第一章",center.Export(key).Text);
+        // The same data version reinstalls, content kept.
+        var again = Choose(center,original);
+        Assert.Equal("reinstall",again.Change.Action);
+        await center.ApplyAsync(again);
+        Assert.Equal("第一章",center.Export(key).Text);
+        await Close((runtime,center));
+
+        // Uninstalled before the record existed: only the very package in use before tells the data version.
+        var used = Make("diary");
+        var unknown = SeedRemoved("diary",used,data:null,saved:1);
+        var empty = SeedRemoved("journal",Make("journal"),data:null,saved:0);
+        (runtime,center) = await Open();
+        var rebuilt = Make("diary",html:"<!doctype html><html><body>rebuilt</body></html>");
+        var refused = Refused(() => center.Inspect(rebuilt));
+        Assert.Equal(JsonSerializer.Serialize(new { current = (int?)null, candidate = 1 }),JsonSerializer.Serialize(refused.Detail));
+        Assert.Equal("DATA_VERSION_CHANGED",refused.Code);
+        Assert.Equal("reinstall",center.Inspect(used).Action);
+        // Nothing saved, nothing to keep.
+        Assert.Equal("reinstall",center.Inspect(Make("journal",html:"<!doctype html><html><body>other</body></html>")).Action);
+        Assert.Equal(unknown,center.Inspect(used).Key);
+        Assert.NotNull(empty);
+        await Close((runtime,center));
+    }
+
     [Fact]
     public async Task A50_SameVersionReinstallOnlyInDeveloperMode()
     {

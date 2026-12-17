@@ -8,7 +8,10 @@ public sealed record Receipt(
     string? TargetVersion, string? Digest, long Generation, long Revision,
     // R-13, R-25. Why a startup re-check moved the application to repair. Only on damage receipts.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? Reason = null);
+    string? Reason = null,
+    // R-15, D-74 second point. The data version of the content an uninstall leaves. Only on uninstall receipts.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? Data = null);
 
 public sealed record Offer(string Action, bool Allowed, string Code, string? TargetVersion, string? Digest,
     // R-6, M4 code table. The itemized reason behind a refusal, shared by the screen and lg why.

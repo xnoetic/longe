@@ -57,11 +57,11 @@ public sealed partial class HostService
     }
 
     private Intent Begin(Registry r, Draft draft, string actor, string action, string requestId,
-        string fingerprint, VerifiedPackage? package)
+        string fingerprint, VerifiedPackage? package, int? data = null)
     {
         var phase = package != null ? "probing" : action is "disable" or "uninstall" ? "draining" : "checking";
         var operation = new Receipt(actor,requestId,fingerprint,action,phase,"PENDING",
-            package?.Version,package?.Digest,r.Generation,r.Revision);
+            package?.Version,package?.Digest,r.Generation,r.Revision,Data:data);
         var intent = new Intent(operation,r.State,Registry.HashCopy(r.Active),Hash(draft),
             package == null ? null : Requirements(package.Requires),package?.ReliesOnMode ?? false);
         Publish(r with { Pending=intent });
@@ -154,7 +154,10 @@ public sealed partial class HostService
             // The owner reports whether its page opened. This is never used as evidence of
             // package identity, permission, or validity of the current installation.
             var pageReady = candidate == null || verifyTrial == null || verifyTrial(draft);
-            intent = Begin(r,draft,"user",input.Action,input.RequestId,fingerprint,candidate);
+            // R-15, D-74 second point. Uninstalling records the data version of the content it leaves.
+            var data = input.Action == "uninstall" ? installed?.Contract.Data ??
+                VerifiedPackage.DataVersion(r.Active ?? r.Recovery,source.Facts().Contracts) : null;
+            intent = Begin(r,draft,"user",input.Action,input.RequestId,fingerprint,candidate,data);
             // Draft operations are synchronous under this gate. No outstanding writer can
             // outlive deactivation. The next write must see the new state and generation.
             if (candidate == null) return Finish(intent,null,true,"OK");

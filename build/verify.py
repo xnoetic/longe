@@ -216,7 +216,7 @@ def formal():
     if len(liupei_cases) != 460 or len(liupei_replays) != len(liupei_cases) or len(set(liupei_replays)) != len(liupei_cases):
         raise ValueError("Incomplete or duplicate liupei replay")
     m4 = {}
-    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 520),
+    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 538),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
                                 ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()

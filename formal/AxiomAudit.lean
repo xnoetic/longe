@@ -146,6 +146,9 @@ import Formal
 #print axioms Formal.Admission.selection_unique
 #print axioms Formal.Admission.crossing_range_rejected
 #print axioms Formal.Admission.update_keeps_data
+#print axioms Formal.Admission.reinstall_keeps_data
+#print axioms Formal.Admission.reinstall_unknown_saved_refused
+#print axioms Formal.Admission.reinstall_known_is_update
 #print axioms Formal.Admission.packed_passes_install
 #print axioms Formal.Admission.pack_needs_owner_and_mode
 #print axioms Formal.Admission.pack_rejects_what_install_rejects
