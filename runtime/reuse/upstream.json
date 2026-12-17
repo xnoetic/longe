@@ -16,7 +16,7 @@
         "Longe.Storage.Tests": 34,
         "Longe.Storage.Json.Tests": 46,
         "Longe.Protocols.Tests": 8,
-        "Longe.DurableTasks.Tests": 49
+        "Longe.DurableTasks.Tests": 58
       }
     },
     "agents": {
@@ -104,7 +104,7 @@
         "Longe.Novel.Context.Tests": 69,
         "Longe.Novel.Production.Tests": 348,
         "Longe.Novel.Review.Tests": 128,
-        "Longe.Novel.Export.Tests": 52
+        "Longe.Novel.Export.Tests": 60
       }
     },
     "packages": {
@@ -276,7 +276,9 @@
       "upstream": "cd8cd807015dfe7321c64e544b59ffb9698af416cf03218ffa37faa671c729b8"
     },
     "extensions/longe-plugin-durable-tasks/DurableTaskPluginOptions.cs": {
-      "upstream": "70b5e96a78f5720bb114b0553bd51653368cab3cba4e3dd09c8678fe94a10a82"
+      "upstream": "70b5e96a78f5720bb114b0553bd51653368cab3cba4e3dd09c8678fe94a10a82",
+      "reason": "选项说明随插件改（#122）：Home 必须由宿主显式传入绝对路径，没有缺省，不回退到 LONGE_HOME 或 ~/.longe；TasksDirectory 设置时只收绝对路径；composition 只取本选项",
+      "local": "bd9ba73986f3451ed3b6dd87575a5eae605681c8469ad0b61ce824a4ac67b0a5"
     },
     "extensions/longe-plugin-durable-tasks/DurableTaskRegistryService.cs": {
       "upstream": "968086147ade5b4c74770b73ed036845f13848dcb6ccf3baa891dd3146525f6d"
@@ -298,8 +300,8 @@
     },
     "extensions/longe-plugin-durable-tasks/DurableTasksPlugin.cs": {
       "upstream": "1dc6267e270fe63d73c9974a7bf91a68fded21feb86d4b4df8ce1b5edee18e68",
-      "reason": "组合来源只取显式选项，不读旧 Boot 的 ICompositionInfo；去掉依赖旧会话运行时的会话耐久准入注入",
-      "local": "69e681a7b649d03b3f6871b97529c1361ec42135bf3d15ddedc51b9311216384"
+      "reason": "组合来源只取显式选项，不读旧 Boot 的 ICompositionInfo；去掉依赖旧会话运行时的会话耐久准入注入。home 和 TasksDirectory 只收宿主显式传入的绝对路径，未设置、只有空白或是相对路径即拒绝启动，不回退到 LONGE_HOME 或 ~/.longe，也不展开环境变量（#122）",
+      "local": "d526aea7463512b35a6e233aedbef7015dbf7ffc4abe18c4d417677d490a3158"
     },
     "extensions/longe-plugin-durable-tasks/ReadCoalescer.cs": {
       "upstream": "f875e151201589c327b5442199fa46c50df17ba2127ff9acbd6ccdf9cc64e776"
@@ -399,8 +401,8 @@
     },
     "extensions/longe-plugin-novel-core/NovelCorePlugin.cs": {
       "upstream": "5c19cc6110ed8616d0641e117a63915f274f5e970cdc78b874e9acdb585d0ca2",
-      "reason": "作品根目录不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe（旧注释指出这样会写进用户全局目录、破坏隔离）；未显式配置即拒绝启动，接入新宿主时由宿主传入",
-      "local": "a380b8a2db7ce473cfe622a29a7b411561f784f540bb44a0e46c87608d8e6df0"
+      "reason": "作品根目录不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe（旧注释指出这样会写进用户全局目录、破坏隔离）；只收显式配置的绝对路径，未配置、只有空白或是相对路径即拒绝启动，也不展开环境变量（#122）；接入新宿主时由宿主传入",
+      "local": "c99dae6cb9cf8b7b96f05d273f0984c17cf077943974a0e02cedaa0997f453c1"
     },
     "extensions/longe-plugin-novel-core/NovelFileFormat.cs": {
       "upstream": "63c7e59c92d1f5659f34a368b8f4bf5aed31ecd818a551c697d51bf140d15c75"
@@ -1537,8 +1539,8 @@
     },
     "src/Longe.Novel.Export.Local/NovelExportPlugin.cs": {
       "upstream": "44e0d86c6ea47f7e0695cf7e2939c02edce49afbef40d5f7be57dfa52a7f9a8a",
-      "reason": "导出根目录不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe；未显式配置即拒绝启动，接入新宿主时由宿主传入",
-      "local": "cc4eddcbb0cab3e5d6482093a2ea1834e9e08be5b293c29813374063bed65898"
+      "reason": "导出根目录不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe；只收显式配置的绝对路径，未配置、只有空白或是相对路径即拒绝启动，也不展开环境变量（#122）；接入新宿主时由宿主传入",
+      "local": "1f79acc4288b2794962f797d8a02efef619f17c1b3b23409a2b6101aef14357a"
     },
     "src/Longe.Novel.Export.Local/NovelExportService.cs": {
       "upstream": "cdf87f72fee2bbb0d690bc694c7b28e5f284f2ba788cccd84ebce861db932416"
@@ -2268,13 +2270,17 @@
       "sha256": "0cc206cd09736289b3f7c21ed08395dbf10a22277aec7a5f8bb8ac91c2960469",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
+    "tests/Longe.DurableTasks.Tests/ExplicitHomeTests.cs": {
+      "sha256": "c91a615cd9b862ff0d8f82faded49a6d74f8355cad3ac69b49de5fa14098049b",
+      "reason": "持久任务插件的 home 与 TasksDirectory 只收绝对路径的回归测试（#122）：未设置（环境里设了 LONGE_HOME 也一样）、只有空白或是相对路径时拒绝启动，什么都不建；绝对路径照旧启动"
+    },
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {
       "sha256": "97b8afabf2ebd692ab225b41f04f6ade1cf123c33b732828c5c9d92b35400961",
       "reason": "旧仓持久任务测试原在 Longe.PluginExtensions.Tests，单独成工程，只引用本批工程"
     },
     "tests/Longe.Novel.Export.Tests/UnconfiguredRootTests.cs": {
-      "sha256": "00f5af7807959e854a4fc16645f5cd71480993f1473b9f183356e064cf30a0d2",
-      "reason": "作品库与导出未配置根目录时拒绝启动、不提供服务的回归测试（复用批次的改写）"
+      "sha256": "94450f8e9a895a1c055ebd12f252de7840c88514483c086d31611cad5893bbf6",
+      "reason": "作品库与导出的根目录未配置、只有空白或是相对路径时拒绝启动、不提供服务的回归测试（复用批次的改写，#122）"
     },
     "tests/Longe.Novel.Production.Tests/Fixtures/README.md": {
       "sha256": "f7d77eaa3877993e9ca90632b8c9a17293634577d3406fa3dfe0978953d2041c",

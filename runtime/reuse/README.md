@@ -16,11 +16,11 @@
 
 | 批次 | 迁入的工程 | 原测试 | 没有迁入 |
 | --- | --- | --- | --- |
-| 底层存储、协议帧与持久任务（`foundation`） | Longe.Storage、Longe.Storage.Json、Longe.Protocols、Longe.DurableTasks；longe-plugin-durable-tasks 的引擎、调度器、存储、服务和注册表 | Storage 34、Storage.Json 46、Protocols 8、DurableTasks 49，均无跳过 | 持久任务的 HTTP 接口、Web 插件与面板资源、插件清单；会话耐久准入服务（依赖旧会话运行时，契约保留） |
+| 底层存储、协议帧与持久任务（`foundation`） | Longe.Storage、Longe.Storage.Json、Longe.Protocols、Longe.DurableTasks；longe-plugin-durable-tasks 的引擎、调度器、存储、服务和注册表 | Storage 34、Storage.Json 46、Protocols 8、DurableTasks 58（含 9 条本仓新增），均无跳过 | 持久任务的 HTTP 接口、Web 插件与面板资源、插件清单；会话耐久准入服务（依赖旧会话运行时，契约保留） |
 | M7 进程桥与外部执行者（`agents`） | Longe.Http(.Host)、Longe.Subprocess(.Local)、Longe.Sandbox、Longe.Fs、Longe.Shell、Longe.ExternalAgents；Codex、Claude Code、ACP 三个执行者插件；测试用的假执行者 | Subprocess.Local 58、Http 28、ExternalAgents 4、执行者适配 65；真实 Codex、Claude 模型调用 3 条按设计跳过 | CLI 通用适配、执行者注册表和审批桥（绑定旧 Agent 会话与审批服务）；Longe.Acp 与 Longe 作为 ACP 服务端的端到端测试（依赖旧 Agent 循环）；Http 的全仓构造点清单测试（扫描旧仓目录） |
 | M8 命理的计算、历法与私密档案（`metaphysics`） | Longe.Metaphysics.Contracts；历法、私密档案，以及八字排盘、八字分析和紫微排盘的确定性服务；Longe.Core.Session（档案测试用的会话） | 契约 5、历法 13、计算与档案 12，均无跳过 | 给旧 Agent 用的四个工具插件和 Longe.Core.Tools（要访问 Cordis 的内部成员，M1 已收窄）；模型解释适配器（旧模型客户端 Longe.Llm）；命理 Web 路由与远征面板 |
 | M8 会议的事件词汇与投影折叠（`meeting`） | Longe.Meeting.Contracts（议程、投票、决议、纪要的事件与投影模型）；longe-plugin-meeting 的投影折叠和状态插件；Longe.Session.Projection（折叠用的投影契约） | 折叠 13，无跳过 | 会议主持的七个工具（挂在 Core.Tools 上）及其测试；会议 Web 客户端 |
-| M8 写作的作品库、上下文、生产、审校与导出（`novel`） | Longe.Novel.Core、Context、Production(.Local)、Review(.Local)、Export(.Local)；novel-core、novel-context、novel-production、novel-review、novel-export 五个插件；编译依赖 Longe.Llm（只含 ILlmClient、LlmCallConfig、LlmException 三个文件）、Longe.Storage.Gc.Contracts | 核心 83、上下文 69、生产 348、审校 128、导出 52（含 2 条本仓新增），均无跳过 | Longe.Novel.Tools（挂在 Core.Tools 上，并依赖媒体生成）；视觉参考 Novel.Media；写作与小说的 Web 客户端和经典文档入口 |
+| M8 写作的作品库、上下文、生产、审校与导出（`novel`） | Longe.Novel.Core、Context、Production(.Local)、Review(.Local)、Export(.Local)；novel-core、novel-context、novel-production、novel-review、novel-export 五个插件；编译依赖 Longe.Llm（只含 ILlmClient、LlmCallConfig、LlmException 三个文件）、Longe.Storage.Gc.Contracts | 核心 83、上下文 69、生产 348、审校 128、导出 60（含 10 条本仓新增），均无跳过 | Longe.Novel.Tools（挂在 Core.Tools 上，并依赖媒体生成）；视觉参考 Novel.Media；写作与小说的 Web 客户端和经典文档入口 |
 | M4 清单准入与 ABI 判定（`packages`） | Longe.PluginPackages 只含 `PackageAdmission`、`PackageAdmission.Abi` 和它们用到的清单、元数据、保护名单、主题与远征目录；Longe.Evolution 只含能力词表 `CapabilityTypes.cs` | 清单准入 124，无跳过 | 安装器、插件管理器、配置补丁、档案快照、NuGet 来源与插件 SDK；注册表契约与本地发布（签名身份建在旧账号保险库和 EVM 账户上）；扫描旧仓全部插件清单的两份测试 |
 | M8 远征的定义、营地、蓝图与奖章目录（`expedition`） | Longe.Expedition.Definitions（账本、哨兵、营地与扩展来源的接口和模型）；Longe.Expedition.Logbook 只含蓝图校验、内建模板目录与六份官方蓝图、营地存储（布局、偏好、蓝图库与施工申请）、存储域与奖章目录 | 远征 11（旧仓 23 条里不经账本服务或插件的部分），无跳过 | 账本服务与插件、会话事件摄取（要读其他应用的会话，[逐应用迁移依赖](../../docs/legacy-apps.md)要求默认不订阅）；月报与交叉统计（旧测试只经账本服务调用）；蓝图提交工具（挂在 Core.Tools 上）与插件目录适配器（读全局插件目录）；哨兵 Longe.Expedition.Sensors（定时轮询与外发，凭据授权未定）；远征 Web 端点与客户端、expedition-example 示例包 |
 
@@ -55,14 +55,14 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | 文件 | 原因 |
 | --- | --- |
 | `Directory.Build.props`、`Directory.Build.targets`、`Directory.Packages.props` | 只留本目录用到的设置、测试辅助和包版本，测试辅助取自 `runtime/cordis/tests/TestSupport`；改指 `runtime/cordis` 的引用限定四个工程，其余缺失的引用报错 |
-| `extensions/longe-plugin-durable-tasks/longe-plugin-durable-tasks.csproj`、`DurableTasksPlugin.cs` | 去掉 Boot、旧会话持久化和 Web 依赖。组合来源只取显式选项，不再注入会话耐久准入 |
+| `extensions/longe-plugin-durable-tasks/longe-plugin-durable-tasks.csproj`、`DurableTasksPlugin.cs`、`DurableTaskPluginOptions.cs` | 去掉 Boot、旧会话持久化和 Web 依赖。组合来源只取显式选项，不再注入会话耐久准入。home 和任务目录只收宿主显式传入的绝对路径，没传、只有空白或是相对路径即拒绝启动，不回退到 `LONGE_HOME` 或 `~/.longe`，也不展开环境变量（#122）。新增 `ExplicitHomeTests.cs` 覆盖拒绝启动 |
 | `tests/Longe.ExternalAgentProviders.Tests/Longe.ExternalAgentProviders.Tests.csproj`、`tests/Longe.ExternalAgents.Tests/Longe.ExternalAgents.Tests.csproj` | 去掉旧 Agent 循环、子 Agent 和 CLI 通用适配的测试依赖，只留本批能独立运行的测试 |
 | `Directory.Build.targets` 的 `UseEphemeralKestrel` | Http 测试的回环 Kestrel 夹具，取自旧仓 `tests/TestSupport` |
 | `src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs` | 修正旧实现的竞态：辅助进程写入失败阶段后立即退出时，读启动记录前的 `HasExited` 判断会丢掉已缓冲的阶段，只报「exited before」。`EnvelopeTests` 的 rlimit 用例单独运行 30 次失败 8 次，修正后 40 次全过 |
 | 八字排盘、八字分析、紫微排盘三个插件的工程文件与 `longe-plugin.json` | 去掉 Core.Tools、Longe.Llm 和工具基类，目录只留计算服务；私密档案只有工具插件注入，`requires` 随之去掉 metaphysics-profiles |
 | `tests/Longe.Metaphysics.Tests` | 删去走旧 Agent 工具注册表的一条测试；档案作用域、容量与到期、会话结束清理保留原样 |
 | `extensions/longe-plugin-meeting` 的工程文件与 `longe-plugin.json`、`tests/Longe.Meeting.Tests` 的工程文件 | 去掉会议工具及其依赖，只留状态与折叠 |
-| `NovelCorePlugin.cs`、`NovelExportPlugin.cs` 及六个写作工程文件 | 去掉旧 Boot。作品和导出的根目录只取显式配置，未配置即拒绝启动，不回退到 `LONGE_HOME` 或 `~/.longe`；接入新宿主时由宿主传入。新增 `UnconfiguredRootTests.cs` 覆盖拒绝启动 |
+| `NovelCorePlugin.cs`、`NovelExportPlugin.cs` 及六个写作工程文件 | 去掉旧 Boot。作品和导出的根目录只取显式配置的绝对路径，未配置、只有空白或是相对路径即拒绝启动，不回退到 `LONGE_HOME` 或 `~/.longe`，也不展开环境变量（#122）；接入新宿主时由宿主传入。新增 `UnconfiguredRootTests.cs` 覆盖拒绝启动 |
 | `src/Longe.Llm/Longe.Llm.csproj`、`LlmCallConfig.cs` | 只编译写作用到的三个文件；去掉逐次凭据地址 `credentialRecordKey`。Longe.Attachment、Longe.Credentials 与其余 Llm 类型不迁 |
 | `src/Longe.PluginPackages/Longe.PluginPackages.csproj`、`tests/Longe.PluginPackages.Tests/Longe.PluginPackages.Tests.csproj` | 只编译和测试清单准入，去掉安装器、账号、注册表等依赖 |
 | `src/Longe.Expedition.Logbook/Longe.Expedition.Logbook.csproj` | 只编译取来的蓝图校验、模板目录、营地存储与奖章目录，去掉 Cordis、Core.Tools、Session.Query、Workspace.Contracts、PluginPackages 等只供账本服务、会话摄取、插件和提交工具的依赖；内建蓝图照旧复制到输出 |

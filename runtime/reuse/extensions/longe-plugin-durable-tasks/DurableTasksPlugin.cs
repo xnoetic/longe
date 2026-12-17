@@ -44,10 +44,14 @@ public sealed class DurableTasksPlugin : Plugin, IConfigurablePlugin
     protected override void Apply(Context context)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(_options.Backend);
+        // #122：目录先于任何存储和文件操作核对，不合格就拒绝启动，什么都不建。
+        var home = RequireAbsolute(_options.Home, nameof(DurableTaskPluginOptions.Home));
+        var tasksDirectory = _options.TasksDirectory is null
+            ? Path.Combine(home, "tasks")
+            : RequireAbsolute(_options.TasksDirectory, nameof(DurableTaskPluginOptions.TasksDirectory));
         var hub = context.Require<IStorageHub>();
         // 复用批次：不接旧 Boot 的组合信息，组合来源只取显式选项。
         var composition = _options.Composition ?? "unknown";
-        var home = ResolveHome(_options.Home);
         var authority = new DurableTaskAuthority(
             home,
             _options.Profile,
@@ -79,9 +83,6 @@ public sealed class DurableTasksPlugin : Plugin, IConfigurablePlugin
             _options.RecordCache && _options.RecordCacheTtlMs != 0);
         var registry = new DurableTaskRegistryService();
 
-        var tasksDirectory = _options.TasksDirectory is not null
-            ? Path.GetFullPath(_options.TasksDirectory)
-            : Path.Combine(home, "tasks");
         OwnerOnlyPath.EnsureDirectory(tasksDirectory);
         var scheduler = new DurableTaskScheduler(
             _options,
@@ -98,8 +99,8 @@ public sealed class DurableTasksPlugin : Plugin, IConfigurablePlugin
 
         // #994：scheduler/存储的释放必须排在服务移除与依赖插件拆卸之后——
         // Provide 也是 scope effect，LIFO 回收时后注册的先回收；把资源释放的
-        // Effect 提到 Provide 之前，保证先回收 admission 子作用域、移除服务、
-        // 等依赖插件拆完，最后才排空调度器、释放租约、关闭存储。
+        // Effect 提到 Provide 之前，保证先移除服务、等依赖插件拆完，
+        // 最后才排空调度器、释放租约、关闭存储。
         context.Effect(async () =>
         {
             await scheduler.DisposeAsync().ConfigureAwait(false);
@@ -121,16 +122,20 @@ public sealed class DurableTasksPlugin : Plugin, IConfigurablePlugin
     }
 
     /// <summary>
-    /// home 解析：显式选项 &gt; <c>LONGE_HOME</c> &gt; <c>~/.longe</c>（与 Boot 的优先级一致），
-    /// 结果归一为规范绝对路径。
+    /// 目录只取宿主显式传入的绝对路径，结果归一为规范绝对路径（#122，与 novel-core、novel-export 相同）。
     /// </summary>
-    private static string ResolveHome(string? configured)
+    private static string RequireAbsolute(string? configured, string option)
     {
-        var candidate = configured
-            ?? Environment.GetEnvironmentVariable("LONGE_HOME")
-            ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".longe");
-        return Path.GetFullPath(Environment.ExpandEnvironmentVariables(candidate));
+        // 复用批次：新产品不用 LONGE_HOME。回退到它或 ~/.longe 会把任务记录和 tasks/scheduler.lock
+        // 建进旧产品的目录，两边的任务混在一起（D-1）；进程没有 HOME 时还会落到当前工作目录。
+        // 空白和相对路径会跟着进程的当前工作目录走，一律拒绝；环境变量不展开。接入新宿主时由宿主传入。
+        if (string.IsNullOrWhiteSpace(configured) || !Path.IsPathFullyQualified(configured))
+        {
+            throw new InvalidOperationException(
+                $"durable-tasks requires an explicit absolute directory in DurableTaskPluginOptions.{option} "
+                + "from the host; it does not fall back to LONGE_HOME or ~/.longe.");
+        }
+
+        return Path.GetFullPath(configured);
     }
 }
