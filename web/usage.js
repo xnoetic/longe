@@ -1,14 +1,14 @@
-// D-43 / R-33. Trusted Host "用量与额度" centre and left-rail status badge sync.
+// D-43 / D-44 / D-66 / R-33. Single-screen trusted Host "用量与额度" panel with fixed-size single-strip cards,
+// trailing circular quota rings, click-to-open full quota detail popover, and left-rail status badge sync.
 // Communicates strictly through Host POST /api/usage with live workbench lease credentials.
-// Uses web/controls.js widgets (picker, searchBox, entry, toggle, sheet, confirmSheet, backdropClose).
 import {
-  backdropClose, closePopup, confirmSheet, entry, icon, iconButton,
+  backdropClose, closePopup, commandMenu, confirmSheet, entry, icon, iconButton,
   node, picker, searchBox, sheet, toggle
 } from './controls.js'
 
 const STATUS_META = {
   ok: { label: '正常', tone: 'ok' },
-  refreshing: { label: '更新中', tone: '' },
+  refreshing: { label: '同步中', tone: 'sync' },
   never: { label: '待刷新', tone: '' },
   paused: { label: '已暂停', tone: '' },
   auth: { label: '凭据失效', tone: 'bad' },
@@ -16,7 +16,38 @@ const STATUS_META = {
   error: { label: '查询失败', tone: 'warn' }
 }
 
-const SEVERITY_LABEL = { critical: '严重', warning: '预警', info: '提示' }
+const RING_CIRCUMFERENCE = 53.407 // 2 * Math.PI * 8.5
+
+// Monochrome ink-on-paper monograms aligned with DESIGN.md.
+const PROVIDER_GLYPH = {
+  codex: 'Cx',
+  claude: 'Cl',
+  'opencode-go': 'Go',
+  commandcode: 'CC',
+  kimi: 'Km',
+  bigmodel: '智',
+  zai: 'Z',
+  devin: 'Dv',
+  kiro: 'Kr',
+  grok: 'Gk',
+  deepseek: 'DS',
+  antigravity: 'Ag',
+  sub2api: 'S2'
+}
+
+function providerMark(providerId, providerName) {
+  if (PROVIDER_GLYPH[providerId]) return PROVIDER_GLYPH[providerId]
+  const raw = (providerName || providerId || '?').trim()
+  return [...raw].slice(0, 2).join('')
+}
+
+function currencyMark(currency) {
+  const code = String(currency || '').trim().toUpperCase()
+  if (code === 'USD') return '$'
+  if (code === 'CNY' || code === 'RMB' || code === 'JPY') return '¥'
+  if (code === 'EUR') return '€'
+  return '¤'
+}
 
 function isExhausted(item) {
   return item?.account?.enabled && Array.isArray(item.reading?.windows)
@@ -103,7 +134,7 @@ function formatCountdown(iso, nowMs, detailed = false) {
   const target = Date.parse(iso)
   if (Number.isNaN(target)) return { text: '平台未提供重置时间', overdue: false }
   const diffSec = Math.floor((target - nowMs) / 1000)
-  if (diffSec <= 0) return { text: detailed ? '已到重置时间' : '已到重置时间，等待确认', overdue: true }
+  if (diffSec <= 0) return { text: detailed ? '已到重置时间，等待平台确认' : '已到重置时间', overdue: true }
   const days = Math.floor(diffSec / 86400)
   const hours = Math.floor((diffSec % 86400) / 3600)
   const mins = Math.floor((diffSec % 3600) / 60)
@@ -133,19 +164,23 @@ function windowTone(remaining, alerts) {
   return ''
 }
 
-function cardTone(item) {
-  if (!item.account.enabled) return ''
-  if (item.status === 'auth' || isExhausted(item)) return 'tone-bad'
-  if (item.status === 'rate-limited' || item.status === 'error') return 'tone-warn'
-  const alerts = item.account.alerts || {}
-  const crit = alerts.criticalPercent ?? 5
-  const warn = alerts.warningPercent ?? 20
-  const balWarn = alerts.balanceWarning ?? 5
-  if ((item.reading?.windows || []).some(w => w.remainingPercent != null && w.remainingPercent <= crit)) return 'tone-bad'
-  if ((item.reading?.balances || []).some(b => b.remaining <= 0)) return 'tone-bad'
-  if ((item.reading?.windows || []).some(w => w.remainingPercent != null && w.remainingPercent <= warn)) return 'tone-warn'
-  if ((item.reading?.balances || []).some(b => b.remaining <= balWarn)) return 'tone-warn'
-  return ''
+function pickPrimaryWindow(windows, alerts) {
+  if (!windows || windows.length === 0) return null
+  const exhausted = windows.find(w => w.remainingPercent === 0)
+  if (exhausted) return exhausted
+  const warn = alerts?.warningPercent ?? 20
+  let urgent = null
+  for (const w of windows) {
+    if (w.remainingPercent != null && Number(w.remainingPercent) <= warn) {
+      if (!urgent || Number(w.remainingPercent) < Number(urgent.remainingPercent)) urgent = w
+    }
+  }
+  return urgent || windows[0]
+}
+
+function hostOf(endpoint) {
+  if (!endpoint) return ''
+  try { return new URL(endpoint).host } catch { return endpoint }
 }
 
 function parseError(err) {
@@ -163,7 +198,7 @@ function parseError(err) {
 }
 
 /**
- * Opens the trusted Host Usage Centre modal.
+ * Opens the single-screen trusted Host Usage Centre modal.
  * Returns a controller handle { close, reload } so shell.js can dismiss on revocation or reload on provider edits.
  */
 export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
@@ -172,7 +207,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   let refreshingAll = false
   const refreshing = new Set()
   const changing = new Set()
-  let tab = 'overview'
+  let filterToggled = null // null = auto (open when >= 5 accounts); boolean when user explicitly toggles
   let searchText = ''
   let providerFilter = 'all'
   let actionError = '' // The last action that failed. Reloading the state keeps it on screen.
@@ -183,85 +218,109 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   let highlightId = null
   let flashTimer = 0
   let clockOffsetMs = 0
+  let initialHydrated = false
+  let deferredBodyRender = false
+  let detailId = null
+  let detailEl = null
+  const seenRatios = new Map()
+  const seenStamps = new Map()
+  const freshIds = new Set()
+  const freshTimers = new Map()
 
   const dialog = node('dialog', null, 'usageCentre')
   dialog.setAttribute('aria-labelledby', 'usageCentreTitle')
 
-  // Header
+  // Header: single-row instrument bar with live telemetry capsule
   const header = node('header')
   const titles = node('div', null, 'ucHeadTitles')
   const heading = node('h2', '用量与额度')
   heading.id = 'usageCentreTitle'
-  const subtitle = node('p', '正在加载平台额度…', 'ucHeadSub')
-  titles.append(heading, subtitle)
+
+  const livePill = node('div', null, 'ucLivePill')
+  const liveDot = node('span', null, 'ucPulseDot')
+  liveDot.setAttribute('aria-hidden', 'true')
+  const subtitle = node('span', '正在同步额度…', 'ucHeadSub')
+  const updatedHint = node('span', '', 'ucHeadUpdated')
+  livePill.append(liveDot, subtitle, updatedHint)
+  titles.append(heading, livePill)
 
   const actions = node('div', null, 'ucHeadActions')
-  const refreshBtn = node('button', null, 'secondary')
+  const filterBtn = iconButton('search', '筛选账号', () => toggleFilterBar(), 'ucFilterBtn')
+  filterBtn.dataset.act = 'filter'
+  filterBtn.setAttribute('aria-pressed', 'false')
+
+  const refreshBtn = node('button', null, 'secondary ucHeadBtn')
   refreshBtn.type = 'button'
   refreshBtn.append(icon('refresh'), node('span', '刷新用量'))
   refreshBtn.onclick = e => { if (e.isTrusted) doRefresh(null) }
 
-  const addBtn = node('button', null, 'primary')
+  const addBtn = node('button', null, 'primary ucHeadBtn')
   addBtn.type = 'button'
   addBtn.append(icon('plus'), node('span', '添加账号'))
-  addBtn.onclick = e => { if (e.isTrusted && snapshot) openAccountSheet(null) }
-
-  const closeBtn = iconButton('close', '关闭用量与额度', () => close(), 'ucCloseBtn')
-  actions.append(refreshBtn, addBtn)
-  header.append(titles, actions, closeBtn)
-
-  // Inline notices
-  const banners = node('div', null, 'ucBannerWrap')
-
-  // Clean single-row tab bar (no duplicate summary strip)
-  const bar = node('div', null, 'ucBar')
-  const tablist = node('div', null, 'ucTabs')
-  tablist.setAttribute('role', 'tablist')
-  tablist.setAttribute('aria-label', '用量视图')
-
-  const tabDefs = [
-    ['overview', '总览'],
-    ['alerts', '提醒'],
-    ['accounts', '账号']
-  ]
-  const tabButtons = new Map()
-  const tabCounts = new Map()
-  for (const [id, label] of tabDefs) {
-    const btn = node('button', null, 'ucTab')
-    btn.type = 'button'
-    btn.setAttribute('role', 'tab')
-    btn.setAttribute('aria-selected', String(id === tab))
-    btn.dataset.tab = id
-    btn.append(node('span', label))
-    const count = node('span', '', 'ucTabCount')
-    count.hidden = true
-    btn.append(count)
-    btn.onclick = () => showTab(id)
-    tabButtons.set(id, btn)
-    tabCounts.set(id, count)
-    tablist.append(btn)
+  addBtn.onclick = e => {
+    if (e.isTrusted && snapshot) {
+      closeDetail(false)
+      openAccountSheet(null)
+    }
   }
 
-  bar.append(tablist)
+  const closeBtn = iconButton('close', '关闭用量与额度', () => close(), 'ucCloseBtn')
+  actions.append(filterBtn, refreshBtn, addBtn)
+  header.append(titles, actions, closeBtn)
 
-  // Scrollable body
+  // Inline problem / vault notices
+  const banners = node('div', null, 'ucBannerWrap')
+
+  // Single-screen canvas
   const body = node('div', null, 'ucBody')
-  body.setAttribute('role', 'tabpanel')
 
-  dialog.append(header, banners, bar, body)
+  dialog.append(header, banners, body)
 
-  // Live 1-second countdown ticker (updates text in place without re-rendering controls or stealing focus)
+  // Cmd+F / Ctrl+F opens and focuses the on-demand filter bar when accounts exist.
+  dialog.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && (snapshot?.accounts?.length || 0) > 0) {
+      e.preventDefault()
+      closeDetail(false)
+      if (!isFilterOpen()) {
+        filterToggled = true
+        renderAll(true)
+      }
+      body.querySelector('.ucToolbar input')?.focus()
+    }
+  })
+
+  // Dismiss open detail popover when clicking outside it (except card trigger clicks, which toggle/switch cleanly).
+  dialog.addEventListener('pointerdown', e => {
+    if (!detailEl || detailEl.contains(e.target)) return
+    if (e.target.closest('.ucCardTrigger') || e.target.closest('.ucExhaustedLead')) return
+    const r = dialog.getBoundingClientRect()
+    const onBackdrop = e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+    if (!onBackdrop) closeDetail(false)
+  }, true)
+
+  const onViewportResize = () => { if (detailEl) positionDetail() }
+  addEventListener('resize', onViewportResize)
+  body.addEventListener('scroll', () => { if (detailEl) positionDetail() }, { passive: true })
+
+  // Live 1-second countdown ticker (updates cards AND open detail popover in place without stealing focus)
   const tickTimer = setInterval(() => {
     if (closed || !snapshot) return
-    const nowMs = Date.now() + clockOffsetMs
+    const now = nowMs()
     for (const el of dialog.querySelectorAll('[data-reset-at]')) {
       const iso = el.dataset.resetAt
       const detailed = el.dataset.resetDetail === '1'
-      const { text, overdue } = formatCountdown(iso, nowMs, detailed)
+      const { text, overdue } = formatCountdown(iso, now, detailed)
       el.textContent = text
       el.classList.toggle('overdue', overdue)
-      const card = el.closest('.ucExhaustedCard')
-      if (card) card.classList.toggle('overdue', overdue)
+      const exRow = el.closest('.ucExhaustedCard')
+      if (exRow) {
+        exRow.classList.toggle('overdue', overdue)
+        const dot = exRow.querySelector('.ucPulseDot')
+        if (dot) {
+          dot.classList.toggle('warn', overdue)
+          dot.classList.toggle('bad', !overdue)
+        }
+      }
     }
   }, 1000)
 
@@ -269,12 +328,21 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     return Date.now() + clockOffsetMs
   }
 
-  function showTab(id) {
-    if (tab === id) return
-    tab = id
-    body.scrollTop = 0
-    updateTabSelection()
-    renderBody()
+  function isFilterOpen() {
+    const count = snapshot?.accounts?.length || 0
+    if (count === 0) return false
+    if (searchText.trim() || providerFilter !== 'all') return true
+    if (filterToggled !== null) return filterToggled
+    return count >= 7
+  }
+
+  function toggleFilterBar() {
+    closeDetail(false)
+    const next = !isFilterOpen()
+    filterToggled = next
+    if (!next) clearFilters(false)
+    renderAll(true)
+    if (next) body.querySelector('.ucToolbar input')?.focus()
   }
 
   function action(label, act, onclick, cls = 'ucBtn') {
@@ -284,13 +352,19 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     btn.onclick = onclick
     return btn
   }
+
   const isBusy = item => item.account.enabled
     && (refreshingAll || refreshing.has(item.account.id) || item.status === 'refreshing')
 
-  // Every redraw replaces the rows. The same control keeps the keyboard, and the list stays where it was.
+  // Every redraw replaces the rows. The same control keeps the keyboard, and the canvas stays where it was.
   function focusKey() {
     const at = document.activeElement
-    if (!at || !body.contains(at)) return null
+    if (!at) return null
+    if (detailEl && detailEl.contains(at)) {
+      const dAct = at.closest('[data-detail-act]')?.dataset.detailAct
+      return dAct ? { scope: 'detail', act: dAct } : { scope: 'detail', act: 'close' }
+    }
+    if (!body.contains(at)) return null
     if (at.matches('.ucToolbar input')) return { act: 'search', from: at.selectionStart, to: at.selectionEnd }
     const act = at.closest('[data-act]')?.dataset.act
     return act ? { act, row: at.closest('[data-row]')?.dataset.row } : null
@@ -298,6 +372,13 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   function restoreFocus(key) {
     pendingFocus = null
     if (!key) return
+    if (key.scope === 'detail') {
+      if (!detailEl) return
+      const target = detailEl.querySelector(`[data-detail-act="${CSS.escape(key.act)}"]`)
+      if (target && !target.disabled) target.focus({ preventScroll: true })
+      else if (target) pendingFocus = key
+      return
+    }
     if (key.act === 'search') {
       const input = body.querySelector('.ucToolbar input')
       input?.focus({ preventScroll: true })
@@ -310,11 +391,304 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     else if (target) pendingFocus = key // A busy button takes the keyboard back once it is usable.
   }
 
+  function syncOpenCardAttributes() {
+    for (const card of body.querySelectorAll('.ucCard')) {
+      const active = card.dataset.accountId === detailId
+      card.classList.toggle('is-open', active)
+      card.querySelector('.ucCardTrigger')?.setAttribute('aria-expanded', String(active))
+    }
+  }
+
+  function closeDetail(restore = false) {
+    if (!detailId) return false
+    const prevId = detailId
+    detailId = null
+    if (detailEl) {
+      detailEl.remove()
+      detailEl = null
+    }
+    syncOpenCardAttributes()
+    if (restore && !closed) {
+      body.querySelector(`[data-row="${CSS.escape(prevId)}"] .ucCardTrigger`)?.focus({ preventScroll: true })
+    }
+    return true
+  }
+
+  function positionDetail() {
+    if (!detailEl || !detailId) return
+    const dbox = dialog.getBoundingClientRect()
+    const anchor = body.querySelector(`[data-row="${CSS.escape(detailId)}"]`)
+    const edge = 16
+    detailEl.style.maxHeight = Math.min(440, innerHeight - edge * 2) + 'px'
+    const w = detailEl.offsetWidth, h = detailEl.offsetHeight
+    if (!anchor) {
+      detailEl.style.left = Math.max(edge, Math.round(dbox.left + (dbox.width - w) / 2)) + 'px'
+      detailEl.style.top = Math.max(edge, Math.round(dbox.top + (dbox.height - h) / 2)) + 'px'
+      detailEl.dataset.place = 'below'
+      return
+    }
+    const r = anchor.getBoundingClientRect()
+    const bbox = body.getBoundingClientRect()
+    if (r.bottom <= bbox.top + 8 || r.top >= bbox.bottom - 8) {
+      closeDetail(false)
+      return
+    }
+    const sideGap = 10, vGap = 8
+    const isTwoCol = r.width < dbox.width * 0.72
+    const preferRight = (r.left - dbox.left) <= (dbox.right - r.right)
+    const canRight = r.right + sideGap + w <= innerWidth - edge
+    const canLeft = r.left - sideGap - w >= edge
+
+    if (isTwoCol && ((preferRight && canRight) || (!preferRight && canLeft))) {
+      const goRight = preferRight ? canRight : !canLeft
+      const left = goRight ? Math.round(r.right + sideGap) : Math.round(r.left - sideGap - w)
+      const anchorMid = (r.top + r.bottom) / 2
+      let top = Math.round(anchorMid - h / 2)
+      if (bbox.height >= h + 20) {
+        top = Math.max(Math.round(bbox.top + 10), Math.min(Math.round(bbox.bottom - h - 10), top))
+      } else {
+        top = Math.max(edge, Math.min(innerHeight - h - edge, top))
+      }
+      detailEl.style.left = left + 'px'
+      detailEl.style.top = top + 'px'
+      detailEl.dataset.place = goRight ? 'side-right' : 'side-left'
+      return
+    }
+
+    const below = innerHeight - r.bottom - vGap - edge
+    const above = r.top - vGap - edge
+    const left = innerWidth <= 680
+      ? Math.max(edge, Math.min(innerWidth - w - edge, Math.round(dbox.left + (dbox.width - w) / 2)))
+      : Math.max(edge, Math.min(innerWidth - w - edge, Math.round(r.left)))
+    let top, place = 'below'
+    if (below >= h) {
+      top = Math.round(r.bottom + vGap)
+    } else if (above >= h) {
+      top = Math.round(r.top - vGap - h)
+      place = 'above'
+    } else {
+      top = Math.max(edge, Math.min(innerHeight - h - edge, Math.round(dbox.top + (dbox.height - h) / 2)))
+    }
+    detailEl.style.left = left + 'px'
+    detailEl.style.top = top + 'px'
+    detailEl.dataset.place = place
+  }
+
+  function openDetail(accountId) {
+    closePopup()
+    if (detailId === accountId && detailEl) {
+      closeDetail(true)
+      return
+    }
+    detailId = accountId
+    syncOpenCardAttributes()
+    if (!detailEl) {
+      detailEl = node('div', null, 'ucDetail')
+      detailEl.popover = 'manual'
+      detailEl.setAttribute('role', 'dialog')
+      detailEl.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          closeDetail(true)
+        }
+      })
+      dialog.append(detailEl)
+      detailEl.showPopover()
+    }
+    paintDetail()
+    positionDetail()
+    detailEl.querySelector('[data-detail-act="close"]')?.focus({ preventScroll: true })
+  }
+
+  function paintDetail() {
+    if (!detailEl || !detailId) return
+    const item = (snapshot?.accounts || []).find(a => a.account.id === detailId)
+    if (!item) {
+      closeDetail(false)
+      return
+    }
+    const acct = item.account
+    const def = providerMap().get(acct.provider)
+    const reading = item.reading
+    const busy = isBusy(item)
+    const statusInfo = busy ? STATUS_META.refreshing : accountStatusInfo(item)
+
+    detailEl.setAttribute('aria-label', `${acct.name} 完整额度`)
+    detailEl.replaceChildren()
+
+    // Detail Header
+    const head = node('div', null, 'ucDetailHead')
+    const glyph = node('div', providerMark(acct.provider, def?.name), 'ucGlyph')
+    glyph.setAttribute('aria-hidden', 'true')
+
+    const h4 = node('h3', acct.name, 'ucDetailName truncate')
+    const sub = node('div', null, 'ucDetailSub')
+    if (reading?.plan) sub.append(node('span', reading.plan, 'ucPlan'))
+    const metaTrail = [def?.name || acct.provider]
+    if (acct.link) metaTrail.push(acct.link.explicit ? '已标记' : '自动关联')
+    const endpointHost = hostOf(acct.endpoint) || acct.link?.host || ''
+    if (endpointHost) metaTrail.push(endpointHost)
+    else if (reading?.accountLabel) metaTrail.push(reading.accountLabel)
+    sub.append(node('span', metaTrail.join(' · '), 'ucDetailMetaText truncate'))
+
+    const tools = node('div', null, 'ucDetailTools')
+    tools.append(node('span', statusInfo.label, 'ucStatus' + (statusInfo.tone ? ' ' + statusInfo.tone : '')))
+
+    const rbtn = iconButton(
+      'refresh',
+      busy ? `正在刷新 ${acct.name}` : `刷新 ${acct.name}`,
+      () => doRefresh(acct.id),
+      'ucIconBtn' + (busy ? ' spinning' : '')
+    )
+    rbtn.dataset.detailAct = 'refresh'
+    rbtn.disabled = !acct.enabled || busy
+
+    const ebtn = iconButton('edit', `编辑 ${acct.name}`, () => {
+      closeDetail(false)
+      openAccountSheet(acct)
+    }, 'ucIconBtn')
+    ebtn.dataset.detailAct = 'edit'
+
+    const xbtn = iconButton('close', '关闭额度详情', () => closeDetail(true), 'ucIconBtn')
+    xbtn.dataset.detailAct = 'close'
+
+    tools.append(rbtn, ebtn, xbtn)
+    head.append(glyph, h4, tools, sub)
+    detailEl.append(head)
+
+    // Detail Body: complete list of quota windows & wallet balances
+    const dbody = node('div', null, 'ucDetailBody')
+    const windows = reading?.windows || []
+    const balances = reading?.balances || []
+    const warnThreshold = acct.alerts?.balanceWarning ?? 5
+
+    if (windows.length > 0) {
+      const winList = node('div', null, 'ucDetailWindows')
+      const now = nowMs()
+      windows.forEach((w, idx) => {
+        const wbox = node('div', null, 'ucDetailWin')
+        wbox.style.setProperty('--flow-delay', `${(idx * 0.35).toFixed(2)}s`)
+        const wtone = windowTone(w.remainingPercent, acct.alerts)
+
+        const wtop = node('div', null, 'ucWinTop')
+        const wlead = node('div', null, 'ucWinLead')
+        wlead.append(node('span', w.label, 'ucWinLabel'))
+        if (w.used != null && w.limit != null) {
+          wlead.append(node('span', `${formatNumber(w.used)} / ${formatNumber(w.limit)}${w.unit ? ' ' + w.unit : ''}`, 'ucWinUsed'))
+        } else if (w.used != null) {
+          wlead.append(node('span', `已用 ${formatNumber(w.used)}${w.unit ? ' ' + w.unit : ''}`, 'ucWinUsed'))
+        }
+        wtop.append(wlead, node(
+          'span',
+          w.remainingPercent != null ? `剩余 ${formatPercent(w.remainingPercent)}` : '未知',
+          'ucWinPct' + (wtone ? ' ' + wtone : '')
+        ))
+
+        const track = node('div', null, 'ucTrack')
+        track.setAttribute('role', 'progressbar')
+        track.setAttribute('aria-label', `${acct.name} ${w.label}`)
+        track.setAttribute('aria-valuemin', '0')
+        track.setAttribute('aria-valuemax', '100')
+        if (w.remainingPercent != null) track.setAttribute('aria-valuenow', String(Math.round(w.remainingPercent)))
+
+        const fill = node('div', null, 'ucFill' + (wtone ? ' ' + wtone : ''))
+        if (w.remainingPercent != null) {
+          bindSmoothRatio(fill, `detail:${acct.id}:${w.id}`, Number(w.remainingPercent) / 100)
+        }
+        track.append(fill)
+        wbox.append(wtop, track)
+
+        if (w.resetsAt) {
+          const cd = formatCountdown(w.resetsAt, now, true)
+          const rline = node('div', null, 'ucDetailReset')
+          const rcd = node('span', cd.text, cd.overdue ? 'overdue' : '')
+          rcd.dataset.resetAt = w.resetsAt
+          rcd.dataset.resetDetail = '1'
+          rline.append(rcd, node('span', `· 重置时间 ${formatClock(w.resetsAt, true)}`))
+          wbox.append(rline)
+        }
+        winList.append(wbox)
+      })
+      dbody.append(winList)
+    }
+
+    if (balances.length > 0) {
+      const bList = node('div', null, 'ucDetailBalances')
+      for (const b of balances) {
+        const row = node('div', null, 'ucBalanceRow')
+        const btone = b.remaining <= 0 ? ' bad' : b.remaining <= warnThreshold ? ' warn' : ''
+        row.append(
+          node('span', b.label || '可用余额', 'ucBalanceLabel'),
+          node('span', `${formatNumber(b.remaining)} ${b.currency}`, 'ucBalanceVal' + btone)
+        )
+        bList.append(row)
+      }
+      dbody.append(bList)
+    }
+
+    if (item.error) {
+      const note = node('div', null, 'ucCardNote ' + (item.errorCode === 'auth' ? 'bad' : 'warn'))
+      note.append(node('span', item.error))
+      if (item.errorCode === 'auth') {
+        const fix = action(acct.link ? '模型提供方' : '更新凭据', 'fix', () => {
+          closeDetail(false)
+          if (acct.link && openModels) { close(); openModels() }
+          else openAccountSheet(acct)
+        }, 'ucInlineBtn')
+        fix.dataset.detailAct = 'fix'
+        note.append(fix)
+      }
+      dbody.append(note)
+    } else if (!acct.enabled) {
+      const note = node('div', null, 'ucCardNote')
+      note.append(node('span', '已暂停自动巡检与提醒。'))
+      const resumeBtn = action('启用', 'toggle', () => doToggleEnabled(acct), 'ucInlineBtn')
+      resumeBtn.dataset.detailAct = 'toggle'
+      resumeBtn.disabled = changing.has(acct.id)
+      note.append(resumeBtn)
+      dbody.append(note)
+    } else if (windows.length === 0 && balances.length === 0) {
+      const note = node('div', null, 'ucCardNote' + (busy ? ' is-syncing' : ''))
+      note.append(node('span', busy ? '正在向平台同步最新额度…' : '尚未获取额度读数。'))
+      if (!busy) {
+        const qbtn = action('立即查询', 'refresh', () => doRefresh(acct.id), 'ucInlineBtn')
+        qbtn.dataset.detailAct = 'query'
+        note.append(qbtn)
+      }
+      dbody.append(note)
+    }
+
+    if (cardNote?.id === acct.id) {
+      const toast = node('p', cardNote.text, 'ucCardToast')
+      toast.setAttribute('role', 'status')
+      dbody.append(toast)
+    }
+
+    detailEl.append(dbody)
+
+    // Detail Footer
+    const foot = node('div', null, 'ucDetailFoot')
+    const al = acct.alerts || {}
+    const stamp = item.updatedAt
+      ? `更新于 ${formatClock(item.updatedAt, true)}${item.stale ? '（旧数据）' : ''}`
+      : '尚未更新'
+    foot.append(
+      node('span', stamp),
+      node('span', `预警 ≤${al.warningPercent ?? 20}% · 严重 ≤${al.criticalPercent ?? 5}%`)
+    )
+    detailEl.append(foot)
+  }
+
   function close() {
     if (closed) return
     closed = true
+    removeEventListener('resize', onViewportResize)
     clearInterval(tickTimer)
     clearTimeout(flashTimer)
+    for (const timer of freshTimers.values()) clearTimeout(timer)
+    freshTimers.clear()
+    closeDetail(false)
     closePopup()
     for (const d of document.querySelectorAll('.uiDialog')) d.dispatchEvent(new Event('cancel', { cancelable: true }))
     dialog.close()
@@ -327,15 +701,34 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
 
   dialog.oncancel = e => {
     e.preventDefault()
-    if (e.target === dialog && !closePopup(true)) close()
+    if (e.target === dialog && !closePopup(true) && !closeDetail(true)) close()
   }
-  backdropClose(dialog, () => close())
+  backdropClose(dialog, () => {
+    if (!closeDetail(true)) close()
+  })
   document.body.append(dialog)
   dialog.showModal()
+
+  function markFresh(id) {
+    freshIds.add(id)
+    clearTimeout(freshTimers.get(id))
+    freshTimers.set(id, setTimeout(() => {
+      freshIds.delete(id)
+      freshTimers.delete(id)
+      body.querySelector(`[data-row="${CSS.escape(id)}"]`)?.classList.remove('just-updated')
+    }, 900))
+  }
 
   function acceptSnapshot(next) {
     // Replies can arrive out of order. An older one never replaces a newer one.
     if (snapshot && Date.parse(next?.now) < Date.parse(snapshot.now)) return
+    for (const a of next?.accounts || []) {
+      const id = a.account.id
+      const prev = seenStamps.get(id)
+      if (initialHydrated && a.updatedAt && a.updatedAt !== prev) markFresh(id)
+      if (a.updatedAt) seenStamps.set(id, a.updatedAt)
+    }
+    initialHydrated = true
     snapshot = next
     loading = false
     if (next?.now) {
@@ -351,35 +744,56 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     return map
   }
 
-  function updateHeaderAndBar() {
+  function updateHeader() {
     const accounts = snapshot?.accounts || []
-    const alerts = snapshot?.alerts || []
     const unlinked = snapshot?.unlinkedRoutes || []
+    const summary = summarizeUsage(snapshot)
     const enabledCount = accounts.filter(a => a.account.enabled).length
-    const providersUsed = new Set(accounts.map(a => a.account.provider)).size
+    const anySyncing = loading || refreshingAll || refreshing.size > 0
+      || accounts.some(a => a.account.enabled && a.status === 'refreshing')
 
     const latestUpdated = accounts
       .map(a => a.updatedAt ? Date.parse(a.updatedAt) : 0)
       .reduce((m, t) => Math.max(m, t), 0)
 
-    const isEmptyOverview = !loading && snapshot && accounts.length === 0 && tab === 'overview'
-    dialog.classList.toggle('is-empty', !loading && snapshot && accounts.length === 0 && unlinked.length === 0)
+    const isEmptyScreen = !loading && snapshot && accounts.length === 0
+    dialog.classList.toggle('is-empty', isEmptyScreen && unlinked.length === 0)
+    dialog.classList.toggle('is-syncing', anySyncing)
+
+    let dotTone = 'ok'
+    if (anySyncing) dotTone = 'sync'
+    else if (accounts.length === 0 || enabledCount === 0) dotTone = 'idle'
+    else if (summary.exhausted > 0 || summary.critical > 0) dotTone = 'bad'
+    else if (summary.alerts > 0) dotTone = 'warn'
+    liveDot.className = 'ucPulseDot ' + dotTone
 
     if (loading) {
-      subtitle.textContent = '正在加载平台额度…'
+      subtitle.textContent = '正在同步额度…'
+      updatedHint.textContent = ''
     } else if (accounts.length === 0) {
-      subtitle.textContent = '支持 13 家平台只读查询，自动关联模型提供方'
-    } else if (latestUpdated > 0) {
-      subtitle.textContent = `${accounts.length} 个账号 · ${providersUsed} 个平台 · 更新于 ${formatClock(new Date(latestUpdated).toISOString())} · 每 5 分钟巡检`
+      subtitle.textContent = '13 家平台只读关联'
+      updatedHint.textContent = ''
     } else {
-      subtitle.textContent = `${accounts.length} 个账号 · ${providersUsed} 个平台 · 每 5 分钟巡检`
+      const parts = [`${accounts.length} 个账号`]
+      if (anySyncing) parts.push('同步中')
+      else if (summary.exhausted > 0) parts.push(`${summary.exhausted} 项耗尽`)
+      else if (summary.alerts > 0) parts.push(`${summary.alerts} 项提醒`)
+      subtitle.textContent = parts.join(' · ')
+      updatedHint.textContent = latestUpdated > 0
+        ? `· ${formatClock(new Date(latestUpdated).toISOString())} 更新`
+        : '· 每 5 分钟巡检'
     }
 
-    // Avoid duplicate primary button or useless disabled refresh button on loading/empty overview screen
+    const filterVisible = isFilterOpen()
+    const filterActive = Boolean(searchText.trim()) || providerFilter !== 'all'
+    filterBtn.hidden = loading || accounts.length === 0
+    filterBtn.setAttribute('aria-pressed', String(filterVisible))
+    filterBtn.classList.toggle('is-active', filterVisible || filterActive)
+
     refreshBtn.hidden = loading || accounts.length === 0
     refreshBtn.disabled = loading || refreshingAll || enabledCount === 0
     refreshBtn.classList.toggle('ucSpinning', refreshingAll)
-    addBtn.hidden = loading || isEmptyOverview
+    addBtn.hidden = loading || isEmptyScreen
     addBtn.disabled = loading || !snapshot
 
     // Banners
@@ -388,7 +802,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       const box = node('div', null, 'ucProblem')
       box.setAttribute('role', 'alert')
       box.append(node('span', text))
-      const dismiss = iconButton('close', '关闭提示', () => { actionError = loadError = ''; updateHeaderAndBar() })
+      const dismiss = iconButton('close', '关闭提示', () => { actionError = loadError = ''; updateHeader() })
       box.append(dismiss)
       banners.append(box)
     }
@@ -397,29 +811,25 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       box.append(icon('alert'), node('span', '当前环境未检测到设备安全存储：自动关联的模型提供方仍可正常查询，手动添加账号需先启用系统钥匙串。'))
       banners.append(box)
     }
-
-    // Tab counts
-    const alertBadge = tabCounts.get('alerts')
-    alertBadge.textContent = String(alerts.length)
-    alertBadge.hidden = alerts.length === 0
-    alertBadge.className = 'ucTabCount' + (alerts.some(a => a.severity === 'critical') ? ' bad' : alerts.some(a => a.severity === 'warning') ? ' warn' : '')
-
-    const acctTotal = accounts.length + unlinked.length
-    const acctBadge = tabCounts.get('accounts')
-    acctBadge.textContent = String(acctTotal)
-    acctBadge.hidden = acctTotal === 0
   }
 
-  function updateTabSelection() {
-    for (const [id, btn] of tabButtons) {
-      btn.setAttribute('aria-selected', String(id === tab))
-    }
-  }
-
-  function renderAll() {
+  function renderAll(force = false) {
     if (closed) return
-    updateHeaderAndBar()
-    updateTabSelection()
+    updateHeader()
+    const openMenuEl = dialog.querySelector('.uiPopup:popover-open')
+    if (openMenuEl && !force) {
+      if (!deferredBodyRender) {
+        deferredBodyRender = true
+        openMenuEl.addEventListener('toggle', () => {
+          if (!openMenuEl.matches(':popover-open')) {
+            deferredBodyRender = false
+            if (!closed) renderBody()
+          }
+        }, { once: true })
+      }
+      return
+    }
+    deferredBodyRender = false
     renderBody()
   }
 
@@ -428,6 +838,10 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     const key = focusKey() || (document.activeElement === document.body || document.activeElement === dialog ? pendingFocus : null)
     drawBody()
     body.scrollTop = top
+    if (detailId && detailEl) {
+      paintDetail()
+      positionDetail()
+    }
     restoreFocus(key)
     showHighlighted()
   }
@@ -445,91 +859,102 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       body.append(box)
       return
     }
-    if (tab === 'overview') renderOverview()
-    else if (tab === 'alerts') renderAlerts()
-    else renderAccounts()
+    renderSingleScreen()
   }
 
   function renderSkeleton() {
     const grid = node('div', null, 'ucSkeletonGrid')
     grid.setAttribute('aria-label', '正在加载用量数据')
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       const card = node('div', null, 'ucSkeletonCard')
-      card.append(
-        node('div', null, 'ucSkelBar title'),
-        node('div', null, 'ucSkelBar short'),
-        node('div', null, 'ucSkelBar track'),
-        node('div', null, 'ucSkelBar track'),
-        node('div', null, 'ucSkelBar short')
-      )
+      const head = node('div', null, 'ucSkelHead')
+      head.append(node('div', null, 'ucSkelGlyph'), node('div', null, 'ucSkelBar title'), node('div', null, 'ucSkelBar pill'))
+      const strip = node('div', null, 'ucSkelStrip')
+      strip.append(node('div', null, 'ucSkelBar track'), node('div', null, 'ucSkelRing'), node('div', null, 'ucSkelRing'))
+      card.append(head, strip)
       grid.append(card)
     }
     return grid
   }
 
-  function renderOverview() {
+  function renderSingleScreen() {
     const accounts = snapshot.accounts || []
     const unlinked = snapshot.unlinkedRoutes || []
     const pmap = providerMap()
 
     if (accounts.length === 0) {
+      closeDetail(false)
       body.append(renderEmptyState(unlinked))
       return
     }
 
-    // 1. Pinned single-layer compact Exhausted Quota strip
+    // 1. Compact single-row Exhausted Quota live countdown ribbon
     const exhausted = collectExhausted(accounts)
     if (exhausted.length > 0) {
       const board = node('section', null, 'ucExhausted')
       board.setAttribute('aria-label', '额度耗尽倒计时')
-      const head = node('div', null, 'ucExhaustedHead')
-      const title = node('div', null, 'ucExhaustedTitle')
-      title.append(icon('alert'), node('span', `额度耗尽 · ${exhausted.length}`))
-      head.append(title, node('span', '剩余 0%，按平台重置时间实时倒计时', 'ucExhaustedNote'))
-      board.append(head)
-
-      const grid = node('div', null, 'ucExhaustedGrid')
       const now = nowMs()
       for (const { item, window: w } of exhausted) {
         const def = pmap.get(item.account.provider)
         const cd = formatCountdown(w.resetsAt, now, true)
-        const card = node('article', null, 'ucExhaustedCard' + (cd.overdue ? ' overdue' : ''))
-        card.dataset.row = `exhausted ${item.account.id} ${w.id}`
-        const left = node('div', null, 'ucExhaustedLeft')
-        const top = node('div', null, 'ucExhaustedTop')
-        top.append(
-          node('div', item.account.name, 'ucExhaustedName'),
-          node('span', `${def?.name || item.account.provider} · ${w.label}`, 'ucExhaustedTag')
-        )
-        const resetLabel = w.resetsAt
-          ? (cd.overdue ? '等待平台确认更新' : `重置于 ${formatClock(w.resetsAt)}`)
-          : '重置时间未知'
-        left.append(top, node('span', resetLabel, 'ucExhaustedMeta'))
+        const row = node('article', null, 'ucExhaustedCard' + (cd.overdue ? ' overdue' : ''))
+        row.dataset.row = `exhausted ${item.account.id} ${w.id}`
 
-        const right = node('div', null, 'ucExhaustedRight')
-        const timerEl = node('div', cd.text, 'ucCountdown')
+        const lead = node('button', null, 'ucExhaustedLead')
+        lead.type = 'button'
+        lead.title = `查看 ${item.account.name} 完整额度`
+        lead.onclick = () => {
+          highlightId = item.account.id
+          if (searchText || providerFilter !== 'all') {
+            clearFilters(true)
+            renderAll(true)
+          } else {
+            showHighlighted()
+          }
+          openDetail(item.account.id)
+        }
+        const dot = node('span', null, 'ucPulseDot ' + (cd.overdue ? 'warn' : 'bad'))
+        dot.setAttribute('aria-hidden', 'true')
+        const reason = w.resetsAt && cd.overdue ? `${w.label}待重置` : `${w.label}已耗尽`
+        lead.append(
+          dot,
+          node('span', item.account.name, 'ucExhaustedName truncate'),
+          node('span', reason, 'ucExhaustedMeta truncate')
+        )
+
+        const tail = node('div', null, 'ucExhaustedTail')
+        const quickRefresh = action('刷新', 'refresh', () => doRefresh(item.account.id), 'ucBtn ucHoverReveal')
+        quickRefresh.disabled = isBusy(item)
+        const timerEl = node('span', cd.text, 'ucCountdown')
         if (w.resetsAt) {
           timerEl.dataset.resetAt = w.resetsAt
           timerEl.dataset.resetDetail = '1'
         }
-        const quickRefresh = action('刷新', 'refresh', () => doRefresh(item.account.id))
-        quickRefresh.disabled = isBusy(item)
-        right.append(timerEl, quickRefresh)
+        tail.append(quickRefresh, timerEl)
 
-        card.append(left, right)
-        grid.append(card)
+        row.append(lead, tail)
+        board.append(row)
       }
-      board.append(grid)
       body.append(board)
     }
 
-    // 2. Filter toolbar (search + custom platform picker)
-    body.append(filterToolbar(accounts, pmap), groupsHost)
-    renderGroups()
+    // 2. On-demand filter toolbar (auto-open at >= 5 accounts or toggled from header)
+    if (isFilterOpen()) {
+      body.append(filterToolbar(accounts, pmap))
+    }
+
+    // 3. Unified 2-column Fixed-Size Single-Strip Quota Card grid
+    body.append(cardsHost)
+    renderCards()
+
+    // 4. Inline unlinked Model Provider routes strip (rendered only when unlinked routes exist)
+    if (unlinked.length > 0) {
+      body.append(renderUnlinkedSection(unlinked))
+    }
   }
 
   // The toolbar outlives a redraw while the platforms stay the same, so typing or an open list is not cut off.
-  const groupsHost = node('div', null, 'ucGroups')
+  const cardsHost = node('div', null, 'ucCardsHost')
   let toolbar = null, toolbarFor = ''
   function filterToolbar(accounts, pmap) {
     const activeProviderIds = [...new Set(accounts.map(a => a.account.provider))]
@@ -547,7 +972,9 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     toolbarFor = key
     const search = searchBox('搜索账号、平台或套餐', () => {
       searchText = search.item.value
-      renderGroups()
+      closeDetail(false)
+      updateHeader()
+      renderCards()
     })
     search.item.value = searchText
     const clear = search.box.querySelector('.uiIcon')
@@ -556,7 +983,9 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       value: providerFilter,
       onchange: val => {
         providerFilter = val
-        renderGroups()
+        closeDetail(false)
+        updateHeader()
+        renderCards()
       }
     })
     platform.dataset.act = 'platform'
@@ -564,18 +993,30 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     toolbar.append(search.box, platform)
     return toolbar
   }
-  function clearFilters() {
+
+  function clearFilters(keepOpen = true) {
     searchText = ''
     providerFilter = 'all'
     toolbar = null
+    if (!keepOpen) filterToggled = false
   }
 
-  function renderGroups() {
+  function orderedAccounts(list) {
+    const providerOrder = new Map((snapshot?.providers || []).map((p, idx) => [p.id, idx]))
+    return [...list].sort((a, b) => {
+      const pa = providerOrder.get(a.account.provider) ?? 999
+      const pb = providerOrder.get(b.account.provider) ?? 999
+      return pa - pb
+    })
+  }
+
+  function renderCards() {
     const accounts = snapshot?.accounts || []
     const pmap = providerMap()
     const term = searchText.trim().toLocaleLowerCase()
-    groupsHost.replaceChildren()
-    const filtered = accounts.filter(item => {
+    cardsHost.replaceChildren()
+
+    const filtered = orderedAccounts(accounts).filter(item => {
       if (providerFilter !== 'all' && item.account.provider !== providerFilter) return false
       if (!term) return true
       const def = pmap.get(item.account.provider)
@@ -586,6 +1027,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
         item.reading?.plan,
         item.reading?.accountLabel,
         item.account.link?.route,
+        item.account.link?.routeDisplayName,
         item.account.link?.host,
         item.account.endpoint
       ].filter(Boolean).join(' ').toLocaleLowerCase()
@@ -593,54 +1035,117 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     })
 
     if (filtered.length === 0) {
-      const empty = node('div', null, 'ucEmpty')
-      empty.append(node('h3', '没有符合筛选条件的账号'), node('p', '尝试清空搜索词或切换回「全部平台」。'))
+      const empty = node('div', null, 'ucEmpty ucFilterEmpty')
+      empty.append(node('h3', '没有符合筛选条件的账号'), node('p', '清空搜索词或切换回「全部平台」查看全部额度卡片。'))
       empty.append(action('清除筛选', 'clear', () => {
-        clearFilters()
-        renderBody()
+        clearFilters(true)
+        renderAll(true)
         body.querySelector('.ucToolbar input')?.focus()
       }, 'secondary'))
-      groupsHost.append(empty)
+      cardsHost.append(empty)
       return
     }
 
-    // Group in provider catalog order
-    const byProvider = new Map()
+    const grid = node('div', null, 'ucGrid')
     for (const item of filtered) {
-      const list = byProvider.get(item.account.provider) || []
-      list.push(item)
-      byProvider.set(item.account.provider, list)
+      grid.append(renderAccountCard(item, pmap.get(item.account.provider)))
     }
-    const order = (snapshot.providers || []).map(p => p.id).filter(id => byProvider.has(id))
-    for (const id of byProvider.keys()) if (!order.includes(id)) order.push(id)
-
-    for (const pid of order) {
-      const def = pmap.get(pid)
-      const list = byProvider.get(pid)
-      const group = node('section', null, 'ucGroup')
-      const ghead = node('div', null, 'ucGroupHead')
-      const gtitle = node('div', null, 'ucGroupTitle')
-      gtitle.append(node('h3', def?.name || pid), node('span', String(list.length), 'ucTabCount'))
-      ghead.append(gtitle)
-      if (def?.description) ghead.append(node('span', def.description, 'ucGroupDesc'))
-      group.append(ghead)
-
-      const grid = node('div', null, 'ucGrid')
-      for (const item of list) grid.append(renderAccountCard(item, def))
-      group.append(grid)
-      groupsHost.append(group)
-    }
+    cardsHost.append(grid)
   }
 
   function showHighlighted() {
-    if (!highlightId || tab !== 'overview') return
-    const target = groupsHost.querySelector(`[data-row="${CSS.escape(highlightId)}"]`)
+    if (!highlightId) return
+    const target = cardsHost.querySelector(`[data-row="${CSS.escape(highlightId)}"]`)
     highlightId = null
     if (!target) return
-    target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' })
+    target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' })
     target.classList.add('flash')
     clearTimeout(flashTimer)
-    flashTimer = setTimeout(() => target.classList.remove('flash'), 1800)
+    flashTimer = setTimeout(() => target.classList.remove('flash'), 1600)
+  }
+
+  function openCardMenu(triggerBtn, acct) {
+    closeDetail(false)
+    const rows = [
+      ['查看完整额度…', () => openDetail(acct.id)],
+      ['编辑账号…', () => openAccountSheet(acct)],
+      [acct.enabled ? '暂停查询' : '启用查询', () => doToggleEnabled(acct)]
+    ]
+    if (!acct.link) {
+      rows.push(null, ['删除账号…', () => doRemove(acct), { danger: true }])
+    } else if (acct.link.explicit) {
+      rows.push(null, ['取消标记…', () => doUnlink(acct), { danger: true }])
+    } else if (openModels) {
+      rows.push(null, ['打开模型提供方…', () => { close(); openModels() }])
+    }
+    commandMenu(triggerBtn, rows, 'end')
+  }
+
+  function bindSmoothRatio(fill, key, ratio) {
+    const clamped = Math.max(0, Math.min(1, ratio))
+    const prev = seenRatios.get(key)
+    seenRatios.set(key, clamped)
+    if (prev === undefined) {
+      fill.style.setProperty('--pct', '0')
+      requestAnimationFrame(() => fill.style.setProperty('--pct', clamped.toFixed(4)))
+    } else if (Math.abs(prev - clamped) > 0.0005) {
+      fill.style.setProperty('--pct', prev.toFixed(4))
+      requestAnimationFrame(() => fill.style.setProperty('--pct', clamped.toFixed(4)))
+    } else {
+      fill.style.setProperty('--pct', clamped.toFixed(4))
+    }
+  }
+
+  function createSvgNode(tag, attrs = {}) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag)
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v))
+    return el
+  }
+
+  function renderWindowRing(acct, w) {
+    const wtone = windowTone(w.remainingPercent, acct.alerts)
+    const ring = node('span', null, 'ucRing' + (w.remainingPercent === 0 ? ' is-empty' : ''))
+    const pctText = w.remainingPercent != null ? `剩余 ${formatPercent(w.remainingPercent)}` : '未知'
+    ring.title = `${w.label}：${pctText}`
+
+    const svg = createSvgNode('svg', { viewBox: '0 0 20 20', class: 'ucRingSvg', 'aria-hidden': 'true' })
+    svg.append(createSvgNode('circle', { class: 'ucRingTrack', cx: 10, cy: 10, r: 8.5 }))
+
+    const arc = createSvgNode('circle', {
+      class: 'ucRingArc' + (wtone ? ' ' + wtone : ''),
+      cx: 10,
+      cy: 10,
+      r: 8.5,
+      'stroke-dasharray': RING_CIRCUMFERENCE.toFixed(2)
+    })
+    const ratio = w.remainingPercent != null ? Math.max(0, Math.min(1, Number(w.remainingPercent) / 100)) : 0
+    const key = `ring:${acct.id}:${w.id}`
+    const prev = seenRatios.get(key)
+    seenRatios.set(key, ratio)
+    const offsetFor = r => (RING_CIRCUMFERENCE * (1 - r)).toFixed(2)
+    if (prev === undefined) {
+      arc.style.setProperty('--ring-offset', RING_CIRCUMFERENCE.toFixed(2))
+      requestAnimationFrame(() => arc.style.setProperty('--ring-offset', offsetFor(ratio)))
+    } else if (Math.abs(prev - ratio) > 0.0005) {
+      arc.style.setProperty('--ring-offset', offsetFor(prev))
+      requestAnimationFrame(() => arc.style.setProperty('--ring-offset', offsetFor(ratio)))
+    } else {
+      arc.style.setProperty('--ring-offset', offsetFor(ratio))
+    }
+    svg.append(arc)
+
+    if (w.remainingPercent === 0) {
+      svg.append(createSvgNode('circle', { class: 'ucRingZero', cx: 10, cy: 10, r: 2 }))
+    }
+    ring.append(svg)
+    return ring
+  }
+
+  function renderBalanceRing(b, warnThreshold) {
+    const btone = b.remaining <= 0 ? ' bad' : b.remaining <= warnThreshold ? ' warn' : ''
+    const ring = node('span', currencyMark(b.currency), 'ucRing is-balance' + btone)
+    ring.title = `${b.label || '可用余额'}：${formatNumber(b.remaining)} ${b.currency}`
+    return ring
   }
 
   function renderAccountCard(item, def) {
@@ -648,133 +1153,220 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     const reading = item.reading
     const busy = isBusy(item)
     const statusInfo = busy ? STATUS_META.refreshing : accountStatusInfo(item)
-    const tone = cardTone(item)
-    const card = node('article', null, ['ucCard', tone, !acct.enabled ? 'is-paused' : ''].filter(Boolean).join(' '))
+    const isOpen = detailId === acct.id
+    const card = node('article', null, [
+      'ucCard',
+      !acct.enabled ? 'is-paused' : '',
+      busy ? 'is-busy' : '',
+      isOpen ? 'is-open' : '',
+      freshIds.has(acct.id) ? 'just-updated' : ''
+    ].filter(Boolean).join(' '))
     card.dataset.accountId = card.dataset.row = acct.id
+    card.onclick = e => {
+      if (!e.target.closest('button, a')) openDetail(acct.id)
+    }
 
-    // Card header
+    // Row 1 (Fixed 26px): Monochrome monogram + clickable card title trigger + status & quick icon tools
     const head = node('div', null, 'ucCardHead')
-    const ident = node('div', null, 'ucCardIdentity')
-    ident.append(node('h4', acct.name, 'ucCardName'))
+    const glyph = node('div', providerMark(acct.provider, def?.name), 'ucGlyph')
+    glyph.setAttribute('aria-hidden', 'true')
 
-    const meta = node('div', null, 'ucCardMeta')
-    if (reading?.plan) meta.append(node('span', reading.plan, 'ucChip'))
-    if (acct.link) {
-      const chip = node('span', null, 'ucChip')
-      chip.append(icon('link'), node('span', acct.link.explicit ? `已标记 · ${acct.link.route}` : `模型提供方 · ${acct.link.route}`))
-      meta.append(chip)
-    }
-    if (acct.endpoint) {
-      let hostLabel = acct.endpoint
-      try { hostLabel = new URL(acct.endpoint).host } catch { /* raw */ }
-      meta.append(node('span', hostLabel, 'ucChip mono'))
-    } else if (acct.link?.host) {
-      meta.append(node('span', acct.link.host, 'ucChip mono'))
-    }
-    if (reading?.accountLabel) meta.append(node('span', reading.accountLabel, 'ucChip'))
-    if (meta.childNodes.length > 0) ident.append(meta)
+    const cardTrigger = node('button', null, 'ucCardTrigger')
+    cardTrigger.type = 'button'
+    cardTrigger.dataset.act = 'detail'
+    cardTrigger.setAttribute('aria-haspopup', 'dialog')
+    cardTrigger.setAttribute('aria-expanded', String(isOpen))
+    cardTrigger.setAttribute('aria-label', `${acct.name}，点击查看完整额度`)
+    cardTrigger.onclick = () => openDetail(acct.id)
 
-    const statusWrap = node('div', null, 'ucStatusWrap')
-    statusWrap.append(node('span', statusInfo.label, 'ucStatus' + (statusInfo.tone ? ' ' + statusInfo.tone : '')))
-    if (item.stale) statusWrap.append(node('span', '旧数据', 'ucChip'))
-    head.append(ident, statusWrap)
+    const metaParts = [def?.name || acct.provider]
+    if (reading?.plan) metaParts.push(reading.plan)
+    cardTrigger.title = `${acct.name} · ${metaParts.join(' · ')}（点击查看完整额度）`
+    cardTrigger.append(node('span', acct.name, 'ucCardName'))
+
+    const tools = node('div', null, 'ucCardTools')
+    // Hide redundant "正常" pill on resting healthy cards; show quiet borderless status only for noteworthy states.
+    if (statusInfo.tone !== 'ok') {
+      tools.append(node('span', statusInfo.label, 'ucStatus' + (statusInfo.tone ? ' ' + statusInfo.tone : '')))
+    }
+
+    const hoverTools = node('div', null, 'ucCardHoverTools')
+    const rbtn = iconButton(
+      'refresh',
+      busy ? `正在刷新 ${acct.name}` : `刷新 ${acct.name}`,
+      () => doRefresh(acct.id),
+      'ucIconBtn' + (busy ? ' spinning' : '')
+    )
+    rbtn.dataset.act = 'refresh'
+    rbtn.disabled = !acct.enabled || busy
+
+    const mbtn = iconButton('more', `管理 ${acct.name}`, () => openCardMenu(mbtn, acct), 'ucIconBtn')
+    mbtn.dataset.act = 'menu'
+    mbtn.setAttribute('aria-haspopup', 'menu')
+    mbtn.disabled = changing.has(acct.id)
+
+    hoverTools.append(rbtn, mbtn)
+    tools.append(hoverTools)
+    head.append(glyph, cardTrigger, tools)
     card.append(head)
 
-    // Quota windows
+    // Row 2 (Fixed 30px): Single primary quota strip + trailing circular rings for additional quotas
+    const strip = node('div', null, 'ucCardStrip')
     const windows = reading?.windows || []
-    if (windows.length > 0) {
-      const winList = node('div', null, 'ucWindows')
-      const now = nowMs()
-      for (const w of windows) {
-        const wbox = node('div', null, 'ucWindow')
-        const wtone = windowTone(w.remainingPercent, acct.alerts)
-        const wtop = node('div', null, 'ucWinTop')
-        wtop.append(
-          node('span', w.label, 'ucWinLabel'),
-          node('span', w.remainingPercent != null ? `剩余 ${formatPercent(w.remainingPercent)}` : '未知', 'ucWinPct' + (wtone ? ' ' + wtone : ''))
-        )
-        const track = node('div', null, 'ucTrack' + (w.remainingPercent === 0 ? ' is-empty' : ''))
-        track.setAttribute('role', 'progressbar')
-        track.setAttribute('aria-label', `${acct.name} ${w.label}`)
-        track.setAttribute('aria-valuemin', '0')
-        track.setAttribute('aria-valuemax', '100')
-        if (w.remainingPercent != null) track.setAttribute('aria-valuenow', String(Math.round(w.remainingPercent)))
-        const fill = node('div', null, 'ucFill' + (wtone ? ' ' + wtone : ''))
-        if (w.remainingPercent != null) fill.style.width = `${Math.max(0, Math.min(100, Number(w.remainingPercent)))}%`
-        track.append(fill)
-
-        const wmeta = node('div', null, 'ucWinMeta')
-        if (w.used != null && w.limit != null) {
-          wmeta.append(node('span', `已用 ${formatNumber(w.used)} / ${formatNumber(w.limit)}${w.unit ? ' ' + w.unit : ''}`))
-        } else if (w.used != null) {
-          wmeta.append(node('span', `已用 ${formatNumber(w.used)}${w.unit ? ' ' + w.unit : ''}`))
-        } else {
-          wmeta.append(node('span', ''))
-        }
-        if (w.resetsAt) {
-          const cd = formatCountdown(w.resetsAt, now, false)
-          const rspan = node('span', null, 'ucWinReset' + (cd.overdue ? ' overdue' : ''))
-          const rtext = node('span', cd.text)
-          rtext.dataset.resetAt = w.resetsAt
-          rtext.dataset.resetDetail = '0'
-          rspan.append(icon('clock'), rtext)
-          rspan.title = `重置时间：${formatClock(w.resetsAt, true)}`
-          wmeta.append(rspan)
-        }
-        wbox.append(wtop, track)
-        if (w.used != null || w.limit != null || w.resetsAt) wbox.append(wmeta)
-        winList.append(wbox)
-      }
-      card.append(winList)
-    }
-
-    // Separate balances
     const balances = reading?.balances || []
-    if (balances.length > 0) {
-      const bList = node('div', null, 'ucBalances')
-      const warnThreshold = acct.alerts?.balanceWarning ?? 5
-      for (const b of balances) {
-        const row = node('div', null, 'ucBalanceRow')
-        const btone = b.remaining <= 0 ? ' bad' : b.remaining <= warnThreshold ? ' warn' : ''
-        row.append(
-          node('span', b.label || '余额', 'ucBalanceLabel'),
-          node('span', `${formatNumber(b.remaining)} ${b.currency}`, 'ucBalanceVal' + btone)
-        )
-        bList.append(row)
+    const warnThreshold = acct.alerts?.balanceWarning ?? 5
+    const noteText = cardNote?.id === acct.id ? cardNote.text : ''
+
+    if (windows.length > 0) {
+      const primary = pickPrimaryWindow(windows, acct.alerts)
+      const extras = windows.filter(w => w !== primary)
+      const wtone = windowTone(primary.remainingPercent, acct.alerts)
+
+      const meter = node('div', null, 'ucPrimaryMeter')
+      const meta = node('div', null, 'ucPrimaryMeta')
+      const lead = node('div', null, 'ucPrimaryLead')
+
+      if (noteText) {
+        const toast = node('span', noteText, 'ucStripNote truncate')
+        toast.setAttribute('role', 'status')
+        lead.append(toast)
+      } else {
+        lead.append(node('span', primary.label, 'ucWinLabel truncate'))
+        if (primary.resetsAt) {
+          const cd = formatCountdown(primary.resetsAt, nowMs(), false)
+          const rspan = node('span', cd.text, 'ucWinSub ucWinReset truncate' + (cd.overdue ? ' overdue' : ''))
+          rspan.dataset.resetAt = primary.resetsAt
+          rspan.dataset.resetDetail = '0'
+          lead.append(rspan)
+        } else if (primary.used != null && primary.limit != null && primary.unit && primary.unit !== '%') {
+          lead.append(node('span', `${formatNumber(primary.used)}/${formatNumber(primary.limit)} ${primary.unit}`, 'ucWinSub ucWinUsed truncate'))
+        }
       }
-      card.append(bList)
+
+      meta.append(
+        lead,
+        node('span', primary.remainingPercent != null ? `剩余 ${formatPercent(primary.remainingPercent)}` : '未知', 'ucWinPct' + (wtone ? ' ' + wtone : ''))
+      )
+
+      const track = node('div', null, 'ucTrack')
+      track.setAttribute('role', 'progressbar')
+      track.setAttribute('aria-label', `${acct.name} ${primary.label}`)
+      track.setAttribute('aria-valuemin', '0')
+      track.setAttribute('aria-valuemax', '100')
+      if (primary.remainingPercent != null) track.setAttribute('aria-valuenow', String(Math.round(primary.remainingPercent)))
+
+      const fill = node('div', null, 'ucFill' + (wtone ? ' ' + wtone : ''))
+      if (primary.remainingPercent != null) {
+        bindSmoothRatio(fill, `${acct.id}:${primary.id}`, Number(primary.remainingPercent) / 100)
+      }
+      track.append(fill)
+      meter.append(meta, track)
+      strip.append(meter)
+
+      // Trailing circular rings for all secondary windows & wallet balances
+      const ringItems = [
+        ...extras.map(w => ({ kind: 'window', w })),
+        ...balances.map(b => ({ kind: 'balance', b }))
+      ]
+      if (ringItems.length > 0) {
+        const rings = node('div', null, 'ucRings')
+        const limit = ringItems.length > 4 ? 3 : ringItems.length
+        for (let i = 0; i < limit; i++) {
+          const entryItem = ringItems[i]
+          rings.append(entryItem.kind === 'window'
+            ? renderWindowRing(acct, entryItem.w)
+            : renderBalanceRing(entryItem.b, warnThreshold))
+        }
+        if (ringItems.length > limit) {
+          const more = node('span', `+${ringItems.length - limit}`, 'ucRing is-more')
+          more.title = `另有 ${ringItems.length - limit} 项额度，点击查看完整明细`
+          rings.append(more)
+        }
+        strip.append(rings)
+      }
+    } else if (balances.length > 0) {
+      const first = balances[0]
+      const btone = first.remaining <= 0 ? ' bad' : first.remaining <= warnThreshold ? ' warn' : ''
+      const bstrip = node('div', null, 'ucPrimaryMeter')
+      const bmeta = node('div', null, 'ucPrimaryMeta')
+      if (noteText) {
+        const toast = node('span', noteText, 'ucStripNote truncate')
+        toast.setAttribute('role', 'status')
+        bmeta.append(toast)
+      } else {
+        bmeta.append(node('span', first.label || '可用余额', 'ucBalanceLabel truncate'))
+      }
+      bmeta.append(node('span', `${formatNumber(first.remaining)} ${first.currency}`, 'ucBalanceVal' + btone))
+      const rule = node('div', null, 'ucTrack is-balance-line')
+      bstrip.append(bmeta, rule)
+      strip.append(bstrip)
+
+      if (balances.length > 1) {
+        const rings = node('div', null, 'ucRings')
+        const rest = balances.slice(1)
+        const limit = rest.length > 4 ? 3 : rest.length
+        for (let i = 0; i < limit; i++) rings.append(renderBalanceRing(rest[i], warnThreshold))
+        if (rest.length > limit) rings.append(node('span', `+${rest.length - limit}`, 'ucRing is-more'))
+        strip.append(rings)
+      }
+    } else {
+      const stateRow = node('div', null, 'ucStateStrip' + (busy ? ' is-syncing' : ''))
+      const msgText = noteText || item.error || (!acct.enabled ? '已暂停自动巡检与提醒。' : busy ? '正在同步最新额度…' : '尚未获取额度读数。')
+      const msg = node('span', msgText, 'ucStateMsg truncate')
+      if (noteText) msg.setAttribute('role', 'status')
+      stateRow.append(msg)
+
+      if (item.error && item.errorCode === 'auth') {
+        stateRow.append(action(acct.link ? '模型提供方' : '更新凭据', 'fix', () => {
+          closeDetail(false)
+          if (acct.link && openModels) { close(); openModels() }
+          else openAccountSheet(acct)
+        }, 'ucInlineBtn ucAboveOverlay'))
+      } else if (!acct.enabled) {
+        const resumeBtn = action('启用', 'toggle', () => doToggleEnabled(acct), 'ucInlineBtn ucAboveOverlay')
+        resumeBtn.disabled = changing.has(acct.id)
+        stateRow.append(resumeBtn)
+      } else if (!busy && !item.error) {
+        stateRow.append(action('立即查询', 'refresh', () => doRefresh(acct.id), 'ucInlineBtn ucAboveOverlay'))
+      }
+      strip.append(stateRow)
     }
 
-    // Inline error or idle note
-    if (item.error) {
-      const note = node('p', item.error, 'ucCardNote ' + (item.errorCode === 'auth' ? 'bad' : 'warn'))
-      card.append(note)
-    } else if (!acct.enabled) {
-      card.append(node('p', '已暂停查询，启用后将恢复刷新与提醒。', 'ucCardNote'))
-    } else if (windows.length === 0 && balances.length === 0) {
-      card.append(node('p', busy ? '正在向平台查询最新额度…' : '尚未查询额度，点击下方刷新获取读数。', 'ucCardNote'))
-    }
-    if (cardNote?.id === acct.id) {
-      const note = node('p', cardNote.text, 'ucCardNote')
-      note.setAttribute('role', 'status')
-      card.append(note)
-    }
-
-    // Footer
-    const foot = node('div', null, 'ucCardFoot')
-    const stamp = item.updatedAt ? `更新于 ${formatClock(item.updatedAt, true)}` : '尚未更新'
-    foot.append(node('span', stamp, 'ucCardTime'))
-    const acts = node('div', null, 'ucCardActions')
-    const rbtn = action(busy ? '刷新中…' : '刷新', 'refresh', () => doRefresh(acct.id))
-    rbtn.disabled = !acct.enabled || busy
-    acts.append(rbtn, action('编辑', 'edit', () => openAccountSheet(acct)))
-    foot.append(acts)
-    card.append(foot)
-
+    card.append(strip)
     return card
   }
 
+  function renderUnlinkedSection(unlinked) {
+    const sec = node('section', null, 'ucUnlinked')
+    sec.setAttribute('aria-label', '未识别的模型路由')
+    const head = node('div', null, 'ucUnlinkedHead')
+    const title = node('span', `未识别的模型路由 · ${unlinked.length}`, 'ucUnlinkedTitle')
+    head.append(title)
+    if (openModels) {
+      head.append(action('模型提供方', 'models', () => { close(); openModels() }, 'ucQuietLink'))
+    }
+    sec.append(head)
+
+    const list = node('div', null, 'ucRouteList')
+    for (const route of unlinked) {
+      const row = node('div', null, 'ucRouteRow')
+      row.dataset.row = 'route ' + route.route
+      const info = node('div', null, 'ucRouteInfo')
+      info.append(
+        node('span', route.displayName || route.route, 'ucRouteName'),
+        node('span', route.host, 'ucRouteHost mono')
+      )
+      const markBtn = action('标记为 sub2api', 'link', () => doLink(route.route, 'sub2api'), 'ucBtn')
+      markBtn.disabled = changing.has('link:' + route.route)
+      row.append(info, markBtn)
+      list.append(row)
+    }
+    sec.append(list)
+    return sec
+  }
+
   function renderEmptyState(unlinked) {
+    const wrap = node('div', null, 'ucEmptyWrap')
     const box = node('div', null, 'ucEmpty')
     const mark = node('div', null, 'ucEmptyMark')
     mark.append(icon('usage'))
@@ -796,167 +1388,12 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       acts.append(modelsBtn)
     }
     box.append(acts)
+    wrap.append(box)
 
     if (unlinked.length > 0) {
-      const hint = node('div', null, 'ucEmptyHint')
-      hint.append(node('span', `检测到 ${unlinked.length} 条可标记为 sub2api 的模型路由`))
-      hint.append(action('前往账号页标记', 'jump', () => { showTab('accounts'); tabButtons.get('accounts').focus() }))
-      box.append(hint)
+      wrap.append(renderUnlinkedSection(unlinked))
     }
-    return box
-  }
-
-  function renderAlerts() {
-    const alerts = snapshot.alerts || []
-    const accounts = snapshot.accounts || []
-    const acctMap = new Map(accounts.map(a => [a.account.id, a]))
-    const pmap = providerMap()
-
-    if (alerts.length === 0) {
-      const box = node('div', null, 'ucEmpty')
-      const mark = node('div', null, 'ucEmptyMark')
-      mark.append(icon('check'))
-      box.append(
-        mark,
-        node('h3', '当前没有告警或提醒'),
-        node('p', '当配额低于阈值、余额不足、凭据失效或读数过期时，提醒会按严重程度列在这里。')
-      )
-      body.append(box)
-      return
-    }
-
-    // Unified single-container hairline list (matches 账号 tab and DESIGN.md)
-    const list = node('div', null, 'ucList')
-    for (const a of alerts) {
-      const state = acctMap.get(a.accountId)
-      const acct = state?.account
-      const def = acct ? pmap.get(acct.provider) : null
-      const card = node('article', null, `ucAlertCard sev-${a.severity}`)
-      card.dataset.row = [a.accountId, a.kind, a.windowId || ''].join(' ')
-      const main = node('div', null, 'ucAlertMain')
-      const head = node('div', null, 'ucAlertHead')
-      head.append(
-        node('span', SEVERITY_LABEL[a.severity] || a.severity, `ucSeverity sev-${a.severity}`),
-        node('span', acct?.name || a.accountId, 'ucAlertWho')
-      )
-      if (def) head.append(node('span', def.name, 'ucAlertProvider'))
-      main.append(head, node('p', a.message, 'ucAlertMsg'))
-
-      const acts = node('div', null, 'ucAlertActions')
-      if (acct) {
-        if (a.kind === 'auth') {
-          acts.append(action(acct.link ? '模型提供方' : '更新凭据', 'fix', () => {
-            if (acct.link && openModels) { close(); openModels() }
-            else openAccountSheet(acct)
-          }))
-        }
-        acts.append(action('查看账号', 'view', () => {
-          highlightId = acct.id
-          clearFilters()
-          showTab('overview')
-          tabButtons.get('overview').focus({ preventScroll: true })
-        }))
-      }
-      card.append(main, acts)
-      list.append(card)
-    }
-    body.append(list)
-  }
-
-  function renderAccounts() {
-    const accounts = snapshot.accounts || []
-    const unlinked = snapshot.unlinkedRoutes || []
-    const pmap = providerMap()
-
-    // Section 1: Configured & derived accounts
-    const sec1 = node('section', null, 'ucSection')
-    const h1 = node('div', null, 'ucSectionHead')
-    h1.append(node('h3', `用量账号 (${accounts.length})`))
-    sec1.append(h1)
-
-    if (accounts.length === 0) {
-      const list = node('div', null, 'ucList')
-      const row = node('div', null, 'ucAcctRow')
-      row.append(node('span', '暂无手动或自动关联的用量账号。', 'ucSectionDesc'))
-      list.append(row)
-      sec1.append(list)
-    } else {
-      const list = node('div', null, 'ucList')
-      for (const item of accounts) {
-        const acct = item.account
-        const def = pmap.get(acct.provider)
-        const statusInfo = accountStatusInfo(item)
-        const row = node('div', null, 'ucAcctRow')
-        row.dataset.row = acct.id
-        const info = node('div', null, 'ucAcctInfo')
-        const top = node('div', null, 'ucAcctTop')
-        top.append(
-          node('span', acct.name, 'ucAcctName'),
-          node('span', statusInfo.label, 'ucStatus' + (statusInfo.tone ? ' ' + statusInfo.tone : '')),
-          node('span', def?.name || acct.provider, 'ucChip')
-        )
-        if (acct.link) {
-          const src = node('span', null, 'ucChip')
-          src.append(icon('link'), node('span', acct.link.explicit ? `已标记 · ${acct.link.route}` : `自动关联 · ${acct.link.route}`))
-          top.append(src)
-        } else {
-          top.append(node('span', '手动账号', 'ucChip'))
-        }
-        info.append(top)
-
-        const sub = node('div', null, 'ucAcctSub')
-        const al = acct.alerts || {}
-        sub.append(node('span', `预警 ≤${al.warningPercent ?? 20}% · 严重 ≤${al.criticalPercent ?? 5}% · 余额 ≤${al.balanceWarning ?? 5}（原币种）`))
-        if (acct.endpoint) sub.append(node('span', '·'), node('span', acct.endpoint, 'mono'))
-        else if (acct.link?.host) sub.append(node('span', '·'), node('span', acct.link.host, 'mono'))
-        info.append(sub)
-
-        const controls = node('div', null, 'ucAcctControls')
-        const toggleBtn = action(acct.enabled ? '暂停' : '启用', 'toggle', () => doToggleEnabled(acct))
-        controls.append(action('编辑', 'edit', () => openAccountSheet(acct)), toggleBtn)
-        if (!acct.link) controls.append(action('删除', 'remove', () => doRemove(acct), 'ucBtn danger'))
-        else if (acct.link.explicit) controls.append(action('取消标记', 'unlink', () => doUnlink(acct), 'ucBtn danger'))
-        if (changing.has(acct.id)) for (const b of controls.children) b.disabled = true
-
-        row.append(info, controls)
-        list.append(row)
-      }
-      sec1.append(list)
-    }
-    body.append(sec1)
-
-    // Section 2: Unlinked Model Provider routes
-    const sec2 = node('section', null, 'ucSection')
-    const h2 = node('div', null, 'ucSectionHead')
-    h2.append(node('h3', `未识别的模型路由 (${unlinked.length})`))
-    if (openModels) {
-      h2.append(action('管理模型提供方', 'models', () => { close(); openModels() }))
-    }
-    sec2.append(h2)
-    sec2.append(node('p', unlinked.length > 0
-      ? '以下已在「模型提供方」配置的路由未被内置规则自动识别；如果该地址运行的是 sub2api 部署，可一键标记并复用其地址与已保存密钥。'
-      : '没有需要手动关联的模型路由。', 'ucSectionDesc'))
-
-    if (unlinked.length > 0) {
-      const list = node('div', null, 'ucList')
-      for (const route of unlinked) {
-        const row = node('div', null, 'ucAcctRow')
-        row.dataset.row = 'route ' + route.route
-        const info = node('div', null, 'ucAcctInfo')
-        const top = node('div', null, 'ucAcctTop')
-        top.append(node('span', route.displayName || route.route, 'ucAcctName'), node('span', route.kind, 'ucChip'))
-        const sub = node('div', null, 'ucAcctSub')
-        sub.append(node('span', `路由：${route.route}`, 'mono'), node('span', route.host, 'mono'))
-        info.append(top, sub)
-
-        const markBtn = action('标记为 sub2api', 'link', () => doLink(route.route, 'sub2api'), 'secondary')
-        markBtn.disabled = changing.has('link:' + route.route)
-        row.append(info, markBtn)
-        list.append(row)
-      }
-      sec2.append(list)
-    }
-    body.append(sec2)
+    return wrap
   }
 
   async function loadState(activate = false) {
@@ -974,7 +1411,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       if (closed) return
       loading = false
       loadError = parseError(err)
-      renderAll()
+      renderAll(true)
     }
   }
 
@@ -986,7 +1423,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     else refreshingAll = true
     actionError = ''
     cardNote = null
-    renderAll()
+    renderAll(true)
     // One slow platform must not hold back the readings that already arrived.
     const progress = id ? 0 : setInterval(() => loadState(), 1500)
     try {
@@ -1005,7 +1442,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       clearInterval(progress)
       if (id) refreshing.delete(id)
       else refreshingAll = false
-      renderAll()
+      renderAll(true)
     }
   }
 
@@ -1014,7 +1451,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     if (closed || changing.has(id)) return null
     changing.add(id)
     actionError = ''
-    renderAll()
+    renderAll(true)
     let result = null
     try {
       result = await call(request)
@@ -1023,7 +1460,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     }
     await loadState()
     changing.delete(id)
-    renderAll()
+    renderAll(true)
     return result
   }
 
@@ -1295,7 +1732,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   }
 
   // Kick off initial state fetch (activates 5-min poller on Host)
-  renderAll()
+  renderAll(true)
   loadState(true)
 
   return {
