@@ -9,7 +9,7 @@ export function node(tag,text,cls){
 const paths={
   down:'m6 9 6 6 6-6',right:'m9 6 6 6-6 6',back:'m15 6-6 6 6 6',check:'m5 12.5 4.5 4.5L19 7.5',close:'M6 6l12 12M18 6 6 18',
   plus:'M12 5v14M5 12h14',minus:'M6 12h12',search:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-4-4',more:'M5 12h.01M12 12h.01M19 12h.01',
-  refresh:'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6',route:'M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.500 10.500l5.600-1.900ZM19 16v4M17 18h4',
+  refresh:'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6',route:'M4 12h4c2.5 0 3.5-6 6.5-6H20m0 0-2.5-2.5M20 6l-2.5 2.5M8 12c2.5 0 3.5 6 6.5 6H20m0 0-2.5-2.5M20 18l-2.5 2.5',
   models:'M12 3 4 7.5v9L12 21l8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
   grip:'M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01',sliders:'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5',
   standby:'M7 5v7a3 3 0 0 0 3 3h8M15 12l3 3-3 3',
@@ -105,11 +105,11 @@ export function closePopup(restore=false){
   if(restore)last.trigger.focus({preventScroll:true})
   return true
 }
-// A popover inside the trigger's own dialog stays above it and remains operable.
+// A popover inside the trigger's own dialog (or an embedded panel marked data-popup-host) stays above it and remains operable.
 function showPopup(trigger,popup,{align='start',match=false}={}){
   closePopup()
   popup.popover='manual'
-  ;(trigger.closest('dialog,[popover]')||document.body).append(popup)
+  ;(trigger.closest('dialog,[popover],[data-popup-host]')||document.body).append(popup)
   popup.showPopover()
   const r=trigger.getBoundingClientRect(),gap=5,edge=8
   if(match)popup.style.minWidth=r.width+'px'

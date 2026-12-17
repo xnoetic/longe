@@ -269,7 +269,7 @@ public sealed partial class AgentDesk
                 p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
                 source="group",provider="group",providerLabel="智能路由",modelName=bundle.Group.Name,modelId=bundle.Group.Id,
                 description=bundle.Group.Note,reasoningEfforts=bundle.Efforts,
-                defaultReasoningEffort=bundle.Group.Effort,disabled=bundle.Active.All(s=>s.Disabled),
+                defaultReasoningEffort=bundle.Group.Effort,disabled=bundle.Active.Count>0 && bundle.Active.All(s=>s.Disabled),
                 key=bundle.Active.Any(s=>s.KeyState!="missing") ? "saved" : "missing",
                 sources=bundle.Sources.Select(s=>new {name=s.Descriptor.Name,s.ProviderLabel,s.Profile.Destination})
             };
@@ -280,7 +280,7 @@ public sealed partial class AgentDesk
                 source="provider",provider=rm.Route,providerLabel=rm.ProviderLabel,modelName=rm.Descriptor.Name,
                 modelId=rm.ModelId,description=rm.Descriptor.Description,
                 reasoningEfforts=rm.Descriptor.ReasoningEfforts,defaultReasoningEffort=rm.Descriptor.DefaultReasoningEffort,
-                key=rm.KeyState,disabled=rm.Disabled,hidden=!rm.Visible
+                key=rm.KeyState,disabled=rm.Disabled,suspended=rm.Suspended,hidden=!rm.Visible
             };
         var source=model is PracticeModel ? "practice" : "opencode-go";
         var group=model is PracticeModel ? "本机练习" : "OpenCode Go（计量验收）";

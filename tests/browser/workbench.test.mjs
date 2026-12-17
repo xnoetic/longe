@@ -70,15 +70,31 @@ async function reinstall(page){
   await row(page).getByText('运行中').waitFor()
 }
 const pages=new WeakMap()
-async function enableTutorial(page){
-  const desk=app(page)
-  if(await desk.locator('#tutorial').isVisible())return
-  await page.locator('#openSettings').click()
-  const sw=page.locator('#showTutorial')
-  if(!await sw.isChecked())await sw.check()
-  await page.locator('#preferenceStatus').filter({hasText:'已显示教程'}).waitFor()
-  await page.keyboard.press('Escape')
-  await desk.locator('#tutorial').waitFor()
+async function openEmbeddedLesson(page){
+  if(!await page.locator('#settingsPage').isVisible()){
+    await page.locator('#openSettings').click()
+    await page.locator('#settingsPage').waitFor()
+  }
+  const mobileNav=page.locator('#settingsPage .spMobileNavBtn')
+  if(await mobileNav.isVisible() && await page.locator('#settingsTab-help').isHidden()){
+    await mobileNav.click()
+  }
+  await page.locator('#settingsTab-help').click()
+  await page.locator('#helpReader.embeddedHelp').waitFor()
+  if(await page.locator('#coverDetails').isVisible()){
+    await page.locator('#coverDetails').click()
+  }
+  await page.locator('#helpChapters').getByRole('button',{name:'会议室练习'}).click()
+  await page.locator('#guideLesson').waitFor()
+}
+async function startPracticeFromSettings(page,continueLast=false){
+  await openEmbeddedLesson(page)
+  const target=continueLast
+    ? page.locator('#helpPracticeSessions .helpPracticeRow').first()
+    : page.locator('#startWorkbenchPractice')
+  await target.waitFor()
+  await target.click()
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 }
 async function setTheme(page,toDark){
   await page.locator('#arrange').click()
@@ -131,11 +147,9 @@ async function openApp(page){
 }
 async function practice(desk,continueLast=false,exercise=false){
   const hostPage=pages.get(desk)
-  if(hostPage)await enableTutorial(hostPage)
   if(continueLast||exercise){
-    await desk.locator('#tutorial').click()
-    await desk.locator(continueLast?'#sessions button':'#sample').first().click()
-    await desk.locator('#switcher').waitFor({state:'hidden'})
+    assert.ok(hostPage,'Expected host page for embedded Settings tutorial launcher')
+    await startPracticeFromSettings(hostPage,continueLast)
   }else{
     await desk.locator('body').evaluate(()=>{void window.choose(null,{tutorial:true})})
   }
@@ -705,8 +719,9 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.doesNotMatch(await desk.locator('body').innerText(),/会议室|离线练习|练习项目/)
   assert.equal(await desk.locator('#label').innerText(),'选择模型')
   assert.equal(await desk.locator('#mode').innerText(),'默认权限')
-  // D-40. Tutorial is hidden by default on fresh profiles.
-  assert.equal(await desk.locator('#tutorial').isVisible(),false)
+  // D-67. Tutorial button never appears in the main/workbench top-right header.
+  assert.equal(await desk.locator('#tutorial').count(),0)
+  assert.equal(await page.locator('#workbar #openHelp, #workbar #tutorial').count(),0)
   const input=desk.locator('#input'),owner=dialog(page)
   const submits=[]
   page.on('request',r=>{
@@ -780,59 +795,51 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.equal((await page.locator('#rail').innerText()).includes(temp),false)
   await checkGeometry(page,1024,768)
   await shot(page,'projects-1024')
-  await enableTutorial(page)
-  await desk.locator('#tutorial').click()
-  await desk.locator('#switcher').getByText(/会议室/).waitFor()
-  await desk.locator('#sample').click()
+  // D-67. Help & Tutorial embeds directly inside Settings (no top-right #tutorial button, no #showTutorial switch).
+  await startPracticeFromSettings(page,false)
   await desk.locator('#backToWork').waitFor()
   await desk.locator('#model:enabled').waitFor()
   await input.fill('练习专用草稿')
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   assert.doesNotMatch(await page.locator('#rail').innerText(),/练习专用草稿/)
-  await page.locator('#openSettings').click()
-  await page.locator('#showTutorial').uncheck()
-  await page.locator('#preferenceStatus').filter({hasText:'已隐藏'}).waitFor()
+  await desk.locator('#backToWork').click()
   await desk.locator('#backToWork').waitFor({state:'hidden'})
-  assert.equal(await desk.locator('#tutorial').isVisible(),false)
-  await shot(page,'preferences')
-  await page.keyboard.press('Escape')
+  assert.equal(await desk.locator('#tutorial').count(),0)
   assert.equal(await input.inputValue(),'另一份独立清单')
   const peer=await launch()
   const other=await openApp(peer)
-  assert.equal(await other.locator('#tutorial').isVisible(),false)
+  assert.equal(await other.locator('#tutorial').count(),0)
   await peer.locator('#openSettings').click()
-  await peer.locator('#showTutorial').check()
-  await desk.locator('#tutorial').waitFor()
-  await peer.locator('#showTutorial').uncheck()
-  await desk.locator('#tutorial').waitFor({state:'hidden'})
+  await peer.locator('#settingsPage').waitFor()
+  assert.equal(await peer.locator('#showTutorial').count(),0)
+  await shot(peer,'preferences')
+  await peer.keyboard.press('Escape')
   await peer.close()
   await page.close()
   down()
   const fresh=await launch()
   const next=await openApp(fresh)
-  assert.equal(await next.locator('#tutorial').isVisible(),false)
+  assert.equal(await next.locator('#tutorial').count(),0)
   assert.equal(await next.locator('#input').inputValue(),'另一份独立清单')
   assert.equal(await fresh.locator('#projects .projectHead').count(),2)
   assert.equal(state()[0].installation.receiptCount,1)
   await fresh.locator('#openSettings').click()
   await fresh.locator('#settingsPage').waitFor()
   await fresh.locator('#settingsTab-help').click()
-  await fresh.locator('#openHelp').click()
-  const reader=fresh.locator('#helpReader')
-  assert.doesNotMatch(await reader.innerText(),/会议室|预订|练习/)
+  const reader=fresh.locator('#helpReader.embeddedHelp')
+  await reader.waitFor()
   await reader.locator('#coverDesign').click()
   await reader.locator('#coverDetails').click()
   await reader.locator('#guideTerms h1').waitFor()
-  assert.equal(await reader.locator('#guideTerms [data-topic=guideLesson]').count(),0)
-  assert.doesNotMatch(await reader.locator('#helpPager').innerText(),/练习/)
-  assert.doesNotMatch(await reader.locator('#helpChapters').innerText(),/会议室/)
+  await reader.locator('#guideTerms [data-topic=guideLesson]').click()
+  await reader.locator('#guideLesson h1').waitFor()
+  await reader.locator('#helpPracticeSessions .helpPracticeRow').first().waitFor()
   await reader.locator('#helpSearch').fill('会议室')
-  await reader.locator('#helpCount').filter({hasText:'没有找到'}).waitFor()
-  assert.equal(await reader.locator('#helpMatches mark').count(),0)
+  await reader.locator('#helpMatches mark').first().waitFor()
   await fresh.keyboard.press('Escape')
   await fresh.keyboard.press('Escape')
+  await fresh.locator('#settingsPage').waitFor({state:'hidden'})
   await reader.waitFor({state:'hidden'})
-  await fresh.keyboard.press('Escape')
   await fresh.locator('#settingsPage').waitFor({state:'hidden'})
   await checkGeometry(fresh,390,844)
   await shot(fresh,'home-390')
@@ -980,11 +987,8 @@ test('S-2 S-4 S-13 S-17 / exercise setup, zero gap, missing decision, lost ackno
   const page=await launch()
   const desk=await openApp(page)
   const owner=dialog(page)
-  // D-40. Clicking 开始练习 automatically sets up the local practice project without modals.
-  await enableTutorial(page)
-  await desk.locator('#tutorial').click()
-  await desk.locator('#sample').click()
-  await desk.locator('#switcher').waitFor({state:'hidden'})
+  // D-40 / D-67. Starting practice from Settings → 帮助与教程 sets up the local practice project without modals.
+  await startPracticeFromSettings(page,false)
   await desk.locator('#backToWork').waitFor()
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   assert.match(await desk.locator('#input').inputValue(),/会议室规则/)
@@ -1076,13 +1080,10 @@ test('S-3 S-5 / competing windows, a changed file, and one byte-exact replacemen
     }
     await route.fallback()
   })
-  await enableTutorial(left)
-  await one.locator('#tutorial').click()
-  await one.locator('#sample').click()
+  await startPracticeFromSettings(left,false)
   try{
     await requested.promise
-    for(const id of ['tutorial','sample'])
-      assert.equal(await one.locator('#'+id).isDisabled(),true)
+    assert.equal(await one.locator('#backToWork').isDisabled(),true)
   }finally{release.resolve()}
   await one.locator('#backToWork').waitFor()
   await one.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
@@ -3632,15 +3633,22 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   }
   assert.match(await view.innerText(),/已显示 2 \/ 2/)
 
-  // D-66. Visibility and admission are separate: disabling moves the row out of the visible list.
+  // D-66. Visibility and admission are separate: disabling moves the row out of the visible list,
+  // toggling another model's visibility preserves its visibility override, and one click re-enables it.
   const first=view.locator('.mcModel',{hasText:'local-model-01'})
   await button(first,'停用模型 local-model-01').click()
   await page.getByRole('menuitem',{name:'停用此模型'}).click()
   await view.getByText('已停用 1',{exact:true}).waitFor()
   assert.equal(await first.getByRole('switch').count(),0)
+  const secondToggle=view.getByRole('switch',{name:'在选择器里显示 local-model-02'})
+  await secondToggle.click()
+  await settled()
+  await secondToggle.click()
+  await settled()
   await button(first,'启用模型 local-model-01').click()
-  await page.getByRole('menuitem',{name:'启用此模型'}).click()
-  await first.getByRole('switch',{name:'在选择器里显示 local-model-01'}).waitFor()
+  const restored=first.getByRole('switch',{name:'在选择器里显示 local-model-01'})
+  await restored.waitFor()
+  assert.equal(await restored.getAttribute('aria-checked'),'true')
 
   // A custom provider, its advanced settings and its retry budget (R-9).
   await button(view,'添加提供方').click()
@@ -4317,11 +4325,18 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   await page.locator('#settingsBack').click()
   await page.locator('#settingsPage').waitFor({state:'hidden'})
 
-  // Open Usage directly in full-screen Settings: clean empty state with Model Providers tab switch.
+  // Open Usage directly in full-screen Settings (D-67 / D-75): the single-screen panel without tabs fills the Settings canvas, with a Model Providers tab switch.
   const usageDlg=page.locator('#settingsPage:not([hidden]) .usageCentre.embedded')
   await usageBtn.click()
   await usageDlg.waitFor()
   await usageDlg.getByText('还没有配置用量账号').waitFor()
+  assert.equal(await usageDlg.locator('[role=tablist]').count(),0,'D-75: usage panel must stay a single screen with no tab bar')
+  assert.equal(await usageDlg.locator('.ucCloseBtn').isVisible(),false,'D-75: Settings owns closing, the panel shows no close button')
+  await page.waitForTimeout(220)
+  const usageBox=await usageDlg.boundingBox()
+  const contentBox=await page.locator('#settingsPage .spContent').boundingBox()
+  assert.ok(usageBox&&contentBox&&usageBox.width>=820&&usageBox.height>=600&&usageBox.y+usageBox.height<=contentBox.y+contentBox.height+1,`usage panel must fill the Settings canvas: ${JSON.stringify({usageBox,contentBox})}`)
+  const panelSize=[Math.round(usageBox.width),Math.round(usageBox.height)]
   await shot(page,'usage-empty')
 
   // Cross-link to Model Providers switches directly to providers tab inside Settings.
@@ -4337,18 +4352,28 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   const vaultMissing=await usageDlg.locator('.ucNotice').isVisible()
   if(!vaultMissing){
     const createdNames=[]
+    const cardMenu=async label=>{
+      const card=usageDlg.locator('.ucCard',{hasText:label})
+      await card.locator('[data-act=menu]').click()
+      const menu=usageDlg.locator('.uiMenu:popover-open')
+      await menu.waitFor()
+      return menu
+    }
     t.after(async()=>{
       // Best-effort safety net if assertions fail before cleanup step.
       if(!createdNames.length||page.isClosed())return
       try{
         if(!await usageDlg.isVisible()&&await usageBtn.isVisible())await usageBtn.click()
-        await usageDlg.getByRole('tab',{name:/账号/}).click()
         for(const _ of createdNames){
-          const del=usageDlg.locator('.ucAcctRow button',{hasText:'删除'}).first()
-          if(await del.isVisible()){
-            await del.click()
-            await button(sheet(page),'删除账号').click()
-            await sheet(page).waitFor({state:'hidden'})
+          const more=usageDlg.locator('.ucCard [data-act=menu]').first()
+          if(await more.isVisible()){
+            await more.click()
+            const del=usageDlg.locator('.uiMenu:popover-open').getByRole('menuitem',{name:/删除账号/})
+            if(await del.isVisible()){
+              await del.click()
+              await button(sheet(page),'删除账号').click()
+              await sheet(page).waitFor({state:'hidden'})
+            }
           }
         }
       }catch{}
@@ -4366,12 +4391,10 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     createdNames.push('研发主网关')
 
     await usageDlg.locator('.ucExhausted').waitFor()
-    await usageDlg.getByText('Team Pro').waitFor()
-    await usageDlg.getByText('4.2 USD').waitFor()
     await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).getByText('额度耗尽').waitFor()
     assert.ok(usageHits.some(h=>h.url.startsWith('/v1/usage')&&h.auth==='Bearer sk-sub2api-ok'))
 
-    // 2. Add second account with invalid key to verify auth-failure card + critical alert sorting.
+    // 2. Add second account with invalid key to verify auth-failure card + inline recovery action.
     await button(usageDlg,'添加账号').first().click()
     await sheet(page).waitFor()
     await pick(page,sheet(page),'选择平台','sub2api')
@@ -4383,27 +4406,115 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     createdNames.push('备用网关')
 
     await usageDlg.locator('.ucCard',{hasText:'备用网关'}).getByText('凭据失效').waitFor()
+    await usageDlg.locator('.ucCard',{hasText:'备用网关'}).getByRole('button',{name:'更新凭据'}).waitFor()
 
-    // Overview screenshot (Light 1440x900)
+    // D-75 fixed panel size + single-screen + fixed single-strip card + trailing circular rings + progressive disclosure guarantee.
+    await page.mouse.move(10,10)
+    await page.waitForTimeout(480)
+    const overviewBox=await usageDlg.boundingBox()
+    assert.deepEqual([Math.round(overviewBox.width),Math.round(overviewBox.height)],panelSize,'panel size must not change with its content')
+    const singleScreenFit=await usageDlg.evaluate(d=>{
+      const b=d.querySelector('.ucBody')
+      const cards=[...d.querySelectorAll('.ucCard')]
+      const rects=cards.map(c=>c.getBoundingClientRect())
+      const mainCard=cards[0]
+      const barRect=mainCard.querySelector('.ucPrimaryMeter').getBoundingClientRect()
+      const ringsRect=mainCard.querySelector('.ucRings').getBoundingClientRect()
+      return {
+        tabs:d.querySelectorAll('[role=tablist]').length,
+        defaultToolbar:d.querySelectorAll('.ucToolbar').length,
+        cardCount:cards.length,
+        equalFixedHeight:rects.length===2&&Math.round(rects[0].height)===88&&Math.round(rects[1].height)===88,
+        equalWidth:rects.length===2&&Math.abs(rects[0].width-rects[1].width)<1,
+        singleBarOnMain:mainCard.querySelectorAll('[role=progressbar]').length,
+        ringCountOnMain:mainCard.querySelectorAll('.ucRings .ucRing').length,
+        ringsTrailAfterBar:ringsRect.left>=barRect.right-2&&Math.abs((ringsRect.top+ringsRect.height/2)-(barRect.top+barRect.height/2))<12,
+        restSubHidden:getComputedStyle(mainCard.querySelector('.ucWinSub')).opacity==='0',
+        restToolsHidden:getComputedStyle(mainCard.querySelector('.ucCardHoverTools')).opacity==='0',
+        fitsOneScreen:b.scrollHeight<=b.clientHeight+2
+      }
+    })
+    assert.deepEqual(singleScreenFit,{
+      tabs:0,
+      defaultToolbar:0,
+      cardCount:2,
+      equalFixedHeight:true,
+      equalWidth:true,
+      singleBarOnMain:1,
+      ringCountOnMain:4,
+      ringsTrailAfterBar:true,
+      restSubHidden:true,
+      restToolsHidden:true,
+      fitsOneScreen:true
+    })
+
+    // Overview screenshot (Light 1440x900: calm resting state with non-essential details tucked away)
     await shot(page,'usage-overview')
 
-    // Verify search & platform filter work.
+    // Hover card -> reveals secondary reset countdown & card action tools smoothly in place ("鼠标悬停展示非关键信息").
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).hover()
+    await page.waitForTimeout(220)
+    const hoverReveal=await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).evaluate(c=>({
+      subShown:Number(getComputedStyle(c.querySelector('.ucWinSub')).opacity)>0.9,
+      toolsShown:Number(getComputedStyle(c.querySelector('.ucCardHoverTools')).opacity)>0.9
+    }))
+    assert.deepEqual(hoverReveal,{subShown:true,toolsShown:true})
+    await shot(page,'usage-hover')
+
+    // Click card -> pops open full quota detail popover ("查看详情点击一下弹出来完整的额度"); Escape closes detail without closing Settings.
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).locator('.ucCardTrigger').click()
+    const detailPop=usageDlg.locator('.ucDetail:popover-open')
+    await detailPop.waitFor()
+    await detailPop.getByText('Team Pro').waitFor()
+    await detailPop.getByText('4.2 USD').waitFor()
+    assert.equal(await detailPop.locator('.ucDetailWin').count(),4)
+    await page.waitForTimeout(460)
+    await shot(page,'usage-detail')
+    await page.keyboard.press('Escape')
+    await detailPop.waitFor({state:'hidden'})
+    assert.equal(await usageDlg.isVisible(),true,'Esc on detail popover must leave Settings and the usage panel open')
+    assert.equal(await usageDlg.evaluate(d=>d.querySelector('.ucCard .ucCardTrigger')===document.activeElement),true)
+
+    // Exhausted ribbon locates card and opens its full quota detail popover.
+    await usageDlg.locator('.ucExhaustedLead').first().click()
+    await detailPop.waitFor()
+    await usageDlg.locator('.ucCard.flash').waitFor()
+    await detailPop.getByRole('button',{name:'关闭额度详情'}).click()
+    await detailPop.waitFor({state:'hidden'})
+    // Clicking elsewhere in Settings (outside the panel) folds the detail popover but keeps Settings open.
+    await usageDlg.locator('.ucCard',{hasText:'研发主网关'}).locator('.ucCardTrigger').click()
+    await detailPop.waitFor()
+    const navBox=await page.locator('#settingsPage .spSidebar').boundingBox()
+    await page.mouse.click(navBox.x+navBox.width/2,navBox.y+navBox.height-12)
+    await detailPop.waitFor({state:'hidden'})
+    assert.equal(await usageDlg.isVisible(),true)
+
+    // On-demand search & platform filter works cleanly and tucks back away.
+    const filterToggle=usageDlg.locator('[data-act=filter]')
+    await filterToggle.click()
+    await usageDlg.locator('.ucToolbar').waitFor()
     await usageDlg.getByRole('searchbox').fill('备用')
     assert.equal(await usageDlg.locator('.ucCard').count(),1)
     await usageDlg.getByRole('searchbox').fill('没有这个账号')
     await button(usageDlg,'清除筛选').click()
     assert.deepEqual(await usageDlg.evaluate(d=>['.ucToolbar','.ucExhausted','.ucCard'].map(q=>d.querySelectorAll(q).length)),[1,1,2])
 
-    // Reading one account again keeps the list where it was and the keyboard on the same button.
-    await checkGeometry(page,702,587)
+    // Reading one account again keeps the list where it was and the keyboard on the same button, without expanding card height.
+    await page.setViewportSize({width:620,height:300})
     const spare=usageDlg.locator('.ucCard',{hasText:'备用网关'}),again=spare.locator('[data-act=refresh]')
     await again.scrollIntoViewIfNeeded()
-    const scrollHost=page.locator('#settingsPage .spMain')
+    const scrollHost=usageDlg.locator('.ucBody')
     const scrolled=await scrollHost.evaluate(b=>b.scrollTop)
     assert.ok(scrolled>0)
     await again.click()
     await spare.getByText('15 秒内只查询一次').waitFor()
+    assert.equal(await spare.evaluate(c=>Math.round(c.getBoundingClientRect().height)),88)
     assert.equal(await scrollHost.evaluate(b=>b.scrollTop),scrolled)
+    assert.equal(await again.evaluate(b=>b===document.activeElement),true)
+    // The cooldown notice is brief: the card's own reason returns in the same strip and the keyboard stays put.
+    await spare.getByText('15 秒内只查询一次').waitFor({state:'detached',timeout:10000})
+    await spare.getByText('凭据已失效').waitFor()
+    assert.equal(await spare.evaluate(c=>Math.round(c.getBoundingClientRect().height)),88)
     assert.equal(await again.evaluate(b=>b===document.activeElement),true)
     // Typing survives the progress redraws of a full refresh.
     const search=usageDlg.getByRole('searchbox')
@@ -4412,33 +4523,28 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await search.focus()
     await page.waitForFunction(()=>!document.querySelector('.ucSpinning'))
     assert.deepEqual(await search.evaluate(e=>[e.value,e===document.activeElement]),['Dev',true])
-    await search.fill('')
+    await filterToggle.click()
+    assert.equal(await usageDlg.locator('.ucToolbar').count(),0)
     await checkGeometry(page,1440,900)
 
-    // Alerts tab: critical alerts appear before warnings; "查看账号" jumps back to overview.
-    await usageDlg.getByRole('tab',{name:/提醒/}).click()
-    await usageDlg.locator('.ucAlertCard.sev-critical').first().waitFor()
-    await shot(page,'usage-alerts')
-    await usageDlg.locator('.ucAlertCard').first().getByRole('button',{name:'查看账号'}).click()
-    await usageDlg.locator('.ucCard.flash').waitFor()
+    // Card management menu screenshot + refused change banner outlives reload.
+    const menuPreview=await cardMenu('研发主网关')
+    await page.waitForTimeout(180)
+    await shot(page,'usage-menu')
+    await page.keyboard.press('Escape')
+    await menuPreview.waitFor({state:'hidden'})
 
-    // Accounts tab + edit sheet screenshot + metadata-only edit preserves cached reading.
-    await usageDlg.getByRole('tab',{name:/账号/}).click()
-    await usageDlg.locator('.ucAcctRow').first().waitFor()
-    await shot(page,'usage-accounts')
-
-    // A refused change says so, and the message outlives the reload that follows it.
     const refuse=(status,code)=>page.route('**/api/usage',route=>/"operation":"save"/.test(route.request().postData())
       ?route.fulfill({status,contentType:'application/json',body:JSON.stringify({code,message:code})}):route.continue())
     await refuse(409,'conflict')
-    const spareRow=usageDlg.locator('.ucAcctRow',{hasText:'备用网关'})
-    await spareRow.getByRole('button',{name:'暂停'}).click()
+    const spareMenu=await cardMenu('备用网关')
+    await spareMenu.getByRole('menuitem',{name:'暂停查询'}).click()
     await usageDlg.locator('.ucProblem').getByText('账号刚刚在别处改过').waitFor()
-    await spareRow.locator('[data-act=toggle]:enabled').waitFor()
+    await usageDlg.locator('.ucCard',{hasText:'备用网关'}).locator('[data-act=menu]:enabled').waitFor()
     assert.equal(await usageDlg.locator('.ucProblem').count(),1)
     await button(usageDlg,'关闭提示').click()
-    // A failed save empties the credential field. Saving again must not quietly keep the old credential.
-    await spareRow.getByRole('button',{name:'编辑'}).click()
+    // Inline recovery button opens edit sheet; a failed save empties the credential field and requires re-typing.
+    await usageDlg.locator('.ucCard',{hasText:'备用网关'}).getByRole('button',{name:'更新凭据'}).click()
     await sheet(page).getByLabel('API Key').fill('sk-sub2api-new')
     await button(sheet(page),'保存更改').click()
     await sheet(page).getByText('凭据输入框已清空').waitFor()
@@ -4450,7 +4556,8 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await button(sheet(page),'保存更改').click()
     await sheet(page).waitFor({state:'hidden'})
 
-    await usageDlg.locator('.ucAcctRow',{hasText:'研发主网关'}).getByRole('button',{name:'编辑'}).click()
+    const mainMenu=await cardMenu('研发主网关')
+    await mainMenu.getByRole('menuitem',{name:'编辑账号…'}).click()
     await sheet(page).waitFor()
     await shot(page,'usage-edit')
     // Verify edit modal fits 702x587 compact desktop with pinned footer buttons fully visible.
@@ -4462,9 +4569,14 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await sheet(page).getByLabel('账号别名').fill('研发主网关 · 杭州')
     await button(sheet(page),'保存更改').click()
     await sheet(page).waitFor({state:'hidden'})
-    await usageDlg.getByRole('tab',{name:/总览/}).click()
-    // Cached reading must survive metadata-only rename.
-    await usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'}).getByText('4.2 USD').waitFor()
+    // Cached reading must survive metadata-only rename (primary strip + clicking trailing ring opens full detail popover).
+    const renamedCard=usageDlg.locator('.ucCard',{hasText:'研发主网关 · 杭州'})
+    await renamedCard.getByText('5h 频控').waitFor()
+    await renamedCard.locator('.ucRing').first().click()
+    await detailPop.getByText('4.2 USD').waitFor()
+    await page.keyboard.press('Escape')
+    await detailPop.waitFor({state:'hidden'})
+    await page.evaluate(()=>document.activeElement?.blur?.())
 
     // Dark mode screenshot (月夜青墨) via Settings 外观与布局 tab!
     await page.locator('#settingsTab-appearance').click()
@@ -4508,7 +4620,81 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await page.locator('#settingsPage').waitFor({state:'hidden'})
     assert.equal(await page.evaluate(()=>document.activeElement?.id),'openUsage')
 
-    // Explicit sub2api linking from Model Providers (S-64): add custom loopback route with key, link, fetch, unlink & clean up!
+    // Many-cards overflow test (D-75): the panel keeps its size while overflowing cards automatically show vertical wheel scroll.
+    await page.route('**/api/usage',async route=>{
+      if(!/"operation":"state"/.test(route.request().postData()||''))return route.continue()
+      const resp=await route.fetch()
+      const snap=await resp.json()
+      const extras=[
+        ['codex','Codex 主力','Pro',76,[['5h 频控',76],['每周额度',88]]],
+        ['claude','Claude 研发','Max 5x',42,[['5h 窗口',42],['7d 总额',69],['Sonnet',81]]],
+        ['deepseek','DeepSeek 推理','',85,[['API 池',85]],[['可用余额',64.8,'CNY']]],
+        ['kimi','Kimi Code','',18,[['月度配额',18],['并发窗口',90]]],
+        ['bigmodel','智谱清言','GLM Coding',63,[['编码包',63],['通用包',91]]],
+        ['zai','z.ai 国际','Team',54,[['月度额度',54]]],
+        ['opencode-go','OpenCode Go','Plus',31,[['快速请求',31],['慢速池',95]]],
+        ['antigravity','Antigravity','Ultra',92,[['AI Credits',92],['Flash 池',98]]]
+      ].map(([provider,name,plan,pct,wins,bals],idx)=>({
+        account:{
+          id:`syn-${idx}`,
+          name,
+          provider,
+          enabled:true,
+          alerts:{warningPercent:20,criticalPercent:5,balanceWarning:5}
+        },
+        status:'ok',
+        updatedAt:snap.now,
+        stale:false,
+        reading:{
+          plan:plan||null,
+          windows:wins.map(([label,rem],wi)=>({id:`w-${wi}`,label,remainingPercent:rem,used:100-rem,limit:100,unit:'%'})),
+          balances:(bals||[]).map(([label,remaining,currency])=>({label,remaining,currency}))
+        }
+      }))
+      snap.accounts=[...(snap.accounts||[]),...extras]
+      await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(snap)})
+    })
+    // A shorter window: ten cards fit the Settings canvas at 900px.
+    await page.setViewportSize({width:1440,height:520})
+    await usageBtn.click()
+    await usageDlg.waitFor()
+    await usageDlg.locator('.ucCard',{hasText:'Antigravity'}).waitFor()
+    await page.waitForTimeout(480)
+    const overflowMetrics=await usageDlg.evaluate(d=>{
+      const r=d.getBoundingClientRect()
+      const b=d.querySelector('.ucBody')
+      const healthyCard=[...d.querySelectorAll('.ucCard')].find(c=>c.textContent.includes('Antigravity'))
+      return {
+        width:Math.round(r.width),
+        height:Math.round(r.height),
+        cards:d.querySelectorAll('.ucCard').length,
+        healthyHasNoStatusPill:healthyCard?.querySelectorAll('.ucStatus').length===0,
+        overflows:b.scrollHeight>b.clientHeight+80
+      }
+    })
+    assert.deepEqual({...overflowMetrics,width:undefined,height:undefined},{width:undefined,height:undefined,cards:10,healthyHasNoStatusPill:true,overflows:true})
+    const dlgCenter=await usageDlg.boundingBox()
+    await page.mouse.move(dlgCenter.x+dlgCenter.width/2,dlgCenter.y+dlgCenter.height*0.65)
+    await page.mouse.wheel(0,170)
+    await page.mouse.move(10,10)
+    await page.waitForFunction(()=>{
+      const b=document.querySelector('#settingsPage .usageCentre.embedded .ucBody')
+      return b&&b.scrollTop>=120
+    })
+    await page.waitForTimeout(180)
+    const afterWheel=await usageDlg.evaluate(d=>{
+      const r=d.getBoundingClientRect()
+      const h=d.querySelector('header').getBoundingClientRect()
+      return {width:Math.round(r.width),height:Math.round(r.height),headerPinned:Math.abs(h.top-r.top)<=2}
+    })
+    assert.deepEqual(afterWheel,{width:overflowMetrics.width,height:overflowMetrics.height,headerPinned:true})
+    await shot(page,'usage-scroll')
+    await page.keyboard.press('Escape')
+    await usageDlg.waitFor({state:'hidden'})
+    await page.setViewportSize({width:1440,height:900})
+    await page.unroute('**/api/usage')
+
+    // Explicit sub2api linking from Model Providers on the single screen (S-64): add custom loopback route, link inline, fetch, unlink & clean up!
     await desk.locator('#model').click()
     await button(models(page),'添加模型提供方').or(button(models(page),'管理模型提供方')).click()
     const mc=centre(page)
@@ -4521,26 +4707,32 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await mc.getByRole('heading',{name:'自建回环网关'}).waitFor()
     await page.locator('#settingsTab-usage').click()
     await usageDlg.waitFor()
-    await usageDlg.getByRole('tab',{name:/账号/}).click()
-    const routeRow=usageDlg.locator('.ucAcctRow',{hasText:'自建回环网关'})
+    const routeRow=usageDlg.locator('.ucRouteRow',{hasText:'自建回环网关'})
     await routeRow.waitFor()
+    await page.waitForTimeout(480)
+    await shot(page,'usage-routes')
     await button(routeRow,'标记为 sub2api').click()
-    await usageDlg.getByRole('tab',{name:/总览/}).click()
-    await usageDlg.locator('.ucCard',{hasText:'自建回环网关'}).getByText('28.5 USD').waitFor()
+    const linkedCard=usageDlg.locator('.ucCard',{hasText:'自建回环网关'})
+    await linkedCard.getByText('剩余 82%').waitFor()
+    assert.equal(await linkedCard.locator('.ucRings .ucRing').count(),2)
+    await linkedCard.locator('.ucCardTrigger').click()
+    await detailPop.getByText('28.5 USD').waitFor()
+    await page.keyboard.press('Escape')
+    await detailPop.waitFor({state:'hidden'})
 
-    // Unlink route and remove both manual accounts (cleaning macOS Keychain items cleanly!).
-    await usageDlg.getByRole('tab',{name:/账号/}).click()
-    await usageDlg.locator('.ucAcctRow',{hasText:'自建回环网关'}).getByRole('button',{name:'取消标记'}).click()
+    // Unlink route and remove both manual accounts via card menu (cleaning macOS Keychain items cleanly!).
+    const linkedMenu=await cardMenu('自建回环网关')
+    await linkedMenu.getByRole('menuitem',{name:'取消标记…'}).click()
     await button(sheet(page),'取消标记').click()
     await sheet(page).waitFor({state:'hidden'})
 
     for(const label of ['研发主网关 · 杭州','备用网关']){
-      await usageDlg.locator('.ucAcctRow',{hasText:label}).getByRole('button',{name:'删除'}).click()
+      const m=await cardMenu(label)
+      await m.getByRole('menuitem',{name:'删除账号…'}).click()
       await button(sheet(page),'删除账号').click()
       await sheet(page).waitFor({state:'hidden'})
     }
     createdNames.length=0
-    await usageDlg.getByRole('tab',{name:/总览/}).click()
     await usageDlg.getByText('还没有配置用量账号').waitFor()
 
     // Remove the temporary loopback Model Provider so its Keychain entry is cleared too.
@@ -4576,8 +4768,43 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   const desk=await openApp(page)
   await checkGeometry(page,1280,800)
 
-  // Left-rail 24 solar term name (#almanac) is visible by default.
+  // Left-rail 24 solar term name (#almanac) is visible by default; top-right never shows tutorial button.
   await page.locator('#almanac').waitFor({state:'visible'})
+  assert.equal(await desk.locator('#tutorial').count(),0)
+  assert.equal(await page.locator('#workbar #openHelp, #workbar #tutorial').count(),0)
+  assert.equal(await page.locator('#health').count(),0)
+
+  // D-67. Every bottom-left rail icon button shows a floating hover tooltip that escapes #rail overflow.
+  const railTip=page.locator('#railTooltip')
+  for(const [id,expected] of [['openUsage','用量与额度'],['runtime','运行状态'],['openSettings','设置']]){
+    const btn=page.locator('#'+id)
+    await btn.hover()
+    await railTip.waitFor({state:'visible'})
+    const tipInfo=await page.evaluate(btnId=>{
+      const tip=document.getElementById('railTooltip'),b=document.getElementById(btnId)
+      const r=tip.getBoundingClientRect()
+      return {
+        text:tip.textContent,
+        described:b.getAttribute('aria-describedby'),
+        inViewport:r.left>=4&&r.right<=window.innerWidth-4&&r.top>=4&&r.bottom<=window.innerHeight-4
+      }
+    },id)
+    assert.ok(tipInfo.text.includes(expected),`${id} tooltip expected ${expected}, got ${tipInfo.text}`)
+    assert.equal(tipInfo.described,'railTooltip')
+    assert.equal(tipInfo.inViewport,true,`Tooltip clipped for ${id}`)
+  }
+  await page.mouse.move(640,400)
+  await railTip.waitFor({state:'hidden'})
+
+  // D-67. Clicking bottom-left #runtime opens a modal without replacing the workbench; backdrop click dismisses it.
+  await page.locator('#runtime').click()
+  const rtDialog=page.locator('#runtimeDialog')
+  await rtDialog.waitFor()
+  assert.equal(await desk.locator('#input').isVisible(),true)
+  await shot(page,'runtime-modal-light')
+  await page.mouse.click(8,8)
+  await rtDialog.waitFor({state:'hidden'})
+  assert.equal(await page.evaluate(()=>document.activeElement?.id),'runtime')
 
   // Open via global shortcut Cmd+, / Ctrl+, and keep live workbench draft untouched.
   const input=desk.locator('#input')
@@ -4659,10 +4886,21 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   await page.keyboard.press('Escape')
   await page.locator('#modal').waitFor({state:'hidden'})
 
-  // About & Runtime tab shows live version and Host services.
+  // Embedded Help & Tutorial lives directly inside Settings (no secondary modal, all chapters visible).
+  await sp.locator('#settingsTab-help').click()
+  await sp.locator('#helpReader.embeddedHelp').waitFor()
+  assert.equal(await sp.locator('#openHelp').count(),0)
+  await shot(page,'settings-help-cover')
+  await sp.locator('#coverDetails').click()
+  await sp.locator('#helpChapters').getByRole('button',{name:'会议室练习'}).click()
+  await sp.locator('#startWorkbenchPractice').waitFor()
+  await shot(page,'settings-help-lesson')
+
+  // About & Runtime tab shows live version and Host services (no separate main-page #health button).
   await sp.locator('#settingsTab-about').click()
   await sp.getByText('Longe Host').first().waitFor()
   await sp.getByRole('heading',{name:'宿主服务'}).waitFor()
+  assert.equal(await sp.getByRole('button',{name:'在主界面查看'}).count(),0)
   await shot(page,'settings-about')
 
   // Narrow viewport collapses Settings sidebar cleanly.

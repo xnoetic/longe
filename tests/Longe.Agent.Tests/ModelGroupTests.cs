@@ -379,15 +379,64 @@ public sealed class ModelGroupTests
         Assert.Contains("来自乙",done.GetRawText());
         Assert.Single(one.Seen);
         Assert.Single(two.Seen);
+        // D-66: subsequent tasks still prefer enabled sources over disabled ones.
+        t.Send("第二次仍用未停用来源");
+        var secondTask=await t.Wait();
+        Assert.Contains("来自乙",secondTask.GetRawText());
+        Assert.Single(one.Seen);
+        Assert.Equal(2,two.Seen.Count);
         t.Call("provider",new {action="disable",route="two",model="m",enabled=false},true);
-        // The group already chosen by this session keeps its source; another session cannot select it now.
+        // If every active source is later disabled, the already-bound session keeps its last source; another session cannot select it now.
         t.Send("已有路由继续");
         var resumed=await t.Wait();
-        Assert.Contains("来自甲",resumed.GetRawText());
-        Assert.Equal(2,one.Seen.Count);
-        Assert.Single(two.Seen);
+        Assert.Contains("来自乙",resumed.GetRawText());
+        Assert.Single(one.Seen);
+        Assert.Equal(3,two.Seen.Count);
         Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>t.Call("route",new {session=other,expected,
             model="group:g1",references=Array.Empty<long>(),external=true},true)).Code);
+    }
+
+    [Fact]
+    public async Task FailoverNeverRoutesToDisabledSource()
+    {
+        await using var one=new Endpoint("来自甲") {Status=401};
+        await using var two=new Endpoint("来自乙");
+        await using var t=await Desk(one,two);
+        t.Call("provider",new {action="disable",route="two",model="m",enabled=false},true);
+        t.Route("group:g1",[],true);
+        t.Send("拒答不换到已停用来源");
+        var done=await t.Wait();
+        Assert.DoesNotContain("来自乙",done.GetRawText());
+        Assert.Single(one.Seen);
+        Assert.Empty(two.Seen);
+    }
+
+    [Fact]
+    public async Task VisibilityUpdatesPreserveDisabledModelOverridesAndEmptyGroupIsNotMarkedDisabled()
+    {
+        await using var one=new Endpoint("甲");
+        await using var two=new Endpoint("乙");
+        await using var t=await Desk(one,two);
+        t.Call("provider",new {action="save",route="one",profile=new {kind="openai-compatible",baseURL=one.Base+"v1",
+            models=new object[]{new {id="a"},new {id="b"},new {id="c",defaultEnabled=false}}}},true);
+        t.Call("provider",new {action="visibility",route="one",models=new[]{"a","b","c"}},true);
+        t.Call("provider",new {action="disable",route="one",model="b",enabled=false},true);
+        t.Call("provider",new {action="disable",route="one",model="c",enabled=false},true);
+        // Hide only the active model "a"; disabled models "b" (default visible) and "c" (explicit visible override) keep their visibility.
+        t.Call("provider",new {action="visibility",route="one",models=Array.Empty<string>()},true);
+        t.Call("provider",new {action="enableAll",route="one"},true);
+        var models=t.Call("providers",new {},true).GetProperty("providers").EnumerateArray()
+            .First(p=>p.GetProperty("route").GetString()=="one").GetProperty("models").EnumerateArray()
+            .ToDictionary(m=>m.GetProperty("model").GetString()!,m=>m.GetProperty("visible").GetBoolean());
+        Assert.False(models["a"]);
+        Assert.True(models["b"]);
+        Assert.True(models["c"]);
+
+        // An empty smart route has no sources, not disabled sources.
+        t.Call("provider",new {action="group",group=new {id="empty",name="空路由",sources=Array.Empty<object>()}},true);
+        var emptyRoute=t.Call("handoff",new {session=t.Id},true).GetProperty("models").EnumerateArray()
+            .Single(m=>m.GetProperty("id").GetString()=="group:empty");
+        Assert.False(emptyRoute.GetProperty("disabled").GetBoolean());
     }
 
     [Fact]
@@ -477,5 +526,24 @@ public sealed class ModelGroupTests
         var provider=t.Call("providers",new {},true).GetProperty("providers").EnumerateArray()
             .First(p=>p.GetProperty("route").GetString()=="one");
         Assert.True(provider.GetProperty("models")[0].GetProperty("visible").GetBoolean());
+    }
+
+    [Fact]
+    public async Task LegacyRecommendedFieldIsAcceptedWithoutEmittingRecommendations()
+    {
+        await using var endpoint=new Endpoint("ok");
+        await using var t=await Desk(endpoint,endpoint);
+        t.Call("provider",new {action="save",route="legacy",profile=new {kind="openai-compatible",baseURL=endpoint.Base+"v1",
+            models=new object[]{new {id="m1",recommended=true},new {id="m2"}}}},true);
+        var provider=t.Call("providers",new {},true).GetProperty("providers").EnumerateArray()
+            .First(p=>p.GetProperty("route").GetString()=="legacy");
+        var catalogModels=provider.GetProperty("models").EnumerateArray().ToArray();
+        Assert.Equal(["m1","m2"],catalogModels.Select(m=>m.GetProperty("model").GetString()!).ToArray());
+        Assert.All(catalogModels,m=>Assert.False(m.TryGetProperty("recommended",out _)));
+        var handoff=t.Call("handoff",new {session=t.Id},true);
+        var legacyModels=handoff.GetProperty("models").EnumerateArray()
+            .Where(m=>m.GetProperty("provider").GetString()=="legacy").ToArray();
+        Assert.Equal(2,legacyModels.Length);
+        Assert.All(legacyModels,m=>Assert.False(m.TryGetProperty("recommended",out _)));
     }
 }

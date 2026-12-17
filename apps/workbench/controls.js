@@ -294,7 +294,6 @@ function initControls(){
   click('contextRing',toggleContextPanel)
   backdropClose($('organizer'),()=>$('organizer').close())
   backdropClose($('termCard'),()=>$('termCard').close())
-  backdropClose($('switcher'),()=>$('switcher').close())
   document.addEventListener('pointerdown',e=>{
     const panel=$('contextPanel')
     if(panel?.matches(':popover-open')&&!panel.contains(e.target)&&!$('contextRing').contains(e.target))closeContextPanel()

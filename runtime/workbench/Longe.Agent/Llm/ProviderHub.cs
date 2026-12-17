@@ -246,7 +246,16 @@ internal sealed class ProviderHub : IAsyncDisposable
             var sources=group.Sources.Where(s=>!s.Off)
                 .Select(s=>Source(s.Id,string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort ?? "" : effort))
                 .OfType<RouteModel>().ToArray();
-            var first=PickSource(group,sources,last,bytes,effort,out var commit,forNew:chosen.ForNew) ?? throw new DeskError("NO_SOURCE");
+            var first=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:true);
+            // D-66: an already-bound session keeps working if every active source was later disabled, preferring its last source.
+            if (first==null && !chosen.ForNew)
+            {
+                if (last!=null && sources.FirstOrDefault(s=>s.Id==last && BlockOf(s)==null) is { } kept)
+                    first=kept;
+                else
+                    first=PickSource(group,sources,last,bytes,effort,out commit,skipDisabled:false);
+            }
+            if (first==null) throw new DeskError("NO_SOURCE");
             return new GroupTask(this,chosen.Group.ModelId,group,sources,first,effort,commit);
         }
     }
@@ -262,18 +271,18 @@ internal sealed class ProviderHub : IAsyncDisposable
     {
         lock (gate)
         {
-            var picked=PickSource(group,sources,last,bytes,effort,out var commit);
+            var picked=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:true);
             commit?.Invoke();
             return picked;
         }
     }
 
     private RouteModel? PickSource(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,
-        string? effort,out Action? commit,bool forNew=false)
+        string? effort,out Action? commit,bool skipDisabled=false)
     {
         commit=null;
         var memory=memories.TryGetValue(group.Id,out var m) ? m : memories[group.Id]=new();
-        var pick=GroupPicker.Pick(group,Facts(group,sources,bytes,effort,forNew),memory,last);
+        var pick=GroupPicker.Pick(group,Facts(group,sources,bytes,effort,skipDisabled),memory,last);
         if (pick.Index is not { } index) return null;
         var id=group.Sources[index].Id;
         commit=()=>
@@ -288,11 +297,11 @@ internal sealed class ProviderHub : IAsyncDisposable
         return sources.First(s=>s.Id==id);
     }
 
-    private SourceFacts[] Facts(ModelGroup group,IReadOnlyList<RouteModel> sources,int bytes,string? effort=null,bool forNew=false)=>
+    private SourceFacts[] Facts(ModelGroup group,IReadOnlyList<RouteModel> sources,int bytes,string? effort=null,bool skipDisabled=false)=>
         group.Sources.Select(s=>
     {
         if (sources.FirstOrDefault(x=>x.Id==s.Id) is not { } live) return new SourceFacts("unavailable");
-        if (forNew && IsDisabled(live)) return new SourceFacts("disabled");
+        if (skipDisabled && IsDisabled(live)) return new SourceFacts("disabled");
         var known=health.GetValueOrDefault(s.Id);
         var wanted=string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort : effort;
         return new SourceFacts(BlockOf(live),known?.Until,known?.Running ?? 0,known?.Failures ?? 0,
@@ -328,6 +337,12 @@ internal sealed class ProviderHub : IAsyncDisposable
     {
         lock (gate)
             return settings.Profiles.TryGetValue(model.Route,out var live) && live.DisabledModels.Contains(model.ModelId);
+    }
+
+    internal bool IsSuspended(RouteModel model)
+    {
+        lock (gate)
+            return settings.Profiles.TryGetValue(model.Route,out var live) && live.Suspended;
     }
 
     internal bool IsVisible(RouteModel model)
@@ -405,7 +420,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     {
         var bundle=Bundle(group);
         var active=InForce(group);
-        var pick=GroupPicker.Pick(active,Facts(active,bundle.Sources,0,forNew:true),
+        var pick=GroupPicker.Pick(active,Facts(active,bundle.Sources,0,skipDisabled:true),
             memories.GetValueOrDefault(active.Id) ?? new GroupMemory(),null);
         return new
         {
@@ -483,6 +498,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                         maxRetries=p.MaxRetries,template=p.Template,suspended=p.Suspended,
                         hasCustomModels=p.Models!=null,
                         hasCatalogDefault=tmpl is {Models.Count:>0} || ModelCatalog.CatalogFor(p.Kind) is {Count:>0},
+                        disableOverrideCount=p.DisabledModels.Count,
+                        visibilityOverrideCount=p.ModelVisibility.Count,
                         key=keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
                         profile=settings.Providers[p.Route]?.DeepClone(),
                         discovery=discovered.TryGetValue(p.Route,out var d) ? new {state=d.State,models=d.Models,issue=d.Issue} : null,
@@ -595,14 +612,22 @@ internal sealed class ProviderHub : IAsyncDisposable
                     }
                     case "visibility":
                     {
-                        // D-66: persist only overrides that differ from each entry's catalog default.
-                        var catalog=ModelCatalog.CatalogFor(Known(route));
+                        // D-66: persist only overrides that differ from each entry's catalog default;
+                        // disabled models have no visibility switch and keep their prior overrides untouched.
+                        var profile=Known(route);
+                        var catalog=ModelCatalog.CatalogFor(profile);
                         var wanted=(request.Models ?? throw new DeskError("BAD_INPUT")).ToHashSet(StringComparer.Ordinal);
                         if (wanted.Except(catalog.Select(m=>m.Id)).Any()) throw new DeskError("BAD_INPUT");
+                        var disabled=profile.DisabledModels.ToHashSet(StringComparer.Ordinal);
                         var node=(JsonObject)settings.Providers[route!]!.DeepClone();
                         var overrides=new JsonObject();
                         foreach (var model in catalog)
                         {
+                            if (disabled.Contains(model.Id))
+                            {
+                                if (profile.ModelVisibility.TryGetValue(model.Id,out var kept)) overrides[model.Id]=kept;
+                                continue;
+                            }
                             var visible=wanted.Contains(model.Id);
                             if (visible!=model.DefaultEnabled) overrides[model.Id]=visible;
                         }
@@ -826,7 +851,9 @@ internal sealed class ProviderHub : IAsyncDisposable
             baseUri.AbsoluteUri.TrimEnd('/')+"/models";
     }
 
-    private static string[] ParseDiscoveredIds(JsonElement root)
+    private sealed record DiscoveredModel(string Id,string? Name,int? ContextWindow);
+
+    private static DiscoveredModel[] ParseDiscovered(JsonElement root)
     {
         JsonElement list;
         if (root.ValueKind==JsonValueKind.Array) list=root;
@@ -835,25 +862,37 @@ internal sealed class ProviderHub : IAsyncDisposable
         else if (root.ValueKind==JsonValueKind.Object && root.TryGetProperty("models",out var models) && models.ValueKind==JsonValueKind.Array)
             list=models;
         else throw new ModelError("MODEL_ERROR");
-        var ids=new List<string>();
+        var seen=new Dictionary<string,DiscoveredModel>(StringComparer.Ordinal);
         foreach (var row in list.EnumerateArray())
         {
-            string? id=row.ValueKind==JsonValueKind.String ? row.GetString() :
-                row.ValueKind==JsonValueKind.Object && row.TryGetProperty("id",out var p) && p.ValueKind==JsonValueKind.String ?
-                p.GetString() : null;
-            if (id is {Length:>0 and <=256}) ids.Add(id);
+            string? id=null,name=null;
+            int? context=null;
+            if (row.ValueKind==JsonValueKind.String) id=row.GetString();
+            else if (row.ValueKind==JsonValueKind.Object)
+            {
+                if (row.TryGetProperty("id",out var p) && p.ValueKind==JsonValueKind.String) id=p.GetString();
+                if ((row.TryGetProperty("name",out var n) || row.TryGetProperty("display_name",out n)) &&
+                    n.ValueKind==JsonValueKind.String && n.GetString() is {Length:>0 and <=256} text && !text.Any(char.IsControl))
+                    name=text;
+                foreach (var field in new[]{"contextWindow","context_window","context_length","max_context_length"})
+                    if (row.TryGetProperty(field,out var c) && c.ValueKind==JsonValueKind.Number && c.TryGetInt32(out var v) &&
+                        v>0 && v<=100_000_000) { context=v; break; }
+            }
+            if (id is {Length:>0 and <=256} && !seen.ContainsKey(id)) seen[id]=new(id,name,context);
         }
-        return ids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(ProviderSettings.MaxModels).ToArray();
+        return seen.Values.OrderBy(x=>x.Id,StringComparer.Ordinal).Take(ProviderSettings.MaxModels).ToArray();
     }
 
     /// <summary>D-66: discovery is additions-only; new custom entries start hidden without touching existing overrides.</summary>
-    private void MergeDiscovered(ProviderProfile profile,string[] ids)
+    private void MergeDiscovered(ProviderProfile profile,DiscoveredModel[] items)
     {
         var current=ModelCatalog.CatalogFor(profile);
         var known=current.Select(m=>m.Id).ToHashSet(StringComparer.Ordinal);
-        var additions=ids.Where(id=>!known.Contains(id)).Select(id=>
+        var additions=items.Where(item=>!known.Contains(item.Id)).Select(item=>
         {
-            var entry=Entry(null,id);
+            var entry=Entry(null,item.Id);
+            if (item.Name!=null && item.Name!=item.Id) entry["name"]=item.Name;
+            if (item.ContextWindow is >0 and var ctx) entry["contextWindow"]=ctx;
             entry["defaultEnabled"]=false;
             return entry;
         }).ToArray();
@@ -875,14 +914,15 @@ internal sealed class ProviderHub : IAsyncDisposable
             await response.Content.LoadIntoBufferAsync(2*1024*1024,timeout.Token).ConfigureAwait(false);
             using var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false),
                 new JsonDocumentOptions {MaxDepth=32});
-            var ids=ParseDiscoveredIds(doc.RootElement);
+            var items=ParseDiscovered(doc.RootElement);
+            var ids=items.Select(x=>x.Id).ToArray();
             lock (gate)
                 if (!closed && settings.Profiles.TryGetValue(profile.Route,out var live) &&
                     live.Fingerprint==profile.Fingerprint)
                 {
                     // Template catalogues keep following product updates; only a user-owned catalogue is persisted.
                     if (profile.Kind==ProviderKind.OpenAiCompatible && (profile.Template==null || profile.Models!=null))
-                        MergeDiscovered(live,ids);
+                        MergeDiscovered(live,items);
                     discovered[profile.Route]=("done",ids,null);
                 }
         }
@@ -972,6 +1012,7 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     internal ModelDescriptor Descriptor=>model;
     internal string KeyState=>hub.KeyState(route);
     internal bool Disabled=>hub.IsDisabled(this);
+    internal bool Suspended=>hub.IsSuspended(this);
     internal bool Visible=>hub.IsVisible(this);
     internal bool SupportsEffort(string level)=>model.ReasoningEfforts.Contains(level);
     /// <summary>The conversation's level, then the saved default for this model, then the model's own.</summary>

@@ -29,8 +29,23 @@ const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStar
 const host=url=>{try{const u=new URL(url);return u.host}catch{return url}}
 const newId=()=>[...crypto.getRandomValues(new Uint8Array(6))].map(n=>n.toString(16).padStart(2,'0')).join('')
 
-function avatar(name,cls=''){const e=node('span',[...name.trim()][0]?.toLocaleUpperCase()||'?','mcAvatar '+cls);e.setAttribute('aria-hidden','true');return e}
-function routeAvatar(cls='',glyph='route'){const e=node('span',null,'mcAvatar '+cls);e.setAttribute('aria-hidden','true');e.append(icon(glyph));return e}
+function glyphIndex(seed){
+  let h=0
+  for(const ch of String(seed||''))h=(h*31+ch.codePointAt(0))>>>0
+  return h%6
+}
+function avatar(name,cls='',seed=''){
+  const e=node('span',[...name.trim()][0]?.toLocaleUpperCase()||'?','mcAvatar '+cls)
+  e.dataset.glyph=String(glyphIndex(seed||name))
+  e.setAttribute('aria-hidden','true')
+  return e
+}
+function routeAvatar(cls='',glyph='route'){
+  const e=node('span',null,'mcAvatar mcRouteMark '+cls)
+  e.setAttribute('aria-hidden','true')
+  e.append(icon(glyph))
+  return e
+}
 function textButton(label,action,cls='secondary',glyph){
   const b=node('button',null,cls)
   b.type='button'
@@ -66,10 +81,11 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
   dialog.setAttribute('aria-labelledby','modelCentreTitle')
   const top=node('header'),titles=node('div'),title=node('h2','模型提供方')
   title.id='modelCentreTitle'
-  titles.append(title,node('p','在这里添加和管理模型来源，或把几个来源合成一条智能路由。会话用哪个模型，在输入框旁选择。'))
+  titles.append(title,node('p','会话选模在输入框旁切换。'))
   const card=node('div',null,'mcCard'),rail=node('nav',null,'mcRail'),pane=node('section',null,'mcPane')
   rail.setAttribute('aria-label','模型来源')
   pane.tabIndex=-1
+  pane.addEventListener('scroll',()=>pane.classList.toggle('scrolled',pane.scrollTop>2),{passive:true})
   const problem=node('p',null,'mcProblem')
   problem.setAttribute('role','alert')
   problem.hidden=true
@@ -140,6 +156,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       else if(live())renderProvider(live())
       else renderEmpty()
       pane.scrollTop=scroll
+      pane.classList.toggle('scrolled',pane.scrollTop>2)
       if(held)dialog.querySelector('[data-key="'+CSS.escape(held)+'"]')?.focus({preventScroll:true})
       if(data.providers?.some(p=>p.discovery?.state==='running'))timer=setTimeout(()=>{if(!waiting)read().catch(()=>{});else timer=setTimeout(render,500)},700)
       // A server without any known model says nothing useful until its own list has been read. Once per visit.
@@ -170,9 +187,13 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
     }
     function renderRail(){
       const scroll=rail.querySelector('.mcSources')?.scrollTop||0
-      const routes=node('button',null,'mcSource')
+      const routes=node('button',null,'mcSource mcSourceRoute')
       routes.type='button'
-      routes.append(routeAvatar(),node('span','智能路由'))
+      const routeText=node('span',null,'mcSourceText')
+      routeText.append(node('span','智能路由','mcSourceLabel'))
+      const routeCount=data.groups?.length||0
+      routes.append(routeAvatar(),routeText)
+      if(routeCount)routes.append(node('span',String(routeCount),'mcRailCount'))
       routes.setAttribute('aria-current',String(selected==='routes'))
       routes.onclick=()=>choose('routes')
       const head=node('div',null,'mcRailTop')
@@ -183,26 +204,37 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         b.type='button'
         b.dataset.key='source:'+p.route
         b.setAttribute('aria-current',String(selected===p.route))
-        const dot=node('span',null,'mcDot '+status(p)[1])
+        const [stateText,stateKind]=status(p)
+        const activeCount=p.models.filter(m=>!m.disabled).length
+        const shownCount=p.models.filter(m=>!m.disabled&&m.visible).length
+        const subText=p.suspended?'已停用':p.key==='missing'?'待填密钥':activeCount?shownCount+'/'+activeCount+' 显示':'暂无模型'
+        const text=node('span',null,'mcSourceText')
+        text.append(node('span',p.label,'mcSourceLabel'),node('small',subText,'mcSourceSub'+(stateKind==='warn'?' warn':'')))
+        const dot=node('span',null,'mcDot '+stateKind)
         dot.setAttribute('aria-hidden','true')
-        dot.title=status(p)[0]
-        b.append(avatar(p.label),node('span',p.label),dot,node('span','，'+status(p)[0],'uiHidden'))
+        dot.title=stateText
+        b.append(avatar(p.label,'',p.route),text,dot,node('span','，'+stateText,'uiHidden'))
         b.onclick=()=>choose(p.route)
         const grip=node('span',null,'mcGrip')
         grip.dataset.grip=''
         grip.title='拖动排序，或选中后按 Alt 加上下方向键'
         grip.append(icon('grip'))
-        box.append(grip,b)
+        box.append(b,grip)
         return box
       }
       const list=node('div',null,'mcSources'),on=(data.providers||[]).filter(p=>!p.suspended),off=(data.providers||[]).filter(p=>p.suspended)
+      if(on.length){
+        const sec=node('div',null,'mcRailLabel')
+        sec.append(node('span','提供方'),node('small',String(on.length)))
+        list.append(sec)
+      }
       const active=node('div')
       active.append(...on.map(line))
       sortable(active,order=>update({action:'order',order:[...order,...off.map(p=>p.route)]}))
       list.append(active)
       if(!on.length&&!off.length)list.append(node('p','还没有提供方。','uiEmpty'))
       if(off.length){
-        const fold=node('button',null,'mcFold'),inner=node('div')
+        const fold=node('button',null,'mcFold mcRailFold'),inner=node('div')
         fold.type='button'
         suspendedOpen||=off.some(p=>p.route===selected)
         fold.setAttribute('aria-expanded',String(suspendedOpen))
@@ -234,9 +266,16 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
 
     // ---- One provider -------------------------------------------------------------------------
     function renderProvider(p){
-      const head=node('div',null,'mcHead'),text=node('div',null,'mcHeadText'),name=node('h3',p.label)
+      const head=node('div',null,'mcHead'),text=node('div',null,'mcHeadText'),titleRow=node('div',null,'mcHeadTitle'),name=node('h3',p.label)
       const [label,kind]=status(p)
-      text.append(name,node('small',host(p.baseUrl)+' · '+(protocols[p.api]||p.api)))
+      const stateBadge=node('span',null,'mcStatus '+kind)
+      const stateDot=node('span',null,'mcDot '+kind)
+      stateDot.setAttribute('aria-hidden','true')
+      stateBadge.append(stateDot,node('span',label))
+      titleRow.append(name,stateBadge)
+      const meta=node('div',null,'mcHeadMeta')
+      meta.append(node('span',host(p.baseUrl),'mcHost'),node('span','·','mcMetaSep'),node('span',protocols[p.api]||p.api))
+      text.append(titleRow,meta)
       const more=iconButton('more','更多操作',()=>commandMenu(more,[
         p.suspended?['启用',()=>update({action:'suspend',route:p.route,enabled:true})]:
           ['停用',()=>update({action:'suspend',route:p.route,enabled:false})],
@@ -247,7 +286,9 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       ].filter(x=>x!==undefined)))
       more.setAttribute('aria-haspopup','menu')
       const edit=textButton(p.key==='missing'?'填写密钥':'编辑连接',()=>editConnection(p),p.key==='missing'?'primary':'secondary')
-      head.append(avatar(p.label,'large'),text,node('span',label,'mcPill '+kind),edit,more)
+      const headActions=node('div',null,'mcHeadActions')
+      headActions.append(edit,more)
+      head.append(avatar(p.label,'large',p.route),text,headActions)
       pane.append(head)
       if(p.suspended)pane.append(banner('已停用，新任务不会再使用它，密钥已保留。','',textButton('启用',()=>update({action:'suspend',route:p.route,enabled:true}))))
       const found=p.discovery
@@ -256,9 +297,18 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
 
       const active=p.models.filter(m=>!m.disabled),onOffer=active.filter(m=>m.visible).length,listed=new Set(p.models.map(m=>m.model))
       const extra=found?.state==='done'?found.models.filter(id=>!listed.has(id)):[]
-      const bar=node('div',null,'mcToolbar'),caption=node('div',null,'mcRowText'),count=node('span','模型')
-      count.append(node('small','已显示 '+onOffer+' / '+active.length))
-      caption.append(count,node('small','开关只控制选择器里的显示；隐藏仍可由默认选择或智能路由使用，停用才禁止新路由。'))
+      const disableTotal=Math.max(p.models.filter(m=>m.disabled).length,p.disableOverrideCount||0)
+      const hasVisibilityOverrides=p.visibilityOverrideCount==null?true:p.visibilityOverrideCount>0
+      const bar=node('div',null,'mcToolbar'),metaCluster=node('div',null,'mcToolbarMeta'),actionCluster=node('div',null,'mcToolbarActions')
+      metaCluster.append(node('span','模型','mcToolbarTitle'),node('small','已显示 '+onOffer+' / '+active.length,'mcToolbarCount'))
+      if(active.length){
+        const meter=node('span',null,'mcMeter')
+        meter.setAttribute('aria-hidden','true')
+        const fill=node('span',null,'mcMeterFill')
+        fill.style.setProperty('--ratio',String(Math.max(0,Math.min(1,onOffer/active.length))))
+        meter.append(fill)
+        metaCluster.append(meter)
+      }
       const refresh=iconButton('refresh',found?.state==='running'?'正在获取模型列表':'获取服务端的模型列表',
         ()=>discover(p.route),found?.state==='running'?'spinning':'')
       refresh.disabled=found?.state==='running'
@@ -269,87 +319,132 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
             await update({action:'visibility',route:p.route,models:all})
         },{disabled:onOffer===active.length&&!extra.length}],
         ['全部隐藏',()=>offer(p,[]),{disabled:!onOffer}],
-        ['恢复默认显示',()=>update({action:'resetVisibility',route:p.route})],
-        ['全部启用',()=>update({action:'enableAll',route:p.route}),{disabled:!p.models.some(m=>m.disabled)}],
+        ['恢复默认显示',()=>update({action:'resetVisibility',route:p.route}),{disabled:!hasVisibilityOverrides}],
+        ['全部启用',()=>update({action:'enableAll',route:p.route}),{disabled:!disableTotal}],
         null,['手动添加模型…',()=>addModel(p)]]))
       manage.append(icon('down'))
       manage.setAttribute('aria-haspopup','menu')
-      bar.append(caption,refresh,manage)
+      if(p.models.length+extra.length>8){
+        const find=searchBox('搜索模型',value=>{filter=value;paint()})
+        find.item.value=filter
+        find.item.dataset.key='model-search'
+        find.box.classList.add('mcInlineSearch')
+        actionCluster.append(find.box)
+      }else filter=''
+      actionCluster.append(refresh,manage)
+      bar.append(metaCluster,actionCluster)
       pane.append(bar)
       const hasReasoning=p.models.some(m=>m.reasoningEfforts.length)
-      const list=node('div',null,'mcModels')
+      const list=node('div',null,'mcModels'+(hasReasoning?' has-reasoning':''))
       const paint=()=>{
         list.replaceChildren()
         const own=active.filter(m=>!filter||searchable(m).includes(filter))
-        for(const m of own.sort((a,b)=>b.visible-a.visible))list.append(modelRow(p,m,hasReasoning))
         const more=extra.filter(id=>!filter||id.toLocaleLowerCase().includes(filter))
+        const disabled=p.models.filter(m=>m.disabled&&(!filter||searchable(m).includes(filter)))
+        const showVault=disabled.length>0||(!filter&&(p.disableOverrideCount||0)>0)
+        if(own.length||more.length||disabled.length){
+          const cols=node('div',null,'mcTableHead')
+          cols.setAttribute('aria-hidden','true')
+          cols.append(node('span','模型'),node('span','上下文','mcColFact'))
+          if(hasReasoning)cols.append(node('span','推理','mcColFact'))
+          cols.append(node('span','选择器显示','mcColAction'))
+          list.append(cols)
+        }
+        if(own.length){
+          const body=node('div',null,'mcModelGroup')
+          for(const m of own.sort((a,b)=>b.visible-a.visible))body.append(modelRow(p,m,hasReasoning))
+          list.append(body)
+        }
         if(more.length){
-          list.append(node('h4','服务还提供 '+more.length+' 个'))
+          const extraWrap=node('div',null,'mcExtraSection')
+          const subBar=node('h4',null,'mcSubBar')
+          subBar.append(node('span','服务还提供 '+more.length+' 个'),node('small','接口新发现 · 打开开关即可收录'))
+          extraWrap.append(subBar)
+          const extraRows=node('div',null,'mcModelGroup')
           for(const id of more){
-            const line=node('div',null,'mcModel off')
+            const line=node('div',null,'mcModel off extra')
+            const name=node('span',null,'mcModelName')
+            name.append(node('span',null,'mcModelTitle').appendChild(node('b',id)).parentNode)
+            const acts=node('span',null,'mcModelActions')
             const add=switcher('在选择器里显示 '+id,false,async()=>{
               if(await update({action:'models',route:p.route,models:[...p.models.map(m=>m.model),id]}))
                 await update({action:'visibility',route:p.route,models:[...active.filter(m=>m.visible).map(m=>m.model),id]})
             })
             add.dataset.key='model:'+id
-            line.append(node('span',id,'mcModelName'),add)
-            list.append(line)
+            acts.append(add)
+            line.append(name,node('span','—','mcFact mcMutedDash'))
+            if(hasReasoning)line.append(node('span','—','mcFact mcMutedDash'))
+            line.append(acts)
+            extraRows.append(line)
           }
+          extraWrap.append(extraRows)
+          list.append(extraWrap)
         }
-        const disabled=p.models.filter(m=>m.disabled&&(!filter||searchable(m).includes(filter)))
-        if(!own.length&&!more.length&&!disabled.length)list.append(node('p',filter?'没有匹配的模型。':found?.state==='running'?'正在获取模型列表…':
-          found?.state==='done'?'服务没有返回模型，可以手动添加。':'还没有模型。可以获取服务端的列表，或手动添加。','uiEmpty'))
-        if(disabled.length){
-          const fold=node('button',null,'mcFold'),inner=node('div')
+        if(!own.length&&!more.length&&!showVault)list.append(node('p',filter?'没有匹配的模型。':found?.state==='running'?'正在获取模型列表…':
+          found?.state==='done'?'服务没有返回模型，可以手动添加。':'还没有模型。可以获取服务端的列表，或手动添加。','uiEmpty mcEmptyPad'))
+        if(showVault){
+          const vault=node('div',null,'mcDisabledVault')
+          const vaultHead=node('div',null,'mcVaultHead')
+          const fold=node('button',null,'mcFold'),inner=node('div',null,'mcVaultBody')
           fold.type='button'
+          const countShown=disabled.length||p.disableOverrideCount||0
           fold.setAttribute('aria-expanded',String(disabledOpen))
-          fold.append(icon('right'),node('span','已停用 '+disabled.length))
+          fold.append(icon('right'),node('span','已停用 '+countShown))
           fold.onclick=()=>{disabledOpen=!disabledOpen;fold.setAttribute('aria-expanded',String(disabledOpen));inner.hidden=!disabledOpen}
           inner.hidden=!disabledOpen
-          for(const m of disabled)inner.append(modelRow(p,m,hasReasoning))
-          list.append(fold,inner)
+          vaultHead.append(fold,textButton('全部启用',()=>update({action:'enableAll',route:p.route}),'mcQuiet'))
+          if(disabled.length){
+            for(const m of disabled)inner.append(modelRow(p,m,hasReasoning))
+          }else{
+            inner.append(node('p','还有 '+p.disableOverrideCount+' 条已下架模型的停用记录，点右侧「全部启用」清除。','uiEmpty mcEmptyPad'))
+          }
+          vault.append(vaultHead,inner)
+          list.append(vault)
         }
       }
-      if(p.models.length+extra.length>8){
-        const find=searchBox('搜索模型',value=>{filter=value;paint()})
-        find.item.value=filter
-        find.item.dataset.key='model-search'
-        pane.append(find.box)
-      }else filter=''
       paint()
       pane.append(list)
     }
     function modelRow(p,m,hasReasoning){
-      const line=node('div',null,'mcModel'+(m.visible&&!m.disabled?'':' off')),name=node('span',null,'mcModelName'),head=node('span',null,'mcModelTitle')
+      const line=node('div',null,'mcModel'+(m.disabled?' disabled':m.visible?'':' off')),name=node('span',null,'mcModelName'),head=node('span',null,'mcModelTitle')
       head.append(node('b',m.name))
       if(m.disabled)head.append(node('span','已停用','mcTag warn'))
-      else if(!m.defaultEnabled)head.append(node('span','默认隐藏','mcTag'))
+      else if(!m.defaultEnabled)head.append(node('span','默认隐藏','mcDefaultNote'))
       name.append(head)
-      if(m.name!==m.model)name.append(node('small',m.model))
+      if(m.name!==m.model){
+        const sub=node('small',null,'mcModelSub')
+        sub.append(node('span',m.model,'mcMonoId'))
+        name.append(sub)
+      }
       if(m.description)name.title=m.description
       line.append(name)
-      const fact=(value,title)=>{const e=node('span',value,'mcFact');if(title)e.title=title;return e}
+      const fact=(value,title,muted=false)=>{const e=node('span',value,'mcFact'+(muted?' mcMutedDash':''));if(title)e.title=title;return e}
       line.append(fact(size(m.contextWindow),'上下文 '+m.contextWindow.toLocaleString()+' token'))
-      if(hasReasoning)line.append(fact(m.reasoningEfforts.length?'推理 '+effortName(m.defaultReasoningEffort||m.reasoningEfforts[0]):'',
-        m.reasoningEfforts.length?'可选推理强度：'+m.reasoningEfforts.map(effortName).join('、'):''))
+      if(hasReasoning)line.append(fact(m.reasoningEfforts.length?effortName(m.defaultReasoningEffort||m.reasoningEfforts[0]):'—',
+        m.reasoningEfforts.length?'可选推理强度：'+m.reasoningEfforts.map(effortName).join('、'):'',!m.reasoningEfforts.length))
+      const actions=node('span',null,'mcModelActions')
       if(p.hasCustomModels){
-        line.append(iconButton('close','移除模型 '+m.name,async()=>{
+        actions.append(iconButton('close','移除模型 '+m.name,async()=>{
           if(await confirmSheet('移除「'+m.name+'」？','正在使用它的会话要另选模型。需要时可以再添加。','移除'))
             update({action:'models',route:p.route,models:p.models.filter(x=>x.model!==m.model).map(x=>x.model)})
         },'mcRemove'))
       }
-      const more=iconButton('more',(m.disabled?'启用':'停用')+'模型 '+m.name,()=>commandMenu(more,[
-        m.disabled?['启用此模型',()=>update({action:'disable',route:p.route,model:m.model,enabled:true})]:
+      if(m.disabled){
+        const enableBtn=textButton('启用',()=>update({action:'disable',route:p.route,model:m.model,enabled:true}),'mcEnableBtn')
+        enableBtn.setAttribute('aria-label','启用模型 '+m.name)
+        enableBtn.dataset.key='enable:'+m.model
+        actions.append(enableBtn)
+      }else{
+        const more=iconButton('more','停用模型 '+m.name,()=>commandMenu(more,[
           ['停用此模型',()=>update({action:'disable',route:p.route,model:m.model,enabled:false})]
-      ]),'mcRemove')
-      more.setAttribute('aria-haspopup','menu')
-      line.append(more)
-      if(!m.disabled){
+        ]),'mcRemove')
+        more.setAttribute('aria-haspopup','menu')
         const on=switcher('在选择器里显示 '+m.name,m.visible,value=>offer(p,
           p.models.filter(x=>!x.disabled&&(x.model===m.model?value:x.visible)).map(x=>x.model)))
         on.dataset.key='model:'+m.model
-        line.append(on)
+        actions.append(more,on)
       }
+      line.append(actions)
       return line
     }
     const offer=(p,models)=>update({action:'visibility',route:p.route,models})
@@ -466,7 +561,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
                 const b=node('button',null,'mcChoice'),text=node('span',null,'mcRowText')
                 b.type='button'
                 text.append(node('span',t.name),node('small',t.baseUrl?host(t.baseUrl.replace(/\{.*?\}/g,'…')):''))
-                b.append(avatar(t.name),text,t.added?node('span','已添加','mcTag'):icon('right'))
+                b.append(avatar(t.name,'',t.id),text,t.added?node('span','已添加','mcTag'):icon('right'))
                 b.onclick=()=>{if(t.added){end();choose(t.id)}else connect(t)}
                 rows.append(b)
               }
@@ -556,7 +651,8 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         await update({action:'group',group:{id,name}})
         pane.querySelector('[data-key=group-name]')?.select()
       }
-      head.append(routeAvatar('large'),text,textButton('新建',create,'secondary','plus'))
+      head.append(routeAvatar('large'),text)
+      if(data.groups.length)head.append(textButton('新建路由',create,'primary','plus'))
       pane.append(head)
       if(!data.groups.length){
         const box=node('div',null,'mcBlank')
@@ -564,23 +660,43 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         pane.append(box)
         return
       }
-      const list=node('div',null,'mcCardList')
+      const list=node('div',null,'mcRouteLedger')
       for(const x of data.groups){
-        const b=node('button',null,'mcChoice'),lines=node('span',null,'mcRowText')
+        const b=node('button',null,'mcChoice mcRouteRow'),lines=node('span',null,'mcRowText'),topLine=node('span',null,'mcRouteTitle')
         b.type='button'
         b.dataset.key='group:'+x.id
         const now=x.preview.trace.find(t=>t.state==='picked')
-        lines.append(node('span',x.name),node('small',[x.sources.filter(s=>!s.off).length+' 个来源',strategies[x.strategy][0],
-          x.effort&&'推理 '+effortName(x.effort),now?'现在会用 '+now.name:'现在没有可用来源',x.note].filter(Boolean).join(' · ')))
-        b.append(routeAvatar(),lines,icon('right'))
+        const activeSources=x.sources.filter(s=>!s.off)
+        const state=node('span',null,'mcStatus '+(now?'ok':'warn'))
+        const dot=node('span',null,'mcDot '+(now?'ok':'warn'))
+        dot.setAttribute('aria-hidden','true')
+        state.append(dot,node('span',now?'可用':'无可用来源'))
+        topLine.append(node('span',x.name,'mcRouteName'),node('span',strategies[x.strategy][0],'mcTag'))
+        if(x.effort)topLine.append(node('span','推理 '+effortName(x.effort),'mcTag'))
+        topLine.append(state)
+        const trail=node('small',null,'mcRouteTrail')
+        if(activeSources.length){
+          activeSources.forEach((s,i)=>{
+            if(i)trail.append(node('span','→','mcTrailArrow'))
+            const offBlock=s.block==='disabled'||s.block==='suspended'
+            const suffix=offBlock?'（已停用）':s.block==='noKey'?'（待填密钥）':s.block?'（不可用）':''
+            const cls=now?.id===s.id?'picked':offBlock?'blocked blocked-off':s.block?'blocked':''
+            trail.append(node('span',s.name+suffix,cls))
+          })
+        }else{
+          trail.append(node('span','还没有可用来源'))
+        }
+        lines.append(topLine,trail)
+        if(x.note)lines.append(node('small',x.note,'mcRouteNote'))
+        b.append(lines,icon('right'))
         b.onclick=()=>{openGroup=x.id;tried=false;render();pane.scrollTop=0}
         list.append(b)
       }
       pane.append(list)
     }
-    function section(title,hint,action){
-      const box=node('section',null,'mcSection'),head=node('div',null,'mcSectionHead'),text=node('div',null,'mcRowText')
-      text.append(node('h4',title))
+    function section(title,hint,action,cls=''){
+      const box=node('section',null,'mcSection'+(cls?' '+cls:'')),head=node('div',null,'mcSectionHead'),text=node('div',null,'mcRowText')
+      text.append(node('h3',title))
       if(hint)text.append(node('small',hint))
       head.append(text)
       if(action)head.append(action)
@@ -622,10 +738,34 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       const used=new Set(g.sources.map(s=>s.id))
       const choices=data.providers.filter(p=>!p.suspended).flatMap(p=>p.models.filter(m=>!used.has(m.id)&&m.visible&&!m.disabled)
         .map(m=>({value:m.id,label:m.name,meta:size(m.contextWindow),group:p.label})))
-      const sources=section('可以用的来源',g.strategy==='auto'?'按「主力、备用、兜底」依次选用。拖动可以调整先后。':'拖动可以调整先后。')
+      const add=picker('添加模型',choices,{value:'',placeholder:choices.length?'添加模型…':'无更多模型',align:'end',search:6,onchange:id=>{
+        const at=id.indexOf('/')
+        save(g,{sources:[...plain(g).sources,{provider:id.slice(0,at),model:id.slice(at+1)}]})
+      }})
+      add.disabled=!choices.length
+      add.classList.add('mcAddBtn')
+      keyed(add,'group-add')
+      const sources=section('可以用的来源',g.strategy==='auto'?'按「主力、备用、兜底」依次选用。拖动可以调整先后。':'拖动可以调整先后。',add)
       const each=(s,change)=>save(g,{sources:plain(g).sources.map((x,i)=>g.sources[i].id===s.id?{...x,...change}:x)})
+      const hasAnyEffort=g.sources.some(s=>s.efforts.length)
+      if(g.sources.length){
+        const colHead=node('div',null,'mcCandidateHead')
+        colHead.setAttribute('aria-hidden','true')
+        colHead.append(node('span','来源','mcCandColName'))
+        const colTools=node('span',null,'mcTools')
+        if(g.strategy==='auto')colTools.append(node('span','优先级','mcCandCol mcCandColTier'))
+        if(g.strategy==='weighted')colTools.append(node('span','权重','mcCandCol mcCandColWeight'))
+        if(hasAnyEffort)colTools.append(node('span','推理','mcCandCol mcCandColEffort'))
+        colTools.append(node('span','参与路由','mcCandCol mcCandColUse'))
+        colHead.append(colTools)
+        sources.append(colHead)
+      }else{
+        sources.append(node('p','还没有来源，点右上角「添加模型」加入。','uiEmpty'))
+      }
+      const sortBox=node('div',null,'mcSortList')
       for(const [i,s] of g.sources.entries()){
-        const line=node('div',null,'mcCandidate'+(s.off?' off':''))
+        const blockedOff=s.block==='disabled'||s.block==='suspended'
+        const line=node('div',null,'mcCandidate'+(s.off?' off':'')+(blockedOff?' blocked':''))
         line.dataset.sort=s.id
         const grip=node('button',null,'mcGrip')
         grip.type='button'
@@ -634,7 +774,13 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         grip.setAttribute('aria-label','调整 '+s.name+' 的先后，按 Alt 加上下方向键')
         grip.append(icon('grip'))
         const text=node('span',null,'mcRowText')
-        const sub=node('small',s.providerLabel+(s.block&&!s.off?' · '+blocks[s.block]:''),s.block&&!s.off?'mcWarn':'')
+        const sub=node('small',null,s.block&&!s.off?'mcWarn':'')
+        sub.append(s.providerLabel+(s.block&&!s.off?' · '+blocks[s.block]:''))
+        if(blockedOff&&!s.off){
+          const jump=textButton('去启用',()=>choose(s.provider),'mcInlineLink')
+          jump.setAttribute('aria-label','前往 '+s.providerLabel+' 启用 '+s.name)
+          sub.append(' ',jump)
+        }
         text.append(node('span',s.name),sub)
         const tools=node('span',null,'mcTools')
         if(g.strategy==='auto')tools.append(keyed(picker('「'+s.name+'」的优先级',Object.entries(tiers).map(([value,label])=>({value,label})),
@@ -650,20 +796,18 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         if(s.efforts.length)tools.append(keyed(picker('「'+s.name+'」的推理强度',[{value:'',label:'跟随路由'},
           ...s.efforts.map(value=>({value,label:effortName(value)}))],{value:s.effort||'',width:'104px',align:'end',
           onchange:value=>each(s,{effort:value||null})}),'effort:'+s.id))
-        tools.append(keyed(switcher('让这条路由使用 '+s.name,!s.off,value=>each(s,{off:!value})),'use:'+s.id),
+        else if(hasAnyEffort)tools.append(node('span','—','mcCandBlank'))
+        const useSwitch=keyed(switcher('让这条路由使用 '+s.name,!s.off,value=>each(s,{off:!value})),'use:'+s.id)
+        if(blockedOff&&!s.off)useSwitch.title='底层已停用，当前暂不参与路由'
+        tools.append(useSwitch,
           iconButton('close','移出这条路由：'+s.name,()=>save(g,{sources:plain(g).sources.filter((_,n)=>n!==i)})))
         line.append(grip,node('span',String(i+1),'mcIndex'),text,tools)
-        sources.append(line)
+        sortBox.append(line)
       }
-      sortable(sources,order=>save(g,{sources:order.map(id=>plain(g).sources[g.sources.findIndex(s=>s.id===id)])}))
-      const add=picker('添加模型',choices,{value:'',placeholder:choices.length?'添加模型…':'没有更多可添加的模型',search:6,onchange:id=>{
-        const at=id.indexOf('/')
-        save(g,{sources:[...plain(g).sources,{provider:id.slice(0,at),model:id.slice(at+1)}]})
-      }})
-      add.disabled=!choices.length
-      add.classList.add('mcAdd')
-      keyed(add,'group-add')
-      sources.append(add)
+      if(g.sources.length){
+        sources.append(sortBox)
+        sortable(sortBox,order=>save(g,{sources:order.map(id=>plain(g).sources[g.sources.findIndex(s=>s.id===id)])}))
+      }
 
       const others=data.groups.filter(x=>x.id!==g.id)
       const hours=section('例外','到了这些时段，改走另一条路由。',others.length?textButton('添加时段',()=>addHours(g,others),'secondary','plus'):null)
@@ -672,7 +816,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         h.days.length?'每周'+h.days.map(d=>days[d]).join('、'):'每天',
         iconButton('close','删除这条例外',()=>save(g,{hours:plain(g).hours.filter((_,n)=>n!==i)})))))
 
-      const trial=section('试一下','看看现在开新会话会用谁。不发消息。',keyed(textButton('看看会选谁',async()=>{tried=true;await read()}),'group-try'))
+      const trial=section('试一下','按当前规则与时段试算命中结果，不发送真实请求。',keyed(textButton('看看会选谁',async()=>{tried=true;await read()}),'group-try'),'mcSectionTrial')
       trial.hidden=!tried
       if(tried){
         if(g.preview.via)trial.append(node('p','这个时段改走「'+g.preview.via+'」。','mcNote'))
@@ -680,13 +824,16 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         for(const t of g.preview.trace){
           const line=node('div',null,'mcRow '+t.state),text=node('div',null,'mcRowText')
           text.append(node('span',t.name+' · '+t.providerLabel),node('small',reasons[t.why]||t.why))
-          const badge=t.state==='picked'?'mcTag ok':t.state==='skipped'?'mcTag warn':'mcTag'
-          line.append(icon({picked:'check',standby:'standby',skipped:'minus'}[t.state]),text,
-            node('span',{picked:'用它',standby:'待命',skipped:'跳过'}[t.state],badge))
+          const stateCls=t.state==='picked'?'mcStatus ok':t.state==='skipped'?'mcStatus warn':'mcStatus'
+          const stateText={picked:'当前命中',standby:'待命',skipped:'已跳过'}[t.state]
+          const stateEl=node('span',null,stateCls)
+          if(t.state==='picked'){const d=node('span',null,'mcDot ok');d.setAttribute('aria-hidden','true');stateEl.append(d)}
+          stateEl.append(node('span',stateText))
+          line.append(icon({picked:'check',standby:'standby',skipped:'minus'}[t.state]),text,stateEl)
           trial.append(line)
         }
       }
-      const remove=node('div',null,'mcSection')
+      const remove=node('div',null,'mcSection mcSectionDanger')
       remove.append(textButton('删除这条路由',async()=>{
         if(!await confirmSheet('删除「'+g.name+'」？','正在使用它的会话要另选模型，其他路由里改走它的时段例外会一起删除。','删除'))return
         openGroup=null
@@ -811,7 +958,7 @@ export function choose({call,explain,register,session,anchor,focus}){
         if(!closed){problem.textContent=explain(e);problem.hidden=false}
       }finally{waiting=false;dialog.removeAttribute('aria-busy')}
     }
-    const usable=m=>m.key!=='missing'&&(!m.disabled||m.id===data.model)
+    const usable=m=>m.key!=='missing'&&(!m.disabled&&!m.suspended||m.id===data.model)
     function fill(term=''){
       options=[]
       list.replaceChildren()
@@ -840,13 +987,14 @@ export function choose({call,explain,register,session,anchor,focus}){
           el.setAttribute('aria-selected',String(now))
           el.dataset.model=m.id
           const title=node('span',m.modelName)
-          if(m.disabled)title.append(node('span','已停用','mcTag warn'))
+          if(m.suspended)title.append(node('span','提供方已停用','mcTag warn'))
+          else if(m.disabled)title.append(node('span','已停用','mcTag warn'))
           else if(m.hidden)title.append(node('span','已隐藏','mcTag'))
           text.append(title)
           if(m.source==='group')text.append(node('small',m.description?m.description+' · '+m.sources.length+' 个来源':m.sources.length?[...new Set(m.sources.map(s=>s.providerLabel))].join('、')+
             ' · '+m.sources.length+' 个来源':'还没有来源'))
-          el.append(m.source==='group'?routeAvatar('small'):avatar(m.modelName,'small'),text)
-          if(m.external&&m.source!=='group')el.append(node('small',size(m.capacity),'mpMeta'))
+          el.append(m.source==='group'?routeAvatar('small'):avatar(m.providerLabel||m.modelName,'small',m.provider),text)
+          el.append(node('small',m.external&&m.source!=='group'?size(m.capacity):'','mpMeta'))
           el.append(icon('check'))
           const entry={el,m,disabled:!usable(m)}
           if(entry.disabled)el.setAttribute('aria-disabled','true')
@@ -880,7 +1028,7 @@ export function choose({call,explain,register,session,anchor,focus}){
       if(now&&now.reasoningEfforts.length&&data.authorized){
         const follow=now.defaultReasoningEffort?'默认（'+effortName(now.defaultReasoningEffort)+'）':'默认'
         const effort=picker('推理强度',[{value:'',label:follow},...now.reasoningEfforts.map(value=>({value,label:effortName(value)}))],
-          {value:data.effort||'',align:'end',width:'132px',onchange:value=>apply(now,value,true)})
+          {value:data.effort||'',align:'end',width:'112px',onchange:value=>apply(now,value,true)})
         const line=node('div',null,'mpLine')
         line.append(node('span','推理强度'),effort)
         foot.append(line)
