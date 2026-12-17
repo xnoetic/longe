@@ -183,7 +183,8 @@ async function library(page) {
   await page.locator('#manage').click()
 }
 // A newly attached sandbox can paint before headless Chrome routes the pointer into it.
-// A click in that gap lands on the Host's iframe element and is lost.
+// A click in that gap lands on the Host's iframe element and is lost. The same gap, a few
+// frames long, follows the closing of a modal dialog above the sandbox and a growing viewport.
 async function routed(page,target) {
   for(let i=0;;i++){
     await target.hover({position:{x:4+i%2,y:4}})
@@ -530,6 +531,9 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   await editor.locator('#helpReader').waitFor({state:'hidden'})
   assert.equal(await draft.inputValue(),'尚未保存的第二稿')
   await text(editor,'#surface .appPane:not([hidden]) .pageWarning','请复制')
+  // Help has just closed and the viewport has just grown back. Wait until the pointer is inside
+  // the editor, then click once. The click is the pointer path under test and must not be retried.
+  await routed(editor,frame(editor).locator('#save'))
   await frame(editor).locator('#save').click()
   await frame(editor).getByText(/保存失败/).waitFor()
   assert.equal(await draft.inputValue(),'尚未保存的第二稿')
