@@ -3633,15 +3633,22 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   }
   assert.match(await view.innerText(),/已显示 2 \/ 2/)
 
-  // D-66. Visibility and admission are separate: disabling moves the row out of the visible list.
+  // D-66. Visibility and admission are separate: disabling moves the row out of the visible list,
+  // toggling another model's visibility preserves its visibility override, and one click re-enables it.
   const first=view.locator('.mcModel',{hasText:'local-model-01'})
   await button(first,'停用模型 local-model-01').click()
   await page.getByRole('menuitem',{name:'停用此模型'}).click()
   await view.getByText('已停用 1',{exact:true}).waitFor()
   assert.equal(await first.getByRole('switch').count(),0)
+  const secondToggle=view.getByRole('switch',{name:'在选择器里显示 local-model-02'})
+  await secondToggle.click()
+  await settled()
+  await secondToggle.click()
+  await settled()
   await button(first,'启用模型 local-model-01').click()
-  await page.getByRole('menuitem',{name:'启用此模型'}).click()
-  await first.getByRole('switch',{name:'在选择器里显示 local-model-01'}).waitFor()
+  const restored=first.getByRole('switch',{name:'在选择器里显示 local-model-01'})
+  await restored.waitFor()
+  assert.equal(await restored.getAttribute('aria-checked'),'true')
 
   // A custom provider, its advanced settings and its retry budget (R-9).
   await button(view,'添加提供方').click()

@@ -209,7 +209,7 @@ public sealed class ProviderTests
                             await reply.OutputStream.WriteAsync("{\"type\":\"error\",\"error\":{\"type\":\"MissingSessionID\"}}"u8.ToArray());
                             continue;
                         }
-                        if (path=="/v1/models") { reply.ContentType="application/json"; output=Wire.Text(new {data=new[]{new {id="m1"},new {id="m2"}}}); }
+                        if (path=="/v1/models") { reply.ContentType="application/json"; output=Wire.Text(new {data=new object[]{new {id="m1"},new {id="m2",name="Model Two",context_window=262144}}}); }
                         else if (path=="/v1/chat/completions")
                         {
                             if (PauseChat) { Arrived.TrySetResult(true); await Hold.Task; if (closing) break; }
@@ -288,8 +288,12 @@ public sealed class ProviderTests
         Assert.True(acme.GetProperty("models").EnumerateArray().Single(m=>m.GetProperty("model").GetString()=="m1")
             .GetProperty("visible").GetBoolean());
         var second=acme.GetProperty("models").EnumerateArray().Single(m=>m.GetProperty("model").GetString()=="m2");
+        Assert.Equal("Model Two",second.GetProperty("name").GetString());
+        Assert.Equal(262144,second.GetProperty("contextWindow").GetInt32());
         Assert.False(second.GetProperty("visible").GetBoolean());
         Assert.True(second.GetProperty("disabled").GetBoolean());
+        Assert.Equal(1,acme.GetProperty("disableOverrideCount").GetInt32());
+        Assert.Equal(1,acme.GetProperty("visibilityOverrideCount").GetInt32());
         t.Call("provider",new {action="models",route="acme",models=new[]{"m1"}},true);
         t.Call("provider",new {action="visibility",route="acme",models=new[]{"m1"}},true);
         t.Call("provider",new {action="key",route="acme",secret="local-only-key"},true);
