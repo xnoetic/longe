@@ -2217,6 +2217,47 @@ test('S-19..S-24 / developer mode, packing and dependencies in 应用管理', {t
   assert.equal(await toggle.getAttribute('aria-checked'),'true')
   assert.deepEqual((await mode(page)).relying,[])
   await sizes(page,'developer-empty',[1120,390,320])
+  // M4-29. The full-screen settings page covers the 横栏, so its own title carries the words, in every
+  // category and at every width, and they come and go with the 横栏's wherever the mode is switched.
+  const settingsOf = p => p.locator('#settingsPage')
+  const titled = p => p.locator('#settingsDeveloper')
+  async function openSettings(p) {
+    await p.locator('#openSettings').click()
+    await settingsOf(p).waitFor()
+  }
+  await openSettings(page)
+  await titled(page).filter({hasText:'开发者模式'}).waitFor()
+  await page.locator('#settingsTab-terminal').click()
+  for (const width of [1120,390,320]) {
+    await page.setViewportSize({width,height:width > 760 ? 700 : 844})
+    assert.equal(await titled(page).isVisible(),true,'settings title words at '+width)
+  }
+  await sizes(page,'developer-settings-title',[1120,390,320])
+  // Switched off and on inside settings, the title's words follow at once, with the 横栏's.
+  await page.locator('#settingsTab-apps').click()
+  const inSettings = settingsOf(page).getByRole('switch',{name:'开发者模式',exact:true})
+  await inSettings.click()
+  await dialogAction(page,'关闭开发者模式')
+  await titled(page).waitFor({state:'hidden'})
+  assert.equal(await page.locator('#developerBadge').isHidden(),true)
+  await inSettings.click()
+  await dialogAction(page,'打开开发者模式')
+  await titled(page).waitFor()
+  assert.equal(await page.locator('#developerBadge').isHidden(),false)
+  // Switched in another window, the words in this window's settings follow too.
+  const second = await open()
+  await openSettings(second)
+  await titled(second).waitFor()
+  await page.keyboard.press('Escape')
+  await settingsOf(page).waitFor({state:'hidden'})
+  await toggle.click()
+  await dialogAction(page,'关闭开发者模式')
+  await titled(second).waitFor({state:'hidden'})
+  await toggle.click()
+  await dialogAction(page,'打开开发者模式')
+  await titled(second).waitFor()
+  await second.close()
+  await page.locator('#modal').waitFor({state:'hidden'})
 
   // The bundled workbench, prepared the usual way. It is another publisher's application below.
   await page.locator('#firstBundled').click()
@@ -2516,7 +2557,7 @@ test('S-19..S-24 / developer mode, packing and dependencies in 应用管理', {t
   assert.deepEqual(outside,[])
   assert.deepEqual(errors,[])
   const evidence = {pass:true,tests:1,chrome:browser.version(),defaultOff:true,keptOffBy:['取消','Esc','背景'],
-    badges:['横栏','应用管理'],afterRestart:true,packedPreview:'本机开发者',replaced:replaced.generation-original.generation,
+    badges:['横栏','应用管理','设置页标题'],afterRestart:true,packedPreview:'本机开发者',replaced:replaced.generation-original.generation,
     refusals:['UNSUPPORTED_DECLARATION','OUTDATED_MANIFEST','INCOMPATIBLE','DEPENDENCY_UNMET','DATA_VERSION_CHANGED'],
     otherPublisherMarked:true,dependedOnBeforeConfirmation:['停用','卸载'],closedDisabled:2,
     reopenedStillDisabled:true,repairMarked:true,repairReason:'签名不受信',outOfRangeReinstalled:true,

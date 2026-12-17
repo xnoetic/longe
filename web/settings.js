@@ -240,6 +240,12 @@ export function createSettingsPage(ctx) {
   const heading = node('h1', '设置')
   heading.id = 'settingsHeading'
   heading.tabIndex = -1
+  // S-19, M4-29. The full-screen page covers the 横栏, so it carries the developer-mode words itself,
+  // beside its own title, at every width and in every category, and with the 横栏 shows and hides.
+  const developerBadge = node('span', '开发者模式', 'modeBadge')
+  developerBadge.id = 'settingsDeveloper'
+  const syncDeveloperBadge = () => { developerBadge.hidden = !ctx.developerState().enabled }
+  syncDeveloperBadge()
 
   const mobileNavBtn = node('button', null, 'spMobileNavBtn')
   mobileNavBtn.type = 'button'
@@ -263,7 +269,7 @@ export function createSettingsPage(ctx) {
     searchWidget.item.focus({ preventScroll: true })
   }
 
-  sidebarHead.append(backBtn, heading, mobileNavBtn, mobileSearchBtn)
+  sidebarHead.append(backBtn, heading, developerBadge, mobileNavBtn, mobileSearchBtn)
 
   const sidebarBody = node('div', null, 'spSidebarBody')
 
@@ -1553,6 +1559,7 @@ export function createSettingsPage(ctx) {
     },
     sync({ reason = '' } = {}) {
       updateNavBadges()
+      syncDeveloperBadge()
       if (!isOpen) return
       if (activeTab === 'providers') {
         const bridge = ctx.getModelsBridge()
