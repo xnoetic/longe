@@ -163,11 +163,13 @@ async function loopbackModel(t){
         part({choices:[{index:0,delta:{content:' --from-model'},finish_reason:'stop'}],usage:{prompt_tokens:9,completion_tokens:3}})
         return res.end('data: [DONE]\n\n')
       }
-      const messages=JSON.parse(body||'{}').messages||[],asked=messages.findLastIndex(m=>m.role==='user')
-      // S-40, S-41. One read, one change and one command, each in its own step.
+      const payload=JSON.parse(body||'{}')
+      const messages=payload.messages||[],asked=messages.findLastIndex(m=>m.role==='user')
+      const offered=new Set((payload.tools||[]).map(x=>x.function?.name))
+      // S-40, S-41, D-45. One read, one change and one command, each in its own step when offered.
       const work=[['read_file',{path:'notice.md'}],['edit_file',{path:'notice.md',old:'九点',new:'十点'}],
         ['run_command',{command:'grep -c 十点 notice.md'}]][(messages.length-asked-1)/2]
-      if(String(messages[asked]?.content).includes('动手')&&work){
+      if(String(messages[asked]?.content).includes('动手')&&work&&offered.has(work[0])){
         part({choices:[{index:0,delta:{tool_calls:[{index:0,id:'call_'+messages.length,type:'function',
           function:{name:work[0],arguments:JSON.stringify(work[1])}}]}}]})
         part({choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:20,completion_tokens:4}})
@@ -2742,6 +2744,119 @@ test('S-40 S-41 S-43 / project tools default to ask, support Cindy 4 tiers befor
   await chooseFolder('使用这个文件夹')
   await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
   assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// D-45, R-22, S-41, S-42. Live permission switching during streaming and approval waits,
+// immediate effect on pending approvals, review quick-switch approve, and right-panel trigger.
+test('D-45 / permission can be changed anytime during active tasks and takes effect immediately',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'随时改权项目')
+  mkdirSync(folder)
+  const file=join(folder,'notice.md')
+  writeFileSync(file,'# 通知\n\n上午九点集合。\n')
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  const owner=dialog(page),mode=desk.locator('#mode')
+  const pickMode=async id=>{
+    await desk.locator('#permissions').click()
+    await access(page).locator(`.apRow[data-mode="${id}"]`).click()
+    await access(page).waitFor({state:'hidden'})
+  }
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await mode.filter({hasText:'默认权限'}).waitFor()
+
+  // 1) Switch permissions while a task is actively streaming.
+  await say(page,'慢慢等一下',false)
+  await desk.locator('#stop').waitFor({state:'visible'})
+  await desk.locator('#permissions:enabled').waitFor()
+  assert.equal(await desk.locator('#stop').isVisible(),true)
+  assert.equal(model.waiting(),1)
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apNote').filter({hasText:'切换后立即生效，后续操作按新权限执行。'}).waitFor()
+  await access(page).locator('.apRow[data-mode=acceptEdits]').click()
+  await access(page).waitFor({state:'hidden'})
+  await mode.filter({hasText:'允许编辑'}).waitFor()
+  model.release()
+  await desk.locator('#record [data-kind=answer]').first().waitFor()
+  await mode.filter({hasText:'允许编辑'}).waitFor()
+
+  // 2) Waiting on approval: switching via #permissions immediately unblocks allowed actions.
+  await pickMode('ask')
+  await say(page,'动手改一次',false)
+  await desk.locator('#reason').filter({hasText:'notice.md'}).waitFor()
+  assert.equal(await desk.locator('#permissions').isDisabled(),false)
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apNote').filter({hasText:'切换后立即生效，当前待审操作随之放行或拒绝。'}).waitFor()
+  await shot(page,'d45-access-popover-waiting')
+  await access(page).locator('.apRow[data-mode=acceptEdits]').click()
+  await access(page).waitFor({state:'hidden'})
+  await mode.filter({hasText:'允许编辑'}).waitFor()
+  // Pending edit executed immediately and task advanced to command approval.
+  await desk.locator('#reason').filter({hasText:'grep'}).waitFor()
+  assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午十点集合。\n')
+  // Upgrading to full while waiting on command immediately executes it and finishes the turn.
+  await pickMode('full')
+  await mode.filter({hasText:'完全访问'}).waitFor()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+
+  // 3) Review modal quick-switch buttons: 允许编辑并批准 & 完全访问并批准 (with Enter guard & dark/compact shots).
+  writeFileSync(file,'# 通知\n\n上午九点集合。\n')
+  await pickMode('ask')
+  await say(page,'动手用弹窗快捷切',false)
+  await desk.locator('#reason').filter({hasText:'notice.md'}).waitFor()
+  await desk.locator('#confirm').click()
+  await owner.getByRole('heading',{name:'核对文件修改'}).waitFor()
+  await button(owner,'允许编辑并批准').waitFor()
+  // Enter on confirm quick-switch button must not trigger approval.
+  await button(owner,'允许编辑并批准').focus()
+  await button(owner,'允许编辑并批准').press('Enter')
+  assert.equal(await owner.isVisible(),true)
+  assert.match(readFileSync(file,'utf8'),/九点/)
+  await shot(page,'d45-review-edit-light')
+  await button(owner,'允许编辑并批准').click()
+  await owner.waitFor({state:'hidden'})
+  await mode.filter({hasText:'允许编辑'}).waitFor()
+  await desk.locator('#reason').filter({hasText:'grep'}).waitFor()
+  assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午十点集合。\n')
+  // Switch to real dark theme via Host Appearance & Layout before checking command review & dark popover.
+  await page.locator('#arrange').click()
+  await page.locator('#themeDark').click()
+  await page.locator('#arrange').click()
+  await desk.locator('#confirm').click()
+  await owner.getByRole('heading',{name:'核对命令'}).waitFor()
+  await button(owner,'完全访问并批准').waitFor()
+  await page.waitForTimeout(180)
+  await shot(page,'d45-review-cmd-dark')
+  await checkGeometry(page,702,587)
+  await shot(page,'d45-review-cmd-702')
+  await checkGeometry(page,1360,820)
+  await button(owner,'完全访问并批准').click()
+  await owner.waitFor({state:'hidden'})
+  await mode.filter({hasText:'完全访问'}).waitFor()
+  assert.equal(await desk.locator('#permissions').getAttribute('data-access'),'full')
+  await desk.locator('#record [data-kind=answer]').nth(2).waitFor()
+
+  // 4) Downgrading to 计划模式 via right-panel 会话详情 immediately rejects pending edit and keeps file intact.
+  writeFileSync(file,'# 通知\n\n上午九点集合。\n')
+  await pickMode('ask')
+  await say(page,'动手但中途切计划',false)
+  await desk.locator('#reason').filter({hasText:'notice.md'}).waitFor()
+  const infoPanel=await openRightTab(page,'info')
+  await button(infoPanel,'切换权限').click()
+  await page.waitForTimeout(120)
+  await shot(page,'d45-access-popover-dark')
+  await access(page).locator('.apRow[data-mode=plan]').click()
+  await access(page).waitFor({state:'hidden'})
+  await mode.filter({hasText:'计划模式'}).waitFor()
+  await desk.locator('#record [data-kind=answer]').nth(3).waitFor()
+  assert.equal(readFileSync(file,'utf8'),'# 通知\n\n上午九点集合。\n')
   assert.deepEqual([errors,outside],[[],[]])
 })
 

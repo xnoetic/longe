@@ -28,25 +28,67 @@ public sealed partial class AgentDesk
         return new {text=outputs.GetValueOrDefault((s.Id,input.Step))};
     }
 
+    // R-22, D-45. The owner can switch access mode at any time (idle, running, waiting or stopping)
+    // unless the conversation is archived or read-only. Task progress events do not make a picker stale,
+    // while another window's concurrent access change or revocation still fails with STALE.
     private object ChangeAccess(AccessInput input)
     {
         var s=log.Read(input.Session);
-        Fresh(s,input.Expected);
-        Idle(s);
         if (!projectTools || !Enum.IsDefined(input.Mode)) throw new DeskError("DENIED");
+        if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
+        if (input.Expected<0 || input.Expected>s.Seq ||
+            s.Events.Skip((int)input.Expected).Any(e=>e.Item.Kind is "access" or "revoke" or "archive"))
+            throw new DeskError("STALE");
         if (input.Mode==s.Mode) return new {s.Seq};
         var view=View(s);
-        var (code,label)=input.Mode switch
-        {
-            AccessMode.Plan=>("plan","计划模式"),
-            AccessMode.Ask=>("ask","默认权限"),
-            AccessMode.AcceptEdits=>("acceptEdits","允许编辑"),
-            _=>("full","完全访问")
-        };
+        var (code,label)=ProjectTools.AccessMeta(input.Mode);
         log.Append(s,new Note("access","访问权限改为"+label,Code:code));
-        // A request prepared under the old mode is stale.
-        view.Grant=view.Grant with {Revision=Wire.Id()};
+        if (active.TryGetValue(s.Id,out var job))
+            ApplyLiveAccess(job,input.Mode,label);
+        else
+            // A request prepared under the old mode while idle is stale.
+            view.Grant=view.Grant with {Revision=Wire.Id()};
         return new {s.Seq};
+    }
+
+    // D-45. Immediately propagates a mode change into the active task and any pending tool approval.
+    // Must be called under sync lock.
+    private void ApplyLiveAccess(Job job,AccessMode nextMode,string label)
+    {
+        if (job.Project==null) return;
+        // R-13, R-22. Semantic skills keep read-only project tools for the active turn;
+        // the session's updated mode still persists for subsequent ordinary turns.
+        var effective=job.Skill!=null ? AccessMode.Plan : nextMode;
+        job.Project.SetMode(effective);
+        var s=job.Session;
+        if (job.Pending is not { Action: { } act } wait || s.Phase!=JobState.Waiting ||
+            wait.State!=GrantState.Pending || job.Cancel.IsCancellationRequested)
+            return;
+        var policy=ProjectTools.Evaluate(effective,act.Tool);
+        if (policy==ToolPolicy.Deny || !job.Project.AllowsAction(effective,act))
+        {
+            var revoked=HarnessDecisions.StepGrant(wait.State,GrantAction.Revoke,true);
+            if (revoked.Kind!=GrantOutcomeKind.Next) return;
+            wait.State=revoked.State!.Value;
+            job.Pending=null;
+            Move(job,JobSignal.Resume,"actionDenied","访问权限已改为"+label+"，未执行："+wait.Text,
+                code:"ACCESS_CHANGED",provenance:wait.Provenance);
+            wait.Answer.TrySetResult(new(Course.Denied,
+                "用户已将访问权限改为"+label+"，没有执行这次操作。请按新的访问权限继续。"));
+            return;
+        }
+        if (ProjectTools.AllowsWithoutAsking(effective,act.Tool) && Now<wait.Until)
+        {
+            var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
+            if (approved.Kind!=GrantOutcomeKind.Next) return;
+            var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
+            if (consumed.Kind!=GrantOutcomeKind.Next) return;
+            wait.State=consumed.State!.Value;
+            job.Pending=null;
+            Move(job,JobSignal.Resume,"actionApproved","访问权限已改为"+label+"，自动放行："+wait.Text,
+                provenance:wait.Provenance is { } prov ? prov with { Consumed=true } : null);
+            wait.Answer.TrySetResult(new(Course.Approved));
+        }
     }
 
     private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,bool readOnly)
@@ -128,48 +170,117 @@ public sealed partial class AgentDesk
     private async Task<(ToolOutcome,bool)> ChangeAsync(Job job,ProjectTools project,ToolCall call,string key)
     {
         var token=job.Cancel.Token;
-        ProjectAction action;
-        try
+        var asked=false;
+        for (;;)
         {
-            project.Check();
-            action=project.Prepare(call);
-        }
-        catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException) { return (ProjectTools.Refused(e),false); }
-        var asked=project.Mode==AccessMode.Ask || (project.Mode==AccessMode.AcceptEdits && call.Name==ProjectTools.Run);
-        if (asked)
-        {
-            Decision decision;
-            lock (sync)
+            AccessMode liveMode;
+            ProjectAction action;
+            try
             {
-                Check(job);
-                var until=Now+Dialogue.Patience;
-                // The identity covers the exact change, the version it replaces and this grant.
-                var grantId=Wire.Digest(new {job.Id,key,action,job.Grant.Revision,until});
-                var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
-                    job.Snapshot,grantId,action.Tool,job.Step,call.Id,null,action.Tool,
-                    job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(action.Tool),null,until);
-                decision=new(grantId,"action",action.Subject,null,until,provenance:provenance,action:action);
-                Move(job,JobSignal.Prompt,"actionReview",action.Subject,provenance:provenance);
-                job.Pending=decision;
-            }
-            var outcome=await decision.Answer.Task.WaitAsync(decision.Until-Now,time,token).ConfigureAwait(false);
-            if (outcome.Course!=Course.Approved)
-                return (new("用户拒绝了这次操作，没有执行。","用户已拒绝，未执行",Failed:true),true);
-        }
-        ToolOutcome? written=null;
-        // R-7. The last check, the durable start and the effect share one boundary with revocation.
-        Task Begin(Action effect)=>binding.AtBoundary(()=>
-        {
-            lock (sync)
-            {
-                Check(job);
+                lock (sync)
+                {
+                    Check(job);
+                    liveMode=project.Mode;
+                }
                 project.Check();
-                log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
-                effect();
+                if (ProjectTools.Evaluate(liveMode,call.Name)==ToolPolicy.Deny)
+                    return (new("失败：当前为计划模式，不能修改文件或运行命令。请保持只读规划或请用户调整访问权限。",
+                        "计划模式，未执行",Failed:true),asked);
+                action=project.Prepare(call,liveMode);
             }
-        },token);
-        if (action.Tool==ProjectTools.Run) return (await project.RunAsync(action,Begin,token).ConfigureAwait(false),asked);
-        await Begin(()=>written=project.Apply(action)).ConfigureAwait(false);
-        return (written!,asked);
+            catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException)
+            { return (ProjectTools.Refused(e),asked); }
+
+            if (!asked && ProjectTools.NeedsApproval(liveMode,call.Name))
+            {
+                Decision? decision=null;
+                ToolOutcome? immediateRefusal=null;
+                lock (sync)
+                {
+                    Check(job);
+                    liveMode=project.Mode;
+                    if (ProjectTools.Evaluate(liveMode,call.Name)==ToolPolicy.Deny)
+                        immediateRefusal=new("失败：当前为计划模式，不能修改文件或运行命令。请保持只读规划或请用户调整访问权限。",
+                            "计划模式，未执行",Failed:true);
+                    else if (!project.AllowsAction(liveMode,action))
+                        immediateRefusal=new("失败：这个路径在项目目录之外，当前访问模式不允许。",
+                            "路径超出项目目录，未执行",Failed:true);
+                    else if (ProjectTools.NeedsApproval(liveMode,call.Name))
+                    {
+                        var until=Now+Dialogue.Patience;
+                        // The identity covers the exact change, the version it replaces and this grant.
+                        var grantId=Wire.Digest(new {job.Id,key,action,job.Grant.Revision,until});
+                        var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
+                            job.Snapshot,grantId,action.Tool,job.Step,call.Id,null,action.Tool,
+                            job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(action.Tool),null,until);
+                        decision=new(grantId,"action",action.Subject,null,until,provenance:provenance,action:action);
+                        Move(job,JobSignal.Prompt,"actionReview",action.Subject,provenance:provenance);
+                        job.Pending=decision;
+                    }
+                }
+                if (immediateRefusal!=null) return (immediateRefusal,asked);
+                if (decision!=null)
+                {
+                    var outcome=await decision.Answer.Task.WaitAsync(decision.Until-Now,time,token).ConfigureAwait(false);
+                    asked=true;
+                    if (outcome.Course!=Course.Approved)
+                    {
+                        var reason=string.IsNullOrEmpty(outcome.Text) ? "用户拒绝了这次操作，没有执行。" : outcome.Text;
+                        var brief=string.IsNullOrEmpty(outcome.Text) ? "用户已拒绝，未执行" : "权限已收紧，未执行";
+                        return (new(reason,brief,Failed:true),true);
+                    }
+                }
+            }
+
+            ToolOutcome? written=null;
+            ToolOutcome? refusedAtBoundary=null;
+            var retryForApproval=false;
+            // R-7, D-45. The last check (including live access mode), the durable start and the effect share one boundary.
+            async Task<bool> Begin(Action effect)
+            {
+                var ran=false;
+                await binding.AtBoundary(()=>
+                {
+                    lock (sync)
+                    {
+                        Check(job);
+                        project.Check();
+                        var nowMode=project.Mode;
+                        if (ProjectTools.Evaluate(nowMode,action.Tool)==ToolPolicy.Deny)
+                        {
+                            refusedAtBoundary=new("失败：访问权限已改为计划模式，未执行这次操作。","计划模式，未执行",Failed:true);
+                            return;
+                        }
+                        if (!project.AllowsAction(nowMode,action))
+                        {
+                            refusedAtBoundary=new("失败：这个路径在项目目录之外，当前访问模式不允许。","路径超出项目目录，未执行",Failed:true);
+                            return;
+                        }
+                        if (!asked && ProjectTools.NeedsApproval(nowMode,action.Tool))
+                        {
+                            retryForApproval=true;
+                            return;
+                        }
+                        log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
+                        effect();
+                        ran=true;
+                    }
+                },token).ConfigureAwait(false);
+                return ran;
+            }
+
+            if (action.Tool==ProjectTools.Run)
+            {
+                var runOutcome=await project.RunAsync(action,Begin,token).ConfigureAwait(false);
+                if (refusedAtBoundary!=null) return (refusedAtBoundary,asked);
+                if (retryForApproval) continue;
+                return (runOutcome ?? throw new DeskError("DENIED"),asked);
+            }
+            var applied=await Begin(()=>written=project.Apply(action)).ConfigureAwait(false);
+            if (refusedAtBoundary!=null) return (refusedAtBoundary,asked);
+            if (retryForApproval) continue;
+            if (!applied) throw new DeskError("DENIED");
+            return (written!,asked);
+        }
     }
 }

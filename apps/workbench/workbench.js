@@ -105,7 +105,8 @@ function actions(){
   $('model').disabled=locked||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
   $('confirm').disabled=locked||!!pending
-  $('permissions').disabled=$('agent').disabled=locked||state.readOnly||state.busy||!!pending
+  $('agent').disabled=locked||state.readOnly||state.busy||!!pending
+  $('permissions').disabled=locked||state.readOnly||!!pending
   $('add').disabled=$('chooseProject').disabled=locked||state.readOnly||!!pending
   $('contextRing').disabled=locked||!!pending
   $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value||draftFiles().length?'草稿已保存':''

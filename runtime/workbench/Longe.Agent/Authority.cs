@@ -378,7 +378,7 @@ public sealed partial class AgentDesk
         if (wait.Action is { } act)
             return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
                 sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
-                folder=job.Project!.Root,provenance=wait.Provenance};
+                folder=job.Project!.Root,access=job.Session.Mode,provenance=wait.Provenance};
         var p=wait.Proposal;
         return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
             model=job.Snapshot.Label, sources=job.Grant.Materials.Select(m=>m.Source),
@@ -443,6 +443,13 @@ public sealed partial class AgentDesk
         if (input.Decision!=wait.Id || wait.Questions!=null) throw new DeskError("STALE");
         // Only a plan can be revised, and a revision is not an acceptance.
         if (input.Revise!=null && (wait.Proposal!=null || wait.Action!=null || input.Approve)) throw new DeskError("BAD_INPUT");
+        // D-45. Quick mode-switch + approve is only valid when approving a pending project tool action
+        // and the target mode actually permits that tool without asking.
+        if (input.Mode!=null && (wait.Action==null || !input.Approve || input.Revise!=null ||
+            !projectTools || !Enum.IsDefined(input.Mode.Value) ||
+            !ProjectTools.AllowsWithoutAsking(input.Mode.Value,wait.Action.Tool) ||
+            job.Project==null || !job.Project.AllowsAction(input.Mode.Value,wait.Action)))
+            throw new DeskError("BAD_INPUT");
         var advice=input.Revise==null ? null : Wire.Plain(input.Revise,4000).Trim();
         try
         {
@@ -464,10 +471,18 @@ public sealed partial class AgentDesk
             }
             else if (wait.Action!=null)
             {
-                // R-22. A refusal is an answer to the agent, so the task goes on either way.
+                // R-22, D-45. A refusal is an answer to the agent, so the task goes on either way.
                 if (input.Approve)
                 {
                     Check(job);
+                    if (job.Project==null || (job.Project.Mode==AccessMode.Plan && input.Mode==null))
+                        throw new DeskError("STALE");
+                    if (input.Mode is { } nextMode && nextMode!=s.Mode)
+                    {
+                        var (code,label)=ProjectTools.AccessMeta(nextMode);
+                        log.Append(s,new Note("access","访问权限改为"+label,Code:code));
+                        job.Project.SetMode(job.Skill!=null ? AccessMode.Plan : nextMode);
+                    }
                     var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
                     if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
                     var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);

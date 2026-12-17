@@ -495,6 +495,14 @@ public sealed partial class AgentDesk
                                 job.GraphInputs is {Count:>0},job.Executor);
                             log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
                         }
+                        if (job.Project!=null)
+                        {
+                            // D-45. Refresh the tool catalog digest when live access mode switches between Plan and writable modes.
+                            var refreshed=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
+                                job.GraphInputs is {Count:>0},job.Executor);
+                            if (refreshed.ToolCatalogDigest!=job.Snapshot.ToolCatalogDigest)
+                                job.Snapshot=refreshed;
+                        }
                         ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id);
                         job.Step=step;
                         job.Visible.Clear();

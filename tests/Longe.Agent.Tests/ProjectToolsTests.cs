@@ -31,7 +31,7 @@ public sealed class ProjectToolsTests
     {
         internal readonly TestSession T;
         internal readonly string Folder;
-        internal Project(Scripted model,bool bind=true)
+        internal Project(IModel model,bool bind=true)
         {
             T=new([new PracticeModel(),model]);
             Folder=Path.Combine(T.Root,"work");
@@ -204,20 +204,271 @@ public sealed class ProjectToolsTests
     }
 
     [Fact]
-    public async Task S42_TheModeIsFixedDuringATaskAndABranchKeepsIt()
+    public async Task D45_ModeChangesWhileWaitingForAnswerTakeEffectNextRoundAndBranchKeepsIt()
     {
-        var model=new Scripted(Use((Dialogue.Ask,new {questions=new[]{new {question="哪一处？"}}})),Say("好"));
+        var model=new Scripted(
+            Use((Dialogue.Ask,new {questions=new[]{new {question="哪一处？"}}})),
+            Use(Read("src/app.txt")),
+            Use(Edit("src/app.txt","二","贰")),
+            Say("改好了"));
         await using var p=new Project(model);
         p.Mode("plan");
-        p.T.Send("看看");
+        var seqBeforeSend=p.T.Seq;
+        p.T.Send("先看看再改");
         while (!p.T.Snapshot().TryGetProperty("ask",out _)) await Task.Delay(5);
-        Assert.Equal("BUSY",Code(()=>p.Mode("full")));
+        // Round 1 started in plan mode: only read tools offered.
+        Assert.Equal(ProjectTools.Readers,model.Seen[0].Tools.Where(ProjectTools.Known));
+        // Signed page still cannot change access while busy.
+        Assert.Equal("DENIED",Code(()=>p.T.Call("access",new {session=p.T.Id,expected=p.T.Seq,mode="full"})));
+        // Trusted Host can switch access while busy, even using a pre-progress sequence number.
+        p.T.Call("access",new {session=p.T.Id,expected=seqBeforeSend,mode="full"},true);
+        Assert.Equal("full",p.T.Snapshot().GetProperty("access").GetString());
         p.T.Call("answer",new {session=p.T.Id,task=p.T.Current,decision=p.T.Snapshot().GetProperty("ask").GetProperty("decision").GetString()});
         var end=await p.T.Wait();
+        Assert.Equal("completed",end.GetProperty("phase").GetString());
+        // Next round immediately gained write tools and updated system prompt.
+        Assert.Contains(ProjectTools.Edit,model.Seen[1].Tools);
+        Assert.Contains("完全访问",model.Seen[1].Messages[0].Content);
+        Assert.Equal("一\n贰\n三\n",File.ReadAllText(p.At("src/app.txt")));
         var child=Wire.Id();
         p.T.Call("fork",new {session=p.T.Id,expected=end.GetProperty("seq").GetInt64(),child});
         p.T.Id=child;
-        Assert.Equal("plan",p.T.Snapshot().GetProperty("access").GetString());
+        Assert.Equal("full",p.T.Snapshot().GetProperty("access").GetString());
+    }
+
+    [Fact]
+    public async Task D45_SwitchingAccessWhileWaitingForActionResolvesPendingImmediately()
+    {
+        // Subcase A + B + C: ask -> acceptEdits unblocks pending edit & runs second edit, keeps command pending;
+        // acceptEdits -> ask keeps command pending; ask -> full unblocks pending command.
+        var model=new Scripted(
+            Use(Read("src/app.txt")),
+            Use(Edit("src/app.txt","一","壹"),Edit("src/app.txt","二","贰"),Run("touch ran")),
+            Say("全部完成"));
+        await using var p=new Project(model);
+        p.T.Send("连续改两处再跑命令");
+        var firstEdit=await p.T.Wait("action");
+        Assert.Equal("ask",firstEdit.GetProperty("access").GetString());
+        Assert.Equal("一\n二\n三\n",File.ReadAllText(p.At("src/app.txt")));
+        // Upgrade to acceptEdits: immediately unblocks edit #1 and runs edit #2, stops at command.
+        p.Mode("acceptEdits");
+        var pendingCmd=await p.T.Wait("action");
+        Assert.Equal("touch ran",pendingCmd.GetProperty("command").GetString());
+        Assert.Equal("acceptEdits",pendingCmd.GetProperty("access").GetString());
+        Assert.Equal("壹\n贰\n三\n",File.ReadAllText(p.At("src/app.txt")));
+        // Stale approval for already auto-approved edit #1 is rejected.
+        Assert.Equal("STALE",Code(()=>p.T.Decide(firstEdit,true)));
+        // Switching back to ask while waiting on command keeps it pending.
+        p.Mode("ask");
+        Assert.Equal("action",p.T.Snapshot().GetProperty("pending").GetString());
+        Assert.False(File.Exists(p.At("ran")));
+        // Upgrading to full immediately unblocks and runs the pending command.
+        p.Mode("full");
+        Assert.Equal("completed",(await p.T.Wait()).GetProperty("phase").GetString());
+        Assert.True(File.Exists(p.At("ran")));
+
+        // Subcase D: downgrading ask -> plan while waiting on an edit immediately rejects it and continues read-only.
+        var planModel=new Scripted(
+            Use(Read("src/app.txt")),
+            Use(Edit("src/app.txt","三","叁")),
+            Say("已按计划模式说明"));
+        await using var p2=new Project(planModel);
+        p2.T.Send("改第三行");
+        var pendingEdit=await p2.T.Wait("action");
+        p2.Mode("plan");
+        Assert.Equal("completed",(await p2.T.Wait()).GetProperty("phase").GetString());
+        Assert.Equal("一\n二\n三\n",File.ReadAllText(p2.At("src/app.txt")));
+        Assert.Contains("计划模式",planModel.Last(2));
+        Assert.Equal(ProjectTools.Readers,planModel.Seen[2].Tools.Where(ProjectTools.Known));
+        Assert.Equal("STALE",Code(()=>p2.T.Decide(pendingEdit,true)));
+
+        // Subcase E: external file change while waiting still blocks write even after upgrading to acceptEdits.
+        var digestModel=new Scripted(Use(Read("src/app.txt")),Use(Edit("src/app.txt","一","壹")),Say("收到"));
+        await using var p3=new Project(digestModel);
+        p3.T.Send("改第一行");
+        await p3.T.Wait("action");
+        File.WriteAllText(p3.At("src/app.txt"),"外部改动\n");
+        p3.Mode("acceptEdits");
+        Assert.Equal("completed",(await p3.T.Wait()).GetProperty("phase").GetString());
+        Assert.Equal("外部改动\n",File.ReadAllText(p3.At("src/app.txt")));
+        Assert.Contains("没有写入",digestModel.Last(2));
+    }
+
+    [Fact]
+    public async Task D45_DowngradingMidResponseAndDuringRunningCommandEnforcesNewMode()
+    {
+        // 1) Downgrade full -> plan while LLM is in-flight: returned write/run calls are refused cleanly without crashing.
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var round=0;
+        var model=new BlockingModel(async (turn,ct)=>
+        {
+            if (Interlocked.Increment(ref round)==1)
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return Use(Read("src/app.txt"),Edit("src/app.txt","一","壹"),Run("touch never"))(turn);
+            }
+            return Say("收到计划模式")(turn);
+        });
+        await using var p=new Project(model);
+        p.Mode("full");
+        p.T.Send("读改跑");
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        p.Mode("plan");
+        release.TrySetResult();
+        var done=await p.T.Wait();
+        Assert.Equal("completed",done.GetProperty("phase").GetString());
+        Assert.Equal("一\n二\n三\n",File.ReadAllText(p.At("src/app.txt")));
+        Assert.False(File.Exists(p.At("never")));
+        Assert.Equal(ProjectTools.Readers,model.Seen[1].Tools.Where(ProjectTools.Known));
+        Assert.Contains("计划模式",model.Seen[1].Messages[0].Content);
+
+        // 2) Downgrade full -> ask while LLM is in-flight: returned edit pauses for approval instead of running directly.
+        var entered2=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release2=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var round2=0;
+        var model2=new BlockingModel(async (turn,ct)=>
+        {
+            var r=Interlocked.Increment(ref round2);
+            if (r==1) return Use(Read("src/app.txt"))(turn);
+            if (r==2)
+            {
+                entered2.TrySetResult();
+                await release2.Task.WaitAsync(ct);
+                return Use(Edit("src/app.txt","一","壹"))(turn);
+            }
+            return Say("完成")(turn);
+        });
+        await using var p2=new Project(model2);
+        p2.Mode("full");
+        p2.T.Send("改文件");
+        await entered2.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        p2.Mode("ask");
+        release2.TrySetResult();
+        var pending=await p2.T.Wait("action");
+        Assert.Equal("一\n二\n三\n",File.ReadAllText(p2.At("src/app.txt")));
+        p2.T.Decide(pending,true);
+        Assert.Equal("completed",(await p2.T.Wait()).GetProperty("phase").GetString());
+        Assert.Equal("壹\n二\n三\n",File.ReadAllText(p2.At("src/app.txt")));
+
+        // 3) D-45 A2: an already-started command finishes when downgraded to plan, while the very next edit in the same batch is refused.
+        var cmdModel=new Scripted(
+            Use(Read("src/app.txt")),
+            Use(Run("echo STARTED > mark; while [ ! -f go ]; do sleep 0.02; done; echo DONE > finished"),
+                Edit("src/app.txt","二","贰")),
+            Say("完"));
+        await using var p3=new Project(cmdModel);
+        p3.Mode("full");
+        p3.T.Send("先跑命令再改文件");
+        for (int i=0;i<500 && !File.Exists(p3.At("mark"));i++) await Task.Delay(10);
+        Assert.True(File.Exists(p3.At("mark")));
+        p3.Mode("plan");
+        File.WriteAllText(p3.At("go"),"1");
+        Assert.Equal("completed",(await p3.T.Wait()).GetProperty("phase").GetString());
+        Assert.True(File.Exists(p3.At("finished")));
+        Assert.Equal("一\n二\n三\n",File.ReadAllText(p3.At("src/app.txt")));
+        Assert.Equal(ProjectTools.Readers,cmdModel.Seen[2].Tools.Where(ProjectTools.Known));
+    }
+
+    [Fact]
+    public async Task D45_ReviewQuickSwitchAtomicallyChangesModeAndApproves()
+    {
+        var model=new Scripted(
+            Use(Read("src/app.txt")),
+            Use(Edit("src/app.txt","一","壹"),Edit("src/app.txt","二","贰"),Run("echo 1 > c1"),Run("echo 2 > c2")),
+            Say("全好"));
+        await using var p=new Project(model);
+        p.T.Send("批量改文件并跑命令");
+        var firstEdit=await p.T.Wait("action");
+        var firstId=firstEdit.GetProperty("decision").GetString();
+        // Invalid quick-switch modes are rejected without clearing the pending approval or changing mode.
+        Assert.Equal("BAD_INPUT",Code(()=>p.T.Call("decide",new {session=p.T.Id,task=p.T.Current,decision=firstId,approve=true,mode="plan"},true)));
+        Assert.Equal("BAD_INPUT",Code(()=>p.T.Call("decide",new {session=p.T.Id,task=p.T.Current,decision=firstId,approve=false,mode="acceptEdits"},true)));
+        Assert.Equal("DENIED",Code(()=>p.T.Call("decide",new {session=p.T.Id,task=p.T.Current,decision=firstId,approve=true,mode="acceptEdits"},false)));
+        Assert.Equal("ask",p.T.Snapshot().GetProperty("access").GetString());
+        // Atomic 允许编辑并批准: edits #1 and #2 both run, command #1 pauses.
+        p.T.Call("decide",new {session=p.T.Id,task=p.T.Current,decision=firstId,approve=true,mode="acceptEdits"},true);
+        var firstCmd=await p.T.Wait("action");
+        Assert.Equal("echo 1 > c1",firstCmd.GetProperty("command").GetString());
+        Assert.Equal("acceptEdits",p.T.Snapshot().GetProperty("access").GetString());
+        Assert.Equal("壹\n贰\n三\n",File.ReadAllText(p.At("src/app.txt")));
+        // acceptEdits does not permit commands without asking -> rejected cleanly.
+        var cmdId=firstCmd.GetProperty("decision").GetString();
+        Assert.Equal("BAD_INPUT",Code(()=>p.T.Call("decide",new {session=p.T.Id,task=p.T.Current,decision=cmdId,approve=true,mode="acceptEdits"},true)));
+        // Atomic 完全访问并批准: command #1 and #2 both run.
+        p.T.Call("decide",new {session=p.T.Id,task=p.T.Current,decision=cmdId,approve=true,mode="full"},true);
+        Assert.Equal("completed",(await p.T.Wait()).GetProperty("phase").GetString());
+        Assert.Equal("full",p.T.Snapshot().GetProperty("access").GetString());
+        Assert.True(File.Exists(p.At("c1")));
+        Assert.True(File.Exists(p.At("c2")));
+    }
+
+    [Fact]
+    public async Task D45_ConcurrentAccessConflictsWhileTaskProgressDoesNotAndPolicyIsExhaustive()
+    {
+        var model=new Scripted(Use(Read("src/app.txt")),Use(Edit("src/app.txt","一","壹")),Say("好"));
+        await using var p=new Project(model);
+        var windowASeq=p.T.Seq;
+        var windowBSeq=p.T.Seq;
+        p.T.Send("改");
+        await p.T.Wait("action");
+        // Sequence has advanced due to accepted/running/tool/actionReview, yet no access event occurred -> Window A succeeds.
+        Assert.True(p.T.Seq>windowASeq);
+        p.T.Call("access",new {session=p.T.Id,expected=windowASeq,mode="acceptEdits"},true);
+        // Window B still holds the stale pre-access sequence -> STALE, never overwrites Window A's choice.
+        Assert.Equal("STALE",Code(()=>p.T.Call("access",new {session=p.T.Id,expected=windowBSeq,mode="full"},true)));
+        Assert.Equal("completed",(await p.T.Wait()).GetProperty("phase").GetString());
+        Assert.Equal("acceptEdits",p.T.Snapshot().GetProperty("access").GetString());
+        // Archived sessions remain read-only.
+        p.T.Call("organize",new {session=p.T.Id,expected=p.T.Seq,action="archive"});
+        Assert.Equal("READ_ONLY",Code(()=>p.Mode("full")));
+
+        // Exhaustive check over all 4 AccessModes x 6 ProjectTools.
+        var expected=new Dictionary<(AccessMode,string),ToolPolicy>
+        {
+            [(AccessMode.Plan,ProjectTools.Find)]=ToolPolicy.AllowInProject,
+            [(AccessMode.Plan,ProjectTools.Search)]=ToolPolicy.AllowInProject,
+            [(AccessMode.Plan,ProjectTools.ReadFile)]=ToolPolicy.AllowInProject,
+            [(AccessMode.Plan,ProjectTools.WriteFile)]=ToolPolicy.Deny,
+            [(AccessMode.Plan,ProjectTools.Edit)]=ToolPolicy.Deny,
+            [(AccessMode.Plan,ProjectTools.Run)]=ToolPolicy.Deny,
+            [(AccessMode.Ask,ProjectTools.Find)]=ToolPolicy.AllowInProject,
+            [(AccessMode.Ask,ProjectTools.Search)]=ToolPolicy.AllowInProject,
+            [(AccessMode.Ask,ProjectTools.ReadFile)]=ToolPolicy.AllowInProject,
+            [(AccessMode.Ask,ProjectTools.WriteFile)]=ToolPolicy.AskInProject,
+            [(AccessMode.Ask,ProjectTools.Edit)]=ToolPolicy.AskInProject,
+            [(AccessMode.Ask,ProjectTools.Run)]=ToolPolicy.Ask,
+            [(AccessMode.AcceptEdits,ProjectTools.Find)]=ToolPolicy.AllowInProject,
+            [(AccessMode.AcceptEdits,ProjectTools.Search)]=ToolPolicy.AllowInProject,
+            [(AccessMode.AcceptEdits,ProjectTools.ReadFile)]=ToolPolicy.AllowInProject,
+            [(AccessMode.AcceptEdits,ProjectTools.WriteFile)]=ToolPolicy.AllowInProject,
+            [(AccessMode.AcceptEdits,ProjectTools.Edit)]=ToolPolicy.AllowInProject,
+            [(AccessMode.AcceptEdits,ProjectTools.Run)]=ToolPolicy.Ask,
+            [(AccessMode.Full,ProjectTools.Find)]=ToolPolicy.AllowAny,
+            [(AccessMode.Full,ProjectTools.Search)]=ToolPolicy.AllowAny,
+            [(AccessMode.Full,ProjectTools.ReadFile)]=ToolPolicy.AllowAny,
+            [(AccessMode.Full,ProjectTools.WriteFile)]=ToolPolicy.AllowAny,
+            [(AccessMode.Full,ProjectTools.Edit)]=ToolPolicy.AllowAny,
+            [(AccessMode.Full,ProjectTools.Run)]=ToolPolicy.AllowAny,
+        };
+        foreach (var ((m,tool),pol) in expected)
+        {
+            Assert.Equal(pol,ProjectTools.Evaluate(m,tool));
+            Assert.Equal(pol is ToolPolicy.Ask or ToolPolicy.AskInProject,ProjectTools.NeedsApproval(m,tool));
+            Assert.Equal(pol is ToolPolicy.AllowInProject or ToolPolicy.AllowAny,ProjectTools.AllowsWithoutAsking(m,tool));
+        }
+    }
+
+    private sealed class BlockingModel(Func<Turn,CancellationToken,Task<Completion>> respond) : IModel
+    {
+        internal readonly List<Turn> Seen=[];
+        public ModelProfile Profile { get; init; }=new("helper","项目模型","local",false,262144,2048,Dialogue:true);
+        public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+        {
+            Seen.Add(turn);
+            return respond(turn,token);
+        }
     }
 
     [Fact]

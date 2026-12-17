@@ -748,6 +748,7 @@ export function createRightPanel({
     const cfg = []
     for (const [k, v] of data.config || []) {
       if (k === '__modelAction__') cfg.push(button('选择模型', () => panelAction({ kind: 'model' }), 'rpTextLink'))
+      else if (k === '__accessAction__') cfg.push(button('切换权限', () => panelAction({ kind: 'access' }), 'rpTextLink'))
       else cfg.push(pairRow(k, v))
     }
     sec('配置', cfg)
