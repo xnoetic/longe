@@ -67,7 +67,12 @@ public sealed record Contract(Version3 Version, int Data);
 public enum Declaration { Patches, Replaces, Assembly, Sensors, Blueprints, Themes }
 
 /// <summary>Who signed the bytes: the bundled trust root, this profile's local development key, or neither.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(SignerJson))]
 public enum Signer { Bundled, Local, Unknown }
+
+/// <summary>The screen reads the signer as "bundled", "local" or "unknown".</summary>
+internal sealed class SignerJson() : System.Text.Json.Serialization.JsonStringEnumConverter<Signer>(
+    System.Text.Json.JsonNamingPolicy.CamelCase, allowIntegerValues: false);
 
 /// <summary>R-11. Only this Longe's facts: developer mode, registered experimental interfaces and
 /// supported contract versions. Never another application's state.</summary>

@@ -10,7 +10,8 @@ internal static class LocalAuthor
         if (OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(directory) || !Path.IsPathFullyQualified(destination))
             throw new InvalidOperationException();
         var mode = DeveloperModeRecord.Read(home);
-        if (!mode.On) throw new HostError("DENIED",403);
+        // A-53. With the mode off there is no packing; the detail says why for lg.
+        if (!mode.On) throw new HostError("DENIED",403,new { developerMode = false });
         var snapshot = await PluginArtifactArchive.ReadDirectoryAsync(directory);
         var package = LocalKey.Pack(home,snapshot,new HostFacts(true,Admission.Registered,Admission.Registry),owner:true);
         using var file = new FileStream(destination,new FileStreamOptions
