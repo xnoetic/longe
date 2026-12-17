@@ -184,6 +184,8 @@ function stopped(error) {
   navigationId++
   sideRequest++
   el('modal').close()
+  closeRuntimeDialog(false)
+  hideRailTooltip()
   settingsPage?.close(false)
   workspace.dismissDrawer()
   for (const menu of document.querySelectorAll(':popover-open')) menu.hidePopover()
@@ -197,6 +199,7 @@ function stopped(error) {
   showGate(title,desktopHint())
 }
 function modal(label,content,actions = []) {
+  hideRailTooltip()
   detailView = null
   el('heading').textContent = label
   el('body').replaceChildren(...content)
@@ -275,13 +278,101 @@ function checkButton(app,fromDetail = false) {
   b.disabled = inProgress
   return b
 }
+// D-67. Instant hover & focus tooltip for bottom-left rail icon buttons (escapes #rail overflow).
+const railTip = el('railTooltip')
+const railTipMac = /Mac|iPhone|iPad/.test(navigator.platform)
+let railTipTarget = null, railTipTimer = 0
+el('openSettings').dataset.shortcut = railTipMac ? '⌘,' : 'Ctrl+,'
+function positionRailTooltip(btn) {
+  if (!railTip || railTip.hidden || !btn?.isConnected) return
+  const rect = btn.getBoundingClientRect()
+  if (!rect.width && !rect.height) return hideRailTooltip()
+  const w = railTip.offsetWidth, h = railTip.offsetHeight
+  const gap = 8, edge = 8
+  const center = rect.left + rect.width / 2
+  const left = Math.max(edge, Math.min(innerWidth - w - edge, Math.round(center - w / 2)))
+  const above = rect.top - gap - h >= edge
+  const top = above ? Math.round(rect.top - gap - h) : Math.round(rect.bottom + gap)
+  railTip.dataset.side = above ? 'top' : 'bottom'
+  railTip.style.left = left + 'px'
+  railTip.style.top = top + 'px'
+  const arrowX = Math.max(12, Math.min(w - 12, Math.round(center - left)))
+  railTip.style.setProperty('--tip-arrow-x', arrowX + 'px')
+}
+function renderRailTooltip(btn) {
+  if (!railTip || !btn) return
+  const text = btn.dataset.tooltip || btn.getAttribute('aria-label') || ''
+  if (!text) return hideRailTooltip()
+  const parts = [node('span', text)]
+  if (btn.dataset.shortcut) parts.push(node('kbd', btn.dataset.shortcut, 'uiTooltipKey'))
+  railTip.replaceChildren(...parts)
+  railTip.hidden = false
+  btn.setAttribute('aria-describedby', railTip.id)
+  positionRailTooltip(btn)
+}
+function hideRailTooltip() {
+  if (!railTipTimer && !railTipTarget && (!railTip || railTip.hidden)) return
+  clearTimeout(railTipTimer)
+  railTipTimer = 0
+  if (railTipTarget) {
+    if (railTipTarget.getAttribute('aria-describedby') === railTip?.id)
+      railTipTarget.removeAttribute('aria-describedby')
+    railTipTarget = null
+  }
+  if (railTip) railTip.hidden = true
+}
+function showRailTooltip(btn, immediate = false) {
+  if (!railTip || !btn || btn.hidden || btn.disabled || settingsPage?.openState ||
+      document.querySelector('dialog[open]')) return
+  clearTimeout(railTipTimer)
+  const wasVisible = !railTip.hidden && railTipTarget !== null
+  if (railTipTarget && railTipTarget !== btn && railTipTarget.getAttribute('aria-describedby') === railTip.id)
+    railTipTarget.removeAttribute('aria-describedby')
+  railTipTarget = btn
+  if (immediate || wasVisible) renderRailTooltip(btn)
+  else railTipTimer = setTimeout(() => { if (railTipTarget === btn) renderRailTooltip(btn) }, 90)
+}
+function setRailTooltipLabel(btn, tooltipText, ariaLabel = tooltipText) {
+  if (!btn) return
+  btn.dataset.tooltip = tooltipText
+  btn.setAttribute('aria-label', ariaLabel)
+  if (railTipTarget === btn && railTip && !railTip.hidden) renderRailTooltip(btn)
+}
+for (const btn of document.querySelectorAll('#rail .railBottom button[data-tooltip]')) {
+  btn.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') showRailTooltip(btn, false) })
+  btn.addEventListener('pointerleave', () => { if (railTipTarget === btn) hideRailTooltip() })
+  btn.addEventListener('mouseleave', () => { if (railTipTarget === btn) hideRailTooltip() })
+  btn.addEventListener('pointerout', e => { if (railTipTarget === btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) hideRailTooltip() })
+  btn.addEventListener('mouseout', e => { if (railTipTarget === btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) hideRailTooltip() })
+  btn.addEventListener('pointerdown', hideRailTooltip)
+  btn.addEventListener('click', hideRailTooltip)
+  btn.addEventListener('focusin', () => { if (btn.matches(':focus-visible')) showRailTooltip(btn, true) })
+  btn.addEventListener('focusout', () => { if (railTipTarget === btn) hideRailTooltip() })
+}
+el('rail').addEventListener('mouseleave', hideRailTooltip)
+el('rail').addEventListener('pointerleave', hideRailTooltip)
+document.addEventListener('pointermove', e => {
+  if (railTipTarget && !railTipTarget.contains(e.target)) hideRailTooltip()
+})
+document.addEventListener('pointerover', e => {
+  if (railTipTarget && !railTipTarget.contains(e.target)) hideRailTooltip()
+})
+window.addEventListener('resize', hideRailTooltip)
+window.addEventListener('blur', hideRailTooltip)
+document.addEventListener('scroll', hideRailTooltip, true)
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideRailTooltip() })
+
 // A-29. The latest state read measures connectivity. A lost write response is not a failed read.
 function renderConnection() {
   const connected = !connection.unavailable && snapshot.runtime.ready
   const retry = el('reconnect')
   const message = el('connectionMessage')
   const wasFocused = document.activeElement === retry
+  const runtimeRetry = el('runtimeReconnect')
+  const runtimeMsg = el('runtimeConnectionMessage')
+  const runtimeRetryFocused = document.activeElement === runtimeRetry
   el('stale').hidden = !connection.unavailable
+  el('runtimeStale').hidden = !connection.unavailable
   if (connection.unavailable) {
     const phase = connection.phase
     const text = phase === 'ended' ? '连接已结束。'+desktopHint(true) :
@@ -291,11 +382,21 @@ function renderConnection() {
     retry.hidden = connection.ended
     retry.setAttribute('aria-disabled',String(phase === 'retrying'))
     retry.textContent = phase === 'retrying' ? '连接中…' : phase === 'paused' ? '重新连接' : '立即重试'
+    if (runtimeMsg.textContent !== text) runtimeMsg.textContent = text
+    runtimeRetry.hidden = connection.ended
+    runtimeRetry.setAttribute('aria-disabled',String(phase === 'retrying'))
+    runtimeRetry.textContent = retry.textContent
   }
   el('ready').classList.toggle('ok',connected)
   el('ready').classList.toggle('lost',connection.unavailable)
   el('ready').textContent = connection.unavailable ? '未连接' : connected ? '已连接' : '未就绪'
+  setRailTooltipLabel(
+    el('runtime'),
+    connection.unavailable ? '运行状态 · 未连接' : connected ? '运行状态' : '运行状态 · 未就绪',
+    '运行状态'
+  )
   if (wasFocused && (retry.hidden || !connection.unavailable)) el('title').focus({preventScroll:true})
+  if (runtimeRetryFocused && (runtimeRetry.hidden || !connection.unavailable)) el('runtimeHeading').focus({preventScroll:true})
 }
 // D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
@@ -451,8 +552,8 @@ function paintUsageBadges(summary) {
   if (exhausted > 0) parts.push(`${exhausted} 项耗尽`)
   if (alerts > 0) parts.push(`${alerts} 条提醒`)
   const label = parts.join('，')
-  btn.title = label
-  btn.setAttribute('aria-label', label)
+  const tip = parts.join(' · ')
+  setRailTooltipLabel(btn, tip, label)
   settingsPage?.setUsageSummary(summary)
 }
 function dismissUsage() {
@@ -590,7 +691,6 @@ function applyPreferences(value) {
   window.dispatchEvent(new CustomEvent('longe:preferences',{detail:preferences}))
   const page=homePage()
   if (page) {
-    if (!preferences.showTutorial && page.tutorial) dismissAuthority(page)
     page.port?.postMessage({preferences})
   }
   settingsPage?.sync({reason:'preferences'})
@@ -836,9 +936,36 @@ const settingsPage=createSettingsPage({
     navigate('library')
     refresh().catch(report)
   },
-  openRuntime:()=>{ navigate('health'); refresh().catch(report) },
+  getTutorialSessions:()=>homePage()?.sessions?.filter(s=>s.tutorial)||[],
+  startWorkbenchPractice:async ({session=null,exercise=true}={})=>{
+    const selection={action:'tutorial',session,exercise}
+    const existing=homePage()
+    if (existing) {
+      activate(existing)
+      if (existing.port) existing.port.postMessage({selection})
+      else existing.pendingSelection=selection
+      return true
+    }
+    const app=homeApp()
+    if (app) {
+      await openApp(app)
+      const opened=homePage()
+      if (opened?.port) opened.port.postMessage({selection})
+      else if (opened) opened.pendingSelection=selection
+      return true
+    }
+    if (snapshot?.home?.action==='prepare') {
+      await launchHome()
+      const opened=homePage()
+      if (opened?.port) opened.port.postMessage({selection})
+      else if (opened) opened.pendingSelection=selection
+      return true
+    }
+    return false
+  },
   refreshState:()=>refresh().catch(report),
   onOpenChange:(open,tab)=>{
+    if (open) hideRailTooltip()
     el('openSettings').setAttribute('aria-expanded',String(open && tab!=='appearance' && tab!=='usage'))
     el('arrange').setAttribute('aria-expanded',String(open && tab==='appearance'))
     el('openUsage').setAttribute('aria-expanded',String(open && tab==='usage'))
@@ -882,13 +1009,12 @@ function draw() {
   el('gate').hidden = true
   el('layout').hidden = false
   const apps = snapshot.applications
-  const isList = current === 'library', isHealth = current === 'health'
+  const isList = current === 'library'
   mark(el('manage'),isList)
   mark(el('barBrand'),isList)
-  mark(el('runtime'),isHealth)
   el('page').classList.toggle('app',!!active)
-  // The companion may stay open alongside management or health.
-  for (const view of ['library','health']) el(view).hidden = current !== view
+  // The companion may stay open alongside management.
+  el('library').hidden = !isList
   renderConnection()
   el('desk').hidden = !!active
   renderPages()
@@ -917,9 +1043,9 @@ function draw() {
     button('导出旧版'+a.name+'会话 · '+a.key.slice(0,6),()=>exportData({...a,id:'Longe'},true),'secondary')))
   el('tools').hidden = el('filters').hidden && el('add').hidden
   renderPending()
-  pageTitle(isList ? '应用管理' : isHealth ? '运行状态' : active.name)
+  pageTitle(isList ? '应用管理' : active.name)
   if (isList) renderList()
-  if (isHealth) renderRuntime()
+  if (el('runtimeDialog').open) renderRuntime()
   if (changed && !active) desk.scrollTop=scrollPositions.get(current) || 0
   if (detailView && el('modal').open) refreshDetail()
   settingsPage?.sync({reason:'state'})
@@ -973,7 +1099,9 @@ function renderList() {
   }))
   if (!list.length && apps.length) el('list').append(node('p',term ? '没有匹配的应用' : '当前没有已安装的应用'))
 }
+let runtimeTrigger = null
 function renderRuntime() {
+  if (!snapshot) return
   const r = snapshot.runtime
   const services = { DirectoryService:'应用运行记录', ILifecycleSupervisor:'生命周期监督', IBoundaryStateRegistry:'边界状态', RenderedComposition:'运行配置' }
   function line(a,b,technical) {
@@ -982,23 +1110,52 @@ function renderRuntime() {
     item.append(node('span',a),node('span',b))
     return item
   }
-  const head = node('div',null,'healthHead')
-  const reloadBtn = button('刷新',() => connection.refresh().catch(report),'secondary')
-  reloadBtn.id = 'reload'
-  reloadBtn.title = '刷新运行状态'
-  reloadBtn.setAttribute('aria-label','刷新运行状态')
-  head.append(node('h2',connection.unavailable ? 'Longe Host · 上次记录' : 'Longe Host'),reloadBtn)
-  const out = [head,rows([['宿主',r.ready ? '运行中' : '未就绪'],
-    ['应用',r.applications.length+' 个运行中'],['插件实例',r.active+' 个活跃，'+r.pending+' 个等待，'+r.failed+' 个失败']]),
-    node('h2','运行中的应用')]
-  for (const entry of r.applications) {
-    const app = snapshot.applications.find(a => a.key === entry.key)
-    out.push(line(app?.name || '应用','第 '+entry.generation+' 代'))
+  el('runtimeHeading').textContent = connection.unavailable ? '运行状态 · 上次记录' : '运行状态'
+  const out = [
+    node('h3','Longe Host'),
+    rows([['宿主',r.ready ? '运行中' : '未就绪'],
+      ['应用',r.applications.length+' 个运行中'],
+      ['插件实例',r.active+' 个活跃，'+r.pending+' 个等待，'+r.failed+' 个失败']]),
+    node('h3','运行中的应用')
+  ]
+  if (r.applications.length) {
+    const appList = node('div',null,'runtimeList')
+    for (const entry of r.applications) {
+      const app = snapshot.applications.find(a => a.key === entry.key)
+      appList.append(line(app?.name || '应用','第 '+entry.generation+' 代'))
+    }
+    out.push(appList)
+  } else {
+    out.push(node('p','没有正在运行的应用。','runtimeEmpty'))
   }
-  if (!r.applications.length) out.push(node('p','没有正在运行的应用。'))
   // The runtime's type names stay out of the Chinese UI; hover shows them for diagnostics.
-  out.push(node('h2','宿主服务'),...r.services.map(name => line(services[name] || '其他服务','已注册',name)))
-  el('health').replaceChildren(...out)
+  const svcList = node('div',null,'runtimeList')
+  for (const name of r.services) svcList.append(line(services[name] || '其他服务','已注册',name))
+  out.push(node('h3','宿主服务'),svcList)
+  el('runtimeBody').replaceChildren(...out)
+}
+function openRuntimeDialog(trigger = el('runtime')) {
+  if (connection.ended || !snapshot) return
+  hideRailTooltip()
+  for (const menu of document.querySelectorAll(':popover-open')) {
+    try { menu.hidePopover() } catch {}
+  }
+  const dialog = el('runtimeDialog')
+  runtimeTrigger = trigger
+  renderRuntime()
+  renderConnection()
+  if (!dialog.open) {
+    dialog.showModal()
+    el('runtime').setAttribute('aria-expanded','true')
+    el('runtimeHeading').focus({preventScroll:true})
+  }
+  refresh().catch(report)
+}
+function closeRuntimeDialog(restoreFocus = true) {
+  const dialog = el('runtimeDialog')
+  if (!restoreFocus) runtimeTrigger = null
+  if (dialog.open) dialog.close()
+  el('runtime').setAttribute('aria-expanded','false')
 }
 function navigate(view) {
   navigationId++
@@ -1388,12 +1545,13 @@ async function scoped(target,payload,data) {
         target.sessions=result.sessions
         target.projectTree=result.projectTree
         renderNavigation()
+        settingsPage?.sync({reason:'sessions'})
       } else if (op==='search' && result.tag===target.searchTag) {
         target.matches=result.matches
         renderNavigation()
       } else if (['create','draft','attach','detach','erase','submit','fork','organize','answer'].includes(op)) {
         changes.postMessage('sessions')
-      } else if (op==='snapshot' && (!result.tutorial || preferences.showTutorial || target.selected===session)) {
+      } else if (op==='snapshot') {
         target.tutorial=!!result.tutorial
         if (target.selected!==session) {
           target.selected=session
@@ -1484,6 +1642,17 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
           if (document.scripts.length === 1) announce(true)
         },{ once:true })
       }
+      let lastPointer = 0
+      const notifyPointer = (force = false) => {
+        const now = Date.now()
+        if (!force && now - lastPointer < 120) return
+        lastPointer = now
+        available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ pointer:true }) })
+      }
+      document.addEventListener('pointerenter',()=>notifyPointer(true),true)
+      document.addEventListener('pointermove',()=>notifyPointer(false),{passive:true})
+      document.addEventListener('pointerdown',()=>notifyPointer(true),{passive:true})
+      document.addEventListener('pointerleave',()=>{ lastPointer = 0 },true)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         sendShortcut:'${preferences.sendShortcut==='mod-enter'?'mod-enter':'enter'}',
@@ -1971,6 +2140,7 @@ async function openApp(app,side=false,startNew=false) {
     target.port = channel.port1
     target.port.onmessage = async ({data}) => {
       if (!pages.has(target)) return
+      if (data?.pointer === true) { hideRailTooltip(); return }
       if (data?.blank === true && target === homePage() && !target.expired) {
         if (target.tutorial) dismissAuthority(target)
         target.tutorial = false
@@ -2054,7 +2224,10 @@ el('detachSide').onclick = () => { if (companion && !companion.expired) detachPa
 window.addEventListener('longe:detach-help', event => {
   const { topic = 'cover', gap = null, done } = event.detail || {}
   detachView({ appKey: 'host:tutorial', objectKind: 'tutorial', objectId: topic, gap, silent: true })
-    .then(ok => done?.(ok))
+    .then(ok => {
+      if (ok && settingsPage.openState && settingsPage.activeTab === 'help') settingsPage.close(false)
+      done?.(ok)
+    })
     .catch(err => done?.(false, message(err.code)))
 })
 el('pagesMenu').addEventListener('toggle',() => {
@@ -2197,7 +2370,20 @@ el('barBrand').onclick = el('manage').onclick = () => {
   navigate('library')
   refresh().catch(report)
 }
-el('runtime').onclick = () => { navigate('health'); refresh().catch(report) }
+el('runtime').onclick = () => openRuntimeDialog(el('runtime'))
+el('runtimeDismiss').onclick = () => closeRuntimeDialog(true)
+el('reload').onclick = () => connection.refresh().catch(report)
+el('runtimeReconnect').onclick = () => connection.refresh().catch(report)
+el('runtimeDialog').onclose = () => {
+  el('runtime').setAttribute('aria-expanded','false')
+  const trigger = runtimeTrigger
+  runtimeTrigger = null
+  if (!trigger) return
+  const target = document.contains(trigger) && trigger.getClientRects().length ? trigger
+    : el('runtime').getClientRects().length ? el('runtime') : el('toggleNav')
+  try { target?.focus({preventScroll:true}) } catch {}
+}
+backdropClose(el('runtimeDialog'), () => closeRuntimeDialog(true))
 el('reconnect').onclick = () => connection.refresh().catch(report)
 el('first').onclick = el('add').onclick = () => choose()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
@@ -2229,9 +2415,10 @@ async function reattachView(view) {
   if (!view || connection.ended) return
   try { window.focus() } catch { /* ignore */ }
   if (view.objectKind === 'tutorial') {
-    window.dispatchEvent(new CustomEvent('longe:open-help', {
-      detail: { topic: view.objectId || 'cover', gap: view.gap ?? null, standalone: false }
-    }))
+    settingsPage.open('help', {
+      helpTopic: view.objectId || 'cover',
+      helpGap: view.gap ?? null
+    })
     return
   }
   await refresh()

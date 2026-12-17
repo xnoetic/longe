@@ -239,6 +239,11 @@
   padding-bottom:24px;
   gap:0;
 }
+.spContent.spFlush {
+  max-width:none;
+  padding:0;
+  gap:0;
+}
 
 /* Page Header & Section Rhythm */
 .spPageHeader {
@@ -777,6 +782,7 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
   .spMobileSearchBtn { display:inline-flex }
   .spSidebarBody[hidden] { display:none !important }
   .spContent { padding:20px 16px 48px;gap:22px }
+  .spContent.spFlush { padding:0;gap:0 }
   .spPageHeader { flex-direction:column;align-items:stretch;gap:12px }
   .spPageTitleGroup { flex:none }
   .spThemeGrid { grid-template-columns:minmax(0,1fr) }
