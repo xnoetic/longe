@@ -53,6 +53,8 @@ def project_file(project):
 
 def main():
     run("python3", "-B", "build/check-reuse.py", "--report", str(OUT / "reuse-sources.json"))
+    # #111: no project under host/ may reach runtime/reuse/ (D-51: the legacy admission is not wired).
+    run("python3", "-B", "build/check-host-isolation.py", "--report", str(OUT / "reuse-host-isolation.json"))
     run("dotnet", "build", str(REUSE / "Longe.Reuse.slnx"), "--nologo", "-c", "Debug", "-m:1")
     manifest = json.loads((REUSE / "upstream.json").read_text())
     batches = {}
@@ -75,9 +77,10 @@ def main():
             counts[project] = {"passed": passed, "skipped": sorted(skipped)}
         batches[name] = {"title": batch["title"], "tests": counts}
     sources = json.loads(fresh("reuse-sources.json").read_text())
-    evidence = {**CONTEXT, "sources": sources, "batches": batches,
+    isolation = json.loads(fresh("reuse-host-isolation.json").read_text())
+    evidence = {**CONTEXT, "sources": sources, "batches": batches, "hostIsolation": isolation,
                 "passed": sum(t["passed"] for b in batches.values() for t in b["tests"].values()),
-                "wired": False, "pass": sources["pass"] is True}
+                "wired": False, "pass": sources["pass"] is True and isolation["pass"] is True}
     (OUT / "reuse.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n")
     print("Reuse batches:", json.dumps({k: v["tests"] for k, v in batches.items()}, ensure_ascii=False))
 
