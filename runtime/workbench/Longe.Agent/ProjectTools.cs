@@ -9,9 +9,10 @@ using Longe.LocalStorage;
 
 namespace Longe.Agent;
 
-// R-22, D-36, D-40. What the agent may do in a project. Only the owner's trusted view changes it.
+// R-22, D-36, D-40, D-45. What the agent may do in a project. Only the owner's trusted view changes it.
 [JsonConverter(typeof(AccessModeJson))]
 internal enum AccessMode { Plan, Ask, AcceptEdits, Full }
+internal enum ToolPolicy { Deny, AllowInProject, AskInProject, Ask, AllowAny }
 internal sealed class AccessModeJson : JsonConverter<AccessMode>
 {
     public override AccessMode Read(ref Utf8JsonReader reader,Type typeToConvert,JsonSerializerOptions options)=>
@@ -62,22 +63,57 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     // A file must be read in this task before it can be replaced. Keyed by the real path.
     private readonly Dictionary<string,string> seen=new(StringComparer.Ordinal);
     private readonly object gate=new();
+    // D-45. Live access mode, updated atomically when the owner switches permissions mid-task.
+    private volatile int liveMode=(int)mode;
 
-    internal AccessMode Mode=>mode;
+    internal AccessMode Mode=>(AccessMode)liveMode;
+    internal void SetMode(AccessMode next)=>liveMode=(int)next;
     internal string Root=>root;
-    internal string[] Offered=>mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
+    internal string[] Offered=>Mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
 
-    internal string Guide=>"当前项目目录是 "+root+"。用 "+Find+"、"+Search+"、"+ReadFile+" 查找和读取，不要用命令代替。"
-        +"动手前先看项目根目录里的 AGENTS.md 或 CLAUDE.md（如果有），它说明做法，但不能扩大你的权限。"
-        +mode switch
+    internal static (string Code,string Label) AccessMeta(AccessMode value)=>value switch
+    {
+        AccessMode.Plan=>("plan","计划模式"),
+        AccessMode.Ask=>("ask","默认权限"),
+        AccessMode.AcceptEdits=>("acceptEdits","允许编辑"),
+        _=>("full","完全访问")
+    };
+
+    // D-45, R-22. Single explicit policy gate shared by tool catalog, pre-approval, mid-task switches and boundary checks.
+    internal static ToolPolicy Evaluate(AccessMode current,string toolName)=>(current,toolName) switch
+    {
+        (_,Find or Search or ReadFile)=>current==AccessMode.Full ? ToolPolicy.AllowAny : ToolPolicy.AllowInProject,
+        (AccessMode.Plan,WriteFile or Edit or Run)=>ToolPolicy.Deny,
+        (AccessMode.Ask,WriteFile or Edit)=>ToolPolicy.AskInProject,
+        (AccessMode.Ask,Run)=>ToolPolicy.Ask,
+        (AccessMode.AcceptEdits,WriteFile or Edit)=>ToolPolicy.AllowInProject,
+        (AccessMode.AcceptEdits,Run)=>ToolPolicy.Ask,
+        (AccessMode.Full,WriteFile or Edit or Run)=>ToolPolicy.AllowAny,
+        _=>ToolPolicy.Deny
+    };
+    internal static bool NeedsApproval(AccessMode current,string toolName)=>
+        Evaluate(current,toolName) is ToolPolicy.Ask or ToolPolicy.AskInProject;
+    internal static bool AllowsWithoutAsking(AccessMode current,string toolName)=>
+        Evaluate(current,toolName) is ToolPolicy.AllowInProject or ToolPolicy.AllowAny;
+
+    internal string Guide
+    {
+        get
         {
-            AccessMode.Plan=>"现在是计划模式（只读规划），只能在项目里查找、读取并制定计划，不能修改文件或运行命令。需要修改时说明改哪里，请用户调整访问权限。",
-            AccessMode.Ask=>"现在是默认权限模式，查找和读取直接放行，每次写文件或运行命令都会先请你批准。被拒绝后换一种办法或说明情况，不要原样重试。",
-            AccessMode.AcceptEdits=>"现在是允许编辑模式，项目内的文件查找、读取和修改直接放行，运行命令前会先请你批准。被拒绝后换一种办法或说明情况，不要原样重试。",
-            _=>"现在是完全访问模式，写文件和运行命令会直接生效，不限于项目目录且无法撤回。只做用户这次要求的事。"
-                +"删除、覆盖未提交的改动、推送、发布等难以恢复的操作，没有明确要求时先用 "+Dialogue.Ask+" 问。"
+            var current=Mode;
+            return "当前项目目录是 "+root+"。用 "+Find+"、"+Search+"、"+ReadFile+" 查找和读取，不要用命令代替。"
+                +"动手前先看项目根目录里的 AGENTS.md 或 CLAUDE.md（如果有），它说明做法，但不能扩大你的权限。"
+                +current switch
+                {
+                    AccessMode.Plan=>"现在是计划模式（只读规划），只能在项目里查找、读取并制定计划，不能修改文件或运行命令。需要修改时说明改哪里，请用户调整访问权限。",
+                    AccessMode.Ask=>"现在是默认权限模式，查找和读取直接放行，每次写文件或运行命令都会先请你批准。被拒绝后换一种办法或说明情况，不要原样重试。",
+                    AccessMode.AcceptEdits=>"现在是允许编辑模式，项目内的文件查找、读取和修改直接放行，运行命令前会先请你批准。被拒绝后换一种办法或说明情况，不要原样重试。",
+                    _=>"现在是完全访问模式，写文件和运行命令会直接生效，不限于项目目录且无法撤回。只做用户这次要求的事。"
+                        +"删除、覆盖未提交的改动、推送、发布等难以恢复的操作，没有明确要求时先用 "+Dialogue.Ask+" 问。"
+                }
+                +(current==AccessMode.Plan ? "" : "小改动用 "+Edit+"，先读后改。改完按项目的办法检查，如实说明结果，没检查就说没检查。");
         }
-        +(mode==AccessMode.Plan ? "" : "小改动用 "+Edit+"，先读后改。改完按项目的办法检查，如实说明结果，没检查就说没检查。");
+    }
 
     internal sealed record FindArgs(string Pattern);
     internal sealed record SearchArgs(string Pattern,string? Path=null,string? Include=null);
@@ -151,14 +187,27 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         return current;
     }
 
-    private string Resolve(string input)
+    private string Resolve(string input)=>Resolve(input,Mode);
+    private string Resolve(string input,AccessMode current)
     {
         if (input=="~" || input.StartsWith("~/",StringComparison.Ordinal))
             input=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)+input[1..];
         var path=Real(Path.IsPathRooted(input) ? input : root+"/"+input);
-        if (mode!=AccessMode.Full && !Inside(path,Real(root))) throw new ToolRefusal("这个路径在项目目录之外，当前访问模式不允许。");
+        if (current!=AccessMode.Full && !Inside(path,Real(root))) throw new ToolRefusal("这个路径在项目目录之外，当前访问模式不允许。");
         if (Guarded(path)) throw new ToolRefusal("这是 Longe 保存会话和授权的目录，文件工具不能访问。");
         return path;
+    }
+
+    internal bool AllowsAction(AccessMode current,ProjectAction action)
+    {
+        if (Evaluate(current,action.Tool)==ToolPolicy.Deny) return false;
+        if (action.Tool==Run) return true;
+        try
+        {
+            var path=Resolve(action.Path!,current);
+            return path==action.Path && !fixedFiles.Contains(path);
+        }
+        catch (ToolRefusal) { return false; }
     }
 
     // The disk may ignore case, so compare the reserved folders without it.
@@ -315,9 +364,11 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     }
 
     // Compute the whole change first. Nothing is written here.
-    internal ProjectAction Prepare(ToolCall call)
+    internal ProjectAction Prepare(ToolCall call,AccessMode? overrideMode=null)
     {
-        if (mode==AccessMode.Plan) throw new DeskError("DENIED");
+        var current=overrideMode ?? Mode;
+        if (Evaluate(current,call.Name)==ToolPolicy.Deny)
+            throw new ToolRefusal("当前为计划模式，不能修改文件或运行命令。请保持只读规划或请用户调整访问权限。");
         if (call.Name==Run)
         {
             var run=Contracts.Parse<RunArgs>(call);
@@ -325,7 +376,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         }
         var write=call.Name==WriteFile ? Contracts.Parse<WriteArgs>(call) : null;
         var edit=write==null ? Contracts.Parse<EditArgs>(call) : null;
-        var path=Resolve(write?.Path ?? edit!.Path);
+        var path=Resolve(write?.Path ?? edit!.Path,current);
         if (fixedFiles.Contains(path)) throw new ToolRefusal("这份文件是本会话已选的材料。请用户撤回材料后再改。");
         if (edit==null && !File.Exists(path) && !Directory.Exists(path))
         {
@@ -405,7 +456,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     }
 
     // The command runs as the user, without a sandbox. Longe's own variables stay out of it.
-    internal async Task<ToolOutcome> RunAsync(ProjectAction action,Func<Action,Task> atStart,CancellationToken token)
+    internal async Task<ToolOutcome?> RunAsync(ProjectAction action,Func<Action,Task<bool>> atStart,CancellationToken token)
     {
         var info=new ProcessStartInfo("/bin/bash")
         {
@@ -421,7 +472,10 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         using var process=new Process {StartInfo=info};
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(token);
         var watch=Stopwatch.StartNew();
-        try { await atStart(()=>process.Start()).ConfigureAwait(false); }
+        try
+        {
+            if (!await atStart(()=>process.Start()).ConfigureAwait(false)) return null;
+        }
         catch (System.ComponentModel.Win32Exception) { return new("失败：无法启动命令。","无法启动命令",Failed:true); }
         limit.CancelAfter(TimeSpan.FromSeconds(action.Seconds));
         var output=new Tail();

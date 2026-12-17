@@ -31,6 +31,7 @@ function renderPanel(){
     ...(s.capacity?[['上下文窗口',s.capacity.toLocaleString()+(s.external?' token':' 字节')]]:[]),
     ...(s.reserve?[['输出预留',s.reserve.toLocaleString()]]:[]),
     ['访问权限',modeText()],
+    ...(!s.readOnly?[['__accessAction__','']]:[]),
     ['在线发送',s.external&&s.authorized?'已确认目的地':'未授权']
   ]
   const run=[

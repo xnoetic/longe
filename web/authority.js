@@ -14,6 +14,7 @@ const accessOptions=[
 const accessNames=Object.fromEntries(accessOptions.map(o=>[o.id,o.label]))
 const errors={
   STALE:'内容或权限已变化。请关闭后重新核对。', BUSY:'当前任务尚未结束。请先停止任务。',
+  READ_ONLY:'当前会话只读，无法更改访问权限。',
   NO_ROUTE:'请核对目的地并明确确认外发范围。',
   DENIED:'当前应用或材料没有这项授权。', BAD_PATH:'请选择本人拥有的普通目录和文件，不能包含链接或上级路径。',
   BAD_INPUT:'请核对选项和填写的内容。', STORAGE:'无法安全读取或保存。请检查路径、文件与可用空间。',
@@ -94,9 +95,11 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
     list.setAttribute('role','listbox')
     list.setAttribute('aria-label','访问权限')
     list.tabIndex=-1
+    const note=node('p',null,'apNote')
+    note.hidden=true
     const foot=node('div',null,'apFoot')
     foot.hidden=true
-    dialog.append(problem,list,foot)
+    dialog.append(problem,list,note,foot)
     let closed=false,waiting=false,state=null,rows=[],at=0
     function close(value=false){
       if(closed)return
@@ -146,7 +149,13 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
         await call('access',{session,expected:state.seq,mode})
         close(true)
       }catch(e){
-        if(!closed){problem.textContent=explain(e);problem.hidden=false}
+        if(!closed){
+          if(e.code==='STALE'){
+            try{state=await snapshot();render()}catch{}
+          }
+          problem.textContent=explain(e)
+          problem.hidden=false
+        }
       }finally{waiting=false;dialog.removeAttribute('aria-busy')}
     }
     function render(){
@@ -154,11 +163,17 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
       list.replaceChildren()
       foot.replaceChildren()
       const current=state.access==='read'?'plan':(state.access||'ask')
-      const locked=!state.access||state.busy
+      const locked=!state.access||!!state.readOnly
       if(locked){
-        problem.textContent=explain(state.busy?'BUSY':'DENIED')
+        problem.textContent=explain(state.readOnly?'READ_ONLY':'DENIED')
         problem.hidden=false
       }
+      if(!locked&&state.busy){
+        note.textContent=state.pending==='action'
+          ?'切换后立即生效，当前待审操作随之放行或拒绝。'
+          :'切换后立即生效，后续操作按新权限执行。'
+        note.hidden=false
+      }else note.hidden=true
       for(const opt of accessOptions){
         const el=node('button',null,'apRow'+(opt.danger?' caution':''))
         el.type='button'
@@ -446,7 +461,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     ],[state.bound && revoke,back(),inspect])
   }
 
-  // S-41. One change, shown as it will be applied. Refusing it lets the task go on.
+  // S-41, D-45. One change, shown as it will be applied. Refusing it lets the task go on.
   function action(data,decide){
     const rows=[info('项目',data.folder)]
     if(data.command)rows.push(info('限时',data.seconds+' 秒'),node('pre',data.command),
@@ -461,9 +476,17 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       }
       rows.push(info('文件',data.target),panes)
     }
-    rows.push(node('p','仅限这一次。拒绝后任务继续，执行者会得知结果。关闭窗口保留待决定状态。'))
+    rows.push(node('p','拒绝后任务继续，执行者会得知结果。关闭窗口保留待决定状态。'))
+    const mode=data.access==='read'?'plan':(data.access||'ask')
+    const quick=data.command
+      ?(mode!=='full'&&commit('完全访问并批准','decide',()=>({...decide(true),mode:'full'}),'caution'))
+      :(mode==='ask'&&commit('允许编辑并批准','decide',()=>({...decide(true),mode:'acceptEdits'}),'secondary'))
+    if(quick)quick.title=data.command
+      ?'批准本次运行，并将本会话切换为「完全访问」（后续读写和命令直接放行，不限目录）'
+      :'批准本次写入，并将本会话切换为「允许编辑」（后续项目内文件修改不再询问）'
     page(data.command?'核对命令':data.create?'核对新文件':'核对文件修改',rows,[
       commit('拒绝','decide',decide(false),'secondary'),
+      quick,
       commit(data.command?'批准运行':'批准写入','decide',decide(true))
     ])
   }

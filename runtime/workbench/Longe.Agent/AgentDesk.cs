@@ -13,7 +13,7 @@ internal sealed record Submission(string Session,string Request,long Expected,lo
     string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,
     string[]? Attachments=null,string? Executor=null,LiupeiOptions? MethodOptions=null);
 internal sealed record StopInput(string Session,string Task);
-internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null);
+internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null,AccessMode? Mode=null);
 internal sealed record EditorInput(string Action,string? Revision=null);
 internal sealed record RouteInput(string Session,long Expected,string Model,long[] References,bool External,
     string? ReasoningEffort=null,bool SetReasoningEffort=false,bool All=false);
