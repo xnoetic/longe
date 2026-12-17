@@ -4,6 +4,8 @@
 
 > **文档性质**　本文档落实 [D-50](../semantics/decisions.md) 的产品与架构方向，同时作为面向多 Agent 公开评审的架构与路线图草案。**M1 至 M3 按既定范围继续收尾，不受本文影响**；本文中的协议细则、运行时选型、抽离细节及未启动里程碑重排方案均交由多个 Agent 在 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 中补充反例与辩论，经所有者正式裁定后再进入语义包、Lean 形式化模型与代码实现。
 
+> **已裁定的部分**　清单准入、应用之间的依赖和开发者模式已由 [D-51 至 D-53、D-56 和 D-61 至 D-65](../semantics/decisions.md) 定下。本文与它们不一致的地方以裁定为准，正文尚未逐处改写：只认契约版本范围的新写法，不保留 `api: 1`、`api: 2` 的兼容，不用 `minHostVersion` 和 `dataSchemaVersion`；应用之间要求在场用 D-52 的依赖，`consumes` 只管调用；本文指单项的「契约」（如 `longe.models.catalog@1`）改称「接口」。
+
 ## 1. 为什么现在要重新设计 Longe App 架构
 
 Longe 的核心定位与 Cindy 插件体系存在根本分水岭：
@@ -102,6 +104,8 @@ flowchart LR
 | `agent.hostTools` 整包免批调用、`fs: true` 泛权限、静默自动更新、服务端 `defaultInstall`、卸载清空私有数据 | **明确拒绝** | 直接违反 Longe 零隐式信任、最小授权、卸载保留数据并可导出、升级须用户绑定摘要确认与试启动（R-1 至 R-5、D-8）等基础红线。 |
 
 ### 3.3 清单 v3（`longe-plugin.json`）最小结构示意
+
+> **已裁定**　本节的兼容说法和示例字段与 [D-61](../semantics/decisions.md) 不一致，以裁定为准，见文首说明。
 
 现行 `api: 1` 与 `api: 2` 保持向后兼容，新架构引入 `manifestVersion: 3`（具体字段待 #108 定稿）：
 
