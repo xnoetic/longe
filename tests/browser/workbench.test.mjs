@@ -4971,7 +4971,8 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   await check.focus()
   await held.keyboard.press('Enter')
   await details.getByRole('status').filter({hasText:/已恢复|检查完成/}).waitFor()
-  assert.equal(await check.evaluate(b=>b===document.activeElement),true)
+  // The section repaints once more when the check ends. Ask the page, not a button that was just replaced.
+  await held.waitForFunction(()=>document.activeElement?.id==='settingsStorageCheck'&&document.activeElement.ariaDisabled==null)
   assert.equal(existsSync(mark),false)
   await held.keyboard.press('Escape')
   await heldNotice.filter({hasText:'已暂停新的写入和请求'}).waitFor({state:'hidden'})
