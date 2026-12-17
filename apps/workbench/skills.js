@@ -1,6 +1,12 @@
 // R-13, D-40. Skills are chosen for the next send via new-session recommendations or /.
 // Listing the catalogue is app wide and writes nothing (D-27); the choice drops on switch or send.
 let catalog=null,skill=null,loadingSkills=null
+// D-48. What to type once a skill is picked. Any other skill falls back to the general wording.
+const skillHints={
+  'longe-define-requirements':'说一句想要什么，或者哪里不对劲',
+  'longe-find-holes':'贴上方案，或用 @ 选一个文件',
+  'longe-verify-result':'说要验收哪件事，可用 @ 带上当初的要求'
+}
 async function loadSkills(){
   if(loadingSkills)return loadingSkills
   loadingSkills=(async()=>{
@@ -60,7 +66,7 @@ function renderSkill(){
   syncActiveTags()
   if(active){
     $('skillName').textContent=skill.label
-    $('skillChip').title=skill.label+' '+skill.version+' · 仅本次发送生效，只读不写文件'
+    $('skillChip').title=skill.label+' '+skill.version+' · 只用于这一次发送，能不能改文件看当前的访问权限'
   }
   renderSkillSuggestions()
 }

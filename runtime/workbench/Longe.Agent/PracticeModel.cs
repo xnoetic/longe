@@ -159,7 +159,7 @@ internal sealed class PracticeModel(bool alternate=false) : IModel
             "（摘要 "+skill.Digest[..8]+"）。请按方法手工起草：\n\n"+steps+
             "\n\n候选产物　"+string.Join("、",skill.Outputs)+
             "\n依据　"+(read.Length==0 ? "只用输入的内容" : string.Join("、",read))+
-            "\n\n未经你批准不会写入任何文件。配置在线模型后，可以用同一技能重新发送。";
+            "\n\n这次练习没有写入任何文件。配置在线模型后，可以用同一技能重新发送，那时按会话的访问权限读写。";
         return new(text,[],new(0,0),true);
     }
 }

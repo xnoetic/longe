@@ -113,7 +113,7 @@ function actions(){
 function updatePlaceholder(){
   if(!state)return
   const first=!state.hasTurns
-  if(skill)input.placeholder='使用「'+skill.label+'」描述你的需求，/ 切换技能，@ 文件或对话'
+  if(skill)input.placeholder=skillHints[skill.id]||'使用「'+skill.label+'」描述你的需求，/ 切换技能，@ 文件或对话'
   else if(activeAgentId()==='liupei')input.placeholder='输入问题或附上依赖表，让六辔 Agent 分析或引导准备'
   else input.placeholder=first?'描述你想要完成的任务，/ 调用技能或指令，@ 文件或对话':'发消息，/ 调用技能或指令，@ 文件或对话'
 }
@@ -376,7 +376,7 @@ async function send(){
     if(pending)unsure()
     else if(e?.message==='STALE'&&skill){
       await loadSkills()
-      alertBox(skill?msg(e):'技能目录已更新，请重新选择语义设计。草稿已保留。')
+      alertBox(skill?msg(e):'技能目录已更新，请重新选择技能。草稿已保留。')
     }
     else alertBox(msg(e))
   } finally{

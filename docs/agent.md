@@ -25,7 +25,7 @@ Longe Agent 随桌面版交付并默认选中，不要求先装任何外部 CLI�
 
 ## M3 规划中的教程与技能
 
-入口放在输入框的「语义设计」与独立的「教程」窗口。新装内置完整的公开教程快照、图示、站内索引和交互练习，允许离线查看。在线原文用于核对版本。普通聊天不会自动开始方法论问卷。
+技能在新会话输入框下方推荐，也能用 `/` 调出，教程另有独立窗口。新装内置完整的公开教程快照、图示、站内索引和交互练习，允许离线查看。在线原文用于核对版本。普通聊天不会自动开始方法论问卷。
 
 ### 第一课只改一条规则
 
@@ -40,13 +40,15 @@ Longe Agent 随桌面版交付并默认选中，不要求先装任何外部 CLI�
 
 ### 首发内置三项 Skills
 
-| 用户动作 | 技能怎样工作 | 候选产物 |
-| --- | --- | --- |
-| [厘清术语](https://github.com/xnoetic/longe/blob/main/.agents/skills/longe-clarify-terms/SKILL.md) | 访谈参与者和目标，区分同名异义，记录相邻概念、边界和实例。 | `01-glossary.md`、`02-scenarios.md` |
-| [寻找反例](https://github.com/xnoetic/longe/blob/main/.agents/skills/longe-find-counterexamples/SKILL.md) | 对每个概念找边界值、拒绝路径、时序冲突。遇到歧义保留候选及后果交给人。 | `03-rules.md`、`open-questions.md`，涉及 Agent 或界面时补能力和页面草案 |
-| [生成验收](https://github.com/xnoetic/longe/blob/main/.agents/skills/longe-generate-acceptance/SKILL.md) | 将场景写成给定、操作、预期，生成正例、反例和回放输入。 | `06-acceptance.md` 与 `specs/`，保留规则编号和来源 |
+按用户手上有什么来分（[D-48](../semantics/decisions.md)）。
 
-仓库里的三项技能可按需单独试用。[调用示例、离线练习与双窗验收设计](https://github.com/xnoetic/longe/blob/main/docs/m3-skills.md)说明如何从一次真实任务开始。工作台输入框已有「语义设计」入口：用户点开后选一项技能，只在这一次发送时生效。受理时任务记下技能名、版本、摘要和技能目录修订号。目录更新后，旧请求会被拒绝，草稿原样保留。离线练习只给出手工起草的步骤，不冒充推理结果，未经批准也不写文件。教程窗口、第一课和多窗口仍待完成，待裁定事项见[工作台待裁定](https://github.com/xnoetic/longe/blob/main/semantics/workbench/open-questions.md)。旧代码复用、教程许可清单和合成样例见 [M3 参考清单](https://github.com/xnoetic/longe/blob/main/docs/m3-reference.md)。
+| 手上有什么 | 技能怎样工作 | 结果写进哪里 |
+| --- | --- | --- |
+| 一句想法或抱怨，用[定需求](../.agents/skills/longe-define-requirements/SKILL.md) | 先查现状和以前的裁定，换着情形试一遍，写成一页：改完是什么样、要用户定什么、替他定了什么、怎么算做对。 | `decisions.md`、`02-scenarios.md`、`03-rules.md`、`06-acceptance.md`，没定的进 `open-questions.md` |
+| 一份方案，用[挑漏洞](../.agents/skills/longe-find-holes/SKILL.md) | 每次只换一个条件去撞，只留站得住的，最多五处。每处写怎么出事、改成什么、原文在哪。 | `03-rules.md`、`06-acceptance.md`、`open-questions.md` |
+| 做出来的东西，用[做验收](../.agents/skills/longe-verify-result/SKILL.md) | 先列说好的，再一条条去试。第一句说能不能算做完，没试过的不写通过。 | `06-acceptance.md` |
+
+仓库里的三项技能可按需单独试用。[调用示例、新旧对照与双窗验收设计](m3-skills.md)说明如何从一次真实任务开始。在工作台的新会话里点输入框下方的推荐，或输入 `/` 选一项技能，只在这一次发送时生效。受理时任务记下技能名、版本、摘要和技能目录修订号。目录更新后，旧请求会被拒绝，草稿原样保留。离线练习只给出手工起草的步骤，不冒充推理结果，未经批准也不写文件。教程窗口、第一课和多窗口仍待完成，待裁定事项见[工作台待裁定](https://github.com/xnoetic/longe/blob/main/semantics/workbench/open-questions.md)。旧代码复用、教程许可清单和合成样例见 [M3 参考清单](https://github.com/xnoetic/longe/blob/main/docs/m3-reference.md)。
 
 这三项是 **Longe 拟交付的用户动作**。XP 的[方法总览](https://docs.xnoetic.com/xnoetic-platform/#/method/overview)中列出的阶段名不能直接当作现成的可安装技能。首版围绕同一份[语义包](https://docs.xnoetic.com/xnoetic-platform/#/method/semantic-package)组织它们。人裁定意义，Agent 给出假设、反例和改动建议。技能没有代替用户批准的权限。
 

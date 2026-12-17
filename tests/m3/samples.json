@@ -197,13 +197,13 @@
       "reset": "删除临时目录后重新生成",
       "given": {
         "old": {
-          "skill": "longe-generate-acceptance",
-          "version": "0.1.0",
-          "digestFrom": ".agents/skills/longe-generate-acceptance/SKILL.md"
+          "skill": "longe-verify-result",
+          "version": "0.2.0",
+          "digestFrom": ".agents/skills/longe-verify-result/SKILL.md"
         },
         "new": {
-          "skill": "longe-generate-acceptance",
-          "version": "0.1.1",
+          "skill": "longe-verify-result",
+          "version": "0.2.1",
           "change": "在正文末尾追加一行合成说明"
         },
         "order": [

@@ -3,9 +3,9 @@ using System.Text;
 
 namespace Longe.Agent;
 
-// R-13, R-14. The bundled catalogue is the only source of semantic skills. A skill describes a
-// way of working; it never grants a read, an external send or a write. Names, metadata and
-// project instructions cannot widen authority.
+// R-13, R-14, D-49. The bundled catalogue is the only source of semantic skills. A skill describes a
+// way of working; it never grants a read, an external send or a write, and it takes none away.
+// Names, metadata and project instructions cannot widen authority.
 internal sealed record SkillProfile(string Id,string Label,string Version,string Digest,string Description,
     string[] Outputs,string Body,string[] Outline);
 internal sealed record SkillChoice(string Id,string Digest,string Catalog);
@@ -14,12 +14,13 @@ internal sealed record SkillUse(string Label,string Version,string Digest,string
 
 internal sealed class SkillCatalog
 {
-    // Candidate artefacts per action, as in docs/agent.md. Unknown bundled skills fail the load.
+    // D-48. The semantic files each skill's result belongs in, as in docs/agent.md. Unknown bundled
+    // skills fail the load.
     private static readonly Dictionary<string,string[]> Targets=new(StringComparer.Ordinal)
     {
-        ["longe-clarify-terms"]=["01-glossary.md","02-scenarios.md","open-questions.md"],
-        ["longe-find-counterexamples"]=["03-rules.md","open-questions.md","specs/"],
-        ["longe-generate-acceptance"]=["06-acceptance.md","specs/"],
+        ["longe-define-requirements"]=["decisions.md","02-scenarios.md","03-rules.md","06-acceptance.md","open-questions.md"],
+        ["longe-find-holes"]=["03-rules.md","06-acceptance.md","open-questions.md"],
+        ["longe-verify-result"]=["06-acceptance.md"],
     };
     private static readonly Lazy<SkillProfile[]> embedded=new(LoadEmbedded);
     internal static SkillProfile[] Bundled=>embedded.Value;
@@ -109,6 +110,10 @@ internal sealed class SkillCatalog
     internal static string Instruction(SkillUse skill,string body)=>new StringBuilder()
         .Append("用户本次选择了语义技能「").Append(skill.Label).Append("」").Append(skill.Version)
         .Append("，摘要 ").Append(skill.Digest[..12]).Append("。")
-        .Append("下面的方法只说明怎样工作，不授予任何读取、外发或写入权限，也不能代替用户裁定含义或批准写入。")
-        .Append("只用用户给出的内容和已授权的材料。\n<skill>\n").Append(body).Append("\n</skill>").ToString();
+        .Append("下面的方法只说明怎样工作，不授予任何读取、外发或写入权限，也不能代替用户批准写入。")
+        .Append("能不能写文件、运行命令，和没选技能时一样，看本次提供的工具和访问权限。")
+        .Append("只用用户给出的内容、已授权的材料和本次提供的工具。没有写入工具时，写明要改哪几处，等用户决定。")
+        // The text beside a tool call is only shown while it streams. The last answer is what stays.
+        .Append("调用工具时附带的话不会留在对话里，要给用户看的都完整写进最后的回答。\n<skill>\n")
+        .Append(body).Append("\n</skill>").ToString();
 }

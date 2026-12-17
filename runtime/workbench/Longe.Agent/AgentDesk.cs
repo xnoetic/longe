@@ -489,7 +489,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
-        var project=executor=="liupei" ? null : ProjectFor(s,model,grant,input.Write || method!=null,skill!=null);
+        var project=executor=="liupei" ? null : ProjectFor(s,model,grant,input.Write || method!=null);
         if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor);
         if (model is GroupModel group)
         {
