@@ -176,6 +176,52 @@ public sealed partial class CenterScenarios
         await Close((runtime,center));
     }
 
+    // D-51. The package-ID rule the Host keeps from the legacy admission (VerifiedPackage.PackageId): labels
+    // separated by dots, at least two, each non-empty, made of a-z, 0-9 and '-', not starting or ending with
+    // '-', at most 128 characters in all. The legacy rule allowed 214; the Host's limit stays. The first
+    // groups are the cases of the reuse packages batch (Longe.PluginPackages.Tests and the Lean model
+    // Packages/Admission), moved here before #111 removed it; the rest put each clause at its edge.
+    public static TheoryData<string,bool> PackageIds => new()
+    {
+        // The IDs the legacy tests admitted.
+        { "dev.example.notify",true }, { "dev.example.team",true }, { "dev.example.teampkg",true },
+        { "dev.example.channel-tg",true }, { "dev.example.channels",true }, { "dev.example.memory",true },
+        { "dev.example.dep",true }, { "dev.example.multi",true },
+        // Packages/Admission: a label may start with a digit (new_digit_pkgid_bundle_ok); the media-library IDs.
+        { "9lives.tools",true }, { "dev.longe.plugin.media-library",true }, { "dev.longe.plugin.media-library-web",true },
+        // ParseManifest_InvalidPackageIdRejected, Requires_rejects_invalid_package_id, isValidPackageId_nonempty.
+        { "single",false }, { "Dev.Example.Notify",false }, { "-dev.example",false }, { "BAD_ID",false }, { "",false },
+        // The clauses at their edges.
+        { "a.b",true }, { "dev..example",false }, { ".dev.example",false }, { "dev.example.",false },
+        { "dev-.example",false }, { "dev.example-",false }, { "dev.ex_ample",false }, { "dev.exämple",false },
+        { new string('a',126) + ".b",true }, { new string('a',127) + ".b",false }
+    };
+
+    // R-11, R-16. The ID of the package itself and the ID a dependency names. A bad one is a bad package
+    // before confirmation; a good dependency ID gets as far as the presence check (R-17).
+    [Theory]
+    [MemberData(nameof(PackageIds))]
+    public async Task R11_R16_PackageIdsFollowTheHostRule(string packageId, bool valid)
+    {
+        var (runtime,center) = await Open();
+        var own = Raw($$"""{"packageId":{{JsonSerializer.Serialize(packageId)}},"name":"rule","version":"1.0.0","kind":"bundle","entry":"rule.html","contract":">=1.0.0 <2.0.0","capabilities":["data.read"]}""",
+            "rule.html");
+        var dependent = Make("dependent",dependencies:[new Dependency(Fp(author),packageId,">=1.0.0 <2.0.0")]);
+        if (valid)
+        {
+            var preview = center.Inspect(own);
+            Assert.Equal(("install",packageId),(preview.Action,preview.Application.PackageId));
+            Assert.Equal("DEPENDENCY_UNMET",Refused(() => center.Inspect(dependent)).Code);
+        }
+        else
+        {
+            Assert.Equal("BAD_PACKAGE",Refused(() => center.Inspect(own)).Code);
+            Assert.Equal("BAD_PACKAGE",Refused(() => center.Inspect(dependent)).Code);
+        }
+        Assert.Empty(Written());
+        await Close((runtime,center));
+    }
+
     // A pre-M4 installation: a package in the former api/data form, recorded as installed by an
     // earlier Longe, with saved content. `disabled` adds the user's later stop.
     private string Seed(string id, string text, bool disabled, ECDsa? signer = null)
