@@ -52,6 +52,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly int? inlineToolOutputLines;
     private readonly Func<Conversation,string,string,CancellationToken,Task<string>>? checkpointSummarizer;
     private readonly Dictionary<string,Access> access=[];
+    // D-66: admission applies to a newly selected group until its first accepted task, not to resumed sessions.
+    private readonly HashSet<string> freshGroups=[];
     private readonly Dictionary<string,Job> active=[];
     private readonly HashSet<Task> workers=[];
     private readonly object sync=new();
@@ -182,7 +184,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     // live settings on each use. D-41: the metered W13 route comes last and only where a test adds it.
     private IModel? Resolve(string? model)=>model==null ? null : adapters.TryGetValue(model,out var m) ? m :
         providers?.Find(model);
-    private IModel? Resolve(Conversation s)=>adapters.GetValueOrDefault(s.Model) ?? providers?.Find(s.Model,s.Effort);
+    private IModel? Resolve(Conversation s)=>adapters.GetValueOrDefault(s.Model) ??
+        providers?.Find(s.Model,s.Effort,freshGroups.Contains(s.Id));
     private IEnumerable<IModel> AllModels()=>[..adapters.Values.Where(m=>m is PracticeModel),
         ..providers?.Models() ?? [],..adapters.Values.Where(m=>m is not PracticeModel)];
     private IModel Adapter(string? model)=>Resolve(model) ?? throw new DeskError("MODEL");
@@ -210,10 +213,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
     // history and no files, so nothing is handed over; the composer names the model before the first send.
     private void Begin(Conversation s)
     {
-        if (providers?.Default is not { } preferred || providers.Find(preferred.Id,preferred.ReasoningEffort) is not { } model ||
+        if (providers?.Default is not { } preferred || providers.Find(preferred.Id,preferred.ReasoningEffort,forNew:true) is not { } model ||
             !providers.IsOffered(model)) return;
         try { model.Check(s.Id,null); }
         catch (DeskError) { return; }
+        if (model is GroupModel) freshGroups.Add(s.Id);
         log.Append(s,new Note("route","已使用"+model.Profile.Label,Model:preferred.Id,References:[],
             Effort:preferred.ReasoningEffort ?? ""));
         access[s.Id]=new Access(s.Workspace,s.Model,s.Seq)
@@ -260,7 +264,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             { rows.Add((DateTimeOffset.MinValue,new {session=id,title="会话记录损坏",readOnly=true,broken=true})); }
         }
         var preferred=providers?.Default;
-        var initial=preferred==null ? null : providers!.Find(preferred.Id,preferred.ReasoningEffort);
+        var initial=preferred==null ? null : providers!.Find(preferred.Id,preferred.ReasoningEffort,forNew:true);
         if (initial!=null && !providers!.IsOffered(initial)) initial=null;
         if (initial!=null)
             try { initial.Check("",null); } catch (DeskError) { initial=null; }
@@ -521,6 +525,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             Skill:skill==null ? null : skills.Stamp(skill),Method:method,
             Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
             Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions));
+        freshGroups.Remove(s.Id);
         active.Add(s.Id,job);
         var worker=Task.Run(()=>DriveAsync(job));
         workers.Add(worker);

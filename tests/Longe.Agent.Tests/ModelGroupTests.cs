@@ -127,12 +127,34 @@ public sealed class ModelGroupTests
         Assert.Equal("group:g1",again.Default!.Id);
         Assert.Equal("secondary",again.Group("g1")!.Sources[0].Tier);
         Assert.True(again.Profiles["openai"].Suspended);
-        Assert.Equal(["deepseek-v4-pro"],again.Profiles["deepseek"].DisabledModels);
-        // Offering fewer models or pausing does not change where requests go.
+        Assert.Empty(again.Profiles["deepseek"].DisabledModels);
+        Assert.False(again.Profiles["deepseek"].ModelVisibility["deepseek-v4-pro"]);
+        using var serialized=JsonDocument.Parse(again.Serialize());
+        Assert.Equal(2,serialized.RootElement.GetProperty("version").GetInt32());
+        // Visibility and pausing do not change where requests go.
         Assert.Equal(ProviderSettings.Empty.With("deepseek",new JsonObject()).Profiles["deepseek"].Fingerprint,
             again.Profiles["deepseek"].Fingerprint);
         Assert.Null(again.WithoutGroup("g1").Default);
         Assert.Throws<ProviderSettingsException>(()=>s.WithOrder(["openai"]));
+    }
+
+    [Fact]
+    public void V2SeparatesCatalogDefaultsVisibilityOverridesAndAdmission()
+    {
+        var s=ProviderSettings.Parse("""
+            {"version":2,"providers":{"custom":{"kind":"openai-compatible","baseURL":"https://gateway.example.com/v1",
+             "disabledModels":["blocked"],"modelVisibility":{"shown":true},
+             "models":[{"id":"shown","defaultEnabled":false},{"id":"hidden","defaultEnabled":false},{"id":"blocked"}]}}}
+            """u8.ToArray());
+        var profile=s.Profiles["custom"];
+        Assert.True(profile.IsVisible(ModelCatalog.Resolve(profile,"shown")!));
+        Assert.False(profile.IsVisible(ModelCatalog.Resolve(profile,"hidden")!));
+        Assert.Equal(["blocked"],profile.DisabledModels);
+        Assert.DoesNotContain("blocked",profile.ModelVisibility.Keys);
+        using var serialized=JsonDocument.Parse(s.Serialize());
+        Assert.Equal(2,serialized.RootElement.GetProperty("version").GetInt32());
+        Assert.True(serialized.RootElement.GetProperty("providers").GetProperty("custom")
+            .GetProperty("modelVisibility").GetProperty("shown").GetBoolean());
     }
 
     private sealed class Endpoint : IAsyncDisposable
@@ -314,18 +336,76 @@ public sealed class ModelGroupTests
         await t.Wait();
         Assert.Contains("\"reasoning_effort\":\"low\"",Assert.Single(one.Seen));
 
-        // A hidden model is no longer offered; the conversation already on it goes on,
-        // while brand-new conversations do not auto-start on the hidden default.
+        // D-66: hiding is only presentational. The current row stays, explicit naming and the default still work.
         t.Call("provider",new {action="visibility",route="one",models=Array.Empty<string>()},true);
-        Assert.DoesNotContain(t.Call("handoff",new {session=t.Id},true).GetProperty("models").EnumerateArray(),
-            m=>m.GetProperty("id").GetString()=="one/m");
+        var hiddenRow=t.Call("handoff",new {session=t.Id},true).GetProperty("models").EnumerateArray()
+            .Single(m=>m.GetProperty("id").GetString()=="one/m");
+        Assert.True(hiddenRow.GetProperty("hidden").GetBoolean());
         t.Send("继续");
         await t.Wait();
         Assert.Equal(2,one.Seen.Count);
         Choose(next,"one/m","low");
         var brandNew=Wire.Id();
         t.Call("create",new {session=brandNew});
-        Assert.Equal("",t.Call("snapshot",new {session=brandNew}).GetProperty("model").GetString());
+        Assert.Equal("one/m",t.Call("snapshot",new {session=brandNew}).GetProperty("model").GetString());
+    }
+
+    [Fact]
+    public async Task DisabledSourcesCannotStartNewRoutesButKeepTheirExistingSession()
+    {
+        await using var one=new Endpoint("来自甲");
+        await using var two=new Endpoint("来自乙");
+        await using var t=await Desk(one,two);
+        t.Route("one/m",[],true);
+        t.Call("provider",new {action="disable",route="one",model="m",enabled=false},true);
+        var current=t.Call("handoff",new {session=t.Id},true).GetProperty("models").EnumerateArray()
+            .Single(m=>m.GetProperty("id").GetString()=="one/m");
+        Assert.True(current.GetProperty("disabled").GetBoolean());
+        t.Send("当前会话继续");
+        await t.Wait();
+        Assert.Single(one.Seen);
+
+        var other=Wire.Id();
+        t.Call("create",new {session=other});
+        var expected=t.Call("snapshot",new {session=other}).GetProperty("seq").GetInt64();
+        Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>t.Call("route",new {session=other,expected,
+            model="one/m",references=Array.Empty<long>(),external=true},true)).Code);
+
+        // The group skips the disabled source for a new task and uses the remaining visible or hidden source.
+        t.Call("provider",new {action="visibility",route="two",models=Array.Empty<string>()},true);
+        t.Route("group:g1",[],true);
+        t.Send("新任务换来源");
+        var done=await t.Wait();
+        Assert.Contains("来自乙",done.GetRawText());
+        Assert.Single(one.Seen);
+        Assert.Single(two.Seen);
+        t.Call("provider",new {action="disable",route="two",model="m",enabled=false},true);
+        // The group already chosen by this session keeps its source; another session cannot select it now.
+        t.Send("已有路由继续");
+        var resumed=await t.Wait();
+        Assert.Contains("来自甲",resumed.GetRawText());
+        Assert.Equal(2,one.Seen.Count);
+        Assert.Single(two.Seen);
+        Assert.Equal("NO_ROUTE",Assert.Throws<DeskError>(()=>t.Call("route",new {session=other,expected,
+            model="group:g1",references=Array.Empty<long>(),external=true},true)).Code);
+    }
+
+    [Fact]
+    public async Task DefaultGroupAlsoSkipsDisabledSourcesOnItsFirstTask()
+    {
+        await using var one=new Endpoint("来自甲");
+        await using var two=new Endpoint("来自乙");
+        await using var t=await Desk(one,two);
+        t.Call("provider",new {action="disable",route="one",model="m",enabled=false},true);
+        t.Route("group:g1",[],true);
+        var fresh=Wire.Id();
+        t.Id=fresh;
+        t.Call("create",new {session=fresh});
+        t.Send("默认路由的首个任务");
+        var done=await t.Wait();
+        Assert.Contains("来自乙",done.GetRawText());
+        Assert.Empty(one.Seen);
+        Assert.Single(two.Seen);
     }
 
     [Fact]
@@ -386,7 +466,7 @@ public sealed class ModelGroupTests
     }
 
     [Fact]
-    public async Task ReAddingPreviouslyDisabledCustomModelRestoresItEnabled()
+    public async Task ReAddingPreviouslyHiddenCustomModelRestoresItVisible()
     {
         await using var one=new Endpoint("甲");
         await using var two=new Endpoint("乙");
@@ -396,6 +476,6 @@ public sealed class ModelGroupTests
         t.Call("provider",new {action="models",route="one",models=new[]{"m"}},true);
         var provider=t.Call("providers",new {},true).GetProperty("providers").EnumerateArray()
             .First(p=>p.GetProperty("route").GetString()=="one");
-        Assert.True(provider.GetProperty("models")[0].GetProperty("enabled").GetBoolean());
+        Assert.True(provider.GetProperty("models")[0].GetProperty("visible").GetBoolean());
     }
 }

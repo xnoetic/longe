@@ -1,4 +1,4 @@
-// D-35, T-32, T-41. Where models come from, and which one this conversation uses. The layout of the
+// D-35, D-66, T-32, T-41. Where models come from, and which one this conversation uses. The layout of the
 // centre (a rail of sources beside one open source, automatic routing on top) and of the picker
 // follows Cindy (makecindy/cindy 8dee20a, Apache-2.0). Trusted Host document only: the sandbox can
 // ask for either view and say where its button is, never what they contain or what is chosen.
@@ -16,7 +16,7 @@ const strategies={
   weighted:['按比例分配','新会话按各来源的权重分配。']
 }
 const tiers={primary:'主力',secondary:'备用',fallback:'兜底'}
-const blocks={off:'已在这条路由里关闭',unavailable:'提供方里没有这个模型',suspended:'提供方已停用',noKey:'还没有保存密钥',
+const blocks={off:'已在这条路由里关闭',unavailable:'提供方里没有这个模型',suspended:'提供方已停用',disabled:'模型已停用',noKey:'还没有保存密钥',
   limited:'服务限流，稍后恢复',refused:'密钥或权限被拒绝',notFound:'服务找不到这个模型',unstable:'刚出过错，稍后再试',
   capacity:'放不下这段会话'}
 const reasons={...blocks,order:'排在最前面的可用来源',rotate:'这次轮到它',only:'现在只有它能用',drain:'接着用它',
@@ -60,7 +60,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
   let resolvePromise
   const promise=new Promise(r=>{resolvePromise=r})
   const embedded=!!container
-  let data,selected=focus||null,openGroup=null,waiting=false,listing=null,closed=false,timer,filter='',suspendedOpen=false,tried=false
+  let data,selected=focus||null,openGroup=null,waiting=false,listing=null,closed=false,timer,filter='',suspendedOpen=false,tried=false,disabledOpen=true
   const asked=new Set()
   const dialog=embedded?node('div',null,'modelCentre embedded'):node('dialog',null,'modelCentre')
   dialog.setAttribute('aria-labelledby','modelCentreTitle')
@@ -157,7 +157,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       return box
     }
     const status=p=>p.suspended?['已停用','idle']:p.key==='missing'?['待填密钥','warn']:
-      !p.models.some(m=>m.enabled)?['没有可选模型','warn']:['已就绪','ok']
+      !p.models.some(m=>m.visible&&!m.disabled)?['没有显示模型','warn']:['已就绪','ok']
     function choose(next){
       selected=next
       openGroup=null
@@ -254,21 +254,24 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       if(found?.state==='failed')pane.append(banner('没有拿到模型列表：'+explain(found.issue),'bad',
         textButton('重试',()=>discover(p.route))))
 
-      const onOffer=p.models.filter(m=>m.enabled).length,listed=new Set(p.models.map(m=>m.model))
+      const active=p.models.filter(m=>!m.disabled),onOffer=active.filter(m=>m.visible).length,listed=new Set(p.models.map(m=>m.model))
       const extra=found?.state==='done'?found.models.filter(id=>!listed.has(id)):[]
       const bar=node('div',null,'mcToolbar'),caption=node('div',null,'mcRowText'),count=node('span','模型')
-      count.append(node('small','已选 '+onOffer+' / '+p.models.length))
-      caption.append(count,node('small','打开的模型会出现在输入框旁的选择器里。关闭后，已经在用它的会话不受影响。'))
+      count.append(node('small','已显示 '+onOffer+' / '+active.length))
+      caption.append(count,node('small','开关只控制选择器里的显示；隐藏仍可由默认选择或智能路由使用，停用才禁止新路由。'))
       const refresh=iconButton('refresh',found?.state==='running'?'正在获取模型列表':'获取服务端的模型列表',
         ()=>discover(p.route),found?.state==='running'?'spinning':'')
       refresh.disabled=found?.state==='running'
       const manage=textButton('管理',b=>commandMenu(b,[
-        ['全部打开',async()=>{
-          const all=[...p.models.map(m=>m.model),...extra]
-          if(!extra.length||await update({action:'models',route:p.route,models:all}))await update({action:'visibility',route:p.route,models:all})
-        },{disabled:onOffer===p.models.length&&!extra.length}],
-        ['全部关闭',()=>offer(p,[]),{disabled:!onOffer}],
-        ['只留推荐的',()=>offer(p,p.models.filter(m=>m.recommended).map(m=>m.model)),{disabled:!p.models.some(m=>m.recommended)}],
+        ['全部显示',async()=>{
+          const all=[...active.map(m=>m.model),...extra]
+          if(!extra.length||await update({action:'models',route:p.route,models:[...p.models.map(m=>m.model),...extra]}))
+            await update({action:'visibility',route:p.route,models:all})
+        },{disabled:onOffer===active.length&&!extra.length}],
+        ['全部隐藏',()=>offer(p,[]),{disabled:!onOffer}],
+        ['只留推荐的',()=>offer(p,active.filter(m=>m.recommended).map(m=>m.model)),{disabled:!active.some(m=>m.recommended)}],
+        ['恢复默认显示',()=>update({action:'resetVisibility',route:p.route})],
+        ['全部启用',()=>update({action:'enableAll',route:p.route}),{disabled:!p.models.some(m=>m.disabled)}],
         null,['手动添加模型…',()=>addModel(p)]]))
       manage.append(icon('down'))
       manage.setAttribute('aria-haspopup','menu')
@@ -278,21 +281,35 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       const list=node('div',null,'mcModels')
       const paint=()=>{
         list.replaceChildren()
-        const own=p.models.filter(m=>!filter||searchable(m).includes(filter))
-        for(const m of own.sort((a,b)=>b.enabled-a.enabled||b.recommended-a.recommended))list.append(modelRow(p,m,hasReasoning))
+        const own=active.filter(m=>!filter||searchable(m).includes(filter))
+        for(const m of own.sort((a,b)=>b.visible-a.visible||b.recommended-a.recommended))list.append(modelRow(p,m,hasReasoning))
         const more=extra.filter(id=>!filter||id.toLocaleLowerCase().includes(filter))
         if(more.length){
           list.append(node('h4','服务还提供 '+more.length+' 个'))
           for(const id of more){
             const line=node('div',null,'mcModel off')
-            const add=switcher('使用 '+id,false,()=>update({action:'models',route:p.route,models:[...p.models.map(m=>m.model),id]}))
+            const add=switcher('在选择器里显示 '+id,false,async()=>{
+              if(await update({action:'models',route:p.route,models:[...p.models.map(m=>m.model),id]}))
+                await update({action:'visibility',route:p.route,models:[...active.filter(m=>m.visible).map(m=>m.model),id]})
+            })
             add.dataset.key='model:'+id
             line.append(node('span',id,'mcModelName'),add)
             list.append(line)
           }
         }
-        if(!own.length&&!more.length)list.append(node('p',filter?'没有匹配的模型。':found?.state==='running'?'正在获取模型列表…':
+        const disabled=p.models.filter(m=>m.disabled&&(!filter||searchable(m).includes(filter)))
+        if(!own.length&&!more.length&&!disabled.length)list.append(node('p',filter?'没有匹配的模型。':found?.state==='running'?'正在获取模型列表…':
           found?.state==='done'?'服务没有返回模型，可以手动添加。':'还没有模型。可以获取服务端的列表，或手动添加。','uiEmpty'))
+        if(disabled.length){
+          const fold=node('button',null,'mcFold'),inner=node('div')
+          fold.type='button'
+          fold.setAttribute('aria-expanded',String(disabledOpen))
+          fold.append(icon('right'),node('span','已停用 '+disabled.length))
+          fold.onclick=()=>{disabledOpen=!disabledOpen;fold.setAttribute('aria-expanded',String(disabledOpen));inner.hidden=!disabledOpen}
+          inner.hidden=!disabledOpen
+          for(const m of disabled)inner.append(modelRow(p,m,hasReasoning))
+          list.append(fold,inner)
+        }
       }
       if(p.models.length+extra.length>8){
         const find=searchBox('搜索模型',value=>{filter=value;paint()})
@@ -304,9 +321,11 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       pane.append(list)
     }
     function modelRow(p,m,hasReasoning){
-      const line=node('div',null,'mcModel'+(m.enabled?'':' off')),name=node('span',null,'mcModelName'),head=node('span',null,'mcModelTitle')
+      const line=node('div',null,'mcModel'+(m.visible&&!m.disabled?'':' off')),name=node('span',null,'mcModelName'),head=node('span',null,'mcModelTitle')
       head.append(node('b',m.name))
       if(m.recommended)head.append(node('span','推荐','mcTag'))
+      if(m.disabled)head.append(node('span','已停用','mcTag warn'))
+      else if(!m.defaultEnabled)head.append(node('span','默认隐藏','mcTag'))
       name.append(head)
       if(m.name!==m.model)name.append(node('small',m.model))
       if(m.description)name.title=m.description
@@ -321,10 +340,18 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
             update({action:'models',route:p.route,models:p.models.filter(x=>x.model!==m.model).map(x=>x.model)})
         },'mcRemove'))
       }
-      const on=switcher('在选择器里显示 '+m.name,m.enabled,value=>offer(p,
-        p.models.filter(x=>x.model===m.model?value:x.enabled).map(x=>x.model)))
-      on.dataset.key='model:'+m.model
-      line.append(on)
+      const more=iconButton('more',(m.disabled?'启用':'停用')+'模型 '+m.name,()=>commandMenu(more,[
+        m.disabled?['启用此模型',()=>update({action:'disable',route:p.route,model:m.model,enabled:true})]:
+          ['停用此模型',()=>update({action:'disable',route:p.route,model:m.model,enabled:false})]
+      ]),'mcRemove')
+      more.setAttribute('aria-haspopup','menu')
+      line.append(more)
+      if(!m.disabled){
+        const on=switcher('在选择器里显示 '+m.name,m.visible,value=>offer(p,
+          p.models.filter(x=>!x.disabled&&(x.model===m.model?value:x.visible)).map(x=>x.model)))
+        on.dataset.key='model:'+m.model
+        line.append(on)
+      }
       return line
     }
     const offer=(p,models)=>update({action:'visibility',route:p.route,models})
@@ -595,7 +622,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         row('出问题时自动换来源','请求被服务拒绝时换下一个可用来源，并记在轨迹里。',keyed(auto,'group-switch')))
 
       const used=new Set(g.sources.map(s=>s.id))
-      const choices=data.providers.filter(p=>!p.suspended).flatMap(p=>p.models.filter(m=>!used.has(m.id)&&m.enabled)
+      const choices=data.providers.filter(p=>!p.suspended).flatMap(p=>p.models.filter(m=>!used.has(m.id)&&m.visible&&!m.disabled)
         .map(m=>({value:m.id,label:m.name,meta:size(m.contextWindow),group:p.label})))
       const sources=section('可以用的来源',g.strategy==='auto'?'按「主力、备用、兜底」依次选用。拖动可以调整先后。':'拖动可以调整先后。')
       const each=(s,change)=>save(g,{sources:plain(g).sources.map((x,i)=>g.sources[i].id===s.id?{...x,...change}:x)})
@@ -786,7 +813,7 @@ export function choose({call,explain,register,session,anchor,focus}){
         if(!closed){problem.textContent=explain(e);problem.hidden=false}
       }finally{waiting=false;dialog.removeAttribute('aria-busy')}
     }
-    const usable=m=>m.key!=='missing'
+    const usable=m=>m.key!=='missing'&&(!m.disabled||m.id===data.model)
     function fill(term=''){
       options=[]
       list.replaceChildren()
@@ -816,6 +843,8 @@ export function choose({call,explain,register,session,anchor,focus}){
           el.dataset.model=m.id
           const title=node('span',m.modelName)
           if(m.recommended)title.append(node('span','推荐','mcTag'))
+          if(m.disabled)title.append(node('span','已停用','mcTag warn'))
+          else if(m.hidden)title.append(node('span','已隐藏','mcTag'))
           text.append(title)
           if(m.source==='group')text.append(node('small',m.description?m.description+' · '+m.sources.length+' 个来源':m.sources.length?[...new Set(m.sources.map(s=>s.providerLabel))].join('、')+
             ' · '+m.sources.length+' 个来源':'还没有来源'))

@@ -270,7 +270,28 @@ public sealed class ProviderTests
                 acme=t.Call("providers",new {},true).GetProperty("providers")[0];
             } while (acme.GetProperty("discovery").GetProperty("state").GetString()=="running");
         Assert.Equal(["m1","m2"],acme.GetProperty("discovery").GetProperty("models").EnumerateArray().Select(x=>x.GetString()));
+        var merged=acme.GetProperty("models").EnumerateArray().ToArray();
+        Assert.Equal(2,merged.Length);
+        Assert.All(merged,m=>Assert.False(m.GetProperty("defaultEnabled").GetBoolean()));
+        Assert.All(merged,m=>Assert.False(m.GetProperty("visible").GetBoolean()));
+        t.Call("provider",new {action="visibility",route="acme",models=new[]{"m1"}},true);
+        t.Call("provider",new {action="disable",route="acme",model="m2",enabled=false},true);
+        // D-66: another discovery is additions-only and preserves existing visibility and disable overrides.
+        t.Call("provider",new {action="discover",route="acme"},true);
+        using (var limit=new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            do
+            {
+                await Task.Delay(10,limit.Token);
+                acme=t.Call("providers",new {},true).GetProperty("providers")[0];
+            } while (acme.GetProperty("discovery").GetProperty("state").GetString()=="running");
+        Assert.Equal(2,acme.GetProperty("models").GetArrayLength());
+        Assert.True(acme.GetProperty("models").EnumerateArray().Single(m=>m.GetProperty("model").GetString()=="m1")
+            .GetProperty("visible").GetBoolean());
+        var second=acme.GetProperty("models").EnumerateArray().Single(m=>m.GetProperty("model").GetString()=="m2");
+        Assert.False(second.GetProperty("visible").GetBoolean());
+        Assert.True(second.GetProperty("disabled").GetBoolean());
         t.Call("provider",new {action="models",route="acme",models=new[]{"m1"}},true);
+        t.Call("provider",new {action="visibility",route="acme",models=new[]{"m1"}},true);
         t.Call("provider",new {action="key",route="acme",secret="local-only-key"},true);
         Assert.Equal("saved",t.Call("providers",new {},true).GetProperty("providers")[0].GetProperty("key").GetString());
         Assert.Equal(0,secrets["acme"].Reads);

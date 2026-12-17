@@ -199,17 +199,17 @@ internal sealed class ProviderHub : IAsyncDisposable
         lock (gate)
             return settings.Groups.Select(g=>(IModel)Bundle(g)).Concat(
                 settings.Profiles.Values.Where(p=>!p.Suspended).SelectMany(p=>ModelCatalog.CatalogFor(p)
-                    .Where(m=>!p.DisabledModels.Contains(m.Id))
+                    .Where(m=>p.IsVisible(m) && !p.DisabledModels.Contains(m.Id))
                     .Select(m=>(IModel)new RouteModel(this,p,m,KeyRevisionOf(p.Route))))).ToArray();
     }
 
     /// <param name="effort">The conversation's own level; empty follows the model, null is not chosen.</param>
-    internal IModel? Find(string id,string? effort=null)
+    internal IModel? Find(string id,string? effort=null,bool forNew=false)
     {
         lock (gate)
         {
             if (id.StartsWith(ModelGroup.Prefix,StringComparison.Ordinal))
-                return settings.Group(id[ModelGroup.Prefix.Length..]) is { } group ? Bundle(group,effort) : null;
+                return settings.Group(id[ModelGroup.Prefix.Length..]) is { } group ? Bundle(group,effort,forNew) : null;
             return Source(id,effort);
         }
     }
@@ -224,7 +224,7 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     // D-35. Every destination the group can reach, including those behind an hour exception, so that
     // choosing the group confirms all of them at once. Active holds the currently in-force sources.
-    private GroupModel Bundle(ModelGroup group,string? effort=null)
+    private GroupModel Bundle(ModelGroup group,string? effort=null,bool forNew=false)
     {
         var activeGroup=InForce(group);
         var all=new[]{group}.Concat(group.Hours.Select(h=>settings.Group(h.Group)).OfType<ModelGroup>())
@@ -234,7 +234,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         var active=activeGroup.Sources.Where(s=>!s.Off)
             .Select(s=>Source(s.Id,string.IsNullOrEmpty(effort) ? s.Effort ?? activeGroup.Effort ?? "" : effort))
             .OfType<RouteModel>().ToArray();
-        return new(this,group,all,active);
+        return new(this,group,all,active,forNew);
     }
 
     /// <summary>Binds one source for a new task. The destination set is fixed from here on.</summary>
@@ -246,7 +246,7 @@ internal sealed class ProviderHub : IAsyncDisposable
             var sources=group.Sources.Where(s=>!s.Off)
                 .Select(s=>Source(s.Id,string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort ?? "" : effort))
                 .OfType<RouteModel>().ToArray();
-            var first=PickSource(group,sources,last,bytes,effort,out var commit) ?? throw new DeskError("NO_SOURCE");
+            var first=PickSource(group,sources,last,bytes,effort,out var commit,forNew:chosen.ForNew) ?? throw new DeskError("NO_SOURCE");
             return new GroupTask(this,chosen.Group.ModelId,group,sources,first,effort,commit);
         }
     }
@@ -269,11 +269,11 @@ internal sealed class ProviderHub : IAsyncDisposable
     }
 
     private RouteModel? PickSource(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,
-        string? effort,out Action? commit)
+        string? effort,out Action? commit,bool forNew=false)
     {
         commit=null;
         var memory=memories.TryGetValue(group.Id,out var m) ? m : memories[group.Id]=new();
-        var pick=GroupPicker.Pick(group,Facts(group,sources,bytes,effort),memory,last);
+        var pick=GroupPicker.Pick(group,Facts(group,sources,bytes,effort,forNew),memory,last);
         if (pick.Index is not { } index) return null;
         var id=group.Sources[index].Id;
         commit=()=>
@@ -288,9 +288,11 @@ internal sealed class ProviderHub : IAsyncDisposable
         return sources.First(s=>s.Id==id);
     }
 
-    private SourceFacts[] Facts(ModelGroup group,IReadOnlyList<RouteModel> sources,int bytes,string? effort=null)=>group.Sources.Select(s=>
+    private SourceFacts[] Facts(ModelGroup group,IReadOnlyList<RouteModel> sources,int bytes,string? effort=null,bool forNew=false)=>
+        group.Sources.Select(s=>
     {
         if (sources.FirstOrDefault(x=>x.Id==s.Id) is not { } live) return new SourceFacts("unavailable");
+        if (forNew && IsDisabled(live)) return new SourceFacts("disabled");
         var known=health.GetValueOrDefault(s.Id);
         var wanted=string.IsNullOrEmpty(effort) ? s.Effort ?? group.Effort : effort;
         return new SourceFacts(BlockOf(live),known?.Until,known?.Running ?? 0,known?.Failures ?? 0,
@@ -322,12 +324,27 @@ internal sealed class ProviderHub : IAsyncDisposable
         }
     }
 
-    /// <summary>Whether a provider model is currently offered to new conversations (not disabled or suspended).</summary>
+    internal bool IsDisabled(RouteModel model)
+    {
+        lock (gate)
+            return settings.Profiles.TryGetValue(model.Route,out var live) && live.DisabledModels.Contains(model.ModelId);
+    }
+
+    internal bool IsVisible(RouteModel model)
+    {
+        lock (gate)
+            return settings.Profiles.TryGetValue(model.Route,out var live) && live.IsVisible(model.Descriptor);
+    }
+
+    /// <summary>D-66: visibility is only presentational; disabled sources are barred from new routes.</summary>
     internal bool IsOffered(IModel model)
     {
         lock (gate)
+        {
+            if (model is GroupModel group) return group.Active.Any(IsOffered);
             return model is not RouteModel r ||
                 settings.Profiles.TryGetValue(r.Route,out var live) && !live.Suspended && !live.DisabledModels.Contains(r.ModelId);
+        }
     }
 
     /// <summary>The groups, by model id, that can reach this provider.</summary>
@@ -388,7 +405,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     {
         var bundle=Bundle(group);
         var active=InForce(group);
-        var pick=GroupPicker.Pick(active,Facts(active,bundle.Sources,0),
+        var pick=GroupPicker.Pick(active,Facts(active,bundle.Sources,0,forNew:true),
             memories.GetValueOrDefault(active.Id) ?? new GroupMemory(),null);
         return new
         {
@@ -401,7 +418,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                 {
                     id=s.Id,s.Provider,s.Model,s.Off,s.Weight,s.Tier,s.Effort,
                     name=live?.Descriptor.Name ?? s.Model,providerLabel=live?.ProviderLabel ?? s.Provider,
-                    efforts=live?.Descriptor.ReasoningEfforts ?? [],block=live==null ? "unavailable" : BlockOf(live)
+                    efforts=live?.Descriptor.ReasoningEfforts ?? [],
+                    block=live==null ? "unavailable" : IsDisabled(live) ? "disabled" : BlockOf(live)
                 };
             }),
             hours=group.Hours.Select(h=>new {h.From,h.To,h.Days,h.Group,name=settings.Group(h.Group)?.Name}),
@@ -472,8 +490,10 @@ internal sealed class ProviderHub : IAsyncDisposable
                         {
                             id=p.Route+"/"+m.Id,model=m.Id,m.Name,m.Description,contextWindow=m.ContextTokens,
                             maxTokens=m.MaxOutputTokens,input=m.InputModalities,reasoningEfforts=m.ReasoningEfforts,
-                            defaultReasoningEffort=m.DefaultReasoningEffort,m.Recommended,
-                            enabled=!p.DisabledModels.Contains(m.Id)
+                            defaultReasoningEffort=m.DefaultReasoningEffort,m.Recommended,defaultEnabled=m.DefaultEnabled,
+                            visible=p.IsVisible(m),disabled=p.DisabledModels.Contains(m.Id),
+                            // Kept as an alias for older trusted pages; new pages use visible and disabled separately.
+                            enabled=p.IsVisible(m)
                         })
                     };
                 }),
@@ -575,14 +595,49 @@ internal sealed class ProviderHub : IAsyncDisposable
                     }
                     case "visibility":
                     {
-                        // Models is the complete list of models that stay on offer.
-                        var all=ModelCatalog.CatalogFor(Known(route)).Select(m=>m.Id).ToArray();
-                        var wanted=request.Models ?? throw new DeskError("BAD_INPUT");
-                        if (wanted.Except(all).Any()) throw new DeskError("BAD_INPUT");
+                        // D-66: persist only overrides that differ from each entry's catalog default.
+                        var catalog=ModelCatalog.CatalogFor(Known(route));
+                        var wanted=(request.Models ?? throw new DeskError("BAD_INPUT")).ToHashSet(StringComparer.Ordinal);
+                        if (wanted.Except(catalog.Select(m=>m.Id)).Any()) throw new DeskError("BAD_INPUT");
                         var node=(JsonObject)settings.Providers[route!]!.DeepClone();
-                        var off=all.Except(wanted).ToArray();
-                        if (off.Length==0) node.Remove("disabledModels");
-                        else node["disabledModels"]=new JsonArray(off.Select(x=>(JsonNode)x).ToArray());
+                        var overrides=new JsonObject();
+                        foreach (var model in catalog)
+                        {
+                            var visible=wanted.Contains(model.Id);
+                            if (visible!=model.DefaultEnabled) overrides[model.Id]=visible;
+                        }
+                        node.Remove("modelVisibility");
+                        if (overrides.Count>0) node["modelVisibility"]=overrides;
+                        Persist(settings.With(route!,node));
+                        break;
+                    }
+                    case "disable":
+                    {
+                        var profile=Known(route);
+                        if (request.Model==null || ModelCatalog.Resolve(profile,request.Model)==null || request.Enabled==null)
+                            throw new DeskError("BAD_INPUT");
+                        var node=(JsonObject)settings.Providers[route!]!.DeepClone();
+                        var disabled=profile.DisabledModels.ToHashSet(StringComparer.Ordinal);
+                        if (request.Enabled==true) disabled.Remove(request.Model); else disabled.Add(request.Model);
+                        node.Remove("disabledModels");
+                        if (disabled.Count>0)
+                            node["disabledModels"]=new JsonArray(disabled.Order(StringComparer.Ordinal).Select(x=>(JsonNode)x).ToArray());
+                        Persist(settings.With(route!,node));
+                        break;
+                    }
+                    case "resetVisibility":
+                    {
+                        Known(route);
+                        var node=(JsonObject)settings.Providers[route!]!.DeepClone();
+                        node.Remove("modelVisibility");
+                        Persist(settings.With(route!,node));
+                        break;
+                    }
+                    case "enableAll":
+                    {
+                        Known(route);
+                        var node=(JsonObject)settings.Providers[route!]!.DeepClone();
+                        node.Remove("disabledModels");
                         Persist(settings.With(route!,node));
                         break;
                     }
@@ -611,6 +666,12 @@ internal sealed class ProviderHub : IAsyncDisposable
                         var keptOff=profile.DisabledModels.Where(id=>existingIds.Contains(id) && wantedSet.Contains(id)).ToArray();
                         if (keptOff.Length==0) node.Remove("disabledModels");
                         else node["disabledModels"]=new JsonArray(keptOff.Select(x=>(JsonNode)x).ToArray());
+                        var keptVisibility=profile.ModelVisibility.Where(x=>existingIds.Contains(x.Key) && wantedSet.Contains(x.Key))
+                            .ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal);
+                        node.Remove("modelVisibility");
+                        if (keptVisibility.Count>0)
+                            node["modelVisibility"]=new JsonObject(keptVisibility.Select(x=>
+                                KeyValuePair.Create<string,JsonNode?>(x.Key,x.Value)).ToArray());
                         Persist(settings.With(route!,node));
                         break;
                     }
@@ -647,7 +708,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                 throw new DeskError("SETTINGS");
             }
             rejected=null;
-            if (request.Route!=null && request.Action is not ("visibility" or "discover" or "dismissDiscovery"))
+            if (request.Route!=null && request.Action is not ("visibility" or "disable" or "resetVisibility" or
+                "enableAll" or "discover" or "dismissDiscovery"))
                 Forget(request.Route,request.Action=="remove");
             described=Describe();
         }
@@ -667,6 +729,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         if (m.ReasoningEfforts.Count>0) node["reasoningEfforts"]=new JsonArray(m.ReasoningEfforts.Select(x=>(JsonNode)x).ToArray());
         if (m.DefaultReasoningEffort!=null) node["defaultReasoningEffort"]=m.DefaultReasoningEffort;
         if (m.Recommended) node["recommended"]=true;
+        if (!m.DefaultEnabled) node["defaultEnabled"]=false;
         return node;
     }
 
@@ -784,6 +847,23 @@ internal sealed class ProviderHub : IAsyncDisposable
         return ids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(ProviderSettings.MaxModels).ToArray();
     }
 
+    /// <summary>D-66: discovery is additions-only; new custom entries start hidden without touching existing overrides.</summary>
+    private void MergeDiscovered(ProviderProfile profile,string[] ids)
+    {
+        var current=ModelCatalog.CatalogFor(profile);
+        var known=current.Select(m=>m.Id).ToHashSet(StringComparer.Ordinal);
+        var additions=ids.Where(id=>!known.Contains(id)).Select(id=>
+        {
+            var entry=Entry(null,id);
+            entry["defaultEnabled"]=false;
+            return entry;
+        }).ToArray();
+        if (additions.Length==0) return;
+        var node=(JsonObject)settings.Providers[profile.Route]!.DeepClone();
+        node["models"]=new JsonArray(current.Select(m=>(JsonNode)Entry(m,m.Id)).Concat(additions).ToArray());
+        Persist(settings.With(profile.Route,node));
+    }
+
     private async Task DiscoverAsync(ProviderProfile profile,CancellationToken token)
     {
         try
@@ -797,7 +877,15 @@ internal sealed class ProviderHub : IAsyncDisposable
             using var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false),
                 new JsonDocumentOptions {MaxDepth=32});
             var ids=ParseDiscoveredIds(doc.RootElement);
-            lock (gate) if (!closed) discovered[profile.Route]=("done",ids,null);
+            lock (gate)
+                if (!closed && settings.Profiles.TryGetValue(profile.Route,out var live) &&
+                    live.Fingerprint==profile.Fingerprint)
+                {
+                    // Template catalogues keep following product updates; only a user-owned catalogue is persisted.
+                    if (profile.Kind==ProviderKind.OpenAiCompatible && (profile.Template==null || profile.Models!=null))
+                        MergeDiscovered(live,ids);
+                    discovered[profile.Route]=("done",ids,null);
+                }
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
@@ -884,6 +972,8 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
     internal string ProviderLabel=>route.Label;
     internal ModelDescriptor Descriptor=>model;
     internal string KeyState=>hub.KeyState(route);
+    internal bool Disabled=>hub.IsDisabled(this);
+    internal bool Visible=>hub.IsVisible(this);
     internal bool SupportsEffort(string level)=>model.ReasoningEfforts.Contains(level);
     /// <summary>The conversation's level, then the saved default for this model, then the model's own.</summary>
     internal string? Effort=>effort switch
