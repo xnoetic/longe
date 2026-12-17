@@ -108,6 +108,17 @@
         "Longe.Novel.Review.Tests": 128,
         "Longe.Novel.Export.Tests": 50
       }
+    },
+    "packages": {
+      "title": "M4 清单准入与 ABI 判定",
+      "milestone": "M4",
+      "projects": [
+        "Longe.PluginPackages",
+        "Longe.Evolution"
+      ],
+      "tests": {
+        "Longe.PluginPackages.Tests": 124
+      }
     }
   },
   "files": {
@@ -842,6 +853,12 @@
     "src/Longe.DurableTasks/Longe.DurableTasks.csproj": {
       "upstream": "0529a1c9510ca72c76ef40d81b5bee2d0f52778fdd26c905174cf2ebd59d5d48"
     },
+    "src/Longe.Evolution/CapabilityTypes.cs": {
+      "upstream": "018d88ac68e68665fb11ff290ee710c5f4559f140f27b7165d302817570eb3c8"
+    },
+    "src/Longe.Evolution/Longe.Evolution.csproj": {
+      "upstream": "bd701b0949f1dd51acffe527441642ccd52bdc3fa0b3e1c4e502bdac651d6623"
+    },
     "src/Longe.ExternalAgents/ExternalAgentTypes.cs": {
       "upstream": "53c103b94741e94171068ac3001bbe29780a239cc308602098ec6fcdc9a28494"
     },
@@ -1193,6 +1210,32 @@
     },
     "src/Longe.Novel.Review/ReviewContracts.cs": {
       "upstream": "e687a867d3854cdd1403c15ee7cdd09127e233fc705009192aaa2cdacff45749"
+    },
+    "src/Longe.PluginPackages/Longe.PluginPackages.csproj": {
+      "upstream": "d72217015f6585d28c8976456a2347d77b9516e1ff55aa84a8a627cd952b7cf8",
+      "reason": "只编译清单准入、ABI 判定和它们直接用到的清单类型；去掉 Boot、Profiles、账号、注册表、HMR、客户端模块、NuGet 与插件 SDK 内容",
+      "local": "1b81047ab7aaebc85040c3ffee1a175ada5bdd8c521ed67a825d01b994b84c32"
+    },
+    "src/Longe.PluginPackages/PackageAdmission.Abi.cs": {
+      "upstream": "62f47183c0bf5a54a666f9759d5a76849c5bbdd30b1375374c0540f11afac3f6"
+    },
+    "src/Longe.PluginPackages/PackageAdmission.cs": {
+      "upstream": "5dfac97921c35acfaa1302c3cced0d2531e1dd03c736ddb9f43315b288847384"
+    },
+    "src/Longe.PluginPackages/PluginExpeditionCatalog.cs": {
+      "upstream": "e0372766976cb28f278002870efa8eba0584c280307d6f919e2f4e483cb6caa7"
+    },
+    "src/Longe.PluginPackages/PluginMeta.cs": {
+      "upstream": "c64204c1e2e0f4e3a35033948d6ea4ebf6036d689e727c3a1ae5da8634a83265"
+    },
+    "src/Longe.PluginPackages/PluginPackageManifest.cs": {
+      "upstream": "1ae9ed5d8ae9a52e45c98346d00a1facc1e94d33e2b0d57136818df45cd01b7d"
+    },
+    "src/Longe.PluginPackages/PluginProtection.cs": {
+      "upstream": "fdc6167d864acba65c5e6cd8be7762afd017ecd54d1eea943b663f774f87d93c"
+    },
+    "src/Longe.PluginPackages/PluginThemeCatalog.cs": {
+      "upstream": "d796b64402a643eadb1227006ed1ed8e8cad44d1c6ae3d7f71abc8def4c534b7"
     },
     "src/Longe.Protocols/BoundedLineReader.cs": {
       "upstream": "ade32481deace8fb3576fb6995d23839c43daa132a9c34819945585d32d93fe3"
@@ -1733,6 +1776,14 @@
     "tests/Longe.Novel.Review.Tests/ReviewFixture.cs": {
       "upstream": "022f418205143287f9debded69ef00c4e584bf7645ef17c96900615096a54a5b"
     },
+    "tests/Longe.PluginPackages.Tests/Longe.PluginPackages.Tests.csproj": {
+      "upstream": "01cb1a51cf9a51e82533a024d2295160aa7866b2de80e0ffa8a1e9799e328bac",
+      "reason": "只跑清单准入测试，引用准入工程及其依赖；去掉安装器、市场、账号、Web 客户端等测试依赖",
+      "local": "60207873bad6e575e9a8cdc7a947d7aaec3312ce1380ee840e1a68be9d543e34"
+    },
+    "tests/Longe.PluginPackages.Tests/ManifestAdmissionTests.cs": {
+      "upstream": "1eb5b63f2eecb71b6d29196b658ba112c6f26a2e0ad6276aecad6deaa9d79081"
+    },
     "tests/Longe.Protocols.Tests/BoundedLineReaderTests.cs": {
       "upstream": "9e3d8b15caeaeb763f49427bb7edba6d8804b99a1637117d798f2f35ae2a2b92"
     },
@@ -1781,7 +1832,7 @@
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "213d5223dd2cfecbec95fdb3dc555ec6fb118f4424a53e4e093da6e26d15c615",
+      "sha256": "c96ccf6d75fa16b670818184bdb8be276db262f50e2629866e2683efb5a2efae",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {
