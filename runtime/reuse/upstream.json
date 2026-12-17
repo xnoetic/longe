@@ -1998,7 +1998,7 @@
     "tests/Longe.Novel.Context.Tests/NovelContextCompileTests.cs": {
       "upstream": "f4b260bf4e7ff3dc29bdc611f95df1bd26a61ed68f2351b4ae0381d7b148f1d6",
       "reason": "范文、反例和 AI 自写的范文换成手写的合成句子（所有者 2026-12-17 裁定换掉取自真实试跑的文字）",
-      "local": "529de033f7ab855e892cecdb38f881fd745848f63fd0d270216bedb3b49de7b9"
+      "local": "e4a0168c5715586cdb499f760d224679b2483f0afabdae0b237b487664b21980"
     },
     "tests/Longe.Novel.Context.Tests/NovelContextPluginTests.cs": {
       "upstream": "e49484b51173729212b7fe7957a2b116c2f753dc7bd08c22aeeb261572977d01"
@@ -2073,7 +2073,7 @@
     "tests/Longe.Novel.Export.Tests/NovelExportChapterHeadingTests.cs": {
       "upstream": "d7414f5055ea61ecb567429135ce3765c97a5d9c5f4d36df41cb703e03ba7c99",
       "reason": "取自真实试跑的书名、章标题和正文句子换成手写的合成样例（所有者 2026-12-17 裁定），章标题规则的断言不变",
-      "local": "c0d787e2c0ea43ec83410d6be1302252af21a37fc9ae3bed936f8e1791d428e6"
+      "local": "96b1d2f659a9f10f7cd7bf58b066c1b4529d966787225294c891c2ae7098d9e4"
     },
     "tests/Longe.Novel.Export.Tests/NovelExportTests.cs": {
       "upstream": "0315ea8672fe5794510bebab623b57362b0b41431d44c08b1fffd0f8f18e123e"
@@ -2095,7 +2095,9 @@
       "local": "7943827668147fdb622121bf995ff2f93f6fbebf31aae5a114f21cb9223e0ffc"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchChapterContinuityTests.cs": {
-      "upstream": "a4c9f40e812077c851495685049ecfba360cdc6de6c30ad0f5383b2425a4fe4b"
+      "upstream": "a4c9f40e812077c851495685049ecfba360cdc6de6c30ad0f5383b2425a4fe4b",
+      "reason": "试跑期间写进测试、与那次试跑同一故事的人名和句子（周启、取件单、卷帘门、拆迁告示）换成手写的合成句子（所有者 2026-12-17 裁定），前章正文进入提示的断言不变",
+      "local": "5df12044e2eba8ac1a001175c410a8bfcdd01441e75c53fa0f62138ce06af9c2"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchChapterPositioningTests.cs": {
       "upstream": "0b832d2ada829f7a800feeb3ba8f0742b8b2cc51181144a434277d67000df9d7"
@@ -2110,7 +2112,9 @@
       "upstream": "ad14aa55dd56271fbf751cb5d9f8b2dbcc4380ef6ecd0d9a2462b5a7000826ec"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchProseStylePromptTests.cs": {
-      "upstream": "9a1ee8c0cc0647a960fa090bc8f744c7d538a95723a2c9d2eab13d1b6b93071d"
+      "upstream": "9a1ee8c0cc0647a960fa090bc8f744c7d538a95723a2c9d2eab13d1b6b93071d",
+      "reason": "试跑期间写进测试、与那次试跑同一故事的章名和句子（拆表、父亲把工具推过来）换成手写的合成句子（所有者 2026-12-17 裁定），起草与修订提示共用文风约束的断言不变",
+      "local": "59e6a90b452d19643204a9031ae4818db1945f493bca489bfe3ecf6ce1b11c44"
     },
     "tests/Longe.Novel.Production.Tests/NovelBatchRevisionFindingsTests.cs": {
       "upstream": "1efb57a9ea690e8e101efc9a3f8b9ece550801e8964ce15571e65b92653d428a",

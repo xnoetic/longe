@@ -1020,7 +1020,7 @@ public sealed class NovelContextCompileTests : NovelContextTestBase
                         "volume-outline", NovelDocumentKind.Outline, "总纲",
                         [
                             Block("trial-ch1", "开书种子：前三章大纲。"),
-                            Block("ch2-plan", "第二章章纲：接续第一章的取件单。"),
+                            Block("ch2-plan", "第二章章纲：接续第一章的观测簿。"),
                         ]),
                 ],
                 IntentRevision: new NovelDocumentRef("intent", 1)),

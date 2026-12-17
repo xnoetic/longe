@@ -186,15 +186,15 @@ public sealed class NovelExportChapterHeadingTests : IAsyncLifetime
     {
         await SeedAsync(
             ("第一章 · 上岛", "傍晚六点，补给船靠上码头，汽笛只拉了一声。"),
-            ("第二章 发条与停摆", "账册上的名字被人划掉。"),
-            ("第三章 · 缺的那一页", "钟停在二十七分。"));
+            ("第二章 风向标", "值班表上多出一行铅笔字。"),
+            ("第三章 · 缺的那一页", "气压计停在九百八十七。"));
 
         var output = await ExportAsync("heading-same-number");
 
         AssertHeadingContract(
             output.Markdown,
             "第一章 · 上岛",
-            "第二章 发条与停摆",
+            "第二章 风向标",
             "第三章 · 缺的那一页");
         Assert.DoesNotContain("第 1 章", output.Markdown, StringComparison.Ordinal);
         Assert.DoesNotContain("第 3 章 第三章", output.Markdown, StringComparison.Ordinal);
@@ -226,9 +226,9 @@ public sealed class NovelExportChapterHeadingTests : IAsyncLifetime
     public async Task Export_DropsBodyHeadingThatRepeatsChapterTitle()
     {
         await SeedAsync(
-            ("第一章", "旧表开箱。"),
-            ("第二章", "发条与停摆。"),
-            ("第三章 · 缺的那一页", "# 第三章 · 缺的那一页\n\n钟停在二十七分，秒针卡在格与格之间。"));
+            ("第一章", "百叶箱开门。"),
+            ("第二章", "风向标转了半圈。"),
+            ("第三章 · 缺的那一页", "# 第三章 · 缺的那一页\n\n气压计的指针一夜没动，停在九百八十七。"));
 
         var output = await ExportAsync("heading-duplicate");
 
@@ -238,13 +238,13 @@ public sealed class NovelExportChapterHeadingTests : IAsyncLifetime
             output.Markdown.Split('\n').Count(line => line.Trim() == "## 第三章 · 缺的那一页"));
         Assert.DoesNotContain(
             output.Markdown.Split('\n'), line => line.Trim() == "# 第三章 · 缺的那一页");
-        Assert.Contains("秒针卡在格与格之间", output.Markdown, StringComparison.Ordinal);
+        Assert.Contains("指针一夜没动", output.Markdown, StringComparison.Ordinal);
 
         // TXT 同样只留一条章行，正文不再重复标题。
         var txtLines = output.Txt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         Assert.Equal(1, txtLines.Count(line => line.Trim() == "第三章 · 缺的那一页"));
         Assert.DoesNotContain(txtLines, line => line.Trim() == "# 第三章 · 缺的那一页");
-        Assert.Contains("秒针卡在格与格之间", output.Txt, StringComparison.Ordinal);
+        Assert.Contains("指针一夜没动", output.Txt, StringComparison.Ordinal);
     }
 
     // ---- 2b. 正文首标题带本章序号但文字不同（结构标题是占位）⇒ 用正文标题 ----
@@ -295,12 +295,12 @@ public sealed class NovelExportChapterHeadingTests : IAsyncLifetime
     public async Task Export_LeavesFencedCodeLinesUntouched()
     {
         await SeedAsync((
-            "旧表",
+            "补给日",
             "```bash\n# 注释不是标题\n```\n\n正文一段。\n\n# 线程小标题\n\n更多正文。"));
 
         var output = await ExportAsync("heading-fence");
 
-        AssertHeadingContract(output.Markdown, "第 1 章 旧表");
+        AssertHeadingContract(output.Markdown, "第 1 章 补给日");
         Assert.Contains("```bash\n# 注释不是标题\n```", output.Markdown.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Contains("### 线程小标题", output.Markdown, StringComparison.Ordinal);
     }
@@ -325,7 +325,7 @@ public sealed class NovelExportChapterHeadingTests : IAsyncLifetime
     [Fact]
     public async Task Receipt_CharacterCount_StillCountsStoredBody()
     {
-        await SeedAsync(("第三章 · 缺的那一页", "# 第三章 · 缺的那一页\n\n钟停在二十七分。"));
+        await SeedAsync(("第三章 · 缺的那一页", "# 第三章 · 缺的那一页\n\n气压计停在九百八十七。"));
 
         var output = await ExportAsync("heading-count");
 

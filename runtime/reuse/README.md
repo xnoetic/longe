@@ -64,7 +64,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `tests/Longe.DurableTasks.Tests/DurableTasksTests.cs` | 旧测试有竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 再断言，终态化或一直停在 Running 照样失败 |
 | `tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj`（新增） | 旧仓的持久任务测试放在 `Longe.PluginExtensions.Tests` 里，单独成工程，只引用本批工程 |
 | `formal/lean/lakefile.toml`、`formal/lean/LongeFormal.lean` | 只构建 LongeFormal 库，根文件只导入迁入的 50 个模型；旧仓的 CheckAxioms 库和差分测试可执行文件依赖没迁入的模型，公理审计改由 `build/reuse-model.py` 完成 |
-| 写作测试的样例：审校的 `tests/Longe.Novel.Review.Tests/Fixtures/review-sample/` 与 `ReviewSampleFixture.cs`，生产的 `tests/Longe.Novel.Production.Tests/Fixtures/` 四个样例与 `NovelDirectionSampleReplayTests.cs`（均为新增，替换旧仓的同类文件），以及引用它们或内联了试跑文字的 14 个测试与工程文件 | 所有者 2026-12-17 裁定：旧仓这些样例和测试里的句子取自真实试跑的模型输出，换成手写的合成样例。新样例只模仿当时的输出形态，不沿用当时的文字、人物和情节；断言钉住的行为和各工程的测试数不变，10 条测试随样例改名，逐个文件的理由见来源清单 |
+| 写作测试的样例：审校的 `tests/Longe.Novel.Review.Tests/Fixtures/review-sample/` 与 `ReviewSampleFixture.cs`，生产的 `tests/Longe.Novel.Production.Tests/Fixtures/` 四个样例与 `NovelDirectionSampleReplayTests.cs`（均为新增，替换旧仓的同类文件），以及引用它们或内联了试跑文字的 16 个测试与工程文件 | 所有者 2026-12-17 裁定：旧仓这些样例和测试里的句子取自真实试跑的模型输出，换成手写的合成样例。新样例只模仿当时的输出形态，不沿用当时的文字、人物和情节；断言钉住的行为和各工程的测试数不变，10 条测试随样例改名，逐个文件的理由见来源清单 |
 
 ## 怎样复核
 
