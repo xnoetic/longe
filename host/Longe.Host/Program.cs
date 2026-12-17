@@ -55,6 +55,25 @@ try
     app.MapGet("/api/receipt/{key}/{requestId}", (string key,string requestId) =>
         Results.Json(center.Find(key,requestId)));
     app.MapPost("/api/preview", (SignedBundle package) => Results.Json(center.Inspect(package)));
+    // R-22..R-24. Developer mode and packing belong to the owner's trusted management UI only: never lg,
+    // an application page, an Agent or an executor. The confirmation itself is the UI's dialog.
+    app.MapGet("/api/developer", () => Results.Json(center.DeveloperState()));
+    app.MapPost("/api/developer", async (DeveloperSwitch input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(await center.SwitchDeveloperModeAsync(input));
+    });
+    app.MapPost("/api/developer/folder", async (HttpRequest request,CancellationToken token) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        if (!center.DeveloperState().Enabled) throw new HostError("DENIED",403);
+        return Results.Json(new { folder=await ProjectPicker.RunAsync(ProjectPicker.PackPrompt,token) });
+    });
+    app.MapPost("/api/developer/pack", async (PackRequest input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(await center.PackAsync(input));
+    });
     app.MapPost("/api/trial", (Decision input) => Results.Json(center.PrepareTrial(input)));
     app.MapPost("/api/actions", async (Decision input) => Results.Json(await center.ApplyAsync(input)));
     // R-10. Void the window's own unanswered request; never resends it.

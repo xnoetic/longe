@@ -25,6 +25,12 @@ try
     }
     return 0;
 }
+catch (HostError refused)
+{
+    // R-6, R-24. lg reports the same code and itemized detail as the management UI.
+    Console.Out.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { code = refused.Code, detail = refused.Detail }));
+    return 4;
+}
 catch (Exception ex)
 {
     Console.Error.WriteLine("Local development operation failed: " + ex.GetType().Name);

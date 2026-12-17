@@ -1,14 +1,30 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Longe.LocalStorage;
 using Longe.PluginArtifacts;
 
 namespace Longe.Core;
 
-// S-1/S-9. A local bundle carries its own application entry. The trusted key comes from the owner
-// profile. No key in the supplied file ever becomes a trust root.
+/// <summary>R-16. One dependency: the depended-on publisher's key fingerprint, its package ID and a
+/// version range. It grants no access to the other application (D-52 first point).</summary>
+public sealed record Dependency(string Publisher, string PackageId, string Versions)
+{
+    internal string Target => PackageId + "@" + Publisher;
+}
+
+// S-1/S-9, R-11. A local bundle carries its own application entry. The trusted key comes from the
+// owner profile or the bundled catalogue. No key in the supplied file ever becomes a trust root.
 public sealed record ApplicationManifest(string PackageId, string Name, string Version,
-    string Kind, string Entry, int Api, int Data, string[] Capabilities);
+    string Kind, string Entry, string Contract, string[] Capabilities,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Dependency[]? Dependencies = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Experimental = null);
+
+/// <summary>What the folder or archive bytes say, before any signature: the facts R-11 needs apart
+/// from the envelope and the signer, and the parsed application when its fields are well formed.</summary>
+internal sealed record Examined(PackageFacts Facts, ApplicationManifest? Application,
+    PluginArtifactDigests? Archive, string? Html);
 
 public sealed partial class VerifiedPackage
 {
@@ -18,88 +34,294 @@ public sealed partial class VerifiedPackage
     public ApplicationManifest? Application { get; }
     public string KeyFingerprint { get; }
 
+    // R-11. The only top-level fields. Names are exact and case-sensitive.
+    private static readonly HashSet<string> Fields =
+        ["packageId", "name", "version", "kind", "entry", "contract", "capabilities", "dependencies", "experimental"];
+    private static readonly string[] RequiredFields =
+        ["packageId", "name", "version", "kind", "entry", "contract", "capabilities"];
+
     private VerifiedPackage(SignedBundle bundle, ApplicationManifest app, PluginArtifactDigests digests,
-        string fingerprint, AdmissionFacts facts)
+        string fingerprint, AdmissionFacts facts, Contract contract, Signer signer)
         : this(bundle,app.PackageId + "@" + fingerprint,fingerprint,app.Version,digests.ArtifactDigest,
-            digests.Snapshot.ReadText(app.Entry),facts)
+            digests.Snapshot.ReadText(app.Entry),facts,contract,
+            (app.Dependencies ?? []).Select(d => new Requirement(d.Target,VersionRange.ParseDependency(d.Versions)!.Value)).ToArray(),
+            app.Experimental ?? [],signer)
     {
         Application = app;
     }
 
-    // This format deliberately admits neither native assemblies nor host scripts. Browser markup
-    // is returned only through an owner-authorized open call and runs in an opaque, sandboxed frame.
-    public static VerifiedPackage Inspect(SignedBundle? bundle, byte[] trustedKey)
+    /// <summary>R-11 for the bundled catalogue: signed by the key it ships with, nothing relaxed.</summary>
+    public static VerifiedPackage Inspect(SignedBundle? bundle, byte[] trustedKey) =>
+        Inspect(bundle,trustedKey,Signer.Bundled,HostFacts.Closed);
+
+    // R-11. This format admits neither native assemblies nor host scripts. Browser markup is returned
+    // only through an owner-authorized open call and runs in an opaque, sandboxed frame. The envelope and
+    // the signature come first; an untrusted package is never parsed further. Every later check is the
+    // single decision in Admission.Inspect.
+    public static VerifiedPackage Inspect(SignedBundle? bundle, byte[] trustedKey, Signer signer, HostFacts host)
     {
         if (bundle == null || bundle.Archive is not { Length: > 0 and <= 720000 } ||
             bundle.Signature is not { Length: 88 } || bundle.Manifest is not { Length: > 0 and <= 4096 } ||
-            bundle.Runtime != "" || bundle.Html != "") throw new HostError("BAD_PACKAGE",400);
+            bundle.Runtime != "" || bundle.Html != "")
+            throw Refusal(host,Admission.Inspect(host,Unparsed(false,Signer.Unknown)),null);
+        byte[] bytes;
+        bool signed;
         try
         {
-            var bytes = Convert.FromBase64String(bundle.Archive);
+            bytes = Convert.FromBase64String(bundle.Archive);
             var signature = Convert.FromBase64String(bundle.Signature);
             using var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(trustedKey,out var read);
-            if (bytes.Length > MaxPayload || signature.Length != 64 || read != trustedKey.Length ||
-                key.KeySize != 256 || Convert.ToBase64String(bytes) != bundle.Archive ||
-                Convert.ToBase64String(signature) != bundle.Signature)
-                throw new HostError("BAD_SIGNATURE",400);
-            var signed = key.VerifyData(bytes,signature,HashAlgorithmName.SHA256,
-                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-            if (!signed) throw new HostError("BAD_SIGNATURE",400);
-
-            var app = JsonSerializer.Deserialize<ApplicationManifest>(bundle.Manifest,DevelopmentProfile.Json);
-            if (app == null || app.PackageId is not { Length: > 0 and <= 128 } ||
-                app.Name is not { Length: > 0 and <= 48 } || app.Name.Trim() != app.Name ||
-                app.Name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format) ||
-                app.Version is not { Length: > 0 and <= 32 } ||
-                !System.Version.TryParse(app.Version,out var version) || version.ToString(3) != app.Version ||
-                app.Kind != "bundle" || app.Entry is not { Length: > 5 and <= 150 } ||
-                !app.Entry.EndsWith(".html",StringComparison.Ordinal))
-                throw new HostError("BAD_PACKAGE",400);
-            // Reuse legacy archive validation: bounded, canonical, no duplicate or unsafe paths,
-            // exact manifest identity. No extraction into an executable directory.
-            var artifact = PluginArtifactArchive.Inspect(bytes,app.PackageId,app.Version);
-            var frozen = artifact.Snapshot;
-            if (frozen.Paths.Count != 2 || !frozen.Paths.Contains(app.Entry,StringComparer.Ordinal) ||
-                frozen.TotalBytes > MaxPayload ||
-                string.IsNullOrWhiteSpace(frozen.ReadText(app.Entry)) || frozen.ReadText(app.Entry).Contains('\0'))
-                throw new HostError("BAD_PACKAGE",400);
-            var facts = new AdmissionFacts(
+            signed = bytes.Length <= MaxPayload && signature.Length == 64 && read == trustedKey.Length &&
+                key.KeySize == 256 && Convert.ToBase64String(bytes) == bundle.Archive &&
+                Convert.ToBase64String(signature) == bundle.Signature &&
                 key.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(trustedKey) &&
-                    artifact.PackageId == app.PackageId && artifact.Version == app.Version && artifact.Kind == app.Kind,
-                signed,
-                artifact.ArtifactDigest == Hash(bytes) &&
-                    frozen.ReadBytes(PluginArtifactArchive.ManifestPath).AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(bundle.Manifest)),
-                app.Api == 1 && app.Data == 1 || app.Api == 2 && app.Data == 2);
-            if (!facts.Accepted)
-                throw new HostError(facts.Identity && facts.Digest ? "INCOMPATIBLE" : "BAD_PACKAGE",400);
-            if (app.Capabilities == null || app.Capabilities.Distinct().Count() != app.Capabilities.Length ||
-                (app.Api == 1 ? app.Capabilities.Length > 2 ||
-                    app.Capabilities.Any(c => c is not ("data.read" or "data.write")) :
-                    !ServiceProtocol.Valid(app.Capabilities)))
-                throw new HostError("UNSUPPORTED_PERMISSION",400);
-            return new VerifiedPackage(bundle,app,artifact,Hash(trustedKey),facts);
+                key.VerifyData(bytes,signature,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
-        catch (Exception error) when (error is FormatException or ArgumentException or InvalidOperationException
-            or JsonException or IOException or InvalidDataException or CryptographicException or OverflowException
-            or NotSupportedException)
+        catch (Exception error) when (error is FormatException or CryptographicException or ArgumentException)
         {
-            throw new HostError("BAD_PACKAGE",400);
+            signed = false;
+            bytes = [];
+        }
+        var who = signed ? signer : Signer.Unknown;
+        if (!Admission.Trusted(host,who))
+            throw Refusal(host,Admission.Inspect(host,Unparsed(true,who)),null);
+
+        var fingerprint = Hash(trustedKey);
+        var examined = Examine(bytes,bundle.Manifest,fingerprint);
+        var verdict = Admission.Inspect(host,examined.Facts with { Envelope = true, Signer = who });
+        if (verdict.Accepted is not { } contract || examined.Application is not { } app || examined.Archive is not { } archive)
+            throw Refusal(host,verdict,examined.Application);
+        var facts = new AdmissionFacts(true,true,archive.ArtifactDigest == Hash(bytes),true);
+        return new VerifiedPackage(bundle,app,archive,fingerprint,facts,contract,who);
+    }
+
+    // R-24. Packing decides on the folder before anything is signed: the same decision, with the
+    // local development key as signer. `fingerprint` is that key's, or null before its first use.
+    internal static (ApplicationManifest App, Contract Contract) CheckFolder(LocalContentSnapshot folder,
+        string? fingerprint, HostFacts host, bool owner)
+    {
+        byte[] manifest;
+        try { manifest = folder.ReadBytes(PluginArtifactArchive.ManifestPath); }
+        catch (Exception error) when (error is FileNotFoundException or ArgumentException) { throw new HostError("BAD_PACKAGE",400); }
+        byte[] archive;
+        try { archive = PluginArtifactArchive.Encode(folder); }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException) { throw new HostError("BAD_PACKAGE",400); }
+        var text = Utf8(manifest);
+        var examined = Examine(archive,text ?? "",fingerprint ?? "");
+        var (signed,rejected) = Admission.Pack(host,owner,examined.Facts);
+        if (signed is not { } contract || examined.Application is not { } app)
+            throw rejected != null ? Refusal(host,rejected,examined.Application) : new HostError("DENIED",403);
+        return (app,contract);
+    }
+
+    private static PackageFacts Unparsed(bool envelope, Signer signer) =>
+        new(envelope,signer,[],false,false,"",[],[]);
+
+    private static string? Utf8(byte[] bytes)
+    {
+        try { return new UTF8Encoding(false,true).GetString(bytes); }
+        catch (DecoderFallbackException) { return null; }
+    }
+
+    // R-6. The refusal itemizes what the UI and lg why explain. Never another application's facts.
+    private static HostError Refusal(HostFacts host, AdmissionVerdict verdict, ApplicationManifest? app) =>
+        verdict.Code switch
+        {
+            "UNSUPPORTED_DECLARATION" => new HostError(verdict.Code,400,verdict.Detail.ToArray()),
+            "INCOMPATIBLE" => new HostError(verdict.Code,400,new
+            {
+                required = app?.Contract,
+                supported = host.Contracts.Select(c => c.Version.ToString()).ToArray()
+            }),
+            _ => new HostError(verdict.Code,400)
+        };
+
+    // R-12. Declarations Longe does not take, read from the signed manifest whatever else it says.
+    private static List<Declaration> Declarations(JsonElement root)
+    {
+        var found = new List<Declaration>();
+        bool Has(string name) => root.EnumerateObject().Any(p => p.NameEquals(name));
+        string? Text(string name) => root.EnumerateObject().Where(p => p.NameEquals(name))
+            .Select(p => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : null).FirstOrDefault();
+        if (Has("bundle") || Has("patches")) found.Add(Declaration.Patches);
+        if (Has("replaces")) found.Add(Declaration.Replaces);
+        if (Text("kind") == "assembly" || Has("catalog") ||
+            Text("entry")?.EndsWith(".dll",StringComparison.OrdinalIgnoreCase) == true) found.Add(Declaration.Assembly);
+        if (Has("sensorPresets")) found.Add(Declaration.Sensors);
+        if (Has("blueprintTemplates")) found.Add(Declaration.Blueprints);
+        if (Has("themes")) found.Add(Declaration.Themes);
+        return found;
+    }
+
+    private static bool PackageId(string? value) =>
+        value is { Length: > 0 and <= 128 } && value.Split('.') is { Length: >= 2 } labels &&
+        labels.All(l => l.Length > 0 && l[0] != '-' && l[^1] != '-' && l.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-'));
+
+    private static bool LowerHex(string? value, int length) =>
+        value is { } v && v.Length == length && v.All(char.IsAsciiHexDigitLower);
+
+    private static bool Name(string? value) =>
+        value is { Length: > 0 and <= 48 } && value.Trim() == value &&
+        !value.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format);
+
+    // Type only. Which names are allowed is the capability and experimental decision (R-14, R-22).
+    private static string[]? Strings(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Array) return null;
+        var items = new List<string>();
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String) return null;
+            items.Add(item.GetString()!);
+        }
+        return items.ToArray();
+    }
+
+    // R-11, R-16. Exactly the known fields, each with its type. Unknown, repeated or mistyped is BAD_PACKAGE.
+    private static ApplicationManifest? Strict(JsonElement root, string fingerprint)
+    {
+        var names = root.EnumerateObject().Select(p => p.Name).ToArray();
+        if (names.Length != names.Distinct(StringComparer.Ordinal).Count() || !names.All(Fields.Contains) ||
+            !RequiredFields.All(names.Contains)) return null;
+        string? Text(string name) => root.GetProperty(name) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+        var (packageId,name,version,kind,entry,contract) =
+            (Text("packageId"),Text("name"),Text("version"),Text("kind"),Text("entry"),Text("contract"));
+        if (!PackageId(packageId) || !Name(name) || Version3.Parse(version) == null || kind != "bundle" ||
+            entry is not { Length: > 5 and <= 150 } || !entry.EndsWith(".html",StringComparison.Ordinal) ||
+            contract == null || Strings(root.GetProperty("capabilities")) is not { } capabilities)
+            return null;
+
+        Dependency[]? dependencies = null;
+        if (root.TryGetProperty("dependencies",out var list))
+        {
+            if (list.ValueKind != JsonValueKind.Array) return null;
+            var parsed = new List<Dependency>();
+            foreach (var item in list.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) return null;
+                var keys = item.EnumerateObject().Select(p => p.Name).ToArray();
+                if (keys.Length != 3 || !keys.OrderBy(k => k,StringComparer.Ordinal)
+                        .SequenceEqual(["packageId","publisher","versions"],StringComparer.Ordinal)) return null;
+                string? Field(string key) => item.GetProperty(key) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+                var dependency = new Dependency(Field("publisher")!,Field("packageId")!,Field("versions")!);
+                if (!LowerHex(dependency.Publisher,64) || !PackageId(dependency.PackageId) ||
+                    VersionRange.ParseDependency(dependency.Versions) == null ||
+                    dependency.Publisher == fingerprint && dependency.PackageId == packageId ||
+                    parsed.Any(p => p.Target == dependency.Target)) return null;
+                parsed.Add(dependency);
+            }
+            dependencies = parsed.ToArray();
+        }
+        string[]? experimental = null;
+        if (root.TryGetProperty("experimental",out var trial))
+        {
+            experimental = Strings(trial);
+            if (experimental == null) return null;
+        }
+        return new ApplicationManifest(packageId!,name!,version!,kind,entry,contract,capabilities,dependencies,experimental);
+    }
+
+    // R-11..R-16, R-22. Everything the bytes say, independent of who signed them. `outer` is the
+    // unsigned copy of the manifest carried beside the archive; it must equal the signed one.
+    private static Examined Examine(byte[] bytes, string outer, string fingerprint)
+    {
+        var failed = new Examined(Unparsed(true,Signer.Unknown) with { Fields = false },null,null,null);
+        LocalContentSnapshot snapshot;
+        byte[] manifest;
+        JsonDocument document;
+        try
+        {
+            snapshot = PluginArtifactArchive.Decode(bytes);
+            manifest = snapshot.ReadBytes(PluginArtifactArchive.ManifestPath);
+            if (manifest.Length is 0 or > 4096) return failed;
+            document = JsonDocument.Parse(manifest,new JsonDocumentOptions { MaxDepth = PluginArtifactArchive.MaximumDepth });
+        }
+        catch (Exception error) when (error is InvalidDataException or FileNotFoundException or JsonException or
+            ArgumentException or IOException)
+        {
+            return failed;
+        }
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return failed;
+            var declarations = Declarations(root);
+            var outdated = root.EnumerateObject().Any(p => p.NameEquals("api") || p.NameEquals("data"));
+            var contract = root.EnumerateObject().Where(p => p.NameEquals("contract"))
+                .Select(p => p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : null).FirstOrDefault() ?? "";
+            var app = declarations.Count == 0 && !outdated ? Strict(root,fingerprint) : null;
+            PluginArtifactDigests? archive = null;
+            string? html = null;
+            if (app != null && Utf8(manifest) == outer)
+            {
+                try
+                {
+                    // Reuse legacy archive validation: bounded, canonical, no duplicate or unsafe paths,
+                    // exact manifest identity. No extraction into an executable directory.
+                    archive = PluginArtifactArchive.Inspect(bytes,app.PackageId,app.Version);
+                    var frozen = archive.Snapshot;
+                    html = frozen.Paths.Count == 2 && frozen.Paths.Contains(app.Entry,StringComparer.Ordinal) &&
+                        frozen.TotalBytes <= MaxPayload && archive.Kind == app.Kind ? frozen.ReadText(app.Entry) : null;
+                    if (string.IsNullOrWhiteSpace(html) || html.Contains('\0')) (archive,html) = (null,null);
+                }
+                catch (Exception error) when (error is InvalidDataException or ArgumentException or JsonException or
+                    FileNotFoundException or DecoderFallbackException)
+                {
+                    archive = null;
+                }
+            }
+            var fields = app != null && archive != null;
+            return new Examined(new PackageFacts(true,Signer.Unknown,declarations,outdated,fields,contract,
+                    app?.Capabilities ?? [],app?.Experimental ?? []),
+                fields ? app : null,archive,html);
         }
     }
 
-    public static PackageSource Local(string identity, byte[] key)
+    /// <summary>R-15. The data version a recorded copy was installed with, read without trusting it:
+    /// the contract's, or the former <c>data</c> field. Null when neither can be read.</summary>
+    internal static int? DataVersion(SignedBundle? bundle, IReadOnlyList<Contract> contracts)
+    {
+        if (bundle?.Manifest is not { Length: > 0 and <= 4096 } text) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(text,new JsonDocumentOptions { MaxDepth = PluginArtifactArchive.MaximumDepth });
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (root.TryGetProperty("contract",out var c) && c.ValueKind == JsonValueKind.String &&
+                VersionRange.ParseContract(c.GetString()) is { } range && Admission.Select(contracts,range) is { } chosen)
+                return chosen.Data;
+            return root.TryGetProperty("data",out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetInt32(out var data) ?
+                data : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>R-11. A slot's package source: one trust root, the signer it stands for and this Longe's
+    /// current facts. A copy that no longer passes is diagnosed with the reason it fails.</summary>
+    public static PackageSource Local(string identity, byte[] key, Signer signer = Signer.Local,
+        Func<HostFacts>? facts = null)
     {
         var trusted = key.ToArray();
+        var current = facts ?? (() => HostFacts.Closed);
         return new PackageSource(identity,LocalPublisher,Hash(trusted),bundle =>
         {
             if (bundle == null) return null;
             try
             {
-                var candidate = Inspect(bundle,trusted);
+                var candidate = Inspect(bundle,trusted,signer,current());
                 return candidate.Owner == identity ? candidate : null;
             }
             catch (HostError) { return null; }
-        });
+        })
+        {
+            Facts = current,
+            Diagnose = bundle =>
+            {
+                if (bundle == null) return "BAD_PACKAGE";
+                try { return Inspect(bundle,trusted,signer,current()).Owner == identity ? null : "BAD_PACKAGE"; }
+                catch (HostError error) { return error.Code; }
+            }
+        };
     }
 }

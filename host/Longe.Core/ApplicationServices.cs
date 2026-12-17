@@ -112,16 +112,28 @@ public sealed partial class ApplicationCenter
     // Trust comes only from the composition root or this profile. Never accept key material from a bundle.
     private VerifiedPackage InspectSigned(SignedBundle bundle)
     {
+        var facts = Facts();
         var bundled = extensions?.Included.FirstOrDefault(p => p.Bundle == bundle);
-        return VerifiedPackage.Inspect(bundle, bundled?.PublicKey ?? Trust());
+        if (bundled != null) return VerifiedPackage.Inspect(bundle,bundled.PublicKey,Signer.Bundled,facts);
+        // R-22. This profile's development key is trusted only while developer mode is on. Otherwise
+        // the signature is simply untrusted, and the answer does not mention the mode.
+        byte[] key;
+        try { key = facts.Mode ? Trust() : []; }
+        catch (HostError) { key = []; }
+        return VerifiedPackage.Inspect(bundle,key,Signer.Local,facts);
     }
 
+    // R-11. A bundled package that does not pass admission makes the catalogue unavailable for it only.
     public object[] Catalogue() => extensions?.Included.Select(p =>
     {
-        var package = VerifiedPackage.Inspect(p.Bundle,p.PublicKey);
-        return (object)new { key=Key(package.Owner), name=package.Application!.Name, package.Version,
-            package.KeyFingerprint, p.Publisher, p.Bundle };
-    }).ToArray() ?? [];
+        try
+        {
+            var package = VerifiedPackage.Inspect(p.Bundle,p.PublicKey,Signer.Bundled,Facts());
+            return (object?)new { key=Key(package.Owner), name=package.Application!.Name, package.Version,
+                package.KeyFingerprint, p.Publisher, p.Bundle };
+        }
+        catch (HostError) { return null; }
+    }).OfType<object>().ToArray() ?? [];
 
     // D-27. Never infer a fresh installation from an absent lease, an unreadable slot or a
     // retired publisher's explicit stop. Only the Host composition root can designate Home.

@@ -9,12 +9,18 @@ namespace Longe.Core;
 public sealed record AppLabel(string Identity, string Name);
 // T-14, T-15. Capabilities is the verified declaration (when a package is installed).
 // AvailableCapabilities is an observation for the owner, never a credential.
+// R-16, R-18, R-20, R-22. Dependencies with how each stands, enabled applications depending on this one,
+// and whether it relies on developer mode. Observations for the owner, never a credential.
 public sealed record AppSummary(string Key, string Id, string Name, string[] Capabilities,
-    HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities, bool HasSessions=false);
+    HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities, bool HasSessions=false,
+    DependencyStatus[]? Dependencies=null, DependencyIssue[]? Dependents=null, bool Developer=false);
 public sealed record CenterView(string View, AppSummary[] Applications, RuntimeView Runtime,
     bool PreviousContent, string? Diagnostic, LaunchPlan Home, RetainedHistory[] Histories);
+// R-16, R-22. The preview also lists each dependency (marking another publisher's), the accepted
+// contract version, who signed it and the experimental interfaces it uses.
 public sealed record Preview(string Key, ApplicationManifest Application, string Publisher, string Fingerprint,
-    string Action, string Digest, long Revision, long Generation, string? CurrentVersion, string Seal);
+    string Action, string Digest, long Revision, long Generation, string? CurrentVersion, string Seal,
+    DependencyStatus[]? Dependencies=null, string? Contract=null, Signer Signer=Signer.Bundled, string[]? Experimental=null);
 public sealed record Decision(string Key, Command Change, SignedBundle? Package = null, string? Seal = null,
     TrialResult? Trial = null);
 public sealed record TrialResult(string Stamp, bool Ready);
@@ -84,7 +90,9 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         if (label.Identity is not { Length: > 65 and <= 193 } || label.Name is not { Length: > 0 and <= 48 } ||
             key != Key(label.Identity) || !label.Identity.EndsWith("@" + VerifiedPackage.Hash(trust),StringComparison.Ordinal))
             throw new HostError("READ_ONLY");
-        var source = VerifiedPackage.Local(label.Identity,trust) with
+        // R-11, R-22. The bundled catalogue's key stands for its publisher; this profile's key is the
+        // local development key, trusted only while developer mode is on.
+        var source = VerifiedPackage.Local(label.Identity,trust,bundle != null ? Signer.Bundled : Signer.Local,Facts) with
             { Publisher=bundle?.Publisher ?? VerifiedPackage.LocalPublisher };
         var slot = new Slot(label,new HostService(Path.Combine(directory,key),source,runtime));
         if (!slots.TryAdd(key,slot)) throw new HostError("CONFLICT");
@@ -93,6 +101,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
 
     public async Task StartAsync()
     {
+        mode = ReadMode();
         // A pre-D-9 draft is never run or assigned to a new publisher. Offer its owner export
         // independently; unreadable early state never means a fresh install.
         var previous = Path.Combine(home,DevelopmentProfile.PreviousDraft);
@@ -115,6 +124,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         string[] entries;
         try { entries = Directory.GetDirectories(directory); }
         catch (Exception error) when (BadFile(error)) { unavailable = true; return; }
+        var loaded = new List<(string Key,Slot Slot)>();
         foreach (var path in entries)
         {
             try
@@ -123,12 +133,23 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 if (!IsKey(key) || !PrivateDirectory(path)) { damaged = true; continue; }
                 var label=DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048);
                 if (Retain(key,label)) continue;
-                var slot=Load(key,label);
-                if (!unavailable)
-                {
-                    await slot.Service.StartAsync();
-                    await SynchronizeAsync(key,slot);
-                }
+                loaded.Add((key,Load(key,label)));
+            }
+            catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException)
+            {
+                damaged = true;
+            }
+        }
+        if (unavailable) return;
+        // R-23. An interrupted close of developer mode finishes before any re-check.
+        try { ResumeClosing(); }
+        catch (Exception error) when (BadFile(error) || error is HostError) { damaged = true; }
+        foreach (var (key,slot) in loaded)
+        {
+            try
+            {
+                await slot.Service.StartAsync();
+                await SynchronizeAsync(key,slot);
             }
             catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException)
             {
@@ -197,6 +218,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     {
         var summary = new List<AppSummary>();
         var broken = damaged;
+        var nodes = Nodes();
         foreach (var pair in slots.OrderBy(p => p.Key,StringComparer.Ordinal))
         {
             try
@@ -204,9 +226,11 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 var slot = Resolve(pair.Key);
                 var state = slot.Service.Describe(out var meta);
                 var lease = CurrentLease(pair.Key,slot,state);
+                var node = nodes.FirstOrDefault(n => n.Key == pair.Key)?.Node ?? slot.Service.Node();
                 summary.Add(new AppSummary(pair.Key,slot.Label.Identity.Split('@')[0],meta?.Name ?? slot.Label.Name,
                     meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? [],
-                    extensions != null && Directory.Exists(Owner(pair.Key,slot).Store)));
+                    extensions != null && Directory.Exists(Owner(pair.Key,slot).Store),
+                    Statuses(nodes,node.Id,Split(node.Id).Publisher,node.Deps,node.Dev),Dependents(nodes,node.Id),node.Dev));
             }
             catch (Exception error) when (BadFile(error) || error is HostError) { broken = true; }
         }
@@ -233,16 +257,24 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         var state = present ? Resolve(key).Service.State(candidate) : null;
         var action = state?.State switch
         {
-            null or "fresh" => "install", "active" => "upgrade", "removed" => "reinstall",
+            null or "fresh" => "install",
+            // R-22 (versionGate). Newer upgrades; the same version with other content reinstalls in developer mode.
+            "active" => Core.DeveloperMode.VersionGate(Facts().Mode,Version3.Parse(state.Version) ?? default,
+                candidate.Semantic,candidate.Digest == state.Digest) is "replace" ? "replace" : "upgrade",
+            "removed" => "reinstall",
             "repair" => "restore", "disabled" => throw new HostError("DISABLED"),
             _ => throw new HostError("READ_ONLY")
         };
         var choice = state?.Actions.Single(option => option.Action == action);
-        if (choice is { Allowed:false }) throw new HostError(choice.Code);
+        if (choice is { Allowed:false }) throw new HostError(choice.Code,409,choice.Detail);
+        // R-17..R-21. The preview checks the other applications too; the commit checks again under the lock.
+        if (Judge(candidate.Owner,action,candidate) is { } refused) throw refused;
         var rev = state?.Revision ?? 0;
         var generation = state?.Generation ?? 0;
         return new Preview(key,candidate.Application!,Included(candidate.Owner)?.Publisher ?? VerifiedPackage.LocalPublisher,candidate.KeyFingerprint,
-            action,candidate.Digest,rev,generation,state?.Version,Seal(key,action,candidate.Digest,rev,generation));
+            action,candidate.Digest,rev,generation,state?.Version,Seal(key,action,candidate.Digest,rev,generation),
+            Statuses(Nodes(),candidate.Owner,candidate.KeyFingerprint,candidate.Requires,candidate.ReliesOnMode),
+            candidate.Contract.Version.ToString(),candidate.Signer,candidate.Experimental.ToArray());
     }
 
     private Receipt? VoidedInstall(string key, Command command)
@@ -284,7 +316,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 input.Seal != Seal(input.Key,cmd.Action,selected.Digest,cmd.Revision,cmd.Generation))
                 throw new HostError("STALE");
         }
-        else if (cmd.Action is "install" or "upgrade" or "reinstall") throw new HostError("BAD_PACKAGE");
+        else if (cmd.Action is "install" or "upgrade" or "replace" or "reinstall") throw new HostError("BAD_PACKAGE");
         return selected;
     }
 
@@ -312,6 +344,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             candidate = selected;
             copy = Draft.Empty(candidate.Owner);
         }
+        if (Judge(candidate.Owner,input.Change.Action,candidate) is { } refused) throw refused;
         var capabilities = candidate.Application?.Capabilities ?? throw new HostError("BAD_PACKAGE");
         return new TrialPage(TrialStamp(input,copy),candidate.Html,capabilities,
             capabilities.Contains("data.read") ? copy.Text : null,copy.Revision);
@@ -321,7 +354,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     {
         var selected = Validate(input);
         var cmd = input.Change;
-        var activation = cmd.Action is "install" or "upgrade" or "enable" or "restore" or "reinstall";
+        var activation = cmd.Action is "install" or "upgrade" or "replace" or "enable" or "restore" or "reinstall";
         if (activation != (input.Trial != null)) throw new HostError("STALE");
         bool VerifyTrial(Draft copy)
         {
@@ -337,7 +370,12 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         await slot!.Gate.WaitAsync();
         try
         {
-            var result = await slot.Service.ApplyAsync(cmd,selected,activation ? VerifyTrial : null);
+            // R-21. The cross-application decision and this application's intent are one update. The
+            // lock covers only that synchronous prefix; the trial runs after it is released.
+            Task<Receipt> started;
+            lock (crossApp)
+                started = slot.Service.ApplyAsync(cmd,selected,activation ? VerifyTrial : null,CrossCheck(slot));
+            var result = await started;
             await SynchronizeAsync(input.Key,slot);
             return result;
         }

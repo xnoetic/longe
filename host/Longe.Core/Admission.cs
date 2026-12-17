@@ -71,7 +71,12 @@ public enum Signer { Bundled, Local, Unknown }
 
 /// <summary>R-11. Only this Longe's facts: developer mode, registered experimental interfaces and
 /// supported contract versions. Never another application's state.</summary>
-public sealed record HostFacts(bool Mode, IReadOnlyCollection<string> Registered, IReadOnlyList<Contract> Contracts);
+public sealed record HostFacts(bool Mode, IReadOnlyCollection<string> Registered, IReadOnlyList<Contract> Contracts)
+{
+    /// <summary>R-22. Developer mode off, with this Longe's registries.</summary>
+    public static HostFacts Closed => new(false, Admission.Registered, Admission.Registry);
+    public static HostFacts Open => new(true, Admission.Registered, Admission.Registry);
+}
 
 /// <summary>What the bytes say, as established by the envelope, signature and strict JSON checks.</summary>
 public sealed record PackageFacts(bool Envelope, Signer Signer, IReadOnlyList<Declaration> Declarations,

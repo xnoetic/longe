@@ -5,9 +5,15 @@ public sealed record Command(string RequestId, string Action, long Revision, lon
 
 public sealed record Receipt(
     string Actor, string RequestId, string Fingerprint, string Action, string Phase, string Code,
-    string? TargetVersion, string? Digest, long Generation, long Revision);
+    string? TargetVersion, string? Digest, long Generation, long Revision,
+    // R-13, R-25. Why a startup re-check moved the application to repair. Only on damage receipts.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Reason = null);
 
-public sealed record Offer(string Action, bool Allowed, string Code, string? TargetVersion, string? Digest);
+public sealed record Offer(string Action, bool Allowed, string Code, string? TargetVersion, string? Digest,
+    // R-6, M4 code table. The itemized reason behind a refusal, shared by the screen and lg why.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    object? Detail = null);
 public sealed record DataSummary(bool Readable, bool Saved);
 public sealed record HostState(
     string State, string View, string? Version, long? Generation, long? Revision,
@@ -16,8 +22,10 @@ public sealed record HostState(
 
 public sealed record DraftEdit(string Text, long Revision, long Generation);
 
-public sealed class HostError(string code, int httpStatus = 409) : Exception(code)
+public sealed class HostError(string code, int httpStatus = 409, object? detail = null) : Exception(code)
 {
     public string Code { get; } = code;
     public int HttpStatus { get; } = httpStatus;
+    /// <summary>R-6, M4 code table. The itemized reason the UI and lg why explain; null when the code says it all.</summary>
+    public object? Detail { get; } = detail;
 }
