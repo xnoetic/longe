@@ -3626,10 +3626,29 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   await view.getByText('服务还提供 10 个').waitFor()
   await view.getByLabel('搜索模型').fill('local-model-0')
   for(const n of ['01','02']){
-    await view.getByRole('switch',{name:'使用 local-model-'+n}).click()
-    await view.getByRole('switch',{name:'在选择器里显示 local-model-'+n}).waitFor()
+    const toggle=view.getByRole('switch',{name:'在选择器里显示 local-model-'+n})
+    assert.equal(await toggle.getAttribute('aria-checked'),'false')
+    await toggle.click()
+    await settled()
   }
-  assert.match(await view.innerText(),/已选 2 \/ 2/)
+  assert.match(await view.innerText(),/已显示 2 \/ 2/)
+
+  // D-66. Visibility and admission are separate: disabling moves the row out of the visible list,
+  // toggling another model's visibility preserves its visibility override, and one click re-enables it.
+  const first=view.locator('.mcModel',{hasText:'local-model-01'})
+  await button(first,'停用模型 local-model-01').click()
+  await page.getByRole('menuitem',{name:'停用此模型'}).click()
+  await view.getByText('已停用 1',{exact:true}).waitFor()
+  assert.equal(await first.getByRole('switch').count(),0)
+  const secondToggle=view.getByRole('switch',{name:'在选择器里显示 local-model-02'})
+  await secondToggle.click()
+  await settled()
+  await secondToggle.click()
+  await settled()
+  await button(first,'启用模型 local-model-01').click()
+  const restored=first.getByRole('switch',{name:'在选择器里显示 local-model-01'})
+  await restored.waitFor()
+  assert.equal(await restored.getAttribute('aria-checked'),'true')
 
   // A custom provider, its advanced settings and its retry budget (R-9).
   await button(view,'添加提供方').click()
