@@ -237,16 +237,16 @@
   },
   "skills": [
     {
-      "path": ".agents/skills/longe-clarify-terms/SKILL.md",
-      "sha256": "78304095b3cc03d928bc5b327a3de8fa729f6409c211d76604de377c622868dd"
+      "path": ".agents/skills/longe-define-requirements/SKILL.md",
+      "sha256": "78aaac385f7eaf198727e9b872d4a3d55fb7f2b1100f01fcb6bc9b409fd1d992"
     },
     {
-      "path": ".agents/skills/longe-find-counterexamples/SKILL.md",
-      "sha256": "688b6ec195e1d2923659b546b499593456e8988b977ca141f2d0be1e98b74261"
+      "path": ".agents/skills/longe-find-holes/SKILL.md",
+      "sha256": "1d6eb6e9f2c156264024f3443553c757a3bfa5e72d18670a0c672aad2ebd15af"
     },
     {
-      "path": ".agents/skills/longe-generate-acceptance/SKILL.md",
-      "sha256": "47e329a7ea056cb195a88a569af6a7f7dbf379ca6189405d3533e57d2a1b52f6"
+      "path": ".agents/skills/longe-verify-result/SKILL.md",
+      "sha256": "5db1ad07d36859f2c80c4ab830dd5e46b96e5556d89ac201bca5fdc6f83eec63"
     }
   ]
 }

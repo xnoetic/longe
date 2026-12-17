@@ -51,21 +51,18 @@ public sealed partial class AgentDesk
         return new {s.Seq};
     }
 
-    // D-45. Immediately propagates a mode change into the active task and any pending tool approval.
-    // Must be called under sync lock.
+    // D-45, D-49. Immediately propagates a mode change into the active task (with or without a skill)
+    // and any pending tool approval. Must be called under sync lock.
     private void ApplyLiveAccess(Job job,AccessMode nextMode,string label)
     {
         if (job.Project==null) return;
-        // R-13, R-22. Semantic skills keep read-only project tools for the active turn;
-        // the session's updated mode still persists for subsequent ordinary turns.
-        var effective=job.Skill!=null ? AccessMode.Plan : nextMode;
-        job.Project.SetMode(effective);
+        job.Project.SetMode(nextMode);
         var s=job.Session;
         if (job.Pending is not { Action: { } act } wait || s.Phase!=JobState.Waiting ||
             wait.State!=GrantState.Pending || job.Cancel.IsCancellationRequested)
             return;
-        var policy=ProjectTools.Evaluate(effective,act.Tool);
-        if (policy==ToolPolicy.Deny || !job.Project.AllowsAction(effective,act))
+        var policy=ProjectTools.Evaluate(nextMode,act.Tool);
+        if (policy==ToolPolicy.Deny || !job.Project.AllowsAction(nextMode,act))
         {
             var revoked=HarnessDecisions.StepGrant(wait.State,GrantAction.Revoke,true);
             if (revoked.Kind!=GrantOutcomeKind.Next) return;
@@ -77,7 +74,7 @@ public sealed partial class AgentDesk
                 "用户已将访问权限改为"+label+"，没有执行这次操作。请按新的访问权限继续。"));
             return;
         }
-        if (ProjectTools.AllowsWithoutAsking(effective,act.Tool) && Now<wait.Until)
+        if (ProjectTools.AllowsWithoutAsking(nextMode,act.Tool) && Now<wait.Until)
         {
             var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
             if (approved.Kind!=GrantOutcomeKind.Next) return;
@@ -91,11 +88,12 @@ public sealed partial class AgentDesk
         }
     }
 
-    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,bool readOnly)
+    // D-49. A chosen skill does not matter here: the message gets the tools of the conversation's mode.
+    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded)
     {
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial) return null;
-        var tools=new ProjectTools(known.Root,s.Workspace,readOnly ? AccessMode.Plan : s.Mode,
+        var tools=new ProjectTools(known.Root,s.Workspace,s.Mode,
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray());

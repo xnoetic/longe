@@ -481,7 +481,7 @@ public sealed partial class AgentDesk
                     {
                         var (code,label)=ProjectTools.AccessMeta(nextMode);
                         log.Append(s,new Note("access","访问权限改为"+label,Code:code));
-                        job.Project.SetMode(job.Skill!=null ? AccessMode.Plan : nextMode);
+                        job.Project.SetMode(nextMode);
                     }
                     var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
                     if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");

@@ -8,9 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- R-13. The reviewed drafts are the single source; they are embedded, never read from disk. -->
-    <EmbeddedResource Include="../../../.agents/skills/longe-clarify-terms/SKILL.md" LogicalName="skills/longe-clarify-terms/SKILL.md" />
-    <EmbeddedResource Include="../../../.agents/skills/longe-find-counterexamples/SKILL.md" LogicalName="skills/longe-find-counterexamples/SKILL.md" />
-    <EmbeddedResource Include="../../../.agents/skills/longe-generate-acceptance/SKILL.md" LogicalName="skills/longe-generate-acceptance/SKILL.md" />
+    <EmbeddedResource Include="../../../.agents/skills/longe-define-requirements/SKILL.md" LogicalName="skills/longe-define-requirements/SKILL.md" />
+    <EmbeddedResource Include="../../../.agents/skills/longe-find-holes/SKILL.md" LogicalName="skills/longe-find-holes/SKILL.md" />
+    <EmbeddedResource Include="../../../.agents/skills/longe-verify-result/SKILL.md" LogicalName="skills/longe-verify-result/SKILL.md" />
     <!-- D-30. Provider templates copied from longe-legacy 7d9f6a6. -->
     <EmbeddedResource Include="Llm/provider-templates.json" LogicalName="llm/provider-templates.json" />
   </ItemGroup>

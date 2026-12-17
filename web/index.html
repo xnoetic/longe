@@ -150,7 +150,7 @@
       html:root .identity { gap:10px }
       html:root .identity h2 { font-family:var(--font-sans);font-size:var(--text-xl);font-weight:var(--weight-semibold);line-height:var(--leading-tight);letter-spacing:0;color:var(--ink) }
       html:root .preview { background:var(--soft);border:1px solid var(--hair);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-medium);letter-spacing:0.04em;padding:2px 8px;border-radius:999px;line-height:var(--leading-tight) }
-      html:root .pendant { animation:none;width:26px;height:26px;place-items:center }
+      html:root .pendant { animation:none;isolation:isolate;width:26px;height:26px;place-items:center }
       /* D-29 (#58). The wax seal carries the app bar's mark, i-longe. The signed page stays as it is. */
       html:root .pendant .logo :is([fill*="seal-e1"],[fill*="seal-e2"]) { fill:var(--longe-seal-w3,#B42318) }
       html:root .pendant::before { content:"";position:absolute;inset:0;width:26px;height:26px;translate:none;z-index:1;
@@ -642,6 +642,11 @@
             <h2>写出验收样例</h2>
             <p>把条件、操作和预期写在一起。例如，应用里已保存一段文字，用户确认卸载后，仍能从「已卸载」导出这段文字。如果应用从未保存过内容，就不应出现导出入口。</p>
             <p>把词表、场景、规则和验收样例放在一起，就有了一份语义包。<span id="lessonLink">试试<button data-topic="guideLesson">会议室练习</button>，看看改一条规则会改变哪些结果。</span></p>
+          </section>
+          <section>
+            <h2>让工作台替你做</h2>
+            <p>新会话的输入框下面有三项技能，输入「/」也能调出。只有一句想法或抱怨，用「定需求」。手上有一份方案，用「挑漏洞」。东西已经做出来，用「做验收」。</p>
+            <p>选了技能，权限不变。能不能改文件、跑命令，仍看输入框下面选的访问权限，默认每次都先请你批准。</p>
           </section>
         </article>
         <article data-group="语义软件设计" id="guideLesson" hidden>

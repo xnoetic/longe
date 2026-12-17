@@ -202,9 +202,10 @@ function suggestions(update){
   const command=prior.match(/^\s*\/([^\s@]{0,120})$/u)
   const trigger=command?{sign:'/',term:command[1],lead:1}:atTrigger(prior)
   if(!trigger)return
+  menu.classList.toggle('slash',trigger.sign==='/')
   const term=trigger.term.toLocaleLowerCase(),start=end-trigger.term.length-trigger.lead
   const revision=input.value
-  const addOption=({display,badge,subtitle,action})=>{
+  const addOption=({display,subtitle,action})=>{
     const i=choices.length
     const run=guard(async drill=>{
       closeSuggestions()
@@ -214,10 +215,7 @@ function suggestions(update){
     })
     const choice=button(display,run)
     choice.id='choice-'+i;choice.setAttribute('role','option');choice.tabIndex=-1
-    const main=node('span',null,'suggestMain')
-    main.append(node('span',display))
-    if(badge)main.append(node('span',badge,'suggestBadge'))
-    choice.replaceChildren(main,node('small',subtitle))
+    choice.replaceChildren(node('span',display),node('small',subtitle))
     choice.onpointerdown=e=>e.preventDefault()
     menu.append(choice)
     optionNodes.push(choice)
@@ -238,7 +236,7 @@ function suggestions(update){
     // D-40. Grouped slash palette: Skills first, Commands second (future App scopes slot cleanly between them).
     const groups=[
       {heading:'技能',items:(catalog?.skills||[]).map(item=>({
-        display:'/'+item.id,badge:item.label,subtitle:skillSummary(item),
+        display:'/'+item.label,subtitle:skillSummary(item),
         score:rank(item.id,item.label,item.description),
         action:()=>{pick(item);input.focus({preventScroll:true})}
       }))},

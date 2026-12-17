@@ -32,7 +32,7 @@
 | 阶段 | 从旧仓先审什么 | 新版要证明什么 |
 | --- | --- | --- |
 | M2 · Longe Agent 与 Agent 工作台 | `Longe.Core.AgentLoop`、`Longe.Core.Agent`、`Longe.Session.*`、`Longe.Workspace`、会话界面和审批组件 | 第一个默认应用通过同一宿主契约接入。真实模型完成选择工作区、计划、预览、批准或拒绝、取消、恢复。此时才交付工作台。 |
-| M3 · 语义创作和多窗口 | `Longe.Skill*`、`client/ui-*`、会话投影和布局。XP 教程独立固定版本。 | 内置术语、反例和验收 Skills。教程、审批、会话可拆窗。升级前看差异，旧任务可复现。 |
+| M3 · 语义创作和多窗口 | `Longe.Skill*`、`client/ui-*`、会话投影和布局。XP 教程独立固定版本。 | 内置定需求、挑漏洞和做验收三项 Skills。教程、审批、会话可拆窗。升级前看差异，旧任务可复现。 |
 | M4 · 开放分发与笔记 | `Longe.PluginArtifacts`、`PluginRegistry`、`PluginPackages`、`PluginPublishing.Local` 的签名、清单、暂存和版本检查 | 本地包契约扩展到来源 URL。作者直链与第三方店同一确认。单本只读，拒绝跨本、写入和重装继承。无官方目录。 |
 | M5 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见。 |
 | M6 · 独立应用 | `client-mode-writing`、`client-meeting`、`Longe.Meeting.Contracts`、`Longe.Expedition.*`、`client-expedition-metaphysics-*` | 复用领域实现与测试。逐个移除旧模式路由、全局设置和账号假设。写作、会议、远征、命理各自拥有可升级包和数据边界。 |

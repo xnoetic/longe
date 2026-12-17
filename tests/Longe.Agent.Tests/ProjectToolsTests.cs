@@ -203,6 +203,65 @@ public sealed class ProjectToolsTests
         Assert.False(File.Exists(p.At("ran")));
     }
 
+    private static void SendWithSkill(Project p,string text)
+    {
+        var list=p.T.Call("skills",new {session=p.T.Id});
+        var skill=list.GetProperty("skills")[0];
+        p.T.Call("submit",p.T.Request(text) with {Skill=new(skill.GetProperty("id").GetString()!,
+            skill.GetProperty("digest").GetString()!,list.GetProperty("catalog").GetString()!)});
+    }
+
+    [Theory]
+    [InlineData("plan")]
+    [InlineData("ask")]
+    [InlineData("acceptEdits")]
+    [InlineData("full")]
+    public async Task S21_ASkillNeitherAddsNorTakesAwayATool(string mode)
+    {
+        // D-49, R-13, R-22. Only the mode of the conversation decides what a message may do.
+        var model=new Scripted(Say("好"));
+        await using var p=new Project(model);
+        p.Mode(mode);
+        SendWithSkill(p,"把第二行改清楚");
+        await p.T.Wait();
+        await p.Do();
+        var (chosen,plain)=(model.Seen[0],model.Seen[1]);
+        Assert.Equal(mode=="plan" ? ProjectTools.Readers : [..ProjectTools.Readers,..ProjectTools.Writers],
+            chosen.Tools.Where(ProjectTools.Known));
+        Assert.Equal(plain.Tools,chosen.Tools);
+        // Apart from the method itself, both messages carry the same instruction word for word.
+        const string end="</skill>";
+        var text=chosen.Messages[0].Content;
+        var from=text.IndexOf("\n用户本次选择了语义技能",StringComparison.Ordinal);
+        Assert.Equal(plain.Messages[0].Content,text.Remove(from,text.IndexOf(end,StringComparison.Ordinal)+end.Length-from));
+    }
+
+    [Fact]
+    public async Task S21_ASkillInTheDefaultModeWaitsForEachChangeAndFollowsLiveModeSwitches()
+    {
+        // D-45, D-49. Choosing a skill is not an approval, and a live mode switch applies to a skill turn too.
+        var model=new Scripted(
+            Use(Read("src/app.txt")),
+            Use(Edit("src/app.txt","一","壹"),Edit("src/app.txt","二","贰"),Run("touch ran")),
+            Say("写好了"));
+        await using var p=new Project(model);
+        SendWithSkill(p,"把前两行定下来");
+        var first=await p.T.Wait("action");
+        Assert.Equal("一\n二\n三\n",File.ReadAllText(p.At("src/app.txt")));
+        p.T.Decide(first,true);
+        var second=await p.T.Wait("action");
+        Assert.Equal("壹\n二\n三\n",File.ReadAllText(p.At("src/app.txt")));
+        // Upgrading to acceptEdits mid-turn unblocks edit #2 while still pausing at the command.
+        p.Mode("acceptEdits");
+        var cmd=await p.T.Wait("action");
+        Assert.Equal("touch ran",cmd.GetProperty("command").GetString());
+        Assert.Equal("STALE",Code(()=>p.T.Decide(second,true)));
+        p.T.Decide(cmd,false);
+        Assert.Equal("completed",(await p.T.Wait()).GetProperty("phase").GetString());
+        Assert.Equal("壹\n贰\n三\n",File.ReadAllText(p.At("src/app.txt")));
+        Assert.False(File.Exists(p.At("ran")));
+    }
+
     [Fact]
     public async Task D45_ModeChangesWhileWaitingForAnswerTakeEffectNextRoundAndBranchKeepsIt()
     {
