@@ -8,12 +8,12 @@
 
 ### 1.1 现状
 
-代码和语义包核对到主干 `30ea5d1`，裁定核对到 D-77（D-76、D-77 是随本稿登记的）。规则、场景、词条和验收的编号，没有注明的指宿主语义包，工作台的写成「工作台 R-17」。
+代码和语义包核对到主干 `fd27078`，裁定核对到 D-77（D-76、D-77 是随本稿登记的）。规则、场景、词条和验收的编号，没有注明的指宿主语义包，工作台的写成「工作台 R-17」。
 
 - **Longe Host**（[Longe.Host.csproj](../host/Longe.Host/Longe.Host.csproj)）：.NET 10，`WebApplication.CreateSlimBuilder`，只在回环地址上监听一个端口：默认开发档案按 D-59 固定用 17310，其余档案由系统分配。经 Longe.Core 引用 Cordis、Cordis.Loader、Cordis.Supervision 和 Longe.PluginArtifacts，另引用 Longe.Agent 和 Longe.Terminal，Longe.LocalStorage 随它们带入。不引用 Roslyn，正式入口不装载脚本和插件程序集（[验收](../semantics/host/06-acceptance.md) A-33，D-50、D-51）。评审抽样时主检出的 Debug 输出里，这些托管程序集连同 YamlDotNet 合计 3.06 MB。
-- **前端**：`web/` 1.24 MB，`apps/workbench/` 0.22 MB，原生 ES 模块，没有构建步骤，不依赖 Node.js 运行时。应用页面装在 `sandbox="allow-scripts"` 的 `srcdoc` 内嵌框架里，窗口之间靠 `BroadcastChannel` 和 Host 接口同步。S-10 的独立窗口由 [shell.js](../web/shell.js) 用 `window.open` 打开，[detached.js](../web/detached.js) 接入。
+- **前端**：`web/` 1.26 MB，`apps/workbench/` 0.22 MB，原生 ES 模块，没有构建步骤，不依赖 Node.js 运行时。应用页面装在 `sandbox="allow-scripts"` 的 `srcdoc` 内嵌框架里，窗口之间靠 `BroadcastChannel` 和 Host 接口同步。S-10 的独立窗口由 [shell.js](../web/shell.js) 用 `window.open` 打开，[detached.js](../web/detached.js) 接入。
 - **现在怎样启动**：[desktop/](../desktop) 下的两个启动器对应「Longe」和「应用管理」两个入口，经 `lg` 拉起 Host。Host 把端口写进档案里的 `endpoint.json`，启动器每 120 毫秒查一次，再用档案里的 `owner.key` 换一张 60 秒内有效、只能用一次的票据，在系统浏览器里打开 `/apps?home#ticket=…` 或 `/apps#ticket=…`。页面用票据换到的界面会话 8 小时后过期。所有界面响应都带 `Cache-Control: no-store`（[LocalServer.cs](../host/Longe.Host/LocalServer.cs)）。
-- **偏好存在哪**：「显示教程」、项目栏的分组和次序，以及 D-67 加的主题、发送快捷键、终端字号等，存在宿主的本机用户档案里。栏位、栏宽和右侧栏宽度存在浏览器当前来源的 `localStorage` 里，换端口或换浏览器就丢。D-59 固定了默认开发档案的端口，日常开发里不再丢。
+- **偏好存在哪**：项目栏的分组和次序，以及 D-67 加的主题、发送快捷键、终端字号等，存在宿主的本机用户档案里。栏位、栏宽和右侧栏宽度存在浏览器当前来源的 `localStorage` 里，换端口或换浏览器就丢。D-59 固定了默认开发档案的端口，日常开发里不再丢。
 - **工具链和凭据**：所有者的开发机是 Apple Silicon，macOS 27.0，装的是 Command Line Tools（Swift 6.4）和 .NET SDK 10.0.402，没有装 Xcode。`xcodebuild`、XCTest 和 Instruments 用不了，`notarytool`、`stapler`、`codesign` 和 Swift Testing 可用。机器上已有 Developer ID Application 证书和 notarytool 的钥匙串配置，配置名和证书持有人不写进仓库。
 - **旧仓做过一遍**：[旧仓模块的去留](legacy-modules.md)把旧仓的 Desktop.PhotinoX、Longe.Desktop、Update、Longe.Updater 和 `workers/updates` 列在「最好搬，正式发行时再评估」，并把「正式发行要不要原生桌面外壳」列为待所有者确认，这一问已由 D-76 定下。旧仓模块的取舍见 1.4。
 
@@ -538,7 +538,7 @@ XP 的第 ⑨ 项和交付规范是按服务端产品写的（镜像、演示实
 
 ## 10. 核对范围
 
-- **读了代码和文档**：本仓主干 `30ea5d1` 的 Host、前端、启动器、语义包，以及到 D-75 为止的裁定。D-67 的设置页只看了裁定和偏好存放的改动，D-68 至 D-74 只看了和桌面外壳有关的几点，D-75 是用量面板，和本稿无关。旧仓 `7d9f6a6` 的桌面与更新模块只读了文件清单、类注释和打包脚本，没有构建或运行。
+- **读了代码和文档**：本仓主干 `fd27078` 的 Host、前端、启动器、语义包，以及到 D-75 为止的裁定。D-67 的设置页只看了裁定和偏好存放的改动，D-68 至 D-74 只看了和桌面外壳有关的几点，D-75 是用量面板，和本稿无关。旧仓 `7d9f6a6` 的桌面与更新模块只读了文件清单、类注释和打包脚本，没有构建或运行。
 - **做了抽样**：3.1 的时间和内存。4.1 至 4.4 里标了「抽样」的几条 WKWebView 行为：共用不落盘存储时的 `BroadcastChannel` 和 `localStorage`，沙箱框架对消息处理器的可见性，独立内容世界的隔离和自定义事件传递，`window.open` 的进程归属，`webViewDidClose`，原生关窗后 `pagehide` 不触发，子框架导航回调，回环 HTTP 的加载。4.7 的两条：选文件的回调在主框架和沙箱框架里都会触发，带下载标记的 `blob:` 链接在转成下载、放行、拒绝三种处理下的结果。都在 macOS 27.0 一台机器上，用合成页面和现有的 Debug 构建。抽样用的临时程序和输出留在所有者的开发机上，没有进仓库。
 - **查了外部资料**：Sparkle 文档和 2.x 分支的头文件（更新回调、换钥规则、签名更新源、增量补丁的限制、分阶段放量、打包建议）。微软文档（DATAS、`dotnet` 宿主的默认 entitlements）。`updates.xnoetic.com` 的现状用只读请求看过。MDN 的浏览器兼容性数据（各特性的 Safari 版本）。Tauri 文档里 WKWebView 的版本跟着系统更新走的说明。苹果 SDK 头文件里选文件回调的缺省行为。
 - **没有做**：没有建外壳工程，没有做发布构建，没有签名、公证或接入 Sparkle，没有上传任何东西。R2R、裁剪、NativeAOT 的效果没有测。macOS 14、15、26 上都没有验证。现有界面没有在 WebKit 里逐项核对。国内网络下更新源的可达性没有测。
