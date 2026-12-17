@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <UseOwnerOnlyTempDirectory>true</UseOwnerOnlyTempDirectory>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\extensions\longe-plugin-meeting\longe-plugin-meeting.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Meeting.Contracts\Longe.Meeting.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Core.Contracts\Longe.Core.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Session.Projection\Longe.Session.Projection.csproj" />
+  </ItemGroup>
+</Project>

@@ -13,7 +13,7 @@ internal static class LocalServer
     internal static IResult Error(string code, int status) =>
         Results.Json(new { code }, statusCode: status);
 
-    internal static WebApplication Create(LocalAccess access)
+    internal static WebApplication Create(LocalAccess access,int port)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -27,7 +27,7 @@ internal static class LocalServer
         {
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = 1024 * 1024;
-            options.Listen(IPAddress.Loopback, 0);
+            options.Listen(IPAddress.Loopback, port);
         });
         builder.Services.ConfigureHttpJsonOptions(options =>
         {

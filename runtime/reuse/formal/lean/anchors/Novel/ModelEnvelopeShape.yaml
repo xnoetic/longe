@@ -1,0 +1,100 @@
+model: Novel/ModelEnvelopeShape.lean
+reviewedAt: 7edc8746214f76ebf8badd73e344b64ebbb22f1f
+anchors:
+- symbol: Longe.Novel.Production.NovelEnvelopeJson.Flatten
+  pathHint: src/Longe.Novel.Production/INovelGenerationModel.cs
+  role: transition
+  claims:
+  - flatten_mem_input
+  - leaves_mem_flatten
+  - lenient_list_items_come_from_input
+  assumptions:
+  - separators-are-structural-not-content
+  - property-names-appear-as-flattened-text
+  - render-is-the-in-order-concatenation-of-flatten-pieces
+  normalizedSignatureHash: sha256:306393bf986a43c92567fd3ff880089acf50321df551ab9cd7996b980c080eb2
+  normalizedBodyHash: sha256:846d2a745df94ecf6631d3f94e1b6e067a67c3e4d1b4b3b7e5b4bf93dad1fc07
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.NovelEnvelopeJson.TryParseArray
+  pathHint: src/Longe.Novel.Production/INovelGenerationModel.cs
+  role: transition
+  claims:
+  - strict_array_extends_lenient
+  - malformed_stays_invalid
+  - non_array_root_without_wrapper_stays_invalid
+  - unwrapped_passthrough
+  - unwrapped_single_array
+  - unwrapped_ambiguous_two_arrays
+  - unwrapped_zero_arrays
+  assumptions:
+  - root-wrapper-is-unwrapped-only-for-a-single-array-property
+  - non-json-and-truncated-input-map-to-malformed
+  - array-root-needs-no-wrapper
+  normalizedSignatureHash: sha256:62e01dbc806fff83b9f50465e480e79ce08de2ecaaf49a1f9b72940e8ce03390
+  normalizedBodyHash: sha256:1dec8545e70b565ad209cee270e0e31653b7a7493144b4d60aaee051b4284617
+  referencedSymbolsHash: sha256:773f90101f66d21ed34defc57f3492aaf8ec65ba3b45363d3fe4193201a2c6ed
+  disposition: mapped
+- symbol: Longe.Novel.Production.NovelEnvelopeJson.TryParse
+  pathHint: src/Longe.Novel.Production/INovelGenerationModel.cs
+  role: schema
+  claims:
+  - malformed_stays_invalid
+  assumptions:
+  - single-object-envelope-shares-the-malformed-classification
+  normalizedSignatureHash: sha256:89a5596a1b6557ae0b7490bd2abc5d3361f8878223fb7cad872488e848af5236
+  normalizedBodyHash: sha256:434763c0ced52188664a3f6dfa59751c3c1ea49ea1fdd6e44353928e499cc1da
+  referencedSymbolsHash: sha256:773f90101f66d21ed34defc57f3492aaf8ec65ba3b45363d3fe4193201a2c6ed
+  disposition: mapped
+- symbol: Longe.Novel.Production.NovelEnvelopeJson.LenientStringConverter.Read
+  pathHint: src/Longe.Novel.Production/INovelGenerationModel.cs
+  role: transition
+  claims:
+  - lenient_text_extends_strict
+  - legacy_text_rejects_object
+  - render_str
+  assumptions:
+  - json-null-is-handled-by-the-serializer-before-the-converter
+  normalizedSignatureHash: sha256:94c189b4d1ebffb0153d887f4127f534ead7dd8da930d2a98dd6ddbe373d9dcd
+  normalizedBodyHash: sha256:afb9d162c0bc68702b135fdd64e946bd4f86fbc7032744dcf47866640444483d
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.NovelEnvelopeJson.LenientStringListConverter.Read
+  pathHint: src/Longe.Novel.Production/INovelGenerationModel.cs
+  role: transition
+  claims:
+  - legacy_list_rejects_object_array_chapters
+  - legacy_list_rejects_single_string
+  - lenient_list_extends_strict
+  - lenient_list_reads_object_array_chapters
+  - lenient_list_reads_single_string
+  assumptions:
+  - blank-string-means-empty-list
+  - single-non-blank-string-means-one-item
+  - array-elements-are-flattened-individually
+  normalizedSignatureHash: sha256:9241cd626d40aa2a6d4880ec06ef5f0fac2e6a161330590ddfb65cf8716bfd02
+  normalizedBodyHash: sha256:d44aacdc6ac4a24f6fdbd81f6987b13fd4a03f4ea750da00eeba2858acbe36ba
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.NovelEnvelopeJson.Serialize
+  pathHint: src/Longe.Novel.Production/INovelGenerationModel.cs
+  role: evidence
+  claims: []
+  assumptions:
+  - write-path-is-unchanged-memo-and-fingerprint-inputs-stay-byte-identical
+  normalizedSignatureHash: sha256:84ceed446118ba195fa05a56374b080610e4e1e3dfa0cf65600b32521ecfccea
+  normalizedBodyHash: sha256:1c45a85b13236b44c1862b31b6fe71ae43c68db1b0910563e883d99c7f37c3bf
+  referencedSymbolsHash: sha256:773f90101f66d21ed34defc57f3492aaf8ec65ba3b45363d3fe4193201a2c6ed
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Production.Local.NovelPlanningService.GenerateConceptsAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelPlanningService.cs
+  role: guard
+  claims:
+  - lenient_list_reads_object_array_chapters
+  assumptions:
+  - concept-prompt-states-field-types
+  - concept-envelope-parsing-goes-through-try-parse-array
+  normalizedSignatureHash: sha256:dd4eb1ad546c01039c92c41e61f5c16837de1f39927057080aa8c0cc6f4e3f98
+  normalizedBodyHash: sha256:71ffc0f3b7abf156d1ce689ccaeec879027c6af2984de90fd6c7491fb4f2ee41
+  referencedSymbolsHash: sha256:ddfeef9107fc4a54dd9b56b640c95b15675ac3882d6be166a7751ef7d78ce906
+  disposition: mapped

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="AI 小说工作室 · 审校" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="ChangeSet 影响账本、连续性编辑、证据审校与受控修订的本地 provider。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="编排与自动化" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Novel.Review.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Longe.Novel.Review\Longe.Novel.Review.csproj" />
+    <ProjectReference Include="..\Longe.Novel.Production.Local\Longe.Novel.Production.Local.csproj" />
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+  </ItemGroup>
+
+</Project>

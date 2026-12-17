@@ -1468,7 +1468,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
     assert.equal(await at(list+' [aria-label="待办，在辅助栏"] use').getAttribute('href'),'#i-beside')
   await panelEdges('left','right')
   await image('pair-1440')
-  // S-6 / A-34 / D-59. Help lives inside full-screen Settings (#settingsPage → 帮助), leaving live panes untouched.
+  // S-6 / A-34 / D-67. Help lives inside full-screen Settings (#settingsPage → 帮助), leaving live panes untouched.
   const beforeHelp = [opens,actions]
   assert.equal(await at('#rail #openHelp').count(),0)
   await click('#openSettings')
@@ -1501,7 +1501,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   await install(page,another(run,dir,'dev.longe.research','资料摘录'),'资料摘录')
   assert.ok(await at('#pickSide').isVisible())
   assert.equal((await at('#pickSide').innerText()).trim(),'更换')
-  // D-27, D-59. The apps icon only marks the apps menu, its management entry, and Settings → 应用管理.
+  // D-27, D-67. The apps icon only marks the apps menu, its management entry, and Settings → 应用管理.
   assert.deepEqual(await page.evaluate(() =>
     [...document.querySelectorAll('button:has(use[href="#i-apps"])')].map(b => b.id)),['openApps','manage','settingsTab-apps'])
   assert.equal(await at('#manage use[href="#i-adjust"]').count(),0)
@@ -1544,7 +1544,7 @@ test('A-34..36 / multiple pages retain drafts, resize and stop independently', {
   assert.ok(await at('#rail').evaluate(e=>e.scrollWidth<=e.clientWidth))
   await at('#navGrip').dblclick()
   assert.equal(await measure('nav'),224)
-  // D-59. Top-right 外观与布局 opens full-screen Settings directly on the 外观与布局 tab (no legacy #settings popover or width sliders).
+  // D-67. Top-right 外观与布局 opens full-screen Settings directly on the 外观与布局 tab (no legacy #settings popover or width sliders).
   await click('#arrange')
   await at('#settingsPage').waitFor()
   assert.equal(await at('#settingsTab-appearance').getAttribute('aria-selected'),'true')
@@ -2006,7 +2006,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   await page.keyboard.press('Escape')
   await help.waitFor({state:'hidden'})
   assert.equal(await active(),'openHelp')
-  // D-44 / D-59. Backdrop click outside the floating Help modal closes it cleanly and restores focus to #openHelp; Esc exits Settings back to #openSettings.
+  // D-44 / D-67. Backdrop click outside the floating Help modal closes it cleanly and restores focus to #openHelp; Esc exits Settings back to #openSettings.
   await page.locator('#openHelp').click()
   await help.locator('#helpCover').waitFor()
   await page.mouse.click(8, 8)

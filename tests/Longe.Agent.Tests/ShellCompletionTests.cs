@@ -64,6 +64,7 @@ public sealed class ShellCompletionTests
     [InlineData("remove",false)]
     [InlineData("generation",true)]
     [InlineData("package",true)]
+    [InlineData("owner",true)]
     [InlineData("damaged",true)]
     [InlineData("forged",true)]
     public async Task S48_AChangeEndsTheConsentForTheNextRunToo(string change,bool lapsed)
@@ -97,6 +98,7 @@ public sealed class ShellCompletionTests
                 break;
             case "generation": app=app with {Generation=2}; break;
             case "package": app=app with {PackageHash="another"}; break;
+            case "owner": app=app with {Identity="another@owner"}; break;
             case "damaged": File.WriteAllText(Record(t),"{"); break;
             case "forged": File.WriteAllText(Record(t),File.ReadAllText(Record(t)).Replace("127.0.0.1","127.0.0.2")); break;
         }

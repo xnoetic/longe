@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <CopyProjectReferencesToOutputDirectory>false</CopyProjectReferencesToOutputDirectory>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Cordis\Cordis.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Core.Contracts\Longe.Core.Contracts.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.ExternalAgents\Longe.ExternalAgents.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Subprocess\Longe.Subprocess.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Http\Longe.Http.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Longe.Shell\Longe.Shell.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Fs\Longe.Fs.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Sandbox\Longe.Sandbox.csproj" Private="false" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.ExternalAgentProviders.Tests" />
+    <InternalsVisibleTo Include="Longe.PluginExtensions.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="longe-plugin.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="icon.svg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

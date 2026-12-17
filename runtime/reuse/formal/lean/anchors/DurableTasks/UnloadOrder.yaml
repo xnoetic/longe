@@ -1,0 +1,62 @@
+model: DurableTasks/UnloadOrder.lean
+reviewedAt: 733b7bb9bafe3b786b109296f63e344df71701bc
+anchors:
+- symbol: LongePlugins.DurableTasks.DurableTasksPlugin.Apply
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTasksPlugin.cs
+  role: transition
+  claims:
+  - dependent_teardown_healthy_iff_resource_first
+  - resource_registered_first_iff
+  - before_dependent_teardown_unhealthy
+  - after_dependent_teardown_healthy
+  assumptions:
+  - lifo-scope-effect-reclaim
+  normalizedSignatureHash: sha256:af6be6ec36aab0c66eaf2649ca8e2d545dc902d5c9d6c349ddc77e6cf9bb9b81
+  normalizedBodyHash: sha256:ef70afa1cdd35b8b4b88859a311c0f41a9a205c68e3ad341f6683238d799a2e5
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Cordis.EffectScope.DisposeCoreAsync
+  pathHint: src/Cordis/EffectScope.cs
+  role: transition
+  claims:
+  - dependent_teardown_healthy_iff_resource_first
+  assumptions:
+  - children-reclaimed-before-own-disposers-lifo
+  normalizedSignatureHash: sha256:1ba7e44e4715f7de37605a2b3e19d339af38e7942c41213a678099f2090b096e
+  normalizedBodyHash: sha256:0add895bea56e9550c778041bd5bbbe231ee5f2bce13e50145a7127f691ec88d
+  referencedSymbolsHash: sha256:c69467b61452d7b3eda9a942f61669277ec7375d26959ed9b91c8bbc0e7df48f
+  disposition: mapped
+- symbol: Cordis.Registry.RemoveRegistrationAsync
+  pathHint: src/Cordis/Registry.cs
+  role: transition
+  claims:
+  - dependent_teardown_healthy_iff_resource_first
+  assumptions:
+  - service-removal-deactivates-dependents-and-awaits-cleanup
+  normalizedSignatureHash: sha256:5c2c1dd848011837240fc766acf7e96949cbd03e99beaafdfb755f2aaf38ba39
+  normalizedBodyHash: sha256:fc2a1d5992da914e441b0f5607cc7402c65058112aef13c67c5ef18ffc79239f
+  referencedSymbolsHash: sha256:e99d34445f10b0df264d9fa63995dc11448b18ef33cda191e0265ae20403a815
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskScheduler.DisposeAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskScheduler.cs
+  role: transition
+  claims:
+  - before_dependent_teardown_unhealthy
+  - second_host_cannot_acquire_during_dependent_teardown
+  assumptions:
+  - scheduler-dispose-releases-kernel-lease
+  normalizedSignatureHash: sha256:2a4ea258b171ca68a8af657fdbe9ea35aca5bf50c6f65e9af809d9d8a9329eb4
+  normalizedBodyHash: sha256:ced5d5b489c88e932622a4fa50f002fe897a8a55c7c34e3755daaef24e5ccf15
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.LocalStorage.OwnerOnlyPath.OpenExclusiveLease(string)
+  pathHint: src/Longe.LocalStorage/OwnerOnlyPath.cs
+  role: transition
+  claims:
+  - second_host_cannot_acquire_during_dependent_teardown
+  assumptions:
+  - kernel-lease-no-ttl
+  normalizedSignatureHash: sha256:5a462c1a9b3e5c813c8ed81d14295c83bf554cadd8212f343cc8b60e29c3ad79
+  normalizedBodyHash: sha256:9edb8dbf2fb05a11eb1020ee984339f9814649696bd8b83127dfd59e807e8e2e
+  referencedSymbolsHash: sha256:4fe671a6d5a063cd58ca505e00f160db17b19cac13f9a9dfaec5ce332c6f2e0f
+  disposition: mapped

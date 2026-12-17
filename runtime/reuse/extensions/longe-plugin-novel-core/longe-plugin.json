@@ -1,0 +1,20 @@
+{
+  "packageId": "dev.longe.plugin.novel-core",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-novel-core.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "catalog": [
+    {
+      "autoMount": false,
+      "name": "dev.longe.plugin.novel-core.core",
+      "type": "LongePlugins.NovelCore.NovelCorePlugin",
+      "configType": "LongePlugins.NovelCore.NovelCoreOptions",
+      "description": "小说作品权威存储（#1043/#1045）：作品/分支/文档块/不可变修订/CAS 提交/幂等回执/outbox/附属记录/故事档案"
+    }
+  ]
+}

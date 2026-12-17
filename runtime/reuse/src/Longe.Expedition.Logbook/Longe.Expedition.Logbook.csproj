@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="远征驻地账本" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="远征只读历史账本、自然月报、玩家裁定、见闻奖章、布局偏好与蓝图/施工申请存储服务。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="扩展" />
+    <InternalsVisibleTo Include="Longe.Expedition.Logbook.Tests" />
+  </ItemGroup>
+
+  <!-- 复用批次只含蓝图校验、内建模板目录、营地存储与奖章目录；账本服务、会话事件摄取、统计、插件与提交工具不在本工程。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\Longe.LocalStorage\Longe.LocalStorage.csproj" />
+    <ProjectReference Include="..\Longe.Storage\Longe.Storage.csproj" />
+    <ProjectReference Include="..\Longe.Expedition.Definitions\Longe.Expedition.Definitions.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="blueprints\builtin\**\*"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

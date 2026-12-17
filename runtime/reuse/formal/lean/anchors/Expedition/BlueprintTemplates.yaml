@@ -1,0 +1,112 @@
+model: Expedition/BlueprintTemplates.lean
+reviewedAt: a474f4eae4216f1a1baa93912d491a44f0df60d4
+anchors:
+- symbol: Longe.Expedition.Logbook.BuiltinTemplateCatalog.ListVerifiedTemplatesAsync
+  pathHint: src/Longe.Expedition.Logbook/BuiltinTemplateCatalog.cs
+  role: transition
+  claims:
+  - manifest_sound
+  - builtin_tampering_still_fails_closed
+  - external_source_failure_preserves_builtins
+  - external_isolation_counterexamples_decide
+  assumptions:
+  - external-sources-are-fault-and-entry-isolated-preserving-builtins-and-first-wins-dedup
+  normalizedSignatureHash: sha256:3c826a9e805c5e718445b3f8c2f8b62cc8060a52a04e847b323221844c80f390
+  normalizedBodyHash: sha256:e297e19481bcc055189f03f9319379021a64aa8fd25da784db8d409760cda268
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: updated-model
+- symbol: Longe.Expedition.Logbook.BuiltinTemplateCatalog.LoadAndVerifyBuiltinTemplatesAsync
+  pathHint: src/Longe.Expedition.Logbook/BuiltinTemplateCatalog.cs
+  role: guard
+  claims:
+  - template_digest_iff
+  - usable_implies_digest_eq
+  - manifest_sound
+  - tampered_digest_rejected
+  - missing_or_escaped_rejected
+  - invalid_schema_rejected
+  - empty_manifest_rejected
+  - builtin_tampering_still_fails_closed
+  assumptions:
+  - sha256-hash-abstracted-as-collision-resistant-nat-equality
+  - filesystem-read-and-path-canonicalization-projected-as-filePresent-and-pathConfined
+  normalizedSignatureHash: sha256:5834b2aaa42eb58c357741e8bb78d44bf32474725c7a36ee08082967cb33b3f3
+  normalizedBodyHash: sha256:06ecac3fddbf5a04eba0f5fa78da31012fa9458eb60d553f582b5042197b5aca
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: updated-model
+- symbol: Longe.Expedition.Logbook.BuiltinTemplateCatalog.ValidateExternalEntry
+  pathHint: src/Longe.Expedition.Logbook/BuiltinTemplateCatalog.cs
+  role: guard
+  claims:
+  - template_digest_iff
+  - invalid_schema_rejected
+  - external_spoof_builtin_package_rejected
+  assumptions:
+  - external-template-sources-require-nonempty-hex-sha256-non-builtin-packageId-and-matching-document-id
+  normalizedSignatureHash: sha256:d8efd1dc5fc38b029af4d2d4feaca32ad0554c1a89a273af494fdc2a8290a536
+  normalizedBodyHash: sha256:6ea894c3e913e14d8b3eb43b68e0c09072b8853a711fb6f21a3b95858ceabd0e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: updated-model
+- symbol: Longe.Expedition.Logbook.PluginCatalogTemplateAdapter.ConvertAndValidate
+  pathHint: src/Longe.Expedition.Logbook/PluginCatalogTemplateAdapter.cs
+  role: guard
+  claims:
+  - invalid_schema_rejected
+  assumptions:
+  - plugin-catalog-contributions-carry-preverified-sha256-and-undergo-closed-blueprint-validation
+  normalizedSignatureHash: sha256:3151257cb333caadad6b810a0e0c6c561dbf57bd468bd506cb4b99c78ffaaf81
+  normalizedBodyHash: sha256:2a7e7ad97764d3849359e0a78424f3db5ab4c8210def4dda4ec1ea403223f377
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.PluginPackages.PluginExpeditionCatalog.ReadVerifiedJsonAsync
+  pathHint: src/Longe.PluginPackages/PluginExpeditionCatalog.cs
+  role: guard
+  claims:
+  - template_digest_iff
+  - tampered_digest_rejected
+  - missing_or_escaped_rejected
+  assumptions:
+  - bounded-read-enforces-256kib-limit-and-package-root-confinement-before-sha256
+  normalizedSignatureHash: sha256:843ae7577da5973004e36e6a0671ba80297688ab6677d838faf108ca7d71f38d
+  normalizedBodyHash: sha256:a1822e4e41d7f2fa4ba9b3742a91159e1b8b412cdcafd706dcccc4df831b63d8
+  referencedSymbolsHash: sha256:044c97394f5748d45929d622b671197006a9369d2c44e463fb301f6d94ccc1df
+  disposition: mapped
+- symbol: verifyBuiltinTemplateManifest
+  pathHint: web/packages/longe/client-expedition/src/client/blueprints/catalog.ts
+  language: typescript
+  role: guard
+  claims:
+  - template_digest_iff
+  - manifest_sound
+  - tampered_digest_rejected
+  - empty_manifest_rejected
+  assumptions:
+  - pure-ts-sha256-matches-host-sha256-over-utf8-encoded-template-text
+  normalizedSignatureHash: sha256:a0be3b82c0bd232fa30a284febcf14fb80414f13cf07061e4b2ef64e2834a045
+  normalizedBodyHash: sha256:8dfd078787f86dd5822f4f39f78541b354bbe50d42abdf34e324b7982a15d268
+  referencedSymbolsHash: sha256:a2f1f98cc9d1b5337344847fd9c0a36399ad83638340091cdc341963b0362fe8
+  disposition: mapped
+- symbol: buildBlueprintCatalog
+  pathHint: web/packages/longe/client-expedition/src/client/blueprints/catalog.ts
+  language: typescript
+  role: transition
+  claims:
+  - template_update_detected
+  assumptions:
+  - player-cloned-blueprints-compare-stored-templateSha256-against-origin-template-sha256-without-overwriting
+  normalizedSignatureHash: sha256:ccbc6d30649a562075893a94213f80c286630c735d811aab037d03a83eca82fc
+  normalizedBodyHash: sha256:e6e6f1ad740369b8653c4e802d1515e43bc6264fe94131f98559825aa35a7d4a
+  referencedSymbolsHash: sha256:67a5630b9bfe33a3153c9d6fe523c74c712dc44e10f126d84ca6ffc26db21eb4
+  disposition: mapped
+- symbol: renderBlueprintPixels
+  pathHint: web/packages/longe/client-expedition/src/client/blueprints/catalog.ts
+  language: typescript
+  role: guard
+  claims:
+  - render_requires_valid_blueprint
+  assumptions:
+  - pixel-rendering-executes-validateBlueprint-before-emitting-any-part-or-pixel-shape
+  normalizedSignatureHash: sha256:405fc113bc616182301d13c6d000ba181b2bcd6673ddef45e3125475668553e2
+  normalizedBodyHash: sha256:8c5bf1123ba26ce2234186aa22fd21081df9754bd5919278462763338d0029cb
+  referencedSymbolsHash: sha256:dc1ba94b272faede9a60380983957260514f3e0d491de41965a0b7e158087c63
+  disposition: mapped

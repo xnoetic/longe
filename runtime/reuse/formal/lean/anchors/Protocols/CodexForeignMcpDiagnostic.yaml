@@ -1,0 +1,83 @@
+model: Protocols/CodexForeignMcpDiagnostic.lean
+reviewedAt: 2b808075f629ab800dbc32e3969504de0f67e066
+anchors:
+- symbol: LongePlugins.AgentCodex.CodexRuntime.VerifyMcpInventoryAsync
+  pathHint: extensions/longe-plugin-agent-codex/CodexRuntime.cs
+  role: guard
+  claims:
+  - legacy_leaks_secret_prefix
+  - legacy_fragment_hidden_by_full_redaction
+  - legacy_not_prefix_of_full_redaction
+  - fixed_name_prefix_of_full_redaction
+  - fixed_name_reveals_nothing_beyond_full_redaction
+  - fixed_example_redacts_before_cut
+  - legacy_numeric_name_crashes
+  - fixed_numeric_name_is_protocol_error
+  - fixed_never_crashes
+  - fixed_live_non_string_name_fails_closed
+  assumptions:
+  - each-foreign-name-redacted-in-full-before-length-limit
+  - live-means-connected-or-has-tools
+  normalizedSignatureHash: sha256:b95e59ae7b0c14a71c6a476bc9bfcad2020b9124dd8a6f240f48f999b5c2525d
+  normalizedBodyHash: sha256:2d585f3cae2f934194dd7f6a587fc6c6886b936c9244760f94db20c38a5a6f4a
+  referencedSymbolsHash: sha256:db2029320eb231b651e8d297a930a0df9fc50e1cd714c3e39502660f3d6ab00d
+  disposition: mapped
+- symbol: LongePlugins.AgentCodex.CodexRuntime.ReportName
+  pathHint: extensions/longe-plugin-agent-codex/CodexRuntime.cs
+  role: transition
+  claims:
+  - cut_prefix
+  - cut_drops_split_surrogate_pair
+  assumptions:
+  - utf16-code-units-abstracted-as-nat
+  normalizedSignatureHash: sha256:a97c0c360464340b68e197ae4872ff7702da9e7cfd3235364943445aa9464d91
+  normalizedBodyHash: sha256:0c33e1017d6e2703449d60c65908089971b9bbaaa0fb03a1f2885cd186d99215
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.AgentCodex.CodexRuntime.StringOf
+  pathHint: extensions/longe-plugin-agent-codex/CodexRuntime.cs
+  role: guard
+  claims:
+  - fixed_never_crashes
+  - fixed_live_non_string_name_fails_closed
+  assumptions:
+  - non-string-json-treated-as-missing
+  normalizedSignatureHash: sha256:7ac32d1c4a80b6ce2c145c2f3bc5a34fd6bf69e9ee6dc8762e68183b29972997
+  normalizedBodyHash: sha256:569e70005e72bd3135ffc3a654db423623ddfcf6073e891c5147718418147e64
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NativeMcp.NativeMcpConfiguration.RedactText
+  pathHint: extensions/longe-plugin-agent-codex/NativeMcpConfiguration.cs
+  role: transition
+  claims:
+  - full_redaction_hides_secret
+  assumptions:
+  - ordinal-non-overlapping-replace-per-secret
+  normalizedSignatureHash: sha256:165bff798f21c5ff31554d69c079c63b5fa34afae302c63835a55695c6a3a34d
+  normalizedBodyHash: sha256:c82bff7bc1de5f6eeaee5607c60cd870cf26319071b6da8a14e271c3d8ae3c5a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongeExternalAgentProvidersTests.NativeMcpTests.Codex_Redacts_Foreign_Server_Secret_Before_Truncating_The_Reported_Name
+  pathHint: tests/Longe.ExternalAgentProviders.Tests/NativeMcpTests.cs
+  role: evidence
+  claims:
+  - fixed_name_reveals_nothing_beyond_full_redaction
+  - legacy_leaks_secret_prefix
+  assumptions:
+  - fake-codex-reports-header-secret-across-64-char-boundary
+  normalizedSignatureHash: sha256:5e435a34e1aceffda199414ce59cfbc2959cdac78ed61202480fa4d713d48ae3
+  normalizedBodyHash: sha256:a7edc90bd81fc13192a3b193efd52db5468ce20ab5ff06f368bc525a797eecce
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongeExternalAgentProvidersTests.NativeMcpTests.Codex_Reports_Non_String_Foreign_Server_Name_As_Protocol_Error
+  pathHint: tests/Longe.ExternalAgentProviders.Tests/NativeMcpTests.cs
+  role: evidence
+  claims:
+  - fixed_numeric_name_is_protocol_error
+  - legacy_numeric_name_crashes
+  assumptions:
+  - fake-codex-reports-numeric-name
+  normalizedSignatureHash: sha256:4967047c32db5e444ed664e636684f6ab430ff1e1bcb4c2be4d597cc83ee713b
+  normalizedBodyHash: sha256:8faad36094a608927e68f14d0686600f6640639be7f7ab421b3b69de309e0f12
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

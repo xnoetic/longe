@@ -1,0 +1,92 @@
+model: Packages/SemVer.lean
+reviewedAt: 0ccb917e58e1b5d6f5d529fca9f046553721c1ef
+anchors:
+- symbol: Longe.Core.SemVer.CompareTo
+  pathHint: src/Longe.Core.Contracts/SemVer.cs
+  role: transition
+  claims:
+  - semverCmp_core_dominates
+  - release_gt_prerelease
+  assumptions:
+  - numeric-core-compared-before-prerelease
+  normalizedSignatureHash: sha256:e21aa59edc58f1652594d71bcc28c2863d6fef7ae30422a0d90c217887f99bb8
+  normalizedBodyHash: sha256:139785fbcc3b6317b9d78833f44539cbfd9685e9750b725e2e67d7e876ab19ac
+  referencedSymbolsHash: sha256:b6ac0506b4131a2d63252d168e65a829d9ae231bd04440bf917daf76a7cd3f34
+  disposition: mapped
+- symbol: Longe.Core.SemVer.ComparePreRelease
+  pathHint: src/Longe.Core.Contracts/SemVer.cs
+  role: guard
+  claims:
+  - release_gt_prerelease
+  - shorter_prefix_lt
+  assumptions:
+  - no-prerelease-ranks-above-prerelease-and-shorter-prefix-lower
+  normalizedSignatureHash: sha256:fbedb59911f6959d3dadb08c6713846c59569627ee4ecad56621bbb2dc56719c
+  normalizedBodyHash: sha256:60ad9f7ac8cd004b61fd819b0b281edc3b90b957629a6086405c8ef350e085e8
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Core.SemVer.CompareIdentifier
+  pathHint: src/Longe.Core.Contracts/SemVer.cs
+  role: guard
+  claims:
+  - numeric_lt_alnum
+  assumptions:
+  - numeric-identifier-ranks-below-alphanumeric
+  normalizedSignatureHash: sha256:4d176fb79c9b7680f0ed74532d230a2beb8b4878e1367497d4ec77a44daec8df
+  normalizedBodyHash: sha256:cadd58faf75df7c537cbbc196fd72d443e12f2000c8ad1b58ddaa85b935dd107
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Core.SemVerRange.Contains
+  pathHint: src/Longe.Core.Contracts/SemVer.cs
+  role: transition
+  claims:
+  - concat_is_intersection
+  - contains_mono_drop
+  - contains_mem_matches
+  assumptions:
+  - range-is-conjunction-of-comparators
+  normalizedSignatureHash: sha256:746a61836d2e11dddda37a3e2a6d8c41c8cbcc15456951cc18dad8e0c2e36cb3
+  normalizedBodyHash: sha256:3a5ea0e3d06f781910ffdf0360481187ce349b21394cb99e136a68a0d8979738
+  referencedSymbolsHash: sha256:b6ac0506b4131a2d63252d168e65a829d9ae231bd04440bf917daf76a7cd3f34
+  disposition: mapped
+- symbol: Longe.Core.SemVerRange.CaretComparators
+  pathHint: src/Longe.Core.Contracts/SemVer.cs
+  role: transition
+  claims:
+  - caret_contains_anchor
+  - caret_major_semantics
+  - caret_zero_minor_semantics
+  - caret_zero_patch_semantics
+  assumptions:
+  - caret-locks-major-or-zero-minor-patch-and-omits-int-max-upper
+  normalizedSignatureHash: sha256:187887aca21e7e27fd1e9c149200f66ebd04469d4ceef35cc9feb037ff884e3c
+  normalizedBodyHash: sha256:dd80d226678821f121f690a97e615e6ba0c09ab04a0815c5bee9facc2cbd54b9
+  referencedSymbolsHash: sha256:83f3e5ccd906a31bca3192cda9842a49dcbdcdc061d924d1cc40f7fa372232d1
+  disposition: mapped
+- symbol: Longe.Core.SemVerRange.TildeComparators
+  pathHint: src/Longe.Core.Contracts/SemVer.cs
+  role: transition
+  claims:
+  - tilde_semantics
+  - tilde_example
+  assumptions:
+  - tilde-locks-minor
+  normalizedSignatureHash: sha256:c45a7115f52459f52b78e4b6cb4d446b7d1bcdd7d930e648f4b5974361f7f2df
+  normalizedBodyHash: sha256:0d61b4b6825c4aa5fd7f51e370cdea4c58ae18652558af45b84baa255546e126
+  referencedSymbolsHash: sha256:83f3e5ccd906a31bca3192cda9842a49dcbdcdc061d924d1cc40f7fa372232d1
+  disposition: mapped
+- symbol: Longe.Core.SemVerRange.Comparator.Matches
+  pathHint: src/Longe.Core.Contracts/SemVer.cs
+  role: guard
+  claims:
+  - matches_ge
+  - matches_lt
+  - equal_ignores_prerelease
+  - range_ignores_candidate_prerelease
+  - upper_bound_rejects_same_core_prerelease
+  assumptions:
+  - comparator-matches-only-core-tuple
+  normalizedSignatureHash: sha256:30ed4c6436ad69e31abc2369bba5666c92a327fe28e785e69abfba8d365fc283
+  normalizedBodyHash: sha256:44dc5d3529701eb2fa68cce5ede7a7348115c621db7e57a5af11ec0553eee2b5
+  referencedSymbolsHash: sha256:429ceeb0b5f859643420fa09956c277ac3079b4f9e738122fd0d19f5fcaa7a01
+  disposition: mapped

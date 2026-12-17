@@ -1,0 +1,74 @@
+[
+  {
+    "documentId": "chapter-0003",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "时间顺序矛盾：她十一点才出门量雨，量完回来钟却只走到十点半，回来的时间早于出门的时间。",
+    "evidence": [
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "她十一点去观测场量雨。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "量完雨回来，墙上的钟才走到十点半。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0003",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "物件状态矛盾：记录本锁在铁皮柜里、钥匙挂在老魏腰上，她整晚没有叫醒老魏，却直接从桌上拿起了记录本。",
+    "evidence": [
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "记录本锁在铁皮柜里，钥匙一直挂在老魏腰上。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "她从桌上拿起记录本，翻到十年前那一册。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "整个晚上，她没有去叫醒老魏。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0003",
+    "kind": "needs-confirmation",
+    "severity": "minor",
+    "explanation": "需确认：老魏对读数的态度前后不一，前面说按量杯的报，后面写他把烟头按灭、什么也没说，读者不清楚他是否同意上报。",
+    "evidence": [
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "老魏听完，只说按量杯的报。"
+      },
+      {
+        "documentId": "chapter-0003",
+        "blockId": "body",
+        "quote": "老魏把烟头按灭，什么也没说。"
+      }
+    ]
+  },
+  {
+    "documentId": "creative-contract",
+    "kind": "needs-confirmation",
+    "severity": "minor",
+    "explanation": "契约里那行修订号还停在 r1，跟第 2 版的基线对不上，要不要更新请作者确认。",
+    "evidence": [
+      {
+        "documentId": "creative-contract",
+        "blockId": "contract-body",
+        "quote": "- 契约修订：r1"
+      }
+    ]
+  }
+]

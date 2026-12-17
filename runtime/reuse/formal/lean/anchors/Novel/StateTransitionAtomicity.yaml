@@ -1,0 +1,153 @@
+model: Novel/StateTransitionAtomicity.lean
+reviewedAt: cac27eac9e3af4117b1253726f5be05a8395d4ea
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ApplyStateOperationAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs
+  role: transition
+  claims:
+  - split_write_loses_action
+  - atomic_write_keeps_both
+  - failed_transaction_leaves_nothing
+  - replay_never_rewrites_state
+  - conflict_never_rewrites_state
+  - aba_same_enum_new_revision_rejected
+  - cas_accepts_same_revision
+  - stale_action_leaves_current_state
+  - fresh_request_after_aba_works
+  - proposed_first_write_needs_create_only
+  - blind_expectedless_update_rejected
+  assumptions:
+  - the receipt and the batch-state CAS are written in one core transaction (the receipt reuses the shared production.operation record, not a second requestId namespace)
+  - replay only accepts the same-operation, same-fingerprint record on the shared operation record; generic receipts without a frozen task list are not migrated and never rewrite state
+  - the entry reads the authoritative batch-state record once and keeps its revision as the CAS basis; comparing only the state enum would miss ABA
+  - a missing state record (Proposed) is written with create-only, never with an empty expectation
+  normalizedSignatureHash: sha256:585788a2f8d61c40176a91fd380748426a30f86bf90efaac168ee5fe6171af54
+  normalizedBodyHash: sha256:06b0e3d28ac7f7bdb29d2508d98ec01aabbe8f907298593562e1588bba45757d
+  referencedSymbolsHash: sha256:4015c532b52b6d8ef8ef2a2ef03ab63bb1e1c92d1d9c4e7097040cada770057d
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ApplyPendingAbortsAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs
+  role: transition
+  claims:
+  - replay_aborts_always_frozen
+  - replay_targets_independent_of_current
+  - abort_never_targets_new_generation
+  - strict_missing_task_fails_after_fence
+  - strict_missing_task_skips_later_frozen
+  - strict_outcome_depends_on_presence
+  - strict_any_missing_frozen_task_fails_action
+  - missing_tasks_do_not_change_action_outcome
+  - missing_tasks_never_fail_action
+  - missing_task_aborts_only_frozen
+  - missing_task_aborts_never_target_new_generation
+  - only_transport_failure_fails_action
+  - crash_window_action_commits_and_skips_missing
+  assumptions:
+  - abort targets come from the task ids frozen in the receipt, never from the current batch task list
+  - replay always re-issues exactly the frozen ids (it does not downgrade to an empty list when the batch was resumed)
+  - a task of a later resume generation is by construction outside the frozen list, so it is never targeted
+  - a frozen task id may be absent from the durable store (resume crash window before CreateAsync succeeded, or a terminal task reclaimed after the retention window); AbortAsync then throws KeyNotFoundException and the tail skips that id and continues with the next frozen id
+  - only KeyNotFoundException is caught; any other abort failure still propagates so the caller retries the same requestId and the replay re-issues the frozen list
+  - skipping a missing task is safe because the receipt-plus-state fence is persisted before any abort and the batch engine only advances a Running batch
+  normalizedSignatureHash: sha256:ef3cdc2dd854135003aedff19d1f0cca663c1644bdfb2ec0aa78f01f175b78b4
+  normalizedBodyHash: sha256:ca565086af0e5f899b4b85a373ad2e3acf758858a795e3a9e762769a11f77af3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.DurableTasks.IDurableTasks.AbortAsync
+  pathHint: src/Longe.DurableTasks/IDurableTasks.cs
+  role: schema
+  claims:
+  - strict_outcome_depends_on_presence
+  - missing_tasks_do_not_change_action_outcome
+  - only_transport_failure_fails_action
+  assumptions:
+  - AbortAsync throws KeyNotFoundException when the task record does not exist (never created, or a terminal task reclaimed after the retention window); a persisted terminal record is a no-op, and any other failure is unrelated to whether the record exists
+  normalizedSignatureHash: sha256:acff33e28a4f5695bed8fc461964bd17cef61d29c8e2b98931a03576c73a361a
+  normalizedBodyHash: sha256:41b805ea7ac014e23556e98bb374702a08344268f92489a02f0880849394a1e4
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.DurableTasks.DurableTaskService.AbortAsync
+  pathHint: extensions/longe-plugin-durable-tasks/DurableTaskService.cs
+  role: transition
+  claims:
+  - strict_missing_task_fails_after_fence
+  - crash_window_action_commits_and_skips_missing
+  assumptions:
+  - the provider reads the record first and throws KeyNotFoundException when it is missing; a terminal record returns without effect; otherwise it sets AbortRequested by CAS and signals the scheduler
+  normalizedSignatureHash: sha256:d9cebef9b7e9439b84ddccaaa58a647acc3d7a9cf7b3e0a3b84180537574eeb4
+  normalizedBodyHash: sha256:4c5cc2747373b7ea23a4e64b960d640bf256cd2bc6fa1a436ad0004092c7e31a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ApproveBatchAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: transition
+  claims: []
+  assumptions:
+  - approval reuses the receipt-plus-state transaction; the action has no durable abort tail so only the atomic write and replay rules are modelled
+  normalizedSignatureHash: sha256:eec2a1cd387d437fea4f2012d020fc32b03b44913fb847e5a811eb402eb5f4c4
+  normalizedBodyHash: sha256:10718bba49cfa867c11ee04e0decd9e115c0d730cb7e04f85a65d49ff5a0396d
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ReadStateForActionAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs
+  role: schema
+  claims:
+  - aba_same_enum_new_revision_rejected
+  - cas_accepts_same_revision
+  - stale_action_leaves_current_state
+  - fresh_request_after_aba_works
+  assumptions:
+  - the entry keeps the exact state-record revision it observed and the helper CASes on that same revision
+  normalizedSignatureHash: sha256:6d38b8af2ed341ddbe80b2f079f597a1193974fe7cd8f65e137d229ad49d486b
+  normalizedBodyHash: sha256:00fce692c281f0c05d17aa6122b8da735f7f523b548e87bd9ea0046b862b6331
+  referencedSymbolsHash: sha256:c45c86a95ab04c53a67e0176260744add4510a7fc1fd27e0ecca92672e4dad5f
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ApplyStateOperationAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs
+  role: transition
+  claims:
+  - proposed_first_write_needs_create_only
+  - blind_expectedless_update_rejected
+  assumptions:
+  - when no state record exists yet (Proposed) the first write uses create-only instead of an empty expected revision
+  normalizedSignatureHash: sha256:585788a2f8d61c40176a91fd380748426a30f86bf90efaac168ee5fe6171af54
+  normalizedBodyHash: sha256:06b0e3d28ac7f7bdb29d2508d98ec01aabbe8f907298593562e1588bba45757d
+  referencedSymbolsHash: sha256:4015c532b52b6d8ef8ef2a2ef03ab63bb1e1c92d1d9c4e7097040cada770057d
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.FindStateOperationAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.StateTransactions.cs
+  role: guard
+  claims: []
+  assumptions:
+  - the helper reads the shared operation record, rejects a different operation name or payload fingerprint, and refuses generic receipts without a frozen task list (no format migration)
+  normalizedSignatureHash: sha256:d389fd5d983dc66918ef9be3370df811353ab402fd60cec17d352049228e1d42
+  normalizedBodyHash: sha256:02a9ae0a668fcd8237450b555f22d393caea17d416550f0d45fc4902a2532f00
+  referencedSymbolsHash: sha256:e1108a3409b0a6c2fce07c2d02921fcf985eb180c391b1bc6fece6d99a77ce5a
+  disposition: out-of-scope-with-assumption
+- symbol: Longe.Novel.Production.Local.NovelProductionService.CancelBatchAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: transition
+  claims:
+  - replay_never_rewrites_state
+  - missing_tasks_never_fail_action
+  - crash_window_action_commits_and_skips_missing
+  assumptions:
+  - cancellation binds the state body it validated (state enum plus the exact record revision CAS) and only aborts the frozen task ids
+  normalizedSignatureHash: sha256:f57883654c3f0bb1963c2aac4392717b2027acc0f6b0e85e0285f0f9f27f259a
+  normalizedBodyHash: sha256:fc55d77718e9a79e2f900bf8b56e5f68efab37eaac62a3bb9ffb579bcbdb21e3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService.PauseBatchAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: guard
+  claims:
+  - replay_aborts_always_frozen
+  - abort_never_targets_new_generation
+  - missing_tasks_never_fail_action
+  - crash_window_action_commits_and_skips_missing
+  assumptions:
+  - pause applies the receipt-plus-state transaction before issuing durable aborts, so a denied or conflicting transaction issues none
+  normalizedSignatureHash: sha256:330d05928e1d9088f9f58348d6bd0d4717590b2f938220a11f55df800650cf3c
+  normalizedBodyHash: sha256:cf71c2ec937959d279f6f14d0baacc7cae31c55596f4bfdc5e14696675aec0aa
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

@@ -13,7 +13,7 @@
 bash build/local.sh up --open
 ```
 
-在 macOS 的 Finder 中打开 [Longe.command](../desktop/Longe.command) 直接进入[预装工作台](workbench-classic.md)。打开 [应用管理.command](../desktop/应用管理.command) 则只进入管理页。停用、卸载或损坏后，两条入口都可以管理应用。Linux 可在终端运行同一对脚本。验证真实桌面入口时需要先[生成并安装用户菜单项](#linux-桌面入口)。后续调用会复用已有进程。再次打开可用 `./lg login --open --write`，加 `--apps` 可直达管理页。用 `./lg status` 比较本地提交和实际运行的版本。切换代码前先保存内容并用 `bash build/local.sh down` 停止旧进程，随后重新启动。
+在 macOS 的 Finder 中打开 [Longe.command](../desktop/Longe.command) 直接进入[预装工作台](workbench-classic.md)。打开 [应用管理.command](../desktop/应用管理.command) 则只进入管理页。停用、卸载或损坏后，两条入口都可以管理应用。Linux 可在终端运行同一对脚本。验证真实桌面入口时需要先[生成并安装用户菜单项](#linux-桌面入口)。后续调用会复用已有进程。再次打开可用 `./lg login --open --write`，加 `--apps` 可直达管理页。用 `./lg status` 比较本地提交和实际运行的版本。默认开发档案固定监听回环 `http://127.0.0.1:17310`，重启后地址不变；可用 `LONGE_DEV_PORT` 指定 0 或 1024–65535，自定义 `LONGE_DEV_HOME` 未设置时使用临时端口。切换代码前先保存内容并用 `bash build/local.sh down` 停止旧进程，随后重新启动。
 
 ## 查阅帮助
 
@@ -101,7 +101,8 @@ export LONGE_DEV_PREBUILT=1
 
 - `owner.key` 仅供本机命令使用。打开页面的一次性票据会从地址移除，网页会话在进程停止时失效。
 - `local-author.pk8` 和 `author.spki` 在第一次打包时生成。前者只能由当前用户读取，不要复制、打印或提交。各开发档案各自建立信任。
-- `applications/<身份摘要>/` 下保存身份、安装与回执记录及独立的内容文件。旧单应用开发档案上的已保存草稿从管理页单独导出。安装记录损坏时先保留原件，避免删除后重新初始化。
+- `workbench-sessions-v1/` 保存随附工作台固定位置的会话、历史、草稿、附件和产物；更换开发签名后照旧使用，首次升级时接管最近一份随附工作台旧分区。旧页面、外发授权、待批准操作和终端补全同意不随之带过来。默认开发档案固定使用回环 `127.0.0.1:17310`，`endpoint.json` 记录当前实例端口和实例标识。
+- `applications/<身份摘要>/` 下保存各应用的身份、安装与回执记录，随附工作台以外的应用还在这里保存各自独立的内容文件。旧单应用开发档案上的已保存草稿从管理页单独导出。安装记录损坏时先保留原件，避免删除后重新初始化。
 - `./lg reset` 默认只预览。停止实例后，`./lg reset --write` 会将完整开发目录改名保存在相邻位置。它不删除原数据。新档案不会自动信任上个档案制作的包。
 
 ## 本机验收

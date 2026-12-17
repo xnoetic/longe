@@ -273,10 +273,10 @@ function renderConnection() {
   el('ready').textContent = connection.unavailable ? '未连接' : connected ? '已连接' : '未就绪'
   if (wasFocused && (retry.hidden || !connection.unavailable)) el('title').focus({preventScroll:true})
 }
-// D-27, D-59. Keep page selection and the user's preferences on the authenticated
+// D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
 let launching=false
-let preferences={revision:-1,showTutorial:false,themeMode:'light',showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13}
+let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13}
 const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
 const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
@@ -352,7 +352,7 @@ function renderNavigation() {
   projectRail(page,!!homeApp() && !connection.unavailable,!!page && active===page)
 }
 
-// D-29, D-42, D-59. The Host owns a single, stable toolbar and unified appearance/layout preferences.
+// D-29, D-42, D-67. The Host owns a single, stable toolbar and unified appearance/layout preferences.
 const root=el('layout')
 const season=createSeason(root), transitions=createTransitions(root)
 const systemDarkMedia=matchMedia('(prefers-color-scheme: dark)')
@@ -399,7 +399,7 @@ function setThemeMode(mode){
 }
 systemDarkMedia.addEventListener('change',()=>{ if (themeMode==='system') syncChrome() })
 
-// D-43, D-59 / R-33. Trusted Host "用量与额度" entry at the bottom of #rail.
+// D-43, D-67 / R-33. Trusted Host "用量与额度" entry at the bottom of #rail.
 // Never probes /api/usage during cold boot; activates lazy 5-min polling only after user interaction.
 let usageActivated = false, usagePollTimer = 0
 function usageLease() {
@@ -551,14 +551,14 @@ function applyPreferences(value) {
   preferences={
     revision:value.revision,
     showTutorial:!!value.showTutorial,
-    themeMode:['light','dark','system'].includes(value.themeMode)?value.themeMode:'light',
+    themeMode:['light','dark','system'].includes(value.themeMode)?value.themeMode:null,
     showLandscape:value.showLandscape!==false,
     showSolarTermName:value.showSolarTermName!==false,
     chatWidth:value.chatWidth==='wide'?'wide':'standard',
     sendShortcut:value.sendShortcut==='mod-enter'?'mod-enter':'enter',
     terminalFontSize:Number.isInteger(value.terminalFontSize)?value.terminalFontSize:13
   }
-  if (preferences.revision>0) setThemeMode(preferences.themeMode)
+  if (preferences.themeMode && preferences.themeMode!==themeMode) setThemeMode(preferences.themeMode)
   season.setVisible(preferences.showLandscape)
   season.setAlmanacVisible(preferences.showSolarTermName)
   terminals.setFontSize(preferences.terminalFontSize)
@@ -590,7 +590,7 @@ async function savePreferences(patch) {
   return next
 }
 
-// D-59. Full-screen Cindy-inspired Settings page in the trusted Host document.
+// D-67. Full-screen Cindy-inspired Settings page in the trusted Host document.
 const settingsPage=createSettingsPage({
   isEnded:()=>connection.ended,
   isUnavailable:()=>connection.unavailable,
@@ -1609,7 +1609,7 @@ async function openApp(app,side=false,startNew=false) {
   const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner,
     lease:{ key:app.key,generation:payload.generation,token:payload.token } }
   pages.add(target)
-  // T-32, D-59. The same centre as the composer's picker opens, embedded inside full-screen Settings.
+  // T-32, D-67. The same centre as the composer's picker opens, embedded inside full-screen Settings.
   target.canConfigureModels = payload.capabilities.includes('models@1')
   target.configure = target.canConfigureModels ? () => {
     if (target.expired || document.querySelector('dialog[open]')) return
@@ -1768,10 +1768,16 @@ async function start() {
       getDark: () => dark,
       setDark(next) {
         dark = !!next
+        themeMode = dark ? 'dark' : 'light'
         try {
           localStorage.setItem('longe:dark', String(dark))
-          localStorage.setItem('longe:theme', dark ? 'dark' : 'light')
+          localStorage.setItem('longe:theme', themeMode)
         } catch { /* Window only. */ }
+        // D-67. The theme lives in the owner's profile, so the main window keeps this choice.
+        api('preferences')
+          .then(current => api('preferences', { revision: current.revision, themeMode }))
+          .then(() => changes.postMessage('preferences'))
+          .catch(() => { /* Window keeps its local choice. */ })
       }
     })
     return

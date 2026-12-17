@@ -1,4 +1,4 @@
-// D-59. Cindy-inspired full-screen Settings page in the trusted Host document.
+// D-67. Cindy-inspired full-screen Settings page in the trusted Host document.
 // Organizes general, appearance & layout, model providers, usage & quota, terminal,
 // shortcuts, application management, built-in help, and runtime/about into one searchable hub
 // without ever unmounting active application iframes or running terminals.

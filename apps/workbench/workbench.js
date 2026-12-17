@@ -315,7 +315,7 @@ input.addEventListener('keydown',event=>{
   const mod=apple?event.metaKey&&!event.ctrlKey:event.ctrlKey&&!event.metaKey
   if(sendShortcut==='mod-enter'){
     if(!mod||event.altKey)return
-  }else if(event.shiftKey||event.altKey||event.ctrlKey||event.metaKey){
+  }else if(event.shiftKey||event.altKey||((event.ctrlKey||event.metaKey)&&!mod)){
     return
   }
   event.preventDefault()

@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 手写的合成样例（#1055 / #1123：模型输出形态与审校应答），见 Fixtures/README.md。 -->
+    <None Update="Fixtures/*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 手写的合成样例（#1119 混搭选向回放用的三个候选概念），见 Fixtures/README.md。 -->
+    <None Update="Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Core.Contracts\Longe.Core.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Longe.DurableTasks\Longe.DurableTasks.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Llm\Longe.Llm.csproj" />
+    <ProjectReference Include="..\..\src\Longe.LocalStorage\Longe.LocalStorage.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Novel.Core\Longe.Novel.Core.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Novel.Production\Longe.Novel.Production.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Novel.Production.Local\Longe.Novel.Production.Local.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Novel.Review\Longe.Novel.Review.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Novel.Review.Local\Longe.Novel.Review.Local.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Novel.Context\Longe.Novel.Context.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Storage\Longe.Storage.csproj" />
+    <ProjectReference Include="..\..\src\Longe.Storage.Json\Longe.Storage.Json.csproj" />
+    <ProjectReference Include="..\..\extensions\longe-plugin-novel-core\longe-plugin-novel-core.csproj" />
+    <ProjectReference Include="..\..\extensions\longe-plugin-durable-tasks\longe-plugin-durable-tasks.csproj" />
+    <ProjectReference Include="..\..\extensions\longe-plugin-novel-production\longe-plugin-novel-production.csproj" />
+    <ProjectReference Include="..\..\extensions\longe-plugin-novel-context\longe-plugin-novel-context.csproj" />
+  </ItemGroup>
+
+</Project>

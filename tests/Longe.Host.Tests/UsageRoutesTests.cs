@@ -32,7 +32,7 @@ public sealed partial class CenterScenarios
         var noModelsLease = await center.OpenAsync(noModels.Key);
 
         var access = new LocalAccess(home, TimeProvider.System);
-        await using var app = LocalServer.Create(access);
+        await using var app = LocalServer.Create(access,0);
         UsageRoutes.Map(app, center);
         await app.StartAsync();
         try

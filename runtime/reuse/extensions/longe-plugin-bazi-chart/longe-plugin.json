@@ -1,0 +1,25 @@
+{
+  "packageId": "dev.longe.plugin.bazi-chart",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-bazi-chart.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "requires": [
+    {
+      "packageId": "dev.longe.plugin.metaphysics-calendar",
+      "versionRange": "^0.1.0"
+    }
+  ],
+  "catalog": [
+    {
+      "autoMount": false,
+      "name": "dev.longe.plugin.bazi-chart.service",
+      "type": "LongePlugins.BaziChart.BaziChartPlugin",
+      "description": "确定性四柱规则服务"
+    }
+  ]
+}

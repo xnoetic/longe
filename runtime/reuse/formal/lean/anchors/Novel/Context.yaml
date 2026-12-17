@@ -1,0 +1,286 @@
+model: Novel/Context.lean
+reviewedAt: 063568073a91a259bed610e09ae1e6ce98a0f659
+anchors:
+- symbol: LongePlugins.NovelContext.NovelContextCompiler.CompileAsync
+  pathHint: extensions/longe-plugin-novel-context/NovelContextCompiler.cs
+  role: transition
+  claims:
+  - successful_compile_within_budget
+  - insufficient_budget_keeps_hard
+  - gaps_degrade
+  - truncation_degrades
+  - no_gaps_no_truncation_complete
+  - soft_presence_rule_mislabels_complete
+  - clue_only_never_leaks_object
+  - full_allowance_shows_object
+  - draft_scene_excludes_future
+  - author_planning_allows_future
+  - filtered_claim_blocks_excerpt
+  - excerpt_allowed_without_blocked_claims
+  - pack_key_covers_allowances
+  - pack_key_covers_story_time
+  - pack_key_covers_readset
+  - baseline_behind_head_is_reported
+  - baseline_at_head_has_no_gap
+  - future_plan_is_not_a_fact
+  - setting_is_author_intent
+  - picked_boundary_is_not_later_than_scene
+  - picked_boundary_is_not_later_than_reveal
+  - unknown_boundary_excludes_story
+  - unknown_position_excludes_story
+  - outside_boundary_excludes_story
+  - known_position_inside_boundary_is_allowed
+  - every_source_must_be_in_readset
+  - readset_with_all_sources_is_complete
+  - pinned_baseline_in_head_deps_fails
+  - baseline_outside_head_deps_keeps_head_check
+  - head_dependency_mismatch_blocks
+  - pointer_change_blocks
+  - pack_contract_carries_baseline
+  - pack_contract_carries_head_deps
+  assumptions:
+  - hard-sections-occupy-budget-first-and-are-never-trimmed
+  - clue-only-allowance-renders-a-marker-not-the-object
+  - story-excerpts-stop-at-the-target-scene-except-author-planning
+  - filtered-claims-mark-their-source-blocks-unsafe
+  - readset-is-only-what-the-pack-consumed
+  normalizedSignatureHash: sha256:74d4ffeaed0197e19956f08e0331ea077fe00989ed3f73257b04b83d59c3d2aa
+  normalizedBodyHash: sha256:f17f148edbf9d430a35feeb290c8612fab7a6c5a1de3d8fbef0666a24d66c2de
+  referencedSymbolsHash: sha256:8ee74f5889a95d9d5cb3f130d24118998d1398d9d0fb80db74788453f525ec12
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.NovelContextCompiler.ReadAuthorBaselinesAsync
+  pathHint: extensions/longe-plugin-novel-context/NovelContextCompiler.cs
+  role: guard
+  claims:
+  - insufficient_budget_keeps_hard
+  - baseline_behind_head_is_reported
+  - baseline_at_head_has_no_gap
+  assumptions:
+  - canon-and-intent-exact-revisions-are-authority-not-ownership
+  - every-non-style-material-block-of-the-baseline-is-a-hard-constraint
+  - author-style-samples-and-counters-are-split-out-by-NovelBaselineSectionMap
+  normalizedSignatureHash: sha256:52c37d84fa5b7745e317a948aa9bd8270af34589bef01142e97e89f9409a0279
+  normalizedBodyHash: sha256:3096888c46ea885d7355aad60e7e7a274d46395c4fe4b9b1220487d6df9e0e25
+  referencedSymbolsHash: sha256:6b5b3fdbea5def3f3d8535aabd70c4831c2b1582f52230fd0f9453c3e3807fbe
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.NovelContextCompiler.TryFindCoveringExtractorVersion
+  pathHint: extensions/longe-plugin-novel-context/NovelContextCompiler.cs
+  role: guard
+  claims:
+  - newer_coverage_does_not_cover_old_revision
+  - missing_block_is_not_coverage
+  - pending_block_is_not_coverage
+  - full_coverage
+  assumptions:
+  - coverage-is-keyed-by-document-extractor-and-exact-revision
+  - pending-blocks-block-completeness
+  normalizedSignatureHash: sha256:4a7863f2c18f34dc9aa4ac32d710f5db15c57c2708379ada32dca170d4420456
+  normalizedBodyHash: sha256:113f4fb01b05fde43b7d8b6b7c2ed965568da05be641ea666a362a1e827054d1
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.NovelProjectionDefinition.RunAsync
+  pathHint: extensions/longe-plugin-novel-context/NovelProjectionDefinition.cs
+  role: transition
+  claims:
+  - superseded_never_calls_model
+  - armed_by_other_generation_does_not_rearm
+  - first_run_arms
+  - unconfigured_is_unavailable
+  - stored_result_is_published_without_call
+  - stored_result_published_when_available
+  - missing_result_after_arm_is_unknown
+  - unavailable_without_arm_fails_closed
+  - only_armed_unset_calls_model
+  - at_most_once_after_arm
+  - call_only_when_unarmed
+  - recovery_preserves_unknown_label
+  - definite_failure_label
+  - outcome_unknown_never_auto_retries
+  - definite_rejection_never_auto_retries
+  assumptions:
+  - arm-memo-is-first-writer-wins-before-the-model-call
+  - result-memo-per-nonce-is-written-once-before-the-checkpoint-advance
+  - superseded-runs-never-call-the-model
+  normalizedSignatureHash: sha256:c1e0f1b8ba9ec52e36e5c21c5533f9613eab7fb896f429478626fdfe0961f67b
+  normalizedBodyHash: sha256:7d9daea1f2b35e3f96ba4f6c72e7f404eb711780e25eea27528b88cba577672d
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.NovelProjectionDefinition.PublishAsync
+  pathHint: extensions/longe-plugin-novel-context/NovelProjectionDefinition.cs
+  role: guard
+  claims:
+  - corrupt_publish_input_fails_closed
+  - corrupt_publish_candidate_fails_closed
+  - valid_publish_input_publishes
+  assumptions:
+  - publish-uses-the-scope-from-the-durable-input-only
+  - replay-uses-the-same-request-id-and-payload-hash
+  normalizedSignatureHash: sha256:e60a9a21afb99d366306d1a59518dcb51e19a665eb380b1f4ac8cef8b4c0d02b
+  normalizedBodyHash: sha256:c70e1f2a5978effb7c06da78fe13993db81f42bf2f2335e605af3812a6dc3953
+  referencedSymbolsHash: sha256:10a49999c8479c7600db3d673dc244d6089c58e927950ebc54e336093e412992
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.NovelProjectionDefinition.EnsureTargetDocumentAsync
+  pathHint: extensions/longe-plugin-novel-context/NovelProjectionDefinition.cs
+  role: transition
+  claims:
+  - valid_publish_input_publishes
+  assumptions:
+  - derived-output-goes-to-a-dedicated-bio-document
+  - manuscripts-are-never-written-by-derivation
+  normalizedSignatureHash: sha256:03159caf8c57b76b76cf20f7de8da228fb41dd34911f2eb8e19d4b05889bd08f
+  normalizedBodyHash: sha256:36268b4265b6a22a7f6100582165b9eadfed5dfc1a7c657d3d88ff65f97d16bf
+  referencedSymbolsHash: sha256:2ec205aaeceeefbe79f32f4beef67eacac67d81b6ad34e0394a787bda43d79d6
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.BiographyProjectionService.RequestAsync
+  pathHint: extensions/longe-plugin-novel-context/BiographyProjectionService.cs
+  role: guard
+  claims:
+  - unconfigured_is_unavailable
+  assumptions:
+  - unconfigured-extractor-creates-no-durable-task
+  - input-fingerprint-is-the-idempotency-key
+  normalizedSignatureHash: sha256:feddbf66e80ec2d3b55009f78e38cc68fa5e8d6ff874c41fbe3ebbacc59eefbc
+  normalizedBodyHash: sha256:d6e40b93f50582276d399b661cf36061bf664ad8518294d86734a07af0a96466
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.LlmBiographyExtractor.ClassifyCallFailure
+  pathHint: extensions/longe-plugin-novel-context/LlmBiographyExtractor.cs
+  role: guard
+  claims:
+  - definite_rejection_is_not_unknown
+  - auth_is_pre_request_unavailable
+  - transport_is_outcome_unknown
+  - request_extension_is_outcome_unknown
+  - unknown_is_not_definite_rejection
+  assumptions:
+  - only-explicit-4xx-and-pre-request-unavailable-are-definite
+  - everything-else-unknown-because-it-may-have-billed
+  normalizedSignatureHash: sha256:6113514b29d1ad5f2d601b5da669d3f1547bdbd256182cd63bf8014c4f8638d5
+  normalizedBodyHash: sha256:9cf09e1f08b842a158886eef4e837e787d0e78953e9e6c0c657414bef6bf6c41
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.NovelProjectionDefinition.FromEnvelope
+  pathHint: extensions/longe-plugin-novel-context/NovelProjectionDefinition.cs
+  role: transition
+  claims:
+  - recovery_preserves_unknown_label
+  - definite_failure_label
+  - stored_result_is_published_without_call
+  assumptions:
+  - result-memo-carries-the-original-outcome
+  normalizedSignatureHash: sha256:5adae3fb68096db3af3f77a33ec6b4f91ce2e4c2ca0e5cd558f35bdf00432d17
+  normalizedBodyHash: sha256:2e6d97f93080f788d99f286b9a59fa77085b17ab8cc49a5ef419dbd4cd5d4138
+  referencedSymbolsHash: sha256:e9af65b933aa1114583c26dbaa656c9d0f90c597fbafb26f070a748d648854a1
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.BiographyProjectionService.Classify
+  pathHint: extensions/longe-plugin-novel-context/BiographyProjectionService.cs
+  role: transition
+  claims:
+  - unconfigured_is_unavailable
+  - recovery_preserves_unknown_label
+  - superseded_is_stale
+  assumptions:
+  - state-is-derived-from-watermarks-and-durable-records
+  normalizedSignatureHash: sha256:fa47a09ffae0987a80e9a64ea275f45ecde30395eefbe0cd061d90c01e0b71ad
+  normalizedBodyHash: sha256:b66f3523c09dc0997041e81e7aabaf721e48c26750e5e1303c465810df068d56
+  referencedSymbolsHash: sha256:e96cfda23f91df93a86b5879464f9519d4208fd8de74cb49e4756eecb3000b97
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.BiographyProjectionService.OnDocumentCommitted
+  pathHint: extensions/longe-plugin-novel-context/BiographyProjectionService.cs
+  role: guard
+  claims:
+  - derived_product_does_not_reschedule
+  - derived_document_does_not_reschedule
+  - manuscript_commit_schedules
+  assumptions:
+  - only-plain-manuscript-commits-schedule-derivation
+  normalizedSignatureHash: sha256:720bc26111f85cc34650c0464b4dcf3028a177e66b0fbf3cff6025ce4cbc6c24
+  normalizedBodyHash: sha256:e2a7dc8aacfee466e7b6d4a8750f90f9df5eea88c62ecd02110985b5fe6201c4
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.LlmBiographyExtractor.IsAvailable
+  pathHint: extensions/longe-plugin-novel-context/LlmBiographyExtractor.cs
+  role: guard
+  claims:
+  - unconfigured_is_unavailable
+  assumptions:
+  - provider-and-model-both-required-per-call
+  normalizedSignatureHash: sha256:ac9463edc31d14c868be584aa577766d24a51d67679d80d332c7d7e885b89253
+  normalizedBodyHash: sha256:a5910fb9fd5ac032ad1ede9e09f510efa9fd6e7d43eefb8ec8f0869d2c5495ee
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelContext.LlmBiographyExtractor.ExtractAsync
+  pathHint: extensions/longe-plugin-novel-context/LlmBiographyExtractor.cs
+  role: transition
+  claims:
+  - unconfigured_is_unavailable
+  - filtered_claim_blocks_excerpt
+  - transport_is_outcome_unknown
+  - unknown_is_not_unavailable
+  - unknown_is_not_definite_rejection
+  assumptions:
+  - source-quote-hashes-are-computed-locally-over-the-sent-span
+  - invalid-model-output-fails-without-publishing
+  - three-axes-are-parsed-and-strictly-validated
+  normalizedSignatureHash: sha256:a234aa6e70d13a1483b76414b48dc1fa83bb022c0d818d5e7192617f4a4662cf
+  normalizedBodyHash: sha256:c417633dcb80c3c404d738e4269fc20d3ce23927cdac7dd56d5b90b7e716bbc0
+  referencedSymbolsHash: sha256:828b0f046c15e64f89172e1e6f2192abea09646f09afe867a09f40a4fbbd499b
+  disposition: mapped
+- symbol: Longe.Novel.Context.NovelSecretAllowance
+  pathHint: src/Longe.Novel.Context/NovelContext.cs
+  role: schema
+  claims:
+  - clue_only_never_leaks_object
+  - full_allowance_shows_object
+  assumptions:
+  - clue-only-is-expressed-per-subject
+  normalizedSignatureHash: sha256:7436ef51697728d749efac2657e1d196388dd7cb7e0b73220d5553497c23c6ff
+  normalizedBodyHash: sha256:ff684ac55c9871e08052fadf318d04c635ec5303086412f57f84595aec3d260f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Context.NovelExtractionBlock
+  pathHint: src/Longe.Novel.Context/NovelProjection.cs
+  role: schema
+  claims:
+  - missing_block_is_not_coverage
+  - pending_block_is_not_coverage
+  assumptions:
+  - truncated-blocks-carry-an-exact-span-and-stay-pending
+  normalizedSignatureHash: sha256:3ea6c6d70bb2986e7320da28c305e233b186d9da5aba2512110b64b5b609a8b9
+  normalizedBodyHash: sha256:ff684ac55c9871e08052fadf318d04c635ec5303086412f57f84595aec3d260f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.PlanDerived
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: transition
+  claims:
+  - gate_means_same_generation
+  - step_rejects_other_generation
+  - self_write_covers_post_revision
+  - read_only_covers_declared
+  - gated_rejects_the_late_publish
+  - regression_requires_cross_generation
+  - legacy_watermark_regresses
+  assumptions:
+  - watermark-key-is-document-plus-extractor
+  - declared-input-revision-must-equal-head-revision
+  - self-written-documents-advance-coverage-to-the-post-write-revision
+  normalizedSignatureHash: sha256:a9b7da6d20d3ddbef3889ab3fe7d9e53f34213e614eaa233282ee358d456915d
+  normalizedBodyHash: sha256:7152423252955d817fcadee92627efba12796b1e5bad80aa4dea8bc920265305
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.ApplyRecord
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.cs
+  role: transition
+  claims:
+  - initial_state_within
+  - step_preserves_within
+  - step_watermark_monotone
+  - watermark_monotone_in_generation
+  assumptions:
+  - watermark-entry-is-overwritten-whole-per-key
+  - watermark-key-excludes-chapter-order
+  normalizedSignatureHash: sha256:54ebf2e92ca5f97af0a035ae05988146e665e884dbd58ab827daff365cf6edac
+  normalizedBodyHash: sha256:532c74ef9a384cb8aff8c59b9549553198120f922df3b575b3bb73fa04789144
+  referencedSymbolsHash: sha256:4ab7e11bca1756131ac834ff6a898c9ecc0d14c094b049630d910aae41bb9e3d
+  disposition: mapped

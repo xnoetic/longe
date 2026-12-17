@@ -1,0 +1,19 @@
+{
+  "packageId": "dev.longe.plugin.agent-codex",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-agent-codex.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "catalog": [
+    {
+      "name": "dev.longe.plugin.agent-codex.core",
+      "type": "LongePlugins.AgentCodex.AgentCodexPlugin",
+      "configType": "LongePlugins.AgentCodex.AgentCodexOptions",
+      "description": "codex app-server 常驻线程 provider + codex exec 一次性兜底"
+    }
+  ]
+}

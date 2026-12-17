@@ -1,0 +1,19 @@
+{
+  "packageId": "dev.longe.plugin.agent-acp",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-agent-acp.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "catalog": [
+    {
+      "name": "dev.longe.plugin.agent-acp.core",
+      "type": "LongePlugins.AgentAcp.AgentAcpPlugin",
+      "configType": "LongePlugins.AgentAcp.AgentAcpOptions",
+      "description": "经 ACP client 驱动本机 ACP agent（Gemini CLI、longe 自身、ACP 适配的 Claude/Codex）"
+    }
+  ]
+}

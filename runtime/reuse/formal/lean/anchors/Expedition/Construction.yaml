@@ -1,0 +1,118 @@
+model: Expedition/Construction.lean
+reviewedAt: a474f4eae4216f1a1baa93912d491a44f0df60d4
+anchors:
+- symbol: Longe.Expedition.Logbook.BlueprintSubmitToolPlugin.BlueprintSubmitAiFunction.InvokeCoreAsync
+  pathHint: src/Longe.Expedition.Logbook/BlueprintSubmitToolPlugin.cs
+  role: transition
+  claims:
+  - submit_never_lands
+  assumptions:
+  - model-tool-only-calls-SubmitProposalAsync-and-cannot-access-accept-reject-or-layout-mutations
+  normalizedSignatureHash: sha256:d1e70d19e3cd3ff23f8097c50d298f20f0e372e5792660aaf7b662bf9110e6a7
+  normalizedBodyHash: sha256:c254eeced661bbd6976330461a3f6180d316f33186aa2e543db00e9be8dd52ce
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: updated-model
+- symbol: Longe.Expedition.Logbook.ExpeditionCampStore.SubmitProposalAsync
+  pathHint: src/Longe.Expedition.Logbook/ExpeditionCampStore.cs
+  role: transition
+  claims:
+  - submit_never_lands
+  - construct_idempotent
+  - replay_bypasses_rate_limit
+  - replay_bypasses_pending_cap
+  - replay_at_five_pending_counterexample_decide
+  - rejected_absorbing
+  assumptions:
+  - requestId-idempotency-and-conflict-run-before-rate-and-pending-cap-checks
+  normalizedSignatureHash: sha256:4cb1c7290ce4a5003a2a4ad10ef2a16f8a071258c01351daeb5889330808609b
+  normalizedBodyHash: sha256:c41f1c04f0ca4112b38945fe9d27a1e9037f3a6199da8ddb783089c37f51b923
+  referencedSymbolsHash: sha256:1b6e910209b75c8ff0b7f6fd9efd57180ccdea52d9fde2ccd26afa3597a9b3dc
+  disposition: updated-model
+- symbol: Longe.Expedition.Logbook.ExpeditionCampStore.AcceptProposalAsync
+  pathHint: src/Longe.Expedition.Logbook/ExpeditionCampStore.cs
+  role: transition
+  claims:
+  - land_requires_confirm
+  - construct_idempotent
+  - rejected_absorbing
+  - action_precondition_enforced
+  assumptions:
+  - storage-cas-prevents-concurrent-double-landing-of-pending-proposal
+  normalizedSignatureHash: sha256:d06d0b2549fb7386592c4f944c0bbca28b27b3d481d8ccf2d8877b94981110eb
+  normalizedBodyHash: sha256:b37a25764e4c7803504442d04204742fe4b495088e3d14548da65595d7615f98
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: updated-model
+- symbol: Longe.Expedition.Logbook.ExpeditionCampStore.RejectProposalAsync
+  pathHint: src/Longe.Expedition.Logbook/ExpeditionCampStore.cs
+  role: transition
+  claims:
+  - rejected_absorbing
+  assumptions:
+  - rejected-proposals-are-retained-for-30-days-without-notifications-and-cannot-be-accepted
+  normalizedSignatureHash: sha256:bbda5172519f4ae9d215f77c809ddacd4768a7789b74a81f3054f1eee7ecdf05
+  normalizedBodyHash: sha256:a4e80e47c0480bfb84fa7c28ca3e121d503813d8a519786ae315b09013254681
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Web.ExpeditionLogbookRemoteFace.AcceptProposalAsync
+  pathHint: src/Longe.Expedition.Web/ExpeditionLogbookRemoteFace.cs
+  role: guard
+  claims:
+  - land_requires_confirm
+  assumptions:
+  - endpoint-is-gated-by-dual-browser-auth-and-requires-nonempty-requestId
+  normalizedSignatureHash: sha256:7046c5ec9222b991cbfd5852f349431ec1a1a54add9d8bde68091f6c4dcae7be
+  normalizedBodyHash: sha256:99934b595759c4144090ca0f9f18a2cb813107fe63afb5eec8a713aefc711be4
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Expedition.Web.ExpeditionLogbookRemoteFace.RejectProposalAsync
+  pathHint: src/Longe.Expedition.Web/ExpeditionLogbookRemoteFace.cs
+  role: guard
+  claims:
+  - rejected_absorbing
+  assumptions:
+  - endpoint-is-gated-by-dual-browser-auth-and-requires-nonempty-requestId
+  normalizedSignatureHash: sha256:b8a263ae5386c82d4dd9d1d7e0edb3938552964d26b039063a04bb4bba63e6d1
+  normalizedBodyHash: sha256:b2694fbd6615956a7449f6b608fff0764e462109eddb2c2e2ed56426265f59f3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: selectVisiblePendingProposals
+  pathHint: web/packages/longe/client-expedition/src/client/camp/ConstructionRequest.tsx
+  language: typescript
+  role: guard
+  claims:
+  - visible_queue_bounded
+  - visible_queue_ordered_bounded
+  - deferred_keeps_pending
+  - defer_ordering_counterexample_decide
+  assumptions:
+  - pending-proposals-are-sliced-to-MAX_VISIBLE_PROPOSALS-3-after-sorting-deferred-items-after-active-ones
+  normalizedSignatureHash: sha256:2c0f1ea8ec01a5c2b7d9c538b8e767025b8982b9d62d188478a31218a61fed7f
+  normalizedBodyHash: sha256:1913d5f961185312ea4e3f4dc7a8ce1c91efee68856c6b4a30e179b2982846d0
+  referencedSymbolsHash: sha256:21023a347d73c7375c5e587e6f1e22deb7d0f238b41e3390bcfebe894c8c4abc
+  disposition: updated-model
+- symbol: requiresLandingConfirmation
+  pathHint: web/packages/longe/client-expedition/src/client/camp/ConstructionRequest.tsx
+  language: typescript
+  role: guard
+  claims:
+  - land_requires_confirm
+  assumptions:
+  - remove-and-source-replacement-require-explicit-second-click-confirmation-before-calling-onAccept
+  normalizedSignatureHash: sha256:8c1b3e267d375cb36fdfdab1f2dab86f7935d03b89f9eb348d23d1bf89686a4b
+  normalizedBodyHash: sha256:e2d9d4cf76675a270b357fdf3f914307ab470c2f7f035d372c8291eb9b92577f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: ConstructionRequest
+  pathHint: web/packages/longe/client-expedition/src/client/camp/ConstructionRequest.tsx
+  language: typescript
+  role: transition
+  claims:
+  - land_requires_confirm
+  - rejected_absorbing
+  - visible_queue_bounded
+  assumptions:
+  - deferring-keeps-status-pending-without-timeout-or-automatic-rejection
+  normalizedSignatureHash: sha256:a2576b869c7e6f397eb56a6bf8b6a1703ec6ceff3272d8e083ca76c665a67d62
+  normalizedBodyHash: sha256:1390a3e8dad5a679614e9d20ef1ef0066268fbc42a0775715142495b47377f2c
+  referencedSymbolsHash: sha256:906e8bd47c8fcc08c53582d9b45168345cf1163e960a6cbd68ec8d891eb85d9e
+  disposition: mapped

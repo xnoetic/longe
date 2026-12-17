@@ -5,7 +5,7 @@ namespace Longe.Host;
 internal sealed record ShellPreferences(
     bool ShowTutorial,
     long Revision,
-    string ThemeMode="light",
+    string? ThemeMode=null,
     bool ShowLandscape=true,
     string ChatWidth="standard",
     string SendShortcut="enter",
@@ -22,8 +22,10 @@ internal sealed record ShellPreferencesPatch(
     int? TerminalFontSize=null,
     bool? ShowSolarTermName=null);
 
-// D-27, D-59. The loopback port changes at restart. Store shell preferences in the owner's
+// D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
+// A missing ThemeMode means the user has not chosen one here yet: the window keeps its own
+// earlier choice instead of being reset to light.
 internal sealed class ShellSettings(string home)
 {
     private const string Name="shell-preferences-v1.json";
@@ -84,7 +86,7 @@ internal sealed class ShellSettings(string home)
         a.ShowSolarTermName==b.ShowSolarTermName;
 
     private static bool Valid(ShellPreferences value) =>
-        value.ThemeMode is "light" or "dark" or "system" &&
+        value.ThemeMode is null or "light" or "dark" or "system" &&
         value.ChatWidth is "standard" or "wide" &&
         value.SendShortcut is "enter" or "mod-enter" &&
         value.TerminalFontSize is >=12 and <=16;

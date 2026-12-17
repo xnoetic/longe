@@ -1,0 +1,25 @@
+{
+  "packageId": "dev.longe.plugin.ziwei-chart",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-ziwei-chart.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "requires": [
+    {
+      "packageId": "dev.longe.plugin.metaphysics-calendar",
+      "versionRange": "^0.1.0"
+    }
+  ],
+  "catalog": [
+    {
+      "autoMount": false,
+      "name": "dev.longe.plugin.ziwei-chart.service",
+      "type": "LongePlugins.ZiweiChart.ZiweiChartPlugin",
+      "description": "确定性紫微排盘服务"
+    }
+  ]
+}

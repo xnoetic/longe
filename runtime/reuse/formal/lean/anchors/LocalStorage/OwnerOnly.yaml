@@ -1,0 +1,108 @@
+model: LocalStorage/OwnerOnly.lean
+reviewedAt: f01234a5d5f0e44aa38699e1ceeac1123c1d001c
+anchors:
+- symbol: Longe.LocalStorage.LocalEntry
+  pathHint: src/Longe.LocalStorage/OwnerOnlyPath.cs
+  role: schema
+  claims:
+  - sameObject_refl
+  - sameObject_symm
+  - sameObject_inode_reuse_alias
+  assumptions:
+  - entry-identity-combines-kind-device-inode-and-owner
+  normalizedSignatureHash: sha256:bb1075a16d24b07bc95fbf901970b5e13be0a92cc4c66647518e1ef12b1c65f6
+  normalizedBodyHash: sha256:51e950f0875bba451b82e74bcc86b134105ec5d9eb6eb45935e87c40d9a70418
+  referencedSymbolsHash: sha256:0234db93fff71408faa759a4aa796219e84e36a657d29c0362714ed81ec4b77a
+  disposition: mapped
+- symbol: Longe.LocalStorage.PathSecurity.Require
+  pathHint: src/Longe.LocalStorage/OwnerOnlyPath.cs
+  role: guard
+  claims:
+  - foreign_owner_fails
+  - euid_owner_ok
+  assumptions:
+  - missing-reparse-unexpected-kind-and-wrong-owner-fail-closed
+  normalizedSignatureHash: sha256:b13d39ef86c53dbe34ed8cad676f4f458ba5ad5b18a0a27aeabad2e972aa824d
+  normalizedBodyHash: sha256:99882eadfbf6734440fdbbe29451296db3aae32343ca6eb70490467ad1d368b9
+  referencedSymbolsHash: sha256:4024c8458d7af779a9a44c5fcd8f140a829f7e0648f886fc8a6fff2f9bc26502
+  disposition: mapped
+- symbol: Longe.LocalStorage.PathSecurity.RequireKind
+  pathHint: src/Longe.LocalStorage/OwnerOnlyPath.cs
+  role: guard
+  claims:
+  - foreign_owner_fails
+  assumptions:
+  - rejects-reparse-point-and-kind-mismatch
+  normalizedSignatureHash: sha256:7f8e13a3c520e61acb2ca6bcdd6fe79ef90a5cca5daf1f4a44d766d215c6fb6d
+  normalizedBodyHash: sha256:34b55f8e4deda8e49d9bfbbf477077d934731e71d2f26a8991ea5ec5033086f7
+  referencedSymbolsHash: sha256:58f475325fc1eeec5f2c78e196fd803648f7023123c78e6860437ed2cc051b6a
+  disposition: mapped
+- symbol: Longe.LocalStorage.PathSecurity.IsPrivate
+  pathHint: src/Longe.LocalStorage/OwnerOnlyPath.cs
+  role: guard
+  claims:
+  - euid_owner_ok
+  - posix_sealed_entry_is_not_private
+  - posix_sealed_entry_is_private_readonly
+  - old_fixture_assumption_generic_open_widens_everywhere
+  - explicit_tamper_is_detected_on_both_platforms
+  - repair_reseals_after_explicit_tamper_on_both_platforms
+  - generic_open_keeps_widened_state
+  assumptions:
+  - directory-0700-and-regular-file-0600-owner-only-predicate
+  - windows-sealed-dacl-is-already-owner-only-private
+  - tighten-branch-runs-only-when-not-private
+  normalizedSignatureHash: sha256:8679f9fdc00632159b7396a1befbf0e2844e07f4d79439870bf5e2f4d44b16f9
+  normalizedBodyHash: sha256:6ef59874a5d5856527e1545dda694ac4c4fc4607dea0128c3e34c8829a3f4f96
+  referencedSymbolsHash: sha256:d9b933927158d340c2b6346bb26a272d2e0770c7641785a380cab96d681220f5
+  disposition: mapped
+- symbol: Longe.LocalStorage.PathSecurity.RequireOwnerControlledDirectoryChain(string, HashSet<string>)
+  pathHint: src/Longe.LocalStorage/OwnerOnlyPath.cs
+  role: guard
+  claims:
+  - foreign_owner_fails
+  - euid_owner_ok
+  - umaskResult_0700_no_shared_write
+  - umaskResult_0700_stableDirAuthority_ok
+  - issue963_pre_fix_default_mkdir_under_umask_0002_rejected
+  - issue963_post_fix_explicit_0700_under_umask_0002_ok
+  - issue997_pre_fix_nested_product_dir_under_umask_0002_rejected
+  - issue997_post_fix_nested_product_dir_ensure_0700_ok
+  assumptions:
+  - ancestor-chain-allows-only-root-owned-symlinks-and-detects-loops
+  normalizedSignatureHash: sha256:d312270dc2fbb2012220060995541930adce72014b7088835a1bc7c1c4968cb9
+  normalizedBodyHash: sha256:d08dd7a41cb70ec409232018562ea235da47ffad3275c7e0f2d9180f6bcd9526
+  referencedSymbolsHash: sha256:0234db93fff71408faa759a4aa796219e84e36a657d29c0362714ed81ec4b77a
+  disposition: mapped
+- symbol: OwnerOnlyTempDirectory.Create
+  pathHint: tests/TestSupport/OwnerOnlyTempDirectory.cs
+  role: evidence
+  claims:
+  - umaskResult_0700_no_shared_write
+  - umaskResult_0700_stableDirAuthority_ok
+  - issue963_pre_fix_default_mkdir_under_umask_0002_rejected
+  - issue963_post_fix_explicit_0700_under_umask_0002_ok
+  - issue997_pre_fix_nested_product_dir_under_umask_0002_rejected
+  - issue997_post_fix_nested_product_dir_ensure_0700_ok
+  assumptions:
+  - shared-test-helper-delegates-to-owner-only-path-ensure-directory
+  normalizedSignatureHash: sha256:b11ab1eef1547b7043f0935b068c280b66c8ca9fe91da5ba19192bd00c47a687
+  normalizedBodyHash: sha256:c3b0b3804c4ba9f30aa13569d8cb8995ab66ff17f525976701800f4781495116
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: OwnerOnlyTestDirectory.Ensure
+  pathHint: tests/TestSupport/OwnerOnlyTempDirectory.cs
+  role: evidence
+  claims:
+  - umaskResult_0700_no_shared_write
+  - umaskResult_0700_stableDirAuthority_ok
+  - issue963_pre_fix_default_mkdir_under_umask_0002_rejected
+  - issue963_post_fix_explicit_0700_under_umask_0002_ok
+  - issue997_pre_fix_nested_product_dir_under_umask_0002_rejected
+  - issue997_post_fix_nested_product_dir_ensure_0700_ok
+  assumptions:
+  - shared-test-helper-delegates-to-owner-only-path-ensure-directory
+  normalizedSignatureHash: sha256:c98ed8da64fd90f29bacafb27ba3466f48ba93f946e238087db37074ec67881b
+  normalizedBodyHash: sha256:371b8313b561ab94b70bf1543b76e7620204e31af82fe1b33852fa89d53b0b0b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

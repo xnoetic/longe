@@ -1,0 +1,73 @@
+<Project>
+
+  <PropertyGroup Condition="'$(IsTestProject)' != 'true'">
+    <GenerateDocumentationFile Condition="'$(GenerateDocumentationFile)' == ''">true</GenerateDocumentationFile>
+    <DocumentationFile Condition="'$(GenerateDocumentationFile)' == 'true' and '$(DocumentationFile)' == ''">$(IntermediateOutputPath)$(AssemblyName).xml</DocumentationFile>
+    <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
+  </PropertyGroup>
+
+  <!--
+    旧工程按旧仓目录写相对引用。Cordis、Cordis.Loader、LocalStorage 与 PluginArtifacts 已随 M1 迁入
+    runtime/cordis 并单独验证，这里只把指向不存在路径的这四个引用改指过去，工程文件保持原样。
+    其余引用找不到就报错，不让缺失的旧工程只留一条 MSB9008 警告后被静默跳过。
+    在还原和解析引用之前改写；目标内才能按条目元数据判断。
+  -->
+  <Target Name="LongeRedirectCordisReferences"
+          BeforeTargets="_GenerateRestoreProjectPathWalk;_GenerateRestoreProjectReferencePaths;_GetProjectReferenceTargetFrameworkProperties;AssignProjectConfiguration;ResolveProjectReferences;CollectPackageReferences">
+    <ItemGroup>
+      <_LongeCordisRedirect Include="@(ProjectReference)"
+                            Condition="!Exists('%(FullPath)') and ('%(Filename)' == 'Cordis' or '%(Filename)' == 'Cordis.Loader' or '%(Filename)' == 'Longe.LocalStorage' or '%(Filename)' == 'Longe.PluginArtifacts')" />
+      <ProjectReference Remove="@(_LongeCordisRedirect)" />
+      <ProjectReference Include="@(_LongeCordisRedirect->'$(LongeCordisRoot)src/%(Filename)/%(Filename)%(Extension)')" />
+      <_LongeUnresolvedReference Include="@(ProjectReference)" Condition="!Exists('%(FullPath)')" />
+    </ItemGroup>
+    <Error Condition="'@(_LongeUnresolvedReference)' != ''"
+           Text="$(MSBuildProjectFile): unresolved ProjectReference @(_LongeUnresolvedReference)" />
+  </Target>
+
+  <!-- 所有测试程序集共享的进程环境隔离（不读开发者真实的 ~/.agents/AGENTS.md）。 -->
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <Compile Include="$(LongeCordisRoot)tests/TestSupport/TestEnvironmentIsolation.cs"
+             Link="TestSupport/TestEnvironmentIsolation.cs" />
+    <Compile Include="$(LongeCordisRoot)tests/TestSupport/TestBuildConfiguration.cs"
+             Link="TestSupport/TestBuildConfiguration.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseOwnerOnlyTempDirectory)' == 'true'">
+    <Compile Include="$(LongeCordisRoot)tests/TestSupport/OwnerOnlyTempDirectory.cs"
+             Link="OwnerOnlyTempDirectory.cs" />
+    <ProjectReference Include="$(LongeCordisRoot)src/Longe.LocalStorage/Longe.LocalStorage.csproj" />
+  </ItemGroup>
+
+  <!-- #1081/#1083：唯一的有界等待原语 EventuallyAsync / SignalAsync（替代逐文件复制的轮询 helper）。 -->
+  <ItemGroup Condition="'$(UseEventually)' == 'true'">
+    <Compile Include="$(LongeCordisRoot)tests/TestSupport/Eventually.cs"
+             Link="TestSupport/Eventually.cs" />
+    <Using Include="Longe.TestSupport.Eventually" Static="true" />
+  </ItemGroup>
+
+  <!-- #1081：port-0 直绑 Kestrel 测试宿主（取代预留端口 TOCTOU）；使用方须引用 Microsoft.AspNetCore.App。 -->
+  <ItemGroup Condition="'$(UseEphemeralKestrel)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/EphemeralKestrel.cs"
+             Link="TestSupport/EphemeralKestrel.cs" />
+    <Using Include="Longe.TestSupport" />
+  </ItemGroup>
+
+  <!-- 把 SDK 已求值的发行包身份写入产物；Loader 不从 AssemblyVersion 推断。 -->
+  <Target Name="EmitCordisPackageIdentity" BeforeTargets="GetAssemblyAttributes"
+          Condition="'$(GenerateAssemblyInfo)' == 'true'">
+    <Error Condition="'$(PackageId)' == '' or '$(PackageVersion)' == ''"
+           Text="PackageId and PackageVersion are required for plugin provenance." />
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>Cordis.PackageId</_Parameter1>
+        <_Parameter2>$(PackageId)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>Cordis.PackageVersion</_Parameter1>
+        <_Parameter2>$(PackageVersion)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+
+</Project>

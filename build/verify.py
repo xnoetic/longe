@@ -469,6 +469,35 @@ def dsh_harness():
     return result
 
 
+def legacy_reuse():
+    # D-10, D-33. Batches moved from longe-legacy with their original tests. Not wired into the product.
+    run(["bash","build/verify-reuse.sh"], timeout=3600)
+    evidence = json.loads(output("reuse.json").read_bytes())
+    check_context(evidence, CONTEXT)
+    isolation = evidence.get("hostIsolation") or {}
+    if evidence["pass"] is not True or evidence["wired"] is not False or not evidence["batches"]:
+        raise ValueError("Incomplete legacy reuse evidence")
+    if isolation.get("pass") is not True or isolation.get("references") or not isolation.get("hostProjects"):
+        raise ValueError("A host project reaches runtime/reuse")
+    return {"sources": evidence["sources"], "passed": evidence["passed"],
+            "hostIsolation": {key: isolation[key] for key in ("hostProjects", "filesVisited", "references")},
+            "batches": {name: {project: row["passed"] for project, row in batch["tests"].items()}
+                        for name, batch in evidence["batches"].items()}}
+
+
+def reuse_models():
+    # D-10. Legacy Lean models reused with their code, checked on the legacy pin. Not wired into the product.
+    run(["bash","build/reuse-model.sh"])
+    evidence = json.loads(output("reuse-lean.json").read_bytes())
+    check_context(evidence, CONTEXT)
+    manifest = json.loads((ROOT / "runtime/reuse/upstream.json").read_bytes())["lean"]["modules"]
+    if (evidence["compiled"] is not True or evidence["standardAxiomsOnly"] is not True
+            or evidence["wired"] is not False or evidence["modules"] != len(manifest)
+            or evidence["namedTheorems"] != sum(row["theorems"] for row in manifest.values())):
+        raise ValueError("Incomplete reused model audit")
+    return {key: evidence[key] for key in ("compiler", "modules", "namedTheorems", "batches", "anchors")}
+
+
 def cordis_models():
     run(["bash","build/cordis-model.sh"])
     evidence = json.loads(output("cordis-lean.json").read_bytes())
@@ -503,6 +532,8 @@ step("workspace",workspace)
 step("cordis-runtime",cordis)
 step("dsh-output-retention",dsh_harness)
 step("cordis-lean",cordis_models)
+step("legacy-reuse",legacy_reuse)
+step("reuse-lean",reuse_models)
 step("m2-evidence", frozen_evidence, requires="browser")
 
 unchanged = local_context() == CONTEXT
@@ -511,7 +542,7 @@ if not unchanged:
 result = {
     "pass": unchanged and all(s["ok"] for s in steps.values()),
     **CONTEXT,
-    "scope": "M1 Host, M2 Workbench and M3 semantic design entry offline development checks",
+    "scope": "M1 Host, M2 Workbench and M3 semantic design entry offline development checks, plus unwired legacy reuse batches",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence"],
     "steps": steps,

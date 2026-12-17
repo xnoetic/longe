@@ -1291,7 +1291,7 @@ test('S-9 S-17 / keep the reading position, cancel a long stream and send the re
   await select(page,seed.scenarios[0],false)
   await checkGeometry(page,702,587)
   const logSize=()=>{
-    const dir=join(temp,'home','applications')
+    const dir=join(temp,'home')
     return readdirSync(dir,{recursive:true}).filter(n=>n.endsWith('.events'))
       .reduce((n,p)=>n+statSync(join(dir,p)).size,0)
   }
@@ -4289,7 +4289,7 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   assert.equal(await page.locator('#usageExhaustedBadge').isVisible(),false)
   assert.equal(await page.locator('#usageAlertBadge').isVisible(),false)
 
-  // D-59. Full-screen Settings unifies 外观与布局, 模型提供方, 用量与额度, 终端, 快捷键, 应用管理, 帮助 & 运行状态与关于.
+  // D-67. Full-screen Settings unifies 外观与布局, 模型提供方, 用量与额度, 终端, 快捷键, 应用管理, 帮助 & 运行状态与关于.
   await page.locator('#arrange').click()
   await page.locator('#settingsPage').waitFor()
   assert.equal(await page.locator('#settingsTab-appearance').getAttribute('aria-selected'),'true')
@@ -4557,7 +4557,7 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   void desk
 })
 
-test('D-59 / Cindy-style full-screen Settings: search, new preferences, send shortcut, apps entry, terminal & about',
+test('D-67 / Cindy-style full-screen Settings: search, new preferences, send shortcut, apps entry, terminal & about',
   {skip:!chrome,timeout:120000},async t=>{
   const {launch,down,errors,outside}=await entry(t)
   const page=await launch()
@@ -4671,7 +4671,7 @@ test('D-59 / Cindy-style full-screen Settings: search, new preferences, send sho
   await page.keyboard.type('第二行')
   assert.equal(await input.inputValue(),'设置验证草稿\n第二行')
 
-  // Restart Host and verify D-59 preferences survived across loopback port change!
+  // Restart Host and verify D-67 preferences survived across loopback port change!
   await page.close()
   down()
   const fresh=await launch()

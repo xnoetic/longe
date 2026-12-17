@@ -15,8 +15,8 @@ public sealed class DeskError(string code) : Exception(code)
 // These fields are supplied by the composition root, never by an application or a model.
 public sealed record DeskBinding(string Identity, string Store, long Generation, string PackageHash,
     string[] Services, string EditorVersion, Func<Action,CancellationToken,Task> AtBoundary,
-    string? EffectStore=null, ProviderStore? Providers=null);
-// R-8, D-41. Only the Host names this place, and only for the workbench bundled with it. Earlier lists
+    string? EffectStore=null, ProviderStore? Providers=null, IReadOnlyList<string>? Owners=null);
+// R-8, D-41, D-59. Only the Host names this place, and only for the workbench bundled with it. Earlier lists
 // the partitions the same bundled workbench used under older development signatures.
 public sealed record ProviderStore(string Folder, IReadOnlyList<EarlierStore> Earlier);
 public sealed record EarlierStore(string Identity, string Store);

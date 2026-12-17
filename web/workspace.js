@@ -1,4 +1,4 @@
-// A-34/35, D-59. Layout owns geometry only. It never opens an app or reads an application frame.
+// A-34/35, D-67. Layout owns geometry only. It never opens an app or reads an application frame.
 const byId = id => document.getElementById(id)
 const storageKey = 'longe:layout:1'
 const defaults = Object.freeze({nav:'left',side:'right',navWidth:null,sideWidth:360,
