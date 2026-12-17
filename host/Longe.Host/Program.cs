@@ -12,31 +12,40 @@ try
     using var lease = DevelopmentProfile.Acquire(home);
     var port = DevelopmentProfile.Port(home);
     var access = new LocalAccess(home, TimeProvider.System);
+    await using var health = new StorageHealth(home);
     await using var runtime = new HostRuntime();
     await runtime.StartAsync();
-    await using var center = new ApplicationCenter(home,runtime,new BuiltinServices(home));
+    await using var center = new ApplicationCenter(home,runtime,new BuiltinServices(home,health),health);
     await center.StartAsync();
     await using var terminals = new TerminalHub([Environment.ProcessPath!,
         ..Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet" ? new[]{typeof(LocalServer).Assembly.Location} : []]);
-    await using var app = LocalServer.Create(access,port);
-    TerminalRoutes.Map(app,access,center,terminals,home);
+    await using var app = LocalServer.Create(access,port,health);
+    TerminalRoutes.Map(app,access,center,terminals,home,health);
     UsageRoutes.Map(app,center);
 
     // R-6/R-9. Startup only reconciles already accepted installations. GET cannot install.
     app.MapGet("/api/state", () => Results.Json(center.State()));
+    // S-26, S-27, R-28. Reading never probes or writes. Only the user's own click checks again.
+    app.MapGet("/api/storage", () => Results.Json(health.Snapshot));
+    app.MapPost("/api/storage/recheck", async (HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        if (!(await health.RecheckAsync()).AdmissionPaused) await center.ResumeAsync();
+        return Results.Json(health.Snapshot);
+    });
     var settings=new ShellSettings(home);
     app.MapGet("/api/preferences", () => Results.Json(settings.Read()));
     app.MapPost("/api/preferences", (ShellPreferencesPatch input,HttpRequest request) =>
     {
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
-        return Results.Json(settings.Apply(input));
+        return Results.Json(health.Save(()=>settings.Apply(input)));
     });
     var rail=new RailSettings(home);
     app.MapGet("/api/rail", () => Results.Json(rail.Read()));
     app.MapPost("/api/rail", (RailView input,HttpRequest request) =>
     {
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
-        return Results.Json(rail.Save(input));
+        return Results.Json(health.Save(()=>rail.Save(input)));
     });
     app.MapGet("/api/catalogue", () => Results.Json(center.Catalogue()));
     app.MapGet("/api/history/{key}", async (string key) =>

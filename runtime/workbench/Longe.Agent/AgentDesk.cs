@@ -87,7 +87,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
         IReadOnlyList<string> owners=app.Owners is null ? new[]{app.Identity} :
             [..app.Owners.Append(app.Identity).Distinct(StringComparer.Ordinal)];
-        log=journal ?? new Journal(app.Store,app.Identity,time,owners);
+        log=journal ?? new Journal(app.Store,app.Identity,time,owners,app.Storage);
         documents=effects ?? new DocumentService(app.EffectStore ?? Path.Combine(app.Store,"effects"),app.Identity,time);
         artifacts=new ArtifactStore(Path.Combine(app.Store,"artifacts"),app.Identity,owners);
         inlineToolOutputBytes=inlineToolBytes;
@@ -110,6 +110,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             if (closed) throw new DeskError("DENIED");
             try
             {
+                if (StorageRules.Begins(operation,input)) binding.Space.RequireChange();
                 object result=(trusted,operation) switch
                 {
                     (false,"list")=>ListSessions(),
@@ -160,7 +161,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
             }
             catch (ModelError e) { throw new DeskError(e.Code); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
-                ArgumentException or NotSupportedException) { throw new DeskError("STORAGE"); }
+                ArgumentException or NotSupportedException)
+            {
+                // A journal record that landed before the disk filled up is marked by its writer. Its result
+                // is unconfirmed, not refused, so the page looks it up instead of sending it again.
+                throw new DeskError(binding.Space.Report(ex,"sessions") && !Journal.Landed(ex) ? StorageRules.Code : "STORAGE");
+            }
         }
     }
 
@@ -476,9 +482,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
             case Admission.Stale: throw new DeskError("STALE");
             case Admission.Busy: throw new DeskError("BUSY");
             case Admission.Seal:
+                binding.Space.RequireChange();
                 log.Append(s,new Note("voided",Request:input.Request,Fingerprint:fingerprint,DraftVersion:s.DraftVersion));
                 return Lookup(new(s.Id,input.Request));
         }
+        // Host R-27. Only a request that would start now is refused. A replay was answered above.
+        binding.Space.RequireRequest();
         var model=Resolve(s) ?? throw new DeskError("MODEL");
         var editor=ReadEditor();
         if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
@@ -556,6 +565,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
             if (closed || usage==null) throw new DeskError("DENIED");
             service=usage;
         }
+        if (input.ValueKind==JsonValueKind.Object && input.TryGetProperty("operation",out var action) &&
+            action.ValueKind==JsonValueKind.String && action.GetString() is "save" or "remove" or "link" or "unlink")
+            binding.Space.RequireChange();
         try
         {
             var result=await service.DispatchAsync(input,token).ConfigureAwait(false);
@@ -564,6 +576,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         // The workbench stopped while the query ran. A caller that went away itself is not told anything.
         catch (Exception e) when (e is ObjectDisposedException ||
             e is OperationCanceledException && !token.IsCancellationRequested) { throw new DeskError("DENIED"); }
+        catch (IOException e) when (binding.Space.Report(e,"settings")) { throw new DeskError(StorageRules.Code); }
     }
 
     public async ValueTask DisposeAsync()

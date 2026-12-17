@@ -209,7 +209,13 @@ def formal():
     liupei_replays = [r.attrib["testName"] for r in cases if "LiupeiFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(liupei_cases) != 460 or len(liupei_replays) != len(liupei_cases) or len(set(liupei_replays)) != len(liupei_cases):
         raise ValueError("Incomplete or duplicate liupei replay")
-    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)), "hostVectors":count,
+    storage = (ROOT / "formal/vectors/storage-vectors.json").read_bytes()
+    storage_inputs = json.loads(storage)["vectors"]
+    storage_runs = [r.attrib["testName"] for r in cases if "StorageFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(storage_inputs) != 457 or len(storage_runs) != len(storage_inputs) or len(set(storage_runs)) != len(storage_inputs):
+        raise ValueError("Incomplete or duplicate storage replay")
+    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases) + len(storage_inputs)), "hostVectors":count,
+            "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
             "workbenchDenials":sum(v["expected"] == "denied" for v in inputs),
@@ -349,7 +355,7 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",32), ("connection.test.mjs",3)):
+    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",33), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
     for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):
@@ -409,7 +415,7 @@ def browser():
     if (any(evidence.get(k) != val for k,val in require.items())
             or any(evidence["recovery"].get(k) != val for k,val in rescue.items())
             or any(evidence["consumer"].get(k) != val for k,val in consumer.items())
-            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 42):
+            or len(list(ET.parse(output("browser.xml")).iter("testcase"))) < 43):
         raise ValueError("Incomplete user-entry evidence")
     print("Entry evidence:",json.dumps(evidence,ensure_ascii=False),flush=True)
     return evidence

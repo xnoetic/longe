@@ -168,6 +168,8 @@ public sealed partial class AgentDesk
             for (var round=1;round<=rounds && left-->0;round++)
             {
                 var (turn,reply)=await GenerateAsync(job,round).ConfigureAwait(false);
+                // Host R-27. The reply is settled. Tools, questions and proposals would begin new work.
+                if (reply.Calls.Length>0) binding.Space.RequireChange();
                 if (reply.Calls.Any(c=>ProjectTools.Known(c.Name)))
                 {
                     // Verify admitted only tools of this turn. A question or a proposal never has company.
@@ -297,12 +299,16 @@ public sealed partial class AgentDesk
                     }
                     // GenerateAsync has already written the end record of the last attempt.
                     if (s.Phase==JobState.Stopping) return; // The last callback still owns the turn.
+                    var full=binding.Space.Report(err,"sessions");
                     var code=err switch
                     {
+                        _ when full=>StorageRules.Code,
                         ModelError e=>e.Code, DeskError e=>e.Code,
                         TimeoutException=>"EXPIRED", _=>"INTERRUPTED"
                     };
-                    if (s.Phase==JobState.Accepted) Move(job,JobSignal.Interrupt,"interrupt",code:code);
+                    // Host R-27. Paused storage is not a failure of the task. It waits for the user to check it.
+                    if (code==StorageRules.Code) Move(job,JobSignal.Interrupt,"interrupt","本机存储已暂停保护，这次执行没有继续。",code,s.RecoveredDocument());
+                    else if (s.Phase==JobState.Accepted) Move(job,JobSignal.Interrupt,"interrupt",code:code);
                     else Move(job,JobSignal.Fail,"failed","执行中断。",code,s.RecoveredDocument());
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { s.Broken=true; }
@@ -452,7 +458,7 @@ public sealed partial class AgentDesk
                 Check(job);
                 var probe=job.NextTurn();
                 if (!Fits(job,probe) && job.Project!=null) probe=Shorten(job,probe);
-                needsCheckpoint=!Fits(job,probe);
+                needsCheckpoint=!Fits(job,probe) && binding.Space.AllowsChange;
             }
             if (needsCheckpoint)
                 await TryCheckpointTurnAsync(job,step,token).ConfigureAwait(false);
@@ -487,6 +493,7 @@ public sealed partial class AgentDesk
                     lock (sync)
                     {
                         Check(job);
+                        binding.Space.RequireRequest();
                         if ((job.Model as GroupTask)?.TakeNotice() is { } handover)
                         {
                             // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
@@ -550,10 +557,12 @@ public sealed partial class AgentDesk
                     Check(job,false);
                     var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
                     // D-35. A group moves to its next source at once, only before any output is emitted, within the same attempt budget.
-                    var moved=attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
+                    // Host R-27, D-75. No retry that nobody asked for while space is severe or paused.
+                    var automatic=binding.Space.AllowsAutomatic;
+                    var moved=automatic && attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
                         job.Model is GroupTask g && turn!=null && g.Advance(err,turn);
                     delay=moved ? TimeSpan.Zero : Contracts.Backoff(err,attempt,
-                        job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
+                        automatic && job.Model.AllowRetry && attempt<=job.Model.MaxRetries,Random.Shared.NextDouble());
                     log.Append(job.Session,new Note("attemptFailed",visible,job.Id,
                         Code:err.Code,Step:step,Usage:reply?.Usage ?? err.Usage,Timing:Measured(),
                         Generation:binding.Generation));
@@ -580,6 +589,7 @@ public sealed partial class AgentDesk
                 }
             }
             await Task.Delay(delay!.Value,time,token).ConfigureAwait(false);
+            if (!binding.Space.AllowsAutomatic) throw binding.Space.AllowsRequest ? failure! : new DeskError(StorageRules.Code);
         }
     }
 

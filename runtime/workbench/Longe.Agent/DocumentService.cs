@@ -223,6 +223,7 @@ internal sealed class DocumentService(string store,string identity,TimeProvider 
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            var full=app.Space.Report(ex,"publication");
             if (session.Broken) throw;
             if (fact.State==OperationState.Published) return fact;
             if (fact.State==OperationState.Issuing)
@@ -238,7 +239,7 @@ internal sealed class DocumentService(string store,string identity,TimeProvider 
             else Move(OperationCommand.Revoke,fact.State==OperationState.Prepared ? "notExecuted" : "expired");
             if (reserved) Release(fact);
             if (ex is DeskError) throw;
-            throw new DeskError("CHANGED");
+            throw new DeskError(full ? "STORAGE_PAUSED" : "CHANGED");
         }
     }
 }

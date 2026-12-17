@@ -27,7 +27,8 @@ public sealed record AppCall(string Key, long Generation, string Token, string O
 
 // S-1..S-9. One process lease, independent application journals. The directory is a projection,
 // not a second database. A slow trial or unreadable slot must not block any other identity.
-public sealed partial class ApplicationCenter(string home, HostRuntime runtime, IApplicationServices? extensions = null) : IAsyncDisposable
+public sealed partial class ApplicationCenter(string home, HostRuntime runtime, IApplicationServices? extensions = null,
+    StorageHealth? storage = null) : IAsyncDisposable
 {
     private sealed class Slot(AppLabel label, HostService service)
     {
@@ -47,6 +48,9 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     private readonly Dictionary<(string Key,string RequestId),Receipt> voidedInstalls = new();
     private readonly ViewRegistry views = new();
     private readonly string directory = Path.Combine(home,"applications");
+    // Filled by startup. Afterwards only ResumeAsync changes it, one call at a time.
+    private readonly SemaphoreSlim resuming = new(1,1);
+    private readonly HashSet<string> waiting = new(StringComparer.Ordinal);
     private bool legacy;
     private bool unavailable;
     private bool damaged;
@@ -86,7 +90,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             throw new HostError("READ_ONLY");
         var source = VerifiedPackage.Local(label.Identity,trust) with
             { Publisher=bundle?.Publisher ?? VerifiedPackage.LocalPublisher };
-        var slot = new Slot(label,new HostService(Path.Combine(directory,key),source,runtime));
+        var slot = new Slot(label,new HostService(Path.Combine(directory,key),source,runtime,storage));
         if (!slots.TryAdd(key,slot)) throw new HostError("CONFLICT");
         return slot;
     }
@@ -126,7 +130,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 var slot=Load(key,label);
                 if (!unavailable)
                 {
-                    await slot.Service.StartAsync();
+                    if (!await slot.Service.StartAsync()) waiting.Add(key);
                     await SynchronizeAsync(key,slot);
                 }
             }
@@ -135,6 +139,34 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 damaged = true;
             }
         }
+    }
+
+    // R-28. Finish only the startup records that were held back while storage was paused. Each one closes
+    // an interrupted operation or marks a damaged package. No request is sent or repeated.
+    public async Task ResumeAsync()
+    {
+        await resuming.WaitAsync();
+        try
+        {
+            foreach (var key in waiting.ToArray())
+            {
+                try
+                {
+                    var slot = Resolve(key);
+                    await slot.Gate.WaitAsync();
+                    try
+                    {
+                        if (!await slot.Service.StartAsync()) continue;
+                        waiting.Remove(key);
+                        await SynchronizeAsync(key,slot);
+                    }
+                    finally { slot.Gate.Release(); }
+                }
+                // One unreadable application must not hold back the others. It stays in the list.
+                catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException) { }
+            }
+        }
+        finally { resuming.Release(); }
     }
 
     public Draft PreviousContent()
@@ -265,7 +297,9 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             var path = Path.Combine(directory,input.Key);
             if (Directory.Exists(path) || new DirectoryInfo(path).LinkTarget != null)
                 throw new HostError("READ_ONLY");
-            DevelopmentProfile.InitializeApp(path,label);
+            storage?.Require(StorageWork.Change);
+            try { DevelopmentProfile.InitializeApp(path,label); }
+            catch (Exception error) when (storage?.Report(error,"applications") == true) { throw; }
             return (Load(input.Key,label),null);
         }
     }

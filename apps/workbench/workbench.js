@@ -24,6 +24,7 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   BUDGET:'已达到本次限额。',RATE_LIMIT:'服务限制了本次调用。',USAGE_LIMIT:'套餐可用额度不足。',
   CHECK_ACCOUNT:'请先在「模型提供方 → OpenCode Go 计量验收」里检查并批准这项任务。',NO_SESSION:'会话不存在。',READ_ONLY:'历史只读，无法保存新内容。',
   RESULT_UNKNOWN:'写入结果待核对。请按原操作号查看，切勿重新写入。',EXPIRED:'本次决定已过期，文件未写入。',
+  STORAGE_PAUSED:'本机存储空间不足，已暂停新的写入。这次操作没有执行，输入仍保留在这里。',
   STORAGE:'无法确认本机保存结果，已保留输入。',STALE:'会话或授权已更新，请核对后再试。',CONFLICT:'请求号与原内容不一致。',
   ATTACHMENT:'附件内容已损坏或丢失，请移除后重新添加。',ATTACHMENT_TYPE:'只支持 PNG、JPEG、WebP、GIF 图片和 UTF-8 文本文件。',
   ERASED:'附件内容已由用户删除。',
@@ -59,6 +60,11 @@ function node(name,text,cls){
 const call=(operation,value)=>Longe.service(operation,value)
 let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
 let pending,presenting,applying=false,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
+// Host S-26, S-27. The Host sends its one snapshot. This page only shows it and never measures anything.
+// Typed text stays here while saving is paused. It is saved after recovery and never sent by itself.
+let space=null,spaceDismissed=null,checkingSpace=false
+const unsaved=new Map()
+const spacePaused=()=>!!space?.paused
 let showTutorial=Longe.showTutorial,creating,listed,watching
 let sendShortcut=Longe.sendShortcut==='mod-enter'?'mod-enter':'enter'
 if(Longe.chatWidth==='wide')document.documentElement.dataset.chatWidth='wide'
@@ -92,6 +98,64 @@ reading.addEventListener('scroll',()=>{
   pinned=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
   $('latest').hidden=pinned
 },{passive:true})
+function renderSpace(){
+  const shown=!!space&&['notice','severe','paused'].includes(space.status)&&spaceDismissed!==space.status
+  const focused=!shown&&$('storageNotice').contains(document.activeElement)
+  $('storageNotice').hidden=!shown
+  if(focused)input.focus({preventScroll:true})
+  if(!shown)return
+  $('storageNotice').dataset.status=space.status
+  if($('storageText').textContent!==space.text)$('storageText').textContent=space.text
+  // Disabling it for real while it checks would drop the keyboard focus.
+  $('storageCheck').disabled=aborted
+  $('storageCheck').ariaDisabled=checkingSpace?'true':null
+  $('storageCheck').textContent=checkingSpace?'正在检查…':'重新检查'
+  $('storageDetails').hidden=!space.details
+  // A warning about the future may be put away. A refusal that is happening now may not.
+  $('storageHide').hidden=space.status!=='notice'
+}
+async function applySpace(next){
+  if(!next||aborted)return
+  const resumed=spacePaused()&&!next.paused
+  if(space?.status!==next.status)spaceDismissed=null
+  space=next
+  renderSpace();actions()
+  if(!resumed)return
+  toast('存储已恢复，可以继续新工作',null,null,4200)
+  for(const [target,kept] of [...unsaved]){
+    if(!target||target===session)continue
+    try{await call('draft',{session:target,version:kept.version,text:kept.text});unsaved.delete(target)}
+    catch{/* Another window changed that draft. The text comes back when its conversation opens. */}
+  }
+  await flush()
+}
+// The Host refused first. Its full snapshot follows in a moment.
+function spaceRefused(){
+  space={details:false,...space,status:'paused',paused:true,text:causes.STORAGE_PAUSED}
+  renderSpace();actions()
+}
+async function checkSpace(){
+  if(checkingSpace)return
+  checkingSpace=true
+  renderSpace()
+  try{
+    const next=await Longe.storage('recheck')
+    if(next.paused)next.text='检查没有通过，仍保持暂停。'+next.text
+    checkingSpace=false
+    await applySpace(next)
+  }finally{checkingSpace=false;renderSpace()}
+}
+function restoreUnsaved(){
+  const kept=unsaved.get(session||'')
+  if(!kept)return
+  unsaved.delete(session||'')
+  input.value=kept.text
+  version=kept.version
+  dirty=true
+  edits++
+  resize();actions()
+  if(!spacePaused())guard(flush)()
+}
 function actions(){
   renderAttachments();renderErased()
   // Starting a conversation ends by closing what was opened meanwhile, so nothing may open.
@@ -106,13 +170,13 @@ function actions(){
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
   $('stop').disabled=state.phase==='stopping'||aborted||opening
-  $('send').disabled=locked||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly
-  $('model').disabled=locked||state.readOnly||state.busy||!!pending
+  $('send').disabled=locked||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly
+  $('model').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
   $('confirm').disabled=locked||!!pending
   $('agent').disabled=locked||state.readOnly||state.busy||!!pending
-  $('permissions').disabled=locked||state.readOnly||!!pending
-  $('add').disabled=$('chooseProject').disabled=locked||state.readOnly||!!pending
+  $('permissions').disabled=locked||spacePaused()||state.readOnly||!!pending
+  $('add').disabled=$('chooseProject').disabled=locked||spacePaused()||state.readOnly||!!pending
   $('contextRing').disabled=locked||!!pending
   $('draft').textContent=state.readOnly?'只读':conflict?'草稿有冲突':dirty?'草稿待保存':input.value||draftFiles().length?'草稿已保存':''
 }
@@ -277,7 +341,7 @@ async function fresh(initial){await refreshing;await sync(initial)}
 async function flush(){
   clearTimeout(saveTimer)
   if(saving)await saving
-  if(!dirty||conflict||pending||aborted)return
+  if(!dirty||conflict||pending||aborted||spacePaused())return
   await ensureSession()
   if(saving)return saving
   const before=edits,copy=input.value
@@ -286,7 +350,10 @@ async function flush(){
     if(edits===before)dirty=false
     actions()
     guard(list)()
-  }).catch(e=>{if(!draftConflict(e))throw e}).finally(()=>{saving=null})
+  }).catch(e=>{
+    if(e.message==='STORAGE_PAUSED')spaceRefused()
+    else if(!draftConflict(e))throw e
+  }).finally(()=>{saving=null})
   await saving
 }
 function draftConflict(e){
@@ -357,7 +424,7 @@ async function settled(result){
   await leaveHiddenTutorial()
 }
 async function send(){
-  if(sending||presenting||pending||conflict||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||aborted||composing)return
+  if(sending||presenting||pending||conflict||spacePaused()||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||aborted||composing)return
   // A new conversation starts on the saved default, so it has to exist before asking for a model.
   if(!session)await ensureSession()
   if(!state.model||state.external&&!state.authorized){
@@ -386,6 +453,7 @@ async function send(){
       try{ if(!await call('pending',{session}))pending=null }catch{}
     }
     if(pending)unsure()
+    else if(e?.message==='STORAGE_PAUSED')spaceRefused()
     else if(e?.message==='STALE'&&skill){
       await loadSkills()
       alertBox(skill?msg(e):'技能目录已更新，请重新选择技能。草稿已保留。')
@@ -441,7 +509,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
   actions()
   try{
     await flush()
-    if(dirty||conflict||pending){
+    if(dirty&&!spacePaused()||conflict||pending){
       if(pending)unsure()
       return
     }
@@ -456,6 +524,11 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
       if(preview.tutorial&&!showTutorial)return
     }
     clearTimeout(timer)
+    // Reading other conversations stays possible. The unsaved text waits under its own conversation.
+    if(dirty){
+      if(input.value||session)unsaved.set(session||'',{text:input.value,version})
+      dirty=false
+    }
     session=empty?null:target
     if(empty)preferredAgent='longe'
     through=version=0
@@ -486,6 +559,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
       if(pending)unsure()
       else if(exercise&&showTutorial)await fill()
     }
+    if(!pending)restoreUnsaved()
     takeFocus()
   } finally {
     opening=false
@@ -548,8 +622,9 @@ click('close',()=>$('switcher').close())
 click('sample',()=>choose(null,{tutorial:true,exercise:true}))
 click('backToWork',resumeWork)
 // Only the host's bound port delivers navigation. It never authorizes a model, a file or a write.
-window.addEventListener('longe:workspace',({detail:{selection,preferences}})=>guard(async()=>{
+window.addEventListener('longe:workspace',({detail:{selection,preferences,storage}})=>guard(async()=>{
   if(aborted)return
+  if(storage)return applySpace(storage)
   if(preferences){
     if(preferences.theme)document.documentElement.dataset.theme=preferences.theme
     if(preferences.chrome!=null)document.documentElement.style.setProperty('--host-space',preferences.chrome+'px')
@@ -572,6 +647,9 @@ click('clearSkill',()=>{pick(null);input.focus({preventScroll:true})})
 click('closeTerm',()=>$('termCard').close())
 click('latest',latest)
 click('hideError',hide)
+click('storageCheck',checkSpace)
+click('storageDetails',()=>Longe.storage('details'))
+click('storageHide',()=>{spaceDismissed=space?.status;renderSpace();input.focus({preventScroll:true})})
 click('send',send)
 async function stopTask(){hideToast();await call('stop',{session,task:state.task});await fresh()}
 click('stop',stopTask)

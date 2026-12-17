@@ -6,11 +6,19 @@ namespace Longe.Core;
 /// S-1..S-4. A process-wide lease owns the profile. The gate serializes local commits and
 /// snapshot reads, never waiting on application code while held. All reads are side-effect free.
 /// </summary>
-public sealed partial class HostService(string home, PackageSource source, IStartupProbe probe)
+public sealed partial class HostService(string home, PackageSource source, IStartupProbe probe,
+    StorageHealth? storage = null)
 {
     private readonly object gate = new();
     private static readonly string[] Actions = ["install","upgrade","enable","reinstall","restore","disable","uninstall"];
     private const int RegistryLimit = 16 * 1024 * 1024;
+
+    // R-26. The first layer that sees a full disk reports it. The caller still gets its own failure.
+    private void Store<T>(string file, T value)
+    {
+        try { DevelopmentProfile.Store(home,file,value); }
+        catch (Exception error) when (storage?.Report(error,"applications") == true) { throw; }
+    }
 
     private T? Read<T>(string file, int limit) where T : class
     {
@@ -96,6 +104,10 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             intent.Operation : intent.Operation with { Phase="reconciling" };
     }
 
+    // R-6, R-27. Every page reads the same refusal that the command itself would get.
+    private Offer Admitted(Offer offer) => !offer.Allowed || storage?.Snapshot.AdmissionPaused != true ? offer :
+        offer with { Allowed=false, Code="STORAGE_PAUSED" };
+
     public HostState State(VerifiedPackage? selected = null) => Describe(out _,selected);
 
     // S-3, R-6. Resolve both installation and declarations from one registry read.
@@ -112,7 +124,7 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             var invalid = r == null || draft == null ||
                 (r.State == "active" && pkg == null && r.Pending == null);
             var offers = Actions.Select(action => invalid ?
-                new Offer(action,false,"READ_ONLY",null,null) : Prepare(r!,action,pkg,selected).Offer).ToArray();
+                new Offer(action,false,"READ_ONLY",null,null) : Admitted(Prepare(r!,action,pkg,selected).Offer)).ToArray();
             var diagnostic = invalid ? "READ_ONLY" : r!.Pending != null ? "PENDING" :
                 r.State == "repair" ? (r.Receipts.LastOrDefault(x => x.Phase != "voided") is { Phase:"failed" } failed ?
                     failed.Code : "BAD_PACKAGE") : null;
@@ -157,6 +169,7 @@ public sealed partial class HostService(string home, PackageSource source, IStar
     {
         lock (gate)
         {
+            storage?.Require(StorageWork.Change);
             var r = Required();
             if (edit.Generation != r.Generation) throw new HostError("STALE");
             RequireActive(r);
@@ -164,7 +177,7 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             if (draft.Revision != edit.Revision) throw new HostError("DRAFT_CONFLICT");
             var next = draft with { Text=edit.Text, Revision=checked(draft.Revision + 1) };
             if (!next.ReadableBy(source.Identity)) throw new HostError("BAD_INPUT",400);
-            DevelopmentProfile.Store(home,DevelopmentProfile.Draft,next);
+            Store(DevelopmentProfile.Draft,next);
             return next;
         }
     }

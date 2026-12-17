@@ -31,6 +31,7 @@
 | `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9 的决策模型、十二条性质与向量生成器 |
 | `Formal/Harness.lean`、`Formal/HarnessVectors.lean` | 工作台 R-3、R-12 的 Longe Agent 驱动模型：尝试收尾、日志检查和修复前写法的反例 |
 | `Formal/Views.lean`、`Formal/ViewsVectors.lean` | 宿主 S-10 与工作台 R-15 的独立窗口视图模型：待连接/已显示/已关闭/已撤权四态、不复活、跨应用隔离、任务计数不变与仅由执行者推进 |
+| `Formal/Storage.lean`、`Formal/StorageVectors.lean` | 宿主 R-26 至 R-28 的存储健康模型：阈值、写满暂停、接纳、重新检查和快照新旧 |
 | `Formal/Liupei.lean`、`Formal/LiupeiVectors.lean` | 工作台 D-38 与 R-28 至 R-32 的六辔 Agent 编排模型：内核准入拒绝、事实/假设隔离、五类立法闭集、双路平局与 D 组顺序、至多一次换框、五项退路核验、循名验实与受控起草门禁 |
 | `tests/` | 门禁脚本的单元测试和自测 |
 
@@ -83,5 +84,6 @@
 - [模型](Formal/Host.lean)针对 [R-1 至 R-5](../semantics/host/03-rules.md)。八条性质分别覆盖停用或移除后的任意次重启、Agent 无权变更安装、准入所需全部证据、失败升级保持原状态、新代次排除旧实例、执行要求和待核对时禁止再次执行。
 - [视图模型](Formal/Views.lean)针对宿主 S-10 与工作台 [R-15](../semantics/workbench/03-rules.md)。十一条性质分别覆盖待连接不等于已显示、交付须处于活跃且匹配当前代次、终态视图不可复活且保留首个终态原因、关闭视图只影响目标视图、应用撤权命中所有旧代次且不波及他应用、任意视图开闭撤权序列不改变任务/请求/决定/写入计数、全部视图关闭后任务仍仅由执行者事件推进，以及一条把关窗错写成停止任务的反例证词。[回放](dotnet/Formal.Replay.Tests/ViewsFormalVectorTests.cs)穷尽核对 `ViewPhase × ViewAction × Bool` 全部 32 条向量，调用 [ViewLifecycle](../host/Longe.Core/ViewRegistry.cs)。
 - [六辔编排模型](Formal/Liupei.lean)针对工作台 [D-38](../semantics/decisions.md) 与 [R-28 至 R-32](../semantics/workbench/03-rules.md)。十八条性质覆盖仅研究/未接入内核拒绝、假设不入已证事实、五类立法闭集优先序与待补证/闭集外弃权、双路平局不压过成本或排除力、结果未知禁换框与至多一次换框、五项先验退路核验、循名验实裁决优先序及受控起草门禁。[回放](dotnet/Formal.Replay.Tests/LiupeiFormalVectorTests.cs)在 [LiupeiDecisions](../runtime/workbench/Longe.Agent/LiupeiDecisions.cs) 上穷尽复验 `liupei-vectors.json` 全部 460 条向量。
+- [存储健康模型](Formal/Storage.lean)针对宿主 [R-26 至 R-28](../semantics/host/03-rules.md)。十七条性质覆盖写满记录优先、读不到空间不当作正常、写满后只有重新检查能解除、暂停期间不接纳新工作、严重时只停自动重试、检查开始后的写满不被解除和旧快照不覆盖新快照，另有一条反例说明按旧探测恢复会误接纳。[回放](dotnet/Formal.Replay.Tests/StorageFormalVectorTests.cs)在 [StorageDecisions](../host/Longe.Core/StorageHealth.cs) 上核对全部 457 条向量。系统调用怎样报告写满靠集成测试。
 - [向量](vectors/host-vectors.json)覆盖 7 项启动判定、240 项状态与操作者组合、32 项准入证据组合和 32 项请求判定。回放直接调用 [Lifecycle](../host/Longe.Core/Lifecycle.cs) 的函数。独立验收数据另由 [SemanticExamples](../tests/Longe.Host.Tests/SemanticExamples.cs) 读取。
 - 证明的前提是 Host 正确提供了身份、签名、摘要、兼容性、就绪和记录事实。密码学实现、原子换文件、并发互斥和跨进程行为需要[集成证据](../docs/m1-verification.md)。R-6 的只读性质通过副作用计数验证。

@@ -4693,3 +4693,124 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   await fresh.locator('#library').waitFor()
   assert.deepEqual([errors,outside],[[],[]])
 })
+
+// Host A-60, A-62, A-63. Severities come from a stand-in snapshot. The pause itself is real: the marker
+// the Host leaves after a full disk. Nothing here fills a disk, and no model is reached.
+test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the draft and only a check by the user lifts it',
+  {skip:!chrome,timeout:150000},async t=>{
+  const {launch,down,errors,outside,temp,context}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const input=desk.locator('#input'),notice=desk.locator('#storageNotice'),sp=page.locator('#settingsPage')
+  await input.fill('先存好的草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  assert.equal(await notice.isVisible(),false)
+
+  // S-26. Each state has its own words. Only the notice level can be put away.
+  let revision=1000
+  const simulate=async(status,free)=>{
+    await context.unroute('**/api/storage')
+    await context.route('**/api/storage',async route=>{
+      const response=await route.fetch(),now=await response.json()
+      await route.fulfill({response,json:{...now,status,freeBytes:free,totalBytes:1e12,reason:free==null?'probeFailed':'threshold',
+        admissionPaused:false,automaticPaused:status==='severe',snapshotRevision:++revision}})
+    })
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+  }
+  await simulate('notice',9e9)
+  await notice.filter({hasText:'可用空间偏少，剩余 9 GB'}).waitFor()
+  await button(notice,'关闭存储提醒').click()
+  await notice.waitFor({state:'hidden'})
+  await simulate('severe',1.5e9)
+  await notice.filter({hasText:'仍可发送，自动重试已停'}).waitFor()
+  assert.equal(await desk.locator('#storageHide').isVisible(),false)
+  assert.equal(await desk.locator('#send').isEnabled(),true)
+  await shot(page,'storage-severe')
+  await simulate('unknown',null)
+  await notice.waitFor({state:'hidden'})
+  await page.locator('#openSettings').click()
+  await sp.locator('#settingsTab-about').click()
+  const section=sp.locator('[data-setting-id="storage"]')
+  await section.locator('.spStorageState').filter({hasText:'未确认'}).waitFor()
+  assert.doesNotMatch(await section.innerText(),/正常|0 (字节|B|MB|GB)/)
+  await page.keyboard.press('Escape')
+  await context.unroute('**/api/storage')
+
+  // S-27, S07. A restart after a full disk stays paused. History, the draft and export stay available.
+  await page.close()
+  down()
+  const mark=join(temp,'home/storage-paused-v1')
+  writeFileSync(mark,'')
+  const held=await launch(),heldDesk=await openApp(held)
+  const heldInput=heldDesk.locator('#input'),heldNotice=heldDesk.locator('#storageNotice')
+  await heldNotice.filter({hasText:'已暂停新的写入和请求'}).waitFor()
+  assert.equal(await heldInput.inputValue(),'先存好的草稿')
+  assert.equal(await heldDesk.locator('#send').isDisabled(),true)
+  await heldInput.fill('暂停后改的草稿')
+  await heldInput.press('Enter')
+  assert.equal(await heldDesk.locator('#record [data-kind=accepted]').count(),0)
+  await shot(held,'storage-paused-light')
+  await checkGeometry(held,390,760)
+  await shot(held,'storage-paused-390')
+  await checkGeometry(held,1280,800)
+
+  // The second window and application management show the same state.
+  const peer=await launch('应用管理')
+  await peer.locator('#storageNotice').filter({hasText:'已暂停新的写入和请求'}).waitFor()
+  assert.equal(await peer.locator('#add').isDisabled(),true)
+  await shot(peer,'storage-library-paused')
+  await peer.setViewportSize({width:390,height:760})
+  assert.ok(await peer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+  await shot(peer,'storage-library-390')
+  await peer.setViewportSize({width:1024,height:768})
+
+  // Details open the one section in Settings, in dark and at phone width too.
+  await held.bringToFront()
+  // Opening the second page shrank the browser window they share. A click outside it never reaches the frame.
+  await checkGeometry(held,1280,800)
+  await setTheme(held,true)
+  // A zero-length press races Chrome's own frame focus, which a hand never does.
+  await button(heldNotice,'查看详情').click({delay:80})
+  const heldSettings=held.locator('#settingsPage')
+  const details=heldSettings.locator('[data-setting-id="storage"]')
+  await details.locator('.spStorageState').filter({hasText:'已暂停保护'}).waitFor()
+  assert.doesNotMatch(await details.innerText(),new RegExp(temp.split('/').at(-1)))
+  await shot(held,'storage-settings-dark')
+  await checkGeometry(held,390,760,heldSettings)
+  await details.scrollIntoViewIfNeeded()
+  await shot(held,'storage-settings-390')
+  await checkGeometry(held,1280,800)
+
+  // S-27. Waiting lifts nothing. The check is reachable by keyboard, and its result is announced.
+  await held.waitForTimeout(500)
+  assert.ok(existsSync(mark))
+  const check=details.locator('#settingsStorageCheck')
+  await check.focus()
+  await held.keyboard.press('Enter')
+  await details.getByRole('status').filter({hasText:/已恢复|检查完成/}).waitFor()
+  assert.equal(await check.evaluate(b=>b===document.activeElement),true)
+  assert.equal(existsSync(mark),false)
+  await held.keyboard.press('Escape')
+  await heldNotice.filter({hasText:'已暂停新的写入和请求'}).waitFor({state:'hidden'})
+  await peer.locator('#storageNotice').filter({hasText:'已暂停新的写入和请求'}).waitFor({state:'hidden'})
+
+  // The draft is still here and was not sent for the user.
+  assert.equal(await heldInput.inputValue(),'暂停后改的草稿')
+  await heldDesk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  assert.equal(await heldDesk.locator('#record [data-kind=accepted]').count(),0)
+  assert.equal(await heldDesk.locator('#send').isEnabled(),true)
+
+  // S07. Paused again. The workbench's own button does the same and gives the focus back to the draft.
+  await held.close();await peer.close()
+  down()
+  writeFileSync(mark,'')
+  const last=await launch(),lastDesk=await openApp(last),lastNotice=lastDesk.locator('#storageNotice')
+  await button(lastNotice,'重新检查').focus()
+  await last.keyboard.press('Enter')
+  await lastDesk.locator('#toast').filter({hasText:'存储已恢复，可以继续新工作'}).waitFor()
+  assert.equal(existsSync(mark),false)
+  assert.equal(await lastDesk.locator('#input').inputValue(),'暂停后改的草稿')
+  // The machine that runs this may itself be short of space. Then the notice stays and keeps the focus.
+  if(!await lastNotice.isVisible())assert.equal(await lastDesk.locator('#input').evaluate(b=>b===document.activeElement),true)
+  assert.equal(await lastDesk.locator('#record [data-kind=accepted]').count(),0)
+  assert.deepEqual([errors,outside],[[],[]])
+})

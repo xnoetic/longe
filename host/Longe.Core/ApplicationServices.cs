@@ -136,7 +136,9 @@ public sealed partial class ApplicationCenter
             !Directory.Exists(Path.Combine(directory,key)) && retired.Values.All(x=>x.State=="active"))
             state="fresh";
         else if (state=="fresh") state=null; // Pre-existing record, possibly awaiting reconciliation.
-        return new(key,Lifecycle.Home(state,!unavailable,current?.Running==true));
+        var next=Lifecycle.Home(state,!unavailable,current?.Running==true);
+        // R-27. Preparing the bundled workbench is an installation like any other.
+        return new(key,next=="prepare" && storage?.Snapshot.AdmissionPaused==true ? "management" : next);
     }
 
     private readonly Dictionary<string,(AppLabel Label,string State)> retired=new();

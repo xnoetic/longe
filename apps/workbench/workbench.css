@@ -211,6 +211,10 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 #latest{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);border:1px solid var(--line);box-shadow:var(--shadow);background:var(--sheet);z-index:1}
 #banner,#wait{padding:6px 10px;margin:0 auto 6px;justify-content:space-between;flex-wrap:wrap;font-size:var(--text-sm);background:var(--soft);border-radius:9px;max-height:120px;overflow:auto}
 #banner{color:var(--warning)}
+#storageNotice{align-items:flex-start;flex-wrap:wrap;gap:6px 9px;padding:7px 10px 7px 12px;margin:0 auto 6px;font-size:var(--text-sm);color:var(--warning);background:color-mix(in srgb,var(--warning) 11%,var(--sheet));border:1px solid color-mix(in srgb,var(--warning) 26%,transparent);border-radius:9px}
+#storageNotice>i{flex:none;margin-top:4px}
+#storageText{flex:1 1 15em;min-width:0;padding:3px 0;overflow-wrap:anywhere}
+#storageNotice>.row{flex-wrap:wrap}
 #todos,#ask{margin:0 auto 6px;background:var(--soft);border-radius:9px;font-size:var(--text-sm)}
 #todos summary{display:flex;align-items:center;gap:10px;padding:7px 12px;cursor:pointer;list-style:none}
 #todos summary::-webkit-details-marker{display:none}

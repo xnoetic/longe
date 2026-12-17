@@ -81,6 +81,7 @@ async function currentVersion(){
   return state.seq
 }
 async function editSession(action,fields={}){
+  if(spacePaused())throw Error('STORAGE_PAUSED')
   const expected=await currentVersion()
   if(expected==null||state.readOnly)return
   await call('organize',{session,expected,action,...fields})
@@ -97,7 +98,7 @@ async function startSession(request={}){
   actions()
   try{
     await flush()
-    if(dirty||conflict||pending){if(pending)unsure();return}
+    if(dirty&&!spacePaused()||conflict||pending){if(pending)unsure();return}
     const rows=await list()
     const workspace=projectSession?rows.find(r=>r.session===projectSession)?.workspace:''
     if(projectSession&&!workspace)throw Error('STALE')
@@ -137,6 +138,7 @@ async function startSession(request={}){
 async function forkSession(parent,through){
   const active=parent===session
   if(forking||sending||pending||opening||aborted)return
+  if(spacePaused())throw Error('STORAGE_PAUSED')
   forking=true
   try{
     await flush()
@@ -152,6 +154,7 @@ async function forkSession(parent,through){
 }
 async function changeSession(selection){
   if(sending||pending||opening||aborted||composing)return
+  if(spacePaused())throw Error('STORAGE_PAUSED')
   await flush()
   if(dirty||conflict)return
   const sessions=await list()
@@ -229,6 +232,7 @@ function projectTitle(row) {
 async function batchChange({verb,sessions}) {
   const title={pin:'置顶',unpin:'取消置顶',archive:'归档',restore:'恢复'}[verb]
   if(!title||!sessions.length||sending||pending||opening||aborted||composing)return
+  if(spacePaused())throw Error('STORAGE_PAUSED')
   await flush()
   if(dirty||conflict)return
   const targets=(await list()).filter(row=>sessions.includes(row.session))
@@ -319,7 +323,8 @@ async function workspaceAction(selection){
     else if(!selection.at)input.focus({preventScroll:true})
     if(session===selection.session&&selection.at)goMessage(selection.at)
     if(selection.unread&&session===selection.session&&directory.some(r=>r.session===session&&r.unread))
-      await changeSession({...selection,verb:'read'})
+      // Opening is reading. The mark that it was read is a write, and it can wait.
+      if(!spacePaused())await changeSession({...selection,verb:'read'}).catch(e=>{if(e.message!=='STORAGE_PAUSED')throw e})
     return
   }
   if(selection.action==='new'){

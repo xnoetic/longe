@@ -9,7 +9,7 @@ const draftFiles=()=>state?.attachments||[]
 const isErased=f=>!!state?.erased?.includes(f.id)
 const isImage=f=>f.type!=='text/plain'
 const byteLabel=n=>n<1024?n+' B':n<1024*1024?Math.round(n/1024)+' KB':(n/1024/1024).toFixed(1)+' MB'
-const canAttach=()=>!!state&&!aborted&&!opening&&!starting&&!sending&&!presenting&&!pending&&!conflict&&!state.readOnly
+const canAttach=()=>!!state&&!aborted&&!opening&&!starting&&!sending&&!presenting&&!pending&&!conflict&&!spacePaused()&&!state.readOnly
 // A model that has not been chosen yet cannot refuse anything.
 const imageRefused=()=>!!state?.model&&!state.images&&draftFiles().some(isImage)
 

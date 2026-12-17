@@ -13,7 +13,7 @@ internal static class LocalServer
     internal static IResult Error(string code, int status) =>
         Results.Json(new { code }, statusCode: status);
 
-    internal static WebApplication Create(LocalAccess access,int port)
+    internal static WebApplication Create(LocalAccess access,int port,StorageHealth? storage=null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -91,6 +91,9 @@ internal static class LocalServer
                 ex is BadHttpRequestException or JsonException or IOException or InvalidOperationException or UnauthorizedAccessException)
             {
                 var badInput = ex is BadHttpRequestException or JsonException;
+                // R-26. The last place that can notice a full disk. Whether the write landed is unknown here,
+                // so the reply stays unconfirmed and the page looks it up.
+                storage?.Report(ex,"settings");
                 await Error(badInput ? "BAD_INPUT" : "UNAVAILABLE", badInput ? 400 : 503).ExecuteAsync(context);
             }
         });
@@ -169,6 +172,7 @@ internal static class LocalServer
             ("/mark.svg", "mark.svg", "image/svg+xml"),
             ("/connection.js", "connection.js", "text/javascript; charset=utf-8"),
             ("/detached.js", "detached.js", "text/javascript; charset=utf-8"),
+            ("/storage.js", "storage.js", "text/javascript; charset=utf-8"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
             ("/settings.js", "settings.js", "text/javascript; charset=utf-8"),
             ("/settings.css", "settings.css", "text/css; charset=utf-8"),
