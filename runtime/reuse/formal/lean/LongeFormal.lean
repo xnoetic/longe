@@ -27,8 +27,6 @@ import LongeFormal.LocalStorage.OwnerOnly
 import LongeFormal.LocalStorage.PermissionPreservation
 import LongeFormal.LocalStorage.SecureOpen
 import LongeFormal.Meeting.Protocol
-import LongeFormal.Packages.Admission
-import LongeFormal.Packages.SemVer
 import LongeFormal.Protocols.ClaudePermissionRouting
 import LongeFormal.Protocols.CodexForeignMcpDiagnostic
 import LongeFormal.Novel.ArchiveSchema

@@ -191,6 +191,19 @@ public static class Admission
                 candidate.Data.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
     }
 
+    /// <summary>R-15, D-74 second point (reinstall). After an uninstall the candidate keeps the data version of
+    /// the content left behind. Unknown counts as different when content was saved; with nothing saved, nothing to keep.</summary>
+    public static AdmissionVerdict Reinstall(HostFacts host, int? retained, bool saved, PackageFacts p)
+    {
+        var verdict = Inspect(host, p);
+        if (verdict.Accepted is not { } candidate) return verdict;
+        var text = candidate.Data.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return retained is { } kept ?
+            (kept == candidate.Data ? verdict : AdmissionVerdict.Reject("DATA_VERSION_CHANGED",
+                [kept.ToString(System.Globalization.CultureInfo.InvariantCulture), text])) :
+            saved ? AdmissionVerdict.Reject("DATA_VERSION_CHANGED", ["unknown", text]) : verdict;
+    }
+
     /// <summary>R-24 (pack). Only the owner in the trusted UI, only with developer mode on. The same
     /// decision as installing, with the local development key as signer. A failure signs nothing.</summary>
     public static (Contract? Signed, AdmissionVerdict? Rejected) Pack(HostFacts host, bool owner, PackageFacts folder)

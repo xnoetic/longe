@@ -136,6 +136,29 @@ public sealed partial class CenterScenarios
     }
 
     [Fact]
+    public async Task A46_AStoppedDependentLeftOutOfRangeReturnsByReinstalling()
+    {
+        var (runtime,center) = await Open();
+        var notes = await Install(center,Make("notes"));
+        var tasks = await Install(center,Make("tasks","2.0.0",dependencies:[Dep("notes",">=1.0.0 <2.0.0")]));
+        var page = await center.OpenAsync(tasks);
+        await center.CallAsync(new AppCall(tasks,page.Generation,page.Token,"data.write",new DraftEdit("清单",0,page.Generation)));
+        await center.ApplyAsync(Request(center,tasks,"disable"));
+        await center.ApplyAsync(Choose(center,Make("notes","2.0.0")));
+        // D-74 third point. Stopped and out of range: enabling is refused, updating needs it enabled.
+        var enable = Offered(center,tasks,"enable");
+        Assert.Equal(("DEPENDENCY_UNMET","version",notes),(enable.Code,Assert.Single(Issues(enable)).Reason,Issues(enable)[0].Key));
+        Assert.Equal("DISABLED",Refused(() => center.Inspect(Make("tasks","2.1.0",dependencies:[Dep("notes",">=2.0.0 <3.0.0")]))).Code);
+        // Uninstall keeps the content; the version that accepts notes 2.x reinstalls with it.
+        await center.ApplyAsync(Request(center,tasks,"uninstall"));
+        var again = Choose(center,Make("tasks","2.1.0",dependencies:[Dep("notes",">=2.0.0 <3.0.0")]));
+        Assert.Equal("reinstall",again.Change.Action);
+        await center.ApplyAsync(again);
+        Assert.Equal(("active","清单"),(App(center,tasks).Installation.State,center.Export(tasks).Text));
+        await Close((runtime,center));
+    }
+
+    [Fact]
     public async Task A45_A47_RepairNeitherStopsDependentsNorIsStoppedByThem()
     {
         var (runtime,center) = await Open();

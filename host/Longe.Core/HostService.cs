@@ -66,6 +66,18 @@ public sealed partial class HostService(string home, PackageSource source, IStar
 
     private sealed record Plan(Offer Offer, VerifiedPackage? Candidate);
 
+    // R-15, D-74 second point. The data version of the content the last uninstall left: recorded then, or,
+    // for an uninstall without that record, known when the candidate is the very package in use before it.
+    private static int? Retained(Registry r, VerifiedPackage candidate)
+    {
+        var at = Array.FindLastIndex(r.Receipts,x => x is { Action:"uninstall",Phase:"applied" });
+        if (at < 0) return null;
+        if (r.Receipts[at].Data is { } data) return data;
+        var used = r.Receipts.Take(at).LastOrDefault(x => x.Phase == "applied" && x.Digest != null &&
+            x.Action is "bootstrap" or "install" or "upgrade" or "replace" or "enable" or "reinstall" or "restore");
+        return used?.Digest == candidate.Digest ? candidate.Contract.Data : null;
+    }
+
     // R-6. The screen, lg why and actual commands all use this decision.
     private Plan Prepare(Registry r, string action, VerifiedPackage? installed, VerifiedPackage? selected)
     {
@@ -95,6 +107,11 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             (installed?.Contract.Data ?? VerifiedPackage.DataVersion(r.Active ?? r.Recovery,source.Facts().Contracts)) is { } data &&
             data != candidate.Contract.Data)
             return Block("DATA_VERSION_CHANGED",new { current = data, candidate = candidate.Contract.Data });
+        // R-15, D-74 second point. Reinstalling after an uninstall keeps the data version of what it left.
+        // Unknown counts as different when content was saved; with nothing saved there is nothing to keep.
+        if (action == "reinstall" && Retained(r,candidate) is var retained &&
+            (retained is { } kept ? kept != candidate.Contract.Data : Content() is not { Revision: 0 }))
+            return Block("DATA_VERSION_CHANGED",new { current = retained, candidate = candidate.Contract.Data });
         return new Plan(new Offer(action,true,"OK",candidate.Version,candidate.Digest),candidate);
     }
 

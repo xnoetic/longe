@@ -12,6 +12,7 @@ Longe Host · M4 清单准入：R-11～R-15、R-22、R-24 的单包判定。先�
   trusted、experimentalOk     → Admission.Trusted、Admission.ExperimentalAllowed
   inspect                    → Admission.Inspect（预检、提交、试运行、启动复核、启用、随附目录和打包共用）
   sameData、update            → Admission.SameData、Admission.Update（升级、恢复不改数据版本）
+  reinstall                  → Admission.Reinstall（卸载后重装，D-74 第二点）
   pack                       → Admission.Pack（受信界面打包与调试版 `lg pack`）
 
 方向前提（模型成立靠这些，不在模型里的路径另行测试）：
@@ -217,6 +218,17 @@ def update (h : HostFacts) (current : Contract) (p : Facts) : UpdateVerdict :=
   | .reject r => .reject r.code
   | .accept c => if sameData current c then .accept c else .reject "DATA_VERSION_CHANGED"
 
+/-- R-15、D-74 第二点：卸载后重装。`retained` 是留下的内容的数据版本：卸载时记下的，或能从留下的
+记录确定的（实现里认的是卸载前在用的那份包的摘要）；确定不了为 `none`。`saved` 说明保存过内容。
+数据版本已知时和升级一样必须相同；不知道又保存过内容时按不相同处理；没有保存过内容的不受限制。 -/
+def reinstall (h : HostFacts) (retained : Option Nat) (saved : Bool) (p : Facts) : UpdateVerdict :=
+  match inspect h p with
+  | .reject r => .reject r.code
+  | .accept c =>
+    match retained with
+    | some d => if d == c.data then .accept c else .reject "DATA_VERSION_CHANGED"
+    | none => if saved then .reject "DATA_VERSION_CHANGED" else .accept c
+
 /-- 能发起打包的只有应用管理里的本机用户。 -/
 inductive Actor where
   | owner | agent | executor | appPage
@@ -398,6 +410,33 @@ theorem update_keeps_data (h : HostFacts) (current : Contract) (p : Facts) (c : 
       subst e
       simp [sameData] at hs
       exact hs.symm
+
+-- R-15、D-74 第二点。卸载后重装生效时，在用版本推出的数据版本与记下的相同。
+theorem reinstall_keeps_data (h : HostFacts) (d : Nat) (saved : Bool) (p : Facts) (c : Contract)
+    (e : reinstall h (some d) saved p = .accept c) : c.data = d := by
+  unfold reinstall at e
+  cases hi : inspect h p with
+  | reject r => simp [hi] at e
+  | accept c' =>
+    by_cases hd : d = c'.data
+    · simp [hi, hd] at e
+      subst e
+      exact hd.symm
+    · simp [hi, hd] at e
+
+-- R-15、D-74 第二点。数据版本不明又保存过内容时，重装不生效。
+theorem reinstall_unknown_saved_refused (h : HostFacts) (p : Facts) (c : Contract) :
+    reinstall h none true p ≠ .accept c := by
+  unfold reinstall
+  cases inspect h p <;> simp
+
+-- R-15、D-74 第二点。数据版本已知时，卸载后重装与升级的判定相同。
+theorem reinstall_known_is_update (h : HostFacts) (current : Contract) (saved : Bool) (p : Facts) :
+    reinstall h (some current.data) saved p = update h current p := by
+  unfold reinstall update sameData
+  cases inspect h p with
+  | reject r => rfl
+  | accept c => by_cases hd : current.data = c.data <;> simp [hd]
 
 -- R-24. 签出的包都能通过安装时的同一判定，推出同一契约版本。
 theorem packed_passes_install (h : HostFacts) (who : Actor) (folder : Facts) (c : Contract)

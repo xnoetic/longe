@@ -176,6 +176,52 @@ public sealed partial class CenterScenarios
         await Close((runtime,center));
     }
 
+    // D-51. The package-ID rule the Host keeps from the legacy admission (VerifiedPackage.PackageId): labels
+    // separated by dots, at least two, each non-empty, made of a-z, 0-9 and '-', not starting or ending with
+    // '-', at most 128 characters in all. The legacy rule allowed 214; the Host's limit stays. The first
+    // groups are the cases of the reuse packages batch (Longe.PluginPackages.Tests and the Lean model
+    // Packages/Admission), moved here before #111 removed it; the rest put each clause at its edge.
+    public static TheoryData<string,bool> PackageIds => new()
+    {
+        // The IDs the legacy tests admitted.
+        { "dev.example.notify",true }, { "dev.example.team",true }, { "dev.example.teampkg",true },
+        { "dev.example.channel-tg",true }, { "dev.example.channels",true }, { "dev.example.memory",true },
+        { "dev.example.dep",true }, { "dev.example.multi",true },
+        // Packages/Admission: a label may start with a digit (new_digit_pkgid_bundle_ok); the media-library IDs.
+        { "9lives.tools",true }, { "dev.longe.plugin.media-library",true }, { "dev.longe.plugin.media-library-web",true },
+        // ParseManifest_InvalidPackageIdRejected, Requires_rejects_invalid_package_id, isValidPackageId_nonempty.
+        { "single",false }, { "Dev.Example.Notify",false }, { "-dev.example",false }, { "BAD_ID",false }, { "",false },
+        // The clauses at their edges.
+        { "a.b",true }, { "dev..example",false }, { ".dev.example",false }, { "dev.example.",false },
+        { "dev-.example",false }, { "dev.example-",false }, { "dev.ex_ample",false }, { "dev.exämple",false },
+        { new string('a',126) + ".b",true }, { new string('a',127) + ".b",false }
+    };
+
+    // R-11, R-16. The ID of the package itself and the ID a dependency names. A bad one is a bad package
+    // before confirmation; a good dependency ID gets as far as the presence check (R-17).
+    [Theory]
+    [MemberData(nameof(PackageIds))]
+    public async Task R11_R16_PackageIdsFollowTheHostRule(string packageId, bool valid)
+    {
+        var (runtime,center) = await Open();
+        var own = Raw($$"""{"packageId":{{JsonSerializer.Serialize(packageId)}},"name":"rule","version":"1.0.0","kind":"bundle","entry":"rule.html","contract":">=1.0.0 <2.0.0","capabilities":["data.read"]}""",
+            "rule.html");
+        var dependent = Make("dependent",dependencies:[new Dependency(Fp(author),packageId,">=1.0.0 <2.0.0")]);
+        if (valid)
+        {
+            var preview = center.Inspect(own);
+            Assert.Equal(("install",packageId),(preview.Action,preview.Application.PackageId));
+            Assert.Equal("DEPENDENCY_UNMET",Refused(() => center.Inspect(dependent)).Code);
+        }
+        else
+        {
+            Assert.Equal("BAD_PACKAGE",Refused(() => center.Inspect(own)).Code);
+            Assert.Equal("BAD_PACKAGE",Refused(() => center.Inspect(dependent)).Code);
+        }
+        Assert.Empty(Written());
+        await Close((runtime,center));
+    }
+
     // A pre-M4 installation: a package in the former api/data form, recorded as installed by an
     // earlier Longe, with saved content. `disabled` adds the user's later stop.
     private string Seed(string id, string text, bool disabled, ECDsa? signer = null)
@@ -295,6 +341,65 @@ public sealed partial class CenterScenarios
         (runtime,center) = await Open();
         Assert.Equal("repair",App(center,installed.Key).Installation.State);
         Assert.Equal("DATA_VERSION_CHANGED",Refused(() => center.Inspect(crossing)).Code);
+        await Close((runtime,center));
+    }
+
+    // R-15, D-74 second point. A removed application whose uninstall receipt may lack the recorded data version.
+    private string SeedRemoved(string id, SignedBundle used, int? data, long saved)
+    {
+        var identity = "test." + id + "@" + Fp(author);
+        var path = Path.Combine(home,"applications",AppKey(identity));
+        DevelopmentProfile.InitializeApp(path,new AppLabel(identity,id));
+        var digest = Convert.ToHexStringLower(SHA256.HashData(Convert.FromBase64String(used.Archive!)));
+        Receipt[] receipts =
+        [
+            new("user",Guid.NewGuid().ToString("N"),new string('a',64),"install","applied","OK","1.0.0",digest,1,1),
+            new("user",Guid.NewGuid().ToString("N"),new string('b',64),"uninstall","applied","OK",null,null,1,2,Data:data)
+        ];
+        DevelopmentProfile.Store(path,DevelopmentProfile.Registry,new Registry(1,identity,"removed",2,1,null,null,receipts));
+        DevelopmentProfile.Store(path,DevelopmentProfile.Draft,new Draft(1,identity,saved > 0 ? "第一章" : "",saved));
+        return AppKey(identity);
+    }
+
+    [Fact]
+    public async Task A58_ReinstallAfterUninstallKeepsTheDataVersion()
+    {
+        var (runtime,center) = await Open();
+        var original = Make("notes","1.2.0");
+        var key = await Install(center,original);
+        var page = await center.OpenAsync(key);
+        await center.CallAsync(new AppCall(key,page.Generation,page.Token,"data.write",new DraftEdit("第一章",0,page.Generation)));
+        await center.ApplyAsync(Request(center,key,"uninstall"));
+        var path = Path.Combine(home,"applications",key);
+        var removed = DevelopmentProfile.Load<Registry>(path,DevelopmentProfile.Registry,1 << 24);
+        Assert.Equal(("uninstall",1),(removed.Receipts[^1].Action,removed.Receipts[^1].Data));
+        // Another data version is refused before confirmation; the content can still be exported.
+        var crossing = Make("notes","2.0.0",scopes:["sessions@1"],api:2,data:2);
+        var error = Refused(() => center.Inspect(crossing));
+        Assert.Equal("DATA_VERSION_CHANGED",error.Code);
+        Assert.Equal(JsonSerializer.Serialize(new { current = 1, candidate = 2 }),JsonSerializer.Serialize(error.Detail));
+        Assert.Equal("第一章",center.Export(key).Text);
+        // The same data version reinstalls, content kept.
+        var again = Choose(center,original);
+        Assert.Equal("reinstall",again.Change.Action);
+        await center.ApplyAsync(again);
+        Assert.Equal("第一章",center.Export(key).Text);
+        await Close((runtime,center));
+
+        // Uninstalled before the record existed: only the very package in use before tells the data version.
+        var used = Make("diary");
+        var unknown = SeedRemoved("diary",used,data:null,saved:1);
+        var empty = SeedRemoved("journal",Make("journal"),data:null,saved:0);
+        (runtime,center) = await Open();
+        var rebuilt = Make("diary",html:"<!doctype html><html><body>rebuilt</body></html>");
+        var refused = Refused(() => center.Inspect(rebuilt));
+        Assert.Equal(JsonSerializer.Serialize(new { current = (int?)null, candidate = 1 }),JsonSerializer.Serialize(refused.Detail));
+        Assert.Equal("DATA_VERSION_CHANGED",refused.Code);
+        Assert.Equal("reinstall",center.Inspect(used).Action);
+        // Nothing saved, nothing to keep.
+        Assert.Equal("reinstall",center.Inspect(Make("journal",html:"<!doctype html><html><body>other</body></html>")).Action);
+        Assert.Equal(unknown,center.Inspect(used).Key);
+        Assert.NotNull(empty);
         await Close((runtime,center));
     }
 

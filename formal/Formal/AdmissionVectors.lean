@@ -188,6 +188,21 @@ def updateVectors : List String :=
     vec "update" name (("current", strJson (contractText cur)) :: factsJson h p)
       (strJson (updateText (update h cur p)))
 
+/-! ## 卸载后重装 -/
+
+def reinstallVectors : List String :=
+  let retained : List (String × Option Nat) := [("1", some 1), ("2", some 2), ("unknown", none)]
+  let packages : List (String × Facts) :=
+    [("ok-1", baseline), ("ok-2", v2), ("outdated", { baseline with outdated := true })]
+  retained.flatMap fun (rname, r) =>
+    [false, true].flatMap fun saved =>
+      packages.map fun (pname, p) =>
+        let h : HostFacts := { mode := false, registered := [], contracts := registry }
+        vec "reinstall" s!"{rname}-{if saved then "saved" else "empty"}-{pname}"
+          (("retained", match r with | some d => toString d | none => "null") ::
+            ("saved", if saved then "true" else "false") :: factsJson h p)
+          (strJson (updateText (reinstall h r saved p)))
+
 /-! ## 打包 -/
 
 def actorName : Actor → String
@@ -221,6 +236,7 @@ def packVectors : List String :=
 
 def vectorFile : VectorFile :=
   { fileName := "admission-vectors.json"
-    vectors := rangeVectors ++ selectVectors ++ capVectors ++ inspectVectors ++ updateVectors ++ packVectors }
+    vectors := rangeVectors ++ selectVectors ++ capVectors ++ inspectVectors ++ updateVectors ++ reinstallVectors ++
+      packVectors }
 
 end Formal.Admission

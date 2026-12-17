@@ -34,24 +34,23 @@
 | 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles，bazi-chart、bazi-analysis、ziwei-chart 的计算服务 | M8 命理 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | 会议：Meeting.Contracts，longe-plugin-meeting 的投影折叠与状态插件 | M8 会议 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm 的三个类型（不含凭据描述） | M8 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
-| PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 清单准入 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试。按 [D-51](../semantics/decisions.md) 不整体接入宿主：旧清单没有 name、api、data，能力名不许带 @，宿主只取版本范围比较、包 ID 规则这类纯逻辑。Evolution 只取能力词表，其余部件归入「不能」 |
+| PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 清单准入 | 曾迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，已按 [#111](https://github.com/xnoetic/longe/issues/111) 条件 3 删除。按 [D-51](../semantics/decisions.md) 不整体接入宿主：旧清单没有 name、api、data，能力名不许带 @，宿主另写封闭准入，只取纯逻辑：包 ID 规则（[VerifiedPackage](../host/Longe.Core/ArchivePackage.cs)，总长仍以 128 为限，旧规则是 214）和版本范围比较（[Version3、VersionRange](../host/Longe.Core/Admission.cs)）。旧测试和旧模型 Packages/Admission、Packages/SemVer 里适用于宿主格式的用例移进了宿主测试，之后两个工程、它们的原测试和这两个模型一并删除。ABI 判定 `RequireAbi`（`runtime/reuse/src/Longe.PluginPackages/PackageAdmission.Abi.cs`）和能力词表的 `http:<origin>` 规范化（`runtime/reuse/src/Longe.Evolution/CapabilityTypes.cs` 的 `CapabilityVocabulary.HttpCapabilityFor`、`TryParseHttpOrigin`、`SuggestHttpCapability`）M4 用不上，没有移，原样留在 git 历史里，可从迁入它们的提交 `8a66ad5` 取（此后到删除前没有改动）。源规范化留给以后凭证盲注入的代理绑定目的地时再取。Evolution 其余部件归入「不能」 |
 | 远征：Expedition.Definitions，Expedition.Logbook 的蓝图校验、内建模板、营地存储与奖章目录 | M8 远征 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。迁入的部分不读会话 |
-| 上面各批对应的旧 Lean 模型 45 个（持久任务、子进程、执行者协议、出站重定向、清单准入、会议、写作、远征）及 M1 LocalStorage 的 5 个，共 50 个，连同锚点与缺陷记录 | M1、M4、M7、M8 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考 |
+| 上面各批对应的旧 Lean 模型 43 个（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征）及 M1 LocalStorage 的 5 个，共 48 个，连同锚点与缺陷记录。清单准入与语义版本两个模型随 M4 批次删除 | M1、M7、M8 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考 |
 
 ### 还要搬
 
 | 旧模块 | 里程碑 | 依据 | 取哪些 |
 | --- | --- | --- | --- |
 | ui-layout（WindowViews）、ui-dockkit | M3 | [M3 来源清单](m3-reference.md) | S-10 已参照反例，S-11 布局恢复（#51）还要用 |
-| 把已迁入的清单准入接到宿主现有的单一写入者 | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 不取旧安装器的补丁、模板和 profile |
-| PluginRegistry、PluginPublishing.Local | M6 | 同上第 4 步 | 签名身份建在旧账号保险库和 EVM 账户上，拆掉账号后剩下的不多；发布者信任要按 D-15 的轮换证明重做，再看能复用哪些清单与暂存检查 |
+| PluginRegistry、PluginPublishing.Local | M6 | [逐应用迁移依赖](legacy-apps.md)第 4 步 | 签名身份建在旧账号保险库和 EVM 账户上，拆掉账号后剩下的不多；发布者信任要按 D-15 的轮换证明重做，再看能复用哪些清单与暂存检查 |
 | longe-plugin-external-agents 的 CLI 通用适配、执行者注册表和审批桥 | M7 | 构建顺序、同上第 5 步、D-40 | 绑定旧 Agent 会话与审批服务，要按新工作台的执行者接口重接后再迁。「每个提供方自动成为子 Agent」不随之搬 |
 | 写作：Novel.Tools、Novel.Web、novel-web、client-novel、client-mode-writing | M8 | 全局规划、逐应用迁移依赖 | 工具要经应用契约重新暴露；client-mode-writing 只取视图，不取模式注册 |
 | 会议：会议主持的七个工具、meeting-web、client-meeting | M8 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权。工具要经应用契约重新暴露 |
 | 远征：Expedition.Logbook 的账本服务与插件、会话事件摄取、月报与交叉统计、蓝图提交工具和插件目录适配器，Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M8 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
 | 命理：metaphysics-web、四个 client-expedition-metaphysics-*；八字、紫微的 Agent 工具与模型解释 | M8 | 同上 | 计算、保存档案和请求外部解释分开授权。工具与解释要经应用契约重新暴露，不走旧工具注册表和旧模型客户端 |
 
-M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。已迁入的远征两个工程按同样口径展开，只另需 Core.Contracts、Storage、LocalStorage 和 Cordis 四个工程。旧 Lean 模型只作建模参考：随代码迁入的 50 个（含写作 26 个、远征 5 个）在 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型) 构建并审计公理，不算任何场景的形式化验收；远征其余 39 个模型对应的代码没迁。新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
+M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。已迁入的远征两个工程按同样口径展开，只另需 Core.Contracts、Storage、LocalStorage 和 Cordis 四个工程。旧 Lean 模型只作建模参考：随代码迁入、现在留下的 48 个（含写作 26 个、远征 5 个）在 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型) 构建并审计公理，不算任何场景的形式化验收；远征其余 39 个模型对应的代码没迁。新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
 
 ## 最好搬
 
