@@ -14,7 +14,7 @@
 
 **在本机验收**　在 Linux（x86_64、arm64）或 macOS（arm64） 上准备好[本机环境](docs/m1-start.md#本机验收)，从仓库根目录运行 `bash build/verify.sh`。代码、文档和进度随公开仓库维护。验证报告留在本机，发布和部署另行授权。见[项目裁定 D-20、D-21](semantics/decisions.md)。
 
-**试用 M2 工作台**　打开 [Longe.command](desktop/Longe.command) 即可留草稿、选项目或连接模型。想离线练习时才点「教程」，可以在「设置」里关闭「显示教程」，重启后仍生效。[经典工作台](docs/workbench-classic.md)记录交互、权限范围和与旧版的区别。
+**试用 M2 工作台**　打开 [Longe.command](desktop/Longe.command) 即可留草稿、选项目或连接模型。想离线练习时到「设置 → 帮助与教程」点「开始工作台练习」，主页面不显示教程入口。[经典工作台](docs/workbench-classic.md)记录交互、权限范围和与旧版的区别。
 
 [从工作台开始](docs/agent.md) · [验收与限制](docs/m2-verification.md) · [源码对照](docs/workbench-reference.md) · [M2 任务](https://github.com/xnoetic/longe/milestone/2)
 

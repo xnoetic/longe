@@ -24,8 +24,8 @@
 .helpBrand img,.coverSeal img { image-rendering:pixelated }
 .coverTools { display:flex;align-items:center;gap:4px;color:var(--muted) }
 #coverMotion[aria-pressed=true] svg+svg,#coverMotion[aria-pressed=false] svg:first-child { display:none }
-#helpReader[data-view="intro"] #helpClose,#helpReader[data-view="intro"] #helpDetach { padding:0;width:44px }
-#helpReader[data-view="intro"] #helpClose span,#helpReader[data-view="intro"] #helpDetach span { display:none }
+#helpReader[data-view="intro"] #helpClose,#helpReader[data-view="intro"]:not(.embeddedHelp) #helpDetach { padding:0;width:44px }
+#helpReader[data-view="intro"] #helpClose span,#helpReader[data-view="intro"]:not(.embeddedHelp) #helpDetach span { display:none }
 
 /* A single spread above the original skyline. Narrow and zoomed views scroll in the same container. */
 #helpCover {
@@ -186,17 +186,18 @@
 #helpCover[data-motion="true"] #coverDetails svg { transition:translate .2s var(--ease) }
 #helpCover[data-motion="true"] #coverDetails:hover svg { translate:4px 0 }
 
-@media (max-width:995px) {
-  .coverSpread { padding-inline:4vw;column-gap:4vw;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr) }
-  .coverSheet { padding:23px }
+@container helpReader (max-width:979px) {
+  .coverSpread { padding-inline:clamp(16px,2.8cqi,28px);column-gap:clamp(16px,2.8cqi,28px);grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr) }
+  .coverSheet { padding:18px }
   .coverSeal { right:0 }
   #helpReader .coverChoices button { padding-inline:14px }
-  #coverSummary { font-size:var(--text-md) }
+  #coverSummary { font-size:var(--text-base) }
+  #helpReader[data-view="intro"].embeddedHelp #helpDetach { padding:0;width:44px;justify-content:center }
+  #helpReader[data-view="intro"].embeddedHelp #helpDetach span { display:none }
 }
-@media (min-width:761px) and (max-height:690px) {
-  #helpReader[data-view="intro"] { --text-hero:clamp(1.5rem,3vw,2rem) }
+@container helpReader (min-width:761px) and (max-height:690px) {
   #helpReader[data-view="intro"] .helpBar { padding-block:5px }
-  #helpCover { --land:82px }
+  #helpCover { --text-hero:clamp(1.5rem,3cqi,2rem);--land:82px }
   .coverSpread { padding-top:8px }
   .coverWordmark { width:118px }
   #coverTitle { margin:8px 0 6px }
@@ -209,17 +210,16 @@
   .coverOutput { min-height:4rem }
   .coverAction { margin-top:2px }
 }
-@media (max-width:760px) {
-  #helpReader[data-view="intro"] { --text-hero:clamp(1.75rem,8vw,2.25rem) }
+@container helpReader (max-width:760px) {
   #helpReader[data-view="intro"] .helpBar { padding:7px 12px;gap:0 }
   .coverTools { gap:0 }
   #helpReader #coverStart { padding:0 8px }
   #coverStart svg,#coverSearch span { display:none }
   #coverSearch { padding:0;width:44px }
-  #helpCover { --land:148px }
+  #helpCover { --text-hero:clamp(1.75rem,7cqi,2.25rem);--land:148px }
   .coverSpread {
     grid-template-columns:1fr;width:min(100%,512px);gap:40px;
-    padding:clamp(12px,4.4vw,26px) 20px 101px
+    padding:clamp(12px,4.4cqi,26px) 20px 101px
   }
   .coverWordmark { width:135px }
   #coverTitle { margin:16px 0 10px }
@@ -233,10 +233,10 @@
   .coverLandscape .coverSun { left:23% }
   #coverMotion,#helpReader[data-view="intro"] #helpClose,#coverSearch { flex:none }
 }
-@media (max-width:480px) {
+@container helpReader (max-width:480px) {
   #helpReader[data-view="intro"] #helpDetach { display:none }
 }
-@media (max-width:380px) {
+@container helpReader (max-width:380px) {
   #helpReader[data-view="intro"] .helpBar { padding-inline:6px }
   #helpReader .helpBrand { gap:4px;font-size:var(--text-md) }
   .helpBrand img { width:26px;height:26px }
@@ -250,7 +250,7 @@
   #helpReader #coverIntervals button { padding-inline:12px }
   .coverMeeting span { font-size:var(--text-base) }
 }
-@media (max-width:350px) {
+@container helpReader (max-width:350px) {
   #helpReader #coverStart { width:44px;font-size:0;gap:0 }
   #coverStart svg { display:block }
   #coverGap { font-size:var(--text-sm) }

@@ -7,8 +7,12 @@ const reader = byId('helpReader'), reading = byId('helpReading'), chapters = byI
 const search = byId('helpSearch'), menu = byId('helpMenu'), outline = byId('helpOutline')
 const results = byId('helpResults'), matches = byId('helpMatches')
 const narrow = matchMedia('(max-width: 760px)')
+const isCompact = () => {
+  const width = reader.getBoundingClientRect().width
+  return width > 0 ? width <= 699 : narrow.matches
+}
 const allTopics = [...reading.querySelectorAll('article')]
-let topics = []
+const topics = [...allTopics]
 const title = topic => topic.querySelector('h1')
 let current, headings, selectedTop
 
@@ -42,8 +46,8 @@ function clearSearch() {
   byId('helpShortcut').hidden = reading.hidden = outline.hidden = false
   matches.replaceChildren()
 }
-function goTo(heading) {
-  heading.focus({preventScroll:true})
+function goTo(heading, focus = true) {
+  if (focus) heading.focus({preventScroll:true})
   const index = headings.indexOf(heading)
   reading.scrollTop = index < 0 ? 0 :
     reading.scrollTop + heading.getBoundingClientRect().top - reading.getBoundingClientRect().top - 28
@@ -59,7 +63,7 @@ reading.addEventListener('scroll',() => {
   const index = end ? headings.length-1 : headings.findLastIndex(h => h.getBoundingClientRect().top <= top)
   mark(outline,Math.max(0,index),'location')
 })
-function showTopic(topic, heading = title(topic)) {
+function showTopic(topic, heading = title(topic), focus = true) {
   if (!topics.includes(topic)) return
   reader.dataset.view = 'manual'
   toggleMenu(false)
@@ -69,8 +73,8 @@ function showTopic(topic, heading = title(topic)) {
     for (const part of topics) part.hidden = part !== topic
     const index = topics.indexOf(topic)
     mark(chapters,index,'page')
-    if (!narrow.matches) chapters.querySelector('[aria-current]').scrollIntoView({block:'nearest'})
-    byId('helpPath').textContent = '帮助  /  ' + topic.dataset.group
+    if (!isCompact()) chapters.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'})
+    byId('helpPath').textContent = '帮助与教程  /  ' + topic.dataset.group
     headings = [...topic.querySelectorAll('h2')]
     outline.replaceChildren(element('div','本页目录','helpLabel'))
     for (const h of headings) {
@@ -88,34 +92,14 @@ function showTopic(topic, heading = title(topic)) {
       pager.append(next)
     }
   }
-  goTo(heading)
+  goTo(heading, focus)
 }
-// D-27. Remove the opt-in lesson from the index, pager and search source together.
-const lesson=byId('guideLesson'), link=byId('lessonLink'), paragraph=link.parentElement
-function tutorialVisibility(show) {
-  if (topics.length && topics.includes(lesson)===show) return
-  const visible=reader.open && reader.dataset.view==='manual'
-  const selected=current
-  const query=search.value
-  topics=allTopics.filter(topic=>show || topic!==lesson)
-  if (show) paragraph.append(link)
-  else { link.remove();lesson.hidden=true }
-  current=null
-  chapters.replaceChildren()
-  for (const [i,topic] of topics.entries()) {
-    if (topic.dataset.group !== topics[i-1]?.dataset.group)
-      chapters.append(element('div',topic.dataset.group,'helpLabel'))
-    chapters.append(button(title(topic).textContent,() => showTopic(topic)))
-  }
-  byId('helpPager').replaceChildren()
-  matches.replaceChildren()
-  if (visible) {
-    showTopic(topics.includes(selected)?selected:byId('guideStart'))
-    if (query) { search.value=query;find();search.focus() }
-  }
+// D-67. All built-in help articles, including the offline meeting-room exercise, live permanently inside Settings.
+for (const [i,topic] of topics.entries()) {
+  if (topic.dataset.group !== topics[i-1]?.dataset.group)
+    chapters.append(element('div',topic.dataset.group,'helpLabel'))
+  chapters.append(button(title(topic).textContent,() => showTopic(topic)))
 }
-window.addEventListener('longe:preferences',event=>tutorialVisibility(event.detail.showTutorial))
-tutorialVisibility(document.documentElement.dataset.tutorial==='true')
 reading.addEventListener('click',event=>{
   const target=event.target.closest('[data-topic]')
   if (target) showTopic(byId(target.dataset.topic))
@@ -190,7 +174,7 @@ menu.onclick = () => {
 narrow.onchange = () => {
   if (!reader.open) return
   toggleMenu(false)
-  if (narrow.matches && chapters.contains(document.activeElement)) menu.focus()
+  if (isCompact() && chapters.contains(document.activeElement)) menu.focus()
 }
 reader.onkeydown = event => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -202,6 +186,10 @@ reader.onkeydown = event => {
   }
 }
 reader.oncancel = event => {
+  if (embeddedHelp) {
+    event.preventDefault()
+    return
+  }
   if (!results.hidden) {
     event.preventDefault()
     clearSearch()
@@ -215,12 +203,106 @@ reader.oncancel = event => {
 const detail = mountHelpDetail(reader,showTopic)
 const cover = mountHelpCover(reader,detail,search)
 const helpNotice = byId('helpNotice')
+const practiceSection = byId('helpWorkbenchPractice')
+const practiceStartBtn = byId('startWorkbenchPractice')
+const practiceHint = byId('helpPracticeHint')
+const practiceSessionsBox = byId('helpPracticeSessions')
+const originalParent = reader.parentNode
 let standaloneHelp = false
+let embeddedHelp = false
 let returnFocusEl = null
+let practiceBridge = null
 function setHelpNotice(text = '') {
   if (!helpNotice) return
   helpNotice.textContent = text
   helpNotice.hidden = !text
+}
+export function syncHelpPractice(bridge = practiceBridge) {
+  practiceBridge = bridge
+  if (!practiceSection) return
+  if (standaloneHelp || !bridge) {
+    practiceSection.hidden = true
+    return
+  }
+  practiceSection.hidden = false
+  const canStart = !!bridge.canStart
+  if (practiceStartBtn) {
+    practiceStartBtn.disabled = !canStart
+    practiceStartBtn.onclick = () => { if (canStart) bridge.start({ exercise: true }) }
+  }
+  if (practiceHint) {
+    practiceHint.textContent = canStart ? '' : '请先在「应用管理」启用 Agent 工作台后再开始实操练习。'
+    practiceHint.hidden = canStart
+  }
+  if (practiceSessionsBox) {
+    const items = bridge.sessions || []
+    practiceSessionsBox.replaceChildren()
+    practiceSessionsBox.hidden = !items.length
+    if (items.length) {
+      practiceSessionsBox.append(element('h3', '继续练习'))
+      const list = element('div', '', 'helpPracticeList')
+      for (const item of items) {
+        const b = element('button', '', 'helpPracticeRow')
+        b.type = 'button'
+        b.disabled = !!item.broken
+        const meta = [item.busy ? '执行中' : '', item.hasDraft ? '有草稿' : '', item.readOnly ? '只读' : '',
+          item.updated ? new Date(item.updated).toLocaleString('zh-CN') : ''].filter(Boolean).join(' · ')
+        b.append(element('span', item.title || '会议室练习', 'helpPracticeTitle'))
+        if (meta) b.append(element('small', meta, 'helpPracticeMeta'))
+        b.onclick = () => bridge.start({ session: item.session })
+        list.append(b)
+      }
+      practiceSessionsBox.append(list)
+    }
+  }
+}
+export function mountEmbeddedHelp(container, { topic = 'cover', gap: nextGap = null, focusContent = true, practice = null } = {}) {
+  standaloneHelp = false
+  embeddedHelp = true
+  returnFocusEl = null
+  reader.classList.remove('detachedHelp')
+  reader.classList.add('embeddedHelp')
+  setHelpNotice()
+  if (reader.parentNode !== container) container.append(reader)
+  syncHelpPractice(practice)
+  if (topic === 'cover') {
+    cover.show({ focus: focusContent })
+  } else {
+    if (!reader.open) reader.show()
+    if (nextGap != null && (topic === 'terms' || topic === 'lesson')) {
+      const opt = [...reading.querySelectorAll('#guideLesson [data-gap]')].find(b => Number(b.dataset.gap) === nextGap)
+      opt?.click()
+    }
+    const target = byId('guide' + topic.slice(0,1).toUpperCase() + topic.slice(1)) || byId('guideStart')
+    showTopic(target, title(target), focusContent)
+  }
+}
+export function unmountEmbeddedHelp() {
+  if (!embeddedHelp) return
+  embeddedHelp = false
+  setHelpNotice()
+  clearSearch()
+  toggleMenu(false)
+  if (reader.open) reader.close()
+  reader.classList.remove('embeddedHelp')
+  if (originalParent && reader.parentNode !== originalParent) originalParent.append(reader)
+}
+export function handleEmbeddedEscape() {
+  if (!embeddedHelp || !reader.open) return false
+  if (!results.hidden) {
+    clearSearch()
+    search.focus()
+    return true
+  }
+  if (reader.classList.contains('showChapters')) {
+    toggleMenu(false)
+    menu.focus()
+    return true
+  }
+  return false
+}
+export function isEmbeddedHelpOpen() {
+  return embeddedHelp && reader.open
 }
 byId('helpHome').onclick = () => {
   clearSearch()
@@ -228,7 +310,6 @@ byId('helpHome').onclick = () => {
   setHelpNotice()
   cover.show()
 }
-if (byId('openHelp')) byId('openHelp').onclick = () => { returnFocusEl = byId('openHelp'); setHelpNotice(); cover.show() }
 byId('helpClose').onclick = () => reader.close()
 byId('helpDetach').onclick = () => {
   setHelpNotice()
@@ -237,16 +318,21 @@ byId('helpDetach').onclick = () => {
   window.dispatchEvent(new CustomEvent('longe:detach-help', {
     detail: { topic, gap: topic === 'lesson' || topic === 'terms' ? gap : null,
       done(ok, message) {
-        if (ok) reader.close()
-        else setHelpNotice(message || '系统阻止了打开新窗口。你可以继续在当前窗口阅读帮助。')
+        if (ok) {
+          if (!embeddedHelp) reader.close()
+        } else setHelpNotice(message || '系统阻止了打开新窗口。你可以继续在当前窗口阅读帮助。')
       } }
   }))
 }
 window.addEventListener('longe:open-help', event => {
   const { topic = 'cover', gap: nextGap, standalone = false, returnFocus = null } = event.detail || {}
   standaloneHelp = !!standalone
+  embeddedHelp = false
   returnFocusEl = returnFocus
+  reader.classList.remove('embeddedHelp')
   reader.classList.toggle('detachedHelp', standaloneHelp)
+  if (originalParent && reader.parentNode !== originalParent) originalParent.append(reader)
+  syncHelpPractice(null)
   setHelpNotice()
   if (topic === 'cover') {
     if (standaloneHelp) {
@@ -267,7 +353,7 @@ reader.onclose = () => {
   setHelpNotice()
   clearSearch()
   toggleMenu(false)
-  if (standaloneHelp) return
+  if (standaloneHelp || embeddedHelp) return
   // Restore focus to the trigger inside Settings (or fall back to #openSettings / #toggleNav).
   const preferred = returnFocusEl && document.contains(returnFocusEl) && returnFocusEl.getClientRects().length ? returnFocusEl : null
   returnFocusEl = null

@@ -238,12 +238,11 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
     externalRequests: 0
   }
 
-  // 1. Enable tutorial preference and detach Help / Meeting Room Lesson into a real OS window.
+  // 1. Open embedded Help & Tutorial inside Settings and detach Meeting Room Lesson into a real OS window.
   await page.locator('#openSettings').click()
   await page.locator('#settingsPage').waitFor()
-  await page.locator('#showTutorial').check()
   await page.locator('#settingsTab-help').click()
-  await page.locator('#openHelp').click()
+  await page.locator('#helpReader.embeddedHelp').waitFor()
   await page.locator('#coverDetails').click()
   await page.locator('#helpChapters').getByRole('button', { name: '会议室练习' }).click()
   await page.locator('#guideLesson [data-gap="10"]').click()
@@ -258,9 +257,8 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   await tutorialPop.locator('#helpRule').waitFor()
   assert.match(await tutorialPop.locator('#helpRule').textContent(), /10:10/)
   assert.equal(await tutorialPop.locator('#detachedKind').textContent(), '教程')
-  assert.equal(await page.locator('#helpReader').isVisible(), false)
-  await page.locator('#settingsBack').click()
   await page.locator('#settingsPage').waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('#helpReader').isVisible(), false)
   // Workbench remains usable side-by-side in the main OS window.
   assert.equal(await desk.locator('#input').isVisible(), true)
 
@@ -275,14 +273,16 @@ test('S-10 / detach tutorial, session, tools and review into distinct OS windows
   await tutorialPop.setViewportSize({ width: 880, height: 640 })
   await shot(tutorialPop, 'detached-tutorial')
 
-  // Reattach tutorial back to the main window, preserving topic and 10-minute gap.
+  // Reattach tutorial back to Settings → 帮助与教程 in the main window, preserving topic and 10-minute gap.
   const tutorialClosed = tutorialPop.waitForEvent('close')
   await tutorialPop.locator('#reattachView').click()
   await tutorialClosed
-  await page.locator('#helpReader[open]').waitFor()
+  await page.locator('#settingsPage').waitFor()
+  await page.locator('#helpReader.embeddedHelp[open]').waitFor()
   assert.match(await page.locator('#helpRule').textContent(), /10:10/)
   evidence.tutorialReattached = true
-  await page.locator('#helpClose').click()
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({ state: 'hidden' })
   await page.locator('#helpReader').waitFor({ state: 'hidden' })
   await waitViews(env, v => v.active === 0 && v.pending === 0)
 
@@ -686,15 +686,15 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
     return { pop, release: call.release, closed: pop.waitForEvent('close') }
   }
   const lesson = async () => {
+    await page.locator('#settingsPage').waitFor()
     await reader.waitFor()
     assert.equal(await page.locator('#guideLesson').isVisible(), true)
     assert.match(await page.locator('#helpRule').textContent(), /10:10/)
   }
   await page.locator('#openSettings').click()
   await page.locator('#settingsPage').waitFor()
-  await page.locator('#showTutorial').check()
   await page.locator('#settingsTab-help').click()
-  await page.locator('#openHelp').click()
+  await page.locator('#helpReader.embeddedHelp').waitFor()
   await page.locator('#coverDetails').click()
   await page.locator('#helpChapters').getByRole('button', { name: '会议室练习' }).click()
   await page.locator('#guideLesson [data-gap="10"]').click()
@@ -730,7 +730,6 @@ test('S-10 / 「收回到主窗口」 brings the view back even when clicked bef
   assert.equal(await reader.count(), 0)
   await view.pop.locator('#closeView').click()
   await view.closed
-  await page.locator('#settingsBack').click()
   await page.locator('#settingsPage').waitFor({ state: 'hidden' })
 
   // A conversation comes back to the page it was detached from.
