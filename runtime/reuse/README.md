@@ -4,11 +4,11 @@
 
 **从 longe-legacy 迁入的模块和它们的原测试，按批次放在这里。** 来源固定为 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4)，目录结构照旧仓的 `src/`、`extensions/`、`tests/` 排列。按 D-10 能原样用的原样迁入，依赖旧产品的地方拆掉，每处改动在[来源清单](upstream.json)里写明理由。
 
-**这里的代码没有接入宿主和工作台。** M7、M8 还没有语义包，M4 的语义包不采用这里的旧准入（D-51），安装、授权、数据归属和界面要等规则定下后再接。测试通过只说明迁入的代码仍按旧测试描述的方式工作，不算任何场景的验收。
+**这里的代码没有接入宿主和工作台。** M7、M8 还没有语义包，安装、授权、数据归属和界面要等规则定下后再接。测试通过只说明迁入的代码仍按旧测试描述的方式工作，不算任何场景的验收。
 
 宿主不引用这里的任何工程。整套验证的 `legacy-reuse` 一步用 [`build/check-host-isolation.py`](../../build/check-host-isolation.py) 核对：从 `host/` 的解决方案和工程文件出发，沿工程引用、导入和各工程自动带入的 `Directory.Build.props`、`Directory.Build.targets` 逐层找，碰到 `runtime/reuse/` 下的文件或无法展开的路径就不过。
 
-`packages` 批次是临时的。宿主自己的封闭准入落地时（D-51、D-65），同一个 PR 把用得上的纯逻辑连同测试移进宿主，并从这里删掉 Longe.PluginPackages、Longe.Evolution 两个工程，以及对着它们的旧 Lean 模型 `Packages/Admission`、`Packages/SemVer`。
+M4 清单准入与 ABI 判定的 `packages` 批次已经删除（[#111](https://github.com/xnoetic/longe/issues/111) 条件 3，D-51）。宿主自己的封闭准入落地的同一个 PR 删掉了 Longe.PluginPackages、Longe.Evolution 两个工程和它们的原测试，以及对着它们的旧 Lean 模型 `Packages/Admission`、`Packages/SemVer`、两份锚点和三份缺陷记录。宿主只取纯逻辑：包 ID 规则在 [`VerifiedPackage`](../../host/Longe.Core/ArchivePackage.cs)（总长仍以 128 为限，旧规则是 214），版本与契约、依赖范围在 [`Version3`、`VersionRange`](../../host/Longe.Core/Admission.cs)。旧测试和旧模型里适用于宿主格式的用例移进了宿主测试（[包 ID](../../tests/Longe.Host.Tests/ManifestAdmissionTests.cs)、[版本与范围](../../tests/Longe.Host.Tests/VersionRuleTests.cs)），预发布、`^`、`~` 一类只属旧格式的用例没有移。ABI 判定 `RequireAbi` 和能力词表的 `http:<origin>` 规范化 M4 用不上，留在 git 历史里，见[旧仓模块的去留](../../docs/legacy-modules.md)。
 
 里程碑编号是 [D-73](../../semantics/decisions.md) 改过的：本机执行者是 M7（原 M5），旧模式独立应用是 M8（原 M6），清单准入仍在 M4。
 
@@ -21,7 +21,6 @@
 | M8 命理的计算、历法与私密档案（`metaphysics`） | Longe.Metaphysics.Contracts；历法、私密档案，以及八字排盘、八字分析和紫微排盘的确定性服务；Longe.Core.Session（档案测试用的会话） | 契约 5、历法 13、计算与档案 12，均无跳过 | 给旧 Agent 用的四个工具插件和 Longe.Core.Tools（要访问 Cordis 的内部成员，M1 已收窄）；模型解释适配器（旧模型客户端 Longe.Llm）；命理 Web 路由与远征面板 |
 | M8 会议的事件词汇与投影折叠（`meeting`） | Longe.Meeting.Contracts（议程、投票、决议、纪要的事件与投影模型）；longe-plugin-meeting 的投影折叠和状态插件；Longe.Session.Projection（折叠用的投影契约） | 折叠 13，无跳过 | 会议主持的七个工具（挂在 Core.Tools 上）及其测试；会议 Web 客户端 |
 | M8 写作的作品库、上下文、生产、审校与导出（`novel`） | Longe.Novel.Core、Context、Production(.Local)、Review(.Local)、Export(.Local)；novel-core、novel-context、novel-production、novel-review、novel-export 五个插件；编译依赖 Longe.Llm（只含 ILlmClient、LlmCallConfig、LlmException 三个文件）、Longe.Storage.Gc.Contracts | 核心 83、上下文 69、生产 348、审校 128、导出 52（含 2 条本仓新增），均无跳过 | Longe.Novel.Tools（挂在 Core.Tools 上，并依赖媒体生成）；视觉参考 Novel.Media；写作与小说的 Web 客户端和经典文档入口 |
-| M4 清单准入与 ABI 判定（`packages`） | Longe.PluginPackages 只含 `PackageAdmission`、`PackageAdmission.Abi` 和它们用到的清单、元数据、保护名单、主题与远征目录；Longe.Evolution 只含能力词表 `CapabilityTypes.cs` | 清单准入 124，无跳过 | 安装器、插件管理器、配置补丁、档案快照、NuGet 来源与插件 SDK；注册表契约与本地发布（签名身份建在旧账号保险库和 EVM 账户上）；扫描旧仓全部插件清单的两份测试 |
 | M8 远征的定义、营地、蓝图与奖章目录（`expedition`） | Longe.Expedition.Definitions（账本、哨兵、营地与扩展来源的接口和模型）；Longe.Expedition.Logbook 只含蓝图校验、内建模板目录与六份官方蓝图、营地存储（布局、偏好、蓝图库与施工申请）、存储域与奖章目录 | 远征 11（旧仓 23 条里不经账本服务或插件的部分），无跳过 | 账本服务与插件、会话事件摄取（要读其他应用的会话，[逐应用迁移依赖](../../docs/legacy-apps.md)要求默认不订阅）；月报与交叉统计（旧测试只经账本服务调用）；蓝图提交工具（挂在 Core.Tools 上）与插件目录适配器（读全局插件目录）；哨兵 Longe.Expedition.Sensors（定时轮询与外发，凭据授权未定）；远征 Web 端点与客户端、expedition-example 示例包 |
 
 Longe.Llm 是旧的模型客户端抽象，写作的生成模型和传记提取器通过它调用模型。这里只取写作用到的三个文件，旧的路由凭据描述（`apiKeyEnv`、`credentialId`）、逐次凭据地址 `credentialRecordKey` 和 Credentials 契约都不迁（[不能搬](../../docs/legacy-modules.md#不能搬)，R-8、D-30）；新工作台的模型接入另有实现，接线时要换成新的提供方。Longe.Core.Contracts 是旧 Agent 的契约词汇，原样整包迁入，只作为上面这些模块的编译依赖，新工作台不引用它。执行者插件里的会话描述、审批桥仍然说旧契约，接到新工作台的执行者接口要另做。
@@ -32,23 +31,22 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 
 ## 旧 Lean 模型
 
-旧仓为上面这些代码写过 Lean 模型。**随代码迁入 50 个，放在 [formal/lean](formal/lean/LongeFormal.lean)，只作建模参考。** 它们描述的是旧代码，不是 M4、M7、M8 语义包的模型；新模型仍按语义包写（[AGENTS.md](../../AGENTS.md) 第 5 节），这里的检查通过不算任何场景的形式化验收。
+旧仓为上面这些代码写过 Lean 模型。**随代码迁入、现在留在这里的有 48 个，放在 [formal/lean](formal/lean/LongeFormal.lean)，只作建模参考。** 它们描述的是旧代码，不是 M7、M8 语义包的模型；新模型仍按语义包写（[AGENTS.md](../../AGENTS.md) 第 5 节），这里的检查通过不算任何场景的形式化验收。
 
 | 对应批次 | 模型 | 定理 |
 | --- | --- | --- |
 | `foundation` | 持久任务的幂等、租约信号、扫描合并、已结算缓存、状态机、限时等待、卸载顺序 | 105 |
-| `agents` | 子进程的终止围栏与输出收集（`Jobs/SubprocessFence`）；Claude 的权限路由、Codex 的外部 MCP 诊断脱敏；出站客户端跨源重定向的头集合（`Evolution/EgressRedirect`，对应 Longe.Http） | 44 |
-| `packages` | 清单准入、语义版本 | 56 |
+| `agents` | 子进程的终止围栏与输出收集（`Jobs/SubprocessFence`）；Claude 的权限路由、Codex 的外部 MCP 诊断脱敏；出站客户端跨源重定向的头集合（`Evolution/EgressRedirect`，对应 Longe.Http；模型里能力门面 `IPluginCapabilityScope.Http` 一处对应的 Longe.Evolution 已随 `packages` 批次删除） | 44 |
 | `meeting` | 投影折叠（同一模型里的会议工具、只读 Git 和纪要围栏对应的代码没有迁入） | 30 |
 | `novel` | 作品库、上下文、生产、审校与导出的 26 个模型 | 916 |
-| `expedition` | 蓝图校验、内建模板、营地布局同步、展示偏好、施工申请（同一模型里蓝图提交工具、远征 Web 与客户端对应的代码没有迁入） | 67 |
+| `expedition` | 蓝图校验、内建模板、营地布局同步、展示偏好、施工申请（同一模型里蓝图提交工具、远征 Web 与客户端对应的代码没有迁入，读插件目录的 `PluginExpeditionCatalog` 已随 `packages` 批次删除） | 67 |
 | M1 随 Cordis 迁入的 LocalStorage | 仅属主权限、原子发布、DACL 来源、权限保持、安全打开 | 161 |
 
-共 1379 条命名定理，其中 17 条 `private` 只在临时副本里公开后审计。每个模型保留旧仓的锚点文件（`anchors/`，337 条，其中 249 条指向本目录、41 条指向 `runtime/cordis`、47 条指向没迁入的代码）和相关的缺陷记录（`findings/`，62 份）。`findings/` 是旧仓评审记录的原文，没有改动，其中提到的 `Fixtures/live-m58/`、`concepts-live-m58.json` 等夹具路径和 `LiveM58…`、`Real…` 一类测试名指旧仓真实试跑的样例，本仓已换成合成样例并改名（见[改了哪些地方](#改了哪些地方)）。锚点里的成员摘要是旧仓评审时的记录，这里不重算；检查只要求每条锚点声称的定理都在迁入的模型里。`DurableTasks/UnloadOrder` 锚在本仓改写过的 `DurableTasksPlugin.Apply` 上，模型里的会话耐久准入一步已不存在，接入前要复核。
+共 1323 条命名定理，其中 17 条 `private` 只在临时副本里公开后审计。每个模型保留旧仓的锚点文件（`anchors/`，322 条，其中 237 条指向本目录、41 条指向 `runtime/cordis`、44 条指向本仓没有的代码，即没迁入或已随 `packages` 批次删除的）和相关的缺陷记录（`findings/`，59 份）。`findings/` 是旧仓评审记录的原文，没有改动，其中提到的 `Fixtures/live-m58/`、`concepts-live-m58.json` 等夹具路径和 `LiveM58…`、`Real…` 一类测试名指旧仓真实试跑的样例，本仓已换成合成样例并改名（见[改了哪些地方](#改了哪些地方)）。锚点里的成员摘要是旧仓评审时的记录，这里不重算；检查只要求每条锚点声称的定理都在迁入的模型里。`DurableTasks/UnloadOrder` 锚在本仓改写过的 `DurableTasksPlugin.Apply` 上，模型里的会话耐久准入一步已不存在，接入前要复核。
 
-没有迁入的模型：DurableTasks 的会话耐久准入两份（代码没迁）与托管运行一份（托管属「不能搬」）；Session、Sandbox、Credentials、Protocols 的其余模型（对应的实现没迁，或只迁了契约）；写作的 15 个客户端、Web、工具与媒体模型；远征的其余 39 个模型（账本、裁决、哨兵、统计与客户端，对应的代码没迁）；做差分测试的 `Differential`。
+没有迁入的模型：DurableTasks 的会话耐久准入两份（代码没迁）与托管运行一份（托管属「不能搬」）；Session、Sandbox、Credentials、Protocols 的其余模型（对应的实现没迁，或只迁了契约）；写作的 15 个客户端、Web、工具与媒体模型；远征的其余 39 个模型（账本、裁决、哨兵、统计与客户端，对应的代码没迁）；做差分测试的 `Differential`。`packages` 批次的清单准入与语义版本两个模型随代码删除（#111 条件 3），它们的锚点和三份缺陷记录一并删除。
 
-`bash build/reuse-model.sh` 在临时副本里用旧仓的 `leanprover/lean4:v4.34.1` 构建全部模型，用 XP 门禁逐条 `#print axioms`，只允许 `propext`、`Quot.sound`、`Classical.choice`，并核对每个模型的定理数与 [来源清单](upstream.json) 的 `lean` 一节一致。只装了 XP 的 4.24 时这一步报错退出：幂等模型和三个写作模型的证明在 4.24 上不能求值字符串字面量，清单准入模型用到 4.24 没有的引理名，这里不做兼容改写。`build/verify.sh` 的 `reuse-lean` 一步执行同样的检查，结果写入 `artifacts/verification/reuse-lean.json`。
+`bash build/reuse-model.sh` 在临时副本里用旧仓的 `leanprover/lean4:v4.34.1` 构建全部模型，用 XP 门禁逐条 `#print axioms`，只允许 `propext`、`Quot.sound`、`Classical.choice`，并核对每个模型的定理数与 [来源清单](upstream.json) 的 `lean` 一节一致。只装了 XP 的 4.24 时这一步报错退出：幂等模型和三个写作模型的证明在 4.24 上不能求值字符串字面量，这里不做兼容改写。`build/verify.sh` 的 `reuse-lean` 一步执行同样的检查，结果写入 `artifacts/verification/reuse-lean.json`。
 
 ## 改了哪些地方
 
@@ -64,12 +62,11 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `extensions/longe-plugin-meeting` 的工程文件与 `longe-plugin.json`、`tests/Longe.Meeting.Tests` 的工程文件 | 去掉会议工具及其依赖，只留状态与折叠 |
 | `NovelCorePlugin.cs`、`NovelExportPlugin.cs` 及六个写作工程文件 | 去掉旧 Boot。作品和导出的根目录只取显式配置，未配置即拒绝启动，不回退到 `LONGE_HOME` 或 `~/.longe`；接入新宿主时由宿主传入。新增 `UnconfiguredRootTests.cs` 覆盖拒绝启动 |
 | `src/Longe.Llm/Longe.Llm.csproj`、`LlmCallConfig.cs` | 只编译写作用到的三个文件；去掉逐次凭据地址 `credentialRecordKey`。Longe.Attachment、Longe.Credentials 与其余 Llm 类型不迁 |
-| `src/Longe.PluginPackages/Longe.PluginPackages.csproj`、`tests/Longe.PluginPackages.Tests/Longe.PluginPackages.Tests.csproj` | 只编译和测试清单准入，去掉安装器、账号、注册表等依赖 |
 | `src/Longe.Expedition.Logbook/Longe.Expedition.Logbook.csproj` | 只编译取来的蓝图校验、模板目录、营地存储与奖章目录，去掉 Cordis、Core.Tools、Session.Query、Workspace.Contracts、PluginPackages 等只供账本服务、会话摄取、插件和提交工具的依赖；内建蓝图照旧复制到输出 |
 | `tests/Longe.Expedition.Logbook.Tests` 的工程文件、三份测试与 `TestDoubles.cs` | 删去要旧账本服务或插件的十条测试，以及会话查询、工作区登记和会话事件的替身，统计测试整份不取；营地与蓝图 7 条、存储与 JSON 3 条、奖章目录 1 条保留原样 |
 | `tests/Longe.DurableTasks.Tests/DurableTasksTests.cs` | 旧测试有竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 再断言，终态化或一直停在 Running 照样失败 |
 | `tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj`（新增） | 旧仓的持久任务测试放在 `Longe.PluginExtensions.Tests` 里，单独成工程，只引用本批工程 |
-| `formal/lean/lakefile.toml`、`formal/lean/LongeFormal.lean` | 只构建 LongeFormal 库，根文件只导入迁入的 50 个模型；旧仓的 CheckAxioms 库和差分测试可执行文件依赖没迁入的模型，公理审计改由 `build/reuse-model.py` 完成 |
+| `formal/lean/lakefile.toml`、`formal/lean/LongeFormal.lean` | 只构建 LongeFormal 库，根文件只导入留在这里的 48 个模型；旧仓的 CheckAxioms 库和差分测试可执行文件依赖没迁入的模型，公理审计改由 `build/reuse-model.py` 完成 |
 | 写作测试的样例：审校的 `tests/Longe.Novel.Review.Tests/Fixtures/review-sample/` 与 `ReviewSampleFixture.cs`，生产的 `tests/Longe.Novel.Production.Tests/Fixtures/` 四个样例与 `NovelDirectionSampleReplayTests.cs`（均为新增，替换旧仓的同类文件），以及引用它们或内联了试跑文字的 16 个测试与工程文件 | 所有者 2026-12-17 裁定：旧仓这些样例和测试里的句子取自真实试跑的模型输出，换成手写的合成样例。新样例只模仿当时的输出形态，不沿用当时的文字、人物和情节；断言钉住的行为和各工程的测试数不变，10 条测试随样例改名，逐个文件的理由见来源清单 |
 
 ## 怎样复核

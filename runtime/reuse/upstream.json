@@ -107,17 +107,6 @@
         "Longe.Novel.Export.Tests": 52
       }
     },
-    "packages": {
-      "title": "M4 清单准入与 ABI 判定",
-      "milestone": "M4",
-      "projects": [
-        "Longe.PluginPackages",
-        "Longe.Evolution"
-      ],
-      "tests": {
-        "Longe.PluginPackages.Tests": 124
-      }
-    },
     "expedition": {
       "title": "M8 远征的定义、营地、蓝图与奖章目录",
       "milestone": "M8",
@@ -481,8 +470,8 @@
     },
     "formal/lean/LongeFormal.lean": {
       "upstream": "5363bbb3cc21acb37ad10c88a85acf3d076d90821525fb35424af577e64500be",
-      "reason": "只导入随代码迁入的 50 个旧模型（持久任务、子进程、执行者协议、出站重定向、清单准入与语义版本、会议、写作、远征的蓝图与营地、LocalStorage），保留旧仓的导入顺序与头注释",
-      "local": "aac15746bbd1b96a6e659a9efb2c8bf72306e6a229727b33c68822c9f7115efa"
+      "reason": "只导入随代码迁入、仍在本目录的 48 个旧模型（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征的蓝图与营地、LocalStorage），保留旧仓的导入顺序与头注释；清单准入与语义版本两个模型随 packages 批次删除（#111 条件 3）",
+      "local": "1f95873b84e3b434e04a62103816fba7f7bf11ef72eae7aae951beee7b84a273"
     },
     "formal/lean/LongeFormal/DurableTasks/Idempotency.lean": {
       "upstream": "0b0f8ad990da4cca0b621bf2db9b5f4cad307cc933fa17935b47e4137769c4b7"
@@ -621,12 +610,6 @@
     },
     "formal/lean/LongeFormal/Novel/VariantPromotion.lean": {
       "upstream": "ca7a692999db0a2fb10f78f42a5b9f355131b9bf6c4f2cf74f8c0b91867e8483"
-    },
-    "formal/lean/LongeFormal/Packages/Admission.lean": {
-      "upstream": "b7cedc21959d6ae197bb9edeacadd8ed709f195df74c8d06b817a7a0be964007"
-    },
-    "formal/lean/LongeFormal/Packages/SemVer.lean": {
-      "upstream": "24e19dbdbc9bc499252d8b95220c0e6412f9b2ec431689d7e03d12ec90f45f8d"
     },
     "formal/lean/LongeFormal/Protocols/ClaudePermissionRouting.lean": {
       "upstream": "627aaaa3a844d7f814433fef0656ae2e904dbbf11e27d63d010c69b6aa1bd7c4"
@@ -772,12 +755,6 @@
     "formal/lean/anchors/Novel/VariantPromotion.yaml": {
       "upstream": "cbbb2de54144e62dbe144d8055c5acdcc47084e84754efe6203090a77e5c2d0a"
     },
-    "formal/lean/anchors/Packages/Admission.yaml": {
-      "upstream": "1ecfcc5f3fac4b9e780e13c5b3003b9b4270d4a05278c1d29e0953f525caf8af"
-    },
-    "formal/lean/anchors/Packages/SemVer.yaml": {
-      "upstream": "128b925eb5799695b23f0b0fcbac0b4dd5d639d14fd235a87fd53b10f17cc48d"
-    },
     "formal/lean/anchors/Protocols/ClaudePermissionRouting.yaml": {
       "upstream": "a0b26f5b993ce49f8d2212ed8b9ecd66bdbe7925cfa8a8b8de7240a0d637456a"
     },
@@ -840,9 +817,6 @@
     },
     "formal/lean/findings/localstorage-posix-rollback-exchange.md": {
       "upstream": "a1775b2105bc51fe29ff693bbdef0e4ee31c009fa2684a6fd64a52446581f1c1"
-    },
-    "formal/lean/findings/media-library-extension-deployment-metadata.md": {
-      "upstream": "1ef3e47d49502fff5472ca7ce8d2820b7db16118767f3e0c22c45a51211401bf"
     },
     "formal/lean/findings/mediagen-sleepuntil-checkpoint-discard.md": {
       "upstream": "7d041e1dec486fd610c31a4846aef6b155535c2d25297a04daa439943ec203e3"
@@ -954,12 +928,6 @@
     },
     "formal/lean/findings/novel-writing-mode-c2-defects.md": {
       "upstream": "dde39d4eecb161e467a6bccbf36a9a5a0fe22f660793aac90c44dae2bbf8eb5f"
-    },
-    "formal/lean/findings/packages-digit-pkgid.md": {
-      "upstream": "1e0c1b3dd73f4ef8e828a359897539014681bad8ccaaa89a5f6dbab76c636516"
-    },
-    "formal/lean/findings/packages-range-prerelease.md": {
-      "upstream": "83fecb37c22228c1bc3012739e3464d570bb4540f3527e9d861b29f5d1432421"
     },
     "formal/lean/findings/subprocess-login-probe-zombie-and-late-terminate.md": {
       "upstream": "1f59e1a3a86aff0fea673cfe0a8b4d2ccf07ac0155b71901608b2f91755df143"
@@ -1317,12 +1285,6 @@
     "src/Longe.DurableTasks/Longe.DurableTasks.csproj": {
       "upstream": "0529a1c9510ca72c76ef40d81b5bee2d0f52778fdd26c905174cf2ebd59d5d48"
     },
-    "src/Longe.Evolution/CapabilityTypes.cs": {
-      "upstream": "018d88ac68e68665fb11ff290ee710c5f4559f140f27b7165d302817570eb3c8"
-    },
-    "src/Longe.Evolution/Longe.Evolution.csproj": {
-      "upstream": "bd701b0949f1dd51acffe527441642ccd52bdc3fa0b3e1c4e502bdac651d6623"
-    },
     "src/Longe.Expedition.Definitions/ExpeditionModels.cs": {
       "upstream": "5689a0f115b2b0fb85deaea1d6681d04ecc998efd2d91eeab56aa4755253ea5e"
     },
@@ -1644,32 +1606,6 @@
     },
     "src/Longe.Novel.Review/ReviewContracts.cs": {
       "upstream": "e687a867d3854cdd1403c15ee7cdd09127e233fc705009192aaa2cdacff45749"
-    },
-    "src/Longe.PluginPackages/Longe.PluginPackages.csproj": {
-      "upstream": "d72217015f6585d28c8976456a2347d77b9516e1ff55aa84a8a627cd952b7cf8",
-      "reason": "只编译清单准入、ABI 判定和它们直接用到的清单类型；去掉 Boot、Profiles、账号、注册表、HMR、客户端模块、NuGet 与插件 SDK 内容",
-      "local": "1b81047ab7aaebc85040c3ffee1a175ada5bdd8c521ed67a825d01b994b84c32"
-    },
-    "src/Longe.PluginPackages/PackageAdmission.Abi.cs": {
-      "upstream": "62f47183c0bf5a54a666f9759d5a76849c5bbdd30b1375374c0540f11afac3f6"
-    },
-    "src/Longe.PluginPackages/PackageAdmission.cs": {
-      "upstream": "5dfac97921c35acfaa1302c3cced0d2531e1dd03c736ddb9f43315b288847384"
-    },
-    "src/Longe.PluginPackages/PluginExpeditionCatalog.cs": {
-      "upstream": "e0372766976cb28f278002870efa8eba0584c280307d6f919e2f4e483cb6caa7"
-    },
-    "src/Longe.PluginPackages/PluginMeta.cs": {
-      "upstream": "c64204c1e2e0f4e3a35033948d6ea4ebf6036d689e727c3a1ae5da8634a83265"
-    },
-    "src/Longe.PluginPackages/PluginPackageManifest.cs": {
-      "upstream": "1ae9ed5d8ae9a52e45c98346d00a1facc1e94d33e2b0d57136818df45cd01b7d"
-    },
-    "src/Longe.PluginPackages/PluginProtection.cs": {
-      "upstream": "fdc6167d864acba65c5e6cd8be7762afd017ecd54d1eea943b663f774f87d93c"
-    },
-    "src/Longe.PluginPackages/PluginThemeCatalog.cs": {
-      "upstream": "d796b64402a643eadb1227006ed1ed8e8cad44d1c6ae3d7f71abc8def4c534b7"
     },
     "src/Longe.Protocols/BoundedLineReader.cs": {
       "upstream": "ade32481deace8fb3576fb6995d23839c43daa132a9c34819945585d32d93fe3"
@@ -2209,14 +2145,6 @@
     "tests/Longe.Novel.Review.Tests/ReviewFixture.cs": {
       "upstream": "022f418205143287f9debded69ef00c4e584bf7645ef17c96900615096a54a5b"
     },
-    "tests/Longe.PluginPackages.Tests/Longe.PluginPackages.Tests.csproj": {
-      "upstream": "01cb1a51cf9a51e82533a024d2295160aa7866b2de80e0ffa8a1e9799e328bac",
-      "reason": "只跑清单准入测试，引用准入工程及其依赖；去掉安装器、市场、账号、Web 客户端等测试依赖",
-      "local": "60207873bad6e575e9a8cdc7a947d7aaec3312ce1380ee840e1a68be9d543e34"
-    },
-    "tests/Longe.PluginPackages.Tests/ManifestAdmissionTests.cs": {
-      "upstream": "1eb5b63f2eecb71b6d29196b658ba112c6f26a2e0ad6276aecad6deaa9d79081"
-    },
     "tests/Longe.Protocols.Tests/BoundedLineReaderTests.cs": {
       "upstream": "9e3d8b15caeaeb763f49427bb7edba6d8804b99a1637117d798f2f35ae2a2b92"
     },
@@ -2265,7 +2193,7 @@
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "0cc206cd09736289b3f7c21ed08395dbf10a22277aec7a5f8bb8ac91c2960469",
+      "sha256": "f37f09873c4a0d4cf37ae551963e1e9a9073a76d8d227d9ea6394010fe41ce82",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {
@@ -2585,16 +2513,6 @@
       "Novel/VariantPromotion": {
         "batch": "novel",
         "theorems": 15,
-        "private": 0
-      },
-      "Packages/Admission": {
-        "batch": "packages",
-        "theorems": 24,
-        "private": 0
-      },
-      "Packages/SemVer": {
-        "batch": "packages",
-        "theorems": 32,
         "private": 0
       },
       "Protocols/ClaudePermissionRouting": {
