@@ -60,6 +60,11 @@ const call=(operation,value)=>Longe.service(operation,value)
 let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
 let pending,presenting,applying=false,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
 let showTutorial=Longe.showTutorial,creating,listed,watching
+let sendShortcut=Longe.sendShortcut==='mod-enter'?'mod-enter':'enter'
+if(Longe.chatWidth==='wide')document.documentElement.dataset.chatWidth='wide'
+function syncSendHint(){
+  $('send').title=sendShortcut==='mod-enter'?'发送消息 ('+(apple?'⌘ Enter':'Ctrl+Enter')+')':'发送消息 (Enter)'
+}
 function guard(action){return async(...args)=>{try{await action(...args)}catch(e){if(!aborted)alertBox(msg(e))}}}
 function click(name,action){$(name).onclick=guard(action)}
 function alertBox(text,label,action){
@@ -306,7 +311,13 @@ input.addEventListener('compositionstart',()=>{composing=true})
 input.addEventListener('compositionend',()=>{composing=false;queueSave()})
 input.addEventListener('keydown',event=>{
   if(suggestionKeys(event))return
-  if(event.key!=='Enter'||event.isComposing||composing||event.keyCode===229||event.shiftKey||event.repeat)return
+  if(event.key!=='Enter'||event.isComposing||composing||event.keyCode===229||event.repeat)return
+  const mod=apple?event.metaKey&&!event.ctrlKey:event.ctrlKey&&!event.metaKey
+  if(sendShortcut==='mod-enter'){
+    if(!mod||event.altKey)return
+  }else if(event.shiftKey||event.altKey||event.ctrlKey||event.metaKey){
+    return
+  }
   event.preventDefault()
   if(!$('send').disabled&&!state.busy)guard(send)()
 })
@@ -542,6 +553,8 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences}})=>gu
   if(preferences){
     if(preferences.theme)document.documentElement.dataset.theme=preferences.theme
     if(preferences.chrome!=null)document.documentElement.style.setProperty('--host-space',preferences.chrome+'px')
+    if(preferences.chatWidth)document.documentElement.dataset.chatWidth=preferences.chatWidth==='wide'?'wide':'standard'
+    if(preferences.sendShortcut){sendShortcut=preferences.sendShortcut==='mod-enter'?'mod-enter':'enter';syncSendHint()}
     if(preferences.showTutorial==null)return
     showTutorial=!!preferences.showTutorial
     actions()
@@ -602,6 +615,7 @@ async function boot(){
   else if(recent)await choose(recent.session)
   else {blank();takeFocus()}
 }
+syncSendHint()
 initControls()
 Longe.ready()
 if(!Longe.checking)guard(boot)()

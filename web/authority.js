@@ -36,7 +36,7 @@ const errors={
   REVOKED:'提供方或凭据已变更，原有授权已撤回。请重新核对。', CREDENTIAL_CHANGED:'凭据已变更，请重新核对模型与外发范围。',
   POPUP_BLOCKED:'系统阻止了打开新窗口。你可以继续在当前窗口审阅。'
 }
-const explain=e=>errors[e.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
+export const explain=e=>errors[e?.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
 function group(...children){
   const row=node('div',null,'ownerRow')
   row.append(...children)
@@ -168,14 +168,16 @@ export function dismissAuthority(owner){ sessions.get(owner)?.() }
 
 /** One trusted view at a time. A view can name the next one, such as the picker opening the centre. */
 export async function present(request) {
-  const {owner,session,call,anchor}=request
+  const {owner,session,call,anchor,openModelsCentre}=request
   if(sessions.has(owner))return false
   const register=stop=>{if(stop)sessions.set(owner,stop);else sessions.delete(owner)}
   let next={view:request.view}
   for(;;){
     const {view,focus}=next
     const result=view==='model'?await choose({call,explain,register,session,anchor,focus}):
-      view==='models'?await centre({call,explain,register,focus}):
+      view==='models'?(openModelsCentre
+        ? await openModelsCentre({call,explain,register,focus})
+        : await centre({call,explain,register,focus})):
       view==='access'?await chooseAccess({call,explain,register,session,anchor,snapshot:request.snapshot}):
       await show({...request,view})
     next=result?.view?result:null

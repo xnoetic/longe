@@ -54,70 +54,80 @@ function row(title,hint,...controls){
 }
 const searchable=m=>[m.name,m.model,m.modelName,m.modelId,m.providerLabel].filter(Boolean).join(' ').toLocaleLowerCase()
 
-/** The configuration centre. It never changes the model of a conversation. */
-export function centre({call,explain,register,focus=null}){
-  return new Promise(resolve=>{
-    let data,selected=focus||null,openGroup=null,waiting=false,listing=null,closed=false,timer,filter='',suspendedOpen=false,tried=false
-    const asked=new Set()
-    const dialog=node('dialog',null,'modelCentre')
-    dialog.setAttribute('aria-labelledby','modelCentreTitle')
-    const top=node('header'),titles=node('div'),title=node('h2','模型提供方')
-    title.id='modelCentreTitle'
-    titles.append(title,node('p','在这里添加和管理模型来源，或把几个来源合成一条智能路由。会话用哪个模型，在输入框旁选择。'))
-    const card=node('div',null,'mcCard'),rail=node('nav',null,'mcRail'),pane=node('section',null,'mcPane')
-    rail.setAttribute('aria-label','模型来源')
-    pane.tabIndex=-1
-    const problem=node('p',null,'mcProblem')
-    problem.setAttribute('role','alert')
-    problem.hidden=true
-    card.append(rail,pane)
-    function close(value=true){
-      if(closed)return
-      closed=true
-      clearTimeout(timer)
-      closePopup()
-      register(null)
-      dialog.close()
-      dialog.remove()
-      resolve(value)
-    }
-    top.append(titles,iconButton('close','关闭模型提供方',()=>close()))
-    dialog.append(top,problem,card)
+/** The configuration centre. It never changes the model of a conversation.
+ *  When `container` is given, mounts inline inside the full-screen Settings page; otherwise opens a modal dialog. */
+function buildCentre({call,explain,register,focus=null,container=null,onChanged=null,onClose=null}){
+  let resolvePromise
+  const promise=new Promise(r=>{resolvePromise=r})
+  const embedded=!!container
+  let data,selected=focus||null,openGroup=null,waiting=false,listing=null,closed=false,timer,filter='',suspendedOpen=false,tried=false
+  const asked=new Set()
+  const dialog=embedded?node('div',null,'modelCentre embedded'):node('dialog',null,'modelCentre')
+  dialog.setAttribute('aria-labelledby','modelCentreTitle')
+  const top=node('header'),titles=node('div'),title=node('h2','模型提供方')
+  title.id='modelCentreTitle'
+  titles.append(title,node('p','在这里添加和管理模型来源，或把几个来源合成一条智能路由。会话用哪个模型，在输入框旁选择。'))
+  const card=node('div',null,'mcCard'),rail=node('nav',null,'mcRail'),pane=node('section',null,'mcPane')
+  rail.setAttribute('aria-label','模型来源')
+  pane.tabIndex=-1
+  const problem=node('p',null,'mcProblem')
+  problem.setAttribute('role','alert')
+  problem.hidden=true
+  card.append(rail,pane)
+  function close(value=true){
+    if(closed)return
+    closed=true
+    clearTimeout(timer)
+    closePopup()
+    for(const d of document.querySelectorAll('.uiDialog'))d.dispatchEvent(new Event('cancel',{cancelable:true}))
+    register?.(null)
+    if(!embedded)dialog.close()
+    dialog.remove()
+    onClose?.(value)
+    resolvePromise(value)
+  }
+  top.append(titles)
+  if(!embedded)top.append(iconButton('close','关闭模型提供方',()=>close()))
+  dialog.append(top,problem,card)
+  if(!embedded){
     dialog.oncancel=e=>{e.preventDefault();if(e.target===dialog&&!closePopup(true))close()}
     backdropClose(dialog,()=>close())
-    register(()=>{for(const d of document.querySelectorAll('.uiDialog'))d.dispatchEvent(new Event('cancel',{cancelable:true}));close(false)})
     document.body.append(dialog)
     dialog.showModal()
+  }else{
+    container.replaceChildren(dialog)
+  }
+  register?.(()=>close(false))
 
-    function fail(text){problem.textContent=text;problem.hidden=!text}
-    async function read(){
-      data=await call('providers')
-      if(closed)return
-      if(selected!=='routes'&&!data.providers?.some(p=>p.route===selected))selected=data.providers?.[0]?.route??(data.groups?.length?'routes':null)
-      render()
-    }
-    /** Applies one change, then shows what was really saved. Returns whether it was. */
-    async function update(args){
-      // A server's list is also read without being asked for. A change made meanwhile waits for that.
-      if(args.action!=='discover')await listing
-      if(waiting||closed)return false
-      waiting=true
-      fail('')
-      dialog.setAttribute('aria-busy','true')
-      let ok=false,message=''
-      try{data=await call('provider',args);ok=true}
-      catch(e){
-        message=explain(e)
-        if(e.code==='SETTINGS')try{message='未保存：'+((await call('providers')).rejected||'请核对填写的内容。')}catch{}
-      }finally{waiting=false;dialog.removeAttribute('aria-busy')}
-      if(closed)return ok
-      if(ok)render();else {await read().catch(()=>{});fail(message)}
-      return ok
-    }
-    function discover(route){
-      if(!waiting)listing=update({action:'discover',route}).finally(()=>{listing=null})
-    }
-    const live=()=>data.providers?.find(p=>p.route===selected)
+  function fail(text){problem.textContent=text;problem.hidden=!text}
+  async function read(){
+    data=await call('providers')
+    if(closed)return
+    if(selected!=='routes'&&!data.providers?.some(p=>p.route===selected))selected=data.providers?.[0]?.route??(data.groups?.length?'routes':null)
+    render()
+  }
+  /** Applies one change, then shows what was really saved. Returns whether it was. */
+  async function update(args){
+    // A server's list is also read without being asked for. A change made meanwhile waits for that.
+    if(args.action!=='discover')await listing
+    if(waiting||closed)return false
+    waiting=true
+    fail('')
+    dialog.setAttribute('aria-busy','true')
+    let ok=false,message=''
+    try{data=await call('provider',args);ok=true}
+    catch(e){
+      message=explain(e)
+      if(e.code==='SETTINGS')try{message='未保存：'+((await call('providers')).rejected||'请核对填写的内容。')}catch{}
+    }finally{waiting=false;dialog.removeAttribute('aria-busy')}
+    if(closed)return ok
+    if(ok){render();if(args.action!=='discover')onChanged?.()}else {await read().catch(()=>{});fail(message)}
+    return ok
+  }
+  function discover(route){
+    if(!waiting)listing=update({action:'discover',route}).finally(()=>{listing=null})
+  }
+  const live=()=>data.providers?.find(p=>p.route===selected)
 
     function render(){
       const scroll=pane.scrollTop,held=document.activeElement?.closest?.('[data-key]')?.dataset.key
@@ -204,6 +214,7 @@ export function centre({call,explain,register,focus=null}){
         list.append(fold,inner)
       }
       const bottom=node('div',null,'mcRailBottom')
+      bottom.hidden=!on.length&&!off.length
       bottom.append(textButton('添加提供方',addProvider,'secondary','plus'))
       const compact=node('button',null,'mcCompact')
       compact.type='button'
@@ -215,8 +226,8 @@ export function centre({call,explain,register,focus=null}){
     }
     function renderEmpty(){
       const box=node('div',null,'mcBlank')
-      box.append(routeAvatar('large','models'),node('h3','接入第一个模型来源'),
-        node('p','可以用 DeepSeek、OpenAI、Anthropic、预置服务、本机服务，或任何兼容的地址。密钥只存入这台设备的安全存储。'),
+      box.append(routeAvatar('large','models'),node('h3','添加第一个模型提供方'),
+        node('p','支持 DeepSeek、OpenAI、Anthropic、预置或本机兼容服务；密钥仅保存在这台设备的安全存储中。'),
         textButton('添加提供方',addProvider,'primary','plus'))
       pane.append(box)
     }
@@ -684,10 +695,21 @@ export function centre({call,explain,register,focus=null}){
         },'primary'))
       })
     }
-    read().then(()=>{if(!closed)(rail.querySelector('[aria-current=true]')||rail.querySelector('button'))?.focus({preventScroll:true})})
-      .catch(e=>{if(!closed)fail(explain(e))})
-  })
+  read().then(()=>{if(!closed&&!embedded)(rail.querySelector('[aria-current=true]')||rail.querySelector('button'))?.focus({preventScroll:true})})
+    .catch(e=>{if(!closed)fail(explain(e))})
+  return {
+    promise,
+    close,
+    reload:()=>{if(!closed)read().catch(e=>{if(!closed)fail(explain(e))})},
+    focusRoute:next=>{if(!closed&&next){selected=next;openGroup=null;render()}}
+  }
 }
+
+/** Modal configuration centre (used in detached windows or direct authority calls). */
+export function centre(opts){ return buildCentre(opts).promise }
+
+/** Embedded configuration centre mounted inside the full-screen Settings page. */
+export function mountCentre(opts){ return buildCentre(opts) }
 
 /** The model of one conversation, beside its composer. Resolves with the next view to open, or a boolean. */
 export function choose({call,explain,register,session,anchor,focus}){

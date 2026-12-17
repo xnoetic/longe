@@ -62,6 +62,9 @@ pre{max-width:100%}
 #tabs{padding-left:var(--gutter);gap:34px;flex:none}
 .wrap{width:min(820px,calc(100% - 64px));margin-inline:auto}
 @container desk (min-width:935px){.wrap{width:clamp(720px,67%,915px)}}
+:root[data-chat-width=wide] .wrap{width:min(1160px,calc(100% - 48px))}
+@container desk (min-width:935px){:root[data-chat-width=wide] .wrap{width:clamp(840px,88%,1240px)}}
+:root[data-chat-width=wide] #record .user{max-width:min(86%,860px)}
 #reading{flex:1;overflow:auto;overscroll-behavior:contain;min-height:0;scroll-behavior:auto;overflow-anchor:none;scrollbar-gutter:stable both-edges}
 #thread{padding:24px 16px 8px}
 #record{display:flex;flex-direction:column;align-items:stretch}

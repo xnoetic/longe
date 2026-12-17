@@ -163,10 +163,12 @@ function parseError(err) {
 }
 
 /**
- * Opens the trusted Host Usage Centre modal.
+ * Opens the trusted Host Usage Centre (embedded inside full-screen Settings when `container` is passed,
+ * or as a standalone modal dialog otherwise).
  * Returns a controller handle { close, reload } so shell.js can dismiss on revocation or reload on provider edits.
  */
-export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
+export function openUsage({ call, openModels, trigger, onSummary, onClose, container = null }) {
+  const embedded = !!container
   let snapshot = null
   let loading = true
   let refreshingAll = false
@@ -184,7 +186,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   let flashTimer = 0
   let clockOffsetMs = 0
 
-  const dialog = node('dialog', null, 'usageCentre')
+  const dialog = embedded ? node('div', null, 'usageCentre embedded') : node('dialog', null, 'usageCentre')
   dialog.setAttribute('aria-labelledby', 'usageCentreTitle')
 
   // Header
@@ -207,6 +209,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   addBtn.onclick = e => { if (e.isTrusted && snapshot) openAccountSheet(null) }
 
   const closeBtn = iconButton('close', '关闭用量与额度', () => close(), 'ucCloseBtn')
+  if (embedded) closeBtn.hidden = true
   actions.append(refreshBtn, addBtn)
   header.append(titles, actions, closeBtn)
 
@@ -269,10 +272,12 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     return Date.now() + clockOffsetMs
   }
 
+  const scroller = () => (embedded ? container.closest('.spMain') : null) || body
+
   function showTab(id) {
     if (tab === id) return
     tab = id
-    body.scrollTop = 0
+    scroller().scrollTop = 0
     updateTabSelection()
     renderBody()
   }
@@ -317,21 +322,25 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     clearTimeout(flashTimer)
     closePopup()
     for (const d of document.querySelectorAll('.uiDialog')) d.dispatchEvent(new Event('cancel', { cancelable: true }))
-    dialog.close()
+    if (!embedded) dialog.close()
     dialog.remove()
     onClose?.()
-    if (trigger && document.contains(trigger) && !trigger.hidden) {
+    if (!embedded && trigger && document.contains(trigger) && !trigger.hidden) {
       try { trigger.focus({ preventScroll: true }) } catch { /* ignore */ }
     }
   }
 
-  dialog.oncancel = e => {
-    e.preventDefault()
-    if (e.target === dialog && !closePopup(true)) close()
+  if (!embedded) {
+    dialog.oncancel = e => {
+      e.preventDefault()
+      if (e.target === dialog && !closePopup(true)) close()
+    }
+    backdropClose(dialog, () => close())
+    document.body.append(dialog)
+    dialog.showModal()
+  } else {
+    container.replaceChildren(dialog)
   }
-  backdropClose(dialog, () => close())
-  document.body.append(dialog)
-  dialog.showModal()
 
   function acceptSnapshot(next) {
     // Replies can arrive out of order. An older one never replaces a newer one.
@@ -424,10 +433,11 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   }
 
   function renderBody() {
-    const top = body.scrollTop
+    const view = scroller()
+    const top = view.scrollTop
     const key = focusKey() || (document.activeElement === document.body || document.activeElement === dialog ? pendingFocus : null)
     drawBody()
-    body.scrollTop = top
+    view.scrollTop = top
     restoreFocus(key)
     showHighlighted()
   }
@@ -792,7 +802,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     if (openModels) {
       const modelsBtn = node('button', '打开模型提供方', 'secondary')
       modelsBtn.type = 'button'
-      modelsBtn.onclick = () => { close(); openModels() }
+      modelsBtn.onclick = () => { if (!embedded) close(); openModels() }
       acts.append(modelsBtn)
     }
     box.append(acts)
@@ -846,7 +856,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       if (acct) {
         if (a.kind === 'auth') {
           acts.append(action(acct.link ? '模型提供方' : '更新凭据', 'fix', () => {
-            if (acct.link && openModels) { close(); openModels() }
+            if (acct.link && openModels) { if (!embedded) close(); openModels() }
             else openAccountSheet(acct)
           }))
         }
@@ -930,7 +940,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     const h2 = node('div', null, 'ucSectionHead')
     h2.append(node('h3', `未识别的模型路由 (${unlinked.length})`))
     if (openModels) {
-      h2.append(action('管理模型提供方', 'models', () => { close(); openModels() }))
+      h2.append(action('管理模型提供方', 'models', () => { if (!embedded) close(); openModels() }))
     }
     sec2.append(h2)
     sec2.append(node('p', unlinked.length > 0
@@ -1161,7 +1171,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
           if (openModels) {
             const go = node('button', '管理模型提供方', 'secondary')
             go.type = 'button'
-            go.onclick = () => { closeSheet(); close(); openModels() }
+            go.onclick = () => { closeSheet(); if (!embedded) close(); openModels() }
             info.append(go)
           }
           credHost.append(info)

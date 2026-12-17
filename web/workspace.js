@@ -1,4 +1,4 @@
-// A-34/35. Layout owns geometry only. It never opens an app or reads an application frame.
+// A-34/35, D-59. Layout owns geometry only. It never opens an app or reads an application frame.
 const byId = id => document.getElementById(id)
 const storageKey = 'longe:layout:1'
 const defaults = Object.freeze({nav:'left',side:'right',navWidth:null,sideWidth:360,
@@ -24,22 +24,24 @@ function describe(button,label,icon) {
 }
 
 export function createLayout(onSide,onPages) {
-  const root = byId('layout'), settings = byId('settings'), rail = byId('rail')
+  const root = byId('layout'), rail = byId('rail')
   const navButton = byId('toggleNav'), sideButton = byId('toggleSide')
   const hideRail = byId('hideRail'), hideSide = byId('hideSide')
   const brand = hideRail.parentElement, sideHead = byId('sideHead')
-  const utility = byId('arrange').parentElement, title = byId('title')
+  const title = byId('title')
   let pref = preferences(), side = false, focus = false, drawer = false, overlay = false
   let drag, stack = false, hasWorkbench = false
   const sizes = {}
+  const listeners = new Set()
+  function notify() {
+    const state = getState()
+    for (const fn of listeners) fn(state)
+  }
   function save() {
     try { localStorage.setItem(storageKey,JSON.stringify(pref)) } catch { /* Memory only. */ }
   }
   const opened = byId('opened'), bar = byId('workbar'), pagesMenu = byId('pagesMenu')
-  const appSettings = byId('appSettings')
   const popovers = [
-    [settings, byId('arrange')],
-    [appSettings, byId('openSettings')],
     [pagesMenu, byId('showPages')],
     [byId('appsMenu'), byId('openApps')]
   ]
@@ -100,17 +102,31 @@ export function createLayout(onSide,onPages) {
     grip.setAttribute('aria-valuenow',size)
     grip.setAttribute('aria-valuetext',size+' 像素')
     grip.title = '拖动调整'+label+'，双击恢复默认'
-    const buttons = byId(id+'Position')
-    buttons.hidden = vertical || (id==='nav' && overlay)
-    buttons.closest('fieldset').hidden = buttons.hidden ||
-      (id==='side' && !visible && sideButton.hidden)
-    for (const b of buttons.children) b.setAttribute('aria-pressed',String(b.dataset.dock===dock))
   }
   // A-35. Collapse belongs to the panel itself, reopen belongs to the main bar.
   // Reorder only controls, and only when the dock changes. Keep the applications mounted.
   function atEdge(parent,button,start) {
     if (start && parent.firstElementChild!==button) parent.prepend(button)
     if (!start && parent.lastElementChild!==button) parent.append(button)
+  }
+  function isDefault() {
+    return pref.nav===defaults.nav && pref.side===defaults.side && pref.navWidth===defaults.navWidth &&
+      pref.sideWidth===defaults.sideWidth && pref.sideHeight===defaults.sideHeight &&
+      pref.rail===defaults.rail && pref.tabs===defaults.tabs && !side
+  }
+  function getState() {
+    return {
+      nav: pref.nav,
+      side: pref.side,
+      tabs: pref.tabs,
+      hasPages: !byId('showPages').hidden,
+      focus,
+      stack,
+      overlay,
+      sideVisible: side,
+      sideAvailable: !sideButton.hidden || side,
+      isDefault: isDefault()
+    }
   }
   function arrange() {
     if (root.classList.contains('detachedWindow')) return
@@ -154,10 +170,8 @@ export function createLayout(onSide,onPages) {
     root.classList.toggle('drawer',drawer)
     root.classList.toggle('focus',focus)
     root.classList.toggle('show-side',shown)
-    byId('compactHint').hidden = !stack || sideButton.hidden
     byId('workbar').hidden = focus
     byId('leaveFocus').hidden = !focus
-    byId('togglePages').setAttribute('aria-pressed',String(pref.tabs))
     rail.hidden = !nav
     rail.setAttribute('role',drawer ? 'dialog':'complementary')
     if (drawer) rail.setAttribute('aria-modal','true')
@@ -175,6 +189,7 @@ export function createLayout(onSide,onPages) {
     if (stack) measure('side',shown,sh||minHeight,minHeight,maxHeight,pref.side,true)
     else measure('side',shown,sw||minSide,minSide,maxSide,pref.side)
     placeMenu()
+    notify()
   }
   function changeSize(id,next,persist=true) {
     const {field,min,max} = sizes[id]
@@ -192,11 +207,6 @@ export function createLayout(onSide,onPages) {
   }
   for (const id of ['nav','side']) {
     const grip = byId(id+'Grip')
-    for (const button of byId(id+'Position').children) button.onclick = () => {
-      pref[id] = button.dataset.dock
-      save()
-      arrange()
-    }
     grip.onpointerdown = e => {
       if (drag || !e.isPrimary || e.button!==0) return
       const {vertical,sign,size} = sizes[id]
@@ -231,12 +241,13 @@ export function createLayout(onSide,onPages) {
     arrange()
     if (restore) navButton.focus()
   }
-  function setFocus(value) {
-    focus = value
-    settings.hidePopover()
+  function setFocus(value, moveFocus = true) {
+    focus = !!value
     arrange()
-    const target = focus ? byId('leaveFocus') : byId('arrange')
-    target.focus()
+    if (moveFocus) {
+      const target = focus ? byId('leaveFocus') : byId('arrange')
+      target?.focus()
+    }
   }
   navButton.onclick = () => {
     if (overlay) drawer = true
@@ -254,29 +265,13 @@ export function createLayout(onSide,onPages) {
   }
   sideButton.onclick = () => onSide(true)
   hideSide.onclick = () => { onSide(false);sideButton.focus({preventScroll:true}) }
-  byId('togglePages').onclick = () => {
-    pref.tabs = !pref.tabs
-    save()
-    arrange()
-    onPages()
-  }
-  byId('resetLayout').onclick = () => {
-    pref = {...defaults}
-    save()
-    onSide(false)
-    onPages()
-    arrange()
-    settings.hidePopover()
-    byId('arrange').focus()
-  }
-  byId('focusMode').onclick = () => setFocus(true)
   byId('leaveFocus').onclick = () => setFocus(false)
   for (const [menu,button] of popovers) {
     // Popover toggle fires asynchronously. Set the starting point before the first paint.
     menu.addEventListener('beforetoggle',e => {
       if (e.newState!=='open') return
       const rect = button.getBoundingClientRect()
-      const width = Math.min(menu === appSettings ? 264 : 304, innerWidth - 16)
+      const width = Math.min(304, innerWidth - 16)
       menu.style.left = clamp(rect.right - width, 8, innerWidth - width - 8) + 'px'
       if (rect.bottom > innerHeight / 2) {
         menu.style.top = 'auto'
@@ -290,13 +285,14 @@ export function createLayout(onSide,onPages) {
   }
   document.addEventListener('keydown',e => {
     if (root.classList.contains('detachedWindow') || byId('helpReader').open || byId('seasonDial')?.open) return
+    if (byId('settingsPage') && !byId('settingsPage').hidden) return
     if (drawer && e.key==='Tab') {
       const items = [...rail.querySelectorAll('button:enabled,input:enabled')].filter(b=>b.getClientRects().length)
       const first = items[0], last = items.at(-1)
       if (e.shiftKey && document.activeElement===first) { e.preventDefault();last.focus() }
       if (!e.shiftKey && document.activeElement===last) { e.preventDefault();first.focus() }
     }
-    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || settings.matches(':popover-open') || appSettings.matches(':popover-open') || rail.querySelector(':popover-open')) return
+    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || rail.querySelector(':popover-open')) return
     if (drawer) hideDrawer()
     else if (focus) setFocus(false)
   })
@@ -314,11 +310,36 @@ export function createLayout(onSide,onPages) {
     },
     get side() { return side },
     get tabs() { return pref.tabs },
+    get focus() { return focus },
+    getState,
+    setDock(id, dock) {
+      if (!['nav','side'].includes(id) || !['left','right'].includes(dock)) return
+      pref[id] = dock
+      save()
+      arrange()
+    },
+    setTabs(value) {
+      pref.tabs = !!value
+      save()
+      arrange()
+      onPages()
+    },
+    setFocus,
+    resetLayout() {
+      pref = {...defaults}
+      focus = false
+      save()
+      onSide(false)
+      onPages()
+      arrange()
+    },
+    onChange(fn) {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    },
     pagesChanged() {
-      byId('togglePages').hidden = byId('showPages').hidden
-      byId('sideOptions').hidden = sideButton.hidden || stack && !side
-      byId('compactHint').hidden = !stack || sideButton.hidden
       measureTabs()
+      notify()
     },
     showSide(value) { side=value;hideDrawer(false);arrange() },
     dismissDrawer() { hideDrawer(false) }
