@@ -4475,6 +4475,11 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     assert.equal(await spare.evaluate(c=>Math.round(c.getBoundingClientRect().height)),88)
     assert.equal(await usageDlg.locator('.ucBody').evaluate(b=>b.scrollTop),scrolled)
     assert.equal(await again.evaluate(b=>b===document.activeElement),true)
+    // The cooldown notice is brief: the card's own reason returns in the same strip and the keyboard stays put.
+    await spare.getByText('15 秒内只查询一次').waitFor({state:'detached',timeout:10000})
+    await spare.getByText('凭据已失效').waitFor()
+    assert.equal(await spare.evaluate(c=>Math.round(c.getBoundingClientRect().height)),88)
+    assert.equal(await again.evaluate(b=>b===document.activeElement),true)
     // Typing survives the progress redraws of a full refresh.
     const search=usageDlg.getByRole('searchbox')
     await search.fill('Dev')

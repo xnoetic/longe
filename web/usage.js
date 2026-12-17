@@ -217,6 +217,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   let closed = false
   let highlightId = null
   let flashTimer = 0
+  let noteTimer = 0
   let clockOffsetMs = 0
   let initialHydrated = false
   let deferredBodyRender = false
@@ -686,6 +687,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     removeEventListener('resize', onViewportResize)
     clearInterval(tickTimer)
     clearTimeout(flashTimer)
+    clearTimeout(noteTimer)
     for (const timer of freshTimers.values()) clearTimeout(timer)
     freshTimers.clear()
     closeDetail(false)
@@ -1228,6 +1230,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
 
       if (noteText) {
         const toast = node('span', noteText, 'ucStripNote truncate')
+        toast.title = noteText
         toast.setAttribute('role', 'status')
         lead.append(toast)
       } else {
@@ -1291,6 +1294,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       const bmeta = node('div', null, 'ucPrimaryMeta')
       if (noteText) {
         const toast = node('span', noteText, 'ucStripNote truncate')
+        toast.title = noteText
         toast.setAttribute('role', 'status')
         bmeta.append(toast)
       } else {
@@ -1313,6 +1317,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       const stateRow = node('div', null, 'ucStateStrip' + (busy ? ' is-syncing' : ''))
       const msgText = noteText || item.error || (!acct.enabled ? '已暂停自动巡检与提醒。' : busy ? '正在同步最新额度…' : '尚未获取额度读数。')
       const msg = node('span', msgText, 'ucStateMsg truncate')
+      msg.title = msgText
       if (noteText) msg.setAttribute('role', 'status')
       stateRow.append(msg)
 
@@ -1423,6 +1428,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     else refreshingAll = true
     actionError = ''
     cardNote = null
+    clearTimeout(noteTimer)
     renderAll(true)
     // One slow platform must not hold back the readings that already arrived.
     const progress = id ? 0 : setInterval(() => loadState(), 1500)
@@ -1432,8 +1438,16 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       loadError = ''
       acceptSnapshot(next)
       const now = attempt()
-      if (id && now?.account.enabled && now.lastAttemptAt && now.lastAttemptAt === before)
-        cardNote = { id, text: now.status === 'rate-limited' ? '平台正在限流，稍后才会再次查询。' : '刚刚查询过，每个账号 15 秒内只查询一次。' }
+      if (id && now?.account.enabled && now.lastAttemptAt && now.lastAttemptAt === before) {
+        // The notice borrows the card's single strip, so it steps aside and the account's own state shows again.
+        const note = { id, text: now.status === 'rate-limited' ? '平台正在限流，稍后才会再次查询。' : '刚刚查询过，每个账号 15 秒内只查询一次。' }
+        cardNote = note
+        noteTimer = setTimeout(() => {
+          if (closed || cardNote !== note) return
+          cardNote = null
+          renderAll(true)
+        }, 6000)
+      }
     } catch (err) {
       if (closed) return
       actionError = parseError(err)
