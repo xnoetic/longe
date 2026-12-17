@@ -114,7 +114,7 @@ class RenderCallsVmap(RenderBase):
     def test_vmap_bin_may_be_a_relative_path(self):
         script = self.ws.path("tools/vmap")
         script.parent.mkdir()
-        script.write_text(f"#!{sys.executable}\n" + STUB_SOURCE, encoding="utf-8")
+        script.write_text("#!/usr/bin/env python3\n" + STUB_SOURCE, encoding="utf-8")
         script.chmod(script.stat().st_mode | stat.S_IXUSR)
         self.use_env(VMAP_BIN="./tools/vmap")
         result = self.ws.run("render", "--out", OUT)
@@ -126,7 +126,7 @@ class RenderCallsVmap(RenderBase):
         bin_dir = self.tools / "bin"
         bin_dir.mkdir()
         script = bin_dir / "vmap"
-        script.write_text(f"#!{sys.executable}\n" + STUB_SOURCE, encoding="utf-8")
+        script.write_text("#!/usr/bin/env python3\n" + STUB_SOURCE, encoding="utf-8")
         script.chmod(script.stat().st_mode | stat.S_IXUSR)
         env = {k: v for k, v in os.environ.items() if k != "VMAP_BIN"}
         env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"

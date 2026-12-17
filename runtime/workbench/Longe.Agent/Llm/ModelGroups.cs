@@ -216,9 +216,10 @@ internal static class GroupPicker
 
 /// <summary>A group as the conversation's chosen model. It is never sent to: a task binds a source first.</summary>
 internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<RouteModel> sources,
-    IReadOnlyList<RouteModel>? active=null) : IModel
+    IReadOnlyList<RouteModel>? active=null,bool forNew=false) : IModel
 {
     internal ModelGroup Group=>group;
+    internal bool ForNew=>forNew;
     internal IReadOnlyList<RouteModel> Sources=>sources;
     internal IReadOnlyList<RouteModel> Active=>active ?? sources;
     internal IReadOnlyList<string> Efforts=>ModelGroup.Efforts.Where(e=>sources.Any(s=>s.SupportsEffort(e))).ToArray();
@@ -232,7 +233,7 @@ internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<
         sources.Count>0 && sources.All(s=>s.Profile.Images));
     public void Check(string session,string? task)
     {
-        if (!Active.Any(s=>hub.BlockOf(s)==null)) throw new DeskError("NO_SOURCE");
+        if (ForNew && !hub.IsOffered(this) || !Active.Any(s=>hub.BlockOf(s)==null)) throw new DeskError("NO_SOURCE");
     }
     public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>throw new DeskError("MODEL");
 }

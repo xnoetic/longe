@@ -65,7 +65,7 @@ M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 | M9 | AgentTeams、Takeover(.Core)、Experimental.Worktree、Evolution.Shadow 与 apps/Longe.ShadowHost（只取影子隔离）、apps/Longe.Eval 与 `evals/`、ExecutionPolicy、Deliverables | [#66](https://github.com/xnoetic/longe/issues/66) 要求先审旧仓资产。M9 仍是规划提案 |
 | 调试与回放 | Debug(.Host/.Replay)、Diagnostics、Session.Query、Session.TurnOutline、Session.Stats、client-debug | 供 `lg` 和 #69 参考。#66 要求不另建运行日志 |
 | 底层 | Credentials 的接口与错误码、Artifacts.Core、Storage.Gc、storage-gc、Spill | 后续应用和长输出会用到 |
-| 发行（第 ⑨ 项暂缓） | Desktop.PhotinoX、Desktop.Web、apps/Longe.Desktop；Update(.Local)、apps/Longe.Updater、`workers/updates`、client-ui-system-update | S-10 已用浏览器独立窗口完成，原生外壳不再是 M3 的前提。正式发行时再评估 |
+| 发行（第 ⑨ 项暂缓） | Desktop.PhotinoX、Desktop.Web、apps/Longe.Desktop；Update(.Local)、apps/Longe.Updater、`workers/updates`、client-ui-system-update | S-10 已用浏览器独立窗口完成，原生外壳不再是 M3 的前提。正式发行时再评估。[D-76](../semantics/decisions.md) 定了 Swift 外壳和 Sparkle 2。[桌面客户端规划](desktop-app-plan.md)提议这几项不搬、只取测试观察点，改判待所有者裁定（该文第 9 节第 4 条） |
 | 候选应用 | chengsheng 全组；canvas 全组与 client-canvas；MediaGen、MediaAssets、MediaOps、MediaLibrary、MediaBudget 与各 media-* 插件、client-media-gen、CinePresets、Novel.Media | [应用与开放分发](apps.md)：成圣验证全屏和存档，画布、看板、媒体生成按独立任务和数据边界逐一评估，首发不预装 |
 
 ## 无所谓
@@ -98,7 +98,7 @@ M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 1. D-33 的后续批次按什么顺序、哪些算「比较成熟」。「最好搬」第一行只是候选。
 2. MCP、网页工具和浏览器自动化要不要进项目工具，外发目的地怎样确认。
 3. AI 审批器进入四档权限之前，执行者接口中「拒绝自动批准」怎样修订。
-4. 正式发行要不要原生桌面外壳，还是继续用浏览器独立窗口。
+4. 正式发行要不要原生桌面外壳，还是继续用浏览器独立窗口。已由 [D-76](../semantics/decisions.md) 定为 macOS 原生外壳，见[桌面客户端规划](desktop-app-plan.md)。旧仓对应模块的去留还没定，见该文第 1.4 节和第 9 节第 4 条。
 
 ## 核对范围
 

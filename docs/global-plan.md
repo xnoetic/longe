@@ -1,6 +1,6 @@
 # Longe 全局规划
 
-[产品首页](../README.md) · [构建顺序](build-order.md) · [应用架构 v2](app-architecture.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
+[产品首页](../README.md) · [构建顺序](build-order.md) · [应用架构 v2](app-architecture.md) · [桌面客户端规划](desktop-app-plan.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
 
 **打开 Longe 直接进入预装的 Agent 工作台。** Longe Host 保留独立的应用管理入口。工作台停用、卸载或损坏时，可从那里恢复或取回内容。下文说明不同阶段的目标，当前进度见[看板](board.md)。
 
