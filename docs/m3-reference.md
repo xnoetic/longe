@@ -22,7 +22,7 @@ python3 -B build/review-m3.py --legacy ../longe-legacy --xp ../xnoetic-platform
 | `SkillHistory.cs` | 从会话日志读出成功加载的技能、修订和字节数 | 沿用思路 | R-14 把技能标识、版本、摘要和目录修订写进受理事件，不另存正文。重开只读这份记录。 |
 | `SkillPlugin.cs` | Cordis 插件，注册 `skill_get` 模型工具和目录事件 | 放弃 | 模型可见的技能工具会让模型自行触发技能，违反 R-13 的「普通对话不触发」。 |
 | `SkillRegistry.cs`、`SkillCatalogView.cs`、`SkillProjections.cs` | 按工作目录合并多层技能，保留 last-good | 放弃 | 只有一份签名目录，不需要层合并。last-good 会让失效目录继续展示。 |
-| `LocalSkillProvider.cs`、`LocalSkillConfig.cs` | 从项目、用户目录发现技能，用户根跟随符号链接 | 放弃 | 项目里的技能是不可信内容，跟随链接也违反工作台 R-5。#47 若开放用户自定义技能，另行审查。 |
+| `LocalSkillProvider.cs`、`LocalSkillConfig.cs` | 从项目、用户目录发现技能，用户根跟随符号链接 | 放弃 | 项目里的技能是不可信内容，跟随链接也违反工作台 R-5。用户自己的技能按 [D-78](../semantics/decisions.md) 改由技能库应用提供，只收用户明确导入的，仍不扫描项目目录。 |
 | `SkillTurnResources.cs`、`SkillContent.cs` | 每轮的支持资源令牌与正文快照 | 放弃 | 三项技能没有支持资源。正文作为系统说明的一部分随任务冻结。 |
 | `SkillDiscoveryDiagnostic.cs` | 发现失败的诊断 | 放弃 | 随附目录在构建时校验，运行时解析失败按应用损坏处理。 |
 

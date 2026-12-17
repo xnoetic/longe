@@ -28,7 +28,7 @@
 | Fs.Local、Fs.Tools、Fs.Search、Shell、Interaction 的审批与提问、Orchestration 的计划模式、todo | D-36、D-40 的项目工具、四档权限、提问与待办 | 新仓已有对应实现（R-22、R-27） |
 | Terminal、Terminal.Local、Terminal.Autosuggest(.Llm)、Cli.Commands 的 ShellIntegration、ui-sidebar-terminal | R-23 用户终端与补全 | 已改写。标签改名、Windows、终端内链接和给 Agent 的终端工具未搬 |
 | ui-workspace、ui-session、ui-chat、ui-conversation、ui-trajectory、ui-tool、ui-approval、ui-plan、ui-user-questions、ui-model-selection、ui-message-feedback、ui-sidebar-files、ui-sidebar-documentpreview、ui-attachment、ui-reference、ui-commands、ui-shortcuts、client-classic-details、client-harness-facts、api/session-controller；Feedback、Attachment | D-28、D-33、D-39 的经典工作台 | 新仓已有对应界面，差别见[经典工作台](workbench-classic.md)。Office 预览未搬 |
-| Skill 中 ScopedSkillRuntimeCatalog 的两条判定和撤销反例 | R-13 随附技能目录 | 已沿用，其余部件归入「不能」 |
+| Skill 中 ScopedSkillRuntimeCatalog 的两条判定和撤销反例 | R-13 随附技能目录 | 已沿用。技能库要用的引擎按 D-78 改列「还要搬」，其余部件仍归入「不能」 |
 | Storage、Storage.Json、Protocols、DurableTasks，以及 longe-plugin-durable-tasks 的引擎、调度器和存储 | M7、M8 的底层 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | ExternalAgents、agent-codex、agent-claude、agent-acp，Subprocess(.Local)、Http、Sandbox、Fs、Shell，以及作为编译依赖整包迁入的 Core.Contracts | M7 本机执行者 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。会话描述与审批桥仍说旧契约 |
 | 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles，bazi-chart、bazi-analysis、ziwei-chart 的计算服务 | M8 命理 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
@@ -50,6 +50,7 @@
 | 会议：会议主持的七个工具、meeting-web、client-meeting | M8 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权。工具要经应用契约重新暴露 |
 | 远征：Expedition.Logbook 的账本服务与插件、会话事件摄取、月报与交叉统计、蓝图提交工具和插件目录适配器，Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M8 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
 | 命理：metaphysics-web、四个 client-expedition-metaphysics-*；八字、紫微的 Agent 工具与模型解释 | M8 | 同上 | 计算、保存档案和请求外部解释分开授权。工具与解释要经应用契约重新暴露，不走旧工具注册表和旧模型客户端 |
+| 技能库：Skill.Library 的约定，Skill.Library.Local 的中央库、本机发现、外部副本和 Git 来源，Skill 的 SkillDocument，Skill.Library.Web 的 SkillMarkdown，以及这几处的单元测试 | M8 | [D-78](../semantics/decisions.md)、[技能库规则](../semantics/skills/03-rules.md) | 引擎约 1,240 行，约定、解析、预览约 380 行，单元测试约 910 行，读代码估算。按 D-72 放进技能库自己的工作进程，先搬进复用区跑通。面板界面（Skill.Library.Web 的静态页约 820 行）只取栏目和交互，按 DESIGN.md 重画。外部副本是第二期，Git 来源等 Longe 能代发出站请求 |
 
 M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。已迁入的远征两个工程按同样口径展开，只另需 Core.Contracts、Storage、LocalStorage 和 Cordis 四个工程。旧 Lean 模型只作建模参考：随代码迁入的 50 个（含写作 26 个、远征 5 个）在 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型) 构建并审计公理，不算任何场景的形式化验收；远征其余 39 个模型对应的代码没迁。新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
 
@@ -88,7 +89,7 @@ M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 | 企业业务系统集成：`src/Longe.Hosting.Embedded` 及其中的客户适配、`extensions/longe-plugin-<客户>`、对应 Lean 模型 | 私有客户业务，本仓公开（D-21、红线） |
 | Bundles(.Core/.Web)、Boot、Profiles、Settings.Profile、Composition 的 profile 补丁、Web.ClientModules、ui-modes、example-mode、各 longe-bundle-* 的 profile patch | D-1 不沿用旧模式注册，新增应用不改宿主的模式枚举，不承诺任意代码热替换 |
 | Credentials.Local 的环境变量与 `.env` 取值层，Llm 设置里的 `apiKeyEnv`、`credentialId`、`credentialRecordKey` | R-8、D-30 |
-| Skill 的 SkillPlugin（模型可调的 `skill_get`）、LocalSkillProvider、SkillRegistry，Skill.Library(.Integration/.Local/.Web)、client-skill-library | R-13 只用随附签名目录，由用户选用。[M3 来源清单](m3-reference.md)已判放弃 |
+| Skill 的 SkillPlugin（模型可调的 `skill_get`）、LocalSkillProvider、SkillRegistry；Skill.Library.Integration 的插件与 `/skills` 命令，Skill.Library.Web 的 Web 插件，client-skill-library | R-13 由用户逐条选用，模型不自己调技能，不扫描项目目录；新架构没有这套插件系统（D-1、D-69）。[M3 来源清单](m3-reference.md)已判放弃，D-78 只把技能库的引擎改列「还要搬」 |
 | Evolution（能力词表除外）、Evolution.Local、Evolution.Tools、Evolution.Web | 执行者自写插件并装进宿主进程，违反「普通包不得取得程序集载入权」和「不承诺任意代码热替换」 |
 | Terminal.Tools | R-23：Agent 和签名页都用不了用户终端 |
 
