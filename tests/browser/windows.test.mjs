@@ -71,7 +71,7 @@ async function loopbackModel(t) {
       await button(sheet(page), '高级设置（JSON）').click()
       await sheet(page).getByLabel('高级设置').fill(JSON.stringify({
         kind: 'openai-compatible', api: 'openai-completions', baseURL, displayName: '回环',
-        models: [{ id: 'echo', name: '回环模型', recommended: true, contextWindow: 131072, maxTokens: 8192 }]
+        models: [{ id: 'echo', name: '回环模型', contextWindow: 131072, maxTokens: 8192 }]
       }))
       await button(sheet(page), '保存').click()
       await view.getByRole('switch', { name: '在选择器里显示 回环模型' }).waitFor()

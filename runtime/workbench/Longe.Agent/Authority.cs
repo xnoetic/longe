@@ -268,7 +268,7 @@ public sealed partial class AgentDesk
             {
                 p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
                 source="group",provider="group",providerLabel="智能路由",modelName=bundle.Group.Name,modelId=bundle.Group.Id,
-                description=bundle.Group.Note,recommended=false,reasoningEfforts=bundle.Efforts,
+                description=bundle.Group.Note,reasoningEfforts=bundle.Efforts,
                 defaultReasoningEffort=bundle.Group.Effort,disabled=bundle.Active.All(s=>s.Disabled),
                 key=bundle.Active.Any(s=>s.KeyState!="missing") ? "saved" : "missing",
                 sources=bundle.Sources.Select(s=>new {name=s.Descriptor.Name,s.ProviderLabel,s.Profile.Destination})
@@ -278,7 +278,7 @@ public sealed partial class AgentDesk
             {
                 p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
                 source="provider",provider=rm.Route,providerLabel=rm.ProviderLabel,modelName=rm.Descriptor.Name,
-                modelId=rm.ModelId,description=rm.Descriptor.Description,recommended=rm.Descriptor.Recommended,
+                modelId=rm.ModelId,description=rm.Descriptor.Description,
                 reasoningEfforts=rm.Descriptor.ReasoningEfforts,defaultReasoningEffort=rm.Descriptor.DefaultReasoningEffort,
                 key=rm.KeyState,disabled=rm.Disabled,hidden=!rm.Visible
             };
@@ -288,7 +288,7 @@ public sealed partial class AgentDesk
         {
             p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
             source,provider=source,providerLabel=group,modelName=p.Label,modelId=p.Id,
-            description=(string?)null,recommended=false,reasoningEfforts=Array.Empty<string>(),
+            description=(string?)null,reasoningEfforts=Array.Empty<string>(),
             defaultReasoningEffort=(string?)null,key=(string?)null
         };
     }

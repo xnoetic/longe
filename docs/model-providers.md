@@ -11,7 +11,7 @@
 **配置**　打开「设置 → 模型提供方」，或输入框旁模型名里的「管理模型提供方」。
 
 1. 点「添加提供方」，选内置、本机或预置的服务，找不到就添加自定义服务。填写密钥，需要时改地址。密钥只进系统安全存储，每家一份。
-2. 右侧列出模型，显示开关只决定它是否出现在选择器里，不妨碍默认选择、显式点名或智能路由。行菜单里的「停用」才禁止新的路由选择；停用项归入底部「已停用」，已选用它的会话可继续后续任务。刷新按钮只追加服务新返回的模型，新增项默认隐藏；「管理」里可以全部显示、全部隐藏、只留推荐的、恢复默认显示或手动添加。
+2. 右侧列出模型，显示开关只决定它是否出现在选择器里，不妨碍默认选择、显式点名或智能路由。行菜单里的「停用」才禁止新的路由选择；停用项归入底部「已停用」，已选用它的会话可继续后续任务。刷新按钮只追加服务新返回的模型，新增项默认隐藏；「管理」里可以全部显示、全部隐藏、恢复默认显示或手动添加。
 3. 「编辑连接」改名称、地址、协议、密钥和自动重试次数。更多操作里可以停用、恢复预置目录或移除。拖动左侧的提供方调整先后。
 
 **选用**　点输入框旁的模型名，选一个模型或一条智能路由，立即生效。每段会话记住自己的模型和推理强度，最近一次选择成为新会话的默认。有历史时默认一并带上，可以不带或逐条挑选。重启后，旧会话显示「待确认」，点一下原来的模型就能继续。
@@ -70,7 +70,7 @@
 | `api` | `openai-completions` 或 `anthropic-messages`。缺省时取模板，否则 DeepSeek 和 Anthropic 走 Messages，其余走 Chat Completions。 |
 | `baseURL` / `baseUrl` | 必须是 HTTPS。本机地址可以用 HTTP。不能带账号、查询或片段。 |
 | `headers` | 额外请求头。不允许写凭据头。 |
-| `models` | 本路由的模型目录，覆盖模板和内置目录。条目键为 `id`、`name`、`description`、`contextWindow`、`maxTokens`、`inputModalities`（或 `input`）、`reasoningEfforts`、`defaultReasoningEffort`、`recommended`、`defaultEnabled`。`defaultEnabled` 只给默认显示值，缺省为 `true`。 |
+| `models` | 本路由的模型目录，覆盖模板和内置目录。条目键为 `id`、`name`、`description`、`contextWindow`、`maxTokens`、`inputModalities`（或 `input`）、`reasoningEfforts`、`defaultReasoningEffort`、`defaultEnabled`。`defaultEnabled` 只给默认显示值，缺省为 `true`。 |
 | `modelMap` | 逻辑编号到服务实际编号的替换。 |
 | `defaultContextWindow`、`defaultMaxOutputTokens` | 目录没写容量时的取值。都没有时按旧仓和 DSH 取 1,000,000 和 128,000。 |
 | `compat`、`modelCompat` | 线协议差异：`thinkingFormat`（openai、deepseek、zai、qwen、qwen-chat-template、openrouter、together、string-thinking、ant-ling）、`maxTokensField`、`supportsReasoningEffort`、`supportsUsageInStreaming`、`requiresReasoningContentOnAssistantMessages`。模板里的其他开关接受但不生效。 |
