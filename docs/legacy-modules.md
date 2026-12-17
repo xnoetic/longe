@@ -36,7 +36,7 @@
 | 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm 的三个类型（不含凭据描述） | M8 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 清单准入 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试。按 [D-51](../semantics/decisions.md) 不整体接入宿主：旧清单没有 name、api、data，能力名不许带 @，宿主只取版本范围比较、包 ID 规则这类纯逻辑。Evolution 只取能力词表，其余部件归入「不能」 |
 | 远征：Expedition.Definitions，Expedition.Logbook 的蓝图校验、内建模板、营地存储与奖章目录 | M8 远征 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。迁入的部分不读会话 |
-| 上面各批对应的旧 Lean 模型 45 个（持久任务、子进程、执行者协议、出站重定向、清单准入、会议、写作、远征）及 M1 LocalStorage 的 5 个，共 50 个，连同锚点与缺陷记录 | M1、M4、M7、M8 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考 |
+| 上面各批对应的旧 Lean 模型 45 个（持久任务、子进程、执行者协议、出站重定向、清单准入、会议、写作、远征）及 M1 LocalStorage 的 5 个，共 50 个，连同锚点 | M1、M4、M7、M8 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考。配套的缺陷记录没有搬，原件留在旧仓 |
 
 ### 还要搬
 

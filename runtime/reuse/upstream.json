@@ -532,13 +532,17 @@
       "upstream": "773d89398e250725f5aa4b3958e1198478e858c467eee12b4481f60bdf9001e7"
     },
     "formal/lean/LongeFormal/LocalStorage/DaclProvenance.lean": {
-      "upstream": "aea85ebf5e2514f99e82cdbd7d33b9d51568d71b42c69a7fc84f7626d3ab769b"
+      "upstream": "aea85ebf5e2514f99e82cdbd7d33b9d51568d71b42c69a7fc84f7626d3ab769b",
+      "reason": "只改注释：最小实机探针一条去掉旧仓开发机上的本机路径（#124）；模型与定理不变",
+      "local": "158c7ddd48fdb45f0e150e6270df23fa4abc1af8c6a822e0c00bff0d630d903f"
     },
     "formal/lean/LongeFormal/LocalStorage/OwnerOnly.lean": {
       "upstream": "a87ed6c314d1c88377170d26b1003d26c98c8d484feb316af19d6c816f3d1da9"
     },
     "formal/lean/LongeFormal/LocalStorage/PermissionPreservation.lean": {
-      "upstream": "394c19f1d488fc1ca5604e190e4633dfba06c4224072a8401720b39c56373c2a"
+      "upstream": "394c19f1d488fc1ca5604e190e4633dfba06c4224072a8401720b39c56373c2a",
+      "reason": "只改注释：指向缺陷记录的地方改指旧仓 7d9f6a6 的 formal/lean/findings/，本仓不搬这些记录（#124）；文件名按旧仓实际的 2026-11-18 写；模型与定理不变",
+      "local": "08ad9eb51e7d13a838ad37bef0961aae1df60ef43b7c7d26b616e75af641721b"
     },
     "formal/lean/LongeFormal/LocalStorage/SecureOpen.lean": {
       "upstream": "d51eeaec70ca61e98ad10d4d9dfbfb9804308df74b9032ece7a81b814bc187d5"
@@ -577,7 +581,9 @@
       "upstream": "f6bb36f090187b9dc48c45d78fbdfb7e7c2de31ed939e68ebacf8b1c8c941c34"
     },
     "formal/lean/LongeFormal/Novel/ModelEnvelopeShape.lean": {
-      "upstream": "0eb5e40c347f9dd3d5e0ad6f1e580ffc676d4678b3cd9f3aa5172c7e5dae54fe"
+      "upstream": "0eb5e40c347f9dd3d5e0ad6f1e580ffc676d4678b3cd9f3aa5172c7e5dae54fe",
+      "reason": "反例 chapterValues 的三章标题与摘要和 singleStringRules 的世界规则取自旧仓一次真实试跑的模型输出，换成手写的合成文字（#124，同 D-54 对测试样例的处理）；输出形状、定理陈述和定理数不变",
+      "local": "4ea551b51aaa7a3905597999be48cc52fcde7a53e675b202a2ec9720cbd5380e"
     },
     "formal/lean/LongeFormal/Novel/OutcomeResolution.lean": {
       "upstream": "cf75b69805f6b541d3f34cef3998059e74dac5eba1f77bdf64431cb8b357b460"
@@ -604,7 +610,9 @@
       "upstream": "c8ee3ba07308991f82af7f03df9610f15ca98680d89fda9f8cf13d62453c05fc"
     },
     "formal/lean/LongeFormal/Novel/RevisionInput.lean": {
-      "upstream": "cf77113cc4f0cff2a3d05757aff81b8b23d0321a5b023ff38724a478edff1509"
+      "upstream": "cf77113cc4f0cff2a3d05757aff81b8b23d0321a5b023ff38724a478edff1509",
+      "reason": "只改注释：指向缺陷记录的地方改指旧仓 7d9f6a6 的 formal/lean/findings/，本仓不搬这些记录（#124）；模型与定理不变",
+      "local": "f8d7e0e3cd18bbd81babdada1b910745422d2c0cc297d476d74124577b96d7c6"
     },
     "formal/lean/LongeFormal/Novel/RevisionSafety.lean": {
       "upstream": "896c8c1997b9c953c215c13da3adbbdb2bf4a9ce9c5d84b6b64609e5d7891b40"
@@ -785,192 +793,6 @@
     },
     "formal/lean/anchors/Protocols/CodexForeignMcpDiagnostic.yaml": {
       "upstream": "4721f50affe968f141d73ca5f65bf0fd8dad208e6f37a53092098ea50270fa50"
-    },
-    "formal/lean/findings/2026-10-25-localstorage-baseline-three-platform-assumptions.md": {
-      "upstream": "478027f1bb8a28a3367d2babbd7dc1ee38a2ab0eba4d1fd41f9da19cd5fb8d3d"
-    },
-    "formal/lean/findings/2026-10-26-windows-acl-duplicate-ace-false-rejection.md": {
-      "upstream": "447b50c521475fc9dce7e251f0911fbd942ddb75d47bfcbd8844a25a48b668c4"
-    },
-    "formal/lean/findings/2026-11-15-claude-permission-prompt-tool-stdio.md": {
-      "upstream": "f13495f645b0e62b9e5ed9f030ff06104324f69c4452be5fe8b6265ea41abdd5"
-    },
-    "formal/lean/findings/2026-11-17-codex-foreign-mcp-diagnostic-redaction.md": {
-      "upstream": "cfb02dac97279483c58ff4fc5e9f55878d7641a962451a18b3640f5911cf8386"
-    },
-    "formal/lean/findings/2026-11-18-windows-replace-file-drops-inherited-target-dacl.md": {
-      "upstream": "255903830d69cfe4829e466b45f4aa58570ab930746e8cbfcab2decd288edded"
-    },
-    "formal/lean/findings/2026-11-19-pr1282-expedition-review.md": {
-      "upstream": "a8a5f22fa14f31f061acc8b254d3fe80ee3eb67cd0738fc48c9821bda4b007bc"
-    },
-    "formal/lean/findings/2026-11-27-durable-tasks-full-scan-polling.md": {
-      "upstream": "3fa37a90f543d2c0594fab6cdab2694607c19267f76c92a72a62eccc3f3da1a8"
-    },
-    "formal/lean/findings/2026-11-30-durable-tasks-scan-coalescing.md": {
-      "upstream": "4b702029709a3bdf0e58cc86a67cfe21012c57074c3fc2eeee4c920e717e9eca"
-    },
-    "formal/lean/findings/canvas-run-attach-grace-submit-and-backoff.md": {
-      "upstream": "6e1641426be1d30f2b82c220c969ed456e2363455f5f9d69a1243a6ca4fc6adb"
-    },
-    "formal/lean/findings/durabletasks-completing-abort.md": {
-      "upstream": "1c4a9bcbf7f2c36a07e6e590acaf0bf58bfdd6f75a483c0afe3cbbf72fe26744"
-    },
-    "formal/lean/findings/durabletasks-completing-child-toctou.md": {
-      "upstream": "710657e8568bedc9e932562942f9a27dd36a5834cae68c6f82678328cfb1f473"
-    },
-    "formal/lean/findings/durabletasks-lease-acquired-error-channel.md": {
-      "upstream": "1c70d6edecc3905c4000b03397186d7145ec32163f50b7891208f5632a172a90"
-    },
-    "formal/lean/findings/durabletasks-requestid-join-injection.md": {
-      "upstream": "7b3691e61123e5bb2c80cde5755fb1475546f41bfd9fc69e7e65f7ee6b02795f"
-    },
-    "formal/lean/findings/durabletasks-unload-lease-order.md": {
-      "upstream": "8f4c231eb78fd96b0553acfec8b9f1bb98c23766d2d14490598caf081f0df4ee"
-    },
-    "formal/lean/findings/evolution-egress-cross-origin-header-leak.md": {
-      "upstream": "87765b4c4e59a3071f59ce02291db6f8e64dc35b698e2e1e1d59d7f0608e9705"
-    },
-    "formal/lean/findings/issue-963-umask-fixture-and-retirement-gate-hint.md": {
-      "upstream": "9dc3cf8bc0dd20592a07b4f6cd68613ab42a757b5c98293d132e987444948055"
-    },
-    "formal/lean/findings/issue-997-plugin-private-directories-under-umask.md": {
-      "upstream": "12525afad1248227028630033068e8b75238e5a6a3124e02775f7ef45330f793"
-    },
-    "formal/lean/findings/localstorage-dir-move-restore-skip.md": {
-      "upstream": "265f95a1cc92fa2e3d287f28fa459499b563803b714debf50124f96669eb2ac0"
-    },
-    "formal/lean/findings/localstorage-posix-rollback-exchange.md": {
-      "upstream": "a1775b2105bc51fe29ff693bbdef0e4ee31c009fa2684a6fd64a52446581f1c1"
-    },
-    "formal/lean/findings/media-library-extension-deployment-metadata.md": {
-      "upstream": "1ef3e47d49502fff5472ca7ce8d2820b7db16118767f3e0c22c45a51211401bf"
-    },
-    "formal/lean/findings/mediagen-sleepuntil-checkpoint-discard.md": {
-      "upstream": "7d041e1dec486fd610c31a4846aef6b155535c2d25297a04daa439943ec203e3"
-    },
-    "formal/lean/findings/meeting-reopen-stale-minutes-and-writer-lineage.md": {
-      "upstream": "a440a1097fa40b29d9f85537ccccaa222e7bf397c282014d5d73613649acbab4"
-    },
-    "formal/lean/findings/novel-agent-authority-cancel-and-stale-context.md": {
-      "upstream": "13f1f48aa637e2eb9f3e4c93d703ef16db38bff462ee1bdd455c789d5cc5ba7f"
-    },
-    "formal/lean/findings/novel-archive-schema.md": {
-      "upstream": "d3a327bdee307fb94e22543d626e90a706b9555c5e5929d824ce52fd697c0d6f"
-    },
-    "formal/lean/findings/novel-batch-chapter-continuity.md": {
-      "upstream": "0a4d6627b19d6ce8f6ac2c359279db4de556228e0c80340e45b4d5e3fe50bbc8"
-    },
-    "formal/lean/findings/novel-batch-direction-gate-unwired.md": {
-      "upstream": "65f224e33d9ff9410c021d57ebd4e29e9e8b452501e3cd2cc10e7e164b35c0c8"
-    },
-    "formal/lean/findings/novel-batch-init-completion-fence.md": {
-      "upstream": "6a3e8089eaaf5ee3c01cbf71f85b844b83b67880568b25973682fd290d1fb6dc"
-    },
-    "formal/lean/findings/novel-batch-write-without-state-fence.md": {
-      "upstream": "2a13dee82f5b5c20c4d6bc33bd349972432f516f71aa87dd163ac5d92e39adb5"
-    },
-    "formal/lean/findings/novel-changeset-supersede-conflict.md": {
-      "upstream": "b12276de5d17ccaa2d4e1ea97de4b9510b415a4e6daf5ff84977dab99eb5cb09"
-    },
-    "formal/lean/findings/novel-context-baseline-boundary-and-recovery.md": {
-      "upstream": "f635313bdc17a2ae94bec963b7c1c83ab5c340eb75ac1bddd97701a22efa5ed7"
-    },
-    "formal/lean/findings/novel-context-excerpt-and-coverage-bypass.md": {
-      "upstream": "a12d6a9f3fa68e58ae691ef77d89a44dda37ca60cf03ae1e0e925c5449e006c6"
-    },
-    "formal/lean/findings/novel-contract-document-readable-render.md": {
-      "upstream": "4e75924f8c55c3c7305379aadd7d340293a0b2656c0a3d9ea16c7f57e922fb7c"
-    },
-    "formal/lean/findings/novel-direction-core-promise-and-seed-chapters.md": {
-      "upstream": "29f0ef816b1ffc134858e8bad1e04007e124b4e06ab5cede43bf957c986a9099"
-    },
-    "formal/lean/findings/novel-direction-mix-seed-protagonist.md": {
-      "upstream": "68853d4cfbda0cf466b9cf87467ee923863195d43ca50203359f3e840c2d4757"
-    },
-    "formal/lean/findings/novel-exclusion-negation-false-positive.md": {
-      "upstream": "f6d54ba82e318045a03dee42f54a532f7d471e97fda0c00366af6effcf04902a"
-    },
-    "formal/lean/findings/novel-exclusion-parallel-negation-tail.md": {
-      "upstream": "fb3c45179b9917abb192e4d409a8e1f2b1f35e31880e51c196177e3d411630bb"
-    },
-    "formal/lean/findings/novel-export-atomic-publish-and-audit.md": {
-      "upstream": "5eb289b14cc41023f24020b93142dea24a2ea4df7d22eeb871fc34f042803e5e"
-    },
-    "formal/lean/findings/novel-export-audit-duplicate-warnings.md": {
-      "upstream": "3f0c6e873def004341389e64811544bb0fbc46291c531dda51bfc9a53850712a"
-    },
-    "formal/lean/findings/novel-export-chapter-heading-duplication.md": {
-      "upstream": "3a2a651bb9ddee8108d035a5827bd0a904dd3f2d58d1e9db9282cd2dd772abfb"
-    },
-    "formal/lean/findings/novel-export-markdown-toc.md": {
-      "upstream": "bc64d1761aff46cd249bb45f856c90032c688901fc6f1ffd143923d29264c2a4"
-    },
-    "formal/lean/findings/novel-impact-item-stale-overwrite.md": {
-      "upstream": "a05e53152013ff388ba37f9cb859f7fe71041c0ba9cb9b8ead40774a11173f82"
-    },
-    "formal/lean/findings/novel-inflight-replay-double-call.md": {
-      "upstream": "738b9181c7082d0a1c2dbaf6db32492e960b89b3eb78c71d2e5fc5a3c7654811"
-    },
-    "formal/lean/findings/novel-ledger-verification-reachability.md": {
-      "upstream": "80e7a0715b69db296b0374eaf4df3c9c8a6d2d8866ef7c879df4d26dc606fbfc"
-    },
-    "formal/lean/findings/novel-live-model-output-shapes.md": {
-      "upstream": "07cd0f3ba47b016a54bf3adcbff0f2dd454a3adae7eb815f059891fd9fa833ed"
-    },
-    "formal/lean/findings/novel-outcome-resolution-transaction.md": {
-      "upstream": "1ed64fba24403474f58de3903f47ff13cf5551bcdea570e962eda358a32c65d4"
-    },
-    "formal/lean/findings/novel-projection-recovery-and-target.md": {
-      "upstream": "a202026ab7378cb6f1864f3de1bcf53ee650f6ad658d31a63ecfc83e4e3843f3"
-    },
-    "formal/lean/findings/novel-review-apply-auto-pass-clears-ledger.md": {
-      "upstream": "3fac1a3b5353aa620f5d7723561126b37536aa64a05103886dea63b91f795d56"
-    },
-    "formal/lean/findings/novel-review-baseline-evidence-rejected.md": {
-      "upstream": "244e77efa30de08548da07e95d94f854dd7d7fc72f0ae80fa2710eca39bfd297"
-    },
-    "formal/lean/findings/novel-review-in-chapter-continuity-gaps.md": {
-      "upstream": "ec7f2b9d1a396b2c5bfaff44a0a913716abcee440807aefc9618611cba0f56c0"
-    },
-    "formal/lean/findings/novel-review-intake-and-ledger-atomicity.md": {
-      "upstream": "7499585c2917fb6b594e33caf5ce59ead36912b8a41809f1a10341511febca08"
-    },
-    "formal/lean/findings/novel-review-quote-location.md": {
-      "upstream": "fd173d3316cf90d323b13f55c047932df4d083ed91646b161550fab80c978de0"
-    },
-    "formal/lean/findings/novel-review-style-findings.md": {
-      "upstream": "ce8101a4cb4258add69e8a40ce42696d992a02b9920f341d0afc419cacfa46f7"
-    },
-    "formal/lean/findings/novel-revise-without-findings.md": {
-      "upstream": "2cfc14270b4523e471600a5cdf47bf7cba6c93abe5f3b8633e07d67db7f3f150"
-    },
-    "formal/lean/findings/novel-source-and-coverage-drift.md": {
-      "upstream": "a233a978b96fe2913fe1fef2c2c6045d8584d36f2d26e2064bc78f4412ad1765"
-    },
-    "formal/lean/findings/novel-state-action-atomicity.md": {
-      "upstream": "7b82686ec24c130054ee5f2fd4d951009f561ec14989d66da8c2348f79ce9c1c"
-    },
-    "formal/lean/findings/novel-verification-empty-evidence-clears-ledger.md": {
-      "upstream": "a19bfec7510b0b0e1df0f315dcc6644394e91002563673091aebd4425ae82315"
-    },
-    "formal/lean/findings/novel-writing-mode-c2-defects.md": {
-      "upstream": "dde39d4eecb161e467a6bccbf36a9a5a0fe22f660793aac90c44dae2bbf8eb5f"
-    },
-    "formal/lean/findings/packages-digit-pkgid.md": {
-      "upstream": "1e0c1b3dd73f4ef8e828a359897539014681bad8ccaaa89a5f6dbab76c636516"
-    },
-    "formal/lean/findings/packages-range-prerelease.md": {
-      "upstream": "83fecb37c22228c1bc3012739e3464d570bb4540f3527e9d861b29f5d1432421"
-    },
-    "formal/lean/findings/subprocess-login-probe-zombie-and-late-terminate.md": {
-      "upstream": "1f59e1a3a86aff0fea673cfe0a8b4d2ccf07ac0155b71901608b2f91755df143"
-    },
-    "formal/lean/findings/subprocess-terminate-drops-drained-tail.md": {
-      "upstream": "3d9d7a5797606f655008aa971b8db6e34861dd3cb6f762023935ae269fbc71b7"
-    },
-    "formal/lean/findings/windows-long-path-extended-prefix.md": {
-      "upstream": "2304551d11e73615b18eb72f90763635f01c26017962caaf2429592a2b9ac687"
     },
     "formal/lean/lakefile.toml": {
       "upstream": "15248125ce727fb02dd309b65910c31677be1500c656de4bac72dfd20bbdf564",
@@ -1275,7 +1097,9 @@
       "upstream": "d073cdb3fcf8503b614f3bfa12936b89fa426278cb4ce6494617e3a25eb3c299"
     },
     "src/Longe.Core.Session/InMemorySession.cs": {
-      "upstream": "79ae1539661a8df2b72d9493fff26836f5a71397161a0018e9edd90eb470f923"
+      "upstream": "79ae1539661a8df2b72d9493fff26836f5a71397161a0018e9edd90eb470f923",
+      "reason": "只改注释：指向缺陷记录的地方改指旧仓 7d9f6a6 的 formal/lean/findings/，本仓不搬这些记录（#124）",
+      "local": "24cb052b9a5ba4d620519ea7e138c89ba4dd8bfb0f6f73599814e388874db6f0"
     },
     "src/Longe.Core.Session/InMemorySessionFactory.cs": {
       "upstream": "4b519f9fd9fc93592043118b22cf96fbc14606ec2edbdc8633a4d41e142fb2a6"

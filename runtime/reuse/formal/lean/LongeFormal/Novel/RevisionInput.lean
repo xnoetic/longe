@@ -440,7 +440,7 @@ theorem resolve_deterministic (progress : Progress) (service : Bool) (read : Rea
   rw [h1] at h2
   exact Except.ok.inj h2
 
-/-! ## E. 反例与回归的可执行对照（`#eval` 输出见 findings/novel-revise-without-findings.md） -/
+/-! ## E. 反例与回归的可执行对照（`#eval` 输出见旧仓 longe-legacy 7d9f6a6 的 `formal/lean/findings/novel-revise-without-findings.md`） -/
 
 /-- 样例：一条 open 的 major 可验证冲突（真实试写第 3 章的第一条冲突）。 -/
 def sampleFinding : Finding :=
