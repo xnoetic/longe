@@ -187,7 +187,7 @@
 | 配置补丁 | `"bundle": {"name": "writing", "patches": ["profile/writing.patch.yml"]}` | 配置补丁 |
 | 替换内置组件 | `"replaces": ["dev.longe.editor"]` | 替换内置组件 |
 | 加载 DLL 插件 | 三份包分别写 `"kind": "assembly"`、`"entry": "writing.dll"` 和 `"catalog": []` | 加载 DLL 插件 |
-| 传感器配方 | `"sensorPresets": []` | 传感器配方 |
+| 定时运行命令的传感器配方 | `"sensorPresets": []` | 定时运行命令的传感器配方 |
 | 蓝图模板 | `"blueprintTemplates": []` | 蓝图模板 |
 | 主题 | `"themes": []` | 主题 |
 | 两项同在 | 配置补丁和主题 | 两项都列出，次序固定 |
