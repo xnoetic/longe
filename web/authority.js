@@ -63,6 +63,77 @@ function facts(sources) {
   return sources.map(source=>info(source.name,source.digest))
 }
 
+// S-41. What changes comes first, the two full texts stay one click away. This only helps the owner
+// read. The decision is bound to the exact content, so nothing shown here is ever sent back.
+const sides={'-':['删','gone','del'],'+':['加','came','ins']}
+const unseen=/^[\s\p{Cc}\p{Cf}]*$/u
+// Enough of a sentence on either side of a change. Never cut a character in half, nor a number: D-36 is not D-3.
+const LEAD=20
+function start(text,n=LEAD){
+  const cut=text.slice(0,n).replace(/[\ud800-\udbff]$/,'')
+  return /^[\w.-]/.test(text.slice(cut.length))&&cut.replace(/[\w.-]+$/,'')||cut
+}
+function end(text){
+  const cut=text.slice(-LEAD).replace(/^[\udc00-\udfff]/,'')
+  return /[\w.-]$/.test(text.slice(0,-cut.length))&&cut.replace(/^[\w.-]+/,'')||cut
+}
+/** Parts take turns: text that stays, text that changes. A line that changes as a whole starts with ''. */
+function changeLine({mark,parts}){
+  const [name,cls,tag]=sides[mark]||[]
+  const line=node('div',null,'changeLine '+(cls||'')),text=node('span')
+  function stays(part,more){
+    if(!name)return [part.length>LEAD*5?start(part,LEAD*5)+'…':part.trimEnd()]
+    if(part.length<=LEAD*(more?3:2))return [part]
+    const head=start(part),tail=more?end(part):'',rest=part.slice(head.length,part.length-tail.length)
+    const fold=node('button','…没改的 '+[...rest].length+' 字…','changeFold')
+    fold.type='button'
+    fold.setAttribute('aria-expanded','false')
+    fold.onclick=()=>{
+      fold.replaceWith(rest)
+      text.tabIndex=-1
+      text.focus({preventScroll:true})
+    }
+    return [head,fold,tail]
+  }
+  function changes(part){
+    const whole=parts.length===2&&!parts[0],hidden=unseen.test(part)
+    const label=!hidden?part:whole&&/^\r?$/.test(part)?'空行':/^ +$/.test(part)?'空格':'看不见的字符'
+    return whole?[hidden?node('small',label):label]:part?[node(tag,label,hidden?'unseen':'')]:[]
+  }
+  text.append(...parts.flatMap((part,i)=>i%2?changes(part):stays(part,i+1<parts.length)))
+  line.append(...name?[node('b',name)]:[],text)
+  return line
+}
+function comparison({create,change},before,after,title){
+  const panes=node('div',null,'ownerDiff')
+  for(const [label,text,cls] of [!create&&['原文',before,'before'],
+    [create?'拟新建的全文':title,after,'after']].filter(Boolean)){
+    const box=node('section',null,cls)
+    box.append(node('h3',label),node('pre',text))
+    panes.append(box)
+  }
+  if(create)return [panes]
+  const whole=details('完整的原文和新文',panes)
+  if(!change.spots.length)return [info('改动','没有变化，写入后与原文相同'),whole]
+  const partial=()=>{
+    if(!change.hidden)return []
+    const box=node('div',null,'changePartial'),open=node('button','打开完整的原文和新文','secondary')
+    open.type='button'
+    open.onclick=()=>{
+      whole.open=true
+      whole.scrollIntoView({block:'start'})
+      whole.firstElementChild.focus({preventScroll:true})
+    }
+    box.append(node('p','改动太长，这里没有列全，还有 '+change.hidden+' 行改动没有列出。'),open)
+    return [box]
+  }
+  return [info('改动','加 '+change.added+' 行，删 '+change.removed+' 行'),...partial(),...change.spots.map(({line,rows})=>{
+    const box=node('section',null,'ownerChange')
+    box.append(node('h3','原文第 '+line+' 行起'),...rows.map(changeLine))
+    return box
+  }),...partial(),whole]
+}
+
 export function dismissAuthority(owner){ sessions.get(owner)?.() }
 
 /** One trusted view at a time. A view can name the next one, such as the picker opening the centre. */
@@ -466,16 +537,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     const rows=[info('项目',data.folder)]
     if(data.command)rows.push(info('限时',data.seconds+' 秒'),node('pre',data.command),
       node('p','命令以你的身份运行，没有沙箱，可能影响项目以外的内容。'))
-    else{
-      const panes=node('div',null,'ownerDiff')
-      for(const [title,text,cls] of [!data.create&&['原文',data.before,'before'],
-        [data.create?'拟新建的全文':'修改后的全文',data.after,'after']].filter(Boolean)){
-        const box=node('section',null,cls)
-        box.append(node('h3',title),node('pre',text))
-        panes.append(box)
-      }
-      rows.push(info('文件',data.target),panes)
-    }
+    else rows.push(info('文件',data.target),...comparison(data,data.before,data.after,'修改后的全文'))
     rows.push(node('p','拒绝后任务继续，执行者会得知结果。关闭窗口保留待决定状态。'))
     const mode=data.access==='read'?'plan':(data.access||'ask')
     const quick=data.command
@@ -498,15 +560,8 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     const rows=[info('目标',data.target),info('模型',data.model)]
     if(plan)rows.push(node('pre',data.text),node('p','接受后继续起草，写入前还会请你核对完整内容。'))
     else {
-      const comparison=node('div',null,'ownerDiff')
-      function pane(title,text,cls){
-        const box=node('section',null,cls)
-        box.append(node('h3',title),node('pre',text))
-        return box
-      }
-      if(!data.create)comparison.append(pane('原文',data.original,'before'))
-      comparison.append(pane(data.create?'拟新建的全文':'拟替换的全文',data.proposed,'after'))
-      rows.push(info('写入格式',data.fact.format+' · '+data.bytes+' 字节'),comparison,
+      rows.push(info('写入格式',data.fact.format+' · '+data.bytes+' 字节'),
+        ...comparison(data,data.original,data.proposed,'拟替换的全文'),
         details('内容摘要和操作号',info('原版本',data.create?'不存在':data.fact.before),
           info('候选 SHA-256',data.fact.after),info('操作号',data.fact.id),info('审批指纹',data.decision)))
     }

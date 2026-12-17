@@ -32,6 +32,30 @@
 .ownerDiff {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(248px,100%),1fr));gap:12px}
 .ownerDiff section {min-width:0}
 .ownerDiff h3 {margin:4px 0 12px}
+/* S-41. 「删」 and 「加」, the strike and the underline carry the meaning. Colour only repeats it. */
+.ownerBody .ownerChange {padding:0 0 8px;gap:0;overflow:hidden}
+.ownerSheet .ownerChange h3 {padding:8px 16px;font-size:var(--text-xs);font-weight:var(--weight-medium);color:var(--muted);font-variant-numeric:tabular-nums}
+.changeLine {display:grid;grid-template-columns:1em minmax(0,1fr);gap:12px;padding:4px 16px;font-size:var(--text-base);line-height:var(--leading-reading);color:var(--muted)}
+.changeLine>b {font-weight:var(--weight-medium)}
+.changeLine>span {grid-column:2;min-height:1lh;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;tab-size:4}
+.changeLine:not(.gone,.came)>span {white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.changeLine>span:empty {min-height:.5lh}
+.changeLine small {font-size:var(--text-xs);color:var(--muted)}
+.changeLine:is(.gone,.came) {color:var(--ink)}
+.changeLine.gone {background:var(--diff-before,#fbf1ef)}
+.changeLine.came {background:var(--diff-after,#edf7f0)}
+.changeLine.gone>b {color:var(--red)}
+.changeLine.came>b {color:var(--green)}
+.changeLine :is(del,ins) {padding:1px 0;border-radius:3px}
+.changeLine del {background:color-mix(in srgb,var(--red) 16%,transparent);text-decoration:line-through 1px var(--red)}
+.changeLine ins {background:color-mix(in srgb,var(--green) 18%,transparent);text-decoration:underline 1.5px var(--green);text-underline-offset:3px}
+.changeLine .unseen {padding-inline:4px;font-size:var(--text-xs)}
+.changeLine>span:focus-visible {outline:2px solid var(--focus);outline-offset:1px;border-radius:3px}
+.changeFold {position:relative;display:inline;min-height:0;margin:0 4px;padding:2px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card,var(--paper));
+  color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-regular);font-variant-numeric:tabular-nums}
+.changeFold::before {content:'';position:absolute;inset:-4px 0}
+.changePartial {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:12px 16px;border-radius:var(--radius);background:var(--caution)}
+.ownerBody .changePartial p {flex:1 1 16em;color:var(--ink)}
 .ownerSheet .ownerActions {border-top:1px solid var(--line);padding:16px 24px;justify-content:flex-end;flex:none;background:var(--paper)}
 .ownerSheet .ownerActions .remove {margin-right:auto}
 .ownerSheet .primary {background:var(--green);color:var(--paper);box-shadow:inset 0 1px 0 rgb(255 255 255 / 14%),0 1px 2px rgb(24 22 18 / 10%)}
