@@ -28,6 +28,7 @@
 | ui-workspace、ui-session、ui-chat、ui-conversation、ui-trajectory、ui-tool、ui-approval、ui-plan、ui-user-questions、ui-model-selection、ui-message-feedback、ui-sidebar-files、ui-sidebar-documentpreview、ui-attachment、ui-reference、ui-commands、ui-shortcuts、client-classic-details、client-harness-facts、api/session-controller；Feedback、Attachment | D-28、D-33、D-39 的经典工作台 | 新仓已有对应界面，差别见[经典工作台](workbench-classic.md)。Office 预览未搬 |
 | Skill 中 ScopedSkillRuntimeCatalog 的两条判定和撤销反例 | R-13 随附技能目录 | 已沿用，其余部件归入「不能」 |
 | Storage、Storage.Json、Protocols、DurableTasks，以及 longe-plugin-durable-tasks 的引擎、调度器和存储 | M5、M6 的底层 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
+| ExternalAgents、agent-codex、agent-claude、agent-acp，Subprocess(.Local)、Http、Sandbox、Fs、Shell，以及作为编译依赖整包迁入的 Core.Contracts | M5 本机执行者 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。会话描述与审批桥仍说旧契约 |
 
 ### 还要搬
 
@@ -36,8 +37,7 @@
 | ui-layout（WindowViews）、ui-dockkit | M3 | [M3 来源清单](m3-reference.md) | S-10 已参照反例，S-11 布局恢复（#51）还要用 |
 | PluginPackages 的 PackageAdmission、PackageAdmission.Abi | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 清单准入、依赖和 ABI 判定，交给现有单一写入者。不取旧安装器的补丁、模板和 profile |
 | PluginRegistry、PluginPublishing.Local | M4 | 同上第 4 步 | 签名、清单、暂存和版本检查。先拆掉对旧账号的引用 |
-| ExternalAgents、longe-plugin-external-agents、agent-codex、agent-claude、agent-acp、Longe.Acp | M5 | 构建顺序、同上第 5 步、D-40 | 探测、启动、恢复、流式输出、取消和关闭。「每个提供方自动成为子 Agent」不随之搬 |
-| Subprocess、Subprocess.Local | M5 | 构建顺序的「进程桥」 | 子进程管理 |
+| longe-plugin-external-agents 的 CLI 通用适配、执行者注册表和审批桥 | M5 | 构建顺序、同上第 5 步、D-40 | 绑定旧 Agent 会话与审批服务，要按新工作台的执行者接口重接后再迁。「每个提供方自动成为子 Agent」不随之搬 |
 | 写作：Novel.Core、Novel.Context、Novel.Production(.Local)、Novel.Review(.Local)、Novel.Export(.Local)、Novel.Tools、Novel.Web，对应的 novel 插件，client-novel、client-mode-writing | M6 | 全局规划、逐应用迁移依赖 | 领域实现与测试。client-mode-writing 只取视图，不取模式注册 |
 | 会议：Meeting.Contracts、longe-plugin-meeting、meeting-web、client-meeting | M6 | 同上 | 以会议 ID 恢复投票，读 Git、搜文件和导出纪要分别授权 |
 | 远征：Expedition.Definitions、Expedition.Logbook、Expedition.Sensors、Expedition.Web，client-expedition、expedition-example | M6 | 同上 | 默认不订阅其他应用的会话，切断对 Session.Query 的直接读取 |
@@ -52,7 +52,7 @@ M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 | D-33 后续批次候选 | Subagent(+Definitions/Bridge)、ui-subagent；Goal(+RoundDriver)、ui-goal；Schedule、Routines、Jobs、Workflow、Webhook、file-trigger 及其界面；client-project-board；OfficeToPdf；Session.Title；memory、persona、Presets、ui-agent-preset；compaction-recipes；notify；git-read、git-checkpoint；crash-continue | 都是旧工作台功能，[经典工作台](workbench-classic.md)列为未接入。由所有者按批确认成熟度后升为「必须」 |
 | 先补规则才能接 | Mcp、Mcp.OAuth.*、mcp-approval、connector-notion、connector-slack；Web.Tools；BrowserUse、browser-playwright | 会把内容发往第三方。R-22 的工具清单和 R-10 的外发确认尚未覆盖 |
 | | auto-review | D-40 写明 AI 审批器实现后再加入四档权限。现行[执行者接口](../semantics/workbench/04-agent.md)仍拒绝自动批准，要先改规则 |
-| | Sandbox、guardrails、Hooks | 完全访问目前没有沙箱（R-22）。旧版用系统机制约束路径和命令，不起容器 |
+| | Sandbox.Local、guardrails、Hooks | 完全访问目前没有沙箱（R-22）。旧版用系统机制约束路径和命令，不起容器。Sandbox 的契约已随 M5 批次迁入，本机实现未迁 |
 | M7 | AgentTeams、Takeover(.Core)、Experimental.Worktree、Evolution.Shadow 与 apps/Longe.ShadowHost（只取影子隔离）、apps/Longe.Eval 与 `evals/`、ExecutionPolicy、Deliverables | [#66](https://github.com/xnoetic/longe/issues/66) 要求先审旧仓资产。M7 仍是规划提案 |
 | 调试与回放 | Debug(.Host/.Replay)、Diagnostics、Session.Query、Session.TurnOutline、Session.Stats、client-debug | 供 `lg` 和 #69 参考。#66 要求不另建运行日志 |
 | 底层 | Credentials 的接口与错误码、Artifacts.Core、Storage.Gc、storage-gc、Spill | 后续应用和长输出会用到 |
@@ -63,6 +63,7 @@ M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 
 - **多 Agent 社交**：rooms、roster、AgentRoster、Lanes、lanes-index、lanes-web、client-lanes、frontier。
 - **开发者工具**：Lsp、Roslyn、Typert、Wasm.*、PtcRuntime.*、Sdk.* 与 `sdk/python`、apps/Longe.SdkHost、Attach.*、Evidence、`spikes/`、`templates/`。
+- **Longe 作为 ACP 服务端**：Longe.Acp 与 apps/Longe.AcpHost 让编辑器驱动旧 Agent 循环，M5 只要 Longe 驱动外部执行者，用不上。
 - **已被新 Host 取代的旧外壳**：Web.Client、WebServer、Web.Http、Http、Api、Cli.Commands 的其余部分、apps/Longe.Headless、apps/Longe.Cli、apps/Longe.WebHost。WebHost 仍用作经典模式的对照运行版。
 - **与新实现重复**：Interaction 中的 PermissionPresets 与 ui-permission-presets（D-40 按 Cindy 实现四档）；llm-failover 与 client-llm-failover（D-35 的智能路由取自 Cindy）；Session.Chain（会话日志已有哈希链）；client-ui-themes（D-29、D-32 的视觉系统）；`web/packages` 下仿 DSH 的 TS 后端（本仓直接锁定 DSH 原版作对照）。
 - **其他**：local-inference（已有本机推理模板）、Usage.* 与 client-usage（其中要粘贴 Claude、Codex OAuth 令牌的提供方不要带）、client-ui-sharing。

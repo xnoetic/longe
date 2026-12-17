@@ -6,7 +6,6 @@
       "title": "底层存储、协议帧与持久任务",
       "milestone": "M5、M6",
       "projects": [
-        "Longe.Core.Contracts",
         "Longe.Storage",
         "Longe.Storage.Json",
         "Longe.Protocols",
@@ -19,6 +18,36 @@
         "Longe.Protocols.Tests": 8,
         "Longe.DurableTasks.Tests": 49
       }
+    },
+    "agents": {
+      "title": "M5 进程桥与外部执行者",
+      "milestone": "M5",
+      "projects": [
+        "Longe.Core.Contracts",
+        "Longe.Http",
+        "Longe.Http.Host",
+        "Longe.Subprocess",
+        "Longe.Subprocess.Local",
+        "Longe.Sandbox",
+        "Longe.Fs",
+        "Longe.Shell",
+        "Longe.ExternalAgents",
+        "longe-plugin-agent-codex",
+        "longe-plugin-agent-claude",
+        "longe-plugin-agent-acp",
+        "Longe.ExternalAgentProviders.Fakes"
+      ],
+      "tests": {
+        "Longe.Subprocess.Local.Tests": 58,
+        "Longe.Http.Tests": 28,
+        "Longe.ExternalAgents.Tests": 4,
+        "Longe.ExternalAgentProviders.Tests": 65
+      },
+      "skips": [
+        "LongeExternalAgentProvidersTests.RealClaudeRuntimeTests.Real_cli_routes_tool_permission_to_bridge_and_honours_denial",
+        "LongeExternalAgentProvidersTests.RealClaudeRuntimeTests.Real_model_reuses_turns_and_resumes_its_native_session",
+        "LongeExternalAgentProvidersTests.RealCodexRuntimeTests.Real_model_reuses_turns_and_resumes_its_native_thread"
+      ]
     }
   },
   "files": {
@@ -30,7 +59,7 @@
     "Directory.Build.targets": {
       "upstream": "1147f4ae90939cde11084c4cd845e8120ad7fe98ed7737cddfa6f0fdc1996edb",
       "reason": "保留文档注释强制与包身份写入；测试辅助只留本批用到的三组并改取 runtime/cordis/tests/TestSupport；新增目标把指向 Cordis、LocalStorage 的旧相对引用改指 runtime/cordis，工程文件不改",
-      "local": "13156ca81d12a1096bd2402ba2dd316b6605e36b5fb0e5ceadfc16b72ef0eae1"
+      "local": "f67dd6efc888cd880c3d7324d0909c96750d824dc49184a9238b60940661e77a"
     },
     "Directory.Packages.props": {
       "upstream": "b946b7cc1887f8139b995abea018eeca597e0df8d05603b24023f7e186a001ea",
@@ -42,6 +71,81 @@
     },
     "THIRD_PARTY_NOTICES.md": {
       "upstream": "7b8235bb4d287d45046a259425009a3c55ff913dea8328975b3b2d0df6c75bb9"
+    },
+    "extensions/longe-plugin-agent-acp/AcpClientRuntime.cs": {
+      "upstream": "1e8c860832226f3374893bef184f2ab9a3e23a5bba7c73199b9bb34066ffb6a7"
+    },
+    "extensions/longe-plugin-agent-acp/AcpHostCallbacks.cs": {
+      "upstream": "6511b002e321c84cab296a362058a084aee758f501466f82476310da37f064b9"
+    },
+    "extensions/longe-plugin-agent-acp/AgentAcpOptions.cs": {
+      "upstream": "7c96d0ef2380ab59b1ff576a90d8941fecd9d670fa8e51ee58e1a1eff505fd82"
+    },
+    "extensions/longe-plugin-agent-acp/AgentAcpPlugin.cs": {
+      "upstream": "bfe6abff06e2361ddac5849e81b8d32fbdd37aa05c1e4922fecb216fcacef26e"
+    },
+    "extensions/longe-plugin-agent-acp/NdjsonPeer.cs": {
+      "upstream": "c3dc67573ab664f536944a4082f386e67ddef3d33017080af244f18c767c9f27"
+    },
+    "extensions/longe-plugin-agent-acp/README.md": {
+      "upstream": "f677e662b80ee410322e142439fa5a70de08a5b4a48383133144564ed5ee9566"
+    },
+    "extensions/longe-plugin-agent-acp/icon.svg": {
+      "upstream": "1c2ceb7ca1afdd4c68e9c7e97dc1916acb61649cadb501cc0778931c83c9fe5e"
+    },
+    "extensions/longe-plugin-agent-acp/longe-plugin-agent-acp.csproj": {
+      "upstream": "8793877290927225d46630407d5feabef08a0c4f35b5e745520a02dbe5a9fee8"
+    },
+    "extensions/longe-plugin-agent-acp/longe-plugin.json": {
+      "upstream": "7931964078d958abef185615f57da4088f08bbb05d1fe198e55871e44c5fbd16"
+    },
+    "extensions/longe-plugin-agent-claude/AgentClaudeOptions.cs": {
+      "upstream": "971aabbcf040770a0a0cefb503cf3d28c969d50fe7d8880244d6f802b428e820"
+    },
+    "extensions/longe-plugin-agent-claude/AgentClaudePlugin.cs": {
+      "upstream": "1a8c3e25850962cc0013138a252ca41039dc1d2a1b25b841bb99590153a61563"
+    },
+    "extensions/longe-plugin-agent-claude/ClaudeRuntime.cs": {
+      "upstream": "55f897c8cefce816a67d5b43eb26901cbd5f7e6485241db7e2d7b1a838d70d3b"
+    },
+    "extensions/longe-plugin-agent-claude/README.md": {
+      "upstream": "4ea51ef0eb1e9d49fc0c969f1207c06f75994f04cad648bbb9a1b07a90fd8d23"
+    },
+    "extensions/longe-plugin-agent-claude/icon.svg": {
+      "upstream": "1c2ceb7ca1afdd4c68e9c7e97dc1916acb61649cadb501cc0778931c83c9fe5e"
+    },
+    "extensions/longe-plugin-agent-claude/longe-plugin-agent-claude.csproj": {
+      "upstream": "b4af177b1bf3b7af5542be110205370de0fdf3041d67717c7f72087ce1878ed4"
+    },
+    "extensions/longe-plugin-agent-claude/longe-plugin.json": {
+      "upstream": "0fea7c1d1b30a9627869b7a75131bd5807e5dce890b4c0bd0aaa3db1ed959a98"
+    },
+    "extensions/longe-plugin-agent-codex/AgentCodexOptions.cs": {
+      "upstream": "177657f1bbc8b2f57f9e4499313c14c779864fa07c7a269241735909abed23ed"
+    },
+    "extensions/longe-plugin-agent-codex/AgentCodexPlugin.cs": {
+      "upstream": "588270eb3cbad2066f422c8f80fa932e0e1ce6423ac52e68f40846d61db245c9"
+    },
+    "extensions/longe-plugin-agent-codex/CodexCliOneShotProvider.cs": {
+      "upstream": "b96d0be5afda8672a60013a016160befa47c7e23f64c1462865dbc4cce7ffdb5"
+    },
+    "extensions/longe-plugin-agent-codex/CodexRuntime.cs": {
+      "upstream": "a26ee419c346025131f8657be82c992492ebb36cc04e5afda18ef41dfa34458c"
+    },
+    "extensions/longe-plugin-agent-codex/NativeMcpConfiguration.cs": {
+      "upstream": "6c76ffe648e24d98c38ff83b55e0f1a7cb566ff25b769b60113614b0166ffbf1"
+    },
+    "extensions/longe-plugin-agent-codex/README.md": {
+      "upstream": "3022afd4a51e81e8b493375d2b1fda2fe0f058f47cb9d5ddc5d007869e3f4b86"
+    },
+    "extensions/longe-plugin-agent-codex/icon.svg": {
+      "upstream": "1c2ceb7ca1afdd4c68e9c7e97dc1916acb61649cadb501cc0778931c83c9fe5e"
+    },
+    "extensions/longe-plugin-agent-codex/longe-plugin-agent-codex.csproj": {
+      "upstream": "357a174b6cd23fcd86b1eb0616794bd5da893cd6f6ad0bbac5eb5f988fb7f23a"
+    },
+    "extensions/longe-plugin-agent-codex/longe-plugin.json": {
+      "upstream": "39561d218cb5ba9783f7c8d08126d6b25567a19f44dac97a1e4e103ac6ddbe59"
     },
     "extensions/longe-plugin-durable-tasks/DurableTaskEngine.cs": {
       "upstream": "241e0b2b3f5a29f4b2a7aa5702bf4354753ece70da138921f9b8344656208674"
@@ -73,7 +177,7 @@
     "extensions/longe-plugin-durable-tasks/DurableTasksPlugin.cs": {
       "upstream": "1dc6267e270fe63d73c9974a7bf91a68fded21feb86d4b4df8ce1b5edee18e68",
       "reason": "组合来源只取显式选项，不读旧 Boot 的 ICompositionInfo；去掉依赖旧会话运行时的会话耐久准入注入",
-      "local": "14bcef4f4bb4ec53ccd05790b3f225f999c0108722ffa4f309beafca158e015c"
+      "local": "69e681a7b649d03b3f6871b97529c1361ec42135bf3d15ddedc51b9311216384"
     },
     "extensions/longe-plugin-durable-tasks/ReadCoalescer.cs": {
       "upstream": "f875e151201589c327b5442199fa46c50df17ba2127ff9acbd6ccdf9cc64e776"
@@ -83,16 +187,302 @@
       "reason": "去掉 Boot、Session.Persistence、WebServer、Web.ClientModules 引用和内嵌 Web 资源；InternalsVisibleTo 改为本批测试工程",
       "local": "5cee199708c201da78a5520a78802a4745618389bb5ab1921fa0923b865dd010"
     },
+    "src/Longe.Core.Contracts/AgentDefaultModel.cs": {
+      "upstream": "4c43bbdcb28a0adc832c999cf9ee0da4ab12eff96915a770c29b0abaa7d332bc"
+    },
+    "src/Longe.Core.Contracts/AgentDelivery.cs": {
+      "upstream": "69f3f430e690c12a894ac45fae04998d7a577ff7d695dc16ce6ae554eff4b1bc"
+    },
+    "src/Longe.Core.Contracts/AgentLifecycleEvents.cs": {
+      "upstream": "2844c64de2627e44c194bb954c54ab723ffff40f094e206fec58c61d8b9b3bd8"
+    },
+    "src/Longe.Core.Contracts/AgentOperationInitiator.cs": {
+      "upstream": "c010327618dbcdac2bf3bbf16a5781b5860f84791f174e82f72c85348eae9c9b"
+    },
+    "src/Longe.Core.Contracts/AgentOwnerToken.cs": {
+      "upstream": "2ab34b696b7a6344c54b42e9897ce331d5bf14a50648cab588f12ea3e65be953"
+    },
+    "src/Longe.Core.Contracts/AgentPipelineScope.cs": {
+      "upstream": "b5691805e674a495834a476cbc171141a812087cd472a2823fa4a2f1da27a4a2"
+    },
+    "src/Longe.Core.Contracts/AgentPublicationFence.cs": {
+      "upstream": "6f44d5505a60717b83504723423bf51267795ddc0b66f6c671c4b96f805e181e"
+    },
+    "src/Longe.Core.Contracts/AgentTypes.cs": {
+      "upstream": "1aca3ad10cb32cf918130fdc9251b0e03a71abc79f812da30cbc8df689dcc392"
+    },
+    "src/Longe.Core.Contracts/AmbientSession.cs": {
+      "upstream": "47a74a16231f5eae5edd4f3e721a4d9af15802c743ede19d81b0d25d81bd9bd0"
+    },
+    "src/Longe.Core.Contracts/AssemblyInfo.cs": {
+      "upstream": "d470d0d7ca126ef1b197c105d1206e9cd16e6ab11b34ffd7dc9bc790a1e18a2f"
+    },
+    "src/Longe.Core.Contracts/AssistantChunkEvents.cs": {
+      "upstream": "0722d8e8eeb74fcf519e8e09379e2e4e44c295f69eec0a9a012ac66396afa4fd"
+    },
+    "src/Longe.Core.Contracts/AssistantMessageEvents.cs": {
+      "upstream": "d283ba16ba45e052d324ed9e58964aec0a970f325dc143f20612f380b8f66774"
+    },
+    "src/Longe.Core.Contracts/CommonErrorCodes.cs": {
+      "upstream": "93316df0dd6521bda336e2919c993b3d640748552350c5b601c81aa6cc41fcfd"
+    },
+    "src/Longe.Core.Contracts/CoreEvents.cs": {
+      "upstream": "45948333c05659f98389c12b729403edd5c7ac4fdc06ae350888c6cc2ba50041"
+    },
+    "src/Longe.Core.Contracts/CoreJsonContext.cs": {
+      "upstream": "7fc0055e209e18fd0c744802b8d714788d78adf9ff13035ea9ffda334c0c8d94"
+    },
+    "src/Longe.Core.Contracts/DeveloperMessageEvents.cs": {
+      "upstream": "85416517c60d65bf4342a9325c93ccd13f1b3d1585cc3c42b1efa3336fece9a9"
+    },
+    "src/Longe.Core.Contracts/EndSeedEventData.cs": {
+      "upstream": "822420b9d42eb6f7414baf8c3ac630d61f4c17d02b299027a4d6a81b7888ad0f"
+    },
+    "src/Longe.Core.Contracts/HostContractVersions.cs": {
+      "upstream": "ba508b9c0367cb305be6b6a08e9ffdc4d398fa3f8e90bd5c6dbff32d78ca18a2"
+    },
+    "src/Longe.Core.Contracts/IAgent.cs": {
+      "upstream": "90cde1741cadd2ad6320c0291f42a44c5bba1011a88eb499c4012d297b6750fd"
+    },
+    "src/Longe.Core.Contracts/IAgentRegistry.cs": {
+      "upstream": "67e97b2ddb1f3a67cb89925601151a2c36a15fc2f0eac6e0ca9d5b8cf93ce880"
+    },
+    "src/Longe.Core.Contracts/IApprovalService.cs": {
+      "upstream": "21d675d14d53c0eb7d1ba09ec8b6029107583efa3573c0ced7e32da9669f34a2"
+    },
+    "src/Longe.Core.Contracts/IInbox.cs": {
+      "upstream": "8cb79b763c62d8cbca10f95ac817b0dd92c5946aff60ce19fd7ec81e46893322"
+    },
+    "src/Longe.Core.Contracts/IPackageDirectoryLocator.cs": {
+      "upstream": "2c186f3baf47d2ff52b44d44894828d578cf914be22d6a1fa8495f307ddfbbfc"
+    },
+    "src/Longe.Core.Contracts/ISession.cs": {
+      "upstream": "bf73e87c7db42835a88334bc77c3b1ba1c6fe04ea638fc740eb6de617ab0e556"
+    },
+    "src/Longe.Core.Contracts/ISessionCommitBarrier.cs": {
+      "upstream": "1a2c7f238dc9342e2c5e16b9bcfb86dfd34f8b5898b90b62ba72a0093a09ecf0"
+    },
+    "src/Longe.Core.Contracts/ISessionEventInspector.cs": {
+      "upstream": "e766fa1e20a16d5a2b6abbcb01c499d4cdba6a89b79a0b969bad06c95c6ce7ce"
+    },
+    "src/Longe.Core.Contracts/ISessionFactory.cs": {
+      "upstream": "4758a4322819b192e0cde2a5559899fca419ffd32169d27967a6a8e928221365"
+    },
+    "src/Longe.Core.Contracts/ISystemPromptProvider.cs": {
+      "upstream": "c1e91bf1487e15f41cbd8238abaf107b8c9cda61bd18564ec48f248d419d81c3"
+    },
+    "src/Longe.Core.Contracts/IToolRegistry.cs": {
+      "upstream": "b77df410f842d1eb40a50d570fe323db0160b6c1fbe8d437146252d575b733b2"
+    },
+    "src/Longe.Core.Contracts/IWorkingDirectoryAccessGate.cs": {
+      "upstream": "c3a9e314fed056cdda61b4f6613fc07904dba9e1e3ee1bea5b5e6e022dfe926a"
+    },
+    "src/Longe.Core.Contracts/IWorkingDirectoryService.cs": {
+      "upstream": "49ee2ed60350ce782556631c786523f9a94d6b7a3e765bef09d5373797cf4a6a"
+    },
+    "src/Longe.Core.Contracts/IanaTimeZone.cs": {
+      "upstream": "79492f7fc3704b3b6939e65754f93db3d3b683114e302ae4dab6ff8cb758c71e"
+    },
+    "src/Longe.Core.Contracts/ImageDimensions.cs": {
+      "upstream": "b5473185b13c97bb789a3e28a57bf7a9023b243e30f007850794096946a5545c"
+    },
+    "src/Longe.Core.Contracts/ImageOffloadEvents.cs": {
+      "upstream": "f0172108a2a91cb433e596f657c9fa2cfaad00c21df17575f4b65a1165dec9ef"
+    },
+    "src/Longe.Core.Contracts/InboxAdmission.cs": {
+      "upstream": "5147427acc7185951d45e39ed932289089406201882a9feaab01a9fd744ec096"
+    },
+    "src/Longe.Core.Contracts/InboxEvents.cs": {
+      "upstream": "4bec467d7cc11f8c36362e169e3aef379523dcf02501dc55f2a10adef26f7fe1"
+    },
+    "src/Longe.Core.Contracts/InboxMessageProvenance.cs": {
+      "upstream": "969e4d78b2861823febf8f9d704a9ca2af42c25e1a1b3a4180f183b05f81691b"
+    },
+    "src/Longe.Core.Contracts/InboxMessageSource.cs": {
+      "upstream": "074560d2defc08d79113206da2a0fb67c0e3395d99e77fb8942ca6174c7d67ff"
+    },
+    "src/Longe.Core.Contracts/KnownSessionEvent.cs": {
+      "upstream": "0e6f42e4c0ab4bbb0144fb32b6e8329fd1138bbf94b783f3e822bdb0dc2cea89"
+    },
     "src/Longe.Core.Contracts/Longe.Core.Contracts.csproj": {
       "upstream": "5f3c65511f6a9d84210753132935d9d11da5691b1a6e1a6c164a5c0499665e91"
+    },
+    "src/Longe.Core.Contracts/MessageAttachment.cs": {
+      "upstream": "e34a85d064bc4173e545fd4cfa29f0be4cfc632bead339d54e765c90205c7126"
+    },
+    "src/Longe.Core.Contracts/MessageFileAttachment.cs": {
+      "upstream": "beb45c3df840c752fcae477992744066409806d0c3d0f7fcc29e5cd48e98d7f2"
+    },
+    "src/Longe.Core.Contracts/ModelFacingJson.cs": {
+      "upstream": "a51be3d876527db362b8032c10f7230533042114d954f62ba09944f7fa9766af"
+    },
+    "src/Longe.Core.Contracts/ModelSelectionEvents.cs": {
+      "upstream": "c69bb55f1565f0b90f8a909a54cbad99287ea6205f7f0099ac4da8f76a22a062"
+    },
+    "src/Longe.Core.Contracts/PackageAdmissionCodes.cs": {
+      "upstream": "9756ef256e0b33d162cc3f5ab52e0b7eefef00fa5b281059b1d22f8fc476cfcd"
+    },
+    "src/Longe.Core.Contracts/PromptAssembly.cs": {
+      "upstream": "526d69e34b403f01232e220bd350cdbf32dfb560403b234eaac47e769cf9acd3"
+    },
+    "src/Longe.Core.Contracts/PromptSectionOrders.cs": {
+      "upstream": "aae564ec6171613f4f9829ae634cf2e8d39e9e841397957e8eae9a845415fdbb"
+    },
+    "src/Longe.Core.Contracts/PtcToolPresentationPolicies.cs": {
+      "upstream": "b585b63b72111cffb7288bc9791752e7291986a431e1c08d7d158f3e188eff41"
+    },
+    "src/Longe.Core.Contracts/RasterMedia.cs": {
+      "upstream": "16fa66a12ab0a70aa8129d46043c6d30e84145e3a84dee76980a743aff7662de"
     },
     "src/Longe.Core.Contracts/RemoteFailures.cs": {
       "upstream": "a89fbfcb126ee031c76d18937bffee93e4e57bbe291967d1bc7fe4b941f7fcbb"
     },
+    "src/Longe.Core.Contracts/RequestFailedEventData.cs": {
+      "upstream": "1dac308a31d2ef1e05631428c04cd229897ee88ea81bb44ba08e9863e07b022b"
+    },
+    "src/Longe.Core.Contracts/RequestHeaderSnapshot.cs": {
+      "upstream": "66f806fd389d4f491acfbf17795c88ed69e520c79ec868c835d94cd1dbb2f9e9"
+    },
+    "src/Longe.Core.Contracts/RequestRouteProjectionState.cs": {
+      "upstream": "0f5eb1a407b810503167f4307f61d1580fd4d05be92a8bd453ce380341e9dc55"
+    },
+    "src/Longe.Core.Contracts/RequestStartEventData.cs": {
+      "upstream": "e8b10fd5d3fe2e4c419f0c373e3c5724ebbeb19c0770658ccfe11b43884f03a3"
+    },
+    "src/Longe.Core.Contracts/SemVer.cs": {
+      "upstream": "ee179d416abb21e5d1217db156b48f4daea805c2eb590dada6755307ee594c4f"
+    },
+    "src/Longe.Core.Contracts/SessionActivity.cs": {
+      "upstream": "cde05872cd13710496d7317dc6b7841de8f683258723a9cb677cd648b4a295f5"
+    },
+    "src/Longe.Core.Contracts/SessionEvent.cs": {
+      "upstream": "7ebb08768c992033b9b7cf9a36b465b8604ab00c1509e4b8d50c8fae8c08cff4"
+    },
+    "src/Longe.Core.Contracts/SessionEventCatalog.cs": {
+      "upstream": "10a6fff167fac025e0fff9f3052e1654c6783e2f863df373c4ac11561d8aae58"
+    },
+    "src/Longe.Core.Contracts/SessionEventHistoryPage.cs": {
+      "upstream": "70f71cf9323534c9be6a1fb3283ab7de699deeea1a143000f1cffbe189bf4e0f"
+    },
+    "src/Longe.Core.Contracts/SessionEventInput.cs": {
+      "upstream": "fdce8c292731355bf5123735ced4f97b92ef409ccc18e3ce8168320efd56481e"
+    },
+    "src/Longe.Core.Contracts/SessionEventType.cs": {
+      "upstream": "925c2d24c9c3bf2bb613dbfbd9ee295f9dc07680d86699875617ad203d5e9feb"
+    },
+    "src/Longe.Core.Contracts/SessionEventTypes.cs": {
+      "upstream": "3e28fe7e253fcb119b3c44063d1af2c387995307fe7132c557444f5cc8269d4b"
+    },
+    "src/Longe.Core.Contracts/SessionFileReferences.cs": {
+      "upstream": "0f6395f1fd40de543911d8298257d189e5dee84f94ea67da0d9ed1a333be9137"
+    },
+    "src/Longe.Core.Contracts/SessionHeader.cs": {
+      "upstream": "4b548c7fcc9299006d54f5a84aa5f50e0983423e3addc1e92e4679d326f97200"
+    },
+    "src/Longe.Core.Contracts/SessionId.cs": {
+      "upstream": "a2499e1f09f8c014d2618f7a85d4fb9830625edf7d8bf670194e7014695e95f9"
+    },
+    "src/Longe.Core.Contracts/SessionImageReferences.cs": {
+      "upstream": "b0608f02530dbdb6d05f22a5c32545554d7fb149b0b4d2987d45f973fef58c44"
+    },
+    "src/Longe.Core.Contracts/SessionLog/ToolCallPairing.cs": {
+      "upstream": "e9463c6b0f93b9db29bc57fafd7e6322635a03b4cfaf028d1690dc581002256a"
+    },
+    "src/Longe.Core.Contracts/SessionLogOffset.cs": {
+      "upstream": "448cff2e15d0272ebad2fda1591ffea73102235b849fa12dd94dcf1edc5cb65a"
+    },
+    "src/Longe.Core.Contracts/SessionMessageProjection.cs": {
+      "upstream": "9d8fdf98149d3ddb2dc3d4bc444aff7d7ba087991063e207409514aeb43ec493"
+    },
+    "src/Longe.Core.Contracts/SessionPositionJson.cs": {
+      "upstream": "41d742b7e0bc5cfe28bdc07a2c91c8a3d55e12ec76d31eb8596c31c52df99a92"
+    },
+    "src/Longe.Core.Contracts/SessionProjections.cs": {
+      "upstream": "e37f45fd750f12519f010d9daaec4ceaa7718775c68e200c91e3074986821014"
+    },
+    "src/Longe.Core.Contracts/SessionPublicationGate.cs": {
+      "upstream": "7dfc9c201a884c8faf6989372818ebbf2e5a9383913a97c92bd8b8f4d083caea"
+    },
+    "src/Longe.Core.Contracts/SessionSeq.cs": {
+      "upstream": "76d5168736d0dd3698cc6d3e52baee97324636b4ca6c69affef4d83329958bcc"
+    },
+    "src/Longe.Core.Contracts/SessionSeqCursor.cs": {
+      "upstream": "811f2e814b76e5217b7c7768f783cfb08b7abf7ba7024dd824d0a454db58570a"
+    },
+    "src/Longe.Core.Contracts/SessionSubagentOrigin.cs": {
+      "upstream": "6857aa4809b3947817a5f41e386e7af1402ce9a65fce4984586e6b7a65f71218"
+    },
+    "src/Longe.Core.Contracts/SessionSurfaceFold.cs": {
+      "upstream": "d11d32bfda57b634a6bb3a0d92214d3c721ec46824539460564ed285004f3bdb"
+    },
+    "src/Longe.Core.Contracts/SurrogateSafeClip.cs": {
+      "upstream": "7b20cb17407b74c45a7504800325ef3f944328d5ecabc7664ee39d1ee34c57ad"
+    },
+    "src/Longe.Core.Contracts/SystemMessageEvents.cs": {
+      "upstream": "66facde3ec5e12f8915e6cc2ea6efdca536b8ebddf61b014e1ca3e685e3fc87d"
+    },
+    "src/Longe.Core.Contracts/ToolActivationContracts.cs": {
+      "upstream": "a9021b9e61072b274cccf96faeb54ec2208bf54bbe2a1a8047192b23e975f4ae"
+    },
+    "src/Longe.Core.Contracts/ToolCallRecovery.cs": {
+      "upstream": "5923a2cfd49103648453ff8db63d35c7aeab90af3a89ca1937c0273631a70b40"
+    },
+    "src/Longe.Core.Contracts/ToolCatalogLeaseContracts.cs": {
+      "upstream": "775e96bc31eedfd4701d437e32589317368ea3449c3e4ca90472ef836d9ab55d"
+    },
+    "src/Longe.Core.Contracts/ToolContentResult.cs": {
+      "upstream": "145b629ab8c2a4beb31457e1fe719c35b51db57b2a265702b985c8eb89a8e8e3"
+    },
+    "src/Longe.Core.Contracts/ToolErrorContracts.cs": {
+      "upstream": "9b6eefbab8d4e26c8253ce49aff1e2d8833e9a96d91e6679bc8839211ac37fe9"
+    },
+    "src/Longe.Core.Contracts/ToolExecutionContracts.cs": {
+      "upstream": "ecc1bfc8b0bd690bc4be1f7bda06810f1fee19df4e3b0e45bcef783449268458"
+    },
+    "src/Longe.Core.Contracts/ToolHistory.cs": {
+      "upstream": "eede554251b416c7de31e01d8fd89052daaf369843bd6e9a5c40755a6970cda5"
+    },
+    "src/Longe.Core.Contracts/ToolImplementationIdentity.cs": {
+      "upstream": "e562f7273b79d91ef67707cdd43a013745bbb5aaee55ecf2c8bd5a6e258ea068"
+    },
+    "src/Longe.Core.Contracts/ToolInvocationContextKeys.cs": {
+      "upstream": "5fdc39381ccb79ead530bb202c6ab1e235898529fa8f7d903794e47125c461eb"
+    },
+    "src/Longe.Core.Contracts/ToolInvocationEvidence.cs": {
+      "upstream": "b3004b3abdfa140db77bee28c68c9923d990bd5df7a783c485df8c89bbe21a07"
+    },
+    "src/Longe.Core.Contracts/ToolInvocationEvidences.cs": {
+      "upstream": "a94457340aaf64984c0d80fd691972c119ef924a7233563601530c9972d8cd7a"
+    },
+    "src/Longe.Core.Contracts/ToolInvocationFailureEvidence.cs": {
+      "upstream": "78d545c00b61accaf7f95b2cec48accd667f89e53e2105dc291aee679fd22646"
+    },
+    "src/Longe.Core.Contracts/ToolPresentationContracts.cs": {
+      "upstream": "b9fd1d2d636edbb0ec383f97ea34925aeedf67ef530f08ddef3b0f872ce6943e"
+    },
+    "src/Longe.Core.Contracts/ToolUpdateContents.cs": {
+      "upstream": "73e9222dacd2f6523545146ef180a5872495c827e1de81cf17a9544d5dcd4777"
+    },
+    "src/Longe.Core.Contracts/TurnBoundaryProjectionState.cs": {
+      "upstream": "3f516943362e26d580035c8111d27bff5cb62f06768eca784186a59d7af1241a"
+    },
+    "src/Longe.Core.Contracts/UserMessageEvents.cs": {
+      "upstream": "eda5cbb4120142774a5dfea02b3535a594a8e1203b018adafa0da20096bf7ab3"
+    },
+    "src/Longe.Core.Contracts/UserMessageIdentity.cs": {
+      "upstream": "956c278dd7a786e228a9964ce9d282839bd9013bd9655c6ba28c6f3a07115ff7"
+    },
+    "src/Longe.Core.Contracts/Utf16Json.cs": {
+      "upstream": "bdf7fc88d02a8b3036182b549edbc09052160165ef9c2b96ee40b99eeba60ec2"
+    },
+    "src/Longe.Core.Contracts/Utf16JsonCodec.cs": {
+      "upstream": "c3d34bcb731e331058463f1807a8548f80726eed820a5712a40309eeba5a752c"
+    },
+    "src/Longe.Core.Contracts/Utf16JsonString.cs": {
+      "upstream": "d073cdb3fcf8503b614f3bfa12936b89fa426278cb4ce6494617e3a25eb3c299"
+    },
     "src/Longe.DurableTasks/DurableTaskErrors.cs": {
-      "upstream": "3bbd88f984b3c867ef6b4cce4f2ff7fbc8fc2f6bfb76141d96a6c7fe2958615a",
-      "reason": "删去指向未迁入的 ISessionDurableAdmission 的文档引用",
-      "local": "672ae1551ef2ab6de9253100b89014b38955792af9f09b736fe721734d7d0149"
+      "upstream": "3bbd88f984b3c867ef6b4cce4f2ff7fbc8fc2f6bfb76141d96a6c7fe2958615a"
     },
     "src/Longe.DurableTasks/DurableTaskRecord.cs": {
       "upstream": "babf6ed6b8b86122f9186c71f377848ae5521e80ee50e38b5831204bad1a46a4"
@@ -109,14 +499,101 @@
     "src/Longe.DurableTasks/IDurableTasks.cs": {
       "upstream": "eba4bb11be8707d81407af905f9d781734c187cbf6ec11519c532ae8f3167f0b"
     },
+    "src/Longe.DurableTasks/ISessionDurableAdmission.cs": {
+      "upstream": "6ff88a2d136800726a00d6c378d55240167a4acf360dffac9e0f5162ab5b391d"
+    },
     "src/Longe.DurableTasks/Longe.DurableTasks.csproj": {
       "upstream": "0529a1c9510ca72c76ef40d81b5bee2d0f52778fdd26c905174cf2ebd59d5d48"
+    },
+    "src/Longe.ExternalAgents/ExternalAgentTypes.cs": {
+      "upstream": "53c103b94741e94171068ac3001bbe29780a239cc308602098ec6fcdc9a28494"
+    },
+    "src/Longe.ExternalAgents/IExternalAgentRuntime.cs": {
+      "upstream": "7d146b14ff2fc7d7edfc885c7f8a27aec7412d363c80c8d5efdc9f464f94876c"
+    },
+    "src/Longe.ExternalAgents/IExternalAgents.cs": {
+      "upstream": "1f899b8674db97d99f18e709e00b2fdcb29c6d1b7e6f5523aeb99d6611878d07"
+    },
+    "src/Longe.ExternalAgents/Longe.ExternalAgents.csproj": {
+      "upstream": "0529a1c9510ca72c76ef40d81b5bee2d0f52778fdd26c905174cf2ebd59d5d48"
+    },
+    "src/Longe.Fs/FsObservation.cs": {
+      "upstream": "9f2fee315cb40c85d982c89a8c8990789ea9471777aba69832c6a756cbc9abce"
+    },
+    "src/Longe.Fs/FsTypes.cs": {
+      "upstream": "38515561d1d6f1555e6a7efee17044893e2b2afc128f6a4222f8e893478d0f4a"
+    },
+    "src/Longe.Fs/IFileSystem.cs": {
+      "upstream": "af1aaae8c5ea966a1a9cb55c397ddc924d8c11b9e912b7ba1d2e459d049402a2"
+    },
+    "src/Longe.Fs/Longe.Fs.csproj": {
+      "upstream": "2c82dae7a6492e5dc0d99b6b5a5d1c89a4702b892f71757981e46302949d6115"
+    },
+    "src/Longe.Http.Host/HttpEgressServicePlugin.cs": {
+      "upstream": "2576b0df68c5b930216b4a85e74cfa735e3aa3db3d47976a9da76efffff2a4ab"
+    },
+    "src/Longe.Http.Host/Longe.Http.Host.csproj": {
+      "upstream": "08aeada4ded2a1c50f6af105c133cd94bb438725fc37f48a97a4d140021ec27b"
+    },
+    "src/Longe.Http/HttpEgressClientFactory.cs": {
+      "upstream": "ff208b4e2f5dc35b3487a9593be1eeff1c9c7a91839f5c394e56d419542006de"
+    },
+    "src/Longe.Http/HttpEgressPolicy.cs": {
+      "upstream": "ae4259dfa767a43b02a79bb23cf3bc6248e2ff56e5f5938971901bbfe0efd948"
+    },
+    "src/Longe.Http/Longe.Http.csproj": {
+      "upstream": "58a47c3677b98b715863f56f038a1530a0af8892bcd2aa31ad31f5fccdd95308"
+    },
+    "src/Longe.Http/WebFetchTransport.cs": {
+      "upstream": "9578b1ba13cc9235f50cf29011362aabf0531d329be2ebb58e8e85bc5665038f"
     },
     "src/Longe.Protocols/BoundedLineReader.cs": {
       "upstream": "ade32481deace8fb3576fb6995d23839c43daa132a9c34819945585d32d93fe3"
     },
     "src/Longe.Protocols/Longe.Protocols.csproj": {
       "upstream": "2c82dae7a6492e5dc0d99b6b5a5d1c89a4702b892f71757981e46302949d6115"
+    },
+    "src/Longe.Sandbox/IToolManagedSandboxEscalation.cs": {
+      "upstream": "f7f11bea5573ad55cc5fcde7ef568cf3aca0f622f5e05f36d279d1c2938273ce"
+    },
+    "src/Longe.Sandbox/Longe.Sandbox.csproj": {
+      "upstream": "befb5167f7315955c32c72d6f50d1c7302474fe9ca1d87e100d8b4f8e03ec9f5"
+    },
+    "src/Longe.Sandbox/SandboxEscalation.cs": {
+      "upstream": "f13950dc18e1ad15ff7ffb5539a05e0fac46402eb3e4e19c9a516f56a30aefc7"
+    },
+    "src/Longe.Sandbox/SandboxHostSafety.cs": {
+      "upstream": "ec5158bd84921df7d2a21c92afd6866ea5d5919a79a7aac64421ad4902b5e45b"
+    },
+    "src/Longe.Sandbox/SandboxPolicyConfig.cs": {
+      "upstream": "f3165ac5c5549d2894c8e45cf7903ff7cd4c48d130d68d9376a692e1edc5270d"
+    },
+    "src/Longe.Sandbox/SandboxProcessLaunch.cs": {
+      "upstream": "2dfca83b05816c76b98e0c702665ae63c41a6f525d553d95b8ef90894fecc76e"
+    },
+    "src/Longe.Sandbox/SandboxRunnerDiagnostics.cs": {
+      "upstream": "7c8d4c6301afbeab2e23703a789c53973f1279bfcc51422b3329b0f69b91dacc"
+    },
+    "src/Longe.Sandbox/SandboxTypes.cs": {
+      "upstream": "472cc858ce230653f3e1c909966fe363c4cad74a9c63900f23523841bb4a9360"
+    },
+    "src/Longe.Sandbox/SessionSandboxScope.cs": {
+      "upstream": "078b0ac0e4df65c08a5bd97dc4bfac3f66beaab8a732c4ac1f196687792226ef"
+    },
+    "src/Longe.Sandbox/WorldReport.cs": {
+      "upstream": "ec3ba3035ff9ad70152f81639f49278db85bc11a40207be7ba24d9c66491b88a"
+    },
+    "src/Longe.Shell/IShellExecutor.cs": {
+      "upstream": "a29431f7469e742a6a8baab2f374ac7c84657acdab8a2c2a392a812904a82c2b"
+    },
+    "src/Longe.Shell/Longe.Shell.csproj": {
+      "upstream": "018784d329da2f5b402a2690ba4b81604b9b44ee4e3269687f476796e55e1fb5"
+    },
+    "src/Longe.Shell/ShellEnv.cs": {
+      "upstream": "d78804d6bd9c430ccf06799c5eade3a034e1ae31dd93208e427d726509cd964b"
+    },
+    "src/Longe.Shell/ShellTypes.cs": {
+      "upstream": "b56fc711dd452d1f84747e71f27a4ef812f1501b8da57cc6c026fe50410259b1"
     },
     "src/Longe.Storage.Json/JsonStorageBackend.cs": {
       "upstream": "b92b457589ef7a46a3619d7a8b6c802493d3f814335e7d797f9f06365cf34f20"
@@ -166,6 +643,59 @@
     "src/Longe.Storage/TypedStorageRecord.cs": {
       "upstream": "60beb8ecab3e6fdfc56dab1be4ea7dba2d0448da16be7614e73c802cc5932545"
     },
+    "src/Longe.Subprocess.Local/DesktopLoginShellEnvironment.cs": {
+      "upstream": "cd6aa38143056d7f686162cc46f1f35569cd2951553e2a4c7b154d6353080ba3"
+    },
+    "src/Longe.Subprocess.Local/LocalSubprocessPlugin.cs": {
+      "upstream": "db2c40bba2580b0a57aa6ce0edb86c1d425d0551da0c0573c6f640d521a86456"
+    },
+    "src/Longe.Subprocess.Local/LocalSubprocessRuntime.WindowsControlPipeStream.cs": {
+      "upstream": "f163ba4c0e5567d2a7c14d17e774431523e5a8c3549bde802bdbec6a831cf6e5"
+    },
+    "src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs": {
+      "upstream": "81dbbdf96309c7f143332695e2b32fc4efae0755a51d163099518ec7a77cd45f",
+      "reason": "修正旧实现的竞态：helper 写入失败阶段后立即退出时，读启动记录前的 HasExited 短路会丢掉已缓冲的阶段，只报 exited before。EnvelopeTests 的 rlimit 用例单独运行 30 次失败 8 次，修正后 40 次全过。没写记录就退出仍报 exited before",
+      "local": "5a87f9e3844a58f938beb4a97ef2ee937f3b07d349ef2977e52b3afe93d61e5e"
+    },
+    "src/Longe.Subprocess.Local/Longe.Subprocess.Local.csproj": {
+      "upstream": "03f0e5c81e08e1b1990c98d2c86063aa258fc1aed4317fa2140387a7cc9ae680"
+    },
+    "src/Longe.Subprocess.Local/OutputCollector.cs": {
+      "upstream": "a4eed4e433473bf8d9d15399c937e77e04fd04f1177d1877109beca976daf05a"
+    },
+    "src/Longe.Subprocess.Local/PosixUserInfo.cs": {
+      "upstream": "8f68480180e71ec444f23f6bc7d1ebdf5bfd37f9db41d193b6da713d42f65637"
+    },
+    "src/Longe.Subprocess.Local/ProcessOwnershipObservation.cs": {
+      "upstream": "e2c18a7d200a6ccf4e2f44a7a97d7df8777690070cc68586075bf03d7f0cf04c"
+    },
+    "src/Longe.Subprocess.Local/WindowsJobObject.cs": {
+      "upstream": "fcbf4b43cb49d123c2b902a31252db9c948d88a2bcb1ab94c3ac207792a1545f"
+    },
+    "src/Longe.Subprocess.Local/native/longe-spawn-group.c": {
+      "upstream": "731d7209de21d51c9044ffe0ad2895d247d963854ac8adb61d07aecbc5bc927d"
+    },
+    "src/Longe.Subprocess/EnvironmentScrub.cs": {
+      "upstream": "e13faae2954094f5eb90a5f4358bab4730fc3bebef668bb4a345cb7142b9ab0a"
+    },
+    "src/Longe.Subprocess/ExternalAgentDetection.cs": {
+      "upstream": "d8ffa5c1fff21f55ed0a378d62888a6bf6772d35821c3102a87e20e6f0dad2c5"
+    },
+    "src/Longe.Subprocess/ExternalAgentEnvironment.cs": {
+      "upstream": "d2fbe805c5846d19d0d2719a51fd8cd315dce48eabac4a920444bf16b42812ee"
+    },
+    "src/Longe.Subprocess/ISubprocessRuntime.cs": {
+      "upstream": "9f4cc70895b8a7ca9ac11036f4e137cee8dedfd97dc0630abd9439d6e27d59f0"
+    },
+    "src/Longe.Subprocess/Longe.Subprocess.csproj": {
+      "upstream": "83e3d2d11667a803ed80e030e961198b3bcbef8f141c6440832512dfd394dd78"
+    },
+    "src/Longe.Subprocess/SubprocessControl.cs": {
+      "upstream": "51d815c9c4f1c6f1e70967ed28259cb5512aa37bfd6a47e4d343ecdbe0a5e035"
+    },
+    "src/Longe.Subprocess/SubprocessTypes.cs": {
+      "upstream": "a6f9b82e72bf7a7d8c038d4c34069381f5ab5b3a2b823da9fe972da1c3dc976a"
+    },
     "tests/Longe.DurableTasks.Tests/DurableTasksReadCoalescerTests.cs": {
       "upstream": "bffb76a8c66a1c2fbcde5e68ff347d76fec5783ef7acc6fc58eee2de008b51a8",
       "from": "tests/Longe.PluginExtensions.Tests/DurableTasksReadCoalescerTests.cs"
@@ -179,6 +709,79 @@
       "from": "tests/Longe.PluginExtensions.Tests/DurableTasksTests.cs",
       "reason": "旧测试的竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 后再断言 Waiting，终态化或停在 Running 仍失败",
       "local": "88acbed2d5249f353bf0bfea784716d8005c721b99015dd4c6447d8ea990d97c"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/FakeAcpAgent.cs": {
+      "upstream": "d550db4281206482a4c70369b676657f0758cbfcb273ddd6c8af9ead911242e8"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/FakeClaudeCli.cs": {
+      "upstream": "17198740b976de9255913a48f09bbb9dcefbe48205583722e84df2b4c2cd1cbb"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/FakeCliAgent.cs": {
+      "upstream": "55fcac3396d6f3d5e6e9449e5d828a89473e93c25d37b6e0c7e1c4938b972054"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/FakeCodexAppServer.cs": {
+      "upstream": "9bf8738acd58f18acb65b1e84781b0f37601552b45b58844e02b8dfad9371e6f"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/Longe.ExternalAgentProviders.Fakes.csproj": {
+      "upstream": "f14a2e6dfad83715c239b34587513f54418f5f5029dbd80dc013184eb7587843"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/NativeMcpReceipt.cs": {
+      "upstream": "50e0094d47b05b4a3955ad3716d37dc0230fc05202977220920d83033e2a6916"
+    },
+    "tests/Longe.ExternalAgentProviders.Fakes/Program.cs": {
+      "upstream": "379fa4cf8756d2ef80caee1dd75bd418843ad0db0eb21d5193768fe5c1a95426"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/AcpClientRuntimeTests.cs": {
+      "upstream": "510949425da36cd0598ce87eb0a7b8c154b7ffb45881a0b683ddff54d9a54637"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/ClaudeApprovalArgvTests.cs": {
+      "upstream": "5ee2331f9d22dd86d9da7bbb7bdd5941ae30dcf4cb5eb055c4a90a10c9e8c642"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/ClaudeBrokenPipeRaceTests.cs": {
+      "upstream": "0aad4b6d93ecb619022694f834e633c455372a5862078db83ecbe3d42df89c8c"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/ClaudeRuntimeTests.cs": {
+      "upstream": "1996200032a3be7fe5a2eb1133840c5b9adc99eb74c4eca75c714fa2331aa9a1"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/CodexRuntimeTests.cs": {
+      "upstream": "f9b626b56d2a5707c60683acd714773ab64ce282f99ec64256f467f20e8ebefa"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/FakeHarness.cs": {
+      "upstream": "ef2763a7bd8b6333f5166cb8def5e6fdfe311885c6ef7e5b611370b09f11488e"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/Longe.ExternalAgentProviders.Tests.csproj": {
+      "upstream": "e4eeff2f72aec556e7b42c667e4d8957a61574198ab0824f878ad2430e397bbd",
+      "reason": "去掉旧 Agent 循环、会话、Shell.Local、Sandbox.Local、Fs.Local 等测试依赖和 CLI 通用适配引用；本批只跑 Codex、Claude、ACP 客户端与 NDJSON 的测试",
+      "local": "489c5edab7f65e29e6c46bca4c93379f41062797de6cd8b7d17279915aa59536"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/NativeMcpTests.cs": {
+      "upstream": "c12c9854d70230cba48c27ede424408ab75c14476e7ba6fef241982eadadc4ad"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/NdjsonReaderAdmissionTests.cs": {
+      "upstream": "f8625546ca3caaa7e4f51c204b7a4d67eb6a3532696b64077a564019e87fa0bb"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/RealClaudeRuntimeTests.cs": {
+      "upstream": "3dc82b6dd3f29260112829854de468110955949341e5456faceeece433cddaa3"
+    },
+    "tests/Longe.ExternalAgentProviders.Tests/RealCodexRuntimeTests.cs": {
+      "upstream": "e825574bbdaaefd34cfb198b70cff1c97642c09a788840a509e3281ac0e9e532"
+    },
+    "tests/Longe.ExternalAgents.Tests/ExternalAgentEnvironmentTests.cs": {
+      "upstream": "51caaad6a13a832b6f1dac495c6c3efa1e132b6aa8f5fa62ffca0c155377b769"
+    },
+    "tests/Longe.ExternalAgents.Tests/Longe.ExternalAgents.Tests.csproj": {
+      "upstream": "584933204a4a768619c1afe17142e0235bbf9027a53b5fb2e08585643a93a1af",
+      "reason": "只保留外部执行者环境测试，去掉旧 Agent 循环、子 Agent 与 CLI 适配的引用",
+      "local": "3fde01a4c42d47a904654c970804919c70fa9d14f2e47a6dd5621d8c2cced1da"
+    },
+    "tests/Longe.Http.Tests/HostHttpEgressServiceTests.cs": {
+      "upstream": "5e94c5946b2b78e5cfcf56940c8e802755e2efd291f0fdc83f2a6fa8c8decb9b"
+    },
+    "tests/Longe.Http.Tests/HttpEgressPolicyTests.cs": {
+      "upstream": "d804d5bbc5e121bd54220433af3730f994cecb7b35ea81139bc74586748fe106"
+    },
+    "tests/Longe.Http.Tests/Longe.Http.Tests.csproj": {
+      "upstream": "0d41cd58e6fde29310ee9558e5b5085c666c958a46a45ca395dd703ba7defe9c"
     },
     "tests/Longe.Protocols.Tests/BoundedLineReaderTests.cs": {
       "upstream": "9e3d8b15caeaeb763f49427bb7edba6d8804b99a1637117d798f2f35ae2a2b92"
@@ -206,11 +809,29 @@
     },
     "tests/Longe.Storage.Tests/StorageHubTests.cs": {
       "upstream": "020a499a264e6413e6a71cdf02167095e3a4421a1b2e462ff97f9372ef2ab0b4"
+    },
+    "tests/Longe.Subprocess.Local.Tests/DesktopLoginShellEnvironmentTests.cs": {
+      "upstream": "34d433c7ff7e8b93b4ead343688ccdcec009a42bacfd2b08d50c36685431d591"
+    },
+    "tests/Longe.Subprocess.Local.Tests/EnvelopeTests.cs": {
+      "upstream": "ef1d691a9991355159563474284e550837098a13917d9a9cf1744f105cca7347"
+    },
+    "tests/Longe.Subprocess.Local.Tests/EnvironmentTrustTierTests.cs": {
+      "upstream": "8ca549f285d368c73b5df150a2aad6e4264e035873ddfb01178e4801c296e631"
+    },
+    "tests/Longe.Subprocess.Local.Tests/LocalSubprocessTests.cs": {
+      "upstream": "6a6f43f5846e4541c7008c9a4e1e5aa1433ef451e2c0cf6ce35754803ea0335b"
+    },
+    "tests/Longe.Subprocess.Local.Tests/Longe.Subprocess.Local.Tests.csproj": {
+      "upstream": "ab93c969ec7730aab5710e583a167d293edb6b5973ac5c612f0f5c5f24792276"
+    },
+    "tests/TestSupport/EphemeralKestrel.cs": {
+      "upstream": "aec4ea918355fdc0351812f6a010c2ba87b0c2be345a01455a9612419ea22038"
     }
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "b1041d2ee600cdbca1819b5a3d54ffb7b733f77d004fa061107dc1385a53c80d",
+      "sha256": "27ce7e083bbe3721a31ff9e1b8b6a9352cea666114ffdd4b23c010401eefd227",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
     "tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj": {

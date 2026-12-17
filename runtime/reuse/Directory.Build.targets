@@ -42,6 +42,13 @@
     <Using Include="Longe.TestSupport.Eventually" Static="true" />
   </ItemGroup>
 
+  <!-- #1081：port-0 直绑 Kestrel 测试宿主（取代预留端口 TOCTOU）；使用方须引用 Microsoft.AspNetCore.App。 -->
+  <ItemGroup Condition="'$(UseEphemeralKestrel)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/EphemeralKestrel.cs"
+             Link="TestSupport/EphemeralKestrel.cs" />
+    <Using Include="Longe.TestSupport" />
+  </ItemGroup>
+
   <!-- 把 SDK 已求值的发行包身份写入产物；Loader 不从 AssemblyVersion 推断。 -->
   <Target Name="EmitCordisPackageIdentity" BeforeTargets="GetAssemblyAttributes"
           Condition="'$(GenerateAssemblyInfo)' == 'true'">

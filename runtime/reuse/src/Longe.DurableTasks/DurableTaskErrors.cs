@@ -56,7 +56,8 @@ public class DurableTaskException : Exception, IRemoteMarkedFailure
 
 /// <summary>
 /// Revision/Etag/claim CAS 冲突与同 requestId 载荷冲突（<c>task/conflict</c>）。
-/// <see cref="IDurableTaskContext.CommitAsync"/> 与 <see cref="IDurableTasks.CreateAsync"/>
+/// <see cref="IDurableTaskContext.CommitAsync"/>、<see cref="IDurableTasks.CreateAsync"/>
+/// 与 <see cref="ISessionDurableAdmission.AdmitAsync"/>（同 admissionKey 不同 payload）
 /// 均可能抛出；调用方须重新读取记录后再裁决。
 /// </summary>
 public sealed class DurableTaskConflictException : DurableTaskException

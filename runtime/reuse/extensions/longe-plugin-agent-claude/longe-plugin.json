@@ -1,0 +1,19 @@
+{
+  "packageId": "dev.longe.plugin.agent-claude",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-agent-claude.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "catalog": [
+    {
+      "name": "dev.longe.plugin.agent-claude.core",
+      "type": "LongePlugins.AgentClaude.AgentClaudePlugin",
+      "configType": "LongePlugins.AgentClaude.AgentClaudeOptions",
+      "description": "claude stream-json 常驻会话 provider"
+    }
+  ]
+}
