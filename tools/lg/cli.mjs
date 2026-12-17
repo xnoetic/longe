@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { meetingSeed } from './meeting.mjs'
 import { m3Ids, m3Seed } from './m3.mjs'
 import { liupeiAgentSeed, liupeiSeed } from './liupei.mjs'
+import { m4Seed } from './m4.mjs'
 import { connect, errors, Failure, root, status } from './client.mjs'
 import { checkHome, openApp, pack, reset, revision, seed, start, stop } from './local.mjs'
 
@@ -37,11 +38,13 @@ async function run() {
   if (liupei && values.length !== 2) usage()
   const liupeiAgent = cmd === 'data' && values[0] === 'seed' && values[1] === 'liupei-agent'
   if (liupeiAgent && values.length !== 2) usage()
+  const m4 = cmd === 'data' && values[0] === 'seed' && values[1] === 'm4'
+  if (m4 && values.length !== 2) usage()
   const needsArg = ['api','code','why','data'].includes(cmd)
-  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent ? 2 : Number(needsArg))) usage()
+  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? ![1,2].includes(values.length) : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent || m4 ? 2 : Number(needsArg))) usage()
   const [arg] = values
   if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','code NAME','why ACTION','login'],
-    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','pack DIRECTORY FILE','verify'], flag: '--write' })
+    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','pack DIRECTORY FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()
     return reply('OK', { code: arg, description: errors[arg] })
@@ -54,6 +57,7 @@ async function run() {
   if (m3) return reply('OK',m3Seed(values[2]))
   if (liupei) return reply('OK',liupeiSeed())
   if (liupeiAgent) return reply('OK',liupeiAgentSeed())
+  if (m4) return reply('OK',m4Seed())
   if (cmd === 'verify') {
     if (!['linux','darwin'].includes(process.platform)) throw new Failure('UNAVAILABLE', 3, { step: 'platform' })
     const run = spawnSync('bash',['build/verify.sh'],{ cwd: root, stdio: ['ignore', 2, 2] })
