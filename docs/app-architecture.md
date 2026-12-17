@@ -91,7 +91,7 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 
 引擎留在受信一侧，由 Longe 提供，不放进任何应用的进程。工作台经接口用它，每款工作台各用自己的分区。四档权限和审批回执仍由它和 Longe 强制执行（工作台 R-22、R-6）。
 
-引擎放进应用自己的进程以后，Longe 批准了一件事，应用进程可以去做另一件，工作台 R-22 就守不住。所以工作台不能自带引擎。要换一套引擎，由 Longe 再提供一个受信的执行者，或走 M7 的本机执行者。引擎住在 Longe 主进程还是 Longe 监督的子进程属于实现，随桌面壳的规划（[#115](https://github.com/xnoetic/longe/pull/115)）定。
+引擎放进应用自己的进程以后，Longe 批准了一件事，应用进程可以去做另一件，工作台 R-22 就守不住。所以工作台不能自带引擎。要换一套引擎，由 Longe 再提供一个受信的执行者，或走 M7 的本机执行者。引擎住在 Longe 主进程还是 Longe 监督的子进程属于实现，随桌面壳的规划（[#115](https://github.com/xnoetic/longe/pull/115)）定：一期留在 Host 进程里，拆不拆到 M7 做执行者接口时再定，见[桌面客户端规划](desktop-app-plan.md)第 2.9 节。
 
 ### 3.3 第二款工作台
 
@@ -282,9 +282,10 @@ flowchart LR
 | 后台逻辑用哪种运行时，解释器能不能放进 Longe 的进程 | 第一个要后台逻辑的第三方应用出现时 | D-69 第二点，[宿主待裁定](../semantics/host/open-questions.md) |
 | 别人发布的应用带本机工作进程 | 某个系统的沙箱里攻击清单逐条都跑不通之后 | D-69 第三点，[宿主待裁定](../semantics/host/open-questions.md) |
 | 模型、用量、终端三个接口各长什么样 | 第一个真实的使用方或替换方出现时 | D-71 第四点 |
-| 工作进程自带运行时，还是每个系统各出一个原生可执行文件 | 和桌面壳的规划一起 | D-72 第一点、[#115](https://github.com/xnoetic/longe/pull/115)，[宿主待裁定](../semantics/host/open-questions.md) |
+| 工作进程自带运行时，还是每个系统各出一个原生可执行文件 | 和桌面壳的规划一起 | D-72 第一点、[#115](https://github.com/xnoetic/longe/pull/115)，[宿主待裁定](../semantics/host/open-questions.md)。macOS 上各自要付的见[桌面客户端规划](desktop-app-plan.md)第 2.9 节 |
 | 看门狗退出期间付费步骤走不走 | 做 [#72](https://github.com/xnoetic/longe/issues/72) 时 | D-70 第七点 |
 | 应用包大小的新上限是多少 | 改那条规则时，写明依据 | D-69 第六点，[宿主待裁定](../semantics/host/open-questions.md) |
+| 桌面客户端什么时候开工、排进哪个里程碑 | 所有者在里程碑安排里定 | [D-76](../semantics/decisions.md) 第五点，[桌面客户端规划](desktop-app-plan.md) |
 
 ## 9. 讨论记录
 
