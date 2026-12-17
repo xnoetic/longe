@@ -75,7 +75,7 @@ A 和 B 处于相同代次。持有 A 的调用凭据不能读写 B，也不能�
 里程碑：M4
 依赖：F-5
 
-> **草案**　依据 [D-51 至 D-53 和 D-56](../decisions.md) 起草，尚待所有者定稿。D-50 把 M4 及以后未启动的里程碑交给 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 公开讨论后重排。[应用架构 v2 草案](https://github.com/xnoetic/longe/blob/main/docs/app-architecture.md)的清单 v3 与 F-7 至 F-9 有冲突，逐项列在[待裁定问题](open-questions.md)。M4 与 D-50、#108 至 #112 怎样衔接由所有者裁定，在此之前 F-7 至 F-9 只是草案。
+> **草案**　依据 [D-51 至 D-53 和 D-56](../decisions.md) 起草，尚待所有者定稿。按 [D-57](../decisions.md)，F-7 至 F-9 是 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 的讨论稿，不开 PR，实现等讨论和后续裁定。[应用架构 v2 草案](https://github.com/xnoetic/longe/blob/main/docs/app-architecture.md)的清单 v3 与 F-7 至 F-9 不一致的地方逐项列在[待裁定问题](open-questions.md)，在讨论中对齐，D-51 至 D-56 是既定输入。
 
 ### S-12 带旧版声明的包在确认前被拒
 
@@ -93,7 +93,7 @@ A 和 B 处于相同代次。持有 A 的调用凭据不能读写 B，也不能�
 里程碑：M4
 依赖：F-7
 
-> **草案**　同 F-7，M4 与 D-50、#108 至 #112 怎样衔接待所有者裁定。
+> **草案**　同 F-7，是 #108 至 #112 的讨论稿。
 
 ### S-15 先装被依赖的应用
 
@@ -115,7 +115,7 @@ A 和 B 处于相同代次。持有 A 的调用凭据不能读写 B，也不能�
 里程碑：M4
 依赖：F-7
 
-> **草案**　同 F-7，M4 与 D-50、#108 至 #112 怎样衔接待所有者裁定。
+> **草案**　同 F-7，是 #108 至 #112 的讨论稿。
 
 ### S-19 作者打开开发者模式
 
