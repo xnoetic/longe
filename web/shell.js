@@ -615,15 +615,18 @@ function applyDeveloper(view) {
   if (typeof view?.enabled !== 'boolean') return
   developer = view
   renderDeveloper()
+  // D-67. Settings embeds 应用管理 too; it shows the same mode from the same state.
+  settingsPage.sync({reason:'state'})
 }
+const developerHint = () => developer.enabled ? '关闭时，靠开发者模式安装的应用会一并停用。' :
+  '供应用作者在正式发布前，在自己的机器上测试。'
 // S-19. Words, not a borrowed icon, in the top bar and on the management page while the mode is on.
 function renderDeveloper() {
   const on = developer.enabled
   el('developerBadge').hidden = el('devStrip').hidden = !on
   el('developerSwitch').setAttribute('aria-checked',String(on))
   el('developerSwitch').disabled = el('pack').disabled = busy
-  el('developerHint').textContent = on ? '关闭时，靠开发者模式安装的应用会一并停用。' :
-    '供应用作者在正式发布前，在自己的机器上测试。'
+  el('developerHint').textContent = developerHint()
 }
 // D-64 second point. Cancel, Esc and a click on the backdrop all leave it closed.
 function openDeveloper() {
@@ -698,7 +701,9 @@ async function switchDeveloper(on) {
   }
   if (blocked && !connection.ended) closingBlocked(blocked)
 }
-el('developerSwitch').onclick = () => Promise.resolve(developer.enabled ? closeDeveloper() : openDeveloper()).catch(report)
+// One code path for every switch that shows this mode, here and in Settings → 应用管理.
+const toggleDeveloper = () => Promise.resolve(developer.enabled ? closeDeveloper() : openDeveloper()).catch(report)
+el('developerSwitch').onclick = toggleDeveloper
 // S-23, R-24. The system's own folder dialog, then the Host decides and signs with the local key.
 // A refusal lists every reason and signs nothing; a packed folder goes straight to the review.
 async function packFolder() {
@@ -805,6 +810,15 @@ const settingsPage=createSettingsPage({
   isWaiting:waiting,
   isActiveEntry:activeEntry,
   offeredAction:offered,
+  // M4. The same marks, refusals, developer mode and packing as the main 应用管理 (R-13..R-24).
+  refusedAction:refused,
+  explainAppOffer:(app,offer)=>explainOffer(app,offer),
+  appMarks:app=>marks(app),
+  developerState:()=>developer,
+  developerHint,
+  isBusy:()=>busy,
+  toggleDeveloper:()=>toggleDeveloper(),
+  packFolder:()=>packFolder().catch(report),
   pendingActionButton:app=>canReconfirm(app.key)?reconfirmButton(app):checkButton(app),
   openApp:app=>openApp(app).catch(report),
   confirmAppAction:(app,offer)=>confirmAction(app,offer),

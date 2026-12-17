@@ -623,6 +623,9 @@ footer:empty { display:none }
   --shadow-lift:0 1px 2px rgb(0 0 0 / 28%);--shadow-chip:0 0 0 1px rgb(255 255 255 / 10%),var(--shadow-lift);
   --outline-image:rgb(255 255 255 / 12%);
 }
+/* The window itself is dark too, not only the workbench surface: 应用管理 opened on its own
+   would otherwise show the light page behind dark text. */
+#layout.dark { background:var(--paper) }
 .withWorkbench :is(#desk,#sideHead,#sideChoices) { background:var(--paper) }
 .withWorkbench #rail { background:var(--rail) }
 .withWorkbench #rail button[aria-current=page] { color:var(--ink) }
