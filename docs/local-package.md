@@ -4,7 +4,7 @@
 
 本页描述 M1 调试版的第一份本机契约。只处理用户自己在当前档案下明确打包的内容。它还没有第三方信任、跨机器分发、原生程序或远程安装能力。
 
-> **M4 草案**　按 [D-51 至 D-53](../semantics/decisions.md)，清单改用一个契约版本范围 `contract`，不再接受 `api`、`data`，并可声明依赖 `dependencies`。下文的示例和字段表已按草案改写。宿主实现合入前，调试版仍只认旧的 `api`、`data` 写法。M4 与 D-50 和[应用架构 v2 草案](https://github.com/xnoetic/longe/blob/main/docs/app-architecture.md)怎样衔接尚待裁定，见[待裁定问题](../semantics/host/open-questions.md)。
+> **M4 草案**　按 [D-51 至 D-53](../semantics/decisions.md)，清单改用一个契约版本范围 `contract`，不再接受 `api`、`data`，并可声明依赖 `dependencies`。下文的示例和字段表已按草案改写。宿主实现合入前，调试版仍只认旧的 `api`、`data` 写法。按 [D-57](../semantics/decisions.md)，这是 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 的讨论稿，与[应用架构 v2 草案](https://github.com/xnoetic/longe/blob/main/docs/app-architecture.md)不一致的地方在讨论中对齐，见[待裁定问题](../semantics/host/open-questions.md)。
 
 ## 从两个文件开始
 

@@ -31,7 +31,7 @@
 
 ## M4 清单准入、依赖与开发者模式（草案）
 
-> **草案**　依据 [D-51 至 D-53 和 D-56](../decisions.md) 起草，尚待所有者定稿。D-50 把 M4 及以后未启动的里程碑交给 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 公开讨论后重排。[应用架构 v2 草案](https://github.com/xnoetic/longe/blob/main/docs/app-architecture.md)的清单 v3 与本节有冲突，逐项列在[待裁定问题](open-questions.md)。M4 与 D-50、#108 至 #112 怎样衔接由所有者裁定，在此之前本节只是草案。
+> **草案**　依据 [D-51 至 D-53 和 D-56](../decisions.md) 起草，尚待所有者定稿。按 [D-57](../decisions.md)，本节是 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 的讨论稿，不开 PR，实现等讨论和后续裁定。[应用架构 v2 草案](https://github.com/xnoetic/longe/blob/main/docs/app-architecture.md)的清单 v3 与本节不一致的地方逐项列在[待裁定问题](open-questions.md)，在讨论中对齐，D-51 至 D-56 是既定输入。
 
 管理页上出现的新词都在这里定义。
 
