@@ -70,15 +70,31 @@ async function reinstall(page){
   await row(page).getByText('运行中').waitFor()
 }
 const pages=new WeakMap()
-async function enableTutorial(page){
-  const desk=app(page)
-  if(await desk.locator('#tutorial').isVisible())return
-  await page.locator('#openSettings').click()
-  const sw=page.locator('#showTutorial')
-  if(!await sw.isChecked())await sw.check()
-  await page.locator('#preferenceStatus').filter({hasText:'已显示教程'}).waitFor()
-  await page.keyboard.press('Escape')
-  await desk.locator('#tutorial').waitFor()
+async function openEmbeddedLesson(page){
+  if(!await page.locator('#settingsPage').isVisible()){
+    await page.locator('#openSettings').click()
+    await page.locator('#settingsPage').waitFor()
+  }
+  const mobileNav=page.locator('#settingsPage .spMobileNavBtn')
+  if(await mobileNav.isVisible() && await page.locator('#settingsTab-help').isHidden()){
+    await mobileNav.click()
+  }
+  await page.locator('#settingsTab-help').click()
+  await page.locator('#helpReader.embeddedHelp').waitFor()
+  if(await page.locator('#coverDetails').isVisible()){
+    await page.locator('#coverDetails').click()
+  }
+  await page.locator('#helpChapters').getByRole('button',{name:'会议室练习'}).click()
+  await page.locator('#guideLesson').waitFor()
+}
+async function startPracticeFromSettings(page,continueLast=false){
+  await openEmbeddedLesson(page)
+  const target=continueLast
+    ? page.locator('#helpPracticeSessions .helpPracticeRow').first()
+    : page.locator('#startWorkbenchPractice')
+  await target.waitFor()
+  await target.click()
+  await page.locator('#settingsPage').waitFor({state:'hidden'})
 }
 async function setTheme(page,toDark){
   await page.locator('#arrange').click()
@@ -131,11 +147,9 @@ async function openApp(page){
 }
 async function practice(desk,continueLast=false,exercise=false){
   const hostPage=pages.get(desk)
-  if(hostPage)await enableTutorial(hostPage)
   if(continueLast||exercise){
-    await desk.locator('#tutorial').click()
-    await desk.locator(continueLast?'#sessions button':'#sample').first().click()
-    await desk.locator('#switcher').waitFor({state:'hidden'})
+    assert.ok(hostPage,'Expected host page for embedded Settings tutorial launcher')
+    await startPracticeFromSettings(hostPage,continueLast)
   }else{
     await desk.locator('body').evaluate(()=>{void window.choose(null,{tutorial:true})})
   }
@@ -705,8 +719,9 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.doesNotMatch(await desk.locator('body').innerText(),/会议室|离线练习|练习项目/)
   assert.equal(await desk.locator('#label').innerText(),'选择模型')
   assert.equal(await desk.locator('#mode').innerText(),'默认权限')
-  // D-40. Tutorial is hidden by default on fresh profiles.
-  assert.equal(await desk.locator('#tutorial').isVisible(),false)
+  // D-67. Tutorial button never appears in the main/workbench top-right header.
+  assert.equal(await desk.locator('#tutorial').count(),0)
+  assert.equal(await page.locator('#workbar #openHelp, #workbar #tutorial').count(),0)
   const input=desk.locator('#input'),owner=dialog(page)
   const submits=[]
   page.on('request',r=>{
@@ -780,59 +795,51 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.equal((await page.locator('#rail').innerText()).includes(temp),false)
   await checkGeometry(page,1024,768)
   await shot(page,'projects-1024')
-  await enableTutorial(page)
-  await desk.locator('#tutorial').click()
-  await desk.locator('#switcher').getByText(/会议室/).waitFor()
-  await desk.locator('#sample').click()
+  // D-67. Help & Tutorial embeds directly inside Settings (no top-right #tutorial button, no #showTutorial switch).
+  await startPracticeFromSettings(page,false)
   await desk.locator('#backToWork').waitFor()
   await desk.locator('#model:enabled').waitFor()
   await input.fill('练习专用草稿')
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   assert.doesNotMatch(await page.locator('#rail').innerText(),/练习专用草稿/)
-  await page.locator('#openSettings').click()
-  await page.locator('#showTutorial').uncheck()
-  await page.locator('#preferenceStatus').filter({hasText:'已隐藏'}).waitFor()
+  await desk.locator('#backToWork').click()
   await desk.locator('#backToWork').waitFor({state:'hidden'})
-  assert.equal(await desk.locator('#tutorial').isVisible(),false)
-  await shot(page,'preferences')
-  await page.keyboard.press('Escape')
+  assert.equal(await desk.locator('#tutorial').count(),0)
   assert.equal(await input.inputValue(),'另一份独立清单')
   const peer=await launch()
   const other=await openApp(peer)
-  assert.equal(await other.locator('#tutorial').isVisible(),false)
+  assert.equal(await other.locator('#tutorial').count(),0)
   await peer.locator('#openSettings').click()
-  await peer.locator('#showTutorial').check()
-  await desk.locator('#tutorial').waitFor()
-  await peer.locator('#showTutorial').uncheck()
-  await desk.locator('#tutorial').waitFor({state:'hidden'})
+  await peer.locator('#settingsPage').waitFor()
+  assert.equal(await peer.locator('#showTutorial').count(),0)
+  await shot(peer,'preferences')
+  await peer.keyboard.press('Escape')
   await peer.close()
   await page.close()
   down()
   const fresh=await launch()
   const next=await openApp(fresh)
-  assert.equal(await next.locator('#tutorial').isVisible(),false)
+  assert.equal(await next.locator('#tutorial').count(),0)
   assert.equal(await next.locator('#input').inputValue(),'另一份独立清单')
   assert.equal(await fresh.locator('#projects .projectHead').count(),2)
   assert.equal(state()[0].installation.receiptCount,1)
   await fresh.locator('#openSettings').click()
   await fresh.locator('#settingsPage').waitFor()
   await fresh.locator('#settingsTab-help').click()
-  await fresh.locator('#openHelp').click()
-  const reader=fresh.locator('#helpReader')
-  assert.doesNotMatch(await reader.innerText(),/会议室|预订|练习/)
+  const reader=fresh.locator('#helpReader.embeddedHelp')
+  await reader.waitFor()
   await reader.locator('#coverDesign').click()
   await reader.locator('#coverDetails').click()
   await reader.locator('#guideTerms h1').waitFor()
-  assert.equal(await reader.locator('#guideTerms [data-topic=guideLesson]').count(),0)
-  assert.doesNotMatch(await reader.locator('#helpPager').innerText(),/练习/)
-  assert.doesNotMatch(await reader.locator('#helpChapters').innerText(),/会议室/)
+  await reader.locator('#guideTerms [data-topic=guideLesson]').click()
+  await reader.locator('#guideLesson h1').waitFor()
+  await reader.locator('#helpPracticeSessions .helpPracticeRow').first().waitFor()
   await reader.locator('#helpSearch').fill('会议室')
-  await reader.locator('#helpCount').filter({hasText:'没有找到'}).waitFor()
-  assert.equal(await reader.locator('#helpMatches mark').count(),0)
+  await reader.locator('#helpMatches mark').first().waitFor()
   await fresh.keyboard.press('Escape')
   await fresh.keyboard.press('Escape')
+  await fresh.locator('#settingsPage').waitFor({state:'hidden'})
   await reader.waitFor({state:'hidden'})
-  await fresh.keyboard.press('Escape')
   await fresh.locator('#settingsPage').waitFor({state:'hidden'})
   await checkGeometry(fresh,390,844)
   await shot(fresh,'home-390')
@@ -980,11 +987,8 @@ test('S-2 S-4 S-13 S-17 / exercise setup, zero gap, missing decision, lost ackno
   const page=await launch()
   const desk=await openApp(page)
   const owner=dialog(page)
-  // D-40. Clicking 开始练习 automatically sets up the local practice project without modals.
-  await enableTutorial(page)
-  await desk.locator('#tutorial').click()
-  await desk.locator('#sample').click()
-  await desk.locator('#switcher').waitFor({state:'hidden'})
+  // D-40 / D-67. Starting practice from Settings → 帮助与教程 sets up the local practice project without modals.
+  await startPracticeFromSettings(page,false)
   await desk.locator('#backToWork').waitFor()
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   assert.match(await desk.locator('#input').inputValue(),/会议室规则/)
@@ -1076,13 +1080,10 @@ test('S-3 S-5 / competing windows, a changed file, and one byte-exact replacemen
     }
     await route.fallback()
   })
-  await enableTutorial(left)
-  await one.locator('#tutorial').click()
-  await one.locator('#sample').click()
+  await startPracticeFromSettings(left,false)
   try{
     await requested.promise
-    for(const id of ['tutorial','sample'])
-      assert.equal(await one.locator('#'+id).isDisabled(),true)
+    assert.equal(await one.locator('#backToWork').isDisabled(),true)
   }finally{release.resolve()}
   await one.locator('#backToWork').waitFor()
   await one.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
@@ -4564,8 +4565,43 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   const desk=await openApp(page)
   await checkGeometry(page,1280,800)
 
-  // Left-rail 24 solar term name (#almanac) is visible by default.
+  // Left-rail 24 solar term name (#almanac) is visible by default; top-right never shows tutorial button.
   await page.locator('#almanac').waitFor({state:'visible'})
+  assert.equal(await desk.locator('#tutorial').count(),0)
+  assert.equal(await page.locator('#workbar #openHelp, #workbar #tutorial').count(),0)
+  assert.equal(await page.locator('#health').count(),0)
+
+  // D-67. Every bottom-left rail icon button shows a floating hover tooltip that escapes #rail overflow.
+  const railTip=page.locator('#railTooltip')
+  for(const [id,expected] of [['openUsage','用量与额度'],['runtime','运行状态'],['openSettings','设置']]){
+    const btn=page.locator('#'+id)
+    await btn.hover()
+    await railTip.waitFor({state:'visible'})
+    const tipInfo=await page.evaluate(btnId=>{
+      const tip=document.getElementById('railTooltip'),b=document.getElementById(btnId)
+      const r=tip.getBoundingClientRect()
+      return {
+        text:tip.textContent,
+        described:b.getAttribute('aria-describedby'),
+        inViewport:r.left>=4&&r.right<=window.innerWidth-4&&r.top>=4&&r.bottom<=window.innerHeight-4
+      }
+    },id)
+    assert.ok(tipInfo.text.includes(expected),`${id} tooltip expected ${expected}, got ${tipInfo.text}`)
+    assert.equal(tipInfo.described,'railTooltip')
+    assert.equal(tipInfo.inViewport,true,`Tooltip clipped for ${id}`)
+  }
+  await page.mouse.move(640,400)
+  await railTip.waitFor({state:'hidden'})
+
+  // D-67. Clicking bottom-left #runtime opens a modal without replacing the workbench; backdrop click dismisses it.
+  await page.locator('#runtime').click()
+  const rtDialog=page.locator('#runtimeDialog')
+  await rtDialog.waitFor()
+  assert.equal(await desk.locator('#input').isVisible(),true)
+  await shot(page,'runtime-modal-light')
+  await page.mouse.click(8,8)
+  await rtDialog.waitFor({state:'hidden'})
+  assert.equal(await page.evaluate(()=>document.activeElement?.id),'runtime')
 
   // Open via global shortcut Cmd+, / Ctrl+, and keep live workbench draft untouched.
   const input=desk.locator('#input')
@@ -4647,10 +4683,21 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   await page.keyboard.press('Escape')
   await page.locator('#modal').waitFor({state:'hidden'})
 
-  // About & Runtime tab shows live version and Host services.
+  // Embedded Help & Tutorial lives directly inside Settings (no secondary modal, all chapters visible).
+  await sp.locator('#settingsTab-help').click()
+  await sp.locator('#helpReader.embeddedHelp').waitFor()
+  assert.equal(await sp.locator('#openHelp').count(),0)
+  await shot(page,'settings-help-cover')
+  await sp.locator('#coverDetails').click()
+  await sp.locator('#helpChapters').getByRole('button',{name:'会议室练习'}).click()
+  await sp.locator('#startWorkbenchPractice').waitFor()
+  await shot(page,'settings-help-lesson')
+
+  // About & Runtime tab shows live version and Host services (no separate main-page #health button).
   await sp.locator('#settingsTab-about').click()
   await sp.getByText('Longe Host').first().waitFor()
   await sp.getByRole('heading',{name:'宿主服务'}).waitFor()
+  assert.equal(await sp.getByRole('button',{name:'在主界面查看'}).count(),0)
   await shot(page,'settings-about')
 
   // Narrow viewport collapses Settings sidebar cleanly.
