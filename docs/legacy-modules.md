@@ -43,7 +43,7 @@
 | 旧模块 | 里程碑 | 依据 | 取哪些 |
 | --- | --- | --- | --- |
 | ui-layout（WindowViews）、ui-dockkit | M3 | [M3 来源清单](m3-reference.md) | S-10 已参照反例，S-11 布局恢复（#51）还要用 |
-| 把已迁入的清单准入接到宿主现有的单一写入者 | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步 | 不取旧安装器的补丁、模板和 profile |
+| 已迁入的清单准入（`packages` 批次） | M4 | [逐应用迁移依赖](legacy-apps.md)第 1 步、D-51 | 宿主按语义包另写封闭准入，从这里只取版本范围比较、包 ID 规则这类纯逻辑，落地时删掉 `packages` 批次（D-51、D-65） |
 | PluginRegistry、PluginPublishing.Local | M6 | 同上第 4 步 | 签名身份建在旧账号保险库和 EVM 账户上，拆掉账号后剩下的不多；发布者信任要按 D-15 的轮换证明重做，再看能复用哪些清单与暂存检查 |
 | longe-plugin-external-agents 的 CLI 通用适配、执行者注册表和审批桥 | M7 | 构建顺序、同上第 5 步、D-40 | 绑定旧 Agent 会话与审批服务，要按新工作台的执行者接口重接后再迁。「每个提供方自动成为子 Agent」不随之搬 |
 | 写作：Novel.Tools、Novel.Web、novel-web、client-novel、client-mode-writing | M8 | 全局规划、逐应用迁移依赖 | 工具要经应用契约重新暴露；client-mode-writing 只取视图，不取模式注册 |

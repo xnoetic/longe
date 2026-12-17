@@ -107,7 +107,7 @@ export LONGE_DEV_PREBUILT=1
 
 ## 本机验收
 
-在当前会话的 Linux（x86_64、arm64）或 macOS（arm64） 本机准备 Git、.NET 10 SDK、Node.js 24+ 和 npm、Python 3.11+、Lean 4.24.0 与 Lake、Chrome 或 Chromium，以及 zsh（终端与自动补全的用例要用真实的 zsh）。浏览器不在常用位置时，用 `CHROME_BIN` 指向可执行文件。macOS 上优先使用已指定的浏览器，默认查找「应用程序」里的 Chrome 或 Chromium。首次运行要能恢复 NuGet 和 npm 锁定依赖。若机器限制并行构建，可设置 `DOTNET_PROCESSOR_COUNT=1`。
+在当前会话的 Linux（x86_64、arm64）或 macOS（arm64） 本机准备 Git、.NET 10 SDK、Node.js 24+ 和 npm、Python 3.11+、Lean 4.24.0 与 Lake、Chrome 或 Chromium，以及 zsh（终端与自动补全的用例要用真实的 zsh）。复用批次另要两样：C 编译器 `cc`，`legacy-reuse` 一步构建 Longe.Subprocess.Local 时用它编译进程组辅助程序；Lean 4.34.1，`reuse-lean` 一步经 `build/reuse-model.sh` 只在这个旧仓版本上检查迁入的旧模型，用 elan 时要事先装好 `leanprover/lean4:v4.34.1` 工具链，验证不会代装。这两样都不能省：缺 `cc` 时整套验证在开头的环境检查就报错退出，缺 Lean 4.34.1 时在 `reuse-lean` 一步失败。浏览器不在常用位置时，用 `CHROME_BIN` 指向可执行文件。macOS 上优先使用已指定的浏览器，默认查找「应用程序」里的 Chrome 或 Chromium。首次运行要能恢复 NuGet 和 npm 锁定依赖。若机器限制并行构建，可设置 `DOTNET_PROCESSOR_COUNT=1`。
 
 从干净检出的仓库根目录运行以下命令。只使用隔离的测试档案和合成数据。
 

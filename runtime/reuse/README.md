@@ -6,6 +6,8 @@
 
 **这里的代码没有接入宿主和工作台。** M7、M8 还没有语义包，M4 的语义包不采用这里的旧准入（D-51），安装、授权、数据归属和界面要等规则定下后再接。测试通过只说明迁入的代码仍按旧测试描述的方式工作，不算任何场景的验收。
 
+这里的每份 `longe-plugin.json` 都是旧格式的参考清单（`kind` 为 `assembly`，入口是 DLL），新产品的安装不接收：旧清单格式与宿主不兼容，加载 DLL 插件的声明在安装确认前就拒绝（D-51），旧仓格式的包按不是 Longe 的安装包拒绝（D-62）。哪个模块做成应用时，按宿主的清单重写。
+
 宿主不引用这里的任何文件，本目录以外的其他工程也不引用。整套验证的 `legacy-reuse` 一步用 [`build/check-host-isolation.py`](../../build/check-host-isolation.py) 核对：从仓库里本目录以外的全部解决方案和工程文件出发（含 `Directory.Build.props`、`Directory.Build.targets`），跳过 `bin/`、`obj/`、`node_modules/` 这类生成目录，沿工程引用和导入逐层找。走到的文件里写的任何路径都算，不只工程引用，还有链接进来的源文件、`Content` 等条目、程序集引用的 `HintPath` 和其余属性、元素的值；通配符能匹配到这里的也算。碰到 `runtime/reuse/` 下的路径，或工程引用、导入里有展不开的属性，就不过，并写明哪个文件引了哪个路径。
 
 `packages` 批次是临时的。宿主自己的封闭准入落地时（D-51、D-65），同一个 PR 把用得上的纯逻辑连同测试移进宿主，并从这里删掉 Longe.PluginPackages、Longe.Evolution 两个工程，以及对着它们的旧 Lean 模型 `Packages/Admission`、`Packages/SemVer`。
@@ -26,7 +28,7 @@
 
 Longe.Llm 是旧的模型客户端抽象，写作的生成模型和传记提取器通过它调用模型。这里只取写作用到的三个文件，旧的路由凭据描述（`apiKeyEnv`、`credentialId`）、逐次凭据地址 `credentialRecordKey` 和 Credentials 契约都不迁（[不能搬](../../docs/legacy-modules.md#不能搬)，R-8、D-30）；新工作台的模型接入另有实现，接线时要换成新的提供方。Longe.Core.Contracts 是旧 Agent 的契约词汇，原样整包迁入，只作为上面这些模块的编译依赖，新工作台不引用它。执行者插件里的会话描述、审批桥仍然说旧契约，接到新工作台的执行者接口要另做。
 
-远征的 Definitions 原样整包迁入，账本、哨兵和扩展来源的接口一并带来，这里只有营地存储有实现。哨兵配方的 `GrantId` 指向旧 Credentials 的授权，解析它的哨兵实现没有迁入，接入前要按 R-8 重定凭据来源。
+远征的 Definitions 原样整包迁入，账本、哨兵和扩展来源的接口一并带来，这里只有营地存储有实现。哨兵配方的 `GrantId` 指向旧 Credentials 的授权，解析它的哨兵实现没有迁入，接入前要按 R-8 重定凭据来源。哨兵配方里有两种不随类型一起接进来：定时运行命令的 `SensorRecipe.Command` 在 D-51 的拒绝名单里，带凭据授权外发的配方（如带 `GrantId` 的 `HttpJson`）也还没有规则，两种都要先定规则再接。
 
 Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets)把旧工程里指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的相对引用改指 `runtime/cordis`，工程文件保持原样；其余找不到的引用直接报错。`runtime/cordis` 是 M1 迁入并改写过的版本，原测试在它上面运行。
 

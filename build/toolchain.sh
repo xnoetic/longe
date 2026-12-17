@@ -32,5 +32,10 @@ npm -v
 python3 --version
 dotnet --version
 command -v zsh >/dev/null || { echo "zsh is required for the terminal checks." >&2; exit 2; }
+# #123: the legacy-reuse step compiles Longe.Subprocess.Local's process-group helper. Report it before step one.
+command -v cc >/dev/null || {
+  echo "A C compiler (cc) is required: the legacy-reuse step builds the process-group helper of Longe.Subprocess.Local." >&2
+  exit 2
+}
 node -e 'if (+process.versions.node.split(".")[0] < 24) throw Error("Node 24 or higher required")'
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else 1)'
