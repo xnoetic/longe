@@ -4305,13 +4305,13 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
   await page.locator('#settingsBack').click()
   await page.locator('#settingsPage').waitFor({state:'hidden'})
 
-  // Open Usage directly in full-screen Settings (D-67 / D-68): the single-screen panel without tabs fills the Settings canvas, with a Model Providers tab switch.
+  // Open Usage directly in full-screen Settings (D-67 / D-75): the single-screen panel without tabs fills the Settings canvas, with a Model Providers tab switch.
   const usageDlg=page.locator('#settingsPage:not([hidden]) .usageCentre.embedded')
   await usageBtn.click()
   await usageDlg.waitFor()
   await usageDlg.getByText('还没有配置用量账号').waitFor()
-  assert.equal(await usageDlg.locator('[role=tablist]').count(),0,'D-68: usage panel must stay a single screen with no tab bar')
-  assert.equal(await usageDlg.locator('.ucCloseBtn').isVisible(),false,'D-68: Settings owns closing, the panel shows no close button')
+  assert.equal(await usageDlg.locator('[role=tablist]').count(),0,'D-75: usage panel must stay a single screen with no tab bar')
+  assert.equal(await usageDlg.locator('.ucCloseBtn').isVisible(),false,'D-75: Settings owns closing, the panel shows no close button')
   await page.waitForTimeout(220)
   const usageBox=await usageDlg.boundingBox()
   const contentBox=await page.locator('#settingsPage .spContent').boundingBox()
@@ -4388,7 +4388,7 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await usageDlg.locator('.ucCard',{hasText:'备用网关'}).getByText('凭据失效').waitFor()
     await usageDlg.locator('.ucCard',{hasText:'备用网关'}).getByRole('button',{name:'更新凭据'}).waitFor()
 
-    // D-68 fixed panel size + single-screen + fixed single-strip card + trailing circular rings + progressive disclosure guarantee.
+    // D-75 fixed panel size + single-screen + fixed single-strip card + trailing circular rings + progressive disclosure guarantee.
     await page.mouse.move(10,10)
     await page.waitForTimeout(480)
     const overviewBox=await usageDlg.boundingBox()
@@ -4600,7 +4600,7 @@ test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted c
     await page.locator('#settingsPage').waitFor({state:'hidden'})
     assert.equal(await page.evaluate(()=>document.activeElement?.id),'openUsage')
 
-    // Many-cards overflow test (D-68): the panel keeps its size while overflowing cards automatically show vertical wheel scroll.
+    // Many-cards overflow test (D-75): the panel keeps its size while overflowing cards automatically show vertical wheel scroll.
     await page.route('**/api/usage',async route=>{
       if(!/"operation":"state"/.test(route.request().postData()||''))return route.continue()
       const resp=await route.fetch()

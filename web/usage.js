@@ -1,4 +1,4 @@
-// D-43 / D-44 / D-67 / D-68 / R-33. Single-screen trusted Host "用量与额度" panel with fixed-size single-strip cards,
+// D-43 / D-44 / D-67 / D-75 / R-33. Single-screen trusted Host "用量与额度" panel with fixed-size single-strip cards,
 // trailing circular quota rings, click-to-open full quota detail popover, and left-rail status badge sync.
 // Communicates strictly through Host POST /api/usage with live workbench lease credentials.
 import {
@@ -202,7 +202,7 @@ function parseError(err) {
  * Returns a controller handle { close, reload } so shell.js can dismiss on revocation or reload on provider edits.
  */
 export function openUsage({ call, openModels, trigger, onSummary, onClose, container = null }) {
-  // D-67 / D-68: Settings hosts the same single-screen panel inside its own page; it has no modal or close button.
+  // D-67 / D-75: Settings hosts the same single-screen panel inside its own page; it has no modal or close button.
   const embedded = !!container
   let snapshot = null
   let loading = true

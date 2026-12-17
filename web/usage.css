@@ -1,4 +1,4 @@
-/* D-43 / D-44 / D-67 / D-68 / R-33. Workbench bottom-left "用量与额度" icon entry and the single-screen Usage Centre panel,
+/* D-43 / D-44 / D-67 / D-75 / R-33. Workbench bottom-left "用量与额度" icon entry and the single-screen Usage Centre panel,
    shown inside full-screen Settings (embedded) or as a standalone trusted dialog.
    Aligned with DESIGN.md (Light 宣纸清琉 / Dark 月夜青墨) and ui-color restrained paper-and-ink discipline:
    uniform fixed-height single-strip quota cards, trailing circular quota rings, click-to-open full quota detail popover,
@@ -23,7 +23,7 @@
   #rail .railBottom #openUsage .usageStatusDot { right:5px }
 }
 
-/* Host Usage Centre single-screen modal: fixed pleasing proportions; card list auto-scrolls vertically on overflow (D-44 / D-68) */
+/* Host Usage Centre single-screen modal: fixed pleasing proportions; card list auto-scrolls vertically on overflow (D-44 / D-75) */
 .usageCentre {
   width:min(820px,calc(100vw - 112px));
   height:min(480px,calc(100dvh - 104px));
@@ -1255,7 +1255,7 @@
   .ucAlertGrid { grid-template-columns:minmax(0,1fr) }
 }
 
-/* D-67 / D-68: the same single-screen panel embedded in Settings' fill canvas. Settings owns the page frame and closing;
+/* D-67 / D-75: the same single-screen panel embedded in Settings' fill canvas. Settings owns the page frame and closing;
    the panel keeps its fixed header and scrolls the cards inside .ucBody. Declared after the dialog sizing so it wins at every width. */
 .usageCentre.embedded {
   display:flex;
