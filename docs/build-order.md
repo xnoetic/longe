@@ -37,7 +37,7 @@
 | M5 · 可替换的工作台模块 | 不从旧仓另取，沿用工作台现有的模型配置、用量和终端 | 工作台的三块挂到接口后面。一款不碰密钥的测试应用接替其中一块，停用或卸载后回到工作台自带的。密钥仍只在受信界面录，终端先不开放接替。 |
 | M6 · 开放分发与笔记 | `Longe.PluginArtifacts`、`PluginRegistry`、`PluginPublishing.Local` 的签名、清单、暂存和版本检查 | 先做拾页的本地闭环，再把本地包契约扩展到来源 URL。作者直链与第三方店同一确认。单本只读，拒绝跨本、写入和重装继承。无官方目录。 |
 | M7 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见。 |
-| M8 · 独立应用 | `client-mode-writing`、`client-meeting`、`Longe.Meeting.Contracts`、`Longe.Expedition.*`、`client-expedition-metaphysics-*` | 复用领域实现与测试，先拿会议做边界验证。逐个移除旧模式路由、全局设置和账号假设。写作、会议、远征、命理各自拥有可升级包和数据边界。 |
+| M8 · 独立应用 | `client-mode-writing`、`client-meeting`、`Longe.Meeting.Contracts`、`Longe.Expedition.*`、`client-expedition-metaphysics-*`、`Longe.Skill.Library*`（D-78） | 复用领域实现与测试，先拿会议做边界验证。逐个移除旧模式路由、全局设置和账号假设。写作、会议、远征、命理和技能库各自拥有可升级包和数据边界。 |
 | M9 · Agent 协作与狗粮闭环 | `AgentTeams`、`Takeover`、`ExecutionPolicy`、`Longe.Eval`，见[旧仓模块的去留](legacy-modules.md) | 只依赖 M2 的 #60 至 #64 的部分先做。看门狗的视图和异构对照等 M7。 |
 
 第一条完整产品路径是 M1 至 M4，再加 M6。成圣验证独立窗口与存档，Xenda 验证租户权限。M1 先定义接入边界，暂缓远程不可信程序、交易、真实模型和旧模式整包接入。当前没有对外部署或发布安排。M4 至 M9 的编号和先后按 [D-73](../semantics/decisions.md) 定，旧号对照见[里程碑](../semantics/milestones.md)，依赖见[应用架构 v2](app-architecture.md) 第 7 节。
