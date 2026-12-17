@@ -15,7 +15,7 @@ const TABS = [
   { id: 'general', label: '通用', icon: 'settings', group: 0 },
   { id: 'appearance', label: '外观与布局', icon: 'palette', group: 0 },
   { id: 'providers', label: '模型提供方', icon: 'models', group: 1, wide: true, fill: true },
-  { id: 'usage', label: '用量与额度', icon: 'usage', group: 1, wide: true },
+  { id: 'usage', label: '用量与额度', icon: 'usage', group: 1, wide: true, fill: true },
   { id: 'terminal', label: '终端', icon: 'terminal', group: 1 },
   { id: 'shortcuts', label: '快捷键', icon: 'keyboard', group: 1 },
   { id: 'apps', label: '应用管理', icon: 'apps', group: 2 },
