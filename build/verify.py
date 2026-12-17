@@ -102,6 +102,11 @@ def unit():
     nested = {name for name in names if name.startswith("Longe.Host.Tests.NestedDependencyTests.")}
     if len(cross_end) < 5 or len(nested) < 7:
         raise ValueError("Missing A-33 cross-end event or nested dependency cases")
+    # #111 condition 3, D-51. The package-ID and version cases moved in before the reuse packages batch was deleted.
+    ported = {"packageIds": sum(".CenterScenarios.R11_R16_PackageIdsFollowTheHostRule(" in name for name in names),
+              "versions": sum(name.startswith("Longe.Host.Tests.VersionRuleTests.") for name in names)}
+    if ported["packageIds"] < 26 or ported["versions"] < 23:
+        raise ValueError(f"Missing the package-ID or version cases taken from the reuse batch: {ported}")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
                 "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
@@ -120,7 +125,8 @@ def unit():
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
-            "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required)}
+            "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
+            "takenFromReuse": ported}
 
 
 def workbench():
