@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Longe.Agent;
 using Longe.Core;
@@ -52,7 +53,8 @@ public sealed partial class CenterScenarios
     private sealed class NextEdition(BuiltinServices current,string oldPublisher) : IApplicationServices
     {
         public IReadOnlyList<BundledPackage> Included=>current.Included;
-        public bool Retired(string identity)=>identity==oldPublisher;
+        public bool Retired(string identity)=>identity==oldPublisher || current.Retired(identity);
+        public string Store(string home,string identity,string fallback)=>current.Store(home,identity,fallback);
         public IScopedServices Bind(ServiceBinding binding)=>current.Bind(binding);
         public string? Export(AppOwner owner)=>current.Export(owner);
     }
@@ -179,8 +181,9 @@ public sealed partial class CenterScenarios
         Assert.Equal(archive,await next.ExportSessionsAsync(prior.Key));
     }
 
-    // D-41. Real partitions and bindings. Only the workbench in this Host's own catalogue takes the settings
-    // along. Sessions stay behind, and an application installed from a file sees neither.
+    // D-41, D-59. Real partitions and bindings. Only the workbench in this Host's own catalogue takes the
+    // settings along. This unrelated test partition is not a bundled workbench identity, so its sessions stay
+    // behind; D-59 adopts sessions only from the bundled workbench's own current or retired partitions.
     [Fact]
     public async Task D41_OnlyTheBundledWorkbenchKeepsProviderSettingsAcrossSigners()
     {
@@ -219,6 +222,209 @@ public sealed partial class CenterScenarios
         var chosen=Choose(next,Make("other",scopes:scopes,api:2,data:2));
         await next.ApplyAsync(chosen);
         Assert.Empty(await Routes(next,await next.OpenAsync(chosen.Key)));
+    }
+
+    // D-59. Bundled workbench sessions, drafts, attachments and artifacts live in a profile-fixed store and
+    // adopt only the most recent prior bundled-workbench partition once. Authority and file-installed apps do not.
+    [Fact]
+    public async Task D59_BundledWorkbenchSessionsCarryAcrossRetiredSignersOnlyOnce()
+    {
+        const string olderIdentity="ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943";
+        const string newerIdentity="ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd";
+        const string laterIdentity="ai.longe.workbench@6c0fdf1cbb14ced1cf6d08f1729bc05d22a84e1bdc6a0ac53f5987719d6d14b5";
+        var olderSession=Guid.NewGuid().ToString("N");
+        var newerSession=Guid.NewGuid().ToString("N");
+        var laterSession=Guid.NewGuid().ToString("N");
+        var attachmentId=Guid.NewGuid().ToString("N");
+        var attachmentText="附件内容 · attachment bytes";
+        async Task<string> Seed(string identity,string session,string? draft,DateTime stamp,string? file=null)
+        {
+            var key=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+            var path=Path.Combine(home,"applications",key);
+            DevelopmentProfile.InitializeApp(path,new AppLabel(identity,"Agent 工作台"));
+            var store=Path.Combine(path,"sessions-v1");
+            await using (var desk=new AgentDesk(new DeskBinding(identity,store,1,new string('0',64),
+                ["sessions@1","agent@1"],"",(_,_)=>Task.CompletedTask)))
+            {
+                desk.Invoke("create",JsonSerializer.SerializeToElement(new{session}),false);
+                if (draft!=null)
+                    desk.Invoke("draft",JsonSerializer.SerializeToElement(new{session,version=0,text=draft}),false);
+                if (file!=null)
+                    desk.Invoke("attach",JsonSerializer.SerializeToElement(new{session,id=attachmentId,version=draft==null ? 0 : 2,
+                        name="note.txt",type="text/plain",size=Encoding.UTF8.GetByteCount(file),offset=0,
+                        data=Convert.ToBase64String(Encoding.UTF8.GetBytes(file))}),false);
+            }
+            foreach (var item in Directory.GetFiles(store,"*.events",SearchOption.TopDirectoryOnly))
+                File.SetLastWriteTimeUtc(item,stamp);
+            Directory.SetLastWriteTimeUtc(store,stamp);
+            return key;
+        }
+        var olderKey=await Seed(olderIdentity,olderSession,"older draft",DateTime.UtcNow.AddHours(-2));
+        var newerKey=await Seed(newerIdentity,newerSession,"newer draft",DateTime.UtcNow,attachmentText);
+        var services=new BuiltinServices(home);
+        string currentOwner;
+        string bundledKey;
+        OpenedApplication? oldPage=null;
+        await using (var runtime=new HostRuntime())
+        {
+            await runtime.StartAsync();
+            await using var center=new ApplicationCenter(home,runtime,services);
+            await center.StartAsync();
+            var bundled=Choose(center,Assert.Single(services.Included).Bundle);
+            bundledKey=bundled.Key;
+            currentOwner=VerifiedPackage.Inspect(Assert.Single(services.Included).Bundle,
+                Assert.Single(services.Included).PublicKey).Owner;
+            await center.ApplyAsync(bundled);
+            var page=await center.OpenAsync(bundled.Key);
+            var list=(JsonElement)await center.InvokeAsync(Message(page));
+            var sessions=list.GetProperty("sessions").EnumerateArray().Select(x=>x.GetProperty("session").GetString()!).ToArray();
+            Assert.Equal([newerSession],sessions);
+            var snapshot=(JsonElement)await center.InvokeAsync(Message(page,"snapshot") with
+                {Input=JsonSerializer.SerializeToElement(new{session=newerSession})});
+            Assert.Equal("newer draft",snapshot.GetProperty("draft").GetString());
+            var attachments=snapshot.GetProperty("attachments");
+            Assert.Equal(1,attachments.GetArrayLength());
+            Assert.Equal(attachmentId,attachments[0].GetProperty("id").GetString());
+            var attachment=(JsonElement)await center.InvokeAsync(Message(page,"attachment") with
+                {Input=JsonSerializer.SerializeToElement(new{session=newerSession,id=attachmentId,offset=0})});
+            Assert.Equal(Convert.ToBase64String(Encoding.UTF8.GetBytes(attachmentText)),
+                attachment.GetProperty("data").GetString());
+            var live=await center.ExportSessionsAsync(bundled.Key);
+            Assert.Contains("newer draft",live);
+            Assert.Contains(currentOwner,live);
+            Assert.DoesNotContain("older draft",live);
+            Assert.Contains("older draft",await center.ExportSessionsAsync(olderKey));
+            Assert.Contains("newer draft",await center.ExportSessionsAsync(newerKey));
+            var other=Choose(center,Make("other",scopes:["sessions@1","agent@1"],api:2,data:2));
+            await center.ApplyAsync(other);
+            var otherPage=await center.OpenAsync(other.Key);
+            Assert.Empty(((JsonElement)await center.InvokeAsync(Message(otherPage))).GetProperty("sessions").EnumerateArray());
+            var denied=await Assert.ThrowsAsync<DeskError>(()=>center.InvokeAsync(Message(otherPage,"snapshot") with
+                {Input=JsonSerializer.SerializeToElement(new{session=newerSession})}));
+            Assert.Equal("NO_SESSION",denied.Code);
+            // Keep the old page token to verify the next process refuses a stale lease.
+            oldPage=page;
+        }
+        var fixedStore=Path.Combine(home,"workbench-sessions-v1");
+        Assert.True(Directory.Exists(fixedStore));
+        var fixedInfo=new DirectoryInfo(fixedStore);
+        Assert.Equal(0, (int)(fixedInfo.UnixFileMode & ~(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute)));
+        var newerFiles=Directory.Exists(fixedStore) ? Directory.GetFiles(fixedStore,"*.events") : [];
+        Assert.NotEmpty(newerFiles);
+        Assert.All(newerFiles,f=>Assert.Equal(0,
+            (int)(new FileInfo(f).UnixFileMode & ~(UnixFileMode.UserRead|UnixFileMode.UserWrite))));
+        // A later retired partition must never replace the already adopted fixed store.
+        await Seed(laterIdentity,laterSession,"later draft",DateTime.UtcNow.AddHours(2));
+        await using (var runtime=new HostRuntime())
+        {
+            await runtime.StartAsync();
+            await using var center=new ApplicationCenter(home,runtime,new BuiltinServices(home));
+            await center.StartAsync();
+            var stale=await Assert.ThrowsAsync<HostError>(()=>center.InvokeAsync(Message(oldPage!)));
+            Assert.Equal("DENIED",stale.Code);
+            var page=await center.OpenAsync(bundledKey);
+            var list=(JsonElement)await center.InvokeAsync(Message(page));
+            Assert.Equal([newerSession],list.GetProperty("sessions").EnumerateArray()
+                .Select(x=>x.GetProperty("session").GetString()!).ToArray());
+        }
+    }
+
+    // D-41, D-59. A profile that has not moved its provider settings yet: copying the sessions into the fixed
+    // store must not change where the key of the bundled workbench is looked up. It stays in the partition
+    // that saved it, under the signature that saved it.
+    [Fact]
+    public async Task D59_SessionCopyDoesNotMoveWhereEarlierProviderKeysAreKept()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string olderIdentity="ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd";
+        var key=Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(olderIdentity)));
+        var path=Path.Combine(home,"applications",key);
+        DevelopmentProfile.InitializeApp(path,new AppLabel(olderIdentity,"Agent 工作台"));
+        var store=Path.Combine(path,"sessions-v1");
+        await using (var desk=new AgentDesk(new DeskBinding(olderIdentity,store,1,new string('0',64),
+            ["sessions@1","agent@1","models@1"],"",(_,_)=>Task.CompletedTask)))
+        {
+            desk.Invoke("create",JsonSerializer.SerializeToElement(new{session=Guid.NewGuid().ToString("N")}),false);
+            desk.Invoke("provider",JsonSerializer.SerializeToElement(new{action="save",route="deepseek",profile=new{}}),true);
+        }
+        // Where the key was saved: the marker the old signature wrote next to its settings.
+        var connection=Path.Combine(store,"connection");
+        var marker=Path.Combine(connection,"provider-keys.json");
+        File.WriteAllText(marker,"[\"deepseek\"]");
+        File.SetUnixFileMode(marker,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+        File.SetLastWriteTimeUtc(Path.Combine(connection,"providers.json"),DateTime.UtcNow.AddHours(-1));
+        var services=new BuiltinServices(home);
+        await using (var runtime=new HostRuntime())
+        {
+            await runtime.StartAsync();
+            await using var center=new ApplicationCenter(home,runtime,services);
+            await center.StartAsync();
+            var bundled=Choose(center,Assert.Single(services.Included).Bundle);
+            await center.ApplyAsync(bundled);
+            var page=await center.OpenAsync(bundled.Key);
+            var routes=((JsonElement)await center.DecideAsync(Message(page,"providers") with
+                {Input=JsonSerializer.SerializeToElement(new{})})).GetProperty("providers");
+            Assert.Equal(["deepseek"],routes.EnumerateArray().Select(p=>p.GetProperty("route").GetString()!).ToArray());
+        }
+        Assert.True(Directory.Exists(Path.Combine(home,"workbench-sessions-v1")));
+        // ProviderHub.Place: SHA-256 of the camelCase JSON {identity, folder, provider}; macOS names /var as /private/var.
+        var folder=OperatingSystem.IsMacOS() && connection.StartsWith("/var/",StringComparison.Ordinal) ? "/private"+connection : connection;
+        var expected=Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new {Identity=olderIdentity,folder,provider="deepseek"},new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            {Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping})));
+        var places=JsonSerializer.Deserialize<Dictionary<string,string>>(
+            File.ReadAllText(Path.Combine(home,"model-providers-v1","provider-key-places.json")))!;
+        Assert.Equal(expected,places["deepseek"]);
+    }
+
+    // D-59. Explicit LONGE_DEV_PORT wins (0 means ephemeral); otherwise only the default profile pins 17310.
+    [Fact]
+    public void D59_DefaultProfilePortResolutionDoesNotTouchUserProfile()
+    {
+        var userProfile=Path.Combine(Path.GetTempPath(),"longe-user-profile-"+Guid.NewGuid().ToString("N"));
+        var defaultHome=Path.Combine(userProfile,".local","share","longe-host","development");
+        var customHome=Path.Combine(Path.GetTempPath(),"longe-custom-profile-"+Guid.NewGuid().ToString("N"));
+        Assert.Equal(DevelopmentProfile.DefaultPort,DevelopmentProfile.ResolvePort(defaultHome,null,userProfile));
+        Assert.Equal(0,DevelopmentProfile.ResolvePort(customHome,null,userProfile));
+        Assert.Equal(0,DevelopmentProfile.ResolvePort(defaultHome,"0",userProfile));
+        Assert.Equal(17311,DevelopmentProfile.ResolvePort(defaultHome,"17311",userProfile));
+        Assert.Equal(17312,DevelopmentProfile.ResolvePort(customHome,"17312",userProfile));
+        foreach (var bad in new[]{"80","65536","abc","-1",""})
+            Assert.Throws<InvalidOperationException>(()=>DevelopmentProfile.ResolvePort(defaultHome,bad,userProfile));
+    }
+
+    // D-59. A damaged latest candidate is reported, never silently skipped in favor of an older partition.
+    [Fact]
+    public void D59_DamagedLatestCandidateIsReportedInsteadOfFallingBack()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string olderIdentity="ai.longe.workbench@0070d912bbcfceec1e7be4ce4857496a6234bae68e55e018e44a5a72f9d49943";
+        const string newerIdentity="ai.longe.workbench@71476cd2d0f31774585355cd934381a4d311cf88210371be2158ced6f4d959dd";
+        string Folder(string identity)=>Path.Combine(home,"applications",
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
+        foreach (var (identity,stamp,damaged) in new[]
+        {
+            (olderIdentity,DateTime.UtcNow.AddHours(-2),false),
+            (newerIdentity,DateTime.UtcNow,true)
+        })
+        {
+            var path=Folder(identity);
+            DevelopmentProfile.InitializeApp(path,new AppLabel(identity,"Agent 工作台"));
+            var sessions=Path.Combine(path,"sessions-v1");
+            Directory.CreateDirectory(sessions,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var events=Path.Combine(sessions,"synthetic.events");
+            File.WriteAllText(events,"{}\n");
+            File.SetUnixFileMode(events,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+            File.SetLastWriteTimeUtc(events,stamp);
+            Directory.SetLastWriteTimeUtc(sessions,stamp);
+            if (damaged) File.CreateSymbolicLink(Path.Combine(sessions,"link"),events);
+        }
+        var services=new BuiltinServices(home);
+        var bundle=Assert.Single(services.Included);
+        var owner=VerifiedPackage.Inspect(bundle.Bundle,bundle.PublicKey).Owner;
+        var failure=Assert.Throws<HostError>(()=>services.Store(home,owner,Path.Combine(home,"fallback")));
+        Assert.Equal("UNAVAILABLE",failure.Code);
+        Assert.False(Directory.Exists(Path.Combine(home,"workbench-sessions-v1")));
     }
 
     [Fact]

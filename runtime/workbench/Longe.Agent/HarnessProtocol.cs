@@ -417,7 +417,7 @@ internal sealed record TurnCheckpointRecord(
     int SchemaVersion = 1);
 
 // #61. Owner-only content-addressed artifact store enforcing source authorization and revocation.
-internal sealed class ArtifactStore(string root, string identity)
+internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<string>? owners=null)
 {
     private const int DefaultInlineMaxBytes = 8 * 1024;
     private const int DefaultInlineMaxLines = 200;
@@ -426,6 +426,7 @@ internal sealed class ArtifactStore(string root, string identity)
         string SourceDigest, string PermissionRevision);
 
     private readonly string directory = Wire.Absolute(root);
+    private readonly HashSet<string> accepted = new(owners ?? new[]{identity}, StringComparer.Ordinal) { identity };
 
     private string BlobPath(string digest) => Path.Combine(directory, digest + ".blob");
     private string MetaPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".meta");
@@ -501,7 +502,7 @@ internal sealed class ArtifactStore(string root, string identity)
         if (LocalPathProbe.InspectKind(metaPath) != LocalPathEntryKind.RegularFile)
             throw new DeskError("DENIED");
         var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
-        if (meta is not { SchemaVersion: 1 } || meta.Owner != identity || meta.SessionId != session.Id ||
+        if (meta is not { SchemaVersion: 1 } || !accepted.Contains(meta.Owner) || meta.SessionId != session.Id ||
             meta.ArtifactId != artifactId || meta.Digest != entry.Digest ||
             meta.SourceId != entry.SourceId || meta.SourceDigest != entry.SourceDigest ||
             meta.PermissionRevision != grant.Revision)

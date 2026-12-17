@@ -1285,7 +1285,7 @@ test('S-9 S-17 / keep the reading position, cancel a long stream and send the re
   await select(page,seed.scenarios[0],false)
   await checkGeometry(page,702,587)
   const logSize=()=>{
-    const dir=join(temp,'home','applications')
+    const dir=join(temp,'home')
     return readdirSync(dir,{recursive:true}).filter(n=>n.endsWith('.events'))
       .reduce((n,p)=>n+statSync(join(dir,p)).size,0)
   }

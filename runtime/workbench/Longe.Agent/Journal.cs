@@ -6,13 +6,15 @@ namespace Longe.Agent;
 
 // Format 1, one private directory per installation identity. No paths, credentials or provider
 // envelopes in the public export. A single writer owns the partition, including recovery.
-internal sealed class Journal(string root, string identity, TimeProvider clock) : IDisposable
+internal sealed class Journal(string root, string identity, TimeProvider clock,
+    IReadOnlyList<string>? owners=null) : IDisposable
 {
     private const int MaxBytes=32*1024*1024, MaxEntry=512*1024;
     private sealed record Envelope(int Version, string Owner, string Session, string Previous, Entry Event);
     private sealed record Frame(string Hash, byte[] Payload);
     private sealed record Cursor(int Version,string Owner,string Session,long Seq,string Hash);
     private readonly string directory=Wire.Absolute(root);
+    private readonly HashSet<string> accepted=new(owners ?? new[]{identity},StringComparer.Ordinal){identity};
     private readonly Dictionary<string,(Conversation Projection,long Size,LocalPathIdentity File,LocalFileContentVersion Version)> cache=[];
     private FileStream? writer;
     private bool closed;
@@ -72,7 +74,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
             if (LocalPathProbe.InspectKind(index)!=null)
             {
                 var seen=Decode<Cursor>(Wire.Read(index,4096));
-                if (seen.Version!=1 || seen.Owner!=identity || seen.Session!=id ||
+                if (seen.Version!=1 || !accepted.Contains(seen.Owner) || seen.Session!=id ||
                     seen.Seq>prior.Projection.Seq || seen.Seq<1 ||
                     seen.Seq==prior.Projection.Seq && seen.Hash!=prior.Projection.Head) throw Broken();
                 if (seen.Seq==prior.Projection.Seq) return prior.Projection;
@@ -90,7 +92,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
         if (LocalPathProbe.InspectKind(head)!=null)
         {
             sync=Decode<Cursor>(Wire.Read(head,4096));
-            if (sync.Version!=1 || sync.Owner!=identity || sync.Session!=id || sync.Seq<1) throw Broken();
+            if (sync.Version!=1 || !accepted.Contains(sync.Owner) || sync.Session!=id || sync.Seq<1) throw Broken();
         }
         for (var start=0;start<data.Length;)
         {
@@ -100,7 +102,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock) 
             var f=Decode<Frame>(data.AsSpan(start,end-start));
             if (f.Payload==null || Wire.Hash(f.Payload)!=f.Hash) throw Broken();
             var body=Decode<Envelope>(f.Payload);
-            if (body.Version!=1 || body.Owner!=identity || body.Session!=id ||
+            if (body.Version!=1 || !accepted.Contains(body.Owner) || body.Session!=id ||
                 body.Previous!=result.Head || body.Event==null) throw Broken();
             result.Apply(body.Event,f.Hash);
             if (sync?.Seq==result.Seq && sync.Hash!=f.Hash) throw Broken();

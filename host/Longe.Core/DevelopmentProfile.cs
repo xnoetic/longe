@@ -8,6 +8,8 @@ namespace Longe.Core;
 public static class DevelopmentProfile
 {
     public const string Marker = ".longe-dev-v1";
+    // D-59. Stable local development endpoint so a restart does not change browser origin or port.
+    public const int DefaultPort = 17310;
     public const string OwnerKey = "owner.key";
     public const string Endpoint = "endpoint.json";
     public const string Registry = "registry.json";
@@ -38,6 +40,28 @@ public static class DevelopmentProfile
     }
 
     public static string Secret() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
+    // D-59. Explicit LONGE_DEV_PORT wins (0 means ephemeral). Otherwise only the default
+    // development profile pins DefaultPort; custom and test profiles stay ephemeral.
+    public static int Port(string home) => ResolvePort(home,
+        Environment.GetEnvironmentVariable("LONGE_DEV_PORT"),
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    internal static int ResolvePort(string home,string? configured,string userProfile)
+    {
+        if (configured != null)
+        {
+            if (!int.TryParse(configured,System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,out var port) ||
+                (port != 0 && port is < 1024 or > 65535))
+                throw new InvalidOperationException("Invalid local development port.");
+            return port;
+        }
+        var defaultHome = Path.GetFullPath(Path.Combine(
+            userProfile,".local","share","longe-host","development"));
+        return string.Equals(Path.GetFullPath(home),defaultHome,StringComparison.Ordinal)
+            ? DefaultPort : 0;
+    }
 
     // A brand new directory is published in one rename. Existing or unreadable data is never initialized here.
     public static void InitializeHost(string home) => Initialize<object?,object?>(home,null,null);
