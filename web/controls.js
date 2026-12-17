@@ -105,11 +105,11 @@ export function closePopup(restore=false){
   if(restore)last.trigger.focus({preventScroll:true})
   return true
 }
-// A popover inside the trigger's own dialog stays above it and remains operable.
+// A popover inside the trigger's own dialog (or an embedded panel marked data-popup-host) stays above it and remains operable.
 function showPopup(trigger,popup,{align='start',match=false}={}){
   closePopup()
   popup.popover='manual'
-  ;(trigger.closest('dialog,[popover]')||document.body).append(popup)
+  ;(trigger.closest('dialog,[popover],[data-popup-host]')||document.body).append(popup)
   popup.showPopover()
   const r=trigger.getBoundingClientRect(),gap=5,edge=8
   if(match)popup.style.minWidth=r.width+'px'

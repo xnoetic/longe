@@ -1,4 +1,5 @@
-/* D-43 / D-44 / D-66 / R-33. Workbench bottom-left "用量与额度" icon entry and single-screen trusted Usage Centre dialog.
+/* D-43 / D-44 / D-67 / D-68 / R-33. Workbench bottom-left "用量与额度" icon entry and the single-screen Usage Centre panel,
+   shown inside full-screen Settings (embedded) or as a standalone trusted dialog.
    Aligned with DESIGN.md (Light 宣纸清琉 / Dark 月夜青墨) and ui-color restrained paper-and-ink discipline:
    uniform fixed-height single-strip quota cards, trailing circular quota rings, click-to-open full quota detail popover,
    and GPU-composited (transform / opacity) data-flow micro-motions with complete prefers-reduced-motion fallback. */
@@ -22,7 +23,7 @@
   #rail .railBottom #openUsage .usageStatusDot { right:5px }
 }
 
-/* Host Usage Centre single-screen modal: fixed pleasing proportions; card list auto-scrolls vertically on overflow (D-44 / D-66) */
+/* Host Usage Centre single-screen modal: fixed pleasing proportions; card list auto-scrolls vertically on overflow (D-44 / D-68) */
 .usageCentre {
   width:min(820px,calc(100vw - 112px));
   height:min(480px,calc(100dvh - 104px));
@@ -72,13 +73,16 @@
   transform:translateX(-100%);
   pointer-events:none;
 }
+/* One line at every width: the live status may change length while syncing, so it truncates instead of wrapping and the
+   header height (and therefore the card list's scroll position) never jumps. */
 .ucHeadTitles {
   display:flex;
   align-items:center;
-  flex-wrap:wrap;
+  flex-wrap:nowrap;
   gap:6px 12px;
   min-width:0;
 }
+.ucHeadTitles h2 { flex:none;white-space:nowrap }
 .ucHeadTitles h2 {
   font-size:var(--text-lg);
   font-weight:var(--weight-semibold);
@@ -90,14 +94,19 @@
   align-items:center;
   gap:7px;
   min-height:24px;
+  min-width:0;
   max-width:100%;
+  overflow:hidden;
 }
 .ucHeadSub {
   font-size:var(--text-sm);
   color:var(--muted);
   line-height:var(--leading-tight);
   font-variant-numeric:tabular-nums;
-  overflow-wrap:anywhere;
+  min-width:0;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
 }
 .ucHeadUpdated {
   font-size:var(--text-xs);
@@ -1162,47 +1171,47 @@
 }
 
 /* Dark theme ("月夜青墨" H=240): serene cool-ink surfaces, silver-ink gauges & rings */
-#layout.dark ~ .usageCentre .ucCard {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucCard {
   box-shadow:inset 0 1px 0 var(--glassRim,rgb(255 255 255 / 8%)),var(--shadow-lift);
 }
-#layout.dark ~ .usageCentre :is(.ucGlyph,.ucRing.is-balance,.ucRing.is-more),
-#layout.dark ~ .usageCentre .ucDetail .ucCardNote {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) :is(.ucGlyph,.ucRing.is-balance,.ucRing.is-more),
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucDetail .ucCardNote {
   background:color-mix(in srgb,var(--paper) 62%,var(--card));
   border-color:var(--line);
 }
-#layout.dark ~ .usageCentre .ucTrack {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucTrack {
   background:color-mix(in srgb,var(--control) 26%,var(--soft));
 }
-#layout.dark ~ .usageCentre .ucFill {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucFill {
   background:color-mix(in srgb,var(--ink) 72%,var(--card));
 }
-#layout.dark ~ .usageCentre .ucFill.warn {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucFill.warn {
   background:color-mix(in srgb,var(--amber) 68%,var(--muted));
 }
-#layout.dark ~ .usageCentre .ucFill.bad {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucFill.bad {
   background:color-mix(in srgb,var(--red) 82%,var(--muted));
 }
-#layout.dark ~ .usageCentre .ucRingTrack {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucRingTrack {
   stroke:color-mix(in srgb,var(--control) 32%,var(--soft));
 }
-#layout.dark ~ .usageCentre .ucRingArc {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucRingArc {
   stroke:color-mix(in srgb,var(--ink) 74%,var(--card));
 }
-#layout.dark ~ .usageCentre .ucRingArc.warn {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucRingArc.warn {
   stroke:color-mix(in srgb,var(--amber) 72%,var(--muted));
 }
-#layout.dark ~ .usageCentre .ucRingArc.bad {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucRingArc.bad {
   stroke:color-mix(in srgb,var(--red) 84%,var(--muted));
 }
-#layout.dark ~ .usageCentre .ucCard:not(.is-paused) .ucFill:not(.unknown)::after,
-#layout.dark ~ .usageCentre .ucDetail .ucFill:not(.unknown)::after {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucCard:not(.is-paused) .ucFill:not(.unknown)::after,
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) .ucDetail .ucFill:not(.unknown)::after {
   background:linear-gradient(90deg,transparent 0%,rgb(255 255 255 / 24%) 48%,transparent 100%);
 }
-#layout.dark ~ .usageCentre :is(button.ucBtn,button.ucInlineBtn) {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) :is(button.ucBtn,button.ucInlineBtn) {
   background:color-mix(in srgb,var(--paper) 45%,var(--card));
   border-color:var(--line);
 }
-#layout.dark ~ .usageCentre :is(button.ucBtn,button.ucInlineBtn):not(:disabled):hover {
+:is(#layout.dark ~ .usageCentre,#layout.dark ~ #settingsPage .usageCentre) :is(button.ucBtn,button.ucInlineBtn):not(:disabled):hover {
   background:var(--soft);
   border-color:var(--control);
 }
@@ -1244,6 +1253,37 @@
 }
 @media (max-width:480px) {
   .ucAlertGrid { grid-template-columns:minmax(0,1fr) }
+}
+
+/* D-67 / D-68: the same single-screen panel embedded in Settings' fill canvas. Settings owns the page frame and closing;
+   the panel keeps its fixed header and scrolls the cards inside .ucBody. Declared after the dialog sizing so it wins at every width. */
+.usageCentre.embedded {
+  display:flex;
+  flex-direction:column;
+  container:usageCentre / inline-size;
+  width:100%;
+  height:100%;
+  min-height:0;
+  max-height:none;
+  margin:0;
+  border:0;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
+}
+.usageCentre.embedded > header {
+  grid-template-columns:minmax(0,1fr) auto;
+  padding:0 0 14px;
+  background:transparent;
+}
+.usageCentre.embedded .ucHeadTitles h2 { font-size:var(--text-xl) }
+.usageCentre.embedded .ucBannerWrap { padding-inline:0;background:transparent }
+.usageCentre.embedded .ucBody {
+  padding:14px 4px 18px 0;
+  background:transparent;
+}
+@container usageCentre (max-width:560px) {
+  .usageCentre.embedded .ucHeadActions { grid-column:1 / -1;grid-row:2 }
 }
 
 /* Motion layer: GPU-composited transform & opacity only; full degradation under prefers-reduced-motion */

@@ -15,6 +15,7 @@ internal sealed record TerminalSize(string Client,string Id,int Cols,int Rows);
 internal sealed record TerminalClaim(string Client,string Id,bool Force);
 internal sealed record TerminalRef(string Id);
 internal sealed record TerminalSources(bool History,bool Completion);
+internal sealed record TerminalShellChoice(string? Shell);
 internal sealed record TerminalModel(string Action,string? Key=null,long Generation=0,string? Token=null,string? Model=null,
     string? Destination=null);
 
@@ -92,6 +93,12 @@ internal static class TerminalRoutes
         {
             Keep(kept with {History=input.History,Completion=input.Completion});
             return Results.Json(hub.Choose(input.History,input.Completion));
+        });
+        group.MapPost("/shell",(TerminalShellChoice input)=>
+        {
+            if (input.Shell!=null && !hub.Shells.Any(s=>s.Path==input.Shell)) throw new TerminalError("NO_SHELL");
+            Keep(kept with {Shell=input.Shell});
+            return Results.Json(new {shell=kept.Shell,shells=hub.Shells});
         });
         // The consent stays bound to the exact workbench instance that gave it. The service remembers it
         // across restarts. This process asks once, then only the user or a revocation changes it.

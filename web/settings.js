@@ -1,0 +1,1591 @@
+// D-67. Cindy-inspired full-screen Settings page in the trusted Host document.
+// Organizes general, appearance & layout, model providers, usage & quota, terminal,
+// shortcuts, application management, built-in help, and runtime/about into one searchable hub
+// without ever unmounting active application iframes or running terminals.
+import { closePopup, node, picker, searchBox, switcher } from './controls.js'
+import { mountCentre } from './models.js'
+import { openUsage } from './usage.js'
+
+const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+const MOD = mac ? '⌘' : 'Ctrl'
+const ALT = mac ? '⌥' : 'Alt'
+const SHIFT = mac ? '⇧' : 'Shift'
+
+const TABS = [
+  { id: 'general', label: '通用', icon: 'settings', group: 0 },
+  { id: 'appearance', label: '外观与布局', icon: 'palette', group: 0 },
+  { id: 'providers', label: '模型提供方', icon: 'models', group: 1, wide: true, fill: true },
+  { id: 'usage', label: '用量与额度', icon: 'usage', group: 1, wide: true, fill: true },
+  { id: 'terminal', label: '终端', icon: 'terminal', group: 1 },
+  { id: 'shortcuts', label: '快捷键', icon: 'keyboard', group: 1 },
+  { id: 'apps', label: '应用管理', icon: 'apps', group: 2 },
+  { id: 'help', label: '帮助', icon: 'help', group: 2 },
+  { id: 'about', label: '运行状态与关于', icon: 'info', group: 2 }
+]
+
+const TAB_MAP = Object.fromEntries(TABS.map(t => [t.id, t]))
+
+const SEARCH_CATALOG = [
+  { id: 'send-shortcut', tab: 'general', title: '发送消息快捷键', section: '消息与输入', keywords: 'enter send 换行 发送 快捷键 回车 ⌘' },
+  { id: 'rail-grouping', tab: 'general', title: '会话分组方式', section: '会话列表', keywords: '项目 项目树 单列表 分组 侧栏' },
+  { id: 'rail-sorting', tab: 'general', title: '会话排序方式', section: '会话列表', keywords: '排序 最近更新 创建时间 手动 拖动' },
+  { id: 'rail-archive', tab: 'general', title: '已归档会话显示', section: '会话列表', keywords: '归档 隐藏 显示 筛选' },
+  { id: 'show-tutorial', tab: 'general', title: '显示教程入口', section: '学习与引导', keywords: '教程 练习 会议室 新手 引导 tutorial' },
+  { id: 'theme-mode', tab: 'appearance', title: '主题模式（浅色 / 深色 / 跟随系统）', section: '主题模式', keywords: '深色 浅色 暗黑 夜间 日间 跟随系统 宣纸清琉 月夜青墨 dark light system theme' },
+  { id: 'show-landscape', tab: 'appearance', title: '二十四节气画景', section: '二十四节气画景', keywords: '节气 山水 背景 壁纸 画景 转盘 wallpaper season' },
+  { id: 'show-solar-term-name', tab: 'appearance', title: '显示左侧栏节气名称', section: '二十四节气画景', keywords: '左侧栏 二十四节气 节气名称 题记 转盘 almanac solar term' },
+  { id: 'solar-dial', tab: 'appearance', title: '打开节气转盘', section: '二十四节气画景', keywords: '节气 转盘 预览 演示' },
+  { id: 'chat-width', tab: 'appearance', title: '对话内容宽度', section: '工作区布局', keywords: '宽屏 标准 栏宽 居中 阅读 宽度 chat width' },
+  { id: 'nav-position', tab: 'appearance', title: '项目与会话栏位置', section: '工作区布局', keywords: '侧栏 左侧 右侧 停靠 导航' },
+  { id: 'side-position', tab: 'appearance', title: '辅助栏位置', section: '工作区布局', keywords: '辅助栏 并排 左侧 右侧 停靠' },
+  { id: 'toggle-pages', tab: 'appearance', title: '显示顶栏页面标签', section: '工作区布局', keywords: '标签 页签 顶栏 tabs' },
+  { id: 'focus-mode', tab: 'appearance', title: '专注模式（只看主区）', section: '工作区布局', keywords: '专注 只看主区 隐藏侧栏 focus' },
+  { id: 'reset-layout', tab: 'appearance', title: '重置布局', section: '工作区布局', keywords: '重置 恢复默认 布局 宽度 reset' },
+  { id: 'tab-providers', tab: 'providers', title: '模型提供方与智能路由', section: '模型提供方', keywords: '模型 提供方 密钥 api key openai anthropic deepseek 路由 provider model' },
+  { id: 'tab-usage', tab: 'usage', title: '用量与额度总览', section: '用量与额度', keywords: '用量 额度 限额 余额 提醒 耗尽 账号 巡检 usage quota' },
+  { id: 'terminal-shell', tab: 'terminal', title: '默认 Shell', section: '终端环境', keywords: '终端 shell zsh bash fish 命令行' },
+  { id: 'terminal-font-size', tab: 'terminal', title: '终端字号', section: '终端环境', keywords: '终端 字号 字体 大小 font size' },
+  { id: 'terminal-history', tab: 'terminal', title: '历史命令补全', section: '行内自动补全', keywords: '终端 自动补全 历史 命令' },
+  { id: 'terminal-completion', tab: 'terminal', title: '命令与路径补全', section: '行内自动补全', keywords: '终端 自动补全 路径 文件名' },
+  { id: 'terminal-model-assist', tab: 'terminal', title: '模型智能补全', section: '行内自动补全', keywords: '终端 模型 补全 ai 建议' },
+  { id: 'tab-shortcuts', tab: 'shortcuts', title: '键盘快捷键速查', section: '快捷键', keywords: '快捷键 键盘 按键 组合键 shortcut keymap' },
+  { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 随附 app package' },
+  { id: 'help-reader', tab: 'help', title: '打开内置帮助阅读器', section: '帮助', keywords: '帮助 文档 说明书 指南 教程 help manual' },
+  { id: 'about-host', tab: 'about', title: '关于 Longe Host', section: '关于', keywords: '版本 修订 关于 宿主 version about' },
+  { id: 'about-runtime', tab: 'about', title: '运行状态与宿主服务', section: '运行状态', keywords: '运行状态 宿主 服务 插件 实例 刷新 健康 health runtime' }
+]
+
+const HELP_TOPICS = [
+  { id: 'start', title: '第一次使用 Longe', hint: '准备签名包、添加应用与打开工作台' },
+  { id: 'agent', title: '使用 Longe Agent 工作台', hint: '添加文件、四档访问权限、核对改动与上下文' },
+  { id: 'access', title: '权限与运行状态', hint: '核对声明能力、当前可用权限与运行中的应用' },
+  { id: 'update', title: '升级与恢复', hint: '选择新版本、检查不通过与回退恢复' },
+  { id: 'data', title: '导出数据与重装', hint: '停用与卸载的区别、导出已保存内容与重装' },
+  { id: 'pending', title: '操作结果待核对', hint: '查询原回执、重新确认与连接中断处理' },
+  { id: 'terms', title: '从用词到验收（语义软件设计）', hint: '厘清术语、寻找反例与写出验收样例' },
+  { id: 'lesson', title: '会议室练习', hint: '离线演算两场会议间隔规则（需开启教程）', tutorialOnly: true }
+]
+
+const HOST_SERVICES = {
+  DirectoryService: '应用运行记录',
+  ILifecycleSupervisor: '生命周期监督',
+  IBoundaryStateRegistry: '边界状态',
+  RenderedComposition: '运行配置'
+}
+
+const APP_LABELS = {
+  active: '已启用',
+  disabled: '已停用',
+  removed: '已卸载',
+  fresh: '待安装',
+  repair: '需修复',
+  diagnostics: '只读'
+}
+
+function svgUse(name) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('aria-hidden', 'true')
+  const use = document.createElementNS(ns, 'use')
+  use.setAttribute('href', '#i-' + name)
+  svg.append(use)
+  return svg
+}
+
+function segmented(label, options, value, onChange, idPrefix = '') {
+  const wrap = node('div', null, 'spSeg')
+  wrap.setAttribute('role', 'group')
+  wrap.setAttribute('aria-label', label)
+  if (idPrefix) wrap.id = idPrefix
+  for (const opt of options) {
+    const b = node('button', null)
+    b.type = 'button'
+    if (opt.id) b.id = opt.id
+    if (opt.dataDock) b.dataset.dock = opt.dataDock
+    if (opt.icon) b.append(svgUse(opt.icon))
+    b.append(node('span', opt.label))
+    b.setAttribute('aria-pressed', String(opt.value === value))
+    if (opt.ariaLabel) b.setAttribute('aria-label', opt.ariaLabel)
+    b.disabled = !!opt.disabled
+    b.onclick = () => {
+      if (opt.value === value || b.disabled) return
+      onChange(opt.value)
+    }
+    wrap.append(b)
+  }
+  return wrap
+}
+
+function row({ id, title, hint, control, wrap = false, kv = false, compact = false }) {
+  const cls = 'spRow' + (wrap ? ' spWrap' : '') + (kv ? ' spKv' : '') + (compact ? ' spCompact' : '')
+  const el = node('div', null, cls)
+  if (id) el.dataset.settingId = id
+  const text = node('div', null, 'spRowText')
+  text.append(node('span', title, 'spRowTitle'))
+  if (hint) text.append(node('span', hint, 'spRowHint'))
+  el.append(text)
+  if (control) {
+    const box = node('div', null, 'spRowControl')
+    if (Array.isArray(control)) box.append(...control)
+    else box.append(control)
+    el.append(box)
+  }
+  return el
+}
+
+function section(title, content, { desc = '', action = null, count = null } = {}) {
+  const sec = node('section', null, 'spSection')
+  if (title || action) {
+    const head = node('div', null, 'spSectionHead')
+    if (title) {
+      if (count !== null && count !== undefined) {
+        const g = node('div', null, 'spSectionHeadTitle')
+        g.append(node('h3', title), node('span', String(count), 'spCountBadge'))
+        head.append(g)
+      } else {
+        head.append(node('h3', title))
+      }
+    }
+    if (action) head.append(action)
+    sec.append(head)
+  }
+  if (desc) sec.append(node('p', desc, 'spSectionDesc'))
+  if (Array.isArray(content)) sec.append(...content)
+  else sec.append(content)
+  return sec
+}
+
+function card(...items) {
+  const c = node('div', null, 'spCard')
+  c.append(...items.filter(Boolean))
+  return c
+}
+
+function pageHeader(title, desc, actions = []) {
+  const head = node('header', null, 'spPageHeader')
+  const group = node('div', null, 'spPageTitleGroup')
+  group.append(node('h2', title))
+  if (desc) group.append(node('p', desc))
+  head.append(group)
+  if (actions.length) {
+    const box = node('div', null, 'spHeaderActions')
+    box.append(...actions)
+    head.append(box)
+  }
+  return head
+}
+
+function actionBtn(label, onclick, cls = 'secondary', glyph = null, id = null) {
+  const b = node('button', null, cls)
+  b.type = 'button'
+  if (id) b.id = id
+  if (glyph) b.append(svgUse(glyph))
+  b.append(node('span', label))
+  b.onclick = onclick
+  return b
+}
+
+function themeThumbnail(mode) {
+  const frame = node('span', null, 'spThemePreview')
+  frame.setAttribute('aria-hidden', 'true')
+  const makeHalf = cls => {
+    const half = node('span', null, 'spThemeHalf ' + cls)
+    const rail = node('span', null, 'spMiniRail')
+    rail.append(node('span', null, 'spMiniDot'), node('span', null, 'spMiniLine l1'), node('span', null, 'spMiniLine l2'))
+    const box = node('span', null, 'spMiniBox')
+    box.append(node('span', null, 'spMiniSend'))
+    half.append(rail, box)
+    return half
+  }
+  if (mode === 'system') frame.append(makeHalf('splitLight'), makeHalf('splitDark'))
+  else frame.append(makeHalf(mode))
+  return frame
+}
+
+export function createSettingsPage(ctx) {
+  const root = document.getElementById('settingsPage')
+  const layoutEl = document.getElementById('layout')
+  const narrowMedia = matchMedia('(max-width: 760px)')
+
+  let isOpen = false
+  let activeTab = 'general'
+  let triggerEl = null
+  let mobileNavOpen = false
+  let appsFilter = 'installed'
+  let appsSearch = ''
+  let prefMessage = ''
+  let prefMessageBad = false
+  let savingPref = false
+  let highlightTimer = 0
+
+  // Embedded heavy panels & cached data
+  let providersHandle = null
+  let providersLeaseKey = ''
+  let pendingModelsSession = null // { resolve, focus } when opened from composer authority picker
+  let usageHandle = null
+  let usageLeaseKey = ''
+  let terminalConfig = null
+  let terminalLoading = false
+  let terminalError = ''
+  let healthInfo = null
+  let healthLoading = false
+  let usageSummary = null
+
+  // Build static Cindy-style shell inside #settingsPage
+  const sidebar = node('aside', null, 'spSidebar')
+  sidebar.setAttribute('aria-label', '设置导航')
+
+  const sidebarHead = node('div', null, 'spSidebarHead')
+  const backBtn = node('button', null, 'icon')
+  backBtn.type = 'button'
+  backBtn.id = 'settingsBack'
+  backBtn.setAttribute('aria-label', '返回')
+  backBtn.title = '返回 (Esc)'
+  backBtn.append(svgUse('back'))
+  backBtn.onclick = () => close()
+
+  const heading = node('h1', '设置')
+  heading.id = 'settingsHeading'
+  heading.tabIndex = -1
+
+  const mobileNavBtn = node('button', null, 'spMobileNavBtn')
+  mobileNavBtn.type = 'button'
+  mobileNavBtn.setAttribute('aria-expanded', 'false')
+  const mobileNavLabel = node('span', '设置 · 通用')
+  mobileNavBtn.append(mobileNavLabel, svgUse('chevron-down'))
+  mobileNavBtn.onclick = () => {
+    mobileNavOpen = !mobileNavOpen
+    syncMobileNav()
+  }
+
+  const mobileSearchBtn = node('button', null, 'icon spMobileSearchBtn')
+  mobileSearchBtn.type = 'button'
+  mobileSearchBtn.id = 'settingsMobileSearchBtn'
+  mobileSearchBtn.setAttribute('aria-label', '搜索设置')
+  mobileSearchBtn.title = '搜索设置'
+  mobileSearchBtn.append(svgUse('search'))
+  mobileSearchBtn.onclick = () => {
+    mobileNavOpen = true
+    syncMobileNav()
+    searchWidget.item.focus({ preventScroll: true })
+  }
+
+  sidebarHead.append(backBtn, heading, mobileNavBtn, mobileSearchBtn)
+
+  const sidebarBody = node('div', null, 'spSidebarBody')
+
+  // Search box (Cindy SettingsSearchBox)
+  const searchWrap = node('div', null, 'spSearchWrap')
+  const searchResults = node('div', null, 'spSearchResults')
+  searchResults.id = 'settingsSearchResults'
+  searchResults.setAttribute('role', 'listbox')
+  searchResults.setAttribute('aria-label', '设置搜索结果')
+  searchResults.hidden = true
+
+  let searchQuery = ''
+  let searchMatches = []
+  let searchIndex = 0
+
+  const searchWidget = searchBox('搜索设置', term => {
+    searchQuery = term
+    searchIndex = 0
+    renderSearchResults()
+  })
+  searchWidget.item.id = 'settingsSearch'
+  searchWidget.item.setAttribute('role', 'combobox')
+  searchWidget.item.setAttribute('aria-expanded', 'false')
+  searchWidget.item.setAttribute('aria-autocomplete', 'list')
+  searchWidget.item.setAttribute('aria-controls', searchResults.id)
+  searchWidget.item.addEventListener('keydown', e => {
+    if (e.isComposing) return
+    if (!searchQuery) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (searchMatches.length) {
+        searchIndex = (searchIndex + 1) % searchMatches.length
+        paintSearchSelection()
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (searchMatches.length) {
+        searchIndex = (searchIndex - 1 + searchMatches.length) % searchMatches.length
+        paintSearchSelection()
+      }
+    } else if (e.key === 'Enter' && searchMatches[searchIndex]) {
+      e.preventDefault()
+      jumpToSearchResult(searchMatches[searchIndex])
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      clearSearch()
+    }
+  })
+  searchWrap.append(searchWidget.box, searchResults)
+
+  function clearSearch() {
+    searchQuery = ''
+    searchWidget.item.value = ''
+    const clearBtn = searchWidget.box.querySelector('.uiIcon')
+    if (clearBtn) clearBtn.hidden = true
+    searchMatches = []
+    searchIndex = 0
+    searchResults.hidden = true
+    searchWidget.item.setAttribute('aria-expanded', 'false')
+    searchWidget.item.removeAttribute('aria-activedescendant')
+  }
+
+  function paintSearchSelection() {
+    const items = [...searchResults.querySelectorAll('.spSearchItem')]
+    items.forEach((btn, i) => {
+      const selected = i === searchIndex
+      btn.setAttribute('aria-selected', String(selected))
+      if (selected) {
+        searchWidget.item.setAttribute('aria-activedescendant', btn.id)
+        btn.scrollIntoView({ block: 'nearest' })
+      }
+    })
+  }
+
+  function renderSearchResults() {
+    if (!searchQuery) {
+      searchResults.hidden = true
+      searchWidget.item.setAttribute('aria-expanded', 'false')
+      searchWidget.item.removeAttribute('aria-activedescendant')
+      return
+    }
+    const tokens = searchQuery.split(/\s+/).filter(Boolean)
+    searchMatches = SEARCH_CATALOG.filter(entry => {
+      const tabLabel = TAB_MAP[entry.tab]?.label || ''
+      const haystack = (entry.title + ' ' + entry.section + ' ' + tabLabel + ' ' + entry.keywords).toLocaleLowerCase()
+      return tokens.every(tok => haystack.includes(tok))
+    })
+    searchResults.replaceChildren()
+    if (!searchMatches.length) {
+      searchResults.append(node('div', '没有匹配的设置项', 'spSearchEmpty'))
+    } else {
+      searchMatches.forEach((entry, i) => {
+        const btn = node('button', null, 'spSearchItem')
+        btn.type = 'button'
+        btn.id = 'sp-search-item-' + entry.id
+        btn.setAttribute('role', 'option')
+        btn.setAttribute('aria-selected', String(i === searchIndex))
+        const tabLabel = TAB_MAP[entry.tab]?.label || ''
+        const meta = entry.section === tabLabel ? tabLabel : tabLabel + ' · ' + entry.section
+        btn.append(node('span', entry.title), node('span', meta, 'spSearchMeta'))
+        btn.onpointermove = () => {
+          if (searchIndex !== i) {
+            searchIndex = i
+            paintSearchSelection()
+          }
+        }
+        btn.onclick = () => jumpToSearchResult(entry)
+        searchResults.append(btn)
+      })
+    }
+    searchResults.hidden = false
+    searchWidget.item.setAttribute('aria-expanded', 'true')
+    if (searchMatches.length) paintSearchSelection()
+  }
+
+  function jumpToSearchResult(entry) {
+    clearSearch()
+    mobileNavOpen = false
+    syncMobileNav()
+    selectTab(entry.tab)
+    requestAnimationFrame(() => {
+      const target = contentEl.querySelector(`[data-setting-id="${CSS.escape(entry.id)}"]`)
+      if (!target) return
+      target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      target.classList.add('spHighlight')
+      clearTimeout(highlightTimer)
+      highlightTimer = setTimeout(() => target.classList.remove('spHighlight'), 1400)
+      target.tabIndex = -1
+      target.focus({ preventScroll: true })
+    })
+  }
+
+  // Sidebar Nav List
+  const nav = node('nav', null, 'spNav')
+  nav.setAttribute('role', 'tablist')
+  nav.setAttribute('aria-orientation', 'vertical')
+  nav.setAttribute('aria-label', '设置分类')
+
+  const navButtons = new Map()
+  const navDots = new Map()
+  let prevGroup = 0
+  for (const tab of TABS) {
+    if (tab.group !== prevGroup) {
+      nav.append(node('hr', null, 'spNavDivider'))
+      prevGroup = tab.group
+    }
+    const btn = node('button', null, 'spNavItem')
+    btn.type = 'button'
+    btn.id = 'settingsTab-' + tab.id
+    btn.dataset.tab = tab.id
+    btn.setAttribute('role', 'tab')
+    btn.setAttribute('aria-selected', String(tab.id === activeTab))
+    btn.append(svgUse(tab.icon), node('span', tab.label))
+    if (tab.id === 'usage' || tab.id === 'apps') {
+      const dot = node('span', null, 'spNavDot')
+      dot.hidden = true
+      dot.setAttribute('aria-hidden', 'true')
+      btn.append(dot)
+      navDots.set(tab.id, dot)
+    }
+    btn.onclick = () => {
+      mobileNavOpen = false
+      syncMobileNav()
+      selectTab(tab.id)
+    }
+    navButtons.set(tab.id, btn)
+    nav.append(btn)
+  }
+
+  nav.addEventListener('keydown', e => {
+    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End']
+    if (!keys.includes(e.key)) return
+    const items = [...navButtons.values()]
+    const idx = items.indexOf(document.activeElement)
+    if (idx < 0) return
+    e.preventDefault()
+    const nextIdx = e.key === 'Home' ? 0
+      : e.key === 'End' ? items.length - 1
+      : (idx + items.length + (e.key === 'ArrowDown' ? 1 : -1)) % items.length
+    items[nextIdx].focus()
+    selectTab(items[nextIdx].dataset.tab)
+  })
+
+  sidebarBody.append(searchWrap, nav)
+  sidebar.append(sidebarHead, sidebarBody)
+
+  // Right Content Area
+  const mainEl = node('div', null, 'spMain')
+  const contentEl = node('div', null, 'spContent')
+  contentEl.setAttribute('role', 'tabpanel')
+  mainEl.append(contentEl)
+
+  root.replaceChildren(sidebar, mainEl)
+
+  function syncMobileNav() {
+    const compact = narrowMedia.matches
+    sidebarBody.hidden = compact && !mobileNavOpen
+    mobileNavBtn.setAttribute('aria-expanded', String(mobileNavOpen))
+    mobileNavLabel.textContent = '设置 · ' + (TAB_MAP[activeTab]?.label || '')
+  }
+  narrowMedia.addEventListener('change', syncMobileNav)
+
+  function updateNavBadges() {
+    const uDot = navDots.get('usage')
+    if (uDot) {
+      const exhausted = usageSummary?.exhausted || 0
+      const alerts = usageSummary?.alerts || 0
+      const critical = usageSummary?.critical || 0
+      if (exhausted > 0 || critical > 0) {
+        uDot.className = 'spNavDot bad'
+        uDot.hidden = false
+      } else if (alerts > 0) {
+        uDot.className = 'spNavDot warn'
+        uDot.hidden = false
+      } else {
+        uDot.hidden = true
+      }
+    }
+    const aDot = navDots.get('apps')
+    if (aDot) {
+      const pending = ctx.hasPendingApps?.()
+      aDot.className = 'spNavDot warn'
+      aDot.hidden = !pending
+    }
+  }
+
+  function unmountHeavyTabs(keepTab = null) {
+    if (keepTab !== 'providers' && providersHandle) {
+      const h = providersHandle
+      providersHandle = null
+      providersLeaseKey = ''
+      h.close(true)
+    }
+    if (keepTab !== 'usage' && usageHandle) {
+      const h = usageHandle
+      usageHandle = null
+      usageLeaseKey = ''
+      h.close()
+    }
+  }
+
+  function selectTab(tabId, { focusProvider = null } = {}) {
+    const next = TAB_MAP[tabId] ? tabId : 'general'
+    const changed = activeTab !== next
+    activeTab = next
+    for (const [id, btn] of navButtons) {
+      btn.setAttribute('aria-selected', String(id === activeTab))
+    }
+    contentEl.setAttribute('aria-labelledby', 'settingsTab-' + activeTab)
+    const meta = TAB_MAP[activeTab]
+    contentEl.className = 'spContent' + (meta.wide ? ' spWide' : '') + (meta.fill ? ' spFill' : '')
+    mainEl.classList.toggle('spLockedScroll', !!meta.fill)
+    syncMobileNav()
+    unmountHeavyTabs(activeTab)
+    if (changed) mainEl.scrollTop = 0
+    renderActiveTab({ focusProvider, resetScroll: changed })
+  }
+
+  let queuedPatch = null
+  let queuedNote = ''
+  async function savePref(patch, okNote = '') {
+    if (savingPref) {
+      queuedPatch = { ...(queuedPatch || {}), ...patch }
+      if (okNote) queuedNote = okNote
+      ctx.optimisticPreferences?.(queuedPatch)
+      return
+    }
+    savingPref = true
+    prefMessage = ''
+    prefMessageBad = false
+    try {
+      await ctx.savePreferences(patch)
+      prefMessage = okNote
+      prefMessageBad = false
+      if (queuedPatch) ctx.optimisticPreferences?.(queuedPatch)
+    } catch {
+      prefMessage = '设置可能已变化，已重新核对，请再试一次。'
+      prefMessageBad = true
+      await ctx.reloadPreferences?.()
+    } finally {
+      savingPref = false
+      if (isOpen && ['general', 'appearance', 'terminal'].includes(activeTab)) renderActiveTab()
+      if (queuedPatch) {
+        const nextPatch = queuedPatch
+        const nextNote = queuedNote
+        queuedPatch = null
+        queuedNote = ''
+        savePref(nextPatch, nextNote)
+      }
+    }
+  }
+
+  // ---- Tab Renderers -------------------------------------------------------------------------
+
+  function renderGeneral() {
+    const prefs = ctx.getPreferences()
+    const railView = ctx.getRailView()
+    const hasWb = !!ctx.homePage()
+
+    // 1. Composer & Input (Cindy ComposerSendShortcutSection)
+    const sendControl = segmented('发送消息快捷键', [
+      { value: 'enter', label: 'Enter' },
+      { value: 'mod-enter', label: MOD + ' + Enter' }
+    ], prefs.sendShortcut || 'enter', next => {
+      savePref({ sendShortcut: next })
+    }, 'sendShortcutControl')
+
+    const sendHint = prefs.sendShortcut === 'mod-enter'
+      ? `按 ${MOD} + Enter 发送消息，直接按 Enter 换行。`
+      : `按 Enter 发送消息，按 ${SHIFT} + Enter 换行。`
+
+    const inputSection = section('消息与输入', card(
+      row({ id: 'send-shortcut', title: '发送消息快捷键', hint: sendHint, control: sendControl, wrap: true })
+    ))
+
+    // 2. Session Rail preferences (backed by Host /api/rail)
+    const groupingCtrl = segmented('会话分组方式', [
+      { value: 'project', label: '按项目' },
+      { value: 'tree', label: '按项目树' },
+      { value: 'single', label: '单列表' }
+    ], railView.grouping, v => ctx.setRailView('grouping', v), 'railGroupingControl')
+
+    const sortingCtrl = segmented('会话排序方式', [
+      { value: 'updated', label: '最近更新' },
+      { value: 'created', label: '最近创建' },
+      { value: 'manual', label: '手动排序' }
+    ], railView.sorting, v => ctx.setRailView('sorting', v), 'railSortingControl')
+
+    const archiveCtrl = segmented('归档会话显示', [
+      { value: 'hide', label: '隐藏已归档' },
+      { value: 'all', label: '包含已归档' },
+      { value: 'only', label: '仅看已归档' }
+    ], railView.archive, v => ctx.setRailView('archive', v), 'railArchiveControl')
+
+    const railSection = section('会话列表', card(
+      row({ id: 'rail-grouping', title: '分组方式', hint: '控制左栏如何归拢项目与会话，与左栏视图选项实时同步。', control: groupingCtrl, wrap: true }),
+      row({ id: 'rail-sorting', title: '排序方式', hint: '选择按时间排列，或切换到手动拖动排序。', control: sortingCtrl, wrap: true }),
+      row({ id: 'rail-archive', title: '已归档会话', hint: hasWb ? '随时在左栏隐藏或找回已归档的历史会话。' : '打开工作台后按此偏好展示左栏会话列表。', control: archiveCtrl, wrap: true })
+    ))
+
+    // 3. Learning & Onboarding (existing showTutorial preference)
+    const tutSwitch = switcher('显示教程', !!prefs.showTutorial, next => {
+      savePref({ showTutorial: next }, next ? '已显示教程入口。' : '已隐藏教程，重启后仍然生效。')
+    })
+    tutSwitch.id = 'showTutorial'
+    tutSwitch.disabled = prefs.revision < 0 || savingPref
+
+    const tutCard = card(
+      row({
+        id: 'show-tutorial',
+        title: '显示教程入口',
+        hint: '在工作台顶栏与帮助目录中显示离线会议室练习。关闭后重启不恢复，不删除已有历史。',
+        control: tutSwitch
+      })
+    )
+    if (prefMessage) {
+      const note = node('p', prefMessage, 'spStatusNote' + (prefMessageBad ? ' bad' : ''))
+      note.id = 'preferenceStatus'
+      note.setAttribute('role', 'status')
+      tutCard.append(note)
+    }
+
+    const learningSection = section('学习与引导', tutCard)
+
+    contentEl.replaceChildren(
+      pageHeader('通用', '调整消息输入、会话列表与学习引导偏好。所有改动立即保存到本机配置。'),
+      inputSection,
+      railSection,
+      learningSection
+    )
+  }
+
+  function renderAppearance() {
+    const prefs = ctx.getPreferences()
+    const layout = ctx.getLayoutState()
+    const term = ctx.currentSolarTerm()
+
+    // 1. Visual Theme Mode Cards (flat 3-column grid, no nested card-in-card)
+    const themeGrid = node('div', null, 'spThemeGrid')
+    themeGrid.id = 'themeMode'
+    themeGrid.dataset.settingId = 'theme-mode'
+    themeGrid.setAttribute('role', 'radiogroup')
+    themeGrid.setAttribute('aria-label', '外观模式')
+
+    const modes = [
+      { value: 'light', id: 'themeLight', label: '浅色', sub: '宣纸清琉' },
+      { value: 'dark', id: 'themeDark', label: '深色', sub: '月夜青墨' },
+      { value: 'system', id: 'themeSystem', label: '跟随系统', sub: '自动匹配日夜' }
+    ]
+    const currentMode = prefs.themeMode || 'light'
+    for (const m of modes) {
+      const btn = node('button', null, 'spThemeCard')
+      btn.type = 'button'
+      btn.id = m.id
+      btn.dataset.themeChoice = m.value
+      btn.setAttribute('role', 'radio')
+      btn.setAttribute('aria-checked', String(currentMode === m.value))
+      btn.setAttribute('aria-pressed', String(currentMode === m.value))
+      const meta = node('div', null, 'spThemeMeta')
+      meta.append(node('b', m.label), node('small', m.sub))
+      btn.append(themeThumbnail(m.value), meta)
+      btn.onclick = () => {
+        if (currentMode === m.value) return
+        ctx.setThemeMode(m.value)
+        savePref({ themeMode: m.value })
+      }
+      themeGrid.append(btn)
+    }
+    const themeSection = section('主题模式', themeGrid)
+
+    // 2. 24 Solar Terms Shanshui Landscape & Left-rail Solar Term Name (Longe signature)
+    const landscapeSwitch = switcher('显示二十四节气画景', prefs.showLandscape !== false, next => {
+      ctx.setShowLandscape(next)
+      savePref({ showLandscape: next })
+    })
+    landscapeSwitch.id = 'showLandscape'
+
+    const solarNameOn = prefs.showSolarTermName !== false
+    const solarNameSwitch = switcher('显示左侧栏节气名称', solarNameOn, next => {
+      ctx.setShowSolarTermName(next)
+      savePref({ showSolarTermName: next })
+    })
+    solarNameSwitch.id = 'showSolarTermName'
+
+    const termPill = node('span', null, 'spTermBadge')
+    termPill.append(node('span', null, 'spTermDot'), node('span', `${term.name} · ${term.range}`))
+    const dialBtn = actionBtn('打开节气转盘', () => {
+      close()
+      requestAnimationFrame(() => ctx.openSolarDial())
+    }, 'secondary', null, 'openSolarDialBtn')
+    dialBtn.disabled = !ctx.homePage() || prefs.showLandscape === false || !solarNameOn
+
+    const dialHint = !solarNameOn
+      ? '已关闭左侧栏节气名称，节气转盘入口同时停用。'
+      : prefs.showLandscape === false
+        ? '已关闭节气山水画景，重新开启后可预览节气转盘。'
+        : '演示切换任意节气画景，退出转盘后自动回到当天节气。'
+
+    const landscapeSection = section('二十四节气画景', card(
+      row({
+        id: 'show-landscape',
+        title: '显示节气山水画景',
+        hint: '在工作台新会话与项目栏留白处渲染随日历与昼夜变化的宋画远山；关闭后切换为纯净素底。',
+        control: landscapeSwitch
+      }),
+      row({
+        id: 'show-solar-term-name',
+        title: '显示左侧栏节气名称',
+        hint: '在左侧项目与会话栏显示竖排二十四节气名称，点击可打开节气转盘；关闭后隐藏名称且无法呼出节气转盘。',
+        control: solarNameSwitch
+      }),
+      row({
+        id: 'solar-dial',
+        title: '当前节气预览',
+        hint: dialHint,
+        control: [termPill, dialBtn],
+        wrap: true
+      })
+    ))
+
+    // 3. Workspace & Chat Layout (reorganized from top-right #settings + Cindy ChatLayoutSettings)
+    const widthCtrl = segmented('对话内容宽度', [
+      { value: 'standard', label: '标准' },
+      { value: 'wide', label: '宽屏' }
+    ], prefs.chatWidth || 'standard', next => {
+      savePref({ chatWidth: next })
+    }, 'chatWidthControl')
+
+    const navPosCtrl = segmented('项目与会话栏位置', [
+      { value: 'left', label: '左侧', icon: 'left', dataDock: 'left', ariaLabel: '将项目与会话放在左侧' },
+      { value: 'right', label: '右侧', icon: 'right', dataDock: 'right', ariaLabel: '将项目与会话放在右侧' }
+    ], layout.nav, v => ctx.setDock('nav', v), 'navPosition')
+
+    const sidePosCtrl = segmented('辅助栏位置', [
+      { value: 'left', label: '左侧', icon: 'left', dataDock: 'left', ariaLabel: '将辅助栏放在左侧' },
+      { value: 'right', label: '右侧', icon: 'right', dataDock: 'right', ariaLabel: '将辅助栏放在右侧' }
+    ], layout.side, v => ctx.setDock('side', v), 'sidePosition')
+
+    const tabsSwitch = switcher('显示顶栏页面标签', !!layout.tabs, next => ctx.setTabs(next))
+    tabsSwitch.id = 'togglePages'
+    tabsSwitch.setAttribute('aria-pressed', String(!!layout.tabs))
+
+    const focusBtn = actionBtn(layout.focus ? '退出专注模式' : '只看主区', () => {
+      const next = !layout.focus
+      close(false)
+      ctx.setFocus(next)
+    }, 'secondary', 'focus', 'focusMode')
+
+    const canReset = !layout.isDefault || prefs.chatWidth === 'wide' || prefs.showLandscape === false
+    const resetBtn = actionBtn('重置布局', () => {
+      ctx.resetLayout()
+      if (prefs.chatWidth !== 'standard' || prefs.showLandscape === false) {
+        ctx.setShowLandscape(true)
+        savePref({ chatWidth: 'standard', showLandscape: true })
+      } else {
+        renderActiveTab()
+      }
+    }, 'secondary', null, 'resetLayout')
+    resetBtn.disabled = !canReset
+
+    const layoutRows = [
+      row({
+        id: 'chat-width',
+        title: '对话内容宽度',
+        hint: '在宽屏显示器上展开更宽的对话与代码阅读区域。',
+        control: widthCtrl,
+        wrap: true
+      }),
+      row({
+        id: 'nav-position',
+        title: '项目与会话栏位置',
+        hint: layout.overlay ? '当前窗口较窄，项目与会话栏以抽屉形式呼出。' : '选择项目与会话栏停靠在窗口左侧或右侧。',
+        control: navPosCtrl,
+        wrap: true
+      })
+    ]
+    if (layout.sideAvailable || !layout.stack) {
+      layoutRows.push(row({
+        id: 'side-position',
+        title: '辅助栏位置',
+        hint: layout.stack ? '窄屏时，辅助栏在主区下方。' : '并排打开另一应用时，辅助栏停靠的位置。',
+        control: sidePosCtrl,
+        wrap: true
+      }))
+    }
+    layoutRows.push(
+      row({
+        id: 'toggle-pages',
+        title: '显示顶栏页面标签',
+        hint: '在窗口顶栏展示已打开的应用标签，关闭后仍可从页面列表切换。',
+        control: tabsSwitch
+      }),
+      row({
+        id: 'focus-mode',
+        title: '专注模式（只看主区）',
+        hint: '隐藏顶栏与侧栏，仅保留当前工作主区；随时按 Esc 或右上按钮退出。',
+        control: focusBtn
+      }),
+      row({
+        id: 'reset-layout',
+        title: '恢复默认布局',
+        hint: '还原侧栏停靠方向、拖动宽度、页面标签与阅读宽度设置。',
+        control: resetBtn
+      })
+    )
+
+    const layoutSection = section('工作区布局', card(...layoutRows))
+
+    contentEl.replaceChildren(
+      pageHeader('外观与布局', '管理主题色板、二十四节气山水画景与窗口面板排列。'),
+      themeSection,
+      landscapeSection,
+      layoutSection
+    )
+  }
+
+  function renderProviders({ focusProvider = null } = {}) {
+    const bridge = ctx.getModelsBridge()
+    if (!bridge) {
+      unmountHeavyTabs(null)
+      const box = node('div', null, 'spEmptyState')
+      const iconBox = node('div', null, 'spEmptyIcon')
+      iconBox.append(svgUse('models'))
+      const acts = node('div', null, 'spEmptyActions')
+      if (ctx.canOpenWorkbench()) {
+        acts.append(actionBtn('打开 Agent 工作台', () => {
+          close()
+          ctx.openWorkbench()
+        }, 'primary'))
+      }
+      acts.append(actionBtn('查看应用管理', () => selectTab('apps'), 'secondary'))
+      box.append(
+        iconBox,
+        node('h3', '打开 Agent 工作台后管理模型提供方'),
+        node('p', '模型提供方与智能路由随 Agent 工作台提供，凭据保存在本机安全存储中。先启动工作台即可在此统一添加和排序来源。'),
+        acts
+      )
+      contentEl.replaceChildren(
+        pageHeader('模型提供方', '管理模型来源、密钥连接与智能路由策略。'),
+        box
+      )
+      return
+    }
+    const key = bridge.leaseKey
+    if (providersHandle && providersLeaseKey === key) {
+      if (focusProvider) providersHandle.focusRoute(focusProvider)
+      return
+    }
+    unmountHeavyTabs(null)
+    contentEl.replaceChildren()
+    providersLeaseKey = key
+    providersHandle = mountCentre({
+      container: contentEl,
+      call: bridge.call,
+      explain: bridge.explain,
+      focus: focusProvider,
+      onChanged: () => ctx.onModelsChanged?.()
+    })
+  }
+
+  function renderUsage() {
+    const bridge = ctx.getUsageBridge()
+    if (!bridge) {
+      unmountHeavyTabs(null)
+      const box = node('div', null, 'spEmptyState')
+      const iconBox = node('div', null, 'spEmptyIcon')
+      iconBox.append(svgUse('usage'))
+      const acts = node('div', null, 'spEmptyActions')
+      if (ctx.canOpenWorkbench()) {
+        acts.append(actionBtn('打开 Agent 工作台', () => {
+          close()
+          ctx.openWorkbench()
+        }, 'primary'))
+      }
+      acts.append(actionBtn('查看应用管理', () => selectTab('apps'), 'secondary'))
+      box.append(
+        iconBox,
+        node('h3', '打开 Agent 工作台后查看用量与额度'),
+        node('p', '用量与额度由运行中的 Agent 工作台安全查询，并在首次打开后惰性巡检，不会在冷启动时发出网络请求。'),
+        acts
+      )
+      contentEl.replaceChildren(
+        pageHeader('用量与额度', '查看 13 家平台的配额窗口、重置倒计时与余额告警。'),
+        box
+      )
+      return
+    }
+    const key = bridge.leaseKey
+    if (usageHandle && usageLeaseKey === key) return
+    unmountHeavyTabs(null)
+    contentEl.replaceChildren()
+    usageLeaseKey = key
+    ctx.activateUsagePolling?.()
+    usageHandle = openUsage({
+      container: contentEl,
+      call: bridge.call,
+      openModels: () => selectTab('providers'),
+      onSummary: snap => {
+        ctx.onUsageSummary?.(snap)
+      }
+    })
+  }
+
+  function renderTerminal() {
+    const prefs = ctx.getPreferences()
+    const termApi = ctx.getTerminalBridge()
+    if (!terminalConfig && !terminalLoading && !terminalError) {
+      terminalLoading = true
+      termApi.readConfig().then(data => {
+        terminalConfig = data
+        terminalLoading = false
+        if (isOpen && activeTab === 'terminal') renderTerminal()
+      }).catch(() => {
+        terminalError = '暂时无法读取终端配置，请稍后重试。'
+        terminalLoading = false
+        if (isOpen && activeTab === 'terminal') renderTerminal()
+      })
+    }
+
+    // 1. Default Shell & Font Size
+    let shellControl
+    if (terminalLoading && !terminalConfig) {
+      shellControl = node('span', '正在读取…', 'spInfoValue muted')
+    } else if (terminalConfig?.shells?.length) {
+      const options = [
+        { value: '', label: '系统默认 (' + (terminalConfig.shells[0]?.name || 'shell') + ')' },
+        ...terminalConfig.shells.map(s => ({ value: s.path, label: s.name, hint: s.path }))
+      ]
+      shellControl = picker('默认 Shell', options, {
+        value: terminalConfig.shell || '',
+        width: '210px',
+        align: 'end',
+        onchange: async next => {
+          try {
+            const res = await termApi.setShell(next || null)
+            terminalConfig = { ...terminalConfig, shell: res.shell, shells: res.shells }
+            terminalError = ''
+          } catch {
+            terminalError = '未能保存默认 Shell，请重试。'
+          }
+          if (isOpen && activeTab === 'terminal') renderTerminal()
+        }
+      })
+      shellControl.id = 'terminalDefaultShell'
+    } else {
+      shellControl = node('span', '未检测到可用 Shell', 'spInfoValue muted')
+    }
+
+    const fontSizes = [12, 13, 14, 15, 16]
+    const fontControl = segmented('终端字号', fontSizes.map(n => ({
+      value: n,
+      label: String(n)
+    })), prefs.terminalFontSize || 13, next => {
+      ctx.setTerminalFontSize(next)
+      savePref({ terminalFontSize: next })
+    }, 'terminalFontSizeControl')
+
+    const previewWrap = node('div', null, 'spTermPreview')
+    const sample = node('div', '~/workspace $ git status --short\nM  web/settings.js', 'spTermSample')
+    sample.style.fontSize = (prefs.terminalFontSize || 13) + 'px'
+    previewWrap.append(sample)
+
+    const envCard = card(
+      row({
+        id: 'terminal-shell',
+        title: '默认 Shell',
+        hint: '新建项目终端标签时优先启动的 Shell，改动立即对新终端生效。',
+        control: shellControl,
+        wrap: true
+      }),
+      row({
+        id: 'terminal-font-size',
+        title: '终端字号（px）',
+        hint: '调整终端等宽字体大小，已打开的终端标签即时生效。',
+        control: fontControl,
+        wrap: true
+      }),
+      previewWrap
+    )
+    if (terminalError) {
+      const err = node('p', terminalError, 'spStatusNote bad')
+      err.setAttribute('role', 'alert')
+      envCard.append(err)
+    }
+
+    // 2. Inline Autocomplete (synced live with Host /api/terminal/sources & /api/terminal/model)
+    const assist = terminalConfig?.assist
+    const histSwitch = switcher('历史命令补全', assist ? !!assist.history : true, async next => {
+      try {
+        const updated = await termApi.setSources({ history: next })
+        if (terminalConfig) terminalConfig = { ...terminalConfig, assist: updated }
+      } catch {
+        terminalError = '未能更新自动补全设置。'
+      }
+      if (isOpen && activeTab === 'terminal') renderTerminal()
+    })
+    histSwitch.disabled = !assist
+
+    const compSwitch = switcher('命令与路径补全', assist ? !!assist.completion : true, async next => {
+      try {
+        const updated = await termApi.setSources({ completion: next })
+        if (terminalConfig) terminalConfig = { ...terminalConfig, assist: updated }
+      } catch {
+        terminalError = '未能更新自动补全设置。'
+      }
+      if (isOpen && activeTab === 'terminal') renderTerminal()
+    })
+    compSwitch.disabled = !assist
+
+    const modelOn = !!assist?.label
+    const modelBtn = modelOn
+      ? actionBtn('关闭模型补全', async () => {
+        try {
+          const updated = await termApi.disableModel()
+          if (terminalConfig) terminalConfig = { ...terminalConfig, assist: updated }
+        } catch {
+          terminalError = '未能关闭模型补全。'
+        }
+        if (isOpen && activeTab === 'terminal') renderTerminal()
+      }, 'secondary')
+      : actionBtn('开启…', async e => {
+        await termApi.configureModel(e.currentTarget)
+        try { terminalConfig = await termApi.readConfig() } catch {}
+        if (isOpen && activeTab === 'terminal') renderTerminal()
+      }, 'secondary')
+    modelBtn.disabled = !assist || (!modelOn && !ctx.homePage())
+
+    const modelHint = modelOn
+      ? `已开启（${assist.label}）· 发往 ${assist.destination}`
+      : '默认关闭。开启前须经宿主受信确认目的地；仅发送正在输入的当前行，不发送输出或历史。'
+
+    const assistSection = section('行内自动补全', card(
+      row({ id: 'terminal-history', title: '历史命令', hint: '根据以前运行过的命令给出灰字建议（→ 接受整条，' + (mac ? '⌥ + →' : 'Ctrl + →') + ' 接受一个词）。', control: histSwitch }),
+      row({ id: 'terminal-completion', title: '命令与路径', hint: '在后台补全本机命令、参数与文件名，不阻塞键入。', control: compSwitch }),
+      row({ id: 'terminal-model-assist', title: '模型智能补全', hint: modelHint, control: modelBtn, wrap: true })
+    ), { desc: '自动补全设置对所有项目终端标签生效，改动从下一个提示符起生效。' })
+
+    const refreshBtn = actionBtn('重新检测 Shell', () => {
+      terminalConfig = null
+      terminalError = ''
+      renderTerminal()
+    }, 'secondary', 'refresh')
+
+    contentEl.replaceChildren(
+      pageHeader('终端', '配置项目右侧栏终端的默认 Shell、显示字号与行内自动补全。', [refreshBtn]),
+      section('终端环境', envCard),
+      assistSection
+    )
+  }
+
+  function renderShortcuts() {
+    const prefs = ctx.getPreferences()
+    const sendMod = prefs.sendShortcut === 'mod-enter'
+    const keyRow = (label, keys, hint = '') => {
+      const kwrap = node('div', null, 'spKeys')
+      for (const k of keys) kwrap.append(node('kbd', k, 'spKbd'))
+      return row({ title: label, hint, control: kwrap, compact: !hint })
+    }
+
+    const globalSec = section('全局与设置', card(
+      keyRow('打开或关闭设置', [MOD, ',']),
+      keyRow('关闭设置、弹窗或浮层', ['Esc'])
+    ))
+
+    const sessionSec = section('会话与项目', card(
+      keyRow('新建会话', [MOD, ALT, 'N']),
+      keyRow('搜索会话', [MOD, ALT, 'K']),
+      keyRow('添加项目', [MOD, ALT, 'O']),
+      keyRow('重命名当前会话', [MOD, ALT, 'G']),
+      keyRow('分叉当前会话', [MOD, SHIFT, 'F']),
+      keyRow('归档当前会话', [MOD, ALT, 'A']),
+      keyRow('在工作台内查看快捷键', [MOD, '/'])
+    ))
+
+    const composerSec = section('消息输入', card(
+      keyRow('发送消息', sendMod ? [MOD, 'Enter'] : ['Enter'], '可在「通用 → 发送消息快捷键」中切换'),
+      keyRow('插入换行', sendMod ? ['Enter'] : [SHIFT, 'Enter']),
+      keyRow('停止当前任务', ['Esc', 'Esc']),
+      keyRow('调用技能与指令面板', ['/']),
+      keyRow('引用项目文件或同项目对话', ['@'])
+    ))
+
+    const termSec = section('终端与项目右侧栏', card(
+      keyRow('打开或切换项目终端', ['Ctrl', '`']),
+      keyRow('终端内查找', mac ? ['⌘', 'F'] : ['Ctrl', 'Shift', 'F']),
+      keyRow('跳到上一条 / 下一条命令块', ['Ctrl', 'Shift', '↑ / ↓']),
+      keyRow('接受整条补全建议', ['→']),
+      keyRow('按词接受补全建议', [mac ? 'Option' : 'Ctrl', '→'])
+    ))
+
+    const goGeneral = actionBtn('修改发送快捷键', () => selectTab('general'), 'secondary')
+    const box = node('div')
+    box.dataset.settingId = 'tab-shortcuts'
+    contentEl.replaceChildren(
+      pageHeader('快捷键', '工作台、会话导航与项目终端的键盘操作一览。', [goGeneral]),
+      globalSec,
+      sessionSec,
+      composerSec,
+      termSec
+    )
+  }
+
+  function renderApps() {
+    const snap = ctx.getSnapshot()
+    const apps = snap?.applications || []
+    const removed = apps.filter(a => a.installation.state === 'removed').length
+    if (!removed) appsFilter = 'installed'
+    const unavailable = ctx.isUnavailable()
+
+    const openMainBtn = actionBtn('在主界面查看', () => {
+      close()
+      ctx.openLibrary()
+    }, 'secondary', null, 'settingsOpenLibrary')
+
+    const headerActions = [openMainBtn]
+    if (ctx.canInstallBundled()) {
+      headerActions.push(actionBtn(snap?.home?.action === 'prepare' ? '打开工作台' : '随附应用', () => {
+        ctx.openBundled()
+      }, 'secondary', null, 'settingsBundledApp'))
+    }
+    if (snap?.view !== 'diagnostics') {
+      headerActions.push(actionBtn('添加应用', () => {
+        ctx.choosePackage()
+      }, 'primary', 'plus', 'settingsAddApp'))
+    }
+
+    const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用，与顶栏「应用管理」实时同步。', headerActions)
+
+    const blocks = [head]
+
+    if (!apps.length) {
+      const empty = node('div', null, 'spEmptyState')
+      const ic = node('div', null, 'spEmptyIcon')
+      ic.append(svgUse('apps'))
+      const acts = node('div', null, 'spEmptyActions')
+      if (snap?.view !== 'diagnostics') acts.append(actionBtn('添加应用', () => ctx.choosePackage(), 'primary', 'plus'))
+      if (ctx.canInstallBundled()) acts.append(actionBtn(snap?.home?.action === 'prepare' ? '打开工作台' : '随附应用', () => ctx.openBundled(), 'secondary'))
+      empty.append(
+        ic,
+        node('h3', snap?.home?.action === 'prepare' ? 'Agent 工作台随 Longe 提供' : '还没有安装应用'),
+        node('p', '选择本机 .longe 签名包，核对发布者与权限后即可安装运行。'),
+        acts
+      )
+      blocks.push(empty)
+      contentEl.replaceChildren(...blocks)
+      return
+    }
+
+    // Filter tabs (when removed apps exist) or clean section header + count badge
+    const needFilter = removed > 0 || apps.length >= 5
+    if (needFilter) {
+      const toolbar = node('div', null, 'spAppsToolbar')
+      const tabsBox = node('div', null, 'spAppsTabs')
+      const tabsDef = [['installed', '已安装', apps.length - removed], ['removed', '已卸载', removed]]
+      for (const [val, label, total] of tabsDef.filter(t => t[0] === 'installed' || t[2])) {
+        const b = node('button', `${label}  ${total}`)
+        b.type = 'button'
+        b.setAttribute('aria-pressed', String(val === appsFilter))
+        b.onclick = () => { appsFilter = val; renderApps() }
+        tabsBox.append(b)
+      }
+      toolbar.append(tabsBox)
+
+      if (apps.length >= 5) {
+        const find = searchBox('搜索应用', term => { appsSearch = term; renderApps() })
+        find.item.value = appsSearch
+        toolbar.append(find.box)
+      } else {
+        appsSearch = ''
+      }
+      blocks.push(toolbar)
+    } else {
+      appsSearch = ''
+    }
+
+    const filtered = apps.filter(app =>
+      (app.installation.state === 'removed') === (appsFilter === 'removed') &&
+      (!appsSearch || (app.id + ' ' + app.name).toLocaleLowerCase().includes(appsSearch))
+    )
+
+    let listBlock
+    if (!filtered.length) {
+      listBlock = card(row({ title: appsSearch ? '没有匹配的应用' : '当前分类下没有应用' }))
+    } else {
+      const rows = filtered.map(app => {
+        const st = app.installation
+        const rowEl = node('article', null, 'spAppRow')
+        const glyph = ctx.glyph(app)
+        const meta = node('div', null, 'spAppMeta')
+        const caption = st.state === 'removed'
+          ? (!st.data.readable ? '无法读取已保存的内容' : st.data.saved ? '已保存的内容仍在本机' : '尚无内容')
+          : [st.publisher, st.version].filter(Boolean).join(' · ')
+        meta.append(node('b', app.name), node('small', caption))
+
+        const waiting = ctx.isWaiting(app)
+        const active = ctx.isActiveEntry(app)
+        const statusText = waiting ? '待核对' : unavailable ? '待刷新' : app.problem ? '启动失败'
+          : active ? '运行中' : (APP_LABELS[st.state] || st.state)
+        const statusTone = unavailable ? '' : waiting ? 'warn' : active ? 'ok' : (st.diagnostic || app.problem ? 'bad' : '')
+        const pill = node('span', statusText, 'spPill ' + statusTone)
+
+        const actions = node('div', null, 'spAppActions')
+        if (st.state === 'removed' && st.data.readable && st.data.saved) {
+          actions.append(actionBtn('导出数据', () => ctx.exportApp(app), 'secondary'))
+        }
+        if (waiting) {
+          actions.append(ctx.pendingActionButton(app))
+        } else if (active) {
+          actions.append(actionBtn('打开', () => { close(); ctx.openApp(app) }, 'secondary'))
+        } else if (ctx.offeredAction(app, 'enable')) {
+          actions.append(actionBtn('启用', () => ctx.confirmAppAction(app, ctx.offeredAction(app, 'enable')), 'secondary'))
+        } else if (st.state === 'removed') {
+          actions.append(actionBtn('重装', () => ctx.choosePackage(app.key), 'secondary'))
+        } else {
+          actions.append(actionBtn('查看', () => ctx.showAppDetail(app), 'secondary'))
+        }
+
+        const more = node('button', null, 'icon')
+        more.type = 'button'
+        more.append(svgUse('more'))
+        more.setAttribute('aria-label', '管理' + app.name)
+        more.onclick = () => ctx.showAppDetail(app)
+        actions.append(more)
+
+        rowEl.append(glyph, meta, pill, actions)
+        return rowEl
+      })
+      listBlock = card(...rows)
+      listBlock.dataset.settingId = 'tab-apps'
+    }
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }))
+
+    contentEl.replaceChildren(...blocks)
+  }
+
+  function renderHelp() {
+    const prefs = ctx.getPreferences()
+    const openReaderBtn = actionBtn('打开帮助阅读器', e => {
+      window.dispatchEvent(new CustomEvent('longe:open-help', {
+        detail: { topic: 'cover', standalone: false, returnFocus: e.currentTarget }
+      }))
+    }, 'primary', 'help', 'openHelp')
+
+    const detachBtn = actionBtn('在新窗口打开', () => {
+      window.dispatchEvent(new CustomEvent('longe:detach-help', {
+        detail: { topic: 'cover', done() {} }
+      }))
+    }, 'secondary', 'detach', 'settingsDetachHelp')
+
+    const readerCard = card(
+      row({
+        id: 'help-reader',
+        title: 'Longe 内置帮助',
+        hint: '随本机离线提供，随时查阅操作步骤、权限模型与语义软件设计方法，不中断当前任务。',
+        control: [detachBtn, openReaderBtn],
+        wrap: true
+      })
+    )
+
+    const visibleTopics = HELP_TOPICS.filter(t => !t.tutorialOnly || prefs.showTutorial)
+    const chapterRows = visibleTopics.map(t => {
+      const btn = node('button', null, 'spRowAction')
+      btn.type = 'button'
+      const text = node('div', null, 'spRowText')
+      text.append(node('span', t.title, 'spRowTitle'), node('span', t.hint, 'spRowHint'))
+      btn.append(text, svgUse('chevron-right'))
+      btn.onclick = () => {
+        window.dispatchEvent(new CustomEvent('longe:open-help', {
+          detail: { topic: t.id, standalone: false, returnFocus: btn }
+        }))
+      }
+      return btn
+    })
+
+    contentEl.replaceChildren(
+      pageHeader('帮助', '离线查阅使用说明、排障指引与语义软件设计章节。'),
+      section('帮助阅读器', readerCard),
+      section('常用章节', card(...chapterRows))
+    )
+  }
+
+  function renderAbout() {
+    const snap = ctx.getSnapshot()
+    const unavailable = ctx.isUnavailable()
+    const r = snap?.runtime
+
+    if (!healthInfo && !healthLoading) {
+      healthLoading = true
+      fetch('/health/ready', { cache: 'no-store', credentials: 'omit' })
+        .then(res => res.ok ? res.json() : null)
+        .then(data => {
+          healthInfo = data
+          healthLoading = false
+          if (isOpen && activeTab === 'about') renderAbout()
+        })
+        .catch(() => { healthLoading = false })
+    }
+
+    const headBlock = node('div', null, 'spAboutHead')
+    headBlock.dataset.settingId = 'about-host'
+    const mark = svgUse('longe')
+    mark.setAttribute('viewBox', '0 0 24 24')
+    mark.setAttribute('class', 'drawing spAboutMark')
+    mark.setAttribute('shape-rendering', 'crispEdges')
+    const meta = node('div', null, 'spAboutMeta')
+    const revShort = healthInfo?.revision && healthInfo.revision !== 'unversioned'
+      ? healthInfo.revision.slice(0, 10) : '本地构建'
+    meta.append(
+      node('h3', 'Longe Host'),
+      node('p', `版本 ${healthInfo?.version || '1.0.0'} · 修订 ${revShort}`)
+    )
+    const connPill = node('span', unavailable ? '未连接' : r?.ready ? '已连接' : '未就绪',
+      'spPill ' + (unavailable ? 'bad' : r?.ready ? 'ok' : 'warn'))
+    headBlock.append(mark, meta, connPill)
+
+    const aboutCard = card(
+      headBlock,
+      row({
+        title: '运行环境',
+        kv: true,
+        control: node('span', healthInfo?.environment === 'development' ? '本机调试版（回环隔离）' : (healthInfo?.environment || '本机'), 'spInfoValue')
+      }),
+      row({
+        title: '实例标识',
+        kv: true,
+        control: node('span', healthInfo?.instance ? healthInfo.instance.slice(0, 12) : '—', 'spInfoValue mono')
+      })
+    )
+
+    // Live Runtime section (synced with #health)
+    const refreshBtn = actionBtn('刷新运行状态', () => {
+      ctx.refreshState().then(() => { if (isOpen && activeTab === 'about') renderAbout() })
+    }, 'secondary', 'refresh', 'settingsReloadRuntime')
+
+    const openHealthBtn = actionBtn('在主界面查看', () => {
+      close()
+      ctx.openRuntime()
+    }, 'secondary')
+
+    const runtimeRows = []
+    if (r) {
+      runtimeRows.push(
+        row({
+          id: 'about-runtime',
+          title: '宿主状态',
+          kv: true,
+          control: node('span', unavailable ? '上次记录（未连接）' : r.ready ? '运行中' : '未就绪', 'spInfoValue')
+        }),
+        row({
+          title: '运行中的应用',
+          kv: true,
+          control: node('span', `${r.applications.length} 个`, 'spInfoValue')
+        }),
+        row({
+          title: '插件实例',
+          kv: true,
+          control: node('span', `${r.active} 个活跃，${r.pending} 个等待，${r.failed} 个失败`, 'spInfoValue')
+        })
+      )
+      for (const entry of r.applications) {
+        const app = snap.applications.find(a => a.key === entry.key)
+        runtimeRows.push(row({
+          title: app?.name || '应用',
+          hint: '当前生效运行作用域',
+          control: node('span', '第 ' + entry.generation + ' 代', 'spPill ok')
+        }))
+      }
+    } else {
+      runtimeRows.push(row({ title: '正在读取宿主运行状态…' }))
+    }
+
+    const blocks = [
+      pageHeader('运行状态与关于', '查看 Longe Host 版本信息、实时运行作用域与宿主服务。', [openHealthBtn, refreshBtn]),
+      section('关于 Longe', aboutCard),
+      section('运行概览', card(...runtimeRows))
+    ]
+
+    if (r?.services?.length) {
+      const svcRows = r.services.map(name => {
+        const el = row({
+          title: HOST_SERVICES[name] || '其他服务',
+          kv: true,
+          control: node('span', '已注册', 'spInfoValue')
+        })
+        el.title = name
+        return el
+      })
+      blocks.push(section('宿主服务', card(...svcRows), { desc: '以下宿主服务随本机进程就绪并隔离提供。' }))
+    }
+
+    contentEl.replaceChildren(...blocks)
+  }
+
+  function renderActiveTab(opts = {}) {
+    if (!isOpen) return
+    const keepScroll = !opts.resetScroll
+    const prevTop = keepScroll ? mainEl.scrollTop : 0
+    const activeEl = document.activeElement
+    const focusKey = activeEl && contentEl.contains(activeEl)
+      ? (activeEl.id ? '#' + CSS.escape(activeEl.id)
+        : activeEl.dataset?.dock ? `[data-dock="${CSS.escape(activeEl.dataset.dock)}"]`
+        : null)
+      : null
+    const focusHostId = activeEl && contentEl.contains(activeEl)
+      ? activeEl.closest('[data-setting-id]')?.dataset.settingId || null
+      : null
+    switch (activeTab) {
+      case 'general': renderGeneral(); break
+      case 'appearance': renderAppearance(); break
+      case 'providers': renderProviders(opts); break
+      case 'usage': renderUsage(); break
+      case 'terminal': renderTerminal(); break
+      case 'shortcuts': renderShortcuts(); break
+      case 'apps': renderApps(); break
+      case 'help': renderHelp(); break
+      case 'about': renderAbout(); break
+    }
+    if (keepScroll && activeTab !== 'providers' && activeTab !== 'usage') {
+      mainEl.scrollTop = prevTop
+      if (focusKey) {
+        const scope = focusHostId ? contentEl.querySelector(`[data-setting-id="${CSS.escape(focusHostId)}"]`) || contentEl : contentEl
+        const target = scope.querySelector(focusKey)
+        if (target && !target.disabled) target.focus({ preventScroll: true })
+      }
+    }
+  }
+
+  // ---- Open / Close & Global Keyboard --------------------------------------------------------
+
+  function open(tab = 'general', { trigger = null, focusProvider = null, modelsSession = null } = {}) {
+    if (ctx.isEnded()) return
+    for (const menu of document.querySelectorAll(':popover-open')) {
+      try { menu.hidePopover() } catch {}
+    }
+    closePopup()
+    if (!isOpen) {
+      triggerEl = trigger || document.activeElement
+      isOpen = true
+      root.hidden = false
+      layoutEl.inert = true
+      ctx.onOpenChange?.(true, activeTab)
+    } else if (trigger) {
+      triggerEl = trigger
+    }
+    if (modelsSession) {
+      pendingModelsSession = modelsSession
+    }
+    mobileNavOpen = false
+    prefMessage = ''
+    prefMessageBad = false
+    if (ctx.getPreferences().revision < 0) ctx.reloadPreferences?.()
+    selectTab(tab, { focusProvider })
+    updateNavBadges()
+    if (tab !== 'providers' && tab !== 'usage') {
+      heading.focus({ preventScroll: true })
+    }
+    ctx.onOpenChange?.(true, activeTab)
+  }
+
+  function close(restoreFocus = true) {
+    if (!isOpen) return
+    isOpen = false
+    clearSearch()
+    closePopup()
+    unmountHeavyTabs(null)
+    root.hidden = true
+    layoutEl.inert = false
+    const session = pendingModelsSession
+    pendingModelsSession = null
+    if (session) session.resolve(true)
+    ctx.onOpenChange?.(false, activeTab)
+    if (restoreFocus) {
+      const target = triggerEl && document.contains(triggerEl) && triggerEl.getClientRects().length
+        ? triggerEl
+        : (document.getElementById('openSettings')?.getClientRects().length
+          ? document.getElementById('openSettings')
+          : document.getElementById('toggleNav'))
+      triggerEl = null
+      try { target?.focus({ preventScroll: true }) } catch {}
+    } else {
+      triggerEl = null
+    }
+  }
+
+  // Open embedded Model Providers from authority picker and resolve when closed/dismissed.
+  function openModelsAuthority({ focus = null, register }) {
+    return new Promise(resolve => {
+      let settled = false
+      const finish = value => {
+        if (settled) return
+        settled = true
+        register?.(null)
+        resolve(value)
+      }
+      register?.(() => {
+        if (pendingModelsSession?.resolve === finish) {
+          pendingModelsSession = null
+          if (isOpen && activeTab === 'providers') unmountHeavyTabs(null)
+          finish(false)
+          if (isOpen && activeTab === 'providers') renderProviders()
+        }
+      })
+      open('providers', { focusProvider: focus, modelsSession: { resolve: finish, focus } })
+    })
+  }
+
+  // Global keyboard handler: Cmd+, / Ctrl+, toggles settings; Esc closes settings when top layer is clear
+  document.addEventListener('keydown', e => {
+    if (layoutEl.classList.contains('detachedWindow')) return
+    const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+    if (mod && !e.altKey && !e.shiftKey && e.code === 'Comma' && !e.repeat && !e.isComposing) {
+      if (document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      if (isOpen) close()
+      else open('general')
+      return
+    }
+    if (!isOpen) return
+    if (e.key === 'Escape' && !e.defaultPrevented) {
+      if (document.querySelector('dialog[open], :popover-open, .uiPopup')) return
+      if (searchQuery) {
+        e.preventDefault()
+        clearSearch()
+        searchWidget.item.focus({ preventScroll: true })
+        return
+      }
+      e.preventDefault()
+      close()
+    }
+  })
+
+  // Close search dropdown when clicking outside search wrap
+  root.addEventListener('pointerdown', e => {
+    if (!searchResults.hidden && !searchWrap.contains(e.target)) {
+      searchResults.hidden = true
+      searchWidget.item.setAttribute('aria-expanded', 'false')
+    }
+  })
+
+  return {
+    open,
+    close,
+    openModelsAuthority,
+    get openState() { return isOpen },
+    get activeTab() { return activeTab },
+    setUsageSummary(summary) {
+      usageSummary = summary
+      updateNavBadges()
+    },
+    reloadUsage() {
+      usageHandle?.reload?.()
+    },
+    sync({ reason = '' } = {}) {
+      updateNavBadges()
+      if (!isOpen) return
+      if (activeTab === 'providers') {
+        const bridge = ctx.getModelsBridge()
+        if (!bridge || bridge.leaseKey !== providersLeaseKey) renderProviders()
+        return
+      }
+      if (activeTab === 'usage') {
+        const bridge = ctx.getUsageBridge()
+        if (!bridge || bridge.leaseKey !== usageLeaseKey) renderUsage()
+        return
+      }
+      if (reason === 'preferences' && ['general', 'appearance', 'terminal', 'shortcuts', 'help'].includes(activeTab)) {
+        renderActiveTab()
+      } else if (reason === 'layout' && activeTab === 'appearance') {
+        renderActiveTab()
+      } else if (reason === 'rail' && activeTab === 'general') {
+        renderActiveTab()
+      } else if (reason === 'state' && ['apps', 'about'].includes(activeTab)) {
+        renderActiveTab()
+      }
+    }
+  }
+}

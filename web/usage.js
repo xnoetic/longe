@@ -1,4 +1,4 @@
-// D-43 / D-44 / D-66 / R-33. Single-screen trusted Host "用量与额度" panel with fixed-size single-strip cards,
+// D-43 / D-44 / D-67 / D-68 / R-33. Single-screen trusted Host "用量与额度" panel with fixed-size single-strip cards,
 // trailing circular quota rings, click-to-open full quota detail popover, and left-rail status badge sync.
 // Communicates strictly through Host POST /api/usage with live workbench lease credentials.
 import {
@@ -201,7 +201,9 @@ function parseError(err) {
  * Opens the single-screen trusted Host Usage Centre modal.
  * Returns a controller handle { close, reload } so shell.js can dismiss on revocation or reload on provider edits.
  */
-export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
+export function openUsage({ call, openModels, trigger, onSummary, onClose, container = null }) {
+  // D-67 / D-68: Settings hosts the same single-screen panel inside its own page; it has no modal or close button.
+  const embedded = !!container
   let snapshot = null
   let loading = true
   let refreshingAll = false
@@ -228,7 +230,9 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   const freshIds = new Set()
   const freshTimers = new Map()
 
-  const dialog = node('dialog', null, 'usageCentre')
+  const dialog = embedded ? node('div', null, 'usageCentre embedded') : node('dialog', null, 'usageCentre')
+  // Menus opened from the panel stay inside it, so redraws know a menu is open and wait for it to close.
+  if (embedded) dialog.dataset.popupHost = ''
   dialog.setAttribute('aria-labelledby', 'usageCentreTitle')
 
   // Header: single-row instrument bar with live telemetry capsule
@@ -267,6 +271,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
 
   const closeBtn = iconButton('close', '关闭用量与额度', () => close(), 'ucCloseBtn')
   actions.append(filterBtn, refreshBtn, addBtn)
+  if (embedded) closeBtn.hidden = true
   header.append(titles, actions, closeBtn)
 
   // Inline problem / vault notices
@@ -291,13 +296,24 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
   })
 
   // Dismiss open detail popover when clicking outside it (except card trigger clicks, which toggle/switch cleanly).
-  dialog.addEventListener('pointerdown', e => {
+  const pointerScope = embedded ? document : dialog
+  const onOutsidePointer = e => {
     if (!detailEl || detailEl.contains(e.target)) return
     if (e.target.closest('.ucCardTrigger') || e.target.closest('.ucExhaustedLead')) return
     const r = dialog.getBoundingClientRect()
     const onBackdrop = e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
     if (!onBackdrop) closeDetail(false)
-  }, true)
+  }
+  pointerScope.addEventListener('pointerdown', onOutsidePointer, true)
+  // In Settings, Esc first folds the detail popover; Settings itself closes only on the next Esc.
+  if (embedded) {
+    dialog.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !e.defaultPrevented && detailId && !closePopup(true)) {
+        e.preventDefault()
+        closeDetail(true)
+      }
+    })
+  }
 
   const onViewportResize = () => { if (detailEl) positionDetail() }
   addEventListener('resize', onViewportResize)
@@ -634,7 +650,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       if (item.errorCode === 'auth') {
         const fix = action(acct.link ? '模型提供方' : '更新凭据', 'fix', () => {
           closeDetail(false)
-          if (acct.link && openModels) { close(); openModels() }
+          if (acct.link && openModels) { leaveForModels() }
           else openAccountSheet(acct)
         }, 'ucInlineBtn')
         fix.dataset.detailAct = 'fix'
@@ -681,10 +697,16 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     detailEl.append(foot)
   }
 
+  function leaveForModels() {
+    if (!embedded) close()
+    openModels()
+  }
+
   function close() {
     if (closed) return
     closed = true
     removeEventListener('resize', onViewportResize)
+    pointerScope.removeEventListener('pointerdown', onOutsidePointer, true)
     clearInterval(tickTimer)
     clearTimeout(flashTimer)
     clearTimeout(noteTimer)
@@ -693,23 +715,27 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     closeDetail(false)
     closePopup()
     for (const d of document.querySelectorAll('.uiDialog')) d.dispatchEvent(new Event('cancel', { cancelable: true }))
-    dialog.close()
+    if (!embedded) dialog.close()
     dialog.remove()
     onClose?.()
-    if (trigger && document.contains(trigger) && !trigger.hidden) {
+    if (!embedded && trigger && document.contains(trigger) && !trigger.hidden) {
       try { trigger.focus({ preventScroll: true }) } catch { /* ignore */ }
     }
   }
 
-  dialog.oncancel = e => {
-    e.preventDefault()
-    if (e.target === dialog && !closePopup(true) && !closeDetail(true)) close()
+  if (!embedded) {
+    dialog.oncancel = e => {
+      e.preventDefault()
+      if (e.target === dialog && !closePopup(true) && !closeDetail(true)) close()
+    }
+    backdropClose(dialog, () => {
+      if (!closeDetail(true)) close()
+    })
+    document.body.append(dialog)
+    dialog.showModal()
+  } else {
+    container.replaceChildren(dialog)
   }
-  backdropClose(dialog, () => {
-    if (!closeDetail(true)) close()
-  })
-  document.body.append(dialog)
-  dialog.showModal()
 
   function markFresh(id) {
     freshIds.add(id)
@@ -1078,7 +1104,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     } else if (acct.link.explicit) {
       rows.push(null, ['取消标记…', () => doUnlink(acct), { danger: true }])
     } else if (openModels) {
-      rows.push(null, ['打开模型提供方…', () => { close(); openModels() }])
+      rows.push(null, ['打开模型提供方…', () => { leaveForModels() }])
     }
     commandMenu(triggerBtn, rows, 'end')
   }
@@ -1324,7 +1350,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
       if (item.error && item.errorCode === 'auth') {
         stateRow.append(action(acct.link ? '模型提供方' : '更新凭据', 'fix', () => {
           closeDetail(false)
-          if (acct.link && openModels) { close(); openModels() }
+          if (acct.link && openModels) { leaveForModels() }
           else openAccountSheet(acct)
         }, 'ucInlineBtn ucAboveOverlay'))
       } else if (!acct.enabled) {
@@ -1348,7 +1374,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     const title = node('span', `未识别的模型路由 · ${unlinked.length}`, 'ucUnlinkedTitle')
     head.append(title)
     if (openModels) {
-      head.append(action('模型提供方', 'models', () => { close(); openModels() }, 'ucQuietLink'))
+      head.append(action('模型提供方', 'models', () => { leaveForModels() }, 'ucQuietLink'))
     }
     sec.append(head)
 
@@ -1389,7 +1415,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
     if (openModels) {
       const modelsBtn = node('button', '打开模型提供方', 'secondary')
       modelsBtn.type = 'button'
-      modelsBtn.onclick = () => { close(); openModels() }
+      modelsBtn.onclick = () => { leaveForModels() }
       acts.append(modelsBtn)
     }
     box.append(acts)
@@ -1612,7 +1638,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose }) {
           if (openModels) {
             const go = node('button', '管理模型提供方', 'secondary')
             go.type = 'button'
-            go.onclick = () => { closeSheet(); close(); openModels() }
+            go.onclick = () => { closeSheet(); leaveForModels() }
             info.append(go)
           }
           credHost.append(info)

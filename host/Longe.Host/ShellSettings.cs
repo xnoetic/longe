@@ -2,10 +2,30 @@ using Longe.Core;
 
 namespace Longe.Host;
 
-internal sealed record ShellPreferences(bool ShowTutorial,long Revision);
+internal sealed record ShellPreferences(
+    bool ShowTutorial,
+    long Revision,
+    string? ThemeMode=null,
+    bool ShowLandscape=true,
+    string ChatWidth="standard",
+    string SendShortcut="enter",
+    int TerminalFontSize=13,
+    bool ShowSolarTermName=true);
 
-// D-27. The loopback port changes at restart. Store the display choice in the owner's
+internal sealed record ShellPreferencesPatch(
+    long Revision,
+    bool? ShowTutorial=null,
+    string? ThemeMode=null,
+    bool? ShowLandscape=null,
+    string? ChatWidth=null,
+    string? SendShortcut=null,
+    int? TerminalFontSize=null,
+    bool? ShowSolarTermName=null);
+
+// D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
+// A missing ThemeMode means the user has not chosen one here yet: the window keeps its own
+// earlier choice instead of being reset to light.
 internal sealed class ShellSettings(string home)
 {
     private const string Name="shell-preferences-v1.json";
@@ -17,8 +37,8 @@ internal sealed class ShellSettings(string home)
         {
             var info=new FileInfo(Path.Combine(home,Name));
             if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName)) return new(false,0);
-            var value=DevelopmentProfile.Load<ShellPreferences>(home,Name,1024);
-            if (value.Revision is <1 or >=9007199254740991L) throw new HostError("READ_ONLY");
+            var value=DevelopmentProfile.Load<ShellPreferences>(home,Name,4096);
+            if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
             return value;
         }
     }
@@ -29,12 +49,47 @@ internal sealed class ShellSettings(string home)
         {
             var current=Read();
             if (input.Revision!=current.Revision) throw new HostError("STALE");
-            if (input.ShowTutorial==current.ShowTutorial) return current;
+            if (!Valid(input)) throw new HostError("BAD_INPUT");
+            if (Same(input,current)) return current;
             var next=input with {Revision=current.Revision+1};
             DevelopmentProfile.Store(home,Name,next);
             return next;
         }
     }
+
+    internal ShellPreferences Apply(ShellPreferencesPatch patch)
+    {
+        lock (gate)
+        {
+            var current=Read();
+            if (patch.Revision!=current.Revision) throw new HostError("STALE");
+            var merged=new ShellPreferences(
+                patch.ShowTutorial ?? current.ShowTutorial,
+                patch.Revision,
+                patch.ThemeMode ?? current.ThemeMode,
+                patch.ShowLandscape ?? current.ShowLandscape,
+                patch.ChatWidth ?? current.ChatWidth,
+                patch.SendShortcut ?? current.SendShortcut,
+                patch.TerminalFontSize ?? current.TerminalFontSize,
+                patch.ShowSolarTermName ?? current.ShowSolarTermName);
+            if (!Valid(merged)) throw new HostError("BAD_INPUT");
+            if (Same(merged,current)) return current;
+            var next=merged with {Revision=current.Revision+1};
+            DevelopmentProfile.Store(home,Name,next);
+            return next;
+        }
+    }
+
+    private static bool Same(ShellPreferences a,ShellPreferences b) =>
+        a.ShowTutorial==b.ShowTutorial && a.ThemeMode==b.ThemeMode && a.ShowLandscape==b.ShowLandscape &&
+        a.ChatWidth==b.ChatWidth && a.SendShortcut==b.SendShortcut && a.TerminalFontSize==b.TerminalFontSize &&
+        a.ShowSolarTermName==b.ShowSolarTermName;
+
+    private static bool Valid(ShellPreferences value) =>
+        value.ThemeMode is null or "light" or "dark" or "system" &&
+        value.ChatWidth is "standard" or "wide" &&
+        value.SendShortcut is "enter" or "mod-enter" &&
+        value.TerminalFontSize is >=12 and <=16;
 }
 
 internal sealed record RailView(string Grouping,string Sorting,string Archive,

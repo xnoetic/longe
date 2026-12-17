@@ -11,7 +11,16 @@
 @media (max-width:560px) {
   .modelCentre { width:calc(100vw - 24px);height:calc(100dvh - 48px);border-radius:14px }
 }
-.modelCentre[open] { display:flex;flex-direction:column;container:centre / inline-size }
+.modelCentre[open],.modelCentre.embedded { display:flex;flex-direction:column;container:centre / inline-size }
+.modelCentre.embedded {
+  width:100%;height:100%;min-height:0;margin:0;border:0;border-radius:0;
+  background:transparent;box-shadow:none;overflow:visible
+}
+.modelCentre.embedded>header { padding:0 0 16px }
+.modelCentre.embedded>header h2 { font-size:var(--text-xl) }
+.modelCentre.embedded>header p { font-size:var(--text-sm);margin-top:4px;color:var(--muted) }
+.modelCentre.embedded>.mcProblem { margin:0 0 12px;flex:none }
+.modelCentre.embedded>.mcCard { margin:0;box-shadow:var(--shadow-lift) }
 .modelCentre::backdrop { background:var(--scrim) }
 .modelCentre>header { display:flex;align-items:flex-start;gap:16px;padding:20px 18px 16px 24px;flex:none }
 .modelCentre>header>div { flex:1;min-width:0 }
@@ -44,10 +53,13 @@ button.mcSource[aria-current=true],button.mcSource[aria-current=true]:hover {
   background:var(--card,var(--paper));box-shadow:var(--shadow-chip);font-weight:var(--weight-semibold)
 }
 #layout.dark ~ .modelCentre button.mcSource[aria-current=true],
-#layout.dark ~ .modelCentre button.mcSource[aria-current=true]:hover {
+#layout.dark ~ .modelCentre button.mcSource[aria-current=true]:hover,
+#layout.dark ~ #settingsPage .modelCentre button.mcSource[aria-current=true],
+#layout.dark ~ #settingsPage .modelCentre button.mcSource[aria-current=true]:hover {
   background:var(--active);box-shadow:var(--shadow-chip)
 }
-#layout.dark ~ .modelCentre button.mcSource:not([aria-current=true]):hover { background:var(--soft) }
+#layout.dark ~ .modelCentre button.mcSource:not([aria-current=true]):hover,
+#layout.dark ~ #settingsPage .modelCentre button.mcSource:not([aria-current=true]):hover { background:var(--soft) }
 .mcSourceRow { position:relative;margin-bottom:2px }
 .mcSourceRow.dragging,.mcCandidate.dragging { opacity:.7;background:var(--soft);border-radius:var(--r,8px);box-shadow:var(--shadow-lift) }
 .mcGrip { display:grid;place-items:center;color:var(--muted);cursor:grab;touch-action:none;flex:none }
