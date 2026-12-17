@@ -47,12 +47,23 @@ button.uiSwitch:not(:disabled):hover { background:var(--active);box-shadow:inset
 .uiSwitch[aria-checked=true] { background:var(--green);box-shadow:inset 0 0 0 1px transparent }
 button.uiSwitch[aria-checked=true]:not(:disabled):hover { background:var(--green-hover,var(--green));box-shadow:inset 0 0 0 1px transparent }
 .uiSwitch[aria-checked=true]>span { translate:16px 0;box-shadow:0 1px 2px rgb(0 0 0 / 22%) }
+#layout.dark .uiSwitch,#layout.dark ~ :is(#settingsPage,.modelCentre,.usageCentre,.modelPicker,.uiDialog,.ownerSheet) .uiSwitch {
+  background:#141a20;box-shadow:inset 0 0 0 1px var(--control)
+}
 #layout.dark .uiSwitch>span,#layout.dark ~ :is(#settingsPage,.modelCentre,.usageCentre,.modelPicker,.uiDialog,.ownerSheet) .uiSwitch>span {
-  background:var(--muted);box-shadow:0 1px 2px rgb(0 0 0 / 35%)
+  background:#8c969e;box-shadow:0 1px 2px rgb(0 0 0 / 38%)
+}
+#layout.dark .uiSwitch[aria-checked=true],
+#layout.dark ~ :is(#settingsPage,.modelCentre,.usageCentre,.modelPicker,.uiDialog,.ownerSheet) .uiSwitch[aria-checked=true] {
+  background:#227e4e;box-shadow:inset 0 0 0 1px transparent
+}
+#layout.dark button.uiSwitch[aria-checked=true]:not(:disabled):hover,
+#layout.dark ~ :is(#settingsPage,.modelCentre,.usageCentre,.modelPicker,.uiDialog,.ownerSheet) button.uiSwitch[aria-checked=true]:not(:disabled):hover {
+  background:#2b945d
 }
 #layout.dark .uiSwitch[aria-checked=true]>span,
 #layout.dark ~ :is(#settingsPage,.modelCentre,.usageCentre,.modelPicker,.uiDialog,.ownerSheet) .uiSwitch[aria-checked=true]>span {
-  background:var(--paper)
+  background:#f4f7f5;box-shadow:0 1px 3px rgb(0 0 0 / 36%)
 }
 .uiSwitch:focus-visible { outline-offset:2px }
 
