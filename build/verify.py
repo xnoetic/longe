@@ -296,9 +296,9 @@ def browser():
                  "agent-usage-empty"):
         output(name + ".png")
     if sys.platform == "darwin":
-        for name in ("agent-usage-rail","agent-usage-overview","agent-usage-dark","agent-usage-alerts",
-                     "agent-usage-accounts","agent-usage-edit","agent-usage-edit-702","agent-usage-702",
-                     "agent-usage-390"):
+        for name in ("agent-usage-rail","agent-usage-overview","agent-usage-hover","agent-usage-detail","agent-usage-scroll","agent-usage-dark",
+                     "agent-usage-menu","agent-usage-routes","agent-usage-edit","agent-usage-edit-702",
+                     "agent-usage-702","agent-usage-390"):
             output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
     evidence["helpDetail"] = help_detail

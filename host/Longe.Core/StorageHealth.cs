@@ -22,7 +22,7 @@ public sealed record StorageHealthSnapshot(StorageStatus Status, long? FreeBytes
     DateTimeOffset? CheckedAt, string Reason, string? FailureDomain, bool AdmissionPaused, bool AutomaticPaused,
     long SnapshotRevision, long OperationGeneration, string? DiagnosticCode);
 
-/// <summary>R-26 to R-28, D-75. Pure decisions, replayed against formal/Formal/Storage.lean.</summary>
+/// <summary>R-26 to R-28, D-76. Pure decisions, replayed against formal/Formal/Storage.lean.</summary>
 public static class StorageDecisions
 {
     public const long PauseLine = 64_000_000;
