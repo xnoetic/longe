@@ -28,7 +28,7 @@
 | `gate/` | 门禁脚本、检查用的 Python、`native_decide` 白名单 |
 | `dotnet/Formal.Vectors/` | 向量加载器，回放测试用它读向量 |
 | `dotnet/Formal.Replay.Tests/` | 回放测试和加载器的契约测试 |
-| `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9 的决策模型、十二条性质与向量生成器 |
+| `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9 的决策模型与向量生成器，含 R-22 的重装同一版本：只在启用中、由用户发起，生效后仍为启用 |
 | `Formal/Harness.lean`、`Formal/HarnessVectors.lean` | 工作台 R-3、R-12 的 Longe Agent 驱动模型：尝试收尾、日志检查和修复前写法的反例 |
 | `Formal/Views.lean`、`Formal/ViewsVectors.lean` | 宿主 S-10 与工作台 R-15 的独立窗口视图模型：待连接/已显示/已关闭/已撤权四态、不复活、跨应用隔离、任务计数不变与仅由执行者推进 |
 | `Formal/Liupei.lean`、`Formal/LiupeiVectors.lean` | 工作台 D-38 与 R-28 至 R-32 的六辔 Agent 编排模型：内核准入拒绝、事实/假设隔离、五类立法闭集、双路平局与 D 组顺序、至多一次换框、五项退路核验、循名验实与受控起草门禁 |
