@@ -209,7 +209,20 @@ def formal():
     liupei_replays = [r.attrib["testName"] for r in cases if "LiupeiFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(liupei_cases) != 460 or len(liupei_replays) != len(liupei_cases) or len(set(liupei_replays)) != len(liupei_cases):
         raise ValueError("Incomplete or duplicate liupei replay")
-    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)), "hostVectors":count,
+    m4 = {}
+    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 520),
+                                ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
+                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154)):
+        raw = (ROOT / "formal/vectors" / file).read_bytes()
+        rows = json.loads(raw)["vectors"]
+        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
+            raise ValueError(f"Incomplete or duplicate replay of {file}")
+        m4[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest(),
+                    "rejections": sum(isinstance(v["expected"], str) and v["expected"].split(":")[0].isupper()
+                                      and v["expected"] != "OK" for v in rows)}
+    m4_total = sum(x["vectors"] for x in m4.values())
+    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases) + m4_total + 3), "hostVectors":count,
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
             "workbenchDenials":sum(v["expected"] == "denied" for v in inputs),
@@ -219,7 +232,7 @@ def formal():
             "harnessProtocolVectors":len(protocol_inputs),
             "harnessProtocolSha256":sha256(protocol).hexdigest(),
             "harnessProtocolDenials":sum(v["expected"] in ("deny", "denied") for v in protocol_inputs),
-            "liupeiVectors":len(liupei_cases), "liupeiSha256":sha256(liupei).hexdigest()}
+            "liupeiVectors":len(liupei_cases), "liupeiSha256":sha256(liupei).hexdigest(), "m4":m4}
 
 
 def python_suite(path, name):

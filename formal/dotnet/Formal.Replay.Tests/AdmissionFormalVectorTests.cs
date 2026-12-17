@@ -1,0 +1,93 @@
+using System.Text.Json;
+using Formal.Vectors;
+using Longe.Core;
+using Xunit;
+
+namespace Formal.Replay.Tests;
+
+/// <summary>Host R-11..R-15, R-22, R-24. Replay Formal.Admission on the shipped Longe.Core.Admission.</summary>
+public sealed class AdmissionFormalVectorTests
+{
+    private const string FileName = "admission-vectors.json";
+
+    public static IEnumerable<object[]> Cases() =>
+        FormalVectors.All(FileName).Select(v => new object[] { v.Op, v.Name });
+
+    private static string[] Strings(FormalVector v, string key) =>
+        v.Get(key).EnumerateArray().Select(e => e.GetString()!).ToArray();
+
+    private static Contract ParseContract(string text)
+    {
+        var parts = text.Split('/');
+        return new Contract(Version3.Parse(parts[0]) ?? throw new InvalidDataException(text), int.Parse(parts[1]));
+    }
+
+    private static Declaration Kind(string name) =>
+        Admission.Order.Single(d => Admission.Name(d) == name);
+
+    private static Signer SignerOf(string name) => name switch
+    {
+        "bundled" => Signer.Bundled,
+        "local" => Signer.Local,
+        "unknown" => Signer.Unknown,
+        _ => throw new InvalidDataException(name)
+    };
+
+    private static HostFacts Host(FormalVector v) =>
+        new(v.GetBoolean("mode"), Strings(v, "registered"), Strings(v, "contracts").Select(ParseContract).ToArray());
+
+    private static PackageFacts Facts(FormalVector v, bool withSigner = true) =>
+        new(withSigner && v.GetBoolean("envelope"), withSigner ? SignerOf(v.GetString("signer")) : Signer.Unknown,
+            Strings(v, "declarations").Select(Kind).ToArray(), v.GetBoolean("outdated"), v.GetBoolean("fields"),
+            v.GetString("contract"), Strings(v, "capabilities"), Strings(v, "experimental"));
+
+    private static string Text(AdmissionVerdict verdict) =>
+        verdict.Accepted is { } c ? "accept:" + c.Version :
+        verdict.Code == "UNSUPPORTED_DECLARATION" ? verdict.Code + ":" + string.Join(",", verdict.Detail) : verdict.Code;
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void MatchesLean(string op, string name)
+    {
+        var v = FormalVectors.Load(FileName, op).Single(v => v.Name == name);
+        string Expected() => v.GetString("expected");
+        switch (op)
+        {
+            case "range":
+                var range = v.GetString("kind") == "contract" ?
+                    VersionRange.ParseContract(v.GetString("text")) : VersionRange.ParseDependency(v.GetString("text"));
+                Assert.Equal(Expected(), range?.ToString() ?? "invalid");
+                break;
+            case "select":
+                var parsed = VersionRange.ParseContract(v.GetString("text"));
+                var contracts = Strings(v, "contracts").Select(ParseContract).ToArray();
+                Assert.Equal(Expected(), parsed is { } r ? Admission.Select(contracts, r)?.Version.ToString() ?? "none" : "invalid");
+                break;
+            case "caps":
+                Assert.Equal(v.Get("expected").GetBoolean(),
+                    Admission.Allowed(Version3.Parse(v.GetString("version"))!.Value, Strings(v, "capabilities")));
+                break;
+            case "inspect":
+                Assert.Equal(Expected(), Text(Admission.Inspect(Host(v), Facts(v))));
+                break;
+            case "update":
+                var updated = Admission.Update(Host(v), ParseContract(v.GetString("current")), Facts(v));
+                Assert.Equal(Expected(), updated.Accepted is { } u ? "accept:" + u.Version : updated.Code);
+                break;
+            case "pack":
+                var (signed, rejected) = Admission.Pack(Host(v), v.GetString("who") == "owner", Facts(v, withSigner: false));
+                Assert.Equal(Expected(), signed is { } s ? "signed:" + s.Version :
+                    rejected is { } x ? "rejected:" + Text(x) : "refused");
+                break;
+            default:
+                throw new InvalidDataException("Case has no implementation replay: " + op);
+        }
+    }
+
+    [Fact]
+    public void EveryOpIsReplayed()
+    {
+        var ops = FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray();
+        Assert.Equal(new[] { "range", "select", "caps", "inspect", "update", "pack" }, ops);
+    }
+}
