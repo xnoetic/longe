@@ -1,0 +1,20 @@
+{
+  "packageId": "dev.longe.plugin.novel-export",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-novel-export.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "catalog": [
+    {
+      "autoMount": false,
+      "name": "dev.longe.plugin.novel-export.export",
+      "type": "LongePlugins.NovelExport.NovelExportEntry",
+      "configType": "Longe.Novel.Export.Local.NovelExportOptions",
+      "description": "完本验收快照与成书导出（#1054/#1051）：冻结快照、审定门、工作稿降级、TXT/Markdown 原子发布与可验证下载"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <CopyProjectReferencesToOutputDirectory>false</CopyProjectReferencesToOutputDirectory>
+    <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Novel.Export.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 契约、provider 与框架全部由宿主共享（Default ALC）：包产物只含本包 DLL + manifest + icon，
+         与 Production.Local/Review.Local 同口径。 -->
+    <ProjectReference Include="..\..\src\Cordis\Cordis.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Core.Contracts\Longe.Core.Contracts.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Novel.Core\Longe.Novel.Core.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Novel.Export\Longe.Novel.Export.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.LocalStorage\Longe.LocalStorage.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="..\..\src\Longe.Novel.Export.Local\Longe.Novel.Export.Local.csproj"
+                      Private="false" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="longe-plugin.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="icon.svg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

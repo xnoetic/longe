@@ -1,0 +1,26 @@
+{
+  "packageId": "dev.longe.plugin.novel-production",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-novel-production.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "requires": [
+    {
+      "packageId": "dev.longe.plugin.novel-core",
+      "versionRange": "^0.1.0"
+    }
+  ],
+  "catalog": [
+    {
+      "autoMount": false,
+      "name": "dev.longe.plugin.novel-production.production",
+      "type": "LongePlugins.NovelProduction.NovelProductionEntry",
+      "configType": "Longe.Novel.Production.Local.NovelProductionOptions",
+      "description": "开书规划、创作契约、非正史大纲分支与有界可恢复章节批次（#1048/#1049）：候选/选向/契约经 core 事务持久，批次执行走 durable task（先持久 in-flight 意图、再调用模型、memo 后推进；写入以 batch-state CAS 作 fence）"
+    }
+  ]
+}

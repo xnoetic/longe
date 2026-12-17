@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="AI 小说工作室 · 生产" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="开书规划、创作契约、大纲分支与有界可恢复章节批次的本地 provider（durable task 执行、LLM 适配）。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="编排与自动化" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 阅读边界推导（DeriveSceneNodeId）与章节定位（ChapterPositioning）由单测直接钉住（#1126）。 -->
+    <InternalsVisibleTo Include="Longe.Novel.Production.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Longe.Novel.Production\Longe.Novel.Production.csproj" />
+    <ProjectReference Include="..\Longe.Novel.Review\Longe.Novel.Review.csproj" />
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\Longe.DurableTasks\Longe.DurableTasks.csproj" />
+    <ProjectReference Include="..\Longe.Llm\Longe.Llm.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,177 @@
+[
+  {
+    "documentId": "chapter-0001",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "父亲夹克颜色前后不一致：前文明确是洗得发白的蓝夹克，结尾背影却写成红色夹克袖口。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "他穿那件洗得发白的蓝夹克，右肩比左肩低一点。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "林致远看着那道背影往下沉，一层一层下去了，红色的夹克袖口先消失。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "动作顺序和物件状态倒错：林致远已经把表拿在手里并用开表器打开后盖，后文又写父亲“递表过来”，还写父亲把表戴上手腕试，把已经完成的交接和拆盖写成第一次发生。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "后盖紧，他用开表器卡住齿口，手腕一转，盖子弹开，露出机芯。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "递表过来的时候，父亲的手抖了一下——不重，就一下，表壳磕在柜台的软垫边上。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "林致远没抬头。他看见父亲把表戴在右手腕上试了一次又摘下来。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "视角矛盾：前句写林致远“没抬头”，后句却写他“看见”父亲把表戴在右手腕上又摘下。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "林致远没抬头。他看见父亲把表戴在右手腕上试了一次又摘下来。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "verifiable-conflict",
+    "severity": "major",
+    "explanation": "手机朝向矛盾：前文已把手机屏幕朝下扣在柜台角上，后文却写屏幕还亮着、通知“在上面”，且他没有翻过来。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "他挂了电话，把手机屏幕朝下扣在柜台角上。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "手机屏幕还亮着，那条通知在上面。他没有翻过来。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "needs-confirmation",
+    "severity": "minor",
+    "explanation": "蓝色工装线的位置/动作连续性需确认：前文已把它捏起、看过后“放在一边”，后文又写它仍在垫子上并再次被捏起。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "他捏起来，对着灯看了一眼，放在一边。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "垫子上那根工装线还在。他捏起来，绕在食指上两圈，绕得很松"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "needs-confirmation",
+    "severity": "minor",
+    "explanation": "“那条通知”在本章前文没有明确对应对象：前文只写手机震动、看到街道的号并接电话，未出现“通知”这一对象；需确认它指来电、未读消息还是别的提示。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "手机在柜台角上震了两下，又震了两下。林致远看了一眼，是街道的号。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "手机屏幕还亮着，那条通知在上面。他没有翻过来。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "style-suggestion",
+    "severity": "minor",
+    "explanation": "问题：父亲回答逐字重复问句，形成回声；改写方向：换成不同说法或用一个动作回应，保留一处即可。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "“停了几年了？”"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "“停了几年了。”父亲说。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "style-suggestion",
+    "severity": "minor",
+    "explanation": "问题：段落收束反复用镊子轻响/轻响收尾，形成同一套路；改写方向：保留一处声音，其余用人物判断、动作结果或物件状态收束。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "镊子落在盘底，响了一声，很轻。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "镊子尖点了一下清洗盘边缘，轻轻一声。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "style-suggestion",
+    "severity": "minor",
+    "explanation": "问题：同一“凳子腿刮地”的声响在短距离内重复；改写方向：后一次改为别的动作细节（如扶膝、顿一下），避免同一音效复写。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "他伸手把塑料凳拉近，坐下，凳子腿在地砖上刮了一下。"
+      },
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "“表先放这儿。”他站起来，凳子腿又刮了一下地。"
+      }
+    ]
+  },
+  {
+    "documentId": "chapter-0001",
+    "kind": "style-suggestion",
+    "severity": "minor",
+    "explanation": "问题：刚写完“取件日期：留空”，紧接着又写“把取件日期那一栏空着”，同一信息重复；改写方向：保留一处，另一处改为笔尖停顿或视线停留。",
+    "evidence": [
+      {
+        "documentId": "chapter-0001",
+        "blockId": "body",
+        "quote": "取件日期：留空。笔停了一下。他把取件日期那一栏空着。"
+      }
+    ]
+  }
+]

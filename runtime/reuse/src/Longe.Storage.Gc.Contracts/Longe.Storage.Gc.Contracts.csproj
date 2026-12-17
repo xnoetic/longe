@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="对象回收契约" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="引用发布租约与 GC barrier 的无依赖契约，供 spill/attachment provider 与回收插件共用。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="系统" />
+  </ItemGroup>
+
+</Project>

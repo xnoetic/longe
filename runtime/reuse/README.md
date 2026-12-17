@@ -14,8 +14,9 @@
 | M5 进程桥与外部执行者（`agents`） | Longe.Http(.Host)、Longe.Subprocess(.Local)、Longe.Sandbox、Longe.Fs、Longe.Shell、Longe.ExternalAgents；Codex、Claude Code、ACP 三个执行者插件；测试用的假执行者 | Subprocess.Local 58、Http 28、ExternalAgents 4、执行者适配 65；真实 Codex、Claude 模型调用 3 条按设计跳过 | CLI 通用适配、执行者注册表和审批桥（绑定旧 Agent 会话与审批服务）；Longe.Acp 与 Longe 作为 ACP 服务端的端到端测试（依赖旧 Agent 循环）；Http 的全仓构造点清单测试（扫描旧仓目录） |
 | M6 命理的计算、历法与私密档案（`metaphysics`） | Longe.Metaphysics.Contracts；历法、私密档案，以及八字排盘、八字分析和紫微排盘的确定性服务；Longe.Core.Session（档案测试用的会话） | 契约 5、历法 13、计算与档案 12，均无跳过 | 给旧 Agent 用的四个工具插件和 Longe.Core.Tools（要访问 Cordis 的内部成员，M1 已收窄）；模型解释适配器（旧模型客户端 Longe.Llm）；命理 Web 路由与远征面板 |
 | M6 会议的事件词汇与投影折叠（`meeting`） | Longe.Meeting.Contracts（议程、投票、决议、纪要的事件与投影模型）；longe-plugin-meeting 的投影折叠和状态插件；Longe.Session.Projection（折叠用的投影契约） | 折叠 13，无跳过 | 会议主持的七个工具（挂在 Core.Tools 上）及其测试；会议 Web 客户端 |
+| M6 写作的作品库、上下文、生产、审校与导出（`novel`） | Longe.Novel.Core、Context、Production(.Local)、Review(.Local)、Export(.Local)；novel-core、novel-context、novel-production、novel-review、novel-export 五个插件；编译依赖 Longe.Llm、Longe.Attachment、Longe.Credentials（只含接口）、Longe.Storage.Gc.Contracts | 核心 83、上下文 69、生产 348、审校 128、导出 50，均无跳过 | Longe.Novel.Tools（挂在 Core.Tools 上，并依赖媒体生成）；视觉参考 Novel.Media；写作与小说的 Web 客户端和经典文档入口 |
 
-Longe.Core.Contracts 是旧 Agent 的契约词汇，原样整包迁入，只作为上面这些模块的编译依赖，新工作台不引用它。执行者插件里的会话描述、审批桥仍然说旧契约，接到新工作台的执行者接口要另做。
+Longe.Llm 是旧的模型客户端抽象，写作的生成模型和传记提取器通过它调用模型；新工作台的模型接入另有实现，接线时要换成新的提供方。Longe.Core.Contracts 是旧 Agent 的契约词汇，原样整包迁入，只作为上面这些模块的编译依赖，新工作台不引用它。执行者插件里的会话描述、审批桥仍然说旧契约，接到新工作台的执行者接口要另做。
 
 Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets)把旧工程里指向它们的相对引用改指 `runtime/cordis`，工程文件保持原样。
 
@@ -31,6 +32,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | 八字排盘、八字分析、紫微排盘三个插件的工程文件与 `longe-plugin.json` | 去掉 Core.Tools、Longe.Llm 和工具基类，目录只留计算服务 |
 | `tests/Longe.Metaphysics.Tests` | 删去走旧 Agent 工具注册表的一条测试；档案作用域、容量与到期、会话结束清理保留原样 |
 | `extensions/longe-plugin-meeting` 的工程文件与 `longe-plugin.json`、`tests/Longe.Meeting.Tests` 的工程文件 | 去掉会议工具及其依赖，只留状态与折叠 |
+| `NovelCorePlugin.cs`、`NovelExportPlugin.cs` 及六个写作工程文件 | 去掉旧 Boot。作品和导出的根目录只取显式配置，缺省按原文档的环境变量回退，接入新宿主时由宿主传入 |
 | `tests/Longe.DurableTasks.Tests/DurableTasksTests.cs` | 旧测试有竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 再断言，终态化或一直停在 Running 照样失败 |
 | `tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj`（新增） | 旧仓的持久任务测试放在 `Longe.PluginExtensions.Tests` 里，单独成工程，只引用本批工程 |
 

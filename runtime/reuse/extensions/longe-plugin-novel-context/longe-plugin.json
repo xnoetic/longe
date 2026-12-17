@@ -1,0 +1,26 @@
+{
+  "packageId": "dev.longe.plugin.novel-context",
+  "version": "0.1.0",
+  "kind": "assembly",
+  "icon": "icon.svg",
+  "entry": "longe-plugin-novel-context.dll",
+  "abi": {
+    "cordis": "^0.1.0",
+    "longe": "^0.1.0"
+  },
+  "requires": [
+    {
+      "packageId": "dev.longe.plugin.novel-core",
+      "versionRange": "^0.1.0"
+    }
+  ],
+  "catalog": [
+    {
+      "autoMount": false,
+      "name": "dev.longe.plugin.novel-context.context",
+      "type": "LongePlugins.NovelContext.NovelContextPlugin",
+      "configType": "LongePlugins.NovelContext.NovelContextOptions",
+      "description": "小说上下文编译（#1047）：提供 INovelContextService（固定快照/readset/三轴/预算）与 IBiographyProjectionService（durable 投影、可配置真实模型提取器、只经 core 发布）"
+    }
+  ]
+}
