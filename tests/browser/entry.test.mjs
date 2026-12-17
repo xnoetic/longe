@@ -171,8 +171,8 @@ async function install(page,path,name,first=false) {
   await text(page,'#note','「'+name+'」已安装')
   await row(page,name).getByText('运行中').waitFor()
 }
-async function openNote(page) {
-  await row(page,'随记').getByRole('button',{name:'打开'}).click()
+async function openNote(page,name = '随记') {
+  await row(page,name).getByRole('button',{name:'打开'}).click()
   const app = frame(page)
   await app.locator('textarea:enabled').waitFor()
   return app.locator('textarea')
@@ -201,8 +201,8 @@ async function routed(page,target) {
     await page.waitForTimeout(50)
   }
 }
-async function writeNote(page,body) {
-  const entry = await openNote(page)
+async function writeNote(page,body,name = '随记') {
+  const entry = await openNote(page,name)
   await entry.fill(body)
   await frame(page).getByText('有修改未保存',{exact:true}).waitFor()
   // A newly attached cross-origin frame can accept keyboard input before
@@ -2286,6 +2286,7 @@ test('S-19..S-24 / developer mode, packing and dependencies in 应用管理', {t
   await sizes(page,'developer-dependencies',[1120,390,320])
   await approve(page,'安装')
   await row(page,'读书笔记').getByText('运行中').waitFor()
+  await writeNote(page,'读书笔记里的摘要','读书笔记')
   // R-16, R-17. A dependency that is not there is named with what is missing; nothing can be confirmed.
   await pack(page,fixture('摘抄',{ packageId:'dev.longe.excerpt',name:'摘抄',dependencies:[
     { packageId:'dev.longe.absent',publisher:notes.fingerprint,versions:range }] }),'无法添加应用')
@@ -2461,13 +2462,55 @@ test('S-19..S-24 / developer mode, packing and dependencies in 应用管理', {t
   await dialogAction(rescue,'取消')
   await theme(rescue,false)
   assert.equal(stateFor(run,'dev.longe.reading').state,'disabled')
+
+  // D-74 third point. 随记 comes back as 2.0.0, outside the range 读书笔记 accepts. Its enabling
+  // is refused before any confirmation, naming the dependency; the way back is another version.
+  const notesMeta = join(notebook,'longe-plugin.json')
+  writeFileSync(notesMeta,JSON.stringify({ ...JSON.parse(readFileSync(notesMeta)),version:'2.0.0' }))
+  await pack(rescue,notebook,'恢复「随记」')
+  await approve(rescue,'恢复')
+  await row(rescue,'随记').getByText('运行中').waitFor()
+  assert.equal(stateFor(run).version,'2.0.0')
+  await row(rescue,'读书笔记').getByRole('button',{name:'启用'}).click()
+  await text(rescue,'#heading','无法启用「读书笔记」')
+  const moved = rescue.locator('#body .relation').filter({hasText:'随记'})
+  await moved.getByText('在用版本不在范围内',{exact:true}).waitFor()
+  assert.ok((await moved.innerText()).includes(range))
+  await text(rescue,'#body','要先卸载，再装接受新范围的版本。卸载不删内容。')
+  await noConfirmation(rescue)
+  await sizes(rescue,'developer-out-of-range',[1120,390])
+  await dialogAction(rescue,'卸载')
+  await text(rescue,'#heading','卸载「读书笔记」？')
+  await approve(rescue,'卸载')
+  await row(rescue,'读书笔记').getByRole('button',{name:'重装'}).waitFor()
+  // D-74 second point. A reinstall that would change the data version of what was left is refused
+  // before any confirmation, and the content stays exportable.
+  // Contract 2 carries data version 2 and takes the service scopes instead of the data ones.
+  const later = fixture('读书笔记-契约二',{ packageId:'dev.longe.reading',name:'读书笔记',version:'1.2.0',
+    contract:'>=2.0.0 <3.0.0',capabilities:['sessions@1'],dependencies:[{ packageId:'dev.longe.notes',publisher:notes.fingerprint,versions:'>=2.0.0 <3.0.0' }] })
+  const laterFile = run('./lg','pack',later,join(dir,'reading-1.2.0.longe'),'--write').file
+  await selectFile(rescue,laterFile,'无法添加应用',row(rescue,'读书笔记').getByRole('button',{name:'重装'}))
+  assert.equal(await fact(rescue,'数据版本').textContent(),'1 → 2')
+  await text(rescue,'#body','已保存的内容仍可导出。')
+  await noConfirmation(rescue)
+  await uniformDialog(rescue)
+  await sizes(rescue,'developer-data-version',[1120,390])
+  await dialogAction(rescue,'取消')
+  assert.equal(stateFor(run,'dev.longe.reading').state,'removed')
+  // The version that accepts the new range, with the same data version, reinstalls with the content.
+  await pack(rescue,fixture('读书笔记-新范围',{ packageId:'dev.longe.reading',name:'读书笔记',version:'1.1.0',
+    dependencies:[{ packageId:'dev.longe.notes',publisher:notes.fingerprint,versions:'>=2.0.0 <3.0.0' }] }),'重新安装「读书笔记」')
+  await approve(rescue,'重新安装')
+  assert.equal(await (await openNote(rescue,'读书笔记')).inputValue(),'读书笔记里的摘要')
+  await library(rescue)
+  assert.equal(stateFor(run,'dev.longe.reading').version,'1.1.0')
   assert.deepEqual(outside,[])
   assert.deepEqual(errors,[])
   const evidence = {pass:true,tests:1,chrome:browser.version(),defaultOff:true,keptOffBy:['取消','Esc','背景'],
     badges:['横栏','应用管理'],afterRestart:true,packedPreview:'本机开发者',replaced:replaced.generation-original.generation,
-    refusals:['UNSUPPORTED_DECLARATION','OUTDATED_MANIFEST','INCOMPATIBLE','DEPENDENCY_UNMET'],
+    refusals:['UNSUPPORTED_DECLARATION','OUTDATED_MANIFEST','INCOMPATIBLE','DEPENDENCY_UNMET','DATA_VERSION_CHANGED'],
     otherPublisherMarked:true,dependedOnBeforeConfirmation:['停用','卸载'],closedDisabled:2,
-    reopenedStillDisabled:true,repairMarked:true,repairReason:'签名不受信',
+    reopenedStillDisabled:true,repairMarked:true,repairReason:'签名不受信',outOfRangeReinstalled:true,
     untested:['试验接口: 本机未登记任何试验接口（M4-25）','关闭时有待核对的应用'],externalRequests:outside.length}
   writeFileSync(join(report,'developer.json'),JSON.stringify(evidence,null,2)+'\n')
 })

@@ -1128,8 +1128,9 @@ function explainOffer(app,offer) {
   if (!offer || waiting(app) || busy) return
   const actions = [button('取消',close,'secondary')]
   const removal = offered(app,'uninstall')
-  // R-13 (D-62 third point). The way forward is to uninstall, which keeps the content.
-  if (offer.code === 'OUTDATED_MANIFEST' && offer.action === 'enable' && removal)
+  // R-13, R-17 (D-62 third point, D-74 third point). An outdated manifest, or a dependency now out of
+  // its range: the way forward is to uninstall, which keeps the content, and install another version.
+  if (offer.action === 'enable' && removal && (offer.code === 'OUTDATED_MANIFEST' || outOfRange(offer.code,offer.detail)))
     actions.push(button(actionNames.uninstall,() => confirmAction(app,removal),'secondary remove'))
   modal('无法'+actionNames[offer.action]+'「'+app.name+'」',
     explanation(offer.code,offer.detail,{ context:offer.action,subject:app.installation }),actions)
@@ -1220,17 +1221,24 @@ function explanation(code,info,{ context,subject } = {}) {
     out.push(list)
   } else if (code === 'INCOMPATIBLE' && info?.required) {
     out.push(rows([['需要的范围',info.required,true],['本机支持',(info.supported || []).join('、'),true]]))
-  } else if (code === 'DATA_VERSION_CHANGED' && info?.current != null) {
-    out.push(rows([['数据版本',info.current+' → '+info.candidate]]))
+  } else if (code === 'DATA_VERSION_CHANGED' && info && 'candidate' in info) {
+    // R-15, D-74 second point. `current` is null when the retained content's data version is unknown.
+    out.push(rows([['数据版本',(info.current ?? '无法确定')+' → '+info.candidate]]))
+    if (info.current == null || subject?.state === 'removed' && canExport(subject))
+      out.push(node('p','已保存的内容仍可导出。'))
   } else if (code === 'OUTDATED_MANIFEST') {
     if (context === 'enable') out.push(node('p','要先卸载，再装新写法的版本。卸载不删内容。'))
     else if (context !== 'pack') out.push(node('p','请等作者用新写法发布新版本。'))
   } else if (Array.isArray(info) && info.length && ['DEPENDENCY_UNMET','DEPENDED_ON','DEPENDENCY_CYCLE'].includes(code)) {
     out.push(node('h3',{ DEPENDENCY_UNMET:'依赖未满足',DEPENDED_ON:'依赖它的应用',DEPENDENCY_CYCLE:'环上的应用' }[code]))
     out.push(relations(info,{ code,subject }))
+    // D-74 third point. A disabled application whose dependency moved out of its range comes back
+    // as another version of itself.
+    if (context === 'enable' && outOfRange(code,info)) out.push(node('p','要先卸载，再装接受新范围的版本。卸载不删内容。'))
   }
   return out
 }
+const outOfRange = (code,info) => code === 'DEPENDENCY_UNMET' && Array.isArray(info) && info.some(item => item.reason === 'version')
 let expectedKey
 function choose(key) {
   if (busy || (key && outstanding().has(key))) return
@@ -2199,7 +2207,8 @@ el('bundled').onclick = el('firstBundled').onclick = async () => {
     const available=await api('catalogue')
     if (!available.length) throw failure('UNAVAILABLE')
     expectedKey=null
-    const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'),{fingerprint:row.keyFingerprint})
+    const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'),
+      snapshot.applications.find(app=>app.key===row.key)?.installation ?? {fingerprint:row.keyFingerprint})
     if (available.length===1) await select(available[0])
     else modal('随附应用',available.map(row=>button(row.name,()=>select(row),'secondary')))
   } catch(e) { report(e) }
