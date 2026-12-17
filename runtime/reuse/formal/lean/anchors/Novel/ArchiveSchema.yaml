@@ -1,0 +1,112 @@
+model: Novel/ArchiveSchema.lean
+reviewedAt: 063568073a91a259bed610e09ae1e6ce98a0f659
+anchors:
+- symbol: Longe.Novel.Core.NovelArchiveSchema.Fields(StoryEntityKind)
+  pathHint: src/Longe.Novel.Core/NovelArchiveSchema.cs
+  role: schema
+  claims:
+  - no_field_is_required
+  - empty_archive_satisfies_schema
+  assumptions:
+  - cardinality-is-an-authoring-hint-not-a-rejection-rule
+  - location-organization-concept-custom-have-no-canonical-fields
+  normalizedSignatureHash: sha256:0e8409f34b5aad39acc3d255a8d072a179b7315834812708c88f76b1658bb7da
+  normalizedBodyHash: sha256:005184b7355f4313f588e1b157d7a798811ed0497382eb7c4f3e93b0de3fd973
+  referencedSymbolsHash: sha256:b8b296fee594dd493a361ac0b5bddbdd3edd34901a1f26ad7474d3ee40305437
+  disposition: mapped
+- symbol: Longe.Novel.Core.NovelArchiveSchema.KindsFor(string)
+  pathHint: src/Longe.Novel.Core/NovelArchiveSchema.cs
+  role: schema
+  claims: []
+  assumptions:
+  - predicates-compare-by-exact-ordinal-equality-without-synonym-merging
+  - canonical-keys-are-an-authoring-and-display-convention-not-a-rejection-rule
+  - unregistered-predicates-are-legal-custom-predicates
+  normalizedSignatureHash: sha256:37797717cf872b1c1ec37ec203e7e75ca5182c669876e41c45325069e9d0c85d
+  normalizedBodyHash: sha256:68d828140dae93d350a84bc72db707636ed2e306b9e0058fb396489fa6ad6566
+  referencedSymbolsHash: sha256:4467b60a6dccd9e8735b42a22a667e7db870efe5112acef6571a01ace66b2cd8
+  disposition: mapped
+- symbol: Longe.Novel.Core.NovelArchiveSchema.Validate(StoryClaim)
+  pathHint: src/Longe.Novel.Core/NovelArchiveSchema.cs
+  role: guard
+  claims:
+  - every_nonblank_claim_admitted
+  - admits_independent_of_subject_kind
+  - canonical_key_of_other_kind_is_custom_there
+  - free_predicate_admitted_everywhere
+  - unknown_subject_kind_admitted
+  - blank_predicate_rejected
+  - blank_object_rejected
+  - draft_rejects_status_on_character
+  - draft_rejects_owner_on_character
+  - fixed_admits_status_on_character
+  assumptions:
+  - whitespace-detection-is-abstracted-as-a-boolean
+  - the-validator-never-reads-the-subject-kind-so-a-canonical-key-on-another-kind-is-a-custom-predicate-there
+  normalizedSignatureHash: sha256:608fc2a78671608718caac09e0424faa16301af8b884b2934bdf3bb5527ab625
+  normalizedBodyHash: sha256:6aae6436bea79418a370282c0171a0e5a09a3f41ca0972c6e2a0efbdc03797d3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Core.NovelArchiveSchema.Validate(StoryEntity)
+  pathHint: src/Longe.Novel.Core/NovelArchiveSchema.cs
+  role: guard
+  claims:
+  - unknown_version_rejected
+  assumptions:
+  - entity-name-and-alias-shape-rules-share-only-the-version-range-with-the-model
+  normalizedSignatureHash: sha256:c348bc855db8dd92ae88afd9afcfb45a02785e2e91d23905d09269d1a3dab541
+  normalizedBodyHash: sha256:a1bd92ac9d5d608a36cb2f26127b6fccf36adbf83c2dc25a3b3341167c72793f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Core.NovelArchiveSchema.Migrate(StoryEntity)
+  pathHint: src/Longe.Novel.Core/NovelArchiveSchema.cs
+  role: transition
+  claims:
+  - legacy_accepts_unknown_version
+  - legacy_record_version_migrates
+  - unknown_version_rejected
+  - migration_is_monotone
+  - migration_is_idempotent
+  - fixed_rejects_unknown_version
+  assumptions:
+  - version-zero-means-an-unversioned-legacy-record
+  - migration-never-lowers-the-version
+  normalizedSignatureHash: sha256:db7e16de805c9a4769f82634d2752a0ad553d3ed3da168a6e896dc4ef10d286e
+  normalizedBodyHash: sha256:b160fd900e43e09ceddea92d21029d8c80a738561b9a13b6788ecc0dbb501ab3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Core.NovelArchiveSchema.Migrate(StoryClaim)
+  pathHint: src/Longe.Novel.Core/NovelArchiveSchema.cs
+  role: transition
+  claims:
+  - current_version_is_unchanged
+  - migrateRecord_current
+  - legacy_record_migrates_to_current
+  assumptions:
+  - record-level-migration-treats-every-stamped-record-independently
+  normalizedSignatureHash: sha256:3f3fed4fda6824fcf2e53e2d2154362ebdc8dc24c2c75ee1f4eb1fb62e5de1ff
+  normalizedBodyHash: sha256:a7a0754e29544da5224514fdead587119c07c506d66a1de53724216983bd0795
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.NormalizeArchiveVersions(NovelDerivedPatch)
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: transition
+  claims:
+  - normalization_absorbs_legacy
+  assumptions:
+  - version-stamping-happens-before-the-idempotency-fingerprint-is-computed
+  normalizedSignatureHash: sha256:c9b367ea16af692778b5fefe682629e85ea65aa942c78a25b4f6bfabdfc16bd4
+  normalizedBodyHash: sha256:e59fcd30e92b6208bd97e34e2ada5230d4407a4de98b822c73864bcd86646449
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.ApplyRecord(NovelBookRuntime, JournalRecord)
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.cs
+  role: transition
+  claims:
+  - migrateRecord_output
+  assumptions:
+  - journal-chain-verification-happens-before-the-read-path-migration
+  normalizedSignatureHash: sha256:54ebf2e92ca5f97af0a035ae05988146e665e884dbd58ab827daff365cf6edac
+  normalizedBodyHash: sha256:532c74ef9a384cb8aff8c59b9549553198120f922df3b575b3bb73fa04789144
+  referencedSymbolsHash: sha256:4ab7e11bca1756131ac834ff6a898c9ecc0d14c094b049630d910aae41bb9e3d
+  disposition: mapped

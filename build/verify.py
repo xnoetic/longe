@@ -481,6 +481,19 @@ def legacy_reuse():
                         for name, batch in evidence["batches"].items()}}
 
 
+def reuse_models():
+    # D-10. Legacy Lean models reused with their code, checked on the legacy pin. Not wired into the product.
+    run(["bash","build/reuse-model.sh"])
+    evidence = json.loads(output("reuse-lean.json").read_bytes())
+    check_context(evidence, CONTEXT)
+    manifest = json.loads((ROOT / "runtime/reuse/upstream.json").read_bytes())["lean"]["modules"]
+    if (evidence["compiled"] is not True or evidence["standardAxiomsOnly"] is not True
+            or evidence["wired"] is not False or evidence["modules"] != len(manifest)
+            or evidence["namedTheorems"] != sum(row["theorems"] for row in manifest.values())):
+        raise ValueError("Incomplete reused model audit")
+    return {key: evidence[key] for key in ("compiler", "modules", "namedTheorems", "batches", "anchors")}
+
+
 def cordis_models():
     run(["bash","build/cordis-model.sh"])
     evidence = json.loads(output("cordis-lean.json").read_bytes())
@@ -516,6 +529,7 @@ step("cordis-runtime",cordis)
 step("dsh-output-retention",dsh_harness)
 step("cordis-lean",cordis_models)
 step("legacy-reuse",legacy_reuse)
+step("reuse-lean",reuse_models)
 step("m2-evidence", frozen_evidence, requires="browser")
 
 unchanged = local_context() == CONTEXT

@@ -1,0 +1,43 @@
+model: Novel/RevisionSafety.lean
+reviewedAt: 73b941d744fac6b24296337d03eac0b239c5f927
+anchors:
+- symbol: Longe.Novel.Review.Local.NovelRevisionProposalService
+  pathHint: src/Longe.Novel.Review.Local/NovelRevisionProposalService.cs
+  role: guard
+  claims:
+  - major_finding_forces_major
+  - self_reported_none_cannot_hide_major
+  - major_without_authorization_is_gated
+  - agent_cannot_authorize
+  - out_of_scope_denied
+  - replay_does_not_commit_twice
+  - forged_authorization_never_commits
+  assumptions:
+  - effective-impact-is-max-of-self-report-and-finding-derivation
+  - major-gate-requires-a-human-authorized-apply
+  - approval-scope-is-narrowed-before-any-patch
+  normalizedSignatureHash: sha256:2f43d69bb8768d3c92af0b75389147b1b74104c7f49a7c7a3d8eca08d73e1156
+  normalizedBodyHash: sha256:8a72d4733b55af0a899a9126b45151cbe266c26a450bfd478fdc6926a5b7ff0a
+  referencedSymbolsHash: sha256:5ed5925ecb4015983d0b4bd774efef8c8d74c28fb811acb5bfa381f573f7b89a
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.PatchMerge
+  pathHint: src/Longe.Novel.Review.Local/NovelRevisionProposalService.cs
+  role: guard
+  claims:
+  - scope_monotone
+  assumptions:
+  - same-document-patches-merge-only-when-block-disjoint
+  normalizedSignatureHash: sha256:aac30b339cd13f381244379f4e494c6b5c9d35beaebd0209c64b2277b43cf7d9
+  normalizedBodyHash: sha256:30142a2b168a4844e04d18e5cac0c8a490bca7e0db241fa5ea38a8026a991650
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Review.DirectionImpact
+  pathHint: src/Longe.Novel.Review/ReviewContracts.cs
+  role: schema
+  claims: []
+  assumptions:
+  - direction-impact-levels-are-none-minor-major
+  normalizedSignatureHash: sha256:94b5671e13ce5080b9f570955e40859a7071d2f238e77421e7e10b54c0702a5b
+  normalizedBodyHash: sha256:bc27c056e9226cb75a8715401e6a16d43813c49c50f342b8d7c0a1749b4210dd
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

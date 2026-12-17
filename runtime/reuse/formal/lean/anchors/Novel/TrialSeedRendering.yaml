@@ -1,0 +1,45 @@
+model: Novel/TrialSeedRendering.lean
+reviewedAt: 1c371b738f19b05bcfb882652afd70374ab71e39
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelTrialSeed.StripChapterNumber
+  pathHint: src/Longe.Novel.Production.Local/NovelTrialSeed.cs
+  role: guard
+  claims:
+  - strip_leading_of_no_number
+  - strip_leading_nums_nil
+  - strip_leading_head_is_text
+  - texts_strip_leading
+  assumptions:
+  - a chapter text is modelled as a token list, where chapterNo n is one model-written chapter number and text s is one piece of prose, so the regex table (Chinese/Arabic numerals, full-width/half-width colon, list bullets) lives in C# and is pinned by unit tests
+  - WellFormed is the model-side assumption that a chapter text carries at most one chapter number and only at its head, under which the position-number theorems are proven, matching what the C# strip rule assumes
+  - the Markdown of a rendered line, the list bullet and the line separator are not modelled
+  normalizedSignatureHash: sha256:e1a48461f7371fac811ca1e02402bdb4b014a0b2e1b6b2cb4d239ec714a8d5e8
+  normalizedBodyHash: sha256:e725a743aa19440fe5b30ef508137f7ea7d8bc52ac0dacd7614eede3bac0ce00
+  referencedSymbolsHash: sha256:745842a2cf38225cdec6d60ded8904342b2bf0c8cd1cca168066fa8ecbe28178
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelTrialSeed.Render
+  pathHint: src/Longe.Novel.Production.Local/NovelTrialSeed.cs
+  role: transition
+  claims:
+  - legacy_unnumbered_render_has_no_chapter_number
+  - legacy_unnumbered_render_general
+  - render_fixed_length
+  - render_from_numbers
+  - render_from_numbers_nodup
+  - render_from_drop_head
+  - render_fixed_drop_head
+  - render_from_line_starts_with_number
+  - render_from_no_double_number
+  - render_fixed_keeps_text
+  - render_from_tokens_eq_lines
+  - render_from_tokens_numbers
+  - render_fixed_tokens_numbers
+  assumptions:
+  - the pre-fix rule is origin/main 6fc80a122, where the seed is the title plus the raw chapter strings joined with bullets, so the model-written chapter number (or nothing at all) is copied verbatim, and renderLegacy models exactly that
+  - the title text and the exact rendered lines are pinned byte-for-byte by the C# unit tests, not modelled
+  - every rendered line carries exactly one chapter number taken from the item position, and the model-written number is stripped first, so double numbering cannot appear
+  - whether the positional number equals the true chapter order is not modelled, because the seed only holds the first three chapters and position is the chapter number
+  normalizedSignatureHash: sha256:388e00c9fb97b1194832375c37af454c95ea5dffee56a0706b566c824e1a888a
+  normalizedBodyHash: sha256:9b43acef75a02d520861cd89309b3a68c19b9557c0a796ad0f4018b79623fa77
+  referencedSymbolsHash: sha256:83e8ff103e99e4e1e62311267d580d436d6e3a82ca7cb597806049aba11bc8b8
+  disposition: mapped

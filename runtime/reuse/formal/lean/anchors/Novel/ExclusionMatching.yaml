@@ -1,0 +1,177 @@
+model: Novel/ExclusionMatching.lean
+reviewedAt: b101fefd27a1edc4fd087e642f28068bbd1101af
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelExclusionMatcher
+  pathHint: src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs
+  role: guard
+  claims:
+  - explicit_negation_not_violated
+  - positive_mention_violates
+  - mixed_negation_and_positive_violates
+  - double_negation_counts_as_positive
+  - detached_negation_is_positive
+  - negation_elsewhere_does_not_excuse
+  - not_mentioned_not_violated
+  assumptions:
+  - a negation only counts when it attaches to the excluded term within its own clause (marker table, connector whitelist and allowed tails abstracted away)
+  - double negation, modal/mood prefixes, A-not-A questions and detached negation are treated as positive mentions (conservative, author decides)
+  - only complete, self-contained negation expressions exempt a mention; rewritten or qualified sentences ("不存在限制", "被禁止但主角偷偷使用", "是不可能的") fall through to author decision
+  - this is a deterministic rule match, not a proof of natural-language semantics
+  normalizedSignatureHash: sha256:92f047d0cf4d339a29c97f631614249d592a09da8e7e8e384f5511d3c3d44718
+  normalizedBodyHash: sha256:f3a0a7f46fdaea3a0ae6c955c42bad218158968a3b133ba1b6d02d26ec3f5f31
+  referencedSymbolsHash: sha256:1a89396e1fc4c518db9ed99c9033395893a736bc69d9e997d4b3a620ea98f514
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelExclusionMatcher.IsNegatedBefore
+  pathHint: src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs
+  role: transition
+  claims:
+  - blocks_extends_origin_main
+  - modal_double_never_exempt
+  - a_not_a_never_exempt
+  - other_bie_never_attaches
+  - other_bie_never_exempt
+  - a_not_a_after_not_exempt
+  - double_negation_never_exempt
+  - double_negation_never_exempt_general
+  - attaches_extends_origin_main
+  - exempts_extends_origin_main
+  - origin_main_exempts_not_forbid
+  - not_forbid_not_exempt
+  - origin_main_exempts_a_not_a
+  - a_not_a_not_exempt
+  - origin_main_exempts_other_bie
+  - other_bie_not_exempt
+  - origin_main_exempts_bu_de_yong
+  - bu_de_yong_not_exempt
+  - bare_bu_de_not_exempt
+  - wu_fa_avoid_not_exempt
+  - a_not_a_write_not_exempt
+  - a_not_a_bare_not_exempt
+  - marker_hit_exempts
+  - bare_hit_exempts
+  assumptions:
+  - the prefix in front of the matched negation marker is modelled as four raw facts (origin/main 11 double-negation prefixes, the NV-018 mood/existence/freedom-from/cancel prefixes, the A-not-A repetition, the 别的/別的 "other" marker); the word lists themselves live in C#
+  - E1 uses a plain "ends with" test over the prefix text, never a window search, so a distant prefix inside a longer clause cannot cancel a negation
+  - counterexample theorems origin_main_exempts_* reproduce the origin/main rule for the four false negatives (没有禁止穿越, 要不要穿越, 还有别的穿越, 不得不使用超能力); the corresponding *_not_exempt theorems are the post-fix regressions
+  - the bare 不 A-not-A case compares the character in front of 不 with the first character of the excluded term; the marker case compares it with the marker's second character
+  - double negation always wins over attachment ("不是不穿越" is judged as a positive mention regardless of the tail), and the new blocking set is a superset of the origin/main one (blocks_extends_origin_main)
+  - A-not-A questions and the 别的/別的 "other" marker block rather than merely fail to attach (C1) — both presuppose the excluded term exists, so neither a preceding nor a postfix negation can rescue them (other_bie_never_exempt holds for any hit, including after = true; a_not_a_after_not_exempt pins 有没有超能力被禁止)
+  - partial quantifiers (有人/有些人/大多数人/普通人/一般人…) are folded into modalDouble, because the negation only covers part of the population and implies the rest still has the term; the known conservative side effect is that 所有人没有超能力 is blocked too, while 所有人都没有超能力 is unaffected (C2)
+  - C3 only widened the C# marker word list (不存在/不会有/不可能有/禁用/勿用/严禁); the model keeps markers abstract, so no structural change
+  normalizedSignatureHash: sha256:81c9a0cc4b9c31032a940f97e9d16527bc0e44e8b120d0aeb778fbf0a238e5ef
+  normalizedBodyHash: sha256:fe5d28064e5672f8d2f08ab15475a2f6f9b1c6c57eb9deb7d930004d1426013a
+  referencedSymbolsHash: sha256:66552b839a6d7bf38b5cca7687c6f44658efdbc9e60e5bf4dfaede5e2e513721
+  disposition: updated-model
+- symbol: Longe.Novel.Production.Local.NovelExclusionMatcher.IsPlainItemChain
+  pathHint: src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs
+  role: guard
+  claims:
+  - all_false_of_member
+  - chain_requires_unit_ok
+  - chain_comma_not_attached
+  - chain_negated_not_attached
+  - comma_chain_not_attached
+  - comma_chain_not_exempt
+  - legacy_rejects_prefix_chain
+  - prefix_chain_exempts
+  - chain_hit_exempts
+  assumptions:
+  - the chain between the marker and the excluded term is modelled as a non-empty list of (connector class, unit kind) pairs read right to left; unitOk encodes the C# restriction to (list connector, qualifying ordinary item) pairs
+  - comma-class separators are unit boundaries in C#, never chain connectors, so a comma inside the gap keeps the negation from reaching the term ("没有魔法，科技与超能力")
+  - chain_negated_not_attached records that the model is deliberately narrower than the NV-017 segOk table (a preceding umbrella chain never carries negation units of its own)
+  - qualifying bundles the 12-character limit, the clause-punctuation ban and the forbidden-word list, so the model only knows "qualified" versus "disqualified"
+  normalizedSignatureHash: sha256:42f5a00d3c35167fb2e8bd51418c97c3e16ca1408586f1b0a75aae8a6b92d5cc
+  normalizedBodyHash: sha256:5836b977ec03fe5612df4477dae02a7234028957c3c9341d12898020512ce05c
+  referencedSymbolsHash: sha256:63305ddd360641238309d60f1bf5e58a881513a8ce1bd656354b182ef161ea85
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelExclusionMatcher.IsPlainItem
+  pathHint: src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs
+  role: guard
+  claims:
+  - bad_unit_not_complete
+  - bad_unit_not_exempt
+  - beyond_unit_not_exempt
+  - term_unit_tail_exempts
+  assumptions:
+  - an ordinary item is abstracted to plain versus bad; the 12-character limit, the clause-punctuation ban, the forbidden-word list (but/却/会/是/有/偷偷/之外/以外/除外/除了/例外) and the noun exemptions (超能力/能力/社会/要素…) are C# details covered by unit tests
+  - the model assumes the C# noun exemption step (strip nouns, then check the forbidden words); an item that consists only of such a noun ("超能力", "黑社会") is therefore a qualifying plain item, while "主角能获得能力" still contains 能/获得 after stripping and stays disqualified
+  - a disqualified item never makes a tail complete, and a qualifying ordinary item after a list connector never needs an author decision (term_unit_tail_exempts)
+  normalizedSignatureHash: sha256:87f374da78771c37b3dd3682b43bcefb7326bd10a2d5bdecbbc0725190ceec6f
+  normalizedBodyHash: sha256:e96b828436c5cb263e40132b2155e1a5db786f367af121cc966b45947f8bda38
+  referencedSymbolsHash: sha256:d405363791caedd245332b36e8a64d7d729bf46c691f89257caf9e101e9210d7
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelExclusionMatcher.IsCleanImmediate
+  pathHint: src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs
+  role: guard
+  claims:
+  - incomplete_immediate_not_complete
+  - beyond_tail_not_exempt
+  assumptions:
+  - the immediate segment right after the excluded term is abstracted to immediateOk; the AllowedTails spellings and the "等/之类/等等 + qualifying ordinary item" closer ("穿越等元素") live in C#
+  - an immediate segment that rewrites the constraint ("以外的设定", "不存在限制", "是不可能的") keeps the mention a violation, so "禁止超能力与穿越以外的设定" still needs an author decision
+  normalizedSignatureHash: sha256:6d96e09fa437ae35e7fe550dbdf6586dd6038905e762bce3e7027ce19c99f9bd
+  normalizedBodyHash: sha256:cae154d1d35416a54d8e714d8351fe98267fa244112f259274d51077d323135d
+  referencedSymbolsHash: sha256:3fadde6afd5c77d349eacd3f15bb0ab530abf2e2d3a4a812113cf20b016397a6
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelExclusionMatcher.IsNegationUnit
+  pathHint: src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs
+  role: guard
+  claims:
+  - clause_unit_not_exempt
+  - negated_unit_after_comma_complete
+  - negated_unit_after_comma_exempts
+  assumptions:
+  - a tail unit is abstracted to negated / plain / bad; the model records the C# rule that a unit only counts as negated when the marker (or bare 不) is followed by an optional connector plus a qualifying ordinary item, so "无巧合性奇迹" and "无系统" are negated units while "无奈主角却能回到过去" and "无处不在的是人心" are not
+  - the bare 不 blockers (不过/不但/不仅/不只/不光/不止/不断/不停/不再/不是/不能/不会/不可能) are C# details; the model only needs the resulting unit kind
+  - comma-class connectors accept only negated units, which is why "无穿越，无系统" is complete and "无穿越，无处不在的是人心" is not
+  normalizedSignatureHash: sha256:9eddb91664bfae7a0322e9a833b67fec81b643c3b09f5ac0b88c35e80d27bce5
+  normalizedBodyHash: sha256:ce04e2d898df6118b97f8116f7a88ee25366d9c845ea5a6e7f10a6be963b5034
+  referencedSymbolsHash: sha256:52d7aebabf552333814705e92294445c52b0076606459f9929c50fef459f5ede
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelExclusionMatcher.IsCleanTail
+  pathHint: src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs
+  role: transition
+  claims:
+  - legacy_rejects_shape1
+  - shape1_exempts
+  - legacy_rejects_shape2
+  - shape2_exempts
+  - legacy_rejects_shape3
+  - shape3_exempts
+  - legacy_rejects_shape4
+  - shape4_exempts
+  - legacy_rejects_shape5
+  - shape5_exempts
+  - tail_complete_extends_legacy
+  - tail_complete_of_legacy
+  - all_segOk_false_of_member
+  - comma_plain_not_complete
+  - comma_plain_not_exempt
+  - incomplete_tail_not_exempt
+  - list_units_complete
+  - plain_items_after_list_complete
+  assumptions:
+  - the tail is modelled as an allowed immediate segment plus a list of (connector class, unit kind) pairs; the connector spellings (、，,或和与與及以及或者) and AllowedTails spellings live in C#
+  - zero following units keeps the NV-009 rule exactly (conservative extension, tail_complete_extends_legacy); every following unit must be accepted by its connector, so a rewritten clause ("主角会飞", "超能力是主线", "却无处不在") still needs an author decision
+  - a second occurrence of the excluded term inside the tail is judged by its own occurrence, never absorbed by the tail rule
+  normalizedSignatureHash: sha256:b3ec762bd3ef76935c92d3fc0829742ceccb53f21f1aedca2e7513b764d73f41
+  normalizedBodyHash: sha256:26a5ae31f358961df2790c0e5f4cfc1639469fe59013be5295135269fab60007
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: updated-model
+- symbol: Longe.Novel.Production.Local.NovelExclusionMatcher.Evaluate
+  pathHint: src/Longe.Novel.Production.Local/NovelExclusionMatcher.cs
+  role: transition
+  claims:
+  - after_only_exempts
+  - origin_main_no_after_path
+  - after_with_bad_tail_not_exempt
+  - complete_negation_exempts
+  - positive_not_exempt
+  assumptions:
+  - the member-level decision is modelled as exempts = not blocked and (attaches or after) and tailComplete; the NV-018 model had dropped the post-negation path ("超能力被禁止") that the implementation always had, which is recorded as origin_main_no_after_path
+  - a post-negation marker only excuses its own marker; whatever follows must still be an allowed tail, so "超能力被禁止但主角偷偷使用" and "超能力不存在限制" stay violations
+  - the pre-negation and post-negation paths are alternatives, both still require the same complete tail
+  normalizedSignatureHash: sha256:85b3db6800204be9691f199e4c08526e0f72462ad25cb5a928c79a58dd7d5e90
+  normalizedBodyHash: sha256:8941a3baaa062b6f24a1d6038a8527375c378b8687b0fb061ce9748f106f41f7
+  referencedSymbolsHash: sha256:4604932d6912b728180a8b0229448334c7a5c50dff144c98da6779f6b1bfab18
+  disposition: updated-model

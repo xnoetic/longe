@@ -1,0 +1,64 @@
+model: Novel/ProductionBasic.lean
+reviewedAt: 44006fa2ff889db08e8022bb88e13e6d3ecf565c
+anchors:
+- symbol: Longe.Novel.Production.Local.BatchStateMachine
+  pathHint: src/Longe.Novel.Production.Local/BatchStateMachine.cs
+  role: guard
+  claims:
+  - terminal_absorbs
+  - paused_cannot_write
+  - cancelled_cannot_write
+  - blocked_cannot_write
+  - write_requires_owner
+  assumptions:
+  - batch-state-is-a-single-cas-record
+  - terminal-states-never-transition
+  normalizedSignatureHash: sha256:55e04532cdc1f04de067ff2b5e9bd38d48008c041125af48c4f6aff3a1475801
+  normalizedBodyHash: sha256:5fe4d354b3567281f50b0bb4346556831493c3c4e5e57977a5d3c64540d89084
+  referencedSymbolsHash: sha256:bbf5118bd3b5c1429ad4f9406f6143e10d50800f2398137e076e5d0db8b65386
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelBatchEngine
+  pathHint: src/Longe.Novel.Production.Local/NovelBatchEngine.cs
+  role: transition
+  claims:
+  - spend_monotone
+  - spend_bounded
+  - spend_exhausted_noop
+  - markDone_idempotent
+  - recover_skips_done
+  - superseded_cannot_write
+  - upsertNode_length_bound
+  - reuse_does_not_add_node
+  - finish_nonrunning_unchanged
+  - finish_paused_keeps_pause
+  - finish_cancelled_keeps_cancel
+  - finish_report_sound
+  - finish_running_completes
+  assumptions:
+  - writes-are-gated-by-batch-state-cas-in-the-same-commit
+  - step-progress-records-are-append-once-by-request-id
+  - chapter-structure-node-id-is-stable-per-chapter
+  normalizedSignatureHash: sha256:1bdb86be8de5705045657bdb09746fb6bd14af4f682f5e8fb0c5bbc0f9615675
+  normalizedBodyHash: sha256:96b6a264b9c5eb57ccecb165386c69263ccfa1fbb9848444019f4fe125698246
+  referencedSymbolsHash: sha256:7c9c69a3fe6453d7cc220924cb24e65963955ea4e13c8ad2aa85bed2738c0155
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelProductionService
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: transition
+  claims:
+  - claim_single_owner
+  - claim_first_wins
+  - paused_not_resurrected_by_start
+  - cancelled_not_resurrected
+  - marker_spend_preserved
+  - marker_keeps_own_revision
+  - repinned_baseline_rejects
+  - head_advance_keeps_pin
+  - undeclared_baseline_never_blocks
+  assumptions:
+  - active-task-record-is-create-only-then-cas
+  - start-and-resume-claim-before-creating-durable-tasks
+  normalizedSignatureHash: sha256:3c31eb6c2c50a015170a125281cf61cf7135c03bcd544ebb18dbef483bc6194b
+  normalizedBodyHash: sha256:edfcd8d5b1d887d8969d345806bbcde861bc1c6f9617095776d082ad6e51c6b5
+  referencedSymbolsHash: sha256:b4cade5e5ca1a85a4adea5cad04e3c069450430ce895129b6e566e5cf113793f
+  disposition: mapped

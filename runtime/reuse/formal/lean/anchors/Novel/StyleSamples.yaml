@@ -1,0 +1,83 @@
+model: Novel/StyleSamples.lean
+reviewedAt: 625401123856459177464c28830101ec0c5fb316
+anchors:
+- symbol: Longe.Novel.Core.NovelStyleSamples.IsAuthorMaterial
+  pathHint: src/Longe.Novel.Core/NovelStyleSamples.cs
+  role: guard
+  claims:
+  - ai_managed_is_never_material
+  - author_sample_is_material
+  - material_never_enters_constraints
+  - ai_managed_sample_stays_a_constraint
+  - ai_managed_sample_text_in_constraint_texts
+  - ai_managed_block_not_in_style_sections
+  - ai_managed_sample_does_not_consume_quota
+  - author_sample_consumes_quota
+  assumptions:
+  - only-author-owned-blocks-with-style-kind-are-writing-materials
+  - ai-managed-blocks-with-the-same-block-kind-are-plain-baseline-text
+  normalizedSignatureHash: sha256:97d8cd985aef65f6de16a4debc007e0d03a78afdc6c50c060fae717b24d67b37
+  normalizedBodyHash: sha256:6053df27af41b80127c267cf94e3803ef28ff7aae47ec23807b609ac83c793c4
+  referencedSymbolsHash: sha256:f7120d4e59c418a5e48da3e09fbe5ab0529f74e60397ffb2933244894744ecfd
+  disposition: mapped
+- symbol: Longe.Novel.Core.NovelStyleSamples.Validate
+  pathHint: src/Longe.Novel.Core/NovelStyleSamples.cs
+  role: guard
+  claims:
+  - over_sample_limit_rejected
+  - over_counter_limit_rejected
+  - over_char_limit_rejected
+  - accepted_within_limits
+  - production_rejects_fourth_sample
+  - production_rejects_third_counter
+  assumptions:
+  - sample-and-counter-quotas-count-only-author-blocks
+  - per-block-character-limit-is-modelled-with-String.length-codepoints
+  - block-id-prefix-check-is-abstracted-into-the-idMatchesKind-field
+  normalizedSignatureHash: sha256:54ab9f6e2e8843d279efdaff8cacb01f2e34c260438bc7be5fae0f722ebece91
+  normalizedBodyHash: sha256:869f81baaa61ced8594e0c6076ffb37073c88d6636fbab5225b4b12268810aaf
+  referencedSymbolsHash: sha256:1c9a4f0fc4e32e7dafd018efbcdfefec5c65466bf4749414fa0802586a3255ad
+  disposition: mapped
+- symbol: Longe.Novel.Context.NovelBaselineSectionMap.Split
+  pathHint: src/Longe.Novel.Context/NovelContextStyleSections.cs
+  role: transition
+  claims:
+  - constraints_sublist
+  - no_material_constraints_unchanged
+  - draft_samples_are_author_samples
+  - draft_counters_are_author_counters
+  - author_sample_text_in_sample_section
+  assumptions:
+  - constraint-blocks-keep-original-order-and-text
+  - style-sections-are-per-document-in-original-order
+  normalizedSignatureHash: sha256:ad83362db929716a23fefe248f5daf3288884f81befa5cda1265d570ebf4e68e
+  normalizedBodyHash: sha256:04db297796c5a25cfb27bed77de8099b5a31cb6aebec049e9b47da903715c3a5
+  referencedSymbolsHash: sha256:6eabe7c67f005c6d40230973f9aadcfc81742b8e9a4b3caa4bfb254391e49d87
+  disposition: mapped
+- symbol: Longe.Novel.Context.NovelBaselineSectionMap.IncludesStyleMaterials
+  pathHint: src/Longe.Novel.Context/NovelContextStyleSections.cs
+  role: guard
+  claims:
+  - plan_has_no_sample_sections
+  - plan_has_no_counter_sections
+  - review_has_no_style_sections
+  assumptions:
+  - only-draft-and-revise-purpose-receives-style-sections
+  normalizedSignatureHash: sha256:75647e7926efcf1bc0d9bac9bde8e579606533441b96dfcfe4b3c4985a0f5f7e
+  normalizedBodyHash: sha256:afabd4628e07a0f76312b8738dac7315702a6f1afe642d711f259dd9494606c5
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Production.Local.NovelPlanningService.DecideDirectionAsync
+  pathHint: src/Longe.Novel.Production.Local/NovelPlanningService.cs
+  role: transition
+  claims:
+  - blank_style_note_adds_no_clause
+  - style_note_clause_keeps_verbatim
+  - style_note_clause_iff_nonblank
+  assumptions:
+  - blank-is-abstracted-as-a-blank-predicate-parameter
+  - style-note-clause-is-a-soft-preference-marked-as-author-verbatim
+  normalizedSignatureHash: sha256:1d12e3e0fe8a958722f54071f51e92ade757d463d1e20349ea354046ea7af3e4
+  normalizedBodyHash: sha256:803a2f89beb45e937586c205f8d9096e7dc95ccd8e355d6d7b83b8903cd3fd53
+  referencedSymbolsHash: sha256:19a0aaa1520f60b598f6571255c5e8e95f00d00c01bbbe7bffbea4694db07e8a
+  disposition: mapped

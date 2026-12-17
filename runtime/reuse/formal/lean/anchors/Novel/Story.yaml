@@ -1,0 +1,131 @@
+model: Novel/Story.lean
+reviewedAt: b101fefd27a1edc4fd087e642f28068bbd1101af
+anchors:
+- symbol: LongePlugins.NovelCore.LocalNovelStore.TimeVerdict
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: guard
+  claims:
+  - unknown_time_is_excluded
+  - no_query_time_admits_every_claim
+  - explicit_before_is_admitted
+  - unrelated_events_are_unknown
+  assumptions:
+  - chapter-order-is-not-world-time
+  - unknown-ordering-is-conservatively-excluded
+  normalizedSignatureHash: sha256:5f3ee30a0cdb0a961f0486bf1551b6188d7572fe7d6ae92af320eed7cc66ab96
+  normalizedBodyHash: sha256:cec3be7109f248d990fe2c7070f0b9ae133b0cb0202f2f8c08b9a20c7dad27d3
+  referencedSymbolsHash: sha256:8e5c5baec0a7ac52beca1ad8b6b10c28f8a473067bbd27bc13706d716f9ae8a9
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.RevealVerdict
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: guard
+  claims:
+  - later_chapter_is_excluded
+  - clue_boundary_excludes_explicit
+  - clue_reveal_visible_at_clue_boundary
+  - later_scene_is_excluded
+  - chapter_reveal_under_scene_boundary_is_unknown
+  assumptions:
+  - reading-position-is-chapter-index-then-scene-index
+  - clue-granularity-only-passes-clue-boundaries
+  normalizedSignatureHash: sha256:c7de18099c359f733480f10b17ce9e96b36f8d5742277a3f8f8d535314a21f67
+  normalizedBodyHash: sha256:11acfe86f04649f7d58cb9208d6c7151abc70774b2dbc3e90a1119d2d2e1180b
+  referencedSymbolsHash: sha256:8e5c5baec0a7ac52beca1ad8b6b10c28f8a473067bbd27bc13706d716f9ae8a9
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.KnowledgeVerdict
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: guard
+  claims:
+  - missing_knowledge_is_not_omniscience
+  - misbelief_counts_as_known
+  - forgotten_supersedes_knows
+  - knowledge_is_per_actor
+  assumptions:
+  - last-applicable-knowledge-entry-wins
+  - forgotten-and-unaware-are-not-knowing
+  normalizedSignatureHash: sha256:1000c0046f4a98d3745f881f654e16740cc6fbbec18cb81660415bb0e984cb9b
+  normalizedBodyHash: sha256:506c3866223c225efc9b45064c4209e754df50f4de8094e172062f8d92726b27
+  referencedSymbolsHash: sha256:8e5c5baec0a7ac52beca1ad8b6b10c28f8a473067bbd27bc13706d716f9ae8a9
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.PlanClaimDecision
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: transition
+  claims:
+  - decision_keeps_kind
+  - decision_sets_status
+  assumptions:
+  - author-decision-changes-status-only
+  normalizedSignatureHash: sha256:085fe3c21ebed91d40b7662a911ec7e2fff6c1f3937f52fc27fadaa9c539c75c
+  normalizedBodyHash: sha256:131ebbe76fb7543787240d28a21a0fb9fa563ea0baa082c496d41de835d1fcf0
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.PlanDerived
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: transition
+  claims:
+  - derivation_never_overwrites_author_decision
+  - derivation_may_update_provisional
+  - retraction_accumulates
+  - independent_source_keeps_claim
+  - last_retraction_retires
+  assumptions:
+  - derived-writes-are-provisional-only
+  - retraction-is-a-predicate-over-sources
+  - author-managed-relationships-are-not-overwritten
+  normalizedSignatureHash: sha256:a9b7da6d20d3ddbef3889ab3fe7d9e53f34213e614eaa233282ee358d456915d
+  normalizedBodyHash: sha256:7152423252955d817fcadee92627efba12796b1e5bad80aa4dea8bc920265305
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.HasFullCoverage
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: guard
+  claims:
+  - missing_block_is_not_coverage
+  - pending_block_is_not_coverage
+  - full_coverage
+  assumptions:
+  - coverage-is-keyed-by-document-extractor-and-exact-revision
+  - a-newer-watermark-cannot-substitute-an-older-revision
+  normalizedSignatureHash: sha256:bf051124eeccc31e248a8240e29a9b64e5a9dbdc4627f39cf8a5265adcbee604
+  normalizedBodyHash: sha256:385e45e82733303eb05304929a01d26501b1604c003cba4ea8bb4037ec585a4d
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.PinnedSources
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: guard
+  claims:
+  - rewritten_source_is_not_valid
+  - deleted_block_is_not_valid
+  assumptions:
+  - source-hash-verified-at-the-pinned-revision
+  - unchanged-source-block-keeps-claim-valid
+  normalizedSignatureHash: sha256:079d08eeaebd6674b67b7f0dcf3aef844aed357dc584d932cc2a40cd394a9961
+  normalizedBodyHash: sha256:f236cbf113646aeed372a8086b110ca5188fc770094f86bee1321067bb242259
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.ClaimsAt
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: transition
+  claims:
+  - author_decision_hidden_before_its_revision
+  - older_derivation_stays_visible
+  - future_source_hidden
+  assumptions:
+  - visibility-by-source-vector-not-by-write-time
+  - author-decisions-are-timeline-events
+  normalizedSignatureHash: sha256:fc81f4c3817bda512064956dd9bd60edaf1f907738bc59583d284c038ba0cac3
+  normalizedBodyHash: sha256:37e05e45d33db811af9ec356f296259b133d8c56b6049149e0b3bb6fe4dc4b2f
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: LongePlugins.NovelCore.LocalNovelStore.VisibleAt
+  pathHint: extensions/longe-plugin-novel-core/LocalNovelStore.Archive.cs
+  role: guard
+  claims:
+  - future_source_hidden
+  - older_derivation_stays_visible
+  assumptions:
+  - source-free-versions-follow-the-timeline
+  normalizedSignatureHash: sha256:34b2c813a66d91a6faf81b3e0248d930485f823d34d26934b80a044aa86683bc
+  normalizedBodyHash: sha256:c1a231b857aa24c1174b6789ad0ea4c0ef5c9228e396602be31d4f537ec07d3b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

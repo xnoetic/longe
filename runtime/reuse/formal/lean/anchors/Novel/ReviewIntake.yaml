@@ -1,0 +1,152 @@
+model: Novel/ReviewIntake.lean
+reviewedAt: 3828d6a2bf4b8ce10cf0840480216b12a00d2850
+anchors:
+- symbol: Longe.Novel.Review.Local.NovelContinuityService.AnalyzeImpactAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelContinuityService.cs
+  role: transition
+  claims:
+  - at_most_once
+  - unknown_never_calls
+  - done_replays_instead_of_calling
+  - unarmed_calls_once
+  - payload_mismatch_always_conflicts
+  - claim_rejects_changed_payload
+  - claim_accepts_same_payload
+  - transaction_keyed_ledger_is_unique
+  - explicit_analysis_keeps_ledger_identity
+  - rescan_only_upgrades_unscanned
+  - legacy_request_can_forge_authorization
+  - analysis_never_creates_authorization
+  - analysis_preserves_existing_authorization
+  assumptions:
+  - claim-is-written-before-the-model-call
+  - unknown-outcome-never-recalls
+  - same-request-id-requires-the-same-payload-digest
+  normalizedSignatureHash: sha256:5f7fcbf0665e1d9b9046560d1ebc30f8bedbfd31b25b38d5be135f3e4464e3fe
+  normalizedBodyHash: sha256:cc60e69841fc1be3fb38ff67f964a4b951f637665abb4e3d868df674cf9ae253
+  referencedSymbolsHash: sha256:08d22487272b16832117f4a32e12572f91b014b8f9c2df62970b08832868a13a
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelContinuityService.AggregateDeterministicAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelContinuityService.cs
+  role: transition
+  claims:
+  - committed_aggregate_is_atomic
+  - partial_write_is_not_atomic
+  - transaction_keyed_ledger_is_unique
+  - request_keyed_ledger_duplicates
+  assumptions:
+  - change-set-items-and-watermark-share-one-core-transaction
+  normalizedSignatureHash: sha256:3c2c18d2dcf270bfefa77fafe8174d3de1a474a962e0bb0c9668653c64c46657
+  normalizedBodyHash: sha256:8b9569446fb531962562d9470b803b6af7f3fdd162a2168732a8cdb04aaddfaa
+  referencedSymbolsHash: sha256:6f25c4ca4da32639d6d54f42ed9a22166829442340e1a7454f5019757df7b71b
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelContinuityService.PlanRepairAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelContinuityService.cs
+  role: guard
+  claims:
+  - plan_without_proposal_stays_needs_edit
+  - plan_with_proposal_is_patch_ready
+  - plan_never_invents_proposal_id
+  assumptions:
+  - patch-ready-requires-a-registered-proposal
+  normalizedSignatureHash: sha256:348bd02b486be56f27776fd35b38cf87ed730c4d76d056b5c5f566e2359e4d87
+  normalizedBodyHash: sha256:17fb12582bb3eba18a8ff93c8cf1a95e4ca0dff1069075b56b6e50d45f154fa5
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelContinuityService.GetOutstandingAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelContinuityService.cs
+  role: guard
+  claims:
+  - closed_with_stale_evidence_is_outstanding
+  - closed_and_fresh_is_hidden
+  - open_is_outstanding
+  assumptions:
+  - read-path-downgrades-stale-items-before-the-projection
+  normalizedSignatureHash: sha256:a956032cbc3c424b722349e6bc498891e9c2d357bcaca3443883cefa1ee678ad
+  normalizedBodyHash: sha256:a9223ce4909aa5a81beceab51dcbd88193e259c1ae7705e13787c948c6c8f42b
+  referencedSymbolsHash: sha256:c060b7083c59783a32e3e3d1b84269ef14a2a641d53c1c727910416901f78866
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelContinuityAggregator.ShouldTrack
+  pathHint: src/Longe.Novel.Review.Local/NovelContinuityAggregator.cs
+  role: guard
+  claims:
+  - modification_by_any_actor_opens_ledger
+  - agent_modification_of_existing_document_opens_ledger
+  - agent_new_document_does_not_open_ledger
+  - author_new_document_opens_ledger
+  - derived_publication_never_opens_ledger
+  - should_track_iff
+  - legacy_author_only_rule_misses_agent_modification
+  assumptions:
+  - committed-by-human-prefix-identifies-author
+  - previous-revision-identifies-preexisting-document
+  - derivation-version-identifies-derived-publication
+  normalizedSignatureHash: sha256:30d7cdd9492854aa689c8c2c139484320adcf438c04945f583d4d246175c0d86
+  normalizedBodyHash: sha256:80a64ef0e2c557fd8510b5f15407797d4a03f1d7b438d0fbc11fdc6372da7caa
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelReviewService.ReviewAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: transition
+  claims:
+  - at_most_once
+  - unknown_never_calls
+  - done_replays_instead_of_calling
+  - payload_mismatch_always_conflicts
+  assumptions:
+  - review-claim-is-written-before-any-model-call
+  - report-record-carries-the-request-fingerprint
+  normalizedSignatureHash: sha256:9a5495efd4f64a63bf256e7e277d8900e8ff0bb8dcd4264139c9d1ceb74d066a
+  normalizedBodyHash: sha256:490a3abf41b4963fe054d347ad47fb459b119ddcabd7e5a53e4573ef089f5686
+  referencedSymbolsHash: sha256:4111f4ea6c77b15a4eac887102bdc11e553cbe7752f40e55face53482027b922
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelContinuityService.ApproveRepairScopeAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelContinuityService.cs
+  role: guard
+  claims:
+  - agent_cannot_approve
+  - human_can_approve
+  assumptions:
+  - repair-scope-approval-is-human-only
+  - approval-carries-a-changeset-record-cas
+  normalizedSignatureHash: sha256:d0b9324a8378da25dc15e686bc5860ea01b5b3da6bb35de52f43f5be8acee0d2
+  normalizedBodyHash: sha256:4face33163f090c6ecfc5e493432d8215aabd1d14c0790cbbb2f8e34523efc51
+  referencedSymbolsHash: sha256:e07aa041dace4ed294cc74d24982740aa9c245753ebe3498c391d767157552a7
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelRevisionProposalService.ResolveAuthorizationAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelRevisionProposalService.cs
+  role: guard
+  claims:
+  - agent_without_approval_is_denied
+  - agent_out_of_scope_is_denied
+  - agent_cannot_use_non_human_approval
+  - prior_draft_requires_allowance
+  - approval_fully_covering_is_accepted
+  - human_draft_without_approval_is_accepted
+  assumptions:
+  - agent-write-scope-is-derived-from-the-persisted-authorization
+  - preexisting-manuscript-repair-needs-an-explicit-allowance
+  - revision-numbers-do-not-encode-prior-draft
+  normalizedSignatureHash: sha256:540283807dde462473a43f641beaec0fce93a5642d46ad9a5efc1fa488fc2269
+  normalizedBodyHash: sha256:9bf47962a8396be5c967780ff1b96758444b842b4b06b2c476a28f1a9a1a037a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelRevisionProposalService.ApplyAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelRevisionProposalService.cs
+  role: transition
+  claims:
+  - gate_and_commit_identities_differ
+  - proposal_change_is_a_different_identity
+  - foreign_receipt_is_rejected
+  - flag_mismatch_receipt_is_rejected
+  - matching_receipt_is_accepted
+  - at_most_once
+  - payload_mismatch_always_conflicts
+  assumptions:
+  - request-identity-claim-is-written-before-gate-intent-and-commit
+  - replay-reads-the-winner-receipt-only-when-the-identity-matches
+  - frozen-intent-carries-the-complete-core-commit-payload
+  normalizedSignatureHash: sha256:1b7cbea6b304a90c5ba56b7eecd528088a397e96b63f50d20c9e46441dc8c589
+  normalizedBodyHash: sha256:639e325f7926858759885bec6c09520f154db5956872ee4b1026657ba5ec8710
+  referencedSymbolsHash: sha256:f6b843c205c4f76564a7922fa794d1a0bb5bbdd5eee07376f39e7e6621a22dad
+  disposition: mapped

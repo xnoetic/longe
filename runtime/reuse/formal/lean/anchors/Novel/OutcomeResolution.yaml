@@ -1,0 +1,39 @@
+model: Novel/OutcomeResolution.lean
+reviewedAt: b101fefd27a1edc4fd087e642f28068bbd1101af
+anchors:
+- symbol: Longe.Novel.Production.Local.NovelProductionService.ResolveUnknownOutcomeAsync(string, Longe.Novel.Core.NovelCaller, string, string, string, string, Longe.Novel.Production.UnknownOutcomeResolution, Longe.Novel.Production.UnknownOutcomeAdoption?, System.Threading.CancellationToken)
+  pathHint: src/Longe.Novel.Production.Local/NovelProductionService.cs
+  role: transition
+  claims:
+  - old_partial_write_survives_crash
+  - old_replay_never_resumes
+  - old_success_still_holds
+  - old_fingerprint_ignores_adoption
+  - new_success_allows_resume
+  - new_success_clears_hold
+  - new_failure_is_noop
+  - new_replay_stays_resolved
+  - new_fingerprint_distinguishes_results
+  - new_fingerprint_distinguishes_memo
+  - cas_protects_concurrent_winner
+  - cas_applies_when_expected
+  - replay_read_only
+  - repair_hides_pending_unknown
+  - repair_unblocks_blocked_batch
+  - stale_validation_rejected
+  - unchanged_validation_applies
+  - ignoring_cas_overwrites_winner
+  - new_replay_is_read_only
+  - replay_must_not_repair
+  - fingerprint_injective
+  assumptions:
+  - the decision record, the operation receipt and the batch state CAS commit in one core transaction (all or nothing)
+  - a successful resolve writes Paused with no hold so the author can resume; the pending unknown call disappears because its resolution record exists
+  - the idempotency fingerprint covers the full adoption payload, so the same requestId with a different adopted result is rejected
+  - the CAS baseline is revalidated from the exact state record that is being CASed, and the pending-call boundary is re-read before writing
+  - replay of an already-applied resolve is read-only; it never repairs or clears a hold that belongs to a newer unknown call
+  referencedSymbols: []
+  normalizedSignatureHash: sha256:4e93ce109cf828e3be6b146aac4c9d3de3456b0aee2d749b51011729d43344c7
+  normalizedBodyHash: sha256:2efadc0945ac2f5d5a5295d974a1f945efc1c0bdb0ce599e25a077aa1c955e9c
+  referencedSymbolsHash: sha256:ecf4b92002f2b5f08df663c1268890efc23c8b078838a86b80ca087b2ba48554
+  disposition: mapped

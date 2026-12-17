@@ -21,6 +21,25 @@ Longe.Llm 是旧的模型客户端抽象，写作的生成模型和传记提取�
 
 Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets)把旧工程里指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的相对引用改指 `runtime/cordis`，工程文件保持原样；其余找不到的引用直接报错。`runtime/cordis` 是 M1 迁入并改写过的版本，原测试在它上面运行。
 
+## 旧 Lean 模型
+
+旧仓为上面这些代码写过 Lean 模型。**随代码迁入 45 个，放在 [formal/lean](formal/lean/LongeFormal.lean)，只作建模参考。** 它们描述的是旧代码，不是 M4 至 M6 语义包的模型；新模型仍按语义包写（[AGENTS.md](../../AGENTS.md) 第 5 节），这里的检查通过不算任何场景的形式化验收。
+
+| 对应批次 | 模型 | 定理 |
+| --- | --- | --- |
+| `foundation` | 持久任务的幂等、租约信号、扫描合并、已结算缓存、状态机、限时等待、卸载顺序 | 105 |
+| `agents` | 子进程的终止围栏与输出收集（`Jobs/SubprocessFence`）；Claude 的权限路由、Codex 的外部 MCP 诊断脱敏；出站客户端跨源重定向的头集合（`Evolution/EgressRedirect`，对应 Longe.Http） | 44 |
+| `packages` | 清单准入、语义版本 | 56 |
+| `meeting` | 投影折叠（同一模型里的会议工具、只读 Git 和纪要围栏对应的代码没有迁入） | 30 |
+| `novel` | 作品库、上下文、生产、审校与导出的 26 个模型 | 916 |
+| M1 随 Cordis 迁入的 LocalStorage | 仅属主权限、原子发布、DACL 来源、权限保持、安全打开 | 161 |
+
+共 1312 条命名定理，其中 9 条 `private` 只在临时副本里公开后审计。每个模型保留旧仓的锚点文件（`anchors/`，295 条，其中 229 条指向本目录、41 条指向 `runtime/cordis`、25 条指向没迁入的代码）和相关的缺陷记录（`findings/`，61 份）。锚点里的成员摘要是旧仓评审时的记录，这里不重算；检查只要求每条锚点声称的定理都在迁入的模型里。`DurableTasks/UnloadOrder` 锚在本仓改写过的 `DurableTasksPlugin.Apply` 上，模型里的会话耐久准入一步已不存在，接入前要复核。
+
+没有迁入的模型：DurableTasks 的会话耐久准入两份（代码没迁）与托管运行一份（托管属「不能搬」）；Session、Sandbox、Credentials、Protocols 的其余模型（对应的实现没迁，或只迁了契约）；写作的 15 个客户端、Web、工具与媒体模型；远征的 44 个模型（随远征批次另议）；做差分测试的 `Differential`。
+
+`bash build/reuse-model.sh` 在临时副本里用旧仓的 `leanprover/lean4:v4.34.1` 构建全部模型，用 XP 门禁逐条 `#print axioms`，只允许 `propext`、`Quot.sound`、`Classical.choice`，并核对每个模型的定理数与 [来源清单](upstream.json) 的 `lean` 一节一致。只装了 XP 的 4.24 时这一步报错退出：幂等模型和三个写作模型的证明在 4.24 上不能求值字符串字面量，清单准入模型用到 4.24 没有的引理名，这里不做兼容改写。`build/verify.sh` 的 `reuse-lean` 一步执行同样的检查，结果写入 `artifacts/verification/reuse-lean.json`。
+
 ## 改了哪些地方
 
 | 文件 | 原因 |
@@ -38,6 +57,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `src/Longe.PluginPackages/Longe.PluginPackages.csproj`、`tests/Longe.PluginPackages.Tests/Longe.PluginPackages.Tests.csproj` | 只编译和测试清单准入，去掉安装器、账号、注册表等依赖 |
 | `tests/Longe.DurableTasks.Tests/DurableTasksTests.cs` | 旧测试有竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 再断言，终态化或一直停在 Running 照样失败 |
 | `tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj`（新增） | 旧仓的持久任务测试放在 `Longe.PluginExtensions.Tests` 里，单独成工程，只引用本批工程 |
+| `formal/lean/lakefile.toml`、`formal/lean/LongeFormal.lean` | 只构建 LongeFormal 库，根文件只导入迁入的 45 个模型；旧仓的 CheckAxioms 库和差分测试可执行文件依赖没迁入的模型，公理审计改由 `build/reuse-model.py` 完成 |
 
 ## 怎样复核
 
@@ -46,6 +66,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 ```sh
 python3 -B build/check-reuse.py --legacy ../longe-legacy   # 用旧仓 Git 对象重算每个文件的上游摘要
 bash build/verify-reuse.sh                                  # 来源核对、构建、逐个运行原测试
+bash build/reuse-model.sh                                   # 在旧仓的 Lean 版本上构建旧模型并审计公理
 ```
 
 `build/verify.sh` 的 `legacy-reuse` 一步执行同样的检查，结果写入 `artifacts/verification/reuse.json`。来源核对拒绝三种情况：原样文件与旧仓不同、改写文件没有理由或被再次改动、目录里出现清单外的文件。每个测试工程的通过数不得低于清单记录的数目，跳过的用例必须事先登记。

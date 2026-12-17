@@ -1,0 +1,97 @@
+model: Novel/ReviewEvidence.lean
+reviewedAt: 3ad5ff996143cac70ee00b010cd6128dfa1f49d2
+anchors:
+- symbol: Longe.Novel.Review.Local.NovelReviewService.ValidateFinding
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: guard
+  claims:
+  - classify_ok_source
+  - classify_ok_manuscript
+  - classify_ok_baseline
+  - isPinned_some
+  - isOkB_ok
+  - allChecked_mem
+  - mem_manuscript_of_mem
+  - mem_baseline_of_mem
+  - manuscript_checkOne
+  - accepted_manuscript_nonempty
+  - accepted_manuscript_evidence_located
+  - accepted_baseline_evidence_located_and_pinned
+  - accepted_evidence_from_input
+  - legacyClassify_ok_manuscript
+  - legacyClassify_source_rejected
+  - legacy_rejects_contract_clause_evidence
+  - fixed_accepts_contract_clause_evidence
+  - fixed_keeps_manuscript_anchor_and_pinned_baseline
+  - baseline_evidence_quoting_head_only_text_is_rejected
+  - baseline_evidence_outside_the_pinned_table_is_rejected
+  - fixed_rejects_baseline_only_with_reason
+  - fixed_still_rejects_unknown_block_in_baseline
+  - fixed_still_rejects_foreign_document
+  - fixed_still_rejects_empty_evidence
+  assumptions:
+  - evidence-classification-is-exhaustive-manuscript-baseline-or-foreign
+  - the-baseline-document-revision-comes-from-the-loader-not-from-a-check-in-ValidateFinding
+  - baseline-acceptance-only-requires-the-document-to-be-in-the-pinned-table
+  - quote-match-is-abstracted-as-a-boolean-over-the-actual-block-text-of-the-loaded-revision
+  - the-first-failing-evidence-decides-the-reason-code
+  normalizedSignatureHash: sha256:7ed53a98dab8720c4de20c994d44e08a2adb70d92eb9a54aecf3fd52375ee120
+  normalizedBodyHash: sha256:eb25962634244a122ea31e1ea985ee224333332ec7303c64fad2f5fa62d62f33
+  referencedSymbolsHash: sha256:42440dcc3cde9c71833cffaf883eb0b181ffe97007d29444e4bde4f83e7bf4fc
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelReviewService.ReviewAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: transition
+  claims:
+  - adopted_has_manuscript
+  - adopted_plus_rejected_counts_every_envelope
+  - legacy_accept_spec
+  - legacy_accepted_is_still_accepted
+  - legacy_report_loses_finding_and_is_incomplete
+  - rejected_reason_in_unknown_areas
+  - rejection_means_incomplete
+  - reasonCode_ne_nil
+  assumptions:
+  - rejections-are-recorded-in-rejected-findings-and-also-counted-as-coverage-gaps
+  - every-envelope-becomes-exactly-one-adopted-or-one-rejected-finding
+  - anything-the-old-rule-adopted-the-new-rule-still-adopts-with-manuscript-evidence-unchanged
+  normalizedSignatureHash: sha256:9a5495efd4f64a63bf256e7e277d8900e8ff0bb8dcd4264139c9d1ceb74d066a
+  normalizedBodyHash: sha256:490a3abf41b4963fe054d347ad47fb459b119ddcabd7e5a53e4573ef089f5686
+  referencedSymbolsHash: sha256:4111f4ea6c77b15a4eac887102bdc11e553cbe7752f40e55face53482027b922
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelReviewService.LoadBaselinesAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: guard
+  claims: []
+  assumptions:
+  - author-baselines-are-read-by-the-pinned-revision-from-the-frozen-snapshot
+  - a-missing-baseline-document-simply-does-not-enter-the-acceptance-set
+  normalizedSignatureHash: sha256:12a80aac9368662f1700e2070f3c18764e60e1afffabb0e5410a9613cc95562c
+  normalizedBodyHash: sha256:26fe90923afcb6a1b0daa09d9c0cf83b1fdf0bdd95d037cea8653ab0f910bd24
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelReviewService.BuildReviewPrompt
+  pathHint: src/Longe.Novel.Review.Local/NovelReviewService.cs
+  role: schema
+  claims: []
+  assumptions:
+  - baseline-blocks-and-manuscript-blocks-are-rendered-as-separate-untrusted-sections
+  normalizedSignatureHash: sha256:999b4837caa08caa0a0281fa1a6dad92b540c8717437fdf5312f9bdfef567d5d
+  normalizedBodyHash: sha256:14d3e448022efb33f1c366368b1fe470a000db8cb4dc54ec10efbd49c2747e2e
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Novel.Review.Local.NovelRevisionProposalService.ValidateFindingOwnershipAsync
+  pathHint: src/Longe.Novel.Review.Local/NovelRevisionProposalService.cs
+  role: guard
+  claims:
+  - baseline_filtered_out
+  - baseline_evidence_never_a_repair_target
+  - accepted_targets_are_manuscript_only
+  - fixed_baseline_is_not_a_repair_target
+  assumptions:
+  - repair-targets-are-derived-only-from-Finding.Evidence-which-holds-manuscript-refs
+  - baseline-evidence-lives-in-a-separate-field-and-never-enters-the-write-scope
+  normalizedSignatureHash: sha256:af2b749cc8a95af623b7d17c683669e20eee160db14db0e130e7cc717a2abf34
+  normalizedBodyHash: sha256:fb1f9972ec82acce9d1dbd71ddfc4f68b6b354674141e5eb54cdaad114744a50
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

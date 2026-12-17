@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REUSE = ROOT / "runtime/reuse"
 # Generated build output and the two documents that describe the batches themselves.
-SKIP_DIRS = {"bin", "obj", "TestResults"}
+SKIP_DIRS = {"bin", "obj", "TestResults", ".lake"}
 UNTRACKED = {"README.md", "upstream.json"}
 
 
