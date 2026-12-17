@@ -370,6 +370,7 @@ public sealed partial class AgentDesk
         return new {fact,text=Wire.Utf8.GetString(current.Bytes).TrimStart('\ufeff')};
     }
 
+    // S-41. The change is for the owner to read. The decision stays bound to the exact content (R-6, R-22).
     private object Review(StopInput input)
     {
         var job=Waiting(input.Session,input.Task);
@@ -378,12 +379,14 @@ public sealed partial class AgentDesk
         if (wait.Action is { } act)
             return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
                 sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
+                change=act.Before==null ? null : LineDiff.Compare(act.Before,act.After!),
                 folder=job.Project!.Root,access=job.Session.Mode,provenance=wait.Provenance};
         var p=wait.Proposal;
         return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
             model=job.Snapshot.Label, sources=job.Grant.Materials.Select(m=>m.Source),
             target=job.Grant.Target!.Name,create=p!=null && !p.File.Exists,original=p?.Bytes.Original,
             proposed=p?.Bytes.Proposed,bytes=p?.Bytes.Data.Length,fact=p?.Fact,
+            change=p is {File.Exists:true} ? LineDiff.Compare(p.Bytes.Original,p.Bytes.Proposed) : null,
             provenance=wait.Provenance};
     }
 
