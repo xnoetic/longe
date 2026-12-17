@@ -66,6 +66,17 @@ class HostIsolationTests(unittest.TestCase):
         self.assertFalse(result["pass"])
         self.assertEqual(len(result["unresolved"]), 1)
 
+    def test_generated_build_output_is_ignored(self):
+        root = self.tree()
+        project(root / "host/App/App.csproj")
+        generated = root / "host/App/obj/App.csproj.nuget.g.targets"
+        generated.parent.mkdir(parents=True)
+        generated.write_text('<Project><Import Project="$(NuGetPackageRoot)x/1.0.0/build/x.targets" /></Project>\n')
+        project(root / "host/App/bin/Debug/Copy.csproj", "../../../../runtime/reuse/src/Old/Old.csproj")
+        result = MOD.check(root)
+        self.assertTrue(result["pass"], result)
+        self.assertEqual(result["hostProjects"], ["host/App/App.csproj"])
+
     def test_clean_tree_passes(self):
         root = self.tree()
         project(root / "host/App/App.csproj", "../../runtime/lib/Lib/Lib.csproj")

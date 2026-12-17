@@ -65,8 +65,12 @@ def resolve(file: Path, raw: str) -> Path | None:
 def check(root: Path = ROOT) -> dict:
     root = root.resolve()
     host, reuse = root / "host", root / "runtime/reuse"
-    start = sorted(host.rglob("*.slnx")) + sorted(host.rglob("*.csproj")) + \
-        sorted(host.rglob("*.props")) + sorted(host.rglob("*.targets"))
+    # bin/ and obj/ hold build output generated from the project files checked here
+    # (NuGet's *.nuget.g.props/targets import packages from the NuGet cache).
+    def source(path: Path) -> bool:
+        return not {"bin", "obj"} & set(path.relative_to(host).parts)
+    start = [path for pattern in ("*.slnx", "*.csproj", "*.props", "*.targets")
+             for path in sorted(host.rglob(pattern)) if source(path)]
     queue, seen = list(start), set()
     offending, unresolved = [], []
     while queue:
@@ -85,7 +89,7 @@ def check(root: Path = ROOT) -> dict:
                 offending.append({"from": rel(file, root), "kind": kind, "to": rel(target, root)})
             elif target.is_file():
                 queue.append(target)
-    host_projects = sorted(rel(p.resolve(), root) for p in host.rglob("*.csproj"))
+    host_projects = sorted(rel(p.resolve(), root) for p in host.rglob("*.csproj") if source(p))
     return {"hostProjects": host_projects, "filesVisited": len(seen),
             "references": offending, "unresolved": unresolved,
             "pass": bool(host_projects) and not offending and not unresolved}
