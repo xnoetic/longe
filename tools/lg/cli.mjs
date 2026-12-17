@@ -92,7 +92,7 @@ async function run() {
     return reply('OK', await openApp(entry, session))
   if (cmd === 'why') {
     const state = await session.api('/api/state')
-    if (!['install','upgrade','disable','enable','restore','reinstall','uninstall'].includes(arg))
+    if (!['install','upgrade','replace','disable','enable','restore','reinstall','uninstall'].includes(arg))
       throw new Failure('INVALID_COMMAND')
     const items = state.applications.filter(app => !values[1] || app.id === values[1])
     if (!items.length) return reply('OK',{ action:arg,allowed:false,
@@ -104,7 +104,8 @@ async function run() {
       const code = state.view === 'diagnostics' ? 'READ_ONLY' : offer.code
       const reason = code === 'OK' ? '当前允许此操作，仍需在应用管理中确认。' :
         code === 'BAD_PACKAGE' ? '请先选择签名包并核对身份、版本和权限。' : errors[code]
-      return { app:app.id,action:arg,allowed:code === 'OK',reason,code }
+      // R-6, R-18. The same itemized reason as the management page.
+      return { app:app.id,action:arg,allowed:code === 'OK',reason,code,...(offer.detail ? { detail:offer.detail } : {}) }
     })
     return reply('OK',choices.length === 1 ? choices[0] : { applications:choices })
   }

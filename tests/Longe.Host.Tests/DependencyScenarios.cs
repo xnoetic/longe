@@ -12,6 +12,22 @@ public sealed partial class CenterScenarios
 
     private static DependencyIssue[] Issues(HostError error) => (DependencyIssue[])error.Detail!;
 
+    // R-6, R-18. The screen shows the refusal before anything is confirmed.
+    private static HostError Offered(ApplicationCenter center, string key, string action)
+    {
+        var offer = Assert.Single(App(center,key).Installation.Actions,x => x.Action == action);
+        Assert.False(offer.Allowed);
+        return new HostError(offer.Code,409,offer.Detail);
+    }
+
+    // R-21. A command confirmed on a screen opened before another application changed: the commit checks again.
+    private static Decision Stale(ApplicationCenter center, string key, string action)
+    {
+        var state = App(center,key).Installation;
+        return new Decision(key,new Command(Guid.NewGuid().ToString("N"),action,state.Revision!.Value,
+            state.Generation!.Value,action == "enable" ? state.Digest : null));
+    }
+
     // R-20. Replace the recorded copy so the next start finds it damaged.
     private void Damage(string key)
     {
@@ -87,13 +103,14 @@ public sealed partial class CenterScenarios
         var tasks = await Install(center,Make("tasks","2.0.0",dependencies:[Dep("notes",">=1.0.0 <2.0.0")]));
         var before = App(center,notes).Installation;
         foreach (var action in new[] { "disable","uninstall" })
-        {
-            var error = await Assert.ThrowsAsync<HostError>(() => center.ApplyAsync(Request(center,notes,action)));
-            Assert.Equal("DEPENDED_ON",error.Code);
-            var issue = Assert.Single(Issues(error));
-            Assert.Equal((tasks,"tasks","test.tasks",Fp(author),">=1.0.0 <2.0.0","enabled"),
-                (issue.Key,issue.Name,issue.PackageId,issue.Publisher,issue.Versions,issue.Reason));
-        }
+            foreach (var error in new[] { Offered(center,notes,action),
+                await Assert.ThrowsAsync<HostError>(() => center.ApplyAsync(Stale(center,notes,action))) })
+            {
+                Assert.Equal("DEPENDED_ON",error.Code);
+                var issue = Assert.Single(Issues(error));
+                Assert.Equal((tasks,"tasks","test.tasks",Fp(author),">=1.0.0 <2.0.0","enabled"),
+                    (issue.Key,issue.Name,issue.PackageId,issue.Publisher,issue.Versions,issue.Reason));
+            }
         var after = App(center,notes).Installation;
         Assert.Equal((before.State,before.Revision,before.Generation,before.ReceiptCount),
             (after.State,after.Revision,after.Generation,after.ReceiptCount));
@@ -142,11 +159,14 @@ public sealed partial class CenterScenarios
         var page = await center.OpenAsync(tasks);
         Assert.Equal(1,(await center.CallAsync(new AppCall(tasks,page.Generation,page.Token,"data.write",
             new DraftEdit("清单",0,page.Generation)))).Revision);
-        Assert.Equal("DEPENDED_ON",(await Assert.ThrowsAsync<HostError>(() => center.ApplyAsync(Request(center,notes,"uninstall")))).Code);
+        Assert.Equal("DEPENDED_ON",Offered(center,notes,"uninstall").Code);
+        Assert.Equal("DEPENDED_ON",(await Assert.ThrowsAsync<HostError>(() => center.ApplyAsync(Stale(center,notes,"uninstall")))).Code);
         // Stopped, it cannot come back until the dependency is repaired.
         await center.ApplyAsync(Request(center,tasks,"disable"));
-        var enable = Assert.Throws<HostError>(() => Request(center,tasks,"enable"));
-        Assert.Equal(("DEPENDENCY_UNMET","repair"),(enable.Code,Assert.Single(Issues(enable)).Reason));
+        // An activation from an older screen meets the same check at its trial run (R-21).
+        foreach (var enable in new[] { Offered(center,tasks,"enable"),
+            Assert.Throws<HostError>(() => center.PrepareTrial(Stale(center,tasks,"enable"))) })
+            Assert.Equal(("DEPENDENCY_UNMET","repair",notes),(enable.Code,Assert.Single(Issues(enable)).Reason,Issues(enable)[0].Key));
         await center.ApplyAsync(Choose(center,Make("notes","1.0.1")));
         Assert.Equal("present",Assert.Single(App(center,tasks).Dependencies!).Status);
         Assert.Equal("disabled",App(center,tasks).Installation.State);

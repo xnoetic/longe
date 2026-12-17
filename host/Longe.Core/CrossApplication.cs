@@ -114,29 +114,38 @@ public sealed partial class ApplicationCenter
         }).ToArray();
 
     private static DependencyIssue[] Explain(List<Entry> nodes, string id, DependencyVerdict verdict,
-        VerifiedPackage? candidate)
+        DependencyCandidate? candidate, string? name)
     {
         Entry? Find(string target) => nodes.FirstOrDefault(n => n.Node.Id == target);
         DependencyIssue Issue(string target, string? versions, string reason)
         {
             var found = Find(target);
             var (packageId,publisher) = Split(target);
-            var name = found?.Slot.Label.Name ?? (target == id ? candidate?.Application?.Name : null);
-            return new DependencyIssue(found?.Key,name,publisher,packageId,versions,reason);
+            return new DependencyIssue(found?.Key,found?.Slot.Label.Name ?? (target == id ? name : null),
+                publisher,packageId,versions,reason);
         }
         return verdict.Code switch
         {
-            "DEPENDENCY_UNMET" => candidate!.Requires.Where(d => verdict.Detail.Contains(d.Target)).Select(d =>
-                Issue(d.Target,d.Range.ToString(),Status(Find(d.Target)?.Node,d,candidate.ReliesOnMode,id))).ToArray(),
+            "DEPENDENCY_UNMET" => candidate!.Deps.Where(d => verdict.Detail.Contains(d.Target)).Select(d =>
+                Issue(d.Target,d.Range.ToString(),Status(Find(d.Target)?.Node,d,candidate.Dev,id))).ToArray(),
             "DEPENDED_ON" => verdict.Detail.Select(dependent =>
             {
                 var requirement = Find(dependent)!.Node.Deps.First(d => d.Target == id);
                 var reason = candidate == null ? "enabled" :
-                    !requirement.Range.Contains(candidate.Semantic) ? "range" : "developer";
+                    !requirement.Range.Contains(candidate.Version) ? "range" : "developer";
                 return Issue(dependent,requirement.Range.ToString(),reason);
             }).ToArray(),
             _ => verdict.Detail.Select(member => Issue(member,null,"cycle")).ToArray()
         };
+    }
+
+    private static HostError? Judge(List<Entry> nodes, string id, string action, DependencyCandidate? candidate,
+        string? name)
+    {
+        var world = nodes.Select(n => n.Node).ToArray();
+        var verdict = action is "disable" or "uninstall" ? Dependencies.JudgeDeactivation(world,id) :
+            candidate == null ? DependencyVerdict.Pass : Dependencies.JudgeActivation(world,id,candidate);
+        return verdict.Ok ? null : new HostError(verdict.Code,409,Explain(nodes,id,verdict,candidate,name));
     }
 
     // R-17..R-21, R-22. The cross-application decision for one application's action. A candidate
@@ -145,14 +154,23 @@ public sealed partial class ApplicationCenter
     {
         if (candidate is { ReliesOnMode: true } && !Facts().Mode)
             return new HostError(candidate.Signer == Signer.Local ? "BAD_SIGNATURE" : "UNSUPPORTED_PERMISSION",400);
-        var nodes = Nodes();
-        var world = nodes.Select(n => n.Node).ToArray();
-        var verdict = action is "disable" or "uninstall" ? Dependencies.JudgeDeactivation(world,id) :
-            candidate == null ? DependencyVerdict.Pass :
-            Dependencies.JudgeActivation(world,id,
-                new DependencyCandidate(candidate.Semantic,candidate.Requires,candidate.ReliesOnMode));
-        return verdict.Ok ? null : new HostError(verdict.Code,409,Explain(nodes,id,verdict,candidate));
+        return Judge(Nodes(),id,action,candidate == null ? null :
+            new DependencyCandidate(candidate.Semantic,candidate.Requires,candidate.ReliesOnMode),candidate?.Application?.Name);
     }
+
+    // R-6, R-18, R-21. The screen and lg why show the refusal the commit would give for actions that
+    // need no new package: stopping, uninstalling and enabling the copy on record.
+    private static HostState Crossed(HostState state, List<Entry> nodes, DependencyNode node, string name) =>
+        state with
+        {
+            Actions = state.Actions.Select(offer => !offer.Allowed ? offer : (offer.Action switch
+            {
+                "disable" or "uninstall" => Judge(nodes,node.Id,offer.Action,null,name),
+                "enable" => Judge(nodes,node.Id,"enable",new DependencyCandidate(node.Version,node.Deps,node.Dev),name),
+                _ => null
+            }) is { } refused ? offer with { Allowed = false, Code = refused.Code, Detail = refused.Detail,
+                TargetVersion = null, Digest = null } : offer).ToArray()
+        };
 
     private Func<string,VerifiedPackage?,HostError?> CrossCheck(Slot slot) =>
         (action,candidate) => Judge(slot.Label.Identity,action,candidate);

@@ -227,6 +227,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 var state = slot.Service.Describe(out var meta);
                 var lease = CurrentLease(pair.Key,slot,state);
                 var node = nodes.FirstOrDefault(n => n.Key == pair.Key)?.Node ?? slot.Service.Node();
+                state = Crossed(state,nodes,node,meta?.Name ?? slot.Label.Name);
                 summary.Add(new AppSummary(pair.Key,slot.Label.Identity.Split('@')[0],meta?.Name ?? slot.Label.Name,
                     meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? [],
                     extensions != null && Directory.Exists(Owner(pair.Key,slot).Store),
