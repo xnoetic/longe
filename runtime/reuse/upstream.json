@@ -561,7 +561,9 @@
       "upstream": "dc79ddad0256e2fda405a414b5092a24c2f0a5c817555b8e853c82f49a6f1f18"
     },
     "formal/lean/LongeFormal/Novel/DirectionSeed.lean": {
-      "upstream": "e59a08c18d8dfa5d29068dc493a933b889cd8213093a3709214c11afb8c96537"
+      "upstream": "e59a08c18d8dfa5d29068dc493a933b889cd8213093a3709214c11afb8c96537",
+      "reason": "反例的种子与承诺句子、主角名和职业词取自旧仓真实试跑的模型输出，连同注释、#eval 和定理里出现的这些词一起换成手写的合成文字（#144，同 D-54 对测试样例的处理）；输出形状与定理数不变，定理陈述只换了其中的人名和职业词",
+      "local": "9a6cdbca52a68e133ff85ef5be23d1537cfd58253f96567509b00761b6f3db38"
     },
     "formal/lean/LongeFormal/Novel/ExclusionMatching.lean": {
       "upstream": "3def8fc4ad7c42a1dee8d3d5fa99df73a5d01f8304ff896a15c0a8a3cc099733"

@@ -70,6 +70,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj`（新增） | 旧仓的持久任务测试放在 `Longe.PluginExtensions.Tests` 里，单独成工程，只引用本批工程 |
 | `formal/lean/LongeFormal/LocalStorage/DaclProvenance.lean`、`PermissionPreservation.lean`、`formal/lean/LongeFormal/Novel/RevisionInput.lean`、`src/Longe.Core.Session/InMemorySession.cs` | 只改注释：去掉开发机上的本机路径，指向缺陷记录的地方改指旧仓 `formal/lean/findings/`（#124） |
 | `formal/lean/LongeFormal/Novel/ModelEnvelopeShape.lean` | 反例里三章的标题与摘要、单串的世界规则取自旧仓一次真实试跑的模型输出，换成手写的合成文字；输出形状、定理和定理数不变（#124） |
+| `formal/lean/LongeFormal/Novel/DirectionSeed.lean` | 五个反例的种子与承诺句子、主角名和职业词也取自旧仓真实试跑的模型输出，连同注释、`#eval` 和定理里的这些词换成手写的合成文字；输出形状与定理数不变，定理陈述只换了人名和职业词（#144） |
 | `formal/lean/lakefile.toml`、`formal/lean/LongeFormal.lean` | 只构建 LongeFormal 库，根文件只导入留在这里的 48 个模型；旧仓的 CheckAxioms 库和差分测试可执行文件依赖没迁入的模型，公理审计改由 `build/reuse-model.py` 完成 |
 | 写作测试的样例：审校的 `tests/Longe.Novel.Review.Tests/Fixtures/review-sample/` 与 `ReviewSampleFixture.cs`，生产的 `tests/Longe.Novel.Production.Tests/Fixtures/` 四个样例与 `NovelDirectionSampleReplayTests.cs`（均为新增，替换旧仓的同类文件），以及引用它们或内联了试跑文字的 16 个测试与工程文件 | 所有者 2026-12-17 裁定：旧仓这些样例和测试里的句子取自真实试跑的模型输出，换成手写的合成样例。新样例只模仿当时的输出形态，不沿用当时的文字、人物和情节；断言钉住的行为和各工程的测试数不变，10 条测试随样例改名，逐个文件的理由见来源清单 |
 
