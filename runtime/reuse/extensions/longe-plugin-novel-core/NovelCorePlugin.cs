@@ -5,8 +5,8 @@ namespace LongePlugins.NovelCore;
 
 /// <summary>
 /// novel-core 插件：提供 <see cref="INovelStore"/> 与 <see cref="IStoryArchiveService"/> 的
-/// 本地持久化实现（<see cref="LocalNovelStore"/>）。根目录缺省
-/// <c>${LONGE_HOME:-~/.longe}/novels</c>。
+/// 本地持久化实现（<see cref="LocalNovelStore"/>）。根目录由宿主经 <see cref="NovelCoreOptions.Root"/> 显式传入，
+/// 未配置时拒绝启动。
 /// </summary>
 public sealed class NovelCorePlugin : Plugin, IConfigurablePlugin
 {
@@ -70,19 +70,16 @@ public sealed class NovelCorePlugin : Plugin, IConfigurablePlugin
             return Path.GetFullPath(Environment.ExpandEnvironmentVariables(configured));
         }
 
-        // 复用批次：不读旧 Boot 的 ProfileContext/BootPaths；接入新宿主时由宿主经 configured 传入根目录。
-        // headless 无宿主事实时才按文档 env 缺省。
-        var fallback = Environment.GetEnvironmentVariable("LONGE_HOME")
-            ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".longe");
-        return Path.GetFullPath(Path.Combine(fallback, "novels"));
+        // 复用批次：不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe。
+        // 旧注释已指出只读进程 env 会把作品写进用户全局目录、破坏隔离；接入新宿主前一律由宿主显式传入根目录。
+        throw new InvalidOperationException(
+            "novel-core requires an explicit root directory (NovelCoreOptions.Root) from the host.");
     }
 }
 
 /// <summary>novel-core 插件配置。</summary>
 public sealed class NovelCoreOptions
 {
-    /// <summary>作品根目录；缺省 <c>${LONGE_HOME:-.longe}/novels</c>。</summary>
+    /// <summary>作品根目录；必须由宿主显式配置，没有缺省。</summary>
     public string? Root { get; init; }
 }

@@ -31,7 +31,7 @@
 | ExternalAgents、agent-codex、agent-claude、agent-acp，Subprocess(.Local)、Http、Sandbox、Fs、Shell，以及作为编译依赖整包迁入的 Core.Contracts | M5 本机执行者 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。会话描述与审批桥仍说旧契约 |
 | 命理：Metaphysics.Contracts、metaphysics-calendar、metaphysics-profiles，bazi-chart、bazi-analysis、ziwei-chart 的计算服务 | M6 命理 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | 会议：Meeting.Contracts，longe-plugin-meeting 的投影折叠与状态插件 | M6 会议 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
-| 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm | M6 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
+| 写作：Novel.Core、Context、Production、Review、Export（含 .Local）与对应五个插件，编译依赖旧模型客户端 Longe.Llm 的三个类型（不含凭据描述） | M6 写作 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品 |
 | PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 开放分发 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入宿主的单一写入者 |
 
 ### 还要搬
@@ -68,7 +68,7 @@ M6 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 - **多 Agent 社交**：rooms、roster、AgentRoster、Lanes、lanes-index、lanes-web、client-lanes、frontier。
 - **开发者工具**：Lsp、Roslyn、Typert、Wasm.*、PtcRuntime.*、Sdk.* 与 `sdk/python`、apps/Longe.SdkHost、Attach.*、Evidence、`spikes/`、`templates/`。
 - **Longe 作为 ACP 服务端**：Longe.Acp 与 apps/Longe.AcpHost 让编辑器驱动旧 Agent 循环，M5 只要 Longe 驱动外部执行者，用不上。
-- **已被新 Host 取代的旧外壳**：Web.Client、WebServer、Web.Http、Http、Api、Cli.Commands 的其余部分、apps/Longe.Headless、apps/Longe.Cli、apps/Longe.WebHost。WebHost 仍用作经典模式的对照运行版。
+- **已被新 Host 取代的旧外壳**：Web.Client、WebServer、Web.Http、Api、Cli.Commands 的其余部分、apps/Longe.Headless、apps/Longe.Cli、apps/Longe.WebHost。WebHost 仍用作经典模式的对照运行版。Http 不在此列：Longe.Http(.Host) 是执行者插件的出站与回环依赖，已随 M5 批次迁入。
 - **与新实现重复**：Interaction 中的 PermissionPresets 与 ui-permission-presets（D-40 按 Cindy 实现四档）；llm-failover 与 client-llm-failover（D-35 的智能路由取自 Cindy）；Session.Chain（会话日志已有哈希链）；client-ui-themes（D-29、D-32 的视觉系统）；`web/packages` 下仿 DSH 的 TS 后端（本仓直接锁定 DSH 原版作对照）。
 - **其他**：local-inference（已有本机推理模板）、Usage.* 与 client-usage（其中要粘贴 Claude、Codex OAuth 令牌的提供方不要带）、client-ui-sharing。
 - **渠道**：Channels、channel-telegram、channel-wechat、channel-feishu、Lark、lark、lark-cli-tools。规划只要求没有渠道账号也能用，以后要做就按独立应用接入。

@@ -16,7 +16,6 @@ public sealed class LlmCallConfig
     /// <param name="maxOutputTokens">Optional output-token limit.</param>
     /// <param name="stopSequences">Optional ordered stop strings.</param>
     /// <param name="reasoningEffort">Optional provider-neutral reasoning effort.</param>
-    /// <param name="credentialRecordKey">Optional per-call credential record address (<c>owner/owner-id</c>); overrides the profile's credential address for this call.</param>
     public LlmCallConfig(
         string provider,
         string model,
@@ -24,8 +23,7 @@ public sealed class LlmCallConfig
         float? topP = null,
         int? maxOutputTokens = null,
         IEnumerable<string>? stopSequences = null,
-        ReasoningEffort? reasoningEffort = null,
-        string? credentialRecordKey = null)
+        ReasoningEffort? reasoningEffort = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
         ArgumentException.ThrowIfNullOrWhiteSpace(model);
@@ -57,7 +55,6 @@ public sealed class LlmCallConfig
                 return sequence;
             }).ToArray());
         ReasoningEffort = reasoningEffort;
-        CredentialRecordKey = credentialRecordKey;
     }
 
     /// <summary>Gets the provider route identifier.</summary>
@@ -81,12 +78,6 @@ public sealed class LlmCallConfig
     /// <summary>Gets the optional provider-neutral reasoning effort.</summary>
     public ReasoningEffort? ReasoningEffort { get; }
 
-    /// <summary>
-    /// 本次调用指定的 credential record 地址；缺席时按 profile 的凭据地址解析。
-    /// 经 <see cref="CreateChatOptions"/> 透传到 <c>longe:credential-record-key</c>。
-    /// </summary>
-    public string? CredentialRecordKey { get; }
-
     /// <summary>Creates fresh MEAI options for a single dispatch.</summary>
     /// <param name="tools">Detached declarations visible to the model.</param>
     /// <returns>A new mutable transport options object owned by the caller.</returns>
@@ -96,16 +87,11 @@ public sealed class LlmCallConfig
         return new ChatOptions
         {
             ModelId = Model,
-            AdditionalProperties = CredentialRecordKey is { } recordKey
-                ? new AdditionalPropertiesDictionary
-                {
-                    ["longe:provider"] = Provider,
-                    ["longe:credential-record-key"] = recordKey,
-                }
-                : new AdditionalPropertiesDictionary
-                {
-                    ["longe:provider"] = Provider,
-                },
+            // 复用批次：不带旧的逐次凭据地址（longe:credential-record-key），凭据由新的模型提供方解析（R-8、D-30）。
+            AdditionalProperties = new AdditionalPropertiesDictionary
+            {
+                ["longe:provider"] = Provider,
+            },
             Temperature = Temperature,
             TopP = TopP,
             MaxOutputTokens = MaxOutputTokens,

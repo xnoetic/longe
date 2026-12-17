@@ -10,7 +10,7 @@ namespace Longe.Novel.Export.Local;
 /// </summary>
 public sealed class NovelExportOptions
 {
-    /// <summary>导出产物根目录（owner-only）；null = <c>${LONGE_HOME:-~/.longe}/novel-exports</c>。</summary>
+    /// <summary>导出产物根目录（owner-only）；必须由宿主显式配置，没有缺省。</summary>
     public string? Root { get; init; }
 }
 
@@ -70,11 +70,9 @@ public class NovelExportPlugin : IPlugin, IConfigurablePlugin
             return Path.GetFullPath(Environment.ExpandEnvironmentVariables(configured));
         }
 
-        // 复用批次：不读旧 Boot 的 ProfileContext/BootPaths；接入新宿主时由宿主经 configured 传入根目录。
-        // headless 无宿主事实时才按文档 env 缺省。
-        var fallback = Environment.GetEnvironmentVariable("LONGE_HOME")
-            ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".longe");
-        return Path.GetFullPath(Path.Combine(fallback, "novel-exports"));
+        // 复用批次：不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe。
+        // 旧注释已指出只读进程 env 会把导出根写进用户全局目录、破坏隔离；接入新宿主前一律由宿主显式传入根目录。
+        throw new InvalidOperationException(
+            "novel-export requires an explicit root directory (NovelExportOptions.Root) from the host.");
     }
 }

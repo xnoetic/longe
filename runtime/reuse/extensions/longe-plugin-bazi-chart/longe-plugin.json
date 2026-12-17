@@ -12,10 +12,6 @@
     {
       "packageId": "dev.longe.plugin.metaphysics-calendar",
       "versionRange": "^0.1.0"
-    },
-    {
-      "packageId": "dev.longe.plugin.metaphysics-profiles",
-      "versionRange": "^0.1.0"
     }
   ],
   "catalog": [
