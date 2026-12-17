@@ -240,7 +240,7 @@ export function createSettingsPage(ctx) {
   const heading = node('h1', '设置')
   heading.id = 'settingsHeading'
   heading.tabIndex = -1
-  // S-19, M4-29. The full-screen page covers the 横栏, so it carries the developer-mode words itself,
+  // S-19, D-81. The full-screen page covers the 横栏, so it carries the developer-mode words itself,
   // beside its own title, at every width and in every category, and with the 横栏 shows and hides.
   const developerBadge = node('span', '开发者模式', 'modeBadge')
   developerBadge.id = 'settingsDeveloper'

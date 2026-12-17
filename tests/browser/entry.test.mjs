@@ -2217,7 +2217,7 @@ test('S-19..S-24 / developer mode, packing and dependencies in 应用管理', {t
   assert.equal(await toggle.getAttribute('aria-checked'),'true')
   assert.deepEqual((await mode(page)).relying,[])
   await sizes(page,'developer-empty',[1120,390,320])
-  // M4-29. The full-screen settings page covers the 横栏, so its own title carries the words, in every
+  // D-81. The full-screen settings page covers the 横栏, so its own title carries the words, in every
   // category and at every width, and they come and go with the 横栏's wherever the mode is switched.
   const settingsOf = p => p.locator('#settingsPage')
   const titled = p => p.locator('#settingsDeveloper')

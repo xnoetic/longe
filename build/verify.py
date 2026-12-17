@@ -312,7 +312,7 @@ def browser():
                  "developer-repair-1120","developer-repair-390","developer-repair-detail-1120","developer-repair-stop-1120",
                  "developer-repair-dark-1120","developer-repair-stop-dark-1120","developer-unmet-dark-1120",
                  "developer-settings-1120","developer-settings-dark-1120","developer-out-of-range-1120","developer-data-version-390",
-                 # M4-29. The full-screen settings page carries the mark beside its own title.
+                 # D-81. The full-screen settings page carries the mark beside its own title.
                  "developer-settings-title-1120","developer-settings-title-390",
                  "agent-usage-empty"):
         output(name + ".png")
