@@ -1,7 +1,7 @@
 """Reused longe-legacy batches under runtime/reuse: provenance, build and the original tests.
 
 Not wired into the Host or the Workbench. Passing here shows the migrated code still behaves as its legacy
-tests describe; it does not accept any M4–M6 scenario.
+tests describe; it does not accept any M4, M7 or M8 scenario.
 """
 from __future__ import annotations
 

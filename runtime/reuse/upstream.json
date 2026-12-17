@@ -4,7 +4,7 @@
   "batches": {
     "foundation": {
       "title": "底层存储、协议帧与持久任务",
-      "milestone": "M5、M6",
+      "milestone": "M7、M8",
       "projects": [
         "Longe.Storage",
         "Longe.Storage.Json",
@@ -20,8 +20,8 @@
       }
     },
     "agents": {
-      "title": "M5 进程桥与外部执行者",
-      "milestone": "M5",
+      "title": "M7 进程桥与外部执行者",
+      "milestone": "M7",
       "projects": [
         "Longe.Core.Contracts",
         "Longe.Http",
@@ -50,8 +50,8 @@
       ]
     },
     "metaphysics": {
-      "title": "M6 命理的计算、历法与私密档案",
-      "milestone": "M6",
+      "title": "M8 命理的计算、历法与私密档案",
+      "milestone": "M8",
       "projects": [
         "Longe.Core.Session",
         "Longe.Metaphysics.Contracts",
@@ -68,8 +68,8 @@
       }
     },
     "meeting": {
-      "title": "M6 会议的事件词汇与投影折叠",
-      "milestone": "M6",
+      "title": "M8 会议的事件词汇与投影折叠",
+      "milestone": "M8",
       "projects": [
         "Longe.Meeting.Contracts",
         "Longe.Session.Projection",
@@ -80,8 +80,8 @@
       }
     },
     "novel": {
-      "title": "M6 写作的作品库、上下文、生产、审校与导出",
-      "milestone": "M6",
+      "title": "M8 写作的作品库、上下文、生产、审校与导出",
+      "milestone": "M8",
       "projects": [
         "Longe.Novel.Core",
         "Longe.Novel.Context",
@@ -119,8 +119,8 @@
       }
     },
     "expedition": {
-      "title": "M6 远征的定义、营地、蓝图与奖章目录",
-      "milestone": "M6",
+      "title": "M8 远征的定义、营地、蓝图与奖章目录",
+      "milestone": "M8",
       "projects": [
         "Longe.Expedition.Definitions",
         "Longe.Expedition.Logbook"
