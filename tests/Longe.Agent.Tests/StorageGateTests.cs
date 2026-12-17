@@ -168,7 +168,7 @@ public sealed class StorageGateTests
         var first=true;
         var model=new Model(_=>{ if (!first) return new("好",[],new(1,1)); first=false; throw new ModelError("SERVER",true); });
         await using var t=new TestSession([model],storage:gate);
-        t.Send("问"); // D-76. The user's own message is still accepted.
+        t.Send("问"); // D-82. The user's own message is still accepted.
         var end=await t.Wait();
         Assert.Equal(severe ? ("failed",1,0) : ("completed",2,1),
             (end.GetProperty("phase").GetString(),model.Calls,t.Notes("retry").Count()));

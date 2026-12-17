@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>Host R-26 to R-28, D-76. Every storage vector replays against the decisions the Host really uses.</summary>
+/// <summary>Host R-26 to R-28, D-82. Every storage vector replays against the decisions the Host really uses.</summary>
 public sealed class StorageFormalVectorTests
 {
     private const string FileName = "storage-vectors.json";

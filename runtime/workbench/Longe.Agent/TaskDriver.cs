@@ -557,7 +557,7 @@ public sealed partial class AgentDesk
                     Check(job,false);
                     var visible=err.Code=="NO_PROPOSAL" && reply!=null ? reply.Text : job.Visible.ToString();
                     // D-35. A group moves to its next source at once, only before any output is emitted, within the same attempt budget.
-                    // Host R-27, D-76. No retry that nobody asked for while space is severe or paused.
+                    // Host R-27, D-82. No retry that nobody asked for while space is severe or paused.
                     var automatic=binding.Space.AllowsAutomatic;
                     var moved=automatic && attempt<=5 && !token.IsCancellationRequested && job.Visible.Length==0 &&
                         job.Model is GroupTask g && turn!=null && g.Advance(err,turn);

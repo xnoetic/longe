@@ -1,5 +1,5 @@
 /-
-Host R-26..R-28 · D-76. Storage health, the write-full latch, admission and recheck.
+Host R-26..R-28 · D-82. Storage health, the write-full latch, admission and recheck.
 
 实现到模型的映射表
 
@@ -28,7 +28,7 @@ inductive Status where
   | unknown | normal | notice | severe | paused
   deriving DecidableEq
 
-/-- D-76. Decimal megabytes and gigabytes. -/
+/-- D-82. Decimal megabytes and gigabytes. -/
 def pauseLine : Nat := 64000000
 def severeLine (total : Nat) : Nat := min (total / 100) 2000000000
 def noticeLine (total : Nat) : Nat := min (total / 20) 10000000000
@@ -91,7 +91,7 @@ inductive Work where
   | read | settle | request | change | automatic
   deriving DecidableEq
 
-/-- R-27, D-76. Severe stops only automatic work. Unknown space stops nothing by itself. -/
+/-- R-27, D-82. Severe stops only automatic work. Unknown space stops nothing by itself. -/
 def admits : Status → Work → Bool
   | _, .read | _, .settle => true
   | .paused, _ => false

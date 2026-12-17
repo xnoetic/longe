@@ -714,6 +714,7 @@ function renderStorage() {
   el('storageNotice').hidden = !shown
   if (focused) el('openSettings').focus({ preventScroll:true })
   if (!shown) return
+  el('storageNotice').dataset.status = s.status
   const text = LEVELS[s.status].label + '：' + explain(s) +
     (s.admissionPaused && current === 'library' ? '现在不能安装、更新、启用、停用、卸载或恢复应用，导出照常。' : '')
   if (el('storageText').textContent !== text) el('storageText').textContent = text

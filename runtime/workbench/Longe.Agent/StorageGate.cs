@@ -8,7 +8,7 @@ public interface IStorageGate
 {
     // A model request the user sent, or the next one of a task that already runs.
     bool AllowsRequest { get; }
-    // A retry nobody asked for. Also refused when space is severe (D-76).
+    // A retry nobody asked for. Also refused when space is severe (D-82).
     bool AllowsAutomatic { get; }
     // Any other new durable write.
     bool AllowsChange { get; }
