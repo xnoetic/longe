@@ -53,7 +53,7 @@ def project_file(project):
 
 def main():
     run("python3", "-B", "build/check-reuse.py", "--report", str(OUT / "reuse-sources.json"))
-    # #111: no project under host/ may reach runtime/reuse/ (D-51: the legacy admission is not wired).
+    # #111, #121: nothing outside runtime/reuse/ may reach it (D-51: the legacy admission is not wired).
     run("python3", "-B", "build/check-host-isolation.py", "--report", str(OUT / "reuse-host-isolation.json"))
     run("dotnet", "build", str(REUSE / "Longe.Reuse.slnx"), "--nologo", "-c", "Debug", "-m:1")
     manifest = json.loads((REUSE / "upstream.json").read_text())

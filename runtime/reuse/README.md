@@ -6,7 +6,7 @@
 
 **这里的代码没有接入宿主和工作台。** M7、M8 还没有语义包，M4 的语义包不采用这里的旧准入（D-51），安装、授权、数据归属和界面要等规则定下后再接。测试通过只说明迁入的代码仍按旧测试描述的方式工作，不算任何场景的验收。
 
-宿主不引用这里的任何工程。整套验证的 `legacy-reuse` 一步用 [`build/check-host-isolation.py`](../../build/check-host-isolation.py) 核对：从 `host/` 的解决方案和工程文件出发，沿工程引用、导入和各工程自动带入的 `Directory.Build.props`、`Directory.Build.targets` 逐层找，碰到 `runtime/reuse/` 下的文件或无法展开的路径就不过。
+宿主不引用这里的任何文件，本目录以外的其他工程也不引用。整套验证的 `legacy-reuse` 一步用 [`build/check-host-isolation.py`](../../build/check-host-isolation.py) 核对：从仓库里本目录以外的全部解决方案和工程文件出发（含 `Directory.Build.props`、`Directory.Build.targets`），跳过 `bin/`、`obj/`、`node_modules/` 这类生成目录，沿工程引用和导入逐层找。走到的文件里写的任何路径都算，不只工程引用，还有链接进来的源文件、`Content` 等条目、程序集引用的 `HintPath` 和其余属性、元素的值；通配符能匹配到这里的也算。碰到 `runtime/reuse/` 下的路径，或工程引用、导入里有展不开的属性，就不过，并写明哪个文件引了哪个路径。
 
 `packages` 批次是临时的。宿主自己的封闭准入落地时（D-51、D-65），同一个 PR 把用得上的纯逻辑连同测试移进宿主，并从这里删掉 Longe.PluginPackages、Longe.Evolution 两个工程，以及对着它们的旧 Lean 模型 `Packages/Admission`、`Packages/SemVer`。
 
