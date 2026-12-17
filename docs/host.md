@@ -1,6 +1,6 @@
 # Longe Host 与应用管理
 
-[构建顺序](build-order.md) · [应用架构 v2 草案](app-architecture.md) · [运行时复用评审](cordis-review.md) · [本机启动](m1-start.md) · [默认 Agent](agent.md) · [开放分发](apps.md)
+[构建顺序](build-order.md) · [应用架构 v2 草案](app-architecture.md) · [桌面客户端规划](desktop-app-plan.md) · [运行时复用评审](cordis-review.md) · [本机启动](m1-start.md) · [默认 Agent](agent.md) · [开放分发](apps.md)
 
 ## 入口和职责
 
