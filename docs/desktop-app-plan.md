@@ -1,344 +1,497 @@
-# Longe Desktop App 架构与 macOS 自动更新规划
+# Longe 桌面客户端规划：macOS 原生外壳与自动更新
 
 [全局规划](global-plan.md) · [应用管理](host.md) · [应用架构 v2 草案](app-architecture.md) · [本机启动](m1-start.md) · [旧仓模块的去留](legacy-modules.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
 
-> **文档性质与范围**　本文档定义 Longe 原生桌面客户端（Longe Desktop App）的目标架构、性能优化路线、安全边界，以及基于 Apple Developer ID 与 Sparkle 2 的 macOS 自动更新和发布流水线。按[项目约定](../AGENTS.md)第 4、7 节，本规划不中断现有 M1–M3 验收，也不擅自执行公开发行或外部部署；正式裁定编号与发行动作在评审通过后另行登记和授权。
+> **文档性质**　规划稿。不改变 M1 至 M3 的验收，不执行任何发行、上传或部署（[项目约定](../AGENTS.md)第 4、7 节，D-21）。第 1.2 节是所有者已确认的选择，其余是本稿的提议。会改变用户所见行为的地方列在[第 9 节](#9-待所有者裁定)，等所有者裁定。没有测过的数字不写成目标。核对过什么、没核对什么见[第 10 节](#10-核对范围)。
 
----
+## 1. 现状和已确认的方向
 
-## 1. 现状基线与已确认方向
+### 1.1 现状
 
-### 1.1 当前技术栈的天然优势
+代码核对到本 PR 的基线 `6a7292e`，裁定核对到 D-58。
 
-Longe 现有工程架构非常克制，具备极高的桌面端性能上限：
+- **Longe Host**（[Longe.Host.csproj](../host/Longe.Host/Longe.Host.csproj)）：.NET 10，`WebApplication.CreateSlimBuilder`，只在回环地址上监听一个随机端口。经 Longe.Core 引用 Cordis、Cordis.Loader、Cordis.Supervision 和 Longe.PluginArtifacts，另引用 Longe.Agent、Longe.Terminal 与 Longe.LocalStorage。不引用 Roslyn，正式入口不装载脚本和插件程序集（[验收](../semantics/host/06-acceptance.md) A-33，D-50、D-51）。Debug 输出里这些托管程序集合计 3.06 MB。
+- **前端**：`web/` 1.11 MB，`apps/workbench/` 0.22 MB，原生 ES 模块，没有构建步骤，不依赖 Node.js 运行时。应用页面装在 `sandbox="allow-scripts"` 的 `srcdoc` 内嵌框架里，窗口之间靠 `BroadcastChannel` 和 Host 接口同步。S-10 的独立窗口由 [shell.js](../web/shell.js) 用 `window.open` 打开，[detached.js](../web/detached.js) 接入。
+- **现在怎样启动**：[desktop/](../desktop) 下的两个启动器对应「Longe」和「应用管理」两个入口，经 `lg` 拉起 Host。Host 把端口写进档案里的 `endpoint.json`，启动器每 120 毫秒查一次，再用档案里的 `owner.key` 换一张 60 秒内有效、只能用一次的票据，在系统浏览器里打开 `/apps?home#ticket=…` 或 `/apps#ticket=…`。页面用票据换到的界面会话 8 小时后过期。所有界面响应都带 `Cache-Control: no-store`（[LocalServer.cs](../host/Longe.Host/LocalServer.cs)）。
+- **偏好存在哪**：「显示教程」和项目栏的分组、次序存在宿主的本机用户档案里。深浅色、栏位和尺寸存在浏览器当前来源的 `localStorage` 里，端口一变就丢（[应用管理](host.md)）。
+- **工具链和凭据**：所有者的开发机是 Apple Silicon，macOS 27.0，装的是 Command Line Tools（Swift 6.4）和 .NET SDK 10.0.402，没有装 Xcode。`xcodebuild`、XCTest 和 Instruments 用不了，`notarytool`、`stapler`、`codesign` 和 Swift Testing 可用。机器上已有 Developer ID Application 证书和 notarytool 的钥匙串配置，配置名和证书持有人不写进仓库。
+- **旧仓做过一遍**：[旧仓模块的去留](legacy-modules.md)把旧仓的 Desktop.PhotinoX、Longe.Desktop、Update、Longe.Updater 和 `workers/updates` 列在「最好搬，正式发行时再评估」，并把「正式发行要不要原生桌面外壳」列为待所有者确认。取舍见 1.4。
 
-- **后端（[Longe.Host.csproj](../host/Longe.Host/Longe.Host.csproj)）**：纯 **.NET 10**（`WebApplication.CreateSlimBuilder` + 回环 Kestrel 随机端口），仅引用 `Cordis`、`Cordis.Loader`、`Cordis.Supervision`、`Longe.PluginArtifacts`、`Longe.Agent`、`Longe.Terminal` 与 `Longe.LocalStorage`。**不包含 Roslyn，也禁止向 Host 进程载入第三方动态 DLL**（见 [D-50](../semantics/decisions.md) 与[应用架构 v2 草案](app-architecture.md)），全部托管业务程序集约 2.5 MB。
-- **前端（`web/` 与 `apps/workbench/`）**：**零构建 Vanilla ES Modules**（合计约 1.4 MB，无 React / 打包器 / Node.js 运行时），直接依赖浏览器原生沙箱 `iframe`（`sandbox="allow-scripts"`）+ `MessageChannel`、`BroadcastChannel`、S-10 独立窗口（[detached.js](../web/detached.js)）与[视觉令牌](../DESIGN.md)定义的宣纸/月夜毛玻璃界面。
-- **签名凭据基础**：所有者开发机已就绪 Apple 个人开发者账号签名身份（Team ID `VG2HZ4M8RF`、`Developer ID Application` 证书）及 `notarytool` 钥匙串配置（`tether-notary`），同时具备 `Swift 6.4 / Xcode` 与 `.NET 10 (osx-arm64)` 工具链。
+「桌面外壳」指本稿新增的 Swift 进程。这个词还没有进[词表](../semantics/host/01-glossary.md)，T-22 已有「外壳」的用法，立项时补。
 
-### 1.2 已确认的核心产品与工程选择
+### 1.2 所有者已确认的选择
 
-1. **外壳策略：macOS 极致原生优先** —— 采用 **Swift（AppKit + WKWebView）超薄原生壳 + 包内 `.NET 10 Longe.Host`**。首期专注 **Apple Silicon（`osx-arm64`）**，后续再独立补齐 `osx-x64`；Windows / Linux 在开发期继续使用浏览器模式，未来按需各自配原生薄壳（WebView2 / WebKitGTK）并共享同一套无界面 `Longe.Host`。
-2. **进程拓扑：双进程受控监督** —— Swift 原生主进程拉起并监督包内独立的 `.NET 10 Longe.Host` 子进程，绝不把 CoreCLR 混入 AppKit 主进程。
-3. **自动更新引擎与体验：Sparkle 2 + 后台静默下载、用户显式重启** —— 利用 Apple Developer ID + Sparkle EdDSA 双重验签与 `bsdiff` 二进制增量补丁；后台静默检查与下载，仅在界面低调提示「重启以更新」，**绝不强行打断运行中的 Agent 任务**。
-4. **更新托管：双源静态发布** —— 以 **Cloudflare R2（`updates.xnoetic.com`）** 作为主自动更新源（承载 `appcast.xml`、`.zip`、`.delta` 与 `.dmg`），同步发布至 **GitHub Releases（`xnoetic/longe`）** 作为公开版本存档与首次/回退下载页。
+下面四项在起草本稿时由所有者确认，还没有登记进[裁定记录](../semantics/decisions.md)。合入前登记，编号取当时最小的空号。
 
-### 1.3 明确排除的方案
+1. **外壳**：macOS 先做原生外壳，Swift（AppKit）加 WKWebView，应用包里带 .NET 10 的 Longe Host。先做 Apple Silicon（`osx-arm64`），Intel（`osx-x64`）以后补。Windows 和 Linux 继续用浏览器，以后各配各的薄外壳，共用同一个 Host。
+2. **进程**：外壳进程拉起并看管包里的 Host 子进程，不把 .NET 运行时装进外壳进程。
+3. **更新**：Sparkle 2。后台检查和下载，界面上提示，用户点了才重启安装，不打断正在跑的任务。
+4. **托管**：Cloudflare R2 放更新源，GitHub Releases 放公开的版本存档和首次下载。
 
-| 被排除方案 | 排除原因 |
+这四项没有覆盖三件事：更新域名现在被旧服务占着（6.5），关窗和退出时任务怎么办（2.6），新版起不来怎么回到旧版（6.3）。
+
+### 1.3 没有采用的方案
+
+| 方案 | 不采用的原因 |
 | --- | --- |
-| **Electron / CEF** | 附带整套 Chromium + Node.js，安装包增加 120–180 MB、空闲常驻内存增加 200–400 MB、冷启动慢一个数量级；Longe 前后端零依赖 Node.js，完全违背性能目标。 |
-| **纯原生重写 UI（SwiftUI / Avalonia）** | 破坏 Longe「宿主在沙箱 iframe 中运行任意开放分发签名 Web App」的核心定位，与 [D-50](../semantics/decisions.md) 的 Tier 0/1/2 架构冲突。 |
-| **继续沿用旧仓 PhotinoX 单进程壳** | 必须先完成整个 CoreCLR 初始化才能呈现首帧；macOS 标题栏毛玻璃、原生菜单、S-10 多原生窗口与 Sparkle 2 集成都要靠脆弱的 ObjC `objc_msgSend` P/Invoke 反射（见[旧仓模块的去留](legacy-modules.md)）。 |
-| **Tauri v2（Rust 壳）** | 引入 Rust + .NET 双重编译链；macOS 默认更新机制为全量覆盖替换，缺少 Sparkle 2 原生 `bsdiff` 增量补丁与 macOS XPC 权限管理体验。 |
+| Electron、CEF | 自带一份 Chromium 和 Node.js，包体和常驻内存都更大。Longe 的前后端都用不到 Node.js。 |
+| 用 SwiftUI 或 Avalonia 重写界面 | 应用是签名的网页，要装在沙箱框架里运行（D-3、D-50），界面不能改成原生控件。 |
+| 沿用旧仓的 PhotinoX 单进程外壳 | 首帧要等 .NET 运行时初始化完。标题栏、主菜单和多窗口都靠 P/Invoke 调 Objective-C 运行时（旧仓的 `NativeObjcRuntime`、`MacMainMenu`、`MacWindowChrome`），接 Sparkle 还要再加一层。 |
+| Tauri v2 | 自带的更新器每次下载完整包，没有增量补丁。外壳用 Rust 写，调 AppKit 和 Sparkle 仍要过一层绑定。它的好处是一套外壳覆盖三个系统，本方案放弃了这一点：Windows 和 Linux 以后要各写一个外壳。 |
 
----
+### 1.4 旧仓桌面与更新模块的取舍
 
-## 2. 进程拓扑与生命周期设计
+按 D-10，旧仓做过的模块先审再定。旧仓基线是 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4)，下表只读了源码和注释，没有构建或运行。
 
-### 2.1 为什么选择「双进程受控监督」
-
-对比三种 Swift + `.NET 10` 组合方式：
-
-| 方案 | 结论 | 核心依据与反例 |
+| 旧模块 | 它做了什么 | 本稿的取舍 |
 | --- | --- | --- |
-| **方案 1：Swift 原生主进程 + 独立 `.NET 10 Longe.Host` 子进程** | **采纳** | ① 主 `.app` 保持纯原生 Mach-O，**零 JIT 权限放宽**；② Swift ~30–50 ms 直出原生毛玻璃窗体，零白屏；③ Host 崩溃或升级失败时 Swift 壳不闪退，可原地切换至原生恢复页；④ `Longe.Host` 保持纯粹无界面服务，零耦合复用；⑤ Sparkle 更新前可精确等待 Host 优雅停机并释放 `host.lock`。代价仅为多一个 ~10 MB 的极薄外壳进程。 |
-| **方案 2：单进程内嵌 `libhostfxr`** | 否决 | 主 `.app` 必须开放 `allow-jit` / `allow-unsigned-executable-memory` / `disable-library-validation`；CoreCLR 崩溃直接导致整个应用闪退且无法原地恢复；AppKit 终止回调与 Kestrel 停机交织易产生关停竞态。 |
-| **方案 3：`SMAppService` LaunchAgent 常驻** | 否决 | 退出窗口后仍在后台常驻占内存；首次安装触发系统后台项打扰；Sparkle 替换 `.app` 时无法自动重启旧守护进程，极易出现版本错配与锁冲突。 |
+| Desktop.PhotinoX、Longe.Desktop | PhotinoX 窗口、主菜单、目录选择、导航闸（`NavigationGate`）、单实例锁加本机套接字激活（`DesktopSingleInstance`）、有任务在跑时的关闭确认（`DesktopShutdownCoordinator`） | 不搬代码。取导航闸的判定和测试用例（4.3）、关停顺序的测试观察点（2.6）。关闭确认的含义以本仓 R-17 为准，不照搬旧仓。 |
+| Update、Update.Local、Longe.Updater | 带密钥环的签名清单、暂存、操作日志，以及独立的更新助手：等旧进程退出，原子交换安装目录，探测新版是否健康，不健康就自动换回旧版 | 换成 Sparkle 2，得到增量补丁和成熟的安装器，少维护一套代码。**代价是失去自动回滚**，见 6.3。 |
+| `workers/updates` | Cloudflare Worker 加私有 R2 桶：固定路由，发布前复核摘要，频道指针一次写入 | 不搬。保留「先传不可变制品，最后切指针」的发布顺序（6.4）。它现在还占着 `updates.xnoetic.com`，见 6.5。 |
+| `scripts/package-desktop.sh` | 打包、签名、公证，Bundle ID 是 `dev.longe.desktop` | 不搬。新包用新的 Bundle ID，两个应用可以并存，互不接管数据（D-1）。 |
 
-### 2.2 总体分层架构
+把这几项从「最好搬」改判为不搬，按 D-55 的先例要所有者同意，列在第 9 节第 4 条。
+
+## 2. 进程与生命周期
+
+### 2.1 为什么是两个进程
+
+| 方案 | 结论 | 依据 |
+| --- | --- | --- |
+| 外壳进程加 Host 子进程 | 采用 | 外壳的可执行文件不需要放宽 JIT 权限。窗口不用等 .NET 启动。Host 崩溃时外壳还在，能给出恢复入口。Host 仍是没有界面的服务，其他系统照旧用它。更新前外壳能等 Host 退出并放开 `host.lock`。代价是多一个进程，评审抽样里它占约 20 MB。 |
+| 在外壳进程里用 hostfxr 装载 .NET | 不采用 | 整个应用都要带 JIT 权限。运行时崩溃会带着窗口一起退出。AppKit 的退出回调和 Kestrel 的停机要在同一个进程里排先后。 |
+| Host 注册成登录项常驻 | 不采用 | 关掉窗口后仍占内存，安装时系统会提示新增了后台项目。更新替换应用包之后，旧的后台进程还在跑旧版本，容易和新外壳对不上、抢锁。 |
+
+### 2.2 分层
 
 ```mermaid
 flowchart TB
-    subgraph Bundle["Longe.app (Developer ID 签名 + Apple 公证)"]
-        subgraph Shell["Swift / AppKit 主进程 (零 JIT Entitlement)"]
-            MainWin["主窗口 NSWindow + WKWebView + NSVisualEffectView"]
-            DetachedPool["S-10 独立窗口池 NSWindow[] (共享 WKWebsiteDataStore)"]
-            Bridge["最小受信桥 (NSOpenPanel / 菜单 / 快捷键 / 原生恢复页)"]
-            Sparkle["Sparkle 2 引擎 (EdDSA + Team ID 双验签 / Delta 补丁)"]
+    subgraph Bundle["Longe.app（Developer ID 签名，Apple 公证）"]
+        subgraph Shell["桌面外壳：Swift / AppKit，不带 JIT 权限"]
+            MainWin["主窗口：NSWindow + WKWebView"]
+            Views["独立窗口（S-10）"]
+            Native["恢复页、主菜单、目录选择面板"]
+            Sparkle["Sparkle 2"]
         end
-        subgraph Host["受控子进程: Longe.Host (.NET 10 R2R+Trim -> NativeAOT)"]
-            Kestrel["回环 Kestrel (127.0.0.1:0)"]
-            Cordis["Cordis 生命周期 / 单写者注册表 / ViewRegistry"]
-            Agent["Longe.Agent / PTY / Keychain 凭据盲管"]
+        subgraph Host["子进程 longe-host：Longe Host（.NET 10）"]
+            Kestrel["回环监听，随机端口"]
+            Core["安装记录、Cordis 作用域、ViewRegistry"]
+            Agent["Longe Agent、终端、钥匙串"]
         end
     end
-
-    Shell -->|"posix_spawn + 匿名管道零落盘交接 (port, ticket, instance)"| Host
-    MainWin <-->|"http://127.0.0.1:port 同源通信 + sandbox iframe"| Kestrel
-    DetachedPool <-->|"http://127.0.0.1:port + BroadcastChannel"| Kestrel
-    Sparkle -.->|"静态 HTTPS 检查与增量下载"| R2["updates.xnoetic.com (Cloudflare R2)"]
-    R2 -.->|"同步版本存档与人工下载"| GH["GitHub Releases (xnoetic/longe)"]
+    Shell -->|"拉起；两条匿名管道：交接与控制、存活"| Host
+    MainWin <-->|"http://127.0.0.1:端口，沙箱框架装应用"| Kestrel
+    Views <-->|"同一来源，BroadcastChannel"| Kestrel
+    Sparkle -.->|"HTTPS：更新清单、增量包、完整包"| Feed["更新源"]
 ```
 
-### 2.3 零落盘启动握手与关停语义
+### 2.3 启动交接
 
-1. **匿名管道握手（消除轮询延迟）**
-   - Swift 壳创建一对只写匿名管道（`pipe`），通过 `--desktop-pipe <fd>` 传给 `Longe.Host` 子进程（同时关闭父进程写端与无关 fd）。
-   - `Longe.Host` 绑定 `127.0.0.1:0` 就绪后，立即向该管道写入单行 JSON 并关闭写端：
-     ```json
-     {"port":54321,"instance":"<hex>","ticket":"<64-hex-one-time-ticket>","ownerToken":"<64-hex-process-token>"}
-     ```
-   - `ticket` 为一次性 UI 兑换票据（与现有 [LocalServer.cs](../host/Longe.Host/LocalServer.cs) `/api/session` 完全一致），`ownerToken` 仅存 Swift 壳内存中用于查询忙碌态与发送 `/api/shutdown`，**全程不写盘、不进环境变量、不出现在命令行参数中**。
-   - 同时由 Swift 壳打开一个存活监控管道（或父进程退出监听 `kqueue EVFILT_PROC / NOTE_EXIT`），若父进程异常被强杀，`Longe.Host` 立即感知并优雅自停，避免孤儿进程占锁。
-2. **单实例与二次激活**
-   - 生产档案目录固定在 `~/Library/Application Support/Longe/`（权限 `0700`），通过 `host.lock` 独占内核锁保证同一档案同一时刻仅运行一个宿主实例。
-   - 从 Finder、Spotlight 或 Dock 再次点击 Longe 时，macOS `NSApplication` 自动唤醒已有实例并触发 `applicationShouldHandleReopen`，直接把主窗口置前；若从命令行手动重复拉起，检测到已有实例锁时通过私有 Unix Domain Socket 发送激活信号后以退出码 `0` 退出。
-3. **窗口关闭与退出语义（明确默认口径）**
-   - **独立窗口（S-10）**：关闭仅向 Host 调用 `/api/views/{viewId}/close` 撤销该视图订阅与未使用票据，**绝不停止运行中的 Agent 任务，也不关闭主窗口**。
-   - **最后一个窗口关闭 / `Cmd+Q`**：默认遵循「不偷偷常驻后台、但绝不静默杀任务」。Swift 壳向 Host 查询是否有运行中的 Agent 任务或活跃终端会话：
-     - **无运行中任务**：发送 `/api/shutdown`，等待 Host 刷盘并释放 `host.lock`（超时上限 5 秒）后优雅退出。
-     - **有运行中任务**：弹出原生确认对话框，提供「取消（保持运行）」与「停止任务并退出」两项（默认焦点在「取消」）。
-4. **Host 故障时的原生恢复页**
-   - 若 `Longe.Host` 启动失败、10 秒内未完成管道握手，或运行期间非预期退出（退出码非 0），Swift 壳不闪退，立即切换主窗口为**内置纯原生 Swift 恢复视图**（零网络、零外部依赖）：
-     - 展示稳定错误码与最近脱敏诊断摘要（严禁打印凭据、密钥或用户正文）；
-     - 提供四个明确动作：**重试启动**、**在 Finder 打开数据与日志目录**、**导出只读诊断包**、**前往版本存档回退上一版**。
+1. 外壳用 `posix_spawn` 拉起 `longe-host`，标准输入输出之外只传两个描述符：一条管道由 Host 写、外壳读，用来交接和传控制消息；另一条由外壳写、Host 读，兼作存活信号。其余描述符不继承。Host 一拿到这两个描述符就把它们设成不随 `exec` 继承，终端和工具子进程拿不到（R-23 已要求子进程拿不到宿主的启动配置）。
+2. Host 监听好之后往第一条管道写一行 JSON：
 
----
+   ```json
+   {"port":54321,"instance":"<hex>","version":"0.1.0","ticket":"<64 位十六进制>"}
+   ```
 
-## 3. 极致性能优化蓝图与量化指标
+   票据和现有 `/api/session` 的用法一样，60 秒内有效，只能换一次。外壳核对 `version` 和自己包里的版本一致，不一致按 2.7 处理。端口、票据都不写盘，不进环境变量和命令行。
+3. 之后的控制消息走同一对管道，按行的 JSON：外壳向 Host 要新票据、问有没有事在办、报告某个原生窗口已关、请求停机；Host 请外壳弹目录选择面板。管道只有拉起它的父进程拿得到，所以不需要再发一个外壳凭据。另一种做法是走 HTTP，给外壳一个只在内存里的凭据，也可行，多一个要保护的秘密和一类 HTTP 调用方，P0 定。不管走哪条，外壳能做的只有这几件事，不能安装、卸载或读写应用数据，要写进宿主规则（对应 R-7）。正式版不再有 `owner.key`、`endpoint.json` 和 `lg` 这类调用方。
+4. 外壳退出或被杀时，Host 从第二条管道读到文件尾，自行停机，免得留下占着锁的孤儿进程。**代价**：外壳崩溃会连带停掉正在跑的任务。要让任务在外壳崩溃后继续，就得让 Host 后台常驻，1.2 第 2 项没有选这条路。
+5. 什么算启动失败：子进程已经退出，或者管道关闭时还没收到这一行。**只是慢不算失败。**宿主规则对操作结果的要求是不能用定时器推断失败（[规则](../semantics/host/03-rules.md)），启动同理。新装或刚更新后的第一次启动，系统要先核对整个应用包，评审抽样里一个新二进制的首次启动在进到 `main` 之前多花了 0.6 至 0.8 秒，包越大越久。超过预期时间时显示还在启动和查看诊断的入口，不切到恢复页，也不设「若干秒没交接就算失败」的上限。
+6. 上一个实例还没退干净、`host.lock` 仍被占时，先有界等待再报错。更新后重启最容易碰到。
 
-在完全复用现有 `.NET 10` 后端与零构建前端的前提下，性能压榨分为**一期（首版达标，低风险立即落地）**与**二期（NativeAOT 极限压榨）**两个阶段：
+### 2.4 两个入口
 
-### 3.1 量化目标矩阵
+宿主一直有两个入口（T-10、R-9、D-27、A-34）。「Longe」对应 `/apps?home`：首次打开会预装随附工作台，工作台可用就进工作台，否则回应用管理。「应用管理」对应 `/apps`：没有安装副作用，工作台坏了也进得去。现在是两个启动器。
 
-| 指标 | 一期目标（R2R + Trimmed） | 二期目标（.NET 10 NativeAOT） | Electron 参考对照 |
-| --- | --- | --- | --- |
-| **冷启动首帧（出原生窗口）** | **< 50 ms** | **< 40 ms** | 600–1500 ms |
-| **冷启动可交互（Host 就绪并渲染工作台）** | **180–300 ms** | **< 100 ms** | 1200–2500 ms |
-| **空闲常驻总内存（RSS）** | **85–140 MB** | **60–95 MB** | 350–600+ MB |
-| **首次安装包体积（`.dmg`, `osx-arm64`）** | **32–45 MB** | **15–22 MB** | 120–180 MB |
-| **日常自动更新下载量** | **2–6 MB**（Sparkle Delta） | **1–3 MB**（Sparkle Delta） | 80–150 MB |
-| **打开 S-10 独立窗口延迟** | **< 80 ms**（共享 WebKit 进程） | **< 60 ms** | 300–600 ms |
+桌面应用只有一个图标：
 
-### 3.2 一期 6 项核心性能工程措施
+- 点图标、从启动台或聚焦打开，是「Longe」入口。
+- 运行中，主菜单和 Dock 图标菜单各有一项进应用管理，打开 `/apps`。
+- 冷启动时怎样直接进应用管理（按住 Option、启动参数，或另放一个小应用），P1 定。A-34 的「单独查看不会安装工作台」照样要过。
 
-1. **.NET 10 发布构型最大化预编译与内存收敛**
-   - `PublishReadyToRun=true`：把 `Longe.Host` 及依赖预编译为 `arm64` 原生机器码，消除冷启动 JIT 编译尖峰（实测可砍掉 50%–70% 启动耗时）。
-   - `TieredPGO=true` + `InvariantGlobalization=true`（已开启）：保留热点路径分层优化，去除 ICU 全球化数据体积。
-   - `PublishTrimmed=true`（配合显式 trimmer root 清单）+ 新代码统一使用 `System.Text.Json` Source Generator：削减未使用的 BCL / ASP.NET 程序集，同步缩小 `.dmg` 与工作集内存。
-   - `ServerGarbageCollection=false`（Workstation GC）并启用 **.NET 10 DATAS**（Dynamic Adaptation To Application Sizes）：Agent 空闲后主动向 macOS 归还物理内存，防止长开工作台内存只升不降。
-2. **Swift 首帧零等待骨架**
-   - `applicationDidFinishLaunching` 同步创建主 `NSWindow`，立即挂载原生 `NSVisualEffectView` 与匹配当前浅/深色主题的宣纸/月夜背景色，**不等待 `Longe.Host` 就绪**；后台异步等待匿名管道返回后直接加载 `http://127.0.0.1:<port>/apps?home#<ticket>`，首帧与内容衔接无白屏闪烁。
-3. **Kestrel 静态资产常驻内存响应**
-   - `web/` 总计仅 1.1 MB。桌面生产模式下启动时将允许列表内的静态资产预读入不可变内存缓冲并预算 `ETag`，主窗口与 S-10 独立窗口加载静态资源零磁盘 I/O、零压缩开销。
-4. **WebKit GPU 合成防掉帧**
-   - 窗口底层的半透明毛玻璃材质由 macOS 原生 `NSVisualEffectView`（GPU 窗口合成器直接完成）承载，在 `html[data-platform="darwin"]` 样式分支下避免对大面积滚动容器叠加多层 CSS `backdrop-filter: blur()`，彻底规避 WebKit 离屏合成掉帧和风扇起飞。
-   - 终端流式输出与 Agent 轨迹流在前端维持 `requestAnimationFrame` 合批渲染，避免逐字符 DOM 重排。
-5. **共享单 `WKWebsiteDataStore` 与进程池**
-   - 主窗口与所有 S-10 独立窗口共享同一个 `WKWebViewConfiguration` 派生配置，复用同一 WebKit 渲染进程、字体缓存与脚本字节码缓存，避免每开一个独立窗口就多吃一份 50 MB 渲染进程内存。
-6. **消灭高频子进程开销**
-   - 用 Swift 原生 `NSOpenPanel` 直接替换 [ProjectPicker.cs](../host/Longe.Host/ProjectPicker.cs) 中的 `/usr/bin/osascript` 子进程调用，目录选择从几百毫秒降到瞬时呼出。
+### 2.5 单实例
 
-### 3.3 二期演进：向 `.NET 10 NativeAOT` 收敛
+从访达、Dock、聚焦再次打开时，系统会把已经在跑的实例带到前面，外壳在 `applicationShouldHandleReopen` 里把主窗口显示出来。只有直接运行包里的可执行文件才会多出一个进程：它启动时先查同一个 Bundle ID 有没有实例在跑，有就激活它然后退出，不去拉 Host。用不着旧仓那条本机套接字。
 
-当前 `Longe.Host` 距离完全 NativeAOT 的障碍非常明确且可控：
-- [Cordis.Loader](../runtime/cordis/src/Cordis.Loader) 中的配置映射反射（`Activator.CreateInstance` / `GetProperties`）—— 生产桌面模式仅装配静态已知的宿主核心服务，可改用编译期源生成注册表；
-- `YamlDotNet` 反射序列化 —— 替换为 `YamlDotNet` 静态上下文或纯 JSON 契约；
-- ASP.NET Minimal API 与 `System.Text.Json` —— `.NET 10` 已完整支持 `CreateSlimBuilder` + 请求委托源生成 + JSON 源生成。
+### 2.6 关窗、退出和正在跑的任务
 
-切入 NativeAOT 后的双重红利：**Host 启动压至 < 30 ms、常驻内存砍半、包体减半**，更重要的是连内部 `longe-host` helper 都不再需要 `com.apple.security.cs.allow-jit` 权限。
+现有规则：关闭视图只解除它自己的订阅（R-15）。关闭最后一窗时列出运行中和待处理的任务，离开不等于请求停止，请求停止不等于已终止（R-17）。关闭最后一窗时是否必须先处理这些任务，还在等裁定（[工作台待裁定 7](../semantics/workbench/open-questions.md)）。
 
-### 3.4 可重复性能验收基准
+桌面外壳多出一层区分：关掉最后一个窗口时，应用可以还留在 Dock 里；退出（Cmd+Q、注销、关机、更新重启）才结束 Host。旧仓的 `DesktopShutdownCoordinator` 把两者当成一件事，弹框二选一：取消，或停止任务并退出。在本仓照这样做等于替所有者答了待裁定 7，所以本稿不定，列在第 9 节第 1 条。
 
-在实施 P0/P1 时配套本机基准脚本（仅使用隔离临时档案与合成数据，不污染正式档案）：
-- 连续冷启动 10 次记录 `T0`（进程创建）→ `T1`（首帧 `NSWindow` 显示）→ `T2`（管道就绪）→ `T3`（工作台可交互）的 P50 / P95；
-- 空闲 60 秒、打开 3 个 S-10 独立窗口、执行一次合成多轮对话后分别采样 Swift 壳 + WebKit + Host 的总 `footprint` / RSS；
-- 性能对比严格遵循同场景、同数据、同机器环境复核。
+不管怎么裁定，下面几条不变：
 
----
+- 关独立窗口只关那一个视图（R-15）。
+- 界面要列出仍在运行和待处理的任务（R-17），不能只问一句是否退出。
+- 请求停止之后等到已终止或明确超时，界面不把「已请求停止」说成「已停止」（R-17）。
+- 正在办的安装、升级和卸载（R-5 的待核对）也算有事在办。
+- 退出时外壳先请 Host 停机，再等它退出。结束终端进程（R-23）和落盘都由 Host 自己做，外壳不抢在前面强杀。等不到时，下一次启动按 2.3 第 6 条处理。
+- 注销和关机也会走到退出，系统可能不等确认，所以不能靠确认框保证数据落盘。
 
-## 4. S-10 原生多窗口、最小受信桥接与安全边界
+### 2.7 Host 起不来或中途退出
 
-### 4.1 S-10 独立窗口原生化与共享存储策略
+[应用管理](host.md)写了：应用损坏从管理页修，Host 自己起不来要靠独立的桌面修复流程。这一层归外壳。工作台或其他应用的故障仍然回应用管理（R-9），外壳不重复那一层。实现时[全局规划](global-plan.md)里「桌面启动、内置恢复页」那一行要跟着改。
 
-现有前端（[shell.js](../web/shell.js)、[detached.js](../web/detached.js)）已按[宿主规则](../semantics/host/03-rules.md)（S-10 / R-15）与 Lean 模型 `Formal.Views` 实现了完整的 `pending -> active -> (closed | revoked)` 状态机。Swift 壳直接承接该机制，**不另造第二套窗口权限模型**：
+- **启动时就没起来**：这时还没有页面。主窗口显示外壳自带的恢复页，不联网。给出稳定的错误码和脱敏的诊断摘要，不显示凭据和正文。动作有重试、在访达里显示数据目录、导出诊断、去版本存档下载上一版。能不能安全回到上一版见 6.3。
+- **运行中退出**：已经打开的页面里可能有没保存的输入。[界面规则](../semantics/host/05-ui.md)要求旧窗口失效时保留可复制的内容，A-29 也验这一条。所以外壳不能一发现 Host 退出就把网页换成恢复页。页面留着，它自己会显示已断开；外壳在窗口上加一条提示和重新启动的入口。用户确认后外壳再启动新的 Host，用新票据打开新页面。旧实例的独立窗口同样留到用户关掉。
+- Host 退出后，原来的端口可能被别的本机进程占用。外壳在子进程退出的同时作废这个端口，导航闸不再放行它。
+- 恢复页是界面。用词先进词表和界面规则，样式用 [DESIGN.md](../DESIGN.md) 的令牌，亮暗两套都在真机上看过才算做完。
 
-1. **原生新窗拦截（`WKUIDelegate`）**：
-   - 当主窗口调用 `window.open("http://127.0.0.1:<port>/apps?view=<viewId>#<ticket>")` 时，Swift 在 `webView(_:createWebViewWith:for:windowFeatures:)` 中严格校验目标 URL 必须匹配当前实例的 `http://127.0.0.1:<currentPort>/apps`。
-   - 校验通过后，创建一个新的原生 `NSWindow`（共享同一 `WKWebViewConfiguration`），按 `windowFeatures` 初始化位置与尺寸，监听 `webView.title` 同步原生窗口标题（保持 S-10 不泄露其他工作区名称）。
-   - 关闭独立窗口时执行窗口销毁并确认前端已通知 Host 关闭 `viewId`；主窗口发起停用/卸载/升级时，现有 `BroadcastChannel` 与 Host 代次校验照常即时撤权，迟到回调永不复活旧视图。
-2. **外壳不落盘红线与 `WKWebsiteDataStore` 策略**：
-   - 首选所有窗口共享同一个 `WKWebsiteDataStore.nonPersistent()` 实例，从内核层杜绝 WebKit 将正文、会话或缓存写入磁盘。
-   - **P2 首条实机烟测硬检查**：验证当前目标 macOS 版本（macOS 14+ / 15+ / 26+）下，两个共享同一 `nonPersistent()` 实例的 `WKWebView` 之间 `BroadcastChannel('longe:app-changes')` 是否可靠投递。若某版本 WebKit 限制 `nonPersistent()` 跨窗 `BroadcastChannel`，立即回退为**进程独占的私有临时 `WKWebsiteDataStore(forIdentifier:)`**，在应用启动前与优雅退出时清空全部磁盘缓存目录，同时前端仍严格禁止向 `localStorage` / `IndexedDB` 写入任何正文、路径或凭据。
-3. **导航来源硬闸（Navigation Gate）**：
-   - `WKNavigationDelegate` 仅放行主框架访问 `http://127.0.0.1:<currentPort>/*`；
-   - 任何 `https://` 外链一律取消内置导航并交由 `NSWorkspace.shared.open` 在系统默认浏览器打开；
-   - 任何 `file://`、非本机端口、未知自定义 scheme 一律拦截拒绝。
+### 2.8 界面会话、重载和网页进程崩溃
 
-### 4.2 最小受信原生桥（严格隔绝沙箱 `iframe`）
+- 界面会话 8 小时过期，现在的做法是提示用户从桌面入口重开。桌面应用常开着跑长任务，页面报告访问失效时应由外壳要一张新票据交给页面，不要求用户重开。页面怎么接这张票据属于 4.4 的桥。
+- 用户重载页面时，会话令牌还在 `sessionStorage` 里，不用换票据。WebKit 的网页进程崩溃（`webViewWebContentProcessDidTerminate`）后令牌还在不在没有验证，按不在处理：外壳用新票据重新打开。
 
-**最高安全铁律**：所有注册到 `WKUserContentController` 的原生桥脚本与 `WKScriptMessageHandler` **必须同时满足两条硬校验**：
-1. 注入脚本配置 `forMainFrameOnly: true`（WebKit 内核保证绝不注入任何 `iframe`）；
-2. Swift 侧收到每条消息时二次校验 `message.frameInfo.isMainFrame == true` 且 `securityOrigin == ("http", "127.0.0.1", currentPort)`，不满足立即静默丢弃并记异常计数。
+## 3. 性能：先测基线，再定目标
 
-由此确保运行在 `sandbox="allow-scripts"` `iframe` 中的工作台及所有第三方 Longe App **完全不可见、不可调用任何原生桥原语**。
+这一节不给目标数字。本稿的第一版列过一组目标（首帧 50 毫秒以内，一期可交互 180 至 300 毫秒、总内存 85 至 140 MB，二期可交互 100 毫秒以内、总内存 60 至 95 MB），并写进了各批的门禁。它们没有测量依据。评审时在所有者的开发机上做了抽样，首帧和二期的两项低于抽样得到的下限，所以撤下，改成先测后定。fleet 的纪律同样是先测再改。
 
-原生桥仅暴露以下 5 个极简通道，不承载任何业务逻辑：
+### 3.1 评审抽样
 
-| 通道 | 方向 | 职责与安全约束 |
+2026-12-17，MacBookPro18,1（M1 Pro，32 GB），macOS 27.0。外壳是一个临时写的 Swift 程序（AppKit 窗口加 WKWebView，不成包，不带 Sparkle）。Host 是主检出里现成的 Debug 构建（依赖框架，JIT），档案是用完即删的临时开发档案。每项只测了几次，都是热启动，窗口不在可见区域。只能当量级看。
+
+| 测了什么 | 结果 | 说明 |
 | --- | --- | --- |
-| `chrome` | 双向 | 向 `<head>` 同步注入 `data-platform="darwin"`，推送全屏态变化（控制红绿灯避让），支持顶栏拖拽区与双击缩放。 |
-| `picker.chooseFolder` | JS → Swift | 呼出原生 `NSOpenPanel`（仅目录、单选）；须先经 Host `/api/authority` 校验代次与触发来源，结果只返回给宿主受信界面，绝不直接授予应用。 |
-| `updater` | 双向 | 查询 Sparkle 2 状态、手动触发「检查更新」、获取下载进度、用户点击「重启以更新」；推送更新就绪事件以点亮顶栏低调徽标。 |
-| `shell.open` | JS → Swift | 仅支持两类白名单动作：`openExternal(httpsUrl)`（系统浏览器打开外链）与 `revealInFinder(hostValidatedPath)`（仅限 Host 允许的日志/导出目录）。 |
-| `lifecycle` | Host ↔ Swift | 供 Swift 壳在退出或 Sparkle 更新重启前查询 Host 忙碌态（运行中 Agent 任务、未关闭终端），驱动原生确认框。 |
+| 空的 AppKit 程序，进程创建到窗口第一次绘制 | 128 至 202 毫秒（16 次） | 其中进到 `main` 约 8 毫秒，`NSApplication` 就绪 59 至 102 毫秒，窗口排上屏 98 至 160 毫秒。50 毫秒的首帧目标低于这个下限。 |
+| 新二进制的第一次启动 | 进 `main` 之前多 0.6 至 0.8 秒（2 次） | 系统的首次核对。安装和更新后的第一次启动都会遇到。 |
+| 创建一个 WKWebView | 41 至 56 毫秒（8 次） | 放在首帧之后创建，就不占首帧。 |
+| Host 从拉起到写出端口 | 317 至 483 毫秒（4 次） | Debug，JIT。R2R 之后是多少要测。 |
+| Host 已在运行，外壳进程创建到工作台框架开始加载 | 502 至 632 毫秒（9 次） | 页面 891 个节点。「100 毫秒内可交互」比空窗口的首帧还短。 |
+| 打开工作台后空闲约 28 秒的内存（`footprint` 的 phys_footprint） | 外壳 20 至 21 MB，网页进程 37 至 44 MB，GPU 进程约 20 MB，网络进程约 6 MB，Host 111 至 117 MB，合计约 200 MB（4 次） | Host 刚启动时是 56 MB。不算 Host 已有 85 至 90 MB，60 至 95 MB 的总量放不下。 |
+| 同一台机器上已经运行两天的开发版 Host | phys_footprint 95 MB，`ps` 的 RSS 只有 10 MB | macOS 的 RSS 不含被压缩和换出的内存，会严重低估。内存指标统一用 phys_footprint。 |
 
-### 4.3 原生 macOS 体验、Keychain 与数据隔离
+### 3.2 指标和测法
 
-- **原生菜单与快捷键**：构造完整 AppKit 主菜单（`Longe`、`文件`、`编辑`、`视图`、`窗口`、`帮助`），保障 `WKWebView` 内全部标准编辑快捷键（`Cmd+C/V/X/Z/A`）、窗口切换（`` Cmd+` ``）、`Cmd+W`、`Cmd+,`、`Cmd+Q` 以及 `Longe → 检查更新…` 原生可用。
-- **Keychain 跨自动更新无感继承（落实 [D-41](../semantics/decisions.md)）**：
-  - 现行 [DeviceKeychain.cs](../runtime/workbench/Longe.Agent/DeviceKeychain.cs) 使用已废弃的 `SecKeychainFindGenericPassword`。桌面正式版固定 `CFBundleIdentifier = ai.longe.desktop` 与 Developer ID Team ID `VG2HZ4M8RF`，规划在 P2 将钥匙串访问迁移至现代 `SecItemCopyMatching` / `SecItemAdd`（并保持与旧条目的首次一次性平滑读取回退），确保自动更新升级到新版本 `.app` 后 **macOS 不反复弹窗要求用户重输密码授权读取 API Key**。
-- **生产版与开发版严格隔离（落实 [AGENTS.md](../AGENTS.md) 第 7 节）**：
-  - 当前 [DevelopmentProfile.cs](../host/Longe.Core/DevelopmentProfile.cs) 强制要求 `LONGE_DEV_HOME` 与 `Development` 环境。
-  - 桌面正式版通过编译期条件 `LongeProductionDesktop=true` 启用独立生产档案入口：默认目录 `~/Library/Application Support/Longe/`（权限 `0700`），**编译期剔除全部开发开关、`LONGE_DEV_HOME` 读取与 `lg` 调试凭据路由**。
-  - 仓库内的 `bash build/local.sh` 与 `./lg` 继续读写 `~/.local/share/longe-host/development`，开发版与 `/Applications/Longe.app` 可并行运行、端口互不冲突、数据完全隔离。
-- **向前兼容 D-50 App 架构 v2**：Swift 壳不硬编码任何工作台 v1 路由或应用 ID，只对接 `Longe.Host` 通用回环入口与上述 5 个原生原语。后续按[应用架构 v2 草案](app-architecture.md)抽离模型配置器、Token Sage、终端及引入平行工作台 v2 时，桌面外壳无需重写。
+P0 先在同一台机器、同一份合成数据上把下面几项测出来，写进验证记录，再由所有者定目标。比较只在同场景、同数据、同机器之间做。
 
----
+- **时间点**：T0 进程创建，取内核记录的进程启动时间。T1 窗口首次绘制。T2 收到交接。T3 工作台可以输入。分冷启动（重启后第一次）、热启动、更新后第一次启动三种，各报中位数和最差值。
+- **内存**：外壳、WebKit 的三个进程、Host 各自的 phys_footprint，分空闲、开三个独立窗口、跑完一段合成对话三种状态。
+- **体积**：`.app`、`.dmg`、完整更新包和增量包的字节数。
+- 首帧的目标写成比空 AppKit 程序多出多少，不写绝对值。
+- 没有 Xcode 就没有 Instruments。打点用 `os_signpost`，采样用系统自带的 `sample`、`footprint` 和 `log`。
 
-## 5. macOS Bundle 布局、Apple Developer ID 签名与公证
+### 3.3 一期措施
 
-### 5.1 完全合规 Apple Codesign 的 `.app` 目录结构
+每一条都要有前后对比的数字才算做完。
 
-macOS `codesign` 要求 `Contents/MacOS`、`Contents/Helpers`、`Contents/Frameworks` 等代码目录内**严禁混放 `.dll` / `.json` 等非 Mach-O 文件**（否则外层 `.app` 签名直接报 `code object is not signed at all`）。据此设计完全合规的目录树：
+1. **发布构型**：自包含，`PublishReadyToRun`。`TieredPGO` 从 .NET 8 起默认开启，不用另设。`InvariantGlobalization` 已经开了。R2R 能省多少启动时间，本项目没有测过。
+2. **裁剪**：`PublishTrimmed` 和 NativeAOT 受的是同一批限制，Cordis.Loader 的配置反射和 YamlDotNet 都在其中，所以它不是低风险项。仓库开着 `TreatWarningsAsErrors`，裁剪分析的告警会直接让构建失败。P0 先开裁剪分析清点告警，清不掉的程序集整体保留。单元测试跑的是没裁剪的程序集，门禁里要对发布产物再跑一遍入口用例。
+3. **垃圾回收**：「工作站 GC 并启用 DATAS」这个组合不成立。DATAS 是服务器 GC 下的自适应模式，调的是堆的数量和分配预算，.NET 9 起默认开启。Web SDK 默认用服务器 GC（现在的 `Longe.Host.runtimeconfig.json` 里 `System.GC.Server` 为 `true`），所以 Host 已经在用它。P0 对比两种：服务器 GC 加 DATAS（现状），工作站 GC（可再配 `System.GC.ConserveMemory`）。按 3.2 的内存和停顿数据选。
+4. **窗口先出**：外壳启动后先显示一个纯色底的窗口，不等 Host。底色和上次的深浅色一致（4.2）。WKWebView 在首帧之后创建。
+5. **目录选择**：桌面版不再起 `osascript`，由外壳弹 `NSOpenPanel`（4.4）。
+6. **静态资源**：现在每个响应都是 `no-store`，页面每次打开都要重新取文件，允许列表里有 43 个。把文件预读进内存并预算 `ETag` 是容易想到的做法，但在 `no-store` 之下浏览器不发条件请求，`ETag` 用不上。要不要放开缓存、预读能省多少，先测再定。这些是随包的静态文件，不是用户内容，放开缓存不违反「外壳不保存正文」，但配合不落盘的存储（4.2）也只在一次运行内有效。
+
+**毛玻璃不换成窗口材质。**不用 `NSVisualEffectView` 承担毛玻璃，也不先在 macOS 上收紧页面里的 `backdrop-filter`。[DESIGN.md](../DESIGN.md) 的毛玻璃是页面里对节气山水的模糊（`blur(20px) saturate(1.16)`），是所有者在 D-32 从实渲染里选定的。`NSVisualEffectView` 模糊的是窗口后面的桌面，要让它透出来，就得把宣纸底色和画景改成半透明。这是换了一套视觉，不是性能措施。本稿保持 D-32：页面里的毛玻璃不动，外壳只给不透明的底色。`backdrop-filter` 在 WKWebView 里掉不掉帧（`shell.css` 里有 14 行用到），P1 在真机上测，有数据再提改法，改视觉要再出实渲染由所有者选。
+
+### 3.4 二期：NativeAOT
+
+障碍有两处：Cordis.Loader 的配置映射反射要改成编译期生成，YamlDotNet 要换静态上下文或改用 JSON。Minimal API 和 `System.Text.Json` 的源生成已经支持。做成之后 Host 是一个原生可执行文件，不再需要 JIT 权限。收益多少没有测过，不预写数字。
+
+两个前提：
+
+- [应用架构 v2 草案](app-architecture.md)的 Tier 1 工作器如果选进程内带 JIT 的 WASM 运行时，Host 又会需要 JIT 权限。整包不带 JIT 权限取决于 #108 的选型。
+- 换成 NativeAOT 之后 `longe-host` 的签名标识不能变，否则钥匙串条目要重新授权（4.5）。
+
+## 4. 窗口、桥和安全边界
+
+### 4.1 独立窗口（S-10）
+
+状态机不变。视图的 `pending`、`active`、`closed`、`revoked` 由 Host 的 [ViewRegistry](../host/Longe.Core/ViewRegistry.cs) 管，性质在 [Views.lean](../formal/Formal/Views.lean) 里证明。外壳只是把浏览器的弹出窗口换成原生窗口，不另立一套权限。
+
+- **开窗**：页面调 `window.open('/apps?view=<视图>#ticket=<票据>')`。外壳在 `webView(_:createWebViewWith:for:windowFeatures:)` 里核对目标是当前端口的 `/apps`，用系统传入的配置建新窗口，位置和尺寸取 `windowFeatures`。核对不过就返回空，页面现有的「系统阻止了打开新窗口」分支会关掉那个 `pending` 视图。
+- **页面自己关**：「收回到主窗口」和「关闭视图」是页面先通知 Host，再调 `window.close()`。外壳要实现 `webViewDidClose` 来关原生窗口。抽样确认会收到这个回调。
+- **用户点红灯或按 Cmd+W 关**：页面现在靠 `pagehide` 里一条 `keepalive` 请求通知 Host。抽样里，直接关掉原生窗口并释放 WKWebView 时，页面收不到 `pagehide`，这条请求不会发。ViewRegistry 没有超时回收，视图会留在 `active`，直到应用换代或 Host 退出。外壳要自己补：关窗时通知 Host 关闭这个视图。先把页面导航到空白页也能触发 `pagehide`（抽样里请求发出来了），但页面卡死时靠不住，所以以外壳的通知为准。R-15 的模型已经假设系统窗口事件可能丢失或重复，视图进入终态后重复通知不改变结果。
+- **共用进程**：抽样里，`window.open` 开出的窗口和主窗口在同一个网页进程，单独创建的 WKWebView 各有各的进程。共用省内存。代价是主窗口里一个应用卡住主线程，所有独立窗口一起卡；网页进程崩溃，所有窗口一起白。要不要让独立窗口各用各的进程，P2 按内存和隔离的数据定。
+- **标题**：原生窗口标题跟随页面标题，页面已经保证不带其他工作区的正文（S-10）。
+- **布局恢复**（S-11，#51）：浏览器里拿不到可靠的窗口位置，原生窗口可以。两边怎么分工在 #51 里定。外壳只存位置和引用，不存正文。
+
+### 4.2 WebKit 的数据存储和偏好
+
+宿主规则：窗口外壳不保存应用正文或凭据（S-10、T-22）。
+
+- 所有窗口共用同一个 `WKWebsiteDataStore.nonPersistent()` 实例，WebKit 不往磁盘写。抽样（macOS 27.0）：共用同一个实例的两个 WKWebView 之间，`BroadcastChannel` 能送达，`localStorage` 互通，`navigator.locks` 可用；换成另一个 `nonPersistent()` 实例就收不到。这一条原本是头号风险，在 27.0 上已经排除，更早的系统没有验证（第 9 节第 7 条）。
+- **偏好要搬家。**深浅色、栏位和尺寸现在存在 `localStorage`。用了不落盘的存储，每次启动都会回到默认值。开工前先把它们挪进宿主的本机用户档案，和「显示教程」同一个做法。这会改掉[应用管理](host.md)里「保存在浏览器当前来源下」那句，要先走语义包。
+- **首帧的底色**：Host 没起来之前外壳读不到档案里的深浅色。外壳在自己的偏好里只记一个值，上次是亮还是暗。它不是正文，也不是凭据。
+
+### 4.3 导航闸
+
+判定和测试用例取旧仓的 `NavigationGate`，按现在的页面结构补全，子框架也要管。
+
+| 导航 | 处理 |
+| --- | --- |
+| 主框架，`http://127.0.0.1:<当前端口>/…` | 放行 |
+| 子框架，`about:srcdoc` 和 `about:blank` | 放行。应用页面都是 `srcdoc` 框架，抽样确认子框架的导航也会问到外壳。一律拦截会让所有应用打不开。 |
+| 子框架，其他地址 | 拒绝。页面的 CSP（`frame-src 'self'`）已经拦了一层。 |
+| 主框架或新窗口，`https://` | 不在应用里打开，交给系统默认浏览器 |
+| 其他（`file:`、别的端口、别的协议） | 拒绝 |
+
+抽样里 `http://127.0.0.1` 不需要额外的传输安全例外就能加载。成包之后再确认一次。
+
+### 4.4 桥
+
+只靠 `forMainFrameOnly` 和原生侧的来源核对，做不到沙箱框架对原生桥「看不见、调不了」。抽样的结果：注册在页面世界里的消息处理器，`sandbox="allow-scripts"` 的 `srcdoc` 框架看得见，也发得出消息。原生侧收到这条消息时 `isMainFrame` 为假，来源为空。`forMainFrameOnly` 只管用户脚本注入到哪些框架，不管处理器对谁可见。
+
+改成两层：
+
+1. 处理器注册在单独的 `WKContentWorld` 里，桥脚本也只注入这个世界的主框架。抽样里，主框架和沙箱框架的页面脚本都看不到这个处理器。受信页面通过主窗口上的自定义事件把请求交给桥脚本。沙箱框架对父窗口派发事件会抛 `SecurityError`，它的 `postMessage` 只产生 `message` 事件，桥脚本不听这个事件。
+2. 原生侧照旧核对每条消息来自主框架、来源是当前端口，不符的丢弃并计数。
+
+页面和外壳之间的桥只留三件事，其余的不经过页面：
+
+| 事 | 走哪 | 说明 |
+| --- | --- | --- |
+| 窗口外观 | 页面和外壳之间的桥 | 外壳给页面标上平台，推送全屏状态。页面把顶栏空白处的按下和双击交给外壳，用来拖动和缩放窗口。 |
+| 更新 | 页面和外壳之间的桥 | 页面查询状态、请求检查、请求重启更新。外壳推送新版本已下载。 |
+| 会话续期 | 页面和外壳之间的桥 | 2.8。 |
+| 目录选择 | 页面 → Host 的 `/api/picker` → 外壳 | 页面照旧请求 `/api/picker`，Host 前后两次核对不变（[ProjectPicker.cs](../host/Longe.Host/ProjectPicker.cs)），中间那一步从起 `osascript` 换成请外壳弹面板。页面不用分平台，选择结果不经过页面消息。`/api/authority` 明确拒绝 `picker`，不走它。 |
+| 有没有事在办、停机、关闭视图 | 外壳 → Host | 2.3 第 3 条。 |
+| 打开外部链接 | 导航闸 | 不需要单独的通道。 |
+| 在访达中显示 | 不做 | 现在的界面没有这个功能。恢复页是原生的，自己能做。 |
+
+### 4.5 系统权限、钥匙串和菜单
+
+- **不启用 App Sandbox**，只启用 Hardened Runtime。Host 要在用户选的项目目录里读写，要起终端和工具进程，沙箱里做不了。
+- **系统隐私授权**：Host 和它起的终端、工具进程读「文稿」「桌面」「下载」这些目录时，子进程默认算在拉起它的应用头上，系统提示里写的应是 Longe，授权也记在 Longe 名下。这样的话，用户给过 Longe 的权限，包括完全磁盘访问，「完全访问」档位下 Agent 跑的命令同样拿得到。这是 D-36、D-40 已经接受的代价在 macOS 上的样子。归属没有实测，P1 在真机上把会出现的提示过一遍，并在 `Info.plist` 里配上用途说明。
+- **钥匙串**：读写钥匙串的是 Host 进程（[DeviceKeychain.cs](../runtime/workbench/Longe.Agent/DeviceKeychain.cs)），不是外壳。登录钥匙串按创建条目的程序的签名身份放行。更新后不重复弹窗的条件是 `longe-host` 的签名标识和 Team ID 不变，和应用的 Bundle ID 无关，和用哪一代钥匙串接口也无关。所以迁到 `SecItem*` 解决不了重复弹窗，`SecKeychain*` 已弃用但还能用，迁不迁另议。这件事也不属于 D-41：D-41 说的是模型设置不再跟着随附工作台的开发签名走。条目的账户名是带档案位置算出的摘要（[GoClient.cs](../runtime/workbench/Longe.Agent/GoClient.cs)），开发档案和正式档案各用各的，P0 核对各处取值是否一致。
+- **主菜单和快捷键**：AppKit 的主菜单要自己建，否则 WKWebView 里的复制、粘贴、撤销、全选这些快捷键不起作用。菜单里另有检查更新和应用管理。菜单是界面，用词走词表。
+- **调试开关**：正式版不带开发开关、`LONGE_DEV_HOME` 和 `lg` 这类调用方。D-56 的开发者模式是用户在界面里打开的产品功能，正式版要带，不在剔除之列。
+
+### 4.6 正式档案
+
+现在只有开发档案，[DevelopmentProfile.cs](../host/Longe.Core/DevelopmentProfile.cs) 写明只用于本机调试。正式档案是一块新东西，不只是一个编译开关。
+
+- **位置**：`~/Library/Application Support/Longe/`，目录权限 0700。和开发档案（`~/.local/share/longe-host/development`）分开，两个版本可以同时跑。正式版的端口每次随机，经管道交给外壳，不占固定端口。
+- **谁创建**：只有 Host 能建，只在「Longe」入口第一次启动、目录确实不存在时建。目录在但读不了或标记不对时只给诊断，不当成新用户（S-1）。
+- **格式是承诺**：档案格式一旦发行就要长期认。档案里要有格式版本。新版 Host 能不能做旧版读不了的改动、旧版遇到更新的格式怎么办，见 6.3。
+- 正式版的 `/health` 和 `/api/whoami` 不再报 `development`。
+
+## 5. 应用包、签名和公证
+
+### 5.1 布局
 
 ```text
 Longe.app/
 └── Contents/
-    ├── Info.plist                      # CFBundleIdentifier = ai.longe.desktop
-    │                                   # SUFeedURL = https://updates.xnoetic.com/longe/macos/arm64/appcast.xml
-    │                                   # SUPublicEDKey = <Sparkle EdDSA 公钥 Base64>
-    │                                   # SUEnableAutomaticChecks = YES, SUAutomaticallyUpdate = YES
-    │                                   # （后台静默下载，借 SPUUpdaterDelegate 延后至用户显式重启安装）
-    │                                   # LSMinimumSystemVersion = 14.0
+    ├── Info.plist                  # CFBundleIdentifier、版本、最低系统版本（第 9 节）
+    │                               # SUFeedURL、SUPublicEDKey
+    │                               # SUEnableAutomaticChecks、SUAutomaticallyUpdate
+    │                               # SUVerifyUpdateBeforeExtraction、SURequireSignedFeed（6.2）
     ├── MacOS/
-    │   └── Longe                       # 纯 Swift 原生 Mach-O（零非代码文件，零 JIT Entitlement）
+    │   └── Longe                   # 外壳，Swift 原生可执行文件
     ├── Frameworks/
-    │   └── Sparkle.framework/          # Sparkle 2（含内置 XPC: Installer / Downloader / Autoupdate）
+    │   └── Sparkle.framework/
     ├── Helpers/
-    │   └── longe-host                  # 一期：C/Swift 极简 hostfxr 启动器 Mach-O（从 ../Resources/runtime 加载）
-    │                                   # 二期（NativeAOT）：直接替换为单文件原生 Mach-O，零 JIT
+    │   └── longe-host              # 一期：启动 .NET 的小可执行文件。二期：NativeAOT 的 Host 本身
     └── Resources/
-        ├── Longe.icns                  # 品牌应用图标
-        ├── runtime/                    # 一期 self-contained .NET 10 R2R+Trim（.dll + libhostfxr.dylib + 原生 dylib）
-        │                               # 二期 NativeAOT 后整体移除
-        ├── web/                        # 零构建前端静态资产（index.html, shell.js, brand/, vendor/xterm/）
-        └── bundled-apps/               # 随附签名工作台包
+        ├── Longe.icns
+        ├── runtime/                # 一期：自包含的 .NET 运行时和托管程序集。二期移除
+        ├── web/                    # 前端静态文件
+        └── bundled-apps/           # 随附的签名应用包
 ```
 
-### 5.2 最小化分权 Entitlements
+- 代码目录（`MacOS`、`Helpers`、`Frameworks`）里只放 Mach-O，托管程序集和数据放 `Resources`。两个原因。非 Mach-O 文件放进代码目录，它的签名只能存在扩展属性里，经 tar、git 或多数解压工具就丢。Sparkle 的增量补丁遇到带签名扩展属性的包会直接拒绝。
+- `Resources/runtime/` 里的 `.dylib` 和可执行文件仍是 Mach-O，照样逐个签名、带 Hardened Runtime，公证会检查到它们。
+- `longe-host` 可以是自己写的小启动器，也可以试 SDK 自带的 apphost 能不能指到 `../Resources/runtime/`，P0 选一个。它的签名标识定下来以后不改（4.5）。
+- Sparkle 的两个 XPC 服务只有开了 App Sandbox 的应用才用，本应用不开沙箱，可以按 Sparkle 文档从框架里去掉。没有 Xcode 的归档导出流程，Sparkle 自带的辅助程序要在打包脚本里手工重签。
 
-| 签名目标 | Entitlements | 说明 |
+### 5.2 权限
+
+| 签名对象 | entitlements | 说明 |
 | --- | --- | --- |
-| `Contents/MacOS/Longe` 与外层 `Longe.app` | **仅标准 Hardened Runtime（无 JIT 放宽）** | 不开启 `allow-jit`、`allow-unsigned-executable-memory`、`disable-library-validation`；`Sparkle.framework` 使用同一 Team ID `VG2HZ4M8RF` 签名。 |
-| `Contents/Helpers/longe-host`（一期） | `com.apple.security.cs.allow-jit`<br>`com.apple.security.cs.allow-unsigned-executable-memory` | 仅限 .NET 10 CoreCLR 子进程持有；全部内部 `.dylib` 统一由 `VG2HZ4M8RF` 重签，尽量不开启 `disable-library-validation`（P0/P3 实测验证）。二期 NativeAOT 后彻底移除 `allow-jit`。 |
-| 所有 `.dylib` 与 Sparkle XPC 辅助程序 | 无（仅 `--options runtime --timestamp`） | 遵守 Apple 规范，绝不对动态库套用外层 entitlements，绝不使用 `codesign --deep` 签名。 |
+| 外壳可执行文件和应用包 | 无 | 只有 Hardened Runtime，不放宽。 |
+| `longe-host`（一期） | `com.apple.security.cs.allow-jit` | 微软文档给 `dotnet` 宿主的默认集合是四项，另有 `allow-unsigned-executable-memory`、`allow-dyld-environment-variables`、`disable-library-validation`。本稿从 `allow-jit` 一项起步，P0 实测缺哪项再加哪项，并记下原因。所有 dylib 用同一个 Team 重签，所以不需要关掉库验证。二期不再需要。 |
+| dylib、Sparkle 的辅助程序 | 无 | 签名时不用 `--deep`，它会把同一套 entitlements 套到所有嵌套代码上。 |
 
-### 5.3 签名、公证与验收流程（复用本机既有凭据）
+### 5.3 流程
 
-1. **前置预检**：使用 `Developer ID Application: yiqi zhao (VG2HZ4M8RF)` 与钥匙串公证配置 `tether-notary`（不新建或吊销证书，私钥不落仓库）。
-2. **由内向外并行签名（Inside-out）**：按文件内容识别所有 Mach-O（不依赖扩展名），依序签名 `Sparkle.framework` 内部 XPC/工具/框架 → `Resources/runtime` 内所有 `.dylib` / Mach-O → `Helpers/longe-host`（带子进程 entitlements）→ `MacOS/Longe` → 外层 `Longe.app`；并行签时间戳并对 Apple 时间戳瞬断自动重试。
-3. **单次提交公证 + 双重装订（节省上传时间）**：
-   - 组装包含 `Longe.app` 与 `/Applications` 软链接的 UDZO 格式 `Longe-<ver>-arm64.dmg` 并签名；
-   - **仅提交一次 DMG 公证**（`xcrun notarytool submit "$DMG" --keychain-profile tether-notary --wait`），Apple 会同时为 DMG 与其内的 `Longe.app` 生成公证票据，大幅降低国际出口上传超时风险；
-   - 公证通过后，对 `Longe-<ver>-arm64.dmg` 与 `Longe.app` 分别执行 `xcrun stapler staple`。
-4. **严格验收**：
-   - 对装订后的 `Longe.app` 与只读挂载的 `.dmg` 分别执行 `codesign --verify --deep --strict`、`spctl -a -vv`、`xcrun stapler validate`，确认 Team ID 为 `VG2HZ4M8RF` 且全部通过。
+1. **预检**：证书和 notarytool 配置在不在，私钥能不能无交互使用。不新建或吊销证书，私钥不进仓库。
+2. **由里到外签名**：按文件内容找出所有 Mach-O，不靠扩展名。先签 Sparkle 框架里的辅助程序和框架，再签 `Resources/runtime` 里的 Mach-O，再签 `longe-host`（带它的 entitlements），再签外壳，最后签应用包。时间戳服务偶尔失败，只重签失败的文件。
+3. **公证一次**：做出带「应用程序」链接的 DMG 并签名，只提交这个 DMG。Apple 同时给 DMG 和里面的 `.app` 出票据。
+4. **装订两处**：DMG 本身，以及构建目录里那份 `.app`。DMG 里面那份 `.app` 已经不能再改，它靠 DMG 上的票据。装订过的那份用来打 Sparkle 的更新包，因为 zip 不能装订。
+5. **验收**：对 DMG 做 `spctl -a -t open --context context:primary-signature` 和 `stapler validate`。对装订过的 `.app` 做 `codesign --verify --deep --strict`、`spctl -a -t exec` 和 `stapler validate`。逐个 Mach-O 核对 Team ID（`VG2HZ4M8RF`）、安全时间戳和 Hardened Runtime。所有者机器上的签名技能有现成脚本做这几步。它不在仓库里，发布脚本和门禁不依赖它，只认这里列的命令。
+6. **上传慢**：公证上传走境外线路，所有者的机器上测过很慢。包越小越好，失败后先查原因，不原样重提。
 
----
+## 6. 自动更新和发布
 
-## 6. Sparkle 2 自动更新与双托管发布流水线
-
-### 6.1 自动更新端到端时序
+### 6.1 时序
 
 ```mermaid
 sequenceDiagram
     participant U as 用户
-    participant S as Swift 壳 (Sparkle 2)
-    participant H as Longe.Host (.NET 10)
-    participant R2 as updates.xnoetic.com (R2)
+    participant S as 桌面外壳（Sparkle 2）
+    participant H as Longe Host
+    participant F as 更新源
 
-    Note over S,R2: 后台定时检查 (每 4 小时，或菜单「检查更新…」)
-    S->>R2: GET /longe/macos/arm64/appcast.xml
-    R2-->>S: 返回最新条目 (版本 + .delta/.zip + EdDSA 签名)
-    S->>R2: 后台静默下载 .delta (2-6 MB) 或 .zip (32-45 MB)
-    S->>S: 双重验签: 1) EdDSA 公钥  2) Apple Developer ID (VG2HZ4M8RF) + Bundle ID
-    S-->>U: 顶栏与菜单亮起低调徽标「新版本已就绪 · 重启以更新」(不弹窗打断)
+    Note over S,F: 定时检查，或用户请求检查
+    S->>F: 取更新清单
+    F-->>S: 最新条目：版本、增量包和完整包、EdDSA 签名
+    S->>F: 后台下载增量包，不适用时下载完整包
+    S->>S: 核对 EdDSA 签名和新包的代码签名
+    S-->>U: 界面提示新版本已下载，不弹窗
 
-    U->>S: 点击「重启以更新」
-    S->>H: 查询是否有运行中 Agent 任务或活跃终端
-    alt 有运行中任务
-        S-->>U: 弹出原生确认框 (默认焦点在「取消」)
+    alt 用户请求重启更新
+        S->>H: 有没有事在办
+        opt 有任务在跑
+            S-->>U: 列出任务，按第 9 节第 1 条的裁定处理
+        end
+        S->>H: 请求停机
+        H-->>S: 进程退出，放开 host.lock
+        S->>S: Sparkle 换包并重新打开
+    else 用户正常退出
+        S->>H: 请求停机
+        H-->>S: 进程退出
+        S->>S: Sparkle 在退出后换包，不重新打开
     end
-    S->>H: POST /api/shutdown (优雅刷盘、释放 host.lock、关闭 PTY)
-    H-->>S: 优雅退出 (exit 0)
-    S->>S: 放行 Sparkle 2 XPC 原子替换 /Applications/Longe.app 并重新拉起
-    Note over S,H: 若新版 Host 启动异常 -> Swift 壳切入原生恢复页，用户数据零丢失
+    Note over S,H: 新版 Host 起不来时按 2.7 和 6.3 处理
 ```
 
-### 6.2 双重安全防线与频道控制
+- `SUAutomaticallyUpdate` 的含义是后台下载，应用退出时安装。应用一周没退出时 Sparkle 会提醒（`SUScheduledImpatientCheckInterval`）。
+- 外壳在 `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)` 里拿到立刻安装并重启的回调。返回 `true` 表示由外壳决定什么时候调它，代价是这期间 Sparkle 不再检查更新的版本，也不按它自己的节奏提醒。返回 `false` 保留这些行为，但重启更新要走 Sparkle 自己的界面。P3 两种都试，按界面要求选。两种情况下，应用退出时 Sparkle 都会安装已下载的更新。
+- 用户正常退出时只安装，不重新打开。
+- 检查间隔 P3 定。Sparkle 默认一天，最短一小时。
+- 预发布版本标 `beta` 频道，用户在设置里选是否接收，默认只收正式版。
+- 离线时检查失败不提示，不影响启动和使用。
+- 更新提示、菜单项和设置项都是界面，用词走词表。本文里出现的文案只是示意。
 
-1. **EdDSA + Apple Developer ID 双验签**：
-   - Sparkle EdDSA 私钥由 `generate_keys` 生成并**仅存于所有者本机登录钥匙串**（绝不进仓库、绝不进 `.env`）；公钥 `SUPublicEDKey` 编译进 `Info.plist`。
-   - 即使 R2 桶、域名 DNS 或中间网络遭劫持，缺少 EdDSA 私钥或缺少 `VG2HZ4M8RF` Developer ID 签名的更新包均会被 Sparkle 2 在安装前直接拒收。
-2. **后台静默下载、永不擅自重启**：
-   - `Info.plist` 固定 `SUEnableAutomaticChecks = YES`、`SUAutomaticallyUpdate = YES`（Sparkle 2 语义为「后台静默下载并验签，不在运行期强行重启，默认延后至退出时安装」）。
-   - Swift 壳使用官方 `SPUStandardUpdaterController` 配合 `SPUUpdaterDelegate`：在 `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)` 收到下载与双重验签完成回调后，暂存安装触发块并向主界面推送低调的「新版本已就绪 · 重启以更新」徽标；用户显式点击（或主动 `Cmd+Q` 退出）时，再依次执行「检查忙碌态 → 优雅关停 `Longe.Host` → 触发 Sparkle 原子替换重启」，并在 `updaterWillRelaunchApplication(_:)` 做二次停机兜底。
-3. **双频道支持（`stable` / `beta`）**：
-   - `appcast.xml` 默认提供稳定版，预发布版标记 `<sparkle:channel>beta</sparkle:channel>`。用户可在设置中显式选择是否加入 Beta 频道，默认 `stable`。
-4. **跨版本数据与离线保护**：
-   - 离线时后台检查静默失败不弹窗、不阻塞启动与日常使用；
-   - 所有用户数据（会话、项目目录记录、模型配置、已安装 Longe Apps、Keychain 密钥）全部独立于 `Longe.app` Bundle 之外，任何版本升级、重装或人工回退均保持 100% 完整。
+### 6.2 验签和密钥
 
-### 6.3 本地一键发布脚本与原子切流顺序（无 GitHub Actions）
+- Sparkle 用包里的 `SUPublicEDKey` 核对更新包的 EdDSA 签名，并检查新应用的代码签名有效。它**不**要求新旧两版是同一个 Developer ID。为了能换钥，Sparkle 允许一次更新换掉证书或 EdDSA 密钥中的一个。所以它不是「两道签名缺一个就拒收」：拿到 EdDSA 私钥或 Developer ID 私钥之一、又能改写更新源的人，就可能推送更新。两把私钥都按这个分量保管。
+- 打开 `SUVerifyUpdateBeforeExtraction`（解包之前先验签）和 `SURequireSignedFeed`（更新清单和发行说明也要签名，Sparkle 2.9 起）。后者防的是更新源被改写后给用户看假的发行说明。
+- EdDSA 私钥由 `generate_keys` 生成，存在所有者的登录钥匙串里，不进仓库。**要留一份离线备份**（`generate_keys -x` 导出）。只存一处的话，钥匙串或系统一重装就没了，之后只能靠 Developer ID 签名走换钥，开了签名更新源还要等 20 天的保护期。
+- Sparkle 钉住一个具体版本，不低于 2.9.6（评审时安全公告里最新的修复）。它和内含组件的许可记进第三方声明。
+- 更新检查不开系统信息上报（`SUEnableSystemProfiling` 保持关闭）。
 
-遵循[项目约定](../AGENTS.md)第 6 节（不建 `.github/workflows/`，正式发行由所有者本机显式触发），提供本地脚本 `build/release-macos.sh`（默认 `--dry-run` 仅本地构建与校验，显式传 `--publish` 才执行远端上传）：
+依据是 [Sparkle 文档](https://sparkle-project.org/documentation/)和 2.x 分支的 `SPUUpdaterDelegate.h`。
 
-1. **版本与干净工作区门禁**：校验语义化版本（SemVer）、工作区干净、当前提交已通过本机 `bash build/verify.sh`。
-2. **构建 + 签名 + 公证 + 装订**：产出已签、已公证、已装订的 `Longe.app` 与 `Longe-<ver>-arm64.dmg`。
-3. **打包 Sparkle 更新归档**：使用 `ditto -c -k --keepParent Longe.app Longe-<ver>-arm64.zip`（**严禁普通 `tar`**，确保完整保留 Apple 签名扩展属性与装订票据）。
-4. **生成 Delta 增量补丁与 `appcast.xml`**：调用 Sparkle `generate_appcast` 结合本地缓存的最近 3–5 个历史 `.zip`，自动生成 `Longe<new>-<old>.delta` 差分包、EdDSA 签名与最新 `appcast.xml`。
-5. **原子发布顺序（防止客户端读到半成品清单）**：
-   - **第 1 步（不可变制品）**：将 `Longe-<ver>-arm64.zip`、所有 `.delta` 与 `Longe-<ver>-arm64.dmg` 上传至 Cloudflare R2（`updates.xnoetic.com/longe/macos/arm64/releases/<ver>/`，长缓存 `immutable`），并回读校验 HTTP 200 与字节摘要；
-   - **第 2 步（GitHub Releases 存档）**：`gh release create v<ver>` 上传 `Longe-<ver>-arm64.dmg`、校验和文件与变更说明；
-   - **第 3 步（最后切指针）**：仅在前两步全部成功且回读验证通过后，才将最新 `appcast.xml` 覆盖上传至 `updates.xnoetic.com/longe/macos/arm64/appcast.xml`（短缓存 `max-age=300`）。
+### 6.3 更新之后：已装应用、档案和回退
 
-### 6.4 托管路径约定（面向未来多架构扩展）
+Sparkle 管的是把新包换上去。换上去之后还有三件事。
+
+1. **已装应用可能进修复。**D-53 定了应用按契约版本范围声明所需的宿主，更新 Longe 后启动复核不过的应用进入修复。照后台下载、退出时安装的做法，用户要到下次打开才发现某个应用不能用了。Sparkle 可以给单个版本标 `sparkle:minimumAutoupdateVersion`，让它不走静默安装。怎么处理列在第 9 节第 2 条。
+2. **档案格式。**D-16 对应用的规定是：M1 只允许旧版仍能正确读取的升级，导出不等于备份，切回旧程序不等于恢复旧数据。Host 自己更新没有对应的规则。数据放在应用包之外，升级和重装不会动它，但新版一旦改过档案，装回旧版就不保证读得了。本稿提议把同样的规则用于 Host：新版不做上一版读不了的档案改动；旧版遇到比自己新的档案格式时只读并提示升级，不写。列在第 9 节第 3 条。
+3. **起不来怎么回去。**Sparkle 换包之后不留旧版。旧仓的更新助手会探测新版是否健康，不健康就自动换回。本稿默认的做法是手动回退：恢复页指向版本存档里的上一版，前提是第 2 条成立。另外用分阶段放量（`sparkle:phasedRolloutInterval`，Sparkle 固定分 7 组）缩小坏版本的波及面，发现问题就把那一条从更新清单里撤下。撤回要演练过，没演练就写「未演练」。要不要做自动回退列在第 9 节第 4 条。
+
+### 6.4 发布脚本和顺序
+
+不用 GitHub Actions。本机脚本默认只构建和校验，不上传。按 XP 第 ⑨ 项，生产装配放 `deploy/`。
+
+1. **门禁**：版本号只有一个出处。工作区干净。这个提交在本机过了 `bash build/verify.sh`。
+2. **构建、签名、公证、装订**：第 5 节。
+3. **打更新包**：`ditto -c -k --sequesterRsrc --keepParent Longe.app Longe-<版本>-arm64.zip`。要点是保留符号链接，框架里有。Sparkle 也接受 tar。布局正确的包不靠扩展属性保存签名，装订票据是包里的普通文件，两者都不是非用 `ditto` 不可的理由。
+4. **增量包和更新清单**：`generate_appcast` 用最近几个版本的完整包生成增量包、签名和更新清单。增量有多大取决于改了什么。.NET 运行时没换版本时只有自己的程序集变。运行时换了小版本，或者换成 NativeAOT 的单个大文件之后，增量会接近完整包。日常更新有多大没有测过。
+5. **先在本机演练**：用本机的临时更新源走完旧版、下载、重启、新版，不碰公网。
+6. **上传**是发行动作，要所有者按第 ⑨ 项单独授权。顺序是先传不可变的制品并回读核对，再建 GitHub Release，最后才换更新清单。任何一步失败都不换清单。
+
+### 6.5 托管
 
 ```text
-https://updates.xnoetic.com/longe/macos/
+https://<更新源域名>/longe/macos/
 ├── arm64/
-│   ├── appcast.xml                         # Sparkle 2 清单（最后更新）
-│   └── releases/<version>/
-│       ├── Longe-<version>-arm64.dmg       # 首次安装 / 人工下载
-│       ├── Longe-<version>-arm64.zip       # Sparkle 完整更新包（ditto 打包）
-│       └── Longe<version>-<prev>.delta     # Sparkle bsdiff 二进制增量补丁
-└── x64/                                    # 后续补齐 Intel Mac 时按同一结构平行扩展
+│   ├── appcast.xml                        # 更新清单，最后才换
+│   └── releases/<版本>/
+│       ├── Longe-<版本>-arm64.dmg         # 首次安装和人工下载
+│       ├── Longe-<版本>-arm64.zip         # 完整更新包
+│       └── Longe<版本>-<上一版>.delta     # 增量包
+└── x64/                                   # 以后补 Intel 时按同样的结构
 ```
 
----
+- **域名现在不空。**评审时（2026-12-17）`https://updates.xnoetic.com/` 由旧仓的更新 Worker 应答：返回它的 JSON 404，响应头里有 `X-Tether-Update-Signature`。`/longe/macos/arm64/appcast.xml` 同样落到这个 Worker 上。旧 Worker 是以自定义域名的方式绑了整个主机名，同一个主机名不能再这样绑给 R2 桶，所以把 R2 直接挂到 `updates.xnoetic.com` 现在做不到。旧客户端的 `stable` 清单返回 404，看不到已发布的旧版本。D-7 写了旧站的发布授权不沿用到新仓库。几种做法列在第 9 节第 5 条。
+- GitHub Releases：仓库是公开的，可以当存档和首次下载页。
+- 国内网络下 Cloudflare 和 GitHub 的下载速度没有测。更新包的完整性靠签名，不靠来源，以后加镜像不影响安全。
 
-## 7. 分批实施路线与验收门禁（P0–P4）
+### 6.6 和 XP 第 ⑨ 项的对应
 
-每批均可独立构建、实机验收，且不影响现有 `build/verify.sh` 门禁：
+XP 的第 ⑨ 项和交付规范是按服务端产品写的（镜像、演示实例、许可）。桌面应用怎么对上，逐条列出：
 
-| 批次 | 目标与关键交付 | 验收门禁（完成证据） |
+| ⑨ 的要求 | 桌面应用怎么对应 | 状态 |
 | --- | --- | --- |
-| **P0 · Host 桌面模式与性能基线** | `Longe.Host` 新增 `--desktop-pipe` 匿名管道零落盘握手、生产档案模式（编译期隔离 `LONGE_DEV_HOME` 与调试路由）、`R2R + PublishTrimmed + Workstation GC/DATAS` 发布配置、静态资源内存预热；新增冷启动/RSS 基准脚本。 | R2R 冷启与空闲 RSS 落入一期目标区间；现有 `bash build/verify.sh` 100% 通过；生产构建中验证 `lg` 调试路由与环境变量均被拒绝。 |
-| **P1 · Swift 原生外壳 MVP** | `desktop/macos/` SwiftPM 工程：原生 `NSWindow`（毛玻璃 + 透明标题栏 + 红绿灯避让）+ `WKWebView` + 受控拉起/监督 `Longe.Host` + 原生菜单与快捷键 + `NSOpenPanel` 桥接 + 导航来源硬闸 + Host 故障原生恢复页。 | 双击本地 `.app` 实现 < 50 ms 首帧、零白屏进入工作台；沙箱 `iframe` 实测无法触达任何原生桥；强杀 `Longe.Host` 进程后原生恢复页接管不闪退。 |
-| **P2 · S-10 原生多窗口与 Keychain 升级** | `WKUIDelegate` 多原生窗口池 + 共享 `WKWebsiteDataStore`（含 `BroadcastChannel` 实机核验）+ 关闭/撤权与忙碌态退出保护 + 现代 `SecItem*` Keychain 平滑迁移 + 端到端性能与视觉核对。 | S-10 拆出会话/审阅/工具均为真正 macOS 原生窗口，停用/卸载/重装后立即撤权不可复活；升级重签后 Keychain 读取零重复弹窗；P50/P95 指标达标。 |
-| **P3 · 签名公证 + Sparkle 2 自动更新闭环** | 集成 Sparkle 2（SPM）、`SPUUpdaterDelegate` 后台静默下载与非打断重启提示、更新前 Agent 忙碌态保护、`build/release-macos.sh`（签名/公证/装订/Delta 生成/R2+GitHub 双托管发布）。 | `audit-signatures.sh --team VG2HZ4M8RF --require-notarized` 全过；实机演练从 `v0.1.0` 后台静默下载 2–6 MB `.delta` → 点击「重启以更新」升至 `v0.1.1`，会话/模型/Keychain/已装应用 100% 保留；运行中任务弹出原生保护确认。 |
-| **P4 · 极限性能（NativeAOT）与 `osx-x64` 扩展** | 收口 `Cordis.Loader` 与 `YamlDotNet` 反射使 `Longe.Host` 全量通过 `.NET 10 NativeAOT`，彻底移除子进程 `allow-jit` entitlement；按需追加 `osx-x64` 构建与 `x64/appcast.xml`。 | Host 冷启 < 100 ms、总 RSS < 95 MB、`.dmg` < 22 MB；整包零 JIT entitlement 通过 Apple 公证与 Gatekeeper 验收。 |
+| 版本号只有一个出处 | `host/Directory.Build.props` 的 `Version`。外壳的版本号、构建号、标签和发布记录都从它来。Sparkle 比较的是构建号，必须单调递增。 | 待做 |
+| 生产装配和生产守卫，每条守卫有测试 | 正式版拒绝开发档案、调试调用方和开发证书，逐条有测试。只在编译期剔除不够，守卫要能测。 | 待做 |
+| 一条命令出发行版 | 6.4 的脚本。⑨ 写的是在验证机上构建，Longe 按 D-20 在本机。 | 待做 |
+| 发布记录 | `delivery/` 里每版一份：版本、提交、制品摘要、门禁证据、公证回执、更新清单摘要、撤回演练的结果。 | 待做 |
+| 服务清单 | 新增了外壳和更新源，[交付边界](../delivery/README.md)要更新。 | 待做 |
+| 发过才算有，回滚演练过 | 桌面应用的回滚是撤下更新清单里的条目，加手动装回上一版。演练一次。 | 未演练 |
+| 许可 | XP 的生产版要校验许可。公开下载的桌面应用要不要校验，没有裁定。 | 第 9 节第 8 条 |
 
----
+## 7. 分批
 
-## 8. 风险清单与对策
+每一批都先改语义包（[项目约定](../AGENTS.md)第 5 节）。新增的场景、规则和验收样例先写。外壳的看管状态和更新状态是状态机，标了「要形式化」的先建模。界面上出现的新词（恢复页、更新提示、退出确认、菜单项）先进词表。
 
-| 风险 | 影响 | 对策 |
+| 批次 | 内容 | 完成的证据 |
 | --- | --- | --- |
-| **部分 macOS 版本下 `WKWebsiteDataStore.nonPersistent()` 限制跨窗 `BroadcastChannel`** | S-10 独立窗口收不到主窗广播 | P2 首条实机烟测直接验证；若受限则切换为进程独占临时持久化 Store 并在启停时清空缓存目录，同时前端绝不写敏感数据。 |
-| **Apple 公证上传至 AWS 美东超时** | 本地发布公证卡住 | 坚持只提交一次 DMG 公证（同时覆盖 `.app`）+ `PublishTrimmed` 压缩包体至 32–45 MB；按本机既定公证预案检查出口路线，不重复盲目重提。 |
-| **用户从 `Downloads` 直接运行触发 App Translocation** | 只读随机路径下就地替换失败 | Sparkle 2 原生处理 Translocation 场景并引导移动/提权替换，必要时在首次启动温和提示拖入 `/Applications`。 |
-| **大面积多层 CSS `backdrop-filter` 在 WebKit 掉帧** | 滚动卡顿、电量与 GPU 飙升 | 窗口底层由原生 `NSVisualEffectView` 承接，桌面端 `darwin` 样式层收紧内层重复模糊半径并实机帧率验收。 |
-| **平行会话裁定编号冲突** | 合并 `semantics/decisions.md` 冲突 | 本规划暂不预占 `D-xx` 编号，待审阅合入 `main` 时由所有者统一登记裁定编号；正式发行前仍需按 [AGENTS.md](../AGENTS.md) 单独授权。 |
+| **P0 · 基线、正式档案和交接** | 3.2 的基线脚本和第一份数据。正式档案（4.6）及其语义。管道交接和控制消息（2.3）。偏好迁进档案（4.2）。R2R 发布构型、裁剪清点、GC 对比（3.3）。生产守卫（6.6）。 | 基线数据进验证记录，所有者据此定目标。`bash build/verify.sh` 通过，发布产物上再跑一遍入口用例。每条生产守卫有测试。 |
+| **P1 · 外壳最小可用** | `desktop/macos/` 的 SwiftPM 工程，只依赖 `swift build`，测试用 Swift Testing。主窗口、主菜单、两个入口（2.4）、导航闸（4.3）、桥（4.4）、目录选择、恢复页和运行中退出的处理（2.7）、会话续期（2.8）。 | 真机上逐项看过：沙箱框架碰不到桥；杀掉 Host 后原页面的输入还能复制；A-34 的两个入口；系统隐私提示过一遍。首帧和可交互时间对照 P0 定的目标。 |
+| **P2 · 独立窗口和退出** | S-10 的原生窗口（4.1），含红灯关窗后的视图关闭。退出流程（2.6，等第 9 节第 1 条的裁定）。S-11 的分工。 | S-10 的验收在原生窗口上重跑：拆出、收回、关窗、停用后撤权、迟到回调不复活。内存对照目标。 |
+| **P3 · 签名、公证和更新** | 打包和签名脚本，接入 Sparkle，更新提示，有事在办时的保护，本机更新源演练，撤回演练，发布记录。 | 5.3 的验收命令全过。本机更新源上从旧版升到新版，会话、模型设置、钥匙串条目和已装应用都在，钥匙串不重复弹窗。公开上传另行授权。 |
+| **P4 · NativeAOT 和 Intel** | 3.4。按需补 `osx-x64`。 | 前后对比的数字。整包不带 JIT 权限并通过公证，取决于 #108。 |
+
+什么时候做、归哪个里程碑没有定（第 9 节第 9 条）。相关的在办事项：[#31](https://github.com/xnoetic/longe/issues/31)（W14，各端实机启动、离线、升级与恢复）、[#53](https://github.com/xnoetic/longe/issues/53)（M3，真实桌面复核）、[#51](https://github.com/xnoetic/longe/issues/51)（S-11）。
+
+## 8. 风险
+
+| 风险 | 对策 |
+| --- | --- |
+| 新版 Host 起不来，用户回不到旧版 | 6.3：档案兼容规则、分阶段放量、撤回演练。要不要自动回退待裁定。 |
+| EdDSA 私钥只存一处 | 6.2：离线备份。 |
+| 更新域名被旧 Worker 占着 | 6.5，待裁定。 |
+| 没有 Xcode | 工程只依赖 `swift build`。界面自动化和 Instruments 用不了，界面核对靠真机逐项看和系统自带的工具。 |
+| 只有 macOS 27 的机器 | 更低版本上的行为写「未验证」。最低版本待裁定。 |
+| 外壳崩溃连带停掉任务 | 2.3 第 4 条写明的代价。外壳保持很薄；崩溃后任务的状态按现有的会话恢复处理。 |
+| 主窗口和独立窗口共用网页进程 | 4.1，P2 按数据定。 |
+| `backdrop-filter` 在 WKWebView 里掉帧 | 3.3，P1 实测。改视觉要再出实渲染由所有者选。 |
+| 公证上传慢 | 5.3 第 6 条。 |
+| 应用从下载目录直接运行，被系统放到只读的随机路径 | 这时 Sparkle 不能更新，会提示移到「应用程序」。外壳首次启动时也提示一次。 |
+| 国内网络下更新源慢或不可达 | 6.5，先测。 |
+| 裁定编号冲突 | 登记时取当时最小的空号。 |
+
+## 9. 待所有者裁定
+
+1. **关掉最后一个窗口算不算退出，退出时任务还在跑怎么办。**后半句就是[工作台待裁定 7](../semantics/workbench/open-questions.md)，桌面外壳让它多了一层。
+   - 关窗。候选一，关掉最后一个窗口后应用留在 Dock，Host 和任务继续，点图标重开。这是 macOS 上常见的做法，对应待裁定 7 的候选 A。反例：用户以为关窗就停了，在线用量继续产生。候选二，关掉最后一个窗口就退出应用。反例：只想收起窗口、让任务接着跑的人，点了红灯就得在停任务和取消之间选。
+   - 退出（Cmd+Q、更新重启）。Host 跟着外壳结束，任务没法保留运行，待裁定 7 的候选在这里变成：甲，列出任务，确认后请求停止，等到已终止再退出，可以取消。乙，有在线任务时不让退出。丙，窗口退出，Host 留在后台跑完；这要做后台常驻，1.2 第 2 项没有选这条路。注销和关机时系统可能不等确认。
+   - 一句话问题：关掉最后一个窗口后，应用留不留在 Dock 继续跑任务？退出时有任务在跑，是确认后停掉、不让退，还是要做后台常驻？
+2. **会让已装应用进修复的更新，能不能静默安装（D-53）。**
+   - 候选一，所有版本都后台下载、退出时安装。反例：新版的契约范围不含用户装的某个应用，用户下次打开才发现它进了修复。
+   - 候选二，契约版本有变的那一版不静默安装，先在受信界面列出会进修复的应用，用户确认后再装。代价：这类版本到得慢，还要能在安装之前判断哪些应用受影响。
+   - 一句话问题：这类更新安装之前，要不要先告诉用户并等确认？
+3. **Longe 自己更新时，能不能改出上一版读不了的档案。**
+   - 候选一，不能，沿用 D-16 对应用的规定。旧版遇到更新的档案只读并提示升级。代价：档案格式的演进受限。
+   - 候选二，可以，但改之前做能验证恢复的备份，并单独征得确认。代价：要先把备份和恢复做出来。
+   - 一句话问题：Host 的更新要不要守「上一版仍能读」？
+4. **新版起不来时怎么回到旧版，旧仓的更新模块还搬不搬。**
+   - 候选一，用 Sparkle，手动回退加分阶段放量（本稿默认）。旧仓的 Desktop.PhotinoX、Longe.Desktop、Update、Longe.Updater 和 `workers/updates` 改判为不搬。反例：新版起不来又断着网，用户下不到旧版。
+   - 候选二，用 Sparkle，另由外壳在本机留一份上一版的 Host，起不来时自动换回。代价：多占一份空间，外壳要校验这份旧载荷的签名，还要保证新外壳能配旧 Host。
+   - 候选三，搬旧仓的更新助手，不用 Sparkle。代价：没有增量补丁，要自己维护安装器和它的 Worker。
+   - 一句话问题：坏版本靠手动回退加分批放量够不够，还是要能自动换回上一版？
+5. **更新源放在哪（6.5）。**
+   - 候选一，换一个新的子域名直接绑公开的 R2 桶，旧 Worker 不动。代价：多一个域名。
+   - 候选二，停掉旧 Worker，把 `updates.xnoetic.com` 改绑 R2。反例：还在用旧版客户端的人检查更新会失败。评审时旧 Worker 上看不到已发布的版本。
+   - 候选三，在旧 Worker 上加静态路由。代价：要改并重新部署旧仓的服务，D-7 说旧站的发布授权不沿用。
+   - 一句话问题：新更新源用新域名，还是收回 `updates.xnoetic.com`？
+6. **用哪个开发者账号签名，Bundle ID 定什么。**现有证书是个人账号的，系统在首次打开和隐私设置里显示的开发者是个人姓名。以后换成组织账号，Team ID 会变，钥匙串条目和系统隐私授权要用户重新确认；Sparkle 那边可以在 EdDSA 密钥不变时换证书。Bundle ID 拟用 `ai.longe.desktop`（旧版是 `dev.longe.desktop`），发行后不能改。
+   - 一句话问题：首发就用个人账号，还是先换组织账号？`ai.longe.desktop` 可以吗？
+7. **最低支持哪个 macOS 版本。**本稿的第一版写 14.0。所有者的机器是 27.0，D-20 规定只在本机验证，更低的版本取不到证据。
+   - 候选一，最低版本定成能实测的版本。反例：用旧系统的用户装不了。
+   - 候选二，写 14.0，另找实机或虚拟机验证。代价：要定在哪台机器上跑，算不算偏离 D-20。验证之前，文档和发布记录都写「未验证」。
+   - 一句话问题：最低版本按能实测的定，还是另找机器把旧系统验一遍？
+8. **公开下载的桌面应用要不要校验 XP 许可（6.6）。**
+   - 候选一，不校验。Longe 公开分发、离线可用（F-1），没有按客户开通的服务。要把这一点记成对 XP 第 ⑨ 项的偏离。
+   - 候选二，校验。反例：在线许可断网只宽限 7 天，和离线可用冲突；离线许可要给每个下载的人发文件。
+   - 一句话问题：桌面公开版是否不校验许可？
+9. **什么时候做，归哪个里程碑。**
+   - 候选一，作为独立主线，和 M3 收尾并行。代价：分走 M3 的工作量。
+   - 候选二，放进 [#112](https://github.com/xnoetic/longe/issues/112) 的里程碑重排一起定。代价：要等讨论结束。
+   - 候选三，等第 ⑨ 项发行授权时再开工。
+   - 一句话问题：现在开工、并入 #112，还是等发行授权？
+10. **用户能不能关掉自动检查和自动下载。**
+    - 候选一，设置里给两个开关，默认开。
+    - 候选二，不给开关。反例：按流量计费或不愿后台联网的用户没法停掉它。[全局规划](global-plan.md)对使用者的承诺是自己掌控入口和每次授权。
+    - 一句话问题：要不要给这两个开关？
+
+## 10. 核对范围
+
+- **读了代码和文档**：本仓 `6a7292e` 的 Host、前端、启动器、语义包，以及到 D-58 为止的裁定。旧仓 `7d9f6a6` 的桌面与更新模块只读了文件清单、类注释和打包脚本，没有构建或运行。
+- **做了抽样**：3.1 的时间和内存。4.1、4.2、4.3、4.4 里标了「抽样」的几条 WKWebView 行为：共用不落盘存储时的 `BroadcastChannel` 和 `localStorage`，沙箱框架对消息处理器的可见性，独立内容世界的隔离和自定义事件传递，`window.open` 的进程归属，`webViewDidClose`，原生关窗后 `pagehide` 不触发，子框架导航回调，回环 HTTP 的加载。都在 macOS 27.0 一台机器上，用合成页面和现有的 Debug 构建。抽样用的临时程序和输出留在所有者的开发机上，没有进仓库。
+- **查了外部资料**：Sparkle 文档和 2.x 分支的头文件（更新回调、换钥规则、签名更新源、增量补丁的限制、分阶段放量、打包建议）。微软文档（DATAS、`dotnet` 宿主的默认 entitlements）。`updates.xnoetic.com` 的现状用只读请求看过。
+- **没有做**：没有建外壳工程，没有做发布构建，没有签名、公证或接入 Sparkle，没有上传任何东西。R2R、裁剪、NativeAOT 的效果没有测。macOS 14、15、26 上都没有验证。国内网络下更新源的可达性没有测。「所有者已确认」的四项是按起草时的说明记的，评审没有另外的记录可以核对。
