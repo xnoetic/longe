@@ -124,11 +124,15 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             intent.Operation : intent.Operation with { Phase="reconciling" };
     }
 
-    public HostState State(VerifiedPackage? selected = null) => Describe(out _,selected);
+    public HostState State(VerifiedPackage? selected = null) => Describe(out _,out _,selected);
+
+    internal HostState Describe(out ApplicationManifest? manifest) => Describe(out manifest,out _);
 
     // S-3, R-6. Resolve both installation and declarations from one registry read.
-    // A recovery copy is a candidate, never the installed package's declaration.
-    internal HostState Describe(out ApplicationManifest? manifest, VerifiedPackage? selected = null)
+    // A recovery copy is a candidate, never the installed package's declaration. `candidates` are the
+    // packages the allowed offers would use, so the cross-application check judges the same ones (R-21).
+    internal HostState Describe(out ApplicationManifest? manifest,
+        out IReadOnlyDictionary<string,VerifiedPackage> candidates, VerifiedPackage? selected = null)
     {
         lock (gate)
         {
@@ -139,8 +143,11 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             manifest = pkg?.Application;
             var invalid = r == null || draft == null ||
                 (r.State == "active" && pkg == null && r.Pending == null);
-            var offers = Actions.Select(action => invalid ?
-                new Offer(action,false,"READ_ONLY",null,null) : Prepare(r!,action,pkg,selected).Offer).ToArray();
+            var plans = Actions.Select(action => invalid ?
+                new Plan(new Offer(action,false,"READ_ONLY",null,null),null) : Prepare(r!,action,pkg,selected)).ToArray();
+            var offers = plans.Select(plan => plan.Offer).ToArray();
+            candidates = plans.Where(plan => plan.Offer.Allowed && plan.Candidate != null)
+                .ToDictionary(plan => plan.Offer.Action,plan => plan.Candidate!);
             var diagnostic = invalid ? "READ_ONLY" : r!.Pending != null ? "PENDING" :
                 r.State == "repair" ? r.Receipts.LastOrDefault(x => x.Phase != "voided") switch
                 {

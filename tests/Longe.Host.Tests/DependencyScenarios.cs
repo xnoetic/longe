@@ -108,8 +108,8 @@ public sealed partial class CenterScenarios
             {
                 Assert.Equal("DEPENDED_ON",error.Code);
                 var issue = Assert.Single(Issues(error));
-                Assert.Equal((tasks,"tasks","test.tasks",Fp(author),">=1.0.0 <2.0.0","enabled"),
-                    (issue.Key,issue.Name,issue.PackageId,issue.Publisher,issue.Versions,issue.Reason));
+                Assert.Equal((tasks,"tasks","test.tasks",Fp(author),">=1.0.0 <2.0.0","enabled",false),
+                    (issue.Key,issue.Name,issue.PackageId,issue.Publisher,issue.Versions,issue.Reason,issue.OtherPublisher));
             }
         var after = App(center,notes).Installation;
         Assert.Equal((before.State,before.Revision,before.Generation,before.ReceiptCount),
@@ -155,6 +155,38 @@ public sealed partial class CenterScenarios
         Assert.Equal("reinstall",again.Change.Action);
         await center.ApplyAsync(again);
         Assert.Equal(("active","清单"),(App(center,tasks).Installation.State,center.Export(tasks).Text));
+        await Close((runtime,center));
+    }
+
+    [Fact]
+    public async Task A46_RestoringAnEarlierCopyPastADependentsRangeIsRefusedBeforeConfirmation()
+    {
+        var (runtime,center) = await Open();
+        var notes = await Install(center,Make("notes"));
+        var first = App(center,notes).Installation.Digest!;
+        await center.ApplyAsync(Choose(center,Make("notes","1.5.0")));
+        var tasks = await Install(center,Make("tasks","2.0.0",dependencies:[Dep("notes",">=1.5.0 <2.0.0")]));
+        await Close((runtime,center));
+
+        Damage(notes);
+        (runtime,center) = await Open();
+        var state = App(center,notes).Installation;
+        Assert.Equal("repair",state.State);
+        // R-19, R-21. The copy on record is judged before any confirmation, and again at its trial run.
+        foreach (var error in new[] { Offered(center,notes,"restore"),
+            Assert.Throws<HostError>(() => center.PrepareTrial(new Decision(notes,new Command(Guid.NewGuid().ToString("N"),
+                "restore",state.Revision!.Value,state.Generation!.Value,first)))) })
+        {
+            Assert.Equal("DEPENDED_ON",error.Code);
+            var issue = Assert.Single(Issues(error));
+            Assert.Equal((tasks,">=1.5.0 <2.0.0","range",false),(issue.Key,issue.Versions,issue.Reason,issue.OtherPublisher));
+        }
+        Assert.Equal(state.ReceiptCount,App(center,notes).Installation.ReceiptCount);
+        // A stopped dependent does not hold the earlier release back.
+        await center.ApplyAsync(Request(center,tasks,"disable"));
+        Assert.Equal("1.0.0",Assert.Single(App(center,notes).Installation.Actions,x => x.Action == "restore" && x.Allowed).TargetVersion);
+        await center.ApplyAsync(Request(center,notes,"restore"));
+        Assert.Equal(("active","1.0.0"),(App(center,notes).Installation.State,App(center,notes).Installation.Version));
         await Close((runtime,center));
     }
 
@@ -269,7 +301,8 @@ public sealed partial class CenterScenarios
         var blocked = Refused(() => center.Inspect(desk2));
         Assert.Equal("DEPENDED_ON",blocked.Code);
         var who = Assert.Single(Issues(blocked));
-        Assert.Equal((readingKey,"reading",Fp(author),">=1.0.0 <2.0.0","range"),(who.Key,who.Name,who.Publisher,who.Versions,who.Reason));
+        Assert.Equal((readingKey,"reading",Fp(author),">=1.0.0 <2.0.0","range",true),
+            (who.Key,who.Name,who.Publisher,who.Versions,who.Reason,who.OtherPublisher));
         await center.ApplyAsync(Choose(center,Make("reading","1.1.0",dependencies:[Dep("desk",">=1.0.0 <3.0.0",publisher)])));
         await center.ApplyAsync(Choose(center,desk2));
         Assert.Equal("2.0.0",App(center,desk).Installation.Version);

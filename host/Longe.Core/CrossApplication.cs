@@ -27,9 +27,10 @@ public sealed record DeveloperModeRecord(bool Enabled, string[] Closing)
 }
 
 /// <summary>R-6, R-16..R-21. One itemized reason in a cross-application refusal: the other
-/// application's name when installed, its publisher fingerprint, package ID, the range involved and why.</summary>
+/// application's name when installed, its publisher fingerprint, package ID, the range involved and why.
+/// <c>OtherPublisher</c> marks an application from another publisher than the one acted on (D-63 fifth point).</summary>
 public sealed record DependencyIssue(string? Key, string? Name, string Publisher, string PackageId,
-    string? Versions, string Reason);
+    string? Versions, string Reason, bool OtherPublisher);
 
 /// <summary>R-16, R-20. One dependency and how it stands now. <c>OtherPublisher</c> marks a
 /// dependency on another publisher's application (D-63 fifth point).</summary>
@@ -110,7 +111,7 @@ public sealed partial class ApplicationCenter
             var found = nodes.First(n => n.Node.Id == node.Id);
             var (packageId,publisher) = Split(node.Id);
             return new DependencyIssue(found.Key,found.Slot.Label.Name,publisher,packageId,
-                node.Deps.First(d => d.Target == id).Range.ToString(),"enabled");
+                node.Deps.First(d => d.Target == id).Range.ToString(),"enabled",publisher != Split(id).Publisher);
         }).ToArray();
 
     private static DependencyIssue[] Explain(List<Entry> nodes, string id, DependencyVerdict verdict,
@@ -122,7 +123,7 @@ public sealed partial class ApplicationCenter
             var found = Find(target);
             var (packageId,publisher) = Split(target);
             return new DependencyIssue(found?.Key,found?.Slot.Label.Name ?? (target == id ? name : null),
-                publisher,packageId,versions,reason);
+                publisher,packageId,versions,reason,publisher != Split(id).Publisher);
         }
         return verdict.Code switch
         {
@@ -150,23 +151,30 @@ public sealed partial class ApplicationCenter
 
     // R-17..R-21, R-22. The cross-application decision for one application's action. A candidate
     // admitted while developer mode was on is checked again: the mode may have closed since (R-23).
-    private HostError? Judge(string id, string action, VerifiedPackage? candidate)
+    private HostError? Judge(string id, string action, VerifiedPackage? candidate) =>
+        Judge(Nodes(),id,action,candidate,candidate?.Application?.Name);
+
+    private HostError? Judge(List<Entry> nodes, string id, string action, VerifiedPackage? candidate, string? name)
     {
         if (candidate is { ReliesOnMode: true } && !Facts().Mode)
             return new HostError(candidate.Signer == Signer.Local ? "BAD_SIGNATURE" : "UNSUPPORTED_PERMISSION",400);
-        return Judge(Nodes(),id,action,candidate == null ? null :
-            new DependencyCandidate(candidate.Semantic,candidate.Requires,candidate.ReliesOnMode),candidate?.Application?.Name);
+        return Judge(nodes,id,action,candidate == null ? null :
+            new DependencyCandidate(candidate.Semantic,candidate.Requires,candidate.ReliesOnMode),name);
     }
 
-    // R-6, R-18, R-21. The screen and lg why show the refusal the commit would give for actions that
-    // need no new package: stopping, uninstalling and enabling the copy on record.
-    private static HostState Crossed(HostState state, List<Entry> nodes, DependencyNode node, string name) =>
+    // R-6, R-18, R-19, R-21. The screen and lg why show the refusal the commit would give, before any
+    // confirmation: stopping, uninstalling and enabling the copy on record, and every offer that carries
+    // a package (upgrade, reinstall, same-version reinstall, restore), judged on that package.
+    private HostState Crossed(HostState state, List<Entry> nodes, DependencyNode node, string name,
+        IReadOnlyDictionary<string,VerifiedPackage> candidates) =>
         state with
         {
             Actions = state.Actions.Select(offer => !offer.Allowed ? offer : (offer.Action switch
             {
-                "disable" or "uninstall" => Judge(nodes,node.Id,offer.Action,null,name),
+                "disable" or "uninstall" => Judge(nodes,node.Id,offer.Action,(DependencyCandidate?)null,name),
                 "enable" => Judge(nodes,node.Id,"enable",new DependencyCandidate(node.Version,node.Deps,node.Dev),name),
+                _ when candidates.TryGetValue(offer.Action,out var candidate) =>
+                    Judge(nodes,node.Id,offer.Action,candidate,candidate.Application?.Name ?? name),
                 _ => null
             }) is { } refused ? offer with { Allowed = false, Code = refused.Code, Detail = refused.Detail,
                 TargetVersion = null, Digest = null } : offer).ToArray()
