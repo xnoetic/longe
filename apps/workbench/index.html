@@ -39,7 +39,6 @@ SOFTWARE.
 <header class="row" id="header">
   <h1><b id="title">新会话</b><span id="project"></span></h1>
   <button id="backToWork" hidden>返回工作</button>
-  <button id="tutorial" aria-haspopup="dialog" aria-controls="switcher" aria-expanded="false" hidden><i data-icon="book"></i>教程</button>
   <button id="more" aria-label="更多操作" title="更多操作" aria-haspopup="menu"><i data-icon="more"></i></button>
 </header>
 <div id="surface">
@@ -150,17 +149,6 @@ SOFTWARE.
   <div class="row"><h2 id="viewerName"></h2><small id="viewerSize"></small><button id="viewerScale" hidden>实际大小</button><button id="viewerErase" hidden>删除内容</button><button id="closeViewer" aria-label="关闭预览" title="关闭"><i data-icon="close"></i></button></div>
   <div id="eraseAsk" role="group" aria-label="删除附件内容" hidden><p id="eraseText"></p><div class="row"><button id="eraseNo">取消</button><button id="eraseYes">删除</button></div></div>
   <div id="viewerBody" tabindex="0"></div>
-</dialog>
-<dialog id="switcher" aria-labelledby="sessionsTitle">
-  <div class="row between"><h2 id="sessionsTitle">工作台教程</h2><button id="close">关闭</button></div>
-  <div class="lesson">
-    <h3>根据一条决议改写会议室规则</h3>
-    <p>在独立会话里自动准备好本机练习材料，体验项目分析与对话。本机脚本只处理练习，不调用在线模型。</p>
-    <div class="lessonActions">
-      <button class="primary" id="sample">开始练习</button>
-    </div>
-  </div>
-  <div id="sessions"></div>
 </dialog>
 <script>
 'use strict'

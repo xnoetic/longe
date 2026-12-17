@@ -65,7 +65,7 @@ let pending,presenting,applying=false,sending=false,opening=false,saving,refresh
 let space=null,spaceDismissed=null,checkingSpace=false
 const unsaved=new Map()
 const spacePaused=()=>!!space?.paused
-let showTutorial=Longe.showTutorial,creating,listed,watching
+let creating,listed,watching
 let sendShortcut=Longe.sendShortcut==='mod-enter'?'mod-enter':'enter'
 if(Longe.chatWidth==='wide')document.documentElement.dataset.chatWidth='wide'
 function syncSendHint(){
@@ -160,10 +160,7 @@ function actions(){
   renderAttachments();renderErased()
   // Starting a conversation ends by closing what was opened meanwhile, so nothing may open.
   const locked=aborted||opening||starting||sending||!!presenting
-  $('sample').disabled=locked||!!pending
-  $('tutorial').disabled=$('backToWork').disabled=locked
-  $('tutorial').hidden=!showTutorial
-  document.body.classList.toggle('privateExercise',!!state?.tutorial&&!showTutorial)
+  $('backToWork').disabled=locked
   $('backToWork').hidden=!state?.tutorial
   if(!state)return
   input.readOnly=aborted||opening||state.readOnly
@@ -361,7 +358,6 @@ function draftConflict(e){
   conflict=true
   alertBox(msg(e),'用当前输入更新草稿',async()=>{
     await fresh();version=state.draftVersion;conflict=false;await flush();hide()
-    await leaveHiddenTutorial()
   })
   actions()
   return true
@@ -421,7 +417,6 @@ async function settled(result){
   version=state.draftVersion
   if(dirty)await flush()
   actions()
-  await leaveHiddenTutorial()
 }
 async function send(){
   if(sending||presenting||pending||conflict||spacePaused()||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||aborted||composing)return
@@ -463,7 +458,6 @@ async function send(){
     sending=false
     actions()
     if(dirty&&!pending&&!conflict)await flush()
-    await leaveHiddenTutorial()
     if(!aborted)takeFocus()
   }
 }
@@ -515,13 +509,11 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     }
     await creating
     await refreshing
-    if(tutorial&&!showTutorial)return
     const target=next||id()
     let preview
     if(!next&&!empty)await call('create',{session:target,tutorial,exercise,projectSession,...(!tutorial&&preferredAgent!=='longe'?{agent:preferredAgent}:{})})
     if(next&&!empty){
       preview=await call('snapshot',{session:target,after:0})
-      if(preview.tutorial&&!showTutorial)return
     }
     clearTimeout(timer)
     // Reading other conversations stays possible. The unsaved text waits under its own conversation.
@@ -546,7 +538,6 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     $('record').replaceChildren()
     $('jump').replaceChildren()
     clearTrace()
-    $('switcher').close()
     hide()
     pinned=true
     if(empty){
@@ -557,26 +548,19 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
       await fresh(preview)
       pending=await call('pending',{session})
       if(pending)unsure()
-      else if(exercise&&showTutorial)await fill()
+      else if(exercise)await fill()
     }
     if(!pending)restoreUnsaved()
     takeFocus()
   } finally {
     opening=false
     actions()
-    if(!showTutorial&&state?.tutorial&&!pending&&!conflict&&!dirty&&!aborted){
-      queuedOpen=null
-      await resumeWork()
-    }else if(queuedOpen&&!starting&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+    if(queuedOpen&&!starting&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
       const replay=queuedOpen
       queuedOpen=null
       await workspaceAction(replay)
     }
   }
-}
-async function leaveHiddenTutorial(){
-  if(!showTutorial&&state?.tutorial&&!sending&&!opening&&!pending&&!conflict&&!dirty&&!aborted)
-    await resumeWork()
 }
 async function resumeWork() {
   const sessions=await list()
@@ -593,33 +577,6 @@ async function fill(){
   await flush()
   await fresh()
 }
-async function tutorial(){
-  if(!showTutorial)return
-  if(pending)return unsure()
-  await flush()
-  if(conflict)return
-  const sessions=(await list()).filter(item=>item.tutorial)
-  if(!showTutorial||aborted)return
-  const rows=$('sessions')
-  rows.replaceChildren()
-  if(sessions.length)rows.append(node('h3','继续练习'))
-  for(const item of sessions){
-    const b=node('button',item.title)
-    const tags=[item.busy?'执行中':'',item.hasDraft?'有草稿':'',item.readOnly?'只读':'',
-      item.updated?new Date(item.updated).toLocaleString('zh-CN'):'']
-    b.append(node('small',tags.filter(Boolean).join(' · ')))
-    b.disabled=!!item.broken
-    b.setAttribute('aria-current',String(item.session===session))
-    b.onclick=guard(()=>choose(item.session,{tutorial:true}))
-    rows.append(b)
-  }
-  $('tutorial').setAttribute('aria-expanded','true')
-  $('switcher').showModal()
-}
-$('switcher').onclose=()=>$('tutorial').setAttribute('aria-expanded','false')
-click('tutorial',tutorial)
-click('close',()=>$('switcher').close())
-click('sample',()=>choose(null,{tutorial:true,exercise:true}))
 click('backToWork',resumeWork)
 // Only the host's bound port delivers navigation. It never authorizes a model, a file or a write.
 window.addEventListener('longe:workspace',({detail:{selection,preferences,storage}})=>guard(async()=>{
@@ -630,14 +587,6 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences,storag
     if(preferences.chrome!=null)document.documentElement.style.setProperty('--host-space',preferences.chrome+'px')
     if(preferences.chatWidth)document.documentElement.dataset.chatWidth=preferences.chatWidth==='wide'?'wide':'standard'
     if(preferences.sendShortcut){sendShortcut=preferences.sendShortcut==='mod-enter'?'mod-enter':'enter';syncSendHint()}
-    if(preferences.showTutorial==null)return
-    showTutorial=!!preferences.showTutorial
-    actions()
-    if(!showTutorial){
-      $('switcher').close()
-      $('sessions').replaceChildren()
-      if(state?.tutorial&&!opening&&!sending&&!pending&&!conflict)await resumeWork()
-    }
     return
   }
   await workspaceAction(selection)
@@ -667,7 +616,6 @@ Longe.signal.addEventListener('abort',()=>{
   clearTimeout(watching)
   clearTimeout(saveTimer)
   closeContextPanel()
-  if($('switcher').open)$('switcher').close()
   if($('termCard').open)$('termCard').close()
   if($('viewer').open)$('viewer').close()
   catalog=skill=null

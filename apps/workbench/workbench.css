@@ -17,7 +17,7 @@
 :root[data-theme=dark]{color-scheme:dark;--ink:#f5eeeb;--muted:#bfb0a9;--line:#4a403c;--hair:#382f2c;--soft:#302926;--hover:#413733;
   --accent:#f57462;--tint:#482720;--focus:#f57462;--paper:#191514;--sheet:#251f1d;--code:#352d2a;--positive:#91cea4;--warning:#efbb7b;--shadow:0 6px 24px #0004}
 *{box-sizing:border-box;min-width:0}
-[hidden],.privateExercise :is(#header,#tabs,#reading,#jump,#trace,#intro,#wait,#entry){display:none!important}
+[hidden]{display:none!important}
 body,h1,h2,h3,h4,p,pre,button{margin:0}
 body{height:100dvh;display:flex;flex-direction:column;overflow:hidden;font-size:var(--text-base)}
 button,input,select,textarea{font:inherit;color:inherit}

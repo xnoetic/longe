@@ -160,7 +160,7 @@ async function changeSession(selection){
   const sessions=await list()
   const row=sessions.find(r=>r.session===selection.session)
   const verb=selection.verb
-  if(!row||row.readOnly||row.tutorial&&!showTutorial)throw Error('STALE')
+  if(!row||row.readOnly)throw Error('STALE')
   if(verb==='fork')return forkSession(row.session,row.boundary)
   const commit=async(text,expected=row.seq)=>{
     await call('organize',{session:row.session,expected,action:verb,text})
@@ -286,6 +286,11 @@ async function workspaceAction(selection){
   }
   if(selection.action==='focus')return input.focus({preventScroll:true})
   if(selection.action==='compose')return state?.tutorial?resumeWork():input.focus()
+  if(selection.action==='tutorial'){
+    if(unsettled()){queuedOpen=selection;return}
+    if(selection.session)return choose(selection.session,{tutorial:true})
+    return choose(null,{tutorial:true,exercise:selection.exercise!==false})
+  }
   if(selection.action==='batch')return batchChange(selection)
   if(selection.action==='command'){
     if(unsettled()&&selection.name!=='help'){queuedOpen=selection;return}

@@ -284,7 +284,7 @@ export function createLayout(onSide,onPages) {
     menu.addEventListener('toggle',placeMenu)
   }
   document.addEventListener('keydown',e => {
-    if (root.classList.contains('detachedWindow') || byId('helpReader').open || byId('seasonDial')?.open) return
+    if (root.classList.contains('detachedWindow') || byId('helpReader').open || byId('seasonDial')?.open || byId('runtimeDialog')?.open) return
     if (byId('settingsPage') && !byId('settingsPage').hidden) return
     if (drawer && e.key==='Tab') {
       const items = [...rail.querySelectorAll('button:enabled,input:enabled')].filter(b=>b.getClientRects().length)

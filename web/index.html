@@ -292,9 +292,9 @@
         </div>
       </nav>
       <div class="railBottom">
-        <button type="button" id="openUsage" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="用量与额度" title="用量与额度"><svg aria-hidden="true"><use href="#i-usage"/></svg><span id="usageExhaustedBadge" class="usageStatusDot bad" hidden aria-hidden="true"></span><span id="usageAlertBadge" class="usageStatusDot warn" hidden aria-hidden="true"></span>用量与额度</button>
-        <button id="runtime" aria-label="运行状态" title="运行状态"><svg aria-hidden="true"><use href="#i-pulse"/></svg>运行状态</button>
-        <button id="openSettings" aria-label="设置" title="设置" aria-haspopup="dialog" aria-expanded="false"><svg aria-hidden="true"><use href="#i-settings"/></svg>设置</button>
+        <button type="button" id="openUsage" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="用量与额度" data-tooltip="用量与额度"><svg aria-hidden="true"><use href="#i-usage"/></svg><span id="usageExhaustedBadge" class="usageStatusDot bad" hidden aria-hidden="true"></span><span id="usageAlertBadge" class="usageStatusDot warn" hidden aria-hidden="true"></span>用量与额度</button>
+        <button type="button" id="runtime" aria-haspopup="dialog" aria-expanded="false" aria-label="运行状态" data-tooltip="运行状态"><svg aria-hidden="true"><use href="#i-pulse"/></svg>运行状态</button>
+        <button type="button" id="openSettings" aria-label="设置" data-tooltip="设置" aria-haspopup="dialog" aria-expanded="false"><svg aria-hidden="true"><use href="#i-settings"/></svg>设置</button>
         <div id="machine"><svg aria-hidden="true"><use href="#i-device"/></svg>本机<span id="ready" role="status"></span></div>
       </div>
     </aside>
@@ -379,7 +379,6 @@
           <div id="list"></div>
           <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>
         </section>
-        <section id="health" hidden></section>
       </div>
       <section id="surface" aria-label="应用页面"></section>
       <div id="projectPanelTriggers" hidden>
@@ -415,6 +414,22 @@
     <div id="body"></div><div class="warning" id="dialogError" role="alert" hidden></div>
     <footer id="actions"></footer>
   </dialog>
+  <!-- D-67. Runtime status opens as a dismissible modal instead of replacing the active page. -->
+  <dialog id="runtimeDialog" class="runtimeDialog" aria-labelledby="runtimeHeading">
+    <div class="dialogTop">
+      <h2 id="runtimeHeading" tabindex="-1">运行状态</h2>
+      <div class="runtimeDialogActions">
+        <button type="button" class="secondary" id="reload" aria-label="刷新运行状态" title="刷新运行状态"><svg aria-hidden="true"><use href="#i-refresh"/></svg><span>刷新</span></button>
+        <button type="button" class="icon" id="runtimeDismiss" aria-label="关闭"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+    </div>
+    <div id="runtimeStale" class="runtimeStale" hidden>
+      <p id="runtimeConnectionMessage" role="status" aria-atomic="true"></p>
+      <button type="button" class="secondary" id="runtimeReconnect">立即重试</button>
+    </div>
+    <div id="runtimeBody"></div>
+  </dialog>
+  <div id="railTooltip" class="uiTooltip" role="tooltip" hidden></div>
   <!-- S-6 / R-6. Read in place so the active application and its unsaved input stay mounted. -->
   <dialog id="helpReader" aria-labelledby="helpName">
     <div class="helpBar">
@@ -646,6 +661,15 @@
             <h2>哪些结果改变了</h2>
             <p>09:59 仍有重叠，10:10 已留足时间。切换间隔后，只有 10:00 和 10:09 的结果会变。这两个例子能区分两种规则。</p>
             <p class="helpSource">练习取材于 XNoetic Platform 公开示例。只在本页演算，不会提交预订或修改项目。</p>
+          </section>
+          <section id="helpWorkbenchPractice">
+            <h2>在工作台中实操练习</h2>
+            <p>根据一条决议改写会议室规则，在独立练习会话里自动准备好本机练习材料。本机脚本只处理练习，不调用在线模型，不进入正式会话列表。</p>
+            <div class="helpPracticeActions">
+              <button type="button" class="primary" id="startWorkbenchPractice">开始工作台练习</button>
+            </div>
+            <p id="helpPracticeHint" class="helpPracticeHint" hidden></p>
+            <div id="helpPracticeSessions" class="helpPracticeSessions" hidden></div>
           </section>
         </article>
         <article data-group="Agent 工作台" id="guideAgent" hidden>
