@@ -195,6 +195,15 @@ test('m3 seed reproduces all six complete scenarios through lg', t => {
   assert.deepEqual(readdirSync(dir),[])
 })
 
+// S-12 to S-25. The M4 samples sign with the profile's key, so writing needs a profile with developer mode on.
+test('m4 seed previews by default and needs a profile to write', t => {
+  const dir = mkdtempSync(join(tmpdir(),'longe-m4-test-'))
+  t.after(() => rmSync(dir,{recursive:true,force:true}))
+  assert.equal(cli(dir,['data','seed','m4'],0).status,'preview')
+  assert.equal(cli(dir,['data','seed','m4','extra','--write'],2).code,'USAGE')
+  assert.deepEqual(readdirSync(dir),[])
+})
+
 // F-9 / S-33 to S-35. Synthetic dependency tables live in a fresh temp folder, never a profile.
 test('liupei seed previews by default and writes all six synthetic tables', t => {
   const dir = mkdtempSync(join(tmpdir(),'longe-liupei-test-'))
@@ -234,5 +243,10 @@ test('liupei-agent seed previews by default and writes all six harness tables an
     ['legislation-tongguan','contrast-tie','probe-reframe','rollback-unverified','scope-violation','research-only'])
   assert.match(readFileSync(join(result.folder,'legislation-tongguan.md'),'utf8'),/```liupei-harness/)
   assert.ok(existsSync(join(result.folder,'docs','candidate.md')))
+  // S-66, S-72 (D-47). The plain-language sample needs no table, only a rules file to read.
+  assert.equal(result.plain.rules,'docs/rooms.md')
+  assert.match(readFileSync(join(result.folder,'docs','rooms.md'),'utf8'),/最少留空 10 分钟[\s\S]*适当延迟/)
+  assert.match(result.plain.task,/适当延迟/)
+  assert.match(result.plain.decided,/10:09/)
   assert.deepEqual(readdirSync(dir),[])
 })

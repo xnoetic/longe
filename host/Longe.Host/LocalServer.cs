@@ -10,8 +10,8 @@ internal static class LocalServer
 {
     internal sealed record Exchange(string? Ticket);
 
-    internal static IResult Error(string code, int status) =>
-        Results.Json(new { code }, statusCode: status);
+    internal static IResult Error(string code, int status, object? detail = null) =>
+        detail == null ? Results.Json(new { code }, statusCode: status) : Results.Json(new { code, detail }, statusCode: status);
 
     internal static WebApplication Create(LocalAccess access,int port,StorageHealth? storage=null)
     {
@@ -85,7 +85,7 @@ internal static class LocalServer
             }
             catch (HostError failure) when (!response.HasStarted)
             {
-                await Error(failure.Code, failure.HttpStatus).ExecuteAsync(context);
+                await Error(failure.Code, failure.HttpStatus, failure.Detail).ExecuteAsync(context);
             }
             catch (Exception ex) when (!response.HasStarted &&
                 ex is BadHttpRequestException or JsonException or IOException or InvalidOperationException or UnauthorizedAccessException)

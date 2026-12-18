@@ -57,19 +57,20 @@ public sealed partial class HostService
     }
 
     private Intent Begin(Registry r, Draft draft, string actor, string action, string requestId,
-        string fingerprint, VerifiedPackage? package)
+        string fingerprint, VerifiedPackage? package, int? data = null)
     {
         var phase = package != null ? "probing" : action is "disable" or "uninstall" ? "draining" : "checking";
         var operation = new Receipt(actor,requestId,fingerprint,action,phase,"PENDING",
-            package?.Version,package?.Digest,r.Generation,r.Revision);
-        var intent = new Intent(operation,r.State,Registry.HashCopy(r.Active),Hash(draft));
+            package?.Version,package?.Digest,r.Generation,r.Revision,Data:data);
+        var intent = new Intent(operation,r.State,Registry.HashCopy(r.Active),Hash(draft),
+            package == null ? null : Requirements(package.Requires),package?.ReliesOnMode ?? false);
         Publish(r with { Pending=intent });
         return intent;
     }
 
     // R-2..R-5. Every callback, including a *negative* ready response, goes through this check.
     // Old browser windows keep an inert copy. All calls into the profile require the live generation.
-    private Receipt Finish(Intent intent, VerifiedPackage? candidate, bool ok, string reason)
+    private Receipt Finish(Intent intent, VerifiedPackage? candidate, bool ok, string reason, string? cause = null)
     {
         var r = Required();
         if (r.Pending != intent || !r.CanReconcile(intent) || Hash(ReadDraft()) != intent.DraftHash)
@@ -83,7 +84,8 @@ public sealed partial class HostService
         var receipt = operation with
         {
             Phase=ok ? "applied" : "failed", Code=ok ? "OK" : reason,
-            Generation=Lifecycle.Advance(r.Generation,target,ok), Revision=checked(r.Revision + 1)
+            Generation=Lifecycle.Advance(r.Generation,target,ok), Revision=checked(r.Revision + 1),
+            Reason=operation.Action == "damage" ? cause : null
         };
         var copy = !ok ? r.Active : target switch
         {
@@ -96,7 +98,7 @@ public sealed partial class HostService
             State=target, Active=copy, Pending=null, Revision=receipt.Revision,
             // R-2. Only keep a separately verified recovery copy. Uninstall forgets both payloads.
             Recovery=target == "removed" ? null : ok && target == "active" ?
-                (operation.Action == "upgrade" ? r.Active : copy) : r.Recovery,
+                (operation.Action is "upgrade" or "replace" ? r.Active : copy) : r.Recovery,
             Generation=receipt.Generation, Receipts=[..r.Receipts,receipt]
         });
         return receipt;
@@ -118,14 +120,17 @@ public sealed partial class HostService
             var r = Required();
             if (input.Revision != r.Revision || input.Generation != r.Generation) throw new HostError("STALE");
             var plan = Prepare(r,input.Action,Installed(r),selected);
-            if (!plan.Offer.Allowed) throw new HostError(plan.Offer.Code);
+            if (!plan.Offer.Allowed) throw new HostError(plan.Offer.Code,409,plan.Offer.Detail);
             if (plan.Candidate == null || input.Digest != plan.Offer.Digest) throw new HostError("STALE");
             return (plan.Candidate,ReadDraft());
         }
     }
 
+    // R-21. `crossCheck` decides the cross-application rules inside this same update, after this
+    // application's own checks and before the intent is published. The caller holds the
+    // cross-application lock until this method returns its task.
     internal async Task<Receipt> ApplyAsync(Command input, VerifiedPackage? selected = null,
-        Func<Draft,bool>? verifyTrial = null)
+        Func<Draft,bool>? verifyTrial = null, Func<string,VerifiedPackage?,HostError?>? crossCheck = null)
     {
         Intent intent;
         VerifiedPackage? candidate;
@@ -144,13 +149,17 @@ public sealed partial class HostService
             var installed = Installed(r);
             if (r.State == "active" && installed == null) throw new HostError("READ_ONLY");
             var plan = Prepare(r,input.Action,installed,selected);
-            if (!plan.Offer.Allowed) throw new HostError(plan.Offer.Code);
+            if (!plan.Offer.Allowed) throw new HostError(plan.Offer.Code,409,plan.Offer.Detail);
             if (plan.Offer.Digest != input.Digest) throw new HostError("STALE");
             candidate = plan.Candidate;
+            if (crossCheck?.Invoke(input.Action,candidate) is { } refused) throw refused;
             // The owner reports whether its page opened. This is never used as evidence of
             // package identity, permission, or validity of the current installation.
             var pageReady = candidate == null || verifyTrial == null || verifyTrial(draft);
-            intent = Begin(r,draft,"user",input.Action,input.RequestId,fingerprint,candidate);
+            // R-15, D-74 second point. Uninstalling records the data version of the content it leaves.
+            var data = input.Action == "uninstall" ? installed?.Contract.Data ??
+                VerifiedPackage.DataVersion(r.Active ?? r.Recovery,source.Facts().Contracts) : null;
+            intent = Begin(r,draft,"user",input.Action,input.RequestId,fingerprint,candidate,data);
             // Draft operations are synchronous under this gate. No outstanding writer can
             // outlive deactivation. The next write must see the new state and generation.
             if (candidate == null) return Finish(intent,null,true,"OK");
@@ -196,6 +205,38 @@ public sealed partial class HostService
         }
     }
 
+    // S-1, R-5. The only durable app effects live in a single atomically replaced registry. A
+    // matching old snapshot plus the exclusive lease proves that no cutover was committed. If the
+    // evidence differs we cannot infer a result, so the operation stays pending.
+    internal bool Reconcile()
+    {
+        lock (gate)
+        {
+            var snapshot = Snapshot();
+            var draft = Content();
+            if (snapshot?.Pending is not { } interrupted || draft == null ||
+                !snapshot.CanReconcile(interrupted) || Hash(draft) != interrupted.DraftHash) return true;
+            if (storage?.Snapshot.AdmissionPaused == true) return false;
+            Finish(interrupted,null,false,"NOT_READY");
+            return true;
+        }
+    }
+
+    // R-23. Closing developer mode disables this application with the user's own disable receipt,
+    // inside the caller's cross-application update. Nothing to do unless it is enabled.
+    internal Receipt? DisableForClose()
+    {
+        lock (gate)
+        {
+            var r = Required();
+            if (r.Pending != null) throw new HostError("PENDING");
+            if (r.State != "active") return null;
+            var draft = ReadDraft();
+            var command = new Command(Guid.NewGuid().ToString("N"),"disable",r.Revision,r.Generation,null);
+            return Finish(Begin(r,draft,"user","disable",command.RequestId,Hash(command),null),null,true,"OK");
+        }
+    }
+
     // S-1. Called only by process startup under an exclusive profile lease, before accepting
     // any HTTP request. No constructor or GET handler attempts startup or reconciliation.
     // R-28. While storage is paused the start is read only. Returns false when a record still has to
@@ -206,23 +247,13 @@ public sealed partial class HostService
         Registry original;
         Draft draft;
         VerifiedPackage? package;
+        if (!Reconcile()) return false;
         lock (gate)
         {
             var snapshot = Snapshot();
             var content = Content();
-            if (snapshot == null || content == null) return true;
+            if (snapshot == null || content == null || snapshot.Pending != null) return true;
             draft = content;
-
-            if (snapshot.Pending is { } interrupted)
-            {
-                // The only durable app effects live in a single atomically replaced registry.
-                // A matching old snapshot plus the exclusive lease proves that no cutover was
-                // committed. If evidence differs we cannot infer a result, so keep it pending.
-                if (!snapshot.CanReconcile(interrupted) || Hash(draft) != interrupted.DraftHash) return true;
-                if (paused) return false;
-                Finish(interrupted,null,false,"NOT_READY");
-                snapshot = Required();
-            }
             original = snapshot;
             if (original.State != "active") return true;
             package = Installed(original);
@@ -230,10 +261,12 @@ public sealed partial class HostService
 
         if (package != null && package.CanActivate(await probe.StartAsync(package,draft))) return true;
         if (paused) return false;
+        // R-13, R-14, R-22, R-25. The repair reason: why the copy no longer passes, or that it did not start.
+        var cause = package == null ? source.Diagnose(original.Active) ?? "BAD_PACKAGE" : "NOT_READY";
         lock (gate)
         {
             if (Hash(Required()) != Hash(original) || ReadDraft() != draft) throw new HostError("STALE");
-            Finish(HostIntent(original,draft,"damage",null),null,true,"OK");
+            Finish(HostIntent(original,draft,"damage",null),null,true,"OK",cause);
         }
         return true;
     }

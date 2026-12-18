@@ -12,7 +12,13 @@ public sealed record Draft(int Schema, string Identity, string Text, long Revisi
         Text is { Length: <= 24000 } && Revision is >= 0 and < Registry.MaxInteger;
 }
 
-public sealed record Intent(Receipt Operation, string SourceState, string SourceHash, string DraftHash);
+public sealed record Intent(Receipt Operation, string SourceState, string SourceHash, string DraftHash,
+    // R-18, R-21. While unresolved the candidate may become the enabled package: what it requires,
+    // one "packageId@publisher >=a <b" per line, and whether it relies on developer mode.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Requires = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool Dev = false);
 
 public sealed record Registry(
     int Schema, string Identity, string State, long Revision, long Generation, SignedBundle? Active,
@@ -40,6 +46,10 @@ public sealed record Registry(
         var seen = new HashSet<(string, string)>();
         foreach (var receipt in Receipts)
         {
+            // R-13, R-25. A repair reason belongs only to the Host's damage receipt.
+            if (receipt?.Reason is { } reason && (receipt.Action != "damage" || reason.Length is 0 or > 40)) return false;
+            // R-15, D-74 second point. A recorded data version belongs only to an uninstall receipt.
+            if (receipt?.Data is { } kept && (receipt.Action != "uninstall" || kept is < 1 or > 1_000_000)) return false;
             if (receipt is null || receipt.RequestId is null || receipt.Fingerprint is not { Length: 64 } ||
                 !seen.Add((receipt.Actor,receipt.RequestId)) || receipt.Revision != ++rev ||
                 receipt.Phase is not ("applied" or "failed" or "voided")) return false;

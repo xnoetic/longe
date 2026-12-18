@@ -9,7 +9,11 @@ namespace Longe.Host;
 // still a suggestion. Selection, preview and grants run through their own checks.
 internal static class ProjectPicker
 {
-    internal static ProcessStartInfo Command(bool linux)
+    internal const string ProjectPrompt = "选择本次使用的项目文件夹";
+    // R-24. Packing chooses the application folder through the same system chooser.
+    internal const string PackPrompt = "选择要打包的应用文件夹";
+
+    internal static ProcessStartInfo Command(bool linux, string prompt = ProjectPrompt)
     {
         var options=new ProcessStartInfo(linux?"/usr/bin/zenity":"/usr/bin/osascript")
         {
@@ -21,7 +25,7 @@ internal static class ProjectPicker
         {
             options.ArgumentList.Add("--file-selection");
             options.ArgumentList.Add("--directory");
-            options.ArgumentList.Add("--title=选择本次使用的项目文件夹");
+            options.ArgumentList.Add("--title=" + prompt);
             options.Environment["LANG"]="C.UTF-8";
             options.Environment["GIO_USE_VFS"]="local";
             foreach (var name in new[]{"DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","XAUTHORITY"})
@@ -31,7 +35,7 @@ internal static class ProjectPicker
         else
         {
             options.ArgumentList.Add("-e");
-            options.ArgumentList.Add("POSIX path of (choose folder with prompt \"选择本次使用的项目文件夹\")");
+            options.ArgumentList.Add("POSIX path of (choose folder with prompt \"" + prompt + "\")");
         }
         return options;
     }
@@ -54,7 +58,16 @@ internal static class ProjectPicker
         if (request.Operation!="picker" || !(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()))
             throw new HostError("UNAVAILABLE");
         _=await center.DecideAsync(request);
-        var options=Command(OperatingSystem.IsLinux());
+        var root=await RunAsync(ProjectPrompt,token);
+        _=await center.DecideAsync(request);
+        return Results.Json(new {root});
+    }
+
+    // The chooser's answer is a suggestion; every later step checks the folder again. Empty when cancelled.
+    internal static async Task<string> RunAsync(string prompt,CancellationToken token)
+    {
+        if (!(OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())) throw new HostError("UNAVAILABLE");
+        var options=Command(OperatingSystem.IsLinux(),prompt);
         if (!File.Exists(options.FileName)) throw new HostError("UNAVAILABLE");
         try
         {
@@ -68,8 +81,7 @@ internal static class ProjectPicker
                 if (read==chars.Length) throw new HostError("BAD_PATH");
                 await chooser.WaitForExitAsync(token);
                 await drain;
-                _=await center.DecideAsync(request);
-                return Results.Json(new {root=Result(chooser.ExitCode,new string(chars,0,read))});
+                return Result(chooser.ExitCode,new string(chars,0,read));
             }
             finally
             {

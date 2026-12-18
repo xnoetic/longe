@@ -31,7 +31,7 @@ def candidate():
     lock = json.loads((ROOT / "tests/workbench/baselines.json").read_bytes())
     return {
         "package": manifest["packageId"], "version": manifest["version"],
-        "api": manifest["api"], "data": manifest["data"], "capabilities": manifest["capabilities"],
+        "contract": manifest["contract"], "capabilities": manifest["capabilities"],
         "archiveSha256": sha256(archive).hexdigest(), "editorSha256": editor,
         "catalogueSha256": digest(packages),
         "publisherKeySha256": sha256(b64decode(descriptor["publicKey"], validate=True)).hexdigest(),
@@ -52,7 +52,8 @@ def tools():
 # Only the workbench browser suite shares scenario names across milestones.
 # Keep W15's exact offline set, including the prohibition on claiming physical T18.
 def browser_scopes(names):
-    # M2 scenarios are S-1 to S-19. M3 starts at S-20 (semantic design S-20, S-21; 六辔 S-33 to S-35; 六辔 Agent S-58 to S-62; token usage S-63 to S-65).
+    # M2 scenarios are S-1 to S-19. M3 starts at S-20 (semantic design S-20, S-21; 六辔 S-33 to S-35; 六辔 Agent S-58 to S-62;
+    # token usage S-63 to S-65; 六辔 Agent plain-language tasks S-66 to S-76).
     # S-36 to S-57 (未发送会话, 智能路由, D-33 tools, project tools, terminal, project files, attachments) joined after M2 closed.
     m2, m3 = [], Counter()
     entry = {"S-20", "S-21"}
@@ -61,7 +62,7 @@ def browser_scopes(names):
         later = {s for s in scenarios if int(s[2:]) >= 20}
         if not later:
             m2.append(name)
-        elif later == scenarios and all(int(s[2:]) <= 65 for s in later):
+        elif later == scenarios and all(int(s[2:]) <= 76 for s in later):
             m3.update(scenarios)
         else:
             raise ValueError("Mixed or unknown semantic design scenarios: " + name)

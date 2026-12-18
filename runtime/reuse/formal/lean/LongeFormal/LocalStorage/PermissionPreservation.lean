@@ -36,8 +36,8 @@ syscall 之后逐项比对 DACL，因此：
 首次写入 100% 复现、重试一次成功——重试时「发布前 target」已经是上次发布的产物，DACL 自然一致。
 
 ## 建模假设
-- `syscallDacl` 是 replace syscall 的 DACL 产物，作为**观测到的事实**建模（实机探针见
-  `findings/2026-11-17-windows-replace-file-drops-inherited-target-dacl.md`），不从 ACE 集合推导；
+- `syscallDacl` 是 replace syscall 的 DACL 产物，作为**观测到的事实**建模（实机探针见旧仓 longe-legacy
+  7d9f6a6 的 `formal/lean/findings/2026-11-18-windows-replace-file-drops-inherited-target-dacl.md`），不从 ACE 集合推导；
   本模型不描述 `ReplaceFileW` 的内部合并算法。
 - 「写回」抽象为 `restoreDacl`：把已验证 DACL 放到 target 上，并视为原子且可判成败
   （`restoreSucceeds`）。具体的句柄复核、信息位选择与失败分类由 C# 测试覆盖。

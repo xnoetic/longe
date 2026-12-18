@@ -7,6 +7,8 @@ public sealed partial class AgentDesk
     private sealed class Decision(string id,string kind,string text,Proposal? proposal,DateTimeOffset until,
         AuthorizationProvenance? provenance=null,AskItem[]? questions=null,ProjectAction? action=null)
     {
+        // R-41 §1. The covenant card the user decides on, exactly as staged.
+        internal LiupeiCovenantView? Card { get; init; }
         internal string Id { get; }=id;
         internal string Kind { get; }=kind;
         internal string Text { get; }=text;
@@ -20,8 +22,8 @@ public sealed partial class AgentDesk
     }
 
     // How a decision continues the task. A document decision or a refusal ends it.
-    private enum Course { End, Draft, Revise, Answered, Approved, Denied }
-    private sealed record Outcome(Course Course,string Text="");
+    private enum Course { End, Draft, Revise, Answered, Approved, Denied, Accepted }
+    private sealed record Outcome(Course Course,string Text="",AskReply[]? Replies=null);
 
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
@@ -67,6 +69,14 @@ public sealed partial class AgentDesk
         internal bool ReceivedEvidence;
         internal readonly List<MethodFact> HarnessFacts=[];
         internal readonly HashSet<string> PendingTools=new(StringComparer.Ordinal);
+        // R-34 (D-46). Set when 六辔 Agent loads a plain-language task: the case ledger, the move the
+        // program allows this round and the readings it was computed from.
+        internal LiupeiCase? Case;
+        internal LiupeiNext? Next;
+        internal LiupeiReinsReading Reins;
+        internal int Journalled=-1;
+        // A zero-history round (R-41 §2 cold read) replaces the next turn while it is set.
+        internal Func<Turn>? Isolated;
         private bool UsesDialogue=>Executor!="liupei" && Model.Profile.Dialogue &&
             Snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         private ProjectTools? ActiveProject=>UsesDialogue ? Project : null;
@@ -74,11 +84,22 @@ public sealed partial class AgentDesk
         private SourceStamp[] TurnSources=>(Method!=null || Executor=="liupei") && ExtraGraphStamps.Length>0
             ? [..Grant.Materials.Select(m=>m.Source),..ExtraGraphStamps]
             : Grant.Materials.Select(m=>m.Source).ToArray();
-        internal Turn NextTurn(Line[]? overrideMessages=null)=>new(Session.Id,Id,Step,Stage,Question,
+        internal Turn NextTurn(Line[]? overrideMessages=null)=>Isolated?.Invoke() ?? (Case is { } c ? LoadingTurn(c,overrideMessages) :
+            new(Session.Id,Id,Step,Stage,Question,
             [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor)),..(overrideMessages ?? Messages.ToArray())],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
             Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor),
-            Skill==null ? null : Contracts.Use(Skill),Method,Executor);
+            Skill==null ? null : Contracts.Use(Skill),Method,Executor));
+
+        // R-40. Only the tools of the move the program allows this round.
+        private Turn LoadingTurn(LiupeiCase c,Line[]? overrideMessages)
+        {
+            var next=Next ?? throw new DeskError("STALE");
+            var tools=c.Ordinary ? [] : c.Tools(next,Reins).Select(LiupeiCase.ToolName).ToArray();
+            return new(Session.Id,Id,Step,Stage.Answer,Question,
+                [new("system",Contracts.LiupeiLoading(Grant,Skill,Project,c.Summary(next))),..(overrideMessages ?? Messages.ToArray())],
+                Grant.Materials.Select(m=>m.Source).ToArray(),null,tools,Skill==null ? null : Contracts.Use(Skill),Method,Executor);
+        }
     }
 
     private const int MaxSteps=8,MaxRounds=40;
@@ -144,13 +165,13 @@ public sealed partial class AgentDesk
     }
 
     private void Move(Job job,JobSignal signal,string kind,string text="",string? code=null,
-        DocumentFact? document=null,AuthorizationProvenance? provenance=null)
+        DocumentFact? document=null,AuthorizationProvenance? provenance=null,LiupeiCaseRecord? liupei=null)
     {
         var s=job.Session;
         if (s.Task!=job.Id || s.Phase==null) throw new DeskError("STALE");
         var next=Decisions.Advance(s.Phase.Value,signal) ?? throw new DeskError("STALE");
         log.Append(s,new Note(kind,text,job.Id,next,Code:code,Document:document,Step:job.Step,
-            Generation:binding.Generation,Provenance:provenance));
+            Generation:binding.Generation,Provenance:provenance,Liupei:liupei));
     }
 
     private async Task DriveAsync(Job job)
@@ -161,6 +182,13 @@ public sealed partial class AgentDesk
             {
                 Check(job,false);
                 Move(job,JobSignal.Start,"running");
+            }
+            if (Refused(job)) return;
+            // R-34 (D-46). 六辔 Agent without a table runs the loading loop instead.
+            if (job.Case!=null)
+            {
+                await LoadAsync(job).ConfigureAwait(false);
+                return;
             }
             // R-9. Eight steps without the user, and a hard limit however often they answer.
             var (steps,rounds)=job.Project==null ? (MaxSteps,MaxRounds) : (ProjectSteps,ProjectRounds);
@@ -334,7 +362,10 @@ public sealed partial class AgentDesk
                     if (s.Task==job.Id && !s.ReadOnly && s.Phase==JobState.Stopping)
                     {
                         if (job.Snapshot.HasProvenCancellation)
-                            Move(job,JobSignal.Halted,"stopped","已终止。",document:s.RecoveredDocument());
+                            Move(job,JobSignal.Halted,"stopped","已终止。",document:s.RecoveredDocument(),
+                                // R-43. A stop the user asked for is still delivered, with the program's half of the card.
+                                liupei:job.Case is { } c ? c.Snapshot("delivery",job.Next,job.Reins,
+                                    delivery:c.Card("按你的要求停下了。","",true)) : null);
                         else
                             Move(job,JobSignal.Interrupt,"interrupt","停止请求已发出，缺少终止证据，状态待核对。",
                                 "CANCELLATION_UNPROVEN",s.RecoveredDocument());
@@ -457,8 +488,8 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 var probe=job.NextTurn();
-                if (!Fits(job,probe) && job.Project!=null) probe=Shorten(job,probe);
-                needsCheckpoint=!Fits(job,probe) && binding.Space.AllowsChange;
+                if (!Fits(job,probe) && job.Project!=null && job.Isolated==null) probe=Shorten(job,probe);
+                needsCheckpoint=!Fits(job,probe) && job.Isolated==null && binding.Space.AllowsChange;
             }
             if (needsCheckpoint)
                 await TryCheckpointTurnAsync(job,step,token).ConfigureAwait(false);
@@ -499,14 +530,14 @@ public sealed partial class AgentDesk
                             // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
                             for (var i=0;i<job.Messages.Count;i++) job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
                             job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-                                job.GraphInputs is {Count:>0},job.Executor);
+                                job.GraphInputs is {Count:>0},job.Executor,job.Case!=null);
                             log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
                         }
                         if (job.Project!=null)
                         {
                             // D-45. Refresh the tool catalog digest when live access mode switches between Plan and writable modes.
                             var refreshed=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-                                job.GraphInputs is {Count:>0},job.Executor);
+                                job.GraphInputs is {Count:>0},job.Executor,job.Case!=null);
                             if (refreshed.ToolCatalogDigest!=job.Snapshot.ToolCatalogDigest)
                                 job.Snapshot=refreshed;
                         }
@@ -515,7 +546,7 @@ public sealed partial class AgentDesk
                         job.Visible.Clear();
                         job.Frame=0;
                         turn=job.NextTurn();
-                        if (!Fits(job,turn) && job.Project!=null) turn=Shorten(job,turn);
+                        if (!Fits(job,turn) && job.Project!=null && job.Isolated==null) turn=Shorten(job,turn);
                         if (!Fits(job,turn)) throw new DeskError("CAPACITY");
                         job.Model.Preflight(turn);
                         // D-28 / #63. Capture the actual step from the frozen capability snapshot.

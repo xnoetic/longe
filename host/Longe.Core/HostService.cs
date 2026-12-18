@@ -10,7 +10,7 @@ public sealed partial class HostService(string home, PackageSource source, IStar
     StorageHealth? storage = null)
 {
     private readonly object gate = new();
-    private static readonly string[] Actions = ["install","upgrade","enable","reinstall","restore","disable","uninstall"];
+    private static readonly string[] Actions = ["install","upgrade","replace","enable","reinstall","restore","disable","uninstall"];
     private const int RegistryLimit = 16 * 1024 * 1024;
 
     // R-26. The first layer that sees a full disk reports it. The caller still gets its own failure.
@@ -51,7 +51,7 @@ public sealed partial class HostService(string home, PackageSource source, IStar
         if (r.State is not ("active" or "disabled")) return null;
         var active = source.Verify(r.Active);
         var last = r.Receipts.LastOrDefault(x => x.Phase == "applied" &&
-            x.Action is "bootstrap" or "install" or "upgrade" or "restore" or "enable" or "reinstall");
+            x.Action is "bootstrap" or "install" or "upgrade" or "replace" or "restore" or "enable" or "reinstall");
         return active != null && last != null && last.Digest == active.Digest &&
             last.TargetVersion == active.Version ? active : null;
     }
@@ -64,9 +64,9 @@ public sealed partial class HostService(string home, PackageSource source, IStar
         if (candidate == null) return null;
         var accepted = record.Receipts.Reverse().TakeWhile(r => r is not { Action:"uninstall",Phase:"applied" })
             .Where(r => r.Phase == "applied" &&
-                r.Action is "bootstrap" or "install" or "upgrade" or "enable" or "reinstall" or "restore")
+                r.Action is "bootstrap" or "install" or "upgrade" or "replace" or "enable" or "reinstall" or "restore")
             .Take(2).ToArray();
-        var expected = accepted.FirstOrDefault()?.Action == "upgrade" ?
+        var expected = accepted.FirstOrDefault()?.Action is "upgrade" or "replace" ?
             accepted.ElementAtOrDefault(1) : accepted.FirstOrDefault();
         return expected != null && expected.TargetVersion == candidate.Version &&
             expected.Digest == candidate.Digest ? candidate : null;
@@ -74,10 +74,22 @@ public sealed partial class HostService(string home, PackageSource source, IStar
 
     private sealed record Plan(Offer Offer, VerifiedPackage? Candidate);
 
+    // R-15, D-74 second point. The data version of the content the last uninstall left: recorded then, or,
+    // for an uninstall without that record, known when the candidate is the very package in use before it.
+    private static int? Retained(Registry r, VerifiedPackage candidate)
+    {
+        var at = Array.FindLastIndex(r.Receipts,x => x is { Action:"uninstall",Phase:"applied" });
+        if (at < 0) return null;
+        if (r.Receipts[at].Data is { } data) return data;
+        var used = r.Receipts.Take(at).LastOrDefault(x => x.Phase == "applied" && x.Digest != null &&
+            x.Action is "bootstrap" or "install" or "upgrade" or "replace" or "enable" or "reinstall" or "restore");
+        return used?.Digest == candidate.Digest ? candidate.Contract.Data : null;
+    }
+
     // R-6. The screen, lg why and actual commands all use this decision.
     private Plan Prepare(Registry r, string action, VerifiedPackage? installed, VerifiedPackage? selected)
     {
-        Plan Block(string code) => new(new Offer(action,false,code,null,null),null);
+        Plan Block(string code, object? detail = null) => new(new Offer(action,false,code,null,null,detail),null);
         if (r.Pending != null) return Block("PENDING");
         if (Lifecycle.Transition(r.State,action,"user",true) is null) return Block("INVALID_COMMAND");
         if (action is "disable" or "uninstall")
@@ -88,10 +100,26 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             "restore" => selected ?? Recovery(r) ?? source.LocalCopy?.Invoke(action),
             _ => selected ?? source.LocalCopy?.Invoke(action)
         };
+        // R-13, R-22. Enabling answers why the copy on record no longer passes admission.
+        if (candidate == null && action == "enable")
+            return Block(source.Diagnose(r.Active) ?? "BAD_PACKAGE");
         if (candidate == null || candidate.Owner != source.Identity)
             return Block("BAD_PACKAGE");
-        if (action == "upgrade" && (installed == null || !candidate.NewerThan(installed)))
+        // R-22 (versionGate). Newer is an upgrade. The same version with other content is a reinstall
+        // of the same version, only while developer mode is on. Anything else conflicts.
+        if (action is "upgrade" or "replace" && (installed == null || DeveloperMode.VersionGate(source.Facts().Mode,
+                installed.Semantic,candidate.Semantic,candidate.Digest == installed.Digest) != action))
             return Block("VERSION_CONFLICT");
+        // R-15. Upgrade, same-version reinstall and restore keep the data version of the content.
+        if (action is "upgrade" or "replace" or "restore" &&
+            (installed?.Contract.Data ?? VerifiedPackage.DataVersion(r.Active ?? r.Recovery,source.Facts().Contracts)) is { } data &&
+            data != candidate.Contract.Data)
+            return Block("DATA_VERSION_CHANGED",new { current = data, candidate = candidate.Contract.Data });
+        // R-15, D-74 second point. Reinstalling after an uninstall keeps the data version of what it left.
+        // Unknown counts as different when content was saved; with nothing saved there is nothing to keep.
+        if (action == "reinstall" && Retained(r,candidate) is var retained &&
+            (retained is { } kept ? kept != candidate.Contract.Data : Content() is not { Revision: 0 }))
+            return Block("DATA_VERSION_CHANGED",new { current = retained, candidate = candidate.Contract.Data });
         return new Plan(new Offer(action,true,"OK",candidate.Version,candidate.Digest),candidate);
     }
 
@@ -108,11 +136,15 @@ public sealed partial class HostService(string home, PackageSource source, IStar
     private Offer Admitted(Offer offer) => !offer.Allowed || storage?.Snapshot.AdmissionPaused != true ? offer :
         offer with { Allowed=false, Code="STORAGE_PAUSED" };
 
-    public HostState State(VerifiedPackage? selected = null) => Describe(out _,selected);
+    public HostState State(VerifiedPackage? selected = null) => Describe(out _,out _,selected);
+
+    internal HostState Describe(out ApplicationManifest? manifest) => Describe(out manifest,out _);
 
     // S-3, R-6. Resolve both installation and declarations from one registry read.
-    // A recovery copy is a candidate, never the installed package's declaration.
-    internal HostState Describe(out ApplicationManifest? manifest, VerifiedPackage? selected = null)
+    // A recovery copy is a candidate, never the installed package's declaration. `candidates` are the
+    // packages the allowed offers would use, so the cross-application check judges the same ones (R-21).
+    internal HostState Describe(out ApplicationManifest? manifest,
+        out IReadOnlyDictionary<string,VerifiedPackage> candidates, VerifiedPackage? selected = null)
     {
         lock (gate)
         {
@@ -123,17 +155,52 @@ public sealed partial class HostService(string home, PackageSource source, IStar
             manifest = pkg?.Application;
             var invalid = r == null || draft == null ||
                 (r.State == "active" && pkg == null && r.Pending == null);
-            var offers = Actions.Select(action => invalid ?
-                new Offer(action,false,"READ_ONLY",null,null) : Admitted(Prepare(r!,action,pkg,selected).Offer)).ToArray();
+            var plans = Actions.Select(action => invalid ?
+                new Plan(new Offer(action,false,"READ_ONLY",null,null),null) : Prepare(r!,action,pkg,selected)).ToArray();
+            var offers = plans.Select(plan => Admitted(plan.Offer)).ToArray();
+            candidates = plans.Where(plan => Admitted(plan.Offer).Allowed && plan.Candidate != null)
+                .ToDictionary(plan => plan.Offer.Action,plan => plan.Candidate!);
             var diagnostic = invalid ? "READ_ONLY" : r!.Pending != null ? "PENDING" :
-                r.State == "repair" ? (r.Receipts.LastOrDefault(x => x.Phase != "voided") is { Phase:"failed" } failed ?
-                    failed.Code : "BAD_PACKAGE") : null;
+                r.State == "repair" ? r.Receipts.LastOrDefault(x => x.Phase != "voided") switch
+                {
+                    { Phase:"failed" } failed => failed.Code,
+                    { Action:"damage", Reason:{ } reason } => reason,
+                    _ => "BAD_PACKAGE"
+                } : null;
             var view = invalid ? "diagnostics" : r!.Pending != null ? "management" : Lifecycle.Startup(r.State);
             return new HostState(invalid ? "diagnostics" : r!.State,view,pkg?.Version,r?.Generation,r?.Revision,
                 source.Publisher,source.Fingerprint,pkg?.Digest,data,offers,diagnostic,
                 r?.Receipts.Length ?? 0,r?.Receipts.LastOrDefault(),Outstanding(r,draft));
         }
     }
+
+    // R-16..R-21. This application as the cross-application check sees it. An unresolved operation
+    // counts as enabled with the union of the in-use and candidate packages' dependencies (R-18).
+    internal DependencyNode Node()
+    {
+        lock (gate)
+        {
+            var r = Snapshot();
+            if (r == null) return new DependencyNode(source.Identity,"unknown",false,default,[],false);
+            var installed = Installed(r);
+            var deps = (installed?.Requires ?? []).ToList();
+            var dev = installed?.ReliesOnMode ?? false;
+            if (r.Pending is { } pending)
+            {
+                deps.AddRange(Requirements(pending.Requires).Where(d => !deps.Contains(d)));
+                dev |= pending.Dev;
+            }
+            return new DependencyNode(source.Identity,r.State,r.Pending != null,installed?.Semantic ?? default,deps,dev);
+        }
+    }
+
+    internal static string? Requirements(IReadOnlyList<Requirement> requires) =>
+        requires.Count == 0 ? null : string.Join("\n",requires.Select(q => q.Target + " " + q.Range));
+
+    internal static IEnumerable<Requirement> Requirements(string? text) =>
+        (text ?? "").Split('\n',StringSplitOptions.RemoveEmptyEntries).Select(line =>
+            line.IndexOf(' ') is var space and > 0 && VersionRange.ParseDependency(line[(space + 1)..]) is { } range ?
+                new Requirement(line[..space],range) : null).OfType<Requirement>();
 
     public Receipt Find(string requestId)
     {

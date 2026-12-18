@@ -1073,7 +1073,7 @@ public sealed class InMemorySession : ISession, ISessionHeaderFinalizer, ISessio
         // 累积）：新尝试的 request/start、失败结算 request/failed、step/end 与 turn/end 都终结
         // 该 (turn, step) 尚未提交的流。否则 pending 计数永远对不上，ReleaseDurablePrefix 被
         // 永久钉在放弃流的起点，长会话的已 durable 历史再也无法释放
-        // （formal/lean/findings/session-abandoned-chunk-stream-pin.md）。
+        // （旧仓 longe-legacy 7d9f6a6 的 formal/lean/findings/session-abandoned-chunk-stream-pin.md）。
         if (item.Type == SessionEventTypes.RequestStart.Name)
         {
             var data = item.ReadData(SessionEventTypes.RequestStart);

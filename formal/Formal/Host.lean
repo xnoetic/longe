@@ -14,6 +14,8 @@ inductive Slot where
 
 inductive Action where
   | bootstrap | install | upgrade | disable | uninstall | damage | enable | reinstall | restore
+  -- R-22. Same-version replacement in developer mode: trial, receipt and a new generation.
+  | replace
 
 inductive Actor where
   | host | user | agent
@@ -55,6 +57,7 @@ def change (s : Slot) (a : Action) (w : Actor) (ok : Bool) : Option Slot :=
   match s, a, w with
   | .fresh, .install, .user => some (if ok then .active else .repair)
   | .active, .upgrade, .user => some .active
+  | .active, .replace, .user => some .active
   | .active, .disable, .user => some (if ok then .disabled else .active)
   | .active, .uninstall, .user
   | .disabled, .uninstall, .user
@@ -110,6 +113,17 @@ theorem failed_upgrade_preserves_active (g : Nat) :
     change .active .upgrade .user false = some .active ∧
     advance g (change .active .upgrade .user false) false = g := by
   exact ⟨rfl, rfl⟩
+
+-- R-22, R-3. A same-version replacement only ever starts from and returns to `active`.
+-- A failed trial keeps the current version and generation; a successful one is a new generation.
+theorem replace_is_an_activation (s : Slot) (w : Actor) (ok : Bool) :
+    (change s .replace w ok).isSome = true ↔ s = .active ∧ w = .user := by
+  cases s <;> cases w <;> simp [change]
+
+theorem replace_outcome (ok : Bool) (g : Nat) :
+    change .active .replace .user ok = some .active ∧
+    advance g (change .active .replace .user ok) ok = (if ok then g + 1 else g) := by
+  cases ok <;> simp [change, advance]
 
 -- R-3. A previous generation cannot match the instance made live by successful activation.
 theorem activation_excludes_every_old_generation (old current : Nat) (h : old ≤ current) :

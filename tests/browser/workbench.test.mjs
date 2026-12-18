@@ -229,7 +229,7 @@ async function loopbackModel(t){
     await button(view,'编辑连接').click()
     await button(sheet(page),'高级设置（JSON）').click()
     await sheet(page).getByLabel('高级设置').fill(JSON.stringify({kind:'openai-compatible',api:'openai-completions',
-      baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',recommended:true,contextWindow:131072,maxTokens:8192},...more]}))
+      baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',contextWindow:131072,maxTokens:8192},...more]}))
     await button(sheet(page),'保存').click()
     await view.getByRole('switch',{name:'在选择器里显示 回环模型'}).waitFor()
     if(await page.locator('#settingsBack').isVisible())await page.locator('#settingsBack').click()
@@ -698,6 +698,66 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
   const refused=await runHarness('research-only','运行太乙。')
   assert.equal(await refused.getAttribute('data-route'),'research_only')
   assert.equal(await refused.locator('.term').count(),0)
+  assert.deepEqual([...errors,...outside],[])
+})
+
+// F-11, D-46, D-47, D-79. 六辔 Agent takes a plain-language task: the seven topics are refused without a
+// model call, the card is confirmed on the trusted page, probes stay read-only, and the delivery card's
+// basis and badge come from the program.
+test('S-66 S-72 S-76 / 六辔 Agent 白话办事：不入术、约定卡确认与交付卡',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  // The demo data of `./lg data seed liupei-agent`: bind the folder as the project, ask in plain words.
+  const seed=liupeiAgentSeed()
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const rules=join(seed.folder,seed.plain.rules),text=readFileSync(rules,'utf8')
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  await addFolder(page,seed.folder)
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  // The switch is saved to the session after the label changes; a snapshot in between may redraw both.
+  await desk.locator('#input[placeholder*="约定卡"]').waitFor()
+
+  // S-66, R-34 §1. A seven-topic question is refused before any model call.
+  const asked=model.bodies.length
+  await say(page,'这只股票要不要加仓？')
+  assert.match(await desk.locator('#record [data-kind=answer]').last().innerText(),/投资方面的事/)
+  assert.equal(model.bodies.length,asked)
+
+  // S-72. The card goes to the trusted page; it can be accepted or returned with advice, never just refused.
+  model.tools.steps=[['stage_liupei_snapshot',{factors:[{id:'gap',name:'最小间隔'}],
+    relations:[{id:'r1',from:'gap',to:'goal',effect:'hinders',claim:'最小间隔挡着十点零九分开下一场'}],
+    covenant:{goal:'说清十点零九分能不能开下一场',target:'docs/rooms.md',scope:['只读 docs'],
+      acceptance:['给出能或不能'],protect:['不改规则文件'],budget:4,readings:['r1']}}]]
+  await say(page,'动手：'+seed.plain.task,false)
+  await desk.locator('#confirm').filter({hasText:'核对约定卡'}).waitFor()
+  await page.locator('#projects .sessionRow').getByText('约定卡待确认').waitFor()
+  await desk.locator('#confirm').click()
+  await owner.getByText('说清十点零九分能不能开下一场',{exact:true}).waitFor()
+  // The key reading names both ends, as the kernel will use it.
+  await owner.getByText('「最小间隔」妨碍「说清十点零九分能不能开下一场」：最小间隔挡着十点零九分开下一场').waitFor()
+  await owner.getByText(/不批准任何写入/).waitFor()
+  assert.equal(await button(owner,'拒绝计划').count(),0)
+  await shot(page,'liupei-covenant')
+  await button(owner,'接受').click()
+  await owner.waitFor({state:'hidden'})
+
+  // S-76, R-43. The model wrote only the result; the basis, what is uncertain and the badge are the program's.
+  const card=desk.locator('#record [data-kind=answer]').last()
+  await card.filter({hasText:'仍待核实'}).waitFor()
+  const delivered=await card.innerText()
+  for(const part of ['结果','依据','还不确定','下一步','人定'])assert.ok(delivered.includes(part),part)
+  assert.match(await card.locator('.methodNote').innerText(),/六辔 Agent/)
+  await shot(page,'liupei-delivery')
+  // R-34 §2. Read probes only, whatever the access mode; nothing was written.
+  const offered=new Set(model.bodies.flatMap(b=>(b.tools||[]).map(x=>x.function?.name)))
+  assert.ok(offered.has('stage_liupei_snapshot'))
+  for(const name of ['run_command','write_file','edit_file','propose_document'])assert.ok(!offered.has(name),name)
+  assert.equal(readFileSync(rules,'utf8'),text)
   assert.deepEqual([...errors,...outside],[])
 })
 
@@ -2214,7 +2274,7 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
   const {launch,down,errors,outside,temp}=await entry(t)
   const page=await launch(),model=await loopbackModel(t)
   await openApp(page)
-  await model.connect(page,[{id:'eyes',name:'看图模型',recommended:true,contextWindow:131072,maxTokens:8192,input:['text','image']}])
+  await model.connect(page,[{id:'eyes',name:'看图模型',contextWindow:131072,maxTokens:8192,input:['text','image']}])
   const desk=app(page)
   const rail=desk.locator('#fileRail'),cards=rail.locator('.file:not(.adding)'),notice=desk.locator('#message')
   const draw=(width,height,type)=>page.evaluate(([width,height,type])=>{
@@ -3626,10 +3686,29 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   await view.getByText('服务还提供 10 个').waitFor()
   await view.getByLabel('搜索模型').fill('local-model-0')
   for(const n of ['01','02']){
-    await view.getByRole('switch',{name:'使用 local-model-'+n}).click()
-    await view.getByRole('switch',{name:'在选择器里显示 local-model-'+n}).waitFor()
+    const toggle=view.getByRole('switch',{name:'在选择器里显示 local-model-'+n})
+    assert.equal(await toggle.getAttribute('aria-checked'),'false')
+    await toggle.click()
+    await settled()
   }
-  assert.match(await view.innerText(),/已选 2 \/ 2/)
+  assert.match(await view.innerText(),/已显示 2 \/ 2/)
+
+  // D-66. Visibility and admission are separate: disabling moves the row out of the visible list,
+  // toggling another model's visibility preserves its visibility override, and one click re-enables it.
+  const first=view.locator('.mcModel',{hasText:'local-model-01'})
+  await button(first,'停用模型 local-model-01').click()
+  await page.getByRole('menuitem',{name:'停用此模型'}).click()
+  await view.getByText('已停用 1',{exact:true}).waitFor()
+  assert.equal(await first.getByRole('switch').count(),0)
+  const secondToggle=view.getByRole('switch',{name:'在选择器里显示 local-model-02'})
+  await secondToggle.click()
+  await settled()
+  await secondToggle.click()
+  await settled()
+  await button(first,'启用模型 local-model-01').click()
+  const restored=first.getByRole('switch',{name:'在选择器里显示 local-model-01'})
+  await restored.waitFor()
+  assert.equal(await restored.getAttribute('aria-checked'),'true')
 
   // A custom provider, its advanced settings and its retry budget (R-9).
   await button(view,'添加提供方').click()
@@ -3642,7 +3721,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   await button(sheet(page),'高级设置（JSON）').click()
   await sheet(page).getByLabel('高级设置').fill(JSON.stringify({
     kind:'openai-compatible',api:'openai-completions',baseURL:baseUrl,displayName:'本地思考',
-    models:[{id:'think-1',name:'Think One',recommended:true,contextWindow:131072,maxTokens:16384,
+    models:[{id:'think-1',name:'Think One',contextWindow:131072,maxTokens:16384,
       reasoningEfforts:['off','low','high'],defaultReasoningEffort:'high'}]
   }))
   await button(sheet(page),'保存').click()

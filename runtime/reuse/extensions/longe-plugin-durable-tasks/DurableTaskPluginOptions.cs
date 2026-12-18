@@ -11,16 +11,16 @@ public sealed class DurableTaskPluginOptions
     public required string Backend { get; set; } = "main";
 
     /// <summary>
-    /// 实际 home 目录（Boot 的 home 解析结果）。缺省按既有优先级解析：
-    /// 本选项 &gt; <c>LONGE_HOME</c> &gt; <c>~/.longe</c>。<c>tasks/scheduler.lock</c>
-    /// 与 authority.Home 都以解析后的规范绝对路径为准。
+    /// 实际 home 目录，必须由宿主显式传入绝对路径，没有缺省（#122）。未设置、只有空白或不是绝对路径时
+    /// 插件拒绝启动，不回退到 <c>LONGE_HOME</c> 或 <c>~/.longe</c>，也不展开环境变量。
+    /// <c>tasks/scheduler.lock</c> 与 authority.Home 都以它的规范绝对路径为准。
     /// </summary>
     public string? Home { get; set; }
 
     /// <summary>authority 的 profile 维（缺省 <c>local</c>）。</summary>
     public string Profile { get; set; } = "local";
 
-    /// <summary>authority 的 composition 维；缺省取宿主 ICompositionInfo.ConfigSource。</summary>
+    /// <summary>authority 的 composition 维；只取本选项，未设置时记为 <c>unknown</c>。</summary>
     public string? Composition { get; set; }
 
     /// <summary>authority 的工作目录维（组合级缺省 cwd）。</summary>
@@ -29,7 +29,7 @@ public sealed class DurableTaskPluginOptions
     /// <summary>authority 的非秘密身份引用（稳定摘要，不含凭证材料）。</summary>
     public string? IdentityRef { get; set; }
 
-    /// <summary>调度器内核锁与运行目录；缺省 <c>{home}/tasks</c>。</summary>
+    /// <summary>调度器内核锁与运行目录；缺省 <c>{home}/tasks</c>，设置时必须是绝对路径，否则拒绝启动（#122）。</summary>
     public string? TasksDirectory { get; set; }
 
     /// <summary>认领者标识（诊断用）；缺省 <c>pid-{pid}-{guid}</c>。</summary>

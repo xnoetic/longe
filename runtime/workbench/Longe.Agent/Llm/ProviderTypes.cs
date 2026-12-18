@@ -13,7 +13,8 @@ internal sealed record ModelDescriptor(string Id,int ContextTokens,int MaxOutput
     public string Name { get; init; }=Id;
     public string? Description { get; init; }
     public string? DefaultReasoningEffort { get; init; }
-    public bool Recommended { get; init; }
+    /// <summary>D-66: default picker visibility before the user's explicit override.</summary>
+    public bool DefaultEnabled { get; init; }=true;
 }
 
 /// <summary>Wire families the multi-provider adapter speaks.</summary>
@@ -114,8 +115,13 @@ internal sealed record ProviderProfile
     public string? Template { get; init; }
     /// <summary>Paused by the user: nothing new is sent to it, the saved key stays.</summary>
     public bool Suspended { get; init; }
-    /// <summary>Not offered when choosing a model. A conversation already on one keeps working.</summary>
+    /// <summary>D-66: blocked from every new route, including groups; existing tasks keep working.</summary>
     public IReadOnlyList<string> DisabledModels { get; init; }=[];
+    /// <summary>Explicit picker-visibility overrides; absent entries follow DefaultEnabled.</summary>
+    public IReadOnlyDictionary<string,bool> ModelVisibility { get; init; }=
+        new Dictionary<string,bool>(StringComparer.Ordinal);
+    public bool IsVisible(ModelDescriptor model)=>
+        !ModelVisibility.TryGetValue(model.Id,out var visible) ? model.DefaultEnabled : visible;
     /// <summary>Digest of the route's own settings entry; a change revokes tasks bound to it.</summary>
     public string Fingerprint { get; init; }="";
 
@@ -206,7 +212,7 @@ internal static class ModelCatalog
     private static readonly ModelDescriptor[] DeepSeekModels=
     [
         new("deepseek-flash",1_048_576,256_000,["text","image"],["off","low","high","max"])
-            { Name="DeepSeek-V4.1-Flash",DefaultReasoningEffort="high",Recommended=true },
+            { Name="DeepSeek-V4.1-Flash",DefaultReasoningEffort="high" },
         new("deepseek-v4-pro",1_048_576,256_000,["text"],["off","low","high","max"])
         {
             Name="DeepSeek-V4-Pro",DefaultReasoningEffort="high",

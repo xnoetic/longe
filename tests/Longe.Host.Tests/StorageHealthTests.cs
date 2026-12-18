@@ -194,7 +194,8 @@ public sealed partial class CenterScenarios
         {
             () => center.ApplyAsync(second), () => center.ApplyAsync(second), () => center.ApplyAsync(disable),
             () => center.CallAsync(new(first.Key, opened.Generation, opened.Token, "data.write", new DraftEdit("新内容", 1, opened.Generation))),
-            () => center.VoidAsync(new(disable.Key, disable.Change))
+            () => center.VoidAsync(new(disable.Key, disable.Change)),
+            () => center.SwitchDeveloperModeAsync(new(true, true))
         })
             Assert.Equal("STORAGE_PAUSED", (await Assert.ThrowsAsync<HostError>(act)).Code);
         var shown = Assert.Single(center.State().Applications).Installation;

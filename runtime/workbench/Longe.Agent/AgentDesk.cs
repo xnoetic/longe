@@ -52,6 +52,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly int? inlineToolOutputLines;
     private readonly Func<Conversation,string,string,CancellationToken,Task<string>>? checkpointSummarizer;
     private readonly Dictionary<string,Access> access=[];
+    // D-66: admission applies to a newly selected group until its first accepted task, not to resumed sessions.
+    private readonly HashSet<string> freshGroups=[];
     private readonly Dictionary<string,Job> active=[];
     private readonly HashSet<Task> workers=[];
     private readonly object sync=new();
@@ -65,11 +67,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         packageHash,skills=SkillCatalog.Bundled.Select(s=>new {s.Id,s.Version,s.Digest,s.Outputs})
     }));
 
-    public AgentDesk(DeskBinding app,bool useBundledSkills=false)
-        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills) { }
-    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills)
+    // R-13, R-22. The Host grants these independently. ProjectFor still checks the live directory and model.
+    public AgentDesk(DeskBinding app,bool useBundledSkills=false,bool useWorkspaceTools=false)
+        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills,useWorkspaceTools) { }
+    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills,bool useWorkspaceTools)
         : this(app,[new PracticeModel(),new PracticeModel(true)],catalog:useBundledSkills ? SkillCatalog.Bundled : [],
-            directory:hub,workspaceTools:useBundledSkills,usageService:hub != null ? new UsageService(app,hub) : null) { }
+            directory:hub,workspaceTools:useWorkspaceTools,usageService:hub != null ? new UsageService(app,hub) : null) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
         IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,
@@ -188,7 +191,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     // live settings on each use. D-41: the metered W13 route comes last and only where a test adds it.
     private IModel? Resolve(string? model)=>model==null ? null : adapters.TryGetValue(model,out var m) ? m :
         providers?.Find(model);
-    private IModel? Resolve(Conversation s)=>adapters.GetValueOrDefault(s.Model) ?? providers?.Find(s.Model,s.Effort);
+    private IModel? Resolve(Conversation s)=>adapters.GetValueOrDefault(s.Model) ??
+        providers?.Find(s.Model,s.Effort,freshGroups.Contains(s.Id));
     private IEnumerable<IModel> AllModels()=>[..adapters.Values.Where(m=>m is PracticeModel),
         ..providers?.Models() ?? [],..adapters.Values.Where(m=>m is not PracticeModel)];
     private IModel Adapter(string? model)=>Resolve(model) ?? throw new DeskError("MODEL");
@@ -216,10 +220,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
     // history and no files, so nothing is handed over; the composer names the model before the first send.
     private void Begin(Conversation s)
     {
-        if (providers?.Default is not { } preferred || providers.Find(preferred.Id,preferred.ReasoningEffort) is not { } model ||
+        if (providers?.Default is not { } preferred || providers.Find(preferred.Id,preferred.ReasoningEffort,forNew:true) is not { } model ||
             !providers.IsOffered(model)) return;
         try { model.Check(s.Id,null); }
         catch (DeskError) { return; }
+        if (model is GroupModel) freshGroups.Add(s.Id);
         log.Append(s,new Note("route","已使用"+model.Profile.Label,Model:preferred.Id,References:[],
             Effort:preferred.ReasoningEffort ?? ""));
         access[s.Id]=new Access(s.Workspace,s.Model,s.Seq)
@@ -266,7 +271,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             { rows.Add((DateTimeOffset.MinValue,new {session=id,title="会话记录损坏",readOnly=true,broken=true})); }
         }
         var preferred=providers?.Default;
-        var initial=preferred==null ? null : providers!.Find(preferred.Id,preferred.ReasoningEffort);
+        var initial=preferred==null ? null : providers!.Find(preferred.Id,preferred.ReasoningEffort,forNew:true);
         if (initial!=null && !providers!.IsOffered(initial)) initial=null;
         if (initial!=null)
             try { initial.Check("",null); } catch (DeskError) { initial=null; }
@@ -329,7 +334,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
             executors=input.After==0 ? new[]{
                 new {id="longe",label="Longe Agent",description="默认执行者，按会话处理材料、对话与受控文档起草。"},
-                new {id="liupei",label="六辔 Agent",description="独立可选执行者（D-38），用硬编码编排底座与规则内核走共同八步、立法闭集、对照选择、先验退路与循名验实。默认只读。"}
+                new {id="liupei",label="六辔 Agent",description="独立可选执行者。用白话交代一件事，先交约定卡由你确认，再用只读探针取证，按账交付四段卡。不写文件，不运行命令。"}
             } : null,
             sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
             editor=editor.State,canWrite=live && editor.State=="enabled" && grant.TargetId!=null,
@@ -340,11 +345,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
-        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe")
+        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool loading=false)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
-        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor);
+        // R-34 §2. The loading loop's catalogue is fixed for the task; every round offers a subset.
+        var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
+            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State=="enabled";
         return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -473,7 +480,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text &&
             s.DraftFiles.Select(f=>f.Id).SequenceEqual(input.Attachments ?? []) &&
             executorOk && optionsOk && (input.Skill==null)==(skill==null) && methodOk &&
-            (method==null || skill==null) && (executor=="longe" || skill==null);
+            // R-35 §4 (D-46). 六辔 Agent may take one of the semantic skills; the per-request kernel still may not.
+            (executor=="liupei" || method==null || skill==null);
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
         switch (result)
         {
@@ -500,8 +508,15 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
-        var project=executor=="liupei" ? null : ProjectFor(s,model,grant,input.Write || method!=null);
-        if (project!=null) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor);
+        // R-34 (D-46). 六辔 Agent without a sealed table loads the task in plain language. That needs a
+        // model that calls tools; the offline practice model keeps the guidance of D-40.
+        var loading=executor=="liupei" && !hasExtraGraph && !input.Write && model.Profile.Dialogue &&
+            model.Profile.SupportsTools && snapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable &&
+            !grant.Materials.Any(m=>!m.Source.Instruction && LiupeiHarness.HasBlock(grant.Read(m.Source.Id).Text));
+        // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
+        var project=executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
+            ProjectFor(s,model,grant,input.Write || method!=null);
+        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading);
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
@@ -514,11 +529,17 @@ public sealed partial class AgentDesk : IAsyncDisposable
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs);
+        if (loading)
+        {
+            // R-34. One case per task: a new message is a new 立问.
+            job.Case=new LiupeiCase { ProjectBound=project!=null,HasMaterials=grant.Materials.Length>0,Question=input.Text };
+            (job.Next,job.Reins,_)=job.Case.Compute();
+        }
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);
@@ -530,6 +551,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             Skill:skill==null ? null : skills.Stamp(skill),Method:method,
             Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
             Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions));
+        freshGroups.Remove(s.Id);
         active.Add(s.Id,job);
         var worker=Task.Run(()=>DriveAsync(job));
         workers.Add(worker);

@@ -4,14 +4,14 @@
 
 工作台的模型配置、选择和使用按 D-30 复用 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4) 的多提供方设计，并对照 [DSH bb6cdc3](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87)。
 
-配置中心、输入框旁的选择器和智能路由按 D-35 参照 [Cindy](https://github.com/makecindy/cindy/tree/8dee20a984978da18338debef211ad5899fc14e3) 重做。
+配置中心、输入框旁的选择器和智能路由按 D-35 参照 [Cindy 8dee20a](https://github.com/makecindy/cindy/tree/8dee20a984978da18338debef211ad5899fc14e3) 重做；D-66 再对照 [Cindy 800af913](https://github.com/xnoetic/cindy/tree/800af9137) 同步显示 / 停用双轴、默认显示 override 和增量模型发现。
 
 ## 怎么用
 
 **配置**　打开「设置 → 模型提供方」，或输入框旁模型名里的「管理模型提供方」。
 
 1. 点「添加提供方」，选内置、本机或预置的服务，找不到就添加自定义服务。填写密钥，需要时改地址。密钥只进系统安全存储，每家一份。
-2. 右侧列出模型，打开的会出现在选择器里。刷新按钮读取服务返回的模型列表，「管理」里可以全部打开、全部关闭、只留推荐的或手动添加。
+2. 右侧列出模型，显示开关只决定它是否出现在选择器里，不妨碍默认选择、显式点名或智能路由。行菜单里的「停用」才禁止新的路由选择；停用项归入底部「已停用」分区并可直接一键「启用」或「全部启用」，已选用它的会话可继续后续任务。刷新按钮只追加服务新返回的模型，新增项默认隐藏；「管理」里可以全部显示、全部隐藏、恢复默认显示或手动添加。
 3. 「编辑连接」改名称、地址、协议、密钥和自动重试次数。更多操作里可以停用、恢复预置目录或移除。拖动左侧的提供方调整先后。
 
 **选用**　点输入框旁的模型名，选一个模型或一条智能路由，立即生效。每段会话记住自己的模型和推理强度，最近一次选择成为新会话的默认。有历史时默认一并带上，可以不带或逐条挑选。重启后，旧会话显示「待确认」，点一下原来的模型就能继续。
@@ -38,10 +38,10 @@
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "default": { "group": "daily" },
   "providers": {
-    "deepseek": { "disabledModels": ["deepseek-flash"] },
+    "deepseek": { "modelVisibility": { "deepseek-flash": false }, "disabledModels": ["deepseek-v4-pro"] },
     "openrouter": { "suspended": true },
     "gateway": {
       "kind": "openai-compatible",
@@ -70,14 +70,17 @@
 | `api` | `openai-completions` 或 `anthropic-messages`。缺省时取模板，否则 DeepSeek 和 Anthropic 走 Messages，其余走 Chat Completions。 |
 | `baseURL` / `baseUrl` | 必须是 HTTPS。本机地址可以用 HTTP。不能带账号、查询或片段。 |
 | `headers` | 额外请求头。不允许写凭据头。 |
-| `models` | 本路由的模型目录，覆盖模板和内置目录。条目键为 `id`、`name`、`description`、`contextWindow`、`maxTokens`、`inputModalities`（或 `input`）、`reasoningEfforts`、`defaultReasoningEffort`、`recommended`。 |
+| `models` | 本路由的模型目录，覆盖模板和内置目录。条目键为 `id`、`name`、`description`、`contextWindow`、`maxTokens`、`inputModalities`（或 `input`）、`reasoningEfforts`、`defaultReasoningEffort`、`defaultEnabled`。`defaultEnabled` 只给默认显示值，缺省为 `true`。 |
 | `modelMap` | 逻辑编号到服务实际编号的替换。 |
 | `defaultContextWindow`、`defaultMaxOutputTokens` | 目录没写容量时的取值。都没有时按旧仓和 DSH 取 1,000,000 和 128,000。 |
 | `compat`、`modelCompat` | 线协议差异：`thinkingFormat`（openai、deepseek、zai、qwen、qwen-chat-template、openrouter、together、string-thinking、ant-ling）、`maxTokensField`、`supportsReasoningEffort`、`supportsUsageInStreaming`、`requiresReasoningContentOnAssistantMessages`。模板里的其他开关接受但不生效。 |
-| `suspended`、`disabledModels` | 停用这家提供方；不在选择器里显示的模型编号。 |
+| `suspended`、`disabledModels` | 停用这家提供方；禁止新的路由选择使用的模型编号。已选用它的会话可继续后续任务。 |
+| `modelVisibility` | 逐模型显示 override：`false` 隐藏、`true` 显示。没写的条目跟随 `defaultEnabled`；恢复默认显示时整项删除。隐藏不妨碍默认选择、显式点名或智能路由。 |
 | `retryPolicy` | 只有 `normal`，`maxRetries` 为 0 至 5。DSH 的 `always` 被 R-9 禁止。 |
 | `groups` | 智能路由。`strategy` 为 `auto`、`order`、`rotate`、`drain`、`weighted`。来源可带 `off`、`weight`（1 至 1000）、`tier`（`primary`、`secondary`、`fallback`）和 `effort`。`hours` 的 `from`、`to` 是当天的分钟数，`days` 为 0（周日）至 6，`group` 是改走的路由。 |
 | `default` | 新会话的默认选择，写 `provider` 加 `model`，或写 `group`。可带 `reasoningEffort`。 |
+
+v1 的 `disabledModels` 原义是隐藏。首次保存为 v2 时，这些条目迁移为 `modelVisibility: { "<id>": false }`；v2 的 `disabledModels` 才承担停用准入。自定义提供方发现模型采用 additions-only 合并，不删除或改写已有目录及 override，新发现条目写入 `defaultEnabled: false`。
 
 与旧仓和 DSH 的差别：`apiKeyEnv`、`credentialId`、`credentialRecordKey` 一律拒绝，密钥只在设备安全存储里（R-8）。图片随消息以 base64 内联发送，只发给声明支持图片的模型。自定义模型在目录里写 `"input": ["text", "image"]` 或 `"inputModalities": ["text", "image"]` 声明，没写就按不支持处理。没有 Files API。故障转移由智能路由承担。Gemini 和 OpenAI Responses 协议未迁入。
 
@@ -101,6 +104,7 @@
 | `.../Llm/AnthropicMessagesWire.cs` | 旧仓 `AnthropicMessagesWire.cs`、`AnthropicThinkingTiers.cs`，DSH `llm-deepseek/src/serialize.ts`、`translate.ts`。 |
 | `.../Llm/ProviderHub.cs` | 旧仓 `MultiProviderClient`、`ProviderModelDiscovery`，DSH `session-controller` 的 `selectModel`。 |
 | `.../Llm/ModelGroups.cs` | Cindy `apps/desktop/src/main/model-groups`。 |
-| `web/models.js`、`web/models.css` | Cindy 的设置页、添加向导和模型选择器布局。 |
+| `web/models.js`、`web/models.css` | Cindy 的设置页、添加向导和模型选择器布局；800af913 的 `UnifiedModelList` 显示 / 停用交互。 |
+| `.../Llm/ProviderSettings.cs`、`ProviderHub.cs` 的 v2 显示与停用逻辑 | Cindy `model-providers/src/disableOverrides.ts`、`modelList.ts`、`customProviders.ts` 与 `model-disable-store.ts`（800af913）。 |
 
 旧仓与 DSH 均为 MIT 许可，旧仓许可见 `runtime/workbench/Longe.Agent/Legacy/LICENSE`。Cindy 为 Apache-2.0，见同目录 `LICENSE-cindy`。

@@ -111,6 +111,13 @@ export async function startDetachedWindow({
   el('detachedTheme').onclick = () => { setDark(!getDark()); applyTheme() }
   applyTheme()
 
+  // S-19 / R-22. This window's top bar also says, in words, that developer mode is on.
+  // Reading it never waits on the view itself; the badge follows the owner's switch in any window.
+  function readDeveloper() {
+    api('developer').then(mode => { el('detachedDeveloper').hidden = mode?.enabled !== true }).catch(() => {})
+  }
+  readDeveloper()
+
   function showBanner(text) {
     const banner = el('detachedBanner')
     banner.textContent = text
@@ -384,6 +391,7 @@ export async function startDetachedWindow({
   })
   changes.onmessage = event => {
     if (event.data?.type === 'storage') { storage.accept(event.data.snapshot); return }
+    if (event.data === 'developer') return readDeveloper()
     if (phase !== 'active') return
     if (event.data === 'sessions') {
       if (view?.objectKind === 'session' && port) port.postMessage({ selection: { action: 'refresh' } })

@@ -4,8 +4,7 @@
   "version": "1.0.0",
   "kind": "bundle",
   "entry": "index.html",
-  "api": 2,
-  "data": 2,
+  "contract": ">=2.0.0 <3.0.0",
   "capabilities": [
     "sessions@1",
     "agent@1",

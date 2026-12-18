@@ -56,7 +56,7 @@ public class SemanticExamples
         var states = Table.GetProperty("startupView").EnumerateObject().Select(v => v.Name).ToArray();
         var rules = Table.GetProperty("transitions").EnumerateArray().ToArray();
         var actions = rules.Select(row => row.GetProperty("action").GetString()!).Append("bootstrap").Distinct().ToArray();
-        Assert.Equal((5, 10, 9), (states.Length, rules.Length, actions.Length));
+        Assert.Equal((5, 11, 10), (states.Length, rules.Length, actions.Length));
         Assert.Equal("reject", Table.GetProperty("default").GetString());
         var evaluated = 0;
         foreach (var s in states)
@@ -71,7 +71,7 @@ public class SemanticExamples
             Assert.Equal(expected, Lifecycle.Transition(s, a, actor, ok));
             evaluated++;
         }
-        Assert.Equal(270, evaluated);
+        Assert.Equal(300, evaluated);
     }
 
     [Fact]
@@ -80,7 +80,8 @@ public class SemanticExamples
         Assert.Equal("diagnostics", Lifecycle.Startup(null));
         Assert.Null(Lifecycle.Transition("ACTIVE","uninstall","user",true));
         Assert.Null(Lifecycle.Transition("removed","reinstall","store",true));
-        Assert.Null(Lifecycle.Transition("active","replace","user",true));
+        Assert.Null(Lifecycle.Transition("active","overwrite","user",true));
+        Assert.Null(Lifecycle.Transition("disabled","replace","user",true));
         Assert.Equal("reject", Lifecycle.RequestGate("unrecognized",false,true,true));
         Assert.Throws<ArgumentOutOfRangeException>(() => Lifecycle.Advance(-1,"active",true));
         Assert.Throws<OverflowException>(() => Lifecycle.Advance(long.MaxValue,"active",true));

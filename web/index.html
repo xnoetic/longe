@@ -316,6 +316,8 @@
           <span id="detachedGen" class="viewChip mono" hidden></span>
         </div>
         <div class="detachedActions">
+          <!-- S-19 / R-22. While developer mode is on every top bar says so, in words. -->
+          <span id="detachedDeveloper" class="modeBadge" hidden>开发者模式</span>
           <button class="icon" id="detachedTheme" aria-label="切换深色模式" title="切换深色模式"><svg aria-hidden="true"><use href="#i-moon"/></svg></button>
           <button class="secondary" id="reattachView"><svg aria-hidden="true"><use href="#i-reattach"/></svg><span>收回到主窗口</span></button>
           <button class="icon" id="closeView" aria-label="关闭视图" title="关闭视图（不停止任务或停用应用）"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -334,6 +336,7 @@
         <div id="opened" role="group" aria-label="已打开的页面" hidden></div>
         <button class="icon" id="showPages" title="已打开的页面" aria-label="已打开的页面" aria-haspopup="dialog" popovertarget="pagesMenu" hidden><svg aria-hidden="true"><use href="#i-alternate"/></svg><span id="pageCount" aria-hidden="true"></span></button>
         <div class="utility">
+          <span id="developerBadge" class="modeBadge" hidden>开发者模式</span>
           <button class="icon" id="toggleSide" aria-label="展开辅助栏" title="展开辅助栏" aria-controls="sideHead sideChoices" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-pair"/></svg></button>
           <button class="icon" id="arrange" aria-label="外观与布局" title="外观与布局" aria-haspopup="dialog" aria-expanded="false"><svg aria-hidden="true"><use href="#i-adjust"/></svg><span>外观与布局</span></button>
           <button id="openApps" aria-label="应用管理" title="应用管理" popovertarget="appsMenu" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#i-apps"/></svg><span>应用管理</span></button>
@@ -357,6 +360,8 @@
       <div id="desk">
         <section id="library">
           <div id="retained" hidden></div>
+          <!-- S-23 / R-24. Packing exists only while developer mode is on, next to its mark. -->
+          <div id="devStrip" hidden><span class="modeBadge">开发者模式</span><button class="secondary" id="pack">打包</button></div>
           <div id="empty" hidden>
             <svg class="drawing" viewBox="0 0 172 134" aria-hidden="true"><use href="#packageArt"/></svg>
             <h2>还没有安装应用</h2>
@@ -378,6 +383,12 @@
           </div>
           <div id="list"></div>
           <div id="previous" hidden><p>早期版本的本地草稿已保留。</p><button class="secondary" id="exportOld">导出草稿</button></div>
+          <!-- S-19, R-22. The switch lives in management, reachable when the workbench is not. -->
+          <section id="developer" aria-labelledby="developerTitle">
+            <div><h2 id="developerTitle">开发者模式</h2><p id="developerHint">供应用作者在正式发布前，在自己的机器上测试。</p></div>
+            <button type="button" id="developerSwitch" class="uiSwitch" role="switch" aria-checked="false"
+              aria-labelledby="developerTitle" aria-describedby="developerHint"><span></span></button>
+          </section>
         </section>
       </div>
       <section id="surface" aria-label="应用页面"></section>

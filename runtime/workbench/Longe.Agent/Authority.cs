@@ -244,6 +244,10 @@ public sealed partial class AgentDesk
         var editor=ReadEditor();
         var grant=View(s).Grant;
         var available=AllModels().Where(m=>s.Tutorial || m is not PracticeModel).ToArray();
+        // D-66: a hidden or disabled current selection stays visible for this session only.
+        var selected=Resolve(s.Model);
+        if (selected!=null && (s.Tutorial || selected is not PracticeModel) &&
+            available.All(m=>m.Profile.Id!=selected.Profile.Id)) available=[..available,selected];
         return new
         {
             s.Seq,s.Model,s.Effort,authorized=View(s).Grant.External,@default=preferred?.Id,defaultEffort=preferred?.ReasoningEffort,
@@ -264,8 +268,8 @@ public sealed partial class AgentDesk
             {
                 p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
                 source="group",provider="group",providerLabel="智能路由",modelName=bundle.Group.Name,modelId=bundle.Group.Id,
-                description=bundle.Group.Note,recommended=false,reasoningEfforts=bundle.Efforts,
-                defaultReasoningEffort=bundle.Group.Effort,
+                description=bundle.Group.Note,reasoningEfforts=bundle.Efforts,
+                defaultReasoningEffort=bundle.Group.Effort,disabled=bundle.Active.Count>0 && bundle.Active.All(s=>s.Disabled),
                 key=bundle.Active.Any(s=>s.KeyState!="missing") ? "saved" : "missing",
                 sources=bundle.Sources.Select(s=>new {name=s.Descriptor.Name,s.ProviderLabel,s.Profile.Destination})
             };
@@ -274,9 +278,9 @@ public sealed partial class AgentDesk
             {
                 p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
                 source="provider",provider=rm.Route,providerLabel=rm.ProviderLabel,modelName=rm.Descriptor.Name,
-                modelId=rm.ModelId,description=rm.Descriptor.Description,recommended=rm.Descriptor.Recommended,
+                modelId=rm.ModelId,description=rm.Descriptor.Description,
                 reasoningEfforts=rm.Descriptor.ReasoningEfforts,defaultReasoningEffort=rm.Descriptor.DefaultReasoningEffort,
-                key=rm.KeyState
+                key=rm.KeyState,disabled=rm.Disabled,suspended=rm.Suspended,hidden=!rm.Visible
             };
         var source=model is PracticeModel ? "practice" : "opencode-go";
         var group=model is PracticeModel ? "本机练习" : "OpenCode Go（计量验收）";
@@ -284,7 +288,7 @@ public sealed partial class AgentDesk
         {
             p.Id,p.Label,p.Destination,p.External,p.Capacity,p.Reserve,p.SupportsTools,p.MaxInput,
             source,provider=source,providerLabel=group,modelName=p.Label,modelId=p.Id,
-            description=(string?)null,recommended=false,reasoningEfforts=Array.Empty<string>(),
+            description=(string?)null,reasoningEfforts=Array.Empty<string>(),
             defaultReasoningEffort=(string?)null,key=(string?)null
         };
     }
@@ -295,10 +299,14 @@ public sealed partial class AgentDesk
         Fresh(s,input.Expected);
         Idle(s);
         var view=View(s);
+        var previousModel=s.Model;
         // Null keeps the older meaning: whatever is saved as the default for this model.
         var effort=input.SetReasoningEffort ? input.ReasoningEffort ?? "" : null;
-        var model=adapters.GetValueOrDefault(input.Model) ?? providers?.Find(input.Model,effort) ?? throw new DeskError("MODEL");
+        var model=adapters.GetValueOrDefault(input.Model) ?? providers?.Find(input.Model,effort,forNew:input.Model!=s.Model) ??
+            throw new DeskError("MODEL");
         if (!s.Tutorial && model is PracticeModel) throw new DeskError("NO_ROUTE");
+        // D-66: hidden models may be named explicitly; disabled ones only remain on their existing session.
+        if (input.Model!=s.Model && providers!=null && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
         if (model.Profile.External!=input.External) throw new DeskError("NO_ROUTE");
         if (model is RouteModel checkedRoute && input.SetReasoningEffort && input.ReasoningEffort!=null &&
             !checkedRoute.SupportsEffort(input.ReasoningEffort)) throw new DeskError("UNSUPPORTED");
@@ -347,6 +355,8 @@ public sealed partial class AgentDesk
         view.Handoff=references;
         view.Grant=grant;
         view.Selection=null;
+        if (model is GroupModel && input.Model!=previousModel) freshGroups.Add(s.Id);
+        else if (input.Model!=previousModel) freshGroups.Remove(s.Id);
         return new {s.Seq,grant.Revision,snapshot=snapshot.ToStamp()};
     }
 
@@ -380,6 +390,10 @@ public sealed partial class AgentDesk
         var job=Waiting(input.Session,input.Task);
         var wait=job.Pending!;
         if (wait.Questions!=null) throw new DeskError("STALE");
+        // R-41 §1. The covenant card: accept or return with advice. Accepting grants no write.
+        if (wait.Card is { } card)
+            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,card,
+                sources=job.Grant.Materials.Select(m=>m.Source),provenance=wait.Provenance};
         if (wait.Action is { } act)
             return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
                 sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
@@ -408,7 +422,7 @@ public sealed partial class AgentDesk
         {
             Check(job);
             Move(job,JobSignal.Resume,"answered",text);
-            wait.Answer.TrySetResult(new(Course.Answered,text));
+            wait.Answer.TrySetResult(new(Course.Answered,text,input.Answers));
             return new {job.Session.Seq,job.Session.Phase};
         }
         catch
@@ -448,8 +462,10 @@ public sealed partial class AgentDesk
         var wait=job.Pending!;
         var s=job.Session;
         if (input.Decision!=wait.Id || wait.Questions!=null) throw new DeskError("STALE");
-        // Only a plan can be revised, and a revision is not an acceptance.
+        // Only a plan or a covenant card can be revised, and a revision is not an acceptance.
         if (input.Revise!=null && (wait.Proposal!=null || wait.Action!=null || input.Approve)) throw new DeskError("BAD_INPUT");
+        // R-41 §1. A covenant card is either accepted or returned with advice; there is no bare refusal.
+        if (wait.Card!=null && !input.Approve && input.Revise==null) throw new DeskError("BAD_INPUT");
         // D-45. Quick mode-switch + approve is only valid when approving a pending project tool action
         // and the target mode actually permits that tool without asking.
         if (input.Mode!=null && (wait.Action==null || !input.Approve || input.Revise!=null ||
@@ -463,7 +479,8 @@ public sealed partial class AgentDesk
         try
         {
             Check(job,false);
-            var expectedToolId=wait.Proposal!=null ? Contracts.Propose : wait.Action?.Tool ?? "plan_approval";
+            var expectedToolId=wait.Proposal!=null ? Contracts.Propose : wait.Action?.Tool ??
+                (wait.Card!=null ? Contracts.Covenant : "plan_approval");
             var expectedToolVersion=wait.Proposal!=null ? binding.EditorVersion : job.Snapshot.RuntimeVersion;
             var expectedSchemaDigest=wait.Proposal!=null ? Contracts.ToolSchemaDigest(Contracts.Propose) :
                 wait.Action!=null ? Contracts.ToolSchemaDigest(wait.Action.Tool) : job.Snapshot.ToolCatalogDigest;
@@ -475,8 +492,20 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 wait.State=GrantState.Revoked;
-                Move(job,JobSignal.Resume,"revisePlan",advice);
+                Move(job,JobSignal.Resume,wait.Card!=null ? "covenantReturned" : "revisePlan",advice);
                 wait.Answer.TrySetResult(new(Course.Revise,advice));
+            }
+            else if (wait.Card!=null)
+            {
+                Check(job);
+                var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
+                if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
+                if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                wait.State=consumed.State!.Value;
+                Move(job,JobSignal.Resume,"covenantAccepted","已接受约定卡。这不批准任何写入。",
+                    provenance:provenance with { Consumed=true });
+                wait.Answer.TrySetResult(new(Course.Accepted));
             }
             else if (wait.Action!=null)
             {

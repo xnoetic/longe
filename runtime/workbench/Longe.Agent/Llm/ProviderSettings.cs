@@ -23,9 +23,9 @@ internal sealed class ProviderSettings
     internal const int MaxRoutes=32, MaxModels=512;
     private static readonly string[] ProfileKeys=["kind","displayName","api","baseUrl","baseURL","headers","models",
         "modelMap","defaultMaxOutputTokens","defaultContextWindow","compat","modelCompat","retryPolicy",
-        "suspended","disabledModels"];
+        "suspended","disabledModels","modelVisibility"];
     private static readonly string[] ModelKeys=["id","name","description","contextWindow","maxTokens",
-        "inputModalities","input","reasoningEfforts","defaultReasoningEffort","recommended"];
+        "inputModalities","input","reasoningEfforts","defaultReasoningEffort","recommended","defaultEnabled"];
     private static readonly string[] TemplateModelKeys=[..ModelKeys,"compat"];
     private static readonly string[] CredentialKeys=["apiKey","apiKeyEnv","credentialId","credentialRecordKey","key","token"];
 
@@ -34,7 +34,7 @@ internal sealed class ProviderSettings
     internal IReadOnlyDictionary<string,ProviderProfile> Profiles { get; }
     internal IReadOnlyList<ModelGroup> Groups { get; }
 
-    private ProviderSettings(JsonObject providers,ModelSelection? selection,IReadOnlyList<ModelGroup> groups)
+    private ProviderSettings(JsonObject providers,ModelSelection? selection,IReadOnlyList<ModelGroup> groups,bool legacyVisibility=false)
     {
         if (groups.Count>ModelGroup.MaxGroups) throw Invalid("智能路由最多 "+ModelGroup.MaxGroups+" 条");
         if (groups.Select(g=>g.Id).Distinct().Count()!=groups.Count) throw Invalid("group id is used twice");
@@ -44,7 +44,7 @@ internal sealed class ProviderSettings
         {
             if (!ValidRoute(route)) throw Invalid("route id "+route+" must be lowercase letters, digits and dashes");
             using var doc=JsonDocument.Parse(node?.ToJsonString() ?? "null");
-            profiles.Add(route,ParseProfile(route,doc.RootElement));
+            profiles.Add(route,ParseProfile(route,doc.RootElement,legacyVisibility));
         }
         Providers=providers;
         Profiles=profiles;
@@ -67,10 +67,21 @@ internal sealed class ProviderSettings
             ?? throw Invalid("settings must be an object");
         foreach (var (key,_) in root)
             if (key is not ("version" or "providers" or "default" or "groups")) throw Invalid("unknown key "+key);
-        if (root["version"]?.GetValue<int>()!=1) throw Invalid("version must be 1");
+        var version=root["version"]?.GetValue<int>();
+        if (version is not (1 or 2)) throw Invalid("version must be 1 or 2");
         var rawProviders=root["providers"];
         if (rawProviders!=null && rawProviders is not JsonObject) throw Invalid("providers must be an object");
         var providers=rawProviders as JsonObject ?? [];
+        if (version==1)
+            foreach (var (_,node) in providers)
+                if (node is JsonObject profile && profile.TryGetPropertyValue("disabledModels",out var legacy) &&
+                    legacy is JsonArray off && off.All(x=>x?.GetValueKind()==JsonValueKind.String))
+                {
+                    profile.Remove("disabledModels");
+                    var visibility=profile["modelVisibility"] as JsonObject ?? [];
+                    foreach (var id in off.Select(x=>x?.GetValue<string>()).OfType<string>()) visibility.TryAdd(id,false);
+                    if (visibility.Count>0) profile["modelVisibility"]=visibility;
+                }
         root.Remove("providers");
         ModelSelection? selection=null;
         var rawDefault=root["default"];
@@ -84,14 +95,14 @@ internal sealed class ProviderSettings
         var rawGroups=root["groups"];
         if (rawGroups!=null && rawGroups is not JsonArray) throw Invalid("groups must be an array");
         var groups=(rawGroups as JsonArray ?? []).Select(ModelGroup.Parse).ToArray();
-        return new ProviderSettings(providers,selection,groups);
+        return new ProviderSettings(providers,selection,groups,version==1);
     }
 
     internal byte[] Serialize()
     {
         var root=new JsonObject
         {
-            ["version"]=1,
+            ["version"]=2,
             ["providers"]=Providers.DeepClone()
         };
         if (Groups.Count>0) root["groups"]=new JsonArray(Groups.Select(g=>(JsonNode)g.ToJson()).ToArray());
@@ -154,7 +165,7 @@ internal sealed class ProviderSettings
         Default is {Provider:""} d && d.Model==id ? null : Default,
         Groups.Where(g=>g.Id!=id).Select(g=>g with {Hours=g.Hours.Where(h=>h.Group!=id).ToArray()}).ToArray());
 
-    private static ProviderProfile ParseProfile(string route,JsonElement node)
+    private static ProviderProfile ParseProfile(string route,JsonElement node,bool legacyVisibility)
     {
         if (node.ValueKind!=JsonValueKind.Object) throw Invalid("route "+route+" must be an object");
         foreach (var p in node.EnumerateObject())
@@ -249,14 +260,35 @@ internal sealed class ProviderSettings
                 dm.EnumerateArray().All(x=>x.ValueKind==JsonValueKind.String) ?
                 dm.EnumerateArray().Select(x=>x.GetString()!).Distinct().ToArray() :
                 throw Invalid("route "+route+" disabledModels must be a list of strings");
-        // Which models are offered, or whether the provider is paused, does not change where requests go.
+        var visibility=new Dictionary<string,bool>(StringComparer.Ordinal);
+        if (node.TryGetProperty("modelVisibility",out var mv))
+        {
+            if (mv.ValueKind!=JsonValueKind.Object) throw Invalid("route "+route+" modelVisibility must be an object");
+            foreach (var p in mv.EnumerateObject())
+            {
+                if (visibility.Count>=MaxModels) throw Invalid("route "+route+" has too many modelVisibility entries");
+                visibility[p.Name]=p.Value.ValueKind switch
+                {
+                    JsonValueKind.True=>true,JsonValueKind.False=>false,
+                    _=>throw Invalid("route "+route+" modelVisibility values must be booleans")
+                };
+            }
+        }
+        // D-66. In v1 disabledModels meant picker visibility; only v2 gives it the admission meaning.
+        if (legacyVisibility)
+        {
+            foreach (var id in disabled) visibility.TryAdd(id,false);
+            disabled=[];
+        }
+        // Visibility, admission and pausing do not change the destination fingerprint.
         var connection=(JsonObject)JsonNode.Parse(node.GetRawText())!;
         connection.Remove("suspended");
         connection.Remove("disabledModels");
+        connection.Remove("modelVisibility");
         connection.Remove("models");
         var profile=new ProviderProfile
         {
-            Suspended=suspended,DisabledModels=disabled,
+            Suspended=suspended,DisabledModels=disabled,ModelVisibility=visibility,
             Route=route,DisplayName=Text(node,"displayName",route),Kind=kind,Api=api,BaseUrl=baseUrl,Headers=headers,
             Models=models,ModelMap=map,DefaultContextWindow=contextWindow,DefaultMaxOutputTokens=maxOutput,
             Compat=node.TryGetProperty("compat",out var c) ? LlmCompat.Parse(c,route) : null,
@@ -317,10 +349,15 @@ internal sealed class ProviderSettings
         var preferred=Text(m,"defaultReasoningEffort",where);
         if (preferred!=null && !efforts.Contains(preferred))
             throw Invalid(where+"/"+id+" defaultReasoningEffort must be one of reasoningEfforts");
+        var defaultEnabled=!m.TryGetProperty("defaultEnabled",out var enabled) || (enabled.ValueKind switch
+        {
+            JsonValueKind.True=>true,JsonValueKind.False=>false,
+            _=>throw Invalid(where+"/"+id+" defaultEnabled must be a boolean")
+        });
         return new ModelDescriptor(id,Number("contextWindow"),Number("maxTokens"),input,efforts)
         {
             Name=Text(m,"name",where) ?? id,Description=Text(m,"description",where),DefaultReasoningEffort=preferred,
-            Recommended=m.TryGetProperty("recommended",out var r) && r.ValueKind==JsonValueKind.True
+            DefaultEnabled=defaultEnabled
         };
     }
 }

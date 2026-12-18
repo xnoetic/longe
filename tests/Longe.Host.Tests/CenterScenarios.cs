@@ -18,7 +18,18 @@ public sealed partial class CenterScenarios : IDisposable
     {
         DevelopmentProfile.InitializeHost(home);
         File.WriteAllBytes(Path.Combine(home,VerifiedPackage.TrustFile),author.ExportSubjectPublicKeyInfo());
+        // R-22. These scenarios install packages signed by the profile's development key, so the owner
+        // has opened developer mode in an earlier session. Scenarios about the switch itself reset it.
+        DevelopmentProfile.Store(home,DeveloperModeRecord.File,new DeveloperModeRecord(true,[]));
     }
+
+    // R-14. The former api/data pairs as contract ranges; any other pair has no supported contract.
+    internal static string Range(int api, int data) => (api,data) switch
+    {
+        (1,1) => ">=1.0.0 <2.0.0",
+        (2,2) => ">=2.0.0 <3.0.0",
+        _ => ">=3.0.0 <4.0.0"
+    };
 
     public void Dispose()
     {
@@ -27,10 +38,11 @@ public sealed partial class CenterScenarios : IDisposable
     }
 
     private SignedBundle Make(string id, string version = "1.0.0", string[]? scopes = null, int api = 1,
-        string? html = null, ECDsa? other = null, bool extra = false, int data = 1)
+        string? html = null, ECDsa? other = null, bool extra = false, int data = 1, string? contract = null,
+        Dependency[]? dependencies = null, string[]? experimental = null)
     {
-        var app = new ApplicationManifest("test." + id,id,version,"bundle",id + ".html",api,data,
-            scopes ?? ["data.read","data.write"]);
+        var app = new ApplicationManifest("test." + id,id,version,"bundle",id + ".html",contract ?? Range(api,data),
+            scopes ?? ["data.read","data.write"],dependencies,experimental);
         var json = JsonSerializer.Serialize(app,DevelopmentProfile.Json);
         var files = new Dictionary<string,byte[]>
         {
