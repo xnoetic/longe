@@ -139,12 +139,22 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #projects .currentProject .projectName[aria-expanded=false] svg { color:var(--red) }
 #projects :is(.sessionRow,.projectHead,.chatHead){ border-radius:var(--r);margin-bottom:2px }
 #rail #projects :is(.sessionRow,.projectHead,.chatHead):hover { background:var(--hover) }
-#rail #projects .nested { margin-bottom:8px }
+#rail #projects .navItems:not(.single) .nested {
+  margin:2px 0 8px 15px;
+  padding-left:10px;
+  border-left:1px solid color-mix(in srgb,var(--line) 78%,transparent);
+}
+#rail #projects .navItems:not(.single) .nested .nested {
+  margin-left:10px;
+  padding-left:8px;
+}
 #rail #projects .sessionRow { position:relative }
 #rail #projects .sessionRow:has([aria-current=page]),#rail #projects button[aria-pressed=true],
 #rail #projects button.blankSession[aria-current=page] { background:var(--active);font-weight:var(--weight-medium) }
 #rail #projects .session { padding:0 10px 0 28px;gap:8px;font-weight:inherit }
+#rail #projects .navItems:not(.single) .nested .session { padding-left:10px }
 #rail #projects .blankSession { padding:0 10px 0 calc(var(--row-pad,28px) + var(--indent,0px));gap:8px;font-weight:inherit;border-radius:var(--r);margin-bottom:2px }
+#rail #projects .navItems:not(.single) .nested .blankSession { padding-left:calc(10px + var(--indent,0px)) }
 #rail #projects .blankSession:not([aria-current=page]):hover { background:var(--hover) }
 #rail #projects .single { --row-pad:10px }
 #rail #projects .single .session { padding-left:10px }
@@ -160,6 +170,7 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 #rail #projects .blankSession small { margin-left:auto;color:var(--muted);font-size:var(--text-xs) }
 #rail #projects .moreSessions { width:100%;justify-content:flex-start;color:var(--muted);font-size:var(--text-xs);min-height:28px;
   padding-inline:calc(var(--row-pad,28px) + var(--indent,0px)) 10px }
+#rail #projects .navItems:not(.single) .nested .moreSessions { padding-inline:calc(10px + var(--indent,0px)) 10px }
 #rail #projects .dragging { opacity:.45 }
 #rail #projects [data-drop=before] { box-shadow:inset 0 2px var(--red) }
 #rail #projects [data-drop=after] { box-shadow:inset 0 -2px var(--red) }
@@ -185,8 +196,11 @@ iframe { width:100%;height:100%;flex:1;min-height:0;display:block;border:0;backg
 }
 @container nav (max-width:214px){
   #rail #projects .navItems { --row-pad:4px }
+  #rail #projects .navItems:not(.single) .nested { margin-left:8px;padding-left:6px }
   #rail #projects button.icon { width:30px }
   #rail #projects .projectName,#rail #projects .session { padding-left:4px;gap:3px }
+  #rail #projects .navItems:not(.single) .nested .session { padding-left:6px }
+  #rail #projects .navItems:not(.single) .nested .blankSession { padding-left:calc(6px + var(--indent,0px)) }
   #rail #projects .blankSession { gap:3px }
   #rail #projects .navBatch button { padding-inline:3px }
 }
@@ -610,10 +624,10 @@ footer:empty { display:none }
 #rail .brand #newSession {
   position:relative;width:auto;flex:1;min-height:36px;height:36px;gap:8px;padding:0 12px;
   font-size:var(--text-sm);font-weight:var(--weight-medium);letter-spacing:0;border-radius:var(--r);
-  background:var(--card,var(--paper));box-shadow:var(--shadow-chip);color:var(--ink)
+  background:var(--card,var(--paper));box-shadow:inset 0 0 0 1px var(--line),var(--shadow-lift);color:var(--ink)
 }
 #rail :is(.brand #newSession,#almanac)::after { content:"";position:absolute;inset:-4px 0 }
-#rail .brand #newSession:not(:disabled):hover { background:var(--hover) }
+#rail .brand #newSession:not(:disabled):hover { background:var(--hover);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--control) 48%,var(--line)),var(--shadow-lift) }
 #rail .brand #newSession svg { width:16px;height:16px }
 #rail #hideRail { width:44px;min-height:44px;height:44px }
 #projects .navHeading { padding-left:2px }

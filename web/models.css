@@ -86,10 +86,10 @@ button.mcSource:not([aria-current=true]):hover { background:var(--hover) }
 button.mcSource[aria-current=true],button.mcSource[aria-current=true]:hover {
   background:var(--card,var(--paper));box-shadow:var(--shadow-chip);font-weight:var(--weight-semibold)
 }
-/* Restrained Longe vermilion position mark on the active source (DESIGN.md --color-accent) */
+/* Restrained Longe vermilion position mark inset cleanly from the rounded left edge (DESIGN.md --color-accent) */
 button.mcSource[aria-current=true]::before {
-  content:"";position:absolute;left:0;top:50%;translate:0 -50%;width:3px;height:18px;
-  border-radius:0 2px 2px 0;background:var(--red)
+  content:"";position:absolute;left:4px;top:50%;translate:0 -50%;width:3px;height:18px;
+  border-radius:999px;background:var(--red)
 }
 button.mcSource[aria-current=true] .mcRailCount { color:var(--ink) }
 #layout.dark ~ .modelCentre button.mcSource[aria-current=true],
@@ -214,13 +214,12 @@ button.mcSource[aria-current=true] .mcRailCount { color:var(--ink) }
 .mcToolbarTitle { font-size:var(--text-sm);font-weight:var(--weight-semibold);color:var(--ink);line-height:var(--leading-tight) }
 .mcToolbarCount { font-size:var(--text-xs);color:var(--muted);font-variant-numeric:tabular-nums;line-height:var(--leading-tight);white-space:nowrap }
 .mcMeter {
-  position:relative;width:56px;height:5px;border-radius:999px;overflow:hidden;flex:none;
-  background:repeating-linear-gradient(90deg,transparent 0 13px,color-mix(in srgb,var(--control) 34%,transparent) 13px 14px),
-    color-mix(in srgb,var(--control) 18%,var(--soft));
-  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 85%,transparent)
+  position:relative;width:48px;height:4px;border-radius:999px;overflow:hidden;flex:none;
+  background:color-mix(in srgb,var(--control) 16%,var(--soft));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--line) 80%,transparent)
 }
 .mcMeterFill {
-  position:absolute;inset:0;border-radius:999px;background:var(--ink);
+  position:absolute;inset:0;border-radius:999px;background:color-mix(in srgb,var(--ink) 54%,var(--muted));
   transform-origin:left center;transform:scaleX(var(--ratio,0));
   transition:transform .2s var(--ease-standard,ease)
 }
@@ -549,9 +548,12 @@ button.mcDay[aria-pressed=true],button.mcDay[aria-pressed=true]:not(:disabled):h
 }
 #layout.dark ~ .modelCentre .mcMeter,
 #layout.dark ~ #settingsPage .modelCentre .mcMeter {
-  background:repeating-linear-gradient(90deg,transparent 0 13px,color-mix(in srgb,var(--control) 44%,transparent) 13px 14px),
-    color-mix(in srgb,var(--control) 28%,var(--paper));
-  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--control) 45%,transparent)
+  background:color-mix(in srgb,var(--control) 24%,var(--paper));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--control) 42%,transparent)
+}
+#layout.dark ~ .modelCentre .mcMeterFill,
+#layout.dark ~ #settingsPage .modelCentre .mcMeterFill {
+  background:color-mix(in srgb,var(--ink) 64%,var(--muted))
 }
 #layout.dark ~ .modelCentre .mcCandidate.blocked .uiSwitch[aria-checked=true],
 #layout.dark ~ #settingsPage .modelCentre .mcCandidate.blocked .uiSwitch[aria-checked=true] {

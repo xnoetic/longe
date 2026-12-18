@@ -152,9 +152,68 @@ function pair(key,value){
   row.append(node('span',key),node('span',value??'未记录'))
   return row
 }
-function codeBlock(text,label='原文',wrap=true){
+const hlWords=text=>new Set(text.split(' '))
+const hlCLike=hlWords('abstract as assert async await base bool boolean break byte case catch char class const continue decimal default defer delegate delete do double dynamic else enum event explicit export extends extern false final finally fixed float fn for foreach from func function get go goto if impl implements implicit import in init inout instanceof int interface internal is let lock long loop map match mod module move mut namespace nameof native new nil null object of operator out override package params private protected protocol public readonly record ref register required return sbyte sealed select self set short sizeof static string struct super switch synchronized template this throw throws trait transient true try type typedef typename typeof uint ulong undefined union unsafe unsigned use using val var virtual void volatile when where while with yield')
+const hlHashLike=hlWords('and as assert async await begin break case class continue def del do done elif else elsif end ensure esac except export false False fi finally for from function global if import in is lambda let local module nil None nonlocal not or pass raise require rescue return self set source then true True try unless until when while with yield FROM RUN COPY WORKDIR ENV ARG CMD ENTRYPOINT EXPOSE')
+const hlSql=hlWords('add all alter and any as asc begin between by case cascade check column commit constraint create cross database default delete desc distinct drop else end exists false for foreign from full grant group having if in index inner insert into is join key left like limit not null offset on or order outer primary references right rollback row select set table then to transaction true union unique update using values view when where with')
+const hlLean=hlWords('abbrev axiom by calc class def deriving do else end example extends false for from fun have if import in inductive instance let macro match mut mutual namespace noncomputable notation open opaque partial private protected public return section show sorry structure suffices syntax then theorem true try unfold universe variable where while with at simp exact intro apply rfl cases induction rw omega decide module')
+const hlCss=hlWords('important media supports container keyframes import layer from to and not only')
+const hlBlock=/\/\*[\s\S]*?(?:\*\/|$)/,hlLine=/\/\/[^\n]*/,hlHash=/(?<![^\s;(){}])#[^\n]*/,hlDash=/--[^\n]*/
+const hlDouble=/"(?:\\[\s\S]|[^"\\\n])*"?/,hlSingle=/'(?:\\[\s\S]|[^'\\\n])*'?/,hlBack=/`(?:\\[\s\S]|[^`\\])*`?/
+const hlTriple=/"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)/
+const hlFamilies={
+  c:{comment:[hlBlock,hlLine],text:[/"""[\s\S]*?(?:"""|$)/,/@"(?:""|[^"])*"?/,hlDouble,hlSingle,hlBack],words:hlCLike},
+  hash:{comment:[hlHash],text:[hlTriple,hlDouble,hlSingle],words:hlHashLike},
+  data:{comment:[hlHash],text:[hlDouble,hlSingle],words:hlWords('true false null yes no on off'),key:/^[ \t-]*[\w.\-/]+(?=\s*[:=])/m},
+  json:{comment:[hlBlock,hlLine],key:/"(?:\\.|[^"\\\n])*"(?=\s*:)/,text:[hlDouble],words:hlWords('true false null')},
+  sql:{comment:[hlBlock,hlDash],text:[hlSingle,hlDouble],words:hlSql,fold:true},
+  lean:{comment:[/\/-[\s\S]*?(?:-\/|$)/,hlDash],text:[hlDouble],words:hlLean},
+  css:{comment:[hlBlock],text:[hlDouble,hlSingle],key:/(?:--)?[a-z-]+(?=\s*:)/,words:hlCss},
+  markup:{comment:[/<!--[\s\S]*?(?:-->|$)/],key:/<\/?[A-Za-z][\w:.-]*|\/?>/,text:[hlDouble],words:new Set()}
+}
+const hlLang=new Map(Object.entries({
+  c:'c h cc cpp cxx hpp hh cs java kt kts scala swift go rs js mjs cjs jsx ts mts cts tsx php dart groovy gradle proto m mm zig sol glsl vue svelte',
+  hash:'py pyi rb sh bash zsh fish pl r jl ex exs mk cmake nix tcl ps1 dockerfile makefile justfile gemfile rakefile',
+  data:'yaml yml toml ini cfg conf env properties editorconfig gitignore gitattributes lock',
+  json:'json jsonc json5 webmanifest map',sql:'sql',lean:'lean',css:'css scss sass less',
+  markup:'html htm xml svg xhtml csproj props targets plist resx xaml slnx config'
+}).flatMap(([family,list])=>list.split(' ').map(x=>[x,family])))
+const hlAlias={javascript:'js',typescript:'ts',csharp:'cs','c#':'cs','c++':'cpp',golang:'go',rust:'rs',python:'py',ruby:'rb',shell:'sh',console:'sh',kotlin:'kt'}
+const hlReady=new Map()
+const hlNum='\\b(?:0[xXbBoO][\\da-fA-F_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)[a-zA-Z%]*\\b'
+function highlightCode(target,text,lang){
+  const key=String(lang||'').trim().toLowerCase()
+  const family=hlLang.get(hlAlias[key]||key)||null
+  if(!family||text.length>64000){target.textContent=text;return}
+  const rule=hlFamilies[family]
+  if(!hlReady.has(family)){
+    const grp=list=>'('+list.map(r=>'(?:'+r.source+')').join('|')+')'
+    hlReady.set(family,new RegExp([grp(rule.comment),grp(rule.key?[rule.key]:[/(?!)/]),grp(rule.text),
+      '('+hlNum+')','([\\p{L}_$][\\p{L}\\p{N}_$]*)'].join('|'),'gmu'))
+  }
+  const pattern=hlReady.get(family),parts=[]
+  let at=0
+  const push=(kind,part)=>{
+    if(!part)return
+    const last=parts.at(-1)
+    if(last&&last[0]===kind)last[1]+=part
+    else parts.push([kind,part])
+  }
+  pattern.lastIndex=0
+  for(const m of text.matchAll(pattern)){
+    push(null,text.slice(at,m.index))
+    const word=m[5]
+    push(m[1]!=null?'comment':m[2]!=null?'name':m[3]!=null?'text':m[4]!=null?'number':
+      rule.words.has(rule.fold?word.toLowerCase():word)?'word':null,m[0])
+    at=m.index+m[0].length
+  }
+  push(null,text.slice(at))
+  for(const [kind,part] of parts)target.append(kind?node('span',part,'code-'+kind):part)
+}
+function codeBlock(text,label='原文',wrap=true,lang=''){
   const box=node('section',null,'codebox'),bar=node('div',null,'row')
-  const pre=node('pre',text)
+  const pre=node('pre')
+  highlightCode(pre,text,lang)
   const toggle=button('自动换行',()=>{
     pre.classList.toggle('wrapLines')
     toggle.setAttribute('aria-pressed',String(pre.classList.contains('wrapLines')))
@@ -192,7 +251,8 @@ function markdown(source){
     if(line.startsWith(fence)){
       const block=[]
       while(++i<lines.length&&!lines[i].startsWith(fence))block.push(lines[i])
-      box.append(codeBlock(block.join('\n'),line.slice(3).trim().slice(0,24)||'代码',false))
+      const lang=line.slice(3).trim().split(/\s+/)[0].slice(0,24)
+      box.append(codeBlock(block.join('\n'),lang||'代码',false,lang))
     }else if(line.includes('|')&&lines[i+1]?.includes('|')&&columns(lines[i+1]).every(c=>/^:?-{3,}:?$/.test(c))){
       const frame=node('div',null,'tableFrame'),table=node('table')
       const add=(txt,kind)=>{

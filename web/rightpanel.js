@@ -740,26 +740,39 @@ export function createRightPanel({
       infoPane.replaceChildren(scroll)
       return
     }
-    const sec = (title, items) => {
+    const actionRow = (label, onClick) => {
+      const btn = button(null, onClick, 'rpActionRow')
+      btn.append(node('span', label), icon('chevron-right'))
+      return btn
+    }
+    const sec = (title, items, grouped = false) => {
       const s = node('section', null, 'rpSection')
-      s.append(node('h3', title), ...items.filter(Boolean))
+      s.append(node('h3', title))
+      const list = items.filter(Boolean)
+      if (grouped && list.length) {
+        const card = node('div', null, 'rpGroup')
+        card.append(...list)
+        s.append(card)
+      } else s.append(...list)
       scroll.append(s)
     }
     const cfg = []
     for (const [k, v] of data.config || []) {
-      if (k === '__modelAction__') cfg.push(button('选择模型', () => panelAction({ kind: 'model' }), 'rpTextLink'))
-      else if (k === '__accessAction__') cfg.push(button('切换权限', () => panelAction({ kind: 'access' }), 'rpTextLink'))
+      if (k === '__modelAction__') cfg.push(actionRow('选择模型', () => panelAction({ kind: 'model' })))
+      else if (k === '__accessAction__') cfg.push(actionRow('切换权限', () => panelAction({ kind: 'access' })))
       else cfg.push(pairRow(k, v))
     }
-    sec('配置', cfg)
+    sec('配置', cfg, true)
     const run = (data.run || []).map(([k, v]) => pairRow(k, v))
+    const runExtra = []
     if (data.availableHistory) {
       const p = node('p', data.availableHistory, 'rpNote')
       p.id = 'rpAvailableHistory'
-      run.push(p)
+      runExtra.push(p)
     }
-    if (data.hasTurns) run.push(button('查看轨迹', () => panelAction({ kind: 'trace' }), 'rpTextLink'))
-    sec('运行情况', run)
+    if (data.hasTurns) run.push(actionRow('查看轨迹', () => panelAction({ kind: 'trace' })))
+    sec('运行情况', run, true)
+    if (runExtra.length) scroll.lastElementChild.append(...runExtra)
     if (data.failed?.length) {
       sec('最近的异常', data.failed.map(row =>
         button(row.preview, () => panelAction({ kind: 'locateTrace', key: row.key, seq: row.seq }), 'rpTextLink')))
