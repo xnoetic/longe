@@ -121,7 +121,7 @@ anchors:
   - negated_unit_after_comma_complete
   - negated_unit_after_comma_exempts
   assumptions:
-  - a tail unit is abstracted to negated / plain / bad; the model records the C# rule that a unit only counts as negated when the marker (or bare 不) is followed by an optional connector plus a qualifying ordinary item, so "无巧合性奇迹" and "无系统" are negated units while "无奈主角却能回到过去" and "无处不在的是人心" are not
+  - a tail unit is abstracted to negated / plain / bad; the model records the C# rule that a unit only counts as negated when the marker (or bare 不) is followed by an optional connector plus a qualifying ordinary item, so "无天降横财" and "无系统" are negated units while "无奈主角却能回到过去" and "无处不在的是人心" are not
   - the bare 不 blockers (不过/不但/不仅/不只/不光/不止/不断/不停/不再/不是/不能/不会/不可能) are C# details; the model only needs the resulting unit kind
   - comma-class connectors accept only negated units, which is why "无穿越，无系统" is complete and "无穿越，无处不在的是人心" is not
   normalizedSignatureHash: sha256:9eddb91664bfae7a0322e9a833b67fec81b643c3b09f5ac0b88c35e80d27bce5

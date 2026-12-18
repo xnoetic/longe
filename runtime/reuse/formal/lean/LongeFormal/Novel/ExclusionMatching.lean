@@ -17,7 +17,7 @@
     （E3）标记是“别/別”且空隙以「的」开头 ⇒ 这是“其他的”（“还有别的穿越”）。
   - `IsCleanImmediate`：紧接段只能是 `AllowedTails`，或“等/之类/等等 + 合格普通项”（“穿越等元素”）。
   - `IsNegationUnit`：尾巴单元是“否定标记/光杆「不」+ 可选连接词 + 合格普通项”——
-    “无巧合性奇迹”“无系统”“不作梦”是，“无奈主角却能回到过去”“无处不在的是人心”不是。
+    “无天降横财”“无系统”“不托梦”是，“无奈主角却能回到过去”“无处不在的是人心”不是。
   - `IsPlainItem`：普通项 ≤12 字、内部不含分句标点，先去掉 `ExemptNouns`
     （超能力/能力/超能/异能/智能/技能/潜能/本能/能量/社会/要素/天使）再查 `PlainItemForbidden`
     （含新增的 之外/以外/除外/除了/例外）。
@@ -192,7 +192,7 @@ theorem not_mentioned_not_violated (clauses : List (List Occurrence))
 
 - NV-009（收紧）：光有否定标记不够，“超能力不存在限制”“被禁止但主角偷偷使用”
   这类改写了语义的句子必须交作者决策——尾巴只能是紧接段（`AllowedTails`）。
-- NV-011 / NV-016：排除词后面跟着**另一个并列否定项**（“无超自然、无穿越、无巧合性奇迹”）不是改写语义。
+- NV-011 / NV-016：排除词后面跟着**另一个并列否定项**（“无神怪、无穿越、无天降横财”）不是改写语义。
 - NV-017：附着与尾巴都建成单元序列——否定单元、合格的普通并列项、不合格项；
   连接符分逗号类与列表类；光杆「不」只有紧贴才算否定。
 - NV-018（本轮）：真实输出里还有两类错判，**两个方向**都要修。
@@ -217,7 +217,7 @@ theorem not_mentioned_not_violated (clauses : List (List Occurrence))
 
 /-- 并列单元的种类（词表、长度上限与禁止词表抽象成这三个构造子）。 -/
 inductive Seg where
-  /-- 否定单元：否定标记/光杆「不」+ 可选连接词 + 合格普通项（F4：“无巧合性奇迹”“不作梦”）。 -/
+  /-- 否定单元：否定标记/光杆「不」+ 可选连接词 + 合格普通项（F4：“无天降横财”“不托梦”）。 -/
   | negated
   /-- 合格的普通并列项：≤12 字、不含分句标点、去掉名词后不含从句/肯定标记。 -/
   | plain
@@ -248,7 +248,7 @@ def unitOk : Link × Seg → Bool
 structure Tail where
   /-- 紧接排除词、未被连接符切开的那一段是否合法（`AllowedTails` 或“等 + 合格普通项”）。 -/
   immediateOk : Bool
-  /-- 后续每个并列单元及其前面的连接符（“、梦境预言”“或癌症奇迹”）。 -/
+  /-- 后续每个并列单元及其前面的连接符（“、鬼魂托梦”“或天降遗产”）。 -/
   units : List (Link × Seg)
   deriving DecidableEq, Repr
 
@@ -412,15 +412,15 @@ def clauseAfterHit : Hit :=
 def termUnitHit : Hit :=
   { markerHit with tail := { immediateOk := true, units := [(Link.list, Seg.plain)] } }
 
-/-- 形状 1 的尾巴：“无穿越、无巧合性奇迹”（紧接段为空 + 列表连接符 + 否定单元）。 -/
+/-- 形状 1 的尾巴：“无穿越、无天降横财”（紧接段为空 + 列表连接符 + 否定单元）。 -/
 def shape1Tail : Tail := { immediateOk := true, units := [(Link.list, Seg.negated)] }
 
-/-- 形状 3 的尾巴：“、梦境预言、神秘顾客或癌症奇迹”（三个普通并列项）。 -/
+/-- 形状 3 的尾巴：“、鬼魂托梦、离奇失踪或天降遗产”（三个普通并列项）。 -/
 def shape3Tail : Tail :=
   { immediateOk := true,
     units := [(Link.list, Seg.plain), (Link.list, Seg.plain), (Link.list, Seg.plain)] }
 
-/-- 形状 4/5 的尾巴：“、梦境或巧合认亲”“、灵异或黑恶势力夸张威胁”（两个普通并列项）。 -/
+/-- 形状 4/5 的尾巴：“、幻觉或失忆反转”“、鬼怪或反派过于离谱的追杀”（两个普通并列项）。 -/
 def shape45Tail : Tail :=
   { immediateOk := true, units := [(Link.list, Seg.plain), (Link.list, Seg.plain)] }
 
@@ -723,34 +723,34 @@ theorem list_units_complete (units : List (Link × Seg))
 /-- (j’) 具体的形状 3：三个列表连接符接的普通并列项。 -/
 theorem plain_items_after_list_complete : tailComplete shape3Tail = true := rfl
 
-/-! ### 五种真实句式（逐字取自 M58 真机输出） -/
+/-! ### 五种真实句式（形状取自 M58 真机输出；下面的句子是与 `NovelPlanningTests` 相同的手写合成样例，不是真机原文） -/
 
-/-- 形状 1 的反例：“当代普通城市，无超自然、无穿越、无巧合性奇迹。” -/
+/-- 形状 1 的反例：“近海小岛，无神怪、无穿越、无天降横财。” -/
 theorem legacy_rejects_shape1 : exemptsOriginMain { markerHit with tail := shape1Tail } = false := rfl
 
 /-- 形状 1 修复后：并列的另一个否定项不是改写语义。 -/
 theorem shape1_exempts : exempts { markerHit with tail := shape1Tail } = true := rfl
 
-/-- 形状 2 的反例：“全部现实，无任何超常元素；不出现奇迹、不作梦、不穿越。” -/
+/-- 形状 2 的反例：“只写眼前的日子，无任何离奇巧合；不托梦、不显灵、不穿越。” -/
 theorem legacy_rejects_shape2 : exemptsOriginMain { bareHit with tail := noTail } = false := rfl
 
 /-- 形状 2 修复后：光杆「不」紧贴排除词算否定。 -/
 theorem shape2_exempts : exempts { bareHit with tail := noTail } = true := rfl
 
-/-- 形状 3 的反例：“不出现超能力、梦境预言、神秘顾客或癌症奇迹。” -/
+/-- 形状 3 的反例：“不出现超能力、鬼魂托梦、离奇失踪或天降遗产。” -/
 theorem legacy_rejects_shape3 : exemptsOriginMain { markerHit with tail := shape3Tail } = false := rfl
 
 /-- 形状 3 修复后：列表连接符接的普通并列项不推翻否定。 -/
 theorem shape3_exempts : exempts { markerHit with tail := shape3Tail } = true := rfl
 
-/-- 形状 4 的反例：“不写超能力、梦境或巧合认亲。”（旧词表没有「不写」，尾巴也不允许普通项）。 -/
+/-- 形状 4 的反例：“不写超能力、幻觉或失忆反转。”（旧词表没有「不写」，尾巴也不允许普通项）。 -/
 theorem legacy_rejects_shape4 :
     exemptsOriginMain { unlistedMarkerHit with tail := shape45Tail } = false := rfl
 
 /-- 形状 4 修复后：词表补上「不写」+ 普通并列项。 -/
 theorem shape4_exempts : exempts { markerHit with tail := shape45Tail } = true := rfl
 
-/-- 形状 5 的反例：“不出现超能力、灵异或黑恶势力夸张威胁。” -/
+/-- 形状 5 的反例：“不出现超能力、鬼怪或反派过于离谱的追杀。” -/
 theorem legacy_rejects_shape5 : exemptsOriginMain { markerHit with tail := shape45Tail } = false := rfl
 
 /-- 形状 5 修复后。 -/

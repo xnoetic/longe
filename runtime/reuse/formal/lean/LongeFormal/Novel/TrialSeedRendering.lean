@@ -101,11 +101,11 @@ def texts : List Token → List String
 def WellFormed (l : ChapterText) : Prop :=
   nums l = [] ∨ ∃ n rest, l = Token.chapterNo n :: rest ∧ nums rest = []
 
-/-- 复现 #1125 的最小输入：模型没写章号的三条种子事件（真实试写这一轮的形态）。 -/
+/-- 复现 #1125 的最小输入：模型没写章号的三条种子事件（真实试写这一轮的形态；文字是手写的合成样例，不用那次试跑的原文）。 -/
 def unnumberedSeed : List ChapterText :=
-  [ [Token.text "回老城看到告示", Token.text "七张取件单与旧账"],
-    [Token.text "老太太赊账", Token.text "旧改件"],
-    [Token.text "跑零件市场", Token.text "找徒弟"] ]
+  [ [Token.text "登岛接班", Token.text "清点三本旧观测日志"],
+    [Token.text "台风前夜加测", Token.text "风向标卡住"],
+    [Token.text "上山检修天线", Token.text "等补给船"] ]
 
 -- 修复前反例（`#eval` 直读）：渲染结果里一个章号都没有——试写章规划只能把三条都当第 1 章。
 #eval renderLegacy unnumberedSeed
