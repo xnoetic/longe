@@ -318,7 +318,7 @@
 
 ### skills/F-1　收进自己的技能
 
-**提出**　D-78 立项。排在 M8 会议做出工作进程之后，还要 M4 的接线。代定的八项尚未逐条确认。
+**语义定稿**　D-78 随 #140 合入，代定的八项尚未逐条确认。旧仓的引擎和原测试正迁入复用区。应用本身排在 M8 会议做出工作进程之后，还要 M4 的接线。
 
 [场景](../semantics/skills/02-scenarios.md) · [规则](../semantics/skills/03-rules.md) · [进度原文](../semantics/skills/progress.md)
 
@@ -329,7 +329,7 @@
 
 ### skills/F-2　更新、退回和移出
 
-**提出**　同 F-1。
+**语义定稿**　同 F-1。
 
 [场景](../semantics/skills/02-scenarios.md) · [规则](../semantics/skills/03-rules.md) · [进度原文](../semantics/skills/progress.md)
 
@@ -340,7 +340,7 @@
 
 ### skills/F-3　同步给 Claude Code、Codex（第二期）
 
-**提出**　第二期，同 F-1。
+**语义定稿**　第二期，同 F-1。
 
 [场景](../semantics/skills/02-scenarios.md) · [规则](../semantics/skills/03-rules.md) · [进度原文](../semantics/skills/progress.md)
 
