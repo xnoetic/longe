@@ -2244,7 +2244,7 @@
       "reason": "替换旧仓 tests/Longe.Novel.Review.Tests/LiveM58Fixture.cs，改读 Fixtures/review-sample/ 下的合成样例（所有者 2026-12-17 裁定换掉真实试跑的样例）"
     },
     "tests/Longe.Skill.Library.Local.Tests/ExplicitRootTests.cs": {
-      "sha256": "204d7a36fd2996851c8a2eb13c5320733288861624fe07e57b021e7befed11a9",
+      "sha256": "53f2af7413928bae3700e9c298051874a2804020845ecb3765b6a89f23e62b3c",
       "reason": "新增：#122 与技能库 R-1 的反例。库目录、导出记录目录拒绝空白和相对路径，本机发现在主目录不是绝对路径时不留相对的根；换回旧仓原文件时其中 4 条失败，并在当前目录下建出目录"
     }
   },

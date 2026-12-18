@@ -28,13 +28,20 @@ public sealed class ExplicitRootTests : IDisposable
         Assert.False(Directory.Exists(Path.GetFullPath(relative)));
     }
 
-    [Theory]
-    [InlineData("   ")]
-    [InlineData("skill-exports")]
-    public void Exports_reject_a_blank_or_relative_directory(string directory)
+    [Fact]
+    public void Exports_reject_a_blank_directory()
     {
-        var library = new LocalSkillLibrary(Path.Combine(_root, "library"));
-        Assert.Throws<ArgumentException>(() => new LocalSkillExports(directory, library));
+        using var library = new LocalSkillLibrary(Path.Combine(_root, "library"));
+        Assert.Throws<ArgumentException>(() => new LocalSkillExports("   ", library));
+    }
+
+    [Fact]
+    public void Exports_reject_a_relative_directory_without_creating_it()
+    {
+        var relative = "skill-exports-" + Guid.NewGuid().ToString("N");
+        using var library = new LocalSkillLibrary(Path.Combine(_root, "library"));
+        Assert.Throws<ArgumentException>(() => new LocalSkillExports(relative, library));
+        Assert.False(Directory.Exists(Path.GetFullPath(relative)));
     }
 
     [Fact]
@@ -43,9 +50,11 @@ public sealed class ExplicitRootTests : IDisposable
         if (OperatingSystem.IsWindows()) return; // Windows 的用户主目录不取自 HOME。
         using var environment = new EnvironmentScope(nameof(ExplicitRootTests))
             .Set("HOME", "relative-home")
-            .Set("XDG_CONFIG_HOME", null);
+            .Set("XDG_CONFIG_HOME", "relative-xdg")
+            .Set("CODEX_HOME", "relative-codex")
+            .Set("CLAUDE_CONFIG_DIR", "relative-claude");
         var roots = LocalSkillDiscovery.DefaultRoots();
-        Assert.All(roots, root => Assert.True(Path.IsPathFullyQualified(root.Location), root.Location));
+        Assert.Empty(roots);
     }
 
     [Fact]

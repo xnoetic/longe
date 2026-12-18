@@ -89,7 +89,7 @@ M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 | 企业业务系统集成：`src/Longe.Hosting.Embedded` 及其中的客户适配、`extensions/longe-plugin-<客户>`、对应 Lean 模型 | 私有客户业务，本仓公开（D-21、红线） |
 | Bundles(.Core/.Web)、Boot、Profiles、Settings.Profile、Composition 的 profile 补丁、Web.ClientModules、ui-modes、example-mode、各 longe-bundle-* 的 profile patch | D-1 不沿用旧模式注册，新增应用不改宿主的模式枚举，不承诺任意代码热替换 |
 | Credentials.Local 的环境变量与 `.env` 取值层，Llm 设置里的 `apiKeyEnv`、`credentialId`、`credentialRecordKey` | R-8、D-30 |
-| Skill 的 SkillPlugin（模型可调的 `skill_get`）、LocalSkillProvider、SkillRegistry；Skill.Library.Integration 的插件与 `/skills` 命令，Skill.Library.Web 的 Web 插件，client-skill-library | R-13 由用户逐条选用，模型不自己调技能，不扫描项目目录；新架构没有这套插件系统（D-1、D-69）。[M3 来源清单](m3-reference.md)已判放弃，D-78 只把技能库的引擎改列「还要搬」 |
+| Skill 的 SkillPlugin（模型可调的 `skill_get`）、LocalSkillProvider、SkillRegistry；Skill.Library.Integration 的插件与 `/skills` 命令，Skill.Library.Web 的 Web 插件，client-skill-library | R-13 由用户逐条选用，模型不自己调技能，不扫描项目目录；新架构没有这套插件系统（D-1、D-69）。[M3 来源清单](m3-reference.md)已判放弃，D-78 另行迁入的技能库引擎已列在「已经搬入」 |
 | Evolution（能力词表除外）、Evolution.Local、Evolution.Tools、Evolution.Web | 执行者自写插件并装进宿主进程，违反「普通包不得取得程序集载入权」和「不承诺任意代码热替换」 |
 | Terminal.Tools | R-23：Agent 和签名页都用不了用户终端 |
 
