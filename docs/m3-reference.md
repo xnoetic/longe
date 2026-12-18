@@ -17,7 +17,7 @@ python3 -B build/review-m3.py --legacy ../longe-legacy --xp ../xnoetic-platform
 | --- | --- | --- | --- |
 | `ScopedSkillRuntimeCatalog.cs` | 按主体管理可见技能，校验技能代码与 SHA-256，撤销时推进代数并丢弃在途刷新 | 拆适配 | 沿用两条判定：技能标识只能是单段名称，摘要是小写十六进制 SHA-256。撤销代数改为目录修订绑定应用代次，旧修订提交时按已失效拒绝。按部门分版本和制品目录不需要。 |
 | `ScopedSkillRuntimeCatalogTests.cs` | 撤销与在途刷新竞争、可见性失败不泄露上一主体 | 沿用反例 | 改写成[技能目录测试](../tests/Longe.Agent.Tests/SkillTests.cs)里「旧目录修订提交被拒」「重新装配后旧修订失效」两例。 |
-| `SkillDocument.cs` | 用 YamlDotNet 解析 frontmatter | 替换 | 随附技能由本仓审查，只需 `name`、`description`、`metadata.version` 三项。新解析器遇到其他结构就拒绝，不引入 YAML 依赖，也不执行模板或脚本。 |
+| `SkillDocument.cs` | 用 YamlDotNet 解析 frontmatter | 替换 | 随附技能由本仓审查，只需 `name`、`description`、`metadata.version` 三项。新解析器遇到其他结构就拒绝，不引入 YAML 依赖，也不执行模板或脚本。技能库按 [D-78](../semantics/decisions.md) 在自己的工作进程里沿用旧解析器，已随引擎迁入[复用区](../runtime/reuse/README.md)，不进宿主。 |
 | `SkillModel.cs` | 错误码、调用策略（模型、用户、两者） | 沿用概念 | 只保留「仅用户调用」。错误统一走工作台已有的 `STALE`、`BAD_INPUT`。 |
 | `SkillHistory.cs` | 从会话日志读出成功加载的技能、修订和字节数 | 沿用思路 | R-14 把技能标识、版本、摘要和目录修订写进受理事件，不另存正文。重开只读这份记录。 |
 | `SkillPlugin.cs` | Cordis 插件，注册 `skill_get` 模型工具和目录事件 | 放弃 | 模型可见的技能工具会让模型自行触发技能，违反 R-13 的「普通对话不触发」。 |
