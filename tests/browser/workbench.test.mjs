@@ -701,6 +701,66 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
   assert.deepEqual([...errors,...outside],[])
 })
 
+// F-11, D-46, D-47, D-79. 六辔 Agent takes a plain-language task: the seven topics are refused without a
+// model call, the card is confirmed on the trusted page, probes stay read-only, and the delivery card's
+// basis and badge come from the program.
+test('S-66 S-72 S-76 / 六辔 Agent 白话办事：不入术、约定卡确认与交付卡',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  // The demo data of `./lg data seed liupei-agent`: bind the folder as the project, ask in plain words.
+  const seed=liupeiAgentSeed()
+  t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
+  const rules=join(seed.folder,seed.plain.rules),text=readFileSync(rules,'utf8')
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  await addFolder(page,seed.folder)
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  // The switch is saved to the session after the label changes; a snapshot in between may redraw both.
+  await desk.locator('#input[placeholder*="约定卡"]').waitFor()
+
+  // S-66, R-34 §1. A seven-topic question is refused before any model call.
+  const asked=model.bodies.length
+  await say(page,'这只股票要不要加仓？')
+  assert.match(await desk.locator('#record [data-kind=answer]').last().innerText(),/投资方面的事/)
+  assert.equal(model.bodies.length,asked)
+
+  // S-72. The card goes to the trusted page; it can be accepted or returned with advice, never just refused.
+  model.tools.steps=[['stage_liupei_snapshot',{factors:[{id:'gap',name:'最小间隔'}],
+    relations:[{id:'r1',from:'gap',to:'goal',effect:'hinders',claim:'最小间隔挡着十点零九分开下一场'}],
+    covenant:{goal:'说清十点零九分能不能开下一场',target:'docs/rooms.md',scope:['只读 docs'],
+      acceptance:['给出能或不能'],protect:['不改规则文件'],budget:4,readings:['r1']}}]]
+  await say(page,'动手：'+seed.plain.task,false)
+  await desk.locator('#confirm').filter({hasText:'核对约定卡'}).waitFor()
+  await page.locator('#projects .sessionRow').getByText('约定卡待确认').waitFor()
+  await desk.locator('#confirm').click()
+  await owner.getByText('说清十点零九分能不能开下一场',{exact:true}).waitFor()
+  // The key reading names both ends, as the kernel will use it.
+  await owner.getByText('「最小间隔」妨碍「说清十点零九分能不能开下一场」：最小间隔挡着十点零九分开下一场').waitFor()
+  await owner.getByText(/不批准任何写入/).waitFor()
+  assert.equal(await button(owner,'拒绝计划').count(),0)
+  await shot(page,'liupei-covenant')
+  await button(owner,'接受').click()
+  await owner.waitFor({state:'hidden'})
+
+  // S-76, R-43. The model wrote only the result; the basis, what is uncertain and the badge are the program's.
+  const card=desk.locator('#record [data-kind=answer]').last()
+  await card.filter({hasText:'仍待核实'}).waitFor()
+  const delivered=await card.innerText()
+  for(const part of ['结果','依据','还不确定','下一步','人定'])assert.ok(delivered.includes(part),part)
+  assert.match(await card.locator('.methodNote').innerText(),/六辔 Agent/)
+  await shot(page,'liupei-delivery')
+  // R-34 §2. Read probes only, whatever the access mode; nothing was written.
+  const offered=new Set(model.bodies.flatMap(b=>(b.tools||[]).map(x=>x.function?.name)))
+  assert.ok(offered.has('stage_liupei_snapshot'))
+  for(const name of ['run_command','write_file','edit_file','propose_document'])assert.ok(!offered.has(name),name)
+  assert.equal(readFileSync(rules,'utf8'),text)
+  assert.deepEqual([...errors,...outside],[])
+})
+
 // D-27. Launch from the actual Longe command, type without a model, and check that
 // the same UI never makes a hidden practice selection for an ordinary job.
 test('D-27 / preinstalled home, projects, drafts and opt-in training survive a port change',

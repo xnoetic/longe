@@ -100,7 +100,31 @@ function renderEvent(entry,replay=false){
     const accepted=events.find(x=>x.item.kind==='accepted'&&x.item.task===e.task)
     if(accepted?.item.executor==='liupei'){
       block.dataset.executor='liupei'
-      block.prepend(node('small','六辔 Agent','methodNote'))
+      const head=node('div',null,'row deliveryHead')
+      head.append(node('small','六辔 Agent','methodNote'))
+      const prose=block.querySelector('.prose')
+      if(prose){
+        const labels=new Set(['结果','依据','还不确定','下一步'])
+        for(const p of [...prose.querySelectorAll(':scope > p')]){
+          const nodes=[...p.childNodes].filter(n=>n.nodeType!==3||n.textContent.trim()!=='')
+          if(nodes[0]?.localName!=='strong'||!labels.has(nodes[0].textContent.trim()))continue
+          if(nodes.length===1){p.classList.add('deliveryLabel');continue}
+          if(nodes[1]?.localName==='br'){
+            const headP=node('p',null,'deliveryLabel')
+            headP.append(nodes[0])
+            nodes[1].remove()
+            p.before(headP)
+          }
+        }
+        const tail=prose.lastElementChild
+        const m=tail?.localName==='p'&&tail.textContent.trim().match(/^状态：(已发布|按要求停手|副本已核对|草稿|仍待核实)$/)
+        if(m){
+          tail.className='deliveryState'
+          tail.dataset.state=m[1]==='已发布'||m[1]==='副本已核对'?'verified':m[1]==='仍待核实'?'pending':'muted'
+          head.append(tail)
+        }
+      }
+      block.prepend(head)
     }
   }
   if(foldRetry(block,e))return

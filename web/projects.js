@@ -200,7 +200,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   }
   function labelOf(row){
     return row.broken?'损坏':row.archived?'已归档':row.readOnly?'只读':
-      row.pending?(row.pending==='plan'?'计划待审':row.pending==='question'?'等你回答':row.pending==='action'?'等你批准':'待批准'):row.busy?'执行中':
+      row.pending?(row.pending==='plan'?'计划待审':row.pending==='question'?'等你回答':row.pending==='action'?'等你批准':row.pending==='covenant'?'约定卡待确认':'待批准'):row.busy?'执行中':
       row.orphan?'中断':row.hasDraft?'草稿':ago(row.updated)
   }
   function shift(list,id,target,after) {

@@ -44,7 +44,11 @@ internal sealed record ProjectAction(string Tool,string Subject,string? Path=nul
     internal bool Create=>Tool!=ProjectTools.Run && Before==null;
 }
 // Text goes to the model. Brief is the only part the journal keeps. Detail stays in memory.
-internal sealed record ToolOutcome(string Text,string Brief,string? Detail=null,bool Failed=false);
+// R-34 §3, R-41 §2. Receipt is what a read showed the model, for 六辔 Agent's ledger only: the lines as
+// shown (without line-number prefixes), the digest of each whole file at read time, how many hits and
+// whether the read or search covered everything it was asked to. Never persisted.
+internal sealed record ToolOutcome(string Text,string Brief,string? Detail=null,bool Failed=false,ProbeReceipt? Receipt=null);
+internal sealed record ProbeReceipt(LiupeiProbeLine[] Lines,IReadOnlyDictionary<string,string> Digests,int Count,bool Complete);
 internal sealed class ToolRefusal(string text) : Exception(text);
 
 // Paths, limits and effects of the project tools. It knows nothing about conversations.
@@ -69,7 +73,9 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     internal AccessMode Mode=>(AccessMode)liveMode;
     internal void SetMode(AccessMode next)=>liveMode=(int)next;
     internal string Root=>root;
-    internal string[] Offered=>Mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
+    // R-34 §2 (D-46). 六辔 Agent gets the three read probes and only inside the project, in every access mode.
+    internal bool ProbesOnly { get; init; }
+    internal string[] Offered=>Mode==AccessMode.Plan || ProbesOnly ? Readers : [..Readers,..Writers];
 
     internal static (string Code,string Label) AccessMeta(AccessMode value)=>value switch
     {
@@ -193,14 +199,15 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         if (input=="~" || input.StartsWith("~/",StringComparison.Ordinal))
             input=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)+input[1..];
         var path=Real(Path.IsPathRooted(input) ? input : root+"/"+input);
-        if (current!=AccessMode.Full && !Inside(path,Real(root))) throw new ToolRefusal("这个路径在项目目录之外，当前访问模式不允许。");
+        if ((current!=AccessMode.Full || ProbesOnly) && !Inside(path,Real(root)))
+            throw new ToolRefusal(ProbesOnly ? "六辔 Agent 只读项目目录里的文件。" : "这个路径在项目目录之外，当前访问模式不允许。");
         if (Guarded(path)) throw new ToolRefusal("这是 Longe 保存会话和授权的目录，文件工具不能访问。");
         return path;
     }
 
     internal bool AllowsAction(AccessMode current,ProjectAction action)
     {
-        if (Evaluate(current,action.Tool)==ToolPolicy.Deny) return false;
+        if (ProbesOnly || Evaluate(current,action.Tool)==ToolPolicy.Deny) return false;
         if (action.Tool==Run) return true;
         try
         {
@@ -264,25 +271,39 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         var path=Resolve(args.Path);
         var data=Bytes(path);
         var text=Text(data) ?? throw new ToolRefusal("这不是 UTF-8 文本文件。");
-        lock (gate) seen[path]=Wire.Hash(data);
+        var digest=Wire.Hash(data);
+        lock (gate) seen[path]=digest;
         var lines=text.Split('\n');
         if (args.Offset>lines.Length) throw new ToolRefusal($"文件只有 {lines.Length} 行。");
         var body=new StringBuilder();
+        var shown=new List<LiupeiProbeLine>();
+        var name=Label(path);
+        var cut=false;
         int used=0,at=args.Offset-1;
         for (;at<Math.Min(lines.Length,args.Offset-1+args.Limit);at++)
         {
             var line=lines[at].TrimEnd('\r');
-            if (line.Length>MaxLine) line=line[..MaxLine]+"…（本行过长，已截断）";
+            if (line.Length>MaxLine) { line=line[..MaxLine]+"…（本行过长，已截断）";cut=true; }
             used+=Wire.Utf8.GetByteCount(line)+8;
             if (used>MaxRead) break;
             body.Append(CultureInfo.InvariantCulture,$"{at+1}\t{line}\n");
+            shown.Add(new(name,at+1,line));
         }
         if (at<lines.Length) body.Append($"（共 {lines.Length} 行，从第 {at+1} 行继续读）");
-        return new(body.ToString(),$"第 {args.Offset} 至 {at} 行，共 {lines.Length} 行");
+        return new(body.ToString(),$"第 {args.Offset} 至 {at} 行，共 {lines.Length} 行",
+            Receipt:new([..shown],new Dictionary<string,string>(StringComparer.Ordinal){[name]=digest},shown.Count,
+                !cut && args.Offset==1 && at>=lines.Length));
+    }
+
+    // R-36 §6 察今. What a project file looks like now; null when it is gone or unreadable.
+    internal string? DigestNow(string name)
+    {
+        try { return Wire.Hash(Bytes(Resolve(name))); }
+        catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException) { return null; }
     }
 
     // Never descend into a linked folder, so a walk stays below its start and always ends.
-    private IEnumerable<string> Walk(string start,CancellationToken token)
+    private IEnumerable<string> Walk(string start,CancellationToken token,Action? cut=null)
     {
         var folders=new Stack<string>([start]);
         int visited=0;
@@ -290,11 +311,11 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         {
             FileSystemInfo[] entries;
             try { entries=new DirectoryInfo(folder).GetFileSystemInfos(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { cut?.Invoke();continue; }
             foreach (var entry in entries.OrderByDescending(e=>e.Name,StringComparer.Ordinal))
             {
                 token.ThrowIfCancellationRequested();
-                if (++visited>MaxVisited) yield break;
+                if (++visited>MaxVisited) { cut?.Invoke();yield break; }
                 if (entry.LinkTarget!=null) continue;
                 if (entry is DirectoryInfo)
                 {
@@ -324,10 +345,12 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     {
         var start=Resolve(".");
         var match=Glob(args.Pattern);
-        var all=Walk(start,token).Select(p=>Path.GetRelativePath(start,p)).Where(match).Take(MaxHits+1).ToArray();
+        var cut=false;
+        var all=Walk(start,token,()=>cut=true).Select(p=>Path.GetRelativePath(start,p)).Where(match).Take(MaxHits+1).ToArray();
         var more=all.Length>MaxHits;
         return new(all.Length==0 ? "没有匹配的文件。" : string.Join('\n',all.Take(MaxHits))+(more ? "\n（结果过多，只列出前 "+MaxHits+" 个）" : ""),
-            (more ? "超过 " : "")+Math.Min(all.Length,MaxHits)+" 个文件");
+            (more ? "超过 " : "")+Math.Min(all.Length,MaxHits)+" 个文件",
+            Receipt:new([],new Dictionary<string,string>(StringComparer.Ordinal),Math.Min(all.Length,MaxHits),!more && !cut));
     }
 
     private ToolOutcome SearchText(SearchArgs args,CancellationToken token)
@@ -338,29 +361,39 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         catch (Exception e) when (e is ArgumentException or NotSupportedException) { throw new ToolRefusal("正则表达式无效或使用了不支持的写法。"); }
         var start=Resolve(args.Path ?? ".");
         var include=args.Include==null ? null : Glob(args.Include);
-        var files=File.Exists(start) ? [start] : Directory.Exists(start) ? Walk(start,token) : throw new ToolRefusal("路径不存在。");
+        var cut=false;
+        var files=File.Exists(start) ? [start] : Directory.Exists(start) ? Walk(start,token,()=>cut=true) : throw new ToolRefusal("路径不存在。");
         var body=new StringBuilder();
+        var lines=new List<LiupeiProbeLine>();
+        var digests=new Dictionary<string,string>(StringComparer.Ordinal);
         int hits=0,matched=0;
         foreach (var path in files)
         {
             token.ThrowIfCancellationRequested();
             var name=Label(path);
-            if (include?.Invoke(name)==false || new FileInfo(path).Length>MaxFile) continue;
+            if (include?.Invoke(name)==false) continue;
+            if (new FileInfo(path).Length>MaxFile) { cut=true;continue; }
+            byte[] data;
             string? text;
-            try { text=Text(Bytes(path)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ToolRefusal) { continue; }
+            try { data=Bytes(path);text=Text(data); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ToolRefusal) { cut=true;continue; }
             if (text==null) continue;
             var first=true;
             foreach (var (number,line) in text.Split('\n').Index())
             {
                 if (!regex.IsMatch(line)) continue;
-                if (first) { body.Append(name).Append('\n');first=false;matched++; }
+                if (first) { body.Append(name).Append('\n');first=false;matched++;digests[name]=Wire.Hash(data); }
                 var shown=line.Trim();
-                body.Append(CultureInfo.InvariantCulture,$"  {number+1}: {(shown.Length>400 ? shown[..400]+"…" : shown)}\n");
-                if (++hits==MaxHits || body.Length>MaxRead) return new(body+"（结果过多，已截断，请缩小范围）",$"至少 {hits} 处，{matched} 个文件");
+                var trimmed=shown.Length>400 ? shown[..400]+"…" : shown;
+                body.Append(CultureInfo.InvariantCulture,$"  {number+1}: {trimmed}\n");
+                lines.Add(new(name,number+1,trimmed));
+                if (++hits==MaxHits || body.Length>MaxRead)
+                    return new(body+"（结果过多，已截断，请缩小范围）",$"至少 {hits} 处，{matched} 个文件",
+                        Receipt:new([..lines],digests,hits,false));
             }
         }
-        return new(hits==0 ? "没有匹配的内容。" : body.ToString(),hits==0 ? "没有匹配" : $"{hits} 处，{matched} 个文件");
+        return new(hits==0 ? "没有匹配的内容。" : body.ToString(),hits==0 ? "没有匹配" : $"{hits} 处，{matched} 个文件",
+            Receipt:new([..lines],digests,hits,!cut));
     }
 
     // Compute the whole change first. Nothing is written here.
