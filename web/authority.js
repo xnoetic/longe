@@ -606,18 +606,42 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   // Accepting only lets 六辔 Agent go on preparing; it approves no write.
   function covenant(data,decide){
     const card=data.card
-    const rows=[info('做成什么',card.goal),info('动哪一份',card.target||'不改文件'),info('最多查几次',card.budget+' 次'),
-      node('p','接受只允许往下准备，不批准任何写入。','ownerNote')]
-    for(const [title,items] of [['只读范围',card.scope],['怎么算成',card.acceptance],['不碰什么',card.protect]]){
+    const lead=node('section',null,'covenantLead')
+    lead.append(info('做成什么',card.goal),info('动哪一份',card.target||'不改文件'),info('最多查几次',card.budget+' 次'))
+    const promise=node('div',null,'covenantPromise')
+    promise.append(icon('shield'),node('p','接受只允许往下准备，不批准任何写入。'))
+    const rows=[lead,promise]
+    const gridItems=[]
+    for(const [title,items] of [['只读范围',card.scope],['怎么算成',card.acceptance]]){
       if(!items?.length)continue
       const box=node('section')
-      box.append(node('h3',title),...items.map(text=>node('p',text)))
+      const list=node('ul',null,'covenantList')
+      for(const text of items){const li=node('li');li.append(node('p',text));list.append(li)}
+      box.append(node('h3',title),list)
+      gridItems.push(box)
+    }
+    if(gridItems.length){
+      const grid=node('div',null,'covenantGrid')
+      grid.append(...gridItems)
+      rows.push(grid)
+    }
+    if(card.protect?.length){
+      const box=node('section',null,'covenantProtect')
+      const list=node('ul',null,'covenantList')
+      for(const text of card.protect){const li=node('li');li.append(node('p',text));list.append(li)}
+      box.append(node('h3','不碰什么'),list)
       rows.push(box)
     }
     if(card.readings?.length){
-      const box=node('section')
-      box.append(node('h3','关键读法'),...card.readings.map(r=>node('p',r.text||r.claim)),
-        node('p','接受约定卡，就是确认这几条读法成立。','ownerNote'))
+      const box=node('section',null,'covenantReadings')
+      box.append(node('h3','关键读法'))
+      const stack=node('div',null,'covenantReadingList')
+      for(const r of card.readings){
+        const item=node('div',null,'covenantReading')
+        item.append(node('p',r.text||r.claim))
+        stack.append(item)
+      }
+      box.append(stack,node('p','接受约定卡，就是确认这几条读法成立。','ownerNote'))
       rows.push(box)
     }
     rows.push(node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。','ownerNote'))

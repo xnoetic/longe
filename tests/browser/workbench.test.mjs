@@ -229,7 +229,7 @@ async function loopbackModel(t){
     await button(view,'编辑连接').click()
     await button(sheet(page),'高级设置（JSON）').click()
     await sheet(page).getByLabel('高级设置').fill(JSON.stringify({kind:'openai-compatible',api:'openai-completions',
-      baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',recommended:true,contextWindow:131072,maxTokens:8192},...more]}))
+      baseURL,displayName:'回环',models:[{id:'echo',name:'回环模型',contextWindow:131072,maxTokens:8192},...more]}))
     await button(sheet(page),'保存').click()
     await view.getByRole('switch',{name:'在选择器里显示 回环模型'}).waitFor()
     if(await page.locator('#settingsBack').isVisible())await page.locator('#settingsBack').click()
@@ -2274,7 +2274,7 @@ test('S-54 S-55 S-56 S-57 / pictures and text files stay with the draft, reach a
   const {launch,down,errors,outside,temp}=await entry(t)
   const page=await launch(),model=await loopbackModel(t)
   await openApp(page)
-  await model.connect(page,[{id:'eyes',name:'看图模型',recommended:true,contextWindow:131072,maxTokens:8192,input:['text','image']}])
+  await model.connect(page,[{id:'eyes',name:'看图模型',contextWindow:131072,maxTokens:8192,input:['text','image']}])
   const desk=app(page)
   const rail=desk.locator('#fileRail'),cards=rail.locator('.file:not(.adding)'),notice=desk.locator('#message')
   const draw=(width,height,type)=>page.evaluate(([width,height,type])=>{
@@ -3721,7 +3721,7 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   await button(sheet(page),'高级设置（JSON）').click()
   await sheet(page).getByLabel('高级设置').fill(JSON.stringify({
     kind:'openai-compatible',api:'openai-completions',baseURL:baseUrl,displayName:'本地思考',
-    models:[{id:'think-1',name:'Think One',recommended:true,contextWindow:131072,maxTokens:16384,
+    models:[{id:'think-1',name:'Think One',contextWindow:131072,maxTokens:16384,
       reasoningEfforts:['off','low','high'],defaultReasoningEffort:'high'}]
   }))
   await button(sheet(page),'保存').click()

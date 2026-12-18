@@ -319,7 +319,6 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
             await update({action:'visibility',route:p.route,models:all})
         },{disabled:onOffer===active.length&&!extra.length}],
         ['全部隐藏',()=>offer(p,[]),{disabled:!onOffer}],
-        ['只留推荐的',()=>offer(p,active.filter(m=>m.recommended).map(m=>m.model)),{disabled:!active.some(m=>m.recommended)}],
         ['恢复默认显示',()=>update({action:'resetVisibility',route:p.route}),{disabled:!hasVisibilityOverrides}],
         ['全部启用',()=>update({action:'enableAll',route:p.route}),{disabled:!disableTotal}],
         null,['手动添加模型…',()=>addModel(p)]]))
@@ -353,7 +352,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         }
         if(own.length){
           const body=node('div',null,'mcModelGroup')
-          for(const m of own.sort((a,b)=>b.visible-a.visible||b.recommended-a.recommended))body.append(modelRow(p,m,hasReasoning))
+          for(const m of own.sort((a,b)=>b.visible-a.visible))body.append(modelRow(p,m,hasReasoning))
           list.append(body)
         }
         if(more.length){
@@ -409,8 +408,8 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
     function modelRow(p,m,hasReasoning){
       const line=node('div',null,'mcModel'+(m.disabled?' disabled':m.visible?'':' off')),name=node('span',null,'mcModelName'),head=node('span',null,'mcModelTitle')
       head.append(node('b',m.name))
-      if(m.recommended&&!m.disabled)head.append(node('span','推荐','mcTag'))
-      if(!m.disabled&&!m.defaultEnabled)head.append(node('span','默认隐藏','mcDefaultNote'))
+      if(m.disabled)head.append(node('span','已停用','mcTag warn'))
+      else if(!m.defaultEnabled)head.append(node('span','默认隐藏','mcDefaultNote'))
       name.append(head)
       if(m.name!==m.model){
         const sub=node('small',null,'mcModelSub')
@@ -981,14 +980,13 @@ export function choose({call,explain,register,session,anchor,focus}){
           list.append(b)
           continue
         }
-        for(const m of models.sort((a,b)=>b.recommended-a.recommended)){
+        for(const m of models){
           const el=node('div',null,'mpRow'),text=node('span',null,'mcRowText'),now=m.id===data.model
           el.id='modelOption-'+options.length
           el.setAttribute('role','option')
           el.setAttribute('aria-selected',String(now))
           el.dataset.model=m.id
           const title=node('span',m.modelName)
-          if(m.recommended&&!m.disabled&&!m.suspended)title.append(node('span','推荐','mcTag'))
           if(m.suspended)title.append(node('span','提供方已停用','mcTag warn'))
           else if(m.disabled)title.append(node('span','已停用','mcTag warn'))
           else if(m.hidden)title.append(node('span','已隐藏','mcTag'))

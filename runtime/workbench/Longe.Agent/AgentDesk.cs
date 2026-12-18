@@ -67,11 +67,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         packageHash,skills=SkillCatalog.Bundled.Select(s=>new {s.Id,s.Version,s.Digest,s.Outputs})
     }));
 
-    public AgentDesk(DeskBinding app,bool useBundledSkills=false)
-        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills) { }
-    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills)
+    // R-13, R-22. The Host grants these independently. ProjectFor still checks the live directory and model.
+    public AgentDesk(DeskBinding app,bool useBundledSkills=false,bool useWorkspaceTools=false)
+        : this(app,app.Services.Contains("models@1") ? new ProviderHub(app) : null,useBundledSkills,useWorkspaceTools) { }
+    private AgentDesk(DeskBinding app,ProviderHub? hub,bool useBundledSkills,bool useWorkspaceTools)
         : this(app,[new PracticeModel(),new PracticeModel(true)],catalog:useBundledSkills ? SkillCatalog.Bundled : [],
-            directory:hub,workspaceTools:useBundledSkills,usageService:hub != null ? new UsageService(app,hub) : null) { }
+            directory:hub,workspaceTools:useWorkspaceTools,usageService:hub != null ? new UsageService(app,hub) : null) { }
     internal AgentDesk(DeskBinding app,IEnumerable<IModel> models,TimeProvider? clock=null,
         IConnectionSettings? connections=null,Journal? journal=null,DocumentService? effects=null,
         IEnumerable<SkillProfile>? catalog=null,ProviderHub? directory=null,bool workspaceTools=true,

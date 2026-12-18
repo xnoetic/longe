@@ -71,7 +71,7 @@ async function loopbackModel(t) {
       await button(sheet(page), '高级设置（JSON）').click()
       await sheet(page).getByLabel('高级设置').fill(JSON.stringify({
         kind: 'openai-compatible', api: 'openai-completions', baseURL, displayName: '回环',
-        models: [{ id: 'echo', name: '回环模型', recommended: true, contextWindow: 131072, maxTokens: 8192 }]
+        models: [{ id: 'echo', name: '回环模型', contextWindow: 131072, maxTokens: 8192 }]
       }))
       await button(sheet(page), '保存').click()
       await view.getByRole('switch', { name: '在选择器里显示 回环模型' }).waitFor()
@@ -439,6 +439,13 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   await page.locator('#first').waitFor()
   const mainWin = await windowInfo(page)
 
+  // R-22, M4-22 (A-49). The debug build starts with developer mode off and lg cannot open it.
+  // The owner opens it in 应用管理, through its one trusted confirmation, before lg signs.
+  await page.getByRole('switch', { name: '开发者模式', exact: true }).click()
+  await button(page.locator('#modal'), '打开开发者模式').click()
+  await page.locator('#modal').waitFor({ state: 'hidden' })
+  await page.locator('#developerBadge').waitFor()
+
   // Install two signed apps: 随记 (notes) and 待办 (tasks).
   const [notesPkg, tasksPkg] = run('./lg', 'data', 'seed', '--write').files
   for (const [index, pkg] of [notesPkg, tasksPkg].entries()) {
@@ -476,6 +483,9 @@ test('S-10 / detached app revokes on disable, uninstall and reinstall while peer
   const notesPopWin = await windowInfo(notesPop)
   assert.notEqual(notesPopWin.windowId, mainWin.windowId)
   assert.equal(await popFrame.locator('textarea').inputValue(), '主窗初稿')
+  // S-19 (D-64 eighth point). The separate window's top bar says, in words, that developer mode is on.
+  await notesPop.locator('#detachedDeveloper').filter({ hasText: '开发者模式' }).waitFor()
+  await shot(notesPop, 'detached-developer')
 
   // Save from the detached window, then verify the shell never persisted user text into browser storage.
   const secretDraft = '独立窗口保存的正文'

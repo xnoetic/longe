@@ -527,4 +527,23 @@ public sealed class ModelGroupTests
             .First(p=>p.GetProperty("route").GetString()=="one");
         Assert.True(provider.GetProperty("models")[0].GetProperty("visible").GetBoolean());
     }
+
+    [Fact]
+    public async Task LegacyRecommendedFieldIsAcceptedWithoutEmittingRecommendations()
+    {
+        await using var endpoint=new Endpoint("ok");
+        await using var t=await Desk(endpoint,endpoint);
+        t.Call("provider",new {action="save",route="legacy",profile=new {kind="openai-compatible",baseURL=endpoint.Base+"v1",
+            models=new object[]{new {id="m1",recommended=true},new {id="m2"}}}},true);
+        var provider=t.Call("providers",new {},true).GetProperty("providers").EnumerateArray()
+            .First(p=>p.GetProperty("route").GetString()=="legacy");
+        var catalogModels=provider.GetProperty("models").EnumerateArray().ToArray();
+        Assert.Equal(["m1","m2"],catalogModels.Select(m=>m.GetProperty("model").GetString()!).ToArray());
+        Assert.All(catalogModels,m=>Assert.False(m.TryGetProperty("recommended",out _)));
+        var handoff=t.Call("handoff",new {session=t.Id},true);
+        var legacyModels=handoff.GetProperty("models").EnumerateArray()
+            .Where(m=>m.GetProperty("provider").GetString()=="legacy").ToArray();
+        Assert.Equal(2,legacyModels.Length);
+        Assert.All(legacyModels,m=>Assert.False(m.TryGetProperty("recommended",out _)));
+    }
 }

@@ -18,7 +18,8 @@
   - `#1125` 修复前（`origin/main` 6fc80a122，即 #1119 落地后）的规则：种子做了姓名替换，
     但硬约束仍是 `$"故事承诺：{baseConcept.StoryPromise}"`——**逐字沿用 base 候选的故事承诺**，
     里面写着 base 主角的姓名。于是硬约束写一个主角、种子与人物小传写另一个主角，
-    各章取舍不一致（真实试写第 1、3、4 章按硬约束写成林默，第 2 章按小传写成周启）。
+    各章取舍不一致（真实试写第 1、3、4 章按硬约束写成 base 主角，第 2 章按小传写成
+    被采用的主角）。
 
 ## 建模
 种子章纲与核心承诺都抽象成 `Segment` 序列：`lit` 是普通文本（章节事件/承诺措辞），
@@ -32,8 +33,8 @@
 文本里出现了它；混搭一律写待决项；非混搭逐字不变）。
 
 `shouldRenamePromise` 对位 C# 的 `seedUsesName ∧ corePromise.Contains(baseName)`：姓名提取是
-启发式的（`修表师，43 岁……` 会被提取成「修表师」），所以硬约束不能无条件跟着替换，
-否则会把「修表师陈默……」改成「林致远陈默……」。同名、提取失败、判据不成立时承诺原样保留。
+启发式的（`观测员，刚上岛……` 会被提取成「观测员」），所以硬约束不能无条件跟着替换，
+否则会把「观测员许汐……」改成「姚舟许汐……」。同名、提取失败、判据不成立时承诺原样保留。
 
 `decideLegacy` 对应 #1119 的修复前；`decideBeforeCorePromise` 对应 #1125 的修复前
 （种子已替换、核心承诺原样），它给 #1125 的反例，`decideFixed` 是两条修复的合并结果。
@@ -104,7 +105,7 @@ def decideBeforeCorePromise (mixed : Bool) (base adopted : Option String)
     { seed := seed, promise := promise, clauses := [.directionGate] }
 
 /-- 核心承诺的替换判据：base 候选自己的章纲确实把这个片段当姓名用过
-（否则它可能只是“修表师”这类职业词，改硬约束反而把契约改坏），且承诺文本里出现了这个名字。
+（否则它可能只是“观测员”这类职业词，改硬约束反而把契约改坏），且承诺文本里出现了这个名字。
 对位 C# 的 `seedUsesName ∧ corePromise.Contains(baseName)`。 -/
 def shouldRenamePromise (baseName : String) (seed promise : List Segment) : Bool :=
   decide (Segment.name baseName ∈ seed) && decide (Segment.name baseName ∈ promise)
@@ -135,84 +136,85 @@ def lits : List Segment → List String
   | .lit text :: rest => text :: lits rest
   | .name _ :: rest => lits rest
 
-/-- 复现 #1119 的最小种子：第一章写 base 候选的主角“陈默”。 -/
+/-- 复现 #1119 的最小种子：第一章写 base 候选的主角“许汐”。
+    本条与下面四个反例的句子和人名都是手写的合成文字，不用那次试跑的原文（#144）。 -/
 def counterexampleSeed : List Segment :=
-  [.lit "第一章：", .name "陈默", .lit "在商场摊位上接到父亲递来的上海牌旧表。"]
+  [.lit "第一章：", .name "许汐", .lit "登上补给船，去岛上的气象站接班。"]
 
-/-- 复现 #1125 的最小种子：候选 1（《游丝》）的主角“林默”。 -/
+/-- 复现 #1125 的最小种子：候选 1（《雾号》）的主角“沈汀”。 -/
 def counterexampleSeed1125 : List Segment :=
-  [.lit "第一章：", .name "林默", .lit "回老城看到告示与七张取件单。"]
+  [.lit "第一章：", .name "沈汀", .lit "夜里独自守站，发现风向标卡住了。"]
 
-/-- 复现 #1125 的最小核心承诺：硬约束里也写着 base 候选的主角“林默”。 -/
+/-- 复现 #1125 的最小核心承诺：硬约束里也写着 base 候选的主角“沈汀”。 -/
 def counterexamplePromise : List Segment :=
-  [.lit "故事承诺：省城修表师", .name "林默", .lit "回老城接手父亲的修表摊。"]
+  [.lit "故事承诺：台风季里，", .name "沈汀", .lit "要一个人守住岛上的气象站。"]
 
-/-- 复现“职业词被当姓名”的最小种子：base 候选的章纲用的是真名“陈默”，不是职业词。 -/
+/-- 复现“职业词被当姓名”的最小种子：base 候选的章纲用的是真名“许汐”，不是职业词。 -/
 def roleWordSeed : List Segment :=
-  [.lit "第一章：", .name "陈默", .lit "在商场摊位上接到父亲递来的上海牌旧表。"]
+  [.lit "第一章：", .name "许汐", .lit "登上补给船，去岛上的气象站接班。"]
 
-/-- 复现“职业词被当姓名”的最小核心承诺：文本里写的是“修表师”（C# 会把它提取成姓名）。 -/
+/-- 复现“职业词被当姓名”的最小核心承诺：文本里写的是“观测员”（C# 会把它提取成姓名）。 -/
 def roleWordPromise : List Segment :=
-  [.lit "故事承诺：修表师借七只旧表的拆洗，逐日靠近父亲沉默的晚年。"]
+  [.lit "故事承诺：观测员守完这个台风季，才能坐补给船回家。"]
 
 -- 修复前反例（`#eval` 直读）：混搭选向后种子仍只认 base 主角，且契约没有待决项。
 #eval (decideLegacy true counterexampleSeed counterexamplePromise).seed
 #eval (decideLegacy true counterexampleSeed counterexamplePromise).clauses
 
--- #1125 修复前反例：种子已替换成“周启”，核心承诺仍写 base 主角“林默”。
-#eval (decideBeforeCorePromise true (some "林默") (some "周启")
+-- #1125 修复前反例：种子已替换成“唐澈”，核心承诺仍写 base 主角“沈汀”。
+#eval (decideBeforeCorePromise true (some "沈汀") (some "唐澈")
   counterexampleSeed1125 counterexamplePromise).seed
-#eval (decideBeforeCorePromise true (some "林默") (some "周启")
+#eval (decideBeforeCorePromise true (some "沈汀") (some "唐澈")
   counterexampleSeed1125 counterexamplePromise).promise
 
--- #1125 修复后：种子与核心承诺两处都是被采用的主角“周启”。
-#eval (decideFixed true (some "林默") (some "周启")
+-- #1125 修复后：种子与核心承诺两处都是被采用的主角“唐澈”。
+#eval (decideFixed true (some "沈汀") (some "唐澈")
   counterexampleSeed1125 counterexamplePromise).promise
 
-/-- 修复前反例的形式化陈述：混搭选向（采用“林致远”）下，种子里只有 base 主角“陈默”，
-“林致远”不出现，契约也不含待决项——这正是真实试写里章纲自报 `directionImpact=major` 的来源。 -/
+/-- 修复前反例的形式化陈述：混搭选向（采用“姚舟”）下，种子里只有 base 主角“许汐”，
+“姚舟”不出现，契约也不含待决项——这正是真实试写里章纲自报 `directionImpact=major` 的来源。 -/
 theorem legacy_mixed_seed_knows_only_base_name :
-    Segment.name "陈默" ∈ (decideLegacy true counterexampleSeed counterexamplePromise).seed ∧
-    Segment.name "林致远" ∉ (decideLegacy true counterexampleSeed counterexamplePromise).seed ∧
+    Segment.name "许汐" ∈ (decideLegacy true counterexampleSeed counterexamplePromise).seed ∧
+    Segment.name "姚舟" ∉ (decideLegacy true counterexampleSeed counterexamplePromise).seed ∧
     ClauseKind.pendingDecision ∉
       (decideLegacy true counterexampleSeed counterexamplePromise).clauses := by
   decide
 
-/-- #1125 修复前反例的形式化陈述（按 `origin/main` 6fc80a122 的真实规则）：混搭采用“周启”后，
-种子已不再写 base 主角，但硬约束的核心承诺仍写“林默”、不写“周启”——
-同一份契约里两个主角名字并存，正是第 1、3、4 章写林默、第 2 章写周启的来源。 -/
+/-- #1125 修复前反例的形式化陈述（按 `origin/main` 6fc80a122 的真实规则）：混搭采用“唐澈”后，
+种子已不再写 base 主角，但硬约束的核心承诺仍写“沈汀”、不写“唐澈”——
+同一份契约里两个主角名字并存，正是真实试写里第 1、3、4 章写 base 主角、第 2 章写被采用主角的来源。 -/
 theorem before_core_promise_keeps_base_name :
-    Segment.name "林默" ∈
-      (decideBeforeCorePromise true (some "林默") (some "周启")
+    Segment.name "沈汀" ∈
+      (decideBeforeCorePromise true (some "沈汀") (some "唐澈")
         counterexampleSeed1125 counterexamplePromise).promise ∧
-    Segment.name "周启" ∉
-      (decideBeforeCorePromise true (some "林默") (some "周启")
+    Segment.name "唐澈" ∉
+      (decideBeforeCorePromise true (some "沈汀") (some "唐澈")
         counterexampleSeed1125 counterexamplePromise).promise ∧
-    Segment.name "林默" ∉
-      (decideBeforeCorePromise true (some "林默") (some "周启")
+    Segment.name "沈汀" ∉
+      (decideBeforeCorePromise true (some "沈汀") (some "唐澈")
         counterexampleSeed1125 counterexamplePromise).seed := by
   decide
 
 /-- 修复后同一条选向：种子不再残留 base 姓名，被采用姓名出现，契约含待决项。 -/
 theorem fixed_mixed_seed_follows_adopted_protagonist :
-    Segment.name "陈默" ∉
-      (decideFixed true (some "陈默") (some "林致远") counterexampleSeed counterexamplePromise).seed ∧
-    Segment.name "林致远" ∈
-      (decideFixed true (some "陈默") (some "林致远") counterexampleSeed counterexamplePromise).seed ∧
+    Segment.name "许汐" ∉
+      (decideFixed true (some "许汐") (some "姚舟") counterexampleSeed counterexamplePromise).seed ∧
+    Segment.name "姚舟" ∈
+      (decideFixed true (some "许汐") (some "姚舟") counterexampleSeed counterexamplePromise).seed ∧
     ClauseKind.pendingDecision ∈
-      (decideFixed true (some "陈默") (some "林致远") counterexampleSeed counterexamplePromise).clauses := by
+      (decideFixed true (some "许汐") (some "姚舟") counterexampleSeed counterexamplePromise).clauses := by
   decide
 
 /-- #1125 修复后同一条选向：硬约束的核心承诺也不再写 base 主角，改写成被采用主角。 -/
 theorem fixed_mixed_core_promise_follows_adopted_protagonist :
-    Segment.name "林默" ∉
-      (decideFixed true (some "林默") (some "周启")
+    Segment.name "沈汀" ∉
+      (decideFixed true (some "沈汀") (some "唐澈")
         counterexampleSeed1125 counterexamplePromise).promise ∧
-    Segment.name "周启" ∈
-      (decideFixed true (some "林默") (some "周启")
+    Segment.name "唐澈" ∈
+      (decideFixed true (some "沈汀") (some "唐澈")
         counterexampleSeed1125 counterexamplePromise).promise ∧
-    Segment.name "周启" ∈
-      (decideFixed true (some "林默") (some "周启")
+    Segment.name "唐澈" ∈
+      (decideFixed true (some "沈汀") (some "唐澈")
         counterexampleSeed1125 counterexamplePromise).seed := by
   decide
 
@@ -405,7 +407,7 @@ theorem fixed_mixed_core_promise_maps_base_to_adopted (baseName adoptedName : St
 /-- #1125 回归定理（具体反例）：职业词被当姓名、base 候选的章纲并没有把它当姓名用时，
 判据不成立，硬约束的核心承诺逐字保留（不会被替换成“被采用主角名 + 原职业词”那种坏文本）。 -/
 theorem fixed_role_word_extraction_keeps_promise :
-    (decideFixed true (some "修表师") (some "周启") roleWordSeed roleWordPromise).promise
+    (decideFixed true (some "观测员") (some "唐澈") roleWordSeed roleWordPromise).promise
       = roleWordPromise := by
   decide
 

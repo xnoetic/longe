@@ -668,6 +668,10 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
   flex-wrap:wrap;
 }
 .spAppActions button.secondary { min-height:36px;padding-inline:12px;font-size:var(--text-sm) }
+/* M4, T-32, T-37. Marks sit beside the name; the developer-mode strip mirrors the main 应用管理. */
+.spAppName { display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0 }
+.spDevStrip { display:flex;align-items:center;justify-content:space-between;gap:12px }
+.spDevStrip button.secondary { min-height:36px;padding-inline:14px;font-size:var(--text-sm) }
 .spAppActions button.icon { width:36px;min-height:36px;height:36px }
 
 /* About & Runtime */

@@ -199,14 +199,16 @@ def lenientParseArray : Payload → Option (List String)
 
 /-! ## 反例：修复前的规则拒绝两种真实输出形状 -/
 
-/-- 真实输出（32768 上限）：`firstThreeChapters` 是 `{chapter,title,summary}` 对象数组。 -/
+/-- 真实输出（32768 上限）的形状：`firstThreeChapters` 是 `{chapter,title,summary}` 对象数组。
+    标题与摘要是手写的合成文字，不用那次试跑的原文（#124）。 -/
 def chapterValues : List Value :=
-  [ .obj [("chapter", .num "1"), ("title", .str "三十七只"), ("summary", .str "陈默回到小城")],
-    .obj [("chapter", .num "2"), ("title", .str "还没走准"), ("summary", .str "一位老太太来取亡夫的表")],
-    .obj [("chapter", .num "3"), ("title", .str "看铺子的人"), ("summary", .str "中介带人来看铺面")] ]
+  [ .obj [("chapter", .num "1"), ("title", .str "台风前夜"), ("summary", .str "观测员在台风前夜检查风速计")],
+    .obj [("chapter", .num "2"), ("title", .str "迟到的补给船"), ("summary", .str "补给船晚了两天才靠岸")],
+    .obj [("chapter", .num "3"), ("title", .str "旧日志"), ("summary", .str "站长翻出十年前的观测日志")] ]
 
-/-- 真实输出（8192 上限）：`minimalWorldRules` 等列表字段给成了**一个字符串**。 -/
-def singleStringRules : String := "现实世界，无超能力。阿尔茨海默症病程有真实节奏。"
+/-- 真实输出（8192 上限）的形状：`minimalWorldRules` 等列表字段给成了**一个字符串**。
+    文字是手写的合成句子，不用那次试跑的原文（#124）。 -/
+def singleStringRules : String := "海岛气象站，没有超自然现象。台风过境按真实节奏推进。"
 
 /-- 反例 1（修复前）：对象数组的三章被判“不可解析”，真实开书就此 422。 -/
 theorem legacy_list_rejects_object_array_chapters :

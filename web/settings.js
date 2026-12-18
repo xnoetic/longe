@@ -50,6 +50,7 @@ const SEARCH_CATALOG = [
   { id: 'terminal-model-assist', tab: 'terminal', title: '模型智能补全', section: '行内自动补全', keywords: '终端 模型 补全 ai 建议' },
   { id: 'tab-shortcuts', tab: 'shortcuts', title: '键盘快捷键速查', section: '快捷键', keywords: '快捷键 键盘 按键 组合键 shortcut keymap' },
   { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 随附 app package' },
+  { id: 'developer-mode', tab: 'apps', title: '开发者模式', section: '应用管理', keywords: '开发者 开发者模式 打包 本机开发者 试验接口 developer pack' },
   { id: 'help-cover', tab: 'help', helpTopic: 'cover', title: '帮助与教程简介', section: '帮助与教程', keywords: '帮助 教程 文档 说明书 指南 help tutorial manual' },
   { id: 'help-start', tab: 'help', helpTopic: 'start', title: '第一次使用 Longe', section: '帮助与教程', keywords: '入门 新手 安装 签名包 添加应用 start' },
   { id: 'help-agent', tab: 'help', helpTopic: 'agent', title: '使用 Longe Agent 工作台', section: '帮助与教程', keywords: '工作台 agent 权限 上下文 附件 技能' },
@@ -239,6 +240,12 @@ export function createSettingsPage(ctx) {
   const heading = node('h1', '设置')
   heading.id = 'settingsHeading'
   heading.tabIndex = -1
+  // S-19, D-81. The full-screen page covers the 横栏, so it carries the developer-mode words itself,
+  // beside its own title, at every width and in every category, and with the 横栏 shows and hides.
+  const developerBadge = node('span', '开发者模式', 'modeBadge')
+  developerBadge.id = 'settingsDeveloper'
+  const syncDeveloperBadge = () => { developerBadge.hidden = !ctx.developerState().enabled }
+  syncDeveloperBadge()
 
   const mobileNavBtn = node('button', null, 'spMobileNavBtn')
   mobileNavBtn.type = 'button'
@@ -262,7 +269,7 @@ export function createSettingsPage(ctx) {
     searchWidget.item.focus({ preventScroll: true })
   }
 
-  sidebarHead.append(backBtn, heading, mobileNavBtn, mobileSearchBtn)
+  sidebarHead.append(backBtn, heading, developerBadge, mobileNavBtn, mobileSearchBtn)
 
   const sidebarBody = node('div', null, 'spSidebarBody')
 
@@ -1122,6 +1129,12 @@ export function createSettingsPage(ctx) {
     const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用，与顶栏「应用管理」实时同步。', headerActions)
 
     const blocks = [head]
+    // S-19, S-23 (R-22, R-24). The mode's mark in words and 「打包」 beside it, as in the main 应用管理.
+    if (ctx.developerState().enabled) {
+      const strip = node('div', null, 'spDevStrip')
+      strip.append(node('span', '开发者模式', 'modeBadge'), actionBtn('打包', () => ctx.packFolder(), 'secondary'))
+      blocks.push(strip)
+    }
 
     if (!apps.length) {
       const empty = node('div', null, 'spEmptyState')
@@ -1136,7 +1149,7 @@ export function createSettingsPage(ctx) {
         node('p', '选择本机 .longe 签名包，核对发布者与权限后即可安装运行。'),
         acts
       )
-      blocks.push(empty)
+      blocks.push(empty, developerSection())
       contentEl.replaceChildren(...blocks)
       return
     }
@@ -1185,7 +1198,10 @@ export function createSettingsPage(ctx) {
         const caption = st.state === 'removed'
           ? (!st.data.readable ? '无法读取已保存的内容' : st.data.saved ? '已保存的内容仍在本机' : '尚无内容')
           : [st.publisher, st.version].filter(Boolean).join(' · ')
-        meta.append(node('b', app.name), node('small', caption))
+        // T-32, T-37. The same marks beside the name as on the main list.
+        const name = node('div', null, 'spAppName')
+        name.append(node('b', app.name), ...ctx.appMarks(app))
+        meta.append(name, node('small', caption))
 
         const waiting = ctx.isWaiting(app)
         const active = ctx.isActiveEntry(app)
@@ -1204,6 +1220,9 @@ export function createSettingsPage(ctx) {
           actions.append(actionBtn('打开', () => { close(); ctx.openApp(app) }, 'secondary'))
         } else if (ctx.offeredAction(app, 'enable')) {
           actions.append(actionBtn('启用', () => ctx.confirmAppAction(app, ctx.offeredAction(app, 'enable')), 'secondary'))
+        } else if (ctx.refusedAction(app, 'enable')) {
+          // R-13, R-17. Refused before any confirmation: the button says why instead.
+          actions.append(actionBtn('启用', () => ctx.explainAppOffer(app, ctx.refusedAction(app, 'enable')), 'secondary'))
         } else if (st.state === 'removed') {
           actions.append(actionBtn('重装', () => ctx.choosePackage(app.key), 'secondary'))
         } else {
@@ -1223,9 +1242,24 @@ export function createSettingsPage(ctx) {
       listBlock = card(...rows)
       listBlock.dataset.settingId = 'tab-apps'
     }
-    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }))
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), developerSection())
 
     contentEl.replaceChildren(...blocks)
+  }
+
+  // S-19, R-22. The owner's switch for developer mode. It opens the same trusted dialogs as the
+  // main 应用管理; the switch itself never flips until the Host has switched.
+  function developerSection() {
+    const mode = ctx.developerState()
+    const toggle = node('button', null, 'uiSwitch')
+    toggle.type = 'button'
+    toggle.setAttribute('role', 'switch')
+    toggle.setAttribute('aria-checked', String(mode.enabled))
+    toggle.setAttribute('aria-label', '开发者模式')
+    toggle.append(node('span'))
+    toggle.disabled = ctx.isBusy()
+    toggle.onclick = () => ctx.toggleDeveloper()
+    return section('', card(row({ id: 'developer-mode', title: '开发者模式', hint: ctx.developerHint(), control: toggle })))
   }
 
   function helpPracticeBridge() {
@@ -1525,6 +1559,7 @@ export function createSettingsPage(ctx) {
     },
     sync({ reason = '' } = {}) {
       updateNavBadges()
+      syncDeveloperBadge()
       if (!isOpen) return
       if (activeTab === 'providers') {
         const bridge = ctx.getModelsBridge()

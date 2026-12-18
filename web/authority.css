@@ -188,3 +188,33 @@
 .apFoot button:hover {background:var(--soft)}
 .apFoot button svg {width:15px;height:15px;color:var(--amber);flex:none}
 .apProblem {color:var(--red);background:var(--rose);border-radius:var(--r,8px);padding:8px 10px;font-size:var(--text-sm);margin:0}
+
+/* R-41 §1. Covenant confirmation card: goal summary, read-only guarantee, scope & fence hierarchy. */
+.ownerBody .covenantLead {padding:10px 16px;gap:2px}
+.ownerBody .covenantLead .ownerItem {padding:6px 0;border-bottom:1px dashed color-mix(in srgb,var(--line) 85%,transparent)}
+.ownerBody .covenantLead .ownerItem:last-child {border-bottom:0}
+.ownerBody .covenantLead .ownerItem:first-child strong {font-weight:var(--weight-semibold);line-height:var(--leading-ui)}
+.covenantPromise {
+  display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:var(--r);
+  border:1px solid color-mix(in srgb,var(--green) 24%,var(--line));
+  background:color-mix(in srgb,var(--sage) 56%,var(--paper));
+}
+.covenantPromise>svg {width:16px;height:16px;color:var(--green);flex:none}
+.ownerBody .covenantPromise p {font-size:var(--text-sm);font-weight:var(--weight-medium);line-height:var(--leading-ui);color:var(--ink)}
+.covenantGrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px}
+.covenantGrid>section {min-width:0}
+.covenantList {margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
+.covenantList li::marker {color:var(--muted)}
+.covenantList p {margin:0;font-size:var(--text-sm);line-height:var(--leading-ui)}
+.ownerBody .covenantProtect {
+  border-radius:4px var(--radius) var(--radius) 4px;
+  border-left:3px solid var(--amber);
+  background:color-mix(in srgb,var(--caution) 36%,var(--paper));
+}
+.ownerBody .covenantReadings {border-radius:4px var(--radius) var(--radius) 4px;border-left:3px solid var(--focus)}
+.covenantReadingList {display:flex;flex-direction:column;gap:6px}
+.covenantReading {padding:8px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--card,var(--paper))}
+.ownerBody .covenantReading p {font-size:var(--text-sm);line-height:var(--leading-reading)}
+#layout.dark ~ dialog.ownerSheet .covenantPromise {background:color-mix(in srgb,var(--sage) 68%,var(--paper))}
+#layout.dark ~ dialog.ownerSheet .covenantProtect {background:color-mix(in srgb,var(--caution) 48%,var(--paper))}
+#layout.dark ~ dialog.ownerSheet .covenantReading {background:color-mix(in srgb,var(--card) 78%,var(--paper))}

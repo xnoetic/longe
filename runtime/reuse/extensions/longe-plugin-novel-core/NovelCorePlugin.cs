@@ -5,8 +5,8 @@ namespace LongePlugins.NovelCore;
 
 /// <summary>
 /// novel-core 插件：提供 <see cref="INovelStore"/> 与 <see cref="IStoryArchiveService"/> 的
-/// 本地持久化实现（<see cref="LocalNovelStore"/>）。根目录由宿主经 <see cref="NovelCoreOptions.Root"/> 显式传入，
-/// 未配置时拒绝启动。
+/// 本地持久化实现（<see cref="LocalNovelStore"/>）。根目录由宿主经 <see cref="NovelCoreOptions.Root"/> 显式传入绝对路径，
+/// 未配置、只有空白或是相对路径时拒绝启动。
 /// </summary>
 public sealed class NovelCorePlugin : Plugin, IConfigurablePlugin
 {
@@ -65,21 +65,22 @@ public sealed class NovelCorePlugin : Plugin, IConfigurablePlugin
 
     private static string ResolveRoot(Context context, string? configured)
     {
-        if (!string.IsNullOrEmpty(configured))
-        {
-            return Path.GetFullPath(Environment.ExpandEnvironmentVariables(configured));
-        }
-
         // 复用批次：不读旧 Boot 的 ProfileContext/BootPaths，也不回退到 LONGE_HOME 或 ~/.longe。
         // 旧注释已指出只读进程 env 会把作品写进用户全局目录、破坏隔离；接入新宿主前一律由宿主显式传入根目录。
-        throw new InvalidOperationException(
-            "novel-core requires an explicit root directory (NovelCoreOptions.Root) from the host.");
+        // #122：只收绝对路径，环境变量不展开；空白和相对路径会跟着进程的当前工作目录走，一律拒绝。
+        if (string.IsNullOrWhiteSpace(configured) || !Path.IsPathFullyQualified(configured))
+        {
+            throw new InvalidOperationException(
+                "novel-core requires an explicit absolute root directory (NovelCoreOptions.Root) from the host.");
+        }
+
+        return Path.GetFullPath(configured);
     }
 }
 
 /// <summary>novel-core 插件配置。</summary>
 public sealed class NovelCoreOptions
 {
-    /// <summary>作品根目录；必须由宿主显式配置，没有缺省。</summary>
+    /// <summary>作品根目录；必须由宿主显式配置为绝对路径，没有缺省。空白或相对路径拒绝启动。</summary>
     public string? Root { get; init; }
 }

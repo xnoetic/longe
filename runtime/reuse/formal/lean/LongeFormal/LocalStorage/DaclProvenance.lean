@@ -20,7 +20,7 @@
 - 真实探针与测试：
   - 真实失败：`tests/Longe.Web.Client.Tests/WebClientRosterPluginHostSettingsTests.cs`
     `TranscriptView_legacy_describes_verbatim_and_unknown_writes_normalize_to_unset`
-  - 最小实机探针：`/Users/eanzhao/Code/longe-artifacts/m59/development/takeover-367b3d6a4/acl-probe/{Program.cs,probe.log}`
+  - 最小实机探针：旧仓评审时在开发机上跑的 `Program.cs` 与 `probe.log`，没有入库
   - 关联 issue: #1032, #1026
   - 跨平台确定性谓词测试：`tests/Longe.LocalStorage.Tests/WindowsDaclProvenanceTests.cs`
     `Probe_case_reproducing_windows_replace_file_duplicate_aces_is_accepted`

@@ -5,6 +5,9 @@ import Formal.ViewsVectors
 import Formal.HarnessProtocolVectors
 import Formal.LiupeiVectors
 import Formal.LiupeiReinsVectors
+import Formal.AdmissionVectors
+import Formal.DependenciesVectors
+import Formal.DeveloperModeVectors
 
 /-!
 向量生成入口：`lake exe vectors [输出目录]`，不给目录时写到 `vectors/`。
@@ -12,7 +15,8 @@ import Formal.LiupeiReinsVectors
 -/
 
 def manifest : List Formal.VectorFile :=
-  [ Formal.Host.vectorFile, Formal.Workbench.vectorFile, Formal.Harness.vectorFile, Formal.Views.vectorFile, Formal.HarnessProtocol.vectorFile, Formal.Liupei.vectorFile, Formal.LiupeiReins.vectorFile ]
+  [ Formal.Host.vectorFile, Formal.Workbench.vectorFile, Formal.Harness.vectorFile, Formal.Views.vectorFile, Formal.HarnessProtocol.vectorFile, Formal.Liupei.vectorFile,
+    Formal.LiupeiReins.vectorFile, Formal.Admission.vectorFile, Formal.Dependencies.vectorFile, Formal.DeveloperMode.vectorFile ]
 
 def main (args : List String) : IO Unit :=
   Formal.writeVectorFiles (System.FilePath.mk (args.head?.getD "vectors")) manifest
