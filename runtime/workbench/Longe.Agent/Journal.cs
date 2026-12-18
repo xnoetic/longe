@@ -7,7 +7,7 @@ namespace Longe.Agent;
 // Format 1, one private directory per installation identity. No paths, credentials or provider
 // envelopes in the public export. A single writer owns the partition, including recovery.
 internal sealed class Journal(string root, string identity, TimeProvider clock,
-    IReadOnlyList<string>? owners=null) : IDisposable
+    IReadOnlyList<string>? owners=null,IStorageGate? storage=null) : IDisposable
 {
     private const int MaxBytes=32*1024*1024, MaxEntry=512*1024;
     private sealed record Envelope(int Version, string Owner, string Session, string Previous, Entry Event);
@@ -194,6 +194,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         var frame=Wire.Utf8.GetBytes(Wire.Text(new Frame(hash,payload))+"\n");
         if (frame.Length>MaxEntry) throw new DeskError("LIMIT");
         var first=session.Seq==0;
+        var written=false;
         try
         {
             if (!first && Read(session.Id).Head!=session.Head) throw new DeskError("STALE");
@@ -209,9 +210,23 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
                         throw new DeskError("STALE");
                 }
                 if (output.Length+frame.Length>MaxBytes) throw new DeskError("LIMIT");
-                output.Position=output.Length;
-                output.Write(frame);
-                output.Flush(true);
+                var before=output.Length;
+                output.Position=before;
+                try
+                {
+                    Fault?.Invoke("writing:"+item.Kind);
+                    output.Write(frame);
+                    output.Flush(true);
+                }
+                catch (IOException)
+                {
+                    // Host R-27. Only this writer knows that the frame was never committed. Take the partial
+                    // tail back, so one full disk does not leave the conversation read only for good.
+                    try { output.SetLength(before); output.Flush(true); }
+                    catch (IOException) { }
+                    throw;
+                }
+                written=true;
                 var file=OwnerOnlyPath.CaptureFile(output,false);
                 cache[session.Id]=(session,output.Length,file,OwnerOnlyPath.CaptureContentVersion(output));
             }
@@ -223,12 +238,26 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
             Fault?.Invoke("projected:"+item.Kind);
             return entry;
         }
-        catch
+        catch (Exception error)
         {
+            storage?.Report(error,"sessions");
+            if (written) error.Data[Committed]=true;
             session.Broken=true;
             cache.Remove(session.Id);
+            // A conversation whose first record never landed does not exist. An empty file would read as damage.
+            if (first && !written) Discard(path);
             throw;
         }
+    }
+
+    private const string Committed="longe.journal.committed";
+    // The frame is durable but a later step failed. The caller must look the result up.
+    internal static bool Landed(Exception error)=>error.Data.Contains(Committed);
+
+    private static void Discard(string path)
+    {
+        try { if (new FileInfo(path) is {Exists:true,Length:0}) File.Delete(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     internal void Recover(Conversation session)

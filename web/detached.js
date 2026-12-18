@@ -1,6 +1,7 @@
 // M3 #48, Host S-10, Workbench R-15. Standalone OS window controller for detached views.
 // Explicit phase machine: attaching -> active -> (closed | revoked). First terminal reason wins.
 // Never persists user drafts, message text, paths or credentials in browser storage.
+import { brief, userActed } from './storage.js'
 const el = id => document.getElementById(id)
 const kindLabels = {
   application: '应用',
@@ -75,7 +76,7 @@ function currentHelpState() {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, present, dismissAuthority, changes, getDark, setDark
+  viewId, api, getToken, message, failure, applicationDocument, present, dismissAuthority, changes, storage, getDark, setDark
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -384,7 +385,12 @@ export async function startDetachedWindow({
     })
   }
   window.addEventListener('focus', onFocus)
+  // S-27. This window has no settings page, so it offers the check alone.
+  storage.subscribe(next => {
+    if (port && phase === 'active' && view?.objectKind === 'session') port.postMessage({ storage: brief(next, false) })
+  })
   changes.onmessage = event => {
+    if (event.data?.type === 'storage') { storage.accept(event.data.snapshot); return }
     if (event.data === 'developer') return readDeveloper()
     if (phase !== 'active') return
     if (event.data === 'sessions') {
@@ -474,6 +480,12 @@ export async function startDetachedWindow({
       if (!Number.isSafeInteger(data?.id)) return
       const reply = result => { if (phase === 'active' && port) port.postMessage({ id: data.id, ...result }) }
       const operation = data.operation
+      if (operation === 'storage') {
+        if (view.objectKind !== 'session' || data.text !== 'recheck' || !userActed()) return reply({ error: 'DENIED' })
+        try { reply({ value: brief(await storage.recheck(), false) }) }
+        catch (error) { reply({ error: error.code || 'OFFLINE' }) }
+        return
+      }
       if (operation === 'service' || operation === 'authority') {
         if (!payload.capabilities.includes('sessions@1')) return reply({ error: 'DENIED' })
         const op = data.text, input = data.revision
@@ -546,6 +558,7 @@ export async function startDetachedWindow({
     if (view.objectKind === 'session') {
       port.postMessage({ preferences: { chrome: 0, theme: getDark() ? 'dark' : 'light', showTutorial: !!prefs.showTutorial,
         sendShortcut: prefs.sendShortcut === 'mod-enter' ? 'mod-enter' : 'enter', chatWidth: prefs.chatWidth === 'wide' ? 'wide' : 'standard' } })
+      if (storage.current) port.postMessage({ storage: brief(storage.current, false) })
       port.postMessage({ selection: { action: 'open', session: view.objectId } })
     }
   }

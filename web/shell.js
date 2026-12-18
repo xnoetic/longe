@@ -11,6 +11,7 @@ import { summarizeUsage } from './usage.js'
 import { createSettingsPage } from './settings.js'
 import { startDetachedWindow } from './detached.js'
 import { backdropClose, commandMenu } from './controls.js'
+import { LEVELS, RESUMED, brief, createStorage, explain, userActed } from './storage.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -104,6 +105,8 @@ async function api(path, body, raw = false) {
         info: value.detail })
     // App calls, preference reads and receipts do not all pass through report().
     if (error.code === 'UNAUTHORIZED') stopped(error)
+    // S-27. The refusal came first. Show the cause everywhere without waiting for the next reading.
+    if (error.code === 'STORAGE_PAUSED') storage.refresh()
     throw error
   }
   return value
@@ -725,7 +728,7 @@ function renderDeveloper() {
   const on = developer.enabled
   el('developerBadge').hidden = el('devStrip').hidden = !on
   el('developerSwitch').setAttribute('aria-checked',String(on))
-  el('developerSwitch').disabled = el('pack').disabled = busy
+  el('developerSwitch').disabled = el('pack').disabled = busy || storage.paused
   el('developerHint').textContent = developerHint()
 }
 // D-64 second point. Cancel, Esc and a click on the backdrop all leave it closed.
@@ -850,6 +853,42 @@ async function savePreferences(patch) {
   return next
 }
 
+// S-26, S-27. Settings, the library and the workbench all show this one snapshot.
+const storage = createStorage({
+  read: () => api('storage'), check: () => api('storage/recheck', {}),
+  relay: message => changes.postMessage(message), ended: () => connection.ended || !token
+})
+async function recheckStorage() {
+  const button = el('storageCheck')
+  if (button.ariaDisabled === 'true') return
+  // Disabling it for real would drop the keyboard focus.
+  button.ariaDisabled = 'true'
+  button.textContent = '正在检查…'
+  try { await storage.recheck() }
+  finally { button.ariaDisabled = null; button.textContent = '重新检查' }
+}
+function renderStorage() {
+  const s = storage.current
+  const shown = !!s && ['severe','paused'].includes(s.status) && !active && !connection.ended
+  const focused = !shown && el('storageNotice').contains(document.activeElement)
+  el('storageNotice').hidden = !shown
+  if (focused) el('openSettings').focus({ preventScroll:true })
+  if (!shown) return
+  el('storageNotice').dataset.status = s.status
+  const text = LEVELS[s.status].label + '：' + explain(s) +
+    (s.admissionPaused && current === 'library' ? '现在不能安装、更新、启用、停用、卸载或恢复应用，导出照常。' : '')
+  if (el('storageText').textContent !== text) el('storageText').textContent = text
+}
+const openStorage = trigger => settingsPage.open('about',{ trigger, focusSetting:'storage' })
+storage.subscribe((next,{resumed,changed}) => {
+  homePage()?.port?.postMessage({storage:brief(next)})
+  renderStorage()
+  settingsPage.sync({reason:'storage',resumed})
+  if (resumed && !active && !settingsPage.openState) notice(RESUMED)
+  // The actions on offer come from the Host, so ask it again once they may have changed.
+  if (changed && snapshot) refresh().catch(report)
+})
+
 // D-67. Full-screen Cindy-inspired Settings page in the trusted Host document.
 const settingsPage=createSettingsPage({
   isEnded:()=>connection.ended,
@@ -905,6 +944,8 @@ const settingsPage=createSettingsPage({
   },
   onUsageSummary:snap=>paintUsageBadges(summarizeUsage(snap)),
   getTerminalBridge:()=>terminals,
+  getStorage:()=>storage.current,
+  recheckStorage:()=>storage.recheck(),
   hasPendingApps:()=>!!snapshot && outstanding().size>0,
   glyph,
   isWaiting:waiting,
@@ -998,6 +1039,7 @@ function draw() {
     for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
+    renderStorage()
     renderPages()
     return
   }
@@ -1016,6 +1058,7 @@ function draw() {
   // The companion may stay open alongside management.
   el('library').hidden = !isList
   renderConnection()
+  renderStorage()
   el('desk').hidden = !!active
   renderPages()
   el('warning').hidden = !snapshot.diagnostic
@@ -1023,7 +1066,7 @@ function draw() {
   const empty = !apps.length && !snapshot.diagnostic && !snapshot.previousContent
   el('add').hidden = !isList || empty || snapshot.view === 'diagnostics'
   el('addActions').hidden = el('add').hidden
-  el('firstBundled').disabled = el('bundled').disabled = busy
+  el('firstBundled').disabled = el('bundled').disabled = busy || storage.paused
   const prepared=snapshot.home?.action==='prepare'
   const installed=apps.find(a=>a.key===snapshot.home?.key)?.installation.state
   for(const control of [el('firstBundled'),el('bundled')]){
@@ -1032,7 +1075,7 @@ function draw() {
   }
   el('empty').querySelector('h2').textContent=prepared?'Agent 工作台随 Longe 提供':'还没有安装应用'
   el('empty').querySelector('p').textContent=prepared?'可以直接打开工作台，也可以添加本机签名包。':'选择本机签名包，核对发布者和权限。'
-  el('first').disabled = el('add').disabled = busy
+  el('first').disabled = el('add').disabled = busy || storage.paused
   renderDeveloper()
   el('empty').hidden = !empty
   el('previous').hidden = !snapshot.previousContent
@@ -1084,7 +1127,10 @@ function renderList() {
     else if (offered(app,'enable')) primary = button('启用',() => confirmAction(app,offered(app,'enable')),'secondary')
     // R-13, R-17. Enabling is refused before any confirmation; the button says why instead.
     else if (refused(app,'enable')) primary = button('启用',() => explainOffer(app,refused(app,'enable')),'secondary')
-    else if (state.state === 'removed') primary = button('重装',() => choose(app.key),'secondary')
+    else if (state.state === 'removed') {
+      primary = button('重装',() => choose(app.key),'secondary')
+      primary.disabled = storage.paused
+    }
     else primary = button('查看',() => detail(app),'secondary')
     const menu = button(null,() => detail(app),'icon')
     menu.append(icon('more'))
@@ -1399,6 +1445,7 @@ const outOfRange = (code,info) => code === 'DEPENDENCY_UNMET' && Array.isArray(i
 let expectedKey
 function choose(key) {
   if (busy || (key && outstanding().has(key))) return
+  if (storage.paused) return report(failure('STORAGE_PAUSED'))
   expectedKey = key
   el('file').value = ''
   el('file').click()
@@ -1605,7 +1652,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
           const port = event.ports[0]
           port.onmessage = ({data}) => {
             if (data.stopped === true) return stop()
-            if (data.selection || data.preferences) return deliver(data)
+            if (data.selection || data.preferences || data.storage) return deliver(data)
             const item = pending.get(data.id)
             if (!item) return
             pending.delete(data.id)
@@ -1662,6 +1709,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
         rail:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ rail:name }) }) },
         panel:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panel:name }) }) },
+        // S-27. Asks the Host window to check again or to show the details. It can change nothing else.
+        storage:action=>call('storage',action),
         focus:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ focus:true }) }) },
         panelSummary:summary=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panelSummary:summary }) }) },
         ready:()=>{
@@ -2176,6 +2225,18 @@ async function openApp(app,side=false,startNew=false) {
       const reply = result => { if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result }) }
       if (target.expired) return
       const operation = data.operation
+      if (operation==='storage') {
+        if (target !== homePage()) return reply({error:'DENIED'})
+        if (data.text==='recheck') {
+          if (!userActed()) return reply({error:'DENIED'})
+          try { reply({value:brief(await storage.recheck())}) }
+          catch (e) { reply({error:e.code || 'OFFLINE'}) }
+        } else {
+          if (data.text==='details') openStorage(el('openSettings'))
+          reply({value:null})
+        }
+        return
+      }
       if (operation==='service' || operation==='authority') {
         // Input events do not cross a frame boundary. Settle the rail when
         // the workbench starts work; initial reads and polling are not edits.
@@ -2200,6 +2261,7 @@ async function openApp(app,side=false,startNew=false) {
     else {
       syncChrome()
       if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences})
+      if (target===homePage() && storage.current) target.port.postMessage({storage:brief(storage.current)})
       if (target.pendingSelection) {
         const pendingSelection = target.pendingSelection
         delete target.pendingSelection
@@ -2280,10 +2342,11 @@ async function start() {
     sessionStorage.setItem(credential,token)
   } else token = sessionStorage.getItem(credential)
   if (!token) throw failure('UNAUTHORIZED')
+  storage.refresh()
   if (viewId) {
     await startDetachedWindow({
       viewId, api, getToken: () => token, message, failure, applicationDocument,
-      present, dismissAuthority, changes,
+      present, dismissAuthority, changes, storage,
       getDark: () => dark,
       setDark(next) {
         dark = !!next
@@ -2370,6 +2433,8 @@ el('barBrand').onclick = el('manage').onclick = () => {
   navigate('library')
   refresh().catch(report)
 }
+el('storageCheck').onclick = () => recheckStorage().catch(report)
+el('storageDetails').onclick = e => openStorage(e.currentTarget)
 el('runtime').onclick = () => openRuntimeDialog(el('runtime'))
 el('runtimeDismiss').onclick = () => closeRuntimeDialog(true)
 el('reload').onclick = () => connection.refresh().catch(report)
@@ -2434,6 +2499,7 @@ async function reattachView(view) {
 changes.onmessage = event => {
   if (connection.ended) return
   if (event.data?.type === 'reattach') { reattachView(event.data.view).catch(report); return }
+  if (event.data?.type === 'storage') { storage.accept(event.data.snapshot);return }
   if (event.data==='preferences') { readPreferences();return }
   if (event.data==='developer') { readDeveloper().catch(report);return }
   if (event.data==='rail') { readRail();return }

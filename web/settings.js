@@ -6,6 +6,7 @@ import { closePopup, node, picker, searchBox, switcher } from './controls.js'
 import { handleEmbeddedEscape, isEmbeddedHelpOpen, mountEmbeddedHelp, syncHelpPractice, unmountEmbeddedHelp } from './help.js'
 import { mountCentre } from './models.js'
 import { openUsage } from './usage.js'
+import { LEVELS, RESUMED, cause, checkedAt, explain, size } from './storage.js'
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 const MOD = mac ? '⌘' : 'Ctrl'
@@ -56,6 +57,7 @@ const SEARCH_CATALOG = [
   { id: 'help-agent', tab: 'help', helpTopic: 'agent', title: '使用 Longe Agent 工作台', section: '帮助与教程', keywords: '工作台 agent 权限 上下文 附件 技能' },
   { id: 'help-lesson', tab: 'help', helpTopic: 'lesson', title: '会议室练习与工作台实操', section: '帮助与教程', keywords: '教程 练习 会议室 语义设计 实操 间隔 lesson practice tutorial' },
   { id: 'about-host', tab: 'about', title: '关于 Longe Host', section: '关于', keywords: '版本 修订 关于 宿主 version about' },
+  { id: 'storage', tab: 'about', title: '存储健康', section: '存储健康', keywords: '磁盘 硬盘 空间 存储 已满 写满 暂停 重新检查 disk storage' },
   { id: 'about-runtime', tab: 'about', title: '运行状态与宿主服务', section: '运行状态', keywords: '运行状态 宿主 服务 插件 实例 刷新 健康 health runtime' }
 ]
 
@@ -1129,10 +1131,21 @@ export function createSettingsPage(ctx) {
     const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用，与顶栏「应用管理」实时同步。', headerActions)
 
     const blocks = [head]
+    const s = ctx.getStorage()
+    if (s?.admissionPaused) {
+      const note = node('div', null, 'spStorageNote')
+      note.setAttribute('role', 'status')
+      note.append(svgUse('alert'), node('p', explain(s) + '现在不能安装、更新、启用、停用、卸载或恢复应用，导出照常。'),
+        actionBtn('查看详情', () => open('about', { focusSetting: 'storage' }), 'secondary'))
+      blocks.push(note)
+      for (const b of headerActions.slice(1)) b.disabled = true
+    }
     // S-19, S-23 (R-22, R-24). The mode's mark in words and 「打包」 beside it, as in the main 应用管理.
     if (ctx.developerState().enabled) {
       const strip = node('div', null, 'spDevStrip')
-      strip.append(node('span', '开发者模式', 'modeBadge'), actionBtn('打包', () => ctx.packFolder(), 'secondary'))
+      const packBtn = actionBtn('打包', () => ctx.packFolder(), 'secondary')
+      if (s?.admissionPaused) packBtn.disabled = true
+      strip.append(node('span', '开发者模式', 'modeBadge'), packBtn)
       blocks.push(strip)
     }
 
@@ -1149,6 +1162,7 @@ export function createSettingsPage(ctx) {
         node('p', '选择本机 .longe 签名包，核对发布者与权限后即可安装运行。'),
         acts
       )
+      if (s?.admissionPaused) for (const b of acts.children) b.disabled = true
       blocks.push(empty, developerSection())
       contentEl.replaceChildren(...blocks)
       return
@@ -1224,7 +1238,9 @@ export function createSettingsPage(ctx) {
           // R-13, R-17. Refused before any confirmation: the button says why instead.
           actions.append(actionBtn('启用', () => ctx.explainAppOffer(app, ctx.refusedAction(app, 'enable')), 'secondary'))
         } else if (st.state === 'removed') {
-          actions.append(actionBtn('重装', () => ctx.choosePackage(app.key), 'secondary'))
+          const again = actionBtn('重装', () => ctx.choosePackage(app.key), 'secondary')
+          again.disabled = !!ctx.getStorage()?.admissionPaused
+          actions.append(again)
         } else {
           actions.append(actionBtn('查看', () => ctx.showAppDetail(app), 'secondary'))
         }
@@ -1257,7 +1273,7 @@ export function createSettingsPage(ctx) {
     toggle.setAttribute('aria-checked', String(mode.enabled))
     toggle.setAttribute('aria-label', '开发者模式')
     toggle.append(node('span'))
-    toggle.disabled = ctx.isBusy()
+    toggle.disabled = ctx.isBusy() || !!ctx.getStorage()?.admissionPaused
     toggle.onclick = () => ctx.toggleDeveloper()
     return section('', card(row({ id: 'developer-mode', title: '开发者模式', hint: ctx.developerHint(), control: toggle })))
   }
@@ -1285,6 +1301,66 @@ export function createSettingsPage(ctx) {
       focusContent: !!focusHelp,
       practice: helpPracticeBridge()
     })
+  }
+
+  // S-26, S-27. The same snapshot as the workbench and the library. Opening the page reads nothing new,
+  // so the time shown is the time of the Host's own reading.
+  let storageChecking = false, storageMessage = ''
+  function storageSection() {
+    const s = ctx.getStorage()
+    const check = actionBtn(storageChecking ? '正在检查…' : '重新检查', () => {
+      if (storageChecking) return
+      storageChecking = true
+      storageMessage = ''
+      paintStorage()
+      ctx.recheckStorage().then(
+        next => {
+          storageMessage = next.admissionPaused ? '检查没有通过，仍保持暂停。' + cause(next) + '。' :
+            next.status === 'unknown' ? '仍无法确认。' + cause(next) + '。' :
+            storageMessage || '检查完成，' + LEVELS[next.status].label + '。'
+        },
+        () => { storageMessage = '暂时连不上 Longe，没有检查。' }
+      ).finally(() => { storageChecking = false; paintStorage() })
+    }, 'secondary', 'refresh', 'settingsStorageCheck')
+    // A disabled button drops the keyboard focus, so a running check only says that it is busy.
+    check.disabled = ctx.isUnavailable()
+    if (storageChecking) check.setAttribute('aria-disabled', 'true')
+
+    const rows = []
+    if (!s) rows.push(row({ title: '正在读取存储状态…' }))
+    else {
+      const level = LEVELS[s.status]
+      const pill = node('span', null, 'spPill spStorageState ' + level.tone)
+      pill.append(svgUse(level.icon), node('span', level.label))
+      const why = cause(s)
+      rows.push(
+        row({ id: 'storage-state', title: '状态', hint: explain(s), control: pill }),
+        row({ title: '可用空间', kv: true, control: node('span', Number.isFinite(s.freeBytes) && Number.isFinite(s.totalBytes)
+          ? `${size(s.freeBytes)}，共 ${size(s.totalBytes)}` : '未知', 'spInfoValue') }),
+        row({ title: '最近检查', kv: true, control: node('span', checkedAt(s), 'spInfoValue') }),
+        row({ title: '新工作', kv: true, control: node('span', s.admissionPaused ? '已暂停'
+          : s.automaticPaused ? '可以发送，自动重试已停' : '照常进行', 'spInfoValue') })
+      )
+      if (why) rows.push(row({ title: '原因', kv: true, control: node('span', why, 'spInfoValue') }))
+    }
+    const status = node('p', storageMessage, 'spSectionDesc spStorageMessage')
+    status.setAttribute('role', 'status')
+    const sec = section('存储健康', [card(...rows), status], { action: check })
+    sec.dataset.settingId = 'storage'
+    return sec
+  }
+  function paintStorage() {
+    if (!isOpen || activeTab !== 'about') return
+    const old = contentEl.querySelector('[data-setting-id="storage"]')
+    if (!old) return
+    const focused = old.contains(document.activeElement)
+    const next = storageSection()
+    // Keep the live region itself, or a screen reader never hears the result.
+    const said = old.querySelector('.spStorageMessage'), say = next.querySelector('.spStorageMessage').textContent
+    next.querySelector('.spStorageMessage').replaceWith(said)
+    old.replaceChildren(...next.childNodes)
+    if (said.textContent !== say) said.textContent = say
+    if (focused) old.querySelector('#settingsStorageCheck').focus({ preventScroll: true })
   }
 
   function renderAbout() {
@@ -1375,7 +1451,8 @@ export function createSettingsPage(ctx) {
     const blocks = [
       pageHeader('运行状态与关于', '查看 Longe Host 版本信息、实时运行作用域与宿主服务。', [refreshBtn]),
       section('关于 Longe', aboutCard),
-      section('运行概览', card(...runtimeRows))
+      section('运行概览', card(...runtimeRows)),
+      storageSection()
     ]
 
     if (r?.services?.length) {
@@ -1430,7 +1507,7 @@ export function createSettingsPage(ctx) {
 
   // ---- Open / Close & Global Keyboard --------------------------------------------------------
 
-  function open(tab = 'general', { trigger = null, focusProvider = null, modelsSession = null, helpTopic = null, helpGap = null, focusHelp = false } = {}) {
+  function open(tab = 'general', { trigger = null, focusProvider = null, modelsSession = null, helpTopic = null, helpGap = null, focusHelp = false, focusSetting = null } = {}) {
     if (ctx.isEnded()) return
     for (const menu of document.querySelectorAll(':popover-open')) {
       try { menu.hidePopover() } catch {}
@@ -1449,6 +1526,7 @@ export function createSettingsPage(ctx) {
       pendingModelsSession = modelsSession
     }
     mobileNavOpen = false
+    storageMessage = ''
     prefMessage = ''
     prefMessageBad = false
     if (ctx.getPreferences().revision < 0) ctx.reloadPreferences?.()
@@ -1457,6 +1535,7 @@ export function createSettingsPage(ctx) {
     if (tab !== 'providers' && tab !== 'usage' && tab !== 'help') {
       heading.focus({ preventScroll: true })
     }
+    if (focusSetting) contentEl.querySelector(`[data-setting-id="${focusSetting}"]`)?.scrollIntoView({ block: 'start' })
     ctx.onOpenChange?.(true, activeTab)
   }
 
@@ -1557,10 +1636,16 @@ export function createSettingsPage(ctx) {
     reloadUsage() {
       usageHandle?.reload?.()
     },
-    sync({ reason = '' } = {}) {
+    sync({ reason = '', resumed = false } = {}) {
       updateNavBadges()
       syncDeveloperBadge()
       if (!isOpen) return
+      if (reason === 'storage') {
+        if (resumed) storageMessage = RESUMED
+        if (activeTab === 'about') paintStorage()
+        else if (activeTab === 'apps') renderActiveTab()
+        return
+      }
       if (activeTab === 'providers') {
         const bridge = ctx.getModelsBridge()
         if (!bridge || bridge.leaseKey !== providersLeaseKey) renderProviders()

@@ -69,7 +69,8 @@ public sealed partial class ApplicationCenter
 
     private void WriteMode(DeveloperModeRecord value)
     {
-        DevelopmentProfile.Store(home,DeveloperModeRecord.File,value);
+        try { DevelopmentProfile.Store(home,DeveloperModeRecord.File,value); }
+        catch (Exception error) when (storage?.Report(error,"applications") == true) { throw; }
         Volatile.Write(ref mode,value);
     }
 
@@ -197,6 +198,7 @@ public sealed partial class ApplicationCenter
     {
         if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
         if (input is not { Confirmed: true }) throw new HostError("BAD_INPUT",400);
+        storage?.Require(StorageWork.Change);
         await modeGate.WaitAsync();
         try
         {
@@ -281,11 +283,14 @@ public sealed partial class ApplicationCenter
         if (!facts.Mode) throw new HostError("DENIED",403,new { developerMode = false });
         if (input?.Folder is not { Length: > 1 and <= 4096 } folder || !Path.IsPathFullyQualified(folder) ||
             folder.Any(char.IsControl)) throw new HostError("BAD_INPUT",400);
+        storage?.Require(StorageWork.Change);
         LocalContentSnapshot snapshot;
         try { snapshot = await PluginArtifactArchive.ReadDirectoryAsync(folder); }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
             ArgumentException) { throw new HostError("BAD_PACKAGE",400); }
-        var package = LocalKey.Pack(home,snapshot,facts,owner:true);
+        SignedBundle package;
+        try { package = LocalKey.Pack(home,snapshot,facts,owner:true); }
+        catch (Exception error) when (storage?.Report(error,"applications") == true) { throw; }
         return new Packed(package,Inspect(package));
     }
 }

@@ -122,6 +122,7 @@ public sealed partial class AgentDesk
     public async Task<string?> SuggestAsync(string grant,string line,CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(line) || line.Length>MaxSuggestionLine || line.Any(char.IsControl)) return null;
+        if (!binding.Space.AllowsAutomatic) return null; // Host R-27. Nobody pressed send.
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(SuggestionBudget);
         Task<Completion>? pending=null;

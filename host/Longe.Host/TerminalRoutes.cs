@@ -26,7 +26,8 @@ internal static class TerminalRoutes
 {
     private const string Settings="terminal-v1.json";
 
-    internal static void Map(WebApplication app,LocalAccess access,ApplicationCenter center,TerminalHub hub,string home)
+    internal static void Map(WebApplication app,LocalAccess access,ApplicationCenter center,TerminalHub hub,string home,
+        StorageHealth? storage=null)
     {
         var gate=new Lock();
         var kept=Load(home);
@@ -36,7 +37,8 @@ internal static class TerminalRoutes
             lock (gate)
             {
                 if (next==kept) return;
-                DevelopmentProfile.Store(home,Settings,next);
+                bool Store() { DevelopmentProfile.Store(home,Settings,next); return true; }
+                _=storage==null ? Store() : storage.Save(Store);
                 kept=next;
             }
         }
@@ -78,7 +80,10 @@ internal static class TerminalRoutes
             if (folder==null) throw new TerminalError("NO_FOLDER");
             var view=hub.Open(input.Client,input.Shell ?? Preferred(hub,kept.Shell),folder,input.Cols,input.Rows,
                 input.Workspace,fallbackHome);
-            if (input.Shell!=null) Keep(kept with {Shell=input.Shell});
+            // Host R-27. The shell already runs. Not remembering the choice must not hide it from the user.
+            if (input.Shell!=null)
+                try { Keep(kept with {Shell=input.Shell}); }
+                catch (HostError e) when (e.Code=="STORAGE_PAUSED") { }
             return Results.Json(view);
         });
         group.MapPost("/input",(TerminalInput input)=>Done(()=>hub.Input(input.Client,input.Id,input.Data)));

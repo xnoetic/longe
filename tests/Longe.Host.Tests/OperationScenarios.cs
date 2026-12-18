@@ -211,6 +211,44 @@ public sealed class OperationScenarios : IDisposable
         Assert.Equal("STALE",Assert.Throws<HostError>(() => restarted.Save(new DraftEdit("旧窗",1,8))).Code);
     }
 
+    // Host R-28, S05, S07. While paused, a start reads the interrupted operation and writes nothing.
+    [Fact]
+    public async Task A62_AnInterruptedOperationIsClosedOnceAndOnlyAfterTheCheck()
+    {
+        var before = await AtEight("A-30");
+        var request = For(before,"upgrade");
+        probe.Hold = true;
+        var inFlight = service.ApplyAsync(request);
+        await probe.Arrived.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var file = Path.Combine(home,DevelopmentProfile.Registry);
+        var held = File.ReadAllBytes(file);
+        var disk = new CenterScenarios.FakeVolume();
+        await using (var full = new StorageHealth(home,disk)) full.Report(new CenterScenarios.DiskFull(),"applications");
+        for (var i = 0; i < 2; i++)
+        {
+            await using var paused = new StorageHealth(home,disk);
+            var waiting = new HostService(home,TestPackages.From(Bundles),new ControlledProbe(),paused);
+            Assert.False(await waiting.StartAsync());
+            Assert.Equal("PENDING",waiting.Find(request.RequestId).Code);
+            Assert.Equal("第一章",waiting.Export().Text);
+            Assert.Equal(held,File.ReadAllBytes(file));
+        }
+        await using var health = new StorageHealth(home,disk);
+        var restarted = new HostService(home,TestPackages.From(Bundles),new ControlledProbe(),health);
+        Assert.False(await restarted.StartAsync());
+        Assert.False((await health.RecheckAsync()).AdmissionPaused);
+        Assert.True(await restarted.StartAsync());
+        var closed = restarted.Find(request.RequestId);
+        Assert.Equal("failed",closed.Phase);
+        Assert.Equal(8L,restarted.State().Generation);
+        // The late answer of the old process changes neither the receipt nor the open state.
+        probe.Resume.SetResult(true);
+        Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() => inFlight)).Code);
+        Assert.True(await restarted.StartAsync());
+        Assert.Equal(closed,restarted.Find(request.RequestId));
+        Assert.False(health.Snapshot.AdmissionPaused);
+    }
+
     [Fact]
     public async Task A31_RequestIdCollisionWithOtherArtifactNeverStartsAnotherProbe()
     {

@@ -12,6 +12,8 @@ import Formal.HarnessProtocol
 import Formal.HarnessProtocolVectors
 import Formal.Liupei
 import Formal.LiupeiVectors
+import Formal.Storage
+import Formal.StorageVectors
 import Formal.LiupeiReins
 import Formal.LiupeiReinsVectors
 import Formal.Admission

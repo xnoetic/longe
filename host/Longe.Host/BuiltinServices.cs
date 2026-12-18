@@ -22,6 +22,7 @@ internal sealed class BuiltinServices : IApplicationServices
             key.VerifyData(AgentDesk.BundledSkillDescriptor(package.Digest),bytes,
                 HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
     }
+    private readonly StorageHealth? storage;
     private readonly string effects;
     private readonly string providers;
     private readonly string applications;
@@ -36,11 +37,12 @@ internal sealed class BuiltinServices : IApplicationServices
     private const UnixFileMode PrivateDirectoryMode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
     private const UnixFileMode PrivateFileMode=UnixFileMode.UserRead|UnixFileMode.UserWrite;
 
-    internal BuiltinServices(string home)
-        : this(home,()=>typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog")) { }
+    internal BuiltinServices(string home,StorageHealth? health=null)
+        : this(home,()=>typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog"),health) { }
 
-    internal BuiltinServices(string home,Func<Stream?> openCatalog)
+    internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null)
     {
+        storage=health;
         effects=Path.Combine(home,"document-receipts-v1");
         providers=Path.Combine(home,"model-providers-v1");
         applications=Path.Combine(home,"applications");
@@ -149,6 +151,7 @@ internal sealed class BuiltinServices : IApplicationServices
             }
         }
         if (candidates.Count==0) return;
+        storage?.Require(StorageWork.Change);
         // Phase 2: choose the latest candidate and adopt it. Failures here are reported, never
         // silently replaced by an older partition.
         try
@@ -170,6 +173,7 @@ internal sealed class BuiltinServices : IApplicationServices
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
             InvalidDataException or ArgumentException or InvalidOperationException)
         {
+            if (storage?.Report(error,"sessions")==true) throw new HostError("STORAGE_PAUSED");
             throw new HostError("UNAVAILABLE",503);
         }
     }
@@ -280,8 +284,18 @@ internal sealed class BuiltinServices : IApplicationServices
             // where an earlier key is kept depends on that partition and that signature.
             bundled ? new(providers,[new(binding.Owner.Identity,Path.Combine(applications,binding.Owner.Key,"sessions-v1")),
                 ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null,
-            bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null),
+            bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null)
+            {Storage=storage==null ? null : new Gate(storage)},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench));
+    }
+
+    // R-26, R-27. One answer for every application scope. The scope never sees a size, a path or the cause.
+    private sealed class Gate(StorageHealth health) : IStorageGate
+    {
+        public bool AllowsRequest=>health.Admits(StorageWork.Request);
+        public bool AllowsAutomatic=>health.Admits(StorageWork.Automatic);
+        public bool AllowsChange=>health.Admits(StorageWork.Change);
+        public bool Report(Exception error,string domain)=>health.Report(error,domain);
     }
 
     private sealed class Scope(AgentDesk desk) : IScopedServices

@@ -27,6 +27,7 @@ const errors={
   BAD_CREDENTIAL:'请核对输入，不能含空格或换行。',
   EXPIRED:'本次预览已过期。请重新提议。', OFFLINE:'与宿主失去连接。请先核对已保存的结果。',
   FOLDER:'项目文件夹已移动或改变，请重新选择。',
+  STORAGE_PAUSED:'本机存储空间不足，已暂停新的写入。请释放空间后重新检查。',
   UNSUPPORTED:'当前服务暂不支持所选模型或操作。', UNAVAILABLE:'此设备暂不支持系统选择器。可以手动填写路径。',
   AUTH:'凭据验证失败。', FORBIDDEN:'账户无权使用此服务或模型。',
   INSTRUCTIONS_LIMIT:'说明文件总量超过授权范围。',

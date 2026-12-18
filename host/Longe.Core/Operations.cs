@@ -25,7 +25,7 @@ public sealed partial class HostService
         if (!r.Valid(source.Identity) || JsonSerializer.SerializeToUtf8Bytes(r,DevelopmentProfile.Json).Length >
             RegistryLimit - (r.Pending == null ? 0 : 2 * 1024 * 1024))
             throw new HostError("UNAVAILABLE",503);
-        DevelopmentProfile.Store(home,DevelopmentProfile.Registry,r);
+        Store(DevelopmentProfile.Registry,r);
     }
 
     private static (string Seen, Receipt? Previous) Lookup(Registry r, Command command, string fingerprint)
@@ -143,6 +143,8 @@ public sealed partial class HostService
             var replay = Existing(r,input,fingerprint);
             if (replay != null)
                 return replay.Code == "PENDING" ? Outstanding(r,Content())! : replay;
+            // R-27. After the replay above, so a lost reply is still answered while paused.
+            storage?.Require(StorageWork.Change);
             draft = ReadDraft();
             var installed = Installed(r);
             if (r.State == "active" && installed == null) throw new HostError("READ_ONLY");
@@ -182,6 +184,7 @@ public sealed partial class HostService
                 input.Generation == r.Generation))
             {
                 case "void":
+                    storage?.Require(StorageWork.Change);
                     break;
                 case "replay":
                     return previous!;
@@ -205,15 +208,17 @@ public sealed partial class HostService
     // S-1, R-5. The only durable app effects live in a single atomically replaced registry. A
     // matching old snapshot plus the exclusive lease proves that no cutover was committed. If the
     // evidence differs we cannot infer a result, so the operation stays pending.
-    internal void Reconcile()
+    internal bool Reconcile()
     {
         lock (gate)
         {
             var snapshot = Snapshot();
             var draft = Content();
             if (snapshot?.Pending is not { } interrupted || draft == null ||
-                !snapshot.CanReconcile(interrupted) || Hash(draft) != interrupted.DraftHash) return;
+                !snapshot.CanReconcile(interrupted) || Hash(draft) != interrupted.DraftHash) return true;
+            if (storage?.Snapshot.AdmissionPaused == true) return false;
             Finish(interrupted,null,false,"NOT_READY");
+            return true;
         }
     }
 
@@ -234,24 +239,28 @@ public sealed partial class HostService
 
     // S-1. Called only by process startup under an exclusive profile lease, before accepting
     // any HTTP request. No constructor or GET handler attempts startup or reconciliation.
-    public async Task StartAsync()
+    // R-28. While storage is paused the start is read only. Returns false when a record still has to
+    // be written. The caller starts this application again after a successful recheck.
+    public async Task<bool> StartAsync()
     {
+        var paused = storage?.Snapshot.AdmissionPaused == true;
         Registry original;
         Draft draft;
         VerifiedPackage? package;
-        Reconcile();
+        if (!Reconcile()) return false;
         lock (gate)
         {
             var snapshot = Snapshot();
             var content = Content();
-            if (snapshot == null || content == null || snapshot.Pending != null) return;
+            if (snapshot == null || content == null || snapshot.Pending != null) return true;
             draft = content;
             original = snapshot;
-            if (original.State != "active") return;
+            if (original.State != "active") return true;
             package = Installed(original);
         }
 
-        if (package != null && package.CanActivate(await probe.StartAsync(package,draft))) return;
+        if (package != null && package.CanActivate(await probe.StartAsync(package,draft))) return true;
+        if (paused) return false;
         // R-13, R-14, R-22, R-25. The repair reason: why the copy no longer passes, or that it did not start.
         var cause = package == null ? source.Diagnose(original.Active) ?? "BAD_PACKAGE" : "NOT_READY";
         lock (gate)
@@ -259,6 +268,7 @@ public sealed partial class HostService
             if (Hash(Required()) != Hash(original) || ReadDraft() != draft) throw new HostError("STALE");
             Finish(HostIntent(original,draft,"damage",null),null,true,"OK",cause);
         }
+        return true;
     }
 
     private Intent HostIntent(Registry r, Draft draft, string action, VerifiedPackage? candidate)

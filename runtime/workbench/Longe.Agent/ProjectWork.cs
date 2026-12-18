@@ -96,7 +96,7 @@ public sealed partial class AgentDesk
         var tools=new ProjectTools(known.Root,s.Workspace,s.Mode,
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
-            grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray()) { ProbesOnly=probesOnly };
+            grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space) { ProbesOnly=probesOnly };
         try { tools.Check(); }
         catch (DeskError) { projectRoots.Remove(s.Workspace);movedRoots.Add(s.Workspace);throw; }
         movedRoots.Remove(s.Workspace);
@@ -257,6 +257,11 @@ public sealed partial class AgentDesk
                         if (!asked && ProjectTools.NeedsApproval(nowMode,action.Tool))
                         {
                             retryForApproval=true;
+                            return;
+                        }
+                        if (!binding.Space.AllowsChange)
+                        {
+                            refusedAtBoundary=new("失败：本机存储已暂停保护，没有执行这次操作。","存储已暂停保护，未执行",Failed:true);
                             return;
                         }
                         log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));

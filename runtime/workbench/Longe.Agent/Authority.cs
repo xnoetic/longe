@@ -473,6 +473,8 @@ public sealed partial class AgentDesk
             !ProjectTools.AllowsWithoutAsking(input.Mode.Value,wait.Action.Tool) ||
             job.Project==null || !job.Project.AllowsAction(input.Mode.Value,wait.Action)))
             throw new DeskError("BAD_INPUT");
+        // Host R-27. Refusing a change stays possible. The decision keeps waiting for its approval.
+        if (input.Approve || input.Revise!=null) binding.Space.RequireChange();
         var advice=input.Revise==null ? null : Wire.Plain(input.Revise,4000).Trim();
         try
         {

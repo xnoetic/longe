@@ -52,7 +52,8 @@ internal sealed record ProbeReceipt(LiupeiProbeLine[] Lines,IReadOnlyDictionary<
 internal sealed class ToolRefusal(string text) : Exception(text);
 
 // Paths, limits and effects of the project tools. It knows nothing about conversations.
-internal sealed class ProjectTools(string root,string workspace,AccessMode mode,string[] reserved,string[] fixedFiles)
+internal sealed class ProjectTools(string root,string workspace,AccessMode mode,string[] reserved,string[] fixedFiles,
+    IStorageGate? storage=null)
 {
     internal const string Find="find_files",Search="search_text",ReadFile="read_file",
         WriteFile="write_file",Edit="edit_file",Run="run_command";
@@ -485,6 +486,9 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
             var brief=(action.Create ? "新建 " : "")+$"+{added} −{removed}";
             return new("已写入 "+Label(path)+"（"+brief+"）",brief,detail);
         }
+        // Host R-26. The temporary file is gone and the target is untouched.
+        catch (IOException e) when (storage?.Report(e,"publication")==true)
+        { return new("失败：本机磁盘已满，没有写入。","磁盘已满，未写入",Failed:true); }
         catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException) { return Refused(e); }
     }
 

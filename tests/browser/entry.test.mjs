@@ -2098,7 +2098,8 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   await help.waitFor({state:'hidden'})
   assert.equal(await editor.inputValue(),draft)
   assert.deepEqual(stateFor(run),before)
-  assert.deepEqual(requests.filter(path => path !== 'GET /api/state'),[])
+  // The two status reads run on their own. Help itself asks for nothing and writes nothing.
+  assert.deepEqual(requests.filter(path => !['GET /api/state','GET /api/storage'].includes(path)),[])
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })
