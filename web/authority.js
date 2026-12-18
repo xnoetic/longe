@@ -235,12 +235,13 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
         dialog.style.bottom='auto'
       }
     }
-    function mark(i){
+    function mark(i,moveFocus=true){
       if(!rows.length)return
       rows[at]?.el.classList.remove('active')
       at=(i+rows.length)%rows.length
       rows[at].el.classList.add('active')
-      rows[at].el.focus({preventScroll:true})
+      list.setAttribute('aria-activedescendant',rows[at].el.id)
+      if(moveFocus)rows[at].el.focus({preventScroll:true})
     }
     async function select(mode){
       if(waiting||closed||!state)return
@@ -281,6 +282,7 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
       for(const opt of accessOptions){
         const el=node('button',null,'apRow'+(opt.danger?' caution':''))
         el.type='button'
+        el.id='ap-opt-'+opt.id
         el.setAttribute('role','option')
         el.dataset.mode=opt.id
         el.setAttribute('aria-selected',String(opt.id===current))
@@ -289,7 +291,7 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
         text.append(node('strong',opt.label),node('small',opt.description))
         el.append(icon(opt.icon),text,icon('check'))
         const item={el,opt}
-        el.onpointermove=()=>{const i=rows.indexOf(item);if(i>=0&&i!==at&&!el.disabled){rows[at]?.el.classList.remove('active');at=i;el.classList.add('active')}}
+        el.onpointermove=()=>{const i=rows.indexOf(item);if(i>=0&&i!==at&&!el.disabled){rows[at]?.el.classList.remove('active');at=i;el.classList.add('active');list.setAttribute('aria-activedescendant',el.id)}}
         el.onclick=e=>{if(e.isTrusted&&!el.disabled)select(opt.id)}
         rows.push(item)
         list.append(el)
@@ -304,15 +306,19 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
       }else foot.hidden=true
       place()
       const currentIndex=rows.findIndex(r=>r.opt.id===current)
-      if(!locked)mark(currentIndex>=0?currentIndex:0)
-      else list.focus({preventScroll:true})
+      if(!locked)mark(currentIndex>=0?currentIndex:0,false)
+      list.focus({preventScroll:true})
     }
     dialog.addEventListener('keydown',e=>{
       if(!e.isTrusted||!rows.length)return
-      if(e.key==='ArrowDown'){e.preventDefault();mark(at+1)}
-      else if(e.key==='ArrowUp'){e.preventDefault();mark(at-1)}
-      else if(e.key==='Home'){e.preventDefault();mark(0)}
-      else if(e.key==='End'){e.preventDefault();mark(rows.length-1)}
+      if(e.key==='ArrowDown'){e.preventDefault();mark(at+1,true)}
+      else if(e.key==='ArrowUp'){e.preventDefault();mark(at-1,true)}
+      else if(e.key==='Home'){e.preventDefault();mark(0,true)}
+      else if(e.key==='End'){e.preventDefault();mark(rows.length-1,true)}
+      else if((e.key==='Enter'||e.key===' ')&&document.activeElement===list){
+        e.preventDefault()
+        if(!rows[at].el.disabled)select(rows[at].opt.id)
+      }
     })
     addEventListener('resize',place)
     list.append(node('p','正在读取…','uiEmpty'))
@@ -332,6 +338,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   dialog.setAttribute('aria-labelledby','authorityHeading')
   const heading=node('h2','正在核对…')
   heading.id='authorityHeading'
+  heading.tabIndex=-1
   const context=node('small','Longe Host · '+pageName)
   const title=node('div',null,'ownerTitle')
   title.append(context,heading)
@@ -389,7 +396,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     if(e.key==='Enter' && e.target.matches('[data-confirm]'))e.preventDefault()
   })
   dialog.showModal()
-  exit.focus()
+  heading.focus({preventScroll:true})
   // S-10. The first read changes nothing and its page has no buttons yet. Only 「独立窗口审阅」 can be
   // clicked meanwhile. It must not wait: the new window reads for itself, and the browser lets a page
   // open a window only shortly after the click.
@@ -424,7 +431,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     body.scrollTop=0
     syncScroll()
     requestAnimationFrame(syncScroll)
-    exit.focus({preventScroll:true})
+    heading.focus({preventScroll:true})
   }
   const back=()=>button('取消',()=>finish())
   const commit=(title,method,args,cls='primary')=>button(title,async()=>{

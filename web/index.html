@@ -107,15 +107,16 @@
         --ink:oklch(0.21 0.010 85);--muted:oklch(0.46 0.010 85);
         --line:oklch(0.896 0.008 85);--hair:oklch(0.922 0.006 85);
         --soft:oklch(0.942 0.007 85);--hover:oklch(0.916 0.009 85);--code:oklch(0.952 0.006 85);
+        --code-comment:#63675d;--code-word:#9a3412;--code-text:#166534;--code-number:#854d0e;--code-name:#1e4b85;
         --accent:oklch(0.47 0.16 26);--accent-hover:oklch(0.40 0.155 26);--on-accent:oklch(1 0 0);
         --tint:oklch(0.955 0.02 26);--focus:oklch(0.47 0.16 26);
         --positive:oklch(0.46 0.105 155);--warning:oklch(0.49 0.11 65);
         --shadow:0 8px 28px -6px rgb(24 22 18 / 0.10),0 2px 6px -1px rgb(24 22 18 / 0.06);
-        --composer-border:oklch(0.872 0.009 85);
-        --composer-focus:oklch(0.68 0.010 85);
+        --composer-border:oklch(0.888 0.008 85);
+        --composer-focus:oklch(0.70 0.010 85);
         --composer-highlight:rgb(255 255 255 / 0.90);
-        --composer-shadow:0 1px 2px rgb(28 24 18 / 0.04),0 14px 32px -12px rgb(28 24 18 / 0.12);
-        --composer-focus-shadow:0 2px 6px -1px rgb(28 24 18 / 0.06),0 18px 40px -14px rgb(28 24 18 / 0.16);
+        --composer-shadow:0 1px 2px rgb(28 24 18 / 0.03),0 10px 26px -12px rgb(28 24 18 / 0.09);
+        --composer-focus-shadow:0 2px 6px -1px rgb(28 24 18 / 0.05),0 14px 32px -12px rgb(28 24 18 / 0.13);
         --composer-glass:rgb(255 255 255 / 0.90);
         --scope-glass:rgb(248 247 244 / 0.88);
       }
@@ -124,15 +125,16 @@
         --ink:oklch(0.935 0.007 240);--muted:oklch(0.77 0.012 240);
         --line:oklch(0.30 0.014 240);--hair:oklch(0.27 0.013 240);
         --soft:oklch(0.265 0.014 240);--hover:oklch(0.31 0.015 240);--code:oklch(0.25 0.014 240);
+        --code-comment:#8e9ba3;--code-word:#f39a8e;--code-text:#86d3a3;--code-number:#eac278;--code-name:#8fc0ea;
         --accent:oklch(0.75 0.125 26);--accent-hover:oklch(0.80 0.12 26);--on-accent:oklch(0.17 0.025 26);
         --tint:oklch(0.27 0.055 26);--focus:oklch(0.75 0.125 26);
         --positive:oklch(0.78 0.115 155);--warning:oklch(0.81 0.115 80);
         --shadow:0 10px 32px -6px rgb(0 0 0 / 0.48),0 2px 8px rgb(0 0 0 / 0.28);
-        --composer-border:oklch(0.34 0.015 240);
-        --composer-focus:oklch(0.48 0.015 240);
-        --composer-highlight:rgb(255 255 255 / 0.07);
-        --composer-shadow:0 2px 6px rgb(0 0 0 / 0.24),0 18px 40px -14px rgb(0 0 0 / 0.56);
-        --composer-focus-shadow:0 2px 8px rgb(0 0 0 / 0.30),0 20px 44px -14px rgb(0 0 0 / 0.64);
+        --composer-border:oklch(0.33 0.014 240);
+        --composer-focus:oklch(0.46 0.015 240);
+        --composer-highlight:rgb(255 255 255 / 0.06);
+        --composer-shadow:0 2px 6px rgb(0 0 0 / 0.20),0 14px 32px -14px rgb(0 0 0 / 0.46);
+        --composer-focus-shadow:0 2px 8px rgb(0 0 0 / 0.26),0 18px 38px -14px rgb(0 0 0 / 0.56);
         --composer-glass:rgb(26 31 40 / 0.86);
         --scope-glass:rgb(33 39 50 / 0.88);
       }
@@ -149,6 +151,8 @@
       html:root #tabs { border-bottom-color:var(--hair);gap:28px }
       html:root #record .user { background:var(--soft);border:1px solid var(--hair);border-radius:14px;padding:12px 16px }
       html:root .codebox { border-color:var(--hair);border-radius:10px }
+      html:root[data-theme=dark] .codebox { background:color-mix(in srgb,var(--sheet) 84%,var(--paper)) }
+      html:root[data-theme=dark] .tableFrame { background:color-mix(in srgb,var(--sheet) 84%,var(--paper)) }
       html:root #menu,html:root #suggestions,html:root #contextPanel,html:root dialog { border-color:var(--composer-border);border-radius:12px }
       html:root .identity { gap:10px }
       html:root .identity h2 { font-family:var(--font-sans);font-size:var(--text-xl);font-weight:var(--weight-semibold);line-height:var(--leading-tight);letter-spacing:0;color:var(--ink) }
@@ -172,8 +176,12 @@
       html:root #chooseProject:hover:not(:disabled) { background:var(--soft) }
       html:root #scope #agent { color:var(--ink);font-weight:var(--weight-medium);margin-left:auto }
       html:root #scope #agent:hover:not(:disabled) { color:var(--ink);background:var(--soft) }
-      html:root #skillSuggestions { margin-top:12px;padding:6px;border-radius:12px }
-      html:root .skillRow:hover:not(:disabled) { background:var(--soft) }
+      /* DESIGN.md §153: unboxed hover rows so the lower solar-term landscape stays uncluttered. */
+      html:root #skillSuggestions { margin-top:16px;padding:0;border-radius:0;background:transparent;border:0 }
+      html:root .skillHead { padding:0 12px 6px }
+      html:root .skillRow { min-height:36px;padding:6px 12px;border-radius:10px }
+      html:root .skillRow:hover:not(:disabled) { background:color-mix(in srgb,var(--soft) 84%,transparent) }
+      html:root .skillRow[aria-pressed=true] { background:color-mix(in srgb,var(--soft) 92%,transparent);border-color:var(--hair) }
       /* Text, the project label and the first tool share one left edge at every width. */
       html:root #input { padding-inline:20px }
       html:root #composer {
@@ -239,10 +247,16 @@
           backdrop-filter:blur(18px) saturate(1.14);
         }
         html:root .newSession #skillSuggestions {
+          background:transparent;
+          border:0;
+          -webkit-backdrop-filter:none;
+          backdrop-filter:none;
+        }
+        html:root .newSession .skillRow:hover:not(:disabled),
+        html:root .newSession .skillRow[aria-pressed=true] {
           background:var(--scope-glass);
-          border:1px solid var(--hair);
-          -webkit-backdrop-filter:blur(14px) saturate(1.1);
-          backdrop-filter:blur(14px) saturate(1.1);
+          -webkit-backdrop-filter:blur(12px) saturate(1.1);
+          backdrop-filter:blur(12px) saturate(1.1);
         }
         html:root body.newSession::before {
           content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:1;
@@ -257,7 +271,7 @@
         html:root:has(body.newSession) { background:var(--paper) }
         html:root .newSession #scope { background:var(--sunken);-webkit-backdrop-filter:none;backdrop-filter:none }
         html:root .newSession #composer { background:var(--sheet);-webkit-backdrop-filter:none;backdrop-filter:none }
-        html:root .newSession #skillSuggestions { background:var(--sheet);-webkit-backdrop-filter:none;backdrop-filter:none }
+        html:root .newSession #skillSuggestions { background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none }
       }
       @media(prefers-reduced-motion:no-preference) {
         html:root body.newSession::before { transition:opacity .16s cubic-bezier(.2,0,0,1) }

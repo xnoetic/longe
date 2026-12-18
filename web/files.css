@@ -9,7 +9,7 @@
 .filePlace small {flex:none}
 .fileNotice {padding:10px 14px;border-radius:9px;background:var(--soft)}
 .fileCode {display:grid;grid-template-columns:auto minmax(0,1fr);overflow:auto;border:1px solid var(--line);border-radius:10px;max-height:68dvh;
-  --code-comment:#6b6e64;--code-word:#8a3b12;--code-text:#1f6b3a;--code-number:#7a4b00;--code-name:#1f4f8a}
+  --code-comment:#63675d;--code-word:#9a3412;--code-text:#166534;--code-number:#854d0e;--code-name:#1e4b85}
 .ownerSheet :is(.fileCode pre,.fileBlock) {font-family:var(--font-mono);font-size:var(--text-sm);line-height:var(--leading-reading);white-space:pre;word-break:normal;overflow-wrap:normal;tab-size:4}
 .ownerSheet .fileCode pre {padding:12px 16px;width:max-content;min-width:100%}
 .ownerSheet .fileCode .fileLines {position:sticky;left:0;min-width:0;padding:12px 10px 12px 14px;text-align:right;color:var(--muted);background:var(--soft);border-right:1px solid var(--line);user-select:none}
@@ -23,7 +23,7 @@
   background:repeating-conic-gradient(#0000000d 0 25%,#fff 0 50%) 0 0/18px 18px}
 .fileImage img {display:block;max-width:100%;max-height:66dvh;object-fit:contain}
 .fileProse {display:flex;flex-direction:column;gap:13px;line-height:var(--leading-reading);min-width:0;overflow-wrap:anywhere;
-  --code-comment:#6b6e64;--code-word:#8a3b12;--code-text:#1f6b3a;--code-number:#7a4b00;--code-name:#1f4f8a}
+  --code-comment:#63675d;--code-word:#9a3412;--code-text:#166534;--code-number:#854d0e;--code-name:#1e4b85}
 .fileProse>* {min-width:0;margin:0}
 .fileProse :is(h3,h4,h5,h6) {font-weight:var(--weight-semibold);line-height:var(--leading-tight);margin-top:8px}
 .ownerSheet .fileProse h3 {font-size:var(--text-xl)}
@@ -43,6 +43,12 @@
 .fileTable th {background:var(--soft);font-weight:var(--weight-semibold)}
 .fileLinkText {text-decoration:underline;text-decoration-color:var(--control);text-underline-offset:3px}
 .fileImageName {color:var(--muted)}
+#layout.dark ~ dialog.ownerSheet :is(.fileCode,.fileProse) {
+  --code-comment:#8e9ba3;--code-word:#f39a8e;--code-text:#86d3a3;--code-number:#eac278;--code-name:#8fc0ea;
+}
+#layout.dark ~ dialog.ownerSheet .fileImage {
+  background:repeating-conic-gradient(rgb(255 255 255 / 6%) 0 25%,var(--paper) 0 50%) 0 0/18px 18px;
+}
 @media(max-width:560px){
   .ownerSheet.ownerFile {width:calc(100vw - 24px);max-width:calc(100vw - 24px);max-height:calc(100dvh - 48px)}
   .fileCode {max-height:none}

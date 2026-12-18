@@ -237,7 +237,7 @@ export function createSettingsPage(ctx) {
   backBtn.setAttribute('aria-label', '返回')
   backBtn.title = '返回 (Esc)'
   backBtn.append(svgUse('back'))
-  backBtn.onclick = () => close()
+  backBtn.onclick = e => close(e.detail === 0)
 
   const heading = node('h1', '设置')
   heading.id = 'settingsHeading'

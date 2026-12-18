@@ -81,7 +81,7 @@
   flex: 1;
   min-height: 0;
   position: relative;
-  margin: 8px 6px 6px 14px;
+  margin: 10px 8px 6px 14px;
 }
 .terminalScreen {
   position: absolute;

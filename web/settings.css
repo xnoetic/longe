@@ -497,6 +497,10 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
   box-shadow:0 0 0 1px var(--focus),var(--shadow-lift);
   background:var(--card,var(--paper));
 }
+#layout.dark ~ #settingsPage .spThemeCard[aria-checked=true] {
+  border-color:color-mix(in srgb,var(--focus) 78%,var(--line));
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--focus) 42%,transparent),var(--shadow-lift);
+}
 .spThemePreview {
   position:relative;
   height:74px;

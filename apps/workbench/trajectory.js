@@ -93,7 +93,7 @@ function renderTimeline(rows,hits,query){
     const width=timed?7+(space-7*rows.length)*sample[i]/total:space/rows.length
     const b=barRow(row)
     b.style.left=x+'px';b.style.width=Math.max(4,width-2)+'px'
-    b.style.top=(4+14*row.lane)+'px'
+    b.style.top=(5+18*row.lane)+'px'
     if(prior&&prior!==row.turn&&row.turn)b.classList.add('newTurn')
     prior=row.turn
     b.classList.toggle('faint',!!query&&!marked.has(row))
