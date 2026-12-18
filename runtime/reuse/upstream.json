@@ -2029,7 +2029,9 @@
       "upstream": "8ca549f285d368c73b5df150a2aad6e4264e035873ddfb01178e4801c296e631"
     },
     "tests/Longe.Subprocess.Local.Tests/LocalSubprocessTests.cs": {
-      "upstream": "6a6f43f5846e4541c7008c9a4e1e5aa1433ef451e2c0cf6ce35754803ea0335b"
+      "upstream": "6a6f43f5846e4541c7008c9a4e1e5aa1433ef451e2c0cf6ce35754803ea0335b",
+      "reason": "握手读取消用例的断言从确切的 OperationCanceledException 放宽为它及其子类：取消在 Spawn 里被发现的位置不同，机器负载高时抛出的是子类 TaskCanceledException，两种都是调用方取消；旧断言在高负载下单独运行 20 次失败 1 次",
+      "local": "8389a9531b469f2e4c8016af3bbc291e40dcd79c97f4d04c13b3827cc2b5ead2"
     },
     "tests/Longe.Subprocess.Local.Tests/Longe.Subprocess.Local.Tests.csproj": {
       "upstream": "ab93c969ec7730aab5710e583a167d293edb6b5973ac5c612f0f5c5f24792276"

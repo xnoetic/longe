@@ -1124,7 +1124,9 @@ public class LocalSubprocessTests
                 Assert.Fail($"spawn did not abort on cancellation: {sw.Elapsed}");
             }
 
-            await Assert.ThrowsAsync<OperationCanceledException>(async () => await spawnTask);
+            // 取消在 Spawn 里被发现的位置不同，抛出的可能是 OperationCanceledException，也可能是
+            // 它的子类 TaskCanceledException；两种都是调用方取消。机器负载高时会碰到后一种。
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await spawnTask);
             Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"cancellation took too long: {sw.Elapsed}");
         }
         finally

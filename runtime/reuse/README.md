@@ -59,6 +59,7 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `tests/Longe.ExternalAgentProviders.Tests/Longe.ExternalAgentProviders.Tests.csproj`、`tests/Longe.ExternalAgents.Tests/Longe.ExternalAgents.Tests.csproj` | 去掉旧 Agent 循环、子 Agent 和 CLI 通用适配的测试依赖，只留本批能独立运行的测试 |
 | `Directory.Build.targets` 的 `UseEphemeralKestrel` | Http 测试的回环 Kestrel 夹具，取自旧仓 `tests/TestSupport` |
 | `src/Longe.Subprocess.Local/LocalSubprocessRuntime.cs` | 修正旧实现的竞态：辅助进程写入失败阶段后立即退出时，读启动记录前的 `HasExited` 判断会丢掉已缓冲的阶段，只报「exited before」。`EnvelopeTests` 的 rlimit 用例单独运行 30 次失败 8 次，修正后 40 次全过 |
+| `tests/Longe.Subprocess.Local.Tests/LocalSubprocessTests.cs` | 握手读取消用例的断言从确切的 `OperationCanceledException` 放宽为它及其子类。取消在 Spawn 里被发现的位置不同，机器负载高时抛出的是子类 `TaskCanceledException`，两种都是调用方取消。旧断言在负载约 150 时单独运行 20 次失败 1 次，改后在负载 12 至 24 时单独运行 40 次全过 |
 | 八字排盘、八字分析、紫微排盘三个插件的工程文件与 `longe-plugin.json` | 去掉 Core.Tools、Longe.Llm 和工具基类，目录只留计算服务；私密档案只有工具插件注入，`requires` 随之去掉 metaphysics-profiles |
 | `tests/Longe.Metaphysics.Tests` | 删去走旧 Agent 工具注册表的一条测试；档案作用域、容量与到期、会话结束清理保留原样 |
 | `extensions/longe-plugin-meeting` 的工程文件与 `longe-plugin.json`、`tests/Longe.Meeting.Tests` 的工程文件 | 去掉会议工具及其依赖，只留状态与折叠 |
