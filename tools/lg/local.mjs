@@ -76,7 +76,17 @@ export function pack(directory, destination) {
   const file = resolve(destination)
   const source = resolve(directory)
   if (existsSync(file) || !separate(source,file)) throw new Failure('INVALID_TARGET')
-  command('dotnet',[output('Longe.Migrate'),'pack',source,file],developmentEnv())
+  // R-24. Packing takes the same key and the same checks as the management page. A refusal
+  // arrives as {code, detail} on standard output with exit code 4.
+  const run = spawnSync('dotnet',[output('Longe.Migrate'),'pack',source,file],
+    { cwd:root,env:developmentEnv(),stdio:['ignore','pipe',2],encoding:'utf8' })
+  if (run.status === 4) {
+    let refused
+    try { refused = JSON.parse(run.stdout) } catch { refused = null }
+    if (typeof refused?.code === 'string' && /^[A-Z_]+$/.test(refused.code))
+      throw new Failure(refused.code,1,refused.detail == null ? {} : { detail:refused.detail })
+  }
+  if (run.error || run.status !== 0) throw new Failure('UNAVAILABLE',3,{ step:'dotnet',exit:run.status })
   return { file }
 }
 

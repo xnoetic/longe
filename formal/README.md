@@ -28,10 +28,13 @@
 | `gate/` | 门禁脚本、检查用的 Python、`native_decide` 白名单 |
 | `dotnet/Formal.Vectors/` | 向量加载器，回放测试用它读向量 |
 | `dotnet/Formal.Replay.Tests/` | 回放测试和加载器的契约测试 |
-| `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9 的决策模型、十二条性质与向量生成器 |
+| `Formal/Host.lean`、`Formal/HostVectors.lean` | 宿主 R-1 至 R-5、R-7、R-9 的决策模型与向量生成器，含 R-22 的重装同一版本：只在启用中、由用户发起，生效后仍为启用 |
 | `Formal/Harness.lean`、`Formal/HarnessVectors.lean` | 工作台 R-3、R-12 的 Longe Agent 驱动模型：尝试收尾、日志检查和修复前写法的反例 |
 | `Formal/Views.lean`、`Formal/ViewsVectors.lean` | 宿主 S-10 与工作台 R-15 的独立窗口视图模型：待连接/已显示/已关闭/已撤权四态、不复活、跨应用隔离、任务计数不变与仅由执行者推进 |
 | `Formal/Liupei.lean`、`Formal/LiupeiVectors.lean` | 工作台 D-38 与 R-28 至 R-32 的六辔 Agent 编排模型：内核准入拒绝、事实/假设隔离、五类立法闭集、双路平局与 D 组顺序、至多一次换框、五项退路核验、循名验实与受控起草门禁 |
+| `Formal/Admission.lean`、`Formal/AdmissionVectors.lean` | 宿主 R-11 至 R-15、R-22、R-24 的单包准入模型：各项都过才准入、答复原因的次序、不支持的声明逐项列出、开发者模式只放宽受信签名者和试验接口、契约版本范围不跨主版本且推出的版本唯一、升级不改数据版本、卸载后重装与升级判定相同且数据版本不明又保存过内容时不生效（D-74）、打包与安装用同一判定 |
+| `Formal/Dependencies.lean`、`Formal/DependenciesVectors.lean` | 宿主 R-16 至 R-21 的依赖模型：跨应用复核通过的每一步都保持依赖在场、无环、普通应用不依赖靠开发者模式安装的应用；冲突的两个动作任意次序至多一方生效；启动复核不让依赖它的应用失去依赖 |
+| `Formal/DeveloperMode.lean`、`Formal/DeveloperModeVectors.lean` | 宿主 R-22、R-23、R-25 的开发者模式模型：只有本机用户确认才打开、关闭时停用靠它安装的应用且不让其他应用失去依赖、任意次开关都不让应用自行启用、同版本重装只在模式打开时可以、启动复核清掉过时写法和未登记的试验接口 |
 | `tests/` | 门禁脚本的单元测试和自测 |
 
 ## 加一个模型

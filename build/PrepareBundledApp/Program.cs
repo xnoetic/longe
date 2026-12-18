@@ -51,7 +51,11 @@ if (args is ["--write"] || args is ["--write","--rotate-development-fixture"])
         using var previous=JsonDocument.Parse(File.ReadAllBytes(file));
         var previousKey=Convert.FromBase64String(previous.RootElement.GetProperty("publicKey").GetString()!);
         var previousBundle=previous.RootElement.GetProperty("bundle").Deserialize<SignedBundle>(DevelopmentProfile.Json)!;
-        var previousOwner=VerifiedPackage.Inspect(previousBundle,previousKey).Owner;
+        // R-13. The previous fixture may use a manifest form this build no longer admits. Its owner is
+        // still its package ID and publisher key.
+        using var previousManifest=JsonDocument.Parse(previousBundle.Manifest);
+        var previousOwner=previousManifest.RootElement.GetProperty("packageId").GetString()+"@"+
+            Convert.ToHexStringLower(SHA256.HashData(previousKey));
         var retired=File.Exists(retiredFile)
             ? JsonSerializer.Deserialize<List<string>>(File.ReadAllBytes(retiredFile),DevelopmentProfile.Json) ?? []
             : [];

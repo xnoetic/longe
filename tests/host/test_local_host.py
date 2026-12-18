@@ -107,7 +107,22 @@ class LocalHost(unittest.TestCase):
     def state(self):
         return self.request("/api/state")
 
+    def ui(self):
+        ticket = self.request("/api/ticket", {})["ticket"]
+        headers = {"X-Longe-Client": "ui", "Origin": self.origin}
+        headers["Authorization"] = "Bearer " + self.request("/api/session", {"ticket": ticket}, auth=False,
+                                                            headers=headers)["session"]
+        return headers
+
+    # R-22, M4-22. The debug build starts with developer mode off. Locally signed packages need it on,
+    # and only the management UI switches it, after its own confirmation.
+    def developer(self):
+        if not self.request("/api/developer")["enabled"]:
+            mode = self.request("/api/developer", {"enabled": True, "confirmed": True}, auth=False, headers=self.ui())
+            self.assertTrue(mode["enabled"])
+
     def samples(self):
+        self.developer()
         result = self.command("./lg", "data", "seed", "--write")["result"]
         self.assertEqual(result["installed"], 0)
         self.assertEqual(len(result["files"]), 2)
@@ -115,6 +130,7 @@ class LocalHost(unittest.TestCase):
         return [read_json(Path(f)) for f in result["files"]]
 
     def next_package(self, version, *, entry=None, scopes=None):
+        self.developer()
         src = self.home.parent / ("app-" + version)
         out = self.home.parent / (version + ".longe")
         shutil.copytree(self.root / "tests/applications/notebook", src)
@@ -460,12 +476,76 @@ class LocalHost(unittest.TestCase):
             shutil.copytree(self.root / "tests/applications/notebook", src)
             meta = src / "longe-plugin.json"
             meta.write_text(json.dumps(dict(read_json(meta), capabilities=scopes), ensure_ascii=False))
-            p = subprocess.run(["./lg", "pack", str(src), str(out), "--write"], cwd=self.root, env=self.env,
-                               text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=55)
-            self.assertNotEqual(p.returncode, 0)
-            self.assertIn("HostError", p.stderr)
+            # R-11. Packing refuses with the same code as the install preview and signs nothing.
+            refused = self.command("./lg", "pack", str(src), str(out), "--write", expected=1)
+            self.assertEqual(refused["code"], "UNSUPPORTED_PERMISSION")
             self.assertFalse(out.exists())
         self.assertEqual([i["key"] for i in self.state()["applications"]], [key])
+
+    def test_r22_r24_developer_mode_belongs_to_the_management_ui(self):
+        self.start()
+        self.assertFalse(self.request("/api/developer")["enabled"])
+        src = self.root / "tests/applications/notebook"
+        out = self.home.parent / "closed.longe"
+        # M4-16, R-24. With the mode off, lg packs nothing and creates no key.
+        self.assertEqual(self.command("./lg", "pack", str(src), str(out), "--write", expected=1)["code"], "DENIED")
+        self.assertFalse(out.exists())
+        self.assertFalse((self.home / "local-author.pk8").exists())
+        # Only the management UI switches the mode, and only after its confirmation.
+        self.assertEqual(self.request("/api/developer", {"enabled": True, "confirmed": True}, 403)["code"], "DENIED")
+        ui = self.ui()
+        self.request("/api/developer", {"enabled": True, "confirmed": False}, 400, auth=False, headers=ui)
+        self.assertFalse(self.request("/api/developer")["enabled"])
+        self.assertEqual(self.request("/api/developer/pack", {"folder": str(src)}, 403)["code"], "DENIED")
+        self.developer()
+        # The management page and lg pack sign with the same local key.
+        packed = self.request("/api/developer/pack", {"folder": str(src)}, auth=False, headers=ui)
+        self.command("./lg", "pack", str(src), str(out), "--write")
+        preview = self.request("/api/preview", read_json(out))
+        self.assertEqual((packed["preview"]["key"], packed["preview"]["fingerprint"], packed["preview"]["signer"]),
+                         (preview["key"], preview["fingerprint"], "local"))
+        self.assertEqual(self.request("/api/developer")["fingerprint"], preview["fingerprint"])
+        self.assertEqual(stat.S_IMODE((self.home / "local-author.pk8").stat().st_mode), 0o600)
+        key = self.install(read_json(out))
+        self.assertTrue(next(a for a in self.state()["applications"] if a["key"] == key)["developer"])
+        # Closing the mode disables what relied on it; reopening does not bring it back.
+        self.request("/api/developer", {"enabled": False, "confirmed": True}, auth=False, headers=ui)
+        self.assertEqual(next(a for a in self.state()["applications"] if a["key"] == key)["installation"]["state"],
+                         "disabled")
+        self.developer()
+        self.assertEqual(next(a for a in self.state()["applications"] if a["key"] == key)["installation"]["state"],
+                         "disabled")
+        why = self.command("./lg", "why", "enable", self.app(key)["id"])["result"]
+        self.assertEqual((why["allowed"], why["code"]), (True, "OK"))
+
+    def test_m4_seed_reproduces_dependency_and_refusal_samples(self):
+        self.start()
+        self.assertEqual(self.command("./lg", "data", "seed", "m4", "--write", expected=1)["code"], "DENIED")
+        self.developer()
+        seeded = self.command("./lg", "data", "seed", "m4", "--write")["result"]
+        self.addCleanup(shutil.rmtree, seeded["folder"], True)
+        self.assertEqual(seeded["publisher"], self.request("/api/developer")["fingerprint"])
+        package = {p["name"]: read_json(Path(p["file"])) for p in seeded["packages"]}
+        # S-15. Tasks waits for notes; then both install.
+        unmet = self.request("/api/preview", package["tasks-needs-notes"], 409)
+        self.assertEqual((unmet["code"], unmet["detail"][0]["reason"]), ("DEPENDENCY_UNMET", "absent"))
+        notes = self.install(package["notes-1.0.0"])
+        preview = self.request("/api/preview", package["tasks-needs-notes"])
+        self.assertEqual([(d["status"], d["otherPublisher"]) for d in preview["dependencies"]], [("present", False)])
+        self.install(package["tasks-needs-notes"])
+        # S-17, S-20. Past the dependent's range is refused; the same version reinstalls.
+        refused = self.request("/api/preview", package["notes-2.0.0"], 409)
+        self.assertEqual((refused["code"], refused["detail"][0]["reason"]), ("DEPENDED_ON", "range"))
+        self.assertEqual(self.request("/api/preview", package["notes-1.0.0-again"])["action"], "replace")
+        self.assertEqual(self.app(notes)["installation"]["version"], "1.0.0")
+        # S-12 to S-14. Packing refuses the unsigned folders and signs nothing.
+        for source in seeded["sources"]:
+            out = Path(seeded["folder"]) / (source["name"] + ".longe")
+            refused = self.command("./lg", "pack", source["folder"], str(out), "--write", expected=1)
+            self.assertEqual(refused["code"], source["refused"])
+            if "detail" in source:
+                self.assertEqual(refused["result"]["detail"], source["detail"])
+            self.assertFalse(out.exists())
 
     def test_s1_unreadable_registry_never_reinitialized(self):
         self.start()

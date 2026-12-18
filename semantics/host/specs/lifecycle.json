@@ -12,6 +12,7 @@
   "transitions": [
     { "from": "fresh",    "action": "install",   "actor": "user", "pass": "active",   "fail": "repair" },
     { "from": "active",   "action": "upgrade",   "actor": "user", "pass": "active",   "fail": "active" },
+    { "from": "active",   "action": "replace",   "actor": "user", "pass": "active",   "fail": "active" },
     { "from": "active",   "action": "disable",   "actor": "user", "pass": "disabled", "fail": "active" },
     { "from": "active",   "action": "uninstall", "actor": "user", "pass": "removed",  "fail": "active" },
     { "from": "active",   "action": "damage",    "actor": "host", "pass": "repair",   "fail": "active" },

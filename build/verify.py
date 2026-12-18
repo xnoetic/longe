@@ -102,6 +102,11 @@ def unit():
     nested = {name for name in names if name.startswith("Longe.Host.Tests.NestedDependencyTests.")}
     if len(cross_end) < 5 or len(nested) < 7:
         raise ValueError("Missing A-33 cross-end event or nested dependency cases")
+    # #111 condition 3, D-51. The package-ID and version cases moved in before the reuse packages batch was deleted.
+    ported = {"packageIds": sum(".CenterScenarios.R11_R16_PackageIdsFollowTheHostRule(" in name for name in names),
+              "versions": sum(name.startswith("Longe.Host.Tests.VersionRuleTests.") for name in names)}
+    if ported["packageIds"] < 26 or ported["versions"] < 23:
+        raise ValueError(f"Missing the package-ID or version cases taken from the reuse batch: {ported}")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
                 "S21_OtherApplicationDoesNotInheritTheWorkbenchSkills",
@@ -120,7 +125,8 @@ def unit():
     if required - actual:
         raise ValueError("Missing Host runtime cases: " + ", ".join(sorted(required - actual)))
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
-            "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required)}
+            "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
+            "takenFromReuse": ported}
 
 
 def workbench():
@@ -178,7 +184,7 @@ def formal():
     run(["bash","formal/gate/formal-gate.sh"], env=env)
     vectors = (ROOT / "formal/vectors/host-vectors.json").read_bytes()
     count = len(json.loads(vectors)["vectors"])
-    if count != 429:
+    if count != 459:
         raise ValueError("Incomplete Longe vector coverage")
     cases = ET.parse(output("model.trx")).findall(".//{*}UnitTestResult")
     replayed = [r for r in cases if "HostFormalVectorTests.MatchesLean" in r.attrib["testName"]]
@@ -209,7 +215,20 @@ def formal():
     liupei_replays = [r.attrib["testName"] for r in cases if "LiupeiFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(liupei_cases) != 460 or len(liupei_replays) != len(liupei_cases) or len(set(liupei_replays)) != len(liupei_cases):
         raise ValueError("Incomplete or duplicate liupei replay")
-    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)), "hostVectors":count,
+    m4 = {}
+    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 538),
+                                ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
+                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154)):
+        raw = (ROOT / "formal/vectors" / file).read_bytes()
+        rows = json.loads(raw)["vectors"]
+        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
+            raise ValueError(f"Incomplete or duplicate replay of {file}")
+        m4[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest(),
+                    "rejections": sum(isinstance(v["expected"], str) and v["expected"].split(":")[0].isupper()
+                                      and v["expected"] != "OK" for v in rows)}
+    m4_total = sum(x["vectors"] for x in m4.values())
+    return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases) + m4_total + 3), "hostVectors":count,
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
             "workbenchDenials":sum(v["expected"] == "denied" for v in inputs),
@@ -219,7 +238,7 @@ def formal():
             "harnessProtocolVectors":len(protocol_inputs),
             "harnessProtocolSha256":sha256(protocol).hexdigest(),
             "harnessProtocolDenials":sum(v["expected"] in ("deny", "denied") for v in protocol_inputs),
-            "liupeiVectors":len(liupei_cases), "liupeiSha256":sha256(liupei).hexdigest()}
+            "liupeiVectors":len(liupei_cases), "liupeiSha256":sha256(liupei).hexdigest(), "m4":m4}
 
 
 def python_suite(path, name):
@@ -246,7 +265,7 @@ def browser():
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
-    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","browser.xml",
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","developer.json","browser.xml",
          "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json",
          "workbench-competition.json","workbench-revocation.json","workbench-classic.json"])
     # S-6 / A-32, A-34. The help detail checks start their own Host. Run them alone, after the
@@ -286,7 +305,15 @@ def browser():
                  "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390",
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390",
                  "window-detached-tutorial","window-detached-session","window-detached-session-dark",
-                 "window-detached-review","window-detached-tools","window-detached-revoked",
+                 "window-detached-review","window-detached-tools","window-detached-revoked","window-detached-developer",
+                 # M4, S-19..S-24. Developer mode, packing, dependencies and refusals, light and dark.
+                 "developer-dialog-1120","developer-empty-390","developer-preview-1120","developer-refused-1120",
+                 "developer-dependencies-1120","developer-dependencies-390","developer-depended-1120","developer-close-1120",
+                 "developer-repair-1120","developer-repair-390","developer-repair-detail-1120","developer-repair-stop-1120",
+                 "developer-repair-dark-1120","developer-repair-stop-dark-1120","developer-unmet-dark-1120",
+                 "developer-settings-1120","developer-settings-dark-1120","developer-out-of-range-1120","developer-data-version-390",
+                 # D-81. The full-screen settings page carries the mark beside its own title.
+                 "developer-settings-title-1120","developer-settings-title-390",
                  "agent-usage-empty"):
         output(name + ".png")
     if sys.platform == "darwin":
@@ -349,7 +376,7 @@ def browser():
                  "restarted":True, "externalRequests":0}.items())):
         raise ValueError("Incomplete workbench and lifecycle evidence")
     cases = list(ET.parse(output("browser.xml")).iter("testcase"))
-    for name, expected_count in (("entry.test.mjs",7), ("workbench.test.mjs",32), ("connection.test.mjs",3)):
+    for name, expected_count in (("entry.test.mjs",8), ("workbench.test.mjs",32), ("connection.test.mjs",3)):
         if sum(case.get("file","").endswith(name) for case in cases) < expected_count:
             raise ValueError("Missing browser suite: " + name)
     for prefix, count in (("D-27 /", 2), ("D-28 /", 2), ("D-29 /", 2), ("D-33 /", 1), ("S-44 S-38 /", 1), ("D-35 S-37 /", 1), ("S-40 S-41 S-43 /", 1), ("S-40 /", 1), ("S-37 /", 1), ("S-45 S-46 S-49 /", 1), ("S-47 S-48 S-49 /", 1), ("S-50 S-51 /", 1), ("S-51 S-52 S-53 /", 1), ("S-54 S-55 S-56 S-57 /", 1), ("S-58 S-59 S-60 S-61 S-62 /", 1), ("S-63 S-64 S-65 /", 1), ("S-20 S-21 /", 1), ("S-21 /", 1)):

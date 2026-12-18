@@ -12,3 +12,9 @@ import Formal.HarnessProtocol
 import Formal.HarnessProtocolVectors
 import Formal.Liupei
 import Formal.LiupeiVectors
+import Formal.Admission
+import Formal.AdmissionVectors
+import Formal.Dependencies
+import Formal.DependenciesVectors
+import Formal.DeveloperMode
+import Formal.DeveloperModeVectors

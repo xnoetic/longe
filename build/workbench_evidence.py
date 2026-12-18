@@ -31,7 +31,7 @@ def candidate():
     lock = json.loads((ROOT / "tests/workbench/baselines.json").read_bytes())
     return {
         "package": manifest["packageId"], "version": manifest["version"],
-        "api": manifest["api"], "data": manifest["data"], "capabilities": manifest["capabilities"],
+        "contract": manifest["contract"], "capabilities": manifest["capabilities"],
         "archiveSha256": sha256(archive).hexdigest(), "editorSha256": editor,
         "catalogueSha256": digest(packages),
         "publisherKeySha256": sha256(b64decode(descriptor["publicKey"], validate=True)).hexdigest(),

@@ -19,6 +19,8 @@ public sealed class ViewWindowTests : IDisposable
     {
         DevelopmentProfile.InitializeHost(home);
         File.WriteAllBytes(Path.Combine(home, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
+        // R-22. Packages here are signed by the profile's development key.
+        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
     }
 
     public void Dispose()
@@ -29,7 +31,7 @@ public sealed class ViewWindowTests : IDisposable
 
     private SignedBundle Make(string id, string version = "1.0.0", string[]? scopes = null, int api = 1)
     {
-        var app = new ApplicationManifest("test." + id, id, version, "bundle", id + ".html", api, 1,
+        var app = new ApplicationManifest("test." + id, id, version, "bundle", id + ".html", CenterScenarios.Range(api, 1),
             scopes ?? ["data.read", "data.write"]);
         var json = JsonSerializer.Serialize(app, DevelopmentProfile.Json);
         var files = new Dictionary<string, byte[]>
