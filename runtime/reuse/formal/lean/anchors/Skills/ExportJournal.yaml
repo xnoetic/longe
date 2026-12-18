@@ -1,0 +1,62 @@
+model: Skills/ExportJournal.lean
+reviewedAt: 0ccb917e58e1b5d6f5d529fca9f046553721c1ef
+anchors:
+- symbol: Longe.Skill.Library.Local.LocalSkillExports.ContinueAsync
+  pathHint: src/Longe.Skill.Library.Local/LocalSkillExports.cs
+  role: transition
+  claims:
+  - recover_preserves_external_edit_on_export
+  - recover_preserves_external_edit_on_remove
+  - recoverSlot_clears_pending
+  assumptions:
+  - target-digest-checked-before-retire-or-overwrite
+  normalizedSignatureHash: sha256:892c486710fb6aefab871724f45d77dcaadc32941a138512c972769a829a97de
+  normalizedBodyHash: sha256:76e31976de2cf15e1b4b7930ec03b016c3f8471356bfe03aec647e6a4c86939d
+  referencedSymbolsHash: sha256:8c8ab1f7e76748bfb66321bbbd03a101bb10b4ede2b0fd63cc653518f9222a5c
+  disposition: mapped
+- symbol: Longe.Skill.Library.Local.LocalSkillExports.RecoverAsync
+  pathHint: src/Longe.Skill.Library.Local/LocalSkillExports.cs
+  role: transition
+  claims:
+  - recoverSlot_clears_pending
+  assumptions:
+  - recovery-resumes-single-pending-journal-operation
+  normalizedSignatureHash: sha256:53a47da1eeda149022c922df703aeb42ee8fb26434a430bd378dd716a37fbb0f
+  normalizedBodyHash: sha256:1adb2e6955c285ca3c8b8c69b60149488cee7d991c8c5aec5989dc32afe2b44d
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Skill.Library.Local.LocalSkillExports.MatchesAsync
+  pathHint: src/Longe.Skill.Library.Local/LocalSkillExports.cs
+  role: guard
+  claims:
+  - recover_preserves_external_edit_on_export
+  - recover_preserves_external_edit_on_remove
+  assumptions:
+  - content-digest-modeled-as-nat
+  normalizedSignatureHash: sha256:e58035a0dd0fbe89f51ef8b294c3c270fbd783d51fb65cbfc0bbf924d561f3ef
+  normalizedBodyHash: sha256:14384d33a9da195e34d8d4a27d02f3690339e69bb28810b3cad4273f23781367
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Skill.Library.Local.LocalSkillExports.ObserveAsync
+  pathHint: src/Longe.Skill.Library.Local/LocalSkillExports.cs
+  role: guard
+  claims:
+  - observeAliasMatched_refl_of_same_normalized
+  assumptions:
+  - alias-comparison-case-insensitive-on-insensitive-filesystems
+  normalizedSignatureHash: sha256:e5000337a72e72b24c624d7d03ad04dea46d2b7884d597f6771f27214bd90016
+  normalizedBodyHash: sha256:007e7d472756ae54f081f9106cc89d69e21cc3c77722143514575ad62709eec3
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Skill.Library.Local.LocalSkillDiscovery.ScanCoreAsync
+  pathHint: src/Longe.Skill.Library.Local/LocalSkillDiscovery.cs
+  role: guard
+  claims:
+  - child_directory_not_double_counted
+  - root_plus_empty_categories_exact_count
+  assumptions:
+  - only-root-visits-increment-entry-budget
+  normalizedSignatureHash: sha256:fb264be3ed85fde014a378769ff44e9c71f108e06cd4110e9e2c08eca741a51f
+  normalizedBodyHash: sha256:cd13daf83857a77049b8299c5ca193f218d0b9a205b438c265e6856e9841af1c
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

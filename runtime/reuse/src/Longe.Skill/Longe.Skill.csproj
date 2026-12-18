@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="技能" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="Agent 技能注册表与动态技能激活注入。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="会话与上下文" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" />
+    <InternalsVisibleTo Include="Longe.Skill.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Longe.Core.Contracts\Longe.Core.Contracts.csproj" />
+    <ProjectReference Include="..\Longe.LocalStorage\Longe.LocalStorage.csproj" />
+  </ItemGroup>
+
+</Project>

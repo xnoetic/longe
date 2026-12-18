@@ -118,6 +118,20 @@
         "Longe.Expedition.Logbook.Tests": 11
       },
       "skips": []
+    },
+    "skills": {
+      "title": "M8 技能库的中央库、本机发现、外部副本与 Git 来源",
+      "milestone": "M8",
+      "projects": [
+        "Longe.Skill",
+        "Longe.Skill.Library",
+        "Longe.Skill.Library.Local",
+        "Longe.Workspace.Contracts"
+      ],
+      "tests": {
+        "Longe.Skill.Library.Local.Tests": 59
+      },
+      "skips": []
     }
   },
   "files": {
@@ -128,8 +142,8 @@
     },
     "Directory.Build.targets": {
       "upstream": "1147f4ae90939cde11084c4cd845e8120ad7fe98ed7737cddfa6f0fdc1996edb",
-      "reason": "保留文档注释强制与包身份写入；测试辅助只留本批用到的三组并改取 runtime/cordis/tests/TestSupport；新增目标只把指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的旧相对引用改指 runtime/cordis，其余找不到的引用报错，工程文件不改",
-      "local": "b7fe37cebdef08d5ccfe31b7eafe6363f75608fc1d01199b5c21f327d3cf7af9"
+      "reason": "保留文档注释强制与包身份写入；测试辅助只留本批用到的三组并改取 runtime/cordis/tests/TestSupport；新增目标只把指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的旧相对引用改指 runtime/cordis，其余找不到的引用报错，工程文件不改；新增 UseEnvironmentScope 选项，把取自旧仓 tests/TestSupport 的进程环境变量快照夹具编进声明它的测试（技能库的 Git 来源测试要用）",
+      "local": "7f55ba59a2b75c9fe00216fa387bb5d655e254a7da74a9fcc0f31f8ea21deee0"
     },
     "Directory.Packages.props": {
       "upstream": "b946b7cc1887f8139b995abea018eeca597e0df8d05603b24023f7e186a001ea",
@@ -472,8 +486,8 @@
     },
     "formal/lean/LongeFormal.lean": {
       "upstream": "5363bbb3cc21acb37ad10c88a85acf3d076d90821525fb35424af577e64500be",
-      "reason": "只导入随代码迁入、仍在本目录的 48 个旧模型（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征的蓝图与营地、LocalStorage），保留旧仓的导入顺序与头注释；清单准入与语义版本两个模型随 packages 批次删除（#111 条件 3）",
-      "local": "1f95873b84e3b434e04a62103816fba7f7bf11ef72eae7aae951beee7b84a273"
+      "reason": "只导入随代码迁入、仍在本目录的 50 个旧模型（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征的蓝图与营地、技能库的外部副本与 Git 来源、LocalStorage），保留旧仓的导入顺序与头注释；清单准入与语义版本两个模型随 packages 批次删除（#111 条件 3）",
+      "local": "41c72cf27e615416e09f3a04c05dd851ca69b7111457e44a61f6501fa34dd023"
     },
     "formal/lean/LongeFormal/DurableTasks/Idempotency.lean": {
       "upstream": "0b0f8ad990da4cca0b621bf2db9b5f4cad307cc933fa17935b47e4137769c4b7"
@@ -637,6 +651,12 @@
     "formal/lean/LongeFormal/Protocols/CodexForeignMcpDiagnostic.lean": {
       "upstream": "791c0ef3e4f1af393eabc64f3d62b87371f3e50050def7ba283f0610a1162da7"
     },
+    "formal/lean/LongeFormal/Skills/ExportJournal.lean": {
+      "upstream": "7b78cee096630605bf14e568fd890c7e78e3717377d7dd51950c325dcc91fdea"
+    },
+    "formal/lean/LongeFormal/Skills/GitSkillLocale.lean": {
+      "upstream": "4b6805e236811da142babdc3420e3f5f94916b849596eb5f9f6f57d5e2eb892f"
+    },
     "formal/lean/anchors/DurableTasks/Idempotency.yaml": {
       "upstream": "193bb1b26d4831a9494e0f76cac28817bd5c760021013550d73723ada04f50d4"
     },
@@ -782,6 +802,12 @@
     },
     "formal/lean/anchors/Protocols/CodexForeignMcpDiagnostic.yaml": {
       "upstream": "4721f50affe968f141d73ca5f65bf0fd8dad208e6f37a53092098ea50270fa50"
+    },
+    "formal/lean/anchors/Skills/ExportJournal.yaml": {
+      "upstream": "0575d94f5b7d9b10bf2447afd15b4eb6acb024f352a741f7c1961736653631c2"
+    },
+    "formal/lean/anchors/Skills/GitSkillLocale.yaml": {
+      "upstream": "9e25f9806653092ac54773286d3fbfe1ce1ca31874a5929a2fe5c9a22990f593"
     },
     "formal/lean/lakefile.toml": {
       "upstream": "15248125ce727fb02dd309b65910c31677be1500c656de4bac72dfd20bbdf564",
@@ -1520,6 +1546,59 @@
     "src/Longe.Shell/ShellTypes.cs": {
       "upstream": "b56fc711dd452d1f84747e71f27a4ef812f1501b8da57cc6c026fe50410259b1"
     },
+    "src/Longe.Skill.Library.Local/GitSkillSource.cs": {
+      "upstream": "6751ab9629fb765350f0b04f6037ed11d2b7bd89b96ac33de6d36cc2b793408c"
+    },
+    "src/Longe.Skill.Library.Local/LocalSkillDiscovery.cs": {
+      "upstream": "9a0c660541578aa982782441f9c597ab85c610d9021d51ee2652fa2a38f1276c",
+      "reason": "本机发现只留绝对路径的根：取不到绝对的用户主目录时，旧实现拼出相对路径，扫描会跟着当前工作目录走进项目里的技能目录，与技能库 R-1「不扫项目」冲突（D-78）。ExplicitRootTests 覆盖",
+      "local": "fc9d35a4038b504a51b4a5b8fdd2b2b1d2d6aacab1e824ee1eb92a092779d620"
+    },
+    "src/Longe.Skill.Library.Local/LocalSkillExports.cs": {
+      "upstream": "d201c8d6be7bb0638a431f6b1b24c9513685ff0e681c93c30c8209ccc3ee8f8c",
+      "reason": "#122：导出记录目录只收宿主显式传入的绝对路径，空白和相对路径一律拒绝；旧实现会把记录目录建在进程的当前工作目录下。ExplicitRootTests 覆盖",
+      "local": "3958a01e2c22a6250a3450d054417bb16b475a63b6445cd650be5dfcc2644ad0"
+    },
+    "src/Longe.Skill.Library.Local/LocalSkillLibrary.cs": {
+      "upstream": "393154c08f01ea322d7d22cdc03616edee2f9e9e86deb6d3ee3faf48296e8d8e",
+      "reason": "#122：库目录只收宿主显式传入的绝对路径，相对路径会跟着进程的当前工作目录走，一律拒绝；空白旧实现已拒绝。ExplicitRootTests 覆盖",
+      "local": "08d57f82deb3b641c8ecc2934508062e4399f59d68aa47ac996c732be2d3ff29"
+    },
+    "src/Longe.Skill.Library.Local/Longe.Skill.Library.Local.csproj": {
+      "upstream": "ae0061f654d6abda158c6fc04d919ebbe39d9fb9810f7e5b461721e3b7a58b84"
+    },
+    "src/Longe.Skill.Library.Local/SkillExportConfig.cs": {
+      "upstream": "2fc5f4f7c0f969763bf2a38cdd3d62c7cf4bc988506e2f80ad71170c34bf01af"
+    },
+    "src/Longe.Skill.Library.Local/SkillLibraryConfig.cs": {
+      "upstream": "aca82ee7a4cb1e2b64d2654d2e3c30ce2c49b9a6fa94c2ead8cc46b4654de56b"
+    },
+    "src/Longe.Skill.Library/ISkillExports.cs": {
+      "upstream": "5cc078df10c48eaa9157bf2784700833887eded25ca66ff6ffe0b4fa15ac0cac"
+    },
+    "src/Longe.Skill.Library/ISkillLibrary.cs": {
+      "upstream": "a4439dc7c2ef4c2a2fa5c8226b7f759c568bbdfc6c4009790ea1c198a0aead9b"
+    },
+    "src/Longe.Skill.Library/Longe.Skill.Library.csproj": {
+      "upstream": "146bd230f00ed9c6092a5d4ab0ebd40848c44834a41add873f47eb144e5b706f"
+    },
+    "src/Longe.Skill.Library/SkillDiscovery.cs": {
+      "upstream": "6915a7fb3aa30d3e15fb089236611e917b50b821af3ae0f4e3e81ed580436d12"
+    },
+    "src/Longe.Skill/Longe.Skill.csproj": {
+      "upstream": "3842073a7d809d2f7419c8b563fc425c90e08fbf7a2f275690a673089054a09d",
+      "reason": "只编译技能库用到的三个文件：解析 SKILL.md 的 SkillDocument、它要的 SkillModel，以及 SkillModel 里引到的 SkillContent；去掉 Cordis、Core.AgentLoop、Core.Tools、Session.Projection 四个引用，它们只供模型可调的 skill_get、技能注册表和会话投影，这些部件不迁（D-78，M3 来源清单）",
+      "local": "1d8d2cb679dbd74f6e925bf23c61dda8a5f7f7c12302f502746febe2ca16642b"
+    },
+    "src/Longe.Skill/SkillContent.cs": {
+      "upstream": "55a64908f7d9de200f65b97c70a7070ae81d24512429807615713e23ec00b1ad"
+    },
+    "src/Longe.Skill/SkillDocument.cs": {
+      "upstream": "cef012a0fe74a0a8d9e58def21018dbe4b41b8cd5ad25209301bd2875eeff590"
+    },
+    "src/Longe.Skill/SkillModel.cs": {
+      "upstream": "10d42063c28e9ed0dbc42367aef2ef3313ce2c0918d2e03187530cff7be08dd0"
+    },
     "src/Longe.Storage.Gc.Contracts/Longe.Storage.Gc.Contracts.csproj": {
       "upstream": "4bfd9c61d5bee25fc14a026fd8161658447cee8c9a27edc0eeb01e42b77743a7"
     },
@@ -1626,6 +1705,18 @@
     },
     "src/Longe.Subprocess/SubprocessTypes.cs": {
       "upstream": "a6f9b82e72bf7a7d8c038d4c34069381f5ab5b3a2b823da9fe972da1c3dc976a"
+    },
+    "src/Longe.Workspace.Contracts/Longe.Workspace.Contracts.csproj": {
+      "upstream": "3b649a76ee030c998030185e347b60718aa48d09291b3edbf9a7cf85fe9c2e6b"
+    },
+    "src/Longe.Workspace.Contracts/WorkspaceKinds.cs": {
+      "upstream": "4ed83bc16cff2d2a841420aa8134df90a8668469bc88c02bd9d9d3a1cc827c39"
+    },
+    "src/Longe.Workspace.Contracts/WorkspaceModel.cs": {
+      "upstream": "d417403205aeb944f0d1768e98cfde97e318e3dc5434f2e9fa08d2353fe98abc"
+    },
+    "src/Longe.Workspace.Contracts/WorkspacePaths.cs": {
+      "upstream": "9da41721c9d48e0b8307be9f5be2336f04bfc1abe88d16036b04ddcc2bb56da3"
     },
     "tests/Longe.DurableTasks.Tests/DurableTasksReadCoalescerTests.cs": {
       "upstream": "bffb76a8c66a1c2fbcde5e68ff347d76fec5783ef7acc6fc58eee2de008b51a8",
@@ -1998,6 +2089,21 @@
     "tests/Longe.Protocols.Tests/Longe.Protocols.Tests.csproj": {
       "upstream": "e810bf429988eb8eb9cdc27c550c6d2e0a344ada712338d528415cc9508867b2"
     },
+    "tests/Longe.Skill.Library.Local.Tests/GitSkillSourceTests.cs": {
+      "upstream": "93dfcaa9374f2c6eb7b69618f3e8d0b73787a8d50db7880e9b56c4c2555daaf6"
+    },
+    "tests/Longe.Skill.Library.Local.Tests/LocalSkillDiscoveryTests.cs": {
+      "upstream": "6a78d79780b893759e27414df610c72952d0a82555c1da5d1ec8e203f59e3e39"
+    },
+    "tests/Longe.Skill.Library.Local.Tests/LocalSkillExportsTests.cs": {
+      "upstream": "deb90b7951afc84b378454280337c45ed18c37b0bb629426f7016b4a837a97a2"
+    },
+    "tests/Longe.Skill.Library.Local.Tests/LocalSkillLibraryTests.cs": {
+      "upstream": "84d78dcb0d1fe61d0a90428b1ee04d9ad0f9d8ff41348f117097b2829ed4c4a0"
+    },
+    "tests/Longe.Skill.Library.Local.Tests/Longe.Skill.Library.Local.Tests.csproj": {
+      "upstream": "5f0e3fad6aa9519584f2fcd9838487d7fee7222daf95b406249792e7a9e125fe"
+    },
     "tests/Longe.Storage.Json.Tests/JsonStorageBackendTests.cs": {
       "upstream": "7bf08fd2abf6244a6971a248dcae52c002d44d0f8ee3a91686cb265b0e9b8d4e"
     },
@@ -2036,13 +2142,19 @@
     "tests/Longe.Subprocess.Local.Tests/Longe.Subprocess.Local.Tests.csproj": {
       "upstream": "ab93c969ec7730aab5710e583a167d293edb6b5973ac5c612f0f5c5f24792276"
     },
+    "tests/TestSupport/EnvironmentScope.cs": {
+      "upstream": "25587275e584fdce4cddcf7734875565eb32bc336b7ea354e611488c115cadd3"
+    },
     "tests/TestSupport/EphemeralKestrel.cs": {
       "upstream": "aec4ea918355fdc0351812f6a010c2ba87b0c2be345a01455a9612419ea22038"
+    },
+    "tests/TestSupport/LocalTestTree.cs": {
+      "upstream": "a1a8a0b057a3242559d1bd4c22f64323dc6fa65b420247ed4515122fdad42b07"
     }
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "f37f09873c4a0d4cf37ae551963e1e9a9073a76d8d227d9ea6394010fe41ce82",
+      "sha256": "83ce03bcdce2ceb7a464d8a2de499997c1f7746e628a87c97821122191ceb152",
       "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
     },
     "tests/Longe.DurableTasks.Tests/ExplicitHomeTests.cs": {
@@ -2132,6 +2244,10 @@
     "tests/Longe.Novel.Review.Tests/ReviewSampleFixture.cs": {
       "sha256": "1081252ff319c06c97ee5fb50355d53fb8570cd0326cdac8d76ac0f05e22b971",
       "reason": "替换旧仓 tests/Longe.Novel.Review.Tests/LiveM58Fixture.cs，改读 Fixtures/review-sample/ 下的合成样例（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.Skill.Library.Local.Tests/ExplicitRootTests.cs": {
+      "sha256": "53f2af7413928bae3700e9c298051874a2804020845ecb3765b6a89f23e62b3c",
+      "reason": "新增：#122 与技能库 R-1 的反例。库目录、导出记录目录拒绝空白和相对路径，本机发现在主目录不是绝对路径时不留相对的根；换回旧仓原文件时其中 4 条失败，并在当前目录下建出目录"
     }
   },
   "lean": {
@@ -2376,6 +2492,16 @@
       "Protocols/CodexForeignMcpDiagnostic": {
         "batch": "agents",
         "theorems": 13,
+        "private": 0
+      },
+      "Skills/ExportJournal": {
+        "batch": "skills",
+        "theorems": 6,
+        "private": 0
+      },
+      "Skills/GitSkillLocale": {
+        "batch": "skills",
+        "theorems": 9,
         "private": 0
       }
     }

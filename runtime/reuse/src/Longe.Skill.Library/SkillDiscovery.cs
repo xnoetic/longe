@@ -1,0 +1,30 @@
+namespace Longe.Skill.Library;
+
+/// <summary>一个已知的全局技能安装入口。</summary>
+/// <param name="Provider">安装工具名称。</param>
+/// <param name="Location">安装入口的绝对路径，可能是链接。</param>
+public sealed record SkillDiscoveryLocation(string Provider, string Location);
+
+/// <summary>只读发现的技能；Location 已解析安装入口链接，导入时仍须重新验证完整内容。</summary>
+/// <param name="Name">来源目录名，作为导入名称建议。</param>
+/// <param name="Title">文档标题。</param>
+/// <param name="Description">有界描述。</param>
+/// <param name="Location">实际来源目录。</param>
+/// <param name="Installations">指向同一来源的已知安装入口。</param>
+/// <param name="Identity">与中央库一致的来源身份，包括宿主路径的大小写语义。</param>
+public sealed record DiscoveredSkill(string Name, string Title, string Description, string Location, IReadOnlyList<SkillDiscoveryLocation> Installations, string Identity);
+
+/// <summary>不能读取的安装入口或已触发的扫描边界；不影响其余可读取来源。</summary>
+/// <param name="Location">相关目录。</param>
+/// <param name="Message">可展示的原因。</param>
+public sealed record SkillDiscoveryIssue(string Location, string Message);
+
+/// <summary>全局安装的只读观察，不表示已入库或已启用。</summary>
+/// <param name="Skills">按实际来源去重的技能。</param>
+/// <param name="Issues">未能完整扫描的原因。</param>
+public sealed record SkillDiscoverySnapshot(IReadOnlyList<DiscoveredSkill> Skills, IReadOnlyList<SkillDiscoveryIssue> Issues);
+
+/// <summary>全局技能的只读正文快照；不含 frontmatter，不导入或启用。</summary>
+/// <param name="Title">技能显示名称。</param>
+/// <param name="Markdown">经过安全读取的 Markdown 正文。</param>
+public sealed record SkillDocumentPreview(string Title, string Markdown);

@@ -44,11 +44,15 @@
   <Project Path="src/Longe.Sandbox/Longe.Sandbox.csproj" />
   <Project Path="src/Longe.Session.Projection/Longe.Session.Projection.csproj" />
   <Project Path="src/Longe.Shell/Longe.Shell.csproj" />
+  <Project Path="src/Longe.Skill.Library.Local/Longe.Skill.Library.Local.csproj" />
+  <Project Path="src/Longe.Skill.Library/Longe.Skill.Library.csproj" />
+  <Project Path="src/Longe.Skill/Longe.Skill.csproj" />
   <Project Path="src/Longe.Storage.Gc.Contracts/Longe.Storage.Gc.Contracts.csproj" />
   <Project Path="src/Longe.Storage.Json/Longe.Storage.Json.csproj" />
   <Project Path="src/Longe.Storage/Longe.Storage.csproj" />
   <Project Path="src/Longe.Subprocess.Local/Longe.Subprocess.Local.csproj" />
   <Project Path="src/Longe.Subprocess/Longe.Subprocess.csproj" />
+  <Project Path="src/Longe.Workspace.Contracts/Longe.Workspace.Contracts.csproj" />
   <Project Path="tests/Longe.DurableTasks.Tests/Longe.DurableTasks.Tests.csproj" />
   <Project Path="tests/Longe.Expedition.Logbook.Tests/Longe.Expedition.Logbook.Tests.csproj" />
   <Project Path="tests/Longe.ExternalAgentProviders.Fakes/Longe.ExternalAgentProviders.Fakes.csproj" />
@@ -65,6 +69,7 @@
   <Project Path="tests/Longe.Novel.Production.Tests/Longe.Novel.Production.Tests.csproj" />
   <Project Path="tests/Longe.Novel.Review.Tests/Longe.Novel.Review.Tests.csproj" />
   <Project Path="tests/Longe.Protocols.Tests/Longe.Protocols.Tests.csproj" />
+  <Project Path="tests/Longe.Skill.Library.Local.Tests/Longe.Skill.Library.Local.Tests.csproj" />
   <Project Path="tests/Longe.Storage.Json.Tests/Longe.Storage.Json.Tests.csproj" />
   <Project Path="tests/Longe.Storage.Tests/Longe.Storage.Tests.csproj" />
   <Project Path="tests/Longe.Subprocess.Local.Tests/Longe.Subprocess.Local.Tests.csproj" />
