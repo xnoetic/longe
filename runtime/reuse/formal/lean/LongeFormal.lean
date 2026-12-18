@@ -29,6 +29,8 @@ import LongeFormal.LocalStorage.SecureOpen
 import LongeFormal.Meeting.Protocol
 import LongeFormal.Protocols.ClaudePermissionRouting
 import LongeFormal.Protocols.CodexForeignMcpDiagnostic
+import LongeFormal.Skills.ExportJournal
+import LongeFormal.Skills.GitSkillLocale
 import LongeFormal.Novel.ArchiveSchema
 import LongeFormal.Novel.Authority
 import LongeFormal.Novel.Story

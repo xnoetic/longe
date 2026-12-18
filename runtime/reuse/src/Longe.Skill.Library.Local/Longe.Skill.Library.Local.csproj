@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="PluginMarket.DisplayName" Value="本地技能库" />
+    <AssemblyMetadata Include="PluginMarket.Description" Value="本地技能文件目录索引与解析加载。" />
+    <AssemblyMetadata Include="PluginMarket.Category" Value="界面" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Longe.Workspace.Contracts/Longe.Workspace.Contracts.csproj" />
+    <InternalsVisibleTo Include="Longe.Skill.Library.Local.Tests" />
+    <ProjectReference Include="../Longe.Skill.Library/Longe.Skill.Library.csproj" />
+    <ProjectReference Include="../Longe.Skill/Longe.Skill.csproj" />
+    <ProjectReference Include="../Longe.Subprocess/Longe.Subprocess.csproj" />
+  </ItemGroup>
+</Project>

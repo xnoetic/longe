@@ -1,0 +1,35 @@
+model: Skills/GitSkillLocale.lean
+reviewedAt: 710b2486c7bf27ddbad5845c586f9ad4bb34e928
+anchors:
+- symbol: Longe.Skill.Library.Local.GitSkillSource.IsolatedEnvironment
+  pathHint: src/Longe.Skill.Library.Local/GitSkillSource.cs
+  role: transition
+  claims:
+  - unpinned_preserves_ambient
+  - fixed_effective_tag_is_C
+  - fixed_version_gate_always_ok
+  - counterexample_unpinned_language_localizes
+  - counterexample_unpinned_lc_all_localizes
+  - old_gate_fails_for_some_ambient
+  - same_ambient_passes_under_fix
+  - fixed_overrides_ambient_locale
+  assumptions:
+  - lc-all-c-or-posix-disables-translation-and-makes-language-inert
+  - non-english-catalog-tags-are-treated-as-unparseable-by-the-version-gate
+  - explicit-entries-written-after-the-ambient-copy-win-over-ambient-values
+  normalizedSignatureHash: sha256:19b0a71673c6697fe68bce2d75dfb6cfee56aa18c1d9ff8bceeede6f0925c61d
+  normalizedBodyHash: sha256:352875b98089b292c0de9f19f7ddb681530d04dc2901a42b3bfa18630334416c
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Skill.Library.Local.GitSkillSource.AcquireAsync
+  pathHint: src/Longe.Skill.Library.Local/GitSkillSource.cs
+  role: evidence
+  claims:
+  - counterexample_unpinned_language_localizes
+  - same_ambient_passes_under_fix
+  assumptions:
+  - git-version-output-is-gettext-wrapped-and-parsed-by-english-regex
+  normalizedSignatureHash: sha256:d87b2f95ee326e3068b8cffc8e5762ee09ed0743be55bd545478f9d5cd711b41
+  normalizedBodyHash: sha256:6eec61e6c066151cb1d3e4b626ea20750596d36fa428a22de1fb7ca09e06f730
+  referencedSymbolsHash: sha256:39d3678144df66f2ae49209cbf756ff1f74f98bd8e9ad2476b17c4fe1289a01c
+  disposition: mapped

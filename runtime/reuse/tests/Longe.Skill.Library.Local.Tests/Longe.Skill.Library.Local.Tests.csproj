@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><IsPackable>false</IsPackable><UseEnvironmentScope>true</UseEnvironmentScope></PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" /><PackageReference Include="xunit" /><PackageReference Include="xunit.runner.visualstudio" /></ItemGroup>
+  <ItemGroup><Using Include="Xunit" /><ProjectReference Include="../../src/Longe.Skill.Library.Local/Longe.Skill.Library.Local.csproj" /><ProjectReference Include="../../src/Longe.Subprocess.Local/Longe.Subprocess.Local.csproj" /></ItemGroup>
+  <ItemGroup><Compile Include="..\TestSupport\LocalTestTree.cs" Link="TestSupport\LocalTestTree.cs" /></ItemGroup>
+</Project>

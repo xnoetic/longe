@@ -46,6 +46,13 @@
     <Using Include="Longe.TestSupport.Eventually" Static="true" />
   </ItemGroup>
 
+  <!-- #1083：进程级环境变量快照/恢复夹具。 -->
+  <ItemGroup Condition="'$(UseEnvironmentScope)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/EnvironmentScope.cs"
+             Link="TestSupport/EnvironmentScope.cs" />
+    <Using Include="Longe.TestSupport" />
+  </ItemGroup>
+
   <!-- #1081：port-0 直绑 Kestrel 测试宿主（取代预留端口 TOCTOU）；使用方须引用 Microsoft.AspNetCore.App。 -->
   <ItemGroup Condition="'$(UseEphemeralKestrel)' == 'true'">
     <Compile Include="$(MSBuildThisFileDirectory)tests/TestSupport/EphemeralKestrel.cs"
