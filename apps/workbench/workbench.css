@@ -132,8 +132,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 .codebox{border:1px solid var(--hair);border-radius:10px;background:var(--sheet);overflow:hidden}
 .codebox .row{min-height:36px;padding:0 6px 0 14px;color:var(--muted);background:var(--sunken);border-bottom:1px solid var(--hair);gap:2px}
 .codebox .row small{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:var(--font-mono);font-size:var(--text-xs);font-weight:var(--weight-medium);letter-spacing:0.02em}
-.codebox .row button{min-height:28px;width:28px;padding:0;border-radius:6px;color:var(--muted)}
-.codebox .row button:hover:not(:disabled){color:var(--ink);background:var(--hover)}
+.codebox .row button:not(.fieldSwitch){min-height:28px;width:28px;padding:0;border-radius:6px;color:var(--muted)}
+.codebox .row button:not(.fieldSwitch):hover:not(:disabled){color:var(--ink);background:var(--hover)}
 .codebox pre{white-space:pre;max-height:340px;overflow:auto;margin:0;padding:12px 16px}
 .codebox pre.wrapLines{white-space:pre-wrap;overflow-wrap:anywhere}
 #jump{position:absolute;right:5px;top:44%;transform:translateY(-50%);display:grid;gap:0;max-height:30%;overflow:auto;scrollbar-width:none}

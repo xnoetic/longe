@@ -542,6 +542,9 @@
   background: var(--hover);
   color: var(--ink);
 }
+.rpActionRow:focus-visible {
+  outline-offset: -2px;
+}
 .rpActionRow svg {
   width: 14px;
   height: 14px;

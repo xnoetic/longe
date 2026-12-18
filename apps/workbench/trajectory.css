@@ -79,7 +79,7 @@ mark{background:#ffdf96;color:#472607;border-radius:2px}
 .fieldName{color:var(--ink);font-weight:var(--weight-semibold)}
 .fieldPair .fieldName::after{content:': ';color:var(--muted)}
 .fieldValue{color:var(--positive);user-select:text}
-.codebox .fieldSwitch{width:auto;padding:1px 7px;font-size:var(--text-xs)}
+.codebox .fieldSwitch{width:auto;min-height:26px;padding:0 8px;border-radius:6px;font-size:var(--text-xs)}
 .fieldSwitch[aria-pressed=true]{color:var(--accent);background:var(--tint)}
 @container desk (max-width:760px){
   #inspect{position:absolute;inset:0 0 0 auto;width:min(100%,375px);box-shadow:var(--shadow);z-index:2}

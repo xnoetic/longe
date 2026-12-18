@@ -310,7 +310,7 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
       list.focus({preventScroll:true})
     }
     dialog.addEventListener('keydown',e=>{
-      if(!e.isTrusted||!rows.length)return
+      if(!e.isTrusted||!rows.length||rows.every(r=>r.el.disabled))return
       if(e.key==='ArrowDown'){e.preventDefault();mark(at+1,true)}
       else if(e.key==='ArrowUp'){e.preventDefault();mark(at-1,true)}
       else if(e.key==='Home'){e.preventDefault();mark(0,true)}
@@ -396,7 +396,10 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     if(e.key==='Enter' && e.target.matches('[data-confirm]'))e.preventDefault()
   })
   dialog.showModal()
-  heading.focus({preventScroll:true})
+  // D-45. Approval dialogs keep initial focus on the close button; read-only previews focus the heading
+  // so pointer clicks do not paint a stray ring on ×.
+  const initialFocus=()=>((view==='review'?exit:heading).focus({preventScroll:true}))
+  initialFocus()
   // S-10. The first read changes nothing and its page has no buttons yet. Only 「独立窗口审阅」 can be
   // clicked meanwhile. It must not wait: the new window reads for itself, and the browser lets a page
   // open a window only shortly after the click.
@@ -431,7 +434,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     body.scrollTop=0
     syncScroll()
     requestAnimationFrame(syncScroll)
-    heading.focus({preventScroll:true})
+    initialFocus()
   }
   const back=()=>button('取消',()=>finish())
   const commit=(title,method,args,cls='primary')=>button(title,async()=>{
