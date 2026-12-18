@@ -9,7 +9,7 @@
     去空白后仍不是子串就判失败（`invalid-evidence:quote-mismatch:<doc>/<block>`，原因码不变）。
   - `ValidateFinding`：`NovelSourceRef.Span` 记映射后的区间，`QuoteHash` 对**原文切片**求
     UTF-8 SHA-256 小写 hex（与 core 的 `NovelJson.HashText` 同算法）。
-- 真实样本反例：M58 后续在 #1122 落地提交上的真实单章审校里，手机朝向矛盾等 3 条的 quote
+- 真实样本反例：M58 后续在 #1122 落地提交上的真实单章审校里，有 3 条的 quote（其中一条是 major 的章内矛盾）
   把相邻两段拼成一句（丢掉段落之间的空行），内容逐字正确却被精确查找判为 `quote-mismatch`。
 
 ## 建模

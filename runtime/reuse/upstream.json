@@ -580,10 +580,14 @@
       "local": "9a6cdbca52a68e133ff85ef5be23d1537cfd58253f96567509b00761b6f3db38"
     },
     "formal/lean/LongeFormal/Novel/ExclusionMatching.lean": {
-      "upstream": "3def8fc4ad7c42a1dee8d3d5fa99df73a5d01f8304ff896a15c0a8a3cc099733"
+      "upstream": "3def8fc4ad7c42a1dee8d3d5fa99df73a5d01f8304ff896a15c0a8a3cc099733",
+      "reason": "注释里逐字引用的五种排除句式及其片段取自旧仓真实试跑的模型输出，换成与 NovelPlanningTests 相同的手写合成句子（同 D-54 对测试样例的处理）；模型、定理和定理数不变",
+      "local": "ac9684824158a39ab7bf262848410dae92fee2caa3f287c00fef0052106cf9ad"
     },
     "formal/lean/LongeFormal/Novel/ExportCompletion.lean": {
-      "upstream": "f6bb36f090187b9dc48c45d78fbdfb7e7c2de31ed939e68ebacf8b1c8c941c34"
+      "upstream": "f6bb36f090187b9dc48c45d78fbdfb7e7c2de31ed939e68ebacf8b1c8c941c34",
+      "reason": "两个反例的章标题和正文首行取自旧仓真实试跑导出的正文，换成与 NovelExportChapterHeadingTests 相同的手写合成文字（同 D-54 对测试样例的处理）；定理陈述只换了这些文字，定理数不变",
+      "local": "661bc2a50b018a304646325ae171b32617e9d8898447ae1bddcd2521a2b6ab93"
     },
     "formal/lean/LongeFormal/Novel/ModelEnvelopeShape.lean": {
       "upstream": "0eb5e40c347f9dd3d5e0ad6f1e580ffc676d4678b3cd9f3aa5172c7e5dae54fe",
@@ -609,15 +613,17 @@
       "upstream": "428f05809be365deed863d8f76dbc9fd221722cdb57cefd2655e9856b3f73562"
     },
     "formal/lean/LongeFormal/Novel/ReviewQuoteLocation.lean": {
-      "upstream": "985a21a79540f512b6fa8caf18754b7054842b6b585f61482c9c30bf28376fc0"
+      "upstream": "985a21a79540f512b6fa8caf18754b7054842b6b585f61482c9c30bf28376fc0",
+      "reason": "注释描述真实审校反例时提到的具体矛盾取自那次试跑的正文，改成不带试跑内容的说法（同测试里的处理）；模型与定理不变",
+      "local": "7dd9571cd99d2babfd51417b38618ed66fef85dc9f3799778d00e76cba18d8a0"
     },
     "formal/lean/LongeFormal/Novel/ReviewStyle.lean": {
       "upstream": "c8ee3ba07308991f82af7f03df9610f15ca98680d89fda9f8cf13d62453c05fc"
     },
     "formal/lean/LongeFormal/Novel/RevisionInput.lean": {
       "upstream": "cf77113cc4f0cff2a3d05757aff81b8b23d0321a5b023ff38724a478edff1509",
-      "reason": "只改注释：指向缺陷记录的地方改指旧仓 7d9f6a6 的 formal/lean/findings/，本仓不搬这些记录（#124）；模型与定理不变",
-      "local": "f8d7e0e3cd18bbd81babdada1b910745422d2c0cc297d476d74124577b96d7c6"
+      "reason": "指向缺陷记录的注释改指旧仓 7d9f6a6 的 formal/lean/findings/，本仓不搬这些记录（#124）；样例冲突的说明文字取自旧仓真实试跑的审校，换成与 NovelBatchRevisionFindingsTests 相同的手写合成文字（同 D-54）；模型与定理不变",
+      "local": "abc9a22369a4967f50f102d28dd3971b35c7ec6f1946c41d54fdf2ee0e140297"
     },
     "formal/lean/LongeFormal/Novel/RevisionSafety.lean": {
       "upstream": "896c8c1997b9c953c215c13da3adbbdb2bf4a9ce9c5d84b6b64609e5d7891b40"
@@ -632,7 +638,9 @@
       "upstream": "d1b7503e15f36a5bb6f2f251983cb2d4cb763836b4d6ed5810feb4b9e523edd6"
     },
     "formal/lean/LongeFormal/Novel/TrialSeedRendering.lean": {
-      "upstream": "1836b5349ea40a74d48d8dace424efa21c0d66787d43029d4a20c6d14dd0caa2"
+      "upstream": "1836b5349ea40a74d48d8dace424efa21c0d66787d43029d4a20c6d14dd0caa2",
+      "reason": "反例的三条种子事件取自旧仓真实试跑的模型输出，换成手写的合成事件（同 D-54 对测试样例的处理）；输出形状、定理和定理数不变",
+      "local": "96062ff71dec28f8f04a6225e8b6aa1a4646f3739716887a93ebf3626bb3292b"
     },
     "formal/lean/LongeFormal/Novel/VariantPromotion.lean": {
       "upstream": "ca7a692999db0a2fb10f78f42a5b9f355131b9bf6c4f2cf74f8c0b91867e8483"
@@ -734,7 +742,9 @@
       "upstream": "746cdf1edf1400e126f3d42d8f8b6ad6b817ae01ec2e032ed01bc0759a7658f2"
     },
     "formal/lean/anchors/Novel/ExclusionMatching.yaml": {
-      "upstream": "4c3d981a3a3b4498822d3642936083c379ffb5a285e92f053daf00d993725b9c"
+      "upstream": "4c3d981a3a3b4498822d3642936083c379ffb5a285e92f053daf00d993725b9c",
+      "reason": "假设说明里举例的一个否定片段取自旧仓真实试跑的模型输出，换成与测试相同的合成片段（同 D-54）；锚点声称的定理不变",
+      "local": "f04a1389d718368c5cc6fb2f0ec3faa1dc011ad40178ebab8c6137e1752626ff"
     },
     "formal/lean/anchors/Novel/ExportCompletion.yaml": {
       "upstream": "4a2bea48cb556d84de8f8bfaa306494407d8e483dd8ba802b7ce63a1c3ce93be"

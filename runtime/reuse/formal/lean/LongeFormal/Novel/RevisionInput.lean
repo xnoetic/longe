@@ -442,10 +442,10 @@ theorem resolve_deterministic (progress : Progress) (service : Bool) (read : Rea
 
 /-! ## E. 反例与回归的可执行对照（`#eval` 输出见旧仓 longe-legacy 7d9f6a6 的 `formal/lean/findings/novel-revise-without-findings.md`） -/
 
-/-- 样例：一条 open 的 major 可验证冲突（真实试写第 3 章的第一条冲突）。 -/
+/-- 样例：一条 open 的 major 可验证冲突（形态同真实试写第 3 章的第一条冲突，文字是与修订测试相同的合成样例）。 -/
 def sampleFinding : Finding :=
   { id := "f-report-1-1", kind := Kind.verifiableConflict, severity := Severity.major,
-    status := Status.open_, explanation := "走时快慢判断自相矛盾" }
+    status := Status.open_, explanation := "雨量读数判断自相矛盾" }
 
 /-- 样例：报告只含上面那条必修发现。 -/
 def sampleReport : Report :=

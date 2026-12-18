@@ -1147,15 +1147,15 @@ theorem fixed_heading_is_legacy_without_number (pos : Nat) (t : ChapterTitle)
   unfold fixedHeading legacyHeading
   rw [if_neg hnot]
 
-/-- 反例（修复前）：标题自带「第三章」时，标题行把章序号写了两遍——真实试写导出的
-    `## 第 3 章 第三章 · 慢的那一格`。 -/
+/-- 反例（修复前）：标题自带「第三章」时，标题行把章序号写了两遍——真实试写导出过这样的
+    标题行，这里用与导出测试相同的合成标题：`## 第 3 章 第三章 · 缺的那一页`。 -/
 theorem legacy_heading_duplicates_chapter_label :
-    labelCount (legacyHeading 3 { number := some 3, rest := ["慢的那一格"] }) = 2 := by
+    labelCount (legacyHeading 3 { number := some 3, rest := ["缺的那一页"] }) = 2 := by
   decide
 
 /-- 对照（修复后）：同一章在修复后规则下只有一个章序号标签。 -/
 theorem fixed_heading_single_label_sample :
-    labelCount (fixedHeading 3 { number := some 3, rest := ["慢的那一格"] }) = 1 := by
+    labelCount (fixedHeading 3 { number := some 3, rest := ["缺的那一页"] }) = 1 := by
   decide
 
 -- ------------------------------------------------------------
@@ -1363,9 +1363,9 @@ theorem demoted_relative_order (shift : Nat) (a b : Line)
   rw [demoteLine_level_pos shift a ha, demoteLine_level_pos shift b hb]
   omega
 
-/-- 真实试写里的正文首行（`# 第一章 · 旧表进门`）+ 一行正文。 -/
+/-- 正文首行是一级标题（真实试写就是这种形态）+ 一行正文；文字是与导出测试相同的合成样例。 -/
 def sampleChapterBody : List Line :=
-  [{ level := 1, text := "第一章 · 旧表进门" }, { level := 0, text := "下午两点，商场三楼的广播在放歌。" }]
+  [{ level := 1, text := "第一章 · 上岛" }, { level := 0, text := "傍晚六点，补给船靠上码头，汽笛只拉了一声。" }]
 
 /-- 是否存在落在章标题层级或更浅的标题行。 -/
 def anyAtOrAboveChapterLevel (lines : List Line) : Bool :=
