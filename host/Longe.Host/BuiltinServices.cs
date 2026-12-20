@@ -24,6 +24,7 @@ internal sealed class BuiltinServices : IApplicationServices
     }
     private readonly string homeDir;
     private readonly StorageHealth? storage;
+    private readonly Func<string?>? userInstructionsDir;
     private readonly string effects;
     private readonly string providers;
     private readonly string applications;
@@ -43,13 +44,14 @@ internal sealed class BuiltinServices : IApplicationServices
     private const UnixFileMode PrivateDirectoryMode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
     private const UnixFileMode PrivateFileMode=UnixFileMode.UserRead|UnixFileMode.UserWrite;
 
-    internal BuiltinServices(string home,StorageHealth? health=null)
-        : this(home,()=>typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog"),health) { }
+    internal BuiltinServices(string home,StorageHealth? health=null,Func<string?>? userInstructionsDir=null)
+        : this(home,()=>typeof(BuiltinServices).Assembly.GetManifestResourceStream("Longe.BundledCatalog"),health,userInstructionsDir) { }
 
-    internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null)
+    internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null,Func<string?>? userInstructionsDir=null)
     {
         homeDir=home;
         storage=health;
+        this.userInstructionsDir=userInstructionsDir;
         effects=Path.Combine(home,"document-receipts-v1");
         providers=Path.Combine(home,"model-providers-v1");
         applications=Path.Combine(home,"applications");
@@ -292,7 +294,8 @@ internal sealed class BuiltinServices : IApplicationServices
             bundled ? new(providers,[new(binding.Owner.Identity,Path.Combine(applications,binding.Owner.Key,"sessions-v1")),
                 ..binding.Earlier.Select(e=>new EarlierStore(e.Identity,e.Store))]) : null,
             bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null)
-            {Storage=storage==null ? null : new Gate(storage)},
+            {Storage=storage==null ? null : new Gate(storage),
+             UserInstructionsDir=currentWorkbench ? userInstructionsDir : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
         if (bundled) lock (storeGate) activeWorkbenchDesk=desk;
         return new Scope(desk,bundled ? () => { lock (storeGate) if (ReferenceEquals(activeWorkbenchDesk,desk)) activeWorkbenchDesk=null; } : null);

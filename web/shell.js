@@ -81,7 +81,7 @@ async function api(path, body, raw = false) {
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
     redirect:'error', headers, cache:'no-store',
-    signal:AbortSignal.timeout(['picker','developer/folder'].includes(path) ? 120000 : path==='usage' ? 50000 : 15000) }
+    signal:AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 : path==='usage' ? 50000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -404,7 +404,9 @@ function renderConnection() {
 // D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
 let launching=false
-let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13}
+let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null}
+// The host path of the user instructions folder stays in the trusted shell; sandboxed pages never get it (D-83).
+const sandboxPreferences=()=>{const {userInstructionsDir:_hostOnly,...rest}=preferences;return rest}
 const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
 const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
@@ -661,7 +663,13 @@ const rightPanel=createRightPanel({
   linkProject:openHostProjectPicker,
   addProject() { homePage()?.port?.postMessage({selection:{action:'addProject'}}) },
   quoteFile(path,folder) { homePage()?.port?.postMessage({selection:{action:'quoteFile',path,folder:!!folder}}) },
-  panelAction(action) { homePage()?.port?.postMessage({selection:{action:'panelAction',...action}}) },
+  panelAction(action) {
+    if (action?.kind === 'openGeneralSettings') {
+      settingsPage.open('general', { focusSetting: action.focusSetting || 'user-instructions-dir' })
+      return
+    }
+    homePage()?.port?.postMessage({selection:{action:'panelAction',...action}})
+  },
   onLayoutChange() { syncWorkbenchChrome() }
 })
 const terminals=createTerminals({
@@ -684,7 +692,8 @@ function applyPreferences(value) {
     showSolarTermName:value.showSolarTermName!==false,
     chatWidth:value.chatWidth==='wide'?'wide':'standard',
     sendShortcut:value.sendShortcut==='mod-enter'?'mod-enter':'enter',
-    terminalFontSize:Number.isInteger(value.terminalFontSize)?value.terminalFontSize:13
+    terminalFontSize:Number.isInteger(value.terminalFontSize)?value.terminalFontSize:13,
+    userInstructionsDir:typeof value.userInstructionsDir==='string'&&value.userInstructionsDir?value.userInstructionsDir:null
   }
   if (preferences.themeMode && preferences.themeMode!==themeMode) setThemeMode(preferences.themeMode)
   season.setVisible(preferences.showLandscape)
@@ -694,7 +703,8 @@ function applyPreferences(value) {
   window.dispatchEvent(new CustomEvent('longe:preferences',{detail:preferences}))
   const page=homePage()
   if (page) {
-    page.port?.postMessage({preferences})
+    // Keep host filesystem path strictly on the trusted Host surface.
+    page.port?.postMessage({preferences:sandboxPreferences()})
   }
   settingsPage?.sync({reason:'preferences'})
 }
@@ -899,6 +909,7 @@ const settingsPage=createSettingsPage({
   optimisticPreferences,
   savePreferences,
   reloadPreferences:readPreferences,
+  pickInstructionsFolder:()=>api('preferences/instructions-folder',{}),
   setThemeMode,
   setShowLandscape:next=>season.setVisible(next),
   setShowSolarTermName:next=>season.setAlmanacVisible(next),
@@ -2270,7 +2281,7 @@ async function openApp(app,side=false,startNew=false) {
     if (target.expired) target.port.postMessage({stopped:true})
     else {
       syncChrome()
-      if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences})
+      if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences:sandboxPreferences()})
       if (target===homePage() && storage.current) target.port.postMessage({storage:brief(storage.current)})
       if (target.pendingSelection) {
         const pendingSelection = target.pendingSelection

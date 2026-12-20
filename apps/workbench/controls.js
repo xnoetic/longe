@@ -15,9 +15,11 @@ function initPanel(){}
 function renderPanel(){
   if(!state)return
   const s=state
+  const checkSig=(s.turnChecks||[]).map(c=>[c.task,c.boundarySeq,c.changeLabel,c.statusLabel,c.failedTools?.length||0,c.deniedActions?.length||0,c.incompleteTodoCount||0].join(':')).join(',')
+  const instrSig=s.instructions?JSON.stringify(s.instructions):''
   const version=[session||'',through,s.phase||'',s.revision||0,s.authorized?1:0,s.access||'',
     s.executor||s.agent||'',s.workspace||'',s.bound?1:0,s.folder?1:0,s.readOnly?1:0,s.tutorial?1:0,
-    projectTitle(s),s.label||'',s.destination||'',s.hasTurns?1:0,events.length].join('|')
+    projectTitle(s),s.label||'',s.destination||'',s.hasTurns?1:0,events.length,checkSig,instrSig].join('|')
   if(version===sideVersion)return
   sideVersion=version
   const {turns,requests,tools,totals,latest,stats}=traceModel
@@ -60,6 +62,18 @@ function renderPanel(){
     const doc=e.item.document
     return {seq:e.seq,target:doc.target,after:doc.after,canOpen:doc.id===s.document?.id&&s.target===doc.target}
   })
+  const turnChecks=(s.turnChecks||[]).map(c=>({
+    turnNumber:c.turnNumber,
+    seq:c.acceptedSeq,
+    changeLabel:c.changeLabel,
+    statusTone:c.statusTone,
+    statusLabel:c.statusLabel,
+    failedCount:c.failedTools?.length||0,
+    deniedCount:c.deniedActions?.length||0,
+    incompleteTodoCount:c.incompleteTodoCount||0,
+    hasCommandWarning:!!c.hasCommandWarning,
+    files:(c.files||[]).map(f=>({path:f.path,created:!!f.created,added:f.added,removed:f.removed}))
+  }))
   Longe.panelSummary?.({
     session:session||'',
     workspace:s.workspace||'',
@@ -68,8 +82,8 @@ function renderPanel(){
     readOnly:!!s.readOnly,
     tutorial:!!s.tutorial,
     projectName:projectTitle(s),
-    info:{config,run,availableHistory,hasTurns:!!s.hasTurns,failed,feedback},
-    results:{plans,receipts}
+    info:{config,run,availableHistory,hasTurns:!!s.hasTurns,failed,feedback,turnChecks,instructions:s.instructions||null},
+    results:{plans,receipts,turnChecks}
   })
 }
 // D-40, R-22. Clicking the permission trigger opens the Host's 4-tier picker directly.
@@ -88,6 +102,65 @@ function placeContextPanel(){
   panel.style.left=Math.max(edge,Math.min(innerWidth-w-edge,r.right-w))+'px'
   const above=r.top-h-gap
   panel.style.top=(above>=edge?above:Math.min(innerHeight-h-edge,r.bottom+gap))+'px'
+}
+function formatKiB(bytes){
+  if(!bytes)return '0 B'
+  return bytes<1024?bytes+' B':(bytes/1024).toFixed(1)+' KiB'
+}
+function instrSummaryText(ins){
+  if(!ins.loadedCount)return '0 份'
+  const base='已载入 '+ins.loadedCount+' 份 · '+formatKiB(ins.includedBytes)
+  if(!ins.capacityKnown)return base+'（窗口容量未知）'
+  return ins.isExternal?base+'（约 '+ins.ratioPercent+'% 估算）':base+'（'+ins.ratioPercent+'%）'
+}
+let ctxInstrOpen=false
+function renderContextInstructions(ins){
+  const wrap=node('div',null,'ctxInstr')
+  const fold=node('details',null,'ctxInstrFold')
+  fold.open=ctxInstrOpen
+  const sum=node('summary',null,'ctxInstrHead')
+  sum.setAttribute('aria-expanded',String(fold.open))
+  const left=node('span',null,'ctxInstrMain')
+  left.append(node('span','指令与规范','ctxInstrLabel'),node('span',instrSummaryText(ins),'ctxInstrStat'))
+  const badges=node('span',null,'ctxInstrBadges')
+  if(!ins.loadedCount&&!ins.skippedLinkCount)badges.append(node('span','未发现','ctxBadge ctxMuted'))
+  if(ins.truncated)badges.append(node('span','已截断','ctxBadge ctxWarn'))
+  if(ins.skippedLinkCount>0)badges.append(node('span','跳过链接 '+ins.skippedLinkCount,'ctxBadge ctxWarn'))
+  if(ins.highShare)badges.append(node('span','占比偏高','ctxBadge ctxWarn'))
+  if(badges.childElementCount)left.append(badges)
+  const toggle=node('span',fold.open?'收起 ▴':'明细 ▾','ctxInstrToggle')
+  sum.append(left,toggle)
+  fold.append(sum)
+
+  const list=node('div',null,'ctxInstrList')
+  if(ins.entries?.length){
+    for(const item of ins.entries){
+      const status=item.skippedLink?'跳过·链接':[item.truncated&&'已截断',item.diskChanged&&'磁盘已更新（下一轮生效）'].filter(Boolean).join(' · ')||'已钉固'
+      const clickable=!item.skippedLink&&item.scope==='project'&&state?.bound&&state?.folder
+      const row=clickable?button(null,()=>{closeContextPanel();openPanel('files')},'ctxInstrRow ctxInstrBtn'):node('div',null,'ctxInstrRow')
+      row.append(
+        node('span',item.scope==='project'?'项目':'用户','ctxScopeTag'),
+        node('span',item.relativePath,'ctxInstrPath'),
+        node('span',item.skippedLink?'—':formatKiB(item.includedBytes),'ctxInstrSize'),
+        node('span',status,'ctxInstrState'+(item.skippedLink||item.truncated||item.diskChanged?' warn':''))
+      )
+      list.append(row)
+    }
+  }else{
+    list.append(node('p','当前项目与已授权用户目录未发现 AGENTS.md 或 CLAUDE.md。','ctxInstrEmpty'))
+  }
+  if(!ins.userDirConfigured){
+    list.append(node('p','未配置用户级指令目录（可在设置 → 通用中配置）。','ctxInstrEmpty'))
+  }
+  fold.append(list)
+  fold.ontoggle=()=>{
+    ctxInstrOpen=fold.open
+    sum.setAttribute('aria-expanded',String(fold.open))
+    toggle.textContent=fold.open?'收起 ▴':'明细 ▾'
+    requestAnimationFrame(placeContextPanel)
+  }
+  wrap.append(fold)
+  return wrap
 }
 function renderContextPanel(){
   const panel=$('contextPanel')
@@ -108,6 +181,9 @@ function renderContextPanel(){
   pairs.append(pair('对话进度',m.turns.length+' 轮 · '+traceModel.stats.steps+' 步'+(m.speed?' · '+m.speed+' tok/s':'')))
   if(m.totals.requests)pairs.append(pair('累计用量',usageLabel(m.totals)+(m.cacheRate!=null?' · 缓存 '+m.cacheRate+'%':'')))
   rows.push(pairs)
+  if(state.instructions&&(state.bound||state.instructions.userDirConfigured)){
+    rows.push(renderContextInstructions(state.instructions))
+  }
   const foot=node('div',null,'row between ctxFoot')
   const compactBtn=button('整理上下文',async()=>{closeContextPanel();await compact()},'outline')
   compactBtn.id='compactAction'

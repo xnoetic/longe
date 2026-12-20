@@ -324,6 +324,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             attempt=job?.Step,generation=binding.Generation,
             capability=resolvedCapability,
             turn=activeTurn,
+            turnChecks=TurnChecksFor(s,orphan),
+            instructions=BuildInstructionHealth(s,job,chosen),
             resources=s.Resources.Values.ToArray(),
             checkpoints=s.Checkpoints.ToArray(),
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
@@ -533,7 +535,18 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs);
+        var userInstructionsDir=executor!="liupei" && !s.Tutorial && model.Profile.Dialogue
+            ? ReadUserInstructionsDir() : null;
+        var effectiveMaxInput=snapshot.Capacity>0
+            ? Math.Min(snapshot.MaxInput,Math.Max(0,snapshot.Capacity-snapshot.Reserve))
+            : snapshot.MaxInput;
+        var pinnedInstructions=executor!="liupei" && !s.Tutorial && model.Profile.Dialogue &&
+            (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
+            ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
+            : null;
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions);
+        if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
+        else lockedInstructions.Remove(s.Id);
         if (loading)
         {
             // R-34. One case per task: a new message is a new 立问.

@@ -15,10 +15,10 @@ try
     await using var health = new StorageHealth(home);
     await using var runtime = new HostRuntime();
     await runtime.StartAsync();
-    var services = new BuiltinServices(home,health);
+    var settings=new ShellSettings(home);
+    var services = new BuiltinServices(home,health,() => settings.Read().UserInstructionsDir);
     await using var center = new ApplicationCenter(home,runtime,services,health);
     await center.StartAsync();
-    var settings=new ShellSettings(home);
     await using var cleaner=new StorageCleaner(home,health,settings,
         ()=>services.WorkbenchStore,()=>services.ActiveWorkbenchDesk,()=>services.WorkbenchOwners);
     await using var terminals = new TerminalHub([Environment.ProcessPath!,
@@ -58,6 +58,11 @@ try
     {
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
         return Results.Json(health.Save(()=>settings.Apply(input)));
+    });
+    app.MapPost("/api/preferences/instructions-folder", async (HttpRequest request,CancellationToken token) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(new { folder=await ProjectPicker.RunAsync(ProjectPicker.InstructionsPrompt,token) });
     });
     var rail=new RailSettings(home);
     app.MapGet("/api/rail", () => Results.Json(rail.Read()));
