@@ -1,6 +1,6 @@
 # 默认 Agent 和能跟着项目一起升级的创作工具
 
-[构建顺序](build-order.md) · [窗口分工](host.md) · [应用授权](apps.md) · [六辔 Agent 设计](liupei-agent.md)
+[构建顺序](build-order.md) · [窗口分工](host.md) · [应用授权](apps.md) · [M7/M9 演进护栏](agent-evolution-guardrails.md) · [六辔 Agent 设计](liupei-agent.md)
 
 ## 从桌面入口开始
 
