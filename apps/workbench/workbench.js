@@ -45,12 +45,14 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
   review:'文档提案',access:'访问模式',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'你的回答',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执',
-  covenant:'约定卡',covenantAccepted:'已接受约定卡',covenantReturned:'退回约定卡的意见'}
+  covenant:'约定卡',covenantAccepted:'已接受约定卡',covenantReturned:'退回约定卡的意见',
+  projectPlanReview:'计划契约草案',projectPlanAccepted:'已接受计划契约',reviseProjectPlan:'修改计划的意见'}
 const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',erased:'删除附件内容',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
   route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
   tool:'工具请求',toolStarted:'开始读取',modelInterrupted:'请求已中断',review:'文档提案',confirmed:'已记录文档决定',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
   issuing:'提交文档',receipt:'发布回执',unknown:'结果待核对',expired:'授权到期',notExecuted:'未执行',grant:'授权范围',
-  covenant:'约定卡',covenantAccepted:'接受约定卡',covenantReturned:'退回约定卡',coldRead:'冷读',liupei:'装盘快照'}
+  covenant:'约定卡',covenantAccepted:'接受约定卡',covenantReturned:'退回约定卡',coldRead:'冷读',liupei:'装盘快照',
+  projectPlanReview:'拟定计划契约',projectPlanAccepted:'接受计划契约',reviseProjectPlan:'修改计划契约'}
 const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
 const msg=e=>causes[e?.message||e]||'无法确认结果。请保留当前输入，在应用管理中核对。'
 function node(name,text,cls){
@@ -236,9 +238,10 @@ function render(){
       if(state.unresolved.length)alertBox('仍缺少发布凭证，保留待核对。操作号 '+state.unresolved[0].id)
     }
   } else if(s.pending&&s.pending!=='question'){
-    reason=s.pending==='plan'?'先确认计划，尚未修改文件。':s.pending==='action'?'等你批准：'+s.action:
+    reason=s.pending==='plan'?'先确认计划，尚未修改文件。':s.pending==='projectPlan'?'先核对计划契约。接受只确定目标与范围，后续仍按所选访问模式处理。':
+      s.pending==='action'?'等你批准：'+s.action:
       s.pending==='covenant'?'先确认约定卡。接受只允许往下准备，不批准任何写入。':'请核对文档全文，决定是否写入。'
-    label=s.pending==='plan'?'查看计划':s.pending==='action'?'核对操作':s.pending==='covenant'?'核对约定卡':'审阅文档'
+    label=s.pending==='plan'?'查看计划':s.pending==='projectPlan'?'打开受信确认…':s.pending==='action'?'核对操作':s.pending==='covenant'?'核对约定卡':'审阅文档'
     taskAction=()=>present('review')
   }
   for(const button of document.querySelectorAll('.openResult')){
