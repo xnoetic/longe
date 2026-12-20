@@ -753,6 +753,83 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     page('已写入的文档',[info('文件',fact.target),node('pre',text),info('格式',fact.format),
       info('核对后的 SHA-256',fact.after),info('操作号',fact.id)])
   }
-  await run(({materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession})[view],true)
+  // D-85, R-8, R-10, R-21, R-22 (#159). Single-use cross-vendor outbound confirmation for zero-history cold review.
+  async function coldReview(){
+    const data=await call('coldReviewPreview',{session,task})
+    const rows=[
+      info('复核目标',data.goal||'（无文字目标）'),
+      info('改动范围',data.files?.length ? data.files.join('、') : '计划草案'),
+      info('命令记录',data.commands?.length ? data.commands.map(c=>`${c.command}（${c.brief}）`).join('；') : '本轮未运行命令'),
+      node('p','独立冷复核采用零历史只读模式：不传入主会话聊天历史、私有思考与作者答复；即使主会话处于完全访问，冷复核也禁止写文件与运行命令，且不修改主会话模型或外发授权。','ownerNote')
+    ]
+    if(data.blocked){
+      rows.push(node('p',data.blockReason||'无法发起冷复核。','ownerWarning'))
+      const acts=[back()]
+      if(data.blocked==='FOLDER')acts.push(button('重新选择项目文件夹',project,'primary'))
+      page('独立冷复核',rows,acts)
+      return
+    }
+    const list=data.models||[]
+    if(!list.length){
+      rows.push(node('p','当前没有可用的单一模型（独立冷复核不使用智能路由）。请在模型提供方里启用或配置至少一个可用模型。','ownerWarning'))
+      page('独立冷复核',rows,[back()])
+      return
+    }
+    let chosenModel=list[0],perspective='find_holes'
+    const modelWrap=node('section')
+    modelWrap.append(node('h3','选择复核模型（仅单一模型，跨厂商优先）'))
+    const modelList=node('div',null,'ownerLines')
+    const consent=toggle('仅授权本次独立冷复核将上述内容发往所选模型，不改变主会话模型与外发授权。',false)
+    const readsNote=node('p','所选模型可在复核中自行查找、读取本项目内的其他文件，读到的内容同样会发往该模型。','ownerWarning')
+    const updateConsent=()=>{
+      consent.box.hidden=!chosenModel.requiresOutboundConsent
+      consent.item.checked=false
+      readsNote.hidden=!chosenModel.readsProject
+    }
+    for(const [idx,m] of list.entries()){
+      const label=node('label',null,'ownerItem')
+      const radio=node('input')
+      radio.type='radio';radio.name='coldModel';radio.value=m.id;radio.checked=idx===0
+      radio.onchange=()=>{chosenModel=m;updateConsent()}
+      const desc=`${m.label}${m.differentVendor?'（跨厂商）':''} · ${m.destination}`
+      label.append(radio,node('span',desc))
+      modelList.append(label)
+    }
+    modelWrap.append(modelList)
+    rows.push(modelWrap)
+
+    const perspWrap=node('section')
+    perspWrap.append(node('h3','复核视角'))
+    for(const [val,txt] of [['find_holes','挑漏洞（默认）'],['verify','做验收']]){
+      const label=node('label',null,'ownerItem')
+      const radio=node('input')
+      radio.type='radio';radio.name='coldPerspective';radio.value=val;radio.checked=val==='find_holes'
+      radio.onchange=()=>{perspective=val}
+      label.append(radio,node('span',txt))
+      perspWrap.append(label)
+    }
+    rows.push(perspWrap)
+
+    const confirmDegraded=toggle('我已知晓原始 diff 不在内存，同意改发上述受影响文件的当前工作区内容。',false)
+    if(data.degraded){
+      rows.push(node('p',data.degradedWarning,'ownerWarning'),confirmDegraded.box)
+    }
+    updateConsent()
+    rows.push(readsNote,consent.box)
+
+    page('发起独立冷复核',rows,[
+      back(),
+      commit('发起独立冷复核','coldReviewStart',()=>{
+        if(data.degraded && !confirmDegraded.item.checked)throw {code:'CHANGED'}
+        if(chosenModel.requiresOutboundConsent && !consent.item.checked)throw {code:'NO_ROUTE'}
+        return {
+          session,task,model:chosenModel.id,perspective,
+          confirmCrossDestination:!!consent.item.checked,
+          confirmDegraded:!!confirmDegraded.item.checked
+        }
+      })
+    ])
+  }
+  await run(({materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview})[view],true)
   return result
 }

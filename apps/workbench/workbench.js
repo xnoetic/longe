@@ -52,7 +52,8 @@ const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划'
   tool:'工具请求',toolStarted:'开始读取',modelInterrupted:'请求已中断',review:'文档提案',confirmed:'已记录文档决定',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
   issuing:'提交文档',receipt:'发布回执',unknown:'结果待核对',expired:'授权到期',notExecuted:'未执行',grant:'授权范围',
   covenant:'约定卡',covenantAccepted:'接受约定卡',covenantReturned:'退回约定卡',coldRead:'冷读',liupei:'装盘快照',
-  projectPlanReview:'拟定计划契约',projectPlanAccepted:'接受计划契约',reviseProjectPlan:'修改计划契约'}
+  projectPlanReview:'拟定计划契约',projectPlanAccepted:'接受计划契约',reviseProjectPlan:'修改计划契约',
+  coldReviewIntent:'独立冷复核请求',coldReviewResult:'独立冷复核结果',coldReviewFailed:'独立冷复核中断'}
 const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
 const msg=e=>causes[e?.message||e]||'无法确认结果。请保留当前输入，在应用管理中核对。'
 function node(name,text,cls){
@@ -224,6 +225,7 @@ function render(){
   }else{
     if(first)renderContextRing()
     if(s.turnChecks?.length)renderTurnChecks(new Map(traceModel.turns.map(t=>[t.id,t])))
+    if(s.coldReviews?.length)renderColdReviews()
   }
   renderPanel()
   $('streamTitle').textContent=activeAgent().label
@@ -305,7 +307,7 @@ async function ensureSession() {
 function schedule(){
   clearTimeout(timer)
   if(!session||aborted)return
-  timer=setTimeout(guard(sync),state?.busy?280:2300)
+  timer=setTimeout(guard(sync),state?.busy||state?.coldReviews?.some(r=>r.status==='running')?280:2300)
 }
 function sync(initial){
   if(!session||aborted)return
@@ -477,7 +479,7 @@ function takeFocus(){
   if(document.hasFocus()||!Longe.focus)input.focus({preventScroll:true})
   else Longe.focus()
 }
-async function present(view,material){
+async function present(view,material,targetTask){
   if(sending||aborted||presenting)return
   presenting=view
   actions()
@@ -487,7 +489,7 @@ async function present(view,material){
     await ensureSession()
     const selected=session
     const anchorEl=view==='model'?$('model'):view==='access'?$('permissions'):null
-    const answer=await Longe.present(view,selected,state?.task,material,
+    const answer=await Longe.present(view,selected,targetTask??state?.task,material,
       anchorEl?anchorEl.getBoundingClientRect().toJSON():undefined)
     // The host's view has closed. Reading its result takes a moment, and the rail is live again.
     applying=true
