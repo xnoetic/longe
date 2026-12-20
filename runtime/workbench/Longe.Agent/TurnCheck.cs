@@ -156,6 +156,14 @@ internal static partial class TurnCheck
         {
             orphanTurn.BoundarySeq=conversation.Seq;
             orphanTurn.EndPhase=JobState.Interrupted;
+            // The host stopped before these tools reported back and nothing has reconciled them yet:
+            // their outcome is unknown, never a clean exit (same reading as Journal.Recover).
+            foreach (var open in orphanTurn.Tools.Where(t=>t.ResultSeq==null))
+            {
+                open.Interrupted=true;
+                open.Failed=true;
+                open.InterruptedCode=open.StartedSeq!=null ? "TOOL_OUTCOME_UNKNOWN" : "TOOL_NOT_STARTED";
+            }
         }
 
         var results=new List<TurnCheckSummary>();
@@ -176,6 +184,7 @@ internal static partial class TurnCheck
         int? lastWriteStep=null;
         string? lastWritePath=null;
         var readCount=0;
+        var unknownWrites=0;
         var failedTools=new List<TurnCheckFailure>();
 
         foreach (var tool in turn.Tools)
@@ -213,6 +222,8 @@ internal static partial class TurnCheck
                 lastWritePath=path;
             }
 
+            if (tool.Tool is ProjectTools.WriteFile or ProjectTools.Edit && tool.Interrupted && tool.InterruptedCode=="TOOL_OUTCOME_UNKNOWN")
+                unknownWrites++;
             if (tool.Failed || tool.Interrupted)
             {
                 var detail=string.IsNullOrWhiteSpace(tool.ResultText)
@@ -298,9 +309,11 @@ internal static partial class TurnCheck
 
         var changeLabel=hasWrites
             ? $"改 {files.Length} 文件 +{totalAdded} −{totalRemoved}"
-            : commands.Count>0
-                ? "仅运行命令"
-                : $"只读 {readCount} 次";
+            : unknownWrites>0
+                ? $"写入结果未知 {unknownWrites} 项"
+                : commands.Count>0
+                    ? "仅运行命令"
+                    : $"只读 {readCount} 次";
 
         var incompleteTodos=(turn.LatestTodos ?? [])
             .Where(t=>t.Status is not ("completed" or "cancelled"))

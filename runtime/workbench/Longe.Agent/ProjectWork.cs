@@ -23,6 +23,7 @@ public sealed partial class AgentDesk
         foreach (var key in outputs.Keys.Where(k=>k.Session==session).ToArray()) outputs.Remove(key);
         lockedInstructions.Remove(session);
         instructionHealthCache.Remove(session);
+        turnCheckCache.Remove(session);
     }
 
     private InstructionHealthView? BuildInstructionHealth(Conversation s,Job? job,IModel? chosen)
@@ -68,6 +69,16 @@ public sealed partial class AgentDesk
         }
         instructionHealthCache[s.Id]=(cacheKey,now,view);
         return view;
+    }
+
+    // #151. Snapshot() runs on every poll: the projection only changes when the journal grows.
+    private readonly Dictionary<string,(long Seq,bool Orphan,TurnCheckSummary[] Checks)> turnCheckCache=new(StringComparer.Ordinal);
+    private TurnCheckSummary[] TurnChecksFor(Conversation s,bool orphan)
+    {
+        if (turnCheckCache.TryGetValue(s.Id,out var c) && c.Seq==s.Seq && c.Orphan==orphan) return c.Checks;
+        var checks=TurnCheck.Project(s,orphan);
+        turnCheckCache[s.Id]=(s.Seq,orphan,checks);
+        return checks;
     }
 
     private const long InstructionHealthTtlMs=3000;
