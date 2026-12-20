@@ -172,4 +172,27 @@ public sealed class ContextTests
         Assert.Throws<ModelError>(()=>Contracts.Parse<Contracts.ReadArgs>(new ToolCall("c",Contracts.Read,
             "{\"materialId\":\"a\",\"materialId\":\"b\"}")));
     }
+
+    [Fact]
+    public void Issue154_CompactKeeps144RuneClipAndAnnotatesTruncatedUserMessages()
+    {
+        var s=new Conversation(Wire.Id());
+        void Add(Note n)=>s.Apply(new Entry(s.Seq+1,DateTimeOffset.UnixEpoch,n),Wire.Id());
+        Add(new("created"));
+        var longUser="第一段需求："+new string('甲',300)+"严禁修改公共接口";
+        Add(new("accepted",longUser,Request:Wire.Id()));
+        Add(new("answer","收到，已记录。"));
+        Add(new("accepted","简短追问",Request:Wire.Id()));
+        Add(new("answer","简短答复。"));
+        Add(new("accepted","最新提问",Request:Wire.Id()));
+        Add(new("answer","最新答复。"));
+
+        var rows=ContextView.Authorized(s,0,[]);
+        var condensed=ContextView.Compact(s,rows);
+        var expectedRunes=longUser.EnumerateRunes().Count();
+        Assert.Contains($"…（已截断，原文共 {expectedRunes} 字，见 #2）",condensed.Text);
+        Assert.DoesNotContain("严禁修改公共接口",condensed.Text);
+        Assert.Contains("#4 简短追问",condensed.Text);
+        Assert.DoesNotContain("原文共 4 字",condensed.Text);
+    }
 }
