@@ -112,9 +112,14 @@ internal static class ContextView
                 result.Append($"\n#{row.Seq} {row.Text}");
             else
             {
-                var text=string.Concat(row.Text.EnumerateRunes().Take(144));
-                if (text.Length<row.Text.Length) text+="…";
-                result.Append($"\n#{row.Seq} {text}");
+                var runes=row.Text.EnumerateRunes().ToArray();
+                if (runes.Length>144)
+                {
+                    var text=string.Concat(runes.Take(144));
+                    text+=row.Kind=="accepted" ? $"…（已截断，原文共 {runes.Length} 字，见 #{row.Seq}）" : "…";
+                    result.Append($"\n#{row.Seq} {text}");
+                }
+                else result.Append($"\n#{row.Seq} {row.Text}");
             }
             // R-25. Only the name survives, also when the excerpt above was cut.
             if (row.Seq<=session.Seq && session.Events[(int)row.Seq-1].Item.Attachments is {Length:>0} files)
