@@ -5652,6 +5652,10 @@ test('#159 independent cold review host sheet, card and bring-back-to-draft',
   assert.match(await owner.innerText(),/notice\.md/)
   assert.match(await owner.innerText(),/挑漏洞/)
   assert.match(await owner.innerText(),/做验收/)
+  // D-87 (#176): single configured model is same-origin -> requires explicit same-origin confirmation.
+  await button(owner,'发起独立冷复核').click()
+  await owner.locator('.ownerProblem').filter({hasText:/同源/}).waitFor()
+  await owner.getByRole('checkbox',{name:/与作者同源/}).check()
   await button(owner,'发起独立冷复核').click()
   await owner.waitFor({state:'hidden'})
 
@@ -5673,5 +5677,140 @@ test('#159 independent cold review host sheet, card and bring-back-to-draft',
   assert.match(draft,/已记下/)
   await page.waitForTimeout(300)
   assert.equal(await desk.locator('#record [data-kind=accepted]').count(),beforeCount)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// D-87 (#175-#179). End-to-end UI check for 3-tier criteria, pre-approval cold review,
+// in-flight amend_plan (zero permission widening), Host independent verify, manual triage & norms checkup.
+test('#175-#179 requisite variety: 3-tier plan, pre-approval cold review, amend_plan, host verify, triage & norms',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'必要多样性项目')
+  mkdirSync(folder)
+  mkdirSync(join(folder,'secrets'))
+  writeFileSync(join(folder,'notice.md'),'# 通知\n\n上午九点集合。\n')
+  writeFileSync(join(folder,'extra.md'),'保留内容\n')
+  writeFileSync(join(folder,'secrets','prod.env'),'TOKEN=secret\n')
+  writeFileSync(join(folder,'AGENTS.md'),'# 项目规范\n\n参阅 `docs/missing-guide.md` 与 `notice.md`。\n')
+
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1280,820)
+  await model.connect(page)
+  const owner=dialog(page)
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apRow[data-mode="plan"]').click()
+  await access(page).waitFor({state:'hidden'})
+
+  model.tools.steps=[[
+    'propose_plan',
+    {
+      goal:'动手更新 notice.md 时间并严禁触碰 secrets/',
+      criteria:[
+        {text:'notice.md 包含十点',mode:'command',verifyCommand:'grep -q 十点 notice.md'},
+        {text:'人工核对标题不变',mode:'manual'}
+      ],
+      outOfScope:['不触碰 secrets 目录'],
+      outOfScopePaths:['secrets/'],
+      plannedFiles:['notice.md'],
+      verifyCommands:['grep -q 十点 notice.md']
+    }
+  ]]
+  await say(page,'动手制定三档判据计划',false)
+
+  // 1. Open Host confirmation sheet -> shows 3-tier ratio summary + outOfScopePaths -> launch pre-approval cold review!
+  await desk.locator('#wait #confirm').filter({hasText:'打开受信确认…'}).click()
+  await owner.getByRole('heading',{name:'核对计划契约'}).waitFor()
+  const planSheetText=await owner.innerText()
+  assert.match(planSheetText,/共 2 条：1 条机器实测 · 0 条独立冷复核 · 1 条人工核对/)
+  assert.match(planSheetText,/secrets\//)
+  await button(owner,'批准前冷复核草案').click()
+
+  await owner.getByRole('heading',{name:'批准前冷复核计划草案'}).waitFor()
+  await owner.getByRole('checkbox',{name:/与作者同源/}).check()
+  await button(owner,'发起独立冷复核').click()
+  await owner.waitFor({state:'hidden'})
+
+  const preCard=desk.locator('.coldReviewCard').last()
+  await preCard.locator('.coldReviewState').filter({hasText:'已完成'}).waitFor()
+  assert.match(await preCard.locator('.coldReviewHead').innerText(),/同源/)
+
+  // 2. Manual triage: dismiss pre-approval review with explicit reason.
+  await button(preCard,'人工驳回').click()
+  await preCard.locator('.crDismissBox input').fill('草案已补充反例')
+  await button(preCard,'确认驳回').click()
+  await preCard.locator('.coldReviewTag').filter({hasText:'已人工驳回'}).waitFor()
+
+  // 3. Approve plan into acceptEdits; execution turn calls amend_plan, then edits notice.md WITHOUT running verifyCommand.
+  model.tools.steps=[
+    ['amend_plan',{
+      reason:'需同步更新 extra.md 备注',
+      goal:'动手更新 notice.md 时间并同步 extra.md',
+      criteria:[
+        {text:'notice.md 包含十点',mode:'command',verifyCommand:'grep -q 十点 notice.md'},
+        {text:'人工核对标题不变',mode:'manual'}
+      ],
+      outOfScope:['不触碰 secrets 目录'],
+      outOfScopePaths:['secrets/'],
+      plannedFiles:['notice.md','extra.md'],
+      verifyCommands:['grep -q 十点 notice.md']
+    }],
+    ['read_file',{path:'notice.md'}],
+    ['edit_file',{path:'notice.md',old:'九点',new:'十点'}]
+  ]
+  await desk.locator('#wait #confirm').filter({hasText:'打开受信确认…'}).click()
+  await owner.getByRole('heading',{name:'核对计划契约'}).waitFor()
+  await button(owner,'接受计划并执行（允许编辑）').click()
+  await owner.waitFor({state:'hidden'})
+
+  // 4. Approve in-flight amend_plan (zero permission widening: stays acceptEdits!).
+  await desk.locator('#wait #confirm').filter({hasText:'核对契约修订…'}).waitFor()
+  await desk.locator('#wait #confirm').click()
+  await owner.getByRole('heading',{name:'核对计划契约修订'}).waitFor()
+  assert.match(await owner.innerText(),/需同步更新 extra\.md 备注/)
+  assert.match(await owner.innerText(),/绝不扩大当前访问权限/)
+  await button(owner,'批准修订（保持当前权限）').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#mode').filter({hasText:'允许编辑'}).waitFor()
+
+  // 5. Execution turn completes with unrun verifyCommand -> Host one-click independent verify!
+  const card=desk.locator('#record .turnCheck').last()
+  await card.waitFor()
+  assert.match(await card.locator('.turnCheckBar').innerText(),/计划验证未跑 1/)
+  await card.locator('.tcVerifyBtn').click()
+  await owner.getByRole('heading',{name:'宿主一键独立复验'}).waitFor()
+  assert.match(await owner.innerText(),/grep -q 十点 notice\.md/)
+  await button(owner,'运行宿主独立复验').click()
+  await owner.waitFor({state:'hidden'})
+
+  // TurnCheck updates with host-verified exit 0 evidence!
+  await card.locator('.turnCheckBar').click()
+  await card.locator('.tcTag').filter({hasText:'宿主复验'}).waitFor()
+  assert.match(await card.locator('.turnCheckBody').innerText(),/宿主独立复验退出 0/)
+
+  // 6. Right sidebar Info pane shows DeliveryMetrics & Norms Cold Checkup trigger.
+  await button(page.locator('#projectPanelTriggers'),'会话详情').click().catch(async()=>{
+    await page.locator('#openProjectPanel').click()
+    await page.locator('#addPanelTab').click()
+    await page.locator('.rpMenuItem[data-add-kind="info"]').click()
+  })
+  const info=page.locator('#infoPane')
+  await info.locator('.rpInstrFold').waitFor()
+  assert.match(await info.innerText(),/计划与交付事实/)
+  assert.match(await info.innerText(),/docs\/missing-guide\.md/)
+  await button(info,'按需规范冷体检…').click()
+  await owner.getByRole('heading',{name:'按需规范冷体检'}).waitFor()
+  await button(owner,'发起规范冷体检').click()
+  await owner.waitFor({state:'hidden'})
+  await info.getByText('最近规范冷体检',{exact:false}).waitFor()
+
+  // Check zero horizontal overflow on cards.
+  const overflow=await desk.locator('#record').evaluate(el=>el.scrollWidth-el.clientWidth)
+  assert.ok(overflow<=2,`unexpected horizontal overflow: ${overflow}px`)
   assert.deepEqual([errors,outside],[[],[]])
 })

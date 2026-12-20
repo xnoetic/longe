@@ -143,13 +143,25 @@ function buildTrace(events,s){
       attach(request,entry)
     }else if(k==='summary'){
       add(entry,'summary','整理了 '+(e.references?.length||0)+' 条记录 · '+e.usage.input+' → '+e.usage.output+' 字节（本机）',null,{body:e.text})
-    }else if(k==='coldReviewIntent'||k==='coldReviewResult'||k==='coldReviewFailed'){
+    }else if(k==='coldReviewIntent'||k==='coldReviewResult'||k==='coldReviewFailed'||k==='coldReviewRead'||k==='coldReviewTriage'||
+      k==='normsCheckupIntent'||k==='normsCheckupResult'||k==='normsCheckupFailed'){
       const label=k==='coldReviewIntent'?'独立冷复核 · '+(e.options?.label||e.model||'')+' · '+e.text:
-        k==='coldReviewResult'?'独立冷复核完成 · '+(e.model||''):'独立冷复核未完成 · '+(e.text||'')
-      add(entry,k==='coldReviewFailed'?'error':'context',label,turn,{model:e.model,options:e.options,usage:e.usage,code:e.code})
+        k==='coldReviewResult'?'独立冷复核完成 · '+(e.model||''):
+        k==='coldReviewFailed'?'独立冷复核未完成 · '+(e.text||''):
+        k==='coldReviewRead'?'冷复核外发读取 · '+(e.text||''):
+        k==='coldReviewTriage'?'冷复核消项 · '+(e.text||''):
+        k==='normsCheckupIntent'?'规范冷体检 · '+(e.options?.label||e.model||''):
+        k==='normsCheckupResult'?'规范冷体检完成 · '+(e.model||''):
+        '规范冷体检未完成 · '+(e.text||'')
+      add(entry,k==='coldReviewFailed'||k==='normsCheckupFailed'?'error':'context',label,turn,{model:e.model,options:e.options,usage:e.usage,code:e.code})
+    }else if(k==='hostVerifyResult'||k==='workspaceDiff'||k==='deviationAttribution'){
+      const label=k==='hostVerifyResult'?'宿主独立复验 · '+(e.hostVerify?.command||'')+' · '+(e.text||''):
+        k==='workspaceDiff'?'工作区对账 · '+(e.workspaceDiff?.gitAvailable?(e.workspaceDiff.changedPaths?.length||0)+' 处变动':'非 Git 目录'):
+        '偏离归因 · '+(e.text||'')
+      add(entry,k==='hostVerifyResult'&&e.code==='TOOL_FAILED'?'error':'context',label,turn,{code:e.code})
     }else if(['grant','revoke','route','project','access','erased'].includes(k) || k==='retry' && e.code==='SOURCE_SWITCH'){
       add(entry,'context',e.text||e.project||'项目',k==='retry'?turn:null,{sources:e.sources,code:e.code})
-    }else if(['approvedPlan','revisePlan','projectPlanReview','projectPlanAccepted','reviseProjectPlan','actionReview','actionApproved','actionDenied','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
+    }else if(['approvedPlan','revisePlan','projectPlanReview','projectPlanAccepted','reviseProjectPlan','projectPlanAmendReview','projectPlanAmended','reviseProjectPlanAmend','actionReview','actionApproved','actionDenied','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
       const issue=['failed','interrupt','attemptFailed'].includes(k)
       add(entry,issue?'error':k==='answer'||k==='plan'?'assistant':'decision',
         e.text||noteLabels[k]||stepLabels[k]||e.code,turn,{code:e.code})

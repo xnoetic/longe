@@ -144,7 +144,7 @@ def workbench():
                   "NavigationTests", "SkillTests", "AttemptTests", "LiupeiTests", "LiupeiHarnessTests",
                   "HarnessProtocolTests", "DialogueTests", "ProjectToolsTests", "ProjectBrowserTests",
                   "AttachmentTests", "ShellCompletionTests", "UsageProviderTests", "UsageRuntimeTests",
-                  "UsageLinkTests"):
+                  "UsageLinkTests", "RequisiteVarietyProbesTests"):
         if not any(("." + suite + ".") in name for name in names):
             raise ValueError(f"Missing workbench suite: {suite}")
     counts = {}
@@ -218,7 +218,7 @@ def formal():
     storage = (ROOT / "formal/vectors/storage-vectors.json").read_bytes()
     storage_inputs = json.loads(storage)["vectors"]
     storage_runs = [r.attrib["testName"] for r in cases if "StorageFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(storage_inputs) != 457 or len(storage_runs) != len(storage_inputs) or len(set(storage_runs)) != len(storage_inputs):
+    if len(storage_inputs) != 462 or len(storage_runs) != len(storage_inputs) or len(set(storage_runs)) != len(storage_inputs):
         raise ValueError("Incomplete or duplicate storage replay")
     # D-47 batch 1A. The reins, gates, covenant, promotion, reserve, badge and 察传察今 decisions.
     reins = (ROOT / "formal/vectors/liupei-reins-vectors.json").read_bytes()
@@ -239,8 +239,20 @@ def formal():
                     "rejections": sum(isinstance(v["expected"], str) and v["expected"].split(":")[0].isupper()
                                       and v["expected"] != "OK" for v in rows)}
     m4_total = sum(x["vectors"] for x in m4.values())
+    # D-87 (#180). TurnCheck & ColdReview decision cores.
+    turn_check = (ROOT / "formal/vectors/turn-check-vectors.json").read_bytes()
+    turn_check_cases = json.loads(turn_check)["vectors"]
+    turn_check_runs = [r.attrib["testName"] for r in cases if "TurnCheckFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(turn_check_cases) != 182 or len(turn_check_runs) != len(turn_check_cases) or len(set(turn_check_runs)) != len(turn_check_cases):
+        raise ValueError("Incomplete or duplicate turn-check replay")
+    cold_review = (ROOT / "formal/vectors/cold-review-vectors.json").read_bytes()
+    cold_review_cases = json.loads(cold_review)["vectors"]
+    cold_review_runs = [r.attrib["testName"] for r in cases if "ColdReviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    if len(cold_review_cases) != 308 or len(cold_review_runs) != len(cold_review_cases) or len(set(cold_review_runs)) != len(cold_review_cases):
+        raise ValueError("Incomplete or duplicate cold-review replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
-                               + len(storage_inputs) + len(reins_cases) + m4_total + 3), "hostVectors":count,
+                               + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases) + 3),
+            "hostVectors":count,
             "storageVectors":len(storage_inputs), "storageSha256":sha256(storage).hexdigest(),
             "sha256":sha256(vectors).hexdigest(), "workbenchVectors":len(inputs),
             "workbenchSha256":sha256(workbench).hexdigest(),
@@ -252,7 +264,10 @@ def formal():
             "harnessProtocolSha256":sha256(protocol).hexdigest(),
             "harnessProtocolDenials":sum(v["expected"] in ("deny", "denied") for v in protocol_inputs),
             "liupeiVectors":len(liupei_cases), "liupeiSha256":sha256(liupei).hexdigest(),
-            "liupeiReinsVectors":len(reins_cases), "liupeiReinsSha256":sha256(reins).hexdigest(), "m4":m4}
+            "liupeiReinsVectors":len(reins_cases), "liupeiReinsSha256":sha256(reins).hexdigest(),
+            "turnCheckVectors":len(turn_check_cases), "turnCheckSha256":sha256(turn_check).hexdigest(),
+            "coldReviewVectors":len(cold_review_cases), "coldReviewSha256":sha256(cold_review).hexdigest(),
+            "m4":m4}
 
 
 def python_suite(path, name):

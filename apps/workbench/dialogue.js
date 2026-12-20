@@ -16,12 +16,21 @@ function todoLines(items){
 }
 function planContractRef(plan){
   const box=node('div',null,'todoPlanRef')
-  box.append(node('div','计划契约 #'+plan.planSeq+' · '+plan.goal,'todoPlanHead'))
-  if(plan.criteria?.length){
+  const ver=plan.supersedesPlanSeq?`计划契约 #${plan.planSeq}（修订自 #${plan.supersedesPlanSeq}）`:'计划契约 #'+plan.planSeq
+  box.append(node('div',ver+' · '+plan.goal,'todoPlanHead'))
+  const critItems=plan.structuredCriteria?.length
+    ?plan.structuredCriteria
+    :(plan.criteria||[]).map(text=>({text,mode:'manual',verifyCommand:null}))
+  if(critItems.length){
+    const modeNames={command:'实测',cold_review:'冷复核',manual:'人工'}
     const sec=node('div',null,'todoPlanSec')
     sec.append(node('span','验收判据','todoPlanLabel'))
     const ul=node('ul',null,'todoPlanList')
-    for(const c of plan.criteria)ul.append(node('li',c))
+    for(const c of critItems){
+      const prefix='['+(modeNames[c.mode]||'人工')+'] '
+      const suffix=c.verifyCommand?'（'+c.verifyCommand+'）':''
+      ul.append(node('li',prefix+(c.text||'')+suffix))
+    }
     sec.append(ul)
     box.append(sec)
   }
@@ -30,6 +39,14 @@ function planContractRef(plan){
     sec.append(node('span','不碰范围','todoPlanLabel'))
     const ul=node('ul',null,'todoPlanList')
     for(const o of plan.outOfScope)ul.append(node('li',o))
+    sec.append(ul)
+    box.append(sec)
+  }
+  if(plan.outOfScopePaths?.length){
+    const sec=node('div',null,'todoPlanSec')
+    sec.append(node('span','不碰路径','todoPlanLabel'))
+    const ul=node('ul',null,'todoPlanList')
+    for(const o of plan.outOfScopePaths)ul.append(node('li',o,'tcMono'))
     sec.append(ul)
     box.append(sec)
   }

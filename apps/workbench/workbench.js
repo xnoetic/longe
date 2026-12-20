@@ -41,19 +41,24 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   INVALID_TOOL_ARGUMENTS:'模型给出的工具参数有误，没有执行。请重试或另选模型。',DUPLICATE_CALL:'模型重复提交了同一个工具请求，已停止。',
   REVOKED:'原有授权已变更或撤回，请重新确认模型和材料后再发送。',CREDENTIAL_CHANGED:'密钥已变更，原授权已撤回。请重新选择模型。',
   KEYCHAIN:'无法读取设备安全存储里的密钥。请解锁后再试。',NO_KEYCHAIN:'当前设备没有可用的安全存储。',
-  BAD_CREDENTIAL:'保存的密钥格式有误，请在模型提供方里重新保存。'}
+  BAD_CREDENTIAL:'保存的密钥格式有误，请在模型提供方里重新保存。',
+  SAME_ORIGIN:'所选复核模型与作者同源，请先在受信确认页明确勾选确认。'}
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
   review:'文档提案',access:'访问模式',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'你的回答',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执',
   covenant:'约定卡',covenantAccepted:'已接受约定卡',covenantReturned:'退回约定卡的意见',
-  projectPlanReview:'计划契约草案',projectPlanAccepted:'已接受计划契约',reviseProjectPlan:'修改计划的意见'}
+  projectPlanReview:'计划契约草案',projectPlanAccepted:'已接受计划契约',reviseProjectPlan:'修改计划的意见',
+  projectPlanAmendReview:'计划契约修订草案',projectPlanAmended:'已批准契约修订',reviseProjectPlanAmend:'修改契约修订的意见'}
 const stepLabels={accepted:'任务与来源',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',erased:'删除附件内容',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
   route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
   tool:'工具请求',toolStarted:'开始读取',modelInterrupted:'请求已中断',review:'文档提案',confirmed:'已记录文档决定',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
   issuing:'提交文档',receipt:'发布回执',unknown:'结果待核对',expired:'授权到期',notExecuted:'未执行',grant:'授权范围',
   covenant:'约定卡',covenantAccepted:'接受约定卡',covenantReturned:'退回约定卡',coldRead:'冷读',liupei:'装盘快照',
   projectPlanReview:'拟定计划契约',projectPlanAccepted:'接受计划契约',reviseProjectPlan:'修改计划契约',
-  coldReviewIntent:'独立冷复核请求',coldReviewResult:'独立冷复核结果',coldReviewFailed:'独立冷复核中断'}
+  projectPlanAmendReview:'提议修订计划契约',projectPlanAmended:'批准契约修订',reviseProjectPlanAmend:'修改契约修订',
+  workspaceDiff:'工作区真实改动对账',hostVerifyResult:'宿主独立复验',deviationAttribution:'偏离人工归因',
+  coldReviewIntent:'独立冷复核请求',coldReviewRead:'冷复核外发读取',coldReviewResult:'独立冷复核结果',coldReviewFailed:'独立冷复核中断',coldReviewTriage:'冷复核消项',
+  normsCheckupIntent:'规范冷体检请求',normsCheckupResult:'规范冷体检结果',normsCheckupFailed:'规范冷体检中断'}
 const id=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
 const msg=e=>causes[e?.message||e]||'无法确认结果。请保留当前输入，在应用管理中核对。'
 function node(name,text,cls){
@@ -65,6 +70,19 @@ function node(name,text,cls){
 const call=(operation,value)=>Longe.service(operation,value)
 let session,state,through=0,version=0,edits=0,dirty=false,conflict=false,composing=false,aborted=false
 let pending,presenting,applying=false,sending=false,opening=false,saving,refreshing,saveTimer,timer,pinned=true
+let continuePlanSeq=null
+function setContinuePlan(seq){
+  continuePlanSeq=seq!=null?Number(seq):null
+  const chip=$('planCarryChip')
+  if(chip){
+    chip.hidden=continuePlanSeq==null
+    if(continuePlanSeq!=null){
+      $('planCarryName').textContent='沿用计划 #'+continuePlanSeq
+      chip.title='本次发送将沿用已冻结的计划契约 #'+continuePlanSeq+' 作为核对基线，点击 × 取消'
+    }
+  }
+  syncActiveTags()
+}
 // Host S-26, S-27. The Host sends its one snapshot. This page only shows it and never measures anything.
 // Typed text stays here while saving is paused. It is saved after recovery and never sent by itself.
 let space=null,spaceDismissed=null,checkingSpace=false
@@ -177,6 +195,7 @@ function actions(){
   $('send').disabled=locked||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly
   $('model').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
+  if($('clearPlanCarry'))$('clearPlanCarry').disabled=locked||state.readOnly||state.busy||!!pending
   $('confirm').disabled=locked||!!pending
   $('agent').disabled=locked||state.readOnly||state.busy||!!pending
   $('permissions').disabled=locked||spacePaused()||state.readOnly||!!pending
@@ -200,7 +219,7 @@ function render(){
   $('project').textContent=s.archived?'已归档':s.bound?projectTitle(s):activeAgent().label
   $('projectLabel').textContent=projectTitle(s)
   $('entry').hidden=false
-  $('phase').textContent=s.orphan?'上次执行已中断':phases[s.phase]||(s.tutorial?'离线练习':'')
+  $('phase').textContent=s.hostVerifying?'宿主独立复验中…':s.orphan?'上次执行已中断':phases[s.phase]||(s.tutorial?'离线练习':'')
   nameModel(s)
   const agentBtn=$('agent'),targetHost=has?$('agentSlot'):$('scope')
   if(agentBtn.parentNode!==targetHost){
@@ -242,9 +261,10 @@ function render(){
     }
   } else if(s.pending&&s.pending!=='question'){
     reason=s.pending==='plan'?'先确认计划，尚未修改文件。':s.pending==='projectPlan'?'先核对计划契约。接受只确定目标与范围，后续仍按所选访问模式处理。':
+      s.pending==='projectPlanAmend'?'执行中提议修订计划契约。批准仅更新本轮契约，不扩大访问权限。':
       s.pending==='action'?'等你批准：'+s.action:
       s.pending==='covenant'?'先确认约定卡。接受只允许往下准备，不批准任何写入。':'请核对文档全文，决定是否写入。'
-    label=s.pending==='plan'?'查看计划':s.pending==='projectPlan'?'打开受信确认…':s.pending==='action'?'核对操作':s.pending==='covenant'?'核对约定卡':'审阅文档'
+    label=s.pending==='plan'?'查看计划':s.pending==='projectPlan'?'打开受信确认…':s.pending==='projectPlanAmend'?'核对契约修订…':s.pending==='action'?'核对操作':s.pending==='covenant'?'核对约定卡':'审阅文档'
     taskAction=()=>present('review')
   }
   for(const button of document.querySelectorAll('.openResult')){
@@ -276,6 +296,7 @@ function blank() {
   state={title:'新会话',model:'',label:'选择模型',naming:preferredModel,access:'ask',agent:preferredAgent,executor:preferredAgent,sources:[],unresolved:[],available:[]}
   session=null
   skill=null
+  setContinuePlan(null)
   sideVersion=''
   Longe.clear?.()
   render()
@@ -308,7 +329,8 @@ async function ensureSession() {
 function schedule(){
   clearTimeout(timer)
   if(!session||aborted)return
-  timer=setTimeout(guard(sync),state?.busy||state?.coldReviews?.some(r=>r.status==='running')?280:2300)
+  const fast=state?.busy||state?.hostVerifying||state?.coldReviews?.some(r=>r.status==='running')||state?.normsCheckups?.some(r=>r.status==='running')
+  timer=setTimeout(guard(sync),fast?280:2300)
 }
 function sync(initial){
   if(!session||aborted)return
@@ -421,6 +443,7 @@ async function settled(result){
   pending=null
   // R-13. A direct receipt and a lookup of this exact request consume the same choice.
   if(result.state==='accepted'&&matched.skill)pick(null)
+  if(result.state==='accepted'&&matched.continuePlanSeq!=null)setContinuePlan(null)
   hide()
   await fresh()
   if(result.state==='accepted' && !dirty && input.value===matched.text){
@@ -450,11 +473,14 @@ async function send(){
     }
     pinned=true
     const exec=activeAgentId()
+    const writeMode=exec!=='liupei'&&!!state.canWrite&&!skill
+    const carry=continuePlanSeq!=null&&exec==='longe'&&!writeMode&&!skill&&state.bound?continuePlanSeq:null
     pending={session,request:id(),expected:state.seq,draftVersion:version,revision:state.revision,
-      model:state.model,text:input.value,write:exec!=='liupei'&&!!state.canWrite&&!skill,
+      model:state.model,text:input.value,write:writeMode,
       skill:skill?{id:skill.id,digest:skill.digest,catalog:catalog.catalog}:null,method:null,
       attachments:draftFiles().length?draftFiles().map(f=>f.id):null,
-      executor:exec,methodOptions:methodOptionsPayload()}
+      executor:exec,methodOptions:methodOptionsPayload(),
+      ...(carry!=null?{continuePlanSeq:carry}:{})}
     await settled(await call('submit',pending))
   } catch(e){
     if(pending){
@@ -541,6 +567,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     input.value=''
     resetFiles()
     skill=null
+    setContinuePlan(null)
     if(preview?.executor||preview?.agent)preferredAgent=preview.executor||preview.agent
     resetLiupeiOptions()
     closeSuggestions()
@@ -606,6 +633,7 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences,storag
 })())
 click('model',()=>present('model'))
 click('clearSkill',()=>{pick(null);input.focus({preventScroll:true})})
+click('clearPlanCarry',()=>{setContinuePlan(null);input.focus({preventScroll:true})})
 click('closeTerm',()=>$('termCard').close())
 click('latest',latest)
 click('hideError',hide)
@@ -633,6 +661,7 @@ Longe.signal.addEventListener('abort',()=>{
   if($('termCard').open)$('termCard').close()
   if($('viewer').open)$('viewer').close()
   catalog=skill=null
+  setContinuePlan(null)
   preferredAgent='longe'
   resetLiupeiOptions()
   renderSkill()
