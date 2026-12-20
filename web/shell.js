@@ -661,7 +661,13 @@ const rightPanel=createRightPanel({
   linkProject:openHostProjectPicker,
   addProject() { homePage()?.port?.postMessage({selection:{action:'addProject'}}) },
   quoteFile(path,folder) { homePage()?.port?.postMessage({selection:{action:'quoteFile',path,folder:!!folder}}) },
-  panelAction(action) { homePage()?.port?.postMessage({selection:{action:'panelAction',...action}}) },
+  panelAction(action) {
+    if (action?.kind === 'openGeneralSettings') {
+      settingsPage.open('general', { focusSetting: action.focusSetting || 'user-instructions-dir' })
+      return
+    }
+    homePage()?.port?.postMessage({selection:{action:'panelAction',...action}})
+  },
   onLayoutChange() { syncWorkbenchChrome() }
 })
 const terminals=createTerminals({

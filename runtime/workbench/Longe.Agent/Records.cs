@@ -96,7 +96,7 @@ internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Al
 // In particular no tool payload, document body, credential or model-private field.
 internal sealed record RequestInfo(Stage Stage, string Label, string Destination, bool External,
     string Instruction, string[] Tools, int Capacity, int Reserve, int MaxInput,
-    int EstimatedInput, int MessageCount, string? TargetId=null);
+    int EstimatedInput, int MessageCount, string? TargetId=null, string[]? Instructions=null);
 internal sealed record RequestTime(long ElapsedMs, long? FirstTextMs=null);
 internal sealed record Branch(string Parent,long Through,long RedactedThrough,string Title);
 internal sealed record ProjectRelation(string Parent,string Child,int Distance);

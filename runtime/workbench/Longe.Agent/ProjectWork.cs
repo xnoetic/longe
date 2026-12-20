@@ -8,6 +8,7 @@ public sealed partial class AgentDesk
     // What a call returned, for the owner to look at. Never persisted.
     private readonly Dictionary<(string Session,string Step),string> outputs=[];
     private readonly Queue<(string Session,string Step)> outputOrder=new();
+    private readonly Dictionary<string,PinnedInstructionsSnapshot> lockedInstructions=new(StringComparer.Ordinal);
     private const int MaxOutputs=240;
 
     private void Keep(Job job,string step,string? text)
@@ -20,6 +21,35 @@ public sealed partial class AgentDesk
     private void Forget(string session)
     {
         foreach (var key in outputs.Keys.Where(k=>k.Session==session).ToArray()) outputs.Remove(key);
+        lockedInstructions.Remove(session);
+    }
+
+    private InstructionHealthView? BuildInstructionHealth(Conversation s,Job? job,IModel? chosen)
+    {
+        if (!projectTools || s.Tutorial || s.Executor=="liupei") return null;
+        var userDir=ReadUserInstructionsDir();
+        string? projectRoot=null;
+        if (s.Workspace.Length>0 && projectRoots.TryGetValue(s.Workspace,out var known) && !known.Tutorial && !movedRoots.Contains(s.Workspace))
+            projectRoot=known.Root;
+
+        var cap=job?.Snapshot.Capacity ?? chosen?.Profile.Capacity ?? 0;
+        var reserve=job?.Snapshot.Reserve ?? chosen?.Profile.Reserve ?? 0;
+        var maxIn=job?.Snapshot.MaxInput ?? chosen?.Profile.MaxInput ?? 0;
+        var effectiveMaxInput=cap>0 ? Math.Min(maxIn>0 ? maxIn : cap,Math.Max(0,cap-reserve)) : 0;
+        var isExternal=job?.Snapshot.External ?? chosen?.Profile.External ?? false;
+
+        if (job?.PinnedInstructions is { } activePin)
+            return PinnedInstructions.ToHealthView(activePin,locked:true,effectiveMaxInput,isExternal);
+        if (lockedInstructions.TryGetValue(s.Id,out var lastPin))
+        {
+            var refreshedUserDir=!string.IsNullOrEmpty(userDir);
+            if (lastPin.UserDirConfigured!=refreshedUserDir)
+                lastPin=lastPin with { UserDirConfigured=refreshedUserDir };
+            return PinnedInstructions.ToHealthView(lastPin,locked:true,effectiveMaxInput,isExternal);
+        }
+        if (projectRoot==null && string.IsNullOrEmpty(userDir)) return null;
+        var live=PinnedInstructions.Discover(projectRoot,userDir,effectiveMaxInput);
+        return live==null ? null : PinnedInstructions.ToHealthView(live,locked:false,effectiveMaxInput,isExternal);
     }
 
     private object Output(OutputInput input)

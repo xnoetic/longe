@@ -258,4 +258,72 @@ public sealed class PinnedInstructionsTests
         Assert.DoesNotContain(ProjectTools.Run,model.Seen[0].Tools);
         Assert.Equal("plan",t.Snapshot().GetProperty("access").GetString());
     }
+
+    // #155. Instruction health view unit accuracy, unknown capacity, disk change flag, and trace-only digests.
+    [Fact]
+    public async Task Issue155_HealthViewReportsExactLocalEstimatedExternalUnknownCapacityAndDiskChange()
+    {
+        var root=Path.Combine(Path.GetTempPath(),"longe-health-155-"+Wire.Id());
+        var userDir=Path.Combine(root,"user");
+        Directory.CreateDirectory(userDir);
+        File.WriteAllText(Path.Combine(userDir,"AGENTS.md"),"USER_INSTR_"+new string('U',200),new UTF8Encoding(false));
+
+        var model=new Scripted(LocalProfile(capacity:20000,reserve:2000,maxInput:18000),Say("完成"));
+        try
+        {
+            await using var t=new TestSession([new PracticeModel(),model],userInstructionsDir:()=>userDir);
+            var project=Path.Combine(t.Root,"work");
+            Directory.CreateDirectory(project);
+            File.WriteAllText(Path.Combine(project,"AGENTS.md"),"PROJ_A_"+new string('A',300),new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(project,"CLAUDE.md"),"PROJ_B_DIFFERENT",new UTF8Encoding(false));
+
+            t.Id=Wire.Id();
+            t.Call("create",new {session=t.Id});
+            t.Call("project",new {session=t.Id,expected=t.Seq,root=project},true);
+            t.Route("helper",[]);
+
+            t.Send("核对指令健康");
+            await t.Wait();
+
+            var snap=t.Snapshot();
+            var health=snap.GetProperty("instructions");
+            Assert.True(health.GetProperty("userDirConfigured").GetBoolean());
+            Assert.True(health.GetProperty("locked").GetBoolean());
+            Assert.Equal(3,health.GetProperty("loadedCount").GetInt32());
+            Assert.True(health.GetProperty("capacityKnown").GetBoolean());
+            Assert.False(health.GetProperty("isExternal").GetBoolean());
+            Assert.True(health.GetProperty("ratioPercent").GetDouble()>0);
+            // Sandboxed UI snapshot never exposes raw host path or SHA-256 digests.
+            Assert.DoesNotContain(project,health.GetRawText());
+            Assert.DoesNotContain("sha256=",health.GetRawText());
+            // Technical digests ARE recorded in Trace (modelIntent.options.instructions).
+            var intent=t.Notes("modelIntent").Single();
+            Assert.Contains("sha256=",intent.GetProperty("options").GetProperty("instructions").GetRawText());
+
+            // Modifying AGENTS.md on disk marks diskChanged=true for "磁盘已更新（下一轮生效）".
+            File.WriteAllText(Path.Combine(project,"AGENTS.md"),"PROJ_A_UPDATED",new UTF8Encoding(false));
+            var afterEdit=t.Snapshot().GetProperty("instructions");
+            var projEntry=afterEdit.GetProperty("entries").EnumerateArray()
+                .Single(e=>e.GetProperty("scope").GetString()=="project" && e.GetProperty("relativePath").GetString()=="AGENTS.md");
+            Assert.True(projEntry.GetProperty("diskChanged").GetBoolean());
+
+            // Unknown capacity: ratioPercent is null and highShare is strictly false.
+            var rawSnap=PinnedInstructions.Discover(project,userDir,effectiveMaxInput:0)!;
+            var unknownView=PinnedInstructions.ToHealthView(rawSnap,locked:true,effectiveMaxInput:0,isExternal:true);
+            Assert.False(unknownView.CapacityKnown);
+            Assert.Null(unknownView.RatioPercent);
+            Assert.False(unknownView.HighShare);
+
+            // External known capacity: isExternal=true so UI labels "约 X%（估算）", >= 15% triggers HighShare.
+            var extView=PinnedInstructions.ToHealthView(rawSnap,locked:true,effectiveMaxInput:1500,isExternal:true);
+            Assert.True(extView.CapacityKnown);
+            Assert.True(extView.IsExternal);
+            Assert.True(extView.RatioPercent>0);
+            Assert.True(extView.HighShare);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root,true);
+        }
+    }
 }

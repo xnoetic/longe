@@ -29,6 +29,31 @@ internal sealed record PinnedInstructionsSnapshot(
     PinnedInstructionEntry[] Entries,
     string PinnedBlock);
 
+// #155. Sandboxed UI view: never includes raw host paths or technical digests (digests live in Trace only).
+internal sealed record InstructionHealthEntry(
+    string Scope,
+    string RelativePath,
+    int RawBytes,
+    int IncludedBytes,
+    bool Truncated,
+    bool SkippedLink,
+    bool DiskChanged);
+
+internal sealed record InstructionHealthView(
+    bool UserDirConfigured,
+    bool Locked,
+    int LoadedCount,
+    int TotalRawBytes,
+    int IncludedBytes,
+    int BudgetBytes,
+    bool Truncated,
+    int SkippedLinkCount,
+    bool CapacityKnown,
+    bool IsExternal,
+    double? RatioPercent,
+    bool HighShare,
+    InstructionHealthEntry[] Entries);
+
 internal static class PinnedInstructions
 {
     internal const int ChainCapBytes = 64 * 1024;
@@ -190,6 +215,49 @@ internal static class PinnedInstructions
         {
             return true;
         }
+    }
+
+    internal static InstructionHealthView ToHealthView(
+        PinnedInstructionsSnapshot snapshot,
+        bool locked,
+        int effectiveMaxInput,
+        bool isExternal)
+    {
+        var capacityKnown = effectiveMaxInput > 0;
+        double? ratio = capacityKnown
+            ? Math.Round(100.0 * snapshot.IncludedBytes / effectiveMaxInput, 1, MidpointRounding.AwayFromZero)
+            : null;
+        var entries = snapshot.Entries.Select(e => new InstructionHealthEntry(
+            e.Scope,
+            e.RelativePath,
+            e.RawBytes,
+            e.IncludedBytes,
+            e.Truncated,
+            e.SkippedLink,
+            locked && HasDiskChanged(e))).ToArray();
+        var loadedCount = entries.Count(e => !e.SkippedLink && e.IncludedBytes > 0);
+        return new InstructionHealthView(
+            UserDirConfigured: snapshot.UserDirConfigured,
+            Locked: locked,
+            LoadedCount: loadedCount,
+            TotalRawBytes: snapshot.TotalRawBytes,
+            IncludedBytes: snapshot.IncludedBytes,
+            BudgetBytes: snapshot.BudgetBytes,
+            Truncated: snapshot.Truncated,
+            SkippedLinkCount: snapshot.SkippedLinkCount,
+            CapacityKnown: capacityKnown,
+            IsExternal: isExternal,
+            RatioPercent: ratio,
+            HighShare: capacityKnown && ratio >= 15.0,
+            Entries: entries);
+    }
+
+    internal static string[]? TraceDigests(PinnedInstructionsSnapshot? snapshot)
+    {
+        if (snapshot == null || snapshot.Entries.Length == 0) return null;
+        return snapshot.Entries.Select(e => e.SkippedLink
+            ? $"{e.Scope}:{e.RelativePath} (skipped:link)"
+            : $"{e.Scope}:{e.RelativePath} ({e.IncludedBytes}/{e.RawBytes} B{(e.Truncated ? ", truncated" : "")}) sha256={e.Digest}").ToArray();
     }
 
     private static void ScanDirectory(List<DiscoveredFile> collected, string root, string scope)

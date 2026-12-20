@@ -324,6 +324,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             attempt=job?.Step,generation=binding.Generation,
             capability=resolvedCapability,
             turn=activeTurn,
+            instructions=BuildInstructionHealth(s,job,chosen),
             resources=s.Resources.Values.ToArray(),
             checkpoints=s.Checkpoints.ToArray(),
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
@@ -543,6 +544,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
             : null;
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions);
+        if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
+        else lockedInstructions.Remove(s.Id);
         if (loading)
         {
             // R-34. One case per task: a new message is a new 立问.

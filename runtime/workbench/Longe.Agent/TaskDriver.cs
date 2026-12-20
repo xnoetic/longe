@@ -565,7 +565,8 @@ public sealed partial class AgentDesk
                         var s=job.Snapshot;
                         var options=new RequestInfo(turn.Stage,s.Label,s.Destination,s.External,
                             turn.Messages[0].Content,turn.Tools,s.Capacity,s.Reserve,s.MaxInput,
-                            job.Model.Measure(turn),turn.Messages.Length,turn.Target);
+                            job.Model.Measure(turn),turn.Messages.Length,turn.Target,
+                            PinnedInstructions.TraceDigests(job.PinnedInstructions));
                         log.Append(job.Session,new Note("modelIntent",Task:job.Id,Step:step,
                             Model:s.ModelId,Fingerprint:Wire.Digest(turn),Options:options,
                             Generation:binding.Generation,Capability:s.ToStamp()));
