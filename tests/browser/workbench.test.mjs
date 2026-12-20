@@ -5187,6 +5187,8 @@ test('S-38 / #158 ask_user layout=compare supports compact tabs, desktop columns
     assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 A：本地日志')
     const overflow=await ask.evaluate(el=>el.scrollWidth-el.clientWidth)
     assert.ok(overflow<=2,`compareAsk compact overflow ${overflow}px dark=${dark}`)
+    const tabOverflow=await ask.locator('.compareTabs').evaluate(el=>el.scrollWidth-el.clientWidth)
+    assert.ok(tabOverflow<=1,`compare tabs overflow ${tabOverflow}px dark=${dark}`)
   }
   await setTheme(page,false)
   await checkGeometry(page,1024,768)
@@ -5205,6 +5207,7 @@ test('S-38 / #158 ask_user layout=compare supports compact tabs, desktop columns
   await ask.waitFor()
   await ask.locator('.compareCol').nth(1).click()
   assert.equal(await ask.locator('.compareCol').nth(1).getAttribute('data-selected'),'true')
+  assert.equal(await ask.locator('.compareTab').nth(1).getAttribute('data-picked'),'true')
   assert.equal(await sendBtn.isDisabled(),false)
   assert.equal(await rejectBtn.isDisabled(),true)
   await sendBtn.click()

@@ -159,8 +159,19 @@ public sealed class DialogueTests
     [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r","recommended":true,"recommendReason":"r1"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r","recommended":true,"recommendReason":"r2"}]}]}""")]
     [InlineData("""{"questions":[{"question":"a","layout":"compare","multiple":true,"options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
     [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]},{"question":"b"}]}""")]
+    [InlineData("""{"questions":[{"question":"a","options":[{"label":"x","tradeOff":"t"},{"label":"y"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","options":[{"label":"x","recommended":true,"recommendReason":"r"},{"label":"y"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r","recommendReason":" "},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
     public void S38_MalformedQuestionsNeverReachTheUser(string args)=>
         Assert.Equal("INVALID_TOOL_ARGUMENTS",Assert.Throws<ModelError>(()=>Dialogue.Questions(new("c",Dialogue.Ask,args))).Code);
+
+    [Fact]
+    public void Issue158_WellFormedCompareQuestionIsAccepted()
+    {
+        var q=Assert.Single(Dialogue.Questions(new("c",Dialogue.Ask,"""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r","recommended":true,"recommendReason":"why"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r","scopeHint":"1 个文件"}]}]}""")));
+        Assert.Equal("compare",q.Layout);
+        Assert.True(q.Options![0].Recommended);
+    }
 
     [Fact]
     public async Task Issue158_CompareOptionsRejectAllRequiresReasonResetsStepsAndGrantsNothing()
@@ -197,6 +208,7 @@ public sealed class DialogueTests
         // RejectAll without text or combined with a choice is rejected.
         Assert.Equal("BAD_INPUT",Code(()=>Answer(t,ask,new[]{new {choices=Array.Empty<int>(),text="",rejectAll=true}})));
         Assert.Equal("BAD_INPUT",Code(()=>Answer(t,ask,new[]{new {choices=new[]{0},text="理由",rejectAll=true}})));
+        Assert.Equal("BAD_INPUT",Code(()=>Answer(t,ask,new[]{new {choices=Array.Empty<int>(),text="   ",rejectAll=true}})));
         // RejectAll with explicit reason is accepted, resets step budget, and grants no write.
         Answer(t,ask,new[]{new {choices=Array.Empty<int>(),text="三者都未覆盖跨进程崩溃恢复，请重出",rejectAll=true}});
         var end=await t.Wait();

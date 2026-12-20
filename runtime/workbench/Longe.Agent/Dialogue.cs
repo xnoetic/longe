@@ -84,7 +84,7 @@ internal static class Dialogue
                         recommendedCount++;
                         if (!Short(o.RecommendReason,160)) throw Invalid();
                     }
-                    else if (!string.IsNullOrEmpty(o.RecommendReason))
+                    else if (o.RecommendReason!=null)
                     {
                         throw Invalid();
                     }
@@ -93,7 +93,8 @@ internal static class Dialogue
             }
             else if (q.Options is {Length:not 0} options &&
                 (options.Length is <2 or >8 || options.Any(o=>o==null || !Short(o.Label,160) ||
-                    o.Detail is {Length:>400}) || options.Select(o=>o.Label).Distinct(StringComparer.Ordinal).Count()!=options.Length))
+                    o.Detail is {Length:>400} || o.TradeOff!=null || o.RejectWhen!=null || o.ScopeHint!=null ||
+                    o.Recommended || o.RecommendReason!=null) || options.Select(o=>o.Label).Distinct(StringComparer.Ordinal).Count()!=options.Length))
             {
                 throw Invalid();
             }

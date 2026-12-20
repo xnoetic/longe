@@ -50,6 +50,7 @@ function renderCompareAsk(ask,box){
   }
   const syncSelected=()=>{
     cols.forEach((c,i)=>{c.dataset.selected=String(choices[i].checked)})
+    tabBtns.forEach((b,i)=>{b.dataset.picked=String(choices[i].checked)})
   }
 
   for(const [at,option] of options.entries()){
@@ -58,20 +59,26 @@ function renderCompareAsk(ask,box){
     tab.setAttribute('role','tab')
     tab.setAttribute('aria-selected',String(at===activeTab))
     tab.tabIndex=at===activeTab?0:-1
-    tab.append(node('span',option.label))
+    const uid='compare-'+ask.decision+'-'+at
+    tab.id=uid+'-tab'
+    tab.title=option.label
+    tab.setAttribute('aria-controls',uid)
+    tab.dataset.picked='false'
+    tab.append(node('span','已选','compareTabPicked'),node('span',option.label,'compareTabLabel'))
     if(option.recommended)tab.append(node('span','★','compareStar'))
     tab.onclick=()=>showTab(at)
     tab.onkeydown=e=>{
       if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
         e.preventDefault()
         showTab(at+(e.key==='ArrowRight'?1:-1))
-        tabBtns[activeTab].focus({preventScroll:true})
+        tabBtns[activeTab].focus()
       }
     }
     tabs.append(tab)
     tabBtns.push(tab)
 
     const col=node('label',null,'compareCol')
+    col.id=uid
     col.dataset.index=String(at)
     col.dataset.active=String(at===activeTab)
     col.dataset.selected='false'
@@ -80,7 +87,10 @@ function renderCompareAsk(ask,box){
     pick.type='radio'
     pick.name='ask-0'
     pick.value=String(at)
-    head.append(pick,node('span',option.label,'compareTitle'))
+    pick.setAttribute('aria-labelledby',uid+'-title')
+    const title=node('span',option.label,'compareTitle')
+    title.id=uid+'-title'
+    head.append(pick,title)
     if(option.recommended)head.append(node('span','推荐','compareBadge'))
     col.append(head)
     if(option.detail)col.append(node('p',option.detail,'compareDetail'))
@@ -142,8 +152,12 @@ function renderCompareAsk(ask,box){
   box.classList.add('compareAsk')
   box.replaceChildren(fieldset,row)
   ready()
-  if(document.activeElement===input||document.activeElement===document.body)
-    box.querySelector('input,textarea')?.focus({preventScroll:true})
+  // Focus the visible entry point: in the compact layout only the active column is shown, so focusing
+  // the first radio would land on a hidden element when the recommended option is not the first.
+  if(document.activeElement===input||document.activeElement===document.body){
+    const compact=getComputedStyle(tabs).display!=='none'
+    ;(compact?tabBtns[activeTab]:choices[activeTab])?.focus({preventScroll:true})
+  }
 }
 function renderAsk(){
   const ask=state.ask,box=$('ask')
