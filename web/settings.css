@@ -813,3 +813,42 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spStorageNote { display:flex;align-items:flex-start;gap:10px 12px;flex-wrap:wrap;padding:12px 16px;border-radius:10px;font-size:var(--text-base);background:var(--rose);color:var(--red);border:1px solid color-mix(in srgb,var(--red) 18%,transparent) }
 .spStorageNote > svg { flex:none;width:18px;height:18px;margin-top:2px }
 .spStorageNote p { flex:1 1 14em;min-width:0;margin:0;overflow-wrap:anywhere }
+
+/* D-86 (#160). Storage cleanup, auto-cleanup preview & audit. */
+.spNums { font-variant-numeric:tabular-nums }
+.spCleanupOverviewVal { display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end }
+.spCleanupBlock { display:flex;flex-direction:column;gap:12px;padding:14px 18px }
+.spCleanupBar { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap }
+.spCleanupLabel { font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--ink) }
+.spCleanupList { display:flex;flex-direction:column;gap:8px }
+.spCleanupItem {
+  display:flex;align-items:flex-start;gap:10px;
+  padding:8px 10px;border-radius:var(--r);border:1px solid var(--line);
+  background:var(--paper);cursor:pointer;font-size:var(--text-sm);line-height:var(--leading-ui);
+}
+.spCleanupItem.isDisabled { opacity:.58;cursor:default }
+.spCleanupItem input[type=checkbox] { margin-top:2px;flex:none }
+.spCleanupTitle { flex:1 1 12em;min-width:0;color:var(--ink);overflow-wrap:anywhere }
+.spCleanupMeta { flex:none;font-size:var(--text-xs);color:var(--muted);white-space:nowrap }
+.spCleanupArchived { border:1px solid var(--line);border-radius:var(--r);background:var(--paper);padding:8px 10px }
+.spCleanupArchivedHead {
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  cursor:pointer;font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--ink);
+}
+.spCleanupArchList { display:flex;flex-direction:column;gap:6px;margin-top:8px }
+.spCleanupHint { margin:0;font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui) }
+.spCleanupActions { display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap }
+.spCleanupStatusRow { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:4px }
+.spCleanupStatus { margin:0;font-size:var(--text-sm);color:var(--ink);line-height:var(--leading-ui) }
+.spCleanupStatus.bad { color:var(--red) }
+.spCleanupAutoControls { display:flex;align-items:center;gap:10px;flex-wrap:wrap }
+.spAutoPreviewBox { display:flex;flex-direction:column;gap:10px;padding:12px 18px;background:var(--soft) }
+.spConfirmDialog {
+  max-width:440px;width:calc(100vw - 32px);padding:20px;border-radius:12px;
+  border:1px solid var(--line);background:var(--paper);color:var(--ink);
+  box-shadow:var(--shadow-pop,0 16px 40px rgb(0 0 0 / 18%));
+}
+.spConfirmDialog::backdrop { background:rgb(0 0 0 / 35%) }
+.spConfirmDialog h3 { margin:0 0 8px;font-size:var(--text-md);font-weight:var(--weight-semibold);color:var(--ink) }
+.spConfirmDialog p { margin:0 0 16px;font-size:var(--text-sm);color:var(--muted);line-height:var(--leading-reading) }
+.spConfirmFoot { display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap }

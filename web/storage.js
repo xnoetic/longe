@@ -21,6 +21,14 @@ export function size(bytes) {
   return '不到 1 MB'
 }
 
+export function detailedSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '暂无占用'
+  if (bytes >= 1e9) return (bytes / 1e9).toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + ' GB'
+  if (bytes >= 1e6) return (bytes / 1e6).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + ' MB'
+  if (bytes >= 1e3) return (bytes / 1e3).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) + ' KB'
+  return bytes.toLocaleString('zh-CN') + ' B'
+}
+
 export function cause(s) {
   switch (s.reason) {
     case 'writeFailed': return '保存' + (PLACES[s.failureDomain] || '内容') + '时，系统报告磁盘已满'

@@ -889,7 +889,8 @@ function renderStorage() {
     (s.admissionPaused && current === 'library' ? '现在不能安装、更新、启用、停用、卸载或恢复应用，导出照常。' : '')
   if (el('storageText').textContent !== text) el('storageText').textContent = text
 }
-const openStorage = trigger => settingsPage.open('about',{ trigger, focusSetting:'storage' })
+const openStorage = (trigger, autoScanStorage = false) =>
+  settingsPage.open('about', { trigger, focusSetting: autoScanStorage ? 'storage-cleanup' : 'storage', autoScanStorage })
 storage.subscribe((next,{resumed,changed}) => {
   homePage()?.port?.postMessage({storage:brief(next)})
   renderStorage()
@@ -957,6 +958,14 @@ const settingsPage=createSettingsPage({
   getTerminalBridge:()=>terminals,
   getStorage:()=>storage.current,
   recheckStorage:()=>storage.recheck(),
+  getStorageOverview:()=>api('storage/overview'),
+  scanStorage:(input={})=>api('storage/scan',input),
+  cleanStorage:async input=>{
+    const res=await api('storage/clean',input)
+    if (res?.storage) storage.accept(res.storage,true)
+    return res
+  },
+  auditStorage:()=>api('storage/audit',{}),
   hasPendingApps:()=>!!snapshot && outstanding().size>0,
   glyph,
   isWaiting:waiting,
@@ -2243,7 +2252,8 @@ async function openApp(app,side=false,startNew=false) {
           try { reply({value:brief(await storage.recheck())}) }
           catch (e) { reply({error:e.code || 'OFFLINE'}) }
         } else {
-          if (data.text==='details') openStorage(el('openSettings'))
+          if (data.text==='details') openStorage(el('openSettings'),false)
+          else if (data.text==='cleanup') openStorage(el('openSettings'),true)
           reply({value:null})
         }
         return
@@ -2444,8 +2454,9 @@ el('barBrand').onclick = el('manage').onclick = () => {
   navigate('library')
   refresh().catch(report)
 }
+el('storageCleanup').onclick = e => openStorage(e.currentTarget,true)
 el('storageCheck').onclick = () => recheckStorage().catch(report)
-el('storageDetails').onclick = e => openStorage(e.currentTarget)
+el('storageDetails').onclick = e => openStorage(e.currentTarget,false)
 el('runtime').onclick = () => openRuntimeDialog(el('runtime'))
 el('runtimeDismiss').onclick = () => closeRuntimeDialog(true)
 el('reload').onclick = () => connection.refresh().catch(report)

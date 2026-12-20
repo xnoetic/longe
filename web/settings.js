@@ -6,7 +6,7 @@ import { closePopup, node, picker, searchBox, switcher } from './controls.js'
 import { handleEmbeddedEscape, isEmbeddedHelpOpen, mountEmbeddedHelp, syncHelpPractice, unmountEmbeddedHelp } from './help.js'
 import { mountCentre } from './models.js'
 import { openUsage } from './usage.js'
-import { LEVELS, RESUMED, cause, checkedAt, explain, size } from './storage.js'
+import { LEVELS, RESUMED, cause, checkedAt, detailedSize, explain, size } from './storage.js'
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 const MOD = mac ? '⌘' : 'Ctrl'
@@ -58,6 +58,7 @@ const SEARCH_CATALOG = [
   { id: 'help-lesson', tab: 'help', helpTopic: 'lesson', title: '会议室练习与工作台实操', section: '帮助与教程', keywords: '教程 练习 会议室 语义设计 实操 间隔 lesson practice tutorial' },
   { id: 'about-host', tab: 'about', title: '关于 Longe Host', section: '关于', keywords: '版本 修订 关于 宿主 version about' },
   { id: 'storage', tab: 'about', title: '存储健康', section: '存储健康', keywords: '磁盘 硬盘 空间 存储 已满 写满 暂停 重新检查 disk storage' },
+  { id: 'storage-cleanup', tab: 'about', title: '存储清理与体检', section: '存储清理与体检', keywords: '清理 磁盘 空间 产物 缓存 释放 体检 自动回收 cleanup audit artifacts' },
   { id: 'about-runtime', tab: 'about', title: '运行状态与宿主服务', section: '运行状态', keywords: '运行状态 宿主 服务 插件 实例 刷新 健康 health runtime' }
 ]
 
@@ -430,7 +431,7 @@ export function createSettingsPage(ctx) {
     btn.setAttribute('role', 'tab')
     btn.setAttribute('aria-selected', String(tab.id === activeTab))
     btn.append(svgUse(tab.icon), node('span', tab.label))
-    if (tab.id === 'usage' || tab.id === 'apps') {
+    if (tab.id === 'usage' || tab.id === 'apps' || tab.id === 'about') {
       const dot = node('span', null, 'spNavDot')
       dot.hidden = true
       dot.setAttribute('aria-hidden', 'true')
@@ -501,6 +502,12 @@ export function createSettingsPage(ctx) {
       aDot.className = 'spNavDot warn'
       aDot.hidden = !pending
     }
+    const aboutDot = navDots.get('about')
+    if (aboutDot) {
+      const overCap = !!storageOverview?.artifactsOverSoftCap
+      aboutDot.className = 'spNavDot warn'
+      aboutDot.hidden = !overCap
+    }
   }
 
   function unmountHeavyTabs(keepTab = null) {
@@ -562,6 +569,7 @@ export function createSettingsPage(ctx) {
     } finally {
       savingPref = false
       if (isOpen && ['general', 'appearance', 'terminal'].includes(activeTab)) renderActiveTab()
+      else if (isOpen && activeTab === 'about') paintStorageCleanup()
       if (queuedPatch) {
         const nextPatch = queuedPatch
         const nextNote = queuedNote
@@ -1390,7 +1398,398 @@ export function createSettingsPage(ctx) {
     if (focused) old.querySelector('#settingsStorageCheck').focus({ preventScroll: true })
   }
 
+  // D-86 (#160). Host-trusted 4-layer storage overview, scan/clean, default-off auto-cleanup preview, and audit.
+  let storageOverview = null, storageOverviewLoading = false
+  let storageScope = 'expired', storageScan = null, storageScanning = false, storageCleaning = false, storageArchOpen = false
+  let storageCleanSel = { safe: true, artifacts: true, practice: true, archived: new Set() }
+  let storageCleanMessage = '', storageCleanError = false
+  let autoPreviewData = null, autoPreviewLoading = false, autoPreviewPendingEnable = false
+  let storageAuditData = null, storageAuditing = false
+
+  function refreshStorageOverview() {
+    if (storageOverviewLoading || !ctx.getStorageOverview) return
+    storageOverviewLoading = true
+    ctx.getStorageOverview().then(
+      data => {
+        storageOverview = data
+        updateNavBadges()
+        paintStorageCleanup()
+      },
+      () => {}
+    ).finally(() => { storageOverviewLoading = false })
+  }
+
+  function runStorageScan(scope = storageScope) {
+    if (storageScanning || !ctx.scanStorage) return
+    storageScope = scope
+    storageScanning = true
+    storageCleanError = false
+    paintStorageCleanup()
+    ctx.scanStorage({ artifactScope: scope, retentionDays: 14, autoPreview: false }).then(
+      data => {
+        storageScan = data
+        storageCleanSel = {
+          safe: data.safeResiduals.count > 0,
+          artifacts: data.artifacts.count > 0,
+          practice: data.practice.count > 0,
+          archived: new Set()
+        }
+        storageCleanMessage = data.totalCandidateBytes === 0 && data.archivedAttachments.length === 0
+          ? '扫描完成，当前没有可清理的冗余文件。' : ''
+      },
+      () => { storageCleanError = true; storageCleanMessage = '暂时无法扫描本机存储，请稍后重试。' }
+    ).finally(() => { storageScanning = false; paintStorageCleanup() })
+  }
+
+  function selectedCleanupBytes() {
+    if (!storageScan) return 0
+    let total = 0
+    if (storageCleanSel.safe) total += storageScan.safeResiduals.bytes
+    if (storageCleanSel.artifacts) total += storageScan.artifacts.bytes
+    if (storageCleanSel.practice) total += storageScan.practice.bytes
+    for (const a of storageScan.archivedAttachments) {
+      if (storageCleanSel.archived.has(a.id)) total += a.sizeBytes
+    }
+    return total
+  }
+
+  function selectedCleanupCount() {
+    if (!storageScan) return 0
+    let count = 0
+    if (storageCleanSel.safe) count += storageScan.safeResiduals.count
+    if (storageCleanSel.artifacts) count += storageScan.artifacts.count
+    if (storageCleanSel.practice) count += storageScan.practice.count
+    count += storageCleanSel.archived.size
+    return count
+  }
+
+  function confirmDestructiveAttachments(count, bytes) {
+    return new Promise(resolve => {
+      const dlg = document.createElement('dialog')
+      dlg.className = 'spConfirmDialog'
+      const h = node('h3', '确认删除已归档附件正文')
+      const p = node('p', `即将永久删除 ${count} 个已归档会话的附件正文（共 ${detailedSize(bytes)}）。删除后内容不可恢复，会话文字与附件引用将保留并显示「内容已删除」。`)
+      const foot = node('div', null, 'spConfirmFoot')
+      const cancel = node('button', '取消', 'secondary')
+      cancel.type = 'button'
+      const confirm = node('button', '确认删除附件正文', 'primary')
+      confirm.type = 'button'
+      let settled = false
+      const done = val => {
+        if (settled) return
+        settled = true
+        dlg.close()
+        dlg.remove()
+        resolve(val)
+      }
+      cancel.onclick = () => done(false)
+      confirm.onclick = () => done(true)
+      dlg.addEventListener('cancel', e => { e.preventDefault(); done(false) })
+      dlg.addEventListener('click', e => { if (e.target === dlg) done(false) })
+      foot.append(cancel, confirm)
+      dlg.append(h, p, foot)
+      document.body.append(dlg)
+      dlg.showModal()
+      // D-39 / #160: destructive confirmation keeps initial focus on Cancel.
+      cancel.focus({ preventScroll: true })
+    })
+  }
+
+  async function executeStorageClean() {
+    if (storageCleaning || !storageScan || !ctx.cleanStorage) return
+    const archivedIds = [...storageCleanSel.archived]
+    if (selectedCleanupCount() === 0) return
+    let confirmDestructive = false
+    if (archivedIds.length > 0) {
+      const archBytes = storageScan.archivedAttachments
+        .filter(a => storageCleanSel.archived.has(a.id))
+        .reduce((sum, a) => sum + a.sizeBytes, 0)
+      confirmDestructive = await confirmDestructiveAttachments(archivedIds.length, archBytes)
+      if (!confirmDestructive) return
+    }
+    storageCleaning = true
+    storageCleanError = false
+    paintStorageCleanup()
+    try {
+      const res = await ctx.cleanStorage({
+        scanId: storageScan.scanId,
+        generation: storageScan.generation,
+        includeSafeResiduals: storageCleanSel.safe,
+        includeArtifacts: storageCleanSel.artifacts,
+        includePractice: storageCleanSel.practice,
+        archivedAttachmentIds: archivedIds,
+        confirmDestructive
+      })
+      storageOverview = res.overview
+      storageScan = null
+      storageCleanSel = { safe: true, artifacts: true, practice: true, archived: new Set() }
+      storageCleanMessage = res.message
+      updateNavBadges()
+    } catch (err) {
+      storageCleanError = true
+      storageCleanMessage = err?.code === 'STALE'
+        ? '扫描结果已过期，请重新扫描后再清理。'
+        : err?.code === 'STORAGE_PAUSED'
+          ? '暂停保护期间无法删除已归档附件正文，请先清理产物与残留并重新检查。'
+          : '清理未能完成，请重试。'
+    } finally {
+      storageCleaning = false
+      paintStorageCleanup()
+    }
+  }
+
+  function runAutoPreview(pendingEnable = false) {
+    if (autoPreviewLoading || !ctx.scanStorage) return
+    autoPreviewLoading = true
+    autoPreviewPendingEnable = pendingEnable
+    paintStorageCleanup()
+    ctx.scanStorage({ artifactScope: 'expired', retentionDays: 30, autoPreview: true }).then(
+      data => { autoPreviewData = data },
+      () => { autoPreviewData = null; autoPreviewPendingEnable = false; storageCleanError = true; storageCleanMessage = '暂时无法预览自动回收清单。' }
+    ).finally(() => { autoPreviewLoading = false; paintStorageCleanup() })
+  }
+
+  function runStorageAudit() {
+    if (storageAuditing || !ctx.auditStorage) return
+    storageAuditing = true
+    paintStorageCleanup()
+    ctx.auditStorage().then(
+      data => { storageAuditData = data },
+      () => { storageAuditData = { healthy: false, issuesCount: 1, summary: '暂时无法完成存储体检，请重试。' } }
+    ).finally(() => { storageAuditing = false; paintStorageCleanup() })
+  }
+
+  function storageCleanupSection() {
+    const s = ctx.getStorage()
+    const paused = !!s?.admissionPaused
+    const ov = storageOverview
+    const prefs = ctx.getPreferences()
+    const autoOn = !!(prefs?.autoCleanupArtifacts ?? ov?.autoCleanupEnabled)
+
+    const scanBtn = actionBtn(storageScanning ? '正在扫描…' : '扫描可清理项', () => runStorageScan(storageScope),
+      'secondary', 'refresh', 'settingsStorageScan')
+    scanBtn.disabled = ctx.isUnavailable() || storageCleaning
+    if (storageScanning) scanBtn.setAttribute('aria-disabled', 'true')
+
+    const blocks = []
+
+    // 1. Overview breakdown (no flicker, tabular-nums)
+    const breakdownText = ov
+      ? `受控产物 ${detailedSize(ov.artifactsBytes)} · 附件 ${detailedSize(ov.attachmentsBytes)} · 练习副本 ${detailedSize(ov.practiceBytes)} · 会话与回执 ${detailedSize(ov.sessionsAndReceiptsBytes)}`
+      : '正在统计 Longe 本机档案占用…'
+    const totalControl = node('div', null, 'spCleanupOverviewVal')
+    totalControl.append(node('span', ov ? detailedSize(ov.totalBytes) : '—', 'spInfoValue spNums'))
+    if (ov?.artifactsOverSoftCap) {
+      totalControl.append(node('span', '产物已达 1 GB 提醒线', 'spPill warn'))
+    }
+    blocks.push(row({
+      title: 'Longe 占用',
+      hint: breakdownText,
+      control: totalControl
+    }))
+    if (ov?.lastCleanup) {
+      const lc = ov.lastCleanup
+      const when = new Date(lc.at).toLocaleString('zh-CN')
+      blocks.push(row({
+        title: '最近一次清理',
+        kv: true,
+        control: node('span', `${when} · 已释放 ${detailedSize(lc.freedBytes)}`, 'spInfoValue spNums')
+      }))
+    }
+
+    // 2. Manual scan & 4-layer selection block
+    const cleanBlock = node('div', null, 'spCleanupBlock')
+    const scopeRow = node('div', null, 'spCleanupBar')
+    const scopeSeg = segmented('产物清理范围', [
+      { value: 'expired', label: '超过 14 天' },
+      { value: 'archived_or_revoked', label: '已归档 / 撤权' },
+      { value: 'all_inactive', label: '全部非活跃' }
+    ], storageScope, next => {
+      storageScope = next
+      if (storageScan) runStorageScan(next)
+      else paintStorageCleanup()
+    }, 'settingsStorageScope')
+    scopeRow.append(node('span', '产物筛选范围', 'spCleanupLabel'), scopeSeg)
+    cleanBlock.append(scopeRow)
+
+    if (storageScan) {
+      const list = node('div', null, 'spCleanupList')
+      const makeCheck = (checked, disabled, title, meta, onChange) => {
+        const lab = node('label', null, 'spCleanupItem' + (disabled ? ' isDisabled' : ''))
+        const cb = document.createElement('input')
+        cb.type = 'checkbox'
+        cb.checked = checked
+        cb.disabled = disabled
+        cb.onchange = () => { onChange(cb.checked); paintStorageCleanup() }
+        const txt = node('span', title, 'spCleanupTitle')
+        const sz = node('span', meta, 'spCleanupMeta spNums')
+        lab.append(cb, txt, sz)
+        return lab
+      }
+      const sc = storageScan
+      list.append(
+        makeCheck(storageCleanSel.safe, sc.safeResiduals.count === 0,
+          '安全残留与孤儿文件（孤儿产物、24 小时临时残留、72 小时无主草稿附件）',
+          `${sc.safeResiduals.count} 项 · ${detailedSize(sc.safeResiduals.bytes)}`,
+          v => { storageCleanSel.safe = v }),
+        makeCheck(storageCleanSel.artifacts, sc.artifacts.count === 0,
+          '可回收的命令与材料产物（保留会话日志与摘要，再次读取提示已清理释放）',
+          `${sc.artifacts.count} 项 · ${detailedSize(sc.artifacts.bytes)}`,
+          v => { storageCleanSel.artifacts = v }),
+        makeCheck(storageCleanSel.practice, sc.practice.count === 0,
+          '已删除会话遗留的离线练习副本',
+          `${sc.practice.count} 项 · ${detailedSize(sc.practice.bytes)}`,
+          v => { storageCleanSel.practice = v })
+      )
+
+      // Layer 3: Archived session attachments (default unchecked; disabled during STORAGE_PAUSED)
+      const archWrap = node('details', null, 'spCleanupArchived')
+      archWrap.open = storageArchOpen
+      archWrap.ontoggle = () => { storageArchOpen = archWrap.open }
+      const archSum = node('summary', null, 'spCleanupArchivedHead')
+      archSum.append(
+        node('span', `已归档会话的附件正文（默认不选，删除后不可恢复）`),
+        node('span', `${sc.archivedAttachments.length} 项 · ${detailedSize(sc.archivedAttachmentsBytes)}`, 'spCleanupMeta spNums')
+      )
+      archWrap.append(archSum)
+      if (paused) {
+        archWrap.append(node('p', '暂停保护期间请先清理上方产物与残留并点击「重新检查」，恢复后再删除附件正文。', 'spCleanupHint'))
+      } else if (sc.archivedAttachments.length === 0) {
+        archWrap.append(node('p', '当前没有可单独清理的已归档附件正文。', 'spCleanupHint'))
+      } else {
+        const archList = node('div', null, 'spCleanupArchList')
+        for (const att of sc.archivedAttachments) {
+          archList.append(makeCheck(storageCleanSel.archived.has(att.id), false,
+            `${att.name}（${att.sessionTitle || '已归档会话'}）`,
+            detailedSize(att.sizeBytes),
+            v => { if (v) storageCleanSel.archived.add(att.id); else storageCleanSel.archived.delete(att.id) }))
+        }
+        archWrap.append(archList)
+      }
+      list.append(archWrap)
+
+      if (sc.protectedCount > 0) {
+        const forkNote = sc.protectedForkAttachmentCount > 0
+          ? `（含 ${sc.protectedForkAttachmentCount} 项被未归档活跃分支共享的归档附件）` : ''
+        list.append(node('p', `另有 ${sc.protectedCount} 项位于未发草稿、运行中任务或活跃分支中${forkNote}，已自动保护不动。`, 'spCleanupHint'))
+      }
+
+      const selBytes = selectedCleanupBytes()
+      const selCount = selectedCleanupCount()
+      const actions = node('div', null, 'spCleanupActions')
+      const cancelBtn = node('button', '取消', 'secondary')
+      cancelBtn.type = 'button'
+      cancelBtn.onclick = () => { storageScan = null; paintStorageCleanup() }
+      const execBtn = node('button', storageCleaning ? '正在清理…' : `清理已选 ${selCount > 0 ? detailedSize(selBytes) : ''}`.trim(), 'primary')
+      execBtn.type = 'button'
+      execBtn.id = 'settingsStorageClean'
+      execBtn.disabled = storageCleaning || selCount === 0
+      execBtn.onclick = () => executeStorageClean()
+      actions.append(cancelBtn, execBtn)
+      cleanBlock.append(list, actions)
+    } else {
+      cleanBlock.append(node('p', '先扫描报数、看清大小再确认；绝不触碰会话原始日志、发布回执、凭据配置、应用包与用户项目目录。', 'spCleanupHint'))
+    }
+
+    if (storageCleanMessage) {
+      const msgRow = node('div', null, 'spCleanupStatusRow')
+      const msgP = node('p', storageCleanMessage, 'spCleanupStatus' + (storageCleanError ? ' bad' : ''))
+      msgP.setAttribute('role', 'status')
+      msgRow.append(msgP)
+      if (paused && !storageCleanError) {
+        const recheckNow = node('button', '立即重新检查', 'primary')
+        recheckNow.type = 'button'
+        recheckNow.onclick = () => contentEl.querySelector('#settingsStorageCheck')?.click()
+        msgRow.append(recheckNow)
+      }
+      cleanBlock.append(msgRow)
+    }
+    blocks.push(cleanBlock)
+
+    // 3. Default-off automatic cleanup rule + mandatory preview (D-86 Candidate B)
+    const autoControls = node('div', null, 'spCleanupAutoControls')
+    const previewBtn = node('button', autoPreviewLoading ? '预览中…' : '预览将清理项', 'secondary')
+    previewBtn.type = 'button'
+    previewBtn.id = 'settingsAutoCleanPreview'
+    previewBtn.disabled = ctx.isUnavailable() || autoPreviewLoading
+    previewBtn.onclick = () => runAutoPreview(false)
+    const autoSw = switcher('自动回收过期产物', autoOn, next => {
+      if (next) {
+        runAutoPreview(true)
+      } else {
+        autoPreviewPendingEnable = false
+        autoPreviewData = null
+        savePref({ autoCleanupArtifacts: false }, '已关闭自动回收过期产物').then(() => {
+          storageCleanMessage = '已关闭自动回收过期产物。'
+          refreshStorageOverview()
+        })
+      }
+    }, { disabled: ctx.isUnavailable() || paused })
+    autoSw.id = 'settingsAutoCleanToggle'
+    autoControls.append(previewBtn, autoSw)
+    blocks.push(row({
+      title: '自动回收过期产物（默认关闭）',
+      hint: paused
+        ? '暂停保护期间无法修改设置，恢复后可开关。'
+        : '仅自动清理超 30 天或超 1 GB 软上限的非活跃受控产物及安全残留，绝不触碰附件、会话与回执。',
+      control: autoControls
+    }))
+    if (autoPreviewData) {
+      const box = node('div', null, 'spAutoPreviewBox')
+      const cnt = autoPreviewData.safeResiduals.count + autoPreviewData.artifacts.count
+      const bytes = autoPreviewData.safeResiduals.bytes + autoPreviewData.artifacts.bytes
+      box.append(node('p', cnt === 0
+        ? '预览结果：当前没有命中自动回收条件（超 30 天或超 1 GB 软上限）的非活跃产物或残留。'
+        : `预览结果：当前将清理 ${cnt} 项（约 ${detailedSize(bytes)}，其中残留 ${autoPreviewData.safeResiduals.count} 项、产物 ${autoPreviewData.artifacts.count} 项），绝不触碰附件、会话与回执。`, 'spCleanupHint'))
+      const rowBtns = node('div', null, 'spCleanupActions')
+      const hideBtn = node('button', '关闭预览', 'secondary')
+      hideBtn.type = 'button'
+      hideBtn.onclick = () => { autoPreviewData = null; autoPreviewPendingEnable = false; paintStorageCleanup() }
+      rowBtns.append(hideBtn)
+      if (autoPreviewPendingEnable && !autoOn && !paused) {
+        const enableBtn = node('button', '确认开启自动回收', 'primary')
+        enableBtn.type = 'button'
+        enableBtn.id = 'settingsAutoCleanConfirm'
+        enableBtn.onclick = async () => {
+          autoPreviewPendingEnable = false
+          autoPreviewData = null
+          await savePref({ autoCleanupArtifacts: true }, '已开启自动回收过期产物')
+          storageCleanMessage = '已开启自动回收过期产物（仅清理超 30 天或超 1 GB 软上限的非活跃产物及安全残留）。'
+          refreshStorageOverview()
+        }
+        rowBtns.append(enableBtn)
+      }
+      box.append(rowBtns)
+      blocks.push(box)
+    }
+
+    // 4. Read-only storage audit
+    const auditBtn = node('button', storageAuditing ? '体检中…' : '开始体检', 'secondary')
+    auditBtn.type = 'button'
+    auditBtn.id = 'settingsStorageAudit'
+    auditBtn.disabled = ctx.isUnavailable() || storageAuditing
+    auditBtn.onclick = () => runStorageAudit()
+    blocks.push(row({
+      title: '存储体检（只检查，不删除）',
+      hint: storageAuditData ? storageAuditData.summary : '核对受控产物索引、附件引用与临时残留是否账实一致，仅报告计数不删除文件。',
+      control: auditBtn
+    }))
+
+    const sec = section('存储清理与体检', card(...blocks), { action: scanBtn })
+    sec.dataset.settingId = 'storage-cleanup'
+    return sec
+  }
+
+  function paintStorageCleanup() {
+    if (!isOpen || activeTab !== 'about') return
+    const old = contentEl.querySelector('[data-setting-id="storage-cleanup"]')
+    if (!old) return
+    const next = storageCleanupSection()
+    old.replaceChildren(...next.childNodes)
+  }
+
   function renderAbout() {
+    refreshStorageOverview()
     const snap = ctx.getSnapshot()
     const unavailable = ctx.isUnavailable()
     const r = snap?.runtime
@@ -1479,7 +1878,8 @@ export function createSettingsPage(ctx) {
       pageHeader('运行状态与关于', '查看 Longe Host 版本信息、实时运行作用域与宿主服务。', [refreshBtn]),
       section('关于 Longe', aboutCard),
       section('运行概览', card(...runtimeRows)),
-      storageSection()
+      storageSection(),
+      storageCleanupSection()
     ]
 
     if (r?.services?.length) {
@@ -1534,7 +1934,7 @@ export function createSettingsPage(ctx) {
 
   // ---- Open / Close & Global Keyboard --------------------------------------------------------
 
-  function open(tab = 'general', { trigger = null, focusProvider = null, modelsSession = null, helpTopic = null, helpGap = null, focusHelp = false, focusSetting = null } = {}) {
+  function open(tab = 'general', { trigger = null, focusProvider = null, modelsSession = null, helpTopic = null, helpGap = null, focusHelp = false, focusSetting = null, autoScanStorage = false } = {}) {
     if (ctx.isEnded()) return
     for (const menu of document.querySelectorAll(':popover-open')) {
       try { menu.hidePopover() } catch {}
@@ -1563,6 +1963,7 @@ export function createSettingsPage(ctx) {
       heading.focus({ preventScroll: true })
     }
     if (focusSetting) contentEl.querySelector(`[data-setting-id="${focusSetting}"]`)?.scrollIntoView({ block: 'start' })
+    if (autoScanStorage && tab === 'about') runStorageScan(storageScope)
     ctx.onOpenChange?.(true, activeTab)
   }
 
@@ -1669,7 +2070,7 @@ export function createSettingsPage(ctx) {
       if (!isOpen) return
       if (reason === 'storage') {
         if (resumed) storageMessage = RESUMED
-        if (activeTab === 'about') paintStorage()
+        if (activeTab === 'about') { paintStorage(); paintStorageCleanup() }
         else if (activeTab === 'apps') renderActiveTab()
         return
       }
