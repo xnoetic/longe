@@ -324,7 +324,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 until=planWait.Until,
                 draft
             } : null,
-            activePlan=s.ActiveProjectPlan,
+            // T-98: the frozen criteria belong to the execution task of that plan. They stay visible while it
+            // runs and after it ends, until the owner sends the next task, which is not held to the old plan.
+            activePlan=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="accepted")?.Item.ProjectPlan,
             action=job?.Pending?.Action?.Subject,
             access=projectTools ? s.Mode : (AccessMode?)null,
             agent=s.Executor,
@@ -334,7 +336,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             attempt=job?.Step,generation=binding.Generation,
             capability=resolvedCapability,
             turn=activeTurn,
-            turnChecks=TurnCheck.Project(s,orphan),
+            turnChecks=TurnChecksFor(s,orphan),
+            instructions=BuildInstructionHealth(s,job,chosen),
             skillCriteria=SkillLinkage.Project(s),
             resources=s.Resources.Values.ToArray(),
             checkpoints=s.Checkpoints.ToArray(),
@@ -535,7 +538,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
-            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,s.ActiveProjectPlan));
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor));
             var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor)
                 .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
@@ -545,7 +548,18 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,s.ActiveProjectPlan);
+        var userInstructionsDir=executor!="liupei" && !s.Tutorial && model.Profile.Dialogue
+            ? ReadUserInstructionsDir() : null;
+        var effectiveMaxInput=snapshot.Capacity>0
+            ? Math.Min(snapshot.MaxInput,Math.Max(0,snapshot.Capacity-snapshot.Reserve))
+            : snapshot.MaxInput;
+        var pinnedInstructions=executor!="liupei" && !s.Tutorial && model.Profile.Dialogue &&
+            (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
+            ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
+            : null;
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions);
+        if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
+        else lockedInstructions.Remove(s.Id);
         if (loading)
         {
             // R-34. One case per task: a new message is a new 立问.

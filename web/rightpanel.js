@@ -5,6 +5,7 @@
 // iframe can request 'files', 'info', or 'results' panels, never 'terminal'.
 import { commandMenu, closePopup } from './controls.js'
 
+let rpInstrOpen = true
 const WIDTH_KEY = 'longe:right-panel-width'
 const OPEN_KEY = 'longe:right-panel-open'
 const natural = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
@@ -763,6 +764,47 @@ export function createRightPanel({
       else cfg.push(pairRow(k, v))
     }
     sec('配置', cfg, true)
+    if (data.instructions) {
+      const ins = data.instructions
+      const fmtSize = b => !b ? '0 B' : b < 1024 ? b + ' B' : (b / 1024).toFixed(1) + ' KiB'
+      const ratio = !ins.loadedCount ? '未发现'
+        : !ins.capacityKnown ? `已载入 ${ins.loadedCount} 份 · ${fmtSize(ins.includedBytes)}（窗口容量未知）`
+        : ins.isExternal ? `已载入 ${ins.loadedCount} 份 · ${fmtSize(ins.includedBytes)}（约 ${ins.ratioPercent}% 估算）`
+        : `已载入 ${ins.loadedCount} 份 · ${fmtSize(ins.includedBytes)}（${ins.ratioPercent}%）`
+      const fold = node('details', null, 'rpInstrFold')
+      // Keep the owner's choice across redraws: the run data changes often while a task runs.
+      fold.open = rpInstrOpen
+      fold.ontoggle = () => { rpInstrOpen = fold.open }
+      const sum = node('summary', null, 'rpInstrSummary')
+      const flags = [ins.truncated && '已截断', ins.skippedLinkCount > 0 && `跳过链接 ${ins.skippedLinkCount}`, ins.highShare && '占比偏高'].filter(Boolean)
+      sum.append(node('span', '指令与规范'), node('small', flags.length ? `${ratio} · ${flags.join(' · ')}` : ratio))
+      fold.append(sum)
+      const body = node('div', null, 'rpGroup')
+      const renderGroup = (title, items, emptyText) => {
+        body.append(pairRow(title, items.length ? `${items.length} 项` : emptyText))
+        for (const item of items) {
+          const stateParts = [
+            item.skippedLink ? '因链接跳过'
+              : item.truncated ? `已截断，仅前 ${item.includedBytes} 字节`
+              : '已钉固'
+          ]
+          if (item.diskChanged) stateParts.push('磁盘已更新（下一轮生效）')
+          const val = (item.skippedLink ? '' : fmtSize(item.includedBytes) + ' · ') + stateParts.join(' · ')
+          body.append(pairRow(item.relativePath, val))
+        }
+      }
+      const projEntries = (ins.entries || []).filter(e => e.scope === 'project')
+      const userEntries = (ins.entries || []).filter(e => e.scope === 'user')
+      renderGroup('项目级', projEntries, '未发现')
+      renderGroup('用户级', userEntries, ins.userDirConfigured ? '未发现' : '未配置')
+      fold.append(body)
+      if (!ins.userDirConfigured) {
+        fold.append(button('在设置中配置用户级指令目录', () => panelAction({ kind: 'openGeneralSettings', focusSetting: 'user-instructions-dir' }), 'rpTextLink'))
+      }
+      const wrap = node('section', null, 'rpSection')
+      wrap.append(fold)
+      scroll.append(wrap)
+    }
     const run = (data.run || []).map(([k, v]) => pairRow(k, v))
     const runExtra = []
     if (data.availableHistory) {

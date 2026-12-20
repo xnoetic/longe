@@ -491,6 +491,30 @@
   padding-inline: 2px;
   color: var(--muted);
 }
+.rpInstrFold > summary {
+  list-style: none;
+}
+.rpInstrFold > summary::-webkit-details-marker {
+  display: none;
+}
+.rpInstrSummary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  padding: 2px 2px 8px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.rpInstrSummary small {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  color: var(--muted);
+}
 .rpGroup {
   background: var(--card, var(--paper));
   border: 1px solid var(--line);
