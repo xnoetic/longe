@@ -338,6 +338,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             turn=activeTurn,
             turnChecks=TurnChecksFor(s,orphan),
             instructions=BuildInstructionHealth(s,job,chosen),
+            skillCriteria=SkillLinkage.Project(s),
             resources=s.Resources.Values.ToArray(),
             checkpoints=s.Checkpoints.ToArray(),
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
