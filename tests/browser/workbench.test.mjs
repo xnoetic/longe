@@ -5130,3 +5130,86 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   assert.equal(await lastDesk.locator('#record [data-kind=accepted]').count(),0)
   assert.deepEqual([errors,outside],[[],[]])
 })
+
+// R-27, #158. Structured 2-3 option comparison inside #ask:
+// 702x587 segmented single-column with ArrowLeft/ArrowRight, 1024x768 side-by-side columns,
+// rejectAll disabled until reason entered, day/night themes, zero horizontal overflow.
+test('S-38 / #158 ask_user layout=compare supports compact tabs, desktop columns, and reject-all reason',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1024,768)
+  await model.connect(page)
+
+  const compareCall=['ask_user',{questions:[{
+    question:'选择哪种同步架构？',
+    layout:'compare',
+    options:[
+      {label:'方案 A：本地日志',detail:'按顺序追加事件日志并重放投影。',tradeOff:'查询前需要构建索引。',rejectWhen:'需要跨设备实时并发写时别选。',scopeHint:'2 个模块',recommended:true,recommendReason:'离线可靠且最容易验对'},
+      {label:'方案 B：远程直连',detail:'每次读写直接请求云端数据库。',tradeOff:'断网即不可用，延迟高。',rejectWhen:'要求离线可用时别选。',scopeHint:'需新增后端'},
+      {label:'方案 C：双写合并',detail:'本地写完异步推送并按字段合并。',tradeOff:'冲突解决规则复杂。',rejectWhen:'团队无专人维护同步引擎时别选。',scopeHint:'全链路改动'}
+    ]
+  }]}]
+
+  // Turn 1: test compact 702x587 segmented single column + ArrowRight + rejectAll with reason.
+  model.tools.steps=[compareCall]
+  await say(page,'动手对比三套同步架构',false)
+  const ask=desk.locator('#ask.compareAsk')
+  await ask.waitFor()
+  const rejectBtn=button(ask,'都不选，重出'),sendBtn=button(ask,'选定并继续')
+  assert.equal(await rejectBtn.isDisabled(),true)
+  assert.equal(await sendBtn.isDisabled(),true)
+  assert.match(await ask.innerText(),/选择方案只用于确定方向，不会批准写入文件/)
+
+  // Desktop 1024x768 (light & dark): 3 columns visible side-by-side, tabs hidden, zero overflow.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    await checkGeometry(page,1024,768)
+    assert.equal(await ask.locator('.compareTabs').isVisible(),false)
+    assert.equal(await ask.locator('.compareCol:visible').count(),3)
+    const overflow=await ask.evaluate(el=>el.scrollWidth-el.clientWidth)
+    assert.ok(overflow<=2,`compareAsk desktop overflow ${overflow}px dark=${dark}`)
+  }
+
+  // Compact 702x587 (light & dark): segmented tabs visible, single column active, ArrowRight switches tab.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    await checkGeometry(page,702,587)
+    assert.equal(await ask.locator('.compareTabs').isVisible(),true)
+    assert.equal(await ask.locator('.compareCol:visible').count(),1)
+    assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 A：本地日志')
+    const firstTab=ask.locator('.compareTab').first()
+    await firstTab.focus()
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 B：远程直连')
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 A：本地日志')
+    const overflow=await ask.evaluate(el=>el.scrollWidth-el.clientWidth)
+    assert.ok(overflow<=2,`compareAsk compact overflow ${overflow}px dark=${dark}`)
+  }
+  await setTheme(page,false)
+  await checkGeometry(page,1024,768)
+
+  // Typing rejection reason enables 都不选，重出 and submits cleanly without granting write.
+  await ask.locator('textarea').fill('三套方案都没有说明备份导出策略，请重出')
+  assert.equal(await rejectBtn.isDisabled(),false)
+  await rejectBtn.click()
+  await ask.waitFor({state:'hidden'})
+  await desk.locator('#record [data-kind=answered]').filter({hasText:'都不选，要求重出：三套方案都没有说明备份导出策略，请重出'}).waitFor()
+  await desk.locator('#record [data-kind=answer]').first().waitFor()
+
+  // Turn 2: select option B and submit via 选定并继续.
+  model.tools.steps=[compareCall]
+  await say(page,'动手再比一次',false)
+  await ask.waitFor()
+  await ask.locator('.compareCol').nth(1).click()
+  assert.equal(await ask.locator('.compareCol').nth(1).getAttribute('data-selected'),'true')
+  assert.equal(await sendBtn.isDisabled(),false)
+  assert.equal(await rejectBtn.isDisabled(),true)
+  await sendBtn.click()
+  await ask.waitFor({state:'hidden'})
+  await desk.locator('#record [data-kind=answered]').nth(1).filter({hasText:'方案 B：远程直连'}).waitFor()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+  assert.deepEqual([errors,outside],[[],[]])
+})

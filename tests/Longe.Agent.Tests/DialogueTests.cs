@@ -149,8 +149,64 @@ public sealed class DialogueTests
     [InlineData("""{"questions":[{"question":"a","options":[{"label":"x"}]}]}""")]
     [InlineData("""{"questions":[{"question":"a","options":[{"label":"x"},{"label":"x"}]}]}""")]
     [InlineData("""{"questions":[{"question":"a","approve":true}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"grid","options":[{"label":"x"},{"label":"y"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"},{"label":"C","detail":"d","tradeOff":"t","rejectWhen":"r"},{"label":"D","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","rejectWhen":"r"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r","recommended":true},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r","recommendReason":"未推荐不能填"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r","recommended":true,"recommendReason":"r1"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r","recommended":true,"recommendReason":"r2"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","multiple":true,"options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]},{"question":"b"}]}""")]
     public void S38_MalformedQuestionsNeverReachTheUser(string args)=>
         Assert.Equal("INVALID_TOOL_ARGUMENTS",Assert.Throws<ModelError>(()=>Dialogue.Questions(new("c",Dialogue.Ask,args))).Code);
+
+    [Fact]
+    public async Task Issue158_CompareOptionsRejectAllRequiresReasonResetsStepsAndGrantsNothing()
+    {
+        var compareArgs=new
+        {
+            questions=new[]
+            {
+                new
+                {
+                    question="采用哪种缓存失效策略？",
+                    layout="compare",
+                    options=new object[]
+                    {
+                        new {label="方案 A：写时失效",detail="每次写入同步失效缓存",tradeOff="写入链路多一次同步开销",rejectWhen="写远大于读且允许短暂旧值时别选",scopeHint="2 个文件",recommended=true,recommendReason="强一致且逻辑最直白"},
+                        new {label="方案 B：短 TTL 过期",detail="固定 5 秒自动过期",tradeOff="存在最多 5 秒陈旧窗口",rejectWhen="不能容忍读到旧数据时别选",scopeHint="1 个配置项"},
+                        new {label="方案 C：版本号对比",detail="每次读取附带版本号校验",tradeOff="需改造所有调用方接口",rejectWhen="外部调用方不可改时别选",scopeHint="全链路 8 个文件"}
+                    }
+                }
+            }
+        };
+        // 7 todo steps + 1 compare ask + rejectAll with reason resets step budget so another 7 todo steps + final answer succeed.
+        var steps=new List<Func<Turn,Completion>>();
+        for (int i=0;i<7;i++) steps.Add(Use(Dialogue.Todo,List(($"准备 {i+1}","in_progress"))));
+        steps.Add(Use(Dialogue.Ask,compareArgs));
+        for (int i=0;i<7;i++) steps.Add(Use(Dialogue.Todo,List(($"重出 {i+1}","in_progress"))));
+        steps.Add(Say("已按新标准重出并完成"));
+
+        var model=new Scripted([..steps]);
+        await using var t=new TestSession([model]);
+        t.Send("对比缓存方案");
+        var ask=await Asking(t);
+        Assert.Equal("compare",ask.GetProperty("questions")[0].GetProperty("layout").GetString());
+        // RejectAll without text or combined with a choice is rejected.
+        Assert.Equal("BAD_INPUT",Code(()=>Answer(t,ask,new[]{new {choices=Array.Empty<int>(),text="",rejectAll=true}})));
+        Assert.Equal("BAD_INPUT",Code(()=>Answer(t,ask,new[]{new {choices=new[]{0},text="理由",rejectAll=true}})));
+        // RejectAll with explicit reason is accepted, resets step budget, and grants no write.
+        Answer(t,ask,new[]{new {choices=Array.Empty<int>(),text="三者都未覆盖跨进程崩溃恢复，请重出",rejectAll=true}});
+        var end=await t.Wait();
+        Assert.Equal("completed",end.GetProperty("phase").GetString());
+        var said=Assert.Single(t.Notes("answered")).GetProperty("text").GetString();
+        Assert.Equal("采用哪种缓存失效策略？\n→ 都不选，要求重出：三者都未覆盖跨进程崩溃恢复，请重出",said);
+        Assert.Contains(model.Seen,turn=>turn.Messages.Any(m=>m.Role=="tool" && m.Content==said));
+        Assert.Empty(t.Notes("approvedPlan"));
+        Assert.Empty(t.Notes("approved"));
+    }
 
     [Fact]
     public void S37_PracticeAndMeteredRequestsStayUnchanged()
