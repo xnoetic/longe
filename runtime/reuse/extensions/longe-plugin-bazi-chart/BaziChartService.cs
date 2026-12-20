@@ -46,7 +46,8 @@ public sealed class BaziChartService(IMetaphysicsCalendar calendar) : IBaziChart
             new RuleEvidence("bazi.elements", "bazi.visible-elements.v1", ["fiveElements"], "仅统计已知天干和地支的显性五行，各一票，不重复累计藏干。"),
             new RuleEvidence("bazi.ten-gods", "bazi.relationships.v1", ["tenGods", "pillars.tenGod", "pillars.hiddenStems.tenGod"], "以日主五行生克及阴阳确定十神；日主未知时不计算关系。")
         });
-        return new(facts.Metadata with { Rules = Rules, CacheKey = facts.Metadata.CacheKey is { } key ? $"{Rules.RulesetId}:{Rules.EngineVersion}:{key}" : null, RuleEvidence = evidence },
+        // #126：公开八字命盘离开私密边界，不携带出生资料的无盐摘要及派生缓存键。
+        return new(facts.Metadata with { Rules = Rules, CanonicalInputHash = null, CacheKey = null, RuleEvidence = evidence },
             pillars.ToImmutable(), master is { } value ? Stems[value].ToString() : null, facts.DayAlternatives, elementCounts, godCounts);
     }
 

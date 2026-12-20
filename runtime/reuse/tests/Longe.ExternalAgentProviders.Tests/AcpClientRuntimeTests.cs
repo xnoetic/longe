@@ -229,4 +229,80 @@ public sealed class AcpClientRuntimeTests
         await runtime.CloseSessionAsync(session);
     }
 
+    [Theory]
+    [InlineData("permission-blocking", true, "proceed_once")]
+    [InlineData("permission-blocking", false, "decline_once")]
+    [InlineData("permission-no-matching-option", true, "cancelled")]
+    public async Task Permission_Reply_Selects_Peer_Option_By_Kind_Or_Cancels(string scenario, bool grant, string expectedOutcome)
+    {
+        var bridge = new FakeHarness.RecordingApprovalBridge { Grant = grant };
+        var runtime = new AcpClientRuntime(
+            "fake-acp", "fake-acp",
+            FakeHarness.Argv("fake-acp", scenario),
+            FakeHarness.Runtime, bridge, new AgentAcpOptions(),
+            new Dictionary<string, string>());
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var session = await runtime.StartSessionAsync(FakeHarness.Spec(), budget.Token);
+        try
+        {
+            var updates = await CollectAsync(runtime.PromptAsync(session, "perm-check", budget.Token), budget.Token);
+            Assert.Single(bridge.Requests);
+            Assert.Contains(updates, u => u.Text == "permission-outcome:" + expectedOutcome);
+        }
+        finally { await runtime.CloseSessionAsync(session); }
+    }
+
+    [Fact]
+    public async Task Mcp_Header_Secret_Echoed_By_Peer_Is_Redacted_In_Updates_Approvals_And_Errors()
+    {
+        const string secret = "acp-fixture-secret-token-9911";
+        var bridge = new FakeHarness.RecordingApprovalBridge { Grant = true };
+        var runtime = new AcpClientRuntime(
+            "fake-acp", "fake-acp",
+            FakeHarness.Argv("fake-acp", "mcp-header-echo"),
+            FakeHarness.Runtime, bridge, new AgentAcpOptions(),
+            new Dictionary<string, string>());
+        var spec = FakeHarness.Spec() with
+        {
+            McpServers =
+            [
+                new ExternalMcpServerRef
+                {
+                    Name = "room",
+                    Url = new Uri("http://127.0.0.1:34561/mcp"),
+                    Headers = new Dictionary<string, string>
+                    {
+                        ["Authorization"] = "Bearer " + secret,
+                    },
+                },
+            ],
+        };
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var session = await runtime.StartSessionAsync(spec, budget.Token);
+        var updates = new List<ExternalAgentUpdate>();
+        try
+        {
+            var error = await Assert.ThrowsAsync<ExternalAgentsException>(async () =>
+            {
+                await foreach (var update in runtime.PromptAsync(session, "echo", budget.Token))
+                {
+                    updates.Add(update);
+                }
+            });
+            Assert.Equal(ExternalAgentErrorCodes.ProtocolError, error.Code);
+            Assert.Contains("[redacted]", error.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, error.ToString(), StringComparison.Ordinal);
+            Assert.NotEmpty(updates);
+            Assert.DoesNotContain(secret, System.Text.Json.JsonSerializer.Serialize(updates), StringComparison.Ordinal);
+            Assert.Contains(updates, u => u.Text is not null && u.Text.Contains("[redacted]", StringComparison.Ordinal));
+            Assert.Contains(updates, u => u.Kind == ExternalAgentUpdateKind.ToolCall
+                && u.Payload?.ToJsonString().Contains("[redacted]", StringComparison.Ordinal) == true);
+            Assert.Single(bridge.Requests);
+            Assert.Contains("[redacted]", bridge.Requests[0].Kind, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, bridge.Requests[0].Kind, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, bridge.Requests[0].Detail ?? "", StringComparison.Ordinal);
+        }
+        finally { await runtime.CloseSessionAsync(session); }
+    }
+
 }

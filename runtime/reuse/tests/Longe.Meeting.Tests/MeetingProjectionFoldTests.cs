@@ -348,4 +348,37 @@ public class MeetingProjectionFoldTests
         Assert.Equal(state.View.Items[0].Rounds.Count, parsed.View.Items[0].Rounds.Count);
         Assert.Equal(state.AgendaRounds, parsed.AgendaRounds);
     }
+
+    [Fact]
+    public void Duplicate_topic_ids_in_agenda_do_not_crash_subsequent_revisions()
+    {
+        var definition = MeetingProjectionFold.CreateDefinition();
+        var state = definition.Init(Header());
+        state = definition.Apply(state, Make(MeetingEvents.Agenda, 0, Agenda(
+            revision: 1,
+            items:
+            [
+                new MeetingAgendaItemData("dup", "首条", "§1"),
+                new MeetingAgendaItemData("dup", "重复项", "§1b"),
+                new MeetingAgendaItemData("i2", "第二条", "§2"),
+            ])));
+
+        Assert.Equal(["dup", "i2"], state.View.Items.Select(i => i.Id));
+        Assert.Equal("首条", state.View.Items[0].Title);
+
+        state = definition.Apply(state, Make(MeetingEvents.Vote, 1,
+            new MeetingVoteEventData("dup", 1, "保留首条", "agree", null, "c1")));
+        state = definition.Apply(state, Make(MeetingEvents.Agenda, 2, Agenda(
+            revision: 2,
+            items:
+            [
+                new MeetingAgendaItemData("dup", "修订后", "§1"),
+                new MeetingAgendaItemData("dup", "再次重复", "§1c"),
+            ])));
+
+        var item = Assert.Single(state.View.Items);
+        Assert.Equal("dup", item.Id);
+        Assert.Equal("修订后", item.Title);
+        Assert.Single(item.Rounds);
+    }
 }

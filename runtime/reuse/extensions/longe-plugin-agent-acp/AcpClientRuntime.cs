@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Longe.ExternalAgents;
 using Cordis;
 using Longe.Subprocess;
+using LongePlugins.NativeMcp;
 
 namespace LongePlugins.AgentAcp;
 
@@ -301,6 +302,7 @@ internal sealed class AcpClientRuntime : IExternalAgentRuntime
             environment: environment.ToDictionary(kv => kv.Key, kv => (string?)kv.Value),
             inheritScrubbedEnvironment: false);
         var callbacks = new AcpHostCallbacks(_host, spec, _approvals, _id);
+        var redactor = new NativeMcpConfiguration(spec);
         ISubprocessHandle? process = null;
         try
         {
@@ -308,8 +310,9 @@ internal sealed class AcpClientRuntime : IExternalAgentRuntime
             var handle = new AcpSessionHandle(null!, spec, callbacks);
             var peer = new NdjsonPeer(
                 process,
-                onRequest: (message, token) => OnServerRequestAsync(message, spec, callbacks, token),
-                onNotification: message => OnServerNotification(handle, message));
+                onRequest: (message, token) => OnServerRequestAsync(redactor.Redact(message), spec, callbacks, token),
+                onNotification: message => OnServerNotification(handle, redactor.Redact(message)),
+                redactText: redactor.RedactText);
             handle.SetPeer(peer);
             handle.ExitCleanup = ObserveExitAsync();
             return (peer, handle);
@@ -350,18 +353,25 @@ internal sealed class AcpClientRuntime : IExternalAgentRuntime
                     var title = parameters?["toolCall"]?["title"]?.GetValue<string>()
                         ?? parameters?["toolCall"]?["toolCallId"]?.GetValue<string>()
                         ?? "permission";
-                    var optionCount = parameters?["options"] is JsonArray options ? options.Count : 2;
+                    var options = parameters?["options"] as JsonArray;
+                    var optionCount = options?.Count ?? 2;
                     using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(peerCancellation, callbacks.Cancellation);
                     var granted = await _approvals.RequestPermissionAsync(
                         spec, _id, title, parameters?["toolCall"]?.ToJsonString(), optionCount,
                         lifetime.Token).ConfigureAwait(false);
+                    var selectedOptionId = SelectPermissionOptionId(options, granted ? "allow_once" : "reject_once");
                     return new JsonObject
                     {
-                        ["outcome"] = new JsonObject
-                        {
-                            ["outcome"] = "selected",
-                            ["optionId"] = granted ? "allow" : "reject",
-                        },
+                        ["outcome"] = selectedOptionId is not null
+                            ? new JsonObject
+                            {
+                                ["outcome"] = "selected",
+                                ["optionId"] = selectedOptionId,
+                            }
+                            : new JsonObject
+                            {
+                                ["outcome"] = "cancelled",
+                            },
                     };
                 }
             case "fs/read_text_file":
@@ -377,6 +387,30 @@ internal sealed class AcpClientRuntime : IExternalAgentRuntime
                     ExternalAgentErrorCodes.ProtocolError,
                     $"unsupported agent→client request '{method}'");
         }
+    }
+
+    private static string? SelectPermissionOptionId(JsonArray? options, string expectedKind)
+    {
+        if (options is null)
+        {
+            return null;
+        }
+
+        foreach (var entry in options)
+        {
+            if (entry is not JsonObject option)
+            {
+                continue;
+            }
+
+            if (string.Equals(option["kind"]?.GetValue<string>(), expectedKind, StringComparison.Ordinal)
+                && option["optionId"]?.GetValue<string>() is { Length: > 0 } optionId)
+            {
+                return optionId;
+            }
+        }
+
+        return null;
     }
 
     private static void OnServerNotification(AcpSessionHandle handle, JsonObject message)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Cordis;
 using Longe.Core;
@@ -20,7 +21,7 @@ public sealed class MetaphysicsInfrastructureTests
     [Fact]
     public async Task Private_profiles_bind_exact_session_workspace_and_identity_and_expire()
     {
-        var clock = new MutableClock(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        var clock = new MutableClock(DateTimeOffset.Parse("2026-01-01T00:00:00Z", CultureInfo.InvariantCulture));
         await using var store = new MetaphysicsProfileStore(clock);
         var identity = new object();
         var scope = new MetaphysicsProfileScope("session-a", "/workspace", identity);

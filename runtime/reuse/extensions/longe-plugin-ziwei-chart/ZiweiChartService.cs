@@ -17,6 +17,7 @@ public sealed class ZiweiChartService(IMetaphysicsCalendar calendar) : IZiweiCha
     private bool _disposed;
 
     /// <inheritdoc />
+    // #126：Sources 列出传统排盘口诀与公开规则文档参考（不含从 iztro 移植的代码）。
     public RuleDescriptor Rules { get; } = new("ziwei.v1", "1.0.0+" + calendar.Rules.EngineVersion,
         ["https://ziwei.x-haose.com/en/docs/guide/concepts/how-it-works", "https://github.com/SylarLong/iztro/tree/v2.5.8"],
         ["农历年干起宫干与生年四化；不借用八字立春年干", "寅起正月顺月逆时安命、顺时安身", "命宫干支纳音定局",
@@ -31,7 +32,8 @@ public sealed class ZiweiChartService(IMetaphysicsCalendar calendar) : IZiweiCha
         if (calendar.Rules.RulesetId != "calendar.v1")
             throw new MetaphysicsException("unsupported-calendar-rules", "当前历法规则尚未被紫微引擎支持。");
         var calendarFacts = calendar.Calculate(profile, cancellation);
-        var metadata = calendarFacts.Metadata with { Rules = Rules, CacheKey = calendarFacts.Metadata.CacheKey is { } key ? $"{Rules.RulesetId}:{Rules.EngineVersion}:{key}" : null };
+        // #126：公开紫微盘离开私密边界，不携带出生资料的无盐摘要及派生缓存键。
+        var metadata = calendarFacts.Metadata with { Rules = Rules, CanonicalInputHash = null, CacheKey = null };
         if (calendarFacts.ChartLunarDate is not { } lunar || calendarFacts.HourPillar is not { } hour)
             return new(new(metadata, null, null, null, []), calendarFacts.LunarDate);
         if (lunar.IsLeapMonth)

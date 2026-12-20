@@ -816,14 +816,9 @@ public class LocalSubprocessTests
         Assert.DoesNotContain("Bad file descriptor", handle.CollectedStderr!.ReadFrom(0).Text);
     }
 
-    [Fact]
+    [WindowsOnlyFact]
     public async Task Windows_control_pipe_round_trips_token_then_payload_without_touching_stdio()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         await using var runtime = new LocalSubprocessRuntime();
         // Windows 通道是命名管道 + 归属令牌（对 POSIX fd7 的 deviation）：
         // 载荷回连点名管道、先写令牌再写载荷；host 惰性校验令牌后才放行字节。
@@ -990,27 +985,23 @@ public class LocalSubprocessTests
         }
     }
 
-    [Fact]
+    [UnixPython3Fact]
     public async Task Unix_spawn_handshake_timeout_fails_closed_and_cleans_up_process()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         // #536：accept 之后的 startup-record 读必须带截止预算——helper 连上 socket
         // 但永久不写记录时 spawn 必须超时失败；已起的 helper 进程必须回收。
+        var python3 = FindPython3()!;
+        var shebang = python3.Contains(' ', StringComparison.Ordinal) ? "#!/usr/bin/env python3" : "#!" + python3;
         var helperPath = Path.Combine(Path.GetTempPath(), $"fake-hang-{Guid.NewGuid():N}.py");
         await File.WriteAllTextAsync(helperPath,
-            "#!/usr/bin/env python3\n" +
+            shebang + "\n" +
             "import socket,sys,time\n" +
             "s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)\n" +
             "s.connect(sys.argv[1])\n" +
             "time.sleep(60)\n");
-        File.SetUnixFileMode(helperPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        if (!File.Exists("/usr/bin/python3") && !File.Exists("/usr/local/bin/python3"))
+        if (!OperatingSystem.IsWindows())
         {
-            return; // python3 不在 PATH 时跳过
+            File.SetUnixFileMode(helperPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         try
         {
@@ -1076,26 +1067,22 @@ public class LocalSubprocessTests
         }
     }
 
-    [Fact]
+    [UnixPython3Fact]
     public async Task Unix_spawn_handshake_cancellation_aborts_read_without_waiting_for_timeout()
     {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         // #536：握手读阶段取消 spec.Cancellation 必须立即中止 Spawn，不等满超时。
+        var python3 = FindPython3()!;
+        var shebang = python3.Contains(' ', StringComparison.Ordinal) ? "#!/usr/bin/env python3" : "#!" + python3;
         var helperPath = Path.Combine(Path.GetTempPath(), $"fake-hang-{Guid.NewGuid():N}.py");
         await File.WriteAllTextAsync(helperPath,
-            "#!/usr/bin/env python3\n" +
+            shebang + "\n" +
             "import socket,sys,time\n" +
             "s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)\n" +
             "s.connect(sys.argv[1])\n" +
             "time.sleep(60)\n");
-        File.SetUnixFileMode(helperPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        if (!File.Exists("/usr/bin/python3") && !File.Exists("/usr/local/bin/python3"))
+        if (!OperatingSystem.IsWindows())
         {
-            return;
+            File.SetUnixFileMode(helperPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         try
         {
@@ -1579,5 +1566,56 @@ public class LocalSubprocessTests
         Assert.True(trimmed.Lossy);
         Assert.DoesNotContain('\uFFFD', trimmed.Text);
         Assert.Equal("BCDE", trimmed.Text);
+    }
+
+    private static string? FindPython3()
+    {
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var candidate = Path.Combine(dir, "python3");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        foreach (var fallback in new[] { "/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3" })
+        {
+            if (File.Exists(fallback))
+            {
+                return fallback;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>只在 Windows 上执行的测试；其他系统显式登记跳过（#125）。</summary>
+    private sealed class WindowsOnlyFactAttribute : FactAttribute
+    {
+        public WindowsOnlyFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                Skip = "Windows only: named control pipe test.";
+            }
+        }
+    }
+
+    /// <summary>Unix 且本机存在 python3 时执行；缺失时显式登记跳过，不静默 return（#125）。</summary>
+    private sealed class UnixPython3FactAttribute : FactAttribute
+    {
+        public UnixPython3FactAttribute()
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                Skip = "Unix only: AF_UNIX spawn handshake test.";
+            }
+            else if (FindPython3() is null)
+            {
+                Skip = "python3 not found on PATH or standard directories.";
+            }
+        }
     }
 }
