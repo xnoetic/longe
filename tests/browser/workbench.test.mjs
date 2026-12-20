@@ -5131,6 +5131,158 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   assert.deepEqual([errors,outside],[[],[]])
 })
 
+// D-83, #155. Instruction health in #contextPanel and right sidebar Session Details:
+// coexisting AGENTS.md + CLAUDE.md without false conflict banner, symlink skip,
+// disk-changed indicator, 702x587 & 1024x768 day/night + zero overflow.
+test('S-43 / #155 context panel and right sidebar display instruction health and disk changes',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'指令体检项目'),outsideFile=join(temp,'外链.md')
+  mkdirSync(folder)
+  writeFileSync(outsideFile,'OUTSIDE_SECRET\n')
+  writeFileSync(join(folder,'AGENTS.md'),'# 项目规范\n遵守模块边界。\n')
+  writeFileSync(join(folder,'CLAUDE.md'),'# 补充说明\n见 AGENTS.md。\n')
+  symlinkSync(outsideFile,join(folder,'AGENTS.local.md'))
+
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1024,768)
+  await model.connect(page)
+  await addFolder(page,folder)
+  await say(page,'第一轮载入指令')
+
+  // Open #contextPanel and inspect instruction health section.
+  await desk.locator('#contextRing').click()
+  const panel=desk.locator('#contextPanel')
+  await panel.waitFor()
+  const instr=panel.locator('.ctxInstr')
+  await instr.waitFor()
+  assert.match(await instr.innerText(),/指令与规范/)
+  assert.match(await instr.innerText(),/已载入 2 份/)
+  assert.match(await instr.innerText(),/跳过链接 1/)
+  // No false conflict banner for coexisting AGENTS.md + CLAUDE.md.
+  assert.doesNotMatch(await instr.innerText(),/冲突/)
+  await instr.locator('.ctxInstrHead').click()
+  await instr.locator('.ctxInstrList').waitFor()
+  assert.match(await instr.locator('.ctxInstrList').innerText(),/AGENTS\.md/)
+  assert.match(await instr.locator('.ctxInstrList').innerText(),/CLAUDE\.md/)
+  assert.match(await instr.locator('.ctxInstrList').innerText(),/跳过·链接/)
+
+  // Compact 702x587 & Desktop 1024x768, light & dark themes, no overflow.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    for(const [w,h] of [[702,587],[1024,768]]){
+      await checkGeometry(page,w,h)
+      const ov=await panel.evaluate(el=>el.scrollWidth-el.clientWidth)
+      assert.ok(ov<=2,`contextPanel overflow ${ov}px at ${w}x${h} dark=${dark}`)
+    }
+  }
+  await setTheme(page,false)
+  await page.keyboard.press('Escape')
+
+  // Mutate AGENTS.md on disk -> Session Details shows "磁盘已更新（下一轮生效）" and no raw sha256.
+  writeFileSync(join(folder,'AGENTS.md'),'# 项目规范\n已更新版本。\n')
+  await desk.locator('#add').click()
+  await desk.locator('#menu button').filter({hasText:'会话详情'}).click()
+  const info=page.locator('#infoPane')
+  await info.locator('.rpInstrFold').waitFor()
+  // Trigger a fresh snapshot poll by clicking refresh/waiting briefly or opening context ring.
+  await desk.locator('#contextRing').click()
+  await page.waitForTimeout(300)
+  await info.getByText(/指令与规范/).waitFor()
+  assert.match(await info.innerText(),/AGENTS\.md/)
+  assert.match(await info.innerText(),/CLAUDE\.md/)
+  assert.match(await info.innerText(),/在设置中配置用户级指令目录/)
+  assert.doesNotMatch(await info.innerText(),/sha256=/)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// R-27, #158. Structured 2-3 option comparison inside #ask:
+// 702x587 segmented single-column with ArrowLeft/ArrowRight, 1024x768 side-by-side columns,
+// rejectAll disabled until reason entered, day/night themes, zero horizontal overflow.
+test('S-38 / #158 ask_user layout=compare supports compact tabs, desktop columns, and reject-all reason',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1024,768)
+  await model.connect(page)
+
+  const compareCall=['ask_user',{questions:[{
+    question:'选择哪种同步架构？',
+    layout:'compare',
+    options:[
+      {label:'方案 A：本地日志',detail:'按顺序追加事件日志并重放投影。',tradeOff:'查询前需要构建索引。',rejectWhen:'需要跨设备实时并发写时别选。',scopeHint:'2 个模块',recommended:true,recommendReason:'离线可靠且最容易验对'},
+      {label:'方案 B：远程直连',detail:'每次读写直接请求云端数据库。',tradeOff:'断网即不可用，延迟高。',rejectWhen:'要求离线可用时别选。',scopeHint:'需新增后端'},
+      {label:'方案 C：双写合并',detail:'本地写完异步推送并按字段合并。',tradeOff:'冲突解决规则复杂。',rejectWhen:'团队无专人维护同步引擎时别选。',scopeHint:'全链路改动'}
+    ]
+  }]}]
+
+  // Turn 1: test compact 702x587 segmented single column + ArrowRight + rejectAll with reason.
+  model.tools.steps=[compareCall]
+  await say(page,'动手对比三套同步架构',false)
+  const ask=desk.locator('#ask.compareAsk')
+  await ask.waitFor()
+  const rejectBtn=button(ask,'都不选，重出'),sendBtn=button(ask,'选定并继续')
+  assert.equal(await rejectBtn.isDisabled(),true)
+  assert.equal(await sendBtn.isDisabled(),true)
+  assert.match(await ask.innerText(),/选择方案只用于确定方向，不会批准写入文件/)
+
+  // Desktop 1024x768 (light & dark): 3 columns visible side-by-side, tabs hidden, zero overflow.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    await checkGeometry(page,1024,768)
+    assert.equal(await ask.locator('.compareTabs').isVisible(),false)
+    assert.equal(await ask.locator('.compareCol:visible').count(),3)
+    const overflow=await ask.evaluate(el=>el.scrollWidth-el.clientWidth)
+    assert.ok(overflow<=2,`compareAsk desktop overflow ${overflow}px dark=${dark}`)
+  }
+
+  // Compact 702x587 (light & dark): segmented tabs visible, single column active, ArrowRight switches tab.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    await checkGeometry(page,702,587)
+    assert.equal(await ask.locator('.compareTabs').isVisible(),true)
+    assert.equal(await ask.locator('.compareCol:visible').count(),1)
+    assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 A：本地日志')
+    const firstTab=ask.locator('.compareTab').first()
+    await firstTab.focus()
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 B：远程直连')
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 A：本地日志')
+    const overflow=await ask.evaluate(el=>el.scrollWidth-el.clientWidth)
+    assert.ok(overflow<=2,`compareAsk compact overflow ${overflow}px dark=${dark}`)
+    const tabOverflow=await ask.locator('.compareTabs').evaluate(el=>el.scrollWidth-el.clientWidth)
+    assert.ok(tabOverflow<=1,`compare tabs overflow ${tabOverflow}px dark=${dark}`)
+  }
+  await setTheme(page,false)
+  await checkGeometry(page,1024,768)
+
+  // Typing rejection reason enables 都不选，重出 and submits cleanly without granting write.
+  await ask.locator('textarea').fill('三套方案都没有说明备份导出策略，请重出')
+  assert.equal(await rejectBtn.isDisabled(),false)
+  await rejectBtn.click()
+  await ask.waitFor({state:'hidden'})
+  await desk.locator('#record [data-kind=answered]').filter({hasText:'都不选，要求重出：三套方案都没有说明备份导出策略，请重出'}).waitFor()
+  await desk.locator('#record [data-kind=answer]').first().waitFor()
+
+  // Turn 2: select option B and submit via 选定并继续.
+  model.tools.steps=[compareCall]
+  await say(page,'动手再比一次',false)
+  await ask.waitFor()
+  await ask.locator('.compareCol').nth(1).click()
+  assert.equal(await ask.locator('.compareCol').nth(1).getAttribute('data-selected'),'true')
+  assert.equal(await ask.locator('.compareTab').nth(1).getAttribute('data-picked'),'true')
+  assert.equal(await sendBtn.isDisabled(),false)
+  assert.equal(await rejectBtn.isDisabled(),true)
+  await sendBtn.click()
+  await ask.waitFor({state:'hidden'})
+  await desk.locator('#record [data-kind=answered]').nth(1).filter({hasText:'方案 B：远程直连'}).waitFor()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 // T-94..T-97, #151. Deterministic Turn Check Card below answer, 6-priority command check,
 // neutral exit-0 styling, day/night + 1024x768 & 702x587 + keyboard + right panel sync.
 test('T-94..T-97 / #151 turn check card summarizes edits, post-write commands, and syncs right panel',

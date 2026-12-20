@@ -38,6 +38,50 @@ public sealed class TurnCheckTests
     }
 
     [Fact]
+    public void OrphanedTurnNeverReportsAnUnfinishedCommandAsExitZero()
+    {
+        // The host stopped mid-command and nothing has reconciled the journal yet.
+        var s = MakeLog(Add =>
+        {
+            var t = Wire.Id();
+            Add(new("accepted", "改代码并运行测试", t, JobState.Accepted, Request: Wire.Id()));
+            Add(new("running", Task: t, Phase: JobState.Running));
+            Add(new("tool", "修改 src/a.cs", t, Step: "1/1/a1/0/c1", Code: ProjectTools.Edit));
+            Add(new("toolStarted", Task: t, Step: "1/1/a1/0/c1"));
+            Add(new("toolResult", "+4 −1", t, Step: "1/1/a1/0/c1"));
+            Add(new("tool", "运行 dotnet test", t, Step: "2/1/a2/0/c2", Code: ProjectTools.Run));
+            Add(new("toolStarted", Task: t, Step: "2/1/a2/0/c2"));
+        });
+
+        var card = Assert.Single(TurnCheck.Project(s, orphan: true));
+        Assert.Equal("post_write_failed", card.StatusKind);
+        Assert.Equal("danger", card.StatusTone);
+        var command = Assert.Single(card.Commands);
+        Assert.True(command.Interrupted);
+        Assert.Null(command.ExitCode);
+        Assert.Contains(card.FailedTools, f => f.Detail == "结果未知");
+    }
+
+    [Fact]
+    public void OrphanedWriteWithUnknownOutcomeIsNotCalledReadOnly()
+    {
+        var s = MakeLog(Add =>
+        {
+            var t = Wire.Id();
+            Add(new("accepted", "改代码", t, JobState.Accepted, Request: Wire.Id()));
+            Add(new("running", Task: t, Phase: JobState.Running));
+            Add(new("tool", "读取 src/a.cs", t, Step: "1/1/a1/0/c1", Code: ProjectTools.ReadFile));
+            Add(new("toolStarted", Task: t, Step: "1/1/a1/0/c1"));
+            Add(new("toolResult", "10 行", t, Step: "1/1/a1/0/c1"));
+            Add(new("tool", "写入 src/a.cs", t, Step: "2/1/a2/0/c2", Code: ProjectTools.WriteFile));
+            Add(new("toolStarted", Task: t, Step: "2/1/a2/0/c2"));
+        });
+
+        var card = Assert.Single(TurnCheck.Project(s, orphan: true));
+        Assert.Equal("写入结果未知 1 项", card.ChangeLabel);
+    }
+
+    [Fact]
     public void Priority1_PostWriteCommandFailed_IsDanger()
     {
         var s = MakeLog(Add =>

@@ -39,6 +39,16 @@ public sealed class ProjectPlanTests
         return (t,folder);
     }
 
+    [Theory]
+    [InlineData("dotnet test","dotnet test",true)]
+    [InlineData("dotnet  test --nologo","dotnet test",true)]
+    [InlineData("cd src && dotnet test","dotnet test",true)]
+    [InlineData("cmake ..","make",false)]
+    [InlineData("echo dotnet test","dotnet test",false)]
+    [InlineData("dotnet testing","dotnet test",false)]
+    public void PlannedCommandMatchesOnlyAWholeCommandSegment(string ran,string planned,bool expected)=>
+        Assert.Equal(expected,ProjectPlan.MatchesCommand(ran,planned));
+
     [Fact]
     public async Task ProposePlanOnlyOfferedInPlanModeAndExclusiveStepReadOnly()
     {

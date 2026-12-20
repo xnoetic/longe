@@ -412,8 +412,11 @@ function renderTurnChecks(byId){
     }
     const card=buildTurnCheckCard(check,byId.get(check.task))
     card.dataset.sig=sig
-    if(existing)existing.replaceWith(card)
-    anchor.parent.insertBefore(card,anchor.before)
+    // The anchor may be the old card itself (turns without an answer anchor on the next sibling):
+    // remove it first, then insert, so insertBefore never gets a detached reference node.
+    const before=anchor.before===existing?existing.nextSibling:anchor.before
+    if(existing)existing.remove()
+    anchor.parent.insertBefore(card,before)
   }
 }
 function renderTurns(){

@@ -19,6 +19,9 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
 {
     internal IStorageGate Space=>Storage ?? OpenStorage.Instance;
     public IStorageGate? Storage { get; init; }
+    // D-83, #153. Explicitly owner-authorized user-level instruction directory from Host trusted settings.
+    // Null/empty means unconfigured; AgentDesk never reads env vars or scans ~/.claude / ~/.agents.
+    public Func<string?>? UserInstructionsDir { get; init; }
 }
 // R-8, D-41, D-59. Only the Host names this place, and only for the workbench bundled with it. Earlier lists
 // the partitions the same bundled workbench used under older development signatures.
@@ -93,7 +96,7 @@ internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Al
 // In particular no tool payload, document body, credential or model-private field.
 internal sealed record RequestInfo(Stage Stage, string Label, string Destination, bool External,
     string Instruction, string[] Tools, int Capacity, int Reserve, int MaxInput,
-    int EstimatedInput, int MessageCount, string? TargetId=null);
+    int EstimatedInput, int MessageCount, string? TargetId=null, string[]? Instructions=null);
 internal sealed record RequestTime(long ElapsedMs, long? FirstTextMs=null);
 internal sealed record Branch(string Parent,long Through,long RedactedThrough,string Title);
 internal sealed record ProjectRelation(string Parent,string Child,int Distance);

@@ -46,6 +46,9 @@ internal static partial class ProjectPlan
     [GeneratedRegex(@"\s+",RegexOptions.CultureInvariant)]
     private static partial Regex MultiSpaceRegex();
 
+    [GeneratedRegex(@"&&|\|\||;|\|")]
+    private static partial Regex CommandSegments();
+
     private static ModelError Invalid()=>new("INVALID_TOOL_ARGUMENTS",true);
     private static bool ValidText(string? s,int max)=>!string.IsNullOrWhiteSpace(s) && s.Length<=max && !s.Contains('\0');
 
@@ -129,8 +132,11 @@ internal static partial class ProjectPlan
     {
         var ran=MultiSpaceRegex().Replace(executedCommand.Trim()," ");
         var plan=MultiSpaceRegex().Replace(plannedCommand.Trim()," ");
-        return plan.Length>0 && (string.Equals(ran,plan,StringComparison.Ordinal) ||
-            ran.Contains(plan,StringComparison.Ordinal));
+        if (plan.Length==0) return false;
+        // A planned command counts as run when one segment of the executed command line is that command,
+        // alone or with further arguments: `make` does not match `cmake ..`, nor `echo dotnet test`.
+        return CommandSegments().Split(ran).Select(part=>part.Trim())
+            .Any(part=>part==plan || part.StartsWith(plan+" ",StringComparison.Ordinal));
     }
 
     internal static object Schema()=>new

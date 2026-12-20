@@ -12,6 +12,7 @@ internal static class ProjectPicker
     internal const string ProjectPrompt = "选择本次使用的项目文件夹";
     // R-24. Packing chooses the application folder through the same system chooser.
     internal const string PackPrompt = "选择要打包的应用文件夹";
+    internal const string InstructionsPrompt = "选择用户级指令目录（仅读取其中的 AGENTS.md / CLAUDE.md）";
 
     internal static ProcessStartInfo Command(bool linux, string prompt = ProjectPrompt)
     {

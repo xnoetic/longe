@@ -96,17 +96,14 @@ internal static partial class TurnCheck
     {
         var turns=new List<TurnAccumulator>();
         var byTask=new Dictionary<string,TurnAccumulator>(StringComparer.Ordinal);
-        ProjectPlanRecord? currentPlan=null;
-
         foreach (var entry in conversation.Events)
         {
             var item=entry.Item;
-            if (item.Kind=="projectPlanAccepted" && item.ProjectPlan is { } acceptedPlan)
-                currentPlan=acceptedPlan;
             if (item.Kind=="accepted" && !string.IsNullOrEmpty(item.Task))
             {
-                var turnPlan=item.ProjectPlan ?? currentPlan;
-                if (item.ProjectPlan!=null) currentPlan=item.ProjectPlan;
+                // T-98: only the execution task admitted with the plan is checked against it; later tasks
+                // in the same session are not marked 计划外 by an old plan.
+                var turnPlan=item.ProjectPlan;
                 var acc=new TurnAccumulator(item.Task,turns.Count+1,entry.Seq,
                     string.Equals(item.Executor,"liupei",StringComparison.Ordinal),turnPlan);
                 turns.Add(acc);
@@ -165,6 +162,14 @@ internal static partial class TurnCheck
         {
             orphanTurn.BoundarySeq=conversation.Seq;
             orphanTurn.EndPhase=JobState.Interrupted;
+            // The host stopped before these tools reported back and nothing has reconciled them yet:
+            // their outcome is unknown, never a clean exit (same reading as Journal.Recover).
+            foreach (var open in orphanTurn.Tools.Where(t=>t.ResultSeq==null))
+            {
+                open.Interrupted=true;
+                open.Failed=true;
+                open.InterruptedCode=open.StartedSeq!=null ? "TOOL_OUTCOME_UNKNOWN" : "TOOL_NOT_STARTED";
+            }
         }
 
         var results=new List<TurnCheckSummary>();
@@ -177,6 +182,11 @@ internal static partial class TurnCheck
         return [..results];
     }
 
+    // Planned files are project-relative; the model may write the same file by its absolute path.
+    private static bool InPlan(HashSet<string> planned,string path)=>
+        planned.Contains(path) ||
+        (Path.IsPathRooted(path) && planned.Any(p=>path.EndsWith("/"+p,StringComparison.Ordinal)));
+
     private static TurnCheckSummary Summarize(TurnAccumulator turn)
     {
         var fileOrder=new List<FileAccumulator>();
@@ -185,6 +195,7 @@ internal static partial class TurnCheck
         int? lastWriteStep=null;
         string? lastWritePath=null;
         var readCount=0;
+        var unknownWrites=0;
         var failedTools=new List<TurnCheckFailure>();
 
         foreach (var tool in turn.Tools)
@@ -222,6 +233,8 @@ internal static partial class TurnCheck
                 lastWritePath=path;
             }
 
+            if (tool.Tool is ProjectTools.WriteFile or ProjectTools.Edit && tool.Interrupted && tool.InterruptedCode=="TOOL_OUTCOME_UNKNOWN")
+                unknownWrites++;
             if (tool.Failed || tool.Interrupted)
             {
                 var detail=string.IsNullOrWhiteSpace(tool.ResultText)
@@ -258,7 +271,7 @@ internal static partial class TurnCheck
             : null;
         var files=fileOrder.Select(f=>
         {
-            var outOfPlan=plannedSet!=null && !plannedSet.Contains(ProjectPlan.NormalizeRelPath(f.Path));
+            var outOfPlan=plannedSet!=null && !InPlan(plannedSet,ProjectPlan.NormalizeRelPath(f.Path));
             return new TurnCheckFile(f.Path,f.Created,f.Added,f.Removed,f.Seq,f.LastCall,outOfPlan);
         }).ToArray();
         var outOfPlanCount=files.Count(f=>f.OutOfPlan);
@@ -320,9 +333,11 @@ internal static partial class TurnCheck
 
         var changeLabel=hasWrites
             ? $"改 {files.Length} 文件 +{totalAdded} −{totalRemoved}"
-            : commands.Count>0
-                ? "仅运行命令"
-                : $"只读 {readCount} 次";
+            : unknownWrites>0
+                ? $"写入结果未知 {unknownWrites} 项"
+                : commands.Count>0
+                    ? "仅运行命令"
+                    : $"只读 {readCount} 次";
 
         var incompleteTodos=(turn.LatestTodos ?? [])
             .Where(t=>t.Status is not ("completed" or "cancelled"))
