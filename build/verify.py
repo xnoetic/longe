@@ -218,7 +218,7 @@ def formal():
     storage = (ROOT / "formal/vectors/storage-vectors.json").read_bytes()
     storage_inputs = json.loads(storage)["vectors"]
     storage_runs = [r.attrib["testName"] for r in cases if "StorageFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(storage_inputs) != 457 or len(storage_runs) != len(storage_inputs) or len(set(storage_runs)) != len(storage_inputs):
+    if len(storage_inputs) != 462 or len(storage_runs) != len(storage_inputs) or len(set(storage_runs)) != len(storage_inputs):
         raise ValueError("Incomplete or duplicate storage replay")
     # D-47 batch 1A. The reins, gates, covenant, promotion, reserve, badge and 察传察今 decisions.
     reins = (ROOT / "formal/vectors/liupei-reins-vectors.json").read_bytes()
@@ -269,16 +269,21 @@ def browser():
         raise ValueError("Missing strict loopback tests")
     run(["npm","ci","--prefer-offline","--ignore-scripts","--no-audit","--no-fund"],
         cwd=ROOT/"tests/browser")
+    # #146: the main browser suite combines entry, connection and workbench tests (57+ cases)
+    # and exceeds 900s under concurrent load; give this call 1800s and record its elapsed time.
+    main_suite_start = time.monotonic()
     try:
         run(["node","--test","--test-reporter=junit",
              "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs",
-             "tests/browser/connection.test.mjs","tests/browser/workbench.test.mjs"])
+             "tests/browser/connection.test.mjs","tests/browser/workbench.test.mjs"],
+            timeout=1800)
     except subprocess.CalledProcessError:
         # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
         import re
         log = output("browser.xml").read_text()
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
+    main_suite_seconds = round(time.monotonic() - main_suite_start, 2)
     run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","developer.json","browser.xml",
          "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json",
          "workbench-competition.json","workbench-revocation.json","workbench-classic.json"])
@@ -336,6 +341,7 @@ def browser():
                      "agent-usage-702","agent-usage-390"):
             output(name + ".png")
     evidence = json.loads(output("entry.json").read_bytes())
+    evidence["mainSuiteSeconds"] = main_suite_seconds
     evidence["helpDetail"] = help_detail
     windows = json.loads(output("windows.json").read_bytes())
     window_checks = {"independentBoundsVerified": True, "tutorialReattached": True, "sameSessionTasks": 1,
