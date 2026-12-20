@@ -14,8 +14,8 @@ public enum StorageStatus
     [JsonStringEnumMemberName("paused")] Paused
 }
 public enum StorageCheck { Ok, Full, Failed }
-// R-27. Read and Settle are never refused. Change covers every new durable write that a user asks for.
-public enum StorageWork { Read, Settle, Request, Change, Automatic }
+// R-27, D-86. Read, Settle and zero-new-block Cleanup are never refused. Change covers every new durable write.
+public enum StorageWork { Read, Settle, Cleanup, Request, Change, Automatic }
 
 /// <summary>T-40, R-26. The one answer for every page. No path, user name, exception text or content.</summary>
 public sealed record StorageHealthSnapshot(StorageStatus Status, long? FreeBytes, long? TotalBytes,
@@ -62,7 +62,7 @@ public static class StorageDecisions
 
     public static bool Admits(StorageStatus status, StorageWork work) => work switch
     {
-        StorageWork.Read or StorageWork.Settle => true,
+        StorageWork.Read or StorageWork.Settle or StorageWork.Cleanup => true,
         StorageWork.Automatic => status is not (StorageStatus.Paused or StorageStatus.Severe),
         _ => status != StorageStatus.Paused
     };
@@ -193,7 +193,7 @@ public sealed class StorageHealth : IAsyncDisposable
     private static StorageReading Classify((long Free, long Total)? measured) =>
         measured is { } m ? StorageDecisions.Classify(m.Free, m.Total) : StorageReading.Unread;
 
-    internal void Probe()
+    public void Probe()
     {
         var started = time.GetTimestamp();
         var measured = volume.Measure();
@@ -221,7 +221,7 @@ public sealed class StorageHealth : IAsyncDisposable
     /// <summary>R-27. Asked at the point where new work would begin, never by a page.</summary>
     public bool Admits(StorageWork work)
     {
-        if (work is StorageWork.Read or StorageWork.Settle) return true;
+        if (work is StorageWork.Read or StorageWork.Settle or StorageWork.Cleanup) return true;
         bool stale;
         lock (gate) stale = time.GetElapsedTime(lastProbe) > Fresh;
         if (stale) Probe();

@@ -12,7 +12,10 @@ internal sealed record ShellPreferences(
     string SendShortcut="enter",
     int TerminalFontSize=13,
     bool ShowSolarTermName=true,
-    string? UserInstructionsDir=null);
+    string? UserInstructionsDir=null,
+    bool AutoCleanupArtifacts=false,
+    DateTimeOffset? LastCleanupAt=null,
+    long? LastCleanupBytes=null);
 
 internal sealed record ShellPreferencesPatch(
     long Revision,
@@ -24,7 +27,8 @@ internal sealed record ShellPreferencesPatch(
     int? TerminalFontSize=null,
     bool? ShowSolarTermName=null,
     string? UserInstructionsDir=null,
-    bool ClearUserInstructionsDir=false);
+    bool ClearUserInstructionsDir=false,
+    bool? AutoCleanupArtifacts=null);
 
 // D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
@@ -53,6 +57,8 @@ internal sealed class ShellSettings(string home)
         {
             var current=Read();
             if (input.Revision!=current.Revision) throw new HostError("STALE");
+            // The cleanup record belongs to the Host, not to the tab that sends the whole set back.
+            input=input with {LastCleanupAt=current.LastCleanupAt,LastCleanupBytes=current.LastCleanupBytes};
             if (!Valid(input)) throw new HostError("BAD_INPUT");
             if (Same(input,current)) return current;
             var next=input with {Revision=current.Revision+1};
@@ -81,12 +87,27 @@ internal sealed class ShellSettings(string home)
                 patch.SendShortcut ?? current.SendShortcut,
                 patch.TerminalFontSize ?? current.TerminalFontSize,
                 patch.ShowSolarTermName ?? current.ShowSolarTermName,
-                nextUserDir);
+                nextUserDir,
+                patch.AutoCleanupArtifacts ?? current.AutoCleanupArtifacts,
+                current.LastCleanupAt,
+                current.LastCleanupBytes);
             if (!Valid(merged)) throw new HostError("BAD_INPUT");
             if (Same(merged,current)) return current;
             var next=merged with {Revision=current.Revision+1};
             DevelopmentProfile.Store(home,Name,next);
             return next;
+        }
+    }
+
+    // Not a user choice, so the revision stays: an open settings tab must not lose its next save
+    // because the automatic cleanup ran in the background. A patch never carries these fields.
+    internal void RecordCleanup(DateTimeOffset at,long freedBytes)
+    {
+        lock (gate)
+        {
+            var current=Read();
+            var next=current with {Revision=Math.Max(1,current.Revision),LastCleanupAt=at,LastCleanupBytes=freedBytes};
+            DevelopmentProfile.Store(home,Name,next);
         }
     }
 
@@ -113,7 +134,9 @@ internal sealed class ShellSettings(string home)
     private static bool Same(ShellPreferences a,ShellPreferences b) =>
         a.ShowTutorial==b.ShowTutorial && a.ThemeMode==b.ThemeMode && a.ShowLandscape==b.ShowLandscape &&
         a.ChatWidth==b.ChatWidth && a.SendShortcut==b.SendShortcut && a.TerminalFontSize==b.TerminalFontSize &&
-        a.ShowSolarTermName==b.ShowSolarTermName && a.UserInstructionsDir==b.UserInstructionsDir;
+        a.ShowSolarTermName==b.ShowSolarTermName && a.UserInstructionsDir==b.UserInstructionsDir &&
+        a.AutoCleanupArtifacts==b.AutoCleanupArtifacts &&
+        a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes;
 
     private static bool Valid(ShellPreferences value) =>
         value.ThemeMode is null or "light" or "dark" or "system" &&

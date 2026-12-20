@@ -22,6 +22,7 @@ internal sealed class BuiltinServices : IApplicationServices
             key.VerifyData(AgentDesk.BundledSkillDescriptor(package.Digest),bytes,
                 HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
     }
+    private readonly string homeDir;
     private readonly StorageHealth? storage;
     private readonly Func<string?>? userInstructionsDir;
     private readonly string effects;
@@ -32,8 +33,13 @@ internal sealed class BuiltinServices : IApplicationServices
     private readonly bool skillsVerified;
     private readonly string editor="";
     private readonly object storeGate=new();
+    private AgentDesk? activeWorkbenchDesk;
     private static readonly HashSet<string> Historical=LoadHistorical();
     public IReadOnlyList<BundledPackage> Included { get; }=[];
+
+    internal string WorkbenchStore=>Path.Combine(homeDir,"workbench-sessions-v1");
+    internal AgentDesk? ActiveWorkbenchDesk { get { lock (storeGate) return activeWorkbenchDesk; } }
+    internal IReadOnlyList<string> WorkbenchOwners=>workbench==null ? [..Historical] : Accepted(workbench);
 
     private const UnixFileMode PrivateDirectoryMode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
     private const UnixFileMode PrivateFileMode=UnixFileMode.UserRead|UnixFileMode.UserWrite;
@@ -43,6 +49,7 @@ internal sealed class BuiltinServices : IApplicationServices
 
     internal BuiltinServices(string home,Func<Stream?> openCatalog,StorageHealth? health=null,Func<string?>? userInstructionsDir=null)
     {
+        homeDir=home;
         storage=health;
         this.userInstructionsDir=userInstructionsDir;
         effects=Path.Combine(home,"document-receipts-v1");
@@ -278,7 +285,7 @@ internal sealed class BuiltinServices : IApplicationServices
         var bundled=workbench==binding.Owner.Identity;
         // R-13, R-22. Sharing the history partition does not qualify a different package for tools.
         var currentWorkbench=bundled && workbenchDigest!=null && workbenchDigest==binding.Digest;
-        return new Scope(new AgentDesk(new DeskBinding(binding.Owner.Identity,
+        var desk=new AgentDesk(new DeskBinding(binding.Owner.Identity,
             binding.Owner.Store,binding.Generation,binding.Digest,binding.Services,editor,binding.AtBoundary,effects,
             // D-41, D-59. The catalogue inside this Host is what vouches for the workbench, not the throwaway
             // development key it was last signed with. An application installed from a file keeps its own settings.
@@ -289,7 +296,9 @@ internal sealed class BuiltinServices : IApplicationServices
             bundled ? Accepted(binding.Owner.Identity,binding.Earlier.Select(e=>e.Identity)) : null)
             {Storage=storage==null ? null : new Gate(storage),
              UserInstructionsDir=currentWorkbench ? userInstructionsDir : null},
-            useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench));
+            useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
+        if (bundled) lock (storeGate) activeWorkbenchDesk=desk;
+        return new Scope(desk,bundled ? () => { lock (storeGate) if (ReferenceEquals(activeWorkbenchDesk,desk)) activeWorkbenchDesk=null; } : null);
     }
 
     // R-26, R-27. One answer for every application scope. The scope never sees a size, a path or the cause.
@@ -301,11 +310,15 @@ internal sealed class BuiltinServices : IApplicationServices
         public bool Report(Exception error,string domain)=>health.Report(error,domain);
     }
 
-    private sealed class Scope(AgentDesk desk) : IScopedServices
+    private sealed class Scope(AgentDesk desk,Action? onDispose=null) : IScopedServices
     {
         public object Invoke(string operation,JsonElement input,bool trusted)=>desk.Invoke(operation,input,trusted);
         public Task<string?> SuggestAsync(string grant,string line,CancellationToken token)=>desk.SuggestAsync(grant,line,token);
         public Task<object> UsageAsync(JsonElement input,CancellationToken token)=>desk.UsageAsync(input,token);
-        public ValueTask DisposeAsync()=>desk.DisposeAsync();
+        public ValueTask DisposeAsync()
+        {
+            onDispose?.Invoke();
+            return desk.DisposeAsync();
+        }
     }
 }

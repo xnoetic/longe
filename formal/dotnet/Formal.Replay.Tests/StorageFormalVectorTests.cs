@@ -57,7 +57,7 @@ public sealed class StorageFormalVectorTests
     {
         var counts = FormalVectors.All(FileName).GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
         Assert.Equal(["admits", "classify", "newer", "step"], counts.Keys.Order());
-        Assert.Equal(5 * 5, counts["admits"]);
+        Assert.Equal(5 * 6, counts["admits"]);
         Assert.Equal(2 * 2 * 2 * 2, counts["newer"]);
         // 10 states, each with 5 readings, a failure, 2 restarts and 5 * 3 * 2 rechecks.
         Assert.Equal(10 * (5 + 1 + 2 + 5 * 3 * 2), counts["step"]);
