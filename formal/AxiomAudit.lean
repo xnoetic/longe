@@ -141,6 +141,8 @@ import Formal
 #print axioms Formal.Storage.nothing_new_after_full
 #print axioms Formal.Storage.settlement_is_always_admitted
 #print axioms Formal.Storage.reading_is_always_admitted
+#print axioms Formal.Storage.cleanup_is_always_admitted
+#print axioms Formal.Storage.cleanup_probe_still_paused
 #print axioms Formal.Storage.severe_stops_only_automatic
 #print axioms Formal.Storage.overtaken_recheck_keeps_latch
 #print axioms Formal.Storage.recheck_needs_space_and_write

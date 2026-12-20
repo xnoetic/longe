@@ -15,8 +15,12 @@ try
     await using var health = new StorageHealth(home);
     await using var runtime = new HostRuntime();
     await runtime.StartAsync();
-    await using var center = new ApplicationCenter(home,runtime,new BuiltinServices(home,health),health);
+    var services = new BuiltinServices(home,health);
+    await using var center = new ApplicationCenter(home,runtime,services,health);
     await center.StartAsync();
+    var settings=new ShellSettings(home);
+    await using var cleaner=new StorageCleaner(home,health,settings,
+        ()=>services.WorkbenchStore,()=>services.ActiveWorkbenchDesk,()=>services.WorkbenchOwners);
     await using var terminals = new TerminalHub([Environment.ProcessPath!,
         ..Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet" ? new[]{typeof(LocalServer).Assembly.Location} : []]);
     await using var app = LocalServer.Create(access,port,health);
@@ -33,7 +37,22 @@ try
         if (!(await health.RecheckAsync()).AdmissionPaused) await center.ResumeAsync();
         return Results.Json(health.Snapshot);
     });
-    var settings=new ShellSettings(home);
+    app.MapGet("/api/storage/overview", () => Results.Json(cleaner.GetOverview()));
+    app.MapPost("/api/storage/scan", (StorageScanInput? input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(cleaner.Scan(input));
+    });
+    app.MapPost("/api/storage/clean", (StorageCleanInput input,HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(cleaner.Execute(input));
+    });
+    app.MapPost("/api/storage/audit", (HttpRequest request) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(cleaner.Audit());
+    });
     app.MapGet("/api/preferences", () => Results.Json(settings.Read()));
     app.MapPost("/api/preferences", (ShellPreferencesPatch input,HttpRequest request) =>
     {

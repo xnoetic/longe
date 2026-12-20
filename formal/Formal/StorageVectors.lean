@@ -17,7 +17,7 @@ instance : FiniteDomain Check where
   complete := by intro c; cases c <;> simp
 
 instance : FiniteDomain Work where
-  all := [.read, .settle, .request, .change, .automatic]
+  all := [.read, .settle, .cleanup, .request, .change, .automatic]
   complete := by intro w; cases w <;> simp
 
 def readingName : Reading → String
@@ -32,8 +32,8 @@ def checkName : Check → String
   | .ok => "ok" | .full => "full" | .failed => "failed"
 
 def workName : Work → String
-  | .read => "read" | .settle => "settle" | .request => "request"
-  | .change => "change" | .automatic => "automatic"
+  | .read => "read" | .settle => "settle" | .cleanup => "cleanup"
+  | .request => "request" | .change => "change" | .automatic => "automatic"
 
 def stateText (s : State) : String :=
   boolJson s.latched ++ "/" ++ readingName s.seen ++ "/" ++ toString s.faults ++ "/" ++ statusName (status s)

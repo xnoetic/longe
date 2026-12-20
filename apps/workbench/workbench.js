@@ -113,6 +113,7 @@ function renderSpace(){
   $('storageCheck').disabled=aborted
   $('storageCheck').ariaDisabled=checkingSpace?'true':null
   $('storageCheck').textContent=checkingSpace?'正在检查…':'重新检查'
+  $('storageCleanup').hidden=!space.details
   $('storageDetails').hidden=!space.details
   // A warning about the future may be put away. A refusal that is happening now may not.
   $('storageHide').hidden=space.status!=='notice'
@@ -601,6 +602,7 @@ click('closeTerm',()=>$('termCard').close())
 click('latest',latest)
 click('hideError',hide)
 click('storageCheck',checkSpace)
+click('storageCleanup',()=>Longe.storage('cleanup'))
 click('storageDetails',()=>Longe.storage('details'))
 click('storageHide',()=>{spaceDismissed=space?.status;renderSpace();input.focus({preventScroll:true})})
 click('send',send)
