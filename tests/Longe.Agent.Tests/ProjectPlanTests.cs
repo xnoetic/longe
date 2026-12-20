@@ -225,7 +225,10 @@ public sealed class ProjectPlanTests
             // Step 5 (execution turn): run only RUN_TEST_1 (leave RUN_TEST_2 unrun!)
             Call((ProjectTools.Run,new {command="echo RUN_TEST_1",timeoutSeconds=20})),
             // Step 6: finish execution turn
-            Say("执行完毕"));
+            Say("执行完毕"),
+            // Step 7: a later, unrelated task in the same session
+            Call((ProjectTools.Edit,new {path="src/extra.txt",old="CHANGED_OUT_OF_PLAN",@new="LATER"})),
+            Say("另一件事做完了"));
 
         var (t,folder)=CreateBoundProject(model,mode:"plan");
         await using var _=t;
@@ -308,6 +311,19 @@ public sealed class ProjectPlanTests
         Assert.False(files.Single(f=>f.GetProperty("path").GetString()=="src/app.txt").GetProperty("outOfPlan").GetBoolean());
         Assert.True(files.Single(f=>f.GetProperty("path").GetString()=="src/extra.txt").GetProperty("outOfPlan").GetBoolean());
         Assert.Equal(["echo RUN_TEST_2"],execCheck.GetProperty("missingVerifyCommands").EnumerateArray().Select(x=>x.GetString()!).ToArray());
+
+        // A later task is not held to the old plan: no contract in its prompt, nothing marked 计划外.
+        t.Send("顺手把 extra 改掉");
+        var later=await t.Wait();
+        Assert.Equal("completed",later.GetProperty("phase").GetString());
+        Assert.DoesNotContain("[当前计划契约",model.Seen.Last().Messages[0].Content);
+        Assert.False(later.TryGetProperty("activePlan",out var stale) && stale.ValueKind==JsonValueKind.Object);
+        var laterCheck=later.GetProperty("turnChecks").EnumerateArray().Last();
+        Assert.False(laterCheck.TryGetProperty("outOfPlanCount",out var outCount) && outCount.GetInt32()>0);
+        Assert.False(laterCheck.TryGetProperty("missingVerifyCommands",out var missing) &&
+            missing.ValueKind==JsonValueKind.Array && missing.GetArrayLength()>0);
+        Assert.DoesNotContain(laterCheck.GetProperty("files").EnumerateArray(),
+            f=>f.TryGetProperty("outOfPlan",out var o) && o.GetBoolean());
     }
 
     [Fact]

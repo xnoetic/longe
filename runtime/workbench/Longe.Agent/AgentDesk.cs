@@ -324,10 +324,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 until=planWait.Until,
                 draft
             } : null,
-            // T-98: the frozen criteria show only while the execution task of that plan is running.
-            activePlan=s.Busy && !string.IsNullOrEmpty(s.Task)
-                ? s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="accepted" && e.Item.Task==s.Task)?.Item.ProjectPlan
-                : null,
+            // T-98: the frozen criteria belong to the execution task of that plan. They stay visible while it
+            // runs and after it ends, until the owner sends the next task, which is not held to the old plan.
+            activePlan=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="accepted")?.Item.ProjectPlan,
             action=job?.Pending?.Action?.Subject,
             access=projectTools ? s.Mode : (AccessMode?)null,
             agent=s.Executor,
