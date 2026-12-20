@@ -77,7 +77,11 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     internal string Root=>root;
     // R-34 §2 (D-46), D-84 (#152). 六辔 Agent gets ONLY the three read probes (never read_tool_output), inside project.
     internal bool ProbesOnly { get; init; }
-    internal string[] Offered=>ProbesOnly ? [Find,Search,ReadFile] : Mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
+    // D-85, R-22 (#159). Independent cold review runs strictly read-only inside the project, even when
+    // the main conversation is in full access mode. Like 六辔 Agent it gets only the three read probes:
+    // read_tool_output would hand the main session's command outputs to another destination.
+    internal bool ColdReview { get; init; }
+    internal string[] Offered=>ProbesOnly || ColdReview ? [Find,Search,ReadFile] : Mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
 
     internal static (string Code,string Label) AccessMeta(AccessMode value)=>value switch
     {
@@ -87,8 +91,10 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         _=>("full","完全访问")
     };
 
-    // D-45, D-84, R-22. Single explicit policy gate shared by tool catalog, pre-approval, mid-task switches and boundary checks.
-    internal static ToolPolicy Evaluate(AccessMode current,string toolName,bool probesOnly=false)=>
+    // D-45, D-84, D-85, R-22. Single explicit policy gate shared by tool catalog, pre-approval, mid-task switches,
+    // cold review, and boundary checks.
+    internal static ToolPolicy Evaluate(AccessMode current,string toolName,bool probesOnly=false,bool coldReview=false)=>
+        coldReview ? (toolName is Find or Search or ReadFile ? ToolPolicy.AllowInProject : ToolPolicy.Deny) :
         probesOnly && toolName==ReadToolOutput ? ToolPolicy.Deny : (current,toolName) switch
     {
         (_,Find or Search or ReadFile)=>current==AccessMode.Full ? ToolPolicy.AllowAny : ToolPolicy.AllowInProject,
