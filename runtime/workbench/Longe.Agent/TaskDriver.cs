@@ -25,11 +25,14 @@ public sealed partial class AgentDesk
     private enum Course { End, Draft, Revise, Answered, Approved, Denied, Accepted }
     private sealed record Outcome(Course Course,string Text="",AskReply[]? Replies=null);
 
+    private sealed record ToolMessageMeta(string ToolName,string? TargetPath,bool Failed,int Order);
+
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
         SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null,AttachmentStamp[]? files=null,
         string executor="longe",LiupeiOptions? methodOptions=null,
-        IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null)
+        IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null,
+        PinnedInstructionsSnapshot? pinnedInstructions=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -42,6 +45,7 @@ public sealed partial class AgentDesk
         internal readonly string Question=question;
         internal readonly LineFile[]? Files=files is {Length:>0} ? files.Select(f=>new LineFile(f)).ToArray() : null;
         internal readonly IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? GraphInputs=graphInputs;
+        internal readonly PinnedInstructionsSnapshot? PinnedInstructions=pinnedInstructions;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
@@ -57,9 +61,12 @@ public sealed partial class AgentDesk
             ? (write ? Stage.Plan : Stage.Answer)
             : (write && method==null && (skill==null || snapshot.External) ? Stage.Plan : Stage.Answer);
         internal readonly List<Line> Messages=[];
+        // Keyed by the tool message itself: providers may reuse call ids such as call_0 across steps.
+        internal readonly Dictionary<Line,ToolMessageMeta> ToolMeta=new(ReferenceEqualityComparer.Instance);
+        internal int ToolSeq;
         internal int HistoryPrefixCount;
         internal readonly List<ArtifactRef> Artifacts=[];
-        internal readonly Dictionary<string,ArtifactRef> ToolArtifacts=new(StringComparer.Ordinal);
+        internal readonly Dictionary<Line,ArtifactRef> ToolArtifacts=new(ReferenceEqualityComparer.Instance);
         internal int IneffectiveCheckpoints;
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;
@@ -85,9 +92,20 @@ public sealed partial class AgentDesk
         private SourceStamp[] TurnSources=>(Method!=null || Executor=="liupei") && ExtraGraphStamps.Length>0
             ? [..Grant.Materials.Select(m=>m.Source),..ExtraGraphStamps]
             : Grant.Materials.Select(m=>m.Source).ToArray();
+        private string SystemInstruction()
+        {
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor);
+            if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
+            return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
+        }
+        // The instruction as kept in the session record: the pinned file text is replaced by a description (R-22).
+        internal string RecordedInstruction(string sent)=>
+            PinnedInstructions is {PinnedBlock.Length:>0} p && sent.EndsWith("\n\n"+p.PinnedBlock,StringComparison.Ordinal)
+                ? sent[..^p.PinnedBlock.Length]+Longe.Agent.PinnedInstructions.Describe(p)
+                : sent;
         internal Turn NextTurn(Line[]? overrideMessages=null)=>Isolated?.Invoke() ?? (Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor)),..(overrideMessages ?? Messages.ToArray())],
+            [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
             Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor));
@@ -557,7 +575,7 @@ public sealed partial class AgentDesk
                         // D-28 / #63. Capture the actual step from the frozen capability snapshot.
                         var s=job.Snapshot;
                         var options=new RequestInfo(turn.Stage,s.Label,s.Destination,s.External,
-                            turn.Messages[0].Content,turn.Tools,s.Capacity,s.Reserve,s.MaxInput,
+                            job.RecordedInstruction(turn.Messages[0].Content),turn.Tools,s.Capacity,s.Reserve,s.MaxInput,
                             job.Model.Measure(turn),turn.Messages.Length,turn.Target);
                         log.Append(job.Session,new Note("modelIntent",Task:job.Id,Step:step,
                             Model:s.ModelId,Fingerprint:Wire.Digest(turn),Options:options,

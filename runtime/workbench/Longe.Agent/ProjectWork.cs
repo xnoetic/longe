@@ -122,26 +122,77 @@ public sealed partial class AgentDesk
         return tools;
     }
 
-    // D-84, #152. Drop old results first while keeping every call/result pair closed,
-    // and ALWAYS preserve ArtifactId, total lines, and omitted bytes for materialized command outputs.
+    private string? ReadUserInstructionsDir()
+    {
+        try
+        {
+            var dir=binding.UserInstructionsDir?.Invoke();
+            return string.IsNullOrWhiteSpace(dir) ? null : dir.Trim();
+        }
+        catch { return null; }
+    }
+
+    // D-83, R-22, #153. 4-tier priority eviction keeping every tool_call/tool pair closed:
+    // Tier 1: superseded earlier read_file of same path, plus bulky find_files / search_text listings;
+    // Tier 2: earlier successful read_file, write_file, edit_file, and exit-0 run_command;
+    // Tier 3: failed tool outputs and non-zero / timed-out run_command errors;
+    // D-84: omitted command outputs keep their ArtifactId.
+    // Tier 4 (protected): last 4 tool messages (SkipLast(4)) and pinned dual-chain instructions in system prompt.
     private static Turn Shorten(Job job,Turn turn)
     {
-        var rows=job.Messages.Select((m,i)=>(m,i)).Where(x=>x.m.Role=="tool").SkipLast(4)
-            .Where(x=>x.m.Content.Length>Omitted.Length*4 && !x.m.Content.StartsWith("（较早的",StringComparison.Ordinal))
-            .Select(x=>x.i).ToList();
-        while (rows.Count>0 && !Fits(job,turn))
+        var allTools=job.Messages.Select((m,i)=>(Message:m,Index:i))
+            .Where(x=>x.Message.Role=="tool")
+            .ToList();
+        if (allTools.Count<=4) return turn;
+
+        // Track the latest message index per read_file target path to identify superseded reads.
+        var latestReadByPath=new Dictionary<string,int>(StringComparer.Ordinal);
+        foreach (var item in allTools)
         {
-            var count=Math.Max(1,rows.Count/2);
-            foreach (var i in rows.Take(count))
+            if (job.ToolMeta.TryGetValue(item.Message,out var meta) &&
+                meta.ToolName==ProjectTools.ReadFile && !meta.Failed && !string.IsNullOrEmpty(meta.TargetPath))
             {
-                var msg=job.Messages[i];
-                var replacement=msg.Correlation!=null && job.ToolArtifacts.TryGetValue(msg.Correlation,out var art)
+                latestReadByPath[meta.TargetPath]=item.Index;
+            }
+        }
+
+        var tier1=new List<int>();
+        var tier2=new List<int>();
+        var tier3=new List<int>();
+        foreach (var item in allTools.SkipLast(4))
+        {
+            if (item.Message.Content.Length<=Omitted.Length*4 ||
+                item.Message.Content.StartsWith("（较早的",StringComparison.Ordinal)) continue;
+            var meta=job.ToolMeta.GetValueOrDefault(item.Message);
+            if (meta?.Failed==true)
+            {
+                tier3.Add(item.Index);
+            }
+            else if (meta?.ToolName is ProjectTools.Find or ProjectTools.Search ||
+                meta?.ToolName==ProjectTools.ReadFile && !string.IsNullOrEmpty(meta.TargetPath) &&
+                latestReadByPath.TryGetValue(meta.TargetPath,out var latestIdx) && latestIdx>item.Index)
+            {
+                tier1.Add(item.Index);
+            }
+            else
+            {
+                tier2.Add(item.Index);
+            }
+        }
+
+        foreach (var bucket in new[]{tier1,tier2,tier3})
+        {
+            foreach (var index in bucket)
+            {
+                if (Fits(job,turn)) return turn;
+                var msg=job.Messages[index];
+                // D-84: an omitted command output keeps its ArtifactId so the model can still read it back.
+                var replacement=job.ToolArtifacts.TryGetValue(msg,out var art)
                     ? $"（较早的命令输出已省略，共 {art.Lines} 行 / {art.Bytes} 字节，省略 {art.OmittedBytes} 字节，如需查看请用 read_tool_output 读取 {art.ArtifactId}）"
                     : Omitted;
-                job.Messages[i]=msg with {Content=replacement};
+                job.Messages[index]=msg with {Content=replacement};
+                turn=job.NextTurn();
             }
-            rows.RemoveRange(0,count);
-            turn=job.NextTurn();
         }
         return turn;
     }
@@ -223,6 +274,7 @@ public sealed partial class AgentDesk
         var modelText=outcome.Text;
         var brief=outcome.Brief;
         ArtifactRef[]? noteArtifacts=null;
+        ArtifactRef? storedArtifact=null;
         if (call.Name==ProjectTools.Run && outcome.Truncated && !string.IsNullOrEmpty(outcome.FullCapture))
         {
             // The command has already run: failing to store its full output must never leave the call
@@ -243,7 +295,7 @@ public sealed partial class AgentDesk
             if (art!=null)
             {
                 job.Artifacts.Add(art);
-                job.ToolArtifacts[call.Id]=art;
+                storedArtifact=art;
                 noteArtifacts=[art];
                 var capNote=outcome.DroppedBeyondCapBytes>0
                     ? $"（超过 4 MiB 上限额外丢弃 {outcome.DroppedBeyondCapBytes} 字节）"
@@ -266,7 +318,16 @@ public sealed partial class AgentDesk
             Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation,Artifacts:noteArtifacts));
         job.PendingTools.Remove(key);
         Keep(job,key,detail);
-        job.Messages.Add(new("tool",modelText,Correlation:call.Id));
+        string? targetPath=null;
+        if (call.Name==ProjectTools.ReadFile)
+        {
+            try { targetPath=Contracts.Parse<ProjectTools.ReadArgs>(call).Path.Trim(); }
+            catch { }
+        }
+        var line=new Line("tool",modelText,Correlation:call.Id);
+        job.ToolMeta[line]=new ToolMessageMeta(call.Name,targetPath,outcome.Failed,++job.ToolSeq);
+        if (storedArtifact!=null) job.ToolArtifacts[line]=storedArtifact;
+        job.Messages.Add(line);
     }
 
     private async Task<(ToolOutcome,bool)> ChangeAsync(Job job,ProjectTools project,ToolCall call,string key)

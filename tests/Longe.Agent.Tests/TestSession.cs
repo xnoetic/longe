@@ -17,7 +17,7 @@ internal sealed class TestSession : IAsyncDisposable
     internal AgentDesk Desk;
     internal TestSession(IModel[]? adapters=null,Func<Action,CancellationToken,Task>? boundary=null,
         TimeProvider? time=null,Action<string>? logFault=null,Action<string>? docFault=null,
-        IEnumerable<SkillProfile>? catalog=null,IStorageGate? storage=null)
+        IEnumerable<SkillProfile>? catalog=null,IStorageGate? storage=null,Func<string?>? userInstructionsDir=null)
     {
         Directory.CreateDirectory(Path.Combine(Root,"selected"));
         Directory.CreateDirectory(Path.Combine(Root,"docs"));
@@ -25,7 +25,11 @@ internal sealed class TestSession : IAsyncDisposable
         File.WriteAllText(Path.Combine(Root,"other.md"),"NOT_SELECTED_"+Wire.Id());
         App=new("signed@owner",Store,1,"bundle",
             ["sessions@1","agent@1","materials@1","documents@1","models@1"],"doc-v1",
-            boundary ?? ((run,ct)=>{ct.ThrowIfCancellationRequested();run();return Task.CompletedTask;})) {Storage=storage};
+            boundary ?? ((run,ct)=>{ct.ThrowIfCancellationRequested();run();return Task.CompletedTask;}))
+        {
+            Storage=storage,
+            UserInstructionsDir=userInstructionsDir
+        };
         var clock=time ?? TimeProvider.System;
         Desk=new(App,adapters ?? [new PracticeModel(),new PracticeModel(true)],clock,
             journal:new Journal(Store,App.Identity,clock,storage:storage){Fault=logFault},
