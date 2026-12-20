@@ -5,6 +5,7 @@
 // iframe can request 'files', 'info', or 'results' panels, never 'terminal'.
 import { commandMenu, closePopup } from './controls.js'
 
+let rpInstrOpen = true
 const WIDTH_KEY = 'longe:right-panel-width'
 const OPEN_KEY = 'longe:right-panel-open'
 const natural = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
@@ -771,9 +772,12 @@ export function createRightPanel({
         : ins.isExternal ? `已载入 ${ins.loadedCount} 份 · ${fmtSize(ins.includedBytes)}（约 ${ins.ratioPercent}% 估算）`
         : `已载入 ${ins.loadedCount} 份 · ${fmtSize(ins.includedBytes)}（${ins.ratioPercent}%）`
       const fold = node('details', null, 'rpInstrFold')
-      fold.open = true
+      // Keep the owner's choice across redraws: the run data changes often while a task runs.
+      fold.open = rpInstrOpen
+      fold.ontoggle = () => { rpInstrOpen = fold.open }
       const sum = node('summary', null, 'rpInstrSummary')
-      sum.append(node('span', '规范与指令'), node('small', ratio))
+      const flags = [ins.truncated && '已截断', ins.skippedLinkCount > 0 && `跳过链接 ${ins.skippedLinkCount}`, ins.highShare && '占比偏高'].filter(Boolean)
+      sum.append(node('span', '指令与规范'), node('small', flags.length ? `${ratio} · ${flags.join(' · ')}` : ratio))
       fold.append(sum)
       const body = node('div', null, 'rpGroup')
       const renderGroup = (title, items, emptyText) => {

@@ -5189,7 +5189,7 @@ test('S-43 / #155 context panel and right sidebar display instruction health and
   // Trigger a fresh snapshot poll by clicking refresh/waiting briefly or opening context ring.
   await desk.locator('#contextRing').click()
   await page.waitForTimeout(300)
-  await info.getByText(/规范与指令/).waitFor()
+  await info.getByText(/指令与规范/).waitFor()
   assert.match(await info.innerText(),/AGENTS\.md/)
   assert.match(await info.innerText(),/CLAUDE\.md/)
   assert.match(await info.innerText(),/在设置中配置用户级指令目录/)

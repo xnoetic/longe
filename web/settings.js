@@ -649,7 +649,7 @@ export function createSettingsPage(ctx) {
     const instrHint = prefs.userInstructionsDir
       ? `当前已授权：${prefs.userInstructionsDir}（仅读取其中的 AGENTS.md / CLAUDE.md，上限 64 KiB，不扫描未授权目录）。`
       : '未配置。仅在显式选择并授权后，才自动随项目级指令一起钉固；绝不自动扫描环境变量或 ~/.claude / ~/.agents。'
-    const instrSection = section('规范与指令', card(
+    const instrSection = section('指令与规范', card(
       row({ id: 'user-instructions-dir', title: '用户级指令目录', hint: instrHint, control: instrControls, wrap: true })
     ))
 

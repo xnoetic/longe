@@ -122,7 +122,7 @@ function renderContextInstructions(ins){
   const list=node('div',null,'ctxInstrList')
   if(ins.entries?.length){
     for(const item of ins.entries){
-      const status=item.skippedLink?'跳过·链接':item.truncated?'已截断':item.diskChanged?'磁盘已更新':'已钉固'
+      const status=item.skippedLink?'跳过·链接':[item.truncated&&'已截断',item.diskChanged&&'磁盘已更新（下一轮生效）'].filter(Boolean).join(' · ')||'已钉固'
       const clickable=!item.skippedLink&&item.scope==='project'&&state?.bound&&state?.folder
       const row=clickable?button(null,()=>{closeContextPanel();openPanel('files')},'ctxInstrRow ctxInstrBtn'):node('div',null,'ctxInstrRow')
       row.append(

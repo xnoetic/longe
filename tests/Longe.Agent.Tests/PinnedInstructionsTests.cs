@@ -279,7 +279,8 @@ public sealed class PinnedInstructionsTests
         var model=new Scripted(LocalProfile(capacity:20000,reserve:2000,maxInput:18000),Say("完成"));
         try
         {
-            await using var t=new TestSession([new PracticeModel(),model],userInstructionsDir:()=>userDir);
+            string? configuredUserDir=userDir;
+            await using var t=new TestSession([new PracticeModel(),model],userInstructionsDir:()=>configuredUserDir);
             var project=Path.Combine(t.Root,"work");
             Directory.CreateDirectory(project);
             File.WriteAllText(Path.Combine(project,"AGENTS.md"),"PROJ_A_"+new string('A',300),new UTF8Encoding(false));
@@ -314,6 +315,14 @@ public sealed class PinnedInstructionsTests
             var projEntry=afterEdit.GetProperty("entries").EnumerateArray()
                 .Single(e=>e.GetProperty("scope").GetString()=="project" && e.GetProperty("relativePath").GetString()=="AGENTS.md");
             Assert.True(projEntry.GetProperty("diskChanged").GetBoolean());
+
+            // After the user folder is cleared in settings the old pin no longer applies: user files are
+            // neither listed nor read again.
+            configuredUserDir=null;
+            var cleared=t.Snapshot().GetProperty("instructions");
+            Assert.False(cleared.GetProperty("locked").GetBoolean());
+            Assert.False(cleared.GetProperty("userDirConfigured").GetBoolean());
+            Assert.DoesNotContain(cleared.GetProperty("entries").EnumerateArray(),e=>e.GetProperty("scope").GetString()=="user");
 
             // Unknown capacity: ratioPercent is null and highShare is strictly false.
             var rawSnap=PinnedInstructions.Discover(project,userDir,effectiveMaxInput:0)!;

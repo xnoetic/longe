@@ -22,6 +22,7 @@ public sealed partial class AgentDesk
     {
         foreach (var key in outputs.Keys.Where(k=>k.Session==session).ToArray()) outputs.Remove(key);
         lockedInstructions.Remove(session);
+        instructionHealthCache.Remove(session);
     }
 
     private InstructionHealthView? BuildInstructionHealth(Conversation s,Job? job,IModel? chosen)
@@ -35,21 +36,64 @@ public sealed partial class AgentDesk
         var cap=job?.Snapshot.Capacity ?? chosen?.Profile.Capacity ?? 0;
         var reserve=job?.Snapshot.Reserve ?? chosen?.Profile.Reserve ?? 0;
         var maxIn=job?.Snapshot.MaxInput ?? chosen?.Profile.MaxInput ?? 0;
-        var effectiveMaxInput=cap>0 ? Math.Min(maxIn>0 ? maxIn : cap,Math.Max(0,cap-reserve)) : 0;
+        // Same formula as admission in Submit, so the preview matches the budget a task will actually use.
+        var effectiveMaxInput=cap>0 ? Math.Min(maxIn,Math.Max(0,cap-reserve)) : maxIn;
         var isExternal=job?.Snapshot.External ?? chosen?.Profile.External ?? false;
 
-        if (job?.PinnedInstructions is { } activePin)
-            return PinnedInstructions.ToHealthView(activePin,locked:true,effectiveMaxInput,isExternal);
-        if (lockedInstructions.TryGetValue(s.Id,out var lastPin))
+        PinnedInstructionsSnapshot? pin=job?.PinnedInstructions;
+        if (pin==null && lockedInstructions.TryGetValue(s.Id,out var lastPin))
         {
-            var refreshedUserDir=!string.IsNullOrEmpty(userDir);
-            if (lastPin.UserDirConfigured!=refreshedUserDir)
-                lastPin=lastPin with { UserDirConfigured=refreshedUserDir };
-            return PinnedInstructions.ToHealthView(lastPin,locked:true,effectiveMaxInput,isExternal);
+            // The last task's pin only describes the folders it was taken from. After the project is rebound
+            // or the user folder is cleared or changed, it no longer applies and its files are not read again.
+            if (lastPin.ProjectRoot!=SafeRoot(projectRoot) || lastPin.UserRoot!=SafeRoot(userDir))
+                lockedInstructions.Remove(s.Id);
+            else pin=lastPin;
         }
-        if (projectRoot==null && string.IsNullOrEmpty(userDir)) return null;
-        var live=PinnedInstructions.Discover(projectRoot,userDir,effectiveMaxInput);
-        return live==null ? null : PinnedInstructions.ToHealthView(live,locked:false,effectiveMaxInput,isExternal);
+        if (pin==null && projectRoot==null && string.IsNullOrEmpty(userDir)) return null;
+
+        // Snapshot() runs on every poll inside the desk lock. Reading and hashing the instruction files each
+        // time would stall the worker, so the view is rebuilt at most every few seconds per session.
+        // A locked pin is re-hashed only when a file's size or write time changed; a live discovery is
+        // refreshed after a short interval.
+        var cacheKey=(pin,projectRoot,userDir,effectiveMaxInput,isExternal,pin==null ? "" : StatSignature(pin));
+        var now=Environment.TickCount64;
+        if (instructionHealthCache.TryGetValue(s.Id,out var cached) && cached.Key.Equals(cacheKey) && (pin!=null || now-cached.At<InstructionHealthTtlMs))
+            return cached.View;
+        InstructionHealthView? view;
+        if (pin!=null) view=PinnedInstructions.ToHealthView(pin with {UserDirConfigured=!string.IsNullOrEmpty(userDir)},locked:true,effectiveMaxInput,isExternal);
+        else
+        {
+            var live=PinnedInstructions.Discover(projectRoot,userDir,effectiveMaxInput);
+            view=live==null ? null : PinnedInstructions.ToHealthView(live,locked:false,effectiveMaxInput,isExternal);
+        }
+        instructionHealthCache[s.Id]=(cacheKey,now,view);
+        return view;
+    }
+
+    private const long InstructionHealthTtlMs=3000;
+    private readonly Dictionary<string,((PinnedInstructionsSnapshot?,string?,string?,int,bool,string) Key,long At,InstructionHealthView? View)> instructionHealthCache=new(StringComparer.Ordinal);
+
+    private static string StatSignature(PinnedInstructionsSnapshot pin)
+    {
+        var sb=new System.Text.StringBuilder();
+        foreach (var e in pin.Entries)
+        {
+            if (e.SkippedLink) continue;
+            try
+            {
+                var info=new FileInfo(e.FullPath);
+                sb.Append(info.Exists ? $"{info.Length}:{info.LastWriteTimeUtc.Ticks}" : "-").Append('|');
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { sb.Append("?|"); }
+        }
+        return sb.ToString();
+    }
+
+    private static string? SafeRoot(string? dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir)) return null;
+        try { return ProjectFile.RootPath(dir); }
+        catch (Exception e) when (e is DeskError or IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
     private object Output(OutputInput input)
