@@ -228,6 +228,7 @@ public sealed partial class AgentDesk
         projectRoots.Remove(s.Workspace);
         movedRoots.Remove(s.Workspace);
         CancelColdReview(s.Id);
+        CancelHostVerify(s.Id);
         Forget(s.Id);
         view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
         view.From=long.MaxValue;
@@ -403,10 +404,26 @@ public sealed partial class AgentDesk
                 change=act.Before==null ? null : LineDiff.Compare(act.Before,act.After!),
                 folder=job.Project!.Root,access=job.Session.Mode,provenance=wait.Provenance};
         if (wait.ProjectPlan is { } planDraft)
+        {
+            var crit=planDraft.EffectiveCriteria();
+            var (total,cmdCount,coldCount,manualCount)=ProjectPlan.CriteriaCounts(crit);
+            var criteriaCounts=new {total,command=cmdCount,coldReview=coldCount,manual=manualCount};
+            if (wait.Kind==ProjectPlan.AmendDecisionKind && wait.PreviousPlan is { } prevPlan)
+            {
+                return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
+                    planSeq=wait.PlanSeq,supersedesPlanSeq=prevPlan.PlanSeq,reason=planDraft.AmendReason,
+                    digest=wait.ProjectPlanDigest,expectedSeq=job.Session.Seq,
+                    permissionRevision=job.Grant.Revision,generation=binding.Generation,
+                    access=job.Session.Mode,draft=planDraft,previousPlan=prevPlan,
+                    diff=ProjectPlan.ComputeDiff(prevPlan,planDraft),criteriaCounts,provenance=wait.Provenance};
+            }
             return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
                 planSeq=wait.PlanSeq,digest=wait.ProjectPlanDigest,expectedSeq=job.Session.Seq,
                 permissionRevision=job.Grant.Revision,generation=binding.Generation,
-                access=job.Session.Mode,draft=planDraft,provenance=wait.Provenance};
+                access=job.Session.Mode,draft=planDraft,criteriaCounts,
+                instructions=BuildInstructionHealth(job.Session,job,job.Model),
+                provenance=wait.Provenance};
+        }
         var p=wait.Proposal;
         return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
             model=job.Snapshot.Label, sources=job.Grant.Materials.Select(m=>m.Source),
@@ -484,8 +501,29 @@ public sealed partial class AgentDesk
         if (input.Revise!=null && (wait.Proposal!=null || wait.Action!=null || input.Approve)) throw new DeskError("BAD_INPUT");
         // R-41 §1. A covenant card is either accepted or returned with advice; there is no bare refusal.
         if (wait.Card!=null && !input.Approve && input.Revise==null) throw new DeskError("BAD_INPUT");
-        // D-45. Quick mode-switch + approve for project tool action, OR explicit target mode (ask / acceptEdits) for projectPlan.
-        if (wait.ProjectPlan!=null)
+        // D-45, D-87. Quick mode-switch + approve for project tool action, explicit target mode (ask / acceptEdits)
+        // for projectPlan, OR non-widening approval for projectPlanAmend.
+        if (wait.Kind==ProjectPlan.AmendDecisionKind && wait.ProjectPlan!=null)
+        {
+            if (input.Mode!=null) throw new DeskError("BAD_INPUT");
+            if (input.Approve)
+            {
+                if (input.Revise!=null || !projectTools) throw new DeskError("BAD_INPUT");
+                if (input.PlanDigest!=wait.ProjectPlanDigest || input.ExpectedSeq!=s.Seq ||
+                    input.PermissionRevision!=job.Grant.Revision || input.Generation!=binding.Generation ||
+                    job.Project==null || job.ActivePlan==null)
+                    throw new DeskError("STALE");
+                if (Now>=wait.Until) throw new DeskError("EXPIRED");
+            }
+            else if ((input.PlanDigest!=null && input.PlanDigest!=wait.ProjectPlanDigest) ||
+                (input.ExpectedSeq!=null && input.ExpectedSeq!=s.Seq) ||
+                (input.PermissionRevision!=null && input.PermissionRevision!=job.Grant.Revision) ||
+                (input.Generation!=null && input.Generation!=binding.Generation))
+            {
+                throw new DeskError("STALE");
+            }
+        }
+        else if (wait.ProjectPlan!=null)
         {
             if (input.Approve)
             {
@@ -527,7 +565,7 @@ public sealed partial class AgentDesk
         string? execReqId=null;
         string? execFingerprint=null;
         string? execText=null;
-        if (wait.ProjectPlan is { } planDraft && input.Approve)
+        if (wait.Kind==ProjectPlan.DecisionKind && wait.ProjectPlan is { } planDraft && input.Approve)
         {
             Check(job);
             var nextMode=input.Mode!.Value;
@@ -539,28 +577,44 @@ public sealed partial class AgentDesk
             job.Grant.Check();
             var execProject=ProjectFor(s,execModel,job.Grant,excluded:false,probesOnly:false,modeOverride:nextMode)
                 ?? throw new DeskError("FOLDER");
-            var execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe");
+            var execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true);
             ValidateModel(execModel,execSnapshot,job.Grant,write:false,s.Id);
             acceptedPlanRecord=new ProjectPlanRecord(wait.Id,wait.ProjectPlanDigest!,wait.PlanSeq,
                 planDraft.Goal,planDraft.Criteria,planDraft.OutOfScope,planDraft.PlannedFiles,
-                planDraft.VerifyCommands,nextMode,execReqId);
+                planDraft.VerifyCommands,nextMode,execReqId,
+                planDraft.EffectiveCriteria(),planDraft.OutOfScopePaths);
             execText=ProjectPlan.ExecutionText(wait.PlanSeq,planDraft.Goal);
+            // D-83, D-87 (#179). Lock fresh dual-chain pinned instructions for the derived execution job!
+            var execUserDir=!s.Tutorial && execModel.Profile.Dialogue ? ReadUserInstructionsDir() : null;
+            var preMaxIn=execSnapshot.Capacity>0
+                ? Math.Min(execSnapshot.MaxInput,Math.Max(0,execSnapshot.Capacity-execSnapshot.Reserve))
+                : execSnapshot.MaxInput;
+            var execPinned=!s.Tutorial && execModel.Profile.Dialogue
+                ? PinnedInstructions.Discover(execProject.Root,execUserDir,preMaxIn)
+                : null;
             if (execModel is GroupModel group)
             {
                 var dialogue=group.Profile.Dialogue && execSnapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable;
                 var activeProject=dialogue ? execProject : null;
-                var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(Stage.Answer,job.Grant,null,null,dialogue,activeProject,null,"longe",acceptedPlanRecord));
-                var toolsBytes=Contracts.Tools(Stage.Answer,job.Grant,null,dialogue,activeProject,false,"longe")
+                var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(Stage.Answer,job.Grant,null,null,dialogue,activeProject,null,"longe",acceptedPlanRecord))+
+                    (execPinned is { PinnedBlock.Length:>0 } ? Wire.Utf8.GetByteCount(execPinned.PinnedBlock)+2 : 0);
+                var toolsBytes=Contracts.Tools(Stage.Answer,job.Grant,null,dialogue,activeProject,false,"longe",hasActivePlan:true)
                     .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
                 execModel=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                     instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                     Wire.Utf8.GetByteCount(execText),s.Effort);
-                execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe");
+                execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true);
                 ValidateModel(execModel,execSnapshot,job.Grant,write:false,s.Id);
+                var resolvedMaxIn=execSnapshot.Capacity>0
+                    ? Math.Min(execSnapshot.MaxInput,Math.Max(0,execSnapshot.Capacity-execSnapshot.Reserve))
+                    : execSnapshot.MaxInput;
+                execPinned=!s.Tutorial && execModel.Profile.Dialogue
+                    ? PinnedInstructions.Discover(execProject.Root,execUserDir,resolvedMaxIn)
+                    : null;
             }
             execFingerprint=Wire.Digest(new {s.Id,execReqId,decision=wait.Id,digest=wait.ProjectPlanDigest,nextMode,s.Model});
             execJob=new Job(s,Wire.Id(),job.Grant,execModel,execSnapshot,execText,write:false,editor.Revision,
-                project:execProject,executor:"longe",activePlan:acceptedPlanRecord);
+                project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord);
             execSummary=Prepare(execJob,view);
             execModel.Preflight(execJob.NextTurn());
         }
@@ -569,10 +623,13 @@ public sealed partial class AgentDesk
         {
             Check(job,false);
             var expectedToolId=wait.Proposal!=null ? Contracts.Propose : wait.Action?.Tool ??
-                (wait.Card!=null ? Contracts.Covenant : wait.ProjectPlan!=null ? ProjectPlan.Tool : "plan_approval");
+                (wait.Card!=null ? Contracts.Covenant :
+                 wait.Kind==ProjectPlan.AmendDecisionKind ? ProjectPlan.AmendTool :
+                 wait.ProjectPlan!=null ? ProjectPlan.Tool : "plan_approval");
             var expectedToolVersion=wait.Proposal!=null ? binding.EditorVersion : job.Snapshot.RuntimeVersion;
             var expectedSchemaDigest=wait.Proposal!=null ? Contracts.ToolSchemaDigest(Contracts.Propose) :
                 wait.Action!=null ? Contracts.ToolSchemaDigest(wait.Action.Tool) :
+                wait.Kind==ProjectPlan.AmendDecisionKind ? Contracts.ToolSchemaDigest(ProjectPlan.AmendTool) :
                 wait.ProjectPlan!=null ? Contracts.ToolSchemaDigest(ProjectPlan.Tool) : job.Snapshot.ToolCatalogDigest;
             var provenance=wait.Provenance ?? throw new DeskError("STALE");
             ApprovalVerifier.VerifyForExecution(binding,s,job.Grant,job.Snapshot,provenance,
@@ -581,13 +638,48 @@ public sealed partial class AgentDesk
             if (advice!=null)
             {
                 Check(job);
+                if (wait.Kind==ProjectPlan.DecisionKind) CancelColdReview(s.Id);
                 wait.State=GrantState.Revoked;
-                var kind=wait.Card!=null ? "covenantReturned" : wait.ProjectPlan!=null ? "reviseProjectPlan" : "revisePlan";
+                var kind=wait.Card!=null ? "covenantReturned" :
+                    wait.Kind==ProjectPlan.AmendDecisionKind ? "reviseProjectPlanAmend" :
+                    wait.ProjectPlan!=null ? "reviseProjectPlan" : "revisePlan";
                 Move(job,JobSignal.Resume,kind,advice);
                 wait.Answer.TrySetResult(new(Course.Revise,advice));
             }
+            else if (wait.Kind==ProjectPlan.AmendDecisionKind && wait.ProjectPlan is { } amendDraft && wait.PreviousPlan is { } prevPlan)
+            {
+                if (!input.Approve)
+                {
+                    var step=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
+                    if (step.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    wait.State=step.State!.Value;
+                    Move(job,JobSignal.Resume,"projectPlanAmendDeclined",
+                        $"未采纳计划修订，原计划（#{prevPlan.PlanSeq}）保持不变。",provenance:provenance);
+                    wait.Answer.TrySetResult(new(Course.Denied));
+                }
+                else
+                {
+                    Check(job);
+                    var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
+                    if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
+                    if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    wait.State=consumed.State!.Value;
+                    var amendedRecord=new ProjectPlanRecord(wait.Id,wait.ProjectPlanDigest!,wait.PlanSeq,
+                        amendDraft.Goal,amendDraft.Criteria,amendDraft.OutOfScope,amendDraft.PlannedFiles,
+                        amendDraft.VerifyCommands,job.Project!.Mode,prevPlan.ExecutionRequestId,
+                        amendDraft.EffectiveCriteria(),amendDraft.OutOfScopePaths,
+                        SupersedesPlanSeq:prevPlan.PlanSeq,AmendReason:amendDraft.AmendReason);
+                    job.ActivePlan=amendedRecord;
+                    Move(job,JobSignal.Resume,"projectPlanAmended",
+                        $"已批准计划修订（#{wait.PlanSeq}，修订自 #{prevPlan.PlanSeq}；理由：{amendDraft.AmendReason}）。",
+                        provenance:provenance with { Consumed=true },projectPlan:amendedRecord);
+                    wait.Answer.TrySetResult(new(Course.Approved));
+                }
+            }
             else if (wait.ProjectPlan!=null)
             {
+                CancelColdReview(s.Id);
                 if (!input.Approve)
                 {
                     var step=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
@@ -618,6 +710,8 @@ public sealed partial class AgentDesk
                         Model:s.Model,Sources:job.Grant.Materials.Select(m=>m.Source).ToArray(),
                         Generation:binding.Generation,Capability:execJob.Snapshot.ToStamp(),
                         ProjectPlan:acceptedPlanRecord));
+                    if (execJob.PinnedInstructions!=null) lockedInstructions[s.Id]=execJob.PinnedInstructions;
+                    else lockedInstructions.Remove(s.Id);
                     freshGroups.Remove(s.Id);
                     active[s.Id]=execJob;
                     wait.Answer.TrySetResult(new(Course.End));

@@ -115,7 +115,20 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     LiupeiCaseRecord? Liupei=null,
     // T-98, R-22, R-27 (#156). Longe Agent project plan contract draft & accepted record.
     ProjectPlanDraft? ProjectPlanDraft=null,
-    ProjectPlanRecord? ProjectPlan=null);
+    ProjectPlanRecord? ProjectPlan=null,
+    // D-87 (#175-#178). Workspace reconciliation, host independent verification, cold review audit/citations,
+    // deviation attribution, and independent cold review triage (never enters ContextView.CanShare).
+    WorkspaceDiffSummary? WorkspaceDiff=null,
+    HostVerifyRecord? HostVerify=null,
+    ColdReviewMeta? ColdReviewMeta=null,
+    DeviationAttributionRecord? Deviation=null,
+    ColdReviewTriageRecord? Triage=null);
+internal sealed record HostVerifyRecord(string Command,int? ExitCode,bool TimedOut,bool Failed,string Duration);
+internal sealed record ColdReviewCitation(string Path,bool Verified,string Reason,string? Quote=null);
+internal sealed record ColdReviewMeta(string OriginKind,string OriginLabel,bool SameOrigin,
+    string[]? TruncatedFiles=null,ColdReviewCitation[]? Citations=null);
+internal sealed record DeviationAttributionRecord(string Task,string Path,string Kind,string? Note=null);
+internal sealed record ColdReviewTriageRecord(string ReviewId,string Task,string Status,string? Reason=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -331,7 +344,8 @@ internal sealed class Conversation(string id)
             }
         }
         if (note.Document!=null && note.Task==Task) Document=note.Document;
-        if (note.Kind=="projectPlanAccepted" && note.ProjectPlan is { } acceptedPlan) ActiveProjectPlan=acceptedPlan;
+        if (note.Kind is "projectPlanAccepted" or "projectPlanAmended" && note.ProjectPlan is { } acceptedPlan)
+            ActiveProjectPlan=acceptedPlan;
         ProjectResource(frame, note);
         ProjectGrant(frame, note);
         if (note.Kind=="turnCheckpoint" && note.Checkpoint is { } cp) Checkpoints.Add(cp);

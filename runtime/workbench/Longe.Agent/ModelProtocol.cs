@@ -53,13 +53,14 @@ internal static class Contracts
 
     // R-18, R-28, D-40. Kernel/harness tools exist when explicitly opted into 六辔 or 六辔 Agent with a table source.
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
-        ProjectTools? project=null,bool extraGraph=false,string executor="longe")=>[
+        ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false)=>[
         ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
         ..executor=="liupei" && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Harness} : Array.Empty<string>(),
         ..executor=="longe" && method!=null && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Graph} : Array.Empty<string>(),
         ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
         ..executor=="longe" && dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
         ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
+        ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && hasActivePlan ? new[]{ProjectPlan.AmendTool} : Array.Empty<string>(),
         ..executor=="longe" ? project?.Offered ?? [] : []
     ];
 
@@ -95,7 +96,7 @@ internal static class Contracts
             (executor=="longe" && method!=null ? "\n"+(hasGraph ? Method+(graphRefs.Length==0 ? "" : " 依赖表索引 "+Wire.Text(graphRefs)) : MethodChat) : "")+
             (activeDialogue ? "\n"+Dialogue.Guide : "")+(activeProject==null ? "" : "\n"+activeProject.Guide)+
             (activeDialogue && activeProject!=null && !activeProject.ProbesOnly && activeProject.Mode==AccessMode.Plan ? "\n"+ProjectPlan.Guide : "")+
-            (activeProject!=null && activePlan!=null ? "\n"+ProjectPlan.ActiveContractPrompt(activePlan) : "");
+            (activeProject!=null && activePlan!=null ? "\n"+ProjectPlan.ActiveContractPrompt(activePlan)+"\n"+ProjectPlan.AmendGuide : "");
     }
 
     // R-18, R-19, D-40. The model may only relay the kernel's result in plain words. It cannot add or
@@ -231,6 +232,12 @@ internal static class Contracts
                 // T-98, R-22, R-27 (#156). Read-only exclusive-step plan contract proposal in Plan mode only.
                 if (reply.Calls.Length!=1 || turn.Executor!="longe") throw new ModelError("DENIED",true);
                 ProjectPlan.Parse(call);
+            }
+            else if (call.Name==ProjectPlan.AmendTool)
+            {
+                // D-87 (#178). Read-only exclusive-step plan amendment when an active frozen plan is bound.
+                if (reply.Calls.Length!=1 || turn.Executor!="longe") throw new ModelError("DENIED",true);
+                ProjectPlan.ParseAmend(call,new ProjectPlanRecord("","",0,"",[],[],[],[],AccessMode.Ask,""));
             }
             else if (ProjectTools.Known(call.Name)) ProjectTools.Verify(call);
             else throw new ModelError("DENIED",true);

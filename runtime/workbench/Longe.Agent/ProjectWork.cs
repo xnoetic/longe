@@ -1,4 +1,11 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
 namespace Longe.Agent;
+
+internal sealed record HostVerifyInput(string Session,string Task,string[]? Commands=null);
+internal sealed record DeviationAttributionInput(string Session,string Task,string Path,string Kind,string? Note=null);
+internal sealed record ColdReviewTriageInput(string Session,string ReviewId,string Task,string Status,string? Reason=null);
 
 // R-22, S-40 to S-43. Runs project tools inside a task: one journal record per call, changes
 // in order, and in "ask" mode one decision of the owner for each change.
@@ -9,12 +16,14 @@ public sealed partial class AgentDesk
     private readonly Dictionary<(string Session,string Step),string> outputs=[];
     private readonly Queue<(string Session,string Step)> outputOrder=new();
     private readonly Dictionary<string,PinnedInstructionsSnapshot> lockedInstructions=new(StringComparer.Ordinal);
+    private readonly Dictionary<string,CancellationTokenSource> activeHostVerifies=new(StringComparer.Ordinal);
     private const int MaxOutputs=240;
 
-    private void Keep(Job job,string step,string? text)
+    private void Keep(Job job,string step,string? text)=>KeepText(job.Session.Id,step,text);
+    private void KeepText(string sessionId,string step,string? text)
     {
         if (string.IsNullOrEmpty(text)) return;
-        var key=(job.Session.Id,step);
+        var key=(sessionId,step);
         if (outputs.TryAdd(key,text)) outputOrder.Enqueue(key);
         while (outputOrder.Count>MaxOutputs) outputs.Remove(outputOrder.Dequeue());
     }
@@ -71,13 +80,18 @@ public sealed partial class AgentDesk
         return view;
     }
 
-    // #151. Snapshot() runs on every poll: the projection only changes when the journal grows.
-    private readonly Dictionary<string,(long Seq,bool Orphan,TurnCheckSummary[] Checks)> turnCheckCache=new(StringComparer.Ordinal);
+    // #151, #175. Snapshot() runs on every poll: the projection only changes when the journal or bound root changes.
+    private readonly Dictionary<string,(long Seq,bool Orphan,string? Root,TurnCheckSummary[] Checks)> turnCheckCache=new(StringComparer.Ordinal);
     private TurnCheckSummary[] TurnChecksFor(Conversation s,bool orphan)
     {
-        if (turnCheckCache.TryGetValue(s.Id,out var c) && c.Seq==s.Seq && c.Orphan==orphan) return c.Checks;
-        var checks=TurnCheck.Project(s,orphan);
-        turnCheckCache[s.Id]=(s.Seq,orphan,checks);
+        string? projectRoot=null;
+        if (s.Workspace.Length>0 && projectRoots.TryGetValue(s.Workspace,out var known) &&
+            !known.Tutorial && !movedRoots.Contains(s.Workspace))
+            projectRoot=known.Root;
+        if (turnCheckCache.TryGetValue(s.Id,out var c) && c.Seq==s.Seq && c.Orphan==orphan && c.Root==projectRoot)
+            return c.Checks;
+        var checks=TurnCheck.Project(s,orphan,projectRoot);
+        turnCheckCache[s.Id]=(s.Seq,orphan,projectRoot,checks);
         return checks;
     }
 
@@ -110,7 +124,7 @@ public sealed partial class AgentDesk
     private object Output(OutputInput input)
     {
         var s=log.Read(Wire.RequireId(input.Session));
-        var toolResult=s.Events.LastOrDefault(e=>e.Item.Kind=="toolResult" && e.Item.Step==input.Step)?.Item;
+        var toolResult=s.Events.LastOrDefault(e=>e.Item.Kind is "toolResult" or "hostVerifyResult" && e.Item.Step==input.Step)?.Item;
         var cmdArtifact=toolResult?.Artifacts?.FirstOrDefault(a=>a.SourceId.StartsWith("cmd:",StringComparison.Ordinal));
         var mem=outputs.GetValueOrDefault((s.Id,input.Step));
         // Memory keeps only the inline head+tail; a materialized artifact holds the full output.
@@ -130,6 +144,220 @@ public sealed partial class AgentDesk
         if (toolResult?.Text.Contains("存储已暂停，未落盘",StringComparison.Ordinal)==true)
             return new {text=(string?)null,artifactId=(string?)null,status="STORAGE_PAUSED"};
         return new {text=(string?)null,artifactId=(string?)null,status=(string?)null};
+    }
+
+    private static ProjectPlanRecord? EffectivePlanForTask(Conversation s,string taskId)
+    {
+        ProjectPlanRecord? plan=null;
+        foreach (var entry in s.Events)
+        {
+            var e=entry.Item;
+            if (e.Task!=taskId) continue;
+            if (e.Kind=="accepted" && e.ProjectPlan!=null) plan=e.ProjectPlan;
+            else if (e.Kind=="projectPlanAmended" && e.ProjectPlan!=null) plan=e.ProjectPlan;
+        }
+        return plan;
+    }
+
+    private void CancelHostVerify(string sessionId)
+    {
+        if (activeHostVerifies.Remove(sessionId,out var cts))
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    private void CancelAllHostVerifies()
+    {
+        foreach (var cts in activeHostVerifies.Values)
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        activeHostVerifies.Clear();
+    }
+
+    // D-87 (#177). Trusted preview of frozen plan verifyCommands for a completed turn.
+    private object PreviewHostVerify(StopInput input)
+    {
+        var s=log.Read(Wire.RequireId(input.Session));
+        if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
+        if (!projectTools || s.Tutorial) throw new DeskError("DENIED");
+        if (s.Busy || active.ContainsKey(s.Id) || activeHostVerifies.ContainsKey(s.Id))
+            throw new DeskError("BUSY");
+        var taskId=Wire.RequireId(input.Task);
+        var plan=EffectivePlanForTask(s,taskId);
+        if (plan==null || plan.VerifyCommands.Length==0) throw new DeskError("BAD_INPUT");
+        if (s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) ||
+            known.Tutorial || movedRoots.Contains(s.Workspace))
+            throw new DeskError("FOLDER");
+        return new
+        {
+            session=s.Id,
+            task=taskId,
+            planSeq=plan.PlanSeq,
+            goal=plan.Goal,
+            folder=known.Root,
+            commands=plan.VerifyCommands
+        };
+    }
+
+    // D-87 (#177). Host-only independent re-execution of frozen plan verifyCommands (never model-triggered,
+    // strictly validated against the frozen plan, run verbatim under bash `set -o pipefail`).
+    private object StartHostVerify(HostVerifyInput input)
+    {
+        var s=log.Read(Wire.RequireId(input.Session));
+        if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
+        if (!projectTools || s.Tutorial) throw new DeskError("DENIED");
+        if (s.Busy || active.ContainsKey(s.Id) || activeHostVerifies.ContainsKey(s.Id))
+            throw new DeskError("BUSY");
+        binding.Space.RequireRequest();
+        var taskId=Wire.RequireId(input.Task);
+        var plan=EffectivePlanForTask(s,taskId);
+        if (plan==null || plan.VerifyCommands.Length==0) throw new DeskError("BAD_INPUT");
+
+        var allowed=new HashSet<string>(plan.VerifyCommands,StringComparer.Ordinal);
+        string[] selected;
+        if (input.Commands is { Length:>0 })
+        {
+            var picked=new List<string>();
+            var seenCmd=new HashSet<string>(StringComparer.Ordinal);
+            foreach (var raw in input.Commands)
+            {
+                var trimmed=(raw ?? "").Trim();
+                if (!allowed.Contains(trimmed)) throw new DeskError("DENIED");
+                if (seenCmd.Add(trimmed)) picked.Add(trimmed);
+            }
+            if (picked.Count==0) throw new DeskError("BAD_INPUT");
+            selected=[..picked];
+        }
+        else selected=plan.VerifyCommands;
+
+        if (s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) ||
+            known.Tutorial || movedRoots.Contains(s.Workspace))
+            throw new DeskError("FOLDER");
+        var grant=View(s).Grant;
+        var tools=new ProjectTools(known.Root,s.Workspace,AccessMode.Ask,
+            [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
+                ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
+            grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space);
+        try { tools.Check(); }
+        catch (DeskError) { projectRoots.Remove(s.Workspace);movedRoots.Add(s.Workspace);throw; }
+
+        var cts=new CancellationTokenSource();
+        activeHostVerifies[s.Id]=cts;
+        var runId=Wire.Id();
+        var worker=Task.Run(()=>RunHostVerifyAsync(s,grant,tools,taskId,runId,selected,cts));
+        workers.Add(worker);
+        _=worker.ContinueWith(t=>{ lock (sync) { workers.Remove(t); } },CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+        return new {runId,task=taskId,commands=selected};
+    }
+
+    private static readonly Regex HostVerifyExitRegex=new(@"^退出码\s+(-?\d+)",RegexOptions.CultureInvariant|RegexOptions.Compiled);
+
+    private async Task RunHostVerifyAsync(Conversation s,AccessGrant grant,ProjectTools tools,
+        string taskId,string runId,string[] commands,CancellationTokenSource cts)
+    {
+        try
+        {
+            for (int i=0;i<commands.Length;i++)
+            {
+                if (cts.Token.IsCancellationRequested) break;
+                var cmd=commands[i];
+                var action=new ProjectAction(ProjectTools.Run,"宿主独立复验 "+cmd,
+                    Command:"set -o pipefail\n"+cmd,Seconds:120);
+                ToolOutcome? outcome;
+                try
+                {
+                    outcome=await tools.RunAsync(action,start=>{ start();return Task.FromResult(true); },cts.Token)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { break; }
+                if (outcome==null) break;
+
+                var timedOut=outcome.Brief.StartsWith("超过 ",StringComparison.Ordinal);
+                var m=HostVerifyExitRegex.Match(outcome.Brief);
+                int? exitCode=m.Success && int.TryParse(m.Groups[1].Value,NumberStyles.Integer,CultureInfo.InvariantCulture,out var ec)
+                    ? ec : null;
+                var dot=outcome.Brief.IndexOf(" · ",StringComparison.Ordinal);
+                var duration=dot>=0 ? outcome.Brief[(dot+3)..].Trim() : "";
+                var stepKey=$"hostverify/{runId}/{i}";
+
+                lock (sync)
+                {
+                    if (closed || cts.Token.IsCancellationRequested) break;
+                    ArtifactRef[]? noteArtifacts=null;
+                    var brief=outcome.Brief;
+                    if (outcome.Truncated && !string.IsNullOrEmpty(outcome.FullCapture))
+                    {
+                        try
+                        {
+                            var (art,storagePaused)=artifacts.MaterializeCommandOutput(
+                                s,grant,stepKey,"宿主独立复验 "+cmd,outcome.FullCapture,
+                                outcome.DroppedBeyondCapBytes,outcome.InlineOmittedBytes,binding.Space);
+                            if (art!=null) { noteArtifacts=[art];brief+=" · 已截断"; }
+                            else if (storagePaused) brief+=" · 存储已暂停，未落盘";
+                        }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException or DeskError or System.Text.Json.JsonException)
+                        {
+                            brief+=" · 未能落盘";
+                        }
+                    }
+                    KeepText(s.Id,stepKey,outcome.Detail ?? outcome.Text);
+                    try
+                    {
+                        log.Append(s,new Note("hostVerifyResult",brief,taskId,Step:stepKey,
+                            Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation,
+                            Artifacts:noteArtifacts,
+                            HostVerify:new HostVerifyRecord(cmd,exitCode,timedOut,outcome.Failed,duration)));
+                    }
+                    catch { }
+                }
+            }
+        }
+        finally
+        {
+            lock (sync)
+            {
+                if (activeHostVerifies.TryGetValue(s.Id,out var live) && ReferenceEquals(live,cts))
+                    activeHostVerifies.Remove(s.Id);
+                cts.Dispose();
+            }
+        }
+    }
+
+    // D-87 (#178). Owner manual attribution for an out-of-plan / unregistered file deviation. Never enters model context.
+    private object AttributeDeviation(DeviationAttributionInput input)
+    {
+        var s=log.Read(Wire.RequireId(input.Session));
+        if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
+        var taskId=Wire.RequireId(input.Task);
+        if (!s.Events.Any(e=>e.Item.Kind=="accepted" && e.Item.Task==taskId))
+            throw new DeskError("NO_TURN");
+        var path=ProjectPlan.NormalizeRelPath(input.Path);
+        if (path.Length==0) throw new DeskError("BAD_INPUT");
+        if (input.Kind is not ("justified" or "plan_omission" or "unintended"))
+            throw new DeskError("BAD_INPUT");
+        var note=string.IsNullOrWhiteSpace(input.Note) ? null : Wire.Plain(input.Note.Trim(),500,true);
+        log.Append(s,new Note("deviationAttribution",$"{path}: {input.Kind}",taskId,
+            Deviation:new DeviationAttributionRecord(taskId,path,input.Kind,note)));
+        return new {s.Seq,task=taskId,path,kind=input.Kind,note};
+    }
+
+    // D-87 (#178). Independent owner triage of a cold review finding. Strictly excluded from ContextView (D-85).
+    private object TriageColdReview(ColdReviewTriageInput input)
+    {
+        var s=log.Read(Wire.RequireId(input.Session));
+        if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
+        var reviewId=Wire.RequireId(input.ReviewId);
+        var taskId=Wire.RequireId(input.Task);
+        if (!s.Events.Any(e=>e.Item.Kind is "coldReviewIntent" or "coldReviewResult" &&
+            e.Item.Code==reviewId && e.Item.Task==taskId))
+            throw new DeskError("NOT_FOUND");
+        if (input.Status is not ("open" or "brought_to_draft" or "dismissed"))
+            throw new DeskError("BAD_INPUT");
+        var reason=string.IsNullOrWhiteSpace(input.Reason) ? null : Wire.Plain(input.Reason.Trim(),500,true);
+        if (input.Status=="dismissed" && string.IsNullOrEmpty(reason))
+            throw new DeskError("BAD_INPUT");
+        log.Append(s,new Note("coldReviewTriage",$"{reviewId}: {input.Status}",taskId,Code:reviewId,
+            Triage:new ColdReviewTriageRecord(reviewId,taskId,input.Status,reason)));
+        return new {s.Seq,reviewId,task=taskId,status=input.Status,reason};
     }
 
     // R-22, D-45. The owner can switch access mode at any time (idle, running, waiting or stopping)

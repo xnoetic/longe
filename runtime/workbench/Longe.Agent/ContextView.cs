@@ -38,8 +38,11 @@ internal static class ContextView
     internal static long RecoverFrom(long latest,long barrier,bool external,bool bound) =>
         external || bound ? latest : barrier;
 
+    // D-85, D-87. Cold review results, triage records, deviation attributions and norms checkups
+    // are intentionally EXCLUDED here so they NEVER auto-inject into main session context.
     private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "answer" or "plan" or
         "approvedPlan" or "revisePlan" or "projectPlanReview" or "projectPlanAccepted" or "reviseProjectPlan" or
+        "projectPlanAmendReview" or "projectPlanAmended" or "reviseProjectPlanAmend" or
         "answered" or "declined" or "published" or "summary";
     internal static HistoryItem[] Candidates(Conversation s)
     {
@@ -91,7 +94,7 @@ internal static class ContextView
     }
 
     internal static Line[] Lines(HistoryItem[] rows)=>rows.Select(x=>
-        new Line(x.Kind is "accepted" or "answered" or "revisePlan" or "reviseProjectPlan" ? "user" : "assistant",x.Text,
+        new Line(x.Kind is "accepted" or "answered" or "revisePlan" or "reviseProjectPlan" or "reviseProjectPlanAmend" ? "user" : "assistant",x.Text,
             Files:x.Files?.Select(f=>new LineFile(f)).ToArray())).ToArray();
 
     internal static Condensed Compact(Conversation session,HistoryItem[] rows)
@@ -110,6 +113,7 @@ internal static class ContextView
             // Never truncate it again or expand its references into unselected original text.
             if (row.NeedsInput || row.Kind is "summary" or "plan" or "published" or "approvedPlan" or
                 "revisePlan" or "projectPlanReview" or "projectPlanAccepted" or "reviseProjectPlan" or
+                "projectPlanAmendReview" or "projectPlanAmended" or "reviseProjectPlanAmend" or
                 "answered" or "declined")
                 result.Append($"\n#{row.Seq} {row.Text}");
             else

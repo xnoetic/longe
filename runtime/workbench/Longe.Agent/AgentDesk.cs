@@ -11,7 +11,8 @@ internal sealed record RequestRef(string Session,string Request);
 internal sealed record DraftInput(string Session,long Version,string Text);
 internal sealed record Submission(string Session,string Request,long Expected,long DraftVersion,string Revision,
     string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,
-    string[]? Attachments=null,string? Executor=null,LiupeiOptions? MethodOptions=null);
+    string[]? Attachments=null,string? Executor=null,LiupeiOptions? MethodOptions=null,
+    long? ContinuePlanSeq=null);
 internal sealed record StopInput(string Session,string Task);
 internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null,AccessMode? Mode=null,
     string? ExpectedKind=null,string? PlanDigest=null,long? ExpectedSeq=null,string? PermissionRevision=null,long? Generation=null);
@@ -139,10 +140,16 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"reconcile")=>Reconcile(input.Input<SessionVersion>()),
                     (false,"reattach")=>Reattach(input.Input<ReattachInput>()),
                     (false,"coldReviewStop")=>StopColdReview(input.Input<StopInput>()),
+                    (false,"attributeDeviation")=>AttributeDeviation(input.Input<DeviationAttributionInput>()),
+                    (false,"triageColdReview")=>TriageColdReview(input.Input<ColdReviewTriageInput>()),
                     (true,"review")=>Review(input.Input<StopInput>()),
                     (true,"decide")=>Decide(input.Input<ReviewInput>()),
                     (true,"coldReviewPreview")=>PreviewColdReview(input.Input<ColdReviewPreviewInput>()),
                     (true,"coldReviewStart")=>StartColdReview(input.Input<ColdReviewStartInput>()),
+                    (true,"hostVerifyPreview")=>PreviewHostVerify(input.Input<StopInput>()),
+                    (true,"hostVerify")=>StartHostVerify(input.Input<HostVerifyInput>()),
+                    (true,"normsCheckupPreview")=>PreviewNormsCheckup(input.Input<NormsCheckupPreviewInput>()),
+                    (true,"normsCheckupStart")=>StartNormsCheckup(input.Input<NormsCheckupStartInput>()),
                     (true,"access")=>ChangeAccess(input.Input<AccessInput>()),
                     (true,"practice")=>Practice(input.Input<SessionInput>()),
                     (true,"picker")=>new {available=OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()},
@@ -307,6 +314,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             turnLedger.TerminalSeq,turnLedger.Phase,turnLedger.TerminalCode,
             turnLedger.Generation,turnLedger.SnapshotId
         } : null;
+        var turnChecks=TurnChecksFor(s,orphan);
         return new
         {
             session=s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,attachments=s.DraftFiles,erased=ErasedIn(s),images=model?.Images,s.Model,s.Tutorial,s.Executor,
@@ -319,7 +327,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             document=orphan ? s.RecoveredDocument() : s.Document,unresolved,
             busy=job!=null,pending=job?.Pending?.Kind,
             ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,questions} : null,
-            pendingProjectPlan=job?.Pending is {ProjectPlan:{} draft} planWait ? new
+            pendingProjectPlan=job?.Pending is {Kind:ProjectPlan.DecisionKind,ProjectPlan:{} draft} planWait ? new
             {
                 decision=planWait.Id,
                 planSeq=planWait.PlanSeq,
@@ -327,9 +335,21 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 until=planWait.Until,
                 draft
             } : null,
-            // T-98: the frozen criteria belong to the execution task of that plan. They stay visible while it
-            // runs and after it ends, until the owner sends the next task, which is not held to the old plan.
-            activePlan=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="accepted")?.Item.ProjectPlan,
+            pendingProjectPlanAmend=job?.Pending is {Kind:ProjectPlan.AmendDecisionKind,ProjectPlan:{} amendDraft,PreviousPlan:{} prevPlan} amendWait ? new
+            {
+                decision=amendWait.Id,
+                planSeq=amendWait.PlanSeq,
+                supersedesPlanSeq=prevPlan.PlanSeq,
+                reason=amendDraft.AmendReason,
+                digest=amendWait.ProjectPlanDigest,
+                until=amendWait.Until,
+                draft=amendDraft,
+                diff=ProjectPlan.ComputeDiff(prevPlan,amendDraft)
+            } : null,
+            // T-98, D-87 (#156, #178): the frozen criteria belong to the execution task (or amended plan) of
+            // that contract. They stay visible while it runs and after it ends, until the owner sends the next
+            // ordinary task (which is not held to the old plan unless continuePlanSeq was explicitly requested).
+            activePlan=ActivePlanFor(s),
             action=job?.Pending?.Action?.Subject,
             access=projectTools ? s.Mode : (AccessMode?)null,
             agent=s.Executor,
@@ -339,10 +359,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
             attempt=job?.Step,generation=binding.Generation,
             capability=resolvedCapability,
             turn=activeTurn,
-            turnChecks=TurnChecksFor(s,orphan),
+            turnChecks,
+            hostVerifying=activeHostVerifies.ContainsKey(s.Id),
+            deliveryMetrics=TurnCheck.ProjectMetrics(s,turnChecks),
             instructions=BuildInstructionHealth(s,job,chosen),
             skillCriteria=SkillLinkage.Project(s),
             coldReviews=ProjectColdReviews(s),
+            normsCheckups=ProjectNormsCheckups(s),
             resources=s.Resources.Values.ToArray(),
             checkpoints=s.Checkpoints.ToArray(),
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
@@ -350,6 +373,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             toolSchemas=input.After==0 ? (object[])[GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),
                 GoModel.Tool(Contracts.Harness),GoModel.Tool(Contracts.Propose),
                 GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask),GoModel.Tool(ProjectPlan.Tool),
+                GoModel.Tool(ProjectPlan.AmendTool),
                 ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
             executors=input.After==0 ? new[]{
                 new {id="longe",label="Longe Agent",description="默认执行者，按会话处理材料、对话与受控文档起草。"},
@@ -364,13 +388,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
-        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool loading=false)
+        MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool loading=false,bool hasActivePlan=false)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         // R-34 §2. The loading loop's catalogue is fixed for the task; every round offers a subset.
         var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
-            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor);
+            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State=="enabled";
         return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -495,10 +519,20 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ? (input.Method==null || input.Method==LiupeiHarness.Id || input.Method==DependencyKernel.Id ? LiupeiHarness.Stamp : null)
             : (input.Method==null ? null : input.Method==DependencyKernel.Id ? DependencyKernel.Stamp : null);
         var methodOk=executor=="liupei" ? method!=null : (input.Method==null)==(method==null);
+        // D-87 (#178). Explicit opt-in to carry forward a prior frozen plan contract into this follow-up turn.
+        ProjectPlanRecord? carriedPlan=null;
+        var carryPlanOk=true;
+        if (input.ContinuePlanSeq is { } carrySeq)
+        {
+            carriedPlan=s.OwnEvents.LastOrDefault(e=>
+                e.Item.Kind is "accepted" or "projectPlanAmended" &&
+                e.Item.ProjectPlan is { } p && p.PlanSeq==carrySeq)?.Item.ProjectPlan;
+            carryPlanOk=carriedPlan!=null && executor=="longe" && !input.Write && method==null && s.Workspace.Length>0;
+        }
         var valid=!s.ReadOnly && !s.Archived && input.Revision==grant.Revision && s.Model==input.Model &&
             input.Expected==s.Seq && input.DraftVersion==s.DraftVersion && s.Draft==input.Text &&
             s.DraftFiles.Select(f=>f.Id).SequenceEqual(input.Attachments ?? []) &&
-            executorOk && optionsOk && (input.Skill==null)==(skill==null) && methodOk &&
+            executorOk && optionsOk && (input.Skill==null)==(skill==null) && methodOk && carryPlanOk &&
             // R-35 §4 (D-46). 六辔 Agent may take one of the semantic skills; the per-request kernel still may not.
             (executor=="liupei" || method==null || skill==null);
         var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
@@ -535,20 +569,21 @@ public sealed partial class AgentDesk : IAsyncDisposable
         // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
         var project=executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
             ProjectFor(s,model,grant,input.Write || method!=null);
-        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading);
+        if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
+        if (project!=null || loading) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null);
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
             var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
-            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor));
-            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor)
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan));
+            var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null)
                 .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
                 Wire.Utf8.GetByteCount(input.Text),s.Effort);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
@@ -561,7 +596,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
             ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
             : null;
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan);
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
         else lockedInstructions.Remove(s.Id);
         if (loading)
@@ -580,7 +615,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
             Model:s.Model,Sources:grant.Materials.Select(m=>m.Source).ToArray(),DraftVersion:input.DraftVersion,
             Skill:skill==null ? null : skills.Stamp(skill),Method:method,
             Attachments:files.Length==0 ? null : files,Generation:binding.Generation,
-            Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions));
+            Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions,
+            ProjectPlan:carriedPlan));
         freshGroups.Remove(s.Id);
         active.Add(s.Id,job);
         var worker=Task.Run(()=>DriveAsync(job));
@@ -588,6 +624,16 @@ public sealed partial class AgentDesk : IAsyncDisposable
         _=worker.ContinueWith(t=>{lock(sync) workers.Remove(t);},CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return Lookup(new(s.Id,input.Request));
+    }
+
+    private static ProjectPlanRecord? ActivePlanFor(Conversation s)
+    {
+        var lastAccepted=s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="accepted");
+        if (lastAccepted==null || string.IsNullOrEmpty(lastAccepted.Item.Task)) return null;
+        var taskId=lastAccepted.Item.Task;
+        var amended=s.OwnEvents.LastOrDefault(e=>e.Seq>lastAccepted.Seq &&
+            e.Item.Kind=="projectPlanAmended" && e.Item.Task==taskId)?.Item.ProjectPlan;
+        return amended ?? lastAccepted.Item.ProjectPlan;
     }
 
     private static void ValidateModel(IModel model,RuntimeCapabilitySnapshot snapshot,AccessGrant grant,
@@ -640,6 +686,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             closed=true;
             foreach (var job in active.Values) Cancel(job,"DISABLED");
             CancelAllColdReviews();
+            CancelAllHostVerifies();
             tasks=workers.ToArray();
         }
         // R-33. Usage queries stop at once. They do not wait for running tasks to wind down.
