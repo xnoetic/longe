@@ -7,7 +7,7 @@ namespace Longe.Agent;
 // - longe-define-requirements: parses a standard 2-column Markdown table under "怎么算做对"
 //   into read-only criteria entries for one-click draft / plan-contract handoff.
 internal sealed record SkillCriteriaRow(string Scenario,string Expected);
-internal sealed record SkillCriteriaLink(string Task,long AnswerSeq,SkillCriteriaRow[] Rows,bool HasOpenQuestions);
+internal sealed record SkillCriteriaLink(string Task,long AnswerSeq,SkillCriteriaRow[] Rows,bool HasOpenQuestions,bool Truncated=false);
 
 internal static partial class SkillLinkage
 {
@@ -16,10 +16,12 @@ internal static partial class SkillLinkage
     internal const int MaxRows=20;
     internal const int MaxCellChars=300;
 
-    [GeneratedRegex(@"^\s*(?:#{1,6}\s*怎么算做对|\*\*怎么算做对\*\*\s*[：:]?)\s*$",RegexOptions.CultureInvariant)]
+    // The bundled template puts a lead-in after the label on the same line ("**怎么算做对**　两列的表：…"),
+    // and models also write the colon inside the bold.
+    [GeneratedRegex(@"^\s*(?:#{1,6}\s*怎么算做对|\*\*怎么算做对\s*[：:]?\s*\*\*)(?:[\s：:].*)?$",RegexOptions.CultureInvariant)]
     private static partial Regex CriteriaHeadingRegex();
 
-    [GeneratedRegex(@"^\s*(?:#{1,6}\s+\S|\*\*[^*\r\n]+\*\*\s*[：:]?\s*$)",RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*(?:#{1,6}\s+\S|\*\*[^*\r\n]+\*\*(?:[\s：:]|$))",RegexOptions.CultureInvariant)]
     private static partial Regex AnyHeadingRegex();
 
     [GeneratedRegex(@"(?m)^\s*(?:#{1,6}\s*要你定|\*\*要你定\*\*)(?:\s|[：:]|$)",RegexOptions.CultureInvariant)]
@@ -63,20 +65,23 @@ internal static partial class SkillLinkage
                 !string.Equals(skillId,DefineRequirementsId,StringComparison.Ordinal))
                 continue;
             if (!lastAnswer.TryGetValue(taskId,out var answer)) continue;
-            var rows=ExtractAcceptanceTable(answer.Text);
+            var rows=ExtractAcceptanceTable(answer.Text,out var truncated);
             if (rows is not { Length:>0 }) continue;
-            var hasOpen=OpenQuestionsRegex().IsMatch(answer.Text);
-            links.Add(new SkillCriteriaLink(taskId,answer.Seq,rows,hasOpen));
+            var hasOpen=OpenQuestionsRegex().IsMatch(Prose(answer.Text));
+            links.Add(new SkillCriteriaLink(taskId,answer.Seq,rows,hasOpen,truncated));
         }
         return [..links];
     }
 
     // Parses the first standard 2-column Markdown table after "**怎么算做对**" / "## 怎么算做对" / "### 怎么算做对"
     // and before the next section heading. Returns null silently if no compliant 2-col table exists.
-    internal static SkillCriteriaRow[]? ExtractAcceptanceTable(string markdown)
+    internal static SkillCriteriaRow[]? ExtractAcceptanceTable(string markdown)=>ExtractAcceptanceTable(markdown,out _);
+
+    internal static SkillCriteriaRow[]? ExtractAcceptanceTable(string markdown,out bool truncated)
     {
+        truncated=false;
         if (string.IsNullOrWhiteSpace(markdown)) return null;
-        var lines=markdown.Replace("\r\n","\n",StringComparison.Ordinal).Split('\n');
+        var lines=ProseLines(markdown);
         var start=-1;
         for (int i=0;i<lines.Length;i++)
         {
@@ -108,10 +113,11 @@ internal static partial class SkillLinkage
                 continue;
 
             var rows=new List<SkillCriteriaRow>();
-            for (int r=i+2;r<end && rows.Count<MaxRows;r++)
+            for (int r=i+2;r<end;r++)
             {
                 var raw=lines[r].Trim();
                 if (raw.Length==0 || !raw.Contains('|')) break;
+                if (rows.Count==MaxRows) { truncated=true; break; }
                 var cells=ParseTwoColRow(raw);
                 if (cells==null) return null; // Non-2-column row inside the table -> non-compliant, hide silently.
                 var scenario=CleanCell(cells.Value.A);
@@ -156,7 +162,31 @@ internal static partial class SkillLinkage
     private static string CleanCell(string text)
     {
         var clean=text.Trim();
-        if (clean.Length>MaxCellChars) clean=clean[..MaxCellChars]+"…";
+        if (clean.Length>MaxCellChars) clean=Longe.Core.SurrogateSafeClip.KeepHead(clean,MaxCellChars)+"…";
         return clean;
     }
+
+    // Lines outside fenced code blocks, with a blockquote marker removed: the bundled template is quoted,
+    // and an example table shown inside a code fence must not be taken as the answer's criteria.
+    private static string[] ProseLines(string markdown)
+    {
+        var lines=markdown.Replace("\r\n","\n",StringComparison.Ordinal).Split('\n');
+        var inFence=false;
+        for (int i=0;i<lines.Length;i++)
+        {
+            var line=lines[i];
+            var t=line.TrimStart();
+            while (t.StartsWith('>')) t=t[1..].TrimStart();
+            if (t.StartsWith("```",StringComparison.Ordinal) || t.StartsWith("~~~",StringComparison.Ordinal))
+            {
+                inFence=!inFence;
+                lines[i]="";
+                continue;
+            }
+            lines[i]=inFence ? "" : t;
+        }
+        return lines;
+    }
+
+    private static string Prose(string markdown)=>string.Join('\n',ProseLines(markdown));
 }

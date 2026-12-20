@@ -163,7 +163,11 @@ public sealed class SkillLinkageTests
             Say("已运行命令。"),
             // Turn 3 (ordinary, NO skill): 2 read-only tools, 0 commands
             Call((ProjectTools.Find,new {pattern="*.txt"}),(ProjectTools.ReadFile,new {path="src/app.txt"})),
-            Say("普通只读查看完成。"));
+            Say("普通只读查看完成。"),
+            // Turn 4 (longe-verify-result): reads and edits a file, runs nothing
+            Call((ProjectTools.ReadFile,new {path="src/app.txt"})),
+            Call((ProjectTools.Edit,new {path="src/app.txt",old="hello",@new="hello world"})),
+            Say("补上了一条例子。"));
 
         await using var t=new TestSession([new PracticeModel(),model]);
         var folder=Path.Combine(t.Root,"work");
@@ -194,5 +198,32 @@ public sealed class SkillLinkageTests
         var snap3=await t.Wait();
         var check3=snap3.GetProperty("turnChecks").EnumerateArray().ElementAt(2);
         Assert.False(check3.TryGetProperty("skillFactNote",out var _unused2));
+
+        // Turn 4: verify skill that wrote a file: "only read-only" would be false, and 改后未运行命令 already says it.
+        SendWithSkill(t,"给规则补个例子",verifySkill);
+        var snap4=await t.Wait();
+        var check4=snap4.GetProperty("turnChecks").EnumerateArray().ElementAt(3);
+        Assert.Equal("unverified_after_write",check4.GetProperty("statusKind").GetString());
+        Assert.False(check4.TryGetProperty("skillFactNote",out var _unused3));
+    }
+
+    [Fact]
+    public void CriteriaTableFoundInTheTemplateShapesAndNotInsideCodeFences()
+    {
+        const string table="| 情形 | 应当 |\n| --- | --- |\n| 空输入 | 提示必填 |";
+        // Quoted template with a lead-in after the label.
+        var quoted=SkillLinkage.ExtractAcceptanceTable("> **怎么算做对**　两列的表：\n> | 情形 | 应当 |\n> | --- | --- |\n> | 空输入 | 提示必填 |\n> **要你定**　无");
+        Assert.Equal("空输入",Assert.Single(quoted!).Scenario);
+        // Colon inside the bold.
+        Assert.Single(SkillLinkage.ExtractAcceptanceTable("**怎么算做对：**\n"+table)!);
+        // A format example inside a fence is not the answer's table; the real one after it is.
+        var fenced=SkillLinkage.ExtractAcceptanceTable("示例格式：\n```\n**怎么算做对**\n| 甲 | 乙 |\n| --- | --- |\n| 示例 | 示例 |\n```\n\n**怎么算做对**\n"+table);
+        Assert.Equal("空输入",Assert.Single(fenced!).Scenario);
+        Assert.Null(SkillLinkage.ExtractAcceptanceTable("```\n**怎么算做对**\n"+table+"\n```"));
+        // More rows than the cap are cut and reported as cut.
+        var many="**怎么算做对**\n| 情形 | 应当 |\n| --- | --- |\n"+string.Join("\n",Enumerable.Range(1,25).Select(i=>$"| 情形{i} | 应当{i} |"));
+        var rows=SkillLinkage.ExtractAcceptanceTable(many,out var truncated);
+        Assert.Equal(SkillLinkage.MaxRows,rows!.Length);
+        Assert.True(truncated);
     }
 }

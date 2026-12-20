@@ -199,9 +199,10 @@ function applySkillCriteria(answerSeq){
   const snippet=header+'\n'+lines
   input.value=input.value.trim()?input.value.trimEnd()+'\n\n'+snippet:snippet
   resize();queueSave();input.focus({preventScroll:true})
+  const clipped=link.truncated?'（表格较长，只取前 '+link.rows.length+' 条）':''
   toast(forPlan
-    ?'已将 '+link.rows.length+' 条验收判据带入计划草案，确认后再发送'
-    :'已将 '+link.rows.length+' 条验收判据填入草稿，确认后再发送')
+    ?'已将 '+link.rows.length+' 条验收判据带入计划草案'+clipped+'，确认后再发送'
+    :'已将 '+link.rows.length+' 条验收判据填入草稿'+clipped+'，确认后再发送')
 }
 function turnUsage(task){
   const turn=traceModel.turns.find(t=>t.id===task)
@@ -276,7 +277,6 @@ function buildTurnCheckCard(check,turn){
   if(check.incompleteTodoCount>0)pills.append(node('span','待办未完 '+check.incompleteTodoCount,'tcPill tcAnomaly'))
   if(check.outOfPlanCount>0)pills.append(node('span','计划外 '+check.outOfPlanCount,'tcPill tcAnomaly'))
   if(check.missingVerifyCommands?.length)pills.append(node('span','计划验证未跑 '+check.missingVerifyCommands.length,'tcPill tcWarning'))
-  if(check.skillFactNote)pills.append(node('span',check.skillFactNote,'tcPill tcNeutral tcSkillFact'))
   head.append(pills)
 
   const controls=node('span',null,'turnCheckControls')

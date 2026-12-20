@@ -353,7 +353,7 @@ internal static partial class TurnCheck
         // #157. Pure factual note inside Turn Check Card for longe-verify-result when 0 commands ran.
         // Neutral factual statement only; never judges model prose or grants/restricts permissions.
         var skillFactNote=string.Equals(turn.SkillId,SkillLinkage.VerifyResultId,StringComparison.Ordinal) &&
-            commands.Count==0
+            commands.Count==0 && !hasWrites && unknownWrites==0
             ? $"本轮没有运行命令（仅执行了只读查找/阅读 {readCount} 次）"
             : null;
 

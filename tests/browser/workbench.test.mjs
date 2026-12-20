@@ -5488,6 +5488,8 @@ test('#157 skills runtime linkage criteria button and verify-result factual note
   model.tools.steps=[]
   model.tools.reply='**怎么算做对**\n\n| 情形 | 预期结果 |\n| --- | --- |\n| A | B |\n'
   await say(page,'普通消息')
+  // The answer and the criteria come in the same snapshot: once the answer is drawn the button would be too.
+  await desk.locator('#record [data-kind=answer]').last().waitFor()
   assert.equal(await desk.locator('.criteriaBtn:visible').count(),0)
 
   // 2. 定需求 turn with compliant 2-col table + **要你定** -> shows button & open-questions hint; click fills draft only.
@@ -5517,7 +5519,12 @@ test('#157 skills runtime linkage criteria button and verify-result factual note
   await say(page,'动手验收通知文件')
   const card=desk.locator('#record .turnCheck').last()
   await card.waitFor()
-  assert.match(await card.locator('.turnCheckBar').innerText(),/本轮没有运行命令（仅执行了只读查找\/阅读 1 次）/)
+  // One fact, said once: the bar keeps 只读 1 次, the expanded card says no command ran.
+  assert.match(await card.locator('.turnCheckBar').innerText(),/只读 1 次/)
+  assert.doesNotMatch(await card.locator('.turnCheckBar').innerText(),/本轮没有运行命令/)
+  await card.locator('.turnCheckBar').click()
+  await card.locator('.tcNote').filter({hasText:'本轮没有运行命令（仅执行了只读查找/阅读 1 次）'}).waitFor()
+  assert.equal(await card.getByText('本轮没有运行命令',{exact:false}).count(),1)
   assert.doesNotMatch(await card.innerText(),/不算通过/)
   assert.deepEqual([errors,outside],[[],[]])
 })
