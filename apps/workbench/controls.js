@@ -15,9 +15,10 @@ function initPanel(){}
 function renderPanel(){
   if(!state)return
   const s=state
+  const checkSig=(s.turnChecks||[]).map(c=>[c.task,c.boundarySeq,c.changeLabel,c.statusLabel,c.failedTools?.length||0,c.deniedActions?.length||0,c.incompleteTodoCount||0].join(':')).join(',')
   const version=[session||'',through,s.phase||'',s.revision||0,s.authorized?1:0,s.access||'',
     s.executor||s.agent||'',s.workspace||'',s.bound?1:0,s.folder?1:0,s.readOnly?1:0,s.tutorial?1:0,
-    projectTitle(s),s.label||'',s.destination||'',s.hasTurns?1:0,events.length].join('|')
+    projectTitle(s),s.label||'',s.destination||'',s.hasTurns?1:0,events.length,checkSig].join('|')
   if(version===sideVersion)return
   sideVersion=version
   const {turns,requests,tools,totals,latest,stats}=traceModel
@@ -60,6 +61,18 @@ function renderPanel(){
     const doc=e.item.document
     return {seq:e.seq,target:doc.target,after:doc.after,canOpen:doc.id===s.document?.id&&s.target===doc.target}
   })
+  const turnChecks=(s.turnChecks||[]).map(c=>({
+    turnNumber:c.turnNumber,
+    seq:c.acceptedSeq,
+    changeLabel:c.changeLabel,
+    statusTone:c.statusTone,
+    statusLabel:c.statusLabel,
+    failedCount:c.failedTools?.length||0,
+    deniedCount:c.deniedActions?.length||0,
+    incompleteTodoCount:c.incompleteTodoCount||0,
+    hasCommandWarning:!!c.hasCommandWarning,
+    files:(c.files||[]).map(f=>({path:f.path,created:!!f.created,added:f.added,removed:f.removed}))
+  }))
   Longe.panelSummary?.({
     session:session||'',
     workspace:s.workspace||'',
@@ -68,8 +81,8 @@ function renderPanel(){
     readOnly:!!s.readOnly,
     tutorial:!!s.tutorial,
     projectName:projectTitle(s),
-    info:{config,run,availableHistory,hasTurns:!!s.hasTurns,failed,feedback},
-    results:{plans,receipts}
+    info:{config,run,availableHistory,hasTurns:!!s.hasTurns,failed,feedback,turnChecks},
+    results:{plans,receipts,turnChecks}
   })
 }
 // D-40, R-22. Clicking the permission trigger opens the Host's 4-tier picker directly.

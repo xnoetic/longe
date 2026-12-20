@@ -5130,3 +5130,95 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   assert.equal(await lastDesk.locator('#record [data-kind=accepted]').count(),0)
   assert.deepEqual([errors,outside],[[],[]])
 })
+
+// T-94..T-97, #151. Deterministic Turn Check Card below answer, 6-priority command check,
+// neutral exit-0 styling, day/night + 1024x768 & 702x587 + keyboard + right panel sync.
+test('T-94..T-97 / #151 turn check card summarizes edits, post-write commands, and syncs right panel',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'核对项目'),file=join(folder,'notice.md')
+  mkdirSync(folder)
+  writeFileSync(file,'上午九点集合。\n')
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1024,768)
+  await model.connect(page)
+  await addFolder(page,folder)
+
+  // Switch to full access so project tools execute cleanly in sequence.
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apRow[data-mode="full"]').click()
+  await access(page).waitFor({state:'hidden'})
+  await desk.locator('#mode').filter({hasText:'完全访问'}).waitFor()
+
+  // Turn 1: pure text turn -> no Turn Check Card.
+  await say(page,'普通聊天不调用工具')
+  assert.equal(await desk.locator('#record .turnCheck').count(),0)
+
+  // Turn 2: fail command -> read -> edit -> exit 0 command.
+  // Should show neutral "改后运行过 1 条命令，均退出 0" and keep historical failure in anomalies.
+  model.tools.steps=[
+    ['run_command',{command:'exit 1'}],
+    ['read_file',{path:'notice.md'}],
+    ['edit_file',{path:'notice.md',old:'九点',new:'十点'}],
+    ['run_command',{command:'grep -c 十点 notice.md'}]
+  ]
+  await say(page,'动手先红后修再跑零')
+  const firstCard=desk.locator('#record .turnCheck').first()
+  await firstCard.waitFor()
+  const firstSummary=firstCard.locator('.turnCheckBar')
+  assert.match(await firstSummary.innerText(),/改 1 文件 \+1 −1/)
+  assert.match(await firstSummary.innerText(),/改后运行过 1 条命令，均退出 0/)
+  assert.doesNotMatch(await firstSummary.innerText(),/通过/)
+  assert.match(await firstSummary.innerText(),/失败 1/)
+  assert.equal(await firstCard.locator('.tcPill.tcNeutral').filter({hasText:'改后运行过 1 条命令，均退出 0'}).count(),1)
+
+  // Keyboard toggle expands card and reveals all 3 sections + inline diff.
+  await firstSummary.focus()
+  await page.keyboard.press('Enter')
+  await firstCard.locator('.turnCheckFold[open]').waitFor()
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/改动文件/)
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/notice\.md/)
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/含命令执行，工作区其余变动以实际为准/)
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/异常与未完记录/)
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/exit 1/)
+  await firstCard.locator('.tcRowHead').first().click()
+  await firstCard.locator('.tcDetail .added').waitFor()
+
+  // Turn 3: command exit 0 -> edit without post-write command -> warning pill + step hint.
+  model.tools.steps=[
+    ['run_command',{command:'true'}],
+    ['read_file',{path:'notice.md'}],
+    ['edit_file',{path:'notice.md',old:'十点',new:'十一点'}]
+  ]
+  await say(page,'动手先跑命令再改文件')
+  const secondCard=desk.locator('#record .turnCheck').nth(1)
+  await secondCard.waitFor()
+  assert.match(await secondCard.locator('.turnCheckBar').innerText(),/改后未运行命令/)
+  assert.equal(await secondCard.locator('.tcPill.tcWarning').count(),1)
+  await secondCard.locator('.turnCheckBar').click()
+  await secondCard.locator('.tcAlert').filter({hasText:/修改 notice\.md 后未再运行命令/}).waitFor()
+
+  // Day/night themes + 1024x768 & 702x587 compact viewport without horizontal overflow.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    for(const [w,h] of [[1024,768],[702,587]]){
+      await checkGeometry(page,w,h)
+      const overflow=await desk.locator('#reading').evaluate(el=>el.scrollWidth-el.clientWidth)
+      assert.ok(overflow<=2,`turnCheck overflow ${overflow}px at ${w}x${h} dark=${dark}`)
+    }
+  }
+  await setTheme(page,false)
+  await checkGeometry(page,1024,768)
+
+  // Right sidebar Info & Deliverables consume the same runtime turnChecks snapshot.
+  await desk.locator('#add').click()
+  await desk.locator('#menu button').filter({hasText:'会话详情'}).click()
+  await page.locator('#infoPane').getByRole('heading',{name:'回合核对',exact:true}).waitFor()
+  assert.match(await page.locator('#infoPane').innerText(),/改后未运行命令/)
+  await desk.locator('#add').click()
+  await desk.locator('#menu button').filter({hasText:'查看交付物'}).click()
+  await page.locator('#resultsPane').getByRole('heading',{name:'项目文件改动',exact:true}).waitFor()
+  assert.match(await page.locator('#resultsPane').innerText(),/notice\.md/)
+  assert.deepEqual([errors,outside],[[],[]])
+})

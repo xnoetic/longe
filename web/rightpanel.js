@@ -773,6 +773,16 @@ export function createRightPanel({
     if (data.hasTurns) run.push(actionRow('查看轨迹', () => panelAction({ kind: 'trace' })))
     sec('运行情况', run, true)
     if (runExtra.length) scroll.lastElementChild.append(...runExtra)
+    if (data.turnChecks?.length) {
+      sec('回合核对', data.turnChecks.slice(-6).reverse().map(c => {
+        const parts = ['第 ' + c.turnNumber + ' 轮', c.changeLabel]
+        if (c.statusLabel) parts.push(c.statusLabel)
+        if (c.failedCount) parts.push('失败 ' + c.failedCount)
+        if (c.deniedCount) parts.push('已拒 ' + c.deniedCount)
+        if (c.incompleteTodoCount) parts.push('待办未完 ' + c.incompleteTodoCount)
+        return button(parts.join(' · '), () => panelAction({ kind: 'goMessage', seq: c.seq }), 'rpTextLink')
+      }))
+    }
     if (data.failed?.length) {
       sec('最近的异常', data.failed.map(row =>
         button(row.preview, () => panelAction({ kind: 'locateTrace', key: row.key, seq: row.seq }), 'rpTextLink')))
@@ -806,6 +816,24 @@ export function createRightPanel({
         box.append(acts)
         sec.append(box)
       }
+    }
+    const changedTurns = (data?.turnChecks || []).filter(c => c.files?.length)
+    if (changedTurns.length) {
+      const fsec = node('section', null, 'rpSection')
+      fsec.append(node('h3', '项目文件改动'))
+      for (const c of changedTurns.slice(-6).reverse()) {
+        const box = node('div', null, 'rpReceipt')
+        box.append(pairRow('第 ' + c.turnNumber + ' 轮', c.statusLabel || c.changeLabel))
+        for (const f of c.files) {
+          box.append(pairRow((f.created ? '新建 ' : '') + f.path, '+' + f.added + ' −' + f.removed))
+        }
+        if (c.hasCommandWarning) box.append(node('p', '含命令执行，工作区其余变动以实际为准。', 'rpNote'))
+        const acts = node('div', null, 'rpReceiptActions')
+        acts.append(button('定位到该轮', () => panelAction({ kind: 'goMessage', seq: c.seq }), 'rpTextLink'))
+        box.append(acts)
+        fsec.append(box)
+      }
+      scroll.append(fsec)
     }
     scroll.append(sec)
     resultsPane.replaceChildren(scroll)
