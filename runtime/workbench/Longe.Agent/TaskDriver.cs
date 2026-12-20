@@ -399,13 +399,17 @@ public sealed partial class AgentDesk
             permRev=job.Grant.Revision;
             beforeBytes=job.Model.Measure(job.NextTurn());
             var openOps=job.Session.UnresolvedFor(job.Id).Select(d=>d.Id).ToArray();
+            var effectiveMaxInput=job.Snapshot.Capacity>job.Snapshot.Reserve
+                ? Math.Min(job.Snapshot.MaxInput,job.Snapshot.Capacity-job.Snapshot.Reserve)
+                : job.Snapshot.MaxInput;
             defaultSummary=TurnCheckpointer.BuildStructuredSummary(job.Question,job.Grant,job.Session,
-                job.Id,units[..^1],job.Artifacts,openOps);
+                job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode);
         }
 
-        string candidateText=defaultSummary;
+        string? extraSummary=null;
         if (checkpointSummarizer!=null)
-            candidateText=await checkpointSummarizer(job.Session,job.Id,defaultSummary,token).ConfigureAwait(false);
+            extraSummary=await checkpointSummarizer(job.Session,job.Id,defaultSummary,token).ConfigureAwait(false);
+        string candidateText=TurnCheckpointer.ComposeWithSummarizer(defaultSummary,extraSummary);
 
         lock (sync)
         {
