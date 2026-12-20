@@ -35,7 +35,8 @@ internal sealed record TurnCheckSummary(
     string[] IncompleteTodos,
     long? PlanSeq=null,
     int OutOfPlanCount=0,
-    string[]? MissingVerifyCommands=null);
+    string[]? MissingVerifyCommands=null,
+    string? SkillFactNote=null);
 
 internal static partial class TurnCheck
 {
@@ -61,13 +62,14 @@ internal static partial class TurnCheck
         public string? StepKey { get; set; }
     }
 
-    private sealed class TurnAccumulator(string task,int turnNumber,long acceptedSeq,bool isLiupei,ProjectPlanRecord? plan=null)
+    private sealed class TurnAccumulator(string task,int turnNumber,long acceptedSeq,bool isLiupei,ProjectPlanRecord? plan=null,string? skillId=null)
     {
         public string Task { get; } = task;
         public int TurnNumber { get; } = turnNumber;
         public long AcceptedSeq { get; } = acceptedSeq;
         public bool IsLiupei { get; } = isLiupei;
         public ProjectPlanRecord? Plan { get; } = plan;
+        public string? SkillId { get; } = skillId;
         public long? BoundarySeq { get; set; }
         public JobState? EndPhase { get; set; }
         public List<ToolRecord> Tools { get; } = [];
@@ -108,7 +110,7 @@ internal static partial class TurnCheck
                 var turnPlan=item.ProjectPlan ?? currentPlan;
                 if (item.ProjectPlan!=null) currentPlan=item.ProjectPlan;
                 var acc=new TurnAccumulator(item.Task,turns.Count+1,entry.Seq,
-                    string.Equals(item.Executor,"liupei",StringComparison.Ordinal),turnPlan);
+                    string.Equals(item.Executor,"liupei",StringComparison.Ordinal),turnPlan,item.Skill?.Id);
                 turns.Add(acc);
                 byTask[item.Task]=acc;
                 continue;
@@ -333,6 +335,13 @@ internal static partial class TurnCheck
             .Select(d=>new TurnCheckDenied(d.Seq,d.StepKey,d.Text))
             .ToArray();
 
+        // #157. Pure factual note inside Turn Check Card for longe-verify-result when 0 commands ran.
+        // Neutral factual statement only; never judges model prose or grants/restricts permissions.
+        var skillFactNote=string.Equals(turn.SkillId,SkillLinkage.VerifyResultId,StringComparison.Ordinal) &&
+            commands.Count==0
+            ? $"本轮没有运行命令（仅执行了只读查找/阅读 {readCount} 次）"
+            : null;
+
         return new TurnCheckSummary(
             turn.Task,
             turn.TurnNumber,
@@ -357,7 +366,8 @@ internal static partial class TurnCheck
             incompleteTodos,
             turn.Plan?.PlanSeq,
             outOfPlanCount,
-            missingVerifyCommands.Length>0 ? missingVerifyCommands : null);
+            missingVerifyCommands.Length>0 ? missingVerifyCommands : null,
+            skillFactNote);
     }
 
     private static bool IsDenialOutcome(ToolRecord tool)=>

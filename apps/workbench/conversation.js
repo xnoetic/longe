@@ -180,9 +180,28 @@ function renderEvent(entry,replay=false){
     },'branch','fork')
     const usage=button('查看本轮用量',()=>turnUsage(e.task),'usageLink','usage')
     usage.append(node('span'))
-    actions.append(fork,usage,node('time',localTime(entry.time)))
+    const criteria=button('带入验收清单',()=>applySkillCriteria(entry.seq),'criteriaBtn')
+    criteria.hidden=true
+    const criteriaHint=node('small','尚有待你决定的项','criteriaHint')
+    criteriaHint.hidden=true
+    actions.append(fork,usage,criteria,criteriaHint,node('time',localTime(entry.time)))
     host.append(actions)
   }
+}
+function applySkillCriteria(answerSeq){
+  const link=(state?.skillCriteria||[]).find(c=>c.answerSeq===answerSeq)
+  if(!link||!link.rows?.length||state?.readOnly)return
+  const lines=link.rows.map((r,i)=>`${i+1}. ${r.scenario} → ${r.expected}`).join('\n')
+  const forPlan=state?.bound&&state?.access==='plan'
+  const header=forPlan
+    ?'请按以下验收判据（criteria）调用 propose_plan 拟定计划契约：'
+    :'请按以下验收判据清单实现并核对：'
+  const snippet=header+'\n'+lines
+  input.value=input.value.trim()?input.value.trimEnd()+'\n\n'+snippet:snippet
+  resize();queueSave();input.focus({preventScroll:true})
+  toast(forPlan
+    ?'已将 '+link.rows.length+' 条验收判据带入计划草案，确认后再发送'
+    :'已将 '+link.rows.length+' 条验收判据填入草稿，确认后再发送')
 }
 function turnUsage(task){
   const turn=traceModel.turns.find(t=>t.id===task)
@@ -257,6 +276,7 @@ function buildTurnCheckCard(check,turn){
   if(check.incompleteTodoCount>0)pills.append(node('span','待办未完 '+check.incompleteTodoCount,'tcPill tcAnomaly'))
   if(check.outOfPlanCount>0)pills.append(node('span','计划外 '+check.outOfPlanCount,'tcPill tcAnomaly'))
   if(check.missingVerifyCommands?.length)pills.append(node('span','计划验证未跑 '+check.missingVerifyCommands.length,'tcPill tcWarning'))
+  if(check.skillFactNote)pills.append(node('span',check.skillFactNote,'tcPill tcNeutral tcSkillFact'))
   head.append(pills)
 
   const controls=node('span',null,'turnCheckControls')
@@ -381,7 +401,11 @@ function buildTurnCheckCard(check,turn){
 
   if(!body.childElementCount){
     const sec=node('div',null,'tcSection')
-    sec.append(node('p','本轮仅执行了只读查找或阅读（共 '+check.readCount+' 次），未修改文件，未运行命令。','tcNote'))
+    sec.append(node('p',check.skillFactNote||('本轮仅执行了只读查找或阅读（共 '+check.readCount+' 次），未修改文件，未运行命令。'),'tcNote'))
+    body.append(sec)
+  }else if(check.skillFactNote){
+    const sec=node('div',null,'tcSection')
+    sec.append(node('p',check.skillFactNote,'tcNote tcSkillFactNote'))
     body.append(sec)
   }
 
@@ -449,6 +473,7 @@ function renderTurns(){
   for(const btn of document.querySelectorAll('.ppOpen[data-plan-seq]')){
     btn.hidden=state?.pending!=='projectPlan'||String(state?.pendingProjectPlan?.planSeq)!==btn.dataset.planSeq
   }
+  const criteriaBySeq=new Map((state?.skillCriteria||[]).map(c=>[String(c.answerSeq),c]))
   for(const row of document.querySelectorAll('.messageButtons[data-task]')){
     const turn=byId.get(row.dataset.task)
     if(!turn)continue
@@ -458,6 +483,16 @@ function renderTurns(){
     usage.hidden=!turn.totals.requests
     usage.querySelector('span').textContent=usageLabel(turn.totals)
     usage.setAttribute('aria-label','本轮用量 '+usageLabel(turn.totals))
+    const criteriaBtn=row.querySelector('.criteriaBtn')
+    const criteriaHint=row.querySelector('.criteriaHint')
+    if(criteriaBtn&&criteriaHint){
+      const link=turn.boundary&&!state.readOnly?criteriaBySeq.get(row.dataset.seq):null
+      criteriaBtn.hidden=!link
+      criteriaHint.hidden=!link?.hasOpenQuestions
+      if(link){
+        criteriaBtn.title=link.hasOpenQuestions?'将提取的验收判据填入草稿（尚有待你决定的项）':'将提取的验收判据填入草稿，不自动发送'
+      }
+    }
     for(const b of row.querySelectorAll('[data-rating]')){
       b.setAttribute('aria-pressed',String(ratings.get(Number(row.dataset.seq))===b.dataset.rating))
       b.disabled=state.readOnly
