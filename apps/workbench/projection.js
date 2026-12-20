@@ -47,7 +47,7 @@ function buildTrace(events,s){
   }
   for(const entry of events){
     const e=entry.item,k=e.kind,doc=e.document
-    if(k==='review'||k==='plan'||k==='actionReview')approvals++
+    if(k==='review'||k==='plan'||k==='actionReview'||k==='projectPlanReview')approvals++
     if(k==='summary')summaries++
     if(k==='receipt'&&e.task&&doc?.state==='published')published.add(e.task)
     if(k==='rating'){ratings.set(e.references[0],e.text);continue}
@@ -145,7 +145,7 @@ function buildTrace(events,s){
       add(entry,'summary','整理了 '+(e.references?.length||0)+' 条记录 · '+e.usage.input+' → '+e.usage.output+' 字节（本机）',null,{body:e.text})
     }else if(['grant','revoke','route','project','access','erased'].includes(k) || k==='retry' && e.code==='SOURCE_SWITCH'){
       add(entry,'context',e.text||e.project||'项目',k==='retry'?turn:null,{sources:e.sources,code:e.code})
-    }else if(['approvedPlan','revisePlan','actionReview','actionApproved','actionDenied','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
+    }else if(['approvedPlan','revisePlan','projectPlanReview','projectPlanAccepted','reviseProjectPlan','actionReview','actionApproved','actionDenied','question','answered','declined','published','confirmed','stopping','stopped','failed','interrupt','attemptFailed','answer','plan'].includes(k)){
       const issue=['failed','interrupt','attemptFailed'].includes(k)
       add(entry,issue?'error':k==='answer'||k==='plan'?'assistant':'decision',
         e.text||noteLabels[k]||stepLabels[k]||e.code,turn,{code:e.code})

@@ -56,7 +56,7 @@ function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
   if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
-  const type=e.kind==='accepted'?'user':e.kind==='plan'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
+  const type=e.kind==='accepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
   const block=node('article',null,type)
   block.dataset.kind=e.kind
@@ -85,6 +85,29 @@ function renderEvent(entry,replay=false){
     open.dataset.record=doc.id
     open.onclick=guard(()=>present('publication'))
     block.append(more,open)
+  } else if(e.kind==='projectPlanReview'&&e.projectPlanDraft){
+    // T-98, R-27 (#156). Read-only preview on the signed page; confirmation & mode switch happen ONLY on Host sheet.
+    const d=e.projectPlanDraft,wrap=node('div',null,'projectPlanPreview')
+    const section=(label,items,mono=false)=>{
+      const box=node('div',null,'ppSec')
+      box.append(node('strong',label))
+      if(!items?.length){box.append(node('p','（无）','tcNote'));return box}
+      const ul=node('ul',null,'ppList')
+      for(const it of items)ul.append(node('li',it,mono?'tcMono':null))
+      box.append(ul)
+      return box
+    }
+    wrap.append(node('p',d.goal||'','ppGoal'),
+      section('验收判据',d.criteria),
+      section('不碰范围',d.outOfScope),
+      section('拟动文件',d.plannedFiles,true),
+      section('拟跑验证命令',d.verifyCommands,true),
+      node('p','只读预览：计划确认与权限切换仅在宿主受信确认页完成。','tcNote'))
+    const openBtn=button('打开受信确认…',()=>present('review'),'primary ppOpen')
+    openBtn.dataset.planSeq=String(entry.seq)
+    openBtn.hidden=state?.pending!=='projectPlan'||state?.pendingProjectPlan?.planSeq!==entry.seq
+    wrap.append(openBtn)
+    block.append(wrap)
   } else if(e.kind==='failed')block.append(node('pre',msg(e.code)))
   else if(e.kind==='attemptFailed'){
     if(!e.text&&e.code==='CANCELLED')return
@@ -232,6 +255,8 @@ function buildTurnCheckCard(check,turn){
   if(check.failedTools?.length)pills.append(node('span','失败 '+check.failedTools.length,'tcPill tcAnomaly'))
   if(check.deniedActions?.length)pills.append(node('span','已拒 '+check.deniedActions.length,'tcPill tcAnomaly'))
   if(check.incompleteTodoCount>0)pills.append(node('span','待办未完 '+check.incompleteTodoCount,'tcPill tcAnomaly'))
+  if(check.outOfPlanCount>0)pills.append(node('span','计划外 '+check.outOfPlanCount,'tcPill tcAnomaly'))
+  if(check.missingVerifyCommands?.length)pills.append(node('span','计划验证未跑 '+check.missingVerifyCommands.length,'tcPill tcWarning'))
   head.append(pills)
 
   const controls=node('span',null,'turnCheckControls')
@@ -257,6 +282,7 @@ function buildTurnCheckCard(check,turn){
         const left=node('span',null,'tcRowLeft')
         left.append(node('span',file.path,'tcMono tcPath'))
         if(file.created)left.append(node('span','新建','tcTag'))
+        if(file.outOfPlan)left.append(node('span','计划外','tcTag tcOutOfPlan'))
         const right=node('span',null,'tcRowRight')
         right.append(node('span','+'+file.added+' −'+file.removed,'tcNums'))
         if(state?.bound&&state?.folder){
@@ -284,7 +310,7 @@ function buildTurnCheckCard(check,turn){
     body.append(sec)
   }
 
-  if(check.commands?.length||check.statusKind==='unverified_after_write'){
+  if(check.commands?.length||check.statusKind==='unverified_after_write'||check.missingVerifyCommands?.length){
     const sec=node('div',null,'tcSection')
     sec.append(node('h4','命令执行记录'))
     if(check.statusKind==='unverified_after_write'&&check.lastWritePath){
@@ -316,6 +342,14 @@ function buildTurnCheckCard(check,turn){
         list.append(item)
       }
       sec.append(list)
+    }
+    if(check.missingVerifyCommands?.length){
+      const miss=node('div',null,'tcMissingPlan')
+      miss.append(node('p','计划内尚未运行：','tcNote'))
+      const ul=node('ul',null,'tcMissingList')
+      for(const cmd of check.missingVerifyCommands)ul.append(node('li',cmd,'tcMono'))
+      miss.append(ul)
+      sec.append(miss)
     }
     body.append(sec)
   }
@@ -415,6 +449,9 @@ function renderTurns(){
   }
   renderRetries(byId)
   renderTurnChecks(byId)
+  for(const btn of document.querySelectorAll('.ppOpen[data-plan-seq]')){
+    btn.hidden=state?.pending!=='projectPlan'||String(state?.pendingProjectPlan?.planSeq)!==btn.dataset.planSeq
+  }
   for(const row of document.querySelectorAll('.messageButtons[data-task]')){
     const turn=byId.get(row.dataset.task)
     if(!turn)continue
