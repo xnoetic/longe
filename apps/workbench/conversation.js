@@ -157,7 +157,9 @@ function renderEvent(entry,replay=false){
     },'branch','fork')
     const usage=button('查看本轮用量',()=>turnUsage(e.task),'usageLink','usage')
     usage.append(node('span'))
-    actions.append(fork,usage,node('time',localTime(entry.time)))
+    const cold=button('独立冷复核',()=>present('coldReview',undefined,e.task),'coldReviewBtn')
+    cold.hidden=true
+    actions.append(fork,usage,cold,node('time',localTime(entry.time)))
     host.append(actions)
   }
 }
@@ -191,6 +193,77 @@ function turnUsage(task){
     rows.push(b)
   }
   modal('本轮用量',rows,null)
+}
+const openedColdReviews=new Set()
+function canColdReview(turn){
+  if(!turn?.boundary||state?.readOnly||state?.busy)return false
+  const accepted=events.find(e=>e.item.kind==='accepted'&&e.item.task===turn.id)
+  if(accepted?.item.executor==='liupei')return false
+  const hasEdit=turn.tools.some(t=>(t.name==='write_file'||t.name==='edit_file')&&!t.failed&&t.result)
+  const hasPlan=events.some(e=>e.item.kind==='plan'&&e.item.task===turn.id)
+  return hasEdit||hasPlan
+}
+function renderColdReviews(){
+  const host=$('record')
+  if(!host)return
+  const list=state?.coldReviews||[]
+  const wanted=new Set(list.map(r=>r.reviewId))
+  for(const old of host.querySelectorAll(':scope > .coldReviewCard')){
+    if(!wanted.has(old.dataset.reviewId))old.remove()
+  }
+  for(const rev of list){
+    const anchor=[...host.querySelectorAll('.messageButtons[data-task]')]
+      .filter(el=>el.dataset.task===rev.task).at(-1)
+    if(!anchor)continue
+    const existing=host.querySelector(':scope > .coldReviewCard[data-review-id="'+CSS.escape(rev.reviewId)+'"]')
+    const sig=JSON.stringify(rev)
+    if(existing&&existing.dataset.sig===sig)continue
+
+    const card=node('section',null,'coldReviewCard')
+    card.dataset.reviewId=rev.reviewId
+    card.dataset.task=rev.task
+    card.dataset.sig=sig
+    const key=(session||'')+'|'+rev.reviewId
+    const fold=node('details',null,'coldReviewFold')
+    fold.open=openedColdReviews.has(key)||rev.status==='running'||rev.status==='completed'
+
+    const sum=node('summary',null,'coldReviewHead')
+    const title='独立冷复核 · 零历史 · '+(rev.modelLabel||rev.modelId)
+    const statusText=rev.status==='running'?'复核中…':rev.status==='completed'?'已完成':rev.status==='stopped'?'已停止':'复核失败'
+    const tag=rev.perspective==='verify'?'做验收':'挑漏洞'
+    sum.append(node('span',title,'coldReviewTitle'),node('span',tag,'coldReviewTag'),node('span',statusText,'coldReviewState'))
+    if(rev.degraded)sum.append(node('span','当前文件内容','coldReviewTag'))
+    if(rev.usage)sum.append(node('span',(rev.usage.input+rev.usage.output).toLocaleString()+' tok','coldReviewUsage'))
+    fold.append(sum)
+
+    const body=node('div',null,'coldReviewBody')
+    if(rev.status==='running'){
+      body.append(node('p','正在零历史只读核查中…','secondary'))
+    }else if(rev.status==='completed'){
+      body.append(markdown(rev.text||'（无输出）'))
+    }else{
+      body.append(node('p','冷复核未完成：'+(causes[rev.code]||rev.code||'执行中断'),'secondary'))
+    }
+    const foot=node('div',null,'row coldReviewActions')
+    if(rev.status==='running'){
+      foot.append(button('停止复核',async()=>{await call('coldReviewStop',{session,task:rev.task});await fresh()},'outline'))
+    }else if(rev.status==='completed'&&rev.text&&!state?.readOnly){
+      // D-85: fills draft ONLY, never auto-submits!
+      foot.append(button('带回主会话修复',()=>{
+        const snippet='根据独立冷复核（'+rev.modelLabel+'）意见修复以下问题：\n\n'+rev.text.trim()
+        input.value=input.value.trim()?input.value.trimEnd()+'\n\n'+snippet:snippet
+        resize();queueSave();input.focus({preventScroll:true})
+        toast('已将冷复核意见填入草稿，确认后再发送')
+      },'outline'))
+    }
+    foot.append(button('收起',()=>{fold.open=false;openedColdReviews.delete(key)},'textlink'))
+    body.append(foot)
+    fold.append(body)
+    fold.ontoggle=()=>{if(fold.open)openedColdReviews.add(key);else openedColdReviews.delete(key)}
+    card.append(fold)
+    if(existing)existing.replaceWith(card)
+    else anchor.after(card)
+  }
 }
 function renderTurns(){
   const {turns,ratings}=traceModel
@@ -230,11 +303,14 @@ function renderTurns(){
     usage.hidden=!turn.totals.requests
     usage.querySelector('span').textContent=usageLabel(turn.totals)
     usage.setAttribute('aria-label','本轮用量 '+usageLabel(turn.totals))
+    const cold=row.querySelector('.coldReviewBtn')
+    if(cold)cold.hidden=!canColdReview(turn)
     for(const b of row.querySelectorAll('[data-rating]')){
       b.setAttribute('aria-pressed',String(ratings.get(Number(row.dataset.seq))===b.dataset.rating))
       b.disabled=state.readOnly
     }
   }
+  renderColdReviews()
   const jump=$('jump')
   jump.hidden=view!=='chat'||turns.length<2
   if(jump.childElementCount!==turns.length){

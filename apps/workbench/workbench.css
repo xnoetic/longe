@@ -284,6 +284,18 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 .callOutput .added{background:color-mix(in srgb,#2f855a 13%,transparent)}
 .callOutput .removed{background:color-mix(in srgb,#c0392b 12%,transparent)}
 .callOutput .place{color:var(--muted)}
+/* D-85, #159. Independent zero-history cold review collapsible result card. */
+.coldReviewCard{margin:4px 0 10px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);font-size:var(--text-sm);line-height:var(--leading-ui)}
+.coldReviewFold>summary{list-style:none}
+.coldReviewFold>summary::-webkit-details-marker{display:none}
+.coldReviewHead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:36px;padding:6px 10px;cursor:pointer;font-size:var(--text-xs);font-variant-numeric:tabular-nums}
+.coldReviewHead:hover{background:var(--sunken);border-radius:7px}
+.coldReviewTitle{font-weight:var(--weight-medium);color:var(--ink)}
+.coldReviewTag{padding:1px 6px;border-radius:4px;background:var(--soft);color:var(--muted);font-weight:var(--weight-medium);line-height:var(--leading-tight)}
+.coldReviewState{color:var(--muted);margin-left:auto}
+.coldReviewUsage{color:var(--muted);font-variant-numeric:tabular-nums}
+.coldReviewBody{padding:10px 12px;border-top:1px solid var(--hair)}
+.coldReviewActions{margin-top:8px;padding-top:8px;border-top:1px solid var(--hair);justify-content:flex-end}
 #message,#reason{flex:1 1 140px;overflow-wrap:anywhere}
 #confirm,#resolve,#hideError{margin-left:auto}
 #suggestions,#menu{background:var(--sheet);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:10px;max-height:min(300px,40vh);

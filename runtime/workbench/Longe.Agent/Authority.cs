@@ -75,6 +75,8 @@ public sealed partial class AgentDesk
             var prefix=route+"/";
             foreach (var job in active.Values.Where(x=>(x.Model as RouteModel ?? (x.Model as GroupTask)?.Current)?.Route==route))
                 Cancel(job,reason);
+            foreach (var run in activeColdReviews.Values.Where(r=>r.ModelId.StartsWith(prefix,StringComparison.Ordinal)).ToArray())
+                run.Cancel.Cancel();
             groupsBefore.UnionWith(providers.GroupsUsing(route));
             foreach (var view in access.Values.Where(x=>x.Grant.Model.StartsWith(prefix,StringComparison.Ordinal) ||
                 groupsBefore.Contains(x.Grant.Model))) Withdraw(view);
@@ -225,6 +227,7 @@ public sealed partial class AgentDesk
         var view=View(s);
         projectRoots.Remove(s.Workspace);
         movedRoots.Remove(s.Workspace);
+        CancelColdReview(s.Id);
         Forget(s.Id);
         view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
         view.From=long.MaxValue;

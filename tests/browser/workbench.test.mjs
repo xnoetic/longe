@@ -5130,3 +5130,58 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   assert.equal(await lastDesk.locator('#record [data-kind=accepted]').count(),0)
   assert.deepEqual([errors,outside],[[],[]])
 })
+
+// D-85, R-22 (#159). Independent cold review runs from Host trusted confirmation sheet,
+// sends zero-history read-only package, renders collapsible card, and "带回主会话修复" fills draft only.
+test('#159 independent cold review host sheet, card and bring-back-to-draft',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'冷复核项目')
+  mkdirSync(folder)
+  writeFileSync(join(folder,'notice.md'),'# 通知\n\n上午九点集合。\n')
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1280,820)
+  await model.connect(page)
+  const owner=dialog(page)
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apRow[data-mode="full"]').click()
+  await access(page).waitFor({state:'hidden'})
+
+  await say(page,'历史机密消息_NO_LEAK',false)
+  await say(page,'动手改通知',false)
+  const coldBtn=desk.locator('.coldReviewBtn').last()
+  await coldBtn.waitFor({state:'visible'})
+  await coldBtn.click()
+
+  await owner.getByRole('heading',{name:'发起独立冷复核'}).waitFor()
+  assert.match(await owner.innerText(),/notice\.md/)
+  assert.match(await owner.innerText(),/挑漏洞/)
+  assert.match(await owner.innerText(),/做验收/)
+  await button(owner,'发起独立冷复核').click()
+  await owner.waitFor({state:'hidden'})
+
+  const card=desk.locator('.coldReviewCard').last()
+  await card.locator('.coldReviewState').filter({hasText:'已完成'}).waitFor()
+  assert.match(await card.locator('.coldReviewTitle').innerText(),/独立冷复核 · 零历史/)
+  // Verify the cold-review request sent to the model carried zero prior chat history and only read-only tools.
+  const reviewReq=model.bodies.at(-1)
+  const reviewPayload=JSON.stringify(reviewReq.messages)
+  assert.match(reviewPayload,/动手改通知/)
+  assert.doesNotMatch(reviewPayload,/历史机密消息_NO_LEAK/)
+  assert.deepEqual((reviewReq.tools||[]).map(x=>x.function?.name).sort(),['find_files','read_file','search_text'])
+
+  // Clicking "带回主会话修复" fills the draft only and never auto-submits.
+  const beforeCount=await desk.locator('#record [data-kind=accepted]').count()
+  await button(card,'带回主会话修复').click()
+  const draft=await desk.locator('#input').inputValue()
+  assert.match(draft,/根据独立冷复核/)
+  assert.match(draft,/已记下/)
+  await page.waitForTimeout(300)
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),beforeCount)
+  assert.deepEqual([errors,outside],[[],[]])
+})

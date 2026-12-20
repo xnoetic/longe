@@ -137,8 +137,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"compress")=>Compress(input.Input<SessionVersion>()),
                     (false,"reconcile")=>Reconcile(input.Input<SessionVersion>()),
                     (false,"reattach")=>Reattach(input.Input<ReattachInput>()),
+                    (false,"coldReviewStop")=>StopColdReview(input.Input<StopInput>()),
                     (true,"review")=>Review(input.Input<StopInput>()),
                     (true,"decide")=>Decide(input.Input<ReviewInput>()),
+                    (true,"coldReviewPreview")=>PreviewColdReview(input.Input<ColdReviewPreviewInput>()),
+                    (true,"coldReviewStart")=>StartColdReview(input.Input<ColdReviewStartInput>()),
                     (true,"access")=>ChangeAccess(input.Input<AccessInput>()),
                     (true,"practice")=>Practice(input.Input<SessionInput>()),
                     (true,"picker")=>new {available=OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()},
@@ -324,6 +327,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             attempt=job?.Step,generation=binding.Generation,
             capability=resolvedCapability,
             turn=activeTurn,
+            coldReviews=ProjectColdReviews(s),
             resources=s.Resources.Values.ToArray(),
             checkpoints=s.Checkpoints.ToArray(),
             s.Project,s.Workspace,bound=s.Workspace.Length>0,grant.Revision,
@@ -609,6 +613,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             if (closed) return;
             closed=true;
             foreach (var job in active.Values) Cancel(job,"DISABLED");
+            CancelAllColdReviews();
             tasks=workers.ToArray();
         }
         // R-33. Usage queries stop at once. They do not wait for running tasks to wind down.
