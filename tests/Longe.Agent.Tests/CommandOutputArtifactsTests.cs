@@ -237,4 +237,43 @@ public sealed class CommandOutputArtifactsTests
         Assert.Equal("completed",end.GetProperty("phase").GetString());
         Assert.NotNull(artId);
     }
+
+    [Fact]
+    public void ToolOutputSliceRefusesUnsupportedRegexAndKeepsTheSingleReadCap()
+    {
+        const string id="0123456789abcdef0123456789abcdef";
+        var text="first\n"+new string('x',3_000_000)+"\nerror: boom\nlast";
+        // NonBacktracking refuses lookarounds and backreferences: a failed tool result, not an exception.
+        foreach (var bad in new[]{"(?=err)","(\\w)\\1"})
+        {
+            var refused=ProjectTools.FormatToolOutputSlice(id,text,new(id,Pattern:bad));
+            Assert.True(refused.Failed,bad);
+        }
+        // One huge line is clipped, so a single read stays within 32 KiB.
+        var slice=ProjectTools.FormatToolOutputSlice(id,text,new(id,Offset:1,Limit:4));
+        Assert.True(slice.Text.Length<=ProjectTools.MaxOutput+200,slice.Text.Length.ToString());
+        Assert.Contains("已截断",slice.Text);
+        Assert.Contains("error: boom",slice.Text);
+        // A long matching line is reported as a match, clipped, never as "no match".
+        var hit=ProjectTools.FormatToolOutputSlice(id,text,new(id,Pattern:"^x+$"));
+        Assert.False(hit.Failed);
+        Assert.Contains("命中 1 处",hit.Brief);
+        Assert.True(hit.Text.Length<=ProjectTools.MaxOutput+200);
+    }
+
+    [Fact]
+    public void HugeOmittedCountsSaturateInsteadOfOverflowing()
+    {
+        var root=Path.Combine(Path.GetTempPath(),"longe-cmdart-"+Wire.Id());
+        try
+        {
+            var store=new ArtifactStore(root,"owner");
+            var convo=new Conversation(Wire.Id());
+            var (art,paused)=store.MaterializeCommandOutput(convo,AccessGrant.Empty("ws","helper"),"1/1/a/0/c","yes",
+                new string('y',40_000),3L*1024*1024*1024,2L*1024*1024*1024);
+            Assert.False(paused);
+            Assert.Equal(int.MaxValue,art!.OmittedBytes);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root,true); }
+    }
 }

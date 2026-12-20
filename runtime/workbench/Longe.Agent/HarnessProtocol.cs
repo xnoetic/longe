@@ -426,7 +426,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
     private sealed record Meta(int SchemaVersion, string Owner, string ArtifactId, string SessionId,
         string Digest, string MediaType, int Bytes, int Lines, string SourceId, string SourceName,
         string SourceDigest, string PermissionRevision,
-        string? Kind=null, string? Workspace=null, int DroppedBeyondCapBytes=0, bool Cleaned=false);
+        string? Kind=null, string? Workspace=null, long DroppedBeyondCapBytes=0, bool Cleaned=false);
 
     private readonly string directory = Wire.Absolute(root);
     private readonly HashSet<string> accepted = new(owners ?? new[]{identity}, StringComparer.Ordinal) { identity };
@@ -437,7 +437,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
 
     internal (ArtifactRef? Reference, bool StoragePaused) MaterializeCommandOutput(
         Conversation session, AccessGrant grant, string stepKey, string command, string fullText,
-        int droppedBeyondCapBytes, int inlineOmittedBytes, IStorageGate? storage=null)
+        long droppedBeyondCapBytes, long inlineOmittedBytes, IStorageGate? storage=null)
     {
         if (storage?.AllowsChange == false)
             return (null, true);
@@ -468,7 +468,8 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
             return (null, true);
         }
 
-        var totalOmitted = checked(inlineOmittedBytes + droppedBeyondCapBytes);
+        // Saturate instead of overflowing: a runaway command can print gigabytes before its timeout.
+        var totalOmitted = (int)Math.Min(int.MaxValue, Math.Max(0, inlineOmittedBytes) + Math.Max(0, droppedBeyondCapBytes));
         var summary = $"{command}（{rawBytes.Length} 字节，{lineCount} 行，摘要 {digest[..12]}）";
         var reference = new ArtifactRef(artifactId, digest, "text/plain; charset=utf-8", rawBytes.Length,
             lineCount, "cmd:" + stepKey, command, digest, grant.Revision, summary, true, "head+tail", totalOmitted);
