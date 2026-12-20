@@ -13,7 +13,8 @@ internal sealed record Submission(string Session,string Request,long Expected,lo
     string Model,string Text,bool Write=false,SkillChoice? Skill=null,string? Method=null,
     string[]? Attachments=null,string? Executor=null,LiupeiOptions? MethodOptions=null);
 internal sealed record StopInput(string Session,string Task);
-internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null,AccessMode? Mode=null);
+internal sealed record ReviewInput(string Session,string Task,string Decision,bool Approve,string? Revise=null,AccessMode? Mode=null,
+    string? ExpectedKind=null,string? PlanDigest=null,long? ExpectedSeq=null,string? PermissionRevision=null,long? Generation=null);
 internal sealed record EditorInput(string Action,string? Revision=null);
 internal sealed record RouteInput(string Session,long Expected,string Model,long[] References,bool External,
     string? ReasoningEffort=null,bool SetReasoningEffort=false,bool All=false);
@@ -315,6 +316,15 @@ public sealed partial class AgentDesk : IAsyncDisposable
             document=orphan ? s.RecoveredDocument() : s.Document,unresolved,
             busy=job!=null,pending=job?.Pending?.Kind,
             ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,questions} : null,
+            pendingProjectPlan=job?.Pending is {ProjectPlan:{} draft} planWait ? new
+            {
+                decision=planWait.Id,
+                planSeq=planWait.PlanSeq,
+                digest=planWait.ProjectPlanDigest,
+                until=planWait.Until,
+                draft
+            } : null,
+            activePlan=s.ActiveProjectPlan,
             action=job?.Pending?.Action?.Subject,
             access=projectTools ? s.Mode : (AccessMode?)null,
             agent=s.Executor,
@@ -331,7 +341,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             // S-17. Same schema as the actual wire serializer. No raw messages or tool arguments.
             toolSchemas=input.After==0 ? (object[])[GoModel.Tool(Contracts.Read),GoModel.Tool(Contracts.Graph),
                 GoModel.Tool(Contracts.Harness),GoModel.Tool(Contracts.Propose),
-                GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask),
+                GoModel.Tool(Dialogue.Todo),GoModel.Tool(Dialogue.Ask),GoModel.Tool(ProjectPlan.Tool),
                 ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
             executors=input.After==0 ? new[]{
                 new {id="longe",label="Longe Agent",description="默认执行者，按会话处理材料、对话与受控文档起草。"},
@@ -524,7 +534,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
-            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor));
+            var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,s.ActiveProjectPlan));
             var toolsBytes=Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor)
                 .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
@@ -534,7 +544,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs);
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,s.ActiveProjectPlan);
         if (loading)
         {
             // R-34. One case per task: a new message is a new 立问.

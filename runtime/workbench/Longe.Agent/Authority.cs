@@ -399,6 +399,11 @@ public sealed partial class AgentDesk
                 sources=Array.Empty<SourceStamp>(),act.Tool,target=act.Path,act.Create,act.Before,act.After,act.Command,act.Seconds,
                 change=act.Before==null ? null : LineDiff.Compare(act.Before,act.After!),
                 folder=job.Project!.Root,access=job.Session.Mode,provenance=wait.Provenance};
+        if (wait.ProjectPlan is { } planDraft)
+            return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,model=job.Snapshot.Label,
+                planSeq=wait.PlanSeq,digest=wait.ProjectPlanDigest,expectedSeq=job.Session.Seq,
+                permissionRevision=job.Grant.Revision,generation=binding.Generation,
+                access=job.Session.Mode,draft=planDraft,provenance=wait.Provenance};
         var p=wait.Proposal;
         return new {wait.Kind,decision=wait.Id,wait.Text,wait.Until,
             model=job.Snapshot.Label, sources=job.Grant.Materials.Select(m=>m.Source),
@@ -447,14 +452,22 @@ public sealed partial class AgentDesk
         // with zero re-consumption; an opposite decision conflicts (STALE).
         if (existing.Grants.TryGetValue(input.Decision,out var prior) && prior.TaskId==input.Task)
         {
+            if (input.ExpectedKind!=null && input.ExpectedKind!=prior.Kind) throw new DeskError("DENIED");
             if (input.Revise!=null) throw new DeskError("STALE");
+            if (prior.Kind==ProjectPlan.DecisionKind && input.Approve && input.Mode!=null &&
+                existing.ActiveProjectPlan is { } activePlan && activePlan.DecisionId==input.Decision &&
+                activePlan.TargetMode!=input.Mode.Value)
+                throw new DeskError("STALE");
             var outcome=HarnessDecisions.StepGrant(prior.State,
                 input.Approve ? GrantAction.Approve : GrantAction.Reject,true);
             if (outcome.Kind==GrantOutcomeKind.Replayed)
             {
                 var doc=prior.OperationId==null ? existing.Document :
                     existing.OwnEvents.LastOrDefault(e=>e.Item.Document?.Id==prior.OperationId)?.Item.Document;
-                return new {existing.Seq,existing.Phase,document=doc,replayed=true,provenance=prior.Provenance};
+                string? execReq=prior.Kind==ProjectPlan.DecisionKind && input.Approve ? ProjectPlan.ExecutionRequestId(input.Decision) : null;
+                string? execTask=execReq==null ? null : existing.Requests.GetValueOrDefault(execReq)?.Task;
+                return new {existing.Seq,existing.Phase,document=doc,replayed=true,provenance=prior.Provenance,
+                    executionRequestId=execReq,executionTaskId=execTask};
             }
             throw new DeskError("STALE");
         }
@@ -462,13 +475,38 @@ public sealed partial class AgentDesk
         var wait=job.Pending!;
         var s=job.Session;
         if (input.Decision!=wait.Id || wait.Questions!=null) throw new DeskError("STALE");
-        // Only a plan or a covenant card can be revised, and a revision is not an acceptance.
+        // R-22, R-27 (#156). Four decision kinds (action / plan / document / projectPlan) are mutually incompatible.
+        if (input.ExpectedKind!=null && input.ExpectedKind!=wait.Kind) throw new DeskError("DENIED");
+        // Only a plan, projectPlan or a covenant card can be revised, and a revision is not an acceptance.
         if (input.Revise!=null && (wait.Proposal!=null || wait.Action!=null || input.Approve)) throw new DeskError("BAD_INPUT");
         // R-41 §1. A covenant card is either accepted or returned with advice; there is no bare refusal.
         if (wait.Card!=null && !input.Approve && input.Revise==null) throw new DeskError("BAD_INPUT");
-        // D-45. Quick mode-switch + approve is only valid when approving a pending project tool action
-        // and the target mode actually permits that tool without asking.
-        if (input.Mode!=null && (wait.Action==null || !input.Approve || input.Revise!=null ||
+        // D-45. Quick mode-switch + approve for project tool action, OR explicit target mode (ask / acceptEdits) for projectPlan.
+        if (wait.ProjectPlan!=null)
+        {
+            if (input.Approve)
+            {
+                if (input.Revise!=null || input.Mode is not (AccessMode.Ask or AccessMode.AcceptEdits) || !projectTools)
+                    throw new DeskError("BAD_INPUT");
+                // Atomic freshness validation BEFORE touching job.Pending: any mismatch leaves pending untouched (zero side effects).
+                if (input.PlanDigest!=wait.ProjectPlanDigest || input.ExpectedSeq!=s.Seq ||
+                    input.PermissionRevision!=job.Grant.Revision || input.Generation!=binding.Generation ||
+                    job.Project==null || job.Project.Mode!=AccessMode.Plan || s.Mode!=AccessMode.Plan)
+                    throw new DeskError("STALE");
+                if (Now>=wait.Until) throw new DeskError("EXPIRED");
+                binding.Space.RequireRequest();
+            }
+            else
+            {
+                if (input.Mode!=null) throw new DeskError("BAD_INPUT");
+                if ((input.PlanDigest!=null && input.PlanDigest!=wait.ProjectPlanDigest) ||
+                    (input.ExpectedSeq!=null && input.ExpectedSeq!=s.Seq) ||
+                    (input.PermissionRevision!=null && input.PermissionRevision!=job.Grant.Revision) ||
+                    (input.Generation!=null && input.Generation!=binding.Generation))
+                    throw new DeskError("STALE");
+            }
+        }
+        else if (input.Mode!=null && (wait.Action==null || !input.Approve || input.Revise!=null ||
             !projectTools || !Enum.IsDefined(input.Mode.Value) ||
             !ProjectTools.AllowsWithoutAsking(input.Mode.Value,wait.Action.Tool) ||
             job.Project==null || !job.Project.AllowsAction(input.Mode.Value,wait.Action)))
@@ -476,14 +514,63 @@ public sealed partial class AgentDesk
         // Host R-27. Refusing a change stays possible. The decision keeps waiting for its approval.
         if (input.Approve || input.Revise!=null) binding.Space.RequireChange();
         var advice=input.Revise==null ? null : Wire.Plain(input.Revise,4000).Trim();
+
+        // T-98, R-2, R-22, R-27 (#156). Preflight the automatic execution turn BEFORE mutating the journal
+        // or clearing job.Pending, so any admission failure leaves zero side effects.
+        Job? execJob=null;
+        IModel? execModel=null;
+        Condensed? execSummary=null;
+        ProjectPlanRecord? acceptedPlanRecord=null;
+        string? execReqId=null;
+        string? execFingerprint=null;
+        string? execText=null;
+        if (wait.ProjectPlan is { } planDraft && input.Approve)
+        {
+            Check(job);
+            var nextMode=input.Mode!.Value;
+            execReqId=ProjectPlan.ExecutionRequestId(wait.Id);
+            if (s.Requests.ContainsKey(execReqId)) throw new DeskError("CONFLICT");
+            var view=View(s);
+            execModel=Resolve(s) ?? throw new DeskError("MODEL");
+            var editor=ReadEditor();
+            job.Grant.Check();
+            var execProject=ProjectFor(s,execModel,job.Grant,excluded:false,probesOnly:false,modeOverride:nextMode)
+                ?? throw new DeskError("FOLDER");
+            var execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe");
+            ValidateModel(execModel,execSnapshot,job.Grant,write:false,s.Id);
+            acceptedPlanRecord=new ProjectPlanRecord(wait.Id,wait.ProjectPlanDigest!,wait.PlanSeq,
+                planDraft.Goal,planDraft.Criteria,planDraft.OutOfScope,planDraft.PlannedFiles,
+                planDraft.VerifyCommands,nextMode,execReqId);
+            execText=ProjectPlan.ExecutionText(wait.PlanSeq,planDraft.Goal);
+            if (execModel is GroupModel group)
+            {
+                var dialogue=group.Profile.Dialogue && execSnapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable;
+                var activeProject=dialogue ? execProject : null;
+                var instructionBytes=Wire.Utf8.GetByteCount(Contracts.Instruction(Stage.Answer,job.Grant,null,null,dialogue,activeProject,null,"longe",acceptedPlanRecord));
+                var toolsBytes=Contracts.Tools(Stage.Answer,job.Grant,null,dialogue,activeProject,false,"longe")
+                    .Sum(name=>Wire.Utf8.GetByteCount(Wire.Text(GoModel.Tool(name))));
+                execModel=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
+                    instructionBytes+toolsBytes+Wire.Utf8.GetByteCount(Wire.Text(ContextView.Lines(History(s,view))))+
+                    Wire.Utf8.GetByteCount(execText),s.Effort);
+                execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe");
+                ValidateModel(execModel,execSnapshot,job.Grant,write:false,s.Id);
+            }
+            execFingerprint=Wire.Digest(new {s.Id,execReqId,decision=wait.Id,digest=wait.ProjectPlanDigest,nextMode,s.Model});
+            execJob=new Job(s,Wire.Id(),job.Grant,execModel,execSnapshot,execText,write:false,editor.Revision,
+                project:execProject,executor:"longe",activePlan:acceptedPlanRecord);
+            execSummary=Prepare(execJob,view);
+            execModel.Preflight(execJob.NextTurn());
+        }
+
         try
         {
             Check(job,false);
             var expectedToolId=wait.Proposal!=null ? Contracts.Propose : wait.Action?.Tool ??
-                (wait.Card!=null ? Contracts.Covenant : "plan_approval");
+                (wait.Card!=null ? Contracts.Covenant : wait.ProjectPlan!=null ? ProjectPlan.Tool : "plan_approval");
             var expectedToolVersion=wait.Proposal!=null ? binding.EditorVersion : job.Snapshot.RuntimeVersion;
             var expectedSchemaDigest=wait.Proposal!=null ? Contracts.ToolSchemaDigest(Contracts.Propose) :
-                wait.Action!=null ? Contracts.ToolSchemaDigest(wait.Action.Tool) : job.Snapshot.ToolCatalogDigest;
+                wait.Action!=null ? Contracts.ToolSchemaDigest(wait.Action.Tool) :
+                wait.ProjectPlan!=null ? Contracts.ToolSchemaDigest(ProjectPlan.Tool) : job.Snapshot.ToolCatalogDigest;
             var provenance=wait.Provenance ?? throw new DeskError("STALE");
             ApprovalVerifier.VerifyForExecution(binding,s,job.Grant,job.Snapshot,provenance,
                 expectedToolId,expectedToolVersion,expectedSchemaDigest,wait.Proposal,wait.Until,
@@ -492,8 +579,53 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 wait.State=GrantState.Revoked;
-                Move(job,JobSignal.Resume,wait.Card!=null ? "covenantReturned" : "revisePlan",advice);
+                var kind=wait.Card!=null ? "covenantReturned" : wait.ProjectPlan!=null ? "reviseProjectPlan" : "revisePlan";
+                Move(job,JobSignal.Resume,kind,advice);
                 wait.Answer.TrySetResult(new(Course.Revise,advice));
+            }
+            else if (wait.ProjectPlan!=null)
+            {
+                if (!input.Approve)
+                {
+                    var step=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
+                    if (step.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    wait.State=step.State!.Value;
+                    Move(job,JobSignal.Decline,"declined","未采纳计划契约。",provenance:provenance);
+                    wait.Answer.TrySetResult(new(Course.End));
+                }
+                else
+                {
+                    Check(job);
+                    var nextMode=input.Mode!.Value;
+                    var (nextCode,nextLabel)=ProjectTools.AccessMeta(nextMode);
+                    var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
+                    if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
+                    if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
+                    wait.State=consumed.State!.Value;
+                    var consumedProvenance=provenance with { Consumed=true };
+                    Move(job,JobSignal.Resume,"projectPlanAccepted",
+                        $"已接受计划契约（#{wait.PlanSeq}），切换至{nextLabel}并开始执行。",
+                        provenance:consumedProvenance,projectPlan:acceptedPlanRecord);
+                    Move(job,JobSignal.Finish,"answer","已确认计划契约，开始按计划执行。");
+                    log.Append(s,new Note("access","访问权限改为"+nextLabel,Code:nextCode));
+                    (execModel as GroupTask)?.Commit();
+                    if (execSummary!=null) Summarize(s,execSummary);
+                    log.Append(s,new Note("accepted",execText!,execJob!.Id,JobState.Accepted,execReqId,execFingerprint,
+                        Model:s.Model,Sources:job.Grant.Materials.Select(m=>m.Source).ToArray(),
+                        Generation:binding.Generation,Capability:execJob.Snapshot.ToStamp(),
+                        ProjectPlan:acceptedPlanRecord));
+                    freshGroups.Remove(s.Id);
+                    active[s.Id]=execJob;
+                    wait.Answer.TrySetResult(new(Course.End));
+                    var worker=Task.Run(()=>DriveAsync(execJob));
+                    workers.Add(worker);
+                    _=worker.ContinueWith(t=>{ lock (sync) workers.Remove(t); },CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+                    return new {s.Seq,s.Phase,s.Document,replayed=false,
+                        provenance=s.Grants.GetValueOrDefault(wait.Id)?.Provenance,
+                        executionRequestId=execReqId,executionTaskId=execJob.Id,mode=nextCode};
+                }
             }
             else if (wait.Card!=null)
             {

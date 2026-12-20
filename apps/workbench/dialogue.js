@@ -14,19 +14,53 @@ function todoLines(items){
   }
   return list
 }
+function planContractRef(plan){
+  const box=node('div',null,'todoPlanRef')
+  box.append(node('div','计划契约 #'+plan.planSeq+' · '+plan.goal,'todoPlanHead'))
+  if(plan.criteria?.length){
+    const sec=node('div',null,'todoPlanSec')
+    sec.append(node('span','验收判据','todoPlanLabel'))
+    const ul=node('ul',null,'todoPlanList')
+    for(const c of plan.criteria)ul.append(node('li',c))
+    sec.append(ul)
+    box.append(sec)
+  }
+  if(plan.outOfScope?.length){
+    const sec=node('div',null,'todoPlanSec')
+    sec.append(node('span','不碰范围','todoPlanLabel'))
+    const ul=node('ul',null,'todoPlanList')
+    for(const o of plan.outOfScope)ul.append(node('li',o))
+    sec.append(ul)
+    box.append(sec)
+  }
+  return box
+}
 function renderTodos(){
   const box=$('todos'),latest=events.findLast(e=>e.item.todos)
   const turn=latest&&traceModel.turns.at(-1)
   const items=latest&&turn?.id===latest.item.task?latest.item.todos:[]
   const counted=items.filter(i=>i.status!=='cancelled'),done=counted.filter(i=>i.status==='completed').length
+  const plan=state?.activePlan||null
   // A finished list stays in the trajectory. An unfinished one remains in view.
-  box.hidden=!items.length||!state.busy&&done===counted.length
-  if(box.hidden||box.dataset.seq===latest.seq+'/'+state.busy)return
-  box.dataset.seq=latest.seq+'/'+state.busy
+  // When a frozen project plan contract is active, keep the bar available to inspect criteria & outOfScope.
+  const showTodos=items.length>0&&(state.busy||done!==counted.length)
+  box.hidden=!showTodos&&!plan
+  if(box.hidden)return
+  const sig=(latest?.seq||0)+'/'+state.busy+'/'+(plan?.decisionId||'')
+  if(box.dataset.seq===sig)return
+  box.dataset.seq=sig
   const now=items.find(i=>i.status==='in_progress')
-  $('todoCount').textContent='待办 '+done+'/'+counted.length
-  $('todoNow').textContent=state.busy?now?.text||'':'任务已结束，仍有未完成的项'
-  $('todoItems').replaceChildren(todoLines(items))
+  if(showTodos){
+    $('todoCount').textContent='待办 '+done+'/'+counted.length+(plan?' · 计划契约':'')
+    $('todoNow').textContent=state.busy?now?.text||'':'任务已结束，仍有未完成的项'
+  } else {
+    $('todoCount').textContent='计划契约 #'+plan.planSeq
+    $('todoNow').textContent=plan.goal
+  }
+  const body=[]
+  if(showTodos)body.push(todoLines(items))
+  if(plan)body.push(planContractRef(plan))
+  $('todoItems').replaceChildren(...body)
 }
 function renderAsk(){
   const ask=state.ask,box=$('ask')

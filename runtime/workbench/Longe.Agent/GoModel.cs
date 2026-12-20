@@ -24,6 +24,7 @@ internal sealed class GoModel(GoClient client,string id) : IModel
                 name,description=name==Dialogue.Todo ? "更新这次任务的待办清单" : "向用户提问并等待回答。回答不是批准",
                 parameters
             }};
+        if (name==ProjectPlan.Tool) return ProjectPlan.Schema();
         if (ProjectTools.Schema(name) is { } project) return project;
         if (name==Contracts.Snapshot) return new {type="function",function=new
         {

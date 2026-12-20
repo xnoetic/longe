@@ -5222,3 +5222,92 @@ test('T-94..T-97 / #151 turn check card summarizes edits, post-write commands, a
   assert.match(await page.locator('#resultsPane').innerText(),/notice\.md/)
   assert.deepEqual([errors,outside],[[],[]])
 })
+
+// T-98, R-2, R-22, R-27 (#156). Plan mode propose_plan -> read-only preview -> Host trusted confirmation ->
+// atomic mode switch & idempotent execution -> todos criteria ref -> Turn Check Card out-of-plan & unrun commands.
+test('#156 plan execution contract host confirmation, todos ref and turn check linkage',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'计划契约项目')
+  mkdirSync(folder)
+  writeFileSync(join(folder,'notice.md'),'# 通知\n\n上午九点集合。\n')
+  writeFileSync(join(folder,'extra.md'),'保留内容\n')
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1280,820)
+  await model.connect(page)
+  const owner=dialog(page)
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+
+  // Switch to Plan mode.
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apRow[data-mode="plan"]').click()
+  await access(page).waitFor({state:'hidden'})
+  await desk.locator('#mode').filter({hasText:'计划模式'}).waitFor()
+
+  model.tools.steps=[[
+    'propose_plan',
+    {
+      goal:'动手更新 notice.md 时间',
+      criteria:['notice.md 中九点改为十点','反例：标题保持不变'],
+      outOfScope:['不改动 extra.md'],
+      plannedFiles:['notice.md'],
+      verifyCommands:['grep -c 十点 notice.md','echo UNRUN_CHECK']
+    }
+  ]]
+  await say(page,'动手规划一下怎么改通知',false)
+
+  // Signed page shows read-only preview and waiting prompt, never directly confirming.
+  await desk.locator('.projectPlanPreview').waitFor()
+  assert.match(await desk.locator('.projectPlanPreview').innerText(),/只读预览/)
+  await desk.locator('#wait #confirm').filter({hasText:'打开受信确认…'}).click()
+
+  // Host trusted confirmation sheet shows all 5 fields and honesty notice.
+  await owner.getByRole('heading',{name:'核对计划契约'}).waitFor()
+  const sheetText=await owner.innerText()
+  assert.match(sheetText,/动手更新 notice\.md 时间/)
+  assert.match(sheetText,/notice\.md 中九点改为十点/)
+  assert.match(sheetText,/不改动 extra\.md/)
+  assert.match(sheetText,/接受计划只确定目标与范围，后续写文件或运行命令仍按所选访问模式处理/)
+
+  // Closing the sheet leaves the plan pending and mode unchanged.
+  await page.keyboard.press('Escape')
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#mode').filter({hasText:'计划模式'}).waitFor()
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),1)
+
+  // Prepare execution turn steps (including an out-of-plan file edit that MUST NOT be blocked).
+  model.tools.steps=[
+    ['read_file',{path:'notice.md'}],
+    ['read_file',{path:'extra.md'}],
+    ['edit_file',{path:'notice.md',old:'九点',new:'十点'}],
+    ['edit_file',{path:'extra.md',old:'保留内容',new:'已改计划外'}]
+  ]
+  await desk.locator('#wait #confirm').click()
+  await owner.getByRole('heading',{name:'核对计划契约'}).waitFor()
+  await button(owner,'接受计划并执行（允许编辑）').click()
+  await owner.waitFor({state:'hidden'})
+
+  // Mode switched atomically to acceptEdits and execution turn ran automatically.
+  await desk.locator('#mode').filter({hasText:'允许编辑'}).waitFor()
+  const card=desk.locator('#record .turnCheck').last()
+  await card.waitFor()
+  const barText=await card.locator('.turnCheckBar').innerText()
+  assert.match(barText,/计划外 1/)
+  assert.match(barText,/计划验证未跑 2/)
+
+  await card.locator('.turnCheckBar').click()
+  await card.locator('.tcTag.tcOutOfPlan').filter({hasText:'计划外'}).waitFor()
+  assert.match(await card.locator('.tcMissingPlan').innerText(),/计划内尚未运行/)
+  assert.match(await card.locator('.tcMissingPlan').innerText(),/echo UNRUN_CHECK/)
+
+  // #todos bar allows inspecting frozen criteria and outOfScope.
+  await desk.locator('#todos summary').click()
+  assert.match(await desk.locator('#todoItems').innerText(),/验收判据/)
+  assert.match(await desk.locator('#todoItems').innerText(),/不改动 extra\.md/)
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),2)
+  assert.deepEqual([errors,outside],[[],[]])
+})

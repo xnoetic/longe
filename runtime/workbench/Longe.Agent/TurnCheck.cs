@@ -6,7 +6,7 @@ namespace Longe.Agent;
 // T-94..T-97, #151. Deterministic runtime-only turn check summary projected strictly from the
 // authoritative conversation journal. Never reads assistant answer prose, never grants permissions,
 // and never runs for LiuPei sessions or pure-chat turns without project tool calls.
-internal sealed record TurnCheckFile(string Path,bool Created,int Added,int Removed,long Seq,string LastCall);
+internal sealed record TurnCheckFile(string Path,bool Created,int Added,int Removed,long Seq,string LastCall,bool OutOfPlan=false);
 internal sealed record TurnCheckCommand(string Command,int? ExitCode,bool TimedOut,bool Interrupted,bool Failed,
     string Duration,bool AfterLastWrite,long Seq,string StepKey);
 internal sealed record TurnCheckFailure(long Seq,string StepKey,string Tool,string Text,string Detail);
@@ -32,7 +32,10 @@ internal sealed record TurnCheckSummary(
     TurnCheckFailure[] FailedTools,
     TurnCheckDenied[] DeniedActions,
     int IncompleteTodoCount,
-    string[] IncompleteTodos);
+    string[] IncompleteTodos,
+    long? PlanSeq=null,
+    int OutOfPlanCount=0,
+    string[]? MissingVerifyCommands=null);
 
 internal static partial class TurnCheck
 {
@@ -58,12 +61,13 @@ internal static partial class TurnCheck
         public string? StepKey { get; set; }
     }
 
-    private sealed class TurnAccumulator(string task,int turnNumber,long acceptedSeq,bool isLiupei)
+    private sealed class TurnAccumulator(string task,int turnNumber,long acceptedSeq,bool isLiupei,ProjectPlanRecord? plan=null)
     {
         public string Task { get; } = task;
         public int TurnNumber { get; } = turnNumber;
         public long AcceptedSeq { get; } = acceptedSeq;
         public bool IsLiupei { get; } = isLiupei;
+        public ProjectPlanRecord? Plan { get; } = plan;
         public long? BoundarySeq { get; set; }
         public JobState? EndPhase { get; set; }
         public List<ToolRecord> Tools { get; } = [];
@@ -92,14 +96,19 @@ internal static partial class TurnCheck
     {
         var turns=new List<TurnAccumulator>();
         var byTask=new Dictionary<string,TurnAccumulator>(StringComparer.Ordinal);
+        ProjectPlanRecord? currentPlan=null;
 
         foreach (var entry in conversation.Events)
         {
             var item=entry.Item;
+            if (item.Kind=="projectPlanAccepted" && item.ProjectPlan is { } acceptedPlan)
+                currentPlan=acceptedPlan;
             if (item.Kind=="accepted" && !string.IsNullOrEmpty(item.Task))
             {
+                var turnPlan=item.ProjectPlan ?? currentPlan;
+                if (item.ProjectPlan!=null) currentPlan=item.ProjectPlan;
                 var acc=new TurnAccumulator(item.Task,turns.Count+1,entry.Seq,
-                    string.Equals(item.Executor,"liupei",StringComparison.Ordinal));
+                    string.Equals(item.Executor,"liupei",StringComparison.Ordinal),turnPlan);
                 turns.Add(acc);
                 byTask[item.Task]=acc;
                 continue;
@@ -244,7 +253,20 @@ internal static partial class TurnCheck
                 afterLastWrite,tool.Seq,tool.StepKey));
         }
 
-        var files=fileOrder.Select(f=>new TurnCheckFile(f.Path,f.Created,f.Added,f.Removed,f.Seq,f.LastCall)).ToArray();
+        var plannedSet=turn.Plan is { PlannedFiles.Length: >0 }
+            ? new HashSet<string>(turn.Plan.PlannedFiles.Select(ProjectPlan.NormalizeRelPath),StringComparer.Ordinal)
+            : null;
+        var files=fileOrder.Select(f=>
+        {
+            var outOfPlan=plannedSet!=null && !plannedSet.Contains(ProjectPlan.NormalizeRelPath(f.Path));
+            return new TurnCheckFile(f.Path,f.Created,f.Added,f.Removed,f.Seq,f.LastCall,outOfPlan);
+        }).ToArray();
+        var outOfPlanCount=files.Count(f=>f.OutOfPlan);
+        var missingVerifyCommands=turn.Plan is { VerifyCommands.Length: >0 }
+            ? turn.Plan.VerifyCommands
+                .Where(planned=>!commands.Any(ran=>ProjectPlan.MatchesCommand(ran.Command,planned)))
+                .ToArray()
+            : Array.Empty<string>();
         var totalAdded=files.Sum(f=>f.Added);
         var totalRemoved=files.Sum(f=>f.Removed);
         var hasWrites=files.Length>0;
@@ -332,7 +354,10 @@ internal static partial class TurnCheck
             [..failedTools],
             deniedActions,
             incompleteTodos.Length,
-            incompleteTodos);
+            incompleteTodos,
+            turn.Plan?.PlanSeq,
+            outOfPlanCount,
+            missingVerifyCommands.Length>0 ? missingVerifyCommands : null);
     }
 
     private static bool IsDenialOutcome(ToolRecord tool)=>
