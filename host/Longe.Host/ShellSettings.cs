@@ -53,6 +53,8 @@ internal sealed class ShellSettings(string home)
         {
             var current=Read();
             if (input.Revision!=current.Revision) throw new HostError("STALE");
+            // The cleanup record belongs to the Host, not to the tab that sends the whole set back.
+            input=input with {LastCleanupAt=current.LastCleanupAt,LastCleanupBytes=current.LastCleanupBytes};
             if (!Valid(input)) throw new HostError("BAD_INPUT");
             if (Same(input,current)) return current;
             var next=input with {Revision=current.Revision+1};
@@ -87,12 +89,14 @@ internal sealed class ShellSettings(string home)
         }
     }
 
+    // Not a user choice, so the revision stays: an open settings tab must not lose its next save
+    // because the automatic cleanup ran in the background. A patch never carries these fields.
     internal void RecordCleanup(DateTimeOffset at,long freedBytes)
     {
         lock (gate)
         {
             var current=Read();
-            var next=current with {Revision=current.Revision+1,LastCleanupAt=at,LastCleanupBytes=freedBytes};
+            var next=current with {Revision=Math.Max(1,current.Revision),LastCleanupAt=at,LastCleanupBytes=freedBytes};
             DevelopmentProfile.Store(home,Name,next);
         }
     }

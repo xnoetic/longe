@@ -114,6 +114,8 @@ internal sealed class StorageCleaner : IAsyncDisposable
     private readonly TimeSpan tempGrace;
     private readonly TimeSpan draftGrace;
     private readonly Lock gate=new();
+    // One cleanup at a time: the timer's automatic run and a manual run never delete side by side.
+    private readonly Lock runGate=new();
     private readonly Dictionary<string,StagedScan> scans=new(StringComparer.Ordinal);
     private readonly ITimer? autoTimer;
     private StorageLastCleanup? memoryLastCleanup;
@@ -151,6 +153,8 @@ internal sealed class StorageCleaner : IAsyncDisposable
         internal required HashSet<string> AllReferencedAttachmentIds { get; init; }
         internal required HashSet<string> ActiveArtifactIds { get; init; }
         internal required Dictionary<string,StorageLiveSession> Sessions { get; init; }
+        // A session that cannot be read hides its attachment references, so no attachment is provably unreferenced.
+        internal required bool AnyDamaged { get; init; }
     }
 
     internal StorageCleaner(
@@ -225,15 +229,6 @@ internal sealed class StorageCleaner : IAsyncDisposable
         health.Require(StorageWork.Cleanup);
         if (string.IsNullOrWhiteSpace(input.ScanId)) throw new HostError("BAD_INPUT");
 
-        StagedScan staged;
-        lock (gate)
-        {
-            if (!scans.TryGetValue(input.ScanId,out staged!) ||
-                staged.Generation!=health.Snapshot.OperationGeneration ||
-                input.Generation!=staged.Generation)
-                throw new HostError("STALE");
-        }
-
         var wantedArchived=(input.ArchivedAttachmentIds ?? []).Where(id=>!string.IsNullOrWhiteSpace(id))
             .Distinct(StringComparer.Ordinal).ToArray();
         if (wantedArchived.Length>0)
@@ -243,8 +238,20 @@ internal sealed class StorageCleaner : IAsyncDisposable
             if (!input.ConfirmDestructive) throw new HostError("BAD_INPUT");
         }
 
-        return ExecuteCore(staged,input.IncludeSafeResiduals,input.IncludeArtifacts,input.IncludePractice,
-            wantedArchived,"manual");
+        lock (runGate)
+        {
+            StagedScan staged;
+            lock (gate)
+            {
+                // A scan is spent by the first clean that uses it, so a double submit gets STALE.
+                if (!scans.Remove(input.ScanId,out staged!) ||
+                    staged.Generation!=health.Snapshot.OperationGeneration ||
+                    input.Generation!=staged.Generation)
+                    throw new HostError("STALE");
+            }
+            return ExecuteCore(staged,input.IncludeSafeResiduals,input.IncludeArtifacts,input.IncludePractice,
+                wantedArchived,"manual");
+        }
     }
 
     // D-86 (Candidate B): default-off automatic cleanup of Layer 1 residuals + Layer 2a expired (>30d)
@@ -252,18 +259,31 @@ internal sealed class StorageCleaner : IAsyncDisposable
     internal StorageCleanResult? TryRunAutoCleanup()
     {
         if (disposed) return null;
-        var prefs=SafeReadPrefs();
-        if (prefs is not {AutoCleanupArtifacts:true}) return null;
-        if (!health.Admits(StorageWork.Automatic)) return null;
-        StagedScan staged;
-        lock (gate)
+        try
         {
-            var built=BuildScan(new StorageScanInput("expired",DefaultAutoRetentionDays,AutoPreview:true),cache:false);
-            if (built.Result.SafeResiduals.Count==0 && built.Result.Artifacts.Count==0) return null;
-            staged=built.Staged;
+            var prefs=SafeReadPrefs();
+            if (prefs is not {AutoCleanupArtifacts:true}) return null;
+            if (!health.Admits(StorageWork.Automatic)) return null;
+            lock (runGate)
+            {
+                if (disposed) return null;
+                StagedScan staged;
+                lock (gate)
+                {
+                    var built=BuildScan(new StorageScanInput("expired",DefaultAutoRetentionDays,AutoPreview:true),cache:false);
+                    if (built.Result.SafeResiduals.Count==0 && built.Result.Artifacts.Count==0) return null;
+                    staged=built.Staged;
+                }
+                return ExecuteCore(staged,includeSafeResiduals:true,includeArtifacts:true,includePractice:false,
+                    wantedArchived:[],mode:"auto");
+            }
         }
-        return ExecuteCore(staged,includeSafeResiduals:true,includeArtifacts:true,includePractice:false,
-            wantedArchived:[],mode:"auto");
+        // A timer callback that throws takes the whole Host down. The next tick tries again.
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or DeskError or
+            HostError or JsonException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     // Read-only audit: reports counts only, NEVER deletes or modifies any file.
@@ -332,7 +352,7 @@ internal sealed class StorageCleaner : IAsyncDisposable
                 {
                     if (item.Kind=="draft_attachment")
                     {
-                        if (item.AttachmentId!=null &&
+                        if (live.AnyDamaged || item.AttachmentId!=null &&
                             (live.AllReferencedAttachmentIds.Contains(item.AttachmentId) ||
                              live.LiveUploadAttachmentIds.Contains(item.AttachmentId)))
                         { skipped++; continue; }
@@ -414,7 +434,8 @@ internal sealed class StorageCleaner : IAsyncDisposable
             {
                 try
                 {
-                    if (live.ActiveSessionIds.Contains(cand.SessionId)) { skipped++; continue; }
+                    // A practice folder is the granted project of its session; only a deleted session's is spare.
+                    if (live.Sessions.ContainsKey(cand.SessionId) || live.AnyDamaged) { skipped++; continue; }
                     if (LocalPathProbe.InspectKind(cand.DirectoryPath)!=LocalPathEntryKind.Directory ||
                         new DirectoryInfo(cand.DirectoryPath).LinkTarget!=null) { skipped++; continue; }
                     var sz=DirectorySize(cand.DirectoryPath);
@@ -460,8 +481,8 @@ internal sealed class StorageCleaner : IAsyncDisposable
             catch { }
         }
         // Refresh free-space probe numbers; per Formal.Storage.cleanup_probe_still_paused, this NEVER clears pause latch!
-        health.Probe();
-        lock (gate) scans.Remove(staged.ScanId);
+        try { health.Probe(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
 
         var msg=removed==0 && skipped==0 && failed==0
             ? "没有需要清理的项目。"
@@ -531,7 +552,7 @@ internal sealed class StorageCleaner : IAsyncDisposable
                 }
                 if (!refs.AllReferencedAttachmentIds.Contains(id))
                 {
-                    if (IsRegularNotOlderBypass(bin,now-draftGrace))
+                    if (!refs.AnyDamaged && IsRegularNotOlderBypass(bin,now-draftGrace))
                         safeList.Add(new("draft_attachment",bin,FileSize(bin),AttachmentId:id));
                     else
                         protectedCount++;
@@ -621,7 +642,9 @@ internal sealed class StorageCleaner : IAsyncDisposable
             foreach (var dir in SafeEnumerateDirectories(pracDir))
             {
                 var sid=Path.GetFileName(dir);
-                if (refs.ActiveSessionIds.Contains(sid)) { protectedCount++; continue; }
+                // The folder is the session's granted practice project, edits included. Only a folder whose
+                // session no longer exists is spare; an archived session can still be restored.
+                if (refs.Sessions.ContainsKey(sid) || refs.AnyDamaged) { protectedCount++; continue; }
                 practiceCandidates.Add(new(sid,dir,DirectorySize(dir)));
             }
         }
@@ -726,7 +749,8 @@ internal sealed class StorageCleaner : IAsyncDisposable
             UnarchivedAttachmentIds=unarchived,
             AllReferencedAttachmentIds=allAtt,
             ActiveArtifactIds=activeArtifacts,
-            Sessions=byId
+            Sessions=byId,
+            AnyDamaged=live.Sessions.Any(s=>s.Damaged)
         };
     }
 

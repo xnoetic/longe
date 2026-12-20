@@ -371,6 +371,71 @@ public sealed class StorageCleanupTests : IAsyncDisposable
         Assert.True(File.Exists(Path.Combine(store, sessId + ".events"))); // Layer 4 red line untouched!
     }
 
+    [Fact]
+    public async Task DamagedSessionAndLiveSessionPracticeAreNeverTreatedAsSpare()
+    {
+        var store = Path.Combine(home, "workbench-sessions-v1");
+        var attDir = Directory.CreateDirectory(Path.Combine(store, "attachments")).FullName;
+        await using var health = new StorageHealth(home, new FakeVolume());
+        var settings = new ShellSettings(home);
+        var sessId = Guid.NewGuid().ToString("N");
+        var binding = new DeskBinding("signed@owner", store, 1, "pkg",
+            ["sessions@1", "agent@1"], "doc-v1", (r, _) => { r(); return Task.CompletedTask; });
+        await using (var desk = new AgentDesk(binding, [new PracticeModel()]))
+            Call(desk, "create", new { session = sessId });
+
+        // The practice folder of a session that still exists is its granted project, edits included.
+        var livePractice = Directory.CreateDirectory(Path.Combine(store, "practice", sessId)).FullName;
+        File.WriteAllText(Path.Combine(livePractice, "docs.md"), "用户改过的练习");
+        var orphanPractice = Directory.CreateDirectory(Path.Combine(store, "practice", Guid.NewGuid().ToString("N"))).FullName;
+        File.WriteAllText(Path.Combine(orphanPractice, "docs.md"), "没人用的练习");
+        var oldAtt = Path.Combine(attDir, Guid.NewGuid().ToString("N") + ".bin");
+        File.WriteAllBytes(oldAtt, new byte[300]);
+        File.SetLastWriteTimeUtc(oldAtt, DateTime.UtcNow.AddDays(-4));
+
+        await using var cleaner = new StorageCleaner(home, health, settings,
+            () => store, () => null, () => ["signed@owner"], enableAutoTimer: false);
+
+        // A session whose journal cannot be read may refer to any attachment and any practice folder.
+        var damaged = Path.Combine(store, Guid.NewGuid().ToString("N") + ".events");
+        File.WriteAllText(damaged, "not a journal\n");
+        var blocked = cleaner.Scan();
+        Assert.Equal(0, blocked.SafeResiduals.Count);
+        Assert.Equal(0, blocked.Practice.Count);
+        File.Delete(damaged);
+
+        var scan = cleaner.Scan();
+        Assert.Equal(1, scan.SafeResiduals.Count);
+        Assert.Equal(1, scan.Practice.Count);
+
+        // The journal turns unreadable between the scan and the clean: the re-check still protects.
+        File.WriteAllText(damaged, "not a journal\n");
+        var raced = cleaner.Execute(new StorageCleanInput(scan.ScanId, scan.Generation,
+            IncludeSafeResiduals: true, IncludePractice: true));
+        Assert.Equal(0, raced.RemovedCount);
+        Assert.Equal(2, raced.SkippedCount);
+        Assert.True(File.Exists(oldAtt));
+        Assert.True(Directory.Exists(orphanPractice));
+        // A scan is spent by its first clean.
+        Assert.Equal("STALE", Assert.Throws<HostError>(() => cleaner.Execute(new StorageCleanInput(
+            scan.ScanId, scan.Generation, IncludeSafeResiduals: true))).Code);
+        File.Delete(damaged);
+
+        // The cleanup record does not move the preferences revision an open settings tab holds.
+        var prefs = settings.Apply(new ShellPreferencesPatch(0, ShowSolarTermName: false));
+        var again = cleaner.Scan();
+        var done = cleaner.Execute(new StorageCleanInput(again.ScanId, again.Generation,
+            IncludeSafeResiduals: true, IncludePractice: true));
+        Assert.Equal(2, done.RemovedCount);
+        Assert.False(File.Exists(oldAtt));
+        Assert.False(Directory.Exists(orphanPractice));
+        Assert.True(Directory.Exists(livePractice));
+        var after = settings.Read();
+        Assert.Equal(prefs.Revision, after.Revision);
+        Assert.NotNull(after.LastCleanupAt);
+        Assert.True(settings.Apply(new ShellPreferencesPatch(prefs.Revision, ShowSolarTermName: true)).ShowSolarTermName);
+    }
+
     public ValueTask DisposeAsync()
     {
         try { if (Directory.Exists(home)) Directory.Delete(home, true); } catch { }

@@ -1610,7 +1610,7 @@ export function createSettingsPage(ctx) {
           `${sc.artifacts.count} 项 · ${detailedSize(sc.artifacts.bytes)}`,
           v => { storageCleanSel.artifacts = v }),
         makeCheck(storageCleanSel.practice, sc.practice.count === 0,
-          '已结束的离线练习副本（下次练习自动重建）',
+          '已删除会话遗留的离线练习副本',
           `${sc.practice.count} 项 · ${detailedSize(sc.practice.bytes)}`,
           v => { storageCleanSel.practice = v })
       )

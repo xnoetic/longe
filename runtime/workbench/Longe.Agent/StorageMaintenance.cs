@@ -15,7 +15,8 @@ public sealed record StorageLiveSession(
     string[] SentAttachmentIds,
     StorageAttachmentEntry[] SentAttachments,
     string[] LiveArtifactIds,
-    string[] AllArtifactIds);
+    string[] AllArtifactIds,
+    bool Damaged=false);
 
 public sealed record StorageAttachmentEntry(string Id,string Name,long Size);
 
@@ -43,8 +44,9 @@ public sealed partial class AgentDesk
                 }
                 catch (Exception ex) when (ex is DeskError or IOException or UnauthorizedAccessException)
                 {
-                    // Treat an unreadable session conservatively as busy/protected so cleanup never deletes its files.
-                    list.Add(new StorageLiveSession(id,"（已受损会话）",false,true,true,false,[],[],[],[],[]));
+                    // An unreadable session is busy and damaged: its artifacts stay, and since its attachment
+                    // references cannot be read, no attachment anywhere counts as unreferenced (see StorageCleaner).
+                    list.Add(new StorageLiveSession(id,"（已受损会话）",false,true,true,false,[],[],[],[],[],Damaged:true));
                 }
             }
             return new StorageLiveState(log.DirectoryPath,activeIds,uploadIds,[..list]);
@@ -55,20 +57,9 @@ public sealed partial class AgentDesk
     {
         lock (sync)
         {
+            // The in-memory output cache is bounded and ReadOutput checks IsCleaned before serving it,
+            // so there is no need to re-read every journal here under the desk lock.
             artifacts.MarkCleaned(artifactId);
-            foreach (var sid in log.List())
-            {
-                try
-                {
-                    var s=log.Read(sid);
-                    foreach (var entry in s.Events)
-                    {
-                        if (entry.Item.Step!=null && entry.Item.Artifacts?.Any(a=>a.ArtifactId==artifactId)==true)
-                            outputs.Remove((sid,entry.Item.Step));
-                    }
-                }
-                catch { }
-            }
         }
     }
 
@@ -158,7 +149,7 @@ public sealed partial class AgentDesk
             }
             catch
             {
-                list.Add(new StorageLiveSession(id,"（已受损会话）",false,true,true,false,[],[],[],[],[]));
+                list.Add(new StorageLiveSession(id,"（已受损会话）",false,true,true,false,[],[],[],[],[],Damaged:true));
             }
         }
         return new StorageLiveState(storeDirectory,[],[],[..list]);

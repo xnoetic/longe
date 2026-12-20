@@ -5182,7 +5182,7 @@ test('#160 storage cleanup UI, paused escape hatch, auto-cleanup preview and aud
   const cleanupSec=sp.locator('[data-setting-id="storage-cleanup"]')
   await cleanupSec.locator('#settingsStorageClean:enabled').waitFor()
   assert.match(await cleanupSec.innerText(),/安全残留与孤儿文件/)
-  assert.match(await cleanupSec.innerText(),/已结束的离线练习副本/)
+  assert.match(await cleanupSec.innerText(),/已删除会话遗留的离线练习副本/)
   // Layer 3 archived attachments disabled during STORAGE_PAUSED.
   await cleanupSec.locator('.spCleanupArchived summary').click()
   assert.match(await cleanupSec.innerText(),/暂停保护期间请先清理上方产物与残留并点击「重新检查」/)
