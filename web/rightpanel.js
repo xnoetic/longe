@@ -5,6 +5,7 @@
 // iframe can request 'files', 'info', or 'results' panels, never 'terminal'.
 import { commandMenu, closePopup } from './controls.js'
 
+let rpInstrOpen = true
 const WIDTH_KEY = 'longe:right-panel-width'
 const OPEN_KEY = 'longe:right-panel-open'
 const natural = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
@@ -763,6 +764,47 @@ export function createRightPanel({
       else cfg.push(pairRow(k, v))
     }
     sec('配置', cfg, true)
+    if (data.instructions) {
+      const ins = data.instructions
+      const fmtSize = b => !b ? '0 B' : b < 1024 ? b + ' B' : (b / 1024).toFixed(1) + ' KiB'
+      const ratio = !ins.loadedCount ? '未发现'
+        : !ins.capacityKnown ? `已载入 ${ins.loadedCount} 份 · ${fmtSize(ins.includedBytes)}（窗口容量未知）`
+        : ins.isExternal ? `已载入 ${ins.loadedCount} 份 · ${fmtSize(ins.includedBytes)}（约 ${ins.ratioPercent}% 估算）`
+        : `已载入 ${ins.loadedCount} 份 · ${fmtSize(ins.includedBytes)}（${ins.ratioPercent}%）`
+      const fold = node('details', null, 'rpInstrFold')
+      // Keep the owner's choice across redraws: the run data changes often while a task runs.
+      fold.open = rpInstrOpen
+      fold.ontoggle = () => { rpInstrOpen = fold.open }
+      const sum = node('summary', null, 'rpInstrSummary')
+      const flags = [ins.truncated && '已截断', ins.skippedLinkCount > 0 && `跳过链接 ${ins.skippedLinkCount}`, ins.highShare && '占比偏高'].filter(Boolean)
+      sum.append(node('span', '指令与规范'), node('small', flags.length ? `${ratio} · ${flags.join(' · ')}` : ratio))
+      fold.append(sum)
+      const body = node('div', null, 'rpGroup')
+      const renderGroup = (title, items, emptyText) => {
+        body.append(pairRow(title, items.length ? `${items.length} 项` : emptyText))
+        for (const item of items) {
+          const stateParts = [
+            item.skippedLink ? '因链接跳过'
+              : item.truncated ? `已截断，仅前 ${item.includedBytes} 字节`
+              : '已钉固'
+          ]
+          if (item.diskChanged) stateParts.push('磁盘已更新（下一轮生效）')
+          const val = (item.skippedLink ? '' : fmtSize(item.includedBytes) + ' · ') + stateParts.join(' · ')
+          body.append(pairRow(item.relativePath, val))
+        }
+      }
+      const projEntries = (ins.entries || []).filter(e => e.scope === 'project')
+      const userEntries = (ins.entries || []).filter(e => e.scope === 'user')
+      renderGroup('项目级', projEntries, '未发现')
+      renderGroup('用户级', userEntries, ins.userDirConfigured ? '未发现' : '未配置')
+      fold.append(body)
+      if (!ins.userDirConfigured) {
+        fold.append(button('在设置中配置用户级指令目录', () => panelAction({ kind: 'openGeneralSettings', focusSetting: 'user-instructions-dir' }), 'rpTextLink'))
+      }
+      const wrap = node('section', null, 'rpSection')
+      wrap.append(fold)
+      scroll.append(wrap)
+    }
     const run = (data.run || []).map(([k, v]) => pairRow(k, v))
     const runExtra = []
     if (data.availableHistory) {
@@ -773,6 +815,16 @@ export function createRightPanel({
     if (data.hasTurns) run.push(actionRow('查看轨迹', () => panelAction({ kind: 'trace' })))
     sec('运行情况', run, true)
     if (runExtra.length) scroll.lastElementChild.append(...runExtra)
+    if (data.turnChecks?.length) {
+      sec('回合核对', data.turnChecks.slice(-6).reverse().map(c => {
+        const parts = ['第 ' + c.turnNumber + ' 轮', c.changeLabel]
+        if (c.statusLabel) parts.push(c.statusLabel)
+        if (c.failedCount) parts.push('失败 ' + c.failedCount)
+        if (c.deniedCount) parts.push('已拒 ' + c.deniedCount)
+        if (c.incompleteTodoCount) parts.push('待办未完 ' + c.incompleteTodoCount)
+        return button(parts.join(' · '), () => panelAction({ kind: 'goMessage', seq: c.seq }), 'rpTextLink')
+      }))
+    }
     if (data.failed?.length) {
       sec('最近的异常', data.failed.map(row =>
         button(row.preview, () => panelAction({ kind: 'locateTrace', key: row.key, seq: row.seq }), 'rpTextLink')))
@@ -806,6 +858,24 @@ export function createRightPanel({
         box.append(acts)
         sec.append(box)
       }
+    }
+    const changedTurns = (data?.turnChecks || []).filter(c => c.files?.length)
+    if (changedTurns.length) {
+      const fsec = node('section', null, 'rpSection')
+      fsec.append(node('h3', '项目文件改动'))
+      for (const c of changedTurns.slice(-6).reverse()) {
+        const box = node('div', null, 'rpReceipt')
+        box.append(pairRow('第 ' + c.turnNumber + ' 轮', c.statusLabel || c.changeLabel))
+        for (const f of c.files) {
+          box.append(pairRow((f.created ? '新建 ' : '') + f.path, '+' + f.added + ' −' + f.removed))
+        }
+        if (c.hasCommandWarning) box.append(node('p', '含命令执行，工作区其余变动以实际为准。', 'rpNote'))
+        const acts = node('div', null, 'rpReceiptActions')
+        acts.append(button('定位到该轮', () => panelAction({ kind: 'goMessage', seq: c.seq }), 'rpTextLink'))
+        box.append(acts)
+        fsec.append(box)
+      }
+      scroll.append(fsec)
     }
     scroll.append(sec)
     resultsPane.replaceChildren(scroll)

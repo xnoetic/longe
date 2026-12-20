@@ -15,7 +15,8 @@ try
     await using var health = new StorageHealth(home);
     await using var runtime = new HostRuntime();
     await runtime.StartAsync();
-    await using var center = new ApplicationCenter(home,runtime,new BuiltinServices(home,health),health);
+    var settings=new ShellSettings(home);
+    await using var center = new ApplicationCenter(home,runtime,new BuiltinServices(home,health,() => settings.Read().UserInstructionsDir),health);
     await center.StartAsync();
     await using var terminals = new TerminalHub([Environment.ProcessPath!,
         ..Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet" ? new[]{typeof(LocalServer).Assembly.Location} : []]);
@@ -33,12 +34,16 @@ try
         if (!(await health.RecheckAsync()).AdmissionPaused) await center.ResumeAsync();
         return Results.Json(health.Snapshot);
     });
-    var settings=new ShellSettings(home);
     app.MapGet("/api/preferences", () => Results.Json(settings.Read()));
     app.MapPost("/api/preferences", (ShellPreferencesPatch input,HttpRequest request) =>
     {
         if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
         return Results.Json(health.Save(()=>settings.Apply(input)));
+    });
+    app.MapPost("/api/preferences/instructions-folder", async (HttpRequest request,CancellationToken token) =>
+    {
+        if (request.Headers["X-Longe-Client"]!="ui") throw new HostError("DENIED",403);
+        return Results.Json(new { folder=await ProjectPicker.RunAsync(ProjectPicker.InstructionsPrompt,token) });
     });
     var rail=new RailSettings(home);
     app.MapGet("/api/rail", () => Results.Json(rail.Read()));

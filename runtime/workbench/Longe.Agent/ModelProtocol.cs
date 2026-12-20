@@ -59,6 +59,7 @@ internal static class Contracts
         ..executor=="longe" && method!=null && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Graph} : Array.Empty<string>(),
         ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
         ..executor=="longe" && dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
+        ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
         ..executor=="longe" ? project?.Offered ?? [] : []
     ];
 
@@ -68,7 +69,8 @@ internal static class Contracts
         Wire.Digest(tools.Order(StringComparer.Ordinal).Select(GoModel.Tool).ToArray());
 
     internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null,
-        bool dialogue=false,ProjectTools? project=null,SourceStamp[]? extraGraphSources=null,string executor="longe")
+        bool dialogue=false,ProjectTools? project=null,SourceStamp[]? extraGraphSources=null,string executor="longe",
+        ProjectPlanRecord? activePlan=null)
     {
         var mode=stage switch
         {
@@ -91,7 +93,9 @@ internal static class Contracts
             (executor=="liupei" && graphRefs.Length>0 ? "\n编排表索引 "+Wire.Text(graphRefs) : "")+
             (skill==null ? "" : "\n"+SkillCatalog.Instruction(Use(skill),skill.Body))+
             (executor=="longe" && method!=null ? "\n"+(hasGraph ? Method+(graphRefs.Length==0 ? "" : " 依赖表索引 "+Wire.Text(graphRefs)) : MethodChat) : "")+
-            (activeDialogue ? "\n"+Dialogue.Guide : "")+(activeProject==null ? "" : "\n"+activeProject.Guide);
+            (activeDialogue ? "\n"+Dialogue.Guide : "")+(activeProject==null ? "" : "\n"+activeProject.Guide)+
+            (activeDialogue && activeProject!=null && !activeProject.ProbesOnly && activeProject.Mode==AccessMode.Plan ? "\n"+ProjectPlan.Guide : "")+
+            (activeProject!=null && activePlan!=null ? "\n"+ProjectPlan.ActiveContractPrompt(activePlan) : "");
     }
 
     // R-18, R-19, D-40. The model may only relay the kernel's result in plain words. It cannot add or
@@ -221,6 +225,12 @@ internal static class Contracts
                 // The task stops here until the user answers, so nothing may run beside it.
                 if (reply.Calls.Length!=1) throw new ModelError("DENIED",true);
                 Dialogue.Questions(call);
+            }
+            else if (call.Name==ProjectPlan.Tool)
+            {
+                // T-98, R-22, R-27 (#156). Read-only exclusive-step plan contract proposal in Plan mode only.
+                if (reply.Calls.Length!=1 || turn.Executor!="longe") throw new ModelError("DENIED",true);
+                ProjectPlan.Parse(call);
             }
             else if (ProjectTools.Known(call.Name)) ProjectTools.Verify(call);
             else throw new ModelError("DENIED",true);

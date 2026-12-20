@@ -19,6 +19,9 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
 {
     internal IStorageGate Space=>Storage ?? OpenStorage.Instance;
     public IStorageGate? Storage { get; init; }
+    // D-83, #153. Explicitly owner-authorized user-level instruction directory from Host trusted settings.
+    // Null/empty means unconfigured; AgentDesk never reads env vars or scans ~/.claude / ~/.agents.
+    public Func<string?>? UserInstructionsDir { get; init; }
 }
 // R-8, D-41, D-59. Only the Host names this place, and only for the workbench bundled with it. Earlier lists
 // the partitions the same bundled workbench used under older development signatures.
@@ -93,7 +96,7 @@ internal sealed record Usage(int Input, int Output, int Reasoning=0, decimal? Al
 // In particular no tool payload, document body, credential or model-private field.
 internal sealed record RequestInfo(Stage Stage, string Label, string Destination, bool External,
     string Instruction, string[] Tools, int Capacity, int Reserve, int MaxInput,
-    int EstimatedInput, int MessageCount, string? TargetId=null);
+    int EstimatedInput, int MessageCount, string? TargetId=null, string[]? Instructions=null);
 internal sealed record RequestTime(long ElapsedMs, long? FirstTextMs=null);
 internal sealed record Branch(string Parent,long Through,long RedactedThrough,string Title);
 internal sealed record ProjectRelation(string Parent,string Child,int Distance);
@@ -109,7 +112,10 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     TurnCheckpointRecord? Checkpoint=null, string? Effort=null,
     string? Executor=null, LiupeiOptions? MethodOptions=null,
     // R-34, R-41..R-43. 六辔 Agent's case ledger: names, claims, locations and digests, never evidence text.
-    LiupeiCaseRecord? Liupei=null);
+    LiupeiCaseRecord? Liupei=null,
+    // T-98, R-22, R-27 (#156). Longe Agent project plan contract draft & accepted record.
+    ProjectPlanDraft? ProjectPlanDraft=null,
+    ProjectPlanRecord? ProjectPlan=null);
 internal sealed record Entry(long Seq, DateTimeOffset Time, Note Item);
 
 // Memory is only a projection. Monotonic sequence, workspace binding and hash chain belong to disk.
@@ -151,6 +157,8 @@ internal sealed class Conversation(string id)
     internal string? Task { get; private set; }
     internal JobState? Phase { get; private set; }
     internal DocumentFact? Document { get; private set; }
+    // T-98 (#156). Active frozen project plan contract (reference + Turn Check comparison baseline).
+    internal ProjectPlanRecord? ActiveProjectPlan { get; private set; }
     internal bool Busy => Phase is JobState.Accepted or JobState.Running or JobState.Waiting or JobState.Stopping;
     internal bool Torn { get; set; }
     internal bool Broken { get; set; }
@@ -323,6 +331,7 @@ internal sealed class Conversation(string id)
             }
         }
         if (note.Document!=null && note.Task==Task) Document=note.Document;
+        if (note.Kind=="projectPlanAccepted" && note.ProjectPlan is { } acceptedPlan) ActiveProjectPlan=acceptedPlan;
         ProjectResource(frame, note);
         ProjectGrant(frame, note);
         if (note.Kind=="turnCheckpoint" && note.Checkpoint is { } cp) Checkpoints.Add(cp);
@@ -453,16 +462,23 @@ internal sealed class Conversation(string id)
     {
         if (note.Provenance is not { } prov) return;
         var isDoc=prov.OperationId!=null;
-        if (note.Kind is "approvedPlan" or "confirmed" or "covenantAccepted")
+        if (note.Kind is "approvedPlan" or "confirmed" or "covenantAccepted" or "projectPlanAccepted")
         {
+            var kind=isDoc ? "document" : note.Kind switch
+            {
+                "covenantAccepted"=>"covenant",
+                "projectPlanAccepted"=>ProjectPlan.DecisionKind,
+                _=>"plan"
+            };
             Grants[prov.GrantId]=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
-                isDoc ? "document" : note.Kind=="covenantAccepted" ? "covenant" : "plan",GrantState.Consumed,true,
+                kind,GrantState.Consumed,true,
                 frame.Seq,prov.OperationId,prov with { DecisionSeq=frame.Seq, Consumed=true });
         }
         else if (note.Kind=="declined")
         {
+            var kind=isDoc ? "document" : prov.ToolId==ProjectPlan.Tool ? ProjectPlan.DecisionKind : "plan";
             Grants[prov.GrantId]=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
-                isDoc ? "document" : "plan",GrantState.Rejected,false,frame.Seq,prov.OperationId,
+                kind,GrantState.Rejected,false,frame.Seq,prov.OperationId,
                 prov with { DecisionSeq=frame.Seq, Consumed=false });
         }
     }

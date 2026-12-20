@@ -5,7 +5,8 @@ namespace Longe.Agent;
 public sealed partial class AgentDesk
 {
     private sealed class Decision(string id,string kind,string text,Proposal? proposal,DateTimeOffset until,
-        AuthorizationProvenance? provenance=null,AskItem[]? questions=null,ProjectAction? action=null)
+        AuthorizationProvenance? provenance=null,AskItem[]? questions=null,ProjectAction? action=null,
+        ProjectPlanDraft? projectPlan=null,string? projectPlanDigest=null)
     {
         // R-41 §1. The covenant card the user decides on, exactly as staged.
         internal LiupeiCovenantView? Card { get; init; }
@@ -17,6 +18,10 @@ public sealed partial class AgentDesk
         internal AuthorizationProvenance? Provenance { get; }=provenance;
         internal AskItem[]? Questions { get; }=questions;
         internal ProjectAction? Action { get; }=action;
+        // T-98 (#156). Structured project plan contract staged for Host trusted confirmation.
+        internal ProjectPlanDraft? ProjectPlan { get; }=projectPlan;
+        internal string? ProjectPlanDigest { get; }=projectPlanDigest;
+        internal long PlanSeq { get; set; }
         internal GrantState State=GrantState.Pending;
         internal TaskCompletionSource<Outcome> Answer { get; }=new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -25,11 +30,15 @@ public sealed partial class AgentDesk
     private enum Course { End, Draft, Revise, Answered, Approved, Denied, Accepted }
     private sealed record Outcome(Course Course,string Text="",AskReply[]? Replies=null);
 
+    private sealed record ToolMessageMeta(string ToolName,string? TargetPath,bool Failed,int Order);
+
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
         SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null,AttachmentStamp[]? files=null,
         string executor="longe",LiupeiOptions? methodOptions=null,
-        IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null)
+        IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null,
+        PinnedInstructionsSnapshot? pinnedInstructions=null,
+        ProjectPlanRecord? activePlan=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -42,6 +51,7 @@ public sealed partial class AgentDesk
         internal readonly string Question=question;
         internal readonly LineFile[]? Files=files is {Length:>0} ? files.Select(f=>new LineFile(f)).ToArray() : null;
         internal readonly IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? GraphInputs=graphInputs;
+        internal readonly PinnedInstructionsSnapshot? PinnedInstructions=pinnedInstructions;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
@@ -49,6 +59,7 @@ public sealed partial class AgentDesk
         internal readonly ProjectTools? Project=project;
         internal readonly string Executor=executor;
         internal readonly LiupeiOptions? MethodOptions=methodOptions;
+        internal readonly ProjectPlanRecord? ActivePlan=activePlan;
         // R-13. Offline skills only explain the manual steps, even with a preselected target.
         // R-18. Per-request 六辔 under Longe Agent stays strictly read-only.
         // R-31, R-32 (D-38). Independent 六辔 Agent defaults to read-only, and may enter Plan only
@@ -57,8 +68,12 @@ public sealed partial class AgentDesk
             ? (write ? Stage.Plan : Stage.Answer)
             : (write && method==null && (skill==null || snapshot.External) ? Stage.Plan : Stage.Answer);
         internal readonly List<Line> Messages=[];
+        // Keyed by the tool message itself: providers may reuse call ids such as call_0 across steps.
+        internal readonly Dictionary<Line,ToolMessageMeta> ToolMeta=new(ReferenceEqualityComparer.Instance);
+        internal int ToolSeq;
         internal int HistoryPrefixCount;
         internal readonly List<ArtifactRef> Artifacts=[];
+        internal readonly Dictionary<Line,ArtifactRef> ToolArtifacts=new(ReferenceEqualityComparer.Instance);
         internal int IneffectiveCheckpoints;
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;
@@ -84,9 +99,20 @@ public sealed partial class AgentDesk
         private SourceStamp[] TurnSources=>(Method!=null || Executor=="liupei") && ExtraGraphStamps.Length>0
             ? [..Grant.Materials.Select(m=>m.Source),..ExtraGraphStamps]
             : Grant.Materials.Select(m=>m.Source).ToArray();
+        private string SystemInstruction()
+        {
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan);
+            if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
+            return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
+        }
+        // The instruction as kept in the session record: the pinned file text is replaced by a description (R-22).
+        internal string RecordedInstruction(string sent)=>
+            PinnedInstructions is {PinnedBlock.Length:>0} p && sent.EndsWith("\n\n"+p.PinnedBlock,StringComparison.Ordinal)
+                ? sent[..^p.PinnedBlock.Length]+Longe.Agent.PinnedInstructions.Describe(p)
+                : sent;
         internal Turn NextTurn(Line[]? overrideMessages=null)=>Isolated?.Invoke() ?? (Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor)),..(overrideMessages ?? Messages.ToArray())],
+            [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
             Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor));
@@ -165,13 +191,15 @@ public sealed partial class AgentDesk
     }
 
     private void Move(Job job,JobSignal signal,string kind,string text="",string? code=null,
-        DocumentFact? document=null,AuthorizationProvenance? provenance=null,LiupeiCaseRecord? liupei=null)
+        DocumentFact? document=null,AuthorizationProvenance? provenance=null,LiupeiCaseRecord? liupei=null,
+        ProjectPlanDraft? projectPlanDraft=null,ProjectPlanRecord? projectPlan=null)
     {
         var s=job.Session;
         if (s.Task!=job.Id || s.Phase==null) throw new DeskError("STALE");
         var next=Decisions.Advance(s.Phase.Value,signal) ?? throw new DeskError("STALE");
         log.Append(s,new Note(kind,text,job.Id,next,Code:code,Document:document,Step:job.Step,
-            Generation:binding.Generation,Provenance:provenance,Liupei:liupei));
+            Generation:binding.Generation,Provenance:provenance,Liupei:liupei,
+            ProjectPlanDraft:projectPlanDraft,ProjectPlan:projectPlan));
     }
 
     private async Task DriveAsync(Job job)
@@ -250,6 +278,23 @@ public sealed partial class AgentDesk
                             Decisions.Advance(job.Session.Phase!.Value,JobSignal.Prompt) ?? throw new DeskError("STALE"),
                             Step:job.Step,Questions:questions,Generation:binding.Generation));
                     }
+                    else if (reply.Calls is [{Name:ProjectPlan.Tool} planCall])
+                    {
+                        // T-98, R-22, R-27 (#156). Plan mode only, strictly read-only, 4th independent decision kind.
+                        if (job.Project==null || job.Project.ProbesOnly || job.Project.Mode!=AccessMode.Plan || job.Session.Mode!=AccessMode.Plan)
+                            throw new DeskError("STALE");
+                        var draft=ProjectPlan.Parse(planCall);
+                        var digest=ProjectPlan.Digest(draft);
+                        var until=Now+Dialogue.Patience;
+                        var grantId=Wire.Digest(new {kind=ProjectPlan.DecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until});
+                        var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
+                            job.Snapshot,grantId,"accept_project_plan",job.Step,planCall.Id,null,
+                            ProjectPlan.Tool,job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(ProjectPlan.Tool),null,until);
+                        decision=new(grantId,ProjectPlan.DecisionKind,draft.Goal,null,until,
+                            provenance:provenance,projectPlan:draft,projectPlanDigest:digest);
+                        Move(job,JobSignal.Prompt,"projectPlanReview",draft.Goal,provenance:provenance,projectPlanDraft:draft);
+                        decision.PlanSeq=job.Session.Seq;
+                    }
                     else if (reply.Calls.Length==1)
                     {
                         var args=Contracts.Parse<Contracts.ProposalArgs>(reply.Calls[0]);
@@ -295,6 +340,14 @@ public sealed partial class AgentDesk
                     {
                         job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
                         job.Messages.Add(new("tool",outcome.Text,Correlation:reply.Calls[0].Id));
+                        continue;
+                    }
+                    if (decision.ProjectPlan!=null)
+                    {
+                        // Keep tool-call pairs balanced when revising a propose_plan tool call.
+                        job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
+                        job.Messages.Add(new("tool","用户要求按以下意见修改计划，请修订后重新调用 propose_plan：\n"+outcome.Text,
+                            Correlation:reply.Calls[0].Id));
                         continue;
                     }
                     job.Messages.Add(new("assistant",decision.Text));
@@ -372,7 +425,7 @@ public sealed partial class AgentDesk
                     }
                 }
                 catch (Exception e) when (e is not OutOfMemoryException) { s.Broken=true; }
-                finally { active.Remove(s.Id); }
+                finally { if (active.TryGetValue(s.Id,out var current) && ReferenceEquals(current,job)) active.Remove(s.Id); }
             }
             job.Cancel.Dispose();
         }
@@ -399,13 +452,17 @@ public sealed partial class AgentDesk
             permRev=job.Grant.Revision;
             beforeBytes=job.Model.Measure(job.NextTurn());
             var openOps=job.Session.UnresolvedFor(job.Id).Select(d=>d.Id).ToArray();
+            var effectiveMaxInput=job.Snapshot.Capacity>job.Snapshot.Reserve
+                ? Math.Min(job.Snapshot.MaxInput,job.Snapshot.Capacity-job.Snapshot.Reserve)
+                : job.Snapshot.MaxInput;
             defaultSummary=TurnCheckpointer.BuildStructuredSummary(job.Question,job.Grant,job.Session,
-                job.Id,units[..^1],job.Artifacts,openOps);
+                job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode);
         }
 
-        string candidateText=defaultSummary;
+        string? extraSummary=null;
         if (checkpointSummarizer!=null)
-            candidateText=await checkpointSummarizer(job.Session,job.Id,defaultSummary,token).ConfigureAwait(false);
+            extraSummary=await checkpointSummarizer(job.Session,job.Id,defaultSummary,token).ConfigureAwait(false);
+        string candidateText=TurnCheckpointer.ComposeWithSummarizer(defaultSummary,extraSummary);
 
         lock (sync)
         {
@@ -552,8 +609,9 @@ public sealed partial class AgentDesk
                         // D-28 / #63. Capture the actual step from the frozen capability snapshot.
                         var s=job.Snapshot;
                         var options=new RequestInfo(turn.Stage,s.Label,s.Destination,s.External,
-                            turn.Messages[0].Content,turn.Tools,s.Capacity,s.Reserve,s.MaxInput,
-                            job.Model.Measure(turn),turn.Messages.Length,turn.Target);
+                            job.RecordedInstruction(turn.Messages[0].Content),turn.Tools,s.Capacity,s.Reserve,s.MaxInput,
+                            job.Model.Measure(turn),turn.Messages.Length,turn.Target,
+                            PinnedInstructions.TraceDigests(job.PinnedInstructions));
                         log.Append(job.Session,new Note("modelIntent",Task:job.Id,Step:step,
                             Model:s.ModelId,Fingerprint:Wire.Digest(turn),Options:options,
                             Generation:binding.Generation,Capability:s.ToStamp()));

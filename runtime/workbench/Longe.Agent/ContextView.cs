@@ -39,7 +39,8 @@ internal static class ContextView
         external || bound ? latest : barrier;
 
     private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "answer" or "plan" or
-        "approvedPlan" or "revisePlan" or "answered" or "declined" or "published" or "summary";
+        "approvedPlan" or "revisePlan" or "projectPlanReview" or "projectPlanAccepted" or "reviseProjectPlan" or
+        "answered" or "declined" or "published" or "summary";
     internal static HistoryItem[] Candidates(Conversation s)
     {
         var start=Math.Max(s.Origin?.RedactedThrough ?? 0,
@@ -90,7 +91,7 @@ internal static class ContextView
     }
 
     internal static Line[] Lines(HistoryItem[] rows)=>rows.Select(x=>
-        new Line(x.Kind is "accepted" or "answered" or "revisePlan" ? "user" : "assistant",x.Text,
+        new Line(x.Kind is "accepted" or "answered" or "revisePlan" or "reviseProjectPlan" ? "user" : "assistant",x.Text,
             Files:x.Files?.Select(f=>new LineFile(f)).ToArray())).ToArray();
 
     internal static Condensed Compact(Conversation session,HistoryItem[] rows)
@@ -108,13 +109,19 @@ internal static class ContextView
             // R-10. A previously selected excerpt can contain a whole sequence of decisions.
             // Never truncate it again or expand its references into unselected original text.
             if (row.NeedsInput || row.Kind is "summary" or "plan" or "published" or "approvedPlan" or
-                "revisePlan" or "answered" or "declined")
+                "revisePlan" or "projectPlanReview" or "projectPlanAccepted" or "reviseProjectPlan" or
+                "answered" or "declined")
                 result.Append($"\n#{row.Seq} {row.Text}");
             else
             {
-                var text=string.Concat(row.Text.EnumerateRunes().Take(144));
-                if (text.Length<row.Text.Length) text+="…";
-                result.Append($"\n#{row.Seq} {text}");
+                var runes=row.Text.EnumerateRunes().ToArray();
+                if (runes.Length>144)
+                {
+                    var text=string.Concat(runes.Take(144));
+                    text+=row.Kind=="accepted" ? $"…（已截断，原文共 {runes.Length} 字，见 #{row.Seq}）" : "…";
+                    result.Append($"\n#{row.Seq} {text}");
+                }
+                else result.Append($"\n#{row.Seq} {row.Text}");
             }
             // R-25. Only the name survives, also when the excerpt above was cut.
             if (row.Seq<=session.Seq && session.Events[(int)row.Seq-1].Item.Attachments is {Length:>0} files)

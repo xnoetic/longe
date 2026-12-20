@@ -203,7 +203,8 @@ async function loopbackModel(t){
         part({choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:20,completion_tokens:4}})
         return res.end('data: [DONE]\n\n')
       }
-      part({choices:[{index:0,delta:{content:'已记下。'}}]})
+      const replyText=typeof tools.reply==='function'?tools.reply(messages,offered):tools.reply||'已记下。'
+      part({choices:[{index:0,delta:{content:replyText}}]})
       const finish=()=>{
         held.delete(finish)
         part({choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:4}})
@@ -5128,6 +5129,403 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   // The machine that runs this may itself be short of space. Then the notice stays and keeps the focus.
   if(!await lastNotice.isVisible())assert.equal(await lastDesk.locator('#input').evaluate(b=>b===document.activeElement),true)
   assert.equal(await lastDesk.locator('#record [data-kind=accepted]').count(),0)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// D-83, #155. Instruction health in #contextPanel and right sidebar Session Details:
+// coexisting AGENTS.md + CLAUDE.md without false conflict banner, symlink skip,
+// disk-changed indicator, 702x587 & 1024x768 day/night + zero overflow.
+test('S-43 / #155 context panel and right sidebar display instruction health and disk changes',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'指令体检项目'),outsideFile=join(temp,'外链.md')
+  mkdirSync(folder)
+  writeFileSync(outsideFile,'OUTSIDE_SECRET\n')
+  writeFileSync(join(folder,'AGENTS.md'),'# 项目规范\n遵守模块边界。\n')
+  writeFileSync(join(folder,'CLAUDE.md'),'# 补充说明\n见 AGENTS.md。\n')
+  symlinkSync(outsideFile,join(folder,'AGENTS.local.md'))
+
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1024,768)
+  await model.connect(page)
+  await addFolder(page,folder)
+  await say(page,'第一轮载入指令')
+
+  // Open #contextPanel and inspect instruction health section.
+  await desk.locator('#contextRing').click()
+  const panel=desk.locator('#contextPanel')
+  await panel.waitFor()
+  const instr=panel.locator('.ctxInstr')
+  await instr.waitFor()
+  assert.match(await instr.innerText(),/指令与规范/)
+  assert.match(await instr.innerText(),/已载入 2 份/)
+  assert.match(await instr.innerText(),/跳过链接 1/)
+  // No false conflict banner for coexisting AGENTS.md + CLAUDE.md.
+  assert.doesNotMatch(await instr.innerText(),/冲突/)
+  await instr.locator('.ctxInstrHead').click()
+  await instr.locator('.ctxInstrList').waitFor()
+  assert.match(await instr.locator('.ctxInstrList').innerText(),/AGENTS\.md/)
+  assert.match(await instr.locator('.ctxInstrList').innerText(),/CLAUDE\.md/)
+  assert.match(await instr.locator('.ctxInstrList').innerText(),/跳过·链接/)
+
+  // Compact 702x587 & Desktop 1024x768, light & dark themes, no overflow.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    for(const [w,h] of [[702,587],[1024,768]]){
+      await checkGeometry(page,w,h)
+      const ov=await panel.evaluate(el=>el.scrollWidth-el.clientWidth)
+      assert.ok(ov<=2,`contextPanel overflow ${ov}px at ${w}x${h} dark=${dark}`)
+    }
+  }
+  await setTheme(page,false)
+  await page.keyboard.press('Escape')
+
+  // Mutate AGENTS.md on disk -> Session Details shows "磁盘已更新（下一轮生效）" and no raw sha256.
+  writeFileSync(join(folder,'AGENTS.md'),'# 项目规范\n已更新版本。\n')
+  await desk.locator('#add').click()
+  await desk.locator('#menu button').filter({hasText:'会话详情'}).click()
+  const info=page.locator('#infoPane')
+  await info.locator('.rpInstrFold').waitFor()
+  // Trigger a fresh snapshot poll by clicking refresh/waiting briefly or opening context ring.
+  await desk.locator('#contextRing').click()
+  await page.waitForTimeout(300)
+  await info.getByText(/指令与规范/).waitFor()
+  assert.match(await info.innerText(),/AGENTS\.md/)
+  assert.match(await info.innerText(),/CLAUDE\.md/)
+  assert.match(await info.innerText(),/在设置中配置用户级指令目录/)
+  assert.doesNotMatch(await info.innerText(),/sha256=/)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// R-27, #158. Structured 2-3 option comparison inside #ask:
+// 702x587 segmented single-column with ArrowLeft/ArrowRight, 1024x768 side-by-side columns,
+// rejectAll disabled until reason entered, day/night themes, zero horizontal overflow.
+test('S-38 / #158 ask_user layout=compare supports compact tabs, desktop columns, and reject-all reason',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1024,768)
+  await model.connect(page)
+
+  const compareCall=['ask_user',{questions:[{
+    question:'选择哪种同步架构？',
+    layout:'compare',
+    options:[
+      {label:'方案 A：本地日志',detail:'按顺序追加事件日志并重放投影。',tradeOff:'查询前需要构建索引。',rejectWhen:'需要跨设备实时并发写时别选。',scopeHint:'2 个模块',recommended:true,recommendReason:'离线可靠且最容易验对'},
+      {label:'方案 B：远程直连',detail:'每次读写直接请求云端数据库。',tradeOff:'断网即不可用，延迟高。',rejectWhen:'要求离线可用时别选。',scopeHint:'需新增后端'},
+      {label:'方案 C：双写合并',detail:'本地写完异步推送并按字段合并。',tradeOff:'冲突解决规则复杂。',rejectWhen:'团队无专人维护同步引擎时别选。',scopeHint:'全链路改动'}
+    ]
+  }]}]
+
+  // Turn 1: test compact 702x587 segmented single column + ArrowRight + rejectAll with reason.
+  model.tools.steps=[compareCall]
+  await say(page,'动手对比三套同步架构',false)
+  const ask=desk.locator('#ask.compareAsk')
+  await ask.waitFor()
+  const rejectBtn=button(ask,'都不选，重出'),sendBtn=button(ask,'选定并继续')
+  assert.equal(await rejectBtn.isDisabled(),true)
+  assert.equal(await sendBtn.isDisabled(),true)
+  assert.match(await ask.innerText(),/选择方案只用于确定方向，不会批准写入文件/)
+
+  // Desktop 1024x768 (light & dark): 3 columns visible side-by-side, tabs hidden, zero overflow.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    await checkGeometry(page,1024,768)
+    assert.equal(await ask.locator('.compareTabs').isVisible(),false)
+    assert.equal(await ask.locator('.compareCol:visible').count(),3)
+    const overflow=await ask.evaluate(el=>el.scrollWidth-el.clientWidth)
+    assert.ok(overflow<=2,`compareAsk desktop overflow ${overflow}px dark=${dark}`)
+  }
+
+  // Compact 702x587 (light & dark): segmented tabs visible, single column active, ArrowRight switches tab.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    await checkGeometry(page,702,587)
+    assert.equal(await ask.locator('.compareTabs').isVisible(),true)
+    assert.equal(await ask.locator('.compareCol:visible').count(),1)
+    assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 A：本地日志')
+    const firstTab=ask.locator('.compareTab').first()
+    await firstTab.focus()
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 B：远程直连')
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await ask.locator('.compareCol:visible .compareTitle').innerText(),'方案 A：本地日志')
+    const overflow=await ask.evaluate(el=>el.scrollWidth-el.clientWidth)
+    assert.ok(overflow<=2,`compareAsk compact overflow ${overflow}px dark=${dark}`)
+    const tabOverflow=await ask.locator('.compareTabs').evaluate(el=>el.scrollWidth-el.clientWidth)
+    assert.ok(tabOverflow<=1,`compare tabs overflow ${tabOverflow}px dark=${dark}`)
+  }
+  await setTheme(page,false)
+  await checkGeometry(page,1024,768)
+
+  // Typing rejection reason enables 都不选，重出 and submits cleanly without granting write.
+  await ask.locator('textarea').fill('三套方案都没有说明备份导出策略，请重出')
+  assert.equal(await rejectBtn.isDisabled(),false)
+  await rejectBtn.click()
+  await ask.waitFor({state:'hidden'})
+  await desk.locator('#record [data-kind=answered]').filter({hasText:'都不选，要求重出：三套方案都没有说明备份导出策略，请重出'}).waitFor()
+  await desk.locator('#record [data-kind=answer]').first().waitFor()
+
+  // Turn 2: select option B and submit via 选定并继续.
+  model.tools.steps=[compareCall]
+  await say(page,'动手再比一次',false)
+  await ask.waitFor()
+  await ask.locator('.compareCol').nth(1).click()
+  assert.equal(await ask.locator('.compareCol').nth(1).getAttribute('data-selected'),'true')
+  assert.equal(await ask.locator('.compareTab').nth(1).getAttribute('data-picked'),'true')
+  assert.equal(await sendBtn.isDisabled(),false)
+  assert.equal(await rejectBtn.isDisabled(),true)
+  await sendBtn.click()
+  await ask.waitFor({state:'hidden'})
+  await desk.locator('#record [data-kind=answered]').nth(1).filter({hasText:'方案 B：远程直连'}).waitFor()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// T-94..T-97, #151. Deterministic Turn Check Card below answer, 6-priority command check,
+// neutral exit-0 styling, day/night + 1024x768 & 702x587 + keyboard + right panel sync.
+test('T-94..T-97 / #151 turn check card summarizes edits, post-write commands, and syncs right panel',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'核对项目'),file=join(folder,'notice.md')
+  mkdirSync(folder)
+  writeFileSync(file,'上午九点集合。\n')
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1024,768)
+  await model.connect(page)
+  await addFolder(page,folder)
+
+  // Switch to full access so project tools execute cleanly in sequence.
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apRow[data-mode="full"]').click()
+  await access(page).waitFor({state:'hidden'})
+  await desk.locator('#mode').filter({hasText:'完全访问'}).waitFor()
+
+  // Turn 1: pure text turn -> no Turn Check Card.
+  await say(page,'普通聊天不调用工具')
+  assert.equal(await desk.locator('#record .turnCheck').count(),0)
+
+  // Turn 2: fail command -> read -> edit -> exit 0 command.
+  // Should show neutral "改后运行过 1 条命令，均退出 0" and keep historical failure in anomalies.
+  model.tools.steps=[
+    ['run_command',{command:'exit 1'}],
+    ['read_file',{path:'notice.md'}],
+    ['edit_file',{path:'notice.md',old:'九点',new:'十点'}],
+    ['run_command',{command:'grep -c 十点 notice.md'}]
+  ]
+  await say(page,'动手先红后修再跑零')
+  const firstCard=desk.locator('#record .turnCheck').first()
+  await firstCard.waitFor()
+  const firstSummary=firstCard.locator('.turnCheckBar')
+  assert.match(await firstSummary.innerText(),/改 1 文件 \+1 −1/)
+  assert.match(await firstSummary.innerText(),/改后运行过 1 条命令，均退出 0/)
+  assert.doesNotMatch(await firstSummary.innerText(),/通过/)
+  assert.match(await firstSummary.innerText(),/失败 1/)
+  assert.equal(await firstCard.locator('.tcPill.tcNeutral').filter({hasText:'改后运行过 1 条命令，均退出 0'}).count(),1)
+
+  // Keyboard toggle expands card and reveals all 3 sections + inline diff.
+  await firstSummary.focus()
+  await page.keyboard.press('Enter')
+  await firstCard.locator('.turnCheckFold[open]').waitFor()
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/改动文件/)
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/notice\.md/)
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/含命令执行，工作区其余变动以实际为准/)
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/异常与未完记录/)
+  assert.match(await firstCard.locator('.turnCheckBody').innerText(),/exit 1/)
+  await firstCard.locator('.tcRowHead').first().click()
+  await firstCard.locator('.tcDetail .added').waitFor()
+
+  // Turn 3: command exit 0 -> edit without post-write command -> warning pill + step hint.
+  model.tools.steps=[
+    ['run_command',{command:'true'}],
+    ['read_file',{path:'notice.md'}],
+    ['edit_file',{path:'notice.md',old:'十点',new:'十一点'}]
+  ]
+  await say(page,'动手先跑命令再改文件')
+  const secondCard=desk.locator('#record .turnCheck').nth(1)
+  await secondCard.waitFor()
+  assert.match(await secondCard.locator('.turnCheckBar').innerText(),/改后未运行命令/)
+  assert.equal(await secondCard.locator('.tcPill.tcWarning').count(),1)
+  await secondCard.locator('.turnCheckBar').click()
+  await secondCard.locator('.tcAlert').filter({hasText:/修改 notice\.md 后未再运行命令/}).waitFor()
+
+  // Day/night themes + 1024x768 & 702x587 compact viewport without horizontal overflow.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    for(const [w,h] of [[1024,768],[702,587]]){
+      await checkGeometry(page,w,h)
+      const overflow=await desk.locator('#reading').evaluate(el=>el.scrollWidth-el.clientWidth)
+      assert.ok(overflow<=2,`turnCheck overflow ${overflow}px at ${w}x${h} dark=${dark}`)
+    }
+  }
+  await setTheme(page,false)
+  await checkGeometry(page,1024,768)
+
+  // Right sidebar Info & Deliverables consume the same runtime turnChecks snapshot.
+  await desk.locator('#add').click()
+  await desk.locator('#menu button').filter({hasText:'会话详情'}).click()
+  await page.locator('#infoPane').getByRole('heading',{name:'回合核对',exact:true}).waitFor()
+  assert.match(await page.locator('#infoPane').innerText(),/改后未运行命令/)
+  await desk.locator('#add').click()
+  await desk.locator('#menu button').filter({hasText:'查看交付物'}).click()
+  await page.locator('#resultsPane').getByRole('heading',{name:'项目文件改动',exact:true}).waitFor()
+  assert.match(await page.locator('#resultsPane').innerText(),/notice\.md/)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// T-98, R-2, R-22, R-27 (#156). Plan mode propose_plan -> read-only preview -> Host trusted confirmation ->
+// atomic mode switch & idempotent execution -> todos criteria ref -> Turn Check Card out-of-plan & unrun commands.
+test('#156 plan execution contract host confirmation, todos ref and turn check linkage',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'计划契约项目')
+  mkdirSync(folder)
+  writeFileSync(join(folder,'notice.md'),'# 通知\n\n上午九点集合。\n')
+  writeFileSync(join(folder,'extra.md'),'保留内容\n')
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1280,820)
+  await model.connect(page)
+  const owner=dialog(page)
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+
+  // Switch to Plan mode.
+  await desk.locator('#permissions').click()
+  await access(page).locator('.apRow[data-mode="plan"]').click()
+  await access(page).waitFor({state:'hidden'})
+  await desk.locator('#mode').filter({hasText:'计划模式'}).waitFor()
+
+  model.tools.steps=[[
+    'propose_plan',
+    {
+      goal:'动手更新 notice.md 时间',
+      criteria:['notice.md 中九点改为十点','反例：标题保持不变'],
+      outOfScope:['不改动 extra.md'],
+      plannedFiles:['notice.md'],
+      verifyCommands:['grep -c 十点 notice.md','echo UNRUN_CHECK']
+    }
+  ]]
+  await say(page,'动手规划一下怎么改通知',false)
+
+  // Signed page shows read-only preview and waiting prompt, never directly confirming.
+  await desk.locator('.projectPlanPreview').waitFor()
+  assert.match(await desk.locator('.projectPlanPreview').innerText(),/只读预览/)
+  await desk.locator('#wait #confirm').filter({hasText:'打开受信确认…'}).click()
+
+  // Host trusted confirmation sheet shows all 5 fields and honesty notice.
+  await owner.getByRole('heading',{name:'核对计划契约'}).waitFor()
+  const sheetText=await owner.innerText()
+  assert.match(sheetText,/动手更新 notice\.md 时间/)
+  assert.match(sheetText,/notice\.md 中九点改为十点/)
+  assert.match(sheetText,/不改动 extra\.md/)
+  assert.match(sheetText,/接受计划只确定目标与范围，后续写文件或运行命令仍按所选访问模式处理/)
+
+  // Closing the sheet leaves the plan pending and mode unchanged.
+  await page.keyboard.press('Escape')
+  await owner.waitFor({state:'hidden'})
+  await desk.locator('#mode').filter({hasText:'计划模式'}).waitFor()
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),1)
+
+  // Prepare execution turn steps (including an out-of-plan file edit that MUST NOT be blocked).
+  model.tools.steps=[
+    ['read_file',{path:'notice.md'}],
+    ['read_file',{path:'extra.md'}],
+    ['edit_file',{path:'notice.md',old:'九点',new:'十点'}],
+    ['edit_file',{path:'extra.md',old:'保留内容',new:'已改计划外'}]
+  ]
+  await desk.locator('#wait #confirm').click()
+  await owner.getByRole('heading',{name:'核对计划契约'}).waitFor()
+  await button(owner,'接受计划并执行（允许编辑）').click()
+  await owner.waitFor({state:'hidden'})
+
+  // Mode switched atomically to acceptEdits and execution turn ran automatically.
+  await desk.locator('#mode').filter({hasText:'允许编辑'}).waitFor()
+  const card=desk.locator('#record .turnCheck').last()
+  await card.waitFor()
+  const barText=await card.locator('.turnCheckBar').innerText()
+  assert.match(barText,/计划外 1/)
+  assert.match(barText,/计划验证未跑 2/)
+
+  await card.locator('.turnCheckBar').click()
+  await card.locator('.tcTag.tcOutOfPlan').filter({hasText:'计划外'}).waitFor()
+  assert.match(await card.locator('.tcMissingPlan').innerText(),/计划内尚未运行/)
+  assert.match(await card.locator('.tcMissingPlan').innerText(),/echo UNRUN_CHECK/)
+
+  // #todos bar allows inspecting frozen criteria and outOfScope.
+  await desk.locator('#todos summary').click()
+  assert.match(await desk.locator('#todoItems').innerText(),/验收判据/)
+  assert.match(await desk.locator('#todoItems').innerText(),/不改动 extra\.md/)
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),2)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// R-13, D-49 (#157). Built-in skills runtime linkage:
+// - 定需求 2-col "怎么算做对" table -> "带入验收清单" button (+ "尚有待你决定的项"), draft only, never auto-submits
+// - 做验收 0-command project turn -> neutral factual note inside #151 Turn Check Card (no 2nd bar)
+test('#157 skills runtime linkage criteria button and verify-result factual note',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'技能联动项目')
+  mkdirSync(folder)
+  writeFileSync(join(folder,'notice.md'),'# 通知\n\n上午九点集合。\n')
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1280,820)
+  await model.connect(page)
+  const owner=dialog(page)
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+
+  // 1. Ordinary turn (no skill) with a 2-col table -> MUST NOT show "带入验收清单".
+  model.tools.steps=[]
+  model.tools.reply='**怎么算做对**\n\n| 情形 | 预期结果 |\n| --- | --- |\n| A | B |\n'
+  await say(page,'普通消息')
+  // The answer and the criteria come in the same snapshot: once the answer is drawn the button would be too.
+  await desk.locator('#record [data-kind=answer]').last().waitFor()
+  assert.equal(await desk.locator('.criteriaBtn:visible').count(),0)
+
+  // 2. 定需求 turn with compliant 2-col table + **要你定** -> shows button & open-questions hint; click fills draft only.
+  model.tools.reply='**怎么算做对**\n\n| 情形 | 预期结果 |\n| --- | --- |\n| 点关闭 | 零副作用 |\n| 双击确认 | 只启动一次 |\n\n**要你定**\n1. 默认保留几天？\n'
+  await desk.locator('#input').fill('/定需求')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'定需求'}).click()
+  await desk.locator('#skillChip').filter({hasText:'定需求'}).waitFor()
+  await say(page,'帮我定这个功能需求')
+  const btn=desk.locator('.criteriaBtn:visible').last()
+  await btn.waitFor()
+  await desk.locator('.criteriaHint:visible').filter({hasText:'尚有待你决定的项'}).waitFor()
+
+  const beforeSend=await desk.locator('#record [data-kind=accepted]').count()
+  await btn.click()
+  const draft=await desk.locator('#input').inputValue()
+  assert.match(draft,/点关闭 → 零副作用/)
+  assert.match(draft,/双击确认 → 只启动一次/)
+  await page.waitForTimeout(300)
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),beforeSend)
+
+  // 3. 做验收 turn with 1 read_file tool and 0 commands -> pure factual note inside #151 Turn Check Card.
+  model.tools.steps=[['read_file',{path:'notice.md'}]]
+  model.tools.reply='已核对文档内容。'
+  await desk.locator('#input').fill('/做验收')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'做验收'}).click()
+  await desk.locator('#skillChip').filter({hasText:'做验收'}).waitFor()
+  await say(page,'动手验收通知文件')
+  const card=desk.locator('#record .turnCheck').last()
+  await card.waitFor()
+  // One fact, said once: the bar keeps 只读 1 次, the expanded card says no command ran.
+  assert.match(await card.locator('.turnCheckBar').innerText(),/只读 1 次/)
+  assert.doesNotMatch(await card.locator('.turnCheckBar').innerText(),/本轮没有运行命令/)
+  await card.locator('.turnCheckBar').click()
+  await card.locator('.tcNote').filter({hasText:'本轮没有运行命令（仅执行了只读查找/阅读 1 次）'}).waitFor()
+  assert.equal(await card.getByText('本轮没有运行命令',{exact:false}).count(),1)
+  assert.doesNotMatch(await card.innerText(),/不算通过/)
   assert.deepEqual([errors,outside],[[],[]])
 })
 

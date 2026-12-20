@@ -416,20 +416,153 @@ internal sealed record TurnCheckpointRecord(
     string ContinuationAttemptId,
     int SchemaVersion = 1);
 
-// #61. Owner-only content-addressed artifact store enforcing source authorization and revocation.
+// #61, #152. Owner-only content-addressed artifact store enforcing source authorization, revocation,
+// storage pause fallback, and cleaned tombstone distinction.
 internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<string>? owners=null)
 {
     private const int DefaultInlineMaxBytes = 8 * 1024;
     private const int DefaultInlineMaxLines = 200;
+    private const int MaxCommandArtifactBytes = 4 * 1024 * 1024;
     private sealed record Meta(int SchemaVersion, string Owner, string ArtifactId, string SessionId,
         string Digest, string MediaType, int Bytes, int Lines, string SourceId, string SourceName,
-        string SourceDigest, string PermissionRevision);
+        string SourceDigest, string PermissionRevision,
+        string? Kind=null, string? Workspace=null, long DroppedBeyondCapBytes=0, bool Cleaned=false);
 
     private readonly string directory = Wire.Absolute(root);
     private readonly HashSet<string> accepted = new(owners ?? new[]{identity}, StringComparer.Ordinal) { identity };
 
     private string BlobPath(string digest) => Path.Combine(directory, digest + ".blob");
     private string MetaPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".meta");
+    private string CleanedPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".cleaned");
+
+    internal (ArtifactRef? Reference, bool StoragePaused) MaterializeCommandOutput(
+        Conversation session, AccessGrant grant, string stepKey, string command, string fullText,
+        long droppedBeyondCapBytes, long inlineOmittedBytes, IStorageGate? storage=null)
+    {
+        if (storage?.AllowsChange == false)
+            return (null, true);
+
+        var rawBytes = Wire.Utf8.GetBytes(fullText);
+        if (rawBytes.Length > MaxCommandArtifactBytes)
+            rawBytes = rawBytes[..MaxCommandArtifactBytes];
+        var lineCount = fullText.Length == 0 ? 0 : fullText.Count(ch => ch == '\n') + 1;
+        var digest = Wire.Hash(rawBytes);
+        var artifactId = Wire.Digest(new
+        {
+            identity, session = session.Id, step = stepKey, command, contentDigest = digest
+        })[..32];
+
+        try
+        {
+            OwnerOnlyPath.EnsureDirectory(directory);
+            var blob = BlobPath(digest);
+            if (LocalPathProbe.InspectKind(blob) == null)
+                Wire.Write(blob, rawBytes, false);
+            var meta = new Meta(1, identity, artifactId, session.Id, digest, "text/plain; charset=utf-8",
+                rawBytes.Length, lineCount, "cmd:" + stepKey, command, digest, grant.Revision,
+                Kind: "command_output", Workspace: session.Workspace, DroppedBeyondCapBytes: droppedBeyondCapBytes, Cleaned: false);
+            Wire.Write(MetaPath(artifactId), JsonSerializer.SerializeToUtf8Bytes(meta, Wire.Json), false);
+        }
+        catch (IOException ex) when (storage?.Report(ex, "artifacts") == true)
+        {
+            return (null, true);
+        }
+
+        // Saturate instead of overflowing: a runaway command can print gigabytes before its timeout.
+        var totalOmitted = (int)Math.Min(int.MaxValue, Math.Max(0, inlineOmittedBytes) + Math.Max(0, droppedBeyondCapBytes));
+        var summary = $"{command}（{rawBytes.Length} 字节，{lineCount} 行，摘要 {digest[..12]}）";
+        var reference = new ArtifactRef(artifactId, digest, "text/plain; charset=utf-8", rawBytes.Length,
+            lineCount, "cmd:" + stepKey, command, digest, grant.Revision, summary, true, "head+tail", totalOmitted);
+        return (reference, false);
+    }
+
+    // #152 / #160. Mark an artifact as cleaned by user storage cleanup without breaking history.
+    internal void MarkCleaned(string artifactId)
+    {
+        Wire.RequireId(artifactId);
+        var metaPath = MetaPath(artifactId);
+        string? digestToDrop = null;
+        if (LocalPathProbe.InspectKind(metaPath) == LocalPathEntryKind.RegularFile)
+        {
+            var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
+            if (meta != null)
+            {
+                digestToDrop = meta.Digest;
+                var updated = meta with { Cleaned = true };
+                Wire.Write(metaPath, JsonSerializer.SerializeToUtf8Bytes(updated, Wire.Json), false);
+            }
+        }
+        OwnerOnlyPath.EnsureDirectory(directory);
+        Wire.Write(CleanedPath(artifactId), Wire.Utf8.GetBytes("cleaned\n"), false);
+        if (!string.IsNullOrEmpty(digestToDrop))
+        {
+            var stillReferenced = Directory.Exists(directory) && Directory.EnumerateFiles(directory, "*.meta")
+                .Any(path =>
+                {
+                    try
+                    {
+                        var m = JsonSerializer.Deserialize<Meta>(Wire.Read(path, 8192), Wire.Json);
+                        return m != null && !m.Cleaned && m.Digest == digestToDrop;
+                    }
+                    catch { return true; }
+                });
+            if (!stillReferenced)
+            {
+                var blob = BlobPath(digestToDrop);
+                if (File.Exists(blob)) File.Delete(blob);
+            }
+        }
+    }
+
+    internal (ArtifactRef Reference, string Text) ResolveCommandOutput(
+        Conversation session, AccessGrant grant, string artifactId, bool requireWritableSession = true)
+    {
+        Wire.RequireId(artifactId);
+        if (requireWritableSession && (session.Archived || session.ReadOnly)) throw new DeskError("READ_ONLY");
+        var revokeSeq = Math.Max(session.Origin?.RedactedThrough ?? 0,
+            session.Events.LastOrDefault(e => e.Item.Kind == "revoke")?.Seq ?? 0);
+        var entry = session.Events
+            .Where(e => e.Seq > revokeSeq && e.Item.Artifacts is { Length: > 0 })
+            .SelectMany(e => e.Item.Artifacts!)
+            .LastOrDefault(a => a.ArtifactId == artifactId && a.SourceId.StartsWith("cmd:", StringComparison.Ordinal));
+        if (entry == null)
+        {
+            var existedBeforeRevoke = session.Events
+                .Any(e => e.Seq <= revokeSeq && e.Item.Artifacts?.Any(a => a.ArtifactId == artifactId) == true);
+            if (existedBeforeRevoke) throw new DeskError("REVOKED");
+            var probeMeta = MetaPath(artifactId);
+            if (LocalPathProbe.InspectKind(probeMeta) == LocalPathEntryKind.RegularFile)
+                throw new DeskError("DENIED");
+            throw new DeskError("NOT_FOUND");
+        }
+
+        if (LocalPathProbe.InspectKind(CleanedPath(artifactId)) == LocalPathEntryKind.RegularFile)
+            throw new DeskError("CLEANED");
+
+        var metaPath = MetaPath(artifactId);
+        if (LocalPathProbe.InspectKind(metaPath) != LocalPathEntryKind.RegularFile)
+            throw new DeskError("NOT_FOUND");
+        var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
+        if (meta is not { SchemaVersion: 1 } || !accepted.Contains(meta.Owner) ||
+            meta.ArtifactId != artifactId || meta.Kind != "command_output")
+            throw new DeskError("DENIED");
+        if (meta.SessionId != session.Id)
+            throw new DeskError("DENIED");
+        if (!string.IsNullOrEmpty(meta.Workspace) && !string.IsNullOrEmpty(session.Workspace) &&
+            meta.Workspace != session.Workspace)
+            throw new DeskError("REVOKED");
+        if (meta.Cleaned)
+            throw new DeskError("CLEANED");
+        if (meta.Digest != entry.Digest)
+            throw new DeskError("DENIED");
+
+        var blobPath = BlobPath(meta.Digest);
+        if (LocalPathProbe.InspectKind(blobPath) != LocalPathEntryKind.RegularFile)
+            throw new DeskError("NOT_FOUND");
+        var bytes = Wire.Read(blobPath, MaxCommandArtifactBytes);
+        if (Wire.Hash(bytes) != meta.Digest) throw new DeskError("HISTORY_BROKEN");
+        return (entry, Wire.Utf8.GetString(bytes));
+    }
 
     internal (string Text, ArtifactRef? Artifact, bool Truncated) Materialize(
         Conversation session, AccessGrant grant, Material material, int maxInputBudget,
@@ -641,33 +774,155 @@ internal static class TurnCheckpointer
         return units;
     }
 
+    internal const int MinGoalBudgetBytes = 160;
+    internal const int MaxGoalBudgetBytes = 4096;
+
+    // #154 / R-10. Preserve original user goal proportionally to the effective input window.
+    internal static int GoalBudgetBytes(int effectiveMaxInput) =>
+        effectiveMaxInput <= 0 ? MinGoalBudgetBytes : Math.Clamp(effectiveMaxInput / 5, MinGoalBudgetBytes, MaxGoalBudgetBytes);
+
+    private static string KeepHeadBytes(string text, int maxBytes)
+    {
+        int usedBytes = 0, usedChars = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (usedBytes + rune.Utf8SequenceLength > maxBytes) break;
+            usedBytes += rune.Utf8SequenceLength;
+            usedChars += rune.Utf16SequenceLength;
+        }
+        return text[..usedChars];
+    }
+
+    private static string KeepTailBytes(string text, int maxBytes)
+    {
+        var runes = text.EnumerateRunes().ToArray();
+        int usedBytes = 0, usedChars = 0;
+        for (int i = runes.Length - 1; i >= 0; i--)
+        {
+            if (usedBytes + runes[i].Utf8SequenceLength > maxBytes) break;
+            usedBytes += runes[i].Utf8SequenceLength;
+            usedChars += runes[i].Utf16SequenceLength;
+        }
+        return usedChars == 0 ? "" : text[^usedChars..];
+    }
+
+    internal static string FormatGoal(string goal, int effectiveMaxInput, long acceptedSeq)
+    {
+        var clean = goal.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var budget = GoalBudgetBytes(effectiveMaxInput);
+        var rawBytes = Wire.Utf8.GetByteCount(clean);
+        if (rawBytes <= budget) return clean;
+        var headBudget = Math.Max(48, (budget * 3) / 5);
+        var tailBudget = Math.Max(48, budget - headBudget);
+        var head = KeepHeadBytes(clean, headBudget);
+        var tail = KeepTailBytes(clean, tailBudget);
+        var keptBytes = Wire.Utf8.GetByteCount(head) + Wire.Utf8.GetByteCount(tail);
+        var omittedBytes = Math.Max(0, rawBytes - keptBytes);
+        var seqNote = acceptedSeq > 0 ? $"，原文见 #{acceptedSeq}" : "";
+        return $"{head}…（目标按窗口上限截断，省略 {omittedBytes} 字节{seqNote}）…{tail}";
+    }
+
+    internal const int MaxCompletedFacts = 24;
+    internal const int MaxFailedFacts = 12;
+    internal const int MaxTruncatedArtifacts = 8;
+    internal const int MaxTodos = 20;
+    internal const int MaxWorkingNotesBytes = 4096;
+    internal const string WorkingNotesHeading = "## Working Notes（模型推论·待核实，不代表权威事实）";
+
+    // #154 / R-10. Keep runtime-authoritative facts immutable when an external/model summarizer is attached.
+    // The summarizer only contributes notes: every line is quoted so it cannot open a sibling section that
+    // impersonates an authoritative one, and the notes are clipped so they cannot crowd out the window.
+    internal static string ComposeWithSummarizer(string authoritativeSummary, string? summarizerOutput)
+    {
+        var auth = authoritativeSummary.TrimEnd();
+        if (string.IsNullOrWhiteSpace(summarizerOutput)) return auth;
+        var raw = summarizerOutput.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        if (raw.StartsWith(auth, StringComparison.Ordinal)) raw = raw[auth.Length..].Trim();
+        var lines = raw.Split('\n')
+            .Select(l => l.TrimEnd())
+            .Where(l => !l.TrimStart().StartsWith("[单回合分段检查点", StringComparison.Ordinal))
+            .ToArray();
+        var notes = string.Join('\n', lines).Trim();
+        if (notes.Length == 0) return auth;
+        var clipped = KeepHeadBytes(notes, MaxWorkingNotesBytes);
+        if (clipped.Length < notes.Length) clipped += "\n…（模型笔记超出上限，已截断）";
+        var quoted = string.Join('\n', clipped.Split('\n').Select(l => l.Length == 0 ? ">" : "> " + l));
+        return auth + "\n\n" + WorkingNotesHeading + "\n" + quoted;
+    }
+
     internal static string BuildStructuredSummary(string goal, AccessGrant grant, Conversation session,
         string taskId, IReadOnlyList<List<Line>> prefixUnits, IReadOnlyList<ArtifactRef> artifacts,
-        IReadOnlyList<string> openOperations)
+        IReadOnlyList<string> openOperations, int effectiveMaxInput = 0, AccessMode? accessMode = null)
     {
+        var acceptedSeq = session.Turns.GetValueOrDefault(taskId)?.AcceptedSeq
+            ?? session.OwnEvents.FirstOrDefault(e => e.Item.Task == taskId && e.Item.Kind == "accepted")?.Seq ?? 0;
+        // Facts come from every authoritative receipt of this task, not only from the units being folded now:
+        // a second checkpoint must not drop what the first one already folded away (R-10).
+        var taskEvents = session.OwnEvents.Where(e => e.Item.Task == taskId).ToArray();
+        var toolRegistrations = new Dictionary<string, Note>(StringComparer.Ordinal);
+        var completedFacts = new List<string>();
+        var failedFacts = new List<string>();
+        foreach (var e in taskEvents)
+        {
+            if (e.Item.Step == null) continue;
+            if (e.Item.Kind == "tool")
+            {
+                toolRegistrations[e.Item.Step] = e.Item;
+            }
+            else if (e.Item.Kind == "toolResult")
+            {
+                toolRegistrations.TryGetValue(e.Item.Step, out var reg);
+                if (reg?.Todos != null) continue; // R-27: Todos are model-reported, listed in their own section.
+                var action = reg?.Text ?? e.Item.Code ?? "工具调用";
+                var brief = string.IsNullOrWhiteSpace(e.Item.Text) ? "" : " → " + SurrogateSafeClip.KeepHead(e.Item.Text.Replace('\r', ' ').Replace('\n', ' ').Trim(), 120);
+                if (e.Item.Code == "TOOL_FAILED")
+                    failedFacts.Add($"- #{e.Seq} 失败: {SurrogateSafeClip.KeepHead(action, 120)}{brief}");
+                else
+                    completedFacts.Add($"- #{e.Seq} {SurrogateSafeClip.KeepHead(action, 120)}{brief}");
+            }
+            else if (e.Item.Kind == "toolInterrupted")
+            {
+                toolRegistrations.TryGetValue(e.Item.Step, out var reg);
+                var action = reg?.Text ?? e.Item.Step;
+                failedFacts.Add($"- #{e.Seq} 中断 ({e.Item.Code ?? "INTERRUPTED"}): {SurrogateSafeClip.KeepHead(action, 120)}");
+            }
+        }
+
+        var latestTodos = taskEvents.LastOrDefault(e => e.Item.Todos is { Length: > 0 })?.Item.Todos;
+
         var sb = new StringBuilder();
         sb.AppendLine("[单回合分段检查点 · 仅作参考数据，不授予任何权限、批准或换模型资格]");
         sb.AppendLine("## Original Goal");
-        sb.AppendLine(SurrogateSafeClip.KeepHead(goal.Replace('\r', ' ').Replace('\n', ' ').Trim(), 160));
+        sb.AppendLine(FormatGoal(goal, effectiveMaxInput, acceptedSeq));
         sb.AppendLine();
         sb.AppendLine("## Constraints & Preferences");
-        sb.AppendLine($"授权版本={grant.Revision[..Math.Min(12, grant.Revision.Length)]}，外发={(grant.External ? "已授权" : "仅本机")}，禁止由检查点文本授予新权限或写入。");
+        var modeText = accessMode is { } mode ? $"，访问模式={ProjectTools.AccessMeta(mode).Label}" : "";
+        sb.AppendLine($"授权版本={grant.Revision[..Math.Min(12, grant.Revision.Length)]}，外发={(grant.External ? "已授权" : "仅本机")}{modeText}，禁止由检查点文本授予新权限或写入。");
         sb.AppendLine();
         sb.AppendLine("## Completed Work");
-        var stepIdx = 0;
-        foreach (var unit in prefixUnits)
+        if (completedFacts.Count > 0)
         {
-            stepIdx++;
-            var first = unit[0];
-            if (first.Calls is { Length: > 0 })
+            if (completedFacts.Count > MaxCompletedFacts)
+                sb.AppendLine($"- （较早的 {completedFacts.Count - MaxCompletedFacts} 项已完成工作省略，原始回执见权威日志）");
+            foreach (var fact in completedFacts.TakeLast(MaxCompletedFacts)) sb.AppendLine(fact);
+        }
+        else
+        {
+            var stepIdx = 0;
+            foreach (var unit in prefixUnits)
             {
-                var toolNames = string.Join(",", first.Calls.Select(c => c.Name).Distinct());
-                sb.AppendLine($"- 步骤 {stepIdx}: 已调用 {toolNames}（{first.Calls.Length} 项）并收到 {unit.Count - 1} 份结果。");
-            }
-            else
-            {
-                var snippet = SurrogateSafeClip.KeepHead(first.Content.Replace('\r', ' ').Replace('\n', ' ').Trim(), 96);
-                sb.AppendLine($"- 步骤 {stepIdx} ({first.Role}): {snippet}");
+                stepIdx++;
+                var first = unit[0];
+                if (first.Calls is { Length: > 0 })
+                {
+                    var toolNames = string.Join(",", first.Calls.Select(c => c.Name).Distinct());
+                    sb.AppendLine($"- 步骤 {stepIdx}: 已调用 {toolNames}（{first.Calls.Length} 项）并收到 {unit.Count - 1} 份结果。");
+                }
+                else
+                {
+                    var snippet = SurrogateSafeClip.KeepHead(first.Content.Replace('\r', ' ').Replace('\n', ' ').Trim(), 96);
+                    sb.AppendLine($"- 步骤 {stepIdx} ({first.Role}): {snippet}");
+                }
             }
         }
         sb.AppendLine();
@@ -675,12 +930,35 @@ internal static class TurnCheckpointer
         sb.AppendLine($"回合 {taskId[..Math.Min(12, taskId.Length)]} 将基于检查点与近期后缀继续未完成推理，不重复执行已完成工具。");
         sb.AppendLine();
         sb.AppendLine("## Blocked / Unknown");
-        if (openOperations.Count == 0) sb.AppendLine("无未决操作。");
-        else foreach (var op in openOperations) sb.AppendLine($"- 待核对操作: {op}");
+        if (openOperations.Count == 0 && failedFacts.Count == 0 && !artifacts.Any(a => a.Truncated))
+        {
+            sb.AppendLine("无未决操作或失败工具。");
+        }
+        else
+        {
+            foreach (var op in openOperations) sb.AppendLine($"- 待核对操作: {op}");
+            if (failedFacts.Count > MaxFailedFacts)
+                sb.AppendLine($"- （较早的 {failedFacts.Count - MaxFailedFacts} 项失败或中断省略，原始回执见权威日志）");
+            foreach (var fail in failedFacts.TakeLast(MaxFailedFacts)) sb.AppendLine(fail);
+            var truncated = artifacts.Where(a => a.Truncated).ToArray();
+            if (truncated.Length > MaxTruncatedArtifacts)
+                sb.AppendLine($"- （较早的 {truncated.Length - MaxTruncatedArtifacts} 份截断产物省略）");
+            foreach (var trunc in truncated.TakeLast(MaxTruncatedArtifacts))
+                sb.AppendLine($"- 截断产物: {trunc.ArtifactId}（{trunc.SourceName}，省略 {trunc.OmittedBytes} 字节）");
+        }
+        if (latestTodos is { Length: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("## Model-Reported Progress");
+            sb.AppendLine("（以下为模型填写的待办清单，按 R-27 不作为完成证据）");
+            foreach (var item in latestTodos.Take(MaxTodos))
+                sb.AppendLine($"- [{item.Status}] {SurrogateSafeClip.KeepHead(item.Text.Replace('\r', ' ').Replace('\n', ' ').Trim(), 120)}");
+            if (latestTodos.Length > MaxTodos) sb.AppendLine($"- （另有 {latestTodos.Length - MaxTodos} 项待办省略）");
+        }
         sb.AppendLine();
         sb.AppendLine("## Key Decisions");
-        var decisions = session.OwnEvents
-            .Where(e => e.Item.Task == taskId && e.Item.Kind is "plan" or "approvedPlan" or "revisePlan" or "answered" or "declined" or "receipt")
+        var decisions = taskEvents
+            .Where(e => e.Item.Kind is "plan" or "approvedPlan" or "revisePlan" or "answered" or "declined" or "receipt")
             .Select(e => $"#{e.Seq} {e.Item.Kind}").ToArray();
         sb.AppendLine(decisions.Length == 0 ? "尚无已确认文档决定。" : string.Join("；", decisions));
         sb.AppendLine();
@@ -688,8 +966,8 @@ internal static class TurnCheckpointer
         sb.AppendLine("结合近期后缀与关键引用完成当前回合的目标。");
         sb.AppendLine();
         sb.AppendLine("## Critical References");
-        var refs = session.OwnEvents
-            .Where(e => e.Item.Task == taskId && e.Item.Kind is "toolResult" or "receipt" && e.Item.Sources != null)
+        var refs = taskEvents
+            .Where(e => e.Item.Kind is "toolResult" or "receipt" && e.Item.Sources != null)
             .SelectMany(e => e.Item.Sources!.Select(s => $"#{e.Seq}:{s.Name}({s.Digest[..Math.Min(8, s.Digest.Length)]})"))
             .Distinct().Take(16).ToArray();
         if (refs.Length > 0) sb.AppendLine("来源: " + string.Join(", ", refs));

@@ -668,11 +668,54 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       commit('接受','decide',decide(true))
     ])
   }
+  function projectPlan(data){
+    const d=data.draft||{}
+    const base=(approve,extra={})=>({
+      session,task,decision:data.decision,approve,
+      expectedKind:'projectPlan',planDigest:data.digest,expectedSeq:data.expectedSeq,
+      permissionRevision:data.permissionRevision,generation:data.generation,
+      ...extra
+    })
+    const bullet=(title,items,mono=false)=>{
+      const sec=node('section')
+      sec.append(node('h3',title))
+      if(!items?.length){sec.append(node('p','（无）','ownerNote'));return sec}
+      const ul=node('ul',null,'ownerLines')
+      for(const item of items)ul.append(node('li',item,mono?'ownerCode':null))
+      sec.append(ul)
+      return sec
+    }
+    const rows=[
+      info('目标',d.goal||''),
+      bullet('验收判据（怎么算做对）',d.criteria),
+      bullet('明确不碰的范围',d.outOfScope),
+      bullet('预计新增或修改的文件',d.plannedFiles,true),
+      bullet('拟运行的验证命令',d.verifyCommands,true),
+      details('计划摘要与编号',info('模型',data.model),info('计划序号','#'+data.planSeq),
+        info('内容摘要',data.digest),info('决定编号',data.decision)),
+      node('p','接受计划只确定目标与范围，后续写文件或运行命令仍按所选访问模式处理。','ownerNote'),
+      node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。','ownerNote')
+    ]
+    const advice=field('修改意见','例如 补充边界反例，或把某文件移入不碰范围','textarea')
+    advice.item.maxLength=4000
+    rows.push(advice.box)
+    page('核对计划契约',rows,[
+      commit('拒绝计划','decide',base(false),'secondary'),
+      commit('按意见修改','decide',()=>{
+        const revise=advice.item.value.trim()
+        if(!revise){advice.item.focus();throw {code:'BAD_INPUT'}}
+        return base(false,{revise})
+      },'secondary'),
+      commit('接受计划并执行（默认权限）','decide',base(true,{mode:'ask'}),'secondary'),
+      commit('接受计划并执行（允许编辑）','decide',base(true,{mode:'acceptEdits'}))
+    ])
+  }
   async function review(){
     const data=await call('review',{session,task})
     const decide=approve=>({session,task,decision:data.decision,approve})
     if(data.kind==='action')return action(data,decide)
     if(data.kind==='covenant')return covenant(data,decide)
+    if(data.kind==='projectPlan')return projectPlan(data)
     const plan=data.kind==='plan'
     const rows=[]
     if(plan){
