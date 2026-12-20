@@ -88,12 +88,13 @@ def step (s : State) : Event → State
 def run (s : State) (es : List Event) : State := es.foldl step s
 
 inductive Work where
-  | read | settle | request | change | automatic
+  | read | settle | cleanup | request | change | automatic
   deriving DecidableEq
 
-/-- R-27, D-82. Severe stops only automatic work. Unknown space stops nothing by itself. -/
+/-- R-27, D-82, D-86. Severe stops only automatic work. Unknown space stops nothing by itself.
+Zero-new-block cleanup of artifacts and temporary files stays open even while paused. -/
 def admits : Status → Work → Bool
-  | _, .read | _, .settle => true
+  | _, .read | _, .settle | _, .cleanup => true
   | .paused, _ => false
   | .severe, .automatic => false
   | _, _ => true
@@ -143,9 +144,10 @@ theorem paused_until_rechecked (es : List Event) (s : State) (h : s.latched = tr
     simp only [List.all_cons, Bool.and_eq_true] at k
     exact ih (step s e) (only_recheck_clears s e h k.1) k.2
 
-/-- R-27. After a full disk nothing new is admitted, however the space readings change. -/
+/-- R-27, D-86. After a full disk nothing new (request, change, automatic) is admitted,
+however the space readings change; read, settle and zero-new-block cleanup stay open. -/
 theorem nothing_new_after_full (es : List Event) (s : State) (w : Work)
-    (k : es.all keeps = true) (hr : w ≠ .read) (hs : w ≠ .settle) :
+    (k : es.all keeps = true) (hr : w ≠ .read) (hs : w ≠ .settle) (hc : w ≠ .cleanup) :
     admits (status (run (step s .full) es)) w = false := by
   rw [paused_until_rechecked es (step s .full) (by simp [step]) k]
   cases w <;> simp_all [admits]
@@ -155,6 +157,16 @@ theorem settlement_is_always_admitted (st : Status) : admits st .settle = true :
 
 theorem reading_is_always_admitted (st : Status) : admits st .read = true := by
   cases st <;> rfl
+
+/-- R-27 (D-86). Zero-new-block cleanup of artifacts and temporary files stays open while paused. -/
+theorem cleanup_is_always_admitted (st : Status) : admits st .cleanup = true := by
+  cases st <;> rfl
+
+/-- R-28 (D-86). Even after cleanup frees enough space for a probe to read normal,
+the pause latch stays active until the user runs recheck. -/
+theorem cleanup_probe_still_paused (s : State) :
+    status (run (step s .full) [.probe .normal]) = .paused := by
+  exact paused_until_rechecked [.probe .normal] (step s .full) (by simp [step]) (by decide)
 
 theorem severe_stops_only_automatic (w : Work) : admits .severe w = false ↔ w = .automatic := by
   cases w <;> simp [admits]

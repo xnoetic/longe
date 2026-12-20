@@ -10,7 +10,10 @@ internal sealed record ShellPreferences(
     string ChatWidth="standard",
     string SendShortcut="enter",
     int TerminalFontSize=13,
-    bool ShowSolarTermName=true);
+    bool ShowSolarTermName=true,
+    bool AutoCleanupArtifacts=false,
+    DateTimeOffset? LastCleanupAt=null,
+    long? LastCleanupBytes=null);
 
 internal sealed record ShellPreferencesPatch(
     long Revision,
@@ -20,7 +23,8 @@ internal sealed record ShellPreferencesPatch(
     string? ChatWidth=null,
     string? SendShortcut=null,
     int? TerminalFontSize=null,
-    bool? ShowSolarTermName=null);
+    bool? ShowSolarTermName=null,
+    bool? AutoCleanupArtifacts=null);
 
 // D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
@@ -71,7 +75,10 @@ internal sealed class ShellSettings(string home)
                 patch.ChatWidth ?? current.ChatWidth,
                 patch.SendShortcut ?? current.SendShortcut,
                 patch.TerminalFontSize ?? current.TerminalFontSize,
-                patch.ShowSolarTermName ?? current.ShowSolarTermName);
+                patch.ShowSolarTermName ?? current.ShowSolarTermName,
+                patch.AutoCleanupArtifacts ?? current.AutoCleanupArtifacts,
+                current.LastCleanupAt,
+                current.LastCleanupBytes);
             if (!Valid(merged)) throw new HostError("BAD_INPUT");
             if (Same(merged,current)) return current;
             var next=merged with {Revision=current.Revision+1};
@@ -80,10 +87,21 @@ internal sealed class ShellSettings(string home)
         }
     }
 
+    internal void RecordCleanup(DateTimeOffset at,long freedBytes)
+    {
+        lock (gate)
+        {
+            var current=Read();
+            var next=current with {Revision=current.Revision+1,LastCleanupAt=at,LastCleanupBytes=freedBytes};
+            DevelopmentProfile.Store(home,Name,next);
+        }
+    }
+
     private static bool Same(ShellPreferences a,ShellPreferences b) =>
         a.ShowTutorial==b.ShowTutorial && a.ThemeMode==b.ThemeMode && a.ShowLandscape==b.ShowLandscape &&
         a.ChatWidth==b.ChatWidth && a.SendShortcut==b.SendShortcut && a.TerminalFontSize==b.TerminalFontSize &&
-        a.ShowSolarTermName==b.ShowSolarTermName;
+        a.ShowSolarTermName==b.ShowSolarTermName && a.AutoCleanupArtifacts==b.AutoCleanupArtifacts &&
+        a.LastCleanupAt==b.LastCleanupAt && a.LastCleanupBytes==b.LastCleanupBytes;
 
     private static bool Valid(ShellPreferences value) =>
         value.ThemeMode is null or "light" or "dark" or "system" &&

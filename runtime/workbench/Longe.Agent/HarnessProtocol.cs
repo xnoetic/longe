@@ -434,6 +434,8 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
     private string BlobPath(string digest) => Path.Combine(directory, digest + ".blob");
     private string MetaPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".meta");
     private string CleanedPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".cleaned");
+    internal bool IsCleaned(string artifactId) => Wire.ValidId(artifactId) &&
+        LocalPathProbe.InspectKind(CleanedPath(artifactId)) == LocalPathEntryKind.RegularFile;
 
     internal (ArtifactRef? Reference, bool StoragePaused) MaterializeCommandOutput(
         Conversation session, AccessGrant grant, string stepKey, string command, string fullText,
@@ -475,24 +477,39 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
         return (reference, false);
     }
 
-    // #152 / #160. Mark an artifact as cleaned by user storage cleanup without breaking history.
+    // #152 / #160 (D-86). Mark an artifact as cleaned by user storage cleanup without breaking history
+    // and WITHOUT allocating new disk blocks so cleanup succeeds even during STORAGE_PAUSED / ENOSPC:
+    // renames <id>.meta -> <id>.cleaned in place (same directory POSIX rename) and truncates to 0 bytes,
+    // then unlinks the .blob if no remaining uncleaned .meta references that digest.
     internal void MarkCleaned(string artifactId)
     {
         Wire.RequireId(artifactId);
         var metaPath = MetaPath(artifactId);
+        var cleanedPath = CleanedPath(artifactId);
         string? digestToDrop = null;
-        if (LocalPathProbe.InspectKind(metaPath) == LocalPathEntryKind.RegularFile)
+        var hasMeta = LocalPathProbe.InspectKind(metaPath) == LocalPathEntryKind.RegularFile;
+        if (hasMeta)
         {
-            var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
-            if (meta != null)
+            try
             {
-                digestToDrop = meta.Digest;
-                var updated = meta with { Cleaned = true };
-                Wire.Write(metaPath, JsonSerializer.SerializeToUtf8Bytes(updated, Wire.Json), false);
+                var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
+                digestToDrop = meta?.Digest;
             }
+            catch { }
+            // Step 1 (reference first, zero new blocks): atomic same-directory rename .meta -> .cleaned, then truncate.
+            File.Move(metaPath, cleanedPath, overwrite: true);
+            try
+            {
+                using var fs = new FileStream(cleanedPath, FileMode.Open, FileAccess.Write, FileShare.None);
+                fs.SetLength(0);
+            }
+            catch { }
         }
-        OwnerOnlyPath.EnsureDirectory(directory);
-        Wire.Write(CleanedPath(artifactId), Wire.Utf8.GetBytes("cleaned\n"), false);
+        else if (LocalPathProbe.InspectKind(cleanedPath) != LocalPathEntryKind.RegularFile)
+        {
+            OwnerOnlyPath.EnsureDirectory(directory);
+            Wire.Write(cleanedPath, [], false);
+        }
         if (!string.IsNullOrEmpty(digestToDrop))
         {
             var stillReferenced = Directory.Exists(directory) && Directory.EnumerateFiles(directory, "*.meta")
@@ -508,7 +525,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
             if (!stillReferenced)
             {
                 var blob = BlobPath(digestToDrop);
-                if (File.Exists(blob)) File.Delete(blob);
+                if (LocalPathProbe.InspectKind(blob) == LocalPathEntryKind.RegularFile) File.Delete(blob);
             }
         }
     }
@@ -629,6 +646,8 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
         if (entry.PermissionRevision != grant.Revision) throw new DeskError("REVOKED");
         var material = grant.Read(entry.SourceId);
         if (material.Source.Digest != entry.SourceDigest) throw new DeskError("CHANGED");
+        if (LocalPathProbe.InspectKind(CleanedPath(artifactId)) == LocalPathEntryKind.RegularFile)
+            throw new DeskError("CLEANED");
 
         var metaPath = MetaPath(artifactId);
         if (LocalPathProbe.InspectKind(metaPath) != LocalPathEntryKind.RegularFile)

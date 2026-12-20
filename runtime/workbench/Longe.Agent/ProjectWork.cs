@@ -27,7 +27,7 @@ public sealed partial class AgentDesk
         var s=log.Read(Wire.RequireId(input.Session));
         var toolResult=s.Events.LastOrDefault(e=>e.Item.Kind=="toolResult" && e.Item.Step==input.Step)?.Item;
         var cmdArtifact=toolResult?.Artifacts?.FirstOrDefault(a=>a.SourceId.StartsWith("cmd:",StringComparison.Ordinal));
-        if (outputs.TryGetValue((s.Id,input.Step),out var mem))
+        if (outputs.TryGetValue((s.Id,input.Step),out var mem) && (cmdArtifact==null || !artifacts.IsCleaned(cmdArtifact.ArtifactId)))
             return new {text=mem,artifactId=cmdArtifact?.ArtifactId,status=(string?)null};
         if (cmdArtifact!=null)
         {

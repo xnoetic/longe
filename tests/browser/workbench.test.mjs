@@ -5130,3 +5130,95 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   assert.equal(await lastDesk.locator('#record [data-kind=accepted]').count(),0)
   assert.deepEqual([errors,outside],[[],[]])
 })
+
+// D-86, Host R-27/R-28 (#160). Storage cleanup & audit UI:
+// - STORAGE_PAUSED escape button opens Settings -> storage-cleanup, scans & cleans Layer 1/2 residuals
+//   without auto-resuming pause, then "重新检查" resumes cleanly
+// - Auto-cleanup default OFF with mandatory preview before enabling
+// - Read-only storage audit, compact 702x587 + dark theme, and untrusted page refusal
+test('#160 storage cleanup UI, paused escape hatch, auto-cleanup preview and audit',
+  {timeout:120000},async t=>{
+  const {launch,down,errors,outside,temp}=await entry(t)
+  const page0=await launch()
+  await openApp(page0)
+  await page0.close()
+  down()
+
+  // Seed an old crash temp file (>24h) and an idle practice folder inside owner-only workbench-sessions-v1, plus STORAGE_PAUSED mark.
+  const {utimesSync,chmodSync}=await import('node:fs')
+  const store=join(temp,'home/workbench-sessions-v1')
+  mkdirSync(store,{recursive:true,mode:0o700})
+  chmodSync(store,0o700)
+  const tmpFile=join(store,'.longe-crash-test.tmp')
+  writeFileSync(tmpFile,'X'.repeat(65536),{mode:0o600})
+  const oldTime=new Date(Date.now()-48*3600*1000)
+  utimesSync(tmpFile,oldTime,oldTime)
+  const pracRoot=join(store,'practice')
+  mkdirSync(pracRoot,{recursive:true,mode:0o700})
+  chmodSync(pracRoot,0o700)
+  const pracDir=join(pracRoot,'11111111111111111111111111111111')
+  mkdirSync(pracDir,{recursive:true,mode:0o700})
+  chmodSync(pracDir,0o700)
+  writeFileSync(join(pracDir,'sample.md'),'Y'.repeat(32768),{mode:0o600})
+
+  const mark=join(temp,'home/storage-paused-v1')
+  writeFileSync(mark,'')
+
+  const page=await launch(),desk=await openApp(page)
+  const notice=desk.locator('#storageNotice')
+  await notice.filter({hasText:'已暂停新的写入和请求'}).waitFor()
+
+  // Signed page CANNOT call Host cleanup directly via service channel.
+  const denied=await desk.locator('body').evaluate(async()=>{
+    try{await Longe.service('clean',{});return 'ALLOWED'}
+    catch(e){return e?.message||'DENIED'}
+  })
+  assert.equal(denied,'DENIED')
+
+  // Click "清理 Longe 空间…" inside paused workbench banner -> opens Host trusted Settings & auto-scans!
+  await checkGeometry(page,1280,800)
+  await button(notice,'清理 Longe 空间…').click({delay:80})
+  const sp=page.locator('#settingsPage')
+  const cleanupSec=sp.locator('[data-setting-id="storage-cleanup"]')
+  await cleanupSec.locator('#settingsStorageClean:enabled').waitFor()
+  assert.match(await cleanupSec.innerText(),/安全残留与孤儿文件/)
+  assert.match(await cleanupSec.innerText(),/已结束的离线练习副本/)
+  // Layer 3 archived attachments disabled during STORAGE_PAUSED.
+  await cleanupSec.locator('.spCleanupArchived summary').click()
+  assert.match(await cleanupSec.innerText(),/暂停保护期间请先清理上方产物与残留并点击「重新检查」/)
+
+  // Clean Layer 1 + Layer 2 while STORAGE_PAUSED!
+  await cleanupSec.locator('#settingsStorageClean').click()
+  await cleanupSec.locator('.spCleanupStatus').filter({hasText:/清理完成，已释放/}).waitFor()
+  assert.equal(existsSync(tmpFile),false)
+  assert.equal(existsSync(pracDir),false)
+  // Pause latch MUST remain active until user clicks 重新检查!
+  assert.equal(existsSync(mark),true)
+  assert.match(await sp.locator('[data-setting-id="storage"] .spStorageState').innerText(),/已暂停保护/)
+
+  // Click "立即重新检查" -> lifts pause cleanly per R-28!
+  await button(cleanupSec,'立即重新检查').click()
+  await sp.locator('[data-setting-id="storage"]').getByRole('status').filter({hasText:/已恢复|检查完成/}).waitFor()
+  assert.equal(existsSync(mark),false)
+
+  // Auto-cleanup toggle is default OFF; toggling ON shows preview and requires confirmation.
+  const autoToggle=cleanupSec.locator('#settingsAutoCleanToggle')
+  assert.equal(await autoToggle.getAttribute('aria-checked'),'false')
+  await autoToggle.click()
+  await cleanupSec.locator('#settingsAutoCleanConfirm').waitFor()
+  assert.match(await cleanupSec.locator('.spAutoPreviewBox').innerText(),/预览结果/)
+  await cleanupSec.locator('#settingsAutoCleanConfirm').click()
+  await page.waitForFunction(()=>document.querySelector('#settingsAutoCleanToggle')?.getAttribute('aria-checked')==='true')
+
+  // Read-only storage audit runs cleanly.
+  await cleanupSec.locator('#settingsStorageAudit').click()
+  await cleanupSec.getByText(/账实一致/).waitFor()
+
+  // Compact 702x587 & dark theme geometry without horizontal overflow or path leaks.
+  await sp.locator('#settingsTab-appearance').click()
+  await sp.locator('#themeDark').click()
+  await sp.locator('#settingsTab-about').click()
+  await checkGeometry(page,702,587,sp)
+  assert.doesNotMatch(await cleanupSec.innerText(),new RegExp(temp.split('/').at(-1)))
+  assert.deepEqual([errors,outside],[[],[]])
+})
