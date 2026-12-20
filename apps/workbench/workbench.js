@@ -219,7 +219,10 @@ function render(){
   if(updateTrace()){
     renderTurns()
     renderContextRing()
-  }else if(first)renderContextRing()
+  }else{
+    if(first)renderContextRing()
+    if(s.turnChecks?.length)renderTurnChecks(new Map(traceModel.turns.map(t=>[t.id,t])))
+  }
   renderPanel()
   $('streamTitle').textContent=activeAgent().label
   $('live').hidden=!s.busy||!s.stream

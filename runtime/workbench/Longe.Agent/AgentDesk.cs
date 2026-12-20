@@ -324,6 +324,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             attempt=job?.Step,generation=binding.Generation,
             capability=resolvedCapability,
             turn=activeTurn,
+            turnChecks=TurnChecksFor(s,orphan),
             instructions=BuildInstructionHealth(s,job,chosen),
             resources=s.Resources.Values.ToArray(),
             checkpoints=s.Checkpoints.ToArray(),
