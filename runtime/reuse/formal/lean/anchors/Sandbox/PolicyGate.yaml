@@ -1,0 +1,29 @@
+model: Sandbox/PolicyGate.lean
+reviewedAt: 13e3d6f5651c36d97ed58996df2b7dbb14f18d71
+anchors:
+- symbol: Longe.Sandbox.SessionSandboxProcesses.Enter
+  pathHint: src/Longe.Sandbox/SandboxProcessLaunch.cs
+  role: guard
+  claims:
+  - step_preserves_inv
+  - run_preserves_inv
+  assumptions:
+  - enter-rejects-when-session-policy-changing-else-increments-active
+  normalizedSignatureHash: sha256:b3d64064ab9f50126f7f7f17fd9fd1679601cdb3f20ff2d795bd3a181502d865
+  normalizedBodyHash: sha256:c8105ec4577ae424e12d0d284d51ac2a1ae924c925635e76c4bdcb5b8bf699ce
+  referencedSymbolsHash: sha256:b46a31e4418690d6d03a131f4aadaf80a91cb0cb3f7991d85d31632025a9f338
+  disposition: mapped
+- symbol: Longe.Sandbox.SessionSandboxProcesses.PreparePolicyChange
+  pathHint: src/Longe.Sandbox/SandboxProcessLaunch.cs
+  role: guard
+  claims:
+  - updPer_same
+  - updPer_other
+  - step_preserves_inv
+  - run_preserves_inv
+  assumptions:
+  - policy-change-requires-zero-active-processes-and-no-concurrent-change
+  normalizedSignatureHash: sha256:313098ed0a47a0b2c0fcfcc377e539996bef2d3ad2a5c7ce638e47c0ac949a92
+  normalizedBodyHash: sha256:90f0a67b3f07388d89da15d8f14a3372035601ba2decaec6a32cee8f6bcf1331
+  referencedSymbolsHash: sha256:b46a31e4418690d6d03a131f4aadaf80a91cb0cb3f7991d85d31632025a9f338
+  disposition: mapped

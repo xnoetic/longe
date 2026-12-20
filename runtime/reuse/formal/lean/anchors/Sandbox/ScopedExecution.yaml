@@ -1,0 +1,81 @@
+model: Sandbox/ScopedExecution.lean
+reviewedAt: 27277a8c140f95cda004b4a9817bd7fc90032ac8
+anchors:
+- symbol: Longe.Sandbox.Local.SandboxWritableRoots.ScopedFor
+  pathHint: src/Longe.Sandbox.Local/SandboxWritableRoots.cs
+  role: guard
+  claims:
+  - read_only_with_a_scope_grants_no_write
+  - effective_writable_never_exceeds_the_scope
+  - effective_writable_never_exceeds_the_session_policy
+  - workspace_write_requires_both_sides
+  assumptions:
+  - scope-is-an-upper-bound-that-only-narrows-the-session-policy
+  - read-only-carries-no-writable-root-and-danger-full-access-takes-the-scope-as-its-only-bound
+  normalizedSignatureHash: sha256:684e60dcee5bd73a94c8984047384cb88d8604a56d343e16a46489353eed4001
+  normalizedBodyHash: sha256:07803f391a77d4525d1de92d9dc917a2a46839ec8988a1afdcf61a2215c4a335
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxWritableRoots.Intersect
+  pathHint: src/Longe.Sandbox.Local/SandboxWritableRoots.cs
+  role: transition
+  claims:
+  - intersect_never_widens
+  assumptions:
+  - per-pair-intersection-picks-the-narrower-root-by-canonical-path-containment
+  - an-empty-side-yields-an-empty-intersection
+  normalizedSignatureHash: sha256:c908d7ccf94b9f07a6ca43ed461e94e168ce5cd8c382c30677f6190c9229e794
+  normalizedBodyHash: sha256:2607e8a176cd1897f05af32fc10a2fe33fd218e97451ff73c512138062cd94dc
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxWritableRoots.For(SandboxPolicy, string)
+  pathHint: src/Longe.Sandbox.Local/SandboxWritableRoots.cs
+  role: transition
+  claims:
+  - effective_writable_never_exceeds_the_session_policy
+  assumptions:
+  - only-workspace-write-derives-workspace-plus-temp-roots
+  - the-write-gate-and-the-seatbelt-profile-read-the-same-derivation
+  normalizedSignatureHash: sha256:d716e7cbfbe8afc30e24cb6ffeed5a73705fd7aaa1ae83f3a1f4da26a40f997e
+  normalizedBodyHash: sha256:68719fa7aca5f863e54eaed2b00c887a07ae1aaa237714148d9a3503742d5515
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedSubprocessRuntime.PrepareLaunchCore
+  pathHint: src/Longe.Sandbox.Local/SandboxedSubprocessRuntime.cs
+  role: transition
+  claims:
+  - legacy_seatbelt_allows_scope_write_under_read_only
+  - effective_writable_never_exceeds_the_scope
+  - launch_uses_the_callers_cwd
+  assumptions:
+  - the-scoped-branch-passes-the-shared-effective-writable-roots-to-BuildScoped
+  - the-callers-cwd-survives-both-launch-shapes
+  - effective-cwd-and-scope-are-preserved-across-all-presets
+  normalizedSignatureHash: sha256:159c9eb7d3ee7d63195560766a11aabc05166e9e9e5d390ff1798ac533830ed9
+  normalizedBodyHash: sha256:36ae2eeee16882bb6dde4ee5d582e44fa9eef4595cf6abd0ccbea20084a862b3
+  referencedSymbolsHash: sha256:35509583a1365c25c75246d8f6d5e7de73adfecdc49d8a255bd6673ad824306c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedFileSystem.WritableAsync
+  pathHint: src/Longe.Sandbox.Local/SandboxedFileSystem.cs
+  role: guard
+  claims:
+  - legacy_fs_denies_read_only
+  - workspace_write_requires_both_sides
+  assumptions:
+  - the-in-process-write-gate-uses-the-same-derivation-as-the-seatbelt-profile
+  - read-only-is-rejected-before-the-writable-root-check
+  normalizedSignatureHash: sha256:b666925ca53ab49f2e45a7f2c3481c7e8a2e164423697186881c2dfb564ef240
+  normalizedBodyHash: sha256:d066fb971984840fd5bec33ed2f63f3492844107b446dc8aa9413fb2e615a789
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SessionSandboxState.Snapshot
+  pathHint: src/Longe.Sandbox.Local/SessionSandboxState.cs
+  role: guard
+  claims: []
+  assumptions:
+  - declared-scope-write-roots-must-stay-under-the-workspace-write-surface-otherwise-the-snapshot-fails-closed
+  - modeling-that-configuration-check-would-only-restate-the-membership-test-so-it-is-out-of-scope
+  normalizedSignatureHash: sha256:d99c4a729899ed134502090159ecd92d7ed9c18982178061d390de171efd9255
+  normalizedBodyHash: sha256:1f5247ded1a83b87ea076f799373aaf1ec8857393db0ac18f5e1e9f978bbf232
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: out-of-scope-with-assumption

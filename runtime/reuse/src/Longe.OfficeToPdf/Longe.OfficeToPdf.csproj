@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\Longe.LocalStorage\Longe.LocalStorage.csproj" />
+    <ProjectReference Include="..\Longe.OfficeToPdf.Contracts\Longe.OfficeToPdf.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

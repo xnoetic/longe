@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Sandbox.Local.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cordis\Cordis.csproj" />
+    <ProjectReference Include="..\Longe.Fs\Longe.Fs.csproj" />
+    <ProjectReference Include="..\Longe.Fs.Local\Longe.Fs.Local.csproj" />
+    <ProjectReference Include="..\Longe.Http\Longe.Http.csproj" />
+    <ProjectReference Include="..\Longe.Sandbox\Longe.Sandbox.csproj" />
+    <ProjectReference Include="..\Longe.Subprocess\Longe.Subprocess.csproj" />
+    <ProjectReference Include="..\Longe.Subprocess.Local\Longe.Subprocess.Local.csproj" />
+  </ItemGroup>
+
+  <!--
+    仅在 Linux 本机编译，或显式提供 Linux 交叉编译器 $(LongeLinuxCc) 且目标 RID 为 linux-* 时，
+    才编译并随构建/发布打包 longe-landlock-run 原生 ELF 启动器；严禁在 macOS 上把宿主 cc 产出的
+    Mach-O 桩二进制混入构建输出或 `-r linux-x64` 跨平台发布目录。
+  -->
+  <PropertyGroup>
+    <_TargetsLinuxRuntime>false</_TargetsLinuxRuntime>
+    <_TargetsLinuxRuntime Condition="'$(RuntimeIdentifier)' != '' and $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('linux'))">true</_TargetsLinuxRuntime>
+    <_TargetsLinuxRuntime Condition="'$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux')) == 'true'">true</_TargetsLinuxRuntime>
+    <_ShouldBuildLandlockHelper>false</_ShouldBuildLandlockHelper>
+    <_ShouldBuildLandlockHelper Condition="'$(_TargetsLinuxRuntime)' == 'true' and ($([MSBuild]::IsOSPlatform('Linux')) == 'true' or '$(LongeLinuxCc)' != '')">true</_ShouldBuildLandlockHelper>
+    <_LandlockCompiler Condition="'$(LongeLinuxCc)' != ''">$(LongeLinuxCc)</_LandlockCompiler>
+    <_LandlockCompiler Condition="'$(LongeLinuxCc)' == ''">cc</_LandlockCompiler>
+    <_LandlockObjSubdir Condition="'$(RuntimeIdentifier)' != ''">$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)</_LandlockObjSubdir>
+    <_LandlockObjSubdir Condition="'$(RuntimeIdentifier)' == ''">$(Configuration)/$(TargetFramework)</_LandlockObjSubdir>
+    <LandlockRunHelper Condition="'$(_ShouldBuildLandlockHelper)' == 'true'">$(MSBuildProjectDirectory)/obj/$(_LandlockObjSubdir)/longe-landlock-run</LandlockRunHelper>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(_ShouldBuildLandlockHelper)' == 'true'">
+    <None Include="$(LandlockRunHelper)"
+          Link="longe-landlock-run"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="BuildLandlockRunHelper"
+          BeforeTargets="CoreCompile"
+          Condition="'$(_ShouldBuildLandlockHelper)' == 'true'"
+          Inputs="$(MSBuildProjectDirectory)/native/longe-landlock-run.c"
+          Outputs="$(LandlockRunHelper)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(LandlockRunHelper)'))" />
+    <Exec Command="$(_LandlockCompiler) -std=c11 -O2 -Wall -Wextra -Werror &quot;$(MSBuildProjectDirectory)/native/longe-landlock-run.c&quot; -o &quot;$(LandlockRunHelper)&quot;" />
+  </Target>
+
+</Project>

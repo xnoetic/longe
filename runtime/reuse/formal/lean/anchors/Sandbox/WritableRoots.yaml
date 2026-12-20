@@ -1,0 +1,61 @@
+model: Sandbox/WritableRoots.lean
+reviewedAt: 2363789635a5894097c99f519ea4ea4a6e47ddb6
+anchors:
+- symbol: Longe.Sandbox.Local.SandboxWritableRoots.For(SandboxPolicy, string, string)
+  pathHint: src/Longe.Sandbox.Local/SandboxWritableRoots.cs
+  role: guard
+  claims:
+  - foldl_normStep_clean
+  - norm_of_clean
+  - clean_append
+  assumptions:
+  - only-workspace-write-grants-workspace-and-canonicalized-temp-roots
+  normalizedSignatureHash: sha256:ee89be70fc79a7801036c8eb28d9f413f62aa8447dbcc6daadd67adb403cc441
+  normalizedBodyHash: sha256:01763e6e1b82d384af2957921b089dac9c1e9b2a5edbb30b264b2c0d8568e49a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxWritableRoots.CanonicalizeArea
+  pathHint: src/Longe.Sandbox.Local/SandboxWritableRoots.cs
+  role: transition
+  claims:
+  - norm_of_clean
+  assumptions:
+  - canonicalize-root-falls-back-to-trimmed-spelling-on-sandbox-exception
+  normalizedSignatureHash: sha256:490da638f45962b08767f4f95ed3cdc350b32f7a32338fd7bf8bab84b9504905
+  normalizedBodyHash: sha256:d23d6dd6e277b96d9cf5847c04f3fb2a8dfd16b32ef925cf23173d564ecb4005
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedFileSystem.IsUnder
+  pathHint: src/Longe.Sandbox.Local/SandboxedFileSystem.cs
+  role: guard
+  claims:
+  - common_self_prefix
+  - common_append_self
+  assumptions:
+  - relative-path-check-rejects-parent-traversal-and-rooted-results
+  normalizedSignatureHash: sha256:ad9a7c47969e035311738d15ff6bc78e05a40cc82474e64bd444ca566a19e4da
+  normalizedBodyHash: sha256:386be0c3cf846dee739d2a40756aa54d36e55a03e7e20469cbfe9da9cbe3c0c4
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedFileSystem.WritableAsync
+  pathHint: src/Longe.Sandbox.Local/SandboxedFileSystem.cs
+  role: guard
+  claims:
+  - common_self_prefix
+  assumptions:
+  - readonly-denies-and-workspace-write-requires-target-under-allowed-roots
+  normalizedSignatureHash: sha256:b666925ca53ab49f2e45a7f2c3481c7e8a2e164423697186881c2dfb564ef240
+  normalizedBodyHash: sha256:d066fb971984840fd5bec33ed2f63f3492844107b446dc8aa9413fb2e615a789
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedFileSystem.CheckReadScope
+  pathHint: src/Longe.Sandbox.Local/SandboxedFileSystem.cs
+  role: guard
+  claims:
+  - common_self_prefix
+  assumptions:
+  - read-scope-restricts-reads-to-declared-read-roots-when-present
+  normalizedSignatureHash: sha256:fb1fea9e92655baa1cf44190e108934b18fccc0d2265f763de1bbfd1b7bcb0b2
+  normalizedBodyHash: sha256:dc85831c8c17729a612312ac11e05085105e4d606f30c53840b013c62390ff15
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

@@ -25,6 +25,8 @@ M4 清单准入与 ABI 判定的 `packages` 批次已经删除（[#111](https://
 | M8 写作的作品库、上下文、生产、审校与导出（`novel`） | Longe.Novel.Core、Context、Production(.Local)、Review(.Local)、Export(.Local)；novel-core、novel-context、novel-production、novel-review、novel-export 五个插件；编译依赖 Longe.Llm（只含 ILlmClient、LlmCallConfig、LlmException 三个文件）、Longe.Storage.Gc.Contracts | 核心 83、上下文 69、生产 348、审校 128、导出 60（含 10 条本仓新增），均无跳过 | Longe.Novel.Tools（挂在 Core.Tools 上，并依赖媒体生成）；视觉参考 Novel.Media；写作与小说的 Web 客户端和经典文档入口 |
 | M8 远征的定义、营地、蓝图与奖章目录（`expedition`） | Longe.Expedition.Definitions（账本、哨兵、营地与扩展来源的接口和模型）；Longe.Expedition.Logbook 只含蓝图校验、内建模板目录与六份官方蓝图、营地存储（布局、偏好、蓝图库与施工申请）、存储域与奖章目录 | 远征 11（旧仓 23 条里不经账本服务或插件的部分），无跳过 | 账本服务与插件、会话事件摄取（要读其他应用的会话，[逐应用迁移依赖](../../docs/legacy-apps.md)要求默认不订阅）；月报与交叉统计（旧测试只经账本服务调用）；蓝图提交工具（挂在 Core.Tools 上）与插件目录适配器（读全局插件目录）；哨兵 Longe.Expedition.Sensors（定时轮询与外发，凭据授权未定）；远征 Web 端点与客户端、expedition-example 示例包 |
 | M8 技能库的中央库、本机发现、外部副本与 Git 来源（`skills`） | Longe.Skill.Library、Longe.Skill.Library.Local；Longe.Skill 只取解析 SKILL.md 的 SkillDocument 和它要的 SkillModel、SkillContent；Longe.Workspace.Contracts 原样整包迁入，引擎只用它的路径规整和异常类型 | 技能库 59（含 6 条本仓新增），无跳过；Git 来源的用例调用本机的 git，要 2.32 以上 | 模型可调的 skill_get、技能注册表与运行时发现、会话投影和加载历史（D-78，[M3 来源清单](../../docs/m3-reference.md)判为不迁）；`/skills` 命令与集成插件、Web 插件与面板静态页（旧宿主的插件系统，面板按 DESIGN.md 重画）；Markdown 预览器 SkillMarkdown（要新加 Markdig 依赖，预览放在界面一侧还是工作进程一侧等界面定） |
+| 本地文件系统与操作系统沙箱（`sandbox`） | Longe.Fs.Local、Longe.Sandbox.Local（含 Linux Landlock 原生启动器 `native/longe-landlock-run.c`） | Fs 11、Fs.Local 27、Sandbox.Local 53（macOS 跑过 55 条、按平台跳过 1 条 Linux Landlock 用例；Linux 按平台跳过 2 条 macOS Seatbelt 用例） | 依赖旧 Agent 会话与审批的 `SessionSandboxTests`；依赖旧工具基类的 `Longe.Fs.Tools` 与 `Longe.Fs.Local.Tests` 里引用它的 4 份测试文件 |
+| Office 转 PDF 转换队列与生命周期外壳（`office-to-pdf`） | Longe.OfficeToPdf.Contracts、Longe.OfficeToPdf | OfficeToPdf 67（含 9 条本仓新增的显式临时根约束用例），无跳过 | 未接入实际 `IOfficeConverter` 引擎与旧仓预览界面，缺省工厂仍按旧仓桩行为返回 `unavailable`（Office 预览与分发规则另定） |
 
 Longe.Llm 是旧的模型客户端抽象，写作的生成模型和传记提取器通过它调用模型。这里只取写作用到的三个文件，旧的路由凭据描述（`apiKeyEnv`、`credentialId`）、逐次凭据地址 `credentialRecordKey` 和 Credentials 契约都不迁（[不能搬](../../docs/legacy-modules.md#不能搬)，R-8、D-30）；新工作台的模型接入另有实现，接线时要换成新的提供方。Longe.Core.Contracts 是旧 Agent 的契约词汇，原样整包迁入，只作为上面这些模块的编译依赖，新工作台不引用它。执行者插件里的会话描述、审批桥仍然说旧契约，接到新工作台的执行者接口要另做。
 
@@ -32,11 +34,13 @@ Longe.Llm 是旧的模型客户端抽象，写作的生成模型和传记提取�
 
 技能库的引擎照 D-72 将来放进技能库自己的工作进程（[技能库规则](../../semantics/skills/03-rules.md) R-7）。迁入时按 #122 收紧了三处：库目录和导出记录目录只收绝对路径，本机发现在取不到绝对的用户主目录时不留相对路径的根。本机发现仍照旧仓读 `XDG_CONFIG_HOME`、`CODEX_HOME`、`CLAUDE_CONFIG_DIR`，Git 来源仍照旧仓直接起 git 子进程；接成应用时，出站请求要改经 Longe 发出，Git 来源在那之前不开放（D-78 第④点）。
 
+`OfficeToPdf` 迁入时按 #122 收紧了私有临时目录：`OfficeToPdfOptions` 新增显式 `ScratchBaseDirectory`，`OfficeToPdfProvider` 只接受宿主显式传入的绝对路径，拒绝空值、空白和相对路径，去掉旧实现里回退到 `LONGE_HOME`、`~/.longe` 与系统临时目录的路径。`Longe.Sandbox.Local` 只在 Linux 本机或显式指定 `LongeLinuxCc` 编译 `linux-*` 目标时构建 `longe-landlock-run`，macOS 上不会混入宿主产物。两批代码均未接入宿主和工作台。
+
 Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets)把旧工程里指向 Cordis、Cordis.Loader、LocalStorage、PluginArtifacts 的相对引用改指 `runtime/cordis`，工程文件保持原样；其余找不到的引用直接报错。`runtime/cordis` 是 M1 迁入并改写过的版本，原测试在它上面运行。
 
 ## 旧 Lean 模型
 
-旧仓为上面这些代码写过 Lean 模型。**随代码迁入、现在留在这里的有 50 个，放在 [formal/lean](formal/lean/LongeFormal.lean)，只作建模参考。** 它们描述的是旧代码，不是 M7、M8 语义包的模型；新模型仍按语义包写（[AGENTS.md](../../AGENTS.md) 第 5 节），这里的检查通过不算任何场景的形式化验收。
+旧仓为上面这些代码写过 Lean 模型。**随代码迁入、现在留在这里的有 57 个，放在 [formal/lean](formal/lean/LongeFormal.lean)，只作建模参考。** 它们描述的是旧代码，不是 M7、M8 语义包的模型；新模型仍按语义包写（[AGENTS.md](../../AGENTS.md) 第 5 节），这里的检查通过不算任何场景的形式化验收。
 
 | 对应批次 | 模型 | 定理 |
 | --- | --- | --- |
@@ -46,11 +50,12 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `novel` | 作品库、上下文、生产、审校与导出的 26 个模型 | 916 |
 | `expedition` | 蓝图校验、内建模板、营地布局同步、展示偏好、施工申请（同一模型里蓝图提交工具、远征 Web 与客户端对应的代码没有迁入，读插件目录的 `PluginExpeditionCatalog` 已随 `packages` 批次删除） | 67 |
 | `skills` | 外部副本的操作日志恢复（恢复不覆盖外部修改、恢复后清空待办、别名不分大小写、扫描预算不重复计数）；Git 版本检查固定在 C 语言环境 | 15 |
+| `sandbox` | 沙箱类型、可写根、附加可写根、Linux Landlock 约束、策略解析、策略门禁与作用域收窄的 7 个模型（`Sandbox/Types` 等；其中 `AdditionalWritableRoots` 有 1 条锚点指向未迁入的 `apps/Longe.Headless`） | 113 |
 | M1 随 Cordis 迁入的 LocalStorage | 仅属主权限、原子发布、DACL 来源、权限保持、安全打开 | 161 |
 
-共 1338 条命名定理，其中 17 条 `private` 只在临时副本里公开后审计。每个模型保留旧仓的锚点文件（`anchors/`，329 条，其中 244 条指向本目录、41 条指向 `runtime/cordis`、44 条指向本仓没有的代码，即没迁入或已随 `packages` 批次删除的）。旧仓与这些模型配套的缺陷记录（59 份）没有搬过来：记录是评审时的原文，带着开发机上的本机路径，写作的几份还成段引用了一次真实试跑的模型输出。原件在旧仓 [7d9f6a6 的 `formal/lean/findings/`](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/formal/lean/findings)：模型注释里按名字提到的记录（如 `durabletasks-completing-abort`）都在那里，按路径指向记录的注释已改指旧仓。写作测试里取自同一次试跑的样例已换成手写的合成样例并改名（见[改了哪些地方](#改了哪些地方)），这一替换只管测试，旧记录里的引文没有换过，所以不搬记录。锚点里的成员摘要是旧仓评审时的记录，这里不重算；检查只要求每条锚点声称的定理都在迁入的模型里。`DurableTasks/UnloadOrder` 锚在本仓改写过的 `DurableTasksPlugin.Apply` 上，模型里的会话耐久准入一步已不存在，接入前要复核。
+共 1451 条命名定理，其中 18 条 `private` 只在临时副本里公开后审计。每个模型保留旧仓的锚点文件（`anchors/`，369 条，其中 283 条指向本目录、41 条指向 `runtime/cordis`、45 条指向本仓没有的代码，即没迁入或已随 `packages` 批次删除的）。旧仓与这些模型配套的缺陷记录（59 份）没有搬过来：记录是评审时的原文，带着开发机上的本机路径，写作的几份还成段引用了一次真实试跑的模型输出。原件在旧仓 [7d9f6a6 的 `formal/lean/findings/`](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4/formal/lean/findings)：模型注释里按名字提到的记录（如 `durabletasks-completing-abort`）都在那里，按路径指向记录的注释已改指旧仓。写作测试里取自同一次试跑的样例已换成手写的合成样例并改名（见[改了哪些地方](#改了哪些地方)），这一替换只管测试，旧记录里的引文没有换过，所以不搬记录。锚点里的成员摘要是旧仓评审时的记录，这里不重算；检查只要求每条锚点声称的定理都在迁入的模型里。`DurableTasks/UnloadOrder` 锚在本仓改写过的 `DurableTasksPlugin.Apply` 上，模型里的会话耐久准入一步已不存在，接入前要复核。
 
-没有迁入的模型：DurableTasks 的会话耐久准入两份（代码没迁）与托管运行一份（托管属「不能搬」）；Session、Sandbox、Credentials、Protocols 的其余模型（对应的实现没迁，或只迁了契约）；写作的 15 个客户端、Web、工具与媒体模型；远征的其余 39 个模型（账本、裁决、哨兵、统计与客户端，对应的代码没迁）；做差分测试的 `Differential`；技能的另外四个模型（目录完整性、发现边界、加载历史的流式折叠、模型可见的 JSON）和 Evolution 的技能影子评测，对应的运行时部件不迁（D-78）。`packages` 批次的清单准入与语义版本两个模型随代码删除（#111 条件 3），它们的锚点一并删除。
+没有迁入的模型：DurableTasks 的会话耐久准入两份（代码没迁）与托管运行一份（托管属「不能搬」）；Session、Credentials、Protocols 的其余模型（对应的实现没迁，或只迁了契约）；写作的 15 个客户端、Web、工具与媒体模型；远征的其余 39 个模型（账本、裁决、哨兵、统计与客户端，对应的代码没迁）；做差分测试的 `Differential`；技能的另外四个模型（目录完整性、发现边界、加载历史的流式折叠、模型可见的 JSON）和 Evolution 的技能影子评测，对应的运行时部件不迁（D-78）。`packages` 批次的清单准入与语义版本两个模型随代码删除（#111 条件 3），它们的锚点一并删除。
 
 `bash build/reuse-model.sh` 在临时副本里用旧仓的 `leanprover/lean4:v4.34.1` 构建全部模型，用 XP 门禁逐条 `#print axioms`，只允许 `propext`、`Quot.sound`、`Classical.choice`，并核对每个模型的定理数与 [来源清单](upstream.json) 的 `lean` 一节一致。只装了 XP 的 4.24 时这一步报错退出：幂等模型和三个写作模型的证明在 4.24 上不能求值字符串字面量，这里不做兼容改写。`build/verify.sh` 的 `reuse-lean` 一步执行同样的检查，结果写入 `artifacts/verification/reuse-lean.json`。
 
@@ -83,11 +88,14 @@ Cordis 与 LocalStorage 不另存副本，[构建目标](Directory.Build.targets
 | `formal/lean/LongeFormal/Novel/ModelEnvelopeShape.lean` | 反例里三章的标题与摘要、单串的世界规则取自旧仓一次真实试跑的模型输出，换成手写的合成文字；输出形状、定理和定理数不变（#124） |
 | `formal/lean/LongeFormal/Novel/DirectionSeed.lean` | 五个反例的种子与承诺句子、主角名和职业词也取自旧仓真实试跑的模型输出，连同注释、`#eval` 和定理里的这些词换成手写的合成文字；输出形状与定理数不变，定理陈述只换了人名和职业词（#144） |
 | `formal/lean/LongeFormal/Novel/ExclusionMatching.lean` 与它的锚点、`ExportCompletion.lean`、`RevisionInput.lean`、`TrialSeedRendering.lean`、`ReviewQuoteLocation.lean` | 反例和注释里还有取自旧仓真实试跑的文字：五种排除句式、导出正文的章标题与首行、修订样例的冲突说明、种子卷纲的三条事件，以及审校反例里的具体矛盾。前三类换成与对应测试相同的手写合成文字，种子事件换成海岛气象站的合成事件，审校那条改成不带试跑内容的说法；模型的形状、定理和定理数不变（#144 之后补查） |
-| `formal/lean/lakefile.toml`、`formal/lean/LongeFormal.lean` | 只构建 LongeFormal 库，根文件只导入留在这里的 50 个模型；旧仓的 CheckAxioms 库和差分测试可执行文件依赖没迁入的模型，公理审计改由 `build/reuse-model.py` 完成 |
+| `formal/lean/lakefile.toml`、`formal/lean/LongeFormal.lean` | 只构建 LongeFormal 库，根文件只导入留在这里的 57 个模型；旧仓的 CheckAxioms 库和差分测试可执行文件依赖没迁入的模型，公理审计改由 `build/reuse-model.py` 完成 |
 | 写作测试的样例：审校的 `tests/Longe.Novel.Review.Tests/Fixtures/review-sample/` 与 `ReviewSampleFixture.cs`，生产的 `tests/Longe.Novel.Production.Tests/Fixtures/` 四个样例与 `NovelDirectionSampleReplayTests.cs`（均为新增，替换旧仓的同类文件），以及引用它们或内联了试跑文字的 16 个测试与工程文件 | 所有者 2026-12-17 裁定：旧仓这些样例和测试里的句子取自真实试跑的模型输出，换成手写的合成样例。新样例只模仿当时的输出形态，不沿用当时的文字、人物和情节；断言钉住的行为和各工程的测试数不变，10 条测试随样例改名，逐个文件的理由见来源清单 |
 | `src/Longe.Skill/Longe.Skill.csproj` | 只编译技能库用到的 SkillDocument、SkillModel、SkillContent，去掉 Cordis、Core.AgentLoop、Core.Tools、Session.Projection 四个只供 skill_get、技能注册表和会话投影的引用 |
 | `src/Longe.Skill.Library.Local/LocalSkillLibrary.cs`、`LocalSkillExports.cs` | #122：库目录、导出记录目录只收宿主显式传入的绝对路径，空白和相对路径会跟着进程的当前工作目录走，一律拒绝。新增 `tests/Longe.Skill.Library.Local.Tests/ExplicitRootTests.cs` 覆盖，换回旧仓原文件时其中 4 条失败，并在当前目录下建出目录 |
 | `src/Longe.Skill.Library.Local/LocalSkillDiscovery.cs` | 只留绝对路径的扫描根：取不到绝对的用户主目录时，旧实现拼出相对路径，扫描会跟着当前工作目录走进项目里的技能目录，与技能库 R-1「不扫项目」冲突。同由 `ExplicitRootTests.cs` 覆盖 |
+| `src/Longe.Fs.Local/Longe.Fs.Local.csproj`、`src/Longe.Sandbox.Local/Longe.Sandbox.Local.csproj`、`formal/lean/LongeFormal/Sandbox/WritableRoots.lean` | 去掉旧市场展示元数据与指向未迁入 `Longe.Experimental.Worktree.Tests` 的友元声明；`WritableRoots.lean` 注释指向旧仓 `formal/lean/findings/`（不搬缺陷记录，同 #124） |
+| `tests/Longe.Fs.Local.Tests/Longe.Fs.Local.Tests.csproj`、`tests/Longe.Sandbox.Local.Tests/`（工程文件、`LandlockAndProbeTests.cs`、`SandboxTests.cs`） | 去掉未迁入的工具与会话审批依赖（只留 3 份纯本地文件系统测试与 8 份独立沙箱测试）；仅 Linux Landlock 与仅 macOS Seatbelt 的 3 条用例改为 `LinuxLandlockFact` / `MacOSOnlyFact` 显式登记跳过，不再静默 `return` |
+| `src/Longe.OfficeToPdf/`（工程文件、`OfficeToPdfOptions.cs`、`OfficeToPdfProvider.cs`）与 `tests/Longe.OfficeToPdf.Tests/`（`OfficeToPdfProviderTests.cs`、新增 `ExplicitScratchRootTests.cs`） | 去掉旧市场展示元数据；按 #122 新增显式 `ScratchBaseDirectory` 选项并要求宿主传入绝对路径，拒绝空值、空白与相对路径，去掉 `LONGE_HOME`、`~/.longe` 与系统临时目录回退；现有测试显式传入测试隔离目录，并新增 9 条显式临时根回归用例 |
 
 ## 怎样复核
 
