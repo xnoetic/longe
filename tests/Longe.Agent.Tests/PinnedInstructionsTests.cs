@@ -61,6 +61,14 @@ public sealed class PinnedInstructionsTests
             Assert.Contains("PROJECT_RULE_V1",model.Seen[0].Messages[0].Content);
             Assert.DoesNotContain("USER_RULE_V1",model.Seen[0].Messages[0].Content);
             Assert.Contains("不授予任何文件读取、写入、命令执行或改档权限",model.Seen[0].Messages[0].Content);
+            // R-22, S-10: the session record names the pinned files but never keeps their text.
+            var recorded=t.Notes("modelIntent").Select(n=>n.GetProperty("options").GetProperty("instruction").GetString()!).ToArray();
+            Assert.NotEmpty(recorded);
+            Assert.All(recorded,text=>
+            {
+                Assert.DoesNotContain("PROJECT_RULE_V1",text);
+                Assert.Contains("[项目] AGENTS.md",text);
+            });
 
             // Round 2: authorize user dir, then mutate disk mid-turn (during step 1 -> step 2).
             configuredUserDir=userDir;

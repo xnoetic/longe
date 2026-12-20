@@ -172,6 +172,23 @@ internal static class PinnedInstructions
             PinnedBlock: block.ToString().TrimEnd());
     }
 
+    // R-22, S-10, S-17. What the session record keeps in place of the pinned block: which files were pinned,
+    // how much of each and whether links were skipped, never the file text itself.
+    internal static string Describe(PinnedInstructionsSnapshot snapshot)
+    {
+        var sb = new StringBuilder("【已钉固指令文件，正文不入会话记录】");
+        foreach (var e in snapshot.Entries)
+        {
+            var scope = e.Scope == "project" ? "项目" : "用户";
+            sb.Append('\n').Append('[').Append(scope).Append("] ").Append(e.RelativePath);
+            if (e.SkippedLink) { sb.Append("：链接，已跳过"); continue; }
+            sb.Append('：').Append(e.IncludedBytes).Append('/').Append(e.RawBytes).Append(" 字节");
+            if (e.Truncated) sb.Append("，已截断");
+        }
+        if (snapshot.SkippedLinkCount > 0) sb.Append("\n跳过链接 ").Append(snapshot.SkippedLinkCount).Append(" 个");
+        return sb.ToString();
+    }
+
     // Check whether an entry's current on-disk file changed since the locked snapshot (for #155).
     internal static bool HasDiskChanged(PinnedInstructionEntry entry)
     {

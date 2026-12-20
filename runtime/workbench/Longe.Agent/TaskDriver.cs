@@ -61,10 +61,12 @@ public sealed partial class AgentDesk
             ? (write ? Stage.Plan : Stage.Answer)
             : (write && method==null && (skill==null || snapshot.External) ? Stage.Plan : Stage.Answer);
         internal readonly List<Line> Messages=[];
-        internal readonly Dictionary<string,ToolMessageMeta> ToolMeta=new(StringComparer.Ordinal);
+        // Keyed by the tool message itself: providers may reuse call ids such as call_0 across steps.
+        internal readonly Dictionary<Line,ToolMessageMeta> ToolMeta=new(ReferenceEqualityComparer.Instance);
         internal int ToolSeq;
         internal int HistoryPrefixCount;
         internal readonly List<ArtifactRef> Artifacts=[];
+        internal readonly Dictionary<Line,ArtifactRef> ToolArtifacts=new(ReferenceEqualityComparer.Instance);
         internal int IneffectiveCheckpoints;
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;
@@ -96,6 +98,11 @@ public sealed partial class AgentDesk
             if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
             return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
         }
+        // The instruction as kept in the session record: the pinned file text is replaced by a description (R-22).
+        internal string RecordedInstruction(string sent)=>
+            PinnedInstructions is {PinnedBlock.Length:>0} p && sent.EndsWith("\n\n"+p.PinnedBlock,StringComparison.Ordinal)
+                ? sent[..^p.PinnedBlock.Length]+Longe.Agent.PinnedInstructions.Describe(p)
+                : sent;
         internal Turn NextTurn(Line[]? overrideMessages=null)=>Isolated?.Invoke() ?? (Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
@@ -411,13 +418,17 @@ public sealed partial class AgentDesk
             permRev=job.Grant.Revision;
             beforeBytes=job.Model.Measure(job.NextTurn());
             var openOps=job.Session.UnresolvedFor(job.Id).Select(d=>d.Id).ToArray();
+            var effectiveMaxInput=job.Snapshot.Capacity>job.Snapshot.Reserve
+                ? Math.Min(job.Snapshot.MaxInput,job.Snapshot.Capacity-job.Snapshot.Reserve)
+                : job.Snapshot.MaxInput;
             defaultSummary=TurnCheckpointer.BuildStructuredSummary(job.Question,job.Grant,job.Session,
-                job.Id,units[..^1],job.Artifacts,openOps);
+                job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode);
         }
 
-        string candidateText=defaultSummary;
+        string? extraSummary=null;
         if (checkpointSummarizer!=null)
-            candidateText=await checkpointSummarizer(job.Session,job.Id,defaultSummary,token).ConfigureAwait(false);
+            extraSummary=await checkpointSummarizer(job.Session,job.Id,defaultSummary,token).ConfigureAwait(false);
+        string candidateText=TurnCheckpointer.ComposeWithSummarizer(defaultSummary,extraSummary);
 
         lock (sync)
         {
@@ -564,7 +575,7 @@ public sealed partial class AgentDesk
                         // D-28 / #63. Capture the actual step from the frozen capability snapshot.
                         var s=job.Snapshot;
                         var options=new RequestInfo(turn.Stage,s.Label,s.Destination,s.External,
-                            turn.Messages[0].Content,turn.Tools,s.Capacity,s.Reserve,s.MaxInput,
+                            job.RecordedInstruction(turn.Messages[0].Content),turn.Tools,s.Capacity,s.Reserve,s.MaxInput,
                             job.Model.Measure(turn),turn.Messages.Length,turn.Target);
                         log.Append(job.Session,new Note("modelIntent",Task:job.Id,Step:step,
                             Model:s.ModelId,Fingerprint:Wire.Digest(turn),Options:options,
