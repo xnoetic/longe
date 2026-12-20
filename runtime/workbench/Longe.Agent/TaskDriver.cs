@@ -59,6 +59,7 @@ public sealed partial class AgentDesk
         internal readonly List<Line> Messages=[];
         internal int HistoryPrefixCount;
         internal readonly List<ArtifactRef> Artifacts=[];
+        internal readonly Dictionary<string,ArtifactRef> ToolArtifacts=new(StringComparer.Ordinal);
         internal int IneffectiveCheckpoints;
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;

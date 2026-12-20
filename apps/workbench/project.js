@@ -3,7 +3,7 @@
 const modeNames={plan:'计划模式',read:'计划模式',ask:'默认权限',acceptEdits:'允许编辑',full:'完全访问'}
 const modeIcons={plan:'plan',read:'plan',ask:'shield',acceptEdits:'edit',full:'alert'}
 const openedCalls=new Set(),callOutputs=new Map()
-const projectIcons={find_files:'search',search_text:'search',read_file:'file',write_file:'edit',edit_file:'edit',run_command:'terminal'}
+const projectIcons={find_files:'search',search_text:'search',read_file:'file',read_tool_output:'file',write_file:'edit',edit_file:'edit',run_command:'terminal'}
 const isProjectTool=name=>Object.hasOwn(projectIcons,name)
 function currentMode(){
   const raw=state?.access
@@ -22,22 +22,64 @@ function renderMode(){
   b.setAttribute('aria-label','访问权限，当前'+text)
   b.title=mode==='full'?'执行者可直接修改文件和运行命令':stale?'重启后需要重新选择项目文件夹':'访问权限'
 }
-// Outputs live only in this run of the agent. A missing one is said to be missing.
+const missingOutputReasons={
+  CLEANED:'完整输出已通过存储清理释放，不再保留原始内容。',
+  REVOKED:'会话授权已撤回，完整输出不再可读。',
+  STORAGE_PAUSED:'本机存储已暂停保护，完整输出未落盘，仅保留内联片段。',
+  NOT_FOUND:'完整输出文件已不存在或已被移走。',
+  DENIED:'当前会话无权读取这份完整输出。'
+}
+// Outputs stay in memory during this run; oversized command outputs also persist to ArtifactStore (D-84, #152).
 async function loadOutput(row,box){
   const key=session+'|'+row.call
   if(!callOutputs.has(key)){
-    const {text}=await call('output',{session,step:row.call})
-    if(text==null){box.replaceChildren(node('p','内容不在会话记录里，重启或撤回后不再保留。','secondary'));return}
-    callOutputs.set(key,text)
+    const res=await call('output',{session,step:row.call})
+    if(res.text==null){
+      const reason=missingOutputReasons[res.status]||'内容不在会话记录里，重启或撤回后不再保留。'
+      box.replaceChildren(node('p',reason,'secondary'))
+      return
+    }
+    callOutputs.set(key,res.text)
     if(callOutputs.size>60)callOutputs.delete(callOutputs.keys().next().value)
   }
   const text=callOutputs.get(key)
   const pre=node('pre')
   pre.tabIndex=0
   pre.setAttribute('aria-label',row.text+' 的内容')
-  if(['write_file','edit_file'].includes(row.name))for(const line of text.trimEnd().split('\n')){
-    pre.append(node('span',line+'\n',line[0]==='+'?'added':line[0]==='-'?'removed':line.startsWith('@@')?'place':''))
-  }else pre.textContent=text
+  if(['write_file','edit_file'].includes(row.name)){
+    for(const line of text.trimEnd().split('\n')){
+      pre.append(node('span',line+'\n',line[0]==='+'?'added':line[0]==='-'?'removed':line.startsWith('@@')?'place':''))
+    }
+    box.replaceChildren(pre)
+    return
+  }
+  const lines=text.split('\n')
+  pre.textContent=text
+  if(row.name==='run_command'&&(lines.length>12||text.length>1024)){
+    const bar=node('div',null,'outputFilter')
+    const query=node('input')
+    query.type='search'
+    query.placeholder='在完整输出中查找…'
+    query.setAttribute('aria-label','在完整输出中查找')
+    const count=node('span','共 '+lines.length+' 行','outputCount')
+    query.oninput=()=>{
+      const needle=query.value.trim().toLocaleLowerCase()
+      if(!needle){
+        pre.textContent=text
+        count.textContent='共 '+lines.length+' 行'
+        return
+      }
+      const matched=[]
+      for(let i=0;i<lines.length;i++){
+        if(lines[i].toLocaleLowerCase().includes(needle))matched.push((i+1)+': '+lines[i])
+      }
+      pre.textContent=matched.length?matched.join('\n'):'（没有匹配的行）'
+      count.textContent='命中 '+matched.length+' / '+lines.length+' 行'
+    }
+    bar.append(query,count)
+    box.replaceChildren(bar,pre)
+    return
+  }
   box.replaceChildren(pre)
 }
 function projectCall(row){

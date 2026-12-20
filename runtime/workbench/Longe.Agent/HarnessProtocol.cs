@@ -416,20 +416,152 @@ internal sealed record TurnCheckpointRecord(
     string ContinuationAttemptId,
     int SchemaVersion = 1);
 
-// #61. Owner-only content-addressed artifact store enforcing source authorization and revocation.
+// #61, #152. Owner-only content-addressed artifact store enforcing source authorization, revocation,
+// storage pause fallback, and cleaned tombstone distinction.
 internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<string>? owners=null)
 {
     private const int DefaultInlineMaxBytes = 8 * 1024;
     private const int DefaultInlineMaxLines = 200;
+    private const int MaxCommandArtifactBytes = 4 * 1024 * 1024;
     private sealed record Meta(int SchemaVersion, string Owner, string ArtifactId, string SessionId,
         string Digest, string MediaType, int Bytes, int Lines, string SourceId, string SourceName,
-        string SourceDigest, string PermissionRevision);
+        string SourceDigest, string PermissionRevision,
+        string? Kind=null, string? Workspace=null, int DroppedBeyondCapBytes=0, bool Cleaned=false);
 
     private readonly string directory = Wire.Absolute(root);
     private readonly HashSet<string> accepted = new(owners ?? new[]{identity}, StringComparer.Ordinal) { identity };
 
     private string BlobPath(string digest) => Path.Combine(directory, digest + ".blob");
     private string MetaPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".meta");
+    private string CleanedPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".cleaned");
+
+    internal (ArtifactRef? Reference, bool StoragePaused) MaterializeCommandOutput(
+        Conversation session, AccessGrant grant, string stepKey, string command, string fullText,
+        int droppedBeyondCapBytes, int inlineOmittedBytes, IStorageGate? storage=null)
+    {
+        if (storage?.AllowsChange == false)
+            return (null, true);
+
+        var rawBytes = Wire.Utf8.GetBytes(fullText);
+        if (rawBytes.Length > MaxCommandArtifactBytes)
+            rawBytes = rawBytes[..MaxCommandArtifactBytes];
+        var lineCount = fullText.Length == 0 ? 0 : fullText.Count(ch => ch == '\n') + 1;
+        var digest = Wire.Hash(rawBytes);
+        var artifactId = Wire.Digest(new
+        {
+            identity, session = session.Id, step = stepKey, command, contentDigest = digest
+        })[..32];
+
+        try
+        {
+            OwnerOnlyPath.EnsureDirectory(directory);
+            var blob = BlobPath(digest);
+            if (LocalPathProbe.InspectKind(blob) == null)
+                Wire.Write(blob, rawBytes, false);
+            var meta = new Meta(1, identity, artifactId, session.Id, digest, "text/plain; charset=utf-8",
+                rawBytes.Length, lineCount, "cmd:" + stepKey, command, digest, grant.Revision,
+                Kind: "command_output", Workspace: session.Workspace, DroppedBeyondCapBytes: droppedBeyondCapBytes, Cleaned: false);
+            Wire.Write(MetaPath(artifactId), JsonSerializer.SerializeToUtf8Bytes(meta, Wire.Json), false);
+        }
+        catch (IOException ex) when (storage?.Report(ex, "artifacts") == true)
+        {
+            return (null, true);
+        }
+
+        var totalOmitted = checked(inlineOmittedBytes + droppedBeyondCapBytes);
+        var summary = $"{command}（{rawBytes.Length} 字节，{lineCount} 行，摘要 {digest[..12]}）";
+        var reference = new ArtifactRef(artifactId, digest, "text/plain; charset=utf-8", rawBytes.Length,
+            lineCount, "cmd:" + stepKey, command, digest, grant.Revision, summary, true, "head+tail", totalOmitted);
+        return (reference, false);
+    }
+
+    // #152 / #160. Mark an artifact as cleaned by user storage cleanup without breaking history.
+    internal void MarkCleaned(string artifactId)
+    {
+        Wire.RequireId(artifactId);
+        var metaPath = MetaPath(artifactId);
+        string? digestToDrop = null;
+        if (LocalPathProbe.InspectKind(metaPath) == LocalPathEntryKind.RegularFile)
+        {
+            var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
+            if (meta != null)
+            {
+                digestToDrop = meta.Digest;
+                var updated = meta with { Cleaned = true };
+                Wire.Write(metaPath, JsonSerializer.SerializeToUtf8Bytes(updated, Wire.Json), false);
+            }
+        }
+        OwnerOnlyPath.EnsureDirectory(directory);
+        Wire.Write(CleanedPath(artifactId), Wire.Utf8.GetBytes("cleaned\n"), false);
+        if (!string.IsNullOrEmpty(digestToDrop))
+        {
+            var stillReferenced = Directory.Exists(directory) && Directory.EnumerateFiles(directory, "*.meta")
+                .Any(path =>
+                {
+                    try
+                    {
+                        var m = JsonSerializer.Deserialize<Meta>(Wire.Read(path, 8192), Wire.Json);
+                        return m != null && !m.Cleaned && m.Digest == digestToDrop;
+                    }
+                    catch { return true; }
+                });
+            if (!stillReferenced)
+            {
+                var blob = BlobPath(digestToDrop);
+                if (File.Exists(blob)) File.Delete(blob);
+            }
+        }
+    }
+
+    internal (ArtifactRef Reference, string Text) ResolveCommandOutput(
+        Conversation session, AccessGrant grant, string artifactId, bool requireWritableSession = true)
+    {
+        Wire.RequireId(artifactId);
+        if (requireWritableSession && (session.Archived || session.ReadOnly)) throw new DeskError("READ_ONLY");
+        var revokeSeq = Math.Max(session.Origin?.RedactedThrough ?? 0,
+            session.Events.LastOrDefault(e => e.Item.Kind == "revoke")?.Seq ?? 0);
+        var entry = session.Events
+            .Where(e => e.Seq > revokeSeq && e.Item.Artifacts is { Length: > 0 })
+            .SelectMany(e => e.Item.Artifacts!)
+            .LastOrDefault(a => a.ArtifactId == artifactId && a.SourceId.StartsWith("cmd:", StringComparison.Ordinal));
+        if (entry == null)
+        {
+            var existedBeforeRevoke = session.Events
+                .Any(e => e.Seq <= revokeSeq && e.Item.Artifacts?.Any(a => a.ArtifactId == artifactId) == true);
+            if (existedBeforeRevoke) throw new DeskError("REVOKED");
+            var probeMeta = MetaPath(artifactId);
+            if (LocalPathProbe.InspectKind(probeMeta) == LocalPathEntryKind.RegularFile)
+                throw new DeskError("DENIED");
+            throw new DeskError("NOT_FOUND");
+        }
+
+        if (LocalPathProbe.InspectKind(CleanedPath(artifactId)) == LocalPathEntryKind.RegularFile)
+            throw new DeskError("CLEANED");
+
+        var metaPath = MetaPath(artifactId);
+        if (LocalPathProbe.InspectKind(metaPath) != LocalPathEntryKind.RegularFile)
+            throw new DeskError("NOT_FOUND");
+        var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
+        if (meta is not { SchemaVersion: 1 } || !accepted.Contains(meta.Owner) ||
+            meta.ArtifactId != artifactId || meta.Kind != "command_output")
+            throw new DeskError("DENIED");
+        if (meta.SessionId != session.Id)
+            throw new DeskError("DENIED");
+        if (!string.IsNullOrEmpty(meta.Workspace) && !string.IsNullOrEmpty(session.Workspace) &&
+            meta.Workspace != session.Workspace)
+            throw new DeskError("REVOKED");
+        if (meta.Cleaned)
+            throw new DeskError("CLEANED");
+        if (meta.Digest != entry.Digest)
+            throw new DeskError("DENIED");
+
+        var blobPath = BlobPath(meta.Digest);
+        if (LocalPathProbe.InspectKind(blobPath) != LocalPathEntryKind.RegularFile)
+            throw new DeskError("NOT_FOUND");
+        var bytes = Wire.Read(blobPath, MaxCommandArtifactBytes);
+        if (Wire.Hash(bytes) != meta.Digest) throw new DeskError("HISTORY_BROKEN");
+        return (entry, Wire.Utf8.GetString(bytes));
+    }
 
     internal (string Text, ArtifactRef? Artifact, bool Truncated) Materialize(
         Conversation session, AccessGrant grant, Material material, int maxInputBudget,

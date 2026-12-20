@@ -47,7 +47,8 @@ internal sealed record ProjectAction(string Tool,string Subject,string? Path=nul
 // R-34 §3, R-41 §2. Receipt is what a read showed the model, for 六辔 Agent's ledger only: the lines as
 // shown (without line-number prefixes), the digest of each whole file at read time, how many hits and
 // whether the read or search covered everything it was asked to. Never persisted.
-internal sealed record ToolOutcome(string Text,string Brief,string? Detail=null,bool Failed=false,ProbeReceipt? Receipt=null);
+internal sealed record ToolOutcome(string Text,string Brief,string? Detail=null,bool Failed=false,ProbeReceipt? Receipt=null,
+    string? FullCapture=null,bool Truncated=false,int DroppedBeyondCapBytes=0,int InlineOmittedBytes=0);
 internal sealed record ProbeReceipt(LiupeiProbeLine[] Lines,IReadOnlyDictionary<string,string> Digests,int Count,bool Complete);
 internal sealed class ToolRefusal(string text) : Exception(text);
 
@@ -56,13 +57,13 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     IStorageGate? storage=null)
 {
     internal const string Find="find_files",Search="search_text",ReadFile="read_file",
-        WriteFile="write_file",Edit="edit_file",Run="run_command";
-    internal static readonly string[] Readers=[Find,Search,ReadFile];
+        ReadToolOutput="read_tool_output",WriteFile="write_file",Edit="edit_file",Run="run_command";
+    internal static readonly string[] Readers=[Find,Search,ReadFile,ReadToolOutput];
     internal static readonly string[] Writers=[WriteFile,Edit,Run];
     internal static bool Known(string name)=>Readers.Contains(name) || Writers.Contains(name);
 
     private const int MaxFile=4*1024*1024,MaxRead=50*1024,MaxLines=2000,MaxLine=2000,MaxHits=250,MaxVisited=200_000;
-    internal const int MaxOutput=32*1024;
+    internal const int MaxOutput=32*1024,MaxArtifactCaptureBytes=4*1024*1024;
     private static readonly HashSet<string> Skipped=new(StringComparer.OrdinalIgnoreCase)
         {".git","node_modules","bin","obj",".venv","__pycache__",".lake",".next","dist","target"};
     // A file must be read in this task before it can be replaced. Keyed by the real path.
@@ -74,9 +75,9 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     internal AccessMode Mode=>(AccessMode)liveMode;
     internal void SetMode(AccessMode next)=>liveMode=(int)next;
     internal string Root=>root;
-    // R-34 §2 (D-46). 六辔 Agent gets the three read probes and only inside the project, in every access mode.
+    // R-34 §2 (D-46), D-84 (#152). 六辔 Agent gets ONLY the three read probes (never read_tool_output), inside project.
     internal bool ProbesOnly { get; init; }
-    internal string[] Offered=>Mode==AccessMode.Plan || ProbesOnly ? Readers : [..Readers,..Writers];
+    internal string[] Offered=>ProbesOnly ? [Find,Search,ReadFile] : Mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
 
     internal static (string Code,string Label) AccessMeta(AccessMode value)=>value switch
     {
@@ -86,10 +87,12 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         _=>("full","完全访问")
     };
 
-    // D-45, R-22. Single explicit policy gate shared by tool catalog, pre-approval, mid-task switches and boundary checks.
-    internal static ToolPolicy Evaluate(AccessMode current,string toolName)=>(current,toolName) switch
+    // D-45, D-84, R-22. Single explicit policy gate shared by tool catalog, pre-approval, mid-task switches and boundary checks.
+    internal static ToolPolicy Evaluate(AccessMode current,string toolName,bool probesOnly=false)=>
+        probesOnly && toolName==ReadToolOutput ? ToolPolicy.Deny : (current,toolName) switch
     {
         (_,Find or Search or ReadFile)=>current==AccessMode.Full ? ToolPolicy.AllowAny : ToolPolicy.AllowInProject,
+        (_,ReadToolOutput)=>ToolPolicy.AllowInProject,
         (AccessMode.Plan,WriteFile or Edit or Run)=>ToolPolicy.Deny,
         (AccessMode.Ask,WriteFile or Edit)=>ToolPolicy.AskInProject,
         (AccessMode.Ask,Run)=>ToolPolicy.Ask,
@@ -125,6 +128,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     internal sealed record FindArgs(string Pattern);
     internal sealed record SearchArgs(string Pattern,string? Path=null,string? Include=null);
     internal sealed record ReadArgs(string Path,int Offset=1,int Limit=MaxLines);
+    internal sealed record ReadToolOutputArgs(string ArtifactId,int Offset=1,int Limit=200,string? Pattern=null);
     internal sealed record WriteArgs(string Path,string Content);
     internal sealed record EditArgs(string Path,string Old,string New,bool All=false);
     internal sealed record RunArgs(string Command,int TimeoutSeconds=120);
@@ -138,6 +142,8 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
             Search=>Contracts.Parse<SearchArgs>(call) is var a && Name(a.Pattern) && (a.Path==null || Name(a.Path)) &&
                 (a.Include==null || Name(a.Include)),
             ReadFile=>Contracts.Parse<ReadArgs>(call) is {Offset:>=1,Limit:>=1 and <=MaxLines} r && Name(r.Path),
+            ReadToolOutput=>Contracts.Parse<ReadToolOutputArgs>(call) is {Offset:>=1,Limit:>=1 and <=MaxLines} o &&
+                Wire.ValidId(o.ArtifactId) && (o.Pattern==null || Name(o.Pattern)),
             WriteFile=>Contracts.Parse<WriteArgs>(call) is {Content:not null} w && Name(w.Path),
             Edit=>Contracts.Parse<EditArgs>(call) is {Old.Length:>0,New:not null} e && Name(e.Path) && e.Old!=e.New,
             Run=>Contracts.Parse<RunArgs>(call) is {TimeoutSeconds:>=1 and <=600} c && !string.IsNullOrWhiteSpace(c.Command) &&
@@ -155,10 +161,57 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
             Find=>"查找 "+Short(Contracts.Parse<FindArgs>(call).Pattern,300),
             Search=>Contracts.Parse<SearchArgs>(call) is var a ? "搜索 "+Short(a.Pattern,300)+(a.Path==null ? "" : "（"+Short(a.Path,300)+"）") : "",
             ReadFile=>"读取 "+Short(Contracts.Parse<ReadArgs>(call).Path,300),
+            ReadToolOutput=>Contracts.Parse<ReadToolOutputArgs>(call) is var o
+                ? "读取命令输出 "+o.ArtifactId[..Math.Min(8,o.ArtifactId.Length)]+(string.IsNullOrEmpty(o.Pattern) ? $"（第 {o.Offset} 行起）" : "（匹配 "+Short(o.Pattern,120)+"）")
+                : "读取命令输出",
             WriteFile=>"写入 "+Short(Contracts.Parse<WriteArgs>(call).Path,300),
             Edit=>"修改 "+Short(Contracts.Parse<EditArgs>(call).Path,300),
             _=>"运行 "+Short(Contracts.Parse<RunArgs>(call).Command)
         };
+    }
+
+    // D-84, #152. Format a bounded line-range or NonBacktracking regex slice from a materialized command output artifact.
+    internal static ToolOutcome FormatToolOutputSlice(string artifactId,string fullText,ReadToolOutputArgs args)
+    {
+        var lines=fullText.Replace("\r\n","\n",StringComparison.Ordinal).Split('\n');
+        var totalLines=lines.Length;
+        if (!string.IsNullOrEmpty(args.Pattern))
+        {
+            Regex regex;
+            try { regex=new Regex(args.Pattern,RegexOptions.NonBacktracking,TimeSpan.FromSeconds(2)); }
+            catch (ArgumentException) { return new("失败：正则表达式语法无效。","正则无效",Failed:true); }
+
+            var sb=new StringBuilder();
+            var hits=0;
+            var clipped=false;
+            for (int i=Math.Max(0,args.Offset-1);i<totalLines;i++)
+            {
+                if (!regex.IsMatch(lines[i])) continue;
+                var line=$"{i+1}: {lines[i]}\n";
+                if (hits>=args.Limit || sb.Length+line.Length>MaxOutput) { clipped=true;break; }
+                sb.Append(line);
+                hits++;
+            }
+            if (hits==0) return new($"产物 {artifactId}（共 {totalLines} 行）未匹配到：{args.Pattern}","0 处匹配");
+            if (clipped) sb.Append("…（结果已达单次读取上限，可调整 offset/limit 继续读取）");
+            return new($"产物 {artifactId} 匹配结果（共 {totalLines} 行）：\n"+sb.ToString().TrimEnd(),$"命中 {hits} 处");
+        }
+
+        if (args.Offset>totalLines)
+            return new($"产物 {artifactId} 共 {totalLines} 行，起始行 {args.Offset} 超出范围。","超出总行数");
+        var start=args.Offset-1;
+        var end=Math.Min(totalLines,start+args.Limit);
+        var slice=new StringBuilder();
+        var actualEnd=start;
+        for (int i=start;i<end;i++)
+        {
+            var line=$"{i+1}: {lines[i]}\n";
+            if (actualEnd>start && slice.Length+line.Length>MaxOutput) break;
+            slice.Append(line);
+            actualEnd=i+1;
+        }
+        var header=$"产物 {artifactId} 第 {args.Offset} 至 {actualEnd} 行，共 {totalLines} 行";
+        return new(header+"\n"+slice.ToString().TrimEnd(),$"第 {args.Offset}–{actualEnd} 行，共 {totalLines} 行");
     }
 
     // The folder the owner chose must still be the same folder.
@@ -529,9 +582,16 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         }
         finally { Kill(process); }
         var text=output.Text();
+        var full=output.FullText();
+        var truncated=output.InlineTruncated;
         var state=late ? $"超过 {action.Seconds} 秒，已结束" : "退出码 "+process.ExitCode.ToString(CultureInfo.InvariantCulture);
         var brief=state+$" · {watch.Elapsed.TotalSeconds.ToString("0.#",CultureInfo.InvariantCulture)} 秒";
-        return new(brief+"\n"+(text.Length==0 ? "（没有输出）" : text),brief,text,late || process.ExitCode!=0);
+        return new(brief+"\n"+(text.Length==0 ? "（没有输出）" : text),brief,full.Length>0 ? full : text,
+            late || process.ExitCode!=0,
+            FullCapture:truncated ? full : null,
+            Truncated:truncated,
+            DroppedBeyondCapBytes:output.DroppedBeyondCapBytes,
+            InlineOmittedBytes:output.InlineOmittedBytes);
     }
 
     private static void Kill(Process process)
@@ -540,11 +600,15 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { }
     }
 
-    // Keep the head and the end. Errors are usually last, the cause often first.
+    // D-84, #152. Keep head+tail inline (32 KiB) AND simultaneously buffer full output up to 4 MiB for ArtifactStore.
     private sealed class Tail
     {
-        private readonly StringBuilder head=new(),tail=new();
+        private readonly StringBuilder head=new(),tail=new(),full=new();
         private long dropped;
+        private int fullBytes,droppedBeyondCap;
+        internal bool InlineTruncated { get { lock (head) return dropped>0; } }
+        internal int DroppedBeyondCapBytes { get { lock (head) return droppedBeyondCap; } }
+        internal int InlineOmittedBytes { get { lock (head) return (int)Math.Min(int.MaxValue,dropped); } }
         internal async Task Pump(StreamReader reader)
         {
             var buffer=new char[4096];
@@ -553,6 +617,32 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
                 for (int count;(count=await reader.ReadAsync(buffer).ConfigureAwait(false))>0;)
                     lock (head)
                     {
+                        var chunkBytes=Wire.Utf8.GetByteCount(buffer,0,count);
+                        if (fullBytes<MaxArtifactCaptureBytes)
+                        {
+                            var room=MaxArtifactCaptureBytes-fullBytes;
+                            if (chunkBytes<=room)
+                            {
+                                full.Append(buffer,0,count);
+                                fullBytes+=chunkBytes;
+                            }
+                            else
+                            {
+                                var take=0;
+                                var used=0;
+                                while (take<count)
+                                {
+                                    var step=char.IsHighSurrogate(buffer[take]) && take+1<count && char.IsLowSurrogate(buffer[take+1]) ? 2 : 1;
+                                    var b=Wire.Utf8.GetByteCount(buffer,take,step);
+                                    if (used+b>room) break;
+                                    used+=b;take+=step;
+                                }
+                                if (take>0) { full.Append(buffer,0,take);fullBytes+=used; }
+                                droppedBeyondCap+=chunkBytes-used;
+                            }
+                        }
+                        else droppedBeyondCap+=chunkBytes;
+
                         var first=Math.Min(count,MaxOutput/4-head.Length);
                         if (first>0) head.Append(buffer,0,first);
                         first=Math.Max(0,first);
@@ -567,6 +657,10 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         {
             lock (head) return (head+(dropped>0 ? $"\n…（中间省略 {dropped} 个字符）…\n" : "")+tail).Replace("\0","").TrimEnd();
         }
+        internal string FullText()
+        {
+            lock (head) return full.ToString().Replace("\0","").TrimEnd();
+        }
     }
 
     internal static object? Schema(string name)
@@ -580,6 +674,9 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
                 {["pattern"]=Field("string","正则表达式"),["path"]=Field("string","只搜索这个文件或目录"),["include"]=Field("string","只搜索匹配的文件，例如 *.ts")}),
             ReadFile=>("读取 UTF-8 文本文件，返回带行号的内容",["path"],new()
                 {["path"]=Field("string","相对项目目录的路径"),["offset"]=Field("integer","从第几行开始，默认 1"),["limit"]=Field("integer","最多几行，默认 2000")}),
+            ReadToolOutput=>("按行号区间或正则片段读取被截断并落盘的命令输出受控产物（仅限当前会话有效授权内的产物）",["artifactId"],new()
+                {["artifactId"]=Field("string","32 位产物编号"),["offset"]=Field("integer","从第几行开始，默认 1"),
+                 ["limit"]=Field("integer","最多返回几行或几处匹配，默认 200"),["pattern"]=Field("string","可选正则表达式，按行过滤")}),
             WriteFile=>("新建文件，或整体替换一份已经读过的文件",["path","content"],new()
                 {["path"]=Field("string","相对项目目录的路径"),["content"]=Field("string","完整内容")}),
             Edit=>("在已经读过的文件里替换一段原文",["path","old","new"],new()

@@ -280,6 +280,9 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 .callItem>summary small{flex:none;color:var(--muted);max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .callItem[data-failed]>summary small{color:var(--warning)}
 .callOutput pre{margin:2px 0 8px;max-height:min(320px,42dvh);overflow:auto;font-size:var(--text-xs);line-height:var(--leading-ui);white-space:pre-wrap;overflow-wrap:anywhere}
+.outputFilter{display:flex;align-items:center;gap:8px;margin:4px 0 6px}
+.outputFilter input{flex:1 1 160px;min-height:28px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:var(--sheet);color:var(--ink);font-size:var(--text-xs);line-height:var(--leading-ui)}
+.outputCount{flex:none;color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;white-space:nowrap}
 .callOutput .added,.callOutput .removed{display:block}
 .callOutput .added{background:color-mix(in srgb,#2f855a 13%,transparent)}
 .callOutput .removed{background:color-mix(in srgb,#c0392b 12%,transparent)}
