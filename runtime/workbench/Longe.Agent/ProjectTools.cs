@@ -48,7 +48,7 @@ internal sealed record ProjectAction(string Tool,string Subject,string? Path=nul
 // shown (without line-number prefixes), the digest of each whole file at read time, how many hits and
 // whether the read or search covered everything it was asked to. Never persisted.
 internal sealed record ToolOutcome(string Text,string Brief,string? Detail=null,bool Failed=false,ProbeReceipt? Receipt=null,
-    string? FullCapture=null,bool Truncated=false,int DroppedBeyondCapBytes=0,int InlineOmittedBytes=0);
+    string? FullCapture=null,bool Truncated=false,long DroppedBeyondCapBytes=0,long InlineOmittedBytes=0);
 internal sealed record ProbeReceipt(LiupeiProbeLine[] Lines,IReadOnlyDictionary<string,string> Digests,int Count,bool Complete);
 internal sealed class ToolRefusal(string text) : Exception(text);
 
@@ -178,16 +178,21 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         if (!string.IsNullOrEmpty(args.Pattern))
         {
             Regex regex;
+            // NonBacktracking refuses lookarounds, backreferences and similar constructs with NotSupportedException.
             try { regex=new Regex(args.Pattern,RegexOptions.NonBacktracking,TimeSpan.FromSeconds(2)); }
-            catch (ArgumentException) { return new("失败：正则表达式语法无效。","正则无效",Failed:true); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException)
+            { return new("失败：正则表达式无效或使用了不支持的写法（如前后查找、反向引用）。","正则无效",Failed:true); }
 
             var sb=new StringBuilder();
             var hits=0;
             var clipped=false;
             for (int i=Math.Max(0,args.Offset-1);i<totalLines;i++)
             {
-                if (!regex.IsMatch(lines[i])) continue;
-                var line=$"{i+1}: {lines[i]}\n";
+                bool matched;
+                try { matched=regex.IsMatch(lines[i]); }
+                catch (RegexMatchTimeoutException) { return new("失败：正则匹配超时，请换一个更简单的表达式。","正则超时",Failed:true); }
+                if (!matched) continue;
+                var line=$"{i+1}: {ClipLine(lines[i])}\n";
                 if (hits>=args.Limit || sb.Length+line.Length>MaxOutput) { clipped=true;break; }
                 sb.Append(line);
                 hits++;
@@ -205,14 +210,19 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         var actualEnd=start;
         for (int i=start;i<end;i++)
         {
-            var line=$"{i+1}: {lines[i]}\n";
-            if (actualEnd>start && slice.Length+line.Length>MaxOutput) break;
+            var line=$"{i+1}: {ClipLine(lines[i])}\n";
+            if (slice.Length+line.Length>MaxOutput) break;
             slice.Append(line);
             actualEnd=i+1;
         }
         var header=$"产物 {artifactId} 第 {args.Offset} 至 {actualEnd} 行，共 {totalLines} 行";
+        if (actualEnd<end) header+="（已达单次读取上限，可从下一行继续读取）";
         return new(header+"\n"+slice.ToString().TrimEnd(),$"第 {args.Offset}–{actualEnd} 行，共 {totalLines} 行");
     }
+
+    // One very long line (progress bars, minified JSON) must not break the 32 KiB cap of a single read.
+    private static string ClipLine(string line)=>
+        line.Length<=MaxLine ? line : Longe.Core.SurrogateSafeClip.KeepHead(line,MaxLine)+$"…（本行共 {line.Length} 字符，已截断）";
 
     // The folder the owner chose must still be the same folder.
     internal void Check()
@@ -586,7 +596,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         var truncated=output.InlineTruncated;
         var state=late ? $"超过 {action.Seconds} 秒，已结束" : "退出码 "+process.ExitCode.ToString(CultureInfo.InvariantCulture);
         var brief=state+$" · {watch.Elapsed.TotalSeconds.ToString("0.#",CultureInfo.InvariantCulture)} 秒";
-        return new(brief+"\n"+(text.Length==0 ? "（没有输出）" : text),brief,full.Length>0 ? full : text,
+        return new(brief+"\n"+(text.Length==0 ? "（没有输出）" : text),brief,text,
             late || process.ExitCode!=0,
             FullCapture:truncated ? full : null,
             Truncated:truncated,
@@ -605,10 +615,11 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     {
         private readonly StringBuilder head=new(),tail=new(),full=new();
         private long dropped;
-        private int fullBytes,droppedBeyondCap;
+        private int fullBytes;
+        private long droppedBeyondCap;
         internal bool InlineTruncated { get { lock (head) return dropped>0; } }
-        internal int DroppedBeyondCapBytes { get { lock (head) return droppedBeyondCap; } }
-        internal int InlineOmittedBytes { get { lock (head) return (int)Math.Min(int.MaxValue,dropped); } }
+        internal long DroppedBeyondCapBytes { get { lock (head) return droppedBeyondCap; } }
+        internal long InlineOmittedBytes { get { lock (head) return dropped; } }
         internal async Task Pump(StreamReader reader)
         {
             var buffer=new char[4096];

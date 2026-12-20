@@ -27,8 +27,8 @@ public sealed partial class AgentDesk
         var s=log.Read(Wire.RequireId(input.Session));
         var toolResult=s.Events.LastOrDefault(e=>e.Item.Kind=="toolResult" && e.Item.Step==input.Step)?.Item;
         var cmdArtifact=toolResult?.Artifacts?.FirstOrDefault(a=>a.SourceId.StartsWith("cmd:",StringComparison.Ordinal));
-        if (outputs.TryGetValue((s.Id,input.Step),out var mem) && (cmdArtifact==null || !artifacts.IsCleaned(cmdArtifact.ArtifactId)))
-            return new {text=mem,artifactId=cmdArtifact?.ArtifactId,status=(string?)null};
+        var mem=outputs.GetValueOrDefault((s.Id,input.Step));
+        // Memory keeps only the inline head+tail; a materialized artifact holds the full output.
         if (cmdArtifact!=null)
         {
             try
@@ -36,11 +36,12 @@ public sealed partial class AgentDesk
                 var (_,text)=artifacts.ResolveCommandOutput(s,View(s).Grant,cmdArtifact.ArtifactId,requireWritableSession:false);
                 return new {text,artifactId=cmdArtifact.ArtifactId,status=(string?)null};
             }
-            catch (DeskError e)
+            catch (Exception e) when (e is DeskError or IOException or System.Text.Json.JsonException)
             {
-                return new {text=(string?)null,artifactId=cmdArtifact.ArtifactId,status=e.Code};
+                return new {text=mem,artifactId=cmdArtifact.ArtifactId,status=e is DeskError d ? d.Code : "NOT_FOUND"};
             }
         }
+        if (mem!=null) return new {text=(string?)mem,artifactId=(string?)null,status=(string?)null};
         if (toolResult?.Text.Contains("存储已暂停，未落盘",StringComparison.Ordinal)==true)
             return new {text=(string?)null,artifactId=(string?)null,status="STORAGE_PAUSED"};
         return new {text=(string?)null,artifactId=(string?)null,status=(string?)null};
@@ -156,8 +157,9 @@ public sealed partial class AgentDesk
             var (_,fullText)=artifacts.ResolveCommandOutput(job.Session,job.Grant,args.ArtifactId);
             return ProjectTools.FormatToolOutputSlice(args.ArtifactId,fullText,args);
         }
-        catch (DeskError e)
+        catch (Exception ex) when (ex is DeskError or IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
         {
+            var e=ex as DeskError ?? new DeskError("NOT_FOUND");
             var message=e.Code switch
             {
                 "CLEANED"=>"失败：该命令输出产物已被存储清理释放（CLEANED），原始正文不再保留。",
@@ -217,15 +219,27 @@ public sealed partial class AgentDesk
 
     private void Finish(Job job,ToolCall call,string key,ToolOutcome outcome,string? detail)
     {
-        if (!job.PendingTools.Remove(key)) throw new DeskError("CALL_MISMATCH");
+        if (!job.PendingTools.Contains(key)) throw new DeskError("CALL_MISMATCH");
         var modelText=outcome.Text;
         var brief=outcome.Brief;
         ArtifactRef[]? noteArtifacts=null;
         if (call.Name==ProjectTools.Run && outcome.Truncated && !string.IsNullOrEmpty(outcome.FullCapture))
         {
-            var (art,storagePaused)=artifacts.MaterializeCommandOutput(
-                job.Session,job.Grant,key,ProjectTools.Describe(call),outcome.FullCapture,
-                outcome.DroppedBeyondCapBytes,outcome.InlineOmittedBytes,binding.Space);
+            // The command has already run: failing to store its full output must never leave the call
+            // without a result or end the task (D-84). Fall back to the inline view and say so.
+            ArtifactRef? art=null;
+            var storagePaused=false;
+            var storeFailed=false;
+            try
+            {
+                (art,storagePaused)=artifacts.MaterializeCommandOutput(
+                    job.Session,job.Grant,key,ProjectTools.Describe(call),outcome.FullCapture,
+                    outcome.DroppedBeyondCapBytes,outcome.InlineOmittedBytes,binding.Space);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or DeskError or System.Text.Json.JsonException)
+            {
+                storeFailed=true;
+            }
             if (art!=null)
             {
                 job.Artifacts.Add(art);
@@ -242,9 +256,15 @@ public sealed partial class AgentDesk
                 modelText+="\n[本机存储已暂停保护，完整输出未落盘，仅保留 32 KiB 内联片段]";
                 brief+=" · 存储已暂停，未落盘";
             }
+            else if (storeFailed)
+            {
+                modelText+="\n[完整输出未能落盘，仅保留 32 KiB 内联片段]";
+                brief+=" · 未能落盘";
+            }
         }
         log.Append(job.Session,new Note("toolResult",brief,job.Id,Step:key,
             Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation,Artifacts:noteArtifacts));
+        job.PendingTools.Remove(key);
         Keep(job,key,detail);
         job.Messages.Add(new("tool",modelText,Correlation:call.Id));
     }

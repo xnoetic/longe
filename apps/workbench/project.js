@@ -39,10 +39,13 @@ async function loadOutput(row,box){
       box.replaceChildren(node('p',reason,'secondary'))
       return
     }
-    callOutputs.set(key,res.text)
+    callOutputs.set(key,{text:res.text,status:res.status||null})
     if(callOutputs.size>60)callOutputs.delete(callOutputs.keys().next().value)
   }
-  const text=callOutputs.get(key)
+  const {text,status}=callOutputs.get(key)
+  // The full output could not be read back: what is shown is only the inline head and tail kept in memory.
+  const partial=status?node('p','只显示内联片段：'+(missingOutputReasons[status]||'完整输出暂时无法读取。'),'secondary'):null
+  const show=(...nodes)=>box.replaceChildren(...(partial?[partial]:[]),...nodes)
   const pre=node('pre')
   pre.tabIndex=0
   pre.setAttribute('aria-label',row.text+' 的内容')
@@ -50,7 +53,7 @@ async function loadOutput(row,box){
     for(const line of text.trimEnd().split('\n')){
       pre.append(node('span',line+'\n',line[0]==='+'?'added':line[0]==='-'?'removed':line.startsWith('@@')?'place':''))
     }
-    box.replaceChildren(pre)
+    show(pre)
     return
   }
   const lines=text.split('\n')
@@ -77,10 +80,10 @@ async function loadOutput(row,box){
       count.textContent='命中 '+matched.length+' / '+lines.length+' 行'
     }
     bar.append(query,count)
-    box.replaceChildren(bar,pre)
+    show(bar,pre)
     return
   }
-  box.replaceChildren(pre)
+  show(pre)
 }
 function projectCall(row){
   const item=node('details',null,'callItem'),summary=node('summary'),box=node('div',null,'callOutput')
