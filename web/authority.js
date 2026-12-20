@@ -780,9 +780,11 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     modelWrap.append(node('h3','选择复核模型（仅单一模型，跨厂商优先）'))
     const modelList=node('div',null,'ownerLines')
     const consent=toggle('仅授权本次独立冷复核将上述内容发往所选模型，不改变主会话模型与外发授权。',false)
+    const readsNote=node('p','所选模型可在复核中自行查找、读取本项目内的其他文件，读到的内容同样会发往该模型。','ownerWarning')
     const updateConsent=()=>{
       consent.box.hidden=!chosenModel.requiresOutboundConsent
       consent.item.checked=false
+      readsNote.hidden=!chosenModel.readsProject
     }
     for(const [idx,m] of list.entries()){
       const label=node('label',null,'ownerItem')
@@ -813,7 +815,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       rows.push(node('p',data.degradedWarning,'ownerWarning'),confirmDegraded.box)
     }
     updateConsent()
-    rows.push(consent.box)
+    rows.push(readsNote,consent.box)
 
     page('发起独立冷复核',rows,[
       back(),

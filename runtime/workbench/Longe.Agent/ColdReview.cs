@@ -22,7 +22,8 @@ internal sealed record ColdReviewCandidate(
     string Destination,
     bool External,
     bool DifferentVendor,
-    bool RequiresOutboundConsent);
+    bool RequiresOutboundConsent,
+    bool ReadsProject=false);
 
 internal sealed record ColdReviewView(
     string ReviewId,
@@ -225,9 +226,13 @@ public sealed partial class AgentDesk
         var currentModel=Resolve(s);
         var authorDest=pkg.AuthorDestination ?? currentModel?.Profile.Destination ?? "";
         var authorModel=pkg.AuthorModel ?? s.Model;
+        // The consent sheet must say when the reviewer can read further project files (D-85).
+        var projectReadable=projectTools && s.Workspace.Length>0 && projectRoots.TryGetValue(s.Workspace,out var root) &&
+            !root.Tutorial && !movedRoots.Contains(s.Workspace);
 
         var singles=AllModels()
             .Where(m=>m is not GroupModel && (s.Tutorial || m is not PracticeModel))
+            .Where(m=>providers==null || providers.IsOffered(m))
             .Where(m=>
             {
                 try { m.Check(s.Id,null); return true; }
@@ -241,7 +246,8 @@ public sealed partial class AgentDesk
                     : !string.Equals(p.Id,authorModel,StringComparison.Ordinal);
                 var requiresConsent=p.External &&
                     (!grant.External || !string.Equals(p.Destination,currentModel?.Profile.Destination,StringComparison.OrdinalIgnoreCase));
-                return new ColdReviewCandidate(p.Id,p.Label,p.Destination,p.External,diffVendor,requiresConsent);
+                return new ColdReviewCandidate(p.Id,p.Label,p.Destination,p.External,diffVendor,requiresConsent,
+                    projectReadable && p.Dialogue && p.SupportsTools);
             })
             .OrderByDescending(c=>c.DifferentVendor)
             .ThenByDescending(c=>!string.Equals(c.Id,authorModel,StringComparison.Ordinal))
@@ -292,6 +298,7 @@ public sealed partial class AgentDesk
         var model=Resolve(input.Model) ?? throw new DeskError("MODEL");
         if (model is GroupModel) throw new DeskError("DENIED");
         if (!s.Tutorial && model is PracticeModel) throw new DeskError("DENIED");
+        if (providers!=null && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
         model.Check(s.Id,null);
 
         var grant=View(s).Grant;
@@ -396,6 +403,8 @@ public sealed partial class AgentDesk
                         run.Task,Code:run.ReviewId,Step:stepKey,Model:p.Id,Options:info,Generation:binding.Generation));
                 }
 
+                // Fail with the provider's own capacity code before sending an over-long package.
+                model.Preflight(turn);
                 var reply=await model.BeginAsync(turn,_=>{},token).ConfigureAwait(false);
                 if (reply.Usage is { } u)
                 {
@@ -494,6 +503,13 @@ public sealed partial class AgentDesk
             else if (e.Kind=="coldReviewFailed" && byId.TryGetValue(id,out var curFail))
             {
                 byId[id]=curFail with {Status=e.Text=="CANCELLED" ? "stopped" : "failed",Code=e.Text,Usage=e.Usage,Seq=entry.Seq};
+            }
+            else if (e.Kind=="coldReviewFailed" && !byId.ContainsKey(id))
+            {
+                // A run that failed before its first request still leaves a visible card.
+                order.Add(id);
+                byId[id]=new ColdReviewView(id,e.Task,"find_holes",e.Model ?? "",e.Model ?? "","",false,
+                    e.Text=="CANCELLED" ? "stopped" : "failed","",e.Text,e.Usage,entry.Seq);
             }
         }
         // Mark any historical "running" cold review whose in-memory run is gone as interrupted.

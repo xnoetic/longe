@@ -106,6 +106,8 @@ public sealed class ColdReviewTests
         Assert.Equal(reviewer.Profile.Id,models[0].GetProperty("id").GetString());
         Assert.True(models[0].GetProperty("differentVendor").GetBoolean());
         Assert.True(models[0].GetProperty("requiresOutboundConsent").GetBoolean());
+        // The sheet must warn that this reviewer may read further project files.
+        Assert.True(models[0].GetProperty("readsProject").GetBoolean());
         Assert.Equal(author.Profile.Id,models[1].GetProperty("id").GetString());
         Assert.False(models[1].GetProperty("differentVendor").GetBoolean());
         Assert.False(models[1].GetProperty("requiresOutboundConsent").GetBoolean());
@@ -193,6 +195,51 @@ public sealed class ColdReviewTests
         Assert.Equal("failed",failedRun.GetProperty("status").GetString());
         Assert.Equal("DENIED",failedRun.GetProperty("code").GetString());
         Assert.False(File.Exists(Path.Combine(folder,"src/ran.txt")));
+    }
+
+    private sealed class OversizedModel(ModelProfile profile) : IModel
+    {
+        internal int Sent;
+        public ModelProfile Profile { get; } = profile;
+        public void Preflight(Turn turn)=>throw new ModelError("TOO_LARGE");
+        public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)
+        {
+            Sent++;
+            return Task.FromResult(new Completion("不应发出",[],new(1,1)));
+        }
+    }
+
+    [Fact]
+    public async Task ReviewerCannotReadOutsideProjectAndOversizedPackageFailsBeforeSending()
+    {
+        var author=new FakeModel(
+            new("local/author","本地作者","local",External:false,262144,2048,Dialogue:true),
+            Say("第一轮完成"),
+            Use((ProjectTools.ReadFile,new {path="src/app.txt"})),
+            Use((ProjectTools.Edit,new {path="src/app.txt",old="beta",@new="BETA"})),
+            Say("修改完成"));
+        var escaper=new FakeModel(
+            new("local/escaper","越界读取模型","local",External:false,262144,2048,Dialogue:true),
+            Use((ProjectTools.ReadFile,new {path="../outside.txt"})),
+            Say("复核完成"));
+        var oversized=new OversizedModel(new("local/oversized","超长模型","local",External:false,262144,2048,Dialogue:true));
+
+        var (t,_,taskId)=SetupEditedTurn(author,escaper,oversized);
+        await using var _=t;
+        File.WriteAllText(Path.Combine(t.Root,"outside.txt"),"OUTSIDE_SECRET_77");
+
+        var start=t.Call("coldReviewStart",
+            new {session=t.Id,task=taskId,model=escaper.Profile.Id,perspective="find_holes"},owner:true);
+        await WaitColdReviewDone(t,start.GetProperty("reviewId").GetString()!);
+        Assert.Equal(2,escaper.Seen.Count);
+        Assert.DoesNotContain("OUTSIDE_SECRET_77",string.Join("\n",escaper.Seen[1].Messages.Select(m=>m.Content)));
+
+        var big=t.Call("coldReviewStart",
+            new {session=t.Id,task=taskId,model=oversized.Profile.Id,perspective="find_holes"},owner:true);
+        var failed=await WaitColdReviewDone(t,big.GetProperty("reviewId").GetString()!);
+        Assert.Equal("failed",failed.GetProperty("status").GetString());
+        Assert.Equal("TOO_LARGE",failed.GetProperty("code").GetString());
+        Assert.Equal(0,oversized.Sent);
     }
 
     [Fact]
