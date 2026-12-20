@@ -25,11 +25,14 @@ public sealed partial class AgentDesk
     private enum Course { End, Draft, Revise, Answered, Approved, Denied, Accepted }
     private sealed record Outcome(Course Course,string Text="",AskReply[]? Replies=null);
 
+    private sealed record ToolMessageMeta(string ToolName,string? TargetPath,bool Failed,int Order);
+
     private sealed class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
         SkillProfile? skill=null,MethodStamp? method=null,ProjectTools? project=null,AttachmentStamp[]? files=null,
         string executor="longe",LiupeiOptions? methodOptions=null,
-        IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null)
+        IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? graphInputs=null,
+        PinnedInstructionsSnapshot? pinnedInstructions=null)
     {
         internal readonly Conversation Session=s;
         internal readonly string Id=id;
@@ -42,6 +45,7 @@ public sealed partial class AgentDesk
         internal readonly string Question=question;
         internal readonly LineFile[]? Files=files is {Length:>0} ? files.Select(f=>new LineFile(f)).ToArray() : null;
         internal readonly IReadOnlyDictionary<string,(SourceStamp Stamp,string Text)>? GraphInputs=graphInputs;
+        internal readonly PinnedInstructionsSnapshot? PinnedInstructions=pinnedInstructions;
         internal readonly bool Write=write;
         internal readonly string Editor=editor;
         internal readonly SkillProfile? Skill=skill;
@@ -57,6 +61,8 @@ public sealed partial class AgentDesk
             ? (write ? Stage.Plan : Stage.Answer)
             : (write && method==null && (skill==null || snapshot.External) ? Stage.Plan : Stage.Answer);
         internal readonly List<Line> Messages=[];
+        internal readonly Dictionary<string,ToolMessageMeta> ToolMeta=new(StringComparer.Ordinal);
+        internal int ToolSeq;
         internal int HistoryPrefixCount;
         internal readonly List<ArtifactRef> Artifacts=[];
         internal int IneffectiveCheckpoints;
@@ -84,9 +90,15 @@ public sealed partial class AgentDesk
         private SourceStamp[] TurnSources=>(Method!=null || Executor=="liupei") && ExtraGraphStamps.Length>0
             ? [..Grant.Materials.Select(m=>m.Source),..ExtraGraphStamps]
             : Grant.Materials.Select(m=>m.Source).ToArray();
+        private string SystemInstruction()
+        {
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor);
+            if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
+            return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
+        }
         internal Turn NextTurn(Line[]? overrideMessages=null)=>Isolated?.Invoke() ?? (Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
-            [new("system",Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor)),..(overrideMessages ?? Messages.ToArray())],
+            [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
             Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor));

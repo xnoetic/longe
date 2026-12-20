@@ -627,10 +627,37 @@ export function createSettingsPage(ctx) {
       row({ id: 'rail-archive', title: '已归档会话', hint: hasWb ? '随时在左栏隐藏或找回已归档的历史会话。' : '打开工作台后按此偏好展示左栏会话列表。', control: archiveCtrl, wrap: true })
     ))
 
+    // 3. D-83 / #153. Explicitly owner-authorized user-level instruction directory.
+    const instrControls = node('div', null, 'spHeaderActions')
+    instrControls.append(actionBtn(prefs.userInstructionsDir ? '更换目录…' : '选择目录…', async () => {
+      try {
+        const picked = await ctx.pickInstructionsFolder?.()
+        if (picked?.folder) await savePref({ userInstructionsDir: picked.folder }, '已保存用户级指令目录，下一轮任务生效。')
+      } catch (e) {
+        if (e?.code !== 'CANCELLED') {
+          prefMessage = '无法设置该目录，请选择本机自有普通文件夹。'
+          prefMessageBad = true
+          if (isOpen && activeTab === 'general') renderActiveTab()
+        }
+      }
+    }, 'secondary', null, 'pickUserInstructionsDir'))
+    if (prefs.userInstructionsDir) {
+      instrControls.append(actionBtn('清除', () => {
+        savePref({ clearUserInstructionsDir: true }, '已清除用户级指令目录。')
+      }, 'secondary', null, 'clearUserInstructionsDir'))
+    }
+    const instrHint = prefs.userInstructionsDir
+      ? `当前已授权：${prefs.userInstructionsDir}（仅读取其中的 AGENTS.md / CLAUDE.md，上限 64 KiB，不扫描未授权目录）。`
+      : '未配置。仅在显式选择并授权后，才自动随项目级指令一起钉固；绝不自动扫描环境变量或 ~/.claude / ~/.agents。'
+    const instrSection = section('规范与指令', card(
+      row({ id: 'user-instructions-dir', title: '用户级指令目录', hint: instrHint, control: instrControls, wrap: true })
+    ))
+
     contentEl.replaceChildren(
-      pageHeader('通用', '调整消息输入与会话列表偏好。所有改动立即保存到本机配置。'),
+      pageHeader('通用', '调整消息输入、会话列表与用户级指令偏好。所有改动立即保存到本机配置。'),
       inputSection,
-      railSection
+      railSection,
+      instrSection
     )
   }
 

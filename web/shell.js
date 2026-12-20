@@ -404,7 +404,7 @@ function renderConnection() {
 // D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
 let launching=false
-let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13}
+let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null}
 const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
 const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
@@ -684,7 +684,8 @@ function applyPreferences(value) {
     showSolarTermName:value.showSolarTermName!==false,
     chatWidth:value.chatWidth==='wide'?'wide':'standard',
     sendShortcut:value.sendShortcut==='mod-enter'?'mod-enter':'enter',
-    terminalFontSize:Number.isInteger(value.terminalFontSize)?value.terminalFontSize:13
+    terminalFontSize:Number.isInteger(value.terminalFontSize)?value.terminalFontSize:13,
+    userInstructionsDir:typeof value.userInstructionsDir==='string'&&value.userInstructionsDir?value.userInstructionsDir:null
   }
   if (preferences.themeMode && preferences.themeMode!==themeMode) setThemeMode(preferences.themeMode)
   season.setVisible(preferences.showLandscape)
@@ -694,7 +695,9 @@ function applyPreferences(value) {
   window.dispatchEvent(new CustomEvent('longe:preferences',{detail:preferences}))
   const page=homePage()
   if (page) {
-    page.port?.postMessage({preferences})
+    // Keep host filesystem path strictly on the trusted Host surface.
+    const { userInstructionsDir: _hostOnly, ...sandboxPrefs } = preferences
+    page.port?.postMessage({preferences:sandboxPrefs})
   }
   settingsPage?.sync({reason:'preferences'})
 }
@@ -898,6 +901,7 @@ const settingsPage=createSettingsPage({
   optimisticPreferences,
   savePreferences,
   reloadPreferences:readPreferences,
+  pickInstructionsFolder:()=>api('preferences/instructions-folder',{}),
   setThemeMode,
   setShowLandscape:next=>season.setVisible(next),
   setShowSolarTermName:next=>season.setAlmanacVisible(next),

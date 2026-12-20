@@ -1,4 +1,5 @@
 using Longe.Core;
+using Longe.LocalStorage;
 
 namespace Longe.Host;
 
@@ -10,7 +11,8 @@ internal sealed record ShellPreferences(
     string ChatWidth="standard",
     string SendShortcut="enter",
     int TerminalFontSize=13,
-    bool ShowSolarTermName=true);
+    bool ShowSolarTermName=true,
+    string? UserInstructionsDir=null);
 
 internal sealed record ShellPreferencesPatch(
     long Revision,
@@ -20,7 +22,9 @@ internal sealed record ShellPreferencesPatch(
     string? ChatWidth=null,
     string? SendShortcut=null,
     int? TerminalFontSize=null,
-    bool? ShowSolarTermName=null);
+    bool? ShowSolarTermName=null,
+    string? UserInstructionsDir=null,
+    bool ClearUserInstructionsDir=false);
 
 // D-27, D-67. The loopback port changes at restart. Store shell preferences in the owner's
 // profile, outside every app's scope, and reject an old tab overwriting a newer choice.
@@ -63,6 +67,11 @@ internal sealed class ShellSettings(string home)
         {
             var current=Read();
             if (patch.Revision!=current.Revision) throw new HostError("STALE");
+            var nextUserDir=patch.ClearUserInstructionsDir
+                ? null
+                : patch.UserInstructionsDir!=null
+                    ? ValidateTrustedUserDir(patch.UserInstructionsDir)
+                    : current.UserInstructionsDir;
             var merged=new ShellPreferences(
                 patch.ShowTutorial ?? current.ShowTutorial,
                 patch.Revision,
@@ -71,7 +80,8 @@ internal sealed class ShellSettings(string home)
                 patch.ChatWidth ?? current.ChatWidth,
                 patch.SendShortcut ?? current.SendShortcut,
                 patch.TerminalFontSize ?? current.TerminalFontSize,
-                patch.ShowSolarTermName ?? current.ShowSolarTermName);
+                patch.ShowSolarTermName ?? current.ShowSolarTermName,
+                nextUserDir);
             if (!Valid(merged)) throw new HostError("BAD_INPUT");
             if (Same(merged,current)) return current;
             var next=merged with {Revision=current.Revision+1};
@@ -80,16 +90,39 @@ internal sealed class ShellSettings(string home)
         }
     }
 
+    private static string? ValidateTrustedUserDir(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (raw.Length>1024 || raw.Contains('\0') || !Path.IsPathRooted(raw)) throw new HostError("BAD_INPUT");
+        var full=Path.GetFullPath(raw).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrEmpty(full) || Path.GetDirectoryName(full)==null ||
+            full.Split('/').Any(p=>p is ".git" or ".ssh" or ".gnupg" or ".aws" or ".config" or ".kube"))
+            throw new HostError("BAD_INPUT");
+        try
+        {
+            LocalPathProbe.RequireOwnerControlledDirectoryChain(full);
+            if (!LocalPathProbe.Inspect(full).IsTrustedOwnerDirectory) throw new HostError("BAD_INPUT");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new HostError("BAD_INPUT");
+        }
+        return full;
+    }
+
     private static bool Same(ShellPreferences a,ShellPreferences b) =>
         a.ShowTutorial==b.ShowTutorial && a.ThemeMode==b.ThemeMode && a.ShowLandscape==b.ShowLandscape &&
         a.ChatWidth==b.ChatWidth && a.SendShortcut==b.SendShortcut && a.TerminalFontSize==b.TerminalFontSize &&
-        a.ShowSolarTermName==b.ShowSolarTermName;
+        a.ShowSolarTermName==b.ShowSolarTermName && a.UserInstructionsDir==b.UserInstructionsDir;
 
     private static bool Valid(ShellPreferences value) =>
         value.ThemeMode is null or "light" or "dark" or "system" &&
         value.ChatWidth is "standard" or "wide" &&
         value.SendShortcut is "enter" or "mod-enter" &&
-        value.TerminalFontSize is >=12 and <=16;
+        value.TerminalFontSize is >=12 and <=16 &&
+        (value.UserInstructionsDir==null || (value.UserInstructionsDir.Length<=1024 &&
+            !value.UserInstructionsDir.Contains('\0') && Path.IsPathRooted(value.UserInstructionsDir) &&
+            !value.UserInstructionsDir.Split('/').Any(p=>p is ".git" or ".ssh" or ".gnupg" or ".aws" or ".config" or ".kube")));
 }
 
 internal sealed record RailView(string Grouping,string Sorting,string Archive,

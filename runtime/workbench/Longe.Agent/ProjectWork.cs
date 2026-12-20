@@ -103,17 +103,70 @@ public sealed partial class AgentDesk
         return tools;
     }
 
-    // Drop old results first. Every call keeps its own answer, so the pairs stay complete.
+    private string? ReadUserInstructionsDir()
+    {
+        try
+        {
+            var dir=binding.UserInstructionsDir?.Invoke();
+            return string.IsNullOrWhiteSpace(dir) ? null : dir.Trim();
+        }
+        catch { return null; }
+    }
+
+    // D-83, R-22, #153. 4-tier priority eviction keeping every tool_call/tool pair closed:
+    // Tier 1: superseded earlier read_file of same path, plus bulky find_files / search_text listings;
+    // Tier 2: earlier successful read_file, write_file, edit_file, and exit-0 run_command;
+    // Tier 3: failed tool outputs and non-zero / timed-out run_command errors;
+    // Tier 4 (protected): last 4 tool messages (SkipLast(4)) and pinned dual-chain instructions in system prompt.
     private static Turn Shorten(Job job,Turn turn)
     {
-        var rows=job.Messages.Select((m,i)=>(m,i)).Where(x=>x.m.Role=="tool").SkipLast(4)
-            .Where(x=>x.m.Content.Length>Omitted.Length*4).Select(x=>x.i).ToList();
-        while (rows.Count>0 && !Fits(job,turn))
+        var allTools=job.Messages.Select((m,i)=>(Message:m,Index:i))
+            .Where(x=>x.Message.Role=="tool")
+            .ToList();
+        if (allTools.Count<=4) return turn;
+
+        // Track the latest message index per read_file target path to identify superseded reads.
+        var latestReadByPath=new Dictionary<string,int>(StringComparer.Ordinal);
+        foreach (var item in allTools)
         {
-            var count=Math.Max(1,rows.Count/2);
-            foreach (var i in rows.Take(count)) job.Messages[i]=job.Messages[i] with {Content=Omitted};
-            rows.RemoveRange(0,count);
-            turn=job.NextTurn();
+            if (item.Message.Correlation is { } cid && job.ToolMeta.TryGetValue(cid,out var meta) &&
+                meta.ToolName==ProjectTools.ReadFile && !meta.Failed && !string.IsNullOrEmpty(meta.TargetPath))
+            {
+                latestReadByPath[meta.TargetPath]=item.Index;
+            }
+        }
+
+        var tier1=new List<int>();
+        var tier2=new List<int>();
+        var tier3=new List<int>();
+        foreach (var item in allTools.SkipLast(4))
+        {
+            if (item.Message.Content.Length<=Omitted.Length*4) continue;
+            var meta=item.Message.Correlation!=null ? job.ToolMeta.GetValueOrDefault(item.Message.Correlation) : null;
+            if (meta?.Failed==true)
+            {
+                tier3.Add(item.Index);
+            }
+            else if (meta?.ToolName is ProjectTools.Find or ProjectTools.Search ||
+                meta?.ToolName==ProjectTools.ReadFile && !string.IsNullOrEmpty(meta.TargetPath) &&
+                latestReadByPath.TryGetValue(meta.TargetPath,out var latestIdx) && latestIdx>item.Index)
+            {
+                tier1.Add(item.Index);
+            }
+            else
+            {
+                tier2.Add(item.Index);
+            }
+        }
+
+        foreach (var bucket in new[]{tier1,tier2,tier3})
+        {
+            foreach (var index in bucket)
+            {
+                if (Fits(job,turn)) return turn;
+                job.Messages[index]=job.Messages[index] with {Content=Omitted};
+                turn=job.NextTurn();
+            }
         }
         return turn;
     }
@@ -162,6 +215,13 @@ public sealed partial class AgentDesk
         if (!job.PendingTools.Remove(key)) throw new DeskError("CALL_MISMATCH");
         log.Append(job.Session,new Note("toolResult",outcome.Brief,job.Id,Step:key,Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation));
         Keep(job,key,detail);
+        string? targetPath=null;
+        if (call.Name==ProjectTools.ReadFile)
+        {
+            try { targetPath=Contracts.Parse<ProjectTools.ReadArgs>(call).Path.Trim(); }
+            catch { }
+        }
+        job.ToolMeta[call.Id]=new ToolMessageMeta(call.Name,targetPath,outcome.Failed,++job.ToolSeq);
         job.Messages.Add(new("tool",outcome.Text,Correlation:call.Id));
     }
 
