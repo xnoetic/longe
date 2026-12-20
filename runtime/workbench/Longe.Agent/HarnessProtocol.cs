@@ -689,23 +689,32 @@ internal static class TurnCheckpointer
         return $"{head}…（目标按窗口上限截断，省略 {omittedBytes} 字节{seqNote}）…{tail}";
     }
 
+    internal const int MaxCompletedFacts = 24;
+    internal const int MaxFailedFacts = 12;
+    internal const int MaxTruncatedArtifacts = 8;
+    internal const int MaxTodos = 20;
+    internal const int MaxWorkingNotesBytes = 4096;
+    internal const string WorkingNotesHeading = "## Working Notes（模型推论·待核实，不代表权威事实）";
+
     // #154 / R-10. Keep runtime-authoritative facts immutable when an external/model summarizer is attached.
+    // The summarizer only contributes notes: every line is quoted so it cannot open a sibling section that
+    // impersonates an authoritative one, and the notes are clipped so they cannot crowd out the window.
     internal static string ComposeWithSummarizer(string authoritativeSummary, string? summarizerOutput)
     {
         var auth = authoritativeSummary.TrimEnd();
         if (string.IsNullOrWhiteSpace(summarizerOutput)) return auth;
-        var raw = summarizerOutput.Trim();
-        if (raw == auth) return auth;
-        if (raw.StartsWith(auth, StringComparison.Ordinal))
-        {
-            var suffix = raw[auth.Length..].Trim();
-            if (suffix.Length == 0) return auth;
-            return auth + "\n\n## Working Notes（模型推论·待核实，不代表权威事实）\n" + suffix;
-        }
-        var lines = raw.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n')
-            .Where(l => !l.StartsWith("[单回合分段检查点", StringComparison.Ordinal)).ToArray();
-        var cleaned = string.Join('\n', lines).Trim();
-        return cleaned.Length == 0 ? auth : auth + "\n\n## Working Notes（模型推论·待核实，不代表权威事实）\n" + cleaned;
+        var raw = summarizerOutput.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        if (raw.StartsWith(auth, StringComparison.Ordinal)) raw = raw[auth.Length..].Trim();
+        var lines = raw.Split('\n')
+            .Select(l => l.TrimEnd())
+            .Where(l => !l.TrimStart().StartsWith("[单回合分段检查点", StringComparison.Ordinal))
+            .ToArray();
+        var notes = string.Join('\n', lines).Trim();
+        if (notes.Length == 0) return auth;
+        var clipped = KeepHeadBytes(notes, MaxWorkingNotesBytes);
+        if (clipped.Length < notes.Length) clipped += "\n…（模型笔记超出上限，已截断）";
+        var quoted = string.Join('\n', clipped.Split('\n').Select(l => l.Length == 0 ? ">" : "> " + l));
+        return auth + "\n\n" + WorkingNotesHeading + "\n" + quoted;
     }
 
     internal static string BuildStructuredSummary(string goal, AccessGrant grant, Conversation session,
@@ -714,19 +723,15 @@ internal static class TurnCheckpointer
     {
         var acceptedSeq = session.Turns.GetValueOrDefault(taskId)?.AcceptedSeq
             ?? session.OwnEvents.FirstOrDefault(e => e.Item.Task == taskId && e.Item.Kind == "accepted")?.Seq ?? 0;
-        var prefixCallIds = prefixUnits
-            .Where(u => u.Count > 0 && u[0].Calls is { Length: > 0 })
-            .SelectMany(u => u[0].Calls!.Select(c => c.Id))
-            .ToHashSet(StringComparer.Ordinal);
-        bool InPrefix(string? step) => step != null && prefixCallIds.Any(id => step.EndsWith("/" + id, StringComparison.Ordinal));
-
+        // Facts come from every authoritative receipt of this task, not only from the units being folded now:
+        // a second checkpoint must not drop what the first one already folded away (R-10).
         var taskEvents = session.OwnEvents.Where(e => e.Item.Task == taskId).ToArray();
         var toolRegistrations = new Dictionary<string, Note>(StringComparer.Ordinal);
         var completedFacts = new List<string>();
         var failedFacts = new List<string>();
         foreach (var e in taskEvents)
         {
-            if (e.Item.Step == null || !InPrefix(e.Item.Step)) continue;
+            if (e.Item.Step == null) continue;
             if (e.Item.Kind == "tool")
             {
                 toolRegistrations[e.Item.Step] = e.Item;
@@ -764,7 +769,9 @@ internal static class TurnCheckpointer
         sb.AppendLine("## Completed Work");
         if (completedFacts.Count > 0)
         {
-            foreach (var fact in completedFacts.TakeLast(24)) sb.AppendLine(fact);
+            if (completedFacts.Count > MaxCompletedFacts)
+                sb.AppendLine($"- （较早的 {completedFacts.Count - MaxCompletedFacts} 项已完成工作省略，原始回执见权威日志）");
+            foreach (var fact in completedFacts.TakeLast(MaxCompletedFacts)) sb.AppendLine(fact);
         }
         else
         {
@@ -797,8 +804,13 @@ internal static class TurnCheckpointer
         else
         {
             foreach (var op in openOperations) sb.AppendLine($"- 待核对操作: {op}");
-            foreach (var fail in failedFacts.TakeLast(12)) sb.AppendLine(fail);
-            foreach (var trunc in artifacts.Where(a => a.Truncated).TakeLast(8))
+            if (failedFacts.Count > MaxFailedFacts)
+                sb.AppendLine($"- （较早的 {failedFacts.Count - MaxFailedFacts} 项失败或中断省略，原始回执见权威日志）");
+            foreach (var fail in failedFacts.TakeLast(MaxFailedFacts)) sb.AppendLine(fail);
+            var truncated = artifacts.Where(a => a.Truncated).ToArray();
+            if (truncated.Length > MaxTruncatedArtifacts)
+                sb.AppendLine($"- （较早的 {truncated.Length - MaxTruncatedArtifacts} 份截断产物省略）");
+            foreach (var trunc in truncated.TakeLast(MaxTruncatedArtifacts))
                 sb.AppendLine($"- 截断产物: {trunc.ArtifactId}（{trunc.SourceName}，省略 {trunc.OmittedBytes} 字节）");
         }
         if (latestTodos is { Length: > 0 })
@@ -806,8 +818,9 @@ internal static class TurnCheckpointer
             sb.AppendLine();
             sb.AppendLine("## Model-Reported Progress");
             sb.AppendLine("（以下为模型填写的待办清单，按 R-27 不作为完成证据）");
-            foreach (var item in latestTodos.Take(20))
+            foreach (var item in latestTodos.Take(MaxTodos))
                 sb.AppendLine($"- [{item.Status}] {SurrogateSafeClip.KeepHead(item.Text.Replace('\r', ' ').Replace('\n', ' ').Trim(), 120)}");
+            if (latestTodos.Length > MaxTodos) sb.AppendLine($"- （另有 {latestTodos.Length - MaxTodos} 项待办省略）");
         }
         sb.AppendLine();
         sb.AppendLine("## Key Decisions");
