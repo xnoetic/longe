@@ -81,7 +81,7 @@ async function api(path, body, raw = false) {
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
     redirect:'error', headers, cache:'no-store',
-    signal:AbortSignal.timeout(['picker','developer/folder'].includes(path) ? 120000 : path==='usage' ? 50000 : 15000) }
+    signal:AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 : path==='usage' ? 50000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -405,6 +405,8 @@ function renderConnection() {
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
 let launching=false
 let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null}
+// The host path of the user instructions folder stays in the trusted shell; sandboxed pages never get it (D-83).
+const sandboxPreferences=()=>{const {userInstructionsDir:_hostOnly,...rest}=preferences;return rest}
 const homePage=()=>[...pages].find(p=>p.key===snapshot?.home?.key && !p.expired)
 const homeApp=()=>snapshot?.applications.find(a=>a.key===snapshot.home?.key && activeEntry(a))
 const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
@@ -702,8 +704,7 @@ function applyPreferences(value) {
   const page=homePage()
   if (page) {
     // Keep host filesystem path strictly on the trusted Host surface.
-    const { userInstructionsDir: _hostOnly, ...sandboxPrefs } = preferences
-    page.port?.postMessage({preferences:sandboxPrefs})
+    page.port?.postMessage({preferences:sandboxPreferences()})
   }
   settingsPage?.sync({reason:'preferences'})
 }
@@ -2270,7 +2271,7 @@ async function openApp(app,side=false,startNew=false) {
     if (target.expired) target.port.postMessage({stopped:true})
     else {
       syncChrome()
-      if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences})
+      if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences:sandboxPreferences()})
       if (target===homePage() && storage.current) target.port.postMessage({storage:brief(storage.current)})
       if (target.pendingSelection) {
         const pendingSelection = target.pendingSelection
