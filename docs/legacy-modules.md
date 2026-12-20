@@ -64,7 +64,7 @@ M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 
 | | Sandbox.Local、guardrails、Hooks | 完全访问目前没有沙箱（R-22）。旧版用系统机制约束路径和命令，不起容器。Sandbox 的契约已随 M7 批次迁入，本机实现未迁 |
 | M9 | AgentTeams、Takeover(.Core)、Experimental.Worktree、Evolution.Shadow 与 apps/Longe.ShadowHost（只取影子隔离）、apps/Longe.Eval 与 `evals/`、ExecutionPolicy、Deliverables | [#66](https://github.com/xnoetic/longe/issues/66) 要求先审旧仓资产。M9 仍是规划提案 |
 | 调试与回放 | Debug(.Host/.Replay)、Diagnostics、Session.Query、Session.TurnOutline、Session.Stats、client-debug | 供 `lg` 和 #69 参考。#66 要求不另建运行日志 |
-| 底层 | Credentials 的接口与错误码、Artifacts.Core、Storage.Gc、storage-gc、Spill | 工作台长命令输出落盘与清理已由新仓自研方案落地或推进（[D-84](../semantics/decisions.md)、[#152](https://github.com/xnoetic/longe/issues/152)、[#160](https://github.com/xnoetic/longe/issues/160)）；其余后续应用需要时再评估 |
+| 底层 | Credentials 的接口与错误码、Artifacts.Core、Storage.Gc、storage-gc、Spill | 工作台长命令输出落盘与存储清理已由新仓自研方案落地（[D-84](../semantics/decisions.md)、[D-86](../semantics/decisions.md)、[#152](https://github.com/xnoetic/longe/issues/152)、[#160](https://github.com/xnoetic/longe/issues/160)）；其余后续应用需要时再评估 |
 | 发行（第 ⑨ 项暂缓） | Desktop.PhotinoX、Desktop.Web、apps/Longe.Desktop；Update(.Local)、apps/Longe.Updater、`workers/updates`、client-ui-system-update | S-10 已用浏览器独立窗口完成，原生外壳不再是 M3 的前提。正式发行时再评估。[D-76](../semantics/decisions.md) 定了 Swift 外壳和 Sparkle 2。[桌面客户端规划](desktop-app-plan.md)提议这几项不搬、只取测试观察点，改判待所有者裁定（该文第 9 节第 4 条） |
 | 候选应用 | chengsheng 全组；canvas 全组与 client-canvas；MediaGen、MediaAssets、MediaOps、MediaLibrary、MediaBudget 与各 media-* 插件、client-media-gen、CinePresets、Novel.Media | [应用与开放分发](apps.md)：成圣验证全屏和存档，画布、看板、媒体生成按独立任务和数据边界逐一评估，首发不预装 |
 
