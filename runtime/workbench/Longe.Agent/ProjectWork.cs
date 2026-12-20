@@ -25,7 +25,26 @@ public sealed partial class AgentDesk
     private object Output(OutputInput input)
     {
         var s=log.Read(Wire.RequireId(input.Session));
-        return new {text=outputs.GetValueOrDefault((s.Id,input.Step))};
+        var toolResult=s.Events.LastOrDefault(e=>e.Item.Kind=="toolResult" && e.Item.Step==input.Step)?.Item;
+        var cmdArtifact=toolResult?.Artifacts?.FirstOrDefault(a=>a.SourceId.StartsWith("cmd:",StringComparison.Ordinal));
+        var mem=outputs.GetValueOrDefault((s.Id,input.Step));
+        // Memory keeps only the inline head+tail; a materialized artifact holds the full output.
+        if (cmdArtifact!=null)
+        {
+            try
+            {
+                var (_,text)=artifacts.ResolveCommandOutput(s,View(s).Grant,cmdArtifact.ArtifactId,requireWritableSession:false);
+                return new {text,artifactId=cmdArtifact.ArtifactId,status=(string?)null};
+            }
+            catch (Exception e) when (e is DeskError or IOException or System.Text.Json.JsonException)
+            {
+                return new {text=mem,artifactId=cmdArtifact.ArtifactId,status=e is DeskError d ? d.Code : "NOT_FOUND"};
+            }
+        }
+        if (mem!=null) return new {text=(string?)mem,artifactId=(string?)null,status=(string?)null};
+        if (toolResult?.Text.Contains("存储已暂停，未落盘",StringComparison.Ordinal)==true)
+            return new {text=(string?)null,artifactId=(string?)null,status="STORAGE_PAUSED"};
+        return new {text=(string?)null,artifactId=(string?)null,status=(string?)null};
     }
 
     // R-22, D-45. The owner can switch access mode at any time (idle, running, waiting or stopping)
@@ -103,19 +122,53 @@ public sealed partial class AgentDesk
         return tools;
     }
 
-    // Drop old results first. Every call keeps its own answer, so the pairs stay complete.
+    // D-84, #152. Drop old results first while keeping every call/result pair closed,
+    // and ALWAYS preserve ArtifactId, total lines, and omitted bytes for materialized command outputs.
     private static Turn Shorten(Job job,Turn turn)
     {
         var rows=job.Messages.Select((m,i)=>(m,i)).Where(x=>x.m.Role=="tool").SkipLast(4)
-            .Where(x=>x.m.Content.Length>Omitted.Length*4).Select(x=>x.i).ToList();
+            .Where(x=>x.m.Content.Length>Omitted.Length*4 && !x.m.Content.StartsWith("（较早的",StringComparison.Ordinal))
+            .Select(x=>x.i).ToList();
         while (rows.Count>0 && !Fits(job,turn))
         {
             var count=Math.Max(1,rows.Count/2);
-            foreach (var i in rows.Take(count)) job.Messages[i]=job.Messages[i] with {Content=Omitted};
+            foreach (var i in rows.Take(count))
+            {
+                var msg=job.Messages[i];
+                var replacement=msg.Correlation!=null && job.ToolArtifacts.TryGetValue(msg.Correlation,out var art)
+                    ? $"（较早的命令输出已省略，共 {art.Lines} 行 / {art.Bytes} 字节，省略 {art.OmittedBytes} 字节，如需查看请用 read_tool_output 读取 {art.ArtifactId}）"
+                    : Omitted;
+                job.Messages[i]=msg with {Content=replacement};
+            }
             rows.RemoveRange(0,count);
             turn=job.NextTurn();
         }
         return turn;
+    }
+
+    // D-84, #152. Controlled read-only slice lookup for a materialized command output artifact.
+    private ToolOutcome ReadCommandArtifact(Job job,ProjectTools project,ToolCall call)
+    {
+        if (project.ProbesOnly || ProjectTools.Evaluate(project.Mode,ProjectTools.ReadToolOutput,project.ProbesOnly)==ToolPolicy.Deny)
+            return new("失败：当前模式不允许读取命令输出产物。","当前模式不允许",Failed:true);
+        var args=Contracts.Parse<ProjectTools.ReadToolOutputArgs>(call);
+        try
+        {
+            var (_,fullText)=artifacts.ResolveCommandOutput(job.Session,job.Grant,args.ArtifactId);
+            return ProjectTools.FormatToolOutputSlice(args.ArtifactId,fullText,args);
+        }
+        catch (Exception ex) when (ex is DeskError or IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            var e=ex as DeskError ?? new DeskError("NOT_FOUND");
+            var message=e.Code switch
+            {
+                "CLEANED"=>"失败：该命令输出产物已被存储清理释放（CLEANED），原始正文不再保留。",
+                "REVOKED"=>"失败：该命令输出产物已随授权撤回失效（REVOKED）。",
+                "READ_ONLY"=>"失败：当前会话只读，无法读取产物（READ_ONLY）。",
+                _=>$"失败：无法读取命令输出产物 {args.ArtifactId}（{e.Code}）。"
+            };
+            return new(message,$"无法读取（{e.Code}）",Failed:true);
+        }
     }
 
     // Returns whether the owner decided something, which renews the step budget.
@@ -137,7 +190,14 @@ public sealed partial class AgentDesk
         }
         project.Check();
         var token=job.Cancel.Token;
-        var done=await Task.WhenAll(readers.Select(r=>Task.Run(()=>project.Read(r.Call,token),token))).ConfigureAwait(false);
+        var done=await Task.WhenAll(readers.Select(r=>Task.Run(()=>
+        {
+            if (r.Call.Name==ProjectTools.ReadToolOutput)
+            {
+                lock (sync) { Check(job); return ReadCommandArtifact(job,project,r.Call); }
+            }
+            return project.Read(r.Call,token);
+        },token))).ConfigureAwait(false);
         lock (sync)
         {
             Check(job);
@@ -159,10 +219,54 @@ public sealed partial class AgentDesk
 
     private void Finish(Job job,ToolCall call,string key,ToolOutcome outcome,string? detail)
     {
-        if (!job.PendingTools.Remove(key)) throw new DeskError("CALL_MISMATCH");
-        log.Append(job.Session,new Note("toolResult",outcome.Brief,job.Id,Step:key,Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation));
+        if (!job.PendingTools.Contains(key)) throw new DeskError("CALL_MISMATCH");
+        var modelText=outcome.Text;
+        var brief=outcome.Brief;
+        ArtifactRef[]? noteArtifacts=null;
+        if (call.Name==ProjectTools.Run && outcome.Truncated && !string.IsNullOrEmpty(outcome.FullCapture))
+        {
+            // The command has already run: failing to store its full output must never leave the call
+            // without a result or end the task (D-84). Fall back to the inline view and say so.
+            ArtifactRef? art=null;
+            var storagePaused=false;
+            var storeFailed=false;
+            try
+            {
+                (art,storagePaused)=artifacts.MaterializeCommandOutput(
+                    job.Session,job.Grant,key,ProjectTools.Describe(call),outcome.FullCapture,
+                    outcome.DroppedBeyondCapBytes,outcome.InlineOmittedBytes,binding.Space);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or DeskError or System.Text.Json.JsonException)
+            {
+                storeFailed=true;
+            }
+            if (art!=null)
+            {
+                job.Artifacts.Add(art);
+                job.ToolArtifacts[call.Id]=art;
+                noteArtifacts=[art];
+                var capNote=outcome.DroppedBeyondCapBytes>0
+                    ? $"（超过 4 MiB 上限额外丢弃 {outcome.DroppedBeyondCapBytes} 字节）"
+                    : "";
+                modelText+=$"\n[完整输出已落盘 · 产物={art.ArtifactId} · 共 {art.Lines} 行 / {art.Bytes} 字节 · 省略 {art.OmittedBytes} 字节{capNote} · 可用 read_tool_output 按行或正则读取]";
+                brief+=" · 已截断";
+            }
+            else if (storagePaused)
+            {
+                modelText+="\n[本机存储已暂停保护，完整输出未落盘，仅保留 32 KiB 内联片段]";
+                brief+=" · 存储已暂停，未落盘";
+            }
+            else if (storeFailed)
+            {
+                modelText+="\n[完整输出未能落盘，仅保留 32 KiB 内联片段]";
+                brief+=" · 未能落盘";
+            }
+        }
+        log.Append(job.Session,new Note("toolResult",brief,job.Id,Step:key,
+            Code:outcome.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation,Artifacts:noteArtifacts));
+        job.PendingTools.Remove(key);
         Keep(job,key,detail);
-        job.Messages.Add(new("tool",outcome.Text,Correlation:call.Id));
+        job.Messages.Add(new("tool",modelText,Correlation:call.Id));
     }
 
     private async Task<(ToolOutcome,bool)> ChangeAsync(Job job,ProjectTools project,ToolCall call,string key)
