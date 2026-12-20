@@ -203,7 +203,8 @@ async function loopbackModel(t){
         part({choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:20,completion_tokens:4}})
         return res.end('data: [DONE]\n\n')
       }
-      part({choices:[{index:0,delta:{content:'已记下。'}}]})
+      const replyText=typeof tools.reply==='function'?tools.reply(messages,offered):tools.reply||'已记下。'
+      part({choices:[{index:0,delta:{content:replyText}}]})
       const finish=()=>{
         held.delete(finish)
         part({choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:4}})
@@ -5461,5 +5462,69 @@ test('#156 plan execution contract host confirmation, todos ref and turn check l
   assert.match(await desk.locator('#todoItems').innerText(),/验收判据/)
   assert.match(await desk.locator('#todoItems').innerText(),/不改动 extra\.md/)
   assert.equal(await desk.locator('#record [data-kind=accepted]').count(),2)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// R-13, D-49 (#157). Built-in skills runtime linkage:
+// - 定需求 2-col "怎么算做对" table -> "带入验收清单" button (+ "尚有待你决定的项"), draft only, never auto-submits
+// - 做验收 0-command project turn -> neutral factual note inside #151 Turn Check Card (no 2nd bar)
+test('#157 skills runtime linkage criteria button and verify-result factual note',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'技能联动项目')
+  mkdirSync(folder)
+  writeFileSync(join(folder,'notice.md'),'# 通知\n\n上午九点集合。\n')
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1280,820)
+  await model.connect(page)
+  const owner=dialog(page)
+  await button(page.locator('#projects'),'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+
+  // 1. Ordinary turn (no skill) with a 2-col table -> MUST NOT show "带入验收清单".
+  model.tools.steps=[]
+  model.tools.reply='**怎么算做对**\n\n| 情形 | 预期结果 |\n| --- | --- |\n| A | B |\n'
+  await say(page,'普通消息')
+  // The answer and the criteria come in the same snapshot: once the answer is drawn the button would be too.
+  await desk.locator('#record [data-kind=answer]').last().waitFor()
+  assert.equal(await desk.locator('.criteriaBtn:visible').count(),0)
+
+  // 2. 定需求 turn with compliant 2-col table + **要你定** -> shows button & open-questions hint; click fills draft only.
+  model.tools.reply='**怎么算做对**\n\n| 情形 | 预期结果 |\n| --- | --- |\n| 点关闭 | 零副作用 |\n| 双击确认 | 只启动一次 |\n\n**要你定**\n1. 默认保留几天？\n'
+  await desk.locator('#input').fill('/定需求')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'定需求'}).click()
+  await desk.locator('#skillChip').filter({hasText:'定需求'}).waitFor()
+  await say(page,'帮我定这个功能需求')
+  const btn=desk.locator('.criteriaBtn:visible').last()
+  await btn.waitFor()
+  await desk.locator('.criteriaHint:visible').filter({hasText:'尚有待你决定的项'}).waitFor()
+
+  const beforeSend=await desk.locator('#record [data-kind=accepted]').count()
+  await btn.click()
+  const draft=await desk.locator('#input').inputValue()
+  assert.match(draft,/点关闭 → 零副作用/)
+  assert.match(draft,/双击确认 → 只启动一次/)
+  await page.waitForTimeout(300)
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),beforeSend)
+
+  // 3. 做验收 turn with 1 read_file tool and 0 commands -> pure factual note inside #151 Turn Check Card.
+  model.tools.steps=[['read_file',{path:'notice.md'}]]
+  model.tools.reply='已核对文档内容。'
+  await desk.locator('#input').fill('/做验收')
+  await desk.locator('#suggestions [role=option]').filter({hasText:'做验收'}).click()
+  await desk.locator('#skillChip').filter({hasText:'做验收'}).waitFor()
+  await say(page,'动手验收通知文件')
+  const card=desk.locator('#record .turnCheck').last()
+  await card.waitFor()
+  // One fact, said once: the bar keeps 只读 1 次, the expanded card says no command ran.
+  assert.match(await card.locator('.turnCheckBar').innerText(),/只读 1 次/)
+  assert.doesNotMatch(await card.locator('.turnCheckBar').innerText(),/本轮没有运行命令/)
+  await card.locator('.turnCheckBar').click()
+  await card.locator('.tcNote').filter({hasText:'本轮没有运行命令（仅执行了只读查找/阅读 1 次）'}).waitFor()
+  assert.equal(await card.getByText('本轮没有运行命令',{exact:false}).count(),1)
+  assert.doesNotMatch(await card.innerText(),/不算通过/)
   assert.deepEqual([errors,outside],[[],[]])
 })
