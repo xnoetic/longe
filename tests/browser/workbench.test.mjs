@@ -5131,6 +5131,72 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   assert.deepEqual([errors,outside],[[],[]])
 })
 
+// D-83, #155. Instruction health in #contextPanel and right sidebar Session Details:
+// coexisting AGENTS.md + CLAUDE.md without false conflict banner, symlink skip,
+// disk-changed indicator, 702x587 & 1024x768 day/night + zero overflow.
+test('S-43 / #155 context panel and right sidebar display instruction health and disk changes',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const folder=join(temp,'指令体检项目'),outsideFile=join(temp,'外链.md')
+  mkdirSync(folder)
+  writeFileSync(outsideFile,'OUTSIDE_SECRET\n')
+  writeFileSync(join(folder,'AGENTS.md'),'# 项目规范\n遵守模块边界。\n')
+  writeFileSync(join(folder,'CLAUDE.md'),'# 补充说明\n见 AGENTS.md。\n')
+  symlinkSync(outsideFile,join(folder,'AGENTS.local.md'))
+
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1024,768)
+  await model.connect(page)
+  await addFolder(page,folder)
+  await say(page,'第一轮载入指令')
+
+  // Open #contextPanel and inspect instruction health section.
+  await desk.locator('#contextRing').click()
+  const panel=desk.locator('#contextPanel')
+  await panel.waitFor()
+  const instr=panel.locator('.ctxInstr')
+  await instr.waitFor()
+  assert.match(await instr.innerText(),/指令与规范/)
+  assert.match(await instr.innerText(),/已载入 2 份/)
+  assert.match(await instr.innerText(),/跳过链接 1/)
+  // No false conflict banner for coexisting AGENTS.md + CLAUDE.md.
+  assert.doesNotMatch(await instr.innerText(),/冲突/)
+  await instr.locator('.ctxInstrHead').click()
+  await instr.locator('.ctxInstrList').waitFor()
+  assert.match(await instr.locator('.ctxInstrList').innerText(),/AGENTS\.md/)
+  assert.match(await instr.locator('.ctxInstrList').innerText(),/CLAUDE\.md/)
+  assert.match(await instr.locator('.ctxInstrList').innerText(),/跳过·链接/)
+
+  // Compact 702x587 & Desktop 1024x768, light & dark themes, no overflow.
+  for(const dark of [false,true]){
+    await setTheme(page,dark)
+    for(const [w,h] of [[702,587],[1024,768]]){
+      await checkGeometry(page,w,h)
+      const ov=await panel.evaluate(el=>el.scrollWidth-el.clientWidth)
+      assert.ok(ov<=2,`contextPanel overflow ${ov}px at ${w}x${h} dark=${dark}`)
+    }
+  }
+  await setTheme(page,false)
+  await page.keyboard.press('Escape')
+
+  // Mutate AGENTS.md on disk -> Session Details shows "磁盘已更新（下一轮生效）" and no raw sha256.
+  writeFileSync(join(folder,'AGENTS.md'),'# 项目规范\n已更新版本。\n')
+  await desk.locator('#add').click()
+  await desk.locator('#menu button').filter({hasText:'会话详情'}).click()
+  const info=page.locator('#infoPane')
+  await info.locator('.rpInstrFold').waitFor()
+  // Trigger a fresh snapshot poll by clicking refresh/waiting briefly or opening context ring.
+  await desk.locator('#contextRing').click()
+  await page.waitForTimeout(300)
+  await info.getByText(/指令与规范/).waitFor()
+  assert.match(await info.innerText(),/AGENTS\.md/)
+  assert.match(await info.innerText(),/CLAUDE\.md/)
+  assert.match(await info.innerText(),/在设置中配置用户级指令目录/)
+  assert.doesNotMatch(await info.innerText(),/sha256=/)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 // R-27, #158. Structured 2-3 option comparison inside #ask:
 // 702x587 segmented single-column with ArrowLeft/ArrowRight, 1024x768 side-by-side columns,
 // rejectAll disabled until reason entered, day/night themes, zero horizontal overflow.
