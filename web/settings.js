@@ -2128,13 +2128,20 @@ export function createSettingsPage(ctx) {
     if (session) session.resolve(true)
     ctx.onOpenChange?.(false, activeTab)
     if (restoreFocus) {
-      const target = triggerEl && document.contains(triggerEl) && triggerEl.getClientRects().length
-        ? triggerEl
-        : (document.getElementById('openSettings')?.getClientRects().length
-          ? document.getElementById('openSettings')
-          : document.getElementById('toggleNav'))
+      const trigger = triggerEl
       triggerEl = null
-      try { target?.focus({ preventScroll: true }) } catch {}
+      const visible = item => item?.isConnected && item.getClientRects().length ? item : null
+      const restore = () => {
+        const target = visible(trigger) || visible(document.getElementById('openSettings')) || visible(document.getElementById('toggleNav'))
+        target?.focus({ preventScroll: true })
+        return !!target && document.activeElement === target
+      }
+      // A window that just narrowed hides the rail before the layout shows its disclosure button.
+      // Try once more after that layout pass, unless focus has moved on by then.
+      if (!restore()) requestAnimationFrame(() => {
+        const now = document.activeElement
+        if (!isOpen && (!now || now === document.body || root.contains(now))) restore()
+      })
     } else {
       triggerEl = null
     }
