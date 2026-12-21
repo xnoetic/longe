@@ -18,7 +18,7 @@ public sealed partial class AgentDesk
         internal AuthorizationProvenance? Provenance { get; }=provenance;
         internal AskItem[]? Questions { get; }=questions;
         internal ProjectAction? Action { get; }=action;
-        // T-98 (#156) & D-87 (#178). Structured project plan contract or amendment staged for Host trusted confirmation.
+        // T-98 (#156) & D-89 (#178). Structured project plan contract or amendment staged for Host trusted confirmation.
         internal ProjectPlanDraft? ProjectPlan { get; }=projectPlan;
         internal string? ProjectPlanDigest { get; }=projectPlanDigest;
         internal ProjectPlanRecord? PreviousPlan { get; }=previousPlan;
@@ -303,7 +303,7 @@ public sealed partial class AgentDesk
                     }
                     else if (reply.Calls is [{Name:ProjectPlan.AmendTool} amendCall])
                     {
-                        // D-87 (#178). Plan amendment only when this turn holds a frozen ActivePlan.
+                        // D-89 (#178). Plan amendment only when this turn holds a frozen ActivePlan.
                         if (job.Project==null || job.Project.ProbesOnly || job.ActivePlan==null)
                             throw new DeskError("STALE");
                         var draft=ProjectPlan.ParseAmend(amendCall,job.ActivePlan);

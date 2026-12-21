@@ -847,7 +847,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     page('已写入的文档',[info('文件',fact.target),node('pre',text),info('格式',fact.format),
       info('核对后的 SHA-256',fact.after),info('操作号',fact.id)])
   }
-  // D-85, D-87, R-8, R-10, R-21, R-22 (#159, #176). Single-use cross-vendor outbound confirmation for zero-history cold review.
+  // D-85, D-89, R-8, R-10, R-21, R-22 (#159, #176). Single-use cross-vendor outbound confirmation for zero-history cold review.
   async function coldReview(){
     const data=await call('coldReviewPreview',{session,task})
     const scopeText=data.files?.length
@@ -937,7 +937,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       })
     ])
   }
-  // D-87 (#177). Trusted Host-only independent re-execution of frozen plan verifyCommands.
+  // D-89 (#177). Trusted Host-only independent re-execution of frozen plan verifyCommands.
   async function hostVerify(){
     const data=await call('hostVerifyPreview',{session,task})
     const checks=(data.commands||[]).map(cmd=>({cmd,box:toggle(cmd,true)}))
@@ -963,7 +963,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       })
     ])
   }
-  // D-87 (#179). On-demand manual zero-history cold checkup of pinned instruction files.
+  // D-89 (#179). On-demand manual zero-history cold checkup of pinned instruction files.
   async function normsCheckup(){
     const data=await call('normsCheckupPreview',{session})
     const rows=[

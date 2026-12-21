@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>Workbench R-22, D-85, D-87 (#159, #176, #180). Exhaustive replay of Independent Cold Review decisions.</summary>
+/// <summary>Workbench R-22, D-85, D-89 (#159, #176, #180). Exhaustive replay of Independent Cold Review decisions.</summary>
 public sealed class ColdReviewFormalVectorTests
 {
     private const string FileName = "cold-review-vectors.json";

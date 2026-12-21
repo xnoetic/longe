@@ -1,5 +1,5 @@
 /-
-Workbench R-22 · D-85 · D-87 · #159 · #176 · #180. Independent Cold Review admission,
+Workbench R-22 · D-85 · D-89 · #159 · #176 · #180. Independent Cold Review admission,
 three-tier origin diversity classification, and protocol-level read-only tool isolation.
 
 实现到模型的映射表
@@ -49,7 +49,7 @@ inductive OriginKind where
   | sameOrigin
   deriving DecidableEq
 
-/-- D-87 (#176). True diversity check: same model family (even through a different proxy endpoint)
+/-- D-89 (#176). True diversity check: same model family (even through a different proxy endpoint)
 is always classified as `sameOrigin`. -/
 def classifyOrigin (sameEndpoint sameFamily : Bool) : OriginKind :=
   if sameFamily then .sameOrigin
@@ -65,7 +65,7 @@ inductive AdmitVerdict where
   | denySameOrigin
   deriving DecidableEq
 
-/-- D-85, D-87 (#159, #176). Fail-closed cold review admission decision gate. -/
+/-- D-85, D-89 (#159, #176). Fail-closed cold review admission decision gate. -/
 def gate
     (isGroup blocked degraded confirmDegraded
      reqOutbound confirmOutbound sameOrigin confirmSameOrigin : Bool) : AdmitVerdict :=

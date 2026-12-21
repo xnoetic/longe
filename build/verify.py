@@ -239,7 +239,7 @@ def formal():
                     "rejections": sum(isinstance(v["expected"], str) and v["expected"].split(":")[0].isupper()
                                       and v["expected"] != "OK" for v in rows)}
     m4_total = sum(x["vectors"] for x in m4.values())
-    # D-87 (#180). TurnCheck & ColdReview decision cores.
+    # D-89 (#180). TurnCheck & ColdReview decision cores.
     turn_check = (ROOT / "formal/vectors/turn-check-vectors.json").read_bytes()
     turn_check_cases = json.loads(turn_check)["vectors"]
     turn_check_runs = [r.attrib["testName"] for r in cases if "TurnCheckFormalVectorTests.MatchesLean" in r.attrib["testName"]]

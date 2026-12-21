@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Longe.Agent;
 
-// T-98, R-22, R-27, D-87 (#156, #175, #178). Structured project plan contract for Longe Agent.
+// T-98, R-22, R-27, D-89 (#156, #175, #178). Structured project plan contract for Longe Agent.
 // Locks goal, 3-tier criteria (command / cold_review / manual), text out-of-scope + structured
 // outOfScopePaths, planned files and verify commands as an execution reference and post-turn
 // transparent comparison baseline. NEVER blocks edits or commands permitted by the user's chosen
@@ -116,7 +116,7 @@ internal static partial class ProjectPlan
         return clean;
     }
 
-    // D-87 (#175). Resolve a recorded tool path relative to projectRoot without suffix false matches.
+    // D-89 (#175). Resolve a recorded tool path relative to projectRoot without suffix false matches.
     // Outside-project rooted paths return null and are NEVER treated as in-plan.
     internal static string? TryRelativeToRoot(string raw,string? projectRoot)
     {
@@ -138,7 +138,7 @@ internal static partial class ProjectPlan
         }
     }
 
-    // D-87 (#175). Exact file or directory prefix match for outOfScopePaths.
+    // D-89 (#175). Exact file or directory prefix match for outOfScopePaths.
     internal static bool MatchesOutOfScope(string relPath,IReadOnlyList<string> outOfScopePaths)
     {
         if (string.IsNullOrEmpty(relPath) || outOfScopePaths.Count==0) return false;
@@ -377,7 +377,7 @@ internal static partial class ProjectPlan
         return sb.ToString().TrimEnd();
     }
 
-    // D-87 (#175, #180). Classify whether an executed command matches a planned command cleanly
+    // D-89 (#175, #180). Classify whether an executed command matches a planned command cleanly
     // or uses a shell downgrade wrapper (||, ;, unguarded |, background &) or narrowed arguments (--filter).
     internal static (bool Matched,ShellWrapKind Wrap) ClassifyCommand(string executedCommand,string plannedCommand)
     {

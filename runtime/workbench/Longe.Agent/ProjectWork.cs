@@ -172,7 +172,7 @@ public sealed partial class AgentDesk
         activeHostVerifies.Clear();
     }
 
-    // D-87 (#177). Trusted preview of frozen plan verifyCommands for a completed turn.
+    // D-89 (#177). Trusted preview of frozen plan verifyCommands for a completed turn.
     private object PreviewHostVerify(StopInput input)
     {
         var s=log.Read(Wire.RequireId(input.Session));
@@ -197,7 +197,7 @@ public sealed partial class AgentDesk
         };
     }
 
-    // D-87 (#177). Host-only independent re-execution of frozen plan verifyCommands (never model-triggered,
+    // D-89 (#177). Host-only independent re-execution of frozen plan verifyCommands (never model-triggered,
     // strictly validated against the frozen plan, run verbatim under bash `set -o pipefail`).
     private object StartHostVerify(HostVerifyInput input)
     {
@@ -322,7 +322,7 @@ public sealed partial class AgentDesk
         }
     }
 
-    // D-87 (#178). Owner manual attribution for an out-of-plan / unregistered file deviation. Never enters model context.
+    // D-89 (#178). Owner manual attribution for an out-of-plan / unregistered file deviation. Never enters model context.
     private object AttributeDeviation(DeviationAttributionInput input)
     {
         var s=log.Read(Wire.RequireId(input.Session));
@@ -340,7 +340,7 @@ public sealed partial class AgentDesk
         return new {s.Seq,task=taskId,path,kind=input.Kind,note};
     }
 
-    // D-87 (#178). Independent owner triage of a cold review finding. Strictly excluded from ContextView (D-85).
+    // D-89 (#178). Independent owner triage of a cold review finding. Strictly excluded from ContextView (D-85).
     private object TriageColdReview(ColdReviewTriageInput input)
     {
         var s=log.Read(Wire.RequireId(input.Session));

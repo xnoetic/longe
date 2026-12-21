@@ -1,5 +1,5 @@
 /-
-Workbench T-94..T-98 · D-87 · #175 · #177 · #180. Turn check priority table, plan verification timing and shell bypass guards.
+Workbench T-94..T-98 · D-89 · #175 · #177 · #180. Turn check priority table, plan verification timing and shell bypass guards.
 
 实现到模型的映射表
 
@@ -46,13 +46,13 @@ def isCleanShell : ShellWrap → Bool
   | .clean => true
   | _ => false
 
-/-- D-87 (#175). A planned verification command counts as satisfied ONLY when it exited 0,
+/-- D-89 (#175). A planned verification command counts as satisfied ONLY when it exited 0,
 ran cleanly without shell downgrade/narrowing wrappers, and (whenever the turn wrote files)
 ran after the latest write. -/
 def verifySatisfied (hasWrites afterLastWrite exitZero : Bool) (wrap : ShellWrap) : Bool :=
   exitZero && isCleanShell wrap && (!hasWrites || afterLastWrite)
 
-/-- T-94..T-98, D-87 (#151, #175, #177). Deterministic anomaly-bubbling priority table.
+/-- T-94..T-98, D-89 (#151, #175, #177). Deterministic anomaly-bubbling priority table.
 Neutral is the strict ceiling: green / "通过" does not exist in `StatusTone`. -/
 def classify
     (hasWrites outOfScopeHit postWriteFailed hasPostWriteCmd

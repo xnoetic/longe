@@ -87,7 +87,7 @@ function renderEvent(entry,replay=false){
     open.onclick=guard(()=>present('publication'))
     block.append(more,open)
   } else if((e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview')&&e.projectPlanDraft){
-    // T-98, R-27, D-87 (#156, #175, #176, #178). Read-only preview on the signed page; confirmation & mode switch happen ONLY on Host sheet.
+    // T-98, R-27, D-89 (#156, #175, #176, #178). Read-only preview on the signed page; confirmation & mode switch happen ONLY on Host sheet.
     const isAmend=e.kind==='projectPlanAmendReview'
     const d=e.projectPlanDraft,wrap=node('div',null,'projectPlanPreview')
     const section=(label,items,mono=false)=>{

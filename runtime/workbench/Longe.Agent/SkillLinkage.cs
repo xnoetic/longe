@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Longe.Agent;
 
-// R-13, D-49, D-87 (#157, #175). Deterministic runtime linkage for built-in skills without modifying
+// R-13, D-49, D-89 (#157, #175). Deterministic runtime linkage for built-in skills without modifying
 // bundled SKILL.md bytes or widening/narrowing any permission.
 // - longe-define-requirements: parses a standard 2-column Markdown table under "怎么算做对"
 //   into read-only criteria entries for one-click draft / plan-contract handoff, plus factual
@@ -47,7 +47,7 @@ internal static partial class SkillLinkage
     [GeneratedRegex(@"^:?-{3,}:?$",RegexOptions.CultureInvariant)]
     private static partial Regex SepCellRegex();
 
-    // D-87 (#175). Pure factual indicator for vague expected cells (no concrete artifact, quote,
+    // D-89 (#175). Pure factual indicator for vague expected cells (no concrete artifact, quote,
     // number, or observable condition). Never drops or blocks rows.
     internal static bool IsVagueExpected(string expected)
     {

@@ -38,7 +38,7 @@ internal static class ContextView
     internal static long RecoverFrom(long latest,long barrier,bool external,bool bound) =>
         external || bound ? latest : barrier;
 
-    // D-85, D-87. Cold review results, triage records, deviation attributions and norms checkups
+    // D-85, D-89. Cold review results, triage records, deviation attributions and norms checkups
     // are intentionally EXCLUDED here so they NEVER auto-inject into main session context.
     private static bool CanShare(Entry e) => e.Item.Kind is "accepted" or "answer" or "plan" or
         "approvedPlan" or "revisePlan" or "projectPlanReview" or "projectPlanAccepted" or "reviseProjectPlan" or

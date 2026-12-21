@@ -4,7 +4,7 @@ using Longe.Agent;
 
 namespace Longe.Agent.Tests;
 
-// D-87, R-22, R-27, T-94..T-98 (#175-#180).
+// D-89, R-22, R-27, T-94..T-98 (#175-#180).
 // Adversarial red-team synthetic fault probes & unit tests covering all 6 Requisite Variety issues:
 //  - #175: 3-tier criteria, outOfScopePaths, full-mode suffix collision fix, shell-wrapper bypass defense, SkillLinkage vague detection
 //  - #176: ColdReview plan injection, pre-approval cold review, 3-tier origin + SAME_ORIGIN gate, outbound read audit, UTF-8 rune-safe 256KB clipping, verbatim citation check

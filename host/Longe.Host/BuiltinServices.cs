@@ -45,7 +45,7 @@ internal sealed class BuiltinServices : IApplicationServices
     private const UnixFileMode PrivateDirectoryMode=UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute;
     private const UnixFileMode PrivateFileMode=UnixFileMode.UserRead|UnixFileMode.UserWrite;
 
-    // D-87 (#179). Production composition root must supply a live StorageHealth rather than falling back to OpenStorage.
+    // D-89 (#179). Production composition root must supply a live StorageHealth rather than falling back to OpenStorage.
     internal static BuiltinServices ForProduction(string home,StorageHealth health,Func<string?>? userInstructionsDir=null)
     {
         ArgumentNullException.ThrowIfNull(health);

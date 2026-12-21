@@ -235,7 +235,7 @@ internal static class Contracts
             }
             else if (call.Name==ProjectPlan.AmendTool)
             {
-                // D-87 (#178). Read-only exclusive-step plan amendment when an active frozen plan is bound.
+                // D-89 (#178). Read-only exclusive-step plan amendment when an active frozen plan is bound.
                 if (reply.Calls.Length!=1 || turn.Executor!="longe") throw new ModelError("DENIED",true);
                 ProjectPlan.ParseAmend(call,new ProjectPlanRecord("","",0,"",[],[],[],[],AccessMode.Ask,""));
             }

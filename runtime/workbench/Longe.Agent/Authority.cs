@@ -501,7 +501,7 @@ public sealed partial class AgentDesk
         if (input.Revise!=null && (wait.Proposal!=null || wait.Action!=null || input.Approve)) throw new DeskError("BAD_INPUT");
         // R-41 §1. A covenant card is either accepted or returned with advice; there is no bare refusal.
         if (wait.Card!=null && !input.Approve && input.Revise==null) throw new DeskError("BAD_INPUT");
-        // D-45, D-87. Quick mode-switch + approve for project tool action, explicit target mode (ask / acceptEdits)
+        // D-45, D-89. Quick mode-switch + approve for project tool action, explicit target mode (ask / acceptEdits)
         // for projectPlan, OR non-widening approval for projectPlanAmend.
         if (wait.Kind==ProjectPlan.AmendDecisionKind && wait.ProjectPlan!=null)
         {
@@ -584,7 +584,7 @@ public sealed partial class AgentDesk
                 planDraft.VerifyCommands,nextMode,execReqId,
                 planDraft.EffectiveCriteria(),planDraft.OutOfScopePaths);
             execText=ProjectPlan.ExecutionText(wait.PlanSeq,planDraft.Goal);
-            // D-83, D-87 (#179). Lock fresh dual-chain pinned instructions for the derived execution job!
+            // D-83, D-89 (#179). Lock fresh dual-chain pinned instructions for the derived execution job!
             var execUserDir=!s.Tutorial && execModel.Profile.Dialogue ? ReadUserInstructionsDir() : null;
             var preMaxIn=execSnapshot.Capacity>0
                 ? Math.Min(execSnapshot.MaxInput,Math.Max(0,execSnapshot.Capacity-execSnapshot.Reserve))

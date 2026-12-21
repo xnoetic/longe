@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Longe.Agent;
 
-// T-94..T-98, D-87 (#151, #175, #177, #178, #180).
+// T-94..T-98, D-89 (#151, #175, #177, #178, #180).
 // Pure decision core mirrored 1-to-1 by formal/Formal/TurnCheck.lean (182 exhaustive vectors).
 internal enum ShellWrapKind { Clean, OrElse, Semicolon, UnguardedPipe, Background, NarrowedArgs }
 internal enum TurnCheckTone { Danger, Warning, Neutral, None }
@@ -321,7 +321,7 @@ internal static partial class TurnCheck
         return [..results];
     }
 
-    // D-87 (#178). Project factual effective delivery and plan drift metrics directly from the journal.
+    // D-89 (#178). Project factual effective delivery and plan drift metrics directly from the journal.
     internal static DeliveryMetricsSummary ProjectMetrics(Conversation conversation,TurnCheckSummary[]? checks=null)
     {
         var summaries=checks ?? Project(conversation);
@@ -364,7 +364,7 @@ internal static partial class TurnCheck
             justified,verifyRetries,coldReviewIds.Count,crBrought,crDismissed,crOpen);
     }
 
-    // D-87 (#175). Never use suffix-matching on rooted paths: an outside-project path with a matching
+    // D-89 (#175). Never use suffix-matching on rooted paths: an outside-project path with a matching
     // suffix (e.g. /tmp/evil/src/app.txt vs planned src/app.txt) is strictly OutOfPlan + OutsideProject.
     private static (bool InPlan,bool OutsideProject,string? RelPath) CheckPlanPath(
         HashSet<string>? planned,string rawPath,string? projectRoot)
@@ -509,7 +509,7 @@ internal static partial class TurnCheck
         var totalRemoved=files.Sum(f=>f.Removed);
         var hasWrites=files.Length>0;
 
-        // D-87 (#175). Verify planned commands with strict timing (AfterLastWrite), exit-0, and shell-wrapper checks.
+        // D-89 (#175). Verify planned commands with strict timing (AfterLastWrite), exit-0, and shell-wrapper checks.
         var missingVerify=new List<string>();
         var failedVerify=new List<string>();
         var variantVerify=new List<TurnCheckVariantCommand>();

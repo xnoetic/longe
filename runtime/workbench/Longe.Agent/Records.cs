@@ -116,7 +116,7 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     // T-98, R-22, R-27 (#156). Longe Agent project plan contract draft & accepted record.
     ProjectPlanDraft? ProjectPlanDraft=null,
     ProjectPlanRecord? ProjectPlan=null,
-    // D-87 (#175-#178). Workspace reconciliation, host independent verification, cold review audit/citations,
+    // D-89 (#175-#178). Workspace reconciliation, host independent verification, cold review audit/citations,
     // deviation attribution, and independent cold review triage (never enters ContextView.CanShare).
     WorkspaceDiffSummary? WorkspaceDiff=null,
     HostVerifyRecord? HostVerify=null,

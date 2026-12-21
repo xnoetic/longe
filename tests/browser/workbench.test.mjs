@@ -5652,7 +5652,7 @@ test('#159 independent cold review host sheet, card and bring-back-to-draft',
   assert.match(await owner.innerText(),/notice\.md/)
   assert.match(await owner.innerText(),/挑漏洞/)
   assert.match(await owner.innerText(),/做验收/)
-  // D-87 (#176): single configured model is same-origin -> requires explicit same-origin confirmation.
+  // D-89 (#176): single configured model is same-origin -> requires explicit same-origin confirmation.
   await button(owner,'发起独立冷复核').click()
   await owner.locator('.ownerProblem').filter({hasText:/同源/}).waitFor()
   await owner.getByRole('checkbox',{name:/与作者同源/}).check()
@@ -5680,7 +5680,7 @@ test('#159 independent cold review host sheet, card and bring-back-to-draft',
   assert.deepEqual([errors,outside],[[],[]])
 })
 
-// D-87 (#175-#179). End-to-end UI check for 3-tier criteria, pre-approval cold review,
+// D-89 (#175-#179). End-to-end UI check for 3-tier criteria, pre-approval cold review,
 // in-flight amend_plan (zero permission widening), Host independent verify, manual triage & norms checkup.
 test('#175-#179 requisite variety: 3-tier plan, pre-approval cold review, amend_plan, host verify, triage & norms',
   {timeout:150000},async t=>{

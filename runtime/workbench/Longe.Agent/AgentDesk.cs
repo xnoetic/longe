@@ -346,7 +346,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 draft=amendDraft,
                 diff=ProjectPlan.ComputeDiff(prevPlan,amendDraft)
             } : null,
-            // T-98, D-87 (#156, #178): the frozen criteria belong to the execution task (or amended plan) of
+            // T-98, D-89 (#156, #178): the frozen criteria belong to the execution task (or amended plan) of
             // that contract. They stay visible while it runs and after it ends, until the owner sends the next
             // ordinary task (which is not held to the old plan unless continuePlanSeq was explicitly requested).
             activePlan=ActivePlanFor(s),
@@ -519,7 +519,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ? (input.Method==null || input.Method==LiupeiHarness.Id || input.Method==DependencyKernel.Id ? LiupeiHarness.Stamp : null)
             : (input.Method==null ? null : input.Method==DependencyKernel.Id ? DependencyKernel.Stamp : null);
         var methodOk=executor=="liupei" ? method!=null : (input.Method==null)==(method==null);
-        // D-87 (#178). Explicit opt-in to carry forward a prior frozen plan contract into this follow-up turn.
+        // D-89 (#178). Explicit opt-in to carry forward a prior frozen plan contract into this follow-up turn.
         ProjectPlanRecord? carriedPlan=null;
         var carryPlanOk=true;
         if (input.ContinuePlanSeq is { } carrySeq)

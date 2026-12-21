@@ -4,7 +4,7 @@ using Longe.LocalStorage;
 
 namespace Longe.Agent;
 
-// D-83, D-87, R-22, #153 / #155 / #179. Dual-chain (project + explicitly authorized user directory)
+// D-83, D-89, R-22, #153 / #155 / #179. Dual-chain (project + explicitly authorized user directory)
 // pinned instruction discovery, locked at task admission (Submit & Plan execution) and preserved across
 // Shorten() and #64 turn checkpoints. Strictly non-authorizing reference data (R-5), sharing D-24
 // symlink/hardlink & owner-controlled directory checks with ProjectFile.

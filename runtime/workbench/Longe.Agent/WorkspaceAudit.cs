@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Longe.Agent;
 
-// D-87, #177. Controlled read-only Git workspace reconciliation snapshot.
+// D-89, #177. Controlled read-only Git workspace reconciliation snapshot.
 // Never modifies the repository or acquires optional index locks. Captures dirty paths
 // and lightweight file fingerprints before/after a task so TurnCheck and ColdReview can
 // detect file changes made through run_command or external tools outside write_file/edit_file.

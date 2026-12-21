@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Longe.Agent;
 
-// D-85, D-87, R-8, R-10, R-21, R-22 (#159, #176, #178, #179, #180).
+// D-85, D-89, R-8, R-10, R-21, R-22 (#159, #176, #178, #179, #180).
 // Pure decision core mirrored 1-to-1 by formal/Formal/ColdReview.lean (308 exhaustive vectors).
 internal enum ColdReviewOriginKind { CrossVendorCrossFamily, SameEndpointCrossFamily, SameOrigin }
 internal enum ColdReviewAdmitVerdict { Allow, DenyGroup, DenyBlocked, DenyDegraded, DenyOutbound, DenySameOrigin }
@@ -462,7 +462,7 @@ public sealed partial class AgentDesk
         return (true,null,null,[],[..truncatedFiles],knownFiles,sb.ToString().TrimEnd());
     }
 
-    // D-85, D-87, R-21. Concrete single models ONLY (strictly excludes GroupModel smart routing).
+    // D-85, D-89, R-21. Concrete single models ONLY (strictly excludes GroupModel smart routing).
     // Classifies true 3-tier diversity (endpoint + model family) and sorts CrossVendorCrossFamily first.
     private ColdReviewCandidate[] ColdReviewModels(Conversation s,string? authorDestination,string? authorModel)
     {

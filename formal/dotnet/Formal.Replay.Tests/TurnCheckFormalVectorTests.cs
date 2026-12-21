@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>Workbench T-94..T-98, D-87 (#175, #177, #180). Exhaustive replay of TurnCheck decisions.</summary>
+/// <summary>Workbench T-94..T-98, D-89 (#175, #177, #180). Exhaustive replay of TurnCheck decisions.</summary>
 public sealed class TurnCheckFormalVectorTests
 {
     private const string FileName = "turn-check-vectors.json";
