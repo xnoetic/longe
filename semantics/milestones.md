@@ -11,7 +11,7 @@
 | M7 | 用户本机 Agent | | 计划中 |
 | M8 | 旧模式独立应用 | | 计划中 |
 | M9 | Agent 协作与狗粮闭环 | | 计划中 |
-| M10 | Longe Worker 服务端运行时 | | 计划中 |
+| M10 | Longe Worker 服务端运行时 | | 进行中 |
 
 依赖和退出条件见[构建顺序](../docs/build-order.md)、[应用架构 v2](../docs/app-architecture.md) 第 7 节与[Longe Worker 设计](../docs/longe-worker.md)。
 
