@@ -475,7 +475,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     })
     // D-40, S-53, R-12. Re-selecting only accepts the original folder; a new project states the default mode upfront.
     page(again?'重新选择项目文件夹':'添加项目',[again&&state.project&&info('项目',state.project),root.box,choose,again?
-      node('p','请选择这个会话原来的文件夹。选定后可以查看和读取文件，访问权限沿用「'+accessNames[state.access||'ask']+'」。目录已搬到别处时，请放回原处，或把它添加为新项目。'):
+      node('p','项目文件夹已移动、不可用或已撤回授权，请重新选择原文件夹。选定后跨重启自动保持有效，访问权限沿用「'+accessNames[state.access||'ask']+'」。目录已搬到别处时，请放回原处，或把它添加为新项目。'):
       node('p','默认使用「默认权限」：项目内查找与读取直接放行，写文件和运行命令由你逐次批准。可随时在输入框左下角切换为计划模式、允许编辑或完全访问。')],
       [back(),commit(again?'使用这个文件夹':'添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
   }

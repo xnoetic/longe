@@ -7,7 +7,7 @@ const phases={accepted:'已受理',running:'运行中',waiting:'等待你的决�
   stopped:'已终止',stopping:'正在停止',interrupted:'上次执行已中断',declined:'未采纳'}
 const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'项目与当前会话不一致，请在对应项目下新建会话。',BAD_INPUT:'请核对输入。',DRAFT_CHANGED:'另一个窗口已修改草稿，已保留当前输入。',BUSY:'会话正在执行任务。',
   CHANGED:'材料或目标文件已变化。请重新选择并核对版本。',CAPACITY:'可用容量不足。请缩小材料范围或选择可用的模型。',
-  LIMIT:'内容超出可用范围。',NO_EDITOR:'当前无法写入目标文档。',DENIED:'授权已失效，请重新打开应用。',
+  LIMIT:'内容超出可用范围。',NO_EDITOR:'当前无法写入目标文档。',DENIED:'当前操作未获授权或会话状态已变化，请核对项目目录与权限后再试。',
   OFFLINE:'暂时连不上 Longe，已保留输入。',NO_ROUTE:'请在输入框旁重新选择模型，确认发送范围。',NO_SOURCE:'这条智能路由现在没有可用的来源。请核对来源或另选模型。',SUSPENDED:'这个模型提供方已停用。请另选模型，或在模型提供方里启用。',
   NO_SAVING:'目前没有可进一步压缩的内容。原记录已保留。',TOOL_OPEN:'还有工具结果待核对。',
   NO_PROPOSAL:'模型没有提交可供审阅的文档，未写入文件。请核对要求后重试。',
@@ -43,7 +43,7 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   KEYCHAIN:'无法读取设备安全存储里的密钥。请解锁后再试。',NO_KEYCHAIN:'当前设备没有可用的安全存储。',
   BAD_CREDENTIAL:'保存的密钥格式有误，请在模型提供方里重新保存。'}
 const noteLabels={accepted:'你',answer:'Longe Agent',plan:'拟定计划',declined:'未采纳',published:'已发布',
-  review:'文档提案',access:'访问模式',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'你的回答',retry:'等待重试',failed:'执行中断',attemptFailed:'未完成的回复',
+  review:'文档提案',access:'访问模式',approvedPlan:'已接受计划',revisePlan:'修改计划的意见',answered:'访谈已确认',retry:'等待重试',failed:'执行中断',attemptFailed:'已中断的片段',
   interrupt:'上次执行已中断',stopped:'已终止',route:'模型',revoke:'授权',summary:'历史摘录',receipt:'发布回执',
   covenant:'约定卡',covenantAccepted:'已接受约定卡',covenantReturned:'退回约定卡的意见',
   projectPlanReview:'计划契约草案',projectPlanAccepted:'已接受计划契约',reviseProjectPlan:'修改计划的意见'}
@@ -465,6 +465,9 @@ async function send(){
     else if(e?.message==='STALE'&&skill){
       await loadSkills()
       alertBox(skill?msg(e):'技能目录已更新，请重新选择技能。草稿已保留。')
+    }
+    else if(e?.message==='FOLDER'){
+      alertBox(msg(e),'重新选择项目文件夹',()=>present('project'))
     }
     else alertBox(msg(e))
   } finally{

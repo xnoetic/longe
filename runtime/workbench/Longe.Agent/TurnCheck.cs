@@ -202,7 +202,8 @@ internal static partial class TurnCheck
 
         foreach (var tool in turn.Tools)
         {
-            if (ProjectTools.Readers.Contains(tool.Tool))
+            // D-87. A call refused for its arguments never started, so it is not a read.
+            if (ProjectTools.Readers.Contains(tool.Tool) && tool.StartedSeq!=null)
                 readCount++;
 
             var denied=IsDenialOutcome(tool);
@@ -279,7 +280,7 @@ internal static partial class TurnCheck
         var outOfPlanCount=files.Count(f=>f.OutOfPlan);
         var missingVerifyCommands=turn.Plan is { VerifyCommands.Length: >0 }
             ? turn.Plan.VerifyCommands
-                .Where(planned=>!commands.Any(ran=>ProjectPlan.MatchesCommand(ran.Command,planned)))
+                .Where(planned=>!commands.Any(ran=>!ran.Failed && !ran.Interrupted && ProjectPlan.MatchesCommand(ran.Command,planned)))
                 .ToArray()
             : Array.Empty<string>();
         var totalAdded=files.Sum(f=>f.Added);

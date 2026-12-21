@@ -176,11 +176,16 @@ public sealed partial class AgentDesk
         // Degraded mode: in-memory diff was evicted or cleared by restart -> fall back to current files on disk.
         if (s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial || movedRoots.Contains(s.Workspace))
         {
-            return (true,"FOLDER","重启后项目目录尚未重新选择，无法读取改动文件。请先重新选择项目文件夹。",[], "");
+            return (true,"FOLDER","项目目录已移动、不可用或已撤权，无法读取改动文件。请重新选择项目文件夹。",[], "");
         }
         string validRoot;
-        try { validRoot=ProjectFile.RootPath(known.Root); }
-        catch (DeskError)
+        try
+        {
+            validRoot=ProjectFile.RootPath(known.Root);
+            if (validRoot!=known.Root || Wire.Digest(new {root=validRoot,Longe.LocalStorage.LocalPathProbe.Inspect(validRoot).Identity})!=s.Workspace)
+                return (true,"FOLDER","项目目录已移动或不再可用，请重新选择项目文件夹。",[], "");
+        }
+        catch (Exception e) when (e is DeskError or IOException or UnauthorizedAccessException)
         {
             return (true,"FOLDER","项目目录已移动或不再可用，请重新选择项目文件夹。",[], "");
         }
@@ -436,7 +441,7 @@ public sealed partial class AgentDesk
                 }
                 readOnlyTools!.Check();
                 var outcomes=await Task.WhenAll(reply.Calls.Select(c=>Task.Run(()=>readOnlyTools.Read(c,token),token))).ConfigureAwait(false);
-                messages.Add(new("assistant",reply.Text,reply.Calls));
+                messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
                 for (int i=0;i<reply.Calls.Length;i++)
                     messages.Add(new("tool",outcomes[i].Text,Correlation:reply.Calls[i].Id));
             }

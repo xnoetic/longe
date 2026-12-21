@@ -43,12 +43,15 @@ public sealed partial class AgentDesk
                 }
                 return;
             }
-            if (reply.Calls is [{Name:Dialogue.Ask} ask])
+            if (reply.Calls.FirstOrDefault(x=>x.Name==Dialogue.Ask) is { } ask)
             {
                 Decision decision;
+                Dictionary<string,string> todos;
                 lock (sync)
                 {
                     Check(job);
+                    // R-27, D-87. The to-do list may be updated in the same step, before the wait begins.
+                    todos=RecordTodos(job,turn,reply);
                     decision=Question(job,Dialogue.Questions(ask));
                     c.QuestionPending=true;
                 }
@@ -58,7 +61,8 @@ public sealed partial class AgentDesk
                     Check(job);
                     c.QuestionPending=false;
                     job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
-                    job.Messages.Add(new("tool",answered.Text,Correlation:ask.Id));
+                    foreach (var call in reply.Calls)
+                        job.Messages.Add(new("tool",todos.GetValueOrDefault(call.Id) ?? answered.Text,Correlation:call.Id));
                 }
                 left=steps;
                 continue;

@@ -200,13 +200,17 @@ public sealed class ProjectToolsTests
         var old=p.T.Snapshot().GetProperty("revision").GetString();
         p.Mode("plan");
         Assert.NotEqual(old,p.T.Snapshot().GetProperty("revision").GetString());
-        // The command is not offered, so the reply is refused as a whole.
-        Assert.Equal("failed",(await p.Do()).GetProperty("phase").GetString());
+        // D-87. An unoffered command in plan mode is refused via role="tool" feedback without executing,
+        // letting the model self-correct and finish cleanly instead of aborting the whole task.
+        Assert.Equal("completed",(await p.Do()).GetProperty("phase").GetString());
         Assert.Equal(ProjectTools.Readers,model.Seen[0].Tools.Where(ProjectTools.Known));
         var results=model.Seen[1].Messages.Where(m=>m.Role=="tool").Select(m=>m.Content).ToArray();
         Assert.All(results[..3],r=>Assert.Contains("项目目录之外",r));
         Assert.DoesNotContain("OUTSIDE",string.Concat(results));
         Assert.Contains("2\t二",results[3]);
+        Assert.Equal(3,model.Seen.Count);
+        Assert.Contains("当前不可用",model.Seen[2].Messages[^1].Content);
+        Assert.Contains(p.T.Notes("toolResult"),n=>n.TryGetProperty("code",out var c) && c.GetString()=="TOOL_FAILED");
         Assert.False(File.Exists(p.At("ran")));
     }
 
@@ -577,19 +581,26 @@ public sealed class ProjectToolsTests
         await p.T.Restart(new PracticeModel(),model);
         var state=p.T.Snapshot();
         Assert.Equal("ask",state.GetProperty("access").GetString());
-        Assert.False(state.GetProperty("folder").GetBoolean());
-        await p.Do("没有目录");
-        Assert.DoesNotContain(model.Seen[^1].Tools,ProjectTools.Known);
-        Assert.Equal("WORKSPACE",Code(()=>p.Bind(p.T.Root)));
-        p.Bind();
-        Assert.True(p.T.Snapshot().GetProperty("folder").GetBoolean());
-        await p.Do("有目录");
+        // D-87. Once bound, project folder authority survives restarts without re-prompting.
+        Assert.True(state.GetProperty("folder").GetBoolean());
+        await p.Do("重启后直接用目录");
         Assert.Contains(ProjectTools.Run,model.Seen[^1].Tools);
         Assert.Contains("默认权限",model.Seen[^1].Messages[0].Content);
-        // A replaced folder is another folder.
+        Assert.Equal("WORKSPACE",Code(()=>p.Bind(p.T.Root)));
+        // A replaced folder is another folder and fails fast with FOLDER instead of silently stripping tools.
         Directory.Move(p.Folder,p.Folder+"-old");
         Directory.CreateDirectory(p.Folder);
         Assert.Equal("FOLDER",Code(()=>p.T.Send("换过的目录")));
+        await p.T.Restart(new PracticeModel(),model);
+        Assert.False(p.T.Snapshot().GetProperty("folder").GetBoolean());
+        Assert.Equal("FOLDER",Code(()=>p.T.Send("重启后仍拒绝替换目录")));
+        // Restoring the original directory and rebinding restores full tool access.
+        Directory.Delete(p.Folder);
+        Directory.Move(p.Folder+"-old",p.Folder);
+        p.Bind();
+        Assert.True(p.T.Snapshot().GetProperty("folder").GetBoolean());
+        await p.Do("找回目录");
+        Assert.Contains(ProjectTools.Run,model.Seen[^1].Tools);
     }
 
     [Fact]
@@ -771,5 +782,186 @@ public sealed class ProjectToolsTests
         var replaced=LineDiff.Compare(before,after);
         Assert.Equal((2,2,0,2),(replaced.Added,replaced.Removed,replaced.Hidden,replaced.Spots.Length));
         Assert.Equal(after,Apply(before,replaced));
+    }
+
+    // D-87. Mixed read->edit->read preserves call order; glob expands {a,b}; search strips CRLF;
+    // accepting a plan carries pinned instructions into the execution turn.
+    [Fact]
+    public async Task D87_WorkOrderGlobBraceCrlfSearchAndAcceptedPlanPinnedInstructions()
+    {
+        var model=new Scripted(
+            // Step 1: read -> edit -> read in one batch must observe the edit in the second read.
+            Use(
+                Read("src/app.txt"),
+                Edit("src/app.txt","一","壹"),
+                Read("src/app.txt"),
+                (ProjectTools.Find,new {pattern="**/*.{md,txt}"}),
+                (ProjectTools.Search,new {pattern="alpha$",path="docs/crlf.txt"})),
+            Say("顺序和工具核对完成"));
+        await using var p=new Project(model);
+        Directory.CreateDirectory(p.At("docs"));
+        File.WriteAllText(p.At("docs/a.md"),"# a\n");
+        File.WriteAllText(p.At("docs/crlf.txt"),"alpha\r\nbeta\r\n");
+        File.WriteAllText(p.At("docs/skip.json"),"{}\n");
+        p.Mode("full");
+        Assert.Equal("completed",(await p.Do("测试顺序与工具")).GetProperty("phase").GetString());
+        var tools=model.Seen[1].Messages.Where(m=>m.Role=="tool").Select(m=>m.Content).ToArray();
+        Assert.Equal(5,tools.Length);
+        Assert.Contains("1\t一",tools[0]);
+        Assert.Contains("已写入",tools[1]);
+        Assert.Contains("1\t壹",tools[2]);
+        Assert.Contains("docs/a.md",tools[3]);
+        Assert.Contains("docs/crlf.txt",tools[3]);
+        Assert.DoesNotContain("docs/skip.json",tools[3]);
+        Assert.Contains("1: alpha",tools[4]);
+
+        // Plan acceptance carries project AGENTS.md pinned instructions into the execution job.
+        var planModel=new Scripted(
+            Use((ProjectPlan.Tool,new
+            {
+                goal="验证置顶指令继承",
+                criteria=new[]{"执行回合收到置顶规范"},
+                outOfScope=Array.Empty<string>(),
+                plannedFiles=new[]{"src/app.txt"},
+                verifyCommands=Array.Empty<string>()
+            })),
+            Say("已按规范执行"));
+        await using var p2=new Project(planModel);
+        File.WriteAllText(p2.At("AGENTS.md"),"D87-PINNED-SENTINEL: 必须先核对再动。\n");
+        p2.Mode("plan");
+        p2.T.Send("做一份计划");
+        var preview=await p2.T.Wait("projectPlan");
+        var taskId=p2.T.Current;
+        p2.T.Call("decide",new
+        {
+            session=p2.T.Id,
+            task=taskId,
+            decision=preview.GetProperty("decision").GetString(),
+            approve=true,
+            mode="acceptEdits",
+            expectedKind="projectPlan",
+            planDigest=preview.GetProperty("digest").GetString(),
+            expectedSeq=preview.GetProperty("expectedSeq").GetInt64(),
+            permissionRevision=preview.GetProperty("permissionRevision").GetString(),
+            generation=preview.GetProperty("generation").GetInt64()
+        },true);
+        Assert.Equal("completed",(await p2.T.Wait()).GetProperty("phase").GetString());
+        Assert.Equal(2,planModel.Seen.Count);
+        Assert.Contains("D87-PINNED-SENTINEL",planModel.Seen[1].Messages[0].Content);
+    }
+
+    private static string RootsFile(Project p)=>Path.Combine(p.T.Store,"connection","project-roots-v1.json");
+
+    // D-87, S-43. A folder that is only away keeps its binding, whatever else is bound meanwhile.
+    [Fact]
+    public async Task D87_FolderThatComesBackOpensAgainAndOtherProjectsNeverDropIt()
+    {
+        var model=new Scripted(Say("好"));
+        await using var p=new Project(model);
+        var first=p.T.Id;
+        Directory.Move(p.Folder,p.Folder+"-away");
+        await p.T.Restart(new PracticeModel(),model);
+        Assert.Equal("FOLDER",Code(()=>p.T.Send("目录不在")));
+        Assert.Empty(model.Seen);
+
+        // Another project is bound while the first folder is away, which rewrites the record.
+        var other=Path.Combine(p.T.Root,"other");
+        Directory.CreateDirectory(other);
+        p.T.Id=Wire.Id();
+        p.T.Call("create",new {session=p.T.Id});
+        p.Bind(other);
+        await p.T.Restart(new PracticeModel(),model);
+        p.T.Id=first;
+        Assert.False(p.T.Snapshot().GetProperty("folder").GetBoolean());
+
+        Directory.Move(p.Folder+"-away",p.Folder);
+        Assert.Equal("completed",(await p.Do("放回来了")).GetProperty("phase").GetString());
+        Assert.Contains(ProjectTools.ReadFile,model.Seen[^1].Tools);
+        Assert.True(p.T.Snapshot().GetProperty("folder").GetBoolean());
+    }
+
+    // D-87. A withdrawn folder must not come back after a restart, even when the record cannot be rewritten.
+    [Fact]
+    public async Task D87_RevocationHoldsAfterRestartEvenWhenTheRecordCannotBeWritten()
+    {
+        var model=new Scripted(Say("好"));
+        await using var p=new Project(model);
+        var record=RootsFile(p);
+        Assert.Equal(UnixFileMode.UserRead|UnixFileMode.UserWrite,File.GetUnixFileMode(record));
+        // Neither rewriting nor deleting works while something else sits in its place.
+        File.Move(record,record+".kept");
+        Directory.CreateDirectory(record);
+        Assert.Equal("STORAGE",Code(()=>p.T.Call("revoke",new {session=p.T.Id},true)));
+        Assert.Equal("STORAGE",Code(()=>p.T.Call("revoke",new {session=p.T.Id},true)));
+        Directory.Delete(record);
+        File.Move(record+".kept",record);
+        Assert.False(p.T.Snapshot().GetProperty("folder").GetBoolean());
+        Assert.Equal("FOLDER",Code(()=>p.T.Send("撤回后")));
+        // The owner is told, tries again, and this time the record is gone for good.
+        p.T.Call("revoke",new {session=p.T.Id},true);
+        await p.T.Restart(new PracticeModel(),model);
+        Assert.False(p.T.Snapshot().GetProperty("folder").GetBoolean());
+        Assert.Equal("FOLDER",Code(()=>p.T.Send("重启后")));
+        Assert.Empty(model.Seen);
+    }
+
+    // D-87, R-27. Leaving plan mode withdraws the draft, so the model is not asked for another plan.
+    [Fact]
+    public async Task D87_LeavingPlanModeWithdrawsTheDraftWithoutAskingForARevision()
+    {
+        var model=new Scripted(Use((ProjectPlan.Tool,new {goal="改一处",criteria=new[]{"改好"},outOfScope=Array.Empty<string>(),
+            plannedFiles=new[]{"src/app.txt"},verifyCommands=Array.Empty<string>()})),Say("直接改"));
+        await using var p=new Project(model);
+        p.Mode("plan");
+        p.T.Send("先出计划");
+        await p.T.Wait("projectPlan");
+        p.Mode("acceptEdits");
+        Assert.Equal("completed",(await p.T.Wait()).GetProperty("phase").GetString());
+        var told=model.Last(1);
+        Assert.Contains("按新的访问权限继续",told);
+        Assert.DoesNotContain("propose_plan",told);
+        Assert.DoesNotContain(ProjectPlan.Tool,model.Seen[1].Tools);
+        Assert.Contains(ProjectTools.WriteFile,model.Seen[1].Tools);
+    }
+
+    // D-87, R-3. A refused call never started: the ledger, the turn check and the replay all say so.
+    [Fact]
+    public async Task D87_RefusedCallsAreNeverCountedAsRunAndStayReplayable()
+    {
+        var model=new Scripted(
+            _=>new("",[new("bad",ProjectTools.Run,"{not json"),new("list",ProjectTools.ReadFile,"[1]"),
+                new("odd",new string('x',300),"{}")],new(1,1)),
+            Say("换个办法"));
+        await using var p=new Project(model);
+        p.Mode("full");
+        Assert.Equal("completed",(await p.Do()).GetProperty("phase").GetString());
+        var replayed=model.Seen[1].Messages.Single(m=>m.Calls is {Length:>0}).Calls!;
+        Assert.All(replayed,c=>Assert.Equal("{}",c.Arguments));
+        Assert.Empty(p.T.Notes("toolStarted"));
+        Assert.All(p.T.Notes("tool"),n=>Assert.True(n.GetProperty("code").GetString()!.Length<=64));
+        var state=p.T.Snapshot().GetRawText();
+        Assert.DoesNotContain("\"command\":\"调用校验",state);
+        using var body=JsonDocument.Parse(AnthropicMessagesWire.Serialize(ProviderTests.MessagesCall(),model.Seen[1]));
+        Assert.True(body.RootElement.TryGetProperty("messages",out _));
+    }
+
+    // D-87. Alternatives keep their own wildcards, and long output keeps its order around a split character.
+    [Fact]
+    public async Task D87_GlobAlternativesHoldWildcardsAndLongOutputStaysInOrder()
+    {
+        // 8191 characters, then an emoji across the head limit, then text that must not slip in front of it.
+        var model=new Scripted(Use((ProjectTools.Find,new {pattern="{*.md,app.*}"}),
+            Run("printf 'a%.0s' $(seq 8191); printf '\\xf0\\x9f\\x98\\x80'; sleep 0.3; printf 'Z%.0s' $(seq 40000)")),Say("好"));
+        await using var p=new Project(model);
+        File.WriteAllText(p.At("read.md"),"x");
+        File.WriteAllText(p.At("skip.json"),"x");
+        p.Mode("full");
+        await p.Do();
+        var tools=model.Seen[1].Messages.Where(m=>m.Role=="tool").Select(m=>m.Content).ToArray();
+        Assert.Contains("read.md",tools[0]);
+        Assert.Contains("src/app.txt",tools[0]);
+        Assert.DoesNotContain("skip.json",tools[0]);
+        Assert.Contains("aaa",tools[1]);
+        Assert.DoesNotContain("aZ",tools[1]);
     }
 }

@@ -140,14 +140,21 @@ internal static partial class SkillLinkage
         if (trimmed.EndsWith('|') && !trimmed.EndsWith(@"\|",StringComparison.Ordinal)) trimmed=trimmed[..^1];
         var parts=new List<string>();
         var cur=new System.Text.StringBuilder();
+        var inCode=false;
         for (int i=0;i<trimmed.Length;i++)
         {
-            if (trimmed[i]=='\\' && i+1<trimmed.Length && trimmed[i+1]=='|')
+            if (trimmed[i]=='`')
+            {
+                // An unmatched backtick is plain text, not the start of code that swallows the row.
+                inCode=!inCode && trimmed.IndexOf('`',i+1)>=0;
+                cur.Append('`');
+            }
+            else if (trimmed[i]=='\\' && i+1<trimmed.Length && trimmed[i+1]=='|')
             {
                 cur.Append('|');
                 i++;
             }
-            else if (trimmed[i]=='|')
+            else if (trimmed[i]=='|' && !inCode)
             {
                 parts.Add(cur.ToString().Trim());
                 cur.Clear();

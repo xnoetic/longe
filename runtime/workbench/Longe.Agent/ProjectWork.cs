@@ -162,6 +162,19 @@ public sealed partial class AgentDesk
         if (job.Project==null) return;
         job.Project.SetMode(nextMode);
         var s=job.Session;
+        if (job.Pending is { ProjectPlan: not null } planWait && s.Phase==JobState.Waiting &&
+            planWait.State==GrantState.Pending && !job.Cancel.IsCancellationRequested && nextMode!=AccessMode.Plan)
+        {
+            var revoked=HarnessDecisions.StepGrant(planWait.State,GrantAction.Revoke,true);
+            if (revoked.Kind!=GrantOutcomeKind.Next) return;
+            planWait.State=revoked.State!.Value;
+            job.Pending=null;
+            Move(job,JobSignal.Resume,"reviseProjectPlan","访问权限已改为"+label+"，计划契约草案已取消。",
+                code:"ACCESS_CHANGED",provenance:planWait.Provenance);
+            planWait.Answer.TrySetResult(new(Course.Withdrawn,
+                "用户已将访问权限改为"+label+"，离开了计划模式，计划契约草案已取消。请直接按新的访问权限继续。"));
+            return;
+        }
         if (job.Pending is not { Action: { } act } wait || s.Phase!=JobState.Waiting ||
             wait.State!=GrantState.Pending || job.Cancel.IsCancellationRequested)
             return;
@@ -192,11 +205,19 @@ public sealed partial class AgentDesk
         }
     }
 
-    // D-49. A chosen skill does not matter here: the message gets the tools of the conversation's mode.
+    // D-49, D-87. A chosen skill does not matter here: the message gets the tools of the conversation's mode.
+    // A bound project whose folder is missing, moved or explicitly revoked fails fast with FOLDER instead
+    // of silently downgrading the agent to tool-less read-only chat.
     private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,bool probesOnly=false,AccessMode? modeOverride=null)
     {
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
-            s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial) return null;
+            s.Workspace.Length==0) return null;
+        Reopen(s.Workspace);
+        if (!projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial)
+        {
+            if (probesOnly) return null;
+            throw new DeskError("FOLDER");
+        }
         var tools=new ProjectTools(known.Root,s.Workspace,modeOverride ?? s.Mode,
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
@@ -228,7 +249,20 @@ public sealed partial class AgentDesk
         var allTools=job.Messages.Select((m,i)=>(Message:m,Index:i))
             .Where(x=>x.Message.Role=="tool")
             .ToList();
-        if (allTools.Count<=4) return turn;
+        if (allTools.Count<=1) return turn;
+
+        static void ReplaceToolMessage(Job job,int index)
+        {
+            var msg=job.Messages[index];
+            // D-84: an omitted command output keeps its ArtifactId so the model can still read it back.
+            var replacement=job.ToolArtifacts.TryGetValue(msg,out var art)
+                ? $"（较早的命令输出已省略，共 {art.Lines} 行 / {art.Bytes} 字节，省略 {art.OmittedBytes} 字节，如需查看请用 read_tool_output 读取 {art.ArtifactId}）"
+                : Omitted;
+            var updated=msg with {Content=replacement};
+            if (job.ToolMeta.Remove(msg,out var meta)) job.ToolMeta[updated]=meta;
+            if (job.ToolArtifacts.Remove(msg,out var keptArt)) job.ToolArtifacts[updated]=keptArt;
+            job.Messages[index]=updated;
+        }
 
         // Track the latest message index per read_file target path to identify superseded reads.
         var latestReadByPath=new Dictionary<string,int>(StringComparer.Ordinal);
@@ -270,12 +304,20 @@ public sealed partial class AgentDesk
             foreach (var index in bucket)
             {
                 if (Fits(job,turn)) return turn;
-                var msg=job.Messages[index];
-                // D-84: an omitted command output keeps its ArtifactId so the model can still read it back.
-                var replacement=job.ToolArtifacts.TryGetValue(msg,out var art)
-                    ? $"（较早的命令输出已省略，共 {art.Lines} 行 / {art.Bytes} 字节，省略 {art.OmittedBytes} 字节，如需查看请用 read_tool_output 读取 {art.ArtifactId}）"
-                    : Omitted;
-                job.Messages[index]=msg with {Content=replacement};
+                ReplaceToolMessage(job,index);
+                turn=job.NextTurn();
+            }
+        }
+
+        // Fallback when <=4 giant tool outputs still exceed window: keep only the newest tool message intact.
+        if (!Fits(job,turn))
+        {
+            foreach (var item in allTools.TakeLast(Math.Min(4,allTools.Count)).SkipLast(1))
+            {
+                if (Fits(job,turn)) return turn;
+                if (item.Message.Content.Length<=Omitted.Length*4 ||
+                    item.Message.Content.StartsWith("（较早的",StringComparison.Ordinal)) continue;
+                ReplaceToolMessage(job,item.Index);
                 turn=job.NextTurn();
             }
         }
@@ -313,7 +355,6 @@ public sealed partial class AgentDesk
         var project=job.Project ?? throw new DeskError("DENIED");
         await ReadAsync(job,turn,reply).ConfigureAwait(false);
         var calls=reply.Calls.Select((c,i)=>(Call:c,Key:turn.Step+"/"+i+"/"+c.Id)).Where(c=>ProjectTools.Known(c.Call.Name)).ToArray();
-        var readers=calls.Where(c=>ProjectTools.Readers.Contains(c.Call.Name)).ToArray();
         lock (sync)
         {
             Check(job);
@@ -322,32 +363,49 @@ public sealed partial class AgentDesk
                 log.Append(job.Session,new Note("tool",ProjectTools.Describe(call),job.Id,Step:key,Code:call.Name,Generation:binding.Generation));
                 job.PendingTools.Add(key);
             }
-            foreach (var (_,key) in readers) log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
         }
         project.Check();
         var token=job.Cancel.Token;
-        var done=await Task.WhenAll(readers.Select(r=>Task.Run(()=>
-        {
-            if (r.Call.Name==ProjectTools.ReadToolOutput)
-            {
-                lock (sync) { Check(job); return ReadCommandArtifact(job,project,r.Call); }
-            }
-            return project.Read(r.Call,token);
-        },token))).ConfigureAwait(false);
-        lock (sync)
-        {
-            Check(job);
-            for (int i=0;i<readers.Length;i++) Finish(job,readers[i].Call,readers[i].Key,done[i],done[i].Text);
-        }
         var decided=false;
-        foreach (var (call,key) in calls.Except(readers))
+        // R-22, D-87. Run contiguous read calls concurrently, preserving exact relative order around writes/commands.
+        for (int idx=0;idx<calls.Length;)
         {
-            var (outcome,asked)=await ChangeAsync(job,project,call,key).ConfigureAwait(false);
-            decided|=asked;
-            lock (sync)
+            if (ProjectTools.Readers.Contains(calls[idx].Call.Name))
             {
-                Check(job,false);
-                Finish(job,call,key,outcome,outcome.Detail);
+                var start=idx;
+                while (idx<calls.Length && ProjectTools.Readers.Contains(calls[idx].Call.Name)) idx++;
+                var batch=calls[start..idx];
+                lock (sync)
+                {
+                    Check(job);
+                    foreach (var (_,key) in batch)
+                        log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
+                }
+                project.Check();
+                var done=await Task.WhenAll(batch.Select(r=>Task.Run(()=>
+                {
+                    if (r.Call.Name==ProjectTools.ReadToolOutput)
+                    {
+                        lock (sync) { Check(job); return ReadCommandArtifact(job,project,r.Call); }
+                    }
+                    return project.Read(r.Call,token);
+                },token))).ConfigureAwait(false);
+                lock (sync)
+                {
+                    Check(job);
+                    for (int i=0;i<batch.Length;i++) Finish(job,batch[i].Call,batch[i].Key,done[i],done[i].Text);
+                }
+            }
+            else
+            {
+                var (call,key)=calls[idx++];
+                var (outcome,asked)=await ChangeAsync(job,project,call,key).ConfigureAwait(false);
+                decided|=asked;
+                lock (sync)
+                {
+                    Check(job,false);
+                    Finish(job,call,key,outcome,outcome.Detail);
+                }
             }
         }
         return decided;
