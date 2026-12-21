@@ -280,10 +280,10 @@ internal sealed record ModelCapabilities(
             BackgroundExecution: new(CapabilityAvailability.Unavailable, VerificationStatus.Verified,
                 ["m2-serial-turn-only"]),
             Fork: new(CapabilityAvailability.Available, VerificationStatus.Verified),
-            ProtocolId: profile.External ? "openai-chat-completions-sse" : "local-practice",
+            ProtocolId: profile.ProtocolId ?? (profile.External ? "openai-chat-completions-sse" : "local-practice"),
             ProtocolVersion: "1.0",
-            AdapterBuild: profile.External ? "opencode-go-1.0" : "practice-1.0",
-            ProviderId: profile.External ? "opencode-go" : "local",
+            AdapterBuild: profile.AdapterBuild ?? (profile.External ? "opencode-go-1.0" : "practice-1.0"),
+            ProviderId: profile.ProviderId ?? (profile.External ? "opencode-go" : "local"),
             RuntimeVersion: "1.0.0");
     }
 }
@@ -978,7 +978,15 @@ internal static class TurnCheckpointer
         sb.AppendLine("## Key Decisions");
         var decisions = taskEvents
             .Where(e => e.Item.Kind is "plan" or "approvedPlan" or "revisePlan" or "answered" or "declined" or "receipt")
-            .Select(e => $"#{e.Seq} {e.Item.Kind}").ToArray();
+            .Select(e =>
+            {
+                if (e.Item.Kind == "answered" && !string.IsNullOrWhiteSpace(e.Item.Text))
+                {
+                    var ans = SurrogateSafeClip.KeepHead(e.Item.Text.Replace('\r', ' ').Replace('\n', ' ').Trim(), 160);
+                    return $"#{e.Seq} answered: {ans}";
+                }
+                return $"#{e.Seq} {e.Item.Kind}";
+            }).ToArray();
         sb.AppendLine(decisions.Length == 0 ? "尚无已确认文档决定。" : string.Join("；", decisions));
         sb.AppendLine();
         sb.AppendLine("## Next Steps");

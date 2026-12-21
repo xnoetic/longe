@@ -35,7 +35,9 @@ const errors={
   SETTINGS:'设置未保存，请按提示修改。', RATE_LIMIT:'服务限流，请稍后再试。', SERVER:'模型服务暂不可用。',
   TIMEOUT:'连接超时。', TRANSPORT:'无法连接到服务。', REDIRECT:'服务要求跳转到其他地址，已拒绝。', MODEL_ERROR:'服务拒绝了这次请求。',
   REVOKED:'提供方或凭据已变更，原有授权已撤回。请重新核对。', CREDENTIAL_CHANGED:'凭据已变更，请重新核对模型与外发范围。',
-  POPUP_BLOCKED:'系统阻止了打开新窗口。你可以继续在当前窗口审阅。'
+  POPUP_BLOCKED:'系统阻止了打开新窗口。你可以继续在当前窗口审阅。',
+  SAME_ORIGIN:'所选复核模型与作者同源（同模型或同家族），请先明确勾选确认同源复核。',
+  NO_TURN:'没有可供核对的轮次或规范文件。'
 }
 export const explain=e=>errors[e?.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
 function group(...children){
@@ -475,7 +477,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     })
     // D-40, S-53, R-12. Re-selecting only accepts the original folder; a new project states the default mode upfront.
     page(again?'重新选择项目文件夹':'添加项目',[again&&state.project&&info('项目',state.project),root.box,choose,again?
-      node('p','请选择这个会话原来的文件夹。选定后可以查看和读取文件，访问权限沿用「'+accessNames[state.access||'ask']+'」。目录已搬到别处时，请放回原处，或把它添加为新项目。'):
+      node('p','项目文件夹已移动、不可用或已撤回授权，请重新选择原文件夹。选定后跨重启自动保持有效，访问权限沿用「'+accessNames[state.access||'ask']+'」。目录已搬到别处时，请放回原处，或把它添加为新项目。'):
       node('p','默认使用「默认权限」：项目内查找与读取直接放行，写文件和运行命令由你逐次批准。可随时在输入框左下角切换为计划模式、允许编辑或完全访问。')],
       [back(),commit(again?'使用这个文件夹':'添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
   }
@@ -668,6 +670,33 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       commit('接受','decide',decide(true))
     ])
   }
+  function renderStructuredCriteria(draft,counts){
+    const sec=node('section')
+    const c=counts||{total:0,command:0,coldReview:0,manual:0}
+    sec.append(node('h3','验收判据（怎么算做对）'))
+    const summaryText=c.total
+      ?`共 ${c.total} 条：${c.command} 条机器实测 · ${c.coldReview} 条独立冷复核 · ${c.manual} 条人工核对`
+      :'（无）'
+    sec.append(node('p',summaryText,'ownerNote'))
+    if(c.total>0&&c.command===0){
+      sec.append(node('p','提醒：当前没有任何绑定命令的机器实测判据，完成后将依赖独立冷复核或人工核对。','ownerWarning'))
+    }
+    const items=draft.structuredCriteria?.length
+      ?draft.structuredCriteria
+      :(draft.criteria||[]).map(text=>({text,mode:'manual',verifyCommand:null}))
+    if(items.length){
+      const modeNames={command:'实测',cold_review:'冷复核',manual:'人工'}
+      const ul=node('ul',null,'ownerLines ownerCritList')
+      for(const it of items){
+        const li=node('li',null,'ownerCritItem')
+        li.append(node('span',modeNames[it.mode]||'人工','ownerModeTag'),node('span',it.text||''))
+        if(it.verifyCommand)li.append(node('code',it.verifyCommand,'ownerInlineCode'))
+        ul.append(li)
+      }
+      sec.append(ul)
+    }
+    return sec
+  }
   function projectPlan(data){
     const d=data.draft||{}
     const base=(approve,extra={})=>({
@@ -687,19 +716,36 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     }
     const rows=[
       info('目标',d.goal||''),
-      bullet('验收判据（怎么算做对）',d.criteria),
-      bullet('明确不碰的范围',d.outOfScope),
+      renderStructuredCriteria(d,data.criteriaCounts),
+      bullet('明确不碰的范围（文字）',d.outOfScope),
+      d.outOfScopePaths?.length?bullet('明确不碰的路径（文件或目录前缀）',d.outOfScopePaths,true):null,
       bullet('预计新增或修改的文件',d.plannedFiles,true),
-      bullet('拟运行的验证命令',d.verifyCommands,true),
+      bullet('拟运行的验证命令',d.verifyCommands,true)
+    ]
+    const ins=data.instructions
+    if(ins&&(ins.truncated||ins.skippedLinkCount>0||ins.hardRules?.conflicts?.length>0)){
+      const warnParts=[]
+      if(ins.truncated)warnParts.push('部分规范文件已截断')
+      if(ins.skippedLinkCount>0)warnParts.push(`跳过 ${ins.skippedLinkCount} 个链接规范`)
+      if(ins.hardRules?.conflicts?.length>0)warnParts.push(`发现 ${ins.hardRules.conflicts.length} 条跨文件硬规则冲突（已留空待你裁定）`)
+      const warnSec=node('section',null,'ownerWarnSec')
+      warnSec.append(node('h3','钉固规范状态提醒'),node('p',warnParts.join('；')+'。','ownerWarning'))
+      for(const cf of ins.hardRules?.conflicts||[]){
+        warnSec.append(node('p',`冲突键 ${cf.key}：${cf.sourceA} (${cf.valueA}) vs ${cf.sourceB} (${cf.valueB})`,'ownerNote'))
+      }
+      rows.push(warnSec)
+    }
+    rows.push(
       details('计划摘要与编号',info('模型',data.model),info('计划序号','#'+data.planSeq),
         info('内容摘要',data.digest),info('决定编号',data.decision)),
       node('p','接受计划只确定目标与范围，后续写文件或运行命令仍按所选访问模式处理。','ownerNote'),
       node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。','ownerNote')
-    ]
+    )
     const advice=field('修改意见','例如 补充边界反例，或把某文件移入不碰范围','textarea')
     advice.item.maxLength=4000
     rows.push(advice.box)
     page('核对计划契约',rows,[
+      button('批准前冷复核草案',()=>finish({view:'coldReview'}),'secondary'),
       commit('拒绝计划','decide',base(false),'secondary'),
       commit('按意见修改','decide',()=>{
         const revise=advice.item.value.trim()
@@ -710,12 +756,60 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       commit('接受计划并执行（允许编辑）','decide',base(true,{mode:'acceptEdits'}))
     ])
   }
+  function projectPlanAmend(data){
+    const d=data.draft||{},prev=data.previousPlan||{},diff=data.diff||{}
+    const base=(approve,extra={})=>({
+      session,task,decision:data.decision,approve,
+      expectedKind:'projectPlanAmend',planDigest:data.digest,expectedSeq:data.expectedSeq,
+      permissionRevision:data.permissionRevision,generation:data.generation,
+      ...extra
+    })
+    const diffList=(title,added,removed,mono=false)=>{
+      if(!added?.length&&!removed?.length)return null
+      const sec=node('section')
+      sec.append(node('h3',title))
+      const ul=node('ul',null,'ownerLines')
+      for(const a of added||[])ul.append(node('li','+ '+a,mono?'ownerCode ownerAdd':'ownerAdd'))
+      for(const r of removed||[])ul.append(node('li','− '+r,mono?'ownerCode ownerDel':'ownerDel'))
+      sec.append(ul)
+      return sec
+    }
+    const rows=[
+      info('偏离理由',data.reason||'（未填写）'),
+      info('契约版本',`#${data.supersedesPlanSeq} → #${data.planSeq}`),
+      diff.goalChanged?info('原目标',prev.goal||''):null,
+      info(diff.goalChanged?'修订后目标':'目标（未变）',d.goal||''),
+      diffList('验收判据变更',diff.addedCriteria,diff.removedCriteria),
+      diffList('不碰范围（文字）变更',diff.addedOutOfScope,diff.removedOutOfScope),
+      diffList('不碰路径变更',diff.addedOutOfScopePaths,diff.removedOutOfScopePaths,true),
+      diffList('拟动文件变更',diff.addedPlannedFiles,diff.removedPlannedFiles,true),
+      diffList('验证命令变更',diff.addedVerifyCommands,diff.removedVerifyCommands,true),
+      details('查看修订后完整契约',renderStructuredCriteria(d,data.criteriaCounts),
+        info('拟动文件',(d.plannedFiles||[]).join('、')||'（无）'),
+        info('验证命令',(d.verifyCommands||[]).join('；')||'（无）')),
+      node('p',`批准修订仅更新本轮冻结契约与核对基线，绝不扩大当前访问权限（仍为「${accessNames[data.access||'ask']||'默认权限'}」）。`,'ownerNote'),
+      node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。','ownerNote')
+    ]
+    const advice=field('修订意见','例如 保留原验证命令，或只放开指定路径','textarea')
+    advice.item.maxLength=4000
+    rows.push(advice.box)
+    page('核对计划契约修订',rows,[
+      commit('拒绝修订','decide',base(false),'secondary'),
+      commit('按意见修改','decide',()=>{
+        const revise=advice.item.value.trim()
+        if(!revise){advice.item.focus();throw {code:'BAD_INPUT'}}
+        return base(false,{revise})
+      },'secondary'),
+      commit('批准修订（保持当前权限）','decide',base(true))
+    ])
+  }
   async function review(){
     const data=await call('review',{session,task})
     const decide=approve=>({session,task,decision:data.decision,approve})
     if(data.kind==='action')return action(data,decide)
     if(data.kind==='covenant')return covenant(data,decide)
     if(data.kind==='projectPlan')return projectPlan(data)
+    if(data.kind==='projectPlanAmend')return projectPlanAmend(data)
     const plan=data.kind==='plan'
     const rows=[]
     if(plan){
@@ -753,15 +847,22 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     page('已写入的文档',[info('文件',fact.target),node('pre',text),info('格式',fact.format),
       info('核对后的 SHA-256',fact.after),info('操作号',fact.id)])
   }
-  // D-85, R-8, R-10, R-21, R-22 (#159). Single-use cross-vendor outbound confirmation for zero-history cold review.
+  // D-85, D-89, R-8, R-10, R-21, R-22 (#159, #176). Single-use cross-vendor outbound confirmation for zero-history cold review.
   async function coldReview(){
     const data=await call('coldReviewPreview',{session,task})
+    const scopeText=data.files?.length
+      ? data.files.join('、')+(data.unregisteredFiles?.length?`（含 ${data.unregisteredFiles.length} 份未登记工作区改动）`:'')
+      : data.isPlanDraft?'计划契约草案（批准前冷复核）':'计划草案'
     const rows=[
       info('复核目标',data.goal||'（无文字目标）'),
-      info('改动范围',data.files?.length ? data.files.join('、') : '计划草案'),
+      data.planGoal?info('计划契约',`#${data.planSeq||''} · ${data.planGoal}`):null,
+      info('改动范围',scopeText),
       info('命令记录',data.commands?.length ? data.commands.map(c=>`${c.command}（${c.brief}）`).join('；') : '本轮未运行命令'),
       node('p','独立冷复核采用零历史只读模式：不传入主会话聊天历史、私有思考与作者答复；即使主会话处于完全访问，冷复核也禁止写文件与运行命令，且不修改主会话模型或外发授权。','ownerNote')
     ]
+    if(data.truncatedFiles?.length){
+      rows.push(node('p','以下文件超出 256 KiB 冷复核发送上限，将按头尾截断并在正文显式标注：'+data.truncatedFiles.join('、'),'ownerWarning'))
+    }
     if(data.blocked){
       rows.push(node('p',data.blockReason||'无法发起冷复核。','ownerWarning'))
       const acts=[back()]
@@ -777,13 +878,16 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     }
     let chosenModel=list[0],perspective='find_holes'
     const modelWrap=node('section')
-    modelWrap.append(node('h3','选择复核模型（仅单一模型，跨厂商优先）'))
+    modelWrap.append(node('h3','选择复核模型（仅单一模型，跨厂商跨家族优先）'))
     const modelList=node('div',null,'ownerLines')
     const consent=toggle('仅授权本次独立冷复核将上述内容发往所选模型，不改变主会话模型与外发授权。',false)
-    const readsNote=node('p','所选模型可在复核中自行查找、读取本项目内的其他文件，读到的内容同样会发往该模型。','ownerWarning')
+    const sameOriginConsent=toggle('我已知晓所选模型与作者同源（同模型或同家族，可能存在共同盲区），仍继续发起独立冷复核。',false)
+    const readsNote=node('p','所选模型可在复核中自行查找、读取本项目内的其他文件，读到的内容同样会发往该模型（额外读取路径会记入外发审计）。','ownerWarning')
     const updateConsent=()=>{
       consent.box.hidden=!chosenModel.requiresOutboundConsent
       consent.item.checked=false
+      sameOriginConsent.box.hidden=!chosenModel.requiresSameOriginConsent
+      sameOriginConsent.item.checked=false
       readsNote.hidden=!chosenModel.readsProject
     }
     for(const [idx,m] of list.entries()){
@@ -791,7 +895,8 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       const radio=node('input')
       radio.type='radio';radio.name='coldModel';radio.value=m.id;radio.checked=idx===0
       radio.onchange=()=>{chosenModel=m;updateConsent()}
-      const desc=`${m.label}${m.differentVendor?'（跨厂商）':''} · ${m.destination}`
+      const badge=m.originLabel||(m.differentVendor?'跨厂商跨家族':'同源')
+      const desc=`${m.label}（${badge}） · ${m.destination}`
       label.append(radio,node('span',desc))
       modelList.append(label)
     }
@@ -810,26 +915,119 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     }
     rows.push(perspWrap)
 
-    const confirmDegraded=toggle('我已知晓原始 diff 不在内存，同意改发上述受影响文件的当前工作区内容。',false)
+    const confirmDegraded=toggle('我已知晓原始 diff 不在内存或含未登记改动，同意改发上述受影响文件的当前工作区内容。',false)
     if(data.degraded){
       rows.push(node('p',data.degradedWarning,'ownerWarning'),confirmDegraded.box)
     }
     updateConsent()
-    rows.push(readsNote,consent.box)
+    rows.push(readsNote,sameOriginConsent.box,consent.box)
 
-    page('发起独立冷复核',rows,[
+    page(data.isPlanDraft?'批准前冷复核计划草案':'发起独立冷复核',rows,[
       back(),
       commit('发起独立冷复核','coldReviewStart',()=>{
         if(data.degraded && !confirmDegraded.item.checked)throw {code:'CHANGED'}
+        if(chosenModel.requiresSameOriginConsent && !sameOriginConsent.item.checked)throw {code:'SAME_ORIGIN'}
         if(chosenModel.requiresOutboundConsent && !consent.item.checked)throw {code:'NO_ROUTE'}
         return {
           session,task,model:chosenModel.id,perspective,
           confirmCrossDestination:!!consent.item.checked,
-          confirmDegraded:!!confirmDegraded.item.checked
+          confirmDegraded:!!confirmDegraded.item.checked,
+          confirmSameOrigin:!!sameOriginConsent.item.checked
         }
       })
     ])
   }
-  await run(({materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview})[view],true)
+  // D-89 (#177). Trusted Host-only independent re-execution of frozen plan verifyCommands.
+  async function hostVerify(){
+    const data=await call('hostVerifyPreview',{session,task})
+    const checks=(data.commands||[]).map(cmd=>({cmd,box:toggle(cmd,true)}))
+    const cmdSec=node('section')
+    cmdSec.append(node('h3','冻结计划内的验证命令（仅限勾选以下原样命令）'))
+    const list=node('div',null,'ownerLines')
+    for(const item of checks){
+      item.box.box.classList.add('ownerCode')
+      list.append(item.box.box)
+    }
+    cmdSec.append(list)
+    page('宿主一键独立复验',[
+      info('项目',data.folder||''),
+      info('计划契约',`#${data.planSeq} · ${data.goal||''}`),
+      cmdSec,
+      node('p','命令将由宿主在项目根目录按原样逐条独立执行（启用 bash set -o pipefail 防止管道吞错），不经过模型；结果写入本轮回合核对卡。','ownerNote')
+    ],[
+      back(),
+      commit('运行宿主独立复验','hostVerify',()=>{
+        const selected=checks.filter(c=>c.box.item.checked).map(c=>c.cmd)
+        if(!selected.length)throw {code:'BAD_INPUT'}
+        return {session,task,commands:selected}
+      })
+    ])
+  }
+  // D-89 (#179). On-demand manual zero-history cold checkup of pinned instruction files.
+  async function normsCheckup(){
+    const data=await call('normsCheckupPreview',{session})
+    const rows=[
+      node('p','按需规范冷体检采用零历史只读模式：仅读取下述钉固规范文件，检查过时路径、规则冲突与冗余，不传入主会话历史，也不修改任何文件。','ownerNote')
+    ]
+    const fileSec=node('section')
+    fileSec.append(node('h3','待体检的钉固规范文件'))
+    const fl=node('ul',null,'ownerLines')
+    for(const f of data.files||[]){
+      const scope=f.scope==='project'?'项目':'用户'
+      const age=f.lastModifiedDays!=null?` · ${f.lastModifiedDays} 天前修改`:''
+      const st=f.skippedLink?'（跳过链接）':`（${f.rawBytes} B${age}）`
+      fl.append(node('li',`[${scope}] ${f.relativePath} ${st}`,'ownerCode'))
+    }
+    fileSec.append(fl)
+    rows.push(fileSec)
+    if(data.conflicts?.length){
+      const cs=node('section',null,'ownerWarnSec')
+      cs.append(node('h3','宿主已发现的硬规则冲突'))
+      for(const c of data.conflicts)cs.append(node('p',`${c.key}：${c.sourceA} (${c.valueA}) vs ${c.sourceB} (${c.valueB})`,'ownerWarning'))
+      rows.push(cs)
+    }
+    if(data.stalePaths?.length){
+      const ss=node('section')
+      ss.append(node('h3','宿主已发现的疑似失效路径'))
+      const ul=node('ul',null,'ownerLines')
+      for(const p of data.stalePaths)ul.append(node('li',p,'ownerCode'))
+      ss.append(ul)
+      rows.push(ss)
+    }
+    const list=data.models||[]
+    if(!list.length){
+      rows.push(node('p','当前没有可用的单一模型（规范冷体检不使用智能路由）。','ownerWarning'))
+      page('按需规范冷体检',rows,[back()])
+      return
+    }
+    let chosenModel=list[0]
+    const modelWrap=node('section')
+    modelWrap.append(node('h3','选择体检模型（仅单一模型）'))
+    const modelList=node('div',null,'ownerLines')
+    const consent=toggle('仅授权本次规范冷体检将上述规范文件发往所选模型，不改变主会话模型与外发授权。',false)
+    const updateConsent=()=>{
+      consent.box.hidden=!chosenModel.requiresOutboundConsent
+      consent.item.checked=false
+    }
+    for(const [idx,m] of list.entries()){
+      const label=node('label',null,'ownerItem')
+      const radio=node('input')
+      radio.type='radio';radio.name='normsModel';radio.value=m.id;radio.checked=idx===0
+      radio.onchange=()=>{chosenModel=m;updateConsent()}
+      label.append(radio,node('span',`${m.label} · ${m.destination}`))
+      modelList.append(label)
+    }
+    modelWrap.append(modelList)
+    updateConsent()
+    rows.push(modelWrap,consent.box)
+    page('按需规范冷体检',rows,[
+      back(),
+      commit('发起规范冷体检','normsCheckupStart',()=>{
+        if(chosenModel.requiresOutboundConsent && !consent.item.checked)throw {code:'NO_ROUTE'}
+        return {session,model:chosenModel.id,confirmCrossDestination:!!consent.item.checked}
+      })
+    ])
+  }
+  await run(({materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,normsCheckup})[view],true)
   return result
 }

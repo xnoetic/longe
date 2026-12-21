@@ -34,7 +34,8 @@ public sealed class ClassicTests
         Assert.Equal("READ_ONLY",Assert.Throws<DeskError>(()=>Set("rename","归档时不改动")).Code);
         Assert.Equal("READ_ONLY",Assert.Throws<DeskError>(()=>t.Save("不覆盖")).Code);
         await t.Restart();
-        Assert.False(t.Call("folder",new {session},true).TryGetProperty("root",out _));
+        // D-87. Bound project folders survive restarts while session lists still never leak disk paths.
+        Assert.Equal(Wire.Absolute(t.Root),t.Call("folder",new {session},true).GetProperty("root").GetString());
         var list=t.Call("list",new {});
         Assert.DoesNotContain(t.Root,list.GetRawText());
         var row=Assert.Single(list.GetProperty("sessions").EnumerateArray(),x=>x.GetProperty("session").GetString()==session);
@@ -91,7 +92,9 @@ public sealed class ClassicTests
         Check();
         await t.Restart();
         Check();
-        Assert.False(t.Call("folder",new {session=t.Id},true).TryGetProperty("root",out _));
+        // D-87. Registered project folders stay bound across restarts while selected sources stay empty.
+        Assert.Equal(Wire.Absolute(Path.Combine(t.Root,"出版/未注册/复核")),
+            t.Call("folder",new {session=t.Id},true).GetProperty("root").GetString());
         Assert.Empty(t.Snapshot().GetProperty("sources").EnumerateArray());
     }
 

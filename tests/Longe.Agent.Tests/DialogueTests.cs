@@ -159,8 +159,8 @@ public sealed class DialogueTests
     [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r","recommended":true,"recommendReason":"r1"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r","recommended":true,"recommendReason":"r2"}]}]}""")]
     [InlineData("""{"questions":[{"question":"a","layout":"compare","multiple":true,"options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
     [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r"},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]},{"question":"b"}]}""")]
-    [InlineData("""{"questions":[{"question":"a","options":[{"label":"x","tradeOff":"t"},{"label":"y"}]}]}""")]
-    [InlineData("""{"questions":[{"question":"a","options":[{"label":"x","recommended":true,"recommendReason":"r"},{"label":"y"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","options":[{"label":"x","recommendReason":"未推荐"},{"label":"y"}]}]}""")]
+    [InlineData("""{"questions":[{"question":"a","options":[{"label":"x","recommended":true,"recommendReason":"r1"},{"label":"y","recommended":true,"recommendReason":"r2"}]}]}""")]
     [InlineData("""{"questions":[{"question":"a","layout":"compare","options":[{"label":"A","detail":"d","tradeOff":"t","rejectWhen":"r","recommendReason":" "},{"label":"B","detail":"d","tradeOff":"t","rejectWhen":"r"}]}]}""")]
     public void S38_MalformedQuestionsNeverReachTheUser(string args)=>
         Assert.Equal("INVALID_TOOL_ARGUMENTS",Assert.Throws<ModelError>(()=>Dialogue.Questions(new("c",Dialogue.Ask,args))).Code);
@@ -251,6 +251,95 @@ public sealed class DialogueTests
             var toolRes=end.GetProperty("resources").EnumerateArray()
                 .Single(r=>r.GetProperty("kind").GetString()=="toolCall");
             Assert.Equal("completed",toolRes.GetProperty("state").GetString());
+        }
+    }
+
+    // D-87. Default interview mode supports counterexample, recommended/recommendReason, shortLabel,
+    // assistant lead text, and coexisting update_todos + ask_user in the same step.
+    [Fact]
+    public async Task D87_DefaultModeInterviewSupportsCounterexampleRecommendedShortLabelAndTodoCoexistence()
+    {
+        var askArgs=new
+        {
+            questions=new object[]
+            {
+                new
+                {
+                    question="你希望先核对哪一块？",
+                    shortLabel="范围",
+                    options=new object[]
+                    {
+                        new {label="只改权限持久层",detail="保留现有 UI，只修重启丢权限",counterexample="如果前端还保留旧提示文案，用户仍可能被误导以为重启会失效",recommended=true,recommendReason="改动最小且直接解痛点"},
+                        new {label="权限与访谈一并重做",detail="后端持久化和前端访谈卡一起改",counterexample="测试面更广，需要同步更新浏览器快照与回归用例"}
+                    }
+                }
+            }
+        };
+        var model=new Scripted(
+            turn=>new("我先记下进度，再向你确认范围。",[
+                new("c-todo",Dialogue.Todo,JsonSerializer.Serialize(List(("核对范围","in_progress")),Wire.Json)),
+                new("c-ask",Dialogue.Ask,JsonSerializer.Serialize(askArgs,Wire.Json))
+            ],new(1,1)),
+            Say("已按你选的范围继续。"));
+        await using var t=new TestSession([model]);
+        t.Send("帮我修一下 agent harness");
+        var ask=await Asking(t);
+        Assert.Equal("我先记下进度，再向你确认范围。",ask.GetProperty("lead").GetString());
+        var todoNote=Assert.Single(t.Notes("tool"),n=>n.TryGetProperty("todos",out _));
+        Assert.Equal("核对范围",Assert.Single(todoNote.GetProperty("todos").EnumerateArray()).GetProperty("text").GetString());
+        var q=Assert.Single(ask.GetProperty("questions").EnumerateArray());
+        Assert.Equal("范围",q.GetProperty("shortLabel").GetString());
+        var first=q.GetProperty("options")[0];
+        Assert.True(first.GetProperty("recommended").GetBoolean());
+        Assert.Equal("改动最小且直接解痛点",first.GetProperty("recommendReason").GetString());
+        Assert.Contains("旧提示文案",first.GetProperty("counterexample").GetString());
+        // Overlong counterexample (> 240 chars) is rejected.
+        var tooLong=JsonSerializer.Serialize(new {questions=new[]{new {question="q",options=new[]{
+            new {label="A",counterexample=new string('反',241)},new {label="B",counterexample="短"}}}}},Wire.Json);
+        Assert.Equal("INVALID_TOOL_ARGUMENTS",Assert.Throws<ModelError>(()=>Dialogue.Questions(new("c",Dialogue.Ask,tooLong))).Code);
+
+        // R-27. The lead stays in the record with the question, not only while the task waits.
+        Assert.Equal("我先记下进度，再向你确认范围。",Assert.Single(t.Notes("question")).GetProperty("lead").GetString());
+
+        Answer(t,ask,new[]{new {choices=new[]{0},text=""}});
+        var end=await t.Wait();
+        Assert.Equal("completed",end.GetProperty("phase").GetString());
+        var toolMsgs=model.Seen[1].Messages.Where(m=>m.Role=="tool").ToArray();
+        Assert.Equal(2,toolMsgs.Length);
+        Assert.Equal("c-todo",toolMsgs[0].Correlation);
+        Assert.Equal("c-ask",toolMsgs[1].Correlation);
+        Assert.Contains("只改权限持久层",toolMsgs[1].Content);
+    }
+
+    // D-87. Malformed tool calls feed exact diagnostics back as role="tool" for self-healing;
+    // more than 3 consecutive malformed steps trip the circuit immediately without extra retries.
+    [Fact]
+    public async Task D87_ToolValidationErrorsSelfHealAndTripCircuitAfterThree()
+    {
+        var selfHeal=new Scripted(
+            Use(Dialogue.Ask,new {questions=Array.Empty<object>()}),
+            Use(Dialogue.Ask,new {questions=new[]{new {question="确认方向？",options=new[]{
+                new {label="方向 A",counterexample="若需求变更需重做"},new {label="方向 B",counterexample="周期更长"}}}}}),
+            Say("已修正并完成"));
+        await using (var t=new TestSession([selfHeal]))
+        {
+            t.Send("帮我定方向");
+            var ask=await Asking(t);
+            Assert.Empty(t.Notes("attemptFailed"));
+            Assert.Contains(t.Notes("toolResult"),n=>n.TryGetProperty("code",out var c) && c.GetString()=="TOOL_FAILED");
+            Assert.Contains("questions 须包含 1 到 4 个问题",selfHeal.Seen[1].Messages[^1].Content);
+            Answer(t,ask,new[]{new {choices=new[]{0},text=""}});
+            Assert.Equal("completed",(await t.Wait()).GetProperty("phase").GetString());
+        }
+
+        var broken=new Scripted(Use(Dialogue.Ask,new {questions=Array.Empty<object>()}));
+        await using (var t=new TestSession([broken]))
+        {
+            t.Send("一直传错");
+            var end=await t.Wait();
+            Assert.Equal("failed",end.GetProperty("phase").GetString());
+            Assert.Equal(4,broken.Seen.Count);
+            Assert.Equal("INVALID_TOOL_ARGUMENTS",Assert.Single(t.Notes("failed")).GetProperty("code").GetString());
         }
     }
 

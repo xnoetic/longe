@@ -6,28 +6,31 @@ public sealed partial class AgentDesk
 {
     private sealed class Decision(string id,string kind,string text,Proposal? proposal,DateTimeOffset until,
         AuthorizationProvenance? provenance=null,AskItem[]? questions=null,ProjectAction? action=null,
-        ProjectPlanDraft? projectPlan=null,string? projectPlanDigest=null)
+        ProjectPlanDraft? projectPlan=null,string? projectPlanDigest=null,ProjectPlanRecord? previousPlan=null,
+        string? lead=null)
     {
         // R-41 §1. The covenant card the user decides on, exactly as staged.
         internal LiupeiCovenantView? Card { get; init; }
         internal string Id { get; }=id;
         internal string Kind { get; }=kind;
         internal string Text { get; }=text;
+        internal string? Lead { get; }=lead;
         internal Proposal? Proposal { get; }=proposal;
         internal DateTimeOffset Until { get; }=until;
         internal AuthorizationProvenance? Provenance { get; }=provenance;
         internal AskItem[]? Questions { get; }=questions;
         internal ProjectAction? Action { get; }=action;
-        // T-98 (#156). Structured project plan contract staged for Host trusted confirmation.
+        // T-98 (#156) & D-89 (#178). Structured project plan contract or amendment staged for Host trusted confirmation.
         internal ProjectPlanDraft? ProjectPlan { get; }=projectPlan;
         internal string? ProjectPlanDigest { get; }=projectPlanDigest;
+        internal ProjectPlanRecord? PreviousPlan { get; }=previousPlan;
         internal long PlanSeq { get; set; }
         internal GrantState State=GrantState.Pending;
         internal TaskCompletionSource<Outcome> Answer { get; }=new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     // How a decision continues the task. A document decision or a refusal ends it.
-    private enum Course { End, Draft, Revise, Answered, Approved, Denied, Accepted }
+    private enum Course { End, Draft, Revise, Answered, Approved, Denied, Accepted, Withdrawn }
     private sealed record Outcome(Course Course,string Text="",AskReply[]? Replies=null);
 
     private sealed record ToolMessageMeta(string ToolName,string? TargetPath,bool Failed,int Order);
@@ -59,7 +62,8 @@ public sealed partial class AgentDesk
         internal readonly ProjectTools? Project=project;
         internal readonly string Executor=executor;
         internal readonly LiupeiOptions? MethodOptions=methodOptions;
-        internal readonly ProjectPlanRecord? ActivePlan=activePlan;
+        internal ProjectPlanRecord? ActivePlan=activePlan;
+        internal WorkspaceSnapshot? WorkspaceBefore;
         // R-13. Offline skills only explain the manual steps, even with a preselected target.
         // R-18. Per-request 六辔 under Longe Agent stays strictly read-only.
         // R-31, R-32 (D-38). Independent 六辔 Agent defaults to read-only, and may enter Plan only
@@ -75,6 +79,8 @@ public sealed partial class AgentDesk
         internal readonly List<ArtifactRef> Artifacts=[];
         internal readonly Dictionary<Line,ArtifactRef> ToolArtifacts=new(ReferenceEqualityComparer.Instance);
         internal int IneffectiveCheckpoints;
+        internal int ConsecutiveToolErrors;
+        internal Dictionary<string,string>? LastCallErrors;
         internal readonly CancellationTokenSource Cancel=new();
         internal Task Cleanup=Task.CompletedTask;
         internal readonly StringBuilder Visible=new();
@@ -114,7 +120,7 @@ public sealed partial class AgentDesk
             new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor),
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor));
 
         // R-40. Only the tools of the move the program allows this round.
@@ -175,7 +181,7 @@ public sealed partial class AgentDesk
 
     // R-2, R-10. Only builds the context. The caller persists the summary after every
     // admission check has passed, so a refused submission leaves the journal unchanged.
-    private Condensed? Prepare(Job job,Access view)
+    private Condensed? Prepare(Job job,Access view,bool ignoreBusy=false)
     {
         var s=job.Session;
         var rows=History(s,view);
@@ -183,7 +189,7 @@ public sealed partial class AgentDesk
         if (Fits(job,job.NextTurn())) return null;
         if (!job.Snapshot.AllowsCompaction) throw new DeskError("CAPACITY");
         Condensed result;
-        try { result=ContextView.Compact(s,rows); }
+        try { result=ContextView.Compact(s,rows,ignoreBusy); }
         catch (DeskError) { throw new DeskError("CAPACITY"); }
         SetHistory(job,[new(s.Seq+1,"summary",result.Text),..rows[^2..]]);
         if (!Fits(job,job.NextTurn())) throw new DeskError("CAPACITY");
@@ -204,6 +210,10 @@ public sealed partial class AgentDesk
 
     private async Task DriveAsync(Job job)
     {
+        if (job.Project!=null && !job.Project.ProbesOnly && job.Executor=="longe")
+        {
+            job.WorkspaceBefore=await Task.Run(()=>WorkspaceAudit.Capture(job.Project.Root)).ConfigureAwait(false);
+        }
         try
         {
             lock (sync)
@@ -224,6 +234,42 @@ public sealed partial class AgentDesk
             for (var round=1;round<=rounds && left-->0;round++)
             {
                 var (turn,reply)=await GenerateAsync(job,round).ConfigureAwait(false);
+                // D-87. Self-healing feedback for malformed or disallowed tool calls: return precise errors as
+                // role="tool" messages so the LLM fixes its call on the next step instead of blind retries or DENIED.
+                Dictionary<string,string>? callErrors;
+                lock (sync)
+                {
+                    callErrors=job.LastCallErrors;
+                    job.LastCallErrors=null;
+                }
+                if (callErrors!=null)
+                {
+                    binding.Space.RequireChange();
+                    lock (sync)
+                    {
+                        Check(job);
+                        // Both wires replay arguments as a JSON object, so text that is not one cannot go back.
+                        job.Messages.Add(new("assistant",reply.Text,reply.Calls.Select(Contracts.Replayable).ToArray(),
+                            PrivateReasoning:reply.PrivateReasoning));
+                        for (int i=0;i<reply.Calls.Length;i++)
+                        {
+                            var bad=reply.Calls[i];
+                            var name=Contracts.PlainName(bad.Name);
+                            var key=turn.Step+"/"+i+"/"+bad.Id;
+                            var reason=callErrors.TryGetValue(bad.Id,out var errText)
+                                ? errText
+                                : "未执行：同一步存在参数无效的调用，请修正后重新调用。";
+                            var brief=callErrors.ContainsKey(bad.Id) ? "参数校验未通过，已反馈模型修正" : "同批存在无效调用，未执行";
+                            log.Append(job.Session,new Note("tool",$"调用校验 {name}",job.Id,Step:key,Code:name,Generation:binding.Generation));
+                            // Never started: the ledger records a refusal, and the turn check must not count a run.
+                            log.Append(job.Session,new Note("toolResult",brief,job.Id,Step:key,Code:"TOOL_FAILED",Generation:binding.Generation));
+                            var line=new Line("tool",reason,Correlation:bad.Id);
+                            job.ToolMeta[line]=new ToolMessageMeta(name,null,Failed:true,++job.ToolSeq);
+                            job.Messages.Add(line);
+                        }
+                    }
+                    continue;
+                }
                 // Host R-27. The reply is settled. Tools, questions and proposals would begin new work.
                 if (reply.Calls.Length>0) binding.Space.RequireChange();
                 if (reply.Calls.Any(c=>ProjectTools.Known(c.Name)))
@@ -238,6 +284,7 @@ public sealed partial class AgentDesk
                     continue;
                 }
                 Decision decision;
+                IReadOnlyDictionary<string,string>? todoReplies=null;
                 lock (sync)
                 {
                     Check(job);
@@ -268,22 +315,25 @@ public sealed partial class AgentDesk
                             }
                         }
                     }
-                    if (reply.Calls is [{Name:Dialogue.Ask} call])
+                    if (reply.Calls.FirstOrDefault(c=>c.Name==Dialogue.Ask) is { } askCall)
                     {
-                        var questions=Dialogue.Questions(call);
+                        // D-87. Allow update_todos to land right before suspending on ask_user in the same step.
+                        todoReplies=RecordTodos(job,turn,reply);
+                        var questions=Dialogue.Questions(askCall);
                         var until=Now+Dialogue.Patience;
+                        var lead=string.IsNullOrWhiteSpace(reply.Text) ? null : reply.Text.Trim();
                         decision=new(Wire.Digest(new {job.Id,job.Step,questions,job.Grant.Revision,until}),"question",
-                            string.Join("\n",questions.Select(q=>q.Question)),null,until,questions:questions);
+                            string.Join("\n",questions.Select(q=>q.Question)),null,until,questions:questions,lead:lead);
                         log.Append(job.Session,new Note("question",decision.Text,job.Id,
                             Decisions.Advance(job.Session.Phase!.Value,JobSignal.Prompt) ?? throw new DeskError("STALE"),
-                            Step:job.Step,Questions:questions,Generation:binding.Generation));
+                            Step:job.Step,Questions:questions,Lead:lead,Generation:binding.Generation));
                     }
                     else if (reply.Calls is [{Name:ProjectPlan.Tool} planCall])
                     {
-                        // T-98, R-22, R-27 (#156). Plan mode only, strictly read-only, 4th independent decision kind.
+                        // T-98, R-22, R-27 (#156). Plan mode only, strictly read-only, independent decision kind.
                         if (job.Project==null || job.Project.ProbesOnly || job.Project.Mode!=AccessMode.Plan || job.Session.Mode!=AccessMode.Plan)
                             throw new DeskError("STALE");
-                        var draft=ProjectPlan.Parse(planCall);
+                        var draft=ProjectPlan.Parse(planCall,job.Project.Root);
                         var digest=ProjectPlan.Digest(draft);
                         var until=Now+Dialogue.Patience;
                         var grantId=Wire.Digest(new {kind=ProjectPlan.DecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until});
@@ -293,6 +343,23 @@ public sealed partial class AgentDesk
                         decision=new(grantId,ProjectPlan.DecisionKind,draft.Goal,null,until,
                             provenance:provenance,projectPlan:draft,projectPlanDigest:digest);
                         Move(job,JobSignal.Prompt,"projectPlanReview",draft.Goal,provenance:provenance,projectPlanDraft:draft);
+                        decision.PlanSeq=job.Session.Seq;
+                    }
+                    else if (reply.Calls is [{Name:ProjectPlan.AmendTool} amendCall])
+                    {
+                        // D-89 (#178). Plan amendment only when this turn holds a frozen ActivePlan.
+                        if (job.Project==null || job.Project.ProbesOnly || job.ActivePlan==null)
+                            throw new DeskError("STALE");
+                        var draft=ProjectPlan.ParseAmend(amendCall,job.ActivePlan,job.Project.Root);
+                        var digest=ProjectPlan.Digest(draft);
+                        var until=Now+Dialogue.Patience;
+                        var grantId=Wire.Digest(new {kind=ProjectPlan.AmendDecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until});
+                        var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
+                            job.Snapshot,grantId,"amend_project_plan",job.Step,amendCall.Id,null,
+                            ProjectPlan.AmendTool,job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(ProjectPlan.AmendTool),null,until);
+                        decision=new(grantId,ProjectPlan.AmendDecisionKind,draft.Goal,null,until,
+                            provenance:provenance,projectPlan:draft,projectPlanDigest:digest,previousPlan:job.ActivePlan);
+                        Move(job,JobSignal.Prompt,"projectPlanAmendReview",draft.Goal,provenance:provenance,projectPlanDraft:draft);
                         decision.PlanSeq=job.Session.Seq;
                     }
                     else if (reply.Calls.Length==1)
@@ -339,7 +406,28 @@ public sealed partial class AgentDesk
                     if (outcome.Course==Course.Answered)
                     {
                         job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
+                        foreach (var c in reply.Calls)
+                            job.Messages.Add(new("tool",todoReplies!=null && todoReplies.TryGetValue(c.Id,out var todoText) ?
+                                todoText : outcome.Text,Correlation:c.Id));
+                        continue;
+                    }
+                    if (outcome.Course==Course.Withdrawn)
+                    {
+                        // D-87. The conversation left plan mode, so propose_plan is gone. Asking for a revised plan would be wrong.
+                        job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
                         job.Messages.Add(new("tool",outcome.Text,Correlation:reply.Calls[0].Id));
+                        continue;
+                    }
+                    if (decision.Kind==ProjectPlan.AmendDecisionKind)
+                    {
+                        job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
+                        var toolReply=outcome.Course switch
+                        {
+                            Course.Approved=>$"用户已批准修订计划契约（新契约 #{job.ActivePlan?.PlanSeq}，修订自 #{decision.PreviousPlan?.PlanSeq}），请按更新后的契约继续执行（访问权限未改变）。",
+                            Course.Revise=>"用户要求按以下意见调整计划修订，请重新调用 amend_plan 或继续按原计划执行：\n"+outcome.Text,
+                            _=>"用户拒绝了计划修订，原计划契约（#"+decision.PreviousPlan?.PlanSeq+"）保持不变，请按原计划继续或向用户说明。"
+                        };
+                        job.Messages.Add(new("tool",toolReply,Correlation:reply.Calls[0].Id));
                         continue;
                     }
                     if (decision.ProjectPlan!=null)
@@ -405,11 +493,28 @@ public sealed partial class AgentDesk
             }
             try { await cleanup.ConfigureAwait(false); }
             catch (Exception e) when (e is not OutOfMemoryException) { /* preserve the first stop reason */ }
+            WorkspaceDiffSummary? workspaceDiff=null;
+            if (job.WorkspaceBefore is { } beforeSnap && job.Project!=null && !job.Project.ProbesOnly && job.Executor=="longe")
+            {
+                try
+                {
+                    var afterSnap=await Task.Run(()=>WorkspaceAudit.Capture(job.Project.Root)).ConfigureAwait(false);
+                    workspaceDiff=WorkspaceAudit.Diff(beforeSnap,afterSnap);
+                }
+                catch { }
+            }
             lock (sync)
             {
                 var s=job.Session;
                 try
                 {
+                    if (workspaceDiff!=null && s.Task==job.Id && !s.ReadOnly && binding.Space.AllowsChange &&
+                        s.Events.Any(e=>e.Item.Task==job.Id && e.Item.Kind=="tool"))
+                    {
+                        log.Append(s,new Note("workspaceDiff",
+                            workspaceDiff.GitAvailable ? $"工作区对账：{workspaceDiff.ChangedPaths.Length} 项变化" : "非 Git 目录或无法安全读取 Git 状态，未自动对账工作区其余变动",
+                            job.Id,Generation:binding.Generation,WorkspaceDiff:workspaceDiff));
+                    }
                     // S-9 / #63 D03. Keep the slot occupied until callbacks have drained. One durable
                     // terminal event and the release of the slot are visible together.
                     if (s.Task==job.Id && !s.ReadOnly && s.Phase==JobState.Stopping)
@@ -585,7 +690,9 @@ public sealed partial class AgentDesk
                         if ((job.Model as GroupTask)?.TakeNotice() is { } handover)
                         {
                             // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
-                            for (var i=0;i<job.Messages.Count;i++) job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
+                            for (var i=0;i<job.Messages.Count;i++)
+                                if (job.Messages[i].PrivateReasoning!=null)
+                                    job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
                             job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
                                 job.GraphInputs is {Count:>0},job.Executor,job.Case!=null);
                             log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
@@ -628,7 +735,29 @@ public sealed partial class AgentDesk
                 {
                     observing=false;
                     Check(job);
-                    Contracts.Verify(reply,turn!);
+                    job.LastCallErrors=null;
+                    if (job.Executor=="longe" && job.Stage!=Stage.Propose && job.Model.Profile.Dialogue &&
+                        turn!.Tools.Length>0 && reply.Calls.Length>0)
+                    {
+                        Contracts.VerifyEnvelope(reply,turn!);
+                        var callErrors=Contracts.ValidateCalls(reply,turn!,job.Project?.Root);
+                        if (callErrors!=null)
+                        {
+                            // Already gave the model up to 3 self-correction turns with explicit tool errors;
+                            // stop immediately on the 4th instead of doing blind identical retries.
+                            if (++job.ConsecutiveToolErrors>3) throw new ModelError("INVALID_TOOL_ARGUMENTS",settled:false);
+                            job.LastCallErrors=callErrors;
+                        }
+                        else
+                        {
+                            job.ConsecutiveToolErrors=0;
+                        }
+                    }
+                    else
+                    {
+                        Contracts.Verify(reply,turn!);
+                        job.ConsecutiveToolErrors=0;
+                    }
                     log.Append(job.Session,new Note("settled",Task:job.Id,Step:step,
                         Usage:reply.Usage,Code:job.Snapshot.External ? "PROVIDER" : "LOCAL_BYTES",
                         Timing:Measured(),Generation:binding.Generation));
@@ -713,6 +842,25 @@ public sealed partial class AgentDesk
         }
         catch (Exception e) when (e is not OutOfMemoryException) { s.Broken=true; }
         finally { job.Visible.Clear(); }
+    }
+
+    // R-27, D-87. To-do updates sent beside a question are complete as soon as the journal has them.
+    // Returns the text that answers each of those calls. Must be called under the sync lock.
+    private Dictionary<string,string> RecordTodos(Job job,Turn turn,Completion reply)
+    {
+        var said=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach (var (at,call) in reply.Calls.Index())
+        {
+            if (call.Name!=Dialogue.Todo) continue;
+            var items=Dialogue.Todos(call);
+            var text=Dialogue.Progress(items);
+            var key=turn.Step+"/"+at+"/"+call.Id;
+            log.Append(job.Session,new Note("tool",text,job.Id,Step:key,Todos:items,Generation:binding.Generation));
+            log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
+            log.Append(job.Session,new Note("toolResult",text,job.Id,Step:key,Generation:binding.Generation));
+            said[call.Id]=text;
+        }
+        return said;
     }
 
     private async Task ReadAsync(Job job,Turn turn,Completion reply)

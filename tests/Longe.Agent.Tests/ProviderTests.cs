@@ -102,6 +102,7 @@ public sealed class ProviderTests
         Assert.False(off.RootElement.TryGetProperty("reasoning_effort",out _));
     }
 
+    internal static WireCall MessagesCall()=>Call(Settings(new {version=1,providers=new {deepseek=new {}}}),"deepseek","deepseek-flash");
     private static Stream Body(string text)=>new MemoryStream(Wire.Utf8.GetBytes(text));
     private static string Data(object o)=>"data: "+Wire.Text(o)+"\n\n";
 
@@ -642,5 +643,145 @@ public sealed class ProviderTests
         Assert.Equal("failed",(await t.Wait()).GetProperty("phase").GetString());
         Assert.Null(Assert.Single(endpoint.Seen).Session);
         Assert.Equal("MODEL_ERROR",Assert.Single(t.Notes("failed")).GetProperty("code").GetString());
+    }
+
+    // D-87. Token estimation avoids 5x CJK bloat, "off" effort never upgrades, and thinkingFormat keeps efforts.
+    [Fact]
+    public void D87_TokenEstimationAndReasoningEffortDefaults()
+    {
+        var chinese=new string('中',1000);
+        var turn=Ask(chinese);
+        var payload=Wire.Utf8.GetBytes("{\"content\":\""+chinese+"\"}");
+        var upper=GoModel.UpperBound(payload,turn);
+        var est=GoModel.EstimateTokens(payload,turn);
+        Assert.True(upper>=3000);
+        Assert.InRange(est,1500,2000);
+        Assert.Null(ModelGroup.Nearest("off",["low","high"]));
+        Assert.Equal("off",ModelGroup.Nearest("off",["off","high"]));
+
+        var s=Settings(new {version=1,providers=new Dictionary<string,object>
+        {
+            ["ds"]=new {kind="openai-compatible",baseURL="https://ds.example/v1",
+                compat=new {supportsReasoningEffort=false,thinkingFormat="deepseek"},
+                models=new object[]{new {id="r1",reasoningEfforts=new[]{"off","high"},defaultReasoningEffort="high"}}}
+        }});
+        var m=ModelCatalog.Resolve(s.Profiles["ds"],"r1")!;
+        Assert.Equal(["off","high"],m.ReasoningEfforts);
+    }
+
+    // D-87. ChatCompletionsWire outputs unescaped UTF-8, replays empty reasoning_content for DeepSeek,
+    // and tolerates null errors, omitted tool_calls index, empty finish_reason, empty arguments, float usage, and EOF frames.
+    [Fact]
+    public async Task D87_ChatCompletionsWireEdgeCasesAndDeepSeekReasoning()
+    {
+        var s=Settings(new {version=1,providers=new Dictionary<string,object>
+        {
+            ["ds"]=new {kind="openai-compatible",baseURL="https://ds.example/v1",compat=new {thinkingFormat="deepseek"},
+                models=new object[]{new {id="chat",reasoningEfforts=new[]{"off","high"},defaultReasoningEffort="high"}}}
+        }});
+        var call=new ToolCall("c1",Contracts.Read,"{\"materialId\":\"材料\"}");
+        var turn=Ask("中文问题",tools:[Contracts.Read]) with
+        {
+            Messages=[new("system","规则"),new("user","中文问题"),new("assistant","",[call],PrivateReasoning:null),
+                new("tool","结果",Correlation:"c1")]
+        };
+        var raw=Wire.Utf8.GetString(ChatCompletionsWire.Serialize(Call(s,"ds","chat"),turn));
+        Assert.Contains("中文问题",raw);
+        Assert.DoesNotContain("\\u4e2d",raw);
+        using var doc=JsonDocument.Parse(raw);
+        Assert.Equal("",doc.RootElement.GetProperty("messages")[2].GetProperty("reasoning_content").GetString());
+
+        var frames=
+            Data(new {error=(object?)null,choices=new[]{new {index=0,delta=new {tool_calls=new object[]{
+                new {index=0,id="c1",type="function",function=new {name=Contracts.Read,arguments=""}}}},finish_reason=""}}})+
+            Data(new {choices=new[]{new {index=0,delta=new {tool_calls=new object[]{
+                new {function=new {arguments=""}}}},finish_reason="tool_calls"}}})+
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12.0,\"completion_tokens\":3.0}}";
+        var reply=await ChatCompletionsWire.ReadAsync(Body(frames),_=>{},default);
+        var tc=Assert.Single(reply.Calls);
+        Assert.Equal("{}",tc.Arguments);
+        Assert.Equal(new Usage(12,3),reply.Usage);
+    }
+
+    // D-87. AnthropicMessagesWire bridges leading-assistant and checkpoint-before-thinking messages,
+    // outputs unescaped UTF-8, and accepts null text deltas, inline tool_use input, end_turn+tool_use, and float usage.
+    [Fact]
+    public async Task D87_AnthropicMessagesWireBridgesAndStreamEdgeCases()
+    {
+        var s=Settings(new {version=1,providers=new {deepseek=new {}}});
+        var thinking=JsonSerializer.Serialize(new[]{new {type="thinking",thinking="先想",signature="sig1"}},Wire.Json);
+        var call=new ToolCall("t1",Contracts.Read,"{\"materialId\":\"m1\"}");
+        var turn=Ask("问题",tools:[Contracts.Read]) with
+        {
+            Messages=[
+                new("system","系统规则"),
+                new("assistant","上文压缩摘要"),
+                new("assistant","检查点进度"),
+                new("assistant","",[call],PrivateReasoning:thinking),
+                new("tool","已读结果",Correlation:"t1")
+            ]
+        };
+        var raw=Wire.Utf8.GetString(AnthropicMessagesWire.Serialize(Call(s,"deepseek","deepseek-flash"),turn));
+        Assert.Contains("系统规则",raw);
+        Assert.DoesNotContain("\\u7cfb",raw);
+        using var doc=JsonDocument.Parse(raw);
+        var msgs=doc.RootElement.GetProperty("messages").EnumerateArray().ToArray();
+        Assert.Equal("user",msgs[0].GetProperty("role").GetString());
+        // Strict role alternation and thinking block remains first in its assistant message.
+        for (int i=1;i<msgs.Length;i++)
+            Assert.NotEqual(msgs[i-1].GetProperty("role").GetString(),msgs[i].GetProperty("role").GetString());
+        var thinkingMsg=msgs.Single(m=>m.GetProperty("role").GetString()=="assistant" &&
+            m.GetProperty("content").ValueKind==JsonValueKind.Array &&
+            m.GetProperty("content").EnumerateArray().Any(b=>b.GetProperty("type").GetString()=="thinking"));
+        Assert.Equal("thinking",thinkingMsg.GetProperty("content")[0].GetProperty("type").GetString());
+
+        var frames=
+            Event("message_start",new {type="message_start",message=new {usage=new {input_tokens=15.0,output_tokens=1.0}}})+
+            Event("content_block_start",new {type="content_block_start",index=0,content_block=new {type="text",text=(string?)null}})+
+            Event("content_block_delta",new {type="content_block_delta",index=0,delta=new {type="text_delta",text=(string?)null}})+
+            Event("content_block_stop",new {type="content_block_stop",index=0})+
+            Event("content_block_start",new {type="content_block_start",index=1,content_block=new {type="tool_use",id="t2",name=Contracts.Read,input=new {materialId="inline"}}})+
+            Event("content_block_stop",new {type="content_block_stop",index=1})+
+            Event("message_delta",new {type="message_delta",delta=new {stop_reason="end_turn"},usage=new {output_tokens=9.0}})+
+            Event("message_stop",new {type="message_stop"});
+        var reply=await AnthropicMessagesWire.ReadAsync(Body(frames),_=>{},default);
+        Assert.Equal(new Usage(15,9),reply.Usage);
+        var tc=Assert.Single(reply.Calls);
+        Assert.Equal("t2",tc.Id);
+        Assert.Contains("inline",tc.Arguments);
+    }
+
+    // D-87. Without an index, a repeated id continues its own call and a new id opens the next one.
+    [Fact]
+    public async Task D87_FragmentsWithoutAnIndexStayWithTheirOwnCall()
+    {
+        string Part(string? id,string? name,string arguments,string? finish=null)=>Data(new {choices=new[]{new {index=0,
+            delta=new {tool_calls=new object[]{new {id,function=new {name,arguments}}}},finish_reason=finish}}});
+        var reply=await ChatCompletionsWire.ReadAsync(Body(Part("a","first","{\"x\":")+Part("a",null,"1}")+
+            Part("b","second","{\"y\":")+Part(null,null,"2}","tool_calls")+"data: [DONE]\n\n"),_=>{},default);
+        Assert.Equal([new ToolCall("a","first","{\"x\":1}"),new ToolCall("b","second","{\"y\":2}")],reply.Calls);
+    }
+
+    // D-87, R-9. Hidden reasoning and tool fragments are output too. A stream lost after them is not sent again by itself.
+    [Fact]
+    public async Task D87_HiddenOutputCountsAsGenerated()
+    {
+        async Task<int> Chat(object delta)
+        {
+            var count=0;
+            await ChatCompletionsWire.ReadAsync(Body(Data(new {choices=new[]{new {index=0,delta,finish_reason=(string?)null}}})+
+                Data(new {choices=new[]{new {index=0,delta=new {content="完"},finish_reason="stop"}}})+"data: [DONE]\n\n"),
+                _=>{},default,()=>count++);
+            return count;
+        }
+        Assert.Equal(1,await Chat(new {role="assistant",content=""}));
+        Assert.Equal(2,await Chat(new {reasoning_content="先想"}));
+
+        var blocks=0;
+        await Assert.ThrowsAsync<ModelError>(()=>AnthropicMessagesWire.ReadAsync(Body(
+            Event("message_start",new {type="message_start",message=new {usage=new {input_tokens=1,output_tokens=0}}})+
+            Event("content_block_start",new {type="content_block_start",index=0,content_block=new {type="thinking",thinking=""}})),
+            _=>{},default,()=>blocks++));
+        Assert.Equal(1,blocks);
     }
 }

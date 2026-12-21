@@ -215,4 +215,13 @@ public sealed partial class CenterScenarios
         Assert.Equal("active", Assert.Single(center.State().Applications).Installation.State);
         Assert.Equal("applied", (await center.ApplyAsync(disable)).Phase);
     }
+
+    [Fact]
+    public async Task D87_179_BuiltinServicesForProductionRequiresLiveStorageHealth()
+    {
+        Assert.Throws<ArgumentNullException>(() => Longe.Host.BuiltinServices.ForProduction(home, null!));
+        await using var health = new StorageHealth(home, new FakeVolume());
+        var services = Longe.Host.BuiltinServices.ForProduction(home, health);
+        Assert.True(services.HasStorageGate);
+    }
 }

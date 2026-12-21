@@ -20,7 +20,7 @@ function renderMode(){
   const first=b.firstElementChild,want=modeIcons[mode]||'shield'
   if(first?.dataset?.glyph!==want)first.replaceWith(symbol(want))
   b.setAttribute('aria-label','访问权限，当前'+text)
-  b.title=mode==='full'?'执行者可直接修改文件和运行命令':stale?'重启后需要重新选择项目文件夹':'访问权限'
+  b.title=mode==='full'?'执行者可直接修改文件和运行命令':stale?'项目文件夹已移动或需要重新选择':'访问权限'
 }
 const missingOutputReasons={
   CLEANED:'完整输出已通过存储清理释放，不再保留原始内容。',

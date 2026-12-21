@@ -218,3 +218,12 @@
 #layout.dark ~ dialog.ownerSheet .covenantPromise {background:color-mix(in srgb,var(--sage) 68%,var(--paper))}
 #layout.dark ~ dialog.ownerSheet .covenantProtect {background:color-mix(in srgb,var(--caution) 48%,var(--paper))}
 #layout.dark ~ dialog.ownerSheet .covenantReading {background:color-mix(in srgb,var(--card) 78%,var(--paper))}
+.ownerBody p.ownerWarning {font-size:var(--text-xs);line-height:var(--leading-ui);color:var(--amber);background:color-mix(in srgb,var(--caution) 55%,var(--paper));border:1px solid color-mix(in srgb,var(--amber) 28%,var(--line));border-radius:var(--r);padding:8px 10px}
+.ownerBody .ownerWarnSec {border-left:3px solid var(--amber)}
+.ownerCode {font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-ui)}
+.ownerInlineCode {display:inline;font-family:var(--font-mono);font-size:var(--text-xs);color:var(--muted);margin-left:6px}
+.ownerCritList {list-style:none;padding:6px 10px;display:flex;flex-direction:column;gap:6px}
+.ownerCritItem {display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-size:var(--text-sm);line-height:var(--leading-ui)}
+.ownerModeTag {padding:1px 6px;border-radius:4px;background:var(--soft);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:var(--leading-tight);flex:none}
+.ownerAdd {color:var(--green)}
+.ownerDel {color:var(--red)}
