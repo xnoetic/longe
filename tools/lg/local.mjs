@@ -109,6 +109,20 @@ export function seed() {
   return { files,installed:0 }
 }
 
+// Explicit startup poll probe: distinguishes 'offline' | 'starting' | 'ready' during Host boot
+// without weakening checkHome() or steady-state running() validation.
+async function pollHostStarting() {
+  if (!existsSync(info)) return { phase: 'offline' }
+  try {
+    const active = await status()
+    return active ? { phase: 'ready', active } : { phase: 'starting' }
+  } catch (e) {
+    if (e?.code === 'OFFLINE' || e?.code === 'UNAVAILABLE' || e?.code === 'INVALID_TARGET' || e instanceof SyntaxError)
+      return { phase: 'starting' }
+    throw e
+  }
+}
+
 export async function start() {
   const started = performance.now()
   checkHome()
@@ -138,15 +152,19 @@ export async function start() {
   const deadline = Date.now() + 30000
   do {
     if (spawnFailure || child.exitCode !== null) throw new Failure('UNAVAILABLE', 3, { step: 'host', log: 'host.log' })
-    if (existsSync(info)) {
-      const result = await running()
-      if (result) {
+    const probe = await pollHostStarting()
+    if (probe.phase === 'ready') {
+      try {
         await connect()
-        return { ...result, reused: false, ms: Math.round(performance.now() - started) }
+        return { ...probe.active, reused: false, ms: Math.round(performance.now() - started) }
+      } catch (e) {
+        if (e?.code !== 'OFFLINE' && e?.code !== 'UNAVAILABLE') throw e
       }
     }
     await delay(120)
   } while (Date.now() < deadline)
+  // Best-effort cleanup of the detached process group on startup timeout so it does not hold the profile lease.
+  try { if (child.pid) process.kill(-child.pid, 'SIGTERM') } catch { /* already exited */ }
   throw new Failure('UNAVAILABLE', 3, { step: 'startup', log: 'host.log' })
 }
 
@@ -159,7 +177,9 @@ export async function stop() {
   const deadline = Date.now() + 12000
   while (Date.now() < deadline) {
     await delay(150)
-    if (!existsSync(info) && !await running()) return { stopped: true }
+    if (!existsSync(info)) {
+      try { if (!await running()) return { stopped: true } } catch (e) { if (e?.code !== 'UNAVAILABLE') throw e }
+    }
   }
   throw new Failure('PENDING', 3, { step: 'shutdown' })
 }

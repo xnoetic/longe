@@ -159,9 +159,18 @@ function seasonColors(){
   return [v('--term'),tone,ochre,mist,`color-mix(in oklch,${ochre} 55%,#ffc21a)`,`color-mix(in oklch,${tone} 50%,#1ec8e0)`,
     `color-mix(in oklch,${tone} 45%,#c04ee8)`,`color-mix(in oklch,${ochre} 50%,#ff4f6a)`]
 }
+const activeBurstTimers=new Set(),activeBurstIntervals=new Set()
+function clearBurstEffects(){
+  for(const t of activeBurstTimers)clearTimeout(t)
+  activeBurstTimers.clear()
+  for(const iv of activeBurstIntervals)clearInterval(iv)
+  activeBurstIntervals.clear()
+  if(sparkBox?.isConnected)sparkBox.replaceChildren()
+}
 function burstTerm(el,delay){
-  setTimeout(()=>{
-    if(!el.isConnected)return
+  const startTimer=setTimeout(()=>{
+    activeBurstTimers.delete(startTimer)
+    if(!el.isConnected||aborted)return
     const r=el.getBoundingClientRect()
     if(reducedMotion.matches||!r.width||r.bottom<0||r.top>innerHeight)return playTerm(el)
     const colors=seasonColors()
@@ -172,8 +181,9 @@ function burstTerm(el,delay){
       let n=0
       const stop=5+i*2
       const tick=setInterval(()=>{
-        if(!el.isConnected||++n>=stop){
+        if(!el.isConnected||aborted||++n>=stop){
           clearInterval(tick)
+          activeBurstIntervals.delete(tick)
           c.textContent=real
           c.classList.remove('scramble')
           c.style.color=c.style.width=c.style.textAlign=''
@@ -183,6 +193,7 @@ function burstTerm(el,delay){
         c.classList.add('scramble')
         c.style.color=anyOf(colors)
       },42)
+      activeBurstIntervals.add(tick)
     }
     el.animate([
       {transform:'scale(1.7) rotate(-7deg)',filter:'blur(1.5px) hue-rotate(0deg) saturate(2.2)',opacity:0},
@@ -214,8 +225,10 @@ function burstTerm(el,delay){
       ],{duration:520+Math.random()*260,easing:'cubic-bezier(.15,.8,.3,1)',delay:Math.random()*60})
       anim.onfinish=anim.oncancel=()=>p.remove()
     }
-    setTimeout(()=>{if(el.isConnected)playTerm(el)},560)
+    const endTimer=setTimeout(()=>{activeBurstTimers.delete(endTimer);if(el.isConnected&&!aborted)playTerm(el)},560)
+    activeBurstTimers.add(endTimer)
   },delay)
+  activeBurstTimers.add(startTimer)
 }
 const methodRecord=document.getElementById('record')
 methodRecord.addEventListener('pointerover',e=>{
@@ -427,17 +440,36 @@ function renderAgent(){
   b.title='切换执行者（当前：'+current.label+'）'
   renderLiupeiBar()
 }
+let selectingAgent=false
 async function selectAgent(nextId){
-  if(aborted||sending||opening||pending)return
-  if(nextId===activeAgentId())return
+  if(selectingAgent||aborted||sending||opening||starting||!!presenting||pending||state?.readOnly||state?.busy)return
+  if(session&&spacePaused())throw Error('STORAGE_PAUSED')
+  const prevId=activeAgentId()
+  if(nextId===prevId)return
+  selectingAgent=true
+  const targetSession=session
   preferredAgent=nextId
   if(state){state.executor=state.agent=nextId}
   renderAgent()
   updatePlaceholder()
   renderPanel()
   actions()
-  if(session)await editSession('agent',{text:nextId})
-  input.focus({preventScroll:true})
+  try{
+    if(targetSession)await editSession('agent',{text:nextId})
+    if(!aborted)input.focus({preventScroll:true})
+  }catch(e){
+    if(session===targetSession){
+      preferredAgent=prevId
+      if(state){state.executor=state.agent=prevId}
+      renderAgent()
+      updatePlaceholder()
+      renderPanel()
+      actions()
+    }
+    throw e
+  }finally{
+    selectingAgent=false
+  }
 }
 function agentMenu(){
   if(!state||state.readOnly||state.busy)return

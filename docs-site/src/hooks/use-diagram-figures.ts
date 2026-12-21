@@ -11,8 +11,9 @@ export interface DiagramZoomRequest {
   diagram: boolean
 }
 
-/** 同一张图的 SVG 文本只取一次（跨文章、跨路由复用）。 */
+/** 同一张图的 SVG 文本只取一次（跨文章、跨路由复用），同时去重并发请求。 */
 const svgTextCache = new Map<string, string>()
+const svgInFlight = new Map<string, Promise<string>>()
 
 /** 取一张图的 SVG 文本（缓内直接返回）。 */
 export function loadDiagramMarkup(src: string): Promise<string> {
@@ -84,13 +85,22 @@ const ICON_ZOOM =
 function fetchSvgText(href: string): Promise<string> {
   const cached = svgTextCache.get(href)
   if (cached !== undefined) return Promise.resolve(cached)
-  return fetch(href).then((res) => {
-    if (!res.ok) throw new Error(`diagram fetch ${res.status}`)
-    return res.text().then((text) => {
+  const existing = svgInFlight.get(href)
+  if (existing) return existing
+  const pending = fetch(href)
+    .then((res) => {
+      if (!res.ok) throw new Error(`diagram fetch ${res.status}`)
+      return res.text()
+    })
+    .then((text) => {
       svgTextCache.set(href, text)
       return text
     })
-  })
+    .finally(() => {
+      svgInFlight.delete(href)
+    })
+  svgInFlight.set(href, pending)
+  return pending
 }
 
 function addTools(figure: HTMLElement): void {
@@ -163,10 +173,17 @@ async function inlineFigure(
     text = await fetchSvgText(new URL(src, document.baseURI).href)
   } catch {
     // 取不到就保留 <img> 兜底，figure 不加 dg-armed（内容照常可见）
+    if (isCancelled() || !figure.isConnected) {
+      if (figure.dataset.dgState === 'loading') delete figure.dataset.dgState
+      return
+    }
     figure.dataset.dgState = 'failed'
     return
   }
-  if (isCancelled() || !figure.isConnected) return
+  if (isCancelled() || !figure.isConnected) {
+    if (figure.dataset.dgState === 'loading') delete figure.dataset.dgState
+    return
+  }
 
   const parsed = new DOMParser().parseFromString(text, 'image/svg+xml')
   const root = parsed.documentElement
@@ -324,6 +341,9 @@ export function useDiagramFigures(
 
     return () => {
       cancelled = true
+      for (const figure of figures) {
+        if (figure.dataset.dgState === 'loading') delete figure.dataset.dgState
+      }
       observer?.disconnect()
       root.removeEventListener('pointerover', onPointerOver)
       root.removeEventListener('pointerout', onPointerOut)

@@ -1,11 +1,12 @@
 // D-27 / D-28. The host owns the rail. The app flushes its own draft and
 // validates the version before changing selection or session metadata.
-let directory=[],forking=false,queuedOpen=null,starting=false,queuedStart=null,preparing=false
+let directory=[],forking=false,organizing=false,queuedOpen=null,starting=false,queuedStart=null,preparing=false
 // The rail is in the host's document, so it stays clickable while this page is still busy.
 // What it asks for then waits for its turn. Only the newest request is kept.
 const unsettled=()=>opening||starting||applying
 function modal(title,content,label,action){
   const dialog=$('organizer')
+  if(dialog.open)dialog.close()
   delete dialog.dataset.kind
   $('organizerTitle').textContent=title
   $('organizerContent').replaceChildren(...content)
@@ -14,12 +15,13 @@ function modal(title,content,label,action){
   bar.replaceChildren(cancel)
   if(action){
     const ok=button(label,async()=>{
+      if(ok.disabled||aborted)return
       ok.disabled=true
       try{dialog.close();await action()}finally{ok.disabled=false}
     },'primary')
     bar.append(ok)
   }
-  if(!dialog.open)dialog.showModal()
+  dialog.showModal()
   cancel.focus({preventScroll:true})
 }
 function pop(anchor,options){
@@ -93,7 +95,7 @@ async function startSession(request={}){
   const {projectSession,clean=false,carry=false}=request
   // A click while the last one is still saving its draft is a request, not noise.
   if(starting){queuedStart=request;return}
-  if(sending||opening||aborted||composing)return
+  if(sending||opening||aborted||composing||(presenting&&!applying))return
   starting=true
   actions()
   try{
@@ -128,11 +130,11 @@ async function startSession(request={}){
     actions()
     const next=queuedStart
     queuedStart=null
-    if(queuedOpen&&!opening&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+    if(queuedOpen&&!opening&&!sending&&!presenting&&!pending&&!conflict&&!dirty&&!aborted){
       const replay=queuedOpen
       queuedOpen=null
       await workspaceAction(replay)
-    }else if(next)await startSession(next)
+    }else if(next&&!aborted)await startSession(next)
   }
 }
 async function forkSession(parent,through){
@@ -153,55 +155,60 @@ async function forkSession(parent,through){
   }finally{forking=false}
 }
 async function changeSession(selection){
-  if(sending||pending||opening||aborted||composing)return
+  if(organizing||sending||pending||opening||aborted||composing)return
   if(spacePaused())throw Error('STORAGE_PAUSED')
-  await flush()
-  if(dirty||conflict)return
-  const sessions=await list()
-  const row=sessions.find(r=>r.session===selection.session)
-  const verb=selection.verb
-  if(!row||row.readOnly)throw Error('STALE')
-  if(verb==='fork')return forkSession(row.session,row.boundary)
-  const commit=async(text,expected=row.seq)=>{
-    await call('organize',{session:row.session,expected,action:verb,text})
-    await list()
-    if(verb==='archive'){
-      const active=row.session===session
-      if(active)await resumeWork()
-      toast(row.busy?'已停止并归档':'会话已归档','撤销',()=>undoArchive(row.session,active))
-    }
-    else if(verb==='restore')await choose(row.session)
-    else if(row.session===session||verb==='projectName')await fresh()
-  }
-  if(verb==='rename'||verb==='projectName'){
-    const project=verb==='projectName'
-    const field=node('input')
-    field.maxLength=128;field.value=project?row.alias||row.project:row.title
-    field.setAttribute('aria-label',project?'项目名称':'会话名称')
-    modal(project?'重命名项目':'重命名会话',[field],'保存',()=>{
-      if(!field.value.trim())throw Error('BAD_INPUT')
-      return commit(field.value.trim())
-    })
-    const save=$('organizerActions').lastChild
-    const check=()=>{save.disabled=!field.value.trim()}
-    field.oninput=check
-    field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!save.disabled)save.click()}
-    check()
-    field.focus();field.select()
-  }else if(verb==='ungroup'){
-    modal('从项目列表移除？',[node('p','保留目录、记录和原来的材料范围。该项目下的会话将显示在未分组中。')],'移除分组',()=>commit())
-  }else if(verb==='archive'&&row.busy){
-    modal('停止并归档此会话？',[node('p',row.title),node('p','会先停止当前任务，保留已写入的结果。恢复会话时不会自动继续。')],'停止并归档',async()=>{
-      await call('stop',{session:row.session,task:row.task})
-      for(let i=0;i<45&&!aborted;i++){
-        const next=(await list()).find(t=>t.session===row.session)
-        if(!next||next.task!==row.task)throw Error('STALE')
-        if(!next.busy)return commit(undefined,next.seq)
-        await new Promise(resolve=>setTimeout(resolve,180))
+  organizing=true
+  try{
+    await flush()
+    if(dirty||conflict||aborted)return
+    const sessions=await list()
+    const row=sessions.find(r=>r.session===selection.session)
+    const verb=selection.verb
+    if(!row||row.readOnly)throw Error('STALE')
+    if(verb==='fork'){organizing=false;return forkSession(row.session,row.boundary)}
+    const commit=async(text,expected=row.seq)=>{
+      await call('organize',{session:row.session,expected,action:verb,text})
+      await list()
+      if(verb==='archive'){
+        const active=row.session===session
+        if(active)await resumeWork()
+        toast(row.busy?'已停止并归档':'会话已归档','撤销',()=>undoArchive(row.session,active))
       }
-      throw Error('BUSY')
-    })
-  }else await commit()
+      else if(verb==='restore')await choose(row.session)
+      else if(row.session===session||verb==='projectName')await fresh()
+    }
+    if(verb==='rename'||verb==='projectName'){
+      const project=verb==='projectName'
+      const field=node('input')
+      field.maxLength=128;field.value=project?row.alias||row.project:row.title
+      field.setAttribute('aria-label',project?'项目名称':'会话名称')
+      modal(project?'重命名项目':'重命名会话',[field],'保存',()=>{
+        if(!field.value.trim())throw Error('BAD_INPUT')
+        return commit(field.value.trim())
+      })
+      const save=$('organizerActions').lastChild
+      const check=()=>{save.disabled=!field.value.trim()}
+      field.oninput=check
+      field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!save.disabled)save.click()}
+      check()
+      field.focus();field.select()
+    }else if(verb==='ungroup'){
+      modal('从项目列表移除？',[node('p','保留目录、记录和原来的材料范围。该项目下的会话将显示在未分组中。')],'移除分组',()=>commit())
+    }else if(verb==='archive'&&row.busy){
+      modal('停止并归档此会话？',[node('p',row.title),node('p','会先停止当前任务，保留已写入的结果。恢复会话时不会自动继续。')],'停止并归档',async()=>{
+        await call('stop',{session:row.session,task:row.task})
+        for(let i=0;i<45&&!aborted;i++){
+          const next=(await list()).find(t=>t.session===row.session)
+          if(aborted)return
+          if(!next||next.task!==row.task)throw Error('STALE')
+          if(!next.busy)return commit(undefined,next.seq)
+          await new Promise(resolve=>setTimeout(resolve,180))
+        }
+        if(aborted)return
+        throw Error('BUSY')
+      })
+    }else await commit()
+  }finally{organizing=false}
 }
 async function undoArchive(target,reopen){
   const row=(await list()).find(r=>r.session===target)
@@ -231,32 +238,35 @@ function projectTitle(row) {
 }
 async function batchChange({verb,sessions}) {
   const title={pin:'置顶',unpin:'取消置顶',archive:'归档',restore:'恢复'}[verb]
-  if(!title||!sessions.length||sending||pending||opening||aborted||composing)return
+  if(!title||!sessions.length||organizing||sending||pending||opening||aborted||composing)return
   if(spacePaused())throw Error('STORAGE_PAUSED')
-  await flush()
-  if(dirty||conflict)return
-  const targets=(await list()).filter(row=>sessions.includes(row.session))
-  if(targets.length!==sessions.length||targets.some(s=>s.busy||s.blank||s.orphan||s.readOnly||s.tutorial||
-    !!s.archived!==(verb==='restore')))throw Error('STALE')
-  const names=node('ul')
-  for(const row of targets)names.append(node('li',row.title||'新会话'))
-  modal(title+' '+targets.length+' 个会话？',[names,node('p','逐项保存，遇到版本变化即停止。')],title,async()=>{
-    let done=0
-    try{
-      for(const row of targets){
-        if(aborted)break
-        await call('organize',{session:row.session,expected:row.seq,action:verb})
-        done++
+  organizing=true
+  try{
+    await flush()
+    if(dirty||conflict||aborted)return
+    const targets=(await list()).filter(row=>sessions.includes(row.session))
+    if(targets.length!==sessions.length||targets.some(s=>s.busy||s.blank||s.orphan||s.readOnly||s.tutorial||
+      !!s.archived!==(verb==='restore')))throw Error('STALE')
+    const names=node('ul')
+    for(const row of targets)names.append(node('li',row.title||'新会话'))
+    modal(title+' '+targets.length+' 个会话？',[names,node('p','逐项保存，遇到版本变化即停止。')],title,async()=>{
+      let done=0
+      try{
+        for(const row of targets){
+          if(aborted)break
+          await call('organize',{session:row.session,expected:row.seq,action:verb})
+          done++
+        }
+      }finally{
+        if(!aborted){
+          const updated=await list()
+          if(updated.find(r=>r.session===session)?.archived&&verb==='archive')await resumeWork()
+          else if(session)await fresh()
+          toast('已'+title+' '+done+' / '+targets.length+' 个会话')
+        }
       }
-    }finally{
-      if(!aborted){
-        const updated=await list()
-        if(updated.find(r=>r.session===session)?.archived&&verb==='archive')await resumeWork()
-        else if(session)await fresh()
-        toast('已'+title+' '+done+' / '+targets.length+' 个会话')
-      }
-    }
-  })
+    })
+  }finally{organizing=false}
 }
 async function projectMenu(){
   if(!state)return

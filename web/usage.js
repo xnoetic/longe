@@ -1442,10 +1442,11 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     return wrap
   }
 
-  async function loadState(activate = false) {
+  async function loadState(activate = false, { coalesce = false } = {}) {
     if (isClosed()) return
-    if (loadingFlight && !activate) return loadingFlight
+    if (coalesce && loadingFlight) return loadingFlight
     const reqEpoch = ++snapshotEpoch
+    let flight
     const run = (async () => {
       try {
         const next = await call(activate ? { operation: 'state', activate: true } : { operation: 'state' })
@@ -1464,8 +1465,9 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
         renderAll(true)
       }
     })()
-    loadingFlight = run.finally(() => { if (loadingFlight === run) loadingFlight = null })
-    return loadingFlight
+    flight = run.finally(() => { if (loadingFlight === flight) loadingFlight = null })
+    loadingFlight = flight
+    return flight
   }
 
   async function doRefresh(id) {
@@ -1482,7 +1484,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     }
     renderAll(true)
     // One slow platform must not hold back the readings that already arrived.
-    const progress = id ? 0 : setInterval(() => loadState(), 1500)
+    const progress = id ? 0 : setInterval(() => loadState(false, { coalesce: true }), 1500)
     try {
       const next = await call(id ? { operation: 'refresh', id } : { operation: 'refresh' })
       if (isClosed()) return

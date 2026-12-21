@@ -1,7 +1,10 @@
 // S-44, S-38, R-27, D-87. Progress and structured multiple-choice interviews inside a running task.
 // An answer only continues the conversation. Plans and documents still need the Host's own page.
 const todoNames={pending:'待办',in_progress:'进行中',completed:'已完成',cancelled:'已取消'}
-let asked=null
+let asked=null,activeAdvanceTimer=null
+function cancelAskTimer(){
+  if(activeAdvanceTimer){clearTimeout(activeAdvanceTimer);activeAdvanceTimer=null}
+}
 function todoLines(items){
   const list=node('ol',null,'todoList')
   for(const item of items){
@@ -207,30 +210,42 @@ function renderCompareAsk(ask,box){
   otherWrap.append(other)
   fieldset.append(tabs,grid,otherWrap)
 
+  let interviewPhase='idle'
+  const syncControls=()=>{
+    const busy=interviewPhase!=='idle'
+    const hasChoice=picked>=0
+    const hasText=!!other.value.trim()
+    sendBtn.disabled=busy||(!hasChoice&&!hasText)
+    rejectBtn.disabled=busy||!hasText
+    skipBtn.disabled=busy
+    other.readOnly=busy
+    rejectBtn.title=hasText?'按淘汰理由重新给出候选方案':'请先写明淘汰理由或新要求'
+  }
   const submit=async(mode)=>{
-    if(asked!==ask.decision)return
+    if(aborted||asked!==ask.decision||interviewPhase!=='idle')return
+    interviewPhase='submitting'
+    syncControls()
     const answers=mode==='skip'?null:mode==='reject'
       ?[{choices:[],text:other.value,rejectAll:true}]
       :[{choices:picked>=0?[picked]:[],text:other.value,rejectAll:false}]
-    await call('answer',{session,task:state.task,decision:ask.decision,answers})
-    await fresh()
-    input.focus({preventScroll:true})
+    try{
+      await call('answer',{session,task:state.task,decision:ask.decision,answers})
+      await fresh()
+      if(!aborted)input.focus({preventScroll:true})
+    }catch(e){
+      if(asked===ask.decision){interviewPhase='idle';syncControls()}
+      throw e
+    }
   }
   const skipBtn=button('跳过',()=>submit('skip'),'outline')
   const rejectBtn=button('都不选，重出',()=>submit('reject'),'outline')
   const sendBtn=button('选定并继续',()=>submit('pick'),'primary')
-  const ready=()=>{
-    const hasChoice=picked>=0
-    const hasText=!!other.value.trim()
-    sendBtn.disabled=!hasChoice&&!hasText
-    rejectBtn.disabled=!hasText
-    rejectBtn.title=hasText?'按淘汰理由重新给出候选方案':'请先写明淘汰理由或新要求'
-  }
+  const ready=syncControls
   other.oninput=ready
   box.oninput=null
   box.onchange=null
   box.onkeydown=e=>{
-    if(e.isComposing)return
+    if(aborted||interviewPhase!=='idle'||e.isComposing)return
     if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){
       e.preventDefault()
       if(!sendBtn.disabled)sendBtn.click()
@@ -256,12 +271,14 @@ function renderAsk(){
   const ask=state.ask,box=$('ask')
   box.hidden=!ask
   if(!ask){
+    cancelAskTimer()
     asked=null
     box.classList.remove('compareAsk')
     if(box.childElementCount)box.replaceChildren()
     return
   }
   if(asked===ask.decision)return
+  cancelAskTimer()
   asked=ask.decision
   if(ask.questions?.length===1&&ask.questions[0].layout==='compare'){
     renderCompareAsk(ask,box)
@@ -275,7 +292,7 @@ function renderAsk(){
   const multiQ=questions.length>1
   let activeIdx=0
   let viewAll=false
-  let advanceTimer=null
+  let interviewPhase='idle'
   const picks=questions.map(()=>new Set())
   const texts=questions.map(()=>'')
   const customOpen=questions.map(q=>!(q.options?.length))
@@ -286,16 +303,23 @@ function renderAsk(){
   const canAcceptRecommended=questions.length>0&&questions.every(q=>q.options?.length&&q.options.some(o=>o.recommended))
 
   const answer=async(mode)=>{
-    if(asked!==ask.decision)return
-    if(advanceTimer){clearTimeout(advanceTimer);advanceTimer=null}
+    if(aborted||asked!==ask.decision||interviewPhase!=='idle')return
+    cancelAskTimer()
+    interviewPhase='submitting'
+    syncState()
     let answers=null
     if(mode==='recommended'){
       // Fills in only what is still open. An answer the user already gave is never replaced.
       answers=questions.map((q,i)=>hasAnswer(i)?given(i):{choices:[q.options.findIndex(o=>o.recommended)],text:''})
     }else if(mode==='submit')answers=questions.map((_,i)=>given(i))
-    await call('answer',{session,task:state.task,decision:ask.decision,answers})
-    await fresh()
-    input.focus({preventScroll:true})
+    try{
+      await call('answer',{session,task:state.task,decision:ask.decision,answers})
+      await fresh()
+      if(!aborted)input.focus({preventScroll:true})
+    }catch(e){
+      if(asked===ask.decision){interviewPhase='idle';syncState()}
+      throw e
+    }
   }
 
   const sheet=node('div',null,'askSheet')
@@ -304,7 +328,7 @@ function renderAsk(){
   headLeft.append(node('span',null,'askDot'),node('span',multiQ?'确认几处细节':'请确认一项细节','askEyebrow'))
   const headRight=node('div',null,'askHeadMeta')
   const counterEl=node('span','','askCounterMeta')
-  const modeToggle=multiQ?button('全部展开',()=>{viewAll=!viewAll;syncLayout()},'askGhostBtn'):null
+  const modeToggle=multiQ?button('全部展开',()=>{cancelAskTimer();viewAll=!viewAll;syncLayout()},'askGhostBtn'):null
   headRight.append(counterEl)
   if(modeToggle)headRight.append(modeToggle)
   head.append(headLeft,headRight)
@@ -323,7 +347,7 @@ function renderAsk(){
       tab.type='button'
       tab.setAttribute('role','tab')
       tab.append(node('span',String(i+1).padStart(2,'0'),'askStepNum'),node('span',[...shortText].slice(0,16).join(''),'askStepLabel'),node('span','✓','askStepDone'))
-      tab.onclick=()=>{activeIdx=i;syncLayout()}
+      tab.onclick=()=>{cancelAskTimer();activeIdx=i;syncLayout()}
       rail.append(tab)
       stepBtns.push(tab)
     })
@@ -399,6 +423,12 @@ function renderAsk(){
       toggleRow.type='button'
       toggleRow.append(node('span','写','askKey askKeyWrite'),node('span','另外填写或补充说明…','askCustomHint'))
       toggleRow.onclick=()=>{
+        if(texts[qi].trim().length>0){
+          customOpen[qi]=true
+          syncCustom(qi)
+          ta.focus({preventScroll:true})
+          return
+        }
         customOpen[qi]=!customOpen[qi]
         syncCustom(qi)
         if(customOpen[qi])ta.focus({preventScroll:true})
@@ -413,8 +443,8 @@ function renderAsk(){
   })
   sheet.append(body)
 
-  const prevBtn=multiQ?button('上一题',()=>{if(activeIdx>0){activeIdx--;syncLayout()}},'outline'):null
-  const nextBtn=multiQ?button('下一题',()=>{if(activeIdx<questions.length-1){activeIdx++;syncLayout()}},'outline'):null
+  const prevBtn=multiQ?button('上一题',()=>{if(activeIdx>0){cancelAskTimer();activeIdx--;syncLayout()}},'outline'):null
+  const nextBtn=multiQ?button('下一题',()=>{if(activeIdx<questions.length-1){cancelAskTimer();activeIdx++;syncLayout()}},'outline'):null
   const recBtn=canAcceptRecommended?button('按推荐默认继续',()=>answer('recommended'),'outline'):null
   const skipBtn=button('跳过',()=>answer('skip'),'outline')
   const sendBtn=button('回答并继续',()=>answer('submit'),'primary')
@@ -454,9 +484,13 @@ function renderAsk(){
     counterEl.textContent=multiQ
       ?(viewAll?'已答 '+doneCount+' / '+questions.length:(activeIdx+1)+' / '+questions.length)
       :!questions[0]?.options?.length?'':questions[0].multiple?'可多选':'单选'
-    if(prevBtn){prevBtn.hidden=viewAll;prevBtn.disabled=activeIdx===0}
-    if(nextBtn){nextBtn.hidden=viewAll||activeIdx>=questions.length-1}
-    sendBtn.disabled=!allAnswered()
+    const busy=interviewPhase!=='idle'
+    if(prevBtn){prevBtn.hidden=viewAll;prevBtn.disabled=busy||activeIdx===0}
+    if(nextBtn){nextBtn.hidden=viewAll||activeIdx>=questions.length-1;nextBtn.disabled=busy}
+    if(recBtn)recBtn.disabled=busy
+    skipBtn.disabled=busy
+    sendBtn.disabled=busy||!allAnswered()
+    for(const ref of customRefs)if(ref?.ta)ref.ta.readOnly=busy
   }
 
   function syncLayout(){
@@ -477,6 +511,7 @@ function renderAsk(){
   }
 
   function toggleOption(qi,oi){
+    if(interviewPhase!=='idle')return
     const q=questions[qi]
     if(q.multiple){
       if(picks[qi].has(oi))picks[qi].delete(oi)
@@ -491,10 +526,10 @@ function renderAsk(){
       const nextUnanswered=questions.findIndex((_,idx)=>idx>activeIdx&&!hasAnswer(idx))
       const target=nextUnanswered>=0?nextUnanswered:(activeIdx<questions.length-1?activeIdx+1:-1)
       if(target>=0&&!allAnswered()){
-        if(advanceTimer)clearTimeout(advanceTimer)
-        advanceTimer=setTimeout(()=>{
-          advanceTimer=null
-          if(asked===ask.decision&&!viewAll&&activeIdx===qi){
+        cancelAskTimer()
+        activeAdvanceTimer=setTimeout(()=>{
+          activeAdvanceTimer=null
+          if(!aborted&&asked===ask.decision&&interviewPhase==='idle'&&!viewAll&&activeIdx===qi){
             activeIdx=target
             syncLayout()
           }
@@ -504,7 +539,7 @@ function renderAsk(){
   }
 
   box.onkeydown=e=>{
-    if(e.isComposing)return
+    if(aborted||interviewPhase!=='idle'||e.isComposing)return
     if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){
       e.preventDefault()
       if(!sendBtn.disabled)sendBtn.click()
@@ -521,7 +556,7 @@ function renderAsk(){
     }else if(multiQ&&!viewAll&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){
       e.preventDefault()
       const next=activeIdx+(e.key==='ArrowRight'?1:-1)
-      if(next>=0&&next<questions.length){activeIdx=next;syncLayout()}
+      if(next>=0&&next<questions.length){cancelAskTimer();activeIdx=next;syncLayout()}
     }
   }
 
