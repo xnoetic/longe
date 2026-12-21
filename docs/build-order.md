@@ -39,7 +39,7 @@
 | M7 · 本机执行者 | `Longe.ExternalAgents`、进程桥、会话和审批协议 | 分别验证已安装和缺失 Codex，再验 Claude Code、Pi、Kimi Code。登录和权限限制可见，遵循[演进护栏](agent-evolution-guardrails.md)。 |
 | M8 · 独立应用 | `client-mode-writing`、`client-meeting`、`Longe.Meeting.Contracts`、`Longe.Expedition.*`、`client-expedition-metaphysics-*`、`Longe.Skill.Library*`（D-78） | 复用领域实现与测试，先拿会议做边界验证。逐个移除旧模式路由、全局设置和账号假设。写作、会议、远征、命理和技能库各自拥有可升级包和数据边界。 |
 | M9 · Agent 协作与狗粮闭环 | `AgentTeams`、`Takeover`、`ExecutionPolicy`、`Longe.Eval`，见[旧仓模块的去留](legacy-modules.md) | 只依赖 M2 的 #60 至 #64 的部分先做。看门狗的视图和异构对照等 M7，前置防线见[演进护栏](agent-evolution-guardrails.md)。 |
-| M10 · Longe Worker 服务端运行时 | 不搬旧仓私有客户托管代码，直接复用并抽离本仓 `Longe.Agent` 核心的 5 个端口，见[Longe Worker 设计](longe-worker.md)（D-88） | 多账户会话与记忆硬隔离、服务端统一配置（System Prompt / Skills / 模型池）、企业 MCP 主体透传与确认卡、离职清理四条核心性质先经 Lean 证明，再推进一期后端服务与二期例行/自助 MCP/嵌入工作台。 |
+| M10 · Longe Worker 服务端运行时 | 不搬旧仓私有客户托管代码，直接复用并抽离本仓 `Longe.Agent` 核心的 6 个端口，见[Longe Worker 设计](longe-worker.md)（D-88、D-90） | 跨账户与个人记忆硬隔离（含跨客户端会话只读管理员开关）、服务端统一配置（文案冻结与边界收紧即刻生效）、按实际来源重判的会话级高敏水位、停用可恢复与离职单调禁行四条核心性质先经 Lean 证明，再推进一期后端服务与二期例行/自助 MCP/嵌入工作台。 |
 
 第一条完整产品路径是 M1 至 M4，再加 M6。成圣验证独立窗口与存档，Xenda 验证租户权限。M1 先定义接入边界，暂缓远程不可信程序、交易、真实模型和旧模式整包接入。当前没有对外部署或发布安排。M4 至 M9 的编号和先后按 [D-73](../semantics/decisions.md) 定，旧号对照见[里程碑](../semantics/milestones.md)，依赖见[应用架构 v2](app-architecture.md) 第 7 节。
 
