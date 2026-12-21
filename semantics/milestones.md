@@ -11,8 +11,9 @@
 | M7 | 用户本机 Agent | | 计划中 |
 | M8 | 旧模式独立应用 | | 计划中 |
 | M9 | Agent 协作与狗粮闭环 | | 计划中 |
+| M10 | Longe Worker 服务端运行时 | | 计划中 |
 
-依赖和退出条件见[构建顺序](../docs/build-order.md)和[应用架构 v2](../docs/app-architecture.md) 第 7 节。
+依赖和退出条件见[构建顺序](../docs/build-order.md)、[应用架构 v2](../docs/app-architecture.md) 第 7 节与[Longe Worker 设计](../docs/longe-worker.md)。
 
 M4 至 M9 是 [D-73](decisions.md) 改过的编号。D-67 及以前的裁定、已经合并的 PR 和已有的讨论写的是旧号，按下表对照。
 

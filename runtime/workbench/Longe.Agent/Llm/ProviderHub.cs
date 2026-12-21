@@ -825,7 +825,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         return message;
     }
 
-    private void CheckResponse(HttpResponseMessage response)
+    private async Task CheckResponseAsync(HttpResponseMessage response,CancellationToken token)
     {
         if (response.StatusCode==HttpStatusCode.OK) return;
         var status=(int)response.StatusCode;
@@ -834,6 +834,26 @@ internal sealed class ProviderHub : IAsyncDisposable
             401=>"AUTH",403=>"FORBIDDEN",404=>"MODEL",408=>"TIMEOUT",429=>"RATE_LIMIT",>=300 and <400=>"REDIRECT",
             >=500=>"SERVER",_=>"MODEL_ERROR"
         };
+        if (code=="MODEL_ERROR" && status==400)
+        {
+            try
+            {
+                await using var stream=await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                var buf=new byte[4096];
+                var read=await stream.ReadAtLeastAsync(buf,buf.Length,false,token).ConfigureAwait(false);
+                if (read>0)
+                {
+                    var text=System.Text.Encoding.UTF8.GetString(buf,0,read);
+                    if (text.Contains("context_length",StringComparison.OrdinalIgnoreCase) ||
+                        text.Contains("maximum context",StringComparison.OrdinalIgnoreCase) ||
+                        text.Contains("prompt is too long",StringComparison.OrdinalIgnoreCase) ||
+                        text.Contains("too many tokens",StringComparison.OrdinalIgnoreCase))
+                        code="CAPACITY";
+                }
+            }
+            // The status alone still says the request was refused.
+            catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException) { }
+        }
         var delay=response.Headers.RetryAfter;
         var after=delay?.Delta ?? delay?.Date-clock.GetUtcNow();
         // The provider rejected the request before generating anything (DSH normal retry classes).
@@ -910,7 +930,7 @@ internal sealed class ProviderHub : IAsyncDisposable
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
             using var request=Request(HttpMethod.Get,profile,DiscoveryUrl(profile));
             using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false);
-            CheckResponse(response);
+            await CheckResponseAsync(response,timeout.Token).ConfigureAwait(false);
             await response.Content.LoadIntoBufferAsync(2*1024*1024,timeout.Token).ConfigureAwait(false);
             using var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false),
                 new JsonDocumentOptions {MaxDepth=32});
@@ -971,18 +991,22 @@ internal sealed class ProviderHub : IAsyncDisposable
         catch (HttpRequestException) { throw new ModelError("TRANSPORT",true); }
         using (response)
         {
-            CheckResponse(response);
+            await CheckResponseAsync(response,timeout.Token).ConfigureAwait(false);
             if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
                 throw new ModelError("BAD_STREAM");
             timeout.CancelAfter(TimeSpan.FromMinutes(15));
+            // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
+            // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
+            var emitted=false;
+            void Generated()=>emitted=true;
             try
             {
                 await using var body=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-                return messages ? await AnthropicMessagesWire.ReadAsync(body,display,timeout.Token).ConfigureAwait(false) :
-                    await ChatCompletionsWire.ReadAsync(body,display,timeout.Token).ConfigureAwait(false);
+                return messages ? await AnthropicMessagesWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false) :
+                    await ChatCompletionsWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT"); }
-            catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT"); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
+            catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
         }
     }
 
@@ -1025,7 +1049,10 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
 
     public ModelProfile Profile=>new(Id,model.Name+" · "+route.Label,route.Label+" · "+route.EffectiveBaseUrl().AbsoluteUri,
         true,model.ContextTokens,Reserve,true,Math.Max(0,model.ContextTokens-Reserve),true,
-        model.InputModalities.Contains("image"));
+        model.InputModalities.Contains("image"),
+        ProtocolId:route.Api==Protocols.Messages ? "anthropic-messages-sse" : "openai-chat-completions-sse",
+        ProviderId:route.Route,
+        AdapterBuild:route.Kind.ToString().ToLowerInvariant()+"-1.0");
     public bool AllowRetry=>route.MaxRetries>0;
     public int MaxRetries=>route.MaxRetries;
     public void Check(string session,string? task)=>hub.Require(route,keyRevision);
@@ -1038,7 +1065,7 @@ internal sealed class RouteModel(ProviderHub hub,ProviderProfile route,ModelDesc
         (turn,var images)=Attachments.Outline(turn);
         var payload=route.Api==Protocols.Messages ? AnthropicMessagesWire.Serialize(Call(),turn) :
             ChatCompletionsWire.Serialize(Call(),turn);
-        return checked(GoModel.UpperBound(payload,turn)+images);
+        return checked(GoModel.EstimateTokens(payload,turn)+images);
     }
 
     // R-23. One shell line, no tools, no conversation, no reasoning and no retry. R-8: the consent

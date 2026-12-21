@@ -355,4 +355,21 @@ public sealed class LiupeiLoadingTests
         Assert.Contains("# 定需求",turn.Messages[0].Content);
         Assert.Equal([ProjectTools.Find,ProjectTools.Search,ProjectTools.ReadFile,Contracts.Snapshot,Dialogue.Todo,Dialogue.Ask],turn.Tools);
     }
+
+    // R-27, D-87. The to-do list may be updated beside a question here as well, and both calls get their own answer.
+    [Fact]
+    public async Task D87_TodoAndQuestionShareOneStepWhileLoading()
+    {
+        var model=new Script(
+            Use(("todo",Dialogue.Todo,new {items=new[]{new {text="核对规则",status="in_progress"}}}),
+                ("ask",Dialogue.Ask,new {questions=new[]{new {question="看哪一条？",options=new[]{new {label="甲"},new {label="乙"}}}}})),
+            Say("按乙来看。"));
+        await using var r=new Room(model);
+        r.T.Send("10:09 能不能订会议室？");
+        r.Answer(await r.Asking(),1);
+        Assert.Equal("completed",(await r.T.Wait()).GetProperty("phase").GetString());
+        var said=model.Seen[1].Messages.Where(m=>m.Role=="tool").ToDictionary(m=>m.Correlation!,m=>m.Content);
+        Assert.Equal("待办 0/1",said["todo"]);
+        Assert.Contains("乙",said["ask"]);
+    }
 }

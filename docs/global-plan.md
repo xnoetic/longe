@@ -1,6 +1,6 @@
 # Longe 全局规划
 
-[产品首页](../README.md) · [构建顺序](build-order.md) · [应用架构 v2](app-architecture.md) · [桌面客户端规划](desktop-app-plan.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
+[产品首页](../README.md) · [构建顺序](build-order.md) · [应用架构 v2](app-architecture.md) · [桌面客户端规划](desktop-app-plan.md) · [Longe Worker 设计](longe-worker.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
 
 **打开 Longe 直接进入预装的 Agent 工作台。** Longe Host 保留独立的应用管理入口。工作台停用、卸载或损坏时，可从那里恢复或取回内容。下文说明不同阶段的目标，当前进度见[看板](board.md)。
 
@@ -42,6 +42,7 @@
 | M7 · 用户自己的 Agent | 内置执行者之外，先接本机 Codex，再验证 Claude Code、Pi、Kimi Code | 分项标明能力。缺少程序、未登录、审批不能转接时有明确退路。 |
 | M8 · 旧场景成为应用 | 写作、会议、远征、命理逐个独立发行，旧仓的技能库面板也做成一款应用（D-78） | 每个应用可单独运行、更新、导出和移除。新增应用不要求修改宿主的模式枚举。 |
 | M9 · Agent 协作与狗粮闭环 | 任务所有权与截止、看门狗、失败回放、可执行宪章，Longe 先用自己（[#66](https://github.com/xnoetic/longe/issues/66)） | 只读回放和合成关卡先做。看门狗的视图和异构对照等 M7。 |
+| M10 · Longe Worker 服务端运行时 | 服务端部署的多账户运行时，复用 `Longe.Agent` 提供独立会话、跟随客户端与账户的个人记忆、统一 System Prompt / Skills / 模型池、企业 MCP 确认卡与离职清理（[设计](longe-worker.md)，D-88，[#183](https://github.com/xnoetic/longe/issues/183)） | 跨账户与记忆隔离、配置修订冻结、高敏出域水位线与离职单调禁行四条性质先经 Lean 证明；一期交付后端服务与协议，二期交付定时例行、员工自助 MCP 治理与可嵌入工作台。 |
 
 M4 之后，M5、M6、M7 可以并行。M8 先拿会议做边界验证，要调模型的写作等 M5 的模型接口。成圣验证全屏和存档，Xenda 验证租户边界，均按[应用契约](apps.md)接入。窗口必须能独立存在，打开视图本身不产生新任务。
 

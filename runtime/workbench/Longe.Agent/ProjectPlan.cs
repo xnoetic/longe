@@ -154,115 +154,196 @@ internal static partial class ProjectPlan
         return false;
     }
 
-    private static string[] CleanList(string[]? items,int min,int maxCount,int maxLen,bool relativePaths=false)
+    private static bool TryCleanList(string[]? items,string field,int min,int maxCount,int maxLen,
+        out string[] result,out string? error,bool relativePaths=false,string? projectRoot=null,string tool=Tool)
     {
-        if (items==null || items.Length<min || items.Length>maxCount) throw Invalid();
+        result=[];
+        error=null;
+        if (items==null || items.Length<min || items.Length>maxCount)
+        {
+            error=$"{tool} 的 {field} 须包含 {min} 到 {maxCount} 项。";
+            return false;
+        }
+        var realRoot=relativePaths && !string.IsNullOrEmpty(projectRoot) ? ProjectTools.Real(projectRoot) : null;
         var list=new List<string>(items.Length);
         foreach (var item in items)
         {
-            if (!ValidText(item,maxLen)) throw Invalid();
+            if (!ValidText(item,maxLen))
+            {
+                error=$"{tool} 的 {field} 包含空项或超过 {maxLen} 字的项。";
+                return false;
+            }
             var value=relativePaths ? NormalizeRelPath(item) : item.Trim();
-            if (value.Length==0) throw Invalid();
+            if (relativePaths && value.StartsWith('/') && realRoot!=null)
+            {
+                try
+                {
+                    var real=ProjectTools.Real(value);
+                    var prefix=realRoot.EndsWith('/') ? realRoot : realRoot+"/";
+                    if (real.StartsWith(prefix,StringComparison.Ordinal))
+                        value=NormalizeRelPath(Path.GetRelativePath(realRoot,real));
+                }
+                catch { }
+            }
+            if (value.Length==0)
+            {
+                error=$"{tool} 的 {field} 包含无效空路径。";
+                return false;
+            }
             if (relativePaths)
             {
-                if (value.StartsWith('/') || value.Contains('\0') || value.Any(char.IsControl)) throw Invalid();
+                if (value.StartsWith('/') || value.Contains('\0') || value.Any(char.IsControl))
+                {
+                    error=$"{tool} 的 {field} 只能填写项目内的相对路径，不能使用项目外绝对路径：{item}";
+                    return false;
+                }
                 var parts=value.Split('/');
-                if (parts.Any(p=>p is "" or "." or "..")) throw Invalid();
+                if (parts.Any(p=>p is "" or "." or ".."))
+                {
+                    error=$"{tool} 的 {field} 路径不能包含 . 或 ..：{item}";
+                    return false;
+                }
             }
             list.Add(value);
         }
-        return [..list];
+        result=[..list];
+        return true;
     }
 
-    private static PlanCriterion[] CleanCriteria(JsonElement[]? items)
+    private static bool TryCleanCriteria(JsonElement[]? items,string tool,out PlanCriterion[] result,out string? error)
     {
-        if (items==null || items.Length<1 || items.Length>20) throw Invalid();
+        result=[];
+        error=null;
+        if (items==null || items.Length<1 || items.Length>20)
+        {
+            error=$"{tool} 的 criteria 须包含 1 到 20 项。";
+            return false;
+        }
         var list=new List<PlanCriterion>(items.Length);
         foreach (var el in items)
         {
             if (el.ValueKind==JsonValueKind.String)
             {
-                var text=el.GetString();
-                if (!ValidText(text,400)) throw Invalid();
-                list.Add(new PlanCriterion(text!.Trim(),"manual",null));
+                var plain=el.GetString();
+                if (!ValidText(plain,400))
+                {
+                    error=$"{tool} 的 criteria 包含空项或超过 400 字的项。";
+                    return false;
+                }
+                list.Add(new PlanCriterion(plain!.Trim(),"manual",null));
                 continue;
             }
-            if (el.ValueKind==JsonValueKind.Object)
+            if (el.ValueKind!=JsonValueKind.Object)
             {
-                string? text=null,mode=null,verifyCmd=null;
-                foreach (var prop in el.EnumerateObject())
-                {
-                    switch (prop.Name)
-                    {
-                        case "text":
-                            if (prop.Value.ValueKind!=JsonValueKind.String) throw Invalid();
-                            text=prop.Value.GetString();
-                            break;
-                        case "mode":
-                            if (prop.Value.ValueKind!=JsonValueKind.String) throw Invalid();
-                            mode=prop.Value.GetString();
-                            break;
-                        case "verifyCommand":
-                            if (prop.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)) throw Invalid();
-                            verifyCmd=prop.Value.ValueKind==JsonValueKind.String ? prop.Value.GetString() : null;
-                            break;
-                        default:
-                            throw Invalid();
-                    }
-                }
-                if (!ValidText(text,400)) throw Invalid();
-                string? cleanCmd=null;
-                if (!string.IsNullOrWhiteSpace(verifyCmd))
-                {
-                    if (!ValidText(verifyCmd,400)) throw Invalid();
-                    cleanCmd=verifyCmd.Trim();
-                }
-                var resolvedMode=string.IsNullOrWhiteSpace(mode)
-                    ? (cleanCmd!=null ? "command" : "manual")
-                    : mode.Trim();
-                if (resolvedMode is not ("command" or "cold_review" or "manual")) throw Invalid();
-                if (resolvedMode!="command" && cleanCmd!=null) cleanCmd=null;
-                list.Add(new PlanCriterion(text!.Trim(),resolvedMode,cleanCmd));
-                continue;
+                error=$"{tool} 的 criteria 每项须为字符串或 {{text, mode, verifyCommand}} 对象。";
+                return false;
             }
-            throw Invalid();
+            string? text=null,mode=null,verifyCmd=null;
+            foreach (var prop in el.EnumerateObject())
+            {
+                var ok=prop.Name switch
+                {
+                    "text"=>prop.Value.ValueKind==JsonValueKind.String,
+                    "mode"=>prop.Value.ValueKind==JsonValueKind.String,
+                    "verifyCommand"=>prop.Value.ValueKind is JsonValueKind.String or JsonValueKind.Null,
+                    _=>false
+                };
+                if (!ok)
+                {
+                    error=$"{tool} 的 criteria 含不支持的字段或类型：{prop.Name}";
+                    return false;
+                }
+                if (prop.Name=="text") text=prop.Value.GetString();
+                else if (prop.Name=="mode") mode=prop.Value.GetString();
+                else verifyCmd=prop.Value.ValueKind==JsonValueKind.String ? prop.Value.GetString() : null;
+            }
+            if (!ValidText(text,400))
+            {
+                error=$"{tool} 的 criteria 每项须有非空 text（≤ 400 字）。";
+                return false;
+            }
+            string? cleanCmd=null;
+            if (!string.IsNullOrWhiteSpace(verifyCmd))
+            {
+                if (!ValidText(verifyCmd,400))
+                {
+                    error=$"{tool} 的 criteria.verifyCommand 超过 400 字或含非法字符。";
+                    return false;
+                }
+                cleanCmd=verifyCmd.Trim();
+            }
+            var resolvedMode=string.IsNullOrWhiteSpace(mode)
+                ? (cleanCmd!=null ? "command" : "manual")
+                : mode.Trim();
+            if (resolvedMode is not ("command" or "cold_review" or "manual"))
+            {
+                error=$"{tool} 的 criteria.mode 只能是 command、cold_review 或 manual。";
+                return false;
+            }
+            if (resolvedMode!="command") cleanCmd=null;
+            list.Add(new PlanCriterion(text!.Trim(),resolvedMode,cleanCmd));
         }
-        return [..list];
+        result=[..list];
+        return true;
     }
 
-    internal static ProjectPlanDraft Parse(ToolCall call)=>ParseInternal(call,requireReason:false,supersedesPlanSeq:null);
+    internal static ProjectPlanDraft Parse(ToolCall call,string? projectRoot=null)=>
+        TryParse(call,out var draft,out _,projectRoot) ? draft! : throw Invalid();
 
-    internal static ProjectPlanDraft ParseAmend(ToolCall call,ProjectPlanRecord current)=>
-        ParseInternal(call,requireReason:true,supersedesPlanSeq:current.PlanSeq);
+    internal static bool TryParse(ToolCall call,out ProjectPlanDraft? draft,out string? error,string? projectRoot=null)=>
+        TryParseInternal(call,Tool,requireReason:false,supersedesPlanSeq:null,projectRoot,out draft,out error);
 
-    private static ProjectPlanDraft ParseInternal(ToolCall call,bool requireReason,long? supersedesPlanSeq)
+    internal static ProjectPlanDraft ParseAmend(ToolCall call,ProjectPlanRecord current,string? projectRoot=null)=>
+        TryParseAmend(call,current,out var draft,out _,projectRoot) ? draft! : throw Invalid();
+
+    internal static bool TryParseAmend(ToolCall call,ProjectPlanRecord current,out ProjectPlanDraft? draft,out string? error,string? projectRoot=null)=>
+        TryParseInternal(call,AmendTool,requireReason:true,supersedesPlanSeq:current.PlanSeq,projectRoot,out draft,out error);
+
+    private static bool TryParseInternal(ToolCall call,string tool,bool requireReason,long? supersedesPlanSeq,
+        string? projectRoot,out ProjectPlanDraft? draft,out string? error)
     {
-        var args=Contracts.Parse<RawPlanArgs>(call);
-        if (!ValidText(args.Goal,1000)) throw Invalid();
+        draft=null;
+        error=null;
+        if (!Contracts.TryParse<RawPlanArgs>(call,out var args,out var parseErr))
+        {
+            error=tool+" 参数格式无效："+parseErr;
+            return false;
+        }
+        if (!ValidText(args!.Goal,1000))
+        {
+            error=tool+" 必须提供非空 goal（≤ 1000 字）。";
+            return false;
+        }
         string? reason=null;
         if (requireReason)
         {
-            if (!ValidText(args.Reason,1000)) throw Invalid();
+            if (!ValidText(args.Reason,1000))
+            {
+                error=tool+" 必须提供非空 reason 偏离理由（≤ 1000 字）。";
+                return false;
+            }
             reason=args.Reason!.Trim();
         }
-        var structured=CleanCriteria(args.Criteria);
-        var plainCriteria=structured.Select(c=>c.Text).ToArray();
-        var outOfScope=CleanList(args.OutOfScope,0,20,400);
-        var outOfScopePaths=args.OutOfScopePaths==null
-            ? Array.Empty<string>()
-            : CleanList(args.OutOfScopePaths,0,50,400,relativePaths:true).Distinct(StringComparer.Ordinal).ToArray();
-        var plannedFiles=CleanList(args.PlannedFiles,0,100,400,relativePaths:true).Distinct(StringComparer.Ordinal).ToArray();
-        var verifyCommands=CleanList(args.VerifyCommands,0,20,400).Distinct(StringComparer.Ordinal).ToArray();
-        return new ProjectPlanDraft(
+        if (!TryCleanCriteria(args.Criteria,tool,out var structured,out error)) return false;
+        if (!TryCleanList(args.OutOfScope,"outOfScope",0,20,400,out var outOfScope,out error,tool:tool)) return false;
+        var outOfScopePaths=Array.Empty<string>();
+        if (args.OutOfScopePaths!=null &&
+            !TryCleanList(args.OutOfScopePaths,"outOfScopePaths",0,50,400,out outOfScopePaths,out error,relativePaths:true,projectRoot:projectRoot,tool:tool))
+            return false;
+        if (!TryCleanList(args.PlannedFiles,"plannedFiles",0,100,400,out var plannedFiles,out error,relativePaths:true,projectRoot:projectRoot,tool:tool)) return false;
+        if (!TryCleanList(args.VerifyCommands,"verifyCommands",0,20,400,out var verifyCommands,out error,tool:tool)) return false;
+        var distinctOos=outOfScopePaths.Distinct(StringComparer.Ordinal).ToArray();
+        draft=new ProjectPlanDraft(
             args.Goal.Trim(),
-            plainCriteria,
+            structured.Select(c=>c.Text).ToArray(),
             outOfScope,
-            plannedFiles,
-            verifyCommands,
+            plannedFiles.Distinct(StringComparer.Ordinal).ToArray(),
+            verifyCommands.Distinct(StringComparer.Ordinal).ToArray(),
             StructuredCriteria:structured,
-            OutOfScopePaths:outOfScopePaths.Length>0 ? outOfScopePaths : null,
+            OutOfScopePaths:distinctOos.Length>0 ? distinctOos : null,
             AmendReason:reason,
             SupersedesPlanSeq:supersedesPlanSeq);
+        return true;
     }
 
     internal static (int Total,int Command,int ColdReview,int Manual) CriteriaCounts(PlanCriterion[] criteria)

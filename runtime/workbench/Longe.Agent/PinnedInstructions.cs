@@ -239,6 +239,7 @@ internal static partial class PinnedInstructions
             foreach (var e in entries)
             {
                 var scopeLabel = e.Scope == "project" ? "项目" : "用户";
+                var readHint = e.Scope == "project" && validProjectRoot != null ? "，可用 read_file 按需读取" : "";
                 if (e.SkippedLink)
                 {
                     block.AppendLine($"- [{scopeLabel}] {e.RelativePath}：软链接/多硬链接，已跳过");
@@ -248,7 +249,7 @@ internal static partial class PinnedInstructions
                     var outline = e.OmittedHeadings is { Length: > 0 }
                         ? "；章节大纲：" + string.Join(" / ", e.OmittedHeadings.Take(8))
                         : "";
-                    block.AppendLine($"- [{scopeLabel}] {e.RelativePath}：未载入（0/{e.RawBytes} 字节，超出窗口预算，可用 read_file 按需读取{outline}）");
+                    block.AppendLine($"- [{scopeLabel}] {e.RelativePath}：未载入（0/{e.RawBytes} 字节，超出窗口预算{readHint}{outline}）");
                 }
                 else if (e.Truncated)
                 {
@@ -256,7 +257,7 @@ internal static partial class PinnedInstructions
                     var outline = e.OmittedHeadings is { Length: > 0 }
                         ? "；未载入章节：" + string.Join(" / ", e.OmittedHeadings.Take(8))
                         : "";
-                    block.AppendLine($"- [{scopeLabel}] {e.RelativePath}：已截断（{e.IncludedBytes}/{e.RawBytes} 字节，省略 {omitted} 字节，可用 read_file 按需读取{outline}）");
+                    block.AppendLine($"- [{scopeLabel}] {e.RelativePath}：已截断（{e.IncludedBytes}/{e.RawBytes} 字节，省略 {omitted} 字节{readHint}{outline}）");
                 }
                 else
                 {

@@ -387,11 +387,16 @@ public sealed partial class AgentDesk
         // Degraded mode (evicted/restarted diff OR unregistered command-modified files) -> read current files on disk.
         if (s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial || movedRoots.Contains(s.Workspace))
         {
-            return (true,"FOLDER","重启后项目目录尚未重新选择，无法读取改动文件。请先重新选择项目文件夹。",[],[],knownFiles,"");
+            return (true,"FOLDER","项目目录已移动、不可用或已撤权，无法读取改动文件。请重新选择项目文件夹。",[],[],knownFiles,"");
         }
         string validRoot;
-        try { validRoot=ProjectFile.RootPath(known.Root); }
-        catch (DeskError)
+        try
+        {
+            validRoot=ProjectFile.RootPath(known.Root);
+            if (validRoot!=known.Root || Wire.Digest(new {root=validRoot,Longe.LocalStorage.LocalPathProbe.Inspect(validRoot).Identity})!=s.Workspace)
+                return (true,"FOLDER","项目目录已移动或不再可用，请重新选择项目文件夹。",[],[],knownFiles,"");
+        }
+        catch (Exception e) when (e is DeskError or IOException or UnauthorizedAccessException)
         {
             return (true,"FOLDER","项目目录已移动或不再可用，请重新选择项目文件夹。",[],[],knownFiles,"");
         }

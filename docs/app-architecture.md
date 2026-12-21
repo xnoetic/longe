@@ -243,6 +243,7 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 | M7 | 用户本机 Agent | 执行者接口，Longe Agent 的引擎和本机 Codex 等并列 | M4，M2 的 #62、#63 |
 | M8 | 旧模式独立应用 | 会议先行，再做写作、远征、命理；技能库（D-78）在会议做出工作进程之后 | M4；要调模型的应用还要 M5 的模型接口 |
 | M9 | Agent 协作与狗粮闭环 | 任务所有权、可执行宪章的语义包与模型、只读回放现在就能做；看门狗的视图和异构对照等 M7 | M2 的 #60 至 #64；一部分等 M7 |
+| M10 | Longe Worker 服务端运行时 | 抽离 `Longe.Agent` 端口部署多账户服务端运行时，提供独立会话与记忆、统一 Prompt/Skills/模型池、企业 MCP 确认卡、离职清理及二期例行/自助 MCP/嵌入工作台（D-88，[Longe Worker 设计](longe-worker.md)） | M2 的 `Longe.Agent` 与 `HarnessProtocol`，可与 M4 至 M9 并行推进 |
 
 ```mermaid
 flowchart LR

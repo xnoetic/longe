@@ -1,3 +1,6 @@
+using System.Text.Json;
+using Longe.LocalStorage;
+
 namespace Longe.Agent;
 
 // R-4, R-12. These edits share the journal's optimistic version, never its authority.
@@ -101,19 +104,86 @@ public sealed partial class AgentDesk
         if (s.Workspace.Length!=0)
         {
             movedRoots.Remove(s.Workspace);
-            projectRoots[s.Workspace]=(root.Root,false);
+            Remember(s.Workspace,root.Root);
             return new {s.Seq};
         }
         log.Append(s,new Note("project",Workspace:root.Workspace,Project:Path.GetFileName(root.Root),
             Links:ProjectLinks(root)));
         view.Grant=view.Grant with {Workspace=s.Workspace,Revision=Wire.Id()};
         view.Selection=null;
-        projectRoots[s.Workspace]=(root.Root,false);
+        Remember(s.Workspace,root.Root);
         return new {s.Seq};
     }
 
-    // Only the trusted chooser can recover a just-picked directory. It is never persisted.
+    // D-87, R-22. Persisted owner-only mapping (workspace -> canonical root) so bound projects stay
+    // authorized across restarts and dev-signature rotations (D-59) without ever entering the journal
+    // or exports. Every load/use still verifies real directory identity on disk.
+    // projectRoots holds what is usable now. boundRoots is what the owner bound: a folder that is only
+    // away for a while (an unmounted disk, a rename put back) keeps its entry until it is revoked.
+    private readonly Dictionary<string,string> boundRoots=new(StringComparer.Ordinal);
+    private bool rootsUnsaved;
     private readonly Dictionary<string,(string Root,bool Tutorial)> projectRoots=[];
+    private string ProjectRootsFile=>Path.Combine(Wire.Absolute(binding.Store),"connection","project-roots-v1.json");
+
+    private void RestoreProjectRoots()
+    {
+        try
+        {
+            if (LocalPathProbe.InspectKind(ProjectRootsFile)==null) return;
+            var saved=JsonSerializer.Deserialize<Dictionary<string,string>>(Wire.Read(ProjectRootsFile,256*1024),Wire.Json);
+            if (saved==null) return;
+            foreach (var (workspace,rawRoot) in saved)
+            {
+                if (workspace is not {Length:64} || !workspace.All(char.IsAsciiHexDigitLower) || string.IsNullOrWhiteSpace(rawRoot)) continue;
+                boundRoots[workspace]=rawRoot;
+                if (new ProjectBrowser(rawRoot,workspace).Present()) projectRoots[workspace]=(rawRoot,false);
+                else movedRoots.Add(workspace);
+            }
+        }
+        catch (Exception ex) when (ex is DeskError or JsonException or IOException or UnauthorizedAccessException or
+            InvalidOperationException or ArgumentException) { }
+    }
+
+    private void Remember(string workspace,string root)
+    {
+        projectRoots[workspace]=(root,false);
+        boundRoots[workspace]=root;
+        // Losing this write only means the owner is asked again after a restart.
+        PersistProjectRoots();
+    }
+
+    // The same directory is back at the same place. Anything else stays closed until the owner chooses.
+    private void Reopen(string workspace)
+    {
+        if (projectRoots.ContainsKey(workspace) || !boundRoots.TryGetValue(workspace,out var root) ||
+            !new ProjectBrowser(root,workspace).Present()) return;
+        projectRoots[workspace]=(root,false);
+        movedRoots.Remove(workspace);
+    }
+
+    private bool PersistProjectRoots()
+    {
+        try
+        {
+            OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(ProjectRootsFile)!);
+            Wire.Write(ProjectRootsFile,JsonSerializer.SerializeToUtf8Bytes(boundRoots,Wire.Json));
+            rootsUnsaved=false;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError) { rootsUnsaved=true;return false; }
+    }
+
+    // A revocation must hold after a restart. When the shorter list cannot be written (a full disk), drop
+    // the whole record: every project is then asked for again, and none opens by itself.
+    private bool ForgetRoot(string workspace)
+    {
+        projectRoots.Remove(workspace);
+        movedRoots.Remove(workspace);
+        if (!boundRoots.Remove(workspace) && !rootsUnsaved) return true;
+        if (PersistProjectRoots()) return true;
+        try { File.Delete(ProjectRootsFile); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
 
     // Compare only explicit selections in this owner scope. No discovery, path lookup or
     // file access. Only relationships between project identities enter the journal.

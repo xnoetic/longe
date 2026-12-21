@@ -306,13 +306,25 @@ public sealed partial class AgentDesk
             workspace=s.Workspace;
             if (s.ReadOnly || s.Archived) return (null,workspace,"readOnly");
             if (workspace.Length==0) return (null,workspace,"unbound");
-            if (!projectRoots.TryGetValue(workspace,out var known) || known.Tutorial!=s.Tutorial)
+            if (projectRoots.TryGetValue(workspace,out var known) && known.Tutorial==s.Tutorial) root=known.Root;
+            else if (s.Tutorial || !boundRoots.TryGetValue(workspace,out root!))
                 return (null,workspace,movedRoots.Contains(workspace) ? "moved" : "closed");
-            root=known.Root;
-            movedRoots.Remove(workspace);
         }
         var folder=new ProjectBrowser(root,workspace);
-        if (folder.Present()) return (folder,workspace,null);
+        if (folder.Present())
+        {
+            lock (sync)
+            {
+                // D-87. Put back in its place, the bound folder opens again. A revocation meanwhile wins.
+                if (!projectRoots.ContainsKey(workspace))
+                {
+                    if (!boundRoots.TryGetValue(workspace,out var bound) || bound!=root) return (null,workspace,"closed");
+                    projectRoots[workspace]=(root,false);
+                }
+                movedRoots.Remove(workspace);
+            }
+            return (folder,workspace,null);
+        }
         lock (sync) movedRoots.Add(workspace);
         return (null,workspace,"moved");
     }

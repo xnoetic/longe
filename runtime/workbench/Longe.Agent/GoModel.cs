@@ -13,15 +13,29 @@ internal sealed class GoModel(GoClient client,string id) : IModel
         client.SendAsync(id,turn,onText,token);
 
     // Count the actual on-wire document including escaping, tool schemas and the role template.
-    // One UTF-8 byte per token plus explicit framing headroom is deliberately conservative.
+    // One UTF-8 byte per token plus explicit framing headroom is deliberately conservative (used by W13 GoModel).
     internal static int UpperBound(byte[] payload,Turn turn)=>checked(payload.Length+128+turn.Messages.Length*24+turn.Tools.Length*32);
+
+    // D-87. Realistic conservative token estimator for external provider routes: ASCII averages ~3.5-4 bytes/tok
+    // (counted at /3) and 3-byte CJK UTF-8 averages ~1-1.5 tok/char (counted at non-ASCII bytes /2), eliminating
+    // the ~5x Chinese over-estimation while staying safely above real tokenizer counts.
+    internal static int EstimateTokens(byte[] payload,Turn turn)
+    {
+        int ascii=0,nonAscii=0;
+        foreach (var b in payload)
+            if (b<0x80) ascii++;
+            else nonAscii++;
+        return checked((ascii+2)/3+(nonAscii+1)/2+128+turn.Messages.Length*16+turn.Tools.Length*24);
+    }
 
     internal static object Tool(string name)
     {
         if (Dialogue.Schema(name) is { } parameters)
             return new {type="function",function=new
             {
-                name,description=name==Dialogue.Todo ? "更新这次任务的待办清单" : "向用户提问并等待回答。回答不是批准",
+                name,description=name==Dialogue.Todo
+                    ? "更新这次任务的待办清单"
+                    : "向用户发起结构化选择题访谈并等待回答（建议每项写明结果与反例 counterexample，并标出推荐项）。回答不是批准",
                 parameters
             }};
         if (name==ProjectPlan.Tool) return ProjectPlan.Schema();
