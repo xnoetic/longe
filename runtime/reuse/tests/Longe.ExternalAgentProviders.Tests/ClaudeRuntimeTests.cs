@@ -156,6 +156,44 @@ public sealed class ClaudeRuntimeTests
         finally { await runtime.CloseSessionAsync(session); }
     }
 
+    [Fact]
+    public async Task CloseSession_Cancels_Pending_Approval_Without_Deadlock()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bridge = new BlockingApprovalBridge(entered, cancelled);
+        var runtime = new ClaudeRuntime(
+            "claude", FakeHarness.Runtime, bridge,
+            new AgentClaudeOptions { Argv = [.. FakeHarness.Argv("fake-claude", "permission")] },
+            new Dictionary<string, string>());
+        var session = await runtime.StartSessionAsync(FakeHarness.Spec());
+        using var promptCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var promptTask = Task.Run(async () =>
+        {
+            try { await CollectAsync(runtime.PromptAsync(session, "go", promptCts.Token), promptCts.Token); }
+            catch { }
+        });
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await runtime.CloseSessionAsync(session).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await promptTask.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    private sealed class BlockingApprovalBridge(
+        TaskCompletionSource entered,
+        TaskCompletionSource cancelled) : IExternalAgentApprovalBridge
+    {
+        public async ValueTask<bool> RequestPermissionAsync(
+            ExternalAgentSessionSpec spec, string providerId, string kind, string? detail,
+            int optionCount, CancellationToken cancellation = default)
+        {
+            entered.TrySetResult();
+            using var _ = cancellation.Register(() => cancelled.TrySetResult());
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellation).ConfigureAwait(false);
+            return false;
+        }
+    }
+
 
     /// <summary>
     /// buffer→live writer 原子交接：spawn 即写 system/init 进 buffer，

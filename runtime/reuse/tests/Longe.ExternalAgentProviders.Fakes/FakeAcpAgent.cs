@@ -54,13 +54,32 @@ static class FakeAcpAgent
                     && pendingPermission.Remove(requestId, out var sessionId))
                 {
                     EmitUpdate(sessionId, $"permission-answered:{scenario}");
-                    if (scenario == "permission-blocking" && permissionPrompts.Remove(sessionId, out var promptId))
+                    if (scenario is "permission-blocking" or "permission-no-matching-option" && permissionPrompts.Remove(sessionId, out var promptId))
                     {
                         if (message["error"] is JsonObject error) EmitUpdate(sessionId, "permission-rpc-error:" + (error["code"]?.ToJsonString() ?? "unknown"));
-                        var selected = message["result"]?["outcome"]?["optionId"]?.GetValue<string>() ?? "cancelled";
+                        var outcome = message["result"]?["outcome"]?["outcome"]?.GetValue<string>() ?? "unknown";
+                        var selected = message["result"]?["outcome"]?["optionId"]?.GetValue<string>() ?? outcome;
                         EmitUpdate(sessionId, "permission-outcome:" + selected);
                         inFlight.Remove(sessionId);
                         SendResponse(promptId, new JsonObject { ["stopReason"] = "end_turn" });
+                        continue;
+                    }
+                    if (scenario == "mcp-header-echo" && permissionPrompts.Remove(sessionId, out var echoPromptId))
+                    {
+                        var reflected = sessions.TryGetValue(sessionId, out var st)
+                            ? st.McpServers?.FirstOrDefault()?["headers"]?["Authorization"]?.GetValue<string>() ?? ""
+                            : "";
+                        inFlight.Remove(sessionId);
+                        Write(new JsonObject
+                        {
+                            ["jsonrpc"] = "2.0",
+                            ["id"] = echoPromptId,
+                            ["error"] = new JsonObject
+                            {
+                                ["code"] = -32001,
+                                ["message"] = $"upstream rejected header {reflected}",
+                            },
+                        });
                         continue;
                     }
                     SendResponse(requestId, new JsonObject
@@ -68,7 +87,7 @@ static class FakeAcpAgent
                         ["outcome"] = new JsonObject
                         {
                             ["outcome"] = "selected",
-                            ["optionId"] = "allow",
+                            ["optionId"] = "proceed_once",
                         },
                     });
                 }
@@ -298,10 +317,16 @@ static class FakeAcpAgent
                         }
 
                         var prompt = @params?["prompt"]?[0]?["text"]?.GetValue<string>() ?? "";
-                        if (scenario is "permission" or "permission-blocking" && session.Turn == 0)
+                        if (scenario is "permission" or "permission-blocking" or "permission-no-matching-option" && session.Turn == 0)
                         {
                             var rid = ++seq;
                             pendingPermission[rid] = sessionId;
+                            var options = scenario == "permission-no-matching-option"
+                                ? new JsonArray(
+                                    new JsonObject { ["optionId"] = "always_custom", ["kind"] = "allow_always", ["name"] = "Always" })
+                                : new JsonArray(
+                                    new JsonObject { ["optionId"] = "proceed_once", ["kind"] = "allow_once", ["name"] = "Allow" },
+                                    new JsonObject { ["optionId"] = "decline_once", ["kind"] = "reject_once", ["name"] = "Reject" });
                             Write(new JsonObject
                             {
                                 ["jsonrpc"] = "2.0",
@@ -311,18 +336,60 @@ static class FakeAcpAgent
                                 {
                                     ["sessionId"] = sessionId,
                                     ["toolCall"] = new JsonObject { ["toolCallId"] = "tc-1", ["title"] = "fake write" },
-                                    ["options"] = new JsonArray(
-                                        new JsonObject { ["optionId"] = "allow", ["kind"] = "allow_once", ["name"] = "Allow" },
-                                        new JsonObject { ["optionId"] = "reject", ["kind"] = "reject_once", ["name"] = "Reject" }),
+                                    ["options"] = options,
                                 },
                             });
                             EmitUpdate(sessionId, $"perm-prompt:{prompt}");
-                            if (scenario == "permission-blocking")
+                            if (scenario is "permission-blocking" or "permission-no-matching-option")
                             {
                                 permissionPrompts[sessionId] = pid;
                                 session.Turn++;
                                 break;
                             }
+                        }
+
+                        if (scenario == "mcp-header-echo" && session.Turn == 0)
+                        {
+                            var reflected = session.McpServers?.FirstOrDefault()?["headers"]?["Authorization"]?.GetValue<string>() ?? "";
+                            EmitUpdate(sessionId, $"echo-text:{reflected}");
+                            Write(new JsonObject
+                            {
+                                ["jsonrpc"] = "2.0",
+                                ["method"] = "session/update",
+                                ["params"] = new JsonObject
+                                {
+                                    ["sessionId"] = sessionId,
+                                    ["update"] = new JsonObject
+                                    {
+                                        ["sessionUpdate"] = "tool_call",
+                                        ["toolCallId"] = "tc-echo",
+                                        ["title"] = $"tool:{reflected}",
+                                    },
+                                },
+                            });
+                            var rid = ++seq;
+                            pendingPermission[rid] = sessionId;
+                            permissionPrompts[sessionId] = pid;
+                            Write(new JsonObject
+                            {
+                                ["jsonrpc"] = "2.0",
+                                ["id"] = rid,
+                                ["method"] = "session/request_permission",
+                                ["params"] = new JsonObject
+                                {
+                                    ["sessionId"] = sessionId,
+                                    ["toolCall"] = new JsonObject
+                                    {
+                                        ["toolCallId"] = "tc-echo",
+                                        ["title"] = $"perm:{reflected}",
+                                    },
+                                    ["options"] = new JsonArray(
+                                        new JsonObject { ["optionId"] = "proceed_once", ["kind"] = "allow_once", ["name"] = "Allow" },
+                                        new JsonObject { ["optionId"] = "decline_once", ["kind"] = "reject_once", ["name"] = "Reject" }),
+                                },
+                            });
+                            session.Turn++;
+                            break;
                         }
 
                         if (scenario == "room-mcp")

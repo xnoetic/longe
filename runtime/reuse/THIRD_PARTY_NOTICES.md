@@ -161,7 +161,8 @@ Self-contained binary distributions (such as `longe-worker-<version>-<rid>.tar.g
 | `ZstdSharp.Port` | MIT | Copyright (c) Oleg Stepanischev |
 | `BouncyCastle.Cryptography`, `Portable.BouncyCastle` | MIT | Copyright (c) The Legion of the Bouncy Castle Inc. |
 | `Newtonsoft.Json` | MIT | Copyright (c) James Newton-King |
-| `NBitcoin`, `Nethereum.*`, `Konscious.Security.Cryptography.Argon2`, `NetVips`, `PhotinoX`, `lunar-csharp` | MIT | Respective copyright holders under the MIT License |
+| `lunar-csharp` (1.6.8) | MIT | Copyright (c) 2022 6tail |
+| `NBitcoin`, `Nethereum.*`, `Konscious.Security.Cryptography.Argon2`, `NetVips`, `PhotinoX` | MIT | Respective copyright holders under the MIT License |
 
 ---
 

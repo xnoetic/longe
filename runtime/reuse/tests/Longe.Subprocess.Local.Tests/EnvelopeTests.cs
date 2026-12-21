@@ -199,17 +199,12 @@ public class EnvelopeTests
             handle.CollectedStdout!.ReadFrom(0).Text);
     }
 
-    [Fact]
+    [LinuxOnlyFact]
     public async Task Request_above_the_hard_limit_reports_the_rlimit_stage()
     {
-        if (!OperatingSystem.IsLinux())
-        {
-            // Linux 的 hard nofile 有限（典型 1048576）：请求 2^40 必 EPERM，
-            // 且经 tagged stage 如实回传。macOS hard=unlimited 时同一请求合法，
-            // Windows 无 nofile——两平台没有可比的确定性失败，不冒充。
-            return;
-        }
-
+        // Linux 的 hard nofile 有限（典型 1048576）：请求 2^40 必 EPERM，
+        // 且经 tagged stage 如实回传。macOS hard=unlimited 时同一请求合法，
+        // Windows 无 nofile——两平台通过 LinuxOnlyFact 登记跳过，不静默 return（#125）。
         await using var runtime = new LocalSubprocessRuntime();
         var ex = Assert.Throws<SubprocessSpawnException>(() => runtime.Spawn(
             new SubprocessSpawnSpec(
@@ -237,6 +232,18 @@ public class EnvelopeTests
         Assert.Contains(nameof(ProcessResourceEnvelope.MaxFileDescriptors), ex.Message);
         Assert.DoesNotContain(nameof(ProcessResourceEnvelope.MaxCpuTimeSeconds), ex.Message);
         Assert.DoesNotContain(nameof(ProcessResourceEnvelope.MaxCoreFileBytes), ex.Message);
+    }
+
+    /// <summary>只在 Linux 上执行的测试；其他系统显式登记跳过（#125）。</summary>
+    private sealed class LinuxOnlyFactAttribute : FactAttribute
+    {
+        public LinuxOnlyFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux())
+            {
+                Skip = "Linux only: macOS hard nofile is unlimited and Windows has no RLIMIT_NOFILE.";
+            }
+        }
     }
 
     /// <summary>默认零支持声明：任何 envelope 都必须被拒绝且不得 spawn。</summary>

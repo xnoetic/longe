@@ -24,14 +24,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Longe.LocalStorage\Longe.LocalStorage.csproj" Private="false" ExcludeAssets="runtime" />
     <ProjectReference Include="..\..\src\Longe.Shell\Longe.Shell.csproj" Private="false" ExcludeAssets="runtime" />
     <ProjectReference Include="..\..\src\Longe.Fs\Longe.Fs.csproj" Private="false" ExcludeAssets="runtime" />
     <ProjectReference Include="..\..\src\Longe.Sandbox\Longe.Sandbox.csproj" Private="false" ExcludeAssets="runtime" />
+    <Compile Include="..\longe-plugin-agent-codex\NativeMcpConfiguration.cs" Link="NativeMcpConfiguration.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Longe.ExternalAgentProviders.Tests" />
-    <InternalsVisibleTo Include="Longe.PluginExtensions.Tests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -90,12 +90,24 @@ public static class MeetingProjectionFold
         // §4.3 规则 5：按 id 归并旧议题——已投票/已决议的议题保留轮次与决议，
         // 新出现的议题从 pending 起；漏掉的（id 不在新 items 里）从视图删除
         // （工具层保证不漏已投票项，这里仍按事件原样折叠）。
-        var prior = state.View.Items.ToDictionary(i => i.Id, StringComparer.Ordinal);
-        var items = data.Items
-            .Select(i => prior.TryGetValue(i.Id, out var kept)
+        // #126：议程载荷里若出现重复议题编号，保留首次出现，不让 ToDictionary 抛异常卡死后续折叠。
+        var prior = new Dictionary<string, MeetingItemView>(StringComparer.Ordinal);
+        foreach (var existing in state.View.Items)
+        {
+            prior.TryAdd(existing.Id, existing);
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var items = new List<MeetingItemView>(data.Items.Count);
+        foreach (var i in data.Items)
+        {
+            if (!seen.Add(i.Id))
+            {
+                continue;
+            }
+            items.Add(prior.TryGetValue(i.Id, out var kept)
                 ? kept with { Title = i.Title, Source = i.Source }
-                : new MeetingItemView(i.Id, i.Title, i.Source, "pending", []))
-            .ToList();
+                : new MeetingItemView(i.Id, i.Title, i.Source, "pending", []));
+        }
         var view = state.View with
         {
             Title = data.Title,

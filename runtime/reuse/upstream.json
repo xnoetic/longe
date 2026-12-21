@@ -38,12 +38,14 @@
         "Longe.ExternalAgentProviders.Fakes"
       ],
       "tests": {
-        "Longe.Subprocess.Local.Tests": 58,
+        "Longe.Subprocess.Local.Tests": 56,
         "Longe.Http.Tests": 28,
         "Longe.ExternalAgents.Tests": 4,
-        "Longe.ExternalAgentProviders.Tests": 65
+        "Longe.ExternalAgentProviders.Tests": 70
       },
       "skips": [
+        "Longe.Subprocess.Local.Tests.EnvelopeTests.Request_above_the_hard_limit_reports_the_rlimit_stage",
+        "Longe.Subprocess.Local.Tests.LocalSubprocessTests.Windows_control_pipe_round_trips_token_then_payload_without_touching_stdio",
         "LongeExternalAgentProvidersTests.RealClaudeRuntimeTests.Real_cli_routes_tool_permission_to_bridge_and_honours_denial",
         "LongeExternalAgentProvidersTests.RealClaudeRuntimeTests.Real_model_reuses_turns_and_resumes_its_native_session",
         "LongeExternalAgentProvidersTests.RealCodexRuntimeTests.Real_model_reuses_turns_and_resumes_its_native_thread"
@@ -76,7 +78,7 @@
         "longe-plugin-meeting"
       ],
       "tests": {
-        "Longe.Meeting.Tests": 13
+        "Longe.Meeting.Tests": 14
       }
     },
     "novel": {
@@ -154,10 +156,14 @@
       "upstream": "95032b3ec930331e608032e31f62e2d7728dd56e8a772b5140bd40219bf60398"
     },
     "THIRD_PARTY_NOTICES.md": {
-      "upstream": "7b8235bb4d287d45046a259425009a3c55ff913dea8328975b3b2d0df6c75bb9"
+      "upstream": "7b8235bb4d287d45046a259425009a3c55ff913dea8328975b3b2d0df6c75bb9",
+      "reason": "#126：单列 lunar-csharp（1.6.8，MIT，Copyright (c) 2022 6tail）许可条目",
+      "local": "8de42c681a6bba74ae48eeb3e465148c7b50b238ad32098233cb43c6fb0b2ea2"
     },
     "extensions/longe-plugin-agent-acp/AcpClientRuntime.cs": {
-      "upstream": "1e8c860832226f3374893bef184f2ab9a3e23a5bba7c73199b9bb34066ffb6a7"
+      "upstream": "1e8c860832226f3374893bef184f2ab9a3e23a5bba7c73199b9bb34066ffb6a7",
+      "reason": "#125：session/request_permission 按对方 options[].kind（allow_once/reject_once）选 optionId、缺失时回 cancelled；同时复用 NativeMcpConfiguration 对更新、审批详情与错误统一脱敏",
+      "local": "2434e297692570bf745d7b9eaf088039a644a74c1cea03bc4610aa7de4d766eb"
     },
     "extensions/longe-plugin-agent-acp/AcpHostCallbacks.cs": {
       "upstream": "6511b002e321c84cab296a362058a084aee758f501466f82476310da37f064b9"
@@ -169,7 +175,9 @@
       "upstream": "bfe6abff06e2361ddac5849e81b8d32fbdd37aa05c1e4922fecb216fcacef26e"
     },
     "extensions/longe-plugin-agent-acp/NdjsonPeer.cs": {
-      "upstream": "c3dc67573ab664f536944a4082f386e67ddef3d33017080af244f18c767c9f27"
+      "upstream": "c3dc67573ab664f536944a4082f386e67ddef3d33017080af244f18c767c9f27",
+      "reason": "#125：支持可选 redactText 回调，对对端返回的 RPC 错误、畸形帧和异常消息先脱敏再向外传播",
+      "local": "c976cde4da069e5b354a7b263ad2a747e34683bcffd81a2614128c11eaaeb50e"
     },
     "extensions/longe-plugin-agent-acp/README.md": {
       "upstream": "f677e662b80ee410322e142439fa5a70de08a5b4a48383133144564ed5ee9566"
@@ -178,7 +186,9 @@
       "upstream": "1c2ceb7ca1afdd4c68e9c7e97dc1916acb61649cadb501cc0778931c83c9fe5e"
     },
     "extensions/longe-plugin-agent-acp/longe-plugin-agent-acp.csproj": {
-      "upstream": "8793877290927225d46630407d5feabef08a0c4f35b5e745520a02dbe5a9fee8"
+      "upstream": "8793877290927225d46630407d5feabef08a0c4f35b5e745520a02dbe5a9fee8",
+      "reason": "#125：链接 NativeMcpConfiguration.cs（补 Longe.LocalStorage 引用）复用统一脱敏器，去掉未迁入的 Longe.PluginExtensions.Tests 友元",
+      "local": "d0177bc191ee62c75487f8d21bc118da4463569d91147564ac2be1a2de030233"
     },
     "extensions/longe-plugin-agent-acp/longe-plugin.json": {
       "upstream": "7931964078d958abef185615f57da4088f08bbb05d1fe198e55871e44c5fbd16"
@@ -190,7 +200,9 @@
       "upstream": "1a8c3e25850962cc0013138a252ca41039dc1d2a1b25b841bb99590153a61563"
     },
     "extensions/longe-plugin-agent-claude/ClaudeRuntime.cs": {
-      "upstream": "55f897c8cefce816a67d5b43eb26901cbd5f7e6485241db7e2d7b1a838d70d3b"
+      "upstream": "55f897c8cefce816a67d5b43eb26901cbd5f7e6485241db7e2d7b1a838d70d3b",
+      "reason": "#125：ClaudeSessionHandle 持会话取消源，DisposeAsync 先取消再终止进程并限时等待读循环，审批请求与回写不再传 CancellationToken.None",
+      "local": "8f9f8ea60c6bfba69c043aa4f64cf8752496825b5acbf5d4cfcfc4afccd3e8e8"
     },
     "extensions/longe-plugin-agent-claude/README.md": {
       "upstream": "4ea51ef0eb1e9d49fc0c969f1207c06f75994f04cad648bbb9a1b07a90fd8d23"
@@ -235,7 +247,9 @@
       "upstream": "251b8d7926cb4c29b820ea7c280098e35108d24dd73dbebfc690fb58e3b6d480"
     },
     "extensions/longe-plugin-bazi-analysis/BaziAnalysisService.cs": {
-      "upstream": "b57891323fdd1020b4a9b657507c2bbbf704371032ce6b74249e3adebb3afedb"
+      "upstream": "b57891323fdd1020b4a9b657507c2bbbf704371032ce6b74249e3adebb3afedb",
+      "reason": "#126：不再依赖公开命盘携带 CanonicalInputHash 判断有效性，公开分析结果同样不带无盐摘要及派生 CacheKey",
+      "local": "d7ac39813e6329839dd0b983c55fb4d453d6faab0445617371eb4bf6ca4c9c15"
     },
     "extensions/longe-plugin-bazi-analysis/ExplanationService.cs": {
       "upstream": "e1a6f45372a05b8f80457524a5b409dd1a9e1477df5c319f84544164f4d652f7"
@@ -257,7 +271,9 @@
       "upstream": "433f4b85b0dd7a71cba5bb46175cc3902fe1007008c9229a5e246eb355fd1a71"
     },
     "extensions/longe-plugin-bazi-chart/BaziChartService.cs": {
-      "upstream": "999ebb5c259fe931875f2eefb759f47d79449195a748e553241cffe700226a81"
+      "upstream": "999ebb5c259fe931875f2eefb759f47d79449195a748e553241cffe700226a81",
+      "reason": "#126：公开八字命盘离开私密边界时清空无盐 CanonicalInputHash 及派生 CacheKey",
+      "local": "e15488227adc938bf559b0e968ec85740e462640d6a4db47e9620aaa416fa7de"
     },
     "extensions/longe-plugin-bazi-chart/icon.svg": {
       "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
@@ -315,7 +331,9 @@
       "local": "5cee199708c201da78a5520a78802a4745618389bb5ab1921fa0923b865dd010"
     },
     "extensions/longe-plugin-meeting/MeetingProjectionFold.cs": {
-      "upstream": "aff7cefc2836038c7ca0a17a88d34028832c94d5a6a9a88f4296f47dce1e0acf"
+      "upstream": "aff7cefc2836038c7ca0a17a88d34028832c94d5a6a9a88f4296f47dce1e0acf",
+      "reason": "#126：议程载荷出现重复议题编号时保留首次出现，避免 ToDictionary 抛异常导致投影停止更新",
+      "local": "30471c8c9f9cc55bedabc7cf180c1ccbb83d0218c579d2232eb52e2ad89e2fca"
     },
     "extensions/longe-plugin-meeting/MeetingStatePlugin.cs": {
       "upstream": "e96c679390f76619e23f8e65b805beec7fc279e944148ea3fa4be2b06663ed57"
@@ -466,7 +484,9 @@
       "upstream": "5d4412a6117c5e69c82b9a2690f714085f5a72fcf8940e449f9564c38eda76af"
     },
     "extensions/longe-plugin-ziwei-chart/ZiweiChartService.cs": {
-      "upstream": "9fc3dcc9f6181fbef0145faab3d1b3de3d15679397b69f42fbbf273be2839134"
+      "upstream": "9fc3dcc9f6181fbef0145faab3d1b3de3d15679397b69f42fbbf273be2839134",
+      "reason": "#126：公开紫微盘离开私密边界时清空无盐 CanonicalInputHash 及派生 CacheKey，并注明 Rules.Sources 为传统规则文档参考而非移植代码",
+      "local": "d6895acd7cfeb668afa0398b404486f7ed44be42cacd492aaa87ac2f1753ae60"
     },
     "extensions/longe-plugin-ziwei-chart/icon.svg": {
       "upstream": "41dcc572a16db76b418e8c521efd70cc1fede114f4d50e67254985f9b3336452"
@@ -845,7 +865,9 @@
       "upstream": "47a74a16231f5eae5edd4f3e721a4d9af15802c743ede19d81b0d25d81bd9bd0"
     },
     "src/Longe.Core.Contracts/AssemblyInfo.cs": {
-      "upstream": "d470d0d7ca126ef1b197c105d1206e9cd16e6ab11b34ffd7dc9bc790a1e18a2f"
+      "upstream": "d470d0d7ca126ef1b197c105d1206e9cd16e6ab11b34ffd7dc9bc790a1e18a2f",
+      "reason": "#125：只保留本仓复用区实际使用的 Longe.Core.Session 友元声明，删去 21 条指向未迁入程序集的声明",
+      "local": "e40d06ad4b5d403ae32489125e324b0e2fa70d1cbb22100c079ff4126edb0edf"
     },
     "src/Longe.Core.Contracts/AssistantChunkEvents.cs": {
       "upstream": "0722d8e8eeb74fcf519e8e09379e2e4e44c295f69eec0a9a012ac66396afa4fd"
@@ -1123,7 +1145,9 @@
       "upstream": "efb9bb5925c2a3d77b48bfb2e366dc754e1ceaa8999d8b0cf3baba60fe51cf07"
     },
     "src/Longe.Core.Session/Longe.Core.Session.csproj": {
-      "upstream": "00b682549f376b38de3f8570b22ac19dd260455c1fe7a1254f4ecb55a035d7af"
+      "upstream": "00b682549f376b38de3f8570b22ac19dd260455c1fe7a1254f4ecb55a035d7af",
+      "reason": "#125：删去指向未迁入 Longe.Core.Session.Tests 的友元声明与三条旧市场展示元数据",
+      "local": "d8727ffd7661a66336533e816c7ffc2326aaf1d94cd79b34ba67b398e2d2f9d4"
     },
     "src/Longe.Core.Session/SessionConfig.cs": {
       "upstream": "290cda3613c17441fc321484e7d9a0b3e4a70f64e3096793f93af03a6096b0cf"
@@ -1312,7 +1336,9 @@
       "upstream": "cb8908fb6a76b90865189c064568d2355b3f5e58d4e8a00f8baec6a6120a026b"
     },
     "src/Longe.Metaphysics.Contracts/Results.cs": {
-      "upstream": "d6f30f74ec1b742f617c8ff6fc4a351e0ec06a157400a314e35464df1673e334"
+      "upstream": "d6f30f74ec1b742f617c8ff6fc4a351e0ec06a157400a314e35464df1673e334",
+      "reason": "#126：注释写明公开命盘与分析离开私密边界时置空 CanonicalInputHash 与 CacheKey，只有历法私密结果保留",
+      "local": "46c453be4ecdc56f01aa45b6c6740fbdf19e4c26d4b2379b41df405b92e2cc82"
     },
     "src/Longe.Metaphysics.Contracts/Services.cs": {
       "upstream": "3e6a8c35341d84725ec999e0289dabe1b04f68bab6e3443b46365ccffbc569b6"
@@ -1530,9 +1556,6 @@
     },
     "src/Longe.Session.Projection/ProjectionTypes.cs": {
       "upstream": "148fbf031623c143db68e0d4db60cadb7561b2dd0de402f689d56a2890dfa624"
-    },
-    "src/Longe.Session.Projection/Properties/AssemblyInfo.cs": {
-      "upstream": "5f845e9e957568068c08ae138e77a21dc9513e88c93767b88bc8cba4122e919d"
     },
     "src/Longe.Shell/IShellExecutor.cs": {
       "upstream": "a29431f7469e742a6a8baab2f374ac7c84657acdab8a2c2a392a812904a82c2b"
@@ -1758,7 +1781,9 @@
       "local": "f6e97dbf23073b28291352fb78242b9767ae576286b840fab1800b83f459cbfe"
     },
     "tests/Longe.ExternalAgentProviders.Fakes/FakeAcpAgent.cs": {
-      "upstream": "d550db4281206482a4c70369b676657f0758cbfcb273ddd6c8af9ead911242e8"
+      "upstream": "d550db4281206482a4c70369b676657f0758cbfcb273ddd6c8af9ead911242e8",
+      "reason": "#125：假 ACP 审批选项改为自定义编号 proceed_once/decline_once，并新增无匹配选项与 MCP 请求头回显两个测试场景",
+      "local": "7687148bab8918d7701183fc48fc47b6b61bacd3869d375ea08780788726ae32"
     },
     "tests/Longe.ExternalAgentProviders.Fakes/FakeClaudeCli.cs": {
       "upstream": "17198740b976de9255913a48f09bbb9dcefbe48205583722e84df2b4c2cd1cbb"
@@ -1779,7 +1804,9 @@
       "upstream": "379fa4cf8756d2ef80caee1dd75bd418843ad0db0eb21d5193768fe5c1a95426"
     },
     "tests/Longe.ExternalAgentProviders.Tests/AcpClientRuntimeTests.cs": {
-      "upstream": "510949425da36cd0598ce87eb0a7b8c154b7ffb45881a0b683ddff54d9a54637"
+      "upstream": "510949425da36cd0598ce87eb0a7b8c154b7ffb45881a0b683ddff54d9a54637",
+      "reason": "#125：新增按 kind 选择 optionId、无匹配回 cancelled 与 MCP 请求头回显脱敏回归用例",
+      "local": "1c45dbbdf60626e30e376faa513cf0ff49677abaab91d7c56022596bd8ac5b39"
     },
     "tests/Longe.ExternalAgentProviders.Tests/ClaudeApprovalArgvTests.cs": {
       "upstream": "5ee2331f9d22dd86d9da7bbb7bdd5941ae30dcf4cb5eb055c4a90a10c9e8c642"
@@ -1788,7 +1815,9 @@
       "upstream": "0aad4b6d93ecb619022694f834e633c455372a5862078db83ecbe3d42df89c8c"
     },
     "tests/Longe.ExternalAgentProviders.Tests/ClaudeRuntimeTests.cs": {
-      "upstream": "1996200032a3be7fe5a2eb1133840c5b9adc99eb74c4eca75c714fa2331aa9a1"
+      "upstream": "1996200032a3be7fe5a2eb1133840c5b9adc99eb74c4eca75c714fa2331aa9a1",
+      "reason": "#125：新增审批挂起时 CloseSession 立即取消并返回、不死锁的回归用例",
+      "local": "dbd501b1d96d61e9cbf1437142855aa62992be1c4b64219481e2e8a92c4fa5b9"
     },
     "tests/Longe.ExternalAgentProviders.Tests/CodexRuntimeTests.cs": {
       "upstream": "f9b626b56d2a5707c60683acd714773ab64ce282f99ec64256f467f20e8ebefa"
@@ -1836,7 +1865,9 @@
       "local": "ee09e893c99e6b85ba87ba3a3cbfc7aa70985c4b54bf5f1241b43ce7a19c4bb9"
     },
     "tests/Longe.Meeting.Tests/MeetingProjectionFoldTests.cs": {
-      "upstream": "3e2448c7849fa478f7b5117c2a9bc142b36aa9ce4c218bad04c241b60ec82a71"
+      "upstream": "3e2448c7849fa478f7b5117c2a9bc142b36aa9ce4c218bad04c241b60ec82a71",
+      "reason": "#126：新增重复议题编号与后续议程修订折叠不抛异常的回归用例",
+      "local": "3142ef819a490840dbf9816aae8751ba36dbe8c9be0ecaa4359a0530a047b9ad"
     },
     "tests/Longe.Metaphysics.Calendar.Tests/CalendarVectors.cs": {
       "upstream": "425956b2651da47a520526c4eea8e96ff98bda2e4758ae1f46f708bedf4ea7cf"
@@ -1851,7 +1882,9 @@
       "upstream": "f634237adee2ea42096685a338ebfaf2cd0fcfcd75e5df8191ae5d40afb912f4"
     },
     "tests/Longe.Metaphysics.Tests/DeterministicVectors.cs": {
-      "upstream": "4a7260e65abae254604d9cc106b9f68e2536c13e53636c3ab43ebd4777211199"
+      "upstream": "4a7260e65abae254604d9cc106b9f68e2536c13e53636c3ab43ebd4777211199",
+      "reason": "#126：新增断言核对公开八字/紫微/分析结果与模型解释请求均不含私密历法的 CanonicalInputHash 与 CacheKey",
+      "local": "09ed9527ece1609c3072cf03d84ed915222251146aef3ae4d36a66186f0823dd"
     },
     "tests/Longe.Metaphysics.Tests/Longe.Metaphysics.Tests.csproj": {
       "upstream": "aafa956ea4ff28962ef29b1694d5b0e8bad800fbd3169bb4fcabac84bfae5f95",
@@ -1860,8 +1893,8 @@
     },
     "tests/Longe.Metaphysics.Tests/MetaphysicsInfrastructureTests.cs": {
       "upstream": "fc8a3d4431f05189b303bc4605be50ea6f5026315e3184e03ce7327efc2c3bda",
-      "reason": "删去走旧 Agent 工具注册表的那一条测试及其调用辅助；档案作用域、容量与到期、会话结束清理三条保留原样",
-      "local": "417c57d2b9d3e433f4fefe1518151ff5efb337c577c8d95eef819f859d286917"
+      "reason": "#126：DateTimeOffset.Parse 显式传入 CultureInfo.InvariantCulture",
+      "local": "9973583498665415f5550adc53e11d9338aac775dfe65022d42b4e035d116cfc"
     },
     "tests/Longe.Novel.Context.Tests/LlmBiographyExtractorTests.cs": {
       "upstream": "da7b9497d0e03772687766c16020b867cee619dd543a8888aad7ed0d7c0364c4"
@@ -2129,15 +2162,17 @@
       "upstream": "34d433c7ff7e8b93b4ead343688ccdcec009a42bacfd2b08d50c36685431d591"
     },
     "tests/Longe.Subprocess.Local.Tests/EnvelopeTests.cs": {
-      "upstream": "ef1d691a9991355159563474284e550837098a13917d9a9cf1744f105cca7347"
+      "upstream": "ef1d691a9991355159563474284e550837098a13917d9a9cf1744f105cca7347",
+      "reason": "#125：仅 Linux 有效的 rlimit 超限用例改用 LinuxOnlyFact 显式登记跳过，不再静默 return 冒充通过",
+      "local": "78b1a979047237bda37c53f5136a2ffa2742354a1dea3dd12cbac21706d642a0"
     },
     "tests/Longe.Subprocess.Local.Tests/EnvironmentTrustTierTests.cs": {
       "upstream": "8ca549f285d368c73b5df150a2aad6e4264e035873ddfb01178e4801c296e631"
     },
     "tests/Longe.Subprocess.Local.Tests/LocalSubprocessTests.cs": {
       "upstream": "6a6f43f5846e4541c7008c9a4e1e5aa1433ef451e2c0cf6ce35754803ea0335b",
-      "reason": "握手读取消用例的断言从确切的 OperationCanceledException 放宽为它及其子类：取消在 Spawn 里被发现的位置不同，机器负载高时抛出的是子类 TaskCanceledException，两种都是调用方取消；旧断言在高负载下单独运行 20 次失败 1 次",
-      "local": "8389a9531b469f2e4c8016af3bbc291e40dcd79c97f4d04c13b3827cc2b5ead2"
+      "reason": "#125：握手读取消断言放宽为 OperationCanceledException 及其子类；两条 python3 握手用例改为按 PATH 查找并用 UnixPython3Fact 显式跳过；Windows 管道用例改用 WindowsOnlyFact 显式跳过",
+      "local": "bda43384fe553867d5ba4de01366cb712ede305830019c4eb2ad85547f7dd415"
     },
     "tests/Longe.Subprocess.Local.Tests/Longe.Subprocess.Local.Tests.csproj": {
       "upstream": "ab93c969ec7730aab5710e583a167d293edb6b5973ac5c612f0f5c5f24792276"
