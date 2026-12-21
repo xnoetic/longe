@@ -33,7 +33,8 @@ public sealed record RuleDescriptor(
 /// <summary>证据只引用规则与结果字段，不包含私密出生输入。</summary>
 public sealed record RuleEvidence(string Id, string RuleId, ImmutableArray<string> Fields, string Summary);
 
-/// <summary>所有结果携带同一 envelope；输入无效时 Hash/CacheKey 为 null，不生成伪身份。</summary>
+/// <summary>所有结果携带同一 envelope；输入无效时 Hash/CacheKey 为 null，不生成伪身份。
+/// 公开的八字、紫微命盘与八字分析离开私密边界时一律置空这两项，只有历法的私密结果保留（#126）。</summary>
 public sealed record ResultMetadata(
     CalculationStatus Status,
     RuleDescriptor Rules,
