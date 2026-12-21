@@ -32,6 +32,10 @@ if (args.Any(a => a is "--smoke" or "smoke"))
 
 var builder = WebApplication.CreateBuilder(args);
 
+var modelEndpointUrl = builder.Configuration["LongeWorker:ModelEndpointUrl"];
+if (!string.IsNullOrWhiteSpace(modelEndpointUrl) && Uri.TryCreate(modelEndpointUrl, UriKind.Absolute, out var modelUri))
+    builder.Services.AddSingleton<Longe.Agent.Core.ICoreModelClient>(new Longe.Worker.Sessions.HttpCoreModelClient(modelUri));
+
 builder.Services.AddLongeWorker(options =>
 {
     var dbPath = builder.Configuration["LongeWorker:SqliteDbPath"];
@@ -44,6 +48,17 @@ builder.Services.AddLongeWorker(options =>
 
     if (bool.TryParse(builder.Configuration["LongeWorker:IsProduction"], out var isProd))
         options.KeyEncryption.IsProduction = isProd;
+
+    var signingKeyB64 = builder.Configuration["LongeWorker:SigningKeyBase64"];
+    if (!string.IsNullOrWhiteSpace(signingKeyB64))
+        options.Auth.SigningKeyBytes = Convert.FromBase64String(signingKeyB64.Trim());
+
+    if (int.TryParse(builder.Configuration["LongeWorker:EmbedSessionLifetimeSeconds"], out var embedSecs) && embedSecs > 0)
+        options.Auth.EmbedSessionLifetime = TimeSpan.FromSeconds(embedSecs);
+
+    var tokenExchangeUrl = builder.Configuration["LongeWorker:TokenExchangeEndpointUrl"];
+    if (!string.IsNullOrWhiteSpace(tokenExchangeUrl) && Uri.TryCreate(tokenExchangeUrl, UriKind.Absolute, out var teUri))
+        options.TokenExchange.ExchangeEndpoint = teUri;
 });
 
 var app = builder.Build();

@@ -341,6 +341,118 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     updated_at_utc TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, tool_name)
                 );
+
+                CREATE TABLE IF NOT EXISTS tenant_routine_policies (
+                    tenant_id TEXT PRIMARY KEY,
+                    max_active_per_account INTEGER NOT NULL DEFAULT 10,
+                    min_interval_seconds INTEGER NOT NULL DEFAULT 300,
+                    max_consecutive_failures INTEGER NOT NULL DEFAULT 3,
+                    max_concurrent_runs INTEGER NOT NULL DEFAULT 4,
+                    timezone TEXT NOT NULL DEFAULT 'UTC',
+                    updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS routines (
+                    routine_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    client_app_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    target_session_id TEXT NULL,
+                    name TEXT NOT NULL,
+                    prompt_text TEXT NOT NULL,
+                    precheck_tool_name TEXT NULL,
+                    cron_or_interval_seconds INTEGER NOT NULL,
+                    timezone TEXT NOT NULL DEFAULT 'UTC',
+                    freshness_window_seconds INTEGER NOT NULL DEFAULT 3600,
+                    jitter_seconds INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'draft',
+                    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                    next_slot_utc TEXT NULL,
+                    last_slot_utc TEXT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_routines_account
+                    ON routines (tenant_id, account_id, status);
+
+                CREATE INDEX IF NOT EXISTS ix_routines_due
+                    ON routines (status, next_slot_utc);
+
+                CREATE TABLE IF NOT EXISTS routine_runs (
+                    run_id TEXT PRIMARY KEY,
+                    routine_id TEXT NOT NULL REFERENCES routines(routine_id) ON DELETE CASCADE,
+                    slot_time_utc TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    model_calls INTEGER NOT NULL DEFAULT 0,
+                    enterprise_reads INTEGER NOT NULL DEFAULT 0,
+                    detail TEXT NOT NULL DEFAULT '',
+                    created_at_utc TEXT NOT NULL,
+                    UNIQUE (routine_id, slot_time_utc)
+                );
+
+                CREATE TABLE IF NOT EXISTS personal_mcp_servers (
+                    server_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    transport TEXT NOT NULL,
+                    endpoint_url TEXT NOT NULL,
+                    secret_slot TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_personal_mcp_servers_account
+                    ON personal_mcp_servers (tenant_id, account_id);
+
+                CREATE TABLE IF NOT EXISTS personal_mcp_exceptions (
+                    exception_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    domain TEXT NOT NULL,
+                    port INTEGER NOT NULL,
+                    allowed_cidr TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    UNIQUE (tenant_id, domain, port, allowed_cidr)
+                );
+
+                CREATE TABLE IF NOT EXISTS tenant_byok_policies (
+                    tenant_id TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    max_requests_per_minute_per_account INTEGER NOT NULL DEFAULT 20,
+                    updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS personal_byok_models (
+                    key_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    provider_template TEXT NOT NULL,
+                    model_name TEXT NOT NULL,
+                    secret_slot TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_personal_byok_models_account
+                    ON personal_byok_models (tenant_id, account_id);
+
+                CREATE TABLE IF NOT EXISTS tenant_embed_origins (
+                    tenant_id TEXT NOT NULL,
+                    origin TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, origin)
+                );
+
+                CREATE TABLE IF NOT EXISTS embed_used_tickets (
+                    jti TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    expires_at_utc TEXT NOT NULL,
+                    consumed_at_utc TEXT NOT NULL
+                );
                 """;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             initialized = true;

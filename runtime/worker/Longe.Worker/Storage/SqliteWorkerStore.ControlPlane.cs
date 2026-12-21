@@ -88,6 +88,36 @@ public sealed partial class SqliteWorkerStore
                 deletedSecrets = await delSecrets.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
+            int deletedRoutines;
+            await using (var delRoutines = conn.CreateCommand())
+            {
+                delRoutines.Transaction = tx;
+                delRoutines.CommandText = "DELETE FROM routines WHERE tenant_id = $tid AND account_id = $aid";
+                delRoutines.Parameters.AddWithValue("$tid", tenantId);
+                delRoutines.Parameters.AddWithValue("$aid", accountId);
+                deletedRoutines = await delRoutines.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            int deletedPersonalMcp;
+            await using (var delMcp = conn.CreateCommand())
+            {
+                delMcp.Transaction = tx;
+                delMcp.CommandText = "DELETE FROM personal_mcp_servers WHERE tenant_id = $tid AND account_id = $aid";
+                delMcp.Parameters.AddWithValue("$tid", tenantId);
+                delMcp.Parameters.AddWithValue("$aid", accountId);
+                deletedPersonalMcp = await delMcp.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            int deletedByok;
+            await using (var delByok = conn.CreateCommand())
+            {
+                delByok.Transaction = tx;
+                delByok.CommandText = "DELETE FROM personal_byok_models WHERE tenant_id = $tid AND account_id = $aid";
+                delByok.Parameters.AddWithValue("$tid", tenantId);
+                delByok.Parameters.AddWithValue("$aid", accountId);
+                deletedByok = await delByok.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
             await using (var markRetained = conn.CreateCommand())
             {
                 markRetained.Transaction = tx;
@@ -103,7 +133,13 @@ public sealed partial class SqliteWorkerStore
             }
 
             await tx.CommitAsync(ct).ConfigureAwait(false);
-            return new AccountPurgeSummary(deletedSessions, deletedMemories, deletedSecrets);
+            return new AccountPurgeSummary(
+                deletedSessions,
+                deletedMemories,
+                deletedSecrets,
+                deletedRoutines,
+                deletedPersonalMcp,
+                deletedByok);
         }
         finally
         {

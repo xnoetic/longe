@@ -4,6 +4,7 @@ using System.Text.Json;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
+using Longe.Worker.Byok;
 using Longe.Worker.ControlPlane;
 using Longe.Worker.Mcp;
 using Longe.Worker.Memory;
@@ -62,6 +63,12 @@ public sealed record SubmitDecisionRequest(
     string PayloadSha256,
     string? ExpectedVersion = null,
     string? Reason = null);
+
+public sealed record SubmitInterviewAnswerRequest(
+    IReadOnlyList<string> SelectedOptions,
+    string? FreeText = null,
+    bool ContinueTurn = true,
+    string? ModelAlias = null);
 
 public sealed record SessionSummaryView(
     string SessionId,
@@ -149,9 +156,13 @@ public sealed class WorkerSessionService(
     EnterpriseMcpGateway mcpGateway,
     WorkerConfirmationCardService confirmationCards,
     WorkerActiveCallRegistry activeCalls,
+    WorkerByokService byokService,
+    PersonalMcpGateway personalMcpGateway,
     TimeProvider? timeProvider = null)
 {
     public const string SaveMemoryToolName = "save_memory";
+    public const string AskUserToolName = "ask_user";
+    public const string PersonalMcpToolPrefix = "personal_mcp:";
 
     private static readonly ToolDescriptor SaveMemoryToolDescriptor = new(
         Name: SaveMemoryToolName,
@@ -161,6 +172,15 @@ public sealed class WorkerSessionService(
         WriteContract: null,
         IsExternalPersonalMcp: false,
         ParametersSchemaJson: """{"type":"object","required":["sourceSeq","content"],"properties":{"sourceSeq":{"type":"integer"},"content":{"type":"string"}}}""");
+
+    private static readonly ToolDescriptor AskUserToolDescriptor = new(
+        Name: AskUserToolName,
+        Description: "向用户发起结构化选择题访谈（ask_user），暂停当前回合等待用户选择后再继续。",
+        IsWriteOrSideEffect: false,
+        DefaultSensitivity: SensitivityLevel.Public,
+        WriteContract: null,
+        IsExternalPersonalMcp: false,
+        ParametersSchemaJson: """{"type":"object","required":["question","options"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"multiSelect":{"type":"boolean"}}}""");
 
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly WorkerEventBus eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
@@ -174,6 +194,8 @@ public sealed class WorkerSessionService(
     private readonly EnterpriseMcpGateway mcpGateway = mcpGateway ?? throw new ArgumentNullException(nameof(mcpGateway));
     private readonly WorkerConfirmationCardService confirmationCards = confirmationCards ?? throw new ArgumentNullException(nameof(confirmationCards));
     private readonly WorkerActiveCallRegistry activeCalls = activeCalls ?? throw new ArgumentNullException(nameof(activeCalls));
+    private readonly WorkerByokService byokService = byokService ?? throw new ArgumentNullException(nameof(byokService));
+    private readonly PersonalMcpGateway personalMcpGateway = personalMcpGateway ?? throw new ArgumentNullException(nameof(personalMcpGateway));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
     // Per-session locks ensure concurrent accounts/sessions NEVER block each other (S-1, A-1).
@@ -552,6 +574,77 @@ public sealed class WorkerSessionService(
         confirmationCards.SubmitDecisionAsync(principal, sessionId, decisionId, request, ct);
 
     /// <summary>
+    /// F-5, S-14, A-18: Records structured `ask_user` choice interview answer and optionally continues the turn.
+    /// Blocked on cross-client read-only sessions (R-1 §4).
+    /// </summary>
+    public async Task<ServiceOutcome<object>> SubmitInterviewAnswerAsync(
+        AuthenticatedDataPrincipal principal,
+        string sessionId,
+        string interviewId,
+        SubmitInterviewAnswerRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var gate = await AuthorizeSessionAsync(principal, sessionId, WorkerDataOp.SessionWrite, ct).ConfigureAwait(false);
+        if (!gate.Succeeded)
+            return ServiceOutcome<object>.Fail(gate.StatusCode, gate.ErrorCode!, gate.ErrorMessage!);
+
+        var selected = (request.SelectedOptions ?? []).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToArray();
+        var freeText = (request.FreeText ?? string.Empty).Trim();
+        if (selected.Length == 0 && freeText.Length == 0)
+            return ServiceOutcome<object>.Fail(StatusCodes.Status400BadRequest, "EMPTY_INTERVIEW_ANSWER", "请至少选择一项或填写补充内容。");
+
+        var summaryText = selected.Length > 0
+            ? (freeText.Length > 0 ? $"{string.Join("、", selected)}（补充：{freeText}）" : string.Join("、", selected))
+            : freeText;
+
+        var answerJson = JsonSerializer.Serialize(new
+        {
+            interviewId,
+            selectedOptions = selected,
+            freeText,
+            summaryText
+        }, CoreDigest.Json);
+
+        await store.AppendEntryAsync(
+            sessionId: sessionId,
+            expectedRevision: null,
+            role: "system",
+            kind: "interview_answered",
+            content: summaryText,
+            payloadJson: answerJson,
+            ct: ct).ConfigureAwait(false);
+
+        eventBus.Publish(sessionId, "interview.answered", answerJson);
+
+        SubmitTurnResponse? continuedTurn = null;
+        if (request.ContinueTurn)
+        {
+            var turnOutcome = await SubmitTurnAsync(
+                principal,
+                sessionId,
+                new SubmitTurnRequest(
+                    RequestId: $"iv_{interviewId}_{Guid.NewGuid():N}"[..28],
+                    UserText: $"[访谈回答:{interviewId}] {summaryText}",
+                    ModelAlias: request.ModelAlias),
+                ct).ConfigureAwait(false);
+
+            if (!turnOutcome.Succeeded)
+                return ServiceOutcome<object>.Fail(turnOutcome.StatusCode, turnOutcome.ErrorCode!, turnOutcome.ErrorMessage!);
+            continuedTurn = turnOutcome.Value;
+        }
+
+        return ServiceOutcome<object>.Ok(new
+        {
+            interviewId,
+            selectedOptions = selected,
+            freeText,
+            summaryText,
+            continuedTurn
+        });
+    }
+
+    /// <summary>
     /// Accepts and launches a decoupled background turn (S-1..S-11, R-1..R-9, A-1..A-13a).
     /// </summary>
     public async Task<ServiceOutcome<SubmitTurnResponse>> SubmitTurnAsync(
@@ -571,9 +664,24 @@ public sealed class WorkerSessionService(
 
         var requestId = string.IsNullOrWhiteSpace(request.RequestId) ? $"req_{Guid.NewGuid():N}" : request.RequestId.Trim();
         var modelAliasId = string.IsNullOrWhiteSpace(request.ModelAlias) ? WorkerModelRegistry.DefaultInternalAlias : request.ModelAlias.Trim();
-        var resolvedModel = await modelPool.ResolveAliasForTenantAsync(principal.Principal.TenantId, modelAliasId, ct).ConfigureAwait(false);
-        if (resolvedModel is null)
-            return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, "UNKNOWN_MODEL_ALIAS", $"未知逻辑模型别名：{modelAliasId}。");
+        var isByokAlias = WorkerByokService.IsByokAlias(modelAliasId);
+        ResolvedModelAlias? resolvedModel;
+        if (isByokAlias)
+        {
+            var byokPolicy = await byokService.GetPolicyAsync(principal.Principal.TenantId, ct).ConfigureAwait(false);
+            if (!byokPolicy.Enabled)
+                return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status403Forbidden, "BYOK_DISABLED", "管理员未开启员工个人 BYOK 开关（R-12）。");
+
+            resolvedModel = await byokService.ResolveByokAliasForAccountAsync(principal, modelAliasId, ct).ConfigureAwait(false);
+            if (resolvedModel is null)
+                return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status404NotFound, "BYOK_NOT_FOUND", $"个人 BYOK 模型 {modelAliasId} 不存在或无权使用。");
+        }
+        else
+        {
+            resolvedModel = await modelPool.ResolveAliasForTenantAsync(principal.Principal.TenantId, modelAliasId, ct).ConfigureAwait(false);
+            if (resolvedModel is null)
+                return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, "UNKNOWN_MODEL_ALIAS", $"未知逻辑模型别名：{modelAliasId}。");
+        }
 
         var fingerprint = CoreDigest.ObjectSha256(new
         {
@@ -637,7 +745,8 @@ public sealed class WorkerSessionService(
 
             // F-3 / R-4 / R-5 / A-7: Load effective Agent Profile & freeze its text revision for this turn!
             var profile = await profileService.GetEffectiveProfileAsync(session.TenantId, session.ProfileId, ct).ConfigureAwait(false);
-            if (profile.CurrentRevision > 0 &&
+            if (!isByokAlias &&
+                profile.CurrentRevision > 0 &&
                 profile.AllowedModelAliases.Count > 0 &&
                 !profile.AllowedModelAliases.Contains(resolvedModel.AliasId, StringComparer.Ordinal))
             {
@@ -682,12 +791,13 @@ public sealed class WorkerSessionService(
                 memorySelection.MaxInjectedLevel,
                 maxAttachmentLevel);
 
-            // R-7 §4 / A-10 / A-11: Verify at least one concrete enabled source of this alias satisfies startWatermark!
+            // R-7 §4 / A-10 / A-11 / A-17: Verify at least one concrete enabled source of this alias satisfies startWatermark!
             if (!WorkerModelPoolService.HasAnyEligibleSourceForWatermark(resolvedModel, startWatermark))
             {
+                var errCode = isByokAlias ? "EGRESS_WATERMARK_BLOCKED" : "TAINT_BLOCKED";
                 return ServiceOutcome<SubmitTurnResponse>.Fail(
                     StatusCodes.Status403Forbidden,
-                    "TAINT_BLOCKED",
+                    errCode,
                     $"当前会话敏感水位为 {startWatermark}，超出所选模型别名 {resolvedModel.AliasId} 允许上限 {resolvedModel.EffectiveMaxSensitivity}（R-7）。");
             }
 
@@ -984,32 +1094,62 @@ public sealed class WorkerSessionService(
                 RoutedModelCallResult routed;
                 try
                 {
-                    routed = await modelPool.CompleteWithRoutingAsync(
-                        new RoutedModelCallRequest(
-                            TenantId: session.TenantId,
-                            AccountId: session.AccountId,
-                            SessionId: sessionId,
-                            TaskId: taskId,
-                            ModelAliasId: resolvedModel.AliasId,
-                            TurnWatermark: watermark,
-                            AcceptedBoundary: inFlightTurn.AcceptedBoundary,
-                            SystemPrompt: frozenSystemPrompt,
-                            Messages: [..messages],
-                            Tools: offeredTools),
-                        (deltaText, _) =>
-                        {
-                            if (!string.IsNullOrEmpty(deltaText))
+                    if (WorkerByokService.IsByokAlias(resolvedModel.AliasId))
+                    {
+                        // F-5 / R-7 / R-12 / A-17: Re-check BYOK Public egress watermark & rate limit BEFORE EVERY step!
+                        routed = await byokService.CompleteWithByokAsync(
+                            principal: principal,
+                            modelAlias: resolvedModel.AliasId,
+                            sessionId: sessionId,
+                            taskId: taskId,
+                            turnWatermark: watermark,
+                            systemPrompt: frozenSystemPrompt,
+                            messages: [..messages],
+                            tools: offeredTools,
+                            onTextDelta: (deltaText, _) =>
                             {
-                                eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
+                                if (!string.IsNullOrEmpty(deltaText))
                                 {
-                                    taskId,
-                                    step,
-                                    delta = deltaText
-                                }, CoreDigest.Json));
-                            }
-                            return Task.CompletedTask;
-                        },
-                        turnCt).ConfigureAwait(false);
+                                    eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
+                                    {
+                                        taskId,
+                                        step,
+                                        delta = deltaText
+                                    }, CoreDigest.Json));
+                                }
+                                return Task.CompletedTask;
+                            },
+                            ct: turnCt).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        routed = await modelPool.CompleteWithRoutingAsync(
+                            new RoutedModelCallRequest(
+                                TenantId: session.TenantId,
+                                AccountId: session.AccountId,
+                                SessionId: sessionId,
+                                TaskId: taskId,
+                                ModelAliasId: resolvedModel.AliasId,
+                                TurnWatermark: watermark,
+                                AcceptedBoundary: inFlightTurn.AcceptedBoundary,
+                                SystemPrompt: frozenSystemPrompt,
+                                Messages: [..messages],
+                                Tools: offeredTools),
+                            (deltaText, _) =>
+                            {
+                                if (!string.IsNullOrEmpty(deltaText))
+                                {
+                                    eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
+                                    {
+                                        taskId,
+                                        step,
+                                        delta = deltaText
+                                    }, CoreDigest.Json));
+                                }
+                                return Task.CompletedTask;
+                            },
+                            turnCt).ConfigureAwait(false);
+                    }
                 }
                 catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
                 {
@@ -1101,6 +1241,81 @@ public sealed class WorkerSessionService(
                     {
                         var saveOutput = await HandleSaveMemoryToolCallAsync(principal, sessionId, call).ConfigureAwait(false);
                         stepOutputs.Add((call.CallId, saveOutput));
+                        continue;
+                    }
+
+                    // Built-in F-5 `ask_user` structured choice interview card (S-14, A-18).
+                    if (string.Equals(call.ToolName, AskUserToolName, StringComparison.Ordinal))
+                    {
+                        var (interviewId, question, options, multiSelect) = ParseAskUserArgs(call.ArgumentsJson);
+                        var interviewJson = JsonSerializer.Serialize(new
+                        {
+                            taskId,
+                            requestId,
+                            status = "waiting_for_interview",
+                            interviewId,
+                            question,
+                            options,
+                            multiSelect
+                        }, CoreDigest.Json);
+
+                        await store.AppendEntryAsync(
+                            sessionId: sessionId,
+                            expectedRevision: null,
+                            role: "system",
+                            kind: "interview_requested",
+                            content: question,
+                            payloadJson: interviewJson,
+                            taskId: taskId,
+                            ct: CancellationToken.None).ConfigureAwait(false);
+
+                        await store.UpsertRequestReceiptAsync(
+                            new WorkerRequestReceiptRecord(
+                                sessionId, requestId, fingerprint, taskId, acceptedSeq, "waiting_for_interview", interviewJson, clock.GetUtcNow()),
+                            CancellationToken.None).ConfigureAwait(false);
+
+                        eventBus.Publish(sessionId, "turn.interviewRequired", interviewJson);
+                        return;
+                    }
+
+                    // Phase 2 Personal MCP tool invocation (`personal_mcp:<serverId>:<toolName>`, R-7, R-12, A-17).
+                    if (call.ToolName.StartsWith(PersonalMcpToolPrefix, StringComparison.Ordinal))
+                    {
+                        var rest = call.ToolName[PersonalMcpToolPrefix.Length..];
+                        var sep = rest.IndexOf(':');
+                        if (sep <= 0 || sep == rest.Length - 1)
+                        {
+                            var badMsg = $"错误：个人 MCP 工具名格式非法：{call.ToolName}。";
+                            await RecordToolEntryAsync(sessionId, taskId, step, call, false, "INVALID_PERSONAL_MCP_TOOL", badMsg, watermark, []).ConfigureAwait(false);
+                            stepOutputs.Add((call.CallId, badMsg));
+                            continue;
+                        }
+
+                        var pmcpServerId = rest[..sep];
+                        var pmcpToolName = rest[(sep + 1)..];
+                        var pmcpOutcome = await personalMcpGateway.InvokeAsync(
+                            principal,
+                            pmcpServerId,
+                            new InvokePersonalMcpRequest(pmcpToolName, call.ArgumentsJson, sessionId),
+                            explicitWatermark: watermark,
+                            ct: turnCt).ConfigureAwait(false);
+
+                        if (!pmcpOutcome.Succeeded || pmcpOutcome.Value is null)
+                        {
+                            var failMsg = $"错误：{pmcpOutcome.ErrorMessage ?? "个人 MCP 调用被拦截"}（{pmcpOutcome.ErrorCode}）";
+                            await RecordToolEntryAsync(sessionId, taskId, step, call, false, pmcpOutcome.ErrorCode, failMsg, watermark, []).ConfigureAwait(false);
+                            if (pmcpOutcome.ErrorCode is "EGRESS_WATERMARK_BLOCKED" or "PERSONAL_MCP_DISABLED")
+                            {
+                                await FinalizeFailedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, pmcpOutcome.ErrorCode, pmcpOutcome.ErrorMessage ?? failMsg).ConfigureAwait(false);
+                                return;
+                            }
+                            stepOutputs.Add((call.CallId, failMsg));
+                            continue;
+                        }
+
+                        completedToolSteps++;
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, true, null, pmcpOutcome.Value.Output, watermark, []).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, pmcpOutcome.Value.Output));
                         continue;
                     }
 
@@ -1381,7 +1596,48 @@ public sealed class WorkerSessionService(
         }
 
         byName[SaveMemoryToolName] = SaveMemoryToolDescriptor;
+        byName[AskUserToolName] = AskUserToolDescriptor;
         return byName.Values.OrderBy(t => t.Name, StringComparer.Ordinal).ToArray();
+    }
+
+    private static (string InterviewId, string Question, string[] Options, bool MultiSelect) ParseAskUserArgs(string argumentsJson)
+    {
+        var interviewId = $"iv_{Guid.NewGuid():N}"[..20];
+        var question = "请选择您的偏好：";
+        var options = new List<string>();
+        var multiSelect = false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(argumentsJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                var root = doc.RootElement;
+                if (root.TryGetProperty("interviewId", out var idEl) && idEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(idEl.GetString()))
+                    interviewId = idEl.GetString()!.Trim();
+                if (root.TryGetProperty("question", out var qEl) && qEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(qEl.GetString()))
+                    question = qEl.GetString()!.Trim();
+                if (root.TryGetProperty("multiSelect", out var mEl) && (mEl.ValueKind == JsonValueKind.True || mEl.ValueKind == JsonValueKind.False))
+                    multiSelect = mEl.GetBoolean();
+                if (root.TryGetProperty("options", out var optEl) && optEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in optEl.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+                            options.Add(item.GetString()!.Trim());
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Keep defaults.
+        }
+
+        if (options.Count == 0)
+            options.AddRange(["继续", "取消"]);
+
+        return (interviewId, question, [..options], multiSelect);
     }
 
     private async Task RecordToolEntryAsync(

@@ -18,6 +18,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Update="wwwroot\workbench\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Longe.Worker.Tests" />
     <InternalsVisibleTo Include="Formal.Replay.Tests" />
   </ItemGroup>

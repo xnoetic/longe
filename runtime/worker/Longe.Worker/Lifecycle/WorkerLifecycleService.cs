@@ -9,14 +9,15 @@ using Longe.Worker.Storage;
 
 namespace Longe.Worker.Lifecycle;
 
-// F-4, D-88, D-90 Q1 Option A, R-9, R-10, S-11, A-13a.
+// F-4, F-5, D-88, D-90 Q1 Option A, R-9, R-10, R-11, R-12, S-11, A-13a, A-13b.
 // Two-state account lifecycle service driven strictly by Lean-verified WorkerLifecyclePolicy.StepAccount:
-// - Suspend (reversible): stops active turns, voids pending cards, retains sessions & memories,
-//   collects in-flight already-dispatched writes as Unknown in reconciliation receipt.
+// - Suspend (reversible): stops active turns/routines/personal-MCP/BYOK, pauses active routines, voids pending cards,
+//   retains sessions, memories, configs & secrets, collects in-flight writes as Unknown in reconciliation receipt.
 // - Restore: rejects Offboarded with 409 ACCOUNT_OFFBOARDED_IRREVERSIBLE; transitions Suspended -> Active
 //   with AuthGeneration + 1 so pre-suspend tokens, cards, and callbacks stay permanently rejected!
 // - Offboard (irreversible): transitions to Offboarded (AuthGeneration + 1, DataRetained = false),
-//   cancels active turns, voids pending cards, purges sessions/memories/secrets, and returns reconciliation receipt.
+//   cancels active turns/routines/personal-MCP/BYOK, voids pending cards, purges sessions/memories/routines/
+//   personal-MCP/BYOK/secrets (A-13b), and returns reconciliation receipt.
 
 public sealed record UnknownWriteReconciliationItem(
     string DecisionId,
@@ -40,7 +41,10 @@ public sealed record AccountLifecycleReceipt(
     int DeletedMemories,
     int DeletedSecrets,
     IReadOnlyList<UnknownWriteReconciliationItem> UnknownWrites,
-    DateTimeOffset ProcessedAtUtc);
+    DateTimeOffset ProcessedAtUtc,
+    int DisabledRoutines = 0,
+    int DeletedPersonalMcpServers = 0,
+    int DeletedPersonalByokModels = 0);
 
 public sealed class WorkerLifecycleService(
     IWorkerStore store,
@@ -74,9 +78,11 @@ public sealed class WorkerLifecycleService(
         await store.UpdateAccountLifecycleAsync(
             tenantId, accountId, nextRec.Status, nextRec.AuthGen, nextRec.DataRetained, ct).ConfigureAwait(false);
 
-        // Cancel all active turns & calls, void pending cards, mark executing writes Unknown — RETAIN data!
+        // Cancel all active turns & calls (incl. routines, personal MCP, BYOK), pause active routines,
+        // void pending cards, mark executing writes Unknown — RETAIN data!
         var cancelledCalls = activeCalls.CancelByAccount(tenantId, accountId, "ACCOUNT_SUSPENDED");
         var cancelledTurns = await sessionService.CancelActiveTurnsForAccountAsync(tenantId, accountId, "account_suspended", ct).ConfigureAwait(false);
+        var pausedRoutines = await store.PauseActiveRoutinesForAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
         var voidedPending = await store.VoidPendingDecisionsForAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
         var unknownDecisions = await store.MarkExecutingDecisionsUnknownForAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
         confirmationCards.InterruptInFlightWritesForAccount(tenantId, accountId);
@@ -101,6 +107,7 @@ public sealed class WorkerLifecycleService(
                 authGeneration = nextRec.AuthGen,
                 dataRetained = nextRec.DataRetained,
                 cancelledActiveTurns = Math.Max(cancelledTurns, cancelledCalls),
+                pausedRoutines,
                 voidedPendingCards = voidedPending,
                 unknownWrites = unknownItems
             }, CoreDigest.Json),
@@ -120,7 +127,8 @@ public sealed class WorkerLifecycleService(
             DeletedMemories: 0,
             DeletedSecrets: 0,
             UnknownWrites: unknownItems,
-            ProcessedAtUtc: now));
+            ProcessedAtUtc: now,
+            DisabledRoutines: pausedRoutines));
     }
 
     public async Task<ServiceOutcome<AccountLifecycleReceipt>> RestoreAccountAsync(
@@ -209,8 +217,8 @@ public sealed class WorkerLifecycleService(
         var unknownDecisions = await store.MarkExecutingDecisionsUnknownForAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
         confirmationCards.InterruptInFlightWritesForAccount(tenantId, accountId);
 
-        // Purge all sessions (cascading entries/drafts/attachments), personal memories, and personal secrets,
-        // and cancel any active vault leases for (TenantId, AccountId)!
+        // A-13a + A-13b: Purge all sessions (cascading entries/drafts/attachments), personal memories,
+        // routines (cascading runs), personal MCP servers, personal BYOK models, and ALL personal vault secrets!
         var purge = await store.PurgeAccountDataAsync(tenantId, accountId, ct).ConfigureAwait(false);
         await secretVault.DeleteScopeAsync(tenantId, accountId, ct).ConfigureAwait(false);
 
@@ -240,6 +248,9 @@ public sealed class WorkerLifecycleService(
                 deletedSessions = purge.DeletedSessions,
                 deletedMemories = purge.DeletedMemories,
                 deletedSecrets = purge.DeletedSecrets,
+                disabledRoutines = purge.DeletedRoutines,
+                deletedPersonalMcpServers = purge.DeletedPersonalMcpServers,
+                deletedPersonalByokModels = purge.DeletedPersonalByokModels,
                 unknownWrites = unknownItems
             }, CoreDigest.Json),
             CreatedAtUtc: now), ct).ConfigureAwait(false);
@@ -258,7 +269,10 @@ public sealed class WorkerLifecycleService(
             DeletedMemories: purge.DeletedMemories,
             DeletedSecrets: purge.DeletedSecrets,
             UnknownWrites: unknownItems,
-            ProcessedAtUtc: now));
+            ProcessedAtUtc: now,
+            DisabledRoutines: purge.DeletedRoutines,
+            DeletedPersonalMcpServers: purge.DeletedPersonalMcpServers,
+            DeletedPersonalByokModels: purge.DeletedPersonalByokModels));
     }
 
     private async Task RecordUnknownWriteAuditsAsync(

@@ -8,7 +8,13 @@ using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Worker;
 using Longe.Worker.Auth;
+using Longe.Worker.Byok;
+using Longe.Worker.ControlPlane;
+using Longe.Worker.Embed;
+using Longe.Worker.Mcp;
 using Longe.Worker.Policy;
+using Longe.Worker.Routines;
+using Longe.Worker.Secrets;
 using Longe.Worker.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -76,6 +82,7 @@ public sealed class RecordingTokenExchangeClient(TimeProvider clock) : ITokenExc
 {
     private readonly ConcurrentQueue<TokenExchangeRequest> calls = new();
     private readonly ConcurrentDictionary<string, bool> revokedTargets = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> deniedRoutineAccounts = new(StringComparer.Ordinal);
     private int counter;
 
     public IReadOnlyList<TokenExchangeRequest> Calls => calls.ToArray();
@@ -86,12 +93,28 @@ public sealed class RecordingTokenExchangeClient(TimeProvider clock) : ITokenExc
     public void RevokeToolForAccount(string tenantId, string accountId, string toolName) =>
         revokedTargets[$"{tenantId}\0{accountId}\0{toolName}"] = true;
 
-    public void RestoreAll() => revokedTargets.Clear();
+    public void DenyRoutinePurpose(string tenantId, string accountId) =>
+        deniedRoutineAccounts[$"{tenantId}\0{accountId}"] = true;
+
+    public void AllowRoutinePurpose(string tenantId, string accountId) =>
+        deniedRoutineAccounts.TryRemove($"{tenantId}\0{accountId}", out _);
+
+    public void RestoreAll()
+    {
+        revokedTargets.Clear();
+        deniedRoutineAccounts.Clear();
+    }
 
     public Task<TokenExchangeResult> ExchangeAsync(TokenExchangeRequest request, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         calls.Enqueue(request);
+
+        if (request.Purpose == TokenExchangePurpose.Routine &&
+            deniedRoutineAccounts.ContainsKey($"{request.TenantId}\0{request.AccountId}"))
+        {
+            return Task.FromResult(TokenExchangeResult.Denied("ROUTINE_PURPOSE_DENIED", "企业侧拒绝例行用途委托换票"));
+        }
 
         if (revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}") ||
             revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}\0{request.TargetTool}"))
@@ -153,12 +176,25 @@ public sealed class WorkerTestHost : IAsyncDisposable
         Store = app.Services.GetRequiredService<IWorkerStore>();
         Tokens = app.Services.GetRequiredService<JwtTokenService>();
         ToolGateway = app.Services.GetRequiredService<IToolGatewayPort>();
+        RoutineService = app.Services.GetRequiredService<WorkerRoutineService>();
+        PersonalMcp = app.Services.GetRequiredService<PersonalMcpGateway>();
+        ByokService = app.Services.GetRequiredService<WorkerByokService>();
+        EmbedAuth = app.Services.GetRequiredService<WorkerEmbedAuthService>();
+        SecretVault = app.Services.GetRequiredService<EnvelopeSecretVault>();
+        ActiveCalls = app.Services.GetRequiredService<WorkerActiveCallRegistry>();
     }
 
+    public IServiceProvider Services => app.Services;
     public HttpClient Client { get; }
     public IWorkerStore Store { get; }
     public JwtTokenService Tokens { get; }
     public IToolGatewayPort ToolGateway { get; }
+    public WorkerRoutineService RoutineService { get; }
+    public PersonalMcpGateway PersonalMcp { get; }
+    public WorkerByokService ByokService { get; }
+    public WorkerEmbedAuthService EmbedAuth { get; }
+    public EnvelopeSecretVault SecretVault { get; }
+    public WorkerActiveCallRegistry ActiveCalls { get; }
     public MutableTimeProvider Clock { get; }
     public ScriptedModelClient ModelClient { get; }
     public RecordingTokenExchangeClient TokenExchange { get; }
@@ -166,7 +202,11 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
     public static async Task<WorkerTestHost> StartAsync(
         int maxBufferedEventsPerSession = 512,
-        IEnumerable<IToolProvider>? toolProviders = null)
+        IEnumerable<IToolProvider>? toolProviders = null,
+        IEmploymentStatusClient? employmentStatusClient = null,
+        IDnsResolver? dnsResolver = null,
+        ITcpSocketConnector? socketConnector = null,
+        TimeSpan? embedSessionLifetime = null)
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"longe-worker-test-{Guid.NewGuid():N}.db");
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero));
@@ -183,10 +223,19 @@ public sealed class WorkerTestHost : IAsyncDisposable
         builder.Services.AddSingleton<TimeProvider>(clock);
         builder.Services.AddSingleton<ICoreModelClient>(modelClient);
         builder.Services.AddSingleton<ITokenExchangeClient>(tokenExchange);
+        if (employmentStatusClient is not null)
+            builder.Services.AddSingleton(employmentStatusClient);
+        if (dnsResolver is not null)
+            builder.Services.AddSingleton(dnsResolver);
+        if (socketConnector is not null)
+            builder.Services.AddSingleton(socketConnector);
+
         builder.Services.AddLongeWorker(opt =>
         {
             opt.Storage.SqliteDbPath = dbPath;
             opt.EventBus.MaxBufferedEventsPerSession = maxBufferedEventsPerSession;
+            if (embedSessionLifetime.HasValue)
+                opt.Auth.EmbedSessionLifetime = embedSessionLifetime.Value;
         });
 
         var app = builder.Build();

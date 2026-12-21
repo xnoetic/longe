@@ -11,7 +11,16 @@ public sealed class WorkerAuthOptions
     public string Issuer { get; set; } = "longe-worker";
     public string DataPlaneAudience { get; set; } = "longe-worker-data";
     public string AdminPlaneAudience { get; set; } = "longe-worker-admin";
+    public string EmbedTicketAudience { get; set; } = "longe-worker-embed-ticket";
     public TimeSpan ClockSkew { get; set; } = TimeSpan.Zero;
+    public TimeSpan MaxEmbedTicketLifetime { get; set; } = TimeSpan.FromSeconds(60);
+    public TimeSpan EmbedSessionLifetime { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Optional per-client HMAC secrets for host-signed one-time embed tickets (S-14, A-18).
+    /// When a clientAppId is not listed here, <see cref="SigningKeyBytes"/> is used.
+    /// </summary>
+    public Dictionary<string, byte[]> ClientEmbedSecrets { get; } = new(StringComparer.Ordinal);
 
     private byte[]? signingKeyBytes;
 
@@ -24,5 +33,16 @@ public sealed class WorkerAuthOptions
                 throw new ArgumentException("SigningKeyBytes must be at least 32 bytes (256 bits).", nameof(value));
             signingKeyBytes = [..value];
         }
+    }
+
+    internal byte[] GetEmbedSigningKey(string? clientAppId)
+    {
+        if (!string.IsNullOrWhiteSpace(clientAppId) &&
+            ClientEmbedSecrets.TryGetValue(clientAppId, out var key) &&
+            key is { Length: >= 32 })
+        {
+            return key;
+        }
+        return SigningKeyBytes;
     }
 }

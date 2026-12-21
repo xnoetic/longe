@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Longe Worker 工作台</title>
+  <link rel="stylesheet" href="/workbench/workbench.css">
+</head>
+<body>
+  <header id="topbar" class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <h1 class="brand-title">Longe Worker</h1>
+      <span id="principalBadge" class="badge neutral" data-testid="principal-badge">等待认证</span>
+      <span id="watermarkBadge" class="badge neutral" data-testid="watermark-badge">水位：Public</span>
+      <span id="alwaysOnSkillsBadge" class="badge subtle" data-testid="always-on-skills" hidden></span>
+    </div>
+    <div class="topbar-controls">
+      <label class="control-inline" for="modelSelect">
+        <span class="control-label">模型</span>
+        <select id="modelSelect" data-testid="model-select"></select>
+      </label>
+      <label class="control-inline check-label">
+        <input type="checkbox" id="incognitoToggle" data-testid="incognito-toggle">
+        <span>无痕会话</span>
+      </label>
+      <button type="button" id="themeToggle" class="btn outline" data-testid="theme-toggle">夜间主题</button>
+      <button type="button" class="btn outline" data-drawer-tab="memory" data-testid="tab-memory">个人记忆</button>
+      <button type="button" class="btn outline" data-drawer-tab="routines" data-testid="tab-routines">定时例行</button>
+      <button type="button" class="btn outline" data-drawer-tab="mcp" data-testid="tab-mcp">MCP / BYOK</button>
+      <button type="button" class="btn outline" data-drawer-tab="coldreview" data-testid="tab-coldreview">冷复核</button>
+    </div>
+  </header>
+
+  <section id="authBanner" class="banner warning" role="alert" data-testid="auth-banner" hidden>
+    <span id="authBannerText">请重新登录企业系统后继续，草稿已保留</span>
+    <button type="button" id="retryAuthBtn" class="btn outline" data-testid="retry-auth-btn">重试续换</button>
+  </section>
+
+  <section id="memoryToast" class="toast" role="status" data-testid="memory-toast" hidden>
+    <div class="toast-body">
+      <strong class="toast-title">已记住个人偏好</strong>
+      <span id="memoryToastContent" class="toast-text" data-testid="memory-toast-content"></span>
+      <span id="memoryToastSource" class="meta-text"></span>
+    </div>
+    <div class="toast-actions">
+      <button type="button" id="undoMemoryBtn" class="btn danger" data-testid="undo-memory-btn">一键撤销</button>
+      <button type="button" id="dismissMemoryToastBtn" class="btn outline">关闭</button>
+    </div>
+  </section>
+
+  <main id="workspace" class="workspace">
+    <aside id="sidebar" class="sidebar" aria-label="会话列表">
+      <div class="sidebar-head">
+        <button type="button" id="newSessionBtn" class="btn primary full" data-testid="new-session-btn">新建会话</button>
+        <input type="search" id="sessionSearchInput" class="input" placeholder="搜索会话…" data-testid="session-search">
+      </div>
+      <div id="sessionList" class="session-list" data-testid="session-list"></div>
+    </aside>
+
+    <section id="chatPane" class="chat-pane">
+      <div id="crossClientBanner" class="banner info" data-testid="cross-client-banner" hidden>
+        <span id="crossClientBannerText"></span>
+        <span class="badge warning">他端只读</span>
+      </div>
+
+      <div id="skippedMemoryBanner" class="banner subtle" data-testid="skipped-memory-banner" hidden></div>
+
+      <div id="directAuthPanel" class="empty-card" data-testid="direct-auth-panel" hidden>
+        <h2>同域工作台登录</h2>
+        <p class="hint">请输入企业系统签发的一次性嵌入票据，凭据仅保存在当前页面内存中（不使用 Cookie 或本地存储）。</p>
+        <div class="form-row">
+          <input type="password" id="directTicketInput" class="input" placeholder="粘贴一次性嵌入票据" data-testid="direct-ticket-input">
+          <button type="button" id="directTicketSubmit" class="btn primary" data-testid="direct-ticket-submit">进入工作台</button>
+        </div>
+      </div>
+
+      <div id="timeline" class="timeline" data-testid="timeline"></div>
+
+      <form id="composerForm" class="composer" data-testid="composer-form">
+        <div id="slashSkillsBar" class="slash-bar" data-testid="slash-skills-bar" hidden></div>
+        <div class="composer-box">
+          <textarea id="composerInput" class="composer-input" rows="3" placeholder="输入消息，或输入 / 选择手工技能…" data-testid="composer-input"></textarea>
+          <div class="composer-actions">
+            <div class="composer-left">
+              <span id="streamStatus" class="meta-text" data-testid="stream-status">就绪</span>
+              <span id="selectedSkillBadge" class="badge subtle" data-testid="selected-skill-badge" hidden></span>
+            </div>
+            <div class="composer-right">
+              <button type="button" id="forkBtn" class="btn outline" data-testid="fork-btn">分叉</button>
+              <button type="button" id="coldReviewBtn" class="btn outline" data-testid="cold-review-btn">服务端冷复核</button>
+              <button type="button" id="stopBtn" class="btn danger" data-testid="stop-btn" hidden>停止</button>
+              <button type="submit" id="sendBtn" class="btn primary" data-testid="send-btn">发送</button>
+            </div>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <aside id="inspectorDrawer" class="inspector" data-testid="inspector-drawer" hidden>
+      <div class="inspector-head">
+        <h2 id="inspectorTitle">个人记忆</h2>
+        <button type="button" id="closeInspectorBtn" class="btn outline">收起</button>
+      </div>
+
+      <div id="panelMemory" class="inspector-panel" data-panel="memory">
+        <div class="panel-section">
+          <label class="check-label">
+            <input type="checkbox" id="autoSaveMemoryToggle" data-testid="autosave-memory-toggle" checked>
+            <span>允许模型经原文校验后自动保存个人记忆</span>
+          </label>
+        </div>
+        <form id="manualMemoryForm" class="panel-section stack">
+          <textarea id="manualMemoryInput" class="input" rows="2" placeholder="手动添加个人偏好或工作背景…" data-testid="manual-memory-input"></textarea>
+          <div class="row-actions">
+            <button type="submit" class="btn primary" data-testid="add-memory-btn">手动添加</button>
+            <button type="button" id="exportMemoryBtn" class="btn outline" data-testid="export-memory-btn">导出全部</button>
+          </div>
+        </form>
+        <div id="memoryList" class="card-list" data-testid="memory-list"></div>
+      </div>
+
+      <div id="panelRoutines" class="inspector-panel" data-panel="routines" hidden>
+        <form id="routineDraftForm" class="panel-section stack">
+          <input type="text" id="routineNameInput" class="input" placeholder="例行名称（如：每日待办简报）" data-testid="routine-name-input">
+          <input type="text" id="routineScheduleInput" class="input" placeholder="触发计划（如：工作日早 8:30 或 每 30 分钟）" data-testid="routine-schedule-input">
+          <textarea id="routinePromptInput" class="input" rows="2" placeholder="执行提示（如：汇总我的待办事项）" data-testid="routine-prompt-input"></textarea>
+          <button type="submit" class="btn primary" data-testid="draft-routine-btn">生成确认卡</button>
+        </form>
+        <div id="routineDraftCard" class="confirm-card" data-testid="routine-draft-card" hidden></div>
+        <div id="routineList" class="card-list" data-testid="routine-list"></div>
+      </div>
+
+      <div id="panelMcp" class="inspector-panel" data-panel="mcp" hidden>
+        <div class="panel-section">
+          <h3>员工自配远程 MCP（仅 Streamable HTTP / SSE）</h3>
+          <form id="personalMcpForm" class="stack">
+            <input type="text" id="pmcpNameInput" class="input" placeholder="名称">
+            <select id="pmcpTransportSelect" class="input">
+              <option value="streamable_http">streamable_http</option>
+              <option value="sse">sse</option>
+            </select>
+            <input type="url" id="pmcpUrlInput" class="input" placeholder="https://tool.example.com/mcp">
+            <input type="password" id="pmcpCredentialInput" class="input" placeholder="可选令牌（仅写不回显）">
+            <button type="submit" class="btn primary">添加远程 MCP</button>
+          </form>
+          <div id="personalMcpList" class="card-list"></div>
+        </div>
+        <div class="panel-section">
+          <h3>可选员工 BYOK（固定 Public 出域）</h3>
+          <form id="byokForm" class="stack">
+            <input type="text" id="byokTemplateInput" class="input" placeholder="提供方模板（如 openai）">
+            <input type="text" id="byokModelInput" class="input" placeholder="模型名">
+            <input type="password" id="byokKeyInput" class="input" placeholder="个人 API 密钥（仅写不回显）">
+            <button type="submit" class="btn primary">添加 BYOK</button>
+          </form>
+          <div id="byokList" class="card-list"></div>
+        </div>
+      </div>
+
+      <div id="panelColdReview" class="inspector-panel" data-panel="coldreview" hidden>
+        <div class="panel-section stack">
+          <p class="hint">服务端独立冷复核剥离全部历史对话与个人记忆，仅审阅本轮问题、结论、工具原文与对象引用，并受会话敏感水位约束。</p>
+          <select id="coldReviewModelSelect" class="input" data-testid="coldreview-model-select"></select>
+          <button type="button" id="runColdReviewBtn" class="btn primary" data-testid="run-coldreview-btn">执行独立冷复核</button>
+        </div>
+        <div id="coldReviewResult" class="cold-review-box" data-testid="coldreview-result"></div>
+      </div>
+    </aside>
+  </main>
+
+  <script type="module" src="/workbench/workbench.js"></script>
+</body>
+</html>

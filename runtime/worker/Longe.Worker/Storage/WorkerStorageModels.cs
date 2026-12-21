@@ -256,8 +256,109 @@ public sealed record WorkerEnterpriseMcpToolRecord(
     bool Enabled,
     DateTimeOffset UpdatedAtUtc);
 
-/// <summary>R-9, A-13a: Summary of purged account resources during permanent offboard.</summary>
+/// <summary>R-9, A-13a, A-13b: Summary of purged account resources during permanent offboard.</summary>
 public sealed record AccountPurgeSummary(
     int DeletedSessions,
     int DeletedMemories,
-    int DeletedSecrets);
+    int DeletedSecrets,
+    int DeletedRoutines = 0,
+    int DeletedPersonalMcpServers = 0,
+    int DeletedPersonalByokModels = 0);
+
+// --- PR 5 (F-5 Phase 2: Scheduled Routines, Personal MCP Governance, Optional BYOK, Embed Auth) ---
+
+/// <summary>F-5, R-11, S-12, A-15, A-16: Server-side scheduled personal routine definition.</summary>
+public sealed record WorkerRoutineRecord(
+    string RoutineId,
+    string TenantId,
+    string ClientAppId,
+    string AccountId,
+    string? TargetSessionId,
+    string Name,
+    string PromptText,
+    string? PrecheckToolName,
+    int CronOrIntervalSeconds,
+    string Timezone,
+    int FreshnessWindowSeconds,
+    int JitterSeconds,
+    string Status,
+    int ConsecutiveFailures,
+    DateTimeOffset? NextSlotUtc,
+    DateTimeOffset? LastSlotUtc,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+/// <summary>F-5, R-11, S-12, A-15, A-16: Idempotent per-(routineId, slotTimeUtc) execution record.</summary>
+public sealed record WorkerRoutineRunRecord(
+    string RunId,
+    string RoutineId,
+    DateTimeOffset SlotTimeUtc,
+    string Status,
+    int ModelCalls,
+    int EnterpriseReads,
+    string Detail,
+    DateTimeOffset CreatedAtUtc);
+
+/// <summary>F-5, R-11, S-12: Tenant-level scheduled routine governance policy.</summary>
+public sealed record TenantRoutinePolicyRecord(
+    string TenantId,
+    int MaxActivePerAccount,
+    int MinIntervalSeconds,
+    int MaxConsecutiveFailures,
+    int MaxConcurrentRuns,
+    string Timezone,
+    DateTimeOffset UpdatedAtUtc);
+
+/// <summary>F-5, R-12, D-90 Q5 A, S-13, A-17: Employee self-service remote personal MCP server record.</summary>
+public sealed record PersonalMcpServerRecord(
+    string ServerId,
+    string TenantId,
+    string AccountId,
+    string Name,
+    string Transport,
+    string EndpointUrl,
+    string SecretSlot,
+    bool Enabled,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+/// <summary>F-5, R-12, D-90 Q5 A, S-13, A-17: Admin-approved private CIDR exception scoped to (domain, port, cidr).</summary>
+public sealed record PersonalMcpExceptionRecord(
+    string ExceptionId,
+    string TenantId,
+    string Domain,
+    int Port,
+    string AllowedCidr,
+    DateTimeOffset CreatedAtUtc);
+
+/// <summary>F-5, R-12, S-13, A-17: Tenant-level optional employee BYOK policy.</summary>
+public sealed record TenantByokPolicyRecord(
+    string TenantId,
+    bool Enabled,
+    int MaxRequestsPerMinutePerAccount,
+    DateTimeOffset UpdatedAtUtc);
+
+/// <summary>F-5, R-12, S-13, A-17: Employee-owned BYOK model registration (permanently pinned to Public egress).</summary>
+public sealed record PersonalByokModelRecord(
+    string KeyId,
+    string TenantId,
+    string AccountId,
+    string ProviderTemplate,
+    string ModelName,
+    string SecretSlot,
+    bool Enabled,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc);
+
+/// <summary>F-5, S-14, A-18: Whitelisted cross-site embed host origin for a tenant.</summary>
+public sealed record TenantEmbedOriginRecord(
+    string TenantId,
+    string Origin,
+    DateTimeOffset CreatedAtUtc);
+
+/// <summary>F-5, R-11, A-15, A-16: Result of atomic slot reservation keyed by UNIQUE(routine_id, slot_time_utc).</summary>
+public sealed record RoutineSlotClaimResult(
+    bool Acquired,
+    bool AlreadyTerminal,
+    WorkerRoutineRunRecord? ExistingRun,
+    WorkerRoutineRunRecord? ClaimedRun);
