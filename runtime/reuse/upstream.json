@@ -2313,7 +2313,7 @@
     "tests/Longe.OfficeToPdf.Tests/OfficeToPdfProviderTests.cs": {
       "upstream": "ed14158a8102be7539cfbc354f469e735df8773be52cb1f7521f354ffbb85224",
       "reason": "为所有构造 OfficeToPdfProvider 的测试选项显式传入测试隔离目录 TestEnvironmentIsolation.Home",
-      "local": "61f383b63489d7df0de872dfedf8c34368890adc8fe13895870d04e3a94fcfe7"
+      "local": "1366f894ffe6e0da7fbd114eb1d8f479a171b3cf2a81e157825c7997047386d0"
     },
     "tests/Longe.Protocols.Tests/BoundedLineReaderTests.cs": {
       "upstream": "9e3d8b15caeaeb763f49427bb7edba6d8804b99a1637117d798f2f35ae2a2b92"

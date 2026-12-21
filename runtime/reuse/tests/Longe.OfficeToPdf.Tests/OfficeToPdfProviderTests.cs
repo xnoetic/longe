@@ -52,7 +52,8 @@ public sealed class OfficeToPdfProviderTests
     [Fact]
     public async Task Passes_configured_limits_to_the_kit_reuses_the_converter_and_removes_all_scratch_files()
     {
-        var options = new OfficeToPdfOptions {
+        var options = new OfficeToPdfOptions
+        {
             ScratchBaseDirectory = ScratchRoot,
             MaxConcurrentConversions = 1,
             MaxInputBytes = 4,
