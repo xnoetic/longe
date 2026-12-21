@@ -136,8 +136,6 @@ public sealed partial class AgentDesk
         internal LiupeiNext? Next;
         internal LiupeiReinsReading Reins;
         internal int Journalled=-1;
-        // A zero-history round (R-41 §2 cold read) replaces the next turn while it is set.
-        internal Func<Turn>? Isolated;
         private bool UsesDialogue=>Executor!="liupei" && Model.Profile.Dialogue &&
             Snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         private ProjectTools? ActiveProject=>UsesDialogue ? Project : null;
@@ -156,12 +154,12 @@ public sealed partial class AgentDesk
             PinnedInstructions is {PinnedBlock.Length:>0} p && sent.EndsWith("\n\n"+p.PinnedBlock,StringComparison.Ordinal)
                 ? sent[..^p.PinnedBlock.Length]+Longe.Agent.PinnedInstructions.Describe(p)
                 : sent;
-        internal Turn NextTurn(Line[]? overrideMessages=null)=>Isolated?.Invoke() ?? (Case is { } c ? LoadingTurn(c,overrideMessages) :
+        internal Turn NextTurn(Line[]? overrideMessages=null)=>Case is { } c ? LoadingTurn(c,overrideMessages) :
             new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
             Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null),
-            Skill==null ? null : Contracts.Use(Skill),Method,Executor));
+            Skill==null ? null : Contracts.Use(Skill),Method,Executor);
 
         // R-40. Only the tools of the move the program allows this round.
         private Turn LoadingTurn(LiupeiCase c,Line[]? overrideMessages)
@@ -681,7 +679,19 @@ public sealed partial class AgentDesk
         }
     }
 
-    private async Task<GenerateOutcome> GenerateAsync(Job job,int round)
+    private void ApplyHandover(Job job)
+    {
+        if ((job.Model as GroupTask)?.TakeNotice() is not { } handover) return;
+        // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
+        for (var i=0;i<job.Messages.Count;i++)
+            if (job.Messages[i].PrivateReasoning!=null)
+                job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
+        job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
+            job.GraphInputs is {Count:>0},job.Executor,job.Case!=null);
+        log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
+    }
+
+    private async Task<GenerateOutcome> GenerateAsync(Job job,int round,Func<Turn>? isolatedTurn=null)
     {
         var token=job.Cancel.Token;
         for (int attempt=1;;attempt++)
@@ -694,9 +704,9 @@ public sealed partial class AgentDesk
             lock (sync)
             {
                 Check(job);
-                var probe=job.NextTurn();
-                if (!Fits(job,probe) && job.Project!=null && job.Isolated==null) probe=Shorten(job,probe);
-                needsCheckpoint=!Fits(job,probe) && job.Isolated==null && binding.Space.AllowsChange;
+                var probe=isolatedTurn?.Invoke() ?? job.NextTurn();
+                if (!Fits(job,probe) && job.Project!=null && isolatedTurn==null) probe=Shorten(job,probe);
+                needsCheckpoint=!Fits(job,probe) && isolatedTurn==null && binding.Space.AllowsChange;
             }
             if (needsCheckpoint)
                 await TryCheckpointTurnAsync(job,step,token).ConfigureAwait(false);
@@ -732,16 +742,7 @@ public sealed partial class AgentDesk
                     {
                         Check(job);
                         binding.Space.RequireRequest();
-                        if ((job.Model as GroupTask)?.TakeNotice() is { } handover)
-                        {
-                            // R-10 / D-35. Another pre-authorized model in the group takes over: drop former private state and refresh snapshot.
-                            for (var i=0;i<job.Messages.Count;i++)
-                                if (job.Messages[i].PrivateReasoning!=null)
-                                    job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
-                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-                                job.GraphInputs is {Count:>0},job.Executor,job.Case!=null);
-                            log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
-                        }
+                        ApplyHandover(job);
                         if (job.Project!=null)
                         {
                             // D-45. Refresh the tool catalog digest when live access mode switches between Plan and writable modes.
@@ -751,11 +752,22 @@ public sealed partial class AgentDesk
                                 job.Snapshot=refreshed;
                         }
                         ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id);
+                        if ((job.Model as GroupTask)?.TakeNotice() is { } checkedHandover)
+                        {
+                            // GroupTask.Check may have failed over during ValidateModel; scrub R-10 private state and refresh snapshot immediately.
+                            for (var i=0;i<job.Messages.Count;i++)
+                                if (job.Messages[i].PrivateReasoning!=null)
+                                    job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
+                            job.Snapshot=ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
+                                job.GraphInputs is {Count:>0},job.Executor,job.Case!=null);
+                            log.Append(job.Session,new Note("retry",checkedHandover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
+                            ValidateModel(job.Model,job.Snapshot,job.Grant,job.Write,job.Session.Id,job.Id);
+                        }
                         job.Step=step;
                         job.Visible.Clear();
                         job.Frame=0;
-                        turn=job.NextTurn();
-                        if (!Fits(job,turn) && job.Project!=null && job.Isolated==null) turn=Shorten(job,turn);
+                        turn=isolatedTurn?.Invoke() ?? job.NextTurn();
+                        if (!Fits(job,turn) && job.Project!=null && isolatedTurn==null) turn=Shorten(job,turn);
                         if (!Fits(job,turn)) throw new DeskError("CAPACITY");
                         job.Model.Preflight(turn);
                         // D-28 / #63. Capture the actual step from the frozen capability snapshot.

@@ -23,15 +23,31 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
     private readonly HttpClient http;
     private readonly string folder;
     private readonly object gate=new();
+    private enum GoClientPhase { Unconfigured, Unverified, Checking, Verified, Failed, Stopped, Closed }
+    private enum GoArmingState { Disarmed, Armed, BoundIdle, BoundInFlight }
+
+    private static string PhaseName(GoClientPhase value)=>value switch
+    {
+        GoClientPhase.Unconfigured=>"unconfigured",
+        GoClientPhase.Unverified=>"unverified",
+        GoClientPhase.Checking=>"checking",
+        GoClientPhase.Verified=>"verified",
+        GoClientPhase.Failed=>"failed",
+        GoClientPhase.Stopped=>"stopped",
+        _=>"closed"
+    };
+
     private string Marker=>Path.Combine(folder,"configured.json");
-    private string status="unconfigured";
+    private GoClientPhase phase=GoClientPhase.Unconfigured;
+    private GoArmingState arming=GoArmingState.Disarmed;
     private string? issue,plan,checkedSession;
     private GoPrice[] catalogue=[];
     private GoWindows? windows;
     private GoPermit? armed;
     private string? task;
-    private bool closed,inFlight;
     private Task probe=Task.CompletedTask;
+    private Task flight=Task.CompletedTask;
+    private Task? disposeTask;
     private CancellationTokenSource stop=new();
 
     internal GoClient(DeskBinding binding,IDeviceSecret? vault=null,Uri? testEndpoint=null,TimeProvider? time=null)
@@ -45,7 +61,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         var partition=Wire.Digest(new {app.Identity,folder,Api});
         secret=vault ?? (OperatingSystem.IsLinux() ? new LinuxSecretService(partition) : new DeviceKeychain(partition));
         ledger=new GoLedger(folder,partition,clock);
-        if (LocalPathProbe.InspectKind(Marker)!=null) status="unverified";
+        if (LocalPathProbe.InspectKind(Marker)!=null) phase=GoClientPhase.Unverified;
         http=new HttpClient(new SocketsHttpHandler
         {
             AllowAutoRedirect=false,UseCookies=false,UseProxy=false,MaxResponseHeadersLength=48,
@@ -69,12 +85,23 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         }
     }
 
+    private void ResetVerifiedState()
+    {
+        armed=null;
+        task=null;
+        arming=GoArmingState.Disarmed;
+        windows=null;
+        checkedSession=null;
+        catalogue=[];
+        plan=null;
+    }
+
     public object Describe()
     {
-        lock (gate) return new {available=secret.Available,status,issue,plan,destination=Api,windows,
+        lock (gate) return new {available=secret.Available,status=PhaseName(phase),issue,plan,destination=Api,windows,
             models=catalogue.Select(p=>p.Model).ToArray(),calibration=new {first=First,second=Second},
             armed=armed?.Price.Model,
-            stage=armed?.Limit.Stage,until=armed?.Until,inFlight,meter=ledger.Summary()};
+            stage=armed?.Limit.Stage,until=armed?.Until,inFlight=arming==GoArmingState.BoundInFlight,meter=ledger.Summary()};
     }
 
     public object Update(JsonElement input)
@@ -82,22 +109,20 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         var request=input.Input<GoAction>();
         lock (gate)
         {
-            if (closed || !secret.Available) throw new DeskError("NO_KEYCHAIN");
+            if (phase==GoClientPhase.Closed || !secret.Available) throw new DeskError("NO_KEYCHAIN");
             if (request.Action=="stop")
             {
-                armed=null;
+                ResetVerifiedState();
+                issue=null;
                 stop.Cancel();
-                status="stopped";
+                phase=GoClientPhase.Stopped;
                 return Describe();
             }
-            if (!probe.IsCompleted || inFlight) throw new DeskError("BUSY");
+            if (!probe.IsCompleted || arming==GoArmingState.BoundInFlight) throw new DeskError("BUSY");
             if (stop.IsCancellationRequested) { stop.Dispose(); stop=new(); }
-            armed=null;
-            task=null;
-            issue=null;
             if (request.Action=="arm")
             {
-                if (status!="verified" || windows==null || request.Plan!=plan || !request.BalanceOff ||
+                if (phase!=GoClientPhase.Verified || windows==null || request.Plan!=plan || !request.BalanceOff ||
                     request.Session!=checkedSession ||
                     !request.Confirmed || request.Cap is <=0 or >1) throw new DeskError("CHECK_ACCOUNT");
                 ledger.RequireSettled();
@@ -108,12 +133,11 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
                 var permit=new GoPermit(Wire.Id(),Wire.RequireId(request.Session),selected,plan!,windows,limit,
                     request.Cap,now.AddMinutes(10),request.Rechecked);
                 armed=ledger.Arm(permit,ConversationId(permit.Session),request.Resume);
+                task=null;
+                issue=null;
+                arming=GoArmingState.Armed;
                 return Describe();
             }
-            windows=null;
-            checkedSession=null;
-            catalogue=[];
-            plan=null;
             if (request.Action=="save")
             {
                 var value=Wire.Utf8.GetBytes(Wire.Plain(request.Secret,4096));
@@ -123,7 +147,9 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
                     OwnerOnlyPath.EnsureDirectory(folder);
                     secret.Save(value);
                     Wire.Write(Marker,"{}"u8.ToArray());
-                    status="unverified";
+                    ResetVerifiedState();
+                    issue=null;
+                    phase=GoClientPhase.Unverified;
                 }
                 finally { CryptographicOperations.ZeroMemory(value); }
             }
@@ -132,25 +158,33 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
                 secret.Clear();
                 if (LocalPathProbe.InspectKind(Marker)!=null)
                     OwnerOnlyPath.DeleteFileStrict(Marker,OwnerOnlyPath.CaptureFile(Marker,false));
-                status="unconfigured";
+                ResetVerifiedState();
+                issue=null;
+                phase=GoClientPhase.Unconfigured;
             }
             else if (request.Action=="check")
             {
                 if (request.Plan is not ("go" or "go-plus" or "go-teams") || !request.BalanceOff)
                     throw new DeskError("BALANCE");
                 var selectedSession=Wire.RequireId(request.Session);
-                status="checking";
+                if (phase==GoClientPhase.Unconfigured && LocalPathProbe.InspectKind(Marker)==null)
+                    throw new DeskError("NO_CREDENTIAL");
+                ResetVerifiedState();
+                issue=null;
+                phase=GoClientPhase.Checking;
                 plan=request.Plan;
                 var token=stop.Token;
                 probe=Task.Run(()=>ProbeAsync(request.Plan,selectedSession,token));
             }
             else if (request.Action=="settle")
             {
-                // R-9, D-26. One row for each explicit confirmation. The account check above is already
-                // discarded, so the next task needs a fresh check and a fresh approval.
+                // R-9, D-26. One row for each explicit confirmation. Validate before discarding the check so
+                // an invalid call never wipes live verified state; a confirmed close discards the check.
                 if (!request.Confirmed) throw new DeskError("BAD_INPUT");
                 ledger.CloseAtReserve(request.Number);
-                status=LocalPathProbe.InspectKind(Marker)!=null ? "unverified" : "unconfigured";
+                ResetVerifiedState();
+                issue=null;
+                phase=LocalPathProbe.InspectKind(Marker)!=null ? GoClientPhase.Unverified : GoClientPhase.Unconfigured;
             }
             else throw new DeskError("BAD_INPUT");
             return Describe();
@@ -208,7 +242,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
                 lock (gate)
                 {
                     timeout.Token.ThrowIfCancellationRequested();
-                    if (closed) throw new DeskError("DENIED");
+                    if (phase==GoClientPhase.Closed) throw new DeskError("DENIED");
                     request=Request(HttpMethod.Get,path,ConversationId(session));
                     pending=http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
                 }
@@ -281,19 +315,19 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
             var checkedWindows=CheckWindows(usage,clock.GetUtcNow());
             lock (gate)
             {
-                if (closed || token.IsCancellationRequested) return;
+                if (phase!=GoClientPhase.Checking || token.IsCancellationRequested) return;
                 checkedSession=session;
                 catalogue=prices;
                 windows=checkedWindows;
-                status="verified";
+                phase=GoClientPhase.Verified;
             }
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             lock (gate)
             {
-                if (token.IsCancellationRequested || closed) return;
-                status="failed";
+                if (token.IsCancellationRequested || phase!=GoClientPhase.Checking) return;
+                phase=GoClientPhase.Failed;
                 issue=e switch { ModelError err=>err.Code, DeskError err=>err.Code, _=>"CHECK_ACCOUNT" };
             }
         }
@@ -304,7 +338,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         lock (gate)
         {
             ledger.RequireSettled();
-            if (closed || armed?.Price.Model!=model || armed.Session!=session || task!=null && job!=task ||
+            if (phase==GoClientPhase.Closed || armed?.Price.Model!=model || armed.Session!=session || task!=null && job!=task ||
                 clock.GetUtcNow()>=armed.Until)
                 throw new DeskError("CHECK_ACCOUNT");
         }
@@ -318,7 +352,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
     {
         Require(model,turn.Session,turn.Task);
         var permit=armed!;
-        if (inFlight) throw new DeskError("CHECK_ACCOUNT");
+        if (arming==GoArmingState.BoundInFlight) throw new DeskError("CHECK_ACCOUNT");
         if (permit.Limit.Stage.StartsWith("smoke",StringComparison.Ordinal) &&
             (turn.Sources.Length!=0 || turn.Tools.Length!=0 || turn.Stage!=Stage.Answer ||
              turn.Messages.Length!=2 || turn.Messages[0].Role!="system" || turn.Messages[1].Role!="user"))
@@ -334,29 +368,36 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
 
     internal Task<Completion> SendAsync(string model,Turn turn,Action<string> display,CancellationToken token)
     {
+        HttpRequestMessage request;
+        GoPermit permit;
+        Charge reservation;
+        TaskCompletionSource tracker;
+        CancellationToken stopToken;
         lock (gate)
         {
-            var permit=Validate(model,turn);
+            permit=Validate(model,turn);
             var session=ConversationId(turn.Session);
             var payload=GoModel.Serialize(model,turn,permit.Limit.Output);
             token.ThrowIfCancellationRequested();
-            var request=Request(HttpMethod.Post,"openai/v1/chat/completions",session);
+            request=Request(HttpMethod.Post,"openai/v1/chat/completions",session);
             request.Content=new ByteArrayContent(payload);
             request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
-            Charge reservation;
             try { reservation=ledger.Reserve(permit,session,GoModel.UpperBound(payload,turn)); }
             catch { request.Dispose(); throw; }
             task=turn.Task;
-            inFlight=true;
-            return CompleteAsync(request,permit,reservation,display,token);
+            arming=GoArmingState.BoundInFlight;
+            tracker=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            flight=tracker.Task;
+            stopToken=stop.Token;
         }
+        return CompleteAsync(request,permit,reservation,display,token,stopToken,tracker);
     }
 
     private async Task<Completion> CompleteAsync(HttpRequestMessage request,GoPermit permit,Charge hold,
-        Action<string> display,CancellationToken token)
+        Action<string> display,CancellationToken token,CancellationToken stopToken,TaskCompletionSource tracker)
     {
         using var message=request;
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token,stop.Token);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token,stopToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(100));
         var start=clock.GetTimestamp();
         long? firstText=null;
@@ -384,13 +425,45 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new ModelError("TIMEOUT"); }
         catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT"); }
-        finally { lock (gate) inFlight=false; }
+        finally
+        {
+            lock (gate)
+            {
+                if (arming==GoArmingState.BoundInFlight)
+                    arming=armed!=null ? GoArmingState.BoundIdle : GoArmingState.Disarmed;
+            }
+            tracker.TrySetResult();
+        }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        lock (gate) { closed=true; stop.Cancel(); }
-        try { await probe.ConfigureAwait(false); }
-        finally { http.Dispose(); stop.Dispose(); }
+        Task? toAwait;
+        Task activeProbe=Task.CompletedTask,activeFlight=Task.CompletedTask;
+        TaskCompletionSource? gateTcs=null;
+        lock (gate)
+        {
+            if (disposeTask!=null) return new(disposeTask);
+            phase=GoClientPhase.Closed;
+            ResetVerifiedState();
+            stop.Cancel();
+            activeProbe=probe;
+            activeFlight=flight;
+            gateTcs=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            toAwait=disposeTask=gateTcs.Task;
+        }
+        _=DrainDisposeAsync(activeProbe,activeFlight,gateTcs);
+        return new(toAwait);
+    }
+
+    private async Task DrainDisposeAsync(Task activeProbe,Task activeFlight,TaskCompletionSource gateTcs)
+    {
+        try
+        {
+            try { await Task.WhenAll(activeProbe,activeFlight).ConfigureAwait(false); }
+            catch (Exception e) when (e is not OutOfMemoryException) { }
+            finally { http.Dispose(); stop.Dispose(); }
+        }
+        finally { gateTcs.TrySetResult(); }
     }
 }

@@ -170,6 +170,16 @@ internal static class ChatCompletionsWire
         }
     }
 
+    private enum StreamPhase { Streaming, Finished, Done }
+
+    private static int FinishSeverity(string reason)=>reason switch
+    {
+        "content_filter"=>3,
+        "length"=>2,
+        "tool_calls"=>1,
+        _=>0
+    };
+
     private sealed class Part
     {
         internal string? Id,Name;
@@ -182,15 +192,16 @@ internal static class ChatCompletionsWire
         var calls=new SortedDictionary<int,Part>();
         var text=new StringBuilder();
         var reasoning=new StringBuilder();
+        var phase=StreamPhase.Streaming;
         string? finish=null;
         Usage? usage=null;
-        bool refused=false,done=false;
+        var refused=false;
         int frames=0;
         try
         {
             await foreach (var (_,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
             {
-                if (data=="[DONE]") { done=true; break; }
+                if (data=="[DONE]") { phase=StreamPhase.Done; break; }
                 if (++frames>131_072) throw new ModelError("BAD_STREAM");
                 var root=Sse.Parse(data);
                 if (root.TryGetProperty("error",out var errEl) && errEl.ValueKind!=JsonValueKind.Null) throw new ModelError("SERVER",true);
@@ -204,6 +215,7 @@ internal static class ChatCompletionsWire
                             if (delta.TryGetProperty("content",out var content) && content.ValueKind==JsonValueKind.String)
                             {
                                 var chunk=content.GetString()!;
+                                if (phase==StreamPhase.Finished && chunk.Length>0) throw new ModelError("BAD_STREAM");
                                 if (text.Length+chunk.Length>128*1024) throw new ModelError("LIMIT");
                                 text.Append(chunk);
                                 if (chunk.Length>0) { generated?.Invoke();display(chunk); }
@@ -212,28 +224,46 @@ internal static class ChatCompletionsWire
                                 if (delta.TryGetProperty(name,out var thinking) && thinking.ValueKind==JsonValueKind.String &&
                                     thinking.GetString() is {Length:>0} chunk)
                                 {
+                                    if (phase==StreamPhase.Finished) throw new ModelError("BAD_STREAM");
                                     generated?.Invoke();
                                     reasoning.Append(chunk);
                                     break;
                                 }
                             if (delta.TryGetProperty("refusal",out var refusal) && refusal.ValueKind==JsonValueKind.String &&
-                                refusal.GetString()!.Length>0) refused=true;
+                                refusal.GetString()!.Length>0)
+                            {
+                                if (phase==StreamPhase.Finished) throw new ModelError("BAD_STREAM");
+                                refused=true;
+                            }
                             if (delta.TryGetProperty("tool_calls",out var fragments) && fragments.ValueKind==JsonValueKind.Array)
+                            {
                                 foreach (var fragment in fragments.EnumerateArray())
                                 {
+                                    if (phase==StreamPhase.Finished) throw new ModelError("BAD_STREAM");
                                     generated?.Invoke();
                                     int at;
                                     if (fragment.TryGetProperty("index",out var i) && i.ValueKind==JsonValueKind.Number)
                                         at=i.GetInt32();
                                     else
                                     {
-                                        // Without an index, a repeated id continues its own call and a bare fragment the latest one.
+                                        // Without an index, a repeated id continues its own call, an id-only header followed by a name
+                                        // attaches to that same open slot, and a bare fragment continues the latest call.
                                         var named=fragment.TryGetProperty("id",out var idCheck) && idCheck.ValueKind==JsonValueKind.String ? idCheck.GetString() : null;
                                         var hasId=!string.IsNullOrEmpty(named);
                                         var hasName=fragment.TryGetProperty("function",out var fnCheck) && fnCheck.ValueKind==JsonValueKind.Object &&
                                             fnCheck.TryGetProperty("name",out var nCheck) && nCheck.ValueKind==JsonValueKind.String && nCheck.GetString() is {Length:>0};
-                                        at=hasId && calls.Any(c=>c.Value.Id==named) ? calls.First(c=>c.Value.Id==named).Key :
-                                            calls.Count==0 ? 0 : hasId || hasName ? calls.Keys.Last()+1 : calls.Keys.Last();
+                                        if (hasId && calls.Any(c=>c.Value.Id==named))
+                                            at=calls.First(c=>c.Value.Id==named).Key;
+                                        else if (calls.Count==0)
+                                            at=0;
+                                        else if (hasId)
+                                            at=calls.Keys.Last()+1;
+                                        else if (hasName && calls[calls.Keys.Last()].Name==null)
+                                            at=calls.Keys.Last();
+                                        else if (hasName)
+                                            at=calls.Keys.Last()+1;
+                                        else
+                                            at=calls.Keys.Last();
                                     }
                                     if (at is <0 or >=32) throw new ModelError("BAD_STREAM");
                                     if (!calls.TryGetValue(at,out var part)) calls[at]=part=new Part();
@@ -254,10 +284,15 @@ internal static class ChatCompletionsWire
                                     }
                                     if (part.Arguments.Length>256*1024) throw new ModelError("LIMIT");
                                 }
+                            }
                         }
                         if (choice.TryGetProperty("finish_reason",out var reason) && reason.ValueKind==JsonValueKind.String &&
                             reason.GetString() is {Length:>0} finishText)
-                            finish=finishText;
+                        {
+                            if (finish==null || FinishSeverity(finishText)>=FinishSeverity(finish))
+                                finish=finishText;
+                            phase=StreamPhase.Finished;
+                        }
                         if (choice.TryGetProperty("usage",out var choiceMeter) && choiceMeter.ValueKind==JsonValueKind.Object)
                             usage=ReadUsage(choiceMeter);
                     }
@@ -266,7 +301,7 @@ internal static class ChatCompletionsWire
             }
         }
         catch (Exception ex) when (Sse.BadPayload(ex)) { throw new ModelError("BAD_STREAM"); }
-        if (finish==null) throw new ModelError(done ? "BAD_STREAM" : "TRUNCATED");
+        if (finish==null) throw new ModelError(phase==StreamPhase.Done ? "BAD_STREAM" : "TRUNCATED");
         // Providers that do not stream usage are marked, never counted as zero cost.
         usage??=new Usage(0,0,BillingSource:"unreported");
         if (refused || finish=="content_filter") throw new ModelError("REFUSAL",true,usage:usage);
