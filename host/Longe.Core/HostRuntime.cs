@@ -25,6 +25,10 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
         root = services;
     }
 
+    private enum Lifecycle { Created, Starting, Running, Disposing, Disposed }
+
+    private readonly SemaphoreSlim lifecycleGate = new(1,1);
+    private Lifecycle lifecycle = Lifecycle.Created;
     private MountedComposition? mounted;
 
     private sealed class Inspection(string key)
@@ -80,17 +84,36 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
     // to its catalog. Normal startup loads no user files, script runner, console or watcher.
     internal async Task<MountedComposition> StartTrustedAsync(PluginCatalog catalog)
     {
-        if (mounted != null) throw new InvalidOperationException();
-        catalog.Register("supervision",() => new LifecycleSupervisorPlugin());
-        catalog.Register("application-directory",() => Plugin.From(ctx =>
+        await lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            ctx.Provide(new DirectoryService());
-        },typeof(ILifecycleSupervisor)));
-        var loader = new CompositionLoader(catalog);
-        mounted = await loader.LoadAsync(root,CoreComposition);
-        await root.StartAsync();
-        _ = root.Require<DirectoryService>();
-        return mounted;
+            if (lifecycle != Lifecycle.Created) throw new InvalidOperationException();
+            lifecycle = Lifecycle.Starting;
+            catalog.Register("supervision",() => new LifecycleSupervisorPlugin());
+            catalog.Register("application-directory",() => Plugin.From(ctx =>
+            {
+                ctx.Provide(new DirectoryService());
+            },typeof(ILifecycleSupervisor)));
+            var loader = new CompositionLoader(catalog);
+            MountedComposition? loaded = null;
+            try
+            {
+                loaded = await loader.LoadAsync(root,CoreComposition).ConfigureAwait(false);
+                await root.StartAsync().ConfigureAwait(false);
+                _ = root.Require<DirectoryService>();
+                mounted = loaded;
+                lifecycle = Lifecycle.Running;
+                return loaded;
+            }
+            catch
+            {
+                mounted = null;
+                lifecycle = Lifecycle.Created;
+                if (loaded != null) await loaded.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+        finally { lifecycleGate.Release(); }
     }
 
     // R-2. The admission trial uses an isolated, non-publishing fiber. It cannot announce a
@@ -169,7 +192,24 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
 
     public async ValueTask DisposeAsync()
     {
-        try { if (mounted != null) await mounted.DisposeAsync(); }
-        finally { await root.DisposeAsync(); }
+        MountedComposition? toDispose;
+        await lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (lifecycle is Lifecycle.Disposing or Lifecycle.Disposed) return;
+            lifecycle = Lifecycle.Disposing;
+            toDispose = mounted;
+            mounted = null;
+        }
+        finally { lifecycleGate.Release(); }
+        try { if (toDispose != null) await toDispose.DisposeAsync().ConfigureAwait(false); }
+        finally
+        {
+            await root.DisposeAsync().ConfigureAwait(false);
+            await lifecycleGate.WaitAsync().ConfigureAwait(false);
+            try { lifecycle = Lifecycle.Disposed; }
+            finally { lifecycleGate.Release(); }
+            lifecycleGate.Dispose();
+        }
     }
 }

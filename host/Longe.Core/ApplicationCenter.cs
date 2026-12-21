@@ -36,18 +36,39 @@ public sealed record AppCall(string Key, long Generation, string Token, string O
 public sealed partial class ApplicationCenter(string home, HostRuntime runtime, IApplicationServices? extensions = null,
     StorageHealth? storage = null) : IAsyncDisposable
 {
+    private enum CenterPhase { Created, Starting, Running, Disposing, Disposed }
+
+    private abstract record SlotRuntime
+    {
+        internal sealed record Unmounted : SlotRuntime;
+        internal sealed record MountFailed(string Problem) : SlotRuntime;
+        internal sealed record Mounted(PluginHandle Handle, IScopedServices? Extensions) : SlotRuntime;
+        internal sealed record Disposed : SlotRuntime;
+        internal static readonly Unmounted Empty = new();
+        internal static readonly Disposed Gone = new();
+    }
+
     private sealed class Slot(AppLabel label, HostService service)
     {
         internal AppLabel Label { get; } = label;
         internal HostService Service { get; } = service;
         internal SemaphoreSlim Gate { get; } = new(1,1);
-        internal PluginHandle? Handle;
-        internal IScopedServices? Extensions;
-        internal string? Problem;
+        private SlotRuntime runtimeState = SlotRuntime.Empty;
+
+        internal SlotRuntime Runtime
+        {
+            get => Volatile.Read(ref runtimeState);
+            set => Volatile.Write(ref runtimeState,value);
+        }
+
+        internal PluginHandle? Handle => Runtime is SlotRuntime.Mounted m ? m.Handle : null;
+        internal IScopedServices? Extensions => Runtime is SlotRuntime.Mounted m ? m.Extensions : null;
+        internal string? Problem => Runtime is SlotRuntime.MountFailed f ? f.Problem : null;
     }
 
     private readonly ConcurrentDictionary<string,Slot> slots = new(StringComparer.Ordinal);
     private readonly Lock creation = new();
+    private readonly Lock lifecycleGate = new();
     private readonly byte[] previewSecret = RandomNumberGenerator.GetBytes(32);
     // R-10. Voided first installs, which have no journal yet. Guarded by `creation`. The seal and
     // trial stamp an install needs are bound to `previewSecret`, so this process is their lifetime.
@@ -57,9 +78,13 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     // Filled by startup. Afterwards only ResumeAsync changes it, one call at a time.
     private readonly SemaphoreSlim resuming = new(1,1);
     private readonly HashSet<string> waiting = new(StringComparer.Ordinal);
-    private bool legacy;
-    private bool unavailable;
-    private bool damaged;
+    private CenterPhase centerPhase = CenterPhase.Created;
+    private Task? disposeTask;
+    private volatile bool legacy;
+    private volatile bool unavailable;
+    private volatile bool damaged;
+
+    private bool IsUnavailable => unavailable || centerPhase is CenterPhase.Disposing or CenterPhase.Disposed;
 
     private static string Key(string identity) => VerifiedPackage.Hash(Encoding.UTF8.GetBytes(identity));
     private static bool IsKey(string? key) => key is { Length:64 } && key.All(char.IsAsciiHexDigitLower);
@@ -105,64 +130,78 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
 
     public async Task StartAsync()
     {
-        mode = ReadMode();
-        // A pre-D-9 draft is never run or assigned to a new publisher. Offer its owner export
-        // independently; unreadable early state never means a fresh install.
-        var previous = Path.Combine(home,DevelopmentProfile.PreviousDraft);
-        var oldRegistry = Path.Combine(home,DevelopmentProfile.Registry);
-        if (File.Exists(previous) || File.Exists(oldRegistry))
+        lock (lifecycleGate)
         {
-            try
-            {
-                var content = PreviousContent();
-                legacy = content.Revision != 0 || content.Text.Length > 0;
-                if (!DevelopmentProfile.Load<Registry>(home,DevelopmentProfile.Registry,16*1024*1024)
-                    .Valid(PreviousProfile.Identity)) unavailable = true;
-            }
-            catch (Exception error) when (BadFile(error) || error is HostError) { unavailable = true; }
-            if (!unavailable && !OperatingSystem.IsWindows() && !Directory.Exists(directory) &&
-                new DirectoryInfo(directory).LinkTarget is null)
-                Directory.CreateDirectory(directory,UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            if (centerPhase != CenterPhase.Created) throw new InvalidOperationException("ApplicationCenter already started.");
+            centerPhase = CenterPhase.Starting;
         }
-        if (!PrivateDirectory(directory)) { unavailable = true; return; }
-        string[] entries;
-        try { entries = Directory.GetDirectories(directory); }
-        catch (Exception error) when (BadFile(error)) { unavailable = true; return; }
-        var loaded = new List<(string Key,Slot Slot)>();
-        foreach (var path in entries)
+        try
         {
-            try
+            Volatile.Write(ref mode,ReadMode());
+            // A pre-D-9 draft is never run or assigned to a new publisher. Offer its owner export
+            // independently; unreadable early state never means a fresh install.
+            var previous = Path.Combine(home,DevelopmentProfile.PreviousDraft);
+            var oldRegistry = Path.Combine(home,DevelopmentProfile.Registry);
+            if (File.Exists(previous) || File.Exists(oldRegistry))
             {
-                var key = Path.GetFileName(path);
-                if (!IsKey(key) || !PrivateDirectory(path)) { damaged = true; continue; }
-                var label=DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048);
-                if (Retain(key,label)) continue;
-                loaded.Add((key,Load(key,label)));
+                try
+                {
+                    var content = PreviousContent();
+                    legacy = content.Revision != 0 || content.Text.Length > 0;
+                    if (!DevelopmentProfile.Load<Registry>(home,DevelopmentProfile.Registry,16*1024*1024)
+                        .Valid(PreviousProfile.Identity)) unavailable = true;
+                }
+                catch (Exception error) when (BadFile(error) || error is HostError) { unavailable = true; }
+                if (!unavailable && !OperatingSystem.IsWindows() && !Directory.Exists(directory) &&
+                    new DirectoryInfo(directory).LinkTarget is null)
+                    Directory.CreateDirectory(directory,UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
-            catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException)
+            if (!PrivateDirectory(directory)) { unavailable = true; return; }
+            string[] entries;
+            try { entries = Directory.GetDirectories(directory); }
+            catch (Exception error) when (BadFile(error)) { unavailable = true; return; }
+            var loaded = new List<(string Key,Slot Slot)>();
+            foreach (var path in entries)
             {
-                damaged = true;
+                try
+                {
+                    var key = Path.GetFileName(path);
+                    if (!IsKey(key) || !PrivateDirectory(path)) { damaged = true; continue; }
+                    var label=DevelopmentProfile.Load<AppLabel>(path,"identity.json",2048);
+                    if (Retain(key,label)) continue;
+                    loaded.Add((key,Load(key,label)));
+                }
+                catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException)
+                {
+                    damaged = true;
+                }
+            }
+            if (unavailable) return;
+            // R-23, R-28. An interrupted close of developer mode finishes before any re-check,
+            // unless storage is paused (then start stays read-only and ResumeAsync finishes it).
+            if (storage?.Snapshot.AdmissionPaused != true)
+            {
+                try { await ResumeClosingAsync(); }
+                catch (Exception error) when (BadFile(error) || error is HostError) { damaged = true; }
+            }
+            foreach (var (key,slot) in loaded)
+            {
+                try
+                {
+                    if (!await slot.Service.StartAsync())
+                        lock (waiting) waiting.Add(key);
+                    await SynchronizeAsync(key,slot);
+                }
+                catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException)
+                {
+                    damaged = true;
+                }
             }
         }
-        if (unavailable) return;
-        // R-23, R-28. An interrupted close of developer mode finishes before any re-check,
-        // unless storage is paused (then start stays read-only and ResumeAsync finishes it).
-        if (storage?.Snapshot.AdmissionPaused != true)
+        finally
         {
-            try { ResumeClosing(); }
-            catch (Exception error) when (BadFile(error) || error is HostError) { damaged = true; }
-        }
-        foreach (var (key,slot) in loaded)
-        {
-            try
-            {
-                if (!await slot.Service.StartAsync()) waiting.Add(key);
-                await SynchronizeAsync(key,slot);
-            }
-            catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException)
-            {
-                damaged = true;
-            }
+            lock (lifecycleGate)
+                if (centerPhase == CenterPhase.Starting) centerPhase = CenterPhase.Running;
         }
     }
 
@@ -170,21 +209,19 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     // an interrupted operation or marks a damaged package. No request is sent or repeated.
     public async Task ResumeAsync()
     {
+        if (IsUnavailable) return;
         await resuming.WaitAsync();
         try
         {
-            if (storage?.Snapshot.AdmissionPaused != true && Volatile.Read(ref mode).Closing.Length > 0)
+            if (IsUnavailable) return;
+            if (storage?.Snapshot.AdmissionPaused != true && Volatile.Read(ref mode).Phase == DeveloperModePhase.Closing)
             {
-                try
-                {
-                    var closing = Volatile.Read(ref mode).Closing;
-                    ResumeClosing();
-                    foreach (var key in closing)
-                        if (slots.TryGetValue(key,out var slot)) await SynchronizeAsync(key,slot);
-                }
+                try { await ResumeClosingAsync(); }
                 catch (Exception error) when (BadFile(error) || error is HostError) { }
             }
-            foreach (var key in waiting.ToArray())
+            string[] pendingKeys;
+            lock (waiting) pendingKeys = waiting.ToArray();
+            foreach (var key in pendingKeys)
             {
                 try
                 {
@@ -193,7 +230,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                     try
                     {
                         if (!await slot.Service.StartAsync()) continue;
-                        waiting.Remove(key);
+                        lock (waiting) waiting.Remove(key);
                         await SynchronizeAsync(key,slot);
                     }
                     finally { slot.Gate.Release(); }
@@ -215,15 +252,9 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     {
         var current = slot.Service.State();
         bool live = current.State == "active" && current.Pending == null;
-        if (live && slot.Handle is { IsActive:true } &&
+        if (live && slot.Runtime is SlotRuntime.Mounted { Handle.IsActive:true } &&
             runtime.Lookup(key)?.Info.Generation == current.Generation) return;
-        if (slot.Handle != null)
-        {
-            await CloseServices(slot);
-            await slot.Handle.DisposeAsync();
-            slot.Handle = null;
-        }
-        slot.Problem = null;
+        await UnmountSlotAsync(slot,SlotRuntime.Empty);
         if (!live)
         {
             var reason = current.State switch
@@ -238,14 +269,30 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         }
         try
         {
-            slot.Handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active());
+            var handle = await runtime.MountAsync(key,current.Generation!.Value,slot.Service.Active());
+            slot.Runtime = new SlotRuntime.Mounted(handle,null);
             views.RevokeApp(key, current.Generation!.Value, "generation_changed");
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             // Keep the confirmed journal; do not report a missing provider as a running application.
-            slot.Problem = "NOT_READY";
+            slot.Runtime = new SlotRuntime.MountFailed("NOT_READY");
             views.RevokeApp(key, null, "not_ready");
+        }
+    }
+
+    private static async ValueTask UnmountSlotAsync(Slot slot, SlotRuntime nextState)
+    {
+        var previous = slot.Runtime;
+        slot.Runtime = nextState;
+        if (previous is not SlotRuntime.Mounted mounted) return;
+        try
+        {
+            if (mounted.Extensions is { } scope) await scope.DisposeAsync();
+        }
+        finally
+        {
+            await mounted.Handle.DisposeAsync();
         }
     }
 
@@ -253,8 +300,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     // Report only the provider that can serve this exact installation.
     private AppLease? CurrentLease(string key, Slot slot, HostState state)
     {
-        if (unavailable || state is not { State:"active", Pending:null } ||
-            slot.Handle is not { IsActive:true }) return null;
+        if (IsUnavailable || state is not { State:"active", Pending:null } ||
+            slot.Runtime is not SlotRuntime.Mounted { Handle.IsActive:true }) return null;
         var lease = runtime.Lookup(key);
         return lease != null && !lease.Stopping.IsCancellationRequested &&
             lease.Info.Key == key && lease.Info.Generation == state.Generation ?
@@ -591,17 +638,59 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
     public ViewSummary GetView(string viewId) =>
         views.Get(viewId) ?? throw new HostError("NO_VIEW", 404);
 
+    public bool IsViewLive(string viewId) =>
+        views.Get(viewId) is { Phase: "pending" or "active" };
+
     public ViewsSnapshot Views() => views.Snapshot();
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
+    {
+        Task draining;
+        lock (lifecycleGate)
+        {
+            if (centerPhase == CenterPhase.Disposed) return ValueTask.CompletedTask;
+            if (centerPhase == CenterPhase.Disposing) return new ValueTask(disposeTask!);
+            centerPhase = CenterPhase.Disposing;
+            unavailable = true;
+            disposeTask = draining = DisposeCoreAsync();
+        }
+        return new ValueTask(draining);
+    }
+
+    private async Task DisposeCoreAsync()
     {
         views.RevokeAll("shutdown");
-        foreach (var slot in slots.Values)
+        await resuming.WaitAsync();
+        try
         {
-            await CloseServices(slot);
-            if (slot.Handle != null) await slot.Handle.DisposeAsync();
-            slot.Gate.Dispose();
+            await modeGate.WaitAsync();
+            try
+            {
+                var all = slots.Values.ToArray();
+                slots.Clear();
+                foreach (var slot in all)
+                {
+                    await slot.Gate.WaitAsync();
+                    try { await UnmountSlotAsync(slot,SlotRuntime.Gone); }
+                    finally
+                    {
+                        slot.Gate.Release();
+                        slot.Gate.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                modeGate.Release();
+                modeGate.Dispose();
+            }
         }
-        CryptographicOperations.ZeroMemory(previewSecret);
+        finally
+        {
+            resuming.Release();
+            resuming.Dispose();
+            CryptographicOperations.ZeroMemory(previewSecret);
+            lock (lifecycleGate) centerPhase = CenterPhase.Disposed;
+        }
     }
 }

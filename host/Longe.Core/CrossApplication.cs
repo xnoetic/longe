@@ -15,16 +15,25 @@ public sealed record DeveloperModeRecord(bool Enabled, string[] Closing)
         try
         {
             var value = DevelopmentProfile.Load<DeveloperModeRecord>(home,File,64 * 1024);
-            return value.Closing is { } closing &&
-                closing.All(key => key is { Length: 64 } && key.All(char.IsAsciiHexDigitLower)) ? value : new(false,[]);
+            if (value.Closing is not { } closing ||
+                !closing.All(key => key is { Length: 64 } && key.All(char.IsAsciiHexDigitLower)))
+                return new(false,[]);
+            // Normalize any corrupted (Enabled: false, Closing: non-empty) record into the explicit Closing state.
+            return closing.Length > 0 ? new(true,closing) : new(value.Enabled,[]);
         }
         catch (Exception error) when (error is IOException or System.Text.Json.JsonException or
             UnauthorizedAccessException or InvalidDataException or ArgumentException) { return new(false,[]); }
     }
 
+    /// <summary>Explicit 3-state phase: Off (false, []), On (true, []), Closing (true, non-empty).</summary>
+    public DeveloperModePhase Phase => Closing.Length > 0 ? DeveloperModePhase.Closing :
+        Enabled ? DeveloperModePhase.On : DeveloperModePhase.Off;
+
     /// <summary>R-22. While a close is unfinished the mode still counts as on.</summary>
-    public bool On => Enabled || Closing.Length > 0;
+    public bool On => Phase != DeveloperModePhase.Off;
 }
+
+public enum DeveloperModePhase { Off, On, Closing }
 
 /// <summary>R-6, R-16..R-21. One itemized reason in a cross-application refusal: the other
 /// application's name when installed, its publisher fingerprint, package ID, the range involved and why.
@@ -219,6 +228,7 @@ public sealed partial class ApplicationCenter
     {
         if (!Facts().Mode) return;
         var held = new Dictionary<string,Slot>(StringComparer.Ordinal);
+        var disabled = new List<string>();
         try
         {
             while (true)
@@ -228,7 +238,6 @@ public sealed partial class ApplicationCenter
                     await target.Slot.Gate.WaitAsync();
                     held.Add(target.Key,target.Slot);
                 }
-                string[] closed;
                 lock (crossApp)
                 {
                     var nodes = Nodes();
@@ -238,28 +247,42 @@ public sealed partial class ApplicationCenter
                             .Select(n => new AppRef(n.Key,n.Slot.Label.Name)).ToArray());
                     var targets = nodes.Where(n => n.Node.Dev && n.Node.State == "active").ToList();
                     if (targets.Any(n => !held.ContainsKey(n.Key))) continue;
-                    closed = targets.Select(n => n.Key).ToArray();
+                    var closed = targets.Select(n => n.Key).ToArray();
                     WriteMode(new(true,closed));
-                    foreach (var target in targets) target.Slot.Service.DisableForClose();
+                    foreach (var target in targets)
+                    {
+                        target.Slot.Service.DisableForClose();
+                        disabled.Add(target.Key);
+                    }
                     WriteMode(new(false,[]));
                 }
-                foreach (var key in closed) await SynchronizeAsync(key,held[key]);
                 return;
             }
         }
         finally
         {
-            foreach (var slot in held.Values) slot.Gate.Release();
+            // Synchronize every slot disabled on disk even if a later target threw mid-close, while still holding slot gates.
+            try
+            {
+                foreach (var key in disabled)
+                    if (held.TryGetValue(key,out var slot)) await SynchronizeAsync(key,slot);
+            }
+            finally
+            {
+                foreach (var slot in held.Values) slot.Gate.Release();
+            }
         }
     }
 
     // R-23. Before any re-check or request: finish an interrupted close. An application still with an
     // unresolved operation keeps the journal, and the mode stays on until it is resolved (R-5).
-    private void ResumeClosing()
+    // Caller holds modeGate (or runs exclusively during StartAsync) and any relevant slot gates + crossApp.
+    private string[] ResumeClosingLocked()
     {
-        var current = mode;
-        if (current.Closing.Length == 0) return;
+        var current = Volatile.Read(ref mode);
+        if (current.Phase != DeveloperModePhase.Closing) return [];
         var left = new List<string>();
+        var touched = new List<string>();
         foreach (var key in current.Closing)
         {
             if (!slots.TryGetValue(key,out var slot)) continue;
@@ -267,10 +290,50 @@ public sealed partial class ApplicationCenter
             {
                 slot.Service.Reconcile();
                 slot.Service.DisableForClose();
+                touched.Add(key);
             }
             catch (HostError) { left.Add(key); }
         }
         WriteMode(left.Count == 0 ? new(false,[]) : new(true,left.ToArray()));
+        return touched.ToArray();
+    }
+
+    private async Task ResumeClosingAsync()
+    {
+        await modeGate.WaitAsync();
+        var held = new Dictionary<string,Slot>(StringComparer.Ordinal);
+        string[] touched = [];
+        try
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref mode);
+                if (current.Phase != DeveloperModePhase.Closing) return;
+                var missing = current.Closing.Where(k => !held.ContainsKey(k) && slots.ContainsKey(k))
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+                if (missing.Length > 0)
+                {
+                    foreach (var key in missing)
+                    {
+                        if (slots.TryGetValue(key,out var slot))
+                        {
+                            await slot.Gate.WaitAsync();
+                            held.Add(key,slot);
+                        }
+                    }
+                    continue;
+                }
+                lock (crossApp) touched = ResumeClosingLocked();
+                break;
+            }
+            foreach (var key in touched)
+                if (held.TryGetValue(key,out var slot)) await SynchronizeAsync(key,slot);
+        }
+        finally
+        {
+            foreach (var slot in held.Values) slot.Gate.Release();
+            modeGate.Release();
+        }
     }
 
     /// <summary>R-24. Only the owner's trusted UI, only while developer mode is on. Reads the chosen

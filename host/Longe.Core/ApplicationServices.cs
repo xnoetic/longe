@@ -259,10 +259,16 @@ public sealed partial class ApplicationCenter
                 IsCurrent(call.Key,slot,lease), grant != null && lease.Capabilities.Contains(grant)))
                 throw new HostError("DENIED",403);
             if (call.Input.ValueKind != JsonValueKind.Object) throw new HostError("BAD_INPUT",400);
-            slot.Extensions ??= extensions.Bind(new ServiceBinding(Owner(call.Key,slot),call.Generation,
-                state.Digest!,[..lease.Capabilities],(begin,token) => BoundaryAsync(call.Key,slot,lease,begin,token))
-                { Earlier=[..retired.Select(x => new AppOwner(x.Key,x.Value.Label.Identity,Path.Combine(directory,x.Key,"sessions-v1")))] });
-            var result = action(slot.Extensions);
+            if (slot.Runtime is not SlotRuntime.Mounted mounted) throw new HostError("DENIED",403);
+            var scope = mounted.Extensions;
+            if (scope == null)
+            {
+                scope = extensions.Bind(new ServiceBinding(Owner(call.Key,slot),call.Generation,
+                    state.Digest!,[..lease.Capabilities],(begin,token) => BoundaryAsync(call.Key,slot,lease,begin,token))
+                    { Earlier=[..retired.Select(x => new AppOwner(x.Key,x.Value.Label.Identity,Path.Combine(directory,x.Key,"sessions-v1")))] });
+                slot.Runtime = mounted with { Extensions = scope };
+            }
+            var result = action(scope);
             if (!IsCurrent(call.Key,slot,lease)) throw new HostError("DENIED",403);
             return result;
         }
@@ -271,8 +277,8 @@ public sealed partial class ApplicationCenter
 
     private static async ValueTask CloseServices(Slot slot)
     {
-        if (slot.Extensions is not { } scope) return;
-        slot.Extensions = null;
+        if (slot.Runtime is not SlotRuntime.Mounted { Extensions: { } scope } mounted) return;
+        slot.Runtime = mounted with { Extensions = null };
         await scope.DisposeAsync();
     }
 }

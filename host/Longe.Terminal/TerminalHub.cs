@@ -27,6 +27,14 @@ public sealed class TerminalHub : IAsyncDisposable
     public const int MaxTerminals=16, MaxCols=500, MaxRows=200, MaxInput=64*1024;
     internal static readonly TimeSpan Unattended=TimeSpan.FromHours(2);
 
+    private enum HubPhase { Idle, Active, Disposing, Closed }
+    private enum EntryPhase { Running, Exited, Closing, Closed }
+    private sealed record ModelBinding(string Label,string Destination,Func<string,CancellationToken,Task<string?>> Ask);
+    private sealed record AssistState(bool History,bool Completion,ModelBinding? Model,string? Issue)
+    {
+        internal AssistView ToView()=>new(History,Completion,Model?.Label,Model?.Destination,Issue);
+    }
+
     private sealed class Entry
     {
         internal required string Id;
@@ -36,22 +44,24 @@ public sealed class TerminalHub : IAsyncDisposable
         internal TerminalProcess? Process;
         internal SuggestionSocket? Socket;
         internal long IdleSince;
-        internal bool Closing, Shown;
+        internal EntryPhase Phase=EntryPhase.Running;
+        internal bool Shown;
     }
 
     private readonly IReadOnlyList<string> helper;
     private readonly TimeProvider clock;
     private readonly Lock gate=new();
     private readonly Dictionary<string,Entry> entries=new(StringComparer.Ordinal);
+    private readonly HashSet<Task> discarding=new();
     private readonly HashSet<string> clients=new(StringComparer.Ordinal);
     private readonly ITimer sweep;
     private string? root;
     private ShellChoice[]? shells;
     private TaskCompletionSource pulse=new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long version=1;
-    private bool closed;
-    private AssistView assist=new(true,true,null,null,null);
-    private Func<string,CancellationToken,Task<string?>>? model;
+    private HubPhase hubPhase=HubPhase.Idle;
+    private Task? disposeTask;
+    private AssistState assist=new(true,true,null,null);
 
     /// <param name="helperCommand">How a shell without Unix sockets starts <see cref="SuggestionClient"/>.</param>
     public TerminalHub(IReadOnlyList<string> helperCommand,TimeProvider? time=null)
@@ -65,8 +75,8 @@ public sealed class TerminalHub : IAsyncDisposable
     internal System.Collections.IDictionary? Inherited { get; init; }
 
     public IReadOnlyList<ShellChoice> Shells=>shells??=ShellCatalog.Find();
-    public AssistView Assist { get { lock (gate) return assist; } }
-    internal string? RunDirectory=>root;
+    public AssistView Assist { get { lock (gate) return assist.ToView(); } }
+    internal string? RunDirectory { get { lock (gate) return root; } }
     internal int Pid(string id) { lock (gate) return entries[id].Process!.Pid; }
 
     public TerminalView Open(string client,string? shell,string folder,int cols,int rows,string? workspace=null,bool fallbackHome=false)
@@ -82,15 +92,22 @@ public sealed class TerminalHub : IAsyncDisposable
         {
             Known(client);
             if (entries.Count>=MaxTerminals) throw new TerminalError("TERMINAL_LIMIT");
-            if (root==null)
+            if (hubPhase==HubPhase.Idle)
             {
                 // Owner only. Temporary names are random and the directory must be new.
                 var fresh=Directory.CreateTempSubdirectory("longe-").FullName;
-                ShellCatalog.Publish(Path.Combine(fresh,"scripts"),helper);
+                try { ShellCatalog.Publish(Path.Combine(fresh,"scripts"),helper); }
+                catch
+                {
+                    try { Directory.Delete(fresh,true); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    throw;
+                }
                 root=fresh;
+                hubPhase=HubPhase.Active;
             }
             var id=Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-            var own=Path.Combine(root,id[..8]);
+            var own=Path.Combine(root!,id[..8]);
             Directory.CreateDirectory(own,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
             var mark=ShellCatalog.Reports(choice) ? Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) : null;
             var entry=new Entry
@@ -99,7 +116,7 @@ public sealed class TerminalHub : IAsyncDisposable
                 View=new(id,choice.Name,folder,cols,rows,"running",null,client,scope,fallbackHome,mark)
             };
             WriteSources(entry);
-            var (args,extra)=ShellCatalog.Launch(choice,Path.Combine(root,"scripts"),own,mark,Inherited);
+            var (args,extra)=ShellCatalog.Launch(choice,Path.Combine(root!,"scripts"),own,mark,Inherited);
             var env=ShellCatalog.Environments(Inherited);
             foreach (var (key,value) in extra) env[key]=value;
             env["PWD"]=folder;
@@ -114,7 +131,8 @@ public sealed class TerminalHub : IAsyncDisposable
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException)
             {
-                _=Discard(entry);
+                entry.Phase=EntryPhase.Closing;
+                TrackDiscardLocked(entry);
                 throw new TerminalError("TERMINAL_FAILED");
             }
             entries.Add(id,entry);
@@ -123,6 +141,8 @@ public sealed class TerminalHub : IAsyncDisposable
             {
                 lock (gate)
                 {
+                    if (hubPhase is HubPhase.Disposing or HubPhase.Closed || entry.Phase!=EntryPhase.Running) return;
+                    entry.Phase=EntryPhase.Exited;
                     entry.View=entry.View with {State="exited",ExitCode=t.Result,Control=null};
                     entry.IdleSince=clock.GetTimestamp();
                     Changed();
@@ -135,7 +155,9 @@ public sealed class TerminalHub : IAsyncDisposable
     public void Input(string client,string id,byte[] data)
     {
         if (data.Length is 0 or >MaxInput) throw new TerminalError("BAD_INPUT");
-        if (!Controlled(client,id).Process!.Write(data)) throw new TerminalError("INPUT_FULL");
+        TerminalProcess process;
+        lock (gate) process=ControlledLocked(client,id).Process!;
+        if (!process.Write(data)) throw new TerminalError("INPUT_FULL");
     }
 
     public void Resize(string client,string id,int cols,int rows)
@@ -143,7 +165,7 @@ public sealed class TerminalHub : IAsyncDisposable
         CheckSize(cols,rows);
         lock (gate)
         {
-            var entry=Controlled(client,id);
+            var entry=ControlledLocked(client,id);
             if (entry.View.Cols==cols && entry.View.Rows==rows) return;
             entry.Process!.Resize(cols,rows);
             entry.View=entry.View with {Cols=cols,Rows=rows};
@@ -158,31 +180,35 @@ public sealed class TerminalHub : IAsyncDisposable
         {
             Known(client);
             var entry=Find(id);
-            if (entry.View.State!="running") throw new TerminalError("TERMINAL_ENDED");
+            if (entry.Phase!=EntryPhase.Running) throw new TerminalError("TERMINAL_ENDED");
             if (entry.View.Control==client || entry.View.Control!=null && !force) return;
             entry.View=entry.View with {Control=client};
             Changed();
         }
     }
 
-    public async Task CloseAsync(string id)
+    public Task CloseAsync(string id)
     {
-        Entry entry;
         lock (gate)
         {
-            entry=Find(id);
-            if (entry.Closing) return;
-            entry.Closing=true;
+            if (hubPhase is HubPhase.Disposing or HubPhase.Closed) return Task.CompletedTask;
+            var entry=Find(id);
+            if (entry.Phase is EntryPhase.Closing or EntryPhase.Closed) return Task.CompletedTask;
+            entry.Phase=EntryPhase.Closing;
             entries.Remove(id);
             Changed();
+            return TrackDiscardLocked(entry);
         }
-        await Discard(entry).ConfigureAwait(false);
     }
 
     /// <summary>R-23. Local sources only. They take effect at each terminal's next prompt.</summary>
     public AssistView Choose(bool history,bool completion)
     {
-        lock (gate) return Update(assist with {History=history,Completion=completion});
+        lock (gate)
+        {
+            if (hubPhase is HubPhase.Disposing or HubPhase.Closed) return assist.ToView();
+            return UpdateLocked(assist with {History=history,Completion=completion});
+        }
     }
 
     /// <summary>R-23, S-48. The caller has already shown the destination and has the user's confirmation.</summary>
@@ -190,8 +216,8 @@ public sealed class TerminalHub : IAsyncDisposable
     {
         lock (gate)
         {
-            model=ask;
-            return Update(assist with {Label=label,Destination=destination,Issue=null});
+            if (hubPhase is HubPhase.Disposing or HubPhase.Closed) return assist.ToView();
+            return UpdateLocked(assist with {Model=new ModelBinding(label,destination,ask),Issue=null});
         }
     }
 
@@ -199,8 +225,8 @@ public sealed class TerminalHub : IAsyncDisposable
     {
         lock (gate)
         {
-            model=null;
-            return Update(assist with {Label=null,Destination=null,Issue=issue});
+            if (hubPhase is HubPhase.Disposing or HubPhase.Closed) return assist.ToView();
+            return UpdateLocked(assist with {Model=null,Issue=issue});
         }
     }
 
@@ -211,7 +237,7 @@ public sealed class TerminalHub : IAsyncDisposable
         var client=Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         lock (gate)
         {
-            if (closed) yield break;
+            if (hubPhase is HubPhase.Disposing or HubPhase.Closed) yield break;
             clients.Add(client);
         }
         try
@@ -222,23 +248,23 @@ public sealed class TerminalHub : IAsyncDisposable
             while (!token.IsCancellationRequested)
             {
                 Task next;
-                Entry[] current;
+                (Entry Entry,TerminalView View)[] current;
                 TerminalFrame? state=null;
                 lock (gate)
                 {
-                    if (closed) yield break;
+                    if (hubPhase is HubPhase.Disposing or HubPhase.Closed) yield break;
                     next=pulse.Task;
-                    current=entries.Values.ToArray();
+                    current=entries.Values.Select(e=>(e,e.View)).ToArray();
                     if (seen!=version)
                     {
                         seen=version;
-                        state=new("state",Terminals:current.Select(e=>e.View).ToArray(),Assist:assist);
+                        state=new("state",Terminals:current.Select(x=>x.View).ToArray(),Assist:assist.ToView());
                     }
                 }
-                foreach (var gone in positions.Keys.Except(current.Select(e=>e.Id)).ToArray()) positions.Remove(gone);
+                foreach (var gone in positions.Keys.Except(current.Select(x=>x.Entry.Id)).ToArray()) positions.Remove(gone);
                 if (state!=null) yield return state;
                 var sent=false;
-                foreach (var entry in current)
+                foreach (var (entry,view) in current)
                 {
                     var from=positions.GetValueOrDefault(entry.Id,-1);
                     var (bytes,to,reset)=entry.Output.Read(from,64*1024);
@@ -249,7 +275,6 @@ public sealed class TerminalHub : IAsyncDisposable
                     sent=true;
                     // Questions a program asked its terminal are answered once, not again on every replay.
                     var replay=reset && Interlocked.Exchange(ref entry.Shown,true);
-                    var view=entry.View;
                     yield return new("data",Id:entry.Id,Data:bytes,Reset:reset,Replay:replay,Cols:view.Cols,Rows:view.Rows);
                 }
                 if (!sent && state==null) await next.WaitAsync(token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -260,49 +285,52 @@ public sealed class TerminalHub : IAsyncDisposable
             lock (gate)
             {
                 clients.Remove(client);
-                foreach (var entry in entries.Values.Where(e=>e.View.Control==client))
+                if (hubPhase is HubPhase.Idle or HubPhase.Active)
                 {
-                    entry.View=entry.View with {Control=null};
-                    entry.IdleSince=clock.GetTimestamp();
+                    foreach (var entry in entries.Values.Where(e=>e.View.Control==client))
+                    {
+                        entry.View=entry.View with {Control=null};
+                        entry.IdleSince=clock.GetTimestamp();
+                    }
+                    Changed();
                 }
-                Changed();
             }
         }
     }
 
     private async Task<string?> SuggestAsync(string line,CancellationToken token)
     {
-        Func<string,CancellationToken,Task<string?>>? ask;
-        lock (gate) ask=model;
-        if (ask==null) return null;
+        ModelBinding? binding;
+        lock (gate) binding=hubPhase is HubPhase.Idle or HubPhase.Active ? assist.Model : null;
+        if (binding==null) return null;
         string? issue;
         try
         {
-            var text=await ask(line,token).ConfigureAwait(false);
+            var text=await binding.Ask(line,token).ConfigureAwait(false);
             lock (gate)
             {
-                if (model!=ask) return null;
-                if (assist.Issue!=null) Update(assist with {Issue=null});
+                if (hubPhase is HubPhase.Disposing or HubPhase.Closed || !ReferenceEquals(assist.Model,binding)) return null;
+                if (assist.Issue!=null) UpdateLocked(assist with {Issue=null});
             }
             return text;
         }
         catch (OperationCanceledException) { return null; }
         catch (TerminalError e) { issue=e.Code; }
         lock (gate)
-            if (model==ask)
+            if (hubPhase is HubPhase.Idle or HubPhase.Active && ReferenceEquals(assist.Model,binding))
             {
-                if (issue=="REVOKED") DisableModel(issue);
-                else if (assist.Issue!=issue) Update(assist with {Issue=issue});
+                if (issue=="REVOKED") UpdateLocked(assist with {Model=null,Issue=issue});
+                else if (assist.Issue!=issue) UpdateLocked(assist with {Issue=issue});
             }
         return null;
     }
 
-    private AssistView Update(AssistView next)
+    private AssistView UpdateLocked(AssistState next)
     {
         assist=next;
         foreach (var entry in entries.Values) WriteSources(entry);
         Changed();
-        return next;
+        return next.ToView();
     }
 
     // Read by the shell before each prompt. The Host still refuses the model source by itself.
@@ -311,7 +339,7 @@ public sealed class TerminalHub : IAsyncDisposable
         var names=new List<string>();
         if (assist.History) names.AddRange(["history","match_prev_cmd"]);
         if (assist.Completion) names.Add("completion");
-        if (model!=null) names.Add("model");
+        if (assist.Model!=null) names.Add("model");
         if (names.Count==0) names.Add("off");
         try { File.WriteAllText(Path.Combine(entry.Own,"sources"),string.Join('\n',names)+"\n",new UTF8Encoding(false)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -323,19 +351,17 @@ public sealed class TerminalHub : IAsyncDisposable
     }
     private void Known(string client)
     {
-        if (closed || !clients.Contains(client)) throw new TerminalError("TERMINAL_WINDOW");
+        if (hubPhase is HubPhase.Disposing or HubPhase.Closed || !clients.Contains(client))
+            throw new TerminalError("TERMINAL_WINDOW");
     }
     private Entry Find(string id)=>entries.GetValueOrDefault(id) ?? throw new TerminalError("TERMINAL_GONE");
-    private Entry Controlled(string client,string id)
+    private Entry ControlledLocked(string client,string id)
     {
-        lock (gate)
-        {
-            Known(client);
-            var entry=Find(id);
-            if (entry.View.State!="running") throw new TerminalError("TERMINAL_ENDED");
-            if (entry.View.Control!=client) throw new TerminalError("TERMINAL_READONLY");
-            return entry;
-        }
+        Known(client);
+        var entry=Find(id);
+        if (entry.Phase!=EntryPhase.Running) throw new TerminalError("TERMINAL_ENDED");
+        if (entry.View.Control!=client) throw new TerminalError("TERMINAL_READONLY");
+        return entry;
     }
 
     private void Changed()
@@ -357,42 +383,106 @@ public sealed class TerminalHub : IAsyncDisposable
     // R-23. Two hours with no window and only an idle shell. Anything running keeps its terminal.
     internal void Sweep()
     {
-        Entry[] stale;
+        (Entry Entry,TerminalProcess? Process)[] snapshot;
+        bool hasClients;
         lock (gate)
         {
-            if (closed) return;
-            foreach (var entry in entries.Values)
-                if (clients.Count>0 || entry.View.State=="running" && !entry.Process!.Idle())
-                    entry.IdleSince=clock.GetTimestamp();
-            stale=entries.Values.Where(e=>clock.GetElapsedTime(e.IdleSince)>=Unattended).ToArray();
+            if (hubPhase is HubPhase.Disposing or HubPhase.Closed) return;
+            hasClients=clients.Count>0;
+            snapshot=entries.Values.Select(e=>(e,e.Phase==EntryPhase.Running ? e.Process : null)).ToArray();
         }
-        foreach (var entry in stale) _=CloseAsync(entry.Id);
-    }
-
-    private static async Task Discard(Entry entry)
-    {
-        if (entry.Process!=null) await entry.Process.CloseAsync().ConfigureAwait(false);
-        if (entry.Socket!=null) await entry.Socket.DisposeAsync().ConfigureAwait(false);
-        try { Directory.Delete(entry.Own,true); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        Entry[] last;
+        var busy=new HashSet<string>(StringComparer.Ordinal);
+        if (!hasClients)
+            foreach (var (entry,process) in snapshot)
+                if (process!=null && !process.Idle()) busy.Add(entry.Id);
+        List<Task>? closing=null;
         lock (gate)
         {
-            if (closed) return;
-            closed=true;
-            model=null;
-            last=entries.Values.ToArray();
+            if (hubPhase is HubPhase.Disposing or HubPhase.Closed) return;
+            var activeClients=clients.Count>0;
+            var now=clock.GetTimestamp();
+            foreach (var entry in entries.Values.ToArray())
+            {
+                if (activeClients || busy.Contains(entry.Id))
+                {
+                    entry.IdleSince=now;
+                    continue;
+                }
+                if (clock.GetElapsedTime(entry.IdleSince)>=Unattended && entry.Phase is EntryPhase.Running or EntryPhase.Exited)
+                {
+                    entry.Phase=EntryPhase.Closing;
+                    entries.Remove(entry.Id);
+                    Changed();
+                    (closing ??= []).Add(TrackDiscardLocked(entry));
+                }
+            }
+        }
+        _ = closing;
+    }
+
+    private Task TrackDiscardLocked(Entry entry)
+    {
+        var task=Discard(entry);
+        discarding.Add(task);
+        _=task.ContinueWith(t=>{ lock (gate) discarding.Remove(t); },TaskScheduler.Default);
+        return task;
+    }
+
+    private async Task Discard(Entry entry)
+    {
+        try
+        {
+            if (entry.Process!=null) await entry.Process.CloseAsync().ConfigureAwait(false);
+            if (entry.Socket!=null) await entry.Socket.DisposeAsync().ConfigureAwait(false);
+            try { Directory.Delete(entry.Own,true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        finally
+        {
+            lock (gate) entry.Phase=EntryPhase.Closed;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Task draining;
+        lock (gate)
+        {
+            if (hubPhase==HubPhase.Closed) return ValueTask.CompletedTask;
+            if (hubPhase==HubPhase.Disposing) return new ValueTask(disposeTask!);
+            hubPhase=HubPhase.Disposing;
+            assist=assist with {Model=null};
+            foreach (var entry in entries.Values)
+            {
+                entry.Phase=EntryPhase.Closing;
+                TrackDiscardLocked(entry);
+            }
             entries.Clear();
             Changed();
+            disposeTask=draining=DisposeCoreAsync();
         }
+        return new ValueTask(draining);
+    }
+
+    private async Task DisposeCoreAsync()
+    {
         await sweep.DisposeAsync().ConfigureAwait(false);
-        await Task.WhenAll(last.Select(Discard)).ConfigureAwait(false);
-        if (root!=null)
-            try { Directory.Delete(root,true); }
+        while (true)
+        {
+            Task[] pending;
+            lock (gate) pending=discarding.ToArray();
+            if (pending.Length==0) break;
+            await Task.WhenAll(pending).ConfigureAwait(false);
+        }
+        string? dir;
+        lock (gate)
+        {
+            dir=root;
+            root=null;
+            hubPhase=HubPhase.Closed;
+        }
+        if (dir!=null)
+            try { Directory.Delete(dir,true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

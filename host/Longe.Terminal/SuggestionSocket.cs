@@ -10,13 +10,19 @@ namespace Longe.Terminal;
 /// </summary>
 internal sealed class SuggestionSocket : IAsyncDisposable
 {
+    private enum Lifecycle { Listening, Disposing, Disposed }
+
     internal const string Name="s";
     private const int MaxLine=16*1024;
     private static readonly UTF8Encoding Utf8=new(false,true);
     private readonly Func<string,CancellationToken,Task<string?>> answer;
     private readonly Socket listener;
     private readonly CancellationTokenSource stop=new();
+    private readonly Lock gate=new();
+    private readonly HashSet<Task> active=new();
     private readonly Task loop;
+    private Lifecycle lifecycle=Lifecycle.Listening;
+    private Task? disposeTask;
     private CancellationTokenSource? latest;
 
     private SuggestionSocket(Socket bound,Func<string,CancellationToken,Task<string?>> reply)
@@ -51,42 +57,76 @@ internal sealed class SuggestionSocket : IAsyncDisposable
             try { client=await listener.AcceptAsync(stop.Token).ConfigureAwait(false); }
             catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException) { return; }
             // Only the newest line matters. An older request has already lost its place on screen.
-            var mine=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-            var previous=Interlocked.Exchange(ref latest,mine);
-            if (previous!=null) await previous.CancelAsync().ConfigureAwait(false);
-            _=ServeAsync(client,mine);
+            CancellationTokenSource? previous;
+            CancellationTokenSource mine;
+            Task served;
+            lock (gate)
+            {
+                if (lifecycle!=Lifecycle.Listening)
+                {
+                    client.Dispose();
+                    return;
+                }
+                mine=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                previous=latest;
+                latest=mine;
+                served=ServeAsync(client,mine);
+                active.Add(served);
+            }
+            _=served.ContinueWith(t=>{ lock (gate) active.Remove(t); },TaskScheduler.Default);
+            if (previous!=null)
+            {
+                try { await previous.CancelAsync().ConfigureAwait(false); }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 
     private async Task ServeAsync(Socket client,CancellationTokenSource mine)
     {
-        using (client)
+        Task? left=null;
+        try
         {
-            try
+            using (client)
             {
-                using var arrival=CancellationTokenSource.CreateLinkedTokenSource(mine.Token);
-                arrival.CancelAfter(TimeSpan.FromSeconds(2));
-                var buffer=new byte[MaxLine];
-                var size=0;
-                while (Array.IndexOf(buffer,(byte)0,0,size)<0)
+                try
                 {
-                    if (size==buffer.Length) return;
-                    var n=await client.ReceiveAsync(buffer.AsMemory(size),arrival.Token).ConfigureAwait(false);
-                    if (n==0) return;
-                    size+=n;
+                    using var arrival=CancellationTokenSource.CreateLinkedTokenSource(mine.Token);
+                    arrival.CancelAfter(TimeSpan.FromSeconds(2));
+                    var buffer=new byte[MaxLine];
+                    var size=0;
+                    while (Array.IndexOf(buffer,(byte)0,0,size)<0)
+                    {
+                        if (size==buffer.Length) return;
+                        var n=await client.ReceiveAsync(buffer.AsMemory(size),arrival.Token).ConfigureAwait(false);
+                        if (n==0) return;
+                        size+=n;
+                    }
+                    var line=Utf8.GetString(buffer,0,Array.IndexOf(buffer,(byte)0));
+                    // The shell drops the connection as soon as the next key arrives.
+                    left=WatchAsync(client,mine);
+                    var text=await answer(line,mine.Token).ConfigureAwait(false);
+                    if (!mine.IsCancellationRequested)
+                        await client.SendAsync(Utf8.GetBytes((text ?? "")+"\0"),mine.Token).ConfigureAwait(false);
+                    client.Shutdown(SocketShutdown.Send);
+                    await left.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
                 }
-                var line=Utf8.GetString(buffer,0,Array.IndexOf(buffer,(byte)0));
-                // The shell drops the connection as soon as the next key arrives.
-                var left=WatchAsync(client,mine);
-                var text=await answer(line,mine.Token).ConfigureAwait(false);
-                if (!mine.IsCancellationRequested)
-                    await client.SendAsync(Utf8.GetBytes((text ?? "")+"\0"),mine.Token).ConfigureAwait(false);
-                client.Shutdown(SocketShutdown.Send);
-                await left.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+                catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException or
+                    DecoderFallbackException or TimeoutException) { }
             }
-            catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException or
-                DecoderFallbackException or TimeoutException) { }
-            finally { Interlocked.CompareExchange(ref latest,null,mine); }
+            // Client socket is now disposed, so any still-running WatchAsync unblocks immediately.
+            try { await mine.CancelAsync().ConfigureAwait(false); }
+            catch (ObjectDisposedException) { }
+            if (left!=null)
+            {
+                try { await left.ConfigureAwait(false); }
+                catch { }
+            }
+        }
+        finally
+        {
+            lock (gate) if (ReferenceEquals(latest,mine)) latest=null;
+            mine.Dispose();
         }
     }
 
@@ -98,14 +138,39 @@ internal sealed class SuggestionSocket : IAsyncDisposable
             while (await client.ReceiveAsync(rest,mine.Token).ConfigureAwait(false)>0) { }
         }
         catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException) { }
-        await mine.CancelAsync().ConfigureAwait(false);
+        try { await mine.CancelAsync().ConfigureAwait(false); }
+        catch (ObjectDisposedException) { }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await stop.CancelAsync().ConfigureAwait(false);
-        listener.Dispose();
-        await loop.ConfigureAwait(false);
+        Task draining;
+        lock (gate)
+        {
+            if (lifecycle==Lifecycle.Disposed) return ValueTask.CompletedTask;
+            if (lifecycle==Lifecycle.Disposing) return new ValueTask(disposeTask!);
+            lifecycle=Lifecycle.Disposing;
+            disposeTask=draining=DisposeCoreAsync();
+        }
+        return new ValueTask(draining);
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        try
+        {
+            await stop.CancelAsync().ConfigureAwait(false);
+            listener.Dispose();
+            await loop.ConfigureAwait(false);
+            Task[] inflight;
+            lock (gate) inflight=active.ToArray();
+            if (inflight.Length>0) await Task.WhenAll(inflight).ConfigureAwait(false);
+        }
+        finally
+        {
+            stop.Dispose();
+            lock (gate) lifecycle=Lifecycle.Disposed;
+        }
     }
 }
 
