@@ -176,7 +176,7 @@ internal static class Contracts
             value=doc.RootElement.Deserialize<T>(Wire.Json);
             if (value==null)
             {
-                error="参数不能为空对象。";
+                error="参数须为 JSON 对象，不能是 null。";
                 return false;
             }
             return true;
@@ -186,6 +186,25 @@ internal static class Contracts
             error=e is JsonException je ? je.Message : "JSON 字段名或类型不符合工具定义。";
             return false;
         }
+    }
+
+    /// <summary>The call as it can be sent back: arguments that are not one JSON object become an empty one.</summary>
+    internal static ToolCall Replayable(ToolCall call)
+    {
+        try
+        {
+            using var doc=JsonDocument.Parse(call.Arguments);
+            if (doc.RootElement.ValueKind==JsonValueKind.Object) return call;
+        }
+        catch (JsonException) { }
+        return call with {Arguments="{}"};
+    }
+
+    /// <summary>A name the model made up, short enough for the journal and one line of the trace.</summary>
+    internal static string PlainName(string name)
+    {
+        var text=new string(name.Where(c=>!char.IsControl(c)).ToArray()).Trim();
+        return text.Length==0 ? "未命名工具" : Longe.Core.SurrogateSafeClip.KeepHead(text,64);
     }
 
     internal static void VerifyEnvelope(Completion reply,Turn turn)
@@ -205,7 +224,7 @@ internal static class Contracts
     }
 
     // D-87. Validate tool calls and produce precise Chinese self-correction messages instead of
-    // aborting the turn or blinding retrying the same prompt. Returns null when every call is valid.
+    // aborting the turn or blindly retrying the same prompt. Returns null when every call is valid.
     internal static Dictionary<string,string>? ValidateCalls(Completion reply,Turn turn,string? projectRoot=null)
     {
         if (reply.Calls.Length==0) return null;
@@ -229,7 +248,7 @@ internal static class Contracts
         {
             if (!turn.Tools.Contains(call.Name))
             {
-                errors[call.Id]=$"错误：工具 {call.Name} 当前不可用。当前可用工具：{string.Join("、",turn.Tools)}。";
+                errors[call.Id]=$"错误：工具 {PlainName(call.Name)} 当前不可用。当前可用工具：{string.Join("、",turn.Tools)}。";
                 continue;
             }
             if (call.Arguments is not {Length:>0 and <=256*1024})

@@ -188,6 +188,7 @@ async function loopbackModel(t){
       // D-45. A step runs only while its tool is offered.
       const work=tools.steps[(messages.length-asked-1)/2]
       if(String(messages[asked]?.content).includes('动手')&&work&&offered.has(work[0])){
+        if(work[2])part({choices:[{index:0,delta:{content:work[2]}}]})
         part({choices:[{index:0,delta:{tool_calls:[{index:0,id:'call_'+messages.length,type:'function',
           function:{name:work[0],arguments:JSON.stringify(work[1])}}]}}]})
         part({choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:20,completion_tokens:4}})
@@ -2255,6 +2256,13 @@ test('S-44 S-38 / a running task shows its to-do list, asks and continues with t
   // The way to stop the task stays inside the window beside an open question.
   assert.equal(await desk.locator('#stop').evaluate(b=>b.getBoundingClientRect().bottom<=innerHeight),true)
   await shot(page,'question-702')
+  // With the list folded, the question takes the room back and the stop button still stays inside.
+  await desk.locator('#todos summary').click()
+  assert.equal(await desk.locator('#stop').evaluate(b=>b.getBoundingClientRect().bottom<=innerHeight),true)
+  assert.equal(await ask.evaluate(el=>el.querySelector('.askRow').getBoundingClientRect().bottom<=
+    el.querySelector('.askBody').getBoundingClientRect().bottom+1),true)
+  await shot(page,'question-702-folded')
+  await desk.locator('#todos summary').click()
   await checkGeometry(page,390,844)
   assert.equal(await desk.locator('body').evaluate(b=>b.scrollWidth<=b.clientWidth),true)
   await shot(page,'question-390')
@@ -5316,6 +5324,67 @@ test('S-43 / #155 context panel and right sidebar display instruction health and
   assert.deepEqual([errors,outside],[[],[]])
 })
 
+// R-27, D-87. The interview sheet: keys, steps, the recommended defaults and the receipt.
+test('S-38 / D-87 interview keeps given answers when the rest follow the recommendation, and leaves an exact receipt',
+  {timeout:150000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1024,768)
+  await model.connect(page)
+  const lead='我看过现有规则，还有两处要你定。'
+  model.tools.steps=[['ask_user',{questions:[
+    {question:'提醒发到哪里？\n只算正式成员。',shortLabel:'发送位置',options:[
+      {label:'群公告',detail:'所有人都能看到',counterexample:'没看群的人会漏掉',recommended:true,recommendReason:'最省事'},
+      {label:'逐个私信',detail:'每人单独收到',tradeOff:'人多时发得慢',scopeHint:'全体正式成员'}]},
+    {question:'提前多久提醒？',shortLabel:'提前量',options:[
+      {label:'一小时',counterexample:'路远的人来不及',recommended:true},{label:'一天',counterexample:'隔天容易忘'}]}]},lead]]
+  await say(page,'动手安排提醒',false)
+  const ask=desk.locator('#ask'),rows=ask.locator('.askRow:visible')
+  await ask.getByText(lead).waitFor()
+  // Each remark keeps its own name: a cost is never shown as a counterexample.
+  assert.deepEqual(await rows.nth(1).locator('.askCounterTag').allInnerTexts(),['代价','范围'])
+  // Nothing sticks out of the sheet and no step label is squeezed against its neighbour.
+  for(const dark of [false,true])for(const [width,height] of [[1024,768],[702,587],[390,844]]){
+    await setTheme(page,dark)
+    await checkGeometry(page,width,height)
+    const loose=await ask.evaluate(el=>{
+      const edge=el.getBoundingClientRect(),bad=[]
+      for(const x of el.querySelectorAll('button,p,.askRowMain,.askKey')){
+        const r=x.getBoundingClientRect()
+        if(r.width&&(r.left<edge.left-1||r.right>edge.right+1))bad.push(x.className)
+      }
+      const [first,second]=[...el.querySelectorAll('.askStep')].map(x=>x.getBoundingClientRect())
+      if(second.left<first.right)bad.push('steps overlap')
+      if(parseFloat(getComputedStyle(el.querySelector('.askStep')).paddingLeft)<8)bad.push('step padding')
+      const send=[...el.querySelectorAll('.askActions button')].at(-1).getBoundingClientRect()
+      if(send.bottom>innerHeight)bad.push('actions below the window')
+      // The first option can be read whole without scrolling.
+      const body=el.querySelector('.askBody').getBoundingClientRect(),option=el.querySelector('.askRow').getBoundingClientRect()
+      if(option.bottom>body.bottom+1)bad.push(`first option cut off by ${Math.round(option.bottom-body.bottom)}px`)
+      return bad
+    })
+    assert.deepEqual(loose,[],`${width}x${height} dark=${dark}`)
+    await shot(page,`interview-${width}${dark?'-dark':''}`)
+  }
+  await setTheme(page,false)
+  await checkGeometry(page,1024,768)
+  // The second option by its key, then the page moves to the next question by itself.
+  await rows.first().focus()
+  await page.keyboard.press('2')
+  await ask.getByText('提前多久提醒？').waitFor()
+  await button(ask,'按推荐默认继续').click()
+  await ask.waitFor({state:'hidden'})
+  const receipt=desk.locator('#record .interviewReceipt')
+  await receipt.waitFor()
+  assert.equal(await receipt.locator('.receiptLead').innerText(),lead)
+  assert.deepEqual(await receipt.locator('dt').allInnerTexts(),['提醒发到哪里？\n只算正式成员。','提前多久提醒？'])
+  assert.deepEqual(await receipt.locator('dd').allInnerTexts(),['逐个私信','一小时'])
+  await desk.locator('#record [data-kind=answer]').first().waitFor()
+  await shot(page,'interview-receipt')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 // R-27, #158. Structured 2-3 option comparison inside #ask:
 // 702x587 segmented single-column with ArrowLeft/ArrowRight, 1024x768 side-by-side columns,
 // rejectAll disabled until reason entered, day/night themes, zero horizontal overflow.
@@ -5568,11 +5637,11 @@ test('#156 plan execution contract host confirmation, todos ref and turn check l
   await card.waitFor()
   const barText=await card.locator('.turnCheckBar').innerText()
   assert.match(barText,/计划外 1/)
-  assert.match(barText,/计划验证未跑 2/)
+  assert.match(barText,/计划验证未完成 2/)
 
   await card.locator('.turnCheckBar').click()
   await card.locator('.tcTag.tcOutOfPlan').filter({hasText:'计划外'}).waitFor()
-  assert.match(await card.locator('.tcMissingPlan').innerText(),/计划内尚未运行/)
+  assert.match(await card.locator('.tcMissingPlan').innerText(),/计划内尚未成功运行/)
   assert.match(await card.locator('.tcMissingPlan').innerText(),/echo UNRUN_CHECK/)
 
   // #todos bar allows inspecting frozen criteria and outOfScope.

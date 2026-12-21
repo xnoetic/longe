@@ -264,6 +264,7 @@ function renderAsk(){
   const customOpen=questions.map(q=>!(q.options?.length))
 
   const hasAnswer=i=>picks[i].size>0||texts[i].trim().length>0
+  const given=i=>({choices:[...picks[i]].sort((a,b)=>a-b),text:texts[i]})
   const allAnswered=()=>questions.every((_,i)=>hasAnswer(i))
   const canAcceptRecommended=questions.length>0&&questions.every(q=>q.options?.length&&q.options.some(o=>o.recommended))
 
@@ -272,13 +273,9 @@ function renderAsk(){
     if(advanceTimer){clearTimeout(advanceTimer);advanceTimer=null}
     let answers=null
     if(mode==='recommended'){
-      answers=questions.map(q=>{
-        const idx=(q.options||[]).findIndex(o=>o.recommended)
-        return {choices:idx>=0?[idx]:[],text:''}
-      })
-    }else if(mode==='submit'){
-      answers=questions.map((_,i)=>({choices:[...picks[i]].sort((a,b)=>a-b),text:texts[i]}))
-    }
+      // Fills in only what is still open. An answer the user already gave is never replaced.
+      answers=questions.map((q,i)=>hasAnswer(i)?given(i):{choices:[q.options.findIndex(o=>o.recommended)],text:''})
+    }else if(mode==='submit')answers=questions.map((_,i)=>given(i))
     await call('answer',{session,task:state.task,decision:ask.decision,answers})
     await fresh()
     input.focus({preventScroll:true})
@@ -295,7 +292,6 @@ function renderAsk(){
   if(modeToggle)headRight.append(modeToggle)
   head.append(headLeft,headRight)
   sheet.append(head)
-  if(ask.lead)sheet.append(node('p',ask.lead,'askLead'))
 
   // Multi-question stepper rail (quiet numbered hairline strip).
   let rail=null
@@ -305,11 +301,11 @@ function renderAsk(){
     rail.setAttribute('role','tablist')
     rail.setAttribute('aria-label','访谈问题')
     questions.forEach((q,i)=>{
-      const shortText=(q.shortLabel||q.question.replace(/[？?：:].*$/,'').trim()).slice(0,12)
+      const shortText=(q.shortLabel||q.question.replace(/[？?：:].*$/,'').trim())
       const tab=node('button',null,'askStep')
       tab.type='button'
       tab.setAttribute('role','tab')
-      tab.append(node('span',String(i+1).padStart(2,'0'),'askStepNum'),node('span',shortText,'askStepLabel'),node('span','✓','askStepDone'))
+      tab.append(node('span',String(i+1).padStart(2,'0'),'askStepNum'),node('span',[...shortText].slice(0,16).join(''),'askStepLabel'),node('span','✓','askStepDone'))
       tab.onclick=()=>{activeIdx=i;syncLayout()}
       rail.append(tab)
       stepBtns.push(tab)
@@ -325,6 +321,8 @@ function renderAsk(){
   questions.forEach((q,qi)=>{
     const panel=node('section',null,'askPanel')
     panel.dataset.index=String(qi)
+    // The remark scrolls with the first question, so a short window keeps its room for the options.
+    if(!qi&&ask.lead)panel.append(node('p',ask.lead,'askRemark'))
     const qHead=node('div',null,'askQuestionRow')
     const qTitle=node('p',q.question,'askQuestion')
     if(multiQ){
@@ -332,7 +330,7 @@ function renderAsk(){
       qTitle.prepend(idxBadge)
     }
     qHead.append(qTitle)
-    if(q.multiple)qHead.append(node('span','可多选','askMultiHint'))
+    if(q.multiple&&multiQ)qHead.append(node('span','可多选','askMultiHint'))
     panel.append(qHead)
 
     const options=q.options||[]
@@ -355,11 +353,12 @@ function renderAsk(){
         }
         main.append(line1)
         if(opt.detail)main.append(node('span',opt.detail,'askDetail'))
-        const counterText=opt.counterexample||[opt.tradeOff,opt.rejectWhen].filter(Boolean).join('；')
-        if(counterText){
-          const counter=node('span',null,'askCounter')
-          counter.append(node('span','反例','askCounterTag'),node('span',counterText,'askCounterText'))
-          main.append(counter)
+        // Each remark keeps its own name. A cost is not a counterexample.
+        for(const [name,text] of [['反例',opt.counterexample],['代价',opt.tradeOff],['淘汰',opt.rejectWhen],['范围',opt.scopeHint]]){
+          if(!text)continue
+          const remark=node('span',null,'askCounter')
+          remark.append(node('span',name,name==='反例'?'askCounterTag isCounter':'askCounterTag'),node('span',text,'askCounterText'))
+          main.append(remark)
         }
         rowBtn.append(cap,main)
         rowBtn.onclick=()=>toggleOption(qi,oi)
@@ -437,7 +436,7 @@ function renderAsk(){
     })
     counterEl.textContent=multiQ
       ?(viewAll?'已答 '+doneCount+' / '+questions.length:(activeIdx+1)+' / '+questions.length)
-      :(doneCount?'已选':'单选'+(questions[0]?.multiple?' / 多选':''))
+      :!questions[0]?.options?.length?'':questions[0].multiple?'可多选':'单选'
     if(prevBtn){prevBtn.hidden=viewAll;prevBtn.disabled=activeIdx===0}
     if(nextBtn){nextBtn.hidden=viewAll||activeIdx>=questions.length-1}
     sendBtn.disabled=!allAnswered()

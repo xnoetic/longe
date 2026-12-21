@@ -217,8 +217,8 @@ public sealed partial class AgentDesk
         view.Grant=grant;
         view.Selection=null;
         movedRoots.Remove(s.Workspace);
-        projectRoots[s.Workspace]=(selected.Root,s.Tutorial);
-        if (!s.Tutorial) PersistProjectRoots();
+        if (s.Tutorial) projectRoots[s.Workspace]=(selected.Root,true);
+        else Remember(s.Workspace,selected.Root);
         return new {s.Seq,grant.Revision};
     }
 
@@ -226,9 +226,7 @@ public sealed partial class AgentDesk
     {
         var s=log.Read(input.Session);
         var view=View(s);
-        projectRoots.Remove(s.Workspace);
-        movedRoots.Remove(s.Workspace);
-        PersistProjectRoots();
+        var forgotten=ForgetRoot(s.Workspace);
         CancelColdReview(s.Id);
         Forget(s.Id);
         view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
@@ -238,6 +236,8 @@ public sealed partial class AgentDesk
         if (active.TryGetValue(s.Id,out var job)) Cancel(job,"REVOKED");
         log.Append(s,new Note("revoke","已撤回材料、外发和本次修改授权。"));
         view.From=s.Seq;
+        // Closed for this run, but the saved binding could not be removed. Say so instead of claiming success.
+        if (!forgotten) throw new DeskError("STORAGE");
         return new {s.Seq};
     }
 

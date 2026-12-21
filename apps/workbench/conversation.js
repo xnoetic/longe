@@ -52,6 +52,19 @@ function renderRetries(byId){
     if(!count&&next?.dataset.kind==='failed'&&!fold.open)fold.hidden=true
   }
 }
+function receiptRows(questions,text){
+  const rows=[]
+  for(const [at,{question}] of questions.entries()){
+    const opening=question+'\n→ '
+    if(!text.startsWith(opening))return null
+    text=text.slice(opening.length)
+    const next=questions[at+1],end=next?text.indexOf('\n'+next.question+'\n→ '):text.length
+    if(end<0)return null
+    rows.push([question,text.slice(0,end)])
+    text=text.slice(end+1)
+  }
+  return rows.length?rows:null
+}
 function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
   if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
@@ -109,35 +122,28 @@ function renderEvent(entry,replay=false){
     wrap.append(openBtn)
     block.append(wrap)
   } else if(e.kind==='answered'){
+    // D-87. The question event holds the exact wording, so a line break in it or in an answer cannot shift a row.
+    const skipped=e.text.startsWith('未回答：')
+    const asked=events.findLast(x=>x.item.kind==='question'&&x.item.task===e.task&&x.seq<entry.seq)?.item
+    const rows=skipped?null:receiptRows(asked?.questions||[],e.text)
     block.classList.add('interviewReceipt')
+    if(asked?.lead)block.append(node('p',asked.lead,'receiptLead'))
     const head=node('div',null,'receiptHead')
-    head.append(node('span',null,'askDot'),node('span',e.text.startsWith('未回答：')?'已跳过访谈':'访谈已确认','receiptTitle'))
+    head.append(node('span',null,'askDot'),node('span',skipped?'已跳过访谈':'访谈已确认','receiptTitle'))
     block.append(head)
-    if(e.text.startsWith('未回答：')){
-      block.append(node('p',e.text,'receiptSkip'))
-    } else {
-      const lines=e.text.split('\n'),list=node('dl',null,'receiptList')
-      for(let i=0;i<lines.length;i++){
-        const qLine=lines[i],aLine=lines[i+1]
-        if(aLine&&aLine.startsWith('→ ')){
-          const row=node('div',null,'receiptRow')
-          row.append(node('dt',qLine),node('dd',aLine.slice(2)))
-          list.append(row)
-          i++
-        } else if(qLine.trim()){
-          const row=node('div',null,'receiptRow')
-          row.append(node('dt','补充'),node('dd',qLine))
-          list.append(row)
-        }
+    if(rows){
+      const list=node('dl',null,'receiptList')
+      for(const [question,answer] of rows){
+        const row=node('div',null,'receiptRow')
+        row.append(node('dt',question),node('dd',answer))
+        list.append(row)
       }
-      if(list.childElementCount)block.append(list)
-      else block.append(node('pre',e.text))
-    }
+      block.append(list)
+    } else block.append(node('p',e.text,'receiptSkip'))
   } else if(e.kind==='failed')block.append(node('pre',msg(e.code)))
   else if(e.kind==='attemptFailed'){
     if(!e.text&&e.code==='CANCELLED')return
-    if(e.text)block.append(node('pre',e.text))
-    else block.append(node('pre',msg(e.code)))
+    block.append(node('pre',e.text||msg(e.code)))
   }
   else if(type==='answer'||type==='plan')block.append(markdown(e.text))
   else if(e.text)block.append(node('pre',e.text))
@@ -375,7 +381,7 @@ function buildTurnCheckCard(check,turn){
   if(check.deniedActions?.length)pills.append(node('span','已拒 '+check.deniedActions.length,'tcPill tcAnomaly'))
   if(check.incompleteTodoCount>0)pills.append(node('span','待办未完 '+check.incompleteTodoCount,'tcPill tcAnomaly'))
   if(check.outOfPlanCount>0)pills.append(node('span','计划外 '+check.outOfPlanCount,'tcPill tcAnomaly'))
-  if(check.missingVerifyCommands?.length)pills.append(node('span','计划验证未跑 '+check.missingVerifyCommands.length,'tcPill tcWarning'))
+  if(check.missingVerifyCommands?.length)pills.append(node('span','计划验证未完成 '+check.missingVerifyCommands.length,'tcPill tcWarning'))
   head.append(pills)
 
   const controls=node('span',null,'turnCheckControls')
@@ -464,7 +470,7 @@ function buildTurnCheckCard(check,turn){
     }
     if(check.missingVerifyCommands?.length){
       const miss=node('div',null,'tcMissingPlan')
-      miss.append(node('p','计划内尚未运行：','tcNote'))
+      miss.append(node('p','计划内尚未成功运行：','tcNote'))
       const ul=node('ul',null,'tcMissingList')
       for(const cmd of check.missingVerifyCommands)ul.append(node('li',cmd,'tcMono'))
       miss.append(ul)

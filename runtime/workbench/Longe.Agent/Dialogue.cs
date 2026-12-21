@@ -129,9 +129,9 @@ internal static class Dialogue
                 return false;
             }
             var shortLabel=CleanOptional(q.ShortLabel)?.Trim();
-            if (shortLabel!=null && (shortLabel.Length==0 || shortLabel.Length>24 || shortLabel.Contains('\0')))
+            if (shortLabel!=null && (shortLabel.Length==0 || shortLabel.Length>16 || shortLabel.Contains('\0')))
             {
-                error=$"第 {qi+1} 题 shortLabel 须为 1 到 24 字的非空文本。";
+                error=$"第 {qi+1} 题 shortLabel 须为 1 到 16 字的非空文本。";
                 return false;
             }
             var layout=string.IsNullOrEmpty(q.Layout) ? null : q.Layout;
@@ -369,7 +369,7 @@ internal static class Dialogue
                             properties=new
                             {
                                 question=Text("一个具体的问题"),
-                                shortLabel=Text("可选，2 到 6 字短标题，用于多题步进导航（≤ 24 字）"),
+                                shortLabel=Text("可选，2 到 6 字短标题，用于多题步进导航（≤ 16 字）"),
                                 layout=new {type="string",@enum=new[]{"default","compare"},description="展示模式：default 为选择题访谈，compare 为 2 到 3 个候选方案的横向结构化对比"},
                                 options=new
                                 {

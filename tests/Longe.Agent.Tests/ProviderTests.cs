@@ -102,6 +102,7 @@ public sealed class ProviderTests
         Assert.False(off.RootElement.TryGetProperty("reasoning_effort",out _));
     }
 
+    internal static WireCall MessagesCall()=>Call(Settings(new {version=1,providers=new {deepseek=new {}}}),"deepseek","deepseek-flash");
     private static Stream Body(string text)=>new MemoryStream(Wire.Utf8.GetBytes(text));
     private static string Data(object o)=>"data: "+Wire.Text(o)+"\n\n";
 
@@ -748,5 +749,39 @@ public sealed class ProviderTests
         var tc=Assert.Single(reply.Calls);
         Assert.Equal("t2",tc.Id);
         Assert.Contains("inline",tc.Arguments);
+    }
+
+    // D-87. Without an index, a repeated id continues its own call and a new id opens the next one.
+    [Fact]
+    public async Task D87_FragmentsWithoutAnIndexStayWithTheirOwnCall()
+    {
+        string Part(string? id,string? name,string arguments,string? finish=null)=>Data(new {choices=new[]{new {index=0,
+            delta=new {tool_calls=new object[]{new {id,function=new {name,arguments}}}},finish_reason=finish}}});
+        var reply=await ChatCompletionsWire.ReadAsync(Body(Part("a","first","{\"x\":")+Part("a",null,"1}")+
+            Part("b","second","{\"y\":")+Part(null,null,"2}","tool_calls")+"data: [DONE]\n\n"),_=>{},default);
+        Assert.Equal([new ToolCall("a","first","{\"x\":1}"),new ToolCall("b","second","{\"y\":2}")],reply.Calls);
+    }
+
+    // D-87, R-9. Hidden reasoning and tool fragments are output too. A stream lost after them is not sent again by itself.
+    [Fact]
+    public async Task D87_HiddenOutputCountsAsGenerated()
+    {
+        async Task<int> Chat(object delta)
+        {
+            var count=0;
+            await ChatCompletionsWire.ReadAsync(Body(Data(new {choices=new[]{new {index=0,delta,finish_reason=(string?)null}}})+
+                Data(new {choices=new[]{new {index=0,delta=new {content="完"},finish_reason="stop"}}})+"data: [DONE]\n\n"),
+                _=>{},default,()=>count++);
+            return count;
+        }
+        Assert.Equal(1,await Chat(new {role="assistant",content=""}));
+        Assert.Equal(2,await Chat(new {reasoning_content="先想"}));
+
+        var blocks=0;
+        await Assert.ThrowsAsync<ModelError>(()=>AnthropicMessagesWire.ReadAsync(Body(
+            Event("message_start",new {type="message_start",message=new {usage=new {input_tokens=1,output_tokens=0}}})+
+            Event("content_block_start",new {type="content_block_start",index=0,content_block=new {type="thinking",thinking=""}})),
+            _=>{},default,()=>blocks++));
+        Assert.Equal(1,blocks);
     }
 }

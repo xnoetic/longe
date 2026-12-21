@@ -298,6 +298,9 @@ public sealed class DialogueTests
             new {label="A",counterexample=new string('反',241)},new {label="B",counterexample="短"}}}}},Wire.Json);
         Assert.Equal("INVALID_TOOL_ARGUMENTS",Assert.Throws<ModelError>(()=>Dialogue.Questions(new("c",Dialogue.Ask,tooLong))).Code);
 
+        // R-27. The lead stays in the record with the question, not only while the task waits.
+        Assert.Equal("我先记下进度，再向你确认范围。",Assert.Single(t.Notes("question")).GetProperty("lead").GetString());
+
         Answer(t,ask,new[]{new {choices=new[]{0},text=""}});
         var end=await t.Wait();
         Assert.Equal("completed",end.GetProperty("phase").GetString());

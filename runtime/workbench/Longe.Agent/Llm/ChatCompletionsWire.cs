@@ -176,7 +176,8 @@ internal static class ChatCompletionsWire
         internal readonly StringBuilder Arguments=new();
     }
 
-    internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token)
+    internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token,
+        Action? generated=null)
     {
         var calls=new SortedDictionary<int,Part>();
         var text=new StringBuilder();
@@ -205,12 +206,13 @@ internal static class ChatCompletionsWire
                                 var chunk=content.GetString()!;
                                 if (text.Length+chunk.Length>128*1024) throw new ModelError("LIMIT");
                                 text.Append(chunk);
-                                if (chunk.Length>0) display(chunk);
+                                if (chunk.Length>0) { generated?.Invoke();display(chunk); }
                             }
                             foreach (var name in new[]{"reasoning_content","reasoning","reasoning_text"})
                                 if (delta.TryGetProperty(name,out var thinking) && thinking.ValueKind==JsonValueKind.String &&
                                     thinking.GetString() is {Length:>0} chunk)
                                 {
+                                    generated?.Invoke();
                                     reasoning.Append(chunk);
                                     break;
                                 }
@@ -219,15 +221,19 @@ internal static class ChatCompletionsWire
                             if (delta.TryGetProperty("tool_calls",out var fragments) && fragments.ValueKind==JsonValueKind.Array)
                                 foreach (var fragment in fragments.EnumerateArray())
                                 {
+                                    generated?.Invoke();
                                     int at;
                                     if (fragment.TryGetProperty("index",out var i) && i.ValueKind==JsonValueKind.Number)
                                         at=i.GetInt32();
                                     else
                                     {
-                                        var hasId=fragment.TryGetProperty("id",out var idCheck) && idCheck.ValueKind==JsonValueKind.String && idCheck.GetString() is {Length:>0};
+                                        // Without an index, a repeated id continues its own call and a bare fragment the latest one.
+                                        var named=fragment.TryGetProperty("id",out var idCheck) && idCheck.ValueKind==JsonValueKind.String ? idCheck.GetString() : null;
+                                        var hasId=!string.IsNullOrEmpty(named);
                                         var hasName=fragment.TryGetProperty("function",out var fnCheck) && fnCheck.ValueKind==JsonValueKind.Object &&
                                             fnCheck.TryGetProperty("name",out var nCheck) && nCheck.ValueKind==JsonValueKind.String && nCheck.GetString() is {Length:>0};
-                                        at=!hasId && !hasName && calls.Count>0 ? calls.Keys.Last() : calls.Count;
+                                        at=hasId && calls.Any(c=>c.Value.Id==named) ? calls.First(c=>c.Value.Id==named).Key :
+                                            calls.Count==0 ? 0 : hasId || hasName ? calls.Keys.Last()+1 : calls.Keys.Last();
                                     }
                                     if (at is <0 or >=32) throw new ModelError("BAD_STREAM");
                                     if (!calls.TryGetValue(at,out var part)) calls[at]=part=new Part();

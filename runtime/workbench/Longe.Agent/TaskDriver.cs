@@ -28,7 +28,7 @@ public sealed partial class AgentDesk
     }
 
     // How a decision continues the task. A document decision or a refusal ends it.
-    private enum Course { End, Draft, Revise, Answered, Approved, Denied, Accepted }
+    private enum Course { End, Draft, Revise, Answered, Approved, Denied, Accepted, Withdrawn }
     private sealed record Outcome(Course Course,string Text="",AskReply[]? Replies=null);
 
     private sealed record ToolMessageMeta(string ToolName,string? TargetPath,bool Failed,int Order);
@@ -241,20 +241,23 @@ public sealed partial class AgentDesk
                     lock (sync)
                     {
                         Check(job);
-                        job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
+                        // Both wires replay arguments as a JSON object, so text that is not one cannot go back.
+                        job.Messages.Add(new("assistant",reply.Text,reply.Calls.Select(Contracts.Replayable).ToArray(),
+                            PrivateReasoning:reply.PrivateReasoning));
                         for (int i=0;i<reply.Calls.Length;i++)
                         {
                             var bad=reply.Calls[i];
+                            var name=Contracts.PlainName(bad.Name);
                             var key=turn.Step+"/"+i+"/"+bad.Id;
                             var reason=callErrors.TryGetValue(bad.Id,out var errText)
                                 ? errText
                                 : "未执行：同一步存在参数无效的调用，请修正后重新调用。";
                             var brief=callErrors.ContainsKey(bad.Id) ? "参数校验未通过，已反馈模型修正" : "同批存在无效调用，未执行";
-                            log.Append(job.Session,new Note("tool",$"调用校验 {bad.Name}",job.Id,Step:key,Code:bad.Name,Generation:binding.Generation));
-                            log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
+                            log.Append(job.Session,new Note("tool",$"调用校验 {name}",job.Id,Step:key,Code:name,Generation:binding.Generation));
+                            // Never started: the ledger records a refusal, and the turn check must not count a run.
                             log.Append(job.Session,new Note("toolResult",brief,job.Id,Step:key,Code:"TOOL_FAILED",Generation:binding.Generation));
                             var line=new Line("tool",reason,Correlation:bad.Id);
-                            job.ToolMeta[line]=new ToolMessageMeta(bad.Name,null,Failed:true,++job.ToolSeq);
+                            job.ToolMeta[line]=new ToolMessageMeta(name,null,Failed:true,++job.ToolSeq);
                             job.Messages.Add(line);
                         }
                     }
@@ -274,7 +277,7 @@ public sealed partial class AgentDesk
                     continue;
                 }
                 Decision decision;
-                Dictionary<string,string>? todoReplies=null;
+                IReadOnlyDictionary<string,string>? todoReplies=null;
                 lock (sync)
                 {
                     Check(job);
@@ -308,19 +311,7 @@ public sealed partial class AgentDesk
                     if (reply.Calls.FirstOrDefault(c=>c.Name==Dialogue.Ask) is { } askCall)
                     {
                         // D-87. Allow update_todos to land right before suspending on ask_user in the same step.
-                        for (int i=0;i<reply.Calls.Length;i++)
-                        {
-                            var c=reply.Calls[i];
-                            if (c.Name!=Dialogue.Todo) continue;
-                            var items=Dialogue.Todos(c);
-                            var text=Dialogue.Progress(items);
-                            var key=turn.Step+"/"+i+"/"+c.Id;
-                            log.Append(job.Session,new Note("tool",text,job.Id,Step:key,Todos:items,Generation:binding.Generation));
-                            log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
-                            log.Append(job.Session,new Note("toolResult",text,job.Id,Step:key,Generation:binding.Generation));
-                            todoReplies??=new Dictionary<string,string>(StringComparer.Ordinal);
-                            todoReplies[c.Id]=text;
-                        }
+                        todoReplies=RecordTodos(job,turn,reply);
                         var questions=Dialogue.Questions(askCall);
                         var until=Now+Dialogue.Patience;
                         var lead=string.IsNullOrWhiteSpace(reply.Text) ? null : reply.Text.Trim();
@@ -328,7 +319,7 @@ public sealed partial class AgentDesk
                             string.Join("\n",questions.Select(q=>q.Question)),null,until,questions:questions,lead:lead);
                         log.Append(job.Session,new Note("question",decision.Text,job.Id,
                             Decisions.Advance(job.Session.Phase!.Value,JobSignal.Prompt) ?? throw new DeskError("STALE"),
-                            Step:job.Step,Questions:questions,Generation:binding.Generation));
+                            Step:job.Step,Questions:questions,Lead:lead,Generation:binding.Generation));
                     }
                     else if (reply.Calls is [{Name:ProjectPlan.Tool} planCall])
                     {
@@ -392,12 +383,15 @@ public sealed partial class AgentDesk
                     {
                         job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
                         foreach (var c in reply.Calls)
-                        {
-                            if (c.Name==Dialogue.Todo && todoReplies!=null && todoReplies.TryGetValue(c.Id,out var todoText))
-                                job.Messages.Add(new("tool",todoText,Correlation:c.Id));
-                            else if (c.Name==Dialogue.Ask)
-                                job.Messages.Add(new("tool",outcome.Text,Correlation:c.Id));
-                        }
+                            job.Messages.Add(new("tool",todoReplies!=null && todoReplies.TryGetValue(c.Id,out var todoText) ?
+                                todoText : outcome.Text,Correlation:c.Id));
+                        continue;
+                    }
+                    if (outcome.Course==Course.Withdrawn)
+                    {
+                        // D-87. The conversation left plan mode, so propose_plan is gone. Asking for a revised plan would be wrong.
+                        job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
+                        job.Messages.Add(new("tool",outcome.Text,Correlation:reply.Calls[0].Id));
                         continue;
                     }
                     if (decision.ProjectPlan!=null)
@@ -795,6 +789,25 @@ public sealed partial class AgentDesk
         }
         catch (Exception e) when (e is not OutOfMemoryException) { s.Broken=true; }
         finally { job.Visible.Clear(); }
+    }
+
+    // R-27, D-87. To-do updates sent beside a question are complete as soon as the journal has them.
+    // Returns the text that answers each of those calls. Must be called under the sync lock.
+    private Dictionary<string,string> RecordTodos(Job job,Turn turn,Completion reply)
+    {
+        var said=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach (var (at,call) in reply.Calls.Index())
+        {
+            if (call.Name!=Dialogue.Todo) continue;
+            var items=Dialogue.Todos(call);
+            var text=Dialogue.Progress(items);
+            var key=turn.Step+"/"+at+"/"+call.Id;
+            log.Append(job.Session,new Note("tool",text,job.Id,Step:key,Todos:items,Generation:binding.Generation));
+            log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
+            log.Append(job.Session,new Note("toolResult",text,job.Id,Step:key,Generation:binding.Generation));
+            said[call.Id]=text;
+        }
+        return said;
     }
 
     private async Task ReadAsync(Job job,Turn turn,Completion reply)

@@ -849,4 +849,119 @@ public sealed class ProjectToolsTests
         Assert.Equal(2,planModel.Seen.Count);
         Assert.Contains("D87-PINNED-SENTINEL",planModel.Seen[1].Messages[0].Content);
     }
+
+    private static string RootsFile(Project p)=>Path.Combine(p.T.Store,"connection","project-roots-v1.json");
+
+    // D-87, S-43. A folder that is only away keeps its binding, whatever else is bound meanwhile.
+    [Fact]
+    public async Task D87_FolderThatComesBackOpensAgainAndOtherProjectsNeverDropIt()
+    {
+        var model=new Scripted(Say("好"));
+        await using var p=new Project(model);
+        var first=p.T.Id;
+        Directory.Move(p.Folder,p.Folder+"-away");
+        await p.T.Restart(new PracticeModel(),model);
+        Assert.Equal("FOLDER",Code(()=>p.T.Send("目录不在")));
+        Assert.Empty(model.Seen);
+
+        // Another project is bound while the first folder is away, which rewrites the record.
+        var other=Path.Combine(p.T.Root,"other");
+        Directory.CreateDirectory(other);
+        p.T.Id=Wire.Id();
+        p.T.Call("create",new {session=p.T.Id});
+        p.Bind(other);
+        await p.T.Restart(new PracticeModel(),model);
+        p.T.Id=first;
+        Assert.False(p.T.Snapshot().GetProperty("folder").GetBoolean());
+
+        Directory.Move(p.Folder+"-away",p.Folder);
+        Assert.Equal("completed",(await p.Do("放回来了")).GetProperty("phase").GetString());
+        Assert.Contains(ProjectTools.ReadFile,model.Seen[^1].Tools);
+        Assert.True(p.T.Snapshot().GetProperty("folder").GetBoolean());
+    }
+
+    // D-87. A withdrawn folder must not come back after a restart, even when the record cannot be rewritten.
+    [Fact]
+    public async Task D87_RevocationHoldsAfterRestartEvenWhenTheRecordCannotBeWritten()
+    {
+        var model=new Scripted(Say("好"));
+        await using var p=new Project(model);
+        var record=RootsFile(p);
+        Assert.Equal(UnixFileMode.UserRead|UnixFileMode.UserWrite,File.GetUnixFileMode(record));
+        // Neither rewriting nor deleting works while something else sits in its place.
+        File.Move(record,record+".kept");
+        Directory.CreateDirectory(record);
+        Assert.Equal("STORAGE",Code(()=>p.T.Call("revoke",new {session=p.T.Id},true)));
+        Assert.Equal("STORAGE",Code(()=>p.T.Call("revoke",new {session=p.T.Id},true)));
+        Directory.Delete(record);
+        File.Move(record+".kept",record);
+        Assert.False(p.T.Snapshot().GetProperty("folder").GetBoolean());
+        Assert.Equal("FOLDER",Code(()=>p.T.Send("撤回后")));
+        // The owner is told, tries again, and this time the record is gone for good.
+        p.T.Call("revoke",new {session=p.T.Id},true);
+        await p.T.Restart(new PracticeModel(),model);
+        Assert.False(p.T.Snapshot().GetProperty("folder").GetBoolean());
+        Assert.Equal("FOLDER",Code(()=>p.T.Send("重启后")));
+        Assert.Empty(model.Seen);
+    }
+
+    // D-87, R-27. Leaving plan mode withdraws the draft, so the model is not asked for another plan.
+    [Fact]
+    public async Task D87_LeavingPlanModeWithdrawsTheDraftWithoutAskingForARevision()
+    {
+        var model=new Scripted(Use((ProjectPlan.Tool,new {goal="改一处",criteria=new[]{"改好"},outOfScope=Array.Empty<string>(),
+            plannedFiles=new[]{"src/app.txt"},verifyCommands=Array.Empty<string>()})),Say("直接改"));
+        await using var p=new Project(model);
+        p.Mode("plan");
+        p.T.Send("先出计划");
+        await p.T.Wait("projectPlan");
+        p.Mode("acceptEdits");
+        Assert.Equal("completed",(await p.T.Wait()).GetProperty("phase").GetString());
+        var told=model.Last(1);
+        Assert.Contains("按新的访问权限继续",told);
+        Assert.DoesNotContain("propose_plan",told);
+        Assert.DoesNotContain(ProjectPlan.Tool,model.Seen[1].Tools);
+        Assert.Contains(ProjectTools.WriteFile,model.Seen[1].Tools);
+    }
+
+    // D-87, R-3. A refused call never started: the ledger, the turn check and the replay all say so.
+    [Fact]
+    public async Task D87_RefusedCallsAreNeverCountedAsRunAndStayReplayable()
+    {
+        var model=new Scripted(
+            _=>new("",[new("bad",ProjectTools.Run,"{not json"),new("list",ProjectTools.ReadFile,"[1]"),
+                new("odd",new string('x',300),"{}")],new(1,1)),
+            Say("换个办法"));
+        await using var p=new Project(model);
+        p.Mode("full");
+        Assert.Equal("completed",(await p.Do()).GetProperty("phase").GetString());
+        var replayed=model.Seen[1].Messages.Single(m=>m.Calls is {Length:>0}).Calls!;
+        Assert.All(replayed,c=>Assert.Equal("{}",c.Arguments));
+        Assert.Empty(p.T.Notes("toolStarted"));
+        Assert.All(p.T.Notes("tool"),n=>Assert.True(n.GetProperty("code").GetString()!.Length<=64));
+        var state=p.T.Snapshot().GetRawText();
+        Assert.DoesNotContain("\"command\":\"调用校验",state);
+        using var body=JsonDocument.Parse(AnthropicMessagesWire.Serialize(ProviderTests.MessagesCall(),model.Seen[1]));
+        Assert.True(body.RootElement.TryGetProperty("messages",out _));
+    }
+
+    // D-87. Alternatives keep their own wildcards, and long output keeps its order around a split character.
+    [Fact]
+    public async Task D87_GlobAlternativesHoldWildcardsAndLongOutputStaysInOrder()
+    {
+        // 8191 characters, then an emoji across the head limit, then text that must not slip in front of it.
+        var model=new Scripted(Use((ProjectTools.Find,new {pattern="{*.md,app.*}"}),
+            Run("printf 'a%.0s' $(seq 8191); printf '\\xf0\\x9f\\x98\\x80'; sleep 0.3; printf 'Z%.0s' $(seq 40000)")),Say("好"));
+        await using var p=new Project(model);
+        File.WriteAllText(p.At("read.md"),"x");
+        File.WriteAllText(p.At("skip.json"),"x");
+        p.Mode("full");
+        await p.Do();
+        var tools=model.Seen[1].Messages.Where(m=>m.Role=="tool").Select(m=>m.Content).ToArray();
+        Assert.Contains("read.md",tools[0]);
+        Assert.Contains("src/app.txt",tools[0]);
+        Assert.DoesNotContain("skip.json",tools[0]);
+        Assert.Contains("aaa",tools[1]);
+        Assert.DoesNotContain("aZ",tools[1]);
+    }
 }

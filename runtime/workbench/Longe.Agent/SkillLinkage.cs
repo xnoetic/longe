@@ -145,7 +145,8 @@ internal static partial class SkillLinkage
         {
             if (trimmed[i]=='`')
             {
-                inCode=!inCode;
+                // An unmatched backtick is plain text, not the start of code that swallows the row.
+                inCode=!inCode && trimmed.IndexOf('`',i+1)>=0;
                 cur.Append('`');
             }
             else if (trimmed[i]=='\\' && i+1<trimmed.Length && trimmed[i+1]=='|')

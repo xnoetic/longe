@@ -202,7 +202,8 @@ internal static partial class TurnCheck
 
         foreach (var tool in turn.Tools)
         {
-            if (ProjectTools.Readers.Contains(tool.Tool))
+            // D-87. A call refused for its arguments never started, so it is not a read.
+            if (ProjectTools.Readers.Contains(tool.Tool) && tool.StartedSeq!=null)
                 readCount++;
 
             var denied=IsDenialOutcome(tool);

@@ -439,10 +439,6 @@ async function send(){
     await present('model')
     return
   }
-  if(state.bound&&!state.folder&&!state.tutorial){
-    await present('project')
-    return
-  }
   sending=true
   hide();actions()
   try{

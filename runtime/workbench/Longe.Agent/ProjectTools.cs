@@ -434,21 +434,27 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         var hasSlash=pattern.Contains('/');
         var hasBraces=pattern.Contains('{') && pattern.Contains('}');
         if (!hasSlash && !hasBraces) return path=>FileSystemName.MatchesSimpleExpression(pattern,Path.GetFileName(path));
-        var text=new StringBuilder("^");
+        var regex=new Regex("^"+Translate(pattern)+"$",RegexOptions.NonBacktracking|RegexOptions.CultureInvariant);
+        return hasSlash ? regex.IsMatch : path=>regex.IsMatch(Path.GetFileName(path));
+    }
+
+    // Alternatives may hold wildcards of their own, as in {*.ts,*.tsx}. Braces do not nest.
+    private static string Translate(string pattern)
+    {
+        var text=new StringBuilder();
         for (int i=0;i<pattern.Length;i++)
         {
             if (string.CompareOrdinal(pattern,i,"**/",0,3)==0) { text.Append("(?:.*/)?");i+=2; }
             else if (string.CompareOrdinal(pattern,i,"**",0,2)==0) { text.Append(".*");i++; }
             else if (pattern[i]=='{' && pattern.IndexOf('}',i+1) is int close && close>i+1)
             {
-                var alts=pattern[(i+1)..close].Split(',').Select(Regex.Escape);
+                var alts=pattern[(i+1)..close].Split(',').Select(Translate);
                 text.Append("(?:").AppendJoin('|',alts).Append(')');
                 i=close;
             }
             else text.Append(pattern[i] switch {'*'=>"[^/]*",'?'=>"[^/]",var c=>Regex.Escape(c.ToString())});
         }
-        var regex=new Regex(text.Append('$').ToString(),RegexOptions.NonBacktracking|RegexOptions.CultureInvariant);
-        return hasSlash ? regex.IsMatch : path=>regex.IsMatch(Path.GetFileName(path));
+        return text.ToString();
     }
 
     private ToolOutcome FindFiles(FindArgs args,CancellationToken token)
@@ -701,7 +707,9 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
                         }
                         else droppedBeyondCap+=chunkBytes;
 
-                        var first=Math.Min(count,MaxOutput/4-head.Length);
+                        // The head closes with the first text that goes to the tail. Reopening it for one
+                        // character kept back below would put later text before earlier text.
+                        var first=tail.Length>0 ? 0 : Math.Min(count,MaxOutput/4-head.Length);
                         if (first>0)
                         {
                             if (first<count && char.IsHighSurrogate(buffer[first-1]) && char.IsLowSurrogate(buffer[first]))

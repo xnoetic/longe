@@ -171,7 +171,7 @@ public sealed partial class AgentDesk
             job.Pending=null;
             Move(job,JobSignal.Resume,"reviseProjectPlan","访问权限已改为"+label+"，计划契约草案已取消。",
                 code:"ACCESS_CHANGED",provenance:planWait.Provenance);
-            planWait.Answer.TrySetResult(new(Course.Revise,
+            planWait.Answer.TrySetResult(new(Course.Withdrawn,
                 "用户已将访问权限改为"+label+"，离开了计划模式，计划契约草案已取消。请直接按新的访问权限继续。"));
             return;
         }
@@ -212,6 +212,7 @@ public sealed partial class AgentDesk
     {
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0) return null;
+        Reopen(s.Workspace);
         if (!projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial)
         {
             if (probesOnly) return null;

@@ -124,7 +124,8 @@ internal static class AnthropicMessagesWire
         internal readonly StringBuilder Text=new(),Signature=new();
     }
 
-    internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token)
+    internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token,
+        Action? generated=null)
     {
         var blocks=new SortedDictionary<int,Block>();
         int input=0,cacheRead=0,cacheWrite=0,output=0;
@@ -178,6 +179,7 @@ internal static class AnthropicMessagesWire
                             if (cb.TryGetProperty("signature",out var s0) && s0.ValueKind==JsonValueKind.String) b.Signature.Append(s0.GetString());
                         }
                         blocks[index]=b;
+                        generated?.Invoke();
                         break;
                     }
                     case "content_block_delta":

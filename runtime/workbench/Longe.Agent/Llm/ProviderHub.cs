@@ -840,7 +840,7 @@ internal sealed class ProviderHub : IAsyncDisposable
             {
                 await using var stream=await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
                 var buf=new byte[4096];
-                var read=await stream.ReadAsync(buf,token).ConfigureAwait(false);
+                var read=await stream.ReadAtLeastAsync(buf,buf.Length,false,token).ConfigureAwait(false);
                 if (read>0)
                 {
                     var text=System.Text.Encoding.UTF8.GetString(buf,0,read);
@@ -851,7 +851,8 @@ internal sealed class ProviderHub : IAsyncDisposable
                         code="CAPACITY";
                 }
             }
-            catch { }
+            // The status alone still says the request was refused.
+            catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException) { }
         }
         var delay=response.Headers.RetryAfter;
         var after=delay?.Delta ?? delay?.Date-clock.GetUtcNow();
@@ -994,17 +995,15 @@ internal sealed class ProviderHub : IAsyncDisposable
             if (!string.Equals(response.Content.Headers.ContentType?.MediaType,"text/event-stream",StringComparison.OrdinalIgnoreCase))
                 throw new ModelError("BAD_STREAM");
             timeout.CancelAfter(TimeSpan.FromMinutes(15));
+            // R-9. Reasoning and tool fragments are never shown, yet the provider has spent tokens on them.
+            // Once any of it arrived the outcome is unknown, so nothing is sent again by itself.
             var emitted=false;
-            void Show(string chunk)
-            {
-                if (chunk.Length>0) emitted=true;
-                display(chunk);
-            }
+            void Generated()=>emitted=true;
             try
             {
                 await using var body=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
-                return messages ? await AnthropicMessagesWire.ReadAsync(body,Show,timeout.Token).ConfigureAwait(false) :
-                    await ChatCompletionsWire.ReadAsync(body,Show,timeout.Token).ConfigureAwait(false);
+                return messages ? await AnthropicMessagesWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false) :
+                    await ChatCompletionsWire.ReadAsync(body,display,timeout.Token,Generated).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && !stop.IsCancellationRequested) { throw new ModelError("TIMEOUT",!emitted); }
             catch (Exception ex) when (ex is IOException or HttpRequestException) { throw new ModelError("TRANSPORT",!emitted); }
