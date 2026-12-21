@@ -1,0 +1,354 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Longe.Agent.Core;
+using Longe.Agent.Core.Ports;
+using Longe.Worker;
+using Longe.Worker.Auth;
+using Longe.Worker.Policy;
+using Longe.Worker.Storage;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Longe.Worker.Tests;
+
+// Real loopback HTTP + SSE + SQLite test harness for Longe.Worker acceptance tests (A-1..A-6, A-14).
+
+public sealed class MutableTimeProvider(DateTimeOffset initialUtc) : TimeProvider
+{
+    private long utcTicks = initialUtc.ToUniversalTime().Ticks;
+
+    public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref utcTicks), TimeSpan.Zero);
+
+    public void Advance(TimeSpan delta) => Interlocked.Add(ref utcTicks, delta.Ticks);
+}
+
+public sealed class ScriptedModelClient : ICoreModelClient
+{
+    private readonly ConcurrentQueue<CoreModelRequest> captured = new();
+    private Func<CoreModelRequest, Func<string, CancellationToken, Task>, CancellationToken, Task<CoreModelResponse>> handler;
+
+    public ScriptedModelClient(
+        Func<CoreModelRequest, Func<string, CancellationToken, Task>, CancellationToken, Task<CoreModelResponse>>? handler = null)
+    {
+        this.handler = handler ?? DefaultEchoHandler;
+    }
+
+    public IReadOnlyList<CoreModelRequest> CapturedRequests => captured.ToArray();
+
+    public void SetHandler(
+        Func<CoreModelRequest, Func<string, CancellationToken, Task>, CancellationToken, Task<CoreModelResponse>> nextHandler) =>
+        handler = nextHandler;
+
+    public void ClearCaptured()
+    {
+        while (captured.TryDequeue(out _)) { }
+    }
+
+    public Task<CoreModelResponse> CompleteAsync(
+        CoreModelRequest request,
+        Func<string, CancellationToken, Task> onTextDelta,
+        CancellationToken ct = default)
+    {
+        captured.Enqueue(request);
+        return handler(request, onTextDelta, ct);
+    }
+
+    private static async Task<CoreModelResponse> DefaultEchoHandler(
+        CoreModelRequest req,
+        Func<string, CancellationToken, Task> onDelta,
+        CancellationToken ct)
+    {
+        var reply = $"echo:{req.Messages[^1].Content}";
+        await onDelta(reply, ct).ConfigureAwait(false);
+        return new CoreModelResponse(reply, [], new CoreModelUsage(10, 5));
+    }
+}
+
+public sealed class RecordingTokenExchangeClient(TimeProvider clock) : ITokenExchangeClient
+{
+    private readonly ConcurrentQueue<TokenExchangeRequest> calls = new();
+    private readonly ConcurrentDictionary<string, bool> revokedTargets = new(StringComparer.Ordinal);
+    private int counter;
+
+    public IReadOnlyList<TokenExchangeRequest> Calls => calls.ToArray();
+
+    public void RevokeAccount(string tenantId, string accountId) =>
+        revokedTargets[$"{tenantId}\0{accountId}"] = true;
+
+    public void RevokeToolForAccount(string tenantId, string accountId, string toolName) =>
+        revokedTargets[$"{tenantId}\0{accountId}\0{toolName}"] = true;
+
+    public void RestoreAll() => revokedTargets.Clear();
+
+    public Task<TokenExchangeResult> ExchangeAsync(TokenExchangeRequest request, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        calls.Enqueue(request);
+
+        if (revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}") ||
+            revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}\0{request.TargetTool}"))
+        {
+            return Task.FromResult(TokenExchangeResult.Reauth("企业侧已收回该员工工具权限"));
+        }
+
+        var seq = Interlocked.Increment(ref counter);
+        var token = $"sut-{request.TenantId}-{request.AccountId}-g{request.AuthGeneration}-{request.TargetTool}-{seq}";
+        return Task.FromResult(TokenExchangeResult.Ok(token, clock.GetUtcNow().AddSeconds(30)));
+    }
+}
+
+public sealed record RecordedToolInvocation(
+    ToolExecutionRequest Request,
+    string? DelegatedSingleUseToken);
+
+public sealed class DelegateToolProvider(
+    string providerId,
+    IReadOnlyList<ToolDescriptor> descriptors,
+    Func<ToolExecutionRequest, string?, CancellationToken, Task<RawToolInvocationOutput>> invoker) : IToolProvider
+{
+    private readonly ConcurrentQueue<RecordedToolInvocation> invocations = new();
+
+    public string ProviderId { get; } = providerId;
+    public IReadOnlyList<RecordedToolInvocation> Invocations => invocations.ToArray();
+
+    public IReadOnlyList<ToolDescriptor> DescribeTools() => descriptors;
+
+    public Task<RawToolInvocationOutput> InvokeRawAsync(ToolExecutionRequest request, CancellationToken ct = default)
+    {
+        var token = DelegatedToolTokenScope.Current;
+        invocations.Enqueue(new RecordedToolInvocation(request, token));
+        return invoker(request, token, ct);
+    }
+}
+
+public sealed record SseEventFrame(long? Id, string EventType, string DataJson);
+
+public sealed class WorkerTestHost : IAsyncDisposable
+{
+    private readonly WebApplication app;
+    private readonly string dbPath;
+
+    private WorkerTestHost(
+        WebApplication app,
+        string dbPath,
+        Uri baseAddress,
+        MutableTimeProvider clock,
+        ScriptedModelClient modelClient,
+        RecordingTokenExchangeClient tokenExchange)
+    {
+        this.app = app;
+        this.dbPath = dbPath;
+        Clock = clock;
+        ModelClient = modelClient;
+        TokenExchange = tokenExchange;
+        Client = new HttpClient { BaseAddress = baseAddress, Timeout = TimeSpan.FromSeconds(30) };
+        Store = app.Services.GetRequiredService<IWorkerStore>();
+        Tokens = app.Services.GetRequiredService<JwtTokenService>();
+        ToolGateway = app.Services.GetRequiredService<IToolGatewayPort>();
+    }
+
+    public HttpClient Client { get; }
+    public IWorkerStore Store { get; }
+    public JwtTokenService Tokens { get; }
+    public IToolGatewayPort ToolGateway { get; }
+    public MutableTimeProvider Clock { get; }
+    public ScriptedModelClient ModelClient { get; }
+    public RecordingTokenExchangeClient TokenExchange { get; }
+    public string SqliteDbPath => dbPath;
+
+    public static async Task<WorkerTestHost> StartAsync(
+        int maxBufferedEventsPerSession = 512,
+        IEnumerable<IToolProvider>? toolProviders = null)
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"longe-worker-test-{Guid.NewGuid():N}.db");
+        var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero));
+        var modelClient = new ScriptedModelClient();
+        var tokenExchange = new RecordingTokenExchangeClient(clock);
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            EnvironmentName = "Testing"
+        });
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        builder.Services.AddSingleton<ICoreModelClient>(modelClient);
+        builder.Services.AddSingleton<ITokenExchangeClient>(tokenExchange);
+        builder.Services.AddLongeWorker(opt =>
+        {
+            opt.Storage.SqliteDbPath = dbPath;
+            opt.EventBus.MaxBufferedEventsPerSession = maxBufferedEventsPerSession;
+        });
+
+        var app = builder.Build();
+        await app.Services.GetRequiredService<IWorkerStore>().InitializeAsync().ConfigureAwait(false);
+
+        if (toolProviders is not null)
+        {
+            var gateway = app.Services.GetRequiredService<IToolGatewayPort>();
+            foreach (var p in toolProviders)
+                gateway.RegisterProvider(p);
+        }
+
+        app.MapLongeWorkerEndpoints();
+        await app.StartAsync().ConfigureAwait(false);
+
+        var addresses = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>();
+        var baseUri = new Uri(addresses!.Addresses.First());
+
+        return new WorkerTestHost(app, dbPath, baseUri, clock, modelClient, tokenExchange);
+    }
+
+    public Task<AccountRecord> SeedAccountAsync(
+        string tenantId,
+        string accountId,
+        long authGeneration = 1,
+        WorkerAccountStatus status = WorkerAccountStatus.Active,
+        bool autoSaveMemory = true) =>
+        Store.UpsertAccountAsync(tenantId, accountId, status, authGeneration, autoSaveMemory);
+
+    public string IssueDataToken(
+        string tenantId,
+        string clientAppId,
+        string accountId,
+        long authGeneration = 1,
+        TimeSpan? lifetime = null) =>
+        Tokens.IssueDataPlaneToken(tenantId, clientAppId, accountId, authGeneration, lifetime ?? TimeSpan.FromMinutes(10));
+
+    public string IssueAdminToken(
+        WorkerAdminKind kind,
+        string adminId,
+        string? tenantId,
+        TimeSpan? lifetime = null) =>
+        Tokens.IssueAdminPlaneToken(kind, adminId, tenantId, lifetime ?? TimeSpan.FromMinutes(10));
+
+    public async Task<HttpResponseMessage> SendAsync(
+        HttpMethod method,
+        string path,
+        string? bearerToken,
+        object? jsonBody = null,
+        CancellationToken ct = default)
+    {
+        var req = new HttpRequestMessage(method, path);
+        if (!string.IsNullOrWhiteSpace(bearerToken))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        if (jsonBody is not null)
+            req.Content = JsonContent.Create(jsonBody, options: CoreDigest.Json);
+        return await Client.SendAsync(req, ct).ConfigureAwait(false);
+    }
+
+    public async Task<string> CreateSessionAsync(
+        string bearerToken,
+        string? title = null,
+        bool incognito = false,
+        SensitivityLevel initialWatermark = SensitivityLevel.Public)
+    {
+        using var resp = await SendAsync(
+            HttpMethod.Post,
+            "/v1/sessions",
+            bearerToken,
+            new { title, incognito, initialWatermark }).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
+        using var doc = await ParseJsonAsync(resp).ConfigureAwait(false);
+        return doc.RootElement.GetProperty("sessionId").GetString()!;
+    }
+
+    public async Task<IReadOnlyList<SseEventFrame>> ReadSseUntilAsync(
+        string bearerToken,
+        string sessionId,
+        long afterSeq,
+        Func<SseEventFrame, bool> stopPredicate,
+        TimeSpan? timeout = null)
+    {
+        using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(10));
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"/v1/sessions/{sessionId}/events?afterSeq={afterSeq}");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        using var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        var frames = new List<SseEventFrame>();
+        await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+
+        long? currentId = null;
+        string? currentEvent = null;
+        var dataLines = new List<string>();
+
+        while (!cts.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(cts.Token).ConfigureAwait(false);
+            if (line is null)
+                break;
+
+            if (line.Length == 0)
+            {
+                if (currentEvent is not null)
+                {
+                    var frame = new SseEventFrame(currentId, currentEvent, string.Join("\n", dataLines));
+                    frames.Add(frame);
+                    if (stopPredicate(frame))
+                        break;
+                }
+                currentId = null;
+                currentEvent = null;
+                dataLines.Clear();
+                continue;
+            }
+
+            if (line.StartsWith("id:", StringComparison.Ordinal))
+            {
+                if (long.TryParse(line[3..].Trim(), out var parsed))
+                    currentId = parsed;
+            }
+            else if (line.StartsWith("event:", StringComparison.Ordinal))
+            {
+                currentEvent = line[6..].Trim();
+            }
+            else if (line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                dataLines.Add(line.Length > 5 && line[5] == ' ' ? line[6..] : line[5..]);
+            }
+        }
+
+        return frames;
+    }
+
+    public static async Task<JsonDocument> ParseJsonAsync(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+        return JsonDocument.Parse(text);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Client.Dispose();
+        await app.StopAsync().ConfigureAwait(false);
+        await app.DisposeAsync().ConfigureAwait(false);
+
+        TryDelete(dbPath);
+        TryDelete(dbPath + "-wal");
+        TryDelete(dbPath + "-shm");
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException)
+        {
+            // Ignore transient lock cleanup in temp dir.
+        }
+    }
+}

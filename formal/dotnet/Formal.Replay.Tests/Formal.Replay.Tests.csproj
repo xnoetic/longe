@@ -18,6 +18,7 @@
     <ProjectReference Include="..\Formal.Vectors\Formal.Vectors.csproj" />
     <ProjectReference Include="../../../host/Longe.Core/Longe.Core.csproj" />
     <ProjectReference Include="../../../runtime/workbench/Longe.Agent/Longe.Agent.csproj" />
+    <ProjectReference Include="../../../runtime/worker/Longe.Worker/Longe.Worker.csproj" />
   </ItemGroup>
 
 </Project>
