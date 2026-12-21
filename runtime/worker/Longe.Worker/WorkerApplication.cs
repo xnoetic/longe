@@ -5,17 +5,21 @@ using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
 using Longe.Worker.ColdReview;
+using Longe.Worker.ControlPlane;
+using Longe.Worker.Lifecycle;
+using Longe.Worker.Mcp;
 using Longe.Worker.Memory;
 using Longe.Worker.Policy;
+using Longe.Worker.Secrets;
 using Longe.Worker.Sessions;
 using Longe.Worker.Storage;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Longe.Worker;
 
-// F-1, F-2, D-88, D-90, R-1, R-2, R-3, R-4, R-7, R-8, R-10, S-1..S-6, A-1..A-6, A-14.
-// DI registration and ASP.NET Core HTTP + SSE endpoint mapping for Longe.Worker.
-// Designed for clean extension by PR 4 (F-3 Control Plane & F-4 Enterprise MCP/Lifecycle).
+// F-1..F-4, D-88, D-90, R-1..R-10, S-1..S-11, A-1..A-12, A-13a, A-14.
+// DI registration and ASP.NET Core HTTP + SSE endpoint mapping for Longe.Worker Phase 1 (complete).
+// Designed for clean extension by PR 5 (F-5 Routines, Personal MCP, BYOK, Embeddable Web UI).
 
 public sealed class WorkerOptions
 {
@@ -23,12 +27,14 @@ public sealed class WorkerOptions
     public WorkerAuthOptions Auth { get; } = new();
     public TokenExchangeClientOptions TokenExchange { get; } = new();
     public WorkerEventBusOptions EventBus { get; } = new();
+    public WorkerKeyEncryptionOptions KeyEncryption { get; } = new();
 }
 
 public sealed record SetCrossClientSessionReadRequest(bool Enabled);
 public sealed record CreateManualMemoryRequest(string Content, SensitivityLevel? SensitivityLevel = null, string? SourceSessionId = null);
 public sealed record UpdateMemoryRequest(string Content);
 public sealed record UpdateMemoryPreferencesRequest(bool AutoSaveEnabled);
+public sealed record WriteSecretRequest(string Value);
 
 public static class WorkerApplication
 {
@@ -53,6 +59,7 @@ public static class WorkerApplication
         services.AddSingleton(options.Auth);
         services.AddSingleton(options.TokenExchange);
         services.AddSingleton(options.EventBus);
+        services.AddSingleton(options.KeyEncryption);
 
         services.TryAddSingleton<IOperationAuthorizer>(DefaultOperationWhitelistAuthorizer.Instance);
         services.TryAddSingleton<IPromptAssemblerPort>(_ => new LayeredPromptAssembler());
@@ -65,17 +72,37 @@ public static class WorkerApplication
         services.TryAddSingleton<IAgentStoragePort>(sp =>
             new WorkerCoreStorageAdapter(sp.GetRequiredService<IWorkerStore>(), sp.GetRequiredService<TimeProvider>()));
 
+        // F-3 Blind Secret Vault & Active Call Coordinator (R-4, R-8, R-9)
+        services.TryAddSingleton<WorkerActiveCallRegistry>();
+        services.TryAddSingleton<IKekProvider>(sp =>
+            WorkerKekProviderFactory.ResolveFromOptions(sp.GetRequiredService<WorkerKeyEncryptionOptions>()));
+        services.TryAddSingleton<EnvelopeSecretVault>();
+        services.TryAddSingleton<ISecretVaultPort>(sp => sp.GetRequiredService<EnvelopeSecretVault>());
+
+        // Auth & Model client
         services.TryAddSingleton<JwtTokenService>();
         services.TryAddSingleton<WorkerTokenAuthenticator>();
         services.TryAddSingleton<ITokenExchangeClient>(sp =>
             new HttpTokenExchangeClient(sp.GetRequiredService<TokenExchangeClientOptions>(), null, sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<ICoreModelClient, UnconfiguredCoreModelClient>();
 
+        // F-3 Control Plane services (Model Pool, Unified Skills Catalog, Layered System Prompt Profiles)
+        services.TryAddSingleton<WorkerModelPoolService>();
+        services.TryAddSingleton<WorkerSkillCatalogService>();
+        services.TryAddSingleton<WorkerProfileService>();
+
+        // F-4 Enterprise Controlled MCP Gateway, Confirmation Cards & Two-State Account Lifecycle
+        services.TryAddSingleton<IEnterpriseMcpHttpClient>(_ => new HttpEnterpriseMcpClient());
+        services.TryAddSingleton<EnterpriseMcpGateway>();
         services.TryAddSingleton<WorkerEventBus>(sp =>
             new WorkerEventBus(sp.GetRequiredService<WorkerEventBusOptions>(), sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton<WorkerConfirmationCardService>();
+
+        // F-1 / F-2 Runtime services
         services.TryAddSingleton<WorkerMemoryService>();
         services.TryAddSingleton<WorkerSessionService>();
         services.TryAddSingleton<WorkerColdReviewService>();
+        services.TryAddSingleton<WorkerLifecycleService>();
 
         return services;
     }
@@ -83,6 +110,9 @@ public static class WorkerApplication
     public static IEndpointRouteBuilder MapLongeWorkerEndpoints(this IEndpointRouteBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
+
+        // Eagerly resolve WorkerProfileService so skill catalog capacity callback is wired at startup.
+        _ = app.ServiceProvider.GetRequiredService<WorkerProfileService>();
 
         app.MapGet("/healthz", (IWorkerStore store) =>
             Results.Ok(new { status = "ok", provider = store.Provider.ToString().ToLowerInvariant() }));
@@ -205,6 +235,19 @@ public static class WorkerApplication
             return ToHttpResult(await sessions.ForkSessionAsync(a.Principal!, id, body ?? new ForkSessionRequest(), ct).ConfigureAwait(false));
         });
 
+        app.MapPost("/v1/sessions/{id}/compact", async (
+            HttpContext ctx,
+            string id,
+            CompactSessionRequest? body,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionSubmitTurn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.CompactSessionAsync(a.Principal!, id, body ?? new CompactSessionRequest(), ct).ConfigureAwait(false));
+        });
+
         app.MapPost("/v1/sessions/{id}/archive", async (
             HttpContext ctx,
             string id,
@@ -215,6 +258,18 @@ public static class WorkerApplication
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionArchive, ct).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
             return ToHttpResult(await sessions.ArchiveSessionAsync(a.Principal!, id, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/v1/sessions/{id}/decisions", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionRead, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.ListSessionDecisionsAsync(a.Principal!, id, ct).ConfigureAwait(false));
         });
 
         app.MapPost("/v1/sessions/{id}/decisions/{decisionId}", async (
@@ -484,23 +539,33 @@ public static class WorkerApplication
             return Results.Json(new { autoSaveEnabled = updated.AutoSaveMemory }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
         });
 
-        // Visible logical model catalog (R-1, R-7, R-8 — never exposes upstream keys or internal URLs)
+        // Visible logical model catalog (R-1, R-7, R-8, A-10 — NEVER exposes upstream keys or internal URLs!)
         app.MapGet("/v1/models", async (
             HttpContext ctx,
             WorkerTokenAuthenticator auth,
-            IWorkerModelRegistry models,
+            WorkerModelPoolService modelPool,
             CancellationToken ct) =>
         {
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SelectLogicalModelAlias, ct).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            var list = models.ListAliases().Select(m => new
-            {
-                aliasId = m.AliasId,
-                displayName = m.DisplayName,
-                effectiveMaxSensitivity = m.EffectiveMaxSensitivity,
-                effectiveMaxInputBytes = m.EffectiveMaxInputBytes
-            }).ToArray();
+            var list = await modelPool.ListVisibleAliasesForDataPlaneAsync(a.Principal!.Principal.TenantId, ct).ConfigureAwait(false);
             return Results.Json(list, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // Visible Skills catalog (F-3, R-4, R-6, S-8, A-8 — exposes resident always_on + manual '/' skills & revision/digest)
+        app.MapGet("/v1/skills", async (
+            HttpContext ctx,
+            string? profileId,
+            WorkerTokenAuthenticator auth,
+            WorkerProfileService profiles,
+            WorkerSkillCatalogService skills,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SelectLogicalModelAlias, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var profile = await profiles.GetEffectiveProfileAsync(a.Principal!.Principal.TenantId, profileId ?? "default", ct).ConfigureAwait(false);
+            var view = await skills.GetDataPlaneCatalogViewAsync(a.Principal.Principal.TenantId, profile.AlwaysOnSkillIds, ct).ConfigureAwait(false);
+            return Results.Json(view, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
         });
 
         // Explicit data-plane whitelist denial gates for desktop-host-only / provider / secret ops (A-1, R-1 §5)
@@ -525,7 +590,7 @@ public static class WorkerApplication
 
     private static void MapAdminPlaneEndpoints(IEndpointRouteBuilder app)
     {
-        // R-1 §4 / R-4 / D-90 Q2: Tenant-scoped crossClientSessionRead boundary switch (immediate effect)
+        // --- Policies: crossClientSessionRead (R-1 §4 / R-4 / D-90 Q2) ---
         app.MapGet("/admin/v1/tenants/{tenantId}/policies/cross-client-session-read", async (
             HttpContext ctx,
             string tenantId,
@@ -577,7 +642,413 @@ public static class WorkerApplication
             }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
         });
 
-        // R-1 §2 / R-10 / A-14: Account metadata ONLY (zero session text, zero drafts, zero personal memories)
+        // --- F-3 Blind Secret Vault (write-only, zero plaintext echo, immediate cancel on rotate, R-8, A-10) ---
+        app.MapPut("/admin/v1/tenants/{tenantId}/secrets/{slot}", async (
+            HttpContext ctx,
+            string tenantId,
+            string slot,
+            WriteSecretRequest body,
+            WorkerTokenAuthenticator auth,
+            EnvelopeSecretVault vault,
+            IWorkerStore store,
+            TimeProvider clock,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSecretWrite).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            if (string.IsNullOrWhiteSpace(body.Value))
+                return Results.Json(new { errorCode = "EMPTY_SECRET", message = "凭据内容不能为空。" }, CoreDigest.Json, statusCode: StatusCodes.Status400BadRequest);
+
+            var scope = new SecretScope(tenantId, EnvelopeSecretVault.TenantSystemAccountId, slot);
+            await vault.SetSecretAsync(scope, CoreDigest.Utf8.GetBytes(body.Value), ct).ConfigureAwait(false);
+
+            await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+                AuditId: $"aud_{Guid.NewGuid():N}",
+                TenantId: tenantId,
+                ActorKind: a.Principal!.AdminKind == WorkerAdminKind.PlatformOps ? "platform_ops" : "tenant_admin",
+                ActorId: a.Principal.AdminId,
+                Action: "secret.write",
+                TargetRef: $"secret:{slot}",
+                Outcome: "stored",
+                DetailsJson: JsonSerializer.Serialize(new { slot, stored = true }, CoreDigest.Json),
+                CreatedAtUtc: clock.GetUtcNow()), ct).ConfigureAwait(false);
+
+            return Results.Json(new { slot, configured = true }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/secrets/{slot}/rotate", async (
+            HttpContext ctx,
+            string tenantId,
+            string slot,
+            WriteSecretRequest body,
+            WorkerTokenAuthenticator auth,
+            EnvelopeSecretVault vault,
+            IWorkerStore store,
+            TimeProvider clock,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSecretWrite).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            if (string.IsNullOrWhiteSpace(body.Value))
+                return Results.Json(new { errorCode = "EMPTY_SECRET", message = "新凭据内容不能为空。" }, CoreDigest.Json, statusCode: StatusCodes.Status400BadRequest);
+
+            var scope = new SecretScope(tenantId, EnvelopeSecretVault.TenantSystemAccountId, slot);
+            var cancelled = await vault.RotateSecretAsync(scope, CoreDigest.Utf8.GetBytes(body.Value), ct).ConfigureAwait(false);
+
+            await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+                AuditId: $"aud_{Guid.NewGuid():N}",
+                TenantId: tenantId,
+                ActorKind: a.Principal!.AdminKind == WorkerAdminKind.PlatformOps ? "platform_ops" : "tenant_admin",
+                ActorId: a.Principal.AdminId,
+                Action: "secret.rotate",
+                TargetRef: $"secret:{slot}",
+                Outcome: "rotated",
+                DetailsJson: JsonSerializer.Serialize(new { slot, cancelledActiveCalls = cancelled }, CoreDigest.Json),
+                CreatedAtUtc: clock.GetUtcNow()), ct).ConfigureAwait(false);
+
+            return Results.Json(new { slot, rotated = true, cancelledActiveCalls = cancelled }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapDelete("/admin/v1/tenants/{tenantId}/secrets/{slot}", async (
+            HttpContext ctx,
+            string tenantId,
+            string slot,
+            WorkerTokenAuthenticator auth,
+            EnvelopeSecretVault vault,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSecretWrite).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var scope = new SecretScope(tenantId, EnvelopeSecretVault.TenantSystemAccountId, slot);
+            await vault.DeleteSecretAsync(scope, ct).ConfigureAwait(false);
+            return Results.Json(new { slot, deleted = true }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/secrets/{slot}/status", async (
+            HttpContext ctx,
+            string tenantId,
+            string slot,
+            WorkerTokenAuthenticator auth,
+            EnvelopeSecretVault vault,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSecretWrite).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var exists = await vault.HasSecretAsync(new SecretScope(tenantId, EnvelopeSecretVault.TenantSystemAccountId, slot), ct).ConfigureAwait(false);
+            return Results.Json(new { slot, configured = exists }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // --- F-3 Layered System Prompt & Agent Profiles (R-4, R-5, A-7) ---
+        app.MapGet("/admin/v1/tenants/{tenantId}/profiles", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            WorkerProfileService profiles,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminProfileManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var list = await profiles.ListProfilesAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(list, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/profiles/{profileId}", async (
+            HttpContext ctx,
+            string tenantId,
+            string profileId,
+            WorkerTokenAuthenticator auth,
+            WorkerProfileService profiles,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminProfileManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var profile = await profiles.GetEffectiveProfileAsync(tenantId, profileId, ct).ConfigureAwait(false);
+            return Results.Json(profile, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/profiles/{profileId}/revisions", async (
+            HttpContext ctx,
+            string tenantId,
+            string profileId,
+            WorkerTokenAuthenticator auth,
+            WorkerProfileService profiles,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminProfileManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var revs = await profiles.ListRevisionsAsync(tenantId, profileId, ct).ConfigureAwait(false);
+            return Results.Json(revs, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/profiles/{profileId}/preview", async (
+            HttpContext ctx,
+            string tenantId,
+            string profileId,
+            ProfileProposalRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerProfileService profiles,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSystemPromptPublish).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await profiles.PreviewDiffAsync(tenantId, profileId, body, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/profiles/{profileId}/publish", async (
+            HttpContext ctx,
+            string tenantId,
+            string profileId,
+            ProfileProposalRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerProfileService profiles,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSystemPromptPublish).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await profiles.PublishAsync(tenantId, profileId, body, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/profiles/{profileId}/rollback", async (
+            HttpContext ctx,
+            string tenantId,
+            string profileId,
+            RollbackProfileRequest? body,
+            WorkerTokenAuthenticator auth,
+            WorkerProfileService profiles,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSystemPromptPublish).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await profiles.RollbackAsync(tenantId, profileId, body?.TargetRevision, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        // --- F-3 Unified Skills Catalog (R-4, R-6, A-8, A-9) ---
+        app.MapGet("/admin/v1/tenants/{tenantId}/skills", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            WorkerSkillCatalogService skills,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSkillCatalogManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var snap = await skills.GetActiveCatalogSnapshotAsync(tenantId, ct).ConfigureAwait(false);
+            var all = await skills.ListAllPackagesAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(new { revision = snap.Revision, digest = snap.Digest, skills = all }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/skills", async (
+            HttpContext ctx,
+            string tenantId,
+            ImportSkillRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerSkillCatalogService skills,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSkillCatalogManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await skills.ImportOrUpdateSkillAsync(tenantId, body, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/skills/{skillId}/enabled", async (
+            HttpContext ctx,
+            string tenantId,
+            string skillId,
+            SetSkillEnabledRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerSkillCatalogService skills,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSkillCatalogManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await skills.SetSkillEnabledAsync(tenantId, skillId, body.Enabled, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapDelete("/admin/v1/tenants/{tenantId}/skills/{skillId}", async (
+            HttpContext ctx,
+            string tenantId,
+            string skillId,
+            WorkerTokenAuthenticator auth,
+            WorkerSkillCatalogService skills,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSkillCatalogManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await skills.RemoveSkillAsync(tenantId, skillId, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/skills/rollback", async (
+            HttpContext ctx,
+            string tenantId,
+            RollbackSkillCatalogRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerSkillCatalogService skills,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSkillCatalogManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await skills.RollbackCatalogAsync(tenantId, body.TargetRevision, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        // --- F-3 Unified Model Pool (R-7, R-8, A-10 — NEVER echoes raw secrets or raw internal endpoint URLs!) ---
+        app.MapGet("/admin/v1/tenants/{tenantId}/model-pool/providers", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            WorkerModelPoolService pool,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminModelPoolManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var providers = await pool.ListProvidersAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(providers.Select(SanitizeProviderView).ToArray(), CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/model-pool/providers/{providerId}", async (
+            HttpContext ctx,
+            string tenantId,
+            string providerId,
+            UpsertModelProviderRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerModelPoolService pool,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminModelPoolManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await pool.UpsertProviderAsync(tenantId, providerId, body, a.Principal!, ct).ConfigureAwait(false);
+            return res.Succeeded && res.Value is not null
+                ? Results.Json(SanitizeProviderView(res.Value), CoreDigest.Json, statusCode: res.StatusCode)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/model-pool/providers/{providerId}/disable", async (
+            HttpContext ctx,
+            string tenantId,
+            string providerId,
+            WorkerTokenAuthenticator auth,
+            WorkerModelPoolService pool,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminModelPoolManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await pool.SetProviderEnabledAsync(tenantId, providerId, enabled: false, a.Principal!, ct).ConfigureAwait(false);
+            return res.Succeeded && res.Value is not null
+                ? Results.Json(SanitizeProviderView(res.Value), CoreDigest.Json, statusCode: res.StatusCode)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/model-pool/providers/{providerId}/enable", async (
+            HttpContext ctx,
+            string tenantId,
+            string providerId,
+            WorkerTokenAuthenticator auth,
+            WorkerModelPoolService pool,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminModelPoolManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await pool.SetProviderEnabledAsync(tenantId, providerId, enabled: true, a.Principal!, ct).ConfigureAwait(false);
+            return res.Succeeded && res.Value is not null
+                ? Results.Json(SanitizeProviderView(res.Value), CoreDigest.Json, statusCode: res.StatusCode)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/model-pool/sources", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            WorkerModelPoolService pool,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminModelPoolManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var sources = await pool.ListSourcesAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(sources, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/model-pool/sources/{sourceId}", async (
+            HttpContext ctx,
+            string tenantId,
+            string sourceId,
+            UpsertModelSourceRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerModelPoolService pool,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminModelPoolManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await pool.UpsertSourceAsync(tenantId, sourceId, body, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/model-pool/aliases", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            WorkerModelPoolService pool,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminModelPoolManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var aliases = await pool.ListAliasesAdminAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(aliases, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/model-pool/aliases/{aliasId}", async (
+            HttpContext ctx,
+            string tenantId,
+            string aliasId,
+            UpsertModelAliasRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerModelPoolService pool,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminModelPoolManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await pool.UpsertAliasAsync(tenantId, aliasId, body, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        // --- F-4 Enterprise Controlled MCP Gateway (R-2, R-7, R-8, A-11, A-12) ---
+        app.MapGet("/admin/v1/tenants/{tenantId}/enterprise-mcp/tools", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            EnterpriseMcpGateway gateway,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminEnterpriseMcpManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var tools = await gateway.ListToolsAsync(tenantId, ct).ConfigureAwait(false);
+            return Results.Json(tools, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/enterprise-mcp/tools", async (
+            HttpContext ctx,
+            string tenantId,
+            RegisterEnterpriseMcpToolRequest body,
+            WorkerTokenAuthenticator auth,
+            EnterpriseMcpGateway gateway,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminEnterpriseMcpManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await gateway.RegisterOrUpdateToolAsync(tenantId, body, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/enterprise-mcp/tools/{toolName}/enabled", async (
+            HttpContext ctx,
+            string tenantId,
+            string toolName,
+            SetEnterpriseMcpToolEnabledRequest body,
+            WorkerTokenAuthenticator auth,
+            EnterpriseMcpGateway gateway,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminEnterpriseMcpManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await gateway.SetToolEnabledAsync(tenantId, toolName, body.Enabled, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        // --- F-4 Two-State Account Lifecycle (Suspend / Restore / Offboard, R-9, D-90 Q1 A, A-13a) ---
         app.MapGet("/admin/v1/tenants/{tenantId}/accounts/{accountId}", async (
             HttpContext ctx,
             string tenantId,
@@ -598,8 +1069,48 @@ public static class WorkerApplication
                 accountId = account.AccountId,
                 status = account.Status.ToString().ToLowerInvariant(),
                 authGeneration = account.AuthGeneration,
+                dataRetained = account.DataRetained,
                 updatedAtUtc = account.UpdatedAtUtc
             }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/accounts/{accountId}/suspend", async (
+            HttpContext ctx,
+            string tenantId,
+            string accountId,
+            WorkerTokenAuthenticator auth,
+            WorkerLifecycleService lifecycle,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.AccountManage, AgentOperationKind.AdminAccountSuspendOrRestore).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await lifecycle.SuspendAccountAsync(tenantId, accountId, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/accounts/{accountId}/restore", async (
+            HttpContext ctx,
+            string tenantId,
+            string accountId,
+            WorkerTokenAuthenticator auth,
+            WorkerLifecycleService lifecycle,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.AccountManage, AgentOperationKind.AdminAccountSuspendOrRestore).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await lifecycle.RestoreAccountAsync(tenantId, accountId, a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/admin/v1/tenants/{tenantId}/accounts/{accountId}/offboard", async (
+            HttpContext ctx,
+            string tenantId,
+            string accountId,
+            WorkerTokenAuthenticator auth,
+            WorkerLifecycleService lifecycle,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.AccountManage, AgentOperationKind.AdminAccountOffboard).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await lifecycle.OffboardAccountAsync(tenantId, accountId, a.Principal!, ct).ConfigureAwait(false));
         });
 
         // R-1 §2 / R-10 / A-14: Sanitized tenant-scoped audit metadata ONLY
@@ -648,6 +1159,20 @@ public static class WorkerApplication
             return FailResult(a.Failure ?? new AuthFailure(StatusCodes.Status403Forbidden, "ADMIN_PRIVACY_DENIED", "禁止管理员读取用户个人记忆（R-10）。"));
         });
     }
+
+    // R-8 / A-10: Never echo upstream secrets OR raw internal endpoint URLs in admin API responses.
+    private static object SanitizeProviderView(WorkerModelProviderRecord p) => new
+    {
+        tenantId = p.TenantId,
+        providerId = p.ProviderId,
+        templateId = p.TemplateId,
+        displayName = p.DisplayName,
+        endpointConfigured = !string.IsNullOrWhiteSpace(p.EndpointUrl),
+        endpointDigest = CoreDigest.Sha256Hex(p.EndpointUrl)[..16],
+        secretSlotConfigured = !string.IsNullOrWhiteSpace(p.SecretSlot),
+        enabled = p.Enabled,
+        updatedAtUtc = p.UpdatedAtUtc
+    };
 
     private static IResult FailResult(AuthFailure failure) =>
         Results.Json(new { errorCode = failure.ErrorCode, message = failure.Message }, CoreDigest.Json, statusCode: failure.StatusCode);

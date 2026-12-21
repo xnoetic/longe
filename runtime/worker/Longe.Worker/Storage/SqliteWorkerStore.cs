@@ -10,7 +10,7 @@ namespace Longe.Worker.Storage;
 // Production-grade SQLite persistence backend (WAL mode, parameterized queries, monotonic seq,
 // canonical SessionHashChain integrity, optimistic concurrency) for zero-container local verification.
 
-public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
+public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
 {
     private readonly string connectionString;
     private readonly string dbPath;
@@ -74,6 +74,7 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
                 CREATE TABLE IF NOT EXISTS tenants (
                     tenant_id TEXT PRIMARY KEY,
                     cross_client_session_read INTEGER NOT NULL DEFAULT 0,
+                    personal_mcp_enabled INTEGER NOT NULL DEFAULT 0,
                     config_revision INTEGER NOT NULL DEFAULT 1,
                     updated_at_utc TEXT NOT NULL
                 );
@@ -84,6 +85,7 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
                     status TEXT NOT NULL DEFAULT 'active',
                     auth_generation INTEGER NOT NULL DEFAULT 1,
                     auto_save_memory INTEGER NOT NULL DEFAULT 1,
+                    data_retained INTEGER NOT NULL DEFAULT 1,
                     updated_at_utc TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, account_id)
                 );
@@ -178,10 +180,11 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
 
                 CREATE TABLE IF NOT EXISTS decisions (
                     decision_id TEXT PRIMARY KEY,
-                    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                    session_id TEXT NOT NULL,
                     tenant_id TEXT NOT NULL,
                     origin_client_app_id TEXT NOT NULL,
                     account_id TEXT NOT NULL,
+                    auth_generation INTEGER NOT NULL DEFAULT 1,
                     tool_name TEXT NOT NULL,
                     target_ref TEXT NOT NULL,
                     expected_version TEXT NULL,
@@ -189,8 +192,16 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
                     payload_sha256 TEXT NOT NULL,
                     idempotency_key TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending',
-                    created_at_utc TEXT NOT NULL
+                    late_result_json TEXT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    updated_at_utc TEXT NOT NULL
                 );
+
+                CREATE INDEX IF NOT EXISTS ix_decisions_account
+                    ON decisions (tenant_id, account_id, created_at_utc DESC);
+
+                CREATE INDEX IF NOT EXISTS ix_decisions_session
+                    ON decisions (session_id, created_at_utc ASC);
 
                 CREATE TABLE IF NOT EXISTS audit_logs (
                     audit_id TEXT PRIMARY KEY,
@@ -213,6 +224,123 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
                     settings_json TEXT NOT NULL,
                     updated_at_utc TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS secrets (
+                    tenant_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    slot TEXT NOT NULL,
+                    wrapped_dek BLOB NOT NULL,
+                    dek_nonce BLOB NOT NULL,
+                    dek_tag BLOB NOT NULL,
+                    ciphertext BLOB NOT NULL,
+                    payload_nonce BLOB NOT NULL,
+                    payload_tag BLOB NOT NULL,
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, account_id, slot)
+                );
+
+                CREATE TABLE IF NOT EXISTS skill_packages (
+                    tenant_id TEXT NOT NULL,
+                    skill_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    trigger_mode TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    content_sha256 TEXT NOT NULL,
+                    byte_length INTEGER NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, skill_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS skill_catalog_revisions (
+                    tenant_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    digest TEXT NOT NULL,
+                    snapshot_json TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, revision)
+                );
+
+                CREATE TABLE IF NOT EXISTS agent_profiles (
+                    tenant_id TEXT NOT NULL,
+                    profile_id TEXT NOT NULL,
+                    current_revision INTEGER NOT NULL DEFAULT 1,
+                    layer1_prompt TEXT NOT NULL DEFAULT '',
+                    white_label_vars_json TEXT NOT NULL DEFAULT '{}',
+                    always_on_skill_ids_json TEXT NOT NULL DEFAULT '[]',
+                    allowed_model_aliases_json TEXT NOT NULL DEFAULT '[]',
+                    enabled_tool_names_json TEXT NOT NULL DEFAULT '[]',
+                    content_digest TEXT NOT NULL DEFAULT '',
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, profile_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS profile_revisions (
+                    tenant_id TEXT NOT NULL,
+                    profile_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    layer1_prompt TEXT NOT NULL DEFAULT '',
+                    white_label_vars_json TEXT NOT NULL DEFAULT '{}',
+                    always_on_skill_ids_json TEXT NOT NULL DEFAULT '[]',
+                    allowed_model_aliases_json TEXT NOT NULL DEFAULT '[]',
+                    enabled_tool_names_json TEXT NOT NULL DEFAULT '[]',
+                    content_digest TEXT NOT NULL DEFAULT '',
+                    created_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, profile_id, revision)
+                );
+
+                CREATE TABLE IF NOT EXISTS model_providers (
+                    tenant_id TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    template_id TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    endpoint_url TEXT NOT NULL,
+                    secret_slot TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, provider_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS model_sources (
+                    tenant_id TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    provider_id TEXT NOT NULL,
+                    model_name TEXT NOT NULL,
+                    egress_trust_level INTEGER NOT NULL,
+                    effective_max_input_bytes INTEGER NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 100,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, source_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS model_aliases (
+                    tenant_id TEXT NOT NULL,
+                    alias_id TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    source_ids_json TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, alias_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS enterprise_mcp_tools (
+                    tenant_id TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    endpoint_url TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    is_write INTEGER NOT NULL DEFAULT 0,
+                    default_sensitivity INTEGER NOT NULL,
+                    requires_expected_version INTEGER NOT NULL DEFAULT 0,
+                    no_version_applicable INTEGER NOT NULL DEFAULT 0,
+                    requires_idempotency_key INTEGER NOT NULL DEFAULT 0,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, tool_name)
+                );
                 """;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             initialized = true;
@@ -229,7 +357,7 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT tenant_id, cross_client_session_read, config_revision, updated_at_utc
+            SELECT tenant_id, cross_client_session_read, config_revision, updated_at_utc, personal_mcp_enabled
             FROM tenants WHERE tenant_id = $tid
             """;
         cmd.Parameters.AddWithValue("$tid", tenantId);
@@ -403,6 +531,7 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
         string accountId,
         WorkerAccountStatus status,
         long authGeneration,
+        bool? dataRetained = null,
         CancellationToken ct = default)
     {
         await InitializeAsync(ct).ConfigureAwait(false);
@@ -412,11 +541,23 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
             var now = clock.GetUtcNow();
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                UPDATE accounts
-                SET status = $status, auth_generation = $gen, updated_at_utc = $now
-                WHERE tenant_id = $tid AND account_id = $aid
-                """;
+            if (dataRetained.HasValue)
+            {
+                cmd.CommandText = """
+                    UPDATE accounts
+                    SET status = $status, auth_generation = $gen, data_retained = $retained, updated_at_utc = $now
+                    WHERE tenant_id = $tid AND account_id = $aid
+                    """;
+                cmd.Parameters.AddWithValue("$retained", dataRetained.Value ? 1 : 0);
+            }
+            else
+            {
+                cmd.CommandText = """
+                    UPDATE accounts
+                    SET status = $status, auth_generation = $gen, updated_at_utc = $now
+                    WHERE tenant_id = $tid AND account_id = $aid
+                    """;
+            }
             cmd.Parameters.AddWithValue("$status", FormatAccountStatus(status));
             cmd.Parameters.AddWithValue("$gen", authGeneration);
             cmd.Parameters.AddWithValue("$now", FormatUtc(now));
@@ -1361,23 +1502,25 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            var updatedAt = decision.UpdatedAtUtc ?? decision.CreatedAtUtc;
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = """
                 INSERT OR REPLACE INTO decisions (
-                    decision_id, session_id, tenant_id, origin_client_app_id, account_id,
+                    decision_id, session_id, tenant_id, origin_client_app_id, account_id, auth_generation,
                     tool_name, target_ref, expected_version, payload_json, payload_sha256,
-                    idempotency_key, status, created_at_utc)
+                    idempotency_key, status, late_result_json, created_at_utc, updated_at_utc)
                 VALUES (
-                    $did, $sid, $tid, $cid, $aid,
+                    $did, $sid, $tid, $cid, $aid, $gen,
                     $tool, $tref, $ever, $payload, $sha,
-                    $ikey, $status, $created)
+                    $ikey, $status, $late, $created, $updated)
                 """;
             cmd.Parameters.AddWithValue("$did", decision.DecisionId);
             cmd.Parameters.AddWithValue("$sid", decision.SessionId);
             cmd.Parameters.AddWithValue("$tid", decision.TenantId);
             cmd.Parameters.AddWithValue("$cid", decision.OriginClientAppId);
             cmd.Parameters.AddWithValue("$aid", decision.AccountId);
+            cmd.Parameters.AddWithValue("$gen", decision.AuthGeneration);
             cmd.Parameters.AddWithValue("$tool", decision.ToolName);
             cmd.Parameters.AddWithValue("$tref", decision.TargetRef);
             cmd.Parameters.AddWithValue("$ever", (object?)decision.ExpectedVersion ?? DBNull.Value);
@@ -1385,9 +1528,11 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
             cmd.Parameters.AddWithValue("$sha", decision.PayloadSha256);
             cmd.Parameters.AddWithValue("$ikey", decision.IdempotencyKey);
             cmd.Parameters.AddWithValue("$status", decision.Status);
+            cmd.Parameters.AddWithValue("$late", (object?)decision.LateResultJson ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$created", FormatUtc(decision.CreatedAtUtc));
+            cmd.Parameters.AddWithValue("$updated", FormatUtc(updatedAt));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            return decision;
+            return decision with { UpdatedAtUtc = updatedAt };
         }
         finally
         {
@@ -1403,29 +1548,13 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
         cmd.CommandText = """
             SELECT decision_id, session_id, tenant_id, origin_client_app_id, account_id,
                    tool_name, target_ref, expected_version, payload_json, payload_sha256,
-                   idempotency_key, status, created_at_utc
+                   idempotency_key, status, created_at_utc, auth_generation, late_result_json, updated_at_utc
             FROM decisions
             WHERE decision_id = $did
             """;
         cmd.Parameters.AddWithValue("$did", decisionId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
-            return null;
-
-        return new WorkerDecisionRecord(
-            DecisionId: reader.GetString(0),
-            SessionId: reader.GetString(1),
-            TenantId: reader.GetString(2),
-            OriginClientAppId: reader.GetString(3),
-            AccountId: reader.GetString(4),
-            ToolName: reader.GetString(5),
-            TargetRef: reader.GetString(6),
-            ExpectedVersion: reader.IsDBNull(7) ? null : reader.GetString(7),
-            PayloadJson: reader.GetString(8),
-            PayloadSha256: reader.GetString(9),
-            IdempotencyKey: reader.GetString(10),
-            Status: reader.GetString(11),
-            CreatedAtUtc: ParseUtc(reader.GetString(12)));
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadDecision(reader) : null;
     }
 
     public async Task<bool> UpdateDecisionStatusAsync(string decisionId, string status, CancellationToken ct = default)
@@ -1434,10 +1563,12 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            var now = clock.GetUtcNow();
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "UPDATE decisions SET status = $status WHERE decision_id = $did";
+            cmd.CommandText = "UPDATE decisions SET status = $status, updated_at_utc = $now WHERE decision_id = $did";
             cmd.Parameters.AddWithValue("$status", status);
+            cmd.Parameters.AddWithValue("$now", FormatUtc(now));
             cmd.Parameters.AddWithValue("$did", decisionId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
         }
@@ -1615,7 +1746,7 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
     {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT tenant_id, cross_client_session_read, config_revision, updated_at_utc
+            SELECT tenant_id, cross_client_session_read, config_revision, updated_at_utc, personal_mcp_enabled
             FROM tenants WHERE tenant_id = $tid
             """;
         cmd.Parameters.AddWithValue("$tid", tenantId);
@@ -1631,7 +1762,7 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
     {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT tenant_id, account_id, status, auth_generation, auto_save_memory, updated_at_utc
+            SELECT tenant_id, account_id, status, auth_generation, auto_save_memory, updated_at_utc, data_retained
             FROM accounts WHERE tenant_id = $tid AND account_id = $aid
             """;
         cmd.Parameters.AddWithValue("$tid", tenantId);
@@ -1689,7 +1820,8 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
             TenantId: reader.GetString(0),
             CrossClientSessionRead: reader.GetInt64(1) != 0,
             ConfigRevision: reader.GetInt64(2),
-            UpdatedAtUtc: ParseUtc(reader.GetString(3)));
+            UpdatedAtUtc: ParseUtc(reader.GetString(3)),
+            PersonalMcpEnabled: reader.GetInt64(4) != 0);
 
     private static AccountRecord ReadAccount(SqliteDataReader reader) =>
         new(
@@ -1698,7 +1830,8 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
             Status: ParseAccountStatus(reader.GetString(2)),
             AuthGeneration: reader.GetInt64(3),
             AutoSaveMemory: reader.GetInt64(4) != 0,
-            UpdatedAtUtc: ParseUtc(reader.GetString(5)));
+            UpdatedAtUtc: ParseUtc(reader.GetString(5)),
+            DataRetained: reader.GetInt64(6) != 0);
 
     private static WorkerSessionRecord ReadSession(SqliteDataReader reader)
     {

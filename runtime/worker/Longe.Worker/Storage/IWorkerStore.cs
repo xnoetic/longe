@@ -1,8 +1,9 @@
 using Longe.Agent.Core.Ports;
+using Longe.Worker.Policy;
 
 namespace Longe.Worker.Storage;
 
-// D-20, D-88, R-1, R-2, R-3, R-4, R-7, R-9, R-10.
+// D-20, D-88, R-1..R-10.
 // Backend-agnostic persistence abstraction implemented by SqliteWorkerStore (local zero-container verification)
 // and PostgresWorkerStoreAdapter (production PostgreSQL contract).
 
@@ -16,6 +17,7 @@ public interface IWorkerStore
     Task<TenantRecord?> GetTenantAsync(string tenantId, CancellationToken ct = default);
     Task<TenantRecord> EnsureTenantAsync(string tenantId, bool defaultCrossClientSessionRead = false, CancellationToken ct = default);
     Task<TenantRecord> SetCrossClientSessionReadAsync(string tenantId, bool enabled, CancellationToken ct = default);
+    Task<TenantRecord> SetPersonalMcpEnabledAsync(string tenantId, bool enabled, CancellationToken ct = default);
 
     // Accounts & auth generations (R-1, R-3, R-9)
     Task<AccountRecord?> GetAccountAsync(string tenantId, string accountId, CancellationToken ct = default);
@@ -32,6 +34,11 @@ public interface IWorkerStore
         string accountId,
         WorkerAccountStatus status,
         long authGeneration,
+        bool? dataRetained = null,
+        CancellationToken ct = default);
+    Task<AccountPurgeSummary> PurgeAccountDataAsync(
+        string tenantId,
+        string accountId,
         CancellationToken ct = default);
 
     // Sessions (R-1, R-2, R-7)
@@ -116,10 +123,33 @@ public interface IWorkerStore
         CancellationToken ct = default);
     Task<bool> DeleteMemoryAsync(string memoryId, CancellationToken ct = default);
 
-    // Confirmation decisions (R-1, R-2, A-3)
+    // Confirmation decisions & Unknown write reconciliation (R-1, R-2, R-9, A-3, A-11, A-13a)
     Task<WorkerDecisionRecord> SaveDecisionAsync(WorkerDecisionRecord decision, CancellationToken ct = default);
     Task<WorkerDecisionRecord?> GetDecisionByIdAsync(string decisionId, CancellationToken ct = default);
-    Task<bool> UpdateDecisionStatusAsync(string decisionId, string status, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerDecisionRecord>> ListDecisionsForAccountAsync(
+        string tenantId,
+        string accountId,
+        CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerDecisionRecord>> ListDecisionsForSessionAsync(
+        string sessionId,
+        CancellationToken ct = default);
+    Task<bool> UpdateDecisionStatusAsync(
+        string decisionId,
+        string status,
+        CancellationToken ct = default);
+    Task<bool> UpdateDecisionOutcomeAsync(
+        string decisionId,
+        string status,
+        string? lateResultJson,
+        CancellationToken ct = default);
+    Task<int> VoidPendingDecisionsForAccountAsync(
+        string tenantId,
+        string accountId,
+        CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerDecisionRecord>> MarkExecutingDecisionsUnknownForAccountAsync(
+        string tenantId,
+        string accountId,
+        CancellationToken ct = default);
 
     // Sanitized tenant-scoped audit logs (R-1, R-10)
     Task AppendAuditLogAsync(WorkerAuditLogRecord audit, CancellationToken ct = default);
@@ -128,7 +158,54 @@ public interface IWorkerStore
         int limit = 100,
         CancellationToken ct = default);
 
-    // Provider settings persistence backing Port 1d (PR 4 Control Plane ready)
+    // Provider settings persistence backing Port 1d
     Task<(long Revision, string? SettingsJson)> GetProviderSettingsAsync(string tenantId, CancellationToken ct = default);
     Task<long> SaveProviderSettingsAsync(string tenantId, long expectedRevision, string settingsJson, CancellationToken ct = default);
+
+    // Envelope-encrypted blind secret vault (F-3, R-8, R-9)
+    Task UpsertEncryptedSecretAsync(EncryptedSecretRecord record, CancellationToken ct = default);
+    Task<EncryptedSecretRecord?> GetEncryptedSecretAsync(string tenantId, string accountId, string slot, CancellationToken ct = default);
+    Task<bool> HasEncryptedSecretAsync(string tenantId, string accountId, string slot, CancellationToken ct = default);
+    Task<bool> DeleteEncryptedSecretAsync(string tenantId, string accountId, string slot, CancellationToken ct = default);
+    Task<int> DeleteEncryptedSecretsForScopeAsync(string tenantId, string accountId, CancellationToken ct = default);
+
+    // Unified Skills Catalog (F-3, R-4, R-6, A-8, A-9)
+    Task<IReadOnlyList<WorkerSkillPackageRecord>> ListSkillPackagesAsync(string tenantId, CancellationToken ct = default);
+    Task<WorkerSkillPackageRecord?> GetSkillPackageAsync(string tenantId, string skillId, CancellationToken ct = default);
+    Task<WorkerSkillCatalogRevisionRecord?> GetLatestSkillCatalogRevisionAsync(string tenantId, CancellationToken ct = default);
+    Task<WorkerSkillCatalogRevisionRecord?> GetSkillCatalogRevisionAsync(string tenantId, long revision, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerSkillCatalogRevisionRecord>> ListSkillCatalogRevisionsAsync(string tenantId, CancellationToken ct = default);
+    Task<WorkerSkillCatalogRevisionRecord> ReplaceSkillsAndRecordRevisionAsync(
+        string tenantId,
+        IReadOnlyList<WorkerSkillPackageRecord> nextSkills,
+        long nextRevision,
+        string digest,
+        string snapshotJson,
+        CancellationToken ct = default);
+
+    // Layered System Prompt & Agent Profiles (F-3, R-4, R-5, A-7)
+    Task<WorkerAgentProfileRecord?> GetAgentProfileAsync(string tenantId, string profileId, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerAgentProfileRecord>> ListAgentProfilesAsync(string tenantId, CancellationToken ct = default);
+    Task<WorkerProfileRevisionRecord?> GetProfileRevisionAsync(string tenantId, string profileId, long revision, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerProfileRevisionRecord>> ListProfileRevisionsAsync(string tenantId, string profileId, CancellationToken ct = default);
+    Task<WorkerAgentProfileRecord> PublishAgentProfileRevisionAsync(
+        WorkerAgentProfileRecord profile,
+        WorkerProfileRevisionRecord revisionRecord,
+        CancellationToken ct = default);
+
+    // Unified Model Pool (F-3, R-7, R-8, A-10)
+    Task<WorkerModelProviderRecord> UpsertModelProviderAsync(WorkerModelProviderRecord provider, CancellationToken ct = default);
+    Task<WorkerModelProviderRecord?> GetModelProviderAsync(string tenantId, string providerId, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerModelProviderRecord>> ListModelProvidersAsync(string tenantId, CancellationToken ct = default);
+    Task<WorkerModelSourceRecord> UpsertModelSourceAsync(WorkerModelSourceRecord source, CancellationToken ct = default);
+    Task<WorkerModelSourceRecord?> GetModelSourceAsync(string tenantId, string sourceId, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerModelSourceRecord>> ListModelSourcesAsync(string tenantId, CancellationToken ct = default);
+    Task<WorkerModelAliasRecord> UpsertModelAliasAsync(WorkerModelAliasRecord alias, CancellationToken ct = default);
+    Task<WorkerModelAliasRecord?> GetModelAliasAsync(string tenantId, string aliasId, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerModelAliasRecord>> ListModelAliasesAsync(string tenantId, CancellationToken ct = default);
+
+    // Enterprise Controlled MCP Tools (F-4, R-2, R-7, R-8, A-11, A-12)
+    Task<WorkerEnterpriseMcpToolRecord> UpsertEnterpriseMcpToolAsync(WorkerEnterpriseMcpToolRecord tool, CancellationToken ct = default);
+    Task<WorkerEnterpriseMcpToolRecord?> GetEnterpriseMcpToolAsync(string tenantId, string toolName, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerEnterpriseMcpToolRecord>> ListEnterpriseMcpToolsAsync(string tenantId, CancellationToken ct = default);
 }

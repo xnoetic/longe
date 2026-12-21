@@ -2,6 +2,7 @@ using System.Text.Json;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
+using Longe.Worker.ControlPlane;
 using Longe.Worker.Policy;
 using Longe.Worker.Sessions;
 using Longe.Worker.Storage;
@@ -31,13 +32,13 @@ public sealed record WorkerColdReviewOutcome(
 
 public sealed class WorkerColdReviewService(
     IWorkerStore store,
-    IWorkerModelRegistry modelRegistry,
+    WorkerModelPoolService modelPool,
     IColdReviewPackageExtractor coldReviewExtractor,
     ICoreModelClient modelClient,
     TimeProvider? timeProvider = null)
 {
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
-    private readonly IWorkerModelRegistry modelRegistry = modelRegistry ?? throw new ArgumentNullException(nameof(modelRegistry));
+    private readonly WorkerModelPoolService modelPool = modelPool ?? throw new ArgumentNullException(nameof(modelPool));
     private readonly IColdReviewPackageExtractor coldReviewExtractor = coldReviewExtractor ?? throw new ArgumentNullException(nameof(coldReviewExtractor));
     private readonly ICoreModelClient modelClient = modelClient ?? throw new ArgumentNullException(nameof(modelClient));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -84,7 +85,7 @@ public sealed class WorkerColdReviewService(
         var aliasId = string.IsNullOrWhiteSpace(request.ReviewerModelAlias)
             ? WorkerModelRegistry.DefaultInternalAlias
             : request.ReviewerModelAlias;
-        var resolvedModel = modelRegistry.Resolve(aliasId);
+        var resolvedModel = await modelPool.ResolveAliasForTenantAsync(principal.Principal.TenantId, aliasId, ct).ConfigureAwait(false);
         if (resolvedModel is null)
         {
             return new(false, StatusCodes.Status400BadRequest,

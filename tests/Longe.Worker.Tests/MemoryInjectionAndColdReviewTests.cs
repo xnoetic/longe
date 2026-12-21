@@ -191,7 +191,8 @@ public sealed class MemoryInjectionAndColdReviewTests
             token,
             new { requestId = "req-cr-t1", userText = "PRIOR_HISTORY_MARKER_999" }))
             Assert.Equal(HttpStatusCode.Accepted, t1.StatusCode);
-        await host.ReadSseUntilAsync(token, sessionId, 0, f => f.EventType == "turn.completed");
+        var t1Frames = await host.ReadSseUntilAsync(token, sessionId, 0, f => f.EventType == "turn.completed");
+        var t1LastEventSeq = t1Frames.Last(f => f.Id.HasValue).Id!.Value;
 
         // Turn 2: Calls erp_budget_read (Confidential) and emits conclusion CONCLUSION_666.
         var t2Step = 0;
@@ -209,7 +210,7 @@ public sealed class MemoryInjectionAndColdReviewTests
             token,
             new { requestId = "req-cr-t2", userText = "核对 Q4 预算是否充足" }))
             Assert.Equal(HttpStatusCode.Accepted, t2.StatusCode);
-        await host.ReadSseUntilAsync(token, sessionId, 0, f => f.EventType == "turn.completed");
+        await host.ReadSseUntilAsync(token, sessionId, t1LastEventSeq, f => f.EventType == "turn.completed");
 
         // (1) Cold review on Confidential session with lower-trust `external-cloud` (Public) MUST be blocked (403 TAINT_BLOCKED, 0 calls)!
         host.ModelClient.ClearCaptured();

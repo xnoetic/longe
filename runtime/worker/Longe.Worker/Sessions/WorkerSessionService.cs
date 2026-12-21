@@ -1,18 +1,25 @@
 using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
+using Longe.Worker.ControlPlane;
+using Longe.Worker.Mcp;
 using Longe.Worker.Memory;
 using Longe.Worker.Policy;
 using Longe.Worker.Storage;
 
 namespace Longe.Worker.Sessions;
 
-// F-1, F-2, D-88, D-90 Q2/Q4, R-1, R-2, R-3, R-4, R-7, R-8, S-1..S-6, A-1..A-6.
-// Multi-account isolated session runtime with per-session locking, decoupled background turn execution,
-// real-time single-use token exchange, programmatic `save_memory` provenance verification,
-// immediate crossClientSessionRead toggle enforcement, and HarnessProtocol cursor streaming.
+// F-1, F-2, F-3, F-4, D-88, D-90 Q1–Q4, R-1..R-10, S-1..S-11, A-1..A-12, A-13a, A-14.
+// Multi-account isolated session runtime integrating:
+// - Per-session locking & decoupled background turn execution (S-1, S-2)
+// - Programmatic `save_memory` provenance verification & bounded sensitivity-filtered injection (F-2)
+// - Layered System Prompt & Profile revision text-freeze with immediate boundary tightening (F-3, R-4, R-5)
+// - Unified Skills catalog revision validation & non-granting Layer 2 injection (F-3, R-4, R-6)
+// - Per-actual-source model pool routing, failover re-check & instant cancellation (F-3, R-7, R-8)
+// - Enterprise Controlled MCP Gateway, Confirmation Cards, watermark propagation & compaction (F-4, R-2, R-7, R-8, R-9).
 
 public sealed record CreateSessionRequest(
     string? Title = null,
@@ -32,11 +39,17 @@ public sealed record SubmitTurnRequest(
     string? ModelAlias = null,
     string? Layer1BusinessPrompt = null,
     IReadOnlyDictionary<string, string>? WhiteLabelVariables = null,
-    int MaxSteps = 12);
+    int MaxSteps = 12,
+    long? SkillCatalogRevision = null,
+    string? SkillCatalogDigest = null,
+    IReadOnlyList<string>? SelectedSkillIds = null);
 
 public sealed record ForkSessionRequest(
     long? ThroughSeq = null,
     string? Title = null);
+
+public sealed record CompactSessionRequest(
+    string? SummaryText = null);
 
 public sealed record UploadAttachmentRequest(
     string FileName,
@@ -96,7 +109,10 @@ public sealed record SubmitTurnResponse(
     bool WasIdempotentReplay,
     int SkippedHighSensitivityMemoryCount,
     SensitivityLevel SessionWatermark,
-    string? ResultJson = null);
+    string? ResultJson = null,
+    long ProfileRevision = 0,
+    string? ProfileDigest = null,
+    long SkillCatalogRevision = 0);
 
 public sealed record ServiceOutcome<T>(
     bool Succeeded,
@@ -124,11 +140,15 @@ public sealed class WorkerSessionService(
     IWorkerStore store,
     WorkerEventBus eventBus,
     WorkerMemoryService memoryService,
-    IWorkerModelRegistry modelRegistry,
     IPromptAssemblerPort promptAssembler,
     IToolGatewayPort toolGateway,
-    ICoreModelClient modelClient,
     ITokenExchangeClient tokenExchangeClient,
+    WorkerProfileService profileService,
+    WorkerSkillCatalogService skillCatalog,
+    WorkerModelPoolService modelPool,
+    EnterpriseMcpGateway mcpGateway,
+    WorkerConfirmationCardService confirmationCards,
+    WorkerActiveCallRegistry activeCalls,
     TimeProvider? timeProvider = null)
 {
     public const string SaveMemoryToolName = "save_memory";
@@ -145,11 +165,15 @@ public sealed class WorkerSessionService(
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly WorkerEventBus eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
     private readonly WorkerMemoryService memoryService = memoryService ?? throw new ArgumentNullException(nameof(memoryService));
-    private readonly IWorkerModelRegistry modelRegistry = modelRegistry ?? throw new ArgumentNullException(nameof(modelRegistry));
     private readonly IPromptAssemblerPort promptAssembler = promptAssembler ?? throw new ArgumentNullException(nameof(promptAssembler));
     private readonly IToolGatewayPort toolGateway = toolGateway ?? throw new ArgumentNullException(nameof(toolGateway));
-    private readonly ICoreModelClient modelClient = modelClient ?? throw new ArgumentNullException(nameof(modelClient));
     private readonly ITokenExchangeClient tokenExchangeClient = tokenExchangeClient ?? throw new ArgumentNullException(nameof(tokenExchangeClient));
+    private readonly WorkerProfileService profileService = profileService ?? throw new ArgumentNullException(nameof(profileService));
+    private readonly WorkerSkillCatalogService skillCatalog = skillCatalog ?? throw new ArgumentNullException(nameof(skillCatalog));
+    private readonly WorkerModelPoolService modelPool = modelPool ?? throw new ArgumentNullException(nameof(modelPool));
+    private readonly EnterpriseMcpGateway mcpGateway = mcpGateway ?? throw new ArgumentNullException(nameof(mcpGateway));
+    private readonly WorkerConfirmationCardService confirmationCards = confirmationCards ?? throw new ArgumentNullException(nameof(confirmationCards));
+    private readonly WorkerActiveCallRegistry activeCalls = activeCalls ?? throw new ArgumentNullException(nameof(activeCalls));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
     // Per-session locks ensure concurrent accounts/sessions NEVER block each other (S-1, A-1).
@@ -194,7 +218,6 @@ public sealed class WorkerSessionService(
     {
         ArgumentNullException.ThrowIfNull(principal);
 
-        // R-4: Always read live crossClientSessionRead switch so turning it OFF takes immediate effect.
         var tenant = await store.EnsureTenantAsync(principal.Principal.TenantId, false, ct).ConfigureAwait(false);
         var liveAccount = await store.GetAccountAsync(principal.Principal.TenantId, principal.Principal.AccountId, ct).ConfigureAwait(false);
         var accountActive = liveAccount is not null && liveAccount.Status == WorkerAccountStatus.Active;
@@ -353,6 +376,63 @@ public sealed class WorkerSessionService(
         }
     }
 
+    /// <summary>
+    /// R-7 §3, A-11: Compacts session history into a summary entry while preserving session sensitivity
+    /// watermark via <see cref="WorkerTaintPolicy.CompactSummaryLevel"/> (watermark NEVER drops!).
+    /// </summary>
+    public async Task<ServiceOutcome<SessionSummaryView>> CompactSessionAsync(
+        AuthenticatedDataPrincipal principal,
+        string sessionId,
+        CompactSessionRequest request,
+        CancellationToken ct = default)
+    {
+        request ??= new CompactSessionRequest();
+        var gate = await AuthorizeSessionAsync(principal, sessionId, WorkerDataOp.SessionWrite, ct).ConfigureAwait(false);
+        if (!gate.Succeeded)
+            return ServiceOutcome<SessionSummaryView>.Fail(gate.StatusCode, gate.ErrorCode!, gate.ErrorMessage!);
+
+        var sem = GetSessionLock(sessionId);
+        await sem.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var session = await store.GetSessionByIdAsync(sessionId, ct).ConfigureAwait(false);
+            if (session is null)
+                return ServiceOutcome<SessionSummaryView>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "会话不存在。");
+            if (session.Archived)
+                return ServiceOutcome<SessionSummaryView>.Fail(StatusCodes.Status409Conflict, "SESSION_ARCHIVED", "已归档会话禁止压缩。");
+
+            var entries = await store.GetEntriesAsync(sessionId, 0, ct).ConfigureAwait(false);
+            var preservedWatermark = WorkerTaintPolicy.CompactSummaryLevel(session.WatermarkLevel);
+            var summary = !string.IsNullOrWhiteSpace(request.SummaryText)
+                ? request.SummaryText.Trim()
+                : $"[compaction_summary entries={entries.Count} watermark={preservedWatermark}]";
+
+            var payloadJson = JsonSerializer.Serialize(new
+            {
+                compactedEntryCount = entries.Count,
+                summary,
+                watermark = preservedWatermark.ToString()
+            }, CoreDigest.Json);
+
+            await store.AppendEntryAsync(
+                sessionId: sessionId,
+                expectedRevision: null,
+                role: "system",
+                kind: "compaction_summary",
+                content: summary,
+                payloadJson: payloadJson,
+                raiseWatermark: preservedWatermark,
+                ct: ct).ConfigureAwait(false);
+
+            var updated = await store.GetSessionByIdAsync(sessionId, ct).ConfigureAwait(false) ?? session;
+            return ServiceOutcome<SessionSummaryView>.Ok(ToSummary(updated, readOnlyCrossClient: false));
+        }
+        finally
+        {
+            sem.Release();
+        }
+    }
+
     public async Task<ServiceOutcome<SessionSummaryView>> ArchiveSessionAsync(
         AuthenticatedDataPrincipal principal,
         string sessionId,
@@ -364,6 +444,19 @@ public sealed class WorkerSessionService(
 
         var archived = await store.ArchiveSessionAsync(sessionId, ct).ConfigureAwait(false);
         return ServiceOutcome<SessionSummaryView>.Ok(ToSummary(archived, readOnlyCrossClient: false));
+    }
+
+    public async Task<ServiceOutcome<IReadOnlyList<WorkerDecisionRecord>>> ListSessionDecisionsAsync(
+        AuthenticatedDataPrincipal principal,
+        string sessionId,
+        CancellationToken ct = default)
+    {
+        var gate = await AuthorizeSessionAsync(principal, sessionId, WorkerDataOp.SessionRead, ct).ConfigureAwait(false);
+        if (!gate.Succeeded)
+            return ServiceOutcome<IReadOnlyList<WorkerDecisionRecord>>.Fail(gate.StatusCode, gate.ErrorCode!, gate.ErrorMessage!);
+
+        var decisions = await store.ListDecisionsForSessionAsync(sessionId, ct).ConfigureAwait(false);
+        return ServiceOutcome<IReadOnlyList<WorkerDecisionRecord>>.Ok(decisions);
     }
 
     public async Task<ServiceOutcome<AttachmentMetaView>> UploadAttachmentAsync(
@@ -447,63 +540,19 @@ public sealed class WorkerSessionService(
     }
 
     /// <summary>
-    /// Submits a confirmation card decision with strict tenant/account/origin-client isolation (R-1, R-2, A-3).
-    /// Cross-account/cross-tenant requests return 404 without leaking whether decisionId exists.
+    /// Submits a confirmation card decision delegating to <see cref="WorkerConfirmationCardService"/>
+    /// (R-1, R-2, R-7, R-8, R-9, A-3, A-11, A-12, A-13a).
     /// </summary>
-    public async Task<ServiceOutcome<WorkerDecisionRecord>> SubmitDecisionAsync(
+    public Task<ServiceOutcome<ConfirmationDecisionOutcomeView>> SubmitDecisionAsync(
         AuthenticatedDataPrincipal principal,
         string sessionId,
         string decisionId,
         SubmitDecisionRequest request,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-
-        var gate = await AuthorizeSessionAsync(principal, sessionId, WorkerDataOp.CardApprove, ct).ConfigureAwait(false);
-        if (!gate.Succeeded)
-            return ServiceOutcome<WorkerDecisionRecord>.Fail(gate.StatusCode, gate.ErrorCode!, gate.ErrorMessage!);
-
-        var decision = await store.GetDecisionByIdAsync(decisionId, ct).ConfigureAwait(false);
-        if (decision is null || !string.Equals(decision.SessionId, sessionId, StringComparison.Ordinal))
-            return ServiceOutcome<WorkerDecisionRecord>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "待审确认卡不存在。");
-
-        var tenant = await store.EnsureTenantAsync(principal.Principal.TenantId, false, ct).ConfigureAwait(false);
-        var cardAccess = WorkerIsolationPolicy.CheckDataAccess(
-            principal.Principal,
-            new WorkerTargetResource(decision.TenantId, decision.OriginClientAppId, decision.AccountId),
-            WorkerDataOp.CardApprove,
-            principal.Account.Status == WorkerAccountStatus.Active,
-            principal.Account.AuthGeneration,
-            tenant.CrossClientSessionRead);
-
-        if (cardAccess != WorkerDataAccessResult.Allow)
-            return ServiceOutcome<WorkerDecisionRecord>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "待审确认卡不存在。");
-
-        if (!string.Equals(decision.Status, "pending", StringComparison.Ordinal))
-            return ServiceOutcome<WorkerDecisionRecord>.Fail(StatusCodes.Status409Conflict, "DECISION_ALREADY_CONSUMED", "该确认卡已处理，不可重复消费（R-2）。");
-
-        if (request.Approved && !string.Equals(request.PayloadSha256, decision.PayloadSha256, StringComparison.Ordinal))
-            return ServiceOutcome<WorkerDecisionRecord>.Fail(StatusCodes.Status409Conflict, "PAYLOAD_HASH_MISMATCH", "写操作载荷哈希与确认卡绑定哈希不一致（R-2）。");
-
-        var nextStatus = request.Approved ? "approved" : "rejected";
-        await store.UpdateDecisionStatusAsync(decisionId, nextStatus, ct).ConfigureAwait(false);
-        var updated = decision with { Status = nextStatus };
-
-        await store.AppendEntryAsync(
-            sessionId: sessionId,
-            expectedRevision: null,
-            role: "system",
-            kind: request.Approved ? "confirmation_approved" : "confirmation_rejected",
-            content: request.Reason ?? nextStatus,
-            payloadJson: JsonSerializer.Serialize(new { decisionId, approved = request.Approved, request.PayloadSha256 }, CoreDigest.Json),
-            ct: ct).ConfigureAwait(false);
-
-        return ServiceOutcome<WorkerDecisionRecord>.Ok(updated);
-    }
+        CancellationToken ct = default) =>
+        confirmationCards.SubmitDecisionAsync(principal, sessionId, decisionId, request, ct);
 
     /// <summary>
-    /// Accepts and launches a decoupled background turn (S-1, S-2, R-1, R-2, R-3, R-7, R-8).
-    /// HTTP disconnect or original login ticket expiry NEVER cancels the running background turn.
+    /// Accepts and launches a decoupled background turn (S-1..S-11, R-1..R-9, A-1..A-13a).
     /// </summary>
     public async Task<ServiceOutcome<SubmitTurnResponse>> SubmitTurnAsync(
         AuthenticatedDataPrincipal principal,
@@ -522,7 +571,7 @@ public sealed class WorkerSessionService(
 
         var requestId = string.IsNullOrWhiteSpace(request.RequestId) ? $"req_{Guid.NewGuid():N}" : request.RequestId.Trim();
         var modelAliasId = string.IsNullOrWhiteSpace(request.ModelAlias) ? WorkerModelRegistry.DefaultInternalAlias : request.ModelAlias.Trim();
-        var resolvedModel = modelRegistry.Resolve(modelAliasId);
+        var resolvedModel = await modelPool.ResolveAliasForTenantAsync(principal.Principal.TenantId, modelAliasId, ct).ConfigureAwait(false);
         if (resolvedModel is null)
             return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, "UNKNOWN_MODEL_ALIAS", $"未知逻辑模型别名：{modelAliasId}。");
 
@@ -534,7 +583,8 @@ public sealed class WorkerSessionService(
             sessionId,
             requestId,
             userText = request.UserText,
-            modelAlias = resolvedModel.AliasId
+            modelAlias = resolvedModel.AliasId,
+            selectedSkillIds = request.SelectedSkillIds ?? []
         });
 
         var sem = GetSessionLock(sessionId);
@@ -585,6 +635,35 @@ public sealed class WorkerSessionService(
                     $"期望序号 {request.ExpectedSeq.Value} 与当前会话序号 {currentSeq} 不一致（R-2）。");
             }
 
+            // F-3 / R-4 / R-5 / A-7: Load effective Agent Profile & freeze its text revision for this turn!
+            var profile = await profileService.GetEffectiveProfileAsync(session.TenantId, session.ProfileId, ct).ConfigureAwait(false);
+            if (profile.CurrentRevision > 0 &&
+                profile.AllowedModelAliases.Count > 0 &&
+                !profile.AllowedModelAliases.Contains(resolvedModel.AliasId, StringComparer.Ordinal))
+            {
+                return ServiceOutcome<SubmitTurnResponse>.Fail(
+                    StatusCodes.Status403Forbidden,
+                    "MODEL_ALIAS_NOT_ALLOWED_BY_PROFILE",
+                    $"Profile {profile.ProfileId} 不允许使用模型别名 {resolvedModel.AliasId}。");
+            }
+
+            // F-3 / R-4 §3 / R-6 / A-8: Validate SkillCatalogRevision & digest BEFORE modifying session or draft!
+            var skillAdmission = await skillCatalog.ValidateTurnSkillSelectionAsync(
+                session.TenantId,
+                request.SkillCatalogRevision,
+                request.SkillCatalogDigest,
+                request.SelectedSkillIds,
+                profile.AlwaysOnSkillIds,
+                ct).ConfigureAwait(false);
+
+            if (!skillAdmission.Accepted)
+            {
+                return ServiceOutcome<SubmitTurnResponse>.Fail(
+                    skillAdmission.StatusCode,
+                    skillAdmission.ErrorCode ?? "STALE_SKILL_CATALOG",
+                    skillAdmission.ErrorMessage ?? "技能目录已失效，已原样保留草稿（R-4）。");
+            }
+
             // F-2 / R-3 / R-7 / A-5 / A-6: Select bounded, sensitivity-filtered personal memories strictly for (T, C, A).
             var memorySelection = await memoryService.SelectForInjectionAsync(
                 principal,
@@ -603,8 +682,8 @@ public sealed class WorkerSessionService(
                 memorySelection.MaxInjectedLevel,
                 maxAttachmentLevel);
 
-            // R-7 §4: Egress gate before accepting turn onto target model alias.
-            if (!WorkerTaintPolicy.CanEgress(startWatermark, resolvedModel.EffectiveMaxSensitivity, isExternalPersonalMcp: false))
+            // R-7 §4 / A-10 / A-11: Verify at least one concrete enabled source of this alias satisfies startWatermark!
+            if (!WorkerModelPoolService.HasAnyEligibleSourceForWatermark(resolvedModel, startWatermark))
             {
                 return ServiceOutcome<SubmitTurnResponse>.Fail(
                     StatusCodes.Status403Forbidden,
@@ -612,15 +691,26 @@ public sealed class WorkerSessionService(
                     $"当前会话敏感水位为 {startWatermark}，超出所选模型别名 {resolvedModel.AliasId} 允许上限 {resolvedModel.EffectiveMaxSensitivity}（R-7）。");
             }
 
-            // Port 4 (R-3, R-5, R-7): Assemble 4-layer system prompt with immutable Layer 0 and non-authoritative memory fence.
+            // Merge Profile Layer 1 + WhiteLabel vars with optional request overrides.
+            var effectiveLayer1 = !string.IsNullOrWhiteSpace(request.Layer1BusinessPrompt)
+                ? request.Layer1BusinessPrompt
+                : profile.Layer1Prompt;
+            var mergedVars = new Dictionary<string, string>(profile.WhiteLabelVariables, StringComparer.Ordinal);
+            if (request.WhiteLabelVariables is not null)
+            {
+                foreach (var (k, v) in request.WhiteLabelVariables)
+                    mergedVars[k] = v;
+            }
+
+            // Port 4 (R-3, R-5, R-6, R-7): Assemble 4-layer system prompt (frozen for this in-flight turn!).
             PromptAssemblyResult assembledPrompt;
             try
             {
                 assembledPrompt = promptAssembler.Assemble(new PromptAssemblyInput(
                     Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
-                    Layer1BusinessPrompt: request.Layer1BusinessPrompt,
-                    WhiteLabelVariables: request.WhiteLabelVariables,
-                    ActiveSkills: [],
+                    Layer1BusinessPrompt: effectiveLayer1,
+                    WhiteLabelVariables: mergedVars,
+                    ActiveSkills: skillAdmission.AllActiveSkills,
                     PersonalMemoryItems: memorySelection.IncludedMemories,
                     EffectiveMaxInputBytes: resolvedModel.EffectiveMaxInputBytes,
                     TargetModelMaxSensitivity: resolvedModel.EffectiveMaxSensitivity));
@@ -630,17 +720,30 @@ public sealed class WorkerSessionService(
                 return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, ex.Code, ex.Message);
             }
 
+            var tenant = await store.EnsureTenantAsync(session.TenantId, false, ct).ConfigureAwait(false);
+            var acceptedBoundary = new WorkerBoundaryPolicy(
+                ToolAllowed: true,
+                ProviderEnabled: true,
+                SourceEgressCap: (int)SensitivityLevel.Secret,
+                CrossClientSessionRead: tenant.CrossClientSessionRead,
+                PersonalMcpEnabled: tenant.PersonalMcpEnabled);
+            var inFlightTurn = new WorkerInFlightTurn(profile.CurrentRevision, acceptedBoundary);
+
             var taskId = $"tsk_{Guid.NewGuid():N}"[..24];
             var acceptPayload = JsonSerializer.Serialize(new
             {
                 userText = request.UserText,
                 modelAlias = resolvedModel.AliasId,
+                profileId = profile.ProfileId,
+                profileRevision = profile.CurrentRevision,
+                profileDigest = profile.ContentDigest,
+                skillCatalogRevision = skillAdmission.CatalogRevision,
+                alwaysOnSkillIds = skillAdmission.AlwaysOnSkills.Select(s => s.Id).ToArray(),
+                selectedManualSkillIds = skillAdmission.SelectedManualSkills.Select(s => s.Id).ToArray(),
                 skippedHighSensitivityMemoryCount = memorySelection.SkippedHighSensitivityCount,
                 includedMemoryCount = memorySelection.IncludedMemories.Count
             }, CoreDigest.Json);
 
-            // Commit role="user" turn_accepted entry durably BEFORE launching background turn
-            // so `save_memory` provenance verification sees the committed entry immediately.
             var appended = await store.AppendEntryAsync(
                 sessionId: sessionId,
                 expectedRevision: session.Revision,
@@ -677,10 +780,10 @@ public sealed class WorkerSessionService(
             var conversationHistory = BuildConversationMessages(existingEntries);
             conversationHistory.Add(new CoreModelMessage("user", request.UserText));
 
-            var handle = new ActiveTurnHandle(taskId, requestId, stopCts);
+            var handle = new ActiveTurnHandle(session.TenantId, session.AccountId, sessionId, taskId, requestId, stopCts);
             activeTurns[sessionId] = handle;
 
-            // S-2 / R-2: Decoupled background execution — HTTP request abort NEVER cancels stopCts!
+            // S-2 / R-2: Decoupled background execution — HTTP disconnect NEVER cancels stopCts!
             handle.RunTask = Task.Run(async () =>
             {
                 try
@@ -688,11 +791,12 @@ public sealed class WorkerSessionService(
                     await ExecuteTurnBackgroundAsync(
                         principal,
                         session,
-                        taskId,
-                        requestId,
+                        handle,
                         fingerprint,
                         appended.CurrentSeq,
                         resolvedModel,
+                        inFlightTurn,
+                        profile.ContentDigest,
                         startWatermark,
                         assembledPrompt.SystemPrompt,
                         memorySelection.SkippedHighSensitivityCount,
@@ -715,7 +819,10 @@ public sealed class WorkerSessionService(
                     Status: "running",
                     WasIdempotentReplay: false,
                     SkippedHighSensitivityMemoryCount: memorySelection.SkippedHighSensitivityCount,
-                    SessionWatermark: startWatermark),
+                    SessionWatermark: startWatermark,
+                    ProfileRevision: profile.CurrentRevision,
+                    ProfileDigest: profile.ContentDigest,
+                    SkillCatalogRevision: skillAdmission.CatalogRevision),
                 StatusCodes.Status202Accepted);
         }
         finally
@@ -724,10 +831,6 @@ public sealed class WorkerSessionService(
         }
     }
 
-    /// <summary>
-    /// Explicitly stops a running background turn (S-2, R-1, R-2, A-2, A-3).
-    /// Only allowed from the session's origin client app.
-    /// </summary>
     public async Task<ServiceOutcome<object>> StopTurnAsync(
         AuthenticatedDataPrincipal principal,
         string sessionId,
@@ -738,26 +841,47 @@ public sealed class WorkerSessionService(
             return ServiceOutcome<object>.Fail(gate.StatusCode, gate.ErrorCode!, gate.ErrorMessage!);
 
         if (!activeTurns.TryGetValue(sessionId, out var handle))
-        {
             return ServiceOutcome<object>.Ok(new { sessionId, stopped = false, status = "idle" });
-        }
 
+        handle.StopReason = "explicit_stop";
         await handle.StopCts.CancelAsync().ConfigureAwait(false);
-        if (handle.RunTask is not null)
-        {
-            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            waitCts.CancelAfter(TimeSpan.FromSeconds(5));
-            try
-            {
-                await handle.RunTask.WaitAsync(waitCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Cancellation already requested; turn will record terminal stopped state.
-            }
-        }
+        activeCalls.CancelBySession(sessionId, "EXPLICIT_STOP");
+        await AwaitTurnHandleQuietlyAsync(handle, ct).ConfigureAwait(false);
 
         return ServiceOutcome<object>.Ok(new { sessionId, taskId = handle.TaskId, stopped = true, status = "stopped" });
+    }
+
+    /// <summary>
+    /// R-9, A-13a: Immediately cancels all running turns belonging to (TenantId, AccountId) upon Suspend or Offboard.
+    /// </summary>
+    public async Task<int> CancelActiveTurnsForAccountAsync(
+        string tenantId,
+        string accountId,
+        string reason,
+        CancellationToken ct = default)
+    {
+        var matching = activeTurns.Values
+            .Where(h => string.Equals(h.TenantId, tenantId, StringComparison.Ordinal) &&
+                        string.Equals(h.AccountId, accountId, StringComparison.Ordinal))
+            .ToArray();
+
+        foreach (var h in matching)
+        {
+            h.StopReason = reason;
+            try
+            {
+                await h.StopCts.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Completed concurrently.
+            }
+        }
+
+        foreach (var h in matching)
+            await AwaitTurnHandleQuietlyAsync(h, ct).ConfigureAwait(false);
+
+        return matching.Length;
     }
 
     public async Task<EventStreamAttachOutcome> AttachEventStreamAsync(
@@ -781,20 +905,35 @@ public sealed class WorkerSessionService(
     private async Task ExecuteTurnBackgroundAsync(
         AuthenticatedDataPrincipal principal,
         WorkerSessionRecord session,
-        string taskId,
-        string requestId,
+        ActiveTurnHandle handle,
         string fingerprint,
         long acceptedSeq,
         ResolvedModelAlias resolvedModel,
+        WorkerInFlightTurn inFlightTurn,
+        string acceptedProfileDigest,
         SensitivityLevel watermark,
-        string systemPrompt,
+        string frozenSystemPrompt,
         int skippedHighSensitivityMemoryCount,
         List<CoreModelMessage> messages,
         int maxSteps,
         CancellationToken stopCt)
     {
         var sessionId = session.SessionId;
+        var taskId = handle.TaskId;
+        var requestId = handle.RequestId;
         var completedToolSteps = 0;
+
+        using var turnLease = activeCalls.Register(
+            new ActiveCallMetadata(
+                CallId: $"turn_{taskId}",
+                TenantId: session.TenantId,
+                AccountId: session.AccountId,
+                SessionId: sessionId,
+                TaskId: taskId,
+                Kind: "turn",
+                CurrentWatermark: watermark),
+            stopCt);
+        var turnCt = turnLease.Token;
 
         eventBus.Publish(sessionId, "turn.started", JsonSerializer.Serialize(new
         {
@@ -802,6 +941,8 @@ public sealed class WorkerSessionService(
             requestId,
             userSeq = acceptedSeq,
             modelAlias = resolvedModel.AliasId,
+            profileRevision = inFlightTurn.AcceptedTextRev,
+            profileDigest = acceptedProfileDigest,
             skippedHighSensitivityMemoryCount,
             watermark = watermark.ToString()
         }, CoreDigest.Json));
@@ -810,37 +951,49 @@ public sealed class WorkerSessionService(
         {
             for (var step = 1; step <= maxSteps; step++)
             {
-                if (stopCt.IsCancellationRequested)
+                if (turnCt.IsCancellationRequested)
                 {
-                    await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark).ConfigureAwait(false);
+                    await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
                     return;
                 }
 
-                // R-7 §4: Re-verify sensitivity watermark before EVERY outbound model call.
-                if (!WorkerTaintPolicy.CanEgress(watermark, resolvedModel.EffectiveMaxSensitivity, isExternalPersonalMcp: false))
+                // R-9: Verify live account status & AuthGeneration before EVERY step!
+                var liveAccount = await store.GetAccountAsync(session.TenantId, session.AccountId, CancellationToken.None).ConfigureAwait(false);
+                if (liveAccount is null ||
+                    !WorkerLifecyclePolicy.CanDispatch(
+                        new WorkerAccountRecord(liveAccount.Status, liveAccount.AuthGeneration, liveAccount.DataRetained),
+                        principal.Principal.AuthGeneration,
+                        WorkerRuntimeOp.ModelCall))
                 {
-                    await FinalizeFailedAsync(
-                        sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark,
-                        "TAINT_BLOCKED",
-                        $"会话敏感水位已升至 {watermark}，超出模型别名 {resolvedModel.AliasId} 允许上限 {resolvedModel.EffectiveMaxSensitivity}（R-7）。")
-                        .ConfigureAwait(false);
+                    await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, "account_inactive").ConfigureAwait(false);
                     return;
                 }
 
-                var offeredTools = toolGateway.ListTools(watermark)
-                    .Append(SaveMemoryToolDescriptor)
-                    .ToArray();
+                // R-4 §1–§2: Prompt text revision stays FROZEN at AcceptedTextRev, while live tool/provider boundaries tighten immediately!
+                var liveProfile = await profileService.GetEffectiveProfileAsync(session.TenantId, session.ProfileId, CancellationToken.None).ConfigureAwait(false);
+                var liveTenant = await store.EnsureTenantAsync(session.TenantId, false, CancellationToken.None).ConfigureAwait(false);
+                var liveConfig = new WorkerLiveConfig(
+                    liveProfile.CurrentRevision,
+                    new WorkerBoundaryPolicy(true, true, (int)SensitivityLevel.Secret, liveTenant.CrossClientSessionRead, liveTenant.PersonalMcpEnabled));
+                var effectiveTextRev = WorkerConfigPolicy.EffectiveTextRev(inFlightTurn, liveConfig);
 
-                CoreModelResponse response;
+                // Collect currently enabled offered tools (Profile EnabledToolNames + enabled MCP tools; skills NEVER grant tools!).
+                var enterpriseTools = await mcpGateway.ListToolsAsync(session.TenantId, CancellationToken.None).ConfigureAwait(false);
+                var offeredTools = BuildOfferedTools(watermark, liveProfile, enterpriseTools);
+
+                RoutedModelCallResult routed;
                 try
                 {
-                    response = await modelClient.CompleteAsync(
-                        new CoreModelRequest(
+                    routed = await modelPool.CompleteWithRoutingAsync(
+                        new RoutedModelCallRequest(
+                            TenantId: session.TenantId,
+                            AccountId: session.AccountId,
                             SessionId: sessionId,
                             TaskId: taskId,
-                            ModelAlias: resolvedModel.AliasId,
-                            ModelMaxSensitivity: resolvedModel.EffectiveMaxSensitivity,
-                            SystemPrompt: systemPrompt,
+                            ModelAliasId: resolvedModel.AliasId,
+                            TurnWatermark: watermark,
+                            AcceptedBoundary: inFlightTurn.AcceptedBoundary,
+                            SystemPrompt: frozenSystemPrompt,
                             Messages: [..messages],
                             Tools: offeredTools),
                         (deltaText, _) =>
@@ -856,15 +1009,23 @@ public sealed class WorkerSessionService(
                             }
                             return Task.CompletedTask;
                         },
-                        stopCt).ConfigureAwait(false);
+                        turnCt).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (stopCt.IsCancellationRequested)
+                catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
                 {
-                    await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark).ConfigureAwait(false);
+                    await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
+                    return;
+                }
+                catch (AgentCoreException ex)
+                {
+                    await FinalizeFailedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, ex.Code, ex.Message)
+                        .ConfigureAwait(false);
                     return;
                 }
 
-                // Final text answer -> persist assistant_message + turn_completed and finish.
+                var response = routed.Response;
+
+                // Final text answer -> persist assistant_message + turn_completed (recording frozen v1 profileRevision & digest!)
                 if (response.ToolCalls.Count == 0)
                 {
                     var assistantAppend = await store.AppendEntryAsync(
@@ -873,7 +1034,12 @@ public sealed class WorkerSessionService(
                         role: "assistant",
                         kind: "assistant_message",
                         content: response.Text,
-                        payloadJson: JsonSerializer.Serialize(new { text = response.Text }, CoreDigest.Json),
+                        payloadJson: JsonSerializer.Serialize(new
+                        {
+                            text = response.Text,
+                            profileRevision = effectiveTextRev,
+                            profileDigest = acceptedProfileDigest
+                        }, CoreDigest.Json),
                         taskId: taskId,
                         raiseWatermark: watermark,
                         ct: CancellationToken.None).ConfigureAwait(false);
@@ -888,6 +1054,8 @@ public sealed class WorkerSessionService(
                         {
                             inputTokens = response.Usage.InputTokens,
                             outputTokens = response.Usage.OutputTokens,
+                            profileRevision = effectiveTextRev,
+                            profileDigest = acceptedProfileDigest,
                             skippedHighSensitivityMemoryCount,
                             watermark = watermark.ToString()
                         }, CoreDigest.Json),
@@ -903,6 +1071,8 @@ public sealed class WorkerSessionService(
                         assistantText = response.Text,
                         finalSeq = completedAppend.CurrentSeq,
                         assistantSeq = assistantAppend.CurrentSeq,
+                        profileRevision = effectiveTextRev,
+                        profileDigest = acceptedProfileDigest,
                         watermark = watermark.ToString(),
                         skippedHighSensitivityMemoryCount
                     }, CoreDigest.Json);
@@ -920,13 +1090,13 @@ public sealed class WorkerSessionService(
                 var stepOutputs = new List<(string CallId, string Output)>();
                 foreach (var call in response.ToolCalls)
                 {
-                    if (stopCt.IsCancellationRequested)
+                    if (turnCt.IsCancellationRequested)
                     {
-                        await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark).ConfigureAwait(false);
+                        await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
                         return;
                     }
 
-                    // Built-in F-2 `save_memory` with programmatic verbatim user-message provenance verification (D-90 Q4 B).
+                    // Built-in F-2 `save_memory` with programmatic verbatim user-message provenance verification.
                     if (string.Equals(call.ToolName, SaveMemoryToolName, StringComparison.Ordinal))
                     {
                         var saveOutput = await HandleSaveMemoryToolCallAsync(principal, sessionId, call).ConfigureAwait(false);
@@ -934,11 +1104,114 @@ public sealed class WorkerSessionService(
                         continue;
                     }
 
+                    // R-4 §2 / A-7: Re-evaluate LIVE profile tool boundary BEFORE EVERY tool invocation!
+                    var liveProfileForTool = await profileService.GetEffectiveProfileAsync(session.TenantId, session.ProfileId, CancellationToken.None).ConfigureAwait(false);
+                    var toolPermittedByProfile = liveProfileForTool.EnabledToolNames.Count == 0 ||
+                                                 liveProfileForTool.EnabledToolNames.Contains(call.ToolName, StringComparer.Ordinal);
+                    var liveToolBoundary = WorkerConfigPolicy.EffectiveBoundary(
+                        inFlightTurn.AcceptedBoundary,
+                        new WorkerBoundaryPolicy(toolPermittedByProfile, true, (int)SensitivityLevel.Secret, liveTenant.CrossClientSessionRead, liveTenant.PersonalMcpEnabled));
+
+                    if (!liveToolBoundary.ToolAllowed)
+                    {
+                        var deniedMsg = $"错误：工具 {call.ToolName} 已被管理员从当前 Profile 策略中停用（R-4）。";
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, false, "TOOL_DISABLED", deniedMsg, watermark, []).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, deniedMsg));
+                        continue;
+                    }
+
+                    // Check tenant-registered Enterprise Controlled MCP tools first (F-4, S-10, A-11, A-12).
+                    var enterpriseTool = await mcpGateway.GetToolAsync(session.TenantId, call.ToolName, CancellationToken.None).ConfigureAwait(false);
+                    if (enterpriseTool is not null)
+                    {
+                        if (!enterpriseTool.Enabled)
+                        {
+                            var disabledMsg = $"错误：企业 MCP 工具 {enterpriseTool.ToolName} 已被管理员停用（R-4）。";
+                            await RecordToolEntryAsync(sessionId, taskId, step, call, false, "TOOL_DISABLED", disabledMsg, watermark, []).ConfigureAwait(false);
+                            stepOutputs.Add((call.CallId, disabledMsg));
+                            continue;
+                        }
+
+                        // R-2 §3–§4, S-10, A-11: Every enterprise write tool ALWAYS pauses on a Confirmation Card!
+                        if (enterpriseTool.IsWrite)
+                        {
+                            var card = await confirmationCards.CreatePendingCardAsync(
+                                session,
+                                principal.Principal.AuthGeneration,
+                                enterpriseTool,
+                                call.ArgumentsJson,
+                                taskId,
+                                call.CallId,
+                                CancellationToken.None).ConfigureAwait(false);
+
+                            var confirmJson = JsonSerializer.Serialize(new
+                            {
+                                taskId,
+                                requestId,
+                                status = "waiting_for_confirmation",
+                                decisionId = card.DecisionId,
+                                toolName = card.ToolName,
+                                targetRef = card.TargetRef,
+                                expectedVersion = card.ExpectedVersion,
+                                payloadSha256 = card.PayloadSha256,
+                                idempotencyKey = card.IdempotencyKey
+                            }, CoreDigest.Json);
+
+                            await store.AppendEntryAsync(
+                                sessionId: sessionId,
+                                expectedRevision: null,
+                                role: "system",
+                                kind: "confirmation_requested",
+                                content: card.ToolName,
+                                payloadJson: confirmJson,
+                                taskId: taskId,
+                                ct: CancellationToken.None).ConfigureAwait(false);
+
+                            await store.UpsertRequestReceiptAsync(
+                                new WorkerRequestReceiptRecord(
+                                    sessionId, requestId, fingerprint, taskId, acceptedSeq, "waiting_for_confirmation", confirmJson, clock.GetUtcNow()),
+                                CancellationToken.None).ConfigureAwait(false);
+
+                            eventBus.Publish(sessionId, "turn.confirmationRequired", confirmJson);
+                            return;
+                        }
+
+                        // Enterprise read tool via real-time single-use token exchange & fail-closed sensitivity classification!
+                        EnterpriseReadInvocationResult mcpRes;
+                        try
+                        {
+                            mcpRes = await mcpGateway.InvokeReadAsync(
+                                principal.Principal,
+                                enterpriseTool,
+                                call.ArgumentsJson,
+                                sessionId,
+                                taskId,
+                                watermark,
+                                turnCt).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
+                        {
+                            await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
+                            return;
+                        }
+
+                        if (mcpRes.ReauthRequired)
+                        {
+                            await PauseForReauthAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, call.ToolName, mcpRes.ErrorCode ?? "REAUTH_REQUIRED", mcpRes.Output, completedToolSteps).ConfigureAwait(false);
+                            return;
+                        }
+
+                        watermark = WorkerTaintPolicy.SessionIngest(watermark, mcpRes.EffectiveSensitivity);
+                        completedToolSteps++;
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, mcpRes.Succeeded, mcpRes.ErrorCode, mcpRes.Output, mcpRes.EffectiveSensitivity, mcpRes.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, mcpRes.Output));
+                        continue;
+                    }
+
+                    // Fallback to in-process IToolGatewayPort (PR 3 delegate/test providers).
                     var descriptor = toolGateway.FindTool(call.ToolName);
                     string? singleUseDelegatedToken = null;
 
-                    // R-8 §2 / S-2 / A-2: Enterprise tools ALWAYS perform real-time single-use token exchange
-                    // right before invocation — independent of the client's original login ticket!
                     if (descriptor is not null && !descriptor.IsExternalPersonalMcp)
                     {
                         TokenExchangeResult exchange;
@@ -951,45 +1224,17 @@ public sealed class WorkerSessionService(
                                     AuthGeneration: principal.Principal.AuthGeneration,
                                     TargetTool: call.ToolName,
                                     Purpose: TokenExchangePurpose.Interactive),
-                                stopCt).ConfigureAwait(false);
+                                turnCt).ConfigureAwait(false);
                         }
-                        catch (OperationCanceledException) when (stopCt.IsCancellationRequested)
+                        catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
                         {
-                            await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark).ConfigureAwait(false);
+                            await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
                             return;
                         }
 
                         if (!exchange.Succeeded || string.IsNullOrWhiteSpace(exchange.SingleUseToken))
                         {
-                            // S-2 / R-8 §2 / A-2: Pause cleanly with REAUTH_REQUIRED preserving completed steps; NEVER use service account!
-                            var message = exchange.ErrorMessage ?? "需重新登录后继续";
-                            var reauthJson = JsonSerializer.Serialize(new
-                            {
-                                taskId,
-                                requestId,
-                                status = "reauth_required",
-                                code = exchange.ErrorCode ?? "REAUTH_REQUIRED",
-                                message,
-                                failedTool = call.ToolName,
-                                completedToolSteps
-                            }, CoreDigest.Json);
-
-                            await store.AppendEntryAsync(
-                                sessionId: sessionId,
-                                expectedRevision: null,
-                                role: "system",
-                                kind: "turn_reauth_required",
-                                content: message,
-                                payloadJson: reauthJson,
-                                taskId: taskId,
-                                ct: CancellationToken.None).ConfigureAwait(false);
-
-                            await store.UpsertRequestReceiptAsync(
-                                new WorkerRequestReceiptRecord(
-                                    sessionId, requestId, fingerprint, taskId, acceptedSeq, "reauth_required", reauthJson, clock.GetUtcNow()),
-                                CancellationToken.None).ConfigureAwait(false);
-
-                            eventBus.Publish(sessionId, "turn.reauthRequired", reauthJson);
+                            await PauseForReauthAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, call.ToolName, exchange.ErrorCode ?? "REAUTH_REQUIRED", exchange.ErrorMessage ?? "需重新登录后继续", completedToolSteps).ConfigureAwait(false);
                             return;
                         }
 
@@ -1008,40 +1253,52 @@ public sealed class WorkerSessionService(
 
                     try
                     {
+                        using var toolLease = activeCalls.Register(
+                            new ActiveCallMetadata(
+                                CallId: $"tool_{Guid.NewGuid():N}",
+                                TenantId: session.TenantId,
+                                AccountId: session.AccountId,
+                                SessionId: sessionId,
+                                TaskId: taskId,
+                                Kind: "tool_call",
+                                ToolName: call.ToolName,
+                                CurrentWatermark: watermark),
+                            turnCt);
+
                         if (singleUseDelegatedToken is not null)
                         {
                             using var _ = DelegatedToolTokenScope.Enter(singleUseDelegatedToken);
-                            toolResult = await toolGateway.ExecuteAsync(toolReq, stopCt).ConfigureAwait(false);
+                            toolResult = await toolGateway.ExecuteAsync(toolReq, toolLease.Token).ConfigureAwait(false);
                         }
                         else
                         {
-                            toolResult = await toolGateway.ExecuteAsync(toolReq, stopCt).ConfigureAwait(false);
+                            toolResult = await toolGateway.ExecuteAsync(toolReq, toolLease.Token).ConfigureAwait(false);
                         }
                     }
-                    catch (OperationCanceledException) when (stopCt.IsCancellationRequested)
+                    catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
                     {
-                        await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark).ConfigureAwait(false);
+                        await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
                         return;
                     }
 
-                    // R-2 / A-6: Write / side-effect tools pause behind structured confirmation card (never bypassed by memory!).
-                    if (toolResult.RequiresConfirmation && toolResult.ConfirmationCard is { } card)
+                    if (toolResult.RequiresConfirmation && toolResult.ConfirmationCard is { } card2)
                     {
                         await store.SaveDecisionAsync(
                             new WorkerDecisionRecord(
-                                DecisionId: card.CardId,
+                                DecisionId: card2.CardId,
                                 SessionId: sessionId,
                                 TenantId: session.TenantId,
                                 OriginClientAppId: session.OriginClientAppId,
                                 AccountId: session.AccountId,
-                                ToolName: card.ToolName,
-                                TargetRef: card.TargetRef,
-                                ExpectedVersion: card.ExpectedVersion,
-                                PayloadJson: card.PayloadJson,
-                                PayloadSha256: card.PayloadSha256,
-                                IdempotencyKey: card.IdempotencyKey,
+                                ToolName: card2.ToolName,
+                                TargetRef: card2.TargetRef,
+                                ExpectedVersion: card2.ExpectedVersion,
+                                PayloadJson: card2.PayloadJson,
+                                PayloadSha256: card2.PayloadSha256,
+                                IdempotencyKey: card2.IdempotencyKey,
                                 Status: "pending",
-                                CreatedAtUtc: clock.GetUtcNow()),
+                                CreatedAtUtc: clock.GetUtcNow(),
+                                AuthGeneration: principal.Principal.AuthGeneration),
                             CancellationToken.None).ConfigureAwait(false);
 
                         var confirmJson = JsonSerializer.Serialize(new
@@ -1049,11 +1306,12 @@ public sealed class WorkerSessionService(
                             taskId,
                             requestId,
                             status = "waiting_for_confirmation",
-                            decisionId = card.CardId,
-                            toolName = card.ToolName,
-                            targetRef = card.TargetRef,
-                            expectedVersion = card.ExpectedVersion,
-                            payloadSha256 = card.PayloadSha256
+                            decisionId = card2.CardId,
+                            toolName = card2.ToolName,
+                            targetRef = card2.TargetRef,
+                            expectedVersion = card2.ExpectedVersion,
+                            payloadSha256 = card2.PayloadSha256,
+                            idempotencyKey = card2.IdempotencyKey
                         }, CoreDigest.Json);
 
                         await store.AppendEntryAsync(
@@ -1061,7 +1319,7 @@ public sealed class WorkerSessionService(
                             expectedRevision: null,
                             role: "system",
                             kind: "confirmation_requested",
-                            content: card.ToolName,
+                            content: card2.ToolName,
                             payloadJson: confirmJson,
                             taskId: taskId,
                             ct: CancellationToken.None).ConfigureAwait(false);
@@ -1075,44 +1333,10 @@ public sealed class WorkerSessionService(
                         return;
                     }
 
-                    // R-7 §3: Monotonically raise session watermark with fail-closed tool sensitivity.
                     watermark = WorkerTaintPolicy.SessionIngest(watermark, toolResult.EffectiveSensitivity);
                     completedToolSteps++;
 
-                    var toolMetaJson = JsonSerializer.Serialize(new
-                    {
-                        toolCallId = call.CallId,
-                        toolName = call.ToolName,
-                        succeeded = toolResult.Succeeded,
-                        errorCode = toolResult.ErrorCode,
-                        sensitivity = toolResult.EffectiveSensitivity.ToString(),
-                        output = toolResult.Output,
-                        objectRefs = toolResult.ObjectRefs
-                    }, CoreDigest.Json);
-
-                    await store.AppendEntryAsync(
-                        sessionId: sessionId,
-                        expectedRevision: null,
-                        role: "tool",
-                        kind: "tool_result",
-                        content: toolResult.Output,
-                        payloadJson: toolMetaJson,
-                        taskId: taskId,
-                        metadataJson: toolMetaJson,
-                        raiseWatermark: watermark,
-                        ct: CancellationToken.None).ConfigureAwait(false);
-
-                    eventBus.Publish(sessionId, "turn.tool", JsonSerializer.Serialize(new
-                    {
-                        taskId,
-                        step,
-                        toolCallId = call.CallId,
-                        toolName = call.ToolName,
-                        succeeded = toolResult.Succeeded,
-                        errorCode = toolResult.ErrorCode,
-                        sensitivity = toolResult.EffectiveSensitivity.ToString()
-                    }, CoreDigest.Json));
-
+                    await RecordToolEntryAsync(sessionId, taskId, step, call, toolResult.Succeeded, toolResult.ErrorCode, toolResult.Output, toolResult.EffectiveSensitivity, toolResult.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
                     stepOutputs.Add((call.CallId, toolResult.Output));
                 }
 
@@ -1129,6 +1353,122 @@ public sealed class WorkerSessionService(
             await FinalizeFailedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, "TURN_FAILED", ex.Message)
                 .ConfigureAwait(false);
         }
+    }
+
+    private IReadOnlyList<ToolDescriptor> BuildOfferedTools(
+        SensitivityLevel watermark,
+        WorkerAgentProfileRecord profile,
+        IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools)
+    {
+        HashSet<string>? profileFilter = profile.EnabledToolNames.Count > 0
+            ? new HashSet<string>(profile.EnabledToolNames, StringComparer.Ordinal)
+            : null;
+
+        var byName = new Dictionary<string, ToolDescriptor>(StringComparer.Ordinal);
+        foreach (var d in toolGateway.ListTools(watermark))
+        {
+            if (profileFilter is null || profileFilter.Contains(d.Name))
+                byName[d.Name] = d;
+        }
+
+        foreach (var mcp in enterpriseTools)
+        {
+            if (!mcp.Enabled)
+                continue;
+            if (profileFilter is not null && !profileFilter.Contains(mcp.ToolName))
+                continue;
+            byName[mcp.ToolName] = EnterpriseMcpGateway.ToToolDescriptor(mcp);
+        }
+
+        byName[SaveMemoryToolName] = SaveMemoryToolDescriptor;
+        return byName.Values.OrderBy(t => t.Name, StringComparer.Ordinal).ToArray();
+    }
+
+    private async Task RecordToolEntryAsync(
+        string sessionId,
+        string taskId,
+        int step,
+        CoreToolCall call,
+        bool succeeded,
+        string? errorCode,
+        string output,
+        SensitivityLevel itemSensitivity,
+        IReadOnlyList<VerifiableObjectRef> objectRefs,
+        SensitivityLevel? raiseWatermarkTo = null)
+    {
+        var toolMetaJson = JsonSerializer.Serialize(new
+        {
+            toolCallId = call.CallId,
+            toolName = call.ToolName,
+            succeeded,
+            errorCode,
+            sensitivity = itemSensitivity.ToString(),
+            output,
+            objectRefs
+        }, CoreDigest.Json);
+
+        await store.AppendEntryAsync(
+            sessionId: sessionId,
+            expectedRevision: null,
+            role: "tool",
+            kind: "tool_result",
+            content: output,
+            payloadJson: toolMetaJson,
+            taskId: taskId,
+            metadataJson: toolMetaJson,
+            raiseWatermark: raiseWatermarkTo ?? itemSensitivity,
+            ct: CancellationToken.None).ConfigureAwait(false);
+
+        eventBus.Publish(sessionId, "turn.tool", JsonSerializer.Serialize(new
+        {
+            taskId,
+            step,
+            toolCallId = call.CallId,
+            toolName = call.ToolName,
+            succeeded,
+            errorCode,
+            sensitivity = itemSensitivity.ToString()
+        }, CoreDigest.Json));
+    }
+
+    private async Task PauseForReauthAsync(
+        string sessionId,
+        string taskId,
+        string requestId,
+        string fingerprint,
+        long acceptedSeq,
+        string failedTool,
+        string errorCode,
+        string message,
+        int completedToolSteps)
+    {
+        var reauthJson = JsonSerializer.Serialize(new
+        {
+            taskId,
+            requestId,
+            status = "reauth_required",
+            code = errorCode,
+            message,
+            failedTool,
+            completedToolSteps
+        }, CoreDigest.Json);
+
+        await store.AppendEntryAsync(
+            sessionId: sessionId,
+            expectedRevision: null,
+            role: "system",
+            kind: "turn_reauth_required",
+            content: message,
+            payloadJson: reauthJson,
+            taskId: taskId,
+            ct: CancellationToken.None).ConfigureAwait(false);
+
+        await store.UpsertRequestReceiptAsync(
+            new WorkerRequestReceiptRecord(
+                sessionId, requestId, fingerprint, taskId, acceptedSeq, "reauth_required", reauthJson, clock.GetUtcNow()),
+            CancellationToken.None).ConfigureAwait(false);
+
+        eventBus.Publish(sessionId, "turn.reauthRequired", reauthJson);
     }
 
     private async Task<string> HandleSaveMemoryToolCallAsync(
@@ -1199,31 +1539,43 @@ public sealed class WorkerSessionService(
         string requestId,
         string fingerprint,
         long acceptedSeq,
-        SensitivityLevel watermark)
+        SensitivityLevel watermark,
+        string reason = "explicit_stop")
     {
         var payload = JsonSerializer.Serialize(new
         {
             taskId,
             requestId,
             status = "stopped",
-            reason = "explicit_stop"
+            reason
         }, CoreDigest.Json);
 
-        await store.AppendEntryAsync(
-            sessionId: sessionId,
-            expectedRevision: null,
-            role: "system",
-            kind: "turn_stopped",
-            content: "explicit_stop",
-            payloadJson: payload,
-            taskId: taskId,
-            raiseWatermark: watermark,
-            ct: CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            var stillExists = await store.GetSessionByIdAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+            if (stillExists is not null)
+            {
+                await store.AppendEntryAsync(
+                    sessionId: sessionId,
+                    expectedRevision: null,
+                    role: "system",
+                    kind: "turn_stopped",
+                    content: reason,
+                    payloadJson: payload,
+                    taskId: taskId,
+                    raiseWatermark: watermark,
+                    ct: CancellationToken.None).ConfigureAwait(false);
 
-        await store.UpsertRequestReceiptAsync(
-            new WorkerRequestReceiptRecord(
-                sessionId, requestId, fingerprint, taskId, acceptedSeq, "stopped", payload, clock.GetUtcNow()),
-            CancellationToken.None).ConfigureAwait(false);
+                await store.UpsertRequestReceiptAsync(
+                    new WorkerRequestReceiptRecord(
+                        sessionId, requestId, fingerprint, taskId, acceptedSeq, "stopped", payload, clock.GetUtcNow()),
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // Session may have been purged concurrently during permanent offboard (R-9).
+        }
 
         eventBus.Publish(sessionId, "turn.stopped", payload);
     }
@@ -1247,23 +1599,51 @@ public sealed class WorkerSessionService(
             errorMessage
         }, CoreDigest.Json);
 
-        await store.AppendEntryAsync(
-            sessionId: sessionId,
-            expectedRevision: null,
-            role: "system",
-            kind: "turn_failed",
-            content: errorMessage,
-            payloadJson: payload,
-            taskId: taskId,
-            raiseWatermark: watermark,
-            ct: CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            var stillExists = await store.GetSessionByIdAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+            if (stillExists is not null)
+            {
+                await store.AppendEntryAsync(
+                    sessionId: sessionId,
+                    expectedRevision: null,
+                    role: "system",
+                    kind: "turn_failed",
+                    content: errorMessage,
+                    payloadJson: payload,
+                    taskId: taskId,
+                    raiseWatermark: watermark,
+                    ct: CancellationToken.None).ConfigureAwait(false);
 
-        await store.UpsertRequestReceiptAsync(
-            new WorkerRequestReceiptRecord(
-                sessionId, requestId, fingerprint, taskId, acceptedSeq, "failed", payload, clock.GetUtcNow()),
-            CancellationToken.None).ConfigureAwait(false);
+                await store.UpsertRequestReceiptAsync(
+                    new WorkerRequestReceiptRecord(
+                        sessionId, requestId, fingerprint, taskId, acceptedSeq, "failed", payload, clock.GetUtcNow()),
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // Session may have been purged concurrently during permanent offboard (R-9).
+        }
 
         eventBus.Publish(sessionId, "turn.failed", payload);
+    }
+
+    private static async Task AwaitTurnHandleQuietlyAsync(ActiveTurnHandle handle, CancellationToken ct)
+    {
+        if (handle.RunTask is null)
+            return;
+
+        using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        waitCts.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            await handle.RunTask.WaitAsync(waitCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancellation already signaled.
+        }
     }
 
     private async Task<SessionAccessGate> AuthorizeSessionAsync(
@@ -1278,7 +1658,6 @@ public sealed class WorkerSessionService(
         if (session is null)
             return new(false, StatusCodes.Status404NotFound, false, null, "NOT_FOUND", "会话不存在。");
 
-        // R-4: Always read live crossClientSessionRead and live account status/authGeneration.
         var tenant = await store.EnsureTenantAsync(principal.Principal.TenantId, false, ct).ConfigureAwait(false);
         var liveAccount = await store.GetAccountAsync(principal.Principal.TenantId, principal.Principal.AccountId, ct).ConfigureAwait(false);
         var accountActive = liveAccount is not null && liveAccount.Status == WorkerAccountStatus.Active;
@@ -1298,10 +1677,6 @@ public sealed class WorkerSessionService(
         if (decision == WorkerDataAccessResult.AllowReadOnlyCrossClient)
             return new(true, StatusCodes.Status200OK, true, session, null, null);
 
-        // R-1 §3–§4, A-3:
-        // - Foreign tenant or foreign account: ALWAYS 404 NOT_FOUND (zero existence leak).
-        // - Same account cross-client when switch is OFF: 404 NOT_FOUND (zero existence leak).
-        // - Same account cross-client when switch is ON attempting any mutation: 403 CROSS_CLIENT_READ_ONLY.
         var isSameAccountCrossClient =
             accountActive &&
             principal.Principal.AuthGeneration == currentGen &&
@@ -1352,6 +1727,8 @@ public sealed class WorkerSessionService(
                 list.Add(new CoreModelMessage("user", e.Content));
             else if (string.Equals(e.Role, "assistant", StringComparison.Ordinal) && string.Equals(e.Kind, "assistant_message", StringComparison.Ordinal))
                 list.Add(new CoreModelMessage("assistant", e.Content));
+            else if (string.Equals(e.Role, "system", StringComparison.Ordinal) && string.Equals(e.Kind, "compaction_summary", StringComparison.Ordinal))
+                list.Add(new CoreModelMessage("system", e.Content));
         }
         return list;
     }
@@ -1396,11 +1773,21 @@ public sealed class WorkerSessionService(
         string? ErrorCode,
         string? ErrorMessage);
 
-    private sealed class ActiveTurnHandle(string taskId, string requestId, CancellationTokenSource stopCts)
+    private sealed class ActiveTurnHandle(
+        string tenantId,
+        string accountId,
+        string sessionId,
+        string taskId,
+        string requestId,
+        CancellationTokenSource stopCts)
     {
+        public string TenantId { get; } = tenantId;
+        public string AccountId { get; } = accountId;
+        public string SessionId { get; } = sessionId;
         public string TaskId { get; } = taskId;
         public string RequestId { get; } = requestId;
         public CancellationTokenSource StopCts { get; } = stopCts;
+        public string? StopReason { get; set; }
         public Task? RunTask { get; set; }
     }
 }

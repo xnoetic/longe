@@ -44,10 +44,10 @@ public static class WorkerTaintPolicy
 
         SensitivityLevel? parsed = rawRuntimeTag.Trim().ToLowerInvariant() switch
         {
-            "public" or "l0public" => SensitivityLevel.Public,
-            "internal" or "l1internal" => SensitivityLevel.Internal,
-            "confidential" or "l2confidential" => SensitivityLevel.Confidential,
-            "secret" or "restricted" or "l3secret" => SensitivityLevel.Secret,
+            "public" or "l0public" or "l0_public" => SensitivityLevel.Public,
+            "internal" or "l1internal" or "l1_internal" => SensitivityLevel.Internal,
+            "confidential" or "l2confidential" or "l2_confidential" => SensitivityLevel.Confidential,
+            "secret" or "restricted" or "l3secret" or "l3_secret" => SensitivityLevel.Secret,
             _ => null
         };
 
