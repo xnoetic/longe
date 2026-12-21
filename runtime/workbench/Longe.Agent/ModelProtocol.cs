@@ -53,13 +53,14 @@ internal static class Contracts
 
     // R-18, R-28, D-40. Kernel/harness tools exist when explicitly opted into 六辔 or 六辔 Agent with a table source.
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
-        ProjectTools? project=null,bool extraGraph=false,string executor="longe")=>[
+        ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false)=>[
         ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
         ..executor=="liupei" && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Harness} : Array.Empty<string>(),
         ..executor=="longe" && method!=null && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Graph} : Array.Empty<string>(),
         ..stage==Stage.Propose && grant.Target!=null ? new[]{Propose} : Array.Empty<string>(),
         ..executor=="longe" && dialogue ? new[]{Dialogue.Todo,Dialogue.Ask} : Array.Empty<string>(),
         ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
+        ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && hasActivePlan ? new[]{ProjectPlan.AmendTool} : Array.Empty<string>(),
         ..executor=="longe" ? project?.Offered ?? [] : []
     ];
 
@@ -98,7 +99,7 @@ internal static class Contracts
             (executor=="longe" && method!=null ? "\n"+(hasGraph ? Method+(graphRefs.Length==0 ? "" : " 依赖表索引 "+Wire.Text(graphRefs)) : MethodChat) : "")+
             (activeDialogue ? "\n"+Dialogue.Guide : "")+(activeProject==null ? "" : "\n"+activeProject.Guide)+
             (activeDialogue && activeProject!=null && !activeProject.ProbesOnly && activeProject.Mode==AccessMode.Plan ? "\n"+ProjectPlan.Guide : "")+
-            (activeProject!=null && activePlan!=null ? "\n"+ProjectPlan.ActiveContractPrompt(activePlan) : "");
+            (activeProject!=null && activePlan!=null ? "\n"+ProjectPlan.ActiveContractPrompt(activePlan)+"\n"+ProjectPlan.AmendGuide : "");
     }
 
     // R-18, R-19, D-40. The model may only relay the kernel's result in plain words. It cannot add or
@@ -225,6 +226,9 @@ internal static class Contracts
 
     // D-87. Validate tool calls and produce precise Chinese self-correction messages instead of
     // aborting the turn or blindly retrying the same prompt. Returns null when every call is valid.
+    // Shape-only stand-in for the frozen plan when checking amend_plan arguments; only PlanSeq is read.
+    private static readonly ProjectPlanRecord AmendProbe=new("","",0,"",[],[],[],[],AccessMode.Ask,"");
+
     internal static Dictionary<string,string>? ValidateCalls(Completion reply,Turn turn,string? projectRoot=null)
     {
         if (reply.Calls.Length==0) return null;
@@ -283,6 +287,12 @@ internal static class Contracts
             {
                 if (turn.Executor!="longe") errors[call.Id]="错误：当前执行者不允许调用 propose_plan。";
                 else if (!ProjectPlan.TryParse(call,out _,out var err,projectRoot)) errors[call.Id]="错误："+err;
+            }
+            else if (call.Name==ProjectPlan.AmendTool)
+            {
+                // D-89 (#178). Same self-correcting validation as propose_plan, plus the required reason.
+                if (turn.Executor!="longe") errors[call.Id]="错误：当前执行者不允许调用 amend_plan。";
+                else if (!ProjectPlan.TryParseAmend(call,AmendProbe,out _,out var err,projectRoot)) errors[call.Id]="错误："+err;
             }
             else if (ProjectTools.Known(call.Name))
             {
@@ -350,6 +360,12 @@ internal static class Contracts
                 // T-98, R-22, R-27 (#156). Read-only exclusive-step plan contract proposal in Plan mode only.
                 if (reply.Calls.Length!=1 || turn.Executor!="longe") throw new ModelError("DENIED",true);
                 ProjectPlan.Parse(call);
+            }
+            else if (call.Name==ProjectPlan.AmendTool)
+            {
+                // D-89 (#178). Read-only exclusive-step plan amendment when an active frozen plan is bound.
+                if (reply.Calls.Length!=1 || turn.Executor!="longe") throw new ModelError("DENIED",true);
+                ProjectPlan.ParseAmend(call,AmendProbe);
             }
             else if (ProjectTools.Known(call.Name)) ProjectTools.Verify(call);
             else throw new ModelError("DENIED",true);

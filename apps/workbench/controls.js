@@ -15,11 +15,12 @@ function initPanel(){}
 function renderPanel(){
   if(!state)return
   const s=state
-  const checkSig=(s.turnChecks||[]).map(c=>[c.task,c.boundarySeq,c.changeLabel,c.statusLabel,c.failedTools?.length||0,c.deniedActions?.length||0,c.incompleteTodoCount||0].join(':')).join(',')
+  const checkSig=(s.turnChecks||[]).map(c=>[c.task,c.boundarySeq,c.changeLabel,c.statusLabel,c.outOfScopeHitCount||0,c.unregisteredWriteCount||0,c.failedTools?.length||0,c.deniedActions?.length||0,c.incompleteTodoCount||0].join(':')).join(',')
   const instrSig=s.instructions?JSON.stringify(s.instructions):''
+  const extraSig=JSON.stringify([s.deliveryMetrics||null,s.normsCheckups||null])
   const version=[session||'',through,s.phase||'',s.revision||0,s.authorized?1:0,s.access||'',
     s.executor||s.agent||'',s.workspace||'',s.bound?1:0,s.folder?1:0,s.readOnly?1:0,s.tutorial?1:0,
-    projectTitle(s),s.label||'',s.destination||'',s.hasTurns?1:0,events.length,checkSig,instrSig].join('|')
+    projectTitle(s),s.label||'',s.destination||'',s.hasTurns?1:0,events.length,checkSig,instrSig,extraSig].join('|')
   if(version===sideVersion)return
   sideVersion=version
   const {turns,requests,tools,totals,latest,stats}=traceModel
@@ -68,6 +69,8 @@ function renderPanel(){
     changeLabel:c.changeLabel,
     statusTone:c.statusTone,
     statusLabel:c.statusLabel,
+    outOfScopeHitCount:c.outOfScopeHitCount||0,
+    unregisteredWriteCount:c.unregisteredWriteCount||0,
     failedCount:c.failedTools?.length||0,
     deniedCount:c.deniedActions?.length||0,
     incompleteTodoCount:c.incompleteTodoCount||0,
@@ -82,7 +85,8 @@ function renderPanel(){
     readOnly:!!s.readOnly,
     tutorial:!!s.tutorial,
     projectName:projectTitle(s),
-    info:{config,run,availableHistory,hasTurns:!!s.hasTurns,failed,feedback,turnChecks,instructions:s.instructions||null},
+    info:{config,run,availableHistory,hasTurns:!!s.hasTurns,readOnly:!!s.readOnly,failed,feedback,turnChecks,
+      instructions:s.instructions||null,deliveryMetrics:s.deliveryMetrics||null,normsCheckups:s.normsCheckups||null},
     results:{plans,receipts,turnChecks}
   })
 }
@@ -127,6 +131,8 @@ function renderContextInstructions(ins){
   if(ins.truncated)badges.append(node('span','已截断','ctxBadge ctxWarn'))
   if(ins.skippedLinkCount>0)badges.append(node('span','跳过链接 '+ins.skippedLinkCount,'ctxBadge ctxWarn'))
   if(ins.highShare)badges.append(node('span','占比偏高','ctxBadge ctxWarn'))
+  if(ins.hardRules?.conflicts?.length>0)badges.append(node('span','冲突 '+ins.hardRules.conflicts.length,'ctxBadge ctxWarn'))
+  if(ins.stalePaths?.length>0)badges.append(node('span','疑似失效路径 '+ins.stalePaths.length,'ctxBadge ctxWarn'))
   if(badges.childElementCount)left.append(badges)
   const toggle=node('span',fold.open?'收起 ▴':'明细 ▾','ctxInstrToggle')
   sum.append(left,toggle)

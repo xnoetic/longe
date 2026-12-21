@@ -2,12 +2,20 @@ using System.Text.RegularExpressions;
 
 namespace Longe.Agent;
 
-// R-13, D-49 (#157). Deterministic runtime linkage for built-in skills without modifying
+// R-13, D-49, D-89 (#157, #175). Deterministic runtime linkage for built-in skills without modifying
 // bundled SKILL.md bytes or widening/narrowing any permission.
 // - longe-define-requirements: parses a standard 2-column Markdown table under "怎么算做对"
-//   into read-only criteria entries for one-click draft / plan-contract handoff.
-internal sealed record SkillCriteriaRow(string Scenario,string Expected);
-internal sealed record SkillCriteriaLink(string Task,long AnswerSeq,SkillCriteriaRow[] Rows,bool HasOpenQuestions,bool Truncated=false);
+//   into read-only criteria entries for one-click draft / plan-contract handoff, plus factual
+//   quality flags (vague expected column, truncated, open questions) without blocking the user.
+internal sealed record SkillCriteriaRow(string Scenario,string Expected,bool Vague=false);
+internal sealed record SkillCriteriaLink(
+    string Task,
+    long AnswerSeq,
+    SkillCriteriaRow[] Rows,
+    bool HasOpenQuestions,
+    bool Truncated=false,
+    bool HasVagueExpected=false,
+    int VagueCount=0);
 
 internal static partial class SkillLinkage
 {
@@ -15,6 +23,15 @@ internal static partial class SkillLinkage
     internal const string VerifyResultId="longe-verify-result";
     internal const int MaxRows=20;
     internal const int MaxCellChars=300;
+
+    private static readonly HashSet<string> VagueExact=new(StringComparer.OrdinalIgnoreCase)
+    {
+        "正常","正常工作","功能正常","功能正常工作","正常显示","正常运行","正常执行","正常返回",
+        "符合预期","按预期工作","按预期运行","与预期一致","没问题","没有问题","无问题","无异常",
+        "一切正常","通过","测试通过","正确","成功","完成","好用","可用","ok","okay","pass","passes",
+        "passed","works","works properly","works as expected","as expected","no issues","looks good",
+        "normal","correct","good","done","success","succeeds"
+    };
 
     // The bundled template puts a lead-in after the label on the same line ("**怎么算做对**　两列的表：…"),
     // and models also write the colon inside the bold.
@@ -29,6 +46,20 @@ internal static partial class SkillLinkage
 
     [GeneratedRegex(@"^:?-{3,}:?$",RegexOptions.CultureInvariant)]
     private static partial Regex SepCellRegex();
+
+    // D-89 (#175). Pure factual indicator for vague expected cells (no concrete artifact, quote,
+    // number, or observable condition). Never drops or blocks rows.
+    internal static bool IsVagueExpected(string expected)
+    {
+        var stripped=expected.Trim().Trim('。','.','!','！','，',',',';','；',' ','\t');
+        if (stripped.Length==0) return true;
+        if (VagueExact.Contains(stripped)) return true;
+        var hasConcreteSignal=stripped.Any(char.IsDigit) ||
+            stripped.Contains('`') || stripped.Contains('「') || stripped.Contains('"') ||
+            stripped.Contains('/') || stripped.Contains('_') || stripped.Contains(':');
+        if (!hasConcreteSignal && stripped.EnumerateRunes().Count()<=4) return true;
+        return false;
+    }
 
     internal static SkillCriteriaLink[] Project(Conversation conversation)
     {
@@ -68,7 +99,8 @@ internal static partial class SkillLinkage
             var rows=ExtractAcceptanceTable(answer.Text,out var truncated);
             if (rows is not { Length:>0 }) continue;
             var hasOpen=OpenQuestionsRegex().IsMatch(Prose(answer.Text));
-            links.Add(new SkillCriteriaLink(taskId,answer.Seq,rows,hasOpen,truncated));
+            var vagueCount=rows.Count(r=>r.Vague);
+            links.Add(new SkillCriteriaLink(taskId,answer.Seq,rows,hasOpen,truncated,vagueCount>0,vagueCount));
         }
         return [..links];
     }
@@ -124,7 +156,7 @@ internal static partial class SkillLinkage
                 var expected=CleanCell(cells.Value.B);
                 if (scenario.Length==0 && expected.Length==0) continue;
                 if (scenario.Length==0 || expected.Length==0) continue;
-                rows.Add(new SkillCriteriaRow(scenario,expected));
+                rows.Add(new SkillCriteriaRow(scenario,expected,IsVagueExpected(expected)));
             }
             return rows.Count>0 ? [..rows] : null;
         }

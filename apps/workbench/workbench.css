@@ -590,7 +590,22 @@ dialog textarea{min-height:130px}
 .ppSec strong{font-size:var(--text-xs);font-weight:var(--weight-semibold);color:var(--muted)}
 .ppList{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:2px}
 .ppOpen{align-self:flex-start;margin-top:4px}
+.ppActions{gap:8px;flex-wrap:wrap;margin-top:4px}
 .tcTag.tcOutOfPlan{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 42%,var(--hair));background:color-mix(in srgb,var(--warning) 8%,transparent)}
+.tcTag.tcOutOfScope{color:var(--accent);background:var(--tint)}
+.tcCritRow{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:3px 4px;flex-wrap:wrap}
+.tcAttrRow{gap:6px;padding:4px 6px;flex-wrap:wrap;align-items:center}
+.tcAttrActive{color:var(--accent);font-weight:var(--weight-medium)}
+.tcVerifyBtn{color:var(--accent);font-weight:var(--weight-medium)}
+.coldReviewWarn{background:color-mix(in srgb,var(--warning) 13%,transparent);color:var(--warning)}
+.crSubFold{margin-top:8px;border:1px solid var(--hair);border-radius:6px;padding:4px 8px;font-size:var(--text-xs)}
+.crSubSummary{cursor:pointer;color:var(--muted);font-weight:var(--weight-medium)}
+.crSubList{margin:6px 0 2px;padding-left:16px;display:flex;flex-direction:column;gap:4px}
+.crCitItem{line-height:var(--leading-ui);overflow-wrap:anywhere}
+.crDismissBox{display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.crDismissBox[hidden]{display:none}
+.crDismissBox input{flex:1 1 180px;min-height:28px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);font-size:var(--text-xs)}
+.planCarryChip{color:var(--ink);background:var(--soft)}
 .tcMissingPlan{margin-top:8px;padding-top:8px;border-top:1px solid var(--hair)}
 .tcMissingList{margin:4px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:2px;font-size:var(--text-xs);color:var(--muted)}
 .todoPlanRef{margin-top:8px;padding-top:8px;border-top:1px solid var(--hair);display:flex;flex-direction:column;gap:6px;font-size:var(--text-xs)}

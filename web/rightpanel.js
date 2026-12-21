@@ -776,7 +776,13 @@ export function createRightPanel({
       fold.open = rpInstrOpen
       fold.ontoggle = () => { rpInstrOpen = fold.open }
       const sum = node('summary', null, 'rpInstrSummary')
-      const flags = [ins.truncated && '已截断', ins.skippedLinkCount > 0 && `跳过链接 ${ins.skippedLinkCount}`, ins.highShare && '占比偏高'].filter(Boolean)
+      const flags = [
+        ins.truncated && '已截断',
+        ins.skippedLinkCount > 0 && `跳过链接 ${ins.skippedLinkCount}`,
+        ins.highShare && '占比偏高',
+        ins.hardRules?.conflicts?.length > 0 && `冲突 ${ins.hardRules.conflicts.length}`,
+        ins.stalePaths?.length > 0 && `疑似失效路径 ${ins.stalePaths.length}`
+      ].filter(Boolean)
       sum.append(node('span', '指令与规范'), node('small', flags.length ? `${ratio} · ${flags.join(' · ')}` : ratio))
       fold.append(sum)
       const body = node('div', null, 'rpGroup')
@@ -788,6 +794,7 @@ export function createRightPanel({
               : item.truncated ? `已截断，仅前 ${item.includedBytes} 字节`
               : '已钉固'
           ]
+          if (item.omittedHeadings?.length) stateParts.push(`省去 ${item.omittedHeadings.length} 个章节`)
           if (item.diskChanged) stateParts.push('磁盘已更新（下一轮生效）')
           const val = (item.skippedLink ? '' : fmtSize(item.includedBytes) + ' · ') + stateParts.join(' · ')
           body.append(pairRow(item.relativePath, val))
@@ -797,7 +804,26 @@ export function createRightPanel({
       const userEntries = (ins.entries || []).filter(e => e.scope === 'user')
       renderGroup('项目级', projEntries, '未发现')
       renderGroup('用户级', userEntries, ins.userDirConfigured ? '未发现' : '未配置')
+      if (ins.hardRules?.conflicts?.length) {
+        for (const cf of ins.hardRules.conflicts) {
+          body.append(pairRow('规则冲突 · ' + cf.key, `${cf.sourceA} (${cf.valueA}) vs ${cf.sourceB} (${cf.valueB})`))
+        }
+      }
+      if (ins.stalePaths?.length) {
+        body.append(pairRow('疑似失效路径', ins.stalePaths.slice(0, 6).join('、') + (ins.stalePaths.length > 6 ? ' 等' : '')))
+      }
       fold.append(body)
+      if (!data.readOnly && ins.loadedCount > 0) {
+        fold.append(button('按需规范冷体检…', () => panelAction({ kind: 'normsCheckup' }), 'rpTextLink'))
+      }
+      const latestCheckup = data.normsCheckups?.at(-1)
+      if (latestCheckup) {
+        const st = latestCheckup.status === 'running' ? '体检中…' : latestCheckup.status === 'completed' ? '已完成' : '未完成'
+        const detail = node('details', null, 'rpInstrFold')
+        detail.append(node('summary', `最近规范冷体检 · ${latestCheckup.modelLabel} · ${st}`, 'rpInstrSummary'))
+        if (latestCheckup.text) detail.append(node('pre', latestCheckup.text, 'rpPre'))
+        fold.append(detail)
+      }
       if (!ins.userDirConfigured) {
         fold.append(button('在设置中配置用户级指令目录', () => panelAction({ kind: 'openGeneralSettings', focusSetting: 'user-instructions-dir' }), 'rpTextLink'))
       }
@@ -815,10 +841,26 @@ export function createRightPanel({
     if (data.hasTurns) run.push(actionRow('查看轨迹', () => panelAction({ kind: 'trace' })))
     sec('运行情况', run, true)
     if (runExtra.length) scroll.lastElementChild.append(...runExtra)
+    const dm = data.deliveryMetrics
+    if (dm && (dm.plannedTurns || dm.totalModifiedFiles || dm.coldReviewTotal || dm.verifyFailThenRetryCount)) {
+      const mRows = [
+        pairRow('计划轮次 / 修订', `${dm.plannedTurns} 轮 / ${dm.amendedPlans} 次`),
+        pairRow('改动文件 / 计划外', `${dm.totalModifiedFiles} / ${dm.outOfPlanFiles}`),
+        ...(dm.outOfScopeHits ? [pairRow('触碰不碰范围', String(dm.outOfScopeHits))] : []),
+        ...(dm.unregisteredWrites ? [pairRow('未登记工作区改动', String(dm.unregisteredWrites))] : []),
+        ...(dm.justifiedDeviations ? [pairRow('归因正当补充', String(dm.justifiedDeviations))] : []),
+        ...(dm.verifyFailThenRetryCount ? [pairRow('验败后再修再验', String(dm.verifyFailThenRetryCount))] : []),
+        ...(dm.coldReviewTotal ? [pairRow('独立冷复核（带回 / 驳回 / 待处理）',
+          `${dm.coldReviewTotal}（${dm.coldReviewBroughtToFix} / ${dm.coldReviewDismissed} / ${dm.coldReviewOpen}）`)] : [])
+      ]
+      sec('计划与交付事实', mRows, true)
+    }
     if (data.turnChecks?.length) {
       sec('回合核对', data.turnChecks.slice(-6).reverse().map(c => {
         const parts = ['第 ' + c.turnNumber + ' 轮', c.changeLabel]
         if (c.statusLabel) parts.push(c.statusLabel)
+        if (c.outOfScopeHitCount) parts.push('碰不碰范围 ' + c.outOfScopeHitCount)
+        if (c.unregisteredWriteCount) parts.push('未登记改 ' + c.unregisteredWriteCount)
         if (c.failedCount) parts.push('失败 ' + c.failedCount)
         if (c.deniedCount) parts.push('已拒 ' + c.deniedCount)
         if (c.incompleteTodoCount) parts.push('待办未完 ' + c.incompleteTodoCount)

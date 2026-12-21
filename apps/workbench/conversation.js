@@ -69,10 +69,11 @@ function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
   if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
-  const type=e.kind==='accepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
+  const type=e.kind==='accepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
   const block=node('article',null,type)
   block.dataset.kind=e.kind
+  if(e.task)block.dataset.task=e.task
   block.id='event-'+entry.seq
   block.tabIndex=-1
   if(['plan','issue','done'].includes(type)&&(e.kind!=='attemptFailed'||e.text))block.append(node('h3',noteLabels[e.kind]))
@@ -98,8 +99,9 @@ function renderEvent(entry,replay=false){
     open.dataset.record=doc.id
     open.onclick=guard(()=>present('publication'))
     block.append(more,open)
-  } else if(e.kind==='projectPlanReview'&&e.projectPlanDraft){
-    // T-98, R-27 (#156). Read-only preview on the signed page; confirmation & mode switch happen ONLY on Host sheet.
+  } else if((e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview')&&e.projectPlanDraft){
+    // T-98, R-27, D-89 (#156, #175, #176, #178). Read-only preview on the signed page; confirmation & mode switch happen ONLY on Host sheet.
+    const isAmend=e.kind==='projectPlanAmendReview'
     const d=e.projectPlanDraft,wrap=node('div',null,'projectPlanPreview')
     const section=(label,items,mono=false)=>{
       const box=node('div',null,'ppSec')
@@ -110,16 +112,47 @@ function renderEvent(entry,replay=false){
       box.append(ul)
       return box
     }
+    const critBox=node('div',null,'ppSec')
+    critBox.append(node('strong','验收判据'))
+    const critItems=d.structuredCriteria?.length
+      ?d.structuredCriteria
+      :(d.criteria||[]).map(text=>({text,mode:'manual',verifyCommand:null}))
+    if(!critItems.length){critBox.append(node('p','（无）','tcNote'))}
+    else{
+      const modeNames={command:'实测',cold_review:'冷复核',manual:'人工'}
+      const ul=node('ul',null,'ppList')
+      for(const it of critItems){
+        const li=node('li')
+        li.append(node('span',modeNames[it.mode]||'人工','tcTag'),' ',it.text||'')
+        if(it.verifyCommand)li.append(' ',node('span',it.verifyCommand,'tcMono tcMuted'))
+        ul.append(li)
+      }
+      critBox.append(ul)
+    }
+    if(isAmend&&d.amendReason)wrap.append(node('p','偏离理由：'+d.amendReason,'tcNote'))
     wrap.append(node('p',d.goal||'','ppGoal'),
-      section('验收判据',d.criteria),
+      critBox,
       section('不碰范围',d.outOfScope),
+      ...(d.outOfScopePaths?.length?[section('不碰路径',d.outOfScopePaths,true)]:[]),
       section('拟动文件',d.plannedFiles,true),
       section('拟跑验证命令',d.verifyCommands,true),
-      node('p','只读预览：计划确认与权限切换仅在宿主受信确认页完成。','tcNote'))
-    const openBtn=button('打开受信确认…',()=>present('review'),'primary ppOpen')
+      node('p',isAmend?'只读预览：计划修订确认仅在宿主受信确认页完成，且绝不扩大访问权限。':'只读预览：计划确认与权限切换仅在宿主受信确认页完成。','tcNote'))
+    const actRow=node('div',null,'row ppActions')
+    const openBtn=button(isAmend?'核对契约修订…':'打开受信确认…',()=>present('review'),'primary ppOpen')
     openBtn.dataset.planSeq=String(entry.seq)
-    openBtn.hidden=state?.pending!=='projectPlan'||state?.pendingProjectPlan?.planSeq!==entry.seq
-    wrap.append(openBtn)
+    openBtn.dataset.planKind=isAmend?'projectPlanAmend':'projectPlan'
+    openBtn.hidden=isAmend
+      ?(state?.pending!=='projectPlanAmend'||state?.pendingProjectPlanAmend?.planSeq!==entry.seq)
+      :(state?.pending!=='projectPlan'||state?.pendingProjectPlan?.planSeq!==entry.seq)
+    actRow.append(openBtn)
+    if(!isAmend){
+      const coldBtn=button('批准前冷复核草案',()=>present('coldReview',undefined,e.task),'outline ppColdBtn')
+      coldBtn.dataset.planSeq=String(entry.seq)
+      coldBtn.dataset.task=e.task||''
+      coldBtn.hidden=state?.pending!=='projectPlan'||state?.pendingProjectPlan?.planSeq!==entry.seq
+      actRow.append(coldBtn)
+    }
+    wrap.append(actRow)
     block.append(wrap)
   } else if(e.kind==='answered'){
     // D-87. The question event holds the exact wording, so a line break in it or in an answer cannot shift a row.
@@ -276,8 +309,10 @@ function canColdReview(turn){
   if(accepted?.item.executor==='liupei')return false
   const hasEdit=turn.tools.some(t=>(t.name==='write_file'||t.name==='edit_file')&&!t.failed&&t.result)
   const hasPlan=events.some(e=>e.item.kind==='plan'&&e.item.task===turn.id)
-  return hasEdit||hasPlan
+  const hasUnreg=(state?.turnChecks||[]).some(c=>c.task===turn.id&&(c.files?.length>0||c.unregisteredWriteCount>0))
+  return hasEdit||hasPlan||hasUnreg
 }
+const triageLabels={open:'待处理',brought_to_draft:'已带回修复',dismissed:'已人工驳回'}
 function renderColdReviews(){
   const host=$('record')
   if(!host)return
@@ -289,9 +324,11 @@ function renderColdReviews(){
   for(const rev of list){
     const anchor=[...host.querySelectorAll('.messageButtons[data-task]')]
       .filter(el=>el.dataset.task===rev.task).at(-1)
+      ||[...host.querySelectorAll(':scope > article[data-kind="projectPlanReview"]')]
+        .filter(el=>el.dataset.task===rev.task).at(-1)
     if(!anchor)continue
     const existing=host.querySelector(':scope > .coldReviewCard[data-review-id="'+CSS.escape(rev.reviewId)+'"]')
-    const sig=JSON.stringify(rev)
+    const sig=JSON.stringify(rev)+'|'+(state?.readOnly?1:0)
     if(existing&&existing.dataset.sig===sig)continue
 
     const card=node('section',null,'coldReviewCard')
@@ -306,16 +343,53 @@ function renderColdReviews(){
     const title='独立冷复核 · 零历史 · '+(rev.modelLabel||rev.modelId)
     const statusText=rev.status==='running'?'复核中…':rev.status==='completed'?'已完成':rev.status==='stopped'?'已停止':'复核失败'
     const tag=rev.perspective==='verify'?'做验收':'挑漏洞'
-    sum.append(node('span',title,'coldReviewTitle'),node('span',tag,'coldReviewTag'),node('span',statusText,'coldReviewState'))
+    sum.append(node('span',title,'coldReviewTitle'),node('span',tag,'coldReviewTag'))
+    if(rev.originLabel){
+      sum.append(node('span',rev.originLabel,'coldReviewTag'+(rev.sameOrigin?' coldReviewWarn':'')))
+    }
     if(rev.degraded)sum.append(node('span','当前文件内容','coldReviewTag'))
+    if(rev.triageStatus&&rev.triageStatus!=='open'){
+      sum.append(node('span',triageLabels[rev.triageStatus]||rev.triageStatus,'coldReviewTag'))
+    }
+    sum.append(node('span',statusText,'coldReviewState'))
     if(rev.usage)sum.append(node('span',(rev.usage.input+rev.usage.output).toLocaleString()+' tok','coldReviewUsage'))
     fold.append(sum)
 
     const body=node('div',null,'coldReviewBody')
+    if(rev.truncatedFiles?.length){
+      body.append(node('p','发送包截断：'+rev.truncatedFiles.join('、')+'（超出 256 KiB 已头尾截断）','tcNote'))
+    }
     if(rev.status==='running'){
       body.append(node('p','正在零历史只读核查中…','secondary'))
     }else if(rev.status==='completed'){
       body.append(markdown(rev.text||'（无输出）'))
+      if(rev.citations?.length){
+        const verifiedCount=rev.citations.filter(c=>c.verified).length
+        const unverifiedCount=rev.citations.length-verifiedCount
+        const citFold=node('details',null,'crSubFold')
+        citFold.append(node('summary',`引用核验：已核实 ${verifiedCount} / 共 ${rev.citations.length} 条`+(unverifiedCount?` · 未核实 ${unverifiedCount} 条`:''),'crSubSummary'))
+        const ul=node('ul',null,'crSubList')
+        for(const c of rev.citations){
+          const li=node('li',null,'crCitItem')
+          li.append(node('span',c.verified?'已核实':'未核实','tcTag'+(c.verified?'':' tcOutOfPlan')),' ',
+            node('span',c.path,'tcMono'),' · ',node('span',c.reason,'tcMuted'))
+          if(c.quote)li.append(' ',node('span','「'+c.quote.slice(0,80)+'」','tcMono tcMuted'))
+          ul.append(li)
+        }
+        citFold.append(ul)
+        body.append(citFold)
+      }
+      if(rev.readAudit?.length){
+        const audFold=node('details',null,'crSubFold')
+        audFold.append(node('summary',`外发审计：冷复核额外读取了 ${rev.readAudit.length} 项`,'crSubSummary'))
+        const ul=node('ul',null,'crSubList')
+        for(const item of rev.readAudit)ul.append(node('li',item,'tcMono'))
+        audFold.append(ul)
+        body.append(audFold)
+      }
+      if(rev.triageStatus==='dismissed'&&rev.triageReason){
+        body.append(node('p','已人工驳回：'+rev.triageReason,'tcNote'))
+      }
     }else{
       body.append(node('p','冷复核未完成：'+(causes[rev.code]||rev.code||'执行中断'),'secondary'))
     }
@@ -323,13 +397,40 @@ function renderColdReviews(){
     if(rev.status==='running'){
       foot.append(button('停止复核',async()=>{await call('coldReviewStop',{session,task:rev.task});await fresh()},'outline'))
     }else if(rev.status==='completed'&&rev.text&&!state?.readOnly){
-      // D-85: fills draft ONLY, never auto-submits!
-      foot.append(button('带回主会话修复',()=>{
+      // D-85, #178: fills draft ONLY, never auto-submits! Optional plan carry-forward via chip.
+      foot.append(button('带回主会话修复',async()=>{
         const snippet='根据独立冷复核（'+rev.modelLabel+'）意见修复以下问题：\n\n'+rev.text.trim()
         input.value=input.value.trim()?input.value.trimEnd()+'\n\n'+snippet:snippet
+        if(rev.planSeq&&state?.bound)setContinuePlan(rev.planSeq)
         resize();queueSave();input.focus({preventScroll:true})
-        toast('已将冷复核意见填入草稿，确认后再发送')
+        try{await call('triageColdReview',{session,reviewId:rev.reviewId,task:rev.task,status:'brought_to_draft'});await fresh()}catch{}
+        toast(rev.planSeq?'已将冷复核意见填入草稿并勾选沿用计划 #'+rev.planSeq+'，确认后再发送':'已将冷复核意见填入草稿，确认后再发送')
       },'outline'))
+      if(rev.triageStatus!=='dismissed'){
+        const dismissBox=node('div',null,'crDismissBox')
+        dismissBox.hidden=true
+        const reasonInput=node('input')
+        reasonInput.type='text';reasonInput.maxLength=500
+        reasonInput.placeholder='填写驳回理由（如：误报，已有测试覆盖）'
+        reasonInput.setAttribute('aria-label','人工驳回理由')
+        const confirmDismiss=button('确认驳回',async()=>{
+          const reason=reasonInput.value.trim()
+          if(!reason){reasonInput.focus();toast('请先填写驳回理由');return}
+          await call('triageColdReview',{session,reviewId:rev.reviewId,task:rev.task,status:'dismissed',reason})
+          await fresh()
+        },'outline')
+        dismissBox.append(reasonInput,confirmDismiss)
+        foot.append(button('人工驳回',()=>{
+          dismissBox.hidden=!dismissBox.hidden
+          if(!dismissBox.hidden)reasonInput.focus()
+        },'textlink'))
+        body.append(dismissBox)
+      }else{
+        foot.append(button('重置待处理',async()=>{
+          await call('triageColdReview',{session,reviewId:rev.reviewId,task:rev.task,status:'open'})
+          await fresh()
+        },'textlink'))
+      }
     }
     foot.append(button('收起',()=>{fold.open=false;openedColdReviews.delete(key)},'textlink'))
     body.append(foot)
@@ -359,6 +460,7 @@ function locateCheckItem(seq,turn){
   if(turn?.requests.length){locateTrace(turn.requests[0]);return}
   goMessage(seq)
 }
+const attrLabels={justified:'正当补充',plan_omission:'计划写漏',unintended:'不应改动'}
 function buildTurnCheckCard(check,turn){
   const card=node('section',null,'turnCheck')
   card.dataset.task=check.task
@@ -377,14 +479,24 @@ function buildTurnCheckCard(check,turn){
     const tone=check.statusTone==='danger'?'tcDanger':check.statusTone==='warning'?'tcWarning':'tcNeutral'
     pills.append(node('span',check.statusLabel,'tcPill '+tone))
   }
+  if(check.outOfScopeHitCount>0)pills.append(node('span','碰不碰范围 '+check.outOfScopeHitCount,'tcPill tcDanger'))
+  if(check.unregisteredWriteCount>0)pills.append(node('span','未登记改 '+check.unregisteredWriteCount,'tcPill tcWarning'))
   if(check.failedTools?.length)pills.append(node('span','失败 '+check.failedTools.length,'tcPill tcAnomaly'))
   if(check.deniedActions?.length)pills.append(node('span','已拒 '+check.deniedActions.length,'tcPill tcAnomaly'))
   if(check.incompleteTodoCount>0)pills.append(node('span','待办未完 '+check.incompleteTodoCount,'tcPill tcAnomaly'))
   if(check.outOfPlanCount>0)pills.append(node('span','计划外 '+check.outOfPlanCount,'tcPill tcAnomaly'))
   if(check.missingVerifyCommands?.length)pills.append(node('span','计划验证未完成 '+check.missingVerifyCommands.length,'tcPill tcWarning'))
+  if(check.failedVerifyCommands?.length)pills.append(node('span','计划验证失败 '+check.failedVerifyCommands.length,'tcPill tcDanger'))
+  if(check.variantVerifyCommands?.length)pills.append(node('span','命令变体 '+check.variantVerifyCommands.length,'tcPill tcWarning'))
   head.append(pills)
 
   const controls=node('span',null,'turnCheckControls')
+  if(check.planVerifyCommands?.length&&!state?.readOnly&&!state?.busy){
+    const hvBtn=button(state?.hostVerifying?'复验中…':'宿主独立复验',()=>present('hostVerify',undefined,check.task),'tcLink tcVerifyBtn')
+    hvBtn.disabled=!!state?.hostVerifying
+    hvBtn.addEventListener('click',e=>e.stopPropagation())
+    controls.append(hvBtn)
+  }
   const traceBtn=button('查看轨迹',()=>{
     const target=turn?.requests[0]||turn?.tools[0]||traceModel.bySeq.get(check.acceptedSeq)
     if(target)locateTrace(target);else showView('trace')
@@ -407,9 +519,14 @@ function buildTurnCheckCard(check,turn){
         const left=node('span',null,'tcRowLeft')
         left.append(node('span',file.path,'tcMono tcPath'))
         if(file.created)left.append(node('span','新建','tcTag'))
+        if(file.outOfScopeHit)left.append(node('span','碰不碰范围','tcTag tcOutOfScope'))
+        if(file.unregistered)left.append(node('span','未登记改动','tcTag tcOutOfPlan'))
+        if(file.outsideProject)left.append(node('span','项目外','tcTag tcOutOfPlan'))
         if(file.outOfPlan)left.append(node('span','计划外','tcTag tcOutOfPlan'))
+        if(file.attribution)left.append(node('span',attrLabels[file.attribution]||file.attribution,'tcTag'))
         const right=node('span',null,'tcRowRight')
-        right.append(node('span','+'+file.added+' −'+file.removed,'tcNums'))
+        if(!file.unregistered)right.append(node('span','+'+file.added+' −'+file.removed,'tcNums'))
+        else right.append(node('span','工作区变动','tcNums tcMuted'))
         if(state?.bound&&state?.folder){
           const openFiles=button('文件树',()=>openPanel('files'),'tcLink')
           openFiles.addEventListener('click',e=>e.stopPropagation())
@@ -418,8 +535,20 @@ function buildTurnCheckCard(check,turn){
         rowHead.append(left,right)
         const box=node('div',null,'callOutput tcDetail')
         item.append(rowHead,box)
+        if((file.outOfPlan||file.unregistered||file.outOfScopeHit)&&!state?.readOnly){
+          const attrRow=node('div',null,'row tcAttrRow')
+          attrRow.append(node('small','偏离归因：','tcMuted'))
+          for(const [kind,lbl] of Object.entries(attrLabels)){
+            const b=button(lbl,async()=>{
+              await call('attributeDeviation',{session,task:check.task,path:file.path,kind})
+              await fresh()
+            },'tcLink'+(file.attribution===kind?' tcAttrActive':''))
+            attrRow.append(b)
+          }
+          item.append(attrRow)
+        }
         item.ontoggle=()=>{
-          if(item.open&&!box.childElementCount){
+          if(item.open&&!box.childElementCount&&!file.unregistered){
             guard(()=>loadOutput({call:file.lastCall,name:'edit_file',text:file.path,result:true},box))()
           }
         }
@@ -430,12 +559,33 @@ function buildTurnCheckCard(check,turn){
       sec.append(node('p','本轮未通过文件工具修改文件。','tcNote'))
     }
     if(check.hasCommandWarning){
-      sec.append(node('p','含命令执行，工作区其余变动以实际为准。','tcNote'))
+      sec.append(node('p',check.workspaceGitAvailable===false
+        ?'含命令执行，工作区其余变动以实际为准（非 Git 目录，无法自动对账未登记改动）。'
+        :'含命令执行，工作区其余变动以实际为准。','tcNote'))
     }
     body.append(sec)
   }
 
-  if(check.commands?.length||check.statusKind==='unverified_after_write'||check.missingVerifyCommands?.length){
+  if(check.criteriaChecks?.length){
+    const sec=node('div',null,'tcSection')
+    sec.append(node('h4','判据核对'+(check.planSeq?`（计划 #${check.planSeq}）`:'')))
+    const list=node('div',null,'tcList')
+    const modeNames={command:'实测',cold_review:'冷复核',manual:'人工'}
+    for(const cr of check.criteriaChecks){
+      const row=node('div',null,'tcCritRow')
+      const left=node('span',null,'tcRowLeft')
+      left.append(node('span',modeNames[cr.mode]||'人工','tcTag'),node('span',cr.text||''))
+      if(cr.verifyCommand)left.append(node('span',cr.verifyCommand,'tcMono tcMuted'))
+      const evCls=cr.evidenceKind==='command_failed'||cr.evidenceKind==='cold_failed'?'tcTag tcOutOfScope':
+        cr.evidenceKind==='command_missing'||cr.evidenceKind==='command_variant'||cr.evidenceKind==='command_unbound'?'tcTag tcOutOfPlan':'tcTag'
+      row.append(left,node('span',cr.evidenceLabel,evCls))
+      list.append(row)
+    }
+    sec.append(list)
+    body.append(sec)
+  }
+
+  if(check.commands?.length||check.statusKind==='unverified_after_write'||check.missingVerifyCommands?.length||check.failedVerifyCommands?.length||check.variantVerifyCommands?.length){
     const sec=node('div',null,'tcSection')
     sec.append(node('h4','命令执行记录'))
     if(check.statusKind==='unverified_after_write'&&check.lastWritePath){
@@ -450,6 +600,7 @@ function buildTurnCheckCard(check,turn){
         const rowHead=node('summary',null,'tcRowHead')
         const left=node('span',null,'tcRowLeft')
         left.append(node('span',cmd.command,'tcMono tcCmdText'))
+        if(cmd.hostVerified)left.append(node('span','宿主复验','tcTag'))
         const right=node('span',null,'tcRowRight')
         if(cmd.afterLastWrite)right.append(node('span','改后','tcTag'))
         const exitLabel=cmd.timedOut?'超时':cmd.interrupted?'中断':cmd.exitCode===0?'退出 0':'退出 '+(cmd.exitCode??'非 0')
@@ -475,6 +626,22 @@ function buildTurnCheckCard(check,turn){
       for(const cmd of check.missingVerifyCommands)ul.append(node('li',cmd,'tcMono'))
       miss.append(ul)
       sec.append(miss)
+    }
+    if(check.failedVerifyCommands?.length){
+      const failPlan=node('div',null,'tcMissingPlan')
+      failPlan.append(node('p','计划验证命令复验失败：','tcNote'))
+      const ul=node('ul',null,'tcMissingList')
+      for(const cmd of check.failedVerifyCommands)ul.append(node('li',cmd,'tcMono tcFailText'))
+      failPlan.append(ul)
+      sec.append(failPlan)
+    }
+    if(check.variantVerifyCommands?.length){
+      const varPlan=node('div',null,'tcMissingPlan')
+      varPlan.append(node('p','计划验证命令以变体或包装方式运行（不计入计划实测）：','tcNote'))
+      const ul=node('ul',null,'tcMissingList')
+      for(const v of check.variantVerifyCommands)ul.append(node('li',`${v.planned} → 实际：${v.executed}（${v.reason}）`,'tcMono'))
+      varPlan.append(ul)
+      sec.append(varPlan)
     }
     body.append(sec)
   }
@@ -534,7 +701,7 @@ function renderTurnChecks(byId){
     const anchor=turnCheckAnchor(check)
     if(!anchor)continue
     const existing=host.querySelector(':scope > .turnCheck[data-task="'+CSS.escape(check.task)+'"]')
-    const sig=JSON.stringify(check)+'|'+(state?.bound&&state?.folder?1:0)
+    const sig=JSON.stringify(check)+'|'+(state?.bound&&state?.folder?1:0)+'|'+(state?.busy?1:0)+'|'+(state?.hostVerifying?1:0)+'|'+(state?.readOnly?1:0)
     if(existing&&existing.dataset.sig===sig){
       if(existing.nextSibling!==anchor.before)anchor.parent.insertBefore(existing,anchor.before)
       continue
@@ -579,7 +746,14 @@ function renderTurns(){
   renderRetries(byId)
   renderTurnChecks(byId)
   for(const btn of document.querySelectorAll('.ppOpen[data-plan-seq]')){
-    btn.hidden=state?.pending!=='projectPlan'||String(state?.pendingProjectPlan?.planSeq)!==btn.dataset.planSeq
+    const isAmend=btn.dataset.planKind==='projectPlanAmend'
+    btn.hidden=isAmend
+      ?(state?.pending!=='projectPlanAmend'||String(state?.pendingProjectPlanAmend?.planSeq)!==btn.dataset.planSeq)
+      :(state?.pending!=='projectPlan'||String(state?.pendingProjectPlan?.planSeq)!==btn.dataset.planSeq)
+  }
+  for(const btn of document.querySelectorAll('.ppColdBtn[data-plan-seq]')){
+    const running=(state?.coldReviews||[]).some(r=>r.task===btn.dataset.task&&r.status==='running')
+    btn.hidden=state?.pending!=='projectPlan'||String(state?.pendingProjectPlan?.planSeq)!==btn.dataset.planSeq||running
   }
   const criteriaBySeq=new Map((state?.skillCriteria||[]).map(c=>[String(c.answerSeq),c]))
   for(const row of document.querySelectorAll('.messageButtons[data-task]')){
@@ -596,9 +770,13 @@ function renderTurns(){
     if(criteriaBtn&&criteriaHint){
       const link=turn.boundary&&!state.readOnly?criteriaBySeq.get(row.dataset.seq):null
       criteriaBtn.hidden=!link
-      criteriaHint.hidden=!link?.hasOpenQuestions
+      const hintParts=[]
+      if(link?.hasOpenQuestions)hintParts.push('尚有待你决定的项')
+      if(link?.hasVagueExpected)hintParts.push(`含 ${link.vagueCount} 条空泛期望`)
+      criteriaHint.hidden=!hintParts.length
+      criteriaHint.textContent=hintParts.join(' · ')
       if(link){
-        criteriaBtn.title=link.hasOpenQuestions?'将提取的验收判据填入草稿（尚有待你决定的项）':'将提取的验收判据填入草稿，不自动发送'
+        criteriaBtn.title=hintParts.length?`将提取的验收判据填入草稿（${hintParts.join('，')}）`:'将提取的验收判据填入草稿，不自动发送'
       }
     }
     const cold=row.querySelector('.coldReviewBtn')

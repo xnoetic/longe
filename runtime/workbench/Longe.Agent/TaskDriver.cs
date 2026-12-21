@@ -6,7 +6,8 @@ public sealed partial class AgentDesk
 {
     private sealed class Decision(string id,string kind,string text,Proposal? proposal,DateTimeOffset until,
         AuthorizationProvenance? provenance=null,AskItem[]? questions=null,ProjectAction? action=null,
-        ProjectPlanDraft? projectPlan=null,string? projectPlanDigest=null,string? lead=null)
+        ProjectPlanDraft? projectPlan=null,string? projectPlanDigest=null,ProjectPlanRecord? previousPlan=null,
+        string? lead=null)
     {
         // R-41 §1. The covenant card the user decides on, exactly as staged.
         internal LiupeiCovenantView? Card { get; init; }
@@ -19,9 +20,10 @@ public sealed partial class AgentDesk
         internal AuthorizationProvenance? Provenance { get; }=provenance;
         internal AskItem[]? Questions { get; }=questions;
         internal ProjectAction? Action { get; }=action;
-        // T-98 (#156). Structured project plan contract staged for Host trusted confirmation.
+        // T-98 (#156) & D-89 (#178). Structured project plan contract or amendment staged for Host trusted confirmation.
         internal ProjectPlanDraft? ProjectPlan { get; }=projectPlan;
         internal string? ProjectPlanDigest { get; }=projectPlanDigest;
+        internal ProjectPlanRecord? PreviousPlan { get; }=previousPlan;
         internal long PlanSeq { get; set; }
         internal GrantState State=GrantState.Pending;
         internal TaskCompletionSource<Outcome> Answer { get; }=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -60,7 +62,8 @@ public sealed partial class AgentDesk
         internal readonly ProjectTools? Project=project;
         internal readonly string Executor=executor;
         internal readonly LiupeiOptions? MethodOptions=methodOptions;
-        internal readonly ProjectPlanRecord? ActivePlan=activePlan;
+        internal ProjectPlanRecord? ActivePlan=activePlan;
+        internal WorkspaceSnapshot? WorkspaceBefore;
         // R-13. Offline skills only explain the manual steps, even with a preselected target.
         // R-18. Per-request 六辔 under Longe Agent stays strictly read-only.
         // R-31, R-32 (D-38). Independent 六辔 Agent defaults to read-only, and may enter Plan only
@@ -117,7 +120,7 @@ public sealed partial class AgentDesk
             new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray())],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor),
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor));
 
         // R-40. Only the tools of the move the program allows this round.
@@ -207,6 +210,10 @@ public sealed partial class AgentDesk
 
     private async Task DriveAsync(Job job)
     {
+        if (job.Project!=null && !job.Project.ProbesOnly && job.Executor=="longe")
+        {
+            job.WorkspaceBefore=await Task.Run(()=>WorkspaceAudit.Capture(job.Project.Root)).ConfigureAwait(false);
+        }
         try
         {
             lock (sync)
@@ -323,7 +330,7 @@ public sealed partial class AgentDesk
                     }
                     else if (reply.Calls is [{Name:ProjectPlan.Tool} planCall])
                     {
-                        // T-98, R-22, R-27 (#156). Plan mode only, strictly read-only, 4th independent decision kind.
+                        // T-98, R-22, R-27 (#156). Plan mode only, strictly read-only, independent decision kind.
                         if (job.Project==null || job.Project.ProbesOnly || job.Project.Mode!=AccessMode.Plan || job.Session.Mode!=AccessMode.Plan)
                             throw new DeskError("STALE");
                         var draft=ProjectPlan.Parse(planCall,job.Project.Root);
@@ -336,6 +343,23 @@ public sealed partial class AgentDesk
                         decision=new(grantId,ProjectPlan.DecisionKind,draft.Goal,null,until,
                             provenance:provenance,projectPlan:draft,projectPlanDigest:digest);
                         Move(job,JobSignal.Prompt,"projectPlanReview",draft.Goal,provenance:provenance,projectPlanDraft:draft);
+                        decision.PlanSeq=job.Session.Seq;
+                    }
+                    else if (reply.Calls is [{Name:ProjectPlan.AmendTool} amendCall])
+                    {
+                        // D-89 (#178). Plan amendment only when this turn holds a frozen ActivePlan.
+                        if (job.Project==null || job.Project.ProbesOnly || job.ActivePlan==null)
+                            throw new DeskError("STALE");
+                        var draft=ProjectPlan.ParseAmend(amendCall,job.ActivePlan,job.Project.Root);
+                        var digest=ProjectPlan.Digest(draft);
+                        var until=Now+Dialogue.Patience;
+                        var grantId=Wire.Digest(new {kind=ProjectPlan.AmendDecisionKind,job.Id,job.Step,digest,job.Grant.Revision,until});
+                        var provenance=ApprovalVerifier.CreateProvenance(binding,job.Session,job.Grant,
+                            job.Snapshot,grantId,"amend_project_plan",job.Step,amendCall.Id,null,
+                            ProjectPlan.AmendTool,job.Snapshot.RuntimeVersion,Contracts.ToolSchemaDigest(ProjectPlan.AmendTool),null,until);
+                        decision=new(grantId,ProjectPlan.AmendDecisionKind,draft.Goal,null,until,
+                            provenance:provenance,projectPlan:draft,projectPlanDigest:digest,previousPlan:job.ActivePlan);
+                        Move(job,JobSignal.Prompt,"projectPlanAmendReview",draft.Goal,provenance:provenance,projectPlanDraft:draft);
                         decision.PlanSeq=job.Session.Seq;
                     }
                     else if (reply.Calls.Length==1)
@@ -392,6 +416,18 @@ public sealed partial class AgentDesk
                         // D-87. The conversation left plan mode, so propose_plan is gone. Asking for a revised plan would be wrong.
                         job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
                         job.Messages.Add(new("tool",outcome.Text,Correlation:reply.Calls[0].Id));
+                        continue;
+                    }
+                    if (decision.Kind==ProjectPlan.AmendDecisionKind)
+                    {
+                        job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
+                        var toolReply=outcome.Course switch
+                        {
+                            Course.Approved=>$"用户已批准修订计划契约（新契约 #{job.ActivePlan?.PlanSeq}，修订自 #{decision.PreviousPlan?.PlanSeq}），请按更新后的契约继续执行（访问权限未改变）。",
+                            Course.Revise=>"用户要求按以下意见调整计划修订，请重新调用 amend_plan 或继续按原计划执行：\n"+outcome.Text,
+                            _=>"用户拒绝了计划修订，原计划契约（#"+decision.PreviousPlan?.PlanSeq+"）保持不变，请按原计划继续或向用户说明。"
+                        };
+                        job.Messages.Add(new("tool",toolReply,Correlation:reply.Calls[0].Id));
                         continue;
                     }
                     if (decision.ProjectPlan!=null)
@@ -457,11 +493,28 @@ public sealed partial class AgentDesk
             }
             try { await cleanup.ConfigureAwait(false); }
             catch (Exception e) when (e is not OutOfMemoryException) { /* preserve the first stop reason */ }
+            WorkspaceDiffSummary? workspaceDiff=null;
+            if (job.WorkspaceBefore is { } beforeSnap && job.Project!=null && !job.Project.ProbesOnly && job.Executor=="longe")
+            {
+                try
+                {
+                    var afterSnap=await Task.Run(()=>WorkspaceAudit.Capture(job.Project.Root)).ConfigureAwait(false);
+                    workspaceDiff=WorkspaceAudit.Diff(beforeSnap,afterSnap);
+                }
+                catch { }
+            }
             lock (sync)
             {
                 var s=job.Session;
                 try
                 {
+                    if (workspaceDiff!=null && s.Task==job.Id && !s.ReadOnly && binding.Space.AllowsChange &&
+                        s.Events.Any(e=>e.Item.Task==job.Id && e.Item.Kind=="tool"))
+                    {
+                        log.Append(s,new Note("workspaceDiff",
+                            workspaceDiff.GitAvailable ? $"工作区对账：{workspaceDiff.ChangedPaths.Length} 项变化" : "非 Git 目录或无法安全读取 Git 状态，未自动对账工作区其余变动",
+                            job.Id,Generation:binding.Generation,WorkspaceDiff:workspaceDiff));
+                    }
                     // S-9 / #63 D03. Keep the slot occupied until callbacks have drained. One durable
                     // terminal event and the release of the slot are visible together.
                     if (s.Task==job.Id && !s.ReadOnly && s.Phase==JobState.Stopping)
