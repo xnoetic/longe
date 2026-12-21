@@ -273,7 +273,6 @@ public sealed partial class AgentDesk
     private readonly byte[] nodeKey=RandomNumberGenerator.GetBytes(32);
     private readonly Dictionary<string,(string Workspace,string Path)> nodes=new(StringComparer.Ordinal);
     private readonly object nodeGate=new();
-    private readonly HashSet<string> movedRoots=[];
     private (string Workspace,long At,ProjectBrowser.Catalog Files)? walked;
 
     private static bool Browses(string operation,bool trusted)=>(trusted,operation) is
@@ -306,9 +305,11 @@ public sealed partial class AgentDesk
             workspace=s.Workspace;
             if (s.ReadOnly || s.Archived) return (null,workspace,"readOnly");
             if (workspace.Length==0) return (null,workspace,"unbound");
-            if (projectRoots.TryGetValue(workspace,out var known) && known.Tutorial==s.Tutorial) root=known.Root;
-            else if (s.Tutorial || !boundRoots.TryGetValue(workspace,out root!))
-                return (null,workspace,movedRoots.Contains(workspace) ? "moved" : "closed");
+            if (!workspaces.TryGetValue(workspace,out var known) || known.Tutorial!=s.Tutorial)
+                return (null,workspace,"closed");
+            if (known.Tutorial && known.Availability==WorkspaceAvailability.Moved)
+                return (null,workspace,"moved");
+            root=known.Root;
         }
         var folder=new ProjectBrowser(root,workspace);
         if (folder.Present())
@@ -316,16 +317,19 @@ public sealed partial class AgentDesk
             lock (sync)
             {
                 // D-87. Put back in its place, the bound folder opens again. A revocation meanwhile wins.
-                if (!projectRoots.ContainsKey(workspace))
-                {
-                    if (!boundRoots.TryGetValue(workspace,out var bound) || bound!=root) return (null,workspace,"closed");
-                    projectRoots[workspace]=(root,false);
-                }
-                movedRoots.Remove(workspace);
+                if (closed) throw new DeskError("DENIED");
+                if (!MarkWorkspacePresent(workspace,root)) return (null,workspace,"closed");
             }
             return (folder,workspace,null);
         }
-        lock (sync) movedRoots.Add(workspace);
+        lock (sync)
+        {
+            if (closed) throw new DeskError("DENIED");
+            // Only transition an active binding to Moved; never resurrect a revoked workspace.
+            if (!workspaces.TryGetValue(workspace,out var current) || current.Root!=root)
+                return (null,workspace,"closed");
+            MarkWorkspaceMoved(workspace,root);
+        }
         return (null,workspace,"moved");
     }
 

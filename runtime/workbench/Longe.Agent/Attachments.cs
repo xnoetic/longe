@@ -212,15 +212,30 @@ internal static class Attachments
 
 public sealed partial class AgentDesk
 {
-    private sealed class Upload(AttachInput first,string name)
+    private sealed class Upload(AttachInput first,string name,DateTimeOffset updatedAt)
     {
         internal readonly string Session=first.Session,Name=name,Type=first.Type;
         internal readonly byte[] Data=new byte[first.Size];
         internal int Filled;
+        internal DateTimeOffset UpdatedAt=updatedAt;
     }
     private const int MaxUploads=4;
-    // Unfinished uploads stay in memory. A closed page or a restart leaves nothing behind.
+    private static readonly TimeSpan UploadTtl=TimeSpan.FromMinutes(10);
+    // Unfinished uploads stay in memory. A closed page, draft change, or TTL expiry clears them.
     private readonly Dictionary<string,Upload> uploads=new(StringComparer.Ordinal);
+
+    private void PruneExpiredUploads()
+    {
+        var cutoff=Now-UploadTtl;
+        foreach (var (id,entry) in uploads.ToArray())
+            if (entry.UpdatedAt<=cutoff) uploads.Remove(id);
+    }
+
+    private void ClearUploadsForSession(string sessionId)
+    {
+        foreach (var (id,entry) in uploads.ToArray())
+            if (entry.Session==sessionId) uploads.Remove(id);
+    }
 
     private string AttachmentFile(string id)=>Path.Combine(log.DirectoryPath,"attachments",Wire.RequireId(id)+".bin");
 
@@ -243,12 +258,13 @@ public sealed partial class AgentDesk
         // A lost reply to the last piece. The attachment is already in the draft.
         if (s.DraftFiles.Any(f=>f.Id==input.Id)) return DraftState(s);
         if (input.Version!=s.DraftVersion) { uploads.Remove(input.Id); throw new DeskError("DRAFT_CHANGED"); }
+        PruneExpiredUploads();
         if (input.Offset==0)
         {
             Room(s,input.Type,input.Size);
             uploads.Remove(input.Id);
             if (uploads.Count>=MaxUploads) throw new DeskError("BUSY");
-            uploads[input.Id]=new(input,Attachments.Leaf(input.Name));
+            uploads[input.Id]=new(input,Attachments.Leaf(input.Name),Now);
         }
         if (!uploads.TryGetValue(input.Id,out var upload)) throw new DeskError("STALE");
         try
@@ -261,6 +277,7 @@ public sealed partial class AgentDesk
             if (piece.Length is 0 or >Attachments.Chunk || piece.Length>upload.Data.Length-upload.Filled) throw new DeskError("BAD_INPUT");
             piece.CopyTo(upload.Data,upload.Filled);
             upload.Filled+=piece.Length;
+            upload.UpdatedAt=Now;
             if (upload.Filled<upload.Data.Length) return new {received=upload.Filled};
         }
         catch { uploads.Remove(input.Id); throw; }
@@ -277,7 +294,7 @@ public sealed partial class AgentDesk
             log.Append(s,new Note("draft",s.Draft,Attachments:[..s.DraftFiles,
                 new(input.Id,upload.Name,upload.Type,upload.Data.Length,Wire.Hash(upload.Data))]));
         }
-        catch { Discard(input.Id); throw; }
+        catch (Exception ex) { if (!Journal.Landed(ex)) Discard(input.Id); throw; }
         return DraftState(s);
     }
 
@@ -286,9 +303,11 @@ public sealed partial class AgentDesk
         var s=log.Read(input.Session);
         if (s.Archived || s.ReadOnly) throw new DeskError("READ_ONLY");
         if (input.Version!=s.DraftVersion) throw new DeskError("DRAFT_CHANGED");
+        uploads.Remove(input.Id);
         var rest=s.DraftFiles.Where(f=>f.Id!=input.Id).ToArray();
         if (rest.Length==s.DraftFiles.Length) return DraftState(s);
         log.Append(s,new Note("draft",s.Draft,Attachments:rest.Length==0 ? null : rest));
+        ClearUploadsForSession(s.Id);
         // Nothing else can refer to an attachment that was never sent.
         Discard(input.Id);
         return DraftState(s);
@@ -303,11 +322,13 @@ public sealed partial class AgentDesk
 
     // An attachment is never empty, so an empty file says that the user deleted the content. Forks
     // share the file, so one atomic replacement settles it for every conversation that refers to it.
-    private readonly Dictionary<string,bool> erased=new(StringComparer.Ordinal);
+    // Erasure is monotonic (once erased, never un-erased), so only confirmed erased IDs are cached.
+    private readonly HashSet<string> erasedIds=new(StringComparer.Ordinal);
     private bool IsErased(string id)
     {
-        if (!erased.TryGetValue(id,out var gone))
-            erased[id]=gone=new FileInfo(AttachmentFile(id)) is {Exists:true,Length:0};
+        if (erasedIds.Contains(id)) return true;
+        var gone=new FileInfo(AttachmentFile(id)) is {Exists:true,Length:0};
+        if (gone) erasedIds.Add(id);
         return gone;
     }
     private static IEnumerable<AttachmentStamp> Sent(Conversation s)=>
@@ -329,7 +350,7 @@ public sealed partial class AgentDesk
             OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(path)!);
             // Content first. A record that claims a deletion must never outrun it.
             Wire.Write(path,[]);
-            erased[stamp.Id]=true;
+            erasedIds.Add(stamp.Id);
             log.Append(s,new Note("erased","已删除附件「"+stamp.Name+"」的内容",Attachments:[stamp]));
         }
         return new {s.Seq,erased=ErasedIn(s)};

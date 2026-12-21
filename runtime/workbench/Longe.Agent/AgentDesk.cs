@@ -28,10 +28,62 @@ internal interface IConnectionSettings
 
 internal sealed class Access(string workspace,string model,long from)
 {
-    internal AccessGrant Grant=AccessGrant.Empty(workspace,model);
-    internal long From=from;
-    internal long[] Handoff=[];
-    internal ProjectSelection? Selection;
+    internal AccessGrant Grant { get; private set; } = AccessGrant.Empty(workspace,model);
+    internal long From { get; private set; } = from;
+    internal long[] Handoff { get; private set; } = [];
+    internal ProjectSelection? Selection { get; private set; }
+
+    internal void SetSelection(ProjectSelection? selection) => Selection = selection;
+    internal void ClearTarget()
+    {
+        Selection = null;
+        if (Grant.Target != null || Grant.TargetId != null)
+            Grant = Grant with { Target = null, TargetId = null };
+    }
+    internal void ClearTargetId(AccessGrant sourceGrant) => Grant = sourceGrant with { TargetId = null };
+    internal void BindWorkspace(string workspace)
+    {
+        Grant = Grant with { Workspace = workspace, Revision = Wire.Id() };
+        Selection = null;
+    }
+    internal void BumpRevision() => Grant = Grant with { Revision = Wire.Id() };
+    internal void ApplyGrant(AccessGrant grant, long seq, bool clearHandoffIfHadMaterials)
+    {
+        From = seq;
+        if (clearHandoffIfHadMaterials && Grant.Materials.Length > 0) Handoff = [];
+        Grant = grant;
+        Selection = null;
+    }
+    internal void ApplyRoute(AccessGrant grant, long seq, long[] handoff)
+    {
+        From = seq;
+        Handoff = handoff;
+        Grant = grant;
+        Selection = null;
+    }
+    internal void BeginRoute(string workspace, string model, bool external, long seq)
+    {
+        From = seq;
+        Handoff = [];
+        Grant = AccessGrant.Empty(workspace, model) with { External = external };
+        Selection = null;
+    }
+    internal void WithdrawExternal()
+    {
+        Selection = null;
+        if (!Grant.External) return;
+        Grant = AccessGrant.Empty(Grant.Workspace, Grant.Model);
+        Handoff = [];
+        From = long.MaxValue;
+    }
+    internal void ResetForRevoke(string workspace, string model)
+    {
+        Grant = AccessGrant.Empty(workspace, model);
+        From = long.MaxValue;
+        Selection = null;
+        Handoff = [];
+    }
+    internal void CompleteRevoke(long seq) => From = seq;
 }
 
 // W04, W05, W08. All transitions occur under this scope's lock. The lifecycle gate is only
@@ -56,11 +108,16 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly Dictionary<string,Access> access=[];
     // D-66: admission applies to a newly selected group until its first accepted task, not to resumed sessions.
     private readonly HashSet<string> freshGroups=[];
+    private enum DeskState { Open, Draining, Disposed }
     private readonly Dictionary<string,Job> active=[];
     private readonly HashSet<Task> workers=[];
     private readonly object sync=new();
-    private bool closed;
+    private DeskState deskState=DeskState.Open;
+    private Task? disposeTask;
+    private bool closed=>deskState!=DeskState.Open;
     private DateTimeOffset Now=>time.GetUtcNow();
+    private bool IsSessionBusy(string sessionId)=>
+        active.ContainsKey(sessionId) || activeColdReviews.ContainsKey(sessionId) || activeHostVerifies.ContainsKey(sessionId);
 
     // R-13. The descriptor pins the exact workbench package and the reviewed embedded bytes.
     // Only the Host checks the developer signature. An app cannot opt itself in.
@@ -239,8 +296,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (model is GroupModel) freshGroups.Add(s.Id);
         log.Append(s,new Note("route","已使用"+model.Profile.Label,Model:preferred.Id,References:[],
             Effort:preferred.ReasoningEffort ?? ""));
-        access[s.Id]=new Access(s.Workspace,s.Model,s.Seq)
-            {Grant=AccessGrant.Empty(s.Workspace,s.Model) with {External=model.Profile.External}};
+        var view=new Access(s.Workspace,s.Model,s.Seq);
+        view.BeginRoute(s.Workspace,s.Model,model.Profile.External,s.Seq);
+        access[s.Id]=view;
     }
 
     // What the composer shows. Never an address, a key state or a decision.
@@ -354,7 +412,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             action=job?.Pending?.Action?.Subject,
             access=projectTools ? s.Mode : (AccessMode?)null,
             agent=s.Executor,
-            folder=projectRoots.TryGetValue(s.Workspace,out var known) && known.Tutorial==s.Tutorial && !movedRoots.Contains(s.Workspace),
+            folder=HasPresentWorkspace(s.Workspace,s.Tutorial),
             stream=job?.Visible.ToString() ?? "",
             streamCursor=job?.Visible.Length ?? 0,frame=job?.Frame ?? 0,
             attempt=job?.Step,generation=binding.Generation,
@@ -381,7 +439,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 new {id="liupei",label="六辔 Agent",description="独立可选执行者。用白话交代一件事，先交约定卡由你确认，再用只读探针取证，按账交付四段卡。不写文件，不运行命令。"}
             } : null,
             sources=live ? grant.Materials.Select(m=>m.Source) : [],target=live ? grant.Target?.Name : null,
-            editor=editor.State,canWrite=live && editor.State=="enabled" && grant.TargetId!=null,
+            editor=editor.State,canWrite=live && editor.State==EditorState.Enabled && grant.TargetId!=null,
             history=history.Where(e=>e.Item.Kind is not ("draft" or "omitted")),through=history.LastOrDefault()?.Seq ?? input.After,
             available=ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq)
         };
@@ -397,7 +455,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
             Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
-        var hasEditor=binding.Services.Contains("documents@1") && editor.State=="enabled";
+        var hasEditor=binding.Services.Contains("documents@1") && editor.State==EditorState.Enabled;
         return RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
             hasEditor ? editor.Version : "",catalogDigest,Now);
     }
@@ -470,8 +528,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var s=log.Read(input.Session);
         if (s.Archived) throw new DeskError("READ_ONLY");
         if (input.Version!=s.DraftVersion) throw new DeskError("DRAFT_CHANGED");
-        if (input.Text!=s.Draft) log.Append(s,new Note("draft",Wire.Plain(input.Text,32000,true),
-            Attachments:s.DraftFiles.Length==0 ? null : s.DraftFiles));
+        if (input.Text!=s.Draft)
+        {
+            log.Append(s,new Note("draft",Wire.Plain(input.Text,32000,true),
+                Attachments:s.DraftFiles.Length==0 ? null : s.DraftFiles));
+            ClearUploadsForSession(s.Id);
+        }
         return new {s.DraftVersion,s.Seq};
     }
 
@@ -536,7 +598,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             executorOk && optionsOk && (input.Skill==null)==(skill==null) && methodOk && carryPlanOk &&
             // R-35 §4 (D-46). 六辔 Agent may take one of the semantic skills; the per-request kernel still may not.
             (executor=="liupei" || method==null || skill==null);
-        var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
+        var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || IsSessionBusy(s.Id),retire);
         switch (result)
         {
             case Admission.Replay: case Admission.Retired: return Lookup(new(s.Id,input.Request));
@@ -552,7 +614,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         binding.Space.RequireRequest();
         var model=Resolve(s) ?? throw new DeskError("MODEL");
         var editor=ReadEditor();
-        if (input.Write && (editor.State!="enabled" || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
+        if (input.Write && (editor.State!=EditorState.Enabled || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
         var files=s.DraftFiles;
         var graphInputs=method==null && executor!="liupei" ? null : CollectGraphInputs(files,input.Text,!model.Profile.External,executor=="liupei");
@@ -619,6 +681,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             Capability:snapshot.ToStamp(),Executor:executor=="longe" ? null : executor,MethodOptions:methodOptions,
             ProjectPlan:carriedPlan));
         freshGroups.Remove(s.Id);
+        ClearUploadsForSession(s.Id);
         active.Add(s.Id,job);
         var worker=Task.Run(()=>DriveAsync(job));
         workers.Add(worker);
@@ -649,7 +712,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     {
         var s=log.Read(request.Session);
         Fresh(s,request.Expected);
-        if (active.ContainsKey(s.Id)) throw new DeskError("BUSY");
+        if (IsSessionBusy(s.Id)) throw new DeskError("BUSY");
         log.Recover(s);
         documents.Reconcile(log,s);
         return new {s.Seq};
@@ -678,33 +741,53 @@ public sealed partial class AgentDesk : IAsyncDisposable
         catch (IOException e) when (binding.Space.Report(e,"settings")) { throw new DeskError(StorageRules.Code); }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         Task[] tasks;
+        TaskCompletionSource gate;
         lock (sync)
         {
-            if (closed) return;
-            closed=true;
+            if (deskState==DeskState.Disposed) return ValueTask.CompletedTask;
+            if (disposeTask!=null) return new ValueTask(disposeTask);
+            deskState=DeskState.Draining;
             foreach (var job in active.Values) Cancel(job,"DISABLED");
             CancelAllColdReviews();
             CancelAllHostVerifies();
+            uploads.Clear();
             tasks=workers.ToArray();
+            gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            disposeTask=gate.Task;
         }
-        // R-33. Usage queries stop at once. They do not wait for running tasks to wind down.
-        var queries=usage?.DisposeAsync() ?? ValueTask.CompletedTask;
-        try { await Task.WhenAll(tasks).ConfigureAwait(false); }
-        finally
+        return new ValueTask(DrainDisposeAsync(tasks,gate));
+    }
+
+    private async Task DrainDisposeAsync(Task[] tasks,TaskCompletionSource gate)
+    {
+        try
         {
-            await queries.ConfigureAwait(false);
-            if (settings is IAsyncDisposable lifetime) await lifetime.DisposeAsync().ConfigureAwait(false);
-            if (providers!=null) await providers.DisposeAsync().ConfigureAwait(false);
-            lock (sync)
+            // R-33. Usage queries stop at once. They do not wait for running tasks to wind down.
+            var queries=usage?.DisposeAsync() ?? ValueTask.CompletedTask;
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); }
+            finally
             {
-                access.Clear();
-                log.Dispose();
-                foreach (var adapter in adapters.Values.OfType<IDisposable>()) adapter.Dispose();
-                if (settings is IDisposable d) d.Dispose();
+                await queries.ConfigureAwait(false);
+                if (settings is IAsyncDisposable lifetime) await lifetime.DisposeAsync().ConfigureAwait(false);
+                if (providers!=null) await providers.DisposeAsync().ConfigureAwait(false);
+                lock (sync)
+                {
+                    access.Clear();
+                    log.Dispose();
+                    foreach (var adapter in adapters.Values.OfType<IDisposable>()) adapter.Dispose();
+                    if (settings is IDisposable d) d.Dispose();
+                    deskState=DeskState.Disposed;
+                }
             }
+            gate.TrySetResult();
+        }
+        catch (Exception ex)
+        {
+            gate.TrySetException(ex);
+            throw;
         }
     }
 }

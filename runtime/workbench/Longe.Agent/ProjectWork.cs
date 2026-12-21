@@ -15,8 +15,25 @@ public sealed partial class AgentDesk
     // What a call returned, for the owner to look at. Never persisted.
     private readonly Dictionary<(string Session,string Step),string> outputs=[];
     private readonly Queue<(string Session,string Step)> outputOrder=new();
+    private enum HostVerifyPhase { Running, Stopping, Finished }
+    private sealed class HostVerifyRun(string runId)
+    {
+        internal string RunId { get; } = runId;
+        internal CancellationTokenSource Cancel { get; } = new();
+        internal HostVerifyPhase Phase { get; private set; } = HostVerifyPhase.Running;
+
+        internal void RequestStop()
+        {
+            if (Phase!=HostVerifyPhase.Running) return;
+            Phase=HostVerifyPhase.Stopping;
+            try { Cancel.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        internal void MarkFinished() => Phase=HostVerifyPhase.Finished;
+    }
+
     private readonly Dictionary<string,PinnedInstructionsSnapshot> lockedInstructions=new(StringComparer.Ordinal);
-    private readonly Dictionary<string,CancellationTokenSource> activeHostVerifies=new(StringComparer.Ordinal);
+    private readonly Dictionary<string,HostVerifyRun> activeHostVerifies=new(StringComparer.Ordinal);
     private const int MaxOutputs=240;
 
     private void Keep(Job job,string step,string? text)=>KeepText(job.Session.Id,step,text);
@@ -40,8 +57,8 @@ public sealed partial class AgentDesk
         if (!projectTools || s.Tutorial || s.Executor=="liupei") return null;
         var userDir=ReadUserInstructionsDir();
         string? projectRoot=null;
-        if (s.Workspace.Length>0 && projectRoots.TryGetValue(s.Workspace,out var known) && !known.Tutorial && !movedRoots.Contains(s.Workspace))
-            projectRoot=known.Root;
+        if (s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var presentRoot))
+            projectRoot=presentRoot;
 
         var cap=job?.Snapshot.Capacity ?? chosen?.Profile.Capacity ?? 0;
         var reserve=job?.Snapshot.Reserve ?? chosen?.Profile.Reserve ?? 0;
@@ -80,18 +97,19 @@ public sealed partial class AgentDesk
         return view;
     }
 
-    // #151, #175. Snapshot() runs on every poll: the projection only changes when the journal or bound root changes.
-    private readonly Dictionary<string,(long Seq,bool Orphan,string? Root,TurnCheckSummary[] Checks)> turnCheckCache=new(StringComparer.Ordinal);
+    // #151, #175. Snapshot() runs on every poll: the projection only changes when the journal, bound root, or live cold review changes.
+    private readonly Dictionary<string,(long Seq,bool Orphan,string? Root,string? LiveColdReviewId,TurnCheckSummary[] Checks)> turnCheckCache=new(StringComparer.Ordinal);
     private TurnCheckSummary[] TurnChecksFor(Conversation s,bool orphan)
     {
         string? projectRoot=null;
-        if (s.Workspace.Length>0 && projectRoots.TryGetValue(s.Workspace,out var known) &&
-            !known.Tutorial && !movedRoots.Contains(s.Workspace))
-            projectRoot=known.Root;
-        if (turnCheckCache.TryGetValue(s.Id,out var c) && c.Seq==s.Seq && c.Orphan==orphan && c.Root==projectRoot)
+        if (s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var presentRoot))
+            projectRoot=presentRoot;
+        var liveColdReviewId=activeColdReviews.GetValueOrDefault(s.Id)?.ReviewId;
+        if (turnCheckCache.TryGetValue(s.Id,out var c) && c.Seq==s.Seq && c.Orphan==orphan &&
+            c.Root==projectRoot && c.LiveColdReviewId==liveColdReviewId)
             return c.Checks;
-        var checks=TurnCheck.Project(s,orphan,projectRoot);
-        turnCheckCache[s.Id]=(s.Seq,orphan,projectRoot,checks);
+        var checks=TurnCheck.Project(s,orphan,projectRoot,liveColdReviewId);
+        turnCheckCache[s.Id]=(s.Seq,orphan,projectRoot,liveColdReviewId,checks);
         return checks;
     }
 
@@ -161,15 +179,15 @@ public sealed partial class AgentDesk
 
     private void CancelHostVerify(string sessionId)
     {
-        if (activeHostVerifies.Remove(sessionId,out var cts))
-            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        // Keep the slot occupied until RunHostVerifyAsync's finally observes subprocess exit.
+        if (activeHostVerifies.TryGetValue(sessionId,out var run))
+            run.RequestStop();
     }
 
     private void CancelAllHostVerifies()
     {
-        foreach (var cts in activeHostVerifies.Values)
-            try { cts.Cancel(); } catch (ObjectDisposedException) { }
-        activeHostVerifies.Clear();
+        foreach (var run in activeHostVerifies.Values.ToArray())
+            run.RequestStop();
     }
 
     // D-89 (#177). Trusted preview of frozen plan verifyCommands for a completed turn.
@@ -178,13 +196,12 @@ public sealed partial class AgentDesk
         var s=log.Read(Wire.RequireId(input.Session));
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
         if (!projectTools || s.Tutorial) throw new DeskError("DENIED");
-        if (s.Busy || active.ContainsKey(s.Id) || activeHostVerifies.ContainsKey(s.Id))
+        if (s.Busy || IsSessionBusy(s.Id))
             throw new DeskError("BUSY");
         var taskId=Wire.RequireId(input.Task);
         var plan=EffectivePlanForTask(s,taskId);
         if (plan==null || plan.VerifyCommands.Length==0) throw new DeskError("BAD_INPUT");
-        if (s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) ||
-            known.Tutorial || movedRoots.Contains(s.Workspace))
+        if (s.Workspace.Length==0 || !TryGetPresentWorkspace(s.Workspace,false,out var root))
             throw new DeskError("FOLDER");
         return new
         {
@@ -192,7 +209,7 @@ public sealed partial class AgentDesk
             task=taskId,
             planSeq=plan.PlanSeq,
             goal=plan.Goal,
-            folder=known.Root,
+            folder=root,
             commands=plan.VerifyCommands
         };
     }
@@ -204,7 +221,7 @@ public sealed partial class AgentDesk
         var s=log.Read(Wire.RequireId(input.Session));
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
         if (!projectTools || s.Tutorial) throw new DeskError("DENIED");
-        if (s.Busy || active.ContainsKey(s.Id) || activeHostVerifies.ContainsKey(s.Id))
+        if (s.Busy || IsSessionBusy(s.Id))
             throw new DeskError("BUSY");
         binding.Space.RequireRequest();
         var taskId=Wire.RequireId(input.Task);
@@ -228,21 +245,20 @@ public sealed partial class AgentDesk
         }
         else selected=plan.VerifyCommands;
 
-        if (s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) ||
-            known.Tutorial || movedRoots.Contains(s.Workspace))
+        if (s.Workspace.Length==0 || !TryGetPresentWorkspace(s.Workspace,false,out var root))
             throw new DeskError("FOLDER");
         var grant=View(s).Grant;
-        var tools=new ProjectTools(known.Root,s.Workspace,AccessMode.Ask,
+        var tools=new ProjectTools(root,s.Workspace,AccessMode.Ask,
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space);
         try { tools.Check(); }
-        catch (DeskError) { projectRoots.Remove(s.Workspace);movedRoots.Add(s.Workspace);throw; }
+        catch (DeskError) { MarkWorkspaceMoved(s.Workspace,root);throw; }
 
-        var cts=new CancellationTokenSource();
-        activeHostVerifies[s.Id]=cts;
         var runId=Wire.Id();
-        var worker=Task.Run(()=>RunHostVerifyAsync(s,grant,tools,taskId,runId,selected,cts));
+        var run=new HostVerifyRun(runId);
+        activeHostVerifies[s.Id]=run;
+        var worker=Task.Run(()=>RunHostVerifyAsync(s,grant,tools,taskId,run,selected));
         workers.Add(worker);
         _=worker.ContinueWith(t=>{ lock (sync) { workers.Remove(t); } },CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
@@ -252,20 +268,21 @@ public sealed partial class AgentDesk
     private static readonly Regex HostVerifyExitRegex=new(@"^退出码\s+(-?\d+)",RegexOptions.CultureInvariant|RegexOptions.Compiled);
 
     private async Task RunHostVerifyAsync(Conversation s,AccessGrant grant,ProjectTools tools,
-        string taskId,string runId,string[] commands,CancellationTokenSource cts)
+        string taskId,HostVerifyRun run,string[] commands)
     {
+        var token=run.Cancel.Token;
         try
         {
             for (int i=0;i<commands.Length;i++)
             {
-                if (cts.Token.IsCancellationRequested) break;
+                if (token.IsCancellationRequested) break;
                 var cmd=commands[i];
                 var action=new ProjectAction(ProjectTools.Run,"宿主独立复验 "+cmd,
                     Command:"set -o pipefail\n"+cmd,Seconds:120);
                 ToolOutcome? outcome;
                 try
                 {
-                    outcome=await tools.RunAsync(action,start=>{ start();return Task.FromResult(true); },cts.Token)
+                    outcome=await tools.RunAsync(action,start=>{ start();return Task.FromResult(true); },token)
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { break; }
@@ -277,11 +294,13 @@ public sealed partial class AgentDesk
                     ? ec : null;
                 var dot=outcome.Brief.IndexOf(" · ",StringComparison.Ordinal);
                 var duration=dot>=0 ? outcome.Brief[(dot+3)..].Trim() : "";
-                var stepKey=$"hostverify/{runId}/{i}";
+                var stepKey=$"hostverify/{run.RunId}/{i}";
 
                 lock (sync)
                 {
-                    if (closed || cts.Token.IsCancellationRequested) break;
+                    if (closed || token.IsCancellationRequested ||
+                        !activeHostVerifies.TryGetValue(s.Id,out var live) || !ReferenceEquals(live,run))
+                        break;
                     ArtifactRef[]? noteArtifacts=null;
                     var brief=outcome.Brief;
                     if (outcome.Truncated && !string.IsNullOrEmpty(outcome.FullCapture))
@@ -315,9 +334,10 @@ public sealed partial class AgentDesk
         {
             lock (sync)
             {
-                if (activeHostVerifies.TryGetValue(s.Id,out var live) && ReferenceEquals(live,cts))
+                run.MarkFinished();
+                if (activeHostVerifies.TryGetValue(s.Id,out var live) && ReferenceEquals(live,run))
                     activeHostVerifies.Remove(s.Id);
-                cts.Dispose();
+                run.Cancel.Dispose();
             }
         }
     }
@@ -347,7 +367,7 @@ public sealed partial class AgentDesk
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
         var reviewId=Wire.RequireId(input.ReviewId);
         var taskId=Wire.RequireId(input.Task);
-        if (!s.Events.Any(e=>e.Item.Kind is "coldReviewIntent" or "coldReviewResult" &&
+        if (!s.Events.Any(e=>e.Item.Kind=="coldReviewResult" &&
             e.Item.Code==reviewId && e.Item.Task==taskId))
             throw new DeskError("NOT_FOUND");
         if (input.Status is not ("open" or "brought_to_draft" or "dismissed"))
@@ -379,7 +399,7 @@ public sealed partial class AgentDesk
             ApplyLiveAccess(job,input.Mode,label);
         else
             // A request prepared under the old mode while idle is stale.
-            view.Grant=view.Grant with {Revision=Wire.Id()};
+            view.BumpRevision();
         return new {s.Seq};
     }
 
@@ -390,12 +410,11 @@ public sealed partial class AgentDesk
         if (job.Project==null) return;
         job.Project.SetMode(nextMode);
         var s=job.Session;
-        if (job.Pending is { ProjectPlan: not null } planWait && s.Phase==JobState.Waiting &&
+        // Only withdraw a Plan-mode propose_plan contract when leaving Plan mode; never withdraw amend_plan.
+        if (job.Pending is { Kind: ProjectPlan.DecisionKind, ProjectPlan: not null } planWait && s.Phase==JobState.Waiting &&
             planWait.State==GrantState.Pending && !job.Cancel.IsCancellationRequested && nextMode!=AccessMode.Plan)
         {
-            var revoked=HarnessDecisions.StepGrant(planWait.State,GrantAction.Revoke,true);
-            if (revoked.Kind!=GrantOutcomeKind.Next) return;
-            planWait.State=revoked.State!.Value;
+            if (!planWait.TryStepGrant(GrantAction.Revoke)) return;
             job.Pending=null;
             Move(job,JobSignal.Resume,"reviseProjectPlan","访问权限已改为"+label+"，计划契约草案已取消。",
                 code:"ACCESS_CHANGED",provenance:planWait.Provenance);
@@ -409,9 +428,7 @@ public sealed partial class AgentDesk
         var policy=ProjectTools.Evaluate(nextMode,act.Tool);
         if (policy==ToolPolicy.Deny || !job.Project.AllowsAction(nextMode,act))
         {
-            var revoked=HarnessDecisions.StepGrant(wait.State,GrantAction.Revoke,true);
-            if (revoked.Kind!=GrantOutcomeKind.Next) return;
-            wait.State=revoked.State!.Value;
+            if (!wait.TryStepGrant(GrantAction.Revoke)) return;
             job.Pending=null;
             Move(job,JobSignal.Resume,"actionDenied","访问权限已改为"+label+"，未执行："+wait.Text,
                 code:"ACCESS_CHANGED",provenance:wait.Provenance);
@@ -421,11 +438,7 @@ public sealed partial class AgentDesk
         }
         if (ProjectTools.AllowsWithoutAsking(nextMode,act.Tool) && Now<wait.Until)
         {
-            var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
-            if (approved.Kind!=GrantOutcomeKind.Next) return;
-            var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
-            if (consumed.Kind!=GrantOutcomeKind.Next) return;
-            wait.State=consumed.State!.Value;
+            if (!wait.TryApproveAndConsume()) return;
             job.Pending=null;
             Move(job,JobSignal.Resume,"actionApproved","访问权限已改为"+label+"，自动放行："+wait.Text,
                 provenance:wait.Provenance is { } prov ? prov with { Consumed=true } : null);
@@ -441,18 +454,20 @@ public sealed partial class AgentDesk
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0) return null;
         Reopen(s.Workspace);
-        if (!projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial)
+        if (!TryGetPresentWorkspace(s.Workspace,false,out var root))
         {
             if (probesOnly) return null;
             throw new DeskError("FOLDER");
         }
-        var tools=new ProjectTools(known.Root,s.Workspace,modeOverride ?? s.Mode,
+        var tools=new ProjectTools(root,s.Workspace,modeOverride ?? s.Mode,
             [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
-            grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space) { ProbesOnly=probesOnly };
+            grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space)
+        {
+            Profile=probesOnly ? ToolProfile.LiupeiProbes : ToolProfile.Normal
+        };
         try { tools.Check(); }
-        catch (DeskError) { projectRoots.Remove(s.Workspace);movedRoots.Add(s.Workspace);throw; }
-        movedRoots.Remove(s.Workspace);
+        catch (DeskError) { MarkWorkspaceMoved(s.Workspace,root);throw; }
         return tools;
     }
 
@@ -701,11 +716,15 @@ public sealed partial class AgentDesk
         job.Messages.Add(line);
     }
 
+    private enum BoundaryOutcomeKind { Pending, Applied, Refused, RetryForApproval }
+    private readonly record struct BoundaryOutcome(BoundaryOutcomeKind Kind,ToolOutcome? Result=null);
+    private const int MaxBoundaryRetries=8;
+
     private async Task<(ToolOutcome,bool)> ChangeAsync(Job job,ProjectTools project,ToolCall call,string key)
     {
         var token=job.Cancel.Token;
         var asked=false;
-        for (;;)
+        for (int retries=0;retries<MaxBoundaryRetries;retries++)
         {
             AccessMode liveMode;
             ProjectAction action;
@@ -766,13 +785,10 @@ public sealed partial class AgentDesk
                 }
             }
 
-            ToolOutcome? written=null;
-            ToolOutcome? refusedAtBoundary=null;
-            var retryForApproval=false;
+            var boundary=new BoundaryOutcome(BoundaryOutcomeKind.Pending);
             // R-7, D-45. The last check (including live access mode), the durable start and the effect share one boundary.
             async Task<bool> Begin(Action effect)
             {
-                var ran=false;
                 await binding.AtBoundary(()=>
                 {
                     lock (sync)
@@ -782,44 +798,53 @@ public sealed partial class AgentDesk
                         var nowMode=project.Mode;
                         if (ProjectTools.Evaluate(nowMode,action.Tool)==ToolPolicy.Deny)
                         {
-                            refusedAtBoundary=new("失败：访问权限已改为计划模式，未执行这次操作。","计划模式，未执行",Failed:true);
+                            boundary=new(BoundaryOutcomeKind.Refused,new("失败：访问权限已改为计划模式，未执行这次操作。","计划模式，未执行",Failed:true));
                             return;
                         }
                         if (!project.AllowsAction(nowMode,action))
                         {
-                            refusedAtBoundary=new("失败：这个路径在项目目录之外，当前访问模式不允许。","路径超出项目目录，未执行",Failed:true);
+                            boundary=new(BoundaryOutcomeKind.Refused,new("失败：这个路径在项目目录之外，当前访问模式不允许。","路径超出项目目录，未执行",Failed:true));
                             return;
                         }
                         if (!asked && ProjectTools.NeedsApproval(nowMode,action.Tool))
                         {
-                            retryForApproval=true;
+                            boundary=new(BoundaryOutcomeKind.RetryForApproval);
                             return;
                         }
                         if (!binding.Space.AllowsChange)
                         {
-                            refusedAtBoundary=new("失败：本机存储已暂停保护，没有执行这次操作。","存储已暂停保护，未执行",Failed:true);
+                            boundary=new(BoundaryOutcomeKind.Refused,new("失败：本机存储已暂停保护，没有执行这次操作。","存储已暂停保护，未执行",Failed:true));
                             return;
                         }
                         log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
                         effect();
-                        ran=true;
+                        if (boundary.Kind==BoundaryOutcomeKind.Pending)
+                            boundary=new(BoundaryOutcomeKind.Applied);
                     }
                 },token).ConfigureAwait(false);
-                return ran;
+                return boundary.Kind==BoundaryOutcomeKind.Applied;
             }
 
             if (action.Tool==ProjectTools.Run)
             {
                 var runOutcome=await project.RunAsync(action,Begin,token).ConfigureAwait(false);
-                if (refusedAtBoundary!=null) return (refusedAtBoundary,asked);
-                if (retryForApproval) continue;
-                return (runOutcome ?? throw new DeskError("DENIED"),asked);
+                switch (boundary.Kind)
+                {
+                    case BoundaryOutcomeKind.Refused: return (boundary.Result!,asked);
+                    case BoundaryOutcomeKind.RetryForApproval: continue;
+                    case BoundaryOutcomeKind.Applied: return (runOutcome ?? throw new DeskError("DENIED"),asked);
+                    default: throw new DeskError("DENIED");
+                }
             }
-            var applied=await Begin(()=>written=project.Apply(action)).ConfigureAwait(false);
-            if (refusedAtBoundary!=null) return (refusedAtBoundary,asked);
-            if (retryForApproval) continue;
-            if (!applied) throw new DeskError("DENIED");
-            return (written!,asked);
+            await Begin(()=>boundary=new(BoundaryOutcomeKind.Applied,project.Apply(action))).ConfigureAwait(false);
+            switch (boundary.Kind)
+            {
+                case BoundaryOutcomeKind.Refused: return (boundary.Result!,asked);
+                case BoundaryOutcomeKind.RetryForApproval: continue;
+                case BoundaryOutcomeKind.Applied: return (boundary.Result ?? throw new DeskError("DENIED"),asked);
+                default: throw new DeskError("DENIED");
+            }
         }
+        return (new("失败：访问权限连续切换，未能稳定执行本次操作。","权限连续变化，未执行",Failed:true),asked);
     }
 }

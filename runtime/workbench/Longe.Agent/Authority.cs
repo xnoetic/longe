@@ -5,28 +5,44 @@ namespace Longe.Agent;
 
 public sealed partial class AgentDesk
 {
-    private sealed record Editor(string Owner,string Version,string State,string Revision,long Generation=0);
+    private enum EditorState { Unavailable, Absent, Disabled, Enabled }
+    private sealed record Editor(string Owner,string Version,EditorState State,string Revision,long Generation=0)
+    {
+        internal bool TryTransition(string action,out EditorState next)
+        {
+            var result=(State,action) switch
+            {
+                (EditorState.Absent,"install")=>(true,EditorState.Disabled),
+                (EditorState.Disabled,"enable")=>(true,EditorState.Enabled),
+                (EditorState.Enabled,"disable")=>(true,EditorState.Disabled),
+                (EditorState.Disabled or EditorState.Enabled,"remove")=>(true,EditorState.Absent),
+                _=>(false,State)
+            };
+            next=result.Item2;
+            return result.Item1;
+        }
+    }
     private string EditorFile=>Path.Combine(log.DirectoryPath,"editor.json");
     private Editor ReadEditor()
     {
         if (!binding.Services.Contains("documents@1") || string.IsNullOrEmpty(binding.EditorVersion))
-            return new(binding.Identity,"","unavailable","");
+            return new(binding.Identity,"",EditorState.Unavailable,"");
         if (LocalPathProbe.InspectKind(EditorFile)==null)
-            return new(binding.Identity,binding.EditorVersion,"absent","");
+            return new(binding.Identity,binding.EditorVersion,EditorState.Absent,"");
         try
         {
             var descriptor=JsonSerializer.Deserialize<Editor>(Wire.Read(EditorFile,4096),Wire.Json);
             // D-59. The bundled workbench keeps one store across development signatures. A choice made
             // under an earlier signature is not carried: the editor starts absent and can be chosen again.
             if (descriptor!=null && descriptor.Owner!=binding.Identity && binding.Owners?.Contains(descriptor.Owner)==true)
-                return new(binding.Identity,binding.EditorVersion,"absent","");
+                return new(binding.Identity,binding.EditorVersion,EditorState.Absent,"");
             if (descriptor?.Owner==binding.Identity && descriptor.Version==binding.EditorVersion &&
-                descriptor.State is "absent" or "disabled" or "enabled" && Wire.ValidId(descriptor.Revision))
-                return descriptor.State=="enabled" && descriptor.Generation!=binding.Generation ?
-                    descriptor with {State="disabled"} : descriptor;
+                descriptor.State is EditorState.Absent or EditorState.Disabled or EditorState.Enabled && Wire.ValidId(descriptor.Revision))
+                return descriptor.State==EditorState.Enabled && descriptor.Generation!=binding.Generation ?
+                    descriptor with {State=EditorState.Disabled} : descriptor;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
-        return new(binding.Identity,binding.EditorVersion,"unavailable","");
+        return new(binding.Identity,binding.EditorVersion,EditorState.Unavailable,"");
     }
 
     private object ConfigureEditor(EditorInput input)
@@ -34,25 +50,15 @@ public sealed partial class AgentDesk
         var current=ReadEditor();
         if (input.Action=="inspect") return current;
         if (current.Revision!=input.Revision) throw new DeskError("STALE");
-        var state=(current.State,input.Action) switch
-        {
-            ("absent","install")=>"disabled",
-            ("disabled","enable")=>"enabled",
-            ("enabled","disable")=>"disabled",
-            ("disabled" or "enabled","remove")=>"absent",
-            _=>throw new DeskError("DENIED")
-        };
+        if (!current.TryTransition(input.Action,out var state))
+            throw new DeskError("DENIED");
         log.Own();
         var next=current with {Revision=Wire.Id(),State=state,Generation=binding.Generation};
         Wire.Write(EditorFile,JsonSerializer.SerializeToUtf8Bytes(next,Wire.Json));
-        if (state!="enabled")
+        if (state!=EditorState.Enabled)
         {
             foreach (var view in access.Values)
-            {
-                view.Selection=null;
-                if (view.Grant.Target!=null)
-                    view.Grant=view.Grant with {Target=null,TargetId=null};
-            }
+                view.ClearTarget();
             foreach (var job in active.Values.Where(x=>x.Write)) Cancel(job,"EDITOR_REMOVED");
         }
         return next;
@@ -79,27 +85,18 @@ public sealed partial class AgentDesk
                 run.Cancel.Cancel();
             groupsBefore.UnionWith(providers.GroupsUsing(route));
             foreach (var view in access.Values.Where(x=>x.Grant.Model.StartsWith(prefix,StringComparison.Ordinal) ||
-                groupsBefore.Contains(x.Grant.Model))) Withdraw(view);
+                groupsBefore.Contains(x.Grant.Model))) view.WithdrawExternal();
         }
         if (request.Action=="removeGroup" && request.Id is {Length:>0} removedGroup)
         {
             var gid=ModelGroup.Prefix+removedGroup;
             foreach (var job in active.Values.Where(x=>x.Model.Selection==gid)) Cancel(job,"REVOKED");
-            foreach (var view in access.Values.Where(x=>x.Grant.Model==gid)) Withdraw(view);
+            foreach (var view in access.Values.Where(x=>x.Grant.Model==gid)) view.WithdrawExternal();
         }
         // D-35. Choosing a group confirmed the addresses it could reach then. A new one needs a new choice.
         foreach (var group in providers.Widened(before))
-            foreach (var view in access.Values.Where(x=>x.Grant.Model==group)) Withdraw(view);
+            foreach (var view in access.Values.Where(x=>x.Grant.Model==group)) view.WithdrawExternal();
         return result;
-
-        static void Withdraw(Access view)
-        {
-            view.Selection=null;
-            if (!view.Grant.External) return;
-            view.Grant=AccessGrant.Empty(view.Grant.Workspace,view.Grant.Model);
-            view.Handoff=[];
-            view.From=long.MaxValue;
-        }
     }
 
     private object ConfigureConnection(JsonElement input)
@@ -114,18 +111,13 @@ public sealed partial class AgentDesk
         }
         foreach (var job in active.Values.Where(x=>x.Snapshot.External)) Cancel(job,"CREDENTIAL_CHANGED");
         foreach (var view in access.Values.Where(x=>x.Grant.External))
-        {
-            view.Grant=AccessGrant.Empty(view.Grant.Workspace,view.Grant.Model);
-            view.Selection=null;
-            view.Handoff=[];
-            view.From=long.MaxValue;
-        }
+            view.WithdrawExternal();
         return settings.Update(input);
     }
 
-    private static void Idle(Conversation s)
+    private void Idle(Conversation s)
     {
-        if (s.Busy) throw new DeskError("BUSY");
+        if (s.Busy || IsSessionBusy(s.Id)) throw new DeskError("BUSY");
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
     }
 
@@ -155,11 +147,8 @@ public sealed partial class AgentDesk
         var view=View(s);
         log.Append(s,new Note("grant","已载入练习项目",Workspace:grant.Workspace,Model:s.Model,
             Project:"会议室练习",Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision));
-        view.From=s.Seq;
-        view.Grant=grant;
-        view.Selection=null;
-        movedRoots.Remove(s.Workspace);
-        projectRoots[s.Workspace]=(selected.Root,true);
+        view.ApplyGrant(grant,s.Seq,clearHandoffIfHadMaterials:false);
+        RememberTutorialWorkspace(s.Workspace,selected.Root);
     }
 
     private Dictionary<string,(SourceStamp Stamp,string Text)>? CollectGraphInputs(AttachmentStamp[] files,string text,bool offline,bool harness=false)
@@ -195,9 +184,9 @@ public sealed partial class AgentDesk
         Idle(s);
         if (input.Target!=null && !binding.Services.Contains("documents@1")) throw new DeskError("DENIED");
         var view=View(s);
-        view.Selection=null;
-        view.Selection=ProjectSelection.Prepare(input,s.Model,s.Workspace,Now);
-        return view.Selection.Review();
+        view.SetSelection(null);
+        view.SetSelection(ProjectSelection.Prepare(input,s.Model,s.Workspace,Now));
+        return view.Selection!.Review();
     }
 
     private object Grant(GrantInput input)
@@ -206,18 +195,14 @@ public sealed partial class AgentDesk
         Idle(s);
         var view=View(s);
         var selected=view.Selection ?? throw new DeskError("STALE");
-        if (input.Write && ReadEditor().State!="enabled") throw new DeskError("NO_EDITOR");
+        if (input.Write && ReadEditor().State!=EditorState.Enabled) throw new DeskError("NO_EDITOR");
         var grant=selected.Accept(input,s.Model,Now);
         if (input.External && !Adapter(s.Model).Profile.External) throw new DeskError("DENIED");
         log.Append(s,new Note("grant","已选择材料",Workspace:grant.Workspace,Model:s.Model,
             Project:Path.GetFileName(selected.Root),Links:s.Tutorial ? null : ProjectLinks(selected),
             Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision));
-        view.From=s.Seq;
-        if (view.Grant.Materials.Length>0) view.Handoff=[];
-        view.Grant=grant;
-        view.Selection=null;
-        movedRoots.Remove(s.Workspace);
-        if (s.Tutorial) projectRoots[s.Workspace]=(selected.Root,true);
+        view.ApplyGrant(grant,s.Seq,clearHandoffIfHadMaterials:true);
+        if (s.Tutorial) RememberTutorialWorkspace(s.Workspace,selected.Root);
         else Remember(s.Workspace,selected.Root);
         return new {s.Seq,grant.Revision};
     }
@@ -229,14 +214,12 @@ public sealed partial class AgentDesk
         var forgotten=ForgetRoot(s.Workspace);
         CancelColdReview(s.Id);
         CancelHostVerify(s.Id);
+        ClearUploadsForSession(s.Id);
         Forget(s.Id);
-        view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
-        view.From=long.MaxValue;
-        view.Selection=null;
-        view.Handoff=[];
+        view.ResetForRevoke(s.Workspace,s.Model);
         if (active.TryGetValue(s.Id,out var job)) Cancel(job,"REVOKED");
         log.Append(s,new Note("revoke","已撤回材料、外发和本次修改授权。"));
-        view.From=s.Seq;
+        view.CompleteRevoke(s.Seq);
         // Closed for this run, but the saved binding could not be removed. Say so instead of claiming success.
         if (!forgotten) throw new DeskError("STORAGE");
         return new {s.Seq};
@@ -357,10 +340,7 @@ public sealed partial class AgentDesk
             if (input.SetReasoningEffort) providers?.Remember(input.Model,input.ReasoningEffort);
             else providers?.Remember(input.Model);
         }
-        view.From=s.Seq;
-        view.Handoff=references;
-        view.Grant=grant;
-        view.Selection=null;
+        view.ApplyRoute(grant,s.Seq,references);
         if (model is GroupModel && input.Model!=previousModel) freshGroups.Add(s.Id);
         else if (input.Model!=previousModel) freshGroups.Remove(s.Id);
         return new {s.Seq,grant.Revision,snapshot=snapshot.ToStamp()};
@@ -374,7 +354,7 @@ public sealed partial class AgentDesk
             throw new OperationCanceledException();
         if (s.Model!=job.Selection || View(s).Grant.Revision!=job.Grant.Revision)
             throw new DeskError("REVOKED");
-        if (job.Write && (ReadEditor() is not {State:"enabled"} editor || editor.Revision!=job.Editor))
+        if (job.Write && (ReadEditor() is not {State:EditorState.Enabled} editor || editor.Revision!=job.Editor))
             throw new DeskError("NO_EDITOR");
         if (files) job.Grant.Check();
     }
@@ -472,10 +452,12 @@ public sealed partial class AgentDesk
         var existing=log.Read(input.Session);
         // #62. Idempotent replay of the exact same durable decision returns the original receipt
         // with zero re-consumption; an opposite decision conflicts (STALE).
-        if (existing.Grants.TryGetValue(input.Decision,out var prior) && prior.TaskId==input.Task)
+        if (existing.Grants.TryGetValue(input.Decision,out var prior) && prior.TaskId==input.Task && prior.State!=GrantState.Pending)
         {
             if (input.ExpectedKind!=null && input.ExpectedKind!=prior.Kind) throw new DeskError("DENIED");
-            if (input.Revise!=null) throw new DeskError("STALE");
+            // S-41, D-45. Each project action change requires its own decision; stale or already-resolved
+            // action grants are never idempotently replayed.
+            if (prior.Kind=="action" || input.Revise!=null) throw new DeskError("STALE");
             if (prior.Kind==ProjectPlan.DecisionKind && input.Approve && input.Mode!=null &&
                 existing.ActiveProjectPlan is { } activePlan && activePlan.DecisionId==input.Decision &&
                 activePlan.TargetMode!=input.Mode.Value)
@@ -641,20 +623,18 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 if (wait.Kind==ProjectPlan.DecisionKind) CancelColdReview(s.Id);
-                wait.State=GrantState.Revoked;
+                if (!wait.TryStepGrant(GrantAction.Revoke)) throw new DeskError("STALE");
                 var kind=wait.Card!=null ? "covenantReturned" :
                     wait.Kind==ProjectPlan.AmendDecisionKind ? "reviseProjectPlanAmend" :
                     wait.ProjectPlan!=null ? "reviseProjectPlan" : "revisePlan";
-                Move(job,JobSignal.Resume,kind,advice);
+                Move(job,JobSignal.Resume,kind,advice,provenance:provenance);
                 wait.Answer.TrySetResult(new(Course.Revise,advice));
             }
             else if (wait.Kind==ProjectPlan.AmendDecisionKind && wait.ProjectPlan is { } amendDraft && wait.PreviousPlan is { } prevPlan)
             {
                 if (!input.Approve)
                 {
-                    var step=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
-                    if (step.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                    wait.State=step.State!.Value;
+                    wait.RequireReject();
                     Move(job,JobSignal.Resume,"projectPlanAmendDeclined",
                         $"未采纳计划修订，原计划（#{prevPlan.PlanSeq}）保持不变。",provenance:provenance);
                     wait.Answer.TrySetResult(new(Course.Denied));
@@ -662,11 +642,7 @@ public sealed partial class AgentDesk
                 else
                 {
                     Check(job);
-                    var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
-                    if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                    var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
-                    if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                    wait.State=consumed.State!.Value;
+                    wait.RequireApproveAndConsume();
                     var amendedRecord=new ProjectPlanRecord(wait.Id,wait.ProjectPlanDigest!,wait.PlanSeq,
                         amendDraft.Goal,amendDraft.Criteria,amendDraft.OutOfScope,amendDraft.PlannedFiles,
                         amendDraft.VerifyCommands,job.Project!.Mode,prevPlan.ExecutionRequestId,
@@ -684,9 +660,7 @@ public sealed partial class AgentDesk
                 CancelColdReview(s.Id);
                 if (!input.Approve)
                 {
-                    var step=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
-                    if (step.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                    wait.State=step.State!.Value;
+                    wait.RequireReject();
                     Move(job,JobSignal.Decline,"declined","未采纳计划契约。",provenance:provenance);
                     wait.Answer.TrySetResult(new(Course.End));
                 }
@@ -695,11 +669,7 @@ public sealed partial class AgentDesk
                     Check(job);
                     var nextMode=input.Mode!.Value;
                     var (nextCode,nextLabel)=ProjectTools.AccessMeta(nextMode);
-                    var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
-                    if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                    var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
-                    if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                    wait.State=consumed.State!.Value;
+                    wait.RequireApproveAndConsume();
                     var consumedProvenance=provenance with { Consumed=true };
                     Move(job,JobSignal.Resume,"projectPlanAccepted",
                         $"已接受计划契约（#{wait.PlanSeq}），切换至{nextLabel}并开始执行。",
@@ -729,11 +699,7 @@ public sealed partial class AgentDesk
             else if (wait.Card!=null)
             {
                 Check(job);
-                var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
-                if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
-                if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                wait.State=consumed.State!.Value;
+                wait.RequireApproveAndConsume();
                 Move(job,JobSignal.Resume,"covenantAccepted","已接受约定卡。这不批准任何写入。",
                     provenance:provenance with { Consumed=true });
                 wait.Answer.TrySetResult(new(Course.Accepted));
@@ -752,29 +718,21 @@ public sealed partial class AgentDesk
                         log.Append(s,new Note("access","访问权限改为"+label,Code:code));
                         job.Project.SetMode(nextMode);
                     }
-                    var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
-                    if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                    var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
-                    if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                    wait.State=consumed.State!.Value;
+                    wait.RequireApproveAndConsume();
                     Move(job,JobSignal.Resume,"actionApproved","已批准："+wait.Text,
                         provenance:provenance with { Consumed=true });
                     wait.Answer.TrySetResult(new(Course.Approved));
                 }
                 else
                 {
-                    var rejected=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
-                    if (rejected.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                    wait.State=rejected.State!.Value;
+                    wait.RequireReject();
                     Move(job,JobSignal.Resume,"actionDenied","已拒绝："+wait.Text,provenance:provenance);
                     wait.Answer.TrySetResult(new(Course.Denied));
                 }
             }
             else if (!input.Approve)
             {
-                var step=HarnessDecisions.StepGrant(wait.State,GrantAction.Reject,true);
-                if (step.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                wait.State=step.State!.Value;
+                wait.RequireReject();
                 var rejected=wait.Proposal==null ? null :
                     DocumentService.Change(wait.Proposal.Fact,OperationCommand.Reject);
                 Move(job,JobSignal.Decline,"declined",wait.Proposal==null ? "未采纳计划。" : "已拒绝修改，文件未变。",
@@ -783,15 +741,12 @@ public sealed partial class AgentDesk
             }
             else if (wait.Proposal!=null)
             {
-                var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
-                if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
-                if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                wait.State=consumed.State!.Value;
+                if (!wait.TryComputeApproveAndConsume(out var consumedState)) throw new DeskError("STALE");
                 var consumedProvenance=provenance with { Consumed=true };
                 var done=documents.Commit(binding,log,s,job.Grant,wait.Proposal);
-                View(s).Grant=job.Grant with {TargetId=null};
+                View(s).ClearTargetId(job.Grant);
                 Move(job,JobSignal.Resume,"confirmed","已记录文档决定。",provenance:consumedProvenance);
+                wait.CommitGrantState(consumedState);
                 Move(job,JobSignal.Finish,"published","已写入 "+done.Target+"。可按操作号核对回执。");
                 wait.Answer.TrySetResult(new(Course.End));
             }
@@ -799,11 +754,7 @@ public sealed partial class AgentDesk
             {
                 Check(job);
                 job.Grant.Target!.Check();
-                var approved=HarnessDecisions.StepGrant(wait.State,GrantAction.Approve,true);
-                if (approved.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                var consumed=HarnessDecisions.StepGrant(approved.State!.Value,GrantAction.Consume,true);
-                if (consumed.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                wait.State=consumed.State!.Value;
+                wait.RequireApproveAndConsume();
                 var consumedProvenance=provenance with { Consumed=true };
                 Move(job,JobSignal.Resume,"approvedPlan","已接受计划，尚未批准写入。",provenance:consumedProvenance);
                 wait.Answer.TrySetResult(new(Course.Draft));
@@ -813,7 +764,7 @@ public sealed partial class AgentDesk
         }
         catch (Exception ex)
         {
-            if (ex is DeskError { Code: "EXPIRED" }) wait.State=GrantState.Expired;
+            if (ex is DeskError { Code: "EXPIRED" }) wait.ExpireGrant();
             wait.Answer.TrySetException(new DeskError(s.Document?.State==OperationState.Unknown ?
                 "RESULT_UNKNOWN" : ex is DeskError de ? de.Code : "DECISION_FAILED"));
             throw;
@@ -838,10 +789,10 @@ public sealed partial class AgentDesk
                 DocumentService.Change(pending,OperationCommand.Revoke) : null;
             Move(job,JobSignal.Stop,"stopping","正在停止。",reason,expired);
         }
-        catch (Exception e) when (e is not OutOfMemoryException) { s.Broken=true; }
+        catch (Exception e) when (e is not OutOfMemoryException) { s.MarkBroken(); }
         finally
         {
-            if (job.Pending!=null) job.Pending.State=GrantState.Revoked;
+            job.Pending?.RevokeGrant();
             job.Pending?.Answer.TrySetCanceled();
             job.Pending=null;
             job.Cleanup=job.Cancel.CancelAsync();
