@@ -218,6 +218,7 @@ public sealed partial class AgentDesk
         view.Selection=null;
         movedRoots.Remove(s.Workspace);
         projectRoots[s.Workspace]=(selected.Root,s.Tutorial);
+        if (!s.Tutorial) PersistProjectRoots();
         return new {s.Seq,grant.Revision};
     }
 
@@ -227,6 +228,7 @@ public sealed partial class AgentDesk
         var view=View(s);
         projectRoots.Remove(s.Workspace);
         movedRoots.Remove(s.Workspace);
+        PersistProjectRoots();
         CancelColdReview(s.Id);
         Forget(s.Id);
         view.Grant=AccessGrant.Empty(s.Workspace,s.Model);
@@ -559,9 +561,16 @@ public sealed partial class AgentDesk
                 ValidateModel(execModel,execSnapshot,job.Grant,write:false,s.Id);
             }
             execFingerprint=Wire.Digest(new {s.Id,execReqId,decision=wait.Id,digest=wait.ProjectPlanDigest,nextMode,s.Model});
+            var execUserDir=!s.Tutorial && execModel.Profile.Dialogue ? ReadUserInstructionsDir() : null;
+            var execEffectiveMaxInput=execSnapshot.Capacity>0
+                ? Math.Min(execSnapshot.MaxInput,Math.Max(0,execSnapshot.Capacity-execSnapshot.Reserve))
+                : execSnapshot.MaxInput;
+            var execPinned=!s.Tutorial && execModel.Profile.Dialogue
+                ? PinnedInstructions.Discover(execProject.Root,execUserDir,execEffectiveMaxInput)
+                : null;
             execJob=new Job(s,Wire.Id(),job.Grant,execModel,execSnapshot,execText,write:false,editor.Revision,
-                project:execProject,executor:"longe",activePlan:acceptedPlanRecord);
-            execSummary=Prepare(execJob,view);
+                project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord);
+            execSummary=Prepare(execJob,view,ignoreBusy:true);
             execModel.Preflight(execJob.NextTurn());
         }
 
@@ -619,6 +628,8 @@ public sealed partial class AgentDesk
                         Generation:binding.Generation,Capability:execJob.Snapshot.ToStamp(),
                         ProjectPlan:acceptedPlanRecord));
                     freshGroups.Remove(s.Id);
+                    if (execJob.PinnedInstructions!=null) lockedInstructions[s.Id]=execJob.PinnedInstructions;
+                    else lockedInstructions.Remove(s.Id);
                     active[s.Id]=execJob;
                     wait.Answer.TrySetResult(new(Course.End));
                     var worker=Task.Run(()=>DriveAsync(execJob));

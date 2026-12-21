@@ -25,10 +25,21 @@ internal static class Sse
             int n=await body.ReadAsync(bytes,token).ConfigureAwait(false);
             if (n==0)
             {
+                if (line.Length>0)
+                {
+                    var tail=Wire.Utf8.GetString(line.GetBuffer(),0,(int)line.Length).TrimEnd('\r');
+                    line.SetLength(0);
+                    if (tail.StartsWith("event:",StringComparison.Ordinal)) kind=tail[6..].Trim();
+                    else if (tail.StartsWith("data:",StringComparison.Ordinal))
+                    {
+                        if (data.Length>0) data.Append('\n');
+                        data.Append(tail[5..].TrimStart());
+                    }
+                }
                 if (data.Length>0) yield return (kind,data.ToString());
                 yield break;
             }
-            if ((total+=n)>5*1024*1024) throw new ModelError("LIMIT");
+            if ((total+=n)>16*1024*1024) throw new ModelError("LIMIT");
             for (int i=0;i<n;i++)
             {
                 if (bytes[i]!=(byte)'\n')
@@ -90,7 +101,7 @@ internal static class ChatCompletionsWire
                     ["id"]=c.Id,["type"]="function",
                     ["function"]=new JsonObject {["name"]=c.Name,["arguments"]=c.Arguments}
                 }).ToArray());
-                if (replayReasoning && line.PrivateReasoning!=null) message["reasoning_content"]=line.PrivateReasoning;
+                if (replayReasoning) message["reasoning_content"]=line.PrivateReasoning ?? "";
             }
             if (line.Correlation!=null) message["tool_call_id"]=line.Correlation;
             messages.Add(message);
@@ -107,7 +118,7 @@ internal static class ChatCompletionsWire
             body["tool_choice"]="auto";
         }
         ApplyThinking(body,call);
-        return Wire.Utf8.GetBytes(body.ToJsonString());
+        return Wire.Utf8.GetBytes(body.ToJsonString(Wire.Json));
     }
 
     // pi-ai clampThinkingLevel: xhigh and max become high on the chat wire; off sends nothing to think.
@@ -179,9 +190,9 @@ internal static class ChatCompletionsWire
             await foreach (var (_,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
             {
                 if (data=="[DONE]") { done=true; break; }
-                if (++frames>32768) throw new ModelError("BAD_STREAM");
+                if (++frames>131_072) throw new ModelError("BAD_STREAM");
                 var root=Sse.Parse(data);
-                if (root.TryGetProperty("error",out _)) throw new ModelError("SERVER",true);
+                if (root.TryGetProperty("error",out var errEl) && errEl.ValueKind!=JsonValueKind.Null) throw new ModelError("SERVER",true);
                 if (root.TryGetProperty("choices",out var choices) && choices.ValueKind==JsonValueKind.Array)
                 {
                     foreach (var choice in choices.EnumerateArray())
@@ -208,17 +219,26 @@ internal static class ChatCompletionsWire
                             if (delta.TryGetProperty("tool_calls",out var fragments) && fragments.ValueKind==JsonValueKind.Array)
                                 foreach (var fragment in fragments.EnumerateArray())
                                 {
-                                    var at=fragment.TryGetProperty("index",out var i) ? i.GetInt32() : calls.Count;
+                                    int at;
+                                    if (fragment.TryGetProperty("index",out var i) && i.ValueKind==JsonValueKind.Number)
+                                        at=i.GetInt32();
+                                    else
+                                    {
+                                        var hasId=fragment.TryGetProperty("id",out var idCheck) && idCheck.ValueKind==JsonValueKind.String && idCheck.GetString() is {Length:>0};
+                                        var hasName=fragment.TryGetProperty("function",out var fnCheck) && fnCheck.ValueKind==JsonValueKind.Object &&
+                                            fnCheck.TryGetProperty("name",out var nCheck) && nCheck.ValueKind==JsonValueKind.String && nCheck.GetString() is {Length:>0};
+                                        at=!hasId && !hasName && calls.Count>0 ? calls.Keys.Last() : calls.Count;
+                                    }
                                     if (at is <0 or >=32) throw new ModelError("BAD_STREAM");
                                     if (!calls.TryGetValue(at,out var part)) calls[at]=part=new Part();
-                                    if (fragment.TryGetProperty("id",out var id) && id.GetString() is {Length:>0} callId)
+                                    if (fragment.TryGetProperty("id",out var id) && id.ValueKind==JsonValueKind.String && id.GetString() is {Length:>0} callId)
                                     {
                                         if (part.Id!=null && part.Id!=callId) throw new ModelError("DUPLICATE_CALL");
                                         part.Id=callId;
                                     }
-                                    if (fragment.TryGetProperty("function",out var fn))
+                                    if (fragment.TryGetProperty("function",out var fn) && fn.ValueKind==JsonValueKind.Object)
                                     {
-                                        if (fn.TryGetProperty("name",out var n) && n.GetString() is {Length:>0} tool)
+                                        if (fn.TryGetProperty("name",out var n) && n.ValueKind==JsonValueKind.String && n.GetString() is {Length:>0} tool)
                                         {
                                             if (part.Name!=null && part.Name!=tool) throw new ModelError("DUPLICATE_CALL");
                                             part.Name=tool;
@@ -229,8 +249,9 @@ internal static class ChatCompletionsWire
                                     if (part.Arguments.Length>256*1024) throw new ModelError("LIMIT");
                                 }
                         }
-                        if (choice.TryGetProperty("finish_reason",out var reason) && reason.ValueKind==JsonValueKind.String)
-                            finish=reason.GetString();
+                        if (choice.TryGetProperty("finish_reason",out var reason) && reason.ValueKind==JsonValueKind.String &&
+                            reason.GetString() is {Length:>0} finishText)
+                            finish=finishText;
                         if (choice.TryGetProperty("usage",out var choiceMeter) && choiceMeter.ValueKind==JsonValueKind.Object)
                             usage=ReadUsage(choiceMeter);
                     }
@@ -244,7 +265,7 @@ internal static class ChatCompletionsWire
         usage??=new Usage(0,0,BillingSource:"unreported");
         if (refused || finish=="content_filter") throw new ModelError("REFUSAL",true,usage:usage);
         if (finish=="length") throw new ModelError("TRUNCATED",true,usage:usage);
-        var list=calls.Values.Select(p=>new ToolCall(p.Id ?? "",p.Name ?? "",p.Arguments.ToString())).ToArray();
+        var list=calls.Values.Select(p=>new ToolCall(p.Id ?? "",p.Name ?? "",p.Arguments.Length==0 ? "{}" : p.Arguments.ToString())).ToArray();
         if (list.Any(c=>c.Id.Length==0 || c.Name.Length==0)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true,usage:usage);
         if (list.Length==0 && string.IsNullOrWhiteSpace(text.ToString())) throw new ModelError("EMPTY_RESPONSE",true,usage:usage);
         return new(text.ToString(),list,usage,PrivateReasoning:list.Length==0 || reasoning.Length==0 ? null : reasoning.ToString());
@@ -252,8 +273,10 @@ internal static class ChatCompletionsWire
 
     private static Usage ReadUsage(JsonElement meter)
     {
-        int Count(JsonElement node,string name)=>node.ValueKind==JsonValueKind.Object && node.TryGetProperty(name,out var v) &&
-            v.ValueKind==JsonValueKind.Number ? Math.Max(0,v.GetInt32()) : 0;
+        static int Count(JsonElement node,string name)=>node.ValueKind==JsonValueKind.Object && node.TryGetProperty(name,out var v) &&
+            v.ValueKind==JsonValueKind.Number
+                ? (v.TryGetInt32(out var iv) ? Math.Max(0,iv) : (int)Math.Clamp(Math.Round(v.GetDouble()),0,int.MaxValue))
+                : 0;
         var input=Count(meter,"prompt_tokens");
         var output=Count(meter,"completion_tokens");
         var cached=meter.TryGetProperty("prompt_tokens_details",out var pd) ? Count(pd,"cached_tokens") :

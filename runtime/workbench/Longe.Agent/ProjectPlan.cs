@@ -60,36 +60,90 @@ internal static partial class ProjectPlan
         return clean;
     }
 
-    private static string[] CleanList(string[]? items,int min,int maxCount,int maxLen,bool relativePaths=false)
+    private static bool TryCleanList(string[]? items,string field,int min,int maxCount,int maxLen,
+        out string[] result,out string? error,bool relativePaths=false,string? projectRoot=null)
     {
-        if (items==null || items.Length<min || items.Length>maxCount) throw Invalid();
+        result=[];
+        error=null;
+        if (items==null || items.Length<min || items.Length>maxCount)
+        {
+            error=$"propose_plan 的 {field} 须包含 {min} 到 {maxCount} 项。";
+            return false;
+        }
+        var realRoot=relativePaths && !string.IsNullOrEmpty(projectRoot) ? ProjectTools.Real(projectRoot) : null;
         var list=new List<string>(items.Length);
         foreach (var item in items)
         {
-            if (!ValidText(item,maxLen)) throw Invalid();
+            if (!ValidText(item,maxLen))
+            {
+                error=$"propose_plan 的 {field} 包含空项或超过 {maxLen} 字的项。";
+                return false;
+            }
             var value=relativePaths ? NormalizeRelPath(item) : item.Trim();
-            if (value.Length==0) throw Invalid();
+            if (relativePaths && value.StartsWith('/') && realRoot!=null)
+            {
+                try
+                {
+                    var real=ProjectTools.Real(value);
+                    var prefix=realRoot.EndsWith('/') ? realRoot : realRoot+"/";
+                    if (real.StartsWith(prefix,StringComparison.Ordinal))
+                        value=NormalizeRelPath(Path.GetRelativePath(realRoot,real));
+                }
+                catch { }
+            }
+            if (value.Length==0)
+            {
+                error=$"propose_plan 的 {field} 包含无效空路径。";
+                return false;
+            }
             if (relativePaths)
             {
-                if (value.StartsWith('/') || value.Contains('\0') || value.Any(char.IsControl)) throw Invalid();
+                if (value.StartsWith('/') || value.Contains('\0') || value.Any(char.IsControl))
+                {
+                    error=$"propose_plan 的 {field} 只能填写项目内的相对路径，不能使用项目外绝对路径：{item}";
+                    return false;
+                }
                 var parts=value.Split('/');
-                if (parts.Any(p=>p is "" or "." or "..")) throw Invalid();
+                if (parts.Any(p=>p is "" or "." or ".."))
+                {
+                    error=$"propose_plan 的 {field} 路径不能包含 . 或 ..：{item}";
+                    return false;
+                }
             }
             list.Add(value);
         }
-        return [..list];
+        result=[..list];
+        return true;
     }
 
-    internal static ProjectPlanDraft Parse(ToolCall call)
+    internal static ProjectPlanDraft Parse(ToolCall call,string? projectRoot=null)=>
+        TryParse(call,out var draft,out _,projectRoot) ? draft! : throw Invalid();
+
+    internal static bool TryParse(ToolCall call,out ProjectPlanDraft? draft,out string? error,string? projectRoot=null)
     {
-        var args=Contracts.Parse<PlanArgs>(call);
-        if (!ValidText(args.Goal,1000)) throw Invalid();
-        return new ProjectPlanDraft(
+        draft=null;
+        error=null;
+        if (!Contracts.TryParse<PlanArgs>(call,out var args,out var parseErr))
+        {
+            error="propose_plan 参数格式无效："+parseErr;
+            return false;
+        }
+        if (!ValidText(args!.Goal,1000))
+        {
+            error="propose_plan 必须提供非空 goal（≤ 1000 字）。";
+            return false;
+        }
+        if (!TryCleanList(args.Criteria,"criteria",1,20,400,out var criteria,out error)) return false;
+        if (!TryCleanList(args.OutOfScope,"outOfScope",0,20,400,out var outOfScope,out error)) return false;
+        if (!TryCleanList(args.PlannedFiles,"plannedFiles",0,100,400,out var plannedFiles,out error,relativePaths:true,projectRoot:projectRoot)) return false;
+        if (!TryCleanList(args.VerifyCommands,"verifyCommands",0,20,400,out var verifyCommands,out error)) return false;
+        draft=new ProjectPlanDraft(
             args.Goal.Trim(),
-            CleanList(args.Criteria,1,20,400),
-            CleanList(args.OutOfScope,0,20,400),
-            CleanList(args.PlannedFiles,0,100,400,relativePaths:true).Distinct(StringComparer.Ordinal).ToArray(),
-            CleanList(args.VerifyCommands,0,20,400).Distinct(StringComparer.Ordinal).ToArray());
+            criteria,
+            outOfScope,
+            plannedFiles.Distinct(StringComparer.Ordinal).ToArray(),
+            verifyCommands.Distinct(StringComparer.Ordinal).ToArray());
+        return true;
     }
 
     internal static string Digest(ProjectPlanDraft draft)=>Wire.Digest(draft);

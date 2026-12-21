@@ -7,7 +7,7 @@ namespace Longe.Agent;
 internal enum Stage { Answer, Plan, Propose }
 internal sealed record ModelProfile(string Id,string Label,string Destination,bool External,int Capacity,
     int Reserve,bool SupportsTools=true,int MaxInput=96*1024,bool Dialogue=false,bool Images=false,
-    ModelCapabilities? Capabilities=null);
+    ModelCapabilities? Capabilities=null,string? ProtocolId=null,string? ProviderId=null,string? AdapterBuild=null);
 internal sealed record ToolCall(string Id,string Name,string Arguments);
 internal sealed record Line(string Role,string Content,ToolCall[]? Calls=null,string? Correlation=null,
     [property:System.Text.Json.Serialization.JsonIgnore] string? PrivateReasoning=null,LineFile[]? Files=null);
@@ -88,6 +88,9 @@ internal static class Contracts
         var activeDialogue=executor!="liupei" && dialogue;
         var policy=executor=="liupei" ? (hasGraph ? LiupeiPolicy : LiupeiChat) :
             activeProject==null ? Policy : Policy.Replace("不能声称文件已写入。","没有相应的工具结果，不能声称已写入或已运行。");
+        if (activeDialogue)
+            policy=policy.Replace("缺关键证据或生效依据冲突时以「需要确认」开头向用户提问。",
+                "先自行查证现状；遇到真正影响外观、行为或取舍的意图歧义时，不要输出残缺猜想，直接调用 ask_user 发起选择题访谈（给出 2–4 个具体候选、每项附反例并标出推荐项）。");
         return policy+"\n"+mode+(grant.Materials.Length==0 ? "" :
             "\n请使用 read_material 获取相应编号的资料。资料索引 "+Wire.Text(refs))+
             (executor=="liupei" && graphRefs.Length>0 ? "\n编排表索引 "+Wire.Text(graphRefs) : "")+
@@ -160,18 +163,32 @@ internal static class Contracts
 
     internal sealed record ReadArgs(string MaterialId);
     internal sealed record ProposalArgs(string TargetId,string Text);
-    internal static T Parse<T>(ToolCall call) where T:class
+    internal static T Parse<T>(ToolCall call) where T:class=>
+        TryParse<T>(call,out var value,out _) ? value! : throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
+
+    internal static bool TryParse<T>(ToolCall call,out T? value,out string? error) where T:class
     {
+        value=null;
+        error=null;
         try
         {
             using var doc=JsonDocument.Parse(call.Arguments,new JsonDocumentOptions { MaxDepth=8,AllowDuplicateProperties=false });
-            return doc.RootElement.Input<T>();
+            value=doc.RootElement.Deserialize<T>(Wire.Json);
+            if (value==null)
+            {
+                error="参数不能为空对象。";
+                return false;
+            }
+            return true;
         }
         catch (Exception e) when (e is JsonException or DeskError or ArgumentException)
-        { throw new ModelError("INVALID_TOOL_ARGUMENTS",true); }
+        {
+            error=e is JsonException je ? je.Message : "JSON 字段名或类型不符合工具定义。";
+            return false;
+        }
     }
 
-    internal static void Verify(Completion reply,Turn turn)
+    internal static void VerifyEnvelope(Completion reply,Turn turn)
     {
         if (reply.Text.Length>128*1024 || reply.Calls.Length>32) throw new ModelError("LIMIT",true);
         if (reply.Calls.Length==0 && string.IsNullOrWhiteSpace(reply.Text))
@@ -183,8 +200,89 @@ internal static class Contracts
         if (reply.Calls.Select(c=>c.Id).Distinct(StringComparer.Ordinal).Count()!=reply.Calls.Length)
             throw new ModelError("DUPLICATE_CALL",true);
         foreach (var call in reply.Calls)
+            if (call.Id is not {Length:>0 and <=128} || call.Id.Any(char.IsControl))
+                throw new ModelError("DENIED",true);
+    }
+
+    // D-87. Validate tool calls and produce precise Chinese self-correction messages instead of
+    // aborting the turn or blinding retrying the same prompt. Returns null when every call is valid.
+    internal static Dictionary<string,string>? ValidateCalls(Completion reply,Turn turn,string? projectRoot=null)
+    {
+        if (reply.Calls.Length==0) return null;
+        if (turn.Tools.Length==0) throw new ModelError("DENIED",true);
+        var errors=new Dictionary<string,string>(StringComparer.Ordinal);
+        var askCalls=reply.Calls.Where(c=>c.Name==Dialogue.Ask).ToArray();
+        var planCalls=reply.Calls.Where(c=>c.Name==ProjectPlan.Tool).ToArray();
+        if (askCalls.Length>1 || (askCalls.Length==1 && reply.Calls.Any(c=>c.Name is not (Dialogue.Ask or Dialogue.Todo))))
         {
-            if (call.Id is not {Length:>0 and <=128} || call.Id.Any(char.IsControl) || !turn.Tools.Contains(call.Name))
+            const string mixErr="错误：ask_user 单轮至多调用一次，且只能单独调用或仅与 update_todos 同轮调用；请先完成读取，或在下一步单独调用 ask_user 提问。";
+            foreach (var c in reply.Calls) errors[c.Id]=mixErr;
+            return errors;
+        }
+        if (planCalls.Length>0 && reply.Calls.Length!=1)
+        {
+            const string mixErr="错误：propose_plan 必须独占当前步调用，不能与其他工具同时调用。";
+            foreach (var c in reply.Calls) errors[c.Id]=mixErr;
+            return errors;
+        }
+        foreach (var call in reply.Calls)
+        {
+            if (!turn.Tools.Contains(call.Name))
+            {
+                errors[call.Id]=$"错误：工具 {call.Name} 当前不可用。当前可用工具：{string.Join("、",turn.Tools)}。";
+                continue;
+            }
+            if (call.Arguments is not {Length:>0 and <=256*1024})
+            {
+                errors[call.Id]=$"错误：工具 {call.Name} 参数为空或超过 256 KiB 上限。";
+                continue;
+            }
+            if (call.Name==Read)
+            {
+                if (!TryParse<ReadArgs>(call,out var args,out var err))
+                    errors[call.Id]=$"错误：read_material 参数无效：{err}";
+                else if (!Wire.ValidId(args!.MaterialId) || !turn.Sources.Any(s=>s.Id==args.MaterialId))
+                    errors[call.Id]="错误：read_material 的 materialId 不在本次已授权资料索引中。";
+            }
+            else if (call.Name==Graph)
+            {
+                if (!TryParse<ReadArgs>(call,out var args,out var err))
+                    errors[call.Id]=$"错误：analyze_dependencies 参数无效：{err}";
+                else if (turn.Method==null || turn.Executor!="longe" || !Wire.ValidId(args!.MaterialId) ||
+                    !turn.Sources.Any(s=>s.Id==args.MaterialId && !s.Instruction))
+                    errors[call.Id]="错误：analyze_dependencies 的 materialId 无效或不是非说明材料。";
+            }
+            else if (call.Name==Dialogue.Todo)
+            {
+                if (!Dialogue.TryTodos(call,out _,out var err)) errors[call.Id]="错误："+err;
+            }
+            else if (call.Name==Dialogue.Ask)
+            {
+                if (!Dialogue.TryQuestions(call,out _,out var err)) errors[call.Id]="错误："+err;
+            }
+            else if (call.Name==ProjectPlan.Tool)
+            {
+                if (turn.Executor!="longe") errors[call.Id]="错误：当前执行者不允许调用 propose_plan。";
+                else if (!ProjectPlan.TryParse(call,out _,out var err,projectRoot)) errors[call.Id]="错误："+err;
+            }
+            else if (ProjectTools.Known(call.Name))
+            {
+                if (!ProjectTools.TryVerify(call,out var err)) errors[call.Id]="错误："+err;
+            }
+            else
+            {
+                errors[call.Id]=$"错误：不支持的工具 {call.Name}。";
+            }
+        }
+        return errors.Count==0 ? null : errors;
+    }
+
+    internal static void Verify(Completion reply,Turn turn)
+    {
+        VerifyEnvelope(reply,turn);
+        foreach (var call in reply.Calls)
+        {
+            if (!turn.Tools.Contains(call.Name))
                 throw new ModelError("DENIED",true);
             if (call.Arguments is not {Length:>0 and <=256*1024}) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
             if (call.Name==Read)
@@ -222,8 +320,10 @@ internal static class Contracts
             else if (call.Name==Dialogue.Todo) Dialogue.Todos(call);
             else if (call.Name==Dialogue.Ask)
             {
-                // The task stops here until the user answers, so nothing may run beside it.
-                if (reply.Calls.Length!=1) throw new ModelError("DENIED",true);
+                // D-87. Ask may run alone or after update_todos in the same step; never with other tools or twice.
+                if (reply.Calls.Count(c=>c.Name==Dialogue.Ask)!=1 ||
+                    reply.Calls.Any(c=>c.Name is not (Dialogue.Ask or Dialogue.Todo)))
+                    throw new ModelError("DENIED",true);
                 Dialogue.Questions(call);
             }
             else if (call.Name==ProjectPlan.Tool)

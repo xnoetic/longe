@@ -108,10 +108,36 @@ function renderEvent(entry,replay=false){
     openBtn.hidden=state?.pending!=='projectPlan'||state?.pendingProjectPlan?.planSeq!==entry.seq
     wrap.append(openBtn)
     block.append(wrap)
+  } else if(e.kind==='answered'){
+    block.classList.add('interviewReceipt')
+    const head=node('div',null,'receiptHead')
+    head.append(node('span',null,'askDot'),node('span',e.text.startsWith('未回答：')?'已跳过访谈':'访谈已确认','receiptTitle'))
+    block.append(head)
+    if(e.text.startsWith('未回答：')){
+      block.append(node('p',e.text,'receiptSkip'))
+    } else {
+      const lines=e.text.split('\n'),list=node('dl',null,'receiptList')
+      for(let i=0;i<lines.length;i++){
+        const qLine=lines[i],aLine=lines[i+1]
+        if(aLine&&aLine.startsWith('→ ')){
+          const row=node('div',null,'receiptRow')
+          row.append(node('dt',qLine),node('dd',aLine.slice(2)))
+          list.append(row)
+          i++
+        } else if(qLine.trim()){
+          const row=node('div',null,'receiptRow')
+          row.append(node('dt','补充'),node('dd',qLine))
+          list.append(row)
+        }
+      }
+      if(list.childElementCount)block.append(list)
+      else block.append(node('pre',e.text))
+    }
   } else if(e.kind==='failed')block.append(node('pre',msg(e.code)))
   else if(e.kind==='attemptFailed'){
     if(!e.text&&e.code==='CANCELLED')return
-    block.append(node('pre',e.text||msg(e.code)))
+    if(e.text)block.append(node('pre',e.text))
+    else block.append(node('pre',msg(e.code)))
   }
   else if(type==='answer'||type==='plan')block.append(markdown(e.text))
   else if(e.text)block.append(node('pre',e.text))

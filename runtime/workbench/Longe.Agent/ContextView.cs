@@ -94,9 +94,9 @@ internal static class ContextView
         new Line(x.Kind is "accepted" or "answered" or "revisePlan" or "reviseProjectPlan" ? "user" : "assistant",x.Text,
             Files:x.Files?.Select(f=>new LineFile(f)).ToArray())).ToArray();
 
-    internal static Condensed Compact(Conversation session,HistoryItem[] rows)
+    internal static Condensed Compact(Conversation session,HistoryItem[] rows,bool ignoreBusy=false)
     {
-        if (session.Busy || session.ReadOnly || rows.Length<5) throw new DeskError("NO_SAVING");
+        if ((!ignoreBusy && session.Busy) || session.ReadOnly || rows.Length<5) throw new DeskError("NO_SAVING");
         var goal=rows[..^2];
         var boundary=goal[^1].Seq;
         var calls=session.Events.TakeWhile(e=>e.Seq<=boundary)

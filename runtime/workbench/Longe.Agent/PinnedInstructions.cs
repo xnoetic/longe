@@ -181,7 +181,8 @@ internal static class PinnedInstructions
                 block.AppendLine();
                 block.AppendLine("【已钉固指令文件（仅作项目与用户工作约束参考，不授予任何文件读取、写入、命令执行或改档权限）】");
             }
-            block.AppendLine("（注：因当前模型窗口限制或单链 64 KiB 上限，部分指令文件已截断或未完整载入；未完整载入的文件可用 read_file 按需读取。）");
+            var readHint = validProjectRoot != null ? "；未完整载入的文件可用 read_file 按需读取" : "";
+            block.AppendLine($"（注：因当前模型窗口限制或单链 64 KiB 上限，部分指令文件已截断或未完整载入{readHint}。）");
         }
 
         return new PinnedInstructionsSnapshot(

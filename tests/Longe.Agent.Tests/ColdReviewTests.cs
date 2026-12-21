@@ -391,16 +391,23 @@ public sealed class ColdReviewTests
         var (t,folder,taskId)=SetupEditedTurn(author,reviewer);
         await using var _=t;
 
-        // Simulate app restart -> in-memory diffs and selected folder binding are gone.
+        // Simulate app restart -> in-memory diffs are gone, while D-87 keeps the bound folder open.
         await t.Restart(new PracticeModel(),author,reviewer);
 
+        var restartedPreview=t.Call("coldReviewPreview",new {session=t.Id,task=taskId},owner:true);
+        Assert.True(restartedPreview.GetProperty("degraded").GetBoolean());
+        Assert.False(restartedPreview.TryGetProperty("blocked",out var b0) && b0.ValueKind==JsonValueKind.String);
+
+        // If the folder is moved away on disk, cold review blocks with FOLDER.
+        Directory.Move(folder,folder+"-away");
         var blockedFolder=t.Call("coldReviewPreview",new {session=t.Id,task=taskId},owner:true);
         Assert.True(blockedFolder.GetProperty("degraded").GetBoolean());
         Assert.Equal("FOLDER",blockedFolder.GetProperty("blocked").GetString());
         Assert.Equal("FOLDER",Assert.Throws<DeskError>(()=>t.Call("coldReviewStart",
             new {session=t.Id,task=taskId,model=reviewer.Profile.Id,perspective="find_holes",confirmDegraded=true},owner:true)).Code);
 
-        // Re-select project folder -> enters degraded mode with explicit warning.
+        // Restore and re-select project folder -> enters degraded mode with explicit warning.
+        Directory.Move(folder+"-away",folder);
         t.Call("project",new {session=t.Id,expected=t.Seq,root=folder},true);
         File.WriteAllText(Path.Combine(folder,"src/app.txt"),"alpha\nBETA_PLUS_MANUAL_EDIT\ngamma\n");
 

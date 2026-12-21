@@ -97,6 +97,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         inlineToolOutputBytes=inlineToolBytes;
         inlineToolOutputLines=inlineToolLines;
         checkpointSummarizer=summarizer;
+        RestoreProjectRoots();
         RestoreSuggestions();
     }
 
@@ -318,7 +319,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             s.Torn,s.Task,phase=orphan ? JobState.Interrupted : s.Phase,orphan,
             document=orphan ? s.RecoveredDocument() : s.Document,unresolved,
             busy=job!=null,pending=job?.Pending?.Kind,
-            ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,questions} : null,
+            ask=job?.Pending is {Questions:{} questions} wait ? new {decision=wait.Id,wait.Until,lead=wait.Lead,questions} : null,
             pendingProjectPlan=job?.Pending is {ProjectPlan:{} draft} planWait ? new
             {
                 decision=planWait.Id,

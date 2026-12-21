@@ -141,27 +141,59 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
 
     internal static void Verify(ToolCall call)
     {
+        if (!TryVerify(call,out _)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
+    }
+
+    internal static bool TryVerify(ToolCall call,out string? error)
+    {
+        error=null;
         static bool Name(string? v)=>!string.IsNullOrWhiteSpace(v) && v.Length<=4096 && !v.Contains('\0');
-        var valid=call.Name switch
+        switch (call.Name)
         {
-            Find=>Name(Contracts.Parse<FindArgs>(call).Pattern),
-            Search=>Contracts.Parse<SearchArgs>(call) is var a && Name(a.Pattern) && (a.Path==null || Name(a.Path)) &&
-                (a.Include==null || Name(a.Include)),
-            ReadFile=>Contracts.Parse<ReadArgs>(call) is {Offset:>=1,Limit:>=1 and <=MaxLines} r && Name(r.Path),
-            ReadToolOutput=>Contracts.Parse<ReadToolOutputArgs>(call) is {Offset:>=1,Limit:>=1 and <=MaxLines} o &&
-                Wire.ValidId(o.ArtifactId) && (o.Pattern==null || Name(o.Pattern)),
-            WriteFile=>Contracts.Parse<WriteArgs>(call) is {Content:not null} w && Name(w.Path),
-            Edit=>Contracts.Parse<EditArgs>(call) is {Old.Length:>0,New:not null} e && Name(e.Path) && e.Old!=e.New,
-            Run=>Contracts.Parse<RunArgs>(call) is {TimeoutSeconds:>=1 and <=600} c && !string.IsNullOrWhiteSpace(c.Command) &&
-                c.Command.Length<=16000 && !c.Command.Contains('\0'),
-            _=>false
-        };
-        if (!valid) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
+            case Find:
+                if (!Contracts.TryParse<FindArgs>(call,out var f,out var fe)) { error="find_files 参数无效："+fe; return false; }
+                if (!Name(f!.Pattern)) { error="find_files 的 pattern 不能为空且不能超过 4096 字。"; return false; }
+                return true;
+            case Search:
+                if (!Contracts.TryParse<SearchArgs>(call,out var s,out var se)) { error="search_text 参数无效："+se; return false; }
+                if (!Name(s!.Pattern)) { error="search_text 的 pattern 不能为空。"; return false; }
+                if (!string.IsNullOrEmpty(s.Path) && !Name(s.Path)) { error="search_text 的 path 无效。"; return false; }
+                if (!string.IsNullOrEmpty(s.Include) && !Name(s.Include)) { error="search_text 的 include 无效。"; return false; }
+                return true;
+            case ReadFile:
+                if (!Contracts.TryParse<ReadArgs>(call,out var r,out var re)) { error="read_file 参数无效："+re; return false; }
+                if (!Name(r!.Path)) { error="read_file 的 path 不能为空。"; return false; }
+                if (r.Offset<1 || r.Limit is <1 or >MaxLines) { error=$"read_file 的 offset 须 >= 1，limit 须在 1 到 {MaxLines} 之间。"; return false; }
+                return true;
+            case ReadToolOutput:
+                if (!Contracts.TryParse<ReadToolOutputArgs>(call,out var o,out var oe)) { error="read_tool_output 参数无效："+oe; return false; }
+                if (!Wire.ValidId(o!.ArtifactId)) { error="read_tool_output 的 artifactId 须为 32 位小写十六进制编号。"; return false; }
+                if (o.Offset<1 || o.Limit is <1 or >MaxLines) { error=$"read_tool_output 的 offset 须 >= 1，limit 须在 1 到 {MaxLines} 之间。"; return false; }
+                if (!string.IsNullOrEmpty(o.Pattern) && !Name(o.Pattern)) { error="read_tool_output 的 pattern 无效。"; return false; }
+                return true;
+            case WriteFile:
+                if (!Contracts.TryParse<WriteArgs>(call,out var w,out var we)) { error="write_file 参数无效："+we; return false; }
+                if (!Name(w!.Path) || w.Content==null) { error="write_file 须提供非空 path 与 content。"; return false; }
+                return true;
+            case Edit:
+                if (!Contracts.TryParse<EditArgs>(call,out var e,out var ee)) { error="edit_file 参数无效："+ee; return false; }
+                if (!Name(e!.Path) || string.IsNullOrEmpty(e.Old) || e.New==null) { error="edit_file 须提供非空 path、old 与 new。"; return false; }
+                if (e.Old==e.New) { error="edit_file 的 old 与 new 内容完全相同，未产生修改。"; return false; }
+                return true;
+            case Run:
+                if (!Contracts.TryParse<RunArgs>(call,out var c,out var ce)) { error="run_command 参数无效："+ce; return false; }
+                if (string.IsNullOrWhiteSpace(c!.Command) || c.Command.Length>16000 || c.Command.Contains('\0')) { error="run_command 的 command 不能为空且不超过 16000 字。"; return false; }
+                if (c.TimeoutSeconds is <1 or >600) { error="run_command 的 timeoutSeconds 须在 1 到 600 秒之间。"; return false; }
+                return true;
+            default:
+                error=$"未知的项目工具：{call.Name}。";
+                return false;
+        }
     }
 
     internal static string Describe(ToolCall call)
     {
-        static string Short(string v,int max=2000)=>v.Length<=max ? v : v[..max]+"…";
+        static string Short(string v,int max=2000)=>v.Length<=max ? v : Longe.Core.SurrogateSafeClip.KeepHead(v,max)+"…";
         return call.Name switch
         {
             Find=>"查找 "+Short(Contracts.Parse<FindArgs>(call).Pattern,300),
@@ -353,7 +385,7 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         for (;at<Math.Min(lines.Length,args.Offset-1+args.Limit);at++)
         {
             var line=lines[at].TrimEnd('\r');
-            if (line.Length>MaxLine) { line=line[..MaxLine]+"…（本行过长，已截断）";cut=true; }
+            if (line.Length>MaxLine) { line=Longe.Core.SurrogateSafeClip.KeepHead(line,MaxLine)+"…（本行过长，已截断）";cut=true; }
             used+=Wire.Utf8.GetByteCount(line)+8;
             if (used>MaxRead) break;
             body.Append(CultureInfo.InvariantCulture,$"{at+1}\t{line}\n");
@@ -399,16 +431,24 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     private static Func<string,bool> Glob(string pattern)
     {
         pattern=pattern.StartsWith("./",StringComparison.Ordinal) ? pattern[2..] : pattern;
-        if (!pattern.Contains('/')) return path=>FileSystemName.MatchesSimpleExpression(pattern,Path.GetFileName(path));
+        var hasSlash=pattern.Contains('/');
+        var hasBraces=pattern.Contains('{') && pattern.Contains('}');
+        if (!hasSlash && !hasBraces) return path=>FileSystemName.MatchesSimpleExpression(pattern,Path.GetFileName(path));
         var text=new StringBuilder("^");
         for (int i=0;i<pattern.Length;i++)
         {
             if (string.CompareOrdinal(pattern,i,"**/",0,3)==0) { text.Append("(?:.*/)?");i+=2; }
             else if (string.CompareOrdinal(pattern,i,"**",0,2)==0) { text.Append(".*");i++; }
+            else if (pattern[i]=='{' && pattern.IndexOf('}',i+1) is int close && close>i+1)
+            {
+                var alts=pattern[(i+1)..close].Split(',').Select(Regex.Escape);
+                text.Append("(?:").AppendJoin('|',alts).Append(')');
+                i=close;
+            }
             else text.Append(pattern[i] switch {'*'=>"[^/]*",'?'=>"[^/]",var c=>Regex.Escape(c.ToString())});
         }
         var regex=new Regex(text.Append('$').ToString(),RegexOptions.NonBacktracking|RegexOptions.CultureInvariant);
-        return regex.IsMatch;
+        return hasSlash ? regex.IsMatch : path=>regex.IsMatch(Path.GetFileName(path));
     }
 
     private ToolOutcome FindFiles(FindArgs args,CancellationToken token)
@@ -429,8 +469,8 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         // No backtracking, so a pattern from a model cannot stall the task.
         try { regex=new(args.Pattern,RegexOptions.NonBacktracking|RegexOptions.CultureInvariant); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException) { throw new ToolRefusal("正则表达式无效或使用了不支持的写法。"); }
-        var start=Resolve(args.Path ?? ".");
-        var include=args.Include==null ? null : Glob(args.Include);
+        var start=Resolve(string.IsNullOrWhiteSpace(args.Path) ? "." : args.Path);
+        var include=string.IsNullOrWhiteSpace(args.Include) ? null : Glob(args.Include);
         var cut=false;
         var files=File.Exists(start) ? [start] : Directory.Exists(start) ? Walk(start,token,()=>cut=true) : throw new ToolRefusal("路径不存在。");
         var body=new StringBuilder();
@@ -449,12 +489,13 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ToolRefusal) { cut=true;continue; }
             if (text==null) continue;
             var first=true;
-            foreach (var (number,line) in text.Split('\n').Index())
+            foreach (var (number,rawLine) in text.Split('\n').Index())
             {
+                var line=rawLine.TrimEnd('\r');
                 if (!regex.IsMatch(line)) continue;
                 if (first) { body.Append(name).Append('\n');first=false;matched++;digests[name]=Wire.Hash(data); }
                 var shown=line.Trim();
-                var trimmed=shown.Length>400 ? shown[..400]+"…" : shown;
+                var trimmed=shown.Length>400 ? Longe.Core.SurrogateSafeClip.KeepHead(shown,400)+"…" : shown;
                 body.Append(CultureInfo.InvariantCulture,$"  {number+1}: {trimmed}\n");
                 lines.Add(new(name,number+1,trimmed));
                 if (++hits==MaxHits || body.Length>MaxRead)
@@ -661,11 +702,21 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
                         else droppedBeyondCap+=chunkBytes;
 
                         var first=Math.Min(count,MaxOutput/4-head.Length);
-                        if (first>0) head.Append(buffer,0,first);
+                        if (first>0)
+                        {
+                            if (first<count && char.IsHighSurrogate(buffer[first-1]) && char.IsLowSurrogate(buffer[first]))
+                                first--;
+                            if (first>0) head.Append(buffer,0,first);
+                        }
                         first=Math.Max(0,first);
                         tail.Append(buffer,first,count-first);
                         var extra=tail.Length-MaxOutput*3/4;
-                        if (extra>0) { tail.Remove(0,extra);dropped+=extra; }
+                        if (extra>0)
+                        {
+                            if (extra<tail.Length && char.IsLowSurrogate(tail[extra])) extra++;
+                            tail.Remove(0,extra);
+                            dropped+=extra;
+                        }
                     }
             }
             catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }

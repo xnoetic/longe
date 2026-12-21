@@ -196,8 +196,10 @@ async function loopbackModel(t){
       if(String(messages[asked]?.content).includes('分步')&&messages.length-asked<5){
         // Two steps with tools: a to-do list, then a question. The answer ends the task.
         const [name,args]=messages.length-asked===1?['update_todos',{items:[{text:'核对收件人',status:'in_progress'},
-          {text:'写成通知',status:'pending'}]}]:['ask_user',{questions:[{question:'这份通知发给谁？',options:[
-            {label:'全体成员',detail:'每个人都会收到'},{label:'各组负责人'}]},{question:'还有什么必须写上？'}]}]
+          {text:'写成通知',status:'pending'}]}]:['ask_user',{questions:[{question:'这份通知发给谁？',shortLabel:'收件人',options:[
+            {label:'全体成员',detail:'每个人都会收到',counterexample:'可能打扰不相关的外围成员',recommended:true,recommendReason:'范围最全，不会漏人'},
+            {label:'各组负责人',detail:'先由各组长转发确认',counterexample:'依赖二次转发，可能出现时间差'}]},
+            {question:'还有什么必须写上？',shortLabel:'补充项'}]}]
         part({choices:[{index:0,delta:{tool_calls:[{index:0,id:'call_'+messages.length,type:'function',
           function:{name,arguments:JSON.stringify(args)}}]}}]})
         part({choices:[{index:0,delta:{},finish_reason:'tool_calls'}],usage:{prompt_tokens:20,completion_tokens:4}})
@@ -2228,17 +2230,26 @@ test('S-44 S-38 / a running task shows its to-do list, asks and continues with t
   await say(page,'分步写一份通知',false)
   const ask=desk.locator('#ask'),send=button(ask,'回答并继续')
   await ask.getByText('这份通知发给谁？').waitFor()
+  await ask.locator('.askCounter').filter({hasText:'反例'}).first().waitFor()
   await desk.locator('#todoCount').filter({hasText:'待办 0/2'}).waitFor()
   await desk.locator('#todoNow').filter({hasText:'核对收件人'}).waitFor()
   await page.locator('#projects .sessionRow').getByText('等你回答').waitFor()
   // No approval is offered for a question, and an incomplete answer cannot be sent.
   assert.equal(await desk.locator('#confirm').isVisible(),false)
   assert.equal(await send.isDisabled(),true)
+  // D-87. Single-select in stepper mode picks option 2 and auto-advances to question 2.
   await ask.getByText('各组负责人').click()
   assert.equal(await send.isDisabled(),true)
-  await ask.locator('textarea').nth(1).fill('写上集合时间')
+  await ask.getByText('还有什么必须写上？').waitFor()
+  await ask.locator('textarea:visible').fill('写上集合时间')
+  assert.equal(await send.isDisabled(),false)
+  await button(ask,'全部展开').click()
+  await ask.getByText('这份通知发给谁？').waitFor()
   await desk.locator('#todos summary').click()
   await shot(page,'question')
+  await button(ask,'分步查看').click()
+  await ask.locator('.askStep').first().click()
+  await ask.getByText('这份通知发给谁？').waitFor()
   await checkGeometry(page,702,587)
   assert.equal(await send.isVisible(),true)
   // The way to stop the task stays inside the window beside an open question.
@@ -2249,7 +2260,7 @@ test('S-44 S-38 / a running task shows its to-do list, asks and continues with t
   await shot(page,'question-390')
   await checkGeometry(page,1360,820)
   await send.click()
-  await desk.locator('[data-kind=answered]').filter({hasText:'各组负责人'}).waitFor()
+  await desk.locator('[data-kind=answered].interviewReceipt').filter({hasText:'各组负责人'}).waitFor()
   await desk.locator('#stop').waitFor({state:'hidden'})
   assert.equal(await ask.isVisible(),false)
   assert.equal(await desk.locator('[data-kind=answer]').count(),1)
@@ -2705,7 +2716,12 @@ test('S-51 S-52 S-53 / a mention carries only a place, and a missing folder expl
   await fresh.locator('#projects .session').first().click()
   await next.locator('#record [data-kind=accepted]').first().waitFor()
   await openRightTab(fresh,'files')
-  await files.getByText(/需要再选一次/).waitFor()
+  // D-87. Bound project folders survive restarts without re-prompting.
+  await files.locator('[role=treeitem]').filter({hasText:'src'}).waitFor()
+  // Moving the folder away on disk immediately explains itself and allows re-selecting the real folder.
+  renameSync(folder,folder+'-搬走')
+  await button(files,'重新读取').click()
+  await files.getByText(/不在原来的位置/).waitFor()
   assert.equal(await files.locator('[role=treeitem]').count(),0)
   await shot(fresh,'files-closed')
   await button(files,'选择目录').click()
@@ -2713,6 +2729,7 @@ test('S-51 S-52 S-53 / a mention carries only a place, and a missing folder expl
   await button(sheet,'使用这个文件夹').click()
   await sheet.getByText(/一个会话只关联一个项目/).waitFor()
   await shot(fresh,'files-choose')
+  renameSync(folder+'-搬走',folder)
   await sheet.getByLabel('项目文件夹',{exact:true}).fill(folder)
   await button(sheet,'使用这个文件夹').click()
   await sheet.waitFor({state:'hidden'})
@@ -2850,13 +2867,22 @@ test('S-40 S-41 S-43 / project tools default to ask, support Cindy 4 tiers befor
   await desk.locator('#record [data-kind=answer]').nth(3).waitFor()
   assert.match(await desk.locator('#record .skillNote').innerText(),/定需求 0\.2\.0/)
   await shot(page,'skill-written')
-  // The mode survives a restart. The folder does not, until re-selected from the picker footer.
+  // D-87. Both mode and bound project folder survive a restart without re-prompting.
   await page.close()
   down()
   page=await launch();desk=await openApp(page);owner=dialog(page)
   await page.locator('#projects .sessionRow').filter({hasText:'动手改通知'}).locator('button').first().click()
   await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
+  assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'')
+  // Only when the folder is genuinely moved on disk does restart mark it stale until re-selected.
+  await page.close()
+  down()
+  renameSync(folder,folder+'-away')
+  page=await launch();desk=await openApp(page);owner=dialog(page)
+  await page.locator('#projects .sessionRow').filter({hasText:'动手改通知'}).locator('button').first().click()
+  await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
   assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'true')
+  renameSync(folder+'-away',folder)
   await desk.locator('#permissions').click()
   await access(page).getByRole('button',{name:'重新选择项目文件夹…'}).click()
   await chooseFolder('使用这个文件夹')
@@ -5305,9 +5331,9 @@ test('S-38 / #158 ask_user layout=compare supports compact tabs, desktop columns
     question:'选择哪种同步架构？',
     layout:'compare',
     options:[
-      {label:'方案 A：本地日志',detail:'按顺序追加事件日志并重放投影。',tradeOff:'查询前需要构建索引。',rejectWhen:'需要跨设备实时并发写时别选。',scopeHint:'2 个模块',recommended:true,recommendReason:'离线可靠且最容易验对'},
-      {label:'方案 B：远程直连',detail:'每次读写直接请求云端数据库。',tradeOff:'断网即不可用，延迟高。',rejectWhen:'要求离线可用时别选。',scopeHint:'需新增后端'},
-      {label:'方案 C：双写合并',detail:'本地写完异步推送并按字段合并。',tradeOff:'冲突解决规则复杂。',rejectWhen:'团队无专人维护同步引擎时别选。',scopeHint:'全链路改动'}
+      {label:'方案 A：本地日志',detail:'按顺序追加事件日志并重放投影。',counterexample:'日志体积持续增长，长期运行需额外做快照归档。',tradeOff:'查询前需要构建索引。',rejectWhen:'需要跨设备实时并发写时别选。',scopeHint:'2 个模块',recommended:true,recommendReason:'离线可靠且最容易验对'},
+      {label:'方案 B：远程直连',detail:'每次读写直接请求云端数据库。',counterexample:'高铁或弱网下整个工作台完全卡死，无法回看历史。',tradeOff:'断网即不可用，延迟高。',rejectWhen:'要求离线可用时别选。',scopeHint:'需新增后端'},
+      {label:'方案 C：双写合并',detail:'本地写完异步推送并按字段合并。',counterexample:'同字段并发改动容易静默覆盖，排障成本远高于收益。',tradeOff:'冲突解决规则复杂。',rejectWhen:'团队无专人维护同步引擎时别选。',scopeHint:'全链路改动'}
     ]
   }]}]
 

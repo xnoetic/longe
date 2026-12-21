@@ -1,3 +1,6 @@
+using System.Text.Json;
+using Longe.LocalStorage;
+
 namespace Longe.Agent;
 
 // R-4, R-12. These edits share the journal's optimistic version, never its authority.
@@ -102,6 +105,7 @@ public sealed partial class AgentDesk
         {
             movedRoots.Remove(s.Workspace);
             projectRoots[s.Workspace]=(root.Root,false);
+            PersistProjectRoots();
             return new {s.Seq};
         }
         log.Append(s,new Note("project",Workspace:root.Workspace,Project:Path.GetFileName(root.Root),
@@ -109,11 +113,61 @@ public sealed partial class AgentDesk
         view.Grant=view.Grant with {Workspace=s.Workspace,Revision=Wire.Id()};
         view.Selection=null;
         projectRoots[s.Workspace]=(root.Root,false);
+        PersistProjectRoots();
         return new {s.Seq};
     }
 
-    // Only the trusted chooser can recover a just-picked directory. It is never persisted.
+    // D-87, R-22. Persisted owner-only mapping (workspace -> canonical root) so bound projects stay
+    // authorized across restarts and dev-signature rotations (D-59) without ever entering the journal
+    // or exports. Every load/use still verifies real directory identity on disk.
     private readonly Dictionary<string,(string Root,bool Tutorial)> projectRoots=[];
+    private string ProjectRootsFile=>Path.Combine(Wire.Absolute(binding.Store),"connection","project-roots-v1.json");
+
+    private void RestoreProjectRoots()
+    {
+        try
+        {
+            if (LocalPathProbe.InspectKind(ProjectRootsFile)==null) return;
+            var saved=JsonSerializer.Deserialize<Dictionary<string,string>>(Wire.Read(ProjectRootsFile,256*1024),Wire.Json);
+            if (saved==null) return;
+            foreach (var (workspace,rawRoot) in saved)
+            {
+                if (workspace is not {Length:64} || !workspace.All(char.IsAsciiHexDigitLower) || string.IsNullOrWhiteSpace(rawRoot)) continue;
+                try
+                {
+                    var canonical=ProjectFile.RootPath(rawRoot);
+                    if (canonical==rawRoot &&
+                        Wire.Digest(new {root=canonical,LocalPathProbe.Inspect(canonical).Identity})==workspace)
+                    {
+                        projectRoots[workspace]=(canonical,false);
+                    }
+                    else
+                    {
+                        movedRoots.Add(workspace);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError)
+                {
+                    movedRoots.Add(workspace);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is DeskError or JsonException or IOException or UnauthorizedAccessException or
+            InvalidOperationException or ArgumentException) { }
+    }
+
+    private void PersistProjectRoots()
+    {
+        try
+        {
+            var persisted=projectRoots
+                .Where(kv=>!kv.Value.Tutorial)
+                .ToDictionary(kv=>kv.Key,kv=>kv.Value.Root,StringComparer.Ordinal);
+            OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(ProjectRootsFile)!);
+            Wire.Write(ProjectRootsFile,JsonSerializer.SerializeToUtf8Bytes(persisted,Wire.Json));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DeskError) { }
+    }
 
     // Compare only explicit selections in this owner scope. No discovery, path lookup or
     // file access. Only relationships between project identities enter the journal.

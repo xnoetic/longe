@@ -279,7 +279,7 @@ internal static partial class TurnCheck
         var outOfPlanCount=files.Count(f=>f.OutOfPlan);
         var missingVerifyCommands=turn.Plan is { VerifyCommands.Length: >0 }
             ? turn.Plan.VerifyCommands
-                .Where(planned=>!commands.Any(ran=>ProjectPlan.MatchesCommand(ran.Command,planned)))
+                .Where(planned=>!commands.Any(ran=>!ran.Failed && !ran.Interrupted && ProjectPlan.MatchesCommand(ran.Command,planned)))
                 .ToArray()
             : Array.Empty<string>();
         var totalAdded=files.Sum(f=>f.Added);

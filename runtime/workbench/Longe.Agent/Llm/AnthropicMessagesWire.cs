@@ -53,7 +53,11 @@ internal static class AnthropicMessagesWire
                     break;
                 case "assistant":
                     if (line.Calls is {Length:>0} && line.PrivateReasoning!=null)
-                        foreach (var t in JsonSerializer.Deserialize<Thought[]>(line.PrivateReasoning,Wire.Json) ?? [])
+                    {
+                        var thoughts=JsonSerializer.Deserialize<Thought[]>(line.PrivateReasoning,Wire.Json) ?? [];
+                        if (thoughts.Length>0 && messages.Count>0 && messages[^1]!["role"]!.GetValue<string>()=="assistant")
+                            Add("user",new JsonObject {["type"]="text",["text"]="（继续当前回合）"});
+                        foreach (var t in thoughts)
                         {
                             if (t.Type=="redacted_thinking")
                                 Add("assistant",new JsonObject {["type"]="redacted_thinking",["data"]=t.Data});
@@ -64,6 +68,7 @@ internal static class AnthropicMessagesWire
                                 Add("assistant",block);
                             }
                         }
+                    }
                     if (line.Content.Length>0) Add("assistant",new JsonObject {["type"]="text",["text"]=line.Content});
                     foreach (var c in line.Calls ?? [])
                         Add("assistant",new JsonObject
@@ -75,6 +80,8 @@ internal static class AnthropicMessagesWire
                 default: throw new ModelError("BAD_INPUT");
             }
         }
+        if (messages.Count>0 && messages[0]!["role"]!.GetValue<string>()=="assistant")
+            messages.Insert(0,new JsonObject {["role"]="user",["content"]=new JsonArray(new JsonObject {["type"]="text",["text"]="请基于以下已确认的历史摘录继续。"})});
         var body=new JsonObject {["model"]=call.WireModel,["stream"]=true,["max_tokens"]=call.MaxTokens,["messages"]=messages};
         if (system.Length>0) body["system"]=system;
         if (turn.Tools.Length>0)
@@ -92,7 +99,7 @@ internal static class AnthropicMessagesWire
         {
             if (DeepSeekThinking(call))
             {
-                var effort=call.Effort ?? "high";
+                var effort=call.Effort ?? call.Model.DefaultReasoningEffort ?? "high";
                 var disabled=effort is "off" or "none";
                 body["thinking"]=new JsonObject {["type"]=disabled ? "disabled" : "enabled"};
                 if (!disabled) body["output_config"]=new JsonObject {["effort"]=effort};
@@ -107,13 +114,13 @@ internal static class AnthropicMessagesWire
                 body["thinking"]=new JsonObject {["type"]="disabled"};
             }
         }
-        return Wire.Utf8.GetBytes(body.ToJsonString());
+        return Wire.Utf8.GetBytes(body.ToJsonString(Wire.Json));
     }
 
     private sealed class Block
     {
         internal required string Type;
-        internal string? Id,Name,Data;
+        internal string? Id,Name,Data,InitialInput;
         internal readonly StringBuilder Text=new(),Signature=new();
     }
 
@@ -128,7 +135,7 @@ internal static class AnthropicMessagesWire
         {
             await foreach (var (kind,data) in Sse.ReadAsync(body,token).ConfigureAwait(false))
             {
-                if (++frames>32768) throw new ModelError("BAD_STREAM");
+                if (++frames>131_072) throw new ModelError("BAD_STREAM");
                 var root=Sse.Parse(data);
                 var type=root.GetProperty("type").GetString();
                 if (kind!=null && kind!=type) throw new ModelError("BAD_STREAM");
@@ -160,9 +167,11 @@ internal static class AnthropicMessagesWire
                         {
                             b.Id=cb.GetProperty("id").GetString();
                             b.Name=cb.GetProperty("name").GetString();
+                            if (cb.TryGetProperty("input",out var inp) && inp.ValueKind==JsonValueKind.Object && inp.EnumerateObject().Any())
+                                b.InitialInput=inp.GetRawText();
                         }
                         else if (b.Type=="redacted_thinking") b.Data=cb.GetProperty("data").GetString();
-                        else if (b.Type=="text" && cb.TryGetProperty("text",out var t0)) Show(b,t0.GetString()!);
+                        else if (b.Type=="text" && cb.TryGetProperty("text",out var t0) && t0.ValueKind==JsonValueKind.String) Show(b,t0.GetString()!);
                         else if (b.Type=="thinking")
                         {
                             if (cb.TryGetProperty("thinking",out var th0) && th0.ValueKind==JsonValueKind.String) b.Text.Append(th0.GetString());
@@ -177,10 +186,18 @@ internal static class AnthropicMessagesWire
                         var delta=root.GetProperty("delta");
                         switch (delta.GetProperty("type").GetString())
                         {
-                            case "text_delta": Show(b,delta.GetProperty("text").GetString()!); break;
-                            case "thinking_delta": b.Text.Append(delta.GetProperty("thinking").GetString()); break;
-                            case "signature_delta": b.Signature.Append(delta.GetProperty("signature").GetString()); break;
-                            case "input_json_delta": b.Text.Append(delta.GetProperty("partial_json").GetString()); break;
+                            case "text_delta":
+                                if (delta.TryGetProperty("text",out var td) && td.ValueKind==JsonValueKind.String) Show(b,td.GetString()!);
+                                break;
+                            case "thinking_delta":
+                                if (delta.TryGetProperty("thinking",out var thd) && thd.ValueKind==JsonValueKind.String) b.Text.Append(thd.GetString());
+                                break;
+                            case "signature_delta":
+                                if (delta.TryGetProperty("signature",out var sd) && sd.ValueKind==JsonValueKind.String) b.Signature.Append(sd.GetString());
+                                break;
+                            case "input_json_delta":
+                                if (delta.TryGetProperty("partial_json",out var pj) && pj.ValueKind==JsonValueKind.String) b.Text.Append(pj.GetString());
+                                break;
                         }
                         if (b.Text.Length>256*1024) throw new ModelError("LIMIT");
                         break;
@@ -207,8 +224,9 @@ internal static class AnthropicMessagesWire
         }
         void Meter(JsonElement u)
         {
-            int Read(string name,int old)=>u.TryGetProperty(name,out var v) && v.ValueKind==JsonValueKind.Number ?
-                Math.Max(0,v.GetInt32()) : old;
+            int Read(string name,int old)=>u.TryGetProperty(name,out var v) && v.ValueKind==JsonValueKind.Number
+                ? (v.TryGetInt32(out var iv) ? Math.Max(0,iv) : (int)Math.Clamp(Math.Round(v.GetDouble()),0,int.MaxValue))
+                : old;
             input=Read("input_tokens",input);
             cacheRead=Read("cache_read_input_tokens",cacheRead);
             cacheWrite=Read("cache_creation_input_tokens",cacheWrite);
@@ -223,9 +241,9 @@ internal static class AnthropicMessagesWire
         if (stop=="max_tokens") throw new ModelError("TRUNCATED",true,usage:usage);
         var text=string.Concat(blocks.Values.Where(b=>b.Type=="text").Select(b=>b.Text.ToString()));
         var calls=blocks.Values.Where(b=>b.Type=="tool_use").Select(b=>new ToolCall(b.Id ?? "",b.Name ?? "",
-            b.Text.Length==0 ? "{}" : b.Text.ToString())).ToArray();
+            b.Text.Length>0 ? b.Text.ToString() : b.InitialInput ?? "{}")).ToArray();
         if (calls.Any(c=>c.Id.Length==0 || c.Name.Length==0)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true,usage:usage);
-        if ((stop=="tool_use")!=(calls.Length>0)) throw new ModelError("TRUNCATED",true,usage:usage);
+        if (stop=="tool_use" && calls.Length==0) throw new ModelError("TRUNCATED",true,usage:usage);
         if (calls.Length==0 && string.IsNullOrWhiteSpace(text)) throw new ModelError("EMPTY_RESPONSE",true,usage:usage);
         var thoughts=blocks.Values.Where(b=>b.Type is "thinking" or "redacted_thinking").Select(b=>new Thought(b.Type,
             b.Type=="thinking" ? b.Text.ToString() : null,b.Signature.Length==0 ? null : b.Signature.ToString(),b.Data)).ToArray();
