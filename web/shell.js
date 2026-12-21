@@ -1166,7 +1166,8 @@ function draw() {
   const empty = !apps.length && !snapshot.diagnostic && !snapshot.previousContent
   el('add').hidden = !isList || empty || snapshot.view === 'diagnostics'
   el('addActions').hidden = el('add').hidden
-  el('firstBundled').disabled = el('bundled').disabled = isBusy() || storage.paused
+  const lockTriggers = storage.paused || (isBusy() && mutationPhase !== 'previewing')
+  el('firstBundled').disabled = el('bundled').disabled = lockTriggers
   const prepared=snapshot.home?.action==='prepare'
   const installed=apps.find(a=>a.key===snapshot.home?.key)?.installation.state
   for(const control of [el('firstBundled'),el('bundled')]){
@@ -1175,7 +1176,7 @@ function draw() {
   }
   el('empty').querySelector('h2').textContent=prepared?'Agent 工作台随 Longe 提供':'还没有安装应用'
   el('empty').querySelector('p').textContent=prepared?'可以直接打开工作台，也可以添加本机签名包。':'选择本机签名包，核对发布者和权限。'
-  el('first').disabled = el('add').disabled = isBusy() || storage.paused
+  el('first').disabled = el('add').disabled = lockTriggers
   renderDeveloper()
   el('empty').hidden = !empty
   el('previous').hidden = !snapshot.previousContent
@@ -1560,7 +1561,8 @@ async function preview(file,subject = null) {
   mutationPhase = 'previewing'
   notice()
   renderDeveloper()
-  el('first').disabled = el('add').disabled = el('firstBundled').disabled = el('bundled').disabled = true
+  // Keep #first/#add/#bundled enabled while previewing so Chromium preserves focus for <dialog> return-focus;
+  // re-entry is already blocked by isBusy().
   try {
     if (file.size > 1024*1024) throw failure('BAD_PACKAGE')
     let bundle
@@ -2600,7 +2602,6 @@ el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (isBusy() || storage.paused || connection.ended) return
   mutationPhase = 'previewing'
   renderDeveloper()
-  el('firstBundled').disabled = el('bundled').disabled = true
   let available = null
   try {
     if (snapshot?.home?.action==='prepare') {
@@ -2613,13 +2614,11 @@ el('bundled').onclick = el('firstBundled').onclick = async () => {
   } catch(e) {
     if (mutationPhase === 'previewing') mutationPhase = 'idle'
     renderDeveloper()
-    el('firstBundled').disabled = el('bundled').disabled = storage.paused
     report(e)
     return
   }
   if (mutationPhase === 'previewing') mutationPhase = 'idle'
   renderDeveloper()
-  el('firstBundled').disabled = el('bundled').disabled = storage.paused
   if (connection.ended) return
   expectedKey=null
   const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'),
