@@ -32,13 +32,77 @@ internal sealed class BuiltinServices : IApplicationServices
     private readonly string? workbenchDigest;
     private readonly bool skillsVerified;
     private readonly string editor="";
+    private enum DeskLeaseState { Active, Draining, Disposed }
+
+    private sealed class BoundDesk(AgentDesk desk)
+    {
+        private readonly Lock gate=new();
+        private DeskLeaseState state=DeskLeaseState.Active;
+        private int borrowers;
+        private TaskCompletionSource? drained;
+        internal AgentDesk Desk { get; }=desk;
+
+        internal (AgentDesk? Desk,IDisposable? Lease) TryBorrow()
+        {
+            lock (gate)
+            {
+                if (state!=DeskLeaseState.Active) return (null,null);
+                borrowers++;
+                return (Desk,new Borrower(this));
+            }
+        }
+
+        internal async ValueTask ReleaseAndDisposeAsync()
+        {
+            Task? wait=null;
+            lock (gate)
+            {
+                if (state!=DeskLeaseState.Active) return;
+                state=DeskLeaseState.Draining;
+                if (borrowers>0)
+                {
+                    drained=new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    wait=drained.Task;
+                }
+            }
+            if (wait!=null) await wait.ConfigureAwait(false);
+            try { await Desk.DisposeAsync().ConfigureAwait(false); }
+            finally { lock (gate) state=DeskLeaseState.Disposed; }
+        }
+
+        private void ReturnBorrower()
+        {
+            TaskCompletionSource? notify=null;
+            lock (gate)
+            {
+                if (--borrowers==0 && state==DeskLeaseState.Draining) notify=drained;
+            }
+            notify?.TrySetResult();
+        }
+
+        private sealed class Borrower(BoundDesk owner) : IDisposable
+        {
+            private int released;
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref released,1)==0) owner.ReturnBorrower();
+            }
+        }
+    }
+
     private readonly object storeGate=new();
-    private AgentDesk? activeWorkbenchDesk;
+    private BoundDesk? activeWorkbench;
     private static readonly HashSet<string> Historical=LoadHistorical();
     public IReadOnlyList<BundledPackage> Included { get; }=[];
 
     internal string WorkbenchStore=>Path.Combine(homeDir,"workbench-sessions-v1");
-    internal AgentDesk? ActiveWorkbenchDesk { get { lock (storeGate) return activeWorkbenchDesk; } }
+    internal AgentDesk? ActiveWorkbenchDesk { get { lock (storeGate) return activeWorkbench?.Desk; } }
+    internal (AgentDesk? Desk,IDisposable? Lease) BorrowWorkbenchDesk()
+    {
+        BoundDesk? current;
+        lock (storeGate) current=activeWorkbench;
+        return current==null ? (null,null) : current.TryBorrow();
+    }
     internal IReadOnlyList<string> WorkbenchOwners=>workbench==null ? [..Historical] : Accepted(workbench);
     internal bool HasStorageGate=>storage!=null;
 
@@ -305,8 +369,9 @@ internal sealed class BuiltinServices : IApplicationServices
             {Storage=storage==null ? null : new Gate(storage),
              UserInstructionsDir=currentWorkbench ? userInstructionsDir : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
-        if (bundled) lock (storeGate) activeWorkbenchDesk=desk;
-        return new Scope(desk,bundled ? () => { lock (storeGate) if (ReferenceEquals(activeWorkbenchDesk,desk)) activeWorkbenchDesk=null; } : null);
+        var bound=new BoundDesk(desk);
+        if (bundled) lock (storeGate) activeWorkbench=bound;
+        return new Scope(bound,bundled ? () => { lock (storeGate) if (ReferenceEquals(activeWorkbench,bound)) activeWorkbench=null; } : null);
     }
 
     // R-26, R-27. One answer for every application scope. The scope never sees a size, a path or the cause.
@@ -318,15 +383,17 @@ internal sealed class BuiltinServices : IApplicationServices
         public bool Report(Exception error,string domain)=>health.Report(error,domain);
     }
 
-    private sealed class Scope(AgentDesk desk,Action? onDispose=null) : IScopedServices
+    private sealed class Scope(BoundDesk bound,Action? onDispose=null) : IScopedServices
     {
-        public object Invoke(string operation,JsonElement input,bool trusted)=>desk.Invoke(operation,input,trusted);
-        public Task<string?> SuggestAsync(string grant,string line,CancellationToken token)=>desk.SuggestAsync(grant,line,token);
-        public Task<object> UsageAsync(JsonElement input,CancellationToken token)=>desk.UsageAsync(input,token);
+        private int disposed;
+        public object Invoke(string operation,JsonElement input,bool trusted)=>bound.Desk.Invoke(operation,input,trusted);
+        public Task<string?> SuggestAsync(string grant,string line,CancellationToken token)=>bound.Desk.SuggestAsync(grant,line,token);
+        public Task<object> UsageAsync(JsonElement input,CancellationToken token)=>bound.Desk.UsageAsync(input,token);
         public ValueTask DisposeAsync()
         {
+            if (Interlocked.Exchange(ref disposed,1)!=0) return ValueTask.CompletedTask;
             onDispose?.Invoke();
-            return desk.DisposeAsync();
+            return bound.ReleaseAndDisposeAsync();
         }
     }
 }

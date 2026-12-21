@@ -34,7 +34,9 @@ internal sealed class TerminalWindow : IAsyncDisposable
                     if (frame.Reset) { text[frame.Id!]=new(); Resets++; }
                     text[frame.Id!].Append(Encoding.UTF8.GetString(frame.Data!));
                 }
-                if (pause!=null && frame.Kind=="data") await pause;
+                // Closing also ends the pause. A failed check must be reported, not wait here for ever.
+                if (pause!=null && frame.Kind=="data")
+                    await pause.WaitAsync(stop.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         });
         hello.Task.Wait(TimeSpan.FromSeconds(5));
@@ -227,7 +229,8 @@ public sealed class TerminalTests : IAsyncLifetime
         await using var quick=new TerminalWindow(hub);
         slow.Type(view.Id,"seq 1 400000 | sed s/^/line-/; echo flood-$((6*7))\r");
         await TerminalWindow.Until(()=>quick.Ends(view.Id,"flood-42"),"the flood",60);
-        Assert.DoesNotContain("line-",slow.Text(view.Id));
+        // Its one frame may already hold the echoed command, but never the end of the output.
+        Assert.DoesNotContain("flood-42",slow.Text(view.Id));
         resume.SetResult();
         await TerminalWindow.Until(()=>slow.Ends(view.Id,"flood-42"),"the slow window",30);
         Assert.True(slow.Resets>=2);

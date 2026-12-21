@@ -28,7 +28,7 @@ h1,h2,h3,h4{font-weight:var(--weight-semibold);line-height:var(--leading-tight);
 button{display:inline-flex;align-items:center;justify-content:center;gap:6px;
   cursor:pointer;font-size:var(--text-sm);line-height:var(--leading-tight);min-height:32px;padding:0 9px;border-radius:7px;background:none;border:1px solid transparent;white-space:nowrap}
 button:hover:not(:disabled),button[aria-pressed=true],button[aria-expanded=true]{background:var(--soft)}
-button:disabled{cursor:default;opacity:.48}
+button:disabled,button[aria-disabled=true],[aria-disabled=true]>button{cursor:default;opacity:.48}
 button.primary{background:var(--accent);color:var(--sheet);font-weight:var(--weight-medium);padding-inline:15px}
 button.primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.1)}
 button.outline{border-color:var(--line);background:var(--sheet)}

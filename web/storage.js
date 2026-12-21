@@ -71,11 +71,15 @@ function valid(s) {
 }
 
 export function createStorage({ read, check, relay, ended = () => false }) {
+  let lifecycle = 'active' // 'active' | 'disposed'
   let snapshot = null, reading = null, checking = null
   const listeners = new Set()
 
+  const inactive = () => lifecycle === 'disposed' || ended()
+
   // R-26. A reply that was overtaken never replaces a newer one. A new Host process always does.
   function accept(next, fresh = false) {
+    if (inactive()) return snapshot
     if (!valid(next) || snapshot && (next.operationGeneration < snapshot.operationGeneration ||
         next.operationGeneration === snapshot.operationGeneration && next.snapshotRevision <= snapshot.snapshotRevision)) return snapshot
     const before = snapshot
@@ -86,20 +90,40 @@ export function createStorage({ read, check, relay, ended = () => false }) {
     return snapshot
   }
   function refresh() {
-    if (ended()) return Promise.resolve(snapshot)
-    return reading ||= read().then(next => accept(next, true), () => snapshot).finally(() => { reading = null })
+    if (inactive()) return Promise.resolve(snapshot)
+    return reading ||= read().then(next => inactive() ? snapshot : accept(next, true), () => snapshot).finally(() => { reading = null })
   }
   // R-28. Only a click ends here. It sends, retries and replays nothing.
   function recheck() {
-    return checking ||= check().then(next => accept(next, true)).finally(() => { checking = null })
+    if (inactive()) return Promise.reject(Object.assign(new Error('UNAUTHORIZED'), { code: 'UNAUTHORIZED' }))
+    return checking ||= check().then(next => inactive() ? snapshot : accept(next, true)).finally(() => { checking = null })
   }
-  setInterval(() => { if (!document.hidden) refresh() }, PERIOD)
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
-  window.addEventListener('focus', refresh)
+  const onVisible = () => { if (!document.hidden) refresh() }
+  const onFocus = () => { refresh() }
+  const pollTimer = setInterval(onVisible, PERIOD)
+  document.addEventListener('visibilitychange', onVisible)
+  window.addEventListener('focus', onFocus)
+
+  function dispose() {
+    if (lifecycle === 'disposed') return
+    lifecycle = 'disposed'
+    clearInterval(pollTimer)
+    document.removeEventListener('visibilitychange', onVisible)
+    window.removeEventListener('focus', onFocus)
+    listeners.clear()
+    reading = null
+    checking = null
+  }
+
   return {
     get current() { return snapshot },
     get paused() { return !!snapshot?.admissionPaused },
-    accept, refresh, recheck,
-    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) }
+    get disposed() { return lifecycle === 'disposed' },
+    accept, refresh, recheck, dispose,
+    subscribe(listener) {
+      if (lifecycle === 'disposed') return () => {}
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
   }
 }

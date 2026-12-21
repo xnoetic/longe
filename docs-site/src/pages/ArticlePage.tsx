@@ -71,31 +71,42 @@ export default function ArticlePage() {
   const valid = isCollection(params.collection)
   const article = valid ? getArticle(collectionId, params.slug ?? 'index') : undefined
 
-  // 正文按需加载：先看模块级缓存（切回读过的文章直接渲染），没有才异步取。
+  // 正文按需加载：显式状态机（loading | loaded | error），先查模块级缓存，失败可重试。
   const bodyKey = article ? `${collectionId}/${article.slug}` : ''
-  const [loadedBody, setLoadedBody] = useState<{ key: string; body: string } | null>(null)
+  const cachedBody = article ? getCachedArticleBody(collectionId, article.slug) : undefined
+  const [bodyState, setBodyState] = useState<
+    | { key: string; status: 'loaded'; body: string }
+    | { key: string; status: 'error' }
+    | null
+  >(null)
+  const [retryCount, setRetryCount] = useState(0)
+
   const body =
-    loadedBody?.key === bodyKey
-      ? loadedBody.body
-      : article
-        ? getCachedArticleBody(collectionId, article.slug)
-        : undefined
-  const bodyLoading = !!article && body === undefined
+    bodyState?.key === bodyKey && bodyState.status === 'loaded' ? bodyState.body : cachedBody
+  const bodyLoadStatus: 'loading' | 'loaded' | 'error' = !article
+    ? 'loaded'
+    : body !== undefined
+      ? 'loaded'
+      : bodyState?.key === bodyKey && bodyState.status === 'error'
+        ? 'error'
+        : 'loading'
+  const bodyLoading = bodyLoadStatus === 'loading'
 
   useEffect(() => {
     if (!article || body !== undefined) return
     let cancelled = false
+    const key = `${collectionId}/${article.slug}`
     loadArticleBody(collectionId, article.slug)
       .then((text) => {
-        if (!cancelled) setLoadedBody({ key: `${collectionId}/${article.slug}`, body: text })
+        if (!cancelled) setBodyState({ key, status: 'loaded', body: text })
       })
       .catch(() => {
-        /* 取不到正文时保持骨架，不静默渲染空文章 */
+        if (!cancelled) setBodyState({ key, status: 'error' })
       })
     return () => {
       cancelled = true
     }
-  }, [article, body, bodyKey, collectionId])
+  }, [article, body, bodyKey, collectionId, retryCount])
 
   const { html, toc } = useMemo(
     () => (body ? renderMarkdown(body) : { html: '', toc: [] }),
@@ -328,8 +339,22 @@ export default function ArticlePage() {
               )}
             </div>
 
-            {bodyLoading ? (
+            {bodyLoadStatus === 'loading' ? (
               <ProseSkeleton />
+            ) : bodyLoadStatus === 'error' ? (
+              <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
+                <p>正文加载失败，请检查本地文档服务后重试。</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBodyState(null)
+                    setRetryCount((n) => n + 1)
+                  }}
+                  className="mt-3 rounded-md border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                >
+                  重新加载
+                </button>
+              </div>
             ) : (
               <div
                 ref={proseRef}

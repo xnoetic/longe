@@ -64,6 +64,9 @@ export function mountHelpDetail(container, selectTopic) {
   }
   if (typeof reader.addEventListener === 'function') {
     reader.addEventListener('pointerdown',event => { backdropArmed = event.button === 0 && outside(event) })
+    reader.addEventListener('pointerup',event => { if (backdropArmed && !outside(event)) backdropArmed = false })
+    reader.addEventListener('pointercancel',() => { backdropArmed = false })
+    reader.addEventListener('close',() => { backdropArmed = false })
     reader.addEventListener('click',event => {
       if (!backdropArmed) return
       backdropArmed = false

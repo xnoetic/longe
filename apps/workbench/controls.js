@@ -18,9 +18,10 @@ function renderPanel(){
   const checkSig=(s.turnChecks||[]).map(c=>[c.task,c.boundarySeq,c.changeLabel,c.statusLabel,c.outOfScopeHitCount||0,c.unregisteredWriteCount||0,c.failedTools?.length||0,c.deniedActions?.length||0,c.incompleteTodoCount||0].join(':')).join(',')
   const instrSig=s.instructions?JSON.stringify(s.instructions):''
   const extraSig=JSON.stringify([s.deliveryMetrics||null,s.normsCheckups||null])
-  const version=[session||'',through,s.phase||'',s.revision||0,s.authorized?1:0,s.access||'',
+  const version=[session||'',through,s.phase||'',s.orphan?1:0,s.hostVerifying?1:0,s.revision||0,s.authorized?1:0,s.access||'',
     s.executor||s.agent||'',s.workspace||'',s.bound?1:0,s.folder?1:0,s.readOnly?1:0,s.tutorial?1:0,
-    projectTitle(s),s.label||'',s.destination||'',s.hasTurns?1:0,events.length,checkSig,instrSig,extraSig].join('|')
+    projectTitle(s),s.model||'',s.label||'',s.destination||'',s.capacity||0,s.reserve||0,
+    s.document?.id||'',s.document?.state||'',s.target||'',s.hasTurns?1:0,events.length,checkSig,instrSig,extraSig].join('|')
   if(version===sideVersion)return
   sideVersion=version
   const {turns,requests,tools,totals,latest,stats}=traceModel
@@ -54,7 +55,7 @@ function renderPanel(){
   ]
   const availableHistory=s.available.length?'当前模型可用的历史　'+s.available.map(n=>'#'+n).join('、'):'尚未交接历史'
   const failed=traceModel.rows
-    .filter(r=>r.kind==='error'||['结果未知','中断','结果待核对'].includes(r.phase))
+    .filter(r=>r.kind==='error'||['MODEL_OUTCOME_UNKNOWN','INTERRUPTED','PENDING_CHECK'].includes(r.phaseCode))
     .slice(-5)
     .map(row=>({key:row.key,seq:row.seq,preview:row.preview.slice(0,96)}))
   const feedback=events.filter(e=>e.item.kind==='feedback').map(e=>e.item.text)
@@ -233,14 +234,15 @@ function beginTrigger(value){
 }
 async function chooseExcerpt(row){
   await ensureSession()
+  if(aborted)return
   const current=session,position=input.selectionStart,draft=input.value
   const data=await call('reference',{session,source:row.session})
-  if(session!==current||input.value!==draft)throw Error('STALE')
+  if(aborted||session!==current||input.value!==draft)throw Error('STALE')
   const choices=data.items.map(item=>{
     const label=item.kind==='accepted'?'你':item.kind==='plan'?'计划':'Longe Agent'
     const choice=node('details',null,'excerpt')
     const insert=button('插入这段原文',()=>{
-      if(current!==session||input.value!==draft)throw Error('STALE')
+      if(aborted||current!==session||input.value!==draft)throw Error('STALE')
       $('organizer').close()
       insertText('引用《'+data.title+'》 · #'+item.seq+'\n> '+item.text.split('\n').join('\n> ')+'\n',position,position)
     },'outline')
@@ -263,8 +265,9 @@ function commands(){
     ['feedback','记录本机会话反馈',feedback]
   ]
 }
-let pickIndex=0,choices=[],optionNodes=[]
-function closeSuggestions(){
+let pickIndex=0,choices=[],optionNodes=[],suggestDismissedValue=null
+function closeSuggestions(dismiss=false){
+  if(dismiss)suggestDismissedValue=input.value
   $('suggestions').hidden=true
   $('suggestions').replaceChildren()
   input.removeAttribute('aria-activedescendant')
@@ -304,7 +307,7 @@ function suggestions(update){
     choices.push(run)
   }
   if(trigger.sign==='/'){
-    if(!catalog)loadSkills().then(()=>{if(!aborted&&document.activeElement===input)suggestions(true)}).catch(()=>{})
+    if(!catalog)loadSkills().then(()=>{if(!aborted&&document.activeElement===input&&suggestDismissedValue!==input.value)suggestions(true)}).catch(()=>{})
     const query=term==='files'?'file':term
     const rank=(key,label,desc)=>{
       if(!query)return 1
@@ -361,7 +364,7 @@ function suggestionKeys(e){
   if(!['ArrowDown','ArrowUp','Escape','Tab','Enter'].includes(e.key))return false
   if(e.key==='Enter'&&e.shiftKey){closeSuggestions();return false}
   e.preventDefault()
-  if(e.key==='Escape')closeSuggestions()
+  if(e.key==='Escape')closeSuggestions(true)
   else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
     pickIndex=(pickIndex+(e.key==='ArrowDown'?1:-1)+choices.length)%choices.length
     highlightChoice()
@@ -381,10 +384,10 @@ function initControls(){
     if(panel?.matches(':popover-open')&&!panel.contains(e.target)&&!$('contextRing').contains(e.target))closeContextPanel()
   })
   addEventListener('resize',placeContextPanel)
-  input.addEventListener('input',()=>suggestions())
-  input.addEventListener('compositionend',()=>suggestions())
-  input.addEventListener('blur',closeSuggestions)
-  input.addEventListener('click',closeSuggestions)
+  input.addEventListener('input',()=>{suggestDismissedValue=null;suggestions()})
+  input.addEventListener('compositionend',()=>{suggestDismissedValue=null;suggestions()})
+  input.addEventListener('blur',()=>closeSuggestions(true))
+  input.addEventListener('click',()=>closeSuggestions(true))
   document.addEventListener('keydown',e=>{
     if(e.isComposing||e.defaultPrevented)return
     if(e.key==='Escape'&&$('contextPanel')?.matches(':popover-open')){
@@ -403,7 +406,7 @@ function initControls(){
     // S-9. Two separate presses of Escape, for the same task, ask it to stop.
     const now=performance.now()
     if(e.key!=='Escape'||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||
-      !state?.busy||state.pending||state.phase==='stopping'||opening){stopPress=null;return}
+      aborted||sending||opening||starting||!!presenting||!state?.busy||state.pending||state.phase==='stopping'){stopPress=null;return}
     e.preventDefault()
     if(stopPress?.task===state.task&&now-stopPress.at<1800){stopPress=null;guard(stopTask)()}
     else{stopPress={task:state.task,at:now};toast('再按一次 Esc 停止当前任务',null,null,1800)}
