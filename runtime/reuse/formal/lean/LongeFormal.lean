@@ -62,3 +62,10 @@ import LongeFormal.Expedition.BlueprintTemplates
 import LongeFormal.Expedition.Construction
 import LongeFormal.Expedition.LayoutSync
 import LongeFormal.Expedition.ShowPreferences
+import LongeFormal.Sandbox.Types
+import LongeFormal.Sandbox.WritableRoots
+import LongeFormal.Sandbox.AdditionalWritableRoots
+import LongeFormal.Sandbox.LandlockConfinement
+import LongeFormal.Sandbox.PolicyResolution
+import LongeFormal.Sandbox.PolicyGate
+import LongeFormal.Sandbox.ScopedExecution

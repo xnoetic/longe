@@ -1,0 +1,73 @@
+model: Sandbox/PolicyResolution.lean
+reviewedAt: 2363789635a5894097c99f519ea4ea4a6e47ddb6
+anchors:
+- symbol: Longe.Sandbox.SandboxHostSafety.EnsurePolicyAvailable
+  pathHint: src/Longe.Sandbox/SandboxHostSafety.cs
+  role: guard
+  claims:
+  - confined_denied_after_unconfined
+  assumptions:
+  - unconfined-dynamic-code-execution-disables-confined-policies-until-restart
+  normalizedSignatureHash: sha256:d05b2ec098efff97faa93708a0ae10dfd76df60d9bd7cab23dbc04cd7987e26e
+  normalizedBodyHash: sha256:9f60004321ff9eb8b6b805cab7553918cde35f20d1fc391a6dba1c2b63a50b9a
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SessionSandboxState.Snapshot
+  pathHint: src/Longe.Sandbox.Local/SessionSandboxState.cs
+  role: transition
+  claims:
+  - unbound_world_policy
+  - bound_effective_policy
+  - bound_fallback_workspace
+  - scope_write_root_outside_surface_denied
+  assumptions:
+  - scope-write-roots-must-be-subset-of-workspace-write-surface
+  normalizedSignatureHash: sha256:d99c4a729899ed134502090159ecd92d7ed9c18982178061d390de171efd9255
+  normalizedBodyHash: sha256:1f5247ded1a83b87ea076f799373aaf1ec8857393db0ac18f5e1e9f978bbf232
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SessionSandboxState.WorkspaceFor
+  pathHint: src/Longe.Sandbox.Local/SessionSandboxState.cs
+  role: transition
+  claims:
+  - bound_fallback_workspace
+  assumptions:
+  - unfinalized-header-cwd-falls-back-to-default-workspace-without-caching
+  normalizedSignatureHash: sha256:81592fadbac5bde9c778166a6b8d2f99624e0626db769c9779a78a67908febb5
+  normalizedBodyHash: sha256:b990b9380f6ea9e6aef8511077ecdf7413ebebf20cf84c2a96b859d5f8a4563e
+  referencedSymbolsHash: sha256:d6b8660011256648da59fdb90fa4aeeeed50a45af331419172c9065bba58cabd
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxState.EscalateAsync
+  pathHint: src/Longe.Sandbox.Local/SandboxState.cs
+  role: transition
+  claims:
+  - unbound_world_policy
+  assumptions:
+  - world-sandbox-policy-only-escalates-monotonically
+  normalizedSignatureHash: sha256:2b2bdeb556569c6eb4f38755f29ebfac4fe46a7d790d34093a988658aa8d9758
+  normalizedBodyHash: sha256:7832babe6ad15c3a38e34a2e91629c57745479c807fe8a282c65e985d9c70173
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedSubprocessRuntime.PrepareLaunchCore
+  pathHint: src/Longe.Sandbox.Local/SandboxedSubprocessRuntime.cs
+  role: transition
+  claims:
+  - unbound_world_policy
+  - bound_effective_policy
+  assumptions:
+  - bound-session-spawn-overrides-cwd-and-freezes-environment-snapshot
+  normalizedSignatureHash: sha256:159c9eb7d3ee7d63195560766a11aabc05166e9e9e5d390ff1798ac533830ed9
+  normalizedBodyHash: sha256:36ae2eeee16882bb6dde4ee5d582e44fa9eef4595cf6abd0ccbea20084a862b3
+  referencedSymbolsHash: sha256:35509583a1365c25c75246d8f6d5e7de73adfecdc49d8a255bd6673ad824306c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedSubprocessRuntime.SpawnPreparedCore
+  pathHint: src/Longe.Sandbox.Local/SandboxedSubprocessRuntime.cs
+  role: transition
+  claims:
+  - bound_effective_policy
+  assumptions:
+  - spawn-consumes-frozen-launch-environment-overrides
+  normalizedSignatureHash: sha256:a0a5f5f5cebde63d8b1899cb1cf09edab3ed038196df8af163199296d0cd0dfd
+  normalizedBodyHash: sha256:24fe6fc5a802d2200b67ba82d44b9a343a437fcb311df539ab8dc78bf7cd9f68
+  referencedSymbolsHash: sha256:cd7170dc1c930729bef5bb8011de59a15e7dbac4eb942fa829b6aaba74930737
+  disposition: mapped

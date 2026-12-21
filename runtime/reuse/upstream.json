@@ -134,6 +134,36 @@
         "Longe.Skill.Library.Local.Tests": 59
       },
       "skips": []
+    },
+    "sandbox": {
+      "title": "本地文件系统与操作系统沙箱（Seatbelt / Landlock）",
+      "milestone": "M7、M8",
+      "projects": [
+        "Longe.Fs.Local",
+        "Longe.Sandbox.Local"
+      ],
+      "tests": {
+        "Longe.Fs.Tests": 11,
+        "Longe.Fs.Local.Tests": 27,
+        "Longe.Sandbox.Local.Tests": 53
+      },
+      "skips": [
+        "Longe.Sandbox.Local.Tests.LandlockAndProbeTests.Linux_landlock_confines_reads_and_writes_across_direct_and_grandchild_processes",
+        "Longe.Sandbox.Local.Tests.SandboxTests.Prepared_launch_reports_the_backend_evidence",
+        "Longe.Sandbox.Local.Tests.SandboxTests.Sandbox_plugin_uses_the_exact_injected_child_environment_policy"
+      ]
+    },
+    "office-to-pdf": {
+      "title": "Office 转 PDF 受控转换队列与生命周期外壳",
+      "milestone": "M8",
+      "projects": [
+        "Longe.OfficeToPdf.Contracts",
+        "Longe.OfficeToPdf"
+      ],
+      "tests": {
+        "Longe.OfficeToPdf.Tests": 67
+      },
+      "skips": []
     }
   },
   "files": {
@@ -506,8 +536,8 @@
     },
     "formal/lean/LongeFormal.lean": {
       "upstream": "5363bbb3cc21acb37ad10c88a85acf3d076d90821525fb35424af577e64500be",
-      "reason": "只导入随代码迁入、仍在本目录的 50 个旧模型（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征的蓝图与营地、技能库的外部副本与 Git 来源、LocalStorage），保留旧仓的导入顺序与头注释；清单准入与语义版本两个模型随 packages 批次删除（#111 条件 3）",
-      "local": "41c72cf27e615416e09f3a04c05dd851ca69b7111457e44a61f6501fa34dd023"
+      "reason": "根文件导入随复用批次迁入的 57 个旧模型（含本批新增的 7 个 Sandbox 模型）",
+      "local": "f56a78745249e7d5480a26417af12ae414387f038c3408d2001a793728523ec7"
     },
     "formal/lean/LongeFormal/DurableTasks/Idempotency.lean": {
       "upstream": "0b0f8ad990da4cca0b621bf2db9b5f4cad307cc933fa17935b47e4137769c4b7"
@@ -671,6 +701,29 @@
     "formal/lean/LongeFormal/Protocols/CodexForeignMcpDiagnostic.lean": {
       "upstream": "791c0ef3e4f1af393eabc64f3d62b87371f3e50050def7ba283f0610a1162da7"
     },
+    "formal/lean/LongeFormal/Sandbox/AdditionalWritableRoots.lean": {
+      "upstream": "6f295ef9241b102452e6ae5b0def853f38304e33369e61de6e96debe23f27e2f"
+    },
+    "formal/lean/LongeFormal/Sandbox/LandlockConfinement.lean": {
+      "upstream": "aa2b96332f158e3296d5a178e78de24334e0d2a2ac565475aeabd648255a2407"
+    },
+    "formal/lean/LongeFormal/Sandbox/PolicyGate.lean": {
+      "upstream": "6505013fbec417272eab15e396b81b1ca415b2c1747a689dfb5dd5008d129e89"
+    },
+    "formal/lean/LongeFormal/Sandbox/PolicyResolution.lean": {
+      "upstream": "c097ccbf406ccac126d95d034aabda77f3fe1162c77f14031401a24a97b9c192"
+    },
+    "formal/lean/LongeFormal/Sandbox/ScopedExecution.lean": {
+      "upstream": "94dea80d42feeda6941713ee4b750222eb992d9eaafcfce8ceb2124d6002480d"
+    },
+    "formal/lean/LongeFormal/Sandbox/Types.lean": {
+      "upstream": "2f606a5138dbb2fff4fdd92b47ad2d4410c7ae682e745061d96c62060c77884d"
+    },
+    "formal/lean/LongeFormal/Sandbox/WritableRoots.lean": {
+      "upstream": "25be370a18dd231d031d5230ec85280f1fb33d8cbfe93429d7f3aef2a1d2d525",
+      "reason": "注释指向旧仓 formal/lean/findings/（不搬缺陷记录，同 #124）",
+      "local": "0179d9ae92fc210afdb2963a9eec151a62c6e2d077c83eef20b3d2de11b0b097"
+    },
     "formal/lean/LongeFormal/Skills/ExportJournal.lean": {
       "upstream": "7b78cee096630605bf14e568fd890c7e78e3717377d7dd51950c325dcc91fdea"
     },
@@ -822,6 +875,27 @@
     },
     "formal/lean/anchors/Protocols/CodexForeignMcpDiagnostic.yaml": {
       "upstream": "4721f50affe968f141d73ca5f65bf0fd8dad208e6f37a53092098ea50270fa50"
+    },
+    "formal/lean/anchors/Sandbox/AdditionalWritableRoots.yaml": {
+      "upstream": "47e6708799cff88fce854b8ae42427382730520931cc92cdd9fe28758b1bcfec"
+    },
+    "formal/lean/anchors/Sandbox/LandlockConfinement.yaml": {
+      "upstream": "536132787546b136143e4b28c7681a8c995f2478dc7134f61e3e05e82de5bf63"
+    },
+    "formal/lean/anchors/Sandbox/PolicyGate.yaml": {
+      "upstream": "db73164ba96667dc2b5a6c0fdb73f4cfa6293cbdd0e67e52edeb2dd0ec1105f0"
+    },
+    "formal/lean/anchors/Sandbox/PolicyResolution.yaml": {
+      "upstream": "fd542d8c94a7978d793b26d450771978a2ba538608ebedc4989505731b0684fa"
+    },
+    "formal/lean/anchors/Sandbox/ScopedExecution.yaml": {
+      "upstream": "2640648f878c3747d6d36d9775db9d02b6b3250af20e28edd1b34a738e8a5eb9"
+    },
+    "formal/lean/anchors/Sandbox/Types.yaml": {
+      "upstream": "b601a93fc80fd807951f12ded1f97d126c4a4e88ce194d7a59e08e977dc601d5"
+    },
+    "formal/lean/anchors/Sandbox/WritableRoots.yaml": {
+      "upstream": "613e8f7ddecd9ca0e5e02596b23a0cee00985a2874a3e19d8b5e2b252dc356f7"
     },
     "formal/lean/anchors/Skills/ExportJournal.yaml": {
       "upstream": "0575d94f5b7d9b10bf2447afd15b4eb6acb024f352a741f7c1961736653631c2"
@@ -1265,6 +1339,29 @@
     "src/Longe.ExternalAgents/Longe.ExternalAgents.csproj": {
       "upstream": "0529a1c9510ca72c76ef40d81b5bee2d0f52778fdd26c905174cf2ebd59d5d48"
     },
+    "src/Longe.Fs.Local/FsLocalConfig.cs": {
+      "upstream": "689e7b5ad66047cba88453acb71ede85731e3530d167e809729f350f60714433"
+    },
+    "src/Longe.Fs.Local/LocalFileSystem.Write.cs": {
+      "upstream": "1f0ae8c08ea0dea935bd950711a9153862a22759cbd5d2094267ab70d5883dbf"
+    },
+    "src/Longe.Fs.Local/LocalFileSystem.cs": {
+      "upstream": "a5cc415bbd56ac80251ffa7eaee5f64f53184f39cb29eda841ed08b2e6b809e5"
+    },
+    "src/Longe.Fs.Local/LocalFileSystemPlugin.cs": {
+      "upstream": "7df1d036d0d6c93c67cd29942825f7552d45b59319cad5c3a195fce2c767ed2a"
+    },
+    "src/Longe.Fs.Local/LocalFileSystemTargetWatch.cs": {
+      "upstream": "031f67068d34e4e31ae96a91cc4da1b42b3afae8e1e4af74512da08a80f41b45"
+    },
+    "src/Longe.Fs.Local/LocalFileSystemWatch.cs": {
+      "upstream": "4d900c549637a8dd283fbdd17a81489299215e5a0ca3741a853c81b5493a81ac"
+    },
+    "src/Longe.Fs.Local/Longe.Fs.Local.csproj": {
+      "upstream": "65f5de07b19f0ea5af1dd6dda43ecb182876871d5b594aff6121a6035cb8f9d5",
+      "reason": "去掉三条旧市场展示元数据，其余原样保留",
+      "local": "bc0734b5d191bc7608dcbff7c6e75e0541b88e0f3ce66d773196bb552a4f0d88"
+    },
     "src/Longe.Fs/FsObservation.cs": {
       "upstream": "9f2fee315cb40c85d982c89a8c8990789ea9471777aba69832c6a756cbc9abce"
     },
@@ -1506,11 +1603,82 @@
     "src/Longe.Novel.Review/ReviewContracts.cs": {
       "upstream": "e687a867d3854cdd1403c15ee7cdd09127e233fc705009192aaa2cdacff45749"
     },
+    "src/Longe.OfficeToPdf.Contracts/IOfficeToPdf.cs": {
+      "upstream": "5536b1d394cc4a756c2f26eaa6bcba46b914463f71bc940dd7161c7a2d7da2ac"
+    },
+    "src/Longe.OfficeToPdf.Contracts/Longe.OfficeToPdf.Contracts.csproj": {
+      "upstream": "61b3a57d370f2f288eb09d3477ba640e8a9bba95e6a3ebb8ca503ed95fd8f8da"
+    },
+    "src/Longe.OfficeToPdf.Contracts/OfficeToPdfError.cs": {
+      "upstream": "0a541f3248942b4739a2bf0bad651e0a941edcf13260d1b202822b505b8640ae"
+    },
+    "src/Longe.OfficeToPdf/ConversionQueue.cs": {
+      "upstream": "cc12392f2adc7ff5d2dee887c78b7031357dc3c7672e4a5ebb4a631d58c35637"
+    },
+    "src/Longe.OfficeToPdf/Longe.OfficeToPdf.csproj": {
+      "upstream": "6bba337c2c725df43738fd1a2a48b4fcff96e82a99f8ebb27cb630757b0c1a09",
+      "reason": "去掉三条旧市场展示元数据",
+      "local": "c583b5ad48da00c315adbfd206c67963815bfa7554c5b25027adbaf8e77578b7"
+    },
+    "src/Longe.OfficeToPdf/OfficeToPdfOptions.cs": {
+      "upstream": "46961ee92d9f2d8be9393b3a4167080f49d29ecf093ba83589717828db2af990",
+      "reason": "新增显式 ScratchBaseDirectory 选项，供宿主传入私有临时根绝对路径（#122 纪律）",
+      "local": "83bddef48b9514d7e1e8152627dbea00d041c50a6033d3361f2a9be44d2c755c"
+    },
+    "src/Longe.OfficeToPdf/OfficeToPdfPlugin.cs": {
+      "upstream": "b5e4ac1cae0b2921806f4ffe048ae9b0c0b6645376d3bf370bbef6b133e0e6b7"
+    },
+    "src/Longe.OfficeToPdf/OfficeToPdfProvider.cs": {
+      "upstream": "c4a3bce4bbd1eaf2b18da2010f60b0784894d0cb9fbbe0de768648cd4d0cc45f",
+      "reason": "私有临时目录只收宿主显式传入的绝对路径，拒绝空值、空白与相对路径，去掉 LONGE_HOME、~/.longe 与系统临时目录回退（#122 纪律）",
+      "local": "677ff2152f028318378b173c6e86371c51aea6d6ba9be86ae5d2a9b2f1f4794b"
+    },
+    "src/Longe.OfficeToPdf/OfficeToPdfTypes.cs": {
+      "upstream": "5fc6d6e1fc7ae2fa55394218ff38a2018b5a2207c12b9bf1c6ed00a142a9f184"
+    },
+    "src/Longe.OfficeToPdf/Properties/AssemblyInfo.cs": {
+      "upstream": "840f2376148b2189a1fedbadb2c99942101e81aa3ffe2d2348fa77d78c95b3b7"
+    },
     "src/Longe.Protocols/BoundedLineReader.cs": {
       "upstream": "ade32481deace8fb3576fb6995d23839c43daa132a9c34819945585d32d93fe3"
     },
     "src/Longe.Protocols/Longe.Protocols.csproj": {
       "upstream": "2c82dae7a6492e5dc0d99b6b5a5d1c89a4702b892f71757981e46302949d6115"
+    },
+    "src/Longe.Sandbox.Local/LandlockProfile.cs": {
+      "upstream": "fca122cbef115aa8784876236ab7c6add7e149b72ea6a7a9e1cec75c973409ef"
+    },
+    "src/Longe.Sandbox.Local/Longe.Sandbox.Local.csproj": {
+      "upstream": "2ee3662a7eb306d7a5343e439d34caff0e1d1d2e2461319cd7900d260751bd48",
+      "reason": "去掉三条旧市场展示元数据与指向未迁入 Longe.Experimental.Worktree.Tests 的友元声明",
+      "local": "3a876539946a9b7e39e8e0b8b25948720bde2a0a6cd52db442dbe9989a09cecb"
+    },
+    "src/Longe.Sandbox.Local/SandboxPlugins.cs": {
+      "upstream": "5c9a12366f8b91917e222dd4da5dbfcac59c4536ebfca68e9f95e009550e53ca"
+    },
+    "src/Longe.Sandbox.Local/SandboxProbe.cs": {
+      "upstream": "1969f60e029566e75c196d583c1ed55960cb6c620668573ec7500de3ad8c7d41"
+    },
+    "src/Longe.Sandbox.Local/SandboxState.cs": {
+      "upstream": "a4ddab64259aeb88115e7e43d0240d54622db2226a30bb20a101eae8f66d6138"
+    },
+    "src/Longe.Sandbox.Local/SandboxStateConfig.cs": {
+      "upstream": "de80e2ce98026cb631e6d9f1e7cf2745b5c2bafb993f23242812a5079b54fd59"
+    },
+    "src/Longe.Sandbox.Local/SandboxWritableRoots.cs": {
+      "upstream": "c1c74d7fa3dfe8354514709fb5af40c69939607b1815ed9edbee0f861074561b"
+    },
+    "src/Longe.Sandbox.Local/SandboxedFileSystem.cs": {
+      "upstream": "645d19cb592dd12fd06bcf0e0afc6e6abb755262f4a8f8d06ea9df609880f095"
+    },
+    "src/Longe.Sandbox.Local/SandboxedSubprocessRuntime.cs": {
+      "upstream": "5b36e293aba6ef46a6d8426fbf5f99527d72b31646e510f24882c66649a42501"
+    },
+    "src/Longe.Sandbox.Local/SessionSandboxState.cs": {
+      "upstream": "22db14569040739bf3cdc2976fe1d515e25499ba28c246dae15d17719cec20c1"
+    },
+    "src/Longe.Sandbox.Local/native/longe-landlock-run.c": {
+      "upstream": "78f8b3173cd9741721bed77c25ee85eb3224bd83372faa709d40e58610e07652"
     },
     "src/Longe.Sandbox/IToolManagedSandboxEscalation.cs": {
       "upstream": "f7f11bea5573ad55cc5fcde7ef568cf3aca0f622f5e05f36d279d1c2938273ce"
@@ -1850,6 +2018,26 @@
       "reason": "只保留外部执行者环境测试，去掉旧 Agent 循环、子 Agent 与 CLI 适配的引用",
       "local": "3fde01a4c42d47a904654c970804919c70fa9d14f2e47a6dd5621d8c2cced1da"
     },
+    "tests/Longe.Fs.Local.Tests/BoundedBinaryReadTests.cs": {
+      "upstream": "6afbd27ff1c4f56f52bf93f278a2ee57cd2b7de38170abe43c99119ea799569f"
+    },
+    "tests/Longe.Fs.Local.Tests/FsGuardedFindingTests.cs": {
+      "upstream": "e5b2a03eb9eee4a69472693aed71bcf060afca4300e8bf29ac35ba8841d72271"
+    },
+    "tests/Longe.Fs.Local.Tests/Longe.Fs.Local.Tests.csproj": {
+      "upstream": "2df268f99afdeeccf9a3aae2c3cee17ff791cecc6c3df3024f9931661b4a97f4",
+      "reason": "去掉未迁入的 Attachment.Local、Core.Tools、Fs.Tools 引用，只保留纯本地文件系统测试",
+      "local": "39626ab73b8eee0c391c4a92eff76adad63046bc07dd432073beb0c95485fe1c"
+    },
+    "tests/Longe.Fs.Local.Tests/WatchTargetTests.cs": {
+      "upstream": "9fec256b307b4c7a39e8c91c6d2570ae9f05c0c725181207c8e3a32d10b063f8"
+    },
+    "tests/Longe.Fs.Tests/Longe.Fs.Tests.csproj": {
+      "upstream": "635b63c759d91307ec857dca7c4fc9f4c0a38838cc881a2163c327a080b9691b"
+    },
+    "tests/Longe.Fs.Tests/WatchTests.cs": {
+      "upstream": "44339aa12ecc3212fc6119c377978a560375e8ae9ef90ab1d5e0c1ccb27c0b61"
+    },
     "tests/Longe.Http.Tests/HostHttpEgressServiceTests.cs": {
       "upstream": "5e94c5946b2b78e5cfcf56940c8e802755e2efd291f0fdc83f2a6fa8c8decb9b"
     },
@@ -2116,11 +2304,55 @@
     "tests/Longe.Novel.Review.Tests/ReviewFixture.cs": {
       "upstream": "022f418205143287f9debded69ef00c4e584bf7645ef17c96900615096a54a5b"
     },
+    "tests/Longe.OfficeToPdf.Tests/ConversionQueueTests.cs": {
+      "upstream": "46b5990b2787cf6a14d1c14ad9ac18776216ca1e2a5a3c9a8eae306bbee65359"
+    },
+    "tests/Longe.OfficeToPdf.Tests/Longe.OfficeToPdf.Tests.csproj": {
+      "upstream": "a78cb6bd0e01b7f91f8b1b6a0d606a5b2db3e1e3c0d4f58ebcd5bc30a39b41af"
+    },
+    "tests/Longe.OfficeToPdf.Tests/OfficeToPdfProviderTests.cs": {
+      "upstream": "ed14158a8102be7539cfbc354f469e735df8773be52cb1f7521f354ffbb85224",
+      "reason": "为所有构造 OfficeToPdfProvider 的测试选项显式传入测试隔离目录 TestEnvironmentIsolation.Home",
+      "local": "1366f894ffe6e0da7fbd114eb1d8f479a171b3cf2a81e157825c7997047386d0"
+    },
     "tests/Longe.Protocols.Tests/BoundedLineReaderTests.cs": {
       "upstream": "9e3d8b15caeaeb763f49427bb7edba6d8804b99a1637117d798f2f35ae2a2b92"
     },
     "tests/Longe.Protocols.Tests/Longe.Protocols.Tests.csproj": {
       "upstream": "e810bf429988eb8eb9cdc27c550c6d2e0a344ada712338d528415cc9508867b2"
+    },
+    "tests/Longe.Sandbox.Local.Tests/LandlockAndProbeTests.cs": {
+      "upstream": "651bc554b5ab4cafc9a11215cac696c15a0de8f3380c9764447a4808d7eb5aac",
+      "reason": "仅 Linux Landlock 生效的用例改用 LinuxLandlockFact 显式登记跳过，不再静默 return",
+      "local": "b0ae042ce456c59a06ee65f6294ebd7144ef64f75c6c84f73a75492bf41a97d4"
+    },
+    "tests/Longe.Sandbox.Local.Tests/Longe.Sandbox.Local.Tests.csproj": {
+      "upstream": "a36ae9b2228eb9aa063c03695e4c699b6571958e021a86fe6978996bb3009f49",
+      "reason": "去掉未迁入的 Core.Agent、Interaction、Session.Projection.Runtime 引用（SessionSandboxTests 未迁入），只保留独立可运行的 8 份沙箱测试",
+      "local": "9677e2abcf64020489fc8b56071241e5d0ca6db3030c18e6d7cf69366c3cb62f"
+    },
+    "tests/Longe.Sandbox.Local.Tests/Review1176RegressionTests.cs": {
+      "upstream": "c900bd37fe9face177f7cc2e569c623abd2ba71a555d30ef42c49f0464243ff6"
+    },
+    "tests/Longe.Sandbox.Local.Tests/Review1187ScopeNarrowingTests.cs": {
+      "upstream": "f147dd25a313059584dd408af48337eea1a33b39598e4ea3d74cfb9034b07b47"
+    },
+    "tests/Longe.Sandbox.Local.Tests/SandboxAdditionalWritableRootsTests.cs": {
+      "upstream": "22c827f38420d2a79dd7e079b75ea522efcec39e358d8fe5d9901d4109b9ee2a"
+    },
+    "tests/Longe.Sandbox.Local.Tests/SandboxFindingsRegressionTests.cs": {
+      "upstream": "ce05a799c8110fe58d382db5ce3a435888f98bc400ec2ef2d18329853cb03f52"
+    },
+    "tests/Longe.Sandbox.Local.Tests/SandboxRunnerDiagnosticsTests.cs": {
+      "upstream": "f8b3d540b8106ac3772f93b9d5f6ffb450edfc6a83bb1f52af44a680e4f0ff0e"
+    },
+    "tests/Longe.Sandbox.Local.Tests/SandboxTests.cs": {
+      "upstream": "a48e8628e6298a134123dc6532abdcb3525716e8d7b7d3e840f31b5d72ef34a5",
+      "reason": "两条仅 macOS Seatbelt 生效的用例改用 MacOSOnlyFact 显式登记跳过，不再静默 return",
+      "local": "5178ce64d005b55e97dafab7eafc6749b6e5ebb2147738ca1fcfd23fecbe37ad"
+    },
+    "tests/Longe.Sandbox.Local.Tests/SandboxWritableRootsTests.cs": {
+      "upstream": "a0c45a84aad7e464e698798e3d04148d7531b981a0239d865b032fc41ad0077e"
     },
     "tests/Longe.Skill.Library.Local.Tests/GitSkillSourceTests.cs": {
       "upstream": "93dfcaa9374f2c6eb7b69618f3e8d0b73787a8d50db7880e9b56c4c2555daaf6"
@@ -2183,14 +2415,20 @@
     "tests/TestSupport/EphemeralKestrel.cs": {
       "upstream": "aec4ea918355fdc0351812f6a010c2ba87b0c2be345a01455a9612419ea22038"
     },
+    "tests/TestSupport/FakeAgentBase.cs": {
+      "upstream": "72f8ea06fffbec3facf20c149a562317820bcc6b1d18c068d76d42e0d3035c5f"
+    },
     "tests/TestSupport/LocalTestTree.cs": {
       "upstream": "a1a8a0b057a3242559d1bd4c22f64323dc6fa65b420247ed4515122fdad42b07"
+    },
+    "tests/TestSupport/SandboxFixtureDirectory.cs": {
+      "upstream": "69efee087cb49298ed35985367fb9525d9c1f22ea07f4e1d2f88f50061498ff2"
     }
   },
   "added": {
     "Longe.Reuse.slnx": {
-      "sha256": "83ce03bcdce2ceb7a464d8a2de499997c1f7746e628a87c97821122191ceb152",
-      "reason": "本目录的解决方案，另含所依赖的 runtime/cordis 工程以便还原"
+      "sha256": "8f06801fa35f18fbcf4d5591c7dfe2d3a4b061b49b8cc0fe560085c691ff062f",
+      "reason": "复用批次独立解决方案（与宿主隔离），加入 sandbox 与 office-to-pdf 工程"
     },
     "tests/Longe.DurableTasks.Tests/ExplicitHomeTests.cs": {
       "sha256": "c91a615cd9b862ff0d8f82faded49a6d74f8355cad3ac69b49de5fa14098049b",
@@ -2279,6 +2517,10 @@
     "tests/Longe.Novel.Review.Tests/ReviewSampleFixture.cs": {
       "sha256": "1081252ff319c06c97ee5fb50355d53fb8570cd0326cdac8d76ac0f05e22b971",
       "reason": "替换旧仓 tests/Longe.Novel.Review.Tests/LiveM58Fixture.cs，改读 Fixtures/review-sample/ 下的合成样例（所有者 2026-12-17 裁定换掉真实试跑的样例）"
+    },
+    "tests/Longe.OfficeToPdf.Tests/ExplicitScratchRootTests.cs": {
+      "sha256": "f94d7a5a9fd9b9bae239ba180953aa0b96efb68e3a1222ef55e4b1269b7e0392",
+      "reason": "覆盖 OfficeToPdfProvider 与 OfficeToPdfPlugin 拒绝缺省、空白、相对路径及 LONGE_HOME 回退（#122 纪律）"
     },
     "tests/Longe.Skill.Library.Local.Tests/ExplicitRootTests.cs": {
       "sha256": "53f2af7413928bae3700e9c298051874a2804020845ecb3765b6a89f23e62b3c",
@@ -2537,6 +2779,41 @@
       "Skills/GitSkillLocale": {
         "batch": "skills",
         "theorems": 9,
+        "private": 0
+      },
+      "Sandbox/Types": {
+        "batch": "sandbox",
+        "theorems": 0,
+        "private": 0
+      },
+      "Sandbox/WritableRoots": {
+        "batch": "sandbox",
+        "theorems": 25,
+        "private": 0
+      },
+      "Sandbox/AdditionalWritableRoots": {
+        "batch": "sandbox",
+        "theorems": 21,
+        "private": 0
+      },
+      "Sandbox/LandlockConfinement": {
+        "batch": "sandbox",
+        "theorems": 18,
+        "private": 0
+      },
+      "Sandbox/PolicyResolution": {
+        "batch": "sandbox",
+        "theorems": 19,
+        "private": 0
+      },
+      "Sandbox/PolicyGate": {
+        "batch": "sandbox",
+        "theorems": 17,
+        "private": 1
+      },
+      "Sandbox/ScopedExecution": {
+        "batch": "sandbox",
+        "theorems": 13,
         "private": 0
       }
     }

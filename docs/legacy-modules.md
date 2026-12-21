@@ -37,7 +37,7 @@
 | PluginPackages 的 PackageAdmission、PackageAdmission.Abi 与所需清单类型，Evolution 的能力词表 | M4 清单准入 | 曾迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，已按 [#111](https://github.com/xnoetic/longe/issues/111) 条件 3 删除。按 [D-51](../semantics/decisions.md) 不整体接入宿主：旧清单没有 name、api、data，能力名不许带 @，宿主另写封闭准入，只取纯逻辑：包 ID 规则（[VerifiedPackage](../host/Longe.Core/ArchivePackage.cs)，总长仍以 128 为限，旧规则是 214）和版本范围比较（[Version3、VersionRange](../host/Longe.Core/Admission.cs)）。旧测试和旧模型 Packages/Admission、Packages/SemVer 里适用于宿主格式的用例移进了宿主测试，之后两个工程、它们的原测试和这两个模型一并删除。ABI 判定 `RequireAbi`（`runtime/reuse/src/Longe.PluginPackages/PackageAdmission.Abi.cs`）和能力词表的 `http:<origin>` 规范化（`runtime/reuse/src/Longe.Evolution/CapabilityTypes.cs` 的 `CapabilityVocabulary.HttpCapabilityFor`、`TryParseHttpOrigin`、`SuggestHttpCapability`）M4 用不上，没有移，原样留在 git 历史里，可从迁入它们的提交 `8a66ad5` 取（此后到删除前没有改动）。源规范化留给以后凭证盲注入的代理绑定目的地时再取。Evolution 其余部件归入「不能」 |
 | 远征：Expedition.Definitions，Expedition.Logbook 的蓝图校验、内建模板、营地存储与奖章目录 | M8 远征 | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。迁入的部分不读会话 |
 | 技能库：Skill.Library、Skill.Library.Local（中央库、本机发现、外部副本、Git 来源），Longe.Skill 的 SkillDocument、SkillModel、SkillContent，Workspace.Contracts（引擎用它的路径规整） | M8 技能库（D-78） | 已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通原测试，未接入产品。按 #122 收紧了库目录、导出记录目录和本机发现的路径 |
-| 上面各批对应的旧 Lean 模型 45 个（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征、技能库）及 M1 LocalStorage 的 5 个，共 50 个，连同锚点。清单准入与语义版本两个模型随 M4 批次删除 | M1、M7、M8 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考。配套的缺陷记录没有搬，原件留在旧仓 |
+| 上面各批与「最好搬」中已迁入沙箱批次对应的旧 Lean 模型 52 个（持久任务、子进程、执行者协议、出站重定向、会议、写作、远征、技能库、沙箱 7 个）及 M1 LocalStorage 的 5 个，共 57 个，连同锚点。清单准入与语义版本两个模型随 M4 批次删除 | M1、M7、M8 | 已迁入 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型)，在旧仓的 Lean 版本上构建并审计公理，只作建模参考。配套的缺陷记录没有搬，原件留在旧仓 |
 
 ### 还要搬
 
@@ -52,16 +52,16 @@
 | 命理：metaphysics-web、四个 client-expedition-metaphysics-*；八字、紫微的 Agent 工具与模型解释 | M8 | 同上 | 计算、保存档案和请求外部解释分开授权。工具与解释要经应用契约重新暴露，不走旧工具注册表和旧模型客户端 |
 | 技能库：Skill.Library.Web 的 SkillMarkdown 与面板静态页 | M8 | [D-78](../semantics/decisions.md)、[技能库界面](../semantics/skills/05-ui.md) | 引擎已迁入复用区。预览器 SkillMarkdown 要新加 Markdig 依赖，放在界面一侧还是工作进程一侧等界面定。面板静态页约 820 行只取栏目和交互，按 DESIGN.md 重画 |
 
-M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。已迁入的远征两个工程按同样口径展开，只另需 Core.Contracts、Storage、LocalStorage 和 Cordis 四个工程；技能库四个工程只另需 Core.Contracts、Http、Subprocess 和 LocalStorage 四个工程。旧 Lean 模型只作建模参考：随代码迁入、现在留下的 50 个（含写作 26 个、远征 5 个、技能库 2 个）在 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型) 构建并审计公理，不算任何场景的形式化验收；远征其余 39 个模型对应的代码没迁，技能另外 4 个模型对应的运行时部件按 D-78 不迁。新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
+M8 的依赖比看上去重。远征四个工程按工程引用展开后共 110 个工程，含旧账号、EVM 和旧 Web 客户端，搬之前先切适配层。已迁入的远征两个工程按同样口径展开，只另需 Core.Contracts、Storage、LocalStorage 和 Cordis 四个工程；技能库四个工程只另需 Core.Contracts、Http、Subprocess 和 LocalStorage 四个工程。旧 Lean 模型只作建模参考：随代码迁入、现在留下的 57 个（含写作 26 个、沙箱 7 个、远征 5 个、技能库 2 个）在 [runtime/reuse](../runtime/reuse/README.md#旧-lean-模型) 构建并审计公理，不算任何场景的形式化验收；远征其余 39 个模型对应的代码没迁，技能另外 4 个模型对应的运行时部件按 D-78 不迁。新模型按语义包写（[AGENTS.md](../AGENTS.md) 第 5 节）。
 
 ## 最好搬
 
 | 类别 | 旧模块 | 理由与前提 |
 | --- | --- | --- |
-| D-33 后续批次候选 | Subagent(+Definitions/Bridge)、ui-subagent；Goal(+RoundDriver)、ui-goal；Schedule、Routines、Jobs、Workflow、Webhook、file-trigger 及其界面；client-project-board；OfficeToPdf；Session.Title；memory、persona、Presets、ui-agent-preset；compaction-recipes；notify；git-read、git-checkpoint；crash-continue | 都是旧工作台功能，[经典工作台](workbench-classic.md)列为未接入。由所有者按批确认成熟度后升为「必须」 |
+| D-33 后续批次候选 | Subagent(+Definitions/Bridge)、ui-subagent；Goal(+RoundDriver)、ui-goal；Schedule、Routines、Jobs、Workflow、Webhook、file-trigger 及其界面；client-project-board；OfficeToPdf；Session.Title；memory、persona、Presets、ui-agent-preset；compaction-recipes；notify；git-read、git-checkpoint；crash-continue | 都是旧工作台功能，[经典工作台](workbench-classic.md)列为未接入。由所有者按批确认成熟度后升为「必须」。其中 `OfficeToPdf(.Contracts)` 纯代码与原测试已按 #122 收紧临时目录后迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通，未接入产品 |
 | 先补规则才能接 | Mcp、Mcp.OAuth.*、mcp-approval、connector-notion、connector-slack；Web.Tools；BrowserUse、browser-playwright | 会把内容发往第三方。R-22 的工具清单和 R-10 的外发确认尚未覆盖 |
 | | auto-review | D-40 写明 AI 审批器实现后再加入四档权限。现行[执行者接口](../semantics/workbench/04-agent.md)仍拒绝自动批准，要先改规则 |
-| | Sandbox.Local、guardrails、Hooks | 完全访问目前没有沙箱（R-22）。旧版用系统机制约束路径和命令，不起容器。Sandbox 的契约已随 M7 批次迁入，本机实现未迁 |
+| | Sandbox.Local、guardrails、Hooks | 完全访问目前没有沙箱（R-22）。旧版用系统机制约束路径和命令，不起容器。`Fs.Local` 与 `Sandbox.Local`（含 Linux Landlock 启动器、原测试与 7 个 Sandbox 旧 Lean 模型）已迁入 [runtime/reuse](../runtime/reuse/README.md) 并跑通，仍未接入产品，接入前需先补规则 |
 | M9 | AgentTeams、Takeover(.Core)、Experimental.Worktree、Evolution.Shadow 与 apps/Longe.ShadowHost（只取影子隔离）、apps/Longe.Eval 与 `evals/`、ExecutionPolicy、Deliverables | [#66](https://github.com/xnoetic/longe/issues/66) 要求先审旧仓资产。M9 仍是规划提案 |
 | 调试与回放 | Debug(.Host/.Replay)、Diagnostics、Session.Query、Session.TurnOutline、Session.Stats、client-debug | 供 `lg` 和 #69 参考。#66 要求不另建运行日志 |
 | 底层 | Credentials 的接口与错误码、Artifacts.Core、Storage.Gc、storage-gc、Spill | 工作台长命令输出落盘与存储清理已由新仓自研方案落地（[D-84](../semantics/decisions.md)、[D-86](../semantics/decisions.md)、[#152](https://github.com/xnoetic/longe/issues/152)、[#160](https://github.com/xnoetic/longe/issues/160)）；其余后续应用需要时再评估 |
