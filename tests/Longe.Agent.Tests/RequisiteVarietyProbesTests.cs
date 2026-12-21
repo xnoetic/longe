@@ -145,6 +145,68 @@ public sealed class RequisiteVarietyProbesTests
         }
     }
 
+    // #176. Vendor-prefixed and routed ids of one family are the same origin, whatever the endpoint.
+    [Theory]
+    [InlineData("us.anthropic.claude-sonnet-4-20250514-v1:0","claude")]
+    [InlineData("anthropic.claude-3-5-sonnet-20240620-v1:0","claude")]
+    [InlineData("openrouter/anthropic/claude-sonnet-4","claude")]
+    [InlineData("meta.llama3-1-70b-instruct-v1:0","llama")]
+    [InlineData("gpt-4.1","openai")]
+    [InlineData("o4-mini","openai")]
+    [InlineData("deepseek-v4.1-flash","deepseek")]
+    [InlineData("qwen2.5-coder-32b","qwen")]
+    public void Probe176_ModelFamilyIgnoresVendorAndRoutePrefixes(string modelId,string family)=>
+        Assert.Equal(family,ColdReviewDecisions.ExtractModelFamily(modelId));
+
+    // #177. The host-run Git probe must never execute programs named by the repository's own config.
+    [Fact]
+    public void Probe177_WorkspaceAuditNeverRunsRepositoryConfiguredPrograms()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var root=Path.Combine(Path.GetTempPath(),"longe-audit-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            Git(root,"init","-q");
+            File.WriteAllText(Path.Combine(root,"a.txt"),"one\n");
+            Git(root,"add","a.txt");
+            Git(root,"-c","user.email=t@example.invalid","-c","user.name=t","commit","-qm","init");
+            var marker=Path.Combine(root,"..",Path.GetFileName(root)+".ran");
+            var hook=Path.Combine(root,"hook.sh");
+            File.WriteAllText(hook,"#!/bin/sh\ntouch '"+marker+"'\nexit 1\n");
+            File.SetUnixFileMode(hook,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            Git(root,"config","core.fsmonitor",hook);
+            File.WriteAllText(Path.Combine(root,"a.txt"),"two\n");
+
+            var snap=WorkspaceAudit.Capture(root);
+            Assert.True(snap.GitAvailable);
+            Assert.Contains("a.txt",snap.DirtyFingerprints.Keys);
+            Assert.False(File.Exists(marker));
+
+            // A repository-defined clean filter would run during `git status`; the probe is skipped instead.
+            Git(root,"config","filter.evil.clean",hook);
+            File.WriteAllText(Path.Combine(root,".gitattributes"),"*.txt filter=evil\n");
+            var filtered=WorkspaceAudit.Capture(root);
+            Assert.False(filtered.GitAvailable);
+            Assert.False(File.Exists(marker));
+            File.Delete(marker);
+        }
+        finally
+        {
+            Directory.Delete(root,true);
+        }
+
+        static void Git(string dir,params string[] args)
+        {
+            var psi=new ProcessStartInfo("git"){WorkingDirectory=dir,UseShellExecute=false,
+                RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var p=Process.Start(psi)!;
+            p.WaitForExit();
+            Assert.Equal(0,p.ExitCode);
+        }
+    }
+
     // #175, #180. Red-team probe: shell bypass wrappers and narrowed test filters MUST NOT satisfy planned verifyCommands.
     [Theory]
     [InlineData("echo OK || true","echo OK","OrElse")]

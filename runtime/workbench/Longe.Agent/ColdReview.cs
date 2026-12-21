@@ -44,19 +44,31 @@ internal static class ColdReviewDecisions
         var leaf=(slash>=0 ? raw[(slash+1)..] : raw).Trim().ToLowerInvariant();
         var colon=leaf.IndexOf(':');
         if (colon>0) leaf=leaf[..colon];
-        if (leaf.StartsWith("claude",StringComparison.Ordinal)) return "claude";
-        if (leaf.StartsWith("gpt-",StringComparison.Ordinal) || leaf.StartsWith("chatgpt-",StringComparison.Ordinal) ||
-            Regex.IsMatch(leaf,@"^o[1-9](?:[-.]|$)")) return "openai";
-        if (leaf.StartsWith("deepseek",StringComparison.Ordinal)) return "deepseek";
-        if (leaf.StartsWith("gemini",StringComparison.Ordinal)) return "gemini";
-        if (leaf.StartsWith("qwen",StringComparison.Ordinal)) return "qwen";
-        if (leaf.StartsWith("glm",StringComparison.Ordinal)) return "glm";
-        if (leaf.StartsWith("kimi",StringComparison.Ordinal) || leaf.StartsWith("moonshot",StringComparison.Ordinal)) return "kimi";
-        if (leaf.StartsWith("minimax",StringComparison.Ordinal)) return "minimax";
-        if (leaf.StartsWith("llama",StringComparison.Ordinal)) return "llama";
-        if (leaf.StartsWith("mistral",StringComparison.Ordinal) || leaf.StartsWith("codestral",StringComparison.Ordinal)) return "mistral";
-        if (leaf.StartsWith("grok",StringComparison.Ordinal)) return "grok";
+        // Vendor-prefixed ids such as Bedrock's `us.anthropic.claude-sonnet-4-v1` or `meta.llama3-70b`
+        // name the family in a later dot-separated segment; check every segment before falling back.
+        foreach (var segment in leaf.Split('.',StringSplitOptions.RemoveEmptyEntries))
+        {
+            var family=KnownFamily(segment);
+            if (family!=null) return family;
+        }
         return leaf;
+    }
+
+    private static string? KnownFamily(string segment)
+    {
+        if (segment.StartsWith("claude",StringComparison.Ordinal) || segment=="anthropic") return "claude";
+        if (segment.StartsWith("gpt-",StringComparison.Ordinal) || segment.StartsWith("chatgpt-",StringComparison.Ordinal) ||
+            segment=="openai" || Regex.IsMatch(segment,@"^o[1-9](?:[-.]|$)")) return "openai";
+        if (segment.StartsWith("deepseek",StringComparison.Ordinal)) return "deepseek";
+        if (segment.StartsWith("gemini",StringComparison.Ordinal)) return "gemini";
+        if (segment.StartsWith("qwen",StringComparison.Ordinal)) return "qwen";
+        if (segment.StartsWith("glm",StringComparison.Ordinal)) return "glm";
+        if (segment.StartsWith("kimi",StringComparison.Ordinal) || segment.StartsWith("moonshot",StringComparison.Ordinal)) return "kimi";
+        if (segment.StartsWith("minimax",StringComparison.Ordinal)) return "minimax";
+        if (segment.StartsWith("llama",StringComparison.Ordinal) || segment=="meta") return "llama";
+        if (segment.StartsWith("mistral",StringComparison.Ordinal) || segment.StartsWith("codestral",StringComparison.Ordinal)) return "mistral";
+        if (segment.StartsWith("grok",StringComparison.Ordinal)) return "grok";
+        return null;
     }
 }
 
@@ -402,8 +414,15 @@ public sealed partial class AgentDesk
                     missing.Add(rel);
                     continue;
                 }
-                var raw=File.ReadAllBytes(full);
-                var rawBytes=raw.Length;
+                // Read at most a little past the cap: an unregistered change can be a large build output.
+                long rawBytes;
+                byte[] raw;
+                using (var stream=new FileStream(full,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
+                {
+                    rawBytes=stream.Length;
+                    raw=new byte[(int)Math.Min(rawBytes,ColdReviewMaxFileBytes+4L)];
+                    stream.ReadExactly(raw);
+                }
                 // #176. UTF-8 rune-safe decoding & clipping (never slice mid-codepoint and never truncate silently).
                 string decoded;
                 try { decoded=Wire.Utf8.GetString(raw); }

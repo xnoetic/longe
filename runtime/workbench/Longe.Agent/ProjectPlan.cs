@@ -99,6 +99,9 @@ internal static partial class ProjectPlan
     [GeneratedRegex(@"\s+",RegexOptions.CultureInvariant)]
     private static partial Regex MultiSpaceRegex();
 
+    [GeneratedRegex(@"^(?:\s+(?:\d*>&\d+|\d*>>?\s*[^\s|&;<>'""`$()]+|&>>?\s*[^\s|&;<>'""`$()]+))+\s*$",RegexOptions.CultureInvariant)]
+    private static partial Regex OutputRedirectionsOnly();
+
     [GeneratedRegex(@"&&|\|\||;|\||\r?\n")]
     private static partial Regex RoughCommandSegments();
 
@@ -396,7 +399,10 @@ internal static partial class ProjectPlan
 
         // Only safe `&&` chains remain. Every segment in `A && B` must exit 0 for bash to exit 0.
         var andSegments=SplitOnAnd(ran);
-        if (andSegments.Any(seg=>string.Equals(seg,plan,StringComparison.Ordinal)))
+        // Output redirections (`2>&1`, `> build.log`) keep the exit status and the test scope, so they are
+        // not narrowed arguments. Input redirection (`< file`) changes what the command reads and is not skipped.
+        if (andSegments.Any(seg=>string.Equals(seg,plan,StringComparison.Ordinal) ||
+                seg.StartsWith(plan+" ",StringComparison.Ordinal) && OutputRedirectionsOnly().IsMatch(seg[plan.Length..])))
             return (true,ShellWrapKind.Clean);
         if (andSegments.Any(seg=>seg.StartsWith(plan+" ",StringComparison.Ordinal)))
             return (true,ShellWrapKind.NarrowedArgs);

@@ -459,7 +459,7 @@ public sealed partial class AgentDesk
                         s.Events.Any(e=>e.Item.Task==job.Id && e.Item.Kind=="tool"))
                     {
                         log.Append(s,new Note("workspaceDiff",
-                            workspaceDiff.GitAvailable ? $"工作区对账：{workspaceDiff.ChangedPaths.Length} 项变化" : "非 Git 目录，无法自动对账工作区其余变动",
+                            workspaceDiff.GitAvailable ? $"工作区对账：{workspaceDiff.ChangedPaths.Length} 项变化" : "非 Git 目录或无法安全读取 Git 状态，未自动对账工作区其余变动",
                             job.Id,Generation:binding.Generation,WorkspaceDiff:workspaceDiff));
                     }
                     // S-9 / #63 D03. Keep the slot occupied until callbacks have drained. One durable
