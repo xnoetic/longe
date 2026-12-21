@@ -52,13 +52,14 @@ public sealed class TerminalHub : IAsyncDisposable
     private readonly TimeProvider clock;
     private readonly Lock gate=new();
     private readonly Dictionary<string,Entry> entries=new(StringComparer.Ordinal);
-    private readonly HashSet<Task> discarding=new();
+    private readonly Dictionary<long,Task> discarding=new();
     private readonly HashSet<string> clients=new(StringComparer.Ordinal);
     private readonly ITimer sweep;
     private string? root;
     private ShellChoice[]? shells;
     private TaskCompletionSource pulse=new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long version=1;
+    private long discardSeq;
     private HubPhase hubPhase=HubPhase.Idle;
     private Task? disposeTask;
     private AssistState assist=new(true,true,null,null);
@@ -88,6 +89,8 @@ public sealed class TerminalHub : IAsyncDisposable
         CheckSize(cols,rows);
         var scope=string.IsNullOrWhiteSpace(workspace) ? null : workspace.Trim();
         if (scope!=null && scope.Length>128) throw new TerminalError("BAD_INPUT");
+        (long Key,Entry Entry,TaskCompletionSource Done)? failedDiscard=null;
+        TerminalView opened=null!;
         lock (gate)
         {
             Known(client);
@@ -132,24 +135,33 @@ public sealed class TerminalHub : IAsyncDisposable
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException)
             {
                 entry.Phase=EntryPhase.Closing;
-                TrackDiscardLocked(entry);
-                throw new TerminalError("TERMINAL_FAILED");
+                var (dKey,dDone)=ReserveDiscardLocked();
+                failedDiscard=(dKey,entry,dDone);
             }
-            entries.Add(id,entry);
-            Changed();
-            _=entry.Process.Finished.ContinueWith(t=>
+            if (failedDiscard==null)
             {
-                lock (gate)
+                entries.Add(id,entry);
+                Changed();
+                _=entry.Process!.Finished.ContinueWith(t=>
                 {
-                    if (hubPhase is HubPhase.Disposing or HubPhase.Closed || entry.Phase!=EntryPhase.Running) return;
-                    entry.Phase=EntryPhase.Exited;
-                    entry.View=entry.View with {State="exited",ExitCode=t.Result,Control=null};
-                    entry.IdleSince=clock.GetTimestamp();
-                    Changed();
-                }
-            },TaskScheduler.Default);
-            return entry.View;
+                    lock (gate)
+                    {
+                        if (hubPhase is HubPhase.Disposing or HubPhase.Closed || entry.Phase!=EntryPhase.Running) return;
+                        entry.Phase=EntryPhase.Exited;
+                        entry.View=entry.View with {State="exited",ExitCode=t.Result,Control=null};
+                        entry.IdleSince=clock.GetTimestamp();
+                        Changed();
+                    }
+                },TaskScheduler.Default);
+                opened=entry.View;
+            }
         }
+        if (failedDiscard is { } failed)
+        {
+            _=RunDiscardAsync(failed.Key,failed.Entry,failed.Done);
+            throw new TerminalError("TERMINAL_FAILED");
+        }
+        return opened;
     }
 
     public void Input(string client,string id,byte[] data)
@@ -189,16 +201,20 @@ public sealed class TerminalHub : IAsyncDisposable
 
     public Task CloseAsync(string id)
     {
+        Entry entry;
+        long key;
+        TaskCompletionSource done;
         lock (gate)
         {
             if (hubPhase is HubPhase.Disposing or HubPhase.Closed) return Task.CompletedTask;
-            var entry=Find(id);
+            entry=Find(id);
             if (entry.Phase is EntryPhase.Closing or EntryPhase.Closed) return Task.CompletedTask;
             entry.Phase=EntryPhase.Closing;
             entries.Remove(id);
             Changed();
-            return TrackDiscardLocked(entry);
+            (key,done)=ReserveDiscardLocked();
         }
+        return RunDiscardAsync(key,entry,done);
     }
 
     /// <summary>R-23. Local sources only. They take effect at each terminal's next prompt.</summary>
@@ -395,7 +411,7 @@ public sealed class TerminalHub : IAsyncDisposable
         if (!hasClients)
             foreach (var (entry,process) in snapshot)
                 if (process!=null && !process.Idle()) busy.Add(entry.Id);
-        List<Task>? closing=null;
+        List<(long Key,Entry Entry,TaskCompletionSource Done)>? closing=null;
         lock (gate)
         {
             if (hubPhase is HubPhase.Disposing or HubPhase.Closed) return;
@@ -413,19 +429,32 @@ public sealed class TerminalHub : IAsyncDisposable
                     entry.Phase=EntryPhase.Closing;
                     entries.Remove(entry.Id);
                     Changed();
-                    (closing ??= []).Add(TrackDiscardLocked(entry));
+                    var (key,done)=ReserveDiscardLocked();
+                    (closing ??= []).Add((key,entry,done));
                 }
             }
         }
-        _ = closing;
+        if (closing!=null)
+            foreach (var (key,entry,done) in closing)
+                _=RunDiscardAsync(key,entry,done);
     }
 
-    private Task TrackDiscardLocked(Entry entry)
+    private (long Key,TaskCompletionSource Done) ReserveDiscardLocked()
     {
-        var task=Discard(entry);
-        discarding.Add(task);
-        _=task.ContinueWith(t=>{ lock (gate) discarding.Remove(t); },TaskScheduler.Default);
-        return task;
+        var key=++discardSeq;
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        discarding[key]=done.Task;
+        return (key,done);
+    }
+
+    private async Task RunDiscardAsync(long key,Entry entry,TaskCompletionSource done)
+    {
+        try { await Discard(entry).ConfigureAwait(false); }
+        finally
+        {
+            lock (gate) discarding.Remove(key);
+            done.TrySetResult();
+        }
     }
 
     private async Task Discard(Entry entry)
@@ -445,35 +474,49 @@ public sealed class TerminalHub : IAsyncDisposable
 
     public ValueTask DisposeAsync()
     {
-        Task draining;
+        Task? existing=null;
+        TaskCompletionSource? gateTcs=null;
+        List<(long Key,Entry Entry,TaskCompletionSource Done)>? toDiscard=null;
         lock (gate)
         {
             if (hubPhase==HubPhase.Closed) return ValueTask.CompletedTask;
-            if (hubPhase==HubPhase.Disposing) return new ValueTask(disposeTask!);
-            hubPhase=HubPhase.Disposing;
-            assist=assist with {Model=null};
-            foreach (var entry in entries.Values)
+            if (hubPhase==HubPhase.Disposing) existing=disposeTask!;
+            else
             {
-                entry.Phase=EntryPhase.Closing;
-                TrackDiscardLocked(entry);
+                hubPhase=HubPhase.Disposing;
+                assist=assist with {Model=null};
+                foreach (var entry in entries.Values)
+                {
+                    entry.Phase=EntryPhase.Closing;
+                    var (key,done)=ReserveDiscardLocked();
+                    (toDiscard ??= []).Add((key,entry,done));
+                }
+                entries.Clear();
+                Changed();
+                gateTcs=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                disposeTask=gateTcs.Task;
             }
-            entries.Clear();
-            Changed();
-            disposeTask=draining=DisposeCoreAsync();
         }
-        return new ValueTask(draining);
+        if (existing!=null) return new ValueTask(existing);
+        return new ValueTask(RunDisposeAsync(gateTcs!,toDiscard));
     }
 
-    private async Task DisposeCoreAsync()
+    private async Task RunDisposeAsync(TaskCompletionSource gateTcs,List<(long Key,Entry Entry,TaskCompletionSource Done)>? toDiscard)
     {
+        try { await DisposeCoreAsync(toDiscard).ConfigureAwait(false); }
+        catch (Exception ex) { gateTcs.TrySetException(ex); throw; }
+        gateTcs.TrySetResult();
+    }
+
+    private async Task DisposeCoreAsync(List<(long Key,Entry Entry,TaskCompletionSource Done)>? toDiscard)
+    {
+        if (toDiscard!=null)
+            foreach (var (key,entry,done) in toDiscard)
+                _=RunDiscardAsync(key,entry,done);
         await sweep.DisposeAsync().ConfigureAwait(false);
-        while (true)
-        {
-            Task[] pending;
-            lock (gate) pending=discarding.ToArray();
-            if (pending.Length==0) break;
-            await Task.WhenAll(pending).ConfigureAwait(false);
-        }
+        Task[] pending;
+        lock (gate) pending=discarding.Values.ToArray();
+        if (pending.Length>0) await Task.WhenAll(pending).ConfigureAwait(false);
         string? dir;
         lock (gate)
         {

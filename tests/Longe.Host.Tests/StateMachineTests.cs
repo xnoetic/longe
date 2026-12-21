@@ -102,4 +102,19 @@ public sealed class StateMachineTests : IDisposable
         var err = Assert.Throws<TerminalError>(() => hub.Open("client-1", null, home, 80, 24));
         Assert.False(string.IsNullOrEmpty(err.Code));
     }
+
+    [Fact]
+    public async Task TerminalHub_ConcurrentCloseAndDisposeDrainsWithoutDeadlock()
+    {
+        for (int round = 0; round < 3; round++)
+        {
+            var hub = new TerminalHub(["/usr/bin/false"]);
+            var shell = hub.Shells.First(s => s.Name == "bash").Path;
+            await using var window = new TerminalWindow(hub);
+            var view = hub.Open(window.Client, shell, home, 80, 24);
+            var closeTask = hub.CloseAsync(view.Id);
+            var disposeTask = hub.DisposeAsync().AsTask();
+            await Task.WhenAll(closeTask, disposeTask).WaitAsync(TimeSpan.FromSeconds(15));
+        }
+    }
 }

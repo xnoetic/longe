@@ -19,8 +19,9 @@ internal sealed class SuggestionSocket : IAsyncDisposable
     private readonly Socket listener;
     private readonly CancellationTokenSource stop=new();
     private readonly Lock gate=new();
-    private readonly HashSet<Task> active=new();
+    private readonly Dictionary<long,Task> active=new();
     private readonly Task loop;
+    private long serveSeq;
     private Lifecycle lifecycle=Lifecycle.Listening;
     private Task? disposeTask;
     private CancellationTokenSource? latest;
@@ -59,7 +60,8 @@ internal sealed class SuggestionSocket : IAsyncDisposable
             // Only the newest line matters. An older request has already lost its place on screen.
             CancellationTokenSource? previous;
             CancellationTokenSource mine;
-            Task served;
+            long key;
+            TaskCompletionSource done;
             lock (gate)
             {
                 if (lifecycle!=Lifecycle.Listening)
@@ -70,15 +72,26 @@ internal sealed class SuggestionSocket : IAsyncDisposable
                 mine=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 previous=latest;
                 latest=mine;
-                served=ServeAsync(client,mine);
-                active.Add(served);
+                key=++serveSeq;
+                done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                active[key]=done.Task;
             }
-            _=served.ContinueWith(t=>{ lock (gate) active.Remove(t); },TaskScheduler.Default);
+            _=RunServeAsync(key,client,mine,done);
             if (previous!=null)
             {
                 try { await previous.CancelAsync().ConfigureAwait(false); }
                 catch (ObjectDisposedException) { }
             }
+        }
+    }
+
+    private async Task RunServeAsync(long key,Socket client,CancellationTokenSource mine,TaskCompletionSource done)
+    {
+        try { await ServeAsync(client,mine).ConfigureAwait(false); }
+        finally
+        {
+            lock (gate) active.Remove(key);
+            done.TrySetResult();
         }
     }
 
@@ -144,15 +157,28 @@ internal sealed class SuggestionSocket : IAsyncDisposable
 
     public ValueTask DisposeAsync()
     {
-        Task draining;
+        Task? existing=null;
+        TaskCompletionSource? gateTcs=null;
         lock (gate)
         {
             if (lifecycle==Lifecycle.Disposed) return ValueTask.CompletedTask;
-            if (lifecycle==Lifecycle.Disposing) return new ValueTask(disposeTask!);
-            lifecycle=Lifecycle.Disposing;
-            disposeTask=draining=DisposeCoreAsync();
+            if (lifecycle==Lifecycle.Disposing) existing=disposeTask!;
+            else
+            {
+                lifecycle=Lifecycle.Disposing;
+                gateTcs=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                disposeTask=gateTcs.Task;
+            }
         }
-        return new ValueTask(draining);
+        if (existing!=null) return new ValueTask(existing);
+        return new ValueTask(RunDisposeAsync(gateTcs!));
+    }
+
+    private async Task RunDisposeAsync(TaskCompletionSource gateTcs)
+    {
+        try { await DisposeCoreAsync().ConfigureAwait(false); }
+        catch (Exception ex) { gateTcs.TrySetException(ex); throw; }
+        gateTcs.TrySetResult();
     }
 
     private async Task DisposeCoreAsync()
@@ -163,7 +189,7 @@ internal sealed class SuggestionSocket : IAsyncDisposable
             listener.Dispose();
             await loop.ConfigureAwait(false);
             Task[] inflight;
-            lock (gate) inflight=active.ToArray();
+            lock (gate) inflight=active.Values.ToArray();
             if (inflight.Length>0) await Task.WhenAll(inflight).ConfigureAwait(false);
         }
         finally

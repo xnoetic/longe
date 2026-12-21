@@ -333,15 +333,28 @@ public sealed class StorageHealth : IAsyncDisposable
 
     public ValueTask DisposeAsync()
     {
-        Task draining;
+        Task? existing = null;
+        TaskCompletionSource? gateTcs = null;
         lock (gate)
         {
             if (phase == CoordinatorPhase.Disposed) return ValueTask.CompletedTask;
-            if (phase == CoordinatorPhase.Disposing) return new ValueTask(disposeTask!);
-            phase = CoordinatorPhase.Disposing;
-            disposeTask = draining = DisposeCoreAsync();
+            if (phase == CoordinatorPhase.Disposing) existing = disposeTask!;
+            else
+            {
+                phase = CoordinatorPhase.Disposing;
+                gateTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                disposeTask = gateTcs.Task;
+            }
         }
-        return new ValueTask(draining);
+        if (existing != null) return new ValueTask(existing);
+        return new ValueTask(RunDisposeAsync(gateTcs!));
+    }
+
+    private async Task RunDisposeAsync(TaskCompletionSource gateTcs)
+    {
+        try { await DisposeCoreAsync().ConfigureAwait(false); }
+        catch (Exception ex) { gateTcs.TrySetException(ex); throw; }
+        gateTcs.TrySetResult();
     }
 
     private async Task DisposeCoreAsync()

@@ -217,15 +217,28 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
 
     public ValueTask DisposeAsync()
     {
-        Task draining;
+        Task? existing = null;
+        TaskCompletionSource? gateTcs = null;
         lock (lifecycleLock)
         {
             if (lifecycle == Lifecycle.Disposed) return ValueTask.CompletedTask;
-            if (lifecycle == Lifecycle.Disposing) return new ValueTask(disposeTask!);
-            lifecycle = Lifecycle.Disposing;
-            disposeTask = draining = DisposeCoreAsync();
+            if (lifecycle == Lifecycle.Disposing) existing = disposeTask!;
+            else
+            {
+                lifecycle = Lifecycle.Disposing;
+                gateTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                disposeTask = gateTcs.Task;
+            }
         }
-        return new ValueTask(draining);
+        if (existing != null) return new ValueTask(existing);
+        return new ValueTask(RunDisposeAsync(gateTcs!));
+    }
+
+    private async Task RunDisposeAsync(TaskCompletionSource gateTcs)
+    {
+        try { await DisposeCoreAsync().ConfigureAwait(false); }
+        catch (Exception ex) { gateTcs.TrySetException(ex); throw; }
+        gateTcs.TrySetResult();
     }
 
     private async Task DisposeCoreAsync()

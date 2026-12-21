@@ -645,16 +645,29 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
 
     public ValueTask DisposeAsync()
     {
-        Task draining;
+        Task? existing = null;
+        TaskCompletionSource? gateTcs = null;
         lock (lifecycleGate)
         {
             if (centerPhase == CenterPhase.Disposed) return ValueTask.CompletedTask;
-            if (centerPhase == CenterPhase.Disposing) return new ValueTask(disposeTask!);
-            centerPhase = CenterPhase.Disposing;
-            unavailable = true;
-            disposeTask = draining = DisposeCoreAsync();
+            if (centerPhase == CenterPhase.Disposing) existing = disposeTask!;
+            else
+            {
+                centerPhase = CenterPhase.Disposing;
+                unavailable = true;
+                gateTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                disposeTask = gateTcs.Task;
+            }
         }
-        return new ValueTask(draining);
+        if (existing != null) return new ValueTask(existing);
+        return new ValueTask(RunDisposeAsync(gateTcs!));
+    }
+
+    private async Task RunDisposeAsync(TaskCompletionSource gateTcs)
+    {
+        try { await DisposeCoreAsync().ConfigureAwait(false); }
+        catch (Exception ex) { gateTcs.TrySetException(ex); throw; }
+        gateTcs.TrySetResult();
     }
 
     private async Task DisposeCoreAsync()
