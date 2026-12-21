@@ -203,6 +203,7 @@ export function createSettingsPage(ctx) {
   const layoutEl = document.getElementById('layout')
   const narrowMedia = matchMedia('(max-width: 760px)')
 
+  // Explicit page lifecycle ('closed' | 'open') and heavy mount slot ('none' | 'providers' | 'usage' | 'help').
   let isOpen = false
   let activeTab = 'general'
   let triggerEl = null
@@ -213,6 +214,7 @@ export function createSettingsPage(ctx) {
   let prefMessageBad = false
   let savingPref = false
   let highlightTimer = 0
+  let jumpRaf = 0
 
   // Embedded heavy panels & cached data
   let providersHandle = null
@@ -222,9 +224,13 @@ export function createSettingsPage(ctx) {
   let usageLeaseKey = ''
   let terminalConfig = null
   let terminalLoading = false
+  let terminalBusy = false
+  let terminalEpoch = 0
   let terminalError = ''
+  // Explicit /health/ready fetch phase ('idle' | 'loading' | 'loaded' | 'failed') prevents infinite retries.
   let healthInfo = null
-  let healthLoading = false
+  let healthPhase = 'idle'
+  let runtimeReloading = false
   let usageSummary = null
 
   // Build static Cindy-style shell inside #settingsPage
@@ -389,6 +395,13 @@ export function createSettingsPage(ctx) {
     if (searchMatches.length) paintSearchSelection()
   }
 
+  function cancelPendingHighlight() {
+    clearTimeout(highlightTimer)
+    highlightTimer = 0
+    cancelAnimationFrame(jumpRaf)
+    jumpRaf = 0
+  }
+
   function jumpToSearchResult(entry) {
     clearSearch()
     mobileNavOpen = false
@@ -398,13 +411,19 @@ export function createSettingsPage(ctx) {
       return
     }
     selectTab(entry.tab)
-    requestAnimationFrame(() => {
+    cancelPendingHighlight()
+    jumpRaf = requestAnimationFrame(() => {
+      jumpRaf = 0
+      if (!isOpen || activeTab !== entry.tab) return
       const target = contentEl.querySelector(`[data-setting-id="${CSS.escape(entry.id)}"]`)
       if (!target) return
       target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
       target.classList.add('spHighlight')
       clearTimeout(highlightTimer)
-      highlightTimer = setTimeout(() => target.classList.remove('spHighlight'), 1400)
+      highlightTimer = setTimeout(() => {
+        highlightTimer = 0
+        target.classList.remove('spHighlight')
+      }, 1400)
       target.tabIndex = -1
       target.focus({ preventScroll: true })
     })
@@ -531,6 +550,7 @@ export function createSettingsPage(ctx) {
   function selectTab(tabId, { focusProvider = null, helpTopic = null, helpGap = null, focusHelp = false } = {}) {
     const next = TAB_MAP[tabId] ? tabId : 'general'
     const changed = activeTab !== next
+    if (changed) cancelPendingHighlight()
     activeTab = next
     for (const [id, btn] of navButtons) {
       btn.setAttribute('aria-selected', String(id === activeTab))
@@ -541,24 +561,33 @@ export function createSettingsPage(ctx) {
     mainEl.classList.toggle('spLockedScroll', !!meta.fill)
     syncMobileNav()
     unmountHeavyTabs(activeTab)
-    if (changed) mainEl.scrollTop = 0
+    if (changed) {
+      mainEl.scrollTop = 0
+      if (activeTab === 'about') storageOverviewPhase = 'idle'
+    }
     renderActiveTab({ focusProvider, helpTopic, helpGap, focusHelp, resetScroll: changed })
   }
 
   let queuedPatch = null
   let queuedNote = ''
-  async function savePref(patch, okNote = '') {
+  let queuedResolvers = []
+  function savePref(patch, okNote = '') {
     if (savingPref) {
       queuedPatch = { ...(queuedPatch || {}), ...patch }
       if (okNote) queuedNote = okNote
       ctx.optimisticPreferences?.(queuedPatch)
-      return
+      return new Promise(resolve => queuedResolvers.push(resolve))
     }
+    return flushPref(patch, okNote, [])
+  }
+  async function flushPref(patch, okNote, resolvers) {
     savingPref = true
     prefMessage = ''
     prefMessageBad = false
+    let ok = false
     try {
       await ctx.savePreferences(patch)
+      ok = true
       prefMessage = okNote
       prefMessageBad = false
       if (queuedPatch) ctx.optimisticPreferences?.(queuedPatch)
@@ -568,16 +597,20 @@ export function createSettingsPage(ctx) {
       await ctx.reloadPreferences?.()
     } finally {
       savingPref = false
+      for (const resolve of resolvers) resolve(ok)
       if (isOpen && ['general', 'appearance', 'terminal'].includes(activeTab)) renderActiveTab()
       else if (isOpen && activeTab === 'about') paintStorageCleanup()
       if (queuedPatch) {
         const nextPatch = queuedPatch
         const nextNote = queuedNote
+        const nextResolvers = queuedResolvers
         queuedPatch = null
         queuedNote = ''
-        savePref(nextPatch, nextNote)
+        queuedResolvers = []
+        flushPref(nextPatch, nextNote, nextResolvers)
       }
     }
+    return ok
   }
 
   // ---- Tab Renderers -------------------------------------------------------------------------
@@ -945,11 +978,14 @@ export function createSettingsPage(ctx) {
     const termApi = ctx.getTerminalBridge()
     if (!terminalConfig && !terminalLoading && !terminalError) {
       terminalLoading = true
+      const epoch = ++terminalEpoch
       termApi.readConfig().then(data => {
+        if (epoch !== terminalEpoch) return
         terminalConfig = data
         terminalLoading = false
         if (isOpen && activeTab === 'terminal') renderTerminal()
       }).catch(() => {
+        if (epoch !== terminalEpoch) return
         terminalError = '暂时无法读取终端配置，请稍后重试。'
         terminalLoading = false
         if (isOpen && activeTab === 'terminal') renderTerminal()
@@ -970,17 +1006,25 @@ export function createSettingsPage(ctx) {
         width: '210px',
         align: 'end',
         onchange: async next => {
+          if (terminalBusy) return
+          terminalBusy = true
+          const epoch = ++terminalEpoch
           try {
             const res = await termApi.setShell(next || null)
-            terminalConfig = { ...terminalConfig, shell: res.shell, shells: res.shells }
-            terminalError = ''
+            if (epoch === terminalEpoch) {
+              terminalConfig = { ...terminalConfig, shell: res.shell, shells: res.shells }
+              terminalError = ''
+            }
           } catch {
-            terminalError = '未能保存默认 Shell，请重试。'
+            if (epoch === terminalEpoch) terminalError = '未能保存默认 Shell，请重试。'
+          } finally {
+            terminalBusy = false
           }
           if (isOpen && activeTab === 'terminal') renderTerminal()
         }
       })
       shellControl.id = 'terminalDefaultShell'
+      shellControl.disabled = terminalBusy
     } else {
       shellControl = node('span', '未检测到可用 Shell', 'spInfoValue muted')
     }
@@ -1025,44 +1069,75 @@ export function createSettingsPage(ctx) {
     // 2. Inline Autocomplete (synced live with Host /api/terminal/sources & /api/terminal/model)
     const assist = terminalConfig?.assist
     const histSwitch = switcher('历史命令补全', assist ? !!assist.history : true, async next => {
+      if (terminalBusy) return
+      terminalBusy = true
+      const epoch = ++terminalEpoch
       try {
         const updated = await termApi.setSources({ history: next })
-        if (terminalConfig) terminalConfig = { ...terminalConfig, assist: updated }
+        if (epoch === terminalEpoch && terminalConfig) {
+          terminalConfig = { ...terminalConfig, assist: updated }
+          terminalError = ''
+        }
       } catch {
-        terminalError = '未能更新自动补全设置。'
+        if (epoch === terminalEpoch) terminalError = '未能更新自动补全设置。'
+      } finally {
+        terminalBusy = false
       }
       if (isOpen && activeTab === 'terminal') renderTerminal()
     })
-    histSwitch.disabled = !assist
+    histSwitch.disabled = !assist || terminalBusy
 
     const compSwitch = switcher('命令与路径补全', assist ? !!assist.completion : true, async next => {
+      if (terminalBusy) return
+      terminalBusy = true
+      const epoch = ++terminalEpoch
       try {
         const updated = await termApi.setSources({ completion: next })
-        if (terminalConfig) terminalConfig = { ...terminalConfig, assist: updated }
+        if (epoch === terminalEpoch && terminalConfig) {
+          terminalConfig = { ...terminalConfig, assist: updated }
+          terminalError = ''
+        }
       } catch {
-        terminalError = '未能更新自动补全设置。'
+        if (epoch === terminalEpoch) terminalError = '未能更新自动补全设置。'
+      } finally {
+        terminalBusy = false
       }
       if (isOpen && activeTab === 'terminal') renderTerminal()
     })
-    compSwitch.disabled = !assist
+    compSwitch.disabled = !assist || terminalBusy
 
     const modelOn = !!assist?.label
     const modelBtn = modelOn
       ? actionBtn('关闭模型补全', async () => {
+        if (terminalBusy) return
+        terminalBusy = true
+        const epoch = ++terminalEpoch
         try {
           const updated = await termApi.disableModel()
-          if (terminalConfig) terminalConfig = { ...terminalConfig, assist: updated }
+          if (epoch === terminalEpoch && terminalConfig) {
+            terminalConfig = { ...terminalConfig, assist: updated }
+            terminalError = ''
+          }
         } catch {
-          terminalError = '未能关闭模型补全。'
+          if (epoch === terminalEpoch) terminalError = '未能关闭模型补全。'
+        } finally {
+          terminalBusy = false
         }
         if (isOpen && activeTab === 'terminal') renderTerminal()
       }, 'secondary')
       : actionBtn('开启…', async e => {
-        await termApi.configureModel(e.currentTarget)
-        try { terminalConfig = await termApi.readConfig() } catch {}
+        if (terminalBusy) return
+        terminalBusy = true
+        const epoch = ++terminalEpoch
+        try {
+          await termApi.configureModel(e.currentTarget)
+          const latest = await termApi.readConfig()
+          if (epoch === terminalEpoch) { terminalConfig = latest; terminalError = '' }
+        } catch {}
+        finally { terminalBusy = false }
         if (isOpen && activeTab === 'terminal') renderTerminal()
       }, 'secondary')
-    modelBtn.disabled = !assist || (!modelOn && !ctx.homePage())
+    modelBtn.disabled = !assist || terminalBusy || (!modelOn && !ctx.homePage())
 
     const modelHint = modelOn
       ? `已开启（${assist.label}）· 发往 ${assist.destination}`
@@ -1075,10 +1150,14 @@ export function createSettingsPage(ctx) {
     ), { desc: '自动补全设置对所有项目终端标签生效，改动从下一个提示符起生效。' })
 
     const refreshBtn = actionBtn('重新检测 Shell', () => {
+      if (terminalBusy) return
+      terminalEpoch++
+      terminalLoading = false
       terminalConfig = null
       terminalError = ''
       renderTerminal()
     }, 'secondary', 'refresh')
+    refreshBtn.disabled = terminalBusy
 
     contentEl.replaceChildren(
       pageHeader('终端', '配置项目右侧栏终端的默认 Shell、显示字号与行内自动补全。', [refreshBtn]),
@@ -1220,7 +1299,10 @@ export function createSettingsPage(ctx) {
 
       if (apps.length >= 5) {
         const find = searchBox('搜索应用', term => { appsSearch = term; renderApps() })
+        find.item.id = 'settingsAppsSearch'
         find.item.value = appsSearch
+        const clearBtn = find.box.querySelector('.uiIcon')
+        if (clearBtn) clearBtn.hidden = !appsSearch
         toolbar.append(find.box)
       } else {
         appsSearch = ''
@@ -1295,7 +1377,15 @@ export function createSettingsPage(ctx) {
     }
     blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), developerSection())
 
+    const activeSearch = document.activeElement?.id === 'settingsAppsSearch'
+      ? { from: document.activeElement.selectionStart, to: document.activeElement.selectionEnd }
+      : null
     contentEl.replaceChildren(...blocks)
+    if (activeSearch) {
+      const input = contentEl.querySelector('#settingsAppsSearch')
+      input?.focus({ preventScroll: true })
+      if (input && activeSearch.from != null) input.setSelectionRange(activeSearch.from, activeSearch.to)
+    }
   }
 
   // S-19, R-22. The owner's switch for developer mode. It opens the same trusted dialogs as the
@@ -1399,34 +1489,44 @@ export function createSettingsPage(ctx) {
   }
 
   // D-86 (#160). Host-trusted 4-layer storage overview, scan/clean, default-off auto-cleanup preview, and audit.
-  let storageOverview = null, storageOverviewLoading = false
-  let storageScope = 'expired', storageScan = null, storageScanning = false, storageCleaning = false, storageArchOpen = false
+  let storageOverview = null, storageOverviewPhase = 'idle', storageOverviewEpoch = 0
+  let storageScope = 'expired', storageScan = null, storageScanning = false, storageConfirming = false, storageCleaning = false, storageArchOpen = false
+  let storageScanEpoch = 0
   let storageCleanSel = { safe: true, artifacts: true, practice: true, archived: new Set() }
   let storageCleanMessage = '', storageCleanError = false
-  let autoPreviewData = null, autoPreviewLoading = false, autoPreviewPendingEnable = false
-  let storageAuditData = null, storageAuditing = false
+  let autoPreviewData = null, autoPreviewLoading = false, autoPreviewPendingEnable = false, autoPreviewError = '', autoPreviewEpoch = 0
+  let storageAuditData = null, storageAuditing = false, storageAuditEpoch = 0
+  let activeConfirmClose = null
 
-  function refreshStorageOverview() {
-    if (storageOverviewLoading || !ctx.getStorageOverview) return
-    storageOverviewLoading = true
+  function refreshStorageOverview(force = false) {
+    if (!ctx.getStorageOverview) return
+    if (!force && (storageOverviewPhase === 'loading' || storageOverviewPhase === 'loaded')) return
+    storageOverviewPhase = 'loading'
+    const epoch = ++storageOverviewEpoch
     ctx.getStorageOverview().then(
       data => {
+        if (epoch !== storageOverviewEpoch) return
         storageOverview = data
+        storageOverviewPhase = 'loaded'
         updateNavBadges()
         paintStorageCleanup()
       },
-      () => {}
-    ).finally(() => { storageOverviewLoading = false })
+      () => {
+        if (epoch === storageOverviewEpoch) storageOverviewPhase = 'idle'
+      }
+    )
   }
 
   function runStorageScan(scope = storageScope) {
-    if (storageScanning || !ctx.scanStorage) return
+    if (storageScanning || storageConfirming || storageCleaning || !ctx.scanStorage) return
     storageScope = scope
     storageScanning = true
     storageCleanError = false
+    const epoch = ++storageScanEpoch
     paintStorageCleanup()
     ctx.scanStorage({ artifactScope: scope, retentionDays: 14, autoPreview: false }).then(
       data => {
+        if (epoch !== storageScanEpoch) return
         storageScan = data
         storageCleanSel = {
           safe: data.safeResiduals.count > 0,
@@ -1437,8 +1537,17 @@ export function createSettingsPage(ctx) {
         storageCleanMessage = data.totalCandidateBytes === 0 && data.archivedAttachments.length === 0
           ? '扫描完成，当前没有可清理的冗余文件。' : ''
       },
-      () => { storageCleanError = true; storageCleanMessage = '暂时无法扫描本机存储，请稍后重试。' }
-    ).finally(() => { storageScanning = false; paintStorageCleanup() })
+      () => {
+        if (epoch !== storageScanEpoch) return
+        storageCleanError = true
+        storageCleanMessage = '暂时无法扫描本机存储，请稍后重试。'
+      }
+    ).finally(() => {
+      if (epoch === storageScanEpoch) {
+        storageScanning = false
+        paintStorageCleanup()
+      }
+    })
   }
 
   function selectedCleanupBytes() {
@@ -1478,13 +1587,17 @@ export function createSettingsPage(ctx) {
       const done = val => {
         if (settled) return
         settled = true
-        dlg.close()
+        if (activeConfirmClose === cancelConfirm) activeConfirmClose = null
+        if (dlg.open) dlg.close()
         dlg.remove()
         resolve(val)
       }
-      cancel.onclick = () => done(false)
+      const cancelConfirm = () => done(false)
+      activeConfirmClose = cancelConfirm
+      cancel.onclick = cancelConfirm
       confirm.onclick = () => done(true)
       dlg.addEventListener('cancel', e => { e.preventDefault(); done(false) })
+      dlg.addEventListener('close', cancelConfirm)
       dlg.addEventListener('click', e => { if (e.target === dlg) done(false) })
       foot.append(cancel, confirm)
       dlg.append(h, p, foot)
@@ -1496,31 +1609,47 @@ export function createSettingsPage(ctx) {
   }
 
   async function executeStorageClean() {
-    if (storageCleaning || !storageScan || !ctx.cleanStorage) return
-    const archivedIds = [...storageCleanSel.archived]
+    if (storageCleaning || storageConfirming || !storageScan || !ctx.cleanStorage) return
+    const scanSnapshot = storageScan
+    const selSnapshot = {
+      safe: storageCleanSel.safe,
+      artifacts: storageCleanSel.artifacts,
+      practice: storageCleanSel.practice,
+      archivedIds: [...storageCleanSel.archived]
+    }
     if (selectedCleanupCount() === 0) return
     let confirmDestructive = false
-    if (archivedIds.length > 0) {
-      const archBytes = storageScan.archivedAttachments
+    if (selSnapshot.archivedIds.length > 0) {
+      const archBytes = scanSnapshot.archivedAttachments
         .filter(a => storageCleanSel.archived.has(a.id))
         .reduce((sum, a) => sum + a.sizeBytes, 0)
-      confirmDestructive = await confirmDestructiveAttachments(archivedIds.length, archBytes)
-      if (!confirmDestructive) return
+      storageConfirming = true
+      paintStorageCleanup()
+      try {
+        confirmDestructive = await confirmDestructiveAttachments(selSnapshot.archivedIds.length, archBytes)
+      } finally {
+        storageConfirming = false
+      }
+      if (!confirmDestructive || !isOpen) {
+        paintStorageCleanup()
+        return
+      }
     }
     storageCleaning = true
     storageCleanError = false
     paintStorageCleanup()
     try {
       const res = await ctx.cleanStorage({
-        scanId: storageScan.scanId,
-        generation: storageScan.generation,
-        includeSafeResiduals: storageCleanSel.safe,
-        includeArtifacts: storageCleanSel.artifacts,
-        includePractice: storageCleanSel.practice,
-        archivedAttachmentIds: archivedIds,
+        scanId: scanSnapshot.scanId,
+        generation: scanSnapshot.generation,
+        includeSafeResiduals: selSnapshot.safe,
+        includeArtifacts: selSnapshot.artifacts,
+        includePractice: selSnapshot.practice,
+        archivedAttachmentIds: selSnapshot.archivedIds,
         confirmDestructive
       })
       storageOverview = res.overview
+      storageOverviewPhase = 'loaded'
       storageScan = null
       storageCleanSel = { safe: true, artifacts: true, practice: true, archived: new Set() }
       storageCleanMessage = res.message
@@ -1541,22 +1670,43 @@ export function createSettingsPage(ctx) {
   function runAutoPreview(pendingEnable = false) {
     if (autoPreviewLoading || !ctx.scanStorage) return
     autoPreviewLoading = true
-    autoPreviewPendingEnable = pendingEnable
+    autoPreviewPendingEnable = autoPreviewPendingEnable || pendingEnable
+    autoPreviewError = ''
+    const epoch = ++autoPreviewEpoch
     paintStorageCleanup()
     ctx.scanStorage({ artifactScope: 'expired', retentionDays: 30, autoPreview: true }).then(
-      data => { autoPreviewData = data },
-      () => { autoPreviewData = null; autoPreviewPendingEnable = false; storageCleanError = true; storageCleanMessage = '暂时无法预览自动回收清单。' }
-    ).finally(() => { autoPreviewLoading = false; paintStorageCleanup() })
+      data => {
+        if (epoch !== autoPreviewEpoch) return
+        autoPreviewData = data
+      },
+      () => {
+        if (epoch !== autoPreviewEpoch) return
+        autoPreviewData = null
+        autoPreviewPendingEnable = false
+        autoPreviewError = '暂时无法预览自动回收清单。'
+      }
+    ).finally(() => {
+      if (epoch === autoPreviewEpoch) {
+        autoPreviewLoading = false
+        paintStorageCleanup()
+      }
+    })
   }
 
   function runStorageAudit() {
     if (storageAuditing || !ctx.auditStorage) return
     storageAuditing = true
+    const epoch = ++storageAuditEpoch
     paintStorageCleanup()
     ctx.auditStorage().then(
-      data => { storageAuditData = data },
-      () => { storageAuditData = { healthy: false, issuesCount: 1, summary: '暂时无法完成存储体检，请重试。' } }
-    ).finally(() => { storageAuditing = false; paintStorageCleanup() })
+      data => { if (epoch === storageAuditEpoch) storageAuditData = data },
+      () => { if (epoch === storageAuditEpoch) storageAuditData = { healthy: false, issuesCount: 1, summary: '暂时无法完成存储体检，请重试。' } }
+    ).finally(() => {
+      if (epoch === storageAuditEpoch) {
+        storageAuditing = false
+        paintStorageCleanup()
+      }
+    })
   }
 
   function storageCleanupSection() {
@@ -1565,10 +1715,11 @@ export function createSettingsPage(ctx) {
     const ov = storageOverview
     const prefs = ctx.getPreferences()
     const autoOn = !!(prefs?.autoCleanupArtifacts ?? ov?.autoCleanupEnabled)
+    const scanLocked = storageCleaning || storageConfirming
 
     const scanBtn = actionBtn(storageScanning ? '正在扫描…' : '扫描可清理项', () => runStorageScan(storageScope),
       'secondary', 'refresh', 'settingsStorageScan')
-    scanBtn.disabled = ctx.isUnavailable() || storageCleaning
+    scanBtn.disabled = ctx.isUnavailable() || scanLocked
     if (storageScanning) scanBtn.setAttribute('aria-disabled', 'true')
 
     const blocks = []
@@ -1601,10 +1752,11 @@ export function createSettingsPage(ctx) {
     const cleanBlock = node('div', null, 'spCleanupBlock')
     const scopeRow = node('div', null, 'spCleanupBar')
     const scopeSeg = segmented('产物清理范围', [
-      { value: 'expired', label: '超过 14 天' },
-      { value: 'archived_or_revoked', label: '已归档 / 撤权' },
-      { value: 'all_inactive', label: '全部非活跃' }
+      { value: 'expired', label: '超过 14 天', disabled: scanLocked },
+      { value: 'archived_or_revoked', label: '已归档 / 撤权', disabled: scanLocked },
+      { value: 'all_inactive', label: '全部非活跃', disabled: scanLocked }
     ], storageScope, next => {
+      if (scanLocked) return
       storageScope = next
       if (storageScan) runStorageScan(next)
       else paintStorageCleanup()
@@ -1679,11 +1831,12 @@ export function createSettingsPage(ctx) {
       const actions = node('div', null, 'spCleanupActions')
       const cancelBtn = node('button', '取消', 'secondary')
       cancelBtn.type = 'button'
-      cancelBtn.onclick = () => { storageScan = null; paintStorageCleanup() }
+      cancelBtn.disabled = scanLocked
+      cancelBtn.onclick = () => { if (!scanLocked) { storageScan = null; paintStorageCleanup() } }
       const execBtn = node('button', storageCleaning ? '正在清理…' : `清理已选 ${selCount > 0 ? detailedSize(selBytes) : ''}`.trim(), 'primary')
       execBtn.type = 'button'
       execBtn.id = 'settingsStorageClean'
-      execBtn.disabled = storageCleaning || selCount === 0
+      execBtn.disabled = scanLocked || selCount === 0
       execBtn.onclick = () => executeStorageClean()
       actions.append(cancelBtn, execBtn)
       cleanBlock.append(list, actions)
@@ -1719,13 +1872,18 @@ export function createSettingsPage(ctx) {
       } else {
         autoPreviewPendingEnable = false
         autoPreviewData = null
-        savePref({ autoCleanupArtifacts: false }, '已关闭自动回收过期产物').then(() => {
+        autoPreviewError = ''
+        savePref({ autoCleanupArtifacts: false }, '已关闭自动回收过期产物').then(ok => {
+          if (!ok) return
+          storageCleanError = false
           storageCleanMessage = '已关闭自动回收过期产物。'
-          refreshStorageOverview()
+          refreshStorageOverview(true)
+          paintStorageCleanup()
         })
       }
-    }, { disabled: ctx.isUnavailable() || paused })
+    })
     autoSw.id = 'settingsAutoCleanToggle'
+    autoSw.disabled = ctx.isUnavailable() || paused
     autoControls.append(previewBtn, autoSw)
     blocks.push(row({
       title: '自动回收过期产物（默认关闭）',
@@ -1734,6 +1892,11 @@ export function createSettingsPage(ctx) {
         : '仅自动清理超 30 天或超 1 GB 软上限的非活跃受控产物及安全残留，绝不触碰附件、会话与回执。',
       control: autoControls
     }))
+    if (autoPreviewError) {
+      const errP = node('p', autoPreviewError, 'spCleanupStatus bad')
+      errP.setAttribute('role', 'alert')
+      blocks.push(errP)
+    }
     if (autoPreviewData) {
       const box = node('div', null, 'spAutoPreviewBox')
       const cnt = autoPreviewData.safeResiduals.count + autoPreviewData.artifacts.count
@@ -1744,7 +1907,7 @@ export function createSettingsPage(ctx) {
       const rowBtns = node('div', null, 'spCleanupActions')
       const hideBtn = node('button', '关闭预览', 'secondary')
       hideBtn.type = 'button'
-      hideBtn.onclick = () => { autoPreviewData = null; autoPreviewPendingEnable = false; paintStorageCleanup() }
+      hideBtn.onclick = () => { autoPreviewData = null; autoPreviewPendingEnable = false; autoPreviewError = ''; paintStorageCleanup() }
       rowBtns.append(hideBtn)
       if (autoPreviewPendingEnable && !autoOn && !paused) {
         const enableBtn = node('button', '确认开启自动回收', 'primary')
@@ -1753,9 +1916,12 @@ export function createSettingsPage(ctx) {
         enableBtn.onclick = async () => {
           autoPreviewPendingEnable = false
           autoPreviewData = null
-          await savePref({ autoCleanupArtifacts: true }, '已开启自动回收过期产物')
+          const ok = await savePref({ autoCleanupArtifacts: true }, '已开启自动回收过期产物')
+          if (!ok) return
+          storageCleanError = false
           storageCleanMessage = '已开启自动回收过期产物（仅清理超 30 天或超 1 GB 软上限的非活跃产物及安全残留）。'
-          refreshStorageOverview()
+          refreshStorageOverview(true)
+          paintStorageCleanup()
         }
         rowBtns.append(enableBtn)
       }
@@ -1794,16 +1960,16 @@ export function createSettingsPage(ctx) {
     const unavailable = ctx.isUnavailable()
     const r = snap?.runtime
 
-    if (!healthInfo && !healthLoading) {
-      healthLoading = true
+    if (healthPhase === 'idle') {
+      healthPhase = 'loading'
       fetch('/health/ready', { cache: 'no-store', credentials: 'omit' })
         .then(res => res.ok ? res.json() : null)
         .then(data => {
           healthInfo = data
-          healthLoading = false
+          healthPhase = data ? 'loaded' : 'failed'
           if (isOpen && activeTab === 'about') renderAbout()
         })
-        .catch(() => { healthLoading = false })
+        .catch(() => { healthPhase = 'failed' })
     }
 
     const headBlock = node('div', null, 'spAboutHead')
@@ -1838,9 +2004,18 @@ export function createSettingsPage(ctx) {
     )
 
     // Live Runtime section (synced with Host snapshot)
-    const refreshBtn = actionBtn('刷新运行状态', () => {
-      ctx.refreshState().then(() => { if (isOpen && activeTab === 'about') renderAbout() })
+    const refreshBtn = actionBtn(runtimeReloading ? '刷新中…' : '刷新运行状态', () => {
+      if (runtimeReloading) return
+      runtimeReloading = true
+      healthPhase = 'idle'
+      refreshStorageOverview(true)
+      renderAbout()
+      Promise.resolve(ctx.refreshState()).finally(() => {
+        runtimeReloading = false
+        if (isOpen && activeTab === 'about') renderAbout()
+      })
     }, 'secondary', 'refresh', 'settingsReloadRuntime')
+    refreshBtn.disabled = runtimeReloading
 
     const runtimeRows = []
     if (r) {
@@ -1945,7 +2120,6 @@ export function createSettingsPage(ctx) {
       isOpen = true
       root.hidden = false
       layoutEl.inert = true
-      ctx.onOpenChange?.(true, activeTab)
     } else if (trigger) {
       triggerEl = trigger
     }
@@ -1956,6 +2130,7 @@ export function createSettingsPage(ctx) {
     storageMessage = ''
     prefMessage = ''
     prefMessageBad = false
+    if (tab === 'about') storageOverviewPhase = 'idle'
     if (ctx.getPreferences().revision < 0) ctx.reloadPreferences?.()
     selectTab(tab, { focusProvider, helpTopic, helpGap, focusHelp: focusHelp || tab === 'help' })
     updateNavBadges()
@@ -1970,6 +2145,8 @@ export function createSettingsPage(ctx) {
   function close(restoreFocus = true) {
     if (!isOpen) return
     isOpen = false
+    cancelPendingHighlight()
+    activeConfirmClose?.()
     clearSearch()
     closePopup()
     unmountHeavyTabs(null)
@@ -2048,6 +2225,7 @@ export function createSettingsPage(ctx) {
     if (!searchResults.hidden && !searchWrap.contains(e.target)) {
       searchResults.hidden = true
       searchWidget.item.setAttribute('aria-expanded', 'false')
+      searchWidget.item.removeAttribute('aria-activedescendant')
     }
   })
 

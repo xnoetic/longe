@@ -75,7 +75,11 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
   let resolvePromise
   const promise=new Promise(r=>{resolvePromise=r})
   const embedded=!!container
-  let data,selected=focus||null,openGroup=null,waiting=false,listing=null,closed=false,timer,filter='',suspendedOpen=false,tried=false,disabledOpen=true
+  // Explicit centre lifecycle: 'loading' | 'ready' | 'mutating' | 'closed'
+  let phase='loading',data,selected=focus||null,openGroup=null,listing=null,timer=0,readEpoch=0,pollBackoff=700,lastError=''
+  let filter='',suspendedOpen=false,tried=false,disabledOpen=true
+  const isClosed=()=>phase==='closed'
+  const isWaiting=()=>phase==='mutating'
   const asked=new Set()
   const dialog=embedded?node('div',null,'modelCentre embedded'):node('dialog',null,'modelCentre')
   dialog.setAttribute('aria-labelledby','modelCentreTitle')
@@ -91,13 +95,14 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
   problem.hidden=true
   card.append(rail,pane)
   function close(value=true){
-    if(closed)return
-    closed=true
+    if(isClosed())return
+    phase='closed'
     clearTimeout(timer)
+    timer=0
     closePopup()
     for(const d of document.querySelectorAll('.uiDialog'))d.dispatchEvent(new Event('cancel',{cancelable:true}))
     register?.(null)
-    if(!embedded)dialog.close()
+    if(!embedded&&dialog.open)dialog.close()
     dialog.remove()
     onClose?.(value)
     resolvePromise(value)
@@ -107,6 +112,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
   dialog.append(top,problem,card)
   if(!embedded){
     dialog.oncancel=e=>{e.preventDefault();if(e.target===dialog&&!closePopup(true))close()}
+    dialog.addEventListener('close',()=>close(false))
     backdropClose(dialog,()=>close())
     document.body.append(dialog)
     dialog.showModal()
@@ -115,10 +121,14 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
   }
   register?.(()=>close(false))
 
-  function fail(text){problem.textContent=text;problem.hidden=!text}
+  function fail(text){lastError=text||'';problem.textContent=lastError;problem.hidden=!lastError}
   async function read(){
-    data=await call('providers')
-    if(closed)return
+    const epoch=++readEpoch
+    const next=await call('providers')
+    if(isClosed()||epoch!==readEpoch)return
+    data=next
+    pollBackoff=700
+    if(phase==='loading')phase='ready'
     if(selected!=='routes'&&!data.providers?.some(p=>p.route===selected))selected=data.providers?.[0]?.route??(data.groups?.length?'routes':null)
     render()
   }
@@ -126,28 +136,38 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
   async function update(args){
     // A server's list is also read without being asked for. A change made meanwhile waits for that.
     if(args.action!=='discover')await listing
-    if(waiting||closed)return false
-    waiting=true
+    if(isWaiting()||isClosed())return false
+    phase='mutating'
     fail('')
     dialog.setAttribute('aria-busy','true')
     let ok=false,message=''
-    try{data=await call('provider',args);ok=true}
+    try{
+      const next=await call('provider',args)
+      readEpoch++
+      data=next
+      ok=true
+    }
     catch(e){
       message=explain(e)
       if(e.code==='SETTINGS')try{message='未保存：'+((await call('providers')).rejected||'请核对填写的内容。')}catch{}
-    }finally{waiting=false;dialog.removeAttribute('aria-busy')}
-    if(closed)return ok
+    }finally{
+      if(!isClosed())phase='ready'
+      dialog.removeAttribute('aria-busy')
+    }
+    if(isClosed())return ok
     if(ok){render();if(args.action!=='discover')onChanged?.()}else {await read().catch(()=>{});fail(message)}
     return ok
   }
   function discover(route){
-    if(!waiting)listing=update({action:'discover',route}).finally(()=>{listing=null})
+    if(!isWaiting()&&!isClosed())listing=update({action:'discover',route}).finally(()=>{listing=null})
   }
-  const live=()=>data.providers?.find(p=>p.route===selected)
+  const live=()=>data?.providers?.find(p=>p.route===selected)
 
     function render(){
+      if(isClosed()||!data)return
       const scroll=pane.scrollTop,held=document.activeElement?.closest?.('[data-key]')?.dataset.key
       clearTimeout(timer)
+      timer=0
       closePopup()
       renderRail()
       pane.replaceChildren()
@@ -158,12 +178,26 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       pane.scrollTop=scroll
       pane.classList.toggle('scrolled',pane.scrollTop>2)
       if(held)dialog.querySelector('[data-key="'+CSS.escape(held)+'"]')?.focus({preventScroll:true})
-      if(data.providers?.some(p=>p.discovery?.state==='running'))timer=setTimeout(()=>{if(!waiting)read().catch(()=>{});else timer=setTimeout(render,500)},700)
+      if(data.providers?.some(p=>p.discovery?.state==='running')){
+        const schedulePoll=delay=>{
+          clearTimeout(timer)
+          timer=setTimeout(()=>{
+            if(isClosed())return
+            if(isWaiting()){schedulePoll(500);return}
+            read().catch(()=>{
+              if(isClosed())return
+              pollBackoff=Math.min(5000,Math.round(pollBackoff*1.5))
+              schedulePoll(pollBackoff)
+            })
+          },delay)
+        }
+        schedulePoll(pollBackoff)
+      }
       // A server without any known model says nothing useful until its own list has been read. Once per visit.
       else{
         const p=selected!=='routes'&&live()
         if(p&&!p.models.length&&!p.suspended&&p.key!=='missing'&&!p.discovery&&!asked.has(p.route)){
-          timer=setTimeout(()=>{asked.add(p.route);discover(p.route)},60)
+          timer=setTimeout(()=>{if(!isClosed()){asked.add(p.route);discover(p.route)}},60)
         }
       }
     }
@@ -524,8 +558,8 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
           save.disabled=true
           try{
             const saved=JSON.stringify(next)===JSON.stringify(p.profile)||await update({action:'save',route:p.route,profile:next})
-            if(!saved){wrong.textContent=problem.textContent;wrong.hidden=false;return}
-            if(key&&!await update({action:'key',route:p.route,secret:key})){wrong.textContent=problem.textContent;wrong.hidden=false;return}
+            if(!saved){wrong.textContent=lastError||'未保存，请核对填写的内容。';wrong.hidden=false;return}
+            if(key&&!await update({action:'key',route:p.route,secret:key})){wrong.textContent=lastError||'密钥未保存，请重试。';wrong.hidden=false;return}
             secret.value=''
             end()
           }finally{save.disabled=false}
@@ -614,12 +648,13 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
                 route=base+'-'+i
             }
             const key=secret.value
-            selected=route
             save.disabled=true
             try{
-              if(!await update({action:'save',route,profile})){wrong.textContent=problem.textContent;wrong.hidden=false;fail('');return}
+              if(!await update({action:'save',route,profile})){wrong.textContent=lastError||'未能保存提供方。';wrong.hidden=false;fail('');return}
+              selected=route
+              if(key&&!await update({action:'key',route,secret:key})){wrong.textContent=lastError||'提供方已添加，但密钥未保存，请核对后重试。';wrong.hidden=false;fail('');return}
+              secret.value=''
               end()
-              if(key&&!await update({action:'key',route,secret:key}))return
               choose(route)
             }finally{save.disabled=false}
           }
@@ -647,9 +682,11 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         const id=newId(),names=new Set(data.groups.map(x=>x.name))
         let name='新路由'
         for(let i=2;names.has(name);i++)name='新路由 '+i
-        openGroup=id
-        await update({action:'group',group:{id,name}})
-        pane.querySelector('[data-key=group-name]')?.select()
+        if(await update({action:'group',group:{id,name}})){
+          openGroup=id
+          render()
+          pane.querySelector('[data-key=group-name]')?.select()
+        }
       }
       head.append(routeAvatar('large'),text)
       if(data.groups.length)head.append(textButton('新建路由',create,'primary','plus'))
@@ -836,8 +873,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
       const remove=node('div',null,'mcSection mcSectionDanger')
       remove.append(textButton('删除这条路由',async()=>{
         if(!await confirmSheet('删除「'+g.name+'」？','正在使用它的会话要另选模型，其他路由里改走它的时段例外会一起删除。','删除'))return
-        openGroup=null
-        update({action:'removeGroup',id:g.id})
+        if(await update({action:'removeGroup',id:g.id})){openGroup=null;render()}
       },'mcDanger'))
       pane.append(remove)
     }
@@ -867,13 +903,13 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
         },'primary'))
       })
     }
-  read().then(()=>{if(!closed&&!embedded)(rail.querySelector('[aria-current=true]')||rail.querySelector('button'))?.focus({preventScroll:true})})
-    .catch(e=>{if(!closed)fail(explain(e))})
+  read().then(()=>{if(!isClosed()&&!embedded)(rail.querySelector('[aria-current=true]')||rail.querySelector('button'))?.focus({preventScroll:true})})
+    .catch(e=>{if(!isClosed())fail(explain(e))})
   return {
     promise,
     close,
-    reload:()=>{if(!closed)read().catch(e=>{if(!closed)fail(explain(e))})},
-    focusRoute:next=>{if(!closed&&next){selected=next;openGroup=null;render()}}
+    reload:()=>{if(!isClosed())read().catch(e=>{if(!isClosed())fail(explain(e))})},
+    focusRoute:next=>{if(!isClosed()&&next){selected=next;openGroup=null;if(data)render()}}
   }
 }
 
@@ -906,12 +942,13 @@ export function choose({call,explain,register,session,anchor,focus}){
       removeEventListener('resize',place)
       closePopup()
       register(null)
-      dialog.close()
+      if(dialog.open)dialog.close()
       dialog.remove()
       resolve(value)
     }
     register(()=>close())
     dialog.oncancel=e=>{e.preventDefault();if(!closePopup(true))close()}
+    dialog.addEventListener('close',()=>close(false))
     backdropClose(dialog,()=>close())
     document.body.append(dialog)
     dialog.showModal()
@@ -953,7 +990,7 @@ export function choose({call,explain,register,session,anchor,focus}){
         await call('route',payload)
         if(!keep){close(true);return}
         data=await call('handoff',{session})
-        if(!closed){fill('');footer()}
+        if(!closed){fill(find.item.value.trim().toLocaleLowerCase());footer()}
       }catch(e){
         if(!closed){problem.textContent=explain(e);problem.hidden=false}
       }finally{waiting=false;dialog.removeAttribute('aria-busy')}

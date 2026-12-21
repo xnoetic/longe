@@ -173,18 +173,41 @@ export function dismissAuthority(owner){ sessions.get(owner)?.() }
 export async function present(request) {
   const {owner,session,call,anchor,openModelsCentre}=request
   if(sessions.has(owner))return false
-  const register=stop=>{if(stop)sessions.set(owner,stop);else sessions.delete(owner)}
-  let next={view:request.view}
-  for(;;){
-    const {view,focus}=next
-    const result=view==='model'?await choose({call,explain,register,session,anchor,focus}):
-      view==='models'?(openModelsCentre
-        ? await openModelsCentre({call,explain,register,focus})
-        : await centre({call,explain,register,focus})):
-      view==='access'?await chooseAccess({call,explain,register,session,anchor,snapshot:request.snapshot}):
-      await show({...request,view})
-    next=result?.view?result:null
-    if(!next)return result
+  // Explicit single session controller across chained views (e.g. model -> models, access -> project).
+  let cancelled=false,activeStop=null
+  const controller=()=>{
+    if(cancelled)return
+    cancelled=true
+    const stop=activeStop
+    activeStop=null
+    stop?.()
+  }
+  sessions.set(owner,controller)
+  const register=stop=>{
+    if(cancelled){
+      if(stop)stop()
+      return
+    }
+    activeStop=stop||null
+  }
+  try{
+    let next={view:request.view}
+    for(;;){
+      if(cancelled)return false
+      const {view,focus}=next
+      const result=view==='model'?await choose({call,explain,register,session,anchor,focus}):
+        view==='models'?(openModelsCentre
+          ? await openModelsCentre({call,explain,register,focus})
+          : await centre({call,explain,register,focus})):
+        view==='access'?await chooseAccess({call,explain,register,session,anchor,snapshot:request.snapshot}):
+        await show({...request,view,register})
+      activeStop=null
+      if(cancelled)return false
+      next=result?.view?result:null
+      if(!next)return result
+    }
+  }finally{
+    if(sessions.get(owner)===controller)sessions.delete(owner)
   }
 }
 
@@ -206,24 +229,25 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
     const foot=node('div',null,'apFoot')
     foot.hidden=true
     dialog.append(problem,list,note,foot)
-    let closed=false,waiting=false,state=null,rows=[],at=0
+    let phase='loading',state=null,rows=[],at=0 // 'loading' | 'ready' | 'saving' | 'closed'
     function close(value=false){
-      if(closed)return
-      closed=true
+      if(phase==='closed')return
+      phase='closed'
       removeEventListener('resize',place)
       closePopup()
       register(null)
-      dialog.close()
+      if(dialog.open)dialog.close()
       dialog.remove()
       resolve(value)
     }
     register(()=>close())
     dialog.oncancel=e=>{e.preventDefault();if(!closePopup(true))close()}
+    dialog.addEventListener('close',()=>close(false))
     backdropClose(dialog,()=>close())
     document.body.append(dialog)
     dialog.showModal()
     function place(){
-      if(closed||!anchor)return
+      if(phase==='closed'||!anchor)return
       const edge=10,gap=6,w=dialog.offsetWidth||320
       dialog.style.left=Math.max(edge,Math.min(innerWidth-w-edge,anchor.left))+'px'
       const above=anchor.top-gap-edge,below=innerHeight-anchor.bottom-gap-edge
@@ -246,24 +270,33 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
       if(moveFocus)rows[at].el.focus({preventScroll:true})
     }
     async function select(mode){
-      if(waiting||closed||!state)return
+      if(phase!=='ready'||!state)return
       const current=state.access==='read'?'plan':(state.access||'ask')
       if(mode===current){close(true);return}
-      waiting=true
+      phase='saving'
       problem.hidden=true
       dialog.setAttribute('aria-busy','true')
       try{
         await call('access',{session,expected:state.seq,mode})
         close(true)
       }catch(e){
-        if(!closed){
-          if(e.code==='STALE'){
-            try{state=await snapshot();render()}catch{}
-          }
+        if(phase==='closed')return
+        if(e.code==='STALE'){
+          try{
+            const refreshed=await snapshot()
+            if(phase==='closed')return
+            state=refreshed
+            render()
+          }catch{}
+        }
+        if(phase!=='closed'){
           problem.textContent=explain(e)
           problem.hidden=false
         }
-      }finally{waiting=false;dialog.removeAttribute('aria-busy')}
+      }finally{
+        if(phase==='saving')phase='ready'
+        dialog.removeAttribute('aria-busy')
+      }
     }
     function render(){
       rows=[]
@@ -302,7 +335,7 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
         const fix=node('button',null)
         fix.type='button'
         fix.append(icon('folder'),node('span','重新选择项目文件夹…'))
-        fix.onclick=e=>{if(e.isTrusted)close({view:'project'})}
+        fix.onclick=e=>{if(e.isTrusted&&phase==='ready')close({view:'project'})}
         foot.append(fix)
         foot.hidden=false
       }else foot.hidden=true
@@ -326,16 +359,17 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
     list.append(node('p','正在读取…','uiEmpty'))
     place()
     snapshot().then(result=>{
-      if(closed)return
+      if(phase==='closed')return
+      phase='ready'
       state=result
       render()
     }).catch(e=>{
-      if(!closed){list.replaceChildren();problem.textContent=explain(e);problem.hidden=false}
+      if(phase!=='closed'){phase='ready';list.replaceChildren();problem.textContent=explain(e);problem.hidden=false}
     })
   })
 }
 
-async function show({owner,view,session,task,material,call,snapshot,pageName,onDetach}) {
+async function show({view,session,task,material,call,snapshot,pageName,onDetach,register}) {
   const dialog=node('dialog',null,'ownerSheet')
   dialog.setAttribute('aria-labelledby','authorityHeading')
   const heading=node('h2','正在核对…')
@@ -384,15 +418,16 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     closed=true
     resizeObserver?.disconnect()
     closePopup()
-    sessions.delete(owner)
-    dialog.close()
+    register?.(null)
+    if(dialog.open)dialog.close()
     dialog.replaceChildren()
     dialog.remove()
     done(value)
   }
-  sessions.set(owner,finish)
+  register?.(()=>finish())
   exit.onclick=()=>finish()
   dialog.oncancel=e=>{e.preventDefault();if(e.target===dialog&&!closePopup(true))finish()}
+  dialog.addEventListener('close',()=>finish(false))
   backdropClose(dialog,()=>finish())
   dialog.addEventListener('keydown',e=>{
     if(e.key==='Enter' && e.target.matches('[data-confirm]'))e.preventDefault()
@@ -438,12 +473,19 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     requestAnimationFrame(syncScroll)
     initialFocus()
   }
-  const back=()=>button('取消',()=>finish())
+  const resetViewClass=()=>dialog.classList.remove('ownerFile','ownerReview')
+  const back=()=>{
+    const b=node('button','取消','secondary')
+    b.type='button'
+    b.onclick=e=>{if(e.isTrusted)finish()}
+    return b
+  }
   const commit=(title,method,args,cls='primary')=>button(title,async()=>{
     await call(method,typeof args==='function'?args():args)
     finish(true)
   },cls,true)
   async function editor(){
+    resetViewClass()
     const value=await call('editor',{action:'inspect'})
     const descriptors={absent:'未安装',disabled:'已安装，尚未启用',enabled:'已启用',unavailable:'版本无法核验'}
     const change=(label,action,cls)=>button(label,async()=>{
@@ -467,6 +509,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   }
   // D-28. Paths and raw excerpts stay in this owner-controlled document.
   async function project(){
+    resetViewClass()
     const state=await snapshot()
     if(state.tutorial)throw {code:'WORKSPACE'}
     const again=!!state.bound
@@ -482,6 +525,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       [back(),commit(again?'使用这个文件夹':'添加项目','project',()=>({session,expected:state.seq,root:root.item.value.trim()}))])
   }
   async function showMaterial(){
+    resetViewClass()
     const state=await snapshot()
     if(!state.sources.some(source=>source.id===material))throw {code:'STALE'}
     const value=await call('material',{session,id:material,revision:state.revision})
@@ -489,10 +533,12 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       [back(),button('管理材料',materials)])
   }
   async function projectFile(){
+    resetViewClass()
     dialog.classList.add('ownerFile')
     showFile(await call('preview',{session,node:material}),{page,button})
   }
   async function exportSession(){
+    resetViewClass()
     const first=await snapshot()
     page('下载会话日志',[info('会话',first.title),node('p','仅导出这个会话已保存的消息、过程、用量与回执。可能含私人内容，请妥善保存。')],
       [back(),button('下载 JSON',async()=>{
@@ -515,6 +561,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
       },'primary',true)])
   }
   async function materials(){
+    resetViewClass()
     const state=await snapshot()
     const revoke=commit('撤回授权','revoke',{session},'remove')
     if(state.busy){
@@ -560,8 +607,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
         all.item.onchange=()=>items.forEach(p=>p.item.checked=all.item.checked)
         lines.onchange=()=>{
           const count=items.filter(p=>p.item.checked).length
-          all.item.checked=count===items.length
-          all.item.indeterminate=count>0 && count<items.length
+          all.item.setAttribute('aria-checked',count===items.length?'true':count>0?'mixed':'false')
         }
         const section=node('section')
         section.append(all.box,node('code',source.digest),lines)
@@ -590,6 +636,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
 
   // S-41, D-45. One change, shown as it will be applied. Refusing it lets the task go on.
   function action(data,decide){
+    resetViewClass()
     const rows=[]
     if(data.command){
       rows.push(info('项目',data.folder),info('限时',data.seconds+' 秒'),node('pre',data.command,'ownerCmd'),
@@ -618,6 +665,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   // R-41 §1, T-93. The covenant card: accept it, or return it with advice. There is no bare refusal.
   // Accepting only lets 六辔 Agent go on preparing; it approves no write.
   function covenant(data,decide){
+    resetViewClass()
     const card=data.card
     const lead=node('section',null,'covenantLead')
     lead.append(info('做成什么',card.goal),info('动哪一份',card.target||'不改文件'),info('最多查几次',card.budget+' 次'))
@@ -698,6 +746,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     return sec
   }
   function projectPlan(data){
+    resetViewClass()
     const d=data.draft||{}
     const base=(approve,extra={})=>({
       session,task,decision:data.decision,approve,
@@ -757,6 +806,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     ])
   }
   function projectPlanAmend(data){
+    resetViewClass()
     const d=data.draft||{},prev=data.previousPlan||{},diff=data.diff||{}
     const base=(approve,extra={})=>({
       session,task,decision:data.decision,approve,
@@ -804,6 +854,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     ])
   }
   async function review(){
+    resetViewClass()
     const data=await call('review',{session,task})
     const decide=approve=>({session,task,decision:data.decision,approve})
     if(data.kind==='action')return action(data,decide)
@@ -843,12 +894,23 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     ])
   }
   async function publication(){
+    resetViewClass()
     const {fact,text}=await call('publication',{session})
     page('已写入的文档',[info('文件',fact.target),node('pre',text),info('格式',fact.format),
       info('核对后的 SHA-256',fact.after),info('操作号',fact.id)])
   }
+  function syncModelConsent(model,consent,sameOriginConsent=null,readsNote=null){
+    consent.box.hidden=!model.requiresOutboundConsent
+    consent.item.checked=false
+    if(sameOriginConsent){
+      sameOriginConsent.box.hidden=!model.requiresSameOriginConsent
+      sameOriginConsent.item.checked=false
+    }
+    if(readsNote)readsNote.hidden=!model.readsProject
+  }
   // D-85, D-89, R-8, R-10, R-21, R-22 (#159, #176). Single-use cross-vendor outbound confirmation for zero-history cold review.
   async function coldReview(){
+    resetViewClass()
     const data=await call('coldReviewPreview',{session,task})
     const scopeText=data.files?.length
       ? data.files.join('、')+(data.unregisteredFiles?.length?`（含 ${data.unregisteredFiles.length} 份未登记工作区改动）`:'')
@@ -883,13 +945,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     const consent=toggle('仅授权本次独立冷复核将上述内容发往所选模型，不改变主会话模型与外发授权。',false)
     const sameOriginConsent=toggle('我已知晓所选模型与作者同源（同模型或同家族，可能存在共同盲区），仍继续发起独立冷复核。',false)
     const readsNote=node('p','所选模型可在复核中自行查找、读取本项目内的其他文件，读到的内容同样会发往该模型（额外读取路径会记入外发审计）。','ownerWarning')
-    const updateConsent=()=>{
-      consent.box.hidden=!chosenModel.requiresOutboundConsent
-      consent.item.checked=false
-      sameOriginConsent.box.hidden=!chosenModel.requiresSameOriginConsent
-      sameOriginConsent.item.checked=false
-      readsNote.hidden=!chosenModel.readsProject
-    }
+    const updateConsent=()=>syncModelConsent(chosenModel,consent,sameOriginConsent,readsNote)
     for(const [idx,m] of list.entries()){
       const label=node('label',null,'ownerItem')
       const radio=node('input')
@@ -939,6 +995,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   }
   // D-89 (#177). Trusted Host-only independent re-execution of frozen plan verifyCommands.
   async function hostVerify(){
+    resetViewClass()
     const data=await call('hostVerifyPreview',{session,task})
     const checks=(data.commands||[]).map(cmd=>({cmd,box:toggle(cmd,true)}))
     const cmdSec=node('section')
@@ -965,6 +1022,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
   }
   // D-89 (#179). On-demand manual zero-history cold checkup of pinned instruction files.
   async function normsCheckup(){
+    resetViewClass()
     const data=await call('normsCheckupPreview',{session})
     const rows=[
       node('p','按需规范冷体检采用零历史只读模式：仅读取下述钉固规范文件，检查过时路径、规则冲突与冗余，不传入主会话历史，也不修改任何文件。','ownerNote')
@@ -1005,10 +1063,7 @@ async function show({owner,view,session,task,material,call,snapshot,pageName,onD
     modelWrap.append(node('h3','选择体检模型（仅单一模型）'))
     const modelList=node('div',null,'ownerLines')
     const consent=toggle('仅授权本次规范冷体检将上述规范文件发往所选模型，不改变主会话模型与外发授权。',false)
-    const updateConsent=()=>{
-      consent.box.hidden=!chosenModel.requiresOutboundConsent
-      consent.item.checked=false
-    }
+    const updateConsent=()=>syncModelConsent(chosenModel,consent)
     for(const [idx,m] of list.entries()){
       const label=node('label',null,'ownerItem')
       const radio=node('input')

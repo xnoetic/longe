@@ -30,10 +30,11 @@ export function createLayout(onSide,onPages) {
   const brand = hideRail.parentElement, sideHead = byId('sideHead')
   const title = byId('title')
   let pref = preferences(), side = false, focus = false, drawer = false, overlay = false
-  let drag, stack = false, hasWorkbench = false
+  let drag = null, stack = false, hasWorkbench = false, suppressNotify = 0
   const sizes = {}
   const listeners = new Set()
   function notify() {
+    if (suppressNotify > 0) return
     const state = getState()
     for (const fn of listeners) fn(state)
   }
@@ -92,6 +93,7 @@ export function createLayout(onSide,onPages) {
     const name = id === 'nav' ? '项目与会话' : '辅助栏'
     const field = id+(vertical ? 'Height':'Width')
     sizes[id] = {field,min,max,size,vertical,sign:vertical || dock==='right' ? -1:1}
+    if (!visible && drag?.grip === grip) finish()
     grip.hidden = !visible
     grip.dataset.edge = vertical ? 'bottom':dock
     const label = name+(vertical ? '高度':'宽度')
@@ -123,7 +125,7 @@ export function createLayout(onSide,onPages) {
       focus,
       stack,
       overlay,
-      sideVisible: side,
+      sideVisible: side && !focus,
       sideAvailable: !sideButton.hidden || side,
       isDefault: isDefault()
     }
@@ -135,6 +137,8 @@ export function createLayout(onSide,onPages) {
     const shown = side && !focus
     // A narrow window borrows the navigation space without erasing the last desktop sizes.
     overlay = stack || (shown && width < 940)
+    const wasDrawer = drawer
+    const drawerHadFocus = wasDrawer && rail.contains(document.activeElement)
     if (!overlay || focus) drawer = false
     const nav = !focus && (overlay ? drawer : pref.rail)
     const railShown = nav && !overlay, sideShown = shown && !stack
@@ -188,6 +192,10 @@ export function createLayout(onSide,onPages) {
     measure('nav',railShown,nw||minNav,minNav,maxNav,pref.nav)
     if (stack) measure('side',shown,sh||minHeight,minHeight,maxHeight,pref.side,true)
     else measure('side',shown,sw||minSide,minSide,maxSide,pref.side)
+    if (drawerHadFocus && !drawer && !focus && !nav) {
+      if (!navButton.hidden) navButton.focus({preventScroll:true})
+      else title.focus({preventScroll:true})
+    }
     placeMenu()
     notify()
   }
@@ -284,15 +292,16 @@ export function createLayout(onSide,onPages) {
     menu.addEventListener('toggle',placeMenu)
   }
   document.addEventListener('keydown',e => {
-    if (root.classList.contains('detachedWindow') || byId('helpReader').open || byId('seasonDial')?.open || byId('runtimeDialog')?.open) return
+    if (root.classList.contains('detachedWindow')) return
     if (byId('settingsPage') && !byId('settingsPage').hidden) return
+    if (document.querySelector('dialog[open]')) return
     if (drawer && e.key==='Tab') {
       const items = [...rail.querySelectorAll('button:enabled,input:enabled')].filter(b=>b.getClientRects().length)
       const first = items[0], last = items.at(-1)
       if (e.shiftKey && document.activeElement===first) { e.preventDefault();last.focus() }
       if (!e.shiftKey && document.activeElement===last) { e.preventDefault();first.focus() }
     }
-    if (e.key!=='Escape' || e.defaultPrevented || byId('modal').open || rail.querySelector(':popover-open')) return
+    if (e.key!=='Escape' || e.defaultPrevented || rail.querySelector(':popover-open')) return
     if (drawer) hideDrawer()
     else if (focus) setFocus(false)
   })
@@ -326,11 +335,16 @@ export function createLayout(onSide,onPages) {
     },
     setFocus,
     resetLayout() {
-      pref = {...defaults}
-      focus = false
-      save()
-      onSide(false)
-      onPages()
+      suppressNotify++
+      try {
+        pref = {...defaults}
+        focus = false
+        save()
+        onSide(false)
+        onPages()
+      } finally {
+        suppressNotify--
+      }
       arrange()
     },
     onChange(fn) {

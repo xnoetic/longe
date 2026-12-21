@@ -44,17 +44,26 @@ const previewOnly = new Set(['DEPENDENCY_UNMET','DEPENDED_ON','DEPENDENCY_CYCLE'
 // T-14..T-16. A user's export is independent of the app's ability to read its data.
 const canExport = state => state.data.readable && state.data.saved
 const nextId = () => crypto.randomUUID().replaceAll('-','')
-let token, snapshot, busy = false, errors = {}, filter = 'installed', current = 'library', active
-// R-5, S-4/S-7. Reconcile lost replies by application. Persist the request this window sent,
-// never a package or user content, so that R-10 can name exactly that request to the Host.
-const unanswered = new Map(), sentCommands = new Map()
+let token, snapshot, errors = {}, filter = 'installed', current = 'library', active
+// Explicit window lifecycle ('booting' | 'launching' | 'ready' | 'ended') and
+// exclusive mutation phase ('idle' | 'packing' | 'previewing' | 'committing' | 'reconfirming' | 'switchingDeveloper').
+let windowPhase = 'booting', mutationPhase = 'idle'
+const isBusy = () => mutationPhase !== 'idle'
+// R-5, S-4/S-7, R-10. Single authoritative state per application key for pending operations:
+// { requestId, local: boolean, status: 'idle' | 'checking' | 'delayed' | 'missing', command: { change, name } | null }
+const pendingOps = new Map()
+const unansweredId = key => { const op = pendingOps.get(key); return op?.local ? op.requestId : undefined }
+const hasLocalPending = () => { for (const op of pendingOps.values()) if (op.local) return true; return false }
+const isCheckingOp = (key, id) => { const op = pendingOps.get(key); return !!op && op.status === 'checking' && (id === undefined || op.requestId === id) }
+const isDelayedOp = (key, id) => { const op = pendingOps.get(key); return !!op && op.status === 'delayed' && op.requestId === id }
 // S-6/7. Hold each document in its original iframe. Reparenting it would reload unsaved work.
 const pages = new Set()
+const activeTrials = new Set()
 let companion, choosing = false, sideRequest = 0
-if (new URLSearchParams(location.search).has('view')) el('layout').classList.add('detachedWindow')
+const isDetachedWindow = new URLSearchParams(location.search).has('view')
+if (isDetachedWindow) el('layout').classList.add('detachedWindow')
+let onUnauthorized = null
 const workspace = createLayout(toggleSide,renderPages)
-// R-10. The Host answered "not found" for this request. Only then is re-confirmation offered.
-const checking = new Map(), delayed = new Map(), missing = new Map()
 let navigationId = 0, detailView
 const connection = observeConnection({
   read: () => api('state'), accept: acceptState, report,
@@ -104,7 +113,10 @@ async function api(path, body, raw = false) {
       { confirmed: response.status < 500, status: response.status, detail: value.message || value.error?.message || '',
         info: value.detail })
     // App calls, preference reads and receipts do not all pass through report().
-    if (error.code === 'UNAUTHORIZED') stopped(error)
+    if (error.code === 'UNAUTHORIZED') {
+      if (onUnauthorized) onUnauthorized(error)
+      else stopped(error)
+    }
     // S-27. The refusal came first. Show the cause everywhere without waiting for the next reading.
     if (error.code === 'STORAGE_PAUSED') storage.refresh()
     throw error
@@ -179,11 +191,24 @@ function showGate(title,hint,retry=false) {
   el('retryOpen').hidden = !retry
 }
 function stopped(error) {
+  if (isDetachedWindow && onUnauthorized) { onUnauthorized(error); return }
   if (connection.ended) return
+  windowPhase = 'ended'
+  mutationPhase = 'idle'
   connection.end()
+  storage.dispose()
+  for (const cancelTrial of [...activeTrials]) cancelTrial(false)
+  activeTrials.clear()
+  clearInterval(usagePollTimer)
+  usagePollTimer = 0
+  usageActivated = false
+  usageBadgeEpoch++
+  wakeAdopt?.()
   transitions.clear()
   season.update(false,dark)
   token = null
+  detailView = null
+  expectedKey = null
   navigationId++
   sideRequest++
   el('modal').close()
@@ -212,7 +237,7 @@ function modal(label,content,actions = []) {
   if (!el('modal').open) el('modal').showModal()
   el('dismiss').focus()
 }
-function close() { if (!busy) el('modal').close() }
+function close() { if (!isBusy()) el('modal').close() }
 function glyph(app) {
   const item = node('span',Array.from(app.name)[0], 'glyph c' + (parseInt(app.key.slice(0,2),16) % 6))
   item.setAttribute('aria-hidden','true')
@@ -227,14 +252,17 @@ function mark(b,selected) {
   else b.removeAttribute('aria-current')
 }
 function waiting(entry) {
-  return unanswered.has(entry.key) || !!entry.installation.pending
+  return !!unansweredId(entry.key) || !!entry.installation.pending
 }
 function activeEntry(entry) {
   return entry.running && entry.installation.state === 'active' && !waiting(entry)
 }
 function outstanding() {
   // A renewed view can also see an unfinished operation started in another window.
-  const requests = new Map(unanswered)
+  const requests = new Map()
+  for (const [key, op] of pendingOps) {
+    if (op.local) requests.set(key, op.requestId)
+  }
   for (const app of snapshot.applications) {
     const request = app.installation.pending?.requestId
     if (request && !requests.has(app.key)) requests.set(app.key,request)
@@ -245,19 +273,19 @@ function renderPending() {
   if (connection.ended) return
   const requests = outstanding()
   el('pending').hidden = !requests.size
-  const allChecking = requests.size > 0 && [...requests].every(([key,id]) => checking.get(key) === id)
-  const retry = [...requests].some(([key,id]) => delayed.get(key) === id)
+  const allChecking = requests.size > 0 && [...requests].every(([key,id]) => isCheckingOp(key, id))
+  const retry = [...requests].some(([key,id]) => isDelayedOp(key, id))
   const unfound = [...requests].filter(([key]) => canReconfirm(key))
   // A first installation has no row yet; its re-confirmation lives in this banner.
   const rowless = unfound.find(([key]) => !snapshot.applications.some(a => a.key === key))
   el('reconfirm').hidden = !rowless
-  el('reconfirm').disabled = busy
+  el('reconfirm').disabled = isBusy()
   el('reconfirm').onclick = rowless ? () => reconfirm(rowless[0]).catch(report) : null
-  el('query').disabled = busy || allChecking
+  el('query').disabled = isBusy() || allChecking
   el('query').textContent = allChecking ? '核对中' : '查询结果'
   // A first installation is not in the snapshot yet; this window kept the name it confirmed.
   const subject = snapshot.applications.find(a => requests.has(a.key))?.name ??
-    [...requests.keys()].map(key => sentCommands.get(key)?.name).find(Boolean)
+    [...requests.keys()].map(key => pendingOps.get(key)?.command?.name).find(Boolean)
   const summary = requests.size > 1 ? requests.size+' 个应用的操作结果待核对。'
     : subject ? '「'+subject+'」的操作结果待核对。' : '上次操作的结果待核对。'
   const hint = unfound.length ? (requests.size > 1 ? '部分操作未查到，可以重新确认。' : '未查到这次操作，可以重新确认。') :
@@ -265,15 +293,16 @@ function renderPending() {
   el('unanswered').textContent = summary+hint
 }
 function canReconfirm(key) {
-  return !!unanswered.get(key) && missing.get(key) === unanswered.get(key) && sentCommands.has(key) && !checking.has(key)
+  const op = pendingOps.get(key)
+  return !!op && op.local && op.status === 'missing' && !!op.command
 }
 function reconfirmButton(app) {
   const b = button('重新确认',() => { close(); return reconfirm(app.key) },'secondary')
-  b.disabled = busy
+  b.disabled = isBusy()
   return b
 }
 function checkButton(app,fromDetail = false) {
-  const inProgress = checking.has(app.key)
+  const inProgress = isCheckingOp(app.key)
   const b = button(inProgress ? '核对中' : fromDetail ? '查询结果' : '核对',() => {
     if (fromDetail) close()
     return query(app.key)
@@ -325,7 +354,7 @@ function hideRailTooltip() {
   if (railTip) railTip.hidden = true
 }
 function showRailTooltip(btn, immediate = false) {
-  if (!railTip || !btn || btn.hidden || btn.disabled || settingsPage?.openState ||
+  if (!railTip || !btn || btn.hidden || btn.disabled || connection.ended || settingsPage?.openState ||
       document.querySelector('dialog[open]')) return
   clearTimeout(railTipTimer)
   const wasVisible = !railTip.hidden && railTipTarget !== null
@@ -333,7 +362,12 @@ function showRailTooltip(btn, immediate = false) {
     railTipTarget.removeAttribute('aria-describedby')
   railTipTarget = btn
   if (immediate || wasVisible) renderRailTooltip(btn)
-  else railTipTimer = setTimeout(() => { if (railTipTarget === btn) renderRailTooltip(btn) }, 90)
+  else railTipTimer = setTimeout(() => {
+    railTipTimer = 0
+    if (railTipTarget !== btn || btn.hidden || btn.disabled || connection.ended ||
+        settingsPage?.openState || document.querySelector('dialog[open]')) return hideRailTooltip()
+    renderRailTooltip(btn)
+  }, 90)
 }
 function setRailTooltipLabel(btn, tooltipText, ariaLabel = tooltipText) {
   if (!btn) return
@@ -341,29 +375,31 @@ function setRailTooltipLabel(btn, tooltipText, ariaLabel = tooltipText) {
   btn.setAttribute('aria-label', ariaLabel)
   if (railTipTarget === btn && railTip && !railTip.hidden) renderRailTooltip(btn)
 }
-for (const btn of document.querySelectorAll('#rail .railBottom button[data-tooltip]')) {
-  btn.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') showRailTooltip(btn, false) })
-  btn.addEventListener('pointerleave', () => { if (railTipTarget === btn) hideRailTooltip() })
-  btn.addEventListener('mouseleave', () => { if (railTipTarget === btn) hideRailTooltip() })
-  btn.addEventListener('pointerout', e => { if (railTipTarget === btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) hideRailTooltip() })
-  btn.addEventListener('mouseout', e => { if (railTipTarget === btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) hideRailTooltip() })
-  btn.addEventListener('pointerdown', hideRailTooltip)
-  btn.addEventListener('click', hideRailTooltip)
-  btn.addEventListener('focusin', () => { if (btn.matches(':focus-visible')) showRailTooltip(btn, true) })
-  btn.addEventListener('focusout', () => { if (railTipTarget === btn) hideRailTooltip() })
+if (!isDetachedWindow) {
+  for (const btn of document.querySelectorAll('#rail .railBottom button[data-tooltip]')) {
+    btn.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') showRailTooltip(btn, false) })
+    btn.addEventListener('pointerleave', () => { if (railTipTarget === btn) hideRailTooltip() })
+    btn.addEventListener('mouseleave', () => { if (railTipTarget === btn) hideRailTooltip() })
+    btn.addEventListener('pointerout', e => { if (railTipTarget === btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) hideRailTooltip() })
+    btn.addEventListener('mouseout', e => { if (railTipTarget === btn && (!e.relatedTarget || !btn.contains(e.relatedTarget))) hideRailTooltip() })
+    btn.addEventListener('pointerdown', hideRailTooltip)
+    btn.addEventListener('click', hideRailTooltip)
+    btn.addEventListener('focusin', () => { if (btn.matches(':focus-visible')) showRailTooltip(btn, true) })
+    btn.addEventListener('focusout', () => { if (railTipTarget === btn) hideRailTooltip() })
+  }
+  el('rail').addEventListener('mouseleave', hideRailTooltip)
+  el('rail').addEventListener('pointerleave', hideRailTooltip)
+  document.addEventListener('pointermove', e => {
+    if (railTipTarget && !railTipTarget.contains(e.target)) hideRailTooltip()
+  })
+  document.addEventListener('pointerover', e => {
+    if (railTipTarget && !railTipTarget.contains(e.target)) hideRailTooltip()
+  })
+  window.addEventListener('resize', hideRailTooltip)
+  window.addEventListener('blur', hideRailTooltip)
+  document.addEventListener('scroll', hideRailTooltip, true)
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hideRailTooltip() })
 }
-el('rail').addEventListener('mouseleave', hideRailTooltip)
-el('rail').addEventListener('pointerleave', hideRailTooltip)
-document.addEventListener('pointermove', e => {
-  if (railTipTarget && !railTipTarget.contains(e.target)) hideRailTooltip()
-})
-document.addEventListener('pointerover', e => {
-  if (railTipTarget && !railTipTarget.contains(e.target)) hideRailTooltip()
-})
-window.addEventListener('resize', hideRailTooltip)
-window.addEventListener('blur', hideRailTooltip)
-document.addEventListener('scroll', hideRailTooltip, true)
-document.addEventListener('keydown', e => { if (e.key === 'Escape') hideRailTooltip() })
 
 // A-29. The latest state read measures connectivity. A lost write response is not a failed read.
 function renderConnection() {
@@ -403,7 +439,6 @@ function renderConnection() {
 }
 // D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
-let launching=false
 let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null}
 // The host path of the user instructions folder stays in the trusted shell; sandboxed pages never get it (D-83).
 const sandboxPreferences=()=>{const {userInstructionsDir:_hostOnly,...rest}=preferences;return rest}
@@ -432,32 +467,38 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
   }
   page.port.postMessage({selection})
 },keep:value=>{
-  nextRail=value
-  savingRail||=saveRail().finally(()=>{savingRail=null})
+  railSync.queued=value
+  if (railSync.phase==='idle') saveRail()
 },onViewChange:()=>{
   settingsPage?.sync({reason:'rail'})
 }})
 // D-33. Writes go one at a time. When another window saved first, its view wins here too.
-let railRevision=-1,nextRail=null,savingRail=null
+const railSync={phase:'idle',revision:-1,queued:null}
 async function saveRail() {
-  while (nextRail) {
-    const value=nextRail
-    nextRail=null
-    try {
-      if (railRevision<0) railRevision=(await api('rail')).revision
-      railRevision=(await api('rail',{...value,revision:railRevision})).revision
-      changes.postMessage('rail')
-    } catch {
-      nextRail=null
-      await readRail()
+  if (railSync.phase!=='idle') return
+  railSync.phase='saving'
+  try {
+    while (railSync.queued && !connection.ended) {
+      const value=railSync.queued
+      railSync.queued=null
+      try {
+        if (railSync.revision<0) railSync.revision=(await api('rail')).revision
+        railSync.revision=(await api('rail',{...value,revision:railSync.revision})).revision
+        changes.postMessage('rail')
+      } catch {
+        railSync.queued=null
+        await readRail()
+      }
     }
+  } finally {
+    railSync.phase='idle'
   }
 }
 async function readRail() {
   try {
     const value=await api('rail')
-    if (nextRail || value.revision<=railRevision) return
-    railRevision=value.revision
+    if (railSync.queued || railSync.phase==='saving' || value.revision<=railSync.revision) return
+    railSync.revision=value.revision
     projectRail.view(value)
   } catch { /* The view stays in this window. Conversations remain reachable. */ }
 }
@@ -468,15 +509,17 @@ function findSessions() {
   if (!el('rail').getClientRects().length) el('toggleNav').click()
   projectRail.find()
 }
-document.addEventListener('keydown',e=>{
-  const name=sessionCommand(e),page=homePage()
-  if (!name || e.defaultPrevented || active!==page || !page?.port || current!=='surface' || connection.unavailable ||
-      settingsPage?.openState || document.querySelector('dialog[open],:popover-open')) return
-  e.preventDefault()
-  if (name==='search') return findSessions()
-  workspace.dismissDrawer()
-  page.port.postMessage({selection:{action:'command',name}})
-})
+if (!isDetachedWindow) {
+  document.addEventListener('keydown',e=>{
+    const name=sessionCommand(e),page=homePage()
+    if (!name || e.defaultPrevented || active!==page || !page?.port || current!=='surface' || connection.unavailable ||
+        settingsPage?.openState || document.querySelector('dialog[open],:popover-open')) return
+    e.preventDefault()
+    if (name==='search') return findSessions()
+    workspace.dismissDrawer()
+    page.port.postMessage({selection:{action:'command',name}})
+  })
+}
 function renderNavigation() {
   const page=homePage()
   projectRail(page,!!homeApp() && !connection.unavailable,!!page && active===page)
@@ -531,7 +574,7 @@ systemDarkMedia.addEventListener('change',()=>{ if (themeMode==='system') syncCh
 
 // D-43, D-67 / R-33. Trusted Host "用量与额度" entry at the bottom of #rail.
 // Never probes /api/usage during cold boot; activates lazy 5-min polling only after user interaction.
-let usageActivated = false, usagePollTimer = 0
+let usageActivated = false, usagePollTimer = 0, usageBadgeEpoch = 0
 function usageLease() {
   const page = homePage()
   return page?.lease && !page.expired && !connection.ended && !connection.unavailable ? page.lease : null
@@ -568,6 +611,7 @@ function dismissUsage() {
 function syncUsageEntry(available) {
   el('openUsage').hidden = !available
   if (!available) {
+    usageBadgeEpoch++
     dismissUsage()
     paintUsageBadges(null)
     clearInterval(usagePollTimer)
@@ -587,8 +631,10 @@ async function pollUsageBadges() {
     settingsPage.reloadUsage()
     return
   }
+  const epoch = ++usageBadgeEpoch
   try {
     const snap = await callUsage({ operation: 'state' })
+    if (epoch !== usageBadgeEpoch || !usageActivated || !usageLease()) return
     paintUsageBadges(summarizeUsage(snap))
   } catch { /* quiet background badge check */ }
 }
@@ -612,15 +658,25 @@ function workbenchContext() {
 }
 // The project view has closed, but the workbench is still reading its result. Until then the context
 // names the old scope, and a terminal or tab opened now would end up there, out of sight.
-let adopting=null
+let adopting=null, wakeAdopt=null
 function adoptProject(page,session) {
   const known=()=>{
     const ctx=workbenchContext()
     return !ctx || ctx.page!==page || ctx.session!==session || ctx.bound && !!ctx.workspace
   }
-  const wait=(async()=>{
-    for (let i=0;i<100 && !known();i++) await new Promise(done=>setTimeout(done,50))
-  })().finally(()=>{ if (adopting===wait) adopting=null })
+  wakeAdopt?.()
+  if (known()) { adopting=null; return }
+  const wait=new Promise(resolve=>{
+    let timer=0
+    const finish=()=>{
+      clearTimeout(timer)
+      if (wakeAdopt===check) wakeAdopt=null
+      resolve()
+    }
+    const check=()=>{ if (connection.ended || known()) finish() }
+    wakeAdopt=check
+    timer=setTimeout(finish,5000)
+  }).finally(()=>{ if (adopting===wait) adopting=null })
   adopting=wait
 }
 function openHostProjectPicker() {
@@ -738,12 +794,12 @@ function renderDeveloper() {
   const on = developer.enabled
   el('developerBadge').hidden = el('devStrip').hidden = !on
   el('developerSwitch').setAttribute('aria-checked',String(on))
-  el('developerSwitch').disabled = el('pack').disabled = busy || storage.paused
+  el('developerSwitch').disabled = el('pack').disabled = isBusy() || storage.paused
   el('developerHint').textContent = developerHint()
 }
 // D-64 second point. Cancel, Esc and a click on the backdrop all leave it closed.
 function openDeveloper() {
-  if (busy) return
+  if (isBusy() || connection.ended) return
   const relaxed = node('ul',null,'points')
   for (const item of ['信任本机开发密钥签的包','试用试验接口','重装同一版本']) relaxed.append(node('li',item))
   modal('打开开发者模式？',[node('p','打开后放宽三项：'),relaxed,
@@ -754,8 +810,17 @@ function openDeveloper() {
 // R-23 (D-64 sixth point). List what the close disables first. An application with an unresolved
 // result blocks the close; it is named, with its own 「核对」.
 async function closeDeveloper() {
-  if (busy) return
-  const view = await api('developer')
+  if (isBusy() || connection.ended) return
+  mutationPhase = 'switchingDeveloper'
+  renderDeveloper()
+  let view
+  try {
+    view = await api('developer')
+  } finally {
+    if (mutationPhase === 'switchingDeveloper') mutationPhase = 'idle'
+    renderDeveloper()
+  }
+  if (connection.ended) return
   applyDeveloper(view)
   if (!view.enabled) return
   const blocked = view.relying.filter(item => {
@@ -776,9 +841,9 @@ function closingBlocked(items) {
     line.append(node('div',item.name,'relationBody'))
     const app = snapshot.applications.find(entry => entry.key === item.key)
     if (app) {
-      const check = button(checking.has(app.key) ? '核对中' : '核对',() => { close(); return query(app.key) },'secondary')
+      const check = button(isCheckingOp(app.key) ? '核对中' : '核对',() => { close(); return query(app.key) },'secondary')
       check.setAttribute('aria-label','核对'+app.name)
-      check.disabled = checking.has(app.key)
+      check.disabled = isCheckingOp(app.key)
       line.append(check)
     }
     list.append(line)
@@ -792,8 +857,8 @@ function names(items) {
   return list
 }
 async function switchDeveloper(on) {
-  if (busy) return
-  busy = true
+  if (isBusy() || connection.ended) return
+  mutationPhase = 'switchingDeveloper'
   el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
   let blocked = null
   try {
@@ -807,7 +872,7 @@ async function switchDeveloper(on) {
     if (e.code === 'PENDING' && Array.isArray(e.info)) blocked = e.info
     else report(e)
   } finally {
-    busy = false
+    if (mutationPhase === 'switchingDeveloper') mutationPhase = 'idle'
     el('dismiss').disabled = false
     renderDeveloper()
     await refresh()
@@ -820,8 +885,8 @@ el('developerSwitch').onclick = toggleDeveloper
 // S-23, R-24. The system's own folder dialog, then the Host decides and signs with the local key.
 // A refusal lists every reason and signs nothing; a packed folder goes straight to the review.
 async function packFolder() {
-  if (busy || !developer.enabled) return
-  busy = true
+  if (isBusy() || !developer.enabled || connection.ended) return
+  mutationPhase = 'packing'
   notice()
   renderDeveloper()
   let folder = '', packed = null, refusal = null
@@ -832,13 +897,15 @@ async function packFolder() {
     if (e.code === 'UNAUTHORIZED') throw e
     refusal = e
   } finally {
-    busy = false
+    if (mutationPhase === 'packing') mutationPhase = 'idle'
     renderDeveloper()
   }
+  if (connection.ended) return
   if (refusal?.code === 'DENIED' && refusal.info?.developerMode === false) return readDeveloper()
   if (!refusal && !packed) return
   // The first packing creates the local development key; its fingerprint reads 「本机开发者」 from now on.
   await readDeveloper()
+  if (connection.ended) return
   if (refusal) {
     // A folder that passed and was signed can still be refused by the install preview that follows.
     // That is the refusal a chosen file would get (R-16..R-21), not a packing one.
@@ -852,15 +919,26 @@ async function packFolder() {
   showReview(packed.preview,packed.package,folder.split(/[\\/]/).filter(Boolean).pop() || folder)
 }
 el('pack').onclick = () => packFolder().catch(report)
-async function savePreferences(patch) {
-  if (preferences.revision<0) await readPreferences()
-  const baseRevision=preferences.revision
-  // Optimistically reflect UI controls immediately while preserving server revision for the write.
-  optimisticPreferences(patch)
-  const next=await api('preferences',{revision:baseRevision,...patch})
-  applyPreferences(next)
-  changes.postMessage('preferences')
-  return next
+let prefQueue = Promise.resolve()
+function savePreferences(patch) {
+  const run = async () => {
+    if (preferences.revision<0) await readPreferences()
+    const baseRevision=preferences.revision
+    // Optimistically reflect UI controls immediately while preserving server revision for the write.
+    optimisticPreferences(patch)
+    try {
+      const next=await api('preferences',{revision:baseRevision,...patch})
+      applyPreferences(next)
+      changes.postMessage('preferences')
+      return next
+    } catch (error) {
+      await readPreferences()
+      throw error
+    }
+  }
+  const result = prefQueue.then(run, run)
+  prefQueue = result.catch(() => {})
+  return result
 }
 
 // S-26, S-27. Settings, the library and the workbench all show this one snapshot.
@@ -891,14 +969,16 @@ function renderStorage() {
 }
 const openStorage = (trigger, autoScanStorage = false) =>
   settingsPage.open('about', { trigger, focusSetting: autoScanStorage ? 'storage-cleanup' : 'storage', autoScanStorage })
-storage.subscribe((next,{resumed,changed}) => {
-  homePage()?.port?.postMessage({storage:brief(next)})
-  renderStorage()
-  settingsPage.sync({reason:'storage',resumed})
-  if (resumed && !active && !settingsPage.openState) notice(RESUMED)
-  // The actions on offer come from the Host, so ask it again once they may have changed.
-  if (changed && snapshot) refresh().catch(report)
-})
+if (!isDetachedWindow) {
+  storage.subscribe((next,{resumed,changed}) => {
+    homePage()?.port?.postMessage({storage:brief(next)})
+    renderStorage()
+    settingsPage.sync({reason:'storage',resumed})
+    if (resumed && !active && !settingsPage.openState) notice(RESUMED)
+    // The actions on offer come from the Host, so ask it again once they may have changed.
+    if (changed && snapshot) refresh().catch(report)
+  })
+}
 
 // D-67. Full-screen Cindy-inspired Settings page in the trusted Host document.
 const settingsPage=createSettingsPage({
@@ -954,7 +1034,7 @@ const settingsPage=createSettingsPage({
     usageActivated=true
     if (!usagePollTimer) usagePollTimer=setInterval(pollUsageBadges,60000)
   },
-  onUsageSummary:snap=>paintUsageBadges(summarizeUsage(snap)),
+  onUsageSummary:snap=>{ usageBadgeEpoch++; paintUsageBadges(summarizeUsage(snap)) },
   getTerminalBridge:()=>terminals,
   getStorage:()=>storage.current,
   recheckStorage:()=>storage.recheck(),
@@ -977,7 +1057,7 @@ const settingsPage=createSettingsPage({
   appMarks:app=>marks(app),
   developerState:()=>developer,
   developerHint,
-  isBusy:()=>busy,
+  isBusy:()=>isBusy(),
   toggleDeveloper:()=>toggleDeveloper(),
   packFolder:()=>packFolder().catch(report),
   pendingActionButton:app=>canReconfirm(app.key)?reconfirmButton(app):checkButton(app),
@@ -1063,7 +1143,7 @@ function draw() {
     renderPages()
     return
   }
-  if (launching) return
+  if (windowPhase === 'launching') return
   const desk=el('desk')
   const changed=deskView!==current
   if (changed && deskView && deskView!=='surface') scrollPositions.set(deskView,desk.scrollTop)
@@ -1086,7 +1166,7 @@ function draw() {
   const empty = !apps.length && !snapshot.diagnostic && !snapshot.previousContent
   el('add').hidden = !isList || empty || snapshot.view === 'diagnostics'
   el('addActions').hidden = el('add').hidden
-  el('firstBundled').disabled = el('bundled').disabled = busy || storage.paused
+  el('firstBundled').disabled = el('bundled').disabled = isBusy() || storage.paused
   const prepared=snapshot.home?.action==='prepare'
   const installed=apps.find(a=>a.key===snapshot.home?.key)?.installation.state
   for(const control of [el('firstBundled'),el('bundled')]){
@@ -1095,7 +1175,7 @@ function draw() {
   }
   el('empty').querySelector('h2').textContent=prepared?'Agent 工作台随 Longe 提供':'还没有安装应用'
   el('empty').querySelector('p').textContent=prepared?'可以直接打开工作台，也可以添加本机签名包。':'选择本机签名包，核对发布者和权限。'
-  el('first').disabled = el('add').disabled = busy || storage.paused
+  el('first').disabled = el('add').disabled = isBusy() || storage.paused
   renderDeveloper()
   el('empty').hidden = !empty
   el('previous').hidden = !snapshot.previousContent
@@ -1123,8 +1203,10 @@ function renderList() {
     b.setAttribute('aria-pressed',String(value === filter))
     return b
   }))
-  el('find').hidden = apps.length < 5
-  const term = el('find').hidden ? '' : el('search').value.trim().toLowerCase()
+  const hideFind = apps.length < 5
+  if (hideFind && !el('find').hidden) el('search').value = ''
+  el('find').hidden = hideFind
+  const term = hideFind ? '' : el('search').value.trim().toLowerCase()
   const list = apps.filter(app => (app.installation.state === 'removed') === (filter === 'removed') &&
     (app.id+' '+app.name).toLowerCase().includes(term))
   el('list').replaceChildren(...list.map(app => {
@@ -1226,6 +1308,7 @@ function closeRuntimeDialog(restoreFocus = true) {
 function navigate(view) {
   navigationId++
   workspace.dismissDrawer()
+  if (!workspace.side) choosing = false
   active = null
   notice()
   current = view
@@ -1247,7 +1330,8 @@ async function exportData(app,history=false) {
 // S-3, S-4. Only a read-only detail follows cross-window changes. A confirmation
 // keeps the revision the person actually reviewed and may be rejected as stale.
 function detailRevision(app) {
-  return JSON.stringify([app,connection.unavailable,unanswered.get(app.key),checking.get(app.key),missing.get(app.key),
+  const op = pendingOps.get(app.key)
+  return JSON.stringify([app,connection.unavailable,op?.requestId,op?.local,op?.status,
     snapshot.view])
 }
 function refreshDetail() {
@@ -1291,7 +1375,7 @@ function detail(app,note) {
   // T-32, R-20. Only a mark: this application keeps running while what it depends on is repaired.
   const repairing = repairingDependencies(app)
   if (repairing.length) facts.push(repairNote(repairing))
-  const pendingId = unanswered.get(app.key)
+  const pendingId = unansweredId(app.key)
   const last = pendingId ? { phase:'reconciling',requestId:pendingId } : s.pending || s.latest
   if (last) facts.push(more('最近操作',[['动作',actionNames[last.action]],['结果',phases[last.phase]],
     ['目标版本',last.targetVersion],['安装代次',last.generation],['请求号',last.requestId,true]]))
@@ -1326,7 +1410,7 @@ function detail(app,note) {
   detailView = { key:app.key,revision:detailRevision(app),note }
 }
 function confirmAction(app,choice) {
-  if (!choice || waiting(app) || busy) return
+  if (!choice || waiting(app) || isBusy()) return
   const s = app.installation
   const reasons = {
     disable:'关闭应用入口并撤销当前调用权限。已保存的内容和安装包留在本机。',
@@ -1348,7 +1432,7 @@ function confirmAction(app,choice) {
 }
 // M4, R-6. A refused offer explains itself instead of asking for a confirmation it could not honour.
 function explainOffer(app,offer) {
-  if (!offer || waiting(app) || busy) return
+  if (!offer || waiting(app) || isBusy()) return
   const actions = [button('取消',close,'secondary')]
   const removal = offered(app,'uninstall')
   // R-13, R-17 (D-62 third point, D-74 third point). An outdated manifest, or a dependency now out of
@@ -1464,7 +1548,7 @@ function explanation(code,info,{ context,subject } = {}) {
 const outOfRange = (code,info) => code === 'DEPENDENCY_UNMET' && Array.isArray(info) && info.some(item => item.reason === 'version')
 let expectedKey
 function choose(key) {
-  if (busy || (key && outstanding().has(key))) return
+  if (isBusy() || (key && outstanding().has(key))) return
   if (storage.paused) return report(failure('STORAGE_PAUSED'))
   expectedKey = key
   el('file').value = ''
@@ -1472,9 +1556,11 @@ function choose(key) {
 }
 // `subject` is the application this package would change, when this window knows it (R-16 marks).
 async function preview(file,subject = null) {
-  if (!file || busy) return
-  busy = true
+  if (!file || isBusy() || connection.ended) return
+  mutationPhase = 'previewing'
   notice()
+  renderDeveloper()
+  el('first').disabled = el('add').disabled = el('firstBundled').disabled = el('bundled').disabled = true
   try {
     if (file.size > 1024*1024) throw failure('BAD_PACKAGE')
     let bundle
@@ -1487,14 +1573,16 @@ async function preview(file,subject = null) {
     if (outstanding().has(review.key)) throw failure('PENDING')
     showReview(review,bundle,file.name)
   } catch (e) {
+    if (connection.ended) return
     // 05-ui, 添加应用. Each refusal is explained item by item and never offers a confirmation. An untrusted
     // signature or a package that is not Longe's keeps its single sentence (D-64 second point).
     const known = subject ?? snapshot.applications.find(app => app.key === expectedKey)?.installation
     modal('无法添加应用',explanation(e.code,e.info,{ context:'preview',subject:known }),[button('取消',close,'secondary'),
       button('重新选择',() => { close(); choose(expectedKey) },'primary')])
   } finally {
-    busy = false
-    el('first').disabled = el('add').disabled = el('pack').disabled = false
+    if (mutationPhase === 'previewing') mutationPhase = 'idle'
+    el('first').disabled = el('add').disabled = el('firstBundled').disabled = el('bundled').disabled = storage.paused
+    renderDeveloper()
     renderPending()
   }
 }
@@ -1525,28 +1613,36 @@ function experimentalNote(names) {
   return box
 }
 function remember(key,requestId,change,name) {
-  delayed.delete(key)
-  missing.delete(key)
-  if (requestId) unanswered.set(key,requestId)
-  else unanswered.delete(key)
-  if (requestId && change) sentCommands.set(key,{ change:{ ...change },name })
-  else if (!requestId) sentCommands.delete(key)
-  if (unanswered.size) {
-    const entries = Array.from(unanswered,([key,requestId]) => ({key,requestId,...sentCommands.get(key)}))
-    sessionStorage.setItem(pendingKey,JSON.stringify(entries))
-  } else sessionStorage.removeItem(pendingKey)
+  if (requestId) {
+    pendingOps.set(key, {
+      requestId, local: true, status: 'idle',
+      command: change ? { change: { ...change }, name } : null
+    })
+  } else {
+    pendingOps.delete(key)
+  }
+  const entries = []
+  for (const [k, op] of pendingOps) {
+    if (op.local) entries.push({ key: k, requestId: op.requestId, ...(op.command || {}) })
+  }
+  if (entries.length) sessionStorage.setItem(pendingKey, JSON.stringify(entries))
+  else sessionStorage.removeItem(pendingKey)
   renderPending()
 }
 // The name is passed beside the request: a first installation is not in the snapshot yet.
 function completed(key,requestId,receipt,queried = false,name) {
   if (receipt.requestId !== requestId || !['applied','failed','voided'].includes(receipt.phase)) return
-  if (unanswered.get(key) === requestId) remember(key,null)
+  const op = pendingOps.get(key)
+  if (op?.requestId === requestId) {
+    if (op.local) remember(key,null)
+    else pendingOps.delete(key)
+  }
   if (!queried && receipt.phase === 'applied') {
     filter = receipt.action === 'uninstall' ? 'removed' : 'installed'
     el('search').value = ''
   }
   // S-4. A background answer cannot navigate away from another app's confirmation.
-  if (!queried || (!busy && !el('modal').open && current === 'library')) {
+  if (!queried || (!isBusy() && !el('modal').open && current === 'library')) {
     const label = snapshot.applications.find(item => item.key === key)?.name ?? name
     if (receipt.phase === 'applied') notice((label ? '「'+label+'」' : '')+'已'+actionNames[receipt.action]+'。')
     else notice(message(receipt.code),receipt.phase === 'failed')
@@ -1612,6 +1708,7 @@ async function scoped(target,payload,data) {
         target.sessions=result.sessions
         target.projectTree=result.projectTree
         renderNavigation()
+        wakeAdopt?.()
         settingsPage?.sync({reason:'sessions'})
       } else if (op==='search' && result.tag===target.searchTag) {
         target.matches=result.matches
@@ -1621,10 +1718,12 @@ async function scoped(target,payload,data) {
       } else if (op==='snapshot') {
         target.tutorial=!!result.tutorial
         if (target.selected!==session) {
+          delete target.pendingDraft
           target.selected=session
           renderNavigation()
           syncChrome()
         }
+        wakeAdopt?.()
       }
     }
     if (['submit','void','lookup'].includes(op) && ['accepted','voided'].includes(result.state)) clear()
@@ -1750,7 +1849,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false)
   return '<!doctype html><meta charset="utf-8">' + bridge + appearance + html.replace(/<!doctype html>/i,'')
 }
 function runTrial(copy) {
-  if (!/<!doctype html>/i.test(copy.html)) return Promise.resolve(false)
+  if (connection.ended || !/<!doctype html>/i.test(copy.html)) return Promise.resolve(false)
   return new Promise(resolve => {
     const frame = node('iframe')
     frame.hidden = true
@@ -1762,12 +1861,14 @@ function runTrial(copy) {
     const stop = ready => {
       if (done) return
       done = true
+      activeTrials.delete(stop)
       clearTimeout(deadline)
       window.removeEventListener('message',connect)
       port?.close()
       frame.remove()
       resolve(ready)
     }
+    activeTrials.add(stop)
     function connect(event) {
       if (port || done || event.source !== frame.contentWindow || event.origin !== 'null' ||
           event.data?.hello !== nonce) return
@@ -1797,8 +1898,8 @@ function runTrial(copy) {
   })
 }
 async function commit(input,name) {
-  if (busy || outstanding().has(input.key)) return
-  busy = true
+  if (isBusy() || outstanding().has(input.key) || connection.ended) return
+  mutationPhase = 'committing'
   el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
   let refusal = null
   try {
@@ -1817,13 +1918,13 @@ async function commit(input,name) {
     completed(input.key,input.change.requestId,receipt,false,name)
   } catch (e) {
     el('modal').close()
-    const sent = unanswered.get(input.key) === input.change.requestId
+    const sent = unansweredId(input.key) === input.change.requestId
     if (e.confirmed && sent) remember(input.key,null)
     // R-21. The Host checks again at commit time; a refusal there is explained like the one before it.
     if (e.confirmed && explained.has(e.code)) refusal = e
     else if (!sent || e.code !== 'OFFLINE') report(e)
   } finally {
-    busy = false
+    if (mutationPhase === 'committing') mutationPhase = 'idle'
     el('dismiss').disabled = false
     renderPending()
     await refresh()
@@ -1846,24 +1947,31 @@ async function queryOne(key,id) {
     // R-10. Neither a receipt nor an unfinished operation exists for this request (and for a
     // first installation, no installation record yet). Offer re-confirmation; never void here.
     const unfound = error.status === 404 && ['PENDING','NO_APP'].includes(error.code)
-    if (outstanding().get(key) === id && unfound && unanswered.get(key) === id) missing.set(key,id)
-    else if (outstanding().get(key) === id) {
-      delayed.set(key,id)
-      if (error.code !== 'OFFLINE' && !busy && !el('modal').open) report(error)
+    const op = pendingOps.get(key)
+    if (outstanding().get(key) === id && unfound && op?.local && op.requestId === id) {
+      op.status = 'missing'
+    } else if (outstanding().get(key) === id) {
+      if (op?.requestId === id) op.status = 'delayed'
+      else pendingOps.set(key, { requestId: id, local: false, status: 'delayed', command: null })
+      if (error.code !== 'OFFLINE' && !isBusy() && !el('modal').open) report(error)
     }
   } finally {
-    if (checking.get(key) === id) checking.delete(key)
+    const op = pendingOps.get(key)
+    if (op?.requestId === id && op.status === 'checking') {
+      if (op.local) op.status = 'idle'
+      else pendingOps.delete(key)
+    }
   }
   await refresh()
 }
 async function query(onlyKey) {
-  if (busy) return
-  const entries = [...outstanding()].filter(([key]) => (!onlyKey || onlyKey === key) && !checking.has(key))
+  if (isBusy()) return
+  const entries = [...outstanding()].filter(([key]) => (!onlyKey || onlyKey === key) && !isCheckingOp(key))
   if (!entries.length) return
   for (const [key,id] of entries) {
-    delayed.delete(key)
-    missing.delete(key)
-    checking.set(key,id)
+    const existing = pendingOps.get(key)
+    if (existing?.requestId === id) existing.status = 'checking'
+    else pendingOps.set(key, { requestId: id, local: false, status: 'checking', command: null })
   }
   renderPending()
   if (current === 'library') renderList()
@@ -1873,9 +1981,10 @@ async function query(onlyKey) {
 // if it was never accepted and nothing is pending. If it was accepted first, its own receipt is
 // the answer. After a void the person sees the current version and confirms again, or not.
 async function reconfirm(key) {
-  const requestId = unanswered.get(key), record = sentCommands.get(key)
-  if (busy || !canReconfirm(key)) return
-  busy = true
+  const op = pendingOps.get(key)
+  if (isBusy() || !canReconfirm(key)) return
+  const requestId = op.requestId, record = op.command
+  mutationPhase = 'reconfirming'
   notice()
   renderPending()
   if (current === 'library') renderList()
@@ -1885,13 +1994,13 @@ async function reconfirm(key) {
   } catch (e) {
     // STALE: the confirmation can no longer execute, since the revision never goes back.
     if (e.code !== 'STALE') {
-      if (e.code === 'PENDING') missing.delete(key)
+      if (e.code === 'PENDING' && pendingOps.get(key)?.requestId === requestId) pendingOps.get(key).status = 'idle'
       report(e)
       return
     }
     code = 'STALE'
   } finally {
-    busy = false
+    if (mutationPhase === 'reconfirming') mutationPhase = 'idle'
     renderPending()
   }
   if (receipt && receipt.requestId === requestId && ['applied','failed'].includes(receipt.phase)) {
@@ -1900,7 +2009,7 @@ async function reconfirm(key) {
   }
   if (receipt && receipt.requestId === requestId && receipt.code === 'PENDING') {
     // Accepted after the window's query and still running: keep checking the original only.
-    missing.delete(key)
+    if (pendingOps.get(key)?.requestId === requestId) pendingOps.get(key).status = 'idle'
     notice(message('PENDING'))
     return refresh()
   }
@@ -1940,12 +2049,12 @@ function expirePages() {
   }
 }
 function requestClose(page) {
-  if (busy || !pages.has(page)) return
+  if (isBusy() || !pages.has(page)) return
   el('pagesMenu').hidePopover()
   modal('关闭「'+page.name+'」的页面？',[
     node('p','未保存的内容会丢失。关闭页面不会停用应用。')
   ],[button('取消',close,'secondary'),button('关闭页面',() => {
-    if (busy) return
+    if (isBusy()) return
     close()
     const wasActive = active===page
     // Continue with the next tab, or the previous one at the end of the list.
@@ -2148,7 +2257,10 @@ function activate(page,side=false) {
     if (companion===page) {
       sideRequest++
       companion = workspace.side && !choosing ? active : null
-      if (!companion && !choosing) workspace.showSide(false)
+      if (!companion) {
+        choosing = false
+        workspace.showSide(false)
+      }
     }
     active = page
     current = 'surface'
@@ -2159,7 +2271,7 @@ function activate(page,side=false) {
   else el('title').focus({preventScroll:true})
 }
 async function openApp(app,side=false,startNew=false) {
-  if (busy || waiting(app)) return
+  if (isBusy() || waiting(app)) return
   const seq = side ? ++sideRequest : ++navigationId
   const outdated = () => seq!==(side ? sideRequest:navigationId)
   const existing = () => [...pages].find(p=>!p.expired && p.key===app.key &&
@@ -2212,6 +2324,7 @@ async function openApp(app,side=false,startNew=false) {
       if (data?.pointer === true) { hideRailTooltip(); return }
       if (data?.blank === true && target === homePage() && !target.expired) {
         if (target.tutorial) dismissAuthority(target)
+        delete target.pendingDraft
         target.tutorial = false
         target.panelSummary = null
         rightPanel.setSummary(null)
@@ -2238,6 +2351,7 @@ async function openApp(app,side=false,startNew=false) {
       if (data?.panelSummary && typeof data.panelSummary === 'object' && target === homePage() && !target.expired) {
         target.panelSummary = data.panelSummary
         rightPanel.setSummary(data.panelSummary)
+        wakeAdopt?.()
         syncChrome()
         return
       }
@@ -2321,6 +2435,10 @@ el('pagesMenu').addEventListener('toggle',() => {
 function refresh() { return connection.refresh(true) }
 function acceptState(data) {
   snapshot = data
+  const live = outstanding()
+  for (const [key, op] of [...pendingOps]) {
+    if (!op.local && live.get(key) !== op.requestId) pendingOps.delete(key)
+  }
   expirePages()
   draw()
 }
@@ -2368,6 +2486,7 @@ async function start() {
     await startDetachedWindow({
       viewId, api, getToken: () => token, message, failure, applicationDocument,
       present, dismissAuthority, changes, storage,
+      onUnauthorized: fn => { onUnauthorized = fn },
       getDark: () => dark,
       setDark(next) {
         dark = !!next
@@ -2393,13 +2512,14 @@ async function start() {
       for (const record of Array.isArray(value) ? value : [value]) {
         if (typeof record?.key === 'string' && typeof record.requestId === 'string' &&
             /^[a-f0-9]{64}$/.test(record.key) && /^[a-f0-9]{32}$/.test(record.requestId)) {
-          unanswered.set(record.key,record.requestId)
           // Earlier builds kept the identifier only: such a request can still be checked.
           const c = record.change
-          if (c && c.requestId === record.requestId && typeof c.action === 'string' && c.action.length <= 32 &&
+          const command = (c && c.requestId === record.requestId && typeof c.action === 'string' && c.action.length <= 32 &&
               Number.isSafeInteger(c.revision) && c.revision >= 0 && Number.isSafeInteger(c.generation) &&
               c.generation >= 0 && (c.digest === null || /^[a-f0-9]{64}$/.test(c.digest ?? '')))
-            sentCommands.set(record.key,{ change:c,name:typeof record.name === 'string' ? record.name.slice(0,48) : undefined })
+            ? { change:c, name:typeof record.name === 'string' ? record.name.slice(0,48) : undefined }
+            : null
+          pendingOps.set(record.key, { requestId: record.requestId, local: true, status: 'idle', command })
         }
       }
     } catch { sessionStorage.removeItem(pendingKey) }
@@ -2415,7 +2535,7 @@ async function openWindow(home) {
   retry.disabled = true
   retry.textContent = '连接中…'
   if (!retry.hidden) el('hint').textContent = '正在连接…'
-  launching=home
+  windowPhase = home ? 'launching' : 'booting'
   try {
     const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readDeveloper()])
     if (connection.ended) return
@@ -2424,6 +2544,7 @@ async function openWindow(home) {
     if (!retry.hidden) showGate('正在打开 Longe…','')
     acceptState(state)
   } catch (error) {
+    if (!connection.ended) windowPhase = 'booting'
     if (!connection.ended && error.code === 'OFFLINE') {
       showGate('暂时连不上 Longe','如果重试后仍未连接，'+desktopHint(),true)
       return
@@ -2434,19 +2555,21 @@ async function openWindow(home) {
     retry.textContent = '重新连接'
     if (!retry.hidden) retry.focus()
   }
-  if (launching) {
+  if (windowPhase === 'launching') {
     try {
-      if (!unanswered.size) await launchHome()
+      if (!hasLocalPending()) await launchHome()
     } catch (error) {
       if (error.code==='UNAUTHORIZED') throw error
       await refresh()
       report(error)
     } finally {
-      launching=false
+      if (!connection.ended) windowPhase = 'ready'
       if (token && snapshot) draw()
     }
+  } else if (!connection.ended) {
+    windowPhase = 'ready'
   }
-  if (unanswered.size) query().catch(report)
+  if (hasLocalPending()) query().catch(report)
 }
 el('barBrand').onclick = el('manage').onclick = () => {
   el('appsMenu').hidePopover()
@@ -2474,14 +2597,34 @@ backdropClose(el('runtimeDialog'), () => closeRuntimeDialog(true))
 el('reconnect').onclick = () => connection.refresh().catch(report)
 el('first').onclick = el('add').onclick = () => choose()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
-  if (busy) return
+  if (isBusy() || storage.paused || connection.ended) return
+  mutationPhase = 'previewing'
+  renderDeveloper()
+  el('firstBundled').disabled = el('bundled').disabled = true
+  let available = null
   try {
-    if(snapshot?.home?.action==='prepare'){await launchHome();return}
-    const available=await api('catalogue')
+    if (snapshot?.home?.action==='prepare') {
+      mutationPhase = 'idle'
+      await launchHome()
+      return
+    }
+    available = await api('catalogue')
     if (!available.length) throw failure('UNAVAILABLE')
-    expectedKey=null
-    const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'),
-      snapshot.applications.find(app=>app.key===row.key)?.installation ?? {fingerprint:row.keyFingerprint})
+  } catch(e) {
+    if (mutationPhase === 'previewing') mutationPhase = 'idle'
+    renderDeveloper()
+    el('firstBundled').disabled = el('bundled').disabled = storage.paused
+    report(e)
+    return
+  }
+  if (mutationPhase === 'previewing') mutationPhase = 'idle'
+  renderDeveloper()
+  el('firstBundled').disabled = el('bundled').disabled = storage.paused
+  if (connection.ended) return
+  expectedKey=null
+  const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'),
+    snapshot.applications.find(app=>app.key===row.key)?.installation ?? {fingerprint:row.keyFingerprint})
+  try {
     if (available.length===1) await select(available[0])
     else modal('随附应用',available.map(row=>button(row.name,()=>select(row),'secondary')))
   } catch(e) { report(e) }
@@ -2491,13 +2634,16 @@ el('search').oninput = renderList
 el('query').onclick = () => query().catch(report)
 el('exportOld').onclick = () => exportData(null).catch(report)
 el('dismiss').onclick = close
-el('modal').oncancel = e => { if (busy) e.preventDefault() }
+el('modal').oncancel = e => { if (isBusy()) e.preventDefault() }
+el('modal').addEventListener('close', () => { detailView = null; expectedKey = null })
 backdropClose(el('modal'), close)
 function autoRefresh(changed=false) {
-  if (!busy && snapshot && (!el('modal').open || detailView)) connection.refresh(changed).catch(report)
+  if (!isBusy() && snapshot && (!el('modal').open || detailView)) connection.refresh(changed).catch(report)
 }
-window.addEventListener('focus',() => autoRefresh())
-window.addEventListener('online',() => { if (connection.unavailable) autoRefresh() })
+if (!isDetachedWindow) {
+  window.addEventListener('focus',() => autoRefresh())
+  window.addEventListener('online',() => { if (connection.unavailable) autoRefresh() })
+}
 async function reattachView(view) {
   if (!view || connection.ended) return
   try { window.focus() } catch { /* ignore */ }
@@ -2518,15 +2664,17 @@ async function reattachView(view) {
     else if (page) page.pendingSelection = { action: 'open', session: view.objectId }
   }
 }
-changes.onmessage = event => {
-  if (connection.ended) return
-  if (event.data?.type === 'reattach') { reattachView(event.data.view).catch(report); return }
-  if (event.data?.type === 'storage') { storage.accept(event.data.snapshot);return }
-  if (event.data==='preferences') { readPreferences();return }
-  if (event.data==='developer') { readDeveloper().catch(report);return }
-  if (event.data==='rail') { readRail();return }
-  if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
-  pollUsageBadges()
-  autoRefresh(true)
+if (!isDetachedWindow) {
+  changes.onmessage = event => {
+    if (connection.ended) return
+    if (event.data?.type === 'reattach') { reattachView(event.data.view).catch(report); return }
+    if (event.data?.type === 'storage') { storage.accept(event.data.snapshot);return }
+    if (event.data==='preferences') { readPreferences();return }
+    if (event.data==='developer') { readDeveloper().catch(report);return }
+    if (event.data==='rail') { readRail();return }
+    if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh'}});return }
+    pollUsageBadges()
+    autoRefresh(true)
+  }
 }
 start().catch(stopped)

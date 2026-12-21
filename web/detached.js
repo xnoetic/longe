@@ -76,7 +76,7 @@ function currentHelpState() {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, present, dismissAuthority, changes, storage, getDark, setDark
+  viewId, api, getToken, message, failure, applicationDocument, present, dismissAuthority, changes, storage, getDark, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -86,7 +86,8 @@ export async function startDetachedWindow({
     if (el(id)) el(id).hidden = true
   el('detachedBar').hidden = false
 
-  // Explicit single state variable matching Formal.Views.ViewPhase.
+  // Explicit lifecycle phase machine matching Formal.Views.ViewPhase plus setup/teardown sub-phases:
+  // attaching -> loadingPrefs -> openingApp -> active -> (failed | revoked) -> closing -> closed
   let phase = 'attaching'
   let view = null
   let payload = null
@@ -95,7 +96,16 @@ export async function startDetachedWindow({
   let pollTimer = null
   let autoReviewOpened = false
   let returning = false
+  let verifying = null
+  let inspectorEpoch = 0
+  let inspectorFlight = null
+  let inspectorQueued = false
+  let lastInspectorSig = ''
+  let unsubStorage = null
   const ownerToken = {}
+  const isLive = () => phase === 'attaching' || phase === 'loadingPrefs' || phase === 'openingApp' || phase === 'active'
+  const isAttachedLive = () => phase === 'loadingPrefs' || phase === 'openingApp' || phase === 'active'
+  const isTerminal = () => phase === 'failed' || phase === 'revoked' || phase === 'closing' || phase === 'closed'
 
   function applyTheme() {
     const dark = getDark()
@@ -147,6 +157,8 @@ export async function startDetachedWindow({
   function cleanup() {
     clearInterval(pollTimer)
     pollTimer = null
+    inspectorEpoch++
+    inspectorQueued = false
     dismissAuthority(ownerToken)
     if (bindHandler) {
       window.removeEventListener('message', bindHandler)
@@ -156,25 +168,28 @@ export async function startDetachedWindow({
       try { port.close() } catch { /* already closed */ }
       port = null
     }
+    if (unsubStorage) {
+      unsubStorage()
+      unsubStorage = null
+    }
+    storage.dispose?.()
     window.removeEventListener('focus', onFocus)
     changes.onmessage = null
   }
 
   function revoke(reasonText) {
-    if (phase === 'revoked' || phase === 'closed') return
+    if (isTerminal()) return
     phase = 'revoked'
-    dismissAuthority(ownerToken)
-    clearInterval(pollTimer)
-    pollTimer = null
     if (port) {
       try { port.postMessage({ stopped: true }) } catch { /* already closed */ }
-      try { port.close() } catch { /* already closed */ }
-      port = null
     }
+    cleanup()
     el('reattachView').disabled = true
     showBanner(reasonText)
     for (const btn of el('detachedInspector').querySelectorAll('button')) btn.disabled = true
   }
+
+  onUnauthorized?.(() => revoke('宿主连接已结束。请复制未保存的内容后重新打开。'))
 
   function sendCloseKeepalive(reason) {
     const token = getToken()
@@ -195,7 +210,8 @@ export async function startDetachedWindow({
   }
 
   async function closeAndExit(reason, reattach) {
-    if (reattach && view && phase === 'active') {
+    if (phase === 'closing' || phase === 'closed') return
+    if (reattach && view && isLive()) {
       const target = {
         appKey: view.appKey,
         objectKind: view.objectKind,
@@ -211,43 +227,53 @@ export async function startDetachedWindow({
       }
       changes.postMessage({ type: 'reattach', view: target })
     }
-    const wasActive = phase === 'active' || phase === 'attaching'
-    if (wasActive) phase = 'closed'
+    const shouldNotifyHost = isLive()
+    phase = 'closing'
     cleanup()
-    if (wasActive) await api('views/' + encodeURIComponent(viewId) + '/close', { reason }).catch(() => {})
+    try {
+      if (shouldNotifyHost) await api('views/' + encodeURIComponent(viewId) + '/close', { reason }).catch(() => {})
+    } finally {
+      phase = 'closed'
+    }
     window.close()
   }
 
   el('reattachView').onclick = () => {
+    if (isTerminal()) return
     // Until it is attached, this window does not know which view to hand back. The click waits for that.
     if (phase === 'attaching') returning = true
-    else closeAndExit('reattached', true)
+    else if (isAttachedLive()) closeAndExit('reattached', true)
   }
   el('closeView').onclick = () => closeAndExit('window_closed', false)
   window.addEventListener('pagehide', () => {
-    const shouldClose = phase === 'active' || phase === 'attaching'
-    if (shouldClose) phase = 'closed'
+    const shouldClose = isLive()
+    if (!isTerminal()) phase = 'closed'
     cleanup()
     if (shouldClose) sendCloseKeepalive('window_closed')
   }, { once: true })
 
   async function verifyLiveGeneration() {
     if (phase !== 'active' || !view || view.objectKind === 'tutorial') return true
-    try {
-      const state = await api('state')
-      const app = state.applications.find(a => a.key === view.appKey)
-      if (!app || !app.running || app.installation.state !== 'active' || app.installation.generation !== view.generation) {
-        revoke('应用已停止或版本已改变。当前独立窗口的权限已撤销，迟到操作不会生效。未保存的内容仍可复制，请回到主窗口重新打开。')
-        return false
+    if (verifying) return verifying
+    verifying = (async () => {
+      try {
+        const state = await api('state')
+        if (phase !== 'active') return false
+        const app = state.applications.find(a => a.key === view.appKey)
+        if (!app || !app.running || app.installation.state !== 'active' || app.installation.generation !== view.generation) {
+          revoke('应用已停止或版本已改变。当前独立窗口的权限已撤销，迟到操作不会生效。未保存的内容仍可复制，请回到主窗口重新打开。')
+          return false
+        }
+        return true
+      } catch (error) {
+        if (error.code === 'UNAUTHORIZED') {
+          revoke('宿主连接已结束。请复制未保存的内容后重新打开。')
+          return false
+        }
+        return true
       }
-      return true
-    } catch (error) {
-      if (error.code === 'UNAUTHORIZED') {
-        revoke('宿主连接已结束。请复制未保存的内容后重新打开。')
-        return false
-      }
-      return true
-    }
+    })().finally(() => { verifying = null })
+    return verifying
   }
 
   async function serviceCall(path, operation, input) {
@@ -255,110 +281,138 @@ export async function startDetachedWindow({
     return api(path, { key: view.appKey, generation: view.generation, token: payload.token, operation, input })
   }
 
-  async function renderInspector() {
-    if (phase !== 'active' || !view || !payload) return
-    const container = el('detachedInspector')
-    let s
-    try {
-      s = await serviceCall('service', 'snapshot', { session: view.objectId, after: 0 })
-    } catch (error) {
-      if (error.code === 'DENIED' || error.code === 'STALE') {
-        revoke('应用已停止或版本已改变。当前独立窗口的权限已撤销，迟到操作不会生效。')
+  function renderInspector(force = false) {
+    if (phase !== 'active' || !view || !payload) return Promise.resolve()
+    if (inspectorFlight) {
+      inspectorQueued = true
+      return inspectorFlight
+    }
+    const run = async () => {
+      const epoch = ++inspectorEpoch
+      const container = el('detachedInspector')
+      let s
+      try {
+        s = await serviceCall('service', 'snapshot', { session: view.objectId, after: 0 })
+      } catch (error) {
+        if (phase !== 'active' || epoch !== inspectorEpoch) return
+        if (error.code === 'DENIED' || error.code === 'STALE') {
+          revoke('应用已停止或版本已改变。当前独立窗口的权限已撤销，迟到操作不会生效。')
+          return
+        }
+        showBanner(message(error.code))
         return
       }
-      showBanner(message(error.code))
-      return
-    }
-    if (phase !== 'active') return
-    const projectLabel = s.tutorial ? '练习项目' : (s.project || null)
-    updateIdentity(view, projectLabel, s.title || '会话')
+      if (phase !== 'active' || epoch !== inspectorEpoch) return
+      const projectLabel = s.tutorial ? '练习项目' : (s.project || null)
+      updateIdentity(view, projectLabel, s.title || '会话')
 
-    const header = node('section', null, 'inspectorSummary')
-    const meta = node('div', null, 'inspectorMeta')
-    const phaseName = s.orphan ? '上次执行已中断' : (taskPhases[s.phase] || '空闲')
-    const facts = node('div', null, 'inspectorFacts')
-    for (const part of [
-      projectLabel || (s.workspace ? '工作区 ' + s.workspace.slice(0, 6) : '未关联项目'),
-      '状态：' + phaseName,
-      s.label ? '模型：' + s.label : '',
-      s.task ? '任务 ' + s.task.slice(0, 8) : ''
-    ].filter(Boolean)) {
-      facts.append(node('span', part, 'inspectorFact'))
-    }
-    meta.append(
-      node('h2', s.title || '新会话'),
-      facts,
-      node('p', '关闭此独立窗口只解除订阅，不会停止任务或停用应用。', 'inspectorHint')
-    )
-    const controls = node('div', null, 'inspectorControls')
-    const refreshBtn = node('button', '刷新状态', 'secondary')
-    refreshBtn.type = 'button'
-    refreshBtn.onclick = () => renderInspector()
-    controls.append(refreshBtn)
-
-    if ((s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
-      const reviewBtn = node('button', s.pending === 'plan' ? '审阅计划' : s.pending === 'action' ? '审阅操作' : '审阅文档修改', 'primary')
-      reviewBtn.type = 'button'
-      reviewBtn.onclick = () => openTrustedReview(s)
-      controls.append(reviewBtn)
-    } else if (s.pending === 'question' && s.task) {
-      meta.append(node('p', '当前任务正在等待回答，请在会话窗口中回复。', 'inspectorHint'))
-    }
-    if (s.busy && s.task && s.phase !== 'stopping') {
-      const stopBtn = node('button', '请求停止任务', 'secondary remove')
-      stopBtn.type = 'button'
-      stopBtn.onclick = async () => {
-        stopBtn.disabled = true
-        try {
-          await serviceCall('service', 'stop', { session: view.objectId, task: s.task })
-          changes.postMessage('sessions')
-          await renderInspector()
-        } catch (error) {
-          showBanner(message(error.code))
+      const events = (s.history || []).filter(entry => eventLabels[entry.item?.kind])
+      const sig = JSON.stringify([
+        projectLabel, s.title, s.orphan, s.phase, s.label, s.task, s.pending, s.busy, s.seq,
+        events.length, events.at(-1)?.seq
+      ])
+      if (force || sig !== lastInspectorSig) {
+        lastInspectorSig = sig
+        const header = node('section', null, 'inspectorSummary')
+        const meta = node('div', null, 'inspectorMeta')
+        const phaseName = s.orphan ? '上次执行已中断' : (taskPhases[s.phase] || '空闲')
+        const facts = node('div', null, 'inspectorFacts')
+        for (const part of [
+          projectLabel || (s.workspace ? '工作区 ' + s.workspace.slice(0, 6) : '未关联项目'),
+          '状态：' + phaseName,
+          s.label ? '模型：' + s.label : '',
+          s.task ? '任务 ' + s.task.slice(0, 8) : ''
+        ].filter(Boolean)) {
+          facts.append(node('span', part, 'inspectorFact'))
         }
+        meta.append(
+          node('h2', s.title || '新会话'),
+          facts,
+          node('p', '关闭此独立窗口只解除订阅，不会停止任务或停用应用。', 'inspectorHint')
+        )
+        const controls = node('div', null, 'inspectorControls')
+        const refreshBtn = node('button', '刷新状态', 'secondary')
+        refreshBtn.type = 'button'
+        refreshBtn.onclick = () => renderInspector(true)
+        controls.append(refreshBtn)
+
+        if ((s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
+          const reviewBtn = node('button', s.pending === 'plan' ? '审阅计划' : s.pending === 'action' ? '审阅操作' : '审阅文档修改', 'primary')
+          reviewBtn.type = 'button'
+          reviewBtn.onclick = () => openTrustedReview(s)
+          controls.append(reviewBtn)
+        } else if (s.pending === 'question' && s.task) {
+          meta.append(node('p', '当前任务正在等待回答，请在会话窗口中回复。', 'inspectorHint'))
+        }
+        if (s.busy && s.task && s.phase !== 'stopping') {
+          const stopBtn = node('button', '请求停止任务', 'secondary remove')
+          stopBtn.type = 'button'
+          stopBtn.onclick = async () => {
+            if (phase !== 'active') return
+            stopBtn.disabled = true
+            try {
+              await serviceCall('service', 'stop', { session: view.objectId, task: s.task })
+              if (phase !== 'active') return
+              changes.postMessage('sessions')
+              await renderInspector(true)
+            } catch (error) {
+              if (phase === 'active') {
+                stopBtn.disabled = false
+                showBanner(message(error.code))
+              }
+            }
+          }
+          controls.append(stopBtn)
+        }
+        header.append(meta, controls)
+
+        const ledger = node('section', null, 'inspectorLedger')
+        ledger.append(node('h3', '任务、工具与审批记录（共 ' + events.length + ' 条）'))
+        if (!events.length) {
+          ledger.append(node('p', '当前会话暂无工具调用或待审操作。', 'inspectorEmpty'))
+        } else {
+          const list = node('ol', null, 'inspectorList')
+          for (const entry of events) {
+            const item = entry.item
+            const li = node('li', null, 'inspectorRow')
+            const head = node('div', null, 'inspectorRowHead')
+            head.append(...[
+              node('span', '#' + entry.seq, 'mono'),
+              node('strong', eventLabels[item.kind]),
+              item.step ? node('span', item.step, 'mono muted') : null,
+              item.code ? node('span', item.code, 'viewChip') : null
+            ].filter(Boolean))
+            li.append(head)
+            if (item.text) li.append(node('p', item.text))
+            if (item.document) {
+              li.append(node('p', '文档目标：' + item.document.target + ' · 状态：' + item.document.state + ' · 操作号 ' + item.document.id, 'mono'))
+            }
+            if (item.usage) {
+              li.append(node('p', '用量：输入 ' + item.usage.input + ' / 输出 ' + item.usage.output, 'mono'))
+            }
+            list.append(li)
+          }
+          ledger.append(list)
+        }
+        container.replaceChildren(header, ledger)
       }
-      controls.append(stopBtn)
-    }
-    header.append(meta, controls)
 
-    const events = (s.history || []).filter(entry => eventLabels[entry.item?.kind])
-    const ledger = node('section', null, 'inspectorLedger')
-    ledger.append(node('h3', '任务、工具与审批记录（共 ' + events.length + ' 条）'))
-    if (!events.length) {
-      ledger.append(node('p', '当前会话暂无工具调用或待审操作。', 'inspectorEmpty'))
-    } else {
-      const list = node('ol', null, 'inspectorList')
-      for (const entry of events) {
-        const item = entry.item
-        const li = node('li', null, 'inspectorRow')
-        const head = node('div', null, 'inspectorRowHead')
-        head.append(...[
-          node('span', '#' + entry.seq, 'mono'),
-          node('strong', eventLabels[item.kind]),
-          item.step ? node('span', item.step, 'mono muted') : null,
-          item.code ? node('span', item.code, 'viewChip') : null
-        ].filter(Boolean))
-        li.append(head)
-        if (item.text) li.append(node('p', item.text))
-        if (item.document) {
-          li.append(node('p', '文档目标：' + item.document.target + ' · 状态：' + item.document.state + ' · 操作号 ' + item.document.id, 'mono'))
-        }
-        if (item.usage) {
-          li.append(node('p', '用量：输入 ' + item.usage.input + ' / 输出 ' + item.usage.output, 'mono'))
-        }
-        list.append(li)
+      if (s.busy && !pollTimer) pollTimer = setInterval(() => { renderInspector() }, 450)
+      else if (!s.busy && pollTimer) { clearInterval(pollTimer); pollTimer = null }
+
+      if (view.objectKind === 'review' && !autoReviewOpened && (s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
+        autoReviewOpened = true
+        openTrustedReview(s)
       }
-      ledger.append(list)
     }
-    container.replaceChildren(header, ledger)
-
-    if (s.busy && !pollTimer) pollTimer = setInterval(() => { renderInspector() }, 450)
-    else if (!s.busy && pollTimer) { clearInterval(pollTimer); pollTimer = null }
-
-    if (view.objectKind === 'review' && !autoReviewOpened && (s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
-      autoReviewOpened = true
-      openTrustedReview(s)
-    }
+    inspectorFlight = run().finally(() => {
+      inspectorFlight = null
+      if (inspectorQueued && phase === 'active') {
+        inspectorQueued = false
+        renderInspector()
+      }
+    })
+    return inspectorFlight
   }
 
   async function openTrustedReview(s) {
@@ -386,10 +440,11 @@ export async function startDetachedWindow({
   }
   window.addEventListener('focus', onFocus)
   // S-27. This window has no settings page, so it offers the check alone.
-  storage.subscribe(next => {
+  unsubStorage = storage.subscribe(next => {
     if (port && phase === 'active' && view?.objectKind === 'session') port.postMessage({ storage: brief(next, false) })
   })
   changes.onmessage = event => {
+    if (isTerminal()) return
     if (event.data?.type === 'storage') { storage.accept(event.data.snapshot); return }
     if (event.data === 'developer') return readDeveloper()
     if (phase !== 'active') return
@@ -405,10 +460,13 @@ export async function startDetachedWindow({
   try {
     view = await api('views/' + encodeURIComponent(viewId) + '/attach', {})
   } catch (error) {
+    if (isTerminal()) return
     let info = null
     try { info = await api('views/' + encodeURIComponent(viewId)) } catch { /* unknown id */ }
+    if (isTerminal()) return
     if (info) updateIdentity(info)
-    phase = info?.phase === 'revoked' ? 'revoked' : 'closed'
+    phase = info?.phase === 'revoked' ? 'revoked' : 'failed'
+    cleanup()
     el('reattachView').disabled = true
     showBanner(info?.phase === 'revoked'
       ? '应用已停止或版本已改变，旧视图已撤销且不能复活。请从主窗口重新打开。'
@@ -416,18 +474,21 @@ export async function startDetachedWindow({
     return
   }
 
-  if (phase !== 'attaching') return // Closed meanwhile.
-  phase = 'active'
+  if (phase !== 'attaching') return // Closed or revoked meanwhile.
   updateIdentity(view)
   if (returning) return closeAndExit('reattached', true)
 
+  phase = 'loadingPrefs'
   let prefs = { revision: 0, showTutorial: false }
   try { prefs = await api('preferences') } catch { /* defaults */ }
+  if (phase !== 'loadingPrefs') return
   document.documentElement.dataset.tutorial = String(!!prefs.showTutorial)
   window.dispatchEvent(new CustomEvent('longe:preferences', { detail: prefs }))
 
   // Step 2: Mount the detached view surface according to its verified objectKind.
   if (view.objectKind === 'tutorial') {
+    phase = 'active'
+    if (returning) return closeAndExit('reattached', true)
     el('surface').hidden = true
     el('detachedInspector').hidden = true
     window.dispatchEvent(new CustomEvent('longe:open-help', {
@@ -436,21 +497,26 @@ export async function startDetachedWindow({
     return
   }
 
+  phase = 'openingApp'
   try {
     payload = await api('open/' + view.appKey)
   } catch (error) {
-    revoke('应用已停止或版本已改变。当前独立窗口无法连接，请回到主窗口核对。')
+    if (phase === 'openingApp') revoke('应用已停止或版本已改变。当前独立窗口无法连接，请回到主窗口核对。')
     return
   }
+  if (phase !== 'openingApp') return
   if (payload.generation !== view.generation) {
     revoke('应用版本已改变（第 ' + view.generation + ' 代已失效）。请回到主窗口重新打开。')
     return
   }
 
+  phase = 'active'
+  if (returning) return closeAndExit('reattached', true)
+
   if (view.objectKind === 'tools' || view.objectKind === 'review') {
     el('surface').hidden = true
     el('detachedInspector').hidden = false
-    await renderInspector()
+    await renderInspector(true)
     return
   }
 
