@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using Longe.Agent.Core.Ports;
+using Longe.Agent.Ports;
 using Longe.LocalStorage;
 
 namespace Longe.Agent;
@@ -48,6 +50,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly ProviderHub? providers;
     private readonly UsageService? usage;
     private readonly SkillCatalog skills;
+    // D-88, R-1. Port 6 explicit default-deny operation whitelist backing desktop Invoke authorization.
+    private readonly IOperationAuthorizer operationAuthorizer=DefaultOperationWhitelistAuthorizer.Instance;
     // R-22. Only the bundled workbench gets project tools. The Host decides which app that is.
     private readonly bool projectTools;
     private readonly int? inlineToolOutputBytes;
@@ -110,6 +114,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
 
     public object Invoke(string operation,JsonElement input,bool trusted)
     {
+        // D-88, R-1. Authorize every invocation against the Port 6 default-deny operation whitelist
+        // instead of relying on an opaque boolean gate alone.
+        if (!DesktopOperationPolicy.TryMap(operation,trusted,out var actor,out var opKind) ||
+            !operationAuthorizer.IsAllowed(actor,opKind))
+            throw new DeskError("DENIED");
         if (Browses(operation,trusted)) return Browse(operation,input);
         lock (sync)
         {
