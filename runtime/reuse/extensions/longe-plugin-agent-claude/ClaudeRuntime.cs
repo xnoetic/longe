@@ -311,6 +311,7 @@ internal sealed class ClaudeRuntime : IExternalAgentRuntime
         private readonly ISubprocessHandle _process;
         private readonly StreamWriter _stdin;
         private readonly SemaphoreSlim _stdinGate = new(1, 1);
+        private readonly CancellationTokenSource _lifetime = new();
         private readonly Task _reader;
         private TaskCompletionSource<JsonObject?> _result =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -386,8 +387,9 @@ internal sealed class ClaudeRuntime : IExternalAgentRuntime
 
         public async ValueTask DisposeAsync()
         {
+            try { await _lifetime.CancelAsync().ConfigureAwait(false); } catch { }
             _process.Terminate();
-            try { await _reader.ConfigureAwait(false); } catch { }
+            try { await _reader.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch { }
             try { await _exitWatch.ConfigureAwait(false); }
             catch (Exception cleanup)
             {
@@ -411,7 +413,7 @@ internal sealed class ClaudeRuntime : IExternalAgentRuntime
             try
             {
                 string? line;
-                while ((line = await stdout.ReadLineAsync().ConfigureAwait(false)) is not null)
+                while ((line = await stdout.ReadLineAsync(_lifetime.Token).ConfigureAwait(false)) is not null)
                 {
                     JsonObject? message = null;
                     try
@@ -511,7 +513,7 @@ internal sealed class ClaudeRuntime : IExternalAgentRuntime
             {
                 var toolName = request?["tool_name"]?.GetValue<string>() ?? "tool";
                 var granted = await _runtime._approvals.RequestPermissionAsync(
-                    Spec, _runtime._id, toolName, request?.ToJsonString(), 2, CancellationToken.None)
+                    Spec, _runtime._id, toolName, request?.ToJsonString(), 2, _lifetime.Token)
                     .ConfigureAwait(false);
                 response["response"] = granted
                     ? new JsonObject
@@ -536,7 +538,7 @@ internal sealed class ClaudeRuntime : IExternalAgentRuntime
                     };
             }
 
-            await WriteMessageAsync(response, CancellationToken.None).ConfigureAwait(false);
+            await WriteMessageAsync(response, _lifetime.Token).ConfigureAwait(false);
         }
 
         private void Deliver(ExternalAgentUpdate update)

@@ -17,6 +17,7 @@ internal sealed class NdjsonPeer : IAsyncDisposable
     private readonly Stream _output;
     private readonly Func<JsonObject, CancellationToken, ValueTask<JsonNode?>> _onRequest;
     private readonly Action<JsonObject> _onNotification;
+    private readonly Func<string, string>? _redactText;
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private readonly object _pendingGate = new();
@@ -31,16 +32,20 @@ internal sealed class NdjsonPeer : IAsyncDisposable
     public NdjsonPeer(
         ISubprocessHandle process,
         Func<JsonObject, CancellationToken, ValueTask<JsonNode?>> onRequest,
-        Action<JsonObject> onNotification)
+        Action<JsonObject> onNotification,
+        Func<string, string>? redactText = null)
     {
         _process = process ?? throw new ArgumentNullException(nameof(process));
         _input = process.StandardInput ?? throw new ArgumentException("peer requires piped stdin");
         _output = process.StandardOutput ?? throw new ArgumentException("peer requires piped stdout");
         _onRequest = onRequest ?? throw new ArgumentNullException(nameof(onRequest));
         _onNotification = onNotification ?? throw new ArgumentNullException(nameof(onNotification));
+        _redactText = redactText;
         _reader = Task.Run(ReadLoopAsync);
         _ = WatchDeathAsync();
     }
+
+    private string Redact(string text) => _redactText is { } redact ? redact(text) : text;
 
     /// <summary>进程死亡时间戳（诊断）。</summary>
     public bool IsDead => Volatile.Read(ref _dead) != 0;
@@ -156,7 +161,7 @@ internal sealed class NdjsonPeer : IAsyncDisposable
                 }
                 catch (JsonException)
                 {
-                    Malformed?.Invoke(line);
+                    Malformed?.Invoke(Redact(line));
                 }
 
                 if (message is null)
@@ -187,7 +192,7 @@ internal sealed class NdjsonPeer : IAsyncDisposable
                                         await RespondAsync(requestId, null, new JsonObject
                                         {
                                             ["code"] = -32603,
-                                            ["message"] = failure.Message,
+                                            ["message"] = Redact(failure.Message),
                                         }).ConfigureAwait(false);
                                     }
                                     catch
@@ -231,7 +236,7 @@ internal sealed class NdjsonPeer : IAsyncDisposable
                         {
                             pending.TrySetException(new ExternalAgentsException(
                                 ExternalAgentErrorCodes.ProtocolError,
-                                error["message"]?.GetValue<string>() ?? "rpc error"));
+                                Redact(error["message"]?.GetValue<string>() ?? "rpc error")));
                         }
                         else
                         {

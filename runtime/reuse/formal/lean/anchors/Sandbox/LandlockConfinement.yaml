@@ -1,0 +1,125 @@
+model: Sandbox/LandlockConfinement.lean
+reviewedAt: 0000000000000000000000000000000000000000
+anchors:
+- symbol: Longe.Sandbox.Local.LandlockProfile.EvaluateAvailability
+  pathHint: src/Longe.Sandbox.Local/LandlockProfile.cs
+  role: guard
+  claims:
+  - landlock_available_iff
+  assumptions:
+  - linux-landlock-requires-abi-at-least-3-for-truncate-confinement-plus-native-helper-probe
+  normalizedSignatureHash: sha256:1d102f34e6c56025cd9e73f0a73eabea4a6be7ecafe08c2d3dd01a5b9456716d
+  normalizedBodyHash: sha256:5a9463326d3272d1b702efd0d444225c9f5ad577a18ce05a403df88d9007cca5
+  referencedSymbolsHash: sha256:963f7dc85ebe71566a2fb2e0f7fe2cffd4a3254d0501f246fccd3f20ba47b1b2
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.LandlockProfile.BuildArguments
+  pathHint: src/Longe.Sandbox.Local/LandlockProfile.cs
+  role: guard
+  claims:
+  - missing_read_denial_never_passes_probe
+  - abi4_and_abi6_enforce_tcp_and_ipc_tiers
+  assumptions:
+  - build-arguments-grants-only-system-read-roots-and-workspace-without-root-slash-and-passes-deny-net-by-default
+  normalizedSignatureHash: sha256:5912f6934427952a6249ff05445c60488f09844966a9882e67e6b18ee27c4246
+  normalizedBodyHash: sha256:61530a03189d66fe24bc5b8b2cff503d710fb490458f0e51990a90b110338c97
+  referencedSymbolsHash: sha256:2657ee84f59e1463752c1c09abb1e3610ab8d615ece0f48466744ebccb9dcc3a
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxStateConfig.Validate
+  pathHint: src/Longe.Sandbox.Local/SandboxStateConfig.cs
+  role: guard
+  claims:
+  - config_rejects_danger_full_access_when_disallowed
+  assumptions:
+  - operator-config-disallowing-danger-full-access-rejects-unconfined-policy-at-startup
+  normalizedSignatureHash: sha256:c8c1002189e7a221cd1f007b7754a4aef16730aaf1b9f1a73d865318ae9cc295
+  normalizedBodyHash: sha256:68647d190a4843ea1809edd403b766ac92fdb581e19da3751d505db53eaec103
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.SandboxPolicyConfig.Validate
+  pathHint: src/Longe.Sandbox/SandboxPolicyConfig.cs
+  role: guard
+  claims:
+  - config_rejects_danger_full_access_when_disallowed
+  assumptions:
+  - policy-only-config-enforces-identical-danger-full-access-prohibition
+  normalizedSignatureHash: sha256:c8c1002189e7a221cd1f007b7754a4aef16730aaf1b9f1a73d865318ae9cc295
+  normalizedBodyHash: sha256:488a2c6818633190d4e280d589b9a43933ceb173a3494cf618ce9086516911f7
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.SessionSandboxPolicyState.EnsurePolicyAvailable
+  pathHint: src/Longe.Sandbox/SandboxTypes.cs
+  role: guard
+  claims:
+  - policy_gate_rejects_danger_full_access_when_disallowed
+  assumptions:
+  - session-policy-gate-composes-danger-full-access-prohibition-with-host-unconfined-taint-check
+  normalizedSignatureHash: sha256:d05b2ec098efff97faa93708a0ae10dfd76df60d9bd7cab23dbc04cd7987e26e
+  normalizedBodyHash: sha256:f598da246a897c1938d7c7116d049e31d5b12bd73f84ca028680409b7170e42c
+  referencedSymbolsHash: sha256:204bf5b4b952f5590293e855f8a1fa643906d0170f10c1fb875e4a5625a293a9
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxState.EscalateAsync
+  pathHint: src/Longe.Sandbox.Local/SandboxState.cs
+  role: transition
+  claims:
+  - escalate_rejects_danger_full_access_when_disallowed
+  - dfa_unreachable_along_escalation_trace
+  assumptions:
+  - world-sandbox-escalation-fails-closed-when-target-is-danger-full-access-and-disallowed
+  normalizedSignatureHash: sha256:2b2bdeb556569c6eb4f38755f29ebfac4fe46a7d790d34093a988658aa8d9758
+  normalizedBodyHash: sha256:7832babe6ad15c3a38e34a2e91629c57745479c807fe8a282c65e985d9c70173
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedSubprocessRuntime.CreateNonSessionSnapshot
+  pathHint: src/Longe.Sandbox.Local/SandboxedSubprocessRuntime.cs
+  role: guard
+  claims:
+  - non_session_conjunction_forbids_dfa
+  assumptions:
+  - non-session-subprocess-runtime-conjoins-state-policy-and-config-allow-danger-full-access
+  normalizedSignatureHash: sha256:1de9fff7ea4728b3b8470dbc1491eead60d3d169164358dddf30ff176a75d6d5
+  normalizedBodyHash: sha256:fa6087979ec86cc72f6144eff9e97272db2b366590aaab43d96909bebd88cc52
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedSubprocessRuntime.PrepareLaunchCore
+  pathHint: src/Longe.Sandbox.Local/SandboxedSubprocessRuntime.cs
+  role: guard
+  claims:
+  - restricted_policy_without_landlock_unavailable
+  - restricted_policy_low_abi_unavailable
+  - launch_rejects_danger_full_access_when_disallowed
+  - disallowed_dfa_eliminates_all_unconfined_launches
+  - disallowed_dfa_without_landlock_blocks_every_policy
+  assumptions:
+  - linux-subprocess-launch-fails-closed-with-sandbox-unavailable-before-spawning-when-landlock-is-unavailable
+  - native-longe-landlock-run-helper-applies-pr-set-no-new-privs-and-landlock-restrict-self-before-execvp
+  normalizedSignatureHash: sha256:159c9eb7d3ee7d63195560766a11aabc05166e9e9e5d390ff1798ac533830ed9
+  normalizedBodyHash: sha256:36ae2eeee16882bb6dde4ee5d582e44fa9eef4595cf6abd0ccbea20084a862b3
+  referencedSymbolsHash: sha256:35509583a1365c25c75246d8f6d5e7de73adfecdc49d8a255bd6673ad824306c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxProbe.EvaluatePassed
+  pathHint: src/Longe.Sandbox.Local/SandboxProbe.cs
+  role: guard
+  claims:
+  - probe_passed_iff
+  - unknown_commit_never_passes_probe
+  - missing_read_denial_never_passes_probe
+  - probe_never_passes_below_abi3
+  assumptions:
+  - verified-commit-is-derived-strictly-from-embedded-assembly-metadata-and-probe-runs-real-build-arguments-read-and-write-denial
+  normalizedSignatureHash: sha256:73e734f0e76872c4b017b4e4943315d0457a0a2314a179c9b0b61e6656b33ae2
+  normalizedBodyHash: sha256:d4dd6c1f2ea5b85705bb74691df50ca1e9ef833f3c0fd28f4731f2e40346a31b
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxProbe.DescribeCapabilities
+  pathHint: src/Longe.Sandbox.Local/SandboxProbe.cs
+  role: guard
+  claims:
+  - abi3_does_not_claim_tcp_denial
+  - abi4_and_abi6_enforce_tcp_and_ipc_tiers
+  - probe_never_overclaims_full_network_confinement
+  assumptions:
+  - landlock-abi-4-denies-tcp-bind-connect-only-while-udp-stays-unconfined-so-network-confined-is-honestly-false
+  normalizedSignatureHash: sha256:d97065df660fdd0432a18393a4214fb4168460b0fdc71fca1c27cf376cf0bc9c
+  normalizedBodyHash: sha256:845ffaa017a0e646d751410ea5e9e6b03d154f8610b8cad607de0832c9f8eb74
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

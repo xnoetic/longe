@@ -1,0 +1,50 @@
+model: Sandbox/Types.lean
+reviewedAt: 2363789635a5894097c99f519ea4ea4a6e47ddb6
+anchors:
+- symbol: Longe.Sandbox.SandboxPolicy
+  pathHint: src/Longe.Sandbox/SandboxTypes.cs
+  role: schema
+  claims:
+  - unbound_world_policy
+  - bound_effective_policy
+  assumptions:
+  - policy-enum-ordinal-matches-permissiveness-order
+  normalizedSignatureHash: sha256:e456a1dd259d64df35325a1c7d60e0489db22d8e1ab7d3472fe84158b5de9317
+  normalizedBodyHash: sha256:f1ad1089adfdd908a6ab9350517d8b7f382665eb536c4260a2954f90ae7c25b0
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.SandboxEnforcement
+  pathHint: src/Longe.Sandbox/SandboxTypes.cs
+  role: schema
+  claims:
+  - unbound_world_policy
+  - bound_effective_policy
+  assumptions:
+  - complete-partial-none-enforcement-levels
+  normalizedSignatureHash: sha256:87bd501f073c7e324bb0026fb35e26d7a8509e469d1781ae1eee14c9d8b513ae
+  normalizedBodyHash: sha256:5e7aae50e6dd1e3ff43d1449812e323f8ffa8cc46ffecbcbf6277e4a5c768d72
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.SandboxErrorCodes
+  pathHint: src/Longe.Sandbox/SandboxTypes.cs
+  role: schema
+  claims:
+  - confined_denied_after_unconfined
+  - scope_write_root_outside_surface_denied
+  assumptions:
+  - canonical-sandbox-error-codes
+  normalizedSignatureHash: sha256:91c7741b167ac649692ae22ab0fa4fd1e1a644c263f15161dc56d6f883ba783d
+  normalizedBodyHash: sha256:accdcb756865f6d3ff4b0895e7f8700b1832e21e489f95f98db20225365f6016
+  referencedSymbolsHash: sha256:def311f0f784c697e7c19809d3556d1255b1c6b1f7e39181be6e023729341ada
+  disposition: mapped
+- symbol: Longe.Sandbox.SessionSandboxScope
+  pathHint: src/Longe.Sandbox/SessionSandboxScope.cs
+  role: schema
+  claims:
+  - scope_write_root_outside_surface_denied
+  assumptions:
+  - scope-requires-fully-qualified-read-and-write-roots
+  normalizedSignatureHash: sha256:a1ab52ca5ceddadf75badc26ca2a340c6ee63712bd9fdba406e7a223f66866bd
+  normalizedBodyHash: sha256:6b825a8abed0b737c6aa6bb7eaa4099c2f19a6c27d11289f6061ede6e838e1f0
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

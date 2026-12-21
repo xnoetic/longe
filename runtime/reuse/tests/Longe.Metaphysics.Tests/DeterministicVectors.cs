@@ -18,6 +18,8 @@ public sealed class DeterministicVectors
         using var charts = new BaziChartService(calendar);
         var chart = charts.Calculate(Demo);
         Assert.Equal(CalculationStatus.Complete, chart.Metadata.Status);
+        Assert.Null(chart.Metadata.CanonicalInputHash);
+        Assert.Null(chart.Metadata.CacheKey);
         Assert.Equal(["甲辰", "丙寅", "甲辰", "庚午"], chart.Pillars.Select(p => p.GanZhi.Stem + p.GanZhi.Branch));
         Assert.Equal("甲", chart.DayMaster);
         Assert.Equal([3, 2, 2, 1, 0], chart.FiveElements.Select(count => count.Count));
@@ -47,6 +49,10 @@ public sealed class DeterministicVectors
         Assert.Equal("3/8", analysis.Facts.Single(f => f.Id == "day-master-support").Value);
         Assert.Equal("比肩月令候选（非格局定论）", analysis.Facts.Single(f => f.Id == "month-pattern").Value);
         Assert.Equal(ExplanationStatus.NotRequested, analysis.Explanation.Status);
+        Assert.Null(chart.Metadata.CanonicalInputHash);
+        Assert.Null(chart.Metadata.CacheKey);
+        Assert.Null(analysis.Metadata.CanonicalInputHash);
+        Assert.Null(analysis.Metadata.CacheKey);
         Assert.Equal(chart.Metadata.CanonicalInputHash, analysis.Metadata.CanonicalInputHash);
         Assert.All(analysis.Facts, fact => Assert.All(fact.EvidenceIds, id => Assert.Contains(analysis.Metadata.RuleEvidence, e => e.Id == id)));
         Assert.Equal(JsonSerializer.Serialize(analysis, MetaphysicsJsonContext.Default.BaziAnalysis),
@@ -63,6 +69,8 @@ public sealed class DeterministicVectors
         using var service = new ZiweiChartService(calendar);
         var result = service.Calculate(Demo);
         var chart = result.Chart;
+        Assert.Null(chart.Metadata.CanonicalInputHash);
+        Assert.Null(chart.Metadata.CacheKey);
         Assert.Equal(new LunarDate(2024, 1, 1, false), result.LunarInput);
         Assert.Equal(8, chart.LifePalace);
         Assert.Equal(8, chart.BodyPalace);
@@ -101,12 +109,19 @@ public sealed class DeterministicVectors
         using var calendar = new CalendarService();
         using var charts = new BaziChartService(calendar);
         using var analyzer = new BaziAnalysisService(charts);
-        var analysis = analyzer.Analyze(charts.Calculate(Demo));
+        var privateHash = calendar.Calculate(Demo).Metadata.CanonicalInputHash!;
+        Assert.NotNull(privateHash);
+        var baziChart = charts.Calculate(Demo);
+        var analysis = analyzer.Analyze(baziChart);
         var provider = new FakeProvider(_ => ValueTask.FromResult(response));
         using var service = new ExplanationService(() => provider);
         Assert.Equal(expected, (await service.ExplainAsync(analysis, "zh")).Status);
         Assert.Equal(ExplanationStatus.NotRequested, analysis.Explanation.Status);
-        Assert.DoesNotContain("2024", JsonSerializer.Serialize(provider.Received, MetaphysicsJsonContext.Default.ExplanationRequest));
+        var sentJson = JsonSerializer.Serialize(provider.Received, MetaphysicsJsonContext.Default.ExplanationRequest);
+        Assert.DoesNotContain("2024", sentJson);
+        Assert.DoesNotContain(privateHash, sentJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(privateHash, JsonSerializer.Serialize(baziChart, MetaphysicsJsonContext.Default.BaziChart), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(privateHash, JsonSerializer.Serialize(analysis, MetaphysicsJsonContext.Default.BaziAnalysis), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

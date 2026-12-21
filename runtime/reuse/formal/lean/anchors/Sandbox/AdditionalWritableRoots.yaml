@@ -1,0 +1,95 @@
+model: Sandbox/AdditionalWritableRoots.lean
+reviewedAt: 2363789635a5894097c99f519ea4ea4a6e47ddb6
+anchors:
+- symbol: Longe.Sandbox.Local.SandboxWritableRoots.WorkspaceRoots
+  pathHint: src/Longe.Sandbox.Local/SandboxWritableRoots.cs
+  role: guard
+  claims:
+  - rootsWith_ro
+  - rootsWith_dfa
+  - rootsWith_valid
+  - rootsWith_invalid
+  - validateAll_ok
+  - validateAll_valid
+  - validateAll_invalid
+  assumptions:
+  - extra-roots-follow-workspace-only-under-workspace-write
+  normalizedSignatureHash: sha256:14d91121c2d7fbf96d96ff42020c82f320c7a87421c87f36a335f7eb29d18b31
+  normalizedBodyHash: sha256:62b21a76a3e3cc329da14318060bf8450205def82b9cfc56a13f6e4dc5efd452
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxWritableRoots.AdditionalRoot
+  pathHint: src/Longe.Sandbox.Local/SandboxWritableRoots.cs
+  role: guard
+  claims:
+  - additionalRoot_ok
+  - additionalRoot_valid
+  - additionalRoot_symlink_rejected
+  - additionalRoot_missing_rejected
+  - additionalRoot_file_rejected
+  - counterexample_symlinked_root_rejected
+  assumptions:
+  - strict-realpath-must-equal-full-path-spelling
+  normalizedSignatureHash: sha256:b591dbc87b6e586c7d9fac4f4d8db122b8edbc791b18f0e8ee09e180c46b8022
+  normalizedBodyHash: sha256:e16393eb06d952fbda8bc3771a4d119ed345298ea4e5589452c4d7d3dfbd2fc8
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxWritableRoots.For(SandboxPolicy, string, IReadOnlyList<string>, string)
+  pathHint: src/Longe.Sandbox.Local/SandboxWritableRoots.cs
+  role: transition
+  claims:
+  - rootsWith_no_extras
+  - rootsWith_mem
+  - valid_extra_root_granted_after_workspace
+  assumptions:
+  - temp-areas-follow-workspace-owned-roots
+  normalizedSignatureHash: sha256:19c6b8d64e473d8df57ba28945911dcb821bc10b338517b6db849affae84125b
+  normalizedBodyHash: sha256:cd3fd17aba17d8a59d1e7031698eef8a1f9f58f282960ae44ec60fd1bac95434
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SandboxedFileSystem.WritableAsync
+  pathHint: src/Longe.Sandbox.Local/SandboxedFileSystem.cs
+  role: guard
+  claims:
+  - writeGate_with_extras
+  - readOnly_grants_nothing
+  assumptions:
+  - unscoped-workspace-write-gate-uses-shared-derivation-with-extras
+  normalizedSignatureHash: sha256:b666925ca53ab49f2e45a7f2c3481c7e8a2e164423697186881c2dfb564ef240
+  normalizedBodyHash: sha256:d066fb971984840fd5bec33ed2f63f3492844107b446dc8aa9413fb2e615a789
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.Local.SessionSandboxState.Snapshot
+  pathHint: src/Longe.Sandbox.Local/SessionSandboxState.cs
+  role: transition
+  claims:
+  - change_directory_does_not_widen
+  assumptions:
+  - extra-roots-come-from-policy-authority-not-session-cwd
+  normalizedSignatureHash: sha256:d99c4a729899ed134502090159ecd92d7ed9c18982178061d390de171efd9255
+  normalizedBodyHash: sha256:1f5247ded1a83b87ea076f799373aaf1ec8857393db0ac18f5e1e9f978bbf232
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped
+- symbol: Longe.Sandbox.SessionSandboxPolicyState.NormalizeAdditionalWritableRoots
+  pathHint: src/Longe.Sandbox/SandboxTypes.cs
+  role: guard
+  claims:
+  - preflight_passes_on_carrying_row
+  assumptions:
+  - config-time-validation-is-absolute-nul-free-ordered-dedupe
+  normalizedSignatureHash: sha256:adc3410f8cdb858251140e219f2b715a12f92ce9ee8c8c6760c21b3a5af39194
+  normalizedBodyHash: sha256:f1c69bb0c19b998773788cc67a4bd823c42c9b3126ceb12d5f097ba637b21068
+  referencedSymbolsHash: sha256:18216bf3f15080cc4667748b537954b500968e1048e01e051b95b777a9f61118
+  disposition: mapped
+- symbol: HeadlessPolicyOptions.Preflight
+  pathHint: apps/Longe.Headless/HeadlessPolicyOptions.cs
+  role: guard
+  claims:
+  - preflight_passes_on_carrying_row
+  - counterexample_replaced_row_fails_preflight
+  assumptions:
+  - requested-roots-must-be-carried-by-policy-state
+  normalizedSignatureHash: sha256:75ae7951b038629802a2b02423f73bc50be1fd619c21601f9c3d37754ce9d6fc
+  normalizedBodyHash: sha256:8f1256bf39e91aee6b2aede1d5c2adef32e2552fa587b4cc84acaacef8cbeb09
+  referencedSymbolsHash: sha256:f104bc64a0fde9cfb57af32ee3684fb9a3574e6ac810210d581714530e66c35c
+  disposition: mapped

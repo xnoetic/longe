@@ -22,8 +22,8 @@ public sealed class BaziAnalysisService(IBaziChartService charts) : IBaziAnalysi
         cancellation.ThrowIfCancellationRequested();
         if (chart.Metadata.Rules.RulesetId != charts.Rules.RulesetId || chart.Metadata.Rules.EngineVersion != charts.Rules.EngineVersion)
             throw new MetaphysicsException("chart-version-conflict", "排盘版本已变化，请使用当前能力重新排盘。");
-        if (chart.Metadata.Status == CalculationStatus.Invalid || chart.Metadata.CanonicalInputHash is null)
-            return new(chart.Metadata with { Rules = Rules }, [], new(ExplanationStatus.NotRequested, [], null), isDemo);
+        if (chart.Metadata.Status == CalculationStatus.Invalid)
+            return new(chart.Metadata with { Rules = Rules, CanonicalInputHash = null, CacheKey = null }, [], new(ExplanationStatus.NotRequested, [], null), isDemo);
         var facts = ImmutableArray.CreateBuilder<AnalysisFact>();
         foreach (var count in chart.FiveElements)
             facts.Add(new("element." + count.Name, "显性五行·" + count.Name, count.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), ["bazi.elements"]));
@@ -48,7 +48,8 @@ public sealed class BaziAnalysisService(IBaziChartService charts) : IBaziAnalysi
             new RuleEvidence("analysis.support", "analysis.visible-support.v1", ["facts.day-master-support"], "同类与生我显性五行等权计数除以总计数，仅为可复核指标；完整旺衰尚未支持。"),
             new RuleEvidence("analysis.pattern", "analysis.month-main-qi.v1", ["facts.month-pattern"], "读取月支第一藏干的十神作为候选，不考虑透干、合化和强弱，不作格局定论。")
         });
-        return new(chart.Metadata with { Rules = Rules, CacheKey = $"{Rules.RulesetId}:{Rules.EngineVersion}:{chart.Metadata.CacheKey}", RuleEvidence = evidence },
+        // #126：公开分析离开私密边界，不携带出生资料的无盐摘要及派生缓存键。
+        return new(chart.Metadata with { Rules = Rules, CanonicalInputHash = null, CacheKey = null, RuleEvidence = evidence },
             facts.ToImmutable(), new(ExplanationStatus.NotRequested, [], null), isDemo);
     }
 
