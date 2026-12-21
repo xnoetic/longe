@@ -25,7 +25,9 @@ public sealed record DeveloperModeRecord(bool Enabled, string[] Closing)
             UnauthorizedAccessException or InvalidDataException or ArgumentException) { return new(false,[]); }
     }
 
-    /// <summary>Explicit 3-state phase: Off (false, []), On (true, []), Closing (true, non-empty).</summary>
+    /// <summary>Explicit 3-state phase: Off (false, []), On (true, []), Closing (true, non-empty).
+    /// Derived, so never stored: the reader refuses unknown fields and an earlier Host must still read this file.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public DeveloperModePhase Phase => Closing.Length > 0 ? DeveloperModePhase.Closing :
         Enabled ? DeveloperModePhase.On : DeveloperModePhase.Off;
 
@@ -276,13 +278,12 @@ public sealed partial class ApplicationCenter
 
     // R-23. Before any re-check or request: finish an interrupted close. An application still with an
     // unresolved operation keeps the journal, and the mode stays on until it is resolved (R-5).
-    // Caller holds modeGate (or runs exclusively during StartAsync) and any relevant slot gates + crossApp.
-    private string[] ResumeClosingLocked()
+    // Caller holds modeGate, the gate of every listed slot and crossApp.
+    private void ResumeClosingLocked()
     {
         var current = Volatile.Read(ref mode);
-        if (current.Phase != DeveloperModePhase.Closing) return [];
+        if (current.Phase != DeveloperModePhase.Closing) return;
         var left = new List<string>();
-        var touched = new List<string>();
         foreach (var key in current.Closing)
         {
             if (!slots.TryGetValue(key,out var slot)) continue;
@@ -290,19 +291,16 @@ public sealed partial class ApplicationCenter
             {
                 slot.Service.Reconcile();
                 slot.Service.DisableForClose();
-                touched.Add(key);
             }
             catch (HostError) { left.Add(key); }
         }
         WriteMode(left.Count == 0 ? new(false,[]) : new(true,left.ToArray()));
-        return touched.ToArray();
     }
 
     private async Task ResumeClosingAsync()
     {
         await modeGate.WaitAsync();
         var held = new Dictionary<string,Slot>(StringComparer.Ordinal);
-        string[] touched = [];
         try
         {
             while (true)
@@ -323,16 +321,24 @@ public sealed partial class ApplicationCenter
                     }
                     continue;
                 }
-                lock (crossApp) touched = ResumeClosingLocked();
-                break;
+                lock (crossApp) ResumeClosingLocked();
+                return;
             }
-            foreach (var key in touched)
-                if (held.TryGetValue(key,out var slot)) await SynchronizeAsync(key,slot);
         }
         finally
         {
-            foreach (var slot in held.Values) slot.Gate.Release();
-            modeGate.Release();
+            // Also when the switch could not be written: an application already disabled on disk must not keep
+            // running. During startup nothing is mounted yet, and StartAsync checks each application first.
+            try
+            {
+                foreach (var (key,slot) in held)
+                    if (slot.Runtime is not SlotRuntime.Unmounted) await SynchronizeAsync(key,slot);
+            }
+            finally
+            {
+                foreach (var slot in held.Values) slot.Gate.Release();
+                modeGate.Release();
+            }
         }
     }
 

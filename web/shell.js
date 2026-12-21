@@ -497,7 +497,7 @@ async function saveRail() {
 async function readRail() {
   try {
     const value=await api('rail')
-    if (railSync.queued || railSync.phase==='saving' || value.revision<=railSync.revision) return
+    if (railSync.queued || value.revision<=railSync.revision) return
     railSync.revision=value.revision
     projectRail.view(value)
   } catch { /* The view stays in this window. Conversations remain reachable. */ }
@@ -811,6 +811,7 @@ function openDeveloper() {
 // result blocks the close; it is named, with its own 「核对」.
 async function closeDeveloper() {
   if (isBusy() || connection.ended) return
+  const held = document.activeElement === el('developerSwitch')
   mutationPhase = 'switchingDeveloper'
   renderDeveloper()
   let view
@@ -819,6 +820,8 @@ async function closeDeveloper() {
   } finally {
     if (mutationPhase === 'switchingDeveloper') mutationPhase = 'idle'
     renderDeveloper()
+    // The switch was disabled for the read, which drops its focus.
+    if (held && document.activeElement === document.body) el('developerSwitch').focus({preventScroll:true})
   }
   if (connection.ended) return
   applyDeveloper(view)
@@ -2259,10 +2262,7 @@ function activate(page,side=false) {
     if (companion===page) {
       sideRequest++
       companion = workspace.side && !choosing ? active : null
-      if (!companion) {
-        choosing = false
-        workspace.showSide(false)
-      }
+      if (!companion && !choosing) workspace.showSide(false)
     }
     active = page
     current = 'surface'
@@ -2634,7 +2634,7 @@ el('query').onclick = () => query().catch(report)
 el('exportOld').onclick = () => exportData(null).catch(report)
 el('dismiss').onclick = close
 el('modal').oncancel = e => { if (isBusy()) e.preventDefault() }
-el('modal').addEventListener('close', () => { detailView = null; expectedKey = null })
+el('modal').addEventListener('close', () => { detailView = null })
 backdropClose(el('modal'), close)
 function autoRefresh(changed=false) {
   if (!isBusy() && snapshot && (!el('modal').open || detailView)) connection.refresh(changed).catch(report)

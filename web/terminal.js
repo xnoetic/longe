@@ -344,7 +344,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
             }
           } finally {
             if (activeReader === reader) activeReader = null
-            try { reader.cancel() } catch {}
+            reader.cancel().catch(() => {})
           }
         } catch { /* Stream closed; reconnect with backoff without replaying input. */ }
         client = undefined
@@ -1386,7 +1386,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
         cancelAnimationFrame(stickyRaf)
         stickyRaf = 0
         claiming.clear()
-        try { activeReader?.cancel() } catch {}
+        activeReader?.cancel().catch(() => {})
         activeReader = null
         wakeReadyWaiters()
         for (const id of [...viewWaiters.keys()]) wakeViewWaiters(id)

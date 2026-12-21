@@ -207,6 +207,8 @@ internal static class AnthropicMessagesWire
                         if (phase!=StreamPhase.MessageStarted) throw new ModelError("BAD_STREAM");
                         var index=root.GetProperty("index").GetInt32();
                         if (!blocks.TryGetValue(index,out var b) || b.State!=BlockPhase.Open) throw new ModelError("BAD_STREAM");
+                        // Block types this client does not use are skipped whole, whatever deltas they carry.
+                        if (b.Kind==BlockKind.Other) break;
                         var delta=root.GetProperty("delta");
                         switch (delta.GetProperty("type").GetString())
                         {
@@ -232,10 +234,10 @@ internal static class AnthropicMessagesWire
                     }
                     case "content_block_stop":
                     {
-                        if (phase!=StreamPhase.MessageStarted) throw new ModelError("BAD_STREAM");
-                        var index=root.GetProperty("index").GetInt32();
-                        if (!blocks.TryGetValue(index,out var b) || b.State!=BlockPhase.Open) throw new ModelError("BAD_STREAM");
-                        b.State=BlockPhase.Closed;
+                        if (phase is not (StreamPhase.MessageStarted or StreamPhase.MessageDelta)) throw new ModelError("BAD_STREAM");
+                        // It carries no content. Compatible services repeat it, send it late or leave out the index.
+                        if (root.TryGetProperty("index",out var at) && at.ValueKind==JsonValueKind.Number &&
+                            at.TryGetInt32(out var index) && blocks.TryGetValue(index,out var b)) b.State=BlockPhase.Closed;
                         break;
                     }
                     case "message_delta":

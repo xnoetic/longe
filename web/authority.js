@@ -167,33 +167,33 @@ function comparison({create,change},before,after,title){
   }),...partial(),whole]
 }
 
-export function dismissAuthority(owner){ sessions.get(owner)?.() }
+export function dismissAuthority(owner){ sessions.get(owner)?.stop() }
 
 /** One trusted view at a time. A view can name the next one, such as the picker opening the centre. */
 export async function present(request) {
   const {owner,session,call,anchor,openModelsCentre}=request
-  if(sessions.has(owner))return false
-  // Explicit single session controller across chained views (e.g. model -> models, access -> project).
+  if(sessions.get(owner)?.open)return false
+  // One controller across chained views (model -> models, access -> project), so a dismissal between two
+  // of them still counts. It is open only while a view is on screen: a view closed during its first read
+  // must not hold back the next request, even if that read never answers.
   let cancelled=false,activeStop=null
-  const controller=()=>{
+  const controller={open:true,stop(){
     if(cancelled)return
     cancelled=true
     const stop=activeStop
     activeStop=null
     stop?.()
-  }
+  }}
   sessions.set(owner,controller)
+  const current=()=>!cancelled&&sessions.get(owner)===controller
   const register=stop=>{
-    if(cancelled){
-      if(stop)stop()
-      return
-    }
+    if(stop&&!current())return stop()
     activeStop=stop||null
+    controller.open=!!stop
   }
   try{
     let next={view:request.view}
     for(;;){
-      if(cancelled)return false
       const {view,focus}=next
       const result=view==='model'?await choose({call,explain,register,session,anchor,focus}):
         view==='models'?(openModelsCentre
@@ -201,10 +201,9 @@ export async function present(request) {
           : await centre({call,explain,register,focus})):
         view==='access'?await chooseAccess({call,explain,register,session,anchor,snapshot:request.snapshot}):
         await show({...request,view,register})
-      activeStop=null
-      if(cancelled)return false
       next=result?.view?result:null
       if(!next)return result
+      if(!current())return false
     }
   }finally{
     if(sessions.get(owner)===controller)sessions.delete(owner)
@@ -335,7 +334,7 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
         const fix=node('button',null)
         fix.type='button'
         fix.append(icon('folder'),node('span','重新选择项目文件夹…'))
-        fix.onclick=e=>{if(e.isTrusted&&phase==='ready')close({view:'project'})}
+        fix.onclick=e=>{if(e.isTrusted)close({view:'project'})}
         foot.append(fix)
         foot.hidden=false
       }else foot.hidden=true
@@ -1083,6 +1082,7 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
       })
     ])
   }
-  await run(({materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,normsCheckup})[view],true)
+  // Not awaited: a view closed during its first read is over at once, however long that read takes.
+  run(({materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,normsCheckup})[view],true)
   return result
 }

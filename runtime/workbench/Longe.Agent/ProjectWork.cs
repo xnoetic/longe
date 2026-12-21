@@ -253,7 +253,7 @@ public sealed partial class AgentDesk
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space);
         try { tools.Check(); }
-        catch (DeskError) { MarkWorkspaceMoved(s.Workspace,root);throw; }
+        catch (DeskError) { MarkWorkspaceMoved(s.Workspace,false,root);throw; }
 
         var runId=Wire.Id();
         var run=new HostVerifyRun(runId);
@@ -456,7 +456,8 @@ public sealed partial class AgentDesk
         Reopen(s.Workspace);
         if (!TryGetPresentWorkspace(s.Workspace,false,out var root))
         {
-            if (probesOnly) return null;
+            // A bound folder that is away right now is reported, not silently left out of the task.
+            if (probesOnly && !workspaces.ContainsKey((s.Workspace,false))) return null;
             throw new DeskError("FOLDER");
         }
         var tools=new ProjectTools(root,s.Workspace,modeOverride ?? s.Mode,
@@ -467,7 +468,7 @@ public sealed partial class AgentDesk
             Profile=probesOnly ? ToolProfile.LiupeiProbes : ToolProfile.Normal
         };
         try { tools.Check(); }
-        catch (DeskError) { MarkWorkspaceMoved(s.Workspace,root);throw; }
+        catch (DeskError) { MarkWorkspaceMoved(s.Workspace,false,root);throw; }
         return tools;
     }
 

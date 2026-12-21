@@ -699,7 +699,6 @@ internal sealed class LiupeiCase
     internal void Return()
     {
         Covenant=LiupeiReins.CovenantStep(Covenant,LiupeiCovenantEvent.ReturnWithComments) ?? throw new DeskError("STALE");
-        Draft=null;
         Version++;
     }
 

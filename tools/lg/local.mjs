@@ -149,9 +149,11 @@ export async function start() {
   let spawnFailure
   child.on('error', e => { spawnFailure = e })
   child.unref()
+  // A child ended by a signal has no exit code.
+  const exited = () => child.exitCode !== null || child.signalCode !== null
   const deadline = Date.now() + 30000
   do {
-    if (spawnFailure || child.exitCode !== null) throw new Failure('UNAVAILABLE', 3, { step: 'host', log: 'host.log' })
+    if (spawnFailure || exited()) throw new Failure('UNAVAILABLE', 3, { step: 'host', log: 'host.log' })
     const probe = await pollHostStarting()
     if (probe.phase === 'ready') {
       try {
@@ -164,7 +166,7 @@ export async function start() {
     await delay(120)
   } while (Date.now() < deadline)
   // Best-effort cleanup of the detached process group on startup timeout so it does not hold the profile lease.
-  try { if (child.pid) process.kill(-child.pid, 'SIGTERM') } catch { /* already exited */ }
+  try { if (child.pid && !exited()) process.kill(-child.pid, 'SIGTERM') } catch { /* already exited */ }
   throw new Failure('UNAVAILABLE', 3, { step: 'startup', log: 'host.log' })
 }
 

@@ -96,12 +96,21 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         plan=null;
     }
 
+    // The approval belongs to the account that was checked. Drop it before the key changes: a later step of the
+    // same change may fail, and the new key must never go out under the old approval.
+    private void DropCheck()
+    {
+        ResetVerifiedState();
+        issue=null;
+        phase=LocalPathProbe.InspectKind(Marker)!=null ? GoClientPhase.Unverified : GoClientPhase.Unconfigured;
+    }
+
     public object Describe()
     {
         lock (gate) return new {available=secret.Available,status=PhaseName(phase),issue,plan,destination=Api,windows,
             models=catalogue.Select(p=>p.Model).ToArray(),calibration=new {first=First,second=Second},
             armed=armed?.Price.Model,
-            stage=armed?.Limit.Stage,until=armed?.Until,inFlight=arming==GoArmingState.BoundInFlight,meter=ledger.Summary()};
+            stage=armed?.Limit.Stage,until=armed?.Until,inFlight=arming==GoArmingState.BoundInFlight || !flight.IsCompleted,meter=ledger.Summary()};
     }
 
     public object Update(JsonElement input)
@@ -118,7 +127,8 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
                 phase=GoClientPhase.Stopped;
                 return Describe();
             }
-            if (!probe.IsCompleted || arming==GoArmingState.BoundInFlight) throw new DeskError("BUSY");
+            // A stopped request still winds down with the old key and charge.
+            if (!probe.IsCompleted || !flight.IsCompleted || arming==GoArmingState.BoundInFlight) throw new DeskError("BUSY");
             if (stop.IsCancellationRequested) { stop.Dispose(); stop=new(); }
             if (request.Action=="arm")
             {
@@ -145,21 +155,19 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
                 {
                     DeviceKeychain.Check(value);
                     OwnerOnlyPath.EnsureDirectory(folder);
+                    DropCheck();
                     secret.Save(value);
                     Wire.Write(Marker,"{}"u8.ToArray());
-                    ResetVerifiedState();
-                    issue=null;
                     phase=GoClientPhase.Unverified;
                 }
                 finally { CryptographicOperations.ZeroMemory(value); }
             }
             else if (request.Action=="clear")
             {
+                DropCheck();
                 secret.Clear();
                 if (LocalPathProbe.InspectKind(Marker)!=null)
                     OwnerOnlyPath.DeleteFileStrict(Marker,OwnerOnlyPath.CaptureFile(Marker,false));
-                ResetVerifiedState();
-                issue=null;
                 phase=GoClientPhase.Unconfigured;
             }
             else if (request.Action=="check")
@@ -182,9 +190,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
                 // an invalid call never wipes live verified state; a confirmed close discards the check.
                 if (!request.Confirmed) throw new DeskError("BAD_INPUT");
                 ledger.CloseAtReserve(request.Number);
-                ResetVerifiedState();
-                issue=null;
-                phase=LocalPathProbe.InspectKind(Marker)!=null ? GoClientPhase.Unverified : GoClientPhase.Unconfigured;
+                DropCheck();
             }
             else throw new DeskError("BAD_INPUT");
             return Describe();

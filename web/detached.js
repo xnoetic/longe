@@ -97,6 +97,7 @@ export async function startDetachedWindow({
   let autoReviewOpened = false
   let returning = false
   let verifying = null
+  let verifyAgain = false
   let inspectorEpoch = 0
   let inspectorFlight = null
   let inspectorQueued = false
@@ -254,10 +255,15 @@ export async function startDetachedWindow({
 
   async function verifyLiveGeneration() {
     if (phase !== 'active' || !view || view.objectKind === 'tutorial') return true
-    if (verifying) return verifying
+    // Asked again during a read: that answer may be older than the change, so it is read once more.
+    if (verifying) { verifyAgain = true; return verifying }
     verifying = (async () => {
       try {
-        const state = await api('state')
+        let state
+        do {
+          verifyAgain = false
+          state = await api('state')
+        } while (verifyAgain && phase === 'active')
         if (phase !== 'active') return false
         const app = state.applications.find(a => a.key === view.appKey)
         if (!app || !app.running || app.installation.state !== 'active' || app.installation.generation !== view.generation) {

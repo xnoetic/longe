@@ -298,17 +298,16 @@ public sealed partial class AgentDesk
     private (ProjectBrowser? Folder,string Workspace,string? Reason) Place(string session)
     {
         string root,workspace;
+        bool tutorial;
         lock (sync)
         {
             if (closed) throw new DeskError("DENIED");
             var s=log.Read(session);
             workspace=s.Workspace;
+            tutorial=s.Tutorial;
             if (s.ReadOnly || s.Archived) return (null,workspace,"readOnly");
             if (workspace.Length==0) return (null,workspace,"unbound");
-            if (!workspaces.TryGetValue(workspace,out var known) || known.Tutorial!=s.Tutorial)
-                return (null,workspace,"closed");
-            if (known.Tutorial && known.Availability==WorkspaceAvailability.Moved)
-                return (null,workspace,"moved");
+            if (!workspaces.TryGetValue((workspace,tutorial),out var known)) return (null,workspace,"closed");
             root=known.Root;
         }
         var folder=new ProjectBrowser(root,workspace);
@@ -318,7 +317,7 @@ public sealed partial class AgentDesk
             {
                 // D-87. Put back in its place, the bound folder opens again. A revocation meanwhile wins.
                 if (closed) throw new DeskError("DENIED");
-                if (!MarkWorkspacePresent(workspace,root)) return (null,workspace,"closed");
+                if (!MarkWorkspacePresent(workspace,tutorial,root)) return (null,workspace,"closed");
             }
             return (folder,workspace,null);
         }
@@ -326,9 +325,9 @@ public sealed partial class AgentDesk
         {
             if (closed) throw new DeskError("DENIED");
             // Only transition an active binding to Moved; never resurrect a revoked workspace.
-            if (!workspaces.TryGetValue(workspace,out var current) || current.Root!=root)
+            if (!workspaces.TryGetValue((workspace,tutorial),out var current) || current.Root!=root)
                 return (null,workspace,"closed");
-            MarkWorkspaceMoved(workspace,root);
+            MarkWorkspaceMoved(workspace,tutorial,root);
         }
         return (null,workspace,"moved");
     }

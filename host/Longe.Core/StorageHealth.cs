@@ -322,7 +322,12 @@ public sealed class StorageHealth : IAsyncDisposable
                 var fresherMeasurement = started >= lastProbe;
                 if (fresherMeasurement) lastProbe = started;
                 var next = StorageDecisions.Recheck(state, since, reading, check);
-                if (!fresherMeasurement && check != StorageCheck.Failed) next = next with { Seen = state.Seen };
+                if (!fresherMeasurement)
+                {
+                    if (check != StorageCheck.Failed) next = next with { Seen = state.Seen };
+                    // A newer reading found the disk exhausted while this check ran. The older check cannot clear it.
+                    if (state.Seen == StorageReading.Exhausted) next = next with { Latched = true };
+                }
                 var (reason, domain, code) = ProjectMetadata(was, next, fresherMeasurement ? reading : state.Seen, check);
                 Publish(next, measured, fresherMeasurement, reason, domain, code);
             }

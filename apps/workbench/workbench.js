@@ -88,7 +88,7 @@ function setContinuePlan(seq){
 let space=null,spaceDismissed=null,checkingSpace=false,spaceEpoch=0
 const unsaved=new Map()
 const spacePaused=()=>!!space?.paused
-let creating,listed,watching,listEpoch=0,posRaf=0,resolveEpoch=0
+let creating,listed,watching,listEpoch=0,listShown=0,posRaf=0,resolveEpoch=0
 let sendShortcut=Longe.sendShortcut==='mod-enter'?'mod-enter':'enter'
 if(Longe.chatWidth==='wide')document.documentElement.dataset.chatWidth='wide'
 function syncSendHint(){
@@ -96,6 +96,13 @@ function syncSendHint(){
 }
 function guard(action){return async(...args)=>{try{await action(...args)}catch(e){if(!aborted)alertBox(msg(e))}}}
 function click(name,action){$(name).onclick=guard(action)}
+// One run at a time. Disabling the pressed button for real would drop the keyboard focus.
+async function once(btn,work,current=()=>true){
+  if(btn.disabled||btn.ariaDisabled==='true'||aborted)return
+  btn.ariaDisabled='true'
+  try{await work()}
+  finally{if(!aborted&&current())btn.ariaDisabled=null}
+}
 function alertBox(text,label,action){
   const epoch=++resolveEpoch
   const btn=$('resolve')
@@ -103,12 +110,9 @@ function alertBox(text,label,action){
   $('banner').hidden=false
   btn.hidden=!label
   btn.textContent=label||''
-  btn.disabled=false
+  btn.ariaDisabled=null
   btn.onclick=action?guard(async()=>{
-    if(btn.disabled||aborted||epoch!==resolveEpoch)return
-    btn.disabled=true
-    try{await action()}
-    finally{if(!aborted&&epoch===resolveEpoch)btn.disabled=false}
+    if(epoch===resolveEpoch)await once(btn,action,()=>epoch===resolveEpoch)
   }):null
   $('hideError').hidden=!!pending||conflict
 }
@@ -149,8 +153,10 @@ function renderSpace(){
 }
 async function applySpace(next){
   if(!next||aborted)return
-  const epoch=++spaceEpoch
   const resumed=spacePaused()&&!next.paused
+  // Only pausing or resuming ends a save that is under way. A plain new reading must not.
+  if(spacePaused()!==!!next.paused)spaceEpoch++
+  const epoch=spaceEpoch
   if(space?.status!==next.status)spaceDismissed=null
   space=next
   renderSpace();actions()
@@ -319,7 +325,10 @@ function blank() {
 async function list() {
   const epoch=++listEpoch
   const {sessions,model}=await call('list',{})
-  if(epoch!==listEpoch||aborted)return directory
+  if(aborted)return directory
+  // The caller acts on the answer it asked for. The page only ever moves on to a newer one.
+  if(epoch<listShown)return sessions
+  listShown=epoch
   directory=sessions
   preferredModel=model||null
   if(!session&&state){state.naming=preferredModel;nameModel(state)}
@@ -527,7 +536,11 @@ async function send(){
     actions()
     if(!delegatedToModelPicker){
       if(dirty&&!pending&&!conflict&&!aborted)await flush()
-      if(!aborted)takeFocus()
+      if(queuedOpen&&!opening&&!starting&&!presenting&&!pending&&!conflict&&!dirty&&!aborted){
+        const replay=queuedOpen
+        queuedOpen=null
+        await workspaceAction(replay)
+      }else if(!aborted)takeFocus()
     }
   }
 }

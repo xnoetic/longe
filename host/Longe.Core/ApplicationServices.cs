@@ -274,11 +274,4 @@ public sealed partial class ApplicationCenter
         }
         finally { slot.Gate.Release(); }
     }
-
-    private static async ValueTask CloseServices(Slot slot)
-    {
-        if (slot.Runtime is not SlotRuntime.Mounted { Extensions: { } scope } mounted) return;
-        slot.Runtime = mounted with { Extensions = null };
-        await scope.DisposeAsync();
-    }
 }

@@ -287,7 +287,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                     first=PickSource(group,sources,last,bytes,effort,out commit,skipDisabled:false);
             }
             if (first==null) throw new DeskError("NO_SOURCE");
-            return new GroupTask(this,chosen.Group.ModelId,group,sources,first,effort,commit,allowDisabled:!chosen.ForNew);
+            return new GroupTask(this,chosen.Group.ModelId,group,sources,first,effort,commit);
         }
     }
 
@@ -298,11 +298,11 @@ internal sealed class ProviderHub : IAsyncDisposable
         return group.Hours.FirstOrDefault(h=>h.Covers(local)) is { } rule && settings.Group(rule.Group) is { } other ? other : group;
     }
 
-    internal RouteModel? Choose(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,string? effort=null,bool skipDisabled=true)
+    internal RouteModel? Choose(ModelGroup group,IReadOnlyList<RouteModel> sources,string? last,int bytes,string? effort=null)
     {
         lock (gate)
         {
-            var picked=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:skipDisabled);
+            var picked=PickSource(group,sources,last,bytes,effort,out var commit,skipDisabled:true);
             commit?.Invoke();
             return picked;
         }
@@ -582,10 +582,14 @@ internal sealed class ProviderHub : IAsyncDisposable
                 {
                     case "save":
                         if (route==null || request.Profile is not {ValueKind:JsonValueKind.Object} raw) throw new DeskError("BAD_INPUT");
+                    {
+                        var before=settings.Profiles.TryGetValue(route,out var old) ? old.Fingerprint : null;
                         Persist(settings.With(route,JsonNode.Parse(raw.GetRawText()) as JsonObject));
-                        discovered.Remove(route);
+                        // A rename keeps the model list, and one still loading. Another address or protocol does not.
+                        if (!settings.Profiles.TryGetValue(route,out var now) || now.Fingerprint!=before) discovered.Remove(route);
                         notify=true;
                         break;
+                    }
                     case "remove":
                         Known(route);
                         if (keys.Remove(route!))

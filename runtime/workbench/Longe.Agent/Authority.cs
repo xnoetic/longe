@@ -117,7 +117,8 @@ public sealed partial class AgentDesk
 
     private void Idle(Conversation s)
     {
-        if (s.Busy || IsSessionBusy(s.Id)) throw new DeskError("BUSY");
+        // An independent review or a host check reads the last turn. It never holds up the next one.
+        if (s.Busy || active.ContainsKey(s.Id)) throw new DeskError("BUSY");
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
     }
 

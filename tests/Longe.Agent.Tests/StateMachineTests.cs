@@ -112,18 +112,15 @@ public sealed class StateMachineTests : IDisposable
     }
 
     [Fact]
-    public async Task ChatCompletionsWire_RejectsPostFinishDeltasAndMergesIndexlessIdThenName()
+    public async Task ChatCompletionsWire_KeepsWhatFollowsFinishAndMergesIndexlessIdThenName()
     {
-        // Content delta after finish_reason is rejected as BAD_STREAM.
+        // Some compatible services repeat finish_reason on every chunk. The reply ends with the stream.
         var afterStop =
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n" +
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"late\"}}]}\n\n" +
             "data: [DONE]\n\n";
         await using (var body = new MemoryStream(Wire.Utf8.GetBytes(afterStop)))
-        {
-            var err = await Assert.ThrowsAsync<ModelError>(() => ChatCompletionsWire.ReadAsync(body, _ => { }, default));
-            Assert.Equal("BAD_STREAM", err.Code);
-        }
+        Assert.Equal("oklate", (await ChatCompletionsWire.ReadAsync(body, _ => { }, default)).Text);
 
         // Indexless tool_call header (id only), followed by name fragment, followed by arguments fragment -> 1 call.
         var indexless =
@@ -186,6 +183,12 @@ public sealed class StateMachineTests : IDisposable
         Assert.Throws<DeskError>(() => t.Call("credential", new { action = "check", session = t.Id, plan = "go", balanceOff = false }, true));
         var after = t.Call("connection", new { }, true);
         Assert.Equal("verified", after.GetProperty("status").GetString());
+        // The check itself is kept, not only its name: approving still works.
+        Assert.Equal("go", after.GetProperty("plan").GetString());
+        Assert.NotEqual(JsonValueKind.Null, after.GetProperty("windows").ValueKind);
+        t.Call("credential", new { action = "arm", session = t.Id, plan = "go", balanceOff = true, confirmed = true, cap = .5m,
+            model = GoClient.First, stage = "normal", rechecked = true }, true);
+        Assert.Equal(GoClient.First, t.Call("connection", new { }, true).GetProperty("armed").GetString());
     }
 
     [Fact]
@@ -209,7 +212,7 @@ public sealed class StateMachineTests : IDisposable
         c.Confirmed("e1", true);
         Assert.True(c.Version > v1);
 
-        // 2. Withdraw on a Refuted relation never turns it back into Hypothesis.
+        // 2. A changed file never turns a refuted relation back into a hypothesis.
         var c2 = new LiupeiCase { ProjectBound = true };
         c2.Record(probe);
         var staged = c2.Stage(new(

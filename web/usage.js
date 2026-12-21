@@ -212,6 +212,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
   let loadingFlight = null
   let refreshingAll = false
   const refreshing = new Set()
+  const refreshNext = new Set()
   const changing = new Set()
   let filterToggled = null // null = auto (open when >= 5 accounts); boolean when user explicitly toggles
   let searchText = ''
@@ -1471,7 +1472,12 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
   }
 
   async function doRefresh(id) {
-    if (isClosed() || refreshingAll || (id && refreshing.has(id))) return
+    if (isClosed() || (id && refreshing.has(id))) return
+    if (refreshingAll) {
+      // An account saved while all are being read still needs its own reading with the new credential.
+      if (id) refreshNext.add(id)
+      return
+    }
     const reqEpoch = ++snapshotEpoch
     const attempt = () => snapshot?.accounts?.find(a => a.account.id === id)
     const before = attempt()?.lastAttemptAt
@@ -1510,6 +1516,11 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
       if (id) refreshing.delete(id)
       else refreshingAll = false
       if (!isClosed()) renderAll(true)
+      if (!id) {
+        const next = [...refreshNext]
+        refreshNext.clear()
+        for (const one of next) doRefresh(one)
+      }
     }
   }
 
@@ -1728,6 +1739,12 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
           return
         }
 
+        // Before the secrets are read and wiped: nothing typed may be lost to another change still running.
+        if (isEdit && changing.has(existing.id)) {
+          setErr('这个账号的上一项更改还没完成，请稍后再保存。')
+          return
+        }
+
         const sameProviderEdit = isEdit && existing.provider === def.id
         let credentials
         if (!isLinked) {
@@ -1763,13 +1780,18 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
           ? { operation: 'save', id: existing.id, expectedRevision: revision, account }
           : { operation: 'save', account }
 
-        if (isEdit && changing.has(existing.id)) return
         if (isEdit) changing.add(existing.id)
         saving = true
         saveBtn.disabled = true
         saveBtn.textContent = '保存中…'
         try {
-          const saved = await call(payload)
+          let saved
+          try {
+            saved = await call(payload)
+          } finally {
+            // Released before the state is drawn again, or the card would keep a disabled menu.
+            if (isEdit) changing.delete(existing.id)
+          }
           closeSheet(true)
           await loadState()
           if (!isClosed() && saved?.id && saved.enabled && (!isEdit || !sameProviderEdit || (credentials && Object.keys(credentials).length > 0))) {
@@ -1783,7 +1805,6 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
             revision = snapshot?.accounts?.find(a => a.account.id === existing.id)?.account.revision ?? revision
           }
         } finally {
-          if (isEdit) changing.delete(existing.id)
           saving = false
           saveBtn.disabled = false
           saveBtn.textContent = isEdit ? '保存更改' : '保存账号'

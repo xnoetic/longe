@@ -635,6 +635,7 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
             rows.push(docs)
           }
           body.replaceChildren(...rows)
+          let added=null
           const commit=async()=>{
             const address=url.value.trim(),label=name.value.trim(),profile={}
             if(address)profile.baseURL=address
@@ -644,14 +645,16 @@ function buildCentre({call,explain,register,focus=null,container=null,onChanged=
               if(label)profile.displayName=label
               route=label.toLocaleLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^[^a-z]+|-+$/g,'').slice(0,40)||'custom'
               const base=route
-              for(let i=2;data.providers.some(p=>p.route===route)||data.templates.some(x=>x.id===route)||data.kinds.some(k=>k.id===route);i++)
+              // Trying again after only the key failed changes the provider just added, not a second one.
+              if(added)route=added
+              else for(let i=2;data.providers.some(p=>p.route===route)||data.templates.some(x=>x.id===route)||data.kinds.some(k=>k.id===route);i++)
                 route=base+'-'+i
             }
             const key=secret.value
             save.disabled=true
             try{
               if(!await update({action:'save',route,profile})){wrong.textContent=lastError||'未能保存提供方。';wrong.hidden=false;fail('');return}
-              selected=route
+              selected=added=route
               if(key&&!await update({action:'key',route,secret:key})){wrong.textContent=lastError||'提供方已添加，但密钥未保存，请核对后重试。';wrong.hidden=false;fail('');return}
               secret.value=''
               end()

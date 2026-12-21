@@ -165,6 +165,12 @@ function clearBurstEffects(){
   activeBurstTimers.clear()
   for(const iv of activeBurstIntervals)clearInterval(iv)
   activeBurstIntervals.clear()
+  // Stopped halfway, a word would keep the random characters it was showing.
+  for(const c of document.querySelectorAll('.w i[data-c][style]')){
+    c.textContent=c.dataset.c
+    c.classList.remove('scramble')
+    c.style.color=c.style.width=c.style.textAlign=''
+  }
   if(sparkBox?.isConnected)sparkBox.replaceChildren()
 }
 function burstTerm(el,delay){
@@ -440,9 +446,11 @@ function renderAgent(){
   b.title='切换执行者（当前：'+current.label+'）'
   renderLiupeiBar()
 }
-let selectingAgent=false
+let selectingAgent=false,nextAgent=null
 async function selectAgent(nextId){
-  if(selectingAgent||aborted||sending||opening||starting||!!presenting||pending||state?.readOnly||state?.busy)return
+  if(aborted||sending||opening||starting||!!presenting||pending||state?.readOnly||state?.busy)return
+  // The last choice counts, also one made while the previous one is still being saved.
+  if(selectingAgent){nextAgent=nextId;return}
   if(session&&spacePaused())throw Error('STORAGE_PAUSED')
   const prevId=activeAgentId()
   if(nextId===prevId)return
@@ -456,7 +464,7 @@ async function selectAgent(nextId){
   actions()
   try{
     if(targetSession)await editSession('agent',{text:nextId})
-    if(!aborted)input.focus({preventScroll:true})
+    if(!aborted)takeFocus()
   }catch(e){
     if(session===targetSession){
       preferredAgent=prevId
@@ -469,6 +477,9 @@ async function selectAgent(nextId){
     throw e
   }finally{
     selectingAgent=false
+    const wanted=nextAgent
+    nextAgent=null
+    if(wanted&&session===targetSession)guard(selectAgent)(wanted)
   }
 }
 function agentMenu(){

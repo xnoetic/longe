@@ -245,13 +245,12 @@ internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<
 /// </summary>
 internal sealed class GroupTask : IModel
 {
-    private enum GroupTaskPhase { Uncommitted, Committed, Exhausted }
+    private enum GroupTaskPhase { Uncommitted, Committed }
 
     private readonly ProviderHub hub;
     private readonly ModelGroup group;
     private readonly string selection;
     private readonly string? effort;
-    private readonly bool allowDisabled;
     private readonly IReadOnlyList<RouteModel> sources;
     private readonly object gate=new();
     private readonly HashSet<string> tried=new(StringComparer.Ordinal);
@@ -263,10 +262,10 @@ internal sealed class GroupTask : IModel
     private static readonly string[] RefusalMovable=["AUTH","FORBIDDEN","MODEL"];
 
     internal GroupTask(ProviderHub hub,string selection,ModelGroup group,IReadOnlyList<RouteModel> sources,
-        RouteModel first,string? effort=null,Action? onCommit=null,bool allowDisabled=false)
+        RouteModel first,string? effort=null,Action? onCommit=null)
     {
-        (this.hub,this.selection,this.group,this.sources,current,this.effort,this.onCommit,this.allowDisabled)=
-            (hub,selection,group,sources,first,effort,onCommit,allowDisabled);
+        (this.hub,this.selection,this.group,this.sources,current,this.effort,this.onCommit)=
+            (hub,selection,group,sources,first,effort,onCommit);
         tried.Add(first.Id);
     }
 
@@ -309,13 +308,10 @@ internal sealed class GroupTask : IModel
         if (!group.AutoSwitch) return false;
         lock (gate)
         {
-            if (phase==GroupTaskPhase.Exhausted) return false;
             var left=sources.Where(s=>!tried.Contains(s.Id) && hub.BlockOf(s)==null && (turn==null || Fits(s,turn))).ToArray();
-            if (hub.Choose(group,left,null,0,effort,skipDisabled:!allowDisabled) is not { } next)
-            {
-                phase=GroupTaskPhase.Exhausted;
-                return false;
-            }
+            // D-66: a disabled source gets no new routing, not even as a fallback. Finding none is not final:
+            // a source may only be resting, or too small for this one request, and `tried` already ends the loop.
+            if (hub.Choose(group,left,null,0,effort) is not { } next) return false;
             var before=current;
             tried.Add(next.Id);
             current=next;

@@ -61,6 +61,7 @@ internal sealed class UsageService : IAsyncDisposable
     private sealed record FetchSubject(
         UsageAccount Account,
         Func<bool> IsCurrent,
+        Func<bool> SameCredential,
         Func<CancellationToken, ValueTask<IReadOnlyDictionary<string, string>>> CredentialsAsync);
 
     private readonly string _folder;
@@ -547,6 +548,8 @@ internal sealed class UsageService : IAsyncDisposable
                 var live = LoadAccounts().FirstOrDefault(x => x.Account.Id == account.Id)?.Account;
                 return live is not null && live.Revision == account.Revision && live.Enabled;
             },
+            // SaveAsync drops the flight itself when the credentials or the endpoint change.
+            () => false,
             _ => ValueTask.FromResult(ReadVaultSecrets(account.Id)));
     }
 
@@ -555,6 +558,7 @@ internal sealed class UsageService : IAsyncDisposable
         return new(
             derived.Account,
             () => IsDerivedCurrent(derived),
+            () => _linkedIdentities.TryGetValue(derived.Account.Id, out var live) && SameSource(live.Query, derived.Identity.Query),
             _ =>
             {
                 if (_routes is null) throw new DeskError("REVOKED");
@@ -612,7 +616,7 @@ internal sealed class UsageService : IAsyncDisposable
             catch (Exception) { failure = Failure("protocol"); }
 
             lifetime.Token.ThrowIfCancellationRequested();
-            await PublishAsync(subject, reading, failure, attempt, lifetime.Token).ConfigureAwait(false);
+            await PublishAsync(subject, flightToken, reading, failure, attempt, lifetime.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -620,9 +624,9 @@ internal sealed class UsageService : IAsyncDisposable
             await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
-                if (_inflight.TryGetValue(account.Id, out var live) && live.Token == flightToken)
-                    _inflight.Remove(account.Id);
-                if (_states.TryGetValue(account.Id, out var current)
+                var replaced = _inflight.TryGetValue(account.Id, out var live) && live.Token != flightToken;
+                if (!replaced) _inflight.Remove(account.Id);
+                if (!replaced && _states.TryGetValue(account.Id, out var current)
                     && current.Account.Revision == account.Revision && current.Status == "refreshing")
                     _states[account.Id] = current with { Status = ResolveIdleStatus(current) };
             }
@@ -630,17 +634,21 @@ internal sealed class UsageService : IAsyncDisposable
         }
     }
 
-    private async Task PublishAsync(FetchSubject subject, UsageReading? reading, UsageException? failure,
+    private async Task PublishAsync(FetchSubject subject, long flightToken, UsageReading? reading, UsageException? failure,
         DateTimeOffset attempt, CancellationToken cancellation)
     {
         var account = subject.Account;
         await _gate.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
-            if (IsDisposingOrDisposed || !subject.IsCurrent()) return;
+            if (IsDisposingOrDisposed) return;
             var now = _time.GetUtcNow();
-            if (failure?.Code == "rate-limited" && _nextAttempts.ContainsKey(account.Id))
+            // R-33. The provider limits the key, not the name on the card: an edit that kept the credentials still
+            // waits. An answer for credentials that were replaced says nothing about the new ones.
+            var ours = _inflight.TryGetValue(account.Id, out var live) && live.Token == flightToken || subject.SameCredential();
+            if (failure?.Code == "rate-limited" && ours && _nextAttempts.ContainsKey(account.Id))
                 _nextAttempts[account.Id] = now + TimeSpan.FromSeconds(Math.Clamp(failure.RetryAfter?.TotalSeconds ?? 300, 15, 900));
+            if (!subject.IsCurrent()) return;
             var state = StateFor(account, now);
             state = failure is null
                 ? new(account, reading, "ok", now, attempt, null, null)
@@ -704,8 +712,8 @@ internal sealed class UsageService : IAsyncDisposable
                 var query = new QueryIdentity(definition.Id, route.Kind, route.BaseUrl, route.Fingerprint, route.KeyRevision, routeVersion);
                 if (!_linkedIdentities.TryGetValue(id, out var identity) || identity.Query != query)
                 {
+                    if (identity is null || !SameSource(identity.Query, query)) _nextAttempts.Remove(id);
                     _linkedIdentities[id] = identity = new(query);
-                    _nextAttempts.Remove(id);
                     _inflight.Remove(id);
                     if (_states.TryGetValue(id, out var previous))
                         _states[id] = new(account, null, account.Enabled ? "never" : "paused", null, previous.LastAttemptAt, null, null);
@@ -724,6 +732,10 @@ internal sealed class UsageService : IAsyncDisposable
         }
         return (derived, unlinked);
     }
+
+    // Saving a provider always bumps its version, even for a new name. The key and address decide the rate limit.
+    private static bool SameSource(QueryIdentity a, QueryIdentity b) =>
+        a.Provider == b.Provider && a.BaseUrl == b.BaseUrl && a.KeyRevision == b.KeyRevision;
 
     private bool IsDerivedCurrent(DerivedAccount derived)
     {

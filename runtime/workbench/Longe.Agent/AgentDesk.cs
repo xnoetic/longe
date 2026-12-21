@@ -598,7 +598,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             executorOk && optionsOk && (input.Skill==null)==(skill==null) && methodOk && carryPlanOk &&
             // R-35 §4 (D-46). 六辔 Agent may take one of the semantic skills; the per-request kernel still may not.
             (executor=="liupei" || method==null || skill==null);
-        var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || IsSessionBusy(s.Id),retire);
+        var result=Decisions.Request(state,prior?.Fingerprint==fingerprint,valid,s.Busy || active.ContainsKey(s.Id),retire);
         switch (result)
         {
             case Admission.Replay: case Admission.Retired: return Lookup(new(s.Id,input.Request));
@@ -712,7 +712,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     {
         var s=log.Read(request.Session);
         Fresh(s,request.Expected);
-        if (IsSessionBusy(s.Id)) throw new DeskError("BUSY");
+        if (active.ContainsKey(s.Id)) throw new DeskError("BUSY");
         log.Recover(s);
         documents.Reconcile(log,s);
         return new {s.Seq};

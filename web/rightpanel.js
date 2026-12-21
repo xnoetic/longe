@@ -553,9 +553,11 @@ export function createRightPanel({
   }
   async function toggleFolder(row, open = !tree.open.has(row.id)) {
     const target = tree
-    if (!target || togglingFolders.has(row.id)) return
+    if (!target) return
     const epoch = treeEpoch
+    // A folder still loading can be closed and opened again. Its one read goes on.
     if (!open) target.open.delete(row.id)
+    else if (togglingFolders.has(row.id)) target.open.set(row.id, row.path)
     else {
       togglingFolders.add(row.id)
       target.open.set(row.id, row.path)

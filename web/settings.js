@@ -224,7 +224,8 @@ export function createSettingsPage(ctx) {
   let usageLeaseKey = ''
   let terminalConfig = null
   let terminalLoading = false
-  let terminalBusy = false
+  let terminalPending = 0
+  let terminalQueue = Promise.resolve()
   let terminalEpoch = 0
   let terminalError = ''
   // Explicit /health/ready fetch phase ('idle' | 'loading' | 'loaded' | 'failed') prevents infinite retries.
@@ -552,6 +553,7 @@ export function createSettingsPage(ctx) {
     const changed = activeTab !== next
     if (changed) cancelPendingHighlight()
     activeTab = next
+    if (healthPhase === 'failed') healthPhase = 'idle'
     for (const [id, btn] of navButtons) {
       btn.setAttribute('aria-selected', String(id === activeTab))
     }
@@ -973,6 +975,31 @@ export function createSettingsPage(ctx) {
     })
   }
 
+  // Terminal settings are written one after another. A second change waits for its turn instead of being
+  // dropped, and the page is drawn again once the last one has settled.
+  function changeTerminal(job, problem) {
+    terminalPending++
+    terminalQueue = terminalQueue.then(async () => {
+      const epoch = ++terminalEpoch
+      try {
+        const next = await job()
+        if (epoch === terminalEpoch && terminalConfig) {
+          terminalConfig = { ...terminalConfig, ...next }
+          terminalError = ''
+        }
+      } catch {
+        if (problem && epoch === terminalEpoch) terminalError = problem
+      } finally {
+        if (--terminalPending === 0 && isOpen && activeTab === 'terminal') {
+          const from = document.activeElement?.closest('[data-setting-id]')?.dataset.settingId
+          renderTerminal()
+          if (from && document.activeElement === document.body)
+            contentEl.querySelector(`[data-setting-id="${from}"] :is(button,input,select)`)?.focus({ preventScroll: true })
+        }
+      }
+    })
+  }
+
   function renderTerminal() {
     const prefs = ctx.getPreferences()
     const termApi = ctx.getTerminalBridge()
@@ -1005,26 +1032,12 @@ export function createSettingsPage(ctx) {
         value: terminalConfig.shell || '',
         width: '210px',
         align: 'end',
-        onchange: async next => {
-          if (terminalBusy) return
-          terminalBusy = true
-          const epoch = ++terminalEpoch
-          try {
-            const res = await termApi.setShell(next || null)
-            if (epoch === terminalEpoch) {
-              terminalConfig = { ...terminalConfig, shell: res.shell, shells: res.shells }
-              terminalError = ''
-            }
-          } catch {
-            if (epoch === terminalEpoch) terminalError = '未能保存默认 Shell，请重试。'
-          } finally {
-            terminalBusy = false
-          }
-          if (isOpen && activeTab === 'terminal') renderTerminal()
-        }
+        onchange: next => changeTerminal(async () => {
+          const res = await termApi.setShell(next || null)
+          return { shell: res.shell, shells: res.shells }
+        }, '未能保存默认 Shell，请重试。')
       })
       shellControl.id = 'terminalDefaultShell'
-      shellControl.disabled = terminalBusy
     } else {
       shellControl = node('span', '未检测到可用 Shell', 'spInfoValue muted')
     }
@@ -1068,76 +1081,26 @@ export function createSettingsPage(ctx) {
 
     // 2. Inline Autocomplete (synced live with Host /api/terminal/sources & /api/terminal/model)
     const assist = terminalConfig?.assist
-    const histSwitch = switcher('历史命令补全', assist ? !!assist.history : true, async next => {
-      if (terminalBusy) return
-      terminalBusy = true
-      const epoch = ++terminalEpoch
-      try {
-        const updated = await termApi.setSources({ history: next })
-        if (epoch === terminalEpoch && terminalConfig) {
-          terminalConfig = { ...terminalConfig, assist: updated }
-          terminalError = ''
-        }
-      } catch {
-        if (epoch === terminalEpoch) terminalError = '未能更新自动补全设置。'
-      } finally {
-        terminalBusy = false
-      }
-      if (isOpen && activeTab === 'terminal') renderTerminal()
-    })
-    histSwitch.disabled = !assist || terminalBusy
+    const histSwitch = switcher('历史命令补全', assist ? !!assist.history : true, next => changeTerminal(
+      async () => ({ assist: await termApi.setSources({ history: next }) }), '未能更新自动补全设置。'))
+    histSwitch.disabled = !assist
 
-    const compSwitch = switcher('命令与路径补全', assist ? !!assist.completion : true, async next => {
-      if (terminalBusy) return
-      terminalBusy = true
-      const epoch = ++terminalEpoch
-      try {
-        const updated = await termApi.setSources({ completion: next })
-        if (epoch === terminalEpoch && terminalConfig) {
-          terminalConfig = { ...terminalConfig, assist: updated }
-          terminalError = ''
-        }
-      } catch {
-        if (epoch === terminalEpoch) terminalError = '未能更新自动补全设置。'
-      } finally {
-        terminalBusy = false
-      }
-      if (isOpen && activeTab === 'terminal') renderTerminal()
-    })
-    compSwitch.disabled = !assist || terminalBusy
+    const compSwitch = switcher('命令与路径补全', assist ? !!assist.completion : true, next => changeTerminal(
+      async () => ({ assist: await termApi.setSources({ completion: next }) }), '未能更新自动补全设置。'))
+    compSwitch.disabled = !assist
 
     const modelOn = !!assist?.label
     const modelBtn = modelOn
-      ? actionBtn('关闭模型补全', async () => {
-        if (terminalBusy) return
-        terminalBusy = true
-        const epoch = ++terminalEpoch
-        try {
-          const updated = await termApi.disableModel()
-          if (epoch === terminalEpoch && terminalConfig) {
-            terminalConfig = { ...terminalConfig, assist: updated }
-            terminalError = ''
-          }
-        } catch {
-          if (epoch === terminalEpoch) terminalError = '未能关闭模型补全。'
-        } finally {
-          terminalBusy = false
-        }
-        if (isOpen && activeTab === 'terminal') renderTerminal()
+      ? actionBtn('关闭模型补全', () => changeTerminal(
+        async () => ({ assist: await termApi.disableModel() }), '未能关闭模型补全。'), 'secondary')
+      : actionBtn('开启…', e => {
+        const from = e.currentTarget
+        changeTerminal(async () => {
+          await termApi.configureModel(from)
+          return termApi.readConfig()
+        })
       }, 'secondary')
-      : actionBtn('开启…', async e => {
-        if (terminalBusy) return
-        terminalBusy = true
-        const epoch = ++terminalEpoch
-        try {
-          await termApi.configureModel(e.currentTarget)
-          const latest = await termApi.readConfig()
-          if (epoch === terminalEpoch) { terminalConfig = latest; terminalError = '' }
-        } catch {}
-        finally { terminalBusy = false }
-        if (isOpen && activeTab === 'terminal') renderTerminal()
-      }, 'secondary')
-    modelBtn.disabled = !assist || terminalBusy || (!modelOn && !ctx.homePage())
+    modelBtn.disabled = !assist || (!modelOn && !ctx.homePage())
 
     const modelHint = modelOn
       ? `已开启（${assist.label}）· 发往 ${assist.destination}`
@@ -1150,14 +1113,12 @@ export function createSettingsPage(ctx) {
     ), { desc: '自动补全设置对所有项目终端标签生效，改动从下一个提示符起生效。' })
 
     const refreshBtn = actionBtn('重新检测 Shell', () => {
-      if (terminalBusy) return
-      terminalEpoch++
-      terminalLoading = false
-      terminalConfig = null
-      terminalError = ''
-      renderTerminal()
+      changeTerminal(() => {
+        terminalConfig = null
+        terminalLoading = false
+        terminalError = ''
+      })
     }, 'secondary', 'refresh')
-    refreshBtn.disabled = terminalBusy
 
     contentEl.replaceChildren(
       pageHeader('终端', '配置项目右侧栏终端的默认 Shell、显示字号与行内自动补全。', [refreshBtn]),
@@ -1517,9 +1478,11 @@ export function createSettingsPage(ctx) {
     )
   }
 
+  let scanningScope = ''
   function runStorageScan(scope = storageScope) {
-    if (storageScanning || storageConfirming || storageCleaning || !ctx.scanStorage) return
-    storageScope = scope
+    // Another scope chosen during a scan starts over with it. The older answer is dropped by its epoch.
+    if ((storageScanning && scope === scanningScope) || storageConfirming || storageCleaning || !ctx.scanStorage) return
+    storageScope = scanningScope = scope
     storageScanning = true
     storageCleanError = false
     const epoch = ++storageScanEpoch
@@ -1608,6 +1571,12 @@ export function createSettingsPage(ctx) {
     })
   }
 
+  // The button that was pressed is drawn anew, so keyboard focus would fall back to the page.
+  function focusCleanup(id) {
+    if (isOpen && activeTab === 'about' && document.activeElement === document.body)
+      contentEl.querySelector('#' + id)?.focus({ preventScroll: true })
+  }
+
   async function executeStorageClean() {
     if (storageCleaning || storageConfirming || !storageScan || !ctx.cleanStorage) return
     const scanSnapshot = storageScan
@@ -1632,6 +1601,7 @@ export function createSettingsPage(ctx) {
       }
       if (!confirmDestructive || !isOpen) {
         paintStorageCleanup()
+        focusCleanup('settingsStorageClean')
         return
       }
     }
@@ -1664,6 +1634,7 @@ export function createSettingsPage(ctx) {
     } finally {
       storageCleaning = false
       paintStorageCleanup()
+      focusCleanup('settingsStorageScan')
     }
   }
 
@@ -1758,7 +1729,7 @@ export function createSettingsPage(ctx) {
     ], storageScope, next => {
       if (scanLocked) return
       storageScope = next
-      if (storageScan) runStorageScan(next)
+      if (storageScan || storageScanning) runStorageScan(next)
       else paintStorageCleanup()
     }, 'settingsStorageScope')
     scopeRow.append(node('span', '产物筛选范围', 'spCleanupLabel'), scopeSeg)

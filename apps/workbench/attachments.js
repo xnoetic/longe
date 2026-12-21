@@ -150,7 +150,7 @@ async function attachFiles(files,folders=new Set()){
   }
   if(conflict){adding=adding.filter(a=>!accepted.includes(a));actions();return}
   if(failed.length)alertBox(failed.join('\n'))
-  input.focus({preventScroll:true})
+  takeFocus()
 }
 // Runs in the same slot as autosave: leaving, sending and switching already wait for that slot.
 async function storeFile(row){
@@ -198,7 +198,7 @@ async function removeFile(file){
     }).finally(()=>{saving=null})
   await saving
   actions()
-  input.focus({preventScroll:true})
+  takeFocus()
   if(error)throw error
 }
 // The draft moves to another project. The content is stored there before it is removed here.

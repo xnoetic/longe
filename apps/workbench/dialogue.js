@@ -215,9 +215,10 @@ function renderCompareAsk(ask,box){
     const busy=interviewPhase!=='idle'
     const hasChoice=picked>=0
     const hasText=!!other.value.trim()
-    sendBtn.disabled=busy||(!hasChoice&&!hasText)
-    rejectBtn.disabled=busy||!hasText
-    skipBtn.disabled=busy
+    // While an answer is on its way submit() refuses a second one. Disabling would drop the focus.
+    for(const b of [sendBtn,rejectBtn,skipBtn])b.ariaDisabled=busy?'true':null
+    sendBtn.disabled=!hasChoice&&!hasText
+    rejectBtn.disabled=!hasText
     other.readOnly=busy
     rejectBtn.title=hasText?'按淘汰理由重新给出候选方案':'请先写明淘汰理由或新要求'
   }
@@ -231,7 +232,7 @@ function renderCompareAsk(ask,box){
     try{
       await call('answer',{session,task:state.task,decision:ask.decision,answers})
       await fresh()
-      if(!aborted)input.focus({preventScroll:true})
+      if(!aborted)takeFocus()
     }catch(e){
       if(asked===ask.decision){interviewPhase='idle';syncControls()}
       throw e
@@ -315,7 +316,7 @@ function renderAsk(){
     try{
       await call('answer',{session,task:state.task,decision:ask.decision,answers})
       await fresh()
-      if(!aborted)input.focus({preventScroll:true})
+      if(!aborted)takeFocus()
     }catch(e){
       if(asked===ask.decision){interviewPhase='idle';syncState()}
       throw e
@@ -485,11 +486,10 @@ function renderAsk(){
       ?(viewAll?'已答 '+doneCount+' / '+questions.length:(activeIdx+1)+' / '+questions.length)
       :!questions[0]?.options?.length?'':questions[0].multiple?'可多选':'单选'
     const busy=interviewPhase!=='idle'
-    if(prevBtn){prevBtn.hidden=viewAll;prevBtn.disabled=busy||activeIdx===0}
-    if(nextBtn){nextBtn.hidden=viewAll||activeIdx>=questions.length-1;nextBtn.disabled=busy}
-    if(recBtn)recBtn.disabled=busy
-    skipBtn.disabled=busy
-    sendBtn.disabled=busy||!allAnswered()
+    if(prevBtn){prevBtn.hidden=viewAll;prevBtn.disabled=activeIdx===0}
+    if(nextBtn){nextBtn.hidden=viewAll||activeIdx>=questions.length-1}
+    for(const b of [recBtn,skipBtn,sendBtn])if(b)b.ariaDisabled=busy?'true':null
+    sendBtn.disabled=!allAnswered()
     for(const ref of customRefs)if(ref?.ta)ref.ta.readOnly=busy
   }
 

@@ -168,7 +168,6 @@ internal static class GoStream
             var data=line[5..].TrimStart();
             if (data=="[DONE]")
             {
-                if (sequence!=null) throw new ModelError("BAD_STREAM");
                 completed=parser.Complete();
                 return true;
             }
@@ -187,7 +186,10 @@ internal static class GoStream
                     {
                         var tail=Wire.Utf8.GetString(buffer.GetBuffer(),0,(int)buffer.Length).TrimEnd('\r');
                         buffer.SetLength(0);
-                        if (HandleLine(tail,out var done)) return done!;
+                        // Only a complete last line counts. Half a line means the connection was cut.
+                        try { if (HandleLine(tail,out var done)) return done!; }
+                        catch (ModelError e) when (e.Code=="BAD_STREAM") { }
+                        catch (Exception e) when (BadPayload(e)) { }
                     }
                     throw new ModelError("TRUNCATED");
                 }

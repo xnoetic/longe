@@ -170,6 +170,8 @@ internal static class ChatCompletionsWire
         }
     }
 
+    // Some compatible services repeat finish_reason on every chunk or send fragments after it, so only the end
+    // of the stream closes a reply.
     private enum StreamPhase { Streaming, Finished, Done }
 
     private static int FinishSeverity(string reason)=>reason switch
@@ -215,7 +217,6 @@ internal static class ChatCompletionsWire
                             if (delta.TryGetProperty("content",out var content) && content.ValueKind==JsonValueKind.String)
                             {
                                 var chunk=content.GetString()!;
-                                if (phase==StreamPhase.Finished && chunk.Length>0) throw new ModelError("BAD_STREAM");
                                 if (text.Length+chunk.Length>128*1024) throw new ModelError("LIMIT");
                                 text.Append(chunk);
                                 if (chunk.Length>0) { generated?.Invoke();display(chunk); }
@@ -224,7 +225,6 @@ internal static class ChatCompletionsWire
                                 if (delta.TryGetProperty(name,out var thinking) && thinking.ValueKind==JsonValueKind.String &&
                                     thinking.GetString() is {Length:>0} chunk)
                                 {
-                                    if (phase==StreamPhase.Finished) throw new ModelError("BAD_STREAM");
                                     generated?.Invoke();
                                     reasoning.Append(chunk);
                                     break;
@@ -232,14 +232,12 @@ internal static class ChatCompletionsWire
                             if (delta.TryGetProperty("refusal",out var refusal) && refusal.ValueKind==JsonValueKind.String &&
                                 refusal.GetString()!.Length>0)
                             {
-                                if (phase==StreamPhase.Finished) throw new ModelError("BAD_STREAM");
                                 refused=true;
                             }
                             if (delta.TryGetProperty("tool_calls",out var fragments) && fragments.ValueKind==JsonValueKind.Array)
                             {
                                 foreach (var fragment in fragments.EnumerateArray())
                                 {
-                                    if (phase==StreamPhase.Finished) throw new ModelError("BAD_STREAM");
                                     generated?.Invoke();
                                     int at;
                                     if (fragment.TryGetProperty("index",out var i) && i.ValueKind==JsonValueKind.Number)
