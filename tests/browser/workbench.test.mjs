@@ -2933,7 +2933,8 @@ test('D-45 / permission can be changed anytime during active tasks and takes eff
   await desk.locator('#stop').waitFor({state:'visible'})
   await desk.locator('#permissions:enabled').waitFor()
   assert.equal(await desk.locator('#stop').isVisible(),true)
-  assert.equal(model.waiting(),1)
+  // The task is accepted first. Its request reaches the model a moment later.
+  await expectSoon(()=>model.waiting()===1)
   await desk.locator('#permissions').click()
   await access(page).locator('.apNote').filter({hasText:'切换后立即生效，后续操作按新权限执行。'}).waitFor()
   await access(page).locator('.apRow[data-mode=acceptEdits]').click()
