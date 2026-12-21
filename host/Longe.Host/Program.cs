@@ -16,7 +16,7 @@ try
     await using var runtime = new HostRuntime();
     await runtime.StartAsync();
     var settings=new ShellSettings(home);
-    var services = new BuiltinServices(home,health,() => settings.Read().UserInstructionsDir);
+    var services = BuiltinServices.ForProduction(home,health,() => settings.Read().UserInstructionsDir);
     await using var center = new ApplicationCenter(home,runtime,services,health);
     await center.StartAsync();
     await using var cleaner=new StorageCleaner(home,health,settings,

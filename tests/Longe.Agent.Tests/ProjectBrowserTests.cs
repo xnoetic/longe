@@ -337,7 +337,7 @@ public sealed class ProjectBrowserTests
 
         p.Desk.Call("revoke",new {session=p.Id},true);
         Assert.Equal("closed",Reason());
-        p.Choose(p.Root);
+        // D-87. Explicit revocation persists across restart.
         await p.Desk.Restart();
         Assert.Equal("closed",Reason());
         var seq=p.Seq;
@@ -346,6 +346,9 @@ public sealed class ProjectBrowserTests
         p.Choose(p.Root);
         Assert.Equal(["docs"],Names(p.Files()));
         Assert.Equal(seq,p.Seq);
+        // D-87. Once chosen again, the folder binding persists across restarts without re-prompting.
+        await p.Desk.Restart();
+        Assert.Equal(["docs"],Names(p.Files()));
 
         p.Desk.Call("organize",new {session=p.Id,expected=seq,action="archive"});
         Assert.Equal("readOnly",Reason());

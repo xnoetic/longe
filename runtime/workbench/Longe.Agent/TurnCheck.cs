@@ -3,14 +3,96 @@ using System.Text.RegularExpressions;
 
 namespace Longe.Agent;
 
-// T-94..T-97, #151. Deterministic runtime-only turn check summary projected strictly from the
-// authoritative conversation journal. Never reads assistant answer prose, never grants permissions,
-// and never runs for LiuPei sessions or pure-chat turns without project tool calls.
-internal sealed record TurnCheckFile(string Path,bool Created,int Added,int Removed,long Seq,string LastCall,bool OutOfPlan=false);
-internal sealed record TurnCheckCommand(string Command,int? ExitCode,bool TimedOut,bool Interrupted,bool Failed,
-    string Duration,bool AfterLastWrite,long Seq,string StepKey);
+// T-94..T-98, D-89 (#151, #175, #177, #178, #180).
+// Pure decision core mirrored 1-to-1 by formal/Formal/TurnCheck.lean (182 exhaustive vectors).
+internal enum ShellWrapKind { Clean, OrElse, Semicolon, UnguardedPipe, Background, NarrowedArgs }
+internal enum TurnCheckTone { Danger, Warning, Neutral, None }
+internal enum TurnCheckKind
+{
+    OutOfScopeHit,
+    PostWriteFailed,
+    CommandFailed,
+    UnverifiedAfterWrite,
+    PlanVerifyMissing,
+    PostWriteZero,
+    CommandZero,
+    ReadOnly
+}
+
+internal static class TurnCheckDecisions
+{
+    internal static bool IsCleanShell(ShellWrapKind wrap)=>wrap==ShellWrapKind.Clean;
+
+    internal static bool VerifySatisfied(bool hasWrites,bool afterLastWrite,bool exitZero,ShellWrapKind wrap)=>
+        exitZero && IsCleanShell(wrap) && (!hasWrites || afterLastWrite);
+
+    internal static (TurnCheckKind Kind,TurnCheckTone Tone) Classify(
+        bool hasWrites,bool outOfScopeHit,bool postWriteFailed,bool hasPostWriteCmd,
+        bool missingPlanVerify,bool anyCmdFailed,bool hasAnyCmd)
+    {
+        if (outOfScopeHit) return (TurnCheckKind.OutOfScopeHit,TurnCheckTone.Danger);
+        if (hasWrites && postWriteFailed) return (TurnCheckKind.PostWriteFailed,TurnCheckTone.Danger);
+        if (!hasWrites && anyCmdFailed) return (TurnCheckKind.CommandFailed,TurnCheckTone.Danger);
+        if (hasWrites && !hasPostWriteCmd) return (TurnCheckKind.UnverifiedAfterWrite,TurnCheckTone.Warning);
+        if (missingPlanVerify) return (TurnCheckKind.PlanVerifyMissing,TurnCheckTone.Warning);
+        if (hasWrites && hasPostWriteCmd) return (TurnCheckKind.PostWriteZero,TurnCheckTone.Neutral);
+        if (!hasWrites && hasAnyCmd) return (TurnCheckKind.CommandZero,TurnCheckTone.Neutral);
+        return (TurnCheckKind.ReadOnly,TurnCheckTone.None);
+    }
+}
+
+internal sealed record TurnCheckFile(
+    string Path,
+    bool Created,
+    int Added,
+    int Removed,
+    long Seq,
+    string LastCall,
+    bool OutOfPlan=false,
+    bool OutOfScopeHit=false,
+    bool Unregistered=false,
+    bool OutsideProject=false,
+    string? Attribution=null,
+    string? AttributionNote=null);
+
+internal sealed record TurnCheckCommand(
+    string Command,
+    int? ExitCode,
+    bool TimedOut,
+    bool Interrupted,
+    bool Failed,
+    string Duration,
+    bool AfterLastWrite,
+    long Seq,
+    string StepKey,
+    bool HostVerified=false);
+
+internal sealed record TurnCheckVariantCommand(string Planned,string Executed,string Reason);
+
+internal sealed record TurnCheckCriterion(
+    string Text,
+    string Mode,
+    string? VerifyCommand,
+    string EvidenceKind,
+    string EvidenceLabel);
+
 internal sealed record TurnCheckFailure(long Seq,string StepKey,string Tool,string Text,string Detail);
 internal sealed record TurnCheckDenied(long Seq,string? StepKey,string Text);
+
+internal sealed record DeliveryMetricsSummary(
+    int PlannedTurns,
+    int AmendedPlans,
+    int TotalModifiedFiles,
+    int OutOfPlanFiles,
+    int OutOfScopeHits,
+    int UnregisteredWrites,
+    int JustifiedDeviations,
+    int VerifyFailThenRetryCount,
+    int ColdReviewTotal,
+    int ColdReviewBroughtToFix,
+    int ColdReviewDismissed,
+    int ColdReviewOpen);
+
 internal sealed record TurnCheckSummary(
     string Task,
     int TurnNumber,
@@ -36,7 +118,16 @@ internal sealed record TurnCheckSummary(
     long? PlanSeq=null,
     int OutOfPlanCount=0,
     string[]? MissingVerifyCommands=null,
-    string? SkillFactNote=null);
+    string? SkillFactNote=null,
+    int OutOfScopeHitCount=0,
+    int UnregisteredWriteCount=0,
+    bool? WorkspaceGitAvailable=null,
+    string[]? FailedVerifyCommands=null,
+    TurnCheckVariantCommand[]? VariantVerifyCommands=null,
+    TurnCheckCriterion[]? CriteriaChecks=null,
+    string[]? PlanVerifyCommands=null,
+    long? SupersedesPlanSeq=null,
+    string ColdReviewStatus="none");
 
 internal static partial class TurnCheck
 {
@@ -68,7 +159,7 @@ internal static partial class TurnCheck
         public int TurnNumber { get; } = turnNumber;
         public long AcceptedSeq { get; } = acceptedSeq;
         public bool IsLiupei { get; } = isLiupei;
-        public ProjectPlanRecord? Plan { get; } = plan;
+        public ProjectPlanRecord? Plan { get; set; } = plan;
         public string? SkillId { get; } = skillId;
         public long? BoundarySeq { get; set; }
         public JobState? EndPhase { get; set; }
@@ -76,6 +167,12 @@ internal static partial class TurnCheck
         public Dictionary<string,ToolRecord> ToolsByStep { get; } = new(StringComparer.Ordinal);
         public List<DenialRecord> Denials { get; } = [];
         public TodoItem[]? LatestTodos { get; set; }
+        public WorkspaceDiffSummary? WorkspaceDiff { get; set; }
+        public List<(long Seq,string StepKey,HostVerifyRecord Record)> HostVerifies { get; } = [];
+        public Dictionary<string,(string Kind,string? Note)> Attributions { get; } = new(StringComparer.Ordinal);
+        public string ColdReviewStatus { get; set; } = "none";
+        public string? LatestColdReviewModel { get; set; }
+        public int PlanAmendments { get; set; }
     }
 
     private sealed class FileAccumulator(string path,long seq,string lastCall)
@@ -94,7 +191,7 @@ internal static partial class TurnCheck
     [GeneratedRegex(@"^退出码\s+(-?\d+)",RegexOptions.CultureInvariant)]
     private static partial Regex ExitCodeRegex();
 
-    internal static TurnCheckSummary[] Project(Conversation conversation,bool orphan=false)
+    internal static TurnCheckSummary[] Project(Conversation conversation,bool orphan=false,string? projectRoot=null)
     {
         var turns=new List<TurnAccumulator>();
         var byTask=new Dictionary<string,TurnAccumulator>(StringComparer.Ordinal);
@@ -103,17 +200,57 @@ internal static partial class TurnCheck
             var item=entry.Item;
             if (item.Kind=="accepted" && !string.IsNullOrEmpty(item.Task))
             {
-                // T-98: only the execution task admitted with the plan is checked against it; later tasks
-                // in the same session are not marked 计划外 by an old plan.
-                var turnPlan=item.ProjectPlan;
+                // T-98: only tasks explicitly admitted with a plan (initial or continuePlanSeq) are checked against it.
                 var acc=new TurnAccumulator(item.Task,turns.Count+1,entry.Seq,
-                    string.Equals(item.Executor,"liupei",StringComparison.Ordinal),turnPlan,item.Skill?.Id);
+                    string.Equals(item.Executor,"liupei",StringComparison.Ordinal),item.ProjectPlan,item.Skill?.Id);
                 turns.Add(acc);
                 byTask[item.Task]=acc;
                 continue;
             }
+
+            if (item.Kind=="deviationAttribution" && item.Deviation is { } dev &&
+                byTask.TryGetValue(dev.Task,out var devTurn))
+            {
+                devTurn.Attributions[ProjectPlan.NormalizeRelPath(dev.Path)]=(dev.Kind,dev.Note);
+                continue;
+            }
+
             if (string.IsNullOrEmpty(item.Task) || !byTask.TryGetValue(item.Task,out var turn))
                 continue;
+
+            if (item.Kind=="projectPlanAmended" && item.ProjectPlan is { } amended)
+            {
+                turn.Plan=amended;
+                turn.PlanAmendments++;
+                continue;
+            }
+            if (item.Kind=="workspaceDiff" && item.WorkspaceDiff is { } wdiff)
+            {
+                turn.WorkspaceDiff=wdiff;
+                continue;
+            }
+            if (item.Kind=="hostVerifyResult" && item.HostVerify is { } hv)
+            {
+                turn.HostVerifies.Add((entry.Seq,item.Step ?? $"hostverify/{entry.Seq}",hv));
+                continue;
+            }
+            if (item.Kind=="coldReviewIntent")
+            {
+                if (turn.ColdReviewStatus!="completed") turn.ColdReviewStatus="running";
+                turn.LatestColdReviewModel=item.Options?.Label ?? item.Model ?? turn.LatestColdReviewModel;
+                continue;
+            }
+            if (item.Kind=="coldReviewResult")
+            {
+                turn.ColdReviewStatus="completed";
+                turn.LatestColdReviewModel=item.Model ?? turn.LatestColdReviewModel;
+                continue;
+            }
+            if (item.Kind=="coldReviewFailed")
+            {
+                if (turn.ColdReviewStatus!="completed") turn.ColdReviewStatus="failed";
+                continue;
+            }
 
             if (item.Kind=="tool")
             {
@@ -164,8 +301,6 @@ internal static partial class TurnCheck
         {
             orphanTurn.BoundarySeq=conversation.Seq;
             orphanTurn.EndPhase=JobState.Interrupted;
-            // The host stopped before these tools reported back and nothing has reconciled them yet:
-            // their outcome is unknown, never a clean exit (same reading as Journal.Recover).
             foreach (var open in orphanTurn.Tools.Where(t=>t.ResultSeq==null))
             {
                 open.Interrupted=true;
@@ -177,19 +312,72 @@ internal static partial class TurnCheck
         var results=new List<TurnCheckSummary>();
         foreach (var turn in turns)
         {
-            if (turn.IsLiupei || turn.EndPhase==null || turn.Tools.Count==0)
+            if (turn.IsLiupei || turn.EndPhase==null) continue;
+            var hasUnregistered=turn.WorkspaceDiff is { GitAvailable:true, ChangedPaths.Length:>0 };
+            if (turn.Tools.Count==0 && !hasUnregistered && turn.HostVerifies.Count==0)
                 continue;
-            results.Add(Summarize(turn));
+            results.Add(Summarize(turn,projectRoot));
         }
         return [..results];
     }
 
-    // Planned files are project-relative; the model may write the same file by its absolute path.
-    private static bool InPlan(HashSet<string> planned,string path)=>
-        planned.Contains(path) ||
-        (Path.IsPathRooted(path) && planned.Any(p=>path.EndsWith("/"+p,StringComparison.Ordinal)));
+    // D-89 (#178). Project factual effective delivery and plan drift metrics directly from the journal.
+    internal static DeliveryMetricsSummary ProjectMetrics(Conversation conversation,TurnCheckSummary[]? checks=null)
+    {
+        var summaries=checks ?? Project(conversation);
+        var plannedTurns=summaries.Count(c=>c.PlanSeq!=null);
+        var amendedPlans=conversation.OwnEvents.Count(e=>e.Item.Kind=="projectPlanAmended");
+        var totalModified=summaries.Sum(c=>c.Files.Length);
+        var outOfPlan=summaries.Sum(c=>c.OutOfPlanCount);
+        var outOfScope=summaries.Sum(c=>c.OutOfScopeHitCount);
+        var unregistered=summaries.Sum(c=>c.UnregisteredWriteCount);
 
-    private static TurnCheckSummary Summarize(TurnAccumulator turn)
+        var latestAttr=new Dictionary<(string,string),string>();
+        var coldReviewIds=new HashSet<string>(StringComparer.Ordinal);
+        var latestTriage=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach (var entry in conversation.OwnEvents)
+        {
+            var e=entry.Item;
+            if (e.Kind=="deviationAttribution" && e.Deviation is { } dev)
+                latestAttr[(dev.Task,ProjectPlan.NormalizeRelPath(dev.Path))]=dev.Kind;
+            else if (e.Kind=="coldReviewResult" && !string.IsNullOrEmpty(e.Code))
+                coldReviewIds.Add(e.Code);
+            else if (e.Kind=="coldReviewTriage" && e.Triage is { } tr)
+                latestTriage[tr.ReviewId]=tr.Status;
+        }
+        var justified=latestAttr.Values.Count(v=>v=="justified");
+        var verifyRetries=0;
+        foreach (var c in summaries)
+        {
+            var sawFail=false;
+            foreach (var cmd in c.Commands)
+            {
+                if (cmd.Failed) sawFail=true;
+                else if (sawFail) { verifyRetries++; sawFail=false; }
+            }
+        }
+        var crBrought=coldReviewIds.Count(id=>latestTriage.GetValueOrDefault(id)=="brought_to_draft");
+        var crDismissed=coldReviewIds.Count(id=>latestTriage.GetValueOrDefault(id)=="dismissed");
+        var crOpen=Math.Max(0,coldReviewIds.Count-crBrought-crDismissed);
+        return new DeliveryMetricsSummary(
+            plannedTurns,amendedPlans,totalModified,outOfPlan,outOfScope,unregistered,
+            justified,verifyRetries,coldReviewIds.Count,crBrought,crDismissed,crOpen);
+    }
+
+    // D-89 (#175). Never use suffix-matching on rooted paths: an outside-project path with a matching
+    // suffix (e.g. /tmp/evil/src/app.txt vs planned src/app.txt) is strictly OutOfPlan + OutsideProject.
+    private static (bool InPlan,bool OutsideProject,string? RelPath) CheckPlanPath(
+        HashSet<string>? planned,string rawPath,string? projectRoot)
+    {
+        var isRooted=Path.IsPathRooted(rawPath.Trim());
+        var rel=ProjectPlan.TryRelativeToRoot(rawPath,projectRoot);
+        if (isRooted && rel==null)
+            return (false,true,null);
+        var check=rel ?? ProjectPlan.NormalizeRelPath(rawPath);
+        return (planned==null || planned.Contains(check),false,check);
+    }
+
+    private static TurnCheckSummary Summarize(TurnAccumulator turn,string? projectRoot)
     {
         var fileOrder=new List<FileAccumulator>();
         var filesByPath=new Dictionary<string,FileAccumulator>(StringComparer.Ordinal);
@@ -202,7 +390,8 @@ internal static partial class TurnCheck
 
         foreach (var tool in turn.Tools)
         {
-            if (ProjectTools.Readers.Contains(tool.Tool))
+            // D-87. A call refused for its arguments never started, so it is not a read.
+            if (ProjectTools.Readers.Contains(tool.Tool) && tool.StartedSeq!=null)
                 readCount++;
 
             var denied=IsDenialOutcome(tool);
@@ -265,81 +454,215 @@ internal static partial class TurnCheck
             var startSeq=tool.StartedSeq ?? tool.Seq;
             var afterLastWrite=lastWriteSeq.HasValue && startSeq>lastWriteSeq.Value;
             commands.Add(new TurnCheckCommand(command,exitCode,timedOut,tool.Interrupted,cmdFailed,duration,
-                afterLastWrite,tool.Seq,tool.StepKey));
+                afterLastWrite,tool.Seq,tool.StepKey,HostVerified:false));
         }
 
-        var plannedSet=turn.Plan is { PlannedFiles.Length: >0 }
+        // #177. Incorporate host-executed independent verification results (always strictly after the turn's last write).
+        foreach (var (hvSeq,hvStep,hv) in turn.HostVerifies)
+        {
+            commands.Add(new TurnCheckCommand(hv.Command,hv.ExitCode,hv.TimedOut,Interrupted:false,hv.Failed,
+                hv.Duration,AfterLastWrite:true,hvSeq,hvStep,HostVerified:true));
+        }
+
+        var plannedSet=turn.Plan is { PlannedFiles.Length:>0 }
             ? new HashSet<string>(turn.Plan.PlannedFiles.Select(ProjectPlan.NormalizeRelPath),StringComparer.Ordinal)
             : null;
-        var files=fileOrder.Select(f=>
+        var outOfScopePaths=turn.Plan?.EffectiveOutOfScopePaths() ?? [];
+
+        var registeredRelPaths=new HashSet<string>(StringComparer.Ordinal);
+        var fileItems=new List<TurnCheckFile>(fileOrder.Count);
+        foreach (var f in fileOrder)
         {
-            var outOfPlan=plannedSet!=null && !InPlan(plannedSet,ProjectPlan.NormalizeRelPath(f.Path));
-            return new TurnCheckFile(f.Path,f.Created,f.Added,f.Removed,f.Seq,f.LastCall,outOfPlan);
-        }).ToArray();
+            var (inPlan,outsideProject,rel)=CheckPlanPath(plannedSet,f.Path,projectRoot);
+            if (rel!=null) registeredRelPaths.Add(rel);
+            var outOfPlan=plannedSet!=null && !inPlan;
+            var oosHit=rel!=null && ProjectPlan.MatchesOutOfScope(rel,outOfScopePaths);
+            var attrKey=rel ?? ProjectPlan.NormalizeRelPath(f.Path);
+            turn.Attributions.TryGetValue(attrKey,out var attr);
+            fileItems.Add(new TurnCheckFile(f.Path,f.Created,f.Added,f.Removed,f.Seq,f.LastCall,
+                outOfPlan,oosHit,Unregistered:false,OutsideProject:outsideProject,
+                Attribution:attr.Kind,AttributionNote:attr.Note));
+        }
+
+        // #177. Reconcile unregistered workspace changes detected via read-only Git probe (e.g. from run_command).
+        var unregisteredCount=0;
+        if (turn.WorkspaceDiff is { GitAvailable:true, ChangedPaths.Length:>0 })
+        {
+            foreach (var rawChanged in turn.WorkspaceDiff.ChangedPaths)
+            {
+                var norm=ProjectPlan.NormalizeRelPath(rawChanged);
+                if (norm.Length==0 || registeredRelPaths.Contains(norm)) continue;
+                unregisteredCount++;
+                var outOfPlan=plannedSet!=null && !plannedSet.Contains(norm);
+                var oosHit=ProjectPlan.MatchesOutOfScope(norm,outOfScopePaths);
+                turn.Attributions.TryGetValue(norm,out var attr);
+                fileItems.Add(new TurnCheckFile(norm,Created:false,Added:0,Removed:0,
+                    turn.BoundarySeq ?? turn.AcceptedSeq,"workspace",
+                    outOfPlan,oosHit,Unregistered:true,OutsideProject:false,
+                    Attribution:attr.Kind,AttributionNote:attr.Note));
+            }
+        }
+
+        var files=fileItems.ToArray();
         var outOfPlanCount=files.Count(f=>f.OutOfPlan);
-        var missingVerifyCommands=turn.Plan is { VerifyCommands.Length: >0 }
-            ? turn.Plan.VerifyCommands
-                .Where(planned=>!commands.Any(ran=>ProjectPlan.MatchesCommand(ran.Command,planned)))
-                .ToArray()
-            : Array.Empty<string>();
+        var outOfScopeHitCount=files.Count(f=>f.OutOfScopeHit);
         var totalAdded=files.Sum(f=>f.Added);
         var totalRemoved=files.Sum(f=>f.Removed);
         var hasWrites=files.Length>0;
 
-        // 6-level deterministic priority table (#151):
-        // 1. hasWrites && afterLastWrite has failure -> danger
-        // 2. hasWrites && afterLastWrite empty -> warning
-        // 3. hasWrites && afterLastWrite all exit 0 -> neutral (never green / never "通过")
-        // 4. !hasWrites && commands has failure -> danger
-        // 5. !hasWrites && commands all exit 0 -> neutral (never green / never "通过")
-        // 6. read-only -> omitted
-        var afterLastWriteCmds=hasWrites ? commands.Where(c=>c.AfterLastWrite).ToArray() : commands.ToArray();
-        var afterFailCount=afterLastWriteCmds.Count(c=>c.Failed);
-        string statusKind,statusTone,statusLabel;
-        if (hasWrites && afterFailCount>0)
+        // D-89 (#175). Verify planned commands with strict timing (AfterLastWrite), exit-0, and shell-wrapper checks.
+        var missingVerify=new List<string>();
+        var failedVerify=new List<string>();
+        var variantVerify=new List<TurnCheckVariantCommand>();
+        var verifyStates=new Dictionary<string,(string Kind,string Label)>(StringComparer.Ordinal);
+        if (turn.Plan is { VerifyCommands.Length:>0 })
         {
-            statusKind="post_write_failed";
-            statusTone="danger";
-            statusLabel=$"改后命令失败 · {afterFailCount} 项";
-        }
-        else if (hasWrites && afterLastWriteCmds.Length==0)
-        {
-            statusKind="unverified_after_write";
-            statusTone="warning";
-            statusLabel="改后未运行命令";
-        }
-        else if (hasWrites && afterLastWriteCmds.Length>0)
-        {
-            statusKind="post_write_zero";
-            statusTone="neutral";
-            statusLabel=$"改后运行过 {afterLastWriteCmds.Length} 条命令，均退出 0";
-        }
-        else if (!hasWrites && afterFailCount>0)
-        {
-            statusKind="command_failed";
-            statusTone="danger";
-            statusLabel=$"命令失败 · {afterFailCount} 项";
-        }
-        else if (!hasWrites && afterLastWriteCmds.Length>0)
-        {
-            statusKind="command_zero";
-            statusTone="neutral";
-            statusLabel=$"运行过 {afterLastWriteCmds.Length} 条命令，均退出 0";
-        }
-        else
-        {
-            statusKind="read_only";
-            statusTone="none";
-            statusLabel="";
+            foreach (var planned in turn.Plan.VerifyCommands)
+            {
+                TurnCheckCommand? exactSatisfied=null;
+                TurnCheckCommand? matchedFail=null;
+                (TurnCheckCommand Cmd,ShellWrapKind Wrap)? matchedVariant=null;
+                var ranPreWriteOnly=false;
+
+                foreach (var ran in commands)
+                {
+                    var (matched,wrap)=ProjectPlan.ClassifyCommand(ran.Command,planned);
+                    if (!matched) continue;
+                    var effectiveAfterWrite=ran.HostVerified || ran.AfterLastWrite;
+                    if (hasWrites && !effectiveAfterWrite)
+                    {
+                        ranPreWriteOnly=true;
+                        continue;
+                    }
+                    var exitZero=!ran.Failed && !ran.Interrupted && (ran.ExitCode==null || ran.ExitCode==0);
+                    if (TurnCheckDecisions.VerifySatisfied(hasWrites,effectiveAfterWrite,exitZero,wrap))
+                    {
+                        exactSatisfied=ran;
+                        break;
+                    }
+                    if (!exitZero) matchedFail ??= ran;
+                    else if (!TurnCheckDecisions.IsCleanShell(wrap)) matchedVariant ??= (ran,wrap);
+                }
+
+                if (exactSatisfied!=null)
+                {
+                    var label=exactSatisfied.HostVerified ? "宿主独立复验退出 0" : "改后按原口径运行，退出 0";
+                    verifyStates[planned]=("command_zero",label);
+                }
+                else if (matchedFail!=null)
+                {
+                    failedVerify.Add(planned);
+                    missingVerify.Add(planned);
+                    verifyStates[planned]=("command_failed",$"验证命令失败（退出码 {matchedFail.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "中断"}）");
+                }
+                else if (matchedVariant is { } v)
+                {
+                    var why=WrapReason(v.Wrap);
+                    variantVerify.Add(new TurnCheckVariantCommand(planned,v.Cmd.Command,why));
+                    missingVerify.Add(planned);
+                    verifyStates[planned]=("command_variant",$"仅{why}（未满足原口径）");
+                }
+                else
+                {
+                    missingVerify.Add(planned);
+                    verifyStates[planned]=("command_missing",ranPreWriteOnly ? "仅改前运行过，改后未重跑" : "改后尚未运行");
+                }
+            }
         }
 
-        var changeLabel=hasWrites
-            ? $"改 {files.Length} 文件 +{totalAdded} −{totalRemoved}"
-            : unknownWrites>0
-                ? $"写入结果未知 {unknownWrites} 项"
-                : commands.Count>0
-                    ? "仅运行命令"
-                    : $"只读 {readCount} 次";
+        // #175. Per-criterion evidence projection.
+        TurnCheckCriterion[]? criteriaChecks=null;
+        if (turn.Plan!=null)
+        {
+            var eff=turn.Plan.EffectiveCriteria();
+            if (eff.Length>0)
+            {
+                criteriaChecks=eff.Select(c=>
+                {
+                    if (c.Mode=="command")
+                    {
+                        if (!string.IsNullOrEmpty(c.VerifyCommand) && verifyStates.TryGetValue(c.VerifyCommand,out var st))
+                            return new TurnCheckCriterion(c.Text,c.Mode,c.VerifyCommand,st.Kind,st.Label);
+                        if (!string.IsNullOrEmpty(c.VerifyCommand))
+                        {
+                            // Bound command not in VerifyCommands list — check directly against executed commands.
+                            var direct=commands.LastOrDefault(ran=>
+                            {
+                                var (m,w)=ProjectPlan.ClassifyCommand(ran.Command,c.VerifyCommand);
+                                var aw=ran.HostVerified || ran.AfterLastWrite;
+                                var ez=!ran.Failed && !ran.Interrupted && (ran.ExitCode==null || ran.ExitCode==0);
+                                return m && TurnCheckDecisions.VerifySatisfied(hasWrites,aw,ez,w);
+                            });
+                            if (direct!=null)
+                                return new TurnCheckCriterion(c.Text,c.Mode,c.VerifyCommand,"command_zero",
+                                    direct.HostVerified ? "宿主独立复验退出 0" : "改后按原口径运行，退出 0");
+                            return new TurnCheckCriterion(c.Text,c.Mode,c.VerifyCommand,"command_missing","改后未运行绑定命令");
+                        }
+                        return new TurnCheckCriterion(c.Text,c.Mode,null,"command_unbound","声明为实测但未绑定命令，靠人判断");
+                    }
+                    if (c.Mode=="cold_review")
+                    {
+                        var (ek,el)=turn.ColdReviewStatus switch
+                        {
+                            "completed"=>("cold_reviewed",string.IsNullOrEmpty(turn.LatestColdReviewModel) ? "已独立冷复核" : $"已独立冷复核 · {turn.LatestColdReviewModel}"),
+                            "running"=>("cold_running","独立冷复核进行中"),
+                            "failed"=>("cold_failed","独立冷复核失败或中断"),
+                            _=>("cold_pending","待独立冷复核")
+                        };
+                        return new TurnCheckCriterion(c.Text,c.Mode,null,ek,el);
+                    }
+                    return new TurnCheckCriterion(c.Text,"manual",null,"manual","无运行时证据，靠人判断");
+                }).ToArray();
+            }
+        }
+
+        // Formalized anomaly-bubbling priority table (mirrors Formal/TurnCheck.lean 1-to-1).
+        // When a turn has unregistered writes via run_command (lastWriteSeq == null), only host-verified commands count as post-write.
+        var afterLastWriteCmds=hasWrites
+            ? commands.Where(c=>c.HostVerified || (lastWriteSeq.HasValue && c.AfterLastWrite)).ToArray()
+            : commands.ToArray();
+        var afterFailCount=afterLastWriteCmds.Count(c=>c.Failed);
+        var anyFailCount=commands.Count(c=>c.Failed);
+        var (kind,tone)=TurnCheckDecisions.Classify(
+            hasWrites:hasWrites,
+            outOfScopeHit:outOfScopeHitCount>0,
+            postWriteFailed:afterFailCount>0 || failedVerify.Count>0,
+            hasPostWriteCmd:afterLastWriteCmds.Length>0,
+            missingPlanVerify:missingVerify.Count>0,
+            anyCmdFailed:anyFailCount>0,
+            hasAnyCmd:commands.Count>0);
+
+        var (statusKind,statusTone,statusLabel)=(kind,tone) switch
+        {
+            (TurnCheckKind.OutOfScopeHit,TurnCheckTone.Danger)=>
+                ("out_of_scope_hit","danger",$"碰了不碰范围 · {outOfScopeHitCount} 项"),
+            (TurnCheckKind.PostWriteFailed,TurnCheckTone.Danger)=>
+                ("post_write_failed","danger",failedVerify.Count>0 && afterFailCount==0
+                    ? $"计划内验证失败 · {failedVerify.Count} 项"
+                    : $"改后命令失败 · {Math.Max(afterFailCount,failedVerify.Count)} 项"),
+            (TurnCheckKind.CommandFailed,TurnCheckTone.Danger)=>
+                ("command_failed","danger",$"命令失败 · {anyFailCount} 项"),
+            (TurnCheckKind.UnverifiedAfterWrite,TurnCheckTone.Warning)=>
+                ("unverified_after_write","warning","改后未运行命令"),
+            (TurnCheckKind.PlanVerifyMissing,TurnCheckTone.Warning)=>
+                ("plan_verify_missing","warning",$"计划内未验 · {missingVerify.Count} 项"),
+            (TurnCheckKind.PostWriteZero,TurnCheckTone.Neutral)=>
+                ("post_write_zero","neutral",$"改后运行过 {afterLastWriteCmds.Length} 条命令，均退出 0"),
+            (TurnCheckKind.CommandZero,TurnCheckTone.Neutral)=>
+                ("command_zero","neutral",$"运行过 {commands.Count} 条命令，均退出 0"),
+            _=>("read_only","none","")
+        };
+
+        var registeredCount=fileOrder.Count;
+        var changeLabel=registeredCount>0
+            ? $"改 {registeredCount} 文件 +{totalAdded} −{totalRemoved}"+(unregisteredCount>0 ? $"（另未登记 {unregisteredCount}）" : "")
+            : unregisteredCount>0
+                ? $"未登记改 {unregisteredCount} 文件"
+                : unknownWrites>0
+                    ? $"写入结果未知 {unknownWrites} 项"
+                    : commands.Count>0
+                        ? "仅运行命令"
+                        : $"只读 {readCount} 次";
 
         var incompleteTodos=(turn.LatestTodos ?? [])
             .Where(t=>t.Status is not ("completed" or "cancelled"))
@@ -351,7 +674,6 @@ internal static partial class TurnCheck
             .ToArray();
 
         // #157. Pure factual note inside Turn Check Card for longe-verify-result when 0 commands ran.
-        // Neutral factual statement only; never judges model prose or grants/restricts permissions.
         var skillFactNote=string.Equals(turn.SkillId,SkillLinkage.VerifyResultId,StringComparison.Ordinal) &&
             commands.Count==0 && !hasWrites && unknownWrites==0
             ? $"本轮没有运行命令（仅执行了只读查找/阅读 {readCount} 次）"
@@ -381,9 +703,28 @@ internal static partial class TurnCheck
             incompleteTodos,
             turn.Plan?.PlanSeq,
             outOfPlanCount,
-            missingVerifyCommands.Length>0 ? missingVerifyCommands : null,
-            skillFactNote);
+            missingVerify.Count>0 ? [..missingVerify] : null,
+            skillFactNote,
+            outOfScopeHitCount,
+            unregisteredCount,
+            turn.WorkspaceDiff?.GitAvailable,
+            failedVerify.Count>0 ? [..failedVerify] : null,
+            variantVerify.Count>0 ? [..variantVerify] : null,
+            criteriaChecks,
+            turn.Plan is { VerifyCommands.Length:>0 } ? turn.Plan.VerifyCommands : null,
+            turn.Plan?.SupersedesPlanSeq,
+            turn.ColdReviewStatus);
     }
+
+    private static string WrapReason(ShellWrapKind wrap)=>wrap switch
+    {
+        ShellWrapKind.OrElse=>"含 || 兜底包装",
+        ShellWrapKind.Semicolon=>"含分号串行包装",
+        ShellWrapKind.UnguardedPipe=>"含未护管道包装",
+        ShellWrapKind.Background=>"含后台 & 包装",
+        ShellWrapKind.NarrowedArgs=>"含额外参数变体",
+        _=>"变体执行"
+    };
 
     private static bool IsDenialOutcome(ToolRecord tool)=>
         tool.Failed && tool.ResultText is "用户已拒绝，未执行" or "权限已收紧，未执行";

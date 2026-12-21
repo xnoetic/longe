@@ -306,6 +306,7 @@ async function workspaceAction(selection){
   if(selection.action==='panelAction'){
     if(selection.kind==='model')return present('model')
     if(selection.kind==='access')return present('access')
+    if(selection.kind==='normsCheckup')return present('normsCheckup')
     if(selection.kind==='trace')return state?.hasTurns?showView('trace'):undefined
     if(selection.kind==='locateTrace'){
       const row=traceModel.rows.find(r=>r.key===selection.key||r.seq===selection.seq)

@@ -940,8 +940,8 @@
     },
     "src/Longe.Core.Contracts/AssemblyInfo.cs": {
       "upstream": "d470d0d7ca126ef1b197c105d1206e9cd16e6ab11b34ffd7dc9bc790a1e18a2f",
-      "reason": "#125：只保留本仓复用区实际使用的 Longe.Core.Session 友元声明，删去 22 条指向未迁入程序集的声明",
-      "local": "5d590e3fb6752e48cb82004a6c2d99a5a7f82845177b77114ad2d74c2fca71a5"
+      "reason": "#125：只保留本仓复用区实际使用的 Longe.Core.Session 友元声明，删去 21 条指向未迁入程序集的声明",
+      "local": "e40d06ad4b5d403ae32489125e324b0e2fa70d1cbb22100c079ff4126edb0edf"
     },
     "src/Longe.Core.Contracts/AssistantChunkEvents.cs": {
       "upstream": "0722d8e8eeb74fcf519e8e09379e2e4e44c295f69eec0a9a012ac66396afa4fd"
@@ -1433,7 +1433,9 @@
       "upstream": "cb8908fb6a76b90865189c064568d2355b3f5e58d4e8a00f8baec6a6120a026b"
     },
     "src/Longe.Metaphysics.Contracts/Results.cs": {
-      "upstream": "d6f30f74ec1b742f617c8ff6fc4a351e0ec06a157400a314e35464df1673e334"
+      "upstream": "d6f30f74ec1b742f617c8ff6fc4a351e0ec06a157400a314e35464df1673e334",
+      "reason": "#126：注释写明公开命盘与分析离开私密边界时置空 CanonicalInputHash 与 CacheKey，只有历法私密结果保留",
+      "local": "46c453be4ecdc56f01aa45b6c6740fbdf19e4c26d4b2379b41df405b92e2cc82"
     },
     "src/Longe.Metaphysics.Contracts/Services.cs": {
       "upstream": "3e6a8c35341d84725ec999e0289dabe1b04f68bab6e3443b46365ccffbc569b6"

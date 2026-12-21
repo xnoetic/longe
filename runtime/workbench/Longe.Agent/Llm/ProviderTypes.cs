@@ -246,8 +246,11 @@ internal static class ModelCatalog
         var template=profile.Template==null ? null : ProviderTemplates.Find(profile.Template);
         var catalog=profile.Models ?? (template is {Models.Count:>0} ? template.Models : null) ??
             CatalogFor(profile.Kind) ?? [];
-        return catalog.Select(model=>profile.ResolveCompat(model.Id).SupportsReasoningEffort==false
-            ? model with { ReasoningEfforts=[],DefaultReasoningEffort=null } : model).ToArray();
+        return catalog.Select(model=>{
+            var compat=profile.ResolveCompat(model.Id);
+            return compat.SupportsReasoningEffort==false && string.IsNullOrEmpty(compat.ThinkingFormat)
+                ? model with { ReasoningEfforts=[],DefaultReasoningEffort=null } : model;
+        }).ToArray();
     }
 
     /// <summary>Resolves a listed model. An unlisted model is not routable.</summary>

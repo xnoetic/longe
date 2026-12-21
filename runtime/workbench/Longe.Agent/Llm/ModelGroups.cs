@@ -116,6 +116,7 @@ internal sealed record ModelGroup(string Id,string Name,string? Note,string Stra
     {
         if (wanted==null || offered.Count==0) return null;
         if (offered.Contains(wanted)) return wanted;
+        if (wanted is "off" or "none") return null;
         var at=Array.IndexOf(Efforts,wanted);
         return at<0 ? null : offered.Select(e=>(Effort:e,At:Array.IndexOf(Efforts,e))).Where(x=>x.At>=0)
             .OrderBy(x=>Math.Abs(x.At-at)).ThenBy(x=>x.At).Select(x=>x.Effort).FirstOrDefault();
