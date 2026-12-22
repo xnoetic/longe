@@ -179,7 +179,7 @@ internal static class LiupeiHarness
     {
         var opts=NormalizeOptions(options);
         var toggles=opts.Toggles!;
-        var seedDigest=opts.GroupDSeed==null ? null : Wire.Hash(Wire.Utf8.GetBytes(opts.GroupDSeed))[..12];
+        var seedDigest=opts.GroupDSeed==null ? null : KernelWire.Hash(KernelWire.Utf8.GetBytes(opts.GroupDSeed))[..12];
 
         // Step 1: Parse single fenced block strictly.
         string rawBlock;
@@ -243,7 +243,7 @@ internal static class LiupeiHarness
         {
             var graphInput=new DependencyTable(table.Goal!,table.Factors!,table.Links!,table.Budget,
                 toggles.KeepPath ? table.Remedies : [],table.Protect);
-            var wrapped="```liupei-graph\n"+Wire.Text(graphInput)+"\n```";
+            var wrapped="```liupei-graph\n"+KernelWire.Text(graphInput)+"\n```";
             graphFact=DependencyKernel.Run(material,wrapped);
             // If KeepPath was toggled OFF (ablation) and DependencyKernel reported NO_REMEDY solely because
             // we withheld remedies, distinguish ablation clearly in steps.
@@ -811,7 +811,7 @@ internal static class LiupeiHarness
         try
         {
             using var doc=JsonDocument.Parse(json,new JsonDocumentOptions { MaxDepth=8,AllowDuplicateProperties=false });
-            t=doc.RootElement.Input<HarnessTable>();
+            t=doc.RootElement.Table<HarnessTable>();
         }
         catch (JsonException) { throw new DeskError("BAD_INPUT"); }
 
@@ -916,12 +916,12 @@ internal static class LiupeiHarness
 
     private static bool DeterministicBit(string seed,string material,string key)
     {
-        var hash=SHA256.HashData(Wire.Utf8.GetBytes($"groupD|v1|{seed}|{material}|{key}"));
+        var hash=SHA256.HashData(KernelWire.Utf8.GetBytes($"groupD|v1|{seed}|{material}|{key}"));
         return (hash[0] & 1)==1;
     }
 
     private static string DeterministicRank(string seed,string material,string id)=>
-        Convert.ToHexStringLower(SHA256.HashData(Wire.Utf8.GetBytes($"groupD|rank|v1|{seed}|{material}|{id}")));
+        Convert.ToHexStringLower(SHA256.HashData(KernelWire.Utf8.GetBytes($"groupD|rank|v1|{seed}|{material}|{id}")));
 
     private static string Camel<T>(T value) where T:struct,Enum=>
         JsonNamingPolicy.CamelCase.ConvertName(value.ToString());

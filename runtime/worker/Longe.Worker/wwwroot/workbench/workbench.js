@@ -105,6 +105,12 @@
   const tenantHint = qs.get('tenantId') || '';
   const requestedHostOrigin = qs.get('hostOrigin') || '';
   const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  const KERNEL_ROUTES = {
+    entered: '已入场', ordinary: '判据已定，按普通方法', abstained: '弃权', research_only: '仅研究，拒绝运行', unwired: '未接入，停手'
+  };
+  const BASIS_STATUS = {
+    confirmed: '已核对', refuted: '原文不支持', unclear: '原文看不出', unquoted: '没有原文', unmatched: '摘录对不上原文', limit: '还没核对'
+  };
   const isEmbedded = window.parent && window.parent !== window;
   const narrowQuery = window.matchMedia('(max-width: 860px)');
   const compactQuery = window.matchMedia('(max-width: 1180px)');
@@ -112,7 +118,7 @@
 
   const el = Object.fromEntries([
     'main', 'topbar', 'topbarControls', 'sidebarToggle', 'moreToggle', 'sessionTitle', 'principalBadge', 'watermarkBadge', 'alwaysOnSkillsBadge',
-    'modelSelect', 'incognitoToggle', 'themeToggle', 'authBanner', 'authBannerText', 'retryAuthBtn',
+    'modelSelect', 'executorSelect', 'incognitoToggle', 'themeToggle', 'authBanner', 'authBannerText', 'retryAuthBtn',
     'memoryToast', 'memoryToastContent', 'memoryToastSource', 'memoryToastNote', 'undoMemoryBtn', 'dismissMemoryToastBtn',
     'sidebar', 'closeSidebarBtn', 'newSessionBtn', 'sessionSearchInput', 'sessionNote', 'sessionEmpty', 'sessionList',
     'chatPane', 'scenery', 'crossClientBanner', 'crossClientBannerText', 'skippedMemoryBanner',
@@ -388,6 +394,7 @@
     for (const form of document.querySelectorAll('form')) form.reset();
     el.sessionSearchInput.value = '';
     el.incognitoToggle.checked = false;
+    chooseExecutor('longe');
     selectSkill(null);
     for (const adder of document.querySelectorAll('.adder')) adder.open = false;
     for (const node of [
@@ -568,6 +575,7 @@
   // --- Initial Boot & Bidirectional-Origin postMessage Handshake ---
 
   async function init() {
+    initExecutorSelect();
     bindEvents();
     setAutoSave(null);
     if (browserTimeZone) el.routineZoneHint.textContent = `按你所在的时区 ${browserTimeZone} 计算`;
@@ -709,6 +717,8 @@
     // S-3, S-14, A-18: write controls are off on foreign read-only sessions. After a failed renewal the draft stays
     // editable so nothing typed is lost; only sending is off.
     el.composerInput.disabled = !currentPrincipal || readOnly;
+    el.executorSelect.disabled = !signedIn || readOnly;
+    el.modelSelect.disabled = !signedIn || readOnly;
     el.sendBtn.disabled = !writable || sending;
     el.forkBtn.disabled = !writable || !activeSessionId;
     el.runColdReviewBtn.disabled = !writable || !activeSessionId;
@@ -922,19 +932,22 @@
   }
 
   async function selectSession(sessionId) {
-    const keepDraft = !activeSessionId;
+    const keepComposer = !activeSessionId;
     if (activeSessionId) drafts.set(activeSessionId, el.composerInput.value);
     leaveSession();
     activeSessionId = sessionId;
-    if (!keepDraft) el.composerInput.value = drafts.get(sessionId) || '';
+    if (!keepComposer) {
+      el.composerInput.value = drafts.get(sessionId) || '';
+      chooseExecutor('longe');
+    }
     updateSlashSkills();
     renderSessionList();
     renderPlaceholder('正在载入会话…');
     applyControls();
-    await loadActiveSession();
+    await loadActiveSession(keepComposer);
   }
 
-  async function loadActiveSession() {
+  async function loadActiveSession(preserveExecutor = false) {
     const sessionId = activeSessionId;
     const serial = viewSerial;
     const { signal } = viewAbort;
@@ -947,6 +960,9 @@
       ]);
       if (serial !== viewSerial) return;
       showSnapshot(detail);
+      const last = (detail.entries || []).findLast(e => e.kind === 'turn_accepted' || e.kind === 'interview_answer');
+      if (last) chooseExecutor(safeJsonParse(last.payloadJson)?.executor);
+      else if (!preserveExecutor) chooseExecutor('longe');
       connectSse(sessionId);
     } catch (err) {
       if (isDropped(err) || serial !== viewSerial) return;
@@ -1061,6 +1077,9 @@
         case 'tool_result':
           appendToolDetails(entry, data);
           break;
+        case 'liupei_result':
+          appendKernelResult(data, entry.seq);
+          break;
         case 'interview_requested':
           appendInterviewCard(data);
           break;
@@ -1106,6 +1125,76 @@
     details.appendChild(summary);
     details.appendChild(make('pre', 'code-block', entry.content || meta.output || '（没有返回内容）'));
     appendNode(details);
+  }
+
+  // R-13: what the deterministic kernel computed, above the model's explanation. A term is named only beside a step that
+  // changed the next action (workbench R-20).
+  function appendKernelResult(payload, seq) {
+    const fact = payload?.fact || payload;
+    const basis = Array.isArray(payload?.basis) ? payload.basis : [];
+    if (!fact || typeof fact !== 'object') return;
+    if (seq != null && el.timeline.querySelector(`.kernel[data-seq="${Number(seq)}"]`)) return;
+    // A later analysis of the same talk supersedes the earlier one, which stays readable but folded.
+    for (const earlier of el.timeline.querySelectorAll('.kernel[open]')) earlier.open = false;
+    const details = make('details', 'tool-details kernel');
+    details.dataset.testid = 'kernel-result';
+    if (seq != null) details.dataset.seq = String(Number(seq));
+    // D-94: someone who asked in plain words reads the answer first; who brought a table came for the steps.
+    details.open = !basis.length;
+    details.toggleAttribute('data-failed', fact.route === 'research_only' || fact.route === 'unwired' || fact.route === 'abstained');
+    const checked = basis.filter(item => item.status === 'confirmed').length;
+    const counts = basis.length ? ` · ${checked} 条已核对，${basis.length - checked} 条不确定` : '';
+    const summary = make('summary');
+    summary.append(
+      makeIcon('reins'), make('span', '', `六辔内核 · ${KERNEL_ROUTES[fact.route] || '弃权'}${counts}`), makeIcon('chevron-right', 'icon chevron'));
+    const steps = make('ol', 'kernel-steps');
+    steps.append(...(fact.steps || []).map(step => {
+      const item = make('li', '', step.text);
+      if (step.changed && step.terms?.length) item.appendChild(make('small', '', step.terms.join('、')));
+      return item;
+    }));
+    details.append(summary, steps);
+    const withdraw = [
+      ...(fact.candidates || []).flatMap(c => c.withdraw || []),
+      ...(fact.harness?.legislation?.enabled && fact.harness?.legislation?.changed && fact.harness?.legislation?.withdraw
+        ? [fact.harness.legislation.withdraw] : [])
+    ];
+    if (withdraw.length) {
+      const list = make('ul', 'kernel-steps');
+      list.append(...withdraw.map(text => make('li', '', text)));
+      details.append(make('p', 'meta-text', '撤回条件'), list);
+    }
+    const follow = [
+      ...(fact.checks || []),
+      ...(fact.handed || []).map(text => `交人核对：${text}`)
+    ];
+    if (follow.length) {
+      const list = make('ul', 'kernel-steps');
+      list.append(...follow.map(text => make('li', '', text)));
+      details.append(make('p', 'meta-text', '改后要回查'), list);
+    }
+    if (basis.length) {
+      const list = make('ol', 'kernel-steps kernel-basis');
+      list.append(...basis.map(item => {
+        const row = make('li', '', item.text);
+        row.dataset.status = item.status;
+        row.appendChild(make('small', '', BASIS_STATUS[item.status] || BASIS_STATUS.unquoted));
+        if (item.quote) row.appendChild(make('p', 'meta-text', `${item.source}：「${item.quote}」`));
+        return row;
+      }));
+      details.append(make('p', 'meta-text', '依据'), list);
+    }
+    if (fact.note) details.appendChild(make('p', 'meta-text', fact.note));
+    const later = seq != null && [...el.timeline.querySelectorAll('[data-seq], [data-after-seq]')]
+      .find(n => Number(n.dataset.seq || n.dataset.afterSeq) >= Number(seq));
+    if (later) {
+      el.timeline.querySelector('.timeline-empty')?.remove();
+      el.chatPane.removeAttribute('data-empty');
+      el.timeline.insertBefore(details, later);
+      scrollToEnd();
+    } else {
+      appendNode(details);
+    }
   }
 
   // --- `ask_user` choice interview (S-14) ---
@@ -1546,6 +1635,9 @@
       case 'turn.tool':
         appendSystemNote(`工具调用：${data.toolName} · ${data.succeeded ? '成功' : '失败'}${data.sensitivity ? ` · ${sensitivityLabel(data.sensitivity)}` : ''}`);
         break;
+      case 'turn.liupei':
+        appendKernelResult(data, data.seq);
+        break;
       case 'turn.confirmationRequired':
         finishStreaming();
         if (data.voidedDecisionId) {
@@ -1649,7 +1741,8 @@
       if (!sessionId) return;
       const body = {
         userText: text,
-        modelAlias: el.modelSelect.value || undefined
+        modelAlias: el.modelSelect.value || undefined,
+        executor: el.executorSelect.value
       };
       if (selectedManualSkillId) {
         body.skillCatalogRevision = skillCatalog.revision;
@@ -1680,6 +1773,31 @@
         applyControls();
       }
     }
+  }
+
+  // R-13: the choice belongs to the turn. An opened session shows the Agent of its last turn.
+  function initExecutorSelect() {
+    const face = make('button');
+    face.type = 'button';
+    face.appendChild(make('selectedcontent'));
+    const choices = [
+      ['longe', 'Longe Agent', ' 通用，可用工具'],
+      ['liupei', '六辔 Agent', ' 只读查证，内核推算']
+    ];
+    el.executorSelect.replaceChildren(face, ...choices.map(([value, label, hint]) => {
+      const option = make('option');
+      option.value = value;
+      option.append(make('span', '', label), make('small', '', hint));
+      return option;
+    }));
+    chooseExecutor('longe');
+  }
+
+  function chooseExecutor(executor) {
+    el.executorSelect.value = executor === 'liupei' ? 'liupei' : 'longe';
+    el.composerInput.placeholder = el.executorSelect.value === 'liupei'
+      ? '说说遇到的事，我来查、来理'
+      : '输入消息，或输入 / 选择手工技能';
   }
 
   function selectSkill(skill) {
@@ -2124,6 +2242,7 @@
       paintScenery();
     };
     applyTheme(darkQuery.matches ? 'dark' : 'light');
+    el.executorSelect.addEventListener('change', () => chooseExecutor(el.executorSelect.value));
     darkQuery.addEventListener('change', e => {
       if (!manualTheme) applyTheme(e.matches ? 'dark' : 'light');
     });
