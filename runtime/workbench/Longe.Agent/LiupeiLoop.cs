@@ -349,9 +349,7 @@ public sealed partial class AgentDesk
     private async Task<LiupeiColdAnswer> ColdReadAsync(Job job,int round,LiupeiCase.ColdReadJob read)
     {
         Completion reply;
-        // The passage and the claim are data. A fresh mark around each keeps a file from closing them early.
-        var mark=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4));
-        var shown="<原文 "+mark+">\n"+read.Passage+"\n</原文 "+mark+">\n\n<说法 "+mark+">\n"+read.Claim+"\n</说法 "+mark+">";
+        var shown=LiupeiColdRead.Shown(read.Passage,read.Claim);
         Func<Turn> isolated=()=>new Turn(job.Session.Id,job.Id,job.Step,Stage.Answer,read.Claim,
             [new("system",Contracts.ColdReadPolicy),new("user",shown)],[],null,[],null,null,job.Executor);
         (_,reply)=await GenerateAsync(job,round,isolated).ConfigureAwait(false);
@@ -366,15 +364,7 @@ public sealed partial class AgentDesk
         return answer;
     }
 
-    // Only the three words count (04-agent). Quotes, emphasis and a full stop around the word are allowed;
-    // any other answer, including a hedged or qualified one, is unclear.
-    internal static LiupeiColdAnswer Cold(string text)=>
-        text.Trim().Trim('「','」','『','』','"','“','”','\'','*','_','`','。','.','！','!',' ','\t','\r','\n') switch
-        {
-            "成立"=>LiupeiColdAnswer.Holds,
-            "不成立"=>LiupeiColdAnswer.Fails,
-            _=>LiupeiColdAnswer.Unclear
-        };
+    internal static LiupeiColdAnswer Cold(string text)=>LiupeiColdRead.Answer(text);
 
     private static string Said(LiupeiColdAnswer answer)=>answer switch
     {

@@ -108,6 +108,9 @@
   const KERNEL_ROUTES = {
     entered: '已入场', ordinary: '判据已定，按普通方法', abstained: '弃权', research_only: '仅研究，拒绝运行', unwired: '未接入，停手'
   };
+  const BASIS_STATUS = {
+    confirmed: '已核对', refuted: '原文不支持', unclear: '原文看不出', unquoted: '没有原文', unmatched: '摘录对不上原文', limit: '还没核对'
+  };
   const isEmbedded = window.parent && window.parent !== window;
   const narrowQuery = window.matchMedia('(max-width: 860px)');
   const compactQuery = window.matchMedia('(max-width: 1180px)');
@@ -1119,13 +1122,18 @@
 
   // R-13: what the deterministic kernel computed, above the model's explanation. A term is named only beside a step that
   // changed the next action (workbench R-20).
-  function appendKernelResult(fact) {
+  function appendKernelResult({ fact, basis = [] }) {
+    // A later analysis of the same talk supersedes the earlier one, which stays readable but folded.
+    for (const earlier of el.timeline.querySelectorAll('.kernel[open]')) earlier.open = false;
     const details = make('details', 'tool-details kernel');
     details.dataset.testid = 'kernel-result';
-    details.open = true;
+    // D-94: someone who asked in plain words reads the answer first; who brought a table came for the steps.
+    details.open = !basis.length;
+    const checked = basis.filter(item => item.status === 'confirmed').length;
+    const counts = basis.length ? ` · ${checked} 条已核对，${basis.length - checked} 条不确定` : '';
     const summary = make('summary');
     summary.append(
-      makeIcon('reins'), make('span', '', `六辔内核 · ${KERNEL_ROUTES[fact.route] || '弃权'}`), makeIcon('chevron-right', 'icon chevron'));
+      makeIcon('reins'), make('span', '', `六辔内核 · ${KERNEL_ROUTES[fact.route] || '弃权'}${counts}`), makeIcon('chevron-right', 'icon chevron'));
     const steps = make('ol', 'kernel-steps');
     steps.append(...(fact.steps || []).map(step => {
       const item = make('li', '', step.text);
@@ -1142,6 +1150,17 @@
       const list = make('ul', 'kernel-steps');
       list.append(...follow.map(text => make('li', '', text)));
       details.append(make('p', 'meta-text', '改后要回查'), list);
+    }
+    if (basis.length) {
+      const list = make('ol', 'kernel-steps kernel-basis');
+      list.append(...basis.map(item => {
+        const row = make('li', '', item.text);
+        row.dataset.status = item.status;
+        row.appendChild(make('small', '', BASIS_STATUS[item.status] || BASIS_STATUS.unquoted));
+        if (item.quote) row.appendChild(make('p', 'meta-text', `${item.source}：「${item.quote}」`));
+        return row;
+      }));
+      details.append(make('p', 'meta-text', '依据'), list);
     }
     if (fact.note) details.appendChild(make('p', 'meta-text', fact.note));
     appendNode(details);
@@ -1729,7 +1748,7 @@
   function chooseExecutor(executor) {
     el.executorSelect.value = executor === 'liupei' ? 'liupei' : 'longe';
     el.composerInput.placeholder = el.executorSelect.value === 'liupei'
-      ? '贴入依赖表，或说说要分析的事'
+      ? '说说遇到的事，我来查、来理'
       : '输入消息，或输入 / 选择手工技能';
   }
 

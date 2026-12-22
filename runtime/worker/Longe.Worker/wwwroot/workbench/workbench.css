@@ -1172,6 +1172,10 @@ fieldset:disabled :is(.input, .writer, .switch-row, .picker) {
   line-height: var(--leading-ui);
 }
 
+.kernel-basis li:not([data-status="confirmed"]) {
+  color: var(--color-text-muted);
+}
+
 .kernel-steps li + li {
   margin-top: 4px;
 }

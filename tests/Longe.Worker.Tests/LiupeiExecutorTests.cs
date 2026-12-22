@@ -1,11 +1,12 @@
 using System.Net;
 using System.Text.Json;
+using Longe.Agent;
 using Longe.Agent.Core;
 using Longe.Worker.Storage;
 
 namespace Longe.Worker.Tests;
 
-// S-14, R-13, A-19: 六辔 Agent is chosen per turn, its kernel runs before the model, and it never gets a tool.
+// S-14, R-13, A-19, A-20: 六辔 Agent is chosen per turn, takes plain words, only reads, and only checked relations count.
 public sealed class LiupeiExecutorTests
 {
     private const string Question = """
@@ -49,11 +50,13 @@ public sealed class LiupeiExecutorTests
         var first = await TurnAsync(s, sessionId, "l1", Question);
         var result = Assert.Single(first, e => e.Kind == WorkerEntryKinds.LiupeiResult);
         Assert.True(result.Seq < Assert.Single(first, e => e.Kind == "assistant_message").Seq);
-        using (var fact = JsonDocument.Parse(result.Content))
+        using (var doc = JsonDocument.Parse(result.Content))
         {
-            Assert.Equal("entered", fact.RootElement.GetProperty("route").GetString());
-            Assert.Equal(2, fact.RootElement.GetProperty("checks").GetArrayLength());
-            Assert.Single(fact.RootElement.GetProperty("candidates").EnumerateArray());
+            var fact = doc.RootElement.GetProperty("fact");
+            Assert.Equal("entered", fact.GetProperty("route").GetString());
+            Assert.Equal(2, fact.GetProperty("checks").GetArrayLength());
+            Assert.Single(fact.GetProperty("candidates").EnumerateArray());
+            Assert.Empty(doc.RootElement.GetProperty("basis").EnumerateArray());
         }
         using (var accepted = JsonDocument.Parse(first[0].PayloadJson))
             Assert.Equal("liupei", accepted.RootElement.GetProperty("executor").GetString());
@@ -78,15 +81,156 @@ public sealed class LiupeiExecutorTests
         Assert.Equal(2, request.Messages.Count(m => m.Role == "user" && m.Content.Contains("<liupei_result")));
     }
 
+    private const string NoInvoice = "供应商没开发票，财务不能付款";
+
+    private static object Link(string from, string to, string effect, string? quote = null) => new { from, to, effect, quote };
+
+    private static string Analysis(params object[] links) => JsonSerializer.Serialize(new
+    {
+        goal = "采购单 PO-7 付款",
+        factors = new[] { new { id = "a", name = "供应商先发货" }, new { id = "b", name = "仓库验收单" } },
+        links,
+        remedies = new[] { new { factor = "a", via = "b", action = "先验收，发票到了再付款" } }
+    }, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+
+    private static object[] Full(string third = "货到后仓库能开验收单") =>
+        [Link("a", "goal", "hinders", NoInvoice), Link("a", "b", "helps", third), Link("b", "goal", "helps", "有验收单就能走付款")];
+
+    /// <summary>Drafting rounds follow <paramref name="steps"/>; cold reads answer 成立 unless the claim is named.</summary>
+    private static List<CoreModelRequest> Script(WorkerScenario s, Func<string, string>? cold, params CoreToolCall[] steps)
+    {
+        var reads = new List<CoreModelRequest>();
+        var step = 0;
+        s.Host.ModelClient.SetHandler((req, _, _) =>
+        {
+            if (req.SystemPrompt == LiupeiColdRead.Policy)
+            {
+                reads.Add(req);
+                return Task.FromResult(new CoreModelResponse(cold?.Invoke(req.Messages[0].Content) ?? "成立", [], new CoreModelUsage(1, 1)));
+            }
+            return Task.FromResult(step < steps.Length
+                ? new CoreModelResponse("", [steps[step++]], new CoreModelUsage(1, 1))
+                : new CoreModelResponse("先验收，发票到了再付款。", [], new CoreModelUsage(1, 1)));
+        });
+        return reads;
+    }
+
+    private const string Plain = "采购单 PO-7 为什么卡住？我只知道有验收单就能走付款。";
+    private static CoreToolCall Read(string id = "r1") => new(id, "order_read", """{"id":"PO-7"}""");
+    private static CoreToolCall Analyse(string args, string id = "a1") => new(id, "analyze_relations", args);
+
+    private static async Task<(WorkerScenario, MockEnterpriseMcpServer)> StartWithOrdersAsync()
+    {
+        var s = await WorkerScenario.StartAsync();
+        var mcp = await MockEnterpriseMcpServer.StartAsync();
+        await s.RegisterToolAsync("order_read", mcp.Endpoint("/mcp/read-order"), false);
+        await s.RegisterToolAsync("doc_write", mcp.Endpoint("/mcp/write-doc"), true);
+        return (s, mcp);
+    }
+
+    private static string[] Statuses(JsonElement result) =>
+        [.. result.GetProperty("basis").EnumerateArray().Select(b => b.GetProperty("status").GetString()!)];
+
     [Fact]
-    public async Task A19_WithoutATableTheAgentTalksAndTheKernelStaysOut()
+    public async Task A20_PlainWordsAreEnoughAndOnlyCheckedRelationsReachTheKernel()
+    {
+        var (s, mcp) = await StartWithOrdersAsync();
+        await using var _ = s;
+        await using var __ = mcp;
+        var reads = Script(s, null, Read(), Analyse(Analysis(Full())));
+        var sessionId = await s.CreateSessionAsync();
+        var entries = await TurnAsync(s, sessionId, "p1", Plain);
+
+        var drafting = s.Host.ModelClient.CapturedRequests.Where(r => r.SystemPrompt != LiupeiColdRead.Policy).ToArray();
+        Assert.Equal(["order_read", "analyze_relations"], drafting[0].Tools.Select(t => t.Name));
+        var content = Assert.Single(entries, e => e.Kind == WorkerEntryKinds.LiupeiResult).Content;
+        using var doc = JsonDocument.Parse(content);
+        Assert.Equal("entered", doc.RootElement.GetProperty("fact").GetProperty("route").GetString());
+        Assert.Equal(["confirmed", "confirmed", "confirmed"], Statuses(doc.RootElement));
+        Assert.Equal(["order_read", "order_read", "你说的"], doc.RootElement.GetProperty("basis").EnumerateArray().Select(b => b.GetProperty("source").GetString()));
+        Assert.DoesNotContain("表中", content);
+        Assert.DoesNotContain("依赖表", content);
+        Assert.Contains("先验收，发票到了再付款", drafting[^1].Messages[^1].Content);
+
+        // A cold read sees one passage and one relation, with no tool and nothing of the conversation.
+        Assert.Equal(3, reads.Count);
+        Assert.All(reads, r => { Assert.Single(r.Messages); Assert.Empty(r.Tools); });
+        Assert.Contains("「供应商先发货」妨碍「采购单 PO-7 付款」", reads[0].Messages[0].Content);
+        Assert.DoesNotContain("为什么卡住", reads[0].Messages[0].Content);
+    }
+
+    [Fact]
+    public async Task A20_AQuoteThatIsMissingInventedOrDoesNotSupportTheRelationDoesNotCount()
+    {
+        var (s, mcp) = await StartWithOrdersAsync();
+        await using var _ = s;
+        await using var __ = mcp;
+        var reads = Script(s, shown => shown.Contains("妨碍") ? "不成立" : "多半成立", Read(),
+            Analyse(Analysis([.. Full("仓库主管已经签字同意"), Link("b", "a", "helps")])));
+        var entries = await TurnAsync(s, await s.CreateSessionAsync(), "p1", Plain);
+        using var doc = JsonDocument.Parse(Assert.Single(entries, e => e.Kind == WorkerEntryKinds.LiupeiResult).Content);
+        Assert.Equal(["refuted", "unmatched", "unclear", "unquoted"], Statuses(doc.RootElement));
+        Assert.Equal("abstained", doc.RootElement.GetProperty("fact").GetProperty("route").GetString());
+        Assert.Empty(doc.RootElement.GetProperty("fact").GetProperty("candidates").EnumerateArray());
+        Assert.Equal(2, reads.Count);
+    }
+
+    [Fact]
+    public async Task A20_ARelationIsReadOnceAndTheRunsAreLimited()
+    {
+        var (s, mcp) = await StartWithOrdersAsync();
+        await using var _ = s;
+        await using var __ = mcp;
+        var args = Analysis(Full());
+        var reads = Script(s, null, Read(), Analyse(args, "a1"), Analyse(args, "a2"), Analyse(args, "a3"), Analyse(args, "a4"));
+        var entries = await TurnAsync(s, await s.CreateSessionAsync(), "p1", Plain);
+        Assert.Equal(3, entries.Count(e => e.Kind == WorkerEntryKinds.LiupeiResult));
+        Assert.Equal(3, reads.Count);
+        Assert.Contains(entries, e => e.Kind == "tool_result" && e.PayloadJson.Contains("ANALYSIS_REJECTED"));
+    }
+
+    [Fact]
+    public async Task A20_AnEarlierTurnsRecordMustBeReadAgain()
+    {
+        var (s, mcp) = await StartWithOrdersAsync();
+        await using var _ = s;
+        await using var __ = mcp;
+        var sessionId = await s.CreateSessionAsync();
+        Script(s, null, Read());
+        // A simple question is answered from the record; the kernel stays out.
+        Assert.DoesNotContain(await TurnAsync(s, sessionId, "p1", Plain), e => e.Kind == WorkerEntryKinds.LiupeiResult);
+        Script(s, null, Analyse(Analysis(Full())));
+        var entries = await TurnAsync(s, sessionId, "p2", "那先动哪一步？");
+        using var doc = JsonDocument.Parse(Assert.Single(entries, e => e.Kind == WorkerEntryKinds.LiupeiResult).Content);
+        Assert.Equal(["unmatched", "unmatched", "confirmed"], Statuses(doc.RootElement));
+    }
+
+    [Theory]
+    [InlineData("""{"goal":"付款"}""")]
+    [InlineData("""{"goal":"付款","factors":null,"links":null}""")]
+    [InlineData("""{"goal":"付款","factors":[{"id":"a","name":"甲"}],"links":[{"from":"a","to":"x","effect":"helps"}]}""")]
+    [InlineData("""{"goal":"付款","factors":[{"id":"a","name":"甲"},{"id":"b","name":"乙"}],"links":[{"from":"a","to":"b","effect":"helps"}]}""")]
+    [InlineData("not json")]
+    public async Task A20_ABadAnalysisGoesBackToTheModelNotToTheUser(string args)
     {
         await using var s = await WorkerScenario.StartAsync();
-        var entries = await TurnAsync(s, await s.CreateSessionAsync(), "l1", "帮我看看旧条目该怎么处理");
+        var reads = Script(s, null, Analyse(args));
+        var entries = await TurnAsync(s, await s.CreateSessionAsync(), "p1", Plain);
         Assert.DoesNotContain(entries, e => e.Kind == WorkerEntryKinds.LiupeiResult);
-        var request = Assert.Single(s.Host.ModelClient.CapturedRequests);
-        Assert.Empty(request.Tools);
-        Assert.Contains("```liupei-graph", request.SystemPrompt);
+        Assert.Contains("ANALYSIS_REJECTED", Assert.Single(entries, e => e.Kind == "tool_result").PayloadJson);
+        Assert.Empty(reads);
+    }
+
+    [Fact]
+    public async Task R13_AWriteToolTheModelNamesIsNeverRun()
+    {
+        var (s, mcp) = await StartWithOrdersAsync();
+        await using var _ = s;
+        await using var __ = mcp;
+        Script(s, null, new CoreToolCall("w1", "doc_write", """{"targetRef":"doc/1","expectedVersion":"v1"}"""));
+        var entries = await TurnAsync(s, await s.CreateSessionAsync(), "p1", Plain);
+        Assert.Contains("TOOL_NOT_OFFERED", Assert.Single(entries, e => e.Kind == "tool_result").PayloadJson);
+        Assert.DoesNotContain(entries, e => e.Kind == "confirmation_requested");
     }
 
     [Theory]
@@ -98,8 +242,9 @@ public sealed class LiupeiExecutorTests
         await using var s = await WorkerScenario.StartAsync();
         var text = Question.Replace("\"budget\":3", $"\"kernel\":\"{kernel}\",\"budget\":3").Replace("liupei-graph", "liupei-harness");
         var entries = await TurnAsync(s, await s.CreateSessionAsync(), "l1", text);
-        using var fact = JsonDocument.Parse(Assert.Single(entries, e => e.Kind == WorkerEntryKinds.LiupeiResult).Content);
-        Assert.Equal((route, code), (fact.RootElement.GetProperty("route").GetString(), fact.RootElement.GetProperty("code").GetString()));
+        using var result = JsonDocument.Parse(Assert.Single(entries, e => e.Kind == WorkerEntryKinds.LiupeiResult).Content);
+        var fact = result.RootElement.GetProperty("fact");
+        Assert.Equal((route, code), (fact.GetProperty("route").GetString(), fact.GetProperty("code").GetString()));
         Assert.Contains(code, Assert.Single(s.Host.ModelClient.CapturedRequests).Messages[^1].Content);
     }
 

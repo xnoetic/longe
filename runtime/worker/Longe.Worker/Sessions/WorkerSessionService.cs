@@ -1194,6 +1194,74 @@ public sealed class WorkerSessionService(
                 }, CoreDigest.Json),
                 watermark);
 
+        // Its own kind, so no enterprise tool can pass its output off as the kernel's. Returns what the model reads.
+        async Task<string> RecordLiupeiAsync(LiupeiResult result)
+        {
+            var json = WorkerLiupei.Serialize(result);
+            await store.AppendEntryAsync(
+                sessionId: sessionId,
+                expectedRevision: null,
+                role: "tool",
+                kind: WorkerEntryKinds.LiupeiResult,
+                content: json,
+                payloadJson: json,
+                taskId: taskId,
+                ct: CancellationToken.None).ConfigureAwait(false);
+            eventBus.Publish(sessionId, "turn.liupei", json);
+            return WorkerLiupei.Reference(json)!;
+        }
+
+        // R-9: live account status and AuthGeneration, checked before every model call.
+        async Task<bool> AccountMayCallAsync()
+        {
+            var live = await store.GetAccountAsync(session.TenantId, session.AccountId, CancellationToken.None).ConfigureAwait(false);
+            return live is not null &&
+                WorkerLifecyclePolicy.CanDispatch(
+                    new WorkerAccountRecord(live.Status, live.AuthGeneration, live.DataRetained),
+                    principal.Principal.AuthGeneration,
+                    WorkerRuntimeOp.ModelCall);
+        }
+
+        Task<RoutedModelCallResult> CallModelAsync(
+            string systemPrompt, IReadOnlyList<CoreModelMessage> input, IReadOnlyList<ToolDescriptor> tools, Func<string, CancellationToken, Task> onDelta) =>
+            WorkerByokService.IsByokAlias(resolvedModel.AliasId)
+                // F-5 / R-7 / R-12 / A-17: Re-check BYOK Public egress watermark & rate limit BEFORE EVERY step!
+                ? byokService.CompleteWithByokAsync(
+                    principal: principal,
+                    modelAlias: resolvedModel.AliasId,
+                    sessionId: sessionId,
+                    taskId: taskId,
+                    turnWatermark: watermark,
+                    systemPrompt: systemPrompt,
+                    messages: [.. input],
+                    tools: tools,
+                    onTextDelta: onDelta,
+                    ct: turnCt)
+                : modelPool.CompleteWithRoutingAsync(
+                    new RoutedModelCallRequest(
+                        TenantId: session.TenantId,
+                        AccountId: session.AccountId,
+                        SessionId: sessionId,
+                        TaskId: taskId,
+                        ModelAliasId: resolvedModel.AliasId,
+                        TurnWatermark: watermark,
+                        AcceptedBoundary: inFlightTurn.AcceptedBoundary,
+                        SystemPrompt: systemPrompt,
+                        Messages: [.. input],
+                        Tools: tools,
+                        AcceptedSources: accepted.ModelSources),
+                    onDelta,
+                    turnCt);
+
+        // R-13 §4: a cold read sees one passage and one claim, never the conversation, and nothing of it is streamed.
+        var liupeiAnalysis = new WorkerLiupeiAnalysis(async (system, shown) =>
+        {
+            if (!await AccountMayCallAsync().ConfigureAwait(false))
+                throw new AgentCoreException("ACCOUNT_INACTIVE", "账号当前不可用。");
+            var answer = await CallModelAsync(system, [new CoreModelMessage("user", shown)], [], (_, _) => Task.CompletedTask).ConfigureAwait(false);
+            return answer.Response.Text;
+        });
+
         try
         {
             if (liupeiText is not null)
@@ -1206,19 +1274,14 @@ public sealed class WorkerSessionService(
                 }
                 if (WorkerLiupei.HasTable(liupeiText))
                 {
-                    var result = WorkerLiupei.Serialize(WorkerLiupei.Run(liupeiText));
-                    // Its own kind, so no enterprise tool can pass its output off as the kernel's.
-                    await store.AppendEntryAsync(
-                        sessionId: sessionId,
-                        expectedRevision: null,
-                        role: "tool",
-                        kind: WorkerEntryKinds.LiupeiResult,
-                        content: result,
-                        payloadJson: result,
-                        taskId: taskId,
-                        ct: CancellationToken.None).ConfigureAwait(false);
-                    eventBus.Publish(sessionId, "turn.liupei", result);
-                    messages.Add(new CoreModelMessage("user", WorkerLiupei.Reference(result)!));
+                    var result = new LiupeiResult(WorkerLiupei.Run(liupeiText), []);
+                    messages.Add(new CoreModelMessage("user", await RecordLiupeiAsync(result).ConfigureAwait(false)));
+                }
+                else
+                {
+                    // Only what the user typed; earlier tool results are left out because the records may have changed since.
+                    foreach (var said in (await store.GetEntriesAsync(sessionId, 0, CancellationToken.None).ConfigureAwait(false)).Where(e => WorkerEntryKinds.IsTypedByUser(e.Kind)).Reverse())
+                        liupeiAnalysis.AddEvidence(WorkerLiupeiAnalysis.UserSource, said.Content);
                 }
             }
 
@@ -1230,13 +1293,7 @@ public sealed class WorkerSessionService(
                     return;
                 }
 
-                // R-9: Verify live account status & AuthGeneration before EVERY step!
-                var liveAccount = await store.GetAccountAsync(session.TenantId, session.AccountId, CancellationToken.None).ConfigureAwait(false);
-                if (liveAccount is null ||
-                    !WorkerLifecyclePolicy.CanDispatch(
-                        new WorkerAccountRecord(liveAccount.Status, liveAccount.AuthGeneration, liveAccount.DataRetained),
-                        principal.Principal.AuthGeneration,
-                        WorkerRuntimeOp.ModelCall))
+                if (!await AccountMayCallAsync().ConfigureAwait(false))
                 {
                     await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
                     return;
@@ -1256,70 +1313,31 @@ public sealed class WorkerSessionService(
                 var personalTools = liupeiText is null && inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
                     ? await personalMcpGateway.ListOfferedToolsAsync(principal, sessionId, watermark, turnCt).ConfigureAwait(false)
                     : [];
-                var offeredTools = liupeiText is null
-                    ? (IReadOnlyList<ToolDescriptor>)[.. BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools), .. personalTools]
-                    : [];
+                var allowedTools = BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools);
+                // R-13 §3: 六辔 Agent reads the enterprise's read-only tools and analyses; a table in the message needs neither.
+                IReadOnlyList<ToolDescriptor> offeredTools = liupeiText is null
+                    ? [.. allowedTools, .. personalTools]
+                    : WorkerLiupei.HasTable(liupeiText)
+                        ? []
+                        : [.. allowedTools.Where(t => t.Name != WorkerLiupeiAnalysis.ToolName &&
+                            enterpriseTools.Any(e => e.ToolName == t.Name && !e.IsWrite)), WorkerLiupeiAnalysis.Descriptor];
 
                 RoutedModelCallResult routed;
                 try
                 {
-                    if (WorkerByokService.IsByokAlias(resolvedModel.AliasId))
+                    routed = await CallModelAsync(frozenSystemPrompt, messages, offeredTools, (deltaText, _) =>
                     {
-                        // F-5 / R-7 / R-12 / A-17: Re-check BYOK Public egress watermark & rate limit BEFORE EVERY step!
-                        routed = await byokService.CompleteWithByokAsync(
-                            principal: principal,
-                            modelAlias: resolvedModel.AliasId,
-                            sessionId: sessionId,
-                            taskId: taskId,
-                            turnWatermark: watermark,
-                            systemPrompt: frozenSystemPrompt,
-                            messages: [..messages],
-                            tools: offeredTools,
-                            onTextDelta: (deltaText, _) =>
+                        if (!string.IsNullOrEmpty(deltaText))
+                        {
+                            eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
                             {
-                                if (!string.IsNullOrEmpty(deltaText))
-                                {
-                                    eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
-                                    {
-                                        taskId,
-                                        step,
-                                        delta = deltaText
-                                    }, CoreDigest.Json));
-                                }
-                                return Task.CompletedTask;
-                            },
-                            ct: turnCt).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        routed = await modelPool.CompleteWithRoutingAsync(
-                            new RoutedModelCallRequest(
-                                TenantId: session.TenantId,
-                                AccountId: session.AccountId,
-                                SessionId: sessionId,
-                                TaskId: taskId,
-                                ModelAliasId: resolvedModel.AliasId,
-                                TurnWatermark: watermark,
-                                AcceptedBoundary: inFlightTurn.AcceptedBoundary,
-                                SystemPrompt: frozenSystemPrompt,
-                                Messages: [..messages],
-                                Tools: offeredTools,
-                                AcceptedSources: accepted.ModelSources),
-                            (deltaText, _) =>
-                            {
-                                if (!string.IsNullOrEmpty(deltaText))
-                                {
-                                    eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
-                                    {
-                                        taskId,
-                                        step,
-                                        delta = deltaText
-                                    }, CoreDigest.Json));
-                                }
-                                return Task.CompletedTask;
-                            },
-                            turnCt).ConfigureAwait(false);
-                    }
+                                taskId,
+                                step,
+                                delta = deltaText
+                            }, CoreDigest.Json));
+                        }
+                        return Task.CompletedTask;
+                    }).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
                 {
@@ -1352,12 +1370,42 @@ public sealed class WorkerSessionService(
                         return;
                     }
 
-                    // R-13 §3: nothing was offered, so a name the model made up is answered, never run.
-                    if (liupeiText is not null)
+                    // R-13 §3: a tool that was not offered is answered, never run, whatever name the model gives.
+                    if (liupeiText is not null && offeredTools.All(t => t.Name != call.ToolName))
                     {
-                        const string noTools = "错误：六辔 Agent 的回合不提供任何工具（R-13）。";
-                        await RecordToolEntryAsync(sessionId, taskId, step, call, false, "TOOL_NOT_OFFERED", noTools, watermark, []).ConfigureAwait(false);
-                        stepOutputs.Add((call.CallId, noTools));
+                        const string notOffered = "错误：六辔 Agent 的回合不提供这个工具（R-13）。";
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, false, "TOOL_NOT_OFFERED", notOffered, watermark, []).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, notOffered));
+                        continue;
+                    }
+
+                    if (liupeiText is not null && call.ToolName == WorkerLiupeiAnalysis.ToolName)
+                    {
+                        LiupeiResult? analysis;
+                        string? analysisError;
+                        try
+                        {
+                            (analysis, analysisError) = await liupeiAnalysis.RunAsync(call.ArgumentsJson).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
+                        {
+                            await FinalizeStoppedAsync(handle, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
+                            return;
+                        }
+                        catch (AgentCoreException ex) when (ex.Code == "ACCOUNT_INACTIVE")
+                        {
+                            await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
+                            return;
+                        }
+                        catch (AgentCoreException ex)
+                        {
+                            await FinalizeFailedAsync(handle, watermark, ex.Code, ex.Message).ConfigureAwait(false);
+                            return;
+                        }
+
+                        if (analysis is null)
+                            await RecordToolEntryAsync(sessionId, taskId, step, call, false, "ANALYSIS_REJECTED", analysisError!, watermark, []).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, analysis is null ? analysisError! : await RecordLiupeiAsync(analysis).ConfigureAwait(false)));
                         continue;
                     }
 
@@ -1549,6 +1597,8 @@ public sealed class WorkerSessionService(
                         watermark = WorkerTaintPolicy.SessionIngest(watermark, mcpRes.EffectiveSensitivity);
                         completedToolSteps++;
                         await RecordToolEntryAsync(sessionId, taskId, step, call, mcpRes.Succeeded, mcpRes.ErrorCode, mcpRes.Output, mcpRes.EffectiveSensitivity, mcpRes.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
+                        if (mcpRes.Succeeded)
+                            liupeiAnalysis.AddEvidence(call.ToolName, mcpRes.Output);
                         stepOutputs.Add((call.CallId, mcpRes.Output));
                         continue;
                     }
