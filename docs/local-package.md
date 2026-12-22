@@ -33,6 +33,9 @@
 | `capabilities` | 需要哪种能力就列出哪种。契约 1.x 只支持本应用的 `data.read` 和 `data.write`。 | 未声明、未知、重复或越界的调用不应生效。能力须属于所落的契约版本。此处未引入 Agent 授权。 |
 | `dependencies` | 可省略。每项写 `publisher`（发布者公钥的 SHA-256 指纹，即预检显示的指纹）、`packageId` 和 `versions`（写法同 `contract`，可以跨主版本），同一应用只写一次，不能依赖自己（宿主 R-16）。可以指向另一位发布者的应用，预检单独标出。 | 被依赖的应用未启用、需修复或版本不在范围内时，不安装、不升级、不启用、不恢复。它还被依赖时，不能停用、卸载或升级、恢复到范围外。会让应用之间依赖成环的包被拒。普通应用不能依赖靠开发者模式安装的应用。依赖只管在场，不能读写、调用或看见对方（D-52、D-63）。被依赖的是随附工作台时也一样：依赖它的应用还在启用、又不接受工作台的新版本时，工作台的升级和恢复在确认前被拒，管理页列出拦住它的应用和各自的发布者，包括另一位发布者的应用。先停用这些应用，再更新工作台（宿主 S-25）。 |
 | `experimental` | 可省略。列出要试用的试验接口，只能写 Longe 登记过的名字（宿主 R-22）。 | 开发者模式关闭时有内容就拒绝。接口正式发布或取消后，已装的应用在启动复核时进入修复，改用正式写法重新打包后恢复（D-64）。Longe 现在还没有登记试验接口。 |
+| `provides` | 可省略。开放给其他应用的接口，每项写 `interface` 和 `operations`。接口名是 `<命名者的包 ID>.<名字>@<主版本>`，可以是别人起的名字，`longe.` 开头的留给 Longe。每个操作写 `name`、`effect`（`read` 或 `write`）和 `input`、`output` 两组字段名（宿主 R-29）。 | 全部操作合起来是接口的结构，由 Longe 算出摘要。改了结构或撤掉接口，用着它的接线作废，要用户重新接。不改结构的升级自动沿用。 |
+| `consumes` | 可省略。要用的接口，每项写 `interface`、`scope`（用到的操作名）和 `providers`（只接一个写 `one`，可以接多个写 `many`）。不能点名是谁，要点名写 `dependencies`。 | 装上不等于能用，每条接线都要用户在应用管理里确认。升级后多用了操作或多要了能力，接线停下来等用户重新确认。 |
+| `supersedes` | 可省略。写在 `provides` 里的接口名，表示安装时接替现在的提供方。 | 只有安装时生效，预检逐款列出会被改接的应用。升级、启用和恢复都不接替（D-92）。 |
 
 ## 打包与确认
 
@@ -76,6 +79,20 @@ window.Longe.ready()
 Host 持有管理会话与应用调用凭据。应用页无权指定另一个应用、修改代次或执行管理命令。管理用户能单独导出自己的数据。停用、卸载、版本替换、进程重新启动后，旧调用一律重新校验。
 
 ### 如何停止页面中的任务
+
+清单里写了 `provides` 的应用，页面打开后用 `window.Longe.provide` 承接调用。写了 `consumes` 的应用用 `window.Longe.call` 发起。完整的例子见[接线随记](../tests/applications/wired-notes/notes.html)和[接线待办](../tests/applications/wired-tasks/tasks.html)。
+
+```js
+// 随记这一边。没有调用过 provide 的页面算没在运行。
+window.Longe.provide({ 'dev.example.notes.lines@1': {
+  find: async ({ query }) => ({ lines: linesContaining(query) })
+} })
+
+// 待办那一边。拒绝时 error.message 是代码，不说明对方是谁。
+const { lines } = await window.Longe.call('dev.example.notes.lines@1', 'find', { query: '周三' })
+```
+
+输入和答复都是对象，只能带清单里写的字段，各不超过 64 KiB。提供方要在 30 秒内答复。调用期间任一边停用、升级，或用户撤回了接线，答复 `WIRING_ENDED`，结果不交付，重试是一次新的调用。可以接多个提供方时，先用 `window.Longe.connections(接口名)` 取得编号，再作为 `call` 的第四个参数传入。各个代码的含义见[宿主规则](../semantics/host/03-rules.md) R-29 至 R-36，`./lg why call` 说明眼下为什么被拒。确认、撤回和接替清单的界面随 [#134](https://github.com/xnoetic/longe/issues/134)，在那之前应用管理里还不能接线。
 
 `window.Longe.signal` 是当前页面的 `AbortSignal`。可以在应用内用 `input.addEventListener('input', update, { signal: window.Longe.signal })` 管理监听。长任务还需监听 `abort` 并执行自己的清理。停用、卸载或切换版本后，管理页获知原实例失效时通知旧页面。重新打开会获得独立的信号。旧页面的输入仍可复制。试运行失败且原实例没有被替换时，不应停止原实例的任务。
 
