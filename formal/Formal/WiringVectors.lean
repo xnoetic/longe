@@ -6,10 +6,11 @@ import Formal.AdmissionVectors
 
 * `status`：一条同意在两边各种记录下当前能不能用；
 * `taken`：安装预检的接替清单；
+* `answer`：一次调用由谁承接，没有人时是空的；
 * `play`：从新档案起的一串动作，逐步的答复和最后每条同意的指向、编号与能不能用；
 * `deliver`：受理一次调用之后再经过一串动作，结果还交不交付。
 
-M4-31、M4-32、M4-34、M4-35 裁定之前，向量照待裁定的候选一算。
+接替范围、只在安装时接替、页面未开、变宽后回到原范围和范围的含义照 D-92 算。
 -/
 namespace Formal.Wiring
 
@@ -226,12 +227,20 @@ def playVectors : List String :=
     playCase "upgrade-provider-wider-then-back"
       (joined ++ [upgrade "notes" (pkg 2 [(notesRead, 7)] [] [] [1, 2]), upgrade "notes" notesPkg, on "notes"]),
     playCase "upgrade-user-wider-scope" (joined ++ [upgrade "tasks" (pkg 1 [] [(notesRead, false, [1, 2])] []), on "tasks"]),
+    playCase "upgrade-user-wider-scope-then-back"
+      (joined ++ [upgrade "tasks" (pkg 1 [] [(notesRead, false, [1, 2])] []), upgrade "tasks" tasksPkg, on "tasks"]),
+    playCase "upgrade-user-narrower-scope"
+      [install "tasks" (pkg 1 [] [(notesRead, false, [1, 2])] []), install "notes" notesPkg, on "tasks", on "notes",
+       agree "tasks" "notes" notesRead, upgrade "tasks" tasksPkg, on "tasks"],
     playCase "upgrade-user-wider-caps" (joined ++ [upgrade "tasks" (pkg 1 [] [(notesRead, false, [1])] [] [1, 2]), on "tasks"]),
     playCase "provider-rekeyed" (joined ++ [upgrade "notes" (pkg 9 [(notesRead, 7)] [] []), on "notes"]),
+    playCase "user-rekeyed" (joined ++ [upgrade "tasks" (pkg 8 [] [(notesRead, false, [1])] []), on "tasks"]),
     -- 作废
     playCase "upgrade-withdraws-interface" (joined ++ [upgrade "notes" (pkg 2 [] [] []), on "notes"]),
     playCase "withdrawn-then-offered-again"
       (joined ++ [upgrade "notes" (pkg 2 [] [] []), upgrade "notes" notesPkg, on "notes"]),
+    playCase "upgrade-user-drops-interface"
+      (joined ++ [upgrade "tasks" (pkg 1 [] [] []), upgrade "tasks" tasksPkg, on "tasks"]),
     playCase "upgrade-changes-shape" (joined ++ [upgrade "notes" (pkg 2 [(notesRead, 8)] [] []), on "notes"]),
     playCase "provider-reinstalled" (joined ++ [remove "notes", install "notes" notesPkg, on "notes"]),
     playCase "user-reinstalled" (joined ++ [remove "tasks", install "tasks" tasksPkg, on "tasks"]),
@@ -322,7 +331,34 @@ def takenVectors : List String :=
     takenCase "built-in" own "models" modelsPkg,
     takenCase "built-in-and-client" (own ++ [install "writer" writerPkg, agree "writer" "workbench" models]) "models" modelsPkg,
     takenCase "second-taker" (own ++ [install "models" modelsPkg]) "memo" modelsPkg,
+    takenCase "built-in-after-taker-removed" (own ++ [install "models" modelsPkg, remove "models"]) "memo" modelsPkg,
     takenCase "declares-but-does-not-offer" joined "memo" (pkg 3 [] [] [notesRead]) ]
+
+/-! ## 由谁承接 -/
+
+def answerCase (name : String) (before : List Do) (u i : String) : String :=
+  let w := (play empty before).1
+  vec "answer" name (worldFields w ++ [("user", strJson u), ("interface", strJson i)])
+    (strJson ((answering w u i).getD ""))
+
+def answerVectors : List String :=
+  let own := [install "workbench" workbenchPkg, on "workbench"]
+  let taken := own ++ [install "models" modelsPkg, on "models"]
+  let wider := pkg 6 [(models, 9)] [] [models] [1, 2]
+  [ answerCase "nobody-wired" pair "tasks" notesRead,
+    answerCase "wired" joined "tasks" notesRead,
+    answerCase "wired-provider-disabled" (joined ++ [stop "notes"]) "tasks" notesRead,
+    answerCase "wired-provider-damaged" (joined ++ [damaged "notes"]) "tasks" notesRead,
+    answerCase "wired-provider-removed" (joined ++ [remove "notes"]) "tasks" notesRead,
+    answerCase "own-part" own "workbench" models,
+    answerCase "own-part-taken-over" taken "workbench" models,
+    answerCase "own-part-taker-page-closed" (taken ++ [off "models"]) "workbench" models,
+    answerCase "own-part-taker-disabled" (taken ++ [stop "models"]) "workbench" models,
+    answerCase "own-part-taker-damaged" (taken ++ [damaged "models"]) "workbench" models,
+    answerCase "own-part-taker-removed" (taken ++ [remove "models"]) "workbench" models,
+    answerCase "own-part-taker-enabled-again" (taken ++ [stop "models", enable "models" modelsPkg, on "models"]) "workbench" models,
+    answerCase "own-part-taker-wider" (taken ++ [upgrade "models" wider, on "models"]) "workbench" models,
+    answerCase "own-part-taker-wider-and-disabled" (taken ++ [upgrade "models" wider, stop "models"]) "workbench" models ]
 
 /-! ## 结果交不交付 -/
 
@@ -351,7 +387,9 @@ def deliverVectors : List String :=
     deliverCase "provider-upgraded" [upgrade "notes" notesPkg, on "notes"],
     deliverCase "user-upgraded" [upgrade "tasks" tasksPkg, on "tasks"],
     deliverCase "provider-damaged" [damaged "notes"],
+    deliverCase "user-damaged" [damaged "tasks"],
     deliverCase "provider-uninstalled" [remove "notes"],
+    deliverCase "user-uninstalled" [remove "tasks"],
     deliverCase "provider-reinstalled-and-confirmed"
       [remove "notes", install "notes" notesPkg, on "notes", agree "tasks" "notes" notesRead],
     deliverCase "revoked" [undo "tasks" "notes" notesRead],
@@ -361,6 +399,6 @@ def deliverVectors : List String :=
 
 def vectorFile : VectorFile :=
   { fileName := "wiring-vectors.json"
-    vectors := statusVectors ++ takenVectors ++ playVectors ++ deliverVectors }
+    vectors := statusVectors ++ takenVectors ++ answerVectors ++ playVectors ++ deliverVectors }
 
 end Formal.Wiring

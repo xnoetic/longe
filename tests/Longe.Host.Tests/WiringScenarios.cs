@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Longe.Host.Tests;
 
-// M4 interfaces and wiring, A-64..A-69 and A-71..A-77, on real signatures, journals and runtime. Pages are
+// M4 interfaces and wiring, A-64..A-69 and A-71..A-79, on real signatures, journals and runtime. Pages are
 // transport-level peers here; the script half runs in tests/browser. A-70 needs key rotation (D-15), which
 // does not exist yet: only the model covers it.
 public sealed partial class CenterScenarios
@@ -586,6 +586,137 @@ public sealed partial class CenterScenarios
         await Close(host);
     }
 
+    // A-74, R-34, D-71 second point. The application that took over a part its user carries itself goes out.
+    [Theory]
+    [InlineData("disable")]
+    [InlineData("damage")]
+    [InlineData("uninstall")]
+    public async Task A74_AnApplicationUsesItsOwnPartWhileTheOneThatTookItOverIsOut(string how)
+    {
+        var host = await Open();
+        var center = host.Center;
+        var bench = await Put(center,Wired("workbench",provides:[Opens(Models)],consumes:[Wants(Models)]));
+        var writer = await Put(center,Wired("writer",consumes:[Wants(Models)]));
+        var models = await Put(center,Wired("models",provides:[Opens(Models)],supersedes:[Models]));
+        Confirm(center,writer,models,Models);
+        var consents = Kept().Consents.Length;
+        var own = await Visit(center,bench,Says("自带"));
+        // Open or not, it is in place: a closed page is opened by the user, not replaced.
+        Assert.Equal("PROVIDER_STOPPED",await Ask(center,own,name:Models));
+        await Visit(center,models,Says("模型"));
+        Assert.Equal("模型",await Ask(center,own,name:Models));
+
+        if (how == "damage")
+        {
+            Damage(models);
+            await Close(host);
+            host = await Open();
+            center = host.Center;
+            own = await Visit(center,bench,Says("自带"));
+        }
+        else await Do(center,models,how);
+        Assert.Equal("自带",await Ask(center,own,name:Models));
+        // One without a part of its own gets nobody else's.
+        Assert.Equal(how == "uninstall" ? "WIRING_MISSING" : "PROVIDER_STOPPED",await Ask(center,await Visit(center,writer),name:Models));
+        var row = Row(center,bench);
+        Assert.Equal((true,"OK",bench),(row.Own,row.Code,row.Provider!.Key));
+        Assert.Equal(how == "uninstall" ? null : models,row.Idle?.Key);
+        if (how != "uninstall") Assert.Equal(["provider:" + (how == "disable" ? "disabled" : "repair")],Why(row));
+        // Nothing was decided again: the same consents are on disk.
+        Assert.Equal(consents,Kept().Consents.Length);
+
+        if (how == "disable")
+        {
+            // Back in place without asking. What its own part was still answering is dropped.
+            var slow = await Visit(center,bench);
+            var waiting = Ask(center,slow,name:Models);
+            var request = await slow.First.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Do(center,models,"enable");
+            slow.Release(request,new { items=new[] { "迟到" } });
+            Assert.Equal("WIRING_ENDED",await waiting);
+            Assert.Equal(("user","replaced"),(Row(center,bench).Ended!.Side,Row(center,bench).Ended!.Reason));
+            await Visit(center,models,Says("模型"));
+            Assert.Equal("模型",await Ask(center,slow,name:Models));
+            Assert.Null(Row(center,bench).Idle);
+        }
+        await Close(host);
+    }
+
+    // A-78. How the three fields are written. Every refusal comes before anything is written.
+    [Fact]
+    public async Task A78_AManifestThatWritesItsInterfacesWrongIsRefusedAndNothingIsWritten()
+    {
+        var host = await Open();
+        const string shape = "\"operations\":[{\"name\":\"list\",\"effect\":\"read\",\"input\":[],\"output\":[\"items\"]}]";
+        string Provide(string name, string body = shape, string more = "") => $",\"provides\":[{{\"interface\":\"{name}\",{body}{more}}}]";
+        string Consume(string name, string scope = "\"list\"", string more = "") =>
+            $",\"consumes\":[{{\"interface\":\"{name}\",\"scope\":[{scope}],\"providers\":\"one\"{more}}}]";
+        string Refusal(string fields) => Refused(() => host.Center.Inspect(Raw(Manifest("odd",fields),"odd.html"))).Code;
+        string[] Written() => Directory.EnumerateFiles(home,"*",SearchOption.AllDirectories)
+            .Select(f => f + ":" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(f)))).Order(StringComparer.Ordinal).ToArray();
+        // The same manifest written right is accepted, so each refusal below is about its one mistake.
+        Assert.Equal("install",host.Center.Inspect(Raw(Manifest("odd",Provide(Reading) + Consume(Models)),"odd.html")).Action);
+        var before = Written();
+        foreach (var name in new[] { "read@1","notes.read@1","test.notes.read","test.notes.read@0","test.notes.read@01" })
+        {
+            Assert.Equal((name,"BAD_PACKAGE"),(name,Refusal(Provide(name))));
+            Assert.Equal((name,"BAD_PACKAGE"),(name,Refusal(Consume(name))));
+        }
+        var (offer,use) = ($"{{\"interface\":\"{Reading}\",{shape}}}",$"{{\"interface\":\"{Reading}\",\"scope\":[\"list\"],\"providers\":\"one\"}}");
+        foreach (var fields in new[]
+        {
+            $",\"provides\":[{offer},{offer}]",$",\"consumes\":[{use},{use}]",Provide(Reading) + $",\"supersedes\":[\"{Reading}\",\"{Reading}\"]",
+            Provide(Reading,"\"operations\":[]"),Provide(Reading,more:",\"digest\":\"" + new string('a',64) + "\""),
+            Consume(Reading,more:",\"provider\":\"test.notes\""),Consume(Reading,scope:"")
+        })
+            Assert.Equal((fields,"BAD_PACKAGE"),(fields,Refusal(fields)));
+        foreach (var fields in new[] { Provide("longe.files@1"),Consume("longe.files@1") })
+            Assert.Equal((fields,"UNSUPPORTED_PERMISSION"),(fields,Refusal(fields)));
+        Assert.Equal(before,Written());
+        Assert.Empty(host.Center.State().Applications);
+        await Close(host);
+    }
+
+    // A-79. Several providers: each wiring stands alone, nothing takes over, and going to one ends them all.
+    [Fact]
+    public async Task A79_SeveralProvidersStandAloneUntilTheirUserTakesOnlyOne()
+    {
+        var host = await Open();
+        var center = host.Center;
+        SignedBundle Agent(string version, bool many) => Wired("agent",version,consumes:[Wants(many:many)]);
+        var (agent,notes) = (await Put(center,Agent("1.0.0",true)),await Put(center,NotesApp()));
+        Confirm(center,agent,notes);
+        var first = Kept().Consents;
+        Assert.Empty(center.Inspect(MemoApp()).Takeover);
+        var memo = await Put(center,MemoApp());
+        Assert.Equal(first.Select(c => (c.Provider,c.Serial)),Kept().Consents.Select(c => (c.Provider,c.Serial)));
+
+        Confirm(center,agent,memo);
+        await Visit(center,notes,Says("随记"));
+        await Visit(center,memo,Says("便签"));
+        var user = await Visit(center,agent);
+        async Task<string[]> Answers()
+        {
+            var found = new List<string>();
+            foreach (var c in center.WiringConnections(user.Page,Reading)) found.Add(await Ask(center,user,connection:c.Connection));
+            return found.Order(StringComparer.Ordinal).ToArray();
+        }
+        Assert.Equal(new[] { "随记","便签" }.Order(StringComparer.Ordinal),await Answers());
+        center.RevokeWiring(Between(center,agent,notes));
+        Assert.Equal(["便签"],await Answers());
+
+        Confirm(center,agent,notes);
+        await Put(center,Agent("1.1.0",false));
+        user = await Visit(center,agent);
+        Assert.Equal("WIRING_MISSING",await Ask(center,user));
+        Assert.Equal(["user:narrowed","user:narrowed"],center.WiringState().Rows.Where(r => r.User.Key == agent).SelectMany(Why));
+        await Put(center,Agent("1.2.0",true));
+        user = await Visit(center,agent);
+        Assert.Empty(center.WiringConnections(user.Page,Reading));
+        Assert.Equal("WIRING_MISSING",await Ask(center,user));
+        await Close(host);
+    }
+
     private sealed class Defaults(params WiringLink[] plan) : IApplicationServices
     {
         public IReadOnlyList<BundledPackage> Included => [];
@@ -778,9 +909,9 @@ public sealed partial class CenterScenarios
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(root.FullName,"formal","vectors","wiring-vectors.json"))) root = root.Parent!;
         using var file = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root.FullName,"formal","vectors","wiring-vectors.json")));
-        // D-15 is not implemented: an installed application cannot change its key, so that sequence stays in the model.
+        // D-15 is not implemented: an installed application cannot change its key, so those sequences stay in the model.
         return file.RootElement.GetProperty("vectors").EnumerateArray().Where(v => v.GetProperty("op").GetString() == "play" &&
-            v.GetProperty("name").GetString() != "provider-rekeyed").Select(v => v.Clone()).ToArray();
+            v.GetProperty("name").GetString() is not ("provider-rekeyed" or "user-rekeyed")).Select(v => v.Clone()).ToArray();
     }
 
     // Formal.Wiring's whole sequences on real packages: every activation is a signed install or upgrade with its

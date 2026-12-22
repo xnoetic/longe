@@ -38,7 +38,9 @@ export function explainCalls(view, app) {
     action:'call',app:row.user.packageId,interface:row.interface,scope:row.scope,
     provider:party(row.provider),...(row.own ? { own:true } : {}),
     allowed:row.code === 'OK',code:row.code,
-    reason:row.code === 'OK' ? (row.own ? '用的是自己开放的接口，不用接线。' : '当前可以调用。') :
+    ...(row.idle ? { idle:party(row.idle) } : {}),
+    reason:row.idle ? '接替它的应用停用了或需修复，现在用自己带着的那一块。' :
+      row.code === 'OK' ? (row.own ? '用的是自己开放的接口，不用接线。' : '当前可以调用。') :
       row.code === 'NO_APP' ? '使用方的页面没有打开。' : errors[row.code],
     ...(row.reasons.length ? { detail:row.reasons.map(explain) } : {}),
     ...(row.code === 'WIRING_MISSING' && row.candidates.length ? { candidates:row.candidates.map(party) } : {}),

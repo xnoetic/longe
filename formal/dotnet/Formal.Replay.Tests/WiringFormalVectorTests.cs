@@ -136,6 +136,9 @@ public sealed class WiringFormalVectorTests
                 Assert.Equal(v.GetString("expected"), string.Join(",", Wiring.Taken(World(v), Ledger(v), v.GetString("app"),
                     Offers(package), Supersedes(package), v.GetString("how")).Select(m => m.User + ":" + m.Interface)));
                 break;
+            case "answer":
+                Assert.Equal(v.GetString("expected"), Wiring.Answering(World(v), Ledger(v), v.GetString("user"), v.GetString("interface")) ?? "");
+                break;
             case "play":
                 var (apps, ledger, outcomes) = (new List<WiringNode>(), WiringLedger.Empty, new List<string>());
                 foreach (var act in v.Get("actions").EnumerateArray())
@@ -160,5 +163,5 @@ public sealed class WiringFormalVectorTests
 
     [Fact]
     public void EveryOpIsReplayed() =>
-        Assert.Equal(new[] { "status", "taken", "play", "deliver" }, FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray());
+        Assert.Equal(new[] { "status", "taken", "answer", "play", "deliver" }, FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray());
 }

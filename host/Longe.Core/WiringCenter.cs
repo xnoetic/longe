@@ -10,10 +10,10 @@ namespace Longe.Core;
 public sealed record WiringParty(string? Key, string Name, string Publisher, string PackageId, long Revision);
 
 /// <summary>R-6, R-31. One interface an application wants, who it is wired to and what a call would get now.
-/// <c>Own</c>: it carries this interface itself and nobody took it over. <c>Ended</c>: why the last accepted
-/// call was dropped, in this run only.</summary>
+/// <c>Own</c>: it uses the part it carries itself. <c>Idle</c>: the application that took that part over and is
+/// disabled or in repair. <c>Ended</c>: why the last accepted call was dropped, in this run only.</summary>
 public sealed record WiringRow(WiringParty User, string Interface, bool Many, string[] Scope, WiringParty? Provider, bool Own,
-    string Code, WiringReason[] Reasons, WiringParty[] Candidates, WiringReason? Ended);
+    string Code, WiringReason[] Reasons, WiringParty[] Candidates, WiringReason? Ended, WiringParty? Idle = null);
 
 /// <summary><c>Readable</c> is false when the consent file cannot be read: nothing is wired and nothing is overwritten.</summary>
 public sealed record WiringView(bool Readable, WiringRow[] Rows);
@@ -57,7 +57,7 @@ public sealed partial class ApplicationCenter
     // R-36. How long a provider's page may take. An answer after that is not delivered.
     internal TimeSpan WiringLimit { get; init; } = TimeSpan.FromSeconds(30);
 
-    private sealed record Flight(long Id, WiringPage Caller, WiringPage Callee, WiringCall? Call, string Interface, InterfaceOperation Operation)
+    private sealed record Flight(long Id, string User, WiringPage Caller, WiringPage Callee, WiringCall? Call, string Interface, InterfaceOperation Operation)
     {
         internal TaskCompletionSource<JsonElement> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -168,6 +168,9 @@ public sealed partial class ApplicationCenter
                 {
                     var provider = Side(c.Provider,provider:true);
                     var reasons = Wiring.Explain(user,provider,c);
+                    // R-34. It uses its own meanwhile. The owner still sees who took it over and why that one is out.
+                    if (Wiring.Live(user,provider,c) && Wiring.OwnMeanwhile(user,provider,use.Interface))
+                        return Row(Party(node.Id,node.Revision),true,"OK",reasons) with { Idle=Party(c.Provider,provider.Revision) };
                     return Row(Party(c.Provider,provider.Revision),false,Refusal(Wiring.Status(user,provider,c),provider),reasons);
                 }));
             }
@@ -409,6 +412,8 @@ public sealed partial class ApplicationCenter
         var consents = ledger.Consents.Where(c => c.User == user.Id && c.Interface == name)
             .Select(c => (Consent:c,Provider:Side(c.Provider,provider:true))).Where(x => Wiring.Live(user,x.Provider,x.Consent)).ToArray();
         if (connection != null) consents = consents.Where(x => Connection(x.Consent) == connection).ToArray();
+        // R-34. The application that took over this part is out: its user answers itself.
+        else if (consents is [var only] && Wiring.OwnMeanwhile(user,only.Provider,name)) consents = [];
         WiringPage callee;
         WiringCall? call = null;
         if (consents.Length == 0)
@@ -430,7 +435,7 @@ public sealed partial class ApplicationCenter
             throw new HostError("INTERFACE_NOT_DECLARED");
         if (!Shaped(input,structure.Input)) throw new HostError("BAD_INPUT",400);
         if (flights.Values.Count(f => f.Caller == page) >= MaxFlights) throw new HostError("UNAVAILABLE",429);
-        return new Flight(++flightSequence,page,callee,call,name,structure);
+        return new Flight(++flightSequence,user.Id,page,callee,call,name,structure);
     }
 
     // R-29. Only the fields the structure names.
@@ -458,7 +463,7 @@ public sealed partial class ApplicationCenter
     private void End(Flight flight, WiringReason reason)
     {
         flights.Remove(flight.Id);
-        if (flight.Call is { } call) ended[(call.Consent.User,flight.Interface)] = reason;
+        ended[(flight.User,flight.Interface)] = reason;
         flight.Done.TrySetException(new HostError("WIRING_ENDED"));
         // The caller may be gone with its page. Its failure is expected and already recorded.
         _ = flight.Done.Task.Exception;
@@ -467,8 +472,10 @@ public sealed partial class ApplicationCenter
     // R-36 (delivers). Null while the result may still be handed over.
     private WiringReason? Why(Flight flight)
     {
-        if (flight.Call is not { } call) return flight.Caller.Closed || flight.Callee.Closed ? new("user","closed",[]) : null;
         if (wiring == null) return new("user","revoked",[]);
+        // Its own part answered. Dropped when another application is in place by now.
+        if (flight.Call is not { } call) return flight.Caller.Closed || flight.Callee.Closed ? new("user","closed",[]) :
+            Wiring.Answering(WiringWorld(),wiring,flight.User,flight.Interface) == flight.User ? null : new("user","replaced",[]);
         var (user,provider) = (Side(call.Consent.User,provider:false),Side(call.Consent.Provider,provider:true));
         if (Wiring.Delivers(user,provider,wiring,call)) return null;
         if (!wiring.Consents.Any(c => c.Serial == call.Consent.Serial))

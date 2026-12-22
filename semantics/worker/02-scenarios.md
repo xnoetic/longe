@@ -2,7 +2,7 @@
 
 [词表](01-glossary.md) · [规则](03-rules.md) · [接入契约](04-protocol.md) · [验收](06-acceptance.md)
 
-按 [D-88](../decisions.md) 与 [D-90](../decisions.md) 定稿，对应 [Longe Worker 设计](../../docs/longe-worker.md)与 [#183](https://github.com/xnoetic/longe/issues/183)。当前为语义定稿阶段，尚未实现。
+按 [D-88](../decisions.md) 与 [D-90](../decisions.md) 定稿，对应 [Longe Worker 设计](../../docs/longe-worker.md)与 [#183](https://github.com/xnoetic/longe/issues/183)。实现状态见[进度](progress.md)。
 
 ## F-1 多账户独立会话与共享引擎
 里程碑：M10

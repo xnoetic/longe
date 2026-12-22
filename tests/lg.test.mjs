@@ -270,5 +270,10 @@ test('why call puts every wiring reason into words and never invents one', () =>
   assert.equal(explainCalls({ readable:false,rows:[] }).code,'READ_ONLY')
   const both = explainCalls({ readable:true,rows:[row({ code:'OK' }),row({ code:'OK',own:true,ended:{ side:'user',reason:'revoked',items:[] } })] })
   assert.deepEqual(both.calls.map(c => [c.allowed,c.own ?? false,c.ended?.code]),[[true,false,undefined],[true,true,'WIRING_ENDED']])
+  // R-34. Its own part while the application that took it over is out: allowed, and who is out and why.
+  const meanwhile = explainCalls({ readable:true,rows:[row({ code:'OK',own:true,idle:{ name:'模型',publisher:'p',packageId:'dev.longe.models' },
+    reasons:[{ side:'provider',reason:'disabled',items:[] }] })] })
+  assert.deepEqual([meanwhile.allowed,meanwhile.idle.app,meanwhile.detail[0].text],[true,'dev.longe.models','提供方已停用'])
+  assert.match(meanwhile.reason,/自己带着/)
   assert.equal(explainCalls({ readable:true,rows:[row({})] },'dev.longe.other').code,'INTERFACE_NOT_DECLARED')
 })

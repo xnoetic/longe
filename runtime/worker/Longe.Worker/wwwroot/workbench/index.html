@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Longe Worker 工作台</title>
+  <link rel="stylesheet" href="/workbench/workbench.css">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19m-14 0 1.4-1.4M17.6 6.4 19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.6 14.7A9 9 0 1 1 9.4 3.4a8.8 8.8 0 0 0 11.2 11.3z"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.4"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="m4 20 1.3-4A9 9 0 1 1 8 19.8zM12 8v8M8 12h8"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14"/></symbol>
+    <symbol id="i-done" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.2"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4m0-4h.01"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.3 2.3 4.7-4.8"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+    <symbol id="i-review" viewBox="0 0 24 24"><path d="M12 3 5 5.8v5.4c0 4.3 2.9 7.7 7 9.3 4.1-1.6 7-5 7-9.3V5.8z"/><path d="m9 11.8 2.2 2.2 4-4.2"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3.5-11 6.5"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-tool" viewBox="0 0 24 24"><path d="M14.6 6.6a4 4 0 0 0-5.3 5L4 16.9 7.1 20l5.3-5.3a4 4 0 0 0 5-5.3l-2.6 2.5-2.7-2.6z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16zM13.5 6.5l4 4"/></symbol>
+    <symbol id="i-incognito" viewBox="0 0 24 24"><path d="M3 12h18M6.5 12l1.6-6.2A1.4 1.4 0 0 1 9.7 4.8L12 5.4l2.3-.6a1.4 1.4 0 0 1 1.6 1l1.6 6.2"/><circle cx="7.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/><path d="M10 16c1.2-.8 2.8-.8 4 0"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></symbol>
+    <symbol id="i-seal" viewBox="0 0 32 32"><path fill="#FFFCF6" d="M12 3H16V4H12ZM12 4V5H11V4ZM16 4H17V5H16ZM11 5V8H10V5ZM17 5H18V6H17ZM15 6H16V8H15ZM15 8V9H13V8ZM12 10H13V11H17V12H11V11H12ZM13 13H14V14H13ZM14 14H15V15H14ZM12 16H13V17H12ZM13 17H14V18H13ZM19 16H23V17H19ZM19 17V19H18V17ZM23 17H24V18H23ZM14 18H15V19H14ZM22 19H23V21H22ZM12 20H13V22H12ZM22 21V22H16V21Z"/><path fill="#F7F1E7" d="M12 4H16V5H17V9H16V10H15V11H13V10H12V9H11V5H12ZM13 5V6H12V8H13V9H15V8H16V6H15V5ZM11 12H12V13H11ZM12 13H13V12H14V13H13V15H14V16H15V14H14V13H15V12H16V16H15V17H16V20H15V18H14V17H13V16H12ZM13 17V19H14V20H15V21H16V22H22V21H23V24H14V23H13V20H12V17ZM19 17H23V19H22V18H20V19H19Z"/><path fill="#DFD2C0" d="M13 5H15V6H13ZM13 6V8H12V6ZM17 6H18V9H17ZM10 8H11V9H10ZM11 9H12V10H11ZM17 9V10H16V9ZM16 10V11H15V10ZM12 12H13V13H12ZM14 12H15V13H14ZM16 12H17V13H16ZM13 14H14V15H13ZM14 15H15V16H14ZM15 16H16V17H15ZM13 18H14V19H13ZM14 19H15V20H14ZM20 18H22V19H20ZM20 19V20H18V19ZM23 18H24V24H23ZM15 20H16V21H15ZM12 22H13V23H12ZM13 23H14V24H13ZM14 24H23V25H14Z"/><path fill="#6A000F" d="M13 6H15V7H14V8H13ZM18 6H19V10H18V11H16V10H17V9H18ZM17 12H18V14H17V21H16V13H17ZM24 18H25V25H24V26H15V25H23V24H24ZM20 19H22V20H21V21H18V20H20Z"/><path fill="#C93C1E" d="M5 0H27V1H5ZM5 1V2H3V1ZM27 1H29V2H27ZM3 2V3H2V2ZM2 3V5H1V3ZM1 5V27H0V5ZM1 27H2V29H1Z"/><path fill="#B42318" d="M5 1H27V2H29V3H30V5H31V27H30V29H29V30H27V31H5V30H3V29H2V27H1V5H2V3H3V2H5ZM12 3V4H11V5H10V9H11V10H12V11H11V13H12V23H13V24H14V25H15V26H24V25H25V18H24V17H23V16H19V17H18V21H17V14H18V12H17V11H18V10H19V6H18V5H17V4H16V3ZM14 7H15V8H14ZM21 20H22V21H21Z"/><path fill="#990014" d="M29 2H30V3H29ZM30 3H31V5H30ZM31 5H32V27H31ZM31 27V29H30V27ZM30 29V30H29V29ZM2 29H3V30H2ZM3 30H5V31H3ZM29 30V31H27V30ZM5 31H27V32H5Z"/></symbol>
+  </svg>
+
+  <section id="authBanner" class="banner warning" role="alert" data-testid="auth-banner" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <span id="authBannerText">请重新登录企业系统后继续，草稿已保留</span>
+    <button type="button" id="retryAuthBtn" class="btn outline" data-testid="retry-auth-btn">重试续换</button>
+  </section>
+
+  <div id="workspace" class="workspace">
+    <aside id="sidebar" class="sidebar" data-testid="sidebar" aria-label="会话列表">
+      <div class="brand">
+        <svg class="seal" aria-hidden="true"><use href="#i-seal"/></svg>
+        <h1 class="brand-title">Longe Worker</h1>
+        <button type="button" id="closeSidebarBtn" class="btn ghost square narrow-only" data-testid="close-sidebar-btn" aria-label="收起会话列表"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="sidebar-head">
+        <div class="new-session">
+          <button type="button" id="newSessionBtn" class="btn outline" data-testid="new-session-btn" data-needs-auth disabled><svg class="icon" aria-hidden="true"><use href="#i-new"/></svg><span>新建会话</span></button>
+          <label class="icon-toggle" title="无痕会话">
+            <input type="checkbox" id="incognitoToggle" data-testid="incognito-toggle" aria-label="无痕会话" aria-describedby="incognitoHint" data-needs-auth disabled>
+            <svg class="icon" aria-hidden="true"><use href="#i-incognito"/></svg>
+          </label>
+        </div>
+        <p id="incognitoHint" class="hint incognito-hint">下一个新建的是无痕会话，不读取也不自动保存个人记忆</p>
+        <label class="search" for="sessionSearchInput">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <span class="sr-only">搜索会话</span>
+          <input type="search" id="sessionSearchInput" placeholder="搜索会话" data-testid="session-search" data-needs-auth disabled>
+        </label>
+        <p id="sessionNote" class="note" role="status" data-testid="session-note"></p>
+      </div>
+      <p id="sessionEmpty" class="empty-hint" data-testid="session-empty" hidden></p>
+      <div id="sessionList" class="session-list" data-testid="session-list"></div>
+      <div class="sidebar-foot">
+        <span id="principalBadge" class="principal" data-testid="principal-badge">等待认证</span>
+        <button type="button" id="themeToggle" class="btn ghost square" data-testid="theme-toggle"><svg class="icon when-light" aria-hidden="true"><use href="#i-moon"/></svg><svg class="icon when-dark" aria-hidden="true"><use href="#i-sun"/></svg></button>
+      </div>
+    </aside>
+
+    <main id="main" class="main">
+      <header id="topbar" class="topbar">
+        <button type="button" id="sidebarToggle" class="btn ghost square narrow-only" data-testid="sidebar-toggle" aria-label="会话列表" aria-controls="sidebar" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+        <h2 id="sessionTitle" class="session-title"></h2>
+        <span id="watermarkBadge" class="watermark" data-testid="watermark-badge" hidden></span>
+        <button type="button" id="moreToggle" class="btn ghost square narrow-only" data-testid="more-toggle" aria-label="更多" aria-controls="topbarControls" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
+        <div id="topbarControls" class="topbar-controls">
+          <button type="button" id="forkBtn" class="btn ghost" data-testid="fork-btn" disabled><svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg><span>分叉</span></button>
+          <span class="divider" aria-hidden="true"></span>
+          <button type="button" class="btn ghost" data-drawer-tab="memory" data-testid="tab-memory" aria-controls="inspectorDrawer" aria-expanded="false" data-needs-auth disabled><svg class="icon" aria-hidden="true"><use href="#i-book"/></svg><span>个人记忆</span></button>
+          <button type="button" class="btn ghost" data-drawer-tab="routines" data-testid="tab-routines" aria-controls="inspectorDrawer" aria-expanded="false" data-needs-auth disabled><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>定时例行</span></button>
+          <button type="button" class="btn ghost" data-drawer-tab="mcp" data-testid="tab-mcp" aria-controls="inspectorDrawer" aria-expanded="false" data-needs-auth disabled><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg><span>MCP / BYOK</span></button>
+          <button type="button" class="btn ghost" data-drawer-tab="coldreview" data-testid="tab-coldreview" aria-controls="inspectorDrawer" aria-expanded="false" data-needs-auth disabled><svg class="icon" aria-hidden="true"><use href="#i-review"/></svg><span>冷复核</span></button>
+        </div>
+      </header>
+
+      <div class="stage">
+        <section id="chatPane" class="chat-pane" data-testid="chat-pane" aria-label="当前会话">
+          <canvas id="scenery" class="scenery" width="2400" height="560" aria-hidden="true" hidden></canvas>
+
+          <div id="crossClientBanner" class="banner info" data-testid="cross-client-banner" hidden>
+            <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+            <span id="crossClientBannerText"></span>
+          </div>
+
+          <form id="directAuthPanel" class="login" data-testid="direct-auth-panel" hidden>
+            <svg class="seal" aria-hidden="true"><use href="#i-seal"/></svg>
+            <h2>同域工作台登录</h2>
+            <p class="hint">请输入企业系统签发的一次性嵌入票据，凭据仅保存在当前页面内存中（不使用 Cookie 或本地存储）。</p>
+            <label class="field-label" for="directTicketInput">一次性嵌入票据</label>
+            <input type="password" id="directTicketInput" class="input" autocomplete="off" data-testid="direct-ticket-input">
+            <button type="submit" id="directTicketSubmit" class="btn primary" data-testid="direct-ticket-submit">进入工作台</button>
+          </form>
+
+          <div id="timeline" class="timeline" role="log" aria-live="off" aria-label="会话内容" tabindex="0" data-testid="timeline"></div>
+
+          <form id="composerForm" class="composer" data-testid="composer-form">
+            <section id="memoryToast" class="notice" role="status" data-testid="memory-toast" hidden>
+              <svg class="icon" aria-hidden="true"><use href="#i-book"/></svg>
+              <div class="notice-body">
+                <p><strong>已记住个人偏好</strong><span id="memoryToastSource" class="meta-text"></span></p>
+                <p id="memoryToastContent" data-testid="memory-toast-content"></p>
+                <p id="memoryToastNote" class="note" role="alert"></p>
+              </div>
+              <button type="button" id="undoMemoryBtn" class="btn outline" data-testid="undo-memory-btn" data-needs-auth>一键撤销</button>
+              <button type="button" id="dismissMemoryToastBtn" class="btn ghost square" aria-label="关闭提示"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+            </section>
+            <div id="skippedMemoryBanner" class="notice quiet" role="status" data-testid="skipped-memory-banner" hidden></div>
+            <p id="composerNote" class="note" role="alert" data-testid="composer-note"></p>
+            <div id="slashSkillsBar" class="slash-bar" data-testid="slash-skills-bar" hidden></div>
+            <div class="composer-box">
+              <label class="sr-only" for="composerInput">消息</label>
+              <textarea id="composerInput" class="composer-input" rows="1" placeholder="输入消息，或输入 / 选择手工技能" data-testid="composer-input" disabled></textarea>
+              <div class="composer-actions">
+                <label class="sr-only" for="modelSelect">模型</label>
+                <select id="modelSelect" class="picker" data-testid="model-select" data-needs-auth disabled></select>
+                <button type="button" id="selectedSkillBadge" class="chip" data-testid="selected-skill-badge" hidden></button>
+                <span class="spring"></span>
+                <button type="button" id="stopBtn" class="btn outline square" data-testid="stop-btn" aria-label="停止" title="停止" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg></button>
+                <button type="submit" id="sendBtn" class="btn accent square" data-testid="send-btn" aria-label="发送" title="发送" disabled><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
+              </div>
+            </div>
+            <p class="composer-foot">
+              <span id="streamStatus" role="status" aria-live="polite" data-testid="stream-status">等待认证</span>
+              <span id="alwaysOnSkillsBadge" data-testid="always-on-skills" hidden></span>
+            </p>
+          </form>
+        </section>
+
+        <aside id="inspectorDrawer" class="inspector" data-testid="inspector-drawer" aria-labelledby="inspectorTitle" hidden>
+          <div class="inspector-head">
+            <h2 id="inspectorTitle">个人记忆</h2>
+            <button type="button" id="closeInspectorBtn" class="btn ghost square" data-testid="close-inspector-btn" aria-label="收起"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+          </div>
+
+          <fieldset id="panelMemory" class="inspector-panel" data-panel="memory" data-needs-auth disabled>
+            <div class="setting">
+              <label class="switch-row" for="autoSaveMemoryToggle">
+                <span>允许模型经原文校验后自动保存个人记忆</span>
+                <input type="checkbox" class="switch" id="autoSaveMemoryToggle" data-testid="autosave-memory-toggle" disabled>
+              </label>
+              <p id="autoSaveNote" class="note" role="status" data-testid="autosave-note"></p>
+            </div>
+            <form id="manualMemoryForm" class="writer">
+              <label class="sr-only" for="manualMemoryInput">个人偏好或工作背景</label>
+              <textarea id="manualMemoryInput" rows="2" placeholder="个人偏好或工作背景，如：汇报先给三行结论再给表格" data-testid="manual-memory-input"></textarea>
+              <button type="submit" class="btn primary" data-testid="add-memory-btn">手动添加</button>
+            </form>
+            <p id="memoryNote" class="note" role="status" data-testid="memory-note"></p>
+            <p id="memoryEmpty" class="empty-hint" data-testid="memory-empty" hidden></p>
+            <div id="memoryList" class="rows" data-testid="memory-list"></div>
+            <button type="button" id="exportMemoryBtn" class="btn ghost inset" data-testid="export-memory-btn">导出全部</button>
+          </fieldset>
+
+          <fieldset id="panelRoutines" class="inspector-panel" data-panel="routines" data-needs-auth disabled hidden>
+            <details id="routineAdder" class="adder" data-testid="routine-adder">
+              <summary><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>添加定时例行</span></summary>
+              <form id="routineDraftForm" class="fields">
+                <label class="field-label" for="routineNameInput">例行名称</label>
+                <input type="text" id="routineNameInput" class="input" placeholder="如：每日待办简报" data-testid="routine-name-input">
+                <label class="field-label" for="routineScheduleInput">触发计划</label>
+                <input type="text" id="routineScheduleInput" class="input" placeholder="如：工作日早 8:30，或每 2 小时" aria-describedby="routineZoneHint" data-testid="routine-schedule-input">
+                <p id="routineZoneHint" class="hint"></p>
+                <label class="field-label" for="routinePromptInput">执行提示</label>
+                <textarea id="routinePromptInput" class="input" rows="3" placeholder="如：汇总我的待办事项" data-testid="routine-prompt-input"></textarea>
+                <button type="submit" class="btn primary" data-testid="draft-routine-btn">生成确认卡</button>
+              </form>
+            </details>
+            <p id="routineNote" class="note" role="status" data-testid="routine-note"></p>
+            <div id="routineDraftCard" class="confirm-card" data-testid="routine-draft-card" hidden></div>
+            <p id="routineEmpty" class="empty-hint" data-testid="routine-empty" hidden></p>
+            <div id="routineList" class="rows" data-testid="routine-list"></div>
+          </fieldset>
+
+          <fieldset id="panelMcp" class="inspector-panel" data-panel="mcp" data-needs-auth disabled hidden>
+            <section class="group">
+              <h3>员工自配远程 MCP</h3>
+              <div id="personalMcpList" class="rows"></div>
+              <details class="adder" data-testid="pmcp-adder">
+                <summary><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>添加远程 MCP</span></summary>
+                <form id="personalMcpForm" class="fields">
+                  <label class="field-label" for="pmcpNameInput">名称</label>
+                  <input type="text" id="pmcpNameInput" class="input" data-testid="pmcp-name-input">
+                  <label class="field-label" for="pmcpUrlInput">远程地址</label>
+                  <input type="url" id="pmcpUrlInput" class="input" placeholder="https://tool.example.com/mcp" aria-describedby="pmcpUrlHint" data-testid="pmcp-url-input">
+                  <p id="pmcpUrlHint" class="hint">传输协议为 Streamable HTTP</p>
+                  <label class="field-label" for="pmcpCredentialInput">令牌（可选，仅写不回显）</label>
+                  <input type="password" id="pmcpCredentialInput" class="input" autocomplete="new-password" data-testid="pmcp-credential-input">
+                  <button type="submit" class="btn primary" data-testid="add-pmcp-btn">添加远程 MCP</button>
+                </form>
+              </details>
+              <p id="personalMcpNote" class="note" role="status" data-testid="pmcp-note"></p>
+            </section>
+            <section class="group">
+              <h3>员工 BYOK</h3>
+              <p class="hint">固定按公开级别出域</p>
+              <div id="byokList" class="rows"></div>
+              <details class="adder" data-testid="byok-adder">
+                <summary><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>添加 BYOK</span></summary>
+                <form id="byokForm" class="fields">
+                  <label class="field-label" for="byokTemplateInput">提供方模板</label>
+                  <input type="text" id="byokTemplateInput" class="input" placeholder="如：openai" data-testid="byok-template-input">
+                  <label class="field-label" for="byokModelInput">模型名</label>
+                  <input type="text" id="byokModelInput" class="input" data-testid="byok-model-input">
+                  <label class="field-label" for="byokKeyInput">个人 API 密钥（仅写不回显）</label>
+                  <input type="password" id="byokKeyInput" class="input" autocomplete="new-password" data-testid="byok-key-input">
+                  <button type="submit" class="btn primary" data-testid="add-byok-btn">添加 BYOK</button>
+                </form>
+              </details>
+              <p id="byokNote" class="note" role="status" data-testid="byok-note"></p>
+            </section>
+          </fieldset>
+
+          <fieldset id="panelColdReview" class="inspector-panel" data-panel="coldreview" data-needs-auth disabled hidden>
+            <p class="hint">剥离全部历史对话与个人记忆，仅审阅本轮问题、结论、工具原文与对象引用，并受会话敏感水位约束。</p>
+            <div class="fields">
+              <label class="field-label" for="coldReviewModelSelect">复核模型</label>
+              <select id="coldReviewModelSelect" class="picker boxed" data-testid="coldreview-model-select"></select>
+              <button type="button" id="runColdReviewBtn" class="btn primary" data-testid="run-coldreview-btn">执行独立冷复核</button>
+            </div>
+            <p id="coldReviewNote" class="note" role="status" data-testid="coldreview-note"></p>
+            <div id="coldReviewResult" class="prose review" data-testid="coldreview-result"></div>
+          </fieldset>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <div id="scrim" class="scrim" data-testid="scrim" hidden></div>
+
+  <script type="module" src="/workbench/workbench.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- #186, #187, D-88: Strictly reference ONLY Longe.Agent.Core (zero Longe.LocalStorage, zero desktop Longe.Agent, zero runtime/reuse). -->
+    <ProjectReference Include="../../workbench/Longe.Agent.Core/Longe.Agent.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Update="wwwroot\workbench\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- DESIGN.md: one source for the solar-term landscape, shared with the desktop host. -->
+    <Content Include="..\..\..\web\landscape.js" Link="wwwroot\workbench\landscape.js" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\..\web\season.js" Link="wwwroot\workbench\season.js" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Longe.Worker.Tests" />
+    <InternalsVisibleTo Include="Formal.Replay.Tests" />
+  </ItemGroup>
+</Project>

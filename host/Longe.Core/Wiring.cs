@@ -170,6 +170,16 @@ public static class Wiring
         return Find(world,user).Offer(name) is { } own ? (user,own.Digest) : null;
     }
 
+    /// <summary>R-34, D-71 second point (laidOff). The provider in place is disabled or in repair and the user
+    /// carries this interface itself: it uses its own meanwhile. A closed page or a pending operation is no such case.</summary>
+    public static bool OwnMeanwhile(WiringNode user, WiringNode provider, string name) =>
+        provider.State is "disabled" or "repair" && user.Offer(name) != null && user.Use(name) is not { Many: true };
+
+    /// <summary>R-34 (answering). Whose page a call goes to: the provider in place or the user itself, never a third.</summary>
+    public static string? Answering(IReadOnlyList<WiringNode> world, WiringLedger ledger, string user, string name) =>
+        Current(world,ledger,user,name) is not { } now ? null :
+            OwnMeanwhile(Find(world,user),Find(world,now.Provider),name) ? user : now.Provider;
+
     /// <summary>R-34, D-93 (installs). An application still at generation 0 was never installed: its first trial
     /// failed. Trying again is recorded as a restore and counts as an install.</summary>
     public static bool Installs(string action, long generation) =>

@@ -26,5 +26,13 @@ import Formal.TurnCheck
 import Formal.TurnCheckVectors
 import Formal.ColdReview
 import Formal.ColdReviewVectors
+import Formal.WorkerIsolation
+import Formal.WorkerIsolationVectors
+import Formal.WorkerConfig
+import Formal.WorkerConfigVectors
+import Formal.WorkerTaint
+import Formal.WorkerTaintVectors
+import Formal.WorkerLifecycle
+import Formal.WorkerLifecycleVectors
 import Formal.Wiring
 import Formal.WiringVectors
