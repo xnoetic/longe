@@ -13,8 +13,14 @@ internal sealed class LocalAccess
     private readonly Lock sync = new();
     private readonly Dictionary<string, (DateTimeOffset Expires, string? ViewId)> tickets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> sessions = new(StringComparer.Ordinal);
+    private Func<string, bool>? isViewLive;
 
     public string Instance { get; } = Guid.NewGuid().ToString("N");
+
+    public void BindViewLiveness(Func<string, bool> check)
+    {
+        lock (sync) isViewLive = check;
+    }
 
     public LocalAccess(string home, TimeProvider time)
     {
@@ -67,11 +73,18 @@ internal sealed class LocalAccess
     public string? Exchange(string? ticket)
     {
         if (!IsSecret(ticket)) return null;
+        Func<string, bool>? check;
+        string? viewId;
         lock (sync)
         {
             if (!tickets.Remove(ticket!, out var entry) || clock.GetUtcNow() >= entry.Expires) return null;
-            return Add(sessions, TimeSpan.FromHours(8));
+            viewId = entry.ViewId;
+            check = isViewLive;
+            if (viewId == null || check == null) return Add(sessions, TimeSpan.FromHours(8));
         }
+        // S-10 / R-15. A ticket bound to a revoked or closed view cannot be exchanged for a UI session.
+        if (!check(viewId)) return null;
+        lock (sync) return Add(sessions, TimeSpan.FromHours(8));
     }
 
     private string? AddTicket(TimeSpan ttl, string? viewId)

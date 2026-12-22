@@ -123,6 +123,10 @@ internal sealed class LiupeiCase
     // R-42 §4. Convergence is sticky within a case, so the reserve stops exploring at most once.
     private bool blockedCounted;
 
+    private enum OrdinaryTriageState { NotTried, Pending, DecidedOrdinary, Rejected }
+
+    private OrdinaryTriageState ordinaryState=OrdinaryTriageState.NotTried;
+
     internal LiupeiCovenant Covenant { get; private set; }=LiupeiCovenant.None;
     internal LiupeiStageCovenant? Draft { get; private set; }
     internal LiupeiStageCovenant? Locked { get; private set; }
@@ -132,10 +136,10 @@ internal sealed class LiupeiCase
     internal int UsedExplore { get; private set; }
     internal int UsedVerify { get; private set; }
     internal int ReserveTriggers { get; private set; }
-    internal bool Ordinary { get; private set; }
+    internal bool Ordinary=>ordinaryState==OrdinaryTriageState.DecidedOrdinary;
     // D-79. The program's answer when the ordinary cold read held: the verified result and the place of the passage.
     internal string? OrdinaryAnswer { get; private set; }
-    internal bool OrdinaryTried { get; private set; }
+    internal bool OrdinaryTried=>ordinaryState!=OrdinaryTriageState.NotTried;
     internal bool QuestionPending { get; set; }
     internal bool PlanMode { get; set; }
     internal bool ProjectBound { get; init; }
@@ -283,8 +287,14 @@ internal sealed class LiupeiCase
         foreach (var q in quotes.Values.Where(q=>q.Path==path)) q.Stale=true;
         foreach (var r in relations.Values.Where(r=>r.Evidence.Contains(path,StringComparer.Ordinal)))
         {
-            r.Status=r.Status==LiupeiRelation.FactColdRead ? LiupeiRelation.HypothesisColdReadUsed :
-                r.Status==LiupeiRelation.FactMeasured ? LiupeiRelation.Hypothesis : r.Status;
+            if (r.Status is not (LiupeiRelation.FactColdRead or LiupeiRelation.FactMeasured))
+            {
+                r.Evidence=[];
+                continue;
+            }
+            r.Status=r.Status==LiupeiRelation.FactColdRead
+                ? LiupeiRelation.HypothesisColdReadUsed
+                : LiupeiRelation.Hypothesis;
             r.Evidence=[];
             r.Withdrawn=true;
         }
@@ -374,7 +384,7 @@ internal sealed class LiupeiCase
             else if (!Short(ordinary.Result,400)) rejected.Add("请写出这条记录决定的唯一结果。");
             else
             {
-                OrdinaryTried=true;
+                ordinaryState=OrdinaryTriageState.Pending;
                 // D-79. The zero-history round sees the passage, the user's question and the result only. If it
                 // holds, the program answers with that result and the place of the passage; no model round follows.
                 var result=Normalize(ordinary.Result);
@@ -605,16 +615,22 @@ internal sealed class LiupeiCase
     {
         if (job.Ordinary)
         {
+            if (ordinaryState!=OrdinaryTriageState.Pending) return;
             if (answer==LiupeiColdAnswer.Holds && Covenant==LiupeiCovenant.None && relations.Count==0)
             {
-                Ordinary=true;
+                ordinaryState=OrdinaryTriageState.DecidedOrdinary;
                 OrdinaryAnswer=job.Answer;
+            }
+            else
+            {
+                ordinaryState=OrdinaryTriageState.Rejected;
             }
             return;
         }
         if (!relations.TryGetValue(job.Relation,out var r)) return;
         if (LiupeiReins.Promote(r.Status,new(LiupeiPromotionKind.ColdRead,Answer:answer)) is not { } status) return;
         r.Status=status;
+        r.Withdrawn=false;
         Version++;
         if (status==LiupeiRelation.FactColdRead) r.Evidence=job.Evidence;
     }
@@ -634,11 +650,14 @@ internal sealed class LiupeiCase
             return;
         }
         if (!yes || !explanations.TryGetValue(target,out var chosen) || chosen.Out) return;
+        var eliminated=false;
         foreach (var id in Live.Where(id=>id!=target))
         {
             var e=explanations[id];
             explanations[id]=(e.Name,e.Order,true);
+            eliminated=true;
         }
+        if (eliminated) Version++;
     }
 
     // R-41 §2. A question that settles a relation or an explanation by the user. The model writes the question
@@ -695,10 +714,16 @@ internal sealed class LiupeiCase
             return (new(LiupeiMove.Deliver,"现成的判据已唯一定下结果。按普通核对直接用白话作答，引用那段原文；不出约定卡，不写交付卡。"),reins,null);
         if (Covenant==LiupeiCovenant.Drafted)
             return (new(LiupeiMove.Confirm,"约定卡已交给用户，等用户接受或附意见退回。"),reins,null);
-        // R-36 §6, R-40 时. A file read for the case changed: read it again before drafting or checking.
+        // R-36 §6, R-40 时, R-42 §2. A file read for the case changed: reread if exploration budget remains,
+        // otherwise avoid deadlocking on an unexecutable Reread and deliver honestly with the stale files noted.
         if (staleFiles.Count>0)
         {
             var files=staleFiles.Order(StringComparer.Ordinal).ToArray();
+            if (!ExploreAllowed)
+            {
+                Blocked();
+                return (new(LiupeiMove.Deliver,"这些文件在读过之后变了，但留给探查的额度用完了，无法重读；按现有事实和未核实项照实交付："+string.Join("、",files),Files:files),reins,kernel);
+            }
             return (new(LiupeiMove.Reread,"这些文件在读过之后变了，先重读："+string.Join("、",files),Files:files),reins,kernel);
         }
         if (!CovenantLocked)

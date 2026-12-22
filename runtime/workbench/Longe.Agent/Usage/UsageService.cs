@@ -61,6 +61,7 @@ internal sealed class UsageService : IAsyncDisposable
     private sealed record FetchSubject(
         UsageAccount Account,
         Func<bool> IsCurrent,
+        Func<bool> SameCredential,
         Func<CancellationToken, ValueTask<IReadOnlyDictionary<string, string>>> CredentialsAsync);
 
     private readonly string _folder;
@@ -70,18 +71,37 @@ internal sealed class UsageService : IAsyncDisposable
     private readonly Dictionary<string, IUsageProvider> _providers;
     private readonly IUsageRouteSource? _routes;
     private readonly TimeProvider _time;
+    private enum ServiceLifecycle { Idle, Running, Disposing, Disposed }
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _parallel = new(4, 4);
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Dictionary<string, UsageAccountState> _states = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _nextAttempts = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Task> _inflight = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Task Task, long Token)> _inflight = new(StringComparer.Ordinal);
+    private readonly HashSet<Task> _activeFetches = [];
     private readonly Dictionary<string, LinkedIdentity> _linkedIdentities = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _routeVersions = new(StringComparer.Ordinal);
     private readonly object _lifecycle = new();
+    private long _flightSeq;
+    private ServiceLifecycle _lifecycleState = ServiceLifecycle.Idle;
     private Task? _loop;
     private Task? _dispose;
-    private volatile bool _disposing;
+
+    private bool IsDisposingOrDisposed
+    {
+        get { lock (_lifecycle) return _lifecycleState is ServiceLifecycle.Disposing or ServiceLifecycle.Disposed; }
+    }
+
+    private static string ResolveIdleStatus(UsageAccountState state) =>
+        !state.Account.Enabled ? "paused"
+        : state.ErrorCode switch
+        {
+            "auth" => "auth",
+            "rate-limited" => "rate-limited",
+            not null => "error",
+            _ => state.Reading is null ? "never" : "ok",
+        };
 
     private string AccountsPath => Path.Combine(_folder, "accounts.json");
     private string LinksPath => Path.Combine(_folder, "links.json");
@@ -128,7 +148,7 @@ internal sealed class UsageService : IAsyncDisposable
 
     private void OnRoutesChanged(string? route)
     {
-        if (_disposing || string.IsNullOrEmpty(route)) return;
+        if (IsDisposingOrDisposed || string.IsNullOrEmpty(route)) return;
         // 同步递增该路由版本，不等待 _gate，避免在途旧请求在刷新前抢先发布。
         _routeVersions.AddOrUpdate(route, 1, static (_, current) => current + 1);
     }
@@ -139,7 +159,9 @@ internal sealed class UsageService : IAsyncDisposable
         lock (_lifecycle)
         {
             ThrowIfDisposed();
-            _loop ??= Task.Run(() => PollAsync(immediate));
+            if (_lifecycleState == ServiceLifecycle.Running) return;
+            _lifecycleState = ServiceLifecycle.Running;
+            _loop = Task.Run(() => PollAsync(immediate));
         }
     }
 
@@ -174,12 +196,20 @@ internal sealed class UsageService : IAsyncDisposable
             foreach (var subject in subjects.Where(x => x.Account.Enabled && (id is null || x.Account.Id == id)))
             {
                 var account = subject.Account;
-                if (_inflight.TryGetValue(account.Id, out var existing)) { pending.Add(existing); continue; }
+                if (_inflight.TryGetValue(account.Id, out var existing)) { pending.Add(existing.Task); continue; }
                 var now = _time.GetUtcNow();
                 if (_nextAttempts.TryGetValue(account.Id, out var nextAttempt) && now < nextAttempt) continue;
                 _states[account.Id] = StateFor(account, now) with { Status = "refreshing" };
-                var task = Task.Run(() => FetchAsync(subject), CancellationToken.None);
-                _inflight.Add(account.Id, task);
+                var flightToken = ++_flightSeq;
+                var task = Task.Run(() => FetchAsync(subject, flightToken), CancellationToken.None);
+                _inflight[account.Id] = (task, flightToken);
+                _activeFetches.Add(task);
+                _ = task.ContinueWith(t =>
+                {
+                    _gate.Wait(CancellationToken.None);
+                    try { _activeFetches.Remove(t); }
+                    finally { _gate.Release(); }
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 pending.Add(task);
             }
         }
@@ -284,6 +314,11 @@ internal sealed class UsageService : IAsyncDisposable
                 || old.Account.Provider != account.Provider
                 || old.Account.Endpoint != account.Endpoint
                 || secretsChanged;
+            if (queryChanged)
+            {
+                _nextAttempts.Remove(accountId);
+                _inflight.Remove(accountId);
+            }
             RetainState(accountId, account, queryChanged);
             return account;
         }
@@ -313,6 +348,7 @@ internal sealed class UsageService : IAsyncDisposable
             }
             _states.Remove(id);
             _nextAttempts.Remove(id);
+            _inflight.Remove(id);
         }
         finally { _gate.Release(); }
     }
@@ -368,6 +404,7 @@ internal sealed class UsageService : IAsyncDisposable
             PersistLinks(links);
             _states.Remove(id);
             _nextAttempts.Remove(id);
+            _inflight.Remove(id);
             _linkedIdentities.Remove(id);
         }
         finally { _gate.Release(); }
@@ -511,6 +548,8 @@ internal sealed class UsageService : IAsyncDisposable
                 var live = LoadAccounts().FirstOrDefault(x => x.Account.Id == account.Id)?.Account;
                 return live is not null && live.Revision == account.Revision && live.Enabled;
             },
+            // SaveAsync drops the flight itself when the credentials or the endpoint change.
+            () => false,
             _ => ValueTask.FromResult(ReadVaultSecrets(account.Id)));
     }
 
@@ -519,6 +558,7 @@ internal sealed class UsageService : IAsyncDisposable
         return new(
             derived.Account,
             () => IsDerivedCurrent(derived),
+            () => _linkedIdentities.TryGetValue(derived.Account.Id, out var live) && SameSource(live.Query, derived.Identity.Query),
             _ =>
             {
                 if (_routes is null) throw new DeskError("REVOKED");
@@ -528,7 +568,7 @@ internal sealed class UsageService : IAsyncDisposable
             });
     }
 
-    private async Task FetchAsync(FetchSubject subject)
+    private async Task FetchAsync(FetchSubject subject, long flightToken)
     {
         var account = subject.Account;
         var lifetime = _shutdown;
@@ -543,7 +583,7 @@ internal sealed class UsageService : IAsyncDisposable
             await _gate.WaitAsync(lifetime.Token).ConfigureAwait(false);
             try
             {
-                if (_disposing || !subject.IsCurrent()) return;
+                if (IsDisposingOrDisposed || !subject.IsCurrent()) return;
                 _nextAttempts[account.Id] = attempt.AddSeconds(15);
                 if (_states.TryGetValue(account.Id, out var current) && current.Account.Revision == account.Revision)
                     _states[account.Id] = current with { LastAttemptAt = attempt };
@@ -558,7 +598,7 @@ internal sealed class UsageService : IAsyncDisposable
                 await _gate.WaitAsync(request.Token).ConfigureAwait(false);
                 try
                 {
-                    if (_disposing || !subject.IsCurrent()) return;
+                    if (IsDisposingOrDisposed || !subject.IsCurrent()) return;
                 }
                 finally { _gate.Release(); }
                 reading = Normalize(await _providers[account.Provider].FetchAsync(account, credentials, request.Token).ConfigureAwait(false));
@@ -576,7 +616,7 @@ internal sealed class UsageService : IAsyncDisposable
             catch (Exception) { failure = Failure("protocol"); }
 
             lifetime.Token.ThrowIfCancellationRequested();
-            await PublishAsync(subject, reading, failure, attempt, lifetime.Token).ConfigureAwait(false);
+            await PublishAsync(subject, flightToken, reading, failure, attempt, lifetime.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -584,34 +624,29 @@ internal sealed class UsageService : IAsyncDisposable
             await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
-                _inflight.Remove(account.Id);
-                if (_states.TryGetValue(account.Id, out var current)
+                var replaced = _inflight.TryGetValue(account.Id, out var live) && live.Token != flightToken;
+                if (!replaced) _inflight.Remove(account.Id);
+                if (!replaced && _states.TryGetValue(account.Id, out var current)
                     && current.Account.Revision == account.Revision && current.Status == "refreshing")
-                    _states[account.Id] = current with
-                    {
-                        Status = current.ErrorCode switch
-                        {
-                            "auth" => "auth",
-                            "rate-limited" => "rate-limited",
-                            not null => "error",
-                            _ => current.Reading is null ? "never" : "ok",
-                        },
-                    };
+                    _states[account.Id] = current with { Status = ResolveIdleStatus(current) };
             }
             finally { _gate.Release(); }
         }
     }
 
-    private async Task PublishAsync(FetchSubject subject, UsageReading? reading, UsageException? failure,
+    private async Task PublishAsync(FetchSubject subject, long flightToken, UsageReading? reading, UsageException? failure,
         DateTimeOffset attempt, CancellationToken cancellation)
     {
         var account = subject.Account;
         await _gate.WaitAsync(cancellation).ConfigureAwait(false);
         try
         {
-            if (_disposing) return;
+            if (IsDisposingOrDisposed) return;
             var now = _time.GetUtcNow();
-            if (failure?.Code == "rate-limited" && _nextAttempts.ContainsKey(account.Id))
+            // R-33. The provider limits the key, not the name on the card: an edit that kept the credentials still
+            // waits. An answer for credentials that were replaced says nothing about the new ones.
+            var ours = _inflight.TryGetValue(account.Id, out var live) && live.Token == flightToken || subject.SameCredential();
+            if (failure?.Code == "rate-limited" && ours && _nextAttempts.ContainsKey(account.Id))
                 _nextAttempts[account.Id] = now + TimeSpan.FromSeconds(Math.Clamp(failure.RetryAfter?.TotalSeconds ?? 300, 15, 900));
             if (!subject.IsCurrent()) return;
             var state = StateFor(account, now);
@@ -645,7 +680,7 @@ internal sealed class UsageService : IAsyncDisposable
             }
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
-        catch (ObjectDisposedException) when (_disposing) { }
+        catch (ObjectDisposedException) when (IsDisposingOrDisposed) { }
     }
 
     private (List<DerivedAccount> Derived, List<UsageUnlinkedRoute> Unlinked) Derive()
@@ -677,7 +712,9 @@ internal sealed class UsageService : IAsyncDisposable
                 var query = new QueryIdentity(definition.Id, route.Kind, route.BaseUrl, route.Fingerprint, route.KeyRevision, routeVersion);
                 if (!_linkedIdentities.TryGetValue(id, out var identity) || identity.Query != query)
                 {
+                    if (identity is null || !SameSource(identity.Query, query)) _nextAttempts.Remove(id);
                     _linkedIdentities[id] = identity = new(query);
+                    _inflight.Remove(id);
                     if (_states.TryGetValue(id, out var previous))
                         _states[id] = new(account, null, account.Enabled ? "never" : "paused", null, previous.LastAttemptAt, null, null);
                 }
@@ -685,15 +722,20 @@ internal sealed class UsageService : IAsyncDisposable
             }
         }
         var live = derived.Select(x => x.Account.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var id in _states.Keys.Concat(_linkedIdentities.Keys).Concat(_nextAttempts.Keys)
+        foreach (var id in _states.Keys.Concat(_linkedIdentities.Keys).Concat(_nextAttempts.Keys).Concat(_inflight.Keys)
             .Where(id => IsLinkId(id) && !live.Contains(id)).Distinct().ToArray())
         {
             _states.Remove(id);
             _nextAttempts.Remove(id);
+            _inflight.Remove(id);
             _linkedIdentities.Remove(id);
         }
         return (derived, unlinked);
     }
+
+    // Saving a provider always bumps its version, even for a new name. The key and address decide the rate limit.
+    private static bool SameSource(QueryIdentity a, QueryIdentity b) =>
+        a.Provider == b.Provider && a.BaseUrl == b.BaseUrl && a.KeyRevision == b.KeyRevision;
 
     private bool IsDerivedCurrent(DerivedAccount derived)
     {
@@ -739,10 +781,11 @@ internal sealed class UsageService : IAsyncDisposable
             _states[id] = new(saved, null, saved.Enabled ? "never" : "paused", null, cached.LastAttemptAt, null, null);
             return;
         }
+        var updated = cached with { Account = saved };
         var status = !saved.Enabled ? "paused"
-            : cached.Status is "paused" or "refreshing" ? (cached.Reading is null ? "never" : "ok")
+            : cached.Status is "paused" or "refreshing" ? ResolveIdleStatus(updated)
             : cached.Status;
-        _states[id] = cached with { Account = saved, Status = status };
+        _states[id] = updated with { Status = status };
     }
 
     private List<StoredAccountEntry> LoadAccounts()
@@ -1008,35 +1051,49 @@ internal sealed class UsageService : IAsyncDisposable
         _ => new("protocol", "服务商数据或账号记录无效。"),
     };
 
-    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposing, this);
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(IsDisposingOrDisposed, this);
 
     public ValueTask DisposeAsync()
     {
+        Task? loopToAwait;
+        TaskCompletionSource? gateTcs;
+        Task toAwait;
         lock (_lifecycle)
         {
-            _disposing = true;
-            _dispose ??= DisposeCoreAsync();
-            return new(_dispose);
+            if (_dispose is not null) return new(_dispose);
+            _lifecycleState = ServiceLifecycle.Disposing;
+            loopToAwait = _loop;
+            gateTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            toAwait = _dispose = gateTcs.Task;
         }
+        _ = DisposeCoreAsync(loopToAwait, gateTcs);
+        return new(toAwait);
     }
 
-    private async Task DisposeCoreAsync()
+    private async Task DisposeCoreAsync(Task? loopToAwait, TaskCompletionSource gateTcs)
     {
-        if (_routes is not null) _routes.Changed -= OnRoutesChanged;
-        await _shutdown.CancelAsync().ConfigureAwait(false);
-        await _gate.WaitAsync().ConfigureAwait(false);
-        Task[] pending;
-        try { pending = [.. _inflight.Values, .. _loop is null ? Array.Empty<Task>() : [_loop]]; }
-        finally { _gate.Release(); }
-        try { await Task.WhenAll(pending).ConfigureAwait(false); }
-        catch (Exception) { /* Each failure was reported to its caller. Shutdown continues. */ }
-        finally
+        try
         {
-            _states.Clear();
-            _nextAttempts.Clear();
-            _linkedIdentities.Clear();
-            _ownedHttp?.Dispose();
-            _shutdown.Dispose();
+            if (_routes is not null) _routes.Changed -= OnRoutesChanged;
+            await _shutdown.CancelAsync().ConfigureAwait(false);
+            await _gate.WaitAsync().ConfigureAwait(false);
+            Task[] pending;
+            try { pending = [.. _activeFetches, .. loopToAwait is null ? Array.Empty<Task>() : [loopToAwait]]; }
+            finally { _gate.Release(); }
+            try { await Task.WhenAll(pending).ConfigureAwait(false); }
+            catch (Exception) { /* Each failure was reported to its caller. Shutdown continues. */ }
+            finally
+            {
+                _states.Clear();
+                _nextAttempts.Clear();
+                _inflight.Clear();
+                _activeFetches.Clear();
+                _linkedIdentities.Clear();
+                _ownedHttp?.Dispose();
+                _shutdown.Dispose();
+                lock (_lifecycle) _lifecycleState = ServiceLifecycle.Disposed;
+            }
         }
+        finally { gateTcs.TrySetResult(); }
     }
 }

@@ -265,6 +265,8 @@ public sealed partial class HostService
         var cause = package == null ? source.Diagnose(original.Active) ?? "BAD_PACKAGE" : "NOT_READY";
         lock (gate)
         {
+            // Re-check storage admission pause under gate after the async startup probe (R-28).
+            if (storage?.Snapshot.AdmissionPaused == true) return false;
             if (Hash(Required()) != Hash(original) || ReadDraft() != draft) throw new HostError("STALE");
             Finish(HostIntent(original,draft,"damage",null),null,true,"OK",cause);
         }

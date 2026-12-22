@@ -173,9 +173,11 @@ internal sealed class Conversation(string id)
     // T-98 (#156). Active frozen project plan contract (reference + Turn Check comparison baseline).
     internal ProjectPlanRecord? ActiveProjectPlan { get; private set; }
     internal bool Busy => Phase is JobState.Accepted or JobState.Running or JobState.Waiting or JobState.Stopping;
-    internal bool Torn { get; set; }
-    internal bool Broken { get; set; }
+    internal bool Torn { get; private set; }
+    internal bool Broken { get; private set; }
     internal bool ReadOnly => Torn || Broken;
+    internal void MarkTorn() => Torn = true;
+    internal void MarkBroken() => Broken = true;
     internal readonly Dictionary<string,Note> Requests=new(StringComparer.Ordinal);
     internal readonly Dictionary<string,TurnLedger> Turns=new(StringComparer.Ordinal);
     internal readonly Dictionary<string,ExecutionResourceSnapshot> Resources=new(StringComparer.Ordinal);
@@ -222,11 +224,21 @@ internal sealed class Conversation(string id)
         {
             var effectiveTask=note.Kind=="accepted" ? note.Task : Task;
             if (effectiveTask==null || note.Task!=effectiveTask) throw new DeskError("HISTORY_BROKEN");
-            if (note.Kind!="accepted" && Turns.TryGetValue(effectiveTask, out var turn))
+            if (note.Kind=="accepted")
             {
-                var stage=HarnessDecisions.StageOf(turn.Phase);
-                if (stage==TurnStage.Terminal ||
-                    (turn.Phase==JobState.Stopping && note.Phase==JobState.Completed))
+                if (note.Phase!=JobState.Accepted) throw new DeskError("HISTORY_BROKEN");
+            }
+            else if (Turns.TryGetValue(effectiveTask, out var turn))
+            {
+                var from=turn.Phase;
+                var to=note.Phase.Value;
+                if (IsTerminal(from) || to==JobState.Accepted || to==from)
+                    throw new DeskError("HISTORY_BROKEN");
+                if (from==JobState.Stopping && to is not (JobState.Stopped or JobState.Interrupted))
+                    throw new DeskError("HISTORY_BROKEN");
+                if (from==JobState.Waiting && to==JobState.Completed)
+                    throw new DeskError("HISTORY_BROKEN");
+                if (from is JobState.Accepted or JobState.Running && to==JobState.Declined)
                     throw new DeskError("HISTORY_BROKEN");
             }
         }
@@ -332,16 +344,7 @@ internal sealed class Conversation(string id)
         {
             Phase=note.Phase;
             if (note.Task!=null && Turns.TryGetValue(note.Task, out var turn))
-            {
-                turn.Phase=note.Phase.Value;
-                if (note.Phase==JobState.Running && turn.StartedSeq==null) turn.StartedSeq=frame.Seq;
-                if (note.Phase==JobState.Stopping && turn.StoppingSeq==null) turn.StoppingSeq=frame.Seq;
-                if (IsTerminal(note.Phase) && turn.TerminalSeq==null)
-                {
-                    turn.TerminalSeq=frame.Seq;
-                    turn.TerminalCode=note.Code;
-                }
-            }
+                turn.Transition(note.Phase.Value, frame.Seq, note.Code);
         }
         if (note.Document!=null && note.Task==Task) Document=note.Document;
         if (note.Kind is "projectPlanAccepted" or "projectPlanAmended" && note.ProjectPlan is { } acceptedPlan)
@@ -357,6 +360,7 @@ internal sealed class Conversation(string id)
     {
         if (note.Task==null) return;
         var turnGen=Turns.GetValueOrDefault(note.Task)?.Generation ?? note.Generation;
+        var sameGen=note.Generation==null || turnGen==null || note.Generation==turnGen;
         if (note.Kind=="stopping")
         {
             foreach (var key in Resources.Keys.ToArray())
@@ -364,7 +368,7 @@ internal sealed class Conversation(string id)
                 var r=Resources[key];
                 if (r.TaskId==note.Task && r.State==ResourceState.Running)
                 {
-                    var stepped=HarnessDecisions.StepResource(r.State,ResourceAction.Stop,true,true);
+                    var stepped=HarnessDecisions.StepResource(r.State,ResourceAction.Stop,true,sameGen);
                     if (stepped.Kind==ResourceOutcomeKind.Next)
                         Resources[key]=r with { State=stepped.State!.Value, OutputCursor=frame.Seq };
                 }
@@ -377,15 +381,18 @@ internal sealed class Conversation(string id)
                 var id=$"model:{note.Task}:{note.Step}";
                 if (note.Kind=="modelIntent")
                 {
-                    Resources[id]=new ExecutionResourceSnapshot(id,"modelAttempt",Id,note.Task,
-                        ResourceState.Registered,frame.Seq,false,Step:note.Step,Generation:turnGen);
+                    if (Resources.TryGetValue(id, out var prior))
+                        Resources[id]=prior with { ConflictDetected=true };
+                    else
+                        Resources[id]=new ExecutionResourceSnapshot(id,"modelAttempt",Id,note.Task,
+                            ResourceState.Registered,frame.Seq,false,Step:note.Step,Generation:turnGen);
                 }
                 else if (Resources.TryGetValue(id, out var existing))
                 {
                     var current=existing;
                     if (note.Kind=="attemptFailed" && note.Code=="CANCELLED" && current.State==ResourceState.Running)
                     {
-                        var stopping=HarnessDecisions.StepResource(current.State,ResourceAction.Stop,true,true);
+                        var stopping=HarnessDecisions.StepResource(current.State,ResourceAction.Stop,true,sameGen);
                         if (stopping.Kind==ResourceOutcomeKind.Next)
                             current=current with { State=stopping.State!.Value };
                     }
@@ -404,7 +411,7 @@ internal sealed class Conversation(string id)
                             (ResourceAction.Halt,false,"cancellationUnproven"),
                         _ => (ResourceAction.LoseReceipt,false,note.Code ?? "unknown")
                     };
-                    var res=HarnessDecisions.StepResource(current.State,act,ev,true);
+                    var res=HarnessDecisions.StepResource(current.State,act,ev,sameGen);
                     Resources[id]=res.Kind switch
                     {
                         ResourceOutcomeKind.Next => current with { State=res.State!.Value, OutputCursor=frame.Seq,
@@ -419,8 +426,11 @@ internal sealed class Conversation(string id)
                 var id=$"tool:{note.Task}:{note.Step}";
                 if (note.Kind=="tool")
                 {
-                    Resources[id]=new ExecutionResourceSnapshot(id,"toolCall",Id,note.Task,
-                        ResourceState.Registered,frame.Seq,false,Step:note.Step,Generation:turnGen);
+                    if (Resources.TryGetValue(id, out var prior))
+                        Resources[id]=prior with { ConflictDetected=true };
+                    else
+                        Resources[id]=new ExecutionResourceSnapshot(id,"toolCall",Id,note.Task,
+                            ResourceState.Registered,frame.Seq,false,Step:note.Step,Generation:turnGen);
                 }
                 else if (Resources.TryGetValue(id, out var existing))
                 {
@@ -434,7 +444,7 @@ internal sealed class Conversation(string id)
                         "toolInterrupted" when note.Code=="TOOL_NOT_STARTED"=>(ResourceAction.CancelBeforeStart,true,"notStarted"),
                         _ => (ResourceAction.LoseReceipt,false,note.Code ?? "unknown")
                     };
-                    var res=HarnessDecisions.StepResource(existing.State,act,ev,true);
+                    var res=HarnessDecisions.StepResource(existing.State,act,ev,sameGen);
                     Resources[id]=res.Kind switch
                     {
                         ResourceOutcomeKind.Next => existing with { State=res.State!.Value, OutputCursor=frame.Seq,
@@ -466,9 +476,36 @@ internal sealed class Conversation(string id)
                 OperationState.Unknown => "unknown",
                 _ => (string?)null
             };
-            Resources[id]=new ExecutionResourceSnapshot(id,"documentPublication",Id,note.Task,
-                mapped,frame.Seq,false,Step:note.Step,OperationId:doc.Id,Generation:turnGen,
-                CompletionEvidence:evidence);
+            if (!Resources.TryGetValue(id, out var existingDoc))
+            {
+                Resources[id]=new ExecutionResourceSnapshot(id,"documentPublication",Id,note.Task,
+                    mapped,frame.Seq,false,Step:note.Step,OperationId:doc.Id,Generation:turnGen,
+                    CompletionEvidence:evidence);
+            }
+            else if (mapped==existingDoc.State)
+            {
+                Resources[id]=existingDoc with { OutputCursor=frame.Seq, CompletionEvidence=evidence ?? existingDoc.CompletionEvidence };
+            }
+            else
+            {
+                var docAction=doc.State switch
+                {
+                    OperationState.Issuing => (ResourceAction.Start, true),
+                    OperationState.Published => (ResourceAction.Complete, true),
+                    OperationState.Unknown => (ResourceAction.LoseReceipt, false),
+                    OperationState.NotExecuted when existingDoc.State is ResourceState.Running or ResourceState.Unknown => (ResourceAction.Fail, true),
+                    OperationState.Rejected or OperationState.Expired or OperationState.NotExecuted => (ResourceAction.CancelBeforeStart, true),
+                    _ => (ResourceAction.LoseReceipt, false)
+                };
+                var res=HarnessDecisions.StepResource(existingDoc.State, docAction.Item1, docAction.Item2, sameGen);
+                Resources[id]=res.Kind switch
+                {
+                    ResourceOutcomeKind.Next => existingDoc with { State=res.State!.Value, OutputCursor=frame.Seq,
+                        CompletionEvidence=evidence ?? existingDoc.CompletionEvidence },
+                    ResourceOutcomeKind.Conflict => existingDoc with { ConflictDetected=true },
+                    _ => existingDoc
+                };
+            }
         }
     }
 
@@ -476,24 +513,50 @@ internal sealed class Conversation(string id)
     {
         if (note.Provenance is not { } prov) return;
         var isDoc=prov.OperationId!=null;
-        if (note.Kind is "approvedPlan" or "confirmed" or "covenantAccepted" or "projectPlanAccepted")
+        var kind=isDoc ? "document" : note.Kind switch
         {
-            var kind=isDoc ? "document" : note.Kind switch
-            {
-                "covenantAccepted"=>"covenant",
-                "projectPlanAccepted"=>ProjectPlan.DecisionKind,
-                _=>"plan"
-            };
-            Grants[prov.GrantId]=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
-                kind,GrantState.Consumed,true,
-                frame.Seq,prov.OperationId,prov with { DecisionSeq=frame.Seq, Consumed=true });
+            "covenantAccepted" or "covenantReturned"=>"covenant",
+            "projectPlanReview" or "projectPlanAccepted" or "reviseProjectPlan"=>ProjectPlan.DecisionKind,
+            "projectPlanAmendReview" or "projectPlanAmended" or "projectPlanAmendDeclined" or "reviseProjectPlanAmend"=>ProjectPlan.AmendDecisionKind,
+            "actionReview" or "actionApproved" or "actionDenied"=>"action",
+            _ when prov.ToolId==ProjectPlan.Tool=>ProjectPlan.DecisionKind,
+            _ when prov.ToolId==ProjectPlan.AmendTool=>ProjectPlan.AmendDecisionKind,
+            _=>"plan"
+        };
+        if (note.Kind is "plan" or "review" or "actionReview" or "projectPlanReview" or "projectPlanAmendReview")
+        {
+            if (!Grants.ContainsKey(prov.GrantId))
+                Grants[prov.GrantId]=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
+                    kind,GrantState.Pending,null,frame.Seq,prov.OperationId,prov);
+            return;
         }
-        else if (note.Kind=="declined")
+        if (note.Kind is "approvedPlan" or "confirmed" or "covenantAccepted" or "projectPlanAccepted" or
+            "actionApproved" or "projectPlanAmended")
         {
-            var kind=isDoc ? "document" : prov.ToolId==ProjectPlan.Tool ? ProjectPlan.DecisionKind : "plan";
-            Grants[prov.GrantId]=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
-                kind,GrantState.Rejected,false,frame.Seq,prov.OperationId,
-                prov with { DecisionSeq=frame.Seq, Consumed=false });
+            if (!Grants.TryGetValue(prov.GrantId, out var ledger))
+            {
+                ledger=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
+                    kind,GrantState.Pending,null,frame.Seq,prov.OperationId,prov);
+                Grants[prov.GrantId]=ledger;
+            }
+            if (ledger.TryApply(GrantAction.Approve, frame.Seq, prov))
+                ledger.TryApply(GrantAction.Consume, frame.Seq, prov);
+        }
+        else if (note.Kind is "declined" or "actionDenied" or "projectPlanAmendDeclined")
+        {
+            if (!Grants.TryGetValue(prov.GrantId, out var ledger))
+            {
+                ledger=new GrantLedger(prov.GrantId,prov.GrantFingerprint,prov.TaskId,
+                    kind,GrantState.Pending,null,frame.Seq,prov.OperationId,prov);
+                Grants[prov.GrantId]=ledger;
+            }
+            var action=note.Code=="ACCESS_CHANGED" ? GrantAction.Revoke : GrantAction.Reject;
+            ledger.TryApply(action, frame.Seq, prov);
+        }
+        else if (note.Kind is "revisePlan" or "reviseProjectPlan" or "reviseProjectPlanAmend" or "covenantReturned")
+        {
+            if (Grants.TryGetValue(prov.GrantId, out var ledger))
+                ledger.TryApply(GrantAction.Revoke, frame.Seq, prov);
         }
     }
 

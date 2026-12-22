@@ -100,9 +100,12 @@ export function closePopup(restore=false){
   const last=openPopup
   openPopup=null
   if(!last)return false
-  last.popup.remove()
+  if(last.popup.isConnected){
+    try{if(last.popup.matches(':popover-open'))last.popup.hidePopover()}catch{}
+    last.popup.remove()
+  }
   last.trigger.setAttribute('aria-expanded','false')
-  if(restore)last.trigger.focus({preventScroll:true})
+  if(restore&&last.trigger.isConnected)last.trigger.focus({preventScroll:true})
   return true
 }
 // A popover inside the trigger's own dialog (or an embedded panel marked data-popup-host) stays above it and remains operable.
@@ -124,12 +127,14 @@ function showPopup(trigger,popup,{align='start',match=false}={}){
 }
 if(typeof document!=='undefined'){
   document.addEventListener('pointerdown',e=>{
-    if(openPopup&&!openPopup.popup.contains(e.target)&&!openPopup.trigger.contains(e.target))closePopup()
+    if(!openPopup)return
+    if(!openPopup.popup.isConnected||(!openPopup.popup.contains(e.target)&&!openPopup.trigger.contains(e.target)))closePopup()
   },true)
   addEventListener('resize',()=>closePopup())
   // Only a scroll that really moved the control closes it. One that was already under way does not.
   document.addEventListener('scroll',()=>{
-    if(openPopup&&Math.abs(openPopup.trigger.getBoundingClientRect().top-openPopup.top)>2)closePopup()
+    if(!openPopup)return
+    if(!openPopup.popup.isConnected||!openPopup.trigger.isConnected||Math.abs(openPopup.trigger.getBoundingClientRect().top-openPopup.top)>2)closePopup()
   },true)
 }
 
@@ -305,9 +310,23 @@ export function slider(item){
     const r=item.getBoundingClientRect()
     change(min+(e.clientX-r.left-8)/Math.max(1,r.width-16)*(max-min))
   }
-  item.onpointerdown=e=>{if(!item.disabled){item.setPointerCapture(e.pointerId);point(e)}}
-  item.onpointermove=e=>{if(item.hasPointerCapture(e.pointerId))point(e)}
-  item.onpointerup=()=>item.dispatchEvent(new Event('change',{bubbles:true}))
+  let draggingPointerId=null
+  const endDrag=(e,commit)=>{
+    if(draggingPointerId===null||e.pointerId!==draggingPointerId)return
+    draggingPointerId=null
+    if(item.hasPointerCapture(e.pointerId))item.releasePointerCapture(e.pointerId)
+    if(commit&&!item.disabled)item.dispatchEvent(new Event('change',{bubbles:true}))
+  }
+  item.onpointerdown=e=>{
+    if(item.disabled||draggingPointerId!==null||!e.isPrimary||e.button!==0)return
+    draggingPointerId=e.pointerId
+    item.setPointerCapture(e.pointerId)
+    point(e)
+  }
+  item.onpointermove=e=>{if(draggingPointerId===e.pointerId)point(e)}
+  item.onpointerup=e=>endDrag(e,true)
+  item.onpointercancel=e=>endDrag(e,false)
+  item.onlostpointercapture=e=>endDrag(e,false)
   item.addEventListener('keydown',e=>{
     const big=Math.max(step,(max-min)/10)
     const to={ArrowRight:value+step,ArrowUp:value+step,ArrowLeft:value-step,ArrowDown:value-step,
@@ -325,31 +344,37 @@ export function slider(item){
 export function sortable(list,done){
   const rows=()=>[...list.querySelectorAll(':scope > [data-sort]')]
   const ids=()=>rows().map(r=>r.dataset.sort)
-  let moving=null,before
+  let drag=null
   list.addEventListener('pointerdown',e=>{
+    if(drag)return
     const grip=e.target.closest('[data-grip]')
-    if(!grip||!e.isTrusted||e.button)return
+    if(!grip||!e.isTrusted||!e.isPrimary||e.button)return
+    const moving=grip.closest('[data-sort]')
+    if(!moving)return
     e.preventDefault()
-    moving=grip.closest('[data-sort]')
-    before=ids().join('\n')
+    drag={moving,pointerId:e.pointerId,before:ids().join('\n')}
     moving.classList.add('dragging')
     list.setPointerCapture(e.pointerId)
   })
   list.addEventListener('pointermove',e=>{
-    if(!moving)return
+    if(!drag||e.pointerId!==drag.pointerId)return
+    const moving=drag.moving
     const next=rows().find(r=>r!==moving&&e.clientY<r.getBoundingClientRect().top+r.offsetHeight/2)
     const last=rows().at(-1)
     if(next){if(moving.nextElementSibling!==next)next.before(moving)}
     else if(last!==moving)last.after(moving)
   })
-  const drop=()=>{
-    if(!moving)return
-    moving.classList.remove('dragging')
-    moving=null
-    if(ids().join('\n')!==before)done(ids())
+  const drop=e=>{
+    if(!drag||e.pointerId!==drag.pointerId)return
+    const current=drag
+    drag=null
+    if(list.hasPointerCapture(current.pointerId))list.releasePointerCapture(current.pointerId)
+    current.moving.classList.remove('dragging')
+    if(ids().join('\n')!==current.before)done(ids())
   }
   list.addEventListener('pointerup',drop)
   list.addEventListener('pointercancel',drop)
+  list.addEventListener('lostpointercapture',drop)
   list.addEventListener('keydown',e=>{
     const row=e.target.closest('[data-sort]')
     if(!row||!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return
@@ -371,6 +396,9 @@ export function backdropClose(dialog,onClose){
     return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom
   }
   dialog.addEventListener('pointerdown',e=>{armed=e.button===0&&outside(e)})
+  dialog.addEventListener('pointerup',e=>{if(armed&&!outside(e))armed=false})
+  dialog.addEventListener('pointercancel',()=>{armed=false})
+  dialog.addEventListener('close',()=>{armed=false})
   dialog.addEventListener('click',e=>{
     if(!armed)return
     armed=false
@@ -394,13 +422,20 @@ export function sheet(title,cls,fill){
       if(ended)return
       ended=true
       closePopup()
-      dialog.close()
+      if(dialog.open)dialog.close()
       dialog.remove()
       resolve(value)
     }
     head.append(heading,iconButton('close','关闭',()=>close()))
     dialog.append(head,body,footer)
     dialog.oncancel=e=>{e.preventDefault();if(e.target===dialog&&!closePopup(true))close()}
+    dialog.addEventListener('close',()=>{
+      if(ended)return
+      ended=true
+      closePopup()
+      dialog.remove()
+      resolve(undefined)
+    })
     backdropClose(dialog,()=>close())
     document.body.append(dialog)
     fill({dialog,head,heading,body,footer,close})

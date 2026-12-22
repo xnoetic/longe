@@ -26,20 +26,67 @@ internal static class TerminalRoutes
 {
     private const string Settings="terminal-v1.json";
 
+    private enum ConsentPhase { Unsettled, Disabled, Enabled }
+
+    // Explicit terminal model-assist consent state machine shared between /api/terminal/model and SuggestAsync revocation.
+    private sealed class ModelConsentState
+    {
+        private readonly Lock stateGate=new();
+        private ConsentPhase phase=ConsentPhase.Unsettled;
+        private ServiceRequest? consent;
+
+        internal bool IsSettled { get { lock (stateGate) return phase!=ConsentPhase.Unsettled; } }
+        internal ServiceRequest? Current { get { lock (stateGate) return phase==ConsentPhase.Enabled ? consent : null; } }
+
+        internal ServiceRequest? Disable()
+        {
+            lock (stateGate)
+            {
+                var prior=phase==ConsentPhase.Enabled ? consent : null;
+                phase=ConsentPhase.Disabled;
+                consent=null;
+                return prior;
+            }
+        }
+
+        internal void Enable(ServiceRequest call)
+        {
+            lock (stateGate)
+            {
+                phase=ConsentPhase.Enabled;
+                consent=call;
+            }
+        }
+
+        internal bool RevokeIfMatches(ServiceRequest call)
+        {
+            lock (stateGate)
+            {
+                if (phase!=ConsentPhase.Enabled || !ReferenceEquals(consent,call)) return false;
+                phase=ConsentPhase.Disabled;
+                consent=null;
+                return true;
+            }
+        }
+    }
+
     internal static void Map(WebApplication app,LocalAccess access,ApplicationCenter center,TerminalHub hub,string home,
         StorageHealth? storage=null)
     {
         var gate=new Lock();
         var kept=Load(home);
         hub.Choose(kept.History,kept.Completion);
-        void Keep(TerminalPreferences next)
+        TerminalPreferences ReadKept() { lock (gate) return kept; }
+        TerminalPreferences Keep(Func<TerminalPreferences,TerminalPreferences> update)
         {
             lock (gate)
             {
-                if (next==kept) return;
+                var next=update(kept);
+                if (next==kept) return kept;
                 bool Store() { DevelopmentProfile.Store(home,Settings,next); return true; }
                 _=storage==null ? Store() : storage.Save(Store);
                 kept=next;
+                return kept;
             }
         }
 
@@ -52,7 +99,7 @@ internal static class TerminalRoutes
             catch (TerminalError e) { return LocalServer.Error(e.Code,409); }
         });
 
-        group.MapGet("",()=>Results.Json(new {shells=hub.Shells,shell=kept.Shell,assist=hub.Assist,
+        group.MapGet("",()=>Results.Json(new {shells=hub.Shells,shell=ReadKept().Shell,assist=hub.Assist,
             home=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}));
         group.MapPost("/open",async (OpenTerminal input)=>
         {
@@ -78,11 +125,11 @@ internal static class TerminalRoutes
                 }
             }
             if (folder==null) throw new TerminalError("NO_FOLDER");
-            var view=hub.Open(input.Client,input.Shell ?? Preferred(hub,kept.Shell),folder,input.Cols,input.Rows,
+            var view=hub.Open(input.Client,input.Shell ?? Preferred(hub,ReadKept().Shell),folder,input.Cols,input.Rows,
                 input.Workspace,fallbackHome);
             // Host R-27. The shell already runs. Not remembering the choice must not hide it from the user.
             if (input.Shell!=null)
-                try { Keep(kept with {Shell=input.Shell}); }
+                try { Keep(cur=>cur with {Shell=input.Shell}); }
                 catch (HostError e) when (e.Code=="STORAGE_PAUSED") { }
             return Results.Json(view);
         });
@@ -96,20 +143,20 @@ internal static class TerminalRoutes
         });
         group.MapPost("/sources",(TerminalSources input)=>
         {
-            Keep(kept with {History=input.History,Completion=input.Completion});
+            Keep(cur=>cur with {History=input.History,Completion=input.Completion});
             return Results.Json(hub.Choose(input.History,input.Completion));
         });
         group.MapPost("/shell",(TerminalShellChoice input)=>
         {
             if (input.Shell!=null && !hub.Shells.Any(s=>s.Path==input.Shell)) throw new TerminalError("NO_SHELL");
-            Keep(kept with {Shell=input.Shell});
-            return Results.Json(new {shell=kept.Shell,shells=hub.Shells});
+            var updated=Keep(cur=>cur with {Shell=input.Shell});
+            return Results.Json(new {shell=updated.Shell,shells=hub.Shells});
         });
         // The consent stays bound to the exact workbench instance that gave it. The service remembers it
         // across restarts. This process asks once, then only the user or a revocation changes it.
-        ServiceRequest? consent=null;
-        var settled=false;
+        var consentState=new ModelConsentState();
         var turn=new SemaphoreSlim(1,1);
+        app.Lifetime.ApplicationStopped.Register(()=>turn.Dispose());
         group.MapPost("/model",async (TerminalModel input)=>
         {
             await turn.WaitAsync();
@@ -118,32 +165,48 @@ internal static class TerminalRoutes
                 switch (input.Action)
                 {
                     case "disable":
-                        settled=true;
+                    {
+                        var prior=consentState.Disable();
                         var off=hub.DisableModel();
-                        if (consent is { } given)
+                        if (prior is { } given)
                         {
                             // A stopped workbench has already ended this generation, and the record with it.
                             try { await AskAsync(center,given,new {action="disable"}); }
-                            catch (HostError) { }
-                            consent=null;
+                            catch (Exception e) when (e is HostError or DeskError) { }
                         }
                         return Results.Json(off);
+                    }
                     case "check":
-                        return Results.Json(consent==null || hub.Assist.Label==null || await AliveAsync(center,consent) ?
-                            hub.Assist : hub.DisableModel("REVOKED"));
-                    case "resume" when settled:
+                    {
+                        var current=consentState.Current;
+                        if (current==null || hub.Assist.Label==null)
+                        {
+                            if (current!=null) consentState.RevokeIfMatches(current);
+                            return Results.Json(hub.Assist);
+                        }
+                        if (await AliveAsync(center,current)) return Results.Json(hub.Assist);
+                        consentState.RevokeIfMatches(current);
+                        return Results.Json(hub.DisableModel("REVOKED"));
+                    }
+                    case "resume" when consentState.IsSettled:
                         return Results.Json(hub.Assist);
                     case "offer" or "enable" or "resume" when input.Key!=null && input.Token!=null:
+                    {
                         var call=new ServiceRequest(input.Key,input.Generation,input.Token,"suggest",Json(new {}));
                         if (input.Action=="offer") return Results.Json(await AskAsync(center,call,new {action="offer"}));
                         var known=await AskAsync(center,call,input.Action=="resume" ? (object)new {action="state"} :
                             new {action="enable",model=input.Model,destination=input.Destination});
-                        settled=true;
                         if (!known.GetProperty("enabled").GetBoolean())
-                            return Results.Json(known.TryGetProperty("issue",out var why) ?
-                                hub.DisableModel(why.GetString()) : hub.Assist);
-                        consent=call;
-                        return Results.Json(Connect(center,hub,call,known));
+                        {
+                            var hadPrior=consentState.Disable()!=null;
+                            var why=known.TryGetProperty("issue",out var issueProp) ? issueProp.GetString() : null;
+                            return Results.Json(why!=null || hadPrior || hub.Assist.Label!=null
+                                ? hub.DisableModel(why)
+                                : hub.Assist);
+                        }
+                        consentState.Enable(call);
+                        return Results.Json(Connect(center,hub,consentState,call,known));
+                    }
                     default: throw new TerminalError("BAD_INPUT");
                 }
             }
@@ -216,7 +279,8 @@ internal static class TerminalRoutes
     }
 
     // S-48, R-10. The service has compared the destination with the one the user saw.
-    private static AssistView Connect(ApplicationCenter center,TerminalHub hub,ServiceRequest call,JsonElement granted)
+    private static AssistView Connect(ApplicationCenter center,TerminalHub hub,ModelConsentState consentState,
+        ServiceRequest call,JsonElement granted)
     {
         var grant=granted.GetProperty("grant").GetString()!;
         return hub.EnableModel(granted.GetProperty("label").GetString()!,granted.GetProperty("destination").GetString()!,
@@ -224,7 +288,11 @@ internal static class TerminalRoutes
             {
                 try { return await center.SuggestAsync(call,grant,line,token); }
                 catch (DeskError e) { throw new TerminalError(e.Code); }
-                catch (HostError) { throw new TerminalError("REVOKED"); }
+                catch (HostError)
+                {
+                    consentState.RevokeIfMatches(call);
+                    throw new TerminalError("REVOKED");
+                }
             });
     }
 }

@@ -1057,7 +1057,9 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
   await sizes(rescue,'recovery',[1120,390,320])
   assert.deepEqual(readFileSync(registry),unchanged)
   assert.deepEqual(readFileSync(draft),originalDraft)
-  await selectFile(rescue,notes,'恢复「随记」',rescue.getByRole('button',{name:'选择安装包'}))
+  // Chosen from one application's details, another application's package is refused.
+  await selectFile(rescue,tasks,'无法添加应用',rescue.getByRole('button',{name:'选择安装包'}))
+  await selectFile(rescue,notes,'恢复「随记」',rescue.locator('#modal').getByRole('button',{name:'重新选择'}))
   await approve(rescue,'恢复')
   assert.equal(await (await openNote(rescue)).inputValue(),'第一章')
   const restored = stateFor(run)
