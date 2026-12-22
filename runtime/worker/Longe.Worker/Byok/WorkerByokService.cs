@@ -18,11 +18,8 @@ namespace Longe.Worker.Byok;
 // - PERMANENTLY pinned to EgressTrustLevel.ExternalByok / SensitivityLevel.Public (NEVER elevatable!).
 // - Deterministically blocked by WorkerTaintPolicy.CanEgress whenever session watermark > Public
 //   (both mid-turn after ingesting enterprise sensitive data AND on any subsequent turn).
-// - NOT IMPLEMENTED (S-13, honest scope): real egress with the employee's own key. The decrypted BYOK secret is
-//   only proven to exist inside the vault callback; the call still goes to the shared ICoreModelClient (the
-//   enterprise transport), merely labelled ExternalByok in ModelSourceExecutionScope. No per-provider client
-//   receives the employee's key yet. Governance (switch, Public pin, watermark block, rate limit, kill-switch,
-//   offboarding destruction) is enforced; the provider dispatch itself is a known gap.
+// - Calls go to the endpoint the deployment mapped to the chosen template, with the employee's own key and model name
+//   (S-13). A template without a mapping is refused; the enterprise channel is never used as a substitute.
 
 public sealed record SetByokPolicyRequest(
     bool Enabled,
@@ -51,17 +48,20 @@ public sealed record PersonalByokModelView(
 public sealed class WorkerByokService(
     IWorkerStore store,
     EnvelopeSecretVault secretVault,
-    ICoreModelClient modelClient,
+    IRoutedModelClient modelClient,
+    WorkerModelOptions modelOptions,
     WorkerActiveCallRegistry activeCalls,
     TimeProvider? timeProvider = null)
 {
     public const string AliasPrefix = "byok:";
     public const string SecretSlotPrefix = "byok:";
+    public const string TemplateNotConfiguredCode = "BYOK_TEMPLATE_NOT_CONFIGURED";
     public const int DefaultByokEffectiveMaxInputBytes = 64 * 1024;
 
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly EnvelopeSecretVault secretVault = secretVault ?? throw new ArgumentNullException(nameof(secretVault));
-    private readonly ICoreModelClient modelClient = modelClient ?? throw new ArgumentNullException(nameof(modelClient));
+    private readonly IRoutedModelClient modelClient = modelClient ?? throw new ArgumentNullException(nameof(modelClient));
+    private readonly WorkerModelOptions modelOptions = modelOptions ?? throw new ArgumentNullException(nameof(modelOptions));
     private readonly WorkerActiveCallRegistry activeCalls = activeCalls ?? throw new ArgumentNullException(nameof(activeCalls));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<string, Queue<DateTimeOffset>> accountRateWindows = new(StringComparer.Ordinal);
@@ -147,6 +147,8 @@ public sealed class WorkerByokService(
 
         if (string.IsNullOrWhiteSpace(request.ProviderTemplate) || request.ProviderTemplate.Length > 64)
             return ServiceOutcome<PersonalByokModelView>.Fail(StatusCodes.Status400BadRequest, "INVALID_PROVIDER_TEMPLATE", "提供方模板不能为空。");
+        if (!modelOptions.ByokTemplates.ContainsKey(request.ProviderTemplate.Trim()))
+            return ServiceOutcome<PersonalByokModelView>.Fail(StatusCodes.Status400BadRequest, TemplateNotConfiguredCode, "企业未开放该提供方，无法登记个人密钥。");
         if (string.IsNullOrWhiteSpace(request.ModelName) || request.ModelName.Length > 128)
             return ServiceOutcome<PersonalByokModelView>.Fail(StatusCodes.Status400BadRequest, "INVALID_MODEL_NAME", "模型名不能为空。");
         if (string.IsNullOrWhiteSpace(request.ApiKey))
@@ -248,7 +250,10 @@ public sealed class WorkerByokService(
             DisplayName: $"BYOK · {record.ModelName}（仅 Public）",
             EffectiveMaxSensitivity: SensitivityLevel.Public,
             EffectiveMaxInputBytes: DefaultByokEffectiveMaxInputBytes,
-            Sources: [source]);
+            Sources: [source])
+        {
+            UsableSourceTrust = new Dictionary<string, EgressTrustLevel>(StringComparer.Ordinal) { [record.KeyId] = EgressTrustLevel.ExternalByok }
+        };
     }
 
     public async Task<RoutedModelCallResult> CompleteWithByokAsync(
@@ -301,6 +306,9 @@ public sealed class WorkerByokService(
                 $"当前会话敏感水位为 {turnWatermark}，员工个人 BYOK 永久限定为 Public 级，已确定性阻断外发（R-7、R-12）。");
         }
 
+        if (!modelOptions.ByokTemplates.TryGetValue(record.ProviderTemplate, out var endpoint))
+            throw new AgentCoreException(TemplateNotConfiguredCode, "企业未开放该个人密钥的提供方，未发出请求。");
+
         // Per-account sliding-window rate limit (1 minute) separate from enterprise quota!
         if (!TryAcquireRateLimitToken(principal.Principal.TenantId, principal.Principal.AccountId, policy.MaxRequestsPerMinutePerAccount))
         {
@@ -317,12 +325,16 @@ public sealed class WorkerByokService(
                 SessionId: sessionId,
                 TaskId: taskId,
                 Kind: "personal_byok",
-                ProviderId: record.ProviderTemplate,
+                ProviderId: $"byok:{record.ProviderTemplate}",
                 SourceId: record.KeyId,
                 SecretSlot: record.SecretSlot,
                 SecretOwnerAccountId: principal.Principal.AccountId,
                 CurrentWatermark: turnWatermark),
             ct);
+
+        // A switch-off landing before the registration above could not cancel this call, so look once more.
+        if (!(await store.GetOrDefaultTenantByokPolicyAsync(principal.Principal.TenantId, ct).ConfigureAwait(false)).Enabled)
+            throw new AgentCoreException("BYOK_DISABLED", "管理员已关闭员工个人 BYOK 开关（R-4、R-12）。");
 
         var execInfo = new ModelSourceExecutionInfo(
             TenantId: principal.Principal.TenantId,
@@ -347,12 +359,14 @@ public sealed class WorkerByokService(
             var secretScope = new SecretScope(principal.Principal.TenantId, principal.Principal.AccountId, record.SecretSlot);
             var response = await secretVault.UseSecretWithCancellationAsync(
                 secretScope,
-                async (_, secretCt) =>
+                async (employeeKey, secretCt) =>
                 {
-                    // S-13 gap: the employee's key (`_`) is NOT forwarded — this still uses the shared enterprise
-                    // model client. Real BYOK egress needs a per-source client that takes the key; not implemented.
                     using var scope = ModelSourceExecutionScope.Enter(execInfo);
-                    return await modelClient.CompleteAsync(coreReq, onTextDelta, secretCt).ConfigureAwait(false);
+                    return await modelClient.CompleteRoutedAsync(
+                        coreReq,
+                        new ModelCallRoute(endpoint, record.ModelName, employeeKey),
+                        onTextDelta,
+                        secretCt).ConfigureAwait(false);
                 },
                 lease.Token).ConfigureAwait(false);
 
@@ -369,6 +383,12 @@ public sealed class WorkerByokService(
             throw new AgentCoreException(
                 lease.CancellationReason,
                 $"在途个人 BYOK 调用已因策略变更（{lease.CancellationReason}）立即中止（R-4、R-12）。");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not AgentCoreException)
+        {
+            // R-8: One source only, so nothing to fail over to; never the enterprise channel, never the upstream's text.
+            var status = ex is ModelSourceTransientException transient ? $"（HTTP {transient.StatusCode}）" : string.Empty;
+            throw new AgentCoreException("BYOK_CALL_FAILED", $"个人模型服务暂不可用{status}，请稍后重试。");
         }
     }
 

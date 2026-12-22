@@ -550,7 +550,69 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         return await ReadAccountByConnAsync(conn, tenantId, accountId, ct).ConfigureAwait(false);
     }
 
-    public async Task<AccountRecord> UpsertAccountAsync(
+    public async Task<AccountProvisionResult> ProvisionAccountAsync(
+        string tenantId,
+        string accountId,
+        bool? autoSaveMemory = null,
+        CancellationToken ct = default)
+    {
+        await EnsureTenantAsync(tenantId, false, ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var insert = conn.CreateCommand();
+            insert.Transaction = tx;
+            insert.CommandText = """
+                INSERT INTO accounts (tenant_id, account_id, status, auth_generation, auto_save_memory, updated_at_utc)
+                VALUES ($tid, $aid, $active, 1, $autoSave, $now)
+                ON CONFLICT(tenant_id, account_id) DO NOTHING
+                """;
+            insert.Parameters.AddWithValue("$tid", tenantId);
+            insert.Parameters.AddWithValue("$aid", accountId);
+            insert.Parameters.AddWithValue("$active", FormatAccountStatus(WorkerAccountStatus.Active));
+            insert.Parameters.AddWithValue("$autoSave", autoSaveMemory ?? true ? 1 : 0);
+            insert.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+            var created = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+
+            if (!created && autoSaveMemory.HasValue)
+            {
+                await using var update = conn.CreateCommand();
+                update.Transaction = tx;
+                update.CommandText = """
+                    UPDATE accounts
+                    SET auto_save_memory = $autoSave, updated_at_utc = $now
+                    WHERE tenant_id = $tid AND account_id = $aid AND status <> $offboarded
+                    """;
+                update.Parameters.AddWithValue("$autoSave", autoSaveMemory.Value ? 1 : 0);
+                update.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+                update.Parameters.AddWithValue("$tid", tenantId);
+                update.Parameters.AddWithValue("$aid", accountId);
+                update.Parameters.AddWithValue("$offboarded", FormatAccountStatus(WorkerAccountStatus.Offboarded));
+                await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+            var account = (await ReadAccountByConnAsync(conn, tenantId, accountId, ct).ConfigureAwait(false))!;
+            var outcome = created
+                ? AccountProvisionOutcome.Created
+                : account.Status == WorkerAccountStatus.Offboarded
+                    ? AccountProvisionOutcome.RefusedOffboarded
+                    : AccountProvisionOutcome.Updated;
+            return new AccountProvisionResult(outcome, account);
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Writes an account row with an arbitrary status and generation. Test fixtures only: it bypasses the R-9 lifecycle,
+    /// so it stays off <see cref="IWorkerStore"/> and out of every request path.
+    /// </summary>
+    internal async Task<AccountRecord> SeedAccountAsync(
         string tenantId,
         string accountId,
         WorkerAccountStatus status = WorkerAccountStatus.Active,

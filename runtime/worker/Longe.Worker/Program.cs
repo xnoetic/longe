@@ -32,62 +32,8 @@ if (args.Any(a => a is "--smoke" or "smoke"))
 
 var builder = WebApplication.CreateBuilder(args);
 
-var modelEndpointUrl = builder.Configuration["LongeWorker:ModelEndpointUrl"];
-if (!string.IsNullOrWhiteSpace(modelEndpointUrl) && Uri.TryCreate(modelEndpointUrl, UriKind.Absolute, out var modelUri))
-    builder.Services.AddSingleton<Longe.Agent.Core.ICoreModelClient>(new Longe.Worker.Sessions.HttpCoreModelClient(modelUri));
-
 builder.Services.AddLongeWorker(options =>
-{
-    var dbPath = builder.Configuration["LongeWorker:SqliteDbPath"];
-    if (!string.IsNullOrWhiteSpace(dbPath))
-        options.Storage.SqliteDbPath = dbPath;
-
-    var mountedKey = builder.Configuration["LongeWorker:MountedKeyFilePath"];
-    if (!string.IsNullOrWhiteSpace(mountedKey))
-        options.KeyEncryption.MountedKeyFilePath = mountedKey;
-
-    if (bool.TryParse(builder.Configuration["LongeWorker:IsProduction"], out var isProd))
-        options.KeyEncryption.IsProduction = isProd;
-
-    // R-1: only a development host may fall back to an ephemeral random signing key;
-    // every other environment must supply LongeWorker:SigningKeyBase64 (>= 32 bytes) or startup fails.
-    options.Auth.RequireConfiguredSigningKey = !builder.Environment.IsDevelopment();
-
-    var signingKeyB64 = builder.Configuration["LongeWorker:SigningKeyBase64"];
-    if (!string.IsNullOrWhiteSpace(signingKeyB64))
-        options.Auth.SigningKeyBytes = Convert.FromBase64String(signingKeyB64.Trim());
-
-    // S-14, A-18: Worker public origin (the only basis of the same-origin embed exemption; Host header is never trusted).
-    var publicOrigin = builder.Configuration["LongeWorker:PublicOrigin"];
-    if (!string.IsNullOrWhiteSpace(publicOrigin))
-    {
-        if (!Longe.Worker.Embed.WorkerEmbedAuthService.TryNormalizeOrigin(publicOrigin, out var normalizedPublicOrigin))
-            throw new InvalidOperationException("LongeWorker:PublicOrigin must be an exact http(s)://host[:port] origin.");
-        options.Auth.WorkerPublicOrigin = normalizedPublicOrigin;
-    }
-
-    // S-14, R-1: registered embed host clients — each with its own ticket secret and owned tenants:
-    //   LongeWorker:EmbedClients:<clientAppId>:SecretBase64 = <base64, >= 32 bytes>
-    //   LongeWorker:EmbedClients:<clientAppId>:Tenants      = "tenant-a,tenant-b" (or Tenants:0, Tenants:1, ...)
-    foreach (var clientSection in builder.Configuration.GetSection("LongeWorker:EmbedClients").GetChildren())
-    {
-        var secretB64 = clientSection["SecretBase64"];
-        if (string.IsNullOrWhiteSpace(secretB64))
-            throw new InvalidOperationException($"LongeWorker:EmbedClients:{clientSection.Key}:SecretBase64 is required.");
-        var tenantsSection = clientSection.GetSection("Tenants");
-        var tenants = tenantsSection.GetChildren().Any()
-            ? tenantsSection.GetChildren().Select(c => c.Value ?? string.Empty)
-            : (tenantsSection.Value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        options.Auth.RegisterEmbedClient(clientSection.Key, Convert.FromBase64String(secretB64.Trim()), tenants);
-    }
-
-    if (int.TryParse(builder.Configuration["LongeWorker:EmbedSessionLifetimeSeconds"], out var embedSecs) && embedSecs > 0)
-        options.Auth.EmbedSessionLifetime = TimeSpan.FromSeconds(embedSecs);
-
-    var tokenExchangeUrl = builder.Configuration["LongeWorker:TokenExchangeEndpointUrl"];
-    if (!string.IsNullOrWhiteSpace(tokenExchangeUrl) && Uri.TryCreate(tokenExchangeUrl, UriKind.Absolute, out var teUri))
-        options.TokenExchange.ExchangeEndpoint = teUri;
-});
+    options.ApplyDeploymentSettings(builder.Configuration, builder.Environment.IsDevelopment()));
 
 var app = builder.Build();
 
@@ -165,6 +111,8 @@ internal static class WorkerLocalCli
             builder.Services.AddLongeWorker(opt =>
             {
                 opt.Storage.SqliteDbPath = dbPath;
+                // The stand-in model runs in this process.
+                opt.Models.GlobalTrustLevel = EgressTrustLevel.InternalOnly;
             });
 
             app = builder.Build();
@@ -181,7 +129,7 @@ internal static class WorkerLocalCli
             healthResp.EnsureSuccessStatusCode();
 
             // 2. Seed tenant account & issue tokens
-            await store.UpsertAccountAsync("smoke-tenant", "emp-smoke", WorkerAccountStatus.Active, authGeneration: 1).ConfigureAwait(false);
+            await store.ProvisionAccountAsync("smoke-tenant", "emp-smoke").ConfigureAwait(false);
             var jwt = app.Services.GetRequiredService<JwtTokenService>();
             var adminToken = jwt.IssueAdminPlaneToken(WorkerAdminKind.TenantAdmin, "admin-smoke", "smoke-tenant", TimeSpan.FromMinutes(5));
             var dataToken = jwt.IssueDataPlaneToken("smoke-tenant", "smoke-client", "emp-smoke", authGeneration: 1, TimeSpan.FromMinutes(5));

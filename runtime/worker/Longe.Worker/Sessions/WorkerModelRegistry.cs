@@ -8,13 +8,18 @@ namespace Longe.Worker.Sessions;
 // Logical model alias registry computing each alias's effective egress sensitivity strictly from
 // the minimum across all backing concrete sources via WorkerTaintPolicy.ComputeAliasEffectiveLevel.
 // PR 4 Control Plane builds tenant-scoped pool management directly on top of this contract.
+// The aliases here all lead to the deployment-wide endpoint, so none claims more trust than the deployment vouches for.
 
 public sealed record ResolvedModelAlias(
     string AliasId,
     string DisplayName,
     SensitivityLevel EffectiveMaxSensitivity,
     int EffectiveMaxInputBytes,
-    IReadOnlyList<ModelAliasSource> Sources);
+    IReadOnlyList<ModelAliasSource> Sources)
+{
+    /// <summary>R-4 §2: Trust of each usable source by its id, as resolved now; frozen when a turn is accepted.</summary>
+    public required IReadOnlyDictionary<string, EgressTrustLevel> UsableSourceTrust { get; init; }
+}
 
 public interface IWorkerModelRegistry
 {
@@ -23,39 +28,28 @@ public interface IWorkerModelRegistry
     void RegisterAlias(LogicalModelAlias alias);
 }
 
-public sealed class WorkerModelRegistry : IWorkerModelRegistry
+public sealed class WorkerModelRegistry(EgressTrustLevel globalTrustLevel = EgressTrustLevel.ExternalByok) : IWorkerModelRegistry
 {
     public const string DefaultInternalAlias = "internal-default";
     public const string DefaultStandardCloudAlias = "standard-cloud";
     public const string DefaultExternalAlias = "external-cloud";
 
-    private readonly ConcurrentDictionary<string, LogicalModelAlias> aliases = new(StringComparer.Ordinal);
-
-    public WorkerModelRegistry()
+    private readonly ConcurrentDictionary<string, LogicalModelAlias> aliases = new(StringComparer.Ordinal)
     {
-        RegisterAlias(new LogicalModelAlias(
-            AliasId: DefaultInternalAlias,
-            DisplayName: "企业内部模型（最高密级允许）",
-            Sources:
-            [
-                new ModelAliasSource("internal-pool", "internal-model-v1", EgressTrustLevel.InternalOnly, EffectiveMaxInputBytes: 128 * 1024)
-            ]));
+        [DefaultInternalAlias] = BuiltIn(DefaultInternalAlias, "企业内部模型", "最高密级允许", "internal-pool", "internal-model-v1", EgressTrustLevel.InternalOnly, 128 * 1024, globalTrustLevel),
+        [DefaultStandardCloudAlias] = BuiltIn(DefaultStandardCloudAlias, "标准云模型", "Internal 及以下", "cloud-pool", "standard-cloud-v1", EgressTrustLevel.StandardCloud, 64 * 1024, globalTrustLevel),
+        [DefaultExternalAlias] = BuiltIn(DefaultExternalAlias, "外部云/BYOK 模型", "仅 Public", "external-pool", "external-cloud-v1", EgressTrustLevel.ExternalByok, 64 * 1024, globalTrustLevel)
+    };
 
-        RegisterAlias(new LogicalModelAlias(
-            AliasId: DefaultStandardCloudAlias,
-            DisplayName: "标准云模型（Internal 及以下）",
-            Sources:
-            [
-                new ModelAliasSource("cloud-pool", "standard-cloud-v1", EgressTrustLevel.StandardCloud, EffectiveMaxInputBytes: 64 * 1024)
-            ]));
-
-        RegisterAlias(new LogicalModelAlias(
-            AliasId: DefaultExternalAlias,
-            DisplayName: "外部云/BYOK 模型（仅 Public）",
-            Sources:
-            [
-                new ModelAliasSource("external-pool", "external-cloud-v1", EgressTrustLevel.ExternalByok, EffectiveMaxInputBytes: 64 * 1024)
-            ]));
+    private static LogicalModelAlias BuiltIn(
+        string aliasId, string name, string trustNote, string providerId, string modelId, EgressTrustLevel trust, int maxInputBytes, EgressTrustLevel cap)
+    {
+        // R-7 §1: The label may not promise more than the endpoint behind it.
+        var effective = (EgressTrustLevel)Math.Min((int)trust, (int)cap);
+        return new LogicalModelAlias(
+            aliasId,
+            effective == trust ? $"{name}（{trustNote}）" : name,
+            [new ModelAliasSource(providerId, modelId, effective, EffectiveMaxInputBytes: maxInputBytes)]);
     }
 
     public void RegisterAlias(LogicalModelAlias alias)
@@ -96,6 +90,12 @@ public sealed class WorkerModelRegistry : IWorkerModelRegistry
             DisplayName: alias.DisplayName,
             EffectiveMaxSensitivity: effectiveMax,
             EffectiveMaxInputBytes: minWindow,
-            Sources: alias.Sources);
+            Sources: alias.Sources)
+        {
+            UsableSourceTrust = alias.Sources
+                .Where(s => s.Enabled)
+                .GroupBy(s => s.ModelId, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.Min(s => s.EgressTrust), StringComparer.Ordinal)
+        };
     }
 }

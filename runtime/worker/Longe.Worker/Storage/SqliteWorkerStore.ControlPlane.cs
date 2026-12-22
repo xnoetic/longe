@@ -371,6 +371,35 @@ public sealed partial class SqliteWorkerStore
         }
     }
 
+    public async Task<IReadOnlyList<WorkerDecisionRecord>> MarkLeftoverExecutingDecisionsUnknownAsync(CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                UPDATE decisions
+                SET status = 'unknown', updated_at_utc = $now
+                WHERE status = 'executing'
+                RETURNING decision_id, session_id, tenant_id, origin_client_app_id, account_id,
+                          tool_name, target_ref, expected_version, payload_json, payload_sha256,
+                          idempotency_key, status, created_at_utc, auth_generation, late_result_json, updated_at_utc
+                """;
+            cmd.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+            var changed = new List<WorkerDecisionRecord>();
+            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                changed.Add(ReadDecision(reader));
+            return changed;
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
     // --- Blind Secret Vault (R-8) ---
 
     public async Task UpsertEncryptedSecretAsync(EncryptedSecretRecord record, CancellationToken ct = default)

@@ -178,6 +178,21 @@ public sealed class WorkerActiveCallRegistry
         return count;
     }
 
+    /// <summary>In-flight calls of one tenant that are bound to a tool name.</summary>
+    public IReadOnlyList<ActiveCallMetadata> ListToolCalls(string tenantId) =>
+        active.Values
+            .Select(l => l.Metadata)
+            .Where(m => m.ToolName is not null && string.Equals(m.TenantId, tenantId, StringComparison.Ordinal))
+            .ToArray();
+
+    public bool CancelCall(string callId, string reason)
+    {
+        if (!active.TryGetValue(callId, out var lease))
+            return false;
+        lease.CancelWithReason(reason);
+        return true;
+    }
+
     /// <summary>R-9, A-13a: Account suspend/offboard immediately cancels all active turns and calls for (T, A).</summary>
     public int CancelByAccount(string tenantId, string accountId, string reason = "ACCOUNT_INACTIVE")
     {

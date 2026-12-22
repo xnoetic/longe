@@ -105,7 +105,9 @@ public sealed record RoutedModelCallRequest(
     WorkerBoundaryPolicy AcceptedBoundary,
     string SystemPrompt,
     IReadOnlyList<CoreModelMessage> Messages,
-    IReadOnlyList<ToolDescriptor> Tools);
+    IReadOnlyList<ToolDescriptor> Tools,
+    // R-4 §2: Sources and their trust at turn acceptance. Null means the call is accepted now (single-call callers).
+    IReadOnlyDictionary<string, EgressTrustLevel>? AcceptedSources = null);
 
 public sealed record RoutedModelCallResult(
     CoreModelResponse Response,
@@ -119,15 +121,19 @@ public sealed class WorkerModelPoolService(
     IWorkerStore store,
     IWorkerModelRegistry fallbackRegistry,
     ISecretVaultPort secretVault,
-    ICoreModelClient modelClient,
+    ICoreModelClient globalModelClient,
+    IRoutedModelClient routedModelClient,
     WorkerActiveCallRegistry activeCalls,
+    ILogger<WorkerModelPoolService> logger,
     TimeProvider? timeProvider = null)
 {
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IWorkerModelRegistry fallbackRegistry = fallbackRegistry ?? throw new ArgumentNullException(nameof(fallbackRegistry));
     private readonly ISecretVaultPort secretVault = secretVault ?? throw new ArgumentNullException(nameof(secretVault));
-    private readonly ICoreModelClient modelClient = modelClient ?? throw new ArgumentNullException(nameof(modelClient));
+    private readonly ICoreModelClient globalModelClient = globalModelClient ?? throw new ArgumentNullException(nameof(globalModelClient));
+    private readonly IRoutedModelClient routedModelClient = routedModelClient ?? throw new ArgumentNullException(nameof(routedModelClient));
     private readonly WorkerActiveCallRegistry activeCalls = activeCalls ?? throw new ArgumentNullException(nameof(activeCalls));
+    private readonly ILogger<WorkerModelPoolService> logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
     public async Task<ServiceOutcome<WorkerModelProviderRecord>> UpsertProviderAsync(
@@ -140,12 +146,8 @@ public sealed class WorkerModelPoolService(
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrWhiteSpace(providerId))
             return ServiceOutcome<WorkerModelProviderRecord>.Fail(StatusCodes.Status400BadRequest, "INVALID_PROVIDER_ID", "提供方标识不能为空。");
-        if (string.IsNullOrWhiteSpace(request.EndpointUrl) ||
-            !Uri.TryCreate(request.EndpointUrl, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-        {
-            return ServiceOutcome<WorkerModelProviderRecord>.Fail(StatusCodes.Status400BadRequest, "INVALID_ENDPOINT_URL", "提供方端点必须为合法的 http/https 地址。");
-        }
+        if (WorkerEndpointPolicy.Validate(request.EndpointUrl, out var endpointProblem) is null)
+            return ServiceOutcome<WorkerModelProviderRecord>.Fail(StatusCodes.Status400BadRequest, "INVALID_ENDPOINT_URL", endpointProblem);
 
         var existing = await store.GetModelProviderAsync(tenantId, providerId.Trim(), ct).ConfigureAwait(false);
         var record = new WorkerModelProviderRecord(
@@ -160,9 +162,12 @@ public sealed class WorkerModelPoolService(
 
         await store.UpsertModelProviderAsync(record, ct).ConfigureAwait(false);
 
-        // R-4 §2, A-10: Disabling a provider immediately cancels active calls bound to it.
-        if (!record.Enabled || (existing is not null && existing.Enabled && !record.Enabled))
-            activeCalls.CancelByProvider(tenantId, record.ProviderId, "PROVIDER_DISABLED");
+        // R-4 §2, R-8, A-10: Disabling a provider, or pointing it at another address or key, immediately cancels its calls.
+        var cancelled = 0;
+        if (!record.Enabled)
+            cancelled = activeCalls.CancelByProvider(tenantId, record.ProviderId, "PROVIDER_DISABLED");
+        else if (existing is not null && (existing.EndpointUrl != record.EndpointUrl || existing.SecretSlot != record.SecretSlot))
+            cancelled = activeCalls.CancelByProvider(tenantId, record.ProviderId, "PROVIDER_CHANGED");
 
         await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
             AuditId: $"aud_{Guid.NewGuid():N}",
@@ -173,7 +178,7 @@ public sealed class WorkerModelPoolService(
             TargetRef: $"provider:{record.ProviderId}",
             Outcome: record.Enabled ? "enabled" : "disabled",
             // R-8 / A-10: Never log internal URLs or secrets in audit metadata.
-            DetailsJson: JsonSerializer.Serialize(new { providerId = record.ProviderId, templateId = record.TemplateId, enabled = record.Enabled }, CoreDigest.Json),
+            DetailsJson: JsonSerializer.Serialize(new { providerId = record.ProviderId, templateId = record.TemplateId, enabled = record.Enabled, cancelledActiveCalls = cancelled }, CoreDigest.Json),
             CreatedAtUtc: clock.GetUtcNow()), ct).ConfigureAwait(false);
 
         return ServiceOutcome<WorkerModelProviderRecord>.Ok(record);
@@ -416,7 +421,7 @@ public sealed class WorkerModelPoolService(
         var adminList = await ListAliasesAdminAsync(tenantId, ct).ConfigureAwait(false);
         var byId = new Dictionary<string, ModelAliasDataPlaneView>(StringComparer.Ordinal);
 
-        foreach (var def in fallbackRegistry.ListAliases())
+        foreach (var def in await UsesGlobalEndpointAsync(tenantId, ct).ConfigureAwait(false) ? fallbackRegistry.ListAliases() : [])
         {
             var trust = def.Sources.Where(s => s.Enabled).Select(s => s.EgressTrust).DefaultIfEmpty(EgressTrustLevel.ExternalByok).Min();
             byId[def.AliasId] = new ModelAliasDataPlaneView(
@@ -483,11 +488,24 @@ public sealed class WorkerModelPoolService(
                 DisplayName: tenantAlias.DisplayName,
                 EffectiveMaxSensitivity: effSens,
                 EffectiveMaxInputBytes: minWindow,
-                Sources: concrete);
+                Sources: concrete)
+            {
+                UsableSourceTrust = tenantAlias.SourceIds
+                    .Distinct(StringComparer.Ordinal)
+                    .Where(id => sourcesById.TryGetValue(id, out var s) && s.Enabled && providersById.TryGetValue(s.ProviderId, out var p) && p.Enabled)
+                    .ToDictionary(id => id, id => sourcesById[id].EgressTrustLevel, StringComparer.Ordinal)
+            };
         }
 
-        return fallbackRegistry.Resolve(key);
+        return await UsesGlobalEndpointAsync(tenantId, ct).ConfigureAwait(false) ? fallbackRegistry.Resolve(key) : null;
     }
+
+    /// <summary>
+    /// R-7: The deployment-wide endpoint serves only tenants that have configured no source at all. From the first source
+    /// on, every alias must be the tenant's own, so configured content can never fall back to an address nobody chose.
+    /// </summary>
+    private async Task<bool> UsesGlobalEndpointAsync(string tenantId, CancellationToken ct) =>
+        (await store.ListModelSourcesAsync(tenantId, ct).ConfigureAwait(false)).Count == 0;
 
     /// <summary>
     /// Resolves a <see cref="LogicalModelAlias"/> for R-5 pre-publish fixed-header budget validation.
@@ -525,7 +543,7 @@ public sealed class WorkerModelPoolService(
     /// <summary>
     /// R-4 §2, R-7 §4, R-8 §1, S-9, A-10:
     /// Routes and executes a model call with live per-actual-source egress re-checking BEFORE EVERY send
-    /// (initial attempt, retries, and failover), blind secret injection, instant active-call cancellation
+    /// (initial attempt, retries, and failover), sending to the source's own endpoint with its own model name and key, instant active-call cancellation
     /// on provider disable / key rotation / source egress tightening, and zero-leak error sanitization.
     /// </summary>
     public async Task<RoutedModelCallResult> CompleteWithRoutingAsync(
@@ -538,54 +556,13 @@ public sealed class WorkerModelPoolService(
 
         var tenantAlias = await store.GetModelAliasAsync(request.TenantId, request.ModelAliasId, ct).ConfigureAwait(false);
         if (tenantAlias is null)
+            return await CompleteWithGlobalEndpointAsync(request, onTextDelta, ct).ConfigureAwait(false);
+
+        var streamed = false;
+        Task ForwardDelta(string piece, CancellationToken token)
         {
-            // Fallback to default in-memory registry (preserves PR 3 zero-config tests).
-            var fallback = fallbackRegistry.Resolve(request.ModelAliasId)
-                ?? throw new AgentCoreException("UNKNOWN_MODEL_ALIAS", $"未知逻辑模型别名：{request.ModelAliasId}。");
-
-            var enabledSource = fallback.Sources.FirstOrDefault(s =>
-                s.Enabled && WorkerTaintPolicy.CanEgress(
-                    request.TurnWatermark,
-                    SensitivityPolicy.MaxAllowedSensitivityFor(s.EgressTrust),
-                    isExternalPersonalMcp: false));
-
-            if (enabledSource is null)
-            {
-                throw new AgentCoreException(
-                    "EGRESS_WATERMARK_BLOCKED",
-                    $"会话敏感水位为 {request.TurnWatermark}，模型别名 {fallback.AliasId} 无任何满足出域级别的可用来源（R-7）。");
-            }
-
-            var callMeta = new ActiveCallMetadata(
-                CallId: $"mcall_{Guid.NewGuid():N}",
-                TenantId: request.TenantId,
-                AccountId: request.AccountId,
-                SessionId: request.SessionId,
-                TaskId: request.TaskId,
-                Kind: "model_call",
-                ProviderId: enabledSource.ProviderId,
-                SourceId: enabledSource.ModelId,
-                CurrentWatermark: request.TurnWatermark);
-
-            using var lease = activeCalls.Register(callMeta, ct);
-            using var scope = ModelSourceExecutionScope.Enter(new ModelSourceExecutionInfo(
-                request.TenantId, fallback.AliasId, enabledSource.ProviderId, enabledSource.ModelId,
-                enabledSource.ModelId, enabledSource.EgressTrust, SecretInjected: false));
-
-            var resp = await modelClient.CompleteAsync(
-                new CoreModelRequest(
-                    request.SessionId,
-                    request.TaskId,
-                    fallback.AliasId,
-                    fallback.EffectiveMaxSensitivity,
-                    request.SystemPrompt,
-                    request.Messages,
-                    request.Tools),
-                onTextDelta,
-                lease.Token).ConfigureAwait(false);
-
-            return new RoutedModelCallResult(
-                resp, enabledSource.ProviderId, enabledSource.ModelId, enabledSource.ModelId, enabledSource.EgressTrust, []);
+            streamed |= !string.IsNullOrEmpty(piece);
+            return onTextDelta(piece, token);
         }
 
         if (!tenantAlias.Enabled)
@@ -627,7 +604,26 @@ public sealed class WorkerModelPoolService(
                 continue;
             }
 
-            var sourceMaxSens = SensitivityPolicy.MaxAllowedSensitivityFor(liveSource.EgressTrustLevel);
+            var route = WorkerEndpointPolicy.Validate(liveProvider.EndpointUrl, out _);
+            if (route is null)
+            {
+                // A row stored before the endpoint rule existed: never send a key to it.
+                anyDisabled = true;
+                skipped.Add($"{sourceId}:endpoint_refused");
+                continue;
+            }
+
+            // R-4 §2: A source added, re-enabled or trusted more after acceptance does not widen a running turn.
+            var acceptedTrust = liveSource.EgressTrustLevel;
+            if (request.AcceptedSources is not null && !request.AcceptedSources.TryGetValue(sourceId, out acceptedTrust))
+            {
+                anyDisabled = true;
+                skipped.Add($"{sourceId}:not_accepted");
+                continue;
+            }
+
+            var sourceMaxSens = SensitivityPolicy.MaxAllowedSensitivityFor(
+                (EgressTrustLevel)Math.Min((int)acceptedTrust, (int)liveSource.EgressTrustLevel));
             var liveBoundary = new WorkerBoundaryPolicy(
                 ToolAllowed: true,
                 ProviderEnabled: liveProvider.Enabled && liveSource.Enabled,
@@ -669,15 +665,14 @@ public sealed class WorkerModelPoolService(
             using var lease = activeCalls.Register(callMeta, ct);
             try
             {
-                CoreModelResponse resp;
-                var execInfo = new ModelSourceExecutionInfo(
-                    request.TenantId,
-                    tenantAlias.AliasId,
-                    liveProvider.ProviderId,
-                    liveSource.SourceId,
-                    liveSource.ModelName,
-                    liveSource.EgressTrustLevel,
-                    SecretInjected: hasSecretSlot);
+                // A change landing before the registration above could not cancel this call, so look once more.
+                if (liveProvider != await store.GetModelProviderAsync(request.TenantId, liveProvider.ProviderId, lease.Token).ConfigureAwait(false) ||
+                    liveSource != await store.GetModelSourceAsync(request.TenantId, sourceId, lease.Token).ConfigureAwait(false))
+                {
+                    anyDisabled = true;
+                    skipped.Add($"{sourceId}:changed_before_send");
+                    continue;
+                }
 
                 var coreReq = new CoreModelRequest(
                     SessionId: request.SessionId,
@@ -688,28 +683,27 @@ public sealed class WorkerModelPoolService(
                     Messages: request.Messages,
                     Tools: request.Tools);
 
-                if (hasSecretSlot)
+                async Task<CoreModelResponse> SendAsync(string? credential)
                 {
-                    var secretScope = new SecretScope(
+                    var callRoute = new ModelCallRoute(route, liveSource.ModelName, credential);
+                    using var execScope = ModelSourceExecutionScope.Enter(new ModelSourceExecutionInfo(
                         request.TenantId,
-                        EnvelopeSecretVault.TenantSystemAccountId,
-                        liveProvider.SecretSlot);
+                        tenantAlias.AliasId,
+                        liveProvider.ProviderId,
+                        liveSource.SourceId,
+                        liveSource.ModelName,
+                        liveSource.EgressTrustLevel,
+                        SecretInjected: callRoute.HasCredential));
+                    return await routedModelClient.CompleteRoutedAsync(coreReq, callRoute, ForwardDelta, lease.Token).ConfigureAwait(false);
+                }
 
-                    // R-8 §1: Blindly pull provider secret without echoing or exposing it anywhere.
-                    resp = await secretVault.UseSecretAsync(
-                        secretScope,
-                        async _ =>
-                        {
-                            using var execScope = ModelSourceExecutionScope.Enter(execInfo);
-                            return await modelClient.CompleteAsync(coreReq, onTextDelta, lease.Token).ConfigureAwait(false);
-                        },
-                        lease.Token).ConfigureAwait(false);
-                }
-                else
-                {
-                    using var execScope = ModelSourceExecutionScope.Enter(execInfo);
-                    resp = await modelClient.CompleteAsync(coreReq, onTextDelta, lease.Token).ConfigureAwait(false);
-                }
+                // R-8 §1: The provider secret exists in clear text only inside the vault callback and the request header.
+                var resp = hasSecretSlot
+                    ? await secretVault.UseSecretAsync(
+                        new SecretScope(request.TenantId, EnvelopeSecretVault.TenantSystemAccountId, liveProvider.SecretSlot),
+                        SendAsync,
+                        lease.Token).ConfigureAwait(false)
+                    : await SendAsync(null).ConfigureAwait(false);
 
                 return new RoutedModelCallResult(
                     Response: resp,
@@ -726,6 +720,15 @@ public sealed class WorkerModelPoolService(
                     lease.CancellationReason,
                     $"在途模型调用已因实时策略变更（{lease.CancellationReason}）立即中止（R-4、R-8）。");
             }
+            catch (AgentCoreException ex) when (ex.Code == "SECRET_NOT_FOUND")
+            {
+                throw new AgentCoreException("MODEL_CREDENTIAL_MISSING", "模型来源的凭据尚未配置，请联系管理员。");
+            }
+            catch (ModelSourceTransientException) when (streamed)
+            {
+                // R-7 §4: The employee already saw part of this answer; another source must not continue it.
+                throw new AgentCoreException("MODEL_STREAM_INTERRUPTED", "模型回复中途断开，请重试。");
+            }
             catch (ModelSourceTransientException transientEx)
             {
                 // Failover to next priority source — next iteration WILL re-run full live egress check!
@@ -735,9 +738,9 @@ public sealed class WorkerModelPoolService(
             }
             catch (Exception ex) when (ex is not OperationCanceledException && ex is not AgentCoreException)
             {
-                // R-8 / A-10: Sanitize internal upstream URL before surfacing error.
-                var sanitized = SanitizeInternalUrl(ex.Message, liveProvider.EndpointUrl);
-                throw new AgentCoreException("MODEL_CALL_FAILED", sanitized);
+                // R-8 / A-10: Exception text can carry upstream bodies or internal addresses; employees see neither.
+                logger.LogWarning("Model source {SourceId} failed with {ErrorType}.", sourceId, ex.GetType().Name);
+                throw new AgentCoreException("MODEL_CALL_FAILED", "模型调用失败，请稍后重试。");
             }
         }
 
@@ -760,14 +763,64 @@ public sealed class WorkerModelPoolService(
             $"模型别名 {tenantAlias.AliasId} 全部可用来源均调用失败。");
     }
 
-    private static string SanitizeInternalUrl(string message, string internalUrl)
+    /// <summary>Sends through the deployment-wide endpoint, for tenants without any model source (R-7).</summary>
+    private async Task<RoutedModelCallResult> CompleteWithGlobalEndpointAsync(
+        RoutedModelCallRequest request,
+        Func<string, CancellationToken, Task> onTextDelta,
+        CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(message) || string.IsNullOrWhiteSpace(internalUrl))
-            return message;
+        var alias = await ResolveAliasForTenantAsync(request.TenantId, request.ModelAliasId, ct).ConfigureAwait(false)
+            ?? throw new AgentCoreException("UNKNOWN_MODEL_ALIAS", $"未知逻辑模型别名：{request.ModelAliasId}。");
 
-        var redacted = message.Replace(internalUrl, "[INTERNAL_ENDPOINT]", StringComparison.OrdinalIgnoreCase);
-        if (Uri.TryCreate(internalUrl, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host))
-            redacted = redacted.Replace(uri.Host, "[INTERNAL_HOST]", StringComparison.OrdinalIgnoreCase);
-        return redacted;
+        var source = alias.Sources.FirstOrDefault(s =>
+            s.Enabled &&
+            (request.AcceptedSources is null || request.AcceptedSources.ContainsKey(s.ModelId)) &&
+            WorkerTaintPolicy.CanEgress(
+                request.TurnWatermark,
+                SensitivityPolicy.MaxAllowedSensitivityFor(s.EgressTrust),
+                isExternalPersonalMcp: false))
+            ?? throw new AgentCoreException(
+                "EGRESS_WATERMARK_BLOCKED",
+                $"会话敏感水位为 {request.TurnWatermark}，模型别名 {alias.AliasId} 无任何满足出域级别的可用来源（R-7）。");
+
+        using var lease = activeCalls.Register(
+            new ActiveCallMetadata(
+                CallId: $"mcall_{Guid.NewGuid():N}",
+                TenantId: request.TenantId,
+                AccountId: request.AccountId,
+                SessionId: request.SessionId,
+                TaskId: request.TaskId,
+                Kind: "model_call",
+                ProviderId: source.ProviderId,
+                SourceId: source.ModelId,
+                CurrentWatermark: request.TurnWatermark),
+            ct);
+        using var scope = ModelSourceExecutionScope.Enter(new ModelSourceExecutionInfo(
+            request.TenantId, alias.AliasId, source.ProviderId, source.ModelId, source.ModelId, source.EgressTrust, SecretInjected: false));
+
+        try
+        {
+            var resp = await globalModelClient.CompleteAsync(
+                new CoreModelRequest(
+                    request.SessionId,
+                    request.TaskId,
+                    alias.AliasId,
+                    alias.EffectiveMaxSensitivity,
+                    request.SystemPrompt,
+                    request.Messages,
+                    request.Tools),
+                onTextDelta,
+                lease.Token).ConfigureAwait(false);
+            return new RoutedModelCallResult(resp, source.ProviderId, source.ModelId, source.ModelId, source.EgressTrust, []);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && lease.CancellationReason is not null)
+        {
+            throw new AgentCoreException(lease.CancellationReason, $"在途模型调用已因实时策略变更（{lease.CancellationReason}）立即中止（R-4、R-8）。");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not AgentCoreException)
+        {
+            logger.LogWarning("The deployment-wide model endpoint failed with {ErrorType}.", ex.GetType().Name);
+            throw new AgentCoreException("MODEL_CALL_FAILED", "模型调用失败，请稍后重试。");
+        }
     }
 }

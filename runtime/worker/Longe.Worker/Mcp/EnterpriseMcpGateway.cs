@@ -55,7 +55,18 @@ public sealed record EnterpriseMcpHttpResponse(
     bool EnterpriseForbidden = false,
     bool VersionConflict = false,
     string? LatestObjectVersion = null,
-    string? TargetRef = null);
+    string? TargetRef = null)
+{
+    /// <summary>
+    /// The request was attempted but no answer arrived. For a write this proves nothing about whether it happened.
+    /// The text names no host: it can reach the employee and the model (R-8).
+    /// </summary>
+    public static EnterpriseMcpHttpResponse TransportFailure() =>
+        new(Succeeded: false,
+            HttpStatusCode: StatusCodes.Status502BadGateway,
+            Output: "企业 MCP 端点调用失败：连接中断或超时，未收到结果。",
+            ErrorCode: "ENTERPRISE_MCP_TRANSPORT_ERROR");
+}
 
 public interface IEnterpriseMcpHttpClient
 {
@@ -82,12 +93,7 @@ public sealed class HttpEnterpriseMcpClient : IEnterpriseMcpHttpClient, IDisposa
         }
         else
         {
-            var handler = new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                PooledConnectionLifetime = TimeSpan.FromMinutes(2)
-            };
-            this.httpClient = new HttpClient(handler)
+            this.httpClient = new HttpClient(WorkerEndpointPolicy.CreateHandler())
             {
                 Timeout = TimeSpan.FromSeconds(30)
             };
@@ -125,17 +131,13 @@ public sealed class HttpEnterpriseMcpClient : IEnterpriseMcpHttpClient, IDisposa
         {
             resp = await httpClient.SendAsync(httpReq, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return new EnterpriseMcpHttpResponse(
-                Succeeded: false,
-                HttpStatusCode: StatusCodes.Status502BadGateway,
-                Output: $"企业 MCP 端点调用失败：{ex.Message}",
-                ErrorCode: "ENTERPRISE_MCP_TRANSPORT_ERROR");
+            return EnterpriseMcpHttpResponse.TransportFailure();
         }
 
         using (resp)
@@ -339,12 +341,8 @@ public sealed class EnterpriseMcpGateway(
         if (string.IsNullOrWhiteSpace(request.ToolName) || request.ToolName.Length > 128 || request.ToolName.Any(char.IsControl))
             return ServiceOutcome<WorkerEnterpriseMcpToolRecord>.Fail(StatusCodes.Status400BadRequest, "INVALID_TOOL_NAME", "企业工具名称不能为空或含控制字符。");
 
-        if (string.IsNullOrWhiteSpace(request.EndpointUrl) ||
-            !Uri.TryCreate(request.EndpointUrl, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-        {
-            return ServiceOutcome<WorkerEnterpriseMcpToolRecord>.Fail(StatusCodes.Status400BadRequest, "INVALID_ENDPOINT_URL", "企业 MCP 端点必须为合法的 http/https 地址。");
-        }
+        if (WorkerEndpointPolicy.Validate(request.EndpointUrl, out var endpointProblem) is null)
+            return ServiceOutcome<WorkerEnterpriseMcpToolRecord>.Fail(StatusCodes.Status400BadRequest, "INVALID_ENDPOINT_URL", endpointProblem);
 
         // R-7 §2, A-11: Every enterprise tool MUST declare a valid default sensitivity!
         if (!request.DefaultSensitivity.HasValue || !Enum.IsDefined(request.DefaultSensitivity.Value))
@@ -450,8 +448,12 @@ public sealed class EnterpriseMcpGateway(
     public Task<IReadOnlyList<WorkerEnterpriseMcpToolRecord>> ListToolsAsync(string tenantId, CancellationToken ct = default) =>
         store.ListEnterpriseMcpToolsAsync(tenantId, ct);
 
-    public Task<WorkerEnterpriseMcpToolRecord?> GetToolAsync(string tenantId, string toolName, CancellationToken ct = default) =>
-        store.GetEnterpriseMcpToolAsync(tenantId, toolName, ct);
+    public async Task<WorkerEnterpriseMcpToolRecord?> GetToolAsync(string tenantId, string toolName, CancellationToken ct = default) =>
+        DisableIfEndpointRefused(await store.GetEnterpriseMcpToolAsync(tenantId, toolName, ct).ConfigureAwait(false));
+
+    // R-8: A row stored before the endpoint rule existed counts as disabled; no token is ever sent to it.
+    private static WorkerEnterpriseMcpToolRecord? DisableIfEndpointRefused(WorkerEnterpriseMcpToolRecord? tool) =>
+        tool is { Enabled: true } && WorkerEndpointPolicy.Validate(tool.EndpointUrl, out _) is null ? tool with { Enabled = false } : tool;
 
     public static ToolDescriptor ToToolDescriptor(WorkerEnterpriseMcpToolRecord tool) =>
         new(
@@ -462,7 +464,20 @@ public sealed class EnterpriseMcpGateway(
             WriteContract: tool.IsWrite
                 ? new ToolWriteContract(tool.RequiresExpectedVersion, tool.RequiresIdempotencyKey, tool.NoVersionApplicable)
                 : null,
-            IsExternalPersonalMcp: false);
+            IsExternalPersonalMcp: false,
+            ParametersSchemaJson: tool.IsWrite ? WriteParametersSchema(tool.RequiresExpectedVersion) : null);
+
+    // R-2 §4: The arguments a confirmation card binds. Registration carries no further parameter schema.
+    private static string WriteParametersSchema(bool requiresExpectedVersion) => JsonSerializer.Serialize(new
+    {
+        type = "object",
+        properties = new Dictionary<string, object>
+        {
+            ["targetRef"] = new { type = "string" },
+            ["expectedVersion"] = new { type = "string" }
+        },
+        required = requiresExpectedVersion ? new[] { "expectedVersion" } : []
+    }, CoreDigest.Json);
 
     /// <summary>
     /// R-7 §2, R-8 §2, R-9, S-10, A-11, A-12: Invokes a read-only enterprise MCP tool via real-time
@@ -497,7 +512,7 @@ public sealed class EnterpriseMcpGateway(
         }
 
         // Re-check live tool enabled state (R-4 §2).
-        var liveTool = await store.GetEnterpriseMcpToolAsync(tool.TenantId, tool.ToolName, ct).ConfigureAwait(false);
+        var liveTool = await GetToolAsync(tool.TenantId, tool.ToolName, ct).ConfigureAwait(false);
         if (liveTool is null || !liveTool.Enabled)
         {
             return new EnterpriseReadInvocationResult(

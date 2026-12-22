@@ -31,6 +31,7 @@ public sealed class WorkerOptions
     public TokenExchangeClientOptions TokenExchange { get; } = new();
     public WorkerEventBusOptions EventBus { get; } = new();
     public WorkerKeyEncryptionOptions KeyEncryption { get; } = new();
+    public WorkerModelOptions Models { get; } = new();
 }
 
 public sealed record SetCrossClientSessionReadRequest(bool Enabled);
@@ -38,7 +39,8 @@ public sealed record CreateManualMemoryRequest(string Content, SensitivityLevel?
 public sealed record UpdateMemoryRequest(string Content);
 public sealed record UpdateMemoryPreferencesRequest(bool AutoSaveEnabled);
 public sealed record WriteSecretRequest(string Value);
-public sealed record UpsertAccountAdminRequest(WorkerAccountStatus Status = WorkerAccountStatus.Active, long AuthGeneration = 1, bool AutoSaveMemory = true);
+// R-9: Status and AuthGeneration are accepted only to be refused: lifecycle changes go through suspend/restore/offboard.
+public sealed record UpsertAccountAdminRequest(bool? AutoSaveMemory = null, WorkerAccountStatus? Status = null, long? AuthGeneration = null);
 
 public static class WorkerApplication
 {
@@ -66,12 +68,13 @@ public static class WorkerApplication
         services.AddSingleton(options.TokenExchange);
         services.AddSingleton(options.EventBus);
         services.AddSingleton(options.KeyEncryption);
+        services.AddSingleton(options.Models);
 
         services.TryAddSingleton<IOperationAuthorizer>(DefaultOperationWhitelistAuthorizer.Instance);
         services.TryAddSingleton<IPromptAssemblerPort>(_ => new LayeredPromptAssembler());
         services.TryAddSingleton<IColdReviewPackageExtractor>(_ => new ServerColdReviewPackageExtractor());
         services.TryAddSingleton<IToolGatewayPort>(_ => new DefaultToolGateway());
-        services.TryAddSingleton<IWorkerModelRegistry, WorkerModelRegistry>();
+        services.TryAddSingleton<IWorkerModelRegistry>(_ => new WorkerModelRegistry(options.Models.GlobalTrustLevel));
 
         services.TryAddSingleton<IWorkerStore>(sp =>
             new SqliteWorkerStore(sp.GetRequiredService<WorkerStorageOptions>(), sp.GetRequiredService<TimeProvider>()));
@@ -90,7 +93,10 @@ public static class WorkerApplication
         services.TryAddSingleton<WorkerTokenAuthenticator>();
         services.TryAddSingleton<ITokenExchangeClient>(sp =>
             new HttpTokenExchangeClient(sp.GetRequiredService<TokenExchangeClientOptions>(), null, sp.GetRequiredService<TimeProvider>()));
-        services.TryAddSingleton<ICoreModelClient, UnconfiguredCoreModelClient>();
+        services.TryAddSingleton<IRoutedModelClient, HttpRoutedModelClient>();
+        services.TryAddSingleton<ICoreModelClient>(sp => options.Models.GlobalEndpoint is { } endpoint
+            ? new HttpCoreModelClient(endpoint, sp.GetRequiredService<IRoutedModelClient>())
+            : new UnconfiguredCoreModelClient());
 
         // F-3 Control Plane services (Model Pool, Unified Skills Catalog, Layered System Prompt Profiles)
         services.TryAddSingleton<WorkerModelPoolService>();
@@ -103,6 +109,7 @@ public static class WorkerApplication
         services.TryAddSingleton<WorkerEventBus>(sp =>
             new WorkerEventBus(sp.GetRequiredService<WorkerEventBusOptions>(), sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<WorkerConfirmationCardService>();
+        services.AddHostedService<WorkerStartupRecoveryService>();
 
         // F-5 Phase 2: Personal MCP Governance (connect-time IP check), Optional BYOK, Scheduled Routines & Embed Auth
         services.TryAddSingleton<IDnsResolver, SystemDnsResolver>();
@@ -128,6 +135,8 @@ public static class WorkerApplication
 
         // Eagerly resolve WorkerProfileService so skill catalog capacity callback is wired at startup.
         _ = app.ServiceProvider.GetRequiredService<WorkerProfileService>();
+        // R-8 §1: Resolve the master key now, so an unusable or forbidden one stops startup rather than the first secret.
+        _ = app.ServiceProvider.GetRequiredService<IKekProvider>();
 
         app.MapGet("/healthz", (IWorkerStore store) =>
             Results.Ok(new { status = "ok", provider = store.Provider.ToString().ToLowerInvariant() }));
@@ -137,6 +146,9 @@ public static class WorkerApplication
         MapEmbeddableWorkbenchEndpoints(app);
         return app;
     }
+
+    private static IResult ProfileNotFound() =>
+        Results.Json(new { errorCode = "PROFILE_NOT_FOUND", message = "配置不存在。" }, CoreDigest.Json, statusCode: StatusCodes.Status404NotFound);
 
     private static void MapDataPlaneEndpoints(IEndpointRouteBuilder app)
     {
@@ -606,8 +618,10 @@ public static class WorkerApplication
         {
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SelectLogicalModelAlias, ct).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            var profile = await profiles.GetEffectiveProfileAsync(a.Principal!.Principal.TenantId, profileId ?? "default", ct).ConfigureAwait(false);
-            var view = await skills.GetDataPlaneCatalogViewAsync(a.Principal.Principal.TenantId, profile.AlwaysOnSkillIds, ct).ConfigureAwait(false);
+            var profile = await profiles.FindEffectiveProfileAsync(a.Principal!.Principal.TenantId, profileId, ct).ConfigureAwait(false);
+            if (profile is null)
+                return ProfileNotFound();
+            var view = await skills.GetDataPlaneCatalogViewAsync(profile, ct).ConfigureAwait(false);
             return Results.Json(view, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
         });
 
@@ -902,7 +916,8 @@ public static class WorkerApplication
                 return Results.Json(new { errorCode = "EMPTY_SECRET", message = "凭据内容不能为空。" }, CoreDigest.Json, statusCode: StatusCodes.Status400BadRequest);
 
             var scope = new SecretScope(tenantId, EnvelopeSecretVault.TenantSystemAccountId, slot);
-            await vault.SetSecretAsync(scope, CoreDigest.Utf8.GetBytes(body.Value), ct).ConfigureAwait(false);
+            // R-4 §2, R-8: Overwriting a key in use counts as rotating it; calls still using the old one stop.
+            var cancelled = await vault.RotateSecretAsync(scope, CoreDigest.Utf8.GetBytes(body.Value), ct).ConfigureAwait(false);
 
             await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
                 AuditId: $"aud_{Guid.NewGuid():N}",
@@ -912,7 +927,7 @@ public static class WorkerApplication
                 Action: "secret.write",
                 TargetRef: $"secret:{slot}",
                 Outcome: "stored",
-                DetailsJson: JsonSerializer.Serialize(new { slot, stored = true }, CoreDigest.Json),
+                DetailsJson: JsonSerializer.Serialize(new { slot, stored = true, cancelledActiveCalls = cancelled }, CoreDigest.Json),
                 CreatedAtUtc: clock.GetUtcNow()), ct).ConfigureAwait(false);
 
             return Results.Json(new { slot, configured = true }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
@@ -1004,7 +1019,9 @@ public static class WorkerApplication
         {
             var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminProfileManage).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            var profile = await profiles.GetEffectiveProfileAsync(tenantId, profileId, ct).ConfigureAwait(false);
+            var profile = await profiles.FindEffectiveProfileAsync(tenantId, profileId, ct).ConfigureAwait(false);
+            if (profile is null)
+                return ProfileNotFound();
             return Results.Json(profile, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
         });
 
@@ -1298,12 +1315,42 @@ public static class WorkerApplication
             UpsertAccountAdminRequest? body,
             WorkerTokenAuthenticator auth,
             IWorkerStore store,
+            TimeProvider clock,
             CancellationToken ct) =>
         {
             var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.AccountManage, AgentOperationKind.AdminAccountSuspendOrRestore).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
             var req = body ?? new UpsertAccountAdminRequest();
-            var account = await store.UpsertAccountAsync(tenantId, accountId, req.Status, req.AuthGeneration, req.AutoSaveMemory, ct).ConfigureAwait(false);
+            if (req.Status.HasValue || req.AuthGeneration.HasValue)
+            {
+                return Results.Json(new
+                {
+                    errorCode = "ACCOUNT_LIFECYCLE_READONLY",
+                    message = "账号状态与代次不能在此填写，请使用停用、恢复或离职操作（R-9）。"
+                }, CoreDigest.Json, statusCode: StatusCodes.Status400BadRequest);
+            }
+
+            var (outcome, account) = await store.ProvisionAccountAsync(tenantId, accountId, req.AutoSaveMemory, ct).ConfigureAwait(false);
+            await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+                AuditId: $"aud_{Guid.NewGuid():N}",
+                TenantId: tenantId,
+                ActorKind: a.Principal!.AdminKind == WorkerAdminKind.PlatformOps ? "platform_ops" : "tenant_admin",
+                ActorId: a.Principal.AdminId,
+                Action: outcome == AccountProvisionOutcome.Created ? "account.create" : "account.update",
+                TargetRef: $"account:{accountId}",
+                Outcome: outcome == AccountProvisionOutcome.RefusedOffboarded ? "refused_offboarded" : "ok",
+                DetailsJson: JsonSerializer.Serialize(new { accountId, autoSaveMemory = req.AutoSaveMemory }, CoreDigest.Json),
+                CreatedAtUtc: clock.GetUtcNow()), CancellationToken.None).ConfigureAwait(false);
+
+            if (outcome == AccountProvisionOutcome.RefusedOffboarded)
+            {
+                return Results.Json(new
+                {
+                    errorCode = "ACCOUNT_OFFBOARDED",
+                    message = "账号已离职，离职不可撤销（R-9）。"
+                }, CoreDigest.Json, statusCode: StatusCodes.Status409Conflict);
+            }
+
             return Results.Json(new
             {
                 tenantId = account.TenantId,

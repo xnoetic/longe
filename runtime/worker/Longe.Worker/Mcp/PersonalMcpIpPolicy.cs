@@ -385,7 +385,7 @@ public static class PersonalMcpIpPolicy
         return IpPolicyDecision.DeniedPrivateNoException;
     }
 
-    private static CidrRange MustParse(string text)
+    internal static CidrRange MustParse(string text)
     {
         if (!TryParseCidr(text, out var range, out var err))
             throw new InvalidOperationException($"Built-in CIDR invalid: {text} ({err})");

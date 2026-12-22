@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
@@ -38,12 +39,37 @@ public sealed record SubmitTurnRequest(
     string UserText,
     long? ExpectedSeq = null,
     string? ModelAlias = null,
-    string? Layer1BusinessPrompt = null,
-    IReadOnlyDictionary<string, string>? WhiteLabelVariables = null,
     int MaxSteps = 12,
     long? SkillCatalogRevision = null,
     string? SkillCatalogDigest = null,
-    IReadOnlyList<string>? SelectedSkillIds = null);
+    IReadOnlyList<string>? SelectedSkillIds = null)
+{
+    /// <summary>
+    /// R-5: Fields outside the contract. Kept only so a client that still sends the layer 1 prompt or white-label
+    /// variables is refused instead of silently ignored; both belong to the administrator's published Profile.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? UnknownFields { get; init; }
+
+    internal bool TriesToOverrideProfile =>
+        UnknownFields is not null && UnknownFields.Keys.Any(k =>
+            k.Equals("layer1BusinessPrompt", StringComparison.OrdinalIgnoreCase) ||
+            k.Equals("whiteLabelVariables", StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>
+/// R-4 §2: The capability range frozen when a turn is accepted. Every tool call and model send uses this range intersected
+/// with the live one, so loosening (a tool added, a source trusted more) only reaches later turns.
+/// </summary>
+internal sealed record AcceptedTurnScope(
+    WorkerInFlightTurn Turn,
+    WorkerAgentProfileRecord Profile,
+    IReadOnlySet<string> EnabledEnterpriseTools,
+    IReadOnlyDictionary<string, EgressTrustLevel> ModelSources)
+{
+    public bool AllowsTool(string toolName, bool isEnterpriseTool) =>
+        Profile.AllowsTool(toolName) && (!isEnterpriseTool || EnabledEnterpriseTools.Contains(toolName));
+}
 
 public sealed record ForkSessionRequest(
     long? ThroughSeq = null,
@@ -159,6 +185,7 @@ public sealed class WorkerSessionService(
     WorkerActiveCallRegistry activeCalls,
     WorkerByokService byokService,
     PersonalMcpGateway personalMcpGateway,
+    ILogger<WorkerSessionService> logger,
     TimeProvider? timeProvider = null)
 {
     public const string SaveMemoryToolName = "save_memory";
@@ -197,6 +224,7 @@ public sealed class WorkerSessionService(
     private readonly WorkerActiveCallRegistry activeCalls = activeCalls ?? throw new ArgumentNullException(nameof(activeCalls));
     private readonly WorkerByokService byokService = byokService ?? throw new ArgumentNullException(nameof(byokService));
     private readonly PersonalMcpGateway personalMcpGateway = personalMcpGateway ?? throw new ArgumentNullException(nameof(personalMcpGateway));
+    private readonly ILogger<WorkerSessionService> logger = logger ?? throw new ArgumentNullException(nameof(logger));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
     // Per-session locks ensure concurrent accounts/sessions NEVER block each other (S-1, A-1).
@@ -211,13 +239,18 @@ public sealed class WorkerSessionService(
         ArgumentNullException.ThrowIfNull(principal);
         request ??= new CreateSessionRequest();
 
+        // R-4: Only a published Profile (or the implicit default) can back a session.
+        var profile = await profileService.FindEffectiveProfileAsync(principal.Principal.TenantId, request.ProfileId, ct).ConfigureAwait(false);
+        if (profile is null)
+            return ServiceOutcome<SessionSummaryView>.Fail(StatusCodes.Status404NotFound, "PROFILE_NOT_FOUND", "配置不存在。");
+
         var now = clock.GetUtcNow();
         var session = new WorkerSessionRecord(
             SessionId: $"ses_{Guid.NewGuid():N}",
             TenantId: principal.Principal.TenantId,
             OriginClientAppId: principal.Principal.ClientAppId,
             AccountId: principal.Principal.AccountId,
-            ProfileId: string.IsNullOrWhiteSpace(request.ProfileId) ? "default" : request.ProfileId.Trim(),
+            ProfileId: profile.ProfileId,
             Title: (request.Title ?? string.Empty).Trim(),
             WatermarkLevel: request.InitialWatermark,
             Incognito: request.Incognito,
@@ -677,6 +710,14 @@ public sealed class WorkerSessionService(
         if (string.IsNullOrWhiteSpace(request.UserText))
             return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, "EMPTY_USER_TEXT", "消息内容不能为空。");
 
+        if (request.TriesToOverrideProfile)
+        {
+            return ServiceOutcome<SubmitTurnResponse>.Fail(
+                StatusCodes.Status400BadRequest,
+                "PROFILE_OVERRIDE_FORBIDDEN",
+                "第 1 层提示词与白标变量只能由管理员在配置中发布，提交回合时不可携带（R-5）。");
+        }
+
         var requestId = string.IsNullOrWhiteSpace(request.RequestId) ? $"req_{Guid.NewGuid():N}" : request.RequestId.Trim();
         var modelAliasId = string.IsNullOrWhiteSpace(request.ModelAlias) ? WorkerModelRegistry.DefaultInternalAlias : request.ModelAlias.Trim();
         var isByokAlias = WorkerByokService.IsByokAlias(modelAliasId);
@@ -759,7 +800,9 @@ public sealed class WorkerSessionService(
             }
 
             // F-3 / R-4 / R-5 / A-7: Load effective Agent Profile & freeze its text revision for this turn!
-            var profile = await profileService.GetEffectiveProfileAsync(session.TenantId, session.ProfileId, ct).ConfigureAwait(false);
+            var profile = await profileService.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, ct).ConfigureAwait(false);
+            if (profile is null)
+                return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status404NotFound, "PROFILE_NOT_FOUND", "会话绑定的配置不存在。");
             if (!isByokAlias &&
                 profile.CurrentRevision > 0 &&
                 profile.AllowedModelAliases.Count > 0 &&
@@ -773,11 +816,10 @@ public sealed class WorkerSessionService(
 
             // F-3 / R-4 §3 / R-6 / A-8: Validate SkillCatalogRevision & digest BEFORE modifying session or draft!
             var skillAdmission = await skillCatalog.ValidateTurnSkillSelectionAsync(
-                session.TenantId,
+                profile,
                 request.SkillCatalogRevision,
                 request.SkillCatalogDigest,
                 request.SelectedSkillIds,
-                profile.AlwaysOnSkillIds,
                 ct).ConfigureAwait(false);
 
             if (!skillAdmission.Accepted)
@@ -816,25 +858,14 @@ public sealed class WorkerSessionService(
                     $"当前会话敏感水位为 {startWatermark}，超出所选模型别名 {resolvedModel.AliasId} 允许上限 {resolvedModel.EffectiveMaxSensitivity}（R-7）。");
             }
 
-            // Merge Profile Layer 1 + WhiteLabel vars with optional request overrides.
-            var effectiveLayer1 = !string.IsNullOrWhiteSpace(request.Layer1BusinessPrompt)
-                ? request.Layer1BusinessPrompt
-                : profile.Layer1Prompt;
-            var mergedVars = new Dictionary<string, string>(profile.WhiteLabelVariables, StringComparer.Ordinal);
-            if (request.WhiteLabelVariables is not null)
-            {
-                foreach (var (k, v) in request.WhiteLabelVariables)
-                    mergedVars[k] = v;
-            }
-
             // Port 4 (R-3, R-5, R-6, R-7): Assemble 4-layer system prompt (frozen for this in-flight turn!).
             PromptAssemblyResult assembledPrompt;
             try
             {
                 assembledPrompt = promptAssembler.Assemble(new PromptAssemblyInput(
                     Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
-                    Layer1BusinessPrompt: effectiveLayer1,
-                    WhiteLabelVariables: mergedVars,
+                    Layer1BusinessPrompt: profile.Layer1Prompt,
+                    WhiteLabelVariables: profile.WhiteLabelVariables,
                     ActiveSkills: skillAdmission.AllActiveSkills,
                     PersonalMemoryItems: memorySelection.IncludedMemories,
                     EffectiveMaxInputBytes: resolvedModel.EffectiveMaxInputBytes,
@@ -846,13 +877,18 @@ public sealed class WorkerSessionService(
             }
 
             var tenant = await store.EnsureTenantAsync(session.TenantId, false, ct).ConfigureAwait(false);
-            var acceptedBoundary = new WorkerBoundaryPolicy(
-                ToolAllowed: true,
-                ProviderEnabled: true,
-                SourceEgressCap: (int)SensitivityLevel.Secret,
-                CrossClientSessionRead: tenant.CrossClientSessionRead,
-                PersonalMcpEnabled: tenant.PersonalMcpEnabled);
-            var inFlightTurn = new WorkerInFlightTurn(profile.CurrentRevision, acceptedBoundary);
+            var enterpriseToolsAtAcceptance = await mcpGateway.ListToolsAsync(session.TenantId, ct).ConfigureAwait(false);
+            var acceptedSources = resolvedModel.UsableSourceTrust;
+            var acceptedScope = new AcceptedTurnScope(
+                new WorkerInFlightTurn(profile.CurrentRevision, new WorkerBoundaryPolicy(
+                    ToolAllowed: true, // Evaluated per tool through AcceptedTurnScope.AllowsTool.
+                    ProviderEnabled: true,
+                    SourceEgressCap: acceptedSources.Values.Select(t => (int)SensitivityPolicy.MaxAllowedSensitivityFor(t)).DefaultIfEmpty(0).Max(),
+                    CrossClientSessionRead: tenant.CrossClientSessionRead,
+                    PersonalMcpEnabled: tenant.PersonalMcpEnabled)),
+                profile,
+                enterpriseToolsAtAcceptance.Where(t => t.Enabled).Select(t => t.ToolName).ToHashSet(StringComparer.Ordinal),
+                acceptedSources);
 
             var taskId = $"tsk_{Guid.NewGuid():N}"[..24];
             var acceptPayload = JsonSerializer.Serialize(new
@@ -920,8 +956,7 @@ public sealed class WorkerSessionService(
                         fingerprint,
                         appended.CurrentSeq,
                         resolvedModel,
-                        inFlightTurn,
-                        profile.ContentDigest,
+                        acceptedScope,
                         startWatermark,
                         assembledPrompt.SystemPrompt,
                         memorySelection.SkippedHighSensitivityCount,
@@ -1038,8 +1073,7 @@ public sealed class WorkerSessionService(
         string fingerprint,
         long acceptedSeq,
         ResolvedModelAlias resolvedModel,
-        WorkerInFlightTurn inFlightTurn,
-        string acceptedProfileDigest,
+        AcceptedTurnScope accepted,
         SensitivityLevel watermark,
         string frozenSystemPrompt,
         int skippedHighSensitivityMemoryCount,
@@ -1051,6 +1085,8 @@ public sealed class WorkerSessionService(
         var taskId = handle.TaskId;
         var requestId = handle.RequestId;
         var completedToolSteps = 0;
+        var inFlightTurn = accepted.Turn;
+        var acceptedProfileDigest = accepted.Profile.ContentDigest;
 
         using var turnLease = activeCalls.Register(
             new ActiveCallMetadata(
@@ -1099,16 +1135,16 @@ public sealed class WorkerSessionService(
                 }
 
                 // R-4 §1–§2: Prompt text revision stays FROZEN at AcceptedTextRev, while live tool/provider boundaries tighten immediately!
-                var liveProfile = await profileService.GetEffectiveProfileAsync(session.TenantId, session.ProfileId, CancellationToken.None).ConfigureAwait(false);
+                var liveProfile = await profileService.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, CancellationToken.None).ConfigureAwait(false);
                 var liveTenant = await store.EnsureTenantAsync(session.TenantId, false, CancellationToken.None).ConfigureAwait(false);
                 var liveConfig = new WorkerLiveConfig(
-                    liveProfile.CurrentRevision,
+                    liveProfile?.CurrentRevision ?? inFlightTurn.AcceptedTextRev,
                     new WorkerBoundaryPolicy(true, true, (int)SensitivityLevel.Secret, liveTenant.CrossClientSessionRead, liveTenant.PersonalMcpEnabled));
                 var effectiveTextRev = WorkerConfigPolicy.EffectiveTextRev(inFlightTurn, liveConfig);
 
                 // Collect currently enabled offered tools (Profile EnabledToolNames + enabled MCP tools; skills NEVER grant tools!).
                 var enterpriseTools = await mcpGateway.ListToolsAsync(session.TenantId, CancellationToken.None).ConfigureAwait(false);
-                var offeredTools = BuildOfferedTools(watermark, liveProfile, enterpriseTools);
+                var offeredTools = BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools);
 
                 RoutedModelCallResult routed;
                 try
@@ -1153,7 +1189,8 @@ public sealed class WorkerSessionService(
                                 AcceptedBoundary: inFlightTurn.AcceptedBoundary,
                                 SystemPrompt: frozenSystemPrompt,
                                 Messages: [..messages],
-                                Tools: offeredTools),
+                                Tools: offeredTools,
+                                AcceptedSources: accepted.ModelSources),
                             (deltaText, _) =>
                             {
                                 if (!string.IsNullOrEmpty(deltaText))
@@ -1300,6 +1337,15 @@ public sealed class WorkerSessionService(
                     // Phase 2 Personal MCP tool invocation (`personal_mcp:<serverId>:<toolName>`, R-7, R-12, A-17).
                     if (call.ToolName.StartsWith(PersonalMcpToolPrefix, StringComparison.Ordinal))
                     {
+                        // R-4 §2: The gateway checks the live switch; a switch opened after acceptance waits for the next turn.
+                        if (!inFlightTurn.AcceptedBoundary.PersonalMcpEnabled)
+                        {
+                            var closedMsg = "错误：个人 MCP 在本回合受理时未开启，请在新回合使用（R-4、R-12）。";
+                            await RecordToolEntryAsync(sessionId, taskId, step, call, false, "PERSONAL_MCP_DISABLED", closedMsg, watermark, []).ConfigureAwait(false);
+                            stepOutputs.Add((call.CallId, closedMsg));
+                            continue;
+                        }
+
                         var rest = call.ToolName[PersonalMcpToolPrefix.Length..];
                         var sep = rest.IndexOf(':');
                         if (sep <= 0 || sep == rest.Length - 1)
@@ -1339,12 +1385,11 @@ public sealed class WorkerSessionService(
                     }
 
                     // R-4 §2 / A-7: Re-evaluate LIVE profile tool boundary BEFORE EVERY tool invocation!
-                    var liveProfileForTool = await profileService.GetEffectiveProfileAsync(session.TenantId, session.ProfileId, CancellationToken.None).ConfigureAwait(false);
-                    var toolPermittedByProfile = liveProfileForTool.EnabledToolNames.Count == 0 ||
-                                                 liveProfileForTool.EnabledToolNames.Contains(call.ToolName, StringComparer.Ordinal);
+                    var liveProfileForTool = await profileService.FindEffectiveProfileAsync(session.TenantId, session.ProfileId, CancellationToken.None).ConfigureAwait(false);
+                    var enterpriseTool = await mcpGateway.GetToolAsync(session.TenantId, call.ToolName, CancellationToken.None).ConfigureAwait(false);
                     var liveToolBoundary = WorkerConfigPolicy.EffectiveBoundary(
-                        inFlightTurn.AcceptedBoundary,
-                        new WorkerBoundaryPolicy(toolPermittedByProfile, true, (int)SensitivityLevel.Secret, liveTenant.CrossClientSessionRead, liveTenant.PersonalMcpEnabled));
+                        inFlightTurn.AcceptedBoundary with { ToolAllowed = accepted.AllowsTool(call.ToolName, enterpriseTool is not null) },
+                        new WorkerBoundaryPolicy(liveProfileForTool is not null && liveProfileForTool.AllowsTool(call.ToolName), true, (int)SensitivityLevel.Secret, liveTenant.CrossClientSessionRead, liveTenant.PersonalMcpEnabled));
 
                     if (!liveToolBoundary.ToolAllowed)
                     {
@@ -1355,7 +1400,6 @@ public sealed class WorkerSessionService(
                     }
 
                     // Check tenant-registered Enterprise Controlled MCP tools first (F-4, S-10, A-11, A-12).
-                    var enterpriseTool = await mcpGateway.GetToolAsync(session.TenantId, call.ToolName, CancellationToken.None).ConfigureAwait(false);
                     if (enterpriseTool is not null)
                     {
                         if (!enterpriseTool.Enabled)
@@ -1595,32 +1639,32 @@ public sealed class WorkerSessionService(
         }
         catch (Exception ex)
         {
-            await FinalizeFailedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, "TURN_FAILED", ex.Message)
+            // R-8: Unexpected exception text can carry upstream bodies or internal addresses; it goes to the operator log only.
+            logger.LogError(ex, "Worker turn {TaskId} failed unexpectedly.", taskId);
+            await FinalizeFailedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, "TURN_FAILED", "回合执行失败，请稍后重试。")
                 .ConfigureAwait(false);
         }
     }
 
     private IReadOnlyList<ToolDescriptor> BuildOfferedTools(
         SensitivityLevel watermark,
-        WorkerAgentProfileRecord profile,
+        AcceptedTurnScope accepted,
+        WorkerAgentProfileRecord? liveProfile,
         IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools)
     {
-        HashSet<string>? profileFilter = profile.EnabledToolNames.Count > 0
-            ? new HashSet<string>(profile.EnabledToolNames, StringComparer.Ordinal)
-            : null;
+        bool Allowed(string name, bool isEnterpriseTool) =>
+            accepted.AllowsTool(name, isEnterpriseTool) && liveProfile is not null && liveProfile.AllowsTool(name);
 
         var byName = new Dictionary<string, ToolDescriptor>(StringComparer.Ordinal);
         foreach (var d in toolGateway.ListTools(watermark))
         {
-            if (profileFilter is null || profileFilter.Contains(d.Name))
+            if (Allowed(d.Name, isEnterpriseTool: false))
                 byName[d.Name] = d;
         }
 
         foreach (var mcp in enterpriseTools)
         {
-            if (!mcp.Enabled)
-                continue;
-            if (profileFilter is not null && !profileFilter.Contains(mcp.ToolName))
+            if (!mcp.Enabled || !Allowed(mcp.ToolName, isEnterpriseTool: true))
                 continue;
             byName[mcp.ToolName] = EnterpriseMcpGateway.ToToolDescriptor(mcp);
         }

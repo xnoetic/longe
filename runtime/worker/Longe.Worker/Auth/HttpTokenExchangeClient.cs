@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Longe.Agent.Core.Ports;
+using Longe.Worker.Policy;
 
 namespace Longe.Worker.Auth;
 
@@ -38,12 +39,8 @@ public sealed class HttpTokenExchangeClient : ITokenExchangeClient, IDisposable
         }
         else
         {
-            var handler = new SocketsHttpHandler
-            {
-                // R-8: Disable 3xx auto-redirects to prevent credential leakage to unintended hosts.
-                AllowAutoRedirect = false
-            };
-            this.httpClient = new HttpClient(handler)
+            // R-8: No 3xx redirects and no link-local or metadata addresses, so credentials stay with the configured host.
+            this.httpClient = new HttpClient(WorkerEndpointPolicy.CreateHandler())
             {
                 Timeout = options.Timeout
             };
@@ -100,11 +97,12 @@ public sealed class HttpTokenExchangeClient : ITokenExchangeClient, IDisposable
             if (!response.IsSuccessStatusCode)
                 return TokenExchangeResult.Reauth($"企业换票失败（HTTP {(int)response.StatusCode}）");
 
-            var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             try
             {
+                var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(body);
-                if (!doc.RootElement.TryGetProperty("token", out var tokProp) ||
+                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                    !doc.RootElement.TryGetProperty("token", out var tokProp) ||
                     tokProp.ValueKind != JsonValueKind.String ||
                     string.IsNullOrWhiteSpace(tokProp.GetString()))
                 {
@@ -122,9 +120,13 @@ public sealed class HttpTokenExchangeClient : ITokenExchangeClient, IDisposable
                     tokProp.GetString()!,
                     clock.GetUtcNow().AddSeconds(expiresInSeconds));
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentOutOfRangeException)
             {
                 return TokenExchangeResult.Reauth("企业换票响应格式无效。");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+            {
+                return TokenExchangeResult.Reauth("企业换票响应读取失败。");
             }
         }
     }

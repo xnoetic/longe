@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
 using Longe.Worker.Policy;
@@ -25,13 +26,31 @@ public sealed record ImportSkillRequest(
     string Name,
     string Version,
     string Description,
-    SkillTriggerMode TriggerMode,
+    [property: JsonConverter(typeof(SkillTriggerModeJsonConverter))] SkillTriggerMode TriggerMode,
     string? Content = null,
     IReadOnlyList<SkillPackageFileEntry>? Files = null,
     bool Enabled = true);
 // R-6, A-9: The HTTP import contract carries uploaded content only. There is deliberately NO server-side
 // directory path field — a tenant admin must never make the server read an arbitrary path (other tenants'
 // data, host files, FIFOs). Local directory scanning is CLI/test-only via ImportOrUpdateSkillFromLocalDirectoryAsync.
+
+/// <summary>R-6: Accepts the documented `manual` / `always_on` as well as the camelCase `alwaysOn`; writes camelCase.</summary>
+public sealed class SkillTriggerModeJsonConverter : JsonConverter<SkillTriggerMode>
+{
+    public override SkillTriggerMode Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var text = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+        if (string.Equals(text, "manual", StringComparison.OrdinalIgnoreCase))
+            return SkillTriggerMode.Manual;
+        if (string.Equals(text, "alwaysOn", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(text, "always_on", StringComparison.OrdinalIgnoreCase))
+            return SkillTriggerMode.AlwaysOn;
+        throw new JsonException("triggerMode must be manual or always_on.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, SkillTriggerMode value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value == SkillTriggerMode.AlwaysOn ? "alwaysOn" : "manual");
+}
 
 public sealed record SetSkillEnabledRequest(bool Enabled);
 public sealed record RollbackSkillCatalogRequest(long TargetRevision);
@@ -109,17 +128,13 @@ public sealed class WorkerSkillCatalogService(
         store.ListSkillPackagesAsync(tenantId, ct);
 
     public async Task<DataPlaneSkillCatalogView> GetDataPlaneCatalogViewAsync(
-        string tenantId,
-        IReadOnlyList<string>? profileAlwaysOnSkillIds = null,
+        WorkerAgentProfileRecord profile,
         CancellationToken ct = default)
     {
-        var snap = await GetActiveCatalogSnapshotAsync(tenantId, ct).ConfigureAwait(false);
-        HashSet<string>? profileFilter = profileAlwaysOnSkillIds is { Count: > 0 }
-            ? new HashSet<string>(profileAlwaysOnSkillIds, StringComparer.Ordinal)
-            : null;
+        var snap = await GetActiveCatalogSnapshotAsync(profile.TenantId, ct).ConfigureAwait(false);
 
         var alwaysOn = snap.Skills
-            .Where(s => s.TriggerMode == SkillTriggerMode.AlwaysOn && (profileFilter is null || profileFilter.Contains(s.Id)))
+            .Where(s => s.TriggerMode == SkillTriggerMode.AlwaysOn && profile.BindsResidentSkill(s.Id))
             .Select(ToSummary)
             .ToArray();
         var manual = snap.Skills
@@ -305,14 +320,13 @@ public sealed class WorkerSkillCatalogService(
     /// returns 409 while leaving the user's draft completely intact!
     /// </summary>
     public async Task<TurnSkillAdmissionOutcome> ValidateTurnSkillSelectionAsync(
-        string tenantId,
+        WorkerAgentProfileRecord profile,
         long? submittedCatalogRevision,
         string? submittedCatalogDigest,
         IReadOnlyList<string>? selectedManualSkillIds,
-        IReadOnlyList<string>? profileAlwaysOnSkillIds,
         CancellationToken ct = default)
     {
-        var snapshot = await GetActiveCatalogSnapshotAsync(tenantId, ct).ConfigureAwait(false);
+        var snapshot = await GetActiveCatalogSnapshotAsync(profile.TenantId, ct).ConfigureAwait(false);
         var hasExplicitSubmission = submittedCatalogRevision.HasValue ||
                                     !string.IsNullOrWhiteSpace(submittedCatalogDigest) ||
                                     (selectedManualSkillIds is { Count: > 0 });
@@ -385,7 +399,7 @@ public sealed class WorkerSkillCatalogService(
                     ErrorMessage: validation.ErrorMessage ?? "技能校验失败，已原样保留草稿。");
             }
 
-            var filteredAlwaysOn = FilterAlwaysOnForProfile(validation.AlwaysOnSkills, profileAlwaysOnSkillIds);
+            var filteredAlwaysOn = validation.AlwaysOnSkills.Where(s => profile.BindsResidentSkill(s.Id)).ToArray();
             return new TurnSkillAdmissionOutcome(
                 Accepted: true,
                 StatusCode: StatusCodes.Status200OK,
@@ -396,8 +410,9 @@ public sealed class WorkerSkillCatalogService(
         }
 
         // No explicit manual skill choice: automatically attach profile's resident always_on skills.
-        var allAlwaysOn = snapshot.Skills.Where(s => s.TriggerMode == SkillTriggerMode.AlwaysOn).ToArray();
-        var activeAlwaysOn = FilterAlwaysOnForProfile(allAlwaysOn, profileAlwaysOnSkillIds);
+        var activeAlwaysOn = snapshot.Skills
+            .Where(s => s.TriggerMode == SkillTriggerMode.AlwaysOn && profile.BindsResidentSkill(s.Id))
+            .ToArray();
         return new TurnSkillAdmissionOutcome(
             Accepted: true,
             StatusCode: StatusCodes.Status200OK,
@@ -515,17 +530,6 @@ public sealed class WorkerSkillCatalogService(
             CreatedAtUtc: clock.GetUtcNow()), ct).ConfigureAwait(false);
 
         return ServiceOutcome<SkillCatalogMutationResult>.Ok(new SkillCatalogMutationResult(nextRevision, digest, nextList));
-    }
-
-    private static IReadOnlyList<SkillPackageDescriptor> FilterAlwaysOnForProfile(
-        IReadOnlyList<SkillPackageDescriptor> allAlwaysOn,
-        IReadOnlyList<string>? profileAlwaysOnSkillIds)
-    {
-        if (profileAlwaysOnSkillIds is null || profileAlwaysOnSkillIds.Count == 0)
-            return allAlwaysOn;
-
-        var allowed = new HashSet<string>(profileAlwaysOnSkillIds, StringComparer.Ordinal);
-        return allAlwaysOn.Where(s => allowed.Contains(s.Id)).ToArray();
     }
 
     public static SkillPackageDescriptor ToDescriptor(WorkerSkillPackageRecord record) =>

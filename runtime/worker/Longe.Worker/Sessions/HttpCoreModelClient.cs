@@ -1,81 +1,97 @@
+using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
+using Longe.Worker.ControlPlane;
+using Longe.Worker.Policy;
 
 namespace Longe.Worker.Sessions;
 
-// F-5, S-14, R-8, A-18.
-// Standard HTTP ICoreModelClient adapter (AllowAutoRedirect = false) for deployments and
-// zero-container browser E2E testing when LongeWorker:ModelEndpointUrl is configured.
+// F-3, F-5, S-9, S-13, S-14, R-7, R-8, A-10, A-18.
+// HTTP model client speaking Longe's own JSON / NDJSON model interface. The provider's address, model name and key come
+// from the route of each call. Upstream error bodies and addresses are never put into exceptions, because those reach
+// employees; only the HTTP status does.
 
-public sealed class HttpCoreModelClient : ICoreModelClient, IDisposable
+/// <summary>Deployment-wide endpoint, used only for tenants without any model source of their own.</summary>
+public sealed class HttpCoreModelClient(Uri endpoint, IRoutedModelClient routed) : ICoreModelClient
 {
-    private readonly Uri endpoint;
-    private readonly HttpClient httpClient;
-    private readonly bool ownsClient;
-
-    public HttpCoreModelClient(Uri endpoint, HttpClient? httpClient = null)
-    {
-        this.endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
-        if (httpClient is not null)
-        {
-            this.httpClient = httpClient;
-            ownsClient = false;
-        }
-        else
-        {
-            var handler = new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false
-            };
-            this.httpClient = new HttpClient(handler)
-            {
-                Timeout = TimeSpan.FromSeconds(60)
-            };
-            ownsClient = true;
-        }
-    }
-
-    public async Task<CoreModelResponse> CompleteAsync(
+    public Task<CoreModelResponse> CompleteAsync(
         CoreModelRequest request,
+        Func<string, CancellationToken, Task> onTextDelta,
+        CancellationToken ct = default) =>
+        routed.CompleteRoutedAsync(request, new ModelCallRoute(endpoint, request.ModelAlias), onTextDelta, ct);
+}
+
+public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
+{
+    private readonly HttpClient httpClient = new(WorkerEndpointPolicy.CreateHandler()) { Timeout = TimeSpan.FromSeconds(60) };
+
+    public async Task<CoreModelResponse> CompleteRoutedAsync(
+        CoreModelRequest request,
+        ModelCallRoute route,
         Func<string, CancellationToken, Task> onTextDelta,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(route);
         ArgumentNullException.ThrowIfNull(onTextDelta);
 
-        var body = JsonSerializer.Serialize(new
+        var streamed = false;
+        try
         {
-            sessionId = request.SessionId,
-            taskId = request.TaskId,
-            modelAlias = request.ModelAlias,
-            modelMaxSensitivity = request.ModelMaxSensitivity.ToString(),
-            systemPrompt = request.SystemPrompt,
-            messages = request.Messages.Select(m => new
-            {
-                role = m.Role,
-                content = m.Content,
-                toolCallId = m.ToolCallId
-            }).ToArray(),
-            tools = request.Tools.Select(t => t.Name).ToArray()
-        }, CoreDigest.Json);
+            return await SendAsync(
+                request,
+                route,
+                (piece, token) =>
+                {
+                    streamed |= piece.Length > 0;
+                    return onTextDelta(piece, token);
+                },
+                ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            // R-7 §4: Another source may take over only while the employee has seen nothing of this answer.
+            if (streamed)
+                throw new AgentCoreException("MODEL_STREAM_INTERRUPTED", "模型回复中途断开，请重试。");
+            throw new ModelSourceTransientException("MODEL_UNREACHABLE", "模型服务连接失败或超时。", StatusCodes.Status504GatewayTimeout);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or DecoderFallbackException)
+        {
+            throw new AgentCoreException("MODEL_RESPONSE_INVALID", "模型服务返回了无法识别的内容。");
+        }
+    }
 
-        using var httpReq = new HttpRequestMessage(HttpMethod.Post, endpoint)
+    private async Task<CoreModelResponse> SendAsync(
+        CoreModelRequest request,
+        ModelCallRoute route,
+        Func<string, CancellationToken, Task> onTextDelta,
+        CancellationToken ct)
+    {
+        using var httpReq = new HttpRequestMessage(HttpMethod.Post, route.Endpoint)
         {
-            Content = new StringContent(body, Encoding.UTF8, "application/json")
+            Content = new StringContent(BuildBody(request, route), Encoding.UTF8, "application/json")
         };
+        if (route.Credential is { } credential)
+        {
+            // R-8: Checked here because the framework's own format error would quote the value.
+            if (credential.Any(c => c is <= ' ' or > '~'))
+                throw new AgentCoreException("MODEL_CREDENTIAL_INVALID", "模型来源的凭据格式无效，请联系配置者更新。");
+            httpReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+        }
 
         using var resp = await httpClient.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        if ((int)resp.StatusCode is >= 300 and < 400)
+        var status = (int)resp.StatusCode;
+        if (status is >= 300 and < 400)
             throw new AgentCoreException("REDIRECT_FORBIDDEN", "上游模型端点返回禁止的 3xx 重定向（R-8）。");
+        if (resp.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+            throw new ModelSourceTransientException($"MODEL_HTTP_{status}", $"模型服务暂不可用（HTTP {status}）。", status);
+        if (!resp.IsSuccessStatusCode)
+            throw new AgentCoreException($"MODEL_HTTP_{status}", $"模型服务拒绝了请求（HTTP {status}）。");
 
         var contentType = resp.Content.Headers.ContentType?.MediaType ?? string.Empty;
-        if (!resp.IsSuccessStatusCode)
-        {
-            var err = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            throw new AgentCoreException($"MODEL_HTTP_{(int)resp.StatusCode}", string.IsNullOrWhiteSpace(err) ? $"模型服务返回 HTTP {(int)resp.StatusCode}" : err);
-        }
 
         // Support NDJSON streaming chunks (`application/x-ndjson`) OR standard JSON completion.
         if (contentType.Contains("ndjson", StringComparison.OrdinalIgnoreCase))
@@ -171,9 +187,51 @@ public sealed class HttpCoreModelClient : ICoreModelClient, IDisposable
         }
     }
 
-    public void Dispose()
+    private static string BuildBody(CoreModelRequest request, ModelCallRoute route) =>
+        JsonSerializer.Serialize(new
+        {
+            sessionId = request.SessionId,
+            taskId = request.TaskId,
+            modelAlias = request.ModelAlias,
+            modelName = route.ModelName,
+            modelMaxSensitivity = request.ModelMaxSensitivity.ToString(),
+            systemPrompt = request.SystemPrompt,
+            messages = request.Messages.Select(m => new
+            {
+                role = m.Role,
+                content = m.Content,
+                toolCallId = m.ToolCallId,
+                toolCalls = m.ToolCalls is { Count: > 0 }
+                    ? m.ToolCalls.Select(c => new { callId = c.CallId, toolName = c.ToolName, argumentsJson = c.ArgumentsJson }).ToArray()
+                    : null
+            }).ToArray(),
+            tools = request.Tools.Select(t => new
+            {
+                name = t.Name,
+                description = t.Description,
+                parametersSchema = ParseSchema(t.ParametersSchemaJson)
+            }).ToArray()
+        }, CoreDigest.Json);
+
+    private static JsonElement ParseSchema(string? schemaJson)
     {
-        if (ownsClient)
-            httpClient.Dispose();
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(schemaJson))
+            {
+                using var doc = JsonDocument.Parse(schemaJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    return doc.RootElement.Clone();
+            }
+        }
+        catch (JsonException)
+        {
+            // Fall through: an unusable schema is offered as "any object".
+        }
+        return AnyObjectSchema;
     }
+
+    private static readonly JsonElement AnyObjectSchema = JsonDocument.Parse("""{"type":"object"}""").RootElement.Clone();
+
+    public void Dispose() => httpClient.Dispose();
 }

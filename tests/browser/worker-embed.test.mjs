@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHmac, randomBytes } from 'node:crypto'
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -149,8 +149,10 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
   const embedClientKey = randomBytes(32)
   const tenantId = 'tenant-e2e'
   const dbPath = join(tmpdir(), `longe-worker-e2e-${randomBytes(8).toString('hex')}.db`)
+  const masterKeyPath = `${dbPath}.kek`
+  writeFileSync(masterKeyPath, randomBytes(32), { mode: 0o600 })
   t.after(() => {
-    for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    for (const f of [dbPath, masterKeyPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
       try { rmSync(f, { force: true }) } catch {}
     }
   })
@@ -278,14 +280,18 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
     env: {
       ...process.env,
       ASPNETCORE_URLS: workerOrigin,
+      // No ASPNETCORE_ENVIRONMENT: the Worker starts as production and needs every mandatory setting (R-1, R-8).
       LongeWorker__SqliteDbPath: dbPath,
+      LongeWorker__MountedKeyFilePath: masterKeyPath,
       LongeWorker__SigningKeyBase64: signingKey.toString('base64'),
       LongeWorker__PublicOrigin: workerOrigin,
       'LongeWorker__EmbedClients__client-web__SecretBase64': embedClientKey.toString('base64'),
       'LongeWorker__EmbedClients__client-web__Tenants': tenantId,
       LongeWorker__EmbedSessionLifetimeSeconds: '3',
       LongeWorker__TokenExchangeEndpointUrl: `http://127.0.0.1:${entServer.port}/token-exchange`,
-      LongeWorker__ModelEndpointUrl: `http://127.0.0.1:${modelServer.port}/complete`
+      LongeWorker__TokenExchangeServiceAssertionToken: randomBytes(32).toString('hex'),
+      LongeWorker__ModelEndpointUrl: `http://127.0.0.1:${modelServer.port}/complete`,
+      LongeWorker__ModelEndpointTrustLevel: 'internalOnly'
     },
     stdio: ['ignore', 'pipe', 'pipe']
   })
@@ -383,8 +389,8 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
     return resp.json()
   }
 
-  await adminApi('PUT', `/admin/v1/tenants/${tenantId}/accounts/emp-a`, { status: 'active', authGeneration: 1, autoSaveMemory: true })
-  await adminApi('PUT', `/admin/v1/tenants/${tenantId}/accounts/emp-b`, { status: 'active', authGeneration: 1, autoSaveMemory: true })
+  await adminApi('PUT', `/admin/v1/tenants/${tenantId}/accounts/emp-a`, { autoSaveMemory: true })
+  await adminApi('PUT', `/admin/v1/tenants/${tenantId}/accounts/emp-b`, { autoSaveMemory: true })
   await adminApi('PUT', `/admin/v1/tenants/${tenantId}/policies/embed-origins`, { origins: [hostOrigin] })
   await adminApi('PUT', `/admin/v1/tenants/${tenantId}/policies/cross-client-session-read`, { enabled: true })
   await adminApi('POST', `/admin/v1/tenants/${tenantId}/enterprise-mcp/tools`, {

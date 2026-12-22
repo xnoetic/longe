@@ -21,12 +21,14 @@ public interface IWorkerStore
 
     // Accounts & auth generations (R-1, R-3, R-9)
     Task<AccountRecord?> GetAccountAsync(string tenantId, string accountId, CancellationToken ct = default);
-    Task<AccountRecord> UpsertAccountAsync(
+    /// <summary>
+    /// R-9: Atomically creates an account (active, generation 1) or updates only the auto-save preference of an existing
+    /// one. Status and generation of an existing account never change here; an offboarded account is left untouched.
+    /// </summary>
+    Task<AccountProvisionResult> ProvisionAccountAsync(
         string tenantId,
         string accountId,
-        WorkerAccountStatus status = WorkerAccountStatus.Active,
-        long authGeneration = 1,
-        bool autoSaveMemory = true,
+        bool? autoSaveMemory = null,
         CancellationToken ct = default);
     Task<AccountRecord> SetAccountAutoSaveMemoryAsync(string tenantId, string accountId, bool autoSaveEnabled, CancellationToken ct = default);
     Task<AccountRecord> UpdateAccountLifecycleAsync(
@@ -150,6 +152,11 @@ public interface IWorkerStore
         string tenantId,
         string accountId,
         CancellationToken ct = default);
+    /// <summary>
+    /// 04-protocol restart rule: turns every decision still `executing` into `unknown` and returns the changed rows.
+    /// Only valid while no write is in flight, i.e. before the service accepts requests.
+    /// </summary>
+    Task<IReadOnlyList<WorkerDecisionRecord>> MarkLeftoverExecutingDecisionsUnknownAsync(CancellationToken ct = default);
     /// <summary>
     /// R-2 §3, R-9 §3: Atomic compare-and-set of a decision's status. Returns true only for the single caller
     /// whose expected status still matched (concurrent approvals/rejections race on this claim).

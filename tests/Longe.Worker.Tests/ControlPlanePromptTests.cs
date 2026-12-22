@@ -72,6 +72,28 @@ public sealed class ControlPlanePromptTests
             enabled = true
         })) Assert.Equal(HttpStatusCode.OK, a.StatusCode);
 
+        // R-7: The built-in aliases stop once a tenant has its own source, so `internal-default` becomes a tenant alias too.
+        using (var s = await host.SendAsync(HttpMethod.Put, "/admin/v1/tenants/tenant-a/model-pool/sources/src-large", adminToken, new
+        {
+            providerId = "small-prov",
+            modelName = "large-128k",
+            egressTrustLevel = "internalOnly",
+            effectiveMaxInputBytes = 128 * 1024,
+            priority = 1,
+            enabled = true
+        })) Assert.Equal(HttpStatusCode.OK, s.StatusCode);
+
+        using (var a = await host.SendAsync(HttpMethod.Put, "/admin/v1/tenants/tenant-a/model-pool/aliases/internal-default", adminToken, new
+        {
+            displayName = "Large Window Alias",
+            sourceIds = new[] { "src-large" },
+            enabled = true
+        })) Assert.Equal(HttpStatusCode.OK, a.StatusCode);
+
+        // R-5: Until `default` is published it offers every alias and binds every resident skill, so publish it without the tiny one.
+        using (var d = await host.SendAsync(HttpMethod.Post, "/admin/v1/tenants/tenant-a/profiles/default/publish", adminToken, new { allowedModelAliases = new[] { "internal-default" } }))
+            Assert.Equal(HttpStatusCode.OK, d.StatusCode);
+
         // Import an always_on skill (~1.8 KiB) to combine with Layer 1 prompt.
         using (var sk = await host.SendAsync(HttpMethod.Post, "/admin/v1/tenants/tenant-a/skills", adminToken, new
         {

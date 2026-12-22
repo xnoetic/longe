@@ -35,6 +35,15 @@ public sealed record AccountRecord(
     DateTimeOffset UpdatedAtUtc,
     bool DataRetained = true);
 
+public enum AccountProvisionOutcome
+{
+    Created = 0,
+    Updated = 1,
+    RefusedOffboarded = 2
+}
+
+public sealed record AccountProvisionResult(AccountProvisionOutcome Outcome, AccountRecord Account);
+
 public sealed record WorkerSessionRecord(
     string SessionId,
     string TenantId,
@@ -184,18 +193,31 @@ public sealed record WorkerSkillCatalogRevisionRecord(
     string SnapshotJson,
     DateTimeOffset CreatedAtUtc);
 
-/// <summary>R-4, R-5: Tenant-scoped Agent Profile holding Layer 1 prompt, white-label vars, always-on skills, aliases, and tools.</summary>
+/// <summary>
+/// R-4, R-5: Tenant-scoped Agent Profile holding Layer 1 prompt, white-label vars, always-on skills, aliases, and tools.
+/// For <see cref="EnabledToolNames"/> and <see cref="AlwaysOnSkillIds"/>, null means "unrestricted" and exists only on the
+/// implicit `default` profile of a tenant that has published nothing. A published list is taken literally: [] means none.
+/// </summary>
 public sealed record WorkerAgentProfileRecord(
     string TenantId,
     string ProfileId,
     long CurrentRevision,
     string Layer1Prompt,
     IReadOnlyDictionary<string, string> WhiteLabelVariables,
-    IReadOnlyList<string> AlwaysOnSkillIds,
+    IReadOnlyList<string>? AlwaysOnSkillIds,
     IReadOnlyList<string> AllowedModelAliases,
-    IReadOnlyList<string> EnabledToolNames,
+    IReadOnlyList<string>? EnabledToolNames,
     string ContentDigest,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc)
+{
+    /// <summary>R-4 §2: The one place that decides whether this profile lets a session use a tool.</summary>
+    public bool AllowsTool(string toolName) =>
+        EnabledToolNames is null || EnabledToolNames.Contains(toolName, StringComparer.Ordinal);
+
+    /// <summary>R-5, R-6: The one place that decides whether a resident skill belongs to this profile.</summary>
+    public bool BindsResidentSkill(string skillId) =>
+        AlwaysOnSkillIds is null || AlwaysOnSkillIds.Contains(skillId, StringComparer.Ordinal);
+}
 
 /// <summary>R-4, R-5: Immutable historical Agent Profile revision.</summary>
 public sealed record WorkerProfileRevisionRecord(

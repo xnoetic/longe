@@ -76,36 +76,51 @@ public sealed class WorkerProfileService
         this.skillCatalog.SetCapacityValidator(ValidateAlwaysOnSkillImpactAsync);
     }
 
-    public async Task<WorkerAgentProfileRecord> GetEffectiveProfileAsync(
+    public const string DefaultProfileId = "default";
+
+    /// <summary>
+    /// R-4: The published profile, or the implicit `default` one before anything was published.
+    /// Any other unknown id returns null; callers refuse it instead of guessing a profile.
+    /// </summary>
+    public async Task<WorkerAgentProfileRecord?> FindEffectiveProfileAsync(
         string tenantId,
-        string profileId,
+        string? profileId,
         CancellationToken ct = default)
     {
-        var id = string.IsNullOrWhiteSpace(profileId) ? "default" : profileId.Trim();
-        var existing = await store.GetAgentProfileAsync(tenantId, id, ct).ConfigureAwait(false);
-        if (existing is not null)
-            return existing;
+        var id = NormalizeId(profileId);
+        return await store.GetAgentProfileAsync(tenantId, id, ct).ConfigureAwait(false)
+            ?? (id == DefaultProfileId ? await BuildUnpublishedProfileAsync(tenantId, id, ct).ConfigureAwait(false) : null);
+    }
 
-        // Default implicit profile so tenants work seamlessly before first explicit publish.
-        var defaultAliases = new[]
-        {
-            WorkerModelRegistry.DefaultInternalAlias,
-            WorkerModelRegistry.DefaultStandardCloudAlias,
-            WorkerModelRegistry.DefaultExternalAlias
-        };
-        var digest = ComputeProfileDigest(string.Empty, new Dictionary<string, string>(), [], defaultAliases, []);
+    private static string NormalizeId(string? profileId) =>
+        string.IsNullOrWhiteSpace(profileId) ? DefaultProfileId : profileId.Trim();
+
+    /// <summary>
+    /// Revision 0: what a tenant has before its first publish. It offers every model alias the tenant can see and does not
+    /// restrict tools or resident skills. For other ids it only serves as the base a first publish is merged onto.
+    /// </summary>
+    private async Task<WorkerAgentProfileRecord> BuildUnpublishedProfileAsync(string tenantId, string id, CancellationToken ct)
+    {
+        var defaultAliases = (await modelPool.ListVisibleAliasesForDataPlaneAsync(tenantId, ct).ConfigureAwait(false))
+            .Select(a => a.AliasId)
+            .ToArray();
+        var digest = ComputeProfileDigest(string.Empty, new Dictionary<string, string>(), null, defaultAliases, null);
         return new WorkerAgentProfileRecord(
             TenantId: tenantId,
             ProfileId: id,
             CurrentRevision: 0,
             Layer1Prompt: string.Empty,
             WhiteLabelVariables: new Dictionary<string, string>(StringComparer.Ordinal),
-            AlwaysOnSkillIds: [],
+            AlwaysOnSkillIds: null,
             AllowedModelAliases: defaultAliases,
-            EnabledToolNames: [],
+            EnabledToolNames: null,
             ContentDigest: digest,
             UpdatedAtUtc: clock.GetUtcNow());
     }
+
+    private async Task<WorkerAgentProfileRecord> GetPublishBaseAsync(string tenantId, string profileId, CancellationToken ct) =>
+        await store.GetAgentProfileAsync(tenantId, profileId, ct).ConfigureAwait(false)
+        ?? await BuildUnpublishedProfileAsync(tenantId, profileId, ct).ConfigureAwait(false);
 
     public Task<IReadOnlyList<WorkerAgentProfileRecord>> ListProfilesAsync(string tenantId, CancellationToken ct = default) =>
         store.ListAgentProfilesAsync(tenantId, ct);
@@ -127,7 +142,7 @@ public sealed class WorkerProfileService
         if (!layer0Check.Succeeded)
             return ServiceOutcome<ProfilePreviewResponse>.Fail(layer0Check.StatusCode, layer0Check.ErrorCode!, layer0Check.ErrorMessage!);
 
-        var current = await GetEffectiveProfileAsync(tenantId, profileId, ct).ConfigureAwait(false);
+        var current = await GetPublishBaseAsync(tenantId, NormalizeId(profileId), ct).ConfigureAwait(false);
         var merged = MergeProposal(current, proposal);
 
         var capacity = await EvaluateCapacityAsync(
@@ -165,8 +180,8 @@ public sealed class WorkerProfileService
         if (!layer0Check.Succeeded)
             return ServiceOutcome<ProfilePublishResponse>.Fail(layer0Check.StatusCode, layer0Check.ErrorCode!, layer0Check.ErrorMessage!);
 
-        var id = string.IsNullOrWhiteSpace(profileId) ? "default" : profileId.Trim();
-        var current = await GetEffectiveProfileAsync(tenantId, id, ct).ConfigureAwait(false);
+        var id = NormalizeId(profileId);
+        var current = await GetPublishBaseAsync(tenantId, id, ct).ConfigureAwait(false);
         var merged = MergeProposal(current, proposal);
 
         var capacity = await EvaluateCapacityAsync(
@@ -228,7 +243,7 @@ public sealed class WorkerProfileService
         await store.PublishAgentProfileRevisionAsync(profile, revRecord, ct).ConfigureAwait(false);
 
         // R-4 §2, A-7: If enabled tools were tightened (tools removed), immediately cancel active calls for removed tools!
-        CancelRemovedTools(tenantId, current.EnabledToolNames, merged.EnabledToolNames);
+        await CancelRemovedToolCallsAsync(profile, ct).ConfigureAwait(false);
 
         await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
             AuditId: $"aud_{Guid.NewGuid():N}",
@@ -258,7 +273,7 @@ public sealed class WorkerProfileService
         AuthenticatedAdminPrincipal actor,
         CancellationToken ct = default)
     {
-        var id = string.IsNullOrWhiteSpace(profileId) ? "default" : profileId.Trim();
+        var id = NormalizeId(profileId);
         var current = await store.GetAgentProfileAsync(tenantId, id, ct).ConfigureAwait(false);
         if (current is null)
             return ServiceOutcome<ProfilePublishResponse>.Fail(StatusCodes.Status404NotFound, "PROFILE_NOT_FOUND", $"Profile {id} 不存在。");
@@ -291,23 +306,20 @@ public sealed class WorkerProfileService
         IReadOnlyList<WorkerSkillPackageRecord> proposedSkills,
         CancellationToken ct)
     {
-        var profiles = await store.ListAgentProfilesAsync(tenantId, ct).ConfigureAwait(false);
-        if (profiles.Count == 0)
-        {
-            // Also validate against implicit default profile aliases!
-            var implicitDefault = await GetEffectiveProfileAsync(tenantId, "default", ct).ConfigureAwait(false);
-            profiles = [implicitDefault];
-        }
+        // The implicit default profile binds every resident skill, so it counts until `default` is published.
+        var profiles = (await store.ListAgentProfilesAsync(tenantId, ct).ConfigureAwait(false)).ToList();
+        if (profiles.All(p => p.ProfileId != DefaultProfileId))
+            profiles.Add(await BuildUnpublishedProfileAsync(tenantId, DefaultProfileId, ct).ConfigureAwait(false));
 
         foreach (var profile in profiles)
         {
             var boundAlwaysOn = proposedSkills
-                .Where(s => s.Enabled && s.TriggerMode == SkillTriggerMode.AlwaysOn &&
-                            (profile.AlwaysOnSkillIds.Count == 0 || profile.AlwaysOnSkillIds.Contains(s.SkillId, StringComparer.Ordinal)))
+                .Where(s => s.Enabled && s.TriggerMode == SkillTriggerMode.AlwaysOn && profile.BindsResidentSkill(s.SkillId))
                 .Select(WorkerSkillCatalogService.ToDescriptor)
                 .ToArray();
 
-            if (boundAlwaysOn.Length == 0)
+            // A model pool without any usable alias has nothing to overflow yet; publishing checks again.
+            if (boundAlwaysOn.Length == 0 || profile.AllowedModelAliases.Count == 0)
                 continue;
 
             var eval = await EvaluateCapacityAsync(
@@ -467,38 +479,39 @@ public sealed class WorkerProfileService
         return ServiceOutcome<(bool, IReadOnlyList<AliasOverflowDetail>)>.Ok((allFit, details));
     }
 
-    private void CancelRemovedTools(
-        string tenantId,
-        IReadOnlyList<string> previousTools,
-        IReadOnlyList<string> nextTools)
+    /// <summary>R-4 §2: Cancels in-flight calls of sessions on this profile whose tool it no longer allows.</summary>
+    private async Task CancelRemovedToolCallsAsync(WorkerAgentProfileRecord published, CancellationToken ct)
     {
-        if (nextTools.Count == 0)
-            return;
-
-        var nextSet = new HashSet<string>(nextTools, StringComparer.Ordinal);
-        foreach (var prev in previousTools)
+        foreach (var call in activeCalls.ListToolCalls(published.TenantId))
         {
-            if (!nextSet.Contains(prev))
-                activeCalls.CancelByTool(tenantId, prev, "TOOL_DISABLED_IN_PROFILE");
+            // Personal MCP has its own tenant switch (R-12) and is not part of the profile's tool list.
+            if (call.Kind == "personal_mcp" || published.AllowsTool(call.ToolName!))
+                continue;
+
+            // Routines run on the default profile and may have no session.
+            var session = await store.GetSessionByIdAsync(call.SessionId, ct).ConfigureAwait(false);
+            if (string.Equals(session?.ProfileId ?? DefaultProfileId, published.ProfileId, StringComparison.Ordinal))
+                activeCalls.CancelCall(call.CallId, "TOOL_DISABLED_IN_PROFILE");
         }
     }
 
+    // An omitted list keeps the previous revision's; the first publish starts from none, never from "unrestricted" (R-4).
     private static MergedProfile MergeProposal(WorkerAgentProfileRecord current, ProfileProposalRequest proposal) =>
         new(
             Layer1Prompt: proposal.Layer1Prompt ?? current.Layer1Prompt,
             WhiteLabelVariables: proposal.WhiteLabelVariables is not null
                 ? new Dictionary<string, string>(proposal.WhiteLabelVariables, StringComparer.Ordinal)
                 : new Dictionary<string, string>(current.WhiteLabelVariables, StringComparer.Ordinal),
-            AlwaysOnSkillIds: proposal.AlwaysOnSkillIds is not null ? [..proposal.AlwaysOnSkillIds] : [..current.AlwaysOnSkillIds],
+            AlwaysOnSkillIds: proposal.AlwaysOnSkillIds is not null ? [..proposal.AlwaysOnSkillIds] : [..current.AlwaysOnSkillIds ?? []],
             AllowedModelAliases: proposal.AllowedModelAliases is not null ? [..proposal.AllowedModelAliases] : [..current.AllowedModelAliases],
-            EnabledToolNames: proposal.EnabledToolNames is not null ? [..proposal.EnabledToolNames] : [..current.EnabledToolNames]);
+            EnabledToolNames: proposal.EnabledToolNames is not null ? [..proposal.EnabledToolNames] : [..current.EnabledToolNames ?? []]);
 
     private static string ComputeProfileDigest(
         string layer1Prompt,
         IReadOnlyDictionary<string, string> whiteLabelVars,
-        IReadOnlyList<string> alwaysOnSkills,
+        IReadOnlyList<string>? alwaysOnSkills,
         IReadOnlyList<string> allowedAliases,
-        IReadOnlyList<string> enabledTools) =>
+        IReadOnlyList<string>? enabledTools) =>
         CoreDigest.ObjectSha256(new
         {
             layer1Prompt,
@@ -530,7 +543,18 @@ public sealed class WorkerProfileService
             sb.Append("+ whiteLabelVariables: ").AppendLine(newVars);
         }
 
+        AppendListDiff(sb, "alwaysOnSkillIds", before.AlwaysOnSkillIds, after.AlwaysOnSkillIds);
+        AppendListDiff(sb, "allowedModelAliases", before.AllowedModelAliases, after.AllowedModelAliases);
+        AppendListDiff(sb, "enabledToolNames", before.EnabledToolNames, after.EnabledToolNames);
         return sb.ToString().TrimEnd();
+    }
+
+    private static void AppendListDiff(StringBuilder sb, string name, IReadOnlyList<string>? before, IReadOnlyList<string> after)
+    {
+        if (before is not null && before.SequenceEqual(after, StringComparer.Ordinal))
+            return;
+        sb.Append("- ").Append(name).Append(": ").AppendLine(before is null ? "（未限制）" : JsonSerializer.Serialize(before, CoreDigest.Json));
+        sb.Append("+ ").Append(name).Append(": ").AppendLine(JsonSerializer.Serialize(after, CoreDigest.Json));
     }
 
     private sealed record MergedProfile(

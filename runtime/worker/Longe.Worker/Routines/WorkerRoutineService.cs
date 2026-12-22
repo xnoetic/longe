@@ -584,7 +584,7 @@ public sealed partial class WorkerRoutineService(
                 {
                     employmentCheck = new EmploymentStatusCheckResult(
                         WorkerRoutineCheckStatus.UnreachableOrError,
-                        $"企业核验异常（{ex.GetType().Name}）：{ex.Message}");
+                        $"企业核验异常（{ex.GetType().Name}）");
                 }
             }
 
@@ -781,7 +781,8 @@ public sealed partial class WorkerRoutineService(
 
                 watermark = WorkerTaintPolicy.TurnStartLevel(watermark, memSelection.MaxInjectedLevel, SensitivityLevel.Public);
 
-                var profile = await profileService.GetEffectiveProfileAsync(routine.TenantId, "default", routineLease.Token).ConfigureAwait(false);
+                var profile = await profileService.FindEffectiveProfileAsync(routine.TenantId, WorkerProfileService.DefaultProfileId, routineLease.Token).ConfigureAwait(false)
+                    ?? throw new AgentCoreException("PROFILE_NOT_FOUND", "配置不存在。");
                 var assembled = promptAssembler.Assemble(new PromptAssemblyInput(
                     Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
                     Layer1BusinessPrompt: profile.Layer1Prompt,
@@ -875,7 +876,9 @@ public sealed partial class WorkerRoutineService(
             catch (Exception ex)
             {
                 return await HandleExecutionFailureAsync(
-                    routine, policy, runId, normalizedSlot, nowUtc, enterpriseReads, modelCalls, ex.Message, CancellationToken.None).ConfigureAwait(false);
+                    routine, policy, runId, normalizedSlot, nowUtc, enterpriseReads, modelCalls,
+                    // R-8: Only our own messages are safe to show; others may quote upstream bodies or internal addresses.
+                    ex is AgentCoreException ? ex.Message : "例行执行失败", CancellationToken.None).ConfigureAwait(false);
             }
         }
         finally

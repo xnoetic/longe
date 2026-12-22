@@ -127,7 +127,7 @@ public sealed class HttpEmploymentStatusClient : IEmploymentStatusClient, IDispo
         {
             return new EmploymentStatusCheckResult(
                 WorkerRoutineCheckStatus.UnreachableOrError,
-                $"企业核验不可达（{ex.GetType().Name}）：{ex.Message}");
+                $"企业核验不可达（{ex.GetType().Name}）");
         }
     }
 

@@ -15,6 +15,7 @@ using Longe.Worker.Mcp;
 using Longe.Worker.Policy;
 using Longe.Worker.Routines;
 using Longe.Worker.Secrets;
+using Longe.Worker.Sessions;
 using Longe.Worker.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -36,9 +37,11 @@ public sealed class MutableTimeProvider(DateTimeOffset initialUtc) : TimeProvide
     public void Advance(TimeSpan delta) => Interlocked.Add(ref utcTicks, delta.Ticks);
 }
 
-public sealed class ScriptedModelClient : ICoreModelClient
+// Stands in for both the deployment-wide endpoint and the per-source routed client.
+public sealed class ScriptedModelClient : ICoreModelClient, IRoutedModelClient
 {
     private readonly ConcurrentQueue<CoreModelRequest> captured = new();
+    private readonly ConcurrentQueue<ModelCallRoute> routes = new();
     private Func<CoreModelRequest, Func<string, CancellationToken, Task>, CancellationToken, Task<CoreModelResponse>> handler;
 
     public ScriptedModelClient(
@@ -48,6 +51,7 @@ public sealed class ScriptedModelClient : ICoreModelClient
     }
 
     public IReadOnlyList<CoreModelRequest> CapturedRequests => captured.ToArray();
+    public IReadOnlyList<ModelCallRoute> CapturedRoutes => routes.ToArray();
 
     public void SetHandler(
         Func<CoreModelRequest, Func<string, CancellationToken, Task>, CancellationToken, Task<CoreModelResponse>> nextHandler) =>
@@ -65,6 +69,16 @@ public sealed class ScriptedModelClient : ICoreModelClient
     {
         captured.Enqueue(request);
         return handler(request, onTextDelta, ct);
+    }
+
+    public Task<CoreModelResponse> CompleteRoutedAsync(
+        CoreModelRequest request,
+        ModelCallRoute route,
+        Func<string, CancellationToken, Task> onTextDelta,
+        CancellationToken ct = default)
+    {
+        routes.Enqueue(route);
+        return CompleteAsync(request, onTextDelta, ct);
     }
 
     private static async Task<CoreModelResponse> DefaultEchoHandler(
@@ -215,7 +229,9 @@ public sealed class WorkerTestHost : IAsyncDisposable
         IDnsResolver? dnsResolver = null,
         ITcpSocketConnector? socketConnector = null,
         TimeSpan? embedSessionLifetime = null,
-        Action<WorkerAuthOptions>? configureAuth = null)
+        Action<WorkerAuthOptions>? configureAuth = null,
+        Action<WorkerOptions>? configure = null,
+        bool scriptedModel = true)
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"longe-worker-test-{Guid.NewGuid():N}.db");
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero));
@@ -230,7 +246,12 @@ public sealed class WorkerTestHost : IAsyncDisposable
         builder.WebHost.UseUrls("http://127.0.0.1:0");
 
         builder.Services.AddSingleton<TimeProvider>(clock);
-        builder.Services.AddSingleton<ICoreModelClient>(modelClient);
+        // scriptedModel = false keeps the production model client, for tests against real loopback providers.
+        if (scriptedModel)
+        {
+            builder.Services.AddSingleton<ICoreModelClient>(modelClient);
+            builder.Services.AddSingleton<IRoutedModelClient>(modelClient);
+        }
         builder.Services.AddSingleton<ITokenExchangeClient>(tokenExchange);
         if (employmentStatusClient is not null)
             builder.Services.AddSingleton(employmentStatusClient);
@@ -243,11 +264,16 @@ public sealed class WorkerTestHost : IAsyncDisposable
         {
             opt.Storage.SqliteDbPath = dbPath;
             opt.EventBus.MaxBufferedEventsPerSession = maxBufferedEventsPerSession;
+            // The scripted model runs in this process, so the built-in aliases keep their labels.
+            opt.Models.GlobalTrustLevel = EgressTrustLevel.InternalOnly;
+            opt.Models.ByokTemplates["openai"] = new Uri("https://byok.example.com/v1");
             if (embedSessionLifetime.HasValue)
                 opt.Auth.EmbedSessionLifetime = embedSessionLifetime.Value;
             // S-14, R-1: default registered embed host client, bound to tenant-a only, with its own secret.
             opt.Auth.RegisterEmbedClient("client-web", System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), ["tenant-a"]);
             configureAuth?.Invoke(opt.Auth);
+            configure?.Invoke(opt);
+            dbPath = opt.Storage.SqliteDbPath;
         });
 
         var app = builder.Build();
@@ -275,7 +301,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
         long authGeneration = 1,
         WorkerAccountStatus status = WorkerAccountStatus.Active,
         bool autoSaveMemory = true) =>
-        Store.UpsertAccountAsync(tenantId, accountId, status, authGeneration, autoSaveMemory);
+        ((SqliteWorkerStore)Store).SeedAccountAsync(tenantId, accountId, status, authGeneration, autoSaveMemory);
 
     public string IssueDataToken(
         string tenantId,
@@ -329,7 +355,8 @@ public sealed class WorkerTestHost : IAsyncDisposable
         long afterSeq,
         Func<SseEventFrame, bool> stopPredicate,
         TimeSpan? timeout = null) =>
-        ReadSseUntilAsync(bearerToken, sessionId, afterSeq.ToString(System.Globalization.CultureInfo.InvariantCulture), stopPredicate, timeout);
+        // R-2 §2: A bare number names no epoch and only yields a resync, which races with a turn that ends first.
+        ReadSseUntilAsync(bearerToken, sessionId, WorkerEventCursor.Format(Services.GetRequiredService<WorkerEventBus>().Epoch, afterSeq), stopPredicate, timeout);
 
     public async Task<IReadOnlyList<SseEventFrame>> ReadSseUntilAsync(
         string bearerToken,
