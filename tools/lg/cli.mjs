@@ -94,6 +94,8 @@ async function run() {
   const session = await connect()
   if (cmd === 'login' && flags.has('--open'))
     return reply('OK', await openApp(entry, session))
+  // R-6, R-31. The answer a call would get now, read from the same decision.
+  if (cmd === 'why' && arg === 'call') return reply('OK',explainCalls(await session.api('/api/wiring'),values[1]))
   if (cmd === 'why') {
     const state = await session.api('/api/state')
     if (!['install','upgrade','replace','disable','enable','restore','reinstall','uninstall'].includes(arg))

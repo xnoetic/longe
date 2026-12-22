@@ -70,7 +70,8 @@ public sealed partial class HostService
 
     // R-2..R-5. Every callback, including a *negative* ready response, goes through this check.
     // Old browser windows keep an inert copy. All calls into the profile require the live generation.
-    private Receipt Finish(Intent intent, VerifiedPackage? candidate, bool ok, string reason, string? cause = null)
+    private Receipt Finish(Intent intent, VerifiedPackage? candidate, bool ok, string reason, string? cause = null,
+        Func<WiringNode,WiringConsent[]>? takeover = null)
     {
         var r = Required();
         if (r.Pending != intent || !r.CanReconcile(intent) || Hash(ReadDraft()) != intent.DraftHash)
@@ -93,8 +94,21 @@ public sealed partial class HostService
             "disabled" => r.Active,
             _ => null
         };
+        // R-33. The declarations change in the same write as the package. An uninstall clears them, and that
+        // write alone ends every consent. A repaired or disabled application keeps what it declared.
+        var claims = !ok ? r.Wiring : target switch
+        {
+            "active" => Wiring.Carry(r.Wiring,candidate!.Application,receipt.Revision),
+            "removed" => null,
+            _ => r.Wiring
+        };
+        // R-34. What this install takes over is part of its receipt, so both are committed or neither is.
+        if (ok && takeover?.Invoke(new WiringNode(source.Identity,target,false,false,receipt.Generation,receipt.Revision,
+                source.Fingerprint,claims)) is { Length: > 0 } taken)
+            receipt = receipt with { Takeover=taken };
         Publish(r with
         {
+            Wiring=claims,
             State=target, Active=copy, Pending=null, Revision=receipt.Revision,
             // R-2. Only keep a separately verified recovery copy. Uninstall forgets both payloads.
             Recovery=target == "removed" ? null : ok && target == "active" ?
@@ -104,12 +118,20 @@ public sealed partial class HostService
         return receipt;
     }
 
-    private async Task<Receipt> TrialAsync(Intent intent, VerifiedPackage candidate, Draft draft)
+    private async Task<Receipt> TrialAsync(Intent intent, VerifiedPackage candidate, Draft draft, Commit? commit)
     {
         // Process launch/IO errors of uncertain outcome leave the durable intent for reconciliation.
         var ready = await probe.StartAsync(candidate,draft);
-        lock (gate) return Finish(intent,candidate,candidate.CanActivate(ready),"NOT_READY");
+        Receipt Complete(Func<WiringNode,WiringConsent[]>? takeover)
+        {
+            lock (gate) return Finish(intent,candidate,candidate.CanActivate(ready),"NOT_READY",takeover:takeover);
+        }
+        return commit == null ? Complete(null) : commit(Complete);
     }
+
+    /// <summary>R-34, R-36. Wraps the write that ends a trial, so the caller can hold the cross-application
+    /// lock around it and add what the install takes over.</summary>
+    internal delegate Receipt Commit(Func<Func<WiringNode,WiringConsent[]>?,Receipt> finish);
 
     // A-12. Take data and the chosen payload from one view. No window can swap in a second
     // payload or reuse an old successful trial after an intervening edit.
@@ -130,7 +152,8 @@ public sealed partial class HostService
     // application's own checks and before the intent is published. The caller holds the
     // cross-application lock until this method returns its task.
     internal async Task<Receipt> ApplyAsync(Command input, VerifiedPackage? selected = null,
-        Func<Draft,bool>? verifyTrial = null, Func<string,VerifiedPackage?,HostError?>? crossCheck = null)
+        Func<Draft,bool>? verifyTrial = null, Func<string,VerifiedPackage?,HostError?>? crossCheck = null,
+        Commit? commit = null)
     {
         Intent intent;
         VerifiedPackage? candidate;
@@ -165,7 +188,7 @@ public sealed partial class HostService
             if (candidate == null) return Finish(intent,null,true,"OK");
             if (!pageReady) return Finish(intent,candidate,false,"NOT_READY");
         }
-        return await TrialAsync(intent,candidate,draft);
+        return await TrialAsync(intent,candidate,draft,commit);
     }
 
     // R-10, S-4. Mapping: voidGate. Decided under the same gate as Existing and Begin, so the

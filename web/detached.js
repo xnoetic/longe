@@ -2,6 +2,7 @@
 // Explicit phase machine: attaching -> active -> (closed | revoked). First terminal reason wins.
 // Never persists user drafts, message text, paths or credentials in browser storage.
 import { brief, userActed } from './storage.js'
+import { relayWiring } from './wiring.js'
 const el = id => document.getElementById(id)
 const kindLabels = {
   application: '应用',
@@ -76,7 +77,7 @@ function currentHelpState() {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, present, dismissAuthority, changes, storage, getDark, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, getDark, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -91,6 +92,7 @@ export async function startDetachedWindow({
   let phase = 'attaching'
   let view = null
   let payload = null
+  let wired = null
   let port = null
   let bindHandler = null
   let pollTimer = null
@@ -165,6 +167,8 @@ export async function startDetachedWindow({
       window.removeEventListener('message', bindHandler)
       bindHandler = null
     }
+    wired?.leave()
+    wired = null
     if (port) {
       try { port.close() } catch { /* already closed */ }
       port = null
@@ -549,8 +553,9 @@ export async function startDetachedWindow({
     port.onmessage = async ({ data }) => {
       if (phase !== 'active') return
       if (data?.blank === true) return
-      if (!Number.isSafeInteger(data?.id)) return
       const reply = result => { if (phase === 'active' && port) port.postMessage({ id: data.id, ...result }) }
+      if (relayWiring(wired, data, reply)) return
+      if (!Number.isSafeInteger(data?.id)) return
       const operation = data.operation
       if (operation === 'storage') {
         if (view.objectKind !== 'session' || data.text !== 'recheck' || !userActed()) return reply({ error: 'DENIED' })
@@ -627,6 +632,9 @@ export async function startDetachedWindow({
       }
     }
     frame.contentWindow.postMessage({ bind: nonce }, '*', [channel.port2])
+    // R-36. A page in its own window answers and calls like one in the main window.
+    if (payload.wired) wired = wiring.attend({ key: view.appKey, generation: view.generation, token: payload.token },
+      request => port?.postMessage({ request }))
     if (view.objectKind === 'session') {
       port.postMessage({ preferences: { chrome: 0, theme: getDark() ? 'dark' : 'light', showTutorial: !!prefs.showTutorial,
         sendShortcut: prefs.sendShortcut === 'mod-enter' ? 'mod-enter' : 'enter', chatWidth: prefs.chatWidth === 'wide' ? 'wide' : 'standard' } })

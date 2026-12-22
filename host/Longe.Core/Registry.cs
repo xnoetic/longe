@@ -22,7 +22,11 @@ public sealed record Intent(Receipt Operation, string SourceState, string Source
 
 public sealed record Registry(
     int Schema, string Identity, string State, long Revision, long Generation, SignedBundle? Active,
-    Intent? Pending, Receipt[] Receipts, SignedBundle? Recovery = null)
+    Intent? Pending, Receipt[] Receipts, SignedBundle? Recovery = null,
+    // R-33. The interfaces the package on record opens and wants, each with the revision it started at.
+    // Absent when it declares none, so records of earlier packages read and write as before.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    WiringClaims? Wiring = null)
 {
     internal const long MaxInteger = 9007199254740991L; // JSON numbers crossing the browser boundary.
     public static Registry NewProfile(string identity) =>
@@ -37,7 +41,8 @@ public sealed record Registry(
             Revision is < 0 or >= MaxInteger || Generation < 0 || Generation > Revision ||
             Receipts is null || Receipts.LongLength != Revision ||
             (State is "fresh" or "removed") && (Active is not null || Recovery is not null) ||
-            (State is "active" or "disabled") && Generation == 0)
+            (State is "active" or "disabled") && Generation == 0 ||
+            Wiring is { } claims && (State is "fresh" or "removed" || !claims.Valid(Revision)))
             return false;
 
         long rev = 0;
@@ -50,6 +55,9 @@ public sealed record Registry(
             if (receipt?.Reason is { } reason && (receipt.Action != "damage" || reason.Length is 0 or > 40)) return false;
             // R-15, D-74 second point. A recorded data version belongs only to an uninstall receipt.
             if (receipt?.Data is { } kept && (receipt.Action != "uninstall" || kept is < 1 or > 1_000_000)) return false;
+            // R-34. Only an install that took effect takes over, and only for the application itself.
+            if (receipt?.Takeover is { } taken && (receipt is not { Action:"install" or "reinstall", Phase:"applied" } ||
+                taken.Length == 0 || !taken.All(c => c is { Valid:true } && c.Provider == identity))) return false;
             if (receipt is null || receipt.RequestId is null || receipt.Fingerprint is not { Length: 64 } ||
                 !seen.Add((receipt.Actor,receipt.RequestId)) || receipt.Revision != ++rev ||
                 receipt.Phase is not ("applied" or "failed" or "voided")) return false;
