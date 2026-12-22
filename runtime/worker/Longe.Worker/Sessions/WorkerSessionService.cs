@@ -1135,7 +1135,7 @@ public sealed class WorkerSessionService(
                         // R-2 §3–§4, S-10, A-11: Every enterprise write tool ALWAYS pauses on a Confirmation Card!
                         if (enterpriseTool.IsWrite)
                         {
-                            var card = await confirmationCards.CreatePendingCardAsync(
+                            var cardOutcome = await confirmationCards.CreatePendingCardAsync(
                                 session,
                                 principal.Principal.AuthGeneration,
                                 enterpriseTool,
@@ -1143,6 +1143,17 @@ public sealed class WorkerSessionService(
                                 taskId,
                                 call.CallId,
                                 CancellationToken.None).ConfigureAwait(false);
+
+                            // R-2 §3, A-11: Missing required expectedVersion -> no card; self-heal error back to the model.
+                            if (!cardOutcome.Succeeded || cardOutcome.Value is null)
+                            {
+                                var cardErr = cardOutcome.ErrorMessage ?? "错误：无法生成确认卡。";
+                                await RecordToolEntryAsync(sessionId, taskId, step, call, false, cardOutcome.ErrorCode ?? "CARD_REJECTED", cardErr, watermark, []).ConfigureAwait(false);
+                                stepOutputs.Add((call.CallId, cardErr));
+                                continue;
+                            }
+
+                            var card = cardOutcome.Value;
 
                             var confirmJson = JsonSerializer.Serialize(new
                             {

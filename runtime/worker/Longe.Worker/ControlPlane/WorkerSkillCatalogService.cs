@@ -28,8 +28,10 @@ public sealed record ImportSkillRequest(
     SkillTriggerMode TriggerMode,
     string? Content = null,
     IReadOnlyList<SkillPackageFileEntry>? Files = null,
-    string? DirectoryPath = null,
     bool Enabled = true);
+// R-6, A-9: The HTTP import contract carries uploaded content only. There is deliberately NO server-side
+// directory path field — a tenant admin must never make the server read an arbitrary path (other tenants'
+// data, host files, FIFOs). Local directory scanning is CLI/test-only via ImportOrUpdateSkillFromLocalDirectoryAsync.
 
 public sealed record SetSkillEnabledRequest(bool Enabled);
 public sealed record RollbackSkillCatalogRequest(long TargetRevision);
@@ -180,6 +182,30 @@ public sealed class WorkerSkillCatalogService(
         }
 
         return await CommitCatalogRevisionAsync(tenantId, nextList, nextRev, actor, "skills.import", $"skill:{nextPkg.SkillId}", ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// R-6, A-9: Local CLI / test entry point only — never mapped to HTTP. Scans an on-disk package directory
+    /// through <see cref="LocalSkillPackageReader"/> (no symlink follow, FIFO/special files refused, bounded reads)
+    /// and imports the resulting SKILL.md content through the same validation as uploads.
+    /// </summary>
+    internal async Task<ServiceOutcome<SkillCatalogMutationResult>> ImportOrUpdateSkillFromLocalDirectoryAsync(
+        string tenantId,
+        ImportSkillRequest metadata,
+        string directoryPath,
+        AuthenticatedAdminPrincipal actor,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        var scanned = LocalSkillPackageReader.ScanAndValidateDirectory(directoryPath, MaxSkillBytes);
+        if (!scanned.Succeeded || scanned.Value is null)
+            return ServiceOutcome<SkillCatalogMutationResult>.Fail(scanned.StatusCode, scanned.ErrorCode!, scanned.ErrorMessage!);
+
+        return await ImportOrUpdateSkillAsync(
+            tenantId,
+            metadata with { Content = scanned.Value.Value.Content, Files = null },
+            actor,
+            ct).ConfigureAwait(false);
     }
 
     public async Task<ServiceOutcome<SkillCatalogMutationResult>> SetSkillEnabledAsync(
@@ -397,18 +423,8 @@ public sealed class WorkerSkillCatalogService(
         string? skillMdContent = null;
         var totalPackageBytes = 0;
 
-        // Mode 1: On-disk package directory scan (never follows symlinks, rejects special files & traversal).
-        if (!string.IsNullOrWhiteSpace(request.DirectoryPath))
-        {
-            var dirCheck = ScanAndValidateDirectory(request.DirectoryPath);
-            if (!dirCheck.Succeeded || dirCheck.Value is null)
-                return ServiceOutcome<(string, int, string)>.Fail(dirCheck.StatusCode, dirCheck.ErrorCode!, dirCheck.ErrorMessage!);
-
-            skillMdContent = dirCheck.Value.Value.Content;
-            totalPackageBytes = dirCheck.Value.Value.TotalBytes;
-        }
-        // Mode 2: Structured package file manifest (supports testing missing SKILL.md, symlinks, special files, traversal over HTTP).
-        else if (request.Files is not null)
+        // Mode 1: Structured package file manifest (supports testing missing SKILL.md, symlinks, special files, traversal over HTTP).
+        if (request.Files is not null)
         {
             foreach (var file in request.Files)
             {
@@ -433,7 +449,7 @@ public sealed class WorkerSkillCatalogService(
             if (string.IsNullOrWhiteSpace(skillMdContent))
                 return ServiceOutcome<(string, int, string)>.Fail(StatusCodes.Status400BadRequest, "MISSING_SKILL_MD", "技能包根目录缺少必填的 SKILL.md 文件（R-6）。");
         }
-        // Mode 3: Direct SKILL.md content submission.
+        // Mode 2: Direct SKILL.md content submission.
         else
         {
             if (string.IsNullOrWhiteSpace(request.Content))
@@ -456,61 +472,7 @@ public sealed class WorkerSkillCatalogService(
         return ServiceOutcome<(string, int, string)>.Ok((skillMdContent, contentBytes, sha));
     }
 
-    private static ServiceOutcome<(string Content, int TotalBytes)?> ScanAndValidateDirectory(string directoryPath)
-    {
-        var root = new DirectoryInfo(directoryPath);
-        if (!root.Exists)
-            return ServiceOutcome<(string, int)?>.Fail(StatusCodes.Status400BadRequest, "INVALID_SKILL_PACKAGE", "技能包目录不存在。");
-        if (root.LinkTarget is not null || (root.Attributes & FileAttributes.ReparsePoint) != 0)
-            return ServiceOutcome<(string, int)?>.Fail(StatusCodes.Status400BadRequest, "SKILL_SYMLINK_FORBIDDEN", "技能包根目录不允许为符号链接（R-6）。");
-
-        var fullRoot = Path.GetFullPath(root.FullName);
-        var queue = new Queue<DirectoryInfo>();
-        queue.Enqueue(root);
-
-        string? skillMdContent = null;
-        var totalBytes = 0;
-
-        while (queue.Count > 0)
-        {
-            var current = queue.Dequeue();
-            foreach (var entry in current.EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly))
-            {
-                if (entry.LinkTarget is not null || (entry.Attributes & FileAttributes.ReparsePoint) != 0)
-                    return ServiceOutcome<(string, int)?>.Fail(StatusCodes.Status400BadRequest, "SKILL_SYMLINK_FORBIDDEN", $"技能包包含禁止的符号链接：{entry.Name}（R-6）。");
-
-                var rel = Path.GetRelativePath(fullRoot, entry.FullName).Replace('\\', '/');
-                if (!IsSafeRelativePath(rel))
-                    return ServiceOutcome<(string, int)?>.Fail(StatusCodes.Status400BadRequest, "SKILL_PATH_TRAVERSAL_FORBIDDEN", $"技能包路径非法：{rel}（R-6）。");
-
-                if (entry is DirectoryInfo subDir)
-                {
-                    queue.Enqueue(subDir);
-                    continue;
-                }
-
-                if (entry is not FileInfo fileInfo)
-                    return ServiceOutcome<(string, int)?>.Fail(StatusCodes.Status400BadRequest, "SKILL_SPECIAL_FILE_FORBIDDEN", $"技能包包含禁止的特殊文件：{rel}（R-6）。");
-
-                if ((fileInfo.Attributes & (FileAttributes.Device | FileAttributes.Offline)) != 0)
-                    return ServiceOutcome<(string, int)?>.Fail(StatusCodes.Status400BadRequest, "SKILL_SPECIAL_FILE_FORBIDDEN", $"技能包包含禁止的特殊文件：{rel}（R-6）。");
-
-                if (fileInfo.Length > MaxSkillBytes || totalBytes + fileInfo.Length > MaxSkillBytes)
-                    return ServiceOutcome<(string, int)?>.Fail(StatusCodes.Status400BadRequest, "SKILL_SIZE_EXCEEDED", $"技能包总大小超过单技能上限 {MaxSkillBytes} 字节（32 KiB，R-6）。");
-
-                totalBytes += (int)fileInfo.Length;
-                if (string.Equals(rel, "SKILL.md", StringComparison.Ordinal))
-                    skillMdContent = File.ReadAllText(fileInfo.FullName, CoreDigest.Utf8);
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(skillMdContent))
-            return ServiceOutcome<(string, int)?>.Fail(StatusCodes.Status400BadRequest, "MISSING_SKILL_MD", "技能包根目录缺少必填的 SKILL.md 文件（R-6）。");
-
-        return ServiceOutcome<(string, int)?>.Ok((skillMdContent, totalBytes));
-    }
-
-    private static bool IsSafeRelativePath(string? path)
+    internal static bool IsSafeRelativePath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
             return false;

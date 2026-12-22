@@ -88,20 +88,27 @@ public sealed class RecordingTokenExchangeClient(TimeProvider clock) : ITokenExc
 
     public void RestoreAll() => revokedTargets.Clear();
 
-    public Task<TokenExchangeResult> ExchangeAsync(TokenExchangeRequest request, CancellationToken ct = default)
+    /// <summary>Optional hook run inside every exchange (after recording, before issuing) to inject races (R-9).</summary>
+    public Func<TokenExchangeRequest, CancellationToken, Task>? BeforeIssue { get; set; }
+
+    public async Task<TokenExchangeResult> ExchangeAsync(TokenExchangeRequest request, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         calls.Enqueue(request);
 
+        var hook = BeforeIssue;
+        if (hook is not null)
+            await hook(request, ct).ConfigureAwait(false);
+
         if (revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}") ||
             revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}\0{request.TargetTool}"))
         {
-            return Task.FromResult(TokenExchangeResult.Reauth("企业侧已收回该员工工具权限"));
+            return TokenExchangeResult.Reauth("企业侧已收回该员工工具权限");
         }
 
         var seq = Interlocked.Increment(ref counter);
         var token = $"sut-{request.TenantId}-{request.AccountId}-g{request.AuthGeneration}-{request.TargetTool}-{seq}";
-        return Task.FromResult(TokenExchangeResult.Ok(token, clock.GetUtcNow().AddSeconds(30)));
+        return TokenExchangeResult.Ok(token, clock.GetUtcNow().AddSeconds(30));
     }
 }
 
@@ -156,6 +163,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
     }
 
     public HttpClient Client { get; }
+    public IServiceProvider Services => app.Services;
     public IWorkerStore Store { get; }
     public JwtTokenService Tokens { get; }
     public IToolGatewayPort ToolGateway { get; }
