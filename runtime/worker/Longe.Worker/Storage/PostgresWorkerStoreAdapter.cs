@@ -206,7 +206,7 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
     public Task<bool> DeleteMemoryAsync(string memoryId, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerDecisionRecord> SaveDecisionAsync(WorkerDecisionRecord decision, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerDecisionRecord?> GetDecisionByIdAsync(string decisionId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<bool> UpdateDecisionStatusAsync(string decisionId, string status, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> UpdateDecisionStatusAsync(string decisionId, string expectedStatus, string status, CancellationToken ct = default) => throw NotConfigured();
     public Task AppendAuditLogAsync(WorkerAuditLogRecord audit, CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<WorkerAuditLogRecord>> ListAuditLogsAsync(string tenantId, int limit = 100, CancellationToken ct = default) => throw NotConfigured();
     public Task<(long Revision, string? SettingsJson)> GetProviderSettingsAsync(string tenantId, CancellationToken ct = default) => throw NotConfigured();

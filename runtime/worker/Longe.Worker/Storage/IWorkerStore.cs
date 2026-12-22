@@ -119,7 +119,11 @@ public interface IWorkerStore
     // Confirmation decisions (R-1, R-2, A-3)
     Task<WorkerDecisionRecord> SaveDecisionAsync(WorkerDecisionRecord decision, CancellationToken ct = default);
     Task<WorkerDecisionRecord?> GetDecisionByIdAsync(string decisionId, CancellationToken ct = default);
-    Task<bool> UpdateDecisionStatusAsync(string decisionId, string status, CancellationToken ct = default);
+    /// <summary>
+    /// Atomic compare-and-set of a decision's status (R-2: a confirmation card is consumed at most once).
+    /// Returns true only when the row was still in <paramref name="expectedStatus"/> and is now <paramref name="status"/>.
+    /// </summary>
+    Task<bool> UpdateDecisionStatusAsync(string decisionId, string expectedStatus, string status, CancellationToken ct = default);
 
     // Sanitized tenant-scoped audit logs (R-1, R-10)
     Task AppendAuditLogAsync(WorkerAuditLogRecord audit, CancellationToken ct = default);

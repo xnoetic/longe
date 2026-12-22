@@ -37,7 +37,7 @@ public sealed class PersonalMemoryProvenanceTests
             HttpMethod.Post,
             $"/v1/sessions/{session1}/turns",
             token,
-            new { requestId = "req-mem-1", userText = "请记住：以后汇报一律先给三行结论，再给表格。" }))
+            new { requestId = "req-mem-1", userText = "请记住：以后汇报一律先给三行结论再给表格。" }))
         {
             Assert.Equal(HttpStatusCode.Accepted, submit.StatusCode);
         }

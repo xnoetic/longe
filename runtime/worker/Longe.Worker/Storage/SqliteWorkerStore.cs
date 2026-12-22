@@ -1428,7 +1428,7 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
             CreatedAtUtc: ParseUtc(reader.GetString(12)));
     }
 
-    public async Task<bool> UpdateDecisionStatusAsync(string decisionId, string status, CancellationToken ct = default)
+    public async Task<bool> UpdateDecisionStatusAsync(string decisionId, string expectedStatus, string status, CancellationToken ct = default)
     {
         await InitializeAsync(ct).ConfigureAwait(false);
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
@@ -1436,10 +1436,12 @@ public sealed class SqliteWorkerStore : IWorkerStore, IDisposable
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "UPDATE decisions SET status = $status WHERE decision_id = $did";
+            // R-2: compare-and-set so concurrent approve/reject cannot both consume the same card.
+            cmd.CommandText = "UPDATE decisions SET status = $status WHERE decision_id = $did AND status = $expected";
             cmd.Parameters.AddWithValue("$status", status);
             cmd.Parameters.AddWithValue("$did", decisionId);
-            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+            cmd.Parameters.AddWithValue("$expected", expectedStatus);
+            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
         }
         finally
         {
