@@ -114,15 +114,17 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
       [button('取消',close,'secondary'),button(label,() => confirm(row,[provider],() => '已接上：' + quoted(row.user) + '用' + quoted(provider) + '。'),'primary')])
   }
   async function confirm(row,providers,said,all = [row]) {
-    let stale = false
+    let stale = false, made = 0
     await exclusive(async () => {
       try {
-        for (const [i,target] of all.entries()) accept(await api('wiring/confirm',change(target,providers[i])))
-        announce()
+        for (const [i,target] of all.entries()) {
+          accept(await api('wiring/confirm',change(target,providers[i])))
+          made++
+        }
       } catch (error) {
         if (error.code !== 'STALE') throw error
         stale = true
-      }
+      } finally { if (made) announce() }
     })
     if (stale) {
       await refresh()
@@ -130,7 +132,8 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
       const provider = next?.candidates.find(c => sameParty(c,providers[0]))
       if (all.length === 1 && provider) return ask(next,provider,'刚才有一边变了，还没有接上。请再看一次。')
       close()
-      return notice('刚才有一边变了，没有接上。请再看一次。',true)
+      return notice(made ? '已重新确认 ' + made + ' 条。其余的刚才有一边变了，还没有接上，请再看一次。' :
+        '刚才有一边变了，没有接上。请再看一次。',true)
     }
     close()
     notice(said())

@@ -652,10 +652,12 @@ test('S-34 / a changed signing key: every wiring waits, and one confirmation cov
   const answer = () => ({ ...real,rows:real.rows.map(r => waiting.has(r.user.key) ?
     { ...r,code:'WIRING_RECONFIRM',reasons:[{ side:'provider',reason:'key' }] } : r) })
   const sent = []
+  let refuse = 0
   await page.route('**/api/wiring',route => route.fulfill({ json:answer() }))
   await page.route('**/api/wiring/confirm',route => {
     const body = route.request().postDataJSON()
     sent.push(body)
+    if (sent.length === refuse) return route.fulfill({ status:409,json:{ code:'STALE',message:'' } })
     waiting = new Set([...waiting].filter(key => key !== body.user))
     return route.fulfill({ json:answer() })
   })
@@ -669,6 +671,16 @@ test('S-34 / a changed signing key: every wiring waits, and one confirmation cov
   assert.equal(await modal(page).locator('.relation').count(),2)
   await shots(page,'rekeyed-confirm','#modal')
   assert.equal(sent.length,0)
+  // One side of the second one moved on in between. The page says how many were made and how many were not.
+  refuse = 2
+  await act(page,'全部重新确认')
+  await modal(page).waitFor({ state:'hidden' })
+  await page.locator('#note').getByText('已重新确认 1 条。其余的刚才有一边变了，还没有接上，请再看一次。').waitFor()
+  assert.equal(await page.locator('#wiringList .wireState').filter({ hasText:'等重新确认' }).count(),1)
+  waiting = new Set(real.rows.map(r => r.user.key))
+  sent.length = refuse = 0
+  await page.reload()
+  await page.getByRole('button',{ name:'一次确认完',exact:true }).click()
   await act(page,'全部重新确认')
   await modal(page).waitFor({ state:'hidden' })
   await page.locator('#note').getByText('已重新确认 2 条接线。').waitFor()
