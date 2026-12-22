@@ -107,19 +107,20 @@
   const isEmbedded = window.parent && window.parent !== window;
   const narrowQuery = window.matchMedia('(max-width: 860px)');
   const compactQuery = window.matchMedia('(max-width: 1180px)');
+  const coarseQuery = window.matchMedia('(pointer: coarse)');
 
   const el = Object.fromEntries([
-    'topbar', 'topbarControls', 'sidebarToggle', 'moreToggle', 'principalBadge', 'watermarkBadge', 'alwaysOnSkillsBadge',
+    'main', 'topbar', 'topbarControls', 'sidebarToggle', 'moreToggle', 'sessionTitle', 'principalBadge', 'watermarkBadge', 'alwaysOnSkillsBadge',
     'modelSelect', 'incognitoToggle', 'themeToggle', 'authBanner', 'authBannerText', 'retryAuthBtn',
     'memoryToast', 'memoryToastContent', 'memoryToastSource', 'memoryToastNote', 'undoMemoryBtn', 'dismissMemoryToastBtn',
-    'workspace', 'sidebar', 'closeSidebarBtn', 'newSessionBtn', 'sessionSearchInput', 'sessionNote', 'sessionEmpty', 'sessionList',
-    'chatPane', 'crossClientBanner', 'crossClientBannerText', 'skippedMemoryBanner',
+    'sidebar', 'closeSidebarBtn', 'newSessionBtn', 'sessionSearchInput', 'sessionNote', 'sessionEmpty', 'sessionList',
+    'chatPane', 'scenery', 'crossClientBanner', 'crossClientBannerText', 'skippedMemoryBanner',
     'directAuthPanel', 'directTicketInput', 'directTicketSubmit', 'timeline',
     'composerForm', 'composerNote', 'slashSkillsBar', 'composerInput', 'streamStatus', 'selectedSkillBadge',
-    'forkBtn', 'coldReviewBtn', 'stopBtn', 'sendBtn', 'inspectorDrawer', 'inspectorTitle', 'closeInspectorBtn',
+    'forkBtn', 'stopBtn', 'sendBtn', 'inspectorDrawer', 'inspectorTitle', 'closeInspectorBtn',
     'autoSaveMemoryToggle', 'autoSaveNote', 'manualMemoryForm', 'manualMemoryInput', 'exportMemoryBtn', 'memoryNote', 'memoryEmpty', 'memoryList',
-    'routineDraftForm', 'routineZoneHint', 'routineNameInput', 'routineScheduleInput', 'routinePromptInput', 'routineNote', 'routineDraftCard', 'routineEmpty', 'routineList',
-    'personalMcpForm', 'pmcpNameInput', 'pmcpTransportSelect', 'pmcpUrlInput', 'pmcpCredentialInput', 'personalMcpNote', 'personalMcpList',
+    'routineAdder', 'routineDraftForm', 'routineZoneHint', 'routineNameInput', 'routineScheduleInput', 'routinePromptInput', 'routineNote', 'routineDraftCard', 'routineEmpty', 'routineList',
+    'personalMcpForm', 'pmcpNameInput', 'pmcpUrlInput', 'pmcpCredentialInput', 'personalMcpNote', 'personalMcpList',
     'byokForm', 'byokTemplateInput', 'byokModelInput', 'byokKeyInput', 'byokNote', 'byokList',
     'coldReviewModelSelect', 'runColdReviewBtn', 'coldReviewNote', 'coldReviewResult', 'scrim'
   ].map(id => [id, document.getElementById(id)]));
@@ -135,6 +136,108 @@
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text;
     return node;
+  }
+
+  function makeIcon(name, className = 'icon') {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', className);
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', `#i-${name}`);
+    svg.appendChild(use);
+    return svg;
+  }
+
+  // --- Answers: a small Markdown subset built from DOM nodes, never from markup ---
+  // Links and images stay as typed: an answer may quote untrusted tool output, so nothing in it can be clicked or loaded.
+
+  function inlineNodes(text) {
+    const nodes = [];
+    let rest = 0;
+    for (const m of text.matchAll(/`([^`\n]+)`|\*\*(?=\S)([^\n]*?\S)\*\*/g)) {
+      if (m.index > rest) nodes.push(text.slice(rest, m.index));
+      const node = make(m[1] === undefined ? 'strong' : 'code', '');
+      if (m[1] === undefined) node.append(...inlineNodes(m[2]));
+      else node.textContent = m[1];
+      nodes.push(node);
+      rest = m.index + m[0].length;
+    }
+    if (rest < text.length) nodes.push(text.slice(rest));
+    return nodes;
+  }
+
+  function block(tag, text) {
+    const node = make(tag, '');
+    node.append(...inlineNodes(text));
+    return node;
+  }
+
+  const LIST_ITEM = /^\s{0,3}(?:([-*+])|(\d{1,9})[.)])\s+(.*)$/;
+  const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
+  const BLOCK_START = /^\s{0,3}(#{1,6}\s|```|>|(?:[-*+]|\d{1,9}[.)])\s|(?:-{3,}|\*{3,})\s*$)/;
+
+  function tableCells(line) {
+    return line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
+  }
+
+  function renderProse(target, source) {
+    const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      let m;
+      if (!line.trim()) {
+        i++;
+      } else if (/^\s{0,3}```/.test(line)) {
+        const code = [];
+        for (i++; i < lines.length && !/^\s{0,3}```\s*$/.test(lines[i]); i++) code.push(lines[i]);
+        i++;
+        out.push(make('pre', 'code-block', code.join('\n')));
+      } else if ((m = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*$/.exec(line))) {
+        out.push(block(['h2', 'h3', 'h4'][Math.min(m[1].length, 3) - 1], m[2]));
+        i++;
+      } else if (/^\s{0,3}(-{3,}|\*{3,})\s*$/.test(line)) {
+        out.push(make('hr'));
+        i++;
+      } else if (/^\s{0,3}>/.test(line)) {
+        const quote = [];
+        for (; i < lines.length && /^\s{0,3}>/.test(lines[i]); i++) quote.push(lines[i].replace(/^\s{0,3}>\s?/, ''));
+        const node = make('blockquote', 'prose');
+        node.appendChild(block('p', quote.join('\n')));
+        out.push(node);
+      } else if ((m = LIST_ITEM.exec(line))) {
+        const ordered = m[1] === undefined;
+        const list = make(ordered ? 'ol' : 'ul');
+        if (ordered) list.start = Number(m[2]);
+        while (i < lines.length) {
+          m = LIST_ITEM.exec(lines[i]);
+          if (!m || (m[1] === undefined) !== ordered) break;
+          const item = [m[3]];
+          for (i++; i < lines.length && /^\s+\S/.test(lines[i]) && !LIST_ITEM.test(lines[i]); i++) item.push(lines[i].trim());
+          list.appendChild(block('li', item.join('\n')));
+          if (!lines[i]?.trim() && LIST_ITEM.test(lines[i + 1] || '')) i++;
+        }
+        out.push(list);
+      } else if (line.includes('|') && TABLE_RULE.test(lines[i + 1] || '')) {
+        const frame = make('div', 'table');
+        const table = make('table');
+        const row = (cells, tag) => {
+          const tr = make('tr');
+          tr.append(...cells.map(cell => block(tag, cell)));
+          table.appendChild(tr);
+        };
+        row(tableCells(line), 'th');
+        for (i += 2; i < lines.length && lines[i].includes('|'); i++) row(tableCells(lines[i]), 'td');
+        frame.appendChild(table);
+        out.push(frame);
+      } else {
+        const text = [line];
+        for (i++; i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i]); i++) text.push(lines[i]);
+        out.push(block('p', text.join('\n')));
+      }
+    }
+    target.replaceChildren(...out);
   }
 
   function makeButton(className, text, onClick) {
@@ -186,6 +289,18 @@
     } catch {
       return new Intl.DateTimeFormat('zh-CN', options).format(date);
     }
+  }
+
+  function listTime(value) {
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.getTime())) return '';
+    const today = new Date();
+    const options = date.toDateString() === today.toDateString()
+      ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+      : date.getFullYear() === today.getFullYear()
+        ? { month: 'numeric', day: 'numeric' }
+        : { year: 'numeric', month: 'numeric', day: 'numeric' };
+    return new Intl.DateTimeFormat('zh-CN', options).format(date);
   }
 
   function sleep(ms, signal) {
@@ -273,6 +388,7 @@
     el.sessionSearchInput.value = '';
     el.incognitoToggle.checked = false;
     selectSkill(null);
+    for (const adder of document.querySelectorAll('.adder')) adder.open = false;
     for (const node of [
       el.modelSelect, el.coldReviewModelSelect, el.sessionList, el.memoryList, el.routineList, el.routineDraftCard,
       el.personalMcpList, el.byokList, el.slashSkillsBar
@@ -529,8 +645,16 @@
       return;
     }
     for (const select of [el.modelSelect, el.coldReviewModelSelect]) {
-      select.replaceChildren(...models.map(m => {
-        const option = make('option', '', `${m.displayName || m.aliasId} · 最高${sensitivityLabel(m.effectiveMaxSensitivity)}`);
+      // `selectedcontent` mirrors the choice in browsers that draw the list in the page's own look.
+      const face = make('button');
+      face.type = 'button';
+      face.appendChild(make('selectedcontent'));
+      select.replaceChildren(face, ...models.map(m => {
+        // The level is shown once, on the right of the row, not again inside the name.
+        const option = make('option');
+        option.append(
+          make('span', '', (m.displayName || m.aliasId).replace(/（(?:仅)?(?:公开|内部|机密|绝密)(?:及以下)?）$/, '')),
+          make('small', '', ` 最高${sensitivityLabel(m.effectiveMaxSensitivity)}`));
         option.value = m.aliasId;
         return option;
       }));
@@ -574,11 +698,17 @@
     el.composerInput.disabled = !currentPrincipal || readOnly;
     el.sendBtn.disabled = !writable || sending;
     el.forkBtn.disabled = !writable || !activeSessionId;
-    el.coldReviewBtn.disabled = !writable || !activeSessionId;
     el.runColdReviewBtn.disabled = !writable || !activeSessionId;
     el.stopBtn.hidden = !turnRunning || readOnly;
     el.stopBtn.disabled = !signedIn;
     renderStatus();
+    renderTitle();
+  }
+
+  function renderTitle() {
+    const summary = activeSessionDetail?.session || sessions.find(s => s.sessionId === activeSessionId);
+    el.sessionTitle.textContent = summary?.title || '';
+    el.sessionTitle.title = summary?.title || '';
   }
 
   function renderStatus() {
@@ -588,6 +718,8 @@
     else if (streamConnection === 'lost') text = '连接中断，正在重连…';
     // role=status announces on change only; writing the same text again would repeat it.
     if (el.streamStatus.textContent !== text) el.streamStatus.textContent = text;
+    // Nothing going on is not worth a line on screen; it is still there for screen readers.
+    el.streamStatus.toggleAttribute('data-idle', text === '就绪');
   }
 
   function setTurn(running, status) {
@@ -598,6 +730,7 @@
 
   function setWatermark(level) {
     el.watermarkBadge.hidden = !level;
+    el.watermarkBadge.dataset.level = String(level || '').toLowerCase();
     el.watermarkBadge.textContent = level ? `敏感水位：${sensitivityLabel(level)}` : '';
   }
 
@@ -628,7 +761,7 @@
   function openOverlay(kind, trigger) {
     overlay = { kind, trigger };
     syncOverlay();
-    const target = { sidebar: el.closeSidebarBtn, inspector: el.closeInspectorBtn, more: el.topbarControls.querySelector('select, input, button') }[kind];
+    const target = { sidebar: el.closeSidebarBtn, inspector: el.closeInspectorBtn, more: el.topbarControls.querySelector('button:not(:disabled)') }[kind];
     target?.focus();
   }
 
@@ -647,7 +780,7 @@
     else delete document.body.dataset.overlay;
     el.scrim.hidden = !kind;
     const box = overlayBox();
-    for (const region of [el.sidebar, el.chatPane, el.inspectorDrawer, el.memoryToast]) {
+    for (const region of [el.sidebar, el.chatPane, el.inspectorDrawer]) {
       region.inert = !!kind && region !== box;
     }
     for (const region of [el.sidebar, el.inspectorDrawer]) {
@@ -704,15 +837,19 @@
       if (active) btn.setAttribute('aria-current', 'true');
       btn.appendChild(make('div', 'session-item-title', s.title || s.sessionId));
 
+      const time = make('time', '', listTime(s.updatedAtUtc));
+      time.dateTime = s.updatedAtUtc || '';
+      btn.appendChild(time);
+
+      // The client is only worth a line when the session came from somewhere else.
       const meta = make('div', 'session-item-meta');
-      meta.appendChild(make('span', 'badge subtle', s.originClientAppId));
       if (s.readOnlyCrossClient) {
-        const badge = make('span', 'badge warning', '他端只读');
+        const badge = make('span', '', '他端只读');
         badge.dataset.testid = 'cross-client-readonly-badge';
-        meta.appendChild(badge);
+        meta.append(make('span', '', s.originClientAppId), badge);
       }
-      if (s.incognito) meta.appendChild(make('span', 'badge neutral', '无痕'));
-      btn.appendChild(meta);
+      if (s.incognito) meta.appendChild(make('span', '', '无痕'));
+      if (meta.childElementCount) btn.appendChild(meta);
       btn.addEventListener('click', () => {
         if (overlay) closeOverlay({ restoreFocus: true });
         if (s.sessionId !== activeSessionId || !activeSessionDetail) selectSession(s.sessionId);
@@ -746,12 +883,29 @@
 
   function renderPlaceholder(text, retry) {
     const box = make('div', 'timeline-empty');
+    // Nothing to load and nothing to report: the composer moves to the middle of the page (DESIGN.md).
+    const blank = !text && !!currentPrincipal;
+    el.chatPane.toggleAttribute('data-empty', blank);
+    if (blank) box.append(makeIcon('seal', 'seal'), make('h3', '', 'Longe Worker'));
     box.appendChild(make('p', '', text || (
       !currentPrincipal
         ? (isEmbedded ? '正在等待企业系统登录…' : '登录后可以查看和继续会话')
         : (activeSessionId ? '还没有消息，在下方输入第一条' : '在下方输入消息，会自动新建会话'))));
     if (retry) box.appendChild(makeButton('outline', '重试', retry));
     el.timeline.replaceChildren(box);
+  }
+
+  // DESIGN.md: the same solar-term landscape as the desktop. Decoration only, so any failure just leaves the paper blank.
+  let season = null;
+  async function paintScenery() {
+    try {
+      season ??= Promise.all([import('./season.js'), import('./landscape.js')]);
+      const [{ solarTerm }, { paintLandscape }] = await season;
+      paintLandscape(el.scenery, solarTerm(new Date()).index, document.documentElement.dataset.theme === 'dark', 'main');
+      el.scenery.hidden = false;
+    } catch {
+      el.scenery.hidden = true;
+    }
   }
 
   async function selectSession(sessionId) {
@@ -809,6 +963,7 @@
 
   function appendNode(node) {
     el.timeline.querySelector('.timeline-empty')?.remove();
+    el.chatPane.removeAttribute('data-empty');
     // Notes and cards that arrive before the first word of a reply go above the still empty bubble.
     if (streamingBubble && !streamingBuffer && streamingBubble.box.isConnected) {
       el.timeline.insertBefore(node, streamingBubble.box);
@@ -819,18 +974,33 @@
     return node;
   }
 
+  function setMessageText(body, role, text) {
+    if (role === 'assistant') renderProse(body, text);
+    else body.textContent = text;
+  }
+
+  // Who is speaking shows from the layout; the name is spelled out for screen readers, and for routine results.
+  function setMessageMeta(box, name, seq, named) {
+    box.toggleAttribute('data-named', !!named);
+    const parts = [make('span', 'msg-name', name)];
+    if (seq) parts.push(make('span', 'msg-seq', `#${seq}`));
+    box.querySelector('.msg-meta').replaceChildren(...parts);
+  }
+
   function appendMessageBubble(role, text, seq, label) {
-    const name = label || (role === 'user' ? '我' : 'Agent');
     const existing = seq && el.timeline.querySelector(`.msg[data-seq="${Number(seq)}"]`);
     if (existing) {
-      existing.querySelector('.msg-text').textContent = text;
-      return { box: existing, body: existing.querySelector('.msg-text'), name };
+      const body = existing.querySelector('.msg-text');
+      setMessageText(body, role, text);
+      return { box: existing, body };
     }
     const box = make('article', `msg ${role}`);
     box.dataset.role = role;
     if (seq) box.dataset.seq = String(Number(seq));
-    box.appendChild(make('div', 'msg-meta', seq ? `${name} · #${seq}` : name));
-    const body = make('div', 'msg-text', text);
+    box.appendChild(make('div', 'msg-meta'));
+    setMessageMeta(box, label || (role === 'user' ? '我' : 'Agent'), seq, label);
+    const body = make('div', `msg-text${role === 'assistant' ? ' prose' : ''}`);
+    setMessageText(body, role, text);
     box.appendChild(body);
     const later = seq && [...el.timeline.querySelectorAll('[data-seq], [data-after-seq]')]
       .find(n => Number(n.dataset.seq || n.dataset.afterSeq) >= Number(seq));
@@ -840,11 +1010,11 @@
     } else {
       appendNode(box);
     }
-    return { box, body, name };
+    return { box, body };
   }
 
   function appendSystemNote(text) {
-    return appendNode(make('div', 'msg system-note', text));
+    return appendNode(make('div', 'system-note', text));
   }
 
   function stopReasonText(reason) {
@@ -857,6 +1027,7 @@
 
   function renderTimeline(detail) {
     el.timeline.replaceChildren();
+    el.chatPane.removeAttribute('data-empty');
     streamingBubble = null;
     streamingBuffer = '';
 
@@ -915,7 +1086,11 @@
     const details = make('details', 'tool-details');
     const outcome = meta.succeeded === false ? '失败' : '成功';
     const level = meta.sensitivity ? ` · ${sensitivityLabel(meta.sensitivity)}` : '';
-    details.appendChild(make('summary', '', `工具调用：${meta.toolName || '未命名工具'} · ${outcome}${level}`));
+    details.toggleAttribute('data-failed', meta.succeeded === false);
+    const summary = make('summary');
+    summary.append(
+      makeIcon('tool'), make('span', '', `工具调用：${meta.toolName || '未命名工具'} · ${outcome}${level}`), makeIcon('chevron-right', 'icon chevron'));
+    details.appendChild(summary);
     details.appendChild(make('pre', 'code-block', entry.content || meta.output || '（没有返回内容）'));
     appendNode(details);
   }
@@ -958,7 +1133,7 @@
     };
 
     for (const text of data.options || []) {
-      const btn = makeButton('outline', text, () => {
+      const btn = makeButton('option', text, () => {
         if (!data.multiSelect) {
           submit([text], btn);
           return;
@@ -1033,7 +1208,9 @@
   function makeKeyValues(rows) {
     const list = make('dl', 'kv');
     for (const [key, value] of rows) {
-      list.append(make('dt', '', visibleText(key || '载荷')), make('dd', '', value));
+      const row = make('div');
+      row.append(make('dt', '', visibleText(key || '载荷')), make('dd', '', value));
+      list.appendChild(row);
     }
     return list;
   }
@@ -1067,10 +1244,11 @@
     card.setAttribute('aria-label', `确认卡：${record.toolName}`);
 
     card.appendChild(make('div', 'card-title', `${pending ? '确认执行写操作' : '写操作'}：${record.toolName}`));
-    card.appendChild(makeKeyValues([
-      ['目标', visibleText(record.targetRef || '未指明')],
-      ['期望版本', visibleText(record.expectedVersion || '无')]
-    ]));
+    const target = make('div', 'card-target');
+    target.append(
+      make('span', '', `目标：${visibleText(record.targetRef || '未指明')}`),
+      make('span', '', `期望版本：${visibleText(record.expectedVersion || '无')}`));
+    card.appendChild(target);
 
     const status = make('span', 'decision-status');
     status.dataset.testid = 'confirm-card-status';
@@ -1102,9 +1280,9 @@
       card.append(make('p', 'note', record.loading ? '正在读取要写入的内容…' : '没有读到要写入的内容，暂时不能批准'), actions, status);
     } else {
       const actions = makeActions();
-      const approve = makeButton('primary', '批准执行', () => submitDecision(record, true, actions, status));
+      const approve = makeButton('accent', '批准执行', () => submitDecision(record, true, actions, status));
       approve.dataset.testid = 'confirm-approve-btn';
-      const reject = makeButton('danger', '拒绝', () => submitDecision(record, false, actions, status));
+      const reject = makeButton('outline', '拒绝', () => submitDecision(record, false, actions, status));
       reject.dataset.testid = 'confirm-reject-btn';
       actions.append(approve, reject);
       card.append(actions, status);
@@ -1312,18 +1490,31 @@
       bubble.box.remove();
       return;
     }
-    if (text) bubble.body.textContent = text;
+    bubble.box.classList.remove('streaming');
+    setMessageText(bubble.body, 'assistant', text || buffered);
     delete bubble.box.dataset.afterSeq;
     if (seq) bubble.box.dataset.seq = String(Number(seq));
-    bubble.box.querySelector('.msg-meta').textContent = seq ? `Agent · #${seq}` : 'Agent';
+    setMessageMeta(bubble.box, 'Agent', seq);
     scrollToEnd();
   }
 
   function startStreaming(afterSeq) {
     streamingBuffer = '';
     streamingBubble = null;
-    streamingBubble = appendMessageBubble('assistant', '', null, 'Agent · 生成中…');
+    streamingBubble = appendMessageBubble('assistant', '');
+    streamingBubble.box.classList.add('streaming');
     if (afterSeq) streamingBubble.box.dataset.afterSeq = String(Number(afterSeq) + 1);
+  }
+
+  // At most once a frame, however fast the words arrive.
+  let streamingFrame = 0;
+  function drawStreaming() {
+    streamingFrame ||= requestAnimationFrame(() => {
+      streamingFrame = 0;
+      if (!streamingBubble) return;
+      setMessageText(streamingBubble.body, 'assistant', streamingBuffer);
+      scrollToEnd();
+    });
   }
 
   function handleSessionEvent(event, data) {
@@ -1337,8 +1528,7 @@
       case 'turn.delta':
         if (!streamingBubble) startStreaming();
         streamingBuffer += data.delta || '';
-        streamingBubble.body.textContent = streamingBuffer;
-        scrollToEnd();
+        drawStreaming();
         break;
       case 'turn.tool':
         appendSystemNote(`工具调用：${data.toolName} · ${data.succeeded ? '成功' : '失败'}${data.sensitivity ? ` · ${sensitivityLabel(data.sensitivity)}` : ''}`);
@@ -1478,7 +1668,7 @@
   function selectSkill(skill) {
     selectedManualSkillId = skill?.skillId || null;
     el.selectedSkillBadge.hidden = !skill;
-    el.selectedSkillBadge.textContent = skill ? `已选技能：${skill.name} ×` : '';
+    el.selectedSkillBadge.replaceChildren(...(skill ? [make('span', '', `已选技能：${skill.name}`), makeIcon('close')] : []));
     if (skill) el.selectedSkillBadge.setAttribute('aria-label', `取消已选技能 ${skill.name}`);
   }
 
@@ -1486,13 +1676,17 @@
     const show = el.composerInput.value.startsWith('/') && skillCatalog.manualSkills.length > 0;
     el.slashSkillsBar.hidden = !show;
     if (!show) return;
-    el.slashSkillsBar.replaceChildren(...skillCatalog.manualSkills.map(skill => makeButton('outline', `/${skill.name}`, () => {
-      selectSkill(skill);
-      // The slash only opened this list; it is not part of the message.
-      el.composerInput.value = el.composerInput.value.replace(/^\/\S*\s*/, '');
-      el.slashSkillsBar.hidden = true;
-      el.composerInput.focus();
-    })));
+    el.slashSkillsBar.replaceChildren(...skillCatalog.manualSkills.map(skill => {
+      const btn = makeButton('', `/${skill.name}`, () => {
+        selectSkill(skill);
+        // The slash only opened this list; it is not part of the message.
+        el.composerInput.value = el.composerInput.value.replace(/^\/\S*\s*/, '');
+        el.slashSkillsBar.hidden = true;
+        el.composerInput.focus();
+      });
+      if (skill.description) btn.appendChild(make('small', '', skill.description));
+      return btn;
+    }));
   }
 
   // --- Inspector: personal memory ---
@@ -1533,7 +1727,7 @@
         await apiJson(`/v1/memories/${encodeURIComponent(m.memoryId)}`, { method: 'DELETE' });
         await loadMemories();
       }));
-      const edit = makeButton('', '编辑', () => editMemory(m, text, actions, note, edit));
+      const edit = makeButton('ghost', '编辑', () => editMemory(m, text, actions, note, edit));
       actions.append(edit, del);
       card.append(actions, note);
       return card;
@@ -1559,7 +1753,7 @@
       await apiJson(`/v1/memories/${encodeURIComponent(memory.memoryId)}`, { method: 'PATCH', json: { content } });
       await loadMemories();
     }));
-    editing.append(save, makeButton('', '取消', finish));
+    editing.append(save, makeButton('ghost', '取消', finish));
     text.replaceWith(input);
     actions.replaceWith(editing);
     input.focus();
@@ -1621,7 +1815,7 @@
     node.dataset.testid = 'routine-outcome';
   }
 
-  async function loadRoutines() {
+  async function loadRoutines({ opening = false } = {}) {
     let items;
     try {
       items = await apiJson('/v1/routines');
@@ -1631,6 +1825,8 @@
     }
     el.routineEmpty.textContent = '还没有定时例行';
     el.routineEmpty.hidden = items.length > 0;
+    // With nothing to look at yet, the form is what the panel is for.
+    if (opening && items.length === 0) el.routineAdder.open = true;
     el.routineList.replaceChildren(...items.map(buildRoutineCard));
   }
 
@@ -1672,7 +1868,7 @@
       open.dataset.testid = 'open-routine-draft-btn';
       actions.appendChild(open);
     }
-    if (r.status === 'active') act('outline', '暂停', 'POST', '/pause');
+    if (r.status === 'active') act('ghost', '暂停', 'POST', '/pause');
     if (r.status === 'paused' || r.status === 'auto_paused') act('outline', '恢复', 'POST', '/resume');
     act('danger', '删除', 'DELETE', '');
     card.append(actions, note);
@@ -1784,6 +1980,7 @@
     el.routineDraftCard.replaceChildren(
       make('div', 'card-title', `确认启用定时例行：${draft.name}`), makeKeyValues(rows), actions, note);
     el.routineDraftCard.hidden = false;
+    el.routineAdder.open = false;
     confirm.focus();
   }
 
@@ -1799,7 +1996,8 @@
     }
     list.replaceChildren(...items.map(item => {
       const card = make('div', 'item-card');
-      card.appendChild(make('div', 'item-card-content', describe(item)));
+      const [title, detail] = describe(item);
+      card.append(make('div', 'item-card-title', title), make('div', 'meta-text', detail));
       const itemNote = make('p', 'note');
       const actions = makeActions();
       const del = makeButton('danger', '删除', () => runAction(itemNote, del, async () => {
@@ -1817,7 +2015,7 @@
     list: el.personalMcpList,
     note: el.personalMcpNote,
     label: '远程 MCP ',
-    describe: s => `${s.name} · ${s.transport === 'sse' ? 'SSE' : 'Streamable HTTP'} · ${s.endpointUrl}`,
+    describe: s => [s.name, `${s.transport === 'sse' ? 'SSE' : 'Streamable HTTP'} · ${s.endpointUrl}`],
     deletePath: s => `/v1/personal-mcp/servers/${encodeURIComponent(s.serverId)}`
   });
 
@@ -1826,7 +2024,7 @@
     list: el.byokList,
     note: el.byokNote,
     label: 'BYOK ',
-    describe: k => `${k.providerTemplate} / ${k.modelName} · 最高${sensitivityLabel(k.maxSensitivity || 'public')}`,
+    describe: k => [k.modelName, `${k.providerTemplate} · 最高${sensitivityLabel(k.maxSensitivity || 'public')}`],
     deletePath: k => `/v1/byok/${encodeURIComponent(k.keyId)}`
   });
 
@@ -1845,7 +2043,7 @@
     if (serial !== viewSerial) return;
     const model = models.find(m => m.aliasId === res.reviewerModelAlias)?.displayName || res.reviewerModelAlias;
     setNote(el.coldReviewNote, `复核模型：${model} · 敏感水位：${sensitivityLabel(res.effectiveWatermark)}`, 'ok');
-    el.coldReviewResult.textContent = res.reviewText;
+    renderProse(el.coldReviewResult, res.reviewText);
   }
 
   // --- Inspector drawer ---
@@ -1855,14 +2053,14 @@
       closeInspector();
       return;
     }
-    const titles = { memory: '个人记忆', routines: '定时例行', mcp: '员工自配 MCP / BYOK', coldreview: '服务端独立冷复核' };
+    const titles = { memory: '个人记忆', routines: '定时例行', mcp: 'MCP / BYOK', coldreview: '服务端独立冷复核' };
     openTab = tab;
     el.inspectorTitle.textContent = titles[tab];
     el.inspectorDrawer.hidden = false;
     for (const panel of document.querySelectorAll('.inspector-panel')) panel.hidden = panel.dataset.panel !== tab;
     syncTabs();
     if (tab === 'memory') loadMemories();
-    if (tab === 'routines') loadRoutines();
+    if (tab === 'routines') loadRoutines({ opening: true });
     if (tab === 'mcp') {
       loadPersonalMcp();
       loadByok();
@@ -1901,7 +2099,10 @@
     let manualTheme = null;
     const applyTheme = theme => {
       document.documentElement.dataset.theme = theme;
-      el.themeToggle.textContent = theme === 'dark' ? '浅色' : '深色';
+      const label = theme === 'dark' ? '换成浅色' : '换成深色';
+      el.themeToggle.setAttribute('aria-label', label);
+      el.themeToggle.title = label;
+      paintScenery();
     };
     applyTheme(darkQuery.matches ? 'dark' : 'light');
     darkQuery.addEventListener('change', e => {
@@ -1915,9 +2116,6 @@
     for (const btn of document.querySelectorAll('[data-drawer-tab]')) {
       btn.addEventListener('click', () => openInspectorTab(btn.dataset.drawerTab, btn));
     }
-    el.coldReviewBtn.addEventListener('click', () => {
-      if (openTab !== 'coldreview') openInspectorTab('coldreview', el.coldReviewBtn);
-    });
     el.closeInspectorBtn.addEventListener('click', closeInspector);
     el.sidebarToggle.addEventListener('click', () => openOverlay('sidebar', el.sidebarToggle));
     el.closeSidebarBtn.addEventListener('click', () => closeOverlay({ restoreFocus: true }));
@@ -1957,6 +2155,11 @@
     });
 
     el.composerInput.addEventListener('input', updateSlashSkills);
+    el.composerInput.addEventListener('keydown', evt => {
+      if (evt.key !== 'Enter' || evt.shiftKey || evt.isComposing || evt.keyCode === 229 || coarseQuery.matches) return;
+      evt.preventDefault();
+      el.composerForm.requestSubmit();
+    });
     el.composerForm.addEventListener('submit', submitMessage);
     el.selectedSkillBadge.addEventListener('click', () => {
       selectSkill(null);
@@ -2030,12 +2233,13 @@
       await apiJson('/v1/personal-mcp/servers', {
         json: {
           name: el.pmcpNameInput.value.trim(),
-          transport: el.pmcpTransportSelect.value,
+          transport: 'streamable_http',
           endpointUrl: el.pmcpUrlInput.value.trim(),
           credential: el.pmcpCredentialInput.value || null
         }
       });
       el.personalMcpForm.reset();
+      el.personalMcpForm.closest('details').open = false;
       await loadPersonalMcp();
     });
 
@@ -2048,6 +2252,7 @@
         }
       });
       el.byokForm.reset();
+      el.byokForm.closest('details').open = false;
       await loadByok();
     });
   }

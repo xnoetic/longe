@@ -570,6 +570,8 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     await select(ui, secondSession.sessionId)
     await ui.getByTestId('timeline').filter({ hasText: '收到：甲的报销明细' }).waitFor()
     await ui.getByTestId('tab-mcp').click()
+    await ui.getByTestId('byok-adder').locator('summary').click()
+    await ui.getByTestId('pmcp-adder').locator('summary').click()
     await ui.getByTestId('byok-key-input').fill('sk-of-a')
     await ui.getByTestId('pmcp-credential-input').fill('token-of-a')
     await ui.getByTestId('tab-routines').click()
@@ -818,6 +820,31 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     assert.deepEqual([...errors, ...again.errors], [])
   })
 
+  await t.test('answers are laid out from text only, and Enter sends while Shift+Enter breaks the line', async t => {
+    const session = await createSession('排版会话')
+    const { page, ui, frame, errors } = await open(t)
+    await select(ui, session.sessionId)
+    await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
+    const input = ui.getByTestId('composer-input')
+    await input.fill('排版\n\n## 结论')
+    await input.press('Shift+Enter')
+    await page.keyboard.insertText('- **先办** `a_b`\n- [点我](https://evil.example/) ![图](https://evil.example/x.png)\n\n| 项 | 数 |\n| --- | --- |\n| <b>甲</b> | 2 |\n\n```\n<script>window.__x = 1</script>\n```')
+    await input.press('Enter')
+    const answer = ui.locator('.msg.assistant .msg-text').last()
+    await answer.locator('table').waitFor()
+    assert.equal(await input.inputValue(), '')
+    assert.equal(await answer.locator('h3').innerText(), '结论')
+    assert.equal(await answer.locator('li strong').innerText(), '先办')
+    assert.equal(await answer.locator('li code').innerText(), 'a_b')
+    assert.equal(await answer.locator('td').first().innerText(), '<b>甲</b>')
+    assert.match(await answer.locator('pre').innerText(), /<script>window/)
+    // Links and pictures in an answer may come from untrusted tool output: they stay as typed.
+    assert.match(await answer.innerText(), /\[点我\]\(https:\/\/evil\.example\/\)/)
+    assert.equal(await answer.locator('a, img, script').count(), 0)
+    assert.equal(await frame.evaluate(() => window.__x), undefined)
+    assert.deepEqual(errors, [])
+  })
+
   await t.test('single column at 320, 390 and 768 with reachable, dismissible overlays', async t => {
     for (const width of [320, 390, 768]) {
       const { page, ui, frame, errors } = await open(t, { width, height: 780 })
@@ -901,6 +928,7 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     assert.ok((await api('GET', '/v1/memories/export', tokenA)).items.some(m => m.memoryId === memoryId && m.content === '甲手动改过的偏好'))
 
     await ui.getByTestId('tab-mcp').click()
+    await ui.getByTestId('pmcp-adder').locator('summary').click()
     await ui.getByTestId('pmcp-name-input').fill('翻译')
     await ui.getByTestId('pmcp-url-input').fill('https://tool.example.com/mcp')
     await ui.getByTestId('add-pmcp-btn').click()
@@ -1050,6 +1078,7 @@ test('A-18 / Embedded workbench page behaviour', async t => {
   await t.test('a routine draft can still be confirmed after a page refresh', async t => {
     const first = await open(t)
     await first.ui.getByTestId('tab-routines').click()
+    await first.ui.getByTestId('routine-adder').locator('summary').click()
     await first.ui.getByTestId('routine-name-input').fill('刷新后确认')
     await first.ui.getByTestId('routine-schedule-input').fill('每 2 小时')
     await first.ui.getByTestId('routine-prompt-input').fill('汇总未读')

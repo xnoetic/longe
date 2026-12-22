@@ -366,7 +366,7 @@ export async function startWorkbench(t) {
     await before?.(page)
     await page.goto(hostOrigin)
     const ui = page.frameLocator('#workerFrame')
-    await ui.getByTestId('principal-badge').filter({ hasText: '@ client-web' }).waitFor()
+    await ui.getByTestId('principal-badge').filter({ hasText: '@ client-web' }).waitFor({ state: 'attached' })
     const frame = page.frames().find(f => f.url().startsWith(workerOrigin))
     return { page, ui, frame, errors, switchHost: () => page.evaluate(() => window.sendTicket()) }
   }

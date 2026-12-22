@@ -1682,6 +1682,13 @@ public static class WorkerApplication
         app.MapGet("/workbench/workbench.js", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
             await ServeWorkbenchAssetAsync(ctx, "workbench.js", "application/javascript; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
 
+        // DESIGN.md: decoration only; the page works without these two.
+        foreach (var script in new[] { "season.js", "landscape.js" })
+        {
+            app.MapGet($"/workbench/{script}", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
+                await ServeWorkbenchAssetAsync(ctx, script, "application/javascript; charset=utf-8", tenantId, embedAuth, ct).ConfigureAwait(false));
+        }
+
         app.MapGet("/workbench/embed-config", async (HttpContext ctx, string? tenantId, WorkerEmbedAuthService embedAuth, CancellationToken ct) =>
         {
             if (WorkerEmbedAuthService.HasForbiddenTicketInQuery(ctx.Request.Query))
