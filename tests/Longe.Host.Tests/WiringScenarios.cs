@@ -741,7 +741,7 @@ public sealed partial class CenterScenarios
 
     // T-43, T-45. An application's own interface needs no wiring; one that takes several says which.
     [Fact]
-    public async Task T45_OwnInterfacesAndSeveralProviders()
+    public async Task R31_R36_OwnInterfacesAndSeveralProviders()
     {
         var host = await Open();
         var center = host.Center;
