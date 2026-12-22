@@ -864,6 +864,8 @@
       const data = safeJsonParse(entry.payloadJson) || {};
       switch (entry.kind) {
         case 'turn_accepted':
+        case 'interview_answer':
+        case 'interview_free_text':
           appendMessageBubble('user', displayUserText(entry.content), entry.seq);
           break;
         case 'assistant_message':
@@ -1135,7 +1137,7 @@
     appendNode(buildDecisionCard(record));
   }
 
-  // The stream event carries only the hash; the content comes from the session's decision list.
+  // Reads the current state of a card, and its content when an older entry did not carry it.
   async function refreshDecision(decisionId, error) {
     const sessionId = activeSessionId;
     const serial = viewSerial;
@@ -1183,6 +1185,8 @@
     }
     await refreshDecision(record.decisionId, ok ? '' : describeError({ message: body.message || body.errorCode || '提交失败' }));
   }
+
+  const STREAM_SILENCE_MS = 45000;
 
   // --- Fetch-based SSE with opaque cursor resume (Cookieless Bearer Auth, R-2, S-2) ---
 
@@ -1248,7 +1252,9 @@
     let buffer = '';
     let frame = { id: null, event: null, data: [] };
     for (;;) {
-      const { value, done } = await reader.read();
+      // The server sends a comment line every few seconds, so a long silence means the connection is dead.
+      const silence = setTimeout(() => reader.cancel().catch(() => {}), STREAM_SILENCE_MS);
+      const { value, done } = await reader.read().finally(() => clearTimeout(silence));
       if (signal.aborted || done) return;
       buffer += decoder.decode(value, { stream: true });
 
@@ -1343,7 +1349,7 @@
           const old = decisions.get(data.voidedDecisionId);
           if (old?.status === 'pending' || old?.status === 'executing') putDecision({ ...old, status: 'version_conflict' });
         }
-        appendDecisionCard({ ...data, loading: true });
+        appendDecisionCard({ ...data, loading: typeof data.payloadJson !== 'string' });
         if (typeof decisions.get(data.decisionId)?.payloadJson !== 'string') refreshDecision(data.decisionId);
         setTurn(false, '等待确认卡审批');
         break;
@@ -1395,7 +1401,7 @@
         if (record && record.status !== status) putDecision({ ...record, status });
         if (event === 'decision.completed') {
           appendSystemNote(`写操作已完成：${data.toolName}${data.output ? `，返回：${data.output}` : ''}`);
-          if (data.sensitivity) refreshWatermark();
+          if (data.watermark) setWatermark(data.watermark);
         } else if (event === 'decision.versionConflict') {
           appendSystemNote('版本冲突，旧确认卡已作废；企业系统没有给出最新版本，没有重新出卡');
         }
@@ -1412,17 +1418,6 @@
           if (openTab === 'routines') loadRoutines();
         }
         break;
-    }
-  }
-
-  // A completed write may have raised the session watermark; the event does not say to which level.
-  async function refreshWatermark() {
-    const serial = viewSerial;
-    try {
-      const detail = await apiJson(sessionPath(activeSessionId), { signal: viewAbort.signal });
-      if (serial === viewSerial) setWatermark(detail.session.watermarkLevel);
-    } catch {
-      // The badge keeps its last known level; the next turn event carries the current one.
     }
   }
 
@@ -1645,6 +1640,11 @@
       }));
       actions.appendChild(btn);
     };
+    if (r.status === 'draft' && r.confirmationCard) {
+      const open = makeButton('outline', '查看确认卡', () => showListedDraft(r));
+      open.dataset.testid = 'open-routine-draft-btn';
+      actions.appendChild(open);
+    }
     if (r.status === 'active') act('outline', '暂停', 'POST', '/pause');
     if (r.status === 'paused' || r.status === 'auto_paused') act('outline', '恢复', 'POST', '/resume');
     act('danger', '删除', 'DELETE', '');
@@ -1686,11 +1686,27 @@
   }
 
   async function requestRoutineDraft(request, targetTitle) {
-    showRoutineDraft(await apiJson('/v1/routines/draft', { json: request }), request, targetTitle);
+    const { routine, confirmationCard } = await apiJson('/v1/routines/draft', { json: request });
+    showRoutineDraft({ ...routine, confirmationCard }, request, targetTitle);
   }
 
-  function showRoutineDraft({ routine, confirmationCard: draft }, request, targetTitle) {
-    const path = `/v1/routines/${encodeURIComponent(routine.routineId)}`;
+  // The list carries the card of a draft, so it can still be confirmed after a refresh. A new draft repeats what it says.
+  function showListedDraft(routine) {
+    const card = routine.confirmationCard;
+    showRoutineDraft(routine, {
+      name: card.name,
+      promptText: card.promptText,
+      schedule: card.schedule,
+      timezone: card.timezone,
+      targetSessionId: card.targetSessionId,
+      precheckToolName: card.precheckToolName,
+      freshnessWindowSeconds: card.freshnessWindowSeconds,
+      jitterSeconds: card.jitterSeconds
+    }, sessions.find(s => s.sessionId === card.targetSessionId)?.title);
+  }
+
+  function showRoutineDraft({ routineId, confirmationCard: draft }, request, targetTitle) {
+    const path = `/v1/routines/${encodeURIComponent(routineId)}`;
     const note = make('p', 'note');
     note.setAttribute('role', 'status');
     const finish = async () => {

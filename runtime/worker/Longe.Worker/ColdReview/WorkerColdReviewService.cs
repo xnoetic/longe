@@ -96,7 +96,7 @@ public sealed class WorkerColdReviewService(
         // Load session entries and isolate strictly ONLY the target/latest turn (ZERO prior turns, ZERO personal memory).
         var entries = await store.GetEntriesAsync(sessionId, afterSeq: 0, ct).ConfigureAwait(false);
         var userEntries = entries
-            .Where(e => string.Equals(e.Role, "user", StringComparison.Ordinal) && string.Equals(e.Kind, "turn_accepted", StringComparison.Ordinal))
+            .Where(e => WorkerEntryKinds.OpensTurn(e.Kind))
             .ToArray();
 
         if (userEntries.Length == 0)
@@ -155,7 +155,7 @@ public sealed class WorkerColdReviewService(
         // Delegate clean package extraction to Longe.Agent.Core's ServerColdReviewPackageExtractor.
         // Strictly ZERO ExcludedChatHistory and ZERO ExcludedPersonalMemory are ever forwarded to the model.
         var extracted = coldReviewExtractor.Extract(new ColdReviewExtractionRequest(
-            TurnQuestion: targetUserEntry.Content,
+            TurnQuestion: string.Join('\n', turnEntries.Where(e => e == targetUserEntry || e.Kind == WorkerEntryKinds.InterviewFreeText).Select(e => e.Content)),
             ConclusionUnderReview: conclusion,
             CurrentTurnToolOutputs: toolEvidence,
             CurrentTurnObjectRefs: objectRefs,

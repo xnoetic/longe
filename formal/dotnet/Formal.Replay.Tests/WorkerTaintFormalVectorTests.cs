@@ -50,6 +50,14 @@ public sealed class WorkerTaintFormalVectorTests
                     ParseNullableLevel(v.GetNullableString("runtimeTag")),
                     v.GetBoolean("tagValid"));
                 Assert.Equal(v.GetString("expected"), FormatLevel(classified));
+
+                // Tools send a string: both callers of the shared parser must agree with the model on it.
+                var declared = ParseLevel(v.GetString("declaredDefault"));
+                var rawTag = !v.GetBoolean("tagValid")
+                    ? "not-a-level"
+                    : ParseNullableLevel(v.GetNullableString("runtimeTag"))?.ToString().ToLowerInvariant();
+                Assert.Equal(classified, WorkerTaintPolicy.ClassifyRawToolOutputTag(declared, rawTag));
+                Assert.Equal(classified, SensitivityPolicy.ParseFailClosed(rawTag, declared));
                 break;
 
             case "session_ingest":

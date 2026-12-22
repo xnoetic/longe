@@ -31,12 +31,11 @@ public interface IWorkerStore
         bool? autoSaveMemory = null,
         CancellationToken ct = default);
     Task<AccountRecord> SetAccountAutoSaveMemoryAsync(string tenantId, string accountId, bool autoSaveEnabled, CancellationToken ct = default);
-    Task<AccountRecord> UpdateAccountLifecycleAsync(
+    /// <summary>R-9 §2: Atomic lifecycle step from the state found in the same transaction; null for an unknown account.</summary>
+    Task<WorkerAccountTransition?> TransitionAccountAsync(
         string tenantId,
         string accountId,
-        WorkerAccountStatus status,
-        long authGeneration,
-        bool? dataRetained = null,
+        WorkerLifecycleAction action,
         CancellationToken ct = default);
     Task<AccountPurgeSummary> PurgeAccountDataAsync(
         string tenantId,
@@ -94,6 +93,18 @@ public interface IWorkerStore
         string? metadataJson = null,
         SensitivityLevel? raiseWatermark = null,
         CancellationToken ct = default);
+    /// <summary>
+    /// R-2 §1: Appends <paramref name="entries"/> and stores the turn's receipt, built from the committed entries, in one
+    /// transaction. With <paramref name="newReceipt"/> an existing receipt for the same request makes the whole commit fail.
+    /// </summary>
+    Task<WorkerTurnCommitResult> CommitTurnAsync(
+        string sessionId,
+        long? expectedRevision,
+        IReadOnlyList<WorkerEntryDraft> entries,
+        SensitivityLevel? raiseWatermark,
+        Func<IReadOnlyList<WorkerSessionEntryRecord>, WorkerRequestReceiptRecord> receipt,
+        bool newReceipt,
+        CancellationToken ct = default);
     Task VerifySessionHashChainAsync(string sessionId, CancellationToken ct = default);
 
     // Idempotent request receipts (R-2)
@@ -104,6 +115,8 @@ public interface IWorkerStore
     Task<WorkerRequestReceiptRecord> UpsertRequestReceiptAsync(
         WorkerRequestReceiptRecord receipt,
         CancellationToken ct = default);
+    /// <summary>R-2 §1: Every receipt still `running`, across tenants; used only while the process starts.</summary>
+    Task<IReadOnlyList<WorkerRequestReceiptRecord>> ListRunningRequestReceiptsAsync(CancellationToken ct = default);
 
     // Attachments (R-1, R-7)
     Task<WorkerAttachmentRecord> PutAttachmentAsync(WorkerAttachmentRecord attachment, CancellationToken ct = default);

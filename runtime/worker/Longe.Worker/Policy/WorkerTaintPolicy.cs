@@ -32,25 +32,14 @@ public static class WorkerTaintPolicy
     }
 
     /// <summary>
-    /// Worker R-7 §2. Convenience parser for raw string runtime sensitivity tags delegating to
-    /// <see cref="ClassifyToolOutput"/>.
+    /// Worker R-7 §2. Classifies a raw string tag with the shared parser <see cref="SensitivityPolicy.TryParseTag"/>
+    /// and <see cref="ClassifyToolOutput"/>.
     /// </summary>
     public static SensitivityLevel ClassifyRawToolOutputTag(
         SensitivityLevel declaredDefault,
         string? rawRuntimeTag)
     {
-        if (string.IsNullOrWhiteSpace(rawRuntimeTag))
-            return ClassifyToolOutput(declaredDefault, null, tagValid: false);
-
-        SensitivityLevel? parsed = rawRuntimeTag.Trim().ToLowerInvariant() switch
-        {
-            "public" or "l0public" or "l0_public" => SensitivityLevel.Public,
-            "internal" or "l1internal" or "l1_internal" => SensitivityLevel.Internal,
-            "confidential" or "l2confidential" or "l2_confidential" => SensitivityLevel.Confidential,
-            "secret" or "restricted" or "l3secret" or "l3_secret" => SensitivityLevel.Secret,
-            _ => null
-        };
-
+        var parsed = SensitivityPolicy.TryParseTag(rawRuntimeTag);
         return ClassifyToolOutput(declaredDefault, parsed, tagValid: parsed.HasValue);
     }
 

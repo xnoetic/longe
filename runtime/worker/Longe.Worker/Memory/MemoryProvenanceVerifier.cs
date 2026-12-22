@@ -6,7 +6,7 @@ namespace Longe.Worker.Memory;
 // D-88, D-90 Q4 Option B, R-3 §2, S-4, S-6, A-4, A-6.
 // Deterministic programmatic provenance verifier for automatic personal memory writes (`save_memory`).
 // Never trusts model self-attestation: verifies `proposedContent` appears verbatim inside the committed
-// `role == "user"` message at `sourceSeq` in the SAME session. Per R-3 §2 the ONLY normalization is whitespace
+// user-typed (`role == "user"`, see `WorkerEntryKinds.IsTypedByUser`) message at `sourceSeq` in the SAME session. Per R-3 §2 the ONLY normalization is whitespace
 // (runs of whitespace collapse to one space, ends trimmed); comparison is ordinal. No Unicode compatibility
 // folding and no punctuation stripping, so a model cannot slip punctuation, newlines, markdown fences or
 // homoglyphs between the user's words. The text that gets stored is the matched span of the ORIGINAL user
@@ -59,7 +59,8 @@ public static class MemoryProvenanceVerifier
                 ErrorMessage: "引用的来源消息序号在当前会话中不存在或尚未落盘（R-3）。");
         }
 
-        if (!string.Equals(sourceEntry.Role, "user", StringComparison.Ordinal))
+        // Role alone is not enough: only entries that hold text the user typed count, never option text the model wrote.
+        if (!string.Equals(sourceEntry.Role, "user", StringComparison.Ordinal) || !WorkerEntryKinds.IsTypedByUser(sourceEntry.Kind))
         {
             return new MemoryProvenanceResult(
                 Verified: false,

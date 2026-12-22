@@ -100,6 +100,7 @@ public sealed class WorkerRoutineService(
     WorkerProfileService profileService,
     WorkerModelPoolService modelPool,
     WorkerActiveCallRegistry activeCalls,
+    SessionOccupancy occupancy,
     WorkerEventBus eventBus,
     WorkerLifecycleService lifecycleService,
     TimeProvider? timeProvider = null,
@@ -118,6 +119,7 @@ public sealed class WorkerRoutineService(
     private readonly WorkerProfileService profileService = profileService ?? throw new ArgumentNullException(nameof(profileService));
     private readonly WorkerModelPoolService modelPool = modelPool ?? throw new ArgumentNullException(nameof(modelPool));
     private readonly WorkerActiveCallRegistry activeCalls = activeCalls ?? throw new ArgumentNullException(nameof(activeCalls));
+    private readonly SessionOccupancy occupancy = occupancy ?? throw new ArgumentNullException(nameof(occupancy));
     private readonly WorkerEventBus eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
     private readonly WorkerLifecycleService lifecycleService = lifecycleService ?? throw new ArgumentNullException(nameof(lifecycleService));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
@@ -125,7 +127,6 @@ public sealed class WorkerRoutineService(
     private readonly RoutineRunGate globalGate = new((schedulerOptions ?? new RoutineSchedulerOptions()).MaxConcurrentRuns);
     private readonly ConcurrentDictionary<string, RoutineRunGate> tenantGates = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> routinesInFlight = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, byte> sessionsInUse = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (DateTimeOffset Slot, DateTimeOffset NotBefore)> unverifiedRetries = new(StringComparer.Ordinal);
 
     // --- Admin Policy ---
@@ -407,7 +408,12 @@ public sealed class WorkerRoutineService(
         foreach (var routine in routines)
         {
             var runs = await store.ListRoutineRunsAsync(routine.RoutineId, 1, ct).ConfigureAwait(false);
-            result.Add(routine with { LastRun = runs.FirstOrDefault() });
+            result.Add(routine with
+            {
+                LastRun = runs.FirstOrDefault(),
+                // R-2 §3: the same card as when it was drafted, so its owner can still confirm it after leaving the page.
+                ConfirmationCard = routine is { Status: "draft", Schedule: not null, NextSlotUtc: not null } ? BuildConfirmationCard(routine) : null
+            });
         }
         return result;
     }
@@ -644,12 +650,11 @@ public sealed class WorkerRoutineService(
 
         // One run per session at a time: a user turn or another routine keeps this slot queued, never interrupted (A-15).
         var sessionId = routine.TargetSessionId;
-        if (sessionId is not null && !sessionsInUse.TryAdd(sessionId, 0))
+        using var place = sessionId is null ? null : occupancy.TryEnter(sessionId, SessionOccupant.Routine);
+        if (sessionId is not null && place is null)
             return await QueueBusyAsync(run).ConfigureAwait(false);
         try
         {
-            if (sessionId is not null && activeCalls.HasActiveTurnForSession(sessionId))
-                return await QueueBusyAsync(run).ConfigureAwait(false);
             return await ExecuteClaimedSlotAsync(run, claim.ExistingRun?.Status == "skipped_unverified", ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -664,11 +669,6 @@ public sealed class WorkerRoutineService(
             // R-8, A-10: raw exception text may name internal hosts, so only curated messages reach the user.
             var detail = ex is AgentCoreException ? ex.Message : $"例行执行失败（{ex.GetType().Name}）";
             return await FinishAsync(run, "failed", detail, RoutineFailureEffect.Increment).ConfigureAwait(false);
-        }
-        finally
-        {
-            if (sessionId is not null)
-                sessionsInUse.TryRemove(sessionId, out _);
         }
     }
 
@@ -978,6 +978,10 @@ public sealed class WorkerRoutineService(
             return new PrecheckTool(null, "PRECHECK_TOOL_UNAVAILABLE", $"前置检查工具 {toolName} 不存在或已停用。");
         if (enterprise?.IsWrite ?? descriptor!.IsWriteOrSideEffect)
             return new PrecheckTool(null, "PRECHECK_TOOL_IS_WRITE", $"工具 {toolName} 会写入数据，不能用作例行的前置检查（R-2）。");
+        // R-4, R-11: a run uses the default profile, so it may use only the tools that profile enables.
+        var profile = await profileService.FindEffectiveProfileAsync(tenantId, WorkerProfileService.DefaultProfileId, ct).ConfigureAwait(false);
+        if (profile is null || !profile.AllowsTool(toolName))
+            return new PrecheckTool(null, "PRECHECK_TOOL_NOT_ALLOWED", $"默认配置没有启用工具 {toolName}，不能用作例行的前置检查（R-4）。");
         return new PrecheckTool(enterprise);
     }
 

@@ -154,28 +154,19 @@ public static class SensitivityPolicy
         observed > current ? observed : current;
 
     /// <summary>
-    /// R-7 fail-closed sensitivity tag parser. Missing or unrecognized tags elevate to <see cref="SensitivityLevel.Secret"/>.
+    /// R-7 §2: The only parser of raw sensitivity tags. Null means missing or unrecognized; callers treat that as
+    /// <see cref="SensitivityLevel.Secret"/>.
     /// </summary>
-    public static SensitivityLevel ParseFailClosed(string? rawTag, SensitivityLevel toolDefault)
+    public static SensitivityLevel? TryParseTag(string? rawTag) => rawTag?.Trim().ToLowerInvariant() switch
     {
-        if (!Enum.IsDefined(toolDefault))
-            return SensitivityLevel.Secret;
+        "public" => SensitivityLevel.Public,
+        "internal" => SensitivityLevel.Internal,
+        "confidential" => SensitivityLevel.Confidential,
+        "secret" or "restricted" => SensitivityLevel.Secret,
+        _ => null
+    };
 
-        if (string.IsNullOrWhiteSpace(rawTag))
-            return SensitivityLevel.Secret;
-
-        SensitivityLevel? parsed = rawTag.Trim().ToLowerInvariant() switch
-        {
-            "public" => SensitivityLevel.Public,
-            "internal" => SensitivityLevel.Internal,
-            "confidential" => SensitivityLevel.Confidential,
-            "secret" or "restricted" => SensitivityLevel.Secret,
-            _ => null
-        };
-
-        if (parsed is null)
-            return SensitivityLevel.Secret;
-
-        return Raise(toolDefault, parsed.Value);
-    }
+    /// <summary>R-7 §2: The higher of the tool's default and its runtime tag; Secret when either is unusable.</summary>
+    public static SensitivityLevel ParseFailClosed(string? rawTag, SensitivityLevel toolDefault) =>
+        Enum.IsDefined(toolDefault) && TryParseTag(rawTag) is { } parsed ? Raise(toolDefault, parsed) : SensitivityLevel.Secret;
 }

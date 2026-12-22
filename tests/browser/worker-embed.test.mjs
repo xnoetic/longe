@@ -22,7 +22,7 @@ import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import {
   chrome, ensureWorkerDll, getFreePort, issueAdminJwt, issueDataJwt, issueEmbedTicket, listenHttp, readJsonBody,
-  startWorkbench, waitForHealthz
+  startWorkbench, waitForHealthz, withoutSourceSeq
 } from './worker-embed-harness.mjs'
 
 test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming, interview, confirm, memory undo, read-only cross-client, renewal & isolation', async t => {
@@ -116,12 +116,8 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
         res.end(JSON.stringify({ text: '已记住您的汇报格式偏好。' }))
         return
       }
-      // Look up exact committed seq of the user message for programmatic verbatim provenance check (R-3 §2).
-      const sessResp = await fetch(`${workerOrigin}/v1/sessions/${encodeURIComponent(body.sessionId)}`, {
-        headers: { Authorization: `Bearer ${empADataTokenForLookup}` }
-      })
-      const sessDetail = await sessResp.json()
-      const userEntry = [...(sessDetail.entries || [])].reverse().find(e => e.role === 'user' && e.kind === 'turn_accepted')
+      // R-3 §2: cite the message by the number the model was given with it.
+      const sourceSeq = Number(/^\[sourceSeq=(\d+)\]\n/.exec(lastUser)?.[1])
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({
         text: '',
@@ -129,7 +125,7 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
           callId: 'tc_mem_1',
           toolName: 'save_memory',
           argumentsJson: JSON.stringify({
-            sourceSeq: userEntry.seq,
+            sourceSeq,
             content: '以后汇报一律先给三行结论再给表格'
           })
         }]
@@ -155,7 +151,7 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
     }
 
     res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ text: `收到回复：${lastUser}` }))
+    res.end(JSON.stringify({ text: `收到回复：${withoutSourceSeq(lastUser)}` }))
   })
   t.after(() => modelServer.server.close())
 
@@ -474,19 +470,19 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
   assert.equal(enterpriseWriteCount, 1, 'Approved confirmation card MUST execute enterprise write exactly once')
 
   // 7. Token Expiry Silent Renewal (3s access token expires -> host silently renews -> send succeeds!)
-  await pageA.waitForTimeout(3600)
+  // The server ends the stream with its token, so the page renews on its own, before anything is sent.
   const renewCountBefore = renewRequestsObserved
+  await pageA.waitForTimeout(3600)
   await frameA.getByTestId('composer-input').fill('静默续换后的消息')
   await frameA.getByTestId('send-btn').click()
   await frameA.getByTestId('timeline').filter({ hasText: '收到回复：静默续换后的消息' }).waitFor({ timeout: 10000 })
   assert.ok(renewRequestsObserved > renewCountBefore, 'Expired token MUST trigger silent postMessage renewal')
 
   // 8. Renewal Failure -> preserves unsent draft verbatim in composer textarea & shows re-login prompt!
-  renewShouldFail = true
-  await pageA.waitForTimeout(3600)
+  // The stream ends with the token, so the prompt appears on its own while the draft is still being written.
   const unsentDraft = '尚未发出的重要草稿内容-必须原样保留'
   await frameA.getByTestId('composer-input').fill(unsentDraft)
-  await frameA.getByTestId('send-btn').click()
+  renewShouldFail = true
   await frameA.getByTestId('auth-banner').waitFor({ state: 'visible', timeout: 10000 })
   assert.match(await frameA.getByTestId('auth-banner').innerText(), /请重新登录企业系统后继续，草稿已保留/)
   assert.equal(await frameA.getByTestId('composer-input').inputValue(), unsentDraft, 'Unsent draft MUST be preserved verbatim on renewal failure!')
@@ -530,9 +526,11 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     }
     assert.fail('Seeded turn did not finish')
   }
+  // By keyboard: on a busy machine Chromium sometimes hands a click over the cross-site frame to the host page's IFRAME
+  // element, and the workbench gets no event at all. Keys follow the focus, which is already inside the frame.
   const send = async (ui, text) => {
     await ui.getByTestId('composer-input').fill(text)
-    await ui.getByTestId('send-btn').click()
+    await ui.getByTestId('send-btn').press('Enter')
   }
   const select = async (ui, sessionId) => {
     await ui.getByTestId(`session-item-${sessionId}`).click()
@@ -745,16 +743,37 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     await select(ui, session.sessionId)
     await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
 
-    // While the content cannot be read there is nothing to approve.
-    let block = true
-    await page.route('**/decisions', route => block ? route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }) : route.continue())
+    // The event carries the content, so the card is complete without a second request.
+    const failing = route => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' })
+    await page.route('**/decisions', failing)
     await send(ui, '请审批更新合同')
     const card = ui.getByTestId('confirmation-card')
-    await card.filter({ hasText: '暂时不能批准' }).waitFor()
-    assert.equal(await card.getByTestId('confirm-approve-btn').count(), 0)
-    block = false
-    await card.getByRole('button', { name: '重新读取' }).click()
     await card.getByTestId('confirm-approve-btn').waitFor()
+    await page.unroute('**/decisions', failing)
+
+    // While the content cannot be read there is nothing to approve.
+    let block = true
+    const partial = await open(t, {
+      before: async other => {
+        await other.route('**/decisions', route => block ? failing(route) : route.continue())
+        await other.route(`**/v1/sessions/${session.sessionId}`, async route => {
+          const resp = await route.fetch()
+          const detail = await resp.json()
+          for (const entry of detail.entries.filter(e => e.kind === 'confirmation_requested')) {
+            entry.payloadJson = JSON.stringify({ ...JSON.parse(entry.payloadJson), payloadJson: undefined })
+          }
+          await route.fulfill({ response: resp, json: detail })
+        })
+      }
+    })
+    await select(partial.ui, session.sessionId)
+    const unread = partial.ui.getByTestId('confirmation-card')
+    await unread.filter({ hasText: '暂时不能批准' }).waitFor()
+    assert.equal(await unread.getByTestId('confirm-approve-btn').count(), 0)
+    block = false
+    await unread.getByRole('button', { name: '重新读取' }).click()
+    await unread.getByTestId('confirm-approve-btn').waitFor()
+    await partial.page.close()
 
     const shown = await card.innerText()
     for (const part of ['erp_update_contract', 'contract/c-2026', 'v1', '98000', '12345678901234567890', '加急', '第二行说明', '<img src=x onerror=alert(1)>']) {
@@ -877,8 +896,8 @@ test('A-18 / Embedded workbench page behaviour', async t => {
       return {
         unlabeled: [...document.querySelectorAll('input, select, textarea')].filter(f => !f.labels?.length).map(f => f.id),
         outline: getComputedStyle(document.querySelector('.composer-box')).outlineStyle,
-        // Model names are the administrator's own text.
-        text: [...document.querySelectorAll('option')].reduce((text, o) => text.replace(o.textContent, ''), document.body.innerText)
+        // `innerText` leaves out the options of a closed list.
+        text: [document.body.innerText, ...[...document.querySelectorAll('option')].map(o => o.textContent)].join('\n')
       }
     })
     assert.deepEqual(audit.unlabeled, [])
@@ -1008,6 +1027,35 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     }), { times: 1 })
     await row.getByRole('button', { name: '暂停' }).click()
     await ui.getByTestId('routine-note').filter({ hasText: '状态刚刚变了，列表已更新' }).waitFor()
+    assert.deepEqual(errors, [])
+  })
+
+  await t.test('a routine draft can still be confirmed after a page refresh', async t => {
+    const first = await open(t)
+    await first.ui.getByTestId('tab-routines').click()
+    await first.ui.getByTestId('routine-name-input').fill('刷新后确认')
+    await first.ui.getByTestId('routine-schedule-input').fill('每 2 小时')
+    await first.ui.getByTestId('routine-prompt-input').fill('汇总未读')
+    await first.ui.getByTestId('draft-routine-btn').click()
+    await first.ui.getByTestId('confirm-routine-btn').waitFor()
+    const drafted = (await api('GET', '/v1/routines', tokenA)).find(r => r.name === '刷新后确认')
+    assert.equal(drafted.status, 'draft')
+    await first.page.close()
+
+    const { page, ui, errors } = await open(t)
+    await ui.getByTestId('tab-routines').click()
+    const row = ui.locator(`[data-routine-id="${drafted.routineId}"]`)
+    await row.getByTestId('open-routine-draft-btn').click()
+    const card = ui.getByTestId('routine-draft-card')
+    await card.waitFor()
+    assert.match(await card.innerText(), /刷新后确认[\s\S]*每 2 小时[\s\S]*Asia\/Shanghai[\s\S]*汇总未读/)
+    const [confirm] = await Promise.all([
+      page.waitForRequest(r => r.url().endsWith('/confirm')),
+      ui.getByTestId('confirm-routine-btn').click()
+    ])
+    assert.equal(confirm.postDataJSON().payloadSha256, drafted.confirmationCard.payloadSha256)
+    await row.filter({ hasText: '已启用' }).waitFor()
+    assert.equal(await row.getByTestId('open-routine-draft-btn').count(), 0)
     assert.deepEqual(errors, [])
   })
 })

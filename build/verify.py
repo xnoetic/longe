@@ -289,10 +289,10 @@ def worker():
     # M10 Longe Worker (D-88, D-90). Portable core, server runtime and the embedded workbench (A-1..A-18).
     run(["dotnet", "test", "tests/Longe.Agent.Core.Tests", "--nologo", "--logger",
          "trx;LogFileName=agent-core.trx", "--results-directory", str(OUT)])
-    core = check_trx("agent-core.trx", 26)
+    core = check_trx("agent-core.trx", 49)
     run(["dotnet", "test", "tests/Longe.Worker.Tests", "--nologo", "--logger",
          "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
-    server = check_trx("worker.trx", 150)
+    server = check_trx("worker.trx", 225)
     names = {r.attrib["testName"] for r in ET.parse(output("worker.trx")).findall(".//{*}UnitTestResult")}
     for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests"):
         if not any(marker in name for name in names):
@@ -302,7 +302,7 @@ def worker():
          "--test-reporter-destination=" + str(OUT / "worker-embed.xml"), "tests/browser/worker-embed.test.mjs"])
     run(["python3", "-B", "build/check-results.py", "worker-embed.xml"])
     embed = len(list(ET.parse(output("worker-embed.xml")).iter("testcase")))
-    if embed < 1:
+    if embed < 11:
         raise ValueError("Missing worker embed browser check")
     return {"agentCore": core, "worker": server, "embedBrowser": embed,
             "postgres": "adapter contract only, no live database (D-20)"}

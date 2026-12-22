@@ -36,9 +36,9 @@ public sealed class WorkerModelRegistry(EgressTrustLevel globalTrustLevel = Egre
 
     private readonly ConcurrentDictionary<string, LogicalModelAlias> aliases = new(StringComparer.Ordinal)
     {
-        [DefaultInternalAlias] = BuiltIn(DefaultInternalAlias, "企业内部模型", "最高密级允许", "internal-pool", "internal-model-v1", EgressTrustLevel.InternalOnly, 128 * 1024, globalTrustLevel),
-        [DefaultStandardCloudAlias] = BuiltIn(DefaultStandardCloudAlias, "标准云模型", "Internal 及以下", "cloud-pool", "standard-cloud-v1", EgressTrustLevel.StandardCloud, 64 * 1024, globalTrustLevel),
-        [DefaultExternalAlias] = BuiltIn(DefaultExternalAlias, "外部云/BYOK 模型", "仅 Public", "external-pool", "external-cloud-v1", EgressTrustLevel.ExternalByok, 64 * 1024, globalTrustLevel)
+        [DefaultInternalAlias] = BuiltIn(DefaultInternalAlias, "企业内部模型", "绝密及以下", "internal-pool", "internal-model-v1", EgressTrustLevel.InternalOnly, 128 * 1024, globalTrustLevel),
+        [DefaultStandardCloudAlias] = BuiltIn(DefaultStandardCloudAlias, "标准云模型", "内部及以下", "cloud-pool", "standard-cloud-v1", EgressTrustLevel.StandardCloud, 64 * 1024, globalTrustLevel),
+        [DefaultExternalAlias] = BuiltIn(DefaultExternalAlias, "外部云/BYOK 模型", "仅公开", "external-pool", "external-cloud-v1", EgressTrustLevel.ExternalByok, 64 * 1024, globalTrustLevel)
     };
 
     private static LogicalModelAlias BuiltIn(

@@ -225,6 +225,9 @@ public sealed class ConfirmationCardRaceTests
         }
 
         var reissued = (await host.Store.GetDecisionByIdAsync(newId))!;
+        var announced = await host.ReadSseUntilAsync(c.DataToken, c.SessionId, 0, f => f.EventType == "turn.confirmationRequired" && f.DataJson.Contains(newId, StringComparison.Ordinal));
+        using (var evt = JsonDocument.Parse(announced[^1].DataJson))
+            Assert.Equal(reissued.PayloadJson, evt.RootElement.GetProperty("payloadJson").GetString());
         Assert.NotEqual(sha, newSha);
         using (var payload = JsonDocument.Parse(reissued.PayloadJson))
         {

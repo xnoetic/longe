@@ -7,7 +7,9 @@ using Longe.Worker.Auth;
 using Longe.Worker.Policy;
 using Longe.Worker.Routines;
 using Longe.Worker.Secrets;
+using Longe.Worker.Sessions;
 using Longe.Worker.Storage;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Longe.Worker.Tests;
 
@@ -180,6 +182,7 @@ public sealed class RoutineSchedulerTests
         Assert.Equal(2, precheckCalls);
         Assert.Equal(2, host.ModelClient.CapturedRequests.Count);
 
+        var occupancy = host.Services.GetRequiredService<SessionOccupancy>();
         // 6. Busy target session guard: start an active turn on `sessionId`, then trigger slot6 -> `queued_busy`, active turn NOT interrupted!
         var turnEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseTurn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -204,13 +207,13 @@ public sealed class RoutineSchedulerTests
         Assert.Equal(0, busyRes.EnterpriseReads);
         Assert.Equal(0, busyRes.ModelCalls);
         // Active turn is STILL running (not interrupted)!
-        Assert.True(host.ActiveCalls.HasActiveTurnForSession(sessionId));
+        Assert.Equal(SessionOccupant.Turn, occupancy.Current(sessionId));
 
         // Let interactive turn complete cleanly, then re-dispatch slot6 -> succeeds!
         releaseTurn.TrySetResult();
-        for (var i = 0; i < 40 && host.ActiveCalls.HasActiveTurnForSession(sessionId); i++)
+        for (var i = 0; i < 40 && occupancy.Current(sessionId) is not null; i++)
             await Task.Delay(25);
-        Assert.False(host.ActiveCalls.HasActiveTurnForSession(sessionId));
+        Assert.Null(occupancy.Current(sessionId));
 
         host.ModelClient.SetHandler(async (req, onDelta, ct) =>
         {

@@ -111,7 +111,10 @@ public static class WorkerApplication
         services.TryAddSingleton<WorkerEventBus>(sp =>
             new WorkerEventBus(sp.GetRequiredService<WorkerEventBusOptions>(), sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<WorkerConfirmationCardService>();
+        services.TryAddSingleton<WorkerAccessChangeSignal>();
+        services.TryAddSingleton<SessionOccupancy>();
         services.AddHostedService<WorkerStartupRecoveryService>();
+        services.AddHostedService<WorkerEventBusSweeper>();
 
         // F-5 Phase 2: Personal MCP Governance (connect-time IP check), Optional BYOK, Scheduled Routines & Embed Auth
         services.TryAddSingleton<IDnsResolver, SystemDnsResolver>();
@@ -340,6 +343,9 @@ public static class WorkerApplication
             string? afterSeq,
             WorkerTokenAuthenticator auth,
             WorkerSessionService sessions,
+            WorkerAccessChangeSignal accessChanges,
+            WorkerEventBusOptions busOptions,
+            TimeProvider clock,
             CancellationToken ct) =>
         {
             var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionRead, ct).ConfigureAwait(false);
@@ -372,47 +378,84 @@ public static class WorkerApplication
             ctx.Response.Headers.CacheControl = "no-cache";
             ctx.Response.Headers["X-Accel-Buffering"] = "no";
 
-            var cursorMode = subscription.Mode == WorkerCursorMode.SnapshotResync ? "SnapshotResync" : "Delta";
-            long lastSentSeq = 0;
-
-            if (subscription.Mode == WorkerCursorMode.SnapshotResync)
+            // R-1, R-9: Opening the stream proves nothing about later. The right to read is checked again before every frame;
+            // false ends the stream, and the page reconnects with its cursor after renewing its token.
+            async Task<bool> SendAsync(long? seq, string eventType, string dataJson)
             {
-                var resyncJson = JsonSerializer.Serialize(new
-                {
-                    mode = cursorMode,
-                    epoch = subscription.Epoch,
-                    headEventSeq = subscription.CurrentHeadSeq,
-                    snapshot = attached.Snapshot
-                }, CoreDigest.Json);
-                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, subscription.CurrentHeadSeq, "snapshot.resync", resyncJson, ct).ConfigureAwait(false);
-                lastSentSeq = subscription.CurrentHeadSeq;
-            }
-            else
-            {
-                var attachJson = JsonSerializer.Serialize(new
-                {
-                    mode = cursorMode,
-                    epoch = subscription.Epoch,
-                    afterSeq = cursor.Seq,
-                    headEventSeq = subscription.CurrentHeadSeq
-                }, CoreDigest.Json);
-                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, null, "cursor.attached", attachJson, ct).ConfigureAwait(false);
-
-                foreach (var evt in subscription.BackfillEvents)
-                {
-                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
-                    lastSentSeq = evt.EventSeq;
-                }
+                if (clock.GetUtcNow() > a.ValidUntilUtc || !await sessions.MayReadAsync(a.Principal!, id, ct).ConfigureAwait(false))
+                    return false;
+                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, seq, eventType, dataJson, ct).ConfigureAwait(false);
+                return true;
             }
 
             try
             {
-                await foreach (var evt in subscription.LiveEvents.ReadAllAsync(ct).ConfigureAwait(false))
+                long lastSentSeq = 0;
+                if (subscription.Mode == WorkerCursorMode.SnapshotResync)
                 {
-                    if (evt.EventSeq <= lastSentSeq)
-                        continue;
-                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
-                    lastSentSeq = evt.EventSeq;
+                    var resyncJson = JsonSerializer.Serialize(new
+                    {
+                        mode = "SnapshotResync",
+                        epoch = subscription.Epoch,
+                        headEventSeq = subscription.CurrentHeadSeq,
+                        snapshot = attached.Snapshot
+                    }, CoreDigest.Json);
+                    if (!await SendAsync(subscription.CurrentHeadSeq, "snapshot.resync", resyncJson).ConfigureAwait(false))
+                        return;
+                    lastSentSeq = subscription.CurrentHeadSeq;
+                }
+                else
+                {
+                    var attachJson = JsonSerializer.Serialize(new
+                    {
+                        mode = "Delta",
+                        epoch = subscription.Epoch,
+                        afterSeq = cursor.Seq,
+                        headEventSeq = subscription.CurrentHeadSeq
+                    }, CoreDigest.Json);
+                    if (!await SendAsync(null, "cursor.attached", attachJson).ConfigureAwait(false))
+                        return;
+
+                    foreach (var evt in subscription.BackfillEvents)
+                    {
+                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson).ConfigureAwait(false))
+                            return;
+                        lastSentSeq = evt.EventSeq;
+                    }
+                }
+
+                while (true)
+                {
+                    // Taken before the checks below, so a change during them ends the wait at once.
+                    var accessChanged = accessChanges.Next;
+                    while (subscription.LiveEvents.TryRead(out var evt))
+                    {
+                        if (evt.EventSeq <= lastSentSeq)
+                            continue;
+                        if (!await SendAsync(evt.EventSeq, evt.EventType, evt.DataJson).ConfigureAwait(false))
+                            return;
+                        lastSentSeq = evt.EventSeq;
+                    }
+                    var remaining = a.ValidUntilUtc - clock.GetUtcNow();
+                    if (remaining < TimeSpan.Zero || !await sessions.MayReadAsync(a.Principal!, id, ct).ConfigureAwait(false))
+                        return;
+
+                    // Wakes for the next event, an access change, the heartbeat or the end of the token, whichever is first.
+                    var heartbeat = busOptions.StreamHeartbeatInterval;
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var hasEvent = subscription.LiveEvents.WaitToReadAsync(wait.Token).AsTask();
+                    var timer = Task.Delay(remaining < heartbeat ? remaining + TimeSpan.FromMilliseconds(10) : heartbeat, wait.Token);
+                    var woken = await Task.WhenAny(hasEvent, accessChanged, timer).ConfigureAwait(false);
+                    var ended = woken == hasEvent && !await hasEvent.ConfigureAwait(false);
+                    await wait.CancelAsync().ConfigureAwait(false);
+                    if (ended)
+                        return;
+                    if (woken == timer)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await ctx.Response.Body.WriteAsync(": ping\n\n"u8.ToArray(), ct).ConfigureAwait(false);
+                        await ctx.Response.Body.FlushAsync(ct).ConfigureAwait(false);
+                    }
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -876,12 +919,14 @@ public static class WorkerApplication
             SetCrossClientSessionReadRequest body,
             WorkerTokenAuthenticator auth,
             IWorkerStore store,
+            WorkerAccessChangeSignal accessChanges,
             TimeProvider clock,
             CancellationToken ct) =>
         {
             var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
             var tenant = await store.SetCrossClientSessionReadAsync(tenantId, body.Enabled, ct).ConfigureAwait(false);
+            accessChanges.Raise();
             await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
                 AuditId: $"aud_{Guid.NewGuid():N}",
                 TenantId: tenantId,

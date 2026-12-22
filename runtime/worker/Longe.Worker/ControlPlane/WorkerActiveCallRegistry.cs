@@ -272,21 +272,4 @@ public sealed class WorkerActiveCallRegistry
         }
         return count;
     }
-
-    /// <summary>R-11, S-12, A-15: Checks whether a target session currently has an active turn running.</summary>
-    public bool HasActiveTurnForSession(string sessionId)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId))
-            return false;
-
-        foreach (var lease in active.Values)
-        {
-            if (string.Equals(lease.Metadata.SessionId, sessionId, StringComparison.Ordinal) &&
-                string.Equals(lease.Metadata.Kind, "turn", StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
 }

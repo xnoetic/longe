@@ -218,6 +218,9 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
         return new(true, new EmbedTicketClaims(jti, tid, cid, sub, gen, orig.Trim().TrimEnd('/'), iatUtc, expUtc), null, null, plane);
     }
 
+    /// <summary>The last moment this service still accepts a token with the given `exp`.</summary>
+    public DateTimeOffset ValidUntil(DateTimeOffset expiresAtUtc) => expiresAtUtc.Add(options.ClockSkew);
+
     public TokenValidationOutcome<DataPlaneTokenClaims> ValidateDataPlaneToken(string token)
     {
         if (!TryVerifySignatureAndParse(token, options.SigningKeyBytes, out var root, out var errCode, out var errMsg))

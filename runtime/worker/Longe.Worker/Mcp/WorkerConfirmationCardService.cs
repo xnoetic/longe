@@ -815,6 +815,7 @@ public sealed class WorkerConfirmationCardService(
                 toolName = reissued.ToolName,
                 targetRef = reissued.TargetRef,
                 expectedVersion = reissued.ExpectedVersion,
+                payloadJson = reissued.PayloadJson,
                 payloadSha256 = reissued.PayloadSha256,
                 idempotencyKey = reissued.IdempotencyKey
             }, CoreDigest.Json);
@@ -877,7 +878,7 @@ public sealed class WorkerConfirmationCardService(
             raiseWatermark: effectiveSensitivity,
             ct: CancellationToken.None).ConfigureAwait(false);
 
-        await store.AppendEntryAsync(
+        var settled = await store.AppendEntryAsync(
             sessionId: decision.SessionId,
             expectedRevision: null,
             role: "system",
@@ -906,7 +907,10 @@ public sealed class WorkerConfirmationCardService(
             }, CoreDigest.Json),
             CreatedAtUtc: clock.GetUtcNow()), CancellationToken.None).ConfigureAwait(false);
 
-        eventBus.Publish(decision.SessionId, "decision.completed", resultJson);
+        var completedEvent = System.Text.Json.Nodes.JsonNode.Parse(resultJson)!.AsObject();
+        // R-7: the page shows the session's new watermark from this event.
+        completedEvent["watermark"] = settled.CurrentWatermark.ToString();
+        eventBus.Publish(decision.SessionId, "decision.completed", completedEvent.ToJsonString(CoreDigest.Json));
 
         return ServiceOutcome<ConfirmationDecisionOutcomeView>.Ok(
             new ConfirmationDecisionOutcomeView(

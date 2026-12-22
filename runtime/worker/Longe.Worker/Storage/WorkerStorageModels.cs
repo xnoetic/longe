@@ -36,6 +36,9 @@ public sealed record AccountRecord(
     DateTimeOffset UpdatedAtUtc,
     bool DataRetained = true);
 
+/// <summary>R-9 §2: One atomic lifecycle step, before and after.</summary>
+public sealed record WorkerAccountTransition(AccountRecord Previous, AccountRecord Current);
+
 public enum AccountProvisionOutcome
 {
     Created = 0,
@@ -150,6 +153,43 @@ public sealed record WorkerEntryAppendResult(
     bool Committed,
     bool OptimisticConcurrencyConflict,
     WorkerSessionEntryRecord? Entry,
+    long CurrentSeq,
+    string CurrentHeadHash,
+    long CurrentRevision,
+    SensitivityLevel CurrentWatermark,
+    string? FailureCode = null);
+
+/// <summary>R-3: Entry kinds that open a turn, and which of them hold the user's own words.</summary>
+public static class WorkerEntryKinds
+{
+    public const string TurnAccepted = "turn_accepted";
+
+    /// <summary>Selected `ask_user` options. The model wrote their text, so they never prove what the user said.</summary>
+    public const string InterviewAnswer = "interview_answer";
+
+    /// <summary>Free text the user typed into an `ask_user` card.</summary>
+    public const string InterviewFreeText = "interview_free_text";
+
+    public static bool IsTypedByUser(string kind) => kind is TurnAccepted or InterviewFreeText;
+
+    public static bool OpensTurn(string kind) => kind is TurnAccepted or InterviewAnswer;
+}
+
+/// <summary>One entry to append; sequence, hash and time are assigned when it is committed.</summary>
+public sealed record WorkerEntryDraft(
+    string Role,
+    string Kind,
+    string Content,
+    string PayloadJson,
+    string? RequestId = null,
+    string? RequestFingerprint = null,
+    string? TaskId = null,
+    string? MetadataJson = null);
+
+/// <summary>R-2 §1: Result of appending entries together with their turn receipt.</summary>
+public sealed record WorkerTurnCommitResult(
+    bool Committed,
+    IReadOnlyList<WorkerSessionEntryRecord> Entries,
     long CurrentSeq,
     string CurrentHeadHash,
     long CurrentRevision,
@@ -314,6 +354,9 @@ public sealed record WorkerRoutineRecord(
 {
     /// <summary>A-16: latest run, filled only when listing the owner's routines.</summary>
     public WorkerRoutineRunRecord? LastRun { get; init; }
+
+    /// <summary>R-2 §3, R-11: the card of a draft waiting for confirmation, filled only when listing the owner's routines.</summary>
+    public RoutineConfirmationCardView? ConfirmationCard { get; init; }
 }
 
 /// <summary>R-11: outcome of atomically re-checking the tenant limits while activating a routine.</summary>

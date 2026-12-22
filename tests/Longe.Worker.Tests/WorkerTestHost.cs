@@ -232,7 +232,8 @@ public sealed class WorkerTestHost : IAsyncDisposable
         Action<WorkerAuthOptions>? configureAuth = null,
         Action<WorkerOptions>? configure = null,
         bool scriptedModel = true,
-        Action<WorkerOptions>? configureWorker = null)
+        Action<WorkerOptions>? configureWorker = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"longe-worker-test-{Guid.NewGuid():N}.db");
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero));
@@ -261,6 +262,8 @@ public sealed class WorkerTestHost : IAsyncDisposable
         if (socketConnector is not null)
             builder.Services.AddSingleton(socketConnector);
 
+        // Registrations made here win over the defaults (TryAddSingleton), e.g. an InterceptedStore.
+        configureServices?.Invoke(builder.Services);
         builder.Services.AddLongeWorker(opt =>
         {
             opt.Storage.SqliteDbPath = dbPath;
@@ -306,7 +309,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
         long authGeneration = 1,
         WorkerAccountStatus status = WorkerAccountStatus.Active,
         bool autoSaveMemory = true) =>
-        ((SqliteWorkerStore)Store).SeedAccountAsync(tenantId, accountId, status, authGeneration, autoSaveMemory);
+        ((SqliteWorkerStore)InterceptedStore.Unwrap(Store)).SeedAccountAsync(tenantId, accountId, status, authGeneration, autoSaveMemory);
 
     public string IssueDataToken(
         string tenantId,
@@ -429,6 +432,20 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
         return frames;
     }
+
+    /// <summary>R-3: The number on the latest user message as the model received it; null when it was given none.</summary>
+    public static long? SourceSeqSeenByModel(CoreModelRequest req)
+    {
+        var last = req.Messages.Last(m => m.Role == "user").Content;
+        const string marker = "[sourceSeq=";
+        return last.StartsWith(marker, StringComparison.Ordinal) && last.IndexOf("]\n", StringComparison.Ordinal) is > 0 and var end
+            ? long.Parse(last[marker.Length..end], System.Globalization.CultureInfo.InvariantCulture)
+            : null;
+    }
+
+    /// <summary>`save_memory` arguments that cite the message the way a model must: from what it was sent.</summary>
+    public static string SaveMemoryArgs(CoreModelRequest req, string content) =>
+        JsonSerializer.Serialize(new { sourceSeq = SourceSeqSeenByModel(req) ?? -1, content }, CoreDigest.Json);
 
     public static async Task<JsonDocument> ParseJsonAsync(HttpResponseMessage response)
     {

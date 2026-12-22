@@ -247,7 +247,7 @@ public sealed class WorkerByokService(
 
         return new ResolvedModelAlias(
             AliasId: $"{AliasPrefix}{record.KeyId}",
-            DisplayName: $"BYOK · {record.ModelName}（仅 Public）",
+            DisplayName: $"BYOK · {record.ModelName}（仅公开）",
             EffectiveMaxSensitivity: SensitivityLevel.Public,
             EffectiveMaxInputBytes: DefaultByokEffectiveMaxInputBytes,
             Sources: [source])

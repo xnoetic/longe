@@ -12,6 +12,9 @@ import { spawn, spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 
+// The Worker puts `[sourceSeq=N]` above each message the user typed (R-3); a mock that echoes leaves it out.
+export const withoutSourceSeq = text => text.replace(/^\[sourceSeq=\d+\]\n/, '')
+
 export const chrome = [
   process.env.CHROME_BIN,
   process.env.CHROME_PATH,
@@ -192,7 +195,7 @@ export async function startWorkbench(t) {
       return
     }
     res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ text: `收到：${user}` }))
+    res.end(JSON.stringify({ text: `收到：${withoutSourceSeq(user)}` }))
   })
   t.after(() => model.server.close())
 
@@ -285,8 +288,12 @@ export async function startWorkbench(t) {
   // from below the page, the way a proxy or a network change would.
   const open = async (t, { width = 1280, height = 860, colorScheme = 'light', before } = {}) => {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' })
-    t.after(() => context.close())
     const page = await context.newPage()
+    t.after(async () => {
+      // The page keeps polling: a routed request that is still being answered must not fail the whole file.
+      if (!page.isClosed()) await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await context.close()
+    })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     await page.addInitScript(() => {
