@@ -550,14 +550,16 @@ async function wired(t) {
     assert.equal(await asked.getByText('迟到').count(),0)
     await manage(page)
   }
-  const dropped = async (code,reason) => {
-    if (await tab('接线待办').count()) {
+  // Whether the user's own page ended with it is part of each case, not of when its tab happens to change.
+  const dropped = async (code,reason,ended = false) => {
+    if (ended) await tab('接线待办 · 已停止').first().waitFor()
+    else {
       await tab('接线待办').click()
       await says('查找期间接线变了，没有拿到结果。')
       await manage(page)
     }
     await late()
-    if (await tab('接线待办').count()) {
+    if (!ended) {
       await tab('接线待办').click()
       await press(page,look())
       await app(page).getByRole('alert').filter({ hasText:/还没有接线|没在运行|等用户重新确认/ }).waitFor()
@@ -568,7 +570,7 @@ async function wired(t) {
     assert.equal(now.code,code)
     assert.equal(now.ended?.detail.reason,reason,JSON.stringify(now))
   }
-  return { own,page,look,says,manageApp,call,late,dropped }
+  return { own,page,tab,look,says,manageApp,call,late,dropped }
 }
 test('M4 exit, S-30, S-39 / stopping, upgrading or removing the provider, or stopping the user, ends the call at once', { timeout:240000 }, async t => {
   const { own,page,manageApp,call,dropped } = await wired(t)
@@ -602,7 +604,7 @@ test('M4 exit, S-30, S-39 / stopping, upgrading or removing the provider, or sto
   await call()
   await manageApp('接线待办','停用')
   await wire(page,'接线待办').getByText('「接线待办」已停用。').waitFor()
-  await dropped('NO_APP','disabled')
+  await dropped('NO_APP','disabled',true)
   await row(page,'接线待办').getByRole('button',{ name:'启用',exact:true }).click()
   await act(page,'确认启用')
   await modal(page).waitFor({ state:'hidden' })
@@ -617,7 +619,7 @@ test('M4 exit, S-30, S-39 / stopping, upgrading or removing the provider, or sto
 })
 
 test('M4 exit, S-31, S-32, S-39 / a user that asks for more or is removed, and an interface that is withdrawn', { timeout:240000 }, async t => {
-  const { own,page,look,says,manageApp,call,late,dropped } = await wired(t)
+  const { own,page,tab,look,says,manageApp,call,late,dropped } = await wired(t)
   // S-31. The user asks for one operation more. Its page closes with the upgrade, and the wiring waits.
   await call()
   await review(page,own.file('wired-tasks-wider'))
@@ -627,7 +629,7 @@ test('M4 exit, S-31, S-32, S-39 / a user that asks for more or is removed, and a
   await shots(page,'widened','#modal')
   await act(page,'知道了')
   await stands(page,'接线待办','等重新确认')
-  await dropped('WIRING_RECONFIRM','scope')
+  await dropped('WIRING_RECONFIRM','scope',true)
   await visit(page,'接线待办')
   await press(page,look())
   await says('接线在等用户重新确认。')
@@ -643,6 +645,7 @@ test('M4 exit, S-31, S-32, S-39 / a user that asks for more or is removed, and a
   await call()
   await manageApp('接线待办','卸载')
   await wire(page,'接线待办').waitFor({ state:'detached' })
+  await tab('接线待办 · 已停止').first().waitFor()
   await late()
   await install(own,'wired-tasks','接线待办')
   await stands(page,'接线待办','已断开')

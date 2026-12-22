@@ -35,7 +35,7 @@ function standing(row) {
 
 export function createWirings({ api,node,button,icon,rows,modal,close,notice,report,publisherOf,permissions,
   find,openApp,detail,exclusive,isBusy,isPaused,isUnavailable,isFree,announce,onChange }) {
-  let view = null, seen = '', reading = 0, timer = 0
+  let view = null, seen = '', reading = 0, timer = 0, stale = true
 
   // R-31. Read again whenever the state is. Only a different answer redraws, so a poll never takes the focus.
   function accept(next) {
@@ -48,6 +48,7 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
   }
   async function refresh() {
     const turn = ++reading
+    stale = false
     try {
       const next = await api('wiring')
       if (turn === reading) accept(next)
@@ -56,10 +57,13 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
     }
     return view
   }
+  // The Host's answer may differ now. It is read again by whichever list is on screen, or by the next one that
+  // opens. Someone reading help or working in an application causes no request.
+  const outdated = () => { stale = true }
   // A page here opened, left or began to answer. The Host hears it on another connection, a moment later.
   function soon() {
     clearTimeout(timer)
-    timer = setTimeout(() => refresh().catch(report),200)
+    timer = setTimeout(() => { outdated(); onChange() },200)
   }
 
   const words = (row,list = row.reasons) => list.map(({ side,reason,items }) => {
@@ -285,10 +289,10 @@ export function createWirings({ api,node,button,icon,rows,modal,close,notice,rep
   }
 
   return {
-    refresh,soon,
-    get count() { return view?.rows.length ?? 0 },
-    // The same content in the main 应用管理 and in Settings.
+    outdated,soon,
+    // The same content in the main 应用管理 and in Settings. Only called for a list that is on screen.
     content(options) {
+      if (stale) refresh().catch(report)
       if (!view?.rows.length) return []
       const out = []
       if (!view.readable) out.push(node('p','接线的同意读不出来，现在都不能用。原文件没有改动，应用照常运行。','warning'))

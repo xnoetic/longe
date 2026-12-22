@@ -2534,8 +2534,8 @@ function acceptState(data) {
     if (!op.local && live.get(key) !== op.requestId) pendingOps.delete(key)
   }
   expirePages()
+  wirings.outdated()
   draw()
-  wirings.refresh().catch(report)
 }
 // D-27. A read-only management visit never asks for installation. Longe prepares
 // only the designated signed package, through the normal preview, trial and receipt.
