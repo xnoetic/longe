@@ -334,10 +334,11 @@ public sealed class WorkerConfirmationCardService(
             var singleUseToken = exchange.SingleUseToken;
             dispatched = true;
 
-            // Dispatch on the wire with CancellationToken.None so if Suspend/Offboard arrives mid-flight,
-            // the already-sent enterprise HTTP response STILL lands and settles strictly as AuditOnly (R-9 §3, A-13a)!
+            // Detached from the caller: if Suspend/Offboard arrives after the write was sent, the enterprise's answer
+            // STILL lands and settles strictly as AuditOnly (R-9 §3, A-13a)!
+            var interruptToken = callerInterruptCts.Token;
             _ = Task.Run(
-                () => DispatchAndSettleAsync(liveTool, executingDecision, singleUseToken, entry, wireCompletion),
+                () => DispatchAndSettleAsync(principal, session, liveTool, executingDecision, singleUseToken, entry, interruptToken, wireCompletion),
                 CancellationToken.None);
 
             using var linkedCaller = CancellationTokenSource.CreateLinkedTokenSource(ct, callerInterruptCts.Token);
@@ -347,6 +348,10 @@ public sealed class WorkerConfirmationCardService(
             }
             catch (OperationCanceledException) when (callerInterruptCts.IsCancellationRequested && !ct.IsCancellationRequested)
             {
+                // The interrupt also stops an unfinished MCP handshake: the card is voided at once and nothing was written.
+                if (!entry.Sent)
+                    return await wireCompletion.Task.WaitAsync(ct).ConfigureAwait(false);
+
                 // Account was suspended or offboarded while the write was already in flight!
                 var latest = await store.GetDecisionByIdAsync(decisionId, CancellationToken.None).ConfigureAwait(false)
                     ?? executingDecision with { Status = "unknown" };
@@ -365,9 +370,11 @@ public sealed class WorkerConfirmationCardService(
         finally
         {
             if (!dispatched)
+            {
                 inFlightWrites.TryRemove(new KeyValuePair<string, InFlightWriteEntry>(decisionId, entry));
-            // Interrupt may race with disposal; InterruptInFlightWritesForAccount tolerates ObjectDisposedException.
-            callerInterruptCts.Dispose();
+                // Interrupt may race with disposal; InterruptInFlightWritesForAccount tolerates ObjectDisposedException.
+                callerInterruptCts.Dispose();
+            }
         }
     }
 
@@ -425,22 +432,53 @@ public sealed class WorkerConfirmationCardService(
     /// Sends the approved write and settles it. Runs detached from the caller; always completes <paramref name="completion"/>.
     /// </summary>
     private async Task DispatchAndSettleAsync(
+        AuthenticatedDataPrincipal principal,
+        WorkerSessionRecord session,
         WorkerEnterpriseMcpToolRecord tool,
         WorkerDecisionRecord decision,
         string singleUseToken,
         InFlightWriteEntry entry,
+        CancellationToken interruptToken,
         TaskCompletionSource<ServiceOutcome<ConfirmationDecisionOutcomeView>> completion)
     {
         try
         {
+            ServiceOutcome<ConfirmationDecisionOutcomeView>? refusal = null;
             EnterpriseMcpHttpResponse response;
             try
             {
-                response = await mcpGateway.DispatchApprovedWriteAsync(tool, decision, singleUseToken, CancellationToken.None).ConfigureAwait(false);
+                response = await mcpGateway.DispatchApprovedWriteAsync(
+                    tool,
+                    decision,
+                    singleUseToken,
+                    // R-9, R-4 §2: The handshake took time; check once more right before the write is sent.
+                    async () =>
+                    {
+                        refusal = (await RecheckBeforeDispatchAsync(principal, session, decision, interruptToken, CancellationToken.None).ConfigureAwait(false)).Refusal;
+                        return entry.Sent = refusal is null && !interruptToken.IsCancellationRequested;
+                    },
+                    interruptToken).ConfigureAwait(false);
             }
             catch (Exception)
             {
-                response = EnterpriseMcpHttpResponse.TransportFailure();
+                response = new(
+                    entry.Sent ? EnterpriseCallEffect.Unknown : EnterpriseCallEffect.NotSent,
+                    StatusCodes.Status502BadGateway,
+                    string.Empty,
+                    ErrorCode: "ENTERPRISE_MCP_TRANSPORT_ERROR");
+            }
+
+            if (response.Effect == EnterpriseCallEffect.NotSent)
+            {
+                if (refusal is null && interruptToken.IsCancellationRequested)
+                    refusal = await VoidUndispatchedAsync(decision, "account_inactive_before_dispatch").ConfigureAwait(false);
+                else if (refusal is null)
+                    await ReleaseClaimAsync(decision).ConfigureAwait(false);
+                completion.TrySetResult(refusal ?? ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
+                    StatusCodes.Status502BadGateway,
+                    "WRITE_NOT_SENT",
+                    $"未能与企业系统建立连接，未发出写入。{response.Output}"));
+                return;
             }
 
             try
@@ -488,18 +526,15 @@ public sealed class WorkerConfirmationCardService(
             "WRITE_OUTCOME_UNKNOWN",
             $"写入已发出，但未收到确定结果（幂等键 {decision.IdempotencyKey}）。请先到企业系统核对，不要重复提交（R-9）。");
 
-    /// <summary>
-    /// What the enterprise's answer proves about the write: only a 4xx is a definite rejection. A lost or timed-out answer,
-    /// a 5xx, a 408 or a blocked redirect leaves open whether the write happened.
-    /// </summary>
-    private static string ObservedOutcome(EnterpriseMcpHttpResponse response)
-    {
-        if (response.Succeeded)
-            return "committed";
-        if (response.VersionConflict)
-            return "version_conflict";
-        return response.HttpStatusCode is >= 400 and < 500 and not StatusCodes.Status408RequestTimeout ? "failed" : "unknown";
-    }
+    private static string ObservedOutcome(EnterpriseMcpHttpResponse response) =>
+        response.VersionConflict
+            ? "version_conflict"
+            : response.Effect switch
+            {
+                EnterpriseCallEffect.Completed => "committed",
+                EnterpriseCallEffect.Rejected => "failed",
+                _ => "unknown"
+            };
 
     private Task AuditWriteAsync(WorkerDecisionRecord decision, string action, string outcome, object details) =>
         store.AppendAuditLogAsync(new WorkerAuditLogRecord(
@@ -702,7 +737,7 @@ public sealed class WorkerConfirmationCardService(
 
         // --- Active account at exact generation: normal ContinueTurn settlement ---
 
-        // R-9 §3: No definite answer — lost connection, timeout, 5xx, 408 or a blocked redirect (R-8: never followed).
+        // R-9 §3: No definite answer — lost connection, timeout, 5xx, 408, an unproven tool error or a blocked redirect (R-8: never followed).
         if (ObservedOutcome(httpResp) == "unknown")
         {
             await store.UpdateDecisionStatusAsync(decision.DecisionId, "unknown", CancellationToken.None).ConfigureAwait(false);
@@ -966,5 +1001,9 @@ public sealed class WorkerConfirmationCardService(
         string AccountId,
         string DecisionId,
         CancellationTokenSource CallerInterruptCts,
-        Task WireTask);
+        Task WireTask)
+    {
+        /// <summary>The write itself is on the wire, not only the MCP handshake.</summary>
+        public volatile bool Sent;
+    }
 }

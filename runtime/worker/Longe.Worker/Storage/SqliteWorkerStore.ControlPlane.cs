@@ -1161,8 +1161,8 @@ public sealed partial class SqliteWorkerStore
             cmd.CommandText = """
                 INSERT INTO enterprise_mcp_tools (
                     tenant_id, tool_name, endpoint_url, description, is_write, default_sensitivity,
-                    requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc)
-                VALUES ($tid, $name, $url, $desc, $write, $sens, $reqVer, $noVer, $reqIdem, $enabled, $now)
+                    requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc, input_schema_json)
+                VALUES ($tid, $name, $url, $desc, $write, $sens, $reqVer, $noVer, $reqIdem, $enabled, $now, $schema)
                 ON CONFLICT(tenant_id, tool_name) DO UPDATE SET
                     endpoint_url = excluded.endpoint_url,
                     description = excluded.description,
@@ -1172,7 +1172,8 @@ public sealed partial class SqliteWorkerStore
                     no_version_applicable = excluded.no_version_applicable,
                     requires_idempotency_key = excluded.requires_idempotency_key,
                     enabled = excluded.enabled,
-                    updated_at_utc = excluded.updated_at_utc
+                    updated_at_utc = excluded.updated_at_utc,
+                    input_schema_json = excluded.input_schema_json
                 """;
             cmd.Parameters.AddWithValue("$tid", tool.TenantId);
             cmd.Parameters.AddWithValue("$name", tool.ToolName);
@@ -1185,6 +1186,7 @@ public sealed partial class SqliteWorkerStore
             cmd.Parameters.AddWithValue("$reqIdem", tool.RequiresIdempotencyKey ? 1 : 0);
             cmd.Parameters.AddWithValue("$enabled", tool.Enabled ? 1 : 0);
             cmd.Parameters.AddWithValue("$now", FormatUtc(tool.UpdatedAtUtc));
+            cmd.Parameters.AddWithValue("$schema", (object?)tool.InputSchemaJson ?? DBNull.Value);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return tool;
         }
@@ -1204,7 +1206,7 @@ public sealed partial class SqliteWorkerStore
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT tenant_id, tool_name, endpoint_url, description, is_write, default_sensitivity,
-                   requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc
+                   requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc, input_schema_json
             FROM enterprise_mcp_tools
             WHERE tenant_id = $tid AND tool_name = $name
             """;
@@ -1223,7 +1225,7 @@ public sealed partial class SqliteWorkerStore
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             SELECT tenant_id, tool_name, endpoint_url, description, is_write, default_sensitivity,
-                   requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc
+                   requires_expected_version, no_version_applicable, requires_idempotency_key, enabled, updated_at_utc, input_schema_json
             FROM enterprise_mcp_tools
             WHERE tenant_id = $tid
             ORDER BY tool_name ASC
@@ -1234,6 +1236,18 @@ public sealed partial class SqliteWorkerStore
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
             list.Add(ReadEnterpriseMcpTool(reader));
         return list;
+    }
+
+    // Databases written before tools could be registered with a parameter schema.
+    private static async Task UpgradeEnterpriseMcpToolsAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        await using var probe = conn.CreateCommand();
+        probe.CommandText = "SELECT COUNT(*) FROM pragma_table_info('enterprise_mcp_tools') WHERE name = 'input_schema_json'";
+        if ((long)(await probe.ExecuteScalarAsync(ct).ConfigureAwait(false))! > 0)
+            return;
+        await using var upgrade = conn.CreateCommand();
+        upgrade.CommandText = "ALTER TABLE enterprise_mcp_tools ADD COLUMN input_schema_json TEXT NULL";
+        await upgrade.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     // --- Readers ---
@@ -1354,5 +1368,6 @@ public sealed partial class SqliteWorkerStore
             NoVersionApplicable: reader.GetInt64(7) != 0,
             RequiresIdempotencyKey: reader.GetInt64(8) != 0,
             Enabled: reader.GetInt64(9) != 0,
-            UpdatedAtUtc: ParseUtc(reader.GetString(10)));
+            UpdatedAtUtc: ParseUtc(reader.GetString(10)),
+            InputSchemaJson: reader.IsDBNull(11) ? null : reader.GetString(11));
 }

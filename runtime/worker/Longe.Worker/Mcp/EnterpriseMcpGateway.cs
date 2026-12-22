@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
@@ -14,7 +11,8 @@ namespace Longe.Worker.Mcp;
 // F-4, D-88, R-2 §3–§4, R-4 §2, R-7 §2, R-8 §2, S-10, A-11, A-12.
 // Enterprise controlled MCP gateway:
 // - Registration enforces mandatory defaultSensitivity AND write (idempotencyKey + expectedVersion|noVersionApplicable) contract.
-// - Remote Streamable HTTP client uses SocketsHttpHandler { AllowAutoRedirect = false } strictly blocking 3xx redirects.
+// - Calls standard MCP servers over Streamable HTTP (McpClientSession); what such a server must implement for writes,
+//   sensitivity and version conflicts is the contract in docs/longe-worker.md 6.2.
 // - Exchanges a fresh single-use enterprise token per invocation (never caches, never falls back to service account).
 // - Propagates enterprise 403 verbatim and classifies missing/invalid sensitivity tags fail-closed to SensitivityLevel.Secret.
 
@@ -27,7 +25,8 @@ public sealed record RegisterEnterpriseMcpToolRequest(
     bool RequiresExpectedVersion = false,
     bool NoVersionApplicable = false,
     bool RequiresIdempotencyKey = false,
-    bool Enabled = true);
+    bool Enabled = true,
+    JsonElement? InputSchema = null);
 
 public sealed record SetEnterpriseMcpToolEnabledRequest(bool Enabled);
 
@@ -39,267 +38,223 @@ public sealed record EnterpriseMcpHttpInvokeRequest(
     string SingleUseToken,
     string ToolName,
     string ArgumentsJson,
-    string? TargetRef = null,
-    string? ExpectedVersion = null,
-    string? IdempotencyKey = null,
-    string? DecisionId = null);
+    EnterpriseWriteContract? Write = null);
+
+/// <summary>R-2 §4: Sent beside the confirmed arguments of an approved write.</summary>
+public sealed record EnterpriseWriteContract(
+    string? TargetRef,
+    string? ExpectedVersion,
+    string IdempotencyKey,
+    string DecisionId);
+
+/// <summary>What an answer proves about the tool call.</summary>
+public enum EnterpriseCallEffect
+{
+    /// <summary>Nothing: the call was sent and may or may not have run.</summary>
+    Unknown,
+    /// <summary>The call was never sent.</summary>
+    NotSent,
+    /// <summary>The server refused the call without running the tool.</summary>
+    Rejected,
+    /// <summary>The tool ran.</summary>
+    Completed
+}
 
 public sealed record EnterpriseMcpHttpResponse(
-    bool Succeeded,
+    EnterpriseCallEffect Effect,
     int HttpStatusCode,
     string Output,
     string? RawSensitivityTag = null,
     IReadOnlyList<VerifiableObjectRef>? ObjectRefs = null,
     string? ErrorCode = null,
+    bool HasToolOutput = false,
     bool RedirectBlocked = false,
     bool EnterpriseForbidden = false,
     bool VersionConflict = false,
     string? LatestObjectVersion = null,
     string? TargetRef = null)
 {
-    /// <summary>
-    /// The request was attempted but no answer arrived. For a write this proves nothing about whether it happened.
-    /// The text names no host: it can reach the employee and the model (R-8).
-    /// </summary>
-    public static EnterpriseMcpHttpResponse TransportFailure() =>
-        new(Succeeded: false,
-            HttpStatusCode: StatusCodes.Status502BadGateway,
-            Output: "企业 MCP 端点调用失败：连接中断或超时，未收到结果。",
-            ErrorCode: "ENTERPRISE_MCP_TRANSPORT_ERROR");
+    public const string SessionExpired = "ENTERPRISE_MCP_SESSION_EXPIRED";
+
+    public bool Succeeded => Effect == EnterpriseCallEffect.Completed;
 }
 
 public interface IEnterpriseMcpHttpClient
 {
+    /// <summary>
+    /// Runs one tool call in an MCP session of its own. <paramref name="beforeToolCall"/> runs after the handshake; when it
+    /// returns false the call is not sent. For a write <paramref name="ct"/> cancels only the handshake: once sent, the
+    /// answer is awaited (R-9 §3).
+    /// </summary>
     Task<EnterpriseMcpHttpResponse> InvokeAsync(
         EnterpriseMcpHttpInvokeRequest request,
+        Func<Task<bool>>? beforeToolCall = null,
         CancellationToken ct = default);
 }
 
 /// <summary>
-/// R-8 §1–§2, S-10, A-11, A-12: Remote Streamable HTTP client for enterprise MCP endpoints
-/// with <see cref="SocketsHttpHandler.AllowAutoRedirect"/> strictly set to <c>false</c>.
+/// R-8 §1–§2, S-10, A-11, A-12: Carries the Longe contract (docs/longe-worker.md 6.2) over a standard MCP session.
+/// Never follows a redirect. Except for a 403 and the tool's own answer, texts written here name no host (R-8).
 /// </summary>
 public sealed class HttpEnterpriseMcpClient : IEnterpriseMcpHttpClient, IDisposable
 {
-    private readonly HttpClient httpClient;
-    private readonly bool ownsClient;
+    private const string WriteMetaKey = "io.github.xnoetic.longe/write";
+    private const string ResultMetaKey = "io.github.xnoetic.longe/result";
+    private static readonly McpClientLimits Limits = new(MaxResponseBytes: 4 * 1024 * 1024, RequestTimeout: TimeSpan.FromSeconds(30));
 
-    public HttpEnterpriseMcpClient(HttpClient? httpClient = null)
-    {
-        if (httpClient is not null)
-        {
-            this.httpClient = httpClient;
-            ownsClient = false;
-        }
-        else
-        {
-            this.httpClient = new HttpClient(WorkerEndpointPolicy.CreateHandler())
-            {
-                Timeout = TimeSpan.FromSeconds(30)
-            };
-            ownsClient = true;
-        }
-    }
+    private readonly HttpClient httpClient = new(WorkerEndpointPolicy.CreateHandler()) { Timeout = Timeout.InfiniteTimeSpan };
 
     public async Task<EnterpriseMcpHttpResponse> InvokeAsync(
         EnterpriseMcpHttpInvokeRequest request,
+        Func<Task<bool>>? beforeToolCall = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var bodyJson = JsonSerializer.Serialize(new
+        JsonElement arguments;
+        try
         {
-            toolName = request.ToolName,
-            argumentsJson = request.ArgumentsJson,
-            targetRef = request.TargetRef,
-            expectedVersion = request.ExpectedVersion,
-            idempotencyKey = request.IdempotencyKey,
-            decisionId = request.DecisionId
-        }, CoreDigest.Json);
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(request.ArgumentsJson) ? "{}" : request.ArgumentsJson);
+            arguments = doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            arguments = default;
+        }
+        if (arguments.ValueKind != JsonValueKind.Object)
+            return new(EnterpriseCallEffect.Rejected, StatusCodes.Status400BadRequest, "错误：工具参数必须是 JSON 对象，未发出调用。", ErrorCode: "INVALID_TOOL_ARGUMENTS");
 
-        using var httpReq = new HttpRequestMessage(HttpMethod.Post, request.EndpointUrl)
+        var headers = new Dictionary<string, string>
         {
-            Content = new StringContent(bodyJson, Encoding.UTF8, "application/json")
+            ["Authorization"] = $"Bearer {request.SingleUseToken}",
+            ["X-Longe-Tenant-Id"] = request.TenantId,
+            ["X-Longe-Account-Id"] = request.AccountId,
+            ["X-Longe-Auth-Gen"] = request.AuthGeneration.ToString(System.Globalization.CultureInfo.InvariantCulture)
         };
-        httpReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", request.SingleUseToken);
-        httpReq.Headers.TryAddWithoutValidation("X-Longe-Tenant-Id", request.TenantId);
-        httpReq.Headers.TryAddWithoutValidation("X-Longe-Account-Id", request.AccountId);
-        httpReq.Headers.TryAddWithoutValidation("X-Longe-Auth-Gen", request.AuthGeneration.ToString());
-
-        HttpResponseMessage resp;
+        var sent = false;
         try
         {
-            resp = await httpClient.SendAsync(httpReq, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false);
+            await using var session = await McpClientSession.ConnectAsync(httpClient, request.EndpointUrl, headers, Limits, ct).ConfigureAwait(false);
+            if (beforeToolCall is not null && !await beforeToolCall().ConfigureAwait(false))
+                return new(EnterpriseCallEffect.NotSent, StatusCodes.Status403Forbidden, "调用在发出前被取消。", ErrorCode: "TOOL_CALL_WITHHELD");
+
+            sent = true;
+            var result = await session.CallToolAsync(
+                request.ToolName,
+                arguments,
+                request.Write is null ? null : new Dictionary<string, object> { [WriteMetaKey] = request.Write },
+                isWrite: request.Write is not null,
+                request.Write is null ? ct : CancellationToken.None).ConfigureAwait(false);
+            return FromResult(result);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (McpException ex)
         {
-            throw;
+            return FromFailure(ex, sent);
         }
-        catch (Exception)
+        catch (InvalidOperationException)
         {
-            return EnterpriseMcpHttpResponse.TransportFailure();
+            // A string in the result that is not valid Unicode.
+            return FromFailure(new McpException(McpFailure.InvalidResponse), sent);
         }
+    }
 
-        using (resp)
+    private static EnterpriseMcpHttpResponse FromResult(McpToolResult result)
+    {
+        var meta = result.Meta is { } all && all.TryGetProperty(ResultMetaKey, out var own) && own.ValueKind == JsonValueKind.Object ? own : default;
+        var response = new EnterpriseMcpHttpResponse(
+            EnterpriseCallEffect.Completed,
+            StatusCodes.Status200OK,
+            result.Text,
+            RawSensitivityTag: Text(meta, "sensitivity"),
+            ObjectRefs: ReadObjectRefs(meta),
+            HasToolOutput: true,
+            LatestObjectVersion: Text(meta, "currentVersion"),
+            TargetRef: Text(meta, "targetRef"));
+        if (!result.IsError)
+            return response;
+
+        // The tool says it failed, not whether it wrote. Only the contract's own statements prove that it did not.
+        var errorCode = Text(meta, "errorCode");
+        bool? executed = meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("executed", out var e)
+            ? e.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null }
+            : null;
+        var conflict = errorCode == "VERSION_CONFLICT" && executed != true;
+        var forbidden = errorCode == "FORBIDDEN" && executed != true;
+        return response with
         {
-            var statusCode = (int)resp.StatusCode;
+            Effect = conflict || forbidden || executed == false ? EnterpriseCallEffect.Rejected : EnterpriseCallEffect.Unknown,
+            HttpStatusCode = conflict ? StatusCodes.Status409Conflict : forbidden ? StatusCodes.Status403Forbidden : StatusCodes.Status422UnprocessableEntity,
+            ErrorCode = forbidden ? "ENTERPRISE_FORBIDDEN" : errorCode ?? "ENTERPRISE_TOOL_ERROR",
+            VersionConflict = conflict,
+            EnterpriseForbidden = forbidden
+        };
+    }
 
-            // R-8 / A-11: Strictly reject 3xx redirects without ever following Location!
-            if (statusCode is >= 300 and < 400)
-            {
-                return new EnterpriseMcpHttpResponse(
-                    Succeeded: false,
-                    HttpStatusCode: statusCode,
-                    Output: "企业 MCP 端点返回了禁止的 3xx 重定向，已拦截（R-8）。",
-                    ErrorCode: "REDIRECT_FORBIDDEN",
-                    RedirectBlocked: true);
-            }
-
-            var rawBody = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-
-            // A-12 / R-8 §2: Propagate enterprise 403 Forbidden verbatim; NEVER retry or substitute service account!
-            if (resp.StatusCode == HttpStatusCode.Forbidden)
-            {
-                var (errCode, errMsg) = ExtractErrorMessage(rawBody, "ENTERPRISE_FORBIDDEN", "企业侧拒绝该员工访问权限（403）。");
-                return new EnterpriseMcpHttpResponse(
-                    Succeeded: false,
-                    HttpStatusCode: StatusCodes.Status403Forbidden,
-                    Output: errMsg,
-                    ErrorCode: errCode,
+    private static EnterpriseMcpHttpResponse FromFailure(McpException ex, bool sent)
+    {
+        const int badGateway = StatusCodes.Status502BadGateway;
+        var noAnswer = sent ? EnterpriseCallEffect.Unknown : EnterpriseCallEffect.NotSent;
+        switch (ex.Failure)
+        {
+            // A-12 / R-8 §2: The enterprise's own refusal, verbatim. Never retried, never replaced by a service account.
+            case McpFailure.HttpStatus when ex.HttpStatus == StatusCodes.Status403Forbidden:
+                return new(
+                    EnterpriseCallEffect.Rejected,
+                    StatusCodes.Status403Forbidden,
+                    string.IsNullOrWhiteSpace(ex.ServerText) ? "企业侧拒绝该员工访问权限（403）。" : ex.ServerText,
+                    ErrorCode: ex.ServerErrorCode ?? "ENTERPRISE_FORBIDDEN",
                     EnterpriseForbidden: true);
-            }
 
-            // A-11 / R-2 §4: Enterprise 409 VERSION_CONFLICT triggers voiding old card and re-issuing with currentVersion!
-            if (resp.StatusCode == HttpStatusCode.Conflict)
-            {
-                var (errCode, errMsg, latestVersion, targetRef) = ExtractConflictDetails(rawBody);
-                var isVersionConflict = string.Equals(errCode, "VERSION_CONFLICT", StringComparison.OrdinalIgnoreCase) ||
-                                        !string.IsNullOrWhiteSpace(latestVersion);
-                return new EnterpriseMcpHttpResponse(
-                    Succeeded: false,
-                    HttpStatusCode: StatusCodes.Status409Conflict,
-                    Output: errMsg,
-                    ErrorCode: isVersionConflict ? "VERSION_CONFLICT" : errCode,
-                    VersionConflict: isVersionConflict,
-                    LatestObjectVersion: latestVersion,
-                    TargetRef: targetRef);
-            }
+            // A 4xx refuses the request, except that a 408 leaves open how far it got.
+            case McpFailure.HttpStatus:
+                return new(
+                    sent && ex.HttpStatus is >= 400 and < 500 and not StatusCodes.Status408RequestTimeout ? EnterpriseCallEffect.Rejected : noAnswer,
+                    ex.HttpStatus ?? badGateway,
+                    $"企业 MCP 返回错误状态 {ex.HttpStatus}。",
+                    ErrorCode: $"ENTERPRISE_HTTP_{ex.HttpStatus}");
 
-            if (!resp.IsSuccessStatusCode)
-            {
-                var (errCode, errMsg) = ExtractErrorMessage(rawBody, $"ENTERPRISE_HTTP_{statusCode}", $"企业 MCP 返回错误状态 {statusCode}。");
-                return new EnterpriseMcpHttpResponse(
-                    Succeeded: false,
-                    HttpStatusCode: statusCode,
-                    Output: errMsg,
-                    ErrorCode: errCode);
-            }
+            // JSON-RPC 2.0: these four codes mean that the method never ran. Any other code proves nothing.
+            case McpFailure.RpcError:
+                return new(
+                    sent && ex.RpcCode is -32700 or -32600 or -32601 or -32602 ? EnterpriseCallEffect.Rejected : noAnswer,
+                    ex.RpcCode is -32602 ? StatusCodes.Status400BadRequest : badGateway,
+                    ex.RpcCode is -32602 ? "企业 MCP 不接受这次调用的工具名或参数。" : $"企业 MCP 返回协议错误 {ex.RpcCode}。",
+                    ErrorCode: "ENTERPRISE_MCP_RPC_ERROR");
 
-            return ParseSuccessBody(rawBody, statusCode);
+            // R-8 / A-11: A redirect is refused, never followed. It does not say what the server did before answering.
+            case McpFailure.Redirect:
+                return new(noAnswer, badGateway, "企业 MCP 端点返回了禁止的 3xx 重定向，已拦截（R-8）。", ErrorCode: "REDIRECT_FORBIDDEN", RedirectBlocked: true);
+            case McpFailure.SessionExpired:
+                return new(noAnswer, badGateway, "企业 MCP 会话已失效。", ErrorCode: EnterpriseMcpHttpResponse.SessionExpired);
+            case McpFailure.UnsupportedVersion:
+                return new(noAnswer, badGateway, "企业 MCP 端点的协议版本不受支持。", ErrorCode: "ENTERPRISE_MCP_VERSION_UNSUPPORTED");
+            case McpFailure.NoTools or McpFailure.InvalidResponse:
+                return new(noAnswer, badGateway, "企业 MCP 端点的响应不符合 MCP 协议。", ErrorCode: "ENTERPRISE_MCP_INVALID_RESPONSE");
+            case McpFailure.TooLarge:
+                return new(noAnswer, badGateway, "企业 MCP 端点的响应超过上限，已丢弃。", ErrorCode: "ENTERPRISE_MCP_RESPONSE_TOO_LARGE");
+            default:
+                return new(noAnswer, badGateway, "企业 MCP 端点调用失败：连接中断或超时，未收到结果。", ErrorCode: "ENTERPRISE_MCP_TRANSPORT_ERROR");
         }
     }
 
-    private static EnterpriseMcpHttpResponse ParseSuccessBody(string rawBody, int statusCode)
+    private static VerifiableObjectRef[] ReadObjectRefs(JsonElement meta)
     {
-        if (string.IsNullOrWhiteSpace(rawBody))
-            return new EnterpriseMcpHttpResponse(true, statusCode, string.Empty, RawSensitivityTag: null, ObjectRefs: []);
-
+        if (meta.ValueKind != JsonValueKind.Object || !meta.TryGetProperty("objectRefs", out var refs) || refs.ValueKind != JsonValueKind.Array)
+            return [];
         try
         {
-            using var doc = JsonDocument.Parse(rawBody);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                return new EnterpriseMcpHttpResponse(true, statusCode, rawBody, RawSensitivityTag: null, ObjectRefs: []);
-
-            var root = doc.RootElement;
-            var output = TryGetString(root, "output") ?? TryGetString(root, "result") ?? rawBody;
-            var rawTag = TryGetString(root, "sensitivityTag") ?? TryGetString(root, "sensitivity");
-            var targetRef = TryGetString(root, "targetRef");
-            var currentVersion = TryGetString(root, "currentVersion") ?? TryGetString(root, "version");
-
-            var objectRefs = new List<VerifiableObjectRef>();
-            if (root.TryGetProperty("objectRefs", out var refsEl) && refsEl.ValueKind == JsonValueKind.Array)
-            {
-                var deserialized = refsEl.Deserialize<VerifiableObjectRef[]>(CoreDigest.Json);
-                if (deserialized is not null)
-                    objectRefs.AddRange(deserialized);
-            }
-
-            return new EnterpriseMcpHttpResponse(
-                Succeeded: true,
-                HttpStatusCode: statusCode,
-                Output: output,
-                RawSensitivityTag: rawTag,
-                ObjectRefs: objectRefs,
-                LatestObjectVersion: currentVersion,
-                TargetRef: targetRef);
+            return refs.Deserialize<VerifiableObjectRef[]>(CoreDigest.Json) ?? [];
         }
         catch (JsonException)
         {
-            return new EnterpriseMcpHttpResponse(true, statusCode, rawBody, RawSensitivityTag: null, ObjectRefs: []);
+            return [];
         }
     }
 
-    private static (string ErrorCode, string Message) ExtractErrorMessage(string rawBody, string fallbackCode, string fallbackMessage)
-    {
-        if (string.IsNullOrWhiteSpace(rawBody))
-            return (fallbackCode, fallbackMessage);
+    private static string? Text(JsonElement obj, string name) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-        try
-        {
-            using var doc = JsonDocument.Parse(rawBody);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                var code = TryGetString(doc.RootElement, "errorCode") ?? TryGetString(doc.RootElement, "code") ?? fallbackCode;
-                var msg = TryGetString(doc.RootElement, "message") ?? TryGetString(doc.RootElement, "error") ?? TryGetString(doc.RootElement, "output") ?? rawBody;
-                return (code, msg);
-            }
-        }
-        catch (JsonException)
-        {
-            // Plain text response body
-        }
-
-        return (fallbackCode, rawBody);
-    }
-
-    private static (string ErrorCode, string Message, string? CurrentVersion, string? TargetRef) ExtractConflictDetails(string rawBody)
-    {
-        if (string.IsNullOrWhiteSpace(rawBody))
-            return ("VERSION_CONFLICT", "企业侧返回版本冲突（409）。", null, null);
-
-        try
-        {
-            using var doc = JsonDocument.Parse(rawBody);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                var root = doc.RootElement;
-                var code = TryGetString(root, "errorCode") ?? "VERSION_CONFLICT";
-                var msg = TryGetString(root, "message") ?? TryGetString(root, "output") ?? "目标对象版本已变更（VERSION_CONFLICT）。";
-                var ver = TryGetString(root, "currentVersion") ?? TryGetString(root, "latestVersion") ?? TryGetString(root, "latestObjectVersion");
-                var tref = TryGetString(root, "targetRef");
-                return (code, msg, ver, tref);
-            }
-        }
-        catch (JsonException)
-        {
-            // Ignore
-        }
-
-        return ("VERSION_CONFLICT", rawBody, null, null);
-    }
-
-    private static string? TryGetString(JsonElement obj, string propName)
-    {
-        if (obj.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.String)
-            return prop.GetString();
-        return null;
-    }
-
-    public void Dispose()
-    {
-        if (ownsClient)
-            httpClient.Dispose();
-    }
+    public void Dispose() => httpClient.Dispose();
 }
 
 public sealed record EnterpriseReadInvocationResult(
@@ -373,6 +328,18 @@ public sealed class EnterpriseMcpGateway(
             }
         }
 
+        // S-10: Optional parameter schema. It is what the model is told, not a check of the arguments.
+        string? inputSchemaJson = null;
+        if (request.InputSchema is { ValueKind: not JsonValueKind.Null } schema)
+        {
+            var valid = McpToolSchema.TryValidate(schema, out var problem);
+            if (valid && request.IsWrite && request.RequiresExpectedVersion && !McpToolSchema.DeclaresExpectedVersion(schema))
+                (valid, problem) = (false, "要求期望版本的写工具须在 properties 中声明字符串 expectedVersion（R-2）");
+            if (!valid)
+                return ServiceOutcome<WorkerEnterpriseMcpToolRecord>.Fail(StatusCodes.Status400BadRequest, "INVALID_INPUT_SCHEMA", $"参数定义 inputSchema 不可用：{problem}。");
+            inputSchemaJson = request.IsWrite && request.RequiresExpectedVersion ? McpToolSchema.RequireExpectedVersion(schema.GetRawText()) : schema.GetRawText();
+        }
+
         var record = new WorkerEnterpriseMcpToolRecord(
             TenantId: tenantId,
             ToolName: request.ToolName.Trim(),
@@ -384,7 +351,8 @@ public sealed class EnterpriseMcpGateway(
             NoVersionApplicable: request.NoVersionApplicable,
             RequiresIdempotencyKey: request.RequiresIdempotencyKey,
             Enabled: request.Enabled,
-            UpdatedAtUtc: clock.GetUtcNow());
+            UpdatedAtUtc: clock.GetUtcNow(),
+            InputSchemaJson: inputSchemaJson);
 
         await store.UpsertEnterpriseMcpToolAsync(record, ct).ConfigureAwait(false);
 
@@ -465,9 +433,9 @@ public sealed class EnterpriseMcpGateway(
                 ? new ToolWriteContract(tool.RequiresExpectedVersion, tool.RequiresIdempotencyKey, tool.NoVersionApplicable)
                 : null,
             IsExternalPersonalMcp: false,
-            ParametersSchemaJson: tool.IsWrite ? WriteParametersSchema(tool.RequiresExpectedVersion) : null);
+            ParametersSchemaJson: tool.InputSchemaJson ?? (tool.IsWrite ? WriteParametersSchema(tool.RequiresExpectedVersion) : null));
 
-    // R-2 §4: The arguments a confirmation card binds. Registration carries no further parameter schema.
+    // R-2 §4: The arguments a confirmation card binds, for a write registered without an inputSchema.
     private static string WriteParametersSchema(bool requiresExpectedVersion) => JsonSerializer.Serialize(new
     {
         type = "object",
@@ -495,94 +463,97 @@ public sealed class EnterpriseMcpGateway(
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(tool);
 
-        // R-9: Verify live account status & auth generation before dispatching read!
-        var liveAccount = await store.GetAccountAsync(principal.TenantId, principal.AccountId, ct).ConfigureAwait(false);
-        if (liveAccount is null ||
-            !WorkerLifecyclePolicy.CanDispatch(
-                new WorkerAccountRecord(liveAccount.Status, liveAccount.AuthGeneration, liveAccount.DataRetained),
-                principal.AuthGeneration,
-                WorkerRuntimeOp.ToolRead))
+        EnterpriseReadInvocationResult Refused(string errorCode, string message, bool reauthRequired = false) =>
+            new(Succeeded: false, Output: message, EffectiveSensitivity: currentWatermark, ObjectRefs: [], ErrorCode: errorCode, ReauthRequired: reauthRequired);
+
+        // R-9, R-4 §2: The live account and tool.
+        async Task<(WorkerEnterpriseMcpToolRecord? Tool, EnterpriseReadInvocationResult? Refusal)> CheckBoundaryAsync(CancellationToken checkCt)
         {
-            return new EnterpriseReadInvocationResult(
-                Succeeded: false,
-                Output: "账号已被停用或代次已失效，拒绝调用企业工具（R-9）。",
-                EffectiveSensitivity: currentWatermark,
-                ObjectRefs: [],
-                ErrorCode: "ACCOUNT_INACTIVE");
+            var liveAccount = await store.GetAccountAsync(principal.TenantId, principal.AccountId, checkCt).ConfigureAwait(false);
+            if (liveAccount is null ||
+                !WorkerLifecyclePolicy.CanDispatch(
+                    new WorkerAccountRecord(liveAccount.Status, liveAccount.AuthGeneration, liveAccount.DataRetained),
+                    principal.AuthGeneration,
+                    WorkerRuntimeOp.ToolRead))
+            {
+                return (null, Refused("ACCOUNT_INACTIVE", "账号已被停用或代次已失效，拒绝调用企业工具（R-9）。"));
+            }
+
+            return await GetToolAsync(tool.TenantId, tool.ToolName, checkCt).ConfigureAwait(false) is { Enabled: true } live
+                ? (live, null)
+                : (null, Refused("TOOL_DISABLED", $"企业工具 {tool.ToolName} 已停用（R-4）。"));
         }
 
-        // Re-check live tool enabled state (R-4 §2).
-        var liveTool = await GetToolAsync(tool.TenantId, tool.ToolName, ct).ConfigureAwait(false);
-        if (liveTool is null || !liveTool.Enabled)
-        {
-            return new EnterpriseReadInvocationResult(
-                Succeeded: false,
-                Output: $"企业工具 {tool.ToolName} 已停用（R-4）。",
-                EffectiveSensitivity: currentWatermark,
-                ObjectRefs: [],
-                ErrorCode: "TOOL_DISABLED");
-        }
-
-        // R-8 §2: Real-time single-use enterprise token exchange on EVERY call!
-        var exchange = await tokenExchangeClient.ExchangeAsync(
-            new TokenExchangeRequest(
-                TenantId: principal.TenantId,
-                AccountId: principal.AccountId,
-                AuthGeneration: principal.AuthGeneration,
-                TargetTool: liveTool.ToolName,
-                Purpose: TokenExchangePurpose.Interactive,
-                RoutineId: null),
-            ct).ConfigureAwait(false);
-
-        if (!exchange.Succeeded || string.IsNullOrWhiteSpace(exchange.SingleUseToken))
-        {
-            return new EnterpriseReadInvocationResult(
-                Succeeded: false,
-                Output: exchange.ErrorMessage ?? "需重新登录后继续",
-                EffectiveSensitivity: currentWatermark,
-                ObjectRefs: [],
-                ErrorCode: exchange.ErrorCode ?? "REAUTH_REQUIRED",
-                ReauthRequired: exchange.ReauthRequired || exchange.ErrorCode == "REAUTH_REQUIRED");
-        }
-
-        using var lease = activeCalls.Register(
-            new ActiveCallMetadata(
-                CallId: $"mcp_{Guid.NewGuid():N}",
-                TenantId: principal.TenantId,
-                AccountId: principal.AccountId,
-                SessionId: sessionId,
-                TaskId: taskId,
-                Kind: "enterprise_mcp_read",
-                ToolName: liveTool.ToolName,
-                CurrentWatermark: currentWatermark),
-            ct);
-
+        WorkerEnterpriseMcpToolRecord liveTool;
         EnterpriseMcpHttpResponse resp;
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            resp = await httpClient.InvokeAsync(
-                new EnterpriseMcpHttpInvokeRequest(
-                    EndpointUrl: liveTool.EndpointUrl,
+            var boundary = await CheckBoundaryAsync(ct).ConfigureAwait(false);
+            if (boundary.Refusal is not null)
+                return boundary.Refusal;
+            liveTool = boundary.Tool!;
+
+            // R-8 §2: Real-time single-use enterprise token exchange on EVERY call!
+            var exchange = await tokenExchangeClient.ExchangeAsync(
+                new TokenExchangeRequest(
                     TenantId: principal.TenantId,
                     AccountId: principal.AccountId,
                     AuthGeneration: principal.AuthGeneration,
-                    SingleUseToken: exchange.SingleUseToken,
+                    TargetTool: liveTool.ToolName,
+                    Purpose: TokenExchangePurpose.Interactive,
+                    RoutineId: null),
+                ct).ConfigureAwait(false);
+
+            if (!exchange.Succeeded || string.IsNullOrWhiteSpace(exchange.SingleUseToken))
+            {
+                return Refused(
+                    exchange.ErrorCode ?? "REAUTH_REQUIRED",
+                    exchange.ErrorMessage ?? "需重新登录后继续",
+                    exchange.ReauthRequired || exchange.ErrorCode == "REAUTH_REQUIRED");
+            }
+
+            using var lease = activeCalls.Register(
+                new ActiveCallMetadata(
+                    CallId: $"mcp_{Guid.NewGuid():N}",
+                    TenantId: principal.TenantId,
+                    AccountId: principal.AccountId,
+                    SessionId: sessionId,
+                    TaskId: taskId,
+                    Kind: "enterprise_mcp_read",
                     ToolName: liveTool.ToolName,
-                    ArgumentsJson: argumentsJson),
-                lease.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && lease.CancellationReason is not null)
-        {
-            return new EnterpriseReadInvocationResult(
-                Succeeded: false,
-                Output: $"企业工具 {liveTool.ToolName} 调用已因实时策略收紧（{lease.CancellationReason}）立即中止（R-4）。",
-                EffectiveSensitivity: currentWatermark,
-                ObjectRefs: [],
-                ErrorCode: lease.CancellationReason);
+                    CurrentWatermark: currentWatermark),
+                ct);
+
+            EnterpriseReadInvocationResult? refusal = null;
+            try
+            {
+                resp = await httpClient.InvokeAsync(
+                    new EnterpriseMcpHttpInvokeRequest(
+                        EndpointUrl: liveTool.EndpointUrl,
+                        TenantId: principal.TenantId,
+                        AccountId: principal.AccountId,
+                        AuthGeneration: principal.AuthGeneration,
+                        SingleUseToken: exchange.SingleUseToken,
+                        ToolName: liveTool.ToolName,
+                        ArgumentsJson: argumentsJson),
+                    async () => (refusal = (await CheckBoundaryAsync(lease.Token).ConfigureAwait(false)).Refusal) is null,
+                    lease.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && lease.CancellationReason is not null)
+            {
+                return Refused(lease.CancellationReason, $"企业工具 {liveTool.ToolName} 调用已因实时策略收紧（{lease.CancellationReason}）立即中止（R-4）。");
+            }
+            if (refusal is not null)
+                return refusal;
+
+            // MCP: a lost session is replaced by a new one. Only a read may be sent again, once, with a token of its own.
+            if (resp.ErrorCode != EnterpriseMcpHttpResponse.SessionExpired || attempt == 2)
+                break;
         }
 
         // R-7 §2, A-11: Missing or unrecognized sensitivity tag fails closed to SensitivityLevel.Secret!
-        var effectiveSensitivity = resp.Succeeded
+        // An error text written by the tool is tool output too.
+        var effectiveSensitivity = resp.HasToolOutput
             ? WorkerTaintPolicy.ClassifyRawToolOutputTag(liveTool.DefaultSensitivity, resp.RawSensitivityTag)
             : currentWatermark;
 
@@ -626,18 +597,31 @@ public sealed class EnterpriseMcpGateway(
         CancellationToken ct)
     {
         if (tool.IsWrite)
-            return new EnterpriseMcpHttpResponse(false, StatusCodes.Status403Forbidden, "写入类工具不能由例行直接调用（R-2）。", ErrorCode: "PRECHECK_TOOL_IS_WRITE");
+            return new EnterpriseMcpHttpResponse(EnterpriseCallEffect.NotSent, StatusCodes.Status403Forbidden, "写入类工具不能由例行直接调用（R-2）。", ErrorCode: "PRECHECK_TOOL_IS_WRITE");
 
-        var response = await httpClient.InvokeAsync(
-            new EnterpriseMcpHttpInvokeRequest(
-                EndpointUrl: tool.EndpointUrl,
-                TenantId: account.TenantId,
-                AccountId: account.AccountId,
-                AuthGeneration: account.AuthGeneration,
-                SingleUseToken: singleUseToken,
-                ToolName: tool.ToolName,
-                ArgumentsJson: "{}"),
-            ct).ConfigureAwait(false);
+        var callId = $"mcp_{Guid.NewGuid():N}";
+        using var lease = activeCalls.Register(
+            new ActiveCallMetadata(callId, account.TenantId, account.AccountId, SessionId: callId, TaskId: callId, Kind: "enterprise_mcp_read", ToolName: tool.ToolName),
+            ct);
+        EnterpriseMcpHttpResponse response;
+        try
+        {
+            response = await httpClient.InvokeAsync(
+                new EnterpriseMcpHttpInvokeRequest(
+                    EndpointUrl: tool.EndpointUrl,
+                    TenantId: account.TenantId,
+                    AccountId: account.AccountId,
+                    AuthGeneration: account.AuthGeneration,
+                    SingleUseToken: singleUseToken,
+                    ToolName: tool.ToolName,
+                    ArgumentsJson: "{}"),
+                ct: lease.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && lease.CancellationReason is { } reason)
+        {
+            // R-4 §2: The tool was disabled or the account suspended meanwhile.
+            response = new(EnterpriseCallEffect.Unknown, StatusCodes.Status403Forbidden, "调用已因实时策略收紧立即中止（R-4）。", ErrorCode: reason);
+        }
 
         await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
             AuditId: $"aud_{Guid.NewGuid():N}",
@@ -660,13 +644,14 @@ public sealed class EnterpriseMcpGateway(
     }
 
     /// <summary>
-    /// Dispatches an approved enterprise MCP write HTTP request carrying expectedVersion, idempotencyKey, and decisionId.
+    /// Sends an approved write once: the confirmed payload as the tool's arguments, the write contract beside it.
     /// </summary>
     internal Task<EnterpriseMcpHttpResponse> DispatchApprovedWriteAsync(
         WorkerEnterpriseMcpToolRecord tool,
         WorkerDecisionRecord decision,
         string singleUseToken,
-        CancellationToken ct) =>
+        Func<Task<bool>> beforeToolCall,
+        CancellationToken handshakeCt) =>
         httpClient.InvokeAsync(
             new EnterpriseMcpHttpInvokeRequest(
                 EndpointUrl: tool.EndpointUrl,
@@ -676,9 +661,7 @@ public sealed class EnterpriseMcpGateway(
                 SingleUseToken: singleUseToken,
                 ToolName: tool.ToolName,
                 ArgumentsJson: decision.PayloadJson,
-                TargetRef: decision.TargetRef,
-                ExpectedVersion: decision.ExpectedVersion,
-                IdempotencyKey: decision.IdempotencyKey,
-                DecisionId: decision.DecisionId),
-            ct);
+                Write: new EnterpriseWriteContract(decision.TargetRef, decision.ExpectedVersion, decision.IdempotencyKey, decision.DecisionId)),
+            beforeToolCall,
+            handshakeCt);
 }

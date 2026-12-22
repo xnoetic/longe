@@ -133,6 +133,44 @@ export function ensureWorkerDll() {
   return workerDll
 }
 
+// One MCP endpoint (Streamable HTTP, 2025-11-25) with the enterprise contract of docs/longe-worker.md 6.2.
+// `onCall(params, req)` returns the tools/call result.
+export function enterpriseMcp(onCall) {
+  const sessions = new Map()
+  return async (req, res, body) => {
+    const session = req.headers['mcp-session-id']
+    const send = (status, message, headers = {}) =>
+      res.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(JSON.stringify({ jsonrpc: '2.0', ...message }))
+    if (req.method === 'DELETE') {
+      sessions.delete(session)
+      res.writeHead(204).end()
+      return
+    }
+    if (body.method === 'initialize') {
+      const id = randomBytes(16).toString('hex')
+      sessions.set(id, req.headers.authorization)
+      send(200, {
+        id: body.id,
+        result: { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'mock-erp', version: '1' } }
+      }, { 'Mcp-Session-Id': id })
+      return
+    }
+    if (!sessions.has(session) || sessions.get(session) !== req.headers.authorization || req.headers['mcp-protocol-version'] !== '2025-11-25') {
+      send(400, { error: { code: -32600, message: 'session, credential or protocol version is wrong' } })
+      return
+    }
+    if (body.method === 'notifications/initialized') {
+      res.writeHead(202).end()
+      return
+    }
+    if (body.method === 'tools/call') send(200, { id: body.id, result: onCall(body.params, req) })
+    else send(200, { id: body.id, error: { code: -32601, message: 'Method not found' } })
+  }
+}
+
+export const toolText = (text, meta, isError = false) =>
+  ({ content: [{ type: 'text', text }], isError, _meta: { 'io.github.xnoetic.longe/result': meta } })
+
 // Page-level fixture: the iframe fills the viewport, and the host decides at any moment whose ticket it hands out.
 export async function startWorkbench(t) {
   assert.ok(chrome, 'System Chrome/Chromium executable is required for A-18 browser verification')
@@ -149,21 +187,18 @@ export async function startWorkbench(t) {
 
   const state = { account: 'emp-a', renew: 'ok', conflictVersion: null }
   const writes = []
+  const erp = enterpriseMcp(params => {
+    const conflict = state.conflictVersion
+    state.conflictVersion = null
+    if (conflict) return toolText('对象已被改版', { errorCode: 'VERSION_CONFLICT', currentVersion: conflict }, true)
+    writes.push(params)
+    return toolText('已更新', { sensitivity: 'confidential' })
+  })
   const ent = await listenHttp(async (req, res) => {
     const body = await readJsonBody(req)
-    const conflict = req.url !== '/token-exchange' && state.conflictVersion
-    res.writeHead(conflict ? 409 : 200, { 'Content-Type': 'application/json' })
-    if (conflict) {
-      state.conflictVersion = null
-      res.end(JSON.stringify({ errorCode: 'VERSION_CONFLICT', currentVersion: conflict, message: '对象已被改版' }))
-      return
-    }
-    if (req.url === '/token-exchange') {
-      res.end(JSON.stringify({ token: `sut-${randomBytes(6).toString('hex')}`, expiresInSeconds: 30 }))
-      return
-    }
-    writes.push(body)
-    res.end(JSON.stringify({ output: '已更新', sensitivityTag: 'confidential' }))
+    if (req.url !== '/token-exchange') return erp(req, res, body)
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ token: `sut-${randomBytes(6).toString('hex')}`, expiresInSeconds: 30 }))
   })
   t.after(() => ent.server.close())
 

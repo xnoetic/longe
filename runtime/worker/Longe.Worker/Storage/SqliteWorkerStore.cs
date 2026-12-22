@@ -339,6 +339,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     requires_idempotency_key INTEGER NOT NULL DEFAULT 0,
                     enabled INTEGER NOT NULL DEFAULT 1,
                     updated_at_utc TEXT NOT NULL,
+                    input_schema_json TEXT NULL,
                     PRIMARY KEY (tenant_id, tool_name)
                 );
 
@@ -458,6 +459,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                 """;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             await UpgradeRoutineTablesAsync(conn, ct).ConfigureAwait(false);
+            await UpgradeEnterpriseMcpToolsAsync(conn, ct).ConfigureAwait(false);
             initialized = true;
         }
         finally

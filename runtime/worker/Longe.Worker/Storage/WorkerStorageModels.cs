@@ -277,7 +277,8 @@ public sealed record WorkerEnterpriseMcpToolRecord(
     bool NoVersionApplicable,
     bool RequiresIdempotencyKey,
     bool Enabled,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    string? InputSchemaJson = null);
 
 /// <summary>R-9, A-13a, A-13b: Summary of purged account resources during permanent offboard.</summary>
 public sealed record AccountPurgeSummary(

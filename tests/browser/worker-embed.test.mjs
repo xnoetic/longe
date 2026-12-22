@@ -21,8 +21,8 @@ import { spawn } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import {
-  chrome, ensureWorkerDll, getFreePort, issueAdminJwt, issueDataJwt, issueEmbedTicket, listenHttp, readJsonBody,
-  startWorkbench, waitForHealthz
+  chrome, enterpriseMcp, ensureWorkerDll, getFreePort, issueAdminJwt, issueDataJwt, issueEmbedTicket, listenHttp, readJsonBody,
+  startWorkbench, toolText, waitForHealthz
 } from './worker-embed-harness.mjs'
 
 test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming, interview, confirm, memory undo, read-only cross-client, renewal & isolation', async t => {
@@ -47,6 +47,11 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
   // 1. Mock Enterprise Token Exchange + Enterprise Write MCP server
   let enterpriseWriteCount = 0
   let tokenExchangeCount = 0
+  const erp = enterpriseMcp((params, req) => {
+    enterpriseWriteCount++
+    assert.match(req.headers.authorization || '', /^Bearer sut-e2e-emp-a-/)
+    return toolText(`合同 ${params._meta['io.github.xnoetic.longe/write'].targetRef} 已批准更新`, { sensitivity: 'internal' })
+  })
   const entServer = await listenHttp(async (req, res) => {
     const body = await readJsonBody(req)
     if (req.url === '/token-exchange') {
@@ -55,13 +60,7 @@ test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming,
       res.end(JSON.stringify({ token: `sut-e2e-${body.accountId}-${tokenExchangeCount}`, expiresInSeconds: 30 }))
       return
     }
-    if (req.url === '/mcp/write') {
-      enterpriseWriteCount++
-      assert.match(req.headers.authorization || '', /^Bearer sut-e2e-emp-a-/)
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ output: `合同 ${body.targetRef} 已批准更新`, sensitivityTag: 'internal' }))
-      return
-    }
+    if (req.url === '/mcp/write') return erp(req, res, body)
     res.writeHead(404).end()
   })
   t.after(() => entServer.server.close())
