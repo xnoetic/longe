@@ -2,7 +2,7 @@
 
 [词表](01-glossary.md) · [场景](02-scenarios.md) · [接入契约](04-protocol.md) · [验收](06-acceptance.md)
 
-按 [D-88](../decisions.md) 与 [D-90](../decisions.md) 定稿。以下规则约束尚未实现的新模块 `Longe Worker`；标有「要形式化」的四条须在动代码前先在 `formal/` 建 Lean 模型并证完性质。桌面版工作台规则（[workbench/03-rules.md](../workbench/03-rules.md)）保持不变。
+按 [D-88](../decisions.md) 与 [D-90](../decisions.md) 定稿。以下规则约束 `Longe Worker`；标有「要形式化」的四条已在 `formal/` 建 Lean 模型并证完性质，覆盖范围见 [formal/README.md](../../formal/README.md)。桌面版工作台规则（[workbench/03-rules.md](../workbench/03-rules.md)）保持不变。
 
 ## R-1 多账户、跨客户端受控只读与租户硬隔离（要形式化）
 
