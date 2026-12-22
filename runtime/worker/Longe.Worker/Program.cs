@@ -44,6 +44,13 @@ builder.Services.AddLongeWorker(options =>
 
     if (bool.TryParse(builder.Configuration["LongeWorker:IsProduction"], out var isProd))
         options.KeyEncryption.IsProduction = isProd;
+
+    // R-1: only a development host may fall back to an ephemeral random signing key;
+    // every other environment must supply LongeWorker:SigningKeyBase64 (>= 32 bytes) or startup fails.
+    options.Auth.RequireConfiguredSigningKey = !builder.Environment.IsDevelopment();
+    var signingKey = builder.Configuration["LongeWorker:SigningKeyBase64"];
+    if (!string.IsNullOrWhiteSpace(signingKey))
+        options.Auth.SigningKeyBytes = Convert.FromBase64String(signingKey.Trim());
 });
 
 var app = builder.Build();

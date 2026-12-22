@@ -86,6 +86,7 @@ public sealed record SessionDetailView(
     SessionSummaryView Session,
     long HeadSeq,
     long HeadEventSeq,
+    string EventEpoch,
     bool TurnRunning,
     IReadOnlyList<WorkerSessionEntryRecord> Entries,
     IReadOnlyList<AttachmentMetaView> Attachments);
@@ -442,8 +443,22 @@ public sealed class WorkerSessionService(
         if (!gate.Succeeded)
             return ServiceOutcome<SessionSummaryView>.Fail(gate.StatusCode, gate.ErrorCode!, gate.ErrorMessage!);
 
-        var archived = await store.ArchiveSessionAsync(sessionId, ct).ConfigureAwait(false);
-        return ServiceOutcome<SessionSummaryView>.Ok(ToSummary(archived, readOnlyCrossClient: false));
+        // R-2: archive serializes with turn submission under the session lock and refuses while a turn runs,
+        // so a turn accepted just before archive cannot keep writing into an archived session.
+        var sem = GetSessionLock(sessionId);
+        await sem.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (activeTurns.ContainsKey(sessionId))
+                return ServiceOutcome<SessionSummaryView>.Fail(StatusCodes.Status409Conflict, "TURN_IN_PROGRESS", "当前会话有运行中的回合，请先停止或等待结束后再归档。");
+
+            var archived = await store.ArchiveSessionAsync(sessionId, ct).ConfigureAwait(false);
+            return ServiceOutcome<SessionSummaryView>.Ok(ToSummary(archived, readOnlyCrossClient: false));
+        }
+        finally
+        {
+            sem.Release();
+        }
     }
 
     public async Task<ServiceOutcome<IReadOnlyList<WorkerDecisionRecord>>> ListSessionDecisionsAsync(
@@ -887,14 +902,18 @@ public sealed class WorkerSessionService(
     public async Task<EventStreamAttachOutcome> AttachEventStreamAsync(
         AuthenticatedDataPrincipal principal,
         string sessionId,
-        long afterSeq,
+        WorkerEventCursor cursor,
         CancellationToken ct = default)
     {
         var gate = await AuthorizeSessionAsync(principal, sessionId, WorkerDataOp.SessionRead, ct).ConfigureAwait(false);
         if (!gate.Succeeded)
             return new EventStreamAttachOutcome(false, gate.StatusCode, null, null, gate.ErrorCode, gate.ErrorMessage);
 
-        var subscription = eventBus.Subscribe(sessionId, afterSeq);
+        // R-2 §2: epoch-qualified cursor; R-1 / D-90 Q2: subscriber identity filters audience-scoped events.
+        var subscription = eventBus.Subscribe(
+            sessionId,
+            cursor,
+            new WorkerEventAudience(principal.Principal.TenantId, principal.Principal.ClientAppId, principal.Principal.AccountId));
         var snapshot = subscription.Mode == WorkerCursorMode.SnapshotResync
             ? await BuildDetailAsync(gate.Session!, gate.ReadOnlyCrossClient, ct).ConfigureAwait(false)
             : null;
@@ -1721,6 +1740,7 @@ public sealed class WorkerSessionService(
             Session: ToSummary(session, readOnlyCrossClient),
             HeadSeq: headSeq,
             HeadEventSeq: eventBus.GetCurrentHeadSeq(session.SessionId),
+            EventEpoch: eventBus.Epoch,
             TurnRunning: activeTurns.ContainsKey(session.SessionId),
             Entries: entries,
             Attachments: attachments.Select(ToAttachmentMeta).ToArray());

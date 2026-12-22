@@ -124,7 +124,8 @@ public sealed class WorkerMemoryService(
             TenantId: principal.Principal.TenantId,
             ClientAppId: principal.Principal.ClientAppId,
             AccountId: principal.Principal.AccountId,
-            Content: proposedContent.Trim(),
+            // R-3 §2 / D-90 Q4: store the matched span of the user's own original message, not the model's string.
+            Content: verification.MatchedOriginal!,
             SourceSessionId: sessionId,
             SourceSeq: sourceSeq,
             SensitivityLevel: inheritedLevel,
@@ -147,7 +148,9 @@ public sealed class WorkerMemoryService(
             undoEndpoint = $"/v1/memories/{record.MemoryId}/undo"
         }, CoreDigest.Json);
 
-        eventBus.Publish(sessionId, "memorySaved", eventPayload);
+        // R-1 / R-3 / D-90 Q2: memory content is scoped to (T, C, A); never fan it out to cross-client read-only viewers.
+        eventBus.Publish(sessionId, "memorySaved", eventPayload, new WorkerEventAudience(
+            principal.Principal.TenantId, principal.Principal.ClientAppId, principal.Principal.AccountId));
 
         return new(true, StatusCodes.Status201Created, record);
     }

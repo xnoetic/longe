@@ -136,7 +136,8 @@ public sealed class DelegateToolProvider(
     }
 }
 
-public sealed record SseEventFrame(long? Id, string EventType, string DataJson);
+// Id is the numeric seq part of the SSE id; RawId is the full `epoch:seq` cursor (R-2 §2).
+public sealed record SseEventFrame(long? Id, string EventType, string DataJson, string? RawId = null);
 
 public sealed class WorkerTestHost : IAsyncDisposable
 {
@@ -270,16 +271,27 @@ public sealed class WorkerTestHost : IAsyncDisposable
         return doc.RootElement.GetProperty("sessionId").GetString()!;
     }
 
-    public async Task<IReadOnlyList<SseEventFrame>> ReadSseUntilAsync(
+    public Task<IReadOnlyList<SseEventFrame>> ReadSseUntilAsync(
         string bearerToken,
         string sessionId,
         long afterSeq,
         Func<SseEventFrame, bool> stopPredicate,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null) =>
+        ReadSseUntilAsync(bearerToken, sessionId, afterSeq.ToString(System.Globalization.CultureInfo.InvariantCulture), stopPredicate, timeout);
+
+    public async Task<IReadOnlyList<SseEventFrame>> ReadSseUntilAsync(
+        string bearerToken,
+        string sessionId,
+        string afterSeqCursor,
+        Func<SseEventFrame, bool> stopPredicate,
+        TimeSpan? timeout = null,
+        string? lastEventId = null)
     {
         using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(10));
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"/v1/sessions/{sessionId}/events?afterSeq={afterSeq}");
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"/v1/sessions/{sessionId}/events?afterSeq={Uri.EscapeDataString(afterSeqCursor)}");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        if (lastEventId is not null)
+            req.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
         using var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
 
@@ -288,6 +300,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
         long? currentId = null;
+        string? currentRawId = null;
         string? currentEvent = null;
         var dataLines = new List<string>();
 
@@ -301,12 +314,13 @@ public sealed class WorkerTestHost : IAsyncDisposable
             {
                 if (currentEvent is not null)
                 {
-                    var frame = new SseEventFrame(currentId, currentEvent, string.Join("\n", dataLines));
+                    var frame = new SseEventFrame(currentId, currentEvent, string.Join("\n", dataLines), currentRawId);
                     frames.Add(frame);
                     if (stopPredicate(frame))
                         break;
                 }
                 currentId = null;
+                currentRawId = null;
                 currentEvent = null;
                 dataLines.Clear();
                 continue;
@@ -314,7 +328,9 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
             if (line.StartsWith("id:", StringComparison.Ordinal))
             {
-                if (long.TryParse(line[3..].Trim(), out var parsed))
+                currentRawId = line[3..].Trim();
+                var colon = currentRawId.LastIndexOf(':');
+                if (long.TryParse(colon < 0 ? currentRawId : currentRawId[(colon + 1)..], out var parsed))
                     currentId = parsed;
             }
             else if (line.StartsWith("event:", StringComparison.Ordinal))

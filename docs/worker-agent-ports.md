@@ -4,20 +4,29 @@
 
 本文为 [#185](https://github.com/xnoetic/longe/issues/185)（按 [D-88](../semantics/decisions.md) 与 [D-90](../semantics/decisions.md) 定稿）的工程盘点与架构说明，记录 [Longe.Agent](../runtime/workbench/Longe.Agent/Longe.Agent.csproj) 中全部 20 个直接引用 `Longe.LocalStorage` 的源文件清单、逐符号去留分类，以及抽离到 [Longe.Agent.Core](../runtime/workbench/Longe.Agent.Core/Longe.Agent.Core.csproj) 的 6 个核心端口和双宿主（桌面 `Longe Host` / 服务端 `Longe Worker`）映射关系。
 
+## 当前接入状态（请先读）
+
+本文描述的是端口契约和目标架构，下面几点是现状，不要读成已完成：
+
+- `CoreAgentEngine` 目前**没有任何宿主在用**。桌面 `AgentDesk` 仍跑自己原有的回合循环；服务端 `Longe.Worker`（在 M10 其他分支上开发，尚未进入主干）在 `WorkerSessionService` 里也是自带循环，同样没有调用 `CoreAgentEngine`。它现在只在 `Longe.Agent.Core.Tests` 的纯内存桩上跑。
+- 桌面侧真正接上端口的只有端口 6：`AgentDesk.Invoke` 每次调用都先经 `DesktopOperationPolicy` 映射，再交 `DefaultOperationWhitelistAuthorizer` 校验。
+- 另外四个桌面适配器（`DesktopStorageGateAdapter`、`DesktopSecretVaultAdapter`、`DesktopSkillSourceAdapter`、`DesktopColdReviewPackageExtractor`）代码已写好，但**还没有装配进任何调用路径**。
+- 因此 [D-88](../semantics/decisions.md) 要的「桌面与服务端共用同一个核心循环」**尚未达成**。要做到这一点，还得把 `AgentDesk` 和 `WorkerSessionService` 的回合循环都迁到 `CoreAgentEngine` 上，另开任务做。
+
 ## 1. 全部 20 个 `Longe.LocalStorage` 引用源文件盘点
 
 以下覆盖 `runtime/workbench/Longe.Agent/` 中全部 20 个引用 `Longe.LocalStorage` 的 `.cs` 源文件，逐一列明所使用的 `Longe.LocalStorage` 符号及去留分类：
 
 | # | 源文件 | 引用的 `Longe.LocalStorage` 符号 | 归类与去留 | 说明 |
 | --- | --- | --- | --- | --- |
-| 1 | [AgentDesk.cs](../runtime/workbench/Longe.Agent/AgentDesk.cs) | `using Longe.LocalStorage;`（仅声明命名空间，未直接调用符号） | 抽离为端口 / 迁入 `Longe.Agent.Core` | 核心回合编排与操作门禁抽离为 `CoreAgentEngine` 与端口 6 `IOperationAuthorizer`；桌面 `AgentDesk` 保留为桌面适配壳并改由端口 6 白名单背书 |
+| 1 | [AgentDesk.cs](../runtime/workbench/Longe.Agent/AgentDesk.cs) | `using Longe.LocalStorage;`（仅声明命名空间，未直接调用符号） | 抽离为端口 / 迁入 `Longe.Agent.Core` | 核心回合编排在 `CoreAgentEngine` 中另行实现（`AgentDesk` 尚未改用），操作门禁抽离为端口 6 `IOperationAuthorizer`；桌面 `AgentDesk.Invoke` 已改由端口 6 白名单背书 |
 | 2 | [Attachments.cs](../runtime/workbench/Longe.Agent/Attachments.cs) | `LocalPathProbe.InspectKind`、`OwnerOnlyPath.CaptureFile`、`OwnerOnlyPath.DeleteFile`、`OwnerOnlyPath.EnsureDirectory` | 抽离为端口 / 迁入 `Longe.Agent.Core` | 附件存取与擦除契约抽离为端口 1 `IAgentArtifactStore`；桌面单用户 `attachments/*.bin` 落盘保留在 `Longe.Agent` |
 | 3 | [Authority.cs](../runtime/workbench/Longe.Agent/Authority.cs) | `LocalPathProbe.InspectKind`、`OwnerOnlyPath.EnsureDirectory` | 留在桌面适配层 `Longe.Agent`，服务端 `Longe.Worker` 不装配 | 桌面本地 `editor.json`、练习目录 `practice/` 与单机目录/材料授权流程 |
 | 4 | [ColdReview.cs](../runtime/workbench/Longe.Agent/ColdReview.cs) | `Longe.LocalStorage.LocalPathProbe.Inspect` | 抽离为端口 / 迁入 `Longe.Agent.Core` | 冷复核材料包提取与敏感水位门禁抽离为端口 4 `IColdReviewPackageExtractor`（服务端提供 `ServerColdReviewPackageExtractor`，D-90 Q3）；本机项目 diff / 规范体检保留在 `Longe.Agent` 并通过适配器对接 |
 | 5 | [DocumentService.cs](../runtime/workbench/Longe.Agent/DocumentService.cs) | `AtomicFile.WriteAsync`、`AtomicFileExpectationException`、`AtomicFilePermissions.PreserveExisting`、`AtomicFilePublicationCapture`、`AtomicFileTargetExpectation.Existing`、`AtomicFileTargetExpectation.Missing`、`LocalPathEntryKind.RegularFile`、`LocalPathProbe.Inspect`、`LocalPathProbe.InspectKind`、`OwnerOnlyPath.CaptureFile`、`OwnerOnlyPath.DeleteFileStrict`、`OwnerOnlyPath.DescribeIdentity`、`OwnerOnlyPath.EnsureDirectory`、`OwnerOnlyPath.ValidateDirectory`、`OwnerOnlyPath.ValidateFile` | 留在桌面适配层 `Longe.Agent`，服务端 `Longe.Worker` 不装配 | 桌面受控本地文档原子发布与回执；端口 1 提供可选 `IAgentDocumentStore`（服务端一期为 `null`）；文件路径由 `Longe.Host.csproj` 做完整性哈希固定 |
 | 6 | [GoClient.cs](../runtime/workbench/Longe.Agent/GoClient.cs) | `LocalPathProbe.InspectKind`、`OwnerOnlyPath.CaptureFile`、`OwnerOnlyPath.DeleteFileStrict`、`OwnerOnlyPath.EnsureDirectory` | 留在桌面适配层 `Longe.Agent`，服务端 `Longe.Worker` 不装配 | 桌面单机 OpenCode Go 计量连接与本地标记文件 |
 | 7 | [GoLedger.cs](../runtime/workbench/Longe.Agent/GoLedger.cs) | `LocalPathProbe.InspectKind`、`OwnerOnlyPath.EnsureDirectory`、`OwnerOnlyPath.OpenExclusiveLease` | 留在桌面适配层 `Longe.Agent`，服务端 `Longe.Worker` 不装配 | 桌面单机 OpenCode Go 额度账本与排他锁 `meter.lock` |
-| 8 | [HarnessProtocol.cs](../runtime/workbench/Longe.Agent/HarnessProtocol.cs) | `LocalPathEntryKind.RegularFile`、`LocalPathProbe.InspectKind`、`OwnerOnlyPath.EnsureDirectory` | 抽离为端口 / 迁入 `Longe.Agent.Core` | 产物存储契约抽离为端口 1 `IAgentArtifactStore`，回合/确认卡/停止语义在 `CoreAgentEngine` 共用；磁盘内容寻址与 `.cleaned` 墓碑留在 `Longe.Agent` |
+| 8 | [HarnessProtocol.cs](../runtime/workbench/Longe.Agent/HarnessProtocol.cs) | `LocalPathEntryKind.RegularFile`、`LocalPathProbe.InspectKind`、`OwnerOnlyPath.EnsureDirectory` | 抽离为端口 / 迁入 `Longe.Agent.Core` | 产物存储契约抽离为端口 1 `IAgentArtifactStore`，回合/确认卡/停止语义已在 `CoreAgentEngine` 中实现（桌面尚未改用，见上文「当前接入状态」）；磁盘内容寻址与 `.cleaned` 墓碑留在 `Longe.Agent` |
 | 9 | [Journal.cs](../runtime/workbench/Longe.Agent/Journal.cs) | `LocalFileContentVersion`、`LocalPathIdentity`、`LocalPathProbe.InspectKind`、`LocalPathProbe.RequireOwnerControlledDirectoryChain`、`OwnerOnlyPath.CaptureContentVersion`、`OwnerOnlyPath.CaptureFile`、`OwnerOnlyPath.EnsureDirectory`、`OwnerOnlyPath.OpenExclusiveLease`、`OwnerOnlyPath.OpenFileRequiringExactCurrentOwner`、`OwnerOnlyPath.SyncDirectory`、`OwnerOnlyPath.ValidateDirectory`、`OwnerOnlyPath.ValidateFile`、`RegularFileReader.OpenRead` | 抽离为端口 / 迁入 `Longe.Agent.Core` | 单调序号、哈希链、幂等 `requestId`、乐观并发、草稿与分叉抽离为端口 1 `IAgentSessionStore`；本地 `.events`/`.head`/`writer.lock` 文件实现留在 `Longe.Agent` |
 | 10 | [LinuxSecretService.cs](../runtime/workbench/Longe.Agent/LinuxSecretService.cs) | `LocalPathEntryKind.Other`、`LocalPathEntryKind.RegularFile`、`LocalPathProbe.Inspect`、`LocalPathProbe.InspectKind` | 抽离为端口 / 迁入 `Longe.Agent.Core` | 只写盲用凭据语义抽离为端口 2 `ISecretVaultPort`；Linux `secret-tool`/D-Bus 客户端保留在桌面适配层 `Longe.Agent` 并由 `DesktopSecretVaultAdapter` 包装 |
 | 11 | [Llm/ProviderHub.cs](../runtime/workbench/Longe.Agent/Llm/ProviderHub.cs) | `LocalPathProbe.InspectKind`、`OwnerOnlyPath.EnsureDirectory` | 抽离为端口 / 迁入 `Longe.Agent.Core` | 提供方配置与逻辑模型别名仓储抽离为端口 1 `IAgentProviderSettingsStore`，密钥操作走端口 2 `ISecretVaultPort`；桌面本地 `providers.json` 落盘与迁移留在 `Longe.Agent` |
@@ -31,7 +40,7 @@
 | 19 | [StorageMaintenance.cs](../runtime/workbench/Longe.Agent/StorageMaintenance.cs) | `LocalPathEntryKind.RegularFile`、`LocalPathProbe.InspectKind`、`OwnerOnlyPath.EnsureDirectory` | 留在桌面适配层 `Longe.Agent`，服务端 `Longe.Worker` 不装配 | 桌面 Host 专属磁盘健康维护、墓碑清理与归档附件零块擦除（D-86） |
 | 20 | [Usage/UsageService.cs](../runtime/workbench/Longe.Agent/Usage/UsageService.cs) | `LocalPathProbe.InspectKind`、`OwnerOnlyPath.EnsureDirectory` | 留在桌面适配层 `Longe.Agent`，服务端 `Longe.Worker` 不装配 | 桌面个人多账号用量查询与本机账号链接存储；服务端由管理面提供脱敏租户审计 |
 
-**统计汇总**：20 个文件中，**10 个**涉及的核心语义已抽离为 6 个端口进入 `Longe.Agent.Core`（本机文件实现继续作为桌面适配层留在 `Longe.Agent`），**10 个**纯桌面本机部件（本地文档发布、本地目录浏览/文件校验、终端补全、本地磁盘维护、个人桌面用量与单机计量连接）留在桌面适配层 `Longe.Agent`，服务端 `Longe.Worker` 不装配。
+**统计汇总**：20 个文件中，**10 个**涉及的核心语义已在 `Longe.Agent.Core` 中定义为 6 个端口契约（桌面调用路径尚未改用，见上文）（本机文件实现继续作为桌面适配层留在 `Longe.Agent`），**10 个**纯桌面本机部件（本地文档发布、本地目录浏览/文件校验、终端补全、本地磁盘维护、个人桌面用量与单机计量连接）留在桌面适配层 `Longe.Agent`，服务端 `Longe.Worker` 不装配。
 
 ## 2. 六端口与双宿主架构
 
@@ -71,8 +80,8 @@ flowchart TB
     S6["DefaultOperationWhitelistAuthorizer（数据面 / 租户管理面严格分离）"]
   end
 
-  Desktop -. "桌面实现" .-> Core
-  Server -. "服务端实现" .-> Core
+  Desktop -. "目标：桌面实现（现仅端口 6 已接入）" .-> Core
+  Server -. "目标：服务端实现（尚未接入）" .-> Core
 ```
 
 ## 3. 六端口与桌面 / 服务端实现对照表
