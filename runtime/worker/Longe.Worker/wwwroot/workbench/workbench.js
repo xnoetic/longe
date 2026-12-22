@@ -1520,7 +1520,8 @@
     el.memoryList.replaceChildren(...items.map(m => {
       const card = make('div', 'item-card');
       card.dataset.memoryId = m.memoryId;
-      card.appendChild(make('div', 'item-card-content', m.content));
+      const text = make('div', 'item-card-content', m.content);
+      card.appendChild(text);
       card.appendChild(make('div', 'meta-text', [
         m.autoSaved ? '自动记住' : '手动添加',
         sensitivityLabel(m.sensitivityLevel),
@@ -1532,10 +1533,36 @@
         await apiJson(`/v1/memories/${encodeURIComponent(m.memoryId)}`, { method: 'DELETE' });
         await loadMemories();
       }));
-      actions.appendChild(del);
+      const edit = makeButton('', '编辑', () => editMemory(m, text, actions, note, edit));
+      actions.append(edit, del);
       card.append(actions, note);
       return card;
     }));
+  }
+
+  // S-14: edits in place; the text stays in the field when the server refuses it.
+  function editMemory(memory, text, actions, note, edit) {
+    const input = make('textarea', 'input');
+    input.rows = 3;
+    input.value = memory.content;
+    input.setAttribute('aria-label', '编辑个人记忆');
+    const editing = makeActions();
+    const finish = () => {
+      input.replaceWith(text);
+      editing.replaceWith(actions);
+      setNote(note, '');
+      edit.focus();
+    };
+    const save = makeButton('primary', '保存', () => runAction(note, save, async () => {
+      const content = input.value.trim();
+      if (!content) throw new Error('请先填写要记住的内容');
+      await apiJson(`/v1/memories/${encodeURIComponent(memory.memoryId)}`, { method: 'PATCH', json: { content } });
+      await loadMemories();
+    }));
+    editing.append(save, makeButton('', '取消', finish));
+    text.replaceWith(input);
+    actions.replaceWith(editing);
+    input.focus();
   }
 
   async function exportMemories() {

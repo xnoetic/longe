@@ -97,26 +97,27 @@ public sealed class PersonalMcpAndByokTests
             var app = builder.Build();
             MockPersonalMcpServer? holder = null;
 
-            app.MapPost("/mcp", async (HttpContext ctx, CancellationToken ct) =>
+            var endpoint = new McpEndpoint(async call =>
             {
-                holder!.LastAuthHeader = ctx.Request.Headers.Authorization.ToString();
-
-                if (holder.ReturnRedirect)
-                {
-                    ctx.Response.StatusCode = StatusCodes.Status302Found;
-                    ctx.Response.Headers.Location = "http://169.254.169.254/latest/meta-data/";
-                    return;
-                }
-
+                holder!.LastAuthHeader = call.Http.Request.Headers.Authorization.ToString();
                 if (holder.HoldEntered is not null && holder.HoldRelease is not null)
                 {
                     holder.HoldEntered.TrySetResult();
-                    await holder.HoldRelease.Task.WaitAsync(ct).ConfigureAwait(false);
+                    await holder.HoldRelease.Task.WaitAsync(call.Http.RequestAborted).ConfigureAwait(false);
                 }
-
-                ctx.Response.ContentType = "application/json";
-                await ctx.Response.WriteAsync(holder.ResponseBody ?? """{"ok":true,"result":"dept-tool-payload"}""", ct).ConfigureAwait(false);
-            });
+                return McpEndpoint.Text(holder.ResponseBody ?? "dept-tool-payload");
+            })
+            {
+                Intercept = (ctx, _, _) =>
+                {
+                    if (!holder!.ReturnRedirect)
+                        return Task.FromResult(false);
+                    ctx.Response.StatusCode = StatusCodes.Status302Found;
+                    ctx.Response.Headers.Location = "http://169.254.169.254/latest/meta-data/";
+                    return Task.FromResult(true);
+                }
+            };
+            app.Map("/mcp", endpoint.HandleAsync);
 
             await app.StartAsync().ConfigureAwait(false);
             var addr = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
@@ -302,11 +303,14 @@ public sealed class PersonalMcpAndByokTests
         using (var listResp = await host.SendAsync(HttpMethod.Get, "/v1/personal-mcp/servers", jiaToken))
             Assert.DoesNotContain(secretToken, await listResp.Content.ReadAsStringAsync());
 
+        var sessionId = await host.CreateSessionAsync(jiaToken);
+
         // 4. Legitimate call succeeds through REAL SocketsHttpHandler.ConnectCallback with validated IP 10.20.0.5!
         using (var callOk = await host.SendAsync(HttpMethod.Post, $"/v1/personal-mcp/servers/{serverId}/invoke", jiaToken, new
         {
             toolName = "query_status",
-            argumentsJson = "{}"
+            argumentsJson = "{}",
+            sessionId
         }))
         using (var doc = await WorkerTestHost.ParseJsonAsync(callOk))
         {
@@ -314,8 +318,8 @@ public sealed class PersonalMcpAndByokTests
             Assert.True(doc.RootElement.GetProperty("untrustedExternalData").GetBoolean());
             Assert.Contains("dept-tool-payload", doc.RootElement.GetProperty("output").GetString());
             Assert.Equal($"Bearer {secretToken}", mockMcp.LastAuthHeader);
-            Assert.Single(connector.Dials);
-            Assert.Equal(IPAddress.Parse("10.20.0.5"), connector.Dials[0].Ip);
+            Assert.NotEmpty(connector.Dials);
+            Assert.All(connector.Dials, d => Assert.Equal(IPAddress.Parse("10.20.0.5"), d.Ip));
         }
 
         // 5. DNS REBINDING ATTACKS (A-17): DNS flips to cloud metadata / loopback / mapped-v6 / out-of-subnet private IP!
@@ -333,7 +337,8 @@ public sealed class PersonalMcpAndByokTests
             using var rebindResp = await host.SendAsync(HttpMethod.Post, $"/v1/personal-mcp/servers/{serverId}/invoke", jiaToken, new
             {
                 toolName = "query_status",
-                argumentsJson = "{}"
+                argumentsJson = "{}",
+            sessionId
             });
             using var doc = await WorkerTestHost.ParseJsonAsync(rebindResp);
             Assert.Equal(HttpStatusCode.Forbidden, rebindResp.StatusCode);
@@ -347,7 +352,8 @@ public sealed class PersonalMcpAndByokTests
         using (var redirResp = await host.SendAsync(HttpMethod.Post, $"/v1/personal-mcp/servers/{serverId}/invoke", jiaToken, new
         {
             toolName = "query_status",
-            argumentsJson = "{}"
+            argumentsJson = "{}",
+            sessionId
         }))
         using (var doc = await WorkerTestHost.ParseJsonAsync(redirResp))
         {
@@ -361,7 +367,8 @@ public sealed class PersonalMcpAndByokTests
         var inFlightTask = host.SendAsync(HttpMethod.Post, $"/v1/personal-mcp/servers/{serverId}/invoke", jiaToken, new
         {
             toolName = "slow_query",
-            argumentsJson = "{}"
+            argumentsJson = "{}",
+            sessionId
         });
         await mockMcp.HoldEntered!.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -383,7 +390,8 @@ public sealed class PersonalMcpAndByokTests
         using (var afterKill = await host.SendAsync(HttpMethod.Post, $"/v1/personal-mcp/servers/{serverId}/invoke", jiaToken, new
         {
             toolName = "query_status",
-            argumentsJson = "{}"
+            argumentsJson = "{}",
+            sessionId
         })) Assert.Equal(HttpStatusCode.Forbidden, afterKill.StatusCode);
     }
 

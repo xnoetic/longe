@@ -1175,7 +1175,11 @@ public sealed class WorkerSessionService(
 
                 // Collect currently enabled offered tools (Profile EnabledToolNames + enabled MCP tools; skills NEVER grant tools!).
                 var enterpriseTools = await mcpGateway.ListToolsAsync(session.TenantId, CancellationToken.None).ConfigureAwait(false);
-                var offeredTools = BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools);
+                // S-13, R-12: read-only tools of the employee's own MCP servers; a switch opened after acceptance waits (R-4 §2).
+                var personalTools = inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
+                    ? await personalMcpGateway.ListOfferedToolsAsync(principal, sessionId, watermark, turnCt).ConfigureAwait(false)
+                    : [];
+                var offeredTools = (IReadOnlyList<ToolDescriptor>)[.. BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools), .. personalTools];
 
                 RoutedModelCallResult routed;
                 try
@@ -1357,12 +1361,22 @@ public sealed class WorkerSessionService(
 
                         var pmcpServerId = rest[..sep];
                         var pmcpToolName = rest[(sep + 1)..];
-                        var pmcpOutcome = await personalMcpGateway.InvokeAsync(
-                            principal,
-                            pmcpServerId,
-                            new InvokePersonalMcpRequest(pmcpToolName, call.ArgumentsJson, sessionId),
-                            explicitWatermark: watermark,
-                            ct: turnCt).ConfigureAwait(false);
+                        ServiceOutcome<PersonalMcpInvokeResult> pmcpOutcome;
+                        try
+                        {
+                            pmcpOutcome = await personalMcpGateway.InvokeAsync(
+                                principal,
+                                pmcpServerId,
+                                new InvokePersonalMcpRequest(pmcpToolName, call.ArgumentsJson, sessionId),
+                                explicitWatermark: watermark,
+                                ct: turnCt,
+                                offeredTools: personalTools).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
+                        {
+                            await FinalizeStoppedAsync(handle, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
+                            return;
+                        }
 
                         if (!pmcpOutcome.Succeeded || pmcpOutcome.Value is null)
                         {

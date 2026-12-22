@@ -275,6 +275,7 @@ public static class PostgresWorkerStoreSchema
             requires_idempotency_key BOOLEAN NOT NULL DEFAULT FALSE,
             enabled BOOLEAN NOT NULL DEFAULT TRUE,
             updated_at_utc TIMESTAMPTZ NOT NULL,
+            input_schema_json TEXT NULL,
             PRIMARY KEY (tenant_id, tool_name)
         );
 

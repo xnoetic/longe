@@ -21,7 +21,7 @@ public sealed class ConfirmationCardOutcomeTests
     public async Task R9_AmbiguousWriteAnswer_IsUnknown_Audited_AndInOffboardReceipt(string answer)
     {
         var hits = 0;
-        await using var enterprise = await LoopbackServer.StartAsync(async ctx =>
+        await using var enterprise = await LoopbackServer.StartAsync(McpEndpoint.AnsweringCallsWith(async ctx =>
         {
             Interlocked.Increment(ref hits);
             if (answer == "abort")
@@ -31,7 +31,7 @@ public sealed class ConfirmationCardOutcomeTests
             }
             ctx.Response.StatusCode = int.Parse(answer, System.Globalization.CultureInfo.InvariantCulture);
             await ctx.Response.CompleteAsync();
-        });
+        }).HandleAsync);
         await using var s = await WorkerScenario.StartAsync();
         await s.RegisterToolAsync("w1", enterprise.Url("/w"), isWrite: true);
         var sessionId = await s.CreateSessionAsync();
@@ -62,11 +62,11 @@ public sealed class ConfirmationCardOutcomeTests
     [InlineData(422)]
     public async Task R2_DefiniteRejection_IsFailed(int status)
     {
-        await using var enterprise = await LoopbackServer.StartAsync(ctx =>
+        await using var enterprise = await LoopbackServer.StartAsync(McpEndpoint.AnsweringCallsWith(ctx =>
         {
             ctx.Response.StatusCode = status;
-            return ctx.Response.WriteAsync("""{"errorCode":"NOPE","message":"refused"}""");
-        });
+            return ctx.Response.WriteAsync("""{"jsonrpc":"2.0","error":{"code":-32000,"message":"refused"}}""");
+        }).HandleAsync);
         await using var s = await WorkerScenario.StartAsync();
         await s.RegisterToolAsync("w1", enterprise.Url("/w"), isWrite: true);
         var sessionId = await s.CreateSessionAsync();

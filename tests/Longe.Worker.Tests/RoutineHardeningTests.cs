@@ -231,6 +231,30 @@ public sealed class RoutineHardeningTests
         Assert.Equal(0, localWrites);
     }
 
+    [Fact]
+    public async Task R4_DisablingTheTool_AbortsARoutineReadInFlight()
+    {
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var enterprise = await LoopbackServer.StartAsync(McpEndpoint.AnsweringCallsWith(async ctx =>
+        {
+            held.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, ctx.RequestAborted); } catch (OperationCanceledException) { }
+        }).HandleAsync);
+        await using var host = await WorkerTestHost.StartAsync();
+        var token = await TokenAsync(host);
+        var admin = host.IssueAdminToken(WorkerAdminKind.TenantAdmin, "admin", Tenant);
+        var tools = $"/admin/v1/tenants/{Tenant}/enterprise-mcp/tools";
+        await CallAsync(host, HttpMethod.Post, tools, admin, new { toolName = "erp_doc", endpointUrl = enterprise.Url("/mcp"), description = "d", isWrite = false, defaultSensitivity = "internal" });
+        var id = await CreateActiveAsync(host, token, Hourly(tool: "erp_doc"));
+        var slot = (await GetAsync(host, id)).NextSlotUtc!.Value;
+
+        var run = host.RoutineService.ExecuteSlotAsync(id, slot, slot.AddMinutes(1));
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await CallAsync(host, HttpMethod.Put, $"{tools}/erp_doc/enabled", admin, new { enabled = false });
+        var finished = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(("failed", 0), (finished.Status, finished.ModelCalls));
+    }
+
     // --- a run never overwrites what the user did meanwhile (S-12) ---
 
     [Theory]
