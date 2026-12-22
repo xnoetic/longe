@@ -52,6 +52,24 @@ public sealed class WorkerAssemblyBoundaryTests
         Assert.Contains("CREATE TABLE IF NOT EXISTS attachments", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS memories", adapter.SchemaSql);
         Assert.Contains("CREATE TABLE IF NOT EXISTS audit_logs", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS secrets", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS skill_packages", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS skill_catalog_revisions", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS agent_profiles", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS profile_revisions", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS model_providers", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS model_sources", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS model_aliases", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS enterprise_mcp_tools", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS tenant_routine_policies", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS routines", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS routine_runs", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS personal_mcp_servers", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS personal_mcp_exceptions", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS tenant_byok_policies", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS personal_byok_models", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS tenant_embed_origins", adapter.SchemaSql);
+        Assert.Contains("CREATE TABLE IF NOT EXISTS embed_used_tickets", adapter.SchemaSql);
         await Assert.ThrowsAsync<NotSupportedException>(() => adapter.InitializeAsync());
     }
 

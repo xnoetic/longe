@@ -647,4 +647,23 @@ public sealed class CoreAgentEngineHardeningTests
         model.EnqueueText("二");
         Assert.Equal(CoreTurnStatus.Completed, (await engine.ExecuteTurnAsync(Turn("sess-stop", "req-2"))).Status);
     }
+
+    // R-7 §2, D-91: one parser for raw tags; anything it does not know counts as the highest level.
+    [Theory]
+    [InlineData("public", SensitivityLevel.Public)]
+    [InlineData(" Internal ", SensitivityLevel.Internal)]
+    [InlineData("confidential", SensitivityLevel.Confidential)]
+    [InlineData("secret", SensitivityLevel.Secret)]
+    [InlineData("restricted", SensitivityLevel.Secret)]
+    [InlineData("l0_public", SensitivityLevel.Secret)]
+    [InlineData("l1internal", SensitivityLevel.Secret)]
+    [InlineData("0", SensitivityLevel.Secret)]
+    [InlineData("", SensitivityLevel.Secret)]
+    [InlineData(null, SensitivityLevel.Secret)]
+    public void RawTags_UnknownOnesCountAsSecret_AndNeverLowerTheDefault(string? tag, SensitivityLevel expected)
+    {
+        Assert.Equal(expected, SensitivityPolicy.ParseFailClosed(tag, SensitivityLevel.Public));
+        Assert.Equal(SensitivityPolicy.Raise(SensitivityLevel.Confidential, expected), SensitivityPolicy.ParseFailClosed(tag, SensitivityLevel.Confidential));
+        Assert.Equal(SensitivityLevel.Secret, SensitivityPolicy.ParseFailClosed(tag, (SensitivityLevel)9));
+    }
 }

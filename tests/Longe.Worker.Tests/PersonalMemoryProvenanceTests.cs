@@ -27,7 +27,7 @@ public sealed class PersonalMemoryProvenanceTests
             {
                 return Task.FromResult(new CoreModelResponse(
                     string.Empty,
-                    [new CoreToolCall("sm-1", "save_memory", """{"sourceSeq":1,"content":"以后汇报一律先给三行结论再给表格"}""")],
+                    [new CoreToolCall("sm-1", "save_memory", WorkerTestHost.SaveMemoryArgs(req, "以后汇报一律先给三行结论再给表格"))],
                     new CoreModelUsage(10, 5)));
             }
             return Task.FromResult(new CoreModelResponse("好的，已记住您的汇报偏好。", [], new CoreModelUsage(10, 5)));
@@ -71,7 +71,7 @@ public sealed class PersonalMemoryProvenanceTests
             {
                 return Task.FromResult(new CoreModelResponse(
                     string.Empty,
-                    [new CoreToolCall("sm-2", "save_memory", """{"sourceSeq":1,"content":"以后汇报一律先给三行结论再给表格"}""")],
+                    [new CoreToolCall("sm-2", "save_memory", WorkerTestHost.SaveMemoryArgs(req, "以后汇报一律先给三行结论再给表格"))],
                     new CoreModelUsage(10, 5)));
             }
             return Task.FromResult(new CoreModelResponse("done", [], new CoreModelUsage(10, 5)));
@@ -109,7 +109,7 @@ public sealed class PersonalMemoryProvenanceTests
             {
                 return Task.FromResult(new CoreModelResponse(
                     string.Empty,
-                    [new CoreToolCall("sm-inc", "save_memory", """{"sourceSeq":1,"content":"无痕偏好不应写入"}""")],
+                    [new CoreToolCall("sm-inc", "save_memory", WorkerTestHost.SaveMemoryArgs(req, "无痕偏好不应写入"))],
                     new CoreModelUsage(10, 5)));
             }
             return Task.FromResult(new CoreModelResponse("incognito-reply", [], new CoreModelUsage(10, 5)));
@@ -137,7 +137,7 @@ public sealed class PersonalMemoryProvenanceTests
             {
                 return Task.FromResult(new CoreModelResponse(
                     string.Empty,
-                    [new CoreToolCall("sm-off", "save_memory", """{"sourceSeq":1,"content":"关闭自动保存后不可自动写入"}""")],
+                    [new CoreToolCall("sm-off", "save_memory", WorkerTestHost.SaveMemoryArgs(req, "关闭自动保存后不可自动写入"))],
                     new CoreModelUsage(10, 5)));
             }
             return Task.FromResult(new CoreModelResponse("ok", [], new CoreModelUsage(10, 5)));

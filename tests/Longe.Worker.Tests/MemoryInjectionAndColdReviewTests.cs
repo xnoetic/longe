@@ -28,13 +28,13 @@ public sealed class MemoryInjectionAndColdReviewTests
         // (1) High-sensitivity session ingests Secret tool output and saves a memory inheriting Secret watermark!
         var secretSession = await host.CreateSessionAsync(token, title: "Payroll Check");
         var step = 0;
-        host.ModelClient.SetHandler((_, _, _) =>
+        host.ModelClient.SetHandler((req, _, _) =>
         {
             var n = Interlocked.Increment(ref step);
             if (n == 1)
                 return Task.FromResult(new CoreModelResponse(string.Empty, [new CoreToolCall("p1", "read_payroll", "{}")], new CoreModelUsage(5, 5)));
             if (n == 2)
-                return Task.FromResult(new CoreModelResponse(string.Empty, [new CoreToolCall("p2", "save_memory", """{"sourceSeq":1,"content":"薪资汇总按税前口径展示"}""")], new CoreModelUsage(5, 5)));
+                return Task.FromResult(new CoreModelResponse(string.Empty, [new CoreToolCall("p2", "save_memory", WorkerTestHost.SaveMemoryArgs(req, "薪资汇总按税前口径展示"))], new CoreModelUsage(5, 5)));
             return Task.FromResult(new CoreModelResponse("已按税前口径核对完毕。", [], new CoreModelUsage(5, 5)));
         });
 

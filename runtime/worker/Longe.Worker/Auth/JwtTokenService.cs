@@ -22,6 +22,17 @@ public sealed record AdminPlaneTokenClaims(
     string TenantId,
     DateTimeOffset ExpiresAtUtc);
 
+/// <summary>F-5, S-14, A-18: Short-lived one-time host-signed embed ticket claims.</summary>
+public sealed record EmbedTicketClaims(
+    string Jti,
+    string TenantId,
+    string ClientAppId,
+    string AccountId,
+    long AuthGeneration,
+    string HostOrigin,
+    DateTimeOffset IssuedAtUtc,
+    DateTimeOffset ExpiresAtUtc);
+
 public sealed record TokenValidationOutcome<T>(
     bool IsValid,
     T? Claims,
@@ -33,6 +44,7 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
 {
     private const string DataPlaneType = "data";
     private const string AdminPlaneType = "admin";
+    private const string EmbedTicketType = "embed_ticket";
     private static readonly byte[] HeaderBytes = CoreDigest.Utf8.GetBytes("""{"alg":"HS256","typ":"JWT"}""");
     private static readonly string EncodedHeader = Base64UrlEncode(HeaderBytes);
 
@@ -67,7 +79,7 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
             ["exp"] = exp.ToUnixTimeSeconds()
         };
 
-        return Sign(payload);
+        return Sign(payload, options.SigningKeyBytes);
     }
 
     public string IssueAdminPlaneToken(
@@ -97,12 +109,121 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
             ["exp"] = exp.ToUnixTimeSeconds()
         };
 
-        return Sign(payload);
+        return Sign(payload, options.SigningKeyBytes);
     }
+
+    /// <summary>
+    /// F-5, S-14, A-18: Issues a short-lived (&lt;= 60s) one-time embed ticket bound to hostOrigin and unique jti.
+    /// </summary>
+    public string IssueEmbedTicket(
+        string tenantId,
+        string clientAppId,
+        string accountId,
+        long authGeneration,
+        string hostOrigin,
+        TimeSpan? lifetime = null,
+        string? jti = null)
+    {
+        if (string.IsNullOrWhiteSpace(tenantId)) throw new ArgumentException("tenantId required.", nameof(tenantId));
+        if (string.IsNullOrWhiteSpace(clientAppId)) throw new ArgumentException("clientAppId required.", nameof(clientAppId));
+        if (string.IsNullOrWhiteSpace(accountId)) throw new ArgumentException("accountId required.", nameof(accountId));
+        if (authGeneration < 0) throw new ArgumentOutOfRangeException(nameof(authGeneration));
+        if (string.IsNullOrWhiteSpace(hostOrigin)) throw new ArgumentException("hostOrigin required.", nameof(hostOrigin));
+
+        var effectiveLifetime = lifetime ?? TimeSpan.FromSeconds(30);
+        if (effectiveLifetime <= TimeSpan.Zero || effectiveLifetime > options.MaxEmbedTicketLifetime)
+            throw new ArgumentOutOfRangeException(nameof(lifetime), $"Embed ticket lifetime must be in (0, {options.MaxEmbedTicketLifetime.TotalSeconds}s].");
+
+        var now = clock.GetUtcNow();
+        var exp = now.Add(effectiveLifetime);
+        var ticketId = string.IsNullOrWhiteSpace(jti) ? $"etk_{Guid.NewGuid():N}" : jti.Trim();
+        var payload = new Dictionary<string, object>
+        {
+            ["iss"] = options.Issuer,
+            ["aud"] = options.EmbedTicketAudience,
+            ["typ"] = EmbedTicketType,
+            ["jti"] = ticketId,
+            ["tid"] = tenantId,
+            ["cid"] = clientAppId,
+            ["sub"] = accountId,
+            ["gen"] = authGeneration,
+            ["orig"] = hostOrigin.Trim().TrimEnd('/'),
+            ["iat"] = now.ToUnixTimeSeconds(),
+            ["nbf"] = now.ToUnixTimeSeconds(),
+            ["exp"] = exp.ToUnixTimeSeconds()
+        };
+
+        if (!options.TryGetEmbedClient(clientAppId, out var registration))
+            throw new InvalidOperationException($"Embed client '{clientAppId}' is not registered (S-14).");
+        if (!registration.AllowedTenantIds.Contains(tenantId))
+            throw new InvalidOperationException($"Embed client '{clientAppId}' is not bound to tenant '{tenantId}' (S-14, R-1).");
+
+        return Sign(payload, registration.Secret);
+    }
+
+    /// <summary>
+    /// F-5, S-14, A-18: Verifies a host-signed one-time embed ticket (signature, typ=embed_ticket, exp &lt;= 60s, jti, orig).
+    /// </summary>
+    public TokenValidationOutcome<EmbedTicketClaims> ValidateEmbedTicket(string ticket)
+    {
+        if (!TryParsePayloadUnverifiedForClientKey(ticket, out var clientHint, out var preCode, out var preMsg))
+            return new(false, null, preCode, preMsg);
+
+        // S-14, R-1: the unverified `cid` only selects WHICH registered client key to try. An unregistered client
+        // is rejected outright — never fall back to the data-plane master key.
+        if (!options.TryGetEmbedClient(clientHint, out var registration))
+            return new(false, null, "UNKNOWN_EMBED_CLIENT", "嵌入票据的客户端未登记，拒绝（S-14）。");
+
+        if (!TryVerifySignatureAndParse(ticket, registration.Secret, out var root, out var errCode, out var errMsg))
+            return new(false, null, errCode, errMsg);
+
+        var plane = TryGetString(root, "typ");
+        if (!string.Equals(plane, EmbedTicketType, StringComparison.Ordinal))
+            return new(false, null, "INVALID_TICKET_TYPE", "仅接受一次性 embed_ticket 票据（S-14）。", plane);
+
+        if (!ValidateStandardClaims(root, options.EmbedTicketAudience, out var expUtc, out errCode, out errMsg))
+            return new(false, null, errCode, errMsg, plane);
+
+        var jti = TryGetString(root, "jti");
+        var tid = TryGetString(root, "tid");
+        var cid = TryGetString(root, "cid");
+        var sub = TryGetString(root, "sub");
+        var orig = TryGetString(root, "orig");
+
+        if (string.IsNullOrWhiteSpace(jti) ||
+            string.IsNullOrWhiteSpace(tid) ||
+            string.IsNullOrWhiteSpace(cid) ||
+            string.IsNullOrWhiteSpace(sub) ||
+            string.IsNullOrWhiteSpace(orig) ||
+            !TryGetInt64(root, "gen", out var gen) || gen < 0 ||
+            !TryGetInt64(root, "iat", out var iatUnix))
+        {
+            return new(false, null, "INVALID_TICKET_CLAIMS", "嵌入票据缺少必填声明（jti/tid/cid/sub/gen/orig/iat）。", plane);
+        }
+
+        // R-1, S-14: after signature verification, the signed `cid` must be the client whose key verified it, and
+        // `tid` must be a tenant that client owns — a host holding client X's key cannot mint tickets for
+        // accounts of a tenant X is not bound to.
+        if (!string.Equals(cid, clientHint, StringComparison.Ordinal))
+            return new(false, null, "INVALID_TICKET_CLAIMS", "嵌入票据客户端声明不一致（S-14）。", plane);
+        if (!registration.AllowedTenantIds.Contains(tid))
+            return new(false, null, "EMBED_TENANT_NOT_ALLOWED", "该嵌入客户端无权为此租户签发票据（R-1、S-14）。", plane);
+
+        var iatUtc = DateTimeOffset.FromUnixTimeSeconds(iatUnix);
+        if (expUtc - iatUtc > options.MaxEmbedTicketLifetime || expUtc <= iatUtc)
+        {
+            return new(false, null, "TICKET_LIFETIME_EXCEEDED", "嵌入票据有效期必须短于等于 60 秒（S-14）。", plane);
+        }
+
+        return new(true, new EmbedTicketClaims(jti, tid, cid, sub, gen, orig.Trim().TrimEnd('/'), iatUtc, expUtc), null, null, plane);
+    }
+
+    /// <summary>The last moment this service still accepts a token with the given `exp`.</summary>
+    public DateTimeOffset ValidUntil(DateTimeOffset expiresAtUtc) => expiresAtUtc.Add(options.ClockSkew);
 
     public TokenValidationOutcome<DataPlaneTokenClaims> ValidateDataPlaneToken(string token)
     {
-        if (!TryVerifySignatureAndParse(token, out var root, out var errCode, out var errMsg))
+        if (!TryVerifySignatureAndParse(token, options.SigningKeyBytes, out var root, out var errCode, out var errMsg))
             return new(false, null, errCode, errMsg);
 
         var plane = TryGetString(root, "typ");
@@ -131,7 +252,7 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
 
     public TokenValidationOutcome<AdminPlaneTokenClaims> ValidateAdminPlaneToken(string token)
     {
-        if (!TryVerifySignatureAndParse(token, out var root, out var errCode, out var errMsg))
+        if (!TryVerifySignatureAndParse(token, options.SigningKeyBytes, out var root, out var errCode, out var errMsg))
             return new(false, null, errCode, errMsg);
 
         var plane = TryGetString(root, "typ");
@@ -179,17 +300,63 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
         return new(true, new AdminPlaneTokenClaims(kind, sub, tid, expUtc), null, null, plane);
     }
 
-    private string Sign(Dictionary<string, object> payload)
+    private static string Sign(Dictionary<string, object> payload, byte[] signingKeyBytes)
     {
         var payloadJson = JsonSerializer.SerializeToUtf8Bytes(payload, CoreDigest.Json);
         var encodedPayload = Base64UrlEncode(payloadJson);
         var signingInput = $"{EncodedHeader}.{encodedPayload}";
-        var sig = HMACSHA256.HashData(options.SigningKeyBytes, Encoding.ASCII.GetBytes(signingInput));
+        var sig = HMACSHA256.HashData(signingKeyBytes, Encoding.ASCII.GetBytes(signingInput));
         return $"{signingInput}.{Base64UrlEncode(sig)}";
     }
 
-    private bool TryVerifySignatureAndParse(
+    private static bool TryParsePayloadUnverifiedForClientKey(
         string token,
+        out string? clientAppId,
+        out string errorCode,
+        out string errorMessage)
+    {
+        clientAppId = null;
+        errorCode = string.Empty;
+        errorMessage = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            errorCode = "MISSING_TOKEN";
+            errorMessage = "缺少嵌入票据。";
+            return false;
+        }
+
+        var parts = token.Split('.');
+        if (parts.Length != 3 || parts.Any(string.IsNullOrEmpty) || !TryBase64UrlDecode(parts[1], out var payloadBytes))
+        {
+            errorCode = "MALFORMED_TOKEN";
+            errorMessage = "嵌入票据格式无效。";
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(payloadBytes);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                errorCode = "MALFORMED_TOKEN";
+                errorMessage = "票据载荷必须是 JSON 对象。";
+                return false;
+            }
+            clientAppId = TryGetString(doc.RootElement, "cid");
+            return true;
+        }
+        catch (JsonException)
+        {
+            errorCode = "MALFORMED_TOKEN";
+            errorMessage = "票据 JSON 解析失败。";
+            return false;
+        }
+    }
+
+    private static bool TryVerifySignatureAndParse(
+        string token,
+        byte[] signingKeyBytes,
         out JsonElement root,
         out string errorCode,
         out string errorMessage)
@@ -223,7 +390,7 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
         }
 
         var signingInput = $"{parts[0]}.{parts[1]}";
-        var expectedSig = HMACSHA256.HashData(options.SigningKeyBytes, Encoding.ASCII.GetBytes(signingInput));
+        var expectedSig = HMACSHA256.HashData(signingKeyBytes, Encoding.ASCII.GetBytes(signingInput));
         if (actualSig.Length != expectedSig.Length ||
             !CryptographicOperations.FixedTimeEquals(actualSig, expectedSig))
         {

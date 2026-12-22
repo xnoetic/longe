@@ -2,7 +2,7 @@
 
 M10 · [场景](02-scenarios.md) · [规则](03-rules.md) · [接入契约](04-protocol.md) · [验收](06-acceptance.md)
 
-按 [D-88](../decisions.md) 与 [D-90](../decisions.md) 定稿，对应 [Longe Worker 设计](../../docs/longe-worker.md)与 [#183](https://github.com/xnoetic/longe/issues/183)。程序尚未实现。工作台与执行者共用概念见[工作台词表](../workbench/01-glossary.md)。
+按 [D-88](../decisions.md) 与 [D-90](../decisions.md) 定稿，对应 [Longe Worker 设计](../../docs/longe-worker.md)与 [#183](https://github.com/xnoetic/longe/issues/183)。实现状态见[进度](progress.md)。工作台与执行者共用概念见[工作台词表](../workbench/01-glossary.md)。
 
 | 编号 | 词 | 定义 | 容易混淆的边界 | 反例 |
 | --- | --- | --- | --- | --- |
