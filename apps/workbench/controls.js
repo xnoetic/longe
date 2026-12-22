@@ -406,7 +406,7 @@ function initControls(){
     // S-9. Two separate presses of Escape, for the same task, ask it to stop.
     const now=performance.now()
     if(e.key!=='Escape'||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||
-      aborted||sending||opening||starting||!!presenting||!state?.busy||state.pending||state.phase==='stopping'){stopPress=null;return}
+      !stoppable()||!!presenting||state.pending){stopPress=null;return}
     e.preventDefault()
     if(stopPress?.task===state.task&&now-stopPress.at<1800){stopPress=null;guard(stopTask)()}
     else{stopPress={task:state.task,at:now};toast('再按一次 Esc 停止当前任务',null,null,1800)}

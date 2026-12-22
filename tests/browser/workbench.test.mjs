@@ -2225,6 +2225,74 @@ test('D-33 / only sent conversations are listed, with the classic quota, order, 
   assert.deepEqual([errors,outside],[[],[]])
 })
 
+// R-12. The stop button works as soon as the message is accepted, and Escape has to work with it.
+// The page is then still finishing the send, so hold its next read of the list to stay in that moment.
+test('S-36 / two presses of Escape stop a task from the moment the stop button can be used',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  const input=desk.locator('#input'),stop=desk.locator('#stop:enabled'),phase=desk.locator('#phase')
+  const hint=desk.locator('#toast').filter({hasText:'再按一次 Esc'})
+  const stops=[]
+  await page.route('**/api/service',route=>{
+    const sent=route.request().postDataJSON()
+    if(sent.operation==='stop')stops.push(sent.input.task)
+    return route.fallback()
+  })
+  const sending=async text=>{
+    let submitted=false
+    const read=await hold(page,'service',sent=>{
+      if(sent.operation==='submit')submitted=true
+      return submitted&&sent.operation==='list'
+    })
+    await say(page,text,false)
+    await read.held
+    await stop.waitFor()
+    // Settings stay locked until the send has finished, so this is the moment under test.
+    assert.equal(await desk.locator('#permissions').isDisabled(),true)
+    return read
+  }
+  await say(page,'先记一件事')
+  await stop.waitFor({state:'hidden'})
+  // Both presses arrive before the send has finished.
+  let read=await sending('慢慢写第一份')
+  await input.press('Shift+Escape')
+  assert.equal(await hint.isVisible(),false)
+  await input.press('Escape')
+  await hint.waitFor()
+  assert.ok(await stop.isVisible())
+  assert.deepEqual(stops,[])
+  await input.press('Escape')
+  await expectSoon(()=>stops.length===1)
+  read.release()
+  await phase.filter({hasText:'已终止'}).waitFor()
+  await stop.waitFor({state:'hidden'})
+  // The first press arrives before the send has finished and the second one after it.
+  read=await sending('慢慢写第二份')
+  await input.press('Escape')
+  await hint.waitFor()
+  read.release()
+  await desk.locator('#permissions:enabled').waitFor()
+  assert.ok(await stop.isVisible())
+  assert.equal(stops.length,1)
+  await input.press('Escape')
+  await phase.filter({hasText:'已终止'}).waitFor()
+  assert.equal(new Set(stops).size,2)
+  // A question waits for an answer. Escape neither answers it nor stops the task.
+  read=await sending('分步写一份通知')
+  read.release()
+  await desk.locator('#ask').getByText('这份通知发给谁？').waitFor()
+  await input.press('Escape')
+  await input.press('Escape')
+  assert.equal(await hint.isVisible(),false)
+  assert.ok(await stop.isVisible())
+  assert.equal(stops.length,2)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 test('S-44 S-38 / a running task shows its to-do list, asks and continues with the answer',
   {timeout:90000},async t=>{
   const {launch,errors,outside}=await entry(t)

@@ -201,6 +201,9 @@ function restoreUnsaved(){
   resize();actions()
   if(!spacePaused())guard(flush)()
 }
+// R-12. The stop button and Escape answer to this one test. A send that is still finishing does not
+// matter here: the task has been accepted and can be stopped.
+const stoppable=()=>!!state?.busy&&state.phase!=='stopping'&&!aborted&&!opening
 function actions(){
   renderAttachments();renderErased()
   // Starting a conversation ends by closing what was opened meanwhile, so nothing may open.
@@ -211,7 +214,7 @@ function actions(){
   input.readOnly=aborted||opening||state.readOnly
   $('send').hidden=!!state.busy
   $('stop').hidden=!state.busy
-  $('stop').disabled=state.phase==='stopping'||aborted||opening
+  $('stop').disabled=!stoppable()
   $('send').disabled=locked||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||state.orphan||state.readOnly
   $('model').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
