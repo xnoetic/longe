@@ -81,7 +81,8 @@ internal static class WiringRoutes
             if (await ReceiveAsync(socket,buffer,patience.Token) is not { Op:"hello",Session:{ } offered } || !access.Admits(offered)) return;
             session = offered;
         }
-        var outgoing = Channel.CreateUnbounded<Frame>(new() { SingleReader=true });
+        // Not declared single-reader: that kind cannot say how far behind the window is.
+        var outgoing = Channel.CreateUnbounded<Frame>();
         var pages = new Dictionary<string,WiringPage>(StringComparer.Ordinal);
         outgoing.Writer.TryWrite(new("hello"));
         var writing = WriteAsync();

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { createHmac, randomBytes } from 'node:crypto'
 import { connect, info, root, status, validateEndpoint, tokenFile } from '../tools/lg/client.mjs'
+import { explainCalls } from '../tools/lg/wiring.mjs'
 
 const record = { port: 19231, instance: '9'.repeat(32) }
 const health = { ok: true, instance: record.instance, environment: 'development' }
@@ -249,4 +250,25 @@ test('liupei-agent seed previews by default and writes all six harness tables an
   assert.match(result.plain.task,/适当延迟/)
   assert.match(result.plain.decided,/10:09/)
   assert.deepEqual(readdirSync(dir),[])
+})
+
+// Host R-6, R-31 to R-36. Every reason the Host can give has words; an unknown one is still shown as it is.
+test('why call puts every wiring reason into words and never invents one', () => {
+  const party = (packageId,name) => ({ key:'k',name,publisher:'本机',packageId,revision:1 })
+  const row = extra => ({ user:party('dev.longe.a','甲'),interface:'dev.longe.b.read@1',many:false,scope:['list'],
+    provider:party('dev.longe.b','乙'),own:false,code:'WIRING_MISSING',reasons:[],candidates:[],ended:null,...extra })
+  const source = readFileSync(join(root,'host/Longe.Core/Wiring.cs'),'utf8') + readFileSync(join(root,'host/Longe.Core/WiringCenter.cs'),'utf8')
+  const known = ['unconfirmed','uninstalled','undeclared','narrowed','withdrawn','changed','key','capabilities','scope',
+    'disabled','repair','pending','closed','generation','revoked','reconfirmed','replaced']
+  for (const reason of known) {
+    assert.ok(source.includes('"'+reason+'"'),reason + ' is not a reason the Host gives')
+    const [detail] = explainCalls({ readable:true,rows:[row({ reasons:[{ side:'provider',reason,items:['x'] }] })] }).detail
+    assert.match(detail.text,/\p{Script=Han}/u)
+  }
+  assert.deepEqual(explainCalls({ readable:true,rows:[row({ reasons:[{ side:'user',reason:'later',items:[] }] })] }).detail,
+    [{ side:'user',reason:'later' }])
+  assert.equal(explainCalls({ readable:false,rows:[] }).code,'READ_ONLY')
+  const both = explainCalls({ readable:true,rows:[row({ code:'OK' }),row({ code:'OK',own:true,ended:{ side:'user',reason:'revoked',items:[] } })] })
+  assert.deepEqual(both.calls.map(c => [c.allowed,c.own ?? false,c.ended?.code]),[[true,false,undefined],[true,true,'WIRING_ENDED']])
+  assert.equal(explainCalls({ readable:true,rows:[row({})] },'dev.longe.other').code,'INTERFACE_NOT_DECLARED')
 })

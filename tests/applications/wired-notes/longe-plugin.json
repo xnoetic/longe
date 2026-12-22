@@ -1,0 +1,21 @@
+{
+  "packageId": "dev.longe.wired.notes",
+  "name": "接线随记",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "notes.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [
+    "data.read",
+    "data.write"
+  ],
+  "provides": [
+    {
+      "interface": "dev.longe.wired.notes.lines@1",
+      "operations": [
+        { "name": "find", "effect": "read", "input": ["query"], "output": ["lines"] },
+        { "name": "count", "effect": "read", "input": [], "output": ["total"] }
+      ]
+    }
+  ]
+}
