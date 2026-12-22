@@ -370,7 +370,8 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     next_slot_utc TEXT NULL,
                     last_slot_utc TEXT NULL,
                     created_at_utc TEXT NOT NULL,
-                    updated_at_utc TEXT NOT NULL
+                    updated_at_utc TEXT NOT NULL,
+                    schedule_json TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE INDEX IF NOT EXISTS ix_routines_account
@@ -388,6 +389,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                     enterprise_reads INTEGER NOT NULL DEFAULT 0,
                     detail TEXT NOT NULL DEFAULT '',
                     created_at_utc TEXT NOT NULL,
+                    user_notice TEXT NULL,
                     UNIQUE (routine_id, slot_time_utc)
                 );
 
@@ -455,6 +457,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
                 );
                 """;
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await UpgradeRoutineTablesAsync(conn, ct).ConfigureAwait(false);
             initialized = true;
         }
         finally

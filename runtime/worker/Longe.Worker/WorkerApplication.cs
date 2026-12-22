@@ -31,6 +31,8 @@ public sealed class WorkerOptions
     public TokenExchangeClientOptions TokenExchange { get; } = new();
     public WorkerEventBusOptions EventBus { get; } = new();
     public WorkerKeyEncryptionOptions KeyEncryption { get; } = new();
+    public EmploymentStatusOptions EmploymentStatus { get; } = new();
+    public RoutineSchedulerOptions Routines { get; } = new();
 }
 
 public sealed record SetCrossClientSessionReadRequest(bool Enabled);
@@ -109,7 +111,7 @@ public static class WorkerApplication
         services.TryAddSingleton<ITcpSocketConnector, SystemTcpSocketConnector>();
         services.TryAddSingleton<PersonalMcpGateway>();
         services.TryAddSingleton<WorkerByokService>();
-        services.TryAddSingleton<IEmploymentStatusClient, LocalStoreEmploymentStatusClient>();
+        services.TryAddSingleton<IEmploymentStatusClient>(sp => options.EmploymentStatus.CreateClient(sp.GetRequiredService<IWorkerStore>()));
         services.TryAddSingleton<WorkerEmbedAuthService>();
 
         // F-1 / F-2 Runtime services
@@ -117,7 +119,9 @@ public static class WorkerApplication
         services.TryAddSingleton<WorkerSessionService>();
         services.TryAddSingleton<WorkerColdReviewService>();
         services.TryAddSingleton<WorkerLifecycleService>();
+        services.TryAddSingleton(options.Routines);
         services.TryAddSingleton<WorkerRoutineService>();
+        services.AddHostedService<WorkerRoutineScheduler>();
 
         return services;
     }

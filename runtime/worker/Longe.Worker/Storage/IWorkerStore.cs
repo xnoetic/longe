@@ -223,9 +223,14 @@ public interface IWorkerStore
     Task<TenantRoutinePolicyRecord> UpsertTenantRoutinePolicyAsync(TenantRoutinePolicyRecord policy, CancellationToken ct = default);
     Task<WorkerRoutineRecord> CreateRoutineAsync(WorkerRoutineRecord routine, CancellationToken ct = default);
     Task<WorkerRoutineRecord?> GetRoutineByIdAsync(string routineId, CancellationToken ct = default);
-    Task<IReadOnlyList<WorkerRoutineRecord>> ListRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerRoutineRecord>> ListRoutinesForAccountAsync(string tenantId, string clientAppId, string accountId, CancellationToken ct = default);
     Task<IReadOnlyList<WorkerRoutineRecord>> ListDueActiveRoutinesAsync(DateTimeOffset nowUtc, CancellationToken ct = default);
-    Task<WorkerRoutineRecord> UpdateRoutineAsync(WorkerRoutineRecord routine, CancellationToken ct = default);
+    Task<RoutineActivationResult> TryActivateRoutineAsync(string routineId, IReadOnlyCollection<string> fromStatuses, DateTimeOffset nextSlotUtc, CancellationToken ct = default);
+    Task<bool> TryPauseRoutineAsync(string routineId, CancellationToken ct = default);
+    Task DisableRoutineAsync(string routineId, DateTimeOffset slotTimeUtc, CancellationToken ct = default);
+    Task<WorkerRoutineRecord?> RecordRoutineSlotAsync(string routineId, DateTimeOffset slotTimeUtc, DateTimeOffset nextSlotUtc, RoutineFailureEffect failures, int maxConsecutiveFailures, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkerRoutineRunRecord>> ListRetryableRoutineRunsBeforeAsync(string routineId, DateTimeOffset beforeSlotUtc, CancellationToken ct = default);
+    Task<int> CloseAbandonedRoutineRunsAsync(string detail, CancellationToken ct = default);
     Task<bool> DeleteRoutineAsync(string routineId, CancellationToken ct = default);
     Task<int> PauseActiveRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default);
     Task<int> DisableAndDeleteRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default);

@@ -26,10 +26,34 @@ public interface IEmploymentStatusClient
         CancellationToken ct = default);
 }
 
-/// <summary>
-/// Default zero-container local employment status client backed by <see cref="IWorkerStore"/> account state
-/// when no external enterprise HTTP employment status endpoint is configured.
-/// </summary>
+/// <summary>R-11: how this deployment verifies employment before a routine run.</summary>
+public sealed class EmploymentStatusOptions
+{
+    /// <summary>Enterprise endpoint answering POST { tenantId, accountId, authGeneration } with { status }.</summary>
+    public Uri? Endpoint { get; set; }
+    public string? ServiceAssertionToken { get; set; }
+    public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Development only: treat the Worker's own account table as the enterprise answer when no endpoint is set.
+    /// Otherwise a missing endpoint means every check is unknown and routines are skipped.
+    /// </summary>
+    public bool AllowLocalAccountFallback { get; set; }
+
+    public IEmploymentStatusClient CreateClient(IWorkerStore store) =>
+        Endpoint is not null ? new HttpEmploymentStatusClient(Endpoint, serviceAssertionToken: ServiceAssertionToken, timeout: Timeout)
+        : AllowLocalAccountFallback ? new LocalStoreEmploymentStatusClient(store)
+        : new UnconfiguredEmploymentStatusClient();
+}
+
+/// <summary>R-11: without an enterprise answer the status is unknown, so routines are skipped and nothing is destroyed.</summary>
+public sealed class UnconfiguredEmploymentStatusClient : IEmploymentStatusClient
+{
+    public Task<EmploymentStatusCheckResult> CheckStatusAsync(string tenantId, string accountId, int authGeneration, CancellationToken ct = default) =>
+        Task.FromResult(new EmploymentStatusCheckResult(WorkerRoutineCheckStatus.UnreachableOrError, "未配置企业在职核验接口"));
+}
+
+/// <summary>Development-only client that answers from the Worker's own account table.</summary>
 public sealed class LocalStoreEmploymentStatusClient(IWorkerStore store) : IEmploymentStatusClient
 {
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
@@ -60,9 +84,15 @@ public sealed class HttpEmploymentStatusClient : IEmploymentStatusClient, IDispo
     private readonly Uri endpoint;
     private readonly HttpClient httpClient;
     private readonly bool ownsClient;
+    private readonly string? serviceAssertionToken;
 
-    public HttpEmploymentStatusClient(Uri endpoint, HttpClient? httpClient = null)
+    public HttpEmploymentStatusClient(
+        Uri endpoint,
+        HttpClient? httpClient = null,
+        string? serviceAssertionToken = null,
+        TimeSpan? timeout = null)
     {
+        this.serviceAssertionToken = serviceAssertionToken;
         this.endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
         if (httpClient is not null)
         {
@@ -72,7 +102,7 @@ public sealed class HttpEmploymentStatusClient : IEmploymentStatusClient, IDispo
         else
         {
             var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
-            this.httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+            this.httpClient = new HttpClient(handler) { Timeout = timeout ?? TimeSpan.FromSeconds(10) };
             ownsClient = true;
         }
     }
@@ -89,6 +119,8 @@ public sealed class HttpEmploymentStatusClient : IEmploymentStatusClient, IDispo
             {
                 Content = JsonContent.Create(new { tenantId, accountId, authGeneration }, options: CoreDigest.Json)
             };
+            if (!string.IsNullOrWhiteSpace(serviceAssertionToken))
+                req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {serviceAssertionToken}");
             using var resp = await httpClient.SendAsync(req, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {

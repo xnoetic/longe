@@ -1,5 +1,6 @@
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Policy;
+using Longe.Worker.Routines;
 
 namespace Longe.Worker.Storage;
 
@@ -286,7 +287,18 @@ public sealed record WorkerRoutineRecord(
     DateTimeOffset? NextSlotUtc,
     DateTimeOffset? LastSlotUtc,
     DateTimeOffset CreatedAtUtc,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    RoutineSchedule? Schedule)
+{
+    /// <summary>A-16: latest run, filled only when listing the owner's routines.</summary>
+    public WorkerRoutineRunRecord? LastRun { get; init; }
+}
+
+/// <summary>R-11: outcome of atomically re-checking the tenant limits while activating a routine.</summary>
+public enum RoutineActivationResult { Activated, StateChanged, MaxActiveExceeded, IntervalTooShort }
+
+/// <summary>R-11: how a finished slot changes the consecutive-failure counter.</summary>
+public enum RoutineFailureEffect { Unchanged, Reset, Increment }
 
 /// <summary>F-5, R-11, S-12, A-15, A-16: Idempotent per-(routineId, slotTimeUtc) execution record.</summary>
 public sealed record WorkerRoutineRunRecord(
@@ -297,7 +309,8 @@ public sealed record WorkerRoutineRunRecord(
     int ModelCalls,
     int EnterpriseReads,
     string Detail,
-    DateTimeOffset CreatedAtUtc);
+    DateTimeOffset CreatedAtUtc,
+    string? UserNotice = null);
 
 /// <summary>F-5, R-11, S-12: Tenant-level scheduled routine governance policy.</summary>
 public sealed record TenantRoutinePolicyRecord(

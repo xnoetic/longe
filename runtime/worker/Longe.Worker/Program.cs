@@ -6,6 +6,7 @@ using Longe.Agent.Core.Ports;
 using Longe.Worker;
 using Longe.Worker.Auth;
 using Longe.Worker.Policy;
+using Longe.Worker.Routines;
 using Longe.Worker.Secrets;
 using Longe.Worker.Storage;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -87,6 +88,9 @@ builder.Services.AddLongeWorker(options =>
     var tokenExchangeUrl = builder.Configuration["LongeWorker:TokenExchangeEndpointUrl"];
     if (!string.IsNullOrWhiteSpace(tokenExchangeUrl) && Uri.TryCreate(tokenExchangeUrl, UriKind.Absolute, out var teUri))
         options.TokenExchange.ExchangeEndpoint = teUri;
+
+    // S-12, R-11: employment verification and the routine scheduler.
+    WorkerRoutineConfiguration.Apply(options, builder.Configuration, builder.Environment.IsDevelopment());
 });
 
 var app = builder.Build();

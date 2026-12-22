@@ -601,6 +601,50 @@ public sealed class EnterpriseMcpGateway(
     }
 
     /// <summary>
+    /// R-2 §3, R-8 §2, R-11: Reads for a scheduled routine with its Purpose=routine single-use token.
+    /// A write tool is refused here too, because no confirmation card backs this call.
+    /// </summary>
+    internal async Task<EnterpriseMcpHttpResponse> DispatchRoutineReadAsync(
+        WorkerEnterpriseMcpToolRecord tool,
+        AccountRecord account,
+        string singleUseToken,
+        CancellationToken ct)
+    {
+        if (tool.IsWrite)
+            return new EnterpriseMcpHttpResponse(false, StatusCodes.Status403Forbidden, "写入类工具不能由例行直接调用（R-2）。", ErrorCode: "PRECHECK_TOOL_IS_WRITE");
+
+        var response = await httpClient.InvokeAsync(
+            new EnterpriseMcpHttpInvokeRequest(
+                EndpointUrl: tool.EndpointUrl,
+                TenantId: account.TenantId,
+                AccountId: account.AccountId,
+                AuthGeneration: account.AuthGeneration,
+                SingleUseToken: singleUseToken,
+                ToolName: tool.ToolName,
+                ArgumentsJson: "{}"),
+            ct).ConfigureAwait(false);
+
+        await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+            AuditId: $"aud_{Guid.NewGuid():N}",
+            TenantId: account.TenantId,
+            ActorKind: "account",
+            ActorId: account.AccountId,
+            Action: "enterprise_mcp.read",
+            TargetRef: $"mcp_tool:{tool.ToolName}",
+            Outcome: response.Succeeded ? "ok" : (response.ErrorCode ?? "error"),
+            // R-10: Sanitized metadata only (zero raw business output).
+            DetailsJson: JsonSerializer.Serialize(new
+            {
+                toolName = tool.ToolName,
+                purpose = "routine",
+                httpStatus = response.HttpStatusCode,
+                errorCode = response.ErrorCode
+            }, CoreDigest.Json),
+            CreatedAtUtc: clock.GetUtcNow()), CancellationToken.None).ConfigureAwait(false);
+        return response;
+    }
+
+    /// <summary>
     /// Dispatches an approved enterprise MCP write HTTP request carrying expectedVersion, idempotencyKey, and decisionId.
     /// </summary>
     internal Task<EnterpriseMcpHttpResponse> DispatchApprovedWriteAsync(

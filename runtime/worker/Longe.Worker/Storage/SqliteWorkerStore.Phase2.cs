@@ -1,3 +1,6 @@
+using System.Text.Json;
+using Longe.Agent.Core.Ports;
+using Longe.Worker.Routines;
 using Microsoft.Data.Sqlite;
 
 namespace Longe.Worker.Storage;
@@ -11,7 +14,8 @@ public sealed partial class SqliteWorkerStore
     private static readonly HashSet<string> NonTerminalRunStatuses = new(StringComparer.Ordinal)
     {
         "skipped_unverified",
-        "queued_busy"
+        "queued_busy",
+        "interrupted"
     };
 
     // --- Scheduled Routines (R-11, S-12, A-15, A-16, A-13b) ---
@@ -107,12 +111,12 @@ public sealed partial class SqliteWorkerStore
                     routine_id, tenant_id, client_app_id, account_id, target_session_id,
                     name, prompt_text, precheck_tool_name, cron_or_interval_seconds,
                     timezone, freshness_window_seconds, jitter_seconds, status,
-                    consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc)
+                    consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc, schedule_json)
                 VALUES (
                     $rid, $tid, $cid, $aid, $tsid,
                     $name, $prompt, $precheck, $interval,
                     $tz, $fresh, $jitter, $status,
-                    $fails, $nextSlot, $lastSlot, $created, $updated)
+                    $fails, $nextSlot, $lastSlot, $created, $updated, $schedule)
                 """;
             BindRoutineParameters(cmd, routine);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -133,7 +137,7 @@ public sealed partial class SqliteWorkerStore
             SELECT routine_id, tenant_id, client_app_id, account_id, target_session_id,
                    name, prompt_text, precheck_tool_name, cron_or_interval_seconds,
                    timezone, freshness_window_seconds, jitter_seconds, status,
-                   consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc
+                   consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc, schedule_json
             FROM routines
             WHERE routine_id = $rid
             """;
@@ -144,6 +148,7 @@ public sealed partial class SqliteWorkerStore
 
     public async Task<IReadOnlyList<WorkerRoutineRecord>> ListRoutinesForAccountAsync(
         string tenantId,
+        string clientAppId,
         string accountId,
         CancellationToken ct = default)
     {
@@ -154,12 +159,13 @@ public sealed partial class SqliteWorkerStore
             SELECT routine_id, tenant_id, client_app_id, account_id, target_session_id,
                    name, prompt_text, precheck_tool_name, cron_or_interval_seconds,
                    timezone, freshness_window_seconds, jitter_seconds, status,
-                   consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc
+                   consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc, schedule_json
             FROM routines
-            WHERE tenant_id = $tid AND account_id = $aid
+            WHERE tenant_id = $tid AND client_app_id = $cid AND account_id = $aid
             ORDER BY created_at_utc DESC, routine_id ASC
             """;
         cmd.Parameters.AddWithValue("$tid", tenantId);
+        cmd.Parameters.AddWithValue("$cid", clientAppId);
         cmd.Parameters.AddWithValue("$aid", accountId);
         var list = new List<WorkerRoutineRecord>();
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -179,7 +185,7 @@ public sealed partial class SqliteWorkerStore
             SELECT routine_id, tenant_id, client_app_id, account_id, target_session_id,
                    name, prompt_text, precheck_tool_name, cron_or_interval_seconds,
                    timezone, freshness_window_seconds, jitter_seconds, status,
-                   consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc
+                   consecutive_failures, next_slot_utc, last_slot_utc, created_at_utc, updated_at_utc, schedule_json
             FROM routines
             WHERE status = 'active' AND next_slot_utc IS NOT NULL AND next_slot_utc <= $now
             ORDER BY next_slot_utc ASC, routine_id ASC
@@ -192,40 +198,188 @@ public sealed partial class SqliteWorkerStore
         return list;
     }
 
-    public async Task<WorkerRoutineRecord> UpdateRoutineAsync(WorkerRoutineRecord routine, CancellationToken ct = default)
+    private static bool IsRetryableRun(WorkerRoutineRunRecord run) =>
+        run.UserNotice is null && NonTerminalRunStatuses.Contains(run.Status);
+
+    // Databases written before structured schedules: the old text cannot be trusted, so those routines stop (R-11).
+    private static async Task UpgradeRoutineTablesAsync(SqliteConnection conn, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(routine);
+        await using var probe = conn.CreateCommand();
+        probe.CommandText = """
+            SELECT (SELECT COUNT(*) FROM pragma_table_info('routines') WHERE name = 'schedule_json'),
+                   (SELECT COUNT(*) FROM pragma_table_info('routine_runs') WHERE name = 'user_notice')
+            """;
+        long hasSchedule, hasNotice;
+        await using (var reader = await probe.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            (hasSchedule, hasNotice) = (reader.GetInt64(0), reader.GetInt64(1));
+        }
+
+        await using var upgrade = conn.CreateCommand();
+        upgrade.CommandText =
+            (hasSchedule == 0 ? "ALTER TABLE routines ADD COLUMN schedule_json TEXT NOT NULL DEFAULT '';" : string.Empty) +
+            (hasNotice == 0 ? "ALTER TABLE routine_runs ADD COLUMN user_notice TEXT NULL;" : string.Empty) +
+            "UPDATE routines SET status = 'paused' WHERE status = 'active' AND schedule_json = '';";
+        await upgrade.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// R-11: activates a draft or paused routine only if, in the same transaction, the tenant's current minimum
+    /// interval holds and the account is below its active limit. The limit is per person, across client apps.
+    /// </summary>
+    public async Task<RoutineActivationResult> TryActivateRoutineAsync(
+        string routineId,
+        IReadOnlyCollection<string> fromStatuses,
+        DateTimeOffset nextSlotUtc,
+        CancellationToken ct = default)
+    {
+        var routine = await GetRoutineByIdAsync(routineId, ct).ConfigureAwait(false);
+        if (routine is null)
+            return RoutineActivationResult.StateChanged;
+
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            // Policy writes take the same gate, so this value cannot change before the update below.
+            var policy = await GetOrDefaultTenantRoutinePolicyAsync(routine.TenantId, ct).ConfigureAwait(false);
+            if (routine.CronOrIntervalSeconds < policy.MinIntervalSeconds)
+                return RoutineActivationResult.IntervalTooShort;
+
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using var count = conn.CreateCommand();
+            count.Transaction = tx;
+            count.CommandText = """
+                SELECT COUNT(*) FROM routines
+                WHERE tenant_id = $tid AND account_id = $aid AND status = 'active' AND routine_id <> $rid
+                """;
+            count.Parameters.AddWithValue("$tid", routine.TenantId);
+            count.Parameters.AddWithValue("$aid", routine.AccountId);
+            count.Parameters.AddWithValue("$rid", routineId);
+            if ((long)(await count.ExecuteScalarAsync(ct).ConfigureAwait(false))! >= policy.MaxActivePerAccount)
+                return RoutineActivationResult.MaxActiveExceeded;
+
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                UPDATE routines
+                SET status = 'active', consecutive_failures = 0, next_slot_utc = $next, updated_at_utc = $now
+                WHERE routine_id = $rid AND status IN (SELECT value FROM json_each($from))
+                """;
+            cmd.Parameters.AddWithValue("$rid", routineId);
+            cmd.Parameters.AddWithValue("$next", FormatUtc(nextSlotUtc));
+            cmd.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+            cmd.Parameters.AddWithValue("$from", JsonSerializer.Serialize(fromStatuses));
+            var changed = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+            return changed == 1 ? RoutineActivationResult.Activated : RoutineActivationResult.StateChanged;
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    public async Task<bool> TryPauseRoutineAsync(string routineId, CancellationToken ct = default) =>
+        await WriteRoutineAsync("""
+            UPDATE routines SET status = 'paused', updated_at_utc = $now
+            WHERE routine_id = $rid AND status IN ('active', 'auto_paused', 'paused')
+            """, routineId, null, ct).ConfigureAwait(false) > 0;
+
+    public Task DisableRoutineAsync(string routineId, DateTimeOffset slotTimeUtc, CancellationToken ct = default) =>
+        WriteRoutineAsync("""
+            UPDATE routines SET status = 'disabled', last_slot_utc = $slot, updated_at_utc = $now
+            WHERE routine_id = $rid
+            """, routineId, cmd => cmd.Parameters.AddWithValue("$slot", FormatUtc(slotTimeUtc)), ct);
+
+    /// <summary>
+    /// S-12: records a finished slot without touching anything the user can change. A routine paused meanwhile stays
+    /// paused, and one paused and resumed meanwhile keeps the later next slot chosen on resume.
+    /// </summary>
+    public async Task<WorkerRoutineRecord?> RecordRoutineSlotAsync(
+        string routineId,
+        DateTimeOffset slotTimeUtc,
+        DateTimeOffset nextSlotUtc,
+        RoutineFailureEffect failures,
+        int maxConsecutiveFailures,
+        CancellationToken ct = default)
+    {
+        await WriteRoutineAsync("""
+            UPDATE routines SET
+                last_slot_utc = CASE WHEN last_slot_utc IS NULL OR last_slot_utc < $slot THEN $slot ELSE last_slot_utc END,
+                next_slot_utc = CASE WHEN status = 'active' AND (next_slot_utc IS NULL OR next_slot_utc < $next)
+                    THEN $next ELSE next_slot_utc END,
+                consecutive_failures = CASE $effect
+                    WHEN 'Reset' THEN 0
+                    WHEN 'Increment' THEN consecutive_failures + 1
+                    ELSE consecutive_failures END,
+                status = CASE WHEN status = 'active' AND $effect = 'Increment' AND consecutive_failures + 1 >= $max
+                    THEN 'auto_paused' ELSE status END,
+                updated_at_utc = $now
+            WHERE routine_id = $rid
+            """, routineId, cmd =>
+            {
+                cmd.Parameters.AddWithValue("$slot", FormatUtc(slotTimeUtc));
+                cmd.Parameters.AddWithValue("$next", FormatUtc(nextSlotUtc));
+                cmd.Parameters.AddWithValue("$effect", failures.ToString());
+                cmd.Parameters.AddWithValue("$max", maxConsecutiveFailures);
+            }, ct).ConfigureAwait(false);
+        return await GetRoutineByIdAsync(routineId, ct).ConfigureAwait(false);
+    }
+
+    private async Task<int> WriteRoutineAsync(string sql, string routineId, Action<SqliteCommand>? bind, CancellationToken ct)
+    {
         await InitializeAsync(ct).ConfigureAwait(false);
         await writeGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
-            cmd.CommandText = """
-                UPDATE routines SET
-                    target_session_id = $tsid,
-                    name = $name,
-                    prompt_text = $prompt,
-                    precheck_tool_name = $precheck,
-                    cron_or_interval_seconds = $interval,
-                    timezone = $tz,
-                    freshness_window_seconds = $fresh,
-                    jitter_seconds = $jitter,
-                    status = $status,
-                    consecutive_failures = $fails,
-                    next_slot_utc = $nextSlot,
-                    last_slot_utc = $lastSlot,
-                    updated_at_utc = $updated
-                WHERE routine_id = $rid
-                """;
-            BindRoutineParameters(cmd, routine);
-            await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            return routine;
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("$rid", routineId);
+            cmd.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+            bind?.Invoke(cmd);
+            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
         finally
         {
             writeGate.Release();
         }
+    }
+
+    /// <summary>R-11: earlier slots still waiting for a retry when a newer slot takes over.</summary>
+    public async Task<IReadOnlyList<WorkerRoutineRunRecord>> ListRetryableRoutineRunsBeforeAsync(
+        string routineId,
+        DateTimeOffset beforeSlotUtc,
+        CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc, user_notice
+            FROM routine_runs
+            WHERE routine_id = $rid AND slot_time_utc < $before AND user_notice IS NULL
+              AND status IN (SELECT value FROM json_each($retryable))
+            ORDER BY slot_time_utc ASC
+            """;
+        cmd.Parameters.AddWithValue("$rid", routineId);
+        cmd.Parameters.AddWithValue("$before", FormatUtc(beforeSlotUtc));
+        cmd.Parameters.AddWithValue("$retryable", JsonSerializer.Serialize(NonTerminalRunStatuses));
+        var list = new List<WorkerRoutineRunRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            list.Add(ReadRoutineRun(reader));
+        return list;
+    }
+
+    /// <summary>A run still marked running at startup was cut off by a crash; its result is unknown, so it is not repeated.</summary>
+    public async Task<int> CloseAbandonedRoutineRunsAsync(string detail, CancellationToken ct = default)
+    {
+        return await WriteRoutineAsync(
+            "UPDATE routine_runs SET status = 'failed', detail = $detail WHERE status = 'running'",
+            string.Empty, cmd => cmd.Parameters.AddWithValue("$detail", detail), ct).ConfigureAwait(false);
     }
 
     public async Task<bool> DeleteRoutineAsync(string routineId, CancellationToken ct = default)
@@ -314,11 +468,11 @@ public sealed partial class SqliteWorkerStore
             var existing = await ReadRoutineRunBySlotConnAsync(conn, routineId, slotKey, ct, tx).ConfigureAwait(false);
             if (existing is not null)
             {
-                var isRetryable = allowRetryOfNonTerminal && NonTerminalRunStatuses.Contains(existing.Status);
+                var isRetryable = allowRetryOfNonTerminal && IsRetryableRun(existing);
                 if (!isRetryable)
                 {
                     await tx.CommitAsync(ct).ConfigureAwait(false);
-                    var isTerminal = !NonTerminalRunStatuses.Contains(existing.Status);
+                    var isTerminal = !IsRetryableRun(existing);
                     return new RoutineSlotClaimResult(
                         Acquired: false,
                         AlreadyTerminal: isTerminal,
@@ -378,24 +532,23 @@ public sealed partial class SqliteWorkerStore
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            // Every outcome belongs to a claimed slot; when the routine was deleted meanwhile there is nothing to update.
             cmd.CommandText = """
-                INSERT INTO routine_runs (
-                    run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc)
-                VALUES ($runId, $rid, $slot, $status, $models, $reads, $detail, $created)
-                ON CONFLICT(routine_id, slot_time_utc) DO UPDATE SET
-                    status = excluded.status,
-                    model_calls = excluded.model_calls,
-                    enterprise_reads = excluded.enterprise_reads,
-                    detail = excluded.detail
+                UPDATE routine_runs SET
+                    status = $status,
+                    model_calls = $models,
+                    enterprise_reads = $reads,
+                    detail = $detail,
+                    user_notice = $notice
+                WHERE routine_id = $rid AND slot_time_utc = $slot
                 """;
-            cmd.Parameters.AddWithValue("$runId", run.RunId);
             cmd.Parameters.AddWithValue("$rid", run.RoutineId);
             cmd.Parameters.AddWithValue("$slot", FormatUtc(run.SlotTimeUtc));
             cmd.Parameters.AddWithValue("$status", run.Status);
             cmd.Parameters.AddWithValue("$models", run.ModelCalls);
             cmd.Parameters.AddWithValue("$reads", run.EnterpriseReads);
             cmd.Parameters.AddWithValue("$detail", run.Detail ?? string.Empty);
-            cmd.Parameters.AddWithValue("$created", FormatUtc(run.CreatedAtUtc));
+            cmd.Parameters.AddWithValue("$notice", (object?)run.UserNotice ?? DBNull.Value);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             return run;
         }
@@ -424,7 +577,7 @@ public sealed partial class SqliteWorkerStore
         await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            SELECT run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc
+            SELECT run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc, user_notice
             FROM routine_runs
             WHERE routine_id = $rid
             ORDER BY slot_time_utc DESC, run_id ASC
@@ -975,6 +1128,7 @@ public sealed partial class SqliteWorkerStore
         cmd.Parameters.AddWithValue("$lastSlot", r.LastSlotUtc.HasValue ? FormatUtc(r.LastSlotUtc.Value) : DBNull.Value);
         cmd.Parameters.AddWithValue("$created", FormatUtc(r.CreatedAtUtc));
         cmd.Parameters.AddWithValue("$updated", FormatUtc(r.UpdatedAtUtc));
+        cmd.Parameters.AddWithValue("$schedule", r.Schedule is null ? string.Empty : JsonSerializer.Serialize(r.Schedule, CoreDigest.Json));
     }
 
     private static async Task<WorkerRoutineRunRecord?> ReadRoutineRunBySlotConnAsync(
@@ -987,7 +1141,7 @@ public sealed partial class SqliteWorkerStore
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
-            SELECT run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc
+            SELECT run_id, routine_id, slot_time_utc, status, model_calls, enterprise_reads, detail, created_at_utc, user_notice
             FROM routine_runs
             WHERE routine_id = $rid AND slot_time_utc = $slot
             """;
@@ -1016,7 +1170,23 @@ public sealed partial class SqliteWorkerStore
             NextSlotUtc: r.IsDBNull(14) ? null : ParseUtc(r.GetString(14)),
             LastSlotUtc: r.IsDBNull(15) ? null : ParseUtc(r.GetString(15)),
             CreatedAtUtc: ParseUtc(r.GetString(16)),
-            UpdatedAtUtc: ParseUtc(r.GetString(17)));
+            UpdatedAtUtc: ParseUtc(r.GetString(17)),
+            Schedule: ReadSchedule(r.GetString(18)));
+
+    // An unreadable schedule stays null, and a routine without a schedule never runs (R-11).
+    private static RoutineSchedule? ReadSchedule(string json)
+    {
+        if (json.Length == 0)
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize<RoutineSchedule>(json, CoreDigest.Json)?.Normalize();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private static WorkerRoutineRunRecord ReadRoutineRun(SqliteDataReader r) =>
         new(
@@ -1027,7 +1197,8 @@ public sealed partial class SqliteWorkerStore
             ModelCalls: r.GetInt32(4),
             EnterpriseReads: r.GetInt32(5),
             Detail: r.GetString(6),
-            CreatedAtUtc: ParseUtc(r.GetString(7)));
+            CreatedAtUtc: ParseUtc(r.GetString(7)),
+            UserNotice: r.IsDBNull(8) ? null : r.GetString(8));
 
     private static PersonalMcpServerRecord ReadPersonalMcpServer(SqliteDataReader r) =>
         new(
