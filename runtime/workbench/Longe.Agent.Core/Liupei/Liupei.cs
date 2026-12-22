@@ -206,7 +206,7 @@ internal static class DependencyKernel
         try
         {
             using var doc=JsonDocument.Parse(json,new JsonDocumentOptions { MaxDepth=6,AllowDuplicateProperties=false });
-            t=doc.RootElement.Input<DependencyTable>();
+            t=doc.RootElement.Table<DependencyTable>();
         }
         catch (JsonException) { throw new DeskError("BAD_INPUT"); }
         static string Name(string? v,int max)=>v is {Length:>0} && v.Length<=max && !string.IsNullOrWhiteSpace(v) &&

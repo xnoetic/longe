@@ -43,7 +43,8 @@ public sealed record SubmitTurnRequest(
     int MaxSteps = 12,
     long? SkillCatalogRevision = null,
     string? SkillCatalogDigest = null,
-    IReadOnlyList<string>? SelectedSkillIds = null)
+    IReadOnlyList<string>? SelectedSkillIds = null,
+    string? Executor = null)
 {
     /// <summary>
     /// R-5: Fields outside the contract. Kept only so a client that still sends the layer 1 prompt or white-label
@@ -750,6 +751,10 @@ public sealed class WorkerSessionService(
                 "第 1 层提示词与白标变量只能由管理员在配置中发布，提交回合时不可携带（R-5）。");
         }
 
+        // R-13: chosen for this turn only; nothing is guessed for a value the Worker does not know.
+        if (WorkerLiupei.NormalizeExecutor(request.Executor) is not { } executor)
+            return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, "UNKNOWN_EXECUTOR", "不认识的执行者，只能选 longe 或 liupei（R-13）。");
+
         var requestId = string.IsNullOrWhiteSpace(request.RequestId) ? $"req_{Guid.NewGuid():N}" : request.RequestId.Trim();
         var modelAliasId = string.IsNullOrWhiteSpace(request.ModelAlias) ? WorkerModelRegistry.DefaultInternalAlias : request.ModelAlias.Trim();
         var isByokAlias = WorkerByokService.IsByokAlias(modelAliasId);
@@ -782,6 +787,9 @@ public sealed class WorkerSessionService(
             modelAlias = resolvedModel.AliasId,
             selectedSkillIds = request.SelectedSkillIds ?? []
         });
+        // Added only for 六辔 Agent, so receipts written before R-13 still match a repeated request.
+        if (executor != WorkerLiupei.Longe)
+            fingerprint = CoreDigest.ObjectSha256(new { fingerprint, executor });
 
         var sessionLock = await sessionLocks.AcquireAsync(sessionId, ct).ConfigureAwait(false);
         IDisposable? unusedPlace = null;
@@ -932,6 +940,7 @@ public sealed class WorkerSessionService(
             {
                 userText = request.UserText,
                 modelAlias = resolvedModel.AliasId,
+                executor,
                 profileId = profile.ProfileId,
                 profileRevision = profile.CurrentRevision,
                 profileDigest = profile.ContentDigest,
@@ -982,6 +991,9 @@ public sealed class WorkerSessionService(
             unusedPlace = null;
             activeTurns[sessionId] = handle;
 
+            var isLiupei = executor == WorkerLiupei.Liupei;
+            var liupeiHasTable = isLiupei && WorkerLiupei.HasTable(request.UserText);
+
             // S-2 / R-2: Decoupled background execution — HTTP disconnect NEVER cancels stopCts!
             handle.RunTask = Task.Run(async () =>
             {
@@ -994,7 +1006,11 @@ public sealed class WorkerSessionService(
                         resolvedModel,
                         acceptedScope,
                         startWatermark,
-                        assembledPrompt.SystemPrompt,
+                        isLiupei
+                            ? assembledPrompt.SystemPrompt + WorkerLiupei.Policy(liupeiHasTable)
+                            : assembledPrompt.SystemPrompt,
+                        isLiupei ? request.UserText : null,
+                        liupeiHasTable,
                         memorySelection.SkippedHighSensitivityCount,
                         conversationHistory,
                         Math.Clamp(request.MaxSteps, 1, 24),
@@ -1107,6 +1123,8 @@ public sealed class WorkerSessionService(
         AcceptedTurnScope accepted,
         SensitivityLevel watermark,
         string frozenSystemPrompt,
+        string? liupeiText,
+        bool liupeiHasTable,
         int skippedHighSensitivityMemoryCount,
         List<CoreModelMessage> messages,
         int maxSteps,
@@ -1137,14 +1155,160 @@ public sealed class WorkerSessionService(
             requestId,
             userSeq = handle.AcceptedSeq,
             modelAlias = resolvedModel.AliasId,
+            executor = liupeiText is null ? WorkerLiupei.Longe : WorkerLiupei.Liupei,
             profileRevision = inFlightTurn.AcceptedTextRev,
             profileDigest = acceptedProfileDigest,
             skippedHighSensitivityMemoryCount,
             watermark = watermark.ToString()
         }, CoreDigest.Json));
 
+        Task CompleteAsync(string text, int inputTokens, int outputTokens, long textRevision) =>
+            EndTurnAsync(
+                handle,
+                "completed",
+                "turn.completed",
+                [
+                    new WorkerEntryDraft("assistant", "assistant_message", text, JsonSerializer.Serialize(new
+                    {
+                        text,
+                        profileRevision = textRevision,
+                        profileDigest = acceptedProfileDigest
+                    }, CoreDigest.Json)),
+                    new WorkerEntryDraft("system", "turn_completed", "completed", JsonSerializer.Serialize(new
+                    {
+                        inputTokens,
+                        outputTokens,
+                        profileRevision = textRevision,
+                        profileDigest = acceptedProfileDigest,
+                        skippedHighSensitivityMemoryCount,
+                        watermark = watermark.ToString()
+                    }, CoreDigest.Json))
+                ],
+                committed => JsonSerializer.Serialize(new
+                {
+                    taskId,
+                    requestId,
+                    status = "completed",
+                    assistantText = text,
+                    finalSeq = committed[1].Seq,
+                    assistantSeq = committed[0].Seq,
+                    profileRevision = textRevision,
+                    profileDigest = acceptedProfileDigest,
+                    watermark = watermark.ToString(),
+                    skippedHighSensitivityMemoryCount
+                }, CoreDigest.Json),
+                watermark);
+
+        // Its own kind, so no enterprise tool can pass its output off as the kernel's. Returns what the model reads.
+        async Task<string?> RecordLiupeiAsync(LiupeiResult result)
+        {
+            var json = WorkerLiupei.Serialize(result);
+            var appended = await store.AppendEntryAsync(
+                sessionId: sessionId,
+                expectedRevision: null,
+                role: "tool",
+                kind: WorkerEntryKinds.LiupeiResult,
+                content: json,
+                payloadJson: json,
+                taskId: taskId,
+                ct: CancellationToken.None).ConfigureAwait(false);
+            if (!appended.Committed)
+                return null;
+            eventBus.Publish(sessionId, "turn.liupei", WorkerLiupei.EventPayload(appended.Entry?.Seq, taskId, result));
+            return WorkerLiupei.Reference(json)!;
+        }
+
+        // R-9: live account status and AuthGeneration, checked before every model call.
+        async Task<bool> AccountMayCallAsync()
+        {
+            var live = await store.GetAccountAsync(session.TenantId, session.AccountId, CancellationToken.None).ConfigureAwait(false);
+            return live is not null &&
+                WorkerLifecyclePolicy.CanDispatch(
+                    new WorkerAccountRecord(live.Status, live.AuthGeneration, live.DataRetained),
+                    principal.Principal.AuthGeneration,
+                    WorkerRuntimeOp.ModelCall);
+        }
+
+        Task<RoutedModelCallResult> CallModelAsync(
+            string systemPrompt, IReadOnlyList<CoreModelMessage> input, IReadOnlyList<ToolDescriptor> tools, Func<string, CancellationToken, Task> onDelta) =>
+            WorkerByokService.IsByokAlias(resolvedModel.AliasId)
+                // F-5 / R-7 / R-12 / A-17: Re-check BYOK Public egress watermark & rate limit BEFORE EVERY step!
+                ? byokService.CompleteWithByokAsync(
+                    principal: principal,
+                    modelAlias: resolvedModel.AliasId,
+                    sessionId: sessionId,
+                    taskId: taskId,
+                    turnWatermark: watermark,
+                    systemPrompt: systemPrompt,
+                    messages: [.. input],
+                    tools: tools,
+                    onTextDelta: onDelta,
+                    ct: turnCt)
+                : modelPool.CompleteWithRoutingAsync(
+                    new RoutedModelCallRequest(
+                        TenantId: session.TenantId,
+                        AccountId: session.AccountId,
+                        SessionId: sessionId,
+                        TaskId: taskId,
+                        ModelAliasId: resolvedModel.AliasId,
+                        TurnWatermark: watermark,
+                        AcceptedBoundary: inFlightTurn.AcceptedBoundary,
+                        SystemPrompt: systemPrompt,
+                        Messages: [.. input],
+                        Tools: tools,
+                        AcceptedSources: accepted.ModelSources),
+                    onDelta,
+                    turnCt);
+
+        // R-13 §4: a cold read sees one passage and one claim, never the conversation, and nothing of it is streamed.
+        var liupeiAnalysis = new WorkerLiupeiAnalysis(async (system, shown) =>
+        {
+            turnCt.ThrowIfCancellationRequested();
+            if (!await AccountMayCallAsync().ConfigureAwait(false))
+                throw new AgentCoreException(SqliteWorkerStore.AccountInactiveCode, "账号当前不可用。");
+            var answer = await CallModelAsync(system, [new CoreModelMessage("user", shown)], [], (_, _) => Task.CompletedTask).ConfigureAwait(false);
+            return answer.Response.Text;
+        });
+
         try
         {
+            if (liupeiText is not null)
+            {
+                if (turnCt.IsCancellationRequested)
+                {
+                    await FinalizeStoppedAsync(handle, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
+                    return;
+                }
+                if (!await AccountMayCallAsync().ConfigureAwait(false))
+                {
+                    await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
+                    return;
+                }
+                // R-13: refused topics reach neither the kernel nor the model; a table is computed before the model speaks.
+                if (WorkerLiupei.Refusal(liupeiText) is { } refusal)
+                {
+                    await CompleteAsync(refusal, 0, 0, inFlightTurn.AcceptedTextRev).ConfigureAwait(false);
+                    return;
+                }
+                if (liupeiHasTable)
+                {
+                    var result = new LiupeiResult(WorkerLiupei.Run(liupeiText), []);
+                    if (await RecordLiupeiAsync(result).ConfigureAwait(false) is not { } reference)
+                    {
+                        await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
+                        return;
+                    }
+                    messages.Add(new CoreModelMessage("user", reference));
+                }
+                else
+                {
+                    // Only what the user typed; earlier tool results are left out because the records may have changed since.
+                    // Added oldest-to-newest before this turn's tool outputs so reverse search prefers fresh enterprise records.
+                    foreach (var said in (await store.GetEntriesAsync(sessionId, 0, CancellationToken.None).ConfigureAwait(false)).Where(e => WorkerEntryKinds.IsTypedByUser(e.Kind)))
+                        liupeiAnalysis.AddEvidence(WorkerLiupeiAnalysis.UserSource, said.Content);
+                }
+            }
+
             for (var step = 1; step <= maxSteps; step++)
             {
                 if (turnCt.IsCancellationRequested)
@@ -1153,13 +1317,7 @@ public sealed class WorkerSessionService(
                     return;
                 }
 
-                // R-9: Verify live account status & AuthGeneration before EVERY step!
-                var liveAccount = await store.GetAccountAsync(session.TenantId, session.AccountId, CancellationToken.None).ConfigureAwait(false);
-                if (liveAccount is null ||
-                    !WorkerLifecyclePolicy.CanDispatch(
-                        new WorkerAccountRecord(liveAccount.Status, liveAccount.AuthGeneration, liveAccount.DataRetained),
-                        principal.Principal.AuthGeneration,
-                        WorkerRuntimeOp.ModelCall))
+                if (!await AccountMayCallAsync().ConfigureAwait(false))
                 {
                     await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
                     return;
@@ -1174,73 +1332,40 @@ public sealed class WorkerSessionService(
                 var effectiveTextRev = WorkerConfigPolicy.EffectiveTextRev(inFlightTurn, liveConfig);
 
                 // Collect currently enabled offered tools (Profile EnabledToolNames + enabled MCP tools; skills NEVER grant tools!).
-                var enterpriseTools = await mcpGateway.ListToolsAsync(session.TenantId, CancellationToken.None).ConfigureAwait(false);
+                IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools = liupeiHasTable
+                    ? []
+                    : await mcpGateway.ListToolsAsync(session.TenantId, CancellationToken.None).ConfigureAwait(false);
                 // S-13, R-12: read-only tools of the employee's own MCP servers; a switch opened after acceptance waits (R-4 §2).
-                var personalTools = inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
+                var personalTools = liupeiText is null && inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
                     ? await personalMcpGateway.ListOfferedToolsAsync(principal, sessionId, watermark, turnCt).ConfigureAwait(false)
                     : [];
-                var offeredTools = (IReadOnlyList<ToolDescriptor>)[.. BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools), .. personalTools];
+                var allowedTools = liupeiHasTable
+                    ? []
+                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools);
+                // R-13 §3: 六辔 Agent reads the enterprise's read-only tools and analyses; a table in the message needs neither.
+                IReadOnlyList<ToolDescriptor> offeredTools = liupeiText is null
+                    ? [.. allowedTools, .. personalTools]
+                    : liupeiHasTable
+                        ? []
+                        : [.. allowedTools.Where(t => t.Name != WorkerLiupeiAnalysis.ToolName &&
+                            enterpriseTools.Any(e => e.Enabled && e.ToolName == t.Name && !e.IsWrite)), WorkerLiupeiAnalysis.Descriptor];
 
                 RoutedModelCallResult routed;
                 try
                 {
-                    if (WorkerByokService.IsByokAlias(resolvedModel.AliasId))
+                    routed = await CallModelAsync(frozenSystemPrompt, messages, offeredTools, (deltaText, _) =>
                     {
-                        // F-5 / R-7 / R-12 / A-17: Re-check BYOK Public egress watermark & rate limit BEFORE EVERY step!
-                        routed = await byokService.CompleteWithByokAsync(
-                            principal: principal,
-                            modelAlias: resolvedModel.AliasId,
-                            sessionId: sessionId,
-                            taskId: taskId,
-                            turnWatermark: watermark,
-                            systemPrompt: frozenSystemPrompt,
-                            messages: [..messages],
-                            tools: offeredTools,
-                            onTextDelta: (deltaText, _) =>
+                        if (!string.IsNullOrEmpty(deltaText))
+                        {
+                            eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
                             {
-                                if (!string.IsNullOrEmpty(deltaText))
-                                {
-                                    eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
-                                    {
-                                        taskId,
-                                        step,
-                                        delta = deltaText
-                                    }, CoreDigest.Json));
-                                }
-                                return Task.CompletedTask;
-                            },
-                            ct: turnCt).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        routed = await modelPool.CompleteWithRoutingAsync(
-                            new RoutedModelCallRequest(
-                                TenantId: session.TenantId,
-                                AccountId: session.AccountId,
-                                SessionId: sessionId,
-                                TaskId: taskId,
-                                ModelAliasId: resolvedModel.AliasId,
-                                TurnWatermark: watermark,
-                                AcceptedBoundary: inFlightTurn.AcceptedBoundary,
-                                SystemPrompt: frozenSystemPrompt,
-                                Messages: [..messages],
-                                Tools: offeredTools,
-                                AcceptedSources: accepted.ModelSources),
-                            (deltaText, _) =>
-                            {
-                                if (!string.IsNullOrEmpty(deltaText))
-                                {
-                                    eventBus.Publish(sessionId, "turn.delta", JsonSerializer.Serialize(new
-                                    {
-                                        taskId,
-                                        step,
-                                        delta = deltaText
-                                    }, CoreDigest.Json));
-                                }
-                                return Task.CompletedTask;
-                            },
-                            turnCt).ConfigureAwait(false);
-                    }
+                                taskId,
+                                step,
+                                delta = deltaText
+                            }, CoreDigest.Json));
+                        }
+                        return Task.CompletedTask;
+                    }).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
                 {
@@ -1259,41 +1384,7 @@ public sealed class WorkerSessionService(
                 // Final text answer -> persist assistant_message + turn_completed (recording frozen v1 profileRevision & digest!)
                 if (response.ToolCalls.Count == 0)
                 {
-                    await EndTurnAsync(
-                        handle,
-                        "completed",
-                        "turn.completed",
-                        [
-                            new WorkerEntryDraft("assistant", "assistant_message", response.Text, JsonSerializer.Serialize(new
-                            {
-                                text = response.Text,
-                                profileRevision = effectiveTextRev,
-                                profileDigest = acceptedProfileDigest
-                            }, CoreDigest.Json)),
-                            new WorkerEntryDraft("system", "turn_completed", "completed", JsonSerializer.Serialize(new
-                            {
-                                inputTokens = response.Usage.InputTokens,
-                                outputTokens = response.Usage.OutputTokens,
-                                profileRevision = effectiveTextRev,
-                                profileDigest = acceptedProfileDigest,
-                                skippedHighSensitivityMemoryCount,
-                                watermark = watermark.ToString()
-                            }, CoreDigest.Json))
-                        ],
-                        committed => JsonSerializer.Serialize(new
-                        {
-                            taskId,
-                            requestId,
-                            status = "completed",
-                            assistantText = response.Text,
-                            finalSeq = committed[1].Seq,
-                            assistantSeq = committed[0].Seq,
-                            profileRevision = effectiveTextRev,
-                            profileDigest = acceptedProfileDigest,
-                            watermark = watermark.ToString(),
-                            skippedHighSensitivityMemoryCount
-                        }, CoreDigest.Json),
-                        watermark).ConfigureAwait(false);
+                    await CompleteAsync(response.Text, response.Usage.InputTokens, response.Usage.OutputTokens, effectiveTextRev).ConfigureAwait(false);
                     return;
                 }
 
@@ -1305,6 +1396,57 @@ public sealed class WorkerSessionService(
                     {
                         await FinalizeStoppedAsync(handle, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
                         return;
+                    }
+
+                    // R-13 §3: a tool that was not offered is answered, never run, whatever name the model gives.
+                    if (liupeiText is not null && offeredTools.All(t => t.Name != call.ToolName))
+                    {
+                        const string notOffered = "错误：六辔 Agent 的回合不提供这个工具（R-13）。";
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, false, "TOOL_NOT_OFFERED", notOffered, watermark, []).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, notOffered));
+                        continue;
+                    }
+
+                    if (liupeiText is not null && call.ToolName == WorkerLiupeiAnalysis.ToolName)
+                    {
+                        LiupeiResult? analysis;
+                        string? analysisError;
+                        try
+                        {
+                            (analysis, analysisError) = await liupeiAnalysis.RunAsync(call.ArgumentsJson).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
+                        {
+                            await FinalizeStoppedAsync(handle, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
+                            return;
+                        }
+                        catch (AgentCoreException ex) when (ex.Code == SqliteWorkerStore.AccountInactiveCode)
+                        {
+                            await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
+                            return;
+                        }
+                        catch (AgentCoreException ex)
+                        {
+                            await FinalizeFailedAsync(handle, watermark, ex.Code, ex.Message).ConfigureAwait(false);
+                            return;
+                        }
+
+                        if (analysis is null)
+                        {
+                            await RecordToolEntryAsync(sessionId, taskId, step, call, false, "ANALYSIS_REJECTED", analysisError!, watermark, []).ConfigureAwait(false);
+                            stepOutputs.Add((call.CallId, analysisError!));
+                        }
+                        else
+                        {
+                            if (await RecordLiupeiAsync(analysis).ConfigureAwait(false) is not { } reference)
+                            {
+                                await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
+                                return;
+                            }
+                            completedToolSteps++;
+                            stepOutputs.Add((call.CallId, reference));
+                        }
+                        continue;
                     }
 
                     // Built-in F-2 `save_memory` with programmatic verbatim user-message provenance verification.
@@ -1495,6 +1637,8 @@ public sealed class WorkerSessionService(
                         watermark = WorkerTaintPolicy.SessionIngest(watermark, mcpRes.EffectiveSensitivity);
                         completedToolSteps++;
                         await RecordToolEntryAsync(sessionId, taskId, step, call, mcpRes.Succeeded, mcpRes.ErrorCode, mcpRes.Output, mcpRes.EffectiveSensitivity, mcpRes.ObjectRefs, raiseWatermarkTo: watermark).ConfigureAwait(false);
+                        if (mcpRes.Succeeded)
+                            liupeiAnalysis.AddEvidence(call.ToolName, mcpRes.Output);
                         stepOutputs.Add((call.CallId, mcpRes.Output));
                         continue;
                     }
@@ -1627,6 +1771,10 @@ public sealed class WorkerSessionService(
 
             await FinalizeFailedAsync(handle, watermark, "STEP_LIMIT", "单回合步数达到上限。")
                 .ConfigureAwait(false);
+        }
+        catch (AgentCoreException ex) when (ex.Code == SqliteWorkerStore.AccountInactiveCode)
+        {
+            await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -2053,6 +2201,9 @@ public sealed class WorkerSessionService(
                 list.Add(new CoreModelMessage("assistant", question));
             else if (DecisionReference(e) is { } decision)
                 list.Add(new CoreModelMessage("user", decision));
+            // R-13: a later turn still knows what the kernel computed, not only what the model said about it.
+            else if (e.Kind == WorkerEntryKinds.LiupeiResult && WorkerLiupei.Reference(e.Content) is { } liupei)
+                list.Add(new CoreModelMessage("user", liupei));
             else if (e.Kind == WorkerEntryKinds.InterviewAnswer)
                 list.Add(new CoreModelMessage("user", e.Content));
             else if (e.Role == "assistant" && e.Kind == "assistant_message")
