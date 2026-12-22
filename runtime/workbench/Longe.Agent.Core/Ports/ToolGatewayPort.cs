@@ -217,6 +217,16 @@ public sealed class DefaultToolGateway : IToolGatewayPort
         // R-2: Write / side-effect tools must pause behind a confirmation card bound to version & payload SHA-256.
         if (descriptor.IsWriteOrSideEffect)
         {
+            // R-2.4: A tool that declares RequiresExpectedVersion must never issue an unversioned card or execute
+            // unversioned; a missing expectedVersion is fed back as a D-87 self-healing argument error.
+            if (descriptor.WriteContract?.RequiresExpectedVersion == true && string.IsNullOrEmpty(extractedExpectedVersion))
+            {
+                return InvalidArgumentsResult(
+                    request.ToolName,
+                    "该写入工具要求提供 expectedVersion（目标对象当前版本）。",
+                    request.CurrentSessionWatermark);
+            }
+
             if (request.ApprovedConfirmation is null)
             {
                 var card = BuildConfirmationCard(
@@ -251,8 +261,11 @@ public sealed class DefaultToolGateway : IToolGatewayPort
                     ErrorCode: "DECISION_REJECTED");
             }
 
+            // R-2: The approved card must be the one bound to this exact session and tool.
             if (request.PendingCard is null ||
-                !string.Equals(decision.CardId, request.PendingCard.CardId, StringComparison.Ordinal))
+                !string.Equals(decision.CardId, request.PendingCard.CardId, StringComparison.Ordinal) ||
+                !string.Equals(request.PendingCard.ToolName, request.ToolName, StringComparison.Ordinal) ||
+                !string.Equals(request.PendingCard.SessionId, request.SessionId, StringComparison.Ordinal))
             {
                 return new ToolExecutionResult(
                     Succeeded: false,
