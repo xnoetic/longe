@@ -575,6 +575,7 @@
   // --- Initial Boot & Bidirectional-Origin postMessage Handshake ---
 
   async function init() {
+    initExecutorSelect();
     bindEvents();
     setAutoSave(null);
     if (browserTimeZone) el.routineZoneHint.textContent = `按你所在的时区 ${browserTimeZone} 计算`;
@@ -716,6 +717,8 @@
     // S-3, S-14, A-18: write controls are off on foreign read-only sessions. After a failed renewal the draft stays
     // editable so nothing typed is lost; only sending is off.
     el.composerInput.disabled = !currentPrincipal || readOnly;
+    el.executorSelect.disabled = !signedIn || readOnly;
+    el.modelSelect.disabled = !signedIn || readOnly;
     el.sendBtn.disabled = !writable || sending;
     el.forkBtn.disabled = !writable || !activeSessionId;
     el.runColdReviewBtn.disabled = !writable || !activeSessionId;
@@ -929,19 +932,22 @@
   }
 
   async function selectSession(sessionId) {
-    const keepDraft = !activeSessionId;
+    const keepComposer = !activeSessionId;
     if (activeSessionId) drafts.set(activeSessionId, el.composerInput.value);
     leaveSession();
     activeSessionId = sessionId;
-    if (!keepDraft) el.composerInput.value = drafts.get(sessionId) || '';
+    if (!keepComposer) {
+      el.composerInput.value = drafts.get(sessionId) || '';
+      chooseExecutor('longe');
+    }
     updateSlashSkills();
     renderSessionList();
     renderPlaceholder('正在载入会话…');
     applyControls();
-    await loadActiveSession();
+    await loadActiveSession(keepComposer);
   }
 
-  async function loadActiveSession() {
+  async function loadActiveSession(preserveExecutor = false) {
     const sessionId = activeSessionId;
     const serial = viewSerial;
     const { signal } = viewAbort;
@@ -954,8 +960,9 @@
       ]);
       if (serial !== viewSerial) return;
       showSnapshot(detail);
-      const last = (detail.entries || []).findLast(e => e.kind === 'turn_accepted');
+      const last = (detail.entries || []).findLast(e => e.kind === 'turn_accepted' || e.kind === 'interview_answer');
       if (last) chooseExecutor(safeJsonParse(last.payloadJson)?.executor);
+      else if (!preserveExecutor) chooseExecutor('longe');
       connectSse(sessionId);
     } catch (err) {
       if (isDropped(err) || serial !== viewSerial) return;
@@ -1071,7 +1078,7 @@
           appendToolDetails(entry, data);
           break;
         case 'liupei_result':
-          appendKernelResult(data);
+          appendKernelResult(data, entry.seq);
           break;
         case 'interview_requested':
           appendInterviewCard(data);
@@ -1122,13 +1129,19 @@
 
   // R-13: what the deterministic kernel computed, above the model's explanation. A term is named only beside a step that
   // changed the next action (workbench R-20).
-  function appendKernelResult({ fact, basis = [] }) {
+  function appendKernelResult(payload, seq) {
+    const fact = payload?.fact || payload;
+    const basis = Array.isArray(payload?.basis) ? payload.basis : [];
+    if (!fact || typeof fact !== 'object') return;
+    if (seq != null && el.timeline.querySelector(`.kernel[data-seq="${Number(seq)}"]`)) return;
     // A later analysis of the same talk supersedes the earlier one, which stays readable but folded.
     for (const earlier of el.timeline.querySelectorAll('.kernel[open]')) earlier.open = false;
     const details = make('details', 'tool-details kernel');
     details.dataset.testid = 'kernel-result';
+    if (seq != null) details.dataset.seq = String(Number(seq));
     // D-94: someone who asked in plain words reads the answer first; who brought a table came for the steps.
     details.open = !basis.length;
+    details.toggleAttribute('data-failed', fact.route === 'research_only' || fact.route === 'unwired' || fact.route === 'abstained');
     const checked = basis.filter(item => item.status === 'confirmed').length;
     const counts = basis.length ? ` · ${checked} 条已核对，${basis.length - checked} 条不确定` : '';
     const summary = make('summary');
@@ -1141,8 +1154,17 @@
       return item;
     }));
     details.append(summary, steps);
-    const follow = [
+    const withdraw = [
       ...(fact.candidates || []).flatMap(c => c.withdraw || []),
+      ...(fact.harness?.legislation?.enabled && fact.harness?.legislation?.changed && fact.harness?.legislation?.withdraw
+        ? [fact.harness.legislation.withdraw] : [])
+    ];
+    if (withdraw.length) {
+      const list = make('ul', 'kernel-steps');
+      list.append(...withdraw.map(text => make('li', '', text)));
+      details.append(make('p', 'meta-text', '撤回条件'), list);
+    }
+    const follow = [
       ...(fact.checks || []),
       ...(fact.handed || []).map(text => `交人核对：${text}`)
     ];
@@ -1163,7 +1185,16 @@
       details.append(make('p', 'meta-text', '依据'), list);
     }
     if (fact.note) details.appendChild(make('p', 'meta-text', fact.note));
-    appendNode(details);
+    const later = seq != null && [...el.timeline.querySelectorAll('[data-seq], [data-after-seq]')]
+      .find(n => Number(n.dataset.seq || n.dataset.afterSeq) >= Number(seq));
+    if (later) {
+      el.timeline.querySelector('.timeline-empty')?.remove();
+      el.chatPane.removeAttribute('data-empty');
+      el.timeline.insertBefore(details, later);
+      scrollToEnd();
+    } else {
+      appendNode(details);
+    }
   }
 
   // --- `ask_user` choice interview (S-14) ---
@@ -1605,7 +1636,7 @@
         appendSystemNote(`工具调用：${data.toolName} · ${data.succeeded ? '成功' : '失败'}${data.sensitivity ? ` · ${sensitivityLabel(data.sensitivity)}` : ''}`);
         break;
       case 'turn.liupei':
-        appendKernelResult(data);
+        appendKernelResult(data, data.seq);
         break;
       case 'turn.confirmationRequired':
         finishStreaming();
@@ -1745,6 +1776,23 @@
   }
 
   // R-13: the choice belongs to the turn. An opened session shows the Agent of its last turn.
+  function initExecutorSelect() {
+    const face = make('button');
+    face.type = 'button';
+    face.appendChild(make('selectedcontent'));
+    const choices = [
+      ['longe', 'Longe Agent', ' 通用，可用工具'],
+      ['liupei', '六辔 Agent', ' 只读查证，内核推算']
+    ];
+    el.executorSelect.replaceChildren(face, ...choices.map(([value, label, hint]) => {
+      const option = make('option');
+      option.value = value;
+      option.append(make('span', '', label), make('small', '', hint));
+      return option;
+    }));
+    chooseExecutor('longe');
+  }
+
   function chooseExecutor(executor) {
     el.executorSelect.value = executor === 'liupei' ? 'liupei' : 'longe';
     el.composerInput.placeholder = el.executorSelect.value === 'liupei'

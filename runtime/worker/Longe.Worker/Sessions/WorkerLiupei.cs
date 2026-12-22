@@ -41,6 +41,9 @@ internal static class WorkerLiupei
 
     public static string Serialize(LiupeiResult result) => KernelWire.Text(result);
 
+    public static string EventPayload(long? seq, string taskId, LiupeiResult result) =>
+        KernelWire.Text(new { seq, taskId, fact = result.Fact, basis = result.Basis });
+
     public static string Policy(bool hasTable) => hasTable ? TablePolicy : PlainPolicy;
 
     private const string TablePolicy =
@@ -85,6 +88,8 @@ internal static class WorkerLiupei
             Line($"第 {index} 条关系：{item.Text}。{StatusText(item.Status)}{(item.Quote is null ? "" : $"。摘录（{item.Source}）：{item.Quote}")}");
         foreach (var path in fact.Candidates)
             Line($"保留通路案：{path.Action}。撤回条件：{string.Concat(path.Withdraw)}");
+        if (fact.Harness?.Legislation is { Enabled: true, Changed: true } leg && !string.IsNullOrWhiteSpace(leg.Withdraw))
+            Line($"撤回观察：{leg.Withdraw}");
         foreach (var check in fact.Checks)
             Line($"改后回查：{check}");
         foreach (var check in fact.Handed)

@@ -991,6 +991,9 @@ public sealed class WorkerSessionService(
             unusedPlace = null;
             activeTurns[sessionId] = handle;
 
+            var isLiupei = executor == WorkerLiupei.Liupei;
+            var liupeiHasTable = isLiupei && WorkerLiupei.HasTable(request.UserText);
+
             // S-2 / R-2: Decoupled background execution — HTTP disconnect NEVER cancels stopCts!
             handle.RunTask = Task.Run(async () =>
             {
@@ -1003,10 +1006,11 @@ public sealed class WorkerSessionService(
                         resolvedModel,
                         acceptedScope,
                         startWatermark,
-                        executor == WorkerLiupei.Liupei
-                            ? assembledPrompt.SystemPrompt + WorkerLiupei.Policy(WorkerLiupei.HasTable(request.UserText))
+                        isLiupei
+                            ? assembledPrompt.SystemPrompt + WorkerLiupei.Policy(liupeiHasTable)
                             : assembledPrompt.SystemPrompt,
-                        executor == WorkerLiupei.Liupei ? request.UserText : null,
+                        isLiupei ? request.UserText : null,
+                        liupeiHasTable,
                         memorySelection.SkippedHighSensitivityCount,
                         conversationHistory,
                         Math.Clamp(request.MaxSteps, 1, 24),
@@ -1120,6 +1124,7 @@ public sealed class WorkerSessionService(
         SensitivityLevel watermark,
         string frozenSystemPrompt,
         string? liupeiText,
+        bool liupeiHasTable,
         int skippedHighSensitivityMemoryCount,
         List<CoreModelMessage> messages,
         int maxSteps,
@@ -1195,10 +1200,10 @@ public sealed class WorkerSessionService(
                 watermark);
 
         // Its own kind, so no enterprise tool can pass its output off as the kernel's. Returns what the model reads.
-        async Task<string> RecordLiupeiAsync(LiupeiResult result)
+        async Task<string?> RecordLiupeiAsync(LiupeiResult result)
         {
             var json = WorkerLiupei.Serialize(result);
-            await store.AppendEntryAsync(
+            var appended = await store.AppendEntryAsync(
                 sessionId: sessionId,
                 expectedRevision: null,
                 role: "tool",
@@ -1207,7 +1212,9 @@ public sealed class WorkerSessionService(
                 payloadJson: json,
                 taskId: taskId,
                 ct: CancellationToken.None).ConfigureAwait(false);
-            eventBus.Publish(sessionId, "turn.liupei", json);
+            if (!appended.Committed)
+                return null;
+            eventBus.Publish(sessionId, "turn.liupei", WorkerLiupei.EventPayload(appended.Entry?.Seq, taskId, result));
             return WorkerLiupei.Reference(json)!;
         }
 
@@ -1256,8 +1263,9 @@ public sealed class WorkerSessionService(
         // R-13 §4: a cold read sees one passage and one claim, never the conversation, and nothing of it is streamed.
         var liupeiAnalysis = new WorkerLiupeiAnalysis(async (system, shown) =>
         {
+            turnCt.ThrowIfCancellationRequested();
             if (!await AccountMayCallAsync().ConfigureAwait(false))
-                throw new AgentCoreException("ACCOUNT_INACTIVE", "账号当前不可用。");
+                throw new AgentCoreException(SqliteWorkerStore.AccountInactiveCode, "账号当前不可用。");
             var answer = await CallModelAsync(system, [new CoreModelMessage("user", shown)], [], (_, _) => Task.CompletedTask).ConfigureAwait(false);
             return answer.Response.Text;
         });
@@ -1266,21 +1274,37 @@ public sealed class WorkerSessionService(
         {
             if (liupeiText is not null)
             {
+                if (turnCt.IsCancellationRequested)
+                {
+                    await FinalizeStoppedAsync(handle, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
+                    return;
+                }
+                if (!await AccountMayCallAsync().ConfigureAwait(false))
+                {
+                    await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
+                    return;
+                }
                 // R-13: refused topics reach neither the kernel nor the model; a table is computed before the model speaks.
                 if (WorkerLiupei.Refusal(liupeiText) is { } refusal)
                 {
                     await CompleteAsync(refusal, 0, 0, inFlightTurn.AcceptedTextRev).ConfigureAwait(false);
                     return;
                 }
-                if (WorkerLiupei.HasTable(liupeiText))
+                if (liupeiHasTable)
                 {
                     var result = new LiupeiResult(WorkerLiupei.Run(liupeiText), []);
-                    messages.Add(new CoreModelMessage("user", await RecordLiupeiAsync(result).ConfigureAwait(false)));
+                    if (await RecordLiupeiAsync(result).ConfigureAwait(false) is not { } reference)
+                    {
+                        await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
+                        return;
+                    }
+                    messages.Add(new CoreModelMessage("user", reference));
                 }
                 else
                 {
                     // Only what the user typed; earlier tool results are left out because the records may have changed since.
-                    foreach (var said in (await store.GetEntriesAsync(sessionId, 0, CancellationToken.None).ConfigureAwait(false)).Where(e => WorkerEntryKinds.IsTypedByUser(e.Kind)).Reverse())
+                    // Added oldest-to-newest before this turn's tool outputs so reverse search prefers fresh enterprise records.
+                    foreach (var said in (await store.GetEntriesAsync(sessionId, 0, CancellationToken.None).ConfigureAwait(false)).Where(e => WorkerEntryKinds.IsTypedByUser(e.Kind)))
                         liupeiAnalysis.AddEvidence(WorkerLiupeiAnalysis.UserSource, said.Content);
                 }
             }
@@ -1308,19 +1332,23 @@ public sealed class WorkerSessionService(
                 var effectiveTextRev = WorkerConfigPolicy.EffectiveTextRev(inFlightTurn, liveConfig);
 
                 // Collect currently enabled offered tools (Profile EnabledToolNames + enabled MCP tools; skills NEVER grant tools!).
-                var enterpriseTools = await mcpGateway.ListToolsAsync(session.TenantId, CancellationToken.None).ConfigureAwait(false);
+                IReadOnlyList<WorkerEnterpriseMcpToolRecord> enterpriseTools = liupeiHasTable
+                    ? []
+                    : await mcpGateway.ListToolsAsync(session.TenantId, CancellationToken.None).ConfigureAwait(false);
                 // S-13, R-12: read-only tools of the employee's own MCP servers; a switch opened after acceptance waits (R-4 §2).
                 var personalTools = liupeiText is null && inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
                     ? await personalMcpGateway.ListOfferedToolsAsync(principal, sessionId, watermark, turnCt).ConfigureAwait(false)
                     : [];
-                var allowedTools = BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools);
+                var allowedTools = liupeiHasTable
+                    ? []
+                    : BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools);
                 // R-13 §3: 六辔 Agent reads the enterprise's read-only tools and analyses; a table in the message needs neither.
                 IReadOnlyList<ToolDescriptor> offeredTools = liupeiText is null
                     ? [.. allowedTools, .. personalTools]
-                    : WorkerLiupei.HasTable(liupeiText)
+                    : liupeiHasTable
                         ? []
                         : [.. allowedTools.Where(t => t.Name != WorkerLiupeiAnalysis.ToolName &&
-                            enterpriseTools.Any(e => e.ToolName == t.Name && !e.IsWrite)), WorkerLiupeiAnalysis.Descriptor];
+                            enterpriseTools.Any(e => e.Enabled && e.ToolName == t.Name && !e.IsWrite)), WorkerLiupeiAnalysis.Descriptor];
 
                 RoutedModelCallResult routed;
                 try
@@ -1392,7 +1420,7 @@ public sealed class WorkerSessionService(
                             await FinalizeStoppedAsync(handle, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
                             return;
                         }
-                        catch (AgentCoreException ex) when (ex.Code == "ACCOUNT_INACTIVE")
+                        catch (AgentCoreException ex) when (ex.Code == SqliteWorkerStore.AccountInactiveCode)
                         {
                             await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
                             return;
@@ -1404,8 +1432,20 @@ public sealed class WorkerSessionService(
                         }
 
                         if (analysis is null)
+                        {
                             await RecordToolEntryAsync(sessionId, taskId, step, call, false, "ANALYSIS_REJECTED", analysisError!, watermark, []).ConfigureAwait(false);
-                        stepOutputs.Add((call.CallId, analysis is null ? analysisError! : await RecordLiupeiAsync(analysis).ConfigureAwait(false)));
+                            stepOutputs.Add((call.CallId, analysisError!));
+                        }
+                        else
+                        {
+                            if (await RecordLiupeiAsync(analysis).ConfigureAwait(false) is not { } reference)
+                            {
+                                await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
+                                return;
+                            }
+                            completedToolSteps++;
+                            stepOutputs.Add((call.CallId, reference));
+                        }
                         continue;
                     }
 
@@ -1731,6 +1771,10 @@ public sealed class WorkerSessionService(
 
             await FinalizeFailedAsync(handle, watermark, "STEP_LIMIT", "单回合步数达到上限。")
                 .ConfigureAwait(false);
+        }
+        catch (AgentCoreException ex) when (ex.Code == SqliteWorkerStore.AccountInactiveCode)
+        {
+            await FinalizeStoppedAsync(handle, watermark, "account_inactive").ConfigureAwait(false);
         }
         catch (Exception ex)
         {

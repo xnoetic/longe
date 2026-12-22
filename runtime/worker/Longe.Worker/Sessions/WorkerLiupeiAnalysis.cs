@@ -72,7 +72,7 @@ internal sealed class WorkerLiupeiAnalysis(Func<string, string, Task<string>> co
     /// <summary>The result to record, or what is wrong with the call so that the model can correct it.</summary>
     public async Task<(LiupeiResult? Result, string? Error)> RunAsync(string argumentsJson)
     {
-        if (++runs > MaxRuns)
+        if (runs >= MaxRuns)
             return (null, $"错误：本回合已经分析过 {MaxRuns} 次，请用现有结果答复用户。");
 
         Arguments args;
@@ -88,10 +88,7 @@ internal sealed class WorkerLiupeiAnalysis(Func<string, string, Task<string>> co
         if (args.Goal is null || args.Links is null || args.Factors is null || args.Links.Any(l => l is null) || args.Factors.Any(f => f is null))
             return (null, "错误：因素和关系里不能有空项。");
 
-        var names = args.Factors.Append(new GraphNode(GoalId, args.Goal)).GroupBy(n => n.Id).ToDictionary(g => g.Key ?? "", g => g.First().Name);
-        string Name(string? id) => names.GetValueOrDefault(id ?? "") ?? id ?? "";
-
-        // The shape is checked before any cold read is spent.
+        // The shape is checked before any cold read or run quota is spent.
         DependencyTable Table(IEnumerable<string> states) => new(
             new GraphNode(GoalId, args.Goal), args.Factors,
             args.Links.Zip(states, (l, state) => new GraphLink(l.From, l.To, l.Effect, state)).ToArray(), 16, args.Remedies, args.Protect);
@@ -105,6 +102,10 @@ internal sealed class WorkerLiupeiAnalysis(Func<string, string, Task<string>> co
         }
         if (args.Links.All(l => l.To != GoalId))
             return (null, "错误：至少要有一条关系指向 goal。");
+
+        runs++;
+        var names = args.Factors.Append(new GraphNode(GoalId, args.Goal)).ToDictionary(n => n.Id, n => n.Name, StringComparer.Ordinal);
+        string Name(string id) => names.GetValueOrDefault(id, id);
 
         var basis = new List<LiupeiBasis>();
         foreach (var link in args.Links)
@@ -145,8 +146,10 @@ internal sealed class WorkerLiupeiAnalysis(Func<string, string, Task<string>> co
 
     private (string Source, string Passage)? Locate(string quote)
     {
-        foreach (var (source, text) in evidence)
+        // Search newest evidence first so freshly fetched enterprise records take precedence over earlier user questions.
+        for (var i = evidence.Count - 1; i >= 0; i--)
         {
+            var (source, text) = evidence[i];
             var at = text.IndexOf(quote, StringComparison.Ordinal);
             if (at < 0)
                 continue;
