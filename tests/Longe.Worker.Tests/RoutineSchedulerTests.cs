@@ -99,7 +99,6 @@ public sealed class RoutineSchedulerTests
             name = "工作日早 8:30 待办简报",
             promptText = "汇总我的待办",
             naturalLanguageSchedule = "工作日早 8:30 汇总我的待办",
-            cronOrIntervalSeconds = 86400,
             targetSessionId = sessionId,
             precheckToolName = "erp_list_todos",
             freshnessWindowSeconds = 3600,
@@ -130,13 +129,13 @@ public sealed class RoutineSchedulerTests
         var slot1 = new DateTimeOffset(2026, 12, 22, 0, 30, 0, TimeSpan.Zero);
         using (var confirmResp = await host.SendAsync(HttpMethod.Post, $"/v1/routines/{routineId}/confirm", jiaToken, new
         {
-            payloadSha256 = cardSha,
-            firstSlotUtc = slot1
+            payloadSha256 = cardSha
         }))
         using (var doc = await WorkerTestHost.ParseJsonAsync(confirmResp))
         {
             Assert.Equal(HttpStatusCode.OK, confirmResp.StatusCode);
             Assert.Equal("active", doc.RootElement.GetProperty("status").GetString());
+            Assert.Equal(slot1, doc.RootElement.GetProperty("nextSlotUtc").GetDateTimeOffset());
         }
 
         // 3. Recovery-storm guard (A-15): Downtime skips 3 daily slots (slot1, slot2, slot3)!
@@ -299,6 +298,7 @@ public sealed class RoutineSchedulerTests
         var sessionId = await host.CreateSessionAsync(jiaToken, title: "离线例行会话");
 
         string routineId;
+        string cardSha;
         using (var draft = await host.SendAsync(HttpMethod.Post, "/v1/routines/draft", jiaToken, new
         {
             name = "离线待办巡检",
@@ -313,10 +313,11 @@ public sealed class RoutineSchedulerTests
         {
             Assert.Equal(HttpStatusCode.Created, draft.StatusCode);
             routineId = doc.RootElement.GetProperty("routine").GetProperty("routineId").GetString()!;
+            cardSha = doc.RootElement.GetProperty("confirmationCard").GetProperty("payloadSha256").GetString()!;
         }
 
         var slot1 = new DateTimeOffset(2026, 12, 22, 8, 0, 0, TimeSpan.Zero);
-        using (var conf = await host.SendAsync(HttpMethod.Post, $"/v1/routines/{routineId}/confirm", jiaToken, new { firstSlotUtc = slot1 }))
+        using (var conf = await host.SendAsync(HttpMethod.Post, $"/v1/routines/{routineId}/confirm", jiaToken, new { payloadSha256 = cardSha }))
             Assert.Equal(HttpStatusCode.OK, conf.StatusCode);
 
         // =========================================================================
@@ -345,7 +346,7 @@ public sealed class RoutineSchedulerTests
         host.TokenExchange.DenyRoutinePurpose("tenant-a", "emp-jia");
         var slot2 = slot1.AddHours(1);
         var resDeniedRoutine = await host.RoutineService.ExecuteSlotAsync(routineId, slot2, slot2.AddMinutes(1));
-        Assert.Equal("skipped_unverified", resDeniedRoutine.Status);
+        Assert.Equal("skipped_exchange_denied", resDeniedRoutine.Status);
         Assert.Equal(0, resDeniedRoutine.EnterpriseReads);
         Assert.Equal(0, resDeniedRoutine.ModelCalls);
         Assert.Equal(1, enterpriseReads);

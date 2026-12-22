@@ -614,6 +614,8 @@ public sealed class PersonalMcpAndByokTests
 
         // 3. Seed confirmed active scheduled routine
         string routineId;
+        string routineCardSha;
+        DateTimeOffset nextSlot;
         using (var draft = await host.SendAsync(HttpMethod.Post, "/v1/routines/draft", p2Token, new
         {
             name = "每日待办",
@@ -626,10 +628,11 @@ public sealed class PersonalMcpAndByokTests
         {
             Assert.Equal(HttpStatusCode.Created, draft.StatusCode);
             routineId = doc.RootElement.GetProperty("routine").GetProperty("routineId").GetString()!;
+            routineCardSha = doc.RootElement.GetProperty("confirmationCard").GetProperty("payloadSha256").GetString()!;
+            nextSlot = doc.RootElement.GetProperty("confirmationCard").GetProperty("nextRunUtc").GetDateTimeOffset();
         }
 
-        var nextSlot = host.Clock.GetUtcNow().AddHours(1);
-        using (var conf = await host.SendAsync(HttpMethod.Post, $"/v1/routines/{routineId}/confirm", p2Token, new { firstSlotUtc = nextSlot }))
+        using (var conf = await host.SendAsync(HttpMethod.Post, $"/v1/routines/{routineId}/confirm", p2Token, new { payloadSha256 = routineCardSha }))
             Assert.Equal(HttpStatusCode.OK, conf.StatusCode);
 
         // Verify both personal secrets exist BEFORE offboard!
@@ -653,7 +656,7 @@ public sealed class PersonalMcpAndByokTests
         Assert.False(await host.SecretVault.HasSecretAsync(new SecretScope("tenant-a", "emp-p2", $"personal-mcp:{pmcpServerId}")));
         Assert.Empty(await host.Store.ListPersonalByokModelsForAccountAsync("tenant-a", "emp-p2"));
         Assert.Empty(await host.Store.ListPersonalMcpServersForAccountAsync("tenant-a", "emp-p2"));
-        Assert.Empty(await host.Store.ListRoutinesForAccountAsync("tenant-a", "emp-p2"));
+        Assert.Empty(await host.Store.ListRoutinesForAccountAsync("tenant-a", "client-a", "emp-p2"));
 
         // 5. Subsequent scheduled routine ticks do ZERO enterprise reads and ZERO model calls!
         var dueAfterOffboard = await host.RoutineService.ExecuteDueSlotsAsync(nextSlot.AddMinutes(5));

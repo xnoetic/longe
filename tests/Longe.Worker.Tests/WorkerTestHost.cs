@@ -231,7 +231,8 @@ public sealed class WorkerTestHost : IAsyncDisposable
         TimeSpan? embedSessionLifetime = null,
         Action<WorkerAuthOptions>? configureAuth = null,
         Action<WorkerOptions>? configure = null,
-        bool scriptedModel = true)
+        bool scriptedModel = true,
+        Action<WorkerOptions>? configureWorker = null)
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"longe-worker-test-{Guid.NewGuid():N}.db");
         var clock = new MutableTimeProvider(new DateTimeOffset(2026, 12, 21, 12, 0, 0, TimeSpan.Zero));
@@ -272,6 +273,10 @@ public sealed class WorkerTestHost : IAsyncDisposable
             // S-14, R-1: default registered embed host client, bound to tenant-a only, with its own secret.
             opt.Auth.RegisterEmbedClient("client-web", System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), ["tenant-a"]);
             configureAuth?.Invoke(opt.Auth);
+            // S-12, R-11: tests drive routine slots themselves unless they opt in to the background scheduler.
+            opt.Routines.Enabled = false;
+            opt.EmploymentStatus.AllowLocalAccountFallback = true;
+            configureWorker?.Invoke(opt);
             configure?.Invoke(opt);
             dbPath = opt.Storage.SqliteDbPath;
         });

@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.Auth;
@@ -16,20 +15,14 @@ using Longe.Worker.Storage;
 
 namespace Longe.Worker.Routines;
 
-// F-5, D-88, R-8 §2, R-9, R-11, S-12, A-13b, A-15, A-16.
-// Server-side scheduled personal routines service:
-// - Draft -> Confirm lifecycle (drafts NEVER execute!).
-// - Tenant timezone scheduling & deterministic peak-load jitter.
-// - Downtime recovery-storm protection: multiple missed slots collapse to ONLY the single most recent slot `tn`.
-// - Freshness window guard (`skipped_stale`, 0 enterprise reads, 0 model calls).
-// - Deterministic `(routineId, slotTimeUtc)` UNIQUE idempotency key preventing duplicate runs.
-// - Busy target session guard (`queued_busy`, never interrupts active turns).
-// - Empty-todo precheck short-circuit (`skipped_empty`, 0 model calls).
-// - Three-state enterprise employment verification via Lean-verified WorkerLifecyclePolicy.EvaluateRoutineCheck:
-//   * ConfirmedActive -> Purpose=routine single-use token exchange (never service account!) + personal memory injection.
-//   * ConfirmedInactive -> immediate disable (`disabled_inactive`) + suspend per R-9 (0 reads, 0 model calls).
-//   * UnreachableOrError -> fail-closed (`skipped_unverified`, 0 reads, 0 model calls), preserves all credentials/memories,
-//     retries inside freshness window, emits user notice "未能核实" + admin alert after window, NEVER increments consecutive_failures!
+// F-5, D-88, R-1, R-2 §3, R-8 §2, R-9, R-11, S-12, A-13b, A-15, A-16.
+// Scheduled personal routines, owned by (TenantId, ClientAppId, AccountId):
+// - A draft becomes active only through its confirmation card, whose hash covers content, schedule, zone and first slot.
+// - Missed slots collapse to the latest one; slots past the freshness window are skipped; (routineId, slotTimeUtc) runs once.
+// - A busy target session queues the slot; an empty precheck result ends it without a model call.
+// - Employment is verified before every run through the Lean-verified WorkerLifecyclePolicy.EvaluateRoutineCheck:
+//   ConfirmedActive runs with a single-use Purpose=routine token, ConfirmedInactive disables, and an unknown answer
+//   skips the run with zero reads and zero model calls, keeps all data, and is reported to the user and the admin.
 
 public sealed record SetTenantRoutinePolicyRequest(
     int MaxActivePerAccount = 10,
@@ -47,7 +40,8 @@ public sealed record DraftRoutineRequest(
     string? PrecheckToolName = null,
     int FreshnessWindowSeconds = 3600,
     int? JitterSeconds = null,
-    string? Timezone = null);
+    string? Timezone = null,
+    RoutineSchedule? Schedule = null);
 
 public sealed record RoutineConfirmationCardView(
     string RoutineId,
@@ -59,6 +53,10 @@ public sealed record RoutineConfirmationCardView(
     int FreshnessWindowSeconds,
     string? PrecheckToolName,
     string? TargetSessionId,
+    RoutineSchedule Schedule,
+    int JitterSeconds,
+    DateTimeOffset NextRunUtc,
+    string NextRunLocal,
     string PayloadSha256);
 
 public sealed record DraftRoutineResponse(
@@ -78,7 +76,20 @@ public sealed record RoutineSlotExecutionSummary(
     bool WasIdempotentDuplicate,
     string Detail);
 
-public sealed partial class WorkerRoutineService(
+/// <summary>F-5, R-11: deployment settings of the routine scheduler.</summary>
+public sealed class RoutineSchedulerOptions
+{
+    public bool Enabled { get; set; } = true;
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>Runs in flight across all tenants. One tenant may use at most half of them.</summary>
+    public int MaxConcurrentRuns { get; set; } = 16;
+
+    /// <summary>Pause between employment-check retries of one slot inside its freshness window.</summary>
+    public TimeSpan UnverifiedRetryDelay { get; set; } = TimeSpan.FromSeconds(60);
+}
+
+public sealed class WorkerRoutineService(
     IWorkerStore store,
     IEmploymentStatusClient employmentStatusClient,
     ITokenExchangeClient tokenExchangeClient,
@@ -91,8 +102,12 @@ public sealed partial class WorkerRoutineService(
     WorkerActiveCallRegistry activeCalls,
     WorkerEventBus eventBus,
     WorkerLifecycleService lifecycleService,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    RoutineSchedulerOptions? schedulerOptions = null,
+    ILogger<WorkerRoutineService>? logger = null)
 {
+    private const string UnverifiedNotice = "未能核实账号状态";
+
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IEmploymentStatusClient employmentStatusClient = employmentStatusClient ?? throw new ArgumentNullException(nameof(employmentStatusClient));
     private readonly ITokenExchangeClient tokenExchangeClient = tokenExchangeClient ?? throw new ArgumentNullException(nameof(tokenExchangeClient));
@@ -106,7 +121,12 @@ public sealed partial class WorkerRoutineService(
     private readonly WorkerEventBus eventBus = eventBus ?? throw new ArgumentNullException(nameof(eventBus));
     private readonly WorkerLifecycleService lifecycleService = lifecycleService ?? throw new ArgumentNullException(nameof(lifecycleService));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> tenantRunGates = new(StringComparer.Ordinal);
+    private readonly RoutineSchedulerOptions scheduler = schedulerOptions ?? new RoutineSchedulerOptions();
+    private readonly RoutineRunGate globalGate = new((schedulerOptions ?? new RoutineSchedulerOptions()).MaxConcurrentRuns);
+    private readonly ConcurrentDictionary<string, RoutineRunGate> tenantGates = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> routinesInFlight = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> sessionsInUse = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (DateTimeOffset Slot, DateTimeOffset NotBefore)> unverifiedRetries = new(StringComparer.Ordinal);
 
     // --- Admin Policy ---
 
@@ -129,18 +149,20 @@ public sealed partial class WorkerRoutineService(
                 "例行策略的上限、最小间隔、连续失败阈值和并发数均必须大于 0。");
         }
 
-        var tz = NormalizeTimezoneId(request.Timezone);
+        if (!RoutineSchedule.TryFindTimeZone(request.Timezone, out var zone))
+            return InvalidTimezone<TenantRoutinePolicyRecord>(request.Timezone);
+
         var record = new TenantRoutinePolicyRecord(
             TenantId: tenantId,
             MaxActivePerAccount: request.MaxActivePerAccount,
             MinIntervalSeconds: request.MinIntervalSeconds,
             MaxConsecutiveFailures: request.MaxConsecutiveFailures,
             MaxConcurrentRuns: request.MaxConcurrentRuns,
-            Timezone: tz,
+            Timezone: zone.Id,
             UpdatedAtUtc: clock.GetUtcNow());
 
         await store.UpsertTenantRoutinePolicyAsync(record, ct).ConfigureAwait(false);
-        tenantRunGates[tenantId] = new SemaphoreSlim(record.MaxConcurrentRuns, record.MaxConcurrentRuns);
+        TenantGate(record);
 
         await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
             AuditId: $"aud_{Guid.NewGuid():N}",
@@ -173,13 +195,25 @@ public sealed partial class WorkerRoutineService(
 
         var policy = await store.GetOrDefaultTenantRoutinePolicyAsync(principal.Principal.TenantId, ct).ConfigureAwait(false);
 
-        var (intervalSeconds, scheduleSummary) = ParseSchedule(request.NaturalLanguageSchedule, request.CronOrIntervalSeconds);
+        var parsed = ResolveSchedule(request, policy.Timezone);
+        if (!parsed.Succeeded)
+            return ServiceOutcome<DraftRoutineResponse>.Fail(parsed.StatusCode, parsed.ErrorCode!, parsed.ErrorMessage!);
+        var schedule = parsed.Value!;
+        var intervalSeconds = schedule.MinimumGapSeconds();
         if (intervalSeconds < policy.MinIntervalSeconds)
         {
             return ServiceOutcome<DraftRoutineResponse>.Fail(
                 StatusCodes.Status400BadRequest,
                 "ROUTINE_INTERVAL_TOO_SHORT",
                 $"触发间隔 {intervalSeconds} 秒低于租户最小间隔策略 {policy.MinIntervalSeconds} 秒（R-11）。");
+        }
+
+        // R-2 §3: a write tool needs its own confirmation card, so it can never run as an unattended precheck.
+        if (!string.IsNullOrWhiteSpace(request.PrecheckToolName))
+        {
+            var precheck = await ResolvePrecheckToolAsync(principal.Principal.TenantId, request.PrecheckToolName.Trim(), ct).ConfigureAwait(false);
+            if (precheck.ErrorCode is not null)
+                return ServiceOutcome<DraftRoutineResponse>.Fail(StatusCodes.Status400BadRequest, precheck.ErrorCode, precheck.ErrorMessage!);
         }
 
         // Check target session ownership if provided (R-1).
@@ -195,27 +229,25 @@ public sealed partial class WorkerRoutineService(
             }
         }
 
+        // An early hint only; the binding check is made atomically when the routine is activated.
         var existingRoutines = await store.ListRoutinesForAccountAsync(
             principal.Principal.TenantId,
+            principal.Principal.ClientAppId,
             principal.Principal.AccountId,
             ct).ConfigureAwait(false);
-        var activeCount = existingRoutines.Count(r => string.Equals(r.Status, "active", StringComparison.Ordinal));
-        if (activeCount >= policy.MaxActivePerAccount)
-        {
-            return ServiceOutcome<DraftRoutineResponse>.Fail(
-                StatusCodes.Status409Conflict,
-                "ROUTINE_MAX_ACTIVE_EXCEEDED",
-                $"当前活跃例行数已达租户上限（{policy.MaxActivePerAccount}，R-11）。");
-        }
+        if (existingRoutines.Count(r => r.Status == "active") >= policy.MaxActivePerAccount)
+            return ActivationFailure<DraftRoutineResponse>(RoutineActivationResult.MaxActiveExceeded);
 
         var routineId = $"rtn_{Guid.NewGuid():N}"[..24];
-        var tz = NormalizeTimezoneId(string.IsNullOrWhiteSpace(request.Timezone) ? policy.Timezone : request.Timezone);
         var freshness = Math.Clamp(request.FreshnessWindowSeconds, 60, 86400);
         var jitter = request.JitterSeconds.HasValue
-            ? Math.Max(0, request.JitterSeconds.Value)
+            ? Math.Clamp(request.JitterSeconds.Value, 0, MaxJitterSeconds(intervalSeconds))
             : ComputeDeterministicJitterSeconds(routineId, intervalSeconds);
 
         var now = clock.GetUtcNow();
+        var firstSlot = schedule.Kind == RoutineSchedule.Interval
+            ? now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond)).AddSeconds(intervalSeconds + jitter)
+            : schedule.NextSlotAfter(now, now, jitter);
         var record = new WorkerRoutineRecord(
             RoutineId: routineId,
             TenantId: principal.Principal.TenantId,
@@ -226,19 +258,19 @@ public sealed partial class WorkerRoutineService(
             PromptText: request.PromptText.Trim(),
             PrecheckToolName: string.IsNullOrWhiteSpace(request.PrecheckToolName) ? null : request.PrecheckToolName.Trim(),
             CronOrIntervalSeconds: intervalSeconds,
-            Timezone: tz,
+            Timezone: schedule.Timezone,
             FreshnessWindowSeconds: freshness,
             JitterSeconds: jitter,
             Status: "draft",
             ConsecutiveFailures: 0,
-            NextSlotUtc: null,
+            NextSlotUtc: firstSlot,
             LastSlotUtc: null,
             CreatedAtUtc: now,
-            UpdatedAtUtc: now);
+            UpdatedAtUtc: now,
+            Schedule: schedule);
 
         await store.CreateRoutineAsync(record, ct).ConfigureAwait(false);
-        var card = BuildConfirmationCard(record, scheduleSummary);
-        return ServiceOutcome<DraftRoutineResponse>.Ok(new DraftRoutineResponse(record, card), StatusCodes.Status201Created);
+        return ServiceOutcome<DraftRoutineResponse>.Ok(new DraftRoutineResponse(record, BuildConfirmationCard(record)), StatusCodes.Status201Created);
     }
 
     public async Task<ServiceOutcome<WorkerRoutineRecord>> ConfirmAsync(
@@ -260,57 +292,124 @@ public sealed partial class WorkerRoutineService(
                 $"定时例行状态为 {existing.Status}，无需重复确认。");
         }
 
-        if (!string.IsNullOrWhiteSpace(request?.PayloadSha256))
-        {
-            var expectedSha = ComputeCardSha256(existing);
-            if (!string.Equals(request.PayloadSha256, expectedSha, StringComparison.Ordinal))
-            {
-                return ServiceOutcome<WorkerRoutineRecord>.Fail(
-                    StatusCodes.Status409Conflict,
-                    "PAYLOAD_HASH_MISMATCH",
-                    "例行确认卡哈希不匹配（R-2、R-11）。");
-            }
-        }
-
-        var policy = await store.GetOrDefaultTenantRoutinePolicyAsync(principal.Principal.TenantId, ct).ConfigureAwait(false);
-        if (existing.CronOrIntervalSeconds < policy.MinIntervalSeconds)
+        // R-2 §3: confirming means confirming exactly what the card showed.
+        if (string.IsNullOrWhiteSpace(request?.PayloadSha256))
         {
             return ServiceOutcome<WorkerRoutineRecord>.Fail(
                 StatusCodes.Status400BadRequest,
-                "ROUTINE_INTERVAL_TOO_SHORT",
-                $"触发间隔低于当前租户策略最小间隔 {policy.MinIntervalSeconds} 秒（R-11）。");
+                "PAYLOAD_HASH_REQUIRED",
+                "确认例行必须携带确认卡的 payloadSha256（R-2）。");
         }
 
-        var accountRoutines = await store.ListRoutinesForAccountAsync(principal.Principal.TenantId, principal.Principal.AccountId, ct).ConfigureAwait(false);
-        if (accountRoutines.Count(r => string.Equals(r.Status, "active", StringComparison.Ordinal)) >= policy.MaxActivePerAccount)
+        if (existing.Schedule is null || existing.NextSlotUtc is not { } firstSlot)
+            return ScheduleMissing();
+
+        if (!string.Equals(request.PayloadSha256, ComputeCardSha256(existing), StringComparison.Ordinal) ||
+            (request.FirstSlotUtc is { } requested && requested != firstSlot))
         {
             return ServiceOutcome<WorkerRoutineRecord>.Fail(
                 StatusCodes.Status409Conflict,
-                "ROUTINE_MAX_ACTIVE_EXCEEDED",
-                $"当前活跃例行数已达租户上限（{policy.MaxActivePerAccount}，R-11）。");
+                "PAYLOAD_HASH_MISMATCH",
+                "提交内容与例行确认卡不一致（R-2、R-11）。");
         }
 
-        var now = clock.GetUtcNow();
-        var nextSlot = request?.FirstSlotUtc?.ToUniversalTime()
-            ?? ComputeInitialNextSlotUtc(now, existing.CronOrIntervalSeconds, existing.Timezone, existing.JitterSeconds);
-
-        var active = existing with
+        if (firstSlot <= clock.GetUtcNow())
         {
-            Status = "active",
-            NextSlotUtc = nextSlot,
-            ConsecutiveFailures = 0,
-            UpdatedAtUtc = now
-        };
-        await store.UpdateRoutineAsync(active, ct).ConfigureAwait(false);
-        return ServiceOutcome<WorkerRoutineRecord>.Ok(active);
+            return ServiceOutcome<WorkerRoutineRecord>.Fail(
+                StatusCodes.Status409Conflict,
+                "ROUTINE_CARD_EXPIRED",
+                "确认卡上的首次运行时间已过，请重新起草后确认。");
+        }
+
+        if (existing.PrecheckToolName is not null)
+        {
+            var precheck = await ResolvePrecheckToolAsync(existing.TenantId, existing.PrecheckToolName, ct).ConfigureAwait(false);
+            if (precheck.ErrorCode is not null)
+                return ServiceOutcome<WorkerRoutineRecord>.Fail(StatusCodes.Status409Conflict, precheck.ErrorCode, precheck.ErrorMessage!);
+        }
+
+        return await ActivateAsync(existing, ["draft"], firstSlot, ct).ConfigureAwait(false);
     }
 
-    public Task<IReadOnlyList<WorkerRoutineRecord>> ListAsync(
+    private async Task<ServiceOutcome<WorkerRoutineRecord>> ActivateAsync(
+        WorkerRoutineRecord routine,
+        string[] fromStatuses,
+        DateTimeOffset nextSlotUtc,
+        CancellationToken ct)
+    {
+        var result = await store.TryActivateRoutineAsync(routine.RoutineId, fromStatuses, nextSlotUtc, ct).ConfigureAwait(false);
+        if (result != RoutineActivationResult.Activated)
+            return ActivationFailure<WorkerRoutineRecord>(result);
+        return await CurrentAsync(routine.RoutineId, ct).ConfigureAwait(false);
+    }
+
+    private async Task<ServiceOutcome<WorkerRoutineRecord>> CurrentAsync(string routineId, CancellationToken ct) =>
+        await store.GetRoutineByIdAsync(routineId, ct).ConfigureAwait(false) is { } current
+            ? ServiceOutcome<WorkerRoutineRecord>.Ok(current)
+            : ServiceOutcome<WorkerRoutineRecord>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "定时例行不存在。");
+
+    private static ServiceOutcome<T> ActivationFailure<T>(RoutineActivationResult result) => result switch
+    {
+        RoutineActivationResult.MaxActiveExceeded => ServiceOutcome<T>.Fail(
+            StatusCodes.Status409Conflict, "ROUTINE_MAX_ACTIVE_EXCEEDED", "当前活跃例行数已达租户上限（R-11）。"),
+        RoutineActivationResult.IntervalTooShort => ServiceOutcome<T>.Fail(
+            StatusCodes.Status400BadRequest, "ROUTINE_INTERVAL_TOO_SHORT", "触发间隔低于当前租户最小间隔（R-11）。"),
+        _ => ServiceOutcome<T>.Fail(
+            StatusCodes.Status409Conflict, "ROUTINE_STATE_CHANGED", "例行状态已变化，请刷新后重试。")
+    };
+
+    private static ServiceOutcome<WorkerRoutineRecord> ScheduleMissing() =>
+        ServiceOutcome<WorkerRoutineRecord>.Fail(
+            StatusCodes.Status409Conflict, "ROUTINE_SCHEDULE_INVALID", "例行缺少可用的排程，请删除后重新起草并确认。");
+
+    private static ServiceOutcome<T> InvalidTimezone<T>(string? timezone) =>
+        ServiceOutcome<T>.Fail(StatusCodes.Status400BadRequest, "INVALID_TIMEZONE", $"无法识别时区 {timezone}。");
+
+    private static ServiceOutcome<RoutineSchedule> ResolveSchedule(DraftRoutineRequest request, string tenantTimezone)
+    {
+        var text = request.NaturalLanguageSchedule;
+        var sources = (request.Schedule is null ? 0 : 1) + (request.CronOrIntervalSeconds is null ? 0 : 1) + (string.IsNullOrWhiteSpace(text) ? 0 : 1);
+        if (sources > 1)
+        {
+            return ServiceOutcome<RoutineSchedule>.Fail(
+                StatusCodes.Status400BadRequest, "SCHEDULE_AMBIGUOUS", "排程文字、固定间隔和结构化排程只能提供一种。");
+        }
+
+        var timezone = request.Timezone ?? request.Schedule?.Timezone ?? tenantTimezone;
+        if (!RoutineSchedule.TryFindTimeZone(timezone, out _) ||
+            (request.Schedule?.Timezone is { } own && own != timezone))
+        {
+            return InvalidTimezone<RoutineSchedule>(timezone);
+        }
+
+        var schedule = request.Schedule is not null
+            ? (request.Schedule with { Timezone = timezone }).Normalize()
+            : request.CronOrIntervalSeconds is { } seconds
+                ? new RoutineSchedule(RoutineSchedule.Interval, timezone, seconds).Normalize()
+                : RoutineScheduleParser.TryParse(text, timezone);
+        return schedule is not null
+            ? ServiceOutcome<RoutineSchedule>.Ok(schedule)
+            : ServiceOutcome<RoutineSchedule>.Fail(
+                StatusCodes.Status400BadRequest,
+                "SCHEDULE_NOT_UNDERSTOOD",
+                "没有完全看懂排程。请写成「每天 8:30」「工作日早 8:30」「每周一、周三 14:00」或「每 2 小时」这样的形式。");
+    }
+
+    /// <summary>A-16: each routine carries its latest run, so skipped runs are visible without a target session.</summary>
+    public async Task<IReadOnlyList<WorkerRoutineRecord>> ListAsync(
         AuthenticatedDataPrincipal principal,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        return store.ListRoutinesForAccountAsync(principal.Principal.TenantId, principal.Principal.AccountId, ct);
+        var owner = principal.Principal;
+        var routines = await store.ListRoutinesForAccountAsync(owner.TenantId, owner.ClientAppId, owner.AccountId, ct).ConfigureAwait(false);
+        var result = new List<WorkerRoutineRecord>(routines.Count);
+        foreach (var routine in routines)
+        {
+            var runs = await store.ListRoutineRunsAsync(routine.RoutineId, 1, ct).ConfigureAwait(false);
+            result.Add(routine with { LastRun = runs.FirstOrDefault() });
+        }
+        return result;
     }
 
     public async Task<ServiceOutcome<WorkerRoutineRecord>> PauseAsync(
@@ -323,10 +422,13 @@ public sealed partial class WorkerRoutineService(
             return ServiceOutcome<WorkerRoutineRecord>.Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "定时例行不存在。");
         if (string.Equals(existing.Status, "disabled", StringComparison.Ordinal))
             return ServiceOutcome<WorkerRoutineRecord>.Fail(StatusCodes.Status409Conflict, "ROUTINE_DISABLED", "已永久停用的例行不可操作。");
+        // A paused draft could otherwise be resumed without ever being confirmed (R-11).
+        if (string.Equals(existing.Status, "draft", StringComparison.Ordinal))
+            return ServiceOutcome<WorkerRoutineRecord>.Fail(StatusCodes.Status409Conflict, "ROUTINE_NOT_CONFIRMED", "草稿例行尚未启用，无需暂停。");
 
-        var updated = existing with { Status = "paused", UpdatedAtUtc = clock.GetUtcNow() };
-        await store.UpdateRoutineAsync(updated, ct).ConfigureAwait(false);
-        return ServiceOutcome<WorkerRoutineRecord>.Ok(updated);
+        if (!await store.TryPauseRoutineAsync(routineId, ct).ConfigureAwait(false))
+            return ActivationFailure<WorkerRoutineRecord>(RoutineActivationResult.StateChanged);
+        return await CurrentAsync(routineId, ct).ConfigureAwait(false);
     }
 
     public async Task<ServiceOutcome<WorkerRoutineRecord>> ResumeAsync(
@@ -342,20 +444,15 @@ public sealed partial class WorkerRoutineService(
         if (string.Equals(existing.Status, "disabled", StringComparison.Ordinal))
             return ServiceOutcome<WorkerRoutineRecord>.Fail(StatusCodes.Status409Conflict, "ROUTINE_DISABLED", "已停用例行不可恢复。");
 
-        var now = clock.GetUtcNow();
-        var nextSlot = existing.NextSlotUtc.HasValue && existing.NextSlotUtc.Value > now
-            ? existing.NextSlotUtc.Value
-            : ComputeInitialNextSlotUtc(now, existing.CronOrIntervalSeconds, existing.Timezone, existing.JitterSeconds);
+        if (string.Equals(existing.Status, "active", StringComparison.Ordinal))
+            return ServiceOutcome<WorkerRoutineRecord>.Ok(existing);
+        if (existing.Schedule is null)
+            return ScheduleMissing();
 
-        var updated = existing with
-        {
-            Status = "active",
-            ConsecutiveFailures = 0,
-            NextSlotUtc = nextSlot,
-            UpdatedAtUtc = now
-        };
-        await store.UpdateRoutineAsync(updated, ct).ConfigureAwait(false);
-        return ServiceOutcome<WorkerRoutineRecord>.Ok(updated);
+        // Slots missed while paused are not made up: continue with the next one from now.
+        var now = clock.GetUtcNow();
+        var nextSlot = existing.Schedule.NextSlotAfter(now, existing.NextSlotUtc ?? now, existing.JitterSeconds);
+        return await ActivateAsync(existing, ["paused", "auto_paused"], nextSlot, ct).ConfigureAwait(false);
     }
 
     public async Task<ServiceOutcome<object>> DeleteAsync(
@@ -384,659 +481,536 @@ public sealed partial class WorkerRoutineService(
         return ServiceOutcome<IReadOnlyList<WorkerRoutineRunRecord>>.Ok(runs);
     }
 
-    // --- Scheduler & Recovery-Storm Guard (R-11, S-12, A-15, A-16) ---
+    // --- Scheduler (R-11, S-12, A-15, A-16) ---
 
-    /// <summary>
-    /// Dispatches all active routines due at or before <paramref name="nowUtc"/>.
-    /// Downtime recovery-storm protection: when downtime skipped multiple slots [t1, t2, ..., tn] &lt;= nowUtc,
-    /// collapses them to ONLY the single most-recent slot `tn`!
-    /// </summary>
+    private sealed class SlotRun(WorkerRoutineRecord routine, TenantRoutinePolicyRecord policy, string runId, DateTimeOffset slot, DateTimeOffset now)
+    {
+        public WorkerRoutineRecord Routine { get; } = routine;
+        public TenantRoutinePolicyRecord Policy { get; } = policy;
+        public string RunId { get; } = runId;
+        public DateTimeOffset Slot { get; } = slot;
+        public DateTimeOffset Now { get; } = now;
+        public int Reads { get; set; }
+        public int ModelCalls { get; set; }
+    }
+
+    /// <summary>Runs every slot due at <paramref name="nowUtc"/> and waits for all of them.</summary>
     public async Task<IReadOnlyList<RoutineSlotExecutionSummary>> ExecuteDueSlotsAsync(
         DateTimeOffset nowUtc,
         CancellationToken ct = default)
     {
-        var dueRoutines = await store.ListDueActiveRoutinesAsync(nowUtc, ct).ConfigureAwait(false);
-        var results = new List<RoutineSlotExecutionSummary>(dueRoutines.Count);
-
-        foreach (var routine in dueRoutines)
-        {
-            if (!routine.NextSlotUtc.HasValue)
-                continue;
-
-            var latestSlot = CollapseMissedSlotsToLatest(
-                routine.NextSlotUtc.Value,
-                routine.CronOrIntervalSeconds,
-                nowUtc);
-
-            var summary = await ExecuteSlotAsync(routine.RoutineId, latestSlot, nowUtc, ct).ConfigureAwait(false);
-            results.Add(summary);
-        }
-
-        return results;
+        var results = await Task.WhenAll(await StartDueSlotsAsync(nowUtc, nowUtc, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return results.OfType<RoutineSlotExecutionSummary>().ToArray();
     }
 
     /// <summary>
-    /// Executes one deterministic `(routineId, slotTimeUtc)` slot with full idempotency, freshness guard,
-    /// busy-session queueing, three-state employment verification, offline Purpose=routine single-use token
-    /// exchange, empty-todo 0-model-call precheck, and consecutive-failure auto-pause!
+    /// Starts every due routine that is not already in flight and returns without waiting, so a slow run never delays
+    /// the next poll. The returned tasks do not fault: one routine's error is logged and stays with that routine.
     /// </summary>
+    internal async Task<IReadOnlyList<Task<RoutineSlotExecutionSummary?>>> StartDueSlotsAsync(
+        DateTimeOffset nowUtc,
+        DateTimeOffset? executionTimeUtc,
+        CancellationToken ct)
+    {
+        var due = await store.ListDueActiveRoutinesAsync(nowUtc, ct).ConfigureAwait(false);
+        var started = new List<Task<RoutineSlotExecutionSummary?>>(due.Count);
+        foreach (var routine in due)
+        {
+            if (routinesInFlight.TryAdd(routine.RoutineId, 0))
+                started.Add(Task.Run(() => RunDueRoutineAsync(routine, nowUtc.ToUniversalTime(), executionTimeUtc, ct), CancellationToken.None));
+        }
+        return started;
+    }
+
+    private async Task<RoutineSlotExecutionSummary?> RunDueRoutineAsync(
+        WorkerRoutineRecord routine,
+        DateTimeOffset nowUtc,
+        DateTimeOffset? executionTimeUtc,
+        CancellationToken ct)
+    {
+        try
+        {
+            if (routine.Schedule is null || routine.NextSlotUtc is not { } pending)
+            {
+                await store.TryPauseRoutineAsync(routine.RoutineId, ct).ConfigureAwait(false);
+                return null;
+            }
+
+            // Downtime across several slots leaves only the most recent one to run (A-15).
+            var slot = routine.Schedule.LatestSlotAtOrBefore(nowUtc, pending, routine.JitterSeconds);
+            await CloseSupersededSlotsAsync(routine, slot, nowUtc, ct).ConfigureAwait(false);
+
+            if (unverifiedRetries.TryGetValue(routine.RoutineId, out var retry) && retry.Slot == slot && nowUtc < retry.NotBefore &&
+                nowUtc - slot <= TimeSpan.FromSeconds(routine.FreshnessWindowSeconds))
+            {
+                return null;
+            }
+            return await ExecuteSlotAsync(routine.RoutineId, slot, executionTimeUtc, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogError(ex, "Routine {RoutineId} failed to dispatch.", routine.RoutineId);
+            return null;
+        }
+        finally
+        {
+            routinesInFlight.TryRemove(routine.RoutineId, out _);
+        }
+    }
+
+    // A slot still waiting for a retry ends when a newer slot takes over, and its outcome is reported like any other.
+    private async Task CloseSupersededSlotsAsync(WorkerRoutineRecord routine, DateTimeOffset currentSlot, DateTimeOffset nowUtc, CancellationToken ct)
+    {
+        var waiting = await store.ListRetryableRoutineRunsBeforeAsync(routine.RoutineId, currentSlot, ct).ConfigureAwait(false);
+        if (waiting.Count == 0)
+            return;
+
+        var policy = await store.GetOrDefaultTenantRoutinePolicyAsync(routine.TenantId, ct).ConfigureAwait(false);
+        foreach (var old in waiting)
+        {
+            var run = new SlotRun(routine, policy, old.RunId, old.SlotTimeUtc, nowUtc);
+            if (old.Status == "skipped_unverified")
+                await CloseUnverifiedAsync(run, advance: false).ConfigureAwait(false);
+            else
+                await FinishAsync(run, "skipped_stale", "等待期间已到下一次运行时间，本次跳过（0 读取、0 模型调用）", null).ConfigureAwait(false);
+        }
+    }
+
+    private RoutineRunGate TenantGate(TenantRoutinePolicyRecord policy)
+    {
+        // Half of the global capacity at most, so one slow tenant cannot hold back the others.
+        var limit = Math.Min(policy.MaxConcurrentRuns, Math.Max(1, scheduler.MaxConcurrentRuns / 2));
+        var gate = tenantGates.GetOrAdd(policy.TenantId, static (_, initial) => new RoutineRunGate(initial), limit);
+        gate.SetLimit(limit);
+        return gate;
+    }
+
+    /// <summary>Executes one `(routineId, slotTimeUtc)` slot at most once.</summary>
     public async Task<RoutineSlotExecutionSummary> ExecuteSlotAsync(
         string routineId,
         DateTimeOffset slotTimeUtc,
         DateTimeOffset? nowUtcOverride = null,
         CancellationToken ct = default)
     {
-        var nowUtc = (nowUtcOverride ?? clock.GetUtcNow()).ToUniversalTime();
-        var normalizedSlot = slotTimeUtc.ToUniversalTime();
-
+        var slot = slotTimeUtc.ToUniversalTime();
         var routine = await store.GetRoutineByIdAsync(routineId, ct).ConfigureAwait(false);
-        if (routine is null || !string.Equals(routine.Status, "active", StringComparison.Ordinal))
+        if (routine is not { Status: "active", Schedule: not null })
+            return Inactive(routineId, slot);
+
+        // Tenant first: runs queued behind their own tenant's limit must not occupy global capacity.
+        var policy = await store.GetOrDefaultTenantRoutinePolicyAsync(routine.TenantId, ct).ConfigureAwait(false);
+        using var tenantPermit = await TenantGate(policy).EnterAsync(ct).ConfigureAwait(false);
+        using var globalPermit = await globalGate.EnterAsync(ct).ConfigureAwait(false);
+
+        // The user may have paused or deleted it while it waited.
+        var nowUtc = (nowUtcOverride ?? clock.GetUtcNow()).ToUniversalTime();
+        routine = await store.GetRoutineByIdAsync(routineId, ct).ConfigureAwait(false);
+        if (routine is not { Status: "active", Schedule: not null })
+            return Inactive(routineId, slot);
+
+        var age = nowUtc - slot;
+        var expired = age > TimeSpan.FromSeconds(routine.FreshnessWindowSeconds);
+        if (expired &&
+            await store.GetRoutineRunBySlotAsync(routineId, slot, ct).ConfigureAwait(false) is { Status: "skipped_unverified", UserNotice: null } unverified)
         {
-            return new RoutineSlotExecutionSummary(
-                routineId, normalizedSlot, "skipped_inactive", 0, 0, false,
-                routine is null ? "例行不存在（可能已随离职清理删除）" : $"例行处于 {routine.Status} 状态，不执行");
+            return await CloseUnverifiedAsync(new SlotRun(routine, policy, unverified.RunId, slot, nowUtc), advance: true).ConfigureAwait(false);
         }
 
-        var policy = await store.GetOrDefaultTenantRoutinePolicyAsync(routine.TenantId, ct).ConfigureAwait(false);
-        var tenantGate = tenantRunGates.GetOrAdd(
-            routine.TenantId,
-            _ => new SemaphoreSlim(Math.Max(1, policy.MaxConcurrentRuns), Math.Max(1, policy.MaxConcurrentRuns)));
+        // Atomic claim keyed by UNIQUE(routine_id, slot_time_utc) (R-11, A-15).
+        var claim = await store.TryClaimRoutineSlotAsync(
+            routineId, slot, $"run_{Guid.NewGuid():N}"[..24], allowRetryOfNonTerminal: true, ct).ConfigureAwait(false);
+        if (!claim.Acquired)
+        {
+            var prior = claim.ExistingRun!;
+            // Finished before, but the routine was not moved on (for example the Worker crashed in between).
+            if (prior.Status != "running")
+                await AdvanceAsync(routine, policy, slot, nowUtc, RoutineFailureEffect.Unchanged).ConfigureAwait(false);
+            return new RoutineSlotExecutionSummary(routineId, slot, prior.Status, 0, 0, WasIdempotentDuplicate: true, prior.Detail);
+        }
 
-        await tenantGate.WaitAsync(ct).ConfigureAwait(false);
+        var run = new SlotRun(routine, policy, claim.ClaimedRun!.RunId, slot, nowUtc);
+        if (expired)
+        {
+            return await FinishAsync(
+                run, "skipped_stale",
+                $"槽位延迟 {Math.Round(age.TotalSeconds)}s 超出新鲜度窗口 {routine.FreshnessWindowSeconds}s，已跳过（0 读取、0 模型调用）",
+                RoutineFailureEffect.Unchanged).ConfigureAwait(false);
+        }
+
+        // One run per session at a time: a user turn or another routine keeps this slot queued, never interrupted (A-15).
+        var sessionId = routine.TargetSessionId;
+        if (sessionId is not null && !sessionsInUse.TryAdd(sessionId, 0))
+            return await QueueBusyAsync(run).ConfigureAwait(false);
         try
         {
-            // Re-read routine inside concurrency gate.
-            routine = await store.GetRoutineByIdAsync(routineId, ct).ConfigureAwait(false);
-            if (routine is null || !string.Equals(routine.Status, "active", StringComparison.Ordinal))
-            {
-                return new RoutineSlotExecutionSummary(
-                    routineId, normalizedSlot, "skipped_inactive", 0, 0, false, "例行非活跃状态");
-            }
-
-            // Check whether slot exceeds freshness window BEFORE calling enterprise or model!
-            var age = nowUtc - normalizedSlot;
-            var exceedsFreshness = age > TimeSpan.FromSeconds(routine.FreshnessWindowSeconds);
-
-            var existingRun = await store.GetRoutineRunBySlotAsync(routine.RoutineId, normalizedSlot, ct).ConfigureAwait(false);
-            if (exceedsFreshness)
-            {
-                // If an earlier attempt in this slot was `skipped_unverified` and freshness window just elapsed:
-                // emit post-window user notice ("未能核实账号状态") & admin alert, advance next_slot_utc,
-                // and NEVER increment consecutive_failures! (R-11, A-16)
-                if (existingRun is not null && string.Equals(existingRun.Status, "skipped_unverified", StringComparison.Ordinal))
-                {
-                    if (routine.LastSlotUtc.HasValue && routine.LastSlotUtc.Value >= normalizedSlot)
-                    {
-                        return new RoutineSlotExecutionSummary(
-                            routine.RoutineId, normalizedSlot, existingRun.Status, 0, 0, true, existingRun.Detail);
-                    }
-
-                    const string expiredDetail = "未能核实账号状态（已超新鲜度窗口），已通知员工并告警管理员；未计入连续失败自动暂停";
-                    var finalized = existingRun with { Detail = expiredDetail };
-                    await store.CompleteRoutineRunAsync(finalized, ct).ConfigureAwait(false);
-
-                    var nextSlotAfterUnverified = AdvanceNextSlot(normalizedSlot, nowUtc, routine.CronOrIntervalSeconds);
-                    await store.UpdateRoutineAsync(routine with
-                    {
-                        LastSlotUtc = normalizedSlot,
-                        NextSlotUtc = nextSlotAfterUnverified,
-                        UpdatedAtUtc = nowUtc
-                    }, ct).ConfigureAwait(false);
-
-                    await EmitUnverifiedPostWindowNoticesAsync(routine, normalizedSlot, expiredDetail, nowUtc).ConfigureAwait(false);
-                    return new RoutineSlotExecutionSummary(routine.RoutineId, normalizedSlot, "skipped_unverified", 0, 0, false, expiredDetail);
-                }
-
-                // Freshness exceeded on first sight -> claim slot & record `skipped_stale` (0 reads, 0 model calls)!
-                var staleClaim = await store.TryClaimRoutineSlotAsync(
-                    routine.RoutineId, normalizedSlot, $"run_{Guid.NewGuid():N}"[..24], allowRetryOfNonTerminal: false, ct).ConfigureAwait(false);
-
-                if (!staleClaim.Acquired && staleClaim.ExistingRun is not null)
-                {
-                    return new RoutineSlotExecutionSummary(
-                        routine.RoutineId, normalizedSlot, staleClaim.ExistingRun.Status, 0, 0, true, staleClaim.ExistingRun.Detail);
-                }
-
-                var staleRun = new WorkerRoutineRunRecord(
-                    RunId: staleClaim.ClaimedRun?.RunId ?? $"run_{Guid.NewGuid():N}"[..24],
-                    RoutineId: routine.RoutineId,
-                    SlotTimeUtc: normalizedSlot,
-                    Status: "skipped_stale",
-                    ModelCalls: 0,
-                    EnterpriseReads: 0,
-                    Detail: $"槽位延迟 {Math.Round(age.TotalSeconds)}s 超出新鲜度窗口 {routine.FreshnessWindowSeconds}s，已跳过（0 读取、0 模型调用）",
-                    CreatedAtUtc: nowUtc);
-                await store.CompleteRoutineRunAsync(staleRun, ct).ConfigureAwait(false);
-
-                await store.UpdateRoutineAsync(routine with
-                {
-                    LastSlotUtc = normalizedSlot,
-                    NextSlotUtc = AdvanceNextSlot(normalizedSlot, nowUtc, routine.CronOrIntervalSeconds),
-                    UpdatedAtUtc = nowUtc
-                }, ct).ConfigureAwait(false);
-
-                return new RoutineSlotExecutionSummary(routine.RoutineId, normalizedSlot, "skipped_stale", 0, 0, false, staleRun.Detail);
-            }
-
-            // Atomic slot claim keyed by UNIQUE(routine_id, slot_time_utc) (R-11, A-15).
-            var runId = $"run_{Guid.NewGuid():N}"[..24];
-            var claim = await store.TryClaimRoutineSlotAsync(
-                routine.RoutineId,
-                normalizedSlot,
-                runId,
-                allowRetryOfNonTerminal: true,
-                ct).ConfigureAwait(false);
-
-            if (!claim.Acquired)
-            {
-                var prior = claim.ExistingRun;
-                return new RoutineSlotExecutionSummary(
-                    routine.RoutineId,
-                    normalizedSlot,
-                    prior?.Status ?? "completed",
-                    0,
-                    0,
-                    WasIdempotentDuplicate: true,
-                    Detail: prior?.Detail ?? "幂等键去重命中，跳过重复派发");
-            }
-
-            runId = claim.ClaimedRun!.RunId;
-
-            // A-15: Busy target session guard -> queue without interrupting the active turn!
-            if (!string.IsNullOrWhiteSpace(routine.TargetSessionId) &&
-                activeCalls.HasActiveTurnForSession(routine.TargetSessionId))
-            {
-                var queuedRun = new WorkerRoutineRunRecord(
-                    RunId: runId,
-                    RoutineId: routine.RoutineId,
-                    SlotTimeUtc: normalizedSlot,
-                    Status: "queued_busy",
-                    ModelCalls: 0,
-                    EnterpriseReads: 0,
-                    Detail: $"目标会话 {routine.TargetSessionId} 正在运行中，已排队等待，不打断活跃回合",
-                    CreatedAtUtc: nowUtc);
-                await store.CompleteRoutineRunAsync(queuedRun, ct).ConfigureAwait(false);
-                return new RoutineSlotExecutionSummary(routine.RoutineId, normalizedSlot, "queued_busy", 0, 0, false, queuedRun.Detail);
-            }
-
-            // R-11, A-16: Three-state enterprise employment status verification via Lean-verified WorkerLifecyclePolicy!
-            var localAccount = await store.GetAccountAsync(routine.TenantId, routine.AccountId, ct).ConfigureAwait(false);
-            EmploymentStatusCheckResult employmentCheck;
-            if (localAccount is null || localAccount.Status != WorkerAccountStatus.Active)
-            {
-                employmentCheck = new EmploymentStatusCheckResult(WorkerRoutineCheckStatus.ConfirmedInactive, "本地账号已停用或离职");
-            }
-            else
-            {
-                try
-                {
-                    employmentCheck = await employmentStatusClient.CheckStatusAsync(
-                        routine.TenantId,
-                        routine.AccountId,
-                        checked((int)localAccount.AuthGeneration),
-                        ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    employmentCheck = new EmploymentStatusCheckResult(
-                        WorkerRoutineCheckStatus.UnreachableOrError,
-                        $"企业核验异常（{ex.GetType().Name}）");
-                }
-            }
-
-            var lifecycleDecision = WorkerLifecyclePolicy.EvaluateRoutineCheck(employmentCheck.Status);
-
-            if (lifecycleDecision == WorkerRoutineDecision.DisableAndStop)
-            {
-                // ConfirmedInactive -> immediately disable routine & suspend account if still local Active (R-9, R-11, A-16).
-                await store.UpdateRoutineAsync(routine with
-                {
-                    Status = "disabled",
-                    LastSlotUtc = normalizedSlot,
-                    UpdatedAtUtc = nowUtc
-                }, ct).ConfigureAwait(false);
-
-                var disabledRun = new WorkerRoutineRunRecord(
-                    RunId: runId,
-                    RoutineId: routine.RoutineId,
-                    SlotTimeUtc: normalizedSlot,
-                    Status: "disabled_inactive",
-                    ModelCalls: 0,
-                    EnterpriseReads: 0,
-                    Detail: $"企业核验明确返回停用/离职（{employmentCheck.Detail}），已立即停跑例行（0 读取、0 模型调用）",
-                    CreatedAtUtc: nowUtc);
-                await store.CompleteRoutineRunAsync(disabledRun, ct).ConfigureAwait(false);
-
-                if (localAccount is not null && localAccount.Status == WorkerAccountStatus.Active)
-                {
-                    var sysActor = new AuthenticatedAdminPrincipal(WorkerAdminKind.PlatformOps, "routine-scheduler", routine.TenantId);
-                    await lifecycleService.SuspendAccountAsync(routine.TenantId, routine.AccountId, sysActor, CancellationToken.None).ConfigureAwait(false);
-                }
-
-                return new RoutineSlotExecutionSummary(routine.RoutineId, normalizedSlot, "disabled_inactive", 0, 0, false, disabledRun.Detail);
-            }
-
-            if (lifecycleDecision == WorkerRoutineDecision.SkipFailClosedPreserveData)
-            {
-                // R-11, A-16: UnreachableOrError -> FAIL-CLOSED!
-                // 0 enterprise reads, 0 model calls, NEVER destroy credentials or memories,
-                // NEVER increment consecutive_failures, keep slot retryable inside freshness window, alert admin!
-                var unverifiedDetail = $"未能核实账号状态（{employmentCheck.Detail ?? "核验接口不可达"}），已 fail-closed 跳过本次并保留凭据与记忆，将在新鲜度窗口内重试";
-                var unverifiedRun = new WorkerRoutineRunRecord(
-                    RunId: runId,
-                    RoutineId: routine.RoutineId,
-                    SlotTimeUtc: normalizedSlot,
-                    Status: "skipped_unverified",
-                    ModelCalls: 0,
-                    EnterpriseReads: 0,
-                    Detail: unverifiedDetail,
-                    CreatedAtUtc: nowUtc);
-                await store.CompleteRoutineRunAsync(unverifiedRun, ct).ConfigureAwait(false);
-
-                await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
-                    AuditId: $"aud_{Guid.NewGuid():N}",
-                    TenantId: routine.TenantId,
-                    ActorKind: "system",
-                    ActorId: "routine-scheduler",
-                    Action: "routine.employment_check_unreachable",
-                    TargetRef: $"routine:{routine.RoutineId}",
-                    Outcome: "skipped_unverified",
-                    DetailsJson: JsonSerializer.Serialize(new
-                    {
-                        routineId = routine.RoutineId,
-                        accountId = routine.AccountId,
-                        slotTimeUtc = normalizedSlot,
-                        detail = employmentCheck.Detail,
-                        consecutiveFailuresUnchanged = routine.ConsecutiveFailures
-                    }, CoreDigest.Json),
-                    CreatedAtUtc: nowUtc), CancellationToken.None).ConfigureAwait(false);
-
-                return new RoutineSlotExecutionSummary(routine.RoutineId, normalizedSlot, "skipped_unverified", 0, 0, false, unverifiedDetail);
-            }
-
-            // --- ConfirmedActive: Offline single-use token exchange with Purpose = Routine (R-8 §2, R-11, A-16) ---
-            var targetToolForExchange = string.IsNullOrWhiteSpace(routine.PrecheckToolName)
-                ? "routine_context_read"
-                : routine.PrecheckToolName;
-
-            var exchange = await tokenExchangeClient.ExchangeAsync(
-                new TokenExchangeRequest(
-                    TenantId: routine.TenantId,
-                    AccountId: routine.AccountId,
-                    AuthGeneration: localAccount!.AuthGeneration,
-                    TargetTool: targetToolForExchange,
-                    Purpose: TokenExchangePurpose.Routine,
-                    RoutineId: routine.RoutineId),
-                ct).ConfigureAwait(false);
-
-            if (!exchange.Succeeded || string.IsNullOrWhiteSpace(exchange.SingleUseToken))
-            {
-                // Enterprise denied routine purpose -> skip cleanly without EVER falling back to a service account!
-                var deniedDetail = $"企业侧拒绝例行用途单次换票（{exchange.ErrorCode ?? "ROUTINE_PURPOSE_DENIED"}），已跳过本次且绝不使用服务账号";
-                var skippedRun = new WorkerRoutineRunRecord(
-                    RunId: runId,
-                    RoutineId: routine.RoutineId,
-                    SlotTimeUtc: normalizedSlot,
-                    Status: "skipped_unverified",
-                    ModelCalls: 0,
-                    EnterpriseReads: 0,
-                    Detail: deniedDetail,
-                    CreatedAtUtc: nowUtc);
-                await store.CompleteRoutineRunAsync(skippedRun, ct).ConfigureAwait(false);
-
-                await store.UpdateRoutineAsync(routine with
-                {
-                    LastSlotUtc = normalizedSlot,
-                    NextSlotUtc = AdvanceNextSlot(normalizedSlot, nowUtc, routine.CronOrIntervalSeconds),
-                    UpdatedAtUtc = nowUtc
-                }, ct).ConfigureAwait(false);
-
-                return new RoutineSlotExecutionSummary(routine.RoutineId, normalizedSlot, "skipped_unverified", 0, 0, false, deniedDetail);
-            }
-
-            var enterpriseReads = 0;
-            var modelCalls = 0;
-            var precheckSummaryText = string.Empty;
-            var watermark = SensitivityLevel.Public;
-
-            using var routineLease = activeCalls.Register(
-                new ActiveCallMetadata(
-                    CallId: $"rtn_call_{runId}",
-                    TenantId: routine.TenantId,
-                    AccountId: routine.AccountId,
-                    SessionId: routine.TargetSessionId ?? routine.RoutineId,
-                    TaskId: runId,
-                    Kind: "routine",
-                    ToolName: routine.PrecheckToolName,
-                    CurrentWatermark: watermark),
-                ct);
-
-            try
-            {
-                // Optional precheck tool with empty-todo silent short-circuit (0 model calls, R-11, A-15)!
-                if (!string.IsNullOrWhiteSpace(routine.PrecheckToolName))
-                {
-                    var precheckOutcome = await ExecutePrecheckToolAsync(
-                        routine,
-                        localAccount,
-                        exchange.SingleUseToken,
-                        runId,
-                        routineLease.Token).ConfigureAwait(false);
-                    enterpriseReads++;
-
-                    if (!precheckOutcome.Succeeded)
-                    {
-                        return await HandleExecutionFailureAsync(
-                            routine, policy, runId, normalizedSlot, nowUtc, enterpriseReads, modelCalls,
-                            precheckOutcome.ErrorMessage ?? "前置待办工具调用失败", ct).ConfigureAwait(false);
-                    }
-
-                    watermark = WorkerTaintPolicy.SessionIngest(watermark, precheckOutcome.Sensitivity);
-                    if (IsEmptyTodoPayload(precheckOutcome.Output))
-                    {
-                        var emptyRun = new WorkerRoutineRunRecord(
-                            RunId: runId,
-                            RoutineId: routine.RoutineId,
-                            SlotTimeUtc: normalizedSlot,
-                            Status: "skipped_empty",
-                            ModelCalls: 0,
-                            EnterpriseReads: enterpriseReads,
-                            Detail: "前置待办检查为空，静默短路跳过（0 模型调用）",
-                            CreatedAtUtc: nowUtc);
-                        await store.CompleteRoutineRunAsync(emptyRun, ct).ConfigureAwait(false);
-
-                        await store.UpdateRoutineAsync(routine with
-                        {
-                            ConsecutiveFailures = 0,
-                            LastSlotUtc = normalizedSlot,
-                            NextSlotUtc = AdvanceNextSlot(normalizedSlot, nowUtc, routine.CronOrIntervalSeconds),
-                            UpdatedAtUtc = nowUtc
-                        }, ct).ConfigureAwait(false);
-
-                        return new RoutineSlotExecutionSummary(routine.RoutineId, normalizedSlot, "skipped_empty", 0, enterpriseReads, false, emptyRun.Detail);
-                    }
-
-                    precheckSummaryText = precheckOutcome.Output;
-                }
-
-                // Execute routine turn using account's personal memory from (TenantId, ClientAppId, AccountId)!
-                var dataPrincipal = new AuthenticatedDataPrincipal(
-                    new WorkerPrincipal(routine.TenantId, routine.ClientAppId, routine.AccountId, localAccount.AuthGeneration),
-                    localAccount);
-
-                var resolvedModel = await modelPool.ResolveAliasForTenantAsync(
-                    routine.TenantId, WorkerModelRegistry.DefaultInternalAlias, routineLease.Token).ConfigureAwait(false)
-                    ?? throw new AgentCoreException("UNKNOWN_MODEL_ALIAS", "未找到默认内部模型别名。");
-
-                var memSelection = await memoryService.SelectForInjectionAsync(
-                    dataPrincipal,
-                    sessionIncognito: false,
-                    resolvedModel.EffectiveMaxSensitivity,
-                    resolvedModel.EffectiveMaxInputBytes,
-                    routineLease.Token).ConfigureAwait(false);
-
-                watermark = WorkerTaintPolicy.TurnStartLevel(watermark, memSelection.MaxInjectedLevel, SensitivityLevel.Public);
-
-                var profile = await profileService.FindEffectiveProfileAsync(routine.TenantId, WorkerProfileService.DefaultProfileId, routineLease.Token).ConfigureAwait(false)
-                    ?? throw new AgentCoreException("PROFILE_NOT_FOUND", "配置不存在。");
-                var assembled = promptAssembler.Assemble(new PromptAssemblyInput(
-                    Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
-                    Layer1BusinessPrompt: profile.Layer1Prompt,
-                    WhiteLabelVariables: profile.WhiteLabelVariables,
-                    ActiveSkills: [],
-                    PersonalMemoryItems: memSelection.IncludedMemories,
-                    EffectiveMaxInputBytes: resolvedModel.EffectiveMaxInputBytes,
-                    TargetModelMaxSensitivity: resolvedModel.EffectiveMaxSensitivity));
-
-                var userPrompt = string.IsNullOrWhiteSpace(precheckSummaryText)
-                    ? routine.PromptText
-                    : $"{routine.PromptText}\n\n[前置企业待办数据]\n{precheckSummaryText}";
-
-                var tenant = await store.EnsureTenantAsync(routine.TenantId, false, routineLease.Token).ConfigureAwait(false);
-                var acceptedBoundary = new WorkerBoundaryPolicy(true, true, (int)SensitivityLevel.Secret, tenant.CrossClientSessionRead, tenant.PersonalMcpEnabled);
-
-                var routed = await modelPool.CompleteWithRoutingAsync(
-                    new RoutedModelCallRequest(
-                        TenantId: routine.TenantId,
-                        AccountId: routine.AccountId,
-                        SessionId: routine.TargetSessionId ?? routine.RoutineId,
-                        TaskId: runId,
-                        ModelAliasId: resolvedModel.AliasId,
-                        TurnWatermark: watermark,
-                        AcceptedBoundary: acceptedBoundary,
-                        SystemPrompt: assembled.SystemPrompt,
-                        Messages: [new CoreModelMessage("user", userPrompt)],
-                        Tools: []),
-                    static (_, _) => Task.CompletedTask,
-                    routineLease.Token).ConfigureAwait(false);
-
-                modelCalls++;
-
-                // Deliver routine result to target session if linked and still owned/present.
-                if (!string.IsNullOrWhiteSpace(routine.TargetSessionId))
-                {
-                    var targetSession = await store.GetSessionByIdAsync(routine.TargetSessionId, CancellationToken.None).ConfigureAwait(false);
-                    if (targetSession is not null &&
-                        string.Equals(targetSession.TenantId, routine.TenantId, StringComparison.Ordinal) &&
-                        string.Equals(targetSession.AccountId, routine.AccountId, StringComparison.Ordinal))
-                    {
-                        var deliveryJson = JsonSerializer.Serialize(new
-                        {
-                            routineId = routine.RoutineId,
-                            routineName = routine.Name,
-                            runId,
-                            slotTimeUtc = normalizedSlot,
-                            text = routed.Response.Text
-                        }, CoreDigest.Json);
-
-                        await store.AppendEntryAsync(
-                            sessionId: targetSession.SessionId,
-                            expectedRevision: null,
-                            role: "assistant",
-                            kind: "routine_result",
-                            content: routed.Response.Text,
-                            payloadJson: deliveryJson,
-                            taskId: runId,
-                            raiseWatermark: watermark,
-                            ct: CancellationToken.None).ConfigureAwait(false);
-
-                        eventBus.Publish(targetSession.SessionId, "routine.completed", deliveryJson);
-                    }
-                }
-
-                var completedRun = new WorkerRoutineRunRecord(
-                    RunId: runId,
-                    RoutineId: routine.RoutineId,
-                    SlotTimeUtc: normalizedSlot,
-                    Status: "completed",
-                    ModelCalls: modelCalls,
-                    EnterpriseReads: enterpriseReads,
-                    Detail: routed.Response.Text,
-                    CreatedAtUtc: nowUtc);
-                await store.CompleteRoutineRunAsync(completedRun, CancellationToken.None).ConfigureAwait(false);
-
-                await store.UpdateRoutineAsync(routine with
-                {
-                    ConsecutiveFailures = 0,
-                    LastSlotUtc = normalizedSlot,
-                    NextSlotUtc = AdvanceNextSlot(normalizedSlot, nowUtc, routine.CronOrIntervalSeconds),
-                    UpdatedAtUtc = nowUtc
-                }, CancellationToken.None).ConfigureAwait(false);
-
-                return new RoutineSlotExecutionSummary(routine.RoutineId, normalizedSlot, "completed", modelCalls, enterpriseReads, false, completedRun.Detail);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                return await HandleExecutionFailureAsync(
-                    routine, policy, runId, normalizedSlot, nowUtc, enterpriseReads, modelCalls,
-                    // R-8: Only our own messages are safe to show; others may quote upstream bodies or internal addresses.
-                    ex is AgentCoreException ? ex.Message : "例行执行失败", CancellationToken.None).ConfigureAwait(false);
-            }
+            if (sessionId is not null && activeCalls.HasActiveTurnForSession(sessionId))
+                return await QueueBusyAsync(run).ConfigureAwait(false);
+            return await ExecuteClaimedSlotAsync(run, claim.ExistingRun?.Status == "skipped_unverified", ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Nothing was delivered yet, so the slot may run again after a restart while it is still fresh.
+            await FinishAsync(run, "interrupted", "服务停止，本次未完成；恢复后若仍在新鲜度窗口内会重试", null).ConfigureAwait(false);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Routine {RoutineId} run {RunId} failed.", routineId, run.RunId);
+            // R-8, A-10: raw exception text may name internal hosts, so only curated messages reach the user.
+            var detail = ex is AgentCoreException ? ex.Message : $"例行执行失败（{ex.GetType().Name}）";
+            return await FinishAsync(run, "failed", detail, RoutineFailureEffect.Increment).ConfigureAwait(false);
         }
         finally
         {
-            tenantGate.Release();
+            if (sessionId is not null)
+                sessionsInUse.TryRemove(sessionId, out _);
         }
     }
 
-    private async Task<RoutineSlotExecutionSummary> HandleExecutionFailureAsync(
-        WorkerRoutineRecord routine,
-        TenantRoutinePolicyRecord policy,
-        string runId,
-        DateTimeOffset normalizedSlot,
-        DateTimeOffset nowUtc,
-        int enterpriseReads,
-        int modelCalls,
-        string errorMessage,
-        CancellationToken ct)
+    private async Task<RoutineSlotExecutionSummary> ExecuteClaimedSlotAsync(SlotRun run, bool retryOfUnverified, CancellationToken ct)
     {
-        var nextFailures = routine.ConsecutiveFailures + 1;
-        var autoPaused = nextFailures >= policy.MaxConsecutiveFailures;
-        var nextStatus = autoPaused ? "auto_paused" : routine.Status;
+        var routine = run.Routine;
 
-        var failedRun = new WorkerRoutineRunRecord(
-            RunId: runId,
-            RoutineId: routine.RoutineId,
-            SlotTimeUtc: normalizedSlot,
-            Status: "failed",
-            ModelCalls: modelCalls,
-            EnterpriseReads: enterpriseReads,
-            Detail: errorMessage,
-            CreatedAtUtc: nowUtc);
-        await store.CompleteRoutineRunAsync(failedRun, ct).ConfigureAwait(false);
+        // R-11, A-16: verify employment immediately before every run.
+        var account = await store.GetAccountAsync(routine.TenantId, routine.AccountId, ct).ConfigureAwait(false);
+        var employment = account is not { Status: WorkerAccountStatus.Active }
+            ? new EmploymentStatusCheckResult(WorkerRoutineCheckStatus.ConfirmedInactive, "本地账号已停用或离职")
+            : await CheckEmploymentAsync(routine, account, ct).ConfigureAwait(false);
 
-        await store.UpdateRoutineAsync(routine with
+        switch (WorkerLifecyclePolicy.EvaluateRoutineCheck(employment.Status))
         {
-            Status = nextStatus,
-            ConsecutiveFailures = nextFailures,
-            LastSlotUtc = normalizedSlot,
-            NextSlotUtc = AdvanceNextSlot(normalizedSlot, nowUtc, routine.CronOrIntervalSeconds),
-            UpdatedAtUtc = nowUtc
-        }, ct).ConfigureAwait(false);
-
-        if (autoPaused)
-        {
-            await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
-                AuditId: $"aud_{Guid.NewGuid():N}",
-                TenantId: routine.TenantId,
-                ActorKind: "system",
-                ActorId: "routine-scheduler",
-                Action: "routine.auto_paused",
-                TargetRef: $"routine:{routine.RoutineId}",
-                Outcome: "auto_paused",
-                DetailsJson: JsonSerializer.Serialize(new
+            case WorkerRoutineDecision.DisableAndStop:
+                await store.DisableRoutineAsync(routine.RoutineId, run.Slot, CancellationToken.None).ConfigureAwait(false);
+                var disabled = await FinishAsync(
+                    run, "disabled_inactive", "已确认账号停用或离职，立即停跑例行（0 读取、0 模型调用）", null).ConfigureAwait(false);
+                if (account is { Status: WorkerAccountStatus.Active })
                 {
-                    routineId = routine.RoutineId,
-                    accountId = routine.AccountId,
-                    consecutiveFailures = nextFailures,
-                    threshold = policy.MaxConsecutiveFailures
-                }, CoreDigest.Json),
-                CreatedAtUtc: nowUtc), ct).ConfigureAwait(false);
+                    var system = new AuthenticatedAdminPrincipal(WorkerAdminKind.PlatformOps, "routine-scheduler", routine.TenantId);
+                    await lifecycleService.SuspendAccountAsync(routine.TenantId, routine.AccountId, system, CancellationToken.None).ConfigureAwait(false);
+                }
+                return disabled;
+
+            case WorkerRoutineDecision.Run:
+                break;
+
+            default:
+                unverifiedRetries[routine.RoutineId] = (run.Slot, run.Now + scheduler.UnverifiedRetryDelay);
+                if (!retryOfUnverified)
+                    await AuditAsync(run, "routine.employment_check_unreachable", "skipped_unverified", new { detail = employment.Detail }).ConfigureAwait(false);
+                return await FinishAsync(
+                    run, "skipped_unverified", $"{UnverifiedNotice}，本次暂未执行（0 读取、0 模型调用），将在新鲜度窗口内重试", null).ConfigureAwait(false);
         }
+        unverifiedRetries.TryRemove(routine.RoutineId, out _);
 
-        return new RoutineSlotExecutionSummary(routine.RoutineId, normalizedSlot, "failed", modelCalls, enterpriseReads, false, errorMessage);
-    }
-
-    private async Task<(bool Succeeded, string Output, SensitivityLevel Sensitivity, string? ErrorMessage)> ExecutePrecheckToolAsync(
-        WorkerRoutineRecord routine,
-        AccountRecord account,
-        string singleUseRoutineToken,
-        string runId,
-        CancellationToken ct)
-    {
-        var toolName = routine.PrecheckToolName!;
-
-        // 1. Check tenant-registered Enterprise Controlled MCP HTTP tool first.
-        var mcpTool = await enterpriseMcp.GetToolAsync(routine.TenantId, toolName, ct).ConfigureAwait(false);
-        if (mcpTool is not null)
+        PrecheckTool? precheck = null;
+        if (!string.IsNullOrWhiteSpace(routine.PrecheckToolName))
         {
-            if (!mcpTool.Enabled)
-                return (false, string.Empty, SensitivityLevel.Public, $"前置企业工具 {toolName} 已停用。");
-
-            var dummyDecision = new WorkerDecisionRecord(
-                DecisionId: $"rtn_pre_{runId}",
-                SessionId: routine.TargetSessionId ?? routine.RoutineId,
-                TenantId: routine.TenantId,
-                OriginClientAppId: routine.ClientAppId,
-                AccountId: routine.AccountId,
-                ToolName: mcpTool.ToolName,
-                TargetRef: $"routine:{routine.RoutineId}",
-                ExpectedVersion: null,
-                PayloadJson: "{}",
-                PayloadSha256: CoreDigest.CanonicalJsonSha256("{}"),
-                IdempotencyKey: runId,
-                Status: "executing",
-                CreatedAtUtc: clock.GetUtcNow(),
-                AuthGeneration: account.AuthGeneration);
-
-            var resp = await enterpriseMcp.DispatchApprovedWriteAsync(mcpTool, dummyDecision, singleUseRoutineToken, ct).ConfigureAwait(false);
-            if (!resp.Succeeded)
-                return (false, string.Empty, SensitivityLevel.Public, resp.Output);
-
-            var sens = WorkerTaintPolicy.ClassifyRawToolOutputTag(mcpTool.DefaultSensitivity, resp.RawSensitivityTag);
-            return (true, resp.Output, sens, null);
+            // R-2 §3: re-checked on every run, because an administrator may have re-registered the tool as a write.
+            precheck = await ResolvePrecheckToolAsync(routine.TenantId, routine.PrecheckToolName, ct).ConfigureAwait(false);
+            if (precheck.ErrorCode is not null)
+                return await FinishAsync(run, "failed", precheck.ErrorMessage!, RoutineFailureEffect.Increment).ConfigureAwait(false);
         }
 
-        // 2. Fallback to in-process IToolGatewayPort provider with DelegatedToolTokenScope!
-        var req = new ToolExecutionRequest(
-            Partition: new AgentPartitionKey(routine.TenantId, routine.ClientAppId, routine.AccountId),
-            SessionId: routine.TargetSessionId ?? routine.RoutineId,
-            TaskId: runId,
-            ToolCallId: $"pre_{runId}",
-            ToolName: toolName,
-            ArgumentsJson: "{}",
-            CurrentSessionWatermark: SensitivityLevel.Public);
+        using var lease = activeCalls.Register(
+            new ActiveCallMetadata(
+                CallId: $"rtn_call_{run.RunId}",
+                TenantId: routine.TenantId,
+                AccountId: routine.AccountId,
+                SessionId: routine.TargetSessionId ?? routine.RoutineId,
+                TaskId: run.RunId,
+                Kind: "routine",
+                ToolName: routine.PrecheckToolName),
+            ct);
+        try
+        {
+            // R-9: a suspension that landed before the lease existed could not cancel it.
+            var live = await store.GetAccountAsync(routine.TenantId, routine.AccountId, lease.Token).ConfigureAwait(false);
+            if (live is not { Status: WorkerAccountStatus.Active } || live.AuthGeneration != account!.AuthGeneration)
+                return await FinishAsync(run, "skipped_inactive", "账号状态已变化，本次未执行（0 读取、0 模型调用）", RoutineFailureEffect.Unchanged).ConfigureAwait(false);
 
-        using var tokenScope = DelegatedToolTokenScope.Enter(singleUseRoutineToken);
-        var res = await toolGateway.ExecuteAsync(req, ct).ConfigureAwait(false);
-        return res.Succeeded
-            ? (true, res.Output, res.EffectiveSensitivity, null)
-            : (false, string.Empty, res.EffectiveSensitivity, res.Output);
+            return await RunVerifiedAsync(run, live, precheck, lease.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && lease.CancellationReason is not null)
+        {
+            return await FinishAsync(run, "failed", $"本次运行被中止（{lease.CancellationReason}）", RoutineFailureEffect.Unchanged).ConfigureAwait(false);
+        }
     }
 
-    private async Task EmitUnverifiedPostWindowNoticesAsync(
-        WorkerRoutineRecord routine,
-        DateTimeOffset slotTimeUtc,
-        string detail,
-        DateTimeOffset nowUtc)
+    private async Task<EmploymentStatusCheckResult> CheckEmploymentAsync(WorkerRoutineRecord routine, AccountRecord account, CancellationToken ct)
     {
-        var noticePayload = JsonSerializer.Serialize(new
+        try
+        {
+            return await employmentStatusClient.CheckStatusAsync(
+                routine.TenantId, routine.AccountId, checked((int)account.AuthGeneration), ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return new EmploymentStatusCheckResult(WorkerRoutineCheckStatus.UnreachableOrError, $"企业核验异常（{ex.GetType().Name}）");
+        }
+    }
+
+    private async Task<RoutineSlotExecutionSummary> RunVerifiedAsync(SlotRun run, AccountRecord account, PrecheckTool? precheck, CancellationToken ct)
+    {
+        var routine = run.Routine;
+
+        // R-8 §2, R-11: single-use token for Purpose=routine; when it is refused the run is skipped, never moved to a service account.
+        var exchange = await tokenExchangeClient.ExchangeAsync(
+            new TokenExchangeRequest(
+                TenantId: routine.TenantId,
+                AccountId: routine.AccountId,
+                AuthGeneration: account.AuthGeneration,
+                TargetTool: routine.PrecheckToolName ?? "routine_context_read",
+                Purpose: TokenExchangePurpose.Routine,
+                RoutineId: routine.RoutineId),
+            ct).ConfigureAwait(false);
+        if (!exchange.Succeeded || string.IsNullOrWhiteSpace(exchange.SingleUseToken))
+        {
+            return await FinishAsync(
+                run, "skipped_exchange_denied",
+                $"企业侧拒绝例行用途单次换票（{exchange.ErrorCode ?? "ROUTINE_PURPOSE_DENIED"}），已跳过本次且绝不使用服务账号",
+                RoutineFailureEffect.Unchanged).ConfigureAwait(false);
+        }
+
+        var watermark = SensitivityLevel.Public;
+        var userPrompt = routine.PromptText;
+        if (precheck is not null)
+        {
+            run.Reads++;
+            var outcome = await ExecutePrecheckToolAsync(run, precheck, account, exchange.SingleUseToken, ct).ConfigureAwait(false);
+            if (!outcome.Succeeded)
+                return await FinishAsync(run, "failed", outcome.ErrorMessage!, RoutineFailureEffect.Increment).ConfigureAwait(false);
+            if (IsEmptyTodoPayload(outcome.Output))
+                return await FinishAsync(run, "skipped_empty", "前置待办检查为空，静默短路跳过（0 模型调用）", RoutineFailureEffect.Reset).ConfigureAwait(false);
+
+            watermark = WorkerTaintPolicy.SessionIngest(watermark, outcome.Sensitivity);
+            userPrompt = $"{routine.PromptText}\n\n[前置企业待办数据]\n{outcome.Output}";
+        }
+
+        if (await store.GetRoutineByIdAsync(routine.RoutineId, ct).ConfigureAwait(false) is null)
+            return Deleted(run);
+
+        // Personal memory comes from the routine owner's (TenantId, ClientAppId, AccountId) partition.
+        var owner = new AuthenticatedDataPrincipal(
+            new WorkerPrincipal(routine.TenantId, routine.ClientAppId, routine.AccountId, account.AuthGeneration),
+            account);
+        var model = await modelPool.ResolveAliasForTenantAsync(routine.TenantId, WorkerModelRegistry.DefaultInternalAlias, ct).ConfigureAwait(false)
+            ?? throw new AgentCoreException("UNKNOWN_MODEL_ALIAS", "未找到默认内部模型别名。");
+        var memories = await memoryService.SelectForInjectionAsync(
+            owner, sessionIncognito: false, model.EffectiveMaxSensitivity, model.EffectiveMaxInputBytes, ct).ConfigureAwait(false);
+        watermark = WorkerTaintPolicy.TurnStartLevel(watermark, memories.MaxInjectedLevel, SensitivityLevel.Public);
+
+        var profile = await profileService.FindEffectiveProfileAsync(routine.TenantId, WorkerProfileService.DefaultProfileId, ct).ConfigureAwait(false)
+            ?? throw new AgentCoreException("PROFILE_NOT_FOUND", "配置不存在。");
+        var assembled = promptAssembler.Assemble(new PromptAssemblyInput(
+            Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
+            Layer1BusinessPrompt: profile.Layer1Prompt,
+            WhiteLabelVariables: profile.WhiteLabelVariables,
+            ActiveSkills: [],
+            PersonalMemoryItems: memories.IncludedMemories,
+            EffectiveMaxInputBytes: model.EffectiveMaxInputBytes,
+            TargetModelMaxSensitivity: model.EffectiveMaxSensitivity));
+
+        var tenant = await store.EnsureTenantAsync(routine.TenantId, false, ct).ConfigureAwait(false);
+        var routed = await modelPool.CompleteWithRoutingAsync(
+            new RoutedModelCallRequest(
+                TenantId: routine.TenantId,
+                AccountId: routine.AccountId,
+                SessionId: routine.TargetSessionId ?? routine.RoutineId,
+                TaskId: run.RunId,
+                ModelAliasId: model.AliasId,
+                TurnWatermark: watermark,
+                AcceptedBoundary: new WorkerBoundaryPolicy(true, true, (int)SensitivityLevel.Secret, tenant.CrossClientSessionRead, tenant.PersonalMcpEnabled),
+                SystemPrompt: assembled.SystemPrompt,
+                Messages: [new CoreModelMessage("user", userPrompt)],
+                Tools: []),
+            static (_, _) => Task.CompletedTask,
+            ct).ConfigureAwait(false);
+        run.ModelCalls++;
+
+        if (await store.GetRoutineByIdAsync(routine.RoutineId, CancellationToken.None).ConfigureAwait(false) is null)
+            return Deleted(run);
+        await DeliverAsync(run, routed.Response.Text, watermark).ConfigureAwait(false);
+        return await FinishAsync(run, "completed", routed.Response.Text, RoutineFailureEffect.Reset).ConfigureAwait(false);
+    }
+
+    private async Task DeliverAsync(SlotRun run, string text, SensitivityLevel watermark)
+    {
+        var routine = run.Routine;
+        if (routine.TargetSessionId is null)
+            return;
+        var session = await store.GetSessionByIdAsync(routine.TargetSessionId, CancellationToken.None).ConfigureAwait(false);
+        if (session is null ||
+            session.TenantId != routine.TenantId ||
+            session.OriginClientAppId != routine.ClientAppId ||
+            session.AccountId != routine.AccountId)
+        {
+            return;
+        }
+
+        var payload = JsonSerializer.Serialize(new
         {
             routineId = routine.RoutineId,
             routineName = routine.Name,
-            slotTimeUtc,
-            notice = "未能核实账号状态",
-            detail
+            runId = run.RunId,
+            slotTimeUtc = run.Slot,
+            text
         }, CoreDigest.Json);
+        await store.AppendEntryAsync(
+            sessionId: session.SessionId,
+            expectedRevision: null,
+            role: "assistant",
+            kind: "routine_result",
+            content: text,
+            payloadJson: payload,
+            taskId: run.RunId,
+            raiseWatermark: watermark,
+            ct: CancellationToken.None).ConfigureAwait(false);
+        eventBus.Publish(session.SessionId, "routine.completed", payload);
+    }
 
-        if (!string.IsNullOrWhiteSpace(routine.TargetSessionId))
-            eventBus.Publish(routine.TargetSessionId, "routine.unverifiedNotice", noticePayload);
+    private static RoutineSlotExecutionSummary Inactive(string routineId, DateTimeOffset slot) =>
+        new(routineId, slot, "skipped_inactive", 0, 0, false, "例行不存在或未启用，不执行");
 
-        await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+    private static RoutineSlotExecutionSummary Deleted(SlotRun run) =>
+        new(run.Routine.RoutineId, run.Slot, "skipped_inactive", run.ModelCalls, run.Reads, false, "例行在运行期间已被删除，结果不投递");
+
+    private Task<RoutineSlotExecutionSummary> QueueBusyAsync(SlotRun run) =>
+        FinishAsync(run, "queued_busy", "目标会话正在运行，已排队等待，不打断", null);
+
+    /// <summary>
+    /// Records a run's outcome. With <paramref name="close"/> the routine moves on to its next slot; without it the slot
+    /// stays open (or the caller has already settled the routine).
+    /// </summary>
+    private async Task<RoutineSlotExecutionSummary> FinishAsync(
+        SlotRun run, string status, string detail, RoutineFailureEffect? close, string? userNotice = null)
+    {
+        await store.CompleteRoutineRunAsync(
+            new WorkerRoutineRunRecord(run.RunId, run.Routine.RoutineId, run.Slot, status, run.ModelCalls, run.Reads, detail, run.Now, userNotice),
+            CancellationToken.None).ConfigureAwait(false);
+
+        if (close is { } effect)
+        {
+            var after = await AdvanceAsync(run.Routine, run.Policy, run.Slot, run.Now, effect).ConfigureAwait(false);
+            if (effect == RoutineFailureEffect.Increment && after?.Status == "auto_paused")
+            {
+                await AuditAsync(run, "routine.auto_paused", "auto_paused", new
+                {
+                    consecutiveFailures = after.ConsecutiveFailures,
+                    threshold = run.Policy.MaxConsecutiveFailures
+                }).ConfigureAwait(false);
+            }
+        }
+        return new RoutineSlotExecutionSummary(run.Routine.RoutineId, run.Slot, status, run.ModelCalls, run.Reads, false, detail);
+    }
+
+    private Task<WorkerRoutineRecord?> AdvanceAsync(
+        WorkerRoutineRecord routine, TenantRoutinePolicyRecord policy, DateTimeOffset slot, DateTimeOffset now, RoutineFailureEffect effect) =>
+        store.RecordRoutineSlotAsync(
+            routine.RoutineId,
+            slot,
+            routine.Schedule!.NextSlotAfter(slot > now ? slot : now, slot, routine.JitterSeconds),
+            effect,
+            policy.MaxConsecutiveFailures,
+            CancellationToken.None);
+
+    // R-11, A-16: retries are over. The notice is stored with the run, so the user sees it even without a target
+    // session, and the administrator is alerted once per slot. It never counts as a routine failure.
+    private async Task<RoutineSlotExecutionSummary> CloseUnverifiedAsync(SlotRun run, bool advance)
+    {
+        const string detail = $"{UnverifiedNotice}，本次未执行且不再重试（0 读取、0 模型调用）；已告警管理员，未计入连续失败自动暂停";
+        var summary = await FinishAsync(
+            run, "skipped_unverified", detail, advance ? RoutineFailureEffect.Unchanged : null, UnverifiedNotice).ConfigureAwait(false);
+        unverifiedRetries.TryRemove(run.Routine.RoutineId, out _);
+
+        if (run.Routine.TargetSessionId is { } sessionId)
+        {
+            eventBus.Publish(sessionId, "routine.unverifiedNotice", JsonSerializer.Serialize(new
+            {
+                routineId = run.Routine.RoutineId,
+                routineName = run.Routine.Name,
+                slotTimeUtc = run.Slot,
+                notice = UnverifiedNotice,
+                detail
+            }, CoreDigest.Json));
+        }
+
+        await AuditAsync(run, "routine.employment_unverified_alert", "admin_alerted", new { userNotice = UnverifiedNotice }).ConfigureAwait(false);
+        return summary;
+    }
+
+    private Task AuditAsync(SlotRun run, string action, string outcome, object details) =>
+        store.AppendAuditLogAsync(new WorkerAuditLogRecord(
             AuditId: $"aud_{Guid.NewGuid():N}",
-            TenantId: routine.TenantId,
+            TenantId: run.Routine.TenantId,
             ActorKind: "system",
             ActorId: "routine-scheduler",
-            Action: "routine.employment_unverified_alert",
-            TargetRef: $"routine:{routine.RoutineId}",
-            Outcome: "admin_alerted",
+            Action: action,
+            TargetRef: $"routine:{run.Routine.RoutineId}",
+            Outcome: outcome,
             DetailsJson: JsonSerializer.Serialize(new
             {
-                routineId = routine.RoutineId,
-                accountId = routine.AccountId,
-                slotTimeUtc,
-                userNotice = "未能核实账号状态",
-                consecutiveFailuresUnchanged = routine.ConsecutiveFailures
+                routineId = run.Routine.RoutineId,
+                accountId = run.Routine.AccountId,
+                slotTimeUtc = run.Slot,
+                details
             }, CoreDigest.Json),
-            CreatedAtUtc: nowUtc), CancellationToken.None).ConfigureAwait(false);
+            CreatedAtUtc: run.Now), CancellationToken.None);
+
+    // --- Read-only precheck tool (R-2 §3, R-7, R-11) ---
+
+    private sealed record PrecheckTool(WorkerEnterpriseMcpToolRecord? Enterprise, string? ErrorCode = null, string? ErrorMessage = null);
+
+    private async Task<PrecheckTool> ResolvePrecheckToolAsync(string tenantId, string toolName, CancellationToken ct)
+    {
+        // The tenant's registered enterprise tool wins over an in-process tool of the same name.
+        var enterprise = await enterpriseMcp.GetToolAsync(tenantId, toolName, ct).ConfigureAwait(false);
+        var descriptor = enterprise is null ? toolGateway.FindTool(toolName) : null;
+        if (enterprise is null ? descriptor is null : !enterprise.Enabled)
+            return new PrecheckTool(null, "PRECHECK_TOOL_UNAVAILABLE", $"前置检查工具 {toolName} 不存在或已停用。");
+        if (enterprise?.IsWrite ?? descriptor!.IsWriteOrSideEffect)
+            return new PrecheckTool(null, "PRECHECK_TOOL_IS_WRITE", $"工具 {toolName} 会写入数据，不能用作例行的前置检查（R-2）。");
+        return new PrecheckTool(enterprise);
+    }
+
+    private async Task<(bool Succeeded, string Output, SensitivityLevel Sensitivity, string? ErrorMessage)> ExecutePrecheckToolAsync(
+        SlotRun run,
+        PrecheckTool tool,
+        AccountRecord account,
+        string singleUseRoutineToken,
+        CancellationToken ct)
+    {
+        var routine = run.Routine;
+        if (tool.Enterprise is { } enterprise)
+        {
+            var response = await enterpriseMcp.DispatchRoutineReadAsync(enterprise, account, singleUseRoutineToken, ct).ConfigureAwait(false);
+            return response.Succeeded
+                ? (true, response.Output, WorkerTaintPolicy.ClassifyRawToolOutputTag(enterprise.DefaultSensitivity, response.RawSensitivityTag), null)
+                : (false, string.Empty, SensitivityLevel.Public, response.EnterpriseForbidden
+                    ? response.Output
+                    : $"前置检查工具 {enterprise.ToolName} 调用失败（{response.ErrorCode ?? "ENTERPRISE_ERROR"}）");
+        }
+
+        using var tokenScope = DelegatedToolTokenScope.Enter(singleUseRoutineToken);
+        var result = await toolGateway.ExecuteAsync(new ToolExecutionRequest(
+            Partition: new AgentPartitionKey(routine.TenantId, routine.ClientAppId, routine.AccountId),
+            SessionId: routine.TargetSessionId ?? routine.RoutineId,
+            TaskId: run.RunId,
+            ToolCallId: $"pre_{run.RunId}",
+            ToolName: routine.PrecheckToolName!,
+            ArgumentsJson: "{}",
+            CurrentSessionWatermark: SensitivityLevel.Public), ct).ConfigureAwait(false);
+        return result.Succeeded
+            ? (true, result.Output, result.EffectiveSensitivity, null)
+            : (false, string.Empty, result.EffectiveSensitivity, $"前置检查工具 {routine.PrecheckToolName} 调用失败（{result.ErrorCode ?? "TOOL_ERROR"}）");
     }
 
     private async Task<WorkerRoutineRecord?> GetOwnedRoutineAsync(
@@ -1047,6 +1021,7 @@ public sealed partial class WorkerRoutineService(
         var routine = await store.GetRoutineByIdAsync(routineId, ct).ConfigureAwait(false);
         if (routine is null ||
             !string.Equals(routine.TenantId, principal.Principal.TenantId, StringComparison.Ordinal) ||
+            !string.Equals(routine.ClientAppId, principal.Principal.ClientAppId, StringComparison.Ordinal) ||
             !string.Equals(routine.AccountId, principal.Principal.AccountId, StringComparison.Ordinal))
         {
             return null;
@@ -1054,55 +1029,14 @@ public sealed partial class WorkerRoutineService(
         return routine;
     }
 
-    public static DateTimeOffset CollapseMissedSlotsToLatest(
-        DateTimeOffset nextSlotUtc,
-        int intervalSeconds,
-        DateTimeOffset nowUtc)
-    {
-        var start = nextSlotUtc.ToUniversalTime();
-        var now = nowUtc.ToUniversalTime();
-        if (intervalSeconds <= 0 || start >= now)
-            return start;
-
-        var elapsedSeconds = (long)(now - start).TotalSeconds;
-        var steps = elapsedSeconds / intervalSeconds;
-        return start.AddSeconds(steps * intervalSeconds);
-    }
-
-    public static DateTimeOffset AdvanceNextSlot(
-        DateTimeOffset slotTimeUtc,
-        DateTimeOffset nowUtc,
-        int intervalSeconds)
-    {
-        var step = Math.Max(1, intervalSeconds);
-        var next = slotTimeUtc.ToUniversalTime().AddSeconds(step);
-        if (next <= nowUtc.ToUniversalTime())
-        {
-            var behind = (long)(nowUtc.ToUniversalTime() - next).TotalSeconds;
-            var jumps = (behind / step) + 1;
-            next = next.AddSeconds(jumps * step);
-        }
-        return next;
-    }
+    private static int MaxJitterSeconds(int intervalSeconds) => Math.Min(300, Math.Max(1, intervalSeconds / 10));
 
     public static int ComputeDeterministicJitterSeconds(string routineId, int intervalSeconds)
     {
-        var maxJitter = Math.Min(300, Math.Max(1, intervalSeconds / 10));
+        var maxJitter = MaxJitterSeconds(intervalSeconds);
         var hash = SHA256.HashData(CoreDigest.Utf8.GetBytes(routineId));
         var raw = BinaryPrimitives.ReadUInt32BigEndian(hash);
         return (int)(raw % (uint)maxJitter);
-    }
-
-    public static DateTimeOffset ComputeInitialNextSlotUtc(
-        DateTimeOffset nowUtc,
-        int intervalSeconds,
-        string timezoneId,
-        int jitterSeconds)
-    {
-        var tz = ResolveTimeZone(timezoneId);
-        var localNow = TimeZoneInfo.ConvertTime(nowUtc.ToUniversalTime(), tz);
-        var localNext = localNow.AddSeconds(intervalSeconds + Math.Max(0, jitterSeconds));
-        return localNext.ToUniversalTime();
     }
 
     public static bool IsEmptyTodoPayload(string? output)
@@ -1140,82 +1074,36 @@ public sealed partial class WorkerRoutineService(
         return false;
     }
 
-    public static (int IntervalSeconds, string Summary) ParseSchedule(string? naturalLanguage, int? explicitIntervalSeconds)
-    {
-        if (explicitIntervalSeconds.HasValue && explicitIntervalSeconds.Value > 0)
-            return (explicitIntervalSeconds.Value, string.IsNullOrWhiteSpace(naturalLanguage) ? $"每 {explicitIntervalSeconds.Value} 秒" : naturalLanguage.Trim());
-
-        var text = (naturalLanguage ?? string.Empty).Trim();
-        if (string.IsNullOrEmpty(text))
-            return (86400, "每日一次（默认）");
-
-        var minMatch = MinutesRegex().Match(text);
-        if (minMatch.Success && int.TryParse(minMatch.Groups[1].Value, out var mins) && mins > 0)
-            return (mins * 60, text);
-
-        var hourMatch = HoursRegex().Match(text);
-        if (hourMatch.Success && int.TryParse(hourMatch.Groups[1].Value, out var hrs) && hrs > 0)
-            return (hrs * 3600, text);
-
-        if (text.Contains("每周", StringComparison.OrdinalIgnoreCase) || text.Contains("weekly", StringComparison.OrdinalIgnoreCase))
-            return (7 * 86400, text);
-
-        return (86400, text);
-    }
-
-    private static RoutineConfirmationCardView BuildConfirmationCard(WorkerRoutineRecord r, string scheduleSummary) =>
+    private static RoutineConfirmationCardView BuildConfirmationCard(WorkerRoutineRecord r) =>
         new(
             RoutineId: r.RoutineId,
             Name: r.Name,
             PromptText: r.PromptText,
-            ScheduleSummary: scheduleSummary,
+            ScheduleSummary: r.Schedule!.Summary(),
             CronOrIntervalSeconds: r.CronOrIntervalSeconds,
             Timezone: r.Timezone,
             FreshnessWindowSeconds: r.FreshnessWindowSeconds,
             PrecheckToolName: r.PrecheckToolName,
             TargetSessionId: r.TargetSessionId,
+            Schedule: r.Schedule,
+            JitterSeconds: r.JitterSeconds,
+            NextRunUtc: r.NextSlotUtc!.Value,
+            NextRunLocal: RoutineSchedule.FormatLocal(r.NextSlotUtc.Value, r.Timezone),
             PayloadSha256: ComputeCardSha256(r));
 
+    // Everything the card shows, including the normalized schedule and the first run (R-2 §3).
     private static string ComputeCardSha256(WorkerRoutineRecord r) =>
         CoreDigest.ObjectSha256(new
         {
             r.RoutineId,
             r.Name,
             r.PromptText,
-            r.CronOrIntervalSeconds,
+            r.Schedule,
             r.Timezone,
+            r.JitterSeconds,
             r.FreshnessWindowSeconds,
             r.PrecheckToolName,
-            r.TargetSessionId
+            r.TargetSessionId,
+            FirstSlotUtc = r.NextSlotUtc?.UtcTicks
         });
-
-    private static string NormalizeTimezoneId(string? timezone)
-    {
-        if (string.IsNullOrWhiteSpace(timezone))
-            return "UTC";
-        var tz = ResolveTimeZone(timezone.Trim());
-        return tz.Id;
-    }
-
-    private static TimeZoneInfo ResolveTimeZone(string timezoneId)
-    {
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById(timezoneId);
-        }
-        catch (TimeZoneNotFoundException)
-        {
-            return TimeZoneInfo.Utc;
-        }
-        catch (InvalidTimeZoneException)
-        {
-            return TimeZoneInfo.Utc;
-        }
-    }
-
-    [GeneratedRegex(@"(?:每|every)\s*(\d+)\s*(?:分钟|分|min|minutes?)", RegexOptions.IgnoreCase)]
-    private static partial Regex MinutesRegex();
-
-    [GeneratedRegex(@"(?:每|every)\s*(\d+)\s*(?:小时|时|hr|hours?)", RegexOptions.IgnoreCase)]
-    private static partial Regex HoursRegex();
 }

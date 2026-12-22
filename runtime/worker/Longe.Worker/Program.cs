@@ -6,6 +6,7 @@ using Longe.Agent.Core.Ports;
 using Longe.Worker;
 using Longe.Worker.Auth;
 using Longe.Worker.Policy;
+using Longe.Worker.Routines;
 using Longe.Worker.Secrets;
 using Longe.Worker.Storage;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -33,7 +34,11 @@ if (args.Any(a => a is "--smoke" or "smoke"))
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddLongeWorker(options =>
-    options.ApplyDeploymentSettings(builder.Configuration, builder.Environment.IsDevelopment()));
+{
+    options.ApplyDeploymentSettings(builder.Configuration, builder.Environment.IsDevelopment());
+    // S-12, R-11: employment verification and the routine scheduler.
+    WorkerRoutineConfiguration.Apply(options, builder.Configuration, builder.Environment.IsDevelopment());
+});
 
 var app = builder.Build();
 

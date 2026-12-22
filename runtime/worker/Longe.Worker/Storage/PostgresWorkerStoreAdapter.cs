@@ -306,7 +306,8 @@ public static class PostgresWorkerStoreSchema
             next_slot_utc TIMESTAMPTZ NULL,
             last_slot_utc TIMESTAMPTZ NULL,
             created_at_utc TIMESTAMPTZ NOT NULL,
-            updated_at_utc TIMESTAMPTZ NOT NULL
+            updated_at_utc TIMESTAMPTZ NOT NULL,
+            schedule_json TEXT NOT NULL DEFAULT ''
         );
 
         CREATE INDEX IF NOT EXISTS ix_routines_account
@@ -324,6 +325,7 @@ public static class PostgresWorkerStoreSchema
             enterprise_reads INT NOT NULL DEFAULT 0,
             detail TEXT NOT NULL DEFAULT '',
             created_at_utc TIMESTAMPTZ NOT NULL,
+            user_notice TEXT NULL,
             UNIQUE (routine_id, slot_time_utc)
         );
 
@@ -487,9 +489,14 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
     public Task<TenantRoutinePolicyRecord> UpsertTenantRoutinePolicyAsync(TenantRoutinePolicyRecord policy, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerRoutineRecord> CreateRoutineAsync(WorkerRoutineRecord routine, CancellationToken ct = default) => throw NotConfigured();
     public Task<WorkerRoutineRecord?> GetRoutineByIdAsync(string routineId, CancellationToken ct = default) => throw NotConfigured();
-    public Task<IReadOnlyList<WorkerRoutineRecord>> ListRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<WorkerRoutineRecord>> ListRoutinesForAccountAsync(string tenantId, string clientAppId, string accountId, CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<WorkerRoutineRecord>> ListDueActiveRoutinesAsync(DateTimeOffset nowUtc, CancellationToken ct = default) => throw NotConfigured();
-    public Task<WorkerRoutineRecord> UpdateRoutineAsync(WorkerRoutineRecord routine, CancellationToken ct = default) => throw NotConfigured();
+    public Task<RoutineActivationResult> TryActivateRoutineAsync(string routineId, IReadOnlyCollection<string> fromStatuses, DateTimeOffset nextSlotUtc, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> TryPauseRoutineAsync(string routineId, CancellationToken ct = default) => throw NotConfigured();
+    public Task DisableRoutineAsync(string routineId, DateTimeOffset slotTimeUtc, CancellationToken ct = default) => throw NotConfigured();
+    public Task<WorkerRoutineRecord?> RecordRoutineSlotAsync(string routineId, DateTimeOffset slotTimeUtc, DateTimeOffset nextSlotUtc, RoutineFailureEffect failures, int maxConsecutiveFailures, CancellationToken ct = default) => throw NotConfigured();
+    public Task<IReadOnlyList<WorkerRoutineRunRecord>> ListRetryableRoutineRunsBeforeAsync(string routineId, DateTimeOffset beforeSlotUtc, CancellationToken ct = default) => throw NotConfigured();
+    public Task<int> CloseAbandonedRoutineRunsAsync(string detail, CancellationToken ct = default) => throw NotConfigured();
     public Task<bool> DeleteRoutineAsync(string routineId, CancellationToken ct = default) => throw NotConfigured();
     public Task<int> PauseActiveRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
     public Task<int> DisableAndDeleteRoutinesForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();

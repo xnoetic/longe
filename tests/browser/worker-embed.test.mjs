@@ -888,7 +888,7 @@ test('A-18 / Embedded workbench page behaviour', async t => {
   })
 
   await t.test('empty states tell the person what to do next', async t => {
-    await admin('PUT', '/accounts/emp-c', { status: 'active', authGeneration: 1, autoSaveMemory: true })
+    await admin('PUT', '/accounts/emp-c', { autoSaveMemory: true })
     state.account = 'emp-c'
     t.after(() => { state.account = 'emp-a' })
     const { ui, errors } = await open(t)
