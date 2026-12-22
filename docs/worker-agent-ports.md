@@ -8,9 +8,11 @@
 
 本文描述的是端口契约和目标架构，下面几点是现状，不要读成已完成：
 
-- `CoreAgentEngine` 目前**没有任何宿主在用**。桌面 `AgentDesk` 仍跑自己原有的回合循环；服务端 `Longe.Worker`（在 M10 其他分支上开发，尚未进入主干）在 `WorkerSessionService` 里也是自带循环，同样没有调用 `CoreAgentEngine`。它现在只在 `Longe.Agent.Core.Tests` 的纯内存桩上跑。
+- `CoreAgentEngine` **没有任何宿主在用**。桌面 `AgentDesk` 跑自己原有的回合循环；服务端 `Longe.Worker` 的 `WorkerSessionService` 也自带循环。`CoreAgentEngine` 只在 `Longe.Agent.Core.Tests` 的纯内存桩上跑。
+- 服务端 `Longe.Worker` 已装配并使用本库的四个默认实现：`DefaultOperationWhitelistAuthorizer`（端口 6）、`LayeredPromptAssembler` 与 `ServerColdReviewPackageExtractor`（端口 4）、`DefaultToolGateway`（端口 5，供进程内工具使用；企业与个人 MCP 走 Worker 自己的网关）。它的信封加密凭证库实现了端口 2 `ISecretVaultPort`。
+- 端口 1 在服务端有适配器 `WorkerCoreStorageAdapter` 并已注册，但 Worker 自己的服务直接用 `IWorkerStore`，不经这个适配器。端口 3 没有服务端的 `ISkillSourcePort` 实现，Worker 的技能目录服务只复用本库的 `SkillCatalogValidator`。
 - 桌面侧真正接上端口的只有端口 6：`AgentDesk.Invoke` 每次调用都先经 `DesktopOperationPolicy` 映射，再交 `DefaultOperationWhitelistAuthorizer` 校验。
-- 另外四个桌面适配器（`DesktopStorageGateAdapter`、`DesktopSecretVaultAdapter`、`DesktopSkillSourceAdapter`、`DesktopColdReviewPackageExtractor`）代码已写好，但**还没有装配进任何调用路径**。
+- 另外四个桌面适配器（`DesktopStorageGateAdapter`、`DesktopSecretVaultAdapter`、`DesktopSkillSourceAdapter`、`DesktopColdReviewPackageExtractor`）有代码，但**没有装配进任何调用路径**。
 - 因此 [D-88](../semantics/decisions.md) 要的「桌面与服务端共用同一个核心循环」**尚未达成**。要做到这一点，还得把 `AgentDesk` 和 `WorkerSessionService` 的回合循环都迁到 `CoreAgentEngine` 上，另开任务做。
 
 ## 1. 全部 20 个 `Longe.LocalStorage` 引用源文件盘点
@@ -81,7 +83,7 @@ flowchart TB
   end
 
   Desktop -. "目标：桌面实现（现仅端口 6 已接入）" .-> Core
-  Server -. "目标：服务端实现（尚未接入）" .-> Core
+  Server -. "端口 2、4、5、6 已接入；回合循环未用 CoreAgentEngine" .-> Core
 ```
 
 ## 3. 六端口与桌面 / 服务端实现对照表
