@@ -105,7 +105,10 @@ public sealed partial class SqliteWorkerStore
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, routine.TenantId, routine.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO routines (
                     routine_id, tenant_id, client_app_id, account_id, target_session_id,
@@ -120,6 +123,7 @@ public sealed partial class SqliteWorkerStore
                 """;
             BindRoutineParameters(cmd, routine);
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
             return routine;
         }
         finally
@@ -248,6 +252,7 @@ public sealed partial class SqliteWorkerStore
 
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, routine.TenantId, routine.AccountId, ct).ConfigureAwait(false);
             await using var count = conn.CreateCommand();
             count.Transaction = tx;
             count.CommandText = """
@@ -604,7 +609,10 @@ public sealed partial class SqliteWorkerStore
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, server.TenantId, server.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO personal_mcp_servers (
                     server_id, tenant_id, account_id, name, transport, endpoint_url,
@@ -629,6 +637,7 @@ public sealed partial class SqliteWorkerStore
             cmd.Parameters.AddWithValue("$created", FormatUtc(server.CreatedAtUtc));
             cmd.Parameters.AddWithValue("$updated", FormatUtc(server.UpdatedAtUtc));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
             return server;
         }
         finally
@@ -878,7 +887,10 @@ public sealed partial class SqliteWorkerStore
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, model.TenantId, model.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO personal_byok_models (
                     key_id, tenant_id, account_id, provider_template, model_name,
@@ -895,6 +907,7 @@ public sealed partial class SqliteWorkerStore
             cmd.Parameters.AddWithValue("$created", FormatUtc(model.CreatedAtUtc));
             cmd.Parameters.AddWithValue("$updated", FormatUtc(model.UpdatedAtUtc));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
             return model;
         }
         finally

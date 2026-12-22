@@ -759,6 +759,33 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         }
     }
 
+    /// <summary>
+    /// R-9: accounts whose state was stored but whose cleanup may not have finished (the process stopped in between):
+    /// suspended ones, and offboarded ones without the audit entry that ends a purge.
+    /// </summary>
+    public async Task<IReadOnlyList<AccountRecord>> ListAccountsWithUnfinishedTransitionAsync(CancellationToken ct = default)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT tenant_id, account_id, status, auth_generation, auto_save_memory, updated_at_utc, data_retained
+            FROM accounts a
+            WHERE status = $suspended
+               OR (status = $offboarded AND NOT EXISTS (
+                    SELECT 1 FROM audit_logs l
+                    WHERE l.tenant_id = a.tenant_id AND l.action = 'account.offboard' AND l.target_ref = 'account:' || a.account_id))
+            ORDER BY tenant_id, account_id
+            """;
+        cmd.Parameters.AddWithValue("$suspended", FormatAccountStatus(WorkerAccountStatus.Suspended));
+        cmd.Parameters.AddWithValue("$offboarded", FormatAccountStatus(WorkerAccountStatus.Offboarded));
+        var list = new List<AccountRecord>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            list.Add(ReadAccount(reader));
+        return list;
+    }
+
     public async Task<WorkerSessionRecord> CreateSessionAsync(WorkerSessionRecord session, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -767,7 +794,10 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, session.TenantId, session.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO sessions (
                     session_id, tenant_id, origin_client_app_id, account_id, profile_id, title,
@@ -796,6 +826,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             cmd.Parameters.AddWithValue("$created", FormatUtc(session.CreatedAtUtc));
             cmd.Parameters.AddWithValue("$updated", FormatUtc(session.UpdatedAtUtc));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
             return session;
         }
         finally
@@ -1046,6 +1077,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
 
             var source = await ReadSessionByConnAsync(conn, sourceSessionId, ct, tx).ConfigureAwait(false)
                 ?? throw new AgentCoreException("NO_SESSION", "源会话不存在。");
+            await EnsureAccountAcceptsWritesAsync(conn, tx, source.TenantId, source.AccountId, ct).ConfigureAwait(false);
             var sourceEntries = await ReadEntriesByConnAsync(conn, sourceSessionId, 0, ct, tx).ConfigureAwait(false);
             var maxSeq = sourceEntries.Count == 0 ? 0 : sourceEntries[^1].Seq;
             var effectiveThroughSeq = throughSeq ?? maxSeq;
@@ -1604,7 +1636,10 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, memory.TenantId, memory.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO memories (
                     memory_id, tenant_id, client_app_id, account_id, content,
@@ -1628,6 +1663,7 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
             cmd.Parameters.AddWithValue("$created", FormatUtc(memory.CreatedAtUtc));
             cmd.Parameters.AddWithValue("$updated", FormatUtc(memory.UpdatedAtUtc));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
             return memory;
         }
         finally
@@ -1996,6 +2032,19 @@ public sealed partial class SqliteWorkerStore : IWorkerStore, IDisposable
         cmd.Parameters.AddWithValue("$tid", tenantId);
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadTenant(reader) : null;
+    }
+
+    internal const string AccountInactiveCode = "ACCOUNT_INACTIVE";
+
+    /// <summary>
+    /// R-9: a write that was authorized before a suspension or purge must not land after it. Runs inside the write's own
+    /// transaction. The `_tenant` scope has no account row and is not subject to this check.
+    /// </summary>
+    private static async Task EnsureAccountAcceptsWritesAsync(
+        SqliteConnection conn, SqliteTransaction tx, string tenantId, string accountId, CancellationToken ct)
+    {
+        if (await ReadAccountByConnAsync(conn, tenantId, accountId, ct, tx).ConfigureAwait(false) is { Status: not WorkerAccountStatus.Active })
+            throw new AgentCoreException(AccountInactiveCode, "账号已停用或离职，本次没有保存（R-9）。");
     }
 
     private static async Task<AccountRecord?> ReadAccountByConnAsync(

@@ -93,6 +93,7 @@
   let cursorBySession = new Map();
   let streamConnection = 'idle';
   let turnStatus = '就绪';
+  let unsettled = null;
   let turnRunning = false;
   let streamingBubble = null;
   let streamingBuffer = '';
@@ -635,8 +636,13 @@
   }
 
   async function loadModels() {
+    let personal;
     try {
-      models = await apiJson('/v1/models');
+      // R-12: the person's own models are listed apart, so a failure there never hides the company's.
+      [models, personal] = await Promise.all([apiJson('/v1/models'), apiJson('/v1/byok').catch(err => {
+        if (isDropped(err)) throw err;
+        return [];
+      })]);
     } catch (err) {
       if (isDropped(err)) return;
       const option = () => new Option(`模型列表载入失败：${describeError(err)}`, '');
@@ -644,12 +650,18 @@
       el.coldReviewModelSelect.replaceChildren(option());
       return;
     }
+    const own = personal.filter(k => k.enabled && k.keyConfigured).map(k => ({
+      aliasId: k.aliasId, displayName: `${k.modelName}（BYOK）`, effectiveMaxSensitivity: k.maxSensitivity
+    }));
     for (const select of [el.modelSelect, el.coldReviewModelSelect]) {
+      const before = select.value;
+      // Cold review runs on company models only.
+      const choices = select === el.modelSelect ? [...models, ...own] : models;
       // `selectedcontent` mirrors the choice in browsers that draw the list in the page's own look.
       const face = make('button');
       face.type = 'button';
       face.appendChild(make('selectedcontent'));
-      select.replaceChildren(face, ...models.map(m => {
+      select.replaceChildren(face, ...choices.map(m => {
         // The level is shown once, on the right of the row, not again inside the name.
         const option = make('option');
         option.append(
@@ -658,7 +670,8 @@
         option.value = m.aliasId;
         return option;
       }));
-      if (models.some(m => m.aliasId === 'internal-default')) select.value = 'internal-default';
+      const chosen = [before, 'internal-default'].find(id => id && choices.some(m => m.aliasId === id));
+      if (chosen) select.value = chosen;
     }
   }
 
@@ -1635,7 +1648,6 @@
       const sessionId = activeSessionId;
       if (!sessionId) return;
       const body = {
-        requestId: `req_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
         userText: text,
         modelAlias: el.modelSelect.value || undefined
       };
@@ -1644,7 +1656,11 @@
         body.skillCatalogDigest = skillCatalog.digest;
         body.selectedSkillIds = [selectedManualSkillId];
       }
-      const resp = await apiJson(sessionPath(sessionId, '/turns'), { json: body });
+      // R-2 §1: the answer may have been lost after the server took the message, so sending the same thing again keeps its id.
+      const key = JSON.stringify([sessionId, body]);
+      if (unsettled?.key !== key) unsettled = { key, requestId: `req_${Date.now()}_${Math.random().toString(16).slice(2, 10)}` };
+      const resp = await apiJson(sessionPath(sessionId, '/turns'), { json: { requestId: unsettled.requestId, ...body } });
+      unsettled = null;
       // Only clear the draft AFTER it was accepted, and only where it was written.
       if (activeSessionId !== sessionId) {
         drafts.delete(sessionId);
@@ -1656,7 +1672,8 @@
       appendMessageBubble('user', text, resp.acceptedSeq);
       if (resp.skippedHighSensitivityMemoryCount > 0) showSkippedMemories(resp.skippedHighSensitivityMemoryCount);
     } catch (err) {
-      if (!isDropped(err)) setNote(el.composerNote, `没有发送，草稿已保留：${describeError(err)}`, 'error');
+      if (err instanceof TypeError) setNote(el.composerNote, '没有收到答复，草稿已保留；原样再发一次不会重复', 'error');
+      else if (!isDropped(err)) setNote(el.composerNote, `没有发送，草稿已保留：${describeError(err)}`, 'error');
     } finally {
       if (epoch === principalEpoch) {
         sending = false;
@@ -1986,7 +2003,7 @@
 
   // --- Inspector: personal MCP & BYOK (S-13, R-12) ---
 
-  async function loadOwnedList({ path, list, note, label, describe, deletePath }) {
+  async function loadOwnedList({ path, list, note, label, describe, deletePath, changed }) {
     let items;
     try {
       items = await apiJson(path);
@@ -2002,7 +2019,8 @@
       const actions = makeActions();
       const del = makeButton('danger', '删除', () => runAction(itemNote, del, async () => {
         await apiJson(deletePath(item), { method: 'DELETE' });
-        await loadOwnedList({ path, list, note, label, describe, deletePath });
+        await loadOwnedList({ path, list, note, label, describe, deletePath, changed });
+        await changed?.();
       }));
       actions.appendChild(del);
       card.append(actions, itemNote);
@@ -2025,7 +2043,8 @@
     note: el.byokNote,
     label: 'BYOK ',
     describe: k => [k.modelName, `${k.providerTemplate} · 最高${sensitivityLabel(k.maxSensitivity || 'public')}`],
-    deletePath: k => `/v1/byok/${encodeURIComponent(k.keyId)}`
+    deletePath: k => `/v1/byok/${encodeURIComponent(k.keyId)}`,
+    changed: loadModels
   });
 
   // --- Inspector: cold review (D-90 Q3) ---
@@ -2254,6 +2273,7 @@
       el.byokForm.reset();
       el.byokForm.closest('details').open = false;
       await loadByok();
+      await loadModels();
     });
   }
 

@@ -232,7 +232,6 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
         public WorkerSessionEvent? Publish(string sessionId, string eventType, string dataJson, DateTimeOffset timestampUtc, WorkerEventAudience? audience)
         {
             WorkerSessionEvent evt;
-            List<Channel<WorkerSessionEvent>> targets;
 
             lock (sync)
             {
@@ -249,11 +248,10 @@ public sealed class WorkerEventBus(WorkerEventBusOptions? options = null, TimePr
                     evictedThroughSeq = dropped.EventSeq;
                 }
 
-                targets = [..subscribers.Values.Where(sub => evt.IsVisibleTo(sub.Identity)).Select(sub => sub.Channel)];
+                // Inside the lock: a reader drops an event that arrives behind a later number. Writing never blocks.
+                foreach (var sub in subscribers.Values.Where(sub => evt.IsVisibleTo(sub.Identity)))
+                    sub.Channel.Writer.TryWrite(evt);
             }
-
-            foreach (var ch in targets)
-                ch.Writer.TryWrite(evt);
 
             return evt;
         }

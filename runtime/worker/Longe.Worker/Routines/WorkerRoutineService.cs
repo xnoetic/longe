@@ -230,6 +230,11 @@ public sealed class WorkerRoutineService(
             }
         }
 
+        // Said now rather than by three failed runs and an automatic pause.
+        var profile = await profileService.FindEffectiveProfileAsync(principal.Principal.TenantId, WorkerProfileService.DefaultProfileId, ct).ConfigureAwait(false);
+        if (profile is null || await ResolveModelAsync(principal.Principal.TenantId, profile, ct).ConfigureAwait(false) is null)
+            return ServiceOutcome<DraftRoutineResponse>.Fail(StatusCodes.Status409Conflict, "ROUTINE_NO_MODEL", NoModelMessage);
+
         // An early hint only; the binding check is made atomically when the routine is activated.
         var existingRoutines = await store.ListRoutinesForAccountAsync(
             principal.Principal.TenantId,
@@ -685,7 +690,11 @@ public sealed class WorkerRoutineService(
         switch (WorkerLifecyclePolicy.EvaluateRoutineCheck(employment.Status))
         {
             case WorkerRoutineDecision.DisableAndStop:
-                await store.DisableRoutineAsync(routine.RoutineId, run.Slot, CancellationToken.None).ConfigureAwait(false);
+                // R-9 §1, §2: a suspension keeps the routine so it can be resumed after a restore; only leaving for good ends it.
+                if (account is null or { Status: WorkerAccountStatus.Offboarded })
+                    await store.DisableRoutineAsync(routine.RoutineId, run.Slot, CancellationToken.None).ConfigureAwait(false);
+                else
+                    await store.TryPauseRoutineAsync(routine.RoutineId, CancellationToken.None).ConfigureAwait(false);
                 var disabled = await FinishAsync(
                     run, "disabled_inactive", "已确认账号停用或离职，立即停跑例行（0 读取、0 模型调用）", null).ConfigureAwait(false);
                 if (account is { Status: WorkerAccountStatus.Active })
@@ -802,14 +811,16 @@ public sealed class WorkerRoutineService(
         var owner = new AuthenticatedDataPrincipal(
             new WorkerPrincipal(routine.TenantId, routine.ClientAppId, routine.AccountId, account.AuthGeneration),
             account);
-        var model = await modelPool.ResolveAliasForTenantAsync(routine.TenantId, WorkerModelRegistry.DefaultInternalAlias, ct).ConfigureAwait(false)
-            ?? throw new AgentCoreException("UNKNOWN_MODEL_ALIAS", "未找到默认内部模型别名。");
-        var memories = await memoryService.SelectForInjectionAsync(
-            owner, sessionIncognito: false, model.EffectiveMaxSensitivity, model.EffectiveMaxInputBytes, ct).ConfigureAwait(false);
-        watermark = WorkerTaintPolicy.TurnStartLevel(watermark, memories.MaxInjectedLevel, SensitivityLevel.Public);
-
         var profile = await profileService.FindEffectiveProfileAsync(routine.TenantId, WorkerProfileService.DefaultProfileId, ct).ConfigureAwait(false)
             ?? throw new AgentCoreException("PROFILE_NOT_FOUND", "配置不存在。");
+        var model = await ResolveModelAsync(routine.TenantId, profile, ct).ConfigureAwait(false)
+            ?? throw new AgentCoreException("ROUTINE_NO_MODEL", NoModelMessage);
+        // R-3 §1: an incognito session neither reads nor writes personal memory, whoever starts the turn.
+        var target = routine.TargetSessionId is null ? null : await store.GetSessionByIdAsync(routine.TargetSessionId, ct).ConfigureAwait(false);
+        var memories = await memoryService.SelectForInjectionAsync(
+            owner, sessionIncognito: target?.Incognito ?? false, model.EffectiveMaxSensitivity, model.EffectiveMaxInputBytes, ct).ConfigureAwait(false);
+        watermark = WorkerTaintPolicy.TurnStartLevel(watermark, memories.MaxInjectedLevel, SensitivityLevel.Public);
+
         var assembled = promptAssembler.Assemble(new PromptAssemblyInput(
             Layer0SafetyBase: promptAssembler.ImmutableLayer0SafetyBase,
             Layer1BusinessPrompt: profile.Layer1Prompt,
@@ -842,13 +853,32 @@ public sealed class WorkerRoutineService(
         return await FinishAsync(run, "completed", routed.Response.Text, RoutineFailureEffect.Reset).ConfigureAwait(false);
     }
 
+    private const string NoModelMessage = "没有可供例行使用的模型，请管理员检查模型别名与默认配置。";
+
+    /// <summary>
+    /// R-4, R-7: a routine follows the same default profile as a normal turn. It takes the built-in internal alias if the
+    /// tenant has it, otherwise the allowed alias that may carry the most sensitive content.
+    /// </summary>
+    private async Task<ResolvedModelAlias?> ResolveModelAsync(string tenantId, WorkerAgentProfileRecord profile, CancellationToken ct)
+    {
+        var allowed = profile.CurrentRevision > 0 && profile.AllowedModelAliases.Count > 0 ? profile.AllowedModelAliases : null;
+        var choice = (await modelPool.ListVisibleAliasesForDataPlaneAsync(tenantId, ct).ConfigureAwait(false))
+            .Where(a => a.EffectiveMaxInputBytes > 0 && (allowed is null || allowed.Contains(a.AliasId, StringComparer.Ordinal)))
+            .OrderByDescending(a => a.AliasId == WorkerModelRegistry.DefaultInternalAlias)
+            .ThenByDescending(a => a.EffectiveMaxSensitivity)
+            .ThenBy(a => a.AliasId, StringComparer.Ordinal)
+            .FirstOrDefault();
+        return choice is null ? null : await modelPool.ResolveAliasForTenantAsync(tenantId, choice.AliasId, ct).ConfigureAwait(false);
+    }
+
     private async Task DeliverAsync(SlotRun run, string text, SensitivityLevel watermark)
     {
         var routine = run.Routine;
         if (routine.TargetSessionId is null)
             return;
         var session = await store.GetSessionByIdAsync(routine.TargetSessionId, CancellationToken.None).ConfigureAwait(false);
-        if (session is null ||
+        // An archived session takes no new content; the result stays in the run record.
+        if (session is null or { Archived: true } ||
             session.TenantId != routine.TenantId ||
             session.OriginClientAppId != routine.ClientAppId ||
             session.AccountId != routine.AccountId)

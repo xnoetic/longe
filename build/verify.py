@@ -292,7 +292,7 @@ def worker():
     core = check_trx("agent-core.trx", 49)
     run(["dotnet", "test", "tests/Longe.Worker.Tests", "--nologo", "--logger",
          "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
-    server = check_trx("worker.trx", 325)
+    server = check_trx("worker.trx", 339)
     names = {r.attrib["testName"] for r in ET.parse(output("worker.trx")).findall(".//{*}UnitTestResult")}
     for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests"):
         if not any(marker in name for name in names):

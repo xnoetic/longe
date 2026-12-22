@@ -68,6 +68,8 @@ public sealed class WorkerLifecycleService(
         AuthenticatedAdminPrincipal actor,
         CancellationToken ct = default)
     {
+        // R-9: once started, it finishes. A closed admin page or a gateway timeout must not leave it half done.
+        ct = CancellationToken.None;
         // Persist transitioned status FIRST so concurrent dispatches fail closed immediately!
         var step = await TransitionAsync(tenantId, accountId, WorkerLifecycleAction.Suspend, ct).ConfigureAwait(false);
         if (step is null)
@@ -190,6 +192,8 @@ public sealed class WorkerLifecycleService(
         AuthenticatedAdminPrincipal actor,
         CancellationToken ct = default)
     {
+        // R-9: once started, it finishes. A closed admin page or a gateway timeout must not leave it half done.
+        ct = CancellationToken.None;
         // R-9 §2: Persist irreversible Offboarded state FIRST!
         var step = await TransitionAsync(tenantId, accountId, WorkerLifecycleAction.Offboard, ct).ConfigureAwait(false);
         if (step is null)
@@ -263,6 +267,27 @@ public sealed class WorkerLifecycleService(
             DisabledRoutines: purge.DeletedRoutines,
             DeletedPersonalMcpServers: purge.DeletedPersonalMcpServers,
             DeletedPersonalByokModels: purge.DeletedPersonalByokModels));
+    }
+
+    /// <summary>
+    /// R-9: finishes what a stopped process left undone. Repeating a step is harmless: neither changes an account that is
+    /// already in that state.
+    /// </summary>
+    public async Task ResumeUnfinishedTransitionsAsync(CancellationToken ct = default)
+    {
+        foreach (var account in await store.ListAccountsWithUnfinishedTransitionAsync(ct).ConfigureAwait(false))
+        {
+            if (account.Status == WorkerAccountStatus.Offboarded)
+            {
+                var system = new AuthenticatedAdminPrincipal(WorkerAdminKind.PlatformOps, "startup-recovery", account.TenantId);
+                await OffboardAccountAsync(account.TenantId, account.AccountId, system, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await store.PauseActiveRoutinesForAccountAsync(account.TenantId, account.AccountId, ct).ConfigureAwait(false);
+                await store.VoidPendingDecisionsForAccountAsync(account.TenantId, account.AccountId, ct).ConfigureAwait(false);
+            }
+        }
     }
 
     private async Task<(WorkerAccountRecord Previous, WorkerAccountRecord Next)?> TransitionAsync(

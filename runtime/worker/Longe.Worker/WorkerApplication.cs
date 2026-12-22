@@ -145,10 +145,24 @@ public static class WorkerApplication
         // R-8 §1: Resolve the master key now, so an unusable or forbidden one stops startup rather than the first secret.
         _ = app.ServiceProvider.GetRequiredService<IKekProvider>();
 
+        // R-9: the account was suspended or offboarded after the request was authorized; the store refused the late write.
+        var routes = app.MapGroup(string.Empty);
+        routes.AddEndpointFilter(async (ctx, next) =>
+        {
+            try
+            {
+                return await next(ctx).ConfigureAwait(false);
+            }
+            catch (AgentCoreException ex) when (ex.Code == SqliteWorkerStore.AccountInactiveCode)
+            {
+                return Results.Json(new { errorCode = ex.Code, message = ex.Message }, CoreDigest.Json, statusCode: StatusCodes.Status401Unauthorized);
+            }
+        });
+
         app.MapGet("/healthz", (IWorkerStore store) =>
             Results.Ok(new { status = "ok", provider = store.Provider.ToString().ToLowerInvariant() }));
 
-        MapDataPlaneEndpoints(app);
+        MapDataPlaneEndpoints(routes);
         MapAdminPlaneEndpoints(app);
         MapEmbeddableWorkbenchEndpoints(app);
         return app;
@@ -1021,12 +1035,24 @@ public static class WorkerApplication
             string slot,
             WorkerTokenAuthenticator auth,
             EnvelopeSecretVault vault,
+            IWorkerStore store,
+            TimeProvider clock,
             CancellationToken ct) =>
         {
             var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminSecretWrite).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
             var scope = new SecretScope(tenantId, EnvelopeSecretVault.TenantSystemAccountId, slot);
             await vault.DeleteSecretAsync(scope, ct).ConfigureAwait(false);
+            await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+                AuditId: $"aud_{Guid.NewGuid():N}",
+                TenantId: tenantId,
+                ActorKind: a.Principal!.AdminKind == WorkerAdminKind.PlatformOps ? "platform_ops" : "tenant_admin",
+                ActorId: a.Principal.AdminId,
+                Action: "secret.delete",
+                TargetRef: $"secret:{slot}",
+                Outcome: "deleted",
+                DetailsJson: JsonSerializer.Serialize(new { slot }, CoreDigest.Json),
+                CreatedAtUtc: clock.GetUtcNow()), CancellationToken.None).ConfigureAwait(false);
             return Results.Json(new { slot, deleted = true }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
         });
 

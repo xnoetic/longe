@@ -421,7 +421,8 @@ public sealed class RoutineSchedulerTests
         Assert.Equal(0, resInactive.ModelCalls);
         Assert.Equal(readsBeforeInactive, enterpriseReads);
         Assert.Equal(modelsBeforeInactive, host.ModelClient.CapturedRequests.Count);
-        Assert.Equal("disabled", (await host.Store.GetRoutineByIdAsync(routineId))!.Status);
+        // R-9 §1: the account is only suspended here, so its routine is kept.
+        Assert.Equal("paused", (await host.Store.GetRoutineByIdAsync(routineId))!.Status);
     }
 
     [Fact]

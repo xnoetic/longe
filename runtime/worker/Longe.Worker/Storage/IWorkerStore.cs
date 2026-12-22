@@ -37,6 +37,9 @@ public interface IWorkerStore
         string accountId,
         WorkerLifecycleAction action,
         CancellationToken ct = default);
+    /// <summary>R-9: suspended accounts, and offboarded ones whose purge never finished.</summary>
+    Task<IReadOnlyList<AccountRecord>> ListAccountsWithUnfinishedTransitionAsync(CancellationToken ct = default);
+
     Task<AccountPurgeSummary> PurgeAccountDataAsync(
         string tenantId,
         string accountId,

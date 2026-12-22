@@ -221,6 +221,7 @@ public sealed class WorkerConfirmationCardService(
             {
                 decisionId,
                 toolName = decision.ToolName,
+                targetRef = decision.TargetRef,
                 approved = false,
                 reason = request.Reason
             }, CoreDigest.Json);

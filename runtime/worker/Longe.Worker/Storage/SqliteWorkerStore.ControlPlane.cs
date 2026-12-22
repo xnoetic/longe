@@ -410,7 +410,10 @@ public sealed partial class SqliteWorkerStore
         try
         {
             await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await EnsureAccountAcceptsWritesAsync(conn, tx, record.TenantId, record.AccountId, ct).ConfigureAwait(false);
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
             cmd.CommandText = """
                 INSERT INTO secrets (
                     tenant_id, account_id, slot, wrapped_dek, dek_nonce, dek_tag,
@@ -438,6 +441,7 @@ public sealed partial class SqliteWorkerStore
             cmd.Parameters.AddWithValue("$ptag", record.PayloadTag);
             cmd.Parameters.AddWithValue("$now", FormatUtc(record.UpdatedAtUtc));
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            await tx.CommitAsync(ct).ConfigureAwait(false);
         }
         finally
         {
