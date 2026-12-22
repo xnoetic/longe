@@ -1,109 +1,173 @@
-// F-5, S-14, R-2, R-3, R-4, R-7, D-90 Q2/Q3/Q4, A-18.
+// F-5, S-14, R-1, R-2, R-3, R-4, R-7, R-11, D-90 Q2/Q3/Q4, D-91, A-18.
 // Embeddable Browser Workbench frontend:
-// - Cross-site cookieless postMessage authentication storing accessToken STRICTLY in JS closure memory
+// - Cross-site cookieless postMessage authentication; the access token lives STRICTLY in JS closure memory
 //   (ZERO document.cookie, ZERO localStorage, ZERO sessionStorage!).
-// - Bidirectional origin verification against `/workbench/embed-config` whitelisted host origins.
-// - Silent renewal on 401 expiry; preserves unsent composer draft & prompts re-login if renewal fails.
-// - Fetch-SSE streaming with `afterSeq` cursor resume, structured `ask_user` choice interviews,
-//   Confirmation Cards (with version-conflict auto-reissue), `memorySaved` toast with One-Click Undo,
-//   cross-client read-only enforcement, Routines, Personal MCP / BYOK, and Server Cold Review.
+// - Principal epoch: every request belongs to the principal that issued it. When the embedding host switches the
+//   account, in-flight requests are aborted, late responses dropped, and no request is ever retried as another person.
+// - View serial: every session-scoped await is checked against the session the user is looking at now.
+// - Fetch-SSE with the server's opaque `epoch:seq` cursor, snapshot resync and backoff reconnect.
+// - Confirmation cards show the full bound payload; decided or voided cards are final.
 
 (() => {
   'use strict';
 
+  const RELOGIN_TEXT = '请重新登录企业系统后继续，草稿已保留';
+  const SENSITIVITY_LABELS = {
+    public: '公开', internal: '内部', confidential: '机密', secret: '绝密', restricted: '绝密'
+  };
+  const DECISION_STATUS = {
+    pending: ['等待确认', ''],
+    approved: ['已批准', 'ok'],
+    executing: ['已批准，执行中', ''],
+    completed: ['已批准并执行', 'ok'],
+    rejected: ['已拒绝，没有写入', ''],
+    failed: ['已批准，执行失败', 'error'],
+    unknown: ['已发出，结果未知，请到企业系统核对', 'warn'],
+    voided: ['已作废', ''],
+    version_conflict: ['版本冲突，已作废', 'warn']
+  };
+  const ROUTINE_STATUS = {
+    draft: '草稿，未启用',
+    active: '已启用',
+    paused: '已暂停',
+    auto_paused: '连续失败，已自动暂停',
+    disabled: '已停用',
+    disabled_inactive: '账号停用，已停跑'
+  };
+  const RUN_STATUS = {
+    running: '执行中',
+    completed: '已完成',
+    failed: '失败',
+    queued_busy: '会话正忙，排队中',
+    skipped_empty: '跳过：没有待办',
+    skipped_stale: '跳过：已过新鲜度窗口',
+    skipped_inactive: '跳过：例行未启用',
+    skipped_unverified: '跳过：未能核实账号状态',
+    skipped_exchange_denied: '跳过：企业系统没有发放执行凭据',
+    interrupted: '服务停止，没有完成',
+    disabled_inactive: '停跑：账号已停用'
+  };
+  const STOP_REASONS = {
+    explicit_stop: '你点了停止',
+    session_stopped: '会话已停止',
+    account_suspended: '账号被临时停用',
+    account_offboarded: '账号已离职清理',
+    account_inactive: '账号已停用',
+    tool_disabled: '工具已被管理员停用',
+    provider_disabled: '模型提供方已被管理员停用',
+    source_disabled: '模型来源已被管理员停用',
+    source_egress_tightened: '模型来源的出域级别已收紧',
+    personal_mcp_disabled: '管理员已关闭员工自配 MCP',
+    byok_disabled: '管理员已关闭员工 BYOK'
+  };
+
   // Memory-only auth state (NEVER persisted to cookies, localStorage, or sessionStorage!).
   let accessToken = null;
-  let tokenExpiresAtMs = 0;
   let currentPrincipal = null;
   let allowedHostOrigins = [];
   let activeHostOrigin = null;
-  let pendingRenewalPromise = null;
-  let pendingRenewalResolve = null;
+  let pendingRenewal = null;
+  let exchangeSerial = 0;
+  let signedOut = false;
 
-  // Application state
+  // S-14, R-1: bumped whenever the page starts belonging to a different principal.
+  let principalEpoch = 0;
+  let principalAbort = new AbortController();
+
+  // Application state (all of it is reset by resetWorkspace).
+  let bootstrapped = false;
   let sessions = [];
+  let sessionsSerial = 0;
+  let sessionSearchTimer = 0;
   let activeSessionId = null;
   let activeSessionDetail = null;
+  let viewSerial = 0;
+  let viewAbort = new AbortController();
+  let decisions = new Map();
+  let drafts = new Map();
   let models = [];
-  let skillCatalog = { revision: 0, digest: '', alwaysOnSkills: [], manualSkills: [] };
+  let skillCatalog = emptySkillCatalog();
   let selectedManualSkillId = null;
+  let sending = false;
   let sseController = null;
-  let lastEventSeqBySession = new Map();
-  let streamingAssistantEl = null;
+  let cursorBySession = new Map();
+  let streamConnection = 'idle';
+  let turnStatus = '就绪';
+  let turnRunning = false;
+  let streamingBubble = null;
   let streamingBuffer = '';
   let lastSavedMemoryId = null;
-  let pendingRoutineDraft = null;
-  let isStreaming = false;
-  let renewalFailedSticky = false;
+  let openTab = null;
+  let overlay = null;
 
   const qs = new URLSearchParams(window.location.search);
   const tenantHint = qs.get('tenantId') || '';
   const requestedHostOrigin = qs.get('hostOrigin') || '';
+  const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
   const isEmbedded = window.parent && window.parent !== window;
+  const narrowQuery = window.matchMedia('(max-width: 860px)');
+  const compactQuery = window.matchMedia('(max-width: 1180px)');
 
-  const el = {
-    principalBadge: document.getElementById('principalBadge'),
-    watermarkBadge: document.getElementById('watermarkBadge'),
-    alwaysOnSkillsBadge: document.getElementById('alwaysOnSkillsBadge'),
-    modelSelect: document.getElementById('modelSelect'),
-    incognitoToggle: document.getElementById('incognitoToggle'),
-    themeToggle: document.getElementById('themeToggle'),
-    authBanner: document.getElementById('authBanner'),
-    authBannerText: document.getElementById('authBannerText'),
-    retryAuthBtn: document.getElementById('retryAuthBtn'),
-    memoryToast: document.getElementById('memoryToast'),
-    memoryToastContent: document.getElementById('memoryToastContent'),
-    memoryToastSource: document.getElementById('memoryToastSource'),
-    undoMemoryBtn: document.getElementById('undoMemoryBtn'),
-    dismissMemoryToastBtn: document.getElementById('dismissMemoryToastBtn'),
-    newSessionBtn: document.getElementById('newSessionBtn'),
-    sessionSearchInput: document.getElementById('sessionSearchInput'),
-    sessionList: document.getElementById('sessionList'),
-    crossClientBanner: document.getElementById('crossClientBanner'),
-    crossClientBannerText: document.getElementById('crossClientBannerText'),
-    skippedMemoryBanner: document.getElementById('skippedMemoryBanner'),
-    directAuthPanel: document.getElementById('directAuthPanel'),
-    directTicketInput: document.getElementById('directTicketInput'),
-    directTicketSubmit: document.getElementById('directTicketSubmit'),
-    timeline: document.getElementById('timeline'),
-    composerForm: document.getElementById('composerForm'),
-    slashSkillsBar: document.getElementById('slashSkillsBar'),
-    composerInput: document.getElementById('composerInput'),
-    streamStatus: document.getElementById('streamStatus'),
-    selectedSkillBadge: document.getElementById('selectedSkillBadge'),
-    forkBtn: document.getElementById('forkBtn'),
-    coldReviewBtn: document.getElementById('coldReviewBtn'),
-    stopBtn: document.getElementById('stopBtn'),
-    sendBtn: document.getElementById('sendBtn'),
-    inspectorDrawer: document.getElementById('inspectorDrawer'),
-    inspectorTitle: document.getElementById('inspectorTitle'),
-    closeInspectorBtn: document.getElementById('closeInspectorBtn'),
-    autoSaveMemoryToggle: document.getElementById('autoSaveMemoryToggle'),
-    manualMemoryForm: document.getElementById('manualMemoryForm'),
-    manualMemoryInput: document.getElementById('manualMemoryInput'),
-    exportMemoryBtn: document.getElementById('exportMemoryBtn'),
-    memoryList: document.getElementById('memoryList'),
-    routineDraftForm: document.getElementById('routineDraftForm'),
-    routineNameInput: document.getElementById('routineNameInput'),
-    routineScheduleInput: document.getElementById('routineScheduleInput'),
-    routinePromptInput: document.getElementById('routinePromptInput'),
-    routineDraftCard: document.getElementById('routineDraftCard'),
-    routineList: document.getElementById('routineList'),
-    personalMcpForm: document.getElementById('personalMcpForm'),
-    pmcpNameInput: document.getElementById('pmcpNameInput'),
-    pmcpTransportSelect: document.getElementById('pmcpTransportSelect'),
-    pmcpUrlInput: document.getElementById('pmcpUrlInput'),
-    pmcpCredentialInput: document.getElementById('pmcpCredentialInput'),
-    personalMcpList: document.getElementById('personalMcpList'),
-    byokForm: document.getElementById('byokForm'),
-    byokTemplateInput: document.getElementById('byokTemplateInput'),
-    byokModelInput: document.getElementById('byokModelInput'),
-    byokKeyInput: document.getElementById('byokKeyInput'),
-    byokList: document.getElementById('byokList'),
-    coldReviewModelSelect: document.getElementById('coldReviewModelSelect'),
-    runColdReviewBtn: document.getElementById('runColdReviewBtn'),
-    coldReviewResult: document.getElementById('coldReviewResult')
-  };
+  const el = Object.fromEntries([
+    'topbar', 'topbarControls', 'sidebarToggle', 'moreToggle', 'principalBadge', 'watermarkBadge', 'alwaysOnSkillsBadge',
+    'modelSelect', 'incognitoToggle', 'themeToggle', 'authBanner', 'authBannerText', 'retryAuthBtn',
+    'memoryToast', 'memoryToastContent', 'memoryToastSource', 'memoryToastNote', 'undoMemoryBtn', 'dismissMemoryToastBtn',
+    'workspace', 'sidebar', 'closeSidebarBtn', 'newSessionBtn', 'sessionSearchInput', 'sessionNote', 'sessionEmpty', 'sessionList',
+    'chatPane', 'crossClientBanner', 'crossClientBannerText', 'skippedMemoryBanner',
+    'directAuthPanel', 'directTicketInput', 'directTicketSubmit', 'timeline',
+    'composerForm', 'composerNote', 'slashSkillsBar', 'composerInput', 'streamStatus', 'selectedSkillBadge',
+    'forkBtn', 'coldReviewBtn', 'stopBtn', 'sendBtn', 'inspectorDrawer', 'inspectorTitle', 'closeInspectorBtn',
+    'autoSaveMemoryToggle', 'autoSaveNote', 'manualMemoryForm', 'manualMemoryInput', 'exportMemoryBtn', 'memoryNote', 'memoryEmpty', 'memoryList',
+    'routineDraftForm', 'routineZoneHint', 'routineNameInput', 'routineScheduleInput', 'routinePromptInput', 'routineNote', 'routineDraftCard', 'routineEmpty', 'routineList',
+    'personalMcpForm', 'pmcpNameInput', 'pmcpTransportSelect', 'pmcpUrlInput', 'pmcpCredentialInput', 'personalMcpNote', 'personalMcpList',
+    'byokForm', 'byokTemplateInput', 'byokModelInput', 'byokKeyInput', 'byokNote', 'byokList',
+    'coldReviewModelSelect', 'runColdReviewBtn', 'coldReviewNote', 'coldReviewResult', 'scrim'
+  ].map(id => [id, document.getElementById(id)]));
+
+  // --- Small helpers ---
+
+  function emptySkillCatalog() {
+    return { revision: 0, digest: '', alwaysOnSkills: [], manualSkills: [] };
+  }
+
+  function make(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function makeButton(className, text, onClick) {
+    const btn = make('button', `btn ${className}`, text);
+    btn.type = 'button';
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+
+  // Dynamic action rows are fieldsets, so signing out disables every button inside at once.
+  function makeActions() {
+    const row = make('fieldset', 'row-actions');
+    row.dataset.needsAuth = '';
+    row.disabled = !isSignedIn();
+    return row;
+  }
+
+  function setNote(node, text, tone = '') {
+    node.textContent = text || '';
+    node.dataset.tone = tone;
+  }
+
+  function sensitivityLabel(level) {
+    return SENSITIVITY_LABELS[String(level || '').toLowerCase()] || '未知密级';
+  }
+
+  function safeJsonParse(raw) {
+    try {
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
 
   function normalizeOrigin(origin) {
     try {
@@ -113,8 +177,70 @@
     }
   }
 
-  // S-14, R-1: a ticket for a different principal (tenant / client / account) must never show the previous
-  // principal's sessions, memories, routines, tools or draft — reset all in-memory state and DOM, then reload.
+  function formatTime(value, timeZone) {
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.getTime())) return '';
+    const options = { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+    try {
+      return new Intl.DateTimeFormat('zh-CN', { ...options, timeZone: timeZone || undefined }).format(date);
+    } catch {
+      return new Intl.DateTimeFormat('zh-CN', options).format(date);
+    }
+  }
+
+  function sleep(ms, signal) {
+    return new Promise(resolve => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal.addEventListener('abort', done);
+    });
+  }
+
+  class DroppedError extends Error {}
+
+  function isDropped(err) {
+    return err instanceof DroppedError || err?.name === 'AbortError';
+  }
+
+  function describeError(err) {
+    if (err?.message === 'SIGNED_OUT') return '登录已失效，请重新登录企业系统后再试';
+    if (err instanceof TypeError) return '网络连接失败，请稍后再试';
+    // Rule and scenario numbers are for the semantic package, not for people using the page.
+    return String(err?.message || '未知错误').replace(/（[^（）]*\b[RSAD]-\d+[^（）]*）/g, '');
+  }
+
+  // Runs one button action with its outcome shown next to it. Never fails silently.
+  async function runAction(note, button, action) {
+    const hadFocus = button && document.activeElement === button;
+    if (button) button.disabled = true;
+    setNote(note, '');
+    try {
+      await action();
+    } catch (err) {
+      if (!isDropped(err)) setNote(note, describeError(err), 'error');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        if (!isSignedIn()) applyControls();
+        if (hadFocus && button.isConnected && document.activeElement === document.body) button.focus();
+      }
+    }
+  }
+
+  // --- Principal lifecycle (S-14, R-1) ---
+
+  function isSignedIn() {
+    return !!currentPrincipal && !signedOut;
+  }
+
   function samePrincipal(a, b) {
     return !!a && !!b &&
       a.tenantId === b.tenantId &&
@@ -122,59 +248,48 @@
       a.accountId === b.accountId;
   }
 
-  function resetWorkspaceForNewPrincipal() {
-    disconnectSse();
+  // A ticket for a different principal (tenant / client / account) must never show or submit anything of the
+  // previous one: abort its requests, then clear every piece of state, every form and every badge.
+  function resetWorkspace() {
+    principalEpoch++;
+    principalAbort.abort();
+    principalAbort = new AbortController();
+    accessToken = null;
+    currentPrincipal = null;
+
+    leaveSession();
+    clearTimeout(sessionSearchTimer);
+    sessionsSerial++;
+    bootstrapped = false;
     sessions = [];
-    activeSessionId = null;
-    activeSessionDetail = null;
+    drafts = new Map();
+    cursorBySession = new Map();
     models = [];
-    skillCatalog = { revision: 0, digest: '', alwaysOnSkills: [], manualSkills: [] };
-    selectedManualSkillId = null;
-    lastEventSeqBySession = new Map();
-    streamingAssistantEl = null;
-    streamingBuffer = '';
+    skillCatalog = emptySkillCatalog();
+    sending = false;
     lastSavedMemoryId = null;
-    pendingRoutineDraft = null;
-    isStreaming = false;
-    el.sessionList.innerHTML = '';
-    el.timeline.innerHTML = '';
-    el.memoryList.innerHTML = '';
-    el.routineList.innerHTML = '';
-    el.personalMcpList.innerHTML = '';
-    el.byokList.innerHTML = '';
-    el.coldReviewResult.innerHTML = '';
-    el.memoryToast.hidden = true;
-    el.routineDraftCard.hidden = true;
-    el.crossClientBanner.hidden = true;
-    el.composerInput.value = '';
+
+    for (const form of document.querySelectorAll('form')) form.reset();
     el.sessionSearchInput.value = '';
-  }
-
-  async function adoptTicket(ticket, hostOrigin) {
-    const previous = currentPrincipal;
-    await exchangeEmbedTicket(ticket, hostOrigin);
-    const switched = !!previous && !samePrincipal(previous, currentPrincipal);
-    if (switched) {
-      resetWorkspaceForNewPrincipal();
-    }
-    return !previous || switched;
-  }
-
-  function isOriginAllowed(origin) {
-    const norm = normalizeOrigin(origin);
-    if (!norm) return false;
-    return allowedHostOrigins.some(o => o.toLowerCase() === norm.toLowerCase());
-  }
-
-  function showAuthPrompt(message) {
-    renewalFailedSticky = true;
-    el.authBannerText.textContent = message || '请重新登录企业系统后继续，草稿已保留';
-    el.authBanner.hidden = false;
-  }
-
-  function hideAuthPrompt() {
-    renewalFailedSticky = false;
-    el.authBanner.hidden = true;
+    el.incognitoToggle.checked = false;
+    selectSkill(null);
+    for (const node of [
+      el.modelSelect, el.coldReviewModelSelect, el.sessionList, el.memoryList, el.routineList, el.routineDraftCard,
+      el.personalMcpList, el.byokList, el.slashSkillsBar
+    ]) node.replaceChildren();
+    for (const note of document.querySelectorAll('.note')) setNote(note, '');
+    for (const node of [
+      el.memoryToast, el.routineDraftCard, el.alwaysOnSkillsBadge, el.slashSkillsBar,
+      el.sessionEmpty, el.memoryEmpty, el.routineEmpty
+    ]) node.hidden = true;
+    el.memoryToastContent.textContent = '';
+    el.memoryToastSource.textContent = '';
+    el.alwaysOnSkillsBadge.textContent = '';
+    setAutoSave(null);
+    el.principalBadge.textContent = '等待认证';
+    closeInspector();
+    closeOverlay();
+    applyControls();
   }
 
   async function exchangeEmbedTicket(ticket, hostOrigin) {
@@ -185,110 +300,167 @@
       body: JSON.stringify({ ticket, hostOrigin })
     });
     const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data.accessToken) {
+    if (!resp.ok || !data.accessToken || !data.principal) {
       throw new Error(data.message || data.errorCode || '嵌入票据换取失败');
     }
+    return data;
+  }
+
+  async function adoptTicket(ticket, hostOrigin) {
+    // Only the newest ticket counts: a slow exchange for A must not overwrite a finished switch to B.
+    const serial = ++exchangeSerial;
+    let data;
+    try {
+      data = await exchangeEmbedTicket(ticket, hostOrigin);
+    } catch (err) {
+      if (serial === exchangeSerial) signOut(describeError(err));
+      return false;
+    }
+    if (serial !== exchangeSerial) return false;
+
+    const previous = currentPrincipal;
+    if (previous && !samePrincipal(previous, data.principal)) resetWorkspace();
     accessToken = data.accessToken;
-    tokenExpiresAtMs = Date.parse(data.expiresAtUtc || '') || (Date.now() + 240000);
     currentPrincipal = data.principal;
     activeHostOrigin = hostOrigin;
-    hideAuthPrompt();
+    signedOut = false;
+    el.authBanner.hidden = true;
     el.directAuthPanel.hidden = true;
     el.principalBadge.textContent = `${currentPrincipal.accountId} @ ${currentPrincipal.clientAppId}`;
-    return data;
+    el.principalBadge.title = el.principalBadge.textContent;
+    applyControls();
+    settleRenewal(true);
+
+    if (!bootstrapped) {
+      await bootstrapWorkspace();
+    } else if (activeSessionId && previous?.authGeneration !== currentPrincipal.authGeneration) {
+      await selectSession(activeSessionId);
+    } else if (activeSessionId && activeSessionDetail && !sseController) {
+      connectSse(activeSessionId);
+    }
+    return true;
+  }
+
+  function signOut(message) {
+    accessToken = null;
+    signedOut = true;
+    disconnectSse();
+    el.authBannerText.textContent = message || RELOGIN_TEXT;
+    el.authBanner.hidden = false;
+    el.retryAuthBtn.hidden = !isEmbedded;
+    el.directAuthPanel.hidden = isEmbedded;
+    closeOverlay();
+    applyControls();
+    settleRenewal(false);
+  }
+
+  function isOriginAllowed(origin) {
+    const norm = normalizeOrigin(origin);
+    return !!norm && allowedHostOrigins.some(o => o.toLowerCase() === norm.toLowerCase());
+  }
+
+  function settleRenewal(ok) {
+    if (!pendingRenewal) return;
+    const { resolve, timer } = pendingRenewal;
+    pendingRenewal = null;
+    clearTimeout(timer);
+    resolve(ok);
   }
 
   function requestSilentRenewal() {
     if (!isEmbedded || !activeHostOrigin || !isOriginAllowed(activeHostOrigin)) {
-      showAuthPrompt('请重新登录企业系统后继续，草稿已保留');
+      signOut();
       return Promise.resolve(false);
     }
-    if (pendingRenewalPromise) {
-      return pendingRenewalPromise;
-    }
+    if (pendingRenewal) return pendingRenewal.promise;
 
-    pendingRenewalPromise = new Promise(resolve => {
-      const timer = setTimeout(() => {
-        if (pendingRenewalResolve) {
-          const done = pendingRenewalResolve;
-          pendingRenewalResolve = null;
-          pendingRenewalPromise = null;
-          accessToken = null;
-          showAuthPrompt('请重新登录企业系统后继续，草稿已保留');
-          done(false);
-        }
-      }, 4500);
-
-      pendingRenewalResolve = ok => {
-        clearTimeout(timer);
-        pendingRenewalResolve = null;
-        pendingRenewalPromise = null;
-        resolve(ok);
-      };
-
-      // Strictly post ONLY to exact whitelisted activeHostOrigin (NEVER '*').
-      window.parent.postMessage({ type: 'longe:embed-renew' }, activeHostOrigin);
-    });
-
-    return pendingRenewalPromise;
+    let resolve;
+    const promise = new Promise(r => { resolve = r; });
+    const timer = setTimeout(() => signOut(), 4500);
+    pendingRenewal = { promise, resolve, timer };
+    // Strictly post ONLY to exact whitelisted activeHostOrigin (NEVER '*').
+    window.parent.postMessage({ type: 'longe:embed-renew' }, activeHostOrigin);
+    return promise;
   }
 
-  async function apiFetch(path, options = {}, retried = false) {
+  // --- Requests, bound to the principal that issued them ---
+
+  function assertEpoch(epoch) {
+    if (epoch !== principalEpoch) throw new DroppedError('principal changed');
+  }
+
+  async function apiFetch(path, options = {}, epoch = principalEpoch, retried = false) {
+    assertEpoch(epoch);
     if (!accessToken) {
-      const ok = await requestSilentRenewal();
-      if (!ok) {
-        throw new Error('UNAUTHENTICATED');
+      const ok = !signedOut && await requestSilentRenewal();
+      assertEpoch(epoch);
+      if (!ok) throw new Error('SIGNED_OUT');
+    }
+
+    const headers = { ...options.headers, Authorization: `Bearer ${accessToken}` };
+    if (options.body) headers['Content-Type'] = 'application/json';
+
+    // Session and stream signals are aborted on an account switch too, see resetWorkspace.
+    const signal = options.signal || principalAbort.signal;
+    const usedToken = accessToken;
+    const resp = await fetch(path, { ...options, credentials: 'omit', headers, signal });
+    assertEpoch(epoch);
+
+    if (resp.status === 401) {
+      if (!retried) {
+        if (accessToken === usedToken) accessToken = null;
+        const renewed = accessToken ? true : await requestSilentRenewal();
+        // R-1: the host may have answered with somebody else's ticket. That request is dropped, never replayed.
+        assertEpoch(epoch);
+        if (renewed) return apiFetch(path, options, epoch, true);
+      } else {
+        signOut();
       }
+      throw new Error('SIGNED_OUT');
     }
-
-    const headers = Object.assign({ Authorization: `Bearer ${accessToken}` }, options.headers || {});
-    if (options.body && !headers['Content-Type']) {
-      headers['Content-Type'] = 'application/json';
-    }
-
-    const resp = await fetch(path, {
-      ...options,
-      credentials: 'omit',
-      headers
-    });
-
-    if (resp.status === 401 && !retried) {
-      accessToken = null;
-      const renewed = await requestSilentRenewal();
-      if (renewed) {
-        return apiFetch(path, options, true);
-      }
-      showAuthPrompt('请重新登录企业系统后继续，草稿已保留');
-      throw new Error('SESSION_EXPIRED');
-    }
-
     return resp;
   }
 
-  async function apiJson(path, options = {}) {
-    const resp = await apiFetch(path, options);
+  async function apiRequest(path, options = {}) {
+    const epoch = principalEpoch;
+    const payload = options.json === undefined
+      ? options
+      : { ...options, method: options.method || 'POST', body: JSON.stringify(options.json) };
+    const resp = await apiFetch(path, payload, epoch);
     const body = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      const err = new Error(body.message || body.errorCode || `HTTP ${resp.status}`);
-      err.status = resp.status;
+    assertEpoch(epoch);
+    if (options.signal?.aborted) throw new DroppedError('view changed');
+    return { ok: resp.ok, status: resp.status, body };
+  }
+
+  async function apiJson(path, options = {}) {
+    const { ok, status, body } = await apiRequest(path, options);
+    if (!ok) {
+      const err = new Error(body.message || body.errorCode || `请求失败（${status}）`);
+      err.status = status;
       err.code = body.errorCode;
-      err.body = body;
       throw err;
     }
     return body;
+  }
+
+  function sessionPath(sessionId, suffix = '') {
+    return `/v1/sessions/${encodeURIComponent(sessionId)}${suffix}`;
   }
 
   // --- Initial Boot & Bidirectional-Origin postMessage Handshake ---
 
   async function init() {
     bindEvents();
+    setAutoSave(null);
+    if (browserTimeZone) el.routineZoneHint.textContent = `按你所在的时区 ${browserTimeZone} 计算`;
+    applyControls();
 
     const cfgUrl = tenantHint
       ? `/workbench/embed-config?tenantId=${encodeURIComponent(tenantHint)}`
       : '/workbench/embed-config';
     try {
-      const cfgResp = await fetch(cfgUrl, { credentials: 'omit' });
-      const cfg = await cfgResp.json();
+      const cfg = await (await fetch(cfgUrl, { credentials: 'omit' })).json();
       allowedHostOrigins = Array.isArray(cfg.allowedHostOrigins) ? cfg.allowedHostOrigins : [];
     } catch {
       allowedHostOrigins = [];
@@ -299,592 +471,968 @@
       allowedHostOrigins.push(window.location.origin);
     }
 
-    if (isEmbedded) {
-      window.addEventListener('message', handleParentMessage);
-      // Announce readiness ONLY to exact whitelisted host origins (never '*').
-      const targets = requestedHostOrigin && isOriginAllowed(requestedHostOrigin)
-        ? [normalizeOrigin(requestedHostOrigin)]
-        : allowedHostOrigins;
-      for (const targetOrigin of targets) {
-        try {
-          window.parent.postMessage({ type: 'longe:embed-ready' }, targetOrigin);
-        } catch {
-          // Ignore mismatched target origin.
-        }
-      }
-    } else {
+    window.addEventListener('message', handleParentMessage);
+    if (!isEmbedded) {
       // Same-origin direct mode: allow clean ticket entry without cookies or URL params.
       el.directAuthPanel.hidden = false;
-      window.addEventListener('message', handleParentMessage);
+      renderPlaceholder();
+      return;
+    }
+    // Announce readiness ONLY to exact whitelisted host origins (never '*').
+    const targets = requestedHostOrigin && isOriginAllowed(requestedHostOrigin)
+      ? [normalizeOrigin(requestedHostOrigin)]
+      : allowedHostOrigins;
+    for (const targetOrigin of targets) {
+      try {
+        window.parent.postMessage({ type: 'longe:embed-ready' }, targetOrigin);
+      } catch {
+        // Ignore mismatched target origin.
+      }
     }
   }
 
   async function handleParentMessage(event) {
     if (isEmbedded && event.source !== window.parent) return;
     if (!isOriginAllowed(event.origin)) return;
-
     const msg = event.data;
     if (!msg || typeof msg !== 'object') return;
 
     if (msg.type === 'longe:embed-ticket' && typeof msg.ticket === 'string') {
-      try {
-        const needsBootstrap = await adoptTicket(msg.ticket, event.origin);
-        if (pendingRenewalResolve) {
-          pendingRenewalResolve(true);
-        }
-        if (needsBootstrap) {
-          await bootstrapWorkspace();
-        }
-      } catch (err) {
-        if (pendingRenewalResolve) {
-          pendingRenewalResolve(false);
-        }
-        showAuthPrompt(err.message || '嵌入认证失败，请重新登录企业系统后继续，草稿已保留');
-      }
+      await adoptTicket(msg.ticket, event.origin);
     } else if (msg.type === 'longe:embed-renew-failed') {
-      accessToken = null;
-      showAuthPrompt('请重新登录企业系统后继续，草稿已保留');
-      if (pendingRenewalResolve) {
-        pendingRenewalResolve(false);
-      }
+      exchangeSerial++;
+      signOut();
     }
   }
 
   async function bootstrapWorkspace() {
-    await Promise.all([
-      loadModels(),
-      loadSkills(),
-      loadSessions(),
-      loadMemories(),
-      loadRoutines()
-    ]);
-
+    const epoch = principalEpoch;
+    bootstrapped = true;
+    renderPlaceholder('正在载入会话…');
+    await Promise.all([loadModels(), loadSkills(), loadSessions()]);
+    if (epoch !== principalEpoch) return;
     if (sessions.length > 0 && !activeSessionId) {
       await selectSession(sessions[0].sessionId);
+    } else if (!activeSessionId) {
+      renderPlaceholder();
     }
   }
 
   async function loadModels() {
     try {
       models = await apiJson('/v1/models');
-    } catch {
-      models = [];
+    } catch (err) {
+      if (isDropped(err)) return;
+      const option = () => new Option(`模型列表载入失败：${describeError(err)}`, '');
+      el.modelSelect.replaceChildren(option());
+      el.coldReviewModelSelect.replaceChildren(option());
+      return;
     }
-    el.modelSelect.innerHTML = '';
-    el.coldReviewModelSelect.innerHTML = '';
-    for (const m of models) {
-      const opt1 = document.createElement('option');
-      opt1.value = m.aliasId;
-      opt1.textContent = `${m.displayName || m.aliasId} (${m.effectiveMaxSensitivity})`;
-      el.modelSelect.appendChild(opt1);
-
-      const opt2 = opt1.cloneNode(true);
-      el.coldReviewModelSelect.appendChild(opt2);
-    }
-    if (models.some(m => m.aliasId === 'internal-default')) {
-      el.modelSelect.value = 'internal-default';
-      el.coldReviewModelSelect.value = 'internal-default';
+    for (const select of [el.modelSelect, el.coldReviewModelSelect]) {
+      select.replaceChildren(...models.map(m => {
+        const option = make('option', '', `${m.displayName || m.aliasId} · 最高${sensitivityLabel(m.effectiveMaxSensitivity)}`);
+        option.value = m.aliasId;
+        return option;
+      }));
+      if (models.some(m => m.aliasId === 'internal-default')) select.value = 'internal-default';
     }
   }
 
   async function loadSkills() {
     try {
-      skillCatalog = await apiJson('/v1/skills');
-    } catch {
-      skillCatalog = { revision: 0, digest: '', alwaysOnSkills: [], manualSkills: [] };
-    }
-    if (skillCatalog.alwaysOnSkills && skillCatalog.alwaysOnSkills.length > 0) {
-      el.alwaysOnSkillsBadge.textContent = '常驻技能：' + skillCatalog.alwaysOnSkills.map(s => s.name).join('、');
+      skillCatalog = { ...emptySkillCatalog(), ...await apiJson('/v1/skills') };
+    } catch (err) {
+      if (isDropped(err)) return;
+      el.alwaysOnSkillsBadge.textContent = `技能目录载入失败：${describeError(err)}`;
       el.alwaysOnSkillsBadge.hidden = false;
-    } else {
-      el.alwaysOnSkillsBadge.hidden = true;
+      return;
     }
+    const names = skillCatalog.alwaysOnSkills.map(s => s.name).join('、');
+    el.alwaysOnSkillsBadge.textContent = `常驻技能：${names}`;
+    el.alwaysOnSkillsBadge.title = names;
+    el.alwaysOnSkillsBadge.hidden = !names;
   }
 
-  async function loadSessions(query = '') {
-    const path = query ? `/v1/sessions/search?q=${encodeURIComponent(query)}` : '/v1/sessions';
-    sessions = await apiJson(path);
-    renderSessionList();
+  // --- Controls ---
+
+  function isReadOnly() {
+    const summary = activeSessionDetail?.session || sessions.find(s => s.sessionId === activeSessionId);
+    return Boolean(summary?.readOnlyCrossClient);
+  }
+
+  function applyControls() {
+    const signedIn = isSignedIn();
+    const loading = !!activeSessionId && !activeSessionDetail;
+    const readOnly = isReadOnly();
+    const writable = signedIn && !loading && !readOnly;
+
+    for (const node of document.querySelectorAll('[data-needs-auth]')) node.disabled = !signedIn;
+    el.sessionList.inert = !signedIn;
+
+    // S-3, S-14, A-18: write controls are off on foreign read-only sessions. After a failed renewal the draft stays
+    // editable so nothing typed is lost; only sending is off.
+    el.composerInput.disabled = !currentPrincipal || readOnly;
+    el.sendBtn.disabled = !writable || sending;
+    el.forkBtn.disabled = !writable || !activeSessionId;
+    el.coldReviewBtn.disabled = !writable || !activeSessionId;
+    el.runColdReviewBtn.disabled = !writable || !activeSessionId;
+    el.stopBtn.hidden = !turnRunning || readOnly;
+    el.stopBtn.disabled = !signedIn;
+    renderStatus();
+  }
+
+  function renderStatus() {
+    let text = turnStatus;
+    if (!currentPrincipal) text = '等待认证';
+    else if (signedOut) text = '登录已失效';
+    else if (streamConnection === 'lost') text = '连接中断，正在重连…';
+    // role=status announces on change only; writing the same text again would repeat it.
+    if (el.streamStatus.textContent !== text) el.streamStatus.textContent = text;
+  }
+
+  function setTurn(running, status) {
+    turnRunning = running;
+    turnStatus = status;
+    applyControls();
+  }
+
+  function setWatermark(level) {
+    el.watermarkBadge.hidden = !level;
+    el.watermarkBadge.textContent = level ? `敏感水位：${sensitivityLabel(level)}` : '';
+  }
+
+  function showSkippedMemories(count) {
+    el.skippedMemoryBanner.hidden = !(count > 0);
+    el.skippedMemoryBanner.textContent = count > 0
+      ? `当前模型出域级别不足，已跳过 ${count} 条高敏个人记忆，没有带给模型。`
+      : '';
+  }
+
+  // --- Overlays (narrow widths) ---
+
+  function overlayBox() {
+    return overlay && { more: el.topbarControls, sidebar: el.sidebar, inspector: el.inspectorDrawer }[overlay.kind];
+  }
+
+  // Tab wraps inside the overlay; leaving it would land behind the scrim or outside the embedding frame.
+  function keepFocusInOverlay(evt) {
+    const stops = [...overlayBox().querySelectorAll('button, input, select, textarea, summary, [tabindex="0"]')]
+      .filter(n => !n.matches(':disabled') && n.checkVisibility());
+    const index = stops.indexOf(document.activeElement);
+    const next = evt.shiftKey ? index <= 0 && stops.at(-1) : index === stops.length - 1 && stops[0];
+    if (!next) return;
+    evt.preventDefault();
+    next.focus();
+  }
+
+  function openOverlay(kind, trigger) {
+    overlay = { kind, trigger };
+    syncOverlay();
+    const target = { sidebar: el.closeSidebarBtn, inspector: el.closeInspectorBtn, more: el.topbarControls.querySelector('select, input, button') }[kind];
+    target?.focus();
+  }
+
+  function closeOverlay({ restoreFocus = false } = {}) {
+    const trigger = overlay?.trigger;
+    const kind = overlay?.kind;
+    overlay = null;
+    if (kind === 'inspector') hideInspector();
+    syncOverlay();
+    if (restoreFocus) trigger?.focus();
+  }
+
+  function syncOverlay() {
+    const kind = overlay?.kind;
+    if (kind) document.body.dataset.overlay = kind;
+    else delete document.body.dataset.overlay;
+    el.scrim.hidden = !kind;
+    const box = overlayBox();
+    for (const region of [el.sidebar, el.chatPane, el.inspectorDrawer, el.memoryToast]) {
+      region.inert = !!kind && region !== box;
+    }
+    for (const region of [el.sidebar, el.inspectorDrawer]) {
+      if (region === box) {
+        region.setAttribute('role', 'dialog');
+        region.setAttribute('aria-modal', 'true');
+      } else {
+        region.removeAttribute('role');
+        region.removeAttribute('aria-modal');
+      }
+    }
+    el.topbar.inert = !!kind && kind !== 'more';
+    el.sidebarToggle.setAttribute('aria-expanded', String(kind === 'sidebar'));
+    el.moreToggle.setAttribute('aria-expanded', String(kind === 'more'));
+  }
+
+  function syncLayout() {
+    if (overlay?.kind === 'inspector' && !compactQuery.matches) {
+      overlay = null;
+    } else if (!overlay && openTab && compactQuery.matches) {
+      overlay = { kind: 'inspector', trigger: null };
+    } else if (overlay && overlay.kind !== 'inspector' && !narrowQuery.matches) {
+      overlay = null;
+    }
+    syncOverlay();
+  }
+
+  // --- Sessions ---
+
+  async function loadSessions() {
+    const serial = ++sessionsSerial;
+    const query = el.sessionSearchInput.value.trim();
+    try {
+      const list = await apiJson(query ? `/v1/sessions/search?q=${encodeURIComponent(query)}` : '/v1/sessions');
+      if (serial !== sessionsSerial) return;
+      sessions = list;
+      setNote(el.sessionNote, '');
+      renderSessionList();
+      el.sessionEmpty.textContent = query ? '没有找到匹配的会话' : '还没有会话，点「新建会话」开始';
+      el.sessionEmpty.hidden = sessions.length > 0;
+    } catch (err) {
+      if (!isDropped(err) && serial === sessionsSerial) setNote(el.sessionNote, `会话列表载入失败：${describeError(err)}`, 'error');
+    }
   }
 
   function renderSessionList() {
-    el.sessionList.innerHTML = '';
-    for (const s of sessions) {
-      const btn = document.createElement('button');
+    const focusedId = document.activeElement?.closest?.('.session-item')?.dataset.sessionId;
+    el.sessionList.replaceChildren(...sessions.map(s => {
+      const active = s.sessionId === activeSessionId;
+      const btn = make('button', `session-item${active ? ' active' : ''}`);
       btn.type = 'button';
-      btn.className = 'session-item' + (s.sessionId === activeSessionId ? ' active' : '');
       btn.dataset.sessionId = s.sessionId;
       btn.dataset.testid = `session-item-${s.sessionId}`;
+      if (active) btn.setAttribute('aria-current', 'true');
+      btn.appendChild(make('div', 'session-item-title', s.title || s.sessionId));
 
-      const title = document.createElement('div');
-      title.className = 'session-item-title';
-      title.textContent = s.title || s.sessionId;
-      btn.appendChild(title);
-
-      const meta = document.createElement('div');
-      meta.className = 'session-item-meta';
-
-      const originBadge = document.createElement('span');
-      originBadge.className = 'badge subtle';
-      originBadge.textContent = s.originClientAppId;
-      meta.appendChild(originBadge);
-
+      const meta = make('div', 'session-item-meta');
+      meta.appendChild(make('span', 'badge subtle', s.originClientAppId));
       if (s.readOnlyCrossClient) {
-        const roBadge = document.createElement('span');
-        roBadge.className = 'badge warning';
-        roBadge.dataset.testid = 'cross-client-readonly-badge';
-        roBadge.textContent = '他端只读';
-        meta.appendChild(roBadge);
+        const badge = make('span', 'badge warning', '他端只读');
+        badge.dataset.testid = 'cross-client-readonly-badge';
+        meta.appendChild(badge);
       }
-
-      if (s.incognito) {
-        const incBadge = document.createElement('span');
-        incBadge.className = 'badge neutral';
-        incBadge.textContent = '无痕';
-        meta.appendChild(incBadge);
-      }
-
+      if (s.incognito) meta.appendChild(make('span', 'badge neutral', '无痕'));
       btn.appendChild(meta);
-      btn.addEventListener('click', () => selectSession(s.sessionId));
-      el.sessionList.appendChild(btn);
-    }
+      btn.addEventListener('click', () => {
+        if (overlay) closeOverlay({ restoreFocus: true });
+        if (s.sessionId !== activeSessionId || !activeSessionDetail) selectSession(s.sessionId);
+      });
+      return btn;
+    }));
+    if (focusedId) el.sessionList.querySelector(`[data-session-id="${CSS.escape(focusedId)}"]`)?.focus();
+  }
+
+  // Drops everything that belongs to the session on screen: requests, stream, timeline and per-session results.
+  function leaveSession() {
+    viewSerial++;
+    viewAbort.abort();
+    viewAbort = new AbortController();
+    disconnectSse();
+    activeSessionId = null;
+    activeSessionDetail = null;
+    decisions = new Map();
+    streamingBubble = null;
+    streamingBuffer = '';
+    turnRunning = false;
+    turnStatus = '就绪';
+    el.crossClientBanner.hidden = true;
+    showSkippedMemories(0);
+    setWatermark(null);
+    setNote(el.composerNote, '');
+    setNote(el.coldReviewNote, '');
+    el.coldReviewResult.textContent = '';
+    renderPlaceholder();
+  }
+
+  function renderPlaceholder(text, retry) {
+    const box = make('div', 'timeline-empty');
+    box.appendChild(make('p', '', text || (
+      !currentPrincipal
+        ? (isEmbedded ? '正在等待企业系统登录…' : '登录后可以查看和继续会话')
+        : (activeSessionId ? '还没有消息，在下方输入第一条' : '在下方输入消息，会自动新建会话'))));
+    if (retry) box.appendChild(makeButton('outline', '重试', retry));
+    el.timeline.replaceChildren(box);
   }
 
   async function selectSession(sessionId) {
-    disconnectSse();
+    const keepDraft = !activeSessionId;
+    if (activeSessionId) drafts.set(activeSessionId, el.composerInput.value);
+    leaveSession();
     activeSessionId = sessionId;
+    if (!keepDraft) el.composerInput.value = drafts.get(sessionId) || '';
+    updateSlashSkills();
     renderSessionList();
-
-    const detail = await apiJson(`/v1/sessions/${encodeURIComponent(sessionId)}`);
-    activeSessionDetail = detail;
-    applySessionState(detail);
-    renderTimeline(detail);
-    await loadPendingDecisions(sessionId);
-
-    const headEvent = detail.headEventSeq || 0;
-    if (!lastEventSeqBySession.has(sessionId)) {
-      lastEventSeqBySession.set(sessionId, headEvent);
-    }
-    connectSse(sessionId, lastEventSeqBySession.get(sessionId));
+    renderPlaceholder('正在载入会话…');
+    applyControls();
+    await loadActiveSession();
   }
 
-  function applySessionState(detail) {
-    const s = detail.session;
-    el.watermarkBadge.textContent = `水位：${s.watermarkLevel}`;
-    const ro = Boolean(s.readOnlyCrossClient);
-
-    el.crossClientBanner.hidden = !ro;
-    if (ro) {
-      el.crossClientBannerText.textContent = `来自客户端 ${s.originClientAppId} · 跨客户端只读查看`;
-    }
-
-    // S-3, S-14, A-18: Disable/hide write controls on foreign read-only sessions!
-    el.composerInput.disabled = ro;
-    el.sendBtn.disabled = ro;
-    el.forkBtn.disabled = ro;
-    el.coldReviewBtn.disabled = ro;
-    el.stopBtn.disabled = ro;
-    if (ro) {
-      el.stopBtn.hidden = true;
-    }
-  }
-
-  function renderTimeline(detail) {
-    el.timeline.innerHTML = '';
-    streamingAssistantEl = null;
-    streamingBuffer = '';
-
-    for (const entry of detail.entries || []) {
-      if (entry.kind === 'turn_accepted') {
-        appendMessageBubble('user', entry.content, `#${entry.seq}`);
-      } else if (entry.kind === 'assistant_message' || entry.kind === 'routine_result') {
-        appendMessageBubble('assistant', entry.content, `#${entry.seq}`);
-      } else if (entry.kind === 'tool_result') {
-        appendToolDetails(entry);
-      } else if (entry.kind === 'interview_requested') {
-        const data = safeJsonParse(entry.payloadJson);
-        if (data) appendInterviewCard(data);
-      } else if (entry.kind === 'confirmation_requested' || entry.kind === 'confirmation_reissued') {
-        const data = safeJsonParse(entry.payloadJson);
-        if (data) appendConfirmationCard(data);
-      } else if (entry.kind === 'turn_stopped') {
-        appendSystemNote(`回合已停止：${entry.content}`);
-      } else if (entry.kind === 'turn_failed') {
-        appendSystemNote(`回合失败：${entry.content}`);
-      }
-    }
-    el.timeline.scrollTop = el.timeline.scrollHeight;
-  }
-
-  async function loadPendingDecisions(sessionId) {
+  async function loadActiveSession() {
+    const sessionId = activeSessionId;
+    const serial = viewSerial;
+    const { signal } = viewAbort;
     try {
-      const decisions = await apiJson(`/v1/sessions/${encodeURIComponent(sessionId)}/decisions`);
-      for (const d of decisions) {
-        if (d.status === 'pending' && !el.timeline.querySelector(`[data-decision-id="${d.decisionId}"]`)) {
-          appendConfirmationCard(d);
-        }
-      }
-    } catch {
-      // Ignore if unavailable.
+      const [detail] = await Promise.all([
+        apiJson(sessionPath(sessionId), { signal }),
+        loadDecisions(sessionId, signal).catch(err => {
+          if (isDropped(err)) throw err;
+        })
+      ]);
+      if (serial !== viewSerial) return;
+      showSnapshot(detail);
+      connectSse(sessionId);
+    } catch (err) {
+      if (isDropped(err) || serial !== viewSerial) return;
+      renderPlaceholder(`会话载入失败：${describeError(err)}`, () => selectSession(sessionId));
     }
   }
 
-  function appendMessageBubble(role, text, meta) {
-    const box = document.createElement('article');
-    box.className = `msg ${role}`;
-    box.dataset.role = role;
+  function showSnapshot(detail) {
+    activeSessionDetail = detail;
+    const summary = detail.session;
+    // R-2: the cursor is the server's opaque `epoch:seq`; it is stored and sent back untouched.
+    if (detail.eventEpoch) cursorBySession.set(summary.sessionId, `${detail.eventEpoch}:${detail.headEventSeq || 0}`);
+    setWatermark(summary.watermarkLevel);
+    el.crossClientBanner.hidden = !summary.readOnlyCrossClient;
+    el.crossClientBannerText.textContent = summary.readOnlyCrossClient
+      ? `来自客户端 ${summary.originClientAppId}，只能查看`
+      : '';
+    renderTimeline(detail);
+    setTurn(Boolean(detail.turnRunning), detail.turnRunning ? '生成中…' : '就绪');
+  }
 
-    if (meta) {
-      const m = document.createElement('div');
-      m.className = 'msg-meta';
-      m.textContent = meta;
-      box.appendChild(m);
-    }
+  // --- Timeline ---
 
-    const body = document.createElement('div');
-    body.className = 'msg-text';
-    body.textContent = text;
-    box.appendChild(body);
-    el.timeline.appendChild(box);
+  function scrollToEnd() {
     el.timeline.scrollTop = el.timeline.scrollHeight;
-    return body;
+  }
+
+  function appendNode(node) {
+    el.timeline.querySelector('.timeline-empty')?.remove();
+    // Notes and cards that arrive before the first word of a reply go above the still empty bubble.
+    if (streamingBubble && !streamingBuffer && streamingBubble.box.isConnected) {
+      el.timeline.insertBefore(node, streamingBubble.box);
+    } else {
+      el.timeline.appendChild(node);
+    }
+    scrollToEnd();
+    return node;
+  }
+
+  function appendMessageBubble(role, text, seq, label) {
+    const name = label || (role === 'user' ? '我' : 'Agent');
+    const existing = seq && el.timeline.querySelector(`.msg[data-seq="${Number(seq)}"]`);
+    if (existing) {
+      existing.querySelector('.msg-text').textContent = text;
+      return { box: existing, body: existing.querySelector('.msg-text'), name };
+    }
+    const box = make('article', `msg ${role}`);
+    box.dataset.role = role;
+    if (seq) box.dataset.seq = String(Number(seq));
+    box.appendChild(make('div', 'msg-meta', seq ? `${name} · #${seq}` : name));
+    const body = make('div', 'msg-text', text);
+    box.appendChild(body);
+    const later = seq && [...el.timeline.querySelectorAll('[data-seq], [data-after-seq]')]
+      .find(n => Number(n.dataset.seq || n.dataset.afterSeq) >= Number(seq));
+    if (later) {
+      el.timeline.insertBefore(box, later);
+      scrollToEnd();
+    } else {
+      appendNode(box);
+    }
+    return { box, body, name };
   }
 
   function appendSystemNote(text) {
-    const div = document.createElement('div');
-    div.className = 'msg system-note';
-    div.textContent = text;
-    el.timeline.appendChild(div);
-    el.timeline.scrollTop = el.timeline.scrollHeight;
+    return appendNode(make('div', 'msg system-note', text));
   }
 
-  function appendToolDetails(entry) {
-    const meta = safeJsonParse(entry.payloadJson) || {};
-    const details = document.createElement('details');
-    details.className = 'tool-details';
+  function stopReasonText(reason) {
+    return STOP_REASONS[String(reason || 'explicit_stop').toLowerCase()] || reason;
+  }
 
-    const sum = document.createElement('summary');
-    sum.textContent = `工具调用：${meta.toolName || 'tool'} · ${meta.succeeded === false ? '失败' : '成功'} (${meta.sensitivity || ''})`;
-    details.appendChild(sum);
+  function displayUserText(text) {
+    return String(text || '').replace(/^\[访谈回答:[^\]]*\]\s*/, '访谈回答：');
+  }
 
-    const pre = document.createElement('pre');
-    pre.className = 'code-block';
-    pre.textContent = entry.content || meta.output || '';
-    details.appendChild(pre);
+  function renderTimeline(detail) {
+    el.timeline.replaceChildren();
+    streamingBubble = null;
+    streamingBuffer = '';
 
-    el.timeline.appendChild(details);
-    el.timeline.scrollTop = el.timeline.scrollHeight;
+    for (const entry of detail.entries || []) {
+      const data = safeJsonParse(entry.payloadJson) || {};
+      switch (entry.kind) {
+        case 'turn_accepted':
+          appendMessageBubble('user', displayUserText(entry.content), entry.seq);
+          break;
+        case 'assistant_message':
+          appendMessageBubble('assistant', entry.content, entry.seq);
+          break;
+        case 'routine_result':
+          appendRoutineResult(data, entry.content, entry.seq);
+          break;
+        case 'tool_result':
+          appendToolDetails(entry, data);
+          break;
+        case 'interview_requested':
+          appendInterviewCard(data);
+          break;
+        case 'interview_answered':
+          finishInterviewCard(data);
+          break;
+        case 'confirmation_requested':
+        case 'confirmation_reissued':
+          appendDecisionCard(data);
+          break;
+        case 'confirmation_version_conflict':
+          appendSystemNote('版本冲突，旧确认卡已作废；企业系统没有给出最新版本，没有重新出卡');
+          break;
+        case 'turn_stopped':
+          appendSystemNote(`已停止：${stopReasonText(entry.content)}`);
+          break;
+        case 'turn_failed':
+          appendSystemNote(`失败：${describeError({ message: entry.content })}`);
+          break;
+        case 'turn_reauth_required':
+          appendSystemNote(`需要重新登录企业系统：${describeError({ message: entry.content })}`);
+          break;
+        default:
+          if (String(entry.kind).startsWith('routine_')) appendRoutineOutcome(data);
+          break;
+      }
+    }
+    for (const record of decisions.values()) {
+      if (record.status === 'pending') appendDecisionCard(record);
+    }
+    if (!el.timeline.childElementCount) renderPlaceholder();
+    scrollToEnd();
+  }
+
+  function appendToolDetails(entry, meta) {
+    const details = make('details', 'tool-details');
+    const outcome = meta.succeeded === false ? '失败' : '成功';
+    const level = meta.sensitivity ? ` · ${sensitivityLabel(meta.sensitivity)}` : '';
+    details.appendChild(make('summary', '', `工具调用：${meta.toolName || '未命名工具'} · ${outcome}${level}`));
+    details.appendChild(make('pre', 'code-block', entry.content || meta.output || '（没有返回内容）'));
+    appendNode(details);
+  }
+
+  // --- `ask_user` choice interview (S-14) ---
+
+  function findCard(attribute, id) {
+    return el.timeline.querySelector(`[data-${attribute}="${CSS.escape(String(id))}"]`);
   }
 
   function appendInterviewCard(data) {
-    if (!data.interviewId) return;
-    if (el.timeline.querySelector(`[data-interview-id="${data.interviewId}"]`)) return;
-
-    const ro = Boolean(activeSessionDetail?.session?.readOnlyCrossClient);
-    const card = document.createElement('section');
-    card.className = 'interview-card';
+    if (!data.interviewId || findCard('interview-id', data.interviewId)) return;
+    const sessionId = activeSessionId;
+    const card = make('section', 'interview-card');
     card.dataset.interviewId = data.interviewId;
     card.dataset.testid = `interview-card-${data.interviewId}`;
+    card.appendChild(make('div', 'card-title', data.question || '请选择：'));
 
-    const title = document.createElement('div');
-    title.className = 'card-title';
-    title.textContent = data.question || '请选择：';
-    card.appendChild(title);
+    const options = makeActions();
+    options.className = 'interview-options';
+    const note = make('p', 'note');
+    note.setAttribute('role', 'status');
+    const chosen = new Set();
 
-    const optionsWrap = document.createElement('div');
-    optionsWrap.className = 'interview-options';
-
-    for (const opt of data.options || []) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn outline';
-      btn.textContent = opt;
-      btn.disabled = ro;
-      btn.addEventListener('click', async () => {
-        for (const b of optionsWrap.querySelectorAll('button')) b.disabled = true;
-        try {
-          await apiJson(`/v1/sessions/${encodeURIComponent(activeSessionId)}/interviews/${encodeURIComponent(data.interviewId)}/answer`, {
-            method: 'POST',
-            body: JSON.stringify({
-              selectedOptions: [opt],
-              continueTurn: true,
-              modelAlias: el.modelSelect.value || undefined
-            })
-          });
-          appendSystemNote(`已选择：${opt}`);
-        } catch (err) {
-          appendSystemNote(`提交访谈回答失败：${err.message}`);
-        }
-      });
-      optionsWrap.appendChild(btn);
-    }
-
-    card.appendChild(optionsWrap);
-    el.timeline.appendChild(card);
-    el.timeline.scrollTop = el.timeline.scrollHeight;
-  }
-
-  function appendConfirmationCard(cardData) {
-    if (!cardData.decisionId) return;
-    if (el.timeline.querySelector(`[data-decision-id="${cardData.decisionId}"]`)) return;
-
-    const ro = Boolean(activeSessionDetail?.session?.readOnlyCrossClient);
-    const card = document.createElement('section');
-    card.className = 'confirm-card';
-    card.dataset.decisionId = cardData.decisionId;
-    card.dataset.testid = 'confirmation-card';
-
-    const title = document.createElement('div');
-    title.className = 'card-title';
-    title.textContent = `确认执行写操作：${cardData.toolName}`;
-    card.appendChild(title);
-
-    const meta = document.createElement('div');
-    meta.className = 'card-kv';
-    meta.textContent = `目标=${cardData.targetRef || '-'} | 版本=${cardData.expectedVersion || '无'} | SHA256=${cardData.payloadSha256 || ''}`;
-    card.appendChild(meta);
-
-    const actions = document.createElement('div');
-    actions.className = 'row-actions';
-
-    const approveBtn = document.createElement('button');
-    approveBtn.type = 'button';
-    approveBtn.className = 'btn primary';
-    approveBtn.dataset.testid = 'confirm-approve-btn';
-    approveBtn.textContent = '批准执行';
-    approveBtn.disabled = ro;
-
-    const rejectBtn = document.createElement('button');
-    rejectBtn.type = 'button';
-    rejectBtn.className = 'btn danger';
-    rejectBtn.dataset.testid = 'confirm-reject-btn';
-    rejectBtn.textContent = '拒绝';
-    rejectBtn.disabled = ro;
-
-    const statusSpan = document.createElement('span');
-    statusSpan.className = 'meta-text';
-    statusSpan.dataset.testid = 'confirm-card-status';
-
-    async function submitChoice(approved) {
-      approveBtn.disabled = true;
-      rejectBtn.disabled = true;
+    const submit = async (selectedOptions, button) => {
+      const buttons = [...options.querySelectorAll('button')];
+      for (const b of buttons) b.disabled = true;
+      setNote(note, '');
       try {
-        const resp = await apiFetch(`/v1/sessions/${encodeURIComponent(activeSessionId)}/decisions/${encodeURIComponent(cardData.decisionId)}`, {
-          method: 'POST',
-          body: JSON.stringify({
-            approved,
-            payloadSha256: cardData.payloadSha256,
-            expectedVersion: cardData.expectedVersion || null
-          })
+        await apiJson(sessionPath(sessionId, `/interviews/${encodeURIComponent(data.interviewId)}/answer`), {
+          json: { selectedOptions, continueTurn: true, modelAlias: el.modelSelect.value || undefined }
         });
-        const body = await resp.json().catch(() => ({}));
-        if (resp.status === 409 && body.reissuedDecision) {
-          statusSpan.textContent = '版本冲突，已按新版本重出确认卡';
-          appendConfirmationCard(body.reissuedDecision);
-          return;
-        }
-        if (!resp.ok) {
-          statusSpan.textContent = `失败：${body.message || body.errorCode}`;
-          return;
-        }
-        statusSpan.textContent = approved ? '已批准并执行' : '已拒绝（零副作用）';
+        finishInterviewCard({ interviewId: data.interviewId, summaryText: selectedOptions.join('、') });
       } catch (err) {
-        statusSpan.textContent = `失败：${err.message}`;
+        if (isDropped(err) || !card.isConnected) return;
+        for (const b of buttons) b.disabled = false;
+        button.focus();
+        setNote(note, `没有提交成功：${describeError(err)}`, 'error');
       }
+    };
+
+    for (const text of data.options || []) {
+      const btn = makeButton('outline', text, () => {
+        if (!data.multiSelect) {
+          submit([text], btn);
+          return;
+        }
+        if (!chosen.delete(text)) chosen.add(text);
+        btn.setAttribute('aria-pressed', String(chosen.has(text)));
+        done.disabled = chosen.size === 0;
+      });
+      if (data.multiSelect) btn.setAttribute('aria-pressed', 'false');
+      btn.disabled = isReadOnly();
+      options.appendChild(btn);
     }
+    const done = makeButton('primary', '提交', () => submit((data.options || []).filter(o => chosen.has(o)), done));
+    done.disabled = true;
+    if (data.multiSelect) options.appendChild(done);
 
-    approveBtn.addEventListener('click', () => submitChoice(true));
-    rejectBtn.addEventListener('click', () => submitChoice(false));
-
-    actions.appendChild(approveBtn);
-    actions.appendChild(rejectBtn);
-    actions.appendChild(statusSpan);
-    card.appendChild(actions);
-
-    el.timeline.appendChild(card);
-    el.timeline.scrollTop = el.timeline.scrollHeight;
+    card.append(options, note);
+    appendNode(card);
   }
 
-  // --- Fetch-based SSE with `afterSeq` Resume (Cookieless Bearer Auth) ---
+  function finishInterviewCard(data) {
+    const card = data.interviewId && findCard('interview-id', data.interviewId);
+    if (!card || card.dataset.answered) return;
+    card.dataset.answered = 'true';
+    card.querySelector('.interview-options')?.remove();
+    setNote(card.querySelector('.note'), `已选择：${data.summaryText || (data.selectedOptions || []).join('、')}`, 'ok');
+  }
+
+  // --- Confirmation cards (R-2, S-10): the full bound payload is readable before anyone can approve it ---
+
+  async function loadDecisions(sessionId, signal) {
+    const list = await apiJson(sessionPath(sessionId, '/decisions'), { signal });
+    if (sessionId !== activeSessionId) throw new DroppedError('view changed');
+    for (const record of list) decisions.set(record.decisionId, record);
+  }
+
+  class NumberLiteral {
+    constructor(source) {
+      this.source = source;
+    }
+  }
+
+  // Numbers keep their exact source text, so a long id is never shown rounded.
+  function parsePayload(raw) {
+    return JSON.parse(raw, function (key, value, context) {
+      return typeof value === 'number' ? new NumberLiteral(context?.source ?? String(value)) : value;
+    });
+  }
+
+  // Control, zero-width and bidi characters could make the shown text read differently from what is executed.
+  function visibleText(text) {
+    return text.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g,
+      c => `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
+  }
+
+  function payloadRows(value, path = '', rows = []) {
+    if (value instanceof NumberLiteral) {
+      rows.push([path, value.source]);
+    } else if (value !== null && typeof value === 'object') {
+      const keys = Object.keys(value);
+      if (keys.length === 0) rows.push([path, Array.isArray(value) ? '（空列表）' : '（空对象）']);
+      for (const key of keys) {
+        const next = Array.isArray(value) ? `${path}[${Number(key) + 1}]` : (path ? `${path}.${key}` : key);
+        payloadRows(value[key], next, rows);
+      }
+    } else {
+      rows.push([path, value === '' ? '（空文本）' : visibleText(String(value))]);
+    }
+    return rows;
+  }
+
+  function makeKeyValues(rows) {
+    const list = make('dl', 'kv');
+    for (const [key, value] of rows) {
+      list.append(make('dt', '', visibleText(key || '载荷')), make('dd', '', value));
+    }
+    return list;
+  }
+
+  function makePayloadView(raw) {
+    const box = make('div', 'payload');
+    box.dataset.testid = 'confirm-payload';
+    box.tabIndex = 0;
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', '将要写入的内容');
+    let title = '将要写入的内容';
+    try {
+      const rows = payloadRows(parsePayload(raw));
+      title += `（共 ${rows.length} 项）`;
+      box.appendChild(makeKeyValues(rows));
+    } catch {
+      box.appendChild(make('pre', 'code-block', visibleText(raw)));
+    }
+    return [make('div', 'payload-title', title), box];
+  }
+
+  function buildDecisionCard(record, error) {
+    const stale = record.status === 'pending' && record.authGeneration !== undefined &&
+      currentPrincipal && record.authGeneration !== currentPrincipal.authGeneration;
+    const pending = record.status === 'pending' && !stale;
+    const card = make('section', `confirm-card${pending ? '' : ' decided'}`);
+    card.dataset.decisionId = record.decisionId;
+    card.dataset.testid = 'confirmation-card';
+    card.dataset.status = stale ? 'voided' : record.status;
+    card.tabIndex = -1;
+    card.setAttribute('aria-label', `确认卡：${record.toolName}`);
+
+    card.appendChild(make('div', 'card-title', `${pending ? '确认执行写操作' : '写操作'}：${record.toolName}`));
+    card.appendChild(makeKeyValues([
+      ['目标', visibleText(record.targetRef || '未指明')],
+      ['期望版本', visibleText(record.expectedVersion || '无')]
+    ]));
+
+    const status = make('span', 'decision-status');
+    status.dataset.testid = 'confirm-card-status';
+    status.setAttribute('role', 'status');
+
+    if (typeof record.payloadJson === 'string') {
+      card.append(...makePayloadView(record.payloadJson));
+      const raw = make('details', 'raw-details');
+      raw.append(
+        make('summary', '', '原始载荷与哈希'),
+        make('pre', 'code-block', `${visibleText(record.payloadJson)}\n\nSHA-256 ${record.payloadSha256 || ''}`));
+      card.appendChild(raw);
+    }
+
+    if (!pending) {
+      const [text, tone] = stale
+        ? ['已作废：账号停用前签发的确认卡不再有效', '']
+        : DECISION_STATUS[record.status] || [`已处理（${record.status}）`, ''];
+      status.textContent = text;
+      status.dataset.tone = tone;
+      card.appendChild(status);
+    } else if (isReadOnly()) {
+      status.textContent = '等待确认，请回到来源客户端处理';
+      card.appendChild(status);
+    } else if (typeof record.payloadJson !== 'string') {
+      // Never offer approval while the content is unknown.
+      const actions = makeActions();
+      actions.appendChild(makeButton('outline', '重新读取', () => refreshDecision(record.decisionId)));
+      card.append(make('p', 'note', record.loading ? '正在读取要写入的内容…' : '没有读到要写入的内容，暂时不能批准'), actions, status);
+    } else {
+      const actions = makeActions();
+      const approve = makeButton('primary', '批准执行', () => submitDecision(record, true, actions, status));
+      approve.dataset.testid = 'confirm-approve-btn';
+      const reject = makeButton('danger', '拒绝', () => submitDecision(record, false, actions, status));
+      reject.dataset.testid = 'confirm-reject-btn';
+      actions.append(approve, reject);
+      card.append(actions, status);
+    }
+
+    if (error) {
+      const note = make('p', 'note', error);
+      note.dataset.tone = 'error';
+      note.setAttribute('role', 'alert');
+      card.appendChild(note);
+    }
+    return card;
+  }
+
+  function putDecision(record, error) {
+    decisions.set(record.decisionId, record);
+    const existing = findCard('decision-id', record.decisionId);
+    if (!existing) return false;
+    const hadFocus = existing.contains(document.activeElement);
+    const next = buildDecisionCard(record, error);
+    existing.replaceWith(next);
+    if (hadFocus) next.focus();
+    return true;
+  }
+
+  function appendDecisionCard(data) {
+    if (!data.decisionId || findCard('decision-id', data.decisionId)) return;
+    const record = decisions.get(data.decisionId) || { ...data, status: 'pending' };
+    decisions.set(record.decisionId, record);
+    appendNode(buildDecisionCard(record));
+  }
+
+  // The stream event carries only the hash; the content comes from the session's decision list.
+  async function refreshDecision(decisionId, error) {
+    const sessionId = activeSessionId;
+    const serial = viewSerial;
+    const known = decisions.get(decisionId);
+    if (known && typeof known.payloadJson !== 'string') putDecision({ ...known, loading: true });
+    try {
+      await loadDecisions(sessionId, viewAbort.signal);
+    } catch (err) {
+      if (isDropped(err)) return;
+      error ||= `读取确认卡失败：${describeError(err)}`;
+    }
+    if (serial !== viewSerial) return;
+    const latest = decisions.get(decisionId);
+    if (latest) putDecision({ ...latest, loading: false }, latest.status === 'pending' ? error : '');
+  }
+
+  async function submitDecision(record, approved, actions, status) {
+    const sessionId = activeSessionId;
+    const serial = viewSerial;
+    actions.disabled = true;
+    status.textContent = approved ? '正在提交批准…' : '正在提交拒绝…';
+    let result;
+    try {
+      result = await apiRequest(sessionPath(sessionId, `/decisions/${encodeURIComponent(record.decisionId)}`), {
+        json: { approved, payloadSha256: record.payloadSha256, expectedVersion: record.expectedVersion || null }
+      });
+    } catch (err) {
+      if (isDropped(err) || serial !== viewSerial) return;
+      if (err.message === 'SIGNED_OUT') putDecision(record, `没有提交：${describeError(err)}`);
+      else await refreshDecision(record.decisionId, `没有收到提交结果：${describeError(err)}`);
+      return;
+    }
+    if (serial !== viewSerial) return;
+
+    const { ok, body } = result;
+    if (body.decision) {
+      putDecision(body.decision);
+      if (body.reissuedDecision) {
+        decisions.set(body.reissuedDecision.decisionId, body.reissuedDecision);
+        appendDecisionCard(body.reissuedDecision);
+        appendSystemNote('版本已变化，旧确认卡作废，已按新版本重新出卡');
+      }
+      setTurn(turnRunning, turnRunning ? turnStatus : (body.reissuedDecision ? '等待确认卡审批' : '就绪'));
+      return;
+    }
+    await refreshDecision(record.decisionId, ok ? '' : describeError({ message: body.message || body.errorCode || '提交失败' }));
+  }
+
+  // --- Fetch-based SSE with opaque cursor resume (Cookieless Bearer Auth, R-2, S-2) ---
 
   function disconnectSse() {
-    if (sseController) {
-      sseController.abort();
-      sseController = null;
-    }
+    sseController?.abort();
+    sseController = null;
+    streamConnection = 'idle';
   }
 
-  async function connectSse(sessionId, afterSeq) {
+  async function connectSse(sessionId) {
     disconnectSse();
     const controller = new AbortController();
     sseController = controller;
+    const { signal } = controller;
+    let failures = 0;
 
-    try {
-      const resp = await apiFetch(
-        `/v1/sessions/${encodeURIComponent(sessionId)}/events?afterSeq=${afterSeq}`,
-        { headers: { Accept: 'text/event-stream' }, signal: controller.signal }
-      );
-      if (!resp.ok || !resp.body) return;
-
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-      let frameId = null;
-      let frameEvent = null;
-      let dataLines = [];
-
-      while (!controller.signal.aborted) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        let nlIdx;
-        while ((nlIdx = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, nlIdx).replace(/\r$/, '');
-          buffer = buffer.slice(nlIdx + 1);
-
-          if (line === '') {
-            if (frameEvent) {
-              handleSseFrame(sessionId, frameId, frameEvent, dataLines.join('\n'));
-            }
-            frameId = null;
-            frameEvent = null;
-            dataLines = [];
-            continue;
-          }
-
-          if (line.startsWith('id:')) {
-            const parsed = Number(line.slice(3).trim());
-            if (!Number.isNaN(parsed)) frameId = parsed;
-          } else if (line.startsWith('event:')) {
-            frameEvent = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            dataLines.push(line.startsWith('data: ') ? line.slice(6) : line.slice(5));
-          }
+    // Any end we did not ask for (error, clean close, proxy timeout, restart) reconnects from the last cursor.
+    while (!signal.aborted) {
+      let progressed = false;
+      try {
+        const cursor = cursorBySession.get(sessionId) || '';
+        const resp = await apiFetch(sessionPath(sessionId, `/events?afterSeq=${encodeURIComponent(cursor)}`), {
+          headers: { Accept: 'text/event-stream' },
+          signal
+        });
+        if (signal.aborted) return;
+        if (resp.status === 400) {
+          // The server no longer accepts this cursor: take a fresh snapshot instead of guessing one.
+          resp.body?.cancel().catch(() => {});
+          showSnapshot(await apiJson(sessionPath(sessionId), { signal }));
+        } else if (resp.status === 403 || resp.status === 404) {
+          sseController = null;
+          streamConnection = 'idle';
+          setNote(el.composerNote, '这个会话已不能读取', 'error');
+          return;
+        } else if (resp.ok && resp.body) {
+          streamConnection = 'live';
+          renderStatus();
+          await readEventStream(resp.body, signal, frame => {
+            progressed = true;
+            handleSseFrame(sessionId, frame);
+          });
+        }
+      } catch (err) {
+        if (signal.aborted || isDropped(err)) return;
+        if (err.message === 'SIGNED_OUT') {
+          // adoptTicket reconnects after the person logs in again.
+          if (sseController === controller) sseController = null;
+          return;
         }
       }
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      // S-2, A-18: Automatically reconnect using lastEventSeq cursor if stream dropped!
-      if (activeSessionId === sessionId && !renewalFailedSticky) {
-        setTimeout(() => {
-          if (activeSessionId === sessionId && !renewalFailedSticky) {
-            connectSse(sessionId, lastEventSeqBySession.get(sessionId) || 0);
-          }
-        }, 300);
+      if (signal.aborted) return;
+      streamConnection = 'lost';
+      renderStatus();
+      failures = progressed ? 0 : failures + 1;
+      await sleep(Math.min(15000, 400 * 2 ** failures) * (0.8 + Math.random() * 0.4), signal);
+    }
+  }
+
+  async function readEventStream(body, signal, onFrame) {
+    const reader = body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let frame = { id: null, event: null, data: [] };
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (signal.aborted || done) return;
+      buffer += decoder.decode(value, { stream: true });
+
+      let newline;
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, newline).replace(/\r$/, '');
+        buffer = buffer.slice(newline + 1);
+        if (line === '') {
+          if (frame.event) onFrame({ id: frame.id, event: frame.event, data: safeJsonParse(frame.data.join('\n')) || {} });
+          if (signal.aborted) return;
+          frame = { id: null, event: null, data: [] };
+        } else if (line.startsWith('id:')) {
+          frame.id = line.slice(3).trim();
+        } else if (line.startsWith('event:')) {
+          frame.event = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          frame.data.push(line.slice(5).replace(/^ /, ''));
+        }
       }
     }
   }
 
-  function handleSseFrame(sessionId, id, eventType, dataStr) {
+  function handleSseFrame(sessionId, { id, event, data }) {
     if (sessionId !== activeSessionId) return;
-    if (typeof id === 'number' && id > (lastEventSeqBySession.get(sessionId) || 0)) {
-      lastEventSeqBySession.set(sessionId, id);
+    if (event === 'snapshot.resync') {
+      if (data.snapshot) {
+        showSnapshot(data.snapshot);
+        // Card states may have moved while we were away.
+        loadDecisions(sessionId, viewAbort.signal).then(() => {
+          for (const record of [...decisions.values()]) {
+            if (!putDecision(record) && record.status === 'pending') appendDecisionCard(record);
+          }
+        }).catch(() => {});
+      }
+    } else {
+      handleSessionEvent(event, data);
     }
+    if (id) cursorBySession.set(sessionId, id);
+  }
 
-    const data = safeJsonParse(dataStr) || {};
+  function finishStreaming(text, seq) {
+    const bubble = streamingBubble;
+    const buffered = streamingBuffer;
+    streamingBubble = null;
+    streamingBuffer = '';
+    if (seq && text && el.timeline.querySelector(`.msg[data-seq="${Number(seq)}"]`)) {
+      bubble?.box.remove();
+      return;
+    }
+    if (!bubble) {
+      if (text) appendMessageBubble('assistant', text, seq);
+      return;
+    }
+    if (!text && !buffered) {
+      bubble.box.remove();
+      return;
+    }
+    if (text) bubble.body.textContent = text;
+    delete bubble.box.dataset.afterSeq;
+    if (seq) bubble.box.dataset.seq = String(Number(seq));
+    bubble.box.querySelector('.msg-meta').textContent = seq ? `Agent · #${seq}` : 'Agent';
+    scrollToEnd();
+  }
 
-    switch (eventType) {
-      case 'snapshot.resync':
-        if (data.snapshot) {
-          activeSessionDetail = data.snapshot;
-          applySessionState(data.snapshot);
-          renderTimeline(data.snapshot);
-        }
-        break;
+  function startStreaming(afterSeq) {
+    streamingBuffer = '';
+    streamingBubble = null;
+    streamingBubble = appendMessageBubble('assistant', '', null, 'Agent · 生成中…');
+    if (afterSeq) streamingBubble.box.dataset.afterSeq = String(Number(afterSeq) + 1);
+  }
+
+  function handleSessionEvent(event, data) {
+    switch (event) {
       case 'turn.started':
-        isStreaming = true;
-        streamingBuffer = '';
-        streamingAssistantEl = appendMessageBubble('assistant', '', '生成中…');
-        el.streamStatus.textContent = '流式生成中…';
-        el.stopBtn.hidden = false;
-        if (data.watermark) el.watermarkBadge.textContent = `水位：${data.watermark}`;
-        if (data.skippedHighSensitivityMemoryCount > 0) {
-          el.skippedMemoryBanner.textContent = `当前模型出域级别不足，已跳过 ${data.skippedHighSensitivityMemoryCount} 条高敏个人记忆不予注入（R-7）。`;
-          el.skippedMemoryBanner.hidden = false;
-        } else {
-          el.skippedMemoryBanner.hidden = true;
-        }
+        startStreaming(data.userSeq);
+        setTurn(true, '生成中…');
+        if (data.watermark) setWatermark(data.watermark);
+        showSkippedMemories(data.skippedHighSensitivityMemoryCount);
         break;
       case 'turn.delta':
-        if (!streamingAssistantEl) {
-          streamingAssistantEl = appendMessageBubble('assistant', '', '生成中…');
-        }
+        if (!streamingBubble) startStreaming();
         streamingBuffer += data.delta || '';
-        streamingAssistantEl.textContent = streamingBuffer;
-        el.timeline.scrollTop = el.timeline.scrollHeight;
+        streamingBubble.body.textContent = streamingBuffer;
+        scrollToEnd();
         break;
       case 'turn.tool':
-        appendSystemNote(`执行工具：${data.toolName}（${data.succeeded ? '完成' : '失败'}）`);
+        appendSystemNote(`工具调用：${data.toolName} · ${data.succeeded ? '成功' : '失败'}${data.sensitivity ? ` · ${sensitivityLabel(data.sensitivity)}` : ''}`);
         break;
       case 'turn.confirmationRequired':
-        isStreaming = false;
-        el.stopBtn.hidden = true;
-        el.streamStatus.textContent = '等待确认卡审批';
-        appendConfirmationCard(data);
+        finishStreaming();
+        if (data.voidedDecisionId) {
+          const old = decisions.get(data.voidedDecisionId);
+          if (old?.status === 'pending' || old?.status === 'executing') putDecision({ ...old, status: 'version_conflict' });
+        }
+        appendDecisionCard({ ...data, loading: true });
+        if (typeof decisions.get(data.decisionId)?.payloadJson !== 'string') refreshDecision(data.decisionId);
+        setTurn(false, '等待确认卡审批');
         break;
       case 'turn.interviewRequired':
-        isStreaming = false;
-        el.stopBtn.hidden = true;
-        el.streamStatus.textContent = '等待选择回答';
+        finishStreaming();
         appendInterviewCard(data);
+        setTurn(false, '等待选择回答');
+        break;
+      case 'interview.answered':
+        finishInterviewCard(data);
         break;
       case 'turn.completed':
-        isStreaming = false;
-        el.stopBtn.hidden = true;
-        el.streamStatus.textContent = '完成';
-        if (streamingAssistantEl && data.assistantText) {
-          streamingAssistantEl.textContent = data.assistantText;
-        } else if (!streamingAssistantEl && data.assistantText) {
-          appendMessageBubble('assistant', data.assistantText, `#${data.assistantSeq || ''}`);
-        }
-        streamingAssistantEl = null;
-        streamingBuffer = '';
-        if (data.watermark) el.watermarkBadge.textContent = `水位：${data.watermark}`;
+        finishStreaming(data.assistantText, data.assistantSeq);
+        if (data.watermark) setWatermark(data.watermark);
+        setTurn(false, '已完成');
         break;
       case 'turn.stopped':
-        isStreaming = false;
-        el.stopBtn.hidden = true;
-        el.streamStatus.textContent = '已停止';
-        streamingAssistantEl = null;
-        appendSystemNote(`已停止（${data.reason || 'explicit_stop'}）`);
+        finishStreaming();
+        appendSystemNote(`已停止：${stopReasonText(data.reason)}`);
+        setTurn(false, '已停止');
         break;
       case 'turn.failed':
-        isStreaming = false;
-        el.stopBtn.hidden = true;
-        el.streamStatus.textContent = '失败';
-        streamingAssistantEl = null;
-        appendSystemNote(`失败：${data.errorMessage || data.errorCode || '未知错误'}`);
+        finishStreaming();
+        appendSystemNote(`失败：${describeError({ message: data.errorMessage || data.errorCode })}`);
+        setTurn(false, '失败');
+        break;
+      case 'turn.reauthRequired':
+        finishStreaming();
+        appendSystemNote(`需要重新登录企业系统：${describeError({ message: data.message || data.code })}`);
+        setTurn(false, '需要重新登录企业系统');
         break;
       case 'memorySaved':
         // D-90 Q4 B, S-4, A-18: Immediate toast banner with One-Click Undo!
         lastSavedMemoryId = data.memoryId;
         el.memoryToastContent.textContent = data.content || '';
-        el.memoryToastSource.textContent = data.sourceSeq ? `来源消息 #${data.sourceSeq} · ${data.sensitivityLevel || ''}` : '';
+        el.memoryToastSource.textContent = [
+          data.sourceSeq && `来源消息 #${data.sourceSeq}`,
+          data.sensitivityLevel && sensitivityLabel(data.sensitivityLevel)
+        ].filter(Boolean).join(' · ');
+        setNote(el.memoryToastNote, '');
         el.memoryToast.hidden = false;
-        loadMemories().catch(() => {});
+        if (openTab === 'memory') loadMemories();
         break;
       case 'decision.completed':
-        appendSystemNote(`写操作已完成：${data.toolName} -> ${data.output || 'ok'}`);
-        break;
       case 'decision.rejected':
-        appendSystemNote(`已拒绝写操作：${data.toolName}`);
+      case 'decision.versionConflict': {
+        const status = { 'decision.completed': 'completed', 'decision.rejected': 'rejected', 'decision.versionConflict': 'version_conflict' }[event];
+        const record = decisions.get(data.decisionId || data.voidedDecisionId);
+        if (record && record.status !== status) putDecision({ ...record, status });
+        if (event === 'decision.completed') {
+          appendSystemNote(`写操作已完成：${data.toolName}${data.output ? `，返回：${data.output}` : ''}`);
+          if (data.sensitivity) refreshWatermark();
+        } else if (event === 'decision.versionConflict') {
+          appendSystemNote('版本冲突，旧确认卡已作废；企业系统没有给出最新版本，没有重新出卡');
+        }
+        setTurn(turnRunning, turnRunning ? turnStatus : '就绪');
+        break;
+      }
+      case 'routine.completed':
+        appendRoutineResult(data, data.text);
+        if (openTab === 'routines') loadRoutines();
         break;
       default:
+        if (event.startsWith('routine.')) {
+          appendRoutineOutcome(data, event);
+          if (openTab === 'routines') loadRoutines();
+        }
         break;
     }
   }
 
-  // --- Actions ---
+  // A completed write may have raised the session watermark; the event does not say to which level.
+  async function refreshWatermark() {
+    const serial = viewSerial;
+    try {
+      const detail = await apiJson(sessionPath(activeSessionId), { signal: viewAbort.signal });
+      if (serial === viewSerial) setWatermark(detail.session.watermarkLevel);
+    } catch {
+      // The badge keeps its last known level; the next turn event carries the current one.
+    }
+  }
+
+  // --- Composer actions ---
 
   async function createNewSession() {
     const created = await apiJson('/v1/sessions', {
-      method: 'POST',
-      body: JSON.stringify({
-        title: `新对话 ${sessions.length + 1}`,
-        incognito: el.incognitoToggle.checked
-      })
+      json: { title: `新对话 ${sessions.length + 1}`, incognito: el.incognitoToggle.checked }
     });
+    el.sessionSearchInput.value = '';
     await loadSessions();
     await selectSession(created.sessionId);
   }
@@ -892,433 +1440,573 @@
   async function submitMessage(evt) {
     evt.preventDefault();
     const text = el.composerInput.value.trim();
-    if (!text) return;
-
-    if (!activeSessionId) {
-      await createNewSession();
-    }
-
-    const requestId = `req_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
-    const body = {
-      requestId,
-      userText: text,
-      modelAlias: el.modelSelect.value || undefined
-    };
-    if (selectedManualSkillId) {
-      body.skillCatalogRevision = skillCatalog.revision;
-      body.skillCatalogDigest = skillCatalog.digest;
-      body.selectedSkillIds = [selectedManualSkillId];
-    }
-
+    if (!text || sending || el.sendBtn.disabled) return;
+    const epoch = principalEpoch;
+    sending = true;
+    setNote(el.composerNote, '');
+    applyControls();
     try {
-      const resp = await apiJson(`/v1/sessions/${encodeURIComponent(activeSessionId)}/turns`, {
-        method: 'POST',
-        body: JSON.stringify(body)
-      });
-      // Only clear composer draft AFTER accepted! (Preserves unsent draft on 401/renewal failure or 409 stale skill!)
-      el.composerInput.value = '';
-      selectedManualSkillId = null;
-      el.selectedSkillBadge.hidden = true;
-      el.slashSkillsBar.hidden = true;
-      appendMessageBubble('user', text, `#${resp.acceptedSeq}`);
-      if (resp.skippedHighSensitivityMemoryCount > 0) {
-        el.skippedMemoryBanner.textContent = `当前模型出域级别不足，已跳过 ${resp.skippedHighSensitivityMemoryCount} 条高敏个人记忆不予注入（R-7）。`;
-        el.skippedMemoryBanner.hidden = false;
+      if (!activeSessionId) await createNewSession();
+      const sessionId = activeSessionId;
+      if (!sessionId) return;
+      const body = {
+        requestId: `req_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
+        userText: text,
+        modelAlias: el.modelSelect.value || undefined
+      };
+      if (selectedManualSkillId) {
+        body.skillCatalogRevision = skillCatalog.revision;
+        body.skillCatalogDigest = skillCatalog.digest;
+        body.selectedSkillIds = [selectedManualSkillId];
       }
+      const resp = await apiJson(sessionPath(sessionId, '/turns'), { json: body });
+      // Only clear the draft AFTER it was accepted, and only where it was written.
+      if (activeSessionId !== sessionId) {
+        drafts.delete(sessionId);
+        return;
+      }
+      if (el.composerInput.value.trim() === text) el.composerInput.value = '';
+      selectSkill(null);
+      updateSlashSkills();
+      appendMessageBubble('user', text, resp.acceptedSeq);
+      if (resp.skippedHighSensitivityMemoryCount > 0) showSkippedMemories(resp.skippedHighSensitivityMemoryCount);
     } catch (err) {
-      if (err.message !== 'SESSION_EXPIRED' && err.message !== 'UNAUTHENTICATED') {
-        appendSystemNote(`发送失败（草稿已保留）：${err.message}`);
+      if (!isDropped(err)) setNote(el.composerNote, `没有发送，草稿已保留：${describeError(err)}`, 'error');
+    } finally {
+      if (epoch === principalEpoch) {
+        sending = false;
+        applyControls();
       }
     }
   }
 
-  // --- Inspector Panels: Memory, Routines, Personal MCP / BYOK, Cold Review ---
+  function selectSkill(skill) {
+    selectedManualSkillId = skill?.skillId || null;
+    el.selectedSkillBadge.hidden = !skill;
+    el.selectedSkillBadge.textContent = skill ? `已选技能：${skill.name} ×` : '';
+    if (skill) el.selectedSkillBadge.setAttribute('aria-label', `取消已选技能 ${skill.name}`);
+  }
+
+  function updateSlashSkills() {
+    const show = el.composerInput.value.startsWith('/') && skillCatalog.manualSkills.length > 0;
+    el.slashSkillsBar.hidden = !show;
+    if (!show) return;
+    el.slashSkillsBar.replaceChildren(...skillCatalog.manualSkills.map(skill => makeButton('outline', `/${skill.name}`, () => {
+      selectSkill(skill);
+      // The slash only opened this list; it is not part of the message.
+      el.composerInput.value = el.composerInput.value.replace(/^\/\S*\s*/, '');
+      el.slashSkillsBar.hidden = true;
+      el.composerInput.focus();
+    })));
+  }
+
+  // --- Inspector: personal memory ---
+
+  function setAutoSave(enabled) {
+    const known = typeof enabled === 'boolean';
+    el.autoSaveMemoryToggle.checked = enabled === true;
+    el.autoSaveMemoryToggle.indeterminate = !known;
+    el.autoSaveMemoryToggle.disabled = !known;
+  }
 
   async function loadMemories() {
-    const items = await apiJson('/v1/memories');
-    el.memoryList.innerHTML = '';
-    for (const m of items) {
-      const card = document.createElement('div');
-      card.className = 'item-card';
+    // The export package is the one read that carries both the items and the account's real auto-save setting.
+    let pkg;
+    try {
+      pkg = await apiJson('/v1/memories/export');
+    } catch (err) {
+      if (!isDropped(err)) setNote(el.memoryNote, `个人记忆载入失败：${describeError(err)}`, 'error');
+      return;
+    }
+    const items = pkg.items || [];
+    setAutoSave(pkg.autoSaveEnabled);
+    el.memoryEmpty.textContent = '还没有个人记忆';
+    el.memoryEmpty.hidden = items.length > 0;
+    el.memoryList.replaceChildren(...items.map(m => {
+      const card = make('div', 'item-card');
       card.dataset.memoryId = m.memoryId;
-
-      const text = document.createElement('div');
-      text.className = 'item-card-content';
-      text.textContent = m.content;
-      card.appendChild(text);
-
-      const meta = document.createElement('div');
-      meta.className = 'meta-text';
-      meta.textContent = `${m.autoSaved ? '自动记住' : '手动添加'} · 水位:${m.sensitivityLevel}` +
-        (m.sourceSeq ? ` · 来源 #${m.sourceSeq}` : '');
-      card.appendChild(meta);
-
-      const actions = document.createElement('div');
-      actions.className = 'row-actions';
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'btn danger';
-      delBtn.textContent = '删除';
-      delBtn.addEventListener('click', async () => {
+      card.appendChild(make('div', 'item-card-content', m.content));
+      card.appendChild(make('div', 'meta-text', [
+        m.autoSaved ? '自动记住' : '手动添加',
+        sensitivityLabel(m.sensitivityLevel),
+        m.sourceSeq && `来源消息 #${m.sourceSeq}`
+      ].filter(Boolean).join(' · ')));
+      const note = make('p', 'note');
+      const actions = makeActions();
+      const del = makeButton('danger', '删除', () => runAction(note, del, async () => {
         await apiJson(`/v1/memories/${encodeURIComponent(m.memoryId)}`, { method: 'DELETE' });
         await loadMemories();
-      });
-      actions.appendChild(delBtn);
-      card.appendChild(actions);
-      el.memoryList.appendChild(card);
-    }
+      }));
+      actions.appendChild(del);
+      card.append(actions, note);
+      return card;
+    }));
+  }
+
+  async function exportMemories() {
+    const pkg = await apiJson('/v1/memories/export');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(pkg, null, 2)], { type: 'application/json' }));
+    const link = make('a');
+    link.href = url;
+    link.download = `个人记忆-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    setNote(el.memoryNote, `已导出 ${(pkg.items || []).length} 条到下载文件`, 'ok');
+  }
+
+  // --- Inspector: routines (S-12, R-11) ---
+
+  const WEEKDAYS = { mon: '一', tue: '二', wed: '三', thu: '四', fri: '五', sat: '六', sun: '日' };
+
+  // Same wording as the server's confirmation card: the weekdays are spelled out, the zone is always shown next to it.
+  function scheduleText(plan) {
+    if (plan?.kind === 'daily') return `每天 ${plan.timeOfDay}`;
+    if (plan?.kind === 'weekly') return `每周${(plan.daysOfWeek || []).map(d => WEEKDAYS[d] || d).join('、')} ${plan.timeOfDay}`;
+    if (plan?.kind !== 'interval') return '没有可用的排程';
+    const seconds = Number(plan.intervalSeconds);
+    if (seconds % 3600 === 0) return `每 ${seconds / 3600} 小时`;
+    return seconds % 60 === 0 ? `每 ${seconds / 60} 分钟` : `每 ${seconds} 秒`;
+  }
+
+  function nextRunText(source) {
+    const next = source?.nextRunUtc || source?.nextSlotUtc;
+    return formatTime(next, source?.timezone);
+  }
+
+  function runStatusText(status) {
+    return RUN_STATUS[status] || (String(status || '').startsWith('skipped') ? '本次已跳过' : `状态：${status || '未知'}`);
+  }
+
+  function appendRoutineResult(data, text, seq) {
+    if (data.runId && findCard('run-id', data.runId)) return;
+    const { box } = appendMessageBubble('assistant', text || '', seq, `定时例行「${data.routineName || '未命名'}」`);
+    if (data.runId) box.dataset.runId = data.runId;
+  }
+
+  function appendRoutineOutcome(data, event = '') {
+    const status = data.status || data.outcome;
+    let reason = data.notice;
+    if (!reason && status) reason = runStatusText(status);
+    if (!reason && /unverified/i.test(event)) reason = '未能核实账号状态';
+    if (!reason && /paused/i.test(event)) reason = '连续失败，已自动暂停';
+    if (!reason) reason = describeError({ message: data.detail || data.message || '本次没有执行' });
+    const slot = formatTime(data.slotTimeUtc, data.timezone);
+    const skipped = data.notice || /skipped|unverified/i.test(`${status || ''}${event}`);
+    const text = `定时例行「${data.routineName || data.name || '未命名'}」${slot ? `（${slot}）` : ''}${skipped ? '本次没有执行' : ''}：${reason}`;
+    const node = appendSystemNote(text.replace('没有执行：跳过：', '没有执行：'));
+    node.dataset.testid = 'routine-outcome';
   }
 
   async function loadRoutines() {
+    let items;
     try {
-      const items = await apiJson('/v1/routines');
-      el.routineList.innerHTML = '';
-      for (const r of items) {
-        const card = document.createElement('div');
-        card.className = 'item-card';
+      items = await apiJson('/v1/routines');
+    } catch (err) {
+      if (!isDropped(err)) setNote(el.routineNote, `定时例行载入失败：${describeError(err)}`, 'error');
+      return;
+    }
+    el.routineEmpty.textContent = '还没有定时例行';
+    el.routineEmpty.hidden = items.length > 0;
+    el.routineList.replaceChildren(...items.map(buildRoutineCard));
+  }
 
-        const title = document.createElement('div');
-        title.className = 'item-card-content';
-        title.textContent = `${r.name} [${r.status}]`;
-        card.appendChild(title);
+  function buildRoutineCard(r) {
+    const card = make('div', 'item-card');
+    card.dataset.routineId = r.routineId;
+    card.appendChild(make('div', 'item-card-title', r.name));
+    card.appendChild(make('div', 'meta-text', [
+      ROUTINE_STATUS[r.status] || r.status,
+      scheduleText(r.schedule),
+      r.timezone && `时区 ${r.timezone}`
+    ].filter(Boolean).join(' · ')));
+    const next = r.status === 'active' && nextRunText(r);
+    if (next) card.appendChild(make('div', 'meta-text', `下次执行：${next}`));
 
-        const meta = document.createElement('div');
-        meta.className = 'meta-text';
-        meta.textContent = `间隔 ${r.cronOrIntervalSeconds}s · 时区 ${r.timezone}`;
-        card.appendChild(meta);
+    const last = make('div', 'meta-text');
+    last.dataset.testid = 'routine-last-run';
+    last.hidden = true;
+    card.appendChild(last);
+    if ('lastRun' in r) showLastRun(r, r.lastRun, last);
+    else if (r.status !== 'draft') loadLastRun(r, last);
 
-        const actions = document.createElement('div');
-        actions.className = 'row-actions';
-        if (r.status === 'active') {
-          const pauseBtn = document.createElement('button');
-          pauseBtn.type = 'button';
-          pauseBtn.className = 'btn outline';
-          pauseBtn.textContent = '暂停';
-          pauseBtn.addEventListener('click', async () => {
-            await apiJson(`/v1/routines/${encodeURIComponent(r.routineId)}/pause`, { method: 'POST' });
-            await loadRoutines();
-          });
-          actions.appendChild(pauseBtn);
-        } else if (r.status === 'paused' || r.status === 'auto_paused') {
-          const resumeBtn = document.createElement('button');
-          resumeBtn.type = 'button';
-          resumeBtn.className = 'btn outline';
-          resumeBtn.textContent = '恢复';
-          resumeBtn.addEventListener('click', async () => {
-            await apiJson(`/v1/routines/${encodeURIComponent(r.routineId)}/resume`, { method: 'POST' });
-            await loadRoutines();
-          });
-          actions.appendChild(resumeBtn);
+    const note = make('p', 'note');
+    const actions = makeActions();
+    const act = (className, label, method, suffix) => {
+      const btn = makeButton(className, label, () => runAction(note, btn, async () => {
+        try {
+          await apiJson(`/v1/routines/${encodeURIComponent(r.routineId)}${suffix}`, { method });
+        } catch (err) {
+          if (err.code !== 'ROUTINE_STATE_CHANGED') throw err;
+          setNote(el.routineNote, `「${r.name}」的状态刚刚变了，列表已更新，请再试一次`, 'error');
         }
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn danger';
-        delBtn.textContent = '删除';
-        delBtn.addEventListener('click', async () => {
-          await apiJson(`/v1/routines/${encodeURIComponent(r.routineId)}`, { method: 'DELETE' });
-          await loadRoutines();
-        });
-        actions.appendChild(delBtn);
-        card.appendChild(actions);
-        el.routineList.appendChild(card);
-      }
-    } catch {
-      // Ignore if unavailable.
+        await loadRoutines();
+      }));
+      actions.appendChild(btn);
+    };
+    if (r.status === 'active') act('outline', '暂停', 'POST', '/pause');
+    if (r.status === 'paused' || r.status === 'auto_paused') act('outline', '恢复', 'POST', '/resume');
+    act('danger', '删除', 'DELETE', '');
+    card.append(actions, note);
+    return card;
+  }
+
+  async function loadLastRun(routine, node) {
+    try {
+      const runs = await apiJson(`/v1/routines/${encodeURIComponent(routine.routineId)}/runs`);
+      showLastRun(routine, [...runs].sort((a, b) => Date.parse(b.slotTimeUtc) - Date.parse(a.slotTimeUtc))[0], node);
+    } catch (err) {
+      if (isDropped(err)) return;
+      node.textContent = '最近一次执行情况没有读到';
+      node.hidden = false;
     }
   }
 
-  async function loadPersonalMcpAndByok() {
-    try {
-      const servers = await apiJson('/v1/personal-mcp/servers');
-      el.personalMcpList.innerHTML = '';
-      for (const s of servers) {
-        const card = document.createElement('div');
-        card.className = 'item-card';
-        const line = document.createElement('div');
-        line.className = 'item-card-content';
-        line.textContent = `${s.name} (${s.transport}) · ${s.endpointUrl}`;
-        card.appendChild(line);
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'btn danger';
-        del.textContent = '删除';
-        del.addEventListener('click', async () => {
-          await apiJson(`/v1/personal-mcp/servers/${encodeURIComponent(s.serverId)}`, { method: 'DELETE' });
-          await loadPersonalMcpAndByok();
-        });
-        card.appendChild(del);
-        el.personalMcpList.appendChild(card);
-      }
-    } catch {
-      // Personal MCP may be disabled by admin.
-    }
-
-    try {
-      const keys = await apiJson('/v1/byok');
-      el.byokList.innerHTML = '';
-      for (const k of keys) {
-        const card = document.createElement('div');
-        card.className = 'item-card';
-        const line = document.createElement('div');
-        line.className = 'item-card-content';
-        line.textContent = `${k.aliasId} (${k.providerTemplate}/${k.modelName}) · 仅 Public`;
-        card.appendChild(line);
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'btn danger';
-        del.textContent = '删除';
-        del.addEventListener('click', async () => {
-          await apiJson(`/v1/byok/${encodeURIComponent(k.keyId)}`, { method: 'DELETE' });
-          await loadPersonalMcpAndByok();
-        });
-        card.appendChild(del);
-        el.byokList.appendChild(card);
-      }
-    } catch {
-      // BYOK may be disabled by admin.
-    }
+  function showLastRun(routine, run, node) {
+    if (!run) return;
+    const outcome = runStatusText(run.status);
+    const extra = [
+      run.userNotice && !outcome.includes(run.userNotice) && run.userNotice,
+      run.status === 'failed' && run.detail && describeError({ message: run.detail })
+    ].filter(Boolean).map(text => `，${text}`).join('');
+    node.textContent = `最近一次（${formatTime(run.slotTimeUtc, routine.timezone)}）：${outcome}${extra}`;
+    node.hidden = false;
   }
 
-  function openInspectorTab(tab) {
+  async function draftRoutine() {
+    const name = el.routineNameInput.value.trim();
+    const naturalLanguageSchedule = el.routineScheduleInput.value.trim();
+    const promptText = el.routinePromptInput.value.trim();
+    if (!name || !naturalLanguageSchedule || !promptText) throw new Error('请填写例行名称、触发计划和执行提示');
+    const target = activeSessionId && !isReadOnly() ? activeSessionId : null;
+    await requestRoutineDraft(
+      { name, naturalLanguageSchedule, promptText, timezone: browserTimeZone, targetSessionId: target },
+      sessions.find(s => s.sessionId === target)?.title);
+  }
+
+  async function requestRoutineDraft(request, targetTitle) {
+    showRoutineDraft(await apiJson('/v1/routines/draft', { json: request }), request, targetTitle);
+  }
+
+  function showRoutineDraft({ routine, confirmationCard: draft }, request, targetTitle) {
+    const path = `/v1/routines/${encodeURIComponent(routine.routineId)}`;
+    const note = make('p', 'note');
+    note.setAttribute('role', 'status');
+    const finish = async () => {
+      el.routineDraftCard.hidden = true;
+      el.routineDraftCard.replaceChildren();
+      await loadRoutines();
+    };
+    const discard = async () => {
+      await apiJson(path, { method: 'DELETE' }).catch(err => {
+        if (err.status !== 404) throw err;
+      });
+    };
+    const actions = makeActions();
+    const confirm = makeButton('primary', '确认启用', () => runAction(note, confirm, async () => {
+      try {
+        // R-2, R-11: confirm exactly what is on this card.
+        await apiJson(`${path}/confirm`, { json: { payloadSha256: draft.payloadSha256 } });
+      } catch (err) {
+        // The first run on this card has passed or the draft is not what it shows: only a new card can be confirmed.
+        if (['ROUTINE_CARD_EXPIRED', 'PAYLOAD_HASH_MISMATCH', 'ROUTINE_STATE_CHANGED'].includes(err.code)) {
+          confirm.replaceWith(redraft);
+          redraft.focus();
+        }
+        throw err;
+      }
+      el.routineDraftForm.reset();
+      await finish();
+      setNote(el.routineNote, `已启用「${draft.name}」`, 'ok');
+    }));
+    confirm.dataset.testid = 'confirm-routine-btn';
+    const redraft = makeButton('primary', '重新起草', () => runAction(note, redraft, async () => {
+      await discard();
+      await requestRoutineDraft(request, targetTitle);
+    }));
+    const cancel = makeButton('outline', '取消', () => runAction(note, cancel, async () => {
+      await discard();
+      await finish();
+    }));
+    actions.append(confirm, cancel);
+
+    const rows = [
+      ['触发计划', visibleText(draft.scheduleSummary || scheduleText(draft.schedule))],
+      ['首次执行', nextRunText(draft)],
+      ['时区', draft.timezone],
+      ['执行提示', visibleText(draft.promptText || '')],
+      ['结果发到', targetTitle && visibleText(targetTitle)]
+    ].filter(([, value]) => value);
+    el.routineDraftCard.replaceChildren(
+      make('div', 'card-title', `确认启用定时例行：${draft.name}`), makeKeyValues(rows), actions, note);
+    el.routineDraftCard.hidden = false;
+    confirm.focus();
+  }
+
+  // --- Inspector: personal MCP & BYOK (S-13, R-12) ---
+
+  async function loadOwnedList({ path, list, note, label, describe, deletePath }) {
+    let items;
+    try {
+      items = await apiJson(path);
+    } catch (err) {
+      if (!isDropped(err)) setNote(note, `${label}载入失败：${describeError(err)}`, 'error');
+      return;
+    }
+    list.replaceChildren(...items.map(item => {
+      const card = make('div', 'item-card');
+      card.appendChild(make('div', 'item-card-content', describe(item)));
+      const itemNote = make('p', 'note');
+      const actions = makeActions();
+      const del = makeButton('danger', '删除', () => runAction(itemNote, del, async () => {
+        await apiJson(deletePath(item), { method: 'DELETE' });
+        await loadOwnedList({ path, list, note, label, describe, deletePath });
+      }));
+      actions.appendChild(del);
+      card.append(actions, itemNote);
+      return card;
+    }));
+  }
+
+  const loadPersonalMcp = () => loadOwnedList({
+    path: '/v1/personal-mcp/servers',
+    list: el.personalMcpList,
+    note: el.personalMcpNote,
+    label: '远程 MCP ',
+    describe: s => `${s.name} · ${s.transport === 'sse' ? 'SSE' : 'Streamable HTTP'} · ${s.endpointUrl}`,
+    deletePath: s => `/v1/personal-mcp/servers/${encodeURIComponent(s.serverId)}`
+  });
+
+  const loadByok = () => loadOwnedList({
+    path: '/v1/byok',
+    list: el.byokList,
+    note: el.byokNote,
+    label: 'BYOK ',
+    describe: k => `${k.providerTemplate} / ${k.modelName} · 最高${sensitivityLabel(k.maxSensitivity || 'public')}`,
+    deletePath: k => `/v1/byok/${encodeURIComponent(k.keyId)}`
+  });
+
+  // --- Inspector: cold review (D-90 Q3) ---
+
+  async function runColdReview() {
+    const sessionId = activeSessionId;
+    const serial = viewSerial;
+    if (!sessionId) throw new Error('请先选择一个会话');
+    el.coldReviewResult.textContent = '';
+    setNote(el.coldReviewNote, '冷复核执行中…');
+    const res = await apiJson(sessionPath(sessionId, '/cold-review'), {
+      json: { reviewerModelAlias: el.coldReviewModelSelect.value || undefined },
+      signal: viewAbort.signal
+    });
+    if (serial !== viewSerial) return;
+    const model = models.find(m => m.aliasId === res.reviewerModelAlias)?.displayName || res.reviewerModelAlias;
+    setNote(el.coldReviewNote, `复核模型：${model} · 敏感水位：${sensitivityLabel(res.effectiveWatermark)}`, 'ok');
+    el.coldReviewResult.textContent = res.reviewText;
+  }
+
+  // --- Inspector drawer ---
+
+  function openInspectorTab(tab, trigger) {
+    if (openTab === tab && !overlay) {
+      closeInspector();
+      return;
+    }
     const titles = { memory: '个人记忆', routines: '定时例行', mcp: '员工自配 MCP / BYOK', coldreview: '服务端独立冷复核' };
-    el.inspectorTitle.textContent = titles[tab] || '详情';
+    openTab = tab;
+    el.inspectorTitle.textContent = titles[tab];
     el.inspectorDrawer.hidden = false;
-    for (const p of document.querySelectorAll('.inspector-panel')) {
-      p.hidden = p.dataset.panel !== tab;
+    for (const panel of document.querySelectorAll('.inspector-panel')) panel.hidden = panel.dataset.panel !== tab;
+    syncTabs();
+    if (tab === 'memory') loadMemories();
+    if (tab === 'routines') loadRoutines();
+    if (tab === 'mcp') {
+      loadPersonalMcp();
+      loadByok();
     }
-    if (tab === 'memory') loadMemories().catch(() => {});
-    if (tab === 'routines') loadRoutines().catch(() => {});
-    if (tab === 'mcp') loadPersonalMcpAndByok().catch(() => {});
+    // On narrow widths the tab buttons live inside the menu that is about to close.
+    if (compactQuery.matches) openOverlay('inspector', overlay?.kind === 'more' ? el.moreToggle : trigger);
+  }
+
+  function hideInspector() {
+    openTab = null;
+    el.inspectorDrawer.hidden = true;
+    syncTabs();
+  }
+
+  function closeInspector() {
+    if (overlay?.kind === 'inspector') {
+      closeOverlay({ restoreFocus: true });
+      return;
+    }
+    const tab = openTab;
+    const hadFocus = el.inspectorDrawer.contains(document.activeElement);
+    hideInspector();
+    if (hadFocus) document.querySelector(`[data-drawer-tab="${tab}"]`)?.focus();
+  }
+
+  function syncTabs() {
+    for (const btn of document.querySelectorAll('[data-drawer-tab]')) {
+      btn.setAttribute('aria-expanded', String(btn.dataset.drawerTab === openTab));
+    }
   }
 
   function bindEvents() {
     // DESIGN.md: follow the system colour scheme (prefers-color-scheme) by default; once the user clicks the
     // manual toggle, keep their choice for this page (memory only — no storage, S-14).
-    const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
     let manualTheme = null;
     const applyTheme = theme => {
       document.documentElement.dataset.theme = theme;
       el.themeToggle.textContent = theme === 'dark' ? '浅色' : '深色';
     };
-    applyTheme(darkQuery && darkQuery.matches ? 'dark' : 'light');
-    if (darkQuery) {
-      darkQuery.addEventListener('change', e => {
-        if (!manualTheme) applyTheme(e.matches ? 'dark' : 'light');
-      });
-    }
+    applyTheme(darkQuery.matches ? 'dark' : 'light');
+    darkQuery.addEventListener('change', e => {
+      if (!manualTheme) applyTheme(e.matches ? 'dark' : 'light');
+    });
     el.themeToggle.addEventListener('click', () => {
-      const isDark = document.documentElement.dataset.theme === 'dark';
-      manualTheme = isDark ? 'light' : 'dark';
+      manualTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       applyTheme(manualTheme);
     });
 
     for (const btn of document.querySelectorAll('[data-drawer-tab]')) {
-      btn.addEventListener('click', () => openInspectorTab(btn.dataset.drawerTab));
+      btn.addEventListener('click', () => openInspectorTab(btn.dataset.drawerTab, btn));
     }
-    el.closeInspectorBtn.addEventListener('click', () => {
-      el.inspectorDrawer.hidden = true;
+    el.coldReviewBtn.addEventListener('click', () => {
+      if (openTab !== 'coldreview') openInspectorTab('coldreview', el.coldReviewBtn);
     });
-
-    el.retryAuthBtn.addEventListener('click', () => {
-      requestSilentRenewal();
+    el.closeInspectorBtn.addEventListener('click', closeInspector);
+    el.sidebarToggle.addEventListener('click', () => openOverlay('sidebar', el.sidebarToggle));
+    el.closeSidebarBtn.addEventListener('click', () => closeOverlay({ restoreFocus: true }));
+    el.moreToggle.addEventListener('click', () => {
+      if (overlay?.kind === 'more') closeOverlay({ restoreFocus: true });
+      else openOverlay('more', el.moreToggle);
     });
+    el.scrim.addEventListener('click', () => closeOverlay({ restoreFocus: true }));
+    document.addEventListener('keydown', evt => {
+      if (evt.key === 'Tab' && overlay) keepFocusInOverlay(evt);
+      if (evt.key !== 'Escape' || evt.isComposing) return;
+      if (overlay) closeOverlay({ restoreFocus: true });
+      else if (openTab && el.inspectorDrawer.contains(document.activeElement)) closeInspector();
+    });
+    narrowQuery.addEventListener('change', syncLayout);
+    compactQuery.addEventListener('change', syncLayout);
 
-    el.directTicketSubmit.addEventListener('click', async () => {
+    el.retryAuthBtn.addEventListener('click', () => requestSilentRenewal());
+
+    el.directAuthPanel.addEventListener('submit', async evt => {
+      evt.preventDefault();
       const ticket = el.directTicketInput.value.trim();
       if (!ticket) return;
-      try {
-        await adoptTicket(ticket, window.location.origin);
-        el.directTicketInput.value = '';
-        await bootstrapWorkspace();
-      } catch (err) {
-        showAuthPrompt(err.message);
-      }
+      el.directTicketInput.value = '';
+      await adoptTicket(ticket, window.location.origin);
     });
 
-    el.newSessionBtn.addEventListener('click', () => createNewSession().catch(e => appendSystemNote(e.message)));
+    el.newSessionBtn.addEventListener('click', () => runAction(el.sessionNote, el.newSessionBtn, async () => {
+      await createNewSession();
+      if (overlay) closeOverlay();
+      el.composerInput.focus();
+    }));
 
     el.sessionSearchInput.addEventListener('input', () => {
-      loadSessions(el.sessionSearchInput.value.trim()).catch(() => {});
+      clearTimeout(sessionSearchTimer);
+      sessionSearchTimer = setTimeout(loadSessions, 200);
     });
 
-    el.composerInput.addEventListener('input', () => {
-      const v = el.composerInput.value;
-      if (v.startsWith('/') && skillCatalog.manualSkills && skillCatalog.manualSkills.length > 0) {
-        el.slashSkillsBar.innerHTML = '';
-        for (const sk of skillCatalog.manualSkills) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn outline';
-          btn.textContent = `/${sk.name}`;
-          btn.addEventListener('click', () => {
-            selectedManualSkillId = sk.skillId;
-            el.selectedSkillBadge.textContent = `已选技能：${sk.name}`;
-            el.selectedSkillBadge.hidden = false;
-            el.slashSkillsBar.hidden = true;
-          });
-          el.slashSkillsBar.appendChild(btn);
-        }
-        el.slashSkillsBar.hidden = false;
-      } else {
-        el.slashSkillsBar.hidden = true;
-      }
-    });
-
+    el.composerInput.addEventListener('input', updateSlashSkills);
     el.composerForm.addEventListener('submit', submitMessage);
-
-    el.stopBtn.addEventListener('click', async () => {
-      if (!activeSessionId) return;
-      await apiJson(`/v1/sessions/${encodeURIComponent(activeSessionId)}/stop`, { method: 'POST' });
+    el.selectedSkillBadge.addEventListener('click', () => {
+      selectSkill(null);
+      el.composerInput.focus();
     });
+
+    el.stopBtn.addEventListener('click', () => runAction(el.composerNote, el.stopBtn, () =>
+      apiJson(sessionPath(activeSessionId, '/stop'), { method: 'POST' })));
 
     el.forkBtn.addEventListener('click', async () => {
-      if (!activeSessionId) return;
-      const forked = await apiJson(`/v1/sessions/${encodeURIComponent(activeSessionId)}/fork`, {
-        method: 'POST',
-        body: JSON.stringify({ title: '分叉会话' })
+      const sessionId = activeSessionId;
+      const serial = viewSerial;
+      await runAction(el.composerNote, el.forkBtn, async () => {
+        const forked = await apiJson(sessionPath(sessionId, '/fork'), { json: { title: '分叉会话' } });
+        await loadSessions();
+        if (serial === viewSerial) await selectSession(forked.sessionId);
       });
-      await loadSessions();
-      await selectSession(forked.sessionId);
+      applyControls();
     });
-
-    el.coldReviewBtn.addEventListener('click', () => openInspectorTab('coldreview'));
 
     el.runColdReviewBtn.addEventListener('click', async () => {
-      if (!activeSessionId) return;
-      el.coldReviewResult.textContent = '冷复核执行中…';
-      try {
-        const res = await apiJson(`/v1/sessions/${encodeURIComponent(activeSessionId)}/cold-review`, {
-          method: 'POST',
-          body: JSON.stringify({ reviewerModelAlias: el.coldReviewModelSelect.value || undefined })
-        });
-        el.coldReviewResult.textContent = `复核模型：${res.reviewerModelAlias}（水位 ${res.effectiveWatermark}）\n\n${res.reviewText}`;
-      } catch (err) {
-        el.coldReviewResult.textContent = `冷复核被拒或失败：${err.message}`;
-      }
+      await runAction(el.coldReviewNote, el.runColdReviewBtn, runColdReview);
+      applyControls();
     });
 
-    el.undoMemoryBtn.addEventListener('click', async () => {
-      if (!lastSavedMemoryId) return;
+    el.undoMemoryBtn.addEventListener('click', () => runAction(el.memoryToastNote, el.undoMemoryBtn, async () => {
       const targetId = lastSavedMemoryId;
+      if (!targetId) return;
       await apiJson(`/v1/memories/${encodeURIComponent(targetId)}/undo`, { method: 'POST' });
-      lastSavedMemoryId = null;
-      el.memoryToast.hidden = true;
-      await loadMemories();
-    });
-
+      if (lastSavedMemoryId === targetId) {
+        lastSavedMemoryId = null;
+        el.memoryToast.hidden = true;
+      }
+      if (openTab === 'memory') await loadMemories();
+    }));
     el.dismissMemoryToastBtn.addEventListener('click', () => {
       el.memoryToast.hidden = true;
     });
 
     el.autoSaveMemoryToggle.addEventListener('change', async () => {
-      await apiJson('/v1/memories/preferences', {
-        method: 'PUT',
-        body: JSON.stringify({ autoSaveEnabled: el.autoSaveMemoryToggle.checked })
-      });
+      const wanted = el.autoSaveMemoryToggle.checked;
+      const epoch = principalEpoch;
+      setNote(el.autoSaveNote, '');
+      try {
+        const res = await apiJson('/v1/memories/preferences', { method: 'PUT', json: { autoSaveEnabled: wanted } });
+        setAutoSave(res.autoSaveEnabled);
+      } catch (err) {
+        if (isDropped(err) || epoch !== principalEpoch) return;
+        setAutoSave(!wanted);
+        setNote(el.autoSaveNote, `没有改成：${describeError(err)}`, 'error');
+      }
     });
 
-    el.manualMemoryForm.addEventListener('submit', async evt => {
+    const onSubmit = (form, note, action) => form.addEventListener('submit', evt => {
       evt.preventDefault();
+      runAction(note, form.querySelector('button[type="submit"]'), action);
+    });
+
+    onSubmit(el.manualMemoryForm, el.memoryNote, async () => {
       const content = el.manualMemoryInput.value.trim();
-      if (!content) return;
-      await apiJson('/v1/memories', {
-        method: 'POST',
-        body: JSON.stringify({ content })
-      });
+      if (!content) throw new Error('请先填写要记住的内容');
+      await apiJson('/v1/memories', { json: { content } });
       el.manualMemoryInput.value = '';
       await loadMemories();
     });
+    el.exportMemoryBtn.addEventListener('click', () => runAction(el.memoryNote, el.exportMemoryBtn, exportMemories));
 
-    el.exportMemoryBtn.addEventListener('click', async () => {
-      const pkg = await apiJson('/v1/memories/export');
-      appendSystemNote(`已导出个人记忆（共 ${(pkg.items || []).length} 条）`);
-    });
+    onSubmit(el.routineDraftForm, el.routineNote, draftRoutine);
 
-    el.routineDraftForm.addEventListener('submit', async evt => {
-      evt.preventDefault();
-      const name = el.routineNameInput.value.trim();
-      const naturalLanguageSchedule = el.routineScheduleInput.value.trim();
-      const promptText = el.routinePromptInput.value.trim();
-      if (!name || !promptText) return;
-      const res = await apiJson('/v1/routines/draft', {
-        method: 'POST',
-        body: JSON.stringify({
-          name,
-          naturalLanguageSchedule,
-          promptText,
-          targetSessionId: activeSessionId || null
-        })
-      });
-      pendingRoutineDraft = res;
-      el.routineDraftCard.innerHTML = '';
-      const title = document.createElement('div');
-      title.className = 'card-title';
-      title.textContent = `确认启用定时例行：${res.confirmationCard.name}`;
-      el.routineDraftCard.appendChild(title);
-      const kv = document.createElement('div');
-      kv.className = 'card-kv';
-      kv.textContent = `计划=${res.confirmationCard.scheduleSummary} | 时区=${res.confirmationCard.timezone} | SHA256=${res.confirmationCard.payloadSha256}`;
-      el.routineDraftCard.appendChild(kv);
-      const confirmBtn = document.createElement('button');
-      confirmBtn.type = 'button';
-      confirmBtn.className = 'btn primary';
-      confirmBtn.textContent = '确认启用';
-      confirmBtn.addEventListener('click', async () => {
-        await apiJson(`/v1/routines/${encodeURIComponent(res.routine.routineId)}/confirm`, {
-          method: 'POST',
-          body: JSON.stringify({ payloadSha256: res.confirmationCard.payloadSha256 })
-        });
-        pendingRoutineDraft = null;
-        el.routineDraftCard.hidden = true;
-        el.routineNameInput.value = '';
-        el.routineScheduleInput.value = '';
-        el.routinePromptInput.value = '';
-        await loadRoutines();
-      });
-      el.routineDraftCard.appendChild(confirmBtn);
-      el.routineDraftCard.hidden = false;
-    });
-
-    el.personalMcpForm.addEventListener('submit', async evt => {
-      evt.preventDefault();
+    onSubmit(el.personalMcpForm, el.personalMcpNote, async () => {
       await apiJson('/v1/personal-mcp/servers', {
-        method: 'POST',
-        body: JSON.stringify({
+        json: {
           name: el.pmcpNameInput.value.trim(),
           transport: el.pmcpTransportSelect.value,
           endpointUrl: el.pmcpUrlInput.value.trim(),
           credential: el.pmcpCredentialInput.value || null
-        })
+        }
       });
-      el.pmcpNameInput.value = '';
-      el.pmcpUrlInput.value = '';
-      el.pmcpCredentialInput.value = '';
-      await loadPersonalMcpAndByok();
+      el.personalMcpForm.reset();
+      await loadPersonalMcp();
     });
 
-    el.byokForm.addEventListener('submit', async evt => {
-      evt.preventDefault();
+    onSubmit(el.byokForm, el.byokNote, async () => {
       await apiJson('/v1/byok', {
-        method: 'POST',
-        body: JSON.stringify({
+        json: {
           providerTemplate: el.byokTemplateInput.value.trim(),
           modelName: el.byokModelInput.value.trim(),
           apiKey: el.byokKeyInput.value
-        })
+        }
       });
-      el.byokTemplateInput.value = '';
-      el.byokModelInput.value = '';
-      el.byokKeyInput.value = '';
-      await loadPersonalMcpAndByok();
+      el.byokForm.reset();
+      await loadByok();
     });
-  }
-
-  function safeJsonParse(raw) {
-    try {
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
   }
 
   init();
