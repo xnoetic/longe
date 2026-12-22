@@ -1,0 +1,719 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Longe.Agent.Core;
+using Longe.Agent.Core.Ports;
+using Longe.Worker.Auth;
+using Longe.Worker.ColdReview;
+using Longe.Worker.Memory;
+using Longe.Worker.Policy;
+using Longe.Worker.Sessions;
+using Longe.Worker.Storage;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Longe.Worker;
+
+// F-1, F-2, D-88, D-90, R-1, R-2, R-3, R-4, R-7, R-8, R-10, S-1..S-6, A-1..A-6, A-14.
+// DI registration and ASP.NET Core HTTP + SSE endpoint mapping for Longe.Worker.
+// Designed for clean extension by PR 4 (F-3 Control Plane & F-4 Enterprise MCP/Lifecycle).
+
+public sealed class WorkerOptions
+{
+    public WorkerStorageOptions Storage { get; } = new();
+    public WorkerAuthOptions Auth { get; } = new();
+    public TokenExchangeClientOptions TokenExchange { get; } = new();
+    public WorkerEventBusOptions EventBus { get; } = new();
+}
+
+public sealed record SetCrossClientSessionReadRequest(bool Enabled);
+public sealed record CreateManualMemoryRequest(string Content, SensitivityLevel? SensitivityLevel = null, string? SourceSessionId = null);
+public sealed record UpdateMemoryRequest(string Content);
+public sealed record UpdateMemoryPreferencesRequest(bool AutoSaveEnabled);
+
+public static class WorkerApplication
+{
+    public static IServiceCollection AddLongeWorker(
+        this IServiceCollection services,
+        Action<WorkerOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var options = new WorkerOptions();
+        configure?.Invoke(options);
+        // R-1: production hosts fail at startup without an explicitly configured signing key.
+        options.Auth.ValidateForStartup();
+
+        services.ConfigureHttpJsonOptions(json =>
+        {
+            json.SerializerOptions.PropertyNameCaseInsensitive = true;
+            json.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: true));
+        });
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton(options);
+        services.AddSingleton(options.Storage);
+        services.AddSingleton(options.Auth);
+        services.AddSingleton(options.TokenExchange);
+        services.AddSingleton(options.EventBus);
+
+        services.TryAddSingleton<IOperationAuthorizer>(DefaultOperationWhitelistAuthorizer.Instance);
+        services.TryAddSingleton<IPromptAssemblerPort>(_ => new LayeredPromptAssembler());
+        services.TryAddSingleton<IColdReviewPackageExtractor>(_ => new ServerColdReviewPackageExtractor());
+        services.TryAddSingleton<IToolGatewayPort>(_ => new DefaultToolGateway());
+        services.TryAddSingleton<IWorkerModelRegistry, WorkerModelRegistry>();
+
+        services.TryAddSingleton<IWorkerStore>(sp =>
+            new SqliteWorkerStore(sp.GetRequiredService<WorkerStorageOptions>(), sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton<IAgentStoragePort>(sp =>
+            new WorkerCoreStorageAdapter(sp.GetRequiredService<IWorkerStore>(), sp.GetRequiredService<TimeProvider>()));
+
+        services.TryAddSingleton<JwtTokenService>();
+        services.TryAddSingleton<WorkerTokenAuthenticator>();
+        services.TryAddSingleton<ITokenExchangeClient>(sp =>
+            new HttpTokenExchangeClient(sp.GetRequiredService<TokenExchangeClientOptions>(), null, sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton<ICoreModelClient, UnconfiguredCoreModelClient>();
+
+        services.TryAddSingleton<WorkerEventBus>(sp =>
+            new WorkerEventBus(sp.GetRequiredService<WorkerEventBusOptions>(), sp.GetRequiredService<TimeProvider>()));
+        services.TryAddSingleton<WorkerMemoryService>();
+        services.TryAddSingleton<WorkerSessionService>();
+        services.TryAddSingleton<WorkerColdReviewService>();
+
+        return services;
+    }
+
+    public static IEndpointRouteBuilder MapLongeWorkerEndpoints(this IEndpointRouteBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        app.MapGet("/healthz", (IWorkerStore store) =>
+            Results.Ok(new { status = "ok", provider = store.Provider.ToString().ToLowerInvariant() }));
+
+        MapDataPlaneEndpoints(app);
+        MapAdminPlaneEndpoints(app);
+        return app;
+    }
+
+    private static void MapDataPlaneEndpoints(IEndpointRouteBuilder app)
+    {
+        // Sessions
+        app.MapPost("/v1/sessions", async (
+            HttpContext ctx,
+            CreateSessionRequest? body,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionCreate, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.CreateSessionAsync(a.Principal!, body ?? new CreateSessionRequest(), ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/v1/sessions", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionList, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.ListSessionsAsync(a.Principal!, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/v1/sessions/search", async (
+            HttpContext ctx,
+            string? q,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionSearch, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.SearchSessionsAsync(a.Principal!, q ?? string.Empty, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/v1/sessions/{id}", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionRead, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.GetSessionAsync(a.Principal!, id, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/v1/sessions/{id}/export", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionExport, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.ExportSessionAsync(a.Principal!, id, ct).ConfigureAwait(false));
+        });
+
+        app.MapPut("/v1/sessions/{id}/draft", async (
+            HttpContext ctx,
+            string id,
+            SaveDraftRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionSaveDraft, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.SaveDraftAsync(a.Principal!, id, body, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/v1/sessions/{id}/turns", async (
+            HttpContext ctx,
+            string id,
+            SubmitTurnRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionSubmitTurn, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.SubmitTurnAsync(a.Principal!, id, body, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/v1/sessions/{id}/stop", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionStop, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.StopTurnAsync(a.Principal!, id, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/v1/sessions/{id}/fork", async (
+            HttpContext ctx,
+            string id,
+            ForkSessionRequest? body,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionFork, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.ForkSessionAsync(a.Principal!, id, body ?? new ForkSessionRequest(), ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/v1/sessions/{id}/archive", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionArchive, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.ArchiveSessionAsync(a.Principal!, id, ct).ConfigureAwait(false));
+        });
+
+        app.MapPost("/v1/sessions/{id}/decisions/{decisionId}", async (
+            HttpContext ctx,
+            string id,
+            string decisionId,
+            SubmitDecisionRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.DecisionApproveOrReject, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.SubmitDecisionAsync(a.Principal!, id, decisionId, body, ct).ConfigureAwait(false));
+        });
+
+        // SSE event stream with HarnessProtocol AttachCursor (`Delta` vs `SnapshotResync`, R-2 §2, S-2, A-2)
+        app.MapGet("/v1/sessions/{id}/events", async (
+            HttpContext ctx,
+            string id,
+            string? afterSeq,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SessionRead, ct).ConfigureAwait(false);
+            if (!a.Succeeded)
+            {
+                await WriteJsonErrorAsync(ctx, a.Failure!.StatusCode, a.Failure.ErrorCode, a.Failure.Message, ct).ConfigureAwait(false);
+                return;
+            }
+
+            // R-2 §2: cursor is `epoch:seq` from the standard `Last-Event-ID` header (EventSource auto-reconnect,
+            // takes precedence) or the `afterSeq` query. Malformed cursors are rejected explicitly.
+            var lastEventId = ctx.Request.Headers["Last-Event-ID"].ToString();
+            var rawCursor = string.IsNullOrWhiteSpace(lastEventId) ? afterSeq : lastEventId;
+            if (!WorkerEventCursor.TryParse(rawCursor, out var cursor))
+            {
+                await WriteJsonErrorAsync(ctx, StatusCodes.Status400BadRequest, "INVALID_EVENT_CURSOR", "事件游标格式应为 `epoch:seq`（R-2）。", ct).ConfigureAwait(false);
+                return;
+            }
+
+            var attached = await sessions.AttachEventStreamAsync(a.Principal!, id, cursor, ct).ConfigureAwait(false);
+            if (!attached.Succeeded || attached.Subscription is null)
+            {
+                await WriteJsonErrorAsync(ctx, attached.StatusCode, attached.ErrorCode ?? "NOT_FOUND", attached.ErrorMessage ?? "会话不存在。", ct).ConfigureAwait(false);
+                return;
+            }
+
+            using var subscription = attached.Subscription;
+            ctx.Response.StatusCode = StatusCodes.Status200OK;
+            ctx.Response.ContentType = "text/event-stream; charset=utf-8";
+            ctx.Response.Headers.CacheControl = "no-cache";
+            ctx.Response.Headers["X-Accel-Buffering"] = "no";
+
+            var cursorMode = subscription.Mode == WorkerCursorMode.SnapshotResync ? "SnapshotResync" : "Delta";
+            long lastSentSeq = 0;
+
+            if (subscription.Mode == WorkerCursorMode.SnapshotResync)
+            {
+                var resyncJson = JsonSerializer.Serialize(new
+                {
+                    mode = cursorMode,
+                    epoch = subscription.Epoch,
+                    headEventSeq = subscription.CurrentHeadSeq,
+                    snapshot = attached.Snapshot
+                }, CoreDigest.Json);
+                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, subscription.CurrentHeadSeq, "snapshot.resync", resyncJson, ct).ConfigureAwait(false);
+                lastSentSeq = subscription.CurrentHeadSeq;
+            }
+            else
+            {
+                var attachJson = JsonSerializer.Serialize(new
+                {
+                    mode = cursorMode,
+                    epoch = subscription.Epoch,
+                    afterSeq = cursor.Seq,
+                    headEventSeq = subscription.CurrentHeadSeq
+                }, CoreDigest.Json);
+                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, null, "cursor.attached", attachJson, ct).ConfigureAwait(false);
+
+                foreach (var evt in subscription.BackfillEvents)
+                {
+                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
+                    lastSentSeq = evt.EventSeq;
+                }
+            }
+
+            try
+            {
+                await foreach (var evt in subscription.LiveEvents.ReadAllAsync(ct).ConfigureAwait(false))
+                {
+                    if (evt.EventSeq <= lastSentSeq)
+                        continue;
+                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
+                    lastSentSeq = evt.EventSeq;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // S-2: Client SSE disconnect cleanly terminates ONLY this HTTP stream; background turn keeps running.
+            }
+        });
+
+        // Attachments
+        app.MapPost("/v1/sessions/{id}/attachments", async (
+            HttpContext ctx,
+            string id,
+            UploadAttachmentRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.AttachmentUpload, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.UploadAttachmentAsync(a.Principal!, id, body, ct).ConfigureAwait(false));
+        });
+
+        app.MapGet("/v1/sessions/{id}/attachments/{attId}", async (
+            HttpContext ctx,
+            string id,
+            string attId,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.AttachmentRead, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var outcome = await sessions.GetAttachmentAsync(a.Principal!, id, attId, ct).ConfigureAwait(false);
+            if (!outcome.Succeeded || outcome.Value is null)
+                return Results.Json(new { errorCode = outcome.ErrorCode, message = outcome.ErrorMessage }, CoreDigest.Json, statusCode: outcome.StatusCode);
+
+            var att = outcome.Value;
+            return Results.Json(new
+            {
+                attachmentId = att.AttachmentId,
+                sessionId = att.SessionId,
+                fileName = att.FileName,
+                contentType = att.ContentType,
+                sha256 = att.Sha256,
+                sensitivityLevel = att.SensitivityLevel,
+                contentBase64 = Convert.ToBase64String(att.ContentBytes)
+            }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapDelete("/v1/sessions/{id}/attachments/{attId}", async (
+            HttpContext ctx,
+            string id,
+            string attId,
+            WorkerTokenAuthenticator auth,
+            WorkerSessionService sessions,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.AttachmentErase, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            return ToHttpResult(await sessions.EraseAttachmentAsync(a.Principal!, id, attId, ct).ConfigureAwait(false));
+        });
+
+        // Server Independent Cold Review (F-2, D-90 Q3 A, R-3 §4, R-7, A-6)
+        app.MapPost("/v1/sessions/{id}/cold-review", async (
+            HttpContext ctx,
+            string id,
+            WorkerColdReviewRequest? body,
+            WorkerTokenAuthenticator auth,
+            WorkerColdReviewService coldReview,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.ColdReviewTrigger, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var outcome = await coldReview.RunColdReviewAsync(a.Principal!, id, body ?? new WorkerColdReviewRequest(), ct).ConfigureAwait(false);
+            if (!outcome.Succeeded)
+                return Results.Json(new { errorCode = outcome.ErrorCode, message = outcome.ErrorMessage }, CoreDigest.Json, statusCode: outcome.StatusCode);
+
+            return Results.Json(new
+            {
+                reviewText = outcome.ReviewText,
+                reviewerModelAlias = outcome.ReviewerModelAlias,
+                effectiveWatermark = outcome.EffectiveWatermark,
+                package = outcome.Package
+            }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // Personal Memory (F-2, R-1 §4, R-3, A-4, A-5, A-6)
+        app.MapGet("/v1/memories", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryList, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var items = await memories.ListAsync(a.Principal!, ct).ConfigureAwait(false);
+            return Results.Json(items, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPost("/v1/memories", async (
+            HttpContext ctx,
+            CreateManualMemoryRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryWrite, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await memories.CreateManualAsync(a.Principal!, body.Content, body.SensitivityLevel, body.SourceSessionId, ct).ConfigureAwait(false);
+            return res.Succeeded
+                ? Results.Json(res.Memory, CoreDigest.Json, statusCode: res.StatusCode)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
+        });
+
+        app.MapPatch("/v1/memories/{id}", async (
+            HttpContext ctx,
+            string id,
+            UpdateMemoryRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryWrite, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await memories.UpdateAsync(a.Principal!, id, body.Content, ct).ConfigureAwait(false);
+            return res.Succeeded
+                ? Results.Json(res.Memory, CoreDigest.Json, statusCode: res.StatusCode)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
+        });
+
+        app.MapDelete("/v1/memories/{id}", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryDelete, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await memories.UndoOrDeleteAsync(a.Principal!, id, ct).ConfigureAwait(false);
+            return res.Succeeded
+                ? Results.Json(new { deleted = true, memoryId = id }, CoreDigest.Json, statusCode: StatusCodes.Status200OK)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
+        });
+
+        app.MapPost("/v1/memories/{id}/undo", async (
+            HttpContext ctx,
+            string id,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryDelete, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var res = await memories.UndoOrDeleteAsync(a.Principal!, id, ct).ConfigureAwait(false);
+            return res.Succeeded
+                ? Results.Json(new { undone = true, memoryId = id }, CoreDigest.Json, statusCode: StatusCodes.Status200OK)
+                : Results.Json(new { errorCode = res.ErrorCode, message = res.ErrorMessage }, CoreDigest.Json, statusCode: res.StatusCode);
+        });
+
+        app.MapGet("/v1/memories/export", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryExport, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var pkg = await memories.ExportAsync(a.Principal!, ct).ConfigureAwait(false);
+            return Results.Json(pkg, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPut("/v1/memories/preferences", async (
+            HttpContext ctx,
+            UpdateMemoryPreferencesRequest body,
+            WorkerTokenAuthenticator auth,
+            WorkerMemoryService memories,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.MemoryWrite, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var updated = await memories.SetAutoSavePreferenceAsync(a.Principal!, body.AutoSaveEnabled, ct).ConfigureAwait(false);
+            return Results.Json(new { autoSaveEnabled = updated.AutoSaveMemory }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // Visible logical model catalog (R-1, R-7, R-8 — never exposes upstream keys or internal URLs)
+        app.MapGet("/v1/models", async (
+            HttpContext ctx,
+            WorkerTokenAuthenticator auth,
+            IWorkerModelRegistry models,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.SelectLogicalModelAlias, ct).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var list = models.ListAliases().Select(m => new
+            {
+                aliasId = m.AliasId,
+                displayName = m.DisplayName,
+                effectiveMaxSensitivity = m.EffectiveMaxSensitivity,
+                effectiveMaxInputBytes = m.EffectiveMaxInputBytes
+            }).ToArray();
+            return Results.Json(list, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // Explicit data-plane whitelist denial gates for desktop-host-only / provider / secret ops (A-1, R-1 §5)
+        app.MapPost("/v1/desktop/directory-grant", async (HttpContext ctx, WorkerTokenAuthenticator auth, CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.DesktopProjectDirectoryGrant, ct).ConfigureAwait(false);
+            return FailResult(a.Failure ?? new AuthFailure(StatusCodes.Status403Forbidden, "OPERATION_DENIED", "禁止操作。"));
+        });
+
+        app.MapPut("/v1/providers", async (HttpContext ctx, WorkerTokenAuthenticator auth, CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.AdminModelPoolManage, ct).ConfigureAwait(false);
+            return FailResult(a.Failure ?? new AuthFailure(StatusCodes.Status403Forbidden, "OPERATION_DENIED", "禁止操作。"));
+        });
+
+        app.MapPut("/v1/secrets", async (HttpContext ctx, WorkerTokenAuthenticator auth, CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateDataPlaneAsync(ctx, AgentOperationKind.AdminSecretWrite, ct).ConfigureAwait(false);
+            return FailResult(a.Failure ?? new AuthFailure(StatusCodes.Status403Forbidden, "OPERATION_DENIED", "禁止操作。"));
+        });
+    }
+
+    private static void MapAdminPlaneEndpoints(IEndpointRouteBuilder app)
+    {
+        // R-1 §4 / R-4 / D-90 Q2: Tenant-scoped crossClientSessionRead boundary switch (immediate effect)
+        app.MapGet("/admin/v1/tenants/{tenantId}/policies/cross-client-session-read", async (
+            HttpContext ctx,
+            string tenantId,
+            WorkerTokenAuthenticator auth,
+            IWorkerStore store,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            // R-4 / R-10: reads never create tenant rows; an unseen tenant reports the minimal-exposure default
+            // (crossClientSessionRead = false, D-90 engineering default ①) with configRevision 0.
+            var tenant = await store.GetTenantAsync(tenantId, ct).ConfigureAwait(false);
+            if (tenant is null)
+            {
+                return Results.Json(new
+                {
+                    tenantId,
+                    crossClientSessionRead = false,
+                    configRevision = 0L,
+                    updatedAtUtc = (DateTimeOffset?)null
+                }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+            }
+
+            return Results.Json(new
+            {
+                tenantId = tenant.TenantId,
+                crossClientSessionRead = tenant.CrossClientSessionRead,
+                configRevision = tenant.ConfigRevision,
+                updatedAtUtc = tenant.UpdatedAtUtc
+            }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        app.MapPut("/admin/v1/tenants/{tenantId}/policies/cross-client-session-read", async (
+            HttpContext ctx,
+            string tenantId,
+            SetCrossClientSessionReadRequest body,
+            WorkerTokenAuthenticator auth,
+            IWorkerStore store,
+            TimeProvider clock,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var tenant = await store.SetCrossClientSessionReadAsync(tenantId, body.Enabled, ct).ConfigureAwait(false);
+            await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+                AuditId: $"aud_{Guid.NewGuid():N}",
+                TenantId: tenantId,
+                ActorKind: a.Principal!.AdminKind == WorkerAdminKind.PlatformOps ? "platform_ops" : "tenant_admin",
+                ActorId: a.Principal.AdminId,
+                Action: "policy.cross_client_session_read.set",
+                TargetRef: $"tenant:{tenantId}",
+                Outcome: body.Enabled ? "enabled" : "disabled",
+                DetailsJson: JsonSerializer.Serialize(new { enabled = body.Enabled, configRevision = tenant.ConfigRevision }, CoreDigest.Json),
+                CreatedAtUtc: clock.GetUtcNow()), ct).ConfigureAwait(false);
+
+            return Results.Json(new
+            {
+                tenantId = tenant.TenantId,
+                crossClientSessionRead = tenant.CrossClientSessionRead,
+                configRevision = tenant.ConfigRevision,
+                updatedAtUtc = tenant.UpdatedAtUtc
+            }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // R-1 §2 / R-10 / A-14: Account metadata ONLY (zero session text, zero drafts, zero personal memories)
+        app.MapGet("/admin/v1/tenants/{tenantId}/accounts/{accountId}", async (
+            HttpContext ctx,
+            string tenantId,
+            string accountId,
+            WorkerTokenAuthenticator auth,
+            IWorkerStore store,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.AccountManage, AgentOperationKind.AdminAccountSuspendOrRestore).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var account = await store.GetAccountAsync(tenantId, accountId, ct).ConfigureAwait(false);
+            if (account is null)
+                return Results.Json(new { errorCode = "NOT_FOUND", message = "账号不存在。" }, CoreDigest.Json, statusCode: StatusCodes.Status404NotFound);
+
+            return Results.Json(new
+            {
+                tenantId = account.TenantId,
+                accountId = account.AccountId,
+                status = account.Status.ToString().ToLowerInvariant(),
+                authGeneration = account.AuthGeneration,
+                updatedAtUtc = account.UpdatedAtUtc
+            }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // R-1 §2 / R-10 / A-14: Sanitized tenant-scoped audit metadata ONLY
+        app.MapGet("/admin/v1/tenants/{tenantId}/audit", async (
+            HttpContext ctx,
+            string tenantId,
+            int? limit,
+            WorkerTokenAuthenticator auth,
+            IWorkerStore store,
+            CancellationToken ct) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminAuditRead).ConfigureAwait(false);
+            if (!a.Succeeded) return FailResult(a.Failure!);
+            var logs = await store.ListAuditLogsAsync(tenantId, limit ?? 100, ct).ConfigureAwait(false);
+            return Results.Json(logs, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+        });
+
+        // R-10 / A-14: Explicit admin privacy denial endpoints (user session content, drafts, and personal memories ALWAYS 403)
+        app.MapGet("/admin/v1/tenants/{tenantId}/sessions/{id}", async (
+            HttpContext ctx,
+            string tenantId,
+            string id,
+            WorkerTokenAuthenticator auth) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ReadUserSessionContent).ConfigureAwait(false);
+            return FailResult(a.Failure ?? new AuthFailure(StatusCodes.Status403Forbidden, "ADMIN_PRIVACY_DENIED", "禁止管理员读取用户会话正文（R-10）。"));
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/sessions/{id}/draft", async (
+            HttpContext ctx,
+            string tenantId,
+            string id,
+            WorkerTokenAuthenticator auth) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ReadUserSessionContent).ConfigureAwait(false);
+            return FailResult(a.Failure ?? new AuthFailure(StatusCodes.Status403Forbidden, "ADMIN_PRIVACY_DENIED", "禁止管理员读取用户草稿（R-10）。"));
+        });
+
+        app.MapGet("/admin/v1/tenants/{tenantId}/accounts/{accountId}/memories", async (
+            HttpContext ctx,
+            string tenantId,
+            string accountId,
+            WorkerTokenAuthenticator auth) =>
+        {
+            var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ReadUserMemory).ConfigureAwait(false);
+            return FailResult(a.Failure ?? new AuthFailure(StatusCodes.Status403Forbidden, "ADMIN_PRIVACY_DENIED", "禁止管理员读取用户个人记忆（R-10）。"));
+        });
+    }
+
+    private static IResult FailResult(AuthFailure failure) =>
+        Results.Json(new { errorCode = failure.ErrorCode, message = failure.Message }, CoreDigest.Json, statusCode: failure.StatusCode);
+
+    private static IResult ToHttpResult<T>(ServiceOutcome<T> outcome) =>
+        outcome.Succeeded
+            ? Results.Json(outcome.Value, CoreDigest.Json, statusCode: outcome.StatusCode)
+            : Results.Json(new { errorCode = outcome.ErrorCode, message = outcome.ErrorMessage }, CoreDigest.Json, statusCode: outcome.StatusCode);
+
+    private static async Task WriteJsonErrorAsync(HttpContext ctx, int statusCode, string errorCode, string message, CancellationToken ct)
+    {
+        ctx.Response.StatusCode = statusCode;
+        ctx.Response.ContentType = "application/json; charset=utf-8";
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new { errorCode, message }, CoreDigest.Json);
+        await ctx.Response.Body.WriteAsync(bytes, ct).ConfigureAwait(false);
+        await ctx.Response.Body.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task WriteSseFrameAsync(HttpResponse response, string epoch, long? id, string eventType, string dataJson, CancellationToken ct)
+    {
+        var sb = new StringBuilder();
+        if (id.HasValue)
+            sb.Append("id: ").Append(WorkerEventCursor.Format(epoch, id.Value)).Append('\n');
+        sb.Append("event: ").Append(eventType).Append('\n');
+        foreach (var line in dataJson.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            sb.Append("data: ").Append(line).Append('\n');
+        sb.Append('\n');
+
+        var bytes = CoreDigest.Utf8.GetBytes(sb.ToString());
+        await response.Body.WriteAsync(bytes, ct).ConfigureAwait(false);
+        await response.Body.FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    private sealed class UnconfiguredCoreModelClient : ICoreModelClient
+    {
+        public Task<CoreModelResponse> CompleteAsync(
+            CoreModelRequest request,
+            Func<string, CancellationToken, Task> onTextDelta,
+            CancellationToken ct = default) =>
+            throw new AgentCoreException("MODEL_CLIENT_NOT_CONFIGURED", "尚未配置服务端模型池客户端。");
+    }
+}
