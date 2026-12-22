@@ -101,7 +101,7 @@ public sealed class HttpEmploymentStatusClient : IEmploymentStatusClient, IDispo
         }
         else
         {
-            var handler = new SocketsHttpHandler { AllowAutoRedirect = false };
+            var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
             this.httpClient = new HttpClient(handler) { Timeout = timeout ?? TimeSpan.FromSeconds(10) };
             ownsClient = true;
         }

@@ -62,11 +62,13 @@ public static class WorkerEndpointPolicy
 
     /// <summary>
     /// R-8: Never follows a 3xx and re-checks the resolved address on every connection, so a name that starts to
-    /// resolve to a metadata address is refused too. Behind an egress proxy the check applies to the proxy's address.
+    /// resolve to a metadata address is refused too. Keeps no cookies: the clients built on it serve many employees, and
+    /// one employee's login cookie must not travel with another's request. Behind an egress proxy the check applies to the proxy's address.
     /// </summary>
     public static SocketsHttpHandler CreateHandler() => new()
     {
         AllowAutoRedirect = false,
+        UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
         ConnectCallback = ConnectAsync
     };

@@ -49,10 +49,58 @@ internal sealed record McpClientLimits(int MaxResponseBytes, TimeSpan RequestTim
 {
     public int MaxEvents { get; init; } = 1000;
     public int MaxServerRequests { get; init; } = 16;
-    public int MaxResumes { get; init; } = 10;
+
+    /// <summary>Lowest pause between resumptions of one stream, whatever `retry` the server asks for.</summary>
+    public TimeSpan MinResumeInterval { get; init; } = TimeSpan.FromMilliseconds(250);
 }
 
-internal sealed record McpTool(string Name, string Description, string InputSchemaJson, bool ReadOnlyHint);
+internal sealed record McpTool(string Name, string Description, JsonElement InputSchema, bool ReadOnlyHint);
+
+/// <summary>The parameters of one tools/call, already serialized: only the envelope is added when it is sent.</summary>
+internal sealed class McpToolCallRequest
+{
+    // The canonical payload hash of a confirmation card covers the same depth (CoreDigest.CanonicalJsonSha256).
+    private const int MaxArgumentsDepth = 24;
+
+    /// <summary>Completes a message for the employee or the model.</summary>
+    public static readonly string ArgumentsProblem = $"工具参数必须是有效的 JSON 对象，不能有重复的键，嵌套不能超过 {MaxArgumentsDepth} 层。";
+
+    private McpToolCallRequest(JsonElement parameters, bool isWrite) => (Parameters, IsWrite) = (parameters, isWrite);
+
+    public JsonElement Parameters { get; }
+    public bool IsWrite { get; }
+
+    /// <summary>
+    /// True when the arguments are an object that can be sent on unchanged. Duplicate keys are refused because two readers
+    /// may pick different values, and then the employee would confirm one and the server execute the other.
+    /// </summary>
+    public static bool TryParseArguments(string? json, out JsonElement arguments)
+    {
+        arguments = default;
+        try
+        {
+            using var doc = JsonDocument.Parse(
+                string.IsNullOrWhiteSpace(json) ? "{}" : json,
+                new JsonDocumentOptions { MaxDepth = MaxArgumentsDepth, AllowDuplicateProperties = false });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
+            // Fails for text that is not valid Unicode.
+            arguments = JsonSerializer.SerializeToElement(doc.RootElement, McpClientSession.Wire);
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    public static McpToolCallRequest Create(string name, JsonElement arguments, object? meta, bool isWrite) =>
+        new(
+            JsonSerializer.SerializeToElement(
+                meta is null ? new { name, arguments } : (object)new Dictionary<string, object> { ["name"] = name, ["arguments"] = arguments, ["_meta"] = meta },
+                McpClientSession.Wire),
+            isWrite);
+}
 
 internal sealed record McpToolResult(string Text, bool IsError, JsonElement? Meta);
 
@@ -181,27 +229,24 @@ internal sealed class McpClientSession : IAsyncDisposable
     private static McpTool? ReadTool(JsonElement item)
     {
         if (item.ValueKind != JsonValueKind.Object ||
-            OptionalString(item, "name") is not { Length: > 0 and <= 128 } name || name.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) ||
+            OptionalString(item, "name") is not { } name || !McpToolSchema.IsIdentifier(name, 128) ||
             !item.TryGetProperty("inputSchema", out var schema) || !McpToolSchema.TryValidate(schema, out _))
         {
             return null;
         }
         var readOnly = item.TryGetProperty("annotations", out var a) && a.ValueKind == JsonValueKind.Object &&
                        a.TryGetProperty("readOnlyHint", out var hint) && hint.ValueKind == JsonValueKind.True;
-        return new McpTool(name, OptionalString(item, "description") ?? string.Empty, schema.GetRawText(), readOnly);
+        return new McpTool(name, OptionalString(item, "description") ?? string.Empty, schema.Clone(), readOnly);
     }
 
     /// <summary>
-    /// Sends tools/call exactly once. With <paramref name="isWrite"/> an unanswered call is left alone afterwards: cancelling
-    /// it or ending its session could stop a write half-way.
+    /// Sends tools/call exactly once. A write that did not provably finish is left alone afterwards: cancelling it or ending
+    /// its session could stop it half-way.
     /// </summary>
-    public async Task<McpToolResult> CallToolAsync(string name, JsonElement arguments, object? meta, bool isWrite, CancellationToken ct)
+    public async Task<McpToolResult> CallToolAsync(McpToolCallRequest call, CancellationToken ct)
     {
-        keepRunning = isWrite;
-        var result = await RequestAsync(
-            "tools/call",
-            meta is null ? new { name, arguments } : new Dictionary<string, object> { ["name"] = name, ["arguments"] = arguments, ["_meta"] = meta },
-            ct).ConfigureAwait(false);
+        keepRunning = call.IsWrite;
+        var result = await RequestAsync("tools/call", call.Parameters, ct).ConfigureAwait(false);
         keepRunning = false;
         return Parse(() => ReadToolResult(result));
     }
@@ -271,7 +316,7 @@ internal sealed class McpClientSession : IAsyncDisposable
                 onAccepted?.Invoke(response);
                 return await ReadAnswerAsync(id, response, timeoutCt).ConfigureAwait(false);
             }
-            catch (McpException ex) when (ex.Failure is McpFailure.RpcError or McpFailure.HttpStatus or McpFailure.SessionExpired or McpFailure.Redirect)
+            catch (McpException ex) when (ProvesTheEnd(ex) || (!keepRunning && ex.Failure is McpFailure.HttpStatus or McpFailure.Redirect))
             {
                 unanswered = null;
                 throw;
@@ -280,6 +325,14 @@ internal sealed class McpClientSession : IAsyncDisposable
         unanswered = null;
         return result;
     }
+
+    // A 5xx, a 408 or a redirect can come from something in front of the server while the tool is still running.
+    private static bool ProvesTheEnd(McpException ex) => ex.Failure switch
+    {
+        McpFailure.RpcError or McpFailure.SessionExpired => true,
+        McpFailure.HttpStatus => ex.HttpStatus is >= 400 and < 500 and not (int)HttpStatusCode.RequestTimeout,
+        _ => false
+    };
 
     /// <summary>Applies the request timeout and turns transport and parsing errors into <see cref="McpException"/>.</summary>
     private async Task<T> GuardAsync<T>(Func<CancellationToken, Task<T>> exchange, CancellationToken ct)
@@ -323,8 +376,8 @@ internal sealed class McpClientSession : IAsyncDisposable
         }
     }
 
-    // Arguments were bounded when they were accepted; the envelope adds nesting of its own.
-    private static readonly JsonSerializerOptions Wire = new(CoreDigest.Json) { MaxDepth = 64 };
+    // Room for the envelope around arguments of the depth that McpToolCallRequest admits.
+    internal static readonly JsonSerializerOptions Wire = new(CoreDigest.Json) { MaxDepth = 64 };
 
     private static StringContent Message(object message) =>
         new(JsonSerializer.Serialize(message, Wire), CoreDigest.Utf8, "application/json");
@@ -434,10 +487,13 @@ internal sealed class McpClientSession : IAsyncDisposable
 
         if (await ReadStreamAsync(id, response, state, ct).ConfigureAwait(false) is { } answer)
             return answer;
-        // The server may close the connection and deliver the answer to a GET that names the last event. This never repeats the request.
-        for (var resumes = 0; state.LastEventId is not null && resumes < limits.MaxResumes; resumes++)
+        // The server may close the connection and deliver the answer to a GET that names the last event. This never repeats
+        // the request. It goes on until the request's deadline (ct) or the event limit, where each resumption counts as one.
+        while (state.LastEventId is not null)
         {
-            await Task.Delay(state.Retry, ct).ConfigureAwait(false);
+            if (++state.Events > limits.MaxEvents)
+                throw new McpException(McpFailure.TooLarge);
+            await Task.Delay(state.Retry > limits.MinResumeInterval ? state.Retry : limits.MinResumeInterval, ct).ConfigureAwait(false);
             using var resumed = await SendAsync(HttpMethod.Get, null, state.LastEventId, ct).ConfigureAwait(false);
             if (resumed.StatusCode != HttpStatusCode.OK || resumed.Content.Headers.ContentType?.MediaType != "text/event-stream")
                 break;

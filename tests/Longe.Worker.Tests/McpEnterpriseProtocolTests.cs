@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Longe.Agent.Core;
 using Longe.Agent.Core.Ports;
+using Longe.Worker.Mcp;
 using Longe.Worker.Storage;
 using Microsoft.AspNetCore.Http;
 
@@ -539,5 +540,164 @@ public sealed class McpEnterpriseProtocolTests
         await using var _s = s;
         await using var _v = server;
         Assert.Contains("不符合 MCP 协议", await ReadAsync(s, await s.CreateSessionAsync()));
+    }
+
+    // --- independent review of 86ec855 ---
+
+    private static EnterpriseMcpHttpInvokeRequest Direct(string url, string tenant = "t", string account = "a", bool isWrite = true, string arguments = "{}") =>
+        new(url, tenant, account, 1, $"token-{account}", "w", arguments, isWrite ? new EnterpriseWriteContract("r", "v1", "idem", "dec") : null);
+
+    [Fact]
+    public async Task R8_CookieOfOneEmployee_IsNeverSentForAnother()
+    {
+        var cookies = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var requests = 0;
+        var endpoint = Answering(McpEndpoint.Text("x"));
+        await using var server = await LoopbackServer.StartAsync(async ctx =>
+        {
+            Interlocked.Increment(ref requests);
+            if (ctx.Request.Headers.TryGetValue("Cookie", out var cookie))
+                cookies.Enqueue($"{ctx.Request.Path} {cookie}");
+            ctx.Response.Headers.SetCookie = $"SSO={Guid.NewGuid():N}; Path=/";
+            if (ctx.Request.Path == "/mcp")
+                await endpoint.HandleAsync(ctx);
+            else
+                await ctx.Response.WriteAsync("{}");
+        });
+        using var enterprise = new HttpEnterpriseMcpClient();
+        using var exchange = new Longe.Worker.Auth.HttpTokenExchangeClient(new() { ExchangeEndpoint = new Uri(server.Url("/token")), ServiceAssertionToken = "s" });
+        using var employment = new Longe.Worker.Routines.HttpEmploymentStatusClient(new Uri(server.Url("/employment")));
+        foreach (var (tenant, account) in new[] { ("t1", "alice"), ("t2", "bob") })
+        {
+            Assert.True((await enterprise.InvokeAsync(Direct(server.Url("/mcp"), tenant, account, isWrite: false))).Succeeded);
+            await exchange.ExchangeAsync(new(tenant, account, 1, "w", Longe.Worker.Auth.TokenExchangePurpose.Interactive));
+            await employment.CheckStatusAsync(tenant, account, 1);
+        }
+        Assert.True(requests >= 12);
+        Assert.Empty(cookies);
+        // The model client uses the same handler.
+        using var handler = Longe.Worker.Policy.WorkerEndpointPolicy.CreateHandler();
+        Assert.False(handler.UseCookies);
+    }
+
+    [Theory]
+    [InlineData(500, false)]
+    [InlineData(502, false)]
+    [InlineData(504, false)]
+    [InlineData(408, false)]
+    [InlineData(307, false)]
+    [InlineData(422, true)]
+    [InlineData(403, true)]
+    [InlineData(200, true)]
+    public async Task R9_SessionIsEnded_OnlyWhenTheWriteProvablyFinished(int status, bool ended)
+    {
+        var endpoint = Answering(McpEndpoint.Text("done"));
+        endpoint.Intercept = (ctx, method, _) =>
+        {
+            if (method != "tools/call" || status == 200)
+                return Task.FromResult(false);
+            ctx.Response.StatusCode = status;
+            return Task.FromResult(true);
+        };
+        await using var server = await LoopbackServer.StartAsync(endpoint.HandleAsync);
+        using var client = new HttpEnterpriseMcpClient();
+        var response = await client.InvokeAsync(Direct(server.Url()));
+        Assert.Equal(ended, response.Effect != EnterpriseCallEffect.Unknown);
+        Assert.Equal(ended ? 1 : 0, endpoint.Requests.Count(r => r.HttpMethod == "DELETE"));
+        Assert.Equal(0, endpoint.Count("notifications/cancelled"));
+    }
+
+    public static TheoryData<string> UnsendableArguments => new()
+    {
+        """{"expectedVersion":"v1","t":""" + new string('[', 62) + new string(']', 62) + "}",
+        """{"expectedVersion":"v1","t":""" + new string('[', 30) + new string(']', 30) + "}",
+        """{"expectedVersion":"v1","t":"\ud83d"}""",
+        """{"expectedVersion":"v1","amount":1,"amount":1000000}""",
+        "[]",
+        "{"
+    };
+
+    [Theory]
+    [MemberData(nameof(UnsendableArguments))]
+    public async Task R2_ArgumentsThatCannotBeSent_AreRejectedUnsent_AndNeverReachACard(string arguments)
+    {
+        var endpoint = Answering(McpEndpoint.Text("x", meta: Labelled));
+        var (s, server) = await StartAsync(endpoint, isWrite: true);
+        await using var _s = s;
+        await using var _v = server;
+        using var client = new HttpEnterpriseMcpClient();
+        var response = await client.InvokeAsync(Direct(server.Url("/mcp"), arguments: arguments));
+        Assert.Equal((EnterpriseCallEffect.Rejected, "INVALID_TOOL_ARGUMENTS"), (response.Effect, response.ErrorCode));
+
+        Assert.Contains("工具参数", await ReadAsync(s, await s.CreateSessionAsync(), arguments));
+        Assert.Empty(endpoint.Requests);
+    }
+
+    [Fact]
+    public async Task S10_ServerThatPollsWithAShortRetry_IsFollowedToTheResult()
+    {
+        var polls = 0;
+        var endpoint = McpEndpoint.AnsweringCallsWith(async ctx =>
+        {
+            ctx.Response.ContentType = "text/event-stream";
+            await ctx.Response.WriteAsync("id: e0\nretry: 1\ndata: \n\n");
+        });
+        await using var server = await LoopbackServer.StartAsync(async ctx =>
+        {
+            if (!HttpMethods.IsGet(ctx.Request.Method))
+            {
+                await endpoint.HandleAsync(ctx);
+                return;
+            }
+            var poll = Interlocked.Increment(ref polls);
+            ctx.Response.ContentType = "text/event-stream";
+            await ctx.Response.WriteAsync(poll < 15
+                ? $"id: e{poll}\nretry: 1\ndata: \n\n"
+                : "data: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[]}}\n\n");
+        });
+        using var client = new HttpEnterpriseMcpClient();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(EnterpriseCallEffect.Completed, (await client.InvokeAsync(Direct(server.Url()))).Effect);
+        Assert.Equal((15, 1), (polls, endpoint.Count("tools/call")));
+        Assert.True(clock.Elapsed >= TimeSpan.FromSeconds(3), "polls are at least 250 ms apart");
+    }
+
+    [Theory]
+    [InlineData("EVENTS", McpFailure.TooLarge)]
+    [InlineData("DEADLINE", McpFailure.TimedOut)]
+    internal async Task S10_EndlessPolling_StopsAtTheEventLimitOrTheDeadline(string limit, McpFailure expected)
+    {
+        var endpoint = McpEndpoint.AnsweringCallsWith(ctx => Poll(ctx));
+        await using var server = await LoopbackServer.StartAsync(ctx => HttpMethods.IsGet(ctx.Request.Method) ? Poll(ctx) : endpoint.HandleAsync(ctx));
+        using var http = new HttpClient();
+        var limits = limit == "EVENTS"
+            ? new McpClientLimits(1 << 20, TimeSpan.FromSeconds(30)) { MaxEvents = 4 }
+            : new McpClientLimits(1 << 20, TimeSpan.FromSeconds(1));
+        await using var session = await McpClientSession.ConnectAsync(http, server.Url(), new Dictionary<string, string>(), limits, default);
+        var call = McpToolCallRequest.Create("w", JsonDocument.Parse("{}").RootElement, meta: null, isWrite: true);
+        Assert.Equal(expected, (await Assert.ThrowsAsync<McpException>(() => session.CallToolAsync(call, default))).Failure);
+
+        static Task Poll(HttpContext ctx)
+        {
+            ctx.Response.ContentType = "text/event-stream";
+            return ctx.Response.WriteAsync("id: e\nretry: 0\n\n");
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"type":"object","properties":{"expectedVersion":{"type":"string"}},"type":"object"}""")]
+    [InlineData("""{"type":"object","properties":{"expectedVersion":{"type":"string"},"a":{"type":"string","type":"number"}}}""")]
+    [InlineData("""{"type":"object","properties":{"expectedVersion":{"type":"string"},"a":{"enum":[{"x":1,"\u0078":2}]}}}""")]
+    [InlineData("""{"type":"object","properties":{"expectedVersion":{"type":"string"}},"required":null}""")]
+    public async Task S10_SchemaWithDuplicateKeys_Is400(string schema)
+    {
+        await using var s = await WorkerScenario.StartAsync();
+        using var body = JsonDocument.Parse($$"""
+            {"toolName":"w","endpointUrl":"https://erp.example.com/mcp","description":"d","isWrite":true,"defaultSensitivity":"internal",
+             "requiresExpectedVersion":true,"requiresIdempotencyKey":true,"inputSchema":{{schema}}}
+            """);
+        using var response = await s.Host.SendAsync(HttpMethod.Post, WorkerScenario.AdminPath("enterprise-mcp/tools"), s.AdminToken, body.RootElement);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("INVALID_INPUT_SCHEMA", await WorkerScenario.ErrorCodeAsync(response));
     }
 }

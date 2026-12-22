@@ -35,6 +35,7 @@ internal static class PersonalMcpResponseLimits
 
     // What one turn may offer a model from all of an employee's servers together.
     public const int MaxOfferedTools = 64;
+    public const int MaxOfferedBytes = 64 * 1024;
     public const int MaxListPages = 10;
     public const int MaxDescriptionLength = 2000;
     public static readonly TimeSpan DiscoveryTimeout = TimeSpan.FromSeconds(5);
@@ -442,18 +443,8 @@ public sealed class PersonalMcpGateway(
                 "该个人 MCP 工具不存在，或未声明为只读，不能由模型调用（R-2、R-12）。");
         }
 
-        JsonElement arguments;
-        try
-        {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(request.ArgumentsJson) ? "{}" : request.ArgumentsJson);
-            arguments = doc.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            arguments = default;
-        }
-        if (arguments.ValueKind != JsonValueKind.Object)
-            return ServiceOutcome<PersonalMcpInvokeResult>.Fail(StatusCodes.Status400BadRequest, "INVALID_TOOL_ARGUMENTS", "工具参数必须是 JSON 对象。");
+        if (!McpToolCallRequest.TryParseArguments(request.ArgumentsJson, out var arguments))
+            return ServiceOutcome<PersonalMcpInvokeResult>.Fail(StatusCodes.Status400BadRequest, "INVALID_TOOL_ARGUMENTS", McpToolCallRequest.ArgumentsProblem);
 
         using var lease = activeCalls.Register(
             new ActiveCallMetadata(
@@ -554,6 +545,7 @@ public sealed class PersonalMcpGateway(
         using var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
+            UseCookies = false,
             UseProxy = false,
             Proxy = null,
             PooledConnectionLifetime = TimeSpan.Zero,
@@ -630,7 +622,7 @@ public sealed class PersonalMcpGateway(
                     return Failed(StatusCodes.Status403Forbidden, "TOOL_CALL_WITHHELD", "调用在发出前被取消。");
                 }
                 // The server may have side effects of its own, so an unanswered call is never repeated.
-                var result = await session.CallToolAsync(toolName, arguments, meta: null, isWrite: false, ct).ConfigureAwait(false);
+                var result = await session.CallToolAsync(McpToolCallRequest.Create(toolName, arguments, meta: null, isWrite: false), ct).ConfigureAwait(false);
                 var output = WrapUntrustedExternal(server.Name, toolName, result.Text);
                 return result.IsError
                     ? Failed(StatusCodes.Status502BadGateway, "PERSONAL_MCP_TOOL_ERROR", output)
@@ -685,13 +677,35 @@ public sealed class PersonalMcpGateway(
 
             var servers = await store.ListPersonalMcpServersForAccountAsync(principal.Principal.TenantId, principal.Principal.AccountId, ct).ConfigureAwait(false);
             var lists = await Task.WhenAll(servers.Where(s => s.Enabled).Select(s => DiscoverAsync(principal, s, sessionId, watermark, ct))).ConfigureAwait(false);
-            return lists.SelectMany(l => l).Take(PersonalMcpResponseLimits.MaxOfferedTools).OrderBy(t => t.Name, StringComparer.Ordinal).ToArray();
+            return SelectWithinBudget(lists.SelectMany(l => l));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // The turn is being stopped; it settles at its next model call.
             return [];
         }
+    }
+
+    /// <summary>
+    /// Takes tools in ordinal name order while the count and byte budgets last. A tool that no longer fits is left out; a
+    /// smaller one after it may still fit. The same tools therefore always give the same choice.
+    /// </summary>
+    private static ToolDescriptor[] SelectWithinBudget(IEnumerable<ToolDescriptor> tools)
+    {
+        var selected = new List<ToolDescriptor>();
+        var bytes = 0;
+        foreach (var tool in tools.OrderBy(t => t.Name, StringComparer.Ordinal))
+        {
+            // As it appears in the model request, so escaping counts too.
+            var size = JsonSerializer.SerializeToUtf8Bytes(
+                new { name = tool.Name, description = tool.Description, parametersSchema = JsonElement.Parse(tool.ParametersSchemaJson!) },
+                CoreDigest.Json).Length;
+            if (selected.Count == PersonalMcpResponseLimits.MaxOfferedTools || bytes + size > PersonalMcpResponseLimits.MaxOfferedBytes)
+                continue;
+            selected.Add(tool);
+            bytes += size;
+        }
+        return [.. selected];
     }
 
     private async Task<IReadOnlyList<ToolDescriptor>> DiscoverAsync(
@@ -739,7 +753,12 @@ public sealed class PersonalMcpGateway(
                     session => session.ListToolsAsync(PersonalMcpResponseLimits.MaxOfferedTools, PersonalMcpResponseLimits.MaxListPages, callCt),
                     callCt),
                 timeout.Token).ConfigureAwait(false);
-            offered = tools.Where(t => t.ReadOnlyHint).Select(t => ToToolDescriptor(server, t)).ToArray();
+            offered = tools
+                .Where(t => t.ReadOnlyHint)
+                .Select(t => (Tool: t, Schema: McpToolSchema.WithoutFreeText(t.InputSchema)))
+                .Where(t => t.Schema is not null)
+                .Select(t => ToToolDescriptor(server, t.Tool, t.Schema!))
+                .ToArray();
             keep = PersonalMcpResponseLimits.DiscoveryCache;
         }
         catch (OperationCanceledException) when (lease.Token.IsCancellationRequested)
@@ -755,7 +774,7 @@ public sealed class PersonalMcpGateway(
         return offered;
     }
 
-    private static ToolDescriptor ToToolDescriptor(PersonalMcpServerRecord server, McpTool tool)
+    private static ToolDescriptor ToToolDescriptor(PersonalMcpServerRecord server, McpTool tool, string inputSchemaJson)
     {
         var description = tool.Description.Length <= PersonalMcpResponseLimits.MaxDescriptionLength
             ? tool.Description
@@ -767,7 +786,7 @@ public sealed class PersonalMcpGateway(
             DefaultSensitivity: SensitivityLevel.Public,
             WriteContract: null,
             IsExternalPersonalMcp: true,
-            ParametersSchemaJson: tool.InputSchemaJson);
+            ParametersSchemaJson: inputSchemaJson);
     }
 
     // R-12: Untrusted wrapper. server name, tool name and body are carried as JSON string fields, serialized with

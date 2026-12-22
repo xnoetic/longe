@@ -111,18 +111,14 @@ public sealed class HttpEnterpriseMcpClient : IEnterpriseMcpHttpClient, IDisposa
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        JsonElement arguments;
-        try
-        {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(request.ArgumentsJson) ? "{}" : request.ArgumentsJson);
-            arguments = doc.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            arguments = default;
-        }
-        if (arguments.ValueKind != JsonValueKind.Object)
-            return new(EnterpriseCallEffect.Rejected, StatusCodes.Status400BadRequest, "错误：工具参数必须是 JSON 对象，未发出调用。", ErrorCode: "INVALID_TOOL_ARGUMENTS");
+        if (!McpToolCallRequest.TryParseArguments(request.ArgumentsJson, out var arguments))
+            return new(EnterpriseCallEffect.Rejected, StatusCodes.Status400BadRequest, $"错误：{McpToolCallRequest.ArgumentsProblem}未发出调用。", ErrorCode: "INVALID_TOOL_ARGUMENTS");
+        // Serialized before anything is sent: from here on a failure of ours cannot be mistaken for an unknown outcome.
+        var call = McpToolCallRequest.Create(
+            request.ToolName,
+            arguments,
+            request.Write is null ? null : new Dictionary<string, object> { [WriteMetaKey] = request.Write },
+            isWrite: request.Write is not null);
 
         var headers = new Dictionary<string, string>
         {
@@ -139,12 +135,7 @@ public sealed class HttpEnterpriseMcpClient : IEnterpriseMcpHttpClient, IDisposa
                 return new(EnterpriseCallEffect.NotSent, StatusCodes.Status403Forbidden, "调用在发出前被取消。", ErrorCode: "TOOL_CALL_WITHHELD");
 
             sent = true;
-            var result = await session.CallToolAsync(
-                request.ToolName,
-                arguments,
-                request.Write is null ? null : new Dictionary<string, object> { [WriteMetaKey] = request.Write },
-                isWrite: request.Write is not null,
-                request.Write is null ? ct : CancellationToken.None).ConfigureAwait(false);
+            var result = await session.CallToolAsync(call, request.Write is null ? ct : CancellationToken.None).ConfigureAwait(false);
             return FromResult(result);
         }
         catch (McpException ex)

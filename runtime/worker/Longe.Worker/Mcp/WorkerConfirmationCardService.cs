@@ -67,6 +67,10 @@ public sealed class WorkerConfirmationCardService(
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(tool);
 
+        // R-2 §3–§4: What cannot be sent exactly as shown never gets a card.
+        if (!McpToolCallRequest.TryParseArguments(argumentsJson, out _))
+            return ServiceOutcome<WorkerDecisionRecord>.Fail(StatusCodes.Status400BadRequest, "INVALID_TOOL_ARGUMENTS", $"错误：{McpToolCallRequest.ArgumentsProblem}");
+
         var (targetRef, expectedVersion) = ExtractTargetAndVersion(argumentsJson, tool.ToolName);
 
         // R-2 §3, A-11: A tool registered with requiresExpectedVersion never gets a card without a bound version —

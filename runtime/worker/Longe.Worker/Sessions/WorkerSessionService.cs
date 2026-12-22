@@ -1362,13 +1362,22 @@ public sealed class WorkerSessionService(
 
                         var pmcpServerId = rest[..sep];
                         var pmcpToolName = rest[(sep + 1)..];
-                        var pmcpOutcome = await personalMcpGateway.InvokeAsync(
-                            principal,
-                            pmcpServerId,
-                            new InvokePersonalMcpRequest(pmcpToolName, call.ArgumentsJson, sessionId),
-                            explicitWatermark: watermark,
-                            ct: turnCt,
-                            offeredTools: personalTools).ConfigureAwait(false);
+                        ServiceOutcome<PersonalMcpInvokeResult> pmcpOutcome;
+                        try
+                        {
+                            pmcpOutcome = await personalMcpGateway.InvokeAsync(
+                                principal,
+                                pmcpServerId,
+                                new InvokePersonalMcpRequest(pmcpToolName, call.ArgumentsJson, sessionId),
+                                explicitWatermark: watermark,
+                                ct: turnCt,
+                                offeredTools: personalTools).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (turnCt.IsCancellationRequested)
+                        {
+                            await FinalizeStoppedAsync(sessionId, taskId, requestId, fingerprint, acceptedSeq, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
+                            return;
+                        }
 
                         if (!pmcpOutcome.Succeeded || pmcpOutcome.Value is null)
                         {
