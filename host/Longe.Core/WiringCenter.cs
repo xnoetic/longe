@@ -6,14 +6,17 @@ using System.Text.Json.Serialization;
 namespace Longe.Core;
 
 /// <summary>R-6, D-92 first point. One application in a wiring as the owner sees it: always the real one, with
-/// its publisher's key fingerprint. Never sent to an application.</summary>
-public sealed record WiringParty(string? Key, string Name, string Publisher, string PackageId, long Revision);
+/// its publisher's key fingerprint. <c>Changes</c>: which operations of the interface it opens change data (R-29),
+/// for a candidate whose package is there. Never sent to an application.</summary>
+public sealed record WiringParty(string? Key, string Name, string Publisher, string PackageId, long Revision, string[]? Changes = null);
 
 /// <summary>R-6, R-31. One interface an application wants, who it is wired to and what a call would get now.
 /// <c>Own</c>: it uses the part it carries itself. <c>Idle</c>: the application that took that part over and is
-/// disabled or in repair. <c>Ended</c>: why the last accepted call was dropped, in this run only.</summary>
+/// disabled or in repair. <c>Ended</c>: why the last accepted call was dropped, in this run only.
+/// <c>Carries</c>: it can go back to a part of its own. <c>Default</c>: given by the bundled plan (T-48).</summary>
 public sealed record WiringRow(WiringParty User, string Interface, bool Many, string[] Scope, WiringParty? Provider, bool Own,
-    string Code, WiringReason[] Reasons, WiringParty[] Candidates, WiringReason? Ended, WiringParty? Idle = null);
+    string Code, WiringReason[] Reasons, WiringParty[] Candidates, WiringReason? Ended, WiringParty? Idle = null,
+    bool Carries = false, bool Default = false);
 
 /// <summary><c>Readable</c> is false when the consent file cannot be read: nothing is wired and nothing is overwritten.</summary>
 public sealed record WiringView(bool Readable, WiringRow[] Rows);
@@ -155,10 +158,11 @@ public sealed partial class ApplicationCenter
             {
                 var user = Side(node.Id,provider:false);
                 var candidates = world.Where(n => n.Id != node.Id && n.Offer(use.Interface) != null)
-                    .Select(n => Party(n.Id,n.Revision)).ToArray();
+                    .Select(n => Party(n.Id,n.Revision) with { Changes=slots[Key(n.Id)].Service.Changes(use.Interface) }).ToArray();
                 ended.TryGetValue((node.Id,use.Interface),out var last);
                 WiringRow Row(WiringParty? provider, bool own, string code, WiringReason[] reasons) =>
-                    new(Party(node.Id,node.Revision),use.Interface,use.Many,use.Scope,provider,own,code,reasons,candidates,last);
+                    new(Party(node.Id,node.Revision),use.Interface,use.Many,use.Scope,provider,own,code,reasons,candidates,last,
+                        Carries:!use.Many && node.Offer(use.Interface) != null);
                 var consents = (wiring?.Consents ?? []).Where(c => c.User == node.Id && c.Interface == use.Interface).ToArray();
                 if (node.Offer(use.Interface) != null && !consents.Any(c => Wiring.Live(user,Side(c.Provider,provider:true),c)))
                     rows.Add(Row(Party(node.Id,node.Revision),true,"OK",[]));
@@ -170,8 +174,8 @@ public sealed partial class ApplicationCenter
                     var reasons = Wiring.Explain(user,provider,c);
                     // R-34. It uses its own meanwhile. The owner still sees who took it over and why that one is out.
                     if (Wiring.Live(user,provider,c) && Wiring.OwnMeanwhile(user,provider,use.Interface))
-                        return Row(Party(node.Id,node.Revision),true,"OK",reasons) with { Idle=Party(c.Provider,provider.Revision) };
-                    return Row(Party(c.Provider,provider.Revision),false,Refusal(Wiring.Status(user,provider,c),provider),reasons);
+                        return Row(Party(node.Id,node.Revision),true,"OK",reasons) with { Idle=Party(c.Provider,provider.Revision),Default=c.Given };
+                    return Row(Party(c.Provider,provider.Revision),false,Refusal(Wiring.Status(user,provider,c),provider),reasons) with { Default=c.Given };
                 }));
             }
             return new WiringView(wiring != null,rows.ToArray());

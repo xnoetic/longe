@@ -66,6 +66,8 @@ def step(name, fn, *, requires=None):
 
 def build():
     run(["dotnet","build","host/Longe.slnx","--nologo","-c","Debug","-m:1"])
+    # S-38, R-35. Only the browser checks start it. It never ships and is not in the solution.
+    run(["dotnet","build","tests/Longe.WiringFixture","--nologo","-c","Debug","-m:1"])
     dll = ROOT / "host/Longe.Host/bin/Debug/net10.0/Longe.Host.dll"
     if not dll.is_file() or not (dll.parent / "Cordis.dll").is_file():
         raise ValueError("Host or runtime missing")
@@ -362,12 +364,13 @@ def browser():
     run(["python3","-B","build/check-results.py","windows.xml","windows.json"])
     if len(list(ET.parse(output("windows.xml")).iter("testcase"))) < 4:
         raise ValueError("Missing S-10 detached window checks")
-    # S-28, S-29, S-39 / R-36. Two applications calling each other in real pages, on the prebuilt Host.
+    # S-28 to S-39 / R-29 to R-36. Two applications calling each other in real pages, and every decision the
+    # owner takes about it, on the prebuilt Host. S-38 runs the same Host with a plan supplied from outside.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "wiring.xml"),"tests/browser/wiring.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","wiring.xml"])
-    if len(list(ET.parse(output("wiring.xml")).iter("testcase"))) < 2:
+    if len(list(ET.parse(output("wiring.xml")).iter("testcase"))) < 9:
         raise ValueError("Missing wiring checks between real pages")
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
@@ -399,7 +402,12 @@ def browser():
                  "developer-settings-1120","developer-settings-dark-1120","developer-out-of-range-1120","developer-data-version-390",
                  # D-81. The full-screen settings page carries the mark beside its own title.
                  "developer-settings-title-1120","developer-settings-title-390",
-                 "agent-usage-empty"):
+                 "agent-usage-empty",
+                 # M4, S-28 to S-38. What the owner reads and decides about wiring, at both widths, light and dark.
+                 *(f"wiring-{name}{tone}-{width}" for name in ("confirm","list","settings","takeover","retry","own",
+                   "upgraded","widened","reconfirm","losing","rekeyed","rekeyed-confirm","default")
+                   for tone in ("","-dark") for width in (1120,390)),
+                 *(f"wiring-{name}{tone}-390" for name in ("change","takeover-changed") for tone in ("","-dark"))):
         output(name + ".png")
     if sys.platform == "darwin":
         for name in ("agent-usage-rail","agent-usage-overview","agent-usage-hover","agent-usage-detail","agent-usage-scroll","agent-usage-dark",
@@ -658,7 +666,7 @@ result = {
     **CONTEXT,
     "scope": "M1 Host, M2 Workbench, M3 semantic design entry and M10 Longe Worker offline development checks, plus unwired legacy reuse batches",
     "outsideScope": ["native desktop shell", "third-party apps", "production packaging", "deployment",
-                     "wiring after a signing key change (D-15)", "wiring screens in application management (#134)",
+                     "wiring after a real signing key change (D-15)", "default wirings shipped with the product",
                      "physical offline test", "live model acceptance", "Windows-specific behavior", "full DSH equivalence",
                      "Longe Worker on a live PostgreSQL database"],
     "steps": steps,

@@ -14,7 +14,7 @@ function text(value) {
 }
 
 export function createWiring({ session, ended, open = url => new WebSocket(url),
-  address = 'ws://' + globalThis.location?.host + '/api/wiring/follow', clock = globalThis }) {
+  address = 'ws://' + globalThis.location?.host + '/api/wiring/follow', clock = globalThis, changed = () => {} }) {
   const pages = new Map()
   let socket = null, live = false, attempts = 0, timer = null, sequence = 0
 
@@ -50,6 +50,7 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
     const { key, generation, token } = page.lease
     send({ op: 'attend', page: page.id, key, generation, token })
     if (page.ready) send({ op: 'ready', page: page.id })
+    changed()
     for (const message of page.waiting.splice(0)) send(message)
   }
 
@@ -97,6 +98,7 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
       ready() {
         page.ready = true
         if (live && pages.has(page.id)) send({ op: 'ready', page: page.id })
+        changed()
       },
       call(name, operation, input = {}, connection) {
         const body = text(input)
@@ -119,6 +121,7 @@ export function createWiring({ session, ended, open = url => new WebSocket(url),
         if (!pages.delete(page.id)) return
         fail(page, 'WIRING_ENDED')
         if (live) send({ op: 'leave', page: page.id })
+        changed()
         if (pages.size) return
         // The last page here is gone. A page that opens next gets a connection of its own.
         const idle = socket

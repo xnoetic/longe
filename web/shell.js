@@ -13,6 +13,7 @@ import { startDetachedWindow } from './detached.js'
 import { backdropClose, commandMenu } from './controls.js'
 import { LEVELS, RESUMED, brief, createStorage, explain, userActed } from './storage.js'
 import { createWiring, relayWiring } from './wiring.js'
+import { createWirings } from './wirings.js'
 const el = id => document.getElementById(id)
 const credential = 'longe:session'
 const pendingKey = 'longe:operation'
@@ -47,7 +48,7 @@ const canExport = state => state.data.readable && state.data.saved
 const nextId = () => crypto.randomUUID().replaceAll('-','')
 let token, snapshot, errors = {}, filter = 'installed', current = 'library', active
 // Explicit window lifecycle ('booting' | 'launching' | 'ready' | 'ended') and
-// exclusive mutation phase ('idle' | 'packing' | 'previewing' | 'committing' | 'reconfirming' | 'switchingDeveloper').
+// exclusive mutation phase ('idle' | 'packing' | 'previewing' | 'committing' | 'reconfirming' | 'switchingDeveloper' | 'wiring').
 let windowPhase = 'booting', mutationPhase = 'idle'
 const isBusy = () => mutationPhase !== 'idle'
 // R-5, S-4/S-7, R-10. Single authoritative state per application key for pending operations:
@@ -946,7 +947,42 @@ function savePreferences(patch) {
 }
 
 // R-31, R-36. Application pages here that open or want interfaces share one connection.
-const wiring = createWiring({ session: () => token, ended: () => connection.ended || !token })
+const wiring = createWiring({ session: () => token, ended: () => connection.ended || !token, changed: () => { if (!isDetachedWindow) wirings.soon() } })
+// S-28 to S-38. The owner's side: what is wired, why it does not work now, and every decision about it.
+const wirings = createWirings({ api, node, button, icon, rows, modal, close, notice, report, permissions,
+  publisherOf: fingerprint => publisherOf(fingerprint),
+  find: key => snapshot?.applications.find(app => app.key === key),
+  openApp: app => activeEntry(app) ? openApp(app) : detail(app), detail: app => detail(app),
+  isBusy, isPaused: () => storage.paused, isUnavailable: () => connection.unavailable,
+  isFree: () => !connection.ended && !el('modal').open,
+  announce: () => changes.postMessage('changed'),
+  onChange() {
+    if (current === 'library' && !connection.ended && snapshot) renderWirings()
+    settingsPage?.sync({reason:'state'})
+  },
+  async exclusive(work) {
+    mutationPhase = 'wiring'
+    const held = [...el('modal').querySelectorAll('button')].filter(b => !b.disabled)
+    held.forEach(b => { b.disabled = true })
+    try { return await work() }
+    finally {
+      if (mutationPhase === 'wiring') mutationPhase = 'idle'
+      held.forEach(b => { b.disabled = false })
+    }
+  }
+})
+// The list is replaced as a whole. The control the person was on comes back by its wiring and its word.
+function renderWirings() {
+  const box = el('wirings'), held = box.contains(document.activeElement) ? document.activeElement : null
+  const row = held?.closest('[data-row]')?.dataset.row, word = held?.dataset.wire
+  const content = wirings.content()
+  box.hidden = !content.length
+  el('wiringList').replaceChildren(...content)
+  if (!held || box.hidden) return
+  const line = [...box.querySelectorAll('[data-row]')].find(item => item.dataset.row === row)
+  ;([...(line?.querySelectorAll('[data-wire]') ?? [])].find(b => b.dataset.wire === word) ??
+    line?.querySelector('[data-wire]') ?? el('wiringTitle')).focus({ preventScroll:true })
+}
 // S-26, S-27. Settings, the library and the workbench all show this one snapshot.
 const storage = createStorage({
   read: () => api('storage'), check: () => api('storage/recheck', {}),
@@ -1060,6 +1096,7 @@ const settingsPage=createSettingsPage({
   // M4. The same marks, refusals, developer mode and packing as the main 应用管理 (R-13..R-24).
   refusedAction:refused,
   explainAppOffer:(app,offer)=>explainOffer(app,offer),
+  wiringContent:options=>wirings.content(options),
   appMarks:app=>marks(app),
   developerState:()=>developer,
   developerHint,
@@ -1194,7 +1231,7 @@ function draw() {
   el('tools').hidden = el('filters').hidden && el('add').hidden
   renderPending()
   pageTitle(isList ? '应用管理' : active.name)
-  if (isList) renderList()
+  if (isList) { renderList(); renderWirings() }
   if (el('runtimeDialog').open) renderRuntime()
   if (changed && !active) desk.scrollTop=scrollPositions.get(current) || 0
   if (detailView && el('modal').open) refreshDetail()
@@ -1596,10 +1633,13 @@ async function preview(file,subject = null) {
 }
 // S-1, S-20..S-23. One review for a chosen file and for a folder packed just now. Nothing is installed
 // without the confirmation below; a dependency that is not present leaves no confirmation at all.
-function showReview(review,bundle,source) {
+function showReview(review,bundle,source,note) {
   const app = review.application, text = actionNames[review.action]
   const deps = review.dependencies || []
-  const facts = [node('p','签名验证通过。请核对这份本机安装包。'),
+  // D-93, D-95. Never installed yet: its first trial failed. Recorded as a restore, and it takes over like an install.
+  const retry = review.action === 'restore' && review.generation === 0
+  const facts = [...(note ? [node('p',note,'note')] : []),
+    node('p',(retry ? '「'+app.name+'」上次没有装成，这次等于重新安装。' : '')+'签名验证通过。请核对这份本机安装包。'),
     rows([['发布者',review.publisher],
       ['版本',review.currentVersion && review.action !== 'replace' ? review.currentVersion+' → '+app.version : app.version],
       ['来源',source],['声明能力',permissions(app.capabilities)],
@@ -1607,13 +1647,17 @@ function showReview(review,bundle,source) {
       ['试验接口',review.experimental?.length ? experimentalNote(review.experimental) : null]])]
   // R-16, D-63 fifth point. Each dependency as it stands now; another publisher's is marked, confirmed with this install.
   if (deps.length) facts.push(node('h3','依赖'),relations(deps,{ subject:review }))
+  // S-35, S-32. Whom it takes over from, and who loses an interface with it. Both are the Host's lists.
+  facts.push(...wirings.takeover(review),...wirings.losing(review))
   facts.push(identity(app.packageId,review.fingerprint,review.digest))
-  if (review.action !== 'install') facts.push(node('p','保留已有数据。当前窗口的凭据将在切换后失效。'))
+  if (review.action !== 'install' && !retry) facts.push(node('p','保留已有数据。当前窗口的凭据将在切换后失效。'))
   const change = { action:review.action, digest:review.digest, generation:review.generation,
     revision:review.revision, requestId:nextId() }
   const ready = deps.every(item => item.status === 'present')
   modal(text+'「'+app.name+'」',facts,[button('取消',close,'secondary'),...(ready ? [
-    button('确认'+text,() => commit({ key:review.key, change, package:bundle, seal:review.seal },app.name),'primary')] : [])])
+    // R-34. The list just shown goes with the confirmation. If it is different by then, nothing is installed.
+    button(retry && review.takeover?.length ? '恢复并接替' : '确认'+text,() => commit({ key:review.key, change, package:bundle, seal:review.seal,
+      takeover:(review.takeover ?? []).map(line => ({ user:line.user, interface:line.interface })) },app.name,source),'primary')] : [])])
 }
 function experimentalNote(names) {
   const box = node('span')
@@ -1926,11 +1970,11 @@ function runTrial(copy) {
     document.body.append(frame)
   })
 }
-async function commit(input,name) {
+async function commit(input,name,source) {
   if (isBusy() || outstanding().has(input.key) || connection.ended) return
   mutationPhase = 'committing'
   el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
-  let refusal = null
+  let refusal = null, applied = false
   try {
     if (input.change.digest != null) {
       const progress = node('p','正在用副本试运行…')
@@ -1945,12 +1989,13 @@ async function commit(input,name) {
     const receipt = await api('actions',input)
     el('modal').close()
     completed(input.key,input.change.requestId,receipt,false,name)
+    applied = receipt.phase === 'applied'
   } catch (e) {
     el('modal').close()
     const sent = unansweredId(input.key) === input.change.requestId
     if (e.confirmed && sent) remember(input.key,null)
     // R-21. The Host checks again at commit time; a refusal there is explained like the one before it.
-    if (e.confirmed && explained.has(e.code)) refusal = e
+    if (e.confirmed && (explained.has(e.code) || e.code === 'TAKEOVER_CHANGED' && input.package)) refusal = e
     else if (!sent || e.code !== 'OFFLINE') report(e)
   } finally {
     if (mutationPhase === 'committing') mutationPhase = 'idle'
@@ -1958,11 +2003,30 @@ async function commit(input,name) {
     renderPending()
     await refresh()
   }
-  if (refusal && !connection.ended && !el('modal').open) {
+  if (connection.ended || el('modal').open) return
+  // S-30, R-32. An upgrade says which wirings carried on, and each can be withdrawn there.
+  if (applied && input.change.action === 'upgrade') await wirings.upgraded(input.key,name)
+  // S-35, R-34. Back to the preview with the list as it is now. Nothing was installed.
+  else if (refusal?.code === 'TAKEOVER_CHANGED') await reviewAgain(input.package,name,source)
+  else if (refusal) {
     const app = snapshot.applications.find(item => item.key === input.key)
     modal('无法'+actionNames[input.change.action]+'「'+name+'」',
       explanation(refusal.code,refusal.info,{ context:input.change.action,subject:app?.installation }),
       [button('取消',close,'secondary')])
+  }
+}
+async function reviewAgain(bundle,name,source) {
+  mutationPhase = 'previewing'
+  try {
+    const review = await api('preview',bundle)
+    if (!connection.ended && !el('modal').open) showReview(review,bundle,source,'接替清单刚刚变了，还没有安装。请按现在的清单再看一次。')
+  } catch (e) {
+    if (connection.ended || el('modal').open) return
+    modal('无法添加应用',explanation(e.code,e.info,{ context:'preview' }),[button('取消',close,'secondary')])
+  } finally {
+    if (mutationPhase === 'previewing') mutationPhase = 'idle'
+    renderDeveloper()
+    renderPending()
   }
 }
 // A-29 / S-7. A read never takes the page's submission lock. Render each result as
@@ -2471,6 +2535,7 @@ function acceptState(data) {
   }
   expirePages()
   draw()
+  wirings.refresh().catch(report)
 }
 // D-27. A read-only management visit never asks for installation. Longe prepares
 // only the designated signed package, through the normal preview, trial and receipt.

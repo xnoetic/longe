@@ -206,6 +206,14 @@ public sealed partial class HostService(string home, PackageSource source, IStar
         }
     }
 
+    // R-29, D-92 sixth point. What the owner reads before agreeing. Null when there is no package to read it from.
+    internal string[]? Changes(string name)
+    {
+        lock (gate)
+            return Snapshot() is { } r && Installed(r)?.Application?.Provides?.FirstOrDefault(p => p.Interface == name) is { } offer ?
+                offer.Operations.Where(o => o.Effect == "write").Select(o => o.Name).ToArray() : null;
+    }
+
     // R-34. The takeovers this application's installs committed, for a consent file that missed one.
     internal WiringConsent[] Takeovers()
     {

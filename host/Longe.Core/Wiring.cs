@@ -27,10 +27,12 @@ public sealed record WiringClaims(string[] Capabilities, OfferClaim[] Offers, Us
 }
 
 /// <summary>T-46, R-30. The user's decision about one wiring. <c>UserAt</c> and <c>ProviderAt</c> are the
-/// revisions of the two records when it was made, never generations.</summary>
+/// revisions of the two records when it was made, never generations. <c>Given</c>: written from the bundled
+/// plan (R-35), not decided by the user. Only shown to the owner; no decision reads it.</summary>
 public sealed record WiringConsent(string User, string Provider, string Interface, string Digest, string[] Scope,
     string UserKey, string ProviderKey, string[] UserCapabilities, string[] ProviderCapabilities,
-    long UserAt, long ProviderAt, long Serial)
+    long UserAt, long ProviderAt, long Serial,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Given = false)
 {
     internal bool Valid => Identity(User) && Identity(Provider) && User != Provider && Interfaces.Named(Interface) &&
         Wiring.Hex(Digest) && Wiring.Hex(UserKey) && Wiring.Hex(ProviderKey) &&
@@ -153,9 +155,9 @@ public static class Wiring
         new(Math.Max(ledger.Next,checked(consent.Serial + 1)),
             [..ledger.Consents.Where(c => !Replaced(many,consent.Link,c)),consent],Settle(ledger,consent.Link));
 
-    public static WiringLedger? Confirm(IReadOnlyList<WiringNode> world, WiringLedger ledger, WiringLink link) =>
+    public static WiringLedger? Confirm(IReadOnlyList<WiringNode> world, WiringLedger ledger, WiringLink link, bool given = false) =>
         Mint(Find(world,link.User),Find(world,link.Provider),link.Interface,ledger.Next) is { } consent ?
-            Grant(ledger,consent,Find(world,link.User).Use(link.Interface)!.Many) : null;
+            Grant(ledger,consent with { Given=given },Find(world,link.User).Use(link.Interface)!.Many) : null;
 
     /// <summary>R-30 (revoked). Counts as decided, so a default wiring does not come back (R-35).</summary>
     public static WiringLedger Revoke(WiringLedger ledger, WiringLink link) =>
@@ -200,7 +202,7 @@ public static class Wiring
 
     /// <summary>R-35 (boot). The bundled plan gives each wiring once, when both sides declare it.</summary>
     public static WiringLedger Boot(IReadOnlyList<WiringNode> world, WiringLedger ledger, IEnumerable<WiringLink> plan) =>
-        plan.Aggregate(ledger,(l,link) => Fresh(world,l,link) ? Confirm(world,l,link) ?? l : l);
+        plan.Aggregate(ledger,(l,link) => Fresh(world,l,link) ? Confirm(world,l,link,given:true) ?? l : l);
 
     /// <summary>R-36 (begin). Accepted only while usable.</summary>
     public static WiringCall? Begin(WiringNode user, WiringNode provider, WiringLedger ledger, WiringConsent c) =>

@@ -124,13 +124,15 @@ public sealed partial class CenterScenarios
         Assert.Equal("WIRING_MISSING",await Ask(center,user));
         // Not installed: there is nothing to confirm it with.
         Assert.Equal("INTERFACE_NOT_DECLARED",Refused(() => center.ConfirmWiring(new(tasks,AppKey("test.notes@" + Fp(author)),Reading,1,1))).Code);
-        var notes = await Put(center,NotesApp());
+        var notes = await Put(center,NotesApp(provides:[new(Reading,[Opens().Operations[0],new("clear","write",[],[])])]));
         var provider = await Visit(center,notes,Says("随记"));
         Assert.Equal("WIRING_MISSING",await Ask(center,user));
         Assert.Equal(0,provider.Count);
         var row = Row(center,tasks);
         Assert.Equal(("WIRING_MISSING",(WiringParty?)null,false),(row.Code,row.Provider,row.Own));
+        // R-29. Before agreeing, the owner reads which operations of the real provider change data.
         Assert.Equal(notes,Assert.Single(row.Candidates).Key);
+        Assert.Equal(["clear"],row.Candidates[0].Changes!);
         Assert.False(File.Exists(Path.Combine(home,WiringLedger.File)));
 
         // Confirmed on a screen that showed an older record, or for something neither side declares.
@@ -620,6 +622,8 @@ public sealed partial class CenterScenarios
         Assert.Equal(how == "uninstall" ? "WIRING_MISSING" : "PROVIDER_STOPPED",await Ask(center,await Visit(center,writer),name:Models));
         var row = Row(center,bench);
         Assert.Equal((true,"OK",bench),(row.Own,row.Code,row.Provider!.Key));
+        // D-71 second point. Only it can go back to a part of its own.
+        Assert.Equal((true,false),(row.Carries,center.WiringState().Rows.Any(r => r.User.Key == writer && r.Carries)));
         Assert.Equal(how == "uninstall" ? null : models,row.Idle?.Key);
         if (how != "uninstall") Assert.Equal(["provider:" + (how == "disable" ? "disabled" : "repair")],Why(row));
         // Nothing was decided again: the same consents are on disk.
@@ -737,6 +741,7 @@ public sealed partial class CenterScenarios
         var notes = await Put(center,NotesApp());
         await Visit(center,notes,Says("随记"));
         Assert.Equal("随记",await Ask(center,await Visit(center,tasks)));
+        Assert.True(Row(center,tasks).Default);
         center.RevokeWiring(Between(center,tasks,notes));
         async Task Again()
         {
@@ -747,6 +752,9 @@ public sealed partial class CenterScenarios
         await Again();
         await Again();
         Assert.Equal("WIRING_MISSING",Row(center,tasks).Code);
+        // T-48. The same wiring, now the owner's own decision, is not a default any more.
+        Confirm(center,tasks,notes);
+        Assert.Equal((notes,false),(Row(center,tasks).Provider!.Key,Row(center,tasks).Default));
         var memo = await Put(center,MemoApp(taking:false));
         Confirm(center,tasks,memo);
         await Again();
