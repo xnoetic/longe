@@ -150,15 +150,19 @@ async function attachFiles(files,folders=new Set()){
   }
   if(conflict){adding=adding.filter(a=>!accepted.includes(a));actions();return}
   if(failed.length)alertBox(failed.join('\n'))
-  input.focus({preventScroll:true})
+  takeFocus()
 }
 // Runs in the same slot as autosave: leaving, sending and switching already wait for that slot.
 async function storeFile(row){
+  const turn=fileTurn
   do await flush();while(saving)
-  if(conflict||pending||aborted)throw Error('STALE')
+  if(turn!==fileTurn||conflict||pending||aborted)throw Error('STALE')
+  if(spacePaused())throw Error('STORAGE_PAUSED')
   await ensureSession()
-  const turn=fileTurn,target=session
+  if(turn!==fileTurn||aborted)throw Error('STALE')
+  const target=session
   while(saving)await saving
+  if(turn!==fileTurn||session!==target||aborted)throw Error('STALE')
   let error
   saving=(async()=>{
     for(let at=0;at<row.data.length;at+=fileLimits.piece)
@@ -166,7 +170,10 @@ async function storeFile(row){
         offset:at,data:base64(row.data.subarray(at,at+fileLimits.piece))}),turn)
     if(row.thumb)fileThumbs.set(row.id,Promise.resolve(row.thumb))
     if(row.note)fileNotes.set(row.id,row.note)
-  })().catch(e=>{if(!draftConflict(e))error=e}).finally(()=>{saving=null})
+  })().catch(e=>{
+    if(e?.message==='STORAGE_PAUSED'){spaceRefused();error=e}
+    else if(!draftConflict(e))error=e
+  }).finally(()=>{saving=null})
   await saving
   if(dirty&&!conflict)queueSave()
   if(error)throw error
@@ -179,15 +186,19 @@ function apply(data,turn){
 }
 async function removeFile(file){
   if(!canAttach())return
-  do await flush();while(saving)
-  if(conflict||pending||aborted)return
   const turn=fileTurn
+  do await flush();while(saving)
+  if(turn!==fileTurn||conflict||pending||aborted||spacePaused())return
+  const target=session
   let error
-  saving=call('detach',{session,version,id:file.id}).then(data=>apply(data,turn))
-    .catch(e=>{if(!draftConflict(e))error=e}).finally(()=>{saving=null})
+  saving=call('detach',{session:target,version,id:file.id}).then(data=>apply(data,turn))
+    .catch(e=>{
+      if(e?.message==='STORAGE_PAUSED'){spaceRefused()}
+      else if(!draftConflict(e))error=e
+    }).finally(()=>{saving=null})
   await saving
   actions()
-  input.focus({preventScroll:true})
+  takeFocus()
   if(error)throw error
 }
 // The draft moves to another project. The content is stored there before it is removed here.
@@ -273,10 +284,11 @@ function fileCard(file,{large=false,remove=false}={}){
   if(isImage(file)){
     face.append(symbol('image'))
     card.load=()=>thumbnail(file,from).then(address=>{
+      if(!card.isConnected||aborted)return
       const picture=node('img')
       picture.alt='';picture.src=address;picture.draggable=false
       face.replaceChildren(picture)
-    }).catch(()=>{if(!aborted){card.classList.add('lost');facts.lastChild.textContent='附件无法读取 · '+byteLabel(file.size)}})
+    }).catch(()=>{if(!aborted&&card.isConnected){card.classList.add('lost');facts.lastChild.textContent='附件无法读取 · '+byteLabel(file.size)}})
     nearby.observe(card)
   }else face.append(symbol('file'))
   if(remove)card.append(button('移除 '+file.name,()=>removeFile(file),'fileRemove','close'))
@@ -305,7 +317,10 @@ function renderAttachments(){
   rail.scrollLeft=grew?rail.scrollWidth:left
 }
 async function openAttachment(file,from=session){
+  if(viewerPhase==='erasing')return
   const body=$('viewerBody'),box=$('viewer')
+  const gen=++viewerGen
+  viewerPhase='loading'
   $('viewerName').textContent=file.name
   $('viewerSize').textContent=byteLabel(file.size)
   body.replaceChildren(node('p','正在读取…'))
@@ -318,6 +333,7 @@ async function openAttachment(file,from=session){
   let shown
   try{
     const text=await readFile(file,from)
+    if(!box.open||gen!==viewerGen||aborted)return
     if(isImage(file)){
       shown=node('img')
       shown.alt=file.name
@@ -325,7 +341,8 @@ async function openAttachment(file,from=session){
       await shown.decode()
     }else shown=node('pre',new TextDecoder().decode(Uint8Array.from(atob(text),c=>c.charCodeAt(0))))
   }catch(e){shown=node('p',e.message==='ERASED'?msg(e):'附件无法读取。名称和大小仍在记录里。')}
-  if(!box.open||box.dataset.file!==file.id)return
+  if(!box.open||gen!==viewerGen||viewerPhase==='closed'||aborted)return
+  if(viewerPhase==='loading')viewerPhase='ready'
   body.replaceChildren(shown)
   // Offer the real size only when the window has shrunk the picture.
   $('viewerScale').hidden=shown.tagName!=='IMG'||shown.naturalWidth<=shown.clientWidth&&shown.naturalHeight<=shown.clientHeight
@@ -333,11 +350,14 @@ async function openAttachment(file,from=session){
 }
 
 // ---- Deleting what was sent (D-39). The draft has its own remove button.
-let viewed=null,erasing=false
+// Explicit viewer phase: 'closed' | 'loading' | 'ready' | 'erasing'
+let viewed=null,viewerPhase='closed',viewerGen=0
 function viewerActions(){
   const {file,from}=viewed||{},button=$('viewerErase')
+  const busyErase=viewerPhase==='erasing'
   button.hidden=!file||from!==session||!!state?.readOnly||isErased(file)||draftFiles().some(f=>f.id===file.id)
-  button.disabled=$('eraseYes').disabled=!!state?.busy||erasing
+  button.disabled=$('eraseYes').disabled=!!state?.busy||busyErase
+  $('closeViewer').disabled=busyErase
   button.title=state?.busy?'任务结束后才能删除':''
   if(button.hidden)askErase(false)
 }
@@ -349,20 +369,21 @@ function askErase(on){
   $('eraseNo').focus()
 }
 async function eraseFile(){
-  if(!viewed||erasing)return
+  if(!viewed||viewerPhase==='erasing'||viewerPhase==='closed')return
   const {file,from}=viewed
-  erasing=true;viewerActions()
+  viewerPhase='erasing';viewerActions()
   try{
     const data=await call('erase',{session:from,id:file.id})
     if(session===from)state.erased=data.erased
   }catch(e){
-    erasing=false
+    viewerPhase=$('viewer').open?'ready':'closed'
     // The page behind the dialog is covered, so the reason belongs here.
     if(!aborted)$('eraseText').textContent=e.message==='BUSY'?'有任务正在使用这个附件，结束后再删除。':msg(e)
     viewerActions()
     return
   }
-  erasing=false
+  viewerPhase='ready'
+  $('closeViewer').disabled=false
   $('viewer').close()
   renderErased()
   reading.focus({preventScroll:true})
@@ -379,13 +400,18 @@ function showDrop(on){
   hint.firstElementChild.textContent=can?'松开即可添加':'现在不能添加附件'
   hint.lastElementChild.hidden=!can
 }
+function resetDragDrop(){
+  dragDepth=0
+  showDrop(false)
+}
 function initFiles(){
-  click('closeViewer',()=>$('viewer').close())
-  $('viewer').onclose=()=>{$('viewerBody').replaceChildren();viewed=null}
+  click('closeViewer',()=>{if(viewerPhase!=='erasing')$('viewer').close()})
+  $('viewer').oncancel=e=>{if(viewerPhase==='erasing')e.preventDefault()}
+  $('viewer').onclose=()=>{viewerGen++;viewerPhase='closed';$('closeViewer').disabled=false;$('viewerBody').replaceChildren();viewed=null}
   click('viewerErase',()=>askErase($('eraseAsk').hidden))
   click('eraseNo',()=>{askErase(false);$('viewerErase').focus()})
   click('eraseYes',eraseFile)
-  backdropClose($('viewer'),()=>{if(!erasing)$('viewer').close()})
+  backdropClose($('viewer'),()=>{if(viewerPhase!=='erasing')$('viewer').close()})
   click('viewerScale',()=>{$('viewerScale').textContent=$('viewerBody').classList.toggle('actual')?'适合窗口':'实际大小'})
   $('pickFiles').onchange=e=>{
     const files=[...e.target.files]
@@ -401,12 +427,13 @@ function initFiles(){
     e.preventDefault()
     guard(attachFiles)(files)
   })
+  window.addEventListener('blur',resetDragDrop)
   document.addEventListener('dragenter',e=>{if(dropped(e)){e.preventDefault();dragDepth++;showDrop(true)}})
   document.addEventListener('dragover',e=>{if(dropped(e)){e.preventDefault();e.dataTransfer.dropEffect=canAttach()?'copy':'none'}})
-  document.addEventListener('dragleave',e=>{if(dropped(e)&&--dragDepth<=0){dragDepth=0;showDrop(false)}})
+  document.addEventListener('dragleave',e=>{if(dropped(e)&&--dragDepth<=0)resetDragDrop()})
   document.addEventListener('drop',e=>{
     if(!dropped(e))return
-    e.preventDefault();dragDepth=0;showDrop(false)
+    e.preventDefault();resetDragDrop()
     if(document.querySelector('dialog[open]'))return
     const files=[...e.dataTransfer.files],folders=new Set(),items=[...e.dataTransfer.items].filter(i=>i.kind==='file')
     items.forEach((item,i)=>{if(item.webkitGetAsEntry?.()?.isDirectory&&files[i])folders.add(files[i])})

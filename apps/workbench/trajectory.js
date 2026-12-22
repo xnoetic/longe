@@ -5,7 +5,7 @@ function clearTrace(){
   events=[];schemas=[];traceKey=''
   traceModel=buildTrace([],{})
   traceUI.folded.clear();traceUI.foldedCalls.clear()
-  Object.assign(traceUI,{selected:null,detail:null,limit:180,hits:[],index:0})
+  Object.assign(traceUI,{selected:null,detail:null,limit:180,hits:[],index:0,readTop:0})
   $('searchTrace').value=''
   $('inspect').hidden=true
   for(const key of ['blocks','evidence','detailBody','detailTabs','detailKind','detailName'])$(key).replaceChildren()
@@ -380,7 +380,9 @@ function initTrace(){
   click('duration',()=>{traceUI.duration=!traceUI.duration;renderTrace()})
   for(const [id,group,collection,key] of [['turns','folded','turns','id'],['calls','foldedCalls','requests','key']]){
     click(id,()=>{
-      const closed=$(id).getAttribute('aria-pressed')==='true'
+      const closed=group==='folded'
+        ?traceModel.turns.length>0&&traceModel.turns.every(t=>traceUI.folded.has(t.id))
+        :traceModel.requests.some(r=>r.tools.length)&&traceModel.requests.every(r=>!r.tools.length||traceUI.foldedCalls.has(r.key))
       traceUI[group]=new Set(closed?[]:traceModel[collection].map(t=>t[key]))
       renderTrace()
     })
@@ -410,5 +412,7 @@ function initTrace(){
     if(row)locateTrace(row,'概述',false)
   })
   window.addEventListener('pointerup',()=>{dragging=null})
+  window.addEventListener('pointercancel',()=>{dragging=null})
+  window.addEventListener('blur',()=>{dragging=null})
   new ResizeObserver(()=>{if(view==='trace')renderTimeline(traceModel.rows,traceUI.hits,$('searchTrace').value.trim())}).observe($('timelineScroll'))
 }

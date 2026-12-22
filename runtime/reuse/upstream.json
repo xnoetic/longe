@@ -179,8 +179,8 @@
     },
     "Directory.Packages.props": {
       "upstream": "b946b7cc1887f8139b995abea018eeca597e0df8d05603b24023f7e186a001ea",
-      "reason": "只保留本批用到的包，版本与旧仓一致",
-      "local": "5bee8314e019bea62d5a8c69dfb6f7b31eb9dab2f65dcd8b6dff130d7e893045"
+      "reason": "只保留本批用到的包，版本与旧仓一致；YamlDotNet 因 GHSA-r5w3-c3gf-w53h 从 18.1.0 升到首个修补版 18.1.2",
+      "local": "224d08784cc7885e942d2e00671593ef0ccc202e7dfbaf1788d61b3526aa1a6a"
     },
     "LICENSE": {
       "upstream": "95032b3ec930331e608032e31f62e2d7728dd56e8a772b5140bd40219bf60398"

@@ -25,6 +25,12 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
         root = services;
     }
 
+    private enum Lifecycle { Created, Starting, Running, Disposing, Disposed }
+
+    private readonly Lock lifecycleLock = new();
+    private Lifecycle lifecycle = Lifecycle.Created;
+    private Task? startTask;
+    private Task? disposeTask;
     private MountedComposition? mounted;
 
     private sealed class Inspection(string key)
@@ -80,17 +86,59 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
     // to its catalog. Normal startup loads no user files, script runner, console or watcher.
     internal async Task<MountedComposition> StartTrustedAsync(PluginCatalog catalog)
     {
-        if (mounted != null) throw new InvalidOperationException();
-        catalog.Register("supervision",() => new LifecycleSupervisorPlugin());
-        catalog.Register("application-directory",() => Plugin.From(ctx =>
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (lifecycleLock)
         {
-            ctx.Provide(new DirectoryService());
-        },typeof(ILifecycleSupervisor)));
-        var loader = new CompositionLoader(catalog);
-        mounted = await loader.LoadAsync(root,CoreComposition);
-        await root.StartAsync();
-        _ = root.Require<DirectoryService>();
-        return mounted;
+            if (lifecycle != Lifecycle.Created) throw new InvalidOperationException();
+            lifecycle = Lifecycle.Starting;
+            startTask = done.Task;
+        }
+        MountedComposition? loaded = null;
+        try
+        {
+            catalog.Register("supervision",() => new LifecycleSupervisorPlugin());
+            catalog.Register("application-directory",() => Plugin.From(ctx =>
+            {
+                ctx.Provide(new DirectoryService());
+            },typeof(ILifecycleSupervisor)));
+            var loader = new CompositionLoader(catalog);
+            loaded = await loader.LoadAsync(root,CoreComposition).ConfigureAwait(false);
+            await root.StartAsync().ConfigureAwait(false);
+            _ = root.Require<DirectoryService>();
+            var aborted = false;
+            lock (lifecycleLock)
+            {
+                if (lifecycle == Lifecycle.Starting)
+                {
+                    mounted = loaded;
+                    lifecycle = Lifecycle.Running;
+                }
+                else
+                {
+                    aborted = true;
+                }
+            }
+            if (aborted) throw new InvalidOperationException();
+            return loaded;
+        }
+        catch
+        {
+            lock (lifecycleLock)
+            {
+                mounted = null;
+                if (lifecycle == Lifecycle.Starting) lifecycle = Lifecycle.Created;
+            }
+            if (loaded != null) await loaded.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        finally
+        {
+            lock (lifecycleLock)
+            {
+                if (startTask == done.Task) startTask = null;
+            }
+            done.TrySetResult();
+        }
     }
 
     // R-2. The admission trial uses an isolated, non-publishing fiber. It cannot announce a
@@ -167,9 +215,49 @@ public sealed class HostRuntime : IAsyncDisposable, IStartupProbe
             apps.Where(a => snapshot.Fibers.Any(f => f.FiberId == a.Fiber && f.Bucket == FiberBucket.Active)).ToArray());
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        try { if (mounted != null) await mounted.DisposeAsync(); }
-        finally { await root.DisposeAsync(); }
+        Task? existing = null;
+        TaskCompletionSource? gateTcs = null;
+        lock (lifecycleLock)
+        {
+            if (lifecycle == Lifecycle.Disposed) return ValueTask.CompletedTask;
+            if (lifecycle == Lifecycle.Disposing) existing = disposeTask!;
+            else
+            {
+                lifecycle = Lifecycle.Disposing;
+                gateTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                disposeTask = gateTcs.Task;
+            }
+        }
+        if (existing != null) return new ValueTask(existing);
+        return new ValueTask(RunDisposeAsync(gateTcs!));
+    }
+
+    private async Task RunDisposeAsync(TaskCompletionSource gateTcs)
+    {
+        try { await DisposeCoreAsync().ConfigureAwait(false); }
+        catch (Exception ex) { gateTcs.TrySetException(ex); throw; }
+        gateTcs.TrySetResult();
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        Task? pendingStart;
+        lock (lifecycleLock) pendingStart = startTask;
+        if (pendingStart != null) await pendingStart.ConfigureAwait(false);
+
+        MountedComposition? toDispose;
+        lock (lifecycleLock)
+        {
+            toDispose = mounted;
+            mounted = null;
+        }
+        try { if (toDispose != null) await toDispose.DisposeAsync().ConfigureAwait(false); }
+        finally
+        {
+            await root.DisposeAsync().ConfigureAwait(false);
+            lock (lifecycleLock) lifecycle = Lifecycle.Disposed;
+        }
     }
 }

@@ -17,10 +17,14 @@ const visibleRows=5
 export function sessionNavigation({button,node,icon,mark,select,keep,onViewChange}) {
   const projects=byId('projects'),start=byId('newSession')
   const collapsed=new Set(),chosen=new Set()
-  let owner,previous,previousRows,current,rows=[],tag=0,query='',multi=false,waiting,pressed,dragging=null
+  // Explicit rail interaction mode: 'normal' | 'searching' | 'multiSelect'
+  // Explicit search lifecycle: 'idle' | 'debouncing' | 'awaiting' | 'matched'
+  let railMode='normal',searchPhase='idle'
+  let owner,previous,previousRows,current,rows=[],tag=0,query='',waiting=0,pressed=null,dragging=null
   let order=[],projectOrder=[],shownProjects=[]
   const limits=new Map(),finished=new Set()
   let running=new Set(),shown=false
+  const isMulti=()=>railMode==='multiSelect'
   const hint=k=>apple?'⌘⌥'+k:'Ctrl+Alt+'+k
   const choices={
     grouping:['分组方式',['project','按项目'],['tree','按项目树'],['single','单列表']],
@@ -52,9 +56,9 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   search.setAttribute('aria-label',search.placeholder)
   searchBox.append(icon('search'),search,action('关闭搜索','close',()=>toggleSearch(false)))
   searchBox.hidden=true
-  const finder=action('搜索会话','search',()=>toggleSearch(searchBox.hidden))
+  const finder=action('搜索会话','search',()=>toggleSearch(railMode!=='searching'))
   finder.title='搜索会话 ('+hint('K')+')'
-  const selector=action('多选会话','select',()=>toggleSelect(!multi))
+  const selector=action('多选会话','select',()=>toggleSelect(!isMulti()))
   const settings=action('视图选项','adjust',()=>viewMenu())
   const add=action('添加项目','add-folder',()=>select({action:'addProject'}))
   add.title='添加项目 ('+hint('O')+')'
@@ -74,7 +78,10 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   menu.popover='auto'
   menu.setAttribute('role','menu')
   projects.append(heading,searchBox,batch,items,status,menu)
-  let anchor
+  let anchor=null
+  menu.addEventListener('toggle',()=>{
+    if(!menu.matches(':popover-open'))anchor=null
+  })
   function showMenu(trigger,options) {
     if (menu.matches(':popover-open')) menu.hidePopover()
     anchor=trigger
@@ -142,16 +149,41 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   }
   function matches(){
     clearTimeout(waiting)
+    waiting=0
     query=search.value.trim()
     const request=++tag
-    if (query) waiting=setTimeout(()=>select({action:'search',query,tag:request}),130)
+    if (query) {
+      searchPhase='debouncing'
+      waiting=setTimeout(()=>{
+        waiting=0
+        if (tag!==request || !query) return
+        searchPhase='awaiting'
+        select({action:'search',query,tag:request})
+      },130)
+    } else {
+      searchPhase='idle'
+    }
     render()
   }
   function toggleSearch(show,refocus=true){
-    searchBox.hidden=!show
-    finder.setAttribute('aria-expanded',String(show))
-    if(show)search.focus()
-    else {search.value='';matches();if(refocus)finder.focus()}
+    if(show){
+      if(isMulti()){
+        chosen.clear()
+        selector.setAttribute('aria-pressed','false')
+      }
+      railMode='searching'
+      searchBox.hidden=false
+      finder.setAttribute('aria-expanded','true')
+      render()
+      search.focus()
+    }else{
+      if(railMode==='searching')railMode='normal'
+      searchBox.hidden=true
+      finder.setAttribute('aria-expanded','false')
+      search.value=''
+      matches()
+      if(refocus)finder.focus()
+    }
   }
   search.oninput=e=>{if(!e.isComposing)matches()}
   search.oncompositionend=matches
@@ -161,12 +193,27 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     if(e.key==='Enter'){e.preventDefault();items.querySelector('.session:enabled')?.click()}
   }
   function toggleSelect(on){
-    multi=on
-    selector.setAttribute('aria-pressed',String(multi))
+    if(on){
+      if(railMode==='searching'||query||!searchBox.hidden){
+        clearTimeout(waiting)
+        waiting=0
+        search.value=''
+        query=''
+        tag++
+        searchPhase='idle'
+        searchBox.hidden=true
+        finder.setAttribute('aria-expanded','false')
+      }
+      railMode='multiSelect'
+    }else if(railMode==='multiSelect'){
+      railMode='normal'
+    }
+    selector.setAttribute('aria-pressed',String(isMulti()))
     chosen.clear()
     render()
   }
   function actions(){
+    const multi=isMulti()
     batch.hidden=!multi
     if (!multi) return
     const selected=rows.filter(row=>chosen.has(row.session))
@@ -185,9 +232,9 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     batch.replaceChildren(node('span','已选 '+selected.length),all,more,action('退出多选','close',()=>toggleSelect(false)))
   }
   function resetFilter(){
-    if(query||!searchBox.hidden)toggleSearch(false,false)
+    if(query||railMode==='searching'||!searchBox.hidden)toggleSearch(false,false)
     if(view.archive==='only'){choose('archive','hide');render()}
-    if(multi)toggleSelect(false)
+    if(isMulti())toggleSelect(false)
   }
   start.onclick=()=>{resetFilter();select({action:'new'})}
   function ago(timestamp){
@@ -272,15 +319,16 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     }
   }
   function entry(row,group,at,removed,projectName) {
+    const multi=isMulti()
     const box=node('div',null,'sessionRow')
     const b=button(null,e=>{
-      if(!multi){
+      if(!isMulti()){
         if(query){reveal(row.workspace);toggleSearch(false,false)}
         // Opening can redraw the row between the two clicks of a double click.
         const now=performance.now(),twice=e?.detail>0&&pressed?.session===row.session&&now-pressed.at<420
         pressed=twice||!(e?.detail>0)?null:{session:row.session,at:now}
         if(twice&&!row.archived&&!row.readOnly)return manage(row,'rename')
-        finished.delete(row.session)
+        if(finished.delete(row.session))render()
         return select({action:'open',session:row.session,at,unread:row.unread&&!row.archived})
       }
       if(chosen.has(row.session))chosen.delete(row.session)
@@ -353,7 +401,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     open.setAttribute('aria-controls',entries.id)
     open.setAttribute('aria-expanded',String(!entries.hidden))
     heading.append(open)
-    if(folder&&source&&!multi){
+    if(folder&&source&&!isMulti()){
       const at=siblings.indexOf(id)
       const add=action('在「'+open.title+'」新建会话','plus',()=>{
         resetFilter();collapsed.delete(id)
@@ -376,8 +424,10 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   }
   function render(){
     if(!owner?.sessions)return
+    const multi=isMulti()
+    dragging=null
     const focus=items.contains(document.activeElement)?document.activeElement.dataset.ref:null
-    const restoreMenu=menu.matches(':popover-open')&&items.contains(anchor)
+    const restoreMenu=menu.matches(':popover-open')&&anchor&&items.contains(anchor)
     const content=document.createDocumentFragment()
     const matches=new Map((owner.searchTag===tag ? owner.matches : [])?.map(m=>[m.session,m.at]))
     const stamp=t=>{
@@ -499,7 +549,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
       else anchor=replacement
     }
     status.hidden=!!groups.size
-    status.textContent=query?(owner.searchTag!==tag||!owner.matches?'正在查找…':'未找到会话'):
+    status.textContent=query?(searchPhase!=='matched'?'正在查找…':'未找到会话'):
       view.archive==='only'?'暂无归档会话':'暂无会话'
     if(!groups.size&&!query&&view.archive==='only')
       status.append(button('查看其他会话',()=>{choose('archive','hide');render()},'textlink'))
@@ -513,9 +563,10 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     const signature=JSON.stringify([available,!!page?.sessions,!!selected,current,page?.selected===undefined,page?.selected,next,page?.searchTag,page?.matches,page?.projectTree])
     if(owner===page&&previous===signature)return
     if(owner!==page){
-      collapsed.clear();chosen.clear();limits.clear();finished.clear();running.clear();multi=false
+      collapsed.clear();chosen.clear();limits.clear();finished.clear();running.clear()
+      railMode='normal';searchPhase='idle';pressed=null;dragging=null;anchor=null;previousRows=null
       selector.setAttribute('aria-pressed','false')
-      clearTimeout(waiting);search.value=query='';searchBox.hidden=batch.hidden=true
+      clearTimeout(waiting);waiting=0;search.value=query='';searchBox.hidden=batch.hidden=true
       finder.setAttribute('aria-expanded','false')
       if(menu.matches(':popover-open'))menu.hidePopover()
     }
@@ -524,6 +575,7 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
     const refreshSearch=query && previousRows!==next.map(s=>s.session+'-'+s.seq).join('|')
     previousRows=next.map(s=>s.session+'-'+s.seq).join('|')
     owner=page
+    if(query && !refreshSearch && owner.searchTag===tag && Array.isArray(owner.matches))searchPhase='matched'
     start.hidden=!available
     start.disabled=!!page&&!page.sessions
     projects.hidden=!page

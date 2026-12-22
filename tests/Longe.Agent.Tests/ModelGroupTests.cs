@@ -397,6 +397,28 @@ public sealed class ModelGroupTests
     }
 
     [Fact]
+    public async Task R12_ALaterTaskFailsOverPastATurnedOffSource()
+    {
+        await using var one=new Endpoint("来自甲");
+        await using var two=new Endpoint("来自乙");
+        await using var three=new Endpoint("来自丙");
+        await using var t=await Desk(one,two);
+        t.Call("provider",new {action="save",route="three",profile=new {kind="openai-compatible",baseURL=three.Base+"v1",
+            models=new object[]{new {id="m",reasoningEfforts=new[]{"low","high"},defaultReasoningEffort="low"}}}},true);
+        t.Call("provider",new {action="group",group=new {id="g1",name="日常",strategy="order",
+            sources=new[]{new {provider="one",model="m"},new {provider="two",model="m"},new {provider="three",model="m"}}}},true);
+        t.Call("provider",new {action="disable",route="two",model="m",enabled=false},true);
+        t.Route("group:g1",[],true);
+        t.Send("第一次");
+        await t.Wait();
+        one.Status=429;
+        t.Send("第二次");
+        var done=await t.Wait();
+        Assert.Empty(two.Seen);
+        Assert.Contains("来自丙",done.GetRawText());
+    }
+
+    [Fact]
     public async Task FailoverNeverRoutesToDisabledSource()
     {
         await using var one=new Endpoint("来自甲") {Status=401};

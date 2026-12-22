@@ -2,7 +2,8 @@
 // The page only shows the current mode and tool results; the Host picker commits changes.
 const modeNames={plan:'计划模式',read:'计划模式',ask:'默认权限',acceptEdits:'允许编辑',full:'完全访问'}
 const modeIcons={plan:'plan',read:'plan',ask:'shield',acceptEdits:'edit',full:'alert'}
-const openedCalls=new Set(),callOutputs=new Map()
+const openedCalls=new Set(),callOutputs=new Map(),loadingOutputs=new WeakMap()
+let outputReqSeq=0
 const projectIcons={find_files:'search',search_text:'search',read_file:'file',read_tool_output:'file',write_file:'edit',edit_file:'edit',run_command:'terminal'}
 const isProjectTool=name=>Object.hasOwn(projectIcons,name)
 function currentMode(){
@@ -31,59 +32,69 @@ const missingOutputReasons={
 }
 // Outputs stay in memory during this run; oversized command outputs also persist to ArtifactStore (D-84, #152).
 async function loadOutput(row,box){
-  const key=session+'|'+row.call
-  if(!callOutputs.has(key)){
-    const res=await call('output',{session,step:row.call})
-    if(res.text==null){
-      const reason=missingOutputReasons[res.status]||'内容不在会话记录里，重启或撤回后不再保留。'
-      box.replaceChildren(node('p',reason,'secondary'))
-      return
-    }
-    callOutputs.set(key,{text:res.text,status:res.status||null})
-    if(callOutputs.size>60)callOutputs.delete(callOutputs.keys().next().value)
-  }
-  const {text,status}=callOutputs.get(key)
-  // The full output could not be read back: what is shown is only the inline head and tail kept in memory.
-  const partial=status?node('p','只显示内联片段：'+(missingOutputReasons[status]||'完整输出暂时无法读取。'),'secondary'):null
-  const show=(...nodes)=>box.replaceChildren(...(partial?[partial]:[]),...nodes)
-  const pre=node('pre')
-  pre.tabIndex=0
-  pre.setAttribute('aria-label',row.text+' 的内容')
-  if(['write_file','edit_file'].includes(row.name)){
-    for(const line of text.trimEnd().split('\n')){
-      pre.append(node('span',line+'\n',line[0]==='+'?'added':line[0]==='-'?'removed':line.startsWith('@@')?'place':''))
-    }
-    show(pre)
-    return
-  }
-  const lines=text.split('\n')
-  pre.textContent=text
-  if(row.name==='run_command'&&(lines.length>12||text.length>1024)){
-    const bar=node('div',null,'outputFilter')
-    const query=node('input')
-    query.type='search'
-    query.placeholder='在完整输出中查找…'
-    query.setAttribute('aria-label','在完整输出中查找')
-    const count=node('span','共 '+lines.length+' 行','outputCount')
-    query.oninput=()=>{
-      const needle=query.value.trim().toLocaleLowerCase()
-      if(!needle){
-        pre.textContent=text
-        count.textContent='共 '+lines.length+' 行'
+  if(loadingOutputs.has(box))return
+  const from=session
+  const key=from+'|'+row.call
+  const req=++outputReqSeq
+  loadingOutputs.set(box,req)
+  try{
+    if(!callOutputs.has(key)){
+      const res=await call('output',{session:from,step:row.call})
+      if(aborted||session!==from||!box.isConnected||loadingOutputs.get(box)!==req)return
+      if(res.text==null){
+        const reason=missingOutputReasons[res.status]||'内容不在会话记录里，重启或撤回后不再保留。'
+        box.replaceChildren(node('p',reason,'secondary'))
         return
       }
-      const matched=[]
-      for(let i=0;i<lines.length;i++){
-        if(lines[i].toLocaleLowerCase().includes(needle))matched.push((i+1)+': '+lines[i])
-      }
-      pre.textContent=matched.length?matched.join('\n'):'（没有匹配的行）'
-      count.textContent='命中 '+matched.length+' / '+lines.length+' 行'
+      callOutputs.set(key,{text:res.text,status:res.status||null})
+      if(callOutputs.size>60)callOutputs.delete(callOutputs.keys().next().value)
     }
-    bar.append(query,count)
-    show(bar,pre)
-    return
+    if(aborted||session!==from||!box.isConnected||loadingOutputs.get(box)!==req)return
+    const {text,status}=callOutputs.get(key)
+    // The full output could not be read back: what is shown is only the inline head and tail kept in memory.
+    const partial=status?node('p','只显示内联片段：'+(missingOutputReasons[status]||'完整输出暂时无法读取。'),'secondary'):null
+    const show=(...nodes)=>box.replaceChildren(...(partial?[partial]:[]),...nodes)
+    const pre=node('pre')
+    pre.tabIndex=0
+    pre.setAttribute('aria-label',row.text+' 的内容')
+    if(['write_file','edit_file'].includes(row.name)){
+      for(const line of text.trimEnd().split('\n')){
+        pre.append(node('span',line+'\n',line[0]==='+'?'added':line[0]==='-'?'removed':line.startsWith('@@')?'place':''))
+      }
+      show(pre)
+      return
+    }
+    const lines=text.split('\n')
+    pre.textContent=text
+    if(row.name==='run_command'&&(lines.length>12||text.length>1024)){
+      const bar=node('div',null,'outputFilter')
+      const query=node('input')
+      query.type='search'
+      query.placeholder='在完整输出中查找…'
+      query.setAttribute('aria-label','在完整输出中查找')
+      const count=node('span','共 '+lines.length+' 行','outputCount')
+      query.oninput=()=>{
+        const needle=query.value.trim().toLocaleLowerCase()
+        if(!needle){
+          pre.textContent=text
+          count.textContent='共 '+lines.length+' 行'
+          return
+        }
+        const matched=[]
+        for(let i=0;i<lines.length;i++){
+          if(lines[i].toLocaleLowerCase().includes(needle))matched.push((i+1)+': '+lines[i])
+        }
+        pre.textContent=matched.length?matched.join('\n'):'（没有匹配的行）'
+        count.textContent='命中 '+matched.length+' / '+lines.length+' 行'
+      }
+      bar.append(query,count)
+      show(bar,pre)
+      return
+    }
+    show(pre)
+  }finally{
+    if(loadingOutputs.get(box)===req)loadingOutputs.delete(box)
   }
-  show(pre)
 }
 function projectCall(row){
   const item=node('details',null,'callItem'),summary=node('summary'),box=node('div',null,'callOutput')

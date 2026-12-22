@@ -96,11 +96,13 @@ export function createRightPanel({
   body.append(emptyPane, terminalPane, filesPane, infoPane, resultsPane)
   panel.replaceChildren(grip, bar, body)
 
-  // State
+  // State: explicit panelMode ('closed' | 'open' | 'maximized')
   const buckets = new Map() // workspaceKey -> { tabs: [{ id, kind, terminalId? }], activeId }
+  const closingTerminals = new Set()
   let terminals = null
-  let visible = false
-  let maximized = false
+  let panelMode = 'closed'
+  const isOpenPanel = () => panelMode !== 'closed'
+  const isMaxPanel = () => panelMode === 'maximized'
   let available = false
   let homeActive = false
   let restored = false
@@ -111,6 +113,7 @@ export function createRightPanel({
   let lastScope = '__chat__'
   let placing = false
   let opening = false
+  let openEpoch = 0
 
   try { width = Number(localStorage.getItem(WIDTH_KEY)) || 0 } catch { /* Window only. */ }
 
@@ -143,22 +146,24 @@ export function createRightPanel({
     if (placing) return width || 420
     placing = true
     try {
-      const shown = visible && homeActive && !layout.classList.contains('focus')
-      const showTriggers = !visible && homeActive && available && !layout.classList.contains('focus')
+      const open = isOpenPanel()
+      const max = isMaxPanel()
+      const shown = open && homeActive && !layout.classList.contains('focus')
+      const showTriggers = !open && homeActive && available && !layout.classList.contains('focus')
       const w = clampWidth(width)
       layout.classList.toggle('hasProjectPanel', shown)
-      layout.style.setProperty('--right-panel', shown ? (maximized ? '100%' : w + 'px') : '0px')
+      layout.style.setProperty('--right-panel', shown ? (max ? '100%' : w + 'px') : '0px')
       panel.hidden = !shown
-      panel.classList.toggle('maximized', maximized && shown)
+      panel.classList.toggle('maximized', max && shown)
       triggers.hidden = !showTriggers
       openBtn.setAttribute('aria-expanded', String(shown))
       grip.setAttribute('aria-valuemin', '296')
       grip.setAttribute('aria-valuemax', '820')
       grip.setAttribute('aria-valuenow', String(w))
-      const maxLabel = maximized ? '还原右侧栏' : '最大化右侧栏'
+      const maxLabel = max ? '还原右侧栏' : '最大化右侧栏'
       maxBtn.title = maxLabel
       maxBtn.setAttribute('aria-label', maxLabel)
-      maxBtn.querySelector('use').setAttribute('href', maximized ? '#i-shrink' : '#i-expand')
+      maxBtn.querySelector('use').setAttribute('href', max ? '#i-shrink' : '#i-expand')
       onLayoutChange?.()
       if (shown) requestAnimationFrame(() => terminals?.refit())
       return w
@@ -168,14 +173,13 @@ export function createRightPanel({
   }
 
   function setOpen(next, focusTarget = null) {
-    if (next && !homeActive) return
-    visible = !!next
-    if (!visible) maximized = false
-    keepOpen(visible)
+    if (next && (!homeActive || !available)) return
+    panelMode = next ? (isMaxPanel() ? 'maximized' : 'open') : 'closed'
+    keepOpen(isOpenPanel())
     closeAddMenu()
     place()
     render()
-    if (visible) {
+    if (isOpenPanel()) {
       terminals?.ensureFollowed?.()
       if (focusTarget === 'terminal') {
         const active = activeTab()
@@ -187,8 +191,8 @@ export function createRightPanel({
   }
 
   function toggleMaximize() {
-    if (!visible) return
-    maximized = !maximized
+    if (!isOpenPanel()) return
+    panelMode = isMaxPanel() ? 'open' : 'maximized'
     place()
   }
 
@@ -215,23 +219,26 @@ export function createRightPanel({
 
   async function openKind(kind, options = {}) {
     if (!homeActive || !available) return
+    const epoch = ++openEpoch
     if (settling()) {
       setOpen(true)
       await settling()
-      if (!homeActive || !available) return
+      if (epoch !== openEpoch || !homeActive || !available) return
     }
     if (kind === 'terminal') {
       setOpen(true)
-      const ws = scopeKey()
-      const b = bucketFor(ws)
       if (!options.forceNew) {
         await terminals?.ensureFollowed?.()
+        if (epoch !== openEpoch || !homeActive || !available) return
+        const ws = scopeKey()
+        const b = bucketFor(ws)
         const existing = b.tabs.findLast(t => t.kind === 'terminal')
         if (existing) {
           activateTab(existing.id, true)
           return
         }
       }
+      const ws = scopeKey()
       // A second press while the first shell is still starting would leave two of them.
       if (!terminals || opening) return
       opening = true
@@ -253,6 +260,16 @@ export function createRightPanel({
     if (kind === 'files') ensureFilesLoaded()
   }
 
+  async function closeTerminalTab(terminalId) {
+    if (!terminals) return
+    closingTerminals.add(terminalId)
+    try {
+      await terminals.close(terminalId)
+    } finally {
+      closingTerminals.delete(terminalId)
+    }
+  }
+
   async function closeTab(id) {
     const b = bucketFor()
     const idx = b.tabs.findIndex(t => t.id === id)
@@ -263,8 +280,8 @@ export function createRightPanel({
       b.activeId = (b.tabs[idx] || b.tabs[idx - 1])?.id || null
     }
     render()
-    if (tab.kind === 'terminal' && terminals) {
-      await terminals.close(tab.terminalId)
+    if (tab.kind === 'terminal') {
+      await closeTerminalTab(tab.terminalId)
     }
     const next = activeTab(b)
     if (next?.kind === 'terminal' && b === bucketFor()) terminals?.select(next.terminalId, true)
@@ -277,7 +294,7 @@ export function createRightPanel({
     b.activeId = b.tabs[0]?.id || null
     render()
     for (const tab of victims) {
-      if (tab.kind === 'terminal' && terminals) await terminals.close(tab.terminalId)
+      if (tab.kind === 'terminal') await closeTerminalTab(tab.terminalId)
     }
   }
 
@@ -288,7 +305,7 @@ export function createRightPanel({
     b.activeId = null
     render()
     for (const tab of victims) {
-      if (tab.kind === 'terminal' && terminals) await terminals.close(tab.terminalId)
+      if (tab.kind === 'terminal') await closeTerminalTab(tab.terminalId)
     }
   }
 
@@ -301,7 +318,7 @@ export function createRightPanel({
     }
     b.activeId = tabId
     if (key === scopeKey()) {
-      if (!visible) setOpen(true)
+      if (!isOpenPanel()) setOpen(true)
       else render()
       terminals?.select(created.id, true)
     }
@@ -309,7 +326,8 @@ export function createRightPanel({
 
   // Sync terminal tabs from TerminalHub state frames into their respective workspace buckets.
   function syncTerminalTabs(allViews) {
-    const liveIds = new Set(allViews.map(v => 'term:' + v.id))
+    const visibleViews = allViews.filter(v => !closingTerminals.has(v.id))
+    const liveIds = new Set(visibleViews.map(v => 'term:' + v.id))
     // Remove closed terminals from all buckets
     for (const b of buckets.values()) {
       const before = b.tabs.length
@@ -319,7 +337,7 @@ export function createRightPanel({
       }
     }
     // Insert live terminals into their workspace bucket
-    for (const v of allViews) {
+    for (const v of visibleViews) {
       const key = v.workspace || '__chat__'
       const b = bucketFor(key)
       const tabId = 'term:' + v.id
@@ -330,7 +348,7 @@ export function createRightPanel({
     }
     render()
     const cur = activeTab()
-    if (visible && homeActive && cur?.kind === 'terminal') {
+    if (isOpenPanel() && homeActive && cur?.kind === 'terminal') {
       terminals?.select(cur.terminalId, false)
     }
   }
@@ -338,10 +356,14 @@ export function createRightPanel({
   // Cindy-style Add Tab dropdown
   function closeAddMenu(restore = false) {
     if (!addMenuPopup) return
-    addMenuPopup.remove()
+    const popup = addMenuPopup
     addMenuPopup = null
+    if (popup.isConnected) {
+      try { if (popup.matches(':popover-open')) popup.hidePopover() } catch {}
+      popup.remove()
+    }
     addBtn.setAttribute('aria-expanded', 'false')
-    if (restore) addBtn.focus({ preventScroll: true })
+    if (restore && addBtn.isConnected) addBtn.focus({ preventScroll: true })
   }
 
   function toggleAddMenu() {
@@ -422,7 +444,8 @@ export function createRightPanel({
   }
 
   // ---- Host-owned Project Files Tab (R-24) ----
-  let tree = null, filesStale = true, fileTimer, fileTag = 0
+  let tree = null, filesStale = true, fileTimer = 0, fileTag = 0, treeEpoch = 0
+  const togglingFolders = new Set()
   let filesBuilt = false, filesHeadTitle, filesRefreshBtn, fileSearchInput, filesBodyEl
 
   function staleFiles() { filesStale = true }
@@ -468,7 +491,14 @@ export function createRightPanel({
     filesHeadTitle.textContent = ctx?.bound && ctx.projectName ? '项目文件 · ' + ctx.projectName : '项目文件'
     const ws = ctx?.workspace || ''
     const moved = !tree || tree.workspace !== ws
-    if (moved) fileSearchInput.value = ''
+    if (moved) {
+      clearTimeout(fileTimer)
+      fileTimer = 0
+      fileTag++
+      treeEpoch++
+      togglingFolders.clear()
+      fileSearchInput.value = ''
+    }
     if (moved || tree.session !== (ctx?.session || '') || tree.bound !== !!ctx?.bound || tree.readOnly !== !!ctx?.readOnly || filesStale) {
       if (moved) tree = newTree(ctx)
       tree.session = ctx?.session || ''
@@ -491,8 +521,10 @@ export function createRightPanel({
     const target = tree
     filesStale = false
     if (!target) return
+    const epoch = ++treeEpoch
     const ctx = context()
     if (!ctx?.session || !ctx.bound) {
+      target.loading = false
       target.reason = 'unbound'
       target.levels.clear()
       target.matches = null
@@ -502,35 +534,44 @@ export function createRightPanel({
     renderFiles()
     try {
       const top = await loadLevel(target, '')
+      if (epoch !== treeEpoch || tree !== target) return
       target.reason = top.reason || null
       if (target.reason) { target.levels.clear(); target.matches = null }
       else await Promise.all([...target.open.keys()].map(id => loadLevel(target, id).catch(() => {
         target.open.delete(id); target.levels.delete(id)
       })))
     } catch {
+      if (epoch !== treeEpoch || tree !== target) return
       target.reason = 'closed'
       target.levels.clear()
     } finally {
-      target.loading = false
+      if (epoch === treeEpoch) target.loading = false
     }
-    if (tree !== target) return
+    if (epoch !== treeEpoch || tree !== target) return
     if (!target.reason && target.query) return findFiles()
     renderFiles()
   }
   async function toggleFolder(row, open = !tree.open.has(row.id)) {
     const target = tree
+    if (!target) return
+    const epoch = treeEpoch
+    // A folder still loading can be closed and opened again. Its one read goes on.
     if (!open) target.open.delete(row.id)
+    else if (togglingFolders.has(row.id)) target.open.set(row.id, row.path)
     else {
+      togglingFolders.add(row.id)
       target.open.set(row.id, row.path)
       renderFiles()
       try { await loadLevel(target, row.id) }
       catch {
         target.open.delete(row.id)
-        if (tree === target) await loadTree()
+        togglingFolders.delete(row.id)
+        if (epoch === treeEpoch && tree === target) await loadTree()
         return
       }
+      togglingFolders.delete(row.id)
     }
-    if (tree === target) renderFiles()
+    if (epoch === treeEpoch && tree === target) renderFiles()
   }
   async function findFiles() {
     const target = tree, query = fileSearchInput.value.trim(), tag = ++fileTag
@@ -1003,10 +1044,10 @@ export function createRightPanel({
     resultsPane.hidden = !hasTabs || active.kind !== 'results'
 
     if (!hasTabs) renderEmpty()
-    else if (active.kind === 'terminal' && visible && homeActive && terminals && terminals.activeId !== active.terminalId) {
+    else if (active.kind === 'terminal' && isOpenPanel() && homeActive && terminals && terminals.activeId !== active.terminalId) {
       terminals.select(active.terminalId, false)
     }
-    else if (active.kind === 'files' && visible && homeActive) ensureFilesLoaded()
+    else if (active.kind === 'files' && isOpenPanel() && homeActive) ensureFilesLoaded()
     else if (active.kind === 'info') renderInfo()
     else if (active.kind === 'results') renderResults()
   }
@@ -1028,7 +1069,7 @@ export function createRightPanel({
   let drag = null
   const persistWidth = () => { try { width ? localStorage.setItem(WIDTH_KEY, String(width)) : localStorage.removeItem(WIDTH_KEY) } catch {} }
   grip.onpointerdown = e => {
-    if (e.button !== 0 || maximized) return
+    if (e.button !== 0 || isMaxPanel()) return
     grip.setPointerCapture(e.pointerId)
     drag = { x: e.clientX, size: place() }
     layout.classList.add('resizing')
@@ -1046,6 +1087,7 @@ export function createRightPanel({
     persistWidth()
   }
   grip.onkeydown = e => {
+    if (isMaxPanel()) return
     const step = { ArrowLeft: 24, ArrowRight: -24 }[e.key]
     if (!step) return
     e.preventDefault()
@@ -1053,7 +1095,7 @@ export function createRightPanel({
     place()
     persistWidth()
   }
-  grip.ondblclick = () => { width = 0; place(); persistWidth() }
+  grip.ondblclick = () => { if (!isMaxPanel()) { width = 0; place(); persistWidth() } }
 
   // Triggers & global shortcuts
   openBtn.onclick = () => setOpen(true)
@@ -1065,18 +1107,28 @@ export function createRightPanel({
     if (isToggleTerminal(e)) {
       e.preventDefault()
       const cur = activeTab()
-      if (visible && cur?.kind === 'terminal') setOpen(false, 'return')
+      if (isOpenPanel() && cur?.kind === 'terminal') setOpen(false, 'return')
       else openKind('terminal')
       return
     }
-    if (e.key === 'Escape' && maximized && !e.defaultPrevented && !document.querySelector(':popover-open')) {
+    if (e.key === 'Escape' && isMaxPanel() && !layout.classList.contains('focus') && !e.defaultPrevented && !document.querySelector(':popover-open')) {
       e.preventDefault()
-      maximized = false
+      panelMode = 'open'
       place()
     }
   })
 
-  new MutationObserver(() => place()).observe(layout, { attributes: true, attributeFilter: ['class'] })
+  let lastObservedLayout = ''
+  new MutationObserver(() => {
+    const nextSig = [
+      layout.classList.contains('focus'),
+      layout.classList.contains('stack'),
+      layout.style.getPropertyValue('--nav-width')
+    ].join('|')
+    if (nextSig === lastObservedLayout) return
+    lastObservedLayout = nextSig
+    place()
+  }).observe(layout, { attributes: true, attributeFilter: ['class', 'style'] })
 
   return {
     terminalContainer: terminalPane,
@@ -1087,7 +1139,7 @@ export function createRightPanel({
     openTerminal(options = {}) { return openKind('terminal', { forceNew: true, ...options }) },
     setSummary(next) {
       summary = next
-      if (visible && homeActive) {
+      if (isOpenPanel() && homeActive) {
         const cur = activeTab()
         if (cur?.kind === 'info') renderInfo()
         else if (cur?.kind === 'results') renderResults()
@@ -1096,25 +1148,26 @@ export function createRightPanel({
     },
     invalidateFiles() {
       staleFiles()
-      if (visible && homeActive && activeTab()?.kind === 'files') ensureFilesLoaded()
+      if (isOpenPanel() && homeActive && activeTab()?.kind === 'files') ensureFilesLoaded()
     },
     sync({ isHome, usable, connected, isDark, stopped }) {
       homeActive = !!isHome
       available = !!usable
+      if (!homeActive || !available) closeAddMenu()
       terminals?.sync({ usable, connected, isDark, stopped })
       if (usable && homeActive && !restored) {
         restored = true
         let wasOpen = false
         try { wasOpen = sessionStorage.getItem(OPEN_KEY) === '1' } catch {}
         if (wasOpen) {
-          visible = true
+          panelMode = 'open'
           terminals?.ensureFollowed?.()
         }
       }
       place()
-      if (visible && homeActive) render()
+      if (isOpenPanel() && homeActive) render()
     },
-    get open() { return visible && homeActive && !layout.classList.contains('focus') },
-    get triggersVisible() { return !visible && homeActive && available && !layout.classList.contains('focus') }
+    get open() { return isOpenPanel() && homeActive && !layout.classList.contains('focus') },
+    get triggersVisible() { return !isOpenPanel() && homeActive && available && !layout.classList.contains('focus') }
   }
 }

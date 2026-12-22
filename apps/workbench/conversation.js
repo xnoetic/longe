@@ -42,7 +42,7 @@ function renderRetries(byId){
     const cause=msg(fold.dataset.code).split(/[，。]/)[0]
     // A tool call leaves no block here, so ask the trace whether this step has had its reply.
     const request=turn?.requests.at(-1),step=fold.dataset.step
-    const live=state.busy&&!state.orphan&&!state.stream&&!turn?.phase&&!next&&request?.step===step&&request.phase!=='收到回复'
+    const live=state.busy&&!state.orphan&&!state.stream&&!turn?.phase&&!next&&request?.step===step&&request.phaseCode!=='SETTLED'
     const nth=retries.filter(x=>x.dataset.step===step).length
     const label=live?cause+(nth?'，正在重试（第 '+nth+' 次）':''):
       count?'已重试 '+count+' 次':cause
@@ -395,17 +395,21 @@ function renderColdReviews(){
     }
     const foot=node('div',null,'row coldReviewActions')
     if(rev.status==='running'){
-      foot.append(button('停止复核',async()=>{await call('coldReviewStop',{session,task:rev.task});await fresh()},'outline'))
+      const stopBtn=button('停止复核',()=>once(stopBtn,async()=>{
+        await call('coldReviewStop',{session,task:rev.task});await fresh()
+      }),'outline')
+      foot.append(stopBtn)
     }else if(rev.status==='completed'&&rev.text&&!state?.readOnly){
       // D-85, #178: fills draft ONLY, never auto-submits! Optional plan carry-forward via chip.
-      foot.append(button('带回主会话修复',async()=>{
+      const bringBtn=button('带回主会话修复',()=>once(bringBtn,async()=>{
         const snippet='根据独立冷复核（'+rev.modelLabel+'）意见修复以下问题：\n\n'+rev.text.trim()
         input.value=input.value.trim()?input.value.trimEnd()+'\n\n'+snippet:snippet
         if(rev.planSeq&&state?.bound)setContinuePlan(rev.planSeq)
         resize();queueSave();input.focus({preventScroll:true})
         try{await call('triageColdReview',{session,reviewId:rev.reviewId,task:rev.task,status:'brought_to_draft'});await fresh()}catch{}
         toast(rev.planSeq?'已将冷复核意见填入草稿并勾选沿用计划 #'+rev.planSeq+'，确认后再发送':'已将冷复核意见填入草稿，确认后再发送')
-      },'outline'))
+      }),'outline')
+      foot.append(bringBtn)
       if(rev.triageStatus!=='dismissed'){
         const dismissBox=node('div',null,'crDismissBox')
         dismissBox.hidden=true
@@ -413,12 +417,12 @@ function renderColdReviews(){
         reasonInput.type='text';reasonInput.maxLength=500
         reasonInput.placeholder='填写驳回理由（如：误报，已有测试覆盖）'
         reasonInput.setAttribute('aria-label','人工驳回理由')
-        const confirmDismiss=button('确认驳回',async()=>{
+        const confirmDismiss=button('确认驳回',()=>once(confirmDismiss,async()=>{
           const reason=reasonInput.value.trim()
           if(!reason){reasonInput.focus();toast('请先填写驳回理由');return}
           await call('triageColdReview',{session,reviewId:rev.reviewId,task:rev.task,status:'dismissed',reason})
           await fresh()
-        },'outline')
+        }),'outline')
         dismissBox.append(reasonInput,confirmDismiss)
         foot.append(button('人工驳回',()=>{
           dismissBox.hidden=!dismissBox.hidden
@@ -426,10 +430,11 @@ function renderColdReviews(){
         },'textlink'))
         body.append(dismissBox)
       }else{
-        foot.append(button('重置待处理',async()=>{
+        const resetBtn=button('重置待处理',()=>once(resetBtn,async()=>{
           await call('triageColdReview',{session,reviewId:rev.reviewId,task:rev.task,status:'open'})
           await fresh()
-        },'textlink'))
+        }),'textlink')
+        foot.append(resetBtn)
       }
     }
     foot.append(button('收起',()=>{fold.open=false;openedColdReviews.delete(key)},'textlink'))
@@ -539,10 +544,10 @@ function buildTurnCheckCard(check,turn){
           const attrRow=node('div',null,'row tcAttrRow')
           attrRow.append(node('small','偏离归因：','tcMuted'))
           for(const [kind,lbl] of Object.entries(attrLabels)){
-            const b=button(lbl,async()=>{
+            const b=button(lbl,()=>once(attrRow,async()=>{
               await call('attributeDeviation',{session,task:check.task,path:file.path,kind})
               await fresh()
-            },'tcLink'+(file.attribution===kind?' tcAttrActive':''))
+            }),'tcLink'+(file.attribution===kind?' tcAttrActive':''))
             attrRow.append(b)
           }
           item.append(attrRow)

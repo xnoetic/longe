@@ -71,7 +71,7 @@ function buildTrace(events,s){
       const [step,attempt]=e.step.split('/')
       steps.add(e.task+'|'+step)
       const r=add(entry,'assistant','准备请求',turn,{step,attempt,model:e.model,options:e.options,index,
-        tools:[],phase:'准备请求',source:e.step,local:e.options?.external===false})
+        tools:[],phase:'准备请求',phaseCode:'PREPARING',source:e.step,local:e.options?.external===false})
       requests.push(r);turn?.requests.push(r);byStep.set(stepKey(e),r)
       continue
     }
@@ -79,11 +79,13 @@ function buildTrace(events,s){
     if(request && ['dispatch','settled','attemptFailed','modelInterrupted','retry'].includes(k)){
       attach(request,entry)
       if(k==='dispatch'){
-        request.start=entry.time;request.phase='请求中';request.text='请求中…'
+        request.start=entry.time;request.phase='请求中';request.phaseCode='DISPATCHED';request.text='请求中…'
       }else if(k==='retry'){
         request.retry=e.text
       }else{
         request.end=entry.time;request.usage=e.usage;request.timing=e.timing
+        request.phaseCode=k==='settled'?'SETTLED':e.code==='MODEL_NOT_STARTED'?'MODEL_NOT_STARTED':
+          e.code==='MODEL_OUTCOME_UNKNOWN'?'MODEL_OUTCOME_UNKNOWN':e.code==='CANCELLED'?'CANCELLED':'INTERRUPTED'
         request.phase=k==='settled'?'收到回复':e.code==='MODEL_NOT_STARTED'?'尚未发送':
           e.code==='MODEL_OUTCOME_UNKNOWN'?'结果未知':e.code==='CANCELLED'?'已停止':'中断'
         request.code=e.code
@@ -100,7 +102,7 @@ function buildTrace(events,s){
       const source=e.sources?.[0]
       const toolName=e.code||(e.todos?'update_todos':e.method?.kernel==='liupei_harness'||e.executor==='liupei'?'run_liupei_harness':
         e.method?'analyze_dependencies':'read_material')
-      const row=add(entry,'tool',e.text,turn,{name:toolName,parent:owner,phase:'已登记',
+      const row=add(entry,'tool',e.text,turn,{name:toolName,parent:owner,phase:'已登记',phaseCode:'REGISTERED',
         sources:e.sources,params:e.code?{call:e.text}:e.todos?{items:e.todos}:{materialId:source?.id},call:e.step})
       toolsByStep.set(stepKey(e),row)
       tools.push(row);turn?.tools.push(row)
@@ -111,10 +113,11 @@ function buildTrace(events,s){
       const row=toolsByStep.get(stepKey(e))
       if(!row){add(entry,'error','调用归属待核对',turn);continue}
       attach(row,entry)
-      if(k==='toolStarted'){row.start=entry.time;row.phase=row.name==='run_liupei_harness'?'运行六辔编排':
+      if(k==='toolStarted'){row.start=entry.time;row.phaseCode='RUNNING';row.phase=row.name==='run_liupei_harness'?'运行六辔编排':
         row.name==='analyze_dependencies'?'运行内核':isProjectTool(row.name)?'进行中':'正在读取'}
       else{
         row.failed=e.code==='TOOL_FAILED'
+        row.phaseCode=k==='toolResult'?(row.failed?'TOOL_FAILED':'COMPLETED'):e.code==='TOOL_NOT_STARTED'?'TOOL_NOT_STARTED':'MODEL_OUTCOME_UNKNOWN'
         row.phase=k==='toolResult'?(isProjectTool(row.name)?e.text:'已完成'):e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知'
         row.end=entry.time
         row.result={status:row.phase,message:e.text||e.code,source:e.sources?.[0],...(e.finding?{finding:e.finding}:{})}
@@ -131,6 +134,7 @@ function buildTrace(events,s){
         if(request){request.tools.push(row);request.text='（仅工具调用）'}
       }else attach(row,entry)
       row.document=doc
+      row.phaseCode=doc.state==='unknown'?'MODEL_OUTCOME_UNKNOWN':doc.state
       row.phase=effectStates[doc.state]||doc.state
       if(['unknown','published','expired','notExecuted','rejected'].includes(doc.state)){
         row.result={status:row.phase,operation:doc.id,target:doc.target,before:doc.before,after:doc.after,format:doc.format}
@@ -139,7 +143,7 @@ function buildTrace(events,s){
       if(!endedPhases.has(e.phase))continue
     }
     if(['answer','plan'].includes(k)&&request){
-      request.text=e.text;request.response=entry;request.phase=k==='plan'?'计划':'已完成'
+      request.text=e.text;request.response=entry;request.phase=k==='plan'?'计划':'已完成';request.phaseCode=k==='plan'?'PLAN':'COMPLETED'
       attach(request,entry)
     }else if(k==='summary'){
       add(entry,'summary','整理了 '+(e.references?.length||0)+' 条记录 · '+e.usage.input+' → '+e.usage.output+' 字节（本机）',null,{body:e.text})
@@ -172,14 +176,14 @@ function buildTrace(events,s){
   }
   for(const request of requests){
     if(!request.end){
-      if(s.orphan||request.turn?.end){request.phase='结果待核对';request.text=request.phase}
+      if(s.orphan||request.turn?.end){request.phase='结果待核对';request.phaseCode='PENDING_CHECK';request.text=request.phase}
       else if(s.attempt===request.source&&s.stream)request.text=s.stream
     }
     if(!request.end&&!request.turn?.end&&s.busy)continue
     account(totals,request)
     if(request.turn)account(request.turn.totals,request)
   }
-  for(const row of tools)if(!row.end&&(s.orphan||row.turn?.end))row.phase='结果待核对'
+  for(const row of tools)if(!row.end&&(s.orphan||row.turn?.end)){row.phase='结果待核对';row.phaseCode='PENDING_CHECK'}
   for(const row of rows){
     row.ms=row.timing?.elapsedMs??interval(row.start,row.end)
     row.lane=row.kind==='assistant'?1:row.kind==='tool'?2:0
