@@ -102,7 +102,7 @@ async function install(own,name,heading,page = own.page) {
 async function manage(page) {
   await page.locator('#openApps').click()
   await page.locator('#manage').click()
-  await page.locator('#wirings').waitFor()
+  await page.locator('#list').waitFor()
 }
 async function visit(page,name) {
   await row(page,name).getByRole('button',{ name:'打开',exact:true }).click()
@@ -532,12 +532,33 @@ async function wired(t) {
     await manage(page)
     await stands(page,'接线待办','能用')
   }
-  // The provider answers when it is too late. It says nothing about the caller's page.
+  // The provider's page still holds the request and answers now, too late. A page of an ended generation stays
+  // to be read, so its code can really try. Nothing may reach the page that asked, live or ended.
+  const late = async () => {
+    const at = async name => {
+      const place = page.locator('#opened .placeName[title="' + name + '"],#opened .placeName[title="' + name + ' · 已停止"]').last()
+      await place.click()
+      await page.locator('#opened .place.selected .placeName[title^="' + name + '"]').waitFor()
+      return app(page)
+    }
+    await (await at('接线随记')).locator('body').evaluate(async () => {
+      window.held.resolve()
+      await new Promise(done => setTimeout(done,150))
+    })
+    const asked = await at('接线待办')
+    assert.equal(await asked.locator('.found li').count(),0)
+    assert.equal(await asked.getByText('迟到').count(),0)
+    await manage(page)
+  }
   const dropped = async (code,reason) => {
     if (await tab('接线待办').count()) {
       await tab('接线待办').click()
       await says('查找期间接线变了，没有拿到结果。')
-      assert.equal(await app(page).locator('.found li').count(),0)
+      await manage(page)
+    }
+    await late()
+    if (await tab('接线待办').count()) {
+      await tab('接线待办').click()
       await press(page,look())
       await app(page).getByRole('alert').filter({ hasText:/还没有接线|没在运行|等用户重新确认/ }).waitFor()
       assert.equal(await app(page).locator('.found li').count(),0)
@@ -545,11 +566,11 @@ async function wired(t) {
     }
     const now = own.why()
     assert.equal(now.code,code)
-    assert.equal(now.ended?.detail.reason ?? now.ended?.reason,reason,JSON.stringify(now))
+    assert.equal(now.ended?.detail.reason,reason,JSON.stringify(now))
   }
-  return { own,page,look,says,manageApp,call,dropped }
+  return { own,page,look,says,manageApp,call,late,dropped }
 }
-test('M4 exit, S-30, S-39 / stopping or upgrading the provider ends the call at once', { timeout:240000 }, async t => {
+test('M4 exit, S-30, S-39 / stopping, upgrading or removing the provider, or stopping the user, ends the call at once', { timeout:240000 }, async t => {
   const { own,page,manageApp,call,dropped } = await wired(t)
   // The provider stops.
   await call()
@@ -577,12 +598,26 @@ test('M4 exit, S-30, S-39 / stopping or upgrading the provider ends the call at 
   await wireAct(page,'接线待办','接线').click()
   await act(page,'确认接线')
   await stands(page,'接线待办','对方没在运行')
+  // The user stops.
+  await call()
+  await manageApp('接线待办','停用')
+  await wire(page,'接线待办').getByText('「接线待办」已停用。').waitFor()
+  await dropped('NO_APP','disabled')
+  await row(page,'接线待办').getByRole('button',{ name:'启用',exact:true }).click()
+  await act(page,'确认启用')
+  await modal(page).waitFor({ state:'hidden' })
+
+  // The provider is removed.
+  await call()
+  await manageApp('接线随记','卸载')
+  await stands(page,'接线待办','已断开')
+  await dropped('WIRING_MISSING','uninstalled')
   assert.deepEqual(own.outside,[])
   assert.deepEqual(own.errors,[])
 })
 
 test('M4 exit, S-31, S-32, S-39 / a user that asks for more or is removed, and an interface that is withdrawn', { timeout:240000 }, async t => {
-  const { own,page,look,says,manageApp,call,dropped } = await wired(t)
+  const { own,page,look,says,manageApp,call,late,dropped } = await wired(t)
   // S-31. The user asks for one operation more. Its page closes with the upgrade, and the wiring waits.
   await call()
   await review(page,own.file('wired-tasks-wider'))
@@ -608,6 +643,7 @@ test('M4 exit, S-31, S-32, S-39 / a user that asks for more or is removed, and a
   await call()
   await manageApp('接线待办','卸载')
   await wire(page,'接线待办').waitFor({ state:'detached' })
+  await late()
   await install(own,'wired-tasks','接线待办')
   await stands(page,'接线待办','已断开')
   await wireAct(page,'接线待办','重新接线').click()
@@ -626,10 +662,6 @@ test('M4 exit, S-31, S-32, S-39 / a user that asks for more or is removed, and a
   await act(page,'知道了')
   await stands(page,'接线待办','已断开')
   await dropped('WIRING_MISSING','withdrawn')
-
-  // The provider is removed.
-  await manageApp('接线随记','卸载')
-  assert.equal(own.why().code,'WIRING_MISSING')
   assert.deepEqual(own.outside,[])
   assert.deepEqual(own.errors,[])
 })
