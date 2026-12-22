@@ -1918,6 +1918,152 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.deepEqual([errors,outside],[[],[]])
 })
 
+// R-23, D-96. Two conversations in the rail. Opening one ends with the workbench asking the Host for the
+// keyboard. The snapshot can be held, so a test decides what the person has done by then.
+async function twoConversations(t,second){
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await model.connect(page)
+  const rail=page.locator('#projects'),input=desk.locator('#input')
+  const target=name=>rail.locator('.sessionRow').filter({hasText:name})
+  await say(page,'甲的交接安排')
+  await page.locator('#newSession').click()
+  await rail.locator('.blankSession').waitFor()
+  await say(page,second,false)
+  await target(second).waitFor()
+  const settled=async()=>{
+    await desk.locator('#model').waitFor()
+    await desk.locator('#input:not([readonly])').waitFor()
+    // One more call on the same port comes back after the Host has answered the request for the keyboard.
+    await desk.locator('body').evaluate(()=>window.list())
+  }
+  return {page,desk,rail,input,target,errors,outside,settled,
+    menu:page.locator('#projectMenu:popover-open'),
+    // Runs the action that opens a conversation, and returns what lets the reading finish.
+    async opening(name,action){
+      const read=await hold(page,'service',call=>call.operation==='snapshot')
+      await action()
+      await read.held
+      return async()=>{
+        read.release()
+        await desk.locator('#title').filter({hasText:name}).waitFor({state:'attached'})
+        await settled()
+      }
+    },
+    focused:()=>page.evaluate(()=>{
+      const el=document.activeElement
+      return el.getAttribute('aria-label')||el.querySelector('.truncate')?.textContent||el.id||el.tagName
+    }),
+    async tab(name,key='Tab'){
+      for(let i=0;i<40;i++){
+        await page.keyboard.press(key)
+        if(await this.focused()===name)return
+      }
+      assert.fail('The keyboard never reached '+name)
+    }}
+}
+
+test('R-23 D-96 / a click hands the keyboard to the composer, unless the rail is worked from the keyboard since',
+  {timeout:90000},async t=>{
+  const {page,desk,rail,input,target,menu,opening,focused,settled,errors,outside}=await twoConversations(t,'乙的核对清单')
+  const click=name=>()=>target(name).locator('.session').click()
+  // The row's menu button has the keyboard, and Enter has not been pressed yet.
+  let finish=await opening('甲的交接安排',click('甲的交接安排'))
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(),'管理会话「甲的交接安排」')
+  await finish()
+  assert.equal(await focused(),'管理会话「甲的交接安排」')
+  await page.keyboard.press('Enter')
+  await menu.getByRole('menuitem',{name:'归档',exact:true}).waitFor()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({state:'hidden'})
+  // The menu is already open.
+  finish=await opening('乙的核对清单',click('乙的核对清单'))
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await menu.waitFor()
+  await finish()
+  assert.ok(await menu.evaluate(el=>el.contains(document.activeElement)))
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await target('乙的核对清单').waitFor({state:'hidden'})
+  assert.equal(await input.inputValue(),'')
+  // Typing starts before the reading ends. A space presses the row again, which is still not working the rail.
+  await page.locator('#newSession').click()
+  await rail.locator('.blankSession').waitFor()
+  await settled()
+  finish=await opening('甲的交接安排',click('甲的交接安排'))
+  await page.keyboard.type('a b')
+  await finish()
+  await desk.locator('#input:focus').waitFor()
+  await page.keyboard.type('接着写')
+  assert.equal(await input.inputValue(),'接着写')
+  // The conversation is open already.
+  await page.locator('#title').evaluate(el=>el.focus())
+  assert.notEqual(await focused(),'IFRAME')
+  await target('甲的交接安排').locator('.session').click()
+  await desk.locator('#input:focus').waitFor()
+  await page.keyboard.type('。')
+  assert.equal(await input.inputValue(),'接着写。')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in the rail and never sends its draft',
+  {timeout:90000},async t=>{
+  const two=await twoConversations(t,'乙要分步整理')
+  const {page,desk,rail,input,target,opening,focused,settled,errors,outside}=two
+  await desk.locator('#ask .askRow').first().waitFor()
+  await target('甲的交接安排').locator('.session').click()
+  await desk.locator('#title').filter({hasText:'甲的交接安排'}).waitFor({state:'attached'})
+  await settled()
+  await input.fill('还没想好的草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  // Waiting for an answer. The question must not take the keyboard either, or Enter would answer it.
+  await rail.locator('#findSessions').waitFor({state:'hidden'})
+  const search=async text=>{
+    await page.keyboard.press((process.platform==='darwin'?'Meta':'Control')+'+Alt+KeyK')
+    await rail.locator('#findSessions:focus').waitFor()
+    await page.keyboard.type(text)
+    await rail.locator('.sessionRow').filter({hasText:text}).waitFor()
+    await page.waitForFunction(()=>document.querySelectorAll('#projects .sessionRow').length===1)
+  }
+  await search('分步')
+  let finish=await opening('乙要分步整理',()=>page.keyboard.press('Enter'))
+  await finish()
+  await desk.locator('#ask .askRow').first().waitFor()
+  assert.equal(await focused(),'乙要分步整理')
+  // From row to row, then Enter once more on the conversation that is now open.
+  await two.tab('甲的交接安排','Shift+Tab')
+  finish=await opening('甲的交接安排',()=>page.keyboard.press('Enter'))
+  await finish()
+  assert.equal(await focused(),'甲的交接安排')
+  await page.keyboard.press('Enter')
+  await settled()
+  assert.equal(await focused(),'甲的交接安排')
+  await page.keyboard.press('Enter')
+  await settled()
+  assert.equal(await input.inputValue(),'还没想好的草稿')
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),1)
+  // A new conversation is opened from the keyboard in the same way.
+  await two.tab('newSession','Shift+Tab')
+  await page.keyboard.press('Enter')
+  await rail.locator('.blankSession').waitFor()
+  await settled()
+  assert.equal(await focused(),'newSession')
+  // In a narrow window the rail folds away. The keyboard waits on the button that brings it back.
+  await checkGeometry(page,390,844)
+  await page.locator('#toggleNav').press('Enter')
+  await two.tab('甲的交接安排')
+  finish=await opening('甲的交接安排',()=>page.keyboard.press('Enter'))
+  await page.locator('#rail').waitFor({state:'hidden'})
+  await finish()
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'toggleNav')
+  assert.equal(await input.inputValue(),'还没想好的草稿')
+  assert.equal(await desk.locator('#record [data-kind=accepted]').count(),1)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 test('D-28 / real classic rail, project controls, search, bulk organization and a restored draft',
   {timeout:115000},async t=>{
   const {launch,down,errors,outside,temp}=await entry(t)

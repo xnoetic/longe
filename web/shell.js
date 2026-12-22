@@ -463,7 +463,7 @@ const projectRail=sessionNavigation({button,node,icon,mark,select:selection=>{
     activate(page)
   } else if (['open','new','compose','addProject','batch'].includes(selection.action) ||
       selection.action==='manage' && ['rename','projectName','ungroup','fork','restore'].includes(selection.verb)) {
-    workspace.dismissDrawer()
+    workspace.dismissDrawer(railKeys.held)
   }
   page.port.postMessage({selection})
 },keep:value=>{
@@ -502,6 +502,41 @@ async function readRail() {
     projectRail.view(value)
   } catch { /* The view stays in this window. Conversations remain reachable. */ }
 }
+// R-23, D-96. Is the rail worked from the keyboard right now? A press of the mouse says no, also when letters
+// follow it. Focus that moves without one says yes, whether Tab or a screen reader moved it. The button that
+// opens a folded rail belongs to it, because the keyboard waits there while the rail is out of sight.
+const railKeys=(()=>{
+  let mouse=false,clicking=false,held=false,at=null
+  const inside=node=>el('rail').contains(node) || node===el('toggleNav')
+  const place=node=>inside(node) ? node.dataset.ref || node : null
+  document.addEventListener('pointerdown',({target})=>{
+    mouse=true
+    held=false
+    at=place(target.closest('button'))
+  },true)
+  // The Host moves the focus itself while it answers a click, for example back from a menu.
+  document.addEventListener('click',({detail})=>{
+    clicking=detail>0
+    if (clicking) setTimeout(()=>{ clicking=false })
+  },true)
+  document.addEventListener('keydown',()=>{ mouse=false },true)
+  // Focus went into a page. The keys pressed there are not heard here, so only a new press counts as the mouse.
+  window.addEventListener('blur',()=>{
+    if (document.activeElement?.tagName==='IFRAME') { mouse=held=false;at=null }
+  })
+  document.addEventListener('focusin',({target})=>{
+    const next=place(target)
+    // Drawing the rail again puts the focus back on the same button. Nobody moved it.
+    if (next && next===at) return
+    // A dialog that the mouse closed gives the focus back later, from outside the rail.
+    held=!!next && !clicking && (!mouse || !!at)
+    at=next
+  })
+  return {
+    // A row can disappear while the keyboard is on it. The focus is then nowhere, which is not the same as free.
+    get held() { return held && (document.activeElement===document.body || inside(document.activeElement)) }
+  }
+})()
 // D-33. The same commands work from the rail and from the signed page. They only
 // navigate: the page still checks its own draft, version and state before acting.
 function findSessions() {
@@ -516,7 +551,7 @@ if (!isDetachedWindow) {
         settingsPage?.openState || document.querySelector('dialog[open],:popover-open')) return
     e.preventDefault()
     if (name==='search') return findSessions()
-    workspace.dismissDrawer()
+    workspace.dismissDrawer(railKeys.held)
     page.port.postMessage({selection:{action:'command',name}})
   })
 }
@@ -2342,11 +2377,12 @@ async function openApp(app,side=false,startNew=false) {
         rightPanel.openKind(data.panel)
         return
       }
-      // R-23. The page asks before it takes the keyboard back. Someone may be typing in the terminal or
-      // another field here, and the rest of that line would land in the conversation.
+      // R-23, D-96. The page asks before it takes the keyboard back. Someone may be typing in the terminal or
+      // another field here, choosing from a menu or working the rail from the keyboard, and the next keys
+      // would land in the conversation. Enter there sends the draft.
       if (data?.focus === true) {
-        if (target === homePage() && target === active && !target.expired && !settingsPage?.openState && !document.querySelector('dialog[open]') &&
-            !document.activeElement?.closest('input,textarea,[contenteditable],#projectPanel'))
+        if (target === homePage() && target === active && !target.expired && !settingsPage?.openState && !document.querySelector('dialog[open],:popover-open') &&
+            !document.activeElement?.closest('input,textarea,[contenteditable],#projectPanel') && !railKeys.held)
           target.port.postMessage({selection:{action:'focus'}})
         return
       }

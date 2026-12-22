@@ -546,8 +546,9 @@ async function send(){
 }
 // R-23. These run when a read or a send has finished. By then someone may be typing in the Host's
 // terminal, so this page takes the keyboard only if it has it already or the Host agrees.
+const hasKeyboard=()=>document.hasFocus()||!Longe.focus
 function takeFocus(){
-  if(document.hasFocus()||!Longe.focus)input.focus({preventScroll:true})
+  if(hasKeyboard())input.focus({preventScroll:true})
   else Longe.focus()
 }
 async function present(view,material,targetTask){

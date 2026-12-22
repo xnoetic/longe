@@ -263,7 +263,7 @@ function renderCompareAsk(ask,box){
   box.classList.add('compareAsk')
   box.replaceChildren(sheet)
   ready()
-  if(document.activeElement===input||document.activeElement===document.body){
+  if(hasKeyboard()&&(document.activeElement===input||document.activeElement===document.body)){
     const compact=getComputedStyle(tabs).display!=='none'
     ;(compact?tabBtns[activeTab]:cols[activeTab])?.focus({preventScroll:true})
   }
@@ -562,6 +562,6 @@ function renderAsk(){
 
   box.replaceChildren(sheet)
   syncLayout()
-  if(document.activeElement===input||document.activeElement===document.body)
+  if(hasKeyboard()&&(document.activeElement===input||document.activeElement===document.body))
     box.querySelector('.askRow,textarea:not([hidden])')?.focus({preventScroll:true})
 }

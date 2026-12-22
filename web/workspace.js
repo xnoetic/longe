@@ -356,6 +356,6 @@ export function createLayout(onSide,onPages) {
       notify()
     },
     showSide(value) { side=value;hideDrawer(false);arrange() },
-    dismissDrawer() { hideDrawer(false) }
+    dismissDrawer(restore=false) { hideDrawer(restore) }
   }
 }

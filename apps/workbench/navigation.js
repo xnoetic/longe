@@ -289,7 +289,7 @@ async function workspaceAction(selection){
     return call('search',{query:selection.query,tag:selection.tag})
   }
   if(selection.action==='focus')return input.focus({preventScroll:true})
-  if(selection.action==='compose')return state?.tutorial?resumeWork():input.focus()
+  if(selection.action==='compose')return state?.tutorial?resumeWork():takeFocus()
   if(selection.action==='tutorial'){
     if(unsettled()){queuedOpen=selection;return}
     if(selection.session)return choose(selection.session,{tutorial:true})
@@ -333,8 +333,8 @@ async function workspaceAction(selection){
   if(selection.action==='open'){
     if(unsettled()){ queuedOpen=selection; return }
     if(selection.session!==session)await choose(selection.session)
-    else if(!selection.at)input.focus({preventScroll:true})
-    if(session===selection.session&&selection.at)goMessage(selection.at)
+    else takeFocus()
+    if(session===selection.session&&selection.at)goMessage(selection.at,hasKeyboard())
     if(selection.unread&&session===selection.session&&directory.some(r=>r.session===session&&r.unread))
       // Opening is reading. The mark that it was read is a write, and it can wait.
       if(!spacePaused())await changeSession({...selection,verb:'read'}).catch(e=>{if(e.message!=='STORAGE_PAUSED')throw e})

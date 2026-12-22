@@ -190,7 +190,13 @@ export function sessionNavigation({button,node,icon,mark,select,keep,onViewChang
   search.onkeydown=e=>{
     if(e.isComposing)return
     if(e.key==='Escape'){e.preventDefault();toggleSearch(false)}
-    if(e.key==='Enter'){e.preventDefault();items.querySelector('.session:enabled')?.click()}
+    if(e.key==='Enter'){
+      e.preventDefault()
+      // R-23, D-96. Opening closes the search box. The keyboard stays in the rail, on the row it opened.
+      const hit=items.querySelector('.session:enabled')
+      hit?.focus({preventScroll:true})
+      hit?.click()
+    }
   }
   function toggleSelect(on){
     if(on){
