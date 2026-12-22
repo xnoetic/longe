@@ -565,7 +565,7 @@ theorem only_the_user_redirects (w : World) (a : Act) (u i : String) (h : ¬deci
   | revoke l => exact revoked_other w l u i h
   | boot plan => exact boot_keeps_settled plan u i w hs hm
 
--- R-35. 撤回一条默认接线之后，再重启多少次、计划里还有没有它，都不会自己回来。
+-- R-35. 只接一个提供方的接口，撤回默认接线之后，再重启多少次，计划里的别的提供方也不会自动补上来。
 theorem revoked_default_stays_revoked (w : World) (l : Link) (hm : isMany w l.user l.iface = false)
     (h1 : ∀ c ∈ w.consents, c.user = l.user → c.iface = l.iface → c.provider = l.provider)
     (plans : List (List Link)) :
@@ -603,6 +603,96 @@ theorem revoked_default_stays_revoked (w : World) (l : Link) (hm : isMany w l.us
         simp only [apply]
         rw [boot_keeps_settled p l.user l.iface w' hs hm', h]
   exact key plans _ ⟨l, by simp [step, judge, apply, revoked], rfl, rfl⟩ hm start
+
+/-- 用户自己又接上了 `l`：确认它，或确认了一次让它的提供方接替的安装。 -/
+def reconnects (l : Link) : Act → Prop
+  | .activate x _ _ seen => x = l.provider ∧ (⟨l.user, l.iface⟩ : Mark) ∈ seen
+  | .confirm m => m = l
+  | _ => False
+
+/-- `l` 已经定过，现在没有它的同意。 -/
+def dropped (w : World) (l : Link) : Prop :=
+  l ∈ w.settled ∧ ∀ c ∈ w.consents, ¬(c.user = l.user ∧ c.provider = l.provider ∧ c.iface = l.iface)
+
+theorem grant_dropped (w : World) (m l : Link) (hne : m ≠ l) (h : dropped w l) : dropped (grant w m) l := by
+  unfold grant
+  cases hm : mint w m with
+  | none => exact h
+  | some c =>
+    obtain ⟨hu, hp, hi, _⟩ := mint_fields w m c hm
+    refine ⟨List.mem_append_left _ h.1, ?_⟩
+    intro d hd
+    rcases List.mem_append.mp hd with hd | hd
+    · exact h.2 d (List.mem_filter.mp hd).1
+    · simp only [List.mem_singleton] at hd
+      subst hd
+      rintro ⟨e1, e2, e3⟩
+      apply hne
+      cases m; cases l
+      simp_all
+
+theorem step_dropped (w : World) (a : Act) (l : Link) (ha : ¬reconnects l a) (h : dropped w l) :
+    dropped (step w a) l := by
+  unfold step
+  split
+  · cases a with
+    | activate x p install seen =>
+      have key : ∀ (ms : List Mark) (v : World), (∀ m ∈ ms, (⟨m.user, x, m.iface⟩ : Link) ≠ l) → dropped v l →
+          dropped (ms.foldl (fun w m => grant w ⟨m.user, x, m.iface⟩) v) l := by
+        intro ms
+        induction ms with
+        | nil => intro v _ h; exact h
+        | cons m ms ih =>
+          intro v hn h
+          exact ih _ (fun k hk => hn k (List.mem_cons_of_mem _ hk)) (grant_dropped v _ l (hn m List.mem_cons_self) h)
+      refine key seen _ ?_ h
+      intro m hm e
+      subst e
+      exact ha ⟨rfl, hm⟩
+    | deactivate x r => exact h
+    | damage x => exact h
+    | page x on => exact h
+    | confirm m => exact grant_dropped w m l (fun e => ha e) h
+    | revoke m => exact ⟨List.mem_append_left _ h.1, fun c hc => h.2 c (List.mem_filter.mp hc).1⟩
+    | boot plan =>
+      have key : ∀ (ps : List Link) (v : World), dropped v l →
+          dropped (ps.foldl (fun w m => if fresh w m then grant w m else w) v) l := by
+        intro ps
+        induction ps with
+        | nil => intro v h; exact h
+        | cons m ps ih =>
+          intro v h
+          apply ih
+          show dropped (if fresh v m = true then grant v m else v) l
+          split
+          · rename_i hf
+            refine grant_dropped v m l ?_ h
+            rintro rfl
+            simp only [fresh, Bool.not_eq_true', List.any_eq_false] at hf
+            exact hf m h.1 (by simp)
+          · exact h
+      exact key plan w h
+  · exact h
+
+-- R-35. 撤回一条接线之后，不管这个接口能不能接多个，也不管再装卸、升级、重启多少次，
+-- 计划里还有没有它，除非用户自己再接上，都没有它的同意。
+theorem revoked_link_stays_revoked (as : List Act) (w : World) (l : Link) (h : ∀ a ∈ as, ¬reconnects l a) :
+    ∀ c ∈ (run (step w (.revoke l)) as).consents,
+      ¬(c.user = l.user ∧ c.provider = l.provider ∧ c.iface = l.iface) := by
+  have start : dropped (step w (.revoke l)) l := by
+    refine ⟨by simp [step, judge, apply, revoked], ?_⟩
+    intro c hc
+    simp only [step, judge, ↓reduceIte, apply, revoked, List.mem_filter, replaced] at hc
+    rintro ⟨e1, e2, e3⟩
+    simp [e1, e2, e3] at hc
+  have key : ∀ (as : List Act) (v : World), (∀ a ∈ as, ¬reconnects l a) → dropped v l → dropped (run v as) l := by
+    intro as
+    induction as with
+    | nil => intro v _ h; exact h
+    | cons a as ih =>
+      intro v hn h
+      exact ih _ (fun b hb => hn b (List.mem_cons_of_mem _ hb)) (step_dropped v a l (hn a List.mem_cons_self) h)
+  exact (key as _ h start).2
 
 /-! ## 能不能用由两边当前这一代推出（D-73 第六点第 3 条、R-31） -/
 

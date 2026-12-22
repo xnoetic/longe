@@ -313,6 +313,9 @@ import Formal
 #print axioms Formal.Wiring.boot_keeps_settled
 #print axioms Formal.Wiring.only_the_user_redirects
 #print axioms Formal.Wiring.revoked_default_stays_revoked
+#print axioms Formal.Wiring.grant_dropped
+#print axioms Formal.Wiring.step_dropped
+#print axioms Formal.Wiring.revoked_link_stays_revoked
 #print axioms Formal.Wiring.status_is_local
 #print axioms Formal.Wiring.usable_iff
 #print axioms Formal.Wiring.stopping_cuts
