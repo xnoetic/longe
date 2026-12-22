@@ -85,10 +85,10 @@ function setContinuePlan(seq){
 }
 // Host S-26, S-27. The Host sends its one snapshot. This page only shows it and never measures anything.
 // Typed text stays here while saving is paused. It is saved after recovery and never sent by itself.
-let space=null,spaceDismissed=null,checkingSpace=false
+let space=null,spaceDismissed=null,checkingSpace=false,spaceEpoch=0
 const unsaved=new Map()
 const spacePaused=()=>!!space?.paused
-let creating,listed,watching
+let creating,listed,watching,listEpoch=0,listShown=0,posRaf=0,resolveEpoch=0
 let sendShortcut=Longe.sendShortcut==='mod-enter'?'mod-enter':'enter'
 if(Longe.chatWidth==='wide')document.documentElement.dataset.chatWidth='wide'
 function syncSendHint(){
@@ -96,12 +96,24 @@ function syncSendHint(){
 }
 function guard(action){return async(...args)=>{try{await action(...args)}catch(e){if(!aborted)alertBox(msg(e))}}}
 function click(name,action){$(name).onclick=guard(action)}
+// One run at a time. Disabling the pressed button for real would drop the keyboard focus.
+async function once(btn,work,current=()=>true){
+  if(btn.disabled||btn.ariaDisabled==='true'||aborted)return
+  btn.ariaDisabled='true'
+  try{await work()}
+  finally{if(!aborted&&current())btn.ariaDisabled=null}
+}
 function alertBox(text,label,action){
+  const epoch=++resolveEpoch
+  const btn=$('resolve')
   $('message').textContent=text
   $('banner').hidden=false
-  $('resolve').hidden=!label
-  $('resolve').textContent=label||''
-  $('resolve').onclick=action?guard(action):null
+  btn.hidden=!label
+  btn.textContent=label||''
+  btn.ariaDisabled=null
+  btn.onclick=action?guard(async()=>{
+    if(epoch===resolveEpoch)await once(btn,action,()=>epoch===resolveEpoch)
+  }):null
   $('hideError').hidden=!!pending||conflict
 }
 function hide(){if(!pending&&!conflict)$('banner').hidden=true}
@@ -117,7 +129,7 @@ function latest(){
 }
 reading.addEventListener('scroll',()=>{
   if(view!=='chat')return
-  requestAnimationFrame(updatePosition)
+  if(!posRaf)posRaf=requestAnimationFrame(()=>{posRaf=0;updatePosition()})
   pinned=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
   $('latest').hidden=pinned
 },{passive:true})
@@ -142,31 +154,39 @@ function renderSpace(){
 async function applySpace(next){
   if(!next||aborted)return
   const resumed=spacePaused()&&!next.paused
+  // Only pausing or resuming ends a save that is under way. A plain new reading must not.
+  if(spacePaused()!==!!next.paused)spaceEpoch++
+  const epoch=spaceEpoch
   if(space?.status!==next.status)spaceDismissed=null
   space=next
   renderSpace();actions()
   if(!resumed)return
   toast('存储已恢复，可以继续新工作',null,null,4200)
   for(const [target,kept] of [...unsaved]){
+    if(aborted||epoch!==spaceEpoch||spacePaused())return
     if(!target||target===session)continue
-    try{await call('draft',{session:target,version:kept.version,text:kept.text});unsaved.delete(target)}
+    try{
+      await call('draft',{session:target,version:kept.version,text:kept.text})
+      if(unsaved.get(target)===kept)unsaved.delete(target)
+    }
     catch{/* Another window changed that draft. The text comes back when its conversation opens. */}
   }
-  await flush()
+  if(!aborted&&epoch===spaceEpoch&&!spacePaused())await flush()
 }
 // The Host refused first. Its full snapshot follows in a moment.
 function spaceRefused(){
+  spaceEpoch++
   space={details:false,...space,status:'paused',paused:true,text:causes.STORAGE_PAUSED}
   renderSpace();actions()
 }
 async function checkSpace(){
-  if(checkingSpace)return
+  if(checkingSpace||aborted)return
   checkingSpace=true
   renderSpace()
   try{
     const next=await Longe.storage('recheck')
+    if(aborted)return
     if(next.paused)next.text='检查没有通过，仍保持暂停。'+next.text
-    checkingSpace=false
     await applySpace(next)
   }finally{checkingSpace=false;renderSpace()}
 }
@@ -303,7 +323,12 @@ function blank() {
   resize()
 }
 async function list() {
+  const epoch=++listEpoch
   const {sessions,model}=await call('list',{})
+  if(aborted)return directory
+  // The caller acts on the answer it asked for. The page only ever moves on to a newer one.
+  if(epoch<listShown)return sessions
+  listShown=epoch
   directory=sessions
   preferredModel=model||null
   if(!session&&state){state.naming=preferredModel;nameModel(state)}
@@ -374,10 +399,13 @@ async function flush(){
   clearTimeout(saveTimer)
   if(saving)await saving
   if(!dirty||conflict||pending||aborted||spacePaused())return
+  const initialSession=session,turn=fileTurn
   await ensureSession()
+  if(aborted||turn!==fileTurn||(initialSession&&session!==initialSession))return
   if(saving)return saving
-  const before=edits,copy=input.value
-  saving=call('draft',{session,version,text:copy}).then(data=>{
+  const saveTarget=session,before=edits,copy=input.value
+  saving=call('draft',{session:saveTarget,version,text:copy}).then(data=>{
+    if(aborted||session!==saveTarget)return
     version=data.draftVersion
     if(edits===before)dirty=false
     actions()
@@ -407,6 +435,8 @@ function queueSave(){
 input.addEventListener('input',queueSave)
 input.addEventListener('compositionstart',()=>{composing=true})
 input.addEventListener('compositionend',()=>{composing=false;queueSave()})
+input.addEventListener('compositioncancel',()=>{composing=false})
+input.addEventListener('blur',()=>{composing=false})
 input.addEventListener('keydown',event=>{
   if(suggestionKeys(event))return
   if(event.key!=='Enter'||event.isComposing||composing||event.keyCode===229||event.repeat)return
@@ -455,16 +485,21 @@ async function settled(result){
   actions()
 }
 async function send(){
-  if(sending||presenting||pending||conflict||spacePaused()||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||aborted||composing)return
-  // A new conversation starts on the saved default, so it has to exist before asking for a model.
-  if(!session)await ensureSession()
-  if(!state.model||state.external&&!state.authorized){
-    await present('model')
-    return
-  }
+  if(sending||presenting||opening||starting||pending||conflict||spacePaused()||!state||state.busy||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||aborted||composing)return
   sending=true
   hide();actions()
+  let delegatedToModelPicker=false
   try{
+    // A new conversation starts on the saved default, so it has to exist before asking for a model.
+    if(!session)await ensureSession()
+    if(aborted)return
+    if(!state.model||state.external&&!state.authorized){
+      delegatedToModelPicker=true
+      sending=false
+      actions()
+      await present('model')
+      return
+    }
     await flush()
     await fresh()
     if(dirty||conflict||state.busy||version!==state.draftVersion||input.value!==state.draft){
@@ -489,7 +524,7 @@ async function send(){
     if(pending)unsure()
     else if(e?.message==='STORAGE_PAUSED')spaceRefused()
     else if(e?.message==='STALE'&&skill){
-      await loadSkills()
+      await loadSkills(true)
       alertBox(skill?msg(e):'技能目录已更新，请重新选择技能。草稿已保留。')
     }
     else if(e?.message==='FOLDER'){
@@ -499,8 +534,14 @@ async function send(){
   } finally{
     sending=false
     actions()
-    if(dirty&&!pending&&!conflict)await flush()
-    if(!aborted)takeFocus()
+    if(!delegatedToModelPicker){
+      if(dirty&&!pending&&!conflict&&!aborted)await flush()
+      if(queuedOpen&&!opening&&!starting&&!presenting&&!pending&&!conflict&&!dirty&&!aborted){
+        const replay=queuedOpen
+        queuedOpen=null
+        await workspaceAction(replay)
+      }else if(!aborted)takeFocus()
+    }
   }
 }
 // R-23. These run when a read or a send has finished. By then someone may be typing in the Host's
@@ -539,8 +580,23 @@ async function present(view,material,targetTask){
     }
   }
 }
+function closeTransientOverlays(force=false){
+  composing=false
+  stopPress=null
+  ctxInstrOpen=false
+  cancelAskTimer()
+  clearBurstEffects()
+  resetDragDrop()
+  closeSuggestions()
+  closeContextPanel()
+  const menu=$('menu')
+  if(menu?.matches(':popover-open'))menu.hidePopover()
+  if($('organizer')?.open)$('organizer').close()
+  if($('termCard')?.open)$('termCard').close()
+  if($('viewer')?.open&&(force||viewerPhase!=='erasing'))$('viewer').close()
+}
 async function choose(next,{tutorial=false,exercise=false,projectSession,empty=false}={}){
-  if(sending||opening||aborted||composing)return
+  if(sending||opening||aborted||composing||(presenting&&!applying))return
   opening=true
   actions()
   try{
@@ -573,10 +629,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     setContinuePlan(null)
     if(preview?.executor||preview?.agent)preferredAgent=preview.executor||preview.agent
     resetLiupeiOptions()
-    closeSuggestions()
-    closeContextPanel()
-    if($('organizer').open)$('organizer').close()
-    if($('termCard').open)$('termCard').close()
+    closeTransientOverlays()
     sideVersion=''
     $('record').replaceChildren()
     $('jump').replaceChildren()
@@ -598,7 +651,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
   } finally {
     opening=false
     actions()
-    if(queuedOpen&&!starting&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+    if(queuedOpen&&!starting&&!sending&&!presenting&&!pending&&!conflict&&!dirty&&!aborted){
       const replay=queuedOpen
       queuedOpen=null
       await workspaceAction(replay)
@@ -657,12 +710,19 @@ async function compact(){
 Longe.signal.addEventListener('abort',()=>{
   aborted=true
   queuedOpen=null
+  queuedStart=null
+  listEpoch++
+  spaceEpoch++
+  resolveEpoch++
   clearTimeout(timer)
   clearTimeout(watching)
   clearTimeout(saveTimer)
-  closeContextPanel()
-  if($('termCard').open)$('termCard').close()
-  if($('viewer').open)$('viewer').close()
+  if(posRaf){cancelAnimationFrame(posRaf);posRaf=0}
+  hideToast()
+  closeTransientOverlays(true)
+  openedColdReviews.clear()
+  openedTurnChecks.clear()
+  openedCalls.clear()
   catalog=skill=null
   setContinuePlan(null)
   preferredAgent='longe'

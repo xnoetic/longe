@@ -32,7 +32,12 @@ public sealed partial class AgentDesk
     {
         lock (sync)
         {
-            var activeIds=active.Keys.ToArray();
+            if (closed) throw new DeskError("DENIED");
+            var activeIds=active.Keys
+                .Concat(activeColdReviews.Keys)
+                .Concat(activeHostVerifies.Keys)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
             var uploadIds=uploads.Keys.ToArray();
             var list=new List<StorageLiveSession>();
             foreach (var id in log.List())
@@ -40,7 +45,7 @@ public sealed partial class AgentDesk
                 try
                 {
                     var s=log.Read(id);
-                    list.Add(ProjectLiveSession(s,active.ContainsKey(id)));
+                    list.Add(ProjectLiveSession(s,IsSessionBusy(id)));
                 }
                 catch (Exception ex) when (ex is DeskError or IOException or UnauthorizedAccessException)
                 {
@@ -57,6 +62,7 @@ public sealed partial class AgentDesk
     {
         lock (sync)
         {
+            if (closed) throw new DeskError("DENIED");
             // The in-memory output cache is bounded and ReadOutput checks IsCleaned before serving it,
             // so there is no need to re-read every journal here under the desk lock.
             artifacts.MarkCleaned(artifactId);
@@ -73,7 +79,7 @@ public sealed partial class AgentDesk
             if (closed) return false;
             binding.Space.RequireChange();
             var s=log.Read(Wire.RequireId(sessionId));
-            if (!s.Archived || s.ReadOnly || s.Busy || active.ContainsKey(s.Id)) return false;
+            if (!s.Archived || s.ReadOnly || s.Busy || IsSessionBusy(s.Id)) return false;
             var stamp=Sent(s).FirstOrDefault(f=>f.Id==attachmentId);
             if (stamp==null) return false;
             if (IsErased(stamp.Id)) return false;
@@ -85,7 +91,7 @@ public sealed partial class AgentDesk
                 try { other=log.Read(otherId); }
                 catch { return false; }
                 if (other.DraftFiles.Any(f=>f.Id==stamp.Id)) return false;
-                if ((!other.Archived || other.Busy || active.ContainsKey(other.Id)) &&
+                if ((!other.Archived || other.Busy || IsSessionBusy(other.Id)) &&
                     Sent(other).Any(f=>f.Id==stamp.Id))
                     return false;
             }
@@ -95,7 +101,7 @@ public sealed partial class AgentDesk
             OwnerOnlyPath.EnsureDirectory(Path.GetDirectoryName(path)!);
             // D-39 order: replace content bytes first, then append journal erasure record.
             Wire.Write(path,[]);
-            erased[stamp.Id]=true;
+            erasedIds.Add(stamp.Id);
             log.Append(s,new Note("erased","已删除附件「"+stamp.Name+"」的内容",Attachments:[stamp]));
             return true;
         }

@@ -1,18 +1,36 @@
 // S-4 / A-29. Only a read of the current window's state can restore the connection.
 // A mutation or a cross-window change supersedes an older probe. All retry sources
 // share one request. No writes, ticket exchanges or page reloads on this path.
+const CONNECTION_TRANSITIONS = Object.freeze({
+  connected: new Set(['waiting', 'ended']),
+  waiting: new Set(['retrying', 'ended']),
+  retrying: new Set(['connected', 'waiting', 'paused', 'ended']),
+  paused: new Set(['retrying', 'ended']),
+  ended: new Set()
+})
+
 export function observeConnection({read, accept, change, report, clock=globalThis}) {
   const delays = [1500, 3500]
-  let phase = 'connected', failures = 0, timer, flight
+  let phase = 'connected', failures = 0, timer = null, flight = null
 
-  function transition(next) {
+  function clearTimer() {
+    if (timer == null) return
+    clock.clearTimeout(timer)
+    timer = null
+  }
+
+  function transition(next, notify = true) {
+    if (phase === next) return false
+    if (!CONNECTION_TRANSITIONS[phase]?.has(next)) return false
     const previous = phase
     phase = next
-    if (previous !== phase) change(phase, previous)
+    if (notify) change(phase, previous)
+    return true
   }
 
   function end() {
-    clock.clearTimeout(timer)
+    if (phase === 'ended') return
+    clearTimer()
     flight = null
     transition('ended')
   }
@@ -20,27 +38,30 @@ export function observeConnection({read, accept, change, report, clock=globalThi
   function refresh(replace = false) {
     if (phase === 'ended') return Promise.resolve()
     if (flight && !replace) return flight
-    clock.clearTimeout(timer)
+    clearTimer()
     const current = Promise.resolve().then(read).then(data => {
-      if (flight !== current) return
+      if (flight !== current || phase === 'ended') return
       failures = 0
-      phase = 'connected'
+      transition('connected', false)
       accept(data)
     }, error => {
-      if (flight !== current) return
+      if (flight !== current || phase === 'ended') return
       if (error.code !== 'OFFLINE') {
         if (phase === 'retrying') transition('paused')
         throw error
       }
       const delay = delays[failures++]
       if (delay == null) return transition('paused')
-      timer = clock.setTimeout(() => refresh().catch(report), delay)
+      timer = clock.setTimeout(() => {
+        timer = null
+        return refresh().catch(report)
+      }, delay)
       transition('waiting')
     }).finally(() => {
       if (flight === current) flight = null
     })
     flight = current
-    if (phase !== 'connected') transition('retrying')
+    if (phase === 'waiting' || phase === 'paused') transition('retrying')
     return current
   }
 

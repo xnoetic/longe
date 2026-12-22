@@ -34,3 +34,5 @@ import Formal.WorkerTaint
 import Formal.WorkerTaintVectors
 import Formal.WorkerLifecycle
 import Formal.WorkerLifecycleVectors
+import Formal.Wiring
+import Formal.WiringVectors

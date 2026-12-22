@@ -2,8 +2,8 @@
 // This module keeps @-mention autocomplete and location quoting in the composer, carrying names
 // and relative paths only — never file contents.
 const parentOf=path=>path.slice(0,Math.max(0,path.lastIndexOf('/')))
-let fileHits={key:'',rows:[]},fileAsk=''
-function staleFiles(){fileHits={key:'',rows:[]}}
+let fileHits={key:'',rows:[]},fileAskKey='',fileReqId=0
+function staleFiles(){fileHits={key:'',rows:[]};fileAskKey='';fileReqId++}
 const mentionOf=(path,folder)=>{
   const place=path+(folder?'/':'')
   return /\s/.test(place)?'@"'+place+'"':'@'+place
@@ -24,14 +24,15 @@ function atTrigger(prior){
 function fileChoices(term){
   if(!state.bound||!session)return []
   const key=session+'\n'+state.workspace+'\n'+term,fresh=fileHits.key===key
-  if(!fresh&&fileAsk!==key){
-    fileAsk=key
+  if(!fresh&&fileAskKey!==key){
+    fileAskKey=key
+    const req=++fileReqId
     call('find',{session,query:term}).then(result=>{
-      if(fileAsk!==key||aborted)return
+      if(req!==fileReqId||aborted)return
       fileHits={key,rows:result.matches||[],reason:result.reason}
       const now=atTrigger(input.value.slice(0,input.selectionStart))
       if(now?.term===term&&document.activeElement===input)suggestions(true)
-    }).catch(()=>{}).finally(()=>{if(fileAsk===key)fileAsk=''})
+    }).catch(()=>{}).finally(()=>{if(req===fileReqId)fileAskKey=''})
   }
   if(fresh&&fileHits.reason&&fileHits.reason!=='readOnly'&&!state.tutorial)
     return [['选择项目目录…','重新选择后才能引用文件',()=>present('project')]]

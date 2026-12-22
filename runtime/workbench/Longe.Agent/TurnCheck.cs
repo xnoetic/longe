@@ -131,6 +131,8 @@ internal sealed record TurnCheckSummary(
 
 internal static partial class TurnCheck
 {
+    private enum ToolExecutionPhase { Registered, Started, Succeeded, Failed, Interrupted }
+
     private sealed class ToolRecord(long seq,string stepKey,int? stepNumber,string tool,string text)
     {
         public long Seq { get; } = seq;
@@ -138,12 +140,41 @@ internal static partial class TurnCheck
         public int? StepNumber { get; } = stepNumber;
         public string Tool { get; } = tool;
         public string Text { get; } = text;
-        public long? StartedSeq { get; set; }
-        public long? ResultSeq { get; set; }
-        public string ResultText { get; set; } = "";
-        public bool Failed { get; set; }
-        public bool Interrupted { get; set; }
-        public string? InterruptedCode { get; set; }
+        public ToolExecutionPhase Phase { get; private set; } = ToolExecutionPhase.Registered;
+        public long? StartedSeq { get; private set; }
+        public long? ResultSeq { get; private set; }
+        public string ResultText { get; private set; } = "";
+        public bool Failed => Phase is ToolExecutionPhase.Failed or ToolExecutionPhase.Interrupted;
+        public bool Interrupted => Phase == ToolExecutionPhase.Interrupted;
+        public string? InterruptedCode { get; private set; }
+
+        private bool IsTerminal => Phase is ToolExecutionPhase.Succeeded or ToolExecutionPhase.Failed or ToolExecutionPhase.Interrupted;
+
+        public void MarkStarted(long seq)
+        {
+            if (Phase == ToolExecutionPhase.Registered)
+            {
+                Phase = ToolExecutionPhase.Started;
+                StartedSeq = seq;
+            }
+        }
+
+        public void MarkResult(long seq,string text,bool failed)
+        {
+            if (IsTerminal) return;
+            Phase = failed ? ToolExecutionPhase.Failed : ToolExecutionPhase.Succeeded;
+            ResultSeq = seq;
+            ResultText = text;
+        }
+
+        public void MarkInterrupted(long? seq,string text,string? code)
+        {
+            if (IsTerminal) return;
+            Phase = ToolExecutionPhase.Interrupted;
+            if (seq != null) ResultSeq = seq;
+            ResultText = text;
+            InterruptedCode = code;
+        }
     }
 
     private sealed class DenialRecord(long seq,string text)
@@ -170,6 +201,8 @@ internal static partial class TurnCheck
         public WorkspaceDiffSummary? WorkspaceDiff { get; set; }
         public List<(long Seq,string StepKey,HostVerifyRecord Record)> HostVerifies { get; } = [];
         public Dictionary<string,(string Kind,string? Note)> Attributions { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string,ColdReviewRunStatus> ColdReviews { get; } = new(StringComparer.Ordinal);
+        public string? LatestColdReviewId { get; set; }
         public string ColdReviewStatus { get; set; } = "none";
         public string? LatestColdReviewModel { get; set; }
         public int PlanAmendments { get; set; }
@@ -191,7 +224,7 @@ internal static partial class TurnCheck
     [GeneratedRegex(@"^退出码\s+(-?\d+)",RegexOptions.CultureInvariant)]
     private static partial Regex ExitCodeRegex();
 
-    internal static TurnCheckSummary[] Project(Conversation conversation,bool orphan=false,string? projectRoot=null)
+    internal static TurnCheckSummary[] Project(Conversation conversation,bool orphan=false,string? projectRoot=null,string? activeColdReviewId=null)
     {
         var turns=new List<TurnAccumulator>();
         var byTask=new Dictionary<string,TurnAccumulator>(StringComparer.Ordinal);
@@ -236,19 +269,29 @@ internal static partial class TurnCheck
             }
             if (item.Kind=="coldReviewIntent")
             {
-                if (turn.ColdReviewStatus!="completed") turn.ColdReviewStatus="running";
+                var crId=string.IsNullOrEmpty(item.Code) ? $"intent/{entry.Seq}" : item.Code;
+                if (!turn.ColdReviews.ContainsKey(crId))
+                    turn.ColdReviews[crId]=ColdReviewRunStatus.Running;
+                turn.LatestColdReviewId=crId;
                 turn.LatestColdReviewModel=item.Options?.Label ?? item.Model ?? turn.LatestColdReviewModel;
                 continue;
             }
             if (item.Kind=="coldReviewResult")
             {
-                turn.ColdReviewStatus="completed";
+                var crId=string.IsNullOrEmpty(item.Code) ? (turn.LatestColdReviewId ?? $"result/{entry.Seq}") : item.Code;
+                var cur=turn.ColdReviews.GetValueOrDefault(crId,ColdReviewRunStatus.Running);
+                turn.ColdReviews[crId]=ColdReviewStatusRules.Transition(cur,ColdReviewRunStatus.Completed);
+                turn.LatestColdReviewId=crId;
                 turn.LatestColdReviewModel=item.Model ?? turn.LatestColdReviewModel;
                 continue;
             }
             if (item.Kind=="coldReviewFailed")
             {
-                if (turn.ColdReviewStatus!="completed") turn.ColdReviewStatus="failed";
+                var crId=string.IsNullOrEmpty(item.Code) ? (turn.LatestColdReviewId ?? $"failed/{entry.Seq}") : item.Code;
+                var target=item.Text=="CANCELLED" ? ColdReviewRunStatus.Stopped : ColdReviewRunStatus.Failed;
+                var cur=turn.ColdReviews.GetValueOrDefault(crId,ColdReviewRunStatus.Running);
+                turn.ColdReviews[crId]=ColdReviewStatusRules.Transition(cur,target);
+                turn.LatestColdReviewId=crId;
                 continue;
             }
 
@@ -266,23 +309,17 @@ internal static partial class TurnCheck
             else if (item.Kind=="toolStarted" && !string.IsNullOrEmpty(item.Step) &&
                 turn.ToolsByStep.TryGetValue(item.Step,out var started))
             {
-                started.StartedSeq=entry.Seq;
+                started.MarkStarted(entry.Seq);
             }
             else if (item.Kind=="toolResult" && !string.IsNullOrEmpty(item.Step) &&
                 turn.ToolsByStep.TryGetValue(item.Step,out var done))
             {
-                done.ResultSeq=entry.Seq;
-                done.ResultText=item.Text ?? "";
-                done.Failed=string.Equals(item.Code,"TOOL_FAILED",StringComparison.Ordinal);
+                done.MarkResult(entry.Seq,item.Text ?? "",string.Equals(item.Code,"TOOL_FAILED",StringComparison.Ordinal));
             }
             else if (item.Kind=="toolInterrupted" && !string.IsNullOrEmpty(item.Step) &&
                 turn.ToolsByStep.TryGetValue(item.Step,out var cut))
             {
-                cut.ResultSeq=entry.Seq;
-                cut.ResultText=item.Text ?? "";
-                cut.Interrupted=true;
-                cut.InterruptedCode=item.Code;
-                cut.Failed=true;
+                cut.MarkInterrupted(entry.Seq,item.Text ?? "",item.Code);
             }
             else if (item.Kind=="actionDenied")
             {
@@ -303,11 +340,12 @@ internal static partial class TurnCheck
             orphanTurn.EndPhase=JobState.Interrupted;
             foreach (var open in orphanTurn.Tools.Where(t=>t.ResultSeq==null))
             {
-                open.Interrupted=true;
-                open.Failed=true;
-                open.InterruptedCode=open.StartedSeq!=null ? "TOOL_OUTCOME_UNKNOWN" : "TOOL_NOT_STARTED";
+                open.MarkInterrupted(null,"",open.StartedSeq!=null ? "TOOL_OUTCOME_UNKNOWN" : "TOOL_NOT_STARTED");
             }
         }
+
+        foreach (var turn in turns)
+            turn.ColdReviewStatus=ResolveTurnColdReviewStatus(turn,activeColdReviewId);
 
         var results=new List<TurnCheckSummary>();
         foreach (var turn in turns)
@@ -319,6 +357,29 @@ internal static partial class TurnCheck
             results.Add(Summarize(turn,projectRoot));
         }
         return [..results];
+    }
+
+    private static string ResolveTurnColdReviewStatus(TurnAccumulator turn,string? activeColdReviewId)
+    {
+        if (turn.ColdReviews.Count==0) return "none";
+        if (turn.ColdReviews.Values.Any(v=>v==ColdReviewRunStatus.Completed)) return "completed";
+        if (activeColdReviewId!=null &&
+            turn.ColdReviews.TryGetValue(activeColdReviewId,out var liveStatus) &&
+            liveStatus==ColdReviewRunStatus.Running)
+            return "running";
+        if (turn.LatestColdReviewId!=null &&
+            turn.ColdReviews.TryGetValue(turn.LatestColdReviewId,out var latest))
+        {
+            return latest switch
+            {
+                ColdReviewRunStatus.Running => "interrupted",
+                ColdReviewRunStatus.Stopped => "stopped",
+                ColdReviewRunStatus.Failed => "failed",
+                ColdReviewRunStatus.Interrupted => "interrupted",
+                _ => "none"
+            };
+        }
+        return "failed";
     }
 
     // D-89 (#178). Project factual effective delivery and plan drift metrics directly from the journal.
@@ -606,7 +667,7 @@ internal static partial class TurnCheck
                         {
                             "completed"=>("cold_reviewed",string.IsNullOrEmpty(turn.LatestColdReviewModel) ? "已独立冷复核" : $"已独立冷复核 · {turn.LatestColdReviewModel}"),
                             "running"=>("cold_running","独立冷复核进行中"),
-                            "failed"=>("cold_failed","独立冷复核失败或中断"),
+                            "failed" or "interrupted" or "stopped"=>("cold_failed","独立冷复核失败或中断"),
                             _=>("cold_pending","待独立冷复核")
                         };
                         return new TurnCheckCriterion(c.Text,c.Mode,null,ek,el);

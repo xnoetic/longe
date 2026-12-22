@@ -117,19 +117,35 @@ internal static class AnthropicMessagesWire
         return Wire.Utf8.GetBytes(body.ToJsonString(Wire.Json));
     }
 
+    private enum StreamPhase { Init, MessageStarted, MessageDelta, MessageStopped }
+    private enum BlockKind { Text, Thinking, RedactedThinking, ToolUse, Other }
+    private enum BlockPhase { Open, Closed }
+
     private sealed class Block
     {
         internal required string Type;
+        internal required BlockKind Kind;
+        internal BlockPhase State=BlockPhase.Open;
         internal string? Id,Name,Data,InitialInput;
         internal readonly StringBuilder Text=new(),Signature=new();
     }
+
+    private static BlockKind ParseBlockKind(string type)=>type switch
+    {
+        "text"=>BlockKind.Text,
+        "thinking"=>BlockKind.Thinking,
+        "redacted_thinking"=>BlockKind.RedactedThinking,
+        "tool_use"=>BlockKind.ToolUse,
+        _=>BlockKind.Other
+    };
 
     internal static async Task<Completion> ReadAsync(Stream body,Action<string> display,CancellationToken token,
         Action? generated=null)
     {
         var blocks=new SortedDictionary<int,Block>();
         int input=0,cacheRead=0,cacheWrite=0,output=0;
-        bool started=false,stopped=false,metered=false;
+        var phase=StreamPhase.Init;
+        var metered=false;
         string? stop=null;
         int frames=0,visible=0;
         try
@@ -155,28 +171,32 @@ internal static class AnthropicMessagesWire
                         },true);
                     }
                     case "message_start":
-                        started=true;
+                        if (phase!=StreamPhase.Init) throw new ModelError("BAD_STREAM");
+                        phase=StreamPhase.MessageStarted;
                         if (root.GetProperty("message").TryGetProperty("usage",out var u)) Meter(u);
                         break;
                     case "content_block_start":
                     {
+                        if (phase!=StreamPhase.MessageStarted) throw new ModelError("BAD_STREAM");
                         var index=root.GetProperty("index").GetInt32();
                         var cb=root.GetProperty("content_block");
                         if (index is <0 or >=64 || blocks.ContainsKey(index)) throw new ModelError("BAD_STREAM");
-                        var b=new Block {Type=cb.GetProperty("type").GetString()!};
-                        if (b.Type=="tool_use")
+                        var blockType=cb.GetProperty("type").GetString()!;
+                        var b=new Block {Type=blockType,Kind=ParseBlockKind(blockType)};
+                        if (b.Kind==BlockKind.ToolUse)
                         {
                             b.Id=cb.GetProperty("id").GetString();
                             b.Name=cb.GetProperty("name").GetString();
                             if (cb.TryGetProperty("input",out var inp) && inp.ValueKind==JsonValueKind.Object && inp.EnumerateObject().Any())
                                 b.InitialInput=inp.GetRawText();
                         }
-                        else if (b.Type=="redacted_thinking") b.Data=cb.GetProperty("data").GetString();
-                        else if (b.Type=="text" && cb.TryGetProperty("text",out var t0) && t0.ValueKind==JsonValueKind.String) Show(b,t0.GetString()!);
-                        else if (b.Type=="thinking")
+                        else if (b.Kind==BlockKind.RedactedThinking) b.Data=cb.GetProperty("data").GetString();
+                        else if (b.Kind==BlockKind.Text && cb.TryGetProperty("text",out var t0) && t0.ValueKind==JsonValueKind.String) Show(b,t0.GetString()!);
+                        else if (b.Kind==BlockKind.Thinking)
                         {
                             if (cb.TryGetProperty("thinking",out var th0) && th0.ValueKind==JsonValueKind.String) b.Text.Append(th0.GetString());
                             if (cb.TryGetProperty("signature",out var s0) && s0.ValueKind==JsonValueKind.String) b.Signature.Append(s0.GetString());
+                            if (b.Text.Length>256*1024 || b.Signature.Length>256*1024) throw new ModelError("LIMIT");
                         }
                         blocks[index]=b;
                         generated?.Invoke();
@@ -184,35 +204,55 @@ internal static class AnthropicMessagesWire
                     }
                     case "content_block_delta":
                     {
-                        var b=blocks[root.GetProperty("index").GetInt32()];
+                        if (phase!=StreamPhase.MessageStarted) throw new ModelError("BAD_STREAM");
+                        var index=root.GetProperty("index").GetInt32();
+                        if (!blocks.TryGetValue(index,out var b) || b.State!=BlockPhase.Open) throw new ModelError("BAD_STREAM");
+                        // Block types this client does not use are skipped whole, whatever deltas they carry.
+                        if (b.Kind==BlockKind.Other) break;
                         var delta=root.GetProperty("delta");
                         switch (delta.GetProperty("type").GetString())
                         {
                             case "text_delta":
+                                if (b.Kind!=BlockKind.Text) throw new ModelError("BAD_STREAM");
                                 if (delta.TryGetProperty("text",out var td) && td.ValueKind==JsonValueKind.String) Show(b,td.GetString()!);
                                 break;
                             case "thinking_delta":
+                                if (b.Kind!=BlockKind.Thinking) throw new ModelError("BAD_STREAM");
                                 if (delta.TryGetProperty("thinking",out var thd) && thd.ValueKind==JsonValueKind.String) b.Text.Append(thd.GetString());
                                 break;
                             case "signature_delta":
+                                if (b.Kind!=BlockKind.Thinking) throw new ModelError("BAD_STREAM");
                                 if (delta.TryGetProperty("signature",out var sd) && sd.ValueKind==JsonValueKind.String) b.Signature.Append(sd.GetString());
                                 break;
                             case "input_json_delta":
+                                if (b.Kind!=BlockKind.ToolUse) throw new ModelError("BAD_STREAM");
                                 if (delta.TryGetProperty("partial_json",out var pj) && pj.ValueKind==JsonValueKind.String) b.Text.Append(pj.GetString());
                                 break;
                         }
-                        if (b.Text.Length>256*1024) throw new ModelError("LIMIT");
+                        if (b.Text.Length>256*1024 || b.Signature.Length>256*1024) throw new ModelError("LIMIT");
                         break;
                     }
-                    case "content_block_stop": break;
+                    case "content_block_stop":
+                    {
+                        if (phase is not (StreamPhase.MessageStarted or StreamPhase.MessageDelta)) throw new ModelError("BAD_STREAM");
+                        // It carries no content. Compatible services repeat it, send it late or leave out the index.
+                        if (root.TryGetProperty("index",out var at) && at.ValueKind==JsonValueKind.Number &&
+                            at.TryGetInt32(out var index) && blocks.TryGetValue(index,out var b)) b.State=BlockPhase.Closed;
+                        break;
+                    }
                     case "message_delta":
+                        if (phase is not (StreamPhase.MessageStarted or StreamPhase.MessageDelta)) throw new ModelError("BAD_STREAM");
+                        phase=StreamPhase.MessageDelta;
                         if (root.GetProperty("delta").TryGetProperty("stop_reason",out var sr) && sr.ValueKind==JsonValueKind.String)
                             stop=sr.GetString();
                         if (root.TryGetProperty("usage",out var mu)) Meter(mu);
                         break;
-                    case "message_stop": stopped=true; break;
+                    case "message_stop":
+                        if (phase is not (StreamPhase.MessageStarted or StreamPhase.MessageDelta)) throw new ModelError("BAD_STREAM");
+                        phase=StreamPhase.MessageStopped;
+                        break;
                 }
-                if (stopped) break;
+                if (phase==StreamPhase.MessageStopped) break;
             }
         }
         catch (ModelError) { throw; }
@@ -236,7 +276,7 @@ internal static class AnthropicMessagesWire
             metered=true;
         }
 
-        if (!started || !stopped || stop==null) throw new ModelError("TRUNCATED");
+        if (phase!=StreamPhase.MessageStopped || stop==null) throw new ModelError("TRUNCATED");
         var usage=metered ? new Usage(checked(input+cacheRead+cacheWrite),output,CacheRead:cacheRead,Write5m:cacheWrite) :
             new Usage(0,0,BillingSource:"unreported");
         if (stop=="refusal") throw new ModelError("REFUSAL",true,usage:usage);

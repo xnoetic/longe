@@ -55,11 +55,12 @@ public sealed partial class AgentDesk
                     decision=Question(job,Dialogue.Questions(ask));
                     c.QuestionPending=true;
                 }
-                var answered=await WaitAsync(job,decision).ConfigureAwait(false);
+                Outcome answered;
+                try { answered=await WaitAsync(job,decision).ConfigureAwait(false); }
+                finally { lock (sync) c.QuestionPending=false; }
                 lock (sync)
                 {
                     Check(job);
-                    c.QuestionPending=false;
                     job.Messages.Add(new("assistant",reply.Text,reply.Calls,PrivateReasoning:reply.PrivateReasoning));
                     foreach (var call in reply.Calls)
                         job.Messages.Add(new("tool",todos.GetValueOrDefault(call.Id) ?? answered.Text,Correlation:call.Id));
@@ -245,7 +246,13 @@ public sealed partial class AgentDesk
             }
             else return LoadStep.Continue;
         }
-        var outcome2=await WaitAsync(job,decision).ConfigureAwait(false);
+        Outcome outcome2;
+        try { outcome2=await WaitAsync(job,decision).ConfigureAwait(false); }
+        finally
+        {
+            if (!staged.CardStaged)
+                lock (sync) c.QuestionPending=false;
+        }
         lock (sync)
         {
             Check(job);
@@ -263,7 +270,6 @@ public sealed partial class AgentDesk
                 }
                 return LoadStep.Decided;
             }
-            c.QuestionPending=false;
             var effects=new StringBuilder();
             for (int i=0;i<staged.Confirms.Length;i++)
             {
@@ -346,14 +352,9 @@ public sealed partial class AgentDesk
         // The passage and the claim are data. A fresh mark around each keeps a file from closing them early.
         var mark=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4));
         var shown="<原文 "+mark+">\n"+read.Passage+"\n</原文 "+mark+">\n\n<说法 "+mark+">\n"+read.Claim+"\n</说法 "+mark+">";
-        lock (sync)
-        {
-            Check(job);
-            job.Isolated=()=>new Turn(job.Session.Id,job.Id,job.Step,Stage.Answer,read.Claim,
-                [new("system",Contracts.ColdReadPolicy),new("user",shown)],[],null,[],null,null,job.Executor);
-        }
-        try { (_,reply)=await GenerateAsync(job,round).ConfigureAwait(false); }
-        finally { lock (sync) job.Isolated=null; }
+        Func<Turn> isolated=()=>new Turn(job.Session.Id,job.Id,job.Step,Stage.Answer,read.Claim,
+            [new("system",Contracts.ColdReadPolicy),new("user",shown)],[],null,[],null,null,job.Executor);
+        (_,reply)=await GenerateAsync(job,round,isolated).ConfigureAwait(false);
         var answer=Cold(reply.Text);
         lock (sync)
         {

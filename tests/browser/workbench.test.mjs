@@ -252,6 +252,10 @@ async function hold(page,path,matches){
   })
   return {held,release:open}
 }
+async function expectSoon(check){
+  for(let i=0;i<50&&!check();i++)await new Promise(r=>setTimeout(r,100))
+  assert.ok(check())
+}
 async function say(page,text,wait=true){
   const desk=app(page)
   await desk.locator('#input').fill(text)
@@ -2880,6 +2884,8 @@ test('S-40 S-41 S-43 / project tools default to ask, support Cindy 4 tiers befor
   down()
   page=await launch();desk=await openApp(page);owner=dialog(page)
   await page.locator('#projects .sessionRow').filter({hasText:'动手改通知'}).locator('button').first().click()
+  // The mode label reads 默认权限 before the session arrives, so wait for its record first.
+  await desk.locator('#record [data-kind=answer]').nth(3).waitFor()
   await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
   assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'')
   // Only when the folder is genuinely moved on disk does restart mark it stale until re-selected.
@@ -2888,14 +2894,14 @@ test('S-40 S-41 S-43 / project tools default to ask, support Cindy 4 tiers befor
   renameSync(folder,folder+'-away')
   page=await launch();desk=await openApp(page);owner=dialog(page)
   await page.locator('#projects .sessionRow').filter({hasText:'动手改通知'}).locator('button').first().click()
+  await desk.locator('#permissions[data-stale-folder=true]').waitFor()
   await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
-  assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'true')
   renameSync(folder+'-away',folder)
   await desk.locator('#permissions').click()
   await access(page).getByRole('button',{name:'重新选择项目文件夹…'}).click()
   await chooseFolder('使用这个文件夹')
+  await desk.locator('#permissions[data-stale-folder=""]').waitFor()
   await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
-  assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'')
   assert.deepEqual([errors,outside],[[],[]])
 })
 
@@ -2929,7 +2935,8 @@ test('D-45 / permission can be changed anytime during active tasks and takes eff
   await desk.locator('#stop').waitFor({state:'visible'})
   await desk.locator('#permissions:enabled').waitFor()
   assert.equal(await desk.locator('#stop').isVisible(),true)
-  assert.equal(model.waiting(),1)
+  // The task is accepted first. Its request reaches the model a moment later.
+  await expectSoon(()=>model.waiting()===1)
   await desk.locator('#permissions').click()
   await access(page).locator('.apNote').filter({hasText:'切换后立即生效，后续操作按新权限执行。'}).waitFor()
   await access(page).locator('.apRow[data-mode=acceptEdits]').click()
@@ -3225,6 +3232,40 @@ test('S-40 / 「添加项目」 waits for a page that is still settling, and ope
   await page.waitForTimeout(300)
   assert.equal(await owner.count(),0)
   for(const name of ['甲项目','乙项目'])await rail.locator('.projectName').filter({hasText:name}).waitFor()
+  // A view closed during its first read does not hold back the next request.
+  const read=await hold(page,'authority',call=>call.operation==='editor')
+  await openHostView(desk,'editor')
+  await read.held
+  await button(owner,'关闭').click()
+  await owner.waitFor({state:'detached'})
+  await openHostView(desk,'editor')
+  await owner.waitFor()
+  read.release()
+  await button(owner,'关闭').click()
+  await owner.waitFor({state:'detached'})
+  // D-33. Another window saved the rail first. Its view wins once, then this window saves again.
+  let revision=0,refused=0,saved=0
+  await page.route('**/api/rail',async route=>{
+    const sent=route.request().postDataJSON()
+    if(!sent){
+      const response=await route.fetch(),view=await response.json()
+      return route.fulfill({response,json:{...view,revision:revision=Math.max(revision,view.revision+5)}})
+    }
+    if(!refused||sent.revision!==revision){refused++;revision=Math.max(revision,sent.revision+5);return route.fulfill({status:409,json:{code:'STALE'}})}
+    saved++
+    return route.fulfill({json:{...sent,revision:++revision}})
+  })
+  const grouping=async name=>{
+    await button(rail,'视图选项').click()
+    await page.getByRole('menuitemradio',{name,exact:true}).click()
+  }
+  await grouping('单列表')
+  await expectSoon(()=>refused===1)
+  await page.waitForTimeout(300)
+  await grouping('按项目树')
+  await expectSoon(()=>saved===1)
+  assert.equal(refused,1)
+  await page.unroute('**/api/rail')
   assert.deepEqual([errors,outside],[[],[]])
 })
 

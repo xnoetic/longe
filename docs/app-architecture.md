@@ -2,7 +2,7 @@
 
 [全局规划](global-plan.md) · [应用管理](host.md) · [开放分发](apps.md) · [构建顺序](build-order.md) · [里程碑](../semantics/milestones.md) · [裁定记录](../semantics/decisions.md)
 
-> **文档性质**　本文记录 [D-50](../semantics/decisions.md) 的方向经 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 讨论后定下的应用架构，依据是 D-51 至 D-53、D-56、D-61 至 D-65、D-68 至 D-74 和 D-78。本文与裁定不一致时以裁定为准。哪些是所有者选定的、哪些是 agent 受委托代定而所有者尚未逐条确认，裁定行里逐条写明。还没定的列在第 8 节，各自写明等什么时候定。M1 至 M3 照常收尾。
+> **文档性质**　本文记录 [D-50](../semantics/decisions.md) 的方向经 [#108](https://github.com/xnoetic/longe/issues/108) 至 [#112](https://github.com/xnoetic/longe/issues/112) 讨论后定下的应用架构，依据是 D-51 至 D-53、D-56、D-61 至 D-65、D-68 至 D-74、D-78 和 D-92。本文与裁定不一致时以裁定为准。哪些是所有者选定的、哪些是 agent 受委托代定而所有者尚未逐条确认，裁定行里逐条写明。还没定的列在第 8 节，各自写明等什么时候定。M1 至 M3 照常收尾。
 
 ## 1. 为什么改
 
@@ -18,7 +18,9 @@ Longe Host 是中立的应用底座，Agent 工作台只是其中一款应用。
 
 ## 2. 应用之间怎样互相调用
 
-依据 [D-52](../semantics/decisions.md)、D-61、D-63、D-68。
+依据 [D-52](../semantics/decisions.md)、D-61、D-63、D-68、D-92。
+
+接线的词、场景、规则和验收已写进[宿主语义包](../semantics/host/03-rules.md)（R-29 至 R-36、S-28 至 S-39），细节以那里为准。
 
 ### 2.1 两层接口
 

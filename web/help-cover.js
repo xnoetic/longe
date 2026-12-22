@@ -5,7 +5,8 @@ export function mountHelpCover(reader, detail, search) {
   const agent = get('coverAgent'), design = get('coverDesign'), source = get('coverSource')
   const intervals = get('coverIntervals'), motion = get('coverMotion')
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  let rules = false, withGap = false, evidence = false
+  // Explicit scene mode: 'agent' | 'rules'
+  let scene = 'agent', withGap = false, evidence = false
 
   function setMotion(on) {
     cover.dataset.motion = String(on)
@@ -17,6 +18,7 @@ export function mountHelpCover(reader, detail, search) {
   motion.onclick = () => setMotion(cover.dataset.motion !== 'true')
 
   function showResult() {
+    const rules = scene === 'rules'
     const gap = !rules || withGap
     const time = gap ? '10:10' : '10:00'
     get('coverChart').classList.toggle('noGap',!gap)
@@ -35,7 +37,8 @@ export function mountHelpCover(reader, detail, search) {
     intervals.lastElementChild.setAttribute('aria-pressed',String(withGap))
   }
   function selectScene(showRules) {
-    rules = showRules
+    scene = showRules ? 'rules' : 'agent'
+    const rules = scene === 'rules'
     agent.setAttribute('aria-pressed',String(!rules))
     design.setAttribute('aria-pressed',String(rules))
     title.firstElementChild.textContent = rules ? '把模糊的要求' : '让 Agent 写初稿，'
@@ -54,7 +57,7 @@ export function mountHelpCover(reader, detail, search) {
   agent.onclick = () => selectScene(false)
   design.onclick = () => selectScene(true)
   get('coverDetails').onclick = event => {
-    if (rules) detail.open('terms',event.currentTarget,withGap ? 10 : 0)
+    if (scene === 'rules') detail.open('terms',event.currentTarget,withGap ? 10 : 0)
     else detail.open('agent',event.currentTarget)
   }
   get('coverStart').onclick = event => detail.open('start',event.currentTarget)

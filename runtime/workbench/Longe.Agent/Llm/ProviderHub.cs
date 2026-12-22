@@ -23,6 +23,18 @@ internal sealed record UsageRouteEntry(string Route,string DisplayName,string Ki
 /// </summary>
 internal sealed class ProviderHub : IAsyncDisposable
 {
+    private enum HubLifecycle { Open, Disposing, Disposed }
+    private enum DiscoveryState { Running, Done, Failed }
+    private sealed record DiscoveryEntry(DiscoveryState State,long Generation,string Fingerprint,string[] Models,string? Issue)
+    {
+        internal string StateName=>State switch
+        {
+            DiscoveryState.Running=>"running",
+            DiscoveryState.Done=>"done",
+            _=>"failed"
+        };
+    }
+
     private readonly DeskBinding app;
     private readonly string folder;
     private readonly Func<string,IDeviceSecret> vault;
@@ -31,9 +43,10 @@ internal sealed class ProviderHub : IAsyncDisposable
     private readonly HttpClient http;
     private readonly object gate=new();
     private readonly CancellationTokenSource stop=new();
-    private readonly Dictionary<string,(string State,string[] Models,string? Issue)> discovered=new(StringComparer.Ordinal);
+    private readonly Dictionary<string,DiscoveryEntry> discovered=new(StringComparer.Ordinal);
     private readonly Dictionary<string,long> keyRevisions=new(StringComparer.Ordinal);
     private readonly HashSet<Task> probes=[];
+    private readonly HashSet<Task> inFlight=[];
     private readonly Dictionary<string,Health> health=new(StringComparer.Ordinal);
     private readonly Dictionary<string,GroupMemory> memories=new(StringComparer.Ordinal);
     private readonly TimeProvider clock;
@@ -42,7 +55,10 @@ internal sealed class ProviderHub : IAsyncDisposable
     // D-41. Keys saved before the settings moved here stay where the device keeps them. Route to place.
     private Dictionary<string,string> places=new(StringComparer.Ordinal);
     private string? issue,rejected;
-    private bool closed;
+    private long discoveryGen;
+    private HubLifecycle lifecycle=HubLifecycle.Open;
+    private Task? disposeTask;
+    private bool IsClosed=>lifecycle!=HubLifecycle.Open;
 
     private string SettingsFile=>Path.Combine(folder,"providers.json");
     private string KeysFile=>Path.Combine(folder,"provider-keys.json");
@@ -91,12 +107,17 @@ internal sealed class ProviderHub : IAsyncDisposable
         var marker=Path.Combine(last.Folder,"provider-keys.json");
         var saved=LocalPathProbe.InspectKind(marker)==null ? [] :
             JsonSerializer.Deserialize<string[]>(Wire.Read(marker,64*1024),Wire.Json) ?? [];
-        keys=new(saved.Where(found.Profiles.ContainsKey),StringComparer.Ordinal);
-        places=keys.ToDictionary(route=>route,route=>Place(last.Identity,last.Folder,route),StringComparer.Ordinal);
+        var nextKeys=new HashSet<string>(saved.Where(found.Profiles.ContainsKey),StringComparer.Ordinal);
+        var nextPlaces=nextKeys.ToDictionary(route=>route,route=>Place(last.Identity,last.Folder,route),StringComparer.Ordinal);
         // The settings file comes last. Until it exists, the next start does all of this again.
-        PersistPlaces();
-        PersistKeys();
-        Persist(found);
+        OwnerOnlyPath.EnsureDirectory(folder);
+        Wire.Write(PlacesFile,JsonSerializer.SerializeToUtf8Bytes(nextPlaces,Wire.Json));
+        Wire.Write(KeysFile,JsonSerializer.SerializeToUtf8Bytes(nextKeys.Order(StringComparer.Ordinal).ToArray(),Wire.Json));
+        Wire.Write(SettingsFile,found.Serialize());
+        places=nextPlaces;
+        keys=nextKeys;
+        settings=found;
+        issue=null;
     }
 
     private void Load()
@@ -104,21 +125,31 @@ internal sealed class ProviderHub : IAsyncDisposable
         try
         {
             if (app.Providers is { } shared && LocalPathProbe.InspectKind(SettingsFile)==null) TakeOver(shared);
+            var nextPlaces=new Dictionary<string,string>(StringComparer.Ordinal);
             if (LocalPathProbe.InspectKind(PlacesFile)!=null)
             {
-                places=new(JsonSerializer.Deserialize<Dictionary<string,string>>(Wire.Read(PlacesFile,256*1024),Wire.Json) ?? [],
+                nextPlaces=new(JsonSerializer.Deserialize<Dictionary<string,string>>(Wire.Read(PlacesFile,256*1024),Wire.Json) ?? [],
                     StringComparer.Ordinal);
-                if (places.Values.Any(p=>p is not {Length:64} || !p.All(char.IsAsciiHexDigitLower))) throw new DeskError("STORAGE");
+                if (nextPlaces.Values.Any(p=>p is not {Length:64} || !p.All(char.IsAsciiHexDigitLower))) throw new DeskError("STORAGE");
             }
-            if (LocalPathProbe.InspectKind(SettingsFile)!=null) settings=ProviderSettings.Parse(Wire.Read(SettingsFile,4*1024*1024));
-            if (LocalPathProbe.InspectKind(KeysFile)!=null)
-                keys=new(JsonSerializer.Deserialize<string[]>(Wire.Read(KeysFile,64*1024),Wire.Json) ?? [],StringComparer.Ordinal);
+            var nextSettings=LocalPathProbe.InspectKind(SettingsFile)!=null
+                ? ProviderSettings.Parse(Wire.Read(SettingsFile,4*1024*1024))
+                : ProviderSettings.Empty;
+            var nextKeys=LocalPathProbe.InspectKind(KeysFile)!=null
+                ? new HashSet<string>(JsonSerializer.Deserialize<string[]>(Wire.Read(KeysFile,64*1024),Wire.Json) ?? [],StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+            places=nextPlaces;
+            settings=nextSettings;
+            keys=nextKeys;
+            issue=null;
         }
         catch (Exception e) when (e is ProviderSettingsException or JsonException or DeskError or IOException or
             InvalidOperationException or FormatException)
         {
             // A damaged settings file never falls back to another destination. Owners fix or replace it.
             settings=ProviderSettings.Empty;
+            keys=new(StringComparer.Ordinal);
+            places=new(StringComparer.Ordinal);
             issue=e is ProviderSettingsException ? e.Message : "设置文件无法读取。";
         }
     }
@@ -154,7 +185,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     {
         lock (gate)
         {
-            if (closed) return [];
+            if (IsClosed) return [];
             return settings.Profiles.Values.Where(p=>!p.Suspended).Select(p=>new UsageRouteEntry(
                 p.Route,p.Label,ProviderDefaults.NameOf(p.Kind),p.EffectiveBaseUrl().AbsoluteUri,
                 p.Fingerprint,KeyRevisionOf(p.Route),keys.Contains(p.Route),Keyless(p))).ToArray();
@@ -166,7 +197,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         IDeviceSecret secret;
         lock (gate)
         {
-            if (closed || !settings.Profiles.TryGetValue(route,out var live) || live.Suspended ||
+            if (IsClosed || !settings.Profiles.TryGetValue(route,out var live) || live.Suspended ||
                 live.Fingerprint!=expectedFingerprint || KeyRevisionOf(route)!=expectedKeyRevision)
                 throw new DeskError("REVOKED");
             if (!keys.Contains(route)) throw new DeskError("NO_CREDENTIAL");
@@ -182,7 +213,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         finally { CryptographicOperations.ZeroMemory(bytes); }
         lock (gate)
         {
-            if (closed || !settings.Profiles.TryGetValue(route,out var live) || live.Suspended ||
+            if (IsClosed || !settings.Profiles.TryGetValue(route,out var live) || live.Suspended ||
                 live.Fingerprint!=expectedFingerprint || KeyRevisionOf(route)!=expectedKeyRevision)
                 throw new DeskError("REVOKED");
             return key;
@@ -383,12 +414,19 @@ internal sealed class ProviderHub : IAsyncDisposable
 
     private Health HealthOf(string id)=>health.TryGetValue(id,out var h) ? h : health[id]=new();
 
-    private void Settle(string id,ModelError? error)
+    private void Settle(string route,string id,string fingerprint,long keyRevision,ModelError? error)
     {
         lock (gate)
         {
-            var h=HealthOf(id);
+            var liveMatches=!IsClosed && settings.Profiles.TryGetValue(route,out var live) &&
+                live.Fingerprint==fingerprint && KeyRevisionOf(route)==keyRevision;
+            if (!health.TryGetValue(id,out var h))
+            {
+                if (!liveMatches) return;
+                h=health[id]=new();
+            }
             h.Running=Math.Max(0,h.Running-1);
+            if (!liveMatches) return;
             if (error==null) { h.Failures=0; h.Code=null; h.Until=null; return; }
             TimeSpan? rest=error.Code switch
             {
@@ -460,7 +498,7 @@ internal sealed class ProviderHub : IAsyncDisposable
     {
         lock (gate)
         {
-            if (closed) throw new DeskError("DENIED");
+            if (IsClosed) throw new DeskError("DENIED");
             // Editing this route (address, protocol, headers) or changing its key revokes tasks bound to the old one.
             if (!settings.Profiles.TryGetValue(profile.Route,out var live) || live.Fingerprint!=profile.Fingerprint ||
                 KeyRevisionOf(profile.Route)!=keyRevision)
@@ -502,7 +540,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         visibilityOverrideCount=p.ModelVisibility.Count,
                         key=keys.Contains(p.Route) ? "saved" : Keyless(p) ? "none" : "missing",
                         profile=settings.Providers[p.Route]?.DeepClone(),
-                        discovery=discovered.TryGetValue(p.Route,out var d) ? new {state=d.State,models=d.Models,issue=d.Issue} : null,
+                        discovery=discovered.TryGetValue(p.Route,out var d) ? new {state=d.StateName,models=d.Models,issue=d.Issue} : null,
                         models=ModelCatalog.CatalogFor(p).Select(m=>new
                         {
                             id=p.Route+"/"+m.Id,model=m.Id,m.Name,m.Description,contextWindow=m.ContextTokens,
@@ -536,7 +574,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         var notify=false;
         lock (gate)
         {
-            if (closed) throw new DeskError("DENIED");
+            if (IsClosed) throw new DeskError("DENIED");
             try
             {
                 var route=request.Route;
@@ -544,9 +582,14 @@ internal sealed class ProviderHub : IAsyncDisposable
                 {
                     case "save":
                         if (route==null || request.Profile is not {ValueKind:JsonValueKind.Object} raw) throw new DeskError("BAD_INPUT");
+                    {
+                        var before=settings.Profiles.TryGetValue(route,out var old) ? old.Fingerprint : null;
                         Persist(settings.With(route,JsonNode.Parse(raw.GetRawText()) as JsonObject));
+                        // A rename keeps the model list, and one still loading. Another address or protocol does not.
+                        if (!settings.Profiles.TryGetValue(route,out var now) || now.Fingerprint!=before) discovered.Remove(route);
                         notify=true;
                         break;
+                    }
                     case "remove":
                         Known(route);
                         if (keys.Remove(route!))
@@ -580,6 +623,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         }
                         keys.Add(route!);
                         keyRevisions[route!]=KeyRevisionOf(route!)+1;
+                        discovered.Remove(route!);
                         PersistKeys();
                         notify=true;
                         break;
@@ -590,6 +634,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         if (places.Remove(route!)) PersistPlaces();
                         keys.Remove(route!);
                         keyRevisions[route!]=KeyRevisionOf(route!)+1;
+                        discovered.Remove(route!);
                         PersistKeys();
                         notify=true;
                         break;
@@ -607,6 +652,7 @@ internal sealed class ProviderHub : IAsyncDisposable
                         var node=(JsonObject)settings.Providers[route!]!.DeepClone();
                         if (request.Enabled==true) node.Remove("suspended"); else node["suspended"]=true;
                         Persist(settings.With(route!,node));
+                        discovered.Remove(route!);
                         notify=true;
                         break;
                     }
@@ -716,9 +762,11 @@ internal sealed class ProviderHub : IAsyncDisposable
                     case "discover":
                     {
                         var profile=Known(route);
-                        if (discovered.TryGetValue(route!,out var d) && d.State=="running") throw new DeskError("BUSY");
-                        discovered[route!]=("running",[],null);
-                        var probe=Task.Run(()=>DiscoverAsync(profile,stop.Token));
+                        if (discovered.TryGetValue(route!,out var d) && d.State==DiscoveryState.Running) throw new DeskError("BUSY");
+                        var gen=++discoveryGen;
+                        var keyRev=KeyRevisionOf(route!);
+                        discovered[route!]=new(DiscoveryState.Running,gen,profile.Fingerprint,[],null);
+                        var probe=Task.Run(()=>DiscoverAsync(profile,gen,keyRev,stop.Token));
                         probes.Add(probe);
                         _=probe.ContinueWith(t=>{lock (gate) probes.Remove(t);},TaskScheduler.Default);
                         break;
@@ -922,7 +970,7 @@ internal sealed class ProviderHub : IAsyncDisposable
         Persist(settings.With(profile.Route,node));
     }
 
-    private async Task DiscoverAsync(ProviderProfile profile,CancellationToken token)
+    private async Task DiscoverAsync(ProviderProfile profile,long gen,long keyRev,CancellationToken token)
     {
         try
         {
@@ -937,30 +985,52 @@ internal sealed class ProviderHub : IAsyncDisposable
             var items=ParseDiscovered(doc.RootElement);
             var ids=items.Select(x=>x.Id).ToArray();
             lock (gate)
-                if (!closed && settings.Profiles.TryGetValue(profile.Route,out var live) &&
-                    live.Fingerprint==profile.Fingerprint)
+                if (!IsClosed &&
+                    discovered.TryGetValue(profile.Route,out var cur) && cur.State==DiscoveryState.Running && cur.Generation==gen &&
+                    settings.Profiles.TryGetValue(profile.Route,out var live) &&
+                    live.Fingerprint==profile.Fingerprint && KeyRevisionOf(profile.Route)==keyRev)
                 {
                     // Template catalogues keep following product updates; only a user-owned catalogue is persisted.
                     if (profile.Kind==ProviderKind.OpenAiCompatible && (profile.Template==null || profile.Models!=null))
                         MergeDiscovered(live,items);
-                    discovered[profile.Route]=("done",ids,null);
+                    discovered[profile.Route]=new(DiscoveryState.Done,gen,profile.Fingerprint,ids,null);
                 }
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             lock (gate)
-                if (!closed) discovered[profile.Route]=("failed",[],e switch
+                if (!IsClosed && !token.IsCancellationRequested &&
+                    discovered.TryGetValue(profile.Route,out var cur) && cur.State==DiscoveryState.Running && cur.Generation==gen &&
+                    settings.Profiles.TryGetValue(profile.Route,out var live) &&
+                    live.Fingerprint==profile.Fingerprint && KeyRevisionOf(profile.Route)==keyRev)
                 {
-                    ModelError m=>m.Code, DeskError d=>d.Code, JsonException=>"MODEL_ERROR",
-                    OperationCanceledException=>"TIMEOUT", _=>"TRANSPORT"
-                });
+                    discovered[profile.Route]=new(DiscoveryState.Failed,gen,profile.Fingerprint,[],e switch
+                    {
+                        ModelError m=>m.Code, DeskError d=>d.Code, JsonException=>"MODEL_ERROR",
+                        OperationCanceledException=>"TIMEOUT", _=>"TRANSPORT"
+                    });
+                }
         }
     }
 
-    internal async Task<Completion> SendAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
+    internal Task<Completion> SendAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
     {
-        var id=call.Route.Route+"/"+call.Model.Id;
-        lock (gate) HealthOf(id).Running++;
+        var route=call.Route.Route;
+        var id=route+"/"+call.Model.Id;
+        var fingerprint=call.Route.Fingerprint;
+        var tracker=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (gate)
+        {
+            if (IsClosed) throw new DeskError("DENIED");
+            HealthOf(id).Running++;
+            inFlight.Add(tracker.Task);
+        }
+        return SendCoreAsync(call,route,id,fingerprint,keyRevision,turn,display,token,tracker);
+    }
+
+    private async Task<Completion> SendCoreAsync(WireCall call,string route,string id,string fingerprint,
+        long keyRevision,Turn turn,Action<string> display,CancellationToken token,TaskCompletionSource tracker)
+    {
         ModelError? failure=new("INTERRUPTED");
         try
         {
@@ -969,7 +1039,12 @@ internal sealed class ProviderHub : IAsyncDisposable
             return reply;
         }
         catch (ModelError e) { failure=e; throw; }
-        finally { Settle(id,failure); }
+        finally
+        {
+            Settle(route,id,fingerprint,keyRevision,failure);
+            lock (gate) inFlight.Remove(tracker.Task);
+            tracker.TrySetResult();
+        }
     }
 
     private async Task<Completion> DeliverAsync(WireCall call,long keyRevision,Turn turn,Action<string> display,CancellationToken token)
@@ -1010,13 +1085,38 @@ internal sealed class ProviderHub : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
         Task[] pending;
-        lock (gate) { closed=true; stop.Cancel(); pending=probes.ToArray(); }
-        try { await Task.WhenAll(pending).ConfigureAwait(false); }
-        catch (Exception e) when (e is not OutOfMemoryException) { }
-        finally { http.Dispose(); stop.Dispose(); }
+        TaskCompletionSource gateTcs;
+        Task toAwait;
+        lock (gate)
+        {
+            if (disposeTask!=null) return new(disposeTask);
+            lifecycle=HubLifecycle.Disposing;
+            stop.Cancel();
+            pending=[..probes,..inFlight];
+            gateTcs=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            toAwait=disposeTask=gateTcs.Task;
+        }
+        _=DrainDisposeAsync(pending,gateTcs);
+        return new(toAwait);
+    }
+
+    private async Task DrainDisposeAsync(Task[] pending,TaskCompletionSource gateTcs)
+    {
+        try
+        {
+            try { await Task.WhenAll(pending).ConfigureAwait(false); }
+            catch (Exception e) when (e is not OutOfMemoryException) { }
+            finally
+            {
+                http.Dispose();
+                stop.Dispose();
+                lock (gate) lifecycle=HubLifecycle.Disposed;
+            }
+        }
+        finally { gateTcs.TrySetResult(); }
     }
 }
 
