@@ -376,4 +376,275 @@ public sealed class CoreAgentEngineHardeningTests
         Assert.True(ok.Succeeded);
         Assert.Equal(1, provider.InvocationCount);
     }
+
+    private static async Task<string[]> KindsAsync(InMemoryStoragePort storage, string sessionId) =>
+        [..(await storage.Sessions.GetSnapshotAsync(Partition, sessionId))!.Entries.Select(e => e.Kind)];
+
+    private static async Task<System.Text.Json.JsonElement> SinglePayloadAsync(
+        InMemoryStoragePort storage, string sessionId, string kind)
+    {
+        var snap = await storage.Sessions.GetSnapshotAsync(Partition, sessionId);
+        var entry = Assert.Single(snap!.Entries, e => e.Kind == kind);
+        using var doc = System.Text.Json.JsonDocument.Parse(entry.PayloadJson);
+        return doc.RootElement.Clone();
+    }
+
+    [Fact]
+    public async Task SelfHealingToolOutput_RaisesWatermark_AndBlocksLowerTrustModel_R7()
+    {
+        var (engine, storage, gateway, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-heal");
+        gateway.RegisterProvider(new FakeEnterpriseToolProvider("erp", [GetOrder], (_, _) =>
+            Task.FromResult(new RawToolInvocationOutput(false, "高敏行内容", "restricted", ErrorCode: "BAD_INPUT"))));
+        model.EnqueueToolCalls("查询中", new CoreToolCall("call-r", "get_order", "{}"));
+        model.EnqueueText("不应到达");
+
+        var result = await engine.ExecuteTurnAsync(Turn("sess-heal", "req-heal"));
+
+        Assert.Equal("TAINT_BLOCKED", result.ErrorCode);
+        Assert.Equal(SensitivityLevel.Secret, result.SessionWatermark);
+        Assert.Single(model.RecordedRequests);
+        var snap = await storage.Sessions.GetSnapshotAsync(Partition, "sess-heal");
+        Assert.Equal(SensitivityLevel.Secret, snap!.SensitivityWatermark);
+    }
+
+    [Fact]
+    public async Task SecondTurnWhileRunning_IsBusyWithoutSideEffects_AndReplayStillAnswers_R2()
+    {
+        var (engine, storage, _, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-busy");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        model.EnqueueCustom(async (_, _, _) =>
+        {
+            await gate.Task;
+            return new CoreModelResponse("一", [], new CoreModelUsage(1, 1));
+        });
+        model.EnqueueText("二");
+
+        var first = engine.ExecuteTurnAsync(Turn("sess-busy", "req-1"));
+        var before = await KindsAsync(storage, "sess-busy");
+        var second = await engine.ExecuteTurnAsync(Turn("sess-busy", "req-2"));
+        Assert.Equal(CoreTurnStatus.Rejected, second.Status);
+        Assert.Equal("SESSION_BUSY", second.ErrorCode);
+        Assert.Equal(before, await KindsAsync(storage, "sess-busy"));
+        Assert.Null(await storage.Sessions.LookupRequestAsync(Partition, "sess-busy", "req-2"));
+
+        var replay = await engine.ExecuteTurnAsync(Turn("sess-busy", "req-1"));
+        Assert.Equal(CoreTurnStatus.InProgress, replay.Status);
+
+        gate.SetResult();
+        Assert.Equal(CoreTurnStatus.Completed, (await first).Status);
+
+        // The busy refusal left no receipt, so the same requestId can be submitted again once idle.
+        Assert.Equal(CoreTurnStatus.Completed, (await engine.ExecuteTurnAsync(Turn("sess-busy", "req-2"))).Status);
+    }
+
+    [Fact]
+    public async Task ConcurrentSubmitsOfSameRequestId_RunTurnOnce_R2()
+    {
+        var (engine, storage, _, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-same");
+        for (var i = 0; i < 16; i++)
+            model.EnqueueText("完成");
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 16)
+            .Select(_ => Task.Run(() => engine.ExecuteTurnAsync(Turn("sess-same", "req-same")))));
+
+        Assert.All(results, r => Assert.True(r.Status is CoreTurnStatus.Completed or CoreTurnStatus.InProgress, r.ErrorCode));
+        Assert.Single(results, r => !r.WasIdempotentReplay);
+        Assert.Single(await KindsAsync(storage, "sess-same"), k => k == "turn_accepted");
+    }
+
+    [Fact]
+    public async Task RejectedAdmission_ReleasesSession_R2()
+    {
+        var (engine, storage, _, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-admit");
+        var stale = await engine.ExecuteTurnAsync(
+            Turn("sess-admit", "req-1") with { SubmittedSkillCatalogRevision = 99 });
+        Assert.Equal(CoreTurnStatus.Rejected, stale.Status);
+
+        model.EnqueueText("完成");
+        Assert.Equal(CoreTurnStatus.Completed, (await engine.ExecuteTurnAsync(Turn("sess-admit", "req-2"))).Status);
+    }
+
+    [Fact]
+    public async Task SecondTurnWhileCardPending_IsBusy_AndApprovalStillCompletes_R2()
+    {
+        var (engine, storage, gateway, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-card");
+        var provider = new FakeEnterpriseToolProvider("itsm", [UpdateTicket], (_, _) =>
+            Task.FromResult(new RawToolInvocationOutput(true, "工单已更新", "internal")));
+        gateway.RegisterProvider(provider);
+        model.EnqueueToolCalls("准备更新工单", new CoreToolCall("call-w", "update_ticket", WriteArgs));
+        model.EnqueueText("完成。");
+
+        var paused = await engine.ExecuteTurnAsync(Turn("sess-card", "req-1"));
+        Assert.Equal("SESSION_BUSY", (await engine.ExecuteTurnAsync(Turn("sess-card", "req-2"))).ErrorCode);
+
+        // A tampered approval keeps both the card and the occupancy.
+        await engine.SubmitConfirmationDecisionAsync(
+            OperationActorKind.AccountDataPlane, Partition, "sess-card",
+            Approve(paused.PendingConfirmation!) with { SubmittedPayloadSha256 = new string('0', 64) });
+        Assert.Equal("SESSION_BUSY", (await engine.ExecuteTurnAsync(Turn("sess-card", "req-2"))).ErrorCode);
+
+        var approved = await engine.SubmitConfirmationDecisionAsync(
+            OperationActorKind.AccountDataPlane, Partition, "sess-card", Approve(paused.PendingConfirmation!));
+        Assert.Equal(CoreTurnStatus.Completed, approved.Status);
+        Assert.Equal(1, provider.InvocationCount);
+
+        model.EnqueueText("二");
+        Assert.Equal(CoreTurnStatus.Completed, (await engine.ExecuteTurnAsync(Turn("sess-card", "req-2"))).Status);
+    }
+
+    [Fact]
+    public async Task ApprovalOnStaleRevision_ExecutesZeroWrites_R2()
+    {
+        var (engine, storage, gateway, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-stale");
+        var provider = new FakeEnterpriseToolProvider("itsm", [UpdateTicket], (_, _) =>
+            Task.FromResult(new RawToolInvocationOutput(true, "工单已更新", "internal")));
+        gateway.RegisterProvider(provider);
+        model.EnqueueToolCalls("准备更新工单", new CoreToolCall("call-w", "update_ticket", WriteArgs));
+
+        var paused = await engine.ExecuteTurnAsync(Turn("sess-stale", "req-1"));
+        await AppendExternalEntryAsync(storage, "sess-stale");
+        var result = await engine.SubmitConfirmationDecisionAsync(
+            OperationActorKind.AccountDataPlane, Partition, "sess-stale", Approve(paused.PendingConfirmation!));
+
+        Assert.Equal(CoreTurnStatus.Failed, result.Status);
+        Assert.Equal("STALE_REVISION", result.ErrorCode);
+        Assert.Equal(0, provider.InvocationCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DispatchedWriteThatThrowsOrIsCancelled_IsRecordedUnknown_AndNeverRetried_R9(bool cancel)
+    {
+        var (engine, storage, gateway, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-unknown");
+        using var cts = new CancellationTokenSource();
+        string[] kindsAtDispatch = [];
+        var provider = new FakeEnterpriseToolProvider("itsm", [UpdateTicket], async (_, ct) =>
+        {
+            kindsAtDispatch = await KindsAsync(storage, "sess-unknown");
+            if (cancel) cts.Cancel();
+            ct.ThrowIfCancellationRequested();
+            throw new TimeoutException();
+        });
+        gateway.RegisterProvider(provider);
+        model.EnqueueToolCalls("准备更新工单", new CoreToolCall("call-w", "update_ticket", WriteArgs));
+
+        var paused = await engine.ExecuteTurnAsync(Turn("sess-unknown", "req-1"));
+        var card = paused.PendingConfirmation!;
+        var result = await engine.SubmitConfirmationDecisionAsync(
+            OperationActorKind.AccountDataPlane, Partition, "sess-unknown", Approve(card), ct: cts.Token);
+
+        Assert.Equal(cancel ? CoreTurnStatus.Stopped : CoreTurnStatus.Failed, result.Status);
+        Assert.Equal(cancel ? "STOPPED" : "WRITE_OUTCOME_UNKNOWN", result.ErrorCode);
+        Assert.Contains(card.IdempotencyKey, result.ErrorMessage);
+        Assert.Equal(1, provider.InvocationCount);
+        Assert.Single(model.RecordedRequests);
+
+        // The approval with its reconciliation fields is durable before the write leaves the engine.
+        Assert.Equal("confirmation_approved", kindsAtDispatch[^1]);
+        foreach (var kind in new[] { "confirmation_approved", "write_outcome" })
+        {
+            var payload = await SinglePayloadAsync(storage, "sess-unknown", kind);
+            Assert.Equal("update_ticket", payload.GetProperty("toolName").GetString());
+            Assert.Equal("ticket:TK-9", payload.GetProperty("targetRef").GetString());
+            Assert.Equal(card.IdempotencyKey, payload.GetProperty("idempotencyKey").GetString());
+        }
+        Assert.Equal("unknown", (await SinglePayloadAsync(storage, "sess-unknown", "write_outcome")).GetProperty("outcome").GetString());
+
+        // Re-approving the consumed card cannot dispatch again.
+        var again = await engine.SubmitConfirmationDecisionAsync(
+            OperationActorKind.AccountDataPlane, Partition, "sess-unknown", Approve(card));
+        Assert.Equal("CONFIRMATION_NOT_FOUND", again.ErrorCode);
+        Assert.Equal(1, provider.InvocationCount);
+    }
+
+    [Fact]
+    public async Task WriteFinishedWhileStopping_KeepsItsOutcomeAndWatermark_R7_R9()
+    {
+        var (engine, storage, gateway, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-late");
+        using var cts = new CancellationTokenSource();
+        gateway.RegisterProvider(new FakeEnterpriseToolProvider("itsm", [UpdateTicket], async (_, _) =>
+        {
+            cts.Cancel();
+            // A concurrent writer must not lose the outcome of an executed write either.
+            await AppendExternalEntryAsync(storage, "sess-late");
+            return new RawToolInvocationOutput(true, "工单已更新", "restricted");
+        }));
+        model.EnqueueToolCalls("准备更新工单", new CoreToolCall("call-w", "update_ticket", WriteArgs));
+
+        var paused = await engine.ExecuteTurnAsync(Turn("sess-late", "req-1"));
+        var result = await engine.SubmitConfirmationDecisionAsync(
+            OperationActorKind.AccountDataPlane, Partition, "sess-late", Approve(paused.PendingConfirmation!), ct: cts.Token);
+
+        Assert.Equal(CoreTurnStatus.Stopped, result.Status);
+        Assert.Equal("succeeded", (await SinglePayloadAsync(storage, "sess-late", "write_outcome")).GetProperty("outcome").GetString());
+        var snap = await storage.Sessions.GetSnapshotAsync(Partition, "sess-late");
+        Assert.Equal(SensitivityLevel.Secret, snap!.SensitivityWatermark);
+        Assert.Equal("turn_stopped", snap.Entries[^1].Kind);
+    }
+
+    [Theory]
+    [InlineData("""{"questions":[null]}""")]
+    [InlineData("""{"questions":[{"question":"排序方式？","options":[null]}]}""")]
+    public async Task AskUserWithNullElements_GoesThroughSelfHealing_D87(string args)
+    {
+        var (engine, storage, _, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-null");
+        model.EnqueueToolCalls("", new CoreToolCall("call-ask", CoreAgentEngine.AskUserToolName, args));
+        model.EnqueueText("好的。");
+
+        var result = await engine.ExecuteTurnAsync(Turn("sess-null", "req-1"));
+
+        Assert.Equal(CoreTurnStatus.Completed, result.Status);
+        Assert.Contains("ask_user 参数无效", model.RecordedRequests[1].Messages[^1].Content);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopPendingTurn_ExecutesNothing_WritesTerminalState_AndFreesSession_S2(bool interview)
+    {
+        var (engine, storage, gateway, model) = Harness();
+        await storage.Sessions.CreateSessionAsync(Partition, "sess-stop");
+        var provider = new FakeEnterpriseToolProvider("itsm", [UpdateTicket], (_, _) =>
+            Task.FromResult(new RawToolInvocationOutput(true, "工单已更新", "internal")));
+        gateway.RegisterProvider(provider);
+        model.EnqueueToolCalls("", interview
+            ? new CoreToolCall("call-ask", CoreAgentEngine.AskUserToolName, """{"questions":[{"question":"排序方式？"}]}""")
+            : new CoreToolCall("call-w", "update_ticket", WriteArgs));
+
+        var paused = await engine.ExecuteTurnAsync(Turn("sess-stop", "req-1"));
+        var pendingId = paused.PendingInterview?.InterviewId ?? paused.PendingConfirmation!.CardId;
+
+        // R-1: The admin plane may not stop it, and another account cannot see it.
+        var admin = await engine.StopPendingTurnAsync(OperationActorKind.TenantAdminPlane, Partition, "sess-stop", pendingId);
+        Assert.Equal(CoreTurnStatus.Rejected, admin.Status);
+        var other = await engine.StopPendingTurnAsync(
+            OperationActorKind.AccountDataPlane, Partition with { AccountId = "emp-2" }, "sess-stop", pendingId);
+        Assert.Equal("PENDING_NOT_FOUND", other.ErrorCode);
+
+        var stopped = await engine.StopPendingTurnAsync(OperationActorKind.AccountDataPlane, Partition, "sess-stop", pendingId);
+        Assert.Equal(CoreTurnStatus.Stopped, stopped.Status);
+        Assert.Equal("turn_stopped", (await KindsAsync(storage, "sess-stop"))[^1]);
+        Assert.Equal(CoreTurnStatus.Stopped, (await engine.ExecuteTurnAsync(Turn("sess-stop", "req-1"))).Status);
+
+        if (!interview)
+        {
+            var late = await engine.SubmitConfirmationDecisionAsync(
+                OperationActorKind.AccountDataPlane, Partition, "sess-stop", Approve(paused.PendingConfirmation!));
+            Assert.Equal("CONFIRMATION_NOT_FOUND", late.ErrorCode);
+        }
+        Assert.Equal(0, provider.InvocationCount);
+
+        model.EnqueueText("二");
+        Assert.Equal(CoreTurnStatus.Completed, (await engine.ExecuteTurnAsync(Turn("sess-stop", "req-2"))).Status);
+    }
 }

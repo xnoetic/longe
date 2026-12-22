@@ -93,7 +93,7 @@ public sealed class CoreAgentEngine
         "未执行：同一步中前序写操作在等待确认，本调用未执行；如仍需要请重新调用。";
 
     private const string SessionBusyMessage =
-        "会话有进行中或待确认、待回答的回合，冷复核暂不写入，请在回合结束后重试。";
+        "会话有进行中或待确认、待回答的回合，请在其结束后重试。";
 
     private static readonly ToolDescriptor AskUserDescriptor = new(
         Name: AskUserToolName,
@@ -118,9 +118,9 @@ public sealed class CoreAgentEngine
         new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SuspendedInterviewState> pendingInterviews =
         new(StringComparer.Ordinal);
-    // Sessions with a turn currently executing in this engine (S-2, R-2); used to keep cold review from
-    // advancing the session revision underneath an in-flight turn.
-    private readonly ConcurrentDictionary<string, int> activeTurns = new(StringComparer.Ordinal);
+    // R-2, S-2: One occupant per (partition, session). Taken atomically at admission, kept while the turn is
+    // executing or paused on a card / interview, released when the turn reaches a terminal state.
+    private readonly ConcurrentDictionary<string, SessionLease> occupiedSessions = new(StringComparer.Ordinal);
 
     public CoreAgentEngine(
         IAgentStoragePort storage,
@@ -167,43 +167,86 @@ public sealed class CoreAgentEngine
             .LookupRequestAsync(request.Partition, request.SessionId, request.RequestId, ct)
             .ConfigureAwait(false);
         if (existingReceipt is not null)
+            return await ReplayReceiptAsync(request, fingerprint, existingReceipt, ct).ConfigureAwait(false);
+
+        // R-2: Occupy the session before any side effect; a second turn is refused instead of racing the first.
+        var lease = new SessionLease(request.RequestId, fingerprint);
+        var occupant = occupiedSessions.GetOrAdd(SessionKey(request.Partition, request.SessionId), lease);
+        if (!ReferenceEquals(occupant, lease))
         {
-            if (!string.Equals(existingReceipt.RequestFingerprint, fingerprint, StringComparison.Ordinal))
-                return Rejected(request.RequestId, "REQUEST_CONFLICT", "同一 requestId 携带了不同的请求内容指纹。");
-
-            if (!string.IsNullOrWhiteSpace(existingReceipt.ResultJson))
-            {
-                CoreTurnResult? replayed = null;
-                try
-                {
-                    replayed = JsonSerializer.Deserialize<CoreTurnResult>(existingReceipt.ResultJson, CoreDigest.Json);
-                }
-                catch (JsonException)
-                {
-                    // Unreadable stored result is reported as missing below, never as Completed.
-                }
-                if (replayed is not null)
-                    return replayed with { WasIdempotentReplay = true };
-            }
-
-            // R-2: A receipt without a terminal result must never be reported as Completed.
-            var currentSnap = await storage.Sessions
-                .GetSnapshotAsync(request.Partition, request.SessionId, 0, ct)
-                .ConfigureAwait(false);
-            var inProgress = string.Equals(existingReceipt.Status, "running", StringComparison.Ordinal);
-            return new CoreTurnResult(
-                Status: inProgress ? CoreTurnStatus.InProgress : CoreTurnStatus.Failed,
-                TaskId: existingReceipt.TaskId,
-                RequestId: request.RequestId,
-                WasIdempotentReplay: true,
-                AssistantText: string.Empty,
-                FinalSeq: currentSnap?.Seq ?? existingReceipt.AcceptedSeq,
-                SessionWatermark: currentSnap?.SensitivityWatermark ?? SensitivityLevel.Public,
-                ErrorCode: inProgress ? "REQUEST_IN_PROGRESS" : "RECEIPT_RESULT_MISSING",
-                ErrorMessage: inProgress
-                    ? "该 requestId 对应的回合尚未结束（执行中或等待确认）。"
-                    : "该 requestId 的回执缺少结果，无法确认回合结局。");
+            // The same requestId still answers as in progress even before its receipt becomes visible.
+            return string.Equals(occupant.RequestId, request.RequestId, StringComparison.Ordinal)
+                ? await ReplayReceiptAsync(
+                    request,
+                    fingerprint,
+                    new IdempotentRequestReceipt(occupant.RequestId, occupant.RequestFingerprint, string.Empty, 0, "running"),
+                    ct).ConfigureAwait(false)
+                : Rejected(request.RequestId, "SESSION_BUSY", SessionBusyMessage);
         }
+
+        return await HoldSessionAsync(
+            request.Partition,
+            request.SessionId,
+            lease,
+            () => AdmitAndRunTurnAsync(request, fingerprint, lease, onDelta, ct)).ConfigureAwait(false);
+    }
+
+    private async Task<CoreTurnResult> ReplayReceiptAsync(
+        CoreTurnRequest request,
+        string fingerprint,
+        IdempotentRequestReceipt existingReceipt,
+        CancellationToken ct)
+    {
+        if (!string.Equals(existingReceipt.RequestFingerprint, fingerprint, StringComparison.Ordinal))
+            return Rejected(request.RequestId, "REQUEST_CONFLICT", "同一 requestId 携带了不同的请求内容指纹。");
+
+        if (!string.IsNullOrWhiteSpace(existingReceipt.ResultJson))
+        {
+            CoreTurnResult? replayed = null;
+            try
+            {
+                replayed = JsonSerializer.Deserialize<CoreTurnResult>(existingReceipt.ResultJson, CoreDigest.Json);
+            }
+            catch (JsonException)
+            {
+                // Unreadable stored result is reported as missing below, never as Completed.
+            }
+            if (replayed is not null)
+                return replayed with { WasIdempotentReplay = true };
+        }
+
+        // R-2: A receipt without a terminal result must never be reported as Completed.
+        var currentSnap = await storage.Sessions
+            .GetSnapshotAsync(request.Partition, request.SessionId, 0, ct)
+            .ConfigureAwait(false);
+        var inProgress = string.Equals(existingReceipt.Status, "running", StringComparison.Ordinal);
+        return new CoreTurnResult(
+            Status: inProgress ? CoreTurnStatus.InProgress : CoreTurnStatus.Failed,
+            TaskId: existingReceipt.TaskId,
+            RequestId: request.RequestId,
+            WasIdempotentReplay: true,
+            AssistantText: string.Empty,
+            FinalSeq: currentSnap?.Seq ?? existingReceipt.AcceptedSeq,
+            SessionWatermark: currentSnap?.SensitivityWatermark ?? SensitivityLevel.Public,
+            ErrorCode: inProgress ? "REQUEST_IN_PROGRESS" : "RECEIPT_RESULT_MISSING",
+            ErrorMessage: inProgress
+                ? "该 requestId 对应的回合尚未结束（执行中或等待确认）。"
+                : "该 requestId 的回执缺少结果，无法确认回合结局。");
+    }
+
+    private async Task<CoreTurnResult> AdmitAndRunTurnAsync(
+        CoreTurnRequest request,
+        string fingerprint,
+        SessionLease lease,
+        Func<AgentStreamDelta, CancellationToken, Task>? onDelta,
+        CancellationToken ct)
+    {
+        // R-2: The same requestId may have finished between the first lookup and occupying the session.
+        var finishedReceipt = await storage.Sessions
+            .LookupRequestAsync(request.Partition, request.SessionId, request.RequestId, ct)
+            .ConfigureAwait(false);
+        if (finishedReceipt is not null)
+            return await ReplayReceiptAsync(request, fingerprint, finishedReceipt, ct).ConfigureAwait(false);
 
         // Port 1 (R-27): Storage gate check before any new durable write.
         var gate = storage.Gate.CheckWrite("submit_turn");
@@ -332,6 +375,7 @@ public sealed class CoreAgentEngine
             Request: request,
             TaskId: taskId,
             RequestFingerprint: fingerprint,
+            Lease: lease,
             AcceptedSeq: accepted.CurrentSeq,
             CurrentRevision: accepted.CurrentRevision,
             CurrentSeq: accepted.CurrentSeq,
@@ -374,17 +418,49 @@ public sealed class CoreAgentEngine
         if (!auth.Allowed)
             return Rejected(string.Empty, auth.ReasonCode, auth.Detail);
 
-        // R-2: Atomically claim the pending card before any execution so concurrent approvals of the same
-        // card can never execute the write twice; only the claimant proceeds, others see NOT_FOUND.
         var key = PendingKey(partition, sessionId, decision.CardId);
-        if (!pendingConfirmations.TryRemove(key, out var suspended))
+        if (!pendingConfirmations.TryGetValue(key, out var suspended))
             return Rejected(string.Empty, "CONFIRMATION_NOT_FOUND", "未找到对应的待审批确认卡或无权操作。");
 
         var ctx = suspended.Context;
+        var card = suspended.Card;
+
+        // R-2: Validate the binding before claiming, so a tampered / mismatched approval executes 0 writes,
+        // journals nothing and leaves the card pending for the owner.
+        if (decision.Approved)
+        {
+            var mismatch =
+                !string.Equals(decision.SubmittedPayloadSha256, card.PayloadSha256, StringComparison.Ordinal)
+                    ? ("PAYLOAD_HASH_MISMATCH", "写操作载荷哈希与确认卡绑定哈希不一致，已拒绝执行（R-2）。")
+                : card.ExpectedVersion is not null && decision.ExpectedVersion is not null &&
+                    !string.Equals(decision.ExpectedVersion, card.ExpectedVersion, StringComparison.Ordinal)
+                    ? ("VERSION_MISMATCH", "期望对象版本与确认卡绑定版本不一致，已拒绝执行（R-2）。")
+                : ((string Code, string Message)?)null;
+            if (mismatch is var (code, message))
+            {
+                return new CoreTurnResult(
+                    Status: CoreTurnStatus.Rejected,
+                    TaskId: ctx.TaskId,
+                    RequestId: ctx.Request.RequestId,
+                    WasIdempotentReplay: false,
+                    AssistantText: string.Empty,
+                    FinalSeq: ctx.CurrentSeq,
+                    SessionWatermark: ctx.Watermark,
+                    PromptAssembly: ctx.PromptAssembly,
+                    PendingConfirmation: card,
+                    ErrorCode: code,
+                    ErrorMessage: message);
+            }
+        }
+
+        // R-2: Atomically claim the pending card before any execution so concurrent approvals of the same
+        // card can never execute the write twice; only the claimant proceeds, others see NOT_FOUND.
+        if (!pendingConfirmations.TryRemove(KeyValuePair.Create(key, suspended)))
+            return Rejected(string.Empty, "CONFIRMATION_NOT_FOUND", "未找到对应的待审批确认卡或无权操作。");
 
         if (!decision.Approved)
         {
-            return await GuardTurnAsync(ctx, async () =>
+            return await ResumeTurnAsync(ctx, async () =>
             {
                 var append = await AppendDurableAsync(
                     ctx,
@@ -411,39 +487,63 @@ public sealed class CoreAgentEngine
             }, CancellationToken.None).ConfigureAwait(false);
         }
 
-        return await GuardTurnAsync(ctx, async () =>
+        return await ResumeTurnAsync(ctx, async () =>
         {
-            // Execute governed write tool with the bound pending card & owner's approval decision.
-            var toolResult = await toolGateway.ExecuteAsync(
-                new ToolExecutionRequest(
-                    Partition: ctx.Request.Partition,
-                    SessionId: ctx.Request.SessionId,
-                    TaskId: ctx.TaskId,
-                    ToolCallId: suspended.ToolCall.CallId,
-                    ToolName: suspended.ToolCall.ToolName,
-                    ArgumentsJson: suspended.ToolCall.ArgumentsJson,
-                    CurrentSessionWatermark: ctx.Watermark,
-                    ApprovedConfirmation: decision,
-                    PendingCard: suspended.Card),
-                ct).ConfigureAwait(false);
+            // R-2, R-9.3: Journal the approval with its reconciliation fields before dispatch. The append also
+            // verifies the session revision, so a stale session ends the turn with 0 writes.
+            ct.ThrowIfCancellationRequested();
+            await AppendDurableAsync(
+                ctx,
+                kind: "confirmation_approved",
+                payloadJson: JsonSerializer.Serialize(new
+                {
+                    card.CardId,
+                    card.ToolName,
+                    card.TargetRef,
+                    card.ExpectedVersion,
+                    card.IdempotencyKey
+                }, CoreDigest.Json),
+                ct: CancellationToken.None).ConfigureAwait(false);
 
-            if (toolResult.ErrorCode is "PAYLOAD_HASH_MISMATCH" or "VERSION_MISMATCH" or "CONFIRMATION_STALE")
+            ToolExecutionResult toolResult;
+            try
             {
-                // R-2: Tampered / mismatched decision executes 0 writes and leaves the card pending for the owner.
-                pendingConfirmations.TryAdd(key, suspended);
-                return new CoreTurnResult(
-                    Status: CoreTurnStatus.Rejected,
-                    TaskId: ctx.TaskId,
-                    RequestId: ctx.Request.RequestId,
-                    WasIdempotentReplay: false,
-                    AssistantText: string.Empty,
-                    FinalSeq: ctx.CurrentSeq,
-                    SessionWatermark: ctx.Watermark,
-                    PromptAssembly: ctx.PromptAssembly,
-                    PendingConfirmation: suspended.Card,
-                    ErrorCode: toolResult.ErrorCode,
-                    ErrorMessage: toolResult.Output);
+                // Execute governed write tool with the bound pending card & owner's approval decision.
+                toolResult = await toolGateway.ExecuteAsync(
+                    new ToolExecutionRequest(
+                        Partition: ctx.Request.Partition,
+                        SessionId: ctx.Request.SessionId,
+                        TaskId: ctx.TaskId,
+                        ToolCallId: suspended.ToolCall.CallId,
+                        ToolName: suspended.ToolCall.ToolName,
+                        ArgumentsJson: suspended.ToolCall.ArgumentsJson,
+                        CurrentSessionWatermark: ctx.Watermark,
+                        ApprovedConfirmation: decision,
+                        PendingCard: card),
+                    ct).ConfigureAwait(false);
             }
+            catch (Exception)
+            {
+                // R-9.3: Dispatched without a result. Record it as unknown and end the turn: the write is never
+                // retried and the model is never asked to decide whether it happened.
+                await TryRecordWriteOutcomeAsync(ctx, card, "unknown", null).ConfigureAwait(false);
+                var unknown = $"写操作已发出、结果未知，请到目标系统核对，不会自动重试：工具 {card.ToolName}，" +
+                    $"对象 {card.TargetRef}，幂等键 {card.IdempotencyKey}（R-9）。";
+                return ct.IsCancellationRequested
+                    ? await HandleExplicitStopAsync(ctx, unknown).ConfigureAwait(false)
+                    : await FailTurnAsync(ctx, "WRITE_OUTCOME_UNKNOWN", unknown).ConfigureAwait(false);
+            }
+
+            var reissued = toolResult.VersionConflict && toolResult.ConfirmationCard is not null;
+            if (!reissued)
+                ctx.Watermark = SensitivityPolicy.Raise(ctx.Watermark, toolResult.EffectiveSensitivity);
+            var recorded = await TryRecordWriteOutcomeAsync(
+                ctx,
+                card,
+                toolResult.Succeeded ? "succeeded" : reissued ? "version_conflict" : "failed",
+                toolResult).ConfigureAwait(false);
+            if (!recorded)
+                throw new AgentCoreException("STORAGE_FAILED", "写操作已返回结果，但结果未能写入会话日志，请到目标系统核对。");
 
             // R-2.4: On version conflict, invalidate the old card and stage the newly issued card.
             if (toolResult.VersionConflict && toolResult.ConfirmationCard is { } freshCard)
@@ -453,7 +553,7 @@ public sealed class CoreAgentEngine
                     kind: "confirmation_reissued",
                     payloadJson: JsonSerializer.Serialize(new
                     {
-                        oldCardId = suspended.Card.CardId,
+                        oldCardId = card.CardId,
                         newCardId = freshCard.CardId,
                         latestVersion = toolResult.LatestObjectVersion
                     }, CoreDigest.Json),
@@ -478,27 +578,13 @@ public sealed class CoreAgentEngine
                     ErrorMessage: toolResult.Output);
             }
 
-            // Approved and executed once: record evidence & watermark, resume model loop.
-            ctx.Watermark = SensitivityPolicy.Raise(ctx.Watermark, toolResult.EffectiveSensitivity);
+            // Approved and executed once: record evidence, resume model loop.
             ctx.ToolEvidence.Add(new ColdReviewToolEvidence(
                 suspended.ToolCall.CallId,
                 suspended.ToolCall.ToolName,
                 toolResult.Output,
                 toolResult.EffectiveSensitivity));
             ctx.ObjectRefs.AddRange(toolResult.ObjectRefs);
-
-            await AppendDurableAsync(
-                ctx,
-                kind: "confirmation_approved",
-                payloadJson: JsonSerializer.Serialize(new
-                {
-                    decision.CardId,
-                    tool = suspended.ToolCall.ToolName,
-                    succeeded = toolResult.Succeeded,
-                    effectiveSensitivity = toolResult.EffectiveSensitivity.ToString()
-                }, CoreDigest.Json),
-                raiseWatermark: ctx.Watermark,
-                ct: ct).ConfigureAwait(false);
 
             // Every tool_call of the replayed assistant step gets exactly one tool result (R-2, D-87):
             // calls before the write keep their outputs, calls after it are reported as not executed.
@@ -553,7 +639,7 @@ public sealed class CoreAgentEngine
         }
 
         var answerText = summary.ToString();
-        return await GuardTurnAsync(ctx, async () =>
+        return await ResumeTurnAsync(ctx, async () =>
         {
             await AppendDurableAsync(
                 ctx,
@@ -566,6 +652,31 @@ public sealed class CoreAgentEngine
 
             return await RunLoopAsync(ctx, onDelta, ct).ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Explicitly stops a turn paused on a confirmation card or interview (S-2): executes no tool, writes the
+    /// stopped entry and receipt, and frees the session. <paramref name="pendingId"/> is the card or interview id.
+    /// </summary>
+    public async Task<CoreTurnResult> StopPendingTurnAsync(
+        OperationActorKind actor,
+        AgentPartitionKey partition,
+        string sessionId,
+        string pendingId)
+    {
+        var auth = authorizer.Authorize(actor, AgentOperationKind.SessionStop);
+        if (!auth.Allowed)
+            return Rejected(string.Empty, auth.ReasonCode, auth.Detail);
+
+        // Same atomic claim as approving or answering, so a stop and an approval can never both win.
+        var key = PendingKey(partition, sessionId, pendingId);
+        var ctx = pendingConfirmations.TryRemove(key, out var confirmation) ? confirmation.Context
+            : pendingInterviews.TryRemove(key, out var interview) ? interview.Context
+            : null;
+        if (ctx is null)
+            return Rejected(string.Empty, "PENDING_NOT_FOUND", "未找到对应的待确认或待回答回合，或无权操作。");
+
+        return await HoldSessionAsync(partition, sessionId, ctx.Lease, () => HandleExplicitStopAsync(ctx)).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -643,22 +754,33 @@ public sealed class CoreAgentEngine
             static (_, _) => Task.CompletedTask,
             ct).ConfigureAwait(false);
 
-        if (IsSessionBusy(partition, sessionId))
+        // Occupy the session for the append so a turn admitted meanwhile cannot lose its revision to the review.
+        var sessionKey = SessionKey(partition, sessionId);
+        var lease = new SessionLease(string.Empty, string.Empty);
+        if (!occupiedSessions.TryAdd(sessionKey, lease))
             return new ColdReviewRunResult(false, false, response.Text, extracted.ServerPackage, "SESSION_BUSY", SessionBusyMessage);
 
-        var recorded = await storage.Sessions.AppendEntryAsync(
-            partition,
-            sessionId,
-            snapshot.Revision,
-            kind: "cold_review_completed",
-            payloadJson: JsonSerializer.Serialize(new
-            {
-                reviewerModelAlias,
-                watermark = extracted.ServerPackage?.SessionWatermark.ToString(),
-                reviewText = response.Text
-            }, CoreDigest.Json),
-            taskId: reviewTaskId,
-            ct: ct).ConfigureAwait(false);
+        SessionAppendResult recorded;
+        try
+        {
+            recorded = await storage.Sessions.AppendEntryAsync(
+                partition,
+                sessionId,
+                snapshot.Revision,
+                kind: "cold_review_completed",
+                payloadJson: JsonSerializer.Serialize(new
+                {
+                    reviewerModelAlias,
+                    watermark = extracted.ServerPackage?.SessionWatermark.ToString(),
+                    reviewText = response.Text
+                }, CoreDigest.Json),
+                taskId: reviewTaskId,
+                ct: ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            occupiedSessions.TryRemove(KeyValuePair.Create(sessionKey, lease));
+        }
 
         if (!recorded.Committed)
         {
@@ -914,6 +1036,8 @@ public sealed class CoreAgentEngine
                 // D-87: Tool validation / unknown-tool self-healing feedback.
                 if (toolResult.SelfHealingEligible)
                 {
+                    // R-7: The raw tool output still reaches the next model request, so it raises the watermark too.
+                    ctx.Watermark = SensitivityPolicy.Raise(ctx.Watermark, toolResult.EffectiveSensitivity);
                     needsSelfHeal = true;
                     selfHealErrorCode = toolResult.ErrorCode ?? "TOOL_VALIDATION_ERROR";
                     executedInStep.Add((call.CallId, toolResult.Output));
@@ -924,8 +1048,10 @@ public sealed class CoreAgentEngine
                         {
                             call.CallId,
                             call.ToolName,
-                            errorCode = selfHealErrorCode
+                            errorCode = selfHealErrorCode,
+                            effectiveSensitivity = toolResult.EffectiveSensitivity.ToString()
                         }, CoreDigest.Json),
+                        raiseWatermark: ctx.Watermark,
                         ct: ct).ConfigureAwait(false);
                     continue;
                 }
@@ -966,7 +1092,7 @@ public sealed class CoreAgentEngine
         return await FailTurnAsync(ctx, "STEP_LIMIT", "单回合步数达到上限。").ConfigureAwait(false);
     }
 
-    private async Task<CoreTurnResult> HandleExplicitStopAsync(TurnExecutionContext ctx)
+    private async Task<CoreTurnResult> HandleExplicitStopAsync(TurnExecutionContext ctx, string? detail = null)
     {
         // S-2: Persist explicit stop terminal entry with CancellationToken.None so stop is durable.
         await AppendTerminalAsync(
@@ -986,7 +1112,7 @@ public sealed class CoreAgentEngine
             TurnToolEvidence: [..ctx.ToolEvidence],
             TurnObjectRefs: [..ctx.ObjectRefs],
             ErrorCode: "STOPPED",
-            ErrorMessage: "已按显式请求终止当前回合（S-2）。");
+            ErrorMessage: "已按显式请求终止当前回合（S-2）。" + detail);
 
         await CommitFinalReceiptAsync(ctx, "stopped", stopped, CancellationToken.None).ConfigureAwait(false);
         return stopped;
@@ -1026,8 +1152,6 @@ public sealed class CoreAgentEngine
         Func<Task<CoreTurnResult>> body,
         CancellationToken ct)
     {
-        var sessionKey = SessionKey(ctx.Request.Partition, ctx.Request.SessionId);
-        activeTurns.AddOrUpdate(sessionKey, 1, static (_, n) => n + 1);
         try
         {
             return await body().ConfigureAwait(false);
@@ -1043,23 +1167,77 @@ public sealed class CoreAgentEngine
                 : ("TURN_EXCEPTION", "回合执行异常中止，已记录为失败。");
             return await FailTurnAsync(ctx, code, message).ConfigureAwait(false);
         }
+    }
+
+    private Task<CoreTurnResult> ResumeTurnAsync(
+        TurnExecutionContext ctx,
+        Func<Task<CoreTurnResult>> body,
+        CancellationToken ct) =>
+        HoldSessionAsync(ctx.Request.Partition, ctx.Request.SessionId, ctx.Lease, () => GuardTurnAsync(ctx, body, ct));
+
+    /// <summary>
+    /// Runs a body under the session occupancy (R-2) and releases it afterwards, unless the turn paused on a
+    /// confirmation card or interview. Judged from the returned result, not from the pending tables, because
+    /// another caller may already have claimed the pause by the time this returns.
+    /// </summary>
+    private async Task<CoreTurnResult> HoldSessionAsync(
+        AgentPartitionKey partition,
+        string sessionId,
+        SessionLease lease,
+        Func<Task<CoreTurnResult>> body)
+    {
+        var paused = false;
+        try
+        {
+            var result = await body().ConfigureAwait(false);
+            paused = result.PendingConfirmation is not null || result.PendingInterview is not null;
+            return result;
+        }
         finally
         {
-            activeTurns.AddOrUpdate(sessionKey, 0, static (_, n) => n - 1);
-            activeTurns.TryRemove(KeyValuePair.Create(sessionKey, 0));
+            if (!paused)
+                occupiedSessions.TryRemove(KeyValuePair.Create(SessionKey(partition, sessionId), lease));
         }
     }
 
     /// <summary>
-    /// Best-effort terminal journal entry: retries once against the latest revision after a conflict; the
-    /// terminal receipt is written by the caller regardless so the request never stays "running".
+    /// Records how a dispatched write ended, with the fields needed to reconcile it (R-9.3). Never cancellable.
     /// </summary>
-    private async Task AppendTerminalAsync(TurnExecutionContext ctx, string kind, string payloadJson)
+    private Task<bool> TryRecordWriteOutcomeAsync(
+        TurnExecutionContext ctx,
+        ConfirmationCardProposal card,
+        string outcome,
+        ToolExecutionResult? result) =>
+        AppendTerminalAsync(
+            ctx,
+            "write_outcome",
+            JsonSerializer.Serialize(new
+            {
+                card.CardId,
+                card.ToolName,
+                card.TargetRef,
+                card.IdempotencyKey,
+                outcome,
+                errorCode = result?.ErrorCode,
+                effectiveSensitivity = result?.EffectiveSensitivity.ToString()
+            }, CoreDigest.Json),
+            ctx.Watermark);
+
+    /// <summary>
+    /// Best-effort entry for a fact that must not be lost (turn end, write outcome): retries once against the
+    /// latest revision after a conflict. Returns whether it was recorded; for turn ends the caller writes the
+    /// terminal receipt regardless so the request never stays "running".
+    /// </summary>
+    private async Task<bool> AppendTerminalAsync(
+        TurnExecutionContext ctx,
+        string kind,
+        string payloadJson,
+        SensitivityLevel? raiseWatermark = null)
     {
         try
         {
-            await AppendDurableAsync(ctx, kind, payloadJson, ct: CancellationToken.None).ConfigureAwait(false);
-            return;
+            await AppendDurableAsync(ctx, kind, payloadJson, raiseWatermark, CancellationToken.None).ConfigureAwait(false);
+            return true;
         }
         catch (Exception)
         {
@@ -1072,24 +1250,20 @@ public sealed class CoreAgentEngine
                 .GetSnapshotAsync(ctx.Request.Partition, ctx.Request.SessionId, 0, CancellationToken.None)
                 .ConfigureAwait(false);
             if (latest is null)
-                return;
+                return false;
             ctx.CurrentRevision = latest.Revision;
-            await AppendDurableAsync(ctx, kind, payloadJson, ct: CancellationToken.None).ConfigureAwait(false);
+            await AppendDurableAsync(ctx, kind, payloadJson, raiseWatermark, CancellationToken.None).ConfigureAwait(false);
+            return true;
         }
         catch (Exception)
         {
-            // Journal unavailable: the terminal receipt still records the outcome.
+            // Journal unavailable: the terminal receipt still records how the turn ended.
+            return false;
         }
     }
 
-    private bool IsSessionBusy(AgentPartitionKey partition, string sessionId)
-    {
-        var sessionKey = SessionKey(partition, sessionId);
-        var pendingPrefix = sessionKey + "\0";
-        return activeTurns.ContainsKey(sessionKey) ||
-            pendingConfirmations.Keys.Any(k => k.StartsWith(pendingPrefix, StringComparison.Ordinal)) ||
-            pendingInterviews.Keys.Any(k => k.StartsWith(pendingPrefix, StringComparison.Ordinal));
-    }
+    private bool IsSessionBusy(AgentPartitionKey partition, string sessionId) =>
+        occupiedSessions.ContainsKey(SessionKey(partition, sessionId));
 
     private async Task<SessionAppendResult> AppendDurableAsync(
         TurnExecutionContext ctx,
@@ -1179,9 +1353,10 @@ public sealed class CoreAgentEngine
             }
 
             var parsed = qEl.Deserialize<List<CoreInterviewQuestion>>(CoreDigest.Json);
-            if (parsed is null || parsed.Count is < 1 or > 4 || parsed.Any(q => string.IsNullOrWhiteSpace(q.Question)))
+            if (parsed is null || parsed.Count is < 1 or > 4 || parsed.Any(q =>
+                    q is null || string.IsNullOrWhiteSpace(q.Question) || q.Options?.Any(o => o is null) == true))
             {
-                error = "questions 必须包含 1 到 4 个非空问题。";
+                error = "questions 必须包含 1 到 4 个非空问题，options 中不能有空选项。";
                 return false;
             }
 
@@ -1231,10 +1406,18 @@ public sealed class CoreAgentEngine
             ErrorCode: errorCode,
             ErrorMessage: errorMessage);
 
+    // Compared by reference: only the turn that took the session may release it.
+    private sealed class SessionLease(string requestId, string requestFingerprint)
+    {
+        public string RequestId { get; } = requestId;
+        public string RequestFingerprint { get; } = requestFingerprint;
+    }
+
     private sealed class TurnExecutionContext(
         CoreTurnRequest Request,
         string TaskId,
         string RequestFingerprint,
+        SessionLease Lease,
         long AcceptedSeq,
         long CurrentRevision,
         long CurrentSeq,
@@ -1250,6 +1433,7 @@ public sealed class CoreAgentEngine
         public CoreTurnRequest Request { get; } = Request;
         public string TaskId { get; } = TaskId;
         public string RequestFingerprint { get; } = RequestFingerprint;
+        public SessionLease Lease { get; } = Lease;
         public long AcceptedSeq { get; } = AcceptedSeq;
         public long CurrentRevision { get; set; } = CurrentRevision;
         public long CurrentSeq { get; set; } = CurrentSeq;
