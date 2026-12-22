@@ -56,11 +56,13 @@ export function createSeason(root) {
   const dial=root.querySelector('#seasonDial')
   const wheel=dial.querySelector('#termWheel'),ring=dial.querySelector('#termRing')
   const marks=drawRing(ring)
-  let dark=false,enabled=false,visible=true,showAlmanac=true,last='',timer,settled=false
+  let dark=false,enabled=false,visible=true,showAlmanac=true,last='',timer=0
+  // Explicit mist animation phase ('pending' | 'playing' | 'settled') and dial phase ('closed' | 'open' | 'dragging')
+  let mistState='pending',dialState='closed'
   // Only an untouched, visible window gets one short movement in the empty
   // margin. No restart on a theme change, a fresh project list or re-entry.
   function settle() {
-    settled=true
+    mistState='settled'
     mist.hidden=true
   }
   for (const event of ['pointerdown','keydown','wheel'])
@@ -139,10 +141,13 @@ export function createSeason(root) {
     ring.getBoundingClientRect()
     ring.style.transition=''
     dial.showModal()
+    dialState='open'
     if (shown!==today) show(today)
   }
   almanac.onclick=openDial
   dial.addEventListener('close',()=>{
+    dialState='closed'
+    outside=false
     grip=undefined
     wheel.classList.remove('held')
     cancelAnimationFrame(frame)
@@ -154,7 +159,15 @@ export function createSeason(root) {
   dial.addEventListener('pointerdown',event=>{
     outside=event.isPrimary && event.button===0 && event.target===dial
   })
-  dial.addEventListener('click',event=>{ if (outside && event.target===dial) dial.close() })
+  dial.addEventListener('pointerup',event=>{
+    if (outside && event.target!==dial) outside=false
+  })
+  dial.addEventListener('pointercancel',()=>{ outside=false })
+  dial.addEventListener('click',event=>{
+    const wasOutside=outside
+    outside=false
+    if (wasOutside && event.target===dial) dial.close()
+  })
   dial.addEventListener('keydown',event=>{
     if (event.ctrlKey || event.metaKey || event.altKey) return
     if (event.key==='Escape') {
@@ -166,7 +179,7 @@ export function createSeason(root) {
       (/^[a-z]$/i.test(event.key) ? undefined : {KeyA:-1,KeyD:1}[event.code])
     if (!step) return
     event.preventDefault()
-    if (!grip) turn(Math.round(position)+step)
+    if (dialState==='open') turn(Math.round(position)+step)
   })
   // Degrees clockwise from the needle, and the distance from the hub.
   function locate(event) {
@@ -175,12 +188,13 @@ export function createSeason(root) {
     return {angle:Math.atan2(x,-y)*180/Math.PI,reach:Math.hypot(x,y)/box.width}
   }
   wheel.onpointerdown=event=>{
-    if (!event.isPrimary || event.button || grip) return
+    if (!event.isPrimary || event.button || dialState!=='open') return
     wheel.setPointerCapture(event.pointerId)
+    dialState='dragging'
     grip={...locate(event),id:event.pointerId,x:event.clientX,y:event.clientY,moved:false}
   }
   wheel.onpointermove=event=>{
-    if (grip?.id!==event.pointerId) return
+    if (dialState!=='dragging' || grip?.id!==event.pointerId) return
     if (!grip.moved && Math.hypot(event.clientX-grip.x,event.clientY-grip.y)<4) return
     if (!grip.moved) wheel.classList.add('held')
     grip.moved=true
@@ -190,21 +204,24 @@ export function createSeason(root) {
     grip.angle=angle
   }
   wheel.onpointerup=event=>{
-    if (grip?.id!==event.pointerId) return
+    if (dialState!=='dragging' || grip?.id!==event.pointerId) return
     const {angle,reach,moved}=grip
     grip=undefined
+    dialState=dial.open ? 'open' : 'closed'
     wheel.classList.remove('held')
     // A plain click on a name brings that name under the needle.
     turn(Math.round(position+(!moved && reach>.27 ? angle/15:0)))
   }
   wheel.onpointercancel=wheel.onlostpointercapture=event=>{
-    if (grip?.id!==event.pointerId) return
+    if (dialState!=='dragging' || grip?.id!==event.pointerId) return
     grip=undefined
+    dialState=dial.open ? 'open' : 'closed'
     wheel.classList.remove('held')
     turn(Math.round(position))
   }
   function sync() {
     clearTimeout(timer)
+    timer=0
     if (!enabled || !visible || document.hidden) return
     const now=new Date(),term=solarTerm(now)
     const midnight=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)
@@ -213,10 +230,10 @@ export function createSeason(root) {
     if (last===key) return
     last=key
     today=term
-    dial.close()
+    if (dial.open) dial.close()
     almanac.setAttribute('aria-label',term.name+' '+term.range+'，二十四节气')
     show(today)
-    if (!settled) mist.hidden=false
+    if (mistState==='pending') { mistState='playing'; mist.hidden=false }
   }
   window.addEventListener('focus',sync)
   window.addEventListener('pageshow',sync)

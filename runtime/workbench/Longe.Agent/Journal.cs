@@ -13,11 +13,12 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     private sealed record Envelope(int Version, string Owner, string Session, string Previous, Entry Event);
     private sealed record Frame(string Hash, byte[] Payload);
     private sealed record Cursor(int Version,string Owner,string Session,long Seq,string Hash);
+    private enum JournalState { ReadOnly, WriterOwned, Disposed }
     private readonly string directory=Wire.Absolute(root);
     private readonly HashSet<string> accepted=new(owners ?? new[]{identity},StringComparer.Ordinal){identity};
     private readonly Dictionary<string,(Conversation Projection,long Size,LocalPathIdentity File,LocalFileContentVersion Version)> cache=[];
     private FileStream? writer;
-    private bool closed;
+    private JournalState state=JournalState.ReadOnly;
     internal Action<string>? Fault { get; init; }
 
     private string FileAt(string id)=>Path.Combine(directory,Wire.RequireId(id)+".events");
@@ -33,21 +34,40 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         return true;
     }
 
+    private void RequireOpen()
+    {
+        if (state==JournalState.Disposed) throw new DeskError("READ_ONLY");
+    }
+
     internal void Own()
     {
-        if (closed) throw new DeskError("READ_ONLY");
-        if (writer==null)
+        RequireOpen();
+        if (state==JournalState.ReadOnly)
         {
             if (!Present()) OwnerOnlyPath.EnsureDirectory(directory);
-            try { writer=OwnerOnlyPath.OpenExclusiveLease(Path.Combine(directory,"writer.lock")); }
+            FileStream lease;
+            try { lease=OwnerOnlyPath.OpenExclusiveLease(Path.Combine(directory,"writer.lock")); }
             catch (IOException) { throw new DeskError("BUSY"); }
+            try
+            {
+                OwnerOnlyPath.ValidateFile(lease,OwnerOnlyPath.CaptureFile(Path.Combine(directory,"writer.lock"),false),false);
+            }
+            catch
+            {
+                lease.Dispose();
+                throw;
+            }
+            writer=lease;
+            state=JournalState.WriterOwned;
             cache.Clear();
+            return;
         }
-        OwnerOnlyPath.ValidateFile(writer,OwnerOnlyPath.CaptureFile(Path.Combine(directory,"writer.lock"),false),false);
+        OwnerOnlyPath.ValidateFile(writer!,OwnerOnlyPath.CaptureFile(Path.Combine(directory,"writer.lock"),false),false);
     }
 
     internal string[] List()
     {
+        RequireOpen();
         if (!Present()) return [];
         return Directory.EnumerateFiles(directory,"*.events").Select(Path.GetFileNameWithoutExtension)
             .OfType<string>().Where(Wire.ValidId).Order(StringComparer.Ordinal).ToArray();
@@ -60,6 +80,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
     // complete record cannot be skipped; a head ahead of the trusted prefix is corruption too.
     internal Conversation Read(string id)
     {
+        RequireOpen();
         var path=FileAt(id);
         if (!Present() || LocalPathProbe.InspectKind(path)==null) throw new DeskError("NO_SESSION");
         var file=OwnerOnlyPath.CaptureFile(path,false);
@@ -97,7 +118,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         for (var start=0;start<data.Length;)
         {
             var end=Array.IndexOf(data,(byte)'\n',start);
-            if (end<0) { result.Torn=true; break; }
+            if (end<0) { result.MarkTorn(); break; }
             if (end-start is <=0 or >MaxEntry) throw Broken();
             var f=Decode<Frame>(data.AsSpan(start,end-start));
             if (f.Payload==null || Wire.Hash(f.Payload)!=f.Hash) throw Broken();
@@ -242,7 +263,7 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         {
             storage?.Report(error,"sessions");
             if (written) error.Data[Committed]=true;
-            session.Broken=true;
+            session.MarkBroken();
             cache.Remove(session.Id);
             // A conversation whose first record never landed does not exist. An empty file would read as damage.
             if (first && !written) Discard(path);
@@ -320,8 +341,10 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
 
     public void Dispose()
     {
-        closed=true;
+        if (state==JournalState.Disposed) return;
+        state=JournalState.Disposed;
         writer?.Dispose();
+        writer=null;
         cache.Clear();
     }
 }

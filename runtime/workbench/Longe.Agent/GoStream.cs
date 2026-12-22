@@ -12,10 +12,13 @@ internal static class GoStream
         internal string? Id,Name;
         internal StringBuilder Arguments { get; }=new();
     }
+    private enum StreamPhase { Init, Streaming, Finished, Metered }
+
     private sealed class Parser(string model,Action<string> display)
     {
         private readonly SortedDictionary<int,Part> calls=[];
         private readonly StringBuilder text=new(),reasoning=new();
+        private StreamPhase phase=StreamPhase.Init;
         private string? finish,id;
         private Usage? usage;
         private long? sequence;
@@ -23,8 +26,9 @@ internal static class GoStream
         private int bytes,frames;
         internal void Add(string data,long? position)
         {
-            if (++frames>32768 || (bytes+=Wire.Utf8.GetByteCount(data))>4*1024*1024 ||
-                sequence!=null && position!=sequence+1 || frames>1 && sequence==null && position!=null)
+            if (phase==StreamPhase.Metered || ++frames>32768 || (bytes+=Wire.Utf8.GetByteCount(data))>4*1024*1024 ||
+                sequence!=null && (sequence==long.MaxValue || position!=sequence+1) ||
+                frames>1 && sequence==null && position!=null)
                 throw new ModelError("BAD_STREAM");
             sequence=position;
             using var doc=JsonDocument.Parse(data,new JsonDocumentOptions {AllowDuplicateProperties=false,MaxDepth=24});
@@ -35,12 +39,13 @@ internal static class GoStream
                 throw new ModelError("UNEXPECTED_ROUTE");
             id=streamId;
             var choices=root.GetProperty("choices");
-            if (choices.GetArrayLength()>1 || usage!=null) throw new ModelError("BAD_STREAM");
+            if (choices.GetArrayLength()>1) throw new ModelError("BAD_STREAM");
             if (choices.GetArrayLength()==1)
             {
                 var choice=choices[0];
-                if (finish!=null || choice.GetProperty("index").GetInt32()!=0)
+                if (phase is not (StreamPhase.Init or StreamPhase.Streaming) || choice.GetProperty("index").GetInt32()!=0)
                     throw new ModelError("BAD_STREAM");
+                phase=StreamPhase.Streaming;
                 var delta=choice.GetProperty("delta");
                 if (delta.TryGetProperty("role",out var role) && role.GetString()!="assistant")
                     throw new ModelError("BAD_STREAM");
@@ -79,19 +84,25 @@ internal static class GoStream
                         if (part.Arguments.Length>256*1024) throw new ModelError("LIMIT");
                     }
                 }
-                if (choice.TryGetProperty("finish_reason",out var reason)) finish=reason.GetString();
+                if (choice.TryGetProperty("finish_reason",out var reason) && reason.ValueKind==JsonValueKind.String &&
+                    reason.GetString() is {Length:>0} finishText)
+                {
+                    finish=finishText;
+                    phase=StreamPhase.Finished;
+                }
             }
             if (root.TryGetProperty("usage",out var meter) && meter.ValueKind!=JsonValueKind.Null)
             {
-                if (finish==null) throw new ModelError("BAD_STREAM");
+                if (phase!=StreamPhase.Finished) throw new ModelError("BAD_STREAM");
                 usage=ReadUsage(meter);
+                phase=StreamPhase.Metered;
             }
         }
 
         internal Completion Complete()
         {
-            if (finish==null) throw new ModelError("TRUNCATED");
-            if (usage==null) throw new ModelError("UNKNOWN_USAGE");
+            if (phase is StreamPhase.Init or StreamPhase.Streaming || finish==null) throw new ModelError("TRUNCATED");
+            if (phase!=StreamPhase.Metered || usage==null) throw new ModelError("UNKNOWN_USAGE");
             if (refused || finish=="content_filter") throw new ModelError("REFUSAL",true,usage:usage);
             if (finish is not ("stop" or "tool_calls") || (finish=="tool_calls")!=(calls.Count>0))
                 throw new ModelError("TRUNCATED",true,usage:usage);
@@ -141,12 +152,47 @@ internal static class GoStream
         using var buffer=new MemoryStream();
         long? sequence=null;
         int total=0;
+        bool HandleLine(string line,out Completion? completed)
+        {
+            completed=null;
+            if (line.Length==0) { sequence=null; return false; }
+            if (line.StartsWith(':') || line.StartsWith("event:",StringComparison.Ordinal)) return false;
+            if (line.StartsWith("id:",StringComparison.Ordinal))
+            {
+                if (sequence!=null || !long.TryParse(line[3..],out var value) || value<0)
+                    throw new ModelError("BAD_STREAM");
+                sequence=value;
+                return false;
+            }
+            if (!line.StartsWith("data:",StringComparison.Ordinal)) throw new ModelError("BAD_STREAM");
+            var data=line[5..].TrimStart();
+            if (data=="[DONE]")
+            {
+                completed=parser.Complete();
+                return true;
+            }
+            parser.Add(data,sequence);
+            sequence=null;
+            return false;
+        }
         try
         {
             while (true)
             {
                 int n=await body.ReadAsync(bytes,token).ConfigureAwait(false);
-                if (n==0) throw new ModelError("TRUNCATED");
+                if (n==0)
+                {
+                    if (buffer.Length>0)
+                    {
+                        var tail=Wire.Utf8.GetString(buffer.GetBuffer(),0,(int)buffer.Length).TrimEnd('\r');
+                        buffer.SetLength(0);
+                        // Only a complete last line counts. Half a line means the connection was cut.
+                        try { if (HandleLine(tail,out var done)) return done!; }
+                        catch (ModelError e) when (e.Code=="BAD_STREAM") { }
+                        catch (Exception e) when (BadPayload(e)) { }
+                    }
+                    throw new ModelError("TRUNCATED");
+                }
                 if ((total+=n)>5*1024*1024) throw new ModelError("LIMIT");
                 for (int i=0;i<n;i++)
                 {
@@ -159,19 +205,7 @@ internal static class GoStream
                     }
                     var line=Wire.Utf8.GetString(buffer.GetBuffer(),0,(int)buffer.Length).TrimEnd('\r');
                     buffer.SetLength(0);
-                    if (line.Length==0 || line.StartsWith(':') || line.StartsWith("event:",StringComparison.Ordinal)) continue;
-                    if (line.StartsWith("id:",StringComparison.Ordinal))
-                    {
-                        if (sequence!=null || !long.TryParse(line[3..],out var value) || value<0)
-                            throw new ModelError("BAD_STREAM");
-                        sequence=value;
-                        continue;
-                    }
-                    if (!line.StartsWith("data:",StringComparison.Ordinal)) throw new ModelError("BAD_STREAM");
-                    var data=line[5..].TrimStart();
-                    if (data=="[DONE]") return parser.Complete();
-                    parser.Add(data,sequence);
-                    sequence=null;
+                    if (HandleLine(line,out var done)) return done!;
                 }
             }
         }

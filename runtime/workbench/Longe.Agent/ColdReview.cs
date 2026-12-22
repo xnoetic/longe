@@ -7,6 +7,26 @@ namespace Longe.Agent;
 // Pure decision core mirrored 1-to-1 by formal/Formal/ColdReview.lean (308 exhaustive vectors).
 internal enum ColdReviewOriginKind { CrossVendorCrossFamily, SameEndpointCrossFamily, SameOrigin }
 internal enum ColdReviewAdmitVerdict { Allow, DenyGroup, DenyBlocked, DenyDegraded, DenyOutbound, DenySameOrigin }
+internal enum ColdReviewRunStatus { None, Running, Completed, Stopped, Failed, Interrupted }
+
+internal static class ColdReviewStatusRules
+{
+    internal static bool IsTerminal(ColdReviewRunStatus status)=>
+        status is ColdReviewRunStatus.Completed or ColdReviewRunStatus.Stopped or ColdReviewRunStatus.Failed or ColdReviewRunStatus.Interrupted;
+
+    internal static ColdReviewRunStatus Transition(ColdReviewRunStatus current,ColdReviewRunStatus next)=>
+        IsTerminal(current) ? current : next;
+
+    internal static string ToWire(ColdReviewRunStatus status)=>status switch
+    {
+        ColdReviewRunStatus.Running=>"running",
+        ColdReviewRunStatus.Completed=>"completed",
+        ColdReviewRunStatus.Stopped=>"stopped",
+        ColdReviewRunStatus.Failed=>"failed",
+        ColdReviewRunStatus.Interrupted=>"interrupted",
+        _=>"none"
+    };
+}
 
 internal static class ColdReviewDecisions
 {
@@ -385,15 +405,15 @@ public sealed partial class AgentDesk
         }
 
         // Degraded mode (evicted/restarted diff OR unregistered command-modified files) -> read current files on disk.
-        if (s.Workspace.Length==0 || !projectRoots.TryGetValue(s.Workspace,out var known) || known.Tutorial || movedRoots.Contains(s.Workspace))
+        if (s.Workspace.Length==0 || !TryGetPresentWorkspace(s.Workspace,false,out var presentRoot))
         {
             return (true,"FOLDER","项目目录已移动、不可用或已撤权，无法读取改动文件。请重新选择项目文件夹。",[],[],knownFiles,"");
         }
         string validRoot;
         try
         {
-            validRoot=ProjectFile.RootPath(known.Root);
-            if (validRoot!=known.Root || Wire.Digest(new {root=validRoot,Longe.LocalStorage.LocalPathProbe.Inspect(validRoot).Identity})!=s.Workspace)
+            validRoot=ProjectFile.RootPath(presentRoot);
+            if (validRoot!=presentRoot || Wire.Digest(new {root=validRoot,Longe.LocalStorage.LocalPathProbe.Inspect(validRoot).Identity})!=s.Workspace)
                 return (true,"FOLDER","项目目录已移动或不再可用，请重新选择项目文件夹。",[],[],knownFiles,"");
         }
         catch (Exception e) when (e is DeskError or IOException or UnauthorizedAccessException)
@@ -476,8 +496,7 @@ public sealed partial class AgentDesk
         var authorDest=authorDestination ?? currentModel?.Profile.Destination ?? "";
         var effectiveAuthorModel=authorModel ?? s.Model;
         var authorFamily=ColdReviewDecisions.ExtractModelFamily(effectiveAuthorModel,currentModel?.Profile.Label);
-        var projectReadable=projectTools && s.Workspace.Length>0 && projectRoots.TryGetValue(s.Workspace,out var root) &&
-            !root.Tutorial && !movedRoots.Contains(s.Workspace);
+        var projectReadable=projectTools && s.Workspace.Length>0 && HasPresentWorkspace(s.Workspace,false);
 
         var singles=AllModels()
             .Where(m=>m is not GroupModel && (s.Tutorial || m is not PracticeModel))
@@ -521,7 +540,7 @@ public sealed partial class AgentDesk
         var s=log.Read(Wire.RequireId(input.Session));
         if (s.Archived || s.ReadOnly) throw new DeskError("READ_ONLY");
         var taskId=Wire.RequireId(input.Task);
-        if (activeColdReviews.ContainsKey(s.Id)) throw new DeskError("BUSY");
+        if (activeColdReviews.ContainsKey(s.Id) || activeHostVerifies.ContainsKey(s.Id)) throw new DeskError("BUSY");
         if ((s.Busy || active.ContainsKey(s.Id)) && !IsWaitingOnProjectPlan(s,taskId))
             throw new DeskError("BUSY");
         var pkg=ExtractTurnPackage(s,taskId);
@@ -556,7 +575,7 @@ public sealed partial class AgentDesk
         var s=log.Read(Wire.RequireId(input.Session));
         if (s.Archived || s.ReadOnly) throw new DeskError("READ_ONLY");
         var taskId=Wire.RequireId(input.Task);
-        if (activeColdReviews.ContainsKey(s.Id)) throw new DeskError("BUSY");
+        if (activeColdReviews.ContainsKey(s.Id) || activeHostVerifies.ContainsKey(s.Id)) throw new DeskError("BUSY");
         if ((s.Busy || active.ContainsKey(s.Id)) && !IsWaitingOnProjectPlan(s,taskId))
             throw new DeskError("BUSY");
         binding.Space.RequireRequest();
@@ -612,14 +631,14 @@ public sealed partial class AgentDesk
 
         ProjectTools? readOnlyTools=null;
         if (projectTools && model.Profile.Dialogue && model.Profile.SupportsTools &&
-            s.Workspace.Length>0 && projectRoots.TryGetValue(s.Workspace,out var known) && !known.Tutorial && !movedRoots.Contains(s.Workspace))
+            s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var reviewRoot))
         {
-            readOnlyTools=new ProjectTools(known.Root,s.Workspace,AccessMode.Plan,
+            readOnlyTools=new ProjectTools(reviewRoot,s.Workspace,AccessMode.Plan,
                 [binding.Store,log.DirectoryPath,..binding.EffectStore==null ? Array.Empty<string>() : [binding.EffectStore],
                     ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
                 grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space)
             {
-                ColdReview=true
+                Profile=ToolProfile.ColdReview
             };
             readOnlyTools.Check();
         }
@@ -644,7 +663,7 @@ public sealed partial class AgentDesk
     {
         var s=log.Read(Wire.RequireId(input.Session));
         if (s.Archived || s.ReadOnly) throw new DeskError("READ_ONLY");
-        if (s.Busy || active.ContainsKey(s.Id) || activeColdReviews.ContainsKey(s.Id)) throw new DeskError("BUSY");
+        if (s.Busy || IsSessionBusy(s.Id)) throw new DeskError("BUSY");
 
         var snap=BuildLiveNormsSnapshot(s);
         if (snap==null || snap.Entries.Length==0)
@@ -664,23 +683,38 @@ public sealed partial class AgentDesk
     {
         var s=log.Read(Wire.RequireId(input.Session));
         if (s.Archived || s.ReadOnly) throw new DeskError("READ_ONLY");
-        if (s.Busy || active.ContainsKey(s.Id) || activeColdReviews.ContainsKey(s.Id)) throw new DeskError("BUSY");
+        if (s.Busy || IsSessionBusy(s.Id)) throw new DeskError("BUSY");
         binding.Space.RequireRequest();
 
         var snap=BuildLiveNormsSnapshot(s);
         if (snap==null || snap.Entries.Length==0) throw new DeskError("NO_TURN");
 
         var model=Resolve(input.Model) ?? throw new DeskError("MODEL");
-        if (model is GroupModel) throw new DeskError("DENIED");
         if (!s.Tutorial && model is PracticeModel) throw new DeskError("DENIED");
-        if (providers!=null && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
-        model.Check(s.Id,null);
+        if (model is not GroupModel)
+        {
+            if (providers!=null && !providers.IsOffered(model)) throw new DeskError("NO_ROUTE");
+            model.Check(s.Id,null);
+        }
 
         var grant=View(s).Grant;
         var currentDest=Resolve(s)?.Profile.Destination;
         var requiresConsent=model.Profile.External &&
             (!grant.External || !string.Equals(model.Profile.Destination,currentDest,StringComparison.OrdinalIgnoreCase));
-        if (requiresConsent && !input.ConfirmCrossDestination) throw new DeskError("NO_ROUTE");
+        var verdict=ColdReviewDecisions.Gate(
+            isGroup:model is GroupModel,
+            blocked:false,
+            degraded:false,
+            confirmDegraded:true,
+            reqOutbound:requiresConsent,
+            confirmOutbound:input.ConfirmCrossDestination,
+            sameOrigin:false,
+            confirmSameOrigin:true);
+        switch (verdict)
+        {
+            case ColdReviewAdmitVerdict.DenyGroup: throw new DeskError("DENIED");
+            case ColdReviewAdmitVerdict.DenyOutbound: throw new DeskError("NO_ROUTE");
+        }
 
         var sb=new StringBuilder();
         sb.AppendLine("## 待体检的钉固规范文件（只读）");
@@ -718,8 +752,8 @@ public sealed partial class AgentDesk
     {
         var userDir=ReadUserInstructionsDir();
         string? projectRoot=null;
-        if (s.Workspace.Length>0 && projectRoots.TryGetValue(s.Workspace,out var known) && !known.Tutorial && !movedRoots.Contains(s.Workspace))
-            projectRoot=known.Root;
+        if (s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var presentRoot))
+            projectRoot=presentRoot;
         return PinnedInstructions.Discover(projectRoot,userDir,PinnedInstructions.DualMaxBytes);
     }
 
@@ -774,13 +808,16 @@ public sealed partial class AgentDesk
             };
             lock (sync)
             {
-                if (!closed)
+                if (!closed && activeColdReviews.TryGetValue(s.Id,out var live) && live==run)
                 {
                     try
                     {
+                        var p=model.Profile;
+                        var failInfo=new RequestInfo(Stage.Answer,run.ModelLabel,run.Destination,p.External,
+                            "",[],p.Capacity,p.Reserve,p.MaxInput,0,0);
                         log.Append(s,new Note("normsCheckupFailed",code,
                             Code:run.ReviewId,Step:$"norms/{run.ReviewId}/failed",Model:run.ModelId,
-                            Usage:totalUsage,Generation:binding.Generation));
+                            Options:failInfo,Usage:totalUsage,Generation:binding.Generation));
                     }
                     catch { }
                 }
@@ -970,13 +1007,19 @@ public sealed partial class AgentDesk
             };
             lock (sync)
             {
-                if (!closed)
+                if (!closed && activeColdReviews.TryGetValue(s.Id,out var live) && live==run)
                 {
                     try
                     {
+                        var p=model.Profile;
+                        var failInfo=new RequestInfo(Stage.Answer,run.ModelLabel,run.Destination,p.External,
+                            $"{(run.Perspective=="verify" ? "做验收" : "挑漏洞")}{(run.Degraded ? " · 当前文件内容" : "")}",
+                            [],p.Capacity,p.Reserve,p.MaxInput,0,0);
+                        var failMeta=new ColdReviewMeta(originCode,originLabel,isSameOrigin,
+                            run.TruncatedFiles.Length>0 ? run.TruncatedFiles : null);
                         log.Append(s,new Note("coldReviewFailed",code,run.Task,
                             Code:run.ReviewId,Step:$"cold/{run.ReviewId}/failed",Model:run.ModelId,
-                            Usage:totalUsage,Generation:binding.Generation));
+                            Options:failInfo,Usage:totalUsage,Generation:binding.Generation,ColdReviewMeta:failMeta));
                     }
                     catch { }
                 }
@@ -995,7 +1038,7 @@ public sealed partial class AgentDesk
 
     private ColdReviewView[] ProjectColdReviews(Conversation s)
     {
-        var byId=new Dictionary<string,ColdReviewView>(StringComparer.Ordinal);
+        var byId=new Dictionary<string,(ColdReviewRunStatus Status,ColdReviewView View)>(StringComparer.Ordinal);
         var auditById=new Dictionary<string,List<string>>(StringComparer.Ordinal);
         var planSeqByTask=new Dictionary<string,long>(StringComparer.Ordinal);
         var order=new List<string>();
@@ -1011,7 +1054,7 @@ public sealed partial class AgentDesk
 
             if (e.Kind=="coldReviewTriage" && e.Triage is { } tr && byId.TryGetValue(tr.ReviewId,out var triaged))
             {
-                byId[tr.ReviewId]=triaged with {TriageStatus=tr.Status,TriageReason=tr.Reason};
+                byId[tr.ReviewId]=(triaged.Status,triaged.View with {TriageStatus=tr.Status,TriageReason=tr.Reason});
                 continue;
             }
             if (e.Kind=="coldReviewRead" && !string.IsNullOrEmpty(e.Code) && !string.IsNullOrWhiteSpace(e.Text))
@@ -1034,52 +1077,70 @@ public sealed partial class AgentDesk
                 var perspective=e.Text.StartsWith("做验收",StringComparison.Ordinal) ? "verify" : "find_holes";
                 var meta=e.ColdReviewMeta;
                 order.Add(id);
-                byId[id]=new ColdReviewView(id,e.Task,perspective,e.Model ?? "",
+                byId[id]=(ColdReviewRunStatus.Running,new ColdReviewView(id,e.Task,perspective,e.Model ?? "",
                     e.Options?.Label ?? e.Model ?? "",e.Options?.Destination ?? "",
-                    degraded,"running","",null,null,entry.Seq,
+                    degraded,ColdReviewStatusRules.ToWire(ColdReviewRunStatus.Running),"",null,null,entry.Seq,
                     OriginKind:meta?.OriginKind ?? "cross_vendor_cross_family",
                     OriginLabel:meta?.OriginLabel ?? "跨厂商跨家族",
                     SameOrigin:meta?.SameOrigin ?? false,
                     TruncatedFiles:meta?.TruncatedFiles,
-                    PlanSeq:planSeqByTask.TryGetValue(e.Task,out var ps) ? ps : null);
+                    PlanSeq:planSeqByTask.TryGetValue(e.Task,out var ps) ? ps : null));
             }
             else if (e.Kind=="coldReviewResult" && byId.TryGetValue(id,out var cur))
             {
+                var next=ColdReviewStatusRules.Transition(cur.Status,ColdReviewRunStatus.Completed);
+                if (next!=ColdReviewRunStatus.Completed) continue;
                 var meta=e.ColdReviewMeta;
-                byId[id]=cur with
+                byId[id]=(next,cur.View with
                 {
-                    Status="completed",Text=e.Text,Usage=e.Usage,Seq=entry.Seq,
-                    OriginKind=meta?.OriginKind ?? cur.OriginKind,
-                    OriginLabel=meta?.OriginLabel ?? cur.OriginLabel,
-                    SameOrigin=meta?.SameOrigin ?? cur.SameOrigin,
-                    TruncatedFiles=meta?.TruncatedFiles ?? cur.TruncatedFiles,
+                    Status=ColdReviewStatusRules.ToWire(next),Text=e.Text,Usage=e.Usage,Seq=entry.Seq,
+                    OriginKind=meta?.OriginKind ?? cur.View.OriginKind,
+                    OriginLabel=meta?.OriginLabel ?? cur.View.OriginLabel,
+                    SameOrigin=meta?.SameOrigin ?? cur.View.SameOrigin,
+                    TruncatedFiles=meta?.TruncatedFiles ?? cur.View.TruncatedFiles,
                     Citations=meta?.Citations
-                };
+                });
             }
             else if (e.Kind=="coldReviewFailed" && byId.TryGetValue(id,out var curFail))
             {
-                byId[id]=curFail with {Status=e.Text=="CANCELLED" ? "stopped" : "failed",Code=e.Text,Usage=e.Usage,Seq=entry.Seq};
+                var target=e.Text=="CANCELLED" ? ColdReviewRunStatus.Stopped : ColdReviewRunStatus.Failed;
+                var next=ColdReviewStatusRules.Transition(curFail.Status,target);
+                if (next!=target) continue;
+                byId[id]=(next,curFail.View with {Status=ColdReviewStatusRules.ToWire(next),Code=e.Text,Usage=e.Usage,Seq=entry.Seq});
             }
             else if (e.Kind=="coldReviewFailed" && !byId.ContainsKey(id))
             {
+                var target=e.Text=="CANCELLED" ? ColdReviewRunStatus.Stopped : ColdReviewRunStatus.Failed;
+                var hint=e.Options?.Instruction ?? "";
+                var degraded=hint.Contains("当前文件内容",StringComparison.Ordinal);
+                var perspective=hint.StartsWith("做验收",StringComparison.Ordinal) ? "verify" : "find_holes";
+                var meta=e.ColdReviewMeta;
                 order.Add(id);
-                byId[id]=new ColdReviewView(id,e.Task,"find_holes",e.Model ?? "",e.Model ?? "","",false,
-                    e.Text=="CANCELLED" ? "stopped" : "failed","",e.Text,e.Usage,entry.Seq);
+                byId[id]=(target,new ColdReviewView(id,e.Task,perspective,e.Model ?? "",
+                    e.Options?.Label ?? e.Model ?? "",e.Options?.Destination ?? "",degraded,
+                    ColdReviewStatusRules.ToWire(target),"",e.Text,e.Usage,entry.Seq,
+                    OriginKind:meta?.OriginKind ?? "cross_vendor_cross_family",
+                    OriginLabel:meta?.OriginLabel ?? "跨厂商跨家族",
+                    SameOrigin:meta?.SameOrigin ?? false,
+                    TruncatedFiles:meta?.TruncatedFiles,
+                    PlanSeq:planSeqByTask.TryGetValue(e.Task,out var ps) ? ps : null));
             }
         }
         var liveId=activeColdReviews.GetValueOrDefault(s.Id)?.ReviewId;
         return order.Select(id=>
         {
-            var v=byId[id];
+            var (status,v)=byId[id];
             if (auditById.TryGetValue(id,out var audits) && audits.Count>0)
                 v=v with {ReadAudit=[..audits]};
-            return v.Status=="running" && id!=liveId ? v with {Status="interrupted",Code="INTERRUPTED"} : v;
+            return status==ColdReviewRunStatus.Running && id!=liveId
+                ? v with {Status=ColdReviewStatusRules.ToWire(ColdReviewRunStatus.Interrupted),Code="INTERRUPTED"}
+                : v;
         }).ToArray();
     }
 
     private NormsCheckupView[] ProjectNormsCheckups(Conversation s)
     {
-        var byId=new Dictionary<string,NormsCheckupView>(StringComparer.Ordinal);
+        var byId=new Dictionary<string,(ColdReviewRunStatus Status,NormsCheckupView View)>(StringComparer.Ordinal);
         var order=new List<string>();
         foreach (var entry in s.Events)
         {
@@ -1091,23 +1152,39 @@ public sealed partial class AgentDesk
             if (e.Kind=="normsCheckupIntent" && !byId.ContainsKey(id))
             {
                 order.Add(id);
-                byId[id]=new NormsCheckupView(id,e.Model ?? "",e.Options?.Label ?? e.Model ?? "",
-                    e.Options?.Destination ?? "","running","",null,null,entry.Seq);
+                byId[id]=(ColdReviewRunStatus.Running,new NormsCheckupView(id,e.Model ?? "",
+                    e.Options?.Label ?? e.Model ?? "",e.Options?.Destination ?? "",
+                    ColdReviewStatusRules.ToWire(ColdReviewRunStatus.Running),"",null,null,entry.Seq));
             }
             else if (e.Kind=="normsCheckupResult" && byId.TryGetValue(id,out var cur))
             {
-                byId[id]=cur with {Status="completed",Text=e.Text,Usage=e.Usage,Seq=entry.Seq};
+                var next=ColdReviewStatusRules.Transition(cur.Status,ColdReviewRunStatus.Completed);
+                if (next!=ColdReviewRunStatus.Completed) continue;
+                byId[id]=(next,cur.View with {Status=ColdReviewStatusRules.ToWire(next),Text=e.Text,Usage=e.Usage,Seq=entry.Seq});
             }
             else if (e.Kind=="normsCheckupFailed" && byId.TryGetValue(id,out var curFail))
             {
-                byId[id]=curFail with {Status=e.Text=="CANCELLED" ? "stopped" : "failed",Code=e.Text,Usage=e.Usage,Seq=entry.Seq};
+                var target=e.Text=="CANCELLED" ? ColdReviewRunStatus.Stopped : ColdReviewRunStatus.Failed;
+                var next=ColdReviewStatusRules.Transition(curFail.Status,target);
+                if (next!=target) continue;
+                byId[id]=(next,curFail.View with {Status=ColdReviewStatusRules.ToWire(next),Code=e.Text,Usage=e.Usage,Seq=entry.Seq});
+            }
+            else if (e.Kind=="normsCheckupFailed" && !byId.ContainsKey(id))
+            {
+                var target=e.Text=="CANCELLED" ? ColdReviewRunStatus.Stopped : ColdReviewRunStatus.Failed;
+                order.Add(id);
+                byId[id]=(target,new NormsCheckupView(id,e.Model ?? "",
+                    e.Options?.Label ?? e.Model ?? "",e.Options?.Destination ?? "",
+                    ColdReviewStatusRules.ToWire(target),"",e.Text,e.Usage,entry.Seq));
             }
         }
         var liveId=activeColdReviews.GetValueOrDefault(s.Id)?.ReviewId;
         return order.Select(id=>
         {
-            var v=byId[id];
-            return v.Status=="running" && id!=liveId ? v with {Status="interrupted",Code="INTERRUPTED"} : v;
+            var (status,v)=byId[id];
+            return status==ColdReviewRunStatus.Running && id!=liveId
+                ? v with {Status=ColdReviewStatusRules.ToWire(ColdReviewRunStatus.Interrupted),Code="INTERRUPTED"}
+                : v;
         }).ToArray();
     }
 }

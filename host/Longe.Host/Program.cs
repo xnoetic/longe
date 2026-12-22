@@ -18,9 +18,11 @@ try
     var settings=new ShellSettings(home);
     var services = BuiltinServices.ForProduction(home,health,() => settings.Read().UserInstructionsDir);
     await using var center = new ApplicationCenter(home,runtime,services,health);
+    access.BindViewLiveness(center.IsViewLive);
     await center.StartAsync();
     await using var cleaner=new StorageCleaner(home,health,settings,
-        ()=>services.WorkbenchStore,()=>services.ActiveWorkbenchDesk,()=>services.WorkbenchOwners);
+        ()=>services.WorkbenchStore,()=>services.ActiveWorkbenchDesk,()=>services.WorkbenchOwners,
+        borrowDesk:services.BorrowWorkbenchDesk);
     await using var terminals = new TerminalHub([Environment.ProcessPath!,
         ..Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="dotnet" ? new[]{typeof(LocalServer).Assembly.Location} : []]);
     await using var app = LocalServer.Create(access,port,health);

@@ -37,7 +37,7 @@ function mark(nav, index, value) {
 function toggleMenu(open) {
   reader.classList.toggle('showChapters',open)
   menu.setAttribute('aria-expanded',String(open))
-  if (open) chapters.querySelector('[aria-current]').focus()
+  if (open) chapters.querySelector('[aria-current]')?.focus()
 }
 function clearSearch() {
   if (!results.hidden) mark(chapters,topics.indexOf(current),'page')
@@ -186,7 +186,7 @@ reader.onkeydown = event => {
   }
 }
 reader.oncancel = event => {
-  if (embeddedHelp) {
+  if (helpMode === 'embedded') {
     event.preventDefault()
     return
   }
@@ -208,10 +208,22 @@ const practiceStartBtn = byId('startWorkbenchPractice')
 const practiceHint = byId('helpPracticeHint')
 const practiceSessionsBox = byId('helpPracticeSessions')
 const originalParent = reader.parentNode
-let standaloneHelp = false
-let embeddedHelp = false
+// Explicit presentation mode: 'closed' | 'modal' | 'embedded' | 'detached'
+let helpMode = 'closed'
+let suppressCloseFocus = false
+let detachEpoch = 0
 let returnFocusEl = null
 let practiceBridge = null
+function closeQuietly() {
+  if (!reader.open) return
+  suppressCloseFocus = true
+  reader.close()
+}
+function ensureDialogMode(inline) {
+  if (!reader.open) return
+  const isModal = typeof reader.matches === 'function' && reader.matches(':modal')
+  if (isModal === inline) closeQuietly()
+}
 function setHelpNotice(text = '') {
   if (!helpNotice) return
   helpNotice.textContent = text
@@ -220,7 +232,7 @@ function setHelpNotice(text = '') {
 export function syncHelpPractice(bridge = practiceBridge) {
   practiceBridge = bridge
   if (!practiceSection) return
-  if (standaloneHelp || !bridge) {
+  if (helpMode === 'detached' || !bridge) {
     practiceSection.hidden = true
     return
   }
@@ -257,12 +269,15 @@ export function syncHelpPractice(bridge = practiceBridge) {
   }
 }
 export function mountEmbeddedHelp(container, { topic = 'cover', gap: nextGap = null, focusContent = true, practice = null } = {}) {
-  standaloneHelp = false
-  embeddedHelp = true
+  detachEpoch++
+  ensureDialogMode(true)
+  helpMode = 'embedded'
   returnFocusEl = null
   reader.classList.remove('detachedHelp')
   reader.classList.add('embeddedHelp')
   setHelpNotice()
+  clearSearch()
+  toggleMenu(false)
   if (reader.parentNode !== container) container.append(reader)
   syncHelpPractice(practice)
   if (topic === 'cover') {
@@ -278,17 +293,18 @@ export function mountEmbeddedHelp(container, { topic = 'cover', gap: nextGap = n
   }
 }
 export function unmountEmbeddedHelp() {
-  if (!embeddedHelp) return
-  embeddedHelp = false
+  if (helpMode !== 'embedded') return
+  detachEpoch++
+  helpMode = 'closed'
   setHelpNotice()
   clearSearch()
   toggleMenu(false)
-  if (reader.open) reader.close()
+  closeQuietly()
   reader.classList.remove('embeddedHelp')
   if (originalParent && reader.parentNode !== originalParent) originalParent.append(reader)
 }
 export function handleEmbeddedEscape() {
-  if (!embeddedHelp || !reader.open) return false
+  if (helpMode !== 'embedded' || !reader.open) return false
   if (!results.hidden) {
     clearSearch()
     search.focus()
@@ -302,7 +318,7 @@ export function handleEmbeddedEscape() {
   return false
 }
 export function isEmbeddedHelpOpen() {
-  return embeddedHelp && reader.open
+  return helpMode === 'embedded' && reader.open
 }
 byId('helpHome').onclick = () => {
   clearSearch()
@@ -313,35 +329,40 @@ byId('helpHome').onclick = () => {
 byId('helpClose').onclick = () => reader.close()
 byId('helpDetach').onclick = () => {
   setHelpNotice()
+  const epoch = ++detachEpoch
   const topic = reader.dataset.view === 'intro' ? 'cover' :
     (current?.id?.startsWith('guide') ? current.id.slice('guide'.length).toLowerCase() : 'start')
   window.dispatchEvent(new CustomEvent('longe:detach-help', {
     detail: { topic, gap: topic === 'lesson' || topic === 'terms' ? gap : null,
       done(ok, message) {
+        if (epoch !== detachEpoch || helpMode === 'closed') return
         if (ok) {
-          if (!embeddedHelp) reader.close()
+          if (helpMode !== 'embedded') reader.close()
         } else setHelpNotice(message || '系统阻止了打开新窗口。你可以继续在当前窗口阅读帮助。')
       } }
   }))
 }
 window.addEventListener('longe:open-help', event => {
   const { topic = 'cover', gap: nextGap, standalone = false, returnFocus = null } = event.detail || {}
-  standaloneHelp = !!standalone
-  embeddedHelp = false
+  detachEpoch++
+  ensureDialogMode(!!standalone)
+  helpMode = standalone ? 'detached' : 'modal'
   returnFocusEl = returnFocus
   reader.classList.remove('embeddedHelp')
-  reader.classList.toggle('detachedHelp', standaloneHelp)
+  reader.classList.toggle('detachedHelp', !!standalone)
   if (originalParent && reader.parentNode !== originalParent) originalParent.append(reader)
   syncHelpPractice(null)
   setHelpNotice()
+  clearSearch()
+  toggleMenu(false)
   if (topic === 'cover') {
-    if (standaloneHelp) {
+    if (standalone) {
       reader.dataset.view = 'intro'
       if (!reader.open) reader.show()
     } else cover.show()
     return
   }
-  if (standaloneHelp) {
+  if (standalone) {
     if (!reader.open) reader.show()
     detail.open(topic, undefined, nextGap ?? undefined)
     return
@@ -350,10 +371,14 @@ window.addEventListener('longe:open-help', event => {
 })
 reader.onclose = () => {
   if (reader.open) return
+  const wasSuppressed = suppressCloseFocus
+  suppressCloseFocus = false
+  const prevMode = helpMode
+  if (!wasSuppressed) helpMode = 'closed'
   setHelpNotice()
   clearSearch()
   toggleMenu(false)
-  if (standaloneHelp || embeddedHelp) return
+  if (wasSuppressed || prevMode === 'detached' || prevMode === 'embedded') return
   // Restore focus to the trigger inside Settings (or fall back to #openSettings / #toggleNav).
   const preferred = returnFocusEl && document.contains(returnFocusEl) && returnFocusEl.getClientRects().length ? returnFocusEl : null
   returnFocusEl = null

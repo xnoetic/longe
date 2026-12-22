@@ -13,6 +13,7 @@ namespace Longe.Agent;
 [JsonConverter(typeof(AccessModeJson))]
 internal enum AccessMode { Plan, Ask, AcceptEdits, Full }
 internal enum ToolPolicy { Deny, AllowInProject, AskInProject, Ask, AllowAny }
+internal enum ToolProfile { Normal, LiupeiProbes, ColdReview }
 internal sealed class AccessModeJson : JsonConverter<AccessMode>
 {
     public override AccessMode Read(ref Utf8JsonReader reader,Type typeToConvert,JsonSerializerOptions options)=>
@@ -75,13 +76,13 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
     internal AccessMode Mode=>(AccessMode)liveMode;
     internal void SetMode(AccessMode next)=>liveMode=(int)next;
     internal string Root=>root;
-    // R-34 §2 (D-46), D-84 (#152). 六辔 Agent gets ONLY the three read probes (never read_tool_output), inside project.
-    internal bool ProbesOnly { get; init; }
-    // D-85, R-22 (#159). Independent cold review runs strictly read-only inside the project, even when
-    // the main conversation is in full access mode. Like 六辔 Agent it gets only the three read probes:
-    // read_tool_output would hand the main session's command outputs to another destination.
-    internal bool ColdReview { get; init; }
-    internal string[] Offered=>ProbesOnly || ColdReview ? [Find,Search,ReadFile] : Mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
+    // R-34 §2 (D-46), D-84 (#152), D-85, R-22 (#159). Explicit mutually exclusive tool profile:
+    // Normal uses live AccessMode; LiupeiProbes and ColdReview are strictly read-only project probes
+    // (find_files / search_text / read_file inside project, never read_tool_output or writes).
+    internal ToolProfile Profile { get; init; } = ToolProfile.Normal;
+    internal bool ProbesOnly => Profile == ToolProfile.LiupeiProbes;
+    internal bool ColdReview => Profile == ToolProfile.ColdReview;
+    internal string[] Offered => Profile != ToolProfile.Normal ? [Find,Search,ReadFile] : Mode==AccessMode.Plan ? Readers : [..Readers,..Writers];
 
     internal static (string Code,string Label) AccessMeta(AccessMode value)=>value switch
     {
@@ -301,15 +302,20 @@ internal sealed class ProjectTools(string root,string workspace,AccessMode mode,
         if (input=="~" || input.StartsWith("~/",StringComparison.Ordinal))
             input=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)+input[1..];
         var path=Real(Path.IsPathRooted(input) ? input : root+"/"+input);
-        if ((current!=AccessMode.Full || ProbesOnly) && !Inside(path,Real(root)))
-            throw new ToolRefusal(ProbesOnly ? "六辔 Agent 只读项目目录里的文件。" : "这个路径在项目目录之外，当前访问模式不允许。");
+        if ((current!=AccessMode.Full || Profile!=ToolProfile.Normal) && !Inside(path,Real(root)))
+            throw new ToolRefusal(Profile switch
+            {
+                ToolProfile.LiupeiProbes => "六辔 Agent 只读项目目录里的文件。",
+                ToolProfile.ColdReview => "独立冷复核只读项目目录里的文件。",
+                _ => "这个路径在项目目录之外，当前访问模式不允许。"
+            });
         if (Guarded(path)) throw new ToolRefusal("这是 Longe 保存会话和授权的目录，文件工具不能访问。");
         return path;
     }
 
     internal bool AllowsAction(AccessMode current,ProjectAction action)
     {
-        if (ProbesOnly || Evaluate(current,action.Tool)==ToolPolicy.Deny) return false;
+        if (Profile!=ToolProfile.Normal || Evaluate(current,action.Tool,ProbesOnly,ColdReview)==ToolPolicy.Deny) return false;
         if (action.Tool==Run) return true;
         try
         {

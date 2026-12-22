@@ -17,9 +17,16 @@ public sealed partial class AgentDesk
 {
     internal const int MaxSuggestionLine=4000, MaxSuggestionTokens=48;
     private static readonly TimeSpan SuggestionBudget=TimeSpan.FromSeconds(4);
+    private enum SuggestionConsentPhase { Off, Active, Revoked }
     private sealed record SuggestionGrant(string Id,RouteModel Model,string Destination);
-    private SuggestionGrant? suggestions;
-    private bool lapsed;
+    private readonly record struct SuggestionConsent(SuggestionConsentPhase Phase,SuggestionGrant? Grant=null)
+    {
+        internal static readonly SuggestionConsent Off=new(SuggestionConsentPhase.Off);
+        internal static readonly SuggestionConsent Revoked=new(SuggestionConsentPhase.Revoked);
+        internal static SuggestionConsent Active(SuggestionGrant grant)=>new(SuggestionConsentPhase.Active,grant);
+        internal bool IsActive=>Phase==SuggestionConsentPhase.Active && Grant!=null;
+    }
+    private SuggestionConsent suggestionConsent=SuggestionConsent.Off;
     private string SuggestionFile=>Path.Combine(Wire.Absolute(binding.Store),"connection","shell-completion.json");
 
     private void RestoreSuggestions()
@@ -28,7 +35,7 @@ public sealed partial class AgentDesk
         try
         {
             if (LocalPathProbe.InspectKind(SuggestionFile)==null) return;
-            lapsed=true;
+            suggestionConsent=SuggestionConsent.Revoked;
             var kept=JsonSerializer.Deserialize<SuggestionRecord>(Wire.Read(SuggestionFile,16*1024),Wire.Json);
             if (kept!=null && kept.Owner==binding.Identity &&
                 kept.Generation==binding.Generation && kept.Package==binding.PackageHash &&
@@ -36,8 +43,7 @@ public sealed partial class AgentDesk
                 model.RouteFingerprint==kept.Connection)
             {
                 model.Check("",null);
-                suggestions=new(Wire.Id(),model,kept.Destination);
-                lapsed=false;
+                suggestionConsent=SuggestionConsent.Active(new(Wire.Id(),model,kept.Destination));
                 return;
             }
         }
@@ -53,14 +59,13 @@ public sealed partial class AgentDesk
     private object Rechecked(Func<object> change)
     {
         try { return change(); }
-        finally { if (suggestions!=null) Suggestion(new("state")); }
+        finally { if (suggestionConsent.IsActive) Suggestion(new("state")); }
     }
 
     // Stop sending first. A record that cannot be removed is reported, not ignored.
-    private void ForgetSuggestions()
+    private void ForgetSuggestions(bool revoked=false)
     {
-        suggestions=null;
-        lapsed=false;
+        suggestionConsent=revoked ? SuggestionConsent.Revoked : SuggestionConsent.Off;
         if (LocalPathProbe.InspectKind(SuggestionFile)!=null) File.Delete(SuggestionFile);
     }
 
@@ -81,18 +86,20 @@ public sealed partial class AgentDesk
                 Wire.Write(SuggestionFile,JsonSerializer.SerializeToUtf8Bytes(new SuggestionRecord(model.Id,
                     model.Profile.Destination,model.RouteFingerprint,binding.Generation,binding.PackageHash,
                     binding.Identity),Wire.Json));
-                suggestions=new(Wire.Id(),model,model.Profile.Destination);
-                lapsed=false;
+                suggestionConsent=SuggestionConsent.Active(new(Wire.Id(),model,model.Profile.Destination));
                 break;
             }
             case "disable":
-                ForgetSuggestions();
+                ForgetSuggestions(revoked:false);
                 break;
             case "state":
                 break;
             default: throw new DeskError("BAD_INPUT");
         }
-        if (suggestions is not { } live) return lapsed ? new {enabled=false,issue="REVOKED"} : new {enabled=false};
+        if (!suggestionConsent.IsActive)
+            return suggestionConsent.Phase==SuggestionConsentPhase.Revoked
+                ? new {enabled=false,issue="REVOKED"} : new {enabled=false};
+        var live=suggestionConsent.Grant!;
         try
         {
             if (Resolve(live.Model.Id) is not RouteModel) throw new DeskError("REVOKED");
@@ -100,7 +107,7 @@ public sealed partial class AgentDesk
         }
         catch (DeskError)
         {
-            ForgetSuggestions();
+            ForgetSuggestions(revoked:true);
             return new {enabled=false,issue="REVOKED"};
         }
         return new {enabled=true,grant=live.Id,live.Model.Id,label=live.Model.Profile.Label,live.Destination};
@@ -108,13 +115,14 @@ public sealed partial class AgentDesk
 
     private RouteModel Suggesting(string? grant)
     {
-        if (closed || suggestions is not { } live || live.Id!=grant) throw new DeskError("REVOKED");
+        if (closed || !suggestionConsent.IsActive || suggestionConsent.Grant!.Id!=grant) throw new DeskError("REVOKED");
+        var live=suggestionConsent.Grant!;
         try
         {
             if (Resolve(live.Model.Id) is not RouteModel) throw new DeskError("REVOKED");
             live.Model.Check("",null);
         }
-        catch (DeskError) { ForgetSuggestions(); throw new DeskError("REVOKED"); }
+        catch (DeskError) { ForgetSuggestions(revoked:true); throw new DeskError("REVOKED"); }
         return live.Model;
     }
 

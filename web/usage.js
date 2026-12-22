@@ -204,10 +204,15 @@ function parseError(err) {
 export function openUsage({ call, openModels, trigger, onSummary, onClose, container = null }) {
   // D-67 / D-75: Settings hosts the same single-screen panel inside its own page; it has no modal or close button.
   const embedded = !!container
+  // Explicit view lifecycle: 'loading' | 'ready' | 'error' | 'closed'
+  let viewPhase = 'loading'
   let snapshot = null
-  let loading = true
+  let snapshotEpoch = 0
+  let lastAcceptedEpoch = 0
+  let loadingFlight = null
   let refreshingAll = false
   const refreshing = new Set()
+  const refreshNext = new Set()
   const changing = new Set()
   let filterToggled = null // null = auto (open when >= 5 accounts); boolean when user explicitly toggles
   let searchText = ''
@@ -216,15 +221,17 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
   let loadError = ''
   let cardNote = null
   let pendingFocus = null
-  let closed = false
   let highlightId = null
+  let suppressScrollCloseUntil = 0
   let flashTimer = 0
   let noteTimer = 0
   let clockOffsetMs = 0
   let initialHydrated = false
-  let deferredBodyRender = false
+  let deferredMenuEl = null
   let detailId = null
   let detailEl = null
+  const isClosed = () => viewPhase === 'closed'
+  const isLoading = () => viewPhase === 'loading'
   const seenRatios = new Map()
   const seenStamps = new Map()
   const freshIds = new Set()
@@ -321,7 +328,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
 
   // Live 1-second countdown ticker (updates cards AND open detail popover in place without stealing focus)
   const tickTimer = setInterval(() => {
-    if (closed || !snapshot) return
+    if (isClosed() || !snapshot) return
     const now = nowMs()
     for (const el of dialog.querySelectorAll('[data-reset-at]')) {
       const iso = el.dataset.resetAt
@@ -425,7 +432,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
       detailEl = null
     }
     syncOpenCardAttributes()
-    if (restore && !closed) {
+    if (restore && !isClosed()) {
       body.querySelector(`[data-row="${CSS.escape(prevId)}"] .ucCardTrigger`)?.focus({ preventScroll: true })
     }
     return true
@@ -447,6 +454,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     const r = anchor.getBoundingClientRect()
     const bbox = body.getBoundingClientRect()
     if (r.bottom <= bbox.top + 8 || r.top >= bbox.bottom - 8) {
+      if (performance.now() < suppressScrollCloseUntil) return
       closeDetail(false)
       return
     }
@@ -703,8 +711,9 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
   }
 
   function close() {
-    if (closed) return
-    closed = true
+    if (isClosed()) return
+    viewPhase = 'closed'
+    deferredMenuEl = null
     removeEventListener('resize', onViewportResize)
     pointerScope.removeEventListener('pointerdown', onOutsidePointer, true)
     clearInterval(tickTimer)
@@ -715,7 +724,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     closeDetail(false)
     closePopup()
     for (const d of document.querySelectorAll('.uiDialog')) d.dispatchEvent(new Event('cancel', { cancelable: true }))
-    if (!embedded) dialog.close()
+    if (!embedded && dialog.open) dialog.close()
     dialog.remove()
     onClose?.()
     if (!embedded && trigger && document.contains(trigger) && !trigger.hidden) {
@@ -728,6 +737,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
       e.preventDefault()
       if (e.target === dialog && !closePopup(true) && !closeDetail(true)) close()
     }
+    dialog.addEventListener('close', () => close())
     backdropClose(dialog, () => {
       if (!closeDetail(true)) close()
     })
@@ -747,9 +757,16 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     }, 900))
   }
 
-  function acceptSnapshot(next) {
-    // Replies can arrive out of order. An older one never replaces a newer one.
-    if (snapshot && Date.parse(next?.now) < Date.parse(snapshot.now)) return
+  function acceptSnapshot(next, reqEpoch = ++snapshotEpoch) {
+    if (isClosed()) return
+    // Replies can arrive out of order. An older timestamp or superseded epoch never replaces a newer one.
+    const nextMs = Date.parse(next?.now)
+    const prevMs = Date.parse(snapshot?.now)
+    if (snapshot) {
+      if (Number.isFinite(nextMs) && Number.isFinite(prevMs) && nextMs < prevMs) return
+      if (Number.isFinite(nextMs) && Number.isFinite(prevMs) && nextMs === prevMs && reqEpoch < lastAcceptedEpoch) return
+    }
+    lastAcceptedEpoch = Math.max(lastAcceptedEpoch, reqEpoch)
     for (const a of next?.accounts || []) {
       const id = a.account.id
       const prev = seenStamps.get(id)
@@ -758,11 +775,8 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     }
     initialHydrated = true
     snapshot = next
-    loading = false
-    if (next?.now) {
-      const serverMs = Date.parse(next.now)
-      if (!Number.isNaN(serverMs)) clockOffsetMs = serverMs - Date.now()
-    }
+    viewPhase = 'ready'
+    if (next?.now && Number.isFinite(nextMs)) clockOffsetMs = nextMs - Date.now()
     onSummary?.(next)
   }
 
@@ -777,6 +791,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     const unlinked = snapshot?.unlinkedRoutes || []
     const summary = summarizeUsage(snapshot)
     const enabledCount = accounts.filter(a => a.account.enabled).length
+    const loading = isLoading()
     const anySyncing = loading || refreshingAll || refreshing.size > 0
       || accounts.some(a => a.account.enabled && a.status === 'refreshing')
 
@@ -842,22 +857,22 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
   }
 
   function renderAll(force = false) {
-    if (closed) return
+    if (isClosed()) return
     updateHeader()
     const openMenuEl = dialog.querySelector('.uiPopup:popover-open')
-    if (openMenuEl && !force) {
-      if (!deferredBodyRender) {
-        deferredBodyRender = true
+    if (openMenuEl && openMenuEl.isConnected && !force) {
+      if (deferredMenuEl !== openMenuEl) {
+        deferredMenuEl = openMenuEl
         openMenuEl.addEventListener('toggle', () => {
-          if (!openMenuEl.matches(':popover-open')) {
-            deferredBodyRender = false
-            if (!closed) renderBody()
+          if (deferredMenuEl === openMenuEl && (!openMenuEl.isConnected || !openMenuEl.matches(':popover-open'))) {
+            deferredMenuEl = null
+            if (!isClosed()) renderBody()
           }
         }, { once: true })
       }
       return
     }
-    deferredBodyRender = false
+    deferredMenuEl = null
     renderBody()
   }
 
@@ -876,7 +891,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
 
   function drawBody() {
     body.replaceChildren()
-    if (loading) {
+    if (isLoading()) {
       body.append(renderSkeleton())
       return
     }
@@ -1086,6 +1101,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     const target = cardsHost.querySelector(`[data-row="${CSS.escape(highlightId)}"]`)
     highlightId = null
     if (!target) return
+    suppressScrollCloseUntil = performance.now() + 550
     target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' })
     target.classList.add('flash')
     clearTimeout(flashTimer)
@@ -1427,68 +1443,90 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     return wrap
   }
 
-  async function loadState(activate = false) {
-    try {
-      const next = await call(activate ? { operation: 'state', activate: true } : { operation: 'state' })
-      if (closed) return
-      loadError = ''
-      acceptSnapshot(next)
-      renderAll()
-      // On first open, automatically refresh enabled accounts that have never been fetched or are stale.
-      if (activate && (next.accounts || []).some(a => a.account.enabled && (a.status === 'never' || a.stale))) {
-        doRefresh(null)
+  async function loadState(activate = false, { coalesce = false } = {}) {
+    if (isClosed()) return
+    if (coalesce && loadingFlight) return loadingFlight
+    const reqEpoch = ++snapshotEpoch
+    let flight
+    const run = (async () => {
+      try {
+        const next = await call(activate ? { operation: 'state', activate: true } : { operation: 'state' })
+        if (isClosed()) return
+        loadError = ''
+        acceptSnapshot(next, reqEpoch)
+        renderAll()
+        // On first open, automatically refresh enabled accounts that have never been fetched or are stale.
+        if (activate && (next.accounts || []).some(a => a.account.enabled && (a.status === 'never' || a.stale))) {
+          doRefresh(null)
+        }
+      } catch (err) {
+        if (isClosed()) return
+        if (!snapshot) viewPhase = 'error'
+        loadError = parseError(err)
+        renderAll(true)
       }
-    } catch (err) {
-      if (closed) return
-      loading = false
-      loadError = parseError(err)
-      renderAll(true)
-    }
+    })()
+    flight = run.finally(() => { if (loadingFlight === flight) loadingFlight = null })
+    loadingFlight = flight
+    return flight
   }
 
   async function doRefresh(id) {
-    if (closed || (id ? refreshing.has(id) : refreshingAll)) return
+    if (isClosed() || (id && refreshing.has(id))) return
+    if (refreshingAll) {
+      // An account saved while all are being read still needs its own reading with the new credential.
+      if (id) refreshNext.add(id)
+      return
+    }
+    const reqEpoch = ++snapshotEpoch
     const attempt = () => snapshot?.accounts?.find(a => a.account.id === id)
     const before = attempt()?.lastAttemptAt
     if (id) refreshing.add(id)
     else refreshingAll = true
     actionError = ''
-    cardNote = null
-    clearTimeout(noteTimer)
+    if (!id || cardNote?.id === id) {
+      cardNote = null
+      clearTimeout(noteTimer)
+    }
     renderAll(true)
     // One slow platform must not hold back the readings that already arrived.
-    const progress = id ? 0 : setInterval(() => loadState(), 1500)
+    const progress = id ? 0 : setInterval(() => loadState(false, { coalesce: true }), 1500)
     try {
       const next = await call(id ? { operation: 'refresh', id } : { operation: 'refresh' })
-      if (closed) return
+      if (isClosed()) return
       loadError = ''
-      acceptSnapshot(next)
+      acceptSnapshot(next, reqEpoch)
       const now = attempt()
       if (id && now?.account.enabled && now.lastAttemptAt && now.lastAttemptAt === before) {
         // The notice borrows the card's single strip, so it steps aside and the account's own state shows again.
         const note = { id, text: now.status === 'rate-limited' ? '平台正在限流，稍后才会再次查询。' : '刚刚查询过，每个账号 15 秒内只查询一次。' }
         cardNote = note
         noteTimer = setTimeout(() => {
-          if (closed || cardNote !== note) return
+          if (isClosed() || cardNote !== note) return
           cardNote = null
           renderAll(true)
         }, 6000)
       }
     } catch (err) {
-      if (closed) return
+      if (isClosed()) return
       actionError = parseError(err)
       if (err?.code === 'conflict' || err?.code === 'not_found') await loadState()
     } finally {
       clearInterval(progress)
       if (id) refreshing.delete(id)
       else refreshingAll = false
-      renderAll(true)
+      if (!isClosed()) renderAll(true)
+      if (!id) {
+        const next = [...refreshNext]
+        refreshNext.clear()
+        for (const one of next) doRefresh(one)
+      }
     }
   }
 
   // One change at a time per account. A failure stays on screen after the state has been read again.
   async function change(id, request) {
-    if (closed || changing.has(id)) return null
+    if (isClosed() || changing.has(id)) return null
     changing.add(id)
     actionError = ''
     renderAll(true)
@@ -1496,11 +1534,12 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
     try {
       result = await call(request)
     } catch (err) {
-      actionError = parseError(err)
+      if (!isClosed()) actionError = parseError(err)
+    } finally {
+      if (!isClosed()) await loadState()
+      changing.delete(id)
+      if (!isClosed()) renderAll(true)
     }
-    await loadState()
-    changing.delete(id)
-    renderAll(true)
     return result
   }
 
@@ -1700,6 +1739,12 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
           return
         }
 
+        // Before the secrets are read and wiped: nothing typed may be lost to another change still running.
+        if (isEdit && changing.has(existing.id)) {
+          setErr('这个账号的上一项更改还没完成，请稍后再保存。')
+          return
+        }
+
         const sameProviderEdit = isEdit && existing.provider === def.id
         let credentials
         if (!isLinked) {
@@ -1707,7 +1752,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
           for (const [fid, { input, field, retype }] of credInputs) {
             const val = input.value
             if (val.trim()) credentials[fid] = val
-            else if (retype || (field.required && !sameProviderEdit)) {
+            else if ((retype && (field.required || sameProviderEdit)) || (field.required && !sameProviderEdit)) {
               setErr(retype ? `「${field.label}」已清空，请重新填写。` : `请填写必填字段「${field.label}」。`)
               input.focus()
               return
@@ -1718,7 +1763,7 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
           for (const item of credInputs.values()) {
             if (!item.field.secret || !item.input.value) continue
             item.input.value = ''
-            item.retype = true
+            if (item.field.required || sameProviderEdit) item.retype = true
           }
         }
 
@@ -1735,14 +1780,21 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
           ? { operation: 'save', id: existing.id, expectedRevision: revision, account }
           : { operation: 'save', account }
 
+        if (isEdit) changing.add(existing.id)
         saving = true
         saveBtn.disabled = true
         saveBtn.textContent = '保存中…'
         try {
-          const saved = await call(payload)
+          let saved
+          try {
+            saved = await call(payload)
+          } finally {
+            // Released before the state is drawn again, or the card would keep a disabled menu.
+            if (isEdit) changing.delete(existing.id)
+          }
           closeSheet(true)
           await loadState()
-          if (saved?.id && saved.enabled && (!isEdit || !sameProviderEdit || (credentials && Object.keys(credentials).length > 0))) {
+          if (!isClosed() && saved?.id && saved.enabled && (!isEdit || !sameProviderEdit || (credentials && Object.keys(credentials).length > 0))) {
             doRefresh(saved.id)
           }
         } catch (err) {
@@ -1777,6 +1829,6 @@ export function openUsage({ call, openModels, trigger, onSummary, onClose, conta
 
   return {
     close,
-    reload: () => { if (!closed) loadState() }
+    reload: () => { if (!isClosed()) loadState() }
   }
 }

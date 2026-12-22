@@ -57,6 +57,12 @@ function buildSnippet(plain: string, terms: string[]): string {
   return (start > 0 ? '…' : '') + plain.slice(start, end) + (end < plain.length ? '…' : '')
 }
 
+type IndexLoadState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; items: IndexedArticle[] }
+  | { status: 'error' }
+
 export function SearchDialog() {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -65,13 +71,21 @@ export function SearchDialog() {
   const navigate = useNavigate()
 
   // 正文是按文章懒加载的：第一次打开搜索才去并行取全部正文建索引，之后复用。
-  const [indexed, setIndexed] = useState<IndexedArticle[] | null>(null)
-  const indexRef = useRef<IndexedArticle[] | null>(null)
-  const indexPendingRef = useRef(false)
+  const [indexState, setIndexState] = useState<IndexLoadState>({ status: 'idle' })
+  const indexStatusRef = useRef<IndexLoadState['status']>('idle')
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const ensureIndex = useCallback(() => {
-    if (indexRef.current || indexPendingRef.current) return
-    indexPendingRef.current = true
+    if (indexStatusRef.current === 'ready' || indexStatusRef.current === 'loading') return
+    indexStatusRef.current = 'loading'
+    setIndexState({ status: 'loading' })
     const all = listAllArticles()
     Promise.all(
       all.map(async (article) => {
@@ -88,27 +102,39 @@ export function SearchDialog() {
       }),
     )
       .then((items) => {
-        indexRef.current = items
-        setIndexed(items)
+        if (!mountedRef.current) return
+        indexStatusRef.current = 'ready'
+        setIndexState({ status: 'ready', items })
       })
       .catch(() => {
-        indexPendingRef.current = false
+        if (!mountedRef.current) return
+        indexStatusRef.current = 'error'
+        setIndexState({ status: 'error' })
       })
   }, [])
+
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) ensureIndex()
+      setOpen(nextOpen)
+      setActiveIndex(0)
+      if (!nextOpen) setQuery('')
+    },
+    [ensureIndex],
+  )
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        setOpen((prev) => {
-          if (!prev) ensureIndex()
-          return !prev
-        })
+        handleOpenChange(!open)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [ensureIndex])
+  }, [handleOpenChange, open])
+
+  const indexed = indexState.status === 'ready' ? indexState.items : null
 
   const hits = useMemo<SearchHit[]>(() => {
     if (!indexed) return []
@@ -149,13 +175,6 @@ export function SearchDialog() {
     }
     return results.sort((a, b) => b.score - a.score).slice(0, 20)
   }, [indexed, query])
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (nextOpen) ensureIndex()
-    setOpen(nextOpen)
-    setActiveIndex(0)
-    if (!nextOpen) setQuery('')
-  }
 
   const selectHit = (hit: SearchHit) => {
     handleOpenChange(false)
@@ -226,7 +245,18 @@ export function SearchDialog() {
           </div>
 
           <div className="max-h-[65vh] overflow-y-auto p-2">
-            {!indexed ? (
+            {indexState.status === 'error' ? (
+              <div className="space-y-3 py-10 text-center text-sm text-muted-foreground">
+                <p>索引加载失败，请重试。</p>
+                <button
+                  type="button"
+                  onClick={ensureIndex}
+                  className="rounded-md border px-3 py-1 text-xs font-medium text-foreground hover:bg-accent"
+                >
+                  重新加载索引
+                </button>
+              </div>
+            ) : !indexed ? (
               <div className="py-10 text-center text-sm text-muted-foreground">正在加载索引…</div>
             ) : hits.length === 0 ? (
               <div className="py-10 text-center text-sm text-muted-foreground">

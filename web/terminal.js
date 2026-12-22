@@ -210,12 +210,65 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   root.append(badge, status, stage, bar, panel)
   container.replaceChildren(root)
 
-  // Runtime state
+  // Runtime state: explicit streamPhase ('idle' | 'loading' | 'connecting' | 'connected' | 'reconnecting' | 'ended')
+  // and consentState ('idle' | 'offering' | 'open').
   const views = new Map()
-  let client, selected, ended = false, available = false, following = false, told = false, readyPromise = null
+  const claiming = new Set()
+  const readyWaiters = new Set()
+  const viewWaiters = new Map()
+  let streamPhase = 'idle', activeReader = null, reconnectTimer = 0
+  let consentState = 'idle', assistQueue = Promise.resolve()
+  let client, selected, available = false, told = false, readyPromise = null
   let info, assist, notice = '', dark = false, fontSize = 13, libraries, retry = 0, checking = false, again = false
   let tickTimer = null, stickyBlock = null, stickyRaf = 0
   let searchMatches = [], searchIndex = -1, caseSensitive = false
+  const isEnded = () => streamPhase === 'ended'
+  const isFollowing = () => streamPhase !== 'idle' && streamPhase !== 'ended'
+
+  function wakeReadyWaiters() {
+    for (const fn of [...readyWaiters]) fn()
+    readyWaiters.clear()
+  }
+  function wakeViewWaiters(id) {
+    const set = viewWaiters.get(id)
+    if (!set) return
+    viewWaiters.delete(id)
+    for (const fn of [...set]) fn()
+  }
+  function clearViewBlocks(view) {
+    for (const b of view.blocks) {
+      try { b.deco?.dispose() } catch {}
+      try { b.promptMarker?.dispose() } catch {}
+      try { b.outputMarker?.dispose() } catch {}
+      try { b.endMarker?.dispose() } catch {}
+    }
+    view.blocks = []
+    view.activeBlock = null
+    view.lastFinishedBlock = null
+    view.selectedBlockId = null
+    try { view.lastPromptMarker?.dispose() } catch {}
+    view.lastPromptMarker = null
+    view.pendingLine = null
+  }
+  function disposeView(id, view) {
+    view.disposed = true
+    clearTimeout(view.resizing)
+    view.resizing = 0
+    view.queue = []
+    claiming.delete(id)
+    clearViewBlocks(view)
+    view.term.dispose()
+    view.box.remove()
+    views.delete(id)
+    if (selected === id) {
+      selected = undefined
+      stickyBlock = null
+      sticky.hidden = true
+      searchMatches = []
+      searchIndex = -1
+      searchCount.textContent = ''
+    }
+  }
 
   const say = text => { notice = text || ''; render() }
   const fail = e => say(explain(e?.code))
@@ -237,7 +290,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   const theme = () => ({ ...palettes[dark ? 'dark' : 'light'] })
 
   function ensureTicker() {
-    const anyRunning = [...views.values()].some(v => v.activeBlock && v.info.state === 'running')
+    const anyRunning = !isEnded() && [...views.values()].some(v => v.activeBlock && v.info.state === 'running')
     if (anyRunning && !tickTimer) {
       tickTimer = setInterval(() => {
         const view = views.get(selected)
@@ -255,32 +308,66 @@ export function createTerminals({ container, api, stream, context, linkProject, 
 
   // One NDJSON stream carries every terminal in this Host process.
   async function follow() {
-    if (following || ended) return
-    following = true
-    const { Terminal, FitAddon } = await load()
-    while (!ended) {
-      try {
-        const response = await stream('terminal/follow')
-        if (response.status === 401) { ended = true; break }
-        if (!response.ok) throw Error()
-        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-        let rest = ''
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          const lines = (rest + value).split('\n')
-          rest = lines.pop()
-          for (const line of lines) await accept(JSON.parse(line), Terminal, FitAddon)
-        }
-      } catch { /* Stream closed; reconnect with backoff without replaying input. */ }
-      client = undefined
-      render()
-      if (!ended) await new Promise(done => setTimeout(done, Math.min(5000, 400 * 2 ** retry++)))
+    if (streamPhase !== 'idle') return
+    streamPhase = 'loading'
+    let Terminal, FitAddon
+    try {
+      ({ Terminal, FitAddon } = await load())
+    } catch {
+      if (streamPhase === 'loading') streamPhase = 'idle'
+      wakeReadyWaiters()
+      return
     }
-    render()
+    if (isEnded()) { wakeReadyWaiters(); return }
+    try {
+      while (!isEnded()) {
+        streamPhase = 'connecting'
+        try {
+          const response = await stream('terminal/follow')
+          if (isEnded()) break
+          if (response.status === 401) { streamPhase = 'ended'; break }
+          if (!response.ok) throw Error()
+          streamPhase = 'connected'
+          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+          activeReader = reader
+          let rest = ''
+          try {
+            for (;;) {
+              const { done, value } = await reader.read()
+              if (done || isEnded()) break
+              const lines = (rest + value).split('\n')
+              rest = lines.pop()
+              for (const line of lines) {
+                if (isEnded()) break
+                await accept(JSON.parse(line), Terminal, FitAddon)
+              }
+            }
+          } finally {
+            if (activeReader === reader) activeReader = null
+            reader.cancel().catch(() => {})
+          }
+        } catch { /* Stream closed; reconnect with backoff without replaying input. */ }
+        client = undefined
+        told = false
+        claiming.clear()
+        render()
+        if (isEnded()) break
+        streamPhase = 'reconnecting'
+        await new Promise(done => {
+          reconnectTimer = setTimeout(() => { reconnectTimer = 0; done() }, Math.min(5000, 400 * 2 ** retry++))
+        })
+      }
+    } finally {
+      if (!isEnded()) streamPhase = 'idle'
+      wakeReadyWaiters()
+      for (const id of [...viewWaiters.keys()]) wakeViewWaiters(id)
+      ensureTicker()
+      render()
+    }
   }
 
   async function accept(frame, Terminal, FitAddon) {
+    if (isEnded()) return
     if (frame.kind === 'hello') {
       client = frame.client
       retry = 0
@@ -289,10 +376,8 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     } else if (frame.kind === 'state') {
       assist = frame.assist
       const live = new Set(frame.terminals.map(t => t.id))
-      for (const [id, view] of views) if (!live.has(id)) {
-        view.term.dispose()
-        view.box.remove()
-        views.delete(id)
+      for (const [id, view] of [...views]) if (!live.has(id)) {
+        disposeView(id, view)
       }
       for (const item of frame.terminals) {
         if (!views.has(item.id)) create(item, Terminal, FitAddon)
@@ -302,30 +387,34 @@ export function createTerminals({ container, api, stream, context, linkProject, 
         if (item.state === 'exited' && view.activeBlock) {
           finishBlock(view, item.exitCode)
         }
+        wakeViewWaiters(item.id)
       }
       told = true
+      wakeReadyWaiters()
       emitTabs()
       ensureTicker()
       settle()
       render()
     } else if (frame.kind === 'data') {
       const view = views.get(frame.id)
-      if (!view) return
+      if (!view || view.disposed) return
+      const resetGen = frame.reset ? ++view.resetGen : view.resetGen
       if (frame.reset) {
+        clearViewBlocks(view)
         view.term.reset()
         view.term.resize(frame.cols, frame.rows)
         view.replaying = frame.replay
-        view.blocks = []
-        view.activeBlock = null
-        view.lastFinishedBlock = null
-        view.selectedBlockId = null
-        view.lastPromptMarker = null
-        view.pendingLine = null
+        if (view.id === selected) {
+          searchMatches = []
+          searchIndex = -1
+          searchCount.textContent = ''
+        }
       }
       view.waiting += 1
       const written = new Promise(done => view.term.write(bytesOf(frame.data), () => {
         view.waiting -= 1
-        if (frame.reset) {
+        if (view.disposed) { done(); return }
+        if (frame.reset && resetGen === view.resetGen) {
           view.replaying = false
           fit(view)
         }
@@ -446,7 +535,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     screens.append(box)
     const view = {
       id: item.id, info: item, term, addon, box,
-      queue: [], waiting: 0, replaying: false,
+      queue: [], waiting: 0, replaying: false, disposed: false, resetGen: 0, resizing: 0,
       cwd: item.folder,
       blockSeq: 0, blocks: [], activeBlock: null, lastFinishedBlock: null,
       selectedBlockId: null, lastPromptMarker: null, pendingLine: null
@@ -865,11 +954,12 @@ export function createTerminals({ container, api, stream, context, linkProject, 
 
   // Serialized keystroke transport keeps key order deterministic.
   async function type(view, bytes) {
+    if (view.disposed || isEnded()) return
     for (let i = 0; i < bytes.length; i += 32768) view.queue.push(bytes.subarray(i, i + 32768))
     if (view.sending) return
     view.sending = true
     try {
-      while (view.queue.length && client) {
+      while (view.queue.length && client && !view.disposed && !isEnded()) {
         let size = 0, count = 0
         while (count < view.queue.length && size + view.queue[count].length <= 32768) size += view.queue[count++].length
         const data = new Uint8Array(size)
@@ -880,12 +970,12 @@ export function createTerminals({ container, api, stream, context, linkProject, 
       }
     } catch (e) {
       view.queue = []
-      fail(e)
+      if (!view.disposed && !isEnded()) fail(e)
     } finally { view.sending = false }
   }
 
   function fit(view) {
-    if (!view || view.box.hidden || !view.box.clientWidth || !view.box.clientHeight || view.replaying) return
+    if (!view || view.disposed || view.box.hidden || !view.box.clientWidth || !view.box.clientHeight || view.replaying) return
     const { info: meta, term } = view
     if (meta.control !== client || meta.state !== 'running') {
       if (term.cols !== meta.cols || term.rows !== meta.rows) term.resize(meta.cols, meta.rows)
@@ -898,21 +988,30 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     if (meta.cols === cols && meta.rows === rows) return
     clearTimeout(view.resizing)
     view.resizing = setTimeout(() => {
-      if (view.info.control === client && client) {
+      view.resizing = 0
+      if (!view.disposed && !isEnded() && view.info.control === client && client) {
         api('terminal/resize', { client, id: view.id, cols, rows }).catch(() => {})
       }
     }, 60)
   }
 
   function settle() {
+    if (isEnded()) return
     const view = views.get(selected)
     if (!view) return
     fit(view)
-    if (!container.hidden && client && !document.hidden && view.info.state === 'running' && !view.info.control) {
+    if (!container.hidden && client && !document.hidden && view.info.state === 'running' && !view.info.control && !claiming.has(view.id)) {
       claim(view, false)
     }
   }
-  const claim = (view, force) => api('terminal/claim', { client, id: view.id, force }).catch(fail)
+  const claim = (view, force) => {
+    if (!client || isEnded() || view.disposed) return Promise.resolve()
+    if (!force && claiming.has(view.id)) return Promise.resolve()
+    claiming.add(view.id)
+    return api('terminal/claim', { client, id: view.id, force })
+      .catch(fail)
+      .finally(() => claiming.delete(view.id))
+  }
 
   function select(id, focus = true) {
     // Every change of any terminal selects the current one again. Only a real change ends a search.
@@ -925,8 +1024,44 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     if (focus && target) target.term.focus()
   }
 
+  function waitUntilReady(timeoutMs = 5000) {
+    if (told && client) return Promise.resolve()
+    if (isEnded()) return Promise.resolve()
+    return new Promise(resolve => {
+      let timer = 0
+      const finish = () => {
+        clearTimeout(timer)
+        readyWaiters.delete(finish)
+        resolve()
+      }
+      readyWaiters.add(finish)
+      timer = setTimeout(finish, timeoutMs)
+    })
+  }
+
+  function waitForView(id, timeoutMs = 2000) {
+    if (views.has(id) || isEnded()) return Promise.resolve()
+    return new Promise(resolve => {
+      let timer = 0
+      const finish = () => {
+        clearTimeout(timer)
+        const set = viewWaiters.get(id)
+        if (set) {
+          set.delete(finish)
+          if (!set.size) viewWaiters.delete(id)
+        }
+        resolve()
+      }
+      let set = viewWaiters.get(id)
+      if (!set) { set = new Set(); viewWaiters.set(id, set) }
+      set.add(finish)
+      timer = setTimeout(finish, timeoutMs)
+    })
+  }
+
   async function ready() {
     if (told && client) return
+    if (isEnded()) throw { code: 'UNAUTHORIZED' }
     if (readyPromise) return readyPromise
     readyPromise = (async () => {
       await load()
@@ -938,8 +1073,8 @@ export function createTerminals({ container, api, stream, context, linkProject, 
           .then(value => { assist = value }).catch(() => {})
       }
       follow()
-      for (let i = 0; !told && i < 100 && !ended; i++) await new Promise(done => setTimeout(done, 50))
-      if (!client) throw { code: 'OFFLINE' }
+      await waitUntilReady(5000)
+      if (!client) throw { code: isEnded() ? 'UNAUTHORIZED' : 'OFFLINE' }
     })().finally(() => { readyPromise = null })
     return readyPromise
   }
@@ -966,7 +1101,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
         ...guess()
       })
       if (options.shell && info) info.shell = options.shell
-      for (let i = 0; !views.has(created.id) && i < 100; i++) await new Promise(done => setTimeout(done, 20))
+      await waitForView(created.id, 2000)
       // The panel decides whether this project is still the one on screen.
       if (views.has(created.id)) onCreated?.(created)
       return created
@@ -1002,8 +1137,8 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     badgeText.title = badgeText.textContent
 
     const parts = []
-    if (ended) parts.push(node('span', messages.UNAUTHORIZED))
-    else if (following && !client) parts.push(node('span', '连接中断，正在重连。屏幕是断开前的内容。'))
+    if (isEnded()) parts.push(node('span', messages.UNAUTHORIZED))
+    else if (isFollowing() && !client) parts.push(node('span', '连接中断，正在重连。屏幕是断开前的内容。'))
     else if (view?.info.state === 'exited') {
       parts.push(
         node('span', 'shell 已退出，退出码 ' + (view.info.exitCode ?? '未知') + '。'),
@@ -1039,11 +1174,23 @@ export function createTerminals({ container, api, stream, context, linkProject, 
   }
 
   let assistDrawn = ''
+  function enqueueSources(next) {
+    const run = async () => {
+      const base = assist || { history: true, completion: true }
+      const value = await api('terminal/sources', { history: base.history, completion: base.completion, ...next })
+      assist = value
+      assistDrawn = ''
+      render()
+      return value
+    }
+    const op = assistQueue.then(run, run)
+    assistQueue = op.catch(() => {})
+    return op
+  }
   function renderAssist() {
     if (!assist || assistDrawn === JSON.stringify(assist)) return
     assistDrawn = JSON.stringify(assist)
-    const save = next => api('terminal/sources', { history: assist.history, completion: assist.completion, ...next })
-      .then(value => { assist = value; render() }).catch(fail)
+    const save = next => enqueueSources(next).catch(fail)
     const remote = node('div', null, 'assistModel'), on = !!assist.label
     remote.append(
       node('b', '模型补全'),
@@ -1071,20 +1218,31 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     again = true
     if (checking) return
     checking = true
-    while (again && !ended && assist?.label) {
-      again = false
-      await model({ action: 'check' }).catch(() => {})
+    try {
+      while (again && !isEnded() && assist?.label) {
+        again = false
+        try {
+          const value = await api('terminal/model', { action: 'check' })
+          if (value.history !== undefined) { assist = value; render() }
+        } catch { /* silent background recheck */ }
+      }
+    } finally {
+      checking = false
     }
-    checking = false
   }
 
   // R-10. Trusted model consent sheet using custom controls.js picker.
   async function consent(returnFocus = null) {
+    if (consentState !== 'idle' || isEnded()) return false
     const ctx = context?.()
     if (!ctx?.lease) { say('请先打开 Agent 工作台。'); return false }
+    consentState = 'offering'
     const lease = { key: ctx.lease.key, generation: ctx.lease.generation, token: ctx.lease.token }
     let offer
-    try { offer = await model({ action: 'offer', ...lease }) } catch { return false }
+    try { offer = await model({ action: 'offer', ...lease }) }
+    catch { consentState = 'idle'; return false }
+    if (isEnded()) { consentState = 'idle'; return false }
+    consentState = 'open'
     return new Promise(resolveConsent => {
     const sheet = node('dialog', null, 'ownerSheet'), body = node('div', null, 'ownerBody'), foot = node('div', null, 'ownerActions')
     const title = node('h2', '开启模型补全'), barHead = node('div', null, 'ownerRow ownerBar'), problem = node('p', null, 'ownerProblem')
@@ -1092,8 +1250,13 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     sheet.setAttribute('aria-labelledby', title.id)
     problem.hidden = true
     problem.setAttribute('role', 'alert')
+    let left = false
     const leave = (changed = false) => {
-      sheet.close(); sheet.remove()
+      if (left) return
+      left = true
+      consentState = 'idle'
+      if (sheet.open) sheet.close()
+      sheet.remove()
       if (returnFocus && document.contains(returnFocus)) {
         try { returnFocus.focus({ preventScroll: true }) } catch {}
       } else {
@@ -1105,6 +1268,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     barHead.append(title)
     foot.append(cancel)
     sheet.oncancel = event => { event.preventDefault(); leave(false) }
+    sheet.addEventListener('close', () => leave(false))
     backdropClose(sheet, () => leave(false))
     if (!offer.models.length) {
       body.append(node('p', '还没有可用的模型。请先在「设置 → 模型提供方」里添加提供方并保存密钥。'))
@@ -1164,7 +1328,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     select,
     close,
     ensureFollowed() {
-      if (ended || !available) return Promise.resolve()
+      if (isEnded() || !available) return Promise.resolve()
       if (told && client) return Promise.resolve()
       return ready().catch(() => {})
     },
@@ -1196,14 +1360,7 @@ export function createTerminals({ container, api, stream, context, linkProject, 
       if (info) info = { ...info, shell: result.shell, shells: result.shells }
       return result
     },
-    async setSources(next) {
-      const base = assist || { history: true, completion: true }
-      const value = await api('terminal/sources', { history: base.history, completion: base.completion, ...next })
-      assist = value
-      assistDrawn = ''
-      render()
-      return value
-    },
+    setSources(next) { return enqueueSources(next) },
     configureModel(returnFocus = null) { return consent(returnFocus) },
     disableModel() { return model({ action: 'disable' }) },
     list(workspaceKey) {
@@ -1220,13 +1377,26 @@ export function createTerminals({ container, api, stream, context, linkProject, 
     },
     sync({ usable, connected, isDark, stopped }) {
       available = usable
-      if (stopped) ended = true
+      if (stopped && !isEnded()) {
+        streamPhase = 'ended'
+        clearTimeout(reconnectTimer)
+        reconnectTimer = 0
+        clearInterval(tickTimer)
+        tickTimer = null
+        cancelAnimationFrame(stickyRaf)
+        stickyRaf = 0
+        claiming.clear()
+        activeReader?.cancel().catch(() => {})
+        activeReader = null
+        wakeReadyWaiters()
+        for (const id of [...viewWaiters.keys()]) wakeViewWaiters(id)
+      }
       if (dark !== isDark) {
         dark = isDark
         requestAnimationFrame(() => { for (const view of views.values()) view.term.options.theme = theme() })
       }
       render()
-      if (connected) recheck()
+      if (connected && !isEnded()) recheck()
     }
   }
 }

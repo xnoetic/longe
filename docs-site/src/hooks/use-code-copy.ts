@@ -49,7 +49,8 @@ export function useCodeCopy(containerRef: RefObject<HTMLElement | null>, key: st
     const blocks = Array.from(root.querySelectorAll<HTMLElement>('pre.hljs'))
     if (!blocks.length) return
 
-    const timers = new Set<number>()
+    let cancelled = false
+    const timers = new Map<Element, number>()
     for (const block of blocks) {
       if (block.querySelector(':scope > .dg-copy')) continue
       const button = document.createElement('button')
@@ -70,20 +71,23 @@ export function useCodeCopy(containerRef: RefObject<HTMLElement | null>, key: st
       if (!block) return
       const code = block.querySelector('code')?.textContent ?? block.textContent ?? ''
       void copyText(code).then((ok) => {
-        if (!ok) return
+        if (!ok || cancelled || !button.isConnected) return
+        const prev = timers.get(button)
+        if (prev !== undefined) window.clearTimeout(prev)
         button.classList.add('is-copied')
         const timer = window.setTimeout(() => {
           button.classList.remove('is-copied')
-          timers.delete(timer)
+          if (timers.get(button) === timer) timers.delete(button)
         }, COPIED_MS)
-        timers.add(timer)
+        timers.set(button, timer)
       })
     }
 
     root.addEventListener('click', onClick)
     return () => {
+      cancelled = true
       root.removeEventListener('click', onClick)
-      for (const timer of timers) window.clearTimeout(timer)
+      for (const timer of timers.values()) window.clearTimeout(timer)
       timers.clear()
     }
   }, [containerRef, key])

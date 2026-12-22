@@ -1,21 +1,23 @@
 // R-13, D-40. Skills are chosen for the next send via new-session recommendations or /.
 // Listing the catalogue is app wide and writes nothing (D-27); the choice drops on switch or send.
-let catalog=null,skill=null,loadingSkills=null
+let catalog=null,skill=null,loadingSkills=null,skillsEpoch=0
 // D-48. What to type once a skill is picked. Any other skill falls back to the general wording.
 const skillHints={
   'longe-define-requirements':'说一句想要什么，或者哪里不对劲',
   'longe-find-holes':'贴上方案，或用 @ 选一个文件',
   'longe-verify-result':'说要验收哪件事，可用 @ 带上当初的要求'
 }
-async function loadSkills(){
-  if(loadingSkills)return loadingSkills
-  loadingSkills=(async()=>{
+async function loadSkills(force=false){
+  if(loadingSkills&&!force)return loadingSkills
+  const epoch=++skillsEpoch
+  const run=(async()=>{
     const next=await call('skills',{})
-    if(aborted)return
+    if(aborted||epoch!==skillsEpoch)return
     if(skill&&(next.catalog!==catalog?.catalog||!next.skills.some(x=>x.digest===skill.digest)))pick(null)
     catalog=next
-  })().finally(()=>{loadingSkills=null})
-  return loadingSkills
+  })().finally(()=>{if(loadingSkills===run)loadingSkills=null})
+  loadingSkills=run
+  return run
 }
 // R-14. The stamp in the history is the original basis. A digest that the current catalogue no
 // longer lists stays readable and is never redone with a newer version.

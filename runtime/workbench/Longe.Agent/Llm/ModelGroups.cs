@@ -245,33 +245,44 @@ internal sealed class GroupModel(ProviderHub hub,ModelGroup group,IReadOnlyList<
 /// </summary>
 internal sealed class GroupTask : IModel
 {
+    private enum GroupTaskPhase { Uncommitted, Committed }
+
     private readonly ProviderHub hub;
     private readonly ModelGroup group;
     private readonly string selection;
     private readonly string? effort;
     private readonly IReadOnlyList<RouteModel> sources;
+    private readonly object gate=new();
     private readonly HashSet<string> tried=new(StringComparer.Ordinal);
+    private readonly List<string> notices=[];
+    private GroupTaskPhase phase=GroupTaskPhase.Uncommitted;
+    private RouteModel current;
     private Action? onCommit;
-    private string? notice;
     private static readonly string[] SettledMovable=["RATE_LIMIT","SERVER","TIMEOUT","TRANSPORT"];
     private static readonly string[] RefusalMovable=["AUTH","FORBIDDEN","MODEL"];
 
     internal GroupTask(ProviderHub hub,string selection,ModelGroup group,IReadOnlyList<RouteModel> sources,
         RouteModel first,string? effort=null,Action? onCommit=null)
     {
-        (this.hub,this.selection,this.group,this.sources,Current,this.effort,this.onCommit)=
+        (this.hub,this.selection,this.group,this.sources,current,this.effort,this.onCommit)=
             (hub,selection,group,sources,first,effort,onCommit);
         tried.Add(first.Id);
     }
 
     internal void Commit()
     {
-        var action=onCommit;
-        onCommit=null;
+        Action? action;
+        lock (gate)
+        {
+            if (phase!=GroupTaskPhase.Uncommitted) return;
+            action=onCommit;
+            onCommit=null;
+            phase=GroupTaskPhase.Committed;
+        }
         action?.Invoke();
     }
 
-    internal RouteModel Current { get; private set; }
+    internal RouteModel Current { get { lock (gate) return current; } }
     public string Selection=>selection;
     public ModelProfile Profile=>Current.Profile with {Label=Current.Profile.Label+" · 经「"+group.Name+"」"};
     public bool AllowRetry=>Current.AllowRetry;
@@ -295,13 +306,20 @@ internal sealed class GroupTask : IModel
     private bool Move(string code,Turn? turn)
     {
         if (!group.AutoSwitch) return false;
-        var left=sources.Where(s=>!tried.Contains(s.Id) && hub.BlockOf(s)==null && (turn==null || Fits(s,turn))).ToArray();
-        if (hub.Choose(group,left,null,0,effort) is not { } next) return false;
-        var before=Current;
-        tried.Add(next.Id);
-        Current=next;
-        notice=$"{before.Profile.Label} 暂时用不了，改用 {next.Profile.Label}。";
-        return true;
+        lock (gate)
+        {
+            var left=sources.Where(s=>!tried.Contains(s.Id) && hub.BlockOf(s)==null && (turn==null || Fits(s,turn))).ToArray();
+            // D-66: a disabled source gets no new routing, not even as a fallback. Finding none is not final:
+            // a source may only be resting, or too small for this one request, and `tried` already ends the loop.
+            if (hub.Choose(group,left,null,0,effort) is not { } next) return false;
+            var before=current;
+            tried.Add(next.Id);
+            current=next;
+            onCommit=null;
+            phase=GroupTaskPhase.Committed;
+            notices.Add($"{before.Profile.Label} 暂时用不了，改用 {next.Profile.Label}。");
+            return true;
+        }
     }
 
     private static bool Fits(RouteModel model,Turn turn)
@@ -317,9 +335,13 @@ internal sealed class GroupTask : IModel
     /// <summary>The unrecorded hand-over, once. The caller drops the former model's private state (R-10).</summary>
     internal string? TakeNotice()
     {
-        var text=notice;
-        notice=null;
-        return text;
+        lock (gate)
+        {
+            if (notices.Count==0) return null;
+            var text=string.Join(" ",notices);
+            notices.Clear();
+            return text;
+        }
     }
 
     public Task<Completion> BeginAsync(Turn turn,Action<string> onText,CancellationToken token)=>
