@@ -9,7 +9,7 @@ import Formal.AdmissionVectors
 * `play`：从新档案起的一串动作，逐步的答复和最后每条同意的指向、编号与能不能用；
 * `deliver`：受理一次调用之后再经过一串动作，结果还交不交付。
 
-M4-31、M4-32、M4-34、M4-35 裁定之前，向量照待裁定的候选一算。
+接替范围、只在安装时接替、页面未开、变宽后回到原范围和范围的含义照 D-92 算。
 -/
 namespace Formal.Wiring
 
@@ -217,12 +217,20 @@ def playVectors : List String :=
     playCase "upgrade-provider-wider-then-back"
       (joined ++ [upgrade "notes" (pkg 2 [(notesRead, 7)] [] [] [1, 2]), upgrade "notes" notesPkg, on "notes"]),
     playCase "upgrade-user-wider-scope" (joined ++ [upgrade "tasks" (pkg 1 [] [(notesRead, false, [1, 2])] []), on "tasks"]),
+    playCase "upgrade-user-wider-scope-then-back"
+      (joined ++ [upgrade "tasks" (pkg 1 [] [(notesRead, false, [1, 2])] []), upgrade "tasks" tasksPkg, on "tasks"]),
+    playCase "upgrade-user-narrower-scope"
+      [install "tasks" (pkg 1 [] [(notesRead, false, [1, 2])] []), install "notes" notesPkg, on "tasks", on "notes",
+       agree "tasks" "notes" notesRead, upgrade "tasks" tasksPkg, on "tasks"],
     playCase "upgrade-user-wider-caps" (joined ++ [upgrade "tasks" (pkg 1 [] [(notesRead, false, [1])] [] [1, 2]), on "tasks"]),
     playCase "provider-rekeyed" (joined ++ [upgrade "notes" (pkg 9 [(notesRead, 7)] [] []), on "notes"]),
+    playCase "user-rekeyed" (joined ++ [upgrade "tasks" (pkg 8 [] [(notesRead, false, [1])] []), on "tasks"]),
     -- 作废
     playCase "upgrade-withdraws-interface" (joined ++ [upgrade "notes" (pkg 2 [] [] []), on "notes"]),
     playCase "withdrawn-then-offered-again"
       (joined ++ [upgrade "notes" (pkg 2 [] [] []), upgrade "notes" notesPkg, on "notes"]),
+    playCase "upgrade-user-drops-interface"
+      (joined ++ [upgrade "tasks" (pkg 1 [] [] []), upgrade "tasks" tasksPkg, on "tasks"]),
     playCase "upgrade-changes-shape" (joined ++ [upgrade "notes" (pkg 2 [(notesRead, 8)] [] []), on "notes"]),
     playCase "provider-reinstalled" (joined ++ [remove "notes", install "notes" notesPkg, on "notes"]),
     playCase "user-reinstalled" (joined ++ [remove "tasks", install "tasks" tasksPkg, on "tasks"]),
@@ -298,6 +306,7 @@ def takenVectors : List String :=
     takenCase "built-in" own "models" modelsPkg true,
     takenCase "built-in-and-client" (own ++ [install "writer" writerPkg, agree "writer" "workbench" models]) "models" modelsPkg true,
     takenCase "second-taker" (own ++ [install "models" modelsPkg]) "memo" modelsPkg true,
+    takenCase "built-in-after-taker-removed" (own ++ [install "models" modelsPkg, remove "models"]) "memo" modelsPkg true,
     takenCase "declares-but-does-not-offer" joined "memo" (pkg 3 [] [] [notesRead]) true ]
 
 /-! ## 结果交不交付 -/
@@ -327,7 +336,9 @@ def deliverVectors : List String :=
     deliverCase "provider-upgraded" [upgrade "notes" notesPkg, on "notes"],
     deliverCase "user-upgraded" [upgrade "tasks" tasksPkg, on "tasks"],
     deliverCase "provider-damaged" [damaged "notes"],
+    deliverCase "user-damaged" [damaged "tasks"],
     deliverCase "provider-uninstalled" [remove "notes"],
+    deliverCase "user-uninstalled" [remove "tasks"],
     deliverCase "provider-reinstalled-and-confirmed"
       [remove "notes", install "notes" notesPkg, on "notes", agree "tasks" "notes" notesRead],
     deliverCase "revoked" [undo "tasks" "notes" notesRead],

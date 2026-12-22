@@ -868,6 +868,79 @@ theorem withdrawal_voids (w : World) (c : Consent) (p : Pkg) (hp : p.offers c.if
     | none => simp [hd]
     | some o => by_cases e : o.digest = d <;> simp [e, hd]
 
+-- R-33. 使用方换成不再声明这个接口的包，或从可以接多个改成只接一个，同意当场作废。
+theorem user_withdrawal_voids (w : World) (c : Consent) (p : Pkg) (hd : dated w c)
+    (hp : p.uses c.iface = none ∨ (isMany w c.user c.iface = true ∧ ∃ s, p.uses c.iface = some (false, s))) :
+    live (setApp w c.user (turnOn p)) c = false := by
+  simp only [live, Bool.and_eq_false_iff]
+  left
+  rw [setApp_same]
+  simp only [wanted, turnOn]
+  rcases hp with hnone | ⟨hmany, s, hsome⟩
+  · simp [hnone]
+  · simp only [isMany] at hmany
+    cases hu : (w.apps c.user).uses c.iface with
+    | none => simp [hu] at hmany
+    | some o =>
+      simp only [hu] at hmany
+      simp only [hsome, Option.map_some, hmany, and_self, ↓reduceIte, decide_eq_false_iff_not]
+      have := hd.1
+      omega
+
+/-- R-33. 清理落盘的作废同意。 -/
+def pruneVoid (w : World) : World := { w with consents := w.consents.filter (live w) }
+
+theorem pruneVoid_keeps_status (w : World) (c : Consent) :
+    status (pruneVoid w) c = status w c := by
+  simp [pruneVoid, status, live, widened]
+
+theorem pruneVoid_keeps_current (w : World) (u i : String) :
+    current (pruneVoid w) u i = current w u i := by
+  have h : ∀ (cs : List Consent),
+      (cs.filter (live w)).find? (fun c => c.user == u && c.iface == i && live w c) =
+      cs.find? (fun c => c.user == u && c.iface == i && live w c) := by
+    intro cs
+    induction cs with
+    | nil => rfl
+    | cons c cs ih =>
+      cases hl : live w c
+      · simp [hl, ih]
+      · simp only [List.filter_cons, hl, ↓reduceIte, List.find?_cons, Bool.and_true]
+        cases (c.user == u && c.iface == i) <;> simp [ih]
+  unfold current
+  have hlive : ∀ c, live (pruneVoid w) c = live w c := fun c => by simp [pruneVoid, live]
+  simp only [hlive]
+  simp only [pruneVoid, h]
+
+theorem pruneVoid_keeps_taken (w : World) (x : String) (p : Pkg) (install : Bool) :
+    taken (pruneVoid w) x p install = taken w x p install := by
+  have htakes : ∀ u i, takes (pruneVoid w) x p u i = takes w x p u i := by
+    intro u i
+    unfold takes
+    rw [pruneVoid_keeps_current]
+    rfl
+  unfold taken
+  simp only [htakes]
+  rfl
+
+theorem pruneVoid_keeps_begin (w : World) (c : Consent) :
+    begin (pruneVoid w) c = begin w c := by
+  unfold begin
+  rw [pruneVoid_keeps_status]
+  by_cases hs : status w c = .usable
+  · have hl : live w c = true := ((usable_iff w c).mp hs).1
+    simp [hs, hl, pruneVoid]
+  · simp [hs]
+
+theorem pruneVoid_keeps_delivers (w : World) (k : Call) :
+    delivers (pruneVoid w) k = delivers w k := by
+  unfold delivers
+  rw [pruneVoid_keeps_status]
+  cases hs : (status w k.consent == .usable)
+  · simp
+  · have hl : live w k.consent = true := ((usable_iff w k.consent).mp (beq_iff_eq.mp hs)).1
+    simp [hl, pruneVoid]
+
 /-! ## 升级（R-32） -/
 
 theorem within_iff (xs ys : List Nat) : within xs ys = true ↔ ∀ x ∈ xs, x ∈ ys := by
@@ -914,10 +987,13 @@ theorem wider_user_stops (w : World) (c : Consent) (p : Pkg)
       · simp only [e, ↓reduceIte, within_iff] at hs
         exact hnc (hs n hn)
 
--- R-32. 提供方的新一代没有一项变宽、接口和结构没变：打开页面后自动接上，不用重新确认。
--- 停用后再启用、需修复后恢复同一份包是它的特例。
+-- R-32. 提供方的新一代没有一项变宽、接口和结构没变，且使用方也没有变宽：打开页面后自动接上，不用重新确认。
+-- 停用后再启用、需修复后恢复同一份包、以及提供方变宽后又回到同意过的范围（D-92 第五点）都是它的特例。
 theorem unwidened_provider_resumes (w : World) (c : Consent) (p : Pkg) (hne : c.user ≠ c.provider)
-    (hl : live w c = true) (hw : widened w c = false) (hu : up (w.apps c.user) = true)
+    (hl : live w c = true) (hu : up (w.apps c.user) = true)
+    (huk : (w.apps c.user).key = c.userKey)
+    (huc : ∀ n ∈ (w.apps c.user).caps, n ∈ c.userCaps)
+    (hus : scopeHeld (w.apps c.user) c = true)
     (hk : p.key = c.providerKey) (hc : ∀ n ∈ p.caps, n ∈ c.providerCaps)
     (ho : p.offers c.iface = some c.digest) :
     status (setApp (setApp w c.provider (turnOn p)) c.provider (paged true)) c = .usable := by
@@ -927,7 +1003,6 @@ theorem unwidened_provider_resumes (w : World) (c : Consent) (p : Pkg) (hne : c.
   have hP : (setApp (setApp w c.provider (turnOn p)) c.provider (paged true)).apps c.provider =
       paged true (turnOn p (w.apps c.provider)) := by simp [setApp]
   simp only [live, Bool.and_eq_true] at hl
-  simp only [widened, Bool.or_eq_false_iff, bne_eq_false_iff_eq, Bool.not_eq_false'] at hw
   refine ⟨?_, ?_, by rw [hU]; exact hu, by rw [hP]; simp [up, paged, turnOn]⟩
   · simp only [live, hU, hP, hl.1, Bool.true_and]
     have := hl.2
@@ -938,8 +1013,39 @@ theorem unwidened_provider_resumes (w : World) (c : Consent) (p : Pkg) (hne : c.
       simp only [h, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at this
       simp [offered, paged, turnOn, ho, h, this.1, this.2]
   · simp only [widened, hU, hP, Bool.or_eq_false_iff, bne_eq_false_iff_eq, Bool.not_eq_false']
-    exact ⟨⟨⟨⟨hw.1.1.1.1, by simpa [paged, turnOn] using hk⟩, hw.1.1.2⟩,
-      by simpa [paged, turnOn, within_iff] using hc⟩, hw.2⟩
+    exact ⟨⟨⟨⟨huk, by simpa [paged, turnOn] using hk⟩, (within_iff _ _).mpr huc⟩,
+      by simpa [paged, turnOn, within_iff] using hc⟩, hus⟩
+
+-- R-32. 使用方的新一代没有一项变宽、继续声明这个接口且未从多提供方收窄为单提供方，且提供方也没有变宽：
+-- 打开页面后自动接上，不用重新确认；使用方变宽后又回到同意过的范围（D-92 第五点）也是它的特例。
+theorem unwidened_user_resumes (w : World) (c : Consent) (p : Pkg) (hne : c.user ≠ c.provider)
+    (hl : live w c = true) (hp : up (w.apps c.provider) = true)
+    (hpk : (w.apps c.provider).key = c.providerKey)
+    (hpc : ∀ n ∈ (w.apps c.provider).caps, n ∈ c.providerCaps)
+    (hk : p.key = c.userKey) (hc : ∀ n ∈ p.caps, n ∈ c.userCaps)
+    (m : Bool) (s : List Nat) (hu : p.uses c.iface = some (m, s))
+    (hs : ∀ n ∈ s, n ∈ c.scope) (hm : ¬(isMany w c.user c.iface = true ∧ m = false)) :
+    status (setApp (setApp w c.user (turnOn p)) c.user (paged true)) c = .usable := by
+  rw [usable_iff]
+  have hP : (setApp (setApp w c.user (turnOn p)) c.user (paged true)).apps c.provider = w.apps c.provider := by
+    simp [setApp, hne.symm]
+  have hU : (setApp (setApp w c.user (turnOn p)) c.user (paged true)).apps c.user =
+      paged true (turnOn p (w.apps c.user)) := by simp [setApp]
+  simp only [live, Bool.and_eq_true] at hl
+  have hw := hl.1
+  simp only [wanted] at hw
+  cases h : (w.apps c.user).uses c.iface with
+  | none => simp [h] at hw
+  | some o =>
+    simp only [h, decide_eq_true_eq] at hw
+    have hnot : ¬(o.many = true ∧ m = false) := by simpa [isMany, h] using hm
+    refine ⟨?_, ?_, by rw [hU]; simp [up, paged, turnOn], by rw [hP]; exact hp⟩
+    · simp only [live, hU, hP, hl.2, Bool.and_true]
+      simp [wanted, paged, turnOn, hu, h, hnot, hw]
+    · simp only [widened, hU, hP, Bool.or_eq_false_iff, bne_eq_false_iff_eq, Bool.not_eq_false']
+      refine ⟨⟨⟨⟨by simpa [paged, turnOn] using hk, hpk⟩,
+        by simpa [paged, turnOn, within_iff] using hc⟩, (within_iff _ _).mpr hpc⟩, ?_⟩
+      simpa [scopeHeld, paged, turnOn, hu, h, hnot, within_iff] using hs
 
 /-! ## 只接一个的接口至多一条有效接线（R-30） -/
 
@@ -1072,6 +1178,11 @@ theorem run_inv (as : List Act) : ∀ w, Inv w → Inv (run w as) := by
 -- 没有任何同意的新档案满足它，所以从新档案出发的任何历史都满足它。
 theorem fresh_profile_inv (w : World) (h : w.consents = []) : Inv w :=
   ⟨by simp [h], by simp [h], by simp [h]⟩
+
+theorem pruneVoid_inv (w : World) (h : Inv w) : Inv (pruneVoid w) where
+  dated c hc := h.dated c (List.mem_filter.mp hc).1
+  serial c hc := h.serial c (List.mem_filter.mp hc).1
+  single c hc d hd := h.single c (List.mem_filter.mp hc).1 d (List.mem_filter.mp hd).1
 
 /-! ## 在途的调用（R-36） -/
 

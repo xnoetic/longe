@@ -334,10 +334,17 @@ import Formal
 #print axioms Formal.Wiring.void_is_forever
 #print axioms Formal.Wiring.uninstall_voids
 #print axioms Formal.Wiring.withdrawal_voids
+#print axioms Formal.Wiring.user_withdrawal_voids
+#print axioms Formal.Wiring.pruneVoid_keeps_status
+#print axioms Formal.Wiring.pruneVoid_keeps_current
+#print axioms Formal.Wiring.pruneVoid_keeps_taken
+#print axioms Formal.Wiring.pruneVoid_keeps_begin
+#print axioms Formal.Wiring.pruneVoid_keeps_delivers
 #print axioms Formal.Wiring.within_iff
 #print axioms Formal.Wiring.wider_provider_stops
 #print axioms Formal.Wiring.wider_user_stops
 #print axioms Formal.Wiring.unwidened_provider_resumes
+#print axioms Formal.Wiring.unwidened_user_resumes
 #print axioms Formal.Wiring.grant_inv
 #print axioms Formal.Wiring.grants_inv
 #print axioms Formal.Wiring.boots_inv
@@ -346,6 +353,7 @@ import Formal
 #print axioms Formal.Wiring.step_inv
 #print axioms Formal.Wiring.run_inv
 #print axioms Formal.Wiring.fresh_profile_inv
+#print axioms Formal.Wiring.pruneVoid_inv
 #print axioms Formal.Wiring.delivered_is_current
 #print axioms Formal.Wiring.step_passed
 #print axioms Formal.Wiring.run_passed
