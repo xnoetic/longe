@@ -103,11 +103,14 @@ internal sealed class StorageCleaner : IAsyncDisposable
     internal const int DefaultRetentionDays=14; // D-86: 14 days manual default
     internal const int DefaultAutoRetentionDays=30; // D-86: 30 days auto cleanup
 
+    private enum CleanerPhase { Active, Disposing, Disposed }
+
     private readonly string home;
     private readonly StorageHealth health;
     private readonly ShellSettings settings;
     private readonly Func<string> getStore;
     private readonly Func<AgentDesk?> getDesk;
+    private readonly Func<(AgentDesk? Desk,IDisposable? Lease)>? borrowDesk;
     private readonly Func<IReadOnlyList<string>> getOwners;
     private readonly TimeProvider time;
     private readonly long softCapBytes;
@@ -119,7 +122,16 @@ internal sealed class StorageCleaner : IAsyncDisposable
     private readonly Dictionary<string,StagedScan> scans=new(StringComparer.Ordinal);
     private readonly ITimer? autoTimer;
     private StorageLastCleanup? memoryLastCleanup;
-    private bool disposed;
+    private int phase=(int)CleanerPhase.Active;
+
+    private CleanerPhase CurrentPhase=>(CleanerPhase)Volatile.Read(ref phase);
+
+    private T WithDesk<T>(Func<AgentDesk?,T> action)
+    {
+        if (borrowDesk==null) return action(getDesk());
+        var (desk,lease)=borrowDesk();
+        using (lease) return action(desk);
+    }
 
     private sealed record ArtifactMetaProbe(
         string ArtifactId,
@@ -168,13 +180,15 @@ internal sealed class StorageCleaner : IAsyncDisposable
         long softCapBytes=DefaultArtifactSoftCapBytes,
         TimeSpan? tempGrace=null,
         TimeSpan? draftGrace=null,
-        bool enableAutoTimer=true)
+        bool enableAutoTimer=true,
+        Func<(AgentDesk? Desk,IDisposable? Lease)>? borrowDesk=null)
     {
         this.home=home;
         this.health=health;
         this.settings=settings;
         this.getStore=getStore;
         this.getDesk=getDesk;
+        this.borrowDesk=borrowDesk;
         this.getOwners=getOwners;
         this.time=time ?? TimeProvider.System;
         this.softCapBytes=softCapBytes;
@@ -195,7 +209,7 @@ internal sealed class StorageCleaner : IAsyncDisposable
         var (pracBytes,pracCount)=MeasurePractice(store);
         var sessionsBytes=MeasureSessionsAndReceipts(store);
         var prefs=SafeReadPrefs();
-        var last=memoryLastCleanup ?? (prefs is {LastCleanupAt:{} at,LastCleanupBytes:{} b}
+        var last=Volatile.Read(ref memoryLastCleanup) ?? (prefs is {LastCleanupAt:{} at,LastCleanupBytes:{} b}
             ? new StorageLastCleanup(at,b,0,0,"manual") : null);
 
         // Quick reclaimable estimate (Layer 1 + Layer 2 with default 14d retention) without caching a scanId.
@@ -217,14 +231,17 @@ internal sealed class StorageCleaner : IAsyncDisposable
 
     internal StorageScanResult Scan(StorageScanInput? input=null)
     {
+        if (CurrentPhase!=CleanerPhase.Active) throw new HostError("UNAVAILABLE",503);
         lock (gate)
         {
+            if (CurrentPhase!=CleanerPhase.Active) throw new HostError("UNAVAILABLE",503);
             return BuildScan(input ?? new StorageScanInput(),cache:true).Result;
         }
     }
 
     internal StorageCleanResult Execute(StorageCleanInput input)
     {
+        if (CurrentPhase!=CleanerPhase.Active) throw new HostError("UNAVAILABLE",503);
         // D-86, R-27: zero-new-block cleanup stays open even under STORAGE_PAUSED.
         health.Require(StorageWork.Cleanup);
         if (string.IsNullOrWhiteSpace(input.ScanId)) throw new HostError("BAD_INPUT");
@@ -240,6 +257,8 @@ internal sealed class StorageCleaner : IAsyncDisposable
 
         lock (runGate)
         {
+            if (CurrentPhase!=CleanerPhase.Active) throw new HostError("UNAVAILABLE",503);
+            if (wantedArchived.Length>0 && health.Snapshot.AdmissionPaused) throw new HostError("STORAGE_PAUSED");
             StagedScan staged;
             lock (gate)
             {
@@ -258,7 +277,7 @@ internal sealed class StorageCleaner : IAsyncDisposable
     // or oldest-first over-cap (>1GB) non-active artifacts. Never touches attachments, sessions, or receipts.
     internal StorageCleanResult? TryRunAutoCleanup()
     {
-        if (disposed) return null;
+        if (CurrentPhase!=CleanerPhase.Active) return null;
         try
         {
             var prefs=SafeReadPrefs();
@@ -266,7 +285,7 @@ internal sealed class StorageCleaner : IAsyncDisposable
             if (!health.Admits(StorageWork.Automatic)) return null;
             lock (runGate)
             {
-                if (disposed) return null;
+                if (CurrentPhase!=CleanerPhase.Active) return null;
                 StagedScan staged;
                 lock (gate)
                 {
@@ -402,30 +421,33 @@ internal sealed class StorageCleaner : IAsyncDisposable
 
         if (includeArtifacts)
         {
-            var desk=getDesk();
             var owners=getOwners();
             var artDir=Path.Combine(live.Store,"artifacts");
-            foreach (var cand in staged.Artifacts)
+            WithDesk(desk =>
             {
-                try
+                foreach (var cand in staged.Artifacts)
                 {
-                    if (live.ActiveSessionIds.Contains(cand.SessionId) || live.ActiveArtifactIds.Contains(cand.ArtifactId))
-                    { skipped++; continue; }
-                    if (LocalPathProbe.InspectKind(cand.MetaPath)!=LocalPathEntryKind.RegularFile)
-                    { skipped++; continue; }
-                    var blobPath=Path.Combine(artDir,cand.Digest+".blob");
-                    var blobBefore=LocalPathProbe.InspectKind(blobPath)==LocalPathEntryKind.RegularFile ? FileSize(blobPath) : 0;
-                    var metaBefore=FileSize(cand.MetaPath);
+                    try
+                    {
+                        if (live.ActiveSessionIds.Contains(cand.SessionId) || live.ActiveArtifactIds.Contains(cand.ArtifactId))
+                        { skipped++; continue; }
+                        if (LocalPathProbe.InspectKind(cand.MetaPath)!=LocalPathEntryKind.RegularFile)
+                        { skipped++; continue; }
+                        var blobPath=Path.Combine(artDir,cand.Digest+".blob");
+                        var blobBefore=LocalPathProbe.InspectKind(blobPath)==LocalPathEntryKind.RegularFile ? FileSize(blobPath) : 0;
+                        var metaBefore=FileSize(cand.MetaPath);
 
-                    if (desk!=null) desk.CleanArtifact(cand.ArtifactId);
-                    else AgentDesk.CleanArtifactOffline(live.Store,cand.ArtifactId,owners);
+                        if (desk!=null) desk.CleanArtifact(cand.ArtifactId);
+                        else AgentDesk.CleanArtifactOffline(live.Store,cand.ArtifactId,owners);
 
-                    var blobAfter=LocalPathProbe.InspectKind(blobPath)==LocalPathEntryKind.RegularFile ? FileSize(blobPath) : 0;
-                    freed+=metaBefore+Math.Max(0,blobBefore-blobAfter);
-                    removed++;
+                        var blobAfter=LocalPathProbe.InspectKind(blobPath)==LocalPathEntryKind.RegularFile ? FileSize(blobPath) : 0;
+                        freed+=metaBefore+Math.Max(0,blobBefore-blobAfter);
+                        removed++;
+                    }
+                    catch { failed++; }
                 }
-                catch { failed++; }
-            }
+                return true;
+            });
         }
 
         if (includePractice)
@@ -449,31 +471,34 @@ internal sealed class StorageCleaner : IAsyncDisposable
         if (wantedArchived.Length>0)
         {
             var byId=staged.ArchivedAttachments.ToDictionary(a=>a.Id,StringComparer.Ordinal);
-            var desk=getDesk();
             var owners=getOwners();
-            foreach (var id in wantedArchived)
+            WithDesk(desk =>
             {
-                if (!byId.TryGetValue(id,out var cand)) { skipped++; continue; }
-                try
+                foreach (var id in wantedArchived)
                 {
-                    if (live.UnarchivedAttachmentIds.Contains(id) || live.LiveDraftAttachmentIds.Contains(id) ||
-                        live.LiveUploadAttachmentIds.Contains(id) || live.ActiveSessionIds.Contains(cand.SessionId))
-                    { skipped++; continue; }
-                    var attPath=Path.Combine(live.Store,"attachments",id+".bin");
-                    var sz=LocalPathProbe.InspectKind(attPath)==LocalPathEntryKind.RegularFile ? FileSize(attPath) : 0;
-                    if (sz<=0) { skipped++; continue; }
-                    var erased=desk!=null
-                        ? desk.EraseArchivedAttachment(cand.SessionId,id)
-                        : AgentDesk.EraseArchivedAttachmentOffline(live.Store,cand.SessionId,id,owners);
-                    if (!erased) { skipped++; continue; }
-                    freed+=sz; removed++;
+                    if (!byId.TryGetValue(id,out var cand)) { skipped++; continue; }
+                    try
+                    {
+                        if (live.UnarchivedAttachmentIds.Contains(id) || live.LiveDraftAttachmentIds.Contains(id) ||
+                            live.LiveUploadAttachmentIds.Contains(id) || live.ActiveSessionIds.Contains(cand.SessionId))
+                        { skipped++; continue; }
+                        var attPath=Path.Combine(live.Store,"attachments",id+".bin");
+                        var sz=LocalPathProbe.InspectKind(attPath)==LocalPathEntryKind.RegularFile ? FileSize(attPath) : 0;
+                        if (sz<=0) { skipped++; continue; }
+                        var erased=desk!=null
+                            ? desk.EraseArchivedAttachment(cand.SessionId,id)
+                            : AgentDesk.EraseArchivedAttachmentOffline(live.Store,cand.SessionId,id,owners);
+                        if (!erased) { skipped++; continue; }
+                        freed+=sz; removed++;
+                    }
+                    catch { failed++; }
                 }
-                catch { failed++; }
-            }
+                return true;
+            });
         }
 
         var finishedAt=time.GetUtcNow();
-        memoryLastCleanup=new StorageLastCleanup(finishedAt,freed,removed,skipped,mode);
+        Volatile.Write(ref memoryLastCleanup,new StorageLastCleanup(finishedAt,freed,removed,skipped,mode));
         // Zero disk writes while STORAGE_PAUSED! Persist last cleanup timestamp only when not paused.
         if (!health.Snapshot.AdmissionPaused && removed>0)
         {
@@ -714,10 +739,9 @@ internal sealed class StorageCleaner : IAsyncDisposable
 
     private LiveRefs CollectLiveRefs()
     {
-        var desk=getDesk();
-        var live=desk!=null
+        var live=WithDesk(desk => desk!=null
             ? desk.InspectLiveStorage()
-            : AgentDesk.InspectStoreOffline(getStore(),getOwners());
+            : AgentDesk.InspectStoreOffline(getStore(),getOwners()));
         var activeSessions=new HashSet<string>(live.ActiveSessionIds,StringComparer.Ordinal);
         var drafts=new HashSet<string>(StringComparer.Ordinal);
         var unarchived=new HashSet<string>(StringComparer.Ordinal);
@@ -931,9 +955,15 @@ internal sealed class StorageCleaner : IAsyncDisposable
         return $"{bytes} B";
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        disposed=true;
-        return autoTimer?.DisposeAsync() ?? ValueTask.CompletedTask;
+        if (Interlocked.CompareExchange(ref phase,(int)CleanerPhase.Disposing,(int)CleanerPhase.Active)!=(int)CleanerPhase.Active)
+            return;
+        if (autoTimer!=null) await autoTimer.DisposeAsync().ConfigureAwait(false);
+        lock (runGate)
+        {
+            lock (gate) scans.Clear();
+            Volatile.Write(ref phase,(int)CleanerPhase.Disposed);
+        }
     }
 }

@@ -49,6 +49,9 @@ function backdropClose(dialog,onClose){
     return e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom
   }
   dialog.addEventListener('pointerdown',e=>{armed=e.button===0&&outside(e)})
+  dialog.addEventListener('pointerup',e=>{if(armed&&!outside(e))armed=false})
+  dialog.addEventListener('pointercancel',()=>{armed=false})
+  dialog.addEventListener('close',()=>{armed=false})
   dialog.addEventListener('click',e=>{
     const close=armed&&outside(e)&&e.detail<2
     armed=false
@@ -72,28 +75,44 @@ function button(label,action,cls,icon){
   b.onclick=guard(action)
   return b
 }
-let toastTimer
+let toastTimer=null
 function hideToast(){
   clearTimeout(toastTimer)
+  toastTimer=null
   const box=$('toast')
   box.hidden=true
   box.onpointerenter=box.onpointerleave=box.onfocusin=box.onfocusout=null
 }
 function toast(text,label,action,duration=label?6000:2400){
   clearTimeout(toastTimer)
+  toastTimer=null
   const box=$('toast')
   box.textContent=text
-  let end=performance.now()+duration
+  // Explicit timer state: 'running' | 'paused', freezing remainingMs while hovered or focused.
+  let toastState='running',remainingMs=duration,armedAt=performance.now()
   const arm=ms=>{
     clearTimeout(toastTimer)
-    end=performance.now()+ms
-    toastTimer=setTimeout(()=>{hideToast()},ms)
+    remainingMs=Math.max(0,ms)
+    armedAt=performance.now()
+    toastState='running'
+    toastTimer=setTimeout(()=>{hideToast()},remainingMs)
+  }
+  const pause=()=>{
+    if(toastState!=='running')return
+    clearTimeout(toastTimer)
+    toastTimer=null
+    remainingMs=Math.max(0,remainingMs-(performance.now()-armedAt))
+    toastState='paused'
+  }
+  const resume=()=>{
+    if(toastState!=='paused'||box.hidden)return
+    arm(Math.max(1800,remainingMs))
   }
   if(label){
     box.append(button(label,()=>{hideToast();return action()}))
-    box.onpointerenter=box.onfocusin=()=>clearTimeout(toastTimer)
-    box.onpointerleave=()=>{if(!box.hidden&&!box.contains(document.activeElement))arm(Math.max(1800,end-performance.now()))}
-    box.onfocusout=e=>{if(!box.hidden&&!box.contains(e.relatedTarget)&&!box.matches(':hover'))arm(Math.max(1800,end-performance.now()))}
+    box.onpointerenter=box.onfocusin=pause
+    box.onpointerleave=()=>{if(!box.contains(document.activeElement))resume()}
+    box.onfocusout=e=>{if(!box.contains(e.relatedTarget)&&!box.matches(':hover'))resume()}
   }else box.onpointerenter=box.onpointerleave=box.onfocusin=box.onfocusout=null
   box.hidden=false
   arm(duration)

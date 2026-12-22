@@ -122,6 +122,8 @@ internal sealed class ProfileVolume(string home) : IStorageVolume
 /// </summary>
 public sealed class StorageHealth : IAsyncDisposable
 {
+    private enum CoordinatorPhase { Active, Disposing, Disposed }
+
     // A rename needs no new data block, so the mark can still change on a full disk.
     internal const string ReadyMark = "storage-ready-v1", PausedMark = "storage-paused-v1";
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(30), Fresh = TimeSpan.FromSeconds(5);
@@ -136,7 +138,8 @@ public sealed class StorageHealth : IAsyncDisposable
     private StorageDecisions.State state;
     private StorageHealthSnapshot snapshot;
     private long lastProbe;
-    private bool disposed;
+    private CoordinatorPhase phase = CoordinatorPhase.Active;
+    private Task? disposeTask;
 
     public StorageHealth(string home, IStorageVolume? volume = null, TimeProvider? time = null)
     {
@@ -177,6 +180,24 @@ public sealed class StorageHealth : IAsyncDisposable
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
+    private (string Reason, string? Domain, string? Code) ProjectMetadata(bool wasLatched, StorageDecisions.State next,
+        StorageReading reading, StorageCheck? check) =>
+        next.Latched
+            ? wasLatched
+                ? (snapshot.Reason, snapshot.FailureDomain, snapshot.DiagnosticCode)
+                : check == StorageCheck.Full
+                    ? ("writeFailed", null, "STORAGE_FULL")
+                    : ("threshold", null, "STORAGE_PAUSED")
+            : reading == StorageReading.Unread
+                ? ("probeFailed", null, "STORAGE_UNREAD")
+                : check == StorageCheck.Failed
+                    ? ("checkFailed", null, "STORAGE_CHECK_FAILED")
+                    : check.HasValue
+                        ? (reading == StorageReading.Normal ? "recheck" : "threshold", null, null)
+                        : reading == StorageReading.Normal
+                            ? ("none", null, null)
+                            : ("threshold", null, null);
+
     private void Publish(StorageDecisions.State next, (long Free, long Total)? measured, bool read,
         string reason, string? domain, string? code)
     {
@@ -195,25 +216,20 @@ public sealed class StorageHealth : IAsyncDisposable
 
     public void Probe()
     {
+        lock (gate) if (phase != CoordinatorPhase.Active) return;
         var started = time.GetTimestamp();
         var measured = volume.Measure();
         lock (gate)
         {
             // A slow reading that began before a newer one must not replace it.
-            if (disposed || started < lastProbe) return;
+            if (phase != CoordinatorPhase.Active || started < lastProbe) return;
             lastProbe = started;
             var reading = Classify(measured);
             if (reading == StorageReading.Unread) measured = null;
+            var was = state.Latched;
             var next = StorageDecisions.Probe(state, reading);
             // Keep the first cause while paused. Only the numbers move.
-            var (reason, domain, code) = state.Latched ? (snapshot.Reason, snapshot.FailureDomain, snapshot.DiagnosticCode) :
-                reading switch
-                {
-                    StorageReading.Unread => ("probeFailed", null, "STORAGE_UNREAD"),
-                    StorageReading.Exhausted => ("threshold", null, "STORAGE_PAUSED"),
-                    StorageReading.Normal => ("none", null, null),
-                    _ => ("threshold", (string?)null, (string?)null)
-                };
+            var (reason, domain, code) = ProjectMetadata(was, next, reading, check: null);
             Publish(next, measured, true, reason, domain, code);
         }
     }
@@ -223,7 +239,7 @@ public sealed class StorageHealth : IAsyncDisposable
     {
         if (work is StorageWork.Read or StorageWork.Settle or StorageWork.Cleanup) return true;
         bool stale;
-        lock (gate) stale = time.GetElapsedTime(lastProbe) > Fresh;
+        lock (gate) stale = phase == CoordinatorPhase.Active && time.GetElapsedTime(lastProbe) > Fresh;
         if (stale) Probe();
         lock (gate) return StorageDecisions.Admits(StorageDecisions.Status(state), work);
     }
@@ -250,6 +266,7 @@ public sealed class StorageHealth : IAsyncDisposable
         if (!IsFull(error)) return false;
         lock (gate)
         {
+            if (phase != CoordinatorPhase.Active) return true;
             // One failure passes several layers on its way out. It is still one failure.
             if (error.Data.Contains(Reported)) return true;
             error.Data[Reported] = true;
@@ -276,11 +293,17 @@ public sealed class StorageHealth : IAsyncDisposable
     /// <summary>R-28. Only an explicit user action calls this. It never sends, retries or replays anything.</summary>
     public async Task<StorageHealthSnapshot> RecheckAsync()
     {
-        await checking.WaitAsync().ConfigureAwait(false);
+        lock (gate) if (phase != CoordinatorPhase.Active) return snapshot;
+        try { await checking.WaitAsync().ConfigureAwait(false); }
+        catch (ObjectDisposedException) { return Snapshot; }
         try
         {
             long since;
-            lock (gate) since = state.Faults;
+            lock (gate)
+            {
+                if (phase != CoordinatorPhase.Active) return snapshot;
+                since = state.Faults;
+            }
             var started = time.GetTimestamp();
             var measured = volume.Measure();
             var reading = Classify(measured);
@@ -294,25 +317,60 @@ public sealed class StorageHealth : IAsyncDisposable
             }
             lock (gate)
             {
+                if (phase != CoordinatorPhase.Active) return snapshot;
                 var was = state.Latched;
-                lastProbe = Math.Max(lastProbe, started);
+                var fresherMeasurement = started >= lastProbe;
+                if (fresherMeasurement) lastProbe = started;
                 var next = StorageDecisions.Recheck(state, since, reading, check);
-                var (reason, domain, code) = next.Latched ?
-                    was ? (snapshot.Reason, snapshot.FailureDomain, snapshot.DiagnosticCode) :
-                        ("threshold", null, "STORAGE_PAUSED") :
-                    reading == StorageReading.Unread ? ("probeFailed", null, "STORAGE_UNREAD") :
-                    check == StorageCheck.Failed ? ("checkFailed", null, "STORAGE_CHECK_FAILED") :
-                    (reading == StorageReading.Normal ? "recheck" : "threshold", (string?)null, (string?)null);
-                Publish(next, measured, true, reason, domain, code);
+                if (!fresherMeasurement)
+                {
+                    if (check != StorageCheck.Failed) next = next with { Seen = state.Seen };
+                    // A newer reading found the disk exhausted while this check ran. The older check cannot clear it.
+                    if (state.Seen == StorageReading.Exhausted) next = next with { Latched = true };
+                }
+                var (reason, domain, code) = ProjectMetadata(was, next, fresherMeasurement ? reading : state.Seen, check);
+                Publish(next, measured, fresherMeasurement, reason, domain, code);
             }
         }
         finally { checking.Release(); }
         return Snapshot;
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        lock (gate) disposed = true;
+        Task? existing = null;
+        TaskCompletionSource? gateTcs = null;
+        lock (gate)
+        {
+            if (phase == CoordinatorPhase.Disposed) return ValueTask.CompletedTask;
+            if (phase == CoordinatorPhase.Disposing) existing = disposeTask!;
+            else
+            {
+                phase = CoordinatorPhase.Disposing;
+                gateTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                disposeTask = gateTcs.Task;
+            }
+        }
+        if (existing != null) return new ValueTask(existing);
+        return new ValueTask(RunDisposeAsync(gateTcs!));
+    }
+
+    private async Task RunDisposeAsync(TaskCompletionSource gateTcs)
+    {
+        try { await DisposeCoreAsync().ConfigureAwait(false); }
+        catch (Exception ex) { gateTcs.TrySetException(ex); throw; }
+        gateTcs.TrySetResult();
+    }
+
+    private async Task DisposeCoreAsync()
+    {
         await timer.DisposeAsync().ConfigureAwait(false);
+        await checking.WaitAsync().ConfigureAwait(false);
+        try { lock (gate) phase = CoordinatorPhase.Disposed; }
+        finally
+        {
+            checking.Release();
+            checking.Dispose();
+        }
     }
 }

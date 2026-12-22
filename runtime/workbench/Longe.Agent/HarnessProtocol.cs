@@ -190,12 +190,24 @@ internal sealed class TurnLedger(string taskId, string? requestId, string? finge
     internal long? Generation { get; } = generation;
     internal string? SnapshotId { get; } = snapshotId;
     internal long AcceptedSeq { get; } = acceptedSeq;
-    internal long? StartedSeq { get; set; }
-    internal long? StoppingSeq { get; set; }
-    internal long? TerminalSeq { get; set; }
-    internal JobState Phase { get; set; } = JobState.Accepted;
-    internal string? TerminalCode { get; set; }
+    internal long? StartedSeq { get; private set; }
+    internal long? StoppingSeq { get; private set; }
+    internal long? TerminalSeq { get; private set; }
+    internal JobState Phase { get; private set; } = JobState.Accepted;
+    internal string? TerminalCode { get; private set; }
     internal int SchemaVersion => 1;
+
+    internal void Transition(JobState next, long seq, string? code)
+    {
+        Phase = next;
+        if (next == JobState.Running && StartedSeq == null) StartedSeq = seq;
+        if (next == JobState.Stopping && StoppingSeq == null) StoppingSeq = seq;
+        if (Conversation.IsTerminal(next) && TerminalSeq == null)
+        {
+            TerminalSeq = seq;
+            TerminalCode = code;
+        }
+    }
 }
 
 // #61. Controlled artifact reference & execution resource projection.
@@ -225,11 +237,27 @@ internal sealed class GrantLedger(string grantId, string fingerprint, string tas
     internal string Fingerprint { get; } = fingerprint;
     internal string TaskId { get; } = taskId;
     internal string Kind { get; } = kind;
-    internal GrantState State { get; set; } = state;
-    internal bool? Approved { get; set; } = approved;
-    internal long Seq { get; set; } = seq;
+    internal GrantState State { get; private set; } = state;
+    internal bool? Approved { get; private set; } = approved;
+    internal long Seq { get; private set; } = seq;
     internal string? OperationId { get; } = operationId;
-    internal AuthorizationProvenance? Provenance { get; set; } = provenance;
+    internal AuthorizationProvenance? Provenance { get; private set; } = provenance;
+
+    internal bool TryApply(GrantAction action, long seq, AuthorizationProvenance provenance)
+    {
+        var stepped = HarnessDecisions.StepGrant(State, action, true);
+        if (stepped.Kind != GrantOutcomeKind.Next) return false;
+        State = stepped.State!.Value;
+        if (action == GrantAction.Approve || action == GrantAction.Consume) Approved = true;
+        else if (action == GrantAction.Reject) Approved = false;
+        Seq = seq;
+        Provenance = provenance with
+        {
+            DecisionSeq = seq,
+            Consumed = State == GrantState.Consumed
+        };
+        return true;
+    }
 }
 
 // #63. Versioned, immutable capability snapshot frozen before TurnStarted.
@@ -428,14 +456,33 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
         string SourceDigest, string PermissionRevision,
         string? Kind=null, string? Workspace=null, long DroppedBeyondCapBytes=0, bool Cleaned=false);
 
+    private enum ArtifactSlotState { Absent, Stored, Cleaned }
+
     private readonly string directory = Wire.Absolute(root);
     private readonly HashSet<string> accepted = new(owners ?? new[]{identity}, StringComparer.Ordinal) { identity };
 
     private string BlobPath(string digest) => Path.Combine(directory, digest + ".blob");
     private string MetaPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".meta");
     private string CleanedPath(string artifactId) => Path.Combine(directory, Wire.RequireId(artifactId) + ".cleaned");
-    internal bool IsCleaned(string artifactId) => Wire.ValidId(artifactId) &&
-        LocalPathProbe.InspectKind(CleanedPath(artifactId)) == LocalPathEntryKind.RegularFile;
+
+    private ArtifactSlotState InspectState(string artifactId)
+    {
+        if (!Wire.ValidId(artifactId)) return ArtifactSlotState.Absent;
+        if (LocalPathProbe.InspectKind(CleanedPath(artifactId)) == LocalPathEntryKind.RegularFile)
+            return ArtifactSlotState.Cleaned;
+        if (LocalPathProbe.InspectKind(MetaPath(artifactId)) == LocalPathEntryKind.RegularFile)
+            return ArtifactSlotState.Stored;
+        return ArtifactSlotState.Absent;
+    }
+
+    internal bool IsCleaned(string artifactId) => InspectState(artifactId) == ArtifactSlotState.Cleaned;
+
+    private void ClearCleanedTombstone(string artifactId)
+    {
+        var cleaned = CleanedPath(artifactId);
+        if (LocalPathProbe.InspectKind(cleaned) == LocalPathEntryKind.RegularFile)
+            File.Delete(cleaned);
+    }
 
     internal (ArtifactRef? Reference, bool StoragePaused) MaterializeCommandOutput(
         Conversation session, AccessGrant grant, string stepKey, string command, string fullText,
@@ -464,6 +511,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
                 rawBytes.Length, lineCount, "cmd:" + stepKey, command, digest, grant.Revision,
                 Kind: "command_output", Workspace: session.Workspace, DroppedBeyondCapBytes: droppedBeyondCapBytes, Cleaned: false);
             Wire.Write(MetaPath(artifactId), JsonSerializer.SerializeToUtf8Bytes(meta, Wire.Json), false);
+            ClearCleanedTombstone(artifactId);
         }
         catch (IOException ex) when (storage?.Report(ex, "artifacts") == true)
         {
@@ -487,9 +535,9 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
         Wire.RequireId(artifactId);
         var metaPath = MetaPath(artifactId);
         var cleanedPath = CleanedPath(artifactId);
+        var slot = InspectState(artifactId);
         string? digestToDrop = null;
-        var hasMeta = LocalPathProbe.InspectKind(metaPath) == LocalPathEntryKind.RegularFile;
-        if (hasMeta)
+        if (LocalPathProbe.InspectKind(metaPath) == LocalPathEntryKind.RegularFile)
         {
             try
             {
@@ -506,7 +554,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
             }
             catch { }
         }
-        else if (LocalPathProbe.InspectKind(cleanedPath) != LocalPathEntryKind.RegularFile)
+        else if (slot == ArtifactSlotState.Absent)
         {
             OwnerOnlyPath.EnsureDirectory(directory);
             Wire.Write(cleanedPath, [], false);
@@ -553,12 +601,12 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
             throw new DeskError("NOT_FOUND");
         }
 
-        if (LocalPathProbe.InspectKind(CleanedPath(artifactId)) == LocalPathEntryKind.RegularFile)
+        var slot = InspectState(artifactId);
+        if (slot == ArtifactSlotState.Cleaned)
             throw new DeskError("CLEANED");
-
-        var metaPath = MetaPath(artifactId);
-        if (LocalPathProbe.InspectKind(metaPath) != LocalPathEntryKind.RegularFile)
+        if (slot != ArtifactSlotState.Stored)
             throw new DeskError("NOT_FOUND");
+        var metaPath = MetaPath(artifactId);
         var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
         if (meta is not { SchemaVersion: 1 } || !accepted.Contains(meta.Owner) ||
             meta.ArtifactId != artifactId || meta.Kind != "command_output")
@@ -609,6 +657,7 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
             rawBytes.Length, lineCount, material.Source.Id, material.Source.Name,
             material.Source.Digest, grant.Revision);
         Wire.Write(MetaPath(artifactId), JsonSerializer.SerializeToUtf8Bytes(meta, Wire.Json), false);
+        ClearCleanedTombstone(artifactId);
 
         // Clip head + tail using surrogate-safe clipping without splitting UTF-16 pairs or UTF-8 runes.
         var targetChars = Math.Max(64, Math.Min(raw.Length / 2, Math.Max(64, (budgetBytes - 256) / 3)));
@@ -647,12 +696,12 @@ internal sealed class ArtifactStore(string root, string identity, IReadOnlyList<
         if (entry.PermissionRevision != grant.Revision) throw new DeskError("REVOKED");
         var material = grant.Read(entry.SourceId);
         if (material.Source.Digest != entry.SourceDigest) throw new DeskError("CHANGED");
-        if (LocalPathProbe.InspectKind(CleanedPath(artifactId)) == LocalPathEntryKind.RegularFile)
+        var slot = InspectState(artifactId);
+        if (slot == ArtifactSlotState.Cleaned)
             throw new DeskError("CLEANED");
-
-        var metaPath = MetaPath(artifactId);
-        if (LocalPathProbe.InspectKind(metaPath) != LocalPathEntryKind.RegularFile)
+        if (slot != ArtifactSlotState.Stored)
             throw new DeskError("DENIED");
+        var metaPath = MetaPath(artifactId);
         var meta = JsonSerializer.Deserialize<Meta>(Wire.Read(metaPath, 8192), Wire.Json);
         if (meta is not { SchemaVersion: 1 } || !accepted.Contains(meta.Owner) || meta.SessionId != session.Id ||
             meta.ArtifactId != artifactId || meta.Digest != entry.Digest ||

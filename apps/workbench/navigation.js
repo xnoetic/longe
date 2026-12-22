@@ -3,9 +3,10 @@
 let directory=[],forking=false,queuedOpen=null,starting=false,queuedStart=null,preparing=false
 // The rail is in the host's document, so it stays clickable while this page is still busy.
 // What it asks for then waits for its turn. Only the newest request is kept.
-const unsettled=()=>opening||starting||applying
+const unsettled=()=>opening||starting||applying||sending
 function modal(title,content,label,action){
   const dialog=$('organizer')
+  if(dialog.open)dialog.close()
   delete dialog.dataset.kind
   $('organizerTitle').textContent=title
   $('organizerContent').replaceChildren(...content)
@@ -14,12 +15,13 @@ function modal(title,content,label,action){
   bar.replaceChildren(cancel)
   if(action){
     const ok=button(label,async()=>{
+      if(ok.disabled||aborted)return
       ok.disabled=true
       try{dialog.close();await action()}finally{ok.disabled=false}
     },'primary')
     bar.append(ok)
   }
-  if(!dialog.open)dialog.showModal()
+  dialog.showModal()
   cancel.focus({preventScroll:true})
 }
 function pop(anchor,options){
@@ -93,7 +95,7 @@ async function startSession(request={}){
   const {projectSession,clean=false,carry=false}=request
   // A click while the last one is still saving its draft is a request, not noise.
   if(starting){queuedStart=request;return}
-  if(sending||opening||aborted||composing)return
+  if(sending||opening||aborted||composing||(presenting&&!applying))return
   starting=true
   actions()
   try{
@@ -128,11 +130,11 @@ async function startSession(request={}){
     actions()
     const next=queuedStart
     queuedStart=null
-    if(queuedOpen&&!opening&&!sending&&!pending&&!conflict&&!dirty&&!aborted){
+    if(queuedOpen&&!opening&&!sending&&!presenting&&!pending&&!conflict&&!dirty&&!aborted){
       const replay=queuedOpen
       queuedOpen=null
       await workspaceAction(replay)
-    }else if(next)await startSession(next)
+    }else if(next&&!aborted)await startSession(next)
   }
 }
 async function forkSession(parent,through){
@@ -156,7 +158,7 @@ async function changeSession(selection){
   if(sending||pending||opening||aborted||composing)return
   if(spacePaused())throw Error('STORAGE_PAUSED')
   await flush()
-  if(dirty||conflict)return
+  if(dirty||conflict||aborted)return
   const sessions=await list()
   const row=sessions.find(r=>r.session===selection.session)
   const verb=selection.verb
@@ -195,10 +197,12 @@ async function changeSession(selection){
       await call('stop',{session:row.session,task:row.task})
       for(let i=0;i<45&&!aborted;i++){
         const next=(await list()).find(t=>t.session===row.session)
+        if(aborted)return
         if(!next||next.task!==row.task)throw Error('STALE')
         if(!next.busy)return commit(undefined,next.seq)
         await new Promise(resolve=>setTimeout(resolve,180))
       }
+      if(aborted)return
       throw Error('BUSY')
     })
   }else await commit()
@@ -234,7 +238,7 @@ async function batchChange({verb,sessions}) {
   if(!title||!sessions.length||sending||pending||opening||aborted||composing)return
   if(spacePaused())throw Error('STORAGE_PAUSED')
   await flush()
-  if(dirty||conflict)return
+  if(dirty||conflict||aborted)return
   const targets=(await list()).filter(row=>sessions.includes(row.session))
   if(targets.length!==sessions.length||targets.some(s=>s.busy||s.blank||s.orphan||s.readOnly||s.tutorial||
     !!s.archived!==(verb==='restore')))throw Error('STALE')
@@ -291,7 +295,10 @@ async function workspaceAction(selection){
     if(selection.session)return choose(selection.session,{tutorial:true})
     return choose(null,{tutorial:true,exercise:selection.exercise!==false})
   }
-  if(selection.action==='batch')return batchChange(selection)
+  if(selection.action==='batch'){
+    if(unsettled()){queuedOpen=selection;return}
+    return batchChange(selection)
+  }
   if(selection.action==='command'){
     if(unsettled()&&selection.name!=='help'){queuedOpen=selection;return}
     return runCommand(selection.name)

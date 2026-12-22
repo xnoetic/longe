@@ -40,6 +40,26 @@ internal sealed record Charge(string Id,string Job,string Stage,string Model,str
     DateTimeOffset? ReservedAt=null,long? FirstTextMs=null,long? ElapsedMs=null,string? Error=null);
 internal sealed record Charging(int Version,string Owner,Charge[] Rows);
 
+internal enum GoChargeState { Pending, Settled, Failed, Assumed, Blocked }
+
+internal static class GoChargeStateRules
+{
+    internal static bool TryParse(string? value,out GoChargeState state)
+    {
+        switch (value)
+        {
+            case "pending": state=GoChargeState.Pending; return true;
+            case "settled": state=GoChargeState.Settled; return true;
+            case "failed": state=GoChargeState.Failed; return true;
+            case "assumed": state=GoChargeState.Assumed; return true;
+            case "blocked": state=GoChargeState.Blocked; return true;
+            default: state=default; return false;
+        }
+    }
+
+    internal static bool IsUnsettled(string? state)=>state is "pending" or "blocked";
+}
+
 internal sealed class GoLedger(string root,string owner,TimeProvider clock)
 {
     private readonly string directory=Wire.Absolute(root);
@@ -51,6 +71,14 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
         var value=JsonSerializer.Deserialize<Checked>(Wire.Read(FileName,1024*1024),Wire.Json);
         if (value?.Data?.Version!=1 || value.Data.Owner!=owner || value.Data.Rows==null ||
             value.Digest!=Wire.Digest(value.Data)) throw new DeskError("LEDGER");
+        foreach (var row in value.Data.Rows)
+        {
+            if (row==null || !GoChargeStateRules.TryParse(row.State,out var state) ||
+                row.ReservedInput<0 || row.ReservedOutput<0 || row.ReservedCost<0 || row.ReservedPoints<0 ||
+                state==GoChargeState.Settled && (row.Actual==null || row.Points==null) ||
+                state==GoChargeState.Assumed && row.Points==null)
+                throw new DeskError("LEDGER");
+        }
         return value.Data;
     }
     private void Save(Charging data)=>Wire.Write(FileName,
@@ -67,7 +95,8 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
     {
         using var lease=Own();
         var book=Read();
-        if (number<1 || number>book.Rows.Length || book.Rows[number-1] is not {State:"pending"} row)
+        if (number<1 || number>book.Rows.Length || book.Rows[number-1] is not { } row ||
+            !GoChargeStateRules.IsUnsettled(row.State))
             throw new DeskError("STALE");
         book.Rows[number-1]=row with {Points=row.ReservedPoints,State="assumed"};
         Save(book);
@@ -75,7 +104,7 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
 
     internal void RequireSettled()
     {
-        if (Read().Rows.Any(x=>x.State is "pending" or "blocked")) throw new DeskError("UNSETTLED");
+        if (Read().Rows.Any(x=>GoChargeStateRules.IsUnsettled(x.State))) throw new DeskError("UNSETTLED");
     }
     internal object Summary()
     {
@@ -97,7 +126,7 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
             input=rows.Sum(x=>x.Actual?.Input ?? x.ReservedInput),
             output=rows.Sum(x=>x.Actual?.Output ?? x.ReservedOutput),
             points=rows.Sum(x=>x.Points ?? x.ReservedPoints),
-            blocked=rows.Any(x=>x.State is "pending" or "blocked")};
+            blocked=rows.Any(x=>GoChargeStateRules.IsUnsettled(x.State))};
     }
 
     // G1 and G2 advance only after an explicit review. A regression handoff is a
@@ -126,7 +155,7 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
 
     private Charge Preview(GoPermit permit,string conversation,int estimated,Charge[] rows)
     {
-        if (rows.Any(x=>x.State is "pending" or "blocked")) throw new DeskError("UNSETTLED");
+        if (rows.Any(x=>GoChargeStateRules.IsUnsettled(x.State))) throw new DeskError("UNSETTLED");
         var now=clock.GetUtcNow();
         var price=permit.Price;
         var limit=permit.Limit;
@@ -185,9 +214,10 @@ internal sealed class GoLedger(string root,string owner,TimeProvider clock)
             usage.Write1h!=0 || usage.Write5m!=0) throw new DeskError("BILLING");
         var points=usage.Allowance.Value*100m/permit.Price.Monthly;
         if (points>hold.ReservedPoints) throw new DeskError("BILLING");
+        var safeError=state=="failed" && error is {Length:>0 and <=40} &&
+            error.All(c=>c is (>='A' and <='Z') or (>='0' and <='9') or '_') ? error : null;
         book.Rows[^1]=hold with {Actual=usage,Points=points,State=state,FirstTextMs=firstTextMs,
-            ElapsedMs=elapsedMs,Error=error is "REFUSAL" or "TRUNCATED" or "INVALID_TOOL_ARGUMENTS" or
-                "EMPTY_RESPONSE" ? error : null};
+            ElapsedMs=elapsedMs,Error=safeError};
         Save(book);
     }
 }
