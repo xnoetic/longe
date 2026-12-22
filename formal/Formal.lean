@@ -26,3 +26,5 @@ import Formal.TurnCheck
 import Formal.TurnCheckVectors
 import Formal.ColdReview
 import Formal.ColdReviewVectors
+import Formal.Wiring
+import Formal.WiringVectors

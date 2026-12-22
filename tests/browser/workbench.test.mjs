@@ -2884,6 +2884,8 @@ test('S-40 S-41 S-43 / project tools default to ask, support Cindy 4 tiers befor
   down()
   page=await launch();desk=await openApp(page);owner=dialog(page)
   await page.locator('#projects .sessionRow').filter({hasText:'动手改通知'}).locator('button').first().click()
+  // The mode label reads 默认权限 before the session arrives, so wait for its record first.
+  await desk.locator('#record [data-kind=answer]').nth(3).waitFor()
   await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
   assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'')
   // Only when the folder is genuinely moved on disk does restart mark it stale until re-selected.
@@ -2892,14 +2894,14 @@ test('S-40 S-41 S-43 / project tools default to ask, support Cindy 4 tiers befor
   renameSync(folder,folder+'-away')
   page=await launch();desk=await openApp(page);owner=dialog(page)
   await page.locator('#projects .sessionRow').filter({hasText:'动手改通知'}).locator('button').first().click()
+  await desk.locator('#permissions[data-stale-folder=true]').waitFor()
   await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
-  assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'true')
   renameSync(folder+'-away',folder)
   await desk.locator('#permissions').click()
   await access(page).getByRole('button',{name:'重新选择项目文件夹…'}).click()
   await chooseFolder('使用这个文件夹')
+  await desk.locator('#permissions[data-stale-folder=""]').waitFor()
   await desk.locator('#mode').filter({hasText:'默认权限'}).waitFor()
-  assert.equal(await desk.locator('#permissions').getAttribute('data-stale-folder'),'')
   assert.deepEqual([errors,outside],[[],[]])
 })
 
