@@ -2293,6 +2293,96 @@ test('S-36 / two presses of Escape stop a task from the moment the stop button c
   assert.deepEqual([errors,outside],[[],[]])
 })
 
+// R-25. The page refuses nothing it can take a moment later. Each case holds one read, so the paste
+// always lands while the page is still settling.
+test('S-54 / files pasted while the page is settling wait for it and stay with that conversation',
+  {timeout:90000},async t=>{
+  const {launch,errors,outside,temp}=await entry(t)
+  const page=await launch(),desk=await openApp(page),owner=dialog(page)
+  const model=await loopbackModel(t)
+  await checkGeometry(page,1360,820)
+  await model.connect(page)
+  const rail=page.locator('#projects'),start=page.locator('#newSession'),input=desk.locator('#input')
+  const files=desk.locator('#fileRail .file:not(.adding)'),adding=desk.locator('#fileRail .adding')
+  const ready=desk.locator('#add:enabled'),current=()=>desk.locator('body').evaluate(()=>session)
+  const stored=[]
+  await page.route('**/api/service',route=>{
+    const sent=route.request().postDataJSON()
+    if(sent.operation==='attach')stored.push([sent.input.session,sent.input.name])
+    return route.fallback()
+  })
+  const paste=name=>input.evaluate((el,name)=>{
+    const data=new DataTransfer()
+    data.items.add(new File(['周五前交齐'],name,{type:'text/plain'}))
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+  },name)
+  await input.fill('先放在这里的草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  const chat=await current(),folder=join(temp,'周报')
+  mkdirSync(folder)
+  await button(rail,'添加项目').click()
+  await owner.getByLabel('项目文件夹',{exact:true}).fill(folder)
+  await button(owner,'添加项目').click()
+  await owner.waitFor({state:'hidden'})
+  await rail.locator('.projectHead.currentProject').waitFor()
+  await ready.waitFor()
+  const project=await current()
+  assert.notEqual(project,chat)
+  // The old conversation is still on screen. Its file must not turn up in the one that opens next.
+  let read=await hold(page,'service',sent=>sent.operation==='list')
+  await start.click()
+  await read.held
+  await paste('留在原处.txt')
+  await adding.filter({hasText:'留在原处.txt'}).waitFor()
+  read.release()
+  await ready.waitFor()
+  await desk.locator('#toast').filter({hasText:'未添加完的附件没有保留'}).waitFor()
+  assert.equal(await current(),chat)
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  assert.deepEqual([await files.count(),await adding.count(),stored],[0,0,[]])
+  // The new conversation is on screen, and the page is still reading the list behind it.
+  await rail.locator('.projectAdd').press('Enter')
+  await rail.locator('.projectHead.currentProject').waitFor()
+  await ready.waitFor()
+  assert.equal(await current(),project)
+  let opened=false
+  read=await hold(page,'service',sent=>{
+    if(sent.operation==='snapshot'&&sent.input.session===chat)opened=true
+    return opened&&sent.operation==='list'
+  })
+  await start.click()
+  await read.held
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  assert.equal(await desk.locator('#add').isDisabled(),true)
+  await paste('提醒.txt')
+  await adding.filter({hasText:'提醒.txt'}).waitFor()
+  assert.deepEqual(stored,[])
+  read.release()
+  await files.filter({hasText:'提醒.txt'}).waitFor()
+  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  assert.deepEqual(stored,[[chat,'提醒.txt']])
+  // A file pasted during a send belongs to the next message, not to the one on its way.
+  let submitted=false
+  read=await hold(page,'service',sent=>{
+    if(sent.operation==='submit')submitted=true
+    return submitted&&sent.operation==='list'
+  })
+  await say(page,'慢慢整理一下',false)
+  await read.held
+  await paste('下一条.txt')
+  await adding.filter({hasText:'下一条.txt'}).waitFor()
+  read.release()
+  await files.filter({hasText:'下一条.txt'}).waitFor()
+  assert.equal(await files.count(),1)
+  assert.deepEqual(stored[1],[chat,'下一条.txt'])
+  const sent=desk.locator('#record [data-kind=accepted]')
+  assert.deepEqual([await sent.getByText('提醒.txt').count(),await sent.getByText('下一条.txt').count()],[1,0])
+  await expectSoon(()=>model.waiting()===1)
+  model.release()
+  await desk.locator('#record [data-kind=answer]').waitFor()
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 test('S-44 S-38 / a running task shows its to-do list, asks and continues with the answer',
   {timeout:90000},async t=>{
   const {launch,errors,outside}=await entry(t)

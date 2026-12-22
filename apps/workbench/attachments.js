@@ -4,7 +4,7 @@
 const fileLimits={count:10,total:16*1024*1024,picked:20*1024*1024,image:3584*1024,text:256*1024,
   side:8192,source:64e6,pixels:2048*2048,piece:513*1024}
 const fileNotes=new Map(),fileThumbs=new Map()
-let adding=[],fileTurn=0,dragDepth=0
+let adding=[],fileTurn=0,dragDepth=0,settling=[]
 const draftFiles=()=>state?.attachments||[]
 const isErased=f=>!!state?.erased?.includes(f.id)
 const isImage=f=>f.type!=='text/plain'
@@ -122,15 +122,26 @@ function base64(data){
 // ---- Keeping it with the draft
 async function attachFiles(files,folders=new Set()){
   if(!files.length)return
-  if(!canAttach())return toast('现在不能添加附件')
   const turn=fileTurn,failed=[],fail=(name,e)=>failed.push('「'+name+'」'+msg(e))
+  const rows=files.map(file=>({id:id(),name:file.name||'附件',size:file.size,file}))
+  // Opening a conversation and sending end by themselves, so these files wait instead of being refused.
+  // They stay with the conversation they were given to.
+  if(unsettled()){
+    adding.push(...rows)
+    actions()
+    while((unsettled()||presenting)&&!aborted)await new Promise(done=>settling.push(done))
+    if(aborted)return
+    if(turn!==fileTurn)return toast('未添加完的附件没有保留')
+    adding=adding.filter(a=>!rows.includes(a))
+    actions()
+  }
+  if(!canAttach())return toast('现在不能添加附件')
   const room=fileLimits.count-draftFiles().length-adding.length
   const accepted=[]
-  for(const file of files){
-    const name=file.name||'附件'
-    if(folders.has(file))failed.push('「'+name+'」是文件夹，请选择其中的文件。')
-    else if(accepted.length>=room)fail(name,Error('ATTACHMENT_LIMIT'))
-    else accepted.push({id:id(),name,size:file.size,file})
+  for(const row of rows){
+    if(folders.has(row.file))failed.push('「'+row.name+'」是文件夹，请选择其中的文件。')
+    else if(accepted.length>=room)fail(row.name,Error('ATTACHMENT_LIMIT'))
+    else accepted.push(row)
   }
   adding.push(...accepted)
   hide();actions()

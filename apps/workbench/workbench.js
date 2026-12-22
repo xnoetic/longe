@@ -205,6 +205,7 @@ function restoreUnsaved(){
 // matter here: the task has been accepted and can be stopped.
 const stoppable=()=>!!state?.busy&&state.phase!=='stopping'&&!aborted&&!opening
 function actions(){
+  if(!unsettled()&&!presenting)for(const go of settling.splice(0))go()
   renderAttachments();renderErased()
   // Starting a conversation ends by closing what was opened meanwhile, so nothing may open.
   const locked=aborted||opening||starting||sending||!!presenting
