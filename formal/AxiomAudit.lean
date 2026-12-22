@@ -192,6 +192,8 @@ import Formal
 #print axioms Formal.LiupeiReins.drift_withdraws
 #print axioms Formal.Admission.formalCheck_accept
 #print axioms Formal.Admission.accepted_iff
+#print axioms Formal.Admission.accepted_interfaces
+#print axioms Formal.Admission.interfaces_relax_nothing
 #print axioms Formal.Admission.declarations_dominate
 #print axioms Formal.Admission.declarations_never_accepted
 #print axioms Formal.Admission.listed_exact

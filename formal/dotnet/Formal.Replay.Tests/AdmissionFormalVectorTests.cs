@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>Host R-11..R-15, R-22, R-24. Replay Formal.Admission on the shipped Longe.Core.Admission.</summary>
+/// <summary>Host R-11..R-15, R-22, R-24, R-29. Replay Formal.Admission on the shipped Longe.Core.Admission.</summary>
 public sealed class AdmissionFormalVectorTests
 {
     private const string FileName = "admission-vectors.json";
@@ -34,12 +34,16 @@ public sealed class AdmissionFormalVectorTests
     };
 
     private static HostFacts Host(FormalVector v) =>
-        new(v.GetBoolean("mode"), Strings(v, "registered"), Strings(v, "contracts").Select(ParseContract).ToArray());
+        new(v.GetBoolean("mode"), Strings(v, "registered"), Strings(v, "contracts").Select(ParseContract).ToArray())
+            { Interfaces = Strings(v, "interfaces") };
 
     private static PackageFacts Facts(FormalVector v, bool withSigner = true) =>
         new(withSigner && v.GetBoolean("envelope"), withSigner ? SignerOf(v.GetString("signer")) : Signer.Unknown,
             Strings(v, "declarations").Select(Kind).ToArray(), v.GetBoolean("outdated"), v.GetBoolean("fields"),
-            v.GetString("contract"), Strings(v, "capabilities"), Strings(v, "experimental"));
+            v.GetString("contract"), Strings(v, "capabilities"), Strings(v, "experimental"))
+        {
+            Provides = Strings(v, "provides"), Consumes = Strings(v, "consumes"), Supersedes = Strings(v, "supersedes")
+        };
 
     private static string Text(AdmissionVerdict verdict) =>
         verdict.Accepted is { } c ? "accept:" + c.Version :
@@ -66,6 +70,10 @@ public sealed class AdmissionFormalVectorTests
             case "caps":
                 Assert.Equal(v.Get("expected").GetBoolean(),
                     Admission.Allowed(Version3.Parse(v.GetString("version"))!.Value, Strings(v, "capabilities")));
+                break;
+            case "interface":
+                var text = v.GetString("text");
+                Assert.Equal(Expected(), !Interfaces.Named(text) ? "invalid" : Interfaces.Reserved(text) ? "reserved" : "named");
                 break;
             case "inspect":
                 Assert.Equal(Expected(), Text(Admission.Inspect(Host(v), Facts(v))));
@@ -94,6 +102,6 @@ public sealed class AdmissionFormalVectorTests
     public void EveryOpIsReplayed()
     {
         var ops = FormalVectors.All(FileName).Select(v => v.Op).Distinct().ToArray();
-        Assert.Equal(new[] { "range", "select", "caps", "inspect", "update", "reinstall", "pack" }, ops);
+        Assert.Equal(new[] { "range", "select", "caps", "interface", "inspect", "update", "reinstall", "pack" }, ops);
     }
 }
