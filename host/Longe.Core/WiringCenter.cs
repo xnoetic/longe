@@ -233,7 +233,7 @@ public sealed partial class ApplicationCenter
     // R-34. The list the preview shows and the commit computes again.
     private WiringMark[] Taken(string id, string action, VerifiedPackage? candidate) =>
         wiring == null || candidate?.Application is not { Supersedes: { Length: > 0 } supersedes } ? [] :
-            Wiring.Taken(WiringWorld(),wiring,id,Offers(candidate),supersedes,action is "install" or "reinstall");
+            Wiring.Taken(WiringWorld(),wiring,id,Offers(candidate),supersedes,action);
 
     private TakeoverLine[] TakeoverLines(WiringMark[] marks)
     {

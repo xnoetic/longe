@@ -306,6 +306,8 @@ import Formal
 #print axioms Formal.Wiring.unmarked_keeps_direction
 #print axioms Formal.Wiring.undeclared_takes_nothing
 #print axioms Formal.Wiring.upgrade_takes_nothing
+#print axioms Formal.Wiring.failed_first_install_is_an_install
+#print axioms Formal.Wiring.restore_takes_nothing
 #print axioms Formal.Wiring.taken_is_declared
 #print axioms Formal.Wiring.stale_preview_changes_nothing
 #print axioms Formal.Wiring.grant_points
@@ -351,6 +353,9 @@ import Formal
 #print axioms Formal.Wiring.delivered_is_current
 #print axioms Formal.Wiring.step_passed
 #print axioms Formal.Wiring.run_passed
+#print axioms Formal.Wiring.step_gen
+#print axioms Formal.Wiring.run_gen
+#print axioms Formal.Wiring.installed_once_restores_quietly
 #print axioms Formal.Wiring.late_result_is_dropped
 #print axioms Formal.Wiring.step_forgets
 #print axioms Formal.Wiring.dropped_consent_never_delivers

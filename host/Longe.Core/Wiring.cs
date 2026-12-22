@@ -170,11 +170,15 @@ public static class Wiring
         return Find(world,user).Offer(name) is { } own ? (user,own.Digest) : null;
     }
 
-    /// <summary>R-34 (taken). The takeover list of an install. Upgrading, enabling, restoring and reinstalling
-    /// the same version take over nothing.</summary>
+    /// <summary>R-34, D-93 (installs). An application still at generation 0 was never installed: its first trial
+    /// failed. Trying again is recorded as a restore and counts as an install.</summary>
+    public static bool Installs(string action, long generation) =>
+        action is "install" or "reinstall" || action == "restore" && generation == 0;
+
+    /// <summary>R-34 (taken). The takeover list. Only an install takes over.</summary>
     public static WiringMark[] Taken(IReadOnlyList<WiringNode> world, WiringLedger ledger, string id,
-        IReadOnlyList<(string Interface, string Digest)> offers, IReadOnlyCollection<string> supersedes, bool install) =>
-        !install || supersedes.Count == 0 ? [] : world.Where(u => u.Id != id).SelectMany(u => offers
+        IReadOnlyList<(string Interface, string Digest)> offers, IReadOnlyCollection<string> supersedes, string action) =>
+        !Installs(action,Find(world,id).Generation) || supersedes.Count == 0 ? [] : world.Where(u => u.Id != id).SelectMany(u => offers
             .Where(o => supersedes.Contains(o.Interface) && u.Use(o.Interface) is { Many: false } &&
                 Current(world,ledger,u.Id,o.Interface) is { } now && now.Provider != id && now.Digest == o.Digest)
             .Select(o => new WiringMark(u.Id,o.Interface))).ToArray();

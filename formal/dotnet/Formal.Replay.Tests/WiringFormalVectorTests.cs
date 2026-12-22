@@ -74,7 +74,7 @@ public sealed class WiringFormalVectorTests
             case "activate":
                 var package = act.GetProperty("package");
                 var (offers, before) = (Offers(package), Get(Text(act, "app")));
-                var taken = Wiring.Taken(world, ledger, before.Id, offers, Supersedes(package), act.GetProperty("install").GetBoolean());
+                var taken = Wiring.Taken(world, ledger, before.Id, offers, Supersedes(package), Text(act, "how"));
                 if (!taken.SequenceEqual(Items(act, "seen").Select(m => new WiringMark(Text(m, "user"), Text(m, "interface")))))
                     return ("TAKEOVER_CHANGED", ledger);
                 var after = before with
@@ -134,7 +134,7 @@ public sealed class WiringFormalVectorTests
             case "taken":
                 var package = v.Get("package");
                 Assert.Equal(v.GetString("expected"), string.Join(",", Wiring.Taken(World(v), Ledger(v), v.GetString("app"),
-                    Offers(package), Supersedes(package), v.GetBoolean("install")).Select(m => m.User + ":" + m.Interface)));
+                    Offers(package), Supersedes(package), v.GetString("how")).Select(m => m.User + ":" + m.Interface)));
                 break;
             case "play":
                 var (apps, ledger, outcomes) = (new List<WiringNode>(), WiringLedger.Empty, new List<string>());

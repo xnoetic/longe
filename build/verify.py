@@ -110,7 +110,7 @@ def unit():
     # Host R-29 to R-36. The model's whole sequences on real installations, and one held call per way it can end.
     wired = {"sequences": sum(".CenterScenarios.FormalSequencesHoldOnRealInstallations(" in name for name in names),
              "ended": sum(".CenterScenarios.A76_ACallThatOutlivesItsWiringIsNotDelivered(" in name for name in names)}
-    if wired != {"sequences": 42, "ended": 12}:
+    if wired != {"sequences": 46, "ended": 12}:
         raise ValueError(f"Missing wiring sequences or in-flight cases: {wired}")
     required = {"D27_PreviousMainIsRetiredButTheCurrentWorkbenchIsLive",
                 "S21_CatalogueSignatureBindsTheExactPackage",
@@ -235,7 +235,7 @@ def formal():
     for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 610),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
                                 ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 154),
-                                ("wiring-vectors.json", "WiringFormalVectorTests", 244)):
+                                ("wiring-vectors.json", "WiringFormalVectorTests", 253)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]

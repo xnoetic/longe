@@ -403,8 +403,10 @@ public sealed partial class CenterScenarios
         await Close(host);
     }
 
-    [Fact]
-    public async Task A71_A74_OneConfirmationTakesOverEveryListedUserAndNothingGoesBackByItself()
+    [Theory]
+    [InlineData("1.0.0")]
+    [InlineData("1.0.1")]
+    public async Task A71_A74_OneConfirmationTakesOverEveryListedUserAndNothingGoesBackByItself(string retry)
     {
         var host = await Open();
         var center = host.Center;
@@ -425,13 +427,20 @@ public sealed partial class CenterScenarios
         Assert.Equal("failed",(await center.ApplyAsync(crash with { Trial=crash.Trial! with { Ready=false } })).Phase);
         Assert.Equal(ledger,File.ReadAllBytes(Path.Combine(home,WiringLedger.File)));
 
-        // R-34 as written: trying again after a failed first trial is a restore, and a restore takes over nothing
-        // (open question M4-36). Uninstalled first, it is an install again.
+        // D-93. It was never installed, so trying again is still an install, recorded as a restore: the same list,
+        // for the same package and for a newer one, and it is refused without that list.
         var memo = crash.Key;
-        Assert.Equal(("restore",0),(center.Inspect(MemoApp()).Action,center.Inspect(MemoApp()).Takeover.Length));
-        await Do(center,memo,"uninstall");
+        foreach (var again in new[] { MemoApp(),MemoApp("1.0.1") })
+            Assert.Equal(("restore",2),(center.Inspect(again).Action,center.Inspect(again).Takeover.Length));
+        Assert.Equal("TAKEOVER_CHANGED",(await Assert.ThrowsAsync<HostError>(() =>
+            center.ApplyAsync(Agree(center,MemoApp(retry)) with { Takeover=[] }))).Code);
+        Assert.Equal(ledger,File.ReadAllBytes(Path.Combine(home,WiringLedger.File)));
         var generation = App(center,notes).Installation.Generation;
-        await Put(center,MemoApp("1.0.1"));
+        await Put(center,MemoApp(retry));
+        // The receipt that took over is read again by every start.
+        await Close(host);
+        host = await Open();
+        center = host.Center;
         await Visit(center,memo,Says("便签"));
         await Visit(center,notes,Says("随记"));
         Assert.Equal("便签",await Ask(center,await Visit(center,tasks)));
@@ -556,6 +565,14 @@ public sealed partial class CenterScenarios
         await Do(center,memo,"disable");
         await Do(center,memo,"enable");
         await Put(center,Raw(Assert.IsType<string>(MemoApp("1.1.0").Manifest),"memo.html",html:"<!doctype html><html><body>again</body></html>"));
+        // D-93. It has been installed once. Damaged and restored, it takes nothing.
+        Damage(memo);
+        await Close(host);
+        host = await Open();
+        center = host.Center;
+        var repair = center.Inspect(MemoApp("1.1.0"));
+        Assert.Equal(("restore",0),(repair.Action,repair.Takeover.Length));
+        await Put(center,MemoApp("1.1.0"));
         Same();
         Assert.Equal(notes,Row(center,tasks).Provider!.Key);
         // Installed again after an uninstall, it does.
@@ -814,7 +831,9 @@ public sealed partial class CenterScenarios
                             await Do(host.Center,key,"enable");
                             break;
                         }
-                        await host.Center.ApplyAsync(Agree(host.Center,Package(app,act.GetProperty("package"))) with
+                        var decision = Agree(host.Center,Package(app,act.GetProperty("package")));
+                        Assert.Equal(act.GetProperty("how").GetString(),decision.Change.Action);
+                        await host.Center.ApplyAsync(decision with
                         {
                             Takeover=act.GetProperty("seen").EnumerateArray().Select(m =>
                                 new WiringMark(Identity(m.GetProperty("user").GetString()!),m.GetProperty("interface").GetString()!)).ToArray()
@@ -823,6 +842,14 @@ public sealed partial class CenterScenarios
                     case "deactivate":
                         open.Remove(app);
                         await Do(host.Center,key,act.GetProperty("removed").GetBoolean() ? "uninstall" : "disable");
+                        break;
+                    // Never installed: its first trial fails. Its next package is a newer one.
+                    case "damage" when host.Center.State().Applications.All(a => a.Key != key):
+                        using (var bare = JsonDocument.Parse("{\"caps\":[1],\"offers\":[],\"uses\":[],\"supersedes\":[]}"))
+                        {
+                            var first = Agree(host.Center,Package(app,bare.RootElement));
+                            Assert.Equal("failed",(await host.Center.ApplyAsync(first with { Trial=first.Trial! with { Ready=false } })).Phase);
+                        }
                         break;
                     case "damage":
                         open.Remove(app);

@@ -55,8 +55,9 @@ public sealed record Registry(
             if (receipt?.Reason is { } reason && (receipt.Action != "damage" || reason.Length is 0 or > 40)) return false;
             // R-15, D-74 second point. A recorded data version belongs only to an uninstall receipt.
             if (receipt?.Data is { } kept && (receipt.Action != "uninstall" || kept is < 1 or > 1_000_000)) return false;
-            // R-34. Only an install that took effect takes over, and only for the application itself.
-            if (receipt?.Takeover is { } taken && (receipt is not { Action:"install" or "reinstall", Phase:"applied" } ||
+            // R-34. Only an install that took effect takes over, and only for the application itself. The generation
+            // here is the one before this receipt.
+            if (receipt?.Takeover is { } taken && (receipt.Phase != "applied" || !Longe.Core.Wiring.Installs(receipt.Action,generation) ||
                 taken.Length == 0 || !taken.All(c => c is { Valid:true } && c.Provider == identity))) return false;
             if (receipt is null || receipt.RequestId is null || receipt.Fingerprint is not { Length: 64 } ||
                 !seen.Add((receipt.Actor,receipt.RequestId)) || receipt.Revision != ++rev ||
