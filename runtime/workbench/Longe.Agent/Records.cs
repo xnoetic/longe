@@ -7,11 +7,6 @@ using Longe.LocalStorage;
 
 namespace Longe.Agent;
 
-public sealed class DeskError(string code) : Exception(code)
-{
-    public string Code { get; } = code;
-}
-
 // These fields are supplied by the composition root, never by an application or a model.
 public sealed record DeskBinding(string Identity, string Store, long Generation, string PackageHash,
     string[] Services, string EditorVersion, Func<Action,CancellationToken,Task> AtBoundary,

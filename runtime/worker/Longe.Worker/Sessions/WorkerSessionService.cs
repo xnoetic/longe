@@ -43,7 +43,8 @@ public sealed record SubmitTurnRequest(
     int MaxSteps = 12,
     long? SkillCatalogRevision = null,
     string? SkillCatalogDigest = null,
-    IReadOnlyList<string>? SelectedSkillIds = null)
+    IReadOnlyList<string>? SelectedSkillIds = null,
+    string? Executor = null)
 {
     /// <summary>
     /// R-5: Fields outside the contract. Kept only so a client that still sends the layer 1 prompt or white-label
@@ -750,6 +751,10 @@ public sealed class WorkerSessionService(
                 "第 1 层提示词与白标变量只能由管理员在配置中发布，提交回合时不可携带（R-5）。");
         }
 
+        // R-13: chosen for this turn only; nothing is guessed for a value the Worker does not know.
+        if (WorkerLiupei.NormalizeExecutor(request.Executor) is not { } executor)
+            return ServiceOutcome<SubmitTurnResponse>.Fail(StatusCodes.Status400BadRequest, "UNKNOWN_EXECUTOR", "不认识的执行者，只能选 longe 或 liupei（R-13）。");
+
         var requestId = string.IsNullOrWhiteSpace(request.RequestId) ? $"req_{Guid.NewGuid():N}" : request.RequestId.Trim();
         var modelAliasId = string.IsNullOrWhiteSpace(request.ModelAlias) ? WorkerModelRegistry.DefaultInternalAlias : request.ModelAlias.Trim();
         var isByokAlias = WorkerByokService.IsByokAlias(modelAliasId);
@@ -782,6 +787,9 @@ public sealed class WorkerSessionService(
             modelAlias = resolvedModel.AliasId,
             selectedSkillIds = request.SelectedSkillIds ?? []
         });
+        // Added only for 六辔 Agent, so receipts written before R-13 still match a repeated request.
+        if (executor != WorkerLiupei.Longe)
+            fingerprint = CoreDigest.ObjectSha256(new { fingerprint, executor });
 
         var sessionLock = await sessionLocks.AcquireAsync(sessionId, ct).ConfigureAwait(false);
         IDisposable? unusedPlace = null;
@@ -932,6 +940,7 @@ public sealed class WorkerSessionService(
             {
                 userText = request.UserText,
                 modelAlias = resolvedModel.AliasId,
+                executor,
                 profileId = profile.ProfileId,
                 profileRevision = profile.CurrentRevision,
                 profileDigest = profile.ContentDigest,
@@ -994,7 +1003,10 @@ public sealed class WorkerSessionService(
                         resolvedModel,
                         acceptedScope,
                         startWatermark,
-                        assembledPrompt.SystemPrompt,
+                        executor == WorkerLiupei.Liupei
+                            ? assembledPrompt.SystemPrompt + WorkerLiupei.Policy(WorkerLiupei.HasTable(request.UserText))
+                            : assembledPrompt.SystemPrompt,
+                        executor == WorkerLiupei.Liupei ? request.UserText : null,
                         memorySelection.SkippedHighSensitivityCount,
                         conversationHistory,
                         Math.Clamp(request.MaxSteps, 1, 24),
@@ -1107,6 +1119,7 @@ public sealed class WorkerSessionService(
         AcceptedTurnScope accepted,
         SensitivityLevel watermark,
         string frozenSystemPrompt,
+        string? liupeiText,
         int skippedHighSensitivityMemoryCount,
         List<CoreModelMessage> messages,
         int maxSteps,
@@ -1137,14 +1150,78 @@ public sealed class WorkerSessionService(
             requestId,
             userSeq = handle.AcceptedSeq,
             modelAlias = resolvedModel.AliasId,
+            executor = liupeiText is null ? WorkerLiupei.Longe : WorkerLiupei.Liupei,
             profileRevision = inFlightTurn.AcceptedTextRev,
             profileDigest = acceptedProfileDigest,
             skippedHighSensitivityMemoryCount,
             watermark = watermark.ToString()
         }, CoreDigest.Json));
 
+        Task CompleteAsync(string text, int inputTokens, int outputTokens, long textRevision) =>
+            EndTurnAsync(
+                handle,
+                "completed",
+                "turn.completed",
+                [
+                    new WorkerEntryDraft("assistant", "assistant_message", text, JsonSerializer.Serialize(new
+                    {
+                        text,
+                        profileRevision = textRevision,
+                        profileDigest = acceptedProfileDigest
+                    }, CoreDigest.Json)),
+                    new WorkerEntryDraft("system", "turn_completed", "completed", JsonSerializer.Serialize(new
+                    {
+                        inputTokens,
+                        outputTokens,
+                        profileRevision = textRevision,
+                        profileDigest = acceptedProfileDigest,
+                        skippedHighSensitivityMemoryCount,
+                        watermark = watermark.ToString()
+                    }, CoreDigest.Json))
+                ],
+                committed => JsonSerializer.Serialize(new
+                {
+                    taskId,
+                    requestId,
+                    status = "completed",
+                    assistantText = text,
+                    finalSeq = committed[1].Seq,
+                    assistantSeq = committed[0].Seq,
+                    profileRevision = textRevision,
+                    profileDigest = acceptedProfileDigest,
+                    watermark = watermark.ToString(),
+                    skippedHighSensitivityMemoryCount
+                }, CoreDigest.Json),
+                watermark);
+
         try
         {
+            if (liupeiText is not null)
+            {
+                // R-13: refused topics reach neither the kernel nor the model; a table is computed before the model speaks.
+                if (WorkerLiupei.Refusal(liupeiText) is { } refusal)
+                {
+                    await CompleteAsync(refusal, 0, 0, inFlightTurn.AcceptedTextRev).ConfigureAwait(false);
+                    return;
+                }
+                if (WorkerLiupei.HasTable(liupeiText))
+                {
+                    var result = WorkerLiupei.Serialize(WorkerLiupei.Run(liupeiText));
+                    // Its own kind, so no enterprise tool can pass its output off as the kernel's.
+                    await store.AppendEntryAsync(
+                        sessionId: sessionId,
+                        expectedRevision: null,
+                        role: "tool",
+                        kind: WorkerEntryKinds.LiupeiResult,
+                        content: result,
+                        payloadJson: result,
+                        taskId: taskId,
+                        ct: CancellationToken.None).ConfigureAwait(false);
+                    eventBus.Publish(sessionId, "turn.liupei", result);
+                    messages.Add(new CoreModelMessage("user", WorkerLiupei.Reference(result)!));
+                }
+            }
+
             for (var step = 1; step <= maxSteps; step++)
             {
                 if (turnCt.IsCancellationRequested)
@@ -1176,10 +1253,12 @@ public sealed class WorkerSessionService(
                 // Collect currently enabled offered tools (Profile EnabledToolNames + enabled MCP tools; skills NEVER grant tools!).
                 var enterpriseTools = await mcpGateway.ListToolsAsync(session.TenantId, CancellationToken.None).ConfigureAwait(false);
                 // S-13, R-12: read-only tools of the employee's own MCP servers; a switch opened after acceptance waits (R-4 §2).
-                var personalTools = inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
+                var personalTools = liupeiText is null && inFlightTurn.AcceptedBoundary.PersonalMcpEnabled
                     ? await personalMcpGateway.ListOfferedToolsAsync(principal, sessionId, watermark, turnCt).ConfigureAwait(false)
                     : [];
-                var offeredTools = (IReadOnlyList<ToolDescriptor>)[.. BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools), .. personalTools];
+                var offeredTools = liupeiText is null
+                    ? (IReadOnlyList<ToolDescriptor>)[.. BuildOfferedTools(watermark, accepted, liveProfile, enterpriseTools), .. personalTools]
+                    : [];
 
                 RoutedModelCallResult routed;
                 try
@@ -1259,41 +1338,7 @@ public sealed class WorkerSessionService(
                 // Final text answer -> persist assistant_message + turn_completed (recording frozen v1 profileRevision & digest!)
                 if (response.ToolCalls.Count == 0)
                 {
-                    await EndTurnAsync(
-                        handle,
-                        "completed",
-                        "turn.completed",
-                        [
-                            new WorkerEntryDraft("assistant", "assistant_message", response.Text, JsonSerializer.Serialize(new
-                            {
-                                text = response.Text,
-                                profileRevision = effectiveTextRev,
-                                profileDigest = acceptedProfileDigest
-                            }, CoreDigest.Json)),
-                            new WorkerEntryDraft("system", "turn_completed", "completed", JsonSerializer.Serialize(new
-                            {
-                                inputTokens = response.Usage.InputTokens,
-                                outputTokens = response.Usage.OutputTokens,
-                                profileRevision = effectiveTextRev,
-                                profileDigest = acceptedProfileDigest,
-                                skippedHighSensitivityMemoryCount,
-                                watermark = watermark.ToString()
-                            }, CoreDigest.Json))
-                        ],
-                        committed => JsonSerializer.Serialize(new
-                        {
-                            taskId,
-                            requestId,
-                            status = "completed",
-                            assistantText = response.Text,
-                            finalSeq = committed[1].Seq,
-                            assistantSeq = committed[0].Seq,
-                            profileRevision = effectiveTextRev,
-                            profileDigest = acceptedProfileDigest,
-                            watermark = watermark.ToString(),
-                            skippedHighSensitivityMemoryCount
-                        }, CoreDigest.Json),
-                        watermark).ConfigureAwait(false);
+                    await CompleteAsync(response.Text, response.Usage.InputTokens, response.Usage.OutputTokens, effectiveTextRev).ConfigureAwait(false);
                     return;
                 }
 
@@ -1305,6 +1350,15 @@ public sealed class WorkerSessionService(
                     {
                         await FinalizeStoppedAsync(handle, watermark, handle.StopReason ?? turnLease.CancellationReason ?? "explicit_stop").ConfigureAwait(false);
                         return;
+                    }
+
+                    // R-13 §3: nothing was offered, so a name the model made up is answered, never run.
+                    if (liupeiText is not null)
+                    {
+                        const string noTools = "错误：六辔 Agent 的回合不提供任何工具（R-13）。";
+                        await RecordToolEntryAsync(sessionId, taskId, step, call, false, "TOOL_NOT_OFFERED", noTools, watermark, []).ConfigureAwait(false);
+                        stepOutputs.Add((call.CallId, noTools));
+                        continue;
                     }
 
                     // Built-in F-2 `save_memory` with programmatic verbatim user-message provenance verification.
@@ -2053,6 +2107,9 @@ public sealed class WorkerSessionService(
                 list.Add(new CoreModelMessage("assistant", question));
             else if (DecisionReference(e) is { } decision)
                 list.Add(new CoreModelMessage("user", decision));
+            // R-13: a later turn still knows what the kernel computed, not only what the model said about it.
+            else if (e.Kind == WorkerEntryKinds.LiupeiResult && WorkerLiupei.Reference(e.Content) is { } liupei)
+                list.Add(new CoreModelMessage("user", liupei));
             else if (e.Kind == WorkerEntryKinds.InterviewAnswer)
                 list.Add(new CoreModelMessage("user", e.Content));
             else if (e.Role == "assistant" && e.Kind == "assistant_message")

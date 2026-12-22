@@ -286,13 +286,13 @@ def formal():
 
 
 def worker():
-    # M10 Longe Worker (D-88, D-90). Portable core, server runtime and the embedded workbench (A-1..A-18).
+    # M10 Longe Worker (D-88, D-90). Portable core, server runtime and the embedded workbench (A-1..A-19).
     run(["dotnet", "test", "tests/Longe.Agent.Core.Tests", "--nologo", "--logger",
          "trx;LogFileName=agent-core.trx", "--results-directory", str(OUT)])
     core = check_trx("agent-core.trx", 49)
     run(["dotnet", "test", "tests/Longe.Worker.Tests", "--nologo", "--logger",
          "trx;LogFileName=worker.trx", "--results-directory", str(OUT)])
-    server = check_trx("worker.trx", 339)
+    server = check_trx("worker.trx", 348)
     names = {r.attrib["testName"] for r in ET.parse(output("worker.trx")).findall(".//{*}UnitTestResult")}
     for marker in ("A17_PersonalMcpGovernance", "PersonalMcpProxyAndSizeCapTests"):
         if not any(marker in name for name in names):

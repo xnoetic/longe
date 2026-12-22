@@ -25,6 +25,16 @@ import {
   startWorkbench, toolText, waitForHealthz, withoutSourceSeq
 } from './worker-embed-harness.mjs'
 
+// The help-index table of workbench S-33.
+const liupeiTable = `\`\`\`liupei-graph
+{"goal":{"id":"U","name":"新旧标题都只找到新页"},
+ "factors":[{"id":"K","name":"旧条目"},{"id":"G","name":"别名表"},{"id":"N","name":"新页"}],
+ "links":[{"from":"K","to":"U","effect":"hinders","state":"effective"},{"from":"K","to":"G","effect":"helps","state":"effective"},
+  {"from":"G","to":"U","effect":"helps","state":"effective"},{"from":"N","to":"U","effect":"helps","state":"effective"},
+  {"from":"U","to":"G","effect":"unknown","state":"unknown"}],
+ "remedies":[{"factor":"K","via":"G","action":"旧标题留作指向新页的别名，撤下旧正文"}],"protect":["旧正文不得出现"],"budget":3}
+\`\`\``
+
 test('A-18 / Embeddable Browser Workbench cross-site cookieless auth, streaming, interview, confirm, memory undo, read-only cross-client, renewal & isolation', async t => {
   assert.ok(chrome, 'System Chrome/Chromium executable is required for A-18 browser verification')
 
@@ -872,6 +882,44 @@ test('A-18 / Embedded workbench page behaviour', async t => {
     const detail = await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)
     assert.equal(detail.entries.filter(e => e.role === 'user').length, 1)
     assert.equal(await ui.locator('.msg.user').count(), 1)
+    assert.deepEqual(errors, [])
+  })
+
+  await t.test('A-19 / 六辔 Agent is chosen beside the model, shows the kernel steps and survives a refresh', async t => {
+    const session = await createSession('六辔会话')
+    const { page, ui, errors } = await open(t)
+    await select(ui, session.sessionId)
+    const agent = ui.getByTestId('executor-select')
+    assert.equal(await agent.inputValue(), 'longe')
+    await ui.locator('[data-testid="send-btn"]:not([disabled])').waitFor()
+    await agent.selectOption('liupei')
+    assert.match(await ui.getByTestId('composer-input').getAttribute('placeholder'), /依赖表/)
+
+    await send(ui, '旧条目能不能直接删？\n'+liupeiTable)
+    const kernel = ui.getByTestId('kernel-result')
+    await kernel.waitFor()
+    assert.match(await kernel.locator('summary').innerText(), /六辔内核 · 已入场/)
+    assert.match(await kernel.innerText(), /保留通路：只断「旧条目」对目标的直接妨碍/)
+    assert.match(await kernel.innerText(), /复测保护项「旧正文不得出现」/)
+    // Terms stand only beside steps that changed the next action.
+    assert.ok(await kernel.locator('small').filter({ hasText: '忌神、元神' }).count())
+    await ui.locator('.msg.assistant .msg-text:not(:empty)').waitFor()
+    assert.ok(await ui.locator('.timeline').evaluate(line => {
+      const nodes = [...line.children]
+      return nodes.findIndex(n => n.matches('.kernel')) < nodes.findIndex(n => n.matches('.msg.assistant'))
+    }))
+
+    await poll(async () => (await api('GET', `/v1/sessions/${session.sessionId}`, tokenA)).turnRunning === false, 'Turn did not finish')
+    // Another session keeps its own Agent; coming back shows what the last turn used, with the stored result.
+    const other = await createSession('普通会话')
+    await say(other.sessionId, '你好')
+    await ui.getByTestId('session-search').fill('普通会话')
+    await select(ui, other.sessionId)
+    await poll(async () => await agent.inputValue() === 'longe', 'The other session kept 六辔 Agent')
+    await ui.getByTestId('session-search').fill('')
+    await select(ui, session.sessionId)
+    await kernel.waitFor()
+    await poll(async () => await agent.inputValue() === 'liupei', 'The Agent of the last turn was not restored')
     assert.deepEqual(errors, [])
   })
 

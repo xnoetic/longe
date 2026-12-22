@@ -105,6 +105,9 @@
   const tenantHint = qs.get('tenantId') || '';
   const requestedHostOrigin = qs.get('hostOrigin') || '';
   const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  const KERNEL_ROUTES = {
+    entered: '已入场', ordinary: '判据已定，按普通方法', abstained: '弃权', research_only: '仅研究，拒绝运行', unwired: '未接入，停手'
+  };
   const isEmbedded = window.parent && window.parent !== window;
   const narrowQuery = window.matchMedia('(max-width: 860px)');
   const compactQuery = window.matchMedia('(max-width: 1180px)');
@@ -112,7 +115,7 @@
 
   const el = Object.fromEntries([
     'main', 'topbar', 'topbarControls', 'sidebarToggle', 'moreToggle', 'sessionTitle', 'principalBadge', 'watermarkBadge', 'alwaysOnSkillsBadge',
-    'modelSelect', 'incognitoToggle', 'themeToggle', 'authBanner', 'authBannerText', 'retryAuthBtn',
+    'modelSelect', 'executorSelect', 'incognitoToggle', 'themeToggle', 'authBanner', 'authBannerText', 'retryAuthBtn',
     'memoryToast', 'memoryToastContent', 'memoryToastSource', 'memoryToastNote', 'undoMemoryBtn', 'dismissMemoryToastBtn',
     'sidebar', 'closeSidebarBtn', 'newSessionBtn', 'sessionSearchInput', 'sessionNote', 'sessionEmpty', 'sessionList',
     'chatPane', 'scenery', 'crossClientBanner', 'crossClientBannerText', 'skippedMemoryBanner',
@@ -388,6 +391,7 @@
     for (const form of document.querySelectorAll('form')) form.reset();
     el.sessionSearchInput.value = '';
     el.incognitoToggle.checked = false;
+    chooseExecutor('longe');
     selectSkill(null);
     for (const adder of document.querySelectorAll('.adder')) adder.open = false;
     for (const node of [
@@ -947,6 +951,8 @@
       ]);
       if (serial !== viewSerial) return;
       showSnapshot(detail);
+      const last = (detail.entries || []).findLast(e => e.kind === 'turn_accepted');
+      if (last) chooseExecutor(safeJsonParse(last.payloadJson)?.executor);
       connectSse(sessionId);
     } catch (err) {
       if (isDropped(err) || serial !== viewSerial) return;
@@ -1061,6 +1067,9 @@
         case 'tool_result':
           appendToolDetails(entry, data);
           break;
+        case 'liupei_result':
+          appendKernelResult(data);
+          break;
         case 'interview_requested':
           appendInterviewCard(data);
           break;
@@ -1105,6 +1114,36 @@
       makeIcon('tool'), make('span', '', `工具调用：${meta.toolName || '未命名工具'} · ${outcome}${level}`), makeIcon('chevron-right', 'icon chevron'));
     details.appendChild(summary);
     details.appendChild(make('pre', 'code-block', entry.content || meta.output || '（没有返回内容）'));
+    appendNode(details);
+  }
+
+  // R-13: what the deterministic kernel computed, above the model's explanation. A term is named only beside a step that
+  // changed the next action (workbench R-20).
+  function appendKernelResult(fact) {
+    const details = make('details', 'tool-details kernel');
+    details.dataset.testid = 'kernel-result';
+    details.open = true;
+    const summary = make('summary');
+    summary.append(
+      makeIcon('reins'), make('span', '', `六辔内核 · ${KERNEL_ROUTES[fact.route] || '弃权'}`), makeIcon('chevron-right', 'icon chevron'));
+    const steps = make('ol', 'kernel-steps');
+    steps.append(...(fact.steps || []).map(step => {
+      const item = make('li', '', step.text);
+      if (step.changed && step.terms?.length) item.appendChild(make('small', '', step.terms.join('、')));
+      return item;
+    }));
+    details.append(summary, steps);
+    const follow = [
+      ...(fact.candidates || []).flatMap(c => c.withdraw || []),
+      ...(fact.checks || []),
+      ...(fact.handed || []).map(text => `交人核对：${text}`)
+    ];
+    if (follow.length) {
+      const list = make('ul', 'kernel-steps');
+      list.append(...follow.map(text => make('li', '', text)));
+      details.append(make('p', 'meta-text', '改后要回查'), list);
+    }
+    if (fact.note) details.appendChild(make('p', 'meta-text', fact.note));
     appendNode(details);
   }
 
@@ -1546,6 +1585,9 @@
       case 'turn.tool':
         appendSystemNote(`工具调用：${data.toolName} · ${data.succeeded ? '成功' : '失败'}${data.sensitivity ? ` · ${sensitivityLabel(data.sensitivity)}` : ''}`);
         break;
+      case 'turn.liupei':
+        appendKernelResult(data);
+        break;
       case 'turn.confirmationRequired':
         finishStreaming();
         if (data.voidedDecisionId) {
@@ -1649,7 +1691,8 @@
       if (!sessionId) return;
       const body = {
         userText: text,
-        modelAlias: el.modelSelect.value || undefined
+        modelAlias: el.modelSelect.value || undefined,
+        executor: el.executorSelect.value
       };
       if (selectedManualSkillId) {
         body.skillCatalogRevision = skillCatalog.revision;
@@ -1680,6 +1723,14 @@
         applyControls();
       }
     }
+  }
+
+  // R-13: the choice belongs to the turn. An opened session shows the Agent of its last turn.
+  function chooseExecutor(executor) {
+    el.executorSelect.value = executor === 'liupei' ? 'liupei' : 'longe';
+    el.composerInput.placeholder = el.executorSelect.value === 'liupei'
+      ? '贴入依赖表，或说说要分析的事'
+      : '输入消息，或输入 / 选择手工技能';
   }
 
   function selectSkill(skill) {
@@ -2124,6 +2175,7 @@
       paintScenery();
     };
     applyTheme(darkQuery.matches ? 'dark' : 'light');
+    el.executorSelect.addEventListener('change', () => chooseExecutor(el.executorSelect.value));
     darkQuery.addEventListener('change', e => {
       if (!manualTheme) applyTheme(e.matches ? 'dark' : 'light');
     });

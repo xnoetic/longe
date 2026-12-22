@@ -431,6 +431,7 @@ fieldset:disabled :is(.input, .writer, .switch-row, .picker) {
   color: var(--color-text-muted);
   text-overflow: ellipsis;
   cursor: pointer;
+  min-width: 0;
   transition: background-color 140ms var(--ease), color 140ms var(--ease);
 }
 
@@ -1155,6 +1156,35 @@ fieldset:disabled :is(.input, .writer, .switch-row, .picker) {
 
 .tool-details .code-block {
   margin: 4px 0 12px;
+}
+
+/* The kernel's own account, set as reading text rather than as a log. */
+.kernel {
+  margin-bottom: 12px;
+}
+
+.kernel > :not(summary) {
+  margin: 6px 0 0;
+}
+
+.kernel-steps {
+  padding-left: 22px;
+  line-height: var(--leading-ui);
+}
+
+.kernel-steps li + li {
+  margin-top: 4px;
+}
+
+.kernel > .meta-text {
+  margin-top: 12px;
+}
+
+.kernel-steps small {
+  margin-left: 8px;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
 }
 
 /* --- Decisions: the only raised sheets in the conversation --- */
