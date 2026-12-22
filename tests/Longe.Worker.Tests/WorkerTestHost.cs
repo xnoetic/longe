@@ -105,26 +105,33 @@ public sealed class RecordingTokenExchangeClient(TimeProvider clock) : ITokenExc
         deniedRoutineAccounts.Clear();
     }
 
-    public Task<TokenExchangeResult> ExchangeAsync(TokenExchangeRequest request, CancellationToken ct = default)
+    /// <summary>Optional hook run inside every exchange (after recording, before issuing) to inject races (R-9).</summary>
+    public Func<TokenExchangeRequest, CancellationToken, Task>? BeforeIssue { get; set; }
+
+    public async Task<TokenExchangeResult> ExchangeAsync(TokenExchangeRequest request, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         calls.Enqueue(request);
 
+        var hook = BeforeIssue;
+        if (hook is not null)
+            await hook(request, ct).ConfigureAwait(false);
+
         if (request.Purpose == TokenExchangePurpose.Routine &&
             deniedRoutineAccounts.ContainsKey($"{request.TenantId}\0{request.AccountId}"))
         {
-            return Task.FromResult(TokenExchangeResult.Denied("ROUTINE_PURPOSE_DENIED", "企业侧拒绝例行用途委托换票"));
+            return TokenExchangeResult.Denied("ROUTINE_PURPOSE_DENIED", "企业侧拒绝例行用途委托换票");
         }
 
         if (revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}") ||
             revokedTargets.ContainsKey($"{request.TenantId}\0{request.AccountId}\0{request.TargetTool}"))
         {
-            return Task.FromResult(TokenExchangeResult.Reauth("企业侧已收回该员工工具权限"));
+            return TokenExchangeResult.Reauth("企业侧已收回该员工工具权限");
         }
 
         var seq = Interlocked.Increment(ref counter);
         var token = $"sut-{request.TenantId}-{request.AccountId}-g{request.AuthGeneration}-{request.TargetTool}-{seq}";
-        return Task.FromResult(TokenExchangeResult.Ok(token, clock.GetUtcNow().AddSeconds(30)));
+        return TokenExchangeResult.Ok(token, clock.GetUtcNow().AddSeconds(30));
     }
 }
 
@@ -152,7 +159,8 @@ public sealed class DelegateToolProvider(
     }
 }
 
-public sealed record SseEventFrame(long? Id, string EventType, string DataJson);
+// Id is the numeric seq part of the SSE id; RawId is the full `epoch:seq` cursor (R-2 §2).
+public sealed record SseEventFrame(long? Id, string EventType, string DataJson, string? RawId = null);
 
 public sealed class WorkerTestHost : IAsyncDisposable
 {
@@ -315,16 +323,27 @@ public sealed class WorkerTestHost : IAsyncDisposable
         return doc.RootElement.GetProperty("sessionId").GetString()!;
     }
 
-    public async Task<IReadOnlyList<SseEventFrame>> ReadSseUntilAsync(
+    public Task<IReadOnlyList<SseEventFrame>> ReadSseUntilAsync(
         string bearerToken,
         string sessionId,
         long afterSeq,
         Func<SseEventFrame, bool> stopPredicate,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null) =>
+        ReadSseUntilAsync(bearerToken, sessionId, afterSeq.ToString(System.Globalization.CultureInfo.InvariantCulture), stopPredicate, timeout);
+
+    public async Task<IReadOnlyList<SseEventFrame>> ReadSseUntilAsync(
+        string bearerToken,
+        string sessionId,
+        string afterSeqCursor,
+        Func<SseEventFrame, bool> stopPredicate,
+        TimeSpan? timeout = null,
+        string? lastEventId = null)
     {
         using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(10));
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"/v1/sessions/{sessionId}/events?afterSeq={afterSeq}");
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"/v1/sessions/{sessionId}/events?afterSeq={Uri.EscapeDataString(afterSeqCursor)}");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        if (lastEventId is not null)
+            req.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
         using var resp = await Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
 
@@ -333,6 +352,7 @@ public sealed class WorkerTestHost : IAsyncDisposable
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
         long? currentId = null;
+        string? currentRawId = null;
         string? currentEvent = null;
         var dataLines = new List<string>();
 
@@ -346,12 +366,13 @@ public sealed class WorkerTestHost : IAsyncDisposable
             {
                 if (currentEvent is not null)
                 {
-                    var frame = new SseEventFrame(currentId, currentEvent, string.Join("\n", dataLines));
+                    var frame = new SseEventFrame(currentId, currentEvent, string.Join("\n", dataLines), currentRawId);
                     frames.Add(frame);
                     if (stopPredicate(frame))
                         break;
                 }
                 currentId = null;
+                currentRawId = null;
                 currentEvent = null;
                 dataLines.Clear();
                 continue;
@@ -359,7 +380,9 @@ public sealed class WorkerTestHost : IAsyncDisposable
 
             if (line.StartsWith("id:", StringComparison.Ordinal))
             {
-                if (long.TryParse(line[3..].Trim(), out var parsed))
+                currentRawId = line[3..].Trim();
+                var colon = currentRawId.LastIndexOf(':');
+                if (long.TryParse(colon < 0 ? currentRawId : currentRawId[(colon + 1)..], out var parsed))
                     currentId = parsed;
             }
             else if (line.StartsWith("event:", StringComparison.Ordinal))

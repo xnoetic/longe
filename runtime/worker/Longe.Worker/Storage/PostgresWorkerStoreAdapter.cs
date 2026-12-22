@@ -446,6 +446,7 @@ public sealed class PostgresWorkerStoreAdapter(IPostgresConnectionFactory connec
     public Task<IReadOnlyList<WorkerDecisionRecord>> ListDecisionsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<WorkerDecisionRecord>> ListDecisionsForSessionAsync(string sessionId, CancellationToken ct = default) => throw NotConfigured();
     public Task<bool> UpdateDecisionStatusAsync(string decisionId, string status, CancellationToken ct = default) => throw NotConfigured();
+    public Task<bool> TryTransitionDecisionStatusAsync(string decisionId, IReadOnlyCollection<string> expectedStatuses, string newStatus, CancellationToken ct = default) => throw NotConfigured();
     public Task<bool> UpdateDecisionOutcomeAsync(string decisionId, string status, string? lateResultJson, CancellationToken ct = default) => throw NotConfigured();
     public Task<int> VoidPendingDecisionsForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();
     public Task<IReadOnlyList<WorkerDecisionRecord>> MarkExecutingDecisionsUnknownForAccountAsync(string tenantId, string accountId, CancellationToken ct = default) => throw NotConfigured();

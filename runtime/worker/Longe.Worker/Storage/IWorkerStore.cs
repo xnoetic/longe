@@ -150,6 +150,15 @@ public interface IWorkerStore
         string tenantId,
         string accountId,
         CancellationToken ct = default);
+    /// <summary>
+    /// R-2 §3, R-9 §3: Atomic compare-and-set of a decision's status. Returns true only for the single caller
+    /// whose expected status still matched (concurrent approvals/rejections race on this claim).
+    /// </summary>
+    Task<bool> TryTransitionDecisionStatusAsync(
+        string decisionId,
+        IReadOnlyCollection<string> expectedStatuses,
+        string newStatus,
+        CancellationToken ct = default);
 
     // Sanitized tenant-scoped audit logs (R-1, R-10)
     Task AppendAuditLogAsync(WorkerAuditLogRecord audit, CancellationToken ct = default);

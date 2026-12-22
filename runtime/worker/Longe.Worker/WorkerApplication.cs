@@ -50,6 +50,8 @@ public static class WorkerApplication
 
         var options = new WorkerOptions();
         configure?.Invoke(options);
+        // R-1: production hosts fail at startup without an explicitly configured signing key.
+        options.Auth.ValidateForStartup();
 
         services.ConfigureHttpJsonOptions(json =>
         {
@@ -319,7 +321,7 @@ public static class WorkerApplication
         app.MapGet("/v1/sessions/{id}/events", async (
             HttpContext ctx,
             string id,
-            long? afterSeq,
+            string? afterSeq,
             WorkerTokenAuthenticator auth,
             WorkerSessionService sessions,
             CancellationToken ct) =>
@@ -331,7 +333,17 @@ public static class WorkerApplication
                 return;
             }
 
-            var attached = await sessions.AttachEventStreamAsync(a.Principal!, id, afterSeq ?? 0, ct).ConfigureAwait(false);
+            // R-2 §2: cursor is `epoch:seq` from the standard `Last-Event-ID` header (EventSource auto-reconnect,
+            // takes precedence) or the `afterSeq` query. Malformed cursors are rejected explicitly.
+            var lastEventId = ctx.Request.Headers["Last-Event-ID"].ToString();
+            var rawCursor = string.IsNullOrWhiteSpace(lastEventId) ? afterSeq : lastEventId;
+            if (!WorkerEventCursor.TryParse(rawCursor, out var cursor))
+            {
+                await WriteJsonErrorAsync(ctx, StatusCodes.Status400BadRequest, "INVALID_EVENT_CURSOR", "事件游标格式应为 `epoch:seq`（R-2）。", ct).ConfigureAwait(false);
+                return;
+            }
+
+            var attached = await sessions.AttachEventStreamAsync(a.Principal!, id, cursor, ct).ConfigureAwait(false);
             if (!attached.Succeeded || attached.Subscription is null)
             {
                 await WriteJsonErrorAsync(ctx, attached.StatusCode, attached.ErrorCode ?? "NOT_FOUND", attached.ErrorMessage ?? "会话不存在。", ct).ConfigureAwait(false);
@@ -352,10 +364,11 @@ public static class WorkerApplication
                 var resyncJson = JsonSerializer.Serialize(new
                 {
                     mode = cursorMode,
+                    epoch = subscription.Epoch,
                     headEventSeq = subscription.CurrentHeadSeq,
                     snapshot = attached.Snapshot
                 }, CoreDigest.Json);
-                await WriteSseFrameAsync(ctx.Response, subscription.CurrentHeadSeq, "snapshot.resync", resyncJson, ct).ConfigureAwait(false);
+                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, subscription.CurrentHeadSeq, "snapshot.resync", resyncJson, ct).ConfigureAwait(false);
                 lastSentSeq = subscription.CurrentHeadSeq;
             }
             else
@@ -363,14 +376,15 @@ public static class WorkerApplication
                 var attachJson = JsonSerializer.Serialize(new
                 {
                     mode = cursorMode,
-                    afterSeq = afterSeq ?? 0,
+                    epoch = subscription.Epoch,
+                    afterSeq = cursor.Seq,
                     headEventSeq = subscription.CurrentHeadSeq
                 }, CoreDigest.Json);
-                await WriteSseFrameAsync(ctx.Response, null, "cursor.attached", attachJson, ct).ConfigureAwait(false);
+                await WriteSseFrameAsync(ctx.Response, subscription.Epoch, null, "cursor.attached", attachJson, ct).ConfigureAwait(false);
 
                 foreach (var evt in subscription.BackfillEvents)
                 {
-                    await WriteSseFrameAsync(ctx.Response, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
+                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
                     lastSentSeq = evt.EventSeq;
                 }
             }
@@ -381,7 +395,7 @@ public static class WorkerApplication
                 {
                     if (evt.EventSeq <= lastSentSeq)
                         continue;
-                    await WriteSseFrameAsync(ctx.Response, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
+                    await WriteSseFrameAsync(ctx.Response, subscription.Epoch, evt.EventSeq, evt.EventType, evt.DataJson, ct).ConfigureAwait(false);
                     lastSentSeq = evt.EventSeq;
                 }
             }
@@ -815,7 +829,20 @@ public static class WorkerApplication
         {
             var a = await auth.AuthenticateAdminPlaneAsync(ctx, tenantId, WorkerAdminOp.ConfigManage, AgentOperationKind.AdminBoundarySwitchManage).ConfigureAwait(false);
             if (!a.Succeeded) return FailResult(a.Failure!);
-            var tenant = await store.EnsureTenantAsync(tenantId, false, ct).ConfigureAwait(false);
+            // R-4 / R-10: reads never create tenant rows; an unseen tenant reports the minimal-exposure default
+            // (crossClientSessionRead = false, D-90 engineering default ①) with configRevision 0.
+            var tenant = await store.GetTenantAsync(tenantId, ct).ConfigureAwait(false);
+            if (tenant is null)
+            {
+                return Results.Json(new
+                {
+                    tenantId,
+                    crossClientSessionRead = false,
+                    configRevision = 0L,
+                    updatedAtUtc = (DateTimeOffset?)null
+                }, CoreDigest.Json, statusCode: StatusCodes.Status200OK);
+            }
+
             return Results.Json(new
             {
                 tenantId = tenant.TenantId,
@@ -1657,11 +1684,11 @@ public static class WorkerApplication
         await ctx.Response.Body.FlushAsync(ct).ConfigureAwait(false);
     }
 
-    private static async Task WriteSseFrameAsync(HttpResponse response, long? id, string eventType, string dataJson, CancellationToken ct)
+    private static async Task WriteSseFrameAsync(HttpResponse response, string epoch, long? id, string eventType, string dataJson, CancellationToken ct)
     {
         var sb = new StringBuilder();
         if (id.HasValue)
-            sb.Append("id: ").Append(id.Value).Append('\n');
+            sb.Append("id: ").Append(WorkerEventCursor.Format(epoch, id.Value)).Append('\n');
         sb.Append("event: ").Append(eventType).Append('\n');
         foreach (var line in dataJson.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
             sb.Append("data: ").Append(line).Append('\n');

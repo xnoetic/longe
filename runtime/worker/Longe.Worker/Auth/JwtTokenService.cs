@@ -91,6 +91,8 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
         if (string.IsNullOrWhiteSpace(adminId)) throw new ArgumentException("adminId required.", nameof(adminId));
         if (adminKind == WorkerAdminKind.TenantAdmin && string.IsNullOrWhiteSpace(tenantId))
             throw new ArgumentException("TenantId is mandatory for tenant_admin tokens (R-1).", nameof(tenantId));
+        if (lifetime <= TimeSpan.Zero || lifetime > options.MaxAdminTokenLifetime)
+            throw new ArgumentOutOfRangeException(nameof(lifetime), $"Admin token lifetime must be within (0, {options.MaxAdminTokenLifetime}] (R-1, R-10).");
 
         var now = clock.GetUtcNow();
         var exp = now.Add(lifetime);
@@ -261,6 +263,13 @@ public sealed class JwtTokenService(WorkerAuthOptions options, TimeProvider? tim
 
         if (!ValidateStandardClaims(root, options.AdminPlaneAudience, out var expUtc, out errCode, out errMsg))
             return new(false, null, errCode, errMsg, plane);
+
+        // R-1 / R-10: reject admin tokens whose declared lifetime exceeds the cap, even if correctly signed.
+        var issuedAtUtc = TryGetInt64(root, "iat", out var iatUnix)
+            ? DateTimeOffset.FromUnixTimeSeconds(iatUnix)
+            : (DateTimeOffset?)null;
+        if (issuedAtUtc is null || expUtc - issuedAtUtc.Value > options.MaxAdminTokenLifetime)
+            return new(false, null, "ADMIN_TOKEN_LIFETIME_EXCEEDED", "管理面令牌缺少签发时间或有效期超过上限（R-1、R-10）。", plane);
 
         var role = TryGetString(root, "role");
         var sub = TryGetString(root, "sub");

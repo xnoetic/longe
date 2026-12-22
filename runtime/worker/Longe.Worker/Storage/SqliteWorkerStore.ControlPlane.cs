@@ -118,6 +118,26 @@ public sealed partial class SqliteWorkerStore
                 deletedByok = await delByok.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
+            // R-9 §2, R-10, A-13a: Offboarding clears the business payload of every decision owned by (T, A)
+            // while keeping redacted reconciliation fields (tool name, target ref, idempotency key, status).
+            // Completed results (which embed enterprise output) are dropped; late_* reconciliation receipts only
+            // carry redacted fields and are kept for the unknown-write audit trail.
+            await using (var redactDecisions = conn.CreateCommand())
+            {
+                redactDecisions.Transaction = tx;
+                redactDecisions.CommandText = """
+                    UPDATE decisions
+                    SET payload_json = '{}',
+                        late_result_json = CASE WHEN status LIKE 'late\_%' ESCAPE '\' THEN late_result_json ELSE NULL END,
+                        updated_at_utc = $now
+                    WHERE tenant_id = $tid AND account_id = $aid
+                    """;
+                redactDecisions.Parameters.AddWithValue("$now", FormatUtc(clock.GetUtcNow()));
+                redactDecisions.Parameters.AddWithValue("$tid", tenantId);
+                redactDecisions.Parameters.AddWithValue("$aid", accountId);
+                await redactDecisions.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
             await using (var markRetained = conn.CreateCommand())
             {
                 markRetained.Transaction = tx;
@@ -218,6 +238,49 @@ public sealed partial class SqliteWorkerStore
             cmd.Parameters.AddWithValue("$now", FormatUtc(now));
             cmd.Parameters.AddWithValue("$did", decisionId);
             return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        }
+        finally
+        {
+            writeGate.Release();
+        }
+    }
+
+    public async Task<bool> TryTransitionDecisionStatusAsync(
+        string decisionId,
+        IReadOnlyCollection<string> expectedStatuses,
+        string newStatus,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(expectedStatuses);
+        if (expectedStatuses.Count == 0)
+            return false;
+
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await writeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var now = clock.GetUtcNow();
+            await using var conn = await OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var cmd = conn.CreateCommand();
+            var placeholders = new List<string>(expectedStatuses.Count);
+            var i = 0;
+            foreach (var expected in expectedStatuses)
+            {
+                var name = $"$from{i++}";
+                placeholders.Add(name);
+                cmd.Parameters.AddWithValue(name, expected);
+            }
+
+            // R-2 §3, R-9 §3: single conditional UPDATE — exactly one concurrent caller wins the claim.
+            cmd.CommandText = $"""
+                UPDATE decisions
+                SET status = $status, updated_at_utc = $now
+                WHERE decision_id = $did AND status IN ({string.Join(", ", placeholders)})
+                """;
+            cmd.Parameters.AddWithValue("$status", newStatus);
+            cmd.Parameters.AddWithValue("$now", FormatUtc(now));
+            cmd.Parameters.AddWithValue("$did", decisionId);
+            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
         }
         finally
         {

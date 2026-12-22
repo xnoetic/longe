@@ -190,6 +190,17 @@ public sealed class MockEnterpriseMcpServer : IAsyncDisposable
             }, CoreDigest.Json);
         });
 
+        // VERSION_CONFLICT without any currentVersion -> the gateway must NOT re-issue a card (R-2 §4).
+        app.MapPost("/mcp/write-doc-noversion", async (HttpContext ctx) =>
+        {
+            await holder!.RecordCallAsync(ctx, "/mcp/write-doc-noversion").ConfigureAwait(false);
+            return Results.Json(new
+            {
+                errorCode = "VERSION_CONFLICT",
+                message = "单据版本已变更（企业端未返回当前版本）。"
+            }, CoreDigest.Json, statusCode: StatusCodes.Status409Conflict);
+        });
+
         await app.StartAsync().ConfigureAwait(false);
         var baseUri = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
         holder = new MockEnterpriseMcpServer(app, baseUri);

@@ -1,6 +1,9 @@
 using System.Net;
 using Longe.Agent.Core;
+using Longe.Agent.Core.Ports;
+using Longe.Worker.ControlPlane;
 using Longe.Worker.Policy;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Longe.Worker.Tests;
 
@@ -202,26 +205,26 @@ public sealed class ControlPlaneSkillsTests
             Assert.Equal("SKILL_SYMLINK_FORBIDDEN", doc.RootElement.GetProperty("errorCode").GetString());
         }
 
-        // (3) Real on-disk symlink inside directory package -> 400 SKILL_SYMLINK_FORBIDDEN
-        var tempDir = Directory.CreateTempSubdirectory("longe-skill-sym-");
+        // (3) R-6, A-9: The HTTP contract has NO server-side directory path. A body smuggling `directoryPath`
+        // pointing at a real package on the server's disk is ignored — the server never reads it (400 MISSING_SKILL_MD).
+        var tempDir = Directory.CreateTempSubdirectory("longe-skill-http-dir-");
         try
         {
-            var skillMd = Path.Combine(tempDir.FullName, "SKILL.md");
-            File.WriteAllText(skillMd, "# Skill With Disk Symlink");
-            File.CreateSymbolicLink(Path.Combine(tempDir.FullName, "evil-link"), "/etc/hosts");
+            File.WriteAllText(Path.Combine(tempDir.FullName, "SKILL.md"), "# SERVER_DISK_SECRET_SKILL");
 
-            using var diskSym = await host.SendAsync(HttpMethod.Post, "/admin/v1/tenants/tenant-a/skills", adminToken, new
+            using var diskPath = await host.SendAsync(HttpMethod.Post, "/admin/v1/tenants/tenant-a/skills", adminToken, new
             {
-                skillId = "bad-disk-symlink",
-                name = "Disk Symlink",
+                skillId = "bad-server-path",
+                name = "Server Path",
                 version = "1.0.0",
-                description = "Disk symlink",
+                description = "Tries to make the server read a directory",
                 triggerMode = "manual",
                 directoryPath = tempDir.FullName
             });
-            using var doc = await WorkerTestHost.ParseJsonAsync(diskSym);
-            Assert.Equal(HttpStatusCode.BadRequest, diskSym.StatusCode);
-            Assert.Equal("SKILL_SYMLINK_FORBIDDEN", doc.RootElement.GetProperty("errorCode").GetString());
+            using var doc = await WorkerTestHost.ParseJsonAsync(diskPath);
+            Assert.Equal(HttpStatusCode.BadRequest, diskPath.StatusCode);
+            Assert.Equal("MISSING_SKILL_MD", doc.RootElement.GetProperty("errorCode").GetString());
+            Assert.DoesNotContain("SERVER_DISK_SECRET_SKILL", doc.RootElement.GetRawText());
         }
         finally
         {
@@ -352,6 +355,134 @@ public sealed class ControlPlaneSkillsTests
             Assert.Equal(HttpStatusCode.BadRequest, bloatAlways.StatusCode);
             Assert.Equal("FIXED_HEADER_BUDGET_EXCEEDED", doc.RootElement.GetProperty("errorCode").GetString());
             Assert.Contains("tiny-alias-s", doc.RootElement.GetProperty("message").GetString()!);
+        }
+    }
+
+    // R-6, A-9: Local (CLI / test only) directory scan opens files safely: on-disk symlinks refused.
+    [Fact]
+    public void A9_LocalDirectoryScan_RefusesOnDiskSymlink()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("longe-skill-sym-");
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir.FullName, "SKILL.md"), "# Skill With Disk Symlink");
+            File.CreateSymbolicLink(Path.Combine(tempDir.FullName, "evil-link"), OperatingSystem.IsWindows() ? @"C:\Windows\win.ini" : "/etc/hosts");
+
+            var result = LocalSkillPackageReader.ScanAndValidateDirectory(tempDir.FullName, WorkerSkillCatalogService.MaxSkillBytes);
+            Assert.False(result.Succeeded);
+            Assert.Equal("SKILL_SYMLINK_FORBIDDEN", result.ErrorCode);
+
+            // SKILL.md itself a symlink to a host file -> refused, host file never read.
+            var linkedDir = Directory.CreateDirectory(Path.Combine(tempDir.FullName, "linked"));
+            File.CreateSymbolicLink(Path.Combine(linkedDir.FullName, "SKILL.md"), OperatingSystem.IsWindows() ? @"C:\Windows\win.ini" : "/etc/hosts");
+            var linked = LocalSkillPackageReader.ScanAndValidateDirectory(linkedDir.FullName, WorkerSkillCatalogService.MaxSkillBytes);
+            Assert.False(linked.Succeeded);
+            Assert.Equal("SKILL_SYMLINK_FORBIDDEN", linked.ErrorCode);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    // R-6, A-9: A symlink swapped in after enumeration (TOCTOU) is refused by the no-follow open itself.
+    [Fact]
+    public void A9_LocalReader_NoFollowOpenRefusesSymlinkSwappedAfterCheck()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var tempDir = Directory.CreateTempSubdirectory("longe-skill-swap-");
+        try
+        {
+            var target = Path.Combine(tempDir.FullName, "SKILL.md");
+            File.CreateSymbolicLink(target, "/etc/hosts");
+            var read = LocalSkillPackageReader.ReadRegularFileBounded(target, WorkerSkillCatalogService.MaxSkillBytes);
+            Assert.Equal(LocalSkillPackageReader.ReadStatus.Symlink, read.Status);
+            Assert.Null(read.Bytes);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    // R-6, A-9: A FIFO named SKILL.md must be refused without blocking the reader forever.
+    [Fact]
+    public async Task A9_LocalDirectoryScan_RefusesFifoWithoutBlocking()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // No FIFOs on Windows file systems.
+
+        var tempDir = Directory.CreateTempSubdirectory("longe-skill-fifo-");
+        try
+        {
+            var fifo = Path.Combine(tempDir.FullName, "SKILL.md");
+            using (var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mkfifo", [fifo]) { UseShellExecute = false })!)
+            {
+                await mk.WaitForExitAsync();
+                Assert.Equal(0, mk.ExitCode);
+            }
+
+            var scan = Task.Run(() => LocalSkillPackageReader.ScanAndValidateDirectory(tempDir.FullName, WorkerSkillCatalogService.MaxSkillBytes));
+            var finished = await Task.WhenAny(scan, Task.Delay(TimeSpan.FromSeconds(10)));
+            Assert.Same(scan, finished);
+            var result = await scan;
+            Assert.False(result.Succeeded);
+            Assert.Equal("SKILL_SPECIAL_FILE_FORBIDDEN", result.ErrorCode);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    // R-6, A-9: Character devices are seekable but not regular files -> refused with a bounded read.
+    [Fact]
+    public void A9_LocalReader_RefusesCharacterDeviceWithBoundedRead()
+    {
+        if (OperatingSystem.IsWindows() || !File.Exists("/dev/zero"))
+            return;
+
+        var read = LocalSkillPackageReader.ReadRegularFileBounded("/dev/zero", WorkerSkillCatalogService.MaxSkillBytes);
+        Assert.Equal(LocalSkillPackageReader.ReadStatus.NotRegular, read.Status);
+    }
+
+    // R-6, A-9: A well-formed local package imports through the same validation as uploaded content.
+    [Fact]
+    public async Task A9_LocalDirectoryImport_RegularPackageSucceeds_OversizeRefused()
+    {
+        await using var host = await WorkerTestHost.StartAsync();
+        var skills = host.Services.GetRequiredService<WorkerSkillCatalogService>();
+        var actor = new Longe.Worker.Auth.AuthenticatedAdminPrincipal(WorkerAdminKind.TenantAdmin, "admin-a", "tenant-a");
+
+        var tempDir = Directory.CreateTempSubdirectory("longe-skill-local-");
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir.FullName, "SKILL.md"), "# Local Skill\nLOCAL_SKILL_BODY");
+            Directory.CreateDirectory(Path.Combine(tempDir.FullName, "refs"));
+            File.WriteAllText(Path.Combine(tempDir.FullName, "refs", "notes.md"), "notes");
+
+            var ok = await skills.ImportOrUpdateSkillFromLocalDirectoryAsync(
+                "tenant-a",
+                new ImportSkillRequest("local-skill", "Local", "1.0.0", "Local package", SkillTriggerMode.Manual),
+                tempDir.FullName,
+                actor);
+            Assert.True(ok.Succeeded, ok.ErrorMessage);
+            Assert.Contains(ok.Value!.Skills, p => p.SkillId == "local-skill" && p.Content.Contains("LOCAL_SKILL_BODY"));
+
+            File.WriteAllText(Path.Combine(tempDir.FullName, "refs", "big.md"), new string('x', WorkerSkillCatalogService.MaxSkillBytes));
+            var big = await skills.ImportOrUpdateSkillFromLocalDirectoryAsync(
+                "tenant-a",
+                new ImportSkillRequest("local-skill", "Local", "1.0.1", "Local package", SkillTriggerMode.Manual),
+                tempDir.FullName,
+                actor);
+            Assert.False(big.Succeeded);
+            Assert.Equal("SKILL_SIZE_EXCEEDED", big.ErrorCode);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
         }
     }
 }

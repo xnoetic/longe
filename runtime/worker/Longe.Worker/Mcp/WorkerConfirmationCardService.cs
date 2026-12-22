@@ -12,7 +12,12 @@ namespace Longe.Worker.Mcp;
 // Structured Confirmation Card engine for enterprise write / side-effect tools:
 // - NO auto-approve tier; every write pauses on a version + SHA-256 + idempotencyKey bound card.
 // - Reject -> 0 enterprise writes; tampered payloadSha256 -> 409 PAYLOAD_HASH_MISMATCH (0 writes).
-// - Enterprise 409 VERSION_CONFLICT -> voids old card & automatically re-issues fresh card bound to currentVersion.
+// - Enterprise 409 VERSION_CONFLICT -> voids old card & automatically re-issues fresh card bound to currentVersion
+//   (rebinding expectedVersion inside the payload + SHA-256); no currentVersion -> no re-issue.
+// - Tools with requiresExpectedVersion never get a card without one (self-heal error to the model).
+// - Approve/reject consume a card through an atomic pending -> executing|rejected claim (exactly one winner).
+// - After the claim and again right before the wire, the live account/AuthGeneration/tool are re-checked;
+//   a suspend/offboard landing in between voids the never-sent card (ZERO enterprise writes, R-9).
 // - Account suspend/offboard while write is already dispatched on the wire -> marks card `unknown`,
 //   reports in reconciliation receipt, and settles late HTTP response strictly via
 //   WorkerLifecyclePolicy.HandleLateWriteCallback -> AuditOnly (NEVER resumes turn or starts new calls!).
@@ -44,7 +49,7 @@ public sealed class WorkerConfirmationCardService(
     /// <summary>
     /// Creates and persists a pending structured confirmation card for an enterprise write tool call (R-2 §3–§4).
     /// </summary>
-    public async Task<WorkerDecisionRecord> CreatePendingCardAsync(
+    public async Task<ServiceOutcome<WorkerDecisionRecord>> CreatePendingCardAsync(
         WorkerSessionRecord session,
         long authGeneration,
         WorkerEnterpriseMcpToolRecord tool,
@@ -57,6 +62,17 @@ public sealed class WorkerConfirmationCardService(
         ArgumentNullException.ThrowIfNull(tool);
 
         var (targetRef, expectedVersion) = ExtractTargetAndVersion(argumentsJson, tool.ToolName);
+
+        // R-2 §3, A-11: A tool registered with requiresExpectedVersion never gets a card without a bound version —
+        // the model receives a self-heal error and must re-read the object before proposing the write again.
+        if (tool.RequiresExpectedVersion && string.IsNullOrWhiteSpace(expectedVersion))
+        {
+            return ServiceOutcome<WorkerDecisionRecord>.Fail(
+                StatusCodes.Status400BadRequest,
+                "EXPECTED_VERSION_REQUIRED",
+                $"错误：企业写工具 {tool.ToolName} 要求参数 expectedVersion（字符串），请先读取目标对象的当前版本后重新提交（R-2）。");
+        }
+
         var payloadSha256 = CoreDigest.CanonicalJsonSha256(argumentsJson);
         var idempotencyKey = CoreDigest.ObjectSha256(new
         {
@@ -88,7 +104,7 @@ public sealed class WorkerConfirmationCardService(
             LateResultJson: null,
             UpdatedAtUtc: now);
 
-        return await store.SaveDecisionAsync(record, ct).ConfigureAwait(false);
+        return ServiceOutcome<WorkerDecisionRecord>.Ok(await store.SaveDecisionAsync(record, ct).ConfigureAwait(false));
     }
 
     /// <summary>
@@ -186,7 +202,9 @@ public sealed class WorkerConfirmationCardService(
         // R-2 §3 / A-11: Reject -> 0 enterprise writes!
         if (!request.Approved)
         {
-            await store.UpdateDecisionStatusAsync(decisionId, "rejected", ct).ConfigureAwait(false);
+            // R-2 §3: atomic claim — a concurrent approve/reject cannot both consume the same card.
+            if (!await store.TryTransitionDecisionStatusAsync(decisionId, PendingOnly, "rejected", ct).ConfigureAwait(false))
+                return await AlreadyConsumedAsync(decisionId, ct).ConfigureAwait(false);
             var rejected = decision with { Status = "rejected", UpdatedAtUtc = clock.GetUtcNow() };
 
             var rejJson = JsonSerializer.Serialize(new
@@ -225,7 +243,8 @@ public sealed class WorkerConfirmationCardService(
         if (mcpTool is null)
         {
             // Non-MCP decision (preserves PR 3 behavior for local/seeded decisions).
-            await store.UpdateDecisionStatusAsync(decisionId, "approved", ct).ConfigureAwait(false);
+            if (!await store.TryTransitionDecisionStatusAsync(decisionId, PendingOnly, "approved", ct).ConfigureAwait(false))
+                return await AlreadyConsumedAsync(decisionId, ct).ConfigureAwait(false);
             var approved = decision with { Status = "approved", UpdatedAtUtc = clock.GetUtcNow() };
             await store.AppendEntryAsync(
                 sessionId: sessionId,
@@ -255,29 +274,13 @@ public sealed class WorkerConfirmationCardService(
                 "账号不可执行写入操作（R-9）。");
         }
 
-        // R-8 §2: Real-time single-use enterprise token exchange right before executing approved write!
-        var exchange = await tokenExchangeClient.ExchangeAsync(
-            new TokenExchangeRequest(
-                TenantId: principal.Principal.TenantId,
-                AccountId: principal.Principal.AccountId,
-                AuthGeneration: principal.Principal.AuthGeneration,
-                TargetTool: mcpTool.ToolName,
-                Purpose: TokenExchangePurpose.Interactive,
-                RoutineId: null),
-            ct).ConfigureAwait(false);
-
-        if (!exchange.Succeeded || string.IsNullOrWhiteSpace(exchange.SingleUseToken))
-        {
-            return ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
-                StatusCodes.Status403Forbidden,
-                exchange.ErrorCode ?? "REAUTH_REQUIRED",
-                exchange.ErrorMessage ?? "需重新登录后继续");
-        }
-
-        // R-9 §3 / Decisions.Step: Persist `executing` (Issuing) status BEFORE sending HTTP request on the wire!
-        await store.UpdateDecisionStatusAsync(decisionId, "executing", ct).ConfigureAwait(false);
+        // R-2 §3, R-9 §3: Atomic claim pending -> executing. Exactly one concurrent approval wins; the rest get 409
+        // and never reach token exchange or the enterprise endpoint.
+        if (!await store.TryTransitionDecisionStatusAsync(decisionId, PendingOnly, "executing", ct).ConfigureAwait(false))
+            return await AlreadyConsumedAsync(decisionId, ct).ConfigureAwait(false);
         var executingDecision = decision with { Status = "executing", UpdatedAtUtc = clock.GetUtcNow() };
 
+        // R-9 §3: Register the claimed write BEFORE any await so a concurrent suspend/offboard can interrupt it.
         var callerInterruptCts = new CancellationTokenSource();
         var wireCompletion = new TaskCompletionSource<ServiceOutcome<ConfirmationDecisionOutcomeView>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var entry = new InFlightWriteEntry(
@@ -286,53 +289,206 @@ public sealed class WorkerConfirmationCardService(
             decisionId,
             callerInterruptCts,
             wireCompletion.Task);
-
         inFlightWrites[decisionId] = entry;
 
-        // Dispatch on the wire with CancellationToken.None so if Suspend/Offboard arrives mid-flight,
-        // the already-sent enterprise HTTP response STILL lands and settles strictly as AuditOnly (R-9 §3, A-13a)!
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var httpResp = await mcpGateway.DispatchApprovedWriteAsync(
-                    mcpTool, executingDecision, exchange.SingleUseToken, CancellationToken.None).ConfigureAwait(false);
-
-                var outcome = await SettleWriteResponseAsync(mcpTool, executingDecision, httpResp).ConfigureAwait(false);
-                wireCompletion.TrySetResult(outcome);
-            }
-            catch (Exception ex)
-            {
-                var failedResp = new EnterpriseMcpHttpResponse(
-                    Succeeded: false,
-                    HttpStatusCode: StatusCodes.Status502BadGateway,
-                    Output: $"企业 MCP 写入回调异常：{ex.Message}",
-                    ErrorCode: "ENTERPRISE_MCP_TRANSPORT_ERROR");
-                var outcome = await SettleWriteResponseAsync(mcpTool, executingDecision, failedResp).ConfigureAwait(false);
-                wireCompletion.TrySetResult(outcome);
-            }
-            finally
-            {
-                inFlightWrites.TryRemove(decisionId, out _);
-                callerInterruptCts.Dispose();
-            }
-        }, CancellationToken.None);
-
-        using var linkedCaller = CancellationTokenSource.CreateLinkedTokenSource(ct, callerInterruptCts.Token);
+        var dispatched = false;
         try
         {
-            return await wireCompletion.Task.WaitAsync(linkedCaller.Token).ConfigureAwait(false);
+            // R-9: Re-read the live account after the claim — a suspend that landed before registration is seen here.
+            var postClaim = await RecheckBeforeDispatchAsync(principal, decision, callerInterruptCts.Token, ct).ConfigureAwait(false);
+            if (postClaim is not null)
+                return postClaim;
+
+            // R-8 §2: Real-time single-use enterprise token exchange right before executing approved write!
+            TokenExchangeResult exchange;
+            using (var exchangeCts = CancellationTokenSource.CreateLinkedTokenSource(ct, callerInterruptCts.Token))
+            {
+                try
+                {
+                    exchange = await tokenExchangeClient.ExchangeAsync(
+                        new TokenExchangeRequest(
+                            TenantId: principal.Principal.TenantId,
+                            AccountId: principal.Principal.AccountId,
+                            AuthGeneration: principal.Principal.AuthGeneration,
+                            TargetTool: mcpTool.ToolName,
+                            Purpose: TokenExchangePurpose.Interactive,
+                            RoutineId: null),
+                        exchangeCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (callerInterruptCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    return await VoidUndispatchedAsync(decision, "account_inactive_during_token_exchange").ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    await ReleaseClaimAsync(decision).ConfigureAwait(false);
+                    throw;
+                }
+            }
+
+            if (!exchange.Succeeded || string.IsNullOrWhiteSpace(exchange.SingleUseToken))
+            {
+                // Nothing was sent: hand the card back (pending) so the owner can retry after re-login.
+                await ReleaseClaimAsync(decision).ConfigureAwait(false);
+                return ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
+                    StatusCodes.Status403Forbidden,
+                    exchange.ErrorCode ?? "REAUTH_REQUIRED",
+                    exchange.ErrorMessage ?? "需重新登录后继续");
+            }
+
+            // R-9, R-4 §2: Re-check account, generation and tool right before the wire — suspension, offboarding or
+            // tool disable during the (async) exchange voids the card with ZERO enterprise writes.
+            var preWire = await RecheckBeforeDispatchAsync(principal, decision, callerInterruptCts.Token, ct).ConfigureAwait(false);
+            if (preWire is not null)
+                return preWire;
+
+            var liveTool = await mcpGateway.GetToolAsync(decision.TenantId, decision.ToolName, ct).ConfigureAwait(false);
+            if (liveTool is null || !liveTool.Enabled)
+            {
+                await VoidUndispatchedAsync(decision, "tool_disabled_before_dispatch").ConfigureAwait(false);
+                return ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
+                    StatusCodes.Status403Forbidden,
+                    "TOOL_DISABLED",
+                    $"企业工具 {decision.ToolName} 已停用，确认卡已作废，未发出写入（R-4）。");
+            }
+
+            var singleUseToken = exchange.SingleUseToken;
+            dispatched = true;
+
+            // Dispatch on the wire with CancellationToken.None so if Suspend/Offboard arrives mid-flight,
+            // the already-sent enterprise HTTP response STILL lands and settles strictly as AuditOnly (R-9 §3, A-13a)!
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var httpResp = await mcpGateway.DispatchApprovedWriteAsync(
+                        liveTool, executingDecision, singleUseToken, CancellationToken.None).ConfigureAwait(false);
+
+                    var outcome = await SettleWriteResponseAsync(liveTool, executingDecision, httpResp).ConfigureAwait(false);
+                    wireCompletion.TrySetResult(outcome);
+                }
+                catch (Exception ex)
+                {
+                    var failedResp = new EnterpriseMcpHttpResponse(
+                        Succeeded: false,
+                        HttpStatusCode: StatusCodes.Status502BadGateway,
+                        Output: $"企业 MCP 写入回调异常：{ex.Message}",
+                        ErrorCode: "ENTERPRISE_MCP_TRANSPORT_ERROR");
+                    var outcome = await SettleWriteResponseAsync(liveTool, executingDecision, failedResp).ConfigureAwait(false);
+                    wireCompletion.TrySetResult(outcome);
+                }
+                finally
+                {
+                    inFlightWrites.TryRemove(new KeyValuePair<string, InFlightWriteEntry>(decisionId, entry));
+                }
+            }, CancellationToken.None);
+
+            using var linkedCaller = CancellationTokenSource.CreateLinkedTokenSource(ct, callerInterruptCts.Token);
+            try
+            {
+                return await wireCompletion.Task.WaitAsync(linkedCaller.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (callerInterruptCts.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                // Account was suspended or offboarded while the write was already in flight!
+                var latest = await store.GetDecisionByIdAsync(decisionId, CancellationToken.None).ConfigureAwait(false)
+                    ?? executingDecision with { Status = "unknown" };
+                return ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
+                    StatusCodes.Status409Conflict,
+                    "WRITE_OUTCOME_UNKNOWN",
+                    $"写操作已发出（idempotencyKey={latest.IdempotencyKey}），账号已停用/离职，结果将仅更新审计对账项（R-9）。");
+            }
         }
-        catch (OperationCanceledException) when (callerInterruptCts.IsCancellationRequested && !ct.IsCancellationRequested)
+        finally
         {
-            // Account was suspended or offboarded while the write was already in flight!
-            var latest = await store.GetDecisionByIdAsync(decisionId, CancellationToken.None).ConfigureAwait(false)
-                ?? executingDecision with { Status = "unknown" };
-            return ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
-                StatusCodes.Status409Conflict,
-                "WRITE_OUTCOME_UNKNOWN",
-                $"写操作已发出（idempotencyKey={latest.IdempotencyKey}），账号已停用/离职，结果将仅更新审计对账项（R-9）。");
+            if (!dispatched)
+                inFlightWrites.TryRemove(new KeyValuePair<string, InFlightWriteEntry>(decisionId, entry));
+            // Interrupt may race with disposal; InterruptInFlightWritesForAccount tolerates ObjectDisposedException.
+            callerInterruptCts.Dispose();
         }
+    }
+
+    private static readonly string[] PendingOnly = ["pending"];
+
+    private async Task<ServiceOutcome<ConfirmationDecisionOutcomeView>> AlreadyConsumedAsync(string decisionId, CancellationToken ct)
+    {
+        var latest = await store.GetDecisionByIdAsync(decisionId, ct).ConfigureAwait(false);
+        var status = latest?.Status ?? "unknown";
+        var code = string.Equals(status, "voided", StringComparison.Ordinal) ? "DECISION_VOIDED" : "DECISION_ALREADY_CONSUMED";
+        return ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
+            StatusCodes.Status409Conflict,
+            code,
+            $"该确认卡状态为 {status}，不可重复消费（R-2、R-9）。");
+    }
+
+    /// <summary>
+    /// R-9: Re-reads the live account and re-evaluates <see cref="WorkerLifecyclePolicy.CanDispatch"/> plus the card's
+    /// AuthGeneration. On failure the claimed (never-sent) card is voided and an error outcome is returned.
+    /// </summary>
+    private async Task<ServiceOutcome<ConfirmationDecisionOutcomeView>?> RecheckBeforeDispatchAsync(
+        AuthenticatedDataPrincipal principal,
+        WorkerDecisionRecord decision,
+        CancellationToken interruptToken,
+        CancellationToken ct)
+    {
+        var live = await store.GetAccountAsync(decision.TenantId, decision.AccountId, ct).ConfigureAwait(false);
+        var allowed = !interruptToken.IsCancellationRequested &&
+                      live is not null &&
+                      live.AuthGeneration == decision.AuthGeneration &&
+                      WorkerLifecyclePolicy.CanDispatch(
+                          new WorkerAccountRecord(live.Status, live.AuthGeneration, live.DataRetained),
+                          principal.Principal.AuthGeneration,
+                          WorkerRuntimeOp.ToolWrite);
+        if (allowed)
+            return null;
+
+        return await VoidUndispatchedAsync(decision, "account_inactive_before_dispatch").ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// R-9 §3: The card was claimed but nothing reached the enterprise endpoint. Settle it as `voided`
+    /// (also when a concurrent suspend already marked it `unknown`) and record a redacted audit entry.
+    /// </summary>
+    private async Task<ServiceOutcome<ConfirmationDecisionOutcomeView>> VoidUndispatchedAsync(
+        WorkerDecisionRecord decision,
+        string reason)
+    {
+        await store.TryTransitionDecisionStatusAsync(
+            decision.DecisionId, ClaimedStatuses, "voided", CancellationToken.None).ConfigureAwait(false);
+
+        await store.AppendAuditLogAsync(new WorkerAuditLogRecord(
+            AuditId: $"aud_{Guid.NewGuid():N}",
+            TenantId: decision.TenantId,
+            ActorKind: "system",
+            ActorId: "lifecycle-reconciler",
+            Action: "write.voided_before_dispatch",
+            TargetRef: decision.TargetRef,
+            Outcome: "not_sent",
+            DetailsJson: JsonSerializer.Serialize(new
+            {
+                decisionId = decision.DecisionId,
+                toolName = decision.ToolName,
+                targetRef = decision.TargetRef,
+                idempotencyKey = decision.IdempotencyKey,
+                reason
+            }, CoreDigest.Json),
+            CreatedAtUtc: clock.GetUtcNow()), CancellationToken.None).ConfigureAwait(false);
+
+        return ServiceOutcome<ConfirmationDecisionOutcomeView>.Fail(
+            StatusCodes.Status401Unauthorized,
+            "ACCOUNT_INACTIVE",
+            "账号已停用、离职或令牌代次已失效，确认卡已作废，未发出任何企业写入（R-9）。");
+    }
+
+    private static readonly string[] ClaimedStatuses = ["executing", "unknown"];
+
+    /// <summary>Hands a claimed-but-unsent card back to `pending` (only if no suspend has re-classified it).</summary>
+    private async Task ReleaseClaimAsync(WorkerDecisionRecord decision)
+    {
+        if (await store.TryTransitionDecisionStatusAsync(decision.DecisionId, ["executing"], "pending", CancellationToken.None).ConfigureAwait(false))
+            return;
+        // A suspend/offboard marked it `unknown` meanwhile — but nothing was sent, so void it.
+        await store.TryTransitionDecisionStatusAsync(decision.DecisionId, ["unknown"], "voided", CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -451,13 +607,50 @@ public sealed class WorkerConfirmationCardService(
             var oldVoided = decision with { Status = "version_conflict", UpdatedAtUtc = clock.GetUtcNow() };
 
             var freshVersion = httpResp.LatestObjectVersion;
+
+            // R-2 §4, A-11: The re-issued card must bind the NEW version inside the payload itself (and its hash);
+            // without a usable current version from the enterprise, stop — never re-issue a card carrying the stale version.
+            var freshPayloadJson = string.IsNullOrWhiteSpace(freshVersion)
+                ? null
+                : RebindExpectedVersion(decision.PayloadJson, freshVersion);
+            if (freshPayloadJson is null)
+            {
+                var stopJson = JsonSerializer.Serialize(new
+                {
+                    status = "version_conflict",
+                    voidedDecisionId = decision.DecisionId,
+                    toolName = decision.ToolName,
+                    targetRef = decision.TargetRef,
+                    reissued = false
+                }, CoreDigest.Json);
+
+                await store.AppendEntryAsync(
+                    sessionId: decision.SessionId,
+                    expectedRevision: null,
+                    role: "system",
+                    kind: "confirmation_version_conflict",
+                    content: $"版本冲突，已作废旧卡 {decision.DecisionId}；企业端未返回可用的最新版本，未重新出卡。",
+                    payloadJson: stopJson,
+                    ct: CancellationToken.None).ConfigureAwait(false);
+
+                eventBus.Publish(decision.SessionId, "decision.versionConflict", stopJson);
+
+                return ServiceOutcome<ConfirmationDecisionOutcomeView>.Ok(
+                    new ConfirmationDecisionOutcomeView(
+                        Decision: oldVoided,
+                        Outcome: "version_conflict",
+                        Output: httpResp.Output),
+                    StatusCodes.Status409Conflict);
+            }
+
+            var freshPayloadSha256 = CoreDigest.CanonicalJsonSha256(freshPayloadJson);
             var freshIdempotencyKey = CoreDigest.ObjectSha256(new
             {
                 decision.SessionId,
                 decision.DecisionId,
                 decision.ToolName,
-                decision.PayloadSha256,
-                version = freshVersion ?? Guid.NewGuid().ToString("N")
+                PayloadSha256 = freshPayloadSha256,
+                version = freshVersion
             })[..32];
 
             var freshDecisionId = $"dec_{CoreDigest.ObjectSha256(new { decision.DecisionId, freshVersion, freshIdempotencyKey })[..24]}";
@@ -471,8 +664,8 @@ public sealed class WorkerConfirmationCardService(
                 ToolName: decision.ToolName,
                 TargetRef: httpResp.TargetRef ?? decision.TargetRef,
                 ExpectedVersion: freshVersion,
-                PayloadJson: decision.PayloadJson,
-                PayloadSha256: decision.PayloadSha256,
+                PayloadJson: freshPayloadJson,
+                PayloadSha256: freshPayloadSha256,
                 IdempotencyKey: freshIdempotencyKey,
                 Status: "pending",
                 CreatedAtUtc: now,
@@ -591,6 +784,25 @@ public sealed class WorkerConfirmationCardService(
                 Output: httpResp.Output,
                 EffectiveSensitivity: effectiveSensitivity,
                 ObjectRefs: httpResp.ObjectRefs ?? []));
+    }
+
+    /// <summary>
+    /// R-2 §4: Rewrites `expectedVersion` in the bound payload to the enterprise's current version.
+    /// Returns null when the payload is not a JSON object (no safe place to bind a version).
+    /// </summary>
+    internal static string? RebindExpectedVersion(string payloadJson, string freshVersion)
+    {
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(payloadJson) is not System.Text.Json.Nodes.JsonObject obj)
+                return null;
+            obj["expectedVersion"] = freshVersion;
+            return obj.ToJsonString(CoreDigest.Json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static (string TargetRef, string? ExpectedVersion) ExtractTargetAndVersion(string argumentsJson, string fallbackToolName)

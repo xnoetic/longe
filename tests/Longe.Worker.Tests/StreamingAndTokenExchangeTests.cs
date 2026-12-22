@@ -67,7 +67,7 @@ public sealed class StreamingAndTokenExchangeTests
         // Open SSE, read turn.started, then DISCONNECT SSE!
         var initialFrames = await host.ReadSseUntilAsync(initialToken, sessionId, afterSeq: 0, f => f.EventType == "turn.started");
         Assert.Contains(initialFrames, f => f.EventType == "cursor.attached" && f.DataJson.Contains("Delta"));
-        var lastSeenEventSeq = initialFrames.Last(f => f.Id.HasValue).Id!.Value;
+        var lastSeenCursor = initialFrames.Last(f => f.Id.HasValue).RawId!;
 
         await step1Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -79,9 +79,10 @@ public sealed class StreamingAndTokenExchangeTests
         // Release Step 1: background turn MUST continue and obtain fresh single-use tokens for Step 1 & Step 2.
         step1Release.TrySetResult();
 
-        // User re-authenticates with a new login token and resumes SSE from `afterSeq = lastSeenEventSeq`.
+        // User re-authenticates with a new login token and resumes SSE via the standard `Last-Event-ID` header
+        // carrying the epoch-qualified cursor (R-2 §2); the stale `afterSeq=0` query is overridden by the header.
         var freshToken = host.IssueDataToken("tenant-a", "client-a", "emp-jia", authGeneration: 3, lifetime: TimeSpan.FromMinutes(10));
-        var resumedFrames = await host.ReadSseUntilAsync(freshToken, sessionId, afterSeq: lastSeenEventSeq, f => f.EventType == "turn.completed");
+        var resumedFrames = await host.ReadSseUntilAsync(freshToken, sessionId, "0", f => f.EventType == "turn.completed", lastEventId: lastSeenCursor);
 
         Assert.Contains(resumedFrames, f => f.EventType == "cursor.attached" && f.DataJson.Contains("Delta"));
         Assert.DoesNotContain(resumedFrames, f => f.EventType == "turn.started"); // No duplicate replay of seen frame!

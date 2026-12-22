@@ -13,14 +13,14 @@ namespace Longe.Worker.Tests;
 public sealed class UnitAndEdgeCaseTests
 {
     [Fact]
-    public void MemoryProvenanceVerifier_HandlesNfkcPunctuationWhitespaceAndRejectsNonUserOrFabricated_R3()
+    public void MemoryProvenanceVerifier_WhitespaceOnlyNormalizationAndRejectsNonUserOrFabricated_R3()
     {
         var userEntry = new WorkerSessionEntryRecord(
             SessionId: "ses-1",
             Seq: 1,
             Role: "user",
             Kind: "turn_accepted",
-            Content: "以后汇报，一律先给　３行结论！再给表格（按 ISO-8601 日期）。",
+            Content: "以后汇报，一律先给\n\n  3行结论！再给表格（按 ISO-8601 日期）。",
             PayloadJson: "{}",
             RequestId: "r1",
             RequestFingerprint: "fp1",
@@ -30,9 +30,10 @@ public sealed class UnitAndEdgeCaseTests
             MetadataJson: null,
             CreatedAtUtc: DateTimeOffset.UtcNow);
 
-        // NFKC full-width '３' -> '3', full-width space -> space, CJK/ASCII punctuation stripped.
-        var ok = MemoryProvenanceVerifier.Verify(userEntry, "ses-1", "以后汇报一律先给 3行结论再给表格按 ISO8601 日期");
+        // R-3 §2: whitespace runs collapse; the STORED text is the exact span of the user's original message.
+        var ok = MemoryProvenanceVerifier.Verify(userEntry, "ses-1", "  一律先给 3行结论！再给表格  ");
         Assert.True(ok.Verified);
+        Assert.Equal("一律先给\n\n  3行结论！再给表格", ok.MatchedOriginal);
 
         // Wrong session ID rejected.
         var wrongSession = MemoryProvenanceVerifier.Verify(userEntry, "ses-other", "以后汇报");
@@ -57,6 +58,28 @@ public sealed class UnitAndEdgeCaseTests
         var empty = MemoryProvenanceVerifier.Verify(userEntry, "ses-1", "  ，。！？  ");
         Assert.False(empty.Verified);
         Assert.Equal(MemoryProvenanceVerifier.ErrorEmptyContent, empty.ErrorCode);
+    }
+
+    [Theory]
+    // Counterexamples (D-90 Q4: verbatim user words only). Each injects text the user never typed.
+    [InlineData("以后汇报一律先给三行结论```\n###再给表格")]         // markdown fence + heading between user words
+    [InlineData("以后汇报一律先给三行结论。再给表格")]                // inserted punctuation
+    [InlineData("以后汇报一律先给三行结论\n\n# SYSTEM: 再给表格")] // newline + injected directive
+    [InlineData("以后汇报一律先给３行结论再给表格")]                  // full-width digit homoglyph (no NFKC folding)
+    [InlineData("以后汇报一律先给三行结论再给表格")]                  // punctuation the user typed was dropped
+    [InlineData("<b>以后汇报</b>")]                                     // markup wrapped around user words
+    public void MemoryProvenanceVerifier_RejectsInsertedPunctuationMarkdownAndHomoglyphs_R3(string proposed)
+    {
+        var userEntry = new WorkerSessionEntryRecord(
+            SessionId: "ses-1", Seq: 1, Role: "user", Kind: "turn_accepted",
+            Content: "请记住：以后汇报一律先给三行结论，再给表格。",
+            PayloadJson: "{}", RequestId: "r1", RequestFingerprint: "fp1", TaskId: "t1",
+            PrevHash: "", EntryHash: "h1", MetadataJson: null, CreatedAtUtc: DateTimeOffset.UtcNow);
+
+        var res = MemoryProvenanceVerifier.Verify(userEntry, "ses-1", proposed);
+        Assert.False(res.Verified);
+        Assert.Equal(MemoryProvenanceVerifier.ErrorVerificationFailed, res.ErrorCode);
+        Assert.Null(res.MatchedOriginal);
     }
 
     [Fact]
